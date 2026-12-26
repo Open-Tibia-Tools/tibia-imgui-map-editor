@@ -412,6 +412,8 @@ set(SERVICES_SOURCES
     Services/Replace/BrushAutoMatcher.cpp
     Services/Replace/SemanticFlagTable.cpp
     Services/Replace/SmartMetaTable.cpp
+    Services/Replace/VisualShapeDescriptors.cpp
+    Services/Replace/VisualStage2Reranker.cpp
     Services/Replace/VisualFeatureExtractor.cpp
     Services/Replace/VisualSimilarityService.cpp
 )
@@ -446,6 +448,7 @@ set(UI_SOURCES
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
     UI/Dialogs/Replace/ReplaceItemGridWidget.cpp
+    UI/Dialogs/Replace/ReplaceSimilarityBadges.cpp
     UI/Dialogs/Replace/ReplaceLibraryPanel.cpp
     UI/Dialogs/Replace/RuleTelemetryBadges.cpp
     UI/Dialogs/Replace/RuleChanceEditor.cpp

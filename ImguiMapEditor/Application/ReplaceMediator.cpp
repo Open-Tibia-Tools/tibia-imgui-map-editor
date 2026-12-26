@@ -34,16 +34,28 @@
 namespace MapEditor {
 namespace {
 
-[[nodiscard]] Domain::Replace::SimilarityProfile
-clampOklabProfile(int raw) noexcept {
-  return static_cast<Domain::Replace::SimilarityProfile>(
-      Services::normalizeReplaceToolOklabProfile(raw));
+[[nodiscard]] Domain::Replace::OklabMatchMode
+clampOklabMatchMode(int raw) noexcept {
+  return static_cast<Domain::Replace::OklabMatchMode>(
+      Services::normalizeReplaceToolOklabMatchMode(raw));
+}
+
+[[nodiscard]] Domain::Replace::OklabSortMode
+clampOklabSortMode(int raw) noexcept {
+  return static_cast<Domain::Replace::OklabSortMode>(
+      Services::normalizeReplaceToolOklabSortMode(raw));
 }
 
 [[nodiscard]] Domain::Replace::SuggestionFilterMode
-clampFilterMode(int raw) noexcept {
+clampHardFilter(int raw) noexcept {
   return static_cast<Domain::Replace::SuggestionFilterMode>(
-      Services::normalizeReplaceToolOklabFilterMode(raw));
+      Services::normalizeReplaceToolOklabHardFilter(raw));
+}
+
+[[nodiscard]] Domain::Replace::OklabBadgeMetric
+clampBadgeMetric(int raw) noexcept {
+  return static_cast<Domain::Replace::OklabBadgeMetric>(
+      Services::normalizeReplaceToolOklabBadgeMetric(raw));
 }
 
 } // namespace
@@ -69,8 +81,10 @@ void ReplaceMediator::wire(const Context &ctx) {
     const auto &rt = ctx_.app_settings->replaceTool;
     if (ctx_.replace_controller) {
       ctx_.replace_controller->setDefaultPreferences(
-          clampOklabProfile(rt.oklab_profile),
-          clampFilterMode(rt.oklab_filter_mode), rt.strict_door_matching);
+          clampOklabMatchMode(rt.oklab_match_mode),
+          clampOklabSortMode(rt.oklab_sort_mode),
+          clampHardFilter(rt.oklab_hard_filter),
+          clampBadgeMetric(rt.oklab_badge_metric), rt.strict_door_matching);
     }
     if (ctx_.replace_dialog) {
       ctx_.replace_dialog->setViewSettings(rt);
@@ -309,6 +323,8 @@ void ReplaceMediator::renderEditorWindow(
       .technical_items = ctx_.technical_items,
       .sprite_manager = sprite_manager,
       .brush_registry = registry,
+      .visual_similarity =
+          &ctx_.replace_controller->getVisualSimilarityService(),
       .catalog_epoch = client_data->getCatalogEpoch(),
       .brush_epoch = registry ? registry->getMutationEpoch() : 0u,
       .scope = state->scope,
@@ -320,8 +336,7 @@ void ReplaceMediator::renderEditorWindow(
       .suggestions_similar = state->suggestions.classic_similar,
       .suggestions_exact = state->suggestions.classic_exact,
       .oklab_hybrid_results = state->suggestions.oklab_hybrid,
-      .oklab_profile = state->oklab_profile,
-      .oklab_filter_mode = state->oklab_filter_mode,
+      .oklab_tuning = state->oklab_tuning,
       .oklab_tuning_open =
           ctx_.oklab_tuning_dialog && ctx_.oklab_tuning_dialog->isOpen(),
       .indexing_progress = ctx_.replace_controller->getVisualIndexingProgress(),
@@ -368,10 +383,11 @@ void ReplaceMediator::renderEditorWindow(
     if (!ctx_.replace_controller->isWindowOpen(sid)) {
       ctx_.oklab_tuning_dialog->close();
     } else if (const auto *cur = ctx_.replace_controller->findSessionState(sid)) {
-      const auto res = ctx_.oklab_tuning_dialog->render(
-          {.active_profile = cur->oklab_profile, .params = cur->oklab_tuning});
+      const auto res =
+          ctx_.oklab_tuning_dialog->render({.params = cur->oklab_tuning});
       if (res.params_changed) {
         ctx_.replace_controller->setOklabTuningParams(sid, res.updated_params);
+        syncOklabPrefsToAppSettings(res.updated_params);
       }
     }
   }
@@ -501,20 +517,9 @@ void ReplaceMediator::dispatchAction(
             }
             (void)ctrl->runAutoMatch(sid, *a.target_brush, a.options);
           }
-        } else if constexpr (std::is_same_v<T, ChangeOklabProfileAction>) {
-          ctrl->setOklabProfile(sid, a.profile);
-          if (ctx_.app_settings) {
-            ctx_.app_settings->replaceTool.oklab_profile =
-                static_cast<int>(a.profile);
-            settings_save_pending_ = true;
-          }
-        } else if constexpr (std::is_same_v<T, ChangeOklabFilterAction>) {
-          ctrl->setOklabFilterMode(sid, a.filter_mode);
-          if (ctx_.app_settings) {
-            ctx_.app_settings->replaceTool.oklab_filter_mode =
-                static_cast<int>(a.filter_mode);
-            settings_save_pending_ = true;
-          }
+        } else if constexpr (std::is_same_v<T, UpdateOklabTuningAction>) {
+          ctrl->setOklabTuningParams(sid, a.params);
+          syncOklabPrefsToAppSettings(a.params);
         } else if constexpr (std::is_same_v<T, ToggleOklabTuningDialogAction>) {
           if (ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->toggle();
         } else if constexpr (std::is_same_v<T, SaveActiveRuleSetAction>) {
@@ -693,6 +698,27 @@ void ReplaceMediator::refreshAllItemsCache(
       std::unique(cached_all_items_.begin(), cached_all_items_.end()),
       cached_all_items_.end());
   cached_all_items_epoch_ = epoch;
+}
+
+void ReplaceMediator::syncOklabPrefsToAppSettings(
+    const Domain::Replace::OklabTuningParams &params) {
+  if (!ctx_.app_settings) {
+    return;
+  }
+  auto &rt = ctx_.app_settings->replaceTool;
+  const int next_match = static_cast<int>(params.match_mode);
+  const int next_sort = static_cast<int>(params.sort_mode);
+  const int next_filter = static_cast<int>(params.hard_filter);
+  const int next_badge = static_cast<int>(params.badge_metric);
+  if (rt.oklab_match_mode != next_match || rt.oklab_sort_mode != next_sort ||
+      rt.oklab_hard_filter != next_filter ||
+      rt.oklab_badge_metric != next_badge) {
+    rt.oklab_match_mode = next_match;
+    rt.oklab_sort_mode = next_sort;
+    rt.oklab_hard_filter = next_filter;
+    rt.oklab_badge_metric = next_badge;
+    settings_save_pending_ = true;
+  }
 }
 
 void ReplaceMediator::flushDeferredSettingsSave() {

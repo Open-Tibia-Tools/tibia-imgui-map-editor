@@ -19,20 +19,18 @@
 namespace MapEditor::Services::Replace {
 namespace {
 
+using Domain::Replace::ItemArchetype;
+using Domain::Replace::OklabMatchMode;
+using Domain::Replace::OklabTuningParams;
+using Domain::Replace::SimilarityProfile;
+using Domain::Replace::VisualIndexEntrySnapshot;
+
 constexpr uint8_t kAlphaOpaqueThreshold = 10u;
 constexpr size_t kStackMaskWords = 256u; // Up to 128x128 sprites with zero heap allocation
 constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
-
-[[nodiscard]] constexpr bool isQuasiOpaque(
-    const Domain::Replace::VisualIndexEntrySnapshot& entry,
-    float fill_ratio_threshold) noexcept {
-    return entry.is_opaque || entry.fill_ratio >= fill_ratio_threshold;
-}
-
-[[nodiscard]] inline double sanitizeWeight(float w) noexcept {
-    return (std::isfinite(w) && w > 0.0f) ? static_cast<double>(w) : 0.0;
-}
+constexpr float kFullOpaqueFillThreshold = 0.98f;
+constexpr double kNameBonusWeight = 0.04;
 
 struct ResizedMaskBuffer {
     std::array<uint64_t, kStackMaskWords> stack{};
@@ -94,6 +92,7 @@ inline void fnvMixU64(uint64_t& h, uint64_t v) noexcept {
     return true;
 }
 
+// Preserved 100% verbatim for RME ReduxClassic opaque matching parity.
 [[nodiscard]] uint64_t calculateAHashRgba(std::span<const uint8_t> rgba,
                                           int w,
                                           int h) noexcept {
@@ -135,66 +134,6 @@ inline void fnvMixU64(uint64_t& h, uint64_t v) noexcept {
     for (size_t i = 0u; i < 64u; ++i) {
         if (gray_8x8[i] >= global_avg) {
             hash |= (uint64_t{1} << i);
-        }
-    }
-    return hash;
-}
-
-[[nodiscard]] uint64_t calculateDHashRgba(std::span<const uint8_t> rgba,
-                                          int w,
-                                          int h) noexcept {
-    std::array<double, 72> gray_9x8{};
-    const float block_w = static_cast<float>(w) / 9.0f;
-    const float block_h = static_cast<float>(h) / 8.0f;
-
-    for (int y = 0; y < 8; ++y) {
-        const int start_y = std::clamp(
-            static_cast<int>(static_cast<float>(y) * block_h), 0, h - 1);
-        const int end_y = std::clamp(
-            std::max(start_y + 1,
-                     static_cast<int>(static_cast<float>(y + 1) * block_h)),
-            start_y + 1, h);
-
-        for (int x = 0; x < 9; ++x) {
-            const int start_x = std::clamp(
-                static_cast<int>(static_cast<float>(x) * block_w), 0, w - 1);
-            const int end_x = std::clamp(
-                std::max(start_x + 1,
-                         static_cast<int>(static_cast<float>(x + 1) * block_w)),
-                start_x + 1, w);
-
-            double block_sum = 0.0;
-            int pixel_count = 0;
-            for (int py = start_y; py < end_y; ++py) {
-                for (int px = start_x; px < end_x; ++px) {
-                    const size_t idx =
-                        (static_cast<size_t>(py) * static_cast<size_t>(w) +
-                         static_cast<size_t>(px)) * 4u;
-                    const double gray =
-                        rgba[idx + 3u] > kAlphaOpaqueThreshold
-                            ? (0.299 * rgba[idx] + 0.587 * rgba[idx + 1u] +
-                               0.114 * rgba[idx + 2u])
-                            : 0.0;
-                    block_sum += gray;
-                    ++pixel_count;
-                }
-            }
-            gray_9x8[static_cast<size_t>(y) * 9u + static_cast<size_t>(x)] =
-                pixel_count > 0 ? (block_sum / static_cast<double>(pixel_count))
-                                : 0.0;
-        }
-    }
-
-    uint64_t hash = 0u;
-    for (int y = 0; y < 8; ++y) {
-        for (int x = 0; x < 8; ++x) {
-            const size_t base = static_cast<size_t>(y) * 9u + static_cast<size_t>(x);
-            // Small epsilon guards against IEEE-754 ULP noise when 3-pixel and
-            // 4-pixel box columns average identical solid-color pixels.
-            if (gray_9x8[base] > gray_9x8[base + 1u] + 1e-6) {
-                hash |= (uint64_t{1} << (static_cast<size_t>(y) * 8u +
-                                         static_cast<size_t>(x)));
-            }
         }
     }
     return hash;
@@ -269,14 +208,6 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
     return count;
 }
 
-[[nodiscard]] uint64_t popCount(std::span<const uint64_t> mask) noexcept {
-    uint64_t count = 0u;
-    for (const uint64_t word : mask) {
-        count += static_cast<uint64_t>(std::popcount(word));
-    }
-    return count;
-}
-
 [[nodiscard]] bool resizePackedMaskInto(std::span<const uint64_t> src,
                                         int src_w,
                                         int src_h,
@@ -314,11 +245,10 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
     return true;
 }
 
-[[nodiscard]] double computeFullResDice(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    double min_dice) noexcept {
-    // Q7 fix: upper-bound Dice pre-prune ONLY when dimensions match.
+// Preserved verbatim for RME ReduxClassic transparent matching parity (including Q7 resize).
+[[nodiscard]] double computeFullResDice(const VisualIndexEntrySnapshot& src,
+                                        const VisualIndexEntrySnapshot& tgt,
+                                        double min_dice) noexcept {
     if (src.width == tgt.width && src.height == tgt.height) {
         const uint64_t src_ones = src.true_pixels;
         const uint64_t tgt_ones = tgt.true_pixels;
@@ -348,23 +278,19 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
 
     ResizedMaskBuffer resized_src;
     ResizedMaskBuffer resized_tgt;
-    uint64_t src_ones = 0u;
-    uint64_t tgt_ones = 0u;
+    uint64_t src_ones = src.true_pixels;
+    uint64_t tgt_ones = tgt.true_pixels;
     if (resize_src) {
         if (!resizePackedMaskInto(src.packed_mask, src.width, src.height, dst_w, dst_h,
                                   resized_src, src_ones)) {
             return 0.0;
         }
-    } else {
-        src_ones = popCount(src.packed_mask);
     }
     if (resize_tgt) {
         if (!resizePackedMaskInto(tgt.packed_mask, tgt.width, tgt.height, dst_w, dst_h,
                                   resized_tgt, tgt_ones)) {
             return 0.0;
         }
-    } else {
-        tgt_ones = popCount(tgt.packed_mask);
     }
 
     const std::span<const uint64_t> m1 =
@@ -391,8 +317,8 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
 }
 
 [[nodiscard]] double computeColorSimilarity(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt) noexcept {
+    const VisualIndexEntrySnapshot& src,
+    const VisualIndexEntrySnapshot& tgt) noexcept {
     const auto src_bins = std::span<const std::pair<uint16_t, uint16_t>>(
         src.oklab_bins.data(),
         std::min<size_t>(src.oklab_bin_count,
@@ -406,20 +332,14 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
             src_bins, tgt_bins));
 }
 
-[[nodiscard]] double computeStructuralSimilarity(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt) noexcept {
-    const double dhash_sim =
-        1.0 - (static_cast<double>(std::popcount(src.d_hash ^ tgt.d_hash)) / 64.0);
-    const double ahash_sim =
-        1.0 - (static_cast<double>(std::popcount(src.a_hash ^ tgt.a_hash)) / 64.0);
-    return 0.50 * dhash_sim + 0.50 * ahash_sim;
+[[nodiscard]] inline double calibratedHamming64(uint64_t a, uint64_t b) noexcept {
+    const double raw = 1.0 - (static_cast<double>(std::popcount(a ^ b)) / 64.0);
+    return std::max(0.0, 2.0 * raw - 1.0);
 }
 
-[[nodiscard]] double scoreReduxClassic(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    double min_score) noexcept {
+[[nodiscard]] double scoreReduxClassic(const VisualIndexEntrySnapshot& src,
+                                       const VisualIndexEntrySnapshot& tgt,
+                                       double min_score) noexcept {
     if (src.is_opaque != tgt.is_opaque) {
         return 0.0;
     }
@@ -432,111 +352,39 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
     return computeFullResDice(src, tgt, min_score);
 }
 
-[[nodiscard]] double scoreOklabHybrid(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    double min_score,
-    const SmartMetaEntry* src_meta,
-    const SmartMetaEntry* tgt_meta,
-    const Domain::Replace::OklabTuningParams& params) noexcept {
-    const float fill_thresh =
-        std::isfinite(params.quasi_opaque_fill_ratio)
-            ? std::clamp(params.quasi_opaque_fill_ratio, 0.0f, 1.0f)
-            : 0.96f;
-    const bool src_quasi_opaque = isQuasiOpaque(src, fill_thresh);
-    const bool tgt_quasi_opaque = isQuasiOpaque(tgt, fill_thresh);
+[[nodiscard]] double defaultArchetypeColorWeight(ItemArchetype arch,
+                                                 bool is_full_opaque) noexcept {
+    if (is_full_opaque || arch == ItemArchetype::FullGround) {
+        return 0.58;
+    }
+    switch (arch) {
+        case ItemArchetype::BorderCarpet:     return 0.15;
+        case ItemArchetype::WallArchitecture: return 0.22;
+        case ItemArchetype::WorldProp:        return 0.25;
+        case ItemArchetype::WorldContainer:
+        case ItemArchetype::WallHangable:     return 0.20;
+        case ItemArchetype::CarryContainer:
+        case ItemArchetype::CarryItem:
+        case ItemArchetype::Equipment:        return 0.12;
+        case ItemArchetype::FullGround:       return 0.58;
+    }
+    return 0.25;
+}
 
-    if (params.separate_opaque_classes && (src_quasi_opaque != tgt_quasi_opaque)) {
-        return 0.0;
+[[nodiscard]] double adaptiveCanvasWeight(ItemArchetype src_arch,
+                                          float src_seam_max,
+                                          float tgt_seam_max) noexcept {
+    if (src_arch == ItemArchetype::BorderCarpet ||
+        src_arch == ItemArchetype::WallArchitecture ||
+        src_seam_max >= 0.50f || tgt_seam_max >= 0.50f) {
+        return 1.00;
     }
-
-    const bool has_meta =
-        src_meta != nullptr && tgt_meta != nullptr && src_meta->valid && tgt_meta->valid;
-    const bool src_has_name = has_meta && src_meta->name_token_count > 0u;
-    const bool use_opaque_path = src_quasi_opaque && tgt_quasi_opaque;
-
-    if (use_opaque_path) {
-        const double raw_color = sanitizeWeight(params.opaque_color_weight);
-        const double raw_struct = sanitizeWeight(params.opaque_structure_weight);
-        const double raw_attr = sanitizeWeight(params.opaque_attributes_weight);
-        const double raw_name =
-            src_has_name ? sanitizeWeight(params.opaque_name_weight) : 0.0;
-        const double w_sum = raw_color + raw_struct + raw_attr + raw_name;
-        if (w_sum <= 0.0) {
-            return 0.0;
-        }
-        const double inv_sum = 1.0 / w_sum;
-        const double w_color = raw_color * inv_sum;
-        const double w_struct = raw_struct * inv_sum;
-        const double w_attr = raw_attr * inv_sum;
-        const double w_name = raw_name * inv_sum;
-
-        double score = 0.0;
-        if (w_color > 0.0) {
-            score += w_color * computeColorSimilarity(src, tgt);
-        }
-        if (w_struct > 0.0) {
-            score += w_struct * computeStructuralSimilarity(src, tgt);
-        }
-        if (w_attr > 0.0) {
-            const double s_attr =
-                has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta, params)
-                         : 1.0;
-            score += w_attr * s_attr;
-        }
-        if (w_name > 0.0) {
-            score += w_name * computeSmartNameSimilarity(*src_meta, *tgt_meta);
-        }
-        return std::clamp(score, 0.0, 1.0);
+    if (src_arch == ItemArchetype::WorldProp ||
+        src_arch == ItemArchetype::WorldContainer ||
+        src_arch == ItemArchetype::WallHangable) {
+        return 0.70;
     }
-
-    const double raw_dice = sanitizeWeight(params.trans_silhouette_weight);
-    const double raw_color = sanitizeWeight(params.trans_color_weight);
-    const double raw_struct = sanitizeWeight(params.trans_structure_weight);
-    const double raw_attr = sanitizeWeight(params.trans_attributes_weight);
-    const double raw_name =
-        src_has_name ? sanitizeWeight(params.trans_name_weight) : 0.0;
-    const double w_sum = raw_dice + raw_color + raw_struct + raw_attr + raw_name;
-    if (w_sum <= 0.0) {
-        return 0.0;
-    }
-    const double inv_sum = 1.0 / w_sum;
-    const double w_dice = raw_dice * inv_sum;
-    const double w_color = raw_color * inv_sum;
-    const double w_struct = raw_struct * inv_sum;
-    const double w_attr = raw_attr * inv_sum;
-    const double w_name = raw_name * inv_sum;
-
-    double score = 0.0;
-    if (w_dice > 0.0) {
-        const double non_dice_max = 1.0 - w_dice;
-        const double prune_dice =
-            (min_score > non_dice_max)
-                ? std::max(0.0, (min_score - non_dice_max) / w_dice - 1e-9)
-                : 0.0;
-        const double s_dice = computeFullResDice(src, tgt, prune_dice);
-        if ((w_dice >= 0.50 && s_dice <= 0.0) ||
-            (prune_dice > 0.0 && s_dice < prune_dice)) {
-            return 0.0;
-        }
-        score += w_dice * s_dice;
-    }
-    if (w_color > 0.0) {
-        score += w_color * computeColorSimilarity(src, tgt);
-    }
-    if (w_struct > 0.0) {
-        score += w_struct * computeStructuralSimilarity(src, tgt);
-    }
-    if (w_attr > 0.0) {
-        const double s_attr =
-            has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta, params)
-                     : 1.0;
-        score += w_attr * s_attr;
-    }
-    if (w_name > 0.0) {
-        score += w_name * computeSmartNameSimilarity(*src_meta, *tgt_meta);
-    }
-    return std::clamp(score, 0.0, 1.0);
+    return 0.40;
 }
 
 } // namespace
@@ -589,7 +437,7 @@ uint64_t computeClientAssetFingerprint(
     return (fp == 0u) ? 1u : fp;
 }
 
-std::optional<Domain::Replace::VisualIndexEntrySnapshot>
+std::optional<VisualIndexEntrySnapshot>
 extractItemFeatures(const Domain::ItemType& type,
                     IO::ISpriteSource& sprite_source) {
     if (type.server_id == 0u || type.server_id > 0xFFFFu ||
@@ -613,20 +461,20 @@ extractItemFeatures(const Domain::ItemType& type,
         raster->rgba.data(),
         static_cast<size_t>(raster->width) * static_cast<size_t>(raster->height) * 4u);
 
-    Domain::Replace::VisualIndexEntrySnapshot entry;
+    VisualIndexEntrySnapshot entry;
     entry.item_id = static_cast<uint16_t>(type.server_id);
     entry.width = raster->width;
     entry.height = raster->height;
     entry.is_opaque = isFullyOpaqueRgba(pixels);
     entry.has_light = type.light_level > 0u;
-    entry.is_animated = type.frames > 1u && type.has_animation_data;
+    entry.is_animated = type.frames > 1u || type.animate_always;
     entry.draw_height = type.elevation;
     entry.tile_width = static_cast<uint8_t>(
         std::clamp<int>(static_cast<int>(raster->width) / 32, 1, 255));
     entry.tile_height = static_cast<uint8_t>(
         std::clamp<int>(static_cast<int>(raster->height) / 32, 1, 255));
     entry.a_hash = calculateAHashRgba(pixels, raster->width, raster->height);
-    entry.d_hash = calculateDHashRgba(pixels, raster->width, raster->height);
+    entry.d_hash = calculateTightForegroundDHash(pixels, raster->width, raster->height);
     entry.packed_mask = extractPackedMaskRgba(pixels, entry.true_pixels);
 
     const uint64_t total_pixels =
@@ -640,8 +488,19 @@ extractItemFeatures(const Domain::ItemType& type,
     entry.canonical_mask_32x32 =
         buildCanonicalMask32x32(entry.packed_mask, raster->width, raster->height);
 
+    extractTightMaskAndShapeDescriptors(
+        pixels, raster->width, raster->height,
+        entry.tight_mask_16x16, entry.shape_desc);
+
+    // Outline-stripped OKLab for transparent sprites; preserve dark cave floors on opaque tiles.
+    const Services::Visual::VisualSignatureOptions sig_opts{
+        .strip_dark_outline = !entry.is_opaque,
+        .dark_ramp_end = 0.22f,
+        .dark_min_weight = 0.10f,
+        .chroma_range = 0.24f,
+    };
     const auto sig = Services::Visual::SpriteVisualSignature::computeFromRgba(
-        raster->width, raster->height, pixels);
+        raster->width, raster->height, pixels, sig_opts);
     const auto sparse = sig.toSparseTop24();
     entry.oklab_bins = sparse.bins;
     entry.oklab_bin_count = sparse.count;
@@ -649,25 +508,200 @@ extractItemFeatures(const Domain::ItemType& type,
     return entry;
 }
 
-bool isValidVisualEntry(
-    const Domain::Replace::VisualIndexEntrySnapshot& entry) noexcept {
+bool isValidVisualEntry(const VisualIndexEntrySnapshot& entry) noexcept {
     return entry.item_id != 0u && entry.width > 0u && entry.height > 0u &&
            entry.packed_mask.size() == expectedMaskWords(entry.width, entry.height) &&
            entry.oklab_bin_count <= Domain::Replace::kVisualIndexSparseOklabBins;
 }
 
-double scoreVisualCandidate(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    Domain::Replace::SimilarityProfile profile,
-    double min_score,
+PreparedVisualQuery prepareOklabQuery(
+    const VisualIndexEntrySnapshot& src,
     const SmartMetaEntry* src_meta,
+    const OklabTuningParams& tuning) noexcept {
+    PreparedVisualQuery q;
+    q.src_entry = &src;
+    q.src_meta = (src_meta && src_meta->valid) ? src_meta : nullptr;
+    q.src_contour = precomputeCanonicalContour(
+        src.canonical_mask_32x32, src.tight_mask_16x16, src.shape_desc);
+    q.src_is_full_opaque =
+        src.is_opaque || src.fill_ratio >= kFullOpaqueFillThreshold;
+    q.src_archetype =
+        q.src_meta ? q.src_meta->archetype
+                   : (q.src_is_full_opaque ? ItemArchetype::FullGround
+                                           : ItemArchetype::WorldProp);
+    q.pure_visual = (tuning.match_mode == OklabMatchMode::PureVisual);
+    q.effective_affinity_strength =
+        q.pure_visual
+            ? 0.0
+            : (std::isfinite(tuning.class_affinity_strength)
+                   ? std::clamp<double>(tuning.class_affinity_strength, 0.0, 1.5)
+                   : 1.0);
+    q.name_weight =
+        (!q.pure_visual && q.src_meta && q.src_meta->name_token_count > 0u)
+            ? kNameBonusWeight
+            : 0.0;
+
+    double base_color_w =
+        defaultArchetypeColorWeight(q.src_archetype, q.src_is_full_opaque);
+    if (tuning.match_mode == OklabMatchMode::Shape) {
+        base_color_w = 0.0;
+    } else if (tuning.match_mode == OklabMatchMode::ColorPalette) {
+        base_color_w = q.src_is_full_opaque ? 0.82 : 0.78;
+    }
+
+    const double bias =
+        std::isfinite(tuning.color_shape_bias)
+            ? std::clamp<double>(tuning.color_shape_bias, -1.0, 1.0)
+            : 0.0;
+    double w_color = base_color_w;
+    if (bias > 0.0) {
+        w_color = base_color_w + bias * (1.0 - base_color_w);
+    } else if (bias < 0.0) {
+        w_color = base_color_w * (1.0 + bias);
+    }
+    q.w_color = std::clamp(w_color, 0.0, 1.0);
+    q.w_shape = 1.0 - q.w_color;
+    return q;
+}
+
+VisualCandidateScore scoreOklabCandidate(
+    const PreparedVisualQuery& prepared,
+    const VisualIndexEntrySnapshot& tgt,
     const SmartMetaEntry* tgt_meta,
-    const Domain::Replace::OklabTuningParams& tuning) noexcept {
-    if (profile == Domain::Replace::SimilarityProfile::ReduxClassic) {
+    double min_score) noexcept {
+    VisualCandidateScore out;
+    if (!prepared.src_entry) {
+        return out;
+    }
+    const VisualIndexEntrySnapshot& src = *prepared.src_entry;
+    const bool tgt_is_full_opaque =
+        tgt.is_opaque || tgt.fill_ratio >= kFullOpaqueFillThreshold;
+    const bool has_meta =
+        prepared.src_meta != nullptr && tgt_meta != nullptr && tgt_meta->valid;
+
+    out.tgt_archetype =
+        has_meta ? tgt_meta->archetype
+                 : (tgt_is_full_opaque ? ItemArchetype::FullGround
+                                       : ItemArchetype::WorldProp);
+
+    double m_domain = 1.0;
+    if (has_meta) {
+        m_domain = computeSoftDomainAffinity(
+            *prepared.src_meta, *tgt_meta,
+            src.tile_width, src.tile_height, tgt.tile_width, tgt.tile_height,
+            prepared.effective_affinity_strength);
+        out.class_tier = computeClassTier(*prepared.src_meta, *tgt_meta);
+    } else {
+        out.class_tier = (prepared.src_archetype == out.tgt_archetype) ? 0u : 3u;
+    }
+
+    // Soft full-opaque vs sparse-transparent compatibility (never a hard 0 cliff).
+    if (!prepared.pure_visual && prepared.effective_affinity_strength > 1e-6 &&
+        (prepared.src_is_full_opaque != tgt_is_full_opaque) &&
+        prepared.w_color < 0.70) {
+        const double fill_gap = std::abs(static_cast<double>(src.fill_ratio) -
+                                         static_cast<double>(tgt.fill_ratio));
+        const double op_m = std::clamp(1.0 - 0.55 * fill_gap, 0.45, 1.0);
+        m_domain = std::clamp(
+            m_domain * std::pow(op_m, prepared.effective_affinity_strength),
+            0.15, 1.0);
+    }
+    out.m_domain = m_domain;
+
+    // Early O(1) upper-bound prune before visual computation.
+    if (min_score > 0.0 && (m_domain + prepared.name_weight) < min_score - 1e-9) {
+        return out;
+    }
+
+    double s_shape = 0.0;
+    if (prepared.src_is_full_opaque && tgt_is_full_opaque) {
+        const double s_ahash = calibratedHamming64(src.a_hash, tgt.a_hash);
+        const double s_dhash = calibratedHamming64(src.d_hash, tgt.d_hash);
+        const double mcc32 =
+            computeCanonicalMcc32(prepared.src_contour, tgt.canonical_mask_32x32);
+        s_shape = std::clamp(0.45 * s_ahash + 0.35 * s_dhash + 0.20 * mcc32,
+                             0.0, 1.0);
+    } else {
+        const double gate_desc =
+            computeShapeDescriptorCompatibility(src.shape_desc, tgt.shape_desc);
+        const double mcc32 =
+            computeCanonicalMcc32(prepared.src_contour, tgt.canonical_mask_32x32);
+        const float tgt_seam_max =
+            maxSeamlessEdgeFraction(tgt.shape_desc.seamless_edge_nsew);
+        const double w_canvas = adaptiveCanvasWeight(
+            prepared.src_archetype, prepared.src_contour.seamless_edge_max,
+            tgt_seam_max);
+        const double t16_mcc =
+            (w_canvas < 0.999)
+                ? computeTightMcc16(src.tight_mask_16x16,
+                                    prepared.src_contour.tight_ones,
+                                    tgt.tight_mask_16x16)
+                : 0.0;
+        const double s_dhash = calibratedHamming64(src.d_hash, tgt.d_hash);
+
+        // Stage-A prune before on-the-fly Con32_1px and sparse OKLab merge.
+        if (min_score > 0.0) {
+            const double s_canvas_ub = 0.50 * mcc32 + 0.50;
+            const double s_shape_ub =
+                (0.85 * (w_canvas * s_canvas_ub + (1.0 - w_canvas) * t16_mcc) +
+                 0.15 * s_dhash) * gate_desc;
+            const double s_vis_ub =
+                prepared.w_shape * std::min(1.0, s_shape_ub) + prepared.w_color;
+            if ((s_vis_ub * m_domain + prepared.name_weight) < min_score - 1e-9) {
+                return out;
+            }
+        }
+
+        const double con32_cal = computeContourDice32Calibrated(
+            prepared.src_contour, tgt.canonical_mask_32x32);
+        const double s_canvas = 0.50 * mcc32 + 0.50 * con32_cal;
+        const double s_geo = w_canvas * s_canvas + (1.0 - w_canvas) * t16_mcc;
+        s_shape = std::clamp((0.85 * s_geo + 0.15 * s_dhash) * gate_desc,
+                             0.0, 1.0);
+    }
+
+    if (min_score > 0.0 &&
+        ((prepared.w_shape * s_shape + prepared.w_color) * m_domain +
+         prepared.name_weight) < min_score - 1e-9) {
+        return out;
+    }
+
+    const double s_color = computeColorSimilarity(src, tgt);
+    const double s_visual =
+        std::clamp(prepared.w_shape * s_shape + prepared.w_color * s_color,
+                   0.0, 1.0);
+    const double s_name =
+        has_meta ? computeSmartNameSimilarity(*prepared.src_meta, *tgt_meta) : 0.0;
+    const double s_stage1 =
+        std::clamp(s_visual * m_domain + prepared.name_weight * s_name,
+                   0.0, 1.0);
+
+    out.s_shape = s_shape;
+    out.s_color = s_color;
+    out.s_visual = s_visual;
+    out.s_name = s_name;
+    out.s_stage1 = s_stage1;
+    return out;
+}
+
+double scoreVisualCandidate(const VisualIndexEntrySnapshot& src,
+                            const VisualIndexEntrySnapshot& tgt,
+                            SimilarityProfile profile,
+                            double min_score,
+                            const SmartMetaEntry* src_meta,
+                            const SmartMetaEntry* tgt_meta,
+                            const OklabTuningParams& tuning) noexcept {
+    if (profile == SimilarityProfile::ReduxClassic) {
         return scoreReduxClassic(src, tgt, min_score);
     }
-    return scoreOklabHybrid(src, tgt, min_score, src_meta, tgt_meta, tuning);
+    OklabTuningParams effective = tuning;
+    if (profile != SimilarityProfile::Balanced &&
+        effective.match_mode == OklabMatchMode::Auto) {
+        effective.match_mode =
+            Domain::Replace::makeDefaultOklabTuningParams(profile).match_mode;
+    }
+    const PreparedVisualQuery prepared = prepareOklabQuery(src, src_meta, effective);
+    return scoreOklabCandidate(prepared, tgt, tgt_meta, min_score).s_stage1;
 }
 
 } // namespace MapEditor::Services::Replace

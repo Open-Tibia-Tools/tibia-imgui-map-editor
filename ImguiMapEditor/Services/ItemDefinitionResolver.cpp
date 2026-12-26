@@ -328,6 +328,16 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::MarketItem, dat.has_market_data);
   enableFlag(item, ItemFlag::LensHelp, dat.lens_help > 0);
 
+  if (dat.market_category > 0u &&
+      (datOwnsClassification || item.market_category == 0u)) {
+    item.market_category = static_cast<uint8_t>(
+        std::min<uint16_t>(dat.market_category, uint16_t{255u}));
+  }
+  if (!dat.market_name.empty() &&
+      (datOwnsClassification || item.market_name.empty())) {
+    item.market_name = dat.market_name;
+  }
+
   if (dat.is_writable && item.maxTextLen == 0) {
     item.maxTextLen = dat.max_text_length;
   }

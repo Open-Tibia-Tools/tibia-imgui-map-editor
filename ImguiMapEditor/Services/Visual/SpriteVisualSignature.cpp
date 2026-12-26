@@ -4,12 +4,22 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 namespace MapEditor::Services::Visual {
 namespace {
 
 constexpr uint8_t kAlphaThreshold = 32;
 constexpr uint8_t kTranslucentAlphaThreshold = 2;
+constexpr size_t kStackPixelLimit = 4096u; // Covers up to 64x64 with zero heap allocations
+
+struct OklabPixel {
+    float L = 0.0f;
+    float A = 0.0f;
+    float B = 0.0f;
+    uint8_t opaque = 0u;
+    uint8_t contour = 0u;
+};
 
 const std::array<float, 256>& srgbToLinearTable() noexcept {
     static const std::array<float, 256> kTable = []() {
@@ -40,10 +50,76 @@ inline void splatAxis(float u, size_t bins, size_t& i0, size_t& i1,
     frac = clamped - f;
 }
 
+inline void rgbToOklab(uint8_t r8, uint8_t g8, uint8_t b8,
+                       const std::array<float, 256>& lin_lut,
+                       float& out_L, float& out_A, float& out_B) noexcept {
+    const float r = lin_lut[r8];
+    const float g = lin_lut[g8];
+    const float b = lin_lut[b8];
+
+    const float l = std::cbrtf(0.4122214708f * r + 0.5363325363f * g +
+                               0.0514459929f * b);
+    const float m = std::cbrtf(0.2119034982f * r + 0.6806995451f * g +
+                               0.1073969566f * b);
+    const float s = std::cbrtf(0.0883024619f * r + 0.2817188376f * g +
+                               0.6299787005f * b);
+
+    out_L = 0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s;
+    out_A = 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s;
+    out_B = 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s;
+}
+
+inline void splatOklabPixel(std::array<float, SpriteVisualSignature::kColorBins>& hist,
+                            float L, float A, float B,
+                            float w_px, float chroma_range,
+                            float inv_two_chroma) noexcept {
+    size_t l0 = 0, l1 = 0, a0 = 0, a1 = 0, b0 = 0, b1 = 0;
+    float fl = 0.0f, fa = 0.0f, fb = 0.0f;
+    splatAxis(L, SpriteVisualSignature::kLBins, l0, l1, fl);
+    splatAxis((A + chroma_range) * inv_two_chroma,
+              SpriteVisualSignature::kABins, a0, a1, fa);
+    splatAxis((B + chroma_range) * inv_two_chroma,
+              SpriteVisualSignature::kBBins, b0, b1, fb);
+
+    const std::array<float, 2> wl{1.0f - fl, fl};
+    const std::array<float, 2> wa{1.0f - fa, fa};
+    const std::array<float, 2> wb{1.0f - fb, fb};
+    const std::array<size_t, 2> ls{l0, l1};
+    const std::array<size_t, 2> as{a0, a1};
+    const std::array<size_t, 2> bs{b0, b1};
+
+    for (size_t il = 0; il < 2; ++il) {
+        for (size_t ia = 0; ia < 2; ++ia) {
+            for (size_t ib = 0; ib < 2; ++ib) {
+                hist[colorBinIndex(ls[il], as[ia], bs[ib])] +=
+                    w_px * wl[il] * wa[ia] * wb[ib];
+            }
+        }
+    }
+}
+
+[[nodiscard]] inline float computeShadowWeight(float L,
+                                               float dark_ramp_end,
+                                               float dark_min_weight) noexcept {
+    if (L >= dark_ramp_end) {
+        return 1.0f;
+    }
+    const float ramp_start = dark_ramp_end * 0.5f;
+    const float span = std::max(1e-4f, dark_ramp_end - ramp_start);
+    const float t = std::clamp((L - ramp_start) / span, 0.0f, 1.0f);
+    return dark_min_weight + (1.0f - dark_min_weight) * t;
+}
+
 } // namespace
 
 SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
     uint16_t width, uint16_t height, std::span<const uint8_t> rgba) {
+    return computeFromRgba(width, height, rgba, VisualSignatureOptions{});
+}
+
+SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
+    uint16_t width, uint16_t height, std::span<const uint8_t> rgba,
+    const VisualSignatureOptions& opts) {
     SpriteVisualSignature sig;
     if (width == 0 || height == 0) {
         return sig;
@@ -71,54 +147,164 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
                                       : kTranslucentAlphaThreshold;
 
     const auto& lin_lut = srgbToLinearTable();
+    const float chroma_range =
+        (std::isfinite(opts.chroma_range) && opts.chroma_range > 1e-4f)
+            ? opts.chroma_range
+            : 0.16f;
+    const float inv_two_chroma = 1.0f / (2.0f * chroma_range);
+    const float dark_ramp_end =
+        std::isfinite(opts.dark_ramp_end)
+            ? std::clamp(opts.dark_ramp_end, 0.0f, 1.0f)
+            : 0.08f;
+    const float dark_min_weight =
+        std::isfinite(opts.dark_min_weight)
+            ? std::clamp(opts.dark_min_weight, 0.0f, 1.0f)
+            : 0.0f;
+
     float total_color_w = 0.0f;
 
-    for (size_t i = 0; i < pixel_count; ++i) {
-        const size_t off = i * 4u;
-        if (rgba[off + 3u] <= alpha_thresh) {
-            continue;
+    if (!opts.strip_dark_outline) {
+        const bool use_legacy_weight =
+            (dark_ramp_end <= 0.0801f && dark_min_weight <= 1e-6f);
+        for (size_t i = 0; i < pixel_count; ++i) {
+            const size_t off = i * 4u;
+            if (rgba[off + 3u] <= alpha_thresh) {
+                continue;
+            }
+
+            float L = 0.0f, A = 0.0f, B = 0.0f;
+            rgbToOklab(rgba[off + 0u], rgba[off + 1u], rgba[off + 2u],
+                       lin_lut, L, A, B);
+
+            const float w_px =
+                use_legacy_weight
+                    ? ((L < 0.08f) ? 0.15f : 1.0f)
+                    : computeShadowWeight(L, dark_ramp_end, dark_min_weight);
+            if (w_px <= 0.0f) {
+                continue;
+            }
+            total_color_w += w_px;
+            splatOklabPixel(sig.color_hist, L, A, B, w_px,
+                            chroma_range, inv_two_chroma);
+        }
+    } else {
+        std::array<OklabPixel, kStackPixelLimit> stack_buf{};
+        std::vector<OklabPixel> heap_buf;
+        OklabPixel* px = stack_buf.data();
+        if (pixel_count > kStackPixelLimit) {
+            heap_buf.resize(pixel_count);
+            px = heap_buf.data();
         }
 
-        const float r = lin_lut[rgba[off + 0u]];
-        const float g = lin_lut[rgba[off + 1u]];
-        const float b = lin_lut[rgba[off + 2u]];
+        const int w = static_cast<int>(width);
+        const int h = static_cast<int>(height);
+        for (size_t i = 0; i < pixel_count; ++i) {
+            const size_t off = i * 4u;
+            if (rgba[off + 3u] <= alpha_thresh) {
+                px[i] = OklabPixel{};
+                continue;
+            }
+            px[i].opaque = 1u;
+            px[i].contour = 0u;
+            rgbToOklab(rgba[off + 0u], rgba[off + 1u], rgba[off + 2u],
+                       lin_lut, px[i].L, px[i].A, px[i].B);
+        }
 
-        const float l = std::cbrtf(0.4122214708f * r + 0.5363325363f * g +
-                                   0.0514459929f * b);
-        const float m = std::cbrtf(0.2119034982f * r + 0.6806995451f * g +
-                                   0.1073969566f * b);
-        const float s = std::cbrtf(0.0883024619f * r + 0.2817188376f * g +
-                                   0.6299787005f * b);
+        float interior_L_sum = 0.0f;
+        uint32_t interior_count = 0u;
+        float all_L_sum = 0.0f;
+        uint32_t all_count = 0u;
 
-        const float L =
-            0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s;
-        const float A =
-            1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s;
-        const float B =
-            0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s;
-
-        const float w_px = (L < 0.08f) ? 0.15f : 1.0f;
-        total_color_w += w_px;
-
-        size_t l0 = 0, l1 = 0, a0 = 0, a1 = 0, b0 = 0, b1 = 0;
-        float fl = 0.0f, fa = 0.0f, fb = 0.0f;
-        splatAxis(L, kLBins, l0, l1, fl);
-        splatAxis((A + 0.16f) / 0.32f, kABins, a0, a1, fa);
-        splatAxis((B + 0.16f) / 0.32f, kBBins, b0, b1, fb);
-
-        const std::array<float, 2> wl{1.0f - fl, fl};
-        const std::array<float, 2> wa{1.0f - fa, fa};
-        const std::array<float, 2> wb{1.0f - fb, fb};
-        const std::array<size_t, 2> ls{l0, l1};
-        const std::array<size_t, 2> as{a0, a1};
-        const std::array<size_t, 2> bs{b0, b1};
-
-        for (size_t il = 0; il < 2; ++il) {
-            for (size_t ia = 0; ia < 2; ++ia) {
-                for (size_t ib = 0; ib < 2; ++ib) {
-                    sig.color_hist[colorBinIndex(ls[il], as[ia], bs[ib])] +=
-                        w_px * wl[il] * wa[ia] * wb[ib];
+        for (int y = 0; y < h; ++y) {
+            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = row + static_cast<size_t>(x);
+                if (!px[idx].opaque) {
+                    continue;
                 }
+                all_L_sum += px[idx].L;
+                ++all_count;
+                const bool on_edge = (x == 0 || x == w - 1 || y == 0 || y == h - 1);
+                const bool has_trans_nbr =
+                    on_edge ||
+                    !px[idx - 1u].opaque ||
+                    !px[idx + 1u].opaque ||
+                    !px[idx - static_cast<size_t>(w)].opaque ||
+                    !px[idx + static_cast<size_t>(w)].opaque;
+                if (has_trans_nbr) {
+                    px[idx].contour = 1u;
+                } else {
+                    interior_L_sum += px[idx].L;
+                    ++interior_count;
+                }
+            }
+        }
+
+        const float mean_interior_L =
+            interior_count > 0u
+                ? (interior_L_sum / static_cast<float>(interior_count))
+                : (all_count > 0u ? (all_L_sum / static_cast<float>(all_count)) : 0.0f);
+
+        for (int y = 0; y < h; ++y) {
+            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = row + static_cast<size_t>(x);
+                const OklabPixel& cur = px[idx];
+                if (!cur.opaque) {
+                    continue;
+                }
+
+                bool is_dark_ink = false;
+                if (cur.contour && cur.L < 0.28f) {
+                    float max_int_L = -1.0f;
+                    bool has_int_nbr = false;
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        const int ny = y + dy;
+                        if (ny < 0 || ny >= h) continue;
+                        const size_t nrow =
+                            static_cast<size_t>(ny) * static_cast<size_t>(w);
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            if (dx == 0 && dy == 0) continue;
+                            const int nx = x + dx;
+                            if (nx < 0 || nx >= w) continue;
+                            const OklabPixel& nbr = px[nrow + static_cast<size_t>(nx)];
+                            if (nbr.opaque && !nbr.contour) {
+                                has_int_nbr = true;
+                                if (nbr.L > max_int_L) {
+                                    max_int_L = nbr.L;
+                                }
+                            }
+                        }
+                    }
+                    is_dark_ink =
+                        (has_int_nbr && (cur.L + 0.08f < max_int_L)) ||
+                        (cur.L < 0.15f && mean_interior_L > 0.30f);
+                }
+
+                if (is_dark_ink) {
+                    continue;
+                }
+
+                const float w_px =
+                    computeShadowWeight(cur.L, dark_ramp_end, dark_min_weight);
+                if (w_px <= 0.0f) {
+                    continue;
+                }
+                total_color_w += w_px;
+                splatOklabPixel(sig.color_hist, cur.L, cur.A, cur.B, w_px,
+                                chroma_range, inv_two_chroma);
+            }
+        }
+
+        // Guard against pure pitch-black contour-only sprites producing empty histograms.
+        if (total_color_w <= 1e-6f && all_count > 0u) {
+            sig.color_hist.fill(0.0f);
+            total_color_w = 0.0f;
+            for (size_t i = 0; i < pixel_count; ++i) {
+                if (!px[i].opaque) continue;
+                total_color_w += 1.0f;
+                splatOklabPixel(sig.color_hist, px[i].L, px[i].A, px[i].B, 1.0f,
+                                chroma_range, inv_two_chroma);
             }
         }
     }

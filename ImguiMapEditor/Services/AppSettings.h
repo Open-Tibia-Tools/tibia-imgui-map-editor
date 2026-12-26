@@ -81,20 +81,39 @@ normalizeReplaceToolTileSize(int tileSize) noexcept {
 }
 
 [[nodiscard]] constexpr int
-normalizeReplaceToolOklabProfile(int profile) noexcept {
-  // Matches Domain::Replace::SimilarityProfile: Balanced=1, ColorPalette=2,
-  // ShapeOnly=3 (default Balanced=1).
-  if (profile >= 1 && profile <= 3) {
-    return profile;
+normalizeReplaceToolOklabMatchMode(int mode) noexcept {
+  // Matches Domain::Replace::OklabMatchMode: Auto=0, Shape=1, ColorPalette=2,
+  // PureVisual=3.
+  if (mode >= 0 && mode <= 3) {
+    return mode;
   }
-  return 1;
+  return 0;
 }
 
 [[nodiscard]] constexpr int
-normalizeReplaceToolOklabFilterMode(int mode) noexcept {
+normalizeReplaceToolOklabSortMode(int mode) noexcept {
+  // Matches Domain::Replace::OklabSortMode: BestMatch=0, Color=1, Shape=2,
+  // SameClassFirst=3, SimilarName=4.
+  if (mode >= 0 && mode <= 4) {
+    return mode;
+  }
+  return 0;
+}
+
+[[nodiscard]] constexpr int
+normalizeReplaceToolOklabHardFilter(int mode) noexcept {
   // Matches Domain::Replace::SuggestionFilterMode: None=0, Similar=1, Exact=2.
   if (mode >= 0 && mode <= 2) {
     return mode;
+  }
+  return 0;
+}
+
+[[nodiscard]] constexpr int
+normalizeReplaceToolOklabBadgeMetric(int metric) noexcept {
+  // Matches Domain::Replace::OklabBadgeMetric: ActiveSort=0, OverallMatch=1.
+  if (metric >= 0 && metric <= 1) {
+    return metric;
   }
   return 0;
 }
@@ -110,8 +129,10 @@ struct ReplaceToolSettings {
   static constexpr float MIN_WINDOW_HEIGHT = 520.0f;
   static constexpr int DEFAULT_TILE_SIZE = 32;
   static constexpr int DEFAULT_GRID_SPACING = 4;
-  static constexpr int DEFAULT_OKLAB_PROFILE = 1;     // Balanced
-  static constexpr int DEFAULT_OKLAB_FILTER_MODE = 0; // None
+  static constexpr int DEFAULT_OKLAB_MATCH_MODE = 0;   // Auto
+  static constexpr int DEFAULT_OKLAB_SORT_MODE = 0;    // BestMatch
+  static constexpr int DEFAULT_OKLAB_HARD_FILTER = 0;  // None
+  static constexpr int DEFAULT_OKLAB_BADGE_METRIC = 0; // ActiveSort
 
   float window_width = DEFAULT_WINDOW_WIDTH;
   float window_height = DEFAULT_WINDOW_HEIGHT;
@@ -126,8 +147,10 @@ struct ReplaceToolSettings {
   bool suggestions_show_labels = false;
   bool suggestions_show_brush_indicator = true;
   bool show_similarity_scores = true;
-  int oklab_profile = DEFAULT_OKLAB_PROFILE;
-  int oklab_filter_mode = DEFAULT_OKLAB_FILTER_MODE;
+  int oklab_match_mode = DEFAULT_OKLAB_MATCH_MODE;
+  int oklab_sort_mode = DEFAULT_OKLAB_SORT_MODE;
+  int oklab_hard_filter = DEFAULT_OKLAB_HARD_FILTER;
+  int oklab_badge_metric = DEFAULT_OKLAB_BADGE_METRIC;
   bool strict_door_matching = false;
 };
 

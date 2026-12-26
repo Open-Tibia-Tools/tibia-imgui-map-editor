@@ -252,6 +252,8 @@ public:
 
   // Market/Store properties
   uint16_t wareId = 0;
+  uint8_t market_category = 0;
+  std::string market_name;
 
   // Writeable properties (RME-compatible from items.json)
   uint16_t maxTextLen = 0; 

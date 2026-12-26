@@ -30,6 +30,9 @@ namespace MapEditor::Services {
 class ClientDataService;
 class SpriteManager;
 class TechnicalItemRegistry;
+namespace Replace {
+class VisualSimilarityService;
+} // namespace Replace
 } // namespace MapEditor::Services
 
 namespace MapEditor::UI::Dialogs {
@@ -100,6 +103,107 @@ using ReplaceDialogViewSettings = Services::ReplaceToolSettings;
     return size;
   }
   return 32;
+}
+
+// ============================================================================
+// OKLab Hybrid V2 (Wariant B) Shared Helpers & Labels
+// ============================================================================
+
+[[nodiscard]] constexpr Domain::Replace::OklabTuningParams
+applyOklabMatchModeChange(Domain::Replace::OklabTuningParams params,
+                          Domain::Replace::OklabMatchMode next_mode) noexcept {
+  const auto prev_mode = params.match_mode;
+  params.match_mode = next_mode;
+  params.color_shape_bias = 0.0f;
+  if (next_mode == Domain::Replace::OklabMatchMode::PureVisual) {
+    params.class_affinity_strength = 0.0f;
+  } else if (prev_mode == Domain::Replace::OklabMatchMode::PureVisual &&
+             params.class_affinity_strength <= 1e-6f) {
+    params.class_affinity_strength = 1.0f;
+  }
+  return params;
+}
+
+[[nodiscard]] constexpr bool hasNonDefaultOklabTuning(
+    const Domain::Replace::OklabTuningParams &params) noexcept {
+  const auto def =
+      Domain::Replace::makeDefaultOklabTuningParams(params.match_mode);
+  const auto differs = [](float a, float b) noexcept {
+    const float d = a - b;
+    return d > 1e-4f || d < -1e-4f;
+  };
+  return differs(params.min_score, def.min_score) ||
+         differs(params.class_affinity_strength, def.class_affinity_strength) ||
+         differs(params.rerank_gate_ratio, def.rerank_gate_ratio) ||
+         differs(params.color_shape_bias, def.color_shape_bias) ||
+         params.badge_metric != def.badge_metric ||
+         params.hard_filter != def.hard_filter;
+}
+
+template <typename EnumT> struct OklabOptionDescriptor {
+  EnumT value{};
+  const char *label = "";
+  const char *tooltip = "";
+};
+
+inline constexpr std::array<
+    OklabOptionDescriptor<Domain::Replace::OklabMatchMode>, 4>
+    kOklabMatchModeOptions{{
+        {Domain::Replace::OklabMatchMode::Auto, "Auto (Smart)",
+         "Archetype-aware visual retrieval with soft class affinity"},
+        {Domain::Replace::OklabMatchMode::Shape, "Shape",
+         "Prioritize silhouette, contour, and structural geometry"},
+        {Domain::Replace::OklabMatchMode::ColorPalette, "Color Palette",
+         "Prioritize OKLab color palette similarity"},
+        {Domain::Replace::OklabMatchMode::PureVisual, "Pure Visual",
+         "Pure visual matching with 0% class affinity"},
+    }};
+
+inline constexpr std::array<
+    OklabOptionDescriptor<Domain::Replace::OklabSortMode>, 5>
+    kOklabSortModeOptions{{
+        {Domain::Replace::OklabSortMode::BestMatch, "Best Match",
+         "Combined Stage-1 visual and soft class ranking"},
+        {Domain::Replace::OklabSortMode::Color, "Color",
+         "Instant Stage-2 re-rank by OKLab color within the Primary Gate"},
+        {Domain::Replace::OklabSortMode::Shape, "Shape",
+         "Instant Stage-2 re-rank by shape & contour within the Primary Gate"},
+        {Domain::Replace::OklabSortMode::SameClassFirst, "Same Class First",
+         "Instant Stage-2 re-rank placing matching item classes first (visual floor 38%)"},
+        {Domain::Replace::OklabSortMode::SimilarName, "Similar Name",
+         "Instant Stage-2 re-rank boosting shared item name tokens"},
+    }};
+
+[[nodiscard]] constexpr const char *
+oklabMatchModeLabel(Domain::Replace::OklabMatchMode mode) noexcept {
+  for (const auto &opt : kOklabMatchModeOptions) {
+    if (opt.value == mode) return opt.label;
+  }
+  return kOklabMatchModeOptions[0].label;
+}
+
+[[nodiscard]] constexpr const char *
+oklabMatchModeTooltip(Domain::Replace::OklabMatchMode mode) noexcept {
+  for (const auto &opt : kOklabMatchModeOptions) {
+    if (opt.value == mode) return opt.tooltip;
+  }
+  return kOklabMatchModeOptions[0].tooltip;
+}
+
+[[nodiscard]] constexpr const char *
+oklabSortModeLabel(Domain::Replace::OklabSortMode mode) noexcept {
+  for (const auto &opt : kOklabSortModeOptions) {
+    if (opt.value == mode) return opt.label;
+  }
+  return kOklabSortModeOptions[0].label;
+}
+
+[[nodiscard]] constexpr const char *
+oklabSortModeTooltip(Domain::Replace::OklabSortMode mode) noexcept {
+  for (const auto &opt : kOklabSortModeOptions) {
+    if (opt.value == mode) return opt.tooltip;
+  }
+  return kOklabSortModeOptions[0].tooltip;
 }
 
 // ============================================================================
@@ -203,15 +307,9 @@ struct AutoMatchBrushAction {
   Domain::Replace::AutoMatchOptions options{};
 };
 
-// Suggestions (Base + P01 + P08)
-struct ChangeOklabProfileAction {
-  Domain::Replace::SimilarityProfile profile =
-      Domain::Replace::SimilarityProfile::Balanced;
-};
-
-struct ChangeOklabFilterAction {
-  Domain::Replace::SuggestionFilterMode filter_mode =
-      Domain::Replace::SuggestionFilterMode::None;
+// Suggestions (Base + P01 + P08 OKLab Hybrid V2)
+struct UpdateOklabTuningAction {
+  Domain::Replace::OklabTuningParams params{};
 };
 
 struct ToggleOklabTuningDialogAction {};
@@ -266,8 +364,8 @@ using ReplaceDialogAction = std::variant<
     BeginChanceScrubAction, LiveChanceScrubAction, CommitChancePopoverAction,
     ApplyBrushWeightsAction, DistributeEvenlyAction, RuleUndoAction,
     RuleRedoAction, ClearAllRulesRequestedAction, AutoMatchBrushAction,
-    ChangeOklabProfileAction, ChangeOklabFilterAction,
-    ToggleOklabTuningDialogAction, SaveActiveRuleSetAction,
+    UpdateOklabTuningAction, ToggleOklabTuningDialogAction,
+    SaveActiveRuleSetAction,
     OpenSaveAsDialogAction, LoadRuleSetAction, OpenRenameDialogAction,
     DeleteRuleSetRequestedAction, ChangeScopeAction,
     TriggerManualDryRunCountAction, ToggleLivePreviewAction,
@@ -288,6 +386,7 @@ struct ReplaceDialogRenderContext {
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Brushes::BrushRegistry *brush_registry = nullptr;
+  const Services::Replace::VisualSimilarityService *visual_similarity = nullptr;
   uint64_t catalog_epoch = 0u;
   uint64_t brush_epoch = 0u;
 
@@ -303,10 +402,7 @@ struct ReplaceDialogRenderContext {
   std::span<const Domain::Replace::SimilarItemMatch> suggestions_similar{};
   std::span<const Domain::Replace::SimilarItemMatch> suggestions_exact{};
   std::span<const Domain::Replace::SimilarItemMatch> oklab_hybrid_results{};
-  Domain::Replace::SimilarityProfile oklab_profile =
-      Domain::Replace::SimilarityProfile::Balanced;
-  Domain::Replace::SuggestionFilterMode oklab_filter_mode =
-      Domain::Replace::SuggestionFilterMode::None;
+  Domain::Replace::OklabTuningParams oklab_tuning{};
   bool oklab_tuning_open = false;
   Domain::Replace::VisualIndexingProgress indexing_progress{};
 

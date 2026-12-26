@@ -80,26 +80,18 @@ public:
   explicit MockSpriteSource(std::shared_ptr<State> s = nullptr)
       : state_(s ? std::move(s) : std::make_shared<State>()) {}
   State &state() noexcept { return *state_; }
-  void setSprite(uint32_t id, IO::DecodedSprite spr) {
-    state_->sprites[id] = std::move(spr);
-    state_->max_id = std::max(state_->max_id, id);
-  }
+  void setSprite(uint32_t id, IO::DecodedSprite spr) { state_->sprites[id] = std::move(spr); state_->max_id = std::max(state_->max_id, id); }
   uint32_t getSpriteCount() const override { return state_->max_id; }
   uint32_t getSignature() const override { return 0x42424242u; }
   bool isTransparent() const override { return true; }
   uint64_t getContentFingerprint() const noexcept override { return state_->fingerprint; }
   std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
     const auto it = state_->sprites.find(id);
-    return it == state_->sprites.end() ? std::pair<uint16_t, uint16_t>{32u, 32u}
-                                       : std::pair<uint16_t, uint16_t>{it->second.width, it->second.height};
+    return it == state_->sprites.end() ? std::pair<uint16_t, uint16_t>{32u, 32u} : std::pair<uint16_t, uint16_t>{it->second.width, it->second.height};
   }
   std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override { return fetch(id); }
-  std::optional<IO::DecodedSprite> loadDecodedSpriteUncached(uint32_t id) override {
-    state_->uncached_calls.fetch_add(1u, std::memory_order_relaxed); return fetch(id);
-  }
-  std::unique_ptr<IO::ISpriteSource> createThreadLocalReader() const override {
-    return std::make_unique<MockSpriteSource>(state_);
-  }
+  std::optional<IO::DecodedSprite> loadDecodedSpriteUncached(uint32_t id) override { state_->uncached_calls.fetch_add(1u, std::memory_order_relaxed); return fetch(id); }
+  std::unique_ptr<IO::ISpriteSource> createThreadLocalReader() const override { return std::make_unique<MockSpriteSource>(state_); }
 private:
   std::optional<IO::DecodedSprite> fetch(uint32_t id) const {
     if (state_->decode_delay.count() > 0) std::this_thread::sleep_for(state_->decode_delay);
@@ -109,13 +101,11 @@ private:
   std::shared_ptr<State> state_;
 };
 
-IO::DecodedSprite makeSprite(uint16_t w, uint16_t h,
-                             const std::function<std::array<uint8_t, 4>(int, int)> &fn) {
+IO::DecodedSprite makeSprite(uint16_t w, uint16_t h, const std::function<std::array<uint8_t, 4>(int, int)> &fn) {
   IO::DecodedSprite s{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, 0u)};
   for (int y = 0; y < h; ++y)
     for (int x = 0; x < w; ++x) {
-      const auto px = fn(x, y);
-      const size_t off = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
+      const auto px = fn(x, y); const size_t off = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
       for (size_t c = 0; c < 4u; ++c) s.rgba_data[off + c] = px[c];
     }
   return s;
@@ -125,8 +115,7 @@ IO::DecodedSprite makeSolidSprite(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 2
 }
 ItemType makeType(uint16_t id, ItemGroup group = ItemGroup::None, uint32_t spr = 0u,
                   ItemFlag flags = ItemFlag::None, int8_t top_order = 0) {
-  ItemType t; t.server_id = id; t.client_id = id + 1000u; t.group = group;
-  t.flags = flags; t.always_on_top_order = top_order;
+  ItemType t; t.server_id = id; t.client_id = id + 1000u; t.group = group; t.flags = flags; t.always_on_top_order = top_order;
   if (spr != 0u) t.sprite_ids = {spr};
   return t;
 }
@@ -499,63 +488,84 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
   sprites->setSprite(3u, makeSolidSprite(230u, 35u, 25u));
   auto makeL = [](uint8_t r, uint8_t g, uint8_t b) {
     return makeSprite(32u, 32u, [=](int x, int y) {
-      return ((x < 10 && y < 30) || (y >= 22 && x < 28))
-                 ? std::array<uint8_t, 4>{r, g, b, 255u}
-                 : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
+      return ((x < 10 && y < 30) || (y >= 22 && x < 28)) ? std::array<uint8_t, 4>{r, g, b, 255u} : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
     });
   };
   sprites->setSprite(4u, makeL(210u, 40u, 40u));
   sprites->setSprite(5u, makeL(40u, 210u, 220u));
-
+  sprites->setSprite(6u, makeSprite(32u, 32u, [](int x, int y) {
+    return (x >= 12 && x < 20 && y >= 4 && y < 28) ? std::array<uint8_t, 4>{205u, 45u, 45u, 255u} : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
+  }));
   ItemDefinitionStore store;
-  store.setItems({makeType(301, ItemGroup::Ground, 1u), makeType(302, ItemGroup::Ground, 2u),
-                  makeType(303, ItemGroup::Ground, 3u), makeType(304, ItemGroup::None, 4u),
-                  makeType(305, ItemGroup::None, 5u)});
+  auto mk = [](uint16_t id, ItemGroup g, uint32_t spr, ItemFlag fl, const char *name) {
+    ItemType t = makeType(id, g, spr, fl); t.name = name; return t;
+  };
+  store.setItems({mk(301, ItemGroup::Ground, 1u, ItemFlag::None, "grass tile"), mk(302, ItemGroup::Ground, 2u, ItemFlag::None, "lush grass"),
+                  mk(303, ItemGroup::Ground, 3u, ItemFlag::None, "lava floor"), mk(304, ItemGroup::None, 4u, ItemFlag::Pickupable, "ruby sword"),
+                  mk(305, ItemGroup::None, 5u, ItemFlag::Pickupable, "ice sword"), mk(306, ItemGroup::None, 6u, ItemFlag::Pickupable, "ruby vial"),
+                  mk(307, ItemGroup::None, 4u, ItemFlag::Unpassable, "red rock")});
 
-  FakeSession s1;
-  NullNotificationSink sink;
+  FakeSession s1; NullNotificationSink sink;
   auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites);
-  ctrl.open(1u);
-  ctrl.selectSuggestionSourceItem(1u, 301u);
-  waitUntilVisualReady(ctrl, 1u);
-
-  const auto *st = ctrl.findSessionState(1u);
-  const auto &sug = st->suggestions;
-  auto hasMatch = [](const std::vector<SimilarItemMatch> &v, uint16_t id) {
-    return std::any_of(v.begin(), v.end(), [id](const auto &m) { return m.item_id == id; });
+  ctrl.open(1u); ctrl.selectSuggestionSourceItem(1u, 301u); waitUntilVisualReady(ctrl, 1u);
+  const auto *st = ctrl.findSessionState(1u); const auto &sug = st->suggestions;
+  auto findMatch = [](const std::vector<SimilarItemMatch> &v, uint16_t id) -> const SimilarItemMatch * {
+    const auto it = std::find_if(v.begin(), v.end(), [id](const auto &m) { return m.item_id == id; });
+    return it != v.end() ? &(*it) : nullptr;
   };
   require(std::abs(st->oklab_tuning.min_score - static_cast<float>(kDefaultOklabMinScore)) < 1e-6f &&
-              sug.populated && hasMatch(sug.classic_none, 303u) &&
+              sug.populated && findMatch(sug.classic_none, 303u) != nullptr && !sug.classic_none.front().has_breakdown &&
               sug.oklab_hybrid.size() >= 2u && sug.oklab_hybrid.front().item_id == 302u &&
-              hasMatch(sug.oklab_hybrid, 303u) && sug.oklab_hybrid[0].score > sug.oklab_hybrid[1].score + 0.35f,
-          "P08 default min_score=15% must rank green 302 #1 above red 303 while Classic stays 55%");
+              sug.oklab_hybrid.front().has_breakdown && sug.oklab_hybrid[0].score > sug.oklab_hybrid[1].score + 0.30f,
+          "P08 default min_score=15% + has_breakdown=true on 4th tab vs Classic failed");
 
   const auto classic_snap = sug.classic_none;
-  OklabTuningParams strict_min = st->oklab_tuning;
-  strict_min.min_score = 0.60f;
+  OklabTuningParams strict_min = st->oklab_tuning; strict_min.min_score = 0.65f;
   ctrl.setOklabTuningParams(1u, strict_min);
-  require(sug.classic_none == classic_snap && sug.oklab_hybrid.size() == 1u &&
-              sug.oklab_hybrid.front().item_id == 302u && !hasMatch(sug.oklab_hybrid, 303u),
+  require(sug.classic_none == classic_snap && !sug.oklab_hybrid.empty() &&
+              sug.oklab_hybrid.front().item_id == 302u && !findMatch(sug.oklab_hybrid, 303u),
           "setOklabTuningParams must live-update 4th tab without recomputing classic tabs");
 
-  ctrl.setOklabProfile(1u, SimilarityProfile::ColorPalette);
-  require(sug.classic_none == classic_snap && st->oklab_tuning.opaque_color_weight == 70.0f &&
-              std::abs(st->oklab_tuning.min_score - 0.60f) < 1e-6f &&
-              !sug.oklab_hybrid.empty() && sug.oklab_hybrid.front().item_id == 302u,
-          "setOklabProfile must load ColorPalette preset weights while preserving min_score");
+  ctrl.setOklabTuningParams(1u, OklabTuningParams{}); ctrl.selectSuggestionSourceItem(1u, 304u);
+  const auto classic_304 = sug.classic_none;
+  const uint64_t s1_base = ctrl.getVisualSimilarityService().getStage1ComputeCount();
+  require(!sug.oklab_hybrid.empty() && std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
+                                                   [](const auto &m) { return m.has_breakdown; }),
+          "All 4th-tab Visual V2 results must expose has_breakdown=true");
 
-  ctrl.selectSuggestionSourceItem(1u, 304u);
-  ctrl.setOklabProfile(1u, SimilarityProfile::ShapeOnly);
-  require(hasMatch(sug.oklab_hybrid, 305u),
-          "ShapeOnly must match identical cyan L-shape 305 to red L-shape 304");
-  OklabTuningParams color_only = st->oklab_tuning;
-  color_only.trans_silhouette_weight = 0.0f; color_only.trans_color_weight = 100.0f;
-  color_only.trans_structure_weight = 0.0f; color_only.trans_attributes_weight = 0.0f;
-  color_only.min_score = 0.15f;
-  ctrl.setOklabTuningParams(1u, color_only);
-  require(!hasMatch(sug.oklab_hybrid, 305u),
-          "setOklabTuningParams(color=100, sil=0) must live-drop disjoint-color 305");
-  std::cout << "[PASS] P08 4th-tab OKLab Hybrid, 15% default & live tuning params\n";
+  // Stage-2 sort_mode / rerank_gate_ratio / badge_metric edits MUST hit Stage-1 cache!
+  OklabTuningParams s2 = st->oklab_tuning; s2.sort_mode = OklabSortMode::Color;
+  ctrl.setOklabTuningParams(1u, s2);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
+              sug.classic_none == classic_304 && !sug.oklab_hybrid.empty(),
+          "Stage-2 sort_mode=Color must NOT recompute Stage-1 or classic tabs");
+  s2.rerank_gate_ratio = 0.45f; ctrl.setOklabTuningParams(1u, s2);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base,
+          "Stage-2 rerank_gate_ratio must NOT recompute Stage-1");
+  s2.badge_metric = OklabBadgeMetric::OverallMatch; ctrl.setOklabTuningParams(1u, s2);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
+              std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
+                          [](const auto &m) { return std::abs(m.score - m.match_score) < 1e-5f; }),
+          "Stage-2 badge_metric=OverallMatch must hit cache and show match_score");
+  s2.sort_mode = OklabSortMode::Shape; s2.badge_metric = OklabBadgeMetric::ActiveSort;
+  ctrl.setOklabTuningParams(1u, s2);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
+              findMatch(sug.oklab_hybrid, 305u) != nullptr,
+          "Stage-2 sort_mode=Shape must hit cache and retain identical L-shape 305");
+
+  // Stage-1 match_mode / class_affinity_strength / hard_filter trigger fresh retrieval.
+  ctrl.setOklabTuningParams(1u, makeDefaultOklabTuningParams(OklabMatchMode::PureVisual));
+  const auto *m307_pure = findMatch(sug.oklab_hybrid, 307u);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base + 1u &&
+              m307_pure != nullptr && m307_pure->affinity_multiplier >= 0.99f,
+          "PureVisual (affinity=0) must recompute Stage-1 with 1.0x cross-class affinity");
+  OklabTuningParams filtered{}; filtered.hard_filter = SuggestionFilterMode::Exact;
+  ctrl.setOklabTuningParams(1u, filtered);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base + 2u &&
+              sug.classic_none == classic_304 && findMatch(sug.oklab_hybrid, 305u) != nullptr &&
+              findMatch(sug.oklab_hybrid, 307u) == nullptr,
+          "hard_filter=Exact must filter cross-flag item 307 while keeping Pickupable 305");
+  std::cout << "[PASS] P08 Visual V2 Stage-1/Stage-2 caching, breakdown & live tuning\n";
 }
 
 void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
@@ -687,45 +697,43 @@ void testAppSettingsReplaceToolRoundTrip() {
   const auto cfg_path = tmp.path / "config.toml";
   AppSettings saved;
   require(saved.replaceTool.window_width == 1400.0f && saved.replaceTool.window_height == 850.0f &&
-              saved.replaceTool.show_similarity_scores && saved.replaceTool.oklab_profile == 1 &&
-              saved.replaceTool.oklab_filter_mode == 0 && !saved.replaceTool.strict_door_matching,
+              saved.replaceTool.show_similarity_scores && saved.replaceTool.oklab_match_mode == 0 &&
+              saved.replaceTool.oklab_sort_mode == 0 && saved.replaceTool.oklab_hard_filter == 0 &&
+              saved.replaceTool.oklab_badge_metric == 0 && !saved.replaceTool.strict_door_matching,
           "ReplaceToolSettings defaults mismatch");
-  saved.replaceTool = {.window_width = 1280.0f, .window_height = 720.0f,
-                       .library_tile_size = 48, .library_grid_spacing = 6,
-                       .library_show_labels = true, .library_show_brush_indicator = false,
-                       .rule_icon_size = 64, .rule_show_labels = true,
-                       .suggestions_tile_size = 48, .suggestions_grid_spacing = 2,
-                       .suggestions_show_labels = true, .suggestions_show_brush_indicator = false,
-                       .show_similarity_scores = false, .oklab_profile = 2,
-                       .oklab_filter_mode = 2, .strict_door_matching = true};
+  saved.replaceTool = {.window_width = 1280.0f, .window_height = 720.0f, .library_tile_size = 48,
+                       .library_grid_spacing = 6, .library_show_labels = true, .library_show_brush_indicator = false,
+                       .rule_icon_size = 64, .rule_show_labels = true, .suggestions_tile_size = 48,
+                       .suggestions_grid_spacing = 2, .suggestions_show_labels = true, .suggestions_show_brush_indicator = false,
+                       .show_similarity_scores = false, .oklab_match_mode = 2, .oklab_sort_mode = 3,
+                       .oklab_hard_filter = 1, .oklab_badge_metric = 1, .strict_door_matching = true};
+  { ConfigService cfg; cfg.setConfigPath(cfg_path); saved.saveToConfig(cfg); require(cfg.save(), "ConfigService::save failed"); }
   {
-    ConfigService cfg; cfg.setConfigPath(cfg_path);
-    saved.saveToConfig(cfg); require(cfg.save(), "ConfigService::save failed");
-  }
-  {
-    ConfigService cfg; cfg.setConfigPath(cfg_path);
-    require(cfg.load(), "ConfigService::load failed");
-    AppSettings loaded; loaded.loadFromConfig(cfg);
-    const auto &r = loaded.replaceTool;
-    require(r.window_width == 1280.0f && r.window_height == 720.0f && r.library_tile_size == 48 &&
-                r.library_grid_spacing == 6 && r.library_show_labels && !r.library_show_brush_indicator &&
-                r.rule_icon_size == 64 && r.rule_show_labels && r.suggestions_tile_size == 48 &&
-                r.suggestions_grid_spacing == 2 && r.suggestions_show_labels &&
-                !r.suggestions_show_brush_indicator && !r.show_similarity_scores &&
-                r.oklab_profile == 2 && r.oklab_filter_mode == 2 && r.strict_door_matching,
+    ConfigService cfg; cfg.setConfigPath(cfg_path); require(cfg.load(), "ConfigService::load failed");
+    AppSettings loaded; loaded.loadFromConfig(cfg); const auto &r = loaded.replaceTool;
+    require(r.window_width == 1280.0f && r.window_height == 720.0f && r.library_tile_size == 48 && r.library_grid_spacing == 6 &&
+                r.library_show_labels && !r.library_show_brush_indicator && r.rule_icon_size == 64 && r.rule_show_labels &&
+                r.suggestions_tile_size == 48 && r.suggestions_grid_spacing == 2 && r.suggestions_show_labels &&
+                !r.suggestions_show_brush_indicator && !r.show_similarity_scores && r.oklab_match_mode == 2 &&
+                r.oklab_sort_mode == 3 && r.oklab_hard_filter == 1 && r.oklab_badge_metric == 1 && r.strict_door_matching,
             "ReplaceToolSettings round-trip mismatch");
   }
   ConfigService cfg; cfg.setConfigPath(tmp.path / "clamped.toml");
   cfg.set("replace_tool.window_width", 100.0); cfg.set("replace_tool.window_height", std::numeric_limits<double>::quiet_NaN());
-  cfg.set("replace_tool.oklab_profile", 99); cfg.set("replace_tool.oklab_filter_mode", -5);
-  cfg.set("replace_tool.library_tile_size", 777);
+  cfg.set("replace_tool.oklab_match_mode", 99); cfg.set("replace_tool.oklab_sort_mode", -5);
+  cfg.set("replace_tool.oklab_hard_filter", 9); cfg.set("replace_tool.oklab_badge_metric", 4); cfg.set("replace_tool.library_tile_size", 777);
   AppSettings c; c.loadFromConfig(cfg);
   require(c.replaceTool.window_width == ReplaceToolSettings::MIN_WINDOW_WIDTH &&
               c.replaceTool.window_height == ReplaceToolSettings::DEFAULT_WINDOW_HEIGHT &&
-              c.replaceTool.oklab_profile == 1 && c.replaceTool.oklab_filter_mode == 0 &&
-              c.replaceTool.library_tile_size == 32,
+              c.replaceTool.oklab_match_mode == 0 && c.replaceTool.oklab_sort_mode == 0 &&
+              c.replaceTool.oklab_hard_filter == 0 && c.replaceTool.oklab_badge_metric == 0 && c.replaceTool.library_tile_size == 32,
           "ReplaceToolSettings clamping failed");
-  std::cout << "[PASS] AppSettings [replace_tool] round-trip & clamping\n";
+  ConfigService legacy; legacy.setConfigPath(tmp.path / "legacy.toml");
+  legacy.set("replace_tool.oklab_profile", 3); legacy.set("replace_tool.oklab_filter_mode", 2);
+  AppSettings mig; mig.loadFromConfig(legacy);
+  require(mig.replaceTool.oklab_match_mode == 1 && mig.replaceTool.oklab_hard_filter == 2,
+          "Legacy oklab_profile/oklab_filter_mode migration failed");
+  std::cout << "[PASS] AppSettings [replace_tool] round-trip, clamping & migration\n";
 }
 } // namespace
 int main() {

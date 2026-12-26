@@ -25,7 +25,8 @@ inline constexpr double kMinimumSimilarityScore = 0.55;
 inline constexpr double kDefaultOklabMinScore = 0.15;
 inline constexpr size_t kVisualIndexSparseOklabBins = 24;
 inline constexpr size_t kCanonicalMaskWords = 16;
-inline constexpr uint32_t kVisualIndexCacheSchemaVersion = 1;
+inline constexpr size_t kTightMask16Words = 4u;
+inline constexpr uint32_t kVisualIndexCacheSchemaVersion = 2u;
 inline constexpr size_t kDefaultMaxPostBorderizeTiles = 25000;
 
 // ============================================================================
@@ -296,38 +297,80 @@ enum class SimilarityProfile : uint8_t {
     ShapeOnly = 3,
 };
 
+enum class OklabMatchMode : uint8_t {
+    Auto = 0,
+    Shape = 1,
+    ColorPalette = 2,
+    PureVisual = 3,
+};
+
+enum class OklabSortMode : uint8_t {
+    BestMatch = 0,
+    Color = 1,
+    Shape = 2,
+    SameClassFirst = 3,
+    SimilarName = 4,
+};
+
+enum class OklabBadgeMetric : uint8_t {
+    ActiveSort = 0,
+    OverallMatch = 1,
+};
+
+enum class ItemArchetype : uint8_t {
+    FullGround = 0,
+    BorderCarpet = 1,
+    WallArchitecture = 2,
+    WallHangable = 3,
+    WorldProp = 4,
+    WorldContainer = 5,
+    CarryContainer = 6,
+    CarryItem = 7,
+    Equipment = 8,
+};
+
+struct VisualShapeDescriptors {
+    int8_t sym_mcc = 0;
+    int8_t interior_sym = 0;
+    uint8_t dark_outline_ratio = 0;
+    uint8_t bbox_fill = 0;
+    uint16_t seamless_edge_nsew = 0;
+    uint8_t elongation = 0;
+    uint8_t orientation_bin = 0;
+    uint8_t bbox_x0 = 0;
+    uint8_t bbox_y0 = 0;
+    uint8_t bbox_w = 0;
+    uint8_t bbox_h = 0;
+    std::array<uint8_t, 4> reserved{};
+
+    [[nodiscard]] bool operator==(const VisualShapeDescriptors&) const noexcept = default;
+};
+
+static_assert(sizeof(VisualShapeDescriptors) == 16u,
+              "VisualShapeDescriptors must remain 16 bytes compact");
+
 struct SimilarItemMatch {
     uint16_t item_id = 0;
     float score = 0.0f;
+    float match_score = 0.0f;
+    float shape_score = 0.0f;
+    float color_score = 0.0f;
+    float affinity_multiplier = 1.0f;
+    ItemArchetype archetype = ItemArchetype::WorldProp;
+    bool has_breakdown = false;
 
     [[nodiscard]] bool operator==(const SimilarItemMatch&) const noexcept = default;
 };
 
 struct OklabTuningParams {
-    float min_score = static_cast<float>(kDefaultOklabMinScore); // 0.00 .. 0.95 (15% default)
-    bool separate_opaque_classes = true;
-    float quasi_opaque_fill_ratio = 0.96f; // 0.80 .. 1.00
-
-    // Transparent weights (auto-normalized by active sum)
-    float trans_silhouette_weight = 75.0f;
-    float trans_color_weight = 10.0f;
-    float trans_structure_weight = 5.0f;
-    float trans_attributes_weight = 6.0f;
-    float trans_name_weight = 4.0f;
-
-    // Opaque / quasi-opaque full-tile weights (auto-normalized by active sum)
-    float opaque_color_weight = 45.0f;
-    float opaque_structure_weight = 35.0f;
-    float opaque_attributes_weight = 12.0f;
-    float opaque_name_weight = 8.0f;
-
-    // Soft attribute sub-group weights inside S_attr (0.0 disables group)
-    float attr_footprint_weight = 1.0f;
-    float attr_physical_flags_weight = 1.0f;
-    float attr_brush_category_weight = 2.5f;
-    float attr_container_weight = 3.5f;
-    float attr_combat_weight = 3.0f;
-    float attr_ground_speed_weight = 1.5f;
+    OklabMatchMode match_mode = OklabMatchMode::Auto;
+    OklabSortMode sort_mode = OklabSortMode::BestMatch;
+    float min_score = static_cast<float>(kDefaultOklabMinScore); // 0.00 .. 0.85
+    float class_affinity_strength = 1.0f;                        // 0.00 .. 1.50
+    float rerank_gate_ratio = 0.72f;                             // 0.40 .. 0.90
+    float color_shape_bias = 0.0f;                               // -1.00 (Shape) .. +1.00 (Color)
+    OklabBadgeMetric badge_metric = OklabBadgeMetric::ActiveSort;
+    SuggestionFilterMode hard_filter = SuggestionFilterMode::None;
 
     [[nodiscard]] bool operator==(const OklabTuningParams&) const noexcept = default;
 };
@@ -337,31 +380,26 @@ makeDefaultOklabTuningParams(SimilarityProfile profile) noexcept {
     OklabTuningParams p{};
     switch (profile) {
         case SimilarityProfile::ColorPalette:
-            p.trans_silhouette_weight = 25.0f;
-            p.trans_color_weight = 55.0f;
-            p.trans_structure_weight = 6.0f;
-            p.trans_attributes_weight = 9.0f;
-            p.trans_name_weight = 5.0f;
-            p.opaque_color_weight = 70.0f;
-            p.opaque_structure_weight = 14.0f;
-            p.opaque_attributes_weight = 10.0f;
-            p.opaque_name_weight = 6.0f;
+            p.match_mode = OklabMatchMode::ColorPalette;
             break;
         case SimilarityProfile::ShapeOnly:
-            p.trans_silhouette_weight = 80.0f;
-            p.trans_color_weight = 0.0f;
-            p.trans_structure_weight = 14.0f;
-            p.trans_attributes_weight = 6.0f;
-            p.trans_name_weight = 0.0f;
-            p.opaque_color_weight = 14.0f;
-            p.opaque_structure_weight = 78.0f;
-            p.opaque_attributes_weight = 8.0f;
-            p.opaque_name_weight = 0.0f;
+            p.match_mode = OklabMatchMode::Shape;
             break;
         case SimilarityProfile::Balanced:
         case SimilarityProfile::ReduxClassic:
         default:
+            p.match_mode = OklabMatchMode::Auto;
             break;
+    }
+    return p;
+}
+
+[[nodiscard]] constexpr OklabTuningParams
+makeDefaultOklabTuningParams(OklabMatchMode mode) noexcept {
+    OklabTuningParams p{};
+    p.match_mode = mode;
+    if (mode == OklabMatchMode::PureVisual) {
+        p.class_affinity_strength = 0.0f;
     }
     return p;
 }
@@ -423,6 +461,8 @@ struct VisualIndexEntrySnapshot {
     float fill_ratio = 0.0f;
     std::vector<uint64_t> packed_mask;
     std::array<uint64_t, kCanonicalMaskWords> canonical_mask_32x32{};
+    std::array<uint64_t, kTightMask16Words> tight_mask_16x16{};
+    VisualShapeDescriptors shape_desc{};
     std::array<std::pair<uint16_t, uint16_t>, kVisualIndexSparseOklabBins> oklab_bins{};
     uint8_t oklab_bin_count = 0;
 

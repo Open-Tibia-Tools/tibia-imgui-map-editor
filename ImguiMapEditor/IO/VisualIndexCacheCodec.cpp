@@ -2,6 +2,7 @@
 
 #include "Utils/PathUtf8.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -200,9 +201,40 @@ bool serializeEntry(const Domain::Replace::VisualIndexEntrySnapshot& entry,
         appendU64(out, word);
     }
 
-    appendU32(out, static_cast<uint32_t>(mask_words));
-    for (const uint64_t word : entry.packed_mask) {
+    for (const uint64_t word : entry.tight_mask_16x16) {
         appendU64(out, word);
+    }
+
+    const auto& sd = entry.shape_desc;
+    appendU8(out, static_cast<uint8_t>(sd.sym_mcc));
+    appendU8(out, static_cast<uint8_t>(sd.interior_sym));
+    appendU8(out, sd.dark_outline_ratio);
+    appendU8(out, sd.bbox_fill);
+    appendU16(out, sd.seamless_edge_nsew);
+    appendU8(out, sd.elongation);
+    appendU8(out, sd.orientation_bin);
+    appendU8(out, sd.bbox_x0);
+    appendU8(out, sd.bbox_y0);
+    appendU8(out, sd.bbox_w);
+    appendU8(out, sd.bbox_h);
+    for (const uint8_t b : sd.reserved) {
+        appendU8(out, b);
+    }
+
+    // Schema v2 32x32 mask deduplication: omit packed_mask when bit-identical
+    // to canonical_mask_32x32 (reconstructed seamlessly on load for ReduxClassic).
+    const bool dedup_32x32 =
+        entry.width == 32u && entry.height == 32u &&
+        entry.packed_mask.size() == Domain::Replace::kCanonicalMaskWords &&
+        std::equal(entry.packed_mask.begin(), entry.packed_mask.end(),
+                   entry.canonical_mask_32x32.begin());
+    if (dedup_32x32) {
+        appendU32(out, 0u);
+    } else {
+        appendU32(out, static_cast<uint32_t>(mask_words));
+        for (const uint64_t word : entry.packed_mask) {
+            appendU64(out, word);
+        }
     }
 
     for (size_t i = 0u; i < entry.oklab_bin_count; ++i) {
@@ -262,20 +294,56 @@ bool deserializeEntry(ByteReader& reader,
         }
     }
 
+    for (uint64_t& word : entry.tight_mask_16x16) {
+        if (!reader.readU64(word)) {
+            return false;
+        }
+    }
+
+    {
+        auto& sd = entry.shape_desc;
+        uint8_t sym_raw = 0u;
+        uint8_t int_sym_raw = 0u;
+        if (!reader.readU8(sym_raw) ||
+            !reader.readU8(int_sym_raw) ||
+            !reader.readU8(sd.dark_outline_ratio) ||
+            !reader.readU8(sd.bbox_fill) ||
+            !reader.readU16(sd.seamless_edge_nsew) ||
+            !reader.readU8(sd.elongation) ||
+            !reader.readU8(sd.orientation_bin) ||
+            !reader.readU8(sd.bbox_x0) ||
+            !reader.readU8(sd.bbox_y0) ||
+            !reader.readU8(sd.bbox_w) ||
+            !reader.readU8(sd.bbox_h) ||
+            !reader.readBytes(sd.reserved)) {
+            return false;
+        }
+        sd.sym_mcc = static_cast<int8_t>(sym_raw);
+        sd.interior_sym = static_cast<int8_t>(int_sym_raw);
+        if (sd.bbox_x0 > 32u || sd.bbox_y0 > 32u ||
+            sd.bbox_w > 32u || sd.bbox_h > 32u) {
+            return false;
+        }
+    }
+
     if (!reader.readU32(mask_words)) {
         return false;
     }
     const size_t expected_words =
         expectedPackedMaskWords(entry.width, entry.height);
-    if (mask_words != expected_words || mask_words > kMaxPackedMaskWords ||
-        reader.remaining() < static_cast<size_t>(mask_words) * 8u) {
-        return false;
-    }
-
-    entry.packed_mask.resize(mask_words);
-    for (uint64_t& word : entry.packed_mask) {
-        if (!reader.readU64(word)) {
+    if (mask_words == 0u && entry.width == 32u && entry.height == 32u) {
+        entry.packed_mask.assign(entry.canonical_mask_32x32.begin(),
+                                 entry.canonical_mask_32x32.end());
+    } else {
+        if (mask_words != expected_words || mask_words > kMaxPackedMaskWords ||
+            reader.remaining() < static_cast<size_t>(mask_words) * 8u) {
             return false;
+        }
+        entry.packed_mask.resize(mask_words);
+        for (uint64_t& word : entry.packed_mask) {
+            if (!reader.readU64(word)) {
+                return false;
+            }
         }
     }
 

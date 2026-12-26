@@ -3,6 +3,7 @@
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/SemanticFlagTable.h"
 #include "Services/Replace/SmartMetaTable.h"
+#include "Services/Replace/VisualStage2Reranker.h"
 
 #include <chrono>
 #include <cstddef>
@@ -41,10 +42,10 @@ struct VisualSimilarityContext {
 /**
  * Pure-CPU Find Similar Items engine supporting:
  *   - Classic RME Redux `aHash + Dice` (`SimilarityProfile::ReduxClassic`)
- *   - P08 OKLab Hybrid (`Balanced` / `ColorPalette` / `ShapeOnly`)
+ *   - Visual V2 Two-Stage Retrieve -> Instant Re-Rank (`OKLab Hybrid`)
  *   - 10-stage Redux property filter + 16-bit `kSemanticFlags`
  *   - Synchronous/incremental indexing (`indexAll`, `stepIndexingCount`, `stepIndexing`)
- *   - P09 background `std::jthread` worker pool + asset-hash-keyed binary disk cache
+ *   - Background `std::jthread` worker pool + asset-hash-keyed binary disk cache (v2)
  */
 class VisualSimilarityService {
 public:
@@ -74,17 +75,17 @@ public:
     bool stepIndexing(const VisualSimilarityContext& ctx,
                       std::chrono::microseconds budget);
 
-    // P09 Background indexing & hash-keyed binary disk cache
+    // Background indexing & hash-keyed binary disk cache (schema v2)
     bool startBackgroundIndexing(const VisualSimilarityContext& ctx);
     bool pollBackgroundIndexing();
     void stopBackgroundIndexing();
 
-    // Similarity query (Q8-safe result cache)
+    // Similarity query (ReduxClassic + Two-Stage OKLab Hybrid V2)
     [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
     findSimilar(const VisualSimilarityContext& ctx,
                 const Domain::Replace::SimilarItemsQuery& query);
 
-    // Single-item extraction & read-only index inspection
+    // Single-item extraction & read-only index/metadata inspection
     [[nodiscard]] std::optional<Domain::Replace::VisualIndexEntrySnapshot>
     calculateItemData(const VisualSimilarityContext& ctx,
                       uint16_t item_id) const;
@@ -92,35 +93,77 @@ public:
     [[nodiscard]] const Domain::Replace::VisualIndexEntrySnapshot*
     findEntry(uint16_t item_id) const noexcept;
 
+    [[nodiscard]] const SmartMetaEntry*
+    findSmartMeta(uint16_t item_id) const noexcept {
+        return smart_meta_.find(item_id);
+    }
+
+    [[nodiscard]] const char*
+    getItemClassLabel(uint16_t item_id) const noexcept {
+        const SmartMetaEntry* meta = smart_meta_.find(item_id);
+        return meta ? smartMetaDisplayLabel(*meta) : "Item";
+    }
+
     [[nodiscard]] const std::vector<Domain::Replace::VisualIndexEntrySnapshot>&
     getIndexedEntries() const noexcept {
         return entries_;
     }
 
+    // Diagnostic counter of Stage-1 full-catalog scans (tests verify Stage-2 cache hits).
+    [[nodiscard]] uint64_t getStage1ComputeCount() const noexcept {
+        return stage1_compute_count_;
+    }
+
 private:
     struct BackgroundJobState;
 
-    struct ResultCacheKey {
-        uint16_t item_id = 0;
+    struct ClassicCacheKey {
+        uint16_t item_id = 0u;
         Domain::Replace::SuggestionFilterMode filter_mode =
             Domain::Replace::SuggestionFilterMode::None;
-        Domain::Replace::SimilarityProfile profile =
-            Domain::Replace::SimilarityProfile::ReduxClassic;
         uint32_t min_score_quantized = 55000u;
-        uint64_t tuning_hash = 0u;
 
-        [[nodiscard]] bool operator==(const ResultCacheKey&) const noexcept = default;
+        [[nodiscard]] bool operator==(const ClassicCacheKey&) const noexcept = default;
     };
 
-    struct ResultCacheKeyHash {
-        [[nodiscard]] size_t operator()(const ResultCacheKey& key) const noexcept {
+    struct ClassicCacheKeyHash {
+        [[nodiscard]] size_t operator()(const ClassicCacheKey& key) const noexcept {
             const uint64_t packed =
                 static_cast<uint64_t>(key.item_id) |
                 (static_cast<uint64_t>(key.filter_mode) << 16u) |
-                (static_cast<uint64_t>(key.profile) << 20u) |
-                (static_cast<uint64_t>(key.min_score_quantized) << 24u);
-            return std::hash<uint64_t>{}(
-                packed ^ (key.tuning_hash * 0x9E3779B97F4A7C15ULL));
+                (static_cast<uint64_t>(key.min_score_quantized) << 20u);
+            return std::hash<uint64_t>{}(packed);
+        }
+    };
+
+    // Stage-1 cache key: depends ONLY on retrieval params (NEVER sort_mode,
+    // rerank_gate_ratio, or badge_metric!).
+    struct Stage1CacheKey {
+        uint16_t item_id = 0u;
+        Domain::Replace::OklabMatchMode match_mode =
+            Domain::Replace::OklabMatchMode::Auto;
+        Domain::Replace::SuggestionFilterMode hard_filter =
+            Domain::Replace::SuggestionFilterMode::None;
+        uint32_t min_score_quantized = 15000u;
+        uint32_t affinity_strength_quantized = 10000u;
+        int32_t color_shape_bias_quantized = 0;
+
+        [[nodiscard]] bool operator==(const Stage1CacheKey&) const noexcept = default;
+    };
+
+    struct Stage1CacheKeyHash {
+        [[nodiscard]] size_t operator()(const Stage1CacheKey& k) const noexcept {
+            uint64_t h = 14695981039346656037ULL;
+            const auto mix = [&](uint64_t v) noexcept {
+                h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u);
+            };
+            mix(k.item_id);
+            mix(static_cast<uint64_t>(k.match_mode) |
+                (static_cast<uint64_t>(k.hard_filter) << 8u));
+            mix(k.min_score_quantized);
+            mix(k.affinity_strength_quantized);
+            mix(static_cast<uint64_t>(static_cast<uint32_t>(k.color_shape_bias_quantized)));
+            return static_cast<size_t>(h);
         }
     };
 
@@ -133,15 +176,32 @@ private:
     void finalizeEntries(std::vector<Domain::Replace::VisualIndexEntrySnapshot>&& items,
                          bool from_cache);
 
+    [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
+    findSimilarClassic(const VisualSimilarityContext& ctx,
+                       const Domain::Replace::SimilarItemsQuery& query,
+                       const Domain::Replace::VisualIndexEntrySnapshot& source_entry);
+
+    [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
+    findSimilarOklabV2(const VisualSimilarityContext& ctx,
+                       const Domain::Replace::SimilarItemsQuery& query,
+                       const Domain::Replace::VisualIndexEntrySnapshot& source_entry);
+
     std::vector<Domain::Replace::VisualIndexEntrySnapshot> entries_;
     std::vector<uint32_t> id_to_entry_index_;
     SemanticFlagTable semantic_flags_;
     SmartMetaTable smart_meta_;
 
-    std::unordered_map<ResultCacheKey,
+    std::unordered_map<ClassicCacheKey,
                        std::vector<Domain::Replace::SimilarItemMatch>,
-                       ResultCacheKeyHash>
-        result_cache_;
+                       ClassicCacheKeyHash>
+        classic_result_cache_;
+
+    std::unordered_map<Stage1CacheKey,
+                       std::vector<Stage1RichCandidate>,
+                       Stage1CacheKeyHash>
+        stage1_pool_cache_;
+
+    uint64_t stage1_compute_count_ = 0u;
 
     // Synchronous incremental state
     std::vector<uint16_t> sync_work_ids_;

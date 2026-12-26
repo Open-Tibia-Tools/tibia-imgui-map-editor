@@ -32,6 +32,19 @@ struct SparseOklabHistogram {
 };
 
 /**
+ * Configuration options for `SpriteVisualSignature::computeFromRgba`.
+ * Defaults preserve 100% legacy behavior for `MagicWandVisualMatcher`.
+ */
+struct VisualSignatureOptions {
+    bool strip_dark_outline = false;
+    float dark_ramp_end = 0.08f;
+    float dark_min_weight = 0.0f;
+    float chroma_range = 0.16f;
+
+    [[nodiscard]] bool operator==(const VisualSignatureOptions&) const noexcept = default;
+};
+
+/**
  * Orientation-, shape-, and contour-independent color-palette descriptor built
  * from opaque pixels (soft-binned OKLab color histogram). Pure CPU,
  * headless-testable, zero GL/ImGui dependencies.
@@ -53,6 +66,11 @@ struct SpriteVisualSignature {
     [[nodiscard]] static SpriteVisualSignature
     computeFromRgba(uint16_t width, uint16_t height,
                     std::span<const uint8_t> rgba);
+
+    [[nodiscard]] static SpriteVisualSignature
+    computeFromRgba(uint16_t width, uint16_t height,
+                    std::span<const uint8_t> rgba,
+                    const VisualSignatureOptions& opts);
 
     [[nodiscard]] static SpriteVisualSignature
     pool(std::span<const SpriteVisualSignature* const> signatures);

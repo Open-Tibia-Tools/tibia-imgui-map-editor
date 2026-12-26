@@ -5,8 +5,6 @@
 namespace MapEditor::UI::Dialogs {
 
 struct OklabTuningDialogRenderContext {
-  Domain::Replace::SimilarityProfile active_profile =
-      Domain::Replace::SimilarityProfile::Balanced;
   Domain::Replace::OklabTuningParams params{};
 };
 
@@ -17,10 +15,12 @@ struct OklabTuningDialogResult {
 };
 
 /**
- * Non-modal floating live tuning window for OKLab Hybrid similarity weights,
- * opaque/transparent class separation, attribute sub-group multipliers, and
- * minimum score threshold. Every slider edit emits immediately for live
- * re-ranking in Smart Suggestions.
+ * Non-modal floating Wariant B tuning window for OKLab Hybrid V2:
+ *   - Stage 1: Candidate Retrieval (Match Mode, Min Score, Class Affinity,
+ *     Color vs Shape Bias)
+ *   - Stage 2: Instant Re-Rank (< 0.05 ms) (Sort Mode, Re-Rank Gate)
+ *   - Live Test Options (Badge % Shows, Hard Filter)
+ * Every edit emits immediately so the Smart Suggestions grid updates live.
  */
 class OklabTuningDialog {
 public:
@@ -38,16 +38,13 @@ public:
   render(const OklabTuningDialogRenderContext &ctx);
 
 private:
-  bool renderThresholdSection(Domain::Replace::OklabTuningParams &params,
-                              float label_col_w, float readout_col_w) const;
-  bool renderTransparentSection(Domain::Replace::OklabTuningParams &params,
-                                float label_col_w, float readout_col_w) const;
-  bool renderOpaqueSection(Domain::Replace::OklabTuningParams &params,
-                           float label_col_w, float readout_col_w) const;
-  bool renderAttributeSection(Domain::Replace::OklabTuningParams &params,
-                              float label_col_w, float readout_col_w) const;
-  void renderFooter(Domain::Replace::SimilarityProfile active_profile,
-                    Domain::Replace::OklabTuningParams &params,
+  bool renderStage1Section(Domain::Replace::OklabTuningParams &params,
+                           float label_col_w, float tag_col_w) const;
+  bool renderStage2Section(Domain::Replace::OklabTuningParams &params,
+                           float label_col_w, float tag_col_w) const;
+  bool renderLiveTestSection(Domain::Replace::OklabTuningParams &params,
+                             float label_col_w) const;
+  void renderFooter(Domain::Replace::OklabTuningParams &params,
                     OklabTuningDialogResult &result);
 
   bool is_open_ = false;

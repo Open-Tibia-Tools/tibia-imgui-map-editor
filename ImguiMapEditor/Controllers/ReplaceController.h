@@ -156,10 +156,6 @@ public:
     bool selection_items_dirty = true;
 
     SmartSuggestionsCache suggestions;
-    Domain::Replace::SimilarityProfile oklab_profile =
-        Domain::Replace::SimilarityProfile::Balanced;
-    Domain::Replace::SuggestionFilterMode oklab_filter_mode =
-        Domain::Replace::SuggestionFilterMode::None;
     Domain::Replace::OklabTuningParams oklab_tuning{};
 
     // P01 Dry-Run Telemetry
@@ -218,11 +214,16 @@ public:
     dry_run_debounce_ = debounce;
   }
   void setDefaultPreferences(
-      Domain::Replace::SimilarityProfile oklab_profile,
-      Domain::Replace::SuggestionFilterMode oklab_filter_mode,
+      Domain::Replace::OklabMatchMode oklab_match_mode,
+      Domain::Replace::OklabSortMode oklab_sort_mode,
+      Domain::Replace::SuggestionFilterMode oklab_hard_filter,
+      Domain::Replace::OklabBadgeMetric oklab_badge_metric,
       bool strict_door_matching) noexcept {
-    default_oklab_profile_ = oklab_profile;
-    default_oklab_filter_mode_ = oklab_filter_mode;
+    default_oklab_tuning_ =
+        Domain::Replace::makeDefaultOklabTuningParams(oklab_match_mode);
+    default_oklab_tuning_.sort_mode = oklab_sort_mode;
+    default_oklab_tuning_.hard_filter = oklab_hard_filter;
+    default_oklab_tuning_.badge_metric = oklab_badge_metric;
     default_strict_door_matching_ = strict_door_matching;
   }
 
@@ -255,10 +256,6 @@ public:
   void refreshViewportItems(SessionID session_id);
   void refreshSelectionItems(SessionID session_id);
   void selectSuggestionSourceItem(SessionID session_id, uint16_t item_id);
-  void setOklabProfile(SessionID session_id,
-                       Domain::Replace::SimilarityProfile profile);
-  void setOklabFilterMode(SessionID session_id,
-                          Domain::Replace::SuggestionFilterMode mode);
   void setOklabTuningParams(SessionID session_id,
                             const Domain::Replace::OklabTuningParams &params);
   void triggerManualDryRunCount(SessionID session_id);
@@ -439,10 +436,7 @@ private:
   bool enable_visual_disk_cache_ = true;
 
   std::chrono::milliseconds dry_run_debounce_ = kDefaultDryRunDebounce;
-  Domain::Replace::SimilarityProfile default_oklab_profile_ =
-      Domain::Replace::SimilarityProfile::Balanced;
-  Domain::Replace::SuggestionFilterMode default_oklab_filter_mode_ =
-      Domain::Replace::SuggestionFilterMode::None;
+  Domain::Replace::OklabTuningParams default_oklab_tuning_{};
   bool default_strict_door_matching_ = false;
 
   std::unordered_map<SessionID, SessionState> sessions_;

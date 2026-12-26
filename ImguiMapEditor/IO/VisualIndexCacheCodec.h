@@ -20,7 +20,9 @@ namespace MapEditor::IO {
  *   - 8 bytes : `content_fingerprint` (asset-content hash, never client name)
  *   - 4 bytes : `item_count`
  *   - 8 bytes : `payload_checksum` (FNV-1a 64-bit over all payload bytes)
- *   - N bytes : `item_count` compact `VisualIndexEntrySnapshot` records
+ *   - N bytes : `item_count` compact v2 `VisualIndexEntrySnapshot` records
+ *               (includes `tight_mask_16x16` + 16-byte `VisualShapeDescriptors`,
+ *               with `32x32` `packed_mask` deduplicated against `canonical_mask_32x32`)
  */
 class VisualIndexCacheCodec {
 public:

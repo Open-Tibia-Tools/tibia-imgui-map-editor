@@ -22,25 +22,52 @@ class SemanticFlagTable;
 inline constexpr size_t kMaxSmartNameTokens = 6u;
 
 /**
+ * Fine-grained sub-class inside an `ItemArchetype` used for soft intra-class
+ * domain affinity refinement and tooltip class labels.
+ */
+enum class ItemSubClass : uint8_t {
+    None = 0,
+    Helmet = 1,
+    BodyArmor = 2,
+    Legs = 3,
+    Boots = 4,
+    Shield = 5,
+    MeleeWeapon = 6,
+    RangedWeapon = 7,
+    WandRod = 8,
+    Jewelry = 9,
+    Ammo = 10,
+    StaticProp = 11,
+    MoveableProp = 12,
+    Door = 13,
+    FloorChange = 14,
+    Food = 15,
+    Potion = 16,
+    Rune = 17,
+    Tool = 18,
+};
+
+/**
  * Compact per-item metadata entry precomputed from `Domain::ItemDefinitionStore`
- * and `SemanticFlagTable` for zero-allocation OKLab Hybrid smart ranking.
+ * and `SemanticFlagTable` for zero-allocation OKLab Hybrid V2 ranking.
  */
 struct SmartMetaEntry {
     uint32_t structural_bits = 0u;
+    Domain::Replace::ItemArchetype archetype =
+        Domain::Replace::ItemArchetype::WorldProp;
+    ItemSubClass sub_class = ItemSubClass::None;
+    uint8_t market_category = 0u;
+    int8_t always_on_top_order = 0;
+    bool is_cloth = false;
     uint16_t slot_position = 0u;
     uint16_t volume = 0u;
     uint16_t ground_speed = 0u;
     int16_t attack = 0;
     int16_t defense = 0;
     int16_t armor = 0;
-    uint32_t charges = 0u;
-    uint32_t decay_duration = 0u;
-    uint8_t shoot_range = 0u;
     uint8_t group = 0u;
     uint8_t item_type = 0u;
     uint8_t weapon_type = 0u;
-    uint8_t tile_width = 1u;
-    uint8_t tile_height = 1u;
     uint8_t name_token_count = 0u;
     bool valid = false;
 
@@ -88,20 +115,51 @@ private:
 
 /**
  * Sørensen-Dice token overlap in [0.0, 1.0] over pre-hashed lowercase ASCII
- * item name tokens (excluding stop-words and 1-char tokens).
+ * item name tokens (excluding stop-words, 1-char tokens, and synthetic
+ * `"Item <id>"` fallback names).
  */
 [[nodiscard]] double computeSmartNameSimilarity(
     const SmartMetaEntry& src,
     const SmartMetaEntry& tgt) noexcept;
 
 /**
- * Soft weighted attribute similarity in [0.0, 1.0] across structural/brush/flag
- * identity and conditional gameplay/XML/Proto/OTB attributes, scaled by the
- * sub-group multipliers in `tuning`.
+ * Soft multiplicative domain affinity in [0.15, 1.0] computed via the 9x9
+ * archetype compatibility matrix, intra-class sub-class refinement
+ * (`market_category` / `slot_position` / `weapon_type`), and a single gentle
+ * archetype-aware rasterized footprint factor. Smoothly scaled by
+ * `affinity_strength` (`0.0 -> 1.00`, `1.0 -> balanced`, `1.5 -> strong`),
+ * never performing hard yes/no exclusion.
  */
-[[nodiscard]] double computeSmartAttributeSimilarity(
+[[nodiscard]] double computeSoftDomainAffinity(
     const SmartMetaEntry& src,
     const SmartMetaEntry& tgt,
-    const Domain::Replace::OklabTuningParams& tuning = {}) noexcept;
+    uint8_t src_tw,
+    uint8_t src_th,
+    uint8_t tgt_tw,
+    uint8_t tgt_th,
+    double affinity_strength = 1.0) noexcept;
+
+/**
+ * Discrete class tier for Stage-2 `SameClassFirst` re-ranking:
+ *   0 = same archetype + matching (or unspecified) sub-class
+ *   1 = same archetype (different sub-class) or same macro-universe
+ *   2 = cross-domain
+ */
+[[nodiscard]] uint8_t computeClassTier(
+    const SmartMetaEntry& src,
+    const SmartMetaEntry& tgt) noexcept;
+
+/**
+ * ASCII-safe short label for an `ItemArchetype` (suitable for UI tooltips).
+ */
+[[nodiscard]] const char* archetypeDisplayName(
+    Domain::Replace::ItemArchetype archetype) noexcept;
+
+/**
+ * ASCII-safe short label for an item, preferring fine sub-class names
+ * (`"Armor"`, `"Helmet"`, `"Weapon"`, `"Shield"`, etc.) when known.
+ */
+[[nodiscard]] const char* smartMetaDisplayLabel(
+    const SmartMetaEntry& meta) noexcept;
 
 } // namespace MapEditor::Services::Replace

@@ -328,13 +328,14 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     fgObj.tagVarint(1, 2); // ObjectInitial
     fgObj.tagBytes(3, siObj.buf);
 
-    PbEncoder bank, writeMsg, lightMsg, shiftMsg, heightMsg, automapMsg, flags;
+    PbEncoder bank, writeMsg, lightMsg, shiftMsg, heightMsg, automapMsg, marketMissingCat, flags;
     bank.tagVarint(1, 120);
     writeMsg.tagVarint(1, 128);
     lightMsg.tagVarint(1, 7); lightMsg.tagVarint(2, 215);
     shiftMsg.tagI32(1, -4); shiftMsg.tagI32(2, 8);
     heightMsg.tagVarint(1, 16);
     automapMsg.tagVarint(1, 42);
+    marketMissingCat.tagString(4, "magic grass");
     flags.tagBytes(1, bank.buf);
     flags.tagVarint(2, 1);  // clip
     flags.tagVarint(6, 1);  // cumulative
@@ -345,12 +346,23 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     flags.tagBytes(26, shiftMsg.buf);
     flags.tagBytes(27, heightMsg.buf);
     flags.tagBytes(30, automapMsg.buf);
+    flags.tagBytes(36, marketMissingCat.buf);
 
     PbEncoder obj;
     obj.tagVarint(1, 100);
     obj.tagBytes(2, fgObj.buf);
     obj.tagBytes(3, flags.buf);
     obj.tagString(4, "magic grass");
+
+    // Object 101 with explicit market category (Shields = 13)
+    PbEncoder marketShield, flags101, obj101;
+    marketShield.tagVarint(1, 13);
+    marketShield.tagString(4, "dragon shield");
+    flags101.tagBytes(36, marketShield.buf);
+    obj101.tagVarint(1, 101);
+    obj101.tagBytes(2, fgObj.buf);
+    obj101.tagBytes(3, flags101.buf);
+    obj101.tagString(4, "dragon shield");
 
     // Outfit 1 with 2 frame groups
     PbEncoder siIdle, fgIdle, phW1, phW2, animWalk, siWalk, fgWalk, outfit;
@@ -373,6 +385,7 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
 
     PbEncoder root;
     root.tagBytes(1, obj.buf);
+    root.tagBytes(1, obj101.buf);
     root.tagBytes(2, outfit.buf);
     root.tagBytes(5, special.buf);
 
@@ -382,16 +395,21 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     ProtobufAppearancesDocument doc;
     std::string err;
     require(AppearancesCodec::loadFromFile(appPath, doc, err), "AppearancesCodec failed: " + err);
-    require(doc.objects.size() == 1 && doc.outfits.size() == 1, "Appearances counts mismatch");
+    require(doc.objects.size() == 2 && doc.outfits.size() == 1, "Appearances counts mismatch");
     require(doc.specialMeaningAppearanceIds && doc.specialMeaningAppearanceIds->goldCoinId == 3031u,
             "SpecialMeaningIds mismatch");
 
     std::vector<std::string> warnings;
     const DatResult dat = ProtobufToDatConverter::convert(doc, &warnings);
-    require(dat.success && dat.items.size() == 1 && dat.outfits.size() == 1, "ProtobufToDatConverter failed");
+    require(dat.success && dat.items.size() == 2 && dat.outfits.size() == 1, "ProtobufToDatConverter failed");
 
     const auto& it = dat.items[0];
     require(it.id == 100 && it.name == "magic grass", "Converted item id/name mismatch");
+    require(it.has_market_data && it.market_category == 0u && it.market_name == "magic grass",
+            "Missing Protobuf market category must default to 0 (None), never Armors (1)");
+    require(dat.items[1].has_market_data && dat.items[1].market_category == 13u &&
+            dat.items[1].market_name == "dragon shield",
+            "Explicit Protobuf market category/name mismatch");
     require(it.is_ground && it.ground_speed == 120 && it.is_ground_border, "Converted bank/clip mismatch");
     require(it.is_stackable && it.usable && it.is_pickupable, "Converted cumulative/usable/take mismatch");
     require(it.is_writable && it.max_text_length == 128, "Converted write mismatch");

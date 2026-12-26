@@ -9,8 +9,9 @@ namespace MapEditor::UI::Dialogs {
  * Column 3 (SMART SUGGESTIONS) of the Replace Tool.
  * Hosts a shared toolbar (with P01 % score chip toggle), P01 indexing progress
  * bar, the 3 classic Redux tabs (No filter, Similar properties, Exact
- * properties), and the P08 4th tab ("OKLab Hybrid") with Profile & Filter
- * selectors. Clicking results NEVER re-triggers suggestions (Redux parity).
+ * properties), and the P08 4th tab ("OKLab Hybrid") with Wariant B Match & Sort
+ * selectors plus tuning dialog toggle. Clicking results NEVER re-triggers
+ * suggestions (Redux parity).
  */
 class SmartSuggestionsPanel {
 public:

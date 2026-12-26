@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,57 +14,86 @@
 namespace MapEditor::Services::Replace {
 namespace {
 
+using Domain::ItemFlag;
+using Domain::ItemGroup;
+using Domain::ItemTypeEnum;
+using Domain::SlotPosition;
+using Domain::WeaponType;
+using Domain::Replace::ItemArchetype;
+
 constexpr uint32_t kFnv32OffsetBasis = 2166136261u;
 constexpr uint32_t kFnv32Prime = 16777619u;
+constexpr size_t kArchetypeCount = 9u;
+
+// Official CipSoft DAT / Protobuf market categories (1..27).
+constexpr uint8_t kMarketArmors = 1u;
+constexpr uint8_t kMarketAmulets = 2u;
+constexpr uint8_t kMarketBoots = 3u;
+constexpr uint8_t kMarketContainers = 4u;
+constexpr uint8_t kMarketFood = 6u;
+constexpr uint8_t kMarketHelmetsHats = 7u;
+constexpr uint8_t kMarketLegs = 8u;
+constexpr uint8_t kMarketPotions = 10u;
+constexpr uint8_t kMarketRings = 11u;
+constexpr uint8_t kMarketRunes = 12u;
+constexpr uint8_t kMarketShields = 13u;
+constexpr uint8_t kMarketTools = 14u;
+constexpr uint8_t kMarketAmmunition = 16u;
+constexpr uint8_t kMarketAxes = 17u;
+constexpr uint8_t kMarketClubs = 18u;
+constexpr uint8_t kMarketDistanceWeapons = 19u;
+constexpr uint8_t kMarketSwords = 20u;
+constexpr uint8_t kMarketWandsRods = 21u;
+constexpr uint8_t kMarketQuiver = 25u;
+constexpr uint8_t kMarketFistWeapons = 27u;
 
 enum class SmartStructuralBit : uint32_t {
-    IsGround        = 1u << 0u,
-    IsWall          = 1u << 1u,
-    IsBorder        = 1u << 2u,
-    IsTable         = 1u << 3u,
-    IsCarpet        = 1u << 4u,
-    IsDoor          = 1u << 5u,
-    IsContainer     = 1u << 6u,
-    IsFluidOrSplash = 1u << 7u,
-    IsMagicField    = 1u << 8u,
-    IsRune          = 1u << 9u,
-    IsCorpse        = 1u << 10u,
-    IsFloorChange   = 1u << 11u,
-    IsHangable      = 1u << 12u,
-    IsStackable     = 1u << 13u,
-    IsPickupable    = 1u << 14u,
-    IsMoveable      = 1u << 15u,
-    IsBlocking      = 1u << 16u,
-    BlockProjectile = 1u << 17u,
-    BlockPathfind   = 1u << 18u,
-    HasElevation    = 1u << 19u,
-    HasLight        = 1u << 20u,
-    IsAnimated      = 1u << 21u,
-    Decays          = 1u << 22u,
-    FullTile        = 1u << 23u,
+    IsGround        = 1u << 0u,  IsWall          = 1u << 1u,
+    IsBorder        = 1u << 2u,  IsTable         = 1u << 3u,
+    IsCarpet        = 1u << 4u,  IsDoor          = 1u << 5u,
+    IsContainer     = 1u << 6u,  IsFluidOrSplash = 1u << 7u,
+    IsMagicField    = 1u << 8u,  IsRune          = 1u << 9u,
+    IsCorpse        = 1u << 10u, IsFloorChange   = 1u << 11u,
+    IsHangable      = 1u << 12u, IsStackable     = 1u << 13u,
+    IsPickupable    = 1u << 14u, IsMoveable      = 1u << 15u,
+    IsBlocking      = 1u << 16u, BlockProjectile = 1u << 17u,
+    BlockPathfind   = 1u << 18u, HasElevation    = 1u << 19u,
+    HasLight        = 1u << 20u, IsAnimated      = 1u << 21u,
+    Decays          = 1u << 22u, FullTile        = 1u << 23u,
+    AlwaysOnBottom  = 1u << 24u, OnTop           = 1u << 25u,
+    IsCloth         = 1u << 26u, HookEast        = 1u << 27u,
+    HookSouth       = 1u << 28u, MarketItem      = 1u << 29u,
 };
 
-[[nodiscard]] constexpr bool hasStructuralBit(uint32_t bits,
-                                              SmartStructuralBit bit) noexcept {
+[[nodiscard]] constexpr bool hasBit(uint32_t bits, SmartStructuralBit bit) noexcept {
     return (bits & static_cast<uint32_t>(bit)) != 0u;
 }
-
+[[nodiscard]] constexpr bool isAsciiDigit(unsigned char c) noexcept {
+    return c >= '0' && c <= '9';
+}
 [[nodiscard]] constexpr bool isAsciiAlnum(unsigned char c) noexcept {
-    return (c >= '0' && c <= '9') ||
-           (c >= 'A' && c <= 'Z') ||
-           (c >= 'a' && c <= 'z');
+    return isAsciiDigit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
-
 [[nodiscard]] constexpr char toLowerAscii(unsigned char c) noexcept {
-    return (c >= 'A' && c <= 'Z')
-               ? static_cast<char>(c - 'A' + 'a')
-               : static_cast<char>(c);
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
 }
-
 [[nodiscard]] constexpr bool isStopWord(std::string_view token) noexcept {
-    return token == "a" || token == "an" || token == "the" ||
-           token == "of" || token == "in" || token == "on" ||
-           token == "to" || token == "with";
+    return token == "a" || token == "an" || token == "the" || token == "of" ||
+           token == "in" || token == "on" || token == "to" || token == "with";
+}
+[[nodiscard]] constexpr bool isSyntheticItemName(std::string_view name) noexcept {
+    if (name.size() < 6u) return false;
+    if (toLowerAscii(static_cast<unsigned char>(name[0])) != 'i' ||
+        toLowerAscii(static_cast<unsigned char>(name[1])) != 't' ||
+        toLowerAscii(static_cast<unsigned char>(name[2])) != 'e' ||
+        toLowerAscii(static_cast<unsigned char>(name[3])) != 'm' ||
+        name[4] != ' ') {
+        return false;
+    }
+    for (size_t i = 5u; i < name.size(); ++i) {
+        if (!isAsciiDigit(static_cast<unsigned char>(name[i]))) return false;
+    }
+    return true;
 }
 
 [[nodiscard]] constexpr uint32_t hashTokenFnv1a32(std::string_view token) noexcept {
@@ -81,134 +109,342 @@ void tokenizeAsciiName(std::string_view name,
                        std::array<uint32_t, kMaxSmartNameTokens>& out_tokens,
                        uint8_t& out_count) noexcept {
     out_count = 0u;
-    if (name.empty()) {
-        return;
-    }
-
+    if (name.empty()) return;
     std::array<char, 64> buf{};
     size_t i = 0u;
     const size_t n = name.size();
     while (i < n && out_count < kMaxSmartNameTokens) {
-        while (i < n && !isAsciiAlnum(static_cast<unsigned char>(name[i]))) {
-            ++i;
-        }
+        while (i < n && !isAsciiAlnum(static_cast<unsigned char>(name[i]))) ++i;
         size_t len = 0u;
         while (i < n && isAsciiAlnum(static_cast<unsigned char>(name[i]))) {
-            if (len < buf.size()) {
-                buf[len++] = toLowerAscii(static_cast<unsigned char>(name[i]));
-            }
+            if (len < buf.size()) buf[len++] = toLowerAscii(static_cast<unsigned char>(name[i]));
             ++i;
         }
-        if (len < 2u) {
-            continue;
-        }
+        if (len < 2u) continue;
         const std::string_view token(buf.data(), len);
-        if (isStopWord(token)) {
-            continue;
-        }
+        if (isStopWord(token)) continue;
         const uint32_t hash = hashTokenFnv1a32(token);
-        bool duplicate = false;
+        bool dup = false;
         for (uint8_t k = 0u; k < out_count; ++k) {
-            if (out_tokens[k] == hash) {
-                duplicate = true;
-                break;
-            }
+            if (out_tokens[k] == hash) { dup = true; break; }
         }
-        if (!duplicate) {
-            out_tokens[out_count++] = hash;
-        }
+        if (!dup) out_tokens[out_count++] = hash;
     }
+}
+
+[[nodiscard]] constexpr bool isEquipmentMarketCategory(uint8_t cat) noexcept {
+    switch (cat) {
+        case kMarketArmors: case kMarketAmulets: case kMarketBoots:
+        case kMarketHelmetsHats: case kMarketLegs: case kMarketRings:
+        case kMarketShields: case kMarketAmmunition: case kMarketAxes:
+        case kMarketClubs: case kMarketDistanceWeapons: case kMarketSwords:
+        case kMarketWandsRods: case kMarketQuiver: case kMarketFistWeapons:
+            return true;
+        default:
+            return false;
+    }
+}
+
+[[nodiscard]] constexpr ItemSubClass subClassFromMarketCategory(uint8_t cat) noexcept {
+    switch (cat) {
+        case kMarketHelmetsHats:     return ItemSubClass::Helmet;
+        case kMarketArmors:          return ItemSubClass::BodyArmor;
+        case kMarketLegs:            return ItemSubClass::Legs;
+        case kMarketBoots:           return ItemSubClass::Boots;
+        case kMarketShields:
+        case kMarketQuiver:          return ItemSubClass::Shield;
+        case kMarketAxes: case kMarketClubs:
+        case kMarketSwords: case kMarketFistWeapons:
+                                     return ItemSubClass::MeleeWeapon;
+        case kMarketDistanceWeapons: return ItemSubClass::RangedWeapon;
+        case kMarketWandsRods:       return ItemSubClass::WandRod;
+        case kMarketAmulets:
+        case kMarketRings:           return ItemSubClass::Jewelry;
+        case kMarketAmmunition:      return ItemSubClass::Ammo;
+        case kMarketFood:            return ItemSubClass::Food;
+        case kMarketPotions:         return ItemSubClass::Potion;
+        case kMarketRunes:           return ItemSubClass::Rune;
+        case kMarketTools:           return ItemSubClass::Tool;
+        default:                     return ItemSubClass::None;
+    }
+}
+
+[[nodiscard]] constexpr bool isWearableArmorSubClass(ItemSubClass sc) noexcept {
+    return sc == ItemSubClass::Helmet || sc == ItemSubClass::BodyArmor ||
+           sc == ItemSubClass::Legs || sc == ItemSubClass::Boots;
+}
+[[nodiscard]] constexpr bool isWeaponSubClass(ItemSubClass sc) noexcept {
+    return sc == ItemSubClass::MeleeWeapon || sc == ItemSubClass::RangedWeapon ||
+           sc == ItemSubClass::WandRod;
 }
 
 [[nodiscard]] uint32_t extractStructuralBits(const Domain::ItemType& def,
                                              uint8_t brush_flags) noexcept {
-    using Domain::ItemFlag;
-    using Domain::ItemGroup;
-
     uint32_t bits = 0u;
-    const auto setBit = [&](SmartStructuralBit bit, bool cond) noexcept {
-        if (cond) {
-            bits |= static_cast<uint32_t>(bit);
-        }
+    const auto set = [&](SmartStructuralBit bit, bool cond) noexcept {
+        if (cond) bits |= static_cast<uint32_t>(bit);
     };
-
-    setBit(SmartStructuralBit::IsGround, def.isGround());
-    setBit(SmartStructuralBit::IsWall,
-           def.isWall() || hasBrushFlag(brush_flags, BrushSemanticFlag::IsWall));
-    setBit(SmartStructuralBit::IsBorder,
-           def.isBorder() || hasBrushFlag(brush_flags, BrushSemanticFlag::IsBorder));
-    setBit(SmartStructuralBit::IsTable,
-           hasBrushFlag(brush_flags, BrushSemanticFlag::IsTable));
-    setBit(SmartStructuralBit::IsCarpet,
-           hasBrushFlag(brush_flags, BrushSemanticFlag::IsCarpet));
-    setBit(SmartStructuralBit::IsDoor,
-           def.isDoor() || def.group == ItemGroup::Door ||
-               hasBrushFlag(brush_flags, BrushSemanticFlag::IsBrushDoor));
-    setBit(SmartStructuralBit::IsContainer,
-           def.isContainer() || def.group == ItemGroup::Container);
-    setBit(SmartStructuralBit::IsFluidOrSplash,
-           def.isFluidContainer() || def.isSplash());
-    setBit(SmartStructuralBit::IsMagicField,
-           def.isMagicField() || def.group == ItemGroup::MagicField);
-    setBit(SmartStructuralBit::IsRune, def.isRune());
-    setBit(SmartStructuralBit::IsCorpse, def.isCorpse());
-
-    const bool floor_change =
-        def.floor_change || def.floor_change_down || def.floor_change_north ||
-        def.floor_change_south || def.floor_change_east || def.floor_change_west ||
-        def.hasFlag(ItemFlag::FloorChange) ||
-        def.hasFlag(ItemFlag::FloorChangeDown) ||
-        def.hasFlag(ItemFlag::FloorChangeNorth) ||
-        def.hasFlag(ItemFlag::FloorChangeSouth) ||
-        def.hasFlag(ItemFlag::FloorChangeEast) ||
-        def.hasFlag(ItemFlag::FloorChangeWest);
-    setBit(SmartStructuralBit::IsFloorChange, floor_change);
-    setBit(SmartStructuralBit::IsHangable, def.isHangable());
-    setBit(SmartStructuralBit::IsStackable, def.isStackable());
-    setBit(SmartStructuralBit::IsPickupable, def.isPickupable());
-    setBit(SmartStructuralBit::IsMoveable, def.isMoveable());
-    setBit(SmartStructuralBit::IsBlocking, def.isBlocking());
-    setBit(SmartStructuralBit::BlockProjectile, def.blocksProjectile());
-    setBit(SmartStructuralBit::BlockPathfind, def.hasFlag(ItemFlag::BlockPathfinder));
-    setBit(SmartStructuralBit::HasElevation,
-           def.hasFlag(ItemFlag::HasElevation) || def.elevation > 0u);
-    setBit(SmartStructuralBit::HasLight, def.light_level > 0u);
-    setBit(SmartStructuralBit::IsAnimated,
-           def.frames > 1u && def.has_animation_data);
-    setBit(SmartStructuralBit::Decays,
-           def.decays() || def.decayDuration > 0u || def.decayTo > 0u);
-    setBit(SmartStructuralBit::FullTile, def.hasFlag(ItemFlag::FullTile));
+    set(SmartStructuralBit::IsGround, def.isGround());
+    set(SmartStructuralBit::IsWall,
+        def.isWall() || hasBrushFlag(brush_flags, BrushSemanticFlag::IsWall));
+    set(SmartStructuralBit::IsBorder,
+        def.isBorder() || hasBrushFlag(brush_flags, BrushSemanticFlag::IsBorder));
+    set(SmartStructuralBit::IsTable, hasBrushFlag(brush_flags, BrushSemanticFlag::IsTable));
+    set(SmartStructuralBit::IsCarpet, hasBrushFlag(brush_flags, BrushSemanticFlag::IsCarpet));
+    set(SmartStructuralBit::IsDoor,
+        def.isDoor() || def.group == ItemGroup::Door ||
+            hasBrushFlag(brush_flags, BrushSemanticFlag::IsBrushDoor));
+    set(SmartStructuralBit::IsContainer,
+        def.isContainer() || def.group == ItemGroup::Container ||
+            def.item_type == ItemTypeEnum::Container);
+    set(SmartStructuralBit::IsFluidOrSplash, def.isFluidContainer() || def.isSplash());
+    set(SmartStructuralBit::IsMagicField,
+        def.isMagicField() || def.group == ItemGroup::MagicField);
+    set(SmartStructuralBit::IsRune, def.isRune());
+    set(SmartStructuralBit::IsCorpse, def.isCorpse());
+    const bool fc = def.floor_change || def.floor_change_down || def.floor_change_north ||
+                    def.floor_change_south || def.floor_change_east || def.floor_change_west ||
+                    def.hasFlag(ItemFlag::FloorChange) || def.hasFlag(ItemFlag::FloorChangeDown) ||
+                    def.hasFlag(ItemFlag::FloorChangeNorth) || def.hasFlag(ItemFlag::FloorChangeSouth) ||
+                    def.hasFlag(ItemFlag::FloorChangeEast) || def.hasFlag(ItemFlag::FloorChangeWest);
+    set(SmartStructuralBit::IsFloorChange, fc);
+    set(SmartStructuralBit::IsHangable, def.isHangable());
+    set(SmartStructuralBit::IsStackable, def.isStackable());
+    set(SmartStructuralBit::IsPickupable, def.isPickupable());
+    set(SmartStructuralBit::IsMoveable, def.isMoveable());
+    set(SmartStructuralBit::IsBlocking, def.isBlocking());
+    set(SmartStructuralBit::BlockProjectile, def.blocksProjectile());
+    set(SmartStructuralBit::BlockPathfind, def.hasFlag(ItemFlag::BlockPathfinder));
+    set(SmartStructuralBit::HasElevation, def.hasFlag(ItemFlag::HasElevation) || def.elevation > 0u);
+    set(SmartStructuralBit::HasLight, def.light_level > 0u);
+    set(SmartStructuralBit::IsAnimated, def.frames > 1u || def.animate_always);
+    set(SmartStructuralBit::Decays, def.decays() || def.decayDuration > 0u || def.decayTo > 0u);
+    set(SmartStructuralBit::FullTile, def.hasFlag(ItemFlag::FullTile));
+    set(SmartStructuralBit::AlwaysOnBottom, def.isOnBottom());
+    set(SmartStructuralBit::OnTop, def.isOnTop());
+    set(SmartStructuralBit::IsCloth, def.hasFlag(ItemFlag::Cloth));
+    set(SmartStructuralBit::HookEast, def.hookEast());
+    set(SmartStructuralBit::HookSouth, def.hookSouth());
+    set(SmartStructuralBit::MarketItem, def.hasFlag(ItemFlag::MarketItem) || def.market_category > 0u);
     return bits;
 }
 
-[[nodiscard]] constexpr double softNumericProximity(uint32_t a,
-                                                    uint32_t b) noexcept {
-    if (a == 0u || b == 0u) {
-        return 0.0;
+[[nodiscard]] ItemSubClass classifyEquipmentSubClass(const Domain::ItemType& def) noexcept {
+    if (const ItemSubClass mcat = subClassFromMarketCategory(def.market_category);
+        mcat != ItemSubClass::None) {
+        return mcat;
     }
-    const uint32_t lo = std::min(a, b);
-    const uint32_t hi = std::max(a, b);
-    return 0.5 + 0.5 * (static_cast<double>(lo) / static_cast<double>(hi));
+    switch (def.weapon_type) {
+        case WeaponType::Sword: case WeaponType::Club:
+        case WeaponType::Axe:   case WeaponType::Fist:     return ItemSubClass::MeleeWeapon;
+        case WeaponType::Distance:                         return ItemSubClass::RangedWeapon;
+        case WeaponType::Wand:                             return ItemSubClass::WandRod;
+        case WeaponType::Shield:                           return ItemSubClass::Shield;
+        case WeaponType::Ammo:                             return ItemSubClass::Ammo;
+        case WeaponType::None:                             break;
+    }
+    if (def.hasSlotPosition(SlotPosition::Head)) return ItemSubClass::Helmet;
+    if (def.hasSlotPosition(SlotPosition::Armor)) return ItemSubClass::BodyArmor;
+    if (def.hasSlotPosition(SlotPosition::Legs)) return ItemSubClass::Legs;
+    if (def.hasSlotPosition(SlotPosition::Feet)) return ItemSubClass::Boots;
+    if (def.hasSlotPosition(SlotPosition::Necklace | SlotPosition::Ring)) return ItemSubClass::Jewelry;
+    if (def.group == ItemGroup::Weapon) return ItemSubClass::MeleeWeapon;
+    if (def.group == ItemGroup::Ammunition) return ItemSubClass::Ammo;
+    if (def.group == ItemGroup::Armor || def.armor > 0) return ItemSubClass::BodyArmor;
+    return ItemSubClass::None;
 }
 
-[[nodiscard]] constexpr uint8_t weaponFamily(Domain::WeaponType wt) noexcept {
-    using Domain::WeaponType;
-    switch (wt) {
-        case WeaponType::Sword:
-        case WeaponType::Club:
-        case WeaponType::Axe:
-        case WeaponType::Fist:
-            return 1u;
-        case WeaponType::Distance:
-        case WeaponType::Wand:
-        case WeaponType::Ammo:
-            return 2u;
-        case WeaponType::Shield:
-            return 3u;
-        case WeaponType::None:
-            return 0u;
+void classifyArchetypeAndSubClass(const Domain::ItemType& def, uint32_t bits,
+                                  ItemArchetype& out_arch, ItemSubClass& out_sub) noexcept {
+    if (hasBit(bits, SmartStructuralBit::IsGround)) {
+        out_arch = ItemArchetype::FullGround;
+        out_sub = ItemSubClass::None;
+        return;
     }
-    return 0u;
+    if (hasBit(bits, SmartStructuralBit::IsBorder) ||
+        hasBit(bits, SmartStructuralBit::IsCarpet) ||
+        (def.isOnBottom() && def.always_on_top_order == 1)) {
+        out_arch = ItemArchetype::BorderCarpet;
+        out_sub = ItemSubClass::None;
+        return;
+    }
+    const bool is_door = hasBit(bits, SmartStructuralBit::IsDoor);
+    const bool is_fc = hasBit(bits, SmartStructuralBit::IsFloorChange);
+    if (hasBit(bits, SmartStructuralBit::IsWall) || is_door || is_fc ||
+        (def.isBlocking() && def.blocksProjectile() &&
+         !def.isMoveable() && !def.isPickupable() &&
+         (def.isOnBottom() || def.hookEast() || def.hookSouth()))) {
+        out_arch = ItemArchetype::WallArchitecture;
+        out_sub = is_door ? ItemSubClass::Door
+                          : (is_fc ? ItemSubClass::FloorChange : ItemSubClass::None);
+        return;
+    }
+    if (hasBit(bits, SmartStructuralBit::IsHangable)) {
+        out_arch = ItemArchetype::WallHangable;
+        out_sub = ItemSubClass::None;
+        return;
+    }
+    if (hasBit(bits, SmartStructuralBit::IsContainer) ||
+        (def.market_category == kMarketContainers && def.isPickupable())) {
+        const bool carry = def.isPickupable() || def.hasSlotPosition(SlotPosition::Backpack);
+        out_arch = carry ? ItemArchetype::CarryContainer : ItemArchetype::WorldContainer;
+        out_sub = ItemSubClass::None;
+        return;
+    }
+    const bool has_equip_slot =
+        def.slot_position != SlotPosition::None && !def.hasSlotPosition(SlotPosition::Backpack);
+    const bool is_equip_signal =
+        def.isArmor() || def.isWeapon() || def.isAmmo() ||
+        def.hasFlag(ItemFlag::Cloth) || has_equip_slot ||
+        isEquipmentMarketCategory(def.market_category);
+    if (is_equip_signal && (def.isPickupable() || !def.isBlocking())) {
+        out_arch = ItemArchetype::Equipment;
+        out_sub = classifyEquipmentSubClass(def);
+        return;
+    }
+    if (def.isPickupable()) {
+        out_arch = ItemArchetype::CarryItem;
+        out_sub = hasBit(bits, SmartStructuralBit::IsRune)
+                      ? ItemSubClass::Rune
+                      : subClassFromMarketCategory(def.market_category);
+        return;
+    }
+    out_arch = ItemArchetype::WorldProp;
+    out_sub = def.isMoveable() ? ItemSubClass::MoveableProp : ItemSubClass::StaticProp;
+}
+
+// Symmetric 9x9 Archetype Compatibility Matrix A[src][tgt] in [0.35, 1.00].
+constexpr std::array<std::array<double, kArchetypeCount>, kArchetypeCount> kArchetypeAffinityLut{{
+    //  Gnd   Brd   Wall  Hang  Prop  WCont CCont Carry Equip
+    {{ 1.00, 0.55, 0.40, 0.35, 0.40, 0.35, 0.35, 0.35, 0.35 }}, // 0 FullGround
+    {{ 0.55, 1.00, 0.50, 0.40, 0.50, 0.35, 0.35, 0.35, 0.35 }}, // 1 BorderCarpet
+    {{ 0.40, 0.50, 1.00, 0.65, 0.78, 0.55, 0.38, 0.40, 0.40 }}, // 2 WallArchitecture
+    {{ 0.35, 0.40, 0.65, 1.00, 0.72, 0.48, 0.45, 0.55, 0.55 }}, // 3 WallHangable
+    {{ 0.40, 0.50, 0.78, 0.72, 1.00, 0.85, 0.55, 0.52, 0.48 }}, // 4 WorldProp
+    {{ 0.35, 0.35, 0.55, 0.48, 0.85, 1.00, 0.75, 0.55, 0.48 }}, // 5 WorldContainer
+    {{ 0.35, 0.35, 0.38, 0.45, 0.55, 0.75, 1.00, 0.72, 0.62 }}, // 6 CarryContainer
+    {{ 0.35, 0.35, 0.40, 0.55, 0.52, 0.55, 0.72, 1.00, 0.80 }}, // 7 CarryItem
+    {{ 0.35, 0.35, 0.40, 0.55, 0.48, 0.48, 0.62, 0.80, 1.00 }}, // 8 Equipment
+}};
+
+[[nodiscard]] double computeIntraClassRefinement(const SmartMetaEntry& src,
+                                                 const SmartMetaEntry& tgt) noexcept {
+    if (src.archetype != tgt.archetype) return 1.0;
+    const auto bitDiff = [&](SmartStructuralBit b) noexcept {
+        return hasBit(src.structural_bits, b) != hasBit(tgt.structural_bits, b);
+    };
+
+    switch (src.archetype) {
+        case ItemArchetype::Equipment: {
+            if (src.sub_class == ItemSubClass::None || tgt.sub_class == ItemSubClass::None) {
+                return 1.0;
+            }
+            if (src.sub_class == tgt.sub_class) {
+                if ((src.market_category != 0u && tgt.market_category != 0u &&
+                     src.market_category != tgt.market_category) ||
+                    (src.weapon_type != 0u && tgt.weapon_type != 0u &&
+                     src.weapon_type != tgt.weapon_type)) {
+                    return 0.92;
+                }
+                return 1.0;
+            }
+            if (isWearableArmorSubClass(src.sub_class) && isWearableArmorSubClass(tgt.sub_class)) {
+                return 0.90;
+            }
+            if ((isWearableArmorSubClass(src.sub_class) && tgt.sub_class == ItemSubClass::Shield) ||
+                (isWearableArmorSubClass(tgt.sub_class) && src.sub_class == ItemSubClass::Shield) ||
+                (isWeaponSubClass(src.sub_class) && isWeaponSubClass(tgt.sub_class))) {
+                return 0.82;
+            }
+            return 0.78;
+        }
+        case ItemArchetype::WallArchitecture: {
+            double m = 1.0;
+            if (bitDiff(SmartStructuralBit::IsDoor)) m *= 0.80;
+            if (bitDiff(SmartStructuralBit::IsFloorChange)) m *= 0.80;
+            const bool sh = hasBit(src.structural_bits, SmartStructuralBit::HookEast) ||
+                            hasBit(src.structural_bits, SmartStructuralBit::HookSouth);
+            const bool th = hasBit(tgt.structural_bits, SmartStructuralBit::HookEast) ||
+                            hasBit(tgt.structural_bits, SmartStructuralBit::HookSouth);
+            if (sh && th && (bitDiff(SmartStructuralBit::HookEast) ||
+                             bitDiff(SmartStructuralBit::HookSouth))) {
+                m *= 0.88;
+            }
+            return m;
+        }
+        case ItemArchetype::WorldProp: {
+            double m = 1.0;
+            if (bitDiff(SmartStructuralBit::IsTable)) m *= 0.85;
+            if (bitDiff(SmartStructuralBit::IsMoveable)) m *= 0.88;
+            if (bitDiff(SmartStructuralBit::IsBlocking)) m *= 0.90;
+            if (bitDiff(SmartStructuralBit::BlockProjectile)) m *= 0.94;
+            return m;
+        }
+        case ItemArchetype::BorderCarpet:
+            return bitDiff(SmartStructuralBit::IsCarpet) ? 0.80 : 1.0;
+        case ItemArchetype::CarryItem: {
+            double m = 1.0;
+            if (src.sub_class != ItemSubClass::None && tgt.sub_class != ItemSubClass::None &&
+                src.sub_class != tgt.sub_class) {
+                m *= 0.82;
+            } else if (src.market_category != 0u && tgt.market_category != 0u &&
+                       src.market_category != tgt.market_category) {
+                m *= 0.85;
+            }
+            if (bitDiff(SmartStructuralBit::IsRune)) m *= 0.82;
+            if (bitDiff(SmartStructuralBit::IsFluidOrSplash)) m *= 0.84;
+            return m;
+        }
+        case ItemArchetype::FullGround: {
+            double m = 1.0;
+            if (bitDiff(SmartStructuralBit::IsBlocking)) m *= 0.88;
+            if (bitDiff(SmartStructuralBit::HasLight)) m *= 0.90;
+            return m;
+        }
+        case ItemArchetype::WallHangable:
+        case ItemArchetype::WorldContainer:
+        case ItemArchetype::CarryContainer:
+        default:
+            return 1.0;
+    }
+}
+
+[[nodiscard]] constexpr double computeFootprintFactor(
+    ItemArchetype src_arch, uint8_t src_tw, uint8_t src_th,
+    uint8_t tgt_tw, uint8_t tgt_th) noexcept {
+    const uint8_t sw = std::max<uint8_t>(1u, src_tw);
+    const uint8_t sh = std::max<uint8_t>(1u, src_th);
+    const uint8_t tw = std::max<uint8_t>(1u, tgt_tw);
+    const uint8_t th = std::max<uint8_t>(1u, tgt_th);
+    if (sw == tw && sh == th) return 1.0;
+    const bool both_multi = (sw > 1u || sh > 1u) && (tw > 1u || th > 1u);
+    switch (src_arch) {
+        case ItemArchetype::WorldProp:
+        case ItemArchetype::WorldContainer:   return both_multi ? 0.92 : 0.85;
+        case ItemArchetype::WallArchitecture:
+        case ItemArchetype::BorderCarpet:
+        case ItemArchetype::FullGround:       return both_multi ? 0.82 : 0.72;
+        case ItemArchetype::WallHangable:
+        case ItemArchetype::CarryContainer:
+        case ItemArchetype::CarryItem:
+        case ItemArchetype::Equipment:
+        default:                              return both_multi ? 0.85 : 0.75;
+    }
+}
+
+[[nodiscard]] constexpr uint8_t macroUniverse(ItemArchetype arch) noexcept {
+    switch (arch) {
+        case ItemArchetype::FullGround:
+        case ItemArchetype::BorderCarpet:     return 0u;
+        case ItemArchetype::WallArchitecture:
+        case ItemArchetype::WallHangable:
+        case ItemArchetype::WorldProp:
+        case ItemArchetype::WorldContainer:   return 1u;
+        case ItemArchetype::CarryContainer:
+        case ItemArchetype::CarryItem:
+        case ItemArchetype::Equipment:        return 2u;
+    }
+    return 1u;
 }
 
 } // namespace
@@ -225,41 +461,32 @@ void SmartMetaTable::clear() noexcept {
 void SmartMetaTable::ensureBuilt(const Domain::ItemDefinitionStore* item_store,
                                  const SemanticFlagTable& semantic_flags,
                                  const Brushes::BrushRegistry* brush_registry,
-                                 uint64_t catalog_epoch,
-                                 uint64_t brush_epoch) {
-    if (built_ && catalog_epoch_ == catalog_epoch &&
-        brush_epoch_ == brush_epoch && built_store_ == item_store &&
-        built_registry_ == brush_registry) {
+                                 uint64_t catalog_epoch, uint64_t brush_epoch) {
+    if (built_ && catalog_epoch_ == catalog_epoch && brush_epoch_ == brush_epoch &&
+        built_store_ == item_store && built_registry_ == brush_registry) {
         return;
     }
-
     entries_.clear();
     catalog_epoch_ = catalog_epoch;
     brush_epoch_ = brush_epoch;
     built_store_ = item_store;
     built_registry_ = brush_registry;
     built_ = true;
+    if (!item_store) return;
 
-    if (!item_store) {
-        return;
-    }
-
-    const uint32_t max_id =
-        std::min<uint32_t>(item_store->getMaxServerId(), 0xFFFFu);
-    if (max_id == 0u) {
-        return;
-    }
+    const uint32_t max_id = std::min<uint32_t>(item_store->getMaxServerId(), 0xFFFFu);
+    if (max_id == 0u) return;
 
     entries_.resize(static_cast<size_t>(max_id) + 1u);
     for (uint32_t id = 1u; id <= max_id; ++id) {
         const Domain::ItemType* def = item_store->getItemTypeByServerId(id);
-        if (!def || def->client_id == 0u) {
-            continue;
-        }
+        if (!def || def->client_id == 0u) continue;
         const auto sid = static_cast<uint16_t>(id);
         SmartMetaEntry& entry = entries_[sid];
-        entry.structural_bits =
-            extractStructuralBits(*def, semantic_flags.getFlags(sid));
+        entry.structural_bits = extractStructuralBits(*def, semantic_flags.getFlags(sid));
+        entry.market_category = def->market_category;
+        entry.always_on_top_order = def->always_on_top_order;
+        entry.is_cloth = def->hasFlag(ItemFlag::Cloth);
         entry.slot_position = static_cast<uint16_t>(def->slot_position);
         entry.volume = def->volume;
         entry.ground_speed =
@@ -267,32 +494,29 @@ void SmartMetaTable::ensureBuilt(const Domain::ItemDefinitionStore* item_store,
         entry.attack = def->attack;
         entry.defense = def->defense;
         entry.armor = def->armor;
-        entry.charges = def->charges;
-        entry.decay_duration = def->decayDuration;
-        entry.shoot_range = def->shootRange;
         entry.group = static_cast<uint8_t>(def->group);
         entry.item_type = static_cast<uint8_t>(def->item_type);
         entry.weapon_type = static_cast<uint8_t>(def->weapon_type);
-        entry.tile_width = std::max<uint8_t>(1u, def->width);
-        entry.tile_height = std::max<uint8_t>(1u, def->height);
-        tokenizeAsciiName(def->name, entry.name_tokens, entry.name_token_count);
+        classifyArchetypeAndSubClass(*def, entry.structural_bits, entry.archetype, entry.sub_class);
+
+        std::string_view effective_name;
+        if (!def->name.empty() && !isSyntheticItemName(def->name)) {
+            effective_name = def->name;
+        } else if (!def->market_name.empty()) {
+            effective_name = def->market_name;
+        }
+        tokenizeAsciiName(effective_name, entry.name_tokens, entry.name_token_count);
         entry.valid = true;
     }
 }
 
 double computeSmartNameSimilarity(const SmartMetaEntry& src,
                                   const SmartMetaEntry& tgt) noexcept {
-    if (src.name_token_count == 0u || tgt.name_token_count == 0u) {
-        return 0.0;
-    }
+    if (src.name_token_count == 0u || tgt.name_token_count == 0u) return 0.0;
     uint32_t shared = 0u;
     for (uint8_t i = 0u; i < src.name_token_count; ++i) {
-        const uint32_t tok = src.name_tokens[i];
         for (uint8_t j = 0u; j < tgt.name_token_count; ++j) {
-            if (tgt.name_tokens[j] == tok) {
-                ++shared;
-                break;
-            }
+            if (tgt.name_tokens[j] == src.name_tokens[i]) { ++shared; break; }
         }
     }
     const uint32_t total = static_cast<uint32_t>(src.name_token_count) +
@@ -300,175 +524,70 @@ double computeSmartNameSimilarity(const SmartMetaEntry& src,
     return (2.0 * static_cast<double>(shared)) / static_cast<double>(total);
 }
 
-double computeSmartAttributeSimilarity(
-    const SmartMetaEntry& src,
-    const SmartMetaEntry& tgt,
-    const Domain::Replace::OklabTuningParams& tuning) noexcept {
-    const auto cleanWeight = [](float w) noexcept -> double {
-        return (std::isfinite(w) && w > 0.0f) ? static_cast<double>(w) : 0.0;
-    };
+double computeSoftDomainAffinity(const SmartMetaEntry& src, const SmartMetaEntry& tgt,
+                                 uint8_t src_tw, uint8_t src_th,
+                                 uint8_t tgt_tw, uint8_t tgt_th,
+                                 double affinity_strength) noexcept {
+    const double strength =
+        std::isfinite(affinity_strength) ? std::clamp(affinity_strength, 0.0, 1.5) : 1.0;
+    if (strength <= 1e-6) return 1.0;
+    const size_t s_idx = std::min<size_t>(static_cast<size_t>(src.archetype), kArchetypeCount - 1u);
+    const size_t t_idx = std::min<size_t>(static_cast<size_t>(tgt.archetype), kArchetypeCount - 1u);
+    const double raw_m = std::clamp(
+        kArchetypeAffinityLut[s_idx][t_idx] * computeIntraClassRefinement(src, tgt) *
+            computeFootprintFactor(src.archetype, src_tw, src_th, tgt_tw, tgt_th),
+        0.15, 1.0);
+    return raw_m >= 0.999999 ? 1.0 : std::clamp(std::pow(raw_m, strength), 0.15, 1.0);
+}
 
-    double matched = 0.0;
-    double total = 0.0;
-    const auto addSignal = [&](double weight, double sim) noexcept {
-        matched += weight * sim;
-        total += weight;
-    };
-    const auto addCoreFlag = [&](SmartStructuralBit bit, double weight) noexcept {
-        const bool a = hasStructuralBit(src.structural_bits, bit);
-        const bool b = hasStructuralBit(tgt.structural_bits, bit);
-        addSignal(weight, (a == b) ? 1.0 : 0.0);
-    };
-    const auto addCondFlag = [&](SmartStructuralBit bit, double weight) noexcept {
-        const bool a = hasStructuralBit(src.structural_bits, bit);
-        const bool b = hasStructuralBit(tgt.structural_bits, bit);
-        if (a || b) {
-            addSignal(weight, (a && b) ? 1.0 : 0.0);
-        }
-    };
-
-    // 1. Multi-tile footprint
-    if (const double w_fp = cleanWeight(tuning.attr_footprint_weight); w_fp > 0.0) {
-        if (src.tile_width == tgt.tile_width && src.tile_height == tgt.tile_height) {
-            addSignal(w_fp, 1.0);
-        } else {
-            const bool src_multi = src.tile_width > 1u || src.tile_height > 1u;
-            const bool tgt_multi = tgt.tile_width > 1u || tgt.tile_height > 1u;
-            addSignal(w_fp, (src_multi && tgt_multi) ? 0.6 : 0.3);
-        }
+uint8_t computeClassTier(const SmartMetaEntry& src, const SmartMetaEntry& tgt) noexcept {
+    if (src.archetype == tgt.archetype) {
+        return (src.sub_class == ItemSubClass::None || tgt.sub_class == ItemSubClass::None ||
+                src.sub_class == tgt.sub_class)
+                   ? uint8_t{0u}
+                   : uint8_t{1u};
     }
+    return macroUniverse(src.archetype) == macroUniverse(tgt.archetype) ? uint8_t{2u} : uint8_t{3u};
+}
 
-    // 2. Core physical interaction flags (base scale = 1.0)
-    if (const double w_phys = cleanWeight(tuning.attr_physical_flags_weight); w_phys > 0.0) {
-        addCoreFlag(SmartStructuralBit::IsBlocking, 1.0 * w_phys);
-        addCoreFlag(SmartStructuralBit::BlockProjectile, 0.75 * w_phys);
-        addCoreFlag(SmartStructuralBit::BlockPathfind, 0.5 * w_phys);
-        addCoreFlag(SmartStructuralBit::IsPickupable, 1.0 * w_phys);
-        addCoreFlag(SmartStructuralBit::IsMoveable, 0.75 * w_phys);
-        addCoreFlag(SmartStructuralBit::HasLight, 0.75 * w_phys);
-        addCoreFlag(SmartStructuralBit::IsAnimated, 0.75 * w_phys);
-        addCoreFlag(SmartStructuralBit::HasElevation, 0.75 * w_phys);
-
-        const bool src_decays =
-            hasStructuralBit(src.structural_bits, SmartStructuralBit::Decays);
-        const bool tgt_decays =
-            hasStructuralBit(tgt.structural_bits, SmartStructuralBit::Decays);
-        if (src_decays || tgt_decays) {
-            double sim = 0.0;
-            if (src_decays && tgt_decays) {
-                sim = (src.decay_duration > 0u && tgt.decay_duration > 0u)
-                          ? softNumericProximity(src.decay_duration, tgt.decay_duration)
-                          : 1.0;
-            }
-            addSignal(1.0 * w_phys, sim);
-        }
+const char* archetypeDisplayName(ItemArchetype archetype) noexcept {
+    switch (archetype) {
+        case ItemArchetype::FullGround:       return "Ground";
+        case ItemArchetype::BorderCarpet:     return "Border/Carpet";
+        case ItemArchetype::WallArchitecture: return "Wall/Pillar";
+        case ItemArchetype::WallHangable:     return "Hangable";
+        case ItemArchetype::WorldProp:        return "World Prop";
+        case ItemArchetype::WorldContainer:   return "World Crate";
+        case ItemArchetype::CarryContainer:   return "Container";
+        case ItemArchetype::CarryItem:        return "Carry Item";
+        case ItemArchetype::Equipment:        return "Equipment";
     }
+    return "World Prop";
+}
 
-    // 3. Conditional structural / brush / category identity (default multiplier = 2.5)
-    if (const double w_cat = cleanWeight(tuning.attr_brush_category_weight); w_cat > 0.0) {
-        const double s_cat = w_cat / 2.5;
-        addCondFlag(SmartStructuralBit::IsGround, 3.0 * s_cat);
-        addCondFlag(SmartStructuralBit::IsWall, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsBorder, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsTable, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsCarpet, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsDoor, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsFluidOrSplash, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsMagicField, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsRune, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsCorpse, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsFloorChange, 2.5 * s_cat);
-        addCondFlag(SmartStructuralBit::IsHangable, 2.0 * s_cat);
-        addCondFlag(SmartStructuralBit::IsStackable, 1.5 * s_cat);
-        addCondFlag(SmartStructuralBit::FullTile, 1.5 * s_cat);
-
-        if (src.group != 0u || tgt.group != 0u) {
-            addSignal(2.0 * s_cat, src.group == tgt.group ? 1.0 : 0.0);
-        }
-        if (src.item_type != 0u || tgt.item_type != 0u) {
-            addSignal(2.0 * s_cat, src.item_type == tgt.item_type ? 1.0 : 0.0);
-        }
+const char* smartMetaDisplayLabel(const SmartMetaEntry& meta) noexcept {
+    switch (meta.sub_class) {
+        case ItemSubClass::Helmet:       return "Helmet";
+        case ItemSubClass::BodyArmor:    return "Armor";
+        case ItemSubClass::Legs:         return "Legs";
+        case ItemSubClass::Boots:        return "Boots";
+        case ItemSubClass::Shield:       return "Shield";
+        case ItemSubClass::MeleeWeapon:
+        case ItemSubClass::RangedWeapon: return "Weapon";
+        case ItemSubClass::WandRod:      return "Wand/Rod";
+        case ItemSubClass::Jewelry:      return "Jewelry";
+        case ItemSubClass::Ammo:         return "Ammo";
+        case ItemSubClass::Door:         return "Door";
+        case ItemSubClass::FloorChange:  return "Stairs";
+        case ItemSubClass::Food:         return "Food";
+        case ItemSubClass::Potion:       return "Potion";
+        case ItemSubClass::Rune:         return "Rune";
+        case ItemSubClass::Tool:         return "Tool";
+        case ItemSubClass::StaticProp:
+        case ItemSubClass::MoveableProp:
+        case ItemSubClass::None:         break;
     }
-
-    // 4. Container & volume signals (default multiplier = 3.5)
-    if (const double w_cont = cleanWeight(tuning.attr_container_weight); w_cont > 0.0) {
-        const double s_cont = w_cont / 3.5;
-        addCondFlag(SmartStructuralBit::IsContainer, 3.5 * s_cont);
-        if (src.volume > 0u || tgt.volume > 0u) {
-            addSignal(2.0 * s_cont, softNumericProximity(src.volume, tgt.volume));
-        }
-    }
-
-    // 5. Combat, equipment slots, charges & range signals (default multiplier = 3.0)
-    if (const double w_combat = cleanWeight(tuning.attr_combat_weight); w_combat > 0.0) {
-        const double s_combat = w_combat / 3.0;
-        const auto src_wt = static_cast<Domain::WeaponType>(src.weapon_type);
-        const auto tgt_wt = static_cast<Domain::WeaponType>(tgt.weapon_type);
-        const bool src_is_weapon =
-            src_wt != Domain::WeaponType::None ||
-            src.group == static_cast<uint8_t>(Domain::ItemGroup::Weapon);
-        const bool tgt_is_weapon =
-            tgt_wt != Domain::WeaponType::None ||
-            tgt.group == static_cast<uint8_t>(Domain::ItemGroup::Weapon);
-        if (src_is_weapon || tgt_is_weapon) {
-            double sim = 0.0;
-            if (src_is_weapon && tgt_is_weapon) {
-                if (src_wt != Domain::WeaponType::None && src_wt == tgt_wt) {
-                    sim = 1.0;
-                } else if (src_wt == Domain::WeaponType::None ||
-                           tgt_wt == Domain::WeaponType::None ||
-                           weaponFamily(src_wt) == weaponFamily(tgt_wt)) {
-                    sim = 0.70;
-                } else {
-                    sim = 0.40;
-                }
-            }
-            addSignal(3.5 * s_combat, sim);
-        }
-
-        if (src.attack > 0 || tgt.attack > 0) {
-            const uint32_t a = src.attack > 0 ? static_cast<uint32_t>(src.attack) : 0u;
-            const uint32_t b = tgt.attack > 0 ? static_cast<uint32_t>(tgt.attack) : 0u;
-            addSignal(2.5 * s_combat, softNumericProximity(a, b));
-        }
-        if (src.defense > 0 || tgt.defense > 0) {
-            const uint32_t a = src.defense > 0 ? static_cast<uint32_t>(src.defense) : 0u;
-            const uint32_t b = tgt.defense > 0 ? static_cast<uint32_t>(tgt.defense) : 0u;
-            addSignal(2.0 * s_combat, softNumericProximity(a, b));
-        }
-        if (src.armor > 0 || tgt.armor > 0) {
-            const uint32_t a = src.armor > 0 ? static_cast<uint32_t>(src.armor) : 0u;
-            const uint32_t b = tgt.armor > 0 ? static_cast<uint32_t>(tgt.armor) : 0u;
-            addSignal(2.5 * s_combat, softNumericProximity(a, b));
-        }
-        if (src.slot_position != 0u || tgt.slot_position != 0u) {
-            const uint32_t inter = static_cast<uint32_t>(
-                std::popcount(static_cast<uint16_t>(src.slot_position & tgt.slot_position)));
-            const uint32_t uni = static_cast<uint32_t>(
-                std::popcount(static_cast<uint16_t>(src.slot_position | tgt.slot_position)));
-            addSignal(3.0 * s_combat, uni > 0u
-                                          ? static_cast<double>(inter) / static_cast<double>(uni)
-                                          : 0.0);
-        }
-        if (src.charges > 0u || tgt.charges > 0u) {
-            addSignal(1.5 * s_combat, softNumericProximity(src.charges, tgt.charges));
-        }
-        if (src.shoot_range > 0u || tgt.shoot_range > 0u) {
-            addSignal(1.5 * s_combat, softNumericProximity(src.shoot_range, tgt.shoot_range));
-        }
-    }
-
-    // 6. Ground speed signal (default weight = 1.5)
-    if (const double w_speed = cleanWeight(tuning.attr_ground_speed_weight); w_speed > 0.0) {
-        const bool either_ground =
-            hasStructuralBit(src.structural_bits, SmartStructuralBit::IsGround) ||
-            hasStructuralBit(tgt.structural_bits, SmartStructuralBit::IsGround);
-        if (either_ground && (src.ground_speed > 0u || tgt.ground_speed > 0u)) {
-            addSignal(w_speed, softNumericProximity(src.ground_speed, tgt.ground_speed));
-        }
-    }
-
-    return total > 0.0 ? std::clamp(matched / total, 0.0, 1.0) : 1.0;
+    return archetypeDisplayName(meta.archetype);
 }
 
 } // namespace MapEditor::Services::Replace

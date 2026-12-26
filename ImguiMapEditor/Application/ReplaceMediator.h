@@ -138,6 +138,8 @@ private:
   void bindSelectionObserver(AppLogic::EditorSession *session);
   void handleObservedSelectionChanged();
   void refreshAllItemsCache(const Services::ClientDataService &client_data);
+  void syncOklabPrefsToAppSettings(
+      const Domain::Replace::OklabTuningParams &params);
   void flushDeferredSettingsSave();
 
   Context ctx_{};

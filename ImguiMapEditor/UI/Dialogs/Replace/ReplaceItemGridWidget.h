@@ -58,7 +58,7 @@ private:
   struct FilteredEntry {
     uint16_t item_id = 0u;
     const Brushes::IBrush *brush = nullptr;
-    float score = -1.0f;
+    Domain::Replace::SimilarItemMatch match{};
     bool has_score = false;
     std::string label;
   };

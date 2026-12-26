@@ -156,12 +156,39 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<bool>("replace_tool.suggestions_show_brush_indicator", true);
   replaceTool.show_similarity_scores =
       config.get<bool>("replace_tool.show_similarity_scores", true);
-  replaceTool.oklab_profile = normalizeReplaceToolOklabProfile(config.get<int>(
-      "replace_tool.oklab_profile", ReplaceToolSettings::DEFAULT_OKLAB_PROFILE));
-  replaceTool.oklab_filter_mode =
-      normalizeReplaceToolOklabFilterMode(config.get<int>(
-          "replace_tool.oklab_filter_mode",
-          ReplaceToolSettings::DEFAULT_OKLAB_FILTER_MODE));
+  if (config.contains("replace_tool.oklab_match_mode")) {
+    replaceTool.oklab_match_mode = normalizeReplaceToolOklabMatchMode(
+        config.get<int>("replace_tool.oklab_match_mode",
+                        ReplaceToolSettings::DEFAULT_OKLAB_MATCH_MODE));
+  } else if (config.contains("replace_tool.oklab_profile")) {
+    // Backward compatibility with legacy v1 [replace_tool].oklab_profile:
+    // Balanced(1)->Auto(0), ColorPalette(2)->ColorPalette(2), ShapeOnly(3)->Shape(1).
+    const int legacy_profile = config.get<int>("replace_tool.oklab_profile", 1);
+    replaceTool.oklab_match_mode =
+        (legacy_profile == 2) ? 2 : ((legacy_profile == 3) ? 1 : 0);
+  } else {
+    replaceTool.oklab_match_mode =
+        ReplaceToolSettings::DEFAULT_OKLAB_MATCH_MODE;
+  }
+  replaceTool.oklab_sort_mode = normalizeReplaceToolOklabSortMode(
+      config.get<int>("replace_tool.oklab_sort_mode",
+                      ReplaceToolSettings::DEFAULT_OKLAB_SORT_MODE));
+  if (config.contains("replace_tool.oklab_hard_filter")) {
+    replaceTool.oklab_hard_filter = normalizeReplaceToolOklabHardFilter(
+        config.get<int>("replace_tool.oklab_hard_filter",
+                        ReplaceToolSettings::DEFAULT_OKLAB_HARD_FILTER));
+  } else if (config.contains("replace_tool.oklab_filter_mode")) {
+    // Backward compatibility with legacy v1 [replace_tool].oklab_filter_mode.
+    replaceTool.oklab_hard_filter = normalizeReplaceToolOklabHardFilter(
+        config.get<int>("replace_tool.oklab_filter_mode",
+                        ReplaceToolSettings::DEFAULT_OKLAB_HARD_FILTER));
+  } else {
+    replaceTool.oklab_hard_filter =
+        ReplaceToolSettings::DEFAULT_OKLAB_HARD_FILTER;
+  }
+  replaceTool.oklab_badge_metric = normalizeReplaceToolOklabBadgeMetric(
+      config.get<int>("replace_tool.oklab_badge_metric",
+                      ReplaceToolSettings::DEFAULT_OKLAB_BADGE_METRIC));
   replaceTool.strict_door_matching =
       config.get<bool>("replace_tool.strict_door_matching", false);
   spdlog::info(
@@ -300,10 +327,15 @@ void AppSettings::saveToConfig(ConfigService &config) const {
              replaceTool.suggestions_show_brush_indicator);
   config.set("replace_tool.show_similarity_scores",
              replaceTool.show_similarity_scores);
-  config.set("replace_tool.oklab_profile",
-             normalizeReplaceToolOklabProfile(replaceTool.oklab_profile));
-  config.set("replace_tool.oklab_filter_mode",
-             normalizeReplaceToolOklabFilterMode(replaceTool.oklab_filter_mode));
+  config.set("replace_tool.oklab_match_mode",
+             normalizeReplaceToolOklabMatchMode(replaceTool.oklab_match_mode));
+  config.set("replace_tool.oklab_sort_mode",
+             normalizeReplaceToolOklabSortMode(replaceTool.oklab_sort_mode));
+  config.set("replace_tool.oklab_hard_filter",
+             normalizeReplaceToolOklabHardFilter(replaceTool.oklab_hard_filter));
+  config.set("replace_tool.oklab_badge_metric",
+             normalizeReplaceToolOklabBadgeMetric(
+                 replaceTool.oklab_badge_metric));
   config.set("replace_tool.strict_door_matching",
              replaceTool.strict_door_matching);
 }
