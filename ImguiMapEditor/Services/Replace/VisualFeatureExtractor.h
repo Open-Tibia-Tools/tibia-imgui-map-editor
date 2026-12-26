@@ -17,6 +17,8 @@ class ISpriteSource;
 
 namespace MapEditor::Services::Replace {
 
+struct SmartMetaEntry;
+
 // Bit 0: ReduxClassic aHash + packed alpha mask.
 // Bit 1: P08 Hybrid OKLab Top-24 + canonical 32x32 mask + dHash + fill_ratio.
 inline constexpr uint32_t kVisualIndexScorerFlags = 0x0000'0003u;
@@ -48,12 +50,15 @@ extractItemFeatures(const Domain::ItemType& type,
 
 /**
  * Compute similarity score in [0.0, 1.0] between two indexed items under the
- * requested profile (`ReduxClassic` or P08 OKLab Hybrid profiles).
+ * requested profile (`ReduxClassic` or P08 OKLab Hybrid profiles with optional
+ * precomputed `SmartMetaEntry` attribute/name signals).
  */
 [[nodiscard]] double scoreVisualCandidate(
     const Domain::Replace::VisualIndexEntrySnapshot& src,
     const Domain::Replace::VisualIndexEntrySnapshot& tgt,
     Domain::Replace::SimilarityProfile profile,
-    double min_score) noexcept;
+    double min_score,
+    const SmartMetaEntry* src_meta = nullptr,
+    const SmartMetaEntry* tgt_meta = nullptr) noexcept;
 
 } // namespace MapEditor::Services::Replace

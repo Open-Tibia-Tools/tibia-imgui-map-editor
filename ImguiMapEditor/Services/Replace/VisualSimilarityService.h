@@ -2,6 +2,7 @@
 
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/SemanticFlagTable.h"
+#include "Services/Replace/SmartMetaTable.h"
 
 #include <chrono>
 #include <cstddef>
@@ -133,6 +134,7 @@ private:
     std::vector<Domain::Replace::VisualIndexEntrySnapshot> entries_;
     std::vector<uint32_t> id_to_entry_index_;
     SemanticFlagTable semantic_flags_;
+    SmartMetaTable smart_meta_;
 
     std::unordered_map<ResultCacheKey,
                        std::vector<Domain::Replace::SimilarItemMatch>,

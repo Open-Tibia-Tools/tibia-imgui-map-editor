@@ -112,10 +112,16 @@ IO::DecodedSprite makeSolidSprite(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 2
     return makeSprite(32u, 32u, [=](int, int) { return std::array<uint8_t, 4>{r, g, b, a}; });
 }
 
+IO::DecodedSprite makeMaskedSprite(uint16_t w, uint16_t h, std::array<uint8_t, 4> fg,
+                                   const std::function<bool(int, int)>& pred) {
+    return makeSprite(w, h, [=](int x, int y) {
+        return pred(x, y) ? fg : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
+    });
+}
+
 Domain::ItemType makeItem(uint16_t id, uint32_t sprite_id, uint8_t w = 1u, uint8_t h = 1u) {
     Domain::ItemType item;
-    item.server_id = id;
-    item.client_id = id;
+    item.server_id = item.client_id = id;
     item.width = w;
     item.height = h;
     item.sprite_ids.assign(static_cast<size_t>(w) * h, sprite_id);
@@ -148,29 +154,17 @@ void testUncachedReadsAndClassicAHashAndDice() {
         const uint8_t v = x < 16 ? 40u : 220u;
         return std::array<uint8_t, 4>{v, v, v, 255u};
     }));
-    sprites->setSprite(4u, makeSprite(32u, 32u, [](int x, int y) {
-        return (x >= 8 && x < 24 && y >= 8 && y < 24)
-                   ? std::array<uint8_t, 4>{220u, 30u, 30u, 255u}
-                   : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    }));
-    sprites->setSprite(5u, makeSprite(32u, 32u, [](int x, int y) {
-        return (x >= 8 && x < 24 && y >= 8 && y < 24)
-                   ? std::array<uint8_t, 4>{30u, 60u, 230u, 255u}
-                   : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    }));
-    sprites->setSprite(6u, makeSprite(32u, 32u, [](int x, int y) {
-        return (x >= 16 && x < 32 && y >= 8 && y < 24)
-                   ? std::array<uint8_t, 4>{220u, 30u, 30u, 255u}
-                   : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    }));
+    sprites->setSprite(4u, makeMaskedSprite(32u, 32u, {220u, 30u, 30u, 255u},
+        [](int x, int y) { return x >= 8 && x < 24 && y >= 8 && y < 24; }));
+    sprites->setSprite(5u, makeMaskedSprite(32u, 32u, {30u, 60u, 230u, 255u},
+        [](int x, int y) { return x >= 8 && x < 24 && y >= 8 && y < 24; }));
+    sprites->setSprite(6u, makeMaskedSprite(32u, 32u, {220u, 30u, 30u, 255u},
+        [](int x, int y) { return x >= 16 && x < 32 && y >= 8 && y < 24; }));
     // 64x64 2x2 item with scaled 2x centered box (Q7 resize regression).
     auto makeQuad = [&](int qx, int qy) {
-        return makeSprite(32u, 32u, [qx, qy](int x, int y) {
-            const int gx = qx * 32 + x;
-            const int gy = qy * 32 + y;
-            return (gx >= 16 && gx < 48 && gy >= 16 && gy < 48)
-                       ? std::array<uint8_t, 4>{200u, 200u, 50u, 255u}
-                       : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
+        return makeMaskedSprite(32u, 32u, {200u, 200u, 50u, 255u}, [qx, qy](int x, int y) {
+            const int gx = qx * 32 + x, gy = qy * 32 + y;
+            return gx >= 16 && gx < 48 && gy >= 16 && gy < 48;
         });
     };
     sprites->setSprite(7u, makeQuad(1, 1));
@@ -352,25 +346,13 @@ void testP08OklabHybridProfilesAndClassicParity() {
     sprites->setSprite(2u, makeSolidSprite(55u, 175u, 50u, 255u));  // Green grass B
     sprites->setSprite(3u, makeSolidSprite(230u, 35u, 25u, 255u));  // Red lava
     sprites->setSprite(4u, makeSolidSprite(130u, 130u, 130u, 255u)); // Opaque gray wall
-    sprites->setSprite(5u, makeSprite(32u, 32u, [](int x, int y) {   // Wall with 1 transparent corner px
-        return (x == 0 && y == 0) ? std::array<uint8_t, 4>{0u, 0u, 0u, 0u}
-                                  : std::array<uint8_t, 4>{130u, 130u, 130u, 255u};
-    }));
-    sprites->setSprite(6u, makeSprite(32u, 32u, [](int x, int y) {
-        return ((x < 10 && y < 30) || (y >= 22 && x < 28))
-                   ? std::array<uint8_t, 4>{210u, 40u, 40u, 255u}
-                   : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    }));
-    sprites->setSprite(7u, makeSprite(32u, 32u, [](int x, int y) {
-        return ((x < 10 && y < 30) || (y >= 22 && x < 28))
-                   ? std::array<uint8_t, 4>{40u, 210u, 220u, 255u}
-                   : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    }));
-    sprites->setSprite(8u, makeSprite(32u, 32u, [](int x, int y) {
-        return (x >= 22 && x < 30 && y >= 2 && y < 10)
-                   ? std::array<uint8_t, 4>{210u, 40u, 40u, 255u}
-                   : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    }));
+    sprites->setSprite(5u, makeMaskedSprite(32u, 32u, {130u, 130u, 130u, 255u},
+        [](int x, int y) { return !(x == 0 && y == 0); }));
+    auto lShape = [](int x, int y) { return (x < 10 && y < 30) || (y >= 22 && x < 28); };
+    sprites->setSprite(6u, makeMaskedSprite(32u, 32u, {210u, 40u, 40u, 255u}, lShape));
+    sprites->setSprite(7u, makeMaskedSprite(32u, 32u, {40u, 210u, 220u, 255u}, lShape));
+    sprites->setSprite(8u, makeMaskedSprite(32u, 32u, {210u, 40u, 40u, 255u},
+        [](int x, int y) { return x >= 22 && x < 30 && y >= 2 && y < 10; }));
 
     Domain::ItemDefinitionStore store;
     store.setItems({makeItem(301u, 1u), makeItem(302u, 2u), makeItem(303u, 3u),
@@ -402,10 +384,113 @@ void testP08OklabHybridProfilesAndClassicParity() {
             "Balanced must smoothly match 1-pixel alpha corner with full wall");
 
     const auto shape_res = svc.findSimilar(ctx, {.item_id = 306u, .profile = SimilarityProfile::ShapeOnly, .min_score = 0.0});
-    require(scoreForId(shape_res, 307u) > 0.90f &&
-                scoreForId(shape_res, 307u) > scoreForId(shape_res, 308u) + 0.3f,
-            "ShapeOnly must prefer identical L-shape regardless of color");
+    require(scoreForId(shape_res, 307u) > 0.90f && !containsId(shape_res, 308u),
+            "ShapeOnly must prefer identical L-shape regardless of color and reject disjoint shape");
     std::cout << "[PASS] P08 OKLab Hybrid profiles & ReduxClassic parity\n";
+}
+
+void testOklabHybridSmartRankingRegressions() {
+    auto sprites = std::make_shared<MockSpriteSource>();
+    auto makeMulti1x2 = [&](uint32_t bot, uint32_t top,
+                            const std::function<std::array<uint8_t, 4>(int, int)>& fn) {
+        sprites->setSprite(bot, makeSprite(32u, 32u, [&](int x, int y) { return fn(x, y + 32); }));
+        sprites->setSprite(top, makeSprite(32u, 32u, [&](int x, int y) { return fn(x, y); }));
+    };
+    auto setPillar = [&](uint32_t bot, uint32_t top, uint8_t r, uint8_t g, uint8_t b, int min_y) {
+        makeMulti1x2(bot, top, [=](int x, int y) {
+            if (x < 14 || x >= 26 || y < min_y || y >= 60) return std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
+            const uint8_t s = static_cast<uint8_t>((x - 14) * 2);
+            return std::array<uint8_t, 4>{static_cast<uint8_t>(std::min<int>(255, r + s)),
+                                          static_cast<uint8_t>(std::min<int>(255, g + s)),
+                                          static_cast<uint8_t>(std::min<int>(255, b + s)), 255u};
+        });
+    };
+
+    setPillar(1u, 2u, 122u, 122u, 126u, 4);
+    setPillar(3u, 4u, 120u, 120u, 124u, 5);
+    setPillar(5u, 6u, 120u, 120u, 124u, 5);
+    setPillar(7u, 8u, 215u, 180u, 55u, 4);
+    sprites->setSprite(9u, makeMaskedSprite(32u, 32u, {25u, 215u, 245u, 255u},
+        [](int x, int y) { return x >= 14 && x < 26 && y >= 2 && y < 30; }));
+    makeMulti1x2(10u, 11u, [](int x, int y) {
+        const int dx = x - 10, dy = y - 50;
+        return (dx * dx + dy * dy <= 100) ? std::array<uint8_t, 4>{130u, 130u, 134u, 255u}
+                                          : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
+    });
+    sprites->setSprite(12u, makeSolidSprite(130u, 130u, 134u, 255u));
+    sprites->setSprite(13u, makeMaskedSprite(32u, 32u, {185u, 195u, 210u, 255u},
+        [](int x, int y) { return std::abs(x - y) <= 2 && x >= 4 && x < 28; }));
+    sprites->setSprite(14u, makeMaskedSprite(32u, 32u, {150u, 105u, 60u, 255u},
+        [](int x, int y) { return x >= 6 && x < 26 && y >= 6 && y < 26; }));
+    sprites->setSprite(15u, makeSolidSprite(45u, 165u, 45u, 255u));
+    sprites->setSprite(16u, makeSolidSprite(52u, 172u, 48u, 255u));
+    sprites->setSprite(17u, makeSolidSprite(230u, 35u, 25u, 255u));
+    sprites->setSprite(18u, makeMaskedSprite(32u, 32u, {130u, 130u, 134u, 255u},
+        [](int x, int y) { return !(x == 0 && y == 0); }));
+
+    const auto kPickMove = Domain::ItemFlag::Pickupable | Domain::ItemFlag::Moveable;
+    auto makePillar = [](uint16_t id, uint32_t bot, uint32_t top, std::string name) {
+        auto it = makeItem(id, bot, 1u, 2u);
+        it.sprite_ids = {bot, top}; it.name = std::move(name);
+        it.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
+        return it;
+    };
+    auto makeSword = [&](uint16_t id, std::string name, int16_t atk, bool weapon) {
+        auto it = makeItem(id, 13u); it.name = std::move(name); it.flags = kPickMove;
+        if (weapon) { it.group = Domain::ItemGroup::Weapon; it.weapon_type = Domain::WeaponType::Sword; it.attack = atk; }
+        return it;
+    };
+
+    auto torch = makeItem(605u, 9u);
+    torch.name = "crystal torch"; torch.light_level = 6u; torch.frames = 2u;
+    torch.has_animation_data = true; torch.sprite_ids = {9u, 9u}; torch.flags = kPickMove;
+    auto rock = makeItem(606u, 10u, 1u, 2u); rock.sprite_ids = {10u, 11u}; rock.name = "round rock";
+    auto floor = makeItem(607u, 12u); floor.name = "stone floor"; floor.group = Domain::ItemGroup::Ground;
+
+    auto box = makeItem(620u, 14u);
+    box.name = "wooden box"; box.group = Domain::ItemGroup::Container;
+    box.item_type = Domain::ItemTypeEnum::Container; box.volume = 10u; box.flags = kPickMove;
+    auto crate = box; crate.server_id = crate.client_id = 621u; crate.name = "crate"; crate.volume = 8u;
+    auto armor = makeItem(622u, 14u);
+    armor.name = "chest armor"; armor.group = Domain::ItemGroup::Armor; armor.armor = 12;
+    armor.slot_position = Domain::SlotPosition::Armor; armor.flags = kPickMove;
+
+    auto grass = makeItem(630u, 15u); grass.name = "grass"; grass.group = Domain::ItemGroup::Ground; grass.speed = 150u;
+    auto thick = makeItem(631u, 16u); thick.name = "thick grass"; thick.group = Domain::ItemGroup::Ground; thick.speed = 160u;
+    auto lava = makeItem(632u, 17u); lava.name = "lava"; lava.group = Domain::ItemGroup::Ground; lava.light_level = 6u; lava.flags = Domain::ItemFlag::Unpassable;
+    auto wall_full = makeItem(633u, 12u); wall_full.name = "stone wall";
+    auto wall_corner = makeItem(634u, 18u); wall_corner.name = "stone wall";
+
+    Domain::ItemDefinitionStore store;
+    store.setItems({makePillar(601u, 1u, 2u, "stone pillar"), makePillar(602u, 3u, 4u, "cracked stone pillar"),
+                    makePillar(603u, 5u, 6u, "marble pillar"), makePillar(604u, 7u, 8u, "wooden pillar"),
+                    torch, rock, floor, makeSword(610u, "magic sword", 48, true), makeSword(611u, "fire sword", 35, true),
+                    makeSword(612u, "bright blade", 36, true), makeSword(613u, "decorative emblem", 0, false),
+                    box, crate, armor, grass, thick, lava, wall_full, wall_corner});
+
+    VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
+                                .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
+    VisualSimilarityService svc;
+    svc.indexAll(ctx);
+
+    const auto pil = svc.findSimilar(ctx, {.item_id = 601u, .profile = SimilarityProfile::Balanced});
+    require(pil.size() == 3u && pil[0].item_id == 602u && pil[1].item_id == 603u && pil[2].item_id == 604u &&
+                pil[0].score > pil[1].score && pil[1].score > pil[2].score &&
+                !containsId(pil, 605u) && !containsId(pil, 606u) && !containsId(pil, 607u),
+            "Pillar: cracked stone > marble > wooden pillar; crystal torch, rock & opaque floor dropped");
+    const auto sw = svc.findSimilar(ctx, {.item_id = 610u, .profile = SimilarityProfile::Balanced});
+    require(scoreForId(sw, 611u) > scoreForId(sw, 612u) && scoreForId(sw, 612u) > scoreForId(sw, 613u),
+            "Sword: fire sword & bright blade must outrank same-shape non-weapon decoration");
+    const auto cnt = svc.findSimilar(ctx, {.item_id = 620u, .profile = SimilarityProfile::Balanced});
+    require(scoreForId(cnt, 621u) > scoreForId(cnt, 622u) + 0.08f,
+            "Container: crate must decisively outrank visually similar chest armor");
+    const auto gr = svc.findSimilar(ctx, {.item_id = 630u, .profile = SimilarityProfile::Balanced});
+    require(!gr.empty() && gr.front().item_id == 631u && !containsId(gr, 632u),
+            "Opaque ground: green thick grass must rank #1 and exclude red lava");
+    const auto wl = svc.findSimilar(ctx, {.item_id = 633u, .profile = SimilarityProfile::Balanced});
+    require(containsId(wl, 634u) && scoreForId(wl, 634u) > 0.90f && !containsId(wl, 601u),
+            "Quasi-opaque: 1-px alpha corner wall must match opaque wall and exclude transparent pillars");
+    std::cout << "[PASS] OKLab Hybrid smart-ranking (pillar, sword, container, opaque ground/wall)\n";
 }
 
 void testCacheQ8EpochQ3AndIncrementalStepping() {
@@ -629,6 +714,7 @@ int main() {
         testUncachedReadsAndClassicAHashAndDice();
         testTenStageSuggestionFilterAndSemanticFlags();
         testP08OklabHybridProfilesAndClassicParity();
+        testOklabHybridSmartRankingRegressions();
         testCacheQ8EpochQ3AndIncrementalStepping();
         testP09BinaryCacheCodecAndBackgroundIndexing();
         std::cout << "ALL VisualSimilarityTests PASSED\n";

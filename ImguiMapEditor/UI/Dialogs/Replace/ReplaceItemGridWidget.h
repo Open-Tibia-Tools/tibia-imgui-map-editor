@@ -3,10 +3,10 @@
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/AppSettings.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
+#include "UI/Dialogs/Replace/ReplaceGridToolbar.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -21,41 +21,10 @@ class IBrush;
 namespace MapEditor::UI::Dialogs {
 
 /**
- * Shared toolbar state for ReplaceLibraryPanel and SmartSuggestionsPanel grids.
- */
-struct ReplaceGridToolbarState {
-  Services::PaletteSortKey sort_key = Services::PaletteSortKey::Default;
-  Services::PaletteSortDirection sort_dir =
-      Services::PaletteSortDirection::Ascending;
-  int tile_size = 32;
-  int grid_spacing = 4;
-  bool show_labels = false;
-  bool show_brush_indicator = true;
-  bool show_similarity_scores = true; // P01
-  std::array<char, 128> filter_buf{};
-
-  [[nodiscard]] std::string_view filterText() const noexcept {
-    return std::string_view(filter_buf.data());
-  }
-
-  void clearFilter() noexcept { filter_buf[0] = '\0'; }
-};
-
-/**
- * Renders the compact square icon-only toolbar (Sort Asc/Desc, Labels, Size,
- * Brush Indicator, Grid Spacing, optional P01 Similarity Score %, and Search).
- * Returns true if any view/filter state changed.
- */
-bool renderReplaceGridToolbar(const char *id_prefix,
-                              ReplaceGridToolbarState &state,
-                              bool show_score_toggle,
-                              bool *view_prefs_changed_out = nullptr);
-
-/**
  * Reusable virtualized item & brush grid widget for the Replace Tool.
  * Supports ImGuiListClipper justified layout, PaletteSlotRenderer slots,
- * P01 similarity score micro-chips, Ctrl/Shift multi-select, "TME_ITEM_DRAG"
- * source payloads, and PaletteTooltipCard hover previews.
+ * P01 similarity score captions below tiles, Ctrl/Shift multi-select,
+ * "TME_ITEM_DRAG" source payloads, and PaletteTooltipCard hover previews.
  */
 class ReplaceItemGridWidget {
 public:
@@ -114,6 +83,12 @@ private:
                                std::string_view in_filter) const noexcept;
   };
 
+  [[nodiscard]] bool prepareSyncCache(uint8_t mode, const void *data_ptr,
+                                      size_t source_size, uint64_t sample_hash,
+                                      const ReplaceDialogRenderContext &ctx,
+                                      const ReplaceGridToolbarState &toolbar,
+                                      std::string_view query);
+
   void syncItemEntries(const ReplaceDialogRenderContext &ctx,
                        const ReplaceGridToolbarState &toolbar,
                        std::span<const uint16_t> item_ids);
@@ -127,9 +102,10 @@ private:
                         const ReplaceGridToolbarState &toolbar,
                         std::span<const Brushes::IBrush *const> brushes);
 
-  void sortFilteredEntries(const ReplaceDialogRenderContext &ctx,
-                           const ReplaceGridToolbarState &toolbar,
-                           bool is_brush_mode);
+  void finalizeSyncedEntries(const ReplaceGridToolbarState &toolbar,
+                             bool is_brush_mode);
+
+  void handleCellDragDropSource(int index, const FilteredEntry &entry);
 
   void renderEntriesGrid(const char *child_id,
                          const ReplaceDialogRenderContext &ctx,

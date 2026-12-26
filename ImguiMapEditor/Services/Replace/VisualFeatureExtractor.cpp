@@ -3,6 +3,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
+#include "Services/Replace/SmartMetaTable.h"
 #include "Services/Visual/SpriteVisualSignature.h"
 #include "Utils/ItemSpriteRasterizer.h"
 
@@ -19,8 +20,17 @@ namespace MapEditor::Services::Replace {
 namespace {
 
 constexpr uint8_t kAlphaOpaqueThreshold = 10u;
+constexpr float kQuasiOpaqueFillRatio = 0.96f;
+constexpr double kBalancedTransparentDiceGate = 0.50;
+constexpr double kShapeOnlyTransparentDiceGate = 0.55;
+constexpr double kColorPaletteTransparentDiceGate = 0.35;
 constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
+
+[[nodiscard]] constexpr bool isQuasiOpaque(
+    const Domain::Replace::VisualIndexEntrySnapshot& entry) noexcept {
+    return entry.is_opaque || entry.fill_ratio >= kQuasiOpaqueFillRatio;
+}
 
 inline void fnvMixByte(uint64_t& h, uint8_t b) noexcept {
     h ^= static_cast<uint64_t>(b);
@@ -275,19 +285,10 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
     return dst;
 }
 
-[[nodiscard]] double scoreReduxClassic(
+[[nodiscard]] double computeFullResDice(
     const Domain::Replace::VisualIndexEntrySnapshot& src,
     const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    double min_score) noexcept {
-    if (src.is_opaque != tgt.is_opaque) {
-        return 0.0;
-    }
-
-    if (src.is_opaque) {
-        const int dist = std::popcount(src.a_hash ^ tgt.a_hash);
-        return 1.0 - (static_cast<double>(dist) / 64.0);
-    }
-
+    double min_dice) noexcept {
     // Q7 fix: upper-bound Dice pre-prune ONLY when dimensions match.
     if (src.width == tgt.width && src.height == tgt.height) {
         const uint64_t src_ones = src.true_pixels;
@@ -298,7 +299,7 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
         }
         if ((2.0 * static_cast<double>(std::min(src_ones, tgt_ones))) /
                 static_cast<double>(total_ones) <
-            min_score) {
+            min_dice) {
             return 0.0;
         }
         const uint64_t tp = intersectionCount(src.packed_mask, tgt.packed_mask);
@@ -309,10 +310,20 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
 
     const int dst_w = static_cast<int>(std::max(src.width, tgt.width));
     const int dst_h = static_cast<int>(std::max(src.height, tgt.height));
-    const auto m1 =
-        resizePackedMask(src.packed_mask, src.width, src.height, dst_w, dst_h);
-    const auto m2 =
-        resizePackedMask(tgt.packed_mask, tgt.width, tgt.height, dst_w, dst_h);
+    const bool resize_src = (src.width != dst_w || src.height != dst_h);
+    const bool resize_tgt = (tgt.width != dst_w || tgt.height != dst_h);
+    std::vector<uint64_t> resized_src;
+    std::vector<uint64_t> resized_tgt;
+    if (resize_src) {
+        resized_src =
+            resizePackedMask(src.packed_mask, src.width, src.height, dst_w, dst_h);
+    }
+    if (resize_tgt) {
+        resized_tgt =
+            resizePackedMask(tgt.packed_mask, tgt.width, tgt.height, dst_w, dst_h);
+    }
+    const auto& m1 = resize_src ? resized_src : src.packed_mask;
+    const auto& m2 = resize_tgt ? resized_tgt : tgt.packed_mask;
     if (m1.empty() || m2.empty() || m1.size() != m2.size()) {
         return 0.0;
     }
@@ -326,10 +337,9 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
                : 0.0;
 }
 
-[[nodiscard]] double scoreOklabHybrid(
+[[nodiscard]] double computeColorSimilarity(
     const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    Domain::Replace::SimilarityProfile profile) noexcept {
+    const Domain::Replace::VisualIndexEntrySnapshot& tgt) noexcept {
     const auto src_bins = std::span<const std::pair<uint16_t, uint16_t>>(
         src.oklab_bins.data(),
         std::min<size_t>(src.oklab_bin_count,
@@ -338,45 +348,142 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
         tgt.oklab_bins.data(),
         std::min<size_t>(tgt.oklab_bin_count,
                          Domain::Replace::kVisualIndexSparseOklabBins));
-    const double s_color = static_cast<double>(
+    return static_cast<double>(
         Services::Visual::SpriteVisualSignature::computeSparseSimilarity(
             src_bins, tgt_bins));
+}
 
-    uint32_t inter = 0u;
-    uint32_t sum_bits = 0u;
-    for (size_t i = 0u; i < Domain::Replace::kCanonicalMaskWords; ++i) {
-        inter += static_cast<uint32_t>(
-            std::popcount(src.canonical_mask_32x32[i] & tgt.canonical_mask_32x32[i]));
-        sum_bits += static_cast<uint32_t>(std::popcount(src.canonical_mask_32x32[i])) +
-                    static_cast<uint32_t>(std::popcount(tgt.canonical_mask_32x32[i]));
-    }
-    const double canonical_dice =
-        sum_bits > 0u
-            ? (2.0 * static_cast<double>(inter)) / static_cast<double>(sum_bits)
-            : 0.0;
-    const double fill_sim = std::clamp(
-        1.0 - std::abs(static_cast<double>(src.fill_ratio) -
-                       static_cast<double>(tgt.fill_ratio)),
-        0.0, 1.0);
-    const double s_shape = 0.70 * canonical_dice + 0.30 * fill_sim;
-
+[[nodiscard]] double computeStructuralSimilarity(
+    const Domain::Replace::VisualIndexEntrySnapshot& src,
+    const Domain::Replace::VisualIndexEntrySnapshot& tgt) noexcept {
     const double dhash_sim =
         1.0 - (static_cast<double>(std::popcount(src.d_hash ^ tgt.d_hash)) / 64.0);
     const double ahash_sim =
         1.0 - (static_cast<double>(std::popcount(src.a_hash ^ tgt.a_hash)) / 64.0);
-    const double s_struct = 0.50 * dhash_sim + 0.50 * ahash_sim;
+    return 0.50 * dhash_sim + 0.50 * ahash_sim;
+}
+
+[[nodiscard]] double scoreReduxClassic(
+    const Domain::Replace::VisualIndexEntrySnapshot& src,
+    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
+    double min_score) noexcept {
+    if (src.is_opaque != tgt.is_opaque) {
+        return 0.0;
+    }
+
+    if (src.is_opaque) {
+        const int dist = std::popcount(src.a_hash ^ tgt.a_hash);
+        return 1.0 - (static_cast<double>(dist) / 64.0);
+    }
+
+    return computeFullResDice(src, tgt, min_score);
+}
+
+[[nodiscard]] double scoreOklabHybrid(
+    const Domain::Replace::VisualIndexEntrySnapshot& src,
+    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
+    Domain::Replace::SimilarityProfile profile,
+    double min_score,
+    const SmartMetaEntry* src_meta,
+    const SmartMetaEntry* tgt_meta) noexcept {
+    const bool src_quasi_opaque = isQuasiOpaque(src);
+    if (src_quasi_opaque != isQuasiOpaque(tgt)) {
+        return 0.0;
+    }
+
+    const bool has_meta =
+        src_meta != nullptr && tgt_meta != nullptr && src_meta->valid && tgt_meta->valid;
+    const bool src_has_name = has_meta && src_meta->name_token_count > 0u;
+
+    if (src_quasi_opaque) {
+        const double s_color = computeColorSimilarity(src, tgt);
+        const double s_struct = computeStructuralSimilarity(src, tgt);
+        const double s_attr =
+            has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
+        const double s_name =
+            src_has_name ? computeSmartNameSimilarity(*src_meta, *tgt_meta) : 0.0;
+
+        switch (profile) {
+            case Domain::Replace::SimilarityProfile::Balanced:
+                return std::clamp(
+                    src_has_name
+                        ? (0.50 * s_color + 0.22 * s_struct + 0.16 * s_attr + 0.12 * s_name)
+                        : (0.56 * s_color + 0.26 * s_struct + 0.18 * s_attr),
+                    0.0, 1.0);
+            case Domain::Replace::SimilarityProfile::ColorPalette:
+                return std::clamp(
+                    src_has_name
+                        ? (0.74 * s_color + 0.10 * s_struct + 0.10 * s_attr + 0.06 * s_name)
+                        : (0.78 * s_color + 0.12 * s_struct + 0.10 * s_attr),
+                    0.0, 1.0);
+            case Domain::Replace::SimilarityProfile::ShapeOnly:
+                return std::clamp(0.75 * s_struct + 0.15 * s_color + 0.10 * s_attr,
+                                  0.0, 1.0);
+            case Domain::Replace::SimilarityProfile::ReduxClassic:
+                return 0.0;
+        }
+        return 0.0;
+    }
 
     switch (profile) {
-        case Domain::Replace::SimilarityProfile::Balanced:
-            if (std::min(src.fill_ratio, tgt.fill_ratio) >= 0.92f) {
-                return std::clamp(0.60 * s_color + 0.40 * s_struct, 0.0, 1.0);
+        case Domain::Replace::SimilarityProfile::Balanced: {
+            const double dice_w = src_has_name ? 0.50 : 0.58;
+            const double non_dice_max = 1.0 - dice_w;
+            const double prune_dice = std::max(
+                kBalancedTransparentDiceGate,
+                (min_score - non_dice_max) / dice_w - 1e-9);
+            const double s_dice = computeFullResDice(src, tgt, prune_dice);
+            if (s_dice < kBalancedTransparentDiceGate) {
+                return 0.0;
             }
-            return std::clamp(0.40 * s_color + 0.40 * s_shape + 0.20 * s_struct,
+            const double s_color = computeColorSimilarity(src, tgt);
+            const double s_attr =
+                has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
+            if (src_has_name) {
+                const double s_name = computeSmartNameSimilarity(*src_meta, *tgt_meta);
+                return std::clamp(
+                    0.50 * s_dice + 0.18 * s_color + 0.16 * s_attr + 0.16 * s_name,
+                    0.0, 1.0);
+            }
+            return std::clamp(0.58 * s_dice + 0.22 * s_color + 0.20 * s_attr,
                               0.0, 1.0);
-        case Domain::Replace::SimilarityProfile::ColorPalette:
-            return std::clamp(0.80 * s_color + 0.20 * s_struct, 0.0, 1.0);
-        case Domain::Replace::SimilarityProfile::ShapeOnly:
-            return std::clamp(0.75 * s_shape + 0.25 * s_struct, 0.0, 1.0);
+        }
+        case Domain::Replace::SimilarityProfile::ShapeOnly: {
+            const double prune_dice = std::max(
+                kShapeOnlyTransparentDiceGate,
+                (min_score - 0.25) / 0.75 - 1e-9);
+            const double s_dice = computeFullResDice(src, tgt, prune_dice);
+            if (s_dice < kShapeOnlyTransparentDiceGate) {
+                return 0.0;
+            }
+            const double s_struct = computeStructuralSimilarity(src, tgt);
+            const double s_attr =
+                has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
+            return std::clamp(0.75 * s_dice + 0.15 * s_struct + 0.10 * s_attr,
+                              0.0, 1.0);
+        }
+        case Domain::Replace::SimilarityProfile::ColorPalette: {
+            const double dice_w = src_has_name ? 0.20 : 0.22;
+            const double non_dice_max = 1.0 - dice_w;
+            const double prune_dice = std::max(
+                kColorPaletteTransparentDiceGate,
+                (min_score - non_dice_max) / dice_w - 1e-9);
+            const double s_dice = computeFullResDice(src, tgt, prune_dice);
+            if (s_dice < kColorPaletteTransparentDiceGate) {
+                return 0.0;
+            }
+            const double s_color = computeColorSimilarity(src, tgt);
+            const double s_attr =
+                has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
+            if (src_has_name) {
+                const double s_name = computeSmartNameSimilarity(*src_meta, *tgt_meta);
+                return std::clamp(
+                    0.60 * s_color + 0.20 * s_dice + 0.12 * s_attr + 0.08 * s_name,
+                    0.0, 1.0);
+            }
+            return std::clamp(0.66 * s_color + 0.22 * s_dice + 0.12 * s_attr,
+                              0.0, 1.0);
+        }
         case Domain::Replace::SimilarityProfile::ReduxClassic:
             return 0.0;
     }
@@ -504,11 +611,13 @@ double scoreVisualCandidate(
     const Domain::Replace::VisualIndexEntrySnapshot& src,
     const Domain::Replace::VisualIndexEntrySnapshot& tgt,
     Domain::Replace::SimilarityProfile profile,
-    double min_score) noexcept {
+    double min_score,
+    const SmartMetaEntry* src_meta,
+    const SmartMetaEntry* tgt_meta) noexcept {
     if (profile == Domain::Replace::SimilarityProfile::ReduxClassic) {
         return scoreReduxClassic(src, tgt, min_score);
     }
-    return scoreOklabHybrid(src, tgt, profile);
+    return scoreOklabHybrid(src, tgt, profile, min_score, src_meta, tgt_meta);
 }
 
 } // namespace MapEditor::Services::Replace

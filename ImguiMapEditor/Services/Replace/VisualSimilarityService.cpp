@@ -99,6 +99,7 @@ void VisualSimilarityService::reset() {
     entries_.clear();
     id_to_entry_index_.clear();
     semantic_flags_.clear();
+    smart_meta_.clear();
     result_cache_.clear();
     sync_work_ids_.clear();
     sync_cursor_ = 0u;
@@ -200,6 +201,8 @@ void VisualSimilarityService::ensureEpochAndSyncPlan(
     }
     semantic_flags_.ensureBuilt(ctx.item_store, ctx.brush_registry,
                                 ctx.catalog_epoch, ctx.brush_epoch);
+    smart_meta_.ensureBuilt(ctx.item_store, semantic_flags_, ctx.brush_registry,
+                            ctx.catalog_epoch, ctx.brush_epoch);
     if (!sync_initialized_ && !indexed_) {
         sync_work_ids_ = collectIndexableItemIds(*ctx.item_store);
         sync_cursor_ = 0u;
@@ -324,6 +327,8 @@ bool VisualSimilarityService::startBackgroundIndexing(
     indexed_brush_epoch_ = ctx.brush_epoch;
     semantic_flags_.ensureBuilt(ctx.item_store, ctx.brush_registry,
                                 ctx.catalog_epoch, ctx.brush_epoch);
+    smart_meta_.ensureBuilt(ctx.item_store, semantic_flags_, ctx.brush_registry,
+                            ctx.catalog_epoch, ctx.brush_epoch);
 
     const uint64_t fingerprint =
         computeClientAssetFingerprint(ctx.item_store, ctx.sprite_source.get());
@@ -543,6 +548,8 @@ VisualSimilarityService::findSimilar(
 
     semantic_flags_.ensureBuilt(ctx.item_store, ctx.brush_registry,
                                 ctx.catalog_epoch, ctx.brush_epoch);
+    smart_meta_.ensureBuilt(ctx.item_store, semantic_flags_, ctx.brush_registry,
+                            ctx.catalog_epoch, ctx.brush_epoch);
 
     const double min_score =
         std::isfinite(query.min_score)
@@ -602,6 +609,11 @@ VisualSimilarityService::findSimilar(
     std::vector<ScoredCandidate> candidates;
     candidates.reserve(256u);
 
+    const SmartMetaEntry* src_meta =
+        query.profile == Domain::Replace::SimilarityProfile::ReduxClassic
+            ? nullptr
+            : smart_meta_.find(query.item_id);
+
     for (const auto& target : entries_) {
         if (target.item_id == query.item_id || !isValidVisualEntry(target)) {
             continue;
@@ -611,9 +623,11 @@ VisualSimilarityService::findSimilar(
                                      semantic_flags_, *source_entry, target)) {
             continue;
         }
-        const double score =
-            scoreVisualCandidate(*source_entry, target, query.profile, min_score);
-        if (score >= min_score) {
+        const SmartMetaEntry* tgt_meta =
+            src_meta ? smart_meta_.find(target.item_id) : nullptr;
+        const double score = scoreVisualCandidate(
+            *source_entry, target, query.profile, min_score, src_meta, tgt_meta);
+        if (score > 0.0 && score >= min_score) {
             candidates.push_back(ScoredCandidate{target.item_id, score});
         }
     }

@@ -411,6 +411,7 @@ set(SERVICES_SOURCES
     Services/Replace/ReplaceApplyService.cpp
     Services/Replace/BrushAutoMatcher.cpp
     Services/Replace/SemanticFlagTable.cpp
+    Services/Replace/SmartMetaTable.cpp
     Services/Replace/VisualFeatureExtractor.cpp
     Services/Replace/VisualSimilarityService.cpp
 )
