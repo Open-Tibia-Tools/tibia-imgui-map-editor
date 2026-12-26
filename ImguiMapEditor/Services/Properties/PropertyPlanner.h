@@ -127,10 +127,12 @@ planSpawnEdit(const Domain::ChunkedMap &map, const PropertyTarget &target,
               int32_t max_radius = Config::Spawn::MAX_RADIUS);
 
 // Re-export tile-level action planners from TileActionService.
+using TileActionService::isBorderItem;
 using TileActionService::planDoorSwitch;
 using TileActionService::planItemRotate;
 using TileActionService::planTileEntityDelete;
 using TileActionService::planTileFlagToggle;
+using TileActionService::planTileStackMove;
 using TileActionService::planTileStackSwap;
 
 // Applies an ItemPropertyPlan directly to a single Domain::Item instance

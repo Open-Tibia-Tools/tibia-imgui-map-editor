@@ -1,10 +1,18 @@
 #pragma once
 
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/CarpetBrush.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Selection/SelectionEntry.h"
+#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemFactory.h"
@@ -173,6 +181,155 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
               ctile->getItem(0)->getContainerItems()[0]->getContainerItems()[0]
                       ->getContainerItems()[0]->getServerId() == 900u,
           "Polish: single undo must revert rotated nested container item");
+
+  // 6. UX Polish Round 2: Canonical isBorderItem + planTileStackMove / applyTileStackMove
+  {
+    Brushes::BrushRegistry reg;
+    reg.setClientDataService(&client);
+    // Register SID 102 as a border item via BorderMetadataStore (even without AlwaysOnBottom)
+    reg.registerBorderItemMetadata(
+        102u, Brushes::BrushRegistry::BorderItemMetadata{.group = 1u});
+    auto ground_brush = std::make_unique<Brushes::GroundBrush>("grass_gb", 100u, reg);
+    auto *ground_brush_ptr = ground_brush.get();
+    reg.addBrush(std::move(ground_brush));
+    auto carpet_brush = std::make_unique<Brushes::CarpetBrush>("tiny_carpet", 101u, reg);
+    auto *carpet_brush_ptr = carpet_brush.get();
+    reg.addBrush(std::move(carpet_brush));
+
+    // SID 101 in base_store has AlwaysOnBottom + always_on_top_order == 1
+    auto flag_border = makeItem(101);
+    auto reg_border = ItemFactory::create(102, nullptr);
+    auto ground_item = makeItem(100);
+    ground_item->setOwnerBrushId(reg.getBrushId(ground_brush_ptr));
+    auto carpet_owned_colliding = makeItem(101);
+    carpet_owned_colliding->setOwnerBrushId(reg.getBrushId(carpet_brush_ptr));
+    auto regular_item = makeItem(34082);
+
+    require(PropertyPlanner::isBorderItem(*flag_border, &store, nullptr),
+            "Round2: ItemDefinition::isBorder() must classify border without BrushRegistry");
+    require(PropertyPlanner::isBorderItem(*flag_border, &store, &reg),
+            "Round2: flag border must classify as border with BrushRegistry");
+    require(!PropertyPlanner::isBorderItem(*reg_border, &store, nullptr) &&
+                PropertyPlanner::isBorderItem(*reg_border, &store, &reg),
+            "Round2: BrushRegistry border metadata must classify registered border item");
+    require(!PropertyPlanner::isBorderItem(*ground_item, &store, &reg),
+            "Round2: Ground item must never be classified as border even with GroundBrush owner");
+    require(!PropertyPlanner::isBorderItem(*carpet_owned_colliding, &store, &reg),
+            "Round2: CarpetBrush-owned item must not be misclassified as ground border");
+    require(!PropertyPlanner::isBorderItem(*regular_item, &store, &reg),
+            "Round2: regular weapon must not be classified as border");
+
+    const Position mpos{20, 20, 7};
+    Tile *mtile = map.getOrCreateTile(mpos);
+    mtile->setGround(makeItem(100));
+    mtile->addItem(makeItem(101)); // idx 0: border (flag)
+    mtile->addItemDirect(ItemFactory::create(102, nullptr)); // idx 1: border (registry)
+    mtile->addItem(makeItem(900));   // idx 2: chair
+    mtile->addItem(makeItem(34082)); // idx 3: sword
+    mtile->addItem(makeItem(401));   // idx 4: scroll
+
+    const uint64_t gnd_id = mtile->getGround()->getInstanceId();
+    const uint64_t b0_id = mtile->getItem(0)->getInstanceId();
+    const uint64_t b1_id = mtile->getItem(1)->getInstanceId();
+    const uint64_t chair_mv_id = mtile->getItem(2)->getInstanceId();
+    const uint64_t sword_mv_id = mtile->getItem(3)->getInstanceId();
+    const uint64_t scroll_mv_id = mtile->getItem(4)->getInstanceId();
+
+    // Ground & border items rejected
+    const auto gnd_plan =
+        PropertyPlanner::planTileStackMove(map, mpos, gnd_id, 2u, &store, &reg);
+    require(!gnd_plan.has_changes && gnd_plan.blocked_by_ground && !gnd_plan.target_missing,
+            "Round2: planTileStackMove must reject ground item");
+    require(!PropertyApplier::applyTileStackMove(doc, doc, gnd_plan).applied,
+            "Round2: applyTileStackMove must not apply rejected ground plan");
+
+    const auto b0_plan =
+        PropertyPlanner::planTileStackMove(map, mpos, b0_id, 3u, &store, &reg);
+    const auto b1_plan =
+        PropertyPlanner::planTileStackMove(map, mpos, b1_id, 3u, &store, &reg);
+    require(!b0_plan.has_changes && b0_plan.blocked_by_border &&
+                !b1_plan.has_changes && b1_plan.blocked_by_border,
+            "Round2: planTileStackMove must reject both flag and registry border items");
+
+    // Moving first movable item into border slot clamps to itself -> no-op
+    const auto into_border_noop =
+        PropertyPlanner::planTileStackMove(map, mpos, chair_mv_id, 1u, &store, &reg);
+    require(!into_border_noop.has_changes && into_border_noop.target_index == 2u,
+            "Round2: non-border item cannot move past locked border items");
+
+    // Moving last item (idx 4) to target 0 clamps to first movable slot (idx 2), keeping borders at 0 & 1
+    doc.getSelectionService().selectItem(&map, mpos, 3u);
+    doc.getSelectionService().selectItem(&map, mpos, 4u);
+    const size_t notifies_before = doc.notifyCalls();
+    const auto clamped_plan =
+        PropertyPlanner::planTileStackMove(map, mpos, scroll_mv_id, 0u, &store, &reg);
+    require(clamped_plan.has_changes && clamped_plan.from_index == 4u &&
+                clamped_plan.target_index == 2u,
+            "Round2: target below locked borders must clamp to first movable index");
+    const auto move_res = PropertyApplier::applyTileStackMove(doc, doc, clamped_plan);
+    require(move_res.applied && doc.notifyCalls() == notifies_before + 1u &&
+                mtile->getItem(0)->getInstanceId() == b0_id &&
+                mtile->getItem(1)->getInstanceId() == b1_id &&
+                mtile->getItem(2)->getInstanceId() == scroll_mv_id &&
+                mtile->getItem(3)->getInstanceId() == chair_mv_id &&
+                mtile->getItem(4)->getInstanceId() == sword_mv_id,
+            "Round2: applyTileStackMove must reorder movable items while preserving locked borders");
+    require(doc.getSelectionService().isItemSelected(mpos, 2u) &&
+                doc.getSelectionService().isItemSelected(mpos, 4u) &&
+                !doc.getSelectionService().isItemSelected(mpos, 3u),
+            "Round2: SelectionService indices must stay synced after tile stack move");
+
+    // 1-step Undo / Redo restores exact order
+    require(!doc.undo().empty() &&
+                mtile->getItem(2)->getInstanceId() == chair_mv_id &&
+                mtile->getItem(3)->getInstanceId() == sword_mv_id &&
+                mtile->getItem(4)->getInstanceId() == scroll_mv_id,
+            "Round2: 1-step Undo must revert tile stack move");
+    require(!doc.redo().empty() &&
+                mtile->getItem(2)->getInstanceId() == scroll_mv_id &&
+                mtile->getItem(4)->getInstanceId() == sword_mv_id,
+            "Round2: Redo must re-apply tile stack move");
+
+    // Missing instance_id -> target_missing
+    require(PropertyPlanner::planTileStackMove(map, mpos, 999999u, 2u, &store, &reg)
+                .target_missing,
+            "Round2: unknown instance_id must report target_missing");
+
+    // Creature & Spawn delete via planTileEntityDelete / applyTileEntityDelete
+    mtile->setCreature(std::make_unique<Creature>("Dragon", 75, 1, false));
+    mtile->setSpawn(std::make_unique<Spawn>(mpos, 3));
+    const uint64_t cr_id = mtile->getCreature()->getInstanceId();
+    const uint64_t sp_id = mtile->getSpawn()->getInstanceId();
+    const Chunk *chunk = mtile->getParentChunk();
+    require(chunk != nullptr && chunk->getSpawnTiles().size() == 1u,
+            "Round2: chunk spawn cache must contain placed spawn");
+
+    const size_t n_before_cr = doc.notifyCalls();
+    const auto cr_del = PropertyApplier::applyTileEntityDelete(
+        doc, doc,
+        PropertyPlanner::planTileEntityDelete(
+            map, {.kind = PropertyTargetKind::Creature, .pos = mpos, .instance_id = cr_id}));
+    require(cr_del.applied && !mtile->hasCreature() &&
+                doc.notifyCalls() == n_before_cr + 1u,
+            "Round2: delete creature must commit and notifyTilesMutated");
+    require(!doc.undo().empty() && mtile->hasCreature() &&
+                mtile->getCreature()->name == "Dragon",
+            "Round2: 1-step Undo must restore deleted creature");
+
+    const size_t n_before_sp = doc.notifyCalls();
+    const auto sp_del = PropertyApplier::applyTileEntityDelete(
+        doc, doc,
+        PropertyPlanner::planTileEntityDelete(
+            map, {.kind = PropertyTargetKind::Spawn, .pos = mpos, .instance_id = sp_id}));
+    require(sp_del.applied && !mtile->hasSpawn() &&
+                chunk->getSpawnTiles().empty() &&
+                doc.notifyCalls() == n_before_sp + 1u,
+            "Round2: delete spawn must invalidate chunk spawns and notifyTilesMutated");
+    require(!doc.undo().empty() && mtile->hasSpawn() &&
+                mtile->getSpawn()->radius == 3 &&
+                chunk->getSpawnTiles().size() == 1u,
+            "Round2: 1-step Undo must restore deleted spawn and chunk spawn cache");
+  }
 }
 
 } // namespace PropertiesServicePolishTests

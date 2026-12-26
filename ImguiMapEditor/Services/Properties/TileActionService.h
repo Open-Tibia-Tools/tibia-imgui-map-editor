@@ -43,6 +43,17 @@ struct TileStackSwapPlan {
   bool has_changes = false;
 };
 
+struct TileStackMovePlan {
+  Domain::Position pos{};
+  uint64_t item_instance_id = 0;
+  size_t from_index = 0;
+  size_t target_index = 0;
+  bool target_missing = false;
+  bool blocked_by_ground = false;
+  bool blocked_by_border = false;
+  bool has_changes = false;
+};
+
 enum class TileDeleteKind : uint8_t {
   None = 0,
   Spawn,
@@ -95,11 +106,30 @@ struct DoorSwitchPlan {
  */
 namespace TileActionService {
 
+// === Classification ===
+
+/**
+ * Canonical border-item detector matching Selection/Autoborder ownership rules:
+ * checks explicit Border/Ground/OptionalBorder brush ownership, BrushRegistry
+ * border metadata, and ItemDefinition::isBorder() while never misclassifying
+ * ground tiles or CarpetBrush-owned items.
+ */
+[[nodiscard]] bool isBorderItem(
+    const Domain::Item &item,
+    const Domain::ItemDefinitionStore *item_store = nullptr,
+    const Brushes::BrushRegistry *brushes = nullptr);
+
 // === Pure Decide ===
 
 [[nodiscard]] TileStackSwapPlan
 planTileStackSwap(const Domain::ChunkedMap &map, const Domain::Position &pos,
                   size_t index_a, size_t index_b);
+
+[[nodiscard]] TileStackMovePlan planTileStackMove(
+    const Domain::ChunkedMap &map, const Domain::Position &pos,
+    uint64_t item_instance_id, size_t target_index,
+    const Domain::ItemDefinitionStore *item_store,
+    const Brushes::BrushRegistry *brushes = nullptr);
 
 [[nodiscard]] TileEntityDeletePlan
 planTileEntityDelete(const Domain::ChunkedMap &map,
@@ -126,6 +156,11 @@ planDoorSwitch(const Domain::ChunkedMap &map, const PropertyTarget &target,
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *selection,
     const TileStackSwapPlan &plan);
+
+[[nodiscard]] PropertyApplyResult applyTileStackMove(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    Services::Selection::SelectionService *selection,
+    const TileStackMovePlan &plan);
 
 [[nodiscard]] PropertyApplyResult applyTileEntityDelete(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
@@ -156,6 +191,11 @@ applyTileStackSwap(Core::IMapDocumentView &document,
                    const TileStackSwapPlan &plan);
 
 [[nodiscard]] PropertyApplyResult
+applyTileStackMove(Core::IMapDocumentView &document,
+                   Core::ISessionHistoryView &history_view,
+                   const TileStackMovePlan &plan);
+
+[[nodiscard]] PropertyApplyResult
 applyTileEntityDelete(Core::IMapDocumentView &document,
                       Core::ISessionHistoryView &history_view,
                       const TileEntityDeletePlan &plan);
@@ -176,4 +216,7 @@ applyDoorSwitch(Core::IMapDocumentView &document,
                 const DoorSwitchPlan &plan);
 
 } // namespace TileActionService
+
+using TileActionService::isBorderItem;
+
 } // namespace MapEditor::Services::Properties

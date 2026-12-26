@@ -487,6 +487,8 @@ set(UI_SOURCES
     # Properties System Rework
     UI/Dialogs/Properties/EntityPropertiesWindow.cpp
     UI/Dialogs/Properties/BrowseFieldDialog.cpp
+    UI/Dialogs/Properties/BrowseFieldDragVisuals.cpp
+    UI/Dialogs/Properties/BrowseFieldEntitiesSection.cpp
     UI/Widgets/Properties/PropertyHeaderWidget.cpp
     UI/Widgets/Properties/TeleportPreviewWidget.cpp
     UI/Widgets/Properties/PropertyFormWidgets.cpp

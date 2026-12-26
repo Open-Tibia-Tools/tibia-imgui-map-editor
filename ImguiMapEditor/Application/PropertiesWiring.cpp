@@ -378,7 +378,7 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
           .history = active,
           .client_data = ctx.version_manager
                              ? ctx.version_manager->getClientData()
-                             : nullptr,
+                             : (active ? active->getClientData() : nullptr),
           .sprite_manager = ctx.version_manager
                                 ? ctx.version_manager->getSpriteManager()
                                 : nullptr,

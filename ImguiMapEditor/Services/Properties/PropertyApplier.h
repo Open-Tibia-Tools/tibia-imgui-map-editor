@@ -108,6 +108,7 @@ using TileActionService::applyDoorSwitch;
 using TileActionService::applyItemRotate;
 using TileActionService::applyTileEntityDelete;
 using TileActionService::applyTileFlagToggle;
+using TileActionService::applyTileStackMove;
 using TileActionService::applyTileStackSwap;
 
 } // namespace MapEditor::Services::Properties::PropertyApplier

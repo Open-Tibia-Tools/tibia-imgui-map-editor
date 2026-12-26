@@ -3,7 +3,9 @@
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/Item.h"
+#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/NotificationHelper.h"
 #include "Services/ClientDataService.h"
@@ -105,10 +107,12 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
   }
 
   const UI::BrowseFieldDialog::RenderContext render_ctx{
+      .map = &map,
       .tile = tile,
       .tile_pos = tile_pos_,
       .client_data = ctx.client_data,
       .sprite_manager = ctx.sprite_manager,
+      .brushes = ctx.brushes,
       .technical_items = ctx.technical_items,
       .selected_can_select_raw = can_select_raw,
       .selected_can_switch_door = can_switch_door,
@@ -167,10 +171,11 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     if (!ctx.history || action.is_ground || action.stack_index == 0u) {
       return false;
     }
-    const auto plan = PropertyPlanner::planTileStackSwap(
-        map, tile_pos_, action.stack_index, action.stack_index - 1u);
+    const auto plan = PropertyPlanner::planTileStackMove(
+        map, tile_pos_, action.item_instance_id, action.stack_index - 1u, store,
+        ctx.brushes);
     const auto res =
-        PropertyApplier::applyTileStackSwap(*ctx.document, *ctx.history, plan);
+        PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
     if (res.applied && ctx.dialog) {
       ctx.dialog->setSelectedInstanceId(action.item_instance_id);
     }
@@ -181,10 +186,26 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     if (!ctx.history || action.is_ground) {
       return false;
     }
-    const auto plan = PropertyPlanner::planTileStackSwap(
-        map, tile_pos_, action.stack_index, action.stack_index + 1u);
+    const auto plan = PropertyPlanner::planTileStackMove(
+        map, tile_pos_, action.item_instance_id, action.stack_index + 1u, store,
+        ctx.brushes);
     const auto res =
-        PropertyApplier::applyTileStackSwap(*ctx.document, *ctx.history, plan);
+        PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
+    if (res.applied && ctx.dialog) {
+      ctx.dialog->setSelectedInstanceId(action.item_instance_id);
+    }
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::MoveItemToIndex: {
+    if (!ctx.history || action.is_ground || action.item_instance_id == 0u) {
+      return false;
+    }
+    const auto plan = PropertyPlanner::planTileStackMove(
+        map, tile_pos_, action.item_instance_id, action.target_stack_index,
+        store, ctx.brushes);
+    const auto res =
+        PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
     if (res.applied && ctx.dialog) {
       ctx.dialog->setSelectedInstanceId(action.item_instance_id);
     }
@@ -236,6 +257,91 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
         ctx.uniqueness_index->isBuilt() && !res.mutated_positions.empty()) {
       ctx.uniqueness_index->onTilesMutated(map, res.mutated_positions);
     }
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::OpenCreatureProperties: {
+    const Domain::Tile *tile = map.getTile(tile_pos_);
+    const uint64_t cid =
+        action.item_instance_id != 0u
+            ? action.item_instance_id
+            : ((tile && tile->getCreature())
+                   ? tile->getCreature()->getInstanceId()
+                   : 0u);
+    const PropertyTarget creature_target{
+        .kind = PropertyTargetKind::Creature,
+        .pos = tile_pos_,
+        .instance_id = cid,
+    };
+    if (PropertyPlanner::isTargetAlive(map, creature_target) &&
+        ctx.on_open_properties) {
+      ctx.on_open_properties(creature_target);
+      return true;
+    }
+    return false;
+  }
+
+  case UI::BrowseFieldActionKind::OpenSpawnProperties: {
+    const Domain::Tile *tile = map.getTile(tile_pos_);
+    const uint64_t sid =
+        action.item_instance_id != 0u
+            ? action.item_instance_id
+            : ((tile && tile->getSpawn()) ? tile->getSpawn()->getInstanceId()
+                                          : 0u);
+    const PropertyTarget spawn_target{
+        .kind = PropertyTargetKind::Spawn,
+        .pos = tile_pos_,
+        .instance_id = sid,
+    };
+    if (PropertyPlanner::isTargetAlive(map, spawn_target) &&
+        ctx.on_open_properties) {
+      ctx.on_open_properties(spawn_target);
+      return true;
+    }
+    return false;
+  }
+
+  case UI::BrowseFieldActionKind::DeleteCreature: {
+    if (!ctx.history) {
+      return false;
+    }
+    const Domain::Tile *tile = map.getTile(tile_pos_);
+    const uint64_t cid =
+        action.item_instance_id != 0u
+            ? action.item_instance_id
+            : ((tile && tile->getCreature())
+                   ? tile->getCreature()->getInstanceId()
+                   : 0u);
+    const PropertyTarget creature_target{
+        .kind = PropertyTargetKind::Creature,
+        .pos = tile_pos_,
+        .instance_id = cid,
+    };
+    const auto plan =
+        PropertyPlanner::planTileEntityDelete(map, creature_target);
+    const auto res = PropertyApplier::applyTileEntityDelete(*ctx.document,
+                                                            *ctx.history, plan);
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::DeleteSpawn: {
+    if (!ctx.history) {
+      return false;
+    }
+    const Domain::Tile *tile = map.getTile(tile_pos_);
+    const uint64_t sid =
+        action.item_instance_id != 0u
+            ? action.item_instance_id
+            : ((tile && tile->getSpawn()) ? tile->getSpawn()->getInstanceId()
+                                          : 0u);
+    const PropertyTarget spawn_target{
+        .kind = PropertyTargetKind::Spawn,
+        .pos = tile_pos_,
+        .instance_id = sid,
+    };
+    const auto plan = PropertyPlanner::planTileEntityDelete(map, spawn_target);
+    const auto res = PropertyApplier::applyTileEntityDelete(*ctx.document,
+                                                            *ctx.history, plan);
     return res.applied;
   }
   }

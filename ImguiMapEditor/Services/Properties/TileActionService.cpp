@@ -2,9 +2,11 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Brushes/Helpers/DoorResolveUtils.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/BrushId.h"
+#include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -15,6 +17,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Selection/SelectionService.h"
+#include <algorithm>
 #include <format>
 
 namespace MapEditor::Services::Properties::TileActionService {
@@ -103,6 +106,32 @@ PropertyApplyResult applyWithDocument(Core::IMapDocumentView &doc, Fn &&fn) {
 
 } // namespace
 
+bool isBorderItem(const Domain::Item &item,
+                  const Domain::ItemDefinitionStore *item_store,
+                  const Brushes::BrushRegistry *brushes) {
+  const Domain::ItemType *type = item.getType();
+  if (!type && item_store) {
+    type = item_store->getItemTypeByServerId(item.getServerId());
+  }
+  if (!type && brushes && brushes->getClientDataService()) {
+    type = brushes->getClientDataService()->getItemTypeByServerId(
+        item.getServerId());
+  }
+  if (type && type->isGround()) {
+    return false;
+  }
+  if (brushes) {
+    if (Brushes::Helpers::isItemBorderBrushOwned(&item, *brushes) ||
+        Brushes::Helpers::isItemGroundBorder(&item, *brushes)) {
+      return true;
+    }
+    if (Brushes::Helpers::resolveNonRawOwner(&item, *brushes) != nullptr) {
+      return false;
+    }
+  }
+  return type != nullptr && type->isBorder();
+}
+
 TileStackSwapPlan planTileStackSwap(const Domain::ChunkedMap &map,
                                     const Domain::Position &pos, size_t index_a,
                                     size_t index_b) {
@@ -122,6 +151,66 @@ TileStackSwapPlan planTileStackSwap(const Domain::ChunkedMap &map,
   plan.instance_id_a = a->getInstanceId();
   plan.instance_id_b = b->getInstanceId();
   plan.has_changes = true;
+  return plan;
+}
+
+TileStackMovePlan planTileStackMove(
+    const Domain::ChunkedMap &map, const Domain::Position &pos,
+    uint64_t item_instance_id, size_t target_index,
+    const Domain::ItemDefinitionStore *item_store,
+    const Brushes::BrushRegistry *brushes) {
+  TileStackMovePlan plan{
+      .pos = pos,
+      .item_instance_id = item_instance_id,
+      .target_index = target_index,
+  };
+  const Domain::Tile *tile = map.getTile(pos);
+  if (!tile || item_instance_id == 0u) {
+    plan.target_missing = true;
+    return plan;
+  }
+  if (const Domain::Item *ground = tile->getGround();
+      ground && ground->getInstanceId() == item_instance_id) {
+    plan.blocked_by_ground = true;
+    return plan;
+  }
+
+  const auto &items = tile->getItems();
+  size_t src_index = items.size();
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (items[i] && items[i]->getInstanceId() == item_instance_id) {
+      src_index = i;
+      break;
+    }
+  }
+  if (src_index >= items.size()) {
+    plan.target_missing = true;
+    return plan;
+  }
+
+  plan.from_index = src_index;
+  if (isBorderItem(*items[src_index], item_store, brushes)) {
+    plan.blocked_by_border = true;
+    plan.target_index = src_index;
+    return plan;
+  }
+
+  // Clamp target_index inside the contiguous movable range containing src_index
+  // so movable items never cross locked border items at the bottom (or top).
+  size_t min_movable = src_index;
+  while (min_movable > 0u && items[min_movable - 1u] &&
+         !isBorderItem(*items[min_movable - 1u], item_store, brushes)) {
+    --min_movable;
+  }
+  size_t max_movable = src_index;
+  while (max_movable + 1u < items.size() && items[max_movable + 1u] &&
+         !isBorderItem(*items[max_movable + 1u], item_store, brushes)) {
+    ++max_movable;
+  }
+
+  const size_t clamped_target = std::clamp(target_index, min_movable, max_movable);
+  plan.target_index = clamped_target;
+  plan.has_changes = (clamped_target != src_index);
   return plan;
 }
 
@@ -292,6 +381,40 @@ PropertyApplyResult applyTileStackSwap(
   });
 }
 
+PropertyApplyResult applyTileStackMove(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    Services::Selection::SelectionService *sel, const TileStackMovePlan &plan) {
+  if (plan.target_missing) return {.applied = false, .target_missing = true};
+  if (!plan.has_changes || plan.blocked_by_ground || plan.blocked_by_border) {
+    return {.applied = false, .target_missing = false};
+  }
+  Domain::Tile *tile = map.getTile(plan.pos);
+  const Domain::Item *src = tile ? tile->getItem(plan.from_index) : nullptr;
+  if (!tile || !src || src->getInstanceId() != plan.item_instance_id ||
+      plan.target_index >= tile->getItemCount()) {
+    return {.applied = false, .target_missing = true};
+  }
+  if (plan.from_index == plan.target_index) {
+    return {.applied = false, .target_missing = false};
+  }
+
+  return commitSingleTile(
+      map, history, sel, *tile, plan.pos, "Reorder item",
+      ActionType::Properties, [&] {
+        auto moved = tile->removeItem(plan.from_index);
+        if (!moved) {
+          return false;
+        }
+        tile->insertItem(plan.target_index, std::move(moved));
+        if (sel) {
+          sel->onTileItemMoved(plan.pos,
+                               static_cast<uint32_t>(plan.from_index),
+                               static_cast<uint32_t>(plan.target_index));
+        }
+        return true;
+      });
+}
+
 PropertyApplyResult applyTileEntityDelete(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *sel, const TileEntityDeletePlan &plan) {
@@ -319,6 +442,7 @@ PropertyApplyResult applyTileEntityDelete(
   return commitSingleTile(map, history, sel, *tile, plan.target.pos, label, ActionType::Delete, [&] {
     if (plan.delete_kind == TileDeleteKind::Spawn) {
       tile->setSpawn(nullptr);
+      if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
       if (sel) sel->removeEntity(EntityId{plan.target.pos, EntityType::Spawn, 0});
     } else if (plan.delete_kind == TileDeleteKind::Creature) {
       tile->setCreature(nullptr);
@@ -417,6 +541,14 @@ PropertyApplyResult applyDoorSwitch(
 PropertyApplyResult applyTileStackSwap(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
                                        const TileStackSwapPlan &plan) {
   return applyWithDocument(doc, [&](Domain::ChunkedMap &m) { return applyTileStackSwap(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan); });
+}
+
+PropertyApplyResult applyTileStackMove(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                       const TileStackMovePlan &plan) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return applyTileStackMove(m, &hist.getHistoryManager(),
+                              &hist.getSelectionService(), plan);
+  });
 }
 
 PropertyApplyResult applyTileEntityDelete(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
