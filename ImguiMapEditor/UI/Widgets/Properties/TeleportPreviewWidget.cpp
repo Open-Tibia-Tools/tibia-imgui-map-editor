@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <imgui.h>
 #include <optional>
+#include <utility>
 
 namespace MapEditor::UI::Properties {
 
@@ -257,6 +258,33 @@ TeleportDestStatus evaluateTeleportDestination(
                             : TeleportDestStatus::Walkable;
 }
 
+TeleportPreviewDimensions
+computeResponsiveTeleportPreviewSize(float avail_w, float avail_h) noexcept {
+  constexpr float kAspect =
+      static_cast<float>(kFullCols) / static_cast<float>(kFullRows);
+  constexpr float kInvAspect =
+      static_cast<float>(kFullRows) / static_cast<float>(kFullCols);
+  constexpr float kMinW = 180.0f;
+  constexpr float kMinH = 132.0f; // 180 * 11 / 15
+
+  const float max_w = std::max(120.0f, std::floor(avail_w));
+  const float min_w = std::min(max_w, kMinW);
+  const float usable_h = std::max(0.0f, std::floor(avail_h - 2.0f));
+
+  float w = min_w;
+  if (usable_h >= kMinH) {
+    w = std::clamp(std::min(max_w, std::floor(usable_h * kAspect)), min_w,
+                   max_w);
+  }
+  float h = std::max(1.0f, std::round(w * kInvAspect));
+  if (usable_h >= kMinH && h > usable_h) {
+    h = usable_h;
+    w = std::clamp(std::floor(h * kAspect), min_w, max_w);
+    h = std::max(1.0f, std::round(w * kInvAspect));
+  }
+  return TeleportPreviewDimensions{.width = w, .height = h};
+}
+
 void renderTeleportPreview(const std::optional<Domain::Position> &dest,
                            const TeleportPreviewContext &ctx) {
   const TeleportDestStatus status = evaluateTeleportDestination(ctx.map, dest);
@@ -269,13 +297,22 @@ void renderTeleportPreview(const std::optional<Domain::Position> &dest,
     return;
   }
 
-  const float avail_w = std::max(150.0f, ImGui::GetContentRegionAvail().x);
-  const float preview_w = std::min(kFullPreviewMaxW, avail_w);
-  const float preview_h =
-      std::floor((preview_w / static_cast<float>(kFullCols)) *
-                 static_cast<float>(kFullRows));
-  const float offset_x =
-      std::floor(std::max(0.0f, (avail_w - preview_w) * 0.5f));
+  auto resolveCanvasDims = [&]() -> std::pair<TeleportPreviewDimensions, float> {
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    if (ctx.responsive_fit) {
+      const TeleportPreviewDimensions dims =
+          computeResponsiveTeleportPreviewSize(avail.x, avail.y);
+      const float ox = std::floor(std::max(0.0f, (avail.x - dims.width) * 0.5f));
+      return {dims, ox};
+    }
+    const float safe_w = std::max(150.0f, avail.x);
+    const float pw = std::min(kFullPreviewMaxW, safe_w);
+    const float ph =
+        std::floor((pw / static_cast<float>(kFullCols)) *
+                   static_cast<float>(kFullRows));
+    const float ox = std::floor(std::max(0.0f, (safe_w - pw) * 0.5f));
+    return {TeleportPreviewDimensions{pw, ph}, ox};
+  };
 
   if (ImGui::BeginTabBar("##TelePreviewTabs", ImGuiTabBarFlags_None)) {
     const auto req =
@@ -287,19 +324,21 @@ void renderTeleportPreview(const std::optional<Domain::Position> &dest,
 
     if (ImGui::BeginTabItem("Game", nullptr, game_flags)) {
       if (ctx.state) ctx.state->active_tab = TeleportPreviewTab::Game;
+      const auto [dims, offset_x] = resolveCanvasDims();
       if (offset_x > 0.0f) {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset_x);
       }
-      renderGameCanvas(dest, kFullCols, kFullRows, preview_w, preview_h, status,
-                       ctx);
+      renderGameCanvas(dest, kFullCols, kFullRows, dims.width, dims.height,
+                       status, ctx);
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Minimap", nullptr, mini_flags)) {
       if (ctx.state) ctx.state->active_tab = TeleportPreviewTab::Minimap;
+      const auto [dims, offset_x] = resolveCanvasDims();
       if (offset_x > 0.0f) {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset_x);
       }
-      renderMinimapCanvas(dest, preview_w, preview_h, status, ctx);
+      renderMinimapCanvas(dest, dims.width, dims.height, status, ctx);
       ImGui::EndTabItem();
     }
     if (ctx.state) ctx.state->requested_tab.reset();

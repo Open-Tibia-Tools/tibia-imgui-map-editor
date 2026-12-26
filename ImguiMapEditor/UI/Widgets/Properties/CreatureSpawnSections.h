@@ -53,15 +53,15 @@ struct SpawnSectionContext {
 };
 
 // Shared Creature properties section: header (sprite/outfit + Name + Monster/NPC
-// badge), Spawn Time (s) + "(m min s sec)", and 4-direction visual tiles.
+// badge), Spawn Time (s), and 4 square tileset-style icon-only direction tiles.
 [[nodiscard]] EntitySectionResult renderCreaturePropertySection(
     const Domain::Creature &creature,
     Services::Properties::CreaturePropertyEdit &edit,
     PropertyCommitMode commit_mode, const CreatureSectionContext &ctx);
 
-// Shared Spawn properties section: Spawn TileIndicator header, Spawn Radius +
-// ASCII "Area: NxN tiles", optional Split-mode Separate NPC radius controls,
-// and live Contains counts from non-deleted creatures.
+// Shared Spawn properties section: Spawn TileIndicator header, Spawn Radius,
+// optional Split-mode Separate NPC radius controls, and (in non-compact modal)
+// live Contains counts from non-deleted creatures.
 [[nodiscard]] EntitySectionResult renderSpawnPropertySection(
     const Domain::Spawn &spawn, Services::Properties::SpawnPropertyEdit &edit,
     PropertyCommitMode commit_mode, const SpawnSectionContext &ctx);

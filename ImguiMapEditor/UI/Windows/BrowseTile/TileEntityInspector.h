@@ -2,8 +2,11 @@
 
 #include "Core/Config.h"
 #include "Core/INotificationSink.h"
+#include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "UI/Map/MapContextAction.h"
+#include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include <cstdint>
 #include <functional>
 #include <string_view>
@@ -11,6 +14,7 @@
 namespace MapEditor {
 
 namespace Brushes {
+class BrushController;
 class BrushRegistry;
 } // namespace Brushes
 
@@ -38,8 +42,8 @@ namespace UI::BrowseTile {
 
 /**
  * Cohesive inspector collaborator for dockable BrowseTileWindow (Hybrid A1+A3).
- * Owns entity edit buffers, capability cache, validation state, and
- * CommitOnDeactivate persistence via Services/Properties.
+ * Owns entity edit buffers, capability cache, validation state, Teleport
+ * preview tab/zoom state, Spawn batch timer, and CommitOnDeactivate persistence.
  */
 class TileEntityInspector {
 public:
@@ -53,12 +57,16 @@ public:
     Services::SpriteManager *sprite_manager = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
+    const Brushes::BrushController *brush_controller = nullptr;
     const Services::AppSettings *app_settings = nullptr;
     Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
+    const Core::TeleportPreviewProvider *teleport_preview_provider = nullptr;
     int32_t max_spawn_radius = Config::Spawn::MAX_RADIUS;
 
     std::function<void(const Services::Properties::PropertyTarget &)>
         on_open_properties;
+    std::function<void(const Domain::Position &)> on_jump_to_pos;
+    std::function<bool(const UI::MapContextAction &)> on_context_action;
     std::function<void(Core::NotificationLevel, std::string_view)> on_notify;
   };
 
@@ -91,6 +99,19 @@ public:
   getValidation() const noexcept {
     return validation_;
   }
+  void setTeleportPreviewTab(Properties::TeleportPreviewTab tab) noexcept {
+    teleport_preview_state_.selectTab(tab);
+  }
+  [[nodiscard]] Properties::TeleportPreviewTab
+  getTeleportPreviewTab() const noexcept {
+    return teleport_preview_state_.active_tab;
+  }
+  void setBatchSpawnTime(int32_t seconds) noexcept {
+    batch_spawn_time_ = seconds;
+  }
+  [[nodiscard]] int32_t getBatchSpawnTime() const noexcept {
+    return batch_spawn_time_;
+  }
 
 private:
   [[nodiscard]] bool commitItemEdit(
@@ -99,6 +120,9 @@ private:
       const Services::Properties::PropertyTarget &target, const Context &ctx);
   [[nodiscard]] bool commitSpawnEdit(
       const Services::Properties::PropertyTarget &target, const Context &ctx);
+  [[nodiscard]] bool deleteSpawnCreature(
+      const Services::Properties::PropertyTarget &creature_target,
+      const Context &ctx);
   [[nodiscard]] static uint64_t currentMapEpoch(const Context &ctx) noexcept;
   [[nodiscard]] static uint32_t currentMapRevision(const Context &ctx) noexcept;
 
@@ -111,6 +135,8 @@ private:
   Services::Properties::CreaturePropertyEdit creature_edit_{};
   Services::Properties::SpawnPropertyEdit spawn_edit_{};
   Services::Properties::ValidationResult validation_{};
+  int32_t batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
+  Properties::TeleportPreviewState teleport_preview_state_{};
 };
 
 } // namespace UI::BrowseTile

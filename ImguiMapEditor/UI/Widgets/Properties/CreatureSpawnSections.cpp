@@ -8,6 +8,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
@@ -26,8 +27,6 @@ namespace {
 
 constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East",
                                                           "South", "West"};
-constexpr std::array<const char *, 4> kShortDirectionLabels = {"N", "E", "S",
-                                                               "W"};
 constexpr std::array<const char *, 4> kDirectionArrows = {
     ICON_FA_ARROW_UP, ICON_FA_ARROW_RIGHT, ICON_FA_ARROW_DOWN,
     ICON_FA_ARROW_LEFT};
@@ -81,22 +80,15 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   direction = std::clamp<int32_t>(direction, 0, 3);
 
   constexpr float kGap = 4.0f;
-  const float avail_w = std::max(140.0f, ImGui::GetContentRegionAvail().x);
-  const bool two_by_two = compact && (avail_w < 170.0f);
-  const int cols = two_by_two ? 2 : 4;
-  const float tile_w = std::clamp(
-      std::floor((avail_w - kGap * static_cast<float>(cols - 1)) /
-                 static_cast<float>(cols)),
-      38.0f, compact ? 64.0f : 78.0f);
-  const float sprite_h = compact ? 28.0f : 38.0f;
-  constexpr float kPad = 4.0f;
-
-  float label_h = 0.0f;
-  {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    label_h = ImGui::GetTextLineHeight();
-  }
-  const float tile_h = kPad + sprite_h + 3.0f + label_h + kPad;
+  constexpr float kMinTileSz = 32.0f;
+  const float preferred_sz = compact ? 40.0f : 44.0f;
+  const float avail_w = std::max(72.0f, ImGui::GetContentRegionAvail().x);
+  const bool two_by_two = (avail_w < kMinTileSz * 4.0f + kGap * 3.0f);
+  const float tile_sz = two_by_two
+      ? std::clamp(std::floor((avail_w - kGap) * 0.5f), kMinTileSz, preferred_sz)
+      : std::min(preferred_sz, std::floor((avail_w - kGap * 3.0f) * 0.25f));
+  const float inset = UI::kPaletteSlotIconInset;
+  const UI::PaletteSlotColors slot_colors = UI::resolvePaletteSlotColors();
   ImDrawList *dl = ImGui::GetWindowDrawList();
 
   ImGui::PushID("CreatureDirTiles");
@@ -108,8 +100,8 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
 
     const bool selected = (direction == d);
     const ImVec2 t_min = ImGui::GetCursorScreenPos();
-    const ImVec2 t_max(t_min.x + tile_w, t_min.y + tile_h);
-    if (ImGui::InvisibleButton("##DirTile", ImVec2(tile_w, tile_h))) {
+    const ImVec2 t_max(t_min.x + tile_sz, t_min.y + tile_sz);
+    if (ImGui::InvisibleButton("##DirTile", ImVec2(tile_sz, tile_sz))) {
       if (direction != d) {
         direction = d;
         changed = true;
@@ -118,19 +110,12 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
     const bool hovered =
         ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
-    const ImU32 bg_col = selected
-        ? ImGui::ColorConvertFloat4ToU32(
-              SemanticColors::FieldTint(SemanticColors::INFO, 0.24f))
-        : ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered
-                                     : ImGuiCol_FrameBg);
-    const ImU32 border_col = selected
-        ? ImGui::ColorConvertFloat4ToU32(SemanticColors::INFO)
-        : ImGui::GetColorU32(hovered ? ImGuiCol_TextDisabled : ImGuiCol_Border);
-    dl->AddRectFilled(t_min, t_max, bg_col, 4.0f);
-    dl->AddRect(t_min, t_max, border_col, 4.0f, 0, selected ? 2.0f : 1.0f);
+    UI::drawSunkenSlotChrome(dl, t_min, t_max, selected, hovered, slot_colors);
 
-    const ImVec2 spr_min(t_min.x + kPad, t_min.y + kPad);
-    const ImVec2 spr_max(t_max.x - kPad, t_min.y + kPad + sprite_h);
+    const ImVec2 spr_min(std::floor(t_min.x + inset),
+                         std::floor(t_min.y + inset));
+    const ImVec2 spr_max(std::floor(t_max.x - inset),
+                         std::floor(t_max.y - inset));
     if (const auto *tex = resolveCreatureDirectionTexture(creature, hdr_ctx, d);
         tex && tex->isValid()) {
       const Utils::FittedRect fit = Utils::FitSpriteInSlot(
@@ -152,40 +137,11 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
           arrow);
     }
 
-    {
-      Typography::ScopedFont lbl_font(Typography::Role::Small,
-                                      selected ? Typography::Weight::Bold
-                                               : Typography::Weight::Regular);
-      const char *lbl = (compact && tile_w < 56.0f)
-                            ? kShortDirectionLabels[static_cast<size_t>(d)]
-                            : kDirectionLabels[static_cast<size_t>(d)];
-      const ImVec2 lsz = ImGui::CalcTextSize(lbl);
-      const ImU32 lbl_col = selected
-          ? ImGui::ColorConvertFloat4ToU32(SemanticColors::HeaderText())
-          : ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText());
-      dl->AddText(ImVec2(std::floor(t_min.x + (tile_w - lsz.x) * 0.5f),
-                         std::floor(spr_max.y + 3.0f)),
-                  lbl_col, lbl);
-    }
-
-    const std::string tip =
-        std::format("Face {}", kDirectionLabels[static_cast<size_t>(d)]);
-    setPropertyTooltipOnHover(tip);
+    setPropertyTooltipOnHover(kDirectionLabels[static_cast<size_t>(d)]);
     ImGui::PopID();
   }
   ImGui::PopID();
   return changed;
-}
-
-void renderAreaCaption(float label_w, const char *prefix, int32_t radius,
-                       int32_t effective_max) {
-  Typography::ScopedFont small_font(Typography::Role::Small);
-  const int32_t clamped_r =
-      std::clamp(radius, Config::Spawn::MIN_RADIUS, effective_max);
-  const int32_t area = clamped_r * 2 + 1;
-  const std::string area_txt = std::format("{}: {}x{} tiles", prefix, area, area);
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + label_w);
-  ImGui::TextColored(SemanticColors::MutedText(), "%s", area_txt.c_str());
 }
 
 void renderLiveContainsRow(const Services::Properties::SpawnPropertyEdit &edit,
@@ -278,15 +234,6 @@ EntitySectionResult renderCreaturePropertySection(
     res.committed |= field.committed;
   });
 
-  {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    const int32_t safe_time = std::max<int32_t>(0, edit.spawn_time);
-    const std::string breakdown =
-        std::format("({} min {} sec)", safe_time / 60, safe_time % 60);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + label_w);
-    ImGui::TextColored(SemanticColors::MutedText(), "%s", breakdown.c_str());
-  }
-
   ImGui::Spacing();
   ImGui::TextColored(SemanticColors::HeaderText(), "Direction");
   if (renderCreatureDirectionTiles(creature, edit.direction, hdr_ctx,
@@ -322,14 +269,12 @@ EntitySectionResult renderSpawnPropertySection(
       ctx.map != nullptr && ctx.map->getFormatProfile().usesSplitSpawns());
   const bool npc_only = split_spawns && spawn.hasNpcs() && !spawn.hasMonsters();
   const bool separate_mode = split_spawns && edit.separate_npc_radius;
-  const float label_w =
-      ctx.compact_layout ? (npc_only ? 108.0f : (separate_mode ? 98.0f : 82.0f))
-                         : (npc_only ? 132.0f : 118.0f);
+  const float label_w = ctx.compact_layout ? 82.0f : 118.0f;
 
   const char *primary_label =
       separate_mode
-          ? "Monster Radius"
-          : (npc_only ? "NPC Spawn Radius"
+          ? (ctx.compact_layout ? "Monster" : "Monster Radius")
+          : (npc_only ? "NPC Radius"
                       : (ctx.compact_layout ? "Radius" : "Spawn Radius"));
   const std::string primary_tip =
       separate_mode
@@ -357,8 +302,6 @@ EntitySectionResult renderSpawnPropertySection(
       res.committed |= field.committed;
     }
   });
-  renderAreaCaption(label_w, separate_mode ? "Monster Area" : "Area",
-                    edit.radius, effective_max);
 
   if (split_spawns) {
     ImGui::Spacing();
@@ -396,20 +339,13 @@ EntitySectionResult renderSpawnPropertySection(
           res.committed |= field.committed;
         }
       });
-
-      if (npc_rad > 0) {
-        renderAreaCaption(label_w, "NPC Area", npc_rad, effective_max);
-      } else {
-        Typography::ScopedFont small_font(Typography::Role::Small);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + label_w);
-        ImGui::TextColored(SemanticColors::MutedText(),
-                           "NPC Area: Inherits Monster Radius");
-      }
     }
   }
 
-  ImGui::Spacing();
-  renderLiveContainsRow(edit, label_w);
+  if (!ctx.compact_layout) {
+    ImGui::Spacing();
+    renderLiveContainsRow(edit, label_w);
+  }
 
   ImGui::PopID();
   return res;

@@ -33,6 +33,7 @@ struct SpawnCreaturesPanelContext {
   const Brushes::BrushRegistry *brushes = nullptr;
   const Brushes::BrushController *brush_controller = nullptr;
   const Services::AppSettings *app_settings = nullptr;
+  bool compact_layout = false;
   const char *id_scope = "SpawnCreaturesPanel";
 };
 
@@ -41,12 +42,13 @@ struct SpawnCreaturesPanelResult {
   bool committed = false;
   std::optional<Domain::Position> jump_to_pos;
   std::optional<Services::Properties::PropertyTarget> open_creature_properties;
+  std::optional<Services::Properties::PropertyTarget> delete_creature_target;
   UI::MapContextAction context_action{};
 };
 
-// Right-column Spawn creatures panel: batch spawn time control + scrollable
-// creature rows with 24x24 sprite preview, click-to-jump, per-creature Spawn
-// Time (s), deferred delete/restore toggle, and 6-item RMB context menu.
+// Shared Spawn creatures roster panel (used in both floating Spawn Properties
+// modal in Buffered deferred-delete mode and docked Tile Properties in live
+// CommitOnDeactivate immediate-commit mode).
 [[nodiscard]] SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
     Services::Properties::SpawnPropertyEdit &edit, int32_t &batch_spawn_time,
     PropertyCommitMode commit_mode, const SpawnCreaturesPanelContext &ctx);

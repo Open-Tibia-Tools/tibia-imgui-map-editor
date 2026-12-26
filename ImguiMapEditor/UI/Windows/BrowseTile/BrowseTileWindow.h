@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Core/INotificationSink.h"
+#include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Map/MapContextAction.h"
@@ -56,8 +57,9 @@ namespace UI {
  * Hybrid A1+A3 ("Symetryczna Rama") adaptive layout:
  * - Narrow (< 540px): vertical resizable split; Wide (>= 540px or wide-short):
  *   horizontal 44/56 resizable split with 520/540px hysteresis.
- * - Coordinates BrowseTileFrameChrome (top 30px bar, symmetric 28px headers &
- *   32px footers), shared Properties::TileStackView, and TileEntityInspector.
+ * - Coordinates BrowseTileFrameChrome (symmetric 30px headers with zone flags
+ *   and Properties CTA, symmetric 32px footers), shared TileStackView, and
+ *   TileEntityInspector (inline Spawn roster & scaling 15:11 Teleport preview).
  */
 class BrowseTileWindow {
 public:
@@ -110,6 +112,9 @@ public:
       Services::Properties::PropertyUniquenessIndex *uniqueness_index) noexcept {
     uniqueness_index_ = uniqueness_index;
   }
+  void setTeleportPreviewProvider(Core::TeleportPreviewProvider provider) {
+    teleport_preview_provider_ = std::move(provider);
+  }
   void setCallbacks(Callbacks callbacks) { callbacks_ = std::move(callbacks); }
 
   void render(bool *p_visible = nullptr);
@@ -158,6 +163,19 @@ public:
   [[nodiscard]] float getSplitRatioH() const noexcept { return split_ratio_h_; }
   [[nodiscard]] float getSplitRatioV() const noexcept { return split_ratio_v_; }
   [[nodiscard]] const char *resolveInspectorCtaLabel() const noexcept;
+  void setTeleportPreviewTab(Properties::TeleportPreviewTab tab) noexcept {
+    inspector_.setTeleportPreviewTab(tab);
+  }
+  [[nodiscard]] Properties::TeleportPreviewTab
+  getTeleportPreviewTab() const noexcept {
+    return inspector_.getTeleportPreviewTab();
+  }
+  void setBatchSpawnTime(int32_t seconds) noexcept {
+    inspector_.setBatchSpawnTime(seconds);
+  }
+  [[nodiscard]] int32_t getBatchSpawnTime() const noexcept {
+    return inspector_.getBatchSpawnTime();
+  }
 
 private:
   void resetInspectorState() noexcept;
@@ -193,6 +211,7 @@ private:
   const Services::Selection::SelectionService *selection_ = nullptr;
   Core::IMapDocumentView *document_ = nullptr;
   Core::ISessionHistoryView *history_ = nullptr;
+  Core::TeleportPreviewProvider teleport_preview_provider_{};
   Callbacks callbacks_{};
 
   Domain::Position current_pos_{-1, -1, -1};

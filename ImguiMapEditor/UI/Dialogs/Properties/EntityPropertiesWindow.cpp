@@ -69,7 +69,7 @@ resolveInitialWindowSize(const EntityPropertiesWindow::RenderContext &ctx,
     return ImVec2(860.0f, 560.0f);
   }
   if (ctx.kind == PropertyTargetKind::Creature) {
-    return ImVec2(410.0f, 320.0f);
+    return ImVec2(410.0f, 270.0f);
   }
   if (ctx.kind == PropertyTargetKind::Spawn) {
     return ImVec2(680.0f, 440.0f);
@@ -82,7 +82,7 @@ resolveInitialWindowSize(const EntityPropertiesWindow::RenderContext &ctx,
       return ImVec2(530.0f, 650.0f);
     }
     if (ctx.item_caps->shows_text_section) {
-      return ImVec2(460.0f, 440.0f);
+      return ImVec2(520.0f, 520.0f);
     }
   }
   return ImVec2(430.0f, 360.0f);

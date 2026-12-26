@@ -80,6 +80,7 @@ void BrowseTileWindow::setMap(Domain::ChunkedMap *map,
       document_ = nullptr;
       history_ = nullptr;
       uniqueness_index_ = nullptr;
+      teleport_preview_provider_ = {};
     }
   }
 }
@@ -140,6 +141,9 @@ BrowseTileWindow::findSelectedItemStackIndex() const noexcept {
 
 BrowseTile::TileEntityInspector::Context
 BrowseTileWindow::buildInspectorContext() const {
+  const bool has_tp_provider =
+      static_cast<bool>(teleport_preview_provider_.acquire_game_preview) ||
+      static_cast<bool>(teleport_preview_provider_.acquire_minimap_preview);
   return BrowseTile::TileEntityInspector::Context{
       .map = map_,
       .tile = current_tile_,
@@ -150,10 +154,15 @@ BrowseTileWindow::buildInspectorContext() const {
       .sprite_manager = sprite_manager_,
       .technical_items = technical_items_,
       .brushes = brushes_,
+      .brush_controller = brush_controller_,
       .app_settings = app_settings_,
       .uniqueness_index = uniqueness_index_,
+      .teleport_preview_provider =
+          has_tp_provider ? &teleport_preview_provider_ : nullptr,
       .max_spawn_radius = max_spawn_radius_,
       .on_open_properties = callbacks_.on_open_properties,
+      .on_jump_to_pos = callbacks_.on_jump_to_pos,
+      .on_context_action = callbacks_.on_context_action,
       .on_notify = callbacks_.on_notify,
   };
 }
@@ -317,27 +326,28 @@ void BrowseTileWindow::handleStackAction(
     const Properties::TileStackAction &action) {
   if (!action.hasAction() || !map_ || !current_tile_) return;
 
+  const auto selectTarget = [&](const PropertyTarget &tgt) {
+    if (!tgt.isValid()) return;
+    selected_target_ = tgt;
+    inspector_.sync(selected_target_, buildInspectorContext(), true);
+  };
+  const auto resolveItemId = [&]() noexcept -> uint64_t {
+    return action.item_instance_id != 0u ? action.item_instance_id
+                                         : selected_target_.instance_id;
+  };
   const PropertyTarget item_target{PropertyTargetKind::Item, current_pos_,
                                    action.item_instance_id, {}};
-  const auto makeCreatureTarget = [&](uint64_t id) -> PropertyTarget {
-    const uint64_t cid =
-        id != 0u ? id
-                 : (current_tile_->getCreature()
-                        ? current_tile_->getCreature()->getInstanceId()
-                        : 0u);
-    return cid != 0u ? PropertyTarget{PropertyTargetKind::Creature,
-                                      current_pos_, cid, {}}
-                     : PropertyTarget{};
-  };
-  const auto makeSpawnTarget = [&](uint64_t id) -> PropertyTarget {
-    const uint64_t sid = id != 0u
-                             ? id
-                             : (current_tile_->getSpawn()
-                                    ? current_tile_->getSpawn()->getInstanceId()
-                                    : 0u);
-    return sid != 0u ? PropertyTarget{PropertyTargetKind::Spawn, current_pos_,
-                                      sid, {}}
-                     : PropertyTarget{};
+  const auto makeEntityTarget = [&](PropertyTargetKind kind) -> PropertyTarget {
+    uint64_t id = action.item_instance_id;
+    if (id == 0u) {
+      if (kind == PropertyTargetKind::Creature && current_tile_->getCreature()) {
+        id = current_tile_->getCreature()->getInstanceId();
+      } else if (kind == PropertyTargetKind::Spawn && current_tile_->getSpawn()) {
+        id = current_tile_->getSpawn()->getInstanceId();
+      }
+    }
+    return id != 0u ? PropertyTarget{kind, current_pos_, id, {}}
+                    : PropertyTarget{};
   };
   const Domain::ItemDefinitionStore *store = resolveStore(client_data_);
   auto applyStackMove = [&](uint64_t id, size_t dst_idx) {
@@ -346,9 +356,8 @@ void BrowseTileWindow::handleStackAction(
         *map_, current_pos_, id, dst_idx, store, brushes_);
     if (TileActionService::applyTileStackMove(*document_, *history_, plan)
             .applied) {
-      selected_target_ = {PropertyTargetKind::Item, current_pos_, id, {}};
       absorbSelectionRevision();
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
+      selectTarget({PropertyTargetKind::Item, current_pos_, id, {}});
     }
   };
 
@@ -356,24 +365,13 @@ void BrowseTileWindow::handleStackAction(
   case Properties::TileStackActionKind::None:
     return;
   case Properties::TileStackActionKind::SelectItem:
-    if (action.item_instance_id != 0u) {
-      selected_target_ = item_target;
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
-    }
+    selectTarget(item_target);
     return;
   case Properties::TileStackActionKind::SelectCreature:
-    if (const auto tgt = makeCreatureTarget(action.item_instance_id);
-        tgt.isValid()) {
-      selected_target_ = tgt;
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
-    }
+    selectTarget(makeEntityTarget(PropertyTargetKind::Creature));
     return;
   case Properties::TileStackActionKind::SelectSpawn:
-    if (const auto tgt = makeSpawnTarget(action.item_instance_id);
-        tgt.isValid()) {
-      selected_target_ = tgt;
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
-    }
+    selectTarget(makeEntityTarget(PropertyTargetKind::Spawn));
     return;
   case Properties::TileStackActionKind::OpenProperties: {
     const PropertyTarget tgt =
@@ -384,42 +382,29 @@ void BrowseTileWindow::handleStackAction(
     return;
   }
   case Properties::TileStackActionKind::OpenCreatureProperties:
-    if (const auto tgt = makeCreatureTarget(action.item_instance_id);
+  case Properties::TileStackActionKind::OpenSpawnProperties: {
+    const auto kind =
+        action.kind == Properties::TileStackActionKind::OpenCreatureProperties
+            ? PropertyTargetKind::Creature
+            : PropertyTargetKind::Spawn;
+    if (const auto tgt = makeEntityTarget(kind);
         tgt.isValid() && callbacks_.on_open_properties) {
-      selected_target_ = tgt;
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
+      selectTarget(tgt);
       callbacks_.on_open_properties(tgt);
     }
-    return;
-  case Properties::TileStackActionKind::OpenSpawnProperties:
-    if (const auto tgt = makeSpawnTarget(action.item_instance_id);
-        tgt.isValid() && callbacks_.on_open_properties) {
-      selected_target_ = tgt;
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
-      callbacks_.on_open_properties(tgt);
-    }
-    return;
-  case Properties::TileStackActionKind::MoveUp: {
-    if (action.is_ground) return;
-    const uint64_t id = action.item_instance_id != 0u
-                            ? action.item_instance_id
-                            : selected_target_.instance_id;
-    const auto idx = action.item_instance_id != 0u
-                         ? std::optional<size_t>(action.stack_index)
-                         : findSelectedItemStackIndex();
-    if (idx && *idx > 0u) applyStackMove(id, *idx - 1u);
     return;
   }
+  case Properties::TileStackActionKind::MoveUp:
   case Properties::TileStackActionKind::MoveDown: {
     if (action.is_ground) return;
-    const uint64_t id = action.item_instance_id != 0u
-                            ? action.item_instance_id
-                            : selected_target_.instance_id;
     const auto idx = action.item_instance_id != 0u
                          ? std::optional<size_t>(action.stack_index)
                          : findSelectedItemStackIndex();
-    if (idx && *idx + 1u < current_tile_->getItemCount()) {
-      applyStackMove(id, *idx + 1u);
+    if (!idx) return;
+    const bool up = (action.kind == Properties::TileStackActionKind::MoveUp);
+    if (up && *idx > 0u) applyStackMove(resolveItemId(), *idx - 1u);
+    else if (!up && *idx + 1u < current_tile_->getItemCount()) {
+      applyStackMove(resolveItemId(), *idx + 1u);
     }
     return;
   }
@@ -428,42 +413,31 @@ void BrowseTileWindow::handleStackAction(
       applyStackMove(action.item_instance_id, action.target_stack_index);
     }
     return;
-  case Properties::TileStackActionKind::Rotate: {
-    const uint64_t id = action.item_instance_id != 0u
-                            ? action.item_instance_id
-                            : selected_target_.instance_id;
-    if (id == 0u) return;
-    bool rotated = false;
-    if (callbacks_.on_rotate_item) {
-      rotated = callbacks_.on_rotate_item(current_pos_, id);
-    } else if (document_ && history_) {
-      const auto plan = TileActionService::planItemRotate(
-          *map_, {PropertyTargetKind::Item, current_pos_, id, {}}, store);
-      rotated =
-          TileActionService::applyItemRotate(*document_, *history_, plan).applied;
-    }
-    if (rotated) {
-      absorbSelectionRevision();
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
-    }
-    return;
-  }
+  case Properties::TileStackActionKind::Rotate:
   case Properties::TileStackActionKind::SwitchDoor: {
-    const uint64_t id = action.item_instance_id != 0u
-                            ? action.item_instance_id
-                            : selected_target_.instance_id;
+    const uint64_t id = resolveItemId();
     if (id == 0u) return;
-    bool switched = false;
-    if (callbacks_.on_switch_door) {
-      switched = callbacks_.on_switch_door(current_pos_, id);
+    const bool is_rot = (action.kind == Properties::TileStackActionKind::Rotate);
+    bool applied = false;
+    if (is_rot && callbacks_.on_rotate_item) {
+      applied = callbacks_.on_rotate_item(current_pos_, id);
+    } else if (!is_rot && callbacks_.on_switch_door) {
+      applied = callbacks_.on_switch_door(current_pos_, id);
     } else if (document_ && history_) {
-      const auto plan = TileActionService::planDoorSwitch(
-          *map_, {PropertyTargetKind::Item, current_pos_, id, {}}, brushes_,
-          client_data_);
-      switched =
-          TileActionService::applyDoorSwitch(*document_, *history_, plan).applied;
+      const PropertyTarget tgt{PropertyTargetKind::Item, current_pos_, id, {}};
+      applied = is_rot
+                    ? TileActionService::applyItemRotate(
+                          *document_, *history_,
+                          TileActionService::planItemRotate(*map_, tgt, store))
+                          .applied
+                    : TileActionService::applyDoorSwitch(
+                          *document_, *history_,
+                          TileActionService::planDoorSwitch(*map_, tgt,
+                                                            brushes_,
+                                                            client_data_))
+                          .applied;
     }
-    if (switched) {
+    if (applied) {
       absorbSelectionRevision();
       inspector_.sync(selected_target_, buildInspectorContext(), true);
     }
@@ -478,10 +452,10 @@ void BrowseTileWindow::handleStackAction(
     deleteTarget(action.item_instance_id != 0u ? item_target : selected_target_);
     return;
   case Properties::TileStackActionKind::DeleteCreature:
-    deleteTarget(makeCreatureTarget(action.item_instance_id));
+    deleteTarget(makeEntityTarget(PropertyTargetKind::Creature));
     return;
   case Properties::TileStackActionKind::DeleteSpawn:
-    deleteTarget(makeSpawnTarget(action.item_instance_id));
+    deleteTarget(makeEntityTarget(PropertyTargetKind::Spawn));
     return;
   case Properties::TileStackActionKind::MapContext:
     if (!std::holds_alternative<std::monostate>(action.context_action) &&
@@ -518,7 +492,14 @@ void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h,
         current_tile_ ? ((current_tile_->hasGround() ? 1u : 0u) +
                          current_tile_->getItemCount())
                       : 0u;
-    Chrome::renderStackHeader(item_count, width, hdr_h);
+    const auto chrome_ctx = buildChromeContext();
+    if (const auto toggle =
+            Chrome::renderStackHeader(chrome_ctx, item_count, width, hdr_h);
+        toggle.has_value() && map_ && document_ && history_) {
+      const auto plan = TileActionService::planTileFlagToggle(
+          *map_, current_pos_, toggle->flag, toggle->label);
+      (void)TileActionService::applyTileFlagToggle(*document_, *history_, plan);
+    }
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
     const Properties::TileStackRenderContext stack_ctx{
@@ -561,6 +542,7 @@ void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h,
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h + mid_h));
     const auto ftr_act = Chrome::renderStackFooter(
+        chrome_ctx,
         {.can_move_up = has_session && stack_idx.has_value() && (*stack_idx > 0u),
          .can_move_down = has_session && stack_idx.has_value() &&
                           (*stack_idx + 1u < stack_count),
@@ -592,7 +574,16 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
     const float mid_h = std::max(40.0f, height - hdr_h - ftr_h);
     const auto chrome_ctx = buildChromeContext();
 
-    Chrome::renderInspectorHeader(chrome_ctx, selected_target_, width, hdr_h);
+    if (Chrome::renderInspectorHeader(
+            chrome_ctx, selected_target_,
+            {.can_open_properties =
+                 selected_target_.isValid() &&
+                 static_cast<bool>(callbacks_.on_open_properties),
+             .cta_label = resolveInspectorCtaLabel()},
+            width, hdr_h) &&
+        selected_target_.isValid() && callbacks_.on_open_properties) {
+      callbacks_.on_open_properties(selected_target_);
+    }
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
     if (ImGui::BeginChild("##BrowseTilePropsScroll", ImVec2(width, mid_h),
@@ -607,13 +598,10 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
                        inspector_.getItemCapabilities().is_teleport;
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h + mid_h));
     const auto ftr_act = Chrome::renderInspectorFooter(
-        chrome_ctx,
+        chrome_ctx, selected_target_,
         {.is_teleport = is_tp,
          .can_pick_teleport =
              static_cast<bool>(callbacks_.on_pick_teleport_on_map),
-         .can_open_properties = selected_target_.isValid() &&
-                                static_cast<bool>(callbacks_.on_open_properties),
-         .cta_label = resolveInspectorCtaLabel(),
          .teleport_dest =
              is_tp ? inspector_.getItemEdit().teleport_dest : std::nullopt},
         width, ftr_h);
@@ -625,9 +613,6 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
                inspector_.getItemEdit().teleport_dest.has_value() &&
                callbacks_.on_jump_to_pos) {
       callbacks_.on_jump_to_pos(*inspector_.getItemEdit().teleport_dest);
-    } else if (ftr_act == BrowseTile::InspectorFooterAction::OpenProperties &&
-               selected_target_.isValid() && callbacks_.on_open_properties) {
-      callbacks_.on_open_properties(selected_target_);
     }
   }
   ImGui::EndChild();
@@ -667,27 +652,13 @@ void BrowseTileWindow::render(bool *p_visible) {
       ImGui::TextColored(SC::MutedText(), "%s", empty_msg);
     } else {
       const float frame_h = ImGui::GetFrameHeight();
-      const float line_h = ImGui::GetTextLineHeight();
-      const float top_bar_h = std::max(30.0f, frame_h + 7.0f);
-      const float hdr_h = std::max(28.0f, line_h + 12.0f);
+      const float hdr_h = std::max(30.0f, frame_h + 7.0f);
       const float ftr_h = std::max(32.0f, frame_h + 9.0f);
-
       const float avail_w = std::max(180.0f, avail.x);
-      const float avail_h = std::max(200.0f, avail.y);
-      updateLayoutMode(avail_w, avail_h);
+      const float body_h = std::max(160.0f, avail.y);
+      updateLayoutMode(avail_w, body_h);
 
-      const ImVec2 win_origin = ImGui::GetCursorScreenPos();
-      if (const auto toggle = Chrome::renderTopContextBar(
-              buildChromeContext(), avail_w, top_bar_h);
-          toggle.has_value() && map_ && document_ && history_) {
-        const auto plan = TileActionService::planTileFlagToggle(
-            *map_, current_pos_, toggle->flag, toggle->label);
-        (void)TileActionService::applyTileFlagToggle(*document_, *history_,
-                                                     plan);
-      }
-
-      const ImVec2 body_origin(win_origin.x, win_origin.y + top_bar_h);
-      const float body_h = std::max(140.0f, avail_h - top_bar_h);
+      const ImVec2 body_origin = ImGui::GetCursorScreenPos();
       if (is_wide_layout_) {
         const float min_left = std::min(165.0f, avail_w * 0.40f);
         const float min_right = std::min(205.0f, avail_w * 0.45f);

@@ -174,10 +174,12 @@ ItemPropertyCapabilities resolveItemCapabilities(
   caps.tier_omitted_by_format =
       !otbm_supports_tier && version_supports_tiers && item_tier_eligible;
 
-  caps.is_podium =
+  const bool raw_is_podium =
       (type != nullptr && type->isPodium()) || item.hasPodiumOutfit();
-  caps.podium_omitted_by_format =
-      caps.is_podium && Domain::otbmOmitsPodiumOutfit(version.otbm_version);
+  const bool otbm_omits_podium =
+      Domain::otbmOmitsPodiumOutfit(version.otbm_version);
+  caps.is_podium = raw_is_podium && !otbm_omits_podium;
+  caps.podium_omitted_by_format = raw_is_podium && otbm_omits_podium;
 
   caps.rotate_variants = resolveRotateVariants(item, type, store);
 

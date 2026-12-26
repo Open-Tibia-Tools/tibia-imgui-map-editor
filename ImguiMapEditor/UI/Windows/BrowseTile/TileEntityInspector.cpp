@@ -15,10 +15,13 @@
 #include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Properties/PropertyValidator.h"
+#include "Services/Properties/TileActionService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Widgets/Properties/CreatureSpawnSections.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
+#include "UI/Widgets/Properties/SpawnCreaturesPanel.h"
 #include <imgui.h>
+#include <variant>
 
 namespace MapEditor::UI::BrowseTile {
 
@@ -51,6 +54,8 @@ void TileEntityInspector::reset() noexcept {
   creature_edit_ = {};
   spawn_edit_ = {};
   validation_.issues.clear();
+  batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
+  teleport_preview_state_.reset();
 }
 
 void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
@@ -120,6 +125,8 @@ bool TileEntityInspector::render(const PropertyTarget &target,
         .sprite_manager = ctx.sprite_manager,
         .technical_items = ctx.technical_items,
         .app_settings = ctx.app_settings,
+        .teleport_preview_state = &teleport_preview_state_,
+        .teleport_preview_provider = ctx.teleport_preview_provider,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
         .show_header = false,
         .compact_layout = true,
@@ -183,7 +190,41 @@ bool TileEntityInspector::render(const PropertyTarget &target,
         *spawn, spawn_edit_, Properties::PropertyCommitMode::CommitOnDeactivate,
         sp_ctx);
     if (res.committed) {
-      committed_to_map = commitSpawnEdit(target, ctx);
+      committed_to_map |= commitSpawnEdit(target, ctx);
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    const Properties::SpawnCreaturesPanelContext list_ctx{
+        .map = ctx.map,
+        .client_data = ctx.client_data,
+        .sprite_manager = ctx.sprite_manager,
+        .brushes = ctx.brushes,
+        .brush_controller = ctx.brush_controller,
+        .app_settings = ctx.app_settings,
+        .compact_layout = true,
+        .id_scope = "BrowseTileSpawnCreatures",
+    };
+    const auto cr_res = Properties::renderSpawnCreaturesPanel(
+        spawn_edit_, batch_spawn_time_,
+        Properties::PropertyCommitMode::CommitOnDeactivate, list_ctx);
+    if (cr_res.committed) {
+      committed_to_map |= commitSpawnEdit(target, ctx);
+    }
+    if (cr_res.delete_creature_target.has_value()) {
+      committed_to_map |=
+          deleteSpawnCreature(*cr_res.delete_creature_target, ctx);
+    }
+    if (cr_res.jump_to_pos.has_value() && ctx.on_jump_to_pos) {
+      ctx.on_jump_to_pos(*cr_res.jump_to_pos);
+    }
+    if (cr_res.open_creature_properties.has_value() && ctx.on_open_properties) {
+      ctx.on_open_properties(*cr_res.open_creature_properties);
+    }
+    if (!std::holds_alternative<std::monostate>(cr_res.context_action) &&
+        ctx.on_context_action) {
+      (void)ctx.on_context_action(cr_res.context_action);
     }
   }
   return committed_to_map;
@@ -278,6 +319,32 @@ bool TileEntityInspector::commitSpawnEdit(const PropertyTarget &target,
   const auto res =
       PropertyApplier::applySpawnEdit(*ctx.document, *ctx.history, plan);
   if (res.applied) {
+    last_map_epoch_ = currentMapEpoch(ctx);
+    last_map_rev_ = currentMapRevision(ctx);
+    if (const Domain::Tile *t = ctx.map->getTile(ctx.tile_pos);
+        t && t->getSpawn()) {
+      spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *t->getSpawn());
+    }
+  }
+  return res.applied;
+}
+
+bool TileEntityInspector::deleteSpawnCreature(
+    const PropertyTarget &creature_target, const Context &ctx) {
+  if (!ctx.map || !ctx.document || !ctx.history ||
+      creature_target.kind != PropertyTargetKind::Creature ||
+      !creature_target.isValid()) {
+    return false;
+  }
+  const auto plan =
+      TileActionService::planTileEntityDelete(*ctx.map, creature_target);
+  const auto res =
+      TileActionService::applyTileEntityDelete(*ctx.document, *ctx.history, plan);
+  if (res.applied) {
+    if (ctx.uniqueness_index && ctx.uniqueness_index->isBuilt() &&
+        !res.mutated_positions.empty()) {
+      ctx.uniqueness_index->onTilesMutated(*ctx.map, res.mutated_positions);
+    }
     last_map_epoch_ = currentMapEpoch(ctx);
     last_map_rev_ = currentMapRevision(ctx);
     if (const Domain::Tile *t = ctx.map->getTile(ctx.tile_pos);

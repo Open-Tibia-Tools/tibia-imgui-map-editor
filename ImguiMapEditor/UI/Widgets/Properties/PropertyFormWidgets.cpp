@@ -23,7 +23,7 @@ namespace {
 
 constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East", "South", "West"};
 constexpr float kMinTextHeight = 72.0f;
-constexpr float kMaxTextHeight = 320.0f;
+constexpr float kMaxTextHeight = 1200.0f;
 
 constexpr std::array<ImVec4, 8> kFluidColors = {{
     {0.25f, 0.26f, 0.30f, 1.0f}, // Other / Ink
@@ -446,7 +446,16 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
 
   ImGuiStorage *storage = ImGui::GetStateStorage();
   const ImGuiID h_key = ImGui::GetID("##TextHeight");
-  float height = std::clamp(storage->GetFloat(h_key, opts.default_height), kMinTextHeight, kMaxTextHeight);
+  const float min_h = std::max(kMinTextHeight, opts.default_height);
+  const float stored_h = storage->GetFloat(h_key, 0.0f);
+  float height = min_h;
+  if (stored_h > 0.0f) {
+    height = std::clamp(stored_h, min_h, kMaxTextHeight);
+  } else if (opts.fill_available_height) {
+    const float fill_h = std::floor(
+        ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y - 6.0f);
+    height = std::clamp(std::max(min_h, fill_h), min_h, kMaxTextHeight);
+  }
 
   if (opts.request_focus) ImGui::SetKeyboardFocusHere();
   const ImGuiInputTextFlags text_flags =
@@ -463,7 +472,7 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
   }
   if (ImGui::IsItemActive()) {
-    storage->SetFloat(h_key, std::clamp(height + ImGui::GetIO().MouseDelta.y, kMinTextHeight, kMaxTextHeight));
+    storage->SetFloat(h_key, std::clamp(height + ImGui::GetIO().MouseDelta.y, min_h, kMaxTextHeight));
   }
   ImGui::PopID();
   return res;

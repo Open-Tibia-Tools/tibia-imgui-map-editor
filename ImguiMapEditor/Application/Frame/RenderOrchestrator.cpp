@@ -224,6 +224,9 @@ void RenderOrchestrator::renderEditorState(
       ctx.browse_tile->setSelection(&session->getSelectionService());
       ctx.browse_tile->setSelectionSettings(session->getSelectionSettings());
       ctx.browse_tile->setUniquenessIndex(&session->getUniquenessIndex());
+      const auto prop_ctx = makePropertiesContext(ctx, anim_ticks);
+      ctx.browse_tile->setTeleportPreviewProvider(
+          PropertiesWiring::buildTeleportPreviewProvider(prop_ctx, session));
     }
     ctx.browse_tile->render(&ctx.view_settings->show_browse_tile);
 

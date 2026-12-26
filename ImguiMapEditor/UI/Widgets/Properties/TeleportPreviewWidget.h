@@ -68,12 +68,18 @@ struct TeleportPreviewState {
   }
 };
 
+struct TeleportPreviewDimensions {
+  float width = 0.0f;
+  float height = 0.0f;
+};
+
 struct TeleportPreviewContext {
   const Domain::ChunkedMap *map = nullptr;
   const Core::TeleportPreviewProvider *provider = nullptr;
   TeleportPreviewState *state = nullptr;
   bool picking_active = false;
   bool compact = false; // false: 15x11 + Game/Minimap tabs; true: 5x5 Game only
+  bool responsive_fit = false; // true: scale dynamically to avail_w & avail_h at 15:11
 };
 
 struct TeleportActionButtonsResult {
@@ -85,8 +91,13 @@ struct TeleportActionButtonsResult {
     const Domain::ChunkedMap *map,
     const std::optional<Domain::Position> &dest) noexcept;
 
-// Renders the read-only 15x11 Game/Minimap tabbed preview (or compact 5x5
-// Game preview in BrowseTileWindow) centered on `dest`.
+// Computes responsive 15:11 preview dimensions from available width and height,
+// clamping cleanly to a 180x132 floor when height is short so scroll containers
+// remain legible, and expanding smoothly past 480x352 as space grows.
+[[nodiscard]] TeleportPreviewDimensions
+computeResponsiveTeleportPreviewSize(float avail_w, float avail_h) noexcept;
+
+// Renders the read-only 15x11 Game/Minimap tabbed preview centered on `dest`.
 void renderTeleportPreview(const std::optional<Domain::Position> &dest,
                            const TeleportPreviewContext &ctx);
 

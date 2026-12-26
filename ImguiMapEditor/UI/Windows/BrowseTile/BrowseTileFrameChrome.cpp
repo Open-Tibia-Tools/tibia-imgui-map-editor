@@ -65,25 +65,16 @@ void drawBarSurface(ImDrawList *dl, ImVec2 min_p, ImVec2 max_p, bool top_line,
 
 [[nodiscard]] bool drawCompactActionButton(const char *id, const char *label,
                                            const char *tooltip, float height,
-                                           bool accent, bool disabled) {
+                                           bool disabled) {
   if (disabled) ImGui::BeginDisabled(true);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 0.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  if (accent) {
-    const ImVec4 bg = SC::BadgeBg(SC::INFO);
-    ImGui::PushStyleColor(ImGuiCol_Button, bg);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(bg, 0.06f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(bg, 0.06f));
-    ImGui::PushStyleColor(ImGuiCol_Border, SC::INFO);
-    ImGui::PushStyleColor(ImGuiCol_Text, SC::InfoText());
-  }
 
   ImGui::PushID(id);
   const float btn_w = ImGui::CalcTextSize(label).x + 16.0f;
   const bool clicked = ImGui::Button(label, ImVec2(btn_w, height));
   ImGui::PopID();
 
-  if (accent) ImGui::PopStyleColor(5);
   ImGui::PopStyleVar(2);
   if (disabled) ImGui::EndDisabled();
 
@@ -93,62 +84,86 @@ void drawBarSurface(ImDrawList *dl, ImVec2 min_p, ImVec2 max_p, bool top_line,
   return clicked;
 }
 
+[[nodiscard]] std::string
+formatTargetFooterMeta(const ChromeRenderContext &ctx,
+                       const PropertyTarget &target) {
+  if (!ctx.tile || !target.isValid()) {
+    return {};
+  }
+  if (target.kind == PropertyTargetKind::Item) {
+    if (const Domain::Item *item = PropertyPlanner::findItemByInstanceId(
+            *ctx.tile, target.instance_id)) {
+      return std::format("SID: {}", item->getServerId());
+    }
+    return {};
+  }
+  if (target.kind == PropertyTargetKind::Creature) {
+    if (const Domain::Creature *creature = ctx.tile->getCreature()) {
+      return creature->is_npc ? "NPC" : "Monster";
+    }
+    return {};
+  }
+  if (target.kind == PropertyTargetKind::Spawn && ctx.tile->getSpawn()) {
+    return "Spawn";
+  }
+  return {};
+}
+
 } // namespace
 
 std::optional<TileFlagToggleRequest>
-renderTopContextBar(const ChromeRenderContext &ctx, float width, float height) {
-  if (!ctx.tile) return std::nullopt;
-  const ImVec2 bar_min = ImGui::GetCursorScreenPos();
-  const ImVec2 bar_max(bar_min.x + width, bar_min.y + height);
+renderStackHeader(const ChromeRenderContext &ctx, size_t item_count,
+                  float width, float height) {
+  const ImVec2 hdr_min = ImGui::GetCursorScreenPos();
+  const ImVec2 hdr_max(hdr_min.x + width, hdr_min.y + height);
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  drawBarSurface(dl, bar_min, bar_max, false, true, false);
+  drawBarSurface(dl, hdr_min, hdr_max, false, true, true);
 
-  const float btn_sz = std::max(22.0f, ImGui::GetFrameHeight() - 1.0f);
-  constexpr float kFlagGap = 4.0f;
-  const float flags_total_w = btn_sz * 4.0f + kFlagGap * 3.0f;
-  const float left_max_x = std::max(
-      bar_min.x + kBarPadX + 40.0f, bar_max.x - kBarPadX - flags_total_w - 8.0f);
+  const float flag_sz = std::max(22.0f, height - 8.0f);
+  constexpr float kFlagGap = 3.0f;
+  const float flags_total_w = flag_sz * 4.0f + kFlagGap * 3.0f;
+  const float flags_start_x =
+      std::max(hdr_min.x + kBarPadX, hdr_max.x - kBarPadX - flags_total_w);
+  const float left_max_x =
+      std::max(hdr_min.x + kBarPadX + 36.0f, flags_start_x - 6.0f);
 
-  dl->PushClipRect(ImVec2(bar_min.x + kBarPadX, bar_min.y),
-                   ImVec2(left_max_x, bar_max.y), true);
-  float cursor_x = bar_min.x + kBarPadX;
+  dl->PushClipRect(ImVec2(hdr_min.x + kBarPadX, hdr_min.y),
+                   ImVec2(left_max_x, hdr_max.y), true);
+  float cursor_x = hdr_min.x + kBarPadX;
   {
     Typography::ScopedFont bold_f(Typography::Role::Body,
                                   Typography::Weight::Bold);
-    const std::string pos_txt = std::format(
-        "({}, {}, {})", ctx.tile_pos.x, ctx.tile_pos.y, ctx.tile_pos.z);
-    const ImVec2 sz = ImGui::CalcTextSize(pos_txt.c_str());
-    dl->AddText(ImVec2(cursor_x, std::floor(bar_min.y + (height - sz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()),
-                pos_txt.c_str());
-    cursor_x += sz.x + 8.0f;
+    const ImVec2 sz = ImGui::CalcTextSize("Items");
+    dl->AddText(ImVec2(cursor_x, std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
+                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), "Items");
+    cursor_x += sz.x + 5.0f;
   }
-  if (ctx.tile->isHouseTile()) {
-    Typography::ScopedFont small_f(Typography::Role::Small,
-                                   Typography::Weight::Bold);
-    const std::string house_txt =
-        std::format("House #{}", ctx.tile->getHouseId());
-    const ImVec2 sz = ImGui::CalcTextSize(house_txt.c_str());
-    dl->AddText(ImVec2(cursor_x, std::floor(bar_min.y + (height - sz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(SC::InfoText()),
-                house_txt.c_str());
+  {
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    const std::string count_txt = std::format("({})", item_count);
+    const ImVec2 sz = ImGui::CalcTextSize(count_txt.c_str());
+    dl->AddText(ImVec2(cursor_x, std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                count_txt.c_str());
   }
   dl->PopClipRect();
+
+  if (!ctx.tile) {
+    return std::nullopt;
+  }
 
   const Domain::TileFlag flags = ctx.tile->getFlags();
   const bool has_ground = ctx.tile->hasGround();
   const bool is_house_tile = ctx.tile->isHouseTile();
-  const float flags_start_x =
-      std::max(bar_min.x + kBarPadX, bar_max.x - kBarPadX - flags_total_w);
-  const float flags_y = std::floor(bar_min.y + (height - btn_sz) * 0.5f);
+  const float flags_y = std::floor(hdr_min.y + (height - flag_sz) * 0.5f);
 
   std::optional<TileFlagToggleRequest> req;
   auto draw_flag = [&](int idx, const char *id, const char *icon,
                        Domain::TileFlag flag, const char *label,
                        const ImVec4 &active_color) {
-    ImGui::SetCursorScreenPos(
-        ImVec2(flags_start_x + static_cast<float>(idx) * (btn_sz + kFlagGap),
-               flags_y));
+    ImGui::SetCursorScreenPos(ImVec2(
+        flags_start_x + static_cast<float>(idx) * (flag_sz + kFlagGap),
+        flags_y));
     const bool active = Domain::hasFlag(flags, flag);
     const bool house_pz_locked =
         active && flag == Domain::TileFlag::ProtectionZone && is_house_tile;
@@ -161,7 +176,7 @@ renderTopContextBar(const ChromeRenderContext &ctx, float width, float height) {
         std::format("{}: {}{}", label, active ? "Yes" : "No", hint);
 
     if (Utils::RenderSquareIconButton(id, icon, tip.c_str(), active,
-                                      !can_toggle, active_color, btn_sz)) {
+                                      !can_toggle, active_color, flag_sz)) {
       req = TileFlagToggleRequest{flag, label};
     }
   };
@@ -178,38 +193,8 @@ renderTopContextBar(const ChromeRenderContext &ctx, float width, float height) {
   return req;
 }
 
-void renderStackHeader(size_t item_count, float width, float height) {
-  const ImVec2 hdr_min = ImGui::GetCursorScreenPos();
-  const ImVec2 hdr_max(hdr_min.x + width, hdr_min.y + height);
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  drawBarSurface(dl, hdr_min, hdr_max, false, true, true);
-
-  const std::string count_txt = std::format("{}", item_count);
-  float count_w = 0.0f;
-  {
-    Typography::ScopedFont small_f(Typography::Role::Small);
-    const ImVec2 sz = ImGui::CalcTextSize(count_txt.c_str());
-    count_w = sz.x;
-    dl->AddText(ImVec2(std::floor(hdr_max.x - kBarPadX - sz.x),
-                       std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
-                count_txt.c_str());
-  }
-  dl->PushClipRect(ImVec2(hdr_min.x + kBarPadX, hdr_min.y),
-                   ImVec2(hdr_max.x - kBarPadX - count_w - 6.0f, hdr_max.y),
-                   true);
-  {
-    Typography::ScopedFont bold_f(Typography::Role::Body,
-                                  Typography::Weight::Bold);
-    const ImVec2 sz = ImGui::CalcTextSize("Items");
-    dl->AddText(ImVec2(hdr_min.x + kBarPadX,
-                       std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), "Items");
-  }
-  dl->PopClipRect();
-}
-
-StackFooterAction renderStackFooter(const StackFooterState &state, float width,
+StackFooterAction renderStackFooter(const ChromeRenderContext &ctx,
+                                    const StackFooterState &state, float width,
                                     float height) {
   const ImVec2 ftr_min = ImGui::GetCursorScreenPos();
   const ImVec2 ftr_max(ftr_min.x + width, ftr_min.y + height);
@@ -249,10 +234,48 @@ StackFooterAction renderStackFooter(const StackFooterState &state, float width,
     action = StackFooterAction::MoveDown;
   }
 
-  ImGui::SetCursorScreenPos(
-      ImVec2(std::max(ftr_min.x + kBarPadX + (btn_sz + kGap) * 2.0f,
-                      ftr_max.x - kBarPadX - btn_sz),
-             btn_y));
+  const float left_end_x = ftr_min.x + kBarPadX + (btn_sz + kGap) * 2.0f;
+  const float trash_x = std::max(left_end_x, ftr_max.x - kBarPadX - btn_sz);
+
+  // Centered tile coordinates (+ House #N only on house tiles) clipped cleanly
+  const float mid_min_x = left_end_x + 4.0f;
+  const float mid_max_x = trash_x - 6.0f;
+  if (ctx.tile && mid_max_x > mid_min_x + 16.0f) {
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    const std::string pos_txt = std::format(
+        "({}, {}, {})", ctx.tile_pos.x, ctx.tile_pos.y, ctx.tile_pos.z);
+    const ImVec2 pos_sz = ImGui::CalcTextSize(pos_txt.c_str());
+    const float text_y = std::floor(ftr_min.y + (height - pos_sz.y) * 0.5f);
+
+    std::string house_txt;
+    ImVec2 house_sz(0.0f, 0.0f);
+    if (ctx.tile->isHouseTile()) {
+      house_txt = std::format("House #{}", ctx.tile->getHouseId());
+      house_sz = ImGui::CalcTextSize(house_txt.c_str());
+    }
+
+    const float total_w =
+        house_txt.empty() ? pos_sz.x : (pos_sz.x + 6.0f + house_sz.x);
+    const float avail_mid = mid_max_x - mid_min_x;
+    const float draw_x =
+        (total_w <= avail_mid)
+            ? std::floor(mid_min_x + (avail_mid - total_w) * 0.5f)
+            : mid_min_x;
+
+    dl->PushClipRect(ImVec2(mid_min_x, ftr_min.y), ImVec2(mid_max_x, ftr_max.y),
+                     true);
+    dl->AddText(ImVec2(draw_x, text_y),
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                pos_txt.c_str());
+    if (!house_txt.empty()) {
+      dl->AddText(ImVec2(draw_x + pos_sz.x + 6.0f, text_y),
+                  ImGui::ColorConvertFloat4ToU32(SC::InfoText()),
+                  house_txt.c_str());
+    }
+    dl->PopClipRect();
+  }
+
+  ImGui::SetCursorScreenPos(ImVec2(trash_x, btn_y));
   if (state.can_delete) {
     ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
   }
@@ -268,8 +291,9 @@ StackFooterAction renderStackFooter(const StackFooterState &state, float width,
   return action;
 }
 
-void renderInspectorHeader(const ChromeRenderContext &ctx,
-                           const PropertyTarget &target, float width,
+bool renderInspectorHeader(const ChromeRenderContext &ctx,
+                           const PropertyTarget &target,
+                           const InspectorHeaderState &state, float width,
                            float height) {
   const ImVec2 hdr_min = ImGui::GetCursorScreenPos();
   const ImVec2 hdr_max(hdr_min.x + width, hdr_min.y + height);
@@ -277,7 +301,6 @@ void renderInspectorHeader(const ChromeRenderContext &ctx,
   drawBarSurface(dl, hdr_min, hdr_max, false, true, true);
 
   std::string title = "Inspector";
-  std::string meta;
   const Domain::Item *item = nullptr;
   const Domain::ItemType *item_type = nullptr;
   const Domain::Creature *creature = nullptr;
@@ -298,31 +321,29 @@ void renderInspectorHeader(const ChromeRenderContext &ctx,
       if (item) {
         item_type = Properties::TileStackVisuals::resolveItemType(*item, icon_ctx);
         title = Properties::TileStackVisuals::formatItemName(*item, item_type);
-        meta = std::format("#{}", item->getServerId());
       }
     } else if (target.kind == PropertyTargetKind::Creature) {
       creature = ctx.tile->getCreature();
       if (creature) {
         title = creature->name.empty() ? "Unnamed Creature" : creature->name;
-        meta = creature->is_npc ? "NPC" : "Monster";
       }
     } else if (target.kind == PropertyTargetKind::Spawn &&
                ctx.tile->getSpawn()) {
       is_spawn = true;
       title = "Spawn Point";
-      meta = "Spawn";
     }
   }
 
-  float meta_w = 0.0f;
-  if (!meta.empty()) {
-    Typography::ScopedFont small_f(Typography::Role::Small);
-    const ImVec2 sz = ImGui::CalcTextSize(meta.c_str());
-    meta_w = sz.x;
-    dl->AddText(ImVec2(std::floor(hdr_max.x - kBarPadX - sz.x),
-                       std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
-  }
+  const float btn_h = std::max(22.0f, height - 8.0f);
+  const float btn_y = std::floor(hdr_min.y + (height - btn_h) * 0.5f);
+  const std::string cta_label = std::format(
+      ICON_FA_UP_RIGHT_FROM_SQUARE " {}",
+      state.cta_label ? state.cta_label : "Properties");
+  const float full_btn_w = ImGui::CalcTextSize(cta_label.c_str()).x + 16.0f;
+  const bool compact_icon_only = (width - full_btn_w - kBarPadX * 2.0f < 84.0f);
+  const float btn_w = compact_icon_only ? btn_h : full_btn_w;
+  const float btn_x =
+      std::max(hdr_min.x + kBarPadX, hdr_max.x - kBarPadX - btn_w);
 
   float cursor_x = hdr_min.x + kBarPadX;
   constexpr float kIconSz = 18.0f;
@@ -372,8 +393,7 @@ void renderInspectorHeader(const ChromeRenderContext &ctx,
     cursor_x += kIconSz + 6.0f;
   }
 
-  const float title_max_x =
-      std::max(cursor_x + 24.0f, hdr_max.x - kBarPadX - meta_w - 8.0f);
+  const float title_max_x = std::max(cursor_x + 24.0f, btn_x - 8.0f);
   dl->PushClipRect(ImVec2(cursor_x, hdr_min.y), ImVec2(title_max_x, hdr_max.y),
                    true);
   {
@@ -385,9 +405,21 @@ void renderInspectorHeader(const ChromeRenderContext &ctx,
                 title.c_str());
   }
   dl->PopClipRect();
+
+  ImGui::SetCursorScreenPos(ImVec2(btn_x, btn_y));
+  if (compact_icon_only) {
+    return Utils::RenderSquareIconButton(
+        "BTInspectorCta", ICON_FA_UP_RIGHT_FROM_SQUARE,
+        "Open full floating Properties window", false,
+        !state.can_open_properties, SC::INFO, btn_h);
+  }
+  return drawCompactActionButton("BTInspectorCta", cta_label.c_str(),
+                                 "Open full floating Properties window", btn_h,
+                                 !state.can_open_properties);
 }
 
 InspectorFooterAction renderInspectorFooter(const ChromeRenderContext &ctx,
+                                            const PropertyTarget &target,
                                             const InspectorFooterState &state,
                                             float width, float height) {
   const ImVec2 ftr_min = ImGui::GetCursorScreenPos();
@@ -399,13 +431,14 @@ InspectorFooterAction renderInspectorFooter(const ChromeRenderContext &ctx,
   const float btn_y = std::floor(ftr_min.y + (height - btn_h) * 0.5f);
   constexpr float kGap = 4.0f;
 
-  const std::string cta_label = std::format(
-      "{} " ICON_FA_UP_RIGHT_FROM_SQUARE,
-      state.cta_label ? state.cta_label : "Properties");
-  const float cta_w = ImGui::CalcTextSize(cta_label.c_str()).x + 16.0f;
-  const float cta_x =
-      std::max(ftr_min.x + kBarPadX, ftr_max.x - kBarPadX - cta_w);
+  const std::string meta = formatTargetFooterMeta(ctx, target);
+  float meta_w = 0.0f;
+  if (!meta.empty()) {
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    meta_w = ImGui::CalcTextSize(meta.c_str()).x;
+  }
 
+  float left_end_x = ftr_min.x + kBarPadX;
   InspectorFooterAction action = InspectorFooterAction::None;
   if (state.is_teleport) {
     const auto status =
@@ -425,14 +458,14 @@ InspectorFooterAction renderInspectorFooter(const ChromeRenderContext &ctx,
     const float goto_text_w =
         ImGui::CalcTextSize(ICON_FA_LOCATION_CROSSHAIRS " Go To").x + 16.0f;
     const float left_budget =
-        std::max(0.0f, cta_x - (ftr_min.x + kBarPadX) - kGap * 2.0f);
+        std::max(0.0f, (ftr_max.x - kBarPadX) - (ftr_min.x + kBarPadX));
     const bool fit_labels = (pick_text_w + kGap + goto_text_w <= left_budget);
 
     float x = ftr_min.x + kBarPadX;
     ImGui::SetCursorScreenPos(ImVec2(x, btn_y));
     if (fit_labels) {
       if (drawCompactActionButton("BTTpPick", ICON_FA_CROSSHAIRS " Pick",
-                                  "Pick destination on map", btn_h, false,
+                                  "Pick destination on map", btn_h,
                                   !state.can_pick_teleport)) {
         action = InspectorFooterAction::PickTeleport;
       }
@@ -440,9 +473,10 @@ InspectorFooterAction renderInspectorFooter(const ChromeRenderContext &ctx,
       ImGui::SetCursorScreenPos(ImVec2(x, btn_y));
       if (drawCompactActionButton("BTTpGoTo",
                                   ICON_FA_LOCATION_CROSSHAIRS " Go To",
-                                  goto_tip, btn_h, false, !can_go_to)) {
+                                  goto_tip, btn_h, !can_go_to)) {
         action = InspectorFooterAction::GoToTeleport;
       }
+      left_end_x = x + goto_text_w;
     } else {
       if (Utils::RenderSquareIconButton("BTTpPick", ICON_FA_CROSSHAIRS,
                                         "Pick destination on map", false,
@@ -457,14 +491,18 @@ InspectorFooterAction renderInspectorFooter(const ChromeRenderContext &ctx,
                                         btn_h)) {
         action = InspectorFooterAction::GoToTeleport;
       }
+      left_end_x = x + btn_h;
     }
   }
 
-  ImGui::SetCursorScreenPos(ImVec2(cta_x, btn_y));
-  if (drawCompactActionButton("BTInspectorCta", cta_label.c_str(),
-                              "Open full floating Properties window", btn_h,
-                              true, !state.can_open_properties)) {
-    action = InspectorFooterAction::OpenProperties;
+  if (!meta.empty()) {
+    const float meta_x = std::floor(ftr_max.x - kBarPadX - meta_w);
+    if (meta_x >= left_end_x + 8.0f) {
+      Typography::ScopedFont small_f(Typography::Role::Small);
+      const ImVec2 sz = ImGui::CalcTextSize(meta.c_str());
+      dl->AddText(ImVec2(meta_x, std::floor(ftr_min.y + (height - sz.y) * 0.5f)),
+                  ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
+    }
   }
 
   return action;

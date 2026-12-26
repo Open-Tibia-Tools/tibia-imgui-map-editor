@@ -138,7 +138,27 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
   require(sc_v4.classification == 4u && sc_v4.supports_tier && !sc_v4.tier_omitted_by_format,
           "Polish: soulcutter (34082) on OTBM v4 (4.4) must enable Forge Classification + Tier");
   require(sc_v5.classification == 4u && !sc_v5.supports_tier && sc_v5.tier_omitted_by_format,
-          "Polish: soulcutter (34082) on OTBM v5 (4.4) must omit Tier with tier_omitted_by_format=true");
+          "Polish: soulcutter (34082) on OTBM v5 (4.4) must hide Tier");
+  auto pod_item = makeItem(600);
+  const auto pod_v4 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *pod_item, tile, &store, v4_proto);
+  const auto pod_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *pod_item, tile, &store, v5_proto);
+  require(pod_v4.is_podium && !pod_v4.podium_omitted_by_format &&
+              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v4) == "Podium Properties" &&
+              !pod_v5.is_podium && pod_v5.podium_omitted_by_format &&
+              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v5) == "Item Properties",
+          "Round4 #6: OTBM v5 must disable caps.is_podium and title as Item Properties");
+  const auto pod_v5_plan = PropertyPlanner::planItemEditForItem(
+      *pod_item, pod_v5, {.action_id = 3333, .podium = PodiumData{.look_type = 134}});
+  require(pod_v5_plan.has_changes && !pod_v5_plan.update_podium &&
+              pod_v5_plan.action_id == 3333u,
+          "Round4 #6: OTBM v5 podium edit must ignore podium outfit and apply AID cleanly");
+  const auto tier_v5_plan = PropertyPlanner::planItemEditForItem(
+      *soulcutter, sc_v5, {.action_id = 4444, .tier = 5});
+  require(tier_v5_plan.has_changes && !tier_v5_plan.update_tier &&
+              tier_v5_plan.action_id == 4444u,
+          "Round4 #6: OTBM v5 weapon edit must ignore tier and apply AID cleanly");
 
   // 5. ContainerEditSession auto-expand nested containers (DFS pre-order) + nested rotate commit/undo
   const Position cpos{14, 14, 7};
@@ -496,7 +516,8 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
       ChunkedMap wa_map;
       wa_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
       wa_map.setFormatProfile(MapFormatProfile{
-          .otbm_version = 5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+          .otbm_version = toRawOtbmVersion(OtbmVersion::V5),
+          .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
       MockDocT wa_doc(wa_map, &client);
 
       const Position sb_pos{15, 15, 7};

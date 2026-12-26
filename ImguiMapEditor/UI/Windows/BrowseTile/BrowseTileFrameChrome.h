@@ -38,7 +38,6 @@ enum class InspectorFooterAction : uint8_t {
   None = 0,
   PickTeleport,
   GoToTeleport,
-  OpenProperties,
 };
 
 struct ChromeRenderContext {
@@ -59,36 +58,44 @@ struct StackFooterState {
   bool is_ground = false;
 };
 
+struct InspectorHeaderState {
+  bool can_open_properties = false;
+  const char *cta_label = "Properties";
+};
+
 struct InspectorFooterState {
   bool is_teleport = false;
   bool can_pick_teleport = false;
-  bool can_open_properties = false;
-  const char *cta_label = "Properties";
   std::optional<Domain::Position> teleport_dest;
 };
 
 // Stateless Hybrid A1+A3 ("Symetryczna Rama") chrome & splitter renderer for
-// BrowseTileWindow: top 30px context bar, symmetric 28px identity headers,
-// symmetric 32px action footers, and EW/NS drag splitters.
+// BrowseTileWindow: symmetric 30px identity/action headers, symmetric 32px
+// footers (coords + House in left footer, Teleport actions/metadata in right
+// footer), and EW/NS drag splitters.
 namespace FrameChrome {
 
 inline constexpr float kSplitterW = 5.0f;
 inline constexpr float kSplitterH = 6.0f;
 
 [[nodiscard]] std::optional<TileFlagToggleRequest>
-renderTopContextBar(const ChromeRenderContext &ctx, float width, float height);
-
-void renderStackHeader(size_t item_count, float width, float height);
+renderStackHeader(const ChromeRenderContext &ctx, size_t item_count,
+                  float width, float height);
 
 [[nodiscard]] StackFooterAction
-renderStackFooter(const StackFooterState &state, float width, float height);
+renderStackFooter(const ChromeRenderContext &ctx, const StackFooterState &state,
+                  float width, float height);
 
-void renderInspectorHeader(const ChromeRenderContext &ctx,
-                           const Services::Properties::PropertyTarget &target,
-                           float width, float height);
+// Returns true when the header Properties/escalation button is clicked.
+[[nodiscard]] bool
+renderInspectorHeader(const ChromeRenderContext &ctx,
+                      const Services::Properties::PropertyTarget &target,
+                      const InspectorHeaderState &state, float width,
+                      float height);
 
 [[nodiscard]] InspectorFooterAction
 renderInspectorFooter(const ChromeRenderContext &ctx,
+                      const Services::Properties::PropertyTarget &target,
                       const InspectorFooterState &state, float width,
                       float height);
 

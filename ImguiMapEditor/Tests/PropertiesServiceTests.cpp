@@ -369,9 +369,11 @@ void testCapabilityResolver(const TestCatalog &cat) {
               !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, v4_359).supports_tier &&
               !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, v5_360).supports_tier,
           "OTBM/OTB tier gates");
-  require(!PropertyCapabilityResolver::resolveItemCapabilities(*podium, wild_tile, &cat.store, v4_360).podium_omitted_by_format &&
-              PropertyCapabilityResolver::resolveItemCapabilities(*podium, wild_tile, &cat.store, v5_360).podium_omitted_by_format,
-          "OTBM V5 podium omission gate");
+  const auto pod_v4 = PropertyCapabilityResolver::resolveItemCapabilities(*podium, wild_tile, &cat.store, v4_360);
+  const auto pod_v5 = PropertyCapabilityResolver::resolveItemCapabilities(*podium, wild_tile, &cat.store, v5_360);
+  require(pod_v4.is_podium && !pod_v4.podium_omitted_by_format && !pod_v5.is_podium && pod_v5.podium_omitted_by_format &&
+              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v5) == "Item Properties",
+          "OTBM V5 podium omission hides podium completely");
 }
 
 void testUniquenessIndexAndValidator(const TestCatalog &cat) {

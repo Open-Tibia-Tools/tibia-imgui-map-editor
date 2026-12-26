@@ -13,6 +13,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
+#include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "Utils/PositionParser.h"
 #include <algorithm>
@@ -118,12 +119,21 @@ void renderCompactTeleportDestination(
     res.changed = true;
     res.committed |= coord_committed;
   }
+
+  ImGui::Spacing();
+  renderTeleportPreview(edit.teleport_dest,
+                        {.map = ctx.map,
+                         .provider = ctx.teleport_preview_provider,
+                         .state = ctx.teleport_preview_state,
+                         .picking_active = ctx.teleport_picking_active,
+                         .compact = false,
+                         .responsive_fit = true});
+
   ImGui::PopID();
 }
 
 void renderCompactPodiumSummary(
     const Services::Properties::ItemPropertyEdit &edit,
-    const Services::Properties::ItemPropertyCapabilities &caps,
     const ItemSectionContext &ctx, float label_w) {
   ImGui::Separator();
   const Domain::PodiumData data = edit.podium.value_or(Domain::PodiumData{});
@@ -180,9 +190,6 @@ void renderCompactPodiumSummary(
                            OutfitWidgets::directionName(data.direction));
       } else {
         ImGui::TextColored(SC::MutedText(), "Unset");
-      }
-      if (caps.podium_omitted_by_format) {
-        ImGui::TextColored(SC::WarningText(), "Omitted in OTBM v5");
       }
     }
     ImGui::EndGroup();

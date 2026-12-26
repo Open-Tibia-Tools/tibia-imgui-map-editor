@@ -386,7 +386,8 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     ChunkedMap split_map;
     split_map.createNew(32, 32, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
     split_map.setFormatProfile(MapFormatProfile{
-        .otbm_version = 5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+        .otbm_version = toRawOtbmVersion(OtbmVersion::V5),
+        .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
     Spawn sp_inherit(Position{10, 10, 7}, 4, SpawnKind::Monster | SpawnKind::Npc, 0);
     Spawn sp_distinct(Position{12, 10, 7}, 5, SpawnKind::Monster | SpawnKind::Npc, 2);
     Spawn sp_npc_only(Position{14, 10, 7}, 3, SpawnKind::Npc, 3);

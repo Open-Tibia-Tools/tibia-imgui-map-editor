@@ -71,7 +71,8 @@ struct WritableTextOptions {
   bool writable_once = false;
   bool allow_dist_read = false;
   PropertyCommitMode commit_mode = PropertyCommitMode::Buffered;
-  float default_height = 110.0f;
+  float default_height = 220.0f;
+  bool fill_available_height = false;
   bool request_focus = false;
   const char *id_scope = "WritableText";
 };

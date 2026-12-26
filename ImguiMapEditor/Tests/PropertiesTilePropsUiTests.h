@@ -20,6 +20,7 @@
 #include "Services/AppSettings.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/ViewSettings.h"
+#include "Tests/PropertiesRound4UiTests.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/Theme.h"
@@ -86,7 +87,8 @@ inline void runAll() {
   ChunkedMap map;
   map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = toRawOtbmVersion(OtbmVersion::V4),
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   MockDocumentSession doc(map, &fx.cd);
 
   BrushController brush_ctrl;
@@ -272,7 +274,7 @@ inline void runAll() {
   renderAtSize(kBottomDock);
   require(bt.isWideLayout(), "WaveB A1+A3: 680x300 bottom dock must use Wide");
 
-  // Teleport: CTA == "Preview", Pick/Go To/Preview footer actions work in Wide & Dark theme
+  // Teleport: CTA == "Preview" in Right Header; Pick/Go To in Right Footer
   ApplyDocumentDarkTheme();
   renderAtSize(kWide);
   require(bt.getSelectedTarget().instance_id == tp_id &&
@@ -281,6 +283,7 @@ inline void runAll() {
   ImGuiWindow *insp_pane = findWin("##BrowseTileInspectorPane");
   require(insp_pane != nullptr, "WaveB: ##BrowseTileInspectorPane exists");
   const float ftr_y = insp_pane->InnerRect.Max.y - 16.0f;
+  const float hdr_y = insp_pane->InnerRect.Min.y + 15.0f;
   picked_tp.reset();
   clickAt(kWide, insp_pane->InnerRect.Min.x + 28.0f, ftr_y);
   require(picked_tp.has_value() && picked_tp->instance_id == tp_id,
@@ -291,9 +294,9 @@ inline void runAll() {
   require(jumped_to == tp_dest,
           "WaveB A1+A3: clicking Teleport footer Go To button must invoke on_jump_to_pos");
   opened_props.reset();
-  clickAt(kWide, insp_pane->InnerRect.Max.x - 36.0f, ftr_y);
+  clickAt(kWide, insp_pane->InnerRect.Max.x - 36.0f, hdr_y);
   require(opened_props.has_value() && opened_props->instance_id == tp_id,
-          "WaveB A1+A3: clicking bottom-right Preview CTA must emit on_open_properties");
+          "Round4 #9: clicking right-header Preview CTA must emit on_open_properties");
 
   // 2. Backpack (Container): CTA == "Open Stack", clicking compact child thumbnail escalates to child!
   doc.getSelectionService().clear();
@@ -419,25 +422,33 @@ inline void runAll() {
   verifyEntityCta(pod_pos, pod_id, "Customize",
                   [&]() { doc.getSelectionService().selectItem(&map, pod_pos, 0u); });
 
-  // House-PZ lock & NoPvP toggle in 30px top context bar on pod_pos (House #1)
+  // Round4 #1/#2: Top context bar removed; Zone flags live in Items header bar (House-PZ lock + NoPvP toggle)
   {
     renderAtSize(kWide);
     ImGuiWindow *bt_win = findWin("Tile Properties###BrowseTile");
-    require(bt_win != nullptr, "WaveB TopBar: Tile Properties window exists");
-    const float flag_sz = std::max(22.0f, ImGui::GetFrameHeight() - 1.0f);
-    const float flag_gap = 4.0f;
+    ImGuiWindow *st_pane = findWin("##BrowseTileStackPane");
+    ImGuiWindow *in_pane = findWin("##BrowseTileInspectorPane");
+    require(bt_win != nullptr && st_pane != nullptr && in_pane != nullptr,
+            "Round4 #1: Tile Properties window & panes exist");
+    require(std::abs(st_pane->Pos.y - bt_win->InnerRect.Min.y) <= 1.0f &&
+                std::abs(in_pane->Pos.y - st_pane->Pos.y) <= 1.0f,
+            "Round4 #1: top 30px context bar must be deleted so left & right panes align at window top");
+
+    const float hdr_h = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
+    const float flag_sz = std::max(22.0f, hdr_h - 8.0f);
+    constexpr float flag_gap = 3.0f;
     const float flags_total = flag_sz * 4.0f + flag_gap * 3.0f;
-    const float flags_x0 = bt_win->InnerRect.Max.x - 8.0f - flags_total;
-    const float flag_y = bt_win->InnerRect.Min.y + 15.0f;
+    const float flags_x0 = st_pane->InnerRect.Max.x - 8.0f - flags_total;
+    const float flag_y = st_pane->InnerRect.Min.y + hdr_h * 0.5f;
 
     clickAt(kWide, flags_x0 + flag_sz * 0.5f, flag_y); // PZ (locked by House #1)
     require(pod_tile->hasFlag(TileFlag::ProtectionZone),
-            "WaveB TopBar: PZ flag on house tile must stay locked enabled");
+            "Round4 #2: PZ flag on house tile must stay locked enabled in Items header");
     clickAt(kWide, flags_x0 + (flag_sz + flag_gap) + flag_sz * 0.5f, flag_y); // NoPvP
     require(pod_tile->hasFlag(TileFlag::NoPvp) && doc.canUndo(),
-            "WaveB TopBar: clicking NoPvP flag toggle must apply with undo history");
+            "Round4 #2: clicking NoPvP flag toggle in Items header must apply with undo history");
     require(!doc.undo().empty() && !pod_tile->hasFlag(TileFlag::NoPvp),
-            "WaveB TopBar: Undo must revert tile flag toggle");
+            "Round4 #2: Undo must revert tile flag toggle");
   }
 
   verifyEntityCta(sp_pos, sp_id, "Creatures",
@@ -604,6 +615,8 @@ inline void runAll() {
 
   std::cout
       << "[PASS] Wave B Hybrid A1+A3 Tile Properties (Narrow/Wide/Bottom-Dock, Light/Dark, Selection Sync, PPM, Markers)\n";
+
+  PropertiesRound4UiTests::runAll(fx);
 }
 
 } // namespace PropertiesTilePropsUiTests

@@ -345,10 +345,9 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
 
 void renderPodiumSection(
     Services::Properties::ItemPropertyEdit &edit,
-    const Services::Properties::ItemPropertyCapabilities &caps,
     const ItemSectionContext &ctx, float label_w, ItemSectionResult &res) {
   if (ctx.compact_layout) {
-    renderCompactPodiumSummary(edit, caps, ctx, label_w);
+    renderCompactPodiumSummary(edit, ctx, label_w);
     return;
   }
 
@@ -358,11 +357,6 @@ void renderPodiumSection(
 
   if (!ctx.outfit_picker_widget) {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    if (caps.podium_omitted_by_format) {
-      ImGui::TextColored(
-          SC::WarningText(),
-          "Note: Podium outfit is omitted when saving as OTBM v5.");
-    }
     ImGui::TextColored(SC::MutedText(), "Outfit picker unavailable");
     return;
   }
@@ -378,7 +372,7 @@ void renderPodiumSection(
       .preview_size = 0.0f,
       .show_platform_toggle = true,
       .allow_randomize = true,
-      .warn_otbm5_omitted = caps.podium_omitted_by_format,
+      .warn_otbm5_omitted = false,
       .id_scope = "ItemPodiumPicker",
   };
   if (ctx.outfit_picker_widget->renderPodium(working, outfit_ctx, podium_opts)) {
@@ -452,16 +446,9 @@ ItemSectionResult renderItemPropertySections(
     renderRotateVariantsSection(item, edit, caps, ctx, label_w, res);
   }
 
-  // 3. Forge Classification + Tier (or read-only OTBM v5 format note)
+  // 3. Forge Classification + Tier (omitted cleanly when unsupported by OTBM/OTB)
   if (caps.supports_tier) {
     renderTierSection(edit, caps, commit_mode, label_w, res);
-  } else if (caps.tier_omitted_by_format && caps.classification > 0u) {
-    ImGui::Separator();
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    const std::string note = std::format(
-        "Forge Classification: {} (Tier omitted in OTBM v5)",
-        caps.classification);
-    ImGui::TextColored(SC::MutedText(), "%s", note.c_str());
   }
 
   // 4. Door ID
@@ -469,7 +456,7 @@ ItemSectionResult renderItemPropertySections(
     renderDoorSection(edit, caps, commit_mode, ctx, label_w, res);
   }
 
-  // 5. Teleport (compact X/Y/Z in docked inspector; 15x11 FBO preview in modal)
+  // 5. Teleport (X/Y/Z + scaling 15x11 Game/Minimap preview)
   if (caps.is_teleport) {
     renderTeleportSection(edit, commit_mode, ctx, label_w, res);
   }
@@ -488,6 +475,8 @@ ItemSectionResult renderItemPropertySections(
   // 7. Writable / Readable Text
   if (caps.shows_text_section) {
     ImGui::Separator();
+    const bool is_last_section =
+        !caps.is_podium && !(caps.is_container && ctx.compact_layout);
     const WritableTextResult txt_res = inputWritableText(
         edit.text,
         {.max_text_len = caps.max_text_len,
@@ -496,7 +485,8 @@ ItemSectionResult renderItemPropertySections(
          .writable_once = caps.writable_once,
          .allow_dist_read = caps.allow_dist_read,
          .commit_mode = commit_mode,
-         .default_height = ctx.compact_layout ? 76.0f : 112.0f,
+         .default_height = ctx.compact_layout ? 160.0f : 220.0f,
+         .fill_available_height = is_last_section,
          .request_focus = (ctx.initial_focus == ItemInitialFocus::Text),
          .id_scope = "ItemWritableText"});
     res.changed |= txt_res.changed;
@@ -506,7 +496,7 @@ ItemSectionResult renderItemPropertySections(
 
   // 8. Podium (compact preview summary in docked inspector; 3-col picker in modal)
   if (caps.is_podium) {
-    renderPodiumSection(edit, caps, ctx, label_w, res);
+    renderPodiumSection(edit, ctx, label_w, res);
   }
 
   // 9. Compact Container Thumbnail Strip (docked inspector only)
