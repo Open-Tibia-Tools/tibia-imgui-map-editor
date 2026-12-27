@@ -147,7 +147,58 @@ void testPodiumLookTypeExAndDefaults() {
   require(PodiumRenderer::resolveEffectiveDirection(dir_pod, tfs_flags) == 0u,
           "Unset direction must default to North (0) on TFS");
 
-  std::cout << "[PASS] PodiumRenderer look_type_ex, Tantugly remap & direction defaults (P0-05)\n";
+  // Strict ID-space lookup: OTB/SRV must NEVER fall back across server->client
+  // ID spaces on collision, and Canary/Protobuf resolves strictly by client ID.
+  Services::ClientDataService collision_cd;
+  Domain::ItemType coin_otb{};
+  coin_otb.server_id = 2160;
+  coin_otb.client_id = 3043;
+  coin_otb.sprite_ids = {201};
+
+  Domain::ItemType shield_otb{};
+  shield_otb.server_id = 3044;
+  shield_otb.client_id = 2160;
+  shield_otb.sprite_ids = {202};
+
+  collision_cd.getItemTypes() = {coin_otb, shield_otb};
+  collision_cd.rebuildItemIndexes();
+
+  Domain::PodiumData col_pod{};
+  col_pod.show_outfit = true;
+  col_pod.look_type = 0u;
+
+  // TFS/OTB: 3043 only exists as coin_otb.client_id -> must return nullptr!
+  col_pod.look_type_ex = 3043u;
+  require(PodiumRenderer::resolveDisplayItemType(col_pod, &collision_cd,
+                                                 tfs_flags) == nullptr,
+          "OTB podium LookTypeEx must not cross-fallback to client_id 3043");
+  // TFS/OTB: 2160 resolves strictly to server_id 2160 (coin_otb), not client_id 2160
+  col_pod.look_type_ex = 2160u;
+  const auto *otb_hit = PodiumRenderer::resolveDisplayItemType(
+      col_pod, &collision_cd, tfs_flags);
+  require(otb_hit && otb_hit->server_id == 2160u && otb_hit->client_id == 3043u,
+          "OTB podium LookTypeEx=2160 must resolve strictly by server_id");
+
+  // Canary: LookTypeEx is client appearance ID -> 3043 resolves coin_otb,
+  // 2160 resolves shield_otb, and server-only 3044 returns nullptr!
+  col_pod.look_type_ex = 3043u;
+  const auto *can_3043 = PodiumRenderer::resolveDisplayItemType(
+      col_pod, &collision_cd, canary_flags);
+  require(can_3043 && can_3043->server_id == 2160u &&
+              can_3043->client_id == 3043u,
+          "Canary podium LookTypeEx=3043 must resolve strictly by client_id");
+  col_pod.look_type_ex = 2160u;
+  const auto *can_2160 = PodiumRenderer::resolveDisplayItemType(
+      col_pod, &collision_cd, canary_flags);
+  require(can_2160 && can_2160->server_id == 3044u &&
+              can_2160->client_id == 2160u,
+          "Canary podium LookTypeEx=2160 must resolve strictly by client_id");
+  col_pod.look_type_ex = 3044u;
+  require(PodiumRenderer::resolveDisplayItemType(col_pod, &collision_cd,
+                                                 canary_flags) == nullptr,
+          "Canary podium LookTypeEx must not cross-fallback to server_id 3044");
+
+  std::cout << "[PASS] PodiumRenderer look_type_ex, strict ID lookup, Tantugly remap & direction defaults\n";
 }
 
 void testWallHookFallbackParameter() {

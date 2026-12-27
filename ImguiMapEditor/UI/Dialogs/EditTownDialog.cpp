@@ -19,6 +19,7 @@
 #include <format>
 #include <imgui.h>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -29,8 +30,11 @@ constexpr const char *kPopupCreateTitle = "Add Town###EditTownDialog";
 constexpr const char *kPopupEditTitle = "Edit Town###EditTownDialog";
 constexpr const char *kIdWarnPopupTitle = "Town ID Changed###TownIdWarnDialog";
 
-void formatTownIdBuffer(char (&buf)[32], uint32_t id) noexcept {
-  const auto res = std::format_to_n(buf, sizeof(buf) - 1, "{}", id);
+void formatTownIdBuffer(std::span<char> buf, uint32_t id) noexcept {
+  if (buf.empty()) {
+    return;
+  }
+  const auto res = std::format_to_n(buf.data(), buf.size() - 1u, "{}", id);
   *res.out = '\0';
 }
 
@@ -271,35 +275,20 @@ void EditTownDialog::renderIdChangeWarning(
       const char *updLbl = "Update Houses";
       const char *keepLbl = "Keep Old IDs";
       const char *cancelLbl = ICON_FA_XMARK " Cancel";
-      const ImGuiStyle &style = ImGui::GetStyle();
-      const float btnW = std::max(
-          110.0f,
-          std::max({ImGui::CalcTextSize(updLbl).x,
-                    ImGui::CalcTextSize(keepLbl).x,
-                    ImGui::CalcTextSize(cancelLbl).x}) +
-              style.FramePadding.x * 2.0f + 12.0f);
-      const float btnH = ImGui::GetFrameHeight();
-      const ImVec2 btnSize(btnW, btnH);
-      const float totalW = btnW * 3.0f + style.ItemSpacing.x * 2.0f;
-      ImGui::SetCursorPosX(
-          ImGui::GetCursorPosX() +
-          std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+      const float btnW = Utils::computeClusterButtonWidth(
+          {updLbl, keepLbl, cancelLbl}, 110.0f, 12.0f);
+      const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
+      Utils::alignRightCluster(3u, btnW);
 
-      const ImVec4 accent = SemanticColors::INFO;
-      ImGui::PushStyleColor(ImGuiCol_Button, accent);
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
-      if (ImGui::Button(updLbl, btnSize)) {
+      if (Utils::renderAccentButton(updLbl, SemanticColors::INFO, btnSize)) {
         commitSave(map, history, true, result);
         idWarningOpen_ = false;
         isOpen_ = false;
         ImGui::CloseCurrentPopup();
       }
-      ImGui::PopStyleColor(4);
 
       ImGui::SameLine();
-      if (ImGui::Button(keepLbl, btnSize)) {
+      if (Utils::renderNeutralButton(keepLbl, btnSize)) {
         commitSave(map, history, false, result);
         idWarningOpen_ = false;
         isOpen_ = false;
@@ -307,7 +296,7 @@ void EditTownDialog::renderIdChangeWarning(
       }
 
       ImGui::SameLine();
-      if (ImGui::Button(cancelLbl, btnSize) ||
+      if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) ||
           (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
            ImGui::IsKeyPressed(ImGuiKey_Escape))) {
         idWarningOpen_ = false;
@@ -455,28 +444,12 @@ void EditTownDialog::renderFooterButtons(
   const char *saveLbl =
       isCreateMode_ ? ICON_FA_PLUS " Create" : ICON_FA_FLOPPY_DISK " Save";
   const char *cancelLbl = ICON_FA_XMARK " Cancel";
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float btnW = std::max(
-      96.0f, std::max(ImGui::CalcTextSize(saveLbl).x,
-                      ImGui::CalcTextSize(cancelLbl).x) +
-                 style.FramePadding.x * 2.0f + 16.0f);
+  const float btnW = Utils::computeClusterButtonWidth({saveLbl, cancelLbl});
   const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
-  const float totalW = btnW * 2.0f + style.ItemSpacing.x;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+  Utils::alignRightCluster(2u, btnW);
 
-  const ImVec4 accent = SemanticColors::INFO;
-  ImGui::BeginDisabled(!canSave);
-  ImGui::PushStyleColor(ImGuiCol_Button, accent);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                        SemanticColors::Lighten(accent));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-  ImGui::PushStyleColor(ImGuiCol_Text,
-                        SemanticColors::AccentButtonText(accent));
-  const bool pressedSave = ImGui::Button(saveLbl, btnSize);
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
+  const bool pressedSave = Utils::renderAccentButton(
+      saveLbl, SemanticColors::INFO, btnSize, !canSave);
 
   const bool pressedEnter =
       canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
@@ -495,7 +468,7 @@ void EditTownDialog::renderFooterButtons(
   }
 
   ImGui::SameLine();
-  if (ImGui::Button(cancelLbl, btnSize) ||
+  if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) ||
       (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        ImGui::IsKeyPressed(ImGuiKey_Escape))) {
     ImGui::CloseCurrentPopup();

@@ -35,6 +35,7 @@ Services::ViewSettings IngamePreviewRenderer::makeCleanPreviewSettings() noexcep
   s.show_creatures = s.animate_items = s.animate_creatures = true;
   s.show_creature_names = true;
   s.show_creature_timers = false;
+  s.lifo_equal_top_order_hint = false;
   s.zoom = 1.0f;
   return s;
 }
@@ -229,6 +230,7 @@ void IngamePreviewRenderer::renderFloorLayer(
       .show_creatures = fp.show_creatures,
       .animate_creatures = fp.anim_creatures,
       .show_player = fp.show_player,
+      .lifo_equal_top_order_hint = fp.lifo_equal_top_order_hint,
       .walking_tile = fp.walking_tile,
   };
   tile_pass_.renderFloor(map, state, pass_params, anim_ticks);
@@ -392,6 +394,7 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
       .show_creatures = view_settings.show_creatures,
       .show_player = show_player,
       .anim_creatures = view_settings.animate_creatures,
+      .lifo_equal_top_order_hint = view_settings.lifo_equal_top_order_hint,
       .walking_tile = show_player ? tile_pass_.computeWalkingTile(state.player) : Domain::Position{},
   };
 

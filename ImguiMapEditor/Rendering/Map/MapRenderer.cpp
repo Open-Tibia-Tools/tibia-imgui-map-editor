@@ -41,7 +41,7 @@ bool MapRenderer::initialize() {
       *sprite_batch_, *sprite_manager_, client_data_, view_settings_);
   tile_renderer_->setTechnicalItemRegistry(technical_items_);
   tile_renderer_->setRenderParityFlags(last_parity_flags_);
-  tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);
+  tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
 
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
@@ -76,12 +76,9 @@ bool MapRenderer::initialize() {
 
 void MapRenderer::setViewSettings(Services::ViewSettings *settings) {
   view_settings_ = settings;
-  if (view_settings_) {
-    use_wall_hook_fallback_ = view_settings_->use_wall_hook_fallback;
-  }
   if (tile_renderer_) {
     tile_renderer_->setViewSettings(settings);
-    tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);
+    tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
   }
 }
 
@@ -108,18 +105,15 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
     return;
   }
 
-  // Resolve per-frame visual parity flags once from map format rules (P0-07, P0-05, P0-15)
+  // Resolve per-frame visual parity flags once from map format rules.
   last_parity_flags_ =
       Domain::resolveFormatRules(map.getFormatProfile(), client_version_,
                                  map.getVersion().items_major_version,
                                  map.getVersion().items_minor_version)
           .toRenderParityFlags();
-  if (view_settings_) {
-    use_wall_hook_fallback_ = view_settings_->use_wall_hook_fallback;
-  }
   if (tile_renderer_) {
     tile_renderer_->setRenderParityFlags(last_parity_flags_);
-    tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);
+    tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
   }
 
   // Calculate visible bounds and MVP
@@ -234,9 +228,16 @@ void MapRenderer::setTechnicalItemRegistry(
 }
 
 void MapRenderer::setUseWallHookFallback(bool enabled) noexcept {
-  use_wall_hook_fallback_ = enabled;
+  use_wall_hook_fallback_override_ = enabled;
   if (tile_renderer_) {
     tile_renderer_->setUseWallHookFallback(enabled);
+  }
+}
+
+void MapRenderer::clearUseWallHookFallbackOverride() noexcept {
+  use_wall_hook_fallback_override_.reset();
+  if (tile_renderer_) {
+    tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
   }
 }
 

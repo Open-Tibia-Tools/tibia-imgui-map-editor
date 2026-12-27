@@ -77,11 +77,17 @@ const Domain::ItemType *PodiumRenderer::resolveDisplayItemType(
   if (effective_id == 0u) {
     return nullptr;
   }
-  const Domain::ItemType *type = client_data->getItemTypeByServerId(effective_id);
-  if (!type) {
-    type = client_data->getItemTypeByClientId(effective_id);
-  }
-  return type;
+  // Canary/Protobuf and DAT-only catalogs address LookTypeEx in client
+  // appearance ID space (canary-main protocolgame writes lookTypeEx directly
+  // on the wire). OTB/SRV catalogs resolve strictly by server ID without
+  // falling back across ID spaces on collision.
+  const bool look_type_ex_is_client_id =
+      (client_data->getDataSource() == Domain::ItemDataSource::Protobuf ||
+       client_data->getDataSource() == Domain::ItemDataSource::DAT ||
+       parity_flags.remap_tantugly_podium_ex);
+  return look_type_ex_is_client_id
+             ? client_data->getItemTypeByClientId(effective_id)
+             : client_data->getItemTypeByServerId(effective_id);
 }
 
 uint8_t PodiumRenderer::resolveEffectiveDirection(

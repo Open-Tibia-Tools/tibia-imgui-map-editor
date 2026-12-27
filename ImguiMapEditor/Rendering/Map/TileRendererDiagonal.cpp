@@ -303,7 +303,7 @@ void TileRenderer::queueChunk(
           .tile_meta = &slot.meta,
           .animate_podium_outfits = animate_creatures,
       };
-      // Zero-allocation 2-pass order == 1 (borders/clips) before != 1 (walls) (P1-03)
+      // Zero-allocation 2-pass: order == 1 (borders/clips) before != 1 (walls).
       for (size_t i = 0; i < slot.bottom_count; ++i) {
         const auto &entry = diag_bottom_cache_[slot.bottom_begin + i];
         if (entry.type && entry.type->always_on_top_order == 1) {
@@ -340,7 +340,7 @@ void TileRenderer::queueChunk(
       };
       for (size_t i = 0; i < slot.common_count; ++i) {
         const auto &entry = diag_common_cache_[slot.common_begin + i];
-        // P2-01: preserve ground_alpha for non-ground blocking multi-tile item in ground slot
+        // Preserve ground_alpha for non-ground blocking multi-tile item in ground slot.
         const float entry_alpha =
             (entry.stack_index == ItemRenderer::kGroundStackIndex)
                 ? alpha
@@ -391,7 +391,7 @@ void TileRenderer::queueChunk(
               stage_d_params);
         }
       }
-      // P2-01: route OnTop items through queueResolvedItem for full parity with TileRenderer::queueTile
+      // Route OnTop items through queueResolvedItem for full parity with TileRenderer::queueTile.
       for (size_t i = 0; i < slot.on_top_count; ++i) {
         item_renderer_.queueResolvedItem(
             diag_on_top_cache_[slot.on_top_begin + i], slot.screen_x,

@@ -214,6 +214,62 @@ void testComputeViewKeyInvariance() {
   require(vk_zoom_out_on != baseKey,
           "Crossing ANIMATION_ZOOM_THRESHOLD must change view_key so cached chunks reset to frame 0");
 
+  // max_tile_visible_things >= 16 must saturate to 15 (never wrap around to 0)
+  Domain::RenderParityFlags vis_0{};
+  vis_0.max_tile_visible_things = 0u;
+  Domain::RenderParityFlags vis_15{};
+  vis_15.max_tile_visible_things = 15u;
+  Domain::RenderParityFlags vis_16{};
+  vis_16.max_tile_visible_things = 16u;
+  Domain::RenderParityFlags vis_255{};
+  vis_255.max_tile_visible_things = 255u;
+  const uint64_t vk_vis_0 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_0);
+  const uint64_t vk_vis_15 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_15);
+  const uint64_t vk_vis_16 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_16);
+  const uint64_t vk_vis_255 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_255);
+  require(vk_vis_15 != vk_vis_0,
+          "max_tile_visible_things=15 and 0 must produce distinct view keys");
+  require(vk_vis_16 == vk_vis_15 && vk_vis_255 == vk_vis_15 &&
+              vk_vis_16 != vk_vis_0,
+          "max_tile_visible_things >= 16 must saturate to 15 rather than wrapping to 0");
+
+  // ClampEmptySplashToWater quirk must invalidate computeViewKey
+  Domain::RenderParityFlags splash_clamp{};
+  splash_clamp.stack_quirks = Domain::StackOrderQuirks::ClampEmptySplashToWater;
+  require(Rendering::ChunkRenderingStrategy::computeViewKey(
+              base, false, 0, splash_clamp) != baseKey,
+          "ClampEmptySplashToWater must invalidate computeViewKey");
+
+  // ViewSettings ConfigService round-trip for lifo_equal_top_order_hint & use_wall_hook_fallback
+  const auto vs_path =
+      std::filesystem::temp_directory_path() / "tme_view_settings_parity_test.toml";
+  std::error_code ec;
+  std::filesystem::remove(vs_path, ec);
+  {
+    Services::ViewSettings writer_vs{};
+    writer_vs.use_wall_hook_fallback = false;
+    writer_vs.lifo_equal_top_order_hint = true;
+    Services::ConfigService cfg;
+    cfg.setConfigPath(vs_path);
+    writer_vs.saveToConfig(cfg);
+    require(cfg.save(), "Failed to save temp ViewSettings config");
+  }
+  {
+    Services::ViewSettings reader_vs{};
+    Services::ConfigService cfg;
+    cfg.setConfigPath(vs_path);
+    require(cfg.load(), "Failed to reload temp ViewSettings config");
+    reader_vs.loadFromConfig(cfg);
+    require(!reader_vs.use_wall_hook_fallback &&
+                reader_vs.lifo_equal_top_order_hint,
+            "ViewSettings must persist view.use_wall_hook_fallback and view.lifo_equal_top_order_hint");
+  }
+  std::filesystem::remove(vs_path, ec);
+
   std::cout << "[PASS] ChunkRenderingStrategy::computeViewKey invariance & parity hashing\n";
 }
 

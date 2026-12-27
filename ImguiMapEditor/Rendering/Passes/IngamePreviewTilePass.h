@@ -63,6 +63,7 @@ public:
     bool show_creatures = true;
     bool animate_creatures = true;
     bool show_player = false;
+    bool lifo_equal_top_order_hint = false;
     Domain::Position walking_tile{};
     std::optional<Domain::RenderParityFlags> parity_flags_override;
   };
@@ -85,6 +86,10 @@ public:
 
   void setClientVersion(const Domain::ClientVersion *client) noexcept {
     client_version_ = client;
+  }
+
+  void setViewSettings(const Services::ViewSettings *view_settings) noexcept {
+    view_settings_ = view_settings;
   }
 
   [[nodiscard]] const Domain::RenderParityFlags &
@@ -184,6 +189,7 @@ private:
   const FloorVisibilityCalculator &floor_calculator_;
 
   Services::ViewSettings preview_clean_settings_;
+  const Services::ViewSettings *view_settings_ = nullptr;
   const Domain::ClientVersion *client_version_ = nullptr;
   std::optional<Domain::RenderParityFlags> parity_flags_override_;
   Domain::RenderParityFlags active_parity_flags_{};

@@ -7,55 +7,100 @@
 
 namespace MapEditor::UI::Utils {
 
-OkCancelFooterResult renderOkCancelFooter(const OkCancelFooterOptions &opts) {
-  namespace SC = SemanticColors;
-  OkCancelFooterResult result{};
-
+float computeClusterButtonWidth(std::initializer_list<const char *> labels,
+                                float min_width, float extra_pad) {
   const ImGuiStyle &style = ImGui::GetStyle();
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  const char *ok_label = opts.ok_label ? opts.ok_label : ICON_FA_CHECK " OK";
-  const char *cancel_label = opts.cancel_label ? opts.cancel_label : "Cancel";
-  const float button_width = std::max(
-      Config::UI::MODAL_BUTTON_W,
-      std::max(ImGui::CalcTextSize(ok_label).x,
-               ImGui::CalcTextSize(cancel_label).x) +
-          pad_x);
-  const float spacing = style.ItemSpacing.x;
-  const float total_width = button_width * 2.0f + spacing;
+  const float pad_x = style.FramePadding.x * 2.0f + extra_pad;
+  float max_text_width = 0.0f;
+  for (const char *label : labels) {
+    if (label && label[0] != '\0') {
+      max_text_width =
+          std::max(max_text_width, ImGui::CalcTextSize(label, nullptr, true).x);
+    }
+  }
+  return std::max(min_width, max_text_width + pad_x);
+}
+
+void alignRightCluster(size_t button_count, float button_width, float spacing) {
+  if (button_count == 0u) {
+    return;
+  }
+  const float gap =
+      (spacing >= 0.0f) ? spacing : ImGui::GetStyle().ItemSpacing.x;
+  const float total_width =
+      button_width * static_cast<float>(button_count) +
+      gap * static_cast<float>(button_count - 1u);
   const float start_x =
       std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
-
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
+}
 
-  if (opts.ok_disabled) {
+bool renderAccentButton(const char *label, const ImVec4 &accent, ImVec2 size,
+                        bool disabled) {
+  namespace SC = SemanticColors;
+  if (disabled) {
     ImGui::BeginDisabled(true);
   }
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  if (ImGui::Button(ok_label, ImVec2(button_width, 0.0f))) {
-    result.ok_clicked = true;
-  }
+  ImGui::PushStyleColor(ImGuiCol_Button, accent);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(accent));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(accent));
+  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(accent));
+  const bool clicked = ImGui::Button(label ? label : "", size);
   ImGui::PopStyleColor(4);
-  if (opts.ok_disabled) {
+  if (disabled) {
     ImGui::EndDisabled();
   }
+  return clicked && !disabled;
+}
+
+bool renderNeutralButton(const char *label, ImVec2 size, bool disabled) {
+  if (disabled) {
+    ImGui::BeginDisabled(true);
+  }
+  const bool clicked = ImGui::Button(label ? label : "", size);
+  if (disabled) {
+    ImGui::EndDisabled();
+  }
+  return clicked && !disabled;
+}
+
+bool renderSubtleDismissButton(const char *label, ImVec2 size, bool disabled) {
+  if (disabled) {
+    ImGui::BeginDisabled(true);
+  }
+  ImVec4 dismiss_bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
+  dismiss_bg.w *= 0.45f;
+  ImGui::PushStyleColor(ImGuiCol_Button, dismiss_bg);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+  const bool clicked = ImGui::Button(label ? label : "", size);
+  ImGui::PopStyleVar(1);
+  ImGui::PopStyleColor(1);
+  if (disabled) {
+    ImGui::EndDisabled();
+  }
+  return clicked && !disabled;
+}
+
+OkCancelFooterResult renderOkCancelFooter(const OkCancelFooterOptions &opts) {
+  OkCancelFooterResult result{};
+
+  const char *ok_label = opts.ok_label ? opts.ok_label : ICON_FA_CHECK " OK";
+  const char *cancel_label = opts.cancel_label ? opts.cancel_label : "Cancel";
+  const float button_width = computeClusterButtonWidth(
+      {ok_label, cancel_label}, Config::UI::MODAL_BUTTON_W);
+  const ImVec2 button_size(button_width, ImGui::GetFrameHeight());
+
+  alignRightCluster(2u, button_width);
+
+  result.ok_clicked = renderAccentButton(ok_label, SemanticColors::INFO,
+                                         button_size, opts.ok_disabled);
   if (opts.ok_tooltip && opts.ok_tooltip[0] != '\0') {
     SetTooltipOnHover(opts.ok_tooltip, ImGuiHoveredFlags_AllowWhenDisabled);
   }
 
-  ImGui::SameLine(0.0f, spacing);
+  ImGui::SameLine();
 
-  ImVec4 cancel_bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
-  cancel_bg.w *= 0.45f;
-  ImGui::PushStyleColor(ImGuiCol_Button, cancel_bg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  if (ImGui::Button(cancel_label, ImVec2(button_width, 0.0f))) {
-    result.cancel_clicked = true;
-  }
-  ImGui::PopStyleVar(1);
-  ImGui::PopStyleColor(1);
+  result.cancel_clicked = renderSubtleDismissButton(cancel_label, button_size);
   if (opts.cancel_tooltip && opts.cancel_tooltip[0] != '\0') {
     SetTooltipOnHover(opts.cancel_tooltip);
   }

@@ -147,7 +147,11 @@ void ItemRenderer::queueWithColor(
     pctx.has_subtype = (item_inst != nullptr);
     pctx.subtype =
         item_inst ? static_cast<uint16_t>(item_inst->getSubtype()) : 0u;
-    if (options.clamp_empty_splash_to_water && item_type->isSplash() &&
+    const bool clamp_empty_splash =
+        options.clamp_empty_splash_to_water ||
+        Domain::hasFlag(parity_flags_.stack_quirks,
+                        Domain::StackOrderQuirks::ClampEmptySplashToWater);
+    if (clamp_empty_splash && item_type->isSplash() &&
         (!pctx.has_subtype || pctx.subtype == Domain::LIQUID_NONE)) {
       pctx.has_subtype = true;
       pctx.subtype = Domain::SequentialFluids::kWater;

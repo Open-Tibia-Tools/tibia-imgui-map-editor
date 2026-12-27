@@ -232,10 +232,86 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     lifo_flags.stack_quirks = Domain::StackOrderQuirks::LifoEqualTopOrderHint;
     const auto p_lifo = runPassWith(lifo_flags);
     require(p_lifo[0] == 230 && p_lifo[1] == 30 && p_lifo[2] == 30,
-            "P1-01: LifoEqualTopOrderHint must draw wall_red on top of wall_blue");
+            "LifoEqualTopOrderHint must draw wall_red on top of wall_blue");
+
+    // 4. Production wiring: ViewSettings::lifo_equal_top_order_hint flows live
+    //    through IngamePreviewRenderer -> IngamePreviewTilePass on TFS maps
+    //    without any parity_flags_override (and leaves Canary maps unaffected).
+    auto renderWithViewSettings = [&](const Domain::ChunkedMap &m,
+                                      const Services::ViewSettings &vs) {
+      Domain::GamePreviewState pst;
+      pst.viewport = {15, 11};
+      pst.floor_fade = {0, 50};
+      pst.lighting_enabled = false;
+      pst.locked_pos = {100, 100, 7};
+      const auto pcrop = preview.computeGeometry(pst.viewport, 480, 352);
+      require(fbo.resize(pcrop.fbo_width_px, pcrop.fbo_height_px),
+              "ParityGl: FBO resize failed");
+      fbo.bind();
+      preview.renderGamePreview(m, pst, vs, 480, 352, ticks, false);
+      fbo.unbind();
+      const auto rgba = readFbo(fbo);
+      return sampleTopDown(rgba, fbo.getWidth(), fbo.getHeight(),
+                           pcrop.virtual_center_x * 32 + 16,
+                           pcrop.virtual_center_y * 32 + 16);
+    };
+
+    Services::ViewSettings vs_lifo = clean_vs;
+    vs_lifo.lifo_equal_top_order_hint = false;
+    const auto p_prod_fifo = renderWithViewSettings(map, vs_lifo);
+    require(p_prod_fifo[0] == 30 && p_prod_fifo[1] == 120 && p_prod_fifo[2] == 240,
+            "Production IngamePreview with lifo_equal_top_order_hint=false must draw wall_blue on top");
+
+    vs_lifo.lifo_equal_top_order_hint = true;
+    const auto p_prod_lifo = renderWithViewSettings(map, vs_lifo);
+    require(p_prod_lifo[0] == 230 && p_prod_lifo[1] == 30 && p_prod_lifo[2] == 30,
+            "Production IngamePreview with lifo_equal_top_order_hint=true must draw wall_red on top on TFS");
+
+    // Canary map must NOT apply TFS LIFO hint even when ViewSettings toggle is true.
+    auto canary_map = buildMap(Domain::ServerFamily::Canary, true);
+    auto c_wr = std::make_unique<Domain::Item>(107);
+    c_wr->setType(cd.getItemTypeByServerId(107));
+    auto c_wb = std::make_unique<Domain::Item>(108);
+    c_wb->setType(cd.getItemTypeByServerId(108));
+    canary_map.getTile(100, 100, 7)->addItem(std::move(c_wr));
+    canary_map.getTile(100, 100, 7)->addItem(std::move(c_wb));
+    const auto p_canary_lifo = renderWithViewSettings(canary_map, vs_lifo);
+    require(p_canary_lifo[0] == 30 && p_canary_lifo[1] == 120 && p_canary_lifo[2] == 240,
+            "Canary map must remain FIFO even when ViewSettings::lifo_equal_top_order_hint=true");
+
+    // Direct IngamePreviewTilePass::setViewSettings() propagates toggle without override.
+    pass.clearRenderParityFlagsOverride();
+    pass.setViewSettings(&vs_lifo);
+    pass.beginFrame();
+    const glm::mat4 mvp_direct = glm::ortho(
+        0.0f, static_cast<float>(crop.fbo_width_px),
+        static_cast<float>(crop.fbo_height_px), 0.0f, -1.0f, 1.0f);
+    fbo.bind();
+    glViewport(0, 0, crop.fbo_width_px, crop.fbo_height_px);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    batch.begin(mvp_direct);
+    Rendering::IngamePreviewTilePass::FloorPassParams direct_fp{
+        .z = 7, .cam_x = 100, .cam_y = 100, .cam_z = 7,
+        .virtual_center_x = crop.virtual_center_x,
+        .virtual_center_y = crop.virtual_center_y,
+        .min_gx = 0, .min_gy = 0,
+        .max_gx = crop.draw_w_tiles - 1, .max_gy = crop.draw_h_tiles - 1,
+    };
+    pass.renderFloor(map, st, direct_fp, ticks);
+    batch.end(sm.getAtlasManager());
+    fbo.unbind();
+    require(Domain::hasFlag(pass.getActiveRenderParityFlags().stack_quirks,
+                            Domain::StackOrderQuirks::LifoEqualTopOrderHint),
+            "IngamePreviewTilePass::setViewSettings must activate LifoEqualTopOrderHint on TFS");
+    const auto p_direct_lifo = sampleTopDown(
+        readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+        crop.virtual_center_x * 32 + 16, crop.virtual_center_y * 32 + 16);
+    require(p_direct_lifo[0] == 230 && p_direct_lifo[1] == 30 && p_direct_lifo[2] == 30,
+            "IngamePreviewTilePass::setViewSettings must render wall_red on top on TFS");
   }
 
-  std::cout << "[PASS] IngamePreview GL parity rules (P0-15, P1-01, P1-06, P1-27)\n";
+  std::cout << "[PASS] IngamePreview GL parity rules (deprecated, LIFO production wiring, empty splash, wall hooks)\n";
 }
 
 } // namespace IngamePreviewParityGlCases
