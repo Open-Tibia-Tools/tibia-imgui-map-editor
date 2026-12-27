@@ -76,6 +76,15 @@ inline void testHouseXmlEscapingAndStats(const fs::path &dir,
   map.addHouseTile(1, Position{10, 10, 7}); // dup ignored
   addH(Position{11, 10, 7}, false);
   addH(Position{12, 10, 7}, true);
+  // Give house 2 one real tile so default P0-09 0-tile omission retains it.
+  {
+    auto *t2 = map.getOrCreateTile(Position{15, 10, 7});
+    auto g2 = std::make_unique<Item>(100);
+    g2->setType(store.getItemTypeByServerId(100));
+    t2->setGround(std::move(g2));
+    t2->setHouseId(2);
+    map.addHouseTile(2, Position{15, 10, 7});
+  }
 
   const fs::path hx = dir / "houses.xml";
   std::string err;
@@ -101,11 +110,13 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   map.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V3), 3, 57);
   map.addWaypoint("North", Position{10, 10, 7});
   map.addWaypoint("South", Position{10, 10, 7}); // same coord allowed
-  map.addWaypoint("north", Position{12, 12, 7}); // case-insensitive dup ignored
-  require(map.getWaypoints().size() == 2 &&
+  map.addWaypoint("north", Position{12, 12, 7}); // case-sensitive distinct waypoint (P1-16)
+  map.addWaypoint("North", Position{10, 10, 7}); // exact-case upsert
+  require(map.getWaypoints().size() == 3 &&
               map.getWaypointByName("North") != nullptr &&
+              map.getWaypointByName("north") != nullptr &&
               map.getWaypointByName("South") != nullptr,
-          "Waypoints must allow same coord and dedup case-insensitively");
+          "Waypoints must allow same coord and preserve distinct-case names (P1-16)");
 
   // V1/V2 skips inline OTBM_WAYPOINTS with unsupported_version_warning
   const auto wV2 = OtbmWriter::write(dir / "wp_v2.otbm", map, OtbmVersion::V2, &store,

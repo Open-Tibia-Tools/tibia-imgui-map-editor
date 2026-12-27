@@ -1,6 +1,8 @@
 #pragma once
+
 #include "Domain/ChunkedMap.h"
 #include "IO/SpawnXmlReader.h"
+#include "IO/Spawns/ISpawnCodec.h"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -8,29 +10,22 @@
 namespace MapEditor::IO {
 
 /**
- * Writes spawn data to XML format.
+ * Thin facade over SpawnCodecRegistry for writing spawn XML files.
  */
 class SpawnXmlWriter {
 public:
-    /**
-     * Write spawns.xml (or OTBM 5 -monster.xml / -npc.xml) file.
-     * @param path Output file path
-     * @param map Map containing spawn data
-     * @param filter Which spawn kind/format to write
-     * @param error_out Optional output error message on failure
-     * @param warnings_out Optional output list for non-fatal write warnings
-     * @return true on success
-     */
-    static bool write(
-        const std::filesystem::path& path,
-        const Domain::ChunkedMap& map,
-        SpawnKindFilter filter = SpawnKindFilter::All,
-        std::string* error_out = nullptr,
-        std::vector<std::string>* warnings_out = nullptr
-    );
+  [[nodiscard]] static SpawnWriteResult
+  write(const std::filesystem::path &path, const Domain::ChunkedMap &map,
+        const SpawnWriteOptions &options);
+
+  static bool write(const std::filesystem::path &path,
+                    const Domain::ChunkedMap &map,
+                    SpawnKindFilter filter = SpawnKindFilter::All,
+                    std::string *error_out = nullptr,
+                    std::vector<std::string> *warnings_out = nullptr);
 
 private:
-    SpawnXmlWriter() = delete;
+  SpawnXmlWriter() = delete;
 };
 
 } // namespace MapEditor::IO

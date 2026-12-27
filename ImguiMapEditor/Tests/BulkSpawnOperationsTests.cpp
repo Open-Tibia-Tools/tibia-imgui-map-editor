@@ -255,9 +255,10 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
   {
     TestHarness::ScopedTempDir tmp("ws4_bulk_spawn_xml");
     const auto out_path = tmp.path / "unified-spawn.xml";
-    std::string err;
-    require(IO::SpawnXmlWriter::write(out_path, map, IO::SpawnKindFilter::All,
-                                      &err),
+    IO::SpawnWriteOptions opts;
+    opts.filter = IO::SpawnKindFilter::All;
+    opts.omit_empty_spawns = false;
+    require(IO::SpawnXmlWriter::write(out_path, map, opts).success,
             "SpawnXmlWriter must succeed");
     std::ifstream ifs(out_path);
     const std::string xml((std::istreambuf_iterator<char>(ifs)),

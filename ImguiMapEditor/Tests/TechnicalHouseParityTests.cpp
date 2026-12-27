@@ -269,7 +269,10 @@ void testHouseExitParity(const Fixtures &fx) {
               map.getTile(p1)->hasHouseExit(2),
           "Shared exit must hold both house IDs");
   const fs::path xmlPath = fs::temp_directory_path() / "tme_shared_exits.xml";
-  require(IO::HouseXmlWriter::write(xmlPath, map), "HouseXmlWriter failed");
+  require(IO::HouseXmlWriter::write(xmlPath, map,
+                                    IO::HouseWriteOptions{.omit_zero_tile_houses = false})
+              .success,
+          "HouseXmlWriter failed");
   ChunkedMap xmlMap;
   xmlMap.createNew(64, 64, 1098, 2, 3, 57);
   putGround(xmlMap, fx, p1);
@@ -455,7 +458,10 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     map.addHouse(std::move(hUnset));
     map.addHouse(std::move(hZero));
     const fs::path xmlPath = fs::temp_directory_path() / "tme_house_beds.xml";
-    require(IO::HouseXmlWriter::write(xmlPath, map), "HouseXmlWriter beds failed");
+    require(IO::HouseXmlWriter::write(xmlPath, map,
+                                      IO::HouseWriteOptions{.omit_zero_tile_houses = false})
+                .success,
+            "HouseXmlWriter beds failed");
     const std::string xmlText = readText(xmlPath);
     require(xmlText.find("beds=\"0\"") != std::string::npos &&
                 xmlText.find("beds=") == xmlText.rfind("beds="),

@@ -225,9 +225,9 @@ void testWaypointsUnplacedRenameBrushAndUndo(const ItemFixtures &fx) {
               reloaded.getWaypointByName("Depot") != nullptr,
           "Unplaced waypoint must be skipped on XML write");
 
-  // Case-only rename + collision rejection + undo/redo exact casing.
-  require(!map.renameWaypoint("Camp", "depot"),
-          "Collision rename must fail");
+  // Case-sensitive rename + collision rejection + undo/redo exact casing (P1-16).
+  require(!map.renameWaypoint("Camp", "Depot"),
+          "Exact-case collision rename must fail");
   hist.beginOperation("Rename case", ActionType::Properties);
   hist.recordWaypointBefore(&map, "Camp");
   hist.recordWaypointBefore(&map, "camp");
@@ -242,17 +242,17 @@ void testWaypointsUnplacedRenameBrushAndUndo(const ItemFixtures &fx) {
               map.getWaypointByName("camp")->name == "camp",
           "Redo case-only rename failed");
 
-  // Case-insensitive WaypointBrush move clears old tile brush ID.
+  // Case-sensitive WaypointBrush move clears old tile brush ID.
   const Position p1{20, 20, 7};
   const Position p2{25, 25, 7};
   addGroundTile(map, fx, p1);
   addGroundTile(map, fx, p2);
-  bc.getWaypointBrush()->setWaypointName("DEPOT"); // different case
+  bc.getWaypointBrush()->setWaypointName("Depot");
   ::TestHarness::setTestBrush(bc, bc.getWaypointBrush());
   require(bc.applyBrush(p2), "WaypointBrush move failed");
   require(map.getTile(p1)->getWaypointBrushId() == InvalidBrushId &&
               map.getTile(p2)->getWaypointBrushId() != InvalidBrushId,
-          "WaypointBrush case-insensitive move must clear old tile brush ID");
+          "WaypointBrush move must clear old tile brush ID");
   require(!hist.undo(&map, &fx.store).empty() &&
               map.getWaypointByName("Depot") != nullptr &&
               map.getWaypointByName("Depot")->position == p1,

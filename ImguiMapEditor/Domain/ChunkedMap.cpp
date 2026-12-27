@@ -117,6 +117,7 @@ void ChunkedMap::clear() {
   client_version_ = 0;
   zone_store_.reset();
   format_profile_ = {};
+  opaque_spawn_xml_.clear();
   towns_.clear();
   waypoints_.clear();
   waypoint_name_lookup_.clear();
@@ -143,6 +144,7 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
   cloned->client_version_ = client_version_;
   cloned->version_ = version_;
   cloned->format_profile_ = format_profile_;
+  cloned->opaque_spawn_xml_ = opaque_spawn_xml_;
   cloned->zone_store_ = zone_store_ ? zone_store_->clone() : nullptr;
 
   // Deep copy all tiles using Tile::clone()

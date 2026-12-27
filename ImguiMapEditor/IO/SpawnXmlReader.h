@@ -1,119 +1,72 @@
 #pragma once
-#include "Core/Config.h"
+
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Position.h"
 #include "Domain/Spawn.h"
+#include "IO/Spawns/ISpawnCodec.h"
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace MapEditor {
 namespace IO {
 
-enum class SpawnKindFilter : uint8_t {
-    All = 0,
-    MonstersOnly = 1,
-    NpcsOnly = 2
-};
-
-struct ParsedCreatureEntry {
-    std::string name;
-    Domain::Position pos;
-    int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
-    int32_t direction = 2;
-    std::optional<uint32_t> weight;
-    bool is_npc = false;
-};
-
-struct ParsedSpawnEntry {
-    Domain::Position center;
-    int32_t radius = 1;
-    Domain::SpawnKind kind = Domain::SpawnKind::Monster | Domain::SpawnKind::Npc;
-    std::vector<ParsedCreatureEntry> creatures;
-};
-
-struct ParsedSpawnFile {
-    bool success = false;
-    std::string error;
-    Domain::SpawnKind incoming_kind =
-        Domain::SpawnKind::Monster | Domain::SpawnKind::Npc;
-    bool npc_split_context = false;
-    std::vector<ParsedSpawnEntry> spawns;
-};
-
 class SpawnXmlReader {
 public:
-    struct Result {
-        bool success = false;
-        std::string error;
-        int spawns_loaded = 0;
-        int creatures_loaded = 0;
-    };
+  struct Result {
+    bool success = false;
+    std::string error;
+    std::vector<std::string> warnings;
+    int spawns_loaded = 0;
+    int creatures_loaded = 0;
+    int monster_groups_loaded = 0;
+    int opaque_nodes_preserved = 0;
+  };
 
-    /**
-     * Pure, non-mutating parse of a spawns XML file.
-     * Supports case-insensitive <spawns>/<spawn>, <monsters>/<monster>,
-     * and <npcs>/<npc> schemas without mutating any ChunkedMap.
-     */
-    [[nodiscard]] static ParsedSpawnFile
-    parseFile(const std::filesystem::path& path,
-              SpawnKindFilter filter = SpawnKindFilter::All);
+  /**
+   * Pure, non-mutating parse of a spawns XML file.
+   * Delegates to SpawnCodecRegistry (<spawns>, <monsters>, <npcs>).
+   */
+  [[nodiscard]] static ParsedSpawnFile
+  parseFile(const std::filesystem::path &path,
+            SpawnKindFilter filter = SpawnKindFilter::All);
 
-    /**
-     * Construct a Domain::Spawn from parsed spawn header values.
-     */
-    [[nodiscard]] static Domain::Spawn
-    makeSpawn(const Domain::Position& pos,
-              int32_t radius,
-              Domain::SpawnKind kind) noexcept;
+  [[nodiscard]] static ParsedSpawnFile
+  parseFile(const std::filesystem::path &path, const SpawnReadOptions &options);
 
-    /**
-     * Merge incoming spawn kinds and per-kind radii into existing.
-     * Returns true iff any field of existing changed.
-     */
-    [[nodiscard]] static bool
-    mergeSpawnData(Domain::Spawn& existing,
-                   const Domain::Spawn& incoming) noexcept;
+  [[nodiscard]] static Domain::Spawn
+  makeSpawn(const Domain::Position &pos, int32_t radius,
+            Domain::SpawnKind kind) noexcept;
 
-    /**
-     * Expand activeSpawn radius (clamped to Config::Spawn::MAX_RADIUS) to
-     * cover a creature at creaturePos relative to spawnPos.
-     * Returns true iff radius or npc_radius actually grew.
-     */
-    [[nodiscard]] static bool
-    expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
-                                 const Domain::Position& spawnPos,
-                                 const Domain::Position& creaturePos,
-                                 bool isNpc,
-                                 bool npcSplitContext) noexcept;
+  [[nodiscard]] static bool
+  mergeSpawnData(Domain::Spawn &existing,
+                 const Domain::Spawn &incoming) noexcept;
 
-    /**
-     * Returns true iff existing already matches candidate on its primary
-     * variant or in existing.alternatives (name, weight, spawn_time, direction).
-     */
-    [[nodiscard]] static bool
-    hasCreatureVariant(const Domain::Creature& existing,
-                       const Domain::CreatureAlternative& candidate) noexcept;
+  [[nodiscard]] static bool
+  expandSpawnRadiusForCreature(Domain::Spawn &activeSpawn,
+                               const Domain::Position &spawnPos,
+                               const Domain::Position &creaturePos, bool isNpc,
+                               bool npcSplitContext) noexcept;
 
-    /**
-     * Appends candidate to target.alternatives iff no identical
-     * (name, weight, spawn_time, direction) variant already exists on target.
-     * Returns true iff candidate was appended.
-     */
-    [[nodiscard]] static bool
-    appendUniqueCreatureAlternative(Domain::Creature& target,
-                                    const Domain::CreatureAlternative& candidate);
+  [[nodiscard]] static bool
+  hasCreatureVariant(const Domain::Creature &existing,
+                     const Domain::CreatureAlternative &candidate) noexcept;
 
-    /**
-     * Reads spawns from XML and populates the map.
-     * Supports <spawns>/<spawn>, <monsters>/<monster>, and <npcs>/<npc>.
-     */
-    static Result read(const std::filesystem::path& path,
-                       Domain::ChunkedMap& map,
-                       SpawnKindFilter filter = SpawnKindFilter::All);
+  [[nodiscard]] static bool
+  appendUniqueCreatureAlternative(Domain::Creature &target,
+                                  const Domain::CreatureAlternative &candidate);
+
+  /**
+   * Reads spawns from XML and populates the map using SpawnCodecRegistry.
+   */
+  static Result read(const std::filesystem::path &path,
+                     Domain::ChunkedMap &map,
+                     SpawnKindFilter filter = SpawnKindFilter::All);
+
+  static Result read(const std::filesystem::path &path,
+                     Domain::ChunkedMap &map, const SpawnReadOptions &options);
 };
 
 } // namespace IO

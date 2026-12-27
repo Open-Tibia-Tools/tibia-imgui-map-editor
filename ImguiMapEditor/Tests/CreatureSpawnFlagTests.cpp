@@ -379,7 +379,7 @@ void testSpawnBrushDragCountAndXml() {
   }
   require(verifiedCount, "local spawn missing from collector");
 
-  // SpawnXmlReader: clamp radius > 30, spawntime 0 -> 60, auto-expand radius
+  // SpawnXmlReader: preserve radius > 30 (P1-14), spawntime 0 -> 60, auto-expand radius
   Domain::ChunkedMap xmlMap;
   for (int x = 100; x <= 110; ++x) {
     xmlMap.getOrCreateTile({x, 100, 7});
@@ -401,8 +401,8 @@ void testSpawnBrushDragCountAndXml() {
   require(xmlMap.getTile({105, 100, 7})->getCreature() &&
               xmlMap.getTile({105, 100, 7})->getCreature()->spawn_time == 60,
           "SpawnXmlReader did not fall back spawntime=0 to 60");
-  require(xmlMap.getTile({110, 100, 7})->getSpawn()->radius == 30,
-          "SpawnXmlReader did not clamp radius=99 to 30");
+  require(xmlMap.getTile({110, 100, 7})->getSpawn()->radius == 99,
+          "SpawnXmlReader must preserve radius=99 without clamping to 30 (P1-14)");
 
   // SpawnXmlWriter uses tile->getPosition() even if spawn->position is stale
   Domain::ChunkedMap writeMap;
