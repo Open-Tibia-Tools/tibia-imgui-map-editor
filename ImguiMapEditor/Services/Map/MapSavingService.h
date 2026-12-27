@@ -62,6 +62,7 @@ struct ConvertedCopyOptions {
   uint32_t target_items_minor = 0;
   const Domain::ClientVersion *client_version = nullptr;
   IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
+  bool remap_fluid_subtypes = false;
 };
 
 /**
@@ -155,6 +156,7 @@ private:
     std::optional<uint32_t> items_major;
     std::optional<uint32_t> items_minor;
     IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
+    bool remap_fluid_subtypes = false;
   };
 
   MapSaveResult saveImpl(const std::filesystem::path &path,

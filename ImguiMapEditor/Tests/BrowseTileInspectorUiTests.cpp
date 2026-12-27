@@ -13,6 +13,7 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/BrowseTileController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
+#include "Presentation/Dialogs/EntityPropertyEditModel.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/AppSettings.h"
 #include "Services/Properties/PropertyTypes.h"
@@ -25,6 +26,7 @@
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
+#include "UI/Windows/BrowseTile/TileEntityInspector.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -564,12 +566,128 @@ void testInlineSpawnRosterInBrowseTile() {
           "inline Trash button deletes creature keeping Spawn focused");
 }
 
+void testCanaryV5PodiumLookTypeExAndFluidCapabilities() {
+  PropertiesTestFixture fx;
+  {
+    ItemType podium;
+    podium.server_id = 35100;
+    podium.client_id = 35100;
+    podium.name = "podium of vigour";
+    podium.item_type = ItemTypeEnum::Podium;
+    fx.addItemTypeIfMissing(std::move(podium));
+
+    ItemType vial;
+    vial.server_id = 2006;
+    vial.client_id = 2006;
+    vial.name = "vial";
+    vial.group = ItemGroup::Fluid;
+    fx.addItemTypeIfMissing(std::move(vial));
+
+    ItemType classified;
+    classified.server_id = 39150;
+    classified.client_id = 39150;
+    classified.name = "classified blade";
+    classified.flags = ItemFlag::Pickupable;
+    classified.classification = 4;
+    fx.addItemTypeIfMissing(std::move(classified));
+    fx.cd.rebuildItemIndexes();
+  }
+
+  ChunkedMap canary_map;
+  canary_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  canary_map.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V5,
+      .compress_gzip = false,
+      .use_attribute_map = true,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
+      .zone_system_id = std::string(ZoneSystems::kCanary),
+      .fluid_mapping = FluidMapping::Srv,
+  });
+
+  const Position pos{15, 15, 7};
+  Tile *tile = canary_map.getOrCreateTile(pos);
+  tile->setGround(fx.makeItem(100));
+
+  auto pod = fx.makeItem(35100);
+  pod->setPodiumData(PodiumData{.direction = 2u, .look_type_ex = 35105u});
+  Item *pod_ptr = pod.get();
+  tile->addItem(std::move(pod));
+  const uint64_t pod_id = pod_ptr->getInstanceId();
+
+  auto vial = fx.makeItem(2006, 5);
+  Item *vial_ptr = vial.get();
+  tile->addItem(std::move(vial));
+  const uint64_t vial_id = vial_ptr->getInstanceId();
+
+  auto blade = fx.makeItem(39150);
+  Item *blade_ptr = blade.get();
+  tile->addItem(std::move(blade));
+  const uint64_t blade_id = blade_ptr->getInstanceId();
+
+  auto bp = fx.makeItem(1988);
+  Item *bp_ptr = bp.get();
+  tile->addItem(std::move(bp));
+  auto nested_pod = fx.makeItem(35100);
+  nested_pod->setPodiumData(PodiumData{.direction = 2u, .look_type_ex = 35105u});
+  Item *nested_pod_ptr = nested_pod.get();
+  tile->addContainerItem(*bp_ptr, std::move(nested_pod));
+  const uint64_t nested_pod_id = nested_pod_ptr->getInstanceId();
+
+  EntityPropertyEditModel model;
+  require(model.loadTarget({PropertyTargetKind::Item, pos, pod_id}, canary_map,
+                           &fx.cd, &fx.brushes) &&
+              model.getActiveItemCapabilities().is_podium &&
+              model.getActiveItemCapabilities().podium_supports_look_type_ex &&
+              model.getItemEdit().podium.has_value() &&
+              model.getItemEdit().podium->look_type_ex == 35105u,
+          "EntityPropertyEditModel must enable Podium & LookTypeEx on Canary OTBM v5 with AttributeMap");
+
+  require(model.loadTarget({PropertyTargetKind::Item, pos, vial_id}, canary_map,
+                           &fx.cd, &fx.brushes) &&
+              model.getActiveItemCapabilities().is_fluid_container &&
+              model.getActiveItemCapabilities().fluid_mapping == FluidMapping::Srv,
+          "EntityPropertyEditModel must propagate map FormatProfile FluidMapping");
+
+  require(model.loadTarget({PropertyTargetKind::Item, pos, blade_id}, canary_map,
+                           &fx.cd, &fx.brushes) &&
+              model.getActiveItemCapabilities().supports_tier,
+          "EntityPropertyEditModel must enable Tier on Canary OTBM v5 with AttributeMap");
+
+  PropertyTarget nested_target{PropertyTargetKind::Item, pos, nested_pod_id};
+  nested_target.container_path.push_back(bp_ptr->getInstanceId());
+  require(model.loadTarget(nested_target, canary_map, &fx.cd, &fx.brushes) &&
+              model.getActiveItemCapabilities().is_podium &&
+              model.getActiveItemCapabilities().podium_supports_look_type_ex,
+          "ContainerSessionActions must enable Podium & LookTypeEx for nested items on Canary OTBM v5");
+
+  UI::BrowseTile::TileEntityInspector inspector;
+  const UI::BrowseTile::TileEntityInspector::Context ictx{
+      .map = &canary_map,
+      .tile = tile,
+      .client_data = &fx.cd,
+      .brushes = &fx.brushes,
+      .map_mutation_epoch = 1u,
+  };
+  inspector.sync({PropertyTargetKind::Item, pos, pod_id}, ictx, true);
+  require(inspector.getItemCapabilities().is_podium &&
+              inspector.getItemCapabilities().podium_supports_look_type_ex,
+          "TileEntityInspector must enable Podium & LookTypeEx on Canary OTBM v5 with AttributeMap");
+
+  inspector.sync({PropertyTargetKind::Item, pos, vial_id}, ictx, true);
+  require(inspector.getItemCapabilities().is_fluid_container &&
+              inspector.getItemCapabilities().fluid_mapping == FluidMapping::Srv,
+          "TileEntityInspector must propagate map FormatProfile FluidMapping");
+}
+
 } // namespace
 
 int main() {
   try {
     testSelectionSyncPpmInlineControlsAndContainerQuickAdd();
     testInlineSpawnRosterInBrowseTile();
+    testCanaryV5PodiumLookTypeExAndFluidCapabilities();
     std::cout << "BrowseTileInspectorUiTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

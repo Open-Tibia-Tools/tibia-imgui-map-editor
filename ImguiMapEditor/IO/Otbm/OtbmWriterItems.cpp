@@ -1,5 +1,7 @@
 #include "OtbmWriterInternal.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include <algorithm>
@@ -181,10 +183,21 @@ void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
                          ConversionContext &ctx) {
   const EffectiveFormatRules &rules = ctx.rules;
   const auto *item_type = item.getType();
-  const uint16_t subtype = item.getCount();
+  if (!item_type && ctx.client_data) {
+    item_type = (ctx.mode == OtbmConversionMode::ToServer)
+                    ? ctx.client_data->getItemTypeByClientId(item.getServerId())
+                    : ctx.client_data->getItemTypeByServerId(item.getServerId());
+  }
+  uint16_t subtype = item.getCount();
   const bool is_stackable = item_type && item_type->isStackable();
   const bool is_splash = item_type && item_type->isSplash();
   const bool is_fluid = item_type && item_type->isFluidContainer();
+  if ((is_splash || is_fluid) && ctx.fluid_remap.has_value() &&
+      ctx.fluid_remap->from != ctx.fluid_remap->to &&
+      subtype != Domain::LIQUID_NONE) {
+    subtype = Domain::translateFluidId(subtype, ctx.fluid_remap->from,
+                                       ctx.fluid_remap->to);
+  }
 
   if (version == OtbmVersion::V1 && (is_stackable || is_splash || is_fluid)) {
     if (!rules.supports_v1_inline_count) {

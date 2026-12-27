@@ -26,6 +26,7 @@ struct ConversionContext {
     const IZoneCodec* active_zone_codec = nullptr;
     const Domain::IZoneStore* zone_store = nullptr;
     Domain::EffectiveFormatRules rules;
+    std::optional<OtbmFluidRemapOptions> fluid_remap;
     OtbmWriteDiagnostics diagnostics;
     size_t items_converted = 0;
     size_t items_skipped = 0;

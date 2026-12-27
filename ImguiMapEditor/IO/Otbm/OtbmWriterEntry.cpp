@@ -478,6 +478,7 @@ OtbmWriteResult OtbmWriter::write(
     ConversionContext ctx;
     ctx.mode = conversion_mode;
     ctx.client_data = client_data;
+    ctx.fluid_remap = options.fluid_remap;
     ctx.rules = options.rules.has_value()
                     ? *options.rules
                     : Domain::resolveFormatRules(
@@ -486,23 +487,15 @@ OtbmWriteResult OtbmWriter::write(
                               map.getVersion().items_major_version),
                           options.items_minor_override.value_or(
                               map.getVersion().items_minor_version));
-    if (options.zone_system_id_override.has_value()) {
-        const auto& target_zone_id = *options.zone_system_id_override;
-        if (!target_zone_id.empty() && effective_codecs) {
-            ctx.active_zone_codec = effective_codecs->find(target_zone_id);
-            if (map.getZoneStore() &&
-                map.getZoneStore()->systemId() == target_zone_id) {
-                ctx.zone_store = map.getZoneStore();
-            }
-        }
-    } else {
-        ctx.zone_store = map.getZoneStore();
-        if (ctx.zone_store && effective_codecs) {
-            ctx.active_zone_codec =
-                effective_codecs->find(ctx.zone_store->systemId());
-        } else if (map.getFormatProfile().hasZones() && effective_codecs) {
-            ctx.active_zone_codec =
-                effective_codecs->find(map.getFormatProfile().zone_system_id);
+    const Domain::ZoneSystemId& target_zone_id =
+        options.zone_system_id_override.has_value()
+            ? *options.zone_system_id_override
+            : map.getFormatProfile().zone_system_id;
+    if (!target_zone_id.empty() && effective_codecs) {
+        ctx.active_zone_codec = effective_codecs->find(target_zone_id);
+        if (map.getZoneStore() &&
+            map.getZoneStore()->systemId() == target_zone_id) {
+            ctx.zone_store = map.getZoneStore();
         }
     }
 

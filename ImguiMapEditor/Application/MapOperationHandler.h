@@ -84,7 +84,8 @@ public:
   void handleSaveAsMap();   // Save as dialog
   void handleSaveAllMaps(); // Saves all open maps
   void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
-                               uint32_t items_major, uint32_t items_minor);
+                               uint32_t items_major, uint32_t items_minor,
+                               bool remap_fluid_subtypes = false);
   void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
                            bool ignore_signatures = false,
                            bool skip_compat_check = false);

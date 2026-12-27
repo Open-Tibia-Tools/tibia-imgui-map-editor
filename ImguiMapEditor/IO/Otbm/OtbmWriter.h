@@ -62,6 +62,11 @@ struct OtbmWriteDiagnostics {
     size_t omitted_disallowed_zone_tiles = 0;
 };
 
+struct OtbmFluidRemapOptions {
+    Domain::FluidMapping from = Domain::FluidMapping::Tfs;
+    Domain::FluidMapping to = Domain::FluidMapping::Tfs;
+};
+
 /**
  * Optional configuration for OTBM writing
  */
@@ -77,6 +82,7 @@ struct OtbmWriteOptions {
     std::optional<uint32_t> items_minor_override;
     std::optional<bool> split_spawns_override;
     std::optional<Domain::ZoneSystemId> zone_system_id_override;
+    std::optional<OtbmFluidRemapOptions> fluid_remap;
 };
 
 /**

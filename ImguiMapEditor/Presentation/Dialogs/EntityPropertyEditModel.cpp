@@ -26,7 +26,7 @@ resolveCaps(const Domain::Item &item, const Domain::Tile *tile,
             const Domain::ChunkedMap &map, const Services::ClientDataService *cd,
             const Brushes::BrushRegistry *brushes) {
   return PropertyCapabilityResolver::resolveItemCapabilities(
-      item, tile, resolveItemStore(cd), map.getVersion(), brushes);
+      item, tile, resolveItemStore(cd), map, brushes);
 }
 
 } // namespace

@@ -549,6 +549,7 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   auto pod = fx.makeItem(35100);
   pod->setPodiumData(PodiumData{.direction = 2u, .look_type_ex = 35105u});
   t_canary->addItem(std::move(pod));
+  t_canary->addItem(fx.makeItem(2006, 5)); // Canary Blood = 5 -> TFS Blood = 2
 
   ClientVersion canary_cv(1u, 1525u, "Canary 15.25", 0u);
   canary_cv.setDataSource(ItemDataSource::Protobuf);
@@ -558,17 +559,19 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   MapPropertiesController ctrl;
   bool workspace_locked = false;
   int convert_calls = 0;
+  bool converted_remap_fluid = false;
   MapFormatProfile converted_profile{};
   uint32_t converted_major = 0u, converted_minor = 0u;
   ctrl.setClientVersionProvider([&]() { return &canary_cv; });
   ctrl.setDetectedFluidMappingProvider([]() { return std::optional<FluidMapping>(FluidMapping::Canary); });
   ctrl.setWorkspaceIntentLockedProvider([&]() { return workspace_locked; });
   ctrl.setSaveConvertedCopyCallback(
-      [&](const MapFormatProfile &p, uint32_t maj, uint32_t min) {
+      [&](const MapFormatProfile &p, uint32_t maj, uint32_t min, bool remap_fluid) {
         ++convert_calls;
         converted_profile = p;
         converted_major = maj;
         converted_minor = min;
+        converted_remap_fluid = remap_fluid;
       });
 
   auto stepCanary = [&]() {
@@ -628,14 +631,19 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
               dlg.getFormatChangeAnalysis().workspace_tab_conflict,
           "ADR-05: changing spawn_mode while workspace locked triggers requiresConvertedCopy");
 
-  // Switch ServerFamily Canary -> TFS -> ID-space change swaps CTA to [Save Converted Copy...]
+  // Switch ServerFamily Canary -> TFS (8.60 items 3.20) -> ID-space change + cross-family client guard + remap_fluid
   workspace_locked = false;
   MapPropertiesPanel::applyServerFamilySelection(dlg.getEditMutable(),
                                                  ServerFamily::Tfs);
+  dlg.getEditMutable().items_major = 3u;
+  dlg.getEditMutable().items_minor = 20u;
   stepCanary();
   require(dlg.requiresConvertedCopy() &&
-              dlg.getFormatChangeAnalysis().id_space_changed,
-          "Switching Canary -> TFS triggers id_space_changed & requiresConvertedCopy");
+              dlg.getFormatChangeAnalysis().id_space_changed &&
+              dlg.getFormatChangeAnalysis().lossy_podium_count >= 1u &&
+              dlg.getFormatChangeAnalysis().fluid_item_count >= 1u,
+          "Switching Canary 15.25 -> TFS 8.60 (3.20) blocks in-place, flags podium loss, and counts remappable fluids");
+  dlg.setRemapFluidSubtypes(true);
 
   // Click [Save Converted Copy...] (left button in Pattern A [Save Converted Copy...] [Cancel])
   dlg_win = findWindowContaining("Map Properties");
@@ -649,8 +657,10 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   clickScreenPos(stepCanary, conv_x, conv_y);
   require(!ctrl.isOpen() && convert_calls == 1 &&
               converted_profile.server_family == ServerFamily::Tfs &&
+              converted_major == 3u && converted_minor == 20u &&
+              converted_remap_fluid &&
               canary_map.getFormatProfile().server_family == ServerFamily::Canary,
-          "Save Converted Copy CTA invokes callback with proposed profile without mutating live map");
+          "Save Converted Copy CTA propagates proposed profile, items version & remap_fluid_subtypes without mutating live map");
 
   // 4. Optional fluid subtype remap + Undo/Redo (P0-07 + MapPropertiesSnapshot)
   ChunkedMap fluid_map;

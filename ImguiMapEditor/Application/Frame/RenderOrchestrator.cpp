@@ -430,6 +430,11 @@ void RenderOrchestrator::renderDialogs(
         if (ctx.on_request_close_tab)
           ctx.on_request_close_tab(ctx.get_active_tab_index());
       }
+    } else {
+      *ctx.pending_close_all = false;
+      if (ctx.version_manager) {
+        ctx.version_manager->clearPendingSwitchTarget();
+      }
     }
     break;
   }

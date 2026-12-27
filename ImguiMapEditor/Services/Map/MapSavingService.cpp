@@ -1,5 +1,6 @@
 #include "MapSavingService.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
 #include "Domain/OtbmVersion.h"
 #include "Domain/Tile.h"
 #include "IO/AtomicFile.h"
@@ -144,24 +145,12 @@ PlannedSidecars MapSavingService::planSidecars(
 
   const auto *raw_zone_store = map.getZoneStore();
   const Domain::IZoneStore *zone_store = nullptr;
-  if (options.profile_override) {
-    if (effective_profile.hasZones() && zone_codecs) {
-      plan.active_zone_codec =
-          zone_codecs->find(effective_profile.zone_system_id);
-      if (raw_zone_store &&
-          raw_zone_store->systemId() == effective_profile.zone_system_id) {
-        zone_store = raw_zone_store;
-      }
-    }
-  } else {
-    zone_store = raw_zone_store;
-    if (zone_codecs) {
-      if (zone_store) {
-        plan.active_zone_codec = zone_codecs->find(zone_store->systemId());
-      } else if (effective_profile.hasZones()) {
-        plan.active_zone_codec =
-            zone_codecs->find(effective_profile.zone_system_id);
-      }
+  if (effective_profile.hasZones() && zone_codecs) {
+    plan.active_zone_codec =
+        zone_codecs->find(effective_profile.zone_system_id);
+    if (raw_zone_store &&
+        raw_zone_store->systemId() == effective_profile.zone_system_id) {
+      zone_store = raw_zone_store;
     }
   }
 
@@ -330,8 +319,14 @@ MapSaveResult MapSavingService::saveConvertedCopy(
   const IO::ZoneCodecRegistry *effective_codecs =
       zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
 
+  const Domain::ClientVersion *effective_client =
+      (options.client_version &&
+       Domain::inferServerFamily(options.client_version->getDataSource()) ==
+           options.target_profile.server_family)
+          ? options.client_version
+          : nullptr;
   const Domain::EffectiveFormatRules base_rules = Domain::resolveFormatRules(
-      options.target_profile, options.client_version,
+      options.target_profile, effective_client,
       options.target_items_major, options.target_items_minor);
   const uint32_t eff_major =
       (options.target_items_major == 0u && options.target_items_minor == 0u)
@@ -342,7 +337,7 @@ MapSaveResult MapSavingService::saveConvertedCopy(
           ? base_rules.default_items_minor
           : options.target_items_minor;
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      options.target_profile, options.client_version, eff_major, eff_minor);
+      options.target_profile, effective_client, eff_major, eff_minor);
 
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
@@ -360,6 +355,7 @@ MapSaveResult MapSavingService::saveConvertedCopy(
       .items_major = eff_major,
       .items_minor = eff_minor,
       .conversion_mode = options.conversion_mode,
+      .remap_fluid_subtypes = options.remap_fluid_subtypes,
   };
   return saveImpl(path, map, rules, planned, effective_codecs,
                   std::move(progress), overrides);
@@ -418,6 +414,14 @@ MapSaveResult MapSavingService::saveImpl(
         overrides.target_profile->usesSplitSpawns();
     write_options.zone_system_id_override =
         overrides.target_profile->zone_system_id;
+    if (overrides.remap_fluid_subtypes &&
+        map.getFormatProfile().fluid_mapping !=
+            overrides.target_profile->fluid_mapping) {
+      write_options.fluid_remap = IO::OtbmFluidRemapOptions{
+          .from = map.getFormatProfile().fluid_mapping,
+          .to = overrides.target_profile->fluid_mapping,
+      };
+    }
     // Prevent stale source-map sidecar paths from leaking into converted copy.
     write_options.sidecars.house_file =
         planned.write_houses ? planned.house_file : std::string();

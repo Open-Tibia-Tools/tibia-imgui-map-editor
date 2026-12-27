@@ -303,6 +303,7 @@ public:
     return zone_store_.get();
   }
   void setZoneStore(std::unique_ptr<IZoneStore> store);
+  void ensureZoneStoreForProfile();
   [[nodiscard]] CanaryZoneStore *getCanaryZoneStore() noexcept;
   [[nodiscard]] const CanaryZoneStore *getCanaryZoneStore() const noexcept;
   [[nodiscard]] TfsZoneStore *getTfsZoneStore() noexcept;

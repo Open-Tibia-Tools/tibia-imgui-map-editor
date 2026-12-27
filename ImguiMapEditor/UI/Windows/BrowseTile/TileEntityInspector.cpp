@@ -80,7 +80,7 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
     if (const Domain::Item *item = PropertyPlanner::findItemByInstanceId(
             *ctx.tile, target.instance_id)) {
       const auto live_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-          *item, ctx.tile, resolveStore(ctx.client_data), ctx.map->getVersion(),
+          *item, ctx.tile, resolveStore(ctx.client_data), *ctx.map,
           ctx.brushes);
       const auto live_edit = PropertyPlanner::readItemProperties(*item);
       const bool entity_changed =

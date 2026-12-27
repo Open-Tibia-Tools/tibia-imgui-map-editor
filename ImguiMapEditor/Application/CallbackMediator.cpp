@@ -447,9 +447,11 @@ void CallbackMediator::wireAll(Context &ctx) {
         });
     ctx.map_properties_controller->setSaveConvertedCopyCallback(
         [ops = ctx.map_operations](const Domain::MapFormatProfile &profile,
-                                   uint32_t items_major, uint32_t items_minor) {
+                                   uint32_t items_major, uint32_t items_minor,
+                                   bool remap_fluid_subtypes) {
           if (ops) {
-            ops->handleSaveConvertedCopy(profile, items_major, items_minor);
+            ops->handleSaveConvertedCopy(profile, items_major, items_minor,
+                                         remap_fluid_subtypes);
           }
         });
   }

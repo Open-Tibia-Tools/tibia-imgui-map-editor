@@ -280,9 +280,10 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
     const uint32_t next_minor = plan.supported
                                     ? plan.next_items_minor
                                     : ctx.dialog->getEdit().items_minor;
+    const bool remap_fluid = ctx.dialog->shouldRemapFluidSubtypes();
     clearOpenRefs();
     if (on_save_converted_copy_) {
-      on_save_converted_copy_(proposed, next_major, next_minor);
+      on_save_converted_copy_(proposed, next_major, next_minor, remap_fluid);
     } else if (ctx.show_notifications) {
       showWarning("Save Converted Copy is not wired for this session.", 3000);
     }

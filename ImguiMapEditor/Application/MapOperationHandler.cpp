@@ -175,7 +175,7 @@ void MapOperationHandler::handleSaveAsMap() {
 
 void MapOperationHandler::handleSaveConvertedCopy(
     const Domain::MapFormatProfile &target_profile, uint32_t items_major,
-    uint32_t items_minor) {
+    uint32_t items_minor, bool remap_fluid_subtypes) {
   auto *session = tab_manager_.getActiveSession();
   if (!session || !session->getMap()) {
     notify(NotificationType::Warning, "No active map to convert.");
@@ -223,14 +223,22 @@ void MapOperationHandler::handleSaveConvertedCopy(
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 
+  const Domain::ClientVersion *loaded_cv =
+      version_manager_ ? version_manager_->getLoadedClientSnapshot() : nullptr;
+  const Domain::ClientVersion *target_cv =
+      (loaded_cv &&
+       Domain::inferServerFamily(loaded_cv->getDataSource()) ==
+           target_profile.server_family)
+          ? loaded_cv
+          : nullptr;
+
   const Services::ConvertedCopyOptions copy_opts{
       .target_profile = target_profile,
       .target_items_major = items_major,
       .target_items_minor = items_minor,
-      .client_version =
-          version_manager_ ? version_manager_->getLoadedClientSnapshot()
-                           : nullptr,
+      .client_version = target_cv,
       .conversion_mode = conversion_mode,
+      .remap_fluid_subtypes = remap_fluid_subtypes,
   };
 
   spdlog::info("Saving converted copy ({} OTBM v{}) to: {}",

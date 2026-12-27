@@ -41,7 +41,7 @@ public:
   using SessionID = uint64_t;
   using SaveConvertedCopyCallback = std::function<void(
       const Domain::MapFormatProfile &, uint32_t items_major,
-      uint32_t items_minor)>;
+      uint32_t items_minor, bool remap_fluid_subtypes)>;
   using DetectedFluidMappingProvider =
       std::function<std::optional<Domain::FluidMapping>()>;
   using WorkspaceIntentLockedProvider = std::function<bool()>;

@@ -130,6 +130,7 @@ void applyMapPropertiesSnapshot(ChunkedMap* map,
     map->setZoneFile(snap.zone_file);
     map->setWaypointFile(snap.waypoint_file);
     map->setFormatProfile(snap.format_profile);
+    map->ensureZoneStoreForProfile();
     auto version = map->getVersion();
     version.otbm_version = toRawOtbmVersion(snap.format_profile.otbm_version);
     version.items_major_version = snap.items_major_version;

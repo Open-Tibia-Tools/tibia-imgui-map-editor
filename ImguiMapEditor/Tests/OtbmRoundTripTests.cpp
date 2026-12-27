@@ -1,12 +1,16 @@
 #include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Tile.h"
+#include "Domain/Zones/TfsZoneStore.h"
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
+#include "Services/Properties/MapPropertyService.h"
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -436,7 +440,20 @@ void testSaveConvertedCopyRoundTrip() {
     sign.client_id = 3200;
     sign.name = "sign";
 
-    client_data.getMutableItemDefinitionStore().setItems({grass, sign});
+    ItemType vial;
+    vial.server_id = 2006;
+    vial.client_id = 2874;
+    vial.group = MapEditor::Domain::ItemGroup::Fluid;
+    vial.name = "vial";
+
+    ItemType podium;
+    podium.server_id = 35100;
+    podium.client_id = 35100;
+    podium.item_type = MapEditor::Domain::ItemTypeEnum::Podium;
+    podium.name = "podium";
+
+    client_data.getMutableItemDefinitionStore().setItems(
+        {grass, sign, vial, podium});
   }
 
   ChunkedMap source_map;
@@ -471,6 +488,9 @@ void testSaveConvertedCopyRoundTrip() {
   sign_item->setType(client_data.getItemTypeByServerId(200));
   sign_item->setDescription("Preserved in Canary AttrMap");
   tile->addItem(std::move(sign_item));
+  auto vial_item = std::make_unique<Item>(2006, 2); // TFS Blood = 2 -> Canary Blood = 5
+  vial_item->setType(client_data.getItemTypeByServerId(2006));
+  tile->addItem(std::move(vial_item));
 
   MapFormatProfile target_profile;
   target_profile.server_family = ServerFamily::Canary;
@@ -480,6 +500,7 @@ void testSaveConvertedCopyRoundTrip() {
   target_profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
   target_profile.spawn_codec_id =
       std::string(MapEditor::Domain::SpawnCodecs::kCanarySplit);
+  target_profile.fluid_mapping = MapEditor::Domain::FluidMapping::Canary;
 
   const fs::path converted_path = tempDir / "converted_canary.otbm";
   MapSavingService saver(&client_data);
@@ -491,14 +512,15 @@ void testSaveConvertedCopyRoundTrip() {
           .target_items_minor = 4,
           .conversion_mode = MapSavingService::resolveConversionMode(
               src_profile.server_family, target_profile.server_family),
+          .remap_fluid_subtypes = true,
       });
   require(save_res.success, "saveConvertedCopy failed");
-  require(save_res.items_converted >= 2,
-          "saveConvertedCopy should convert ground + sign IDs");
+  require(save_res.items_converted >= 3,
+          "saveConvertedCopy should convert ground + sign + vial IDs");
   require(save_res.items_skipped == 0,
           "saveConvertedCopy should not skip mapped items");
 
-  // Source map must remain completely untouched.
+  // Source map must remain completely untouched (including fluid subtype = 2).
   require(source_map.getFormatProfile().server_family == ServerFamily::Tfs,
           "Source map family was mutated");
   require(!source_map.isCompressed(), "Source map GZIP flag was mutated");
@@ -509,6 +531,8 @@ void testSaveConvertedCopyRoundTrip() {
   require(source_map.getTile(Position{10, 10, 7})->getGround()->getServerId() ==
               100,
           "Source map ground ID was mutated");
+  require(source_map.getTile(Position{10, 10, 7})->getItem(1)->getSubtype() == 2,
+          "Source map fluid subtype was mutated during converted copy");
 
   // Fresh sidecar filenames derived from output stem, never clobbering source.
   require(fs::exists(tempDir / "converted_canary-house.xml"),
@@ -516,7 +540,7 @@ void testSaveConvertedCopyRoundTrip() {
   require(!fs::exists(tempDir / "original-house.xml"),
           "Converted copy leaked source house sidecar name");
 
-  // Verify written OTBM header, compression, converted IDs, and AttrMap desc.
+  // Verify written OTBM header, compression, converted IDs, AttrMap desc & remapped fluid.
   ItemDefinitionStore canary_store;
   {
     ItemType c_grass;
@@ -526,7 +550,11 @@ void testSaveConvertedCopyRoundTrip() {
     ItemType c_sign;
     c_sign.server_id = 3200;
     c_sign.client_id = 3200;
-    canary_store.setItems({c_grass, c_sign});
+    ItemType c_vial;
+    c_vial.server_id = 2874;
+    c_vial.client_id = 2874;
+    c_vial.group = MapEditor::Domain::ItemGroup::Fluid;
+    canary_store.setItems({c_grass, c_sign, c_vial});
   }
   MapEditor::IO::OtbmReadOptions read_opts;
   read_opts.client_data = &canary_store;
@@ -550,12 +578,118 @@ void testSaveConvertedCopyRoundTrip() {
   require(out_tile && out_tile->getGround() &&
               out_tile->getGround()->getServerId() == 3100,
           "Converted ground ID mismatch");
-  require(out_tile->getItemCount() == 1 &&
-              out_tile->getItem(0)->getServerId() == 3200,
-          "Converted item ID mismatch");
+  require(out_tile->getItemCount() == 2 &&
+              out_tile->getItem(0)->getServerId() == 3200 &&
+              out_tile->getItem(1)->getServerId() == 2874,
+          "Converted item IDs mismatch");
   require(out_tile->getItem(0)->getDescription() ==
               "Preserved in Canary AttrMap",
           "Converted item AttributeMap desc not preserved");
+  const uint16_t expected_canary_blood = MapEditor::Domain::translateFluidId(
+      2u, MapEditor::Domain::FluidMapping::Tfs,
+      MapEditor::Domain::FluidMapping::Canary);
+  require(out_tile->getItem(1)->getSubtype() == expected_canary_blood,
+          "Converted copy did not remap fluid subtype on-the-fly");
+
+  // Cross-family ClientVersion guard: Canary 15.25 client must NOT leak
+  // client_ver=1525 >= 1097 into a TFS 8.60 (items 3.20) converted copy.
+  MapEditor::Domain::ClientVersion canary_cv(1u, 1525u, "Canary 15.25", 0u);
+  canary_cv.setDataSource(MapEditor::Domain::ItemDataSource::Protobuf);
+  ChunkedMap canary_src;
+  canary_src.createNew(32, 32, 1525,
+                       MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  canary_src.setFormatProfile(target_profile);
+  auto *ct = canary_src.getOrCreateTile(Position{5, 5, 7});
+  auto c_ground = std::make_unique<Item>(3100);
+  c_ground->setType(canary_store.getItemTypeByServerId(3100));
+  ct->setGround(std::move(c_ground));
+  auto c_pod = std::make_unique<Item>(35100);
+  c_pod->setType(client_data.getItemTypeByServerId(35100));
+  c_pod->setPodiumData(MapEditor::Domain::PodiumData{
+      .direction = 2u, .look_type = 128u, .look_type_ex = 35105u});
+  ct->addItem(std::move(c_pod));
+
+  MapFormatProfile tfs860_profile;
+  tfs860_profile.server_family = ServerFamily::Tfs;
+  tfs860_profile.otbm_version = OtbmVersion::V3;
+  const fs::path tfs860_path = tempDir / "converted_tfs860.otbm";
+  const auto tfs860_res = saver.saveConvertedCopy(
+      tfs860_path, canary_src,
+      ConvertedCopyOptions{
+          .target_profile = tfs860_profile,
+          .target_items_major = 3,
+          .target_items_minor = 20,
+          .client_version = &canary_cv,
+          .conversion_mode = OtbmConversionMode::ToServer,
+      });
+  require(tfs860_res.success &&
+              tfs860_res.diagnostics.omitted_incompatible_item_attrs >= 1u,
+          "TFS 8.60 converted copy must omit PodiumOutfit (40) even with Canary 15.25 ClientVersion");
+  const auto tfs860_read = OtbmReader::read(tfs860_path, &client_data.getItemDefinitionStore());
+  require(tfs860_read.success && tfs860_read.map != nullptr &&
+              tfs860_read.map->getTile(Position{5, 5, 7}) != nullptr &&
+              tfs860_read.map->getTile(Position{5, 5, 7})->getItemCount() == 1 &&
+              !tfs860_read.map->getTile(Position{5, 5, 7})->getItem(0)->hasPodiumOutfit(),
+          "TFS 8.60 converted copy must not contain PodiumOutfit on disk");
+
+  // Zone-system enable -> paint -> disable -> save (omits zones) -> Undo (restores zones)
+  ChunkedMap zmap;
+  zmap.createNew(32, 32, 1098,
+                 MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3), 3, 57);
+  zmap.setFormatProfile(src_profile);
+  zmap.getOrCreateTile(Position{6, 6, 7})->setGround(std::make_unique<Item>(100));
+  require(zmap.getZoneStore() == nullptr, "TFS map without zones starts with null store");
+
+  MapEditor::Domain::History::HistoryManager hist;
+  auto enable_edit =
+      MapEditor::Services::Properties::MapPropertyService::readMapProperties(zmap);
+  enable_edit.zone_system_id = std::string(MapEditor::Domain::ZoneSystems::kTfs);
+  const auto enable_plan =
+      MapEditor::Services::Properties::MapPropertyService::planMapProperties(
+          zmap, enable_edit);
+  require(MapEditor::Services::Properties::MapPropertyService::applyMapProperties(
+              zmap, &hist, enable_plan) &&
+              zmap.getTfsZoneStore() != nullptr,
+          "Enabling TFS zones in MapProperties must instantiate TfsZoneStore");
+  zmap.getTfsZoneStore()->addZoneId(Position{6, 6, 7}, 7u);
+
+  auto disable_edit =
+      MapEditor::Services::Properties::MapPropertyService::readMapProperties(zmap);
+  disable_edit.zone_system_id.clear();
+  const auto disable_plan =
+      MapEditor::Services::Properties::MapPropertyService::planMapProperties(
+          zmap, disable_edit);
+  require(MapEditor::Services::Properties::MapPropertyService::applyMapProperties(
+              zmap, &hist, disable_plan) &&
+              zmap.getTfsZoneStore() != nullptr &&
+              !zmap.getTfsZoneStore()->empty(),
+          "Disabling zones must preserve non-empty zone_store_ in memory for Undo");
+
+  const fs::path disabled_zones_path = tempDir / "disabled_zones.otbm";
+  const auto disabled_save = saver.save(disabled_zones_path, zmap);
+  require(disabled_save.success, "Saving map with disabled zones failed");
+  const auto disabled_read = OtbmReader::read(
+      disabled_zones_path, &client_data.getItemDefinitionStore());
+  require(disabled_read.success && disabled_read.map != nullptr &&
+              (disabled_read.map->getTfsZoneStore() == nullptr ||
+               !disabled_read.map->getTfsZoneStore()->hasDataAt(Position{6, 6, 7})),
+          "MapSavingService::save must omit disabled zones on disk");
+
+  require(!hist.undo(&zmap, &client_data.getItemDefinitionStore(), nullptr).empty() &&
+              zmap.getFormatProfile().zone_system_id ==
+                  MapEditor::Domain::ZoneSystems::kTfs &&
+              zmap.getTfsZoneStore() != nullptr &&
+              zmap.getTfsZoneStore()->hasDataAt(Position{6, 6, 7}),
+          "Undo after disabling zones must restore zone_system_id and painted zones");
+  const fs::path restored_zones_path = tempDir / "restored_zones.otbm";
+  require(saver.save(restored_zones_path, zmap).success,
+          "Saving map after Undo zone restore failed");
+  const auto restored_read = OtbmReader::read(
+      restored_zones_path, &client_data.getItemDefinitionStore());
+  require(restored_read.success && restored_read.map != nullptr &&
+              restored_read.map->getTfsZoneStore() != nullptr &&
+              restored_read.map->getTfsZoneStore()->hasDataAt(Position{6, 6, 7}),
+          "Restored TFS zones must serialize back to disk after Undo");
 
   fs::remove_all(tempDir, ec);
 }

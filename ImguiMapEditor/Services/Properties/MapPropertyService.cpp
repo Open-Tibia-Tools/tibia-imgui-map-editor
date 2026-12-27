@@ -209,6 +209,7 @@ bool applyMapProperties(Domain::ChunkedMap &map,
   map.setZoneFile(plan.zone_file);
   map.setWaypointFile(plan.waypoint_file);
   map.setFormatProfile(plan.next_format_profile);
+  map.ensureZoneStoreForProfile();
 
   auto next_ver = map.getVersion();
   next_ver.otbm_version =

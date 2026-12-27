@@ -360,20 +360,30 @@ FormatChangeAnalysis MapFormatChangeAnalyzer::analyze(
   const uint32_t cur_major = cur_ver.items_major_version;
   const uint32_t cur_minor = cur_ver.items_minor_version;
 
-  const Domain::EffectiveFormatRules next_rules = Domain::resolveFormatRules(
-      proposed_profile, client_version,
-      proposed_items_major > 0u ? proposed_items_major : cur_major,
+  const Domain::ClientVersion *effective_client =
+      (client_version &&
+       Domain::inferServerFamily(client_version->getDataSource()) ==
+           proposed_profile.server_family)
+          ? client_version
+          : nullptr;
+  const bool same_family =
+      current_profile.server_family == proposed_profile.server_family;
+  const uint32_t req_major =
+      proposed_items_major > 0u ? proposed_items_major
+                                : (same_family ? cur_major : 0u);
+  const uint32_t req_minor =
       (proposed_items_major > 0u || proposed_items_minor > 0u)
           ? proposed_items_minor
-          : cur_minor);
+          : (same_family ? cur_minor : 0u);
 
-  const uint32_t eff_next_major = (proposed_items_major > 0u)
-                                      ? proposed_items_major
-                                      : next_rules.default_items_major;
+  const Domain::EffectiveFormatRules next_rules = Domain::resolveFormatRules(
+      proposed_profile, effective_client, req_major, req_minor);
+
+  const uint32_t eff_next_major =
+      req_major > 0u ? req_major : next_rules.default_items_major;
   const uint32_t eff_next_minor =
-      (proposed_items_major > 0u || proposed_items_minor > 0u)
-          ? proposed_items_minor
-          : next_rules.default_items_minor;
+      (req_major > 0u || req_minor > 0u) ? req_minor
+                                         : next_rules.default_items_minor;
 
   out.otbm_version_changed =
       current_profile.otbm_version != proposed_profile.otbm_version;
