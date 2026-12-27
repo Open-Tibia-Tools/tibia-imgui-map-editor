@@ -13,6 +13,7 @@
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "UI/Dialogs/Startup/AvailableClientsPanel.h"
 #include "UI/Dialogs/Startup/RecentMapsPanel.h"
+#include "UI/Dialogs/Startup/SelectedMapPanel.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Panels/NewMapPanel.h"
 #include <algorithm>
@@ -246,6 +247,32 @@ void testNewMapPanel(const fs::path& tmp) {
     require(state.selected_template_index == 42, "applyTemplate index mismatch");
     require(state.otbm_version == 4u, "applyTemplate 15.25 must set raw otbm_version=4 (OTBM 5)");
     require(state.items_major == 4u && state.items_minor == 4u, "applyTemplate items version mismatch");
+    require(state.format_profile.server_family == ServerFamily::Canary &&
+                state.format_profile.use_attribute_map &&
+                state.format_profile.usesSplitSpawns() &&
+                state.format_profile.zone_system_id == ZoneSystems::kCanary &&
+                state.format_profile.fluid_mapping == FluidMapping::Canary,
+            "applyTemplate 15.25 must populate full Canary MapFormatProfile");
+
+    ClientVersion cv1525(7, 1525, "15.25", 4);
+    cv1525.setDataSource(ItemDataSource::Protobuf);
+    cv1525.setOtbMajor(4);
+    cv1525.setMapVersionsSupported({4});
+    NewMapPanel::State cvState;
+    NewMapPanel::applyClientVersion(cvState, cv1525);
+    require(cvState.format_profile == state.format_profile &&
+                cvState.otbm_version == state.otbm_version &&
+                cvState.items_major == state.items_major &&
+                cvState.items_minor == state.items_minor,
+            "applyClientVersion and applyTemplate must resolve identical MapFormatProfile");
+
+    NewMapPanel::applyServerFamily(cvState, ServerFamily::Tfs, &cv1525, nullptr);
+    require(cvState.format_profile.server_family == ServerFamily::Tfs &&
+                !cvState.format_profile.use_attribute_map &&
+                !cvState.format_profile.usesSplitSpawns() &&
+                cvState.format_profile.fluid_mapping == FluidMapping::Tfs &&
+                cvState.items_major == 3u && cvState.items_minor == 57u,
+            "applyServerFamily(Tfs) must switch profile & items defaults cleanly");
 
 #ifdef STARTUP_CONFIG_TESTS_SOURCE_DIR
     const auto templates = ClientVersionPersistence::loadTemplatesFromToml(
@@ -412,6 +439,10 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
                 peeked.zone_file == "synth-zones.xml" &&
                 peeked.house_file == "synth-house.xml",
             "peekSelectedMapInfo sidecar filenames mismatch");
+    require(SelectedMapPanel::formatSummary(peeked) ==
+                "Canary | OTBM v5 | GZIP | Split Spawns",
+            "SelectedMapPanel::formatSummary mismatch: " +
+                SelectedMapPanel::formatSummary(peeked));
 
     // Verify StartupDialog::canLoadNow() gating
     StartupDialog dlg;

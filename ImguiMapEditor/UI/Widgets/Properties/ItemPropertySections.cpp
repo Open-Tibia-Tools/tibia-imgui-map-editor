@@ -9,13 +9,16 @@
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
 #include "UI/Widgets/Properties/CompactItemSummarySections.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "Utils/StackFormat.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <concepts>
 #include <imgui.h>
@@ -72,7 +75,7 @@ void renderCountChargesOrFluidSection(
   if (caps.isFluidOrSplash()) {
     renderLabeledRow("Fluid Type", label_w, [&]() {
       if (inputFluidType("##FluidType", edit.fluid_type,
-                         caps.is_fluid_container)) {
+                         caps.is_fluid_container, caps.fluid_mapping)) {
         res.changed = true;
         res.committed = true;
       }
@@ -229,7 +232,7 @@ void renderTierSection(
                            Services::Properties::kMaxItemTier, commit_mode,
                            {.step = 1,
                             .step_fast = 5,
-                            .tooltip = "Forge upgrade tier (0-255, OTBM v4+)"}));
+                            .tooltip = "Forge upgrade tier (0-255)"}));
   });
 }
 
@@ -317,45 +320,201 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
   res.go_to_teleport |= btns.go_to_destination;
 }
 
+void renderPodiumOmittedNotice(std::string_view reason, bool compact) {
+  if (!compact) {
+    ImGui::TextColored(SC::HeaderText(), "Podium Outfit");
+    ImGui::Spacing();
+  }
+  const ImVec4 accent = SC::WARNING;
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, SC::BadgeBg(accent));
+  ImGui::PushStyleColor(ImGuiCol_Border,
+                        ImVec4(accent.x, accent.y, accent.z, 0.55f));
+  if (ImGui::BeginChild("##PodiumOmittedBanner", ImVec2(-FLT_MIN, 0.0f),
+                        ImGuiChildFlags_Borders |
+                            ImGuiChildFlags_AutoResizeY)) {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::WarningText());
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::TextUnformatted(reason.data(), reason.data() + reason.size());
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleColor(2);
+}
+
+void renderPodiumLookTypeExRow(Domain::PodiumData &working,
+                               PropertyCommitMode commit_mode,
+                               const ItemSectionContext &ctx, float label_w,
+                               bool &out_changed, bool &out_committed) {
+  const float frame_h = ImGui::GetFrameHeight();
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+  const char *lbl = ctx.compact_layout ? "LookTypeEx" : "Item LookTypeEx";
+  renderLabeledRow(lbl, label_w, [&]() {
+    const float avail_w = ImGui::GetContentRegionAvail().x;
+    const float input_w = std::max(72.0f, avail_w - frame_h - sp);
+    int32_t ex_val = static_cast<int32_t>(working.look_type_ex);
+    const auto field = inputIntRange(
+        "##PodiumLookTypeEx", ex_val, 0, Services::Properties::kMaxOutfitLook,
+        commit_mode,
+        {.step = 1,
+         .step_fast = 10,
+         .width = input_w,
+         .tooltip =
+             "Item appearance ID displayed on the podium instead of LookType "
+             "(0 = use outfit LookType; Canary AttributeMap 128)"});
+    if (field.changed || field.committed) {
+      working.look_type_ex = static_cast<uint16_t>(
+          std::clamp<int32_t>(ex_val, 0, Services::Properties::kMaxOutfitLook));
+      out_changed |= field.changed;
+      out_committed |= field.committed;
+    }
+    ImGui::SameLine(0.0f, sp);
+    if (Utils::RenderSquareIconButton(
+            "ClearLookTypeEx", ICON_FA_XMARK,
+            working.look_type_ex == 0u ? "Item LookTypeEx is already 0"
+                                       : "Clear Item LookTypeEx (set to 0)",
+            false, working.look_type_ex == 0u)) {
+      working.look_type_ex = 0u;
+      out_changed = true;
+      out_committed = true;
+    }
+  });
+
+  if (working.look_type_ex > 0u) {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    const Domain::ItemType *ex_type = nullptr;
+    if (ctx.client_data) {
+      ex_type = ctx.client_data->getItemTypeByClientId(working.look_type_ex);
+      if (!ex_type) {
+        ex_type = ctx.client_data->getItemTypeByServerId(working.look_type_ex);
+      }
+    }
+    const float indent_x = ImGui::GetCursorPosX() + label_w;
+    if (ex_type && !ex_type->name.empty()) {
+      ImGui::SetCursorPosX(indent_x);
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+      ImGui::TextUnformatted(ex_type->name.data(),
+                             ex_type->name.data() + ex_type->name.size());
+      ImGui::PopStyleColor();
+    }
+    if (working.look_type_ex == 35105u) {
+      ImGui::SetCursorPosX(indent_x);
+      ImGui::TextColored(
+          SC::InfoText(),
+          ICON_FA_CIRCLE_INFO " Canary remaps Tantugly LookTypeEx 35105 -> 39003.");
+    }
+  }
+}
+
 void renderPodiumSection(
     Services::Properties::ItemPropertyEdit &edit,
-    const ItemSectionContext &ctx, float label_w, ItemSectionResult &res) {
+    const Services::Properties::ItemPropertyCapabilities &caps,
+    PropertyCommitMode commit_mode, const ItemSectionContext &ctx,
+    float label_w, ItemSectionResult &res) {
+  Domain::PodiumData working =
+      edit.podium.value_or(defaultPodiumForCapabilities(caps));
+  bool pod_changed = false;
+  bool pod_committed = false;
+
   if (ctx.compact_layout) {
     renderCompactPodiumSummary(edit, ctx, label_w);
+    renderLabeledRow("Platform", label_w, [&]() {
+      if (ImGui::Checkbox("Show Platform##CompactPodPlatform",
+                          &working.show_platform)) {
+        pod_changed = true;
+        pod_committed = true;
+      }
+    });
+    if (caps.podium_supports_look_type_ex) {
+      renderPodiumLookTypeExRow(working, commit_mode, ctx, label_w, pod_changed,
+                                pod_committed);
+    }
+    if (pod_changed || pod_committed) {
+      edit.podium = working;
+      res.changed |= pod_changed;
+      res.committed |= pod_committed;
+    }
     return;
   }
 
   ImGui::TextColored(SC::HeaderText(), "Podium Outfit");
   ImGui::Spacing();
 
-  if (!ctx.outfit_picker_widget) {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    ImGui::TextColored(SC::MutedText(), "Outfit picker unavailable");
-    return;
+  if (caps.podium_supports_look_type_ex) {
+    renderPodiumLookTypeExRow(working, commit_mode, ctx, label_w, pod_changed,
+                              pod_committed);
+    ImGui::Spacing();
   }
 
-  Domain::PodiumData working = edit.podium.value_or(Domain::PodiumData{});
-  const OutfitPickerContext outfit_ctx{
-      .client_data = ctx.client_data,
-      .sprite_manager = ctx.sprite_manager,
-      .app_settings = ctx.app_settings,
-  };
-  const PodiumOutfitPickerOptions podium_opts{
-      .layout = OutfitPickerLayout::Full,
-      .preview_size = 0.0f,
-      .show_platform_toggle = true,
-      .allow_randomize = true,
-      .warn_otbm5_omitted = false,
-      .id_scope = "ItemPodiumPicker",
-  };
-  if (ctx.outfit_picker_widget->renderPodium(working, outfit_ctx, podium_opts)) {
+  if (ctx.outfit_picker_widget) {
+    const OutfitPickerContext outfit_ctx{
+        .client_data = ctx.client_data,
+        .sprite_manager = ctx.sprite_manager,
+        .app_settings = ctx.app_settings,
+    };
+    const PodiumOutfitPickerOptions podium_opts{
+        .layout = OutfitPickerLayout::Full,
+        .preview_size = 0.0f,
+        .show_platform_toggle = true,
+        .allow_randomize = true,
+        .warn_otbm5_omitted = false,
+        .id_scope = "ItemPodiumPicker",
+    };
+    if (ctx.outfit_picker_widget->renderPodium(working, outfit_ctx,
+                                               podium_opts)) {
+      pod_changed = true;
+      pod_committed = true;
+    }
+  } else {
+    renderLabeledRow("LookType", label_w, [&]() {
+      int32_t lt = static_cast<int32_t>(working.look_type);
+      const auto field = inputIntRange(
+          "##PodiumLookTypeFallback", lt, 0,
+          Services::Properties::kMaxOutfitLook, commit_mode,
+          {.step = 1, .step_fast = 10});
+      if (field.changed || field.committed) {
+        working.look_type = static_cast<uint16_t>(
+            std::clamp<int32_t>(lt, 0, Services::Properties::kMaxOutfitLook));
+        pod_changed |= field.changed;
+        pod_committed |= field.committed;
+      }
+    });
+    renderLabeledRow("Direction", label_w, [&]() {
+      int32_t dir_val = static_cast<int32_t>(working.direction & 3u);
+      if (inputDirectionCombo("##PodiumDirFallback", dir_val)) {
+        working.direction = static_cast<uint8_t>(std::clamp(dir_val, 0, 3));
+        pod_changed = true;
+        pod_committed = true;
+      }
+    });
+    renderLabeledRow("Platform", label_w, [&]() {
+      if (ImGui::Checkbox("Show Platform##PodiumPlatformFallback",
+                          &working.show_platform)) {
+        pod_changed = true;
+        pod_committed = true;
+      }
+    });
+  }
+
+  if (pod_changed || pod_committed) {
     edit.podium = working;
-    res.changed = true;
-    res.committed = true;
+    res.changed |= pod_changed;
+    res.committed |= pod_committed;
   }
 }
 
 } // namespace
+
+Domain::PodiumData defaultPodiumForCapabilities(
+    const Services::Properties::ItemPropertyCapabilities &caps) noexcept {
+  Domain::PodiumData pod{};
+  pod.direction = static_cast<uint8_t>(caps.default_podium_direction & 3u);
+  pod.show_platform = true;
+  return pod;
+}
 
 ItemSectionResult renderItemPropertySections(
     const Domain::Item &item, Services::Properties::ItemPropertyEdit &edit,
@@ -406,7 +565,15 @@ ItemSectionResult renderItemPropertySections(
   if (has_real_door) considerLabel("Door ID");
   if (caps.is_teleport && ctx.compact_layout) considerLabel("Destination");
   if (caps.is_depot) considerLabel("Depot Town");
-  if (caps.is_podium && ctx.compact_layout) considerLabel("Outfit");
+  if (caps.is_podium) {
+    if (ctx.compact_layout) {
+      considerLabel("Outfit");
+      considerLabel("Platform");
+    }
+    if (caps.podium_supports_look_type_ex) {
+      considerLabel(ctx.compact_layout ? "LookTypeEx" : "Item LookTypeEx");
+    }
+  }
   if (has_compact_container) considerLabel("Contents");
   const float label_w =
       std::max(base_label_w,
@@ -483,10 +650,15 @@ ItemSectionResult renderItemPropertySections(
     });
   }
 
+  const bool has_podium_omitted =
+      !caps.is_podium && caps.podium_omitted_by_format &&
+      !caps.podium_omitted_reason.empty();
+
   // 7. Writable / Readable Text
   if (caps.shows_text_section) {
     beginSection();
-    const bool is_last_section = !caps.is_podium && !has_compact_container;
+    const bool is_last_section =
+        !caps.is_podium && !has_podium_omitted && !has_compact_container;
     const WritableTextResult txt_res = inputWritableText(
         edit.text,
         {.max_text_len = caps.max_text_len,
@@ -504,10 +676,14 @@ ItemSectionResult renderItemPropertySections(
     res.multiline_text_active |= txt_res.is_active;
   }
 
-  // 8. Podium (compact preview summary in docked inspector; 3-col picker in modal)
+  // 8. Podium (compact preview summary in docked inspector; 3-col picker in modal;
+  //    or clean omitted-reason notice when unsupported by active format)
   if (caps.is_podium) {
     beginSection();
-    renderPodiumSection(edit, ctx, label_w, res);
+    renderPodiumSection(edit, caps, commit_mode, ctx, label_w, res);
+  } else if (has_podium_omitted) {
+    beginSection();
+    renderPodiumOmittedNotice(caps.podium_omitted_reason, ctx.compact_layout);
   }
 
   // 9. Compact Container Thumbnail Strip + quick-add [+] (docked inspector only)

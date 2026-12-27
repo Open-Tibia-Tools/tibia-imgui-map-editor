@@ -273,7 +273,10 @@ PositionInputResult inputPositionWithPaste(std::optional<Domain::Position> &pos,
   return res;
 }
 
-bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_container, float width) {
+bool inputFluidType(const char *label, uint16_t &fluid_type,
+                    bool is_fluid_container,
+                    Domain::FluidMapping fluid_mapping, float width) {
+  const auto valid_fluids = Domain::validFluidTypesForMapping(fluid_mapping);
   bool known = (is_fluid_container && fluid_type == Domain::LIQUID_NONE);
   std::array<char, 64> preview_buf{};
   std::string_view preview_name =
@@ -281,7 +284,7 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
             : MapEditor::Utils::formatToStack(preview_buf, "Unknown ({})",
                                               fluid_type);
   std::optional<Domain::FluidColorGroup> preview_group;
-  for (const auto &entry : Domain::kValidFluidTypes) {
+  for (const auto &entry : valid_fluids) {
     if (entry.id == fluid_type) {
       known = true;
       preview_name = entry.name;
@@ -307,7 +310,7 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
       fluid_type = Domain::LIQUID_NONE;
       changed = true;
     }
-    for (const auto &entry : Domain::kValidFluidTypes) {
+    for (const auto &entry : valid_fluids) {
       ImGui::PushID(static_cast<int>(entry.id));
       if (renderFluidRow("fluid", entry.name, entry.color_group, fluid_type == entry.id) &&
           !wheel_guarded && fluid_type != entry.id) {

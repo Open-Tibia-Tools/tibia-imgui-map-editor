@@ -7,6 +7,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -58,94 +59,114 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
   if (ImGui::BeginPopupModal(popupId, nullptr,
                              ImGuiWindowFlags_AlwaysAutoResize |
                                  ImGuiWindowFlags_NoResize)) {
-    auto *store = ctx.map ? ctx.map->getCanaryZoneStore() : nullptr;
-    ImGui::TextUnformatted("Zone name:");
-    ImGui::SetNextItemWidth(260.0f);
-    if (ImGui::IsWindowAppearing()) {
-      ImGui::SetKeyboardFocusHere();
-    }
-    ImGui::InputText("##canary_zone_name", nameBuf_, sizeof(nameBuf_));
-
-    const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
-    uint16_t conflictId =
-        (store && !trimmed.empty()) ? store->findZoneIdByName(trimmed) : 0;
-    const bool duplicate =
-        conflictId != 0 && (!nameModalIsRename_ || conflictId != renameZoneId_);
-    const bool valid = store != nullptr && !trimmed.empty() && !duplicate;
-    if (duplicate) {
-      ImGui::TextColored(SemanticColors::DangerText(),
-                         ICON_FA_TRIANGLE_EXCLAMATION
-                         " Zone name already exists.");
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    const char *okLbl = nameModalIsRename_ ? ICON_FA_CHECK " Rename"
-                                           : ICON_FA_PLUS " Create";
-    const char *cancelLbl = ICON_FA_XMARK " Cancel";
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const float btnW = std::max(
-        92.0f, std::max(ImGui::CalcTextSize(okLbl).x,
-                        ImGui::CalcTextSize(cancelLbl).x) +
-                   style.FramePadding.x * 2.0f + 16.0f);
-    const float totalW = btnW * 2.0f + style.ItemSpacing.x;
-    ImGui::SetCursorPosX(
-        ImGui::GetCursorPosX() +
-        std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
-
-    const ImVec4 accent = SemanticColors::INFO;
-    ImGui::BeginDisabled(!valid);
-    ImGui::PushStyleColor(ImGuiCol_Button, accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
-    const bool pressedOk = ImGui::Button(okLbl, ImVec2(btnW, 0));
-    ImGui::PopStyleColor(4);
-    ImGui::EndDisabled();
-
-    const bool pressedEnter =
-        valid && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
-    if (pressedOk || pressedEnter) {
-      if (ctx.history) {
-        ctx.history->beginOperation(nameModalIsRename_ ? "Rename Canary zone"
-                                                       : "Create Canary zone",
-                                    Domain::History::ActionType::Properties);
-        ctx.history->recordZoneMetadataBefore(ctx.map);
+    {
+      Typography::ScopedFont body_font(Typography::Role::Body);
+      auto *store = ctx.map ? ctx.map->getCanaryZoneStore() : nullptr;
+      ImGui::TextUnformatted("Zone name:");
+      ImGui::SetNextItemWidth(260.0f);
+      if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
       }
-      if (nameModalIsRename_) {
-        if (store->renameZone(renameZoneId_, trimmed)) {
-          ctx.map->markChanged();
-          if (ctx.history) ctx.history->endOperation(ctx.map);
-          selectZone(ctx, activeZoneId, renameZoneId_, trimmed, false);
-          if (ctx.onMapModified) ctx.onMapModified();
-        } else if (ctx.history) {
-          ctx.history->cancelOperation();
-        }
-      } else {
-        const uint16_t createdId = store->createZone(trimmed);
-        if (createdId != 0) {
-          ctx.map->markChanged();
-          if (ctx.history) ctx.history->endOperation(ctx.map);
-          selectZone(ctx, activeZoneId, createdId, trimmed, true);
-          if (ctx.onMapModified) ctx.onMapModified();
-        } else if (ctx.history) {
-          ctx.history->cancelOperation();
-        }
-      }
-      ImGui::CloseCurrentPopup();
-      nameModalOpen_ = false;
-    }
+      ImGui::InputText("##canary_zone_name", nameBuf_, sizeof(nameBuf_));
 
-    ImGui::SameLine();
-    if (ImGui::Button(cancelLbl, ImVec2(btnW, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-         ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-      ImGui::CloseCurrentPopup();
-      nameModalOpen_ = false;
+      const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
+      const bool reservedDefault =
+          MapEditor::Utils::equalsIgnoreCaseAscii(trimmed, "default");
+      uint16_t conflictId =
+          (store && !trimmed.empty()) ? store->findZoneIdByName(trimmed) : 0;
+      const bool duplicate =
+          conflictId != 0 && (!nameModalIsRename_ || conflictId != renameZoneId_);
+      const bool valid =
+          store != nullptr && !trimmed.empty() && !reservedDefault && !duplicate;
+      if (reservedDefault) {
+        ImGui::TextColored(
+            SemanticColors::DangerText(),
+            ICON_FA_TRIANGLE_EXCLAMATION
+            " 'default' is a reserved Canary zone name and cannot be used.");
+      } else if (duplicate) {
+        ImGui::TextColored(SemanticColors::DangerText(),
+                           ICON_FA_TRIANGLE_EXCLAMATION
+                           " Zone name already exists.");
+      }
+
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+
+      const char *okLbl = nameModalIsRename_ ? ICON_FA_CHECK " Rename"
+                                             : ICON_FA_PLUS " Create";
+      const char *cancelLbl = ICON_FA_XMARK " Cancel";
+      const ImGuiStyle &style = ImGui::GetStyle();
+      const float btnW = std::max(
+          92.0f, std::max(ImGui::CalcTextSize(okLbl).x,
+                          ImGui::CalcTextSize(cancelLbl).x) +
+                     style.FramePadding.x * 2.0f + 16.0f);
+      const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
+      const float totalW = btnW * 2.0f + style.ItemSpacing.x;
+      ImGui::SetCursorPosX(
+          ImGui::GetCursorPosX() +
+          std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+
+      const ImVec4 accent = SemanticColors::INFO;
+      ImGui::BeginDisabled(!valid);
+      ImGui::PushStyleColor(ImGuiCol_Button, accent);
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
+      const bool pressedOk = ImGui::Button(okLbl, btnSize);
+      ImGui::PopStyleColor(4);
+      ImGui::EndDisabled();
+      if (!valid) {
+        const char *disTip =
+            reservedDefault
+                ? "'default' is reserved by Canary and cannot be used as a zone name"
+                : (duplicate ? "A zone with this name already exists"
+                             : "Enter a zone name");
+        Utils::SetTooltipOnHover(disTip, ImGuiHoveredFlags_AllowWhenDisabled);
+      }
+
+      const bool pressedEnter =
+          valid && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+           ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+      if (pressedOk || pressedEnter) {
+        if (ctx.history) {
+          ctx.history->beginOperation(nameModalIsRename_ ? "Rename Canary zone"
+                                                         : "Create Canary zone",
+                                      Domain::History::ActionType::Properties);
+          ctx.history->recordZoneMetadataBefore(ctx.map);
+        }
+        if (nameModalIsRename_) {
+          if (store->renameZone(renameZoneId_, trimmed)) {
+            ctx.map->markChanged();
+            if (ctx.history) ctx.history->endOperation(ctx.map);
+            selectZone(ctx, activeZoneId, renameZoneId_, trimmed, false);
+            if (ctx.onMapModified) ctx.onMapModified();
+          } else if (ctx.history) {
+            ctx.history->cancelOperation();
+          }
+        } else {
+          const uint16_t createdId = store->createZone(trimmed);
+          if (createdId != 0) {
+            ctx.map->markChanged();
+            if (ctx.history) ctx.history->endOperation(ctx.map);
+            selectZone(ctx, activeZoneId, createdId, trimmed, true);
+            if (ctx.onMapModified) ctx.onMapModified();
+          } else if (ctx.history) {
+            ctx.history->cancelOperation();
+          }
+        }
+        ImGui::CloseCurrentPopup();
+        nameModalOpen_ = false;
+      }
+
+      ImGui::SameLine();
+      if (ImGui::Button(cancelLbl, btnSize) ||
+          (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+           ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+        ImGui::CloseCurrentPopup();
+        nameModalOpen_ = false;
+      }
     }
     ImGui::EndPopup();
   } else {

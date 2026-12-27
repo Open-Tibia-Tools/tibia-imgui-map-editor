@@ -208,9 +208,11 @@ void testItemCreatureSpawnWidgetsAndSectionLayout() {
   require(std::abs(measureItemH(*archway, map_v4, true, "##HArchCmp") - plain_cmp) < 0.5f &&
               std::abs(measureItemH(*archway, map_v4, false, "##HArchFull") - plain_full) < 0.5f &&
               std::abs(measureItemH(*backpack, map_v4, false, "##HBpModal") - plain_full) < 0.5f &&
-              std::abs(measureItemH(*soul, map_v5, true, "##HSoulV5") - plain_cmp) < 0.5f &&
-              std::abs(measureItemH(*podium, map_v5, true, "##HPodV5") - plain_cmp) < 0.5f,
-          "Archway, modal backpack, and OTBM v5 hidden Tier/Podium must render identically to plain item");
+              std::abs(measureItemH(*soul, map_v5, true, "##HSoulV5") - plain_cmp) < 0.5f,
+          "Archway, modal backpack, and OTBM v5 hidden Tier must render identically to plain item");
+  require(measureItemH(*podium, map_v5, true, "##HPodV5") > plain_cmp + sep_h &&
+              measureItemH(*podium, map_v5, false, "##HPodV5Full") > plain_full + sep_h,
+          "P0-05: unsupported podium must render podium_omitted_reason banner cleanly");
 
   const float expected_one_row = sep_h + fh_sp;
   for (const auto &[item_ptr, name] :
