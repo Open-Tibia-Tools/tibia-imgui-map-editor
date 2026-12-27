@@ -17,6 +17,7 @@
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/TileOcclusionRules.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include "WallOcclusionOtbmTest.h"
@@ -74,25 +75,29 @@ struct GlContextGuard {
 
 class SyntheticSpriteSource final : public IO::ISpriteSource {
 public:
-  struct Entry { uint8_t r, g, b, a; };
-  void add(uint32_t id, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
-    entries_[id] = Entry{r, g, b, a};
+  struct Entry { uint16_t w = 32, h = 32; uint8_t r, g, b, a; };
+  void add(uint32_t id, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255,
+           uint16_t w = 32, uint16_t h = 32) {
+    entries_[id] = Entry{w, h, r, g, b, a};
     max_id_ = std::max(max_id_, id);
   }
   uint32_t getSpriteCount() const override { return max_id_; }
   uint32_t getSignature() const override { return 0xCAFE1571u; }
   bool isTransparent() const override { return true; }
-  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t) const override {
-    return {32, 32};
+  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
+    auto it = entries_.find(id);
+    if (it == entries_.end()) return {32, 32};
+    return {it->second.w, it->second.h};
   }
   std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
     auto it = entries_.find(id);
     if (it == entries_.end()) return std::nullopt;
     IO::DecodedSprite s;
-    s.width = 32;
-    s.height = 32;
-    s.rgba_data.resize(32u * 32u * 4u);
-    for (size_t i = 0; i < 32u * 32u; ++i) {
+    s.width = it->second.w;
+    s.height = it->second.h;
+    const size_t px_count = static_cast<size_t>(s.width) * s.height;
+    s.rgba_data.resize(px_count * 4u);
+    for (size_t i = 0; i < px_count; ++i) {
       s.rgba_data[i * 4 + 0] = it->second.r;
       s.rgba_data[i * 4 + 1] = it->second.g;
       s.rgba_data[i * 4 + 2] = it->second.b;
@@ -424,6 +429,24 @@ void runAllTests() {
     const auto dyn_cols = verifyMapCanvas(true, "Dynamic");
     require(cached_cols == dyn_cols, "Map Canvas cached and dynamic paths diverged!");
     std::cout << "[PASS] Map Canvas cached & dynamic parity (1571, 1573, AlwaysOnBottom 1061)\n";
+  }
+
+  // 7. P2-02: Mixed-size Protobuf sprite_ids (32x32 first, 64x64 second)
+  {
+    src->add(30, 100, 100, 100, 255, 32, 32);
+    src->add(31, 100, 100, 100, 255, 64, 64);
+    Domain::ItemType mixed_proto{};
+    mixed_proto.server_id = 9100;
+    mixed_proto.client_id = 9100;
+    mixed_proto.width = 1;
+    mixed_proto.height = 1;
+    mixed_proto.flags = Domain::ItemFlag::Unpassable;
+    mixed_proto.sprite_ids = {30u, 31u};
+    require(!Rendering::isSingleTileSurface(&mixed_proto, sm),
+            "P2-02: mixed 32x32+64x64 item must not classify as single-tile surface");
+    require(Rendering::isBlockingMultiTileCommon(&mixed_proto, sm),
+            "P2-02: mixed 32x32+64x64 blocking item must classify as blocking multi-tile common");
+    std::cout << "[PASS] Mixed-size sprite_ids TileOcclusionRules scan (P2-02)\n";
   }
 
   WallOcclusionTest::runGroundlessRailingsOtbmTest(cd, fbo, renderPreview, require);

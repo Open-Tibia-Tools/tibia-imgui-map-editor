@@ -33,9 +33,19 @@ void GhostFloorRenderer::render(const RenderContext &context) {
   // Delegate blending to pipeline/pass manager (usually enabled by default or
   // MapRenderer)
 
+  const float zoom = context.camera.getZoom();
+  const bool animate_items =
+      !tile_renderer_.isLODActive() && context.view_settings->animate_items &&
+      zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+  const bool animate_creatures =
+      !tile_renderer_.isLODActive() &&
+      context.view_settings->animate_creatures &&
+      zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
       *context.view_settings, !tile_renderer_.canParallelPrewarm(),
-      tile_renderer_.getCatalogEpoch());
+      tile_renderer_.getCatalogEpoch(), tile_renderer_.getRenderParityFlags(),
+      tile_renderer_.getUseWallHookFallback(), animate_items,
+      animate_creatures);
 
   // Ghost higher floor
   if (const auto ghost_higher = FloorIterator::getGhostHigherFloor(

@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Config.h"
+#include "Domain/FormatRules.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -207,11 +208,30 @@ public:
     ground_renderer_.setTechnicalItemRegistry(tech_items);
   }
 
+  void setRenderParityFlags(const Domain::RenderParityFlags &flags) noexcept {
+    parity_flags_ = flags;
+    item_renderer_.setRenderParityFlags(flags);
+  }
+
+  [[nodiscard]] const Domain::RenderParityFlags &
+  getRenderParityFlags() const noexcept {
+    return parity_flags_;
+  }
+
+  void setUseWallHookFallback(bool enabled) noexcept {
+    use_wall_hook_fallback_ = enabled;
+  }
+
+  [[nodiscard]] bool getUseWallHookFallback() const noexcept {
+    return use_wall_hook_fallback_;
+  }
+
   /**
    * Set LOD active state.
    * If true, applies optimizations (e.g. simplified creature rendering).
    */
   void setLODMode(bool enabled) { is_lod_active_ = enabled; }
+  [[nodiscard]] bool isLODActive() const noexcept { return is_lod_active_; }
 
   /**
    * Set selection data provider for rendering highlights.
@@ -308,6 +328,8 @@ private:
 
   // Current zoom level (set via setZoom())
   float current_zoom_ = 1.0f;
+  Domain::RenderParityFlags parity_flags_{};
+  bool use_wall_hook_fallback_ = true;
 
   // Optimization: Cached selection bounds to skip map lookups
   int32_t sel_min_x_ = 0, sel_min_y_ = 0;

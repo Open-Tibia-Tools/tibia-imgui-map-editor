@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Tile.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/TileInstance.h"
@@ -8,6 +9,7 @@
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -55,9 +57,14 @@ public:
                          Services::SpriteManager &sprites);
   ~ChunkRenderingStrategy();
 
-  static uint64_t computeViewKey(const Services::ViewSettings &settings,
-                                 bool secondary_active = false,
-                                 uint64_t catalog_epoch = 0) noexcept;
+  static uint64_t computeViewKey(
+      const Services::ViewSettings &settings,
+      bool secondary_active = false,
+      uint64_t catalog_epoch = 0,
+      const Domain::RenderParityFlags &parity_flags = {},
+      bool use_wall_hook_fallback = true,
+      std::optional<bool> effective_animate_items = std::nullopt,
+      std::optional<bool> effective_animate_creatures = std::nullopt) noexcept;
 
   /**
    * Build cold creature-free chunks in parallel (fork-join on immutable map

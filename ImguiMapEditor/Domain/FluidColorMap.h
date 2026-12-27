@@ -183,6 +183,37 @@ struct FluidXmlEntry {
   return 0;
 }
 
+// Maps server fluid type IDs to sprite pattern slot indices, accounting for
+// extended 4x3 (12-pattern) modern fluid sheets where dedicated slots exist:
+//   0..7  = classic color groups (Empty, Blue, Red, Brown, Green, Yellow, White, Purple)
+//   8     = Black / Ink (Canary 18, TFS LIQUID_INK 8)
+//   9     = Dark Brown / Chocolate (Canary 20)
+//   10    = Pink-Red with sprinkles / Candy (Canary 19)
+//   11    = Blank dummy sprite (never selected)
+// Classic 8-pattern (4x2) sheets fall back cleanly to 0..7 color groups.
+[[nodiscard]] constexpr uint8_t serverFluidToSpritePatternForSlots(
+    uint16_t server_fluid, uint16_t pattern_slot_count,
+    FluidMapping mapping = FluidMapping::Tfs) noexcept {
+  if (pattern_slot_count >= 11u) {
+    if (mapping == FluidMapping::Canary) {
+      const uint16_t wrapped =
+          static_cast<uint16_t>(server_fluid % SequentialFluids::kCanaryCount);
+      if (wrapped == SequentialFluids::kInk) {
+        return 8u;
+      }
+      if (wrapped == SequentialFluids::kChocolate) {
+        return 9u;
+      }
+      if (wrapped == SequentialFluids::kCandy) {
+        return 10u;
+      }
+    } else if (mapping == FluidMapping::Tfs && server_fluid == LIQUID_INK) {
+      return 8u;
+    }
+  }
+  return serverFluidToSpritePattern(server_fluid, mapping);
+}
+
 // All 22 canonical TFS/RME fluid types grouped by color.
 inline constexpr std::array<FluidTypeInfo, 22> kValidFluidTypes = {{
     // Blue

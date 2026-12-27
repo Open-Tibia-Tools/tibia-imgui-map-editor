@@ -53,11 +53,49 @@ void testLegacyAndAsyncSyncItemAnimation() {
   require(ItemAnimation::getPhaseFromAnimation(3, true, 0, 0, 0, durs, 600, 600) == 0,
           "Async t=600 should wrap to 0");
 
-  // 3. A1-2: start_frame == 255 sentinel in sync mode -> start_offset = 0 (no wild shift)
-  const int p_sync_sentinel =
-      ItemAnimation::getPhaseFromAnimation(3, true, 1, 0, 255, durs, 600, 0, 5, 7, 7);
-  require(p_sync_sentinel == 0,
-          "Sync mode with start_frame=255 sentinel must start at phase 0");
+  // 3. P1-30: start_frame == 255 (random) and 254 (sync/max) sentinels resolve
+  //    deterministically via tile-position hash even in sync mode (animation_mode=1)
+  {
+    const int p255_a =
+        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 255,
+                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
+                                             400, 0, 5, 7, 7);
+    const int p255_repeat =
+        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 255,
+                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
+                                             400, 0, 5, 7, 7);
+    require(p255_a >= 0 && p255_a < 4 && p255_a == p255_repeat,
+            "start_frame=255 must produce deterministic in-range phase for same tile");
+
+    const int p255_next =
+        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 255,
+                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
+                                             400, 100, 5, 7, 7);
+    require(p255_next == (p255_a + 1) % 4,
+            "start_frame=255 must advance sequentially from its deterministic start phase");
+
+    bool saw_distinct_255 = false;
+    bool saw_distinct_254 = false;
+    const int base_254 =
+        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 254,
+                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
+                                             400, 0, 0, 0, 7);
+    require(base_254 >= 0 && base_254 < 4, "start_frame=254 must stay in range");
+    for (int tx = 0; tx < 16; ++tx) {
+      const int p55 = ItemAnimation::getPhaseFromAnimation(
+          4, true, 1, 0, 255,
+          {{100, 100}, {100, 100}, {100, 100}, {100, 100}}, 400, 0, tx, tx * 3, 7);
+      const int p54 = ItemAnimation::getPhaseFromAnimation(
+          4, true, 1, 0, 254,
+          {{100, 100}, {100, 100}, {100, 100}, {100, 100}}, 400, 0, tx, tx * 3, 7);
+      require(p55 >= 0 && p55 < 4 && p54 >= 0 && p54 < 4,
+              "Sentinel start_frame 254/255 must never produce out-of-range phases");
+      if (p55 != p255_a) saw_distinct_255 = true;
+      if (p54 != base_254) saw_distinct_254 = true;
+    }
+    require(saw_distinct_255 && saw_distinct_254,
+            "P1-30: start_frame 255 and 254 must decorrelate across tile positions");
+  }
 
   // 4. A1-3: forward loop starts from explicit start_frame
   const int p_start_1 =

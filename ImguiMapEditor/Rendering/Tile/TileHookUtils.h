@@ -18,13 +18,15 @@ struct ResolvedTileHooks {
   uint8_t wall_hook_fallback = 0u;
 
   void accumulate(const Domain::ItemType *type, uint16_t server_id,
-                  const Services::ClientDataService *client_data) noexcept {
+                  const Services::ClientDataService *client_data,
+                  bool allow_wall_fallback = true) noexcept {
     if (!type) {
       return;
     }
     hook_south |= type->hookSouth();
     hook_east |= type->hookEast();
-    if (wall_hook_fallback != 1u && client_data && server_id != 0u) {
+    if (allow_wall_fallback && wall_hook_fallback != 1u && client_data &&
+        server_id != 0u) {
       const uint8_t fb = client_data->getWallHookFallback(server_id);
       if (fb == 1u || (fb == 2u && wall_hook_fallback == 0u)) {
         wall_hook_fallback = fb;
@@ -32,8 +34,8 @@ struct ResolvedTileHooks {
     }
   }
 
-  void finalize() noexcept {
-    if (!hook_south && !hook_east) {
+  void finalize(bool allow_wall_fallback = true) noexcept {
+    if (allow_wall_fallback && !hook_south && !hook_east) {
       hook_south = (wall_hook_fallback == 1u);
       hook_east = (wall_hook_fallback == 2u);
     }
