@@ -301,8 +301,76 @@ void testUndoDepth64DedupCycleAndDiagnostics() {
           "Add action must NOT flag GroundMismatch");
   require(hasFlag(diags[3].flags, RuleDiagnosticFlags::DuplicateSource) &&
               !hasFlag(diags[3].flags, RuleDiagnosticFlags::ShadowedSource) &&
-              diags[3].duplicate_with_row == 1,
+              diags[3].duplicate_with_row == std::optional<size_t>{1u},
           "last active duplicate row should not be shadowed and should reference peer");
+
+  // Edge Case 4b: AddToTile with a Ground item target flags GroundMismatch.
+  const std::vector<RuleGroup> add_ground_groups = {
+      RuleGroup{.sources = {200}, .targets = {{100, 100}}, .action = RuleAction::Add},
+      RuleGroup{.sources = {200}, .targets = {{200, 50}, {100, 50}}, .action = RuleAction::Add},
+      RuleGroup{.sources = {200}, .targets = {{100, 100}}, .action = RuleAction::Add, .remove = true},
+  };
+  const auto add_diags = RuleModel::computeRowDiagnostics(add_ground_groups, &store);
+  require(add_diags.size() == 3u &&
+              add_diags[0].ground_mismatch &&
+              hasFlag(add_diags[0].flags, RuleDiagnosticFlags::GroundMismatch) &&
+              add_diags[1].ground_mismatch &&
+              hasFlag(add_diags[1].flags, RuleDiagnosticFlags::GroundMismatch) &&
+              !add_diags[2].ground_mismatch &&
+              !hasFlag(add_diags[2].flags, RuleDiagnosticFlags::GroundMismatch),
+          "Add action with Ground target must flag GroundMismatch (unless remove=true)");
+}
+
+void testNormalizeTo100AndLocksBeyond64Targets() {
+  // Edge Case 6a: normalizeProbabilitiesTo100({50, 50, 50}) sums to exact 100%.
+  const std::array<int32_t, 3> p_50_50_50{50, 50, 50};
+  const auto norm_50 = RuleModel::normalizeProbabilitiesTo100(p_50_50_50);
+  require(norm_50 == std::vector<int32_t>({34, 33, 33}) &&
+              std::accumulate(norm_50.begin(), norm_50.end(), 0) == kChanceMax,
+          "normalizeProbabilitiesTo100({50, 50, 50}) must sum to exact 100%");
+
+  const std::array<int32_t, 3> p_zero{0, 0, 0};
+  const auto norm_zero = RuleModel::normalizeProbabilitiesTo100(p_zero);
+  require(std::accumulate(norm_zero.begin(), norm_zero.end(), 0) == kChanceMax,
+          "normalizeProbabilitiesTo100({0, 0, 0}) must sum to exact 100%");
+
+  // Edge Case 6b: distributeEvenlyWithLocks & rebalanceWithLocks across >64 targets!
+  constexpr size_t kManyTargets = 80u;
+  std::vector<uint8_t> locked_flags(kManyTargets, 0u);
+  std::vector<int32_t> current_probs(kManyTargets, 1);
+  // Lock indices 0, 63, 64, 79 (explicitly exercising indices >= 64!).
+  const std::array<size_t, 4> locked_indices{0u, 63u, 64u, 79u};
+  for (const size_t idx : locked_indices) {
+    locked_flags[idx] = 1u;
+    current_probs[idx] = 10;
+  }
+
+  const auto dist =
+      RuleModel::distributeEvenlyWithLocks(kManyTargets, locked_flags, current_probs);
+  require(dist.size() == kManyTargets &&
+              std::accumulate(dist.begin(), dist.end(), 0) == kChanceMax,
+          "distributeEvenlyWithLocks across 80 targets must sum to exact 100%");
+  for (const size_t idx : locked_indices) {
+    require(dist[idx] == 10,
+            "distributeEvenlyWithLocks must preserve locked slots across >64 targets");
+  }
+  int32_t unlocked_sum = 0;
+  for (size_t i = 0u; i < kManyTargets; ++i) {
+    if (locked_flags[i] == 0u) {
+      require(dist[i] == 0 || dist[i] == 1,
+              "unlocked targets splitting 60% across 76 slots must each be 0 or 1");
+      unlocked_sum += dist[i];
+    }
+  }
+  require(unlocked_sum == 60,
+          "unlocked targets must split exact remaining budget (60%)");
+
+  // Also verify rebalanceWithLocks preserves locked slots at index 64 and 79.
+  const auto reb = RuleModel::rebalanceWithLocks(dist, 1u, 30, locked_flags);
+  require(reb.size() == kManyTargets && reb[1u] == 30 &&
+              std::accumulate(reb.begin(), reb.end(), 0) == kChanceMax &&
+              reb[0u] == 10 && reb[63u] == 10 && reb[64u] == 10 && reb[79u] == 10,
+          "rebalanceWithLocks must preserve locks at indices >= 64 and sum to 100%");
 }
 
 void testMultiItemExternalDropSemantics() {
@@ -395,6 +463,7 @@ int main() {
     testEvenDistributionAndPlaceNewTargetsInvariant();
     testP02ScrubCoalescingAndRebalanceWithLocks();
     testUndoDepth64DedupCycleAndDiagnostics();
+    testNormalizeTo100AndLocksBeyond64Targets();
     testMultiItemExternalDropSemantics();
     std::cout << "ReplaceRuleModelTests PASSED\n";
     return 0;

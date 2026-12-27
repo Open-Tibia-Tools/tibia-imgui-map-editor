@@ -20,7 +20,6 @@
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
-class IBrush;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
@@ -183,6 +182,11 @@ struct AddRuleSourcesAction {
   std::vector<uint16_t> item_ids;
 };
 
+struct AddTargetsToRuleAction {
+  size_t row = 0u;
+  std::vector<uint16_t> item_ids;
+};
+
 struct DropItemsOnRuleAction {
   Services::Replace::DropZone zone = Services::Replace::DropZone::NewRule;
   size_t row = 0u;
@@ -252,19 +256,20 @@ struct ApplyBrushWeightsAction {
 
 struct DistributeEvenlyAction {
   size_t row = 0u;
+  std::vector<uint8_t> locked_flags{};
 };
 
 struct RuleUndoAction {};
 struct RuleRedoAction {};
 struct ClearAllRulesRequestedAction {};
 
-// Auto-Match (Base + P10)
+// Auto-Match
 struct AutoMatchBrushAction {
-  const Brushes::IBrush *target_brush = nullptr;
+  Core::BrushId target_brush_id = Core::InvalidBrushId;
   Domain::Replace::AutoMatchOptions options{};
 };
 
-// Suggestions (Base + P01 + P08 OKLab Hybrid V2)
+// Suggestions (OKLab Hybrid V2)
 struct UpdateOklabTuningAction {
   Domain::Replace::OklabTuningParams params{};
 };
@@ -287,7 +292,7 @@ struct DeleteRuleSetRequestedAction {
   std::string name;
 };
 
-// Execution, Scope & Opt-Ins (P01, P04, P09, P10)
+// Execution, Scope & Opt-Ins
 struct ChangeScopeAction {
   Domain::Replace::ReplaceScope scope = Domain::Replace::ReplaceScope::Viewport;
 };
@@ -315,14 +320,14 @@ struct RequestCloseAction {};
 using ReplaceDialogAction = std::variant<
     SelectSuggestionSourceAction, RefreshViewportLibraryAction,
     AddAllLibraryItemsAsRulesAction, AddRuleSourcesAction,
-    DropItemsOnRuleAction, MoveRuleCellAction, RemoveRuleCellAction,
-    DeleteRuleRowAction, DuplicateRuleRowAction, CycleRuleActionAction,
-    SetRuleActionAction, ToggleRuleRemoveAction, OpenChanceDialogAction,
-    BeginChanceScrubAction, LiveChanceScrubAction, CommitChancePopoverAction,
-    ApplyBrushWeightsAction, DistributeEvenlyAction, RuleUndoAction,
-    RuleRedoAction, ClearAllRulesRequestedAction, AutoMatchBrushAction,
-    UpdateOklabTuningAction, ToggleOklabTuningDialogAction,
-    SaveActiveRuleSetAction,
+    AddTargetsToRuleAction, DropItemsOnRuleAction, MoveRuleCellAction,
+    RemoveRuleCellAction, DeleteRuleRowAction, DuplicateRuleRowAction,
+    CycleRuleActionAction, SetRuleActionAction, ToggleRuleRemoveAction,
+    OpenChanceDialogAction, BeginChanceScrubAction, LiveChanceScrubAction,
+    CommitChancePopoverAction, ApplyBrushWeightsAction, DistributeEvenlyAction,
+    RuleUndoAction, RuleRedoAction, ClearAllRulesRequestedAction,
+    AutoMatchBrushAction, UpdateOklabTuningAction,
+    ToggleOklabTuningDialogAction, SaveActiveRuleSetAction,
     OpenSaveAsDialogAction, LoadRuleSetAction, OpenRenameDialogAction,
     DeleteRuleSetRequestedAction, ChangeScopeAction,
     TriggerManualDryRunCountAction, ToggleLivePreviewAction,
@@ -346,9 +351,12 @@ struct ReplaceDialogRenderContext {
   const Services::Replace::VisualSimilarityService *visual_similarity = nullptr;
   uint64_t catalog_epoch = 0u;
   uint64_t brush_epoch = 0u;
+  uint64_t viewport_items_epoch = 0u;
+  uint64_t selection_items_epoch = 0u;
 
   Domain::Replace::ReplaceScope scope = Domain::Replace::ReplaceScope::Viewport;
   bool has_selection = false;
+  bool has_complete_rule = false;
 
   std::span<const uint16_t> viewport_items{};
   std::span<const uint16_t> selection_items{};
@@ -362,7 +370,7 @@ struct ReplaceDialogRenderContext {
   bool oklab_tuning_open = false;
   Domain::Replace::VisualIndexingProgress indexing_progress{};
 
-  // P01 per-row live telemetry
+  // Per-row live telemetry
   std::span<const Domain::Replace::RuleRowTelemetry> row_telemetry{};
 
   // Col 4 Saved Rules
@@ -371,15 +379,15 @@ struct ReplaceDialogRenderContext {
   bool rules_dirty = false;
   bool rules_just_saved = false;
 
-  // P04 Live preview controls
+  // Live preview controls
   bool live_preview_enabled = false;
   bool preview_hold_before = false;
   size_t preview_affected_tiles = 0u;
 
-  // P10 Opt-in post-borderize
+  // Opt-in post-borderize
   bool post_borderize = false;
 
-  // P09 Planning progress + cancel
+  // Planning progress + cancel
   bool is_planning = false;
   float planning_progress = 0.0f;
   size_t planning_done_units = 0u;

@@ -2,9 +2,9 @@
 
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Services/Replace/RuleProbabilityMath.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
@@ -45,64 +45,14 @@ collectUniqueNonZeroIds(std::span<const uint16_t> item_ids) {
   return out;
 }
 
-[[nodiscard]] std::vector<int32_t> distributeBudgetEvenly(size_t count,
-                                                          int32_t budget) {
-  if (count == 0u) return {};
-  const int32_t safe_budget = std::max<int32_t>(0, budget);
-  std::vector<int32_t> result(count, 0);
-  if (safe_budget == 0) return result;
-  const double step = static_cast<double>(safe_budget) / static_cast<double>(count);
-  int32_t prev = 0;
-  for (size_t i = 0; i < count; ++i) {
-    const int32_t curr =
-        static_cast<int32_t>(std::lround(static_cast<double>(i + 1u) * step));
-    result[i] = std::max<int32_t>(0, curr - prev);
-    prev = curr;
-  }
-  return result;
-}
-
 [[nodiscard]] std::vector<int32_t>
-distributeBudgetProportionally(std::span<const int32_t> weights,
-                               int32_t budget) {
-  const size_t n = weights.size();
-  if (n == 0u) return {};
-  const int32_t safe_budget = std::max<int32_t>(0, budget);
-  if (safe_budget == 0) return std::vector<int32_t>(n, 0);
-
-  int64_t weight_sum = 0;
-  for (const int32_t w : weights) weight_sum += std::max<int32_t>(0, w);
-  if (weight_sum <= 0) return distributeBudgetEvenly(n, safe_budget);
-
-  // Largest-remainder (Hamilton) distribution guarantees exact sum == budget.
-  std::vector<int32_t> floors(n, 0);
-  std::vector<std::pair<int64_t, size_t>> remainders;
-  remainders.reserve(n);
-  int32_t assigned = 0;
-  for (size_t i = 0; i < n; ++i) {
-    const int64_t numer =
-        static_cast<int64_t>(std::max<int32_t>(0, weights[i])) * safe_budget;
-    floors[i] = static_cast<int32_t>(numer / weight_sum);
-    assigned += floors[i];
-    remainders.emplace_back(numer % weight_sum, i);
+extractRowProbabilities(const std::vector<ReplacementTarget> &targets) {
+  std::vector<int32_t> probs;
+  probs.reserve(targets.size());
+  for (const auto &target : targets) {
+    probs.push_back(target.probability);
   }
-
-  int32_t leftover = safe_budget - assigned;
-  if (leftover > 0) {
-    std::stable_sort(remainders.begin(), remainders.end(),
-                     [](const auto &a, const auto &b) {
-                       return a.first != b.first ? a.first > b.first
-                                                 : a.second < b.second;
-                     });
-    for (size_t k = 0; k < remainders.size() && leftover > 0; ++k, --leftover) {
-      ++floors[remainders[k].second];
-    }
-  }
-  return floors;
-}
-
-[[nodiscard]] bool isLockedBit(uint64_t mask, size_t idx) noexcept {
-  return idx < 64u && ((mask >> idx) & 1ULL) != 0ULL;
+  return probs;
 }
 
 [[nodiscard]] bool hasAnyNonZeroSource(const RuleGroup &group) noexcept {
@@ -122,6 +72,18 @@ distributeBudgetProportionally(std::span<const int32_t> weights,
           tgt_type && src_type->isGround() != tgt_type->isGround()) {
         return true;
       }
+    }
+  }
+  return false;
+}
+
+[[nodiscard]] bool hasGroundAddTarget(
+    const RuleGroup &group, const Domain::ItemDefinitionStore &store) noexcept {
+  for (const ReplacementTarget &t : group.targets) {
+    if (t.id == 0u) continue;
+    if (const Domain::ItemType *tgt_type = store.getItemTypeByServerId(t.id);
+        tgt_type && tgt_type->isGround()) {
+      return true;
     }
   }
   return false;
@@ -309,43 +271,44 @@ bool RuleModel::distributeEvenly(size_t row) {
       row, computeEvenProbabilities(rules_[row].targets.size()));
 }
 
+bool RuleModel::distributeEvenly(size_t row,
+                                 std::span<const uint8_t> locked_flags) {
+  if (row >= rules_.size() || rules_[row].targets.empty()) return false;
+  const auto current_probs = extractRowProbabilities(rules_[row].targets);
+  return setTargetProbabilities(
+      row, distributeEvenlyWithLocks(current_probs.size(), locked_flags,
+                                     current_probs));
+}
+
+bool RuleModel::rebalanceWithLocks(size_t row, size_t edited_idx,
+                                   int32_t new_prob,
+                                   std::span<const uint8_t> locked_flags,
+                                   bool push_undo) {
+  if (row >= rules_.size() || edited_idx >= rules_[row].targets.size()) {
+    return false;
+  }
+  const auto current_probs = extractRowProbabilities(rules_[row].targets);
+  const auto next_probs = rebalanceWithLocks(
+      current_probs, edited_idx, new_prob, locked_flags,
+      ProbabilityRebalanceMode::FillBudget);
+  return applyTargetProbabilitiesImpl(row, next_probs, push_undo);
+}
+
 bool RuleModel::rebalanceWithLocks(size_t row, size_t edited_idx,
                                    int32_t new_prob, uint64_t locked_mask,
                                    bool push_undo) {
-  if (row >= rules_.size() || edited_idx >= rules_[row].targets.size()) return false;
-  const auto &targets = rules_[row].targets;
-  const size_t n = targets.size();
-
-  int32_t locked_sum = 0;
-  std::vector<size_t> unlocked_others;
-  std::vector<int32_t> unlocked_weights;
-  std::vector<int32_t> next_probs(n, 0);
-  for (size_t i = 0; i < n; ++i) {
-    const int32_t p = std::clamp<int32_t>(targets[i].probability, 0, kChanceMax);
-    next_probs[i] = p;
-    if (i == edited_idx) continue;
-    if (isLockedBit(locked_mask, i)) {
-      locked_sum += p;
-    } else {
-      unlocked_others.push_back(i);
-      unlocked_weights.push_back(p);
-    }
+  if (row >= rules_.size() || edited_idx >= rules_[row].targets.size()) {
+    return false;
   }
-
-  const int32_t clamped_edited =
-      std::clamp<int32_t>(new_prob, 0, std::max<int32_t>(0, kChanceMax - locked_sum));
-  next_probs[edited_idx] = clamped_edited;
-
-  if (!unlocked_others.empty()) {
-    const int32_t remaining =
-        std::max<int32_t>(0, kChanceMax - locked_sum - clamped_edited);
-    const auto distributed =
-        distributeBudgetProportionally(unlocked_weights, remaining);
-    for (size_t k = 0; k < unlocked_others.size(); ++k) {
-      next_probs[unlocked_others[k]] = distributed[k];
-    }
+  const size_t n = rules_[row].targets.size();
+  std::vector<uint8_t> locked_flags(n, 0u);
+  const size_t mask_bits = std::min<size_t>(n, 64u);
+  for (size_t i = 0u; i < mask_bits; ++i) {
+    locked_flags[i] = (((locked_mask >> i) & 1ULL) != 0ULL) ? uint8_t{1u}
+                                                            : uint8_t{0u};
   }
-  return applyTargetProbabilitiesImpl(row, next_probs, push_undo);
+  return rebalanceWithLocks(row, edited_idx, new_prob,
+                            std::span<const uint8_t>(locked_flags), push_undo);
 }
 
 void RuleModel::placeNewTargets(size_t row, size_t new_count) {
@@ -365,7 +328,8 @@ void RuleModel::placeNewTargets(size_t row, size_t new_count) {
     const auto even = computeEvenProbabilities(targets.size());
     for (size_t i = 0; i < targets.size(); ++i) targets[i].probability = even[i];
   } else {
-    const auto split = distributeBudgetEvenly(new_count, free_budget);
+    const auto split =
+        RuleProbabilityMath::distributeBudgetEvenly(new_count, free_budget);
     for (size_t k = 0; k < new_count; ++k) {
       targets[existing_count + k].probability = split[k];
     }
@@ -557,8 +521,45 @@ size_t RuleModel::countSource(size_t row, uint16_t source_id) const noexcept {
       std::count(rules_[row].sources.begin(), rules_[row].sources.end(), source_id));
 }
 
+std::vector<int32_t>
+RuleModel::computeHamiltonPercentages(std::span<const uint64_t> weights) {
+  return RuleProbabilityMath::computeHamiltonPercentages(weights);
+}
+
 std::vector<int32_t> RuleModel::computeEvenProbabilities(size_t count) {
-  return distributeBudgetEvenly(count, kChanceMax);
+  return RuleProbabilityMath::computeEvenProbabilities(count);
+}
+
+std::vector<int32_t> RuleModel::distributeEvenlyWithLocks(
+    size_t count, std::span<const uint8_t> locked_flags,
+    std::span<const int32_t> current_probs) {
+  return RuleProbabilityMath::distributeEvenlyWithLocks(count, locked_flags,
+                                                        current_probs);
+}
+
+std::vector<int32_t> RuleModel::rebalanceWithLocks(
+    std::span<const int32_t> current_probs, size_t edited_index,
+    int32_t desired_value, std::span<const uint8_t> locked_flags,
+    ProbabilityRebalanceMode mode) {
+  return RuleProbabilityMath::rebalanceWithLocks(
+      current_probs, edited_index, desired_value, locked_flags, mode);
+}
+
+std::vector<int32_t> RuleModel::fillRemainingWithLocks(
+    std::span<const int32_t> current_probs,
+    std::span<const uint8_t> locked_flags) {
+  return RuleProbabilityMath::fillRemainingWithLocks(current_probs,
+                                                     locked_flags);
+}
+
+std::vector<int32_t> RuleModel::normalizeProbabilitiesTo100(
+    std::span<const int32_t> current_probs) {
+  return RuleProbabilityMath::normalizeProbabilitiesTo100(current_probs);
+}
+
+std::vector<int32_t> RuleModel::clampProbabilitiesToBudget(
+    std::span<const int32_t> current_probs) {
+  return RuleProbabilityMath::clampProbabilitiesToBudget(current_probs);
 }
 
 std::vector<ReplacementRule>
@@ -611,16 +612,22 @@ RuleModel::computeRowDiagnostics(std::span<const RuleGroup> groups,
       if (src == 0u) continue;
       if (!seen_in_row.insert(src).second) {
         row.flags |= RuleDiagnosticFlags::DuplicateSource;
-        if (row.duplicate_with_row < 0) row.duplicate_with_row = static_cast<int32_t>(r);
+        if (!row.duplicate_with_row.has_value()) row.duplicate_with_row = r;
         continue;
       }
       rows_by_source[src].push_back(r);
     }
 
-    if (item_store != nullptr && !group.remove &&
-        group.action == RuleAction::Replace && hasGroundMismatch(group, *item_store)) {
-      row.ground_mismatch = true;
-      row.flags |= RuleDiagnosticFlags::GroundMismatch;
+    if (item_store != nullptr && !group.remove) {
+      const bool mismatch =
+          (group.action == RuleAction::Replace &&
+           hasGroundMismatch(group, *item_store)) ||
+          (group.action == RuleAction::Add &&
+           hasGroundAddTarget(group, *item_store));
+      if (mismatch) {
+        row.ground_mismatch = true;
+        row.flags |= RuleDiagnosticFlags::GroundMismatch;
+      }
     }
   }
 
@@ -639,12 +646,11 @@ RuleModel::computeRowDiagnostics(std::span<const RuleGroup> groups,
       row.flags |= RuleDiagnosticFlags::DuplicateSource;
       if (last_complete && rows[i] < *last_complete) {
         row.flags |= RuleDiagnosticFlags::ShadowedSource;
-        if (row.duplicate_with_row < 0) {
-          row.duplicate_with_row = static_cast<int32_t>(*last_complete);
+        if (!row.duplicate_with_row.has_value()) {
+          row.duplicate_with_row = *last_complete;
         }
-      } else if (row.duplicate_with_row < 0) {
-        row.duplicate_with_row =
-            static_cast<int32_t>(i > 0u ? rows[i - 1u] : rows[1u]);
+      } else if (!row.duplicate_with_row.has_value()) {
+        row.duplicate_with_row = (i > 0u ? rows[i - 1u] : rows[1u]);
       }
     }
   }

@@ -40,7 +40,7 @@ struct ReplaceApplyContext {
  * Enforces `map_revision` / `map_mutation_epoch` staleness checks, executes
  * 3-phase per-tile mutations (`Replace` -> `AddToTile` -> `Remove`) with
  * Ground <-> Stack migration and stable `getItemStackTier()` re-sorting,
- * reconciles `SelectionService`, optionally runs P10 `post_borderize` inside
+ * reconciles `SelectionService`, optionally runs `post_borderize` inside
  * the same single `HistoryManager` operation, and marks the map changed.
  */
 class ReplaceApplyService {

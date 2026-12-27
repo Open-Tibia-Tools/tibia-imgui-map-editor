@@ -8,6 +8,7 @@
 #include "UI/Dialogs/Replace/RuleNameDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 
+#include <IconsFontAwesome6.h>
 #include <format>
 #include <optional>
 #include <utility>
@@ -22,15 +23,26 @@ void ReplaceModalCoordinator::bind(const Refs &refs) {
 }
 
 void ReplaceModalCoordinator::openChanceEditor(
-    size_t row, const Domain::Replace::RuleGroup &rule) {
-  if (refs_.rule_chance_dialog) {
-    refs_.rule_chance_dialog->open(row, rule);
+    Controllers::SessionID sid, size_t row,
+    const Domain::Replace::RuleGroup &rule) {
+  if (!refs_.rule_chance_dialog || sid == 0u) {
+    return;
   }
+  pending_chance_session_id_ = sid;
+  refs_.rule_chance_dialog->open(row, rule);
 }
 
-void ReplaceModalCoordinator::openSaveAs(std::string_view initial_name,
-                                         bool close_dialog_on_save) {
-  pending_close_after_save_as_ = close_dialog_on_save;
+void ReplaceModalCoordinator::openSaveAs(Controllers::SessionID sid,
+                                         std::string_view initial_name) {
+  openSaveAsWithContinuation(sid, initial_name, PendingAfterUnsaved::None, {});
+}
+
+void ReplaceModalCoordinator::openSaveAsWithContinuation(
+    Controllers::SessionID sid, std::string_view initial_name,
+    PendingAfterUnsaved continuation, std::string load_rule_name) {
+  pending_save_as_session_id_ = sid;
+  pending_after_save_as_ = continuation;
+  pending_save_as_load_name_ = std::move(load_rule_name);
   if (refs_.rule_name_dialog) {
     refs_.rule_name_dialog->openSaveAs(initial_name);
   }
@@ -52,7 +64,7 @@ void ReplaceModalCoordinator::confirmExecuteReplace(Controllers::SessionID sid,
   pending_confirm_session_id_ = sid;
   pending_delete_rule_set_name_.clear();
   refs_.replace_confirm->show(std::move(title), std::move(message),
-                              "Execute Replace", false);
+                              "Execute Replace", false, ICON_FA_PLAY);
 }
 
 void ReplaceModalCoordinator::confirmDeleteRuleSet(Controllers::SessionID sid,
@@ -87,13 +99,129 @@ void ReplaceModalCoordinator::confirmClearAllRules(Controllers::SessionID sid,
 
 void ReplaceModalCoordinator::confirmUnsavedClose(Controllers::SessionID sid) {
   if (!refs_.replace_unsaved_rules) {
-    closeReplaceWindow(sid);
+    executeContinuation(sid, PendingAfterUnsaved::CloseWindow, {});
     return;
   }
   pending_unsaved_session_id_ = sid;
+  pending_after_unsaved_ = PendingAfterUnsaved::CloseWindow;
+  pending_load_rule_name_.clear();
   refs_.replace_unsaved_rules->showCustom(
-      "Unsaved rules", "You have unsaved changes to your replacement rules.",
+      "Unsaved Rules", "You have unsaved changes to your replacement rules.",
       "Save them before closing?");
+}
+
+void ReplaceModalCoordinator::confirmUnsavedBeforeLoad(
+    Controllers::SessionID sid, std::string rule_name) {
+  if (rule_name.empty()) {
+    return;
+  }
+  if (!refs_.replace_unsaved_rules) {
+    executeContinuation(sid, PendingAfterUnsaved::LoadRuleSet, rule_name);
+    return;
+  }
+  pending_unsaved_session_id_ = sid;
+  pending_after_unsaved_ = PendingAfterUnsaved::LoadRuleSet;
+  pending_load_rule_name_ = std::move(rule_name);
+  refs_.replace_unsaved_rules->showCustom(
+      "Unsaved Rules", "You have unsaved changes to your replacement rules.",
+      std::format("Save them before loading '{}'?", pending_load_rule_name_));
+}
+
+void ReplaceModalCoordinator::confirmUnsavedBeforeReplaceSelected(
+    Controllers::SessionID sid) {
+  if (!refs_.replace_unsaved_rules) {
+    executeContinuation(sid, PendingAfterUnsaved::OpenForSelectedItems, {});
+    return;
+  }
+  pending_unsaved_session_id_ = sid;
+  pending_after_unsaved_ = PendingAfterUnsaved::OpenForSelectedItems;
+  pending_load_rule_name_.clear();
+  refs_.replace_unsaved_rules->showCustom(
+      "Unsaved Rules", "You have unsaved changes to your replacement rules.",
+      "Save them before replacing your rules with selected items?");
+}
+
+void ReplaceModalCoordinator::requestOpenChanceEditor(
+    Controllers::SessionID sid, size_t row) {
+  if (!refs_.controller) {
+    return;
+  }
+  if (const auto *st = refs_.controller->findSessionState(sid)) {
+    if (const auto *rule = st->rule_model.getRule(row)) {
+      openChanceEditor(sid, row, *rule);
+    }
+  }
+}
+
+void ReplaceModalCoordinator::requestClearAllRules(Controllers::SessionID sid) {
+  if (!refs_.controller) {
+    return;
+  }
+  if (const auto *st = refs_.controller->findSessionState(sid)) {
+    confirmClearAllRules(sid, st->rule_model.getRuleCount());
+  }
+}
+
+void ReplaceModalCoordinator::requestSaveActiveRuleSet(
+    Controllers::SessionID sid) {
+  if (!refs_.controller) {
+    return;
+  }
+  const auto *st = refs_.controller->findSessionState(sid);
+  if (!st || st->active_rule_set_name.empty()) {
+    openSaveAs(sid, {});
+  } else {
+    (void)refs_.controller->saveActiveRuleSet(sid);
+  }
+}
+
+void ReplaceModalCoordinator::requestSaveRuleSetAs(Controllers::SessionID sid) {
+  if (!refs_.controller) {
+    return;
+  }
+  const auto *st = refs_.controller->findSessionState(sid);
+  openSaveAs(sid, st ? std::string_view(st->active_rule_set_name)
+                     : std::string_view{});
+}
+
+void ReplaceModalCoordinator::requestLoadRuleSet(Controllers::SessionID sid,
+                                                 std::string rule_name) {
+  if (!refs_.controller || rule_name.empty()) {
+    return;
+  }
+  const auto *st = refs_.controller->findSessionState(sid);
+  if (st && st->rules_dirty) {
+    confirmUnsavedBeforeLoad(sid, std::move(rule_name));
+  } else {
+    (void)refs_.controller->loadRuleSet(sid, rule_name);
+  }
+}
+
+bool ReplaceModalCoordinator::requestOpenForSelectedItems(
+    Controllers::SessionID sid) {
+  if (!refs_.controller) {
+    return false;
+  }
+  const auto *st = refs_.controller->findSessionState(sid);
+  if (st && st->rules_dirty) {
+    confirmUnsavedBeforeReplaceSelected(sid);
+    return false;
+  }
+  refs_.controller->openForSelectedItems(sid);
+  return true;
+}
+
+void ReplaceModalCoordinator::requestClose(Controllers::SessionID sid) {
+  if (!refs_.controller) {
+    closeReplaceWindow(sid);
+    return;
+  }
+  const auto *st = refs_.controller->findSessionState(sid);
+  if (st && st->rules_dirty) {
+    confirmUnsavedClose(sid);
+  } else {
+    closeReplaceWindow(sid);
+  }
 }
 
 void ReplaceModalCoordinator::render(
@@ -108,12 +236,15 @@ void ReplaceModalCoordinator::render(
   if (refs_.rule_chance_dialog) {
     const auto res =
         refs_.rule_chance_dialog->render(item_store, sprite_manager);
-    if (res.status == UI::Dialogs::RuleChanceDialog::Status::Applied &&
-        active_sid != 0u) {
-      if (ctrl->getRuleModelMut(active_sid)
-              .setTargetProbabilities(res.row, res.probabilities)) {
-        ctrl->notifyRulesMutated(active_sid);
+    if (res.status == UI::Dialogs::RuleChanceDialog::Status::Applied) {
+      const auto target_sid = pending_chance_session_id_;
+      pending_chance_session_id_ = 0u;
+      if (target_sid != 0u) {
+        (void)ctrl->setTargetProbabilities(target_sid, res.row,
+                                           res.probabilities);
       }
+    } else if (res.status == UI::Dialogs::RuleChanceDialog::Status::Cancelled) {
+      pending_chance_session_id_ = 0u;
     }
   }
 
@@ -123,18 +254,29 @@ void ReplaceModalCoordinator::render(
           return ctrl->validateRuleSetName(cand, ignore);
         });
     if (res.status == UI::Dialogs::RuleNameDialog::Status::Confirmed) {
-      if (res.mode == UI::Dialogs::RuleNameDialog::Mode::SaveAs &&
-          active_sid != 0u) {
-        const auto wr = ctrl->saveRuleSetAs(active_sid, res.new_name);
-        if (wr.ok && pending_close_after_save_as_) {
-          pending_close_after_save_as_ = false;
-          closeReplaceWindow(active_sid);
+      if (res.mode == UI::Dialogs::RuleNameDialog::Mode::SaveAs) {
+        const auto target_sid = pending_save_as_session_id_ != 0u
+                                    ? pending_save_as_session_id_
+                                    : active_sid;
+        const auto continuation = pending_after_save_as_;
+        std::string load_name = std::move(pending_save_as_load_name_);
+        pending_save_as_session_id_ = 0u;
+        pending_after_save_as_ = PendingAfterUnsaved::None;
+        pending_save_as_load_name_.clear();
+
+        if (target_sid != 0u) {
+          const auto wr = ctrl->saveRuleSetAs(target_sid, res.new_name);
+          if (wr.ok && continuation != PendingAfterUnsaved::None) {
+            executeContinuation(target_sid, continuation, load_name);
+          }
         }
       } else if (res.mode == UI::Dialogs::RuleNameDialog::Mode::Rename) {
         (void)ctrl->renameRuleSet(res.old_name, res.new_name);
       }
     } else if (res.status == UI::Dialogs::RuleNameDialog::Status::Cancelled) {
-      pending_close_after_save_as_ = false;
+      pending_save_as_session_id_ = 0u;
+      pending_after_save_as_ = PendingAfterUnsaved::None;
+      pending_save_as_load_name_.clear();
     }
   }
 
@@ -155,8 +297,7 @@ void ReplaceModalCoordinator::render(
         (void)ctrl->deleteRuleSet(del_name);
       } else if (kind == PendingConfirmKind::ClearAllRules &&
                  target_sid != 0u) {
-        ctrl->getRuleModelMut(target_sid).clear();
-        ctrl->notifyRulesMutated(target_sid);
+        (void)ctrl->clearAllRules(target_sid);
       }
     } else if (res == UI::ConfirmationDialog::Result::Cancelled) {
       if (pending_confirm_kind_ == PendingConfirmKind::ExecuteReplace) {
@@ -172,23 +313,36 @@ void ReplaceModalCoordinator::render(
     const auto res = refs_.replace_unsaved_rules->render();
     if (res == UI::UnsavedChangesModal::Result::Save) {
       const auto target_sid = pending_unsaved_session_id_;
+      const auto continuation = pending_after_unsaved_;
+      std::string load_name = std::move(pending_load_rule_name_);
       pending_unsaved_session_id_ = 0u;
+      pending_after_unsaved_ = PendingAfterUnsaved::None;
+      pending_load_rule_name_.clear();
+
       if (target_sid != 0u) {
         const auto *st = ctrl->findSessionState(target_sid);
         if (st && !st->active_rule_set_name.empty()) {
           if (ctrl->saveActiveRuleSet(target_sid)) {
-            closeReplaceWindow(target_sid);
+            executeContinuation(target_sid, continuation, load_name);
           }
         } else {
-          openSaveAs({}, true);
+          openSaveAsWithContinuation(target_sid, {}, continuation,
+                                     std::move(load_name));
         }
       }
     } else if (res == UI::UnsavedChangesModal::Result::Discard) {
       const auto target_sid = pending_unsaved_session_id_;
+      const auto continuation = pending_after_unsaved_;
+      std::string load_name = std::move(pending_load_rule_name_);
       pending_unsaved_session_id_ = 0u;
-      closeReplaceWindow(target_sid);
+      pending_after_unsaved_ = PendingAfterUnsaved::None;
+      pending_load_rule_name_.clear();
+
+      executeContinuation(target_sid, continuation, load_name);
     } else if (res == UI::UnsavedChangesModal::Result::Cancel) {
       pending_unsaved_session_id_ = 0u;
+      pending_after_unsaved_ = PendingAfterUnsaved::None;
+      pending_load_rule_name_.clear();
     }
   }
 }
@@ -196,15 +350,23 @@ void ReplaceModalCoordinator::render(
 bool ReplaceModalCoordinator::hasPendingForSession(
     Controllers::SessionID sid) const noexcept {
   return pending_confirm_session_id_ == sid ||
-         pending_unsaved_session_id_ == sid;
+         pending_unsaved_session_id_ == sid ||
+         pending_chance_session_id_ == sid ||
+         pending_save_as_session_id_ == sid;
 }
 
 void ReplaceModalCoordinator::reset() noexcept {
+  pending_chance_session_id_ = 0u;
   pending_confirm_kind_ = PendingConfirmKind::None;
   pending_confirm_session_id_ = 0u;
   pending_delete_rule_set_name_.clear();
   pending_unsaved_session_id_ = 0u;
-  pending_close_after_save_as_ = false;
+  pending_after_unsaved_ = PendingAfterUnsaved::None;
+  pending_load_rule_name_.clear();
+  pending_save_as_session_id_ = 0u;
+  pending_after_save_as_ = PendingAfterUnsaved::None;
+  pending_save_as_load_name_.clear();
+
   if (refs_.rule_chance_dialog) {
     refs_.rule_chance_dialog->reset();
   }
@@ -216,6 +378,32 @@ void ReplaceModalCoordinator::reset() noexcept {
   }
   if (refs_.replace_unsaved_rules) {
     refs_.replace_unsaved_rules->reset();
+  }
+}
+
+void ReplaceModalCoordinator::executeContinuation(
+    Controllers::SessionID sid, PendingAfterUnsaved continuation,
+    std::string_view load_rule_name) {
+  switch (continuation) {
+  case PendingAfterUnsaved::None:
+    break;
+  case PendingAfterUnsaved::CloseWindow:
+    closeReplaceWindow(sid);
+    break;
+  case PendingAfterUnsaved::LoadRuleSet:
+    if (refs_.controller && sid != 0u && !load_rule_name.empty()) {
+      (void)refs_.controller->loadRuleSet(sid, load_rule_name);
+    }
+    break;
+  case PendingAfterUnsaved::OpenForSelectedItems:
+    if (refs_.controller && sid != 0u) {
+      refs_.controller->openForSelectedItems(sid);
+      if (refs_.replace_dialog) {
+        refs_.replace_dialog->open();
+        refs_.replace_dialog->raise();
+      }
+    }
+    break;
   }
 }
 

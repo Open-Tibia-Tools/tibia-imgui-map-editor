@@ -6,11 +6,13 @@
 #include "UI/Dialogs/Replace/SavedRulesPanel.h"
 #include "UI/Dialogs/Replace/SmartSuggestionsPanel.h"
 
+#include <array>
+
 namespace MapEditor::UI::Dialogs {
 
 /**
  * Main non-modal "Advanced Replace Tool" window.
- * 4-column layout (3 : 4 : 3 : 2) with P01/P02/P04/P08/P09/P10 UI controls,
+ * 4-column layout (3 : 4 : 3 : 2) with live preview, scope controls,
  * keyboard shortcuts, and CTA-First Pattern A footer ([Execute Replace] [Close]).
  */
 class ReplaceDialog {
@@ -23,6 +25,7 @@ public:
   void close() noexcept;
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
+  [[nodiscard]] bool isFocused() const noexcept { return is_focused_; }
 
   void clearBrushReferences() noexcept;
   void resetSessionUiState() noexcept;
@@ -41,18 +44,32 @@ public:
   [[nodiscard]] ReplaceActionList render(const ReplaceDialogRenderContext &ctx);
 
 private:
+  struct FooterLayout {
+    float scope_combo_w = 112.0f;
+    float btn_w = 116.0f;
+    float cluster_w = 240.0f;
+    bool preview_new_line = false;
+    bool checkbox_new_line = false;
+    bool cluster_new_line = false;
+    int row_count = 1;
+    std::array<char, 64> preview_label{};
+  };
+
+  [[nodiscard]] FooterLayout
+  computeFooterLayout(const ReplaceDialogRenderContext &ctx,
+                      float avail_w) const;
   void handleShortcuts(const ReplaceDialogRenderContext &ctx,
                        ReplaceActionList &actions_out);
   void renderPlanningBar(const ReplaceDialogRenderContext &ctx,
                          ReplaceActionList &actions_out) const;
   void renderFooter(const ReplaceDialogRenderContext &ctx,
-                    ReplaceActionList &actions_out);
+                    const FooterLayout &layout, ReplaceActionList &actions_out);
 
   bool is_open_ = false;
+  bool is_focused_ = false;
   bool focus_requested_ = false;
   bool size_initialized_ = false;
   bool last_hold_before_ = false;
-  bool footer_wrapped_ = false;
 
   ReplaceDialogViewSettings fallback_settings_{};
   ReplaceLibraryPanel library_panel_;

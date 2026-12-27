@@ -1,4 +1,5 @@
 #include "SprReader.h"
+#include "Utils/HashUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <array>
@@ -12,39 +13,13 @@ namespace MapEditor {
 namespace IO {
 namespace {
 
-constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
-constexpr uint64_t kFnvPrime = 1099511628211ULL;
-
-inline void fnvMixByte(uint64_t& h, uint8_t b) noexcept {
-    h ^= static_cast<uint64_t>(b);
-    h *= kFnvPrime;
-}
-
-inline void fnvMixU32(uint64_t& h, uint32_t v) noexcept {
-    for (int shift = 0; shift < 32; shift += 8) {
-        fnvMixByte(h, static_cast<uint8_t>((v >> shift) & 0xFFu));
-    }
-}
-
-inline void fnvMixU64(uint64_t& h, uint64_t v) noexcept {
-    for (int shift = 0; shift < 64; shift += 8) {
-        fnvMixByte(h, static_cast<uint8_t>((v >> shift) & 0xFFu));
-    }
-}
-
-inline void fnvMixBytes(uint64_t& h, std::span<const uint8_t> bytes) noexcept {
-    for (const uint8_t b : bytes) {
-        fnvMixByte(h, b);
-    }
-}
-
 [[nodiscard]] uint64_t finalizeSprFingerprint(uint64_t base,
                                               bool transparency) noexcept {
     if (base == 0u) {
         return 0u;
     }
     uint64_t h = base;
-    fnvMixByte(h, transparency ? 1u : 0u);
+    Utils::fnv1a64MixByte(h, transparency ? 1u : 0u);
     return h == 0u ? 1u : h;
 }
 
@@ -447,15 +422,15 @@ SprResult SprReader::open(const std::filesystem::path& path,
     }
 
     // Compute content fingerprint from header, full offset table, and sampled payloads.
-    uint64_t fp = kFnvOffsetBasis;
+    uint64_t fp = Utils::kFnv64OffsetBasis;
     constexpr std::array<uint8_t, 4> kSprTag{'S', 'P', 'R', 1u};
-    fnvMixBytes(fp, kSprTag);
-    fnvMixU32(fp, signature_);
-    fnvMixU32(fp, sprite_count_);
-    fnvMixU64(fp, static_cast<uint64_t>(file_size_));
-    fnvMixByte(fp, extended_ ? 1u : 0u);
+    Utils::fnv1a64MixBytes(fp, kSprTag);
+    Utils::fnv1a64MixU32(fp, signature_);
+    Utils::fnv1a64MixU32(fp, sprite_count_);
+    Utils::fnv1a64MixU64(fp, static_cast<uint64_t>(file_size_));
+    Utils::fnv1a64MixByte(fp, extended_ ? 1u : 0u);
     for (const uint32_t off : *offsets) {
-        fnvMixU32(fp, off);
+        Utils::fnv1a64MixU32(fp, off);
     }
 
     if (sprite_count_ > 0) {
@@ -484,8 +459,8 @@ SprResult SprReader::open(const std::filesystem::path& path,
                 file_.clear();
                 break;
             }
-            fnvMixU32(fp, idx);
-            fnvMixBytes(fp, std::span<const uint8_t>(sample_buf.data(), to_read));
+            Utils::fnv1a64MixU32(fp, idx);
+            Utils::fnv1a64MixBytes(fp, std::span<const uint8_t>(sample_buf.data(), to_read));
             ++sampled;
         }
         file_.clear();

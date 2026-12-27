@@ -2,7 +2,9 @@
 
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
 #include <array>
@@ -211,74 +213,91 @@ void ReplaceGridSelectionState::collectSelectedIds(
 }
 
 void ReplaceGridSelectionState::renderActionBar(
-    std::span<const uint16_t> entry_item_ids, ReplaceActionList *actions_out) {
+    std::span<const uint16_t> entry_item_ids,
+    const GridActionContext &action_ctx, ReplaceActionList *actions_out) {
   const ImVec4 bar_bg = SC::BadgeBg(SC::INFO);
+  const float btn_sz = ImGui::GetFrameHeight();
+  const float bar_h = btn_sz + 6.0f;
+
   ImGui::PushStyleColor(ImGuiCol_ChildBg, bar_bg);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 3.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 3.0f));
-  const float bar_h = ImGui::GetFrameHeight() + 6.0f;
   if (ImGui::BeginChild("##GridMultiSelBar", ImVec2(0.0f, bar_h),
                         ImGuiChildFlags_Borders,
                         ImGuiWindowFlags_NoScrollbar |
                             ImGuiWindowFlags_NoScrollWithMouse)) {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    const float btn_h = ImGui::GetFrameHeight();
+    const float row_start_x = ImGui::GetCursorPosX();
+    const float row_y = ImGui::GetCursorPosY();
     const float avail_w = ImGui::GetContentRegionAvail().x;
-    constexpr const char *kAddLabel = "+Rules";
-    constexpr const char *kClrLabel = "Clr";
-    const float pad_x = ImGui::GetStyle().FramePadding.x * 2.0f + 4.0f;
-    const float add_w = ImGui::CalcTextSize(kAddLabel).x + pad_x;
-    const float clr_w = ImGui::CalcTextSize(kClrLabel).x + pad_x;
-    const float btn_w = actions_out ? std::max(add_w, clr_w) : clr_w;
-    const float right_w = (actions_out ? (btn_w + 4.0f) : 0.0f) + btn_w;
+    constexpr float kBtnGap = 4.0f;
+    const float right_w =
+        (actions_out ? (btn_sz + kBtnGap) : 0.0f) + btn_sz;
+    const float text_max_w = std::max(0.0f, avail_w - right_w - 6.0f);
 
-    std::array<char, 48> count_buf{};
-    if (avail_w < 225.0f) {
-      *std::format_to_n(count_buf.data(), count_buf.size() - 1u, "{} sel.",
-                        selected_count_)
-           .out = '\0';
-    } else {
+    {
+      Typography::ScopedFont small_font(Typography::Role::Small);
+      const float line_h = ImGui::GetTextLineHeight();
+      std::array<char, 48> count_buf{};
       *std::format_to_n(count_buf.data(), count_buf.size() - 1u,
                         "{} items selected", selected_count_)
            .out = '\0';
+      if (ImGui::CalcTextSize(count_buf.data()).x > text_max_w) {
+        *std::format_to_n(count_buf.data(), count_buf.size() - 1u, "{} sel.",
+                          selected_count_)
+             .out = '\0';
+      }
+      ImGui::SetCursorPos(
+          ImVec2(row_start_x, row_y + std::max(0.0f, (btn_sz - line_h) * 0.5f)));
+      ImGui::TextColored(SC::InfoText(), "%s", count_buf.data());
     }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(SC::InfoText(), "%s", count_buf.data());
 
-    const float target_x =
-        ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - right_w;
-    const float prev_right = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-    ImGui::SameLine();
-    if (target_x > prev_right + 4.0f) {
-      ImGui::SetCursorPosX(target_x);
-    }
+    ImGui::SetCursorPos(
+        ImVec2(row_start_x + std::max(0.0f, avail_w - right_w), row_y));
 
     if (actions_out) {
-      ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                            SC::Lighten(SC::INFO, 0.08f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO, 0.08f));
-      ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-      if (ImGui::Button(kAddLabel, ImVec2(btn_w, btn_h))) {
-        std::vector<uint16_t> ids;
-        collectSelectedIds(entry_item_ids, ids);
-        if (!ids.empty()) {
-          actions_out->push_back(AddRuleSourcesAction{std::move(ids)});
+      if (action_ctx.mode == GridActionContext::Mode::SuggestionTargets) {
+        const bool has_row = action_ctx.selected_rule_row.has_value();
+        std::array<char, 96> tip_buf{};
+        const char *tip = "Select a rule row first";
+        if (has_row) {
+          *std::format_to_n(tip_buf.data(), tip_buf.size() - 1u,
+                            "Add selected items to Rule #{} (+Target)",
+                            *action_ctx.selected_rule_row + 1u)
+               .out = '\0';
+          tip = tip_buf.data();
+        }
+        if (Utils::RenderSquareIconButton("add_sel_targets",
+                                          ICON_FA_SQUARE_PLUS, tip, false,
+                                          !has_row, SC::INFO, btn_sz) &&
+            has_row) {
+          std::vector<uint16_t> ids;
+          collectSelectedIds(entry_item_ids, ids);
+          if (!ids.empty()) {
+            actions_out->push_back(AddTargetsToRuleAction{
+                .row = *action_ctx.selected_rule_row,
+                .item_ids = std::move(ids),
+            });
+          }
+        }
+      } else {
+        if (Utils::RenderSquareIconButton("add_sel_rules", ICON_FA_SQUARE_PLUS,
+                                          "Add selected items as new rules",
+                                          false, false, SC::INFO, btn_sz)) {
+          std::vector<uint16_t> ids;
+          collectSelectedIds(entry_item_ids, ids);
+          if (!ids.empty()) {
+            actions_out->push_back(AddRuleSourcesAction{std::move(ids)});
+          }
         }
       }
-      ImGui::PopStyleColor(4);
-      Utils::SetTooltipOnHover("Add selected items as separate rules");
-      ImGui::SameLine(0.0f, 4.0f);
+      ImGui::SameLine(0.0f, kBtnGap);
     }
 
-    ImVec4 clr_bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
-    clr_bg.w *= 0.55f;
-    ImGui::PushStyleColor(ImGuiCol_Button, clr_bg);
-    if (ImGui::Button(kClrLabel, ImVec2(btn_w, btn_h))) {
+    if (Utils::RenderSquareIconButton("clear_sel", ICON_FA_XMARK,
+                                      "Clear selection (Esc)", false, false,
+                                      SC::INFO, btn_sz)) {
       clear();
     }
-    ImGui::PopStyleColor(1);
-    Utils::SetTooltipOnHover("Clear multi-selection (Esc)");
   }
   ImGui::EndChild();
   ImGui::PopStyleVar(2);

@@ -3,6 +3,7 @@
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/RuleModel.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
+#include "UI/Dialogs/Replace/RuleCellRenderer.h"
 #include "UI/Dialogs/Replace/RuleChanceEditor.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
@@ -15,9 +16,9 @@ namespace MapEditor::UI::Dialogs {
 
 /**
  * Column 2 (RULE BUILDER) of the Replace Tool.
- * Renders the IF FOUND / ACTION / THEN rule table, P01 telemetry badges,
- * P02 inline chance budget bar + scrub + popover, external/internal DnD
- * ("TME_ITEM_DRAG" / "TME_RULE_CELL"), D13-safe '+' slots, and all 5 RMB
+ * Renders the IF FOUND / ACTION / THEN rule table, telemetry badges,
+ * inline chance budget bar + scrub + popover, external/internal DnD
+ * ("TME_ITEM_DRAG" / "TME_RULE_CELL"), '+' drop slots, and all RMB
  * context menus.
  */
 class RuleBuilderWidget {
@@ -26,6 +27,10 @@ public:
   ~RuleBuilderWidget() = default;
 
   void resetSessionState() noexcept;
+
+  [[nodiscard]] std::optional<size_t> getSelectedRow() const noexcept {
+    return selection_ ? std::optional<size_t>{selection_->row} : std::nullopt;
+  }
 
   void emitDeleteSelectedCell(const Services::Replace::RuleModel *model,
                               ReplaceActionList &actions_out) const;
@@ -37,45 +42,34 @@ public:
               ReplaceActionList &actions_out);
 
 private:
-  struct CellSelection {
-    size_t row = 0u;
-    Services::Replace::CellColumn column =
-        Services::Replace::CellColumn::Source;
-    size_t index = 0u;
-  };
-
   void clampSelection(const Services::Replace::RuleModel *model) noexcept;
+  void selectDefaultCellForRow(size_t row,
+                               const Domain::Replace::RuleGroup &group) noexcept;
+  void renderHeader(const ReplaceDialogRenderContext &ctx) const;
   void renderToolbar(const ReplaceDialogRenderContext &ctx,
                      ReplaceDialogViewSettings &settings,
                      bool *settings_dirty_out, ReplaceActionList &actions_out);
-  void renderColumnHeader() const;
+  void renderColumnHeader(float action_col_w, float left_inset,
+                          float table_w) const;
+  void renderRowHeader(size_t row, const Domain::Replace::RuleGroup &group,
+                       float frame_h, const ReplaceDialogRenderContext &ctx,
+                       bool &interactive_clicked_out,
+                       ReplaceActionList &actions_out);
   void renderRuleRow(size_t row, const Domain::Replace::RuleGroup &group,
-                     const ReplaceDialogRenderContext &ctx,
+                     float action_col_w, const ReplaceDialogRenderContext &ctx,
                      const ReplaceDialogViewSettings &settings,
                      const PaletteSlotColors &slot_colors, int64_t anim_ms,
                      uint16_t &hovered_item_out,
                      ReplaceActionList &actions_out);
-  void renderSourceCell(size_t row, size_t idx, uint16_t item_id,
-                        float icon_sz, bool show_labels,
-                        const ReplaceDialogRenderContext &ctx,
-                        const PaletteSlotColors &slot_colors, int64_t anim_ms,
-                        uint16_t &hovered_item_out,
-                        ReplaceActionList &actions_out);
-  void renderTargetCell(size_t row, size_t idx,
-                        const Domain::Replace::RuleGroup &group, float icon_sz,
-                        bool show_labels, const ReplaceDialogRenderContext &ctx,
-                        const PaletteSlotColors &slot_colors, int64_t anim_ms,
-                        uint16_t &hovered_item_out, bool &cell_swap_active_out,
-                        ReplaceActionList &actions_out);
-  void renderAddSlot(Services::Replace::DropZone zone, bool remove_mode,
-                     float icon_sz, const PaletteSlotColors &slot_colors);
   void renderActionPill(size_t row, const Domain::Replace::RuleGroup &group,
                         ReplaceActionList &actions_out);
   void renderHoverTooltip(const ReplaceDialogRenderContext &ctx,
                           const PaletteSlotColors &slot_colors,
                           uint16_t hovered_item_id, int64_t anim_ms);
 
-  std::optional<CellSelection> selection_{};
+  std::optional<RuleCellSelection> selection_{};
+  RuleCellRemoveTracker remove_tracker_{};
+  bool scroll_has_vbar_ = false;
   RuleChanceEditor chance_editor_;
   PaletteTooltipCard tooltip_card_;
 };

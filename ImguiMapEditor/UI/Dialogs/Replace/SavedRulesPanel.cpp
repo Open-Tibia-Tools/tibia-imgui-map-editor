@@ -2,10 +2,12 @@
 
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Replace/ReplaceGridSlotVisuals.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <imgui.h>
 #include <string_view>
@@ -14,7 +16,7 @@ namespace MapEditor::UI::Dialogs {
 namespace {
 
 namespace SC = SemanticColors;
-constexpr float kCardHeight = 56.0f;
+constexpr float kMinCardHeight = 56.0f;
 constexpr float kStripWidth = 5.0f;
 constexpr float kCardRounding = 4.0f;
 
@@ -37,15 +39,19 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
     ImGui::TextColored(SC::HeaderText(), "SAVED RULES");
   }
 
-  // Keep selected card valid; default to active rule set when available
+  // Follow newly activated rule sets; keep user's single-click selection valid.
+  if (ctx.active_rule_set_name != last_active_rule_set_name_) {
+    last_active_rule_set_name_.assign(ctx.active_rule_set_name);
+    if (containsName(ctx.saved_rule_names, ctx.active_rule_set_name)) {
+      selected_name_.assign(ctx.active_rule_set_name);
+    }
+  }
   if (!containsName(ctx.saved_rule_names, selected_name_)) {
     if (containsName(ctx.saved_rule_names, ctx.active_rule_set_name)) {
       selected_name_.assign(ctx.active_rule_set_name);
     } else {
       selected_name_.clear();
     }
-  } else if (!ctx.active_rule_set_name.empty() && selected_name_.empty()) {
-    selected_name_.assign(ctx.active_rule_set_name);
   }
 
   const bool has_rules =
@@ -106,6 +112,17 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
       ImDrawList *dl = ImGui::GetWindowDrawList();
       const float avail_w = std::max(80.0f, ImGui::GetContentRegionAvail().x);
       const bool light_theme = SC::IsLightTheme();
+      const float title_h = ImGui::GetTextLineHeight();
+      float sub_h = title_h;
+      {
+        Typography::ScopedFont sub_font(Typography::Role::Small);
+        sub_h = ImGui::GetTextLineHeight();
+      }
+      constexpr float kPadY = 8.0f;
+      constexpr float kLineGap = 4.0f;
+      const float text_block_h = title_h + kLineGap + sub_h;
+      const float card_h =
+          std::max(kMinCardHeight, std::ceil(text_block_h + kPadY * 2.0f));
 
       for (size_t i = 0u; i < ctx.saved_rule_names.size(); ++i) {
         const std::string &name = ctx.saved_rule_names[i];
@@ -113,24 +130,34 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
             (!ctx.active_rule_set_name.empty() &&
              name == ctx.active_rule_set_name);
         const bool is_selected = (name == selected_name_);
+        const bool can_load = !(is_active && !ctx.rules_dirty);
 
         ImGui::PushID(static_cast<int>(i));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const ImVec2 c_min(std::floor(pos.x), std::floor(pos.y));
         const ImVec2 c_max(std::floor(pos.x + avail_w),
-                           std::floor(pos.y + kCardHeight));
+                           std::floor(pos.y + card_h));
 
-        ImGui::InvisibleButton("##saved_rule_card",
-                               ImVec2(avail_w, kCardHeight));
+        ImGui::InvisibleButton("##saved_rule_card", ImVec2(avail_w, card_h));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
           selected_name_ = name;
-          actions_out.push_back(LoadRuleSetAction{name});
+        }
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+          selected_name_ = name;
+          if (can_load) {
+            actions_out.push_back(LoadRuleSetAction{name});
+          }
         }
 
         if (ImGui::BeginPopupContextItem("##saved_rule_ctx")) {
           selected_name_ = name;
-          if (ImGui::MenuItem(ICON_FA_PEN " Edit Name")) {
+          if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Load", nullptr, false,
+                              can_load)) {
+            actions_out.push_back(LoadRuleSetAction{name});
+          }
+          ImGui::Separator();
+          if (ImGui::MenuItem(ICON_FA_PEN " Rename")) {
             actions_out.push_back(OpenRenameDialogAction{name});
           }
           if (ImGui::MenuItem(ICON_FA_TRASH " Delete")) {
@@ -140,32 +167,36 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
         }
 
         // Resolve semantic state colors across all 16 themes
-        ImVec4 strip_col = SC::INFO;
+        ImVec4 accent_bg = SC::INFO;
+        ImVec4 strip_col = SC::InfoText();
         ImVec4 status_text_col = SC::MutedText();
-        const char *status_label = "Click to load";
+        const char *status_label = "Double-click to load";
         if (is_active) {
           if (ctx.rules_dirty) {
-            strip_col = SC::WARNING;
+            accent_bg = SC::WARNING;
+            strip_col = SC::WarningText();
             status_text_col = SC::WarningText();
             status_label = "Unsaved changes";
           } else if (ctx.rules_just_saved) {
-            strip_col = SC::SAVED;
+            accent_bg = SC::SAVED;
+            strip_col = SC::SuccessText();
             status_text_col = SC::SuccessText();
             status_label = "Saved";
           } else {
-            strip_col = SC::INFO;
+            accent_bg = SC::INFO;
+            strip_col = SC::InfoText();
             status_text_col = SC::InfoText();
             status_label = "Active";
           }
         }
 
-        ImVec4 bg_col = is_active
-                            ? SC::BadgeBg(strip_col)
-                            : (hovered ? SC::FieldTint(SC::INFO, 0.14f)
-                                       : SC::FieldTint(SC::MUTED,
-                                                       light_theme ? 0.06f
-                                                                   : 0.08f));
-        ImVec4 border_col =
+        const ImVec4 bg_col =
+            is_active
+                ? SC::BadgeBg(accent_bg)
+                : (hovered ? SC::FieldTint(SC::INFO, 0.14f)
+                           : SC::FieldTint(SC::MUTED,
+                                           light_theme ? 0.06f : 0.08f));
+        const ImVec4 border_col =
             is_active ? strip_col
                       : (is_selected || hovered
                              ? SC::InfoText()
@@ -184,23 +215,44 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
 
         const float text_x = c_min.x + (is_active ? kStripWidth + 8.0f : 10.0f);
         const float text_right = c_max.x - 8.0f;
+        const float max_text_w = std::max(16.0f, text_right - text_x);
+        const float title_y =
+            std::floor(c_min.y + std::max(kPadY, (card_h - text_block_h) * 0.5f));
+        const float sub_y = std::floor(title_y + title_h + kLineGap);
+
+        bool name_ellipsized = false;
         dl->PushClipRect(ImVec2(text_x, c_min.y + 4.0f),
                          ImVec2(text_right, c_max.y - 4.0f), true);
         {
           Typography::ScopedFont title_font(
               Typography::Role::Body,
               is_active ? Typography::Weight::Bold : Typography::Weight::Regular);
-          dl->AddText(ImVec2(std::floor(text_x), std::floor(c_min.y + 10.0f)),
+          std::array<char, 160> name_buf{};
+          const std::string_view shown_name = ellipsizeUtf8Line(
+              name, max_text_w, name_buf.data(), name_buf.size());
+          name_ellipsized = (shown_name.data() == name_buf.data());
+          dl->AddText(ImVec2(std::floor(text_x), title_y),
                       ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()),
-                      name.data(), name.data() + name.size());
+                      shown_name.data(), shown_name.data() + shown_name.size());
         }
         {
           Typography::ScopedFont sub_font(Typography::Role::Small);
-          dl->AddText(ImVec2(std::floor(text_x), std::floor(c_min.y + 32.0f)),
+          std::array<char, 64> sub_buf{};
+          const std::string_view shown_sub = ellipsizeUtf8Line(
+              status_label, max_text_w, sub_buf.data(), sub_buf.size());
+          dl->AddText(ImVec2(std::floor(text_x), sub_y),
                       ImGui::ColorConvertFloat4ToU32(status_text_col),
-                      status_label);
+                      shown_sub.data(), shown_sub.data() + shown_sub.size());
         }
         dl->PopClipRect();
+
+        if (hovered && name_ellipsized &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+          if (ImGui::BeginTooltip()) {
+            ImGui::TextUnformatted(name.data(), name.data() + name.size());
+            ImGui::EndTooltip();
+          }
+        }
 
         ImGui::PopID();
       }

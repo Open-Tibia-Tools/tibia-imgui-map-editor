@@ -14,6 +14,17 @@ using Domain::Replace::PersistedRuleGroup;
 using Domain::Replace::PersistedRuleSet;
 using Domain::Replace::ReplaceRulesDocument;
 
+namespace {
+
+void sortRuleSetList(std::vector<PersistedRuleSet> &rule_sets) {
+  std::sort(rule_sets.begin(), rule_sets.end(),
+            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
+              return a.name < b.name;
+            });
+}
+
+} // namespace
+
 ReplaceRulesStore::ReplaceRulesStore()
     : storage_path_(StoragePaths::getReplaceRulesTomlPath()) {}
 
@@ -113,10 +124,7 @@ ReplaceRulesStore::saveRuleSet(std::string_view name,
         .rules = std::move(rules),
     });
   }
-  std::sort(next_doc.rule_sets.begin(), next_doc.rule_sets.end(),
-            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
-              return a.name < b.name;
-            });
+  sortRuleSetList(next_doc.rule_sets);
 
   const auto write_res =
       IO::ReplaceRulesTomlCodec::saveToFile(storage_path_, next_doc);
@@ -152,10 +160,7 @@ ReplaceRulesStore::renameRuleSet(std::string_view old_name,
   const size_t idx =
       static_cast<size_t>(std::distance(document_.rule_sets.begin(), existing_it));
   next_doc.rule_sets[idx].name = std::string(new_name);
-  std::sort(next_doc.rule_sets.begin(), next_doc.rule_sets.end(),
-            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
-              return a.name < b.name;
-            });
+  sortRuleSetList(next_doc.rule_sets);
 
   const auto write_res =
       IO::ReplaceRulesTomlCodec::saveToFile(storage_path_, next_doc);
@@ -192,10 +197,7 @@ IO::AtomicWriteResult ReplaceRulesStore::deleteRuleSet(std::string_view name) {
 }
 
 void ReplaceRulesStore::sortRuleSets() {
-  std::sort(document_.rule_sets.begin(), document_.rule_sets.end(),
-            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
-              return a.name < b.name;
-            });
+  sortRuleSetList(document_.rule_sets);
 }
 
 } // namespace MapEditor::Services::Replace

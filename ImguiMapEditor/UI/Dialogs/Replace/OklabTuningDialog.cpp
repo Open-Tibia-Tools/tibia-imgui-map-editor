@@ -23,30 +23,75 @@ using Domain::Replace::OklabSortMode;
 using Domain::Replace::OklabTuningParams;
 using Domain::Replace::SuggestionFilterMode;
 
-constexpr float kDefaultWidth = 384.0f;
-constexpr float kDefaultHeight = 400.0f;
-constexpr float kMinWidth = 340.0f;
+constexpr float kDefaultWidth = 430.0f;
+constexpr float kDefaultHeight = 440.0f;
+constexpr float kMinWidth = 370.0f;
 constexpr float kMinHeight = 310.0f;
-constexpr float kMaxWidth = 560.0f;
+constexpr float kMaxWidth = 620.0f;
 constexpr float kMaxHeight = 760.0f;
 constexpr float kCopiedBannerDurationSec = 2.0f;
 
+constexpr std::array<const char *, 7> kTuningRowLabels{{
+    "Min Score",
+    "Class Affinity",
+    "Color vs Shape Bias",
+    "Sort Mode",
+    "Sort Gate",
+    "Badge % Shows",
+    "Hard Filter (Optional)",
+}};
+
+constexpr std::array<const char *, 9> kTuningTagSamples{{
+    "100%",
+    "Pure Visual",
+    "Balanced",
+    "Strong",
+    "Shape-first",
+    "Color-first",
+    "Normal",
+    "Wide",
+    "Top 96",
+}};
+
 constexpr std::array<OklabOptionDescriptor<OklabBadgeMetric>, 2> kBadgeOptions{{
     {OklabBadgeMetric::ActiveSort, "Active Sort Metric",
-     "Show the active Stage-2 sort metric % below tiles (monotonically sorted)"},
+     "Show the active sort metric % below tiles (ordered high to low)"},
     {OklabBadgeMetric::OverallMatch, "Overall Match %",
-     "Always show overall Stage-1 Match % below tiles regardless of sort mode"},
+     "Always show overall Match % below tiles regardless of sort mode"},
 }};
 
 constexpr std::array<OklabOptionDescriptor<SuggestionFilterMode>, 3>
     kHardFilterOptions{{
         {SuggestionFilterMode::None, "Off (Soft Only)",
-         "Recommended: soft multiplicative affinity only, zero hard exclusions"},
+         "Recommended: soft class preference only, no items excluded"},
         {SuggestionFilterMode::Similar, "Similar properties",
-         "Optional hard pre-filter matching core item properties"},
+         "Optional filter requiring similar core item properties"},
         {SuggestionFilterMode::Exact, "Exact properties",
-         "Optional strict hard pre-filter requiring exact property match"},
+         "Optional strict filter requiring an exact property match"},
     }};
+
+[[nodiscard]] bool isDefaultOklabParams(const OklabTuningParams &params) noexcept {
+  constexpr OklabTuningParams kDefaults{};
+  if (params == kDefaults) {
+    return true;
+  }
+  return params.sort_mode == kDefaults.sort_mode &&
+         !hasNonDefaultOklabTuning(params);
+}
+
+void computeTuningColumnWidths(float &label_col_w_out, float &tag_col_w_out) {
+  Typography::ScopedFont small_font(Typography::Role::Small);
+  float max_label_w = 0.0f;
+  for (const char *lbl : kTuningRowLabels) {
+    max_label_w = std::max(max_label_w, ImGui::CalcTextSize(lbl).x);
+  }
+  float max_tag_w = 0.0f;
+  for (const char *tag : kTuningTagSamples) {
+    max_tag_w = std::max(max_tag_w, ImGui::CalcTextSize(tag).x);
+  }
+  label_col_w_out = std::ceil(max_label_w + 8.0f);
+  tag_col_w_out = std::ceil(max_tag_w + 6.0f);
+}
 
 [[nodiscard]] const char *sortModeToken(OklabSortMode m) noexcept {
   switch (m) {
@@ -192,6 +237,7 @@ void OklabTuningDialog::open() noexcept {
 
 void OklabTuningDialog::close() noexcept {
   is_open_ = false;
+  is_focused_ = false;
   focus_requested_ = false;
 }
 
@@ -209,13 +255,14 @@ void OklabTuningDialog::raise() noexcept {
   }
 }
 
-bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
-                                            float label_col_w,
-                                            float tag_col_w) const {
+bool OklabTuningDialog::renderMatchQualitySection(OklabTuningParams &params,
+                                                  float label_col_w,
+                                                  float tag_col_w) const {
   bool changed = false;
-  renderSectionHeader("Stage 1: Candidate Retrieval");
+  renderSectionHeader("Match Quality");
 
-  if (beginThreeColTable("##OklabStage1SlidersTbl", label_col_w, tag_col_w)) {
+  if (beginThreeColTable("##OklabMatchQualitySlidersTbl", label_col_w,
+                         tag_col_w)) {
     // Min Score: 0% .. 85% (default 15%)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
@@ -229,7 +276,7 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
       changed = true;
     }
     Utils::SetTooltipOnHover(
-        "Minimum Stage-1 match score required to enter the candidate pool (default 15%).");
+        "Minimum match score required to appear in Smart Suggestions (default 15%).");
     ImGui::TableSetColumnIndex(2);
     {
       std::array<char, 16> pct_buf{};
@@ -256,9 +303,8 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
       changed = true;
     }
     Utils::SetTooltipOnHover(
-        "Soft multiplicative class affinity (Visual * Affinity). "
-        "Favors compatible item classes without hard-deleting fallback items "
-        "(0% = Pure Visual, 100% = Balanced, 150% = Strong).");
+        "Favors compatible item classes (ground, walls, props) without "
+        "hiding fallback matches (0% = Pure Visual, 100% = Balanced, 150% = Strong).");
     ImGui::TableSetColumnIndex(2);
     renderRowTag(affinityTag(params.class_affinity_strength), SC::InfoText());
 
@@ -276,9 +322,8 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
       changed = true;
     }
     Utils::SetTooltipOnHover(
-        "0.00 = clean 2-pass (0% color in Pass 1 for transparent sprites, "
-        "55% for solid opaque tiles); >0 blends more color into Pass 1; "
-        "<0 shifts solid tiles toward shape.");
+        "0.00 = Auto (shape-led for cutout sprites, balanced for full tiles); "
+        ">0 favors color similarity; <0 favors silhouette and contour.");
     ImGui::TableSetColumnIndex(2);
     renderRowTag(biasTag(bias), SC::InfoText());
 
@@ -287,15 +332,15 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
   return changed;
 }
 
-bool OklabTuningDialog::renderStage2Section(OklabTuningParams &params,
-                                            size_t last_rerank_gate_count,
-                                            size_t oklab_result_count,
-                                            float label_col_w,
-                                            float tag_col_w) const {
+bool OklabTuningDialog::renderSortPoolSection(OklabTuningParams &params,
+                                              size_t last_rerank_gate_count,
+                                              size_t oklab_result_count,
+                                              float label_col_w,
+                                              float tag_col_w) const {
   bool changed = false;
-  renderSectionHeader("Stage 2: Instant Re-Rank (< 0.05 ms)");
+  renderSectionHeader("Sort & Pool");
 
-  if (beginTwoColTable("##OklabStage2ComboTbl", label_col_w)) {
+  if (beginTwoColTable("##OklabSortPoolComboTbl", label_col_w)) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     renderRowLabel("Sort Mode");
@@ -323,11 +368,11 @@ bool OklabTuningDialog::renderStage2Section(OklabTuningParams &params,
     ImGui::EndTable();
   }
 
-  if (beginThreeColTable("##OklabStage2SlidersTbl", label_col_w, tag_col_w)) {
-    // Re-Rank Gate: 40% .. 90% (default 72%)
+  if (beginThreeColTable("##OklabSortPoolSlidersTbl", label_col_w, tag_col_w)) {
+    // Sort Gate: 40% .. 90% (default 72%)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    renderRowLabel("Re-Rank Gate");
+    renderRowLabel("Sort Gate");
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
     float gate_pct = std::clamp(params.rerank_gate_ratio * 100.0f, 40.0f, 90.0f);
@@ -337,21 +382,19 @@ bool OklabTuningDialog::renderStage2Section(OklabTuningParams &params,
       changed = true;
     }
     if (last_rerank_gate_count > 0u) {
-      std::array<char, 240> tip{};
+      std::array<char, 220> tip{};
       *std::format_to_n(
            tip.data(), tip.size() - 1u,
-           "Primary Gate threshold: max(min_score, gate * best_match), capped at 96 items. "
-           "Only Primary Gate items re-rank by Sort Mode; Tail items stay in Best Match order. "
-           "Currently gating Top {} of {} matches.",
+           "Controls how many top matches (up to 96) are re-sorted by Sort Mode; "
+           "remaining matches stay in Best Match order. Currently sorting Top {} of {} matches.",
            last_rerank_gate_count,
            std::max(last_rerank_gate_count, oklab_result_count))
            .out = '\0';
       Utils::SetTooltipOnHover(tip.data());
     } else {
       Utils::SetTooltipOnHover(
-          "Primary Gate threshold: max(min_score, gate * best_match), capped at 96 items. "
-          "Only Primary Gate items re-rank by Sort Mode; Tail items stay in Best Match order "
-          "(< 0.05 ms, zero rescan).");
+          "Controls how many top matches (up to 96) are re-sorted by Sort Mode; "
+          "remaining matches stay in Best Match order.");
     }
     ImGui::TableSetColumnIndex(2);
     if (last_rerank_gate_count > 0u) {
@@ -369,12 +412,12 @@ bool OklabTuningDialog::renderStage2Section(OklabTuningParams &params,
   return changed;
 }
 
-bool OklabTuningDialog::renderLiveTestSection(OklabTuningParams &params,
-                                              float label_col_w) const {
+bool OklabTuningDialog::renderDisplayFiltersSection(OklabTuningParams &params,
+                                                    float label_col_w) const {
   bool changed = false;
-  renderSectionHeader("Live Test Options");
+  renderSectionHeader("Display & Filters");
 
-  if (beginTwoColTable("##OklabLiveTestTbl", label_col_w)) {
+  if (beginTwoColTable("##OklabDisplayFiltersTbl", label_col_w)) {
     // Badge % Shows
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
@@ -437,7 +480,7 @@ void OklabTuningDialog::renderFooter(OklabTuningParams &params,
   const ImGuiStyle &style = ImGui::GetStyle();
   const float frame_h = ImGui::GetFrameHeight();
   const float gap = style.ItemSpacing.x;
-  constexpr const char *kCopyLabel = ICON_FA_COPY " Copy Params";
+  constexpr const char *kCopyLabel = ICON_FA_COPY " Copy";
   constexpr const char *kResetLabel = ICON_FA_ROTATE_LEFT " Reset";
   constexpr const char *kCloseLabel = ICON_FA_XMARK " Close";
 
@@ -450,33 +493,32 @@ void OklabTuningDialog::renderFooter(OklabTuningParams &params,
       std::max(64.0f, (avail - gap * 2.0f) / 3.0f));
   const float cluster_w = btn_w * 3.0f + gap * 2.0f;
 
-  // CTA Pattern A right-aligned equal-width cluster: [Copy Params] [Reset] [Close]
+  // CTA Pattern A right-aligned equal-width cluster: [Copy] [Reset] [Close]
   if (avail > cluster_w) {
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - cluster_w));
   }
 
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO, 0.08f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO, 0.08f));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
   if (ImGui::Button(kCopyLabel, ImVec2(btn_w, frame_h))) {
     const std::string text = formatParamsForClipboard(params);
     ImGui::SetClipboardText(text.c_str());
     copied_feedback_seconds_ = kCopiedBannerDurationSec;
   }
-  ImGui::PopStyleColor(4);
   Utils::SetTooltipOnHover("Copy current OKLab V2 parameters to clipboard");
 
   ImGui::SameLine(0.0f, gap);
-  if (ImGui::Button(kResetLabel, ImVec2(btn_w, frame_h))) {
+  const bool is_default = isDefaultOklabParams(params);
+  ImGui::BeginDisabled(is_default);
+  if (ImGui::Button(kResetLabel, ImVec2(btn_w, frame_h)) && !is_default) {
     constexpr OklabTuningParams kDefaults{};
-    if (params != kDefaults) {
-      params = kDefaults;
-      result.params_changed = true;
-      result.updated_params = params;
-    }
+    params = kDefaults;
+    result.params_changed = true;
+    result.updated_params = params;
   }
-  Utils::SetTooltipOnHover("Reset all OKLab Hybrid V2 settings to defaults");
+  ImGui::EndDisabled();
+  Utils::SetTooltipOnHover(
+      is_default ? "Already using default settings"
+                 : "Reset all OKLab Hybrid V2 settings to defaults",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine(0.0f, gap);
   ImVec4 close_bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
@@ -497,8 +539,10 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
   OklabTuningDialogResult result{};
   result.updated_params = ctx.params;
   if (!is_open_) {
+    is_focused_ = false;
     return result;
   }
+  is_focused_ = false;
   if (copied_feedback_seconds_ > 0.0f) {
     copied_feedback_seconds_ =
         std::max(0.0f, copied_feedback_seconds_ - ImGui::GetIO().DeltaTime);
@@ -515,7 +559,9 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
   bool open_flag = true;
   if (ImGui::Begin("OKLab Hybrid Tuning###OklabTuningDialog", &open_flag,
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+    is_focused_ =
+        is_open_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (is_focused_ &&
         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
         !ImGui::GetIO().WantTextInput &&
         ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -523,21 +569,41 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
     }
 
     OklabTuningParams edited = ctx.params;
-    constexpr float kLabelColW = 136.0f;
-    constexpr float kTagColW = 74.0f;
+    float label_col_w = 136.0f;
+    float tag_col_w = 74.0f;
+    computeTuningColumnWidths(label_col_w, tag_col_w);
+
+    const ImGuiStyle &style = ImGui::GetStyle();
+    float small_line_h = ImGui::GetTextLineHeight();
+    {
+      Typography::ScopedFont small_font(Typography::Role::Small);
+      small_line_h = ImGui::GetTextLineHeight();
+    }
+    const float feedback_h =
+        (copied_feedback_seconds_ > 0.0f)
+            ? (small_line_h + style.ItemSpacing.y * 2.0f)
+            : 0.0f;
+    const float footer_h = feedback_h + style.ItemSpacing.y * 3.0f + 1.0f +
+                           ImGui::GetFrameHeight() + 2.0f;
+    const float body_h =
+        std::max(80.0f, ImGui::GetContentRegionAvail().y - footer_h);
 
     bool changed = false;
-    changed |= renderStage1Section(edited, kLabelColW, kTagColW);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    changed |= renderStage2Section(edited, ctx.last_rerank_gate_count,
-                                   ctx.oklab_result_count, kLabelColW,
-                                   kTagColW);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    changed |= renderLiveTestSection(edited, kLabelColW);
+    if (ImGui::BeginChild("##TuningScroll", ImVec2(0.0f, body_h),
+                          ImGuiChildFlags_None)) {
+      changed |= renderMatchQualitySection(edited, label_col_w, tag_col_w);
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+      changed |= renderSortPoolSection(edited, ctx.last_rerank_gate_count,
+                                       ctx.oklab_result_count, label_col_w,
+                                       tag_col_w);
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+      changed |= renderDisplayFiltersSection(edited, label_col_w);
+    }
+    ImGui::EndChild();
 
     if (changed && edited != ctx.params) {
       result.params_changed = true;
@@ -547,10 +613,10 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
     if (copied_feedback_seconds_ > 0.0f) {
       ImGui::Spacing();
       Typography::ScopedFont small_font(Typography::Role::Small);
-      ImGui::TextColored(SC::SuccessText(), "Copied OKLab V2 params to clipboard.");
+      ImGui::TextColored(SC::SuccessText(),
+                         "Copied OKLab V2 params to clipboard.");
     }
 
-    ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
     renderFooter(edited, result);

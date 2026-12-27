@@ -54,10 +54,10 @@ class EditPanel;
 } // namespace UI
 
 /**
- * Coordinates wiring, 6 lifecycle boundaries, dialog action dispatch,
- * selection observation, and P04 live preview overlay syncing for the
- * Advanced Replace Tool subsystem. Modal workflows delegate to
- * ReplaceModalCoordinator.
+ * Coordinates wiring, lifecycle boundaries, dialog action dispatch,
+ * selection observation, focus-gated canvas hotkey blocking, and live
+ * preview overlay syncing for the Advanced Replace Tool subsystem.
+ * Modal workflows delegate to ReplaceModalCoordinator.
  */
 class ReplaceMediator {
 public:
@@ -92,6 +92,8 @@ public:
 
   void wire(const Context &ctx);
 
+  [[nodiscard]] bool isReplaceUiFocused() const noexcept;
+
   // Per-frame rendering hooks (called by RenderOrchestrator)
   void syncPreviewOverlay(AppLogic::EditorSession *session,
                           Services::ClientDataService *client_data);
@@ -102,7 +104,7 @@ public:
                     Services::ClientDataService *client_data,
                     Services::SpriteManager *sprite_manager);
 
-  // All 6 lifecycle hooks
+  // Lifecycle hooks
   void onTabChanged(AppLogic::EditorSession *session);
   void onSessionBound(AppLogic::EditorSession *session);
   void onSessionDestroyed(Controllers::SessionID session_id);
@@ -131,16 +133,23 @@ private:
     ReplaceMediator &owner_;
   };
 
+  [[nodiscard]] AppLogic::EditorSession *
+  findSessionById(Controllers::SessionID sid) const noexcept;
+  [[nodiscard]] AppLogic::EditorSession *prepareActiveSession();
   [[nodiscard]] Controllers::ReplaceSessionBinding
   resolveSessionBinding(Controllers::SessionID sid) const;
   [[nodiscard]] Domain::Replace::ViewportRegion buildViewportRegion() const;
   void openForActiveSession(bool selection_only);
   void openForActiveSelectedItems();
+  void presentDialogForCurrentFocus();
+  void closeReplaceWindows() const;
+  void syncPreviewFromController() const;
+  void resetUiForDetach(bool clear_brushes);
   void dispatchAction(Controllers::SessionID sid,
                       const UI::Dialogs::ReplaceDialogAction &action);
-  void applyBrushWeightsToRow(Controllers::SessionID sid, size_t row);
   void bindSelectionObserver(AppLogic::EditorSession *session);
   void handleObservedSelectionChanged();
+  void syncCanvasHotkeyBlock() const noexcept;
   void syncOklabPrefsToAppSettings(
       const Domain::Replace::OklabTuningParams &params);
   void flushDeferredSettingsSave();

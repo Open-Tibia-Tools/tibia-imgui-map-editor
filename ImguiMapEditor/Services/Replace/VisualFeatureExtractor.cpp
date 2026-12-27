@@ -5,6 +5,7 @@
 #include "IO/ISpriteSource.h"
 #include "Services/Replace/SmartMetaTable.h"
 #include "Services/Visual/SpriteVisualSignature.h"
+#include "Utils/HashUtils.h"
 #include "Utils/ItemSpriteRasterizer.h"
 
 #include <algorithm>
@@ -24,32 +25,8 @@ using Domain::Replace::OklabTuningParams;
 using Domain::Replace::VisualIndexEntrySnapshot;
 
 constexpr uint8_t kAlphaOpaqueThreshold = 10u;
-constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
-constexpr uint64_t kFnvPrime = 1099511628211ULL;
 constexpr float kFullOpaqueFillThreshold = 0.98f;
 constexpr double kNameBonusWeight = 0.04;
-
-inline void fnvMixByte(uint64_t& h, uint8_t b) noexcept {
-    h ^= static_cast<uint64_t>(b);
-    h *= kFnvPrime;
-}
-
-inline void fnvMixU16(uint64_t& h, uint16_t v) noexcept {
-    fnvMixByte(h, static_cast<uint8_t>(v & 0xFFu));
-    fnvMixByte(h, static_cast<uint8_t>((v >> 8u) & 0xFFu));
-}
-
-inline void fnvMixU32(uint64_t& h, uint32_t v) noexcept {
-    for (unsigned shift = 0u; shift < 32u; shift += 8u) {
-        fnvMixByte(h, static_cast<uint8_t>((v >> shift) & 0xFFu));
-    }
-}
-
-inline void fnvMixU64(uint64_t& h, uint64_t v) noexcept {
-    for (unsigned shift = 0u; shift < 64u; shift += 8u) {
-        fnvMixByte(h, static_cast<uint8_t>((v >> shift) & 0xFFu));
-    }
-}
 
 [[nodiscard]] constexpr size_t expectedMaskWords(uint16_t width,
                                                  uint16_t height) noexcept {
@@ -232,13 +209,13 @@ uint64_t computeClientAssetFingerprint(
         return 0u;
     }
 
-    uint64_t fp = kFnvOffsetBasis;
-    fnvMixByte(fp, 'T');
-    fnvMixByte(fp, 'M');
-    fnvMixByte(fp, 'E');
-    fnvMixByte(fp, 'F');
-    fnvMixByte(fp, 1u);
-    fnvMixU64(fp, sprite_fp);
+    uint64_t fp = Utils::kFnv64OffsetBasis;
+    Utils::fnv1a64MixByte(fp, 'T');
+    Utils::fnv1a64MixByte(fp, 'M');
+    Utils::fnv1a64MixByte(fp, 'E');
+    Utils::fnv1a64MixByte(fp, 'F');
+    Utils::fnv1a64MixByte(fp, 1u);
+    Utils::fnv1a64MixU64(fp, sprite_fp);
 
     const uint32_t max_id = std::min<uint32_t>(item_store->getMaxServerId(), 0xFFFFu);
     uint32_t valid_count = 0u;
@@ -248,24 +225,25 @@ uint64_t computeClientAssetFingerprint(
             continue;
         }
         ++valid_count;
-        fnvMixU32(fp, def->server_id);
-        fnvMixU32(fp, def->client_id);
-        fnvMixByte(fp, def->width);
-        fnvMixByte(fp, def->height);
-        fnvMixByte(fp, def->layers);
-        fnvMixByte(fp, def->frames);
-        fnvMixByte(fp, def->pattern_x);
-        fnvMixByte(fp, def->pattern_y);
-        fnvMixByte(fp, def->pattern_z);
-        fnvMixU32(fp, static_cast<uint32_t>(def->sprite_ids.size()));
-        fnvMixU32(fp, def->sprite_ids.empty() ? 0u : def->sprite_ids.front());
-        fnvMixU32(fp, def->sprite_ids.empty() ? 0u : def->sprite_ids.back());
-        fnvMixU64(fp, static_cast<uint64_t>(def->flags));
-        fnvMixByte(fp, def->light_level);
-        fnvMixByte(fp, def->has_animation_data ? 1u : 0u);
-        fnvMixU16(fp, def->elevation);
+        Utils::fnv1a64MixU32(fp, def->server_id);
+        Utils::fnv1a64MixU32(fp, def->client_id);
+        Utils::fnv1a64MixByte(fp, def->width);
+        Utils::fnv1a64MixByte(fp, def->height);
+        Utils::fnv1a64MixByte(fp, def->layers);
+        Utils::fnv1a64MixByte(fp, def->frames);
+        Utils::fnv1a64MixByte(fp, def->pattern_x);
+        Utils::fnv1a64MixByte(fp, def->pattern_y);
+        Utils::fnv1a64MixByte(fp, def->pattern_z);
+        Utils::fnv1a64MixU32(fp, static_cast<uint32_t>(def->sprite_ids.size()));
+        for (const uint32_t sprite_id : def->sprite_ids) {
+            Utils::fnv1a64MixU32(fp, sprite_id);
+        }
+        Utils::fnv1a64MixU64(fp, static_cast<uint64_t>(def->flags));
+        Utils::fnv1a64MixByte(fp, def->light_level);
+        Utils::fnv1a64MixByte(fp, def->has_animation_data ? 1u : 0u);
+        Utils::fnv1a64MixU16(fp, def->elevation);
     }
-    fnvMixU32(fp, valid_count);
+    Utils::fnv1a64MixU32(fp, valid_count);
     return (fp == 0u) ? 1u : fp;
 }
 

@@ -240,7 +240,7 @@ struct ReplaceApplyResult {
 };
 
 // ============================================================================
-// P01 — Live Rule Telemetry & Diagnostics
+// Live Rule Telemetry & Diagnostics
 // ============================================================================
 
 enum class RuleDiagnosticFlags : uint32_t {
@@ -279,7 +279,7 @@ struct RuleRowTelemetry {
     size_t row_index = 0;
     uint64_t potential_hits = 0;
     bool hits_known = false;
-    int32_t duplicate_with_row = -1;
+    std::optional<size_t> duplicate_with_row{};
     bool ground_mismatch = false;
     RuleDiagnosticFlags flags = RuleDiagnosticFlags::None;
 
@@ -287,18 +287,8 @@ struct RuleRowTelemetry {
 };
 
 // ============================================================================
-// P04 — Non-Destructive Live Preview Snapshot
+// Non-Destructive Live Preview Snapshot
 // ============================================================================
-
-struct ReplacePreviewTileOp {
-    Domain::Position pos{};
-    PlannedOpKind kind = PlannedOpKind::Replace;
-    uint16_t source_id = 0;
-    uint16_t target_id = 0;
-    bool is_ground = false;
-
-    [[nodiscard]] bool operator==(const ReplacePreviewTileOp&) const noexcept = default;
-};
 
 struct ReplacePreviewSnapshot {
     bool enabled = false;
@@ -309,16 +299,15 @@ struct ReplacePreviewSnapshot {
     ReplaceScope scope = ReplaceScope::Viewport;
     ViewportRegion viewport{};
     uint64_t total_affected_tiles = 0;
-    std::vector<ReplacePreviewTileOp> ops;
     std::shared_ptr<const Domain::ITileOverrideProvider> tile_overrides;
 
     [[nodiscard]] bool empty() const noexcept {
-        return ops.empty() && !tile_overrides;
+        return total_affected_tiles == 0u || !tile_overrides;
     }
 };
 
 // ============================================================================
-// P08 — Visual Similarity Query & Tuning (OKLab Hybrid Auto 2-Pass)
+// Visual Similarity Query & Tuning (OKLab Hybrid Auto 2-Pass)
 // ============================================================================
 
 enum class OklabSortMode : uint8_t {
@@ -402,7 +391,7 @@ struct SimilarItemsQuery {
 };
 
 // ============================================================================
-// P09 — Background Indexing Progress & Binary Cache Value Snapshot
+// Background Indexing Progress & Binary Cache Value Snapshot
 // ============================================================================
 
 struct VisualIndexingProgress {
@@ -463,7 +452,7 @@ struct VisualIndexSnapshot {
 };
 
 // ============================================================================
-// P10 — Extended Brush Auto-Matcher Options & Diagnostics
+// Extended Brush Auto-Matcher Options & Diagnostics
 // ============================================================================
 
 struct AutoMatchOptions {

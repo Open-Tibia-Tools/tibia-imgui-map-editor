@@ -10,13 +10,14 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/ItemFactory.h"
-#include "Services/Replace/ReplacePlanService.h"
+#include "Services/Replace/ReplaceTileHelpers.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Utils/PositionUtils.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -30,15 +31,8 @@ using Domain::Item;
 using Domain::ItemType;
 using Domain::Position;
 using Domain::Tile;
-using Domain::Replace::ItemLocationKind;
-using Domain::Replace::PlannedItemOp;
-using Domain::Replace::PlannedItemTarget;
-using Domain::Replace::PlannedOpKind;
-using Domain::Replace::PlannedTileOps;
-using Domain::Replace::ReplaceApplyResult;
-using Domain::Replace::ReplaceApplyStatus;
-using Domain::Replace::ReplacePlan;
 using Domain::Selection::SelectionEntry;
+using namespace Domain::Replace;
 
 namespace {
 
@@ -50,23 +44,36 @@ struct TileSelectionSnapshot {
   std::unordered_set<uint64_t> selected_item_ids;
 };
 
-[[nodiscard]] bool supportsItemSubtype(const ItemType *type) noexcept {
-  return type != nullptr &&
-         (type->isStackable() || type->isFluidContainer() || type->isSplash());
-}
+enum class SubtypeDomain : uint8_t {
+  None = 0,
+  Stackable = 1,
+  FluidContainer = 2,
+  Splash = 3,
+};
 
-[[nodiscard]] int itemStackTierRank(const ItemType *type) noexcept {
-  const auto tier = Domain::getItemStackTier(type);
-  if (tier.onBottom && !tier.onTop) return static_cast<int>(tier.order);
-  if (tier.onTop) return 1000;
-  return 500;
+[[nodiscard]] SubtypeDomain subtypeDomain(const ItemType *type) noexcept {
+  if (type == nullptr) {
+    return SubtypeDomain::None;
+  }
+  if (type->isStackable()) {
+    return SubtypeDomain::Stackable;
+  }
+  if (type->isFluidContainer()) {
+    return SubtypeDomain::FluidContainer;
+  }
+  if (type->isSplash()) {
+    return SubtypeDomain::Splash;
+  }
+  return SubtypeDomain::None;
 }
 
 [[nodiscard]] TileSelectionSnapshot
 captureTileSelection(const Services::Selection::SelectionService &selection,
                      const Position &pos, const Tile &tile) {
   TileSelectionSnapshot snap;
-  if (!selection.hasSelectionAt(pos)) return snap;
+  if (!selection.hasSelectionAt(pos)) {
+    return snap;
+  }
   snap.had_selection = true;
   snap.creature_selected = selection.isCreatureSelected(pos);
   snap.spawn_selected = selection.isSpawnSelected(pos);
@@ -94,9 +101,13 @@ captureTileSelection(const Services::Selection::SelectionService &selection,
 void reconcileTileSelection(Services::Selection::SelectionService &selection,
                             const Position &pos, const Tile *tile,
                             const TileSelectionSnapshot &snap) {
-  if (!snap.had_selection) return;
+  if (!snap.had_selection) {
+    return;
+  }
   selection.removeAllAt(pos);
-  if (!tile) return;
+  if (!tile) {
+    return;
+  }
 
   if (const Item *ground = tile->getGround()) {
     const uint64_t id = ground->getInstanceId();
@@ -108,7 +119,7 @@ void reconcileTileSelection(Services::Selection::SelectionService &selection,
   const auto &items = tile->getItems();
   for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
     if (const Item *item = items[i].get();
-        item && item->getInstanceId() != 0ULL &&
+        item != nullptr && item->getInstanceId() != 0ULL &&
         snap.selected_item_ids.contains(item->getInstanceId())) {
       selection.addEntity(SelectionEntry::forItem(pos, i, item->getServerId()));
     }
@@ -121,140 +132,217 @@ void reconcileTileSelection(Services::Selection::SelectionService &selection,
   }
 }
 
-[[nodiscard]] Item *findItemByInstanceRecursive(Item &root,
-                                                uint64_t instance_id) noexcept {
-  if (root.getInstanceId() == instance_id) return &root;
-  if (!root.isContainer()) return nullptr;
-  std::vector<Item *> stack{&root};
-  while (!stack.empty()) {
-    Item *curr = stack.back();
-    stack.pop_back();
-    for (auto &child : curr->getContainerItems()) {
-      if (!child) continue;
-      if (child->getInstanceId() == instance_id) return child.get();
-      if (child->isContainer()) stack.push_back(child.get());
-    }
+void migrateGroundAndResortTile(Tile &tile, bool migrate_ground_to_stack,
+                                const std::vector<uint64_t> &promoted_to_ground,
+                                bool needs_stack_resort) {
+  std::unique_ptr<Item> migrated_ground;
+  if (migrate_ground_to_stack) {
+    migrated_ground = tile.removeGround();
   }
-  return nullptr;
-}
 
-[[nodiscard]] Item *walkContainerPath(Item *root,
-                                      const std::vector<uint32_t> &path) noexcept {
-  Item *curr = root;
-  for (const uint32_t idx : path) {
-    if (!curr || !curr->isContainer()) return nullptr;
-    auto &children = curr->getContainerItems();
-    if (idx >= children.size() || !children[idx]) return nullptr;
-    curr = children[idx].get();
-  }
-  return curr;
-}
-
-[[nodiscard]] Item *locateTargetItem(Tile &tile,
-                                     const PlannedItemTarget &loc) noexcept {
-  const uint64_t wanted = loc.entity_instance_id;
-  if (loc.kind == ItemLocationKind::Ground) {
-    Item *g = tile.getGround();
-    return (g && (wanted == 0ULL || g->getInstanceId() == wanted)) ? g : nullptr;
-  }
-  if (loc.kind == ItemLocationKind::Stack) {
-    if (Item *d = tile.getItem(loc.stack_index);
-        d && (wanted == 0ULL || d->getInstanceId() == wanted)) {
-      return d;
-    }
-    if (wanted != 0ULL) {
+  if (!promoted_to_ground.empty()) {
+    std::vector<size_t> resolved_indices;
+    resolved_indices.reserve(promoted_to_ground.size());
+    std::optional<size_t> winner_idx;
+    for (const uint64_t promoted_id : promoted_to_ground) {
       for (size_t i = 0; i < tile.getItemCount(); ++i) {
-        if (Item *it = tile.getItem(i); it && it->getInstanceId() == wanted) return it;
+        if (const Item *it = tile.getItem(i);
+            it != nullptr && it->getInstanceId() == promoted_id) {
+          resolved_indices.push_back(i);
+          winner_idx = i;
+          break;
+        }
       }
     }
-    return nullptr;
-  }
+    std::sort(resolved_indices.begin(), resolved_indices.end(),
+              std::greater<size_t>{});
+    resolved_indices.erase(
+        std::unique(resolved_indices.begin(), resolved_indices.end()),
+        resolved_indices.end());
 
-  Item *root = (loc.stack_index == ReplacePlanService::kGroundContainerSentinel)
-                   ? tile.getGround()
-                   : tile.getItem(loc.stack_index);
-  if (Item *d = walkContainerPath(root, loc.container_path);
-      d && (wanted == 0ULL || d->getInstanceId() == wanted)) {
-    return d;
-  }
-  if (wanted != 0ULL) {
-    if (Item *g = tile.getGround()) {
-      if (Item *found = findItemByInstanceRecursive(*g, wanted)) return found;
+    std::unique_ptr<Item> winner_ground;
+    for (const size_t idx : resolved_indices) {
+      auto removed = tile.removeItem(idx);
+      if (winner_idx && idx == *winner_idx && removed) {
+        winner_ground = std::move(removed);
+      }
     }
-    for (size_t i = 0; i < tile.getItemCount(); ++i) {
-      if (Item *it = tile.getItem(i)) {
-        if (Item *found = findItemByInstanceRecursive(*it, wanted)) return found;
+    if (winner_ground) {
+      const uint64_t saved_id = winner_ground->getInstanceId();
+      tile.setGround(std::move(winner_ground));
+      if (saved_id != 0ULL && tile.getGround() != nullptr) {
+        tile.getGround()->setInstanceId(saved_id);
       }
     }
   }
-  return nullptr;
-}
 
-void stableResortTileItems(Tile &tile) {
-  const size_t count = tile.getItemCount();
-  if (count < 2u) return;
-  std::vector<std::pair<std::unique_ptr<Item>, uint64_t>> extracted;
-  extracted.reserve(count);
-  for (size_t i = count; i > 0u; --i) {
-    auto item = tile.removeItem(i - 1u);
-    const uint64_t saved_id = item ? item->getInstanceId() : 0ULL;
-    extracted.emplace_back(std::move(item), saved_id);
+  if (migrated_ground) {
+    const uint64_t saved_id = migrated_ground->getInstanceId();
+    Item *raw = migrated_ground.get();
+    tile.addStackedItem(std::move(migrated_ground));
+    if (saved_id != 0ULL) {
+      raw->setInstanceId(saved_id);
+    }
+    needs_stack_resort = true;
   }
-  std::reverse(extracted.begin(), extracted.end());
-  std::stable_sort(extracted.begin(), extracted.end(),
-                   [](const auto &a, const auto &b) {
-                     return itemStackTierRank(a.first ? a.first->getType() : nullptr) <
-                            itemStackTierRank(b.first ? b.first->getType() : nullptr);
-                   });
-  for (auto &[item, saved_id] : extracted) {
-    if (!item) continue;
-    Item *raw = item.get();
-    tile.addItemDirect(std::move(item));
-    if (saved_id != 0ULL) raw->setInstanceId(saved_id);
+
+  if (needs_stack_resort) {
+    Detail::stableResortTileItems(tile);
   }
 }
 
-size_t removeFromContainerTree(Item &root,
-                               const std::unordered_set<uint64_t> &remove_ids) {
-  if (!root.isContainer() || remove_ids.empty()) return 0u;
-  size_t removed = 0u;
-  std::vector<Item *> stack{&root};
-  while (!stack.empty()) {
-    Item *curr = stack.back();
-    stack.pop_back();
-    auto &children = curr->getContainerItems();
-    for (auto it = children.begin(); it != children.end();) {
-      if (*it && (*it)->getInstanceId() != 0ULL &&
-          remove_ids.contains((*it)->getInstanceId())) {
-        it = children.erase(it);
-        ++removed;
+template <typename EnsureRecordedFn>
+void applyPhase1Replace(Tile &tile, const PlannedTileOps &entry,
+                        const Domain::ItemDefinitionStore &item_store,
+                        const Detail::ScopedTempZeroIds &temp_zero_ids,
+                        EnsureRecordedFn &&ensure_recorded,
+                        ReplaceApplyService::TileApplyOutcome &outcome) {
+  bool migrate_ground_to_stack = false;
+  bool needs_stack_resort = false;
+  std::vector<uint64_t> promoted_to_ground;
+
+  for (size_t op_idx = 0; op_idx < entry.ops.size(); ++op_idx) {
+    const PlannedItemOp &op = entry.ops[op_idx];
+    if (op.kind != PlannedOpKind::Replace || op.target_id == 0u) {
+      continue;
+    }
+    const uint64_t eff_id = temp_zero_ids.effectiveId(op_idx, op);
+    if (eff_id == 0ULL) {
+      continue;
+    }
+    PlannedItemTarget target = op.location;
+    target.entity_instance_id = eff_id;
+    Item *item = Detail::locateTargetItem(tile, target);
+    if (item == nullptr) {
+      continue;
+    }
+
+    ensure_recorded();
+    const uint32_t old_id = item->getServerId();
+    const ItemType *old_type =
+        item->getType() ? item->getType()
+                        : item_store.getItemTypeByServerId(old_id);
+    const ItemType *new_type = item_store.getItemTypeByServerId(op.target_id);
+
+    item->setServerId(op.target_id);
+    item->setType(new_type);
+    item->setClientId(new_type ? new_type->client_id : 0u);
+    if (op.target_id != old_id) {
+      item->setOwnerBrushId(Core::InvalidBrushId);
+      if (op.location.kind == ItemLocationKind::Ground) {
+        tile.setGroundBrushId(Core::InvalidBrushId);
+      }
+    }
+    if (item->isContainer() && (!new_type || !new_type->isContainer())) {
+      item->clearContainerItems();
+    }
+
+    const SubtypeDomain old_domain = subtypeDomain(old_type);
+    const SubtypeDomain new_domain = subtypeDomain(new_type);
+    if (old_domain != new_domain) {
+      if (new_domain == SubtypeDomain::FluidContainer) {
+        item->setCount(Domain::LIQUID_NONE);
+      } else if (new_domain == SubtypeDomain::Splash) {
+        item->setCount(Domain::LIQUID_WATER);
       } else {
-        if (*it && (*it)->isContainer()) stack.push_back(it->get());
-        ++it;
+        item->setCount(1u);
       }
     }
+
+    if (op.location.kind == ItemLocationKind::Ground) {
+      if (new_type && !new_type->isGround()) {
+        migrate_ground_to_stack = true;
+      }
+    } else if (op.location.kind == ItemLocationKind::Stack) {
+      if (new_type && new_type->isGround()) {
+        promoted_to_ground.push_back(eff_id);
+      } else if (Domain::getItemStackTier(old_type) !=
+                 Domain::getItemStackTier(new_type)) {
+        needs_stack_resort = true;
+      }
+    }
+    ++outcome.replaced_count;
   }
-  return removed;
+
+  migrateGroundAndResortTile(tile, migrate_ground_to_stack, promoted_to_ground,
+                             needs_stack_resort);
 }
 
-bool removeZeroIdContainerChild(Tile &tile, const PlannedItemTarget &loc) {
-  if (loc.container_path.empty()) return false;
-  Item *parent = (loc.stack_index == ReplacePlanService::kGroundContainerSentinel)
-                     ? tile.getGround()
-                     : tile.getItem(loc.stack_index);
-  for (size_t i = 0; i + 1u < loc.container_path.size(); ++i) {
-    if (!parent || !parent->isContainer()) return false;
-    auto &children = parent->getContainerItems();
-    if (loc.container_path[i] >= children.size() || !children[loc.container_path[i]]) {
-      return false;
+template <typename EnsureRecordedFn>
+void applyPhase2Add(Tile &tile, const PlannedTileOps &entry,
+                    const Domain::ItemDefinitionStore &item_store,
+                    EnsureRecordedFn &&ensure_recorded,
+                    ReplaceApplyService::TileApplyOutcome &outcome) {
+  for (const PlannedItemOp &op : entry.ops) {
+    if (op.kind != PlannedOpKind::AddToTile || op.target_id == 0u) {
+      continue;
     }
-    parent = children[loc.container_path[i]].get();
+    const ItemType *new_type = item_store.getItemTypeByServerId(op.target_id);
+    if (new_type != nullptr && new_type->isGround()) {
+      continue;
+    }
+    ensure_recorded();
+    tile.addStackedItem(
+        Services::ItemFactory::create(op.target_id, new_type, {}));
+    ++outcome.added_count;
   }
-  if (!parent || !parent->isContainer()) return false;
-  auto &children = parent->getContainerItems();
-  if (loc.container_path.back() >= children.size()) return false;
-  children.erase(children.begin() + static_cast<ptrdiff_t>(loc.container_path.back()));
-  return true;
+}
+
+template <typename EnsureRecordedFn>
+void applyPhase3Remove(Tile &tile, const PlannedTileOps &entry,
+                       const Detail::ScopedTempZeroIds &temp_zero_ids,
+                       EnsureRecordedFn &&ensure_recorded,
+                       ReplaceApplyService::TileApplyOutcome &outcome) {
+  std::unordered_set<uint64_t> remove_ids;
+  for (size_t op_idx = 0; op_idx < entry.ops.size(); ++op_idx) {
+    const PlannedItemOp &op = entry.ops[op_idx];
+    if (op.kind != PlannedOpKind::Remove) {
+      continue;
+    }
+    if (const uint64_t eff_id = temp_zero_ids.effectiveId(op_idx, op);
+        eff_id != 0ULL) {
+      remove_ids.insert(eff_id);
+    }
+  }
+  if (remove_ids.empty()) {
+    return;
+  }
+
+  if (const Item *g = tile.getGround()) {
+    const uint64_t gid = g->getInstanceId();
+    if (gid != 0ULL && remove_ids.contains(gid)) {
+      ensure_recorded();
+      tile.removeGround();
+      ++outcome.removed_count;
+    }
+  }
+
+  const bool any_stack = std::any_of(
+      tile.getItems().begin(), tile.getItems().end(),
+      [&remove_ids](const auto &it) {
+        return it && it->getInstanceId() != 0ULL &&
+               remove_ids.contains(it->getInstanceId());
+      });
+  if (any_stack) {
+    ensure_recorded();
+    outcome.removed_count += tile.removeItemsIf([&remove_ids](const Item *it) {
+      return it != nullptr && it->getInstanceId() != 0ULL &&
+             remove_ids.contains(it->getInstanceId());
+    });
+  }
+
+  std::vector<Item *> dfs_stack;
+  if (Item *g = tile.getGround(); g != nullptr && g->isContainer()) {
+    outcome.removed_count += Detail::removeFromContainerTree(
+        *g, remove_ids, dfs_stack, ensure_recorded);
+  }
+  for (size_t i = 0; i < tile.getItemCount(); ++i) {
+    Item *it = tile.getItem(i);
+    if (it != nullptr && it->isContainer()) {
+      outcome.removed_count += Detail::removeFromContainerTree(
+          *it, remove_ids, dfs_stack, ensure_recorded);
+    }
+  }
 }
 
 void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
@@ -289,217 +377,23 @@ ReplaceApplyService::applyPlannedOpsToTile(
     const Domain::ItemDefinitionStore &item_store,
     Domain::History::HistoryManager *history) {
   TileApplyOutcome outcome;
-  const auto ensureRecorded = [&]() {
+  Detail::ScopedTempZeroIds temp_zero_ids(tile, entry);
+
+  const auto ensure_recorded = [&]() {
     if (!outcome.mutated) {
-      if (history != nullptr) history->recordTileBefore(entry.pos, &tile);
+      if (history != nullptr) {
+        temp_zero_ids.suspendForHistorySnapshot();
+        history->recordTileBefore(entry.pos, &tile);
+        temp_zero_ids.resumeAndDetachSnapshotRefs();
+      }
       outcome.mutated = true;
     }
   };
 
-  // === Phase 1: Replace ===
-  struct PromotedStackRef {
-    uint64_t instance_id = 0ULL;
-    size_t fallback_index = 0u;
-  };
-  bool migrate_ground_to_stack = false;
-  bool needs_stack_resort = false;
-  std::vector<PromotedStackRef> promoted_to_ground;
-
-  for (const PlannedItemOp &op : entry.ops) {
-    if (op.kind != PlannedOpKind::Replace || op.target_id == 0u) continue;
-    Item *item = locateTargetItem(tile, op.location);
-    if (!item) continue;
-
-    ensureRecorded();
-    const uint32_t old_id = item->getServerId();
-    const ItemType *old_type =
-        item->getType() ? item->getType() : item_store.getItemTypeByServerId(old_id);
-    const ItemType *new_type = item_store.getItemTypeByServerId(op.target_id);
-
-    item->setServerId(op.target_id);
-    item->setType(new_type);
-    item->setClientId(new_type ? new_type->client_id : 0u);
-    if (op.target_id != old_id) {
-      item->setOwnerBrushId(Core::InvalidBrushId);
-      if (op.location.kind == ItemLocationKind::Ground) {
-        tile.setGroundBrushId(Core::InvalidBrushId);
-      }
-    }
-    if (item->isContainer() && (!new_type || !new_type->isContainer())) {
-      item->clearContainerItems();
-    }
-    if (supportsItemSubtype(old_type) != supportsItemSubtype(new_type)) {
-      if (new_type && new_type->isFluidContainer()) item->setCount(Domain::LIQUID_NONE);
-      else if (new_type && new_type->isSplash()) item->setCount(Domain::LIQUID_WATER);
-      else item->setCount(1u);
-    }
-
-    if (op.location.kind == ItemLocationKind::Ground) {
-      if (new_type && !new_type->isGround()) migrate_ground_to_stack = true;
-    } else if (op.location.kind == ItemLocationKind::Stack) {
-      if (new_type && new_type->isGround()) {
-        promoted_to_ground.push_back(PromotedStackRef{
-            .instance_id = item->getInstanceId(),
-            .fallback_index = op.location.stack_index,
-        });
-      } else if (Domain::getItemStackTier(old_type) != Domain::getItemStackTier(new_type)) {
-        needs_stack_resort = true;
-      }
-    }
-    ++outcome.replaced_count;
-  }
-
-  std::unique_ptr<Item> migrated_ground;
-  if (migrate_ground_to_stack) {
-    migrated_ground = tile.removeGround();
-  }
-  if (!promoted_to_ground.empty()) {
-    std::vector<size_t> resolved_indices;
-    resolved_indices.reserve(promoted_to_ground.size());
-    std::optional<size_t> winner_idx;
-    for (const PromotedStackRef &ref : promoted_to_ground) {
-      std::optional<size_t> found_idx;
-      if (ref.instance_id != 0ULL) {
-        for (size_t i = 0; i < tile.getItemCount(); ++i) {
-          if (const Item *it = tile.getItem(i);
-              it && it->getInstanceId() == ref.instance_id) {
-            found_idx = i;
-            break;
-          }
-        }
-      } else if (ref.fallback_index < tile.getItemCount()) {
-        found_idx = ref.fallback_index;
-      }
-      if (found_idx) {
-        resolved_indices.push_back(*found_idx);
-        winner_idx = *found_idx;
-      }
-    }
-    std::sort(resolved_indices.begin(), resolved_indices.end(), std::greater<size_t>{});
-    resolved_indices.erase(
-        std::unique(resolved_indices.begin(), resolved_indices.end()),
-        resolved_indices.end());
-
-    std::unique_ptr<Item> winner_ground;
-    for (const size_t idx : resolved_indices) {
-      auto removed = tile.removeItem(idx);
-      if (winner_idx && idx == *winner_idx && removed) {
-        winner_ground = std::move(removed);
-      }
-    }
-    if (winner_ground) {
-      const uint64_t saved_id = winner_ground->getInstanceId();
-      tile.setGround(std::move(winner_ground));
-      if (saved_id != 0ULL && tile.getGround()) {
-        tile.getGround()->setInstanceId(saved_id);
-      }
-    }
-  }
-  if (migrated_ground) {
-    const uint64_t saved_id = migrated_ground->getInstanceId();
-    Item *raw = migrated_ground.get();
-    tile.addStackedItem(std::move(migrated_ground));
-    if (saved_id != 0ULL) raw->setInstanceId(saved_id);
-    needs_stack_resort = true;
-  }
-  if (needs_stack_resort) stableResortTileItems(tile);
-
-  // === Phase 2: AddToTile ===
-  for (const PlannedItemOp &op : entry.ops) {
-    if (op.kind != PlannedOpKind::AddToTile || op.target_id == 0u) continue;
-    ensureRecorded();
-    const ItemType *new_type = item_store.getItemTypeByServerId(op.target_id);
-    tile.addItem(Services::ItemFactory::create(op.target_id, new_type, {}));
-    ++outcome.added_count;
-  }
-
-  // === Phase 3: Remove ===
-  std::unordered_set<uint64_t> remove_ids;
-  bool remove_zero_ground = false;
-  std::vector<uint32_t> remove_zero_stack;
-  std::vector<PlannedItemTarget> remove_zero_children;
-  for (const PlannedItemOp &op : entry.ops) {
-    if (op.kind != PlannedOpKind::Remove) continue;
-    if (op.location.entity_instance_id != 0ULL) {
-      remove_ids.insert(op.location.entity_instance_id);
-    } else if (op.location.kind == ItemLocationKind::Ground) {
-      remove_zero_ground = true;
-    } else if (op.location.kind == ItemLocationKind::Stack) {
-      remove_zero_stack.push_back(op.location.stack_index);
-    } else {
-      remove_zero_children.push_back(op.location);
-    }
-  }
-
-  if (const Item *g = tile.getGround()) {
-    const uint64_t gid = g->getInstanceId();
-    if ((gid != 0ULL && remove_ids.contains(gid)) || (gid == 0ULL && remove_zero_ground)) {
-      ensureRecorded();
-      tile.removeGround();
-      ++outcome.removed_count;
-    }
-  }
-  if (!remove_ids.empty()) {
-    const bool any_stack = std::any_of(
-        tile.getItems().begin(), tile.getItems().end(),
-        [&remove_ids](const auto &it) {
-          return it && it->getInstanceId() != 0ULL &&
-                 remove_ids.contains(it->getInstanceId());
-        });
-    if (any_stack) {
-      ensureRecorded();
-      outcome.removed_count += tile.removeItemsIf([&remove_ids](const Item *it) {
-        return it && it->getInstanceId() != 0ULL &&
-               remove_ids.contains(it->getInstanceId());
-      });
-    }
-    if (Item *g = tile.getGround(); g && g->isContainer()) {
-      const bool has_match = std::any_of(
-          remove_ids.begin(), remove_ids.end(),
-          [g](uint64_t rid) { return findItemByInstanceRecursive(*g, rid) != nullptr; });
-      if (has_match) {
-        ensureRecorded();
-        outcome.removed_count += removeFromContainerTree(*g, remove_ids);
-      }
-    }
-    for (size_t i = 0; i < tile.getItemCount(); ++i) {
-      Item *it = tile.getItem(i);
-      if (!it || !it->isContainer()) continue;
-      const bool has_match = std::any_of(
-          remove_ids.begin(), remove_ids.end(),
-          [it](uint64_t rid) { return findItemByInstanceRecursive(*it, rid) != nullptr; });
-      if (has_match) {
-        ensureRecorded();
-        outcome.removed_count += removeFromContainerTree(*it, remove_ids);
-      }
-    }
-  }
-  if (!remove_zero_stack.empty()) {
-    std::sort(remove_zero_stack.begin(), remove_zero_stack.end(), std::greater<uint32_t>{});
-    remove_zero_stack.erase(
-        std::unique(remove_zero_stack.begin(), remove_zero_stack.end()),
-        remove_zero_stack.end());
-    for (const uint32_t idx : remove_zero_stack) {
-      if (idx < tile.getItemCount()) {
-        ensureRecorded();
-        tile.removeItem(idx);
-        ++outcome.removed_count;
-      }
-    }
-  }
-  if (!remove_zero_children.empty()) {
-    std::sort(remove_zero_children.begin(), remove_zero_children.end(),
-              [](const PlannedItemTarget &a, const PlannedItemTarget &b) {
-                return a.container_path.size() != b.container_path.size()
-                           ? a.container_path.size() > b.container_path.size()
-                           : a.container_path > b.container_path;
-              });
-    for (const auto &loc : remove_zero_children) {
-      ensureRecorded();
-      if (removeZeroIdContainerChild(tile, loc)) ++outcome.removed_count;
-    }
-  }
-
+  applyPhase1Replace(tile, entry, item_store, temp_zero_ids, ensure_recorded,
+                     outcome);
+  applyPhase2Add(tile, entry, item_store, ensure_recorded, outcome);
+  applyPhase3Remove(tile, entry, temp_zero_ids, ensure_recorded, outcome);
   return outcome;
 }
 
@@ -513,13 +407,15 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
   }
   if (static_cast<uint64_t>(ctx.map->getRevision()) != plan.map_revision) {
     result.status = ReplaceApplyStatus::StalePlan;
-    result.error = "Map revision changed since the replacement plan was computed.";
+    result.error =
+        "Map revision changed since the replacement plan was computed.";
     return result;
   }
   if (ctx.expected_map_mutation_epoch.has_value() &&
       *ctx.expected_map_mutation_epoch != plan.map_mutation_epoch) {
     result.status = ReplaceApplyStatus::StalePlan;
-    result.error = "Map mutation epoch changed since the replacement plan was computed.";
+    result.error =
+        "Map mutation epoch changed since the replacement plan was computed.";
     return result;
   }
   if (plan.tile_ops.empty()) {
@@ -529,16 +425,21 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
 
   if (ctx.history != nullptr) {
     ctx.history->beginOperation("Replace Items",
-                                Domain::History::ActionType::Other, ctx.selection);
+                                Domain::History::ActionType::Other,
+                                ctx.selection);
     ctx.history->reserveTiles(plan.tile_ops.size());
   }
 
   std::optional<Services::Selection::SelectionService::BatchScope> sel_batch;
-  if (ctx.selection != nullptr) sel_batch.emplace(*ctx.selection);
+  if (ctx.selection != nullptr) {
+    sel_batch.emplace(*ctx.selection);
+  }
 
   result.mutated_positions.reserve(plan.tile_ops.size());
   for (const PlannedTileOps &entry : plan.tile_ops) {
-    if (entry.ops.empty()) continue;
+    if (entry.ops.empty()) {
+      continue;
+    }
     if (Tile *tile = ctx.map->getTile(entry.pos)) {
       applyTileOps(ctx, entry, *tile, result);
     }
@@ -546,21 +447,25 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
 
   if (result.mutated_positions.empty()) {
     sel_batch.reset();
-    if (ctx.history != nullptr) ctx.history->cancelOperation();
+    if (ctx.history != nullptr) {
+      ctx.history->cancelOperation();
+    }
     result.status = ReplaceApplyStatus::EmptyPlan;
     return result;
   }
 
-  // P10 Opt-in post_borderize inside the same single HistoryManager operation.
+  // Opt-in post_borderize inside the same single HistoryManager operation.
   if (ctx.options.post_borderize && ctx.brush_registry != nullptr) {
-    if (result.mutated_positions.size() <= ctx.options.max_post_borderize_tiles) {
+    if (result.mutated_positions.size() <=
+        ctx.options.max_post_borderize_tiles) {
       std::unordered_map<Position, TileSelectionSnapshot> pre_border_sel;
       if (ctx.selection != nullptr && !ctx.selection->isEmpty()) {
-        for (const Position &pos :
-             Utils::expandNeighborhoodInBounds(*ctx.map, result.mutated_positions)) {
+        for (const Position &pos : Utils::expandNeighborhoodInBounds(
+                 *ctx.map, result.mutated_positions)) {
           if (ctx.selection->hasSelectionAt(pos)) {
             if (const Tile *t = ctx.map->getTile(pos)) {
-              pre_border_sel.emplace(pos, captureTileSelection(*ctx.selection, pos, *t));
+              pre_border_sel.emplace(
+                  pos, captureTileSelection(*ctx.selection, pos, *t));
             }
           }
         }
@@ -578,8 +483,10 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
 
       if (ctx.selection != nullptr && !pre_border_sel.empty()) {
         for (const Position &pos : borderized) {
-          if (const auto it = pre_border_sel.find(pos); it != pre_border_sel.end()) {
-            reconcileTileSelection(*ctx.selection, pos, ctx.map->getTile(pos), it->second);
+          if (const auto it = pre_border_sel.find(pos);
+              it != pre_border_sel.end()) {
+            reconcileTileSelection(*ctx.selection, pos, ctx.map->getTile(pos),
+                                   it->second);
           }
         }
       }
@@ -598,7 +505,9 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
 
   sel_batch.reset();
   ctx.map->markChanged();
-  if (ctx.history != nullptr) ctx.history->endOperation(ctx.map, ctx.selection);
+  if (ctx.history != nullptr) {
+    ctx.history->endOperation(ctx.map, ctx.selection);
+  }
   result.status = ReplaceApplyStatus::Ok;
   return result;
 }

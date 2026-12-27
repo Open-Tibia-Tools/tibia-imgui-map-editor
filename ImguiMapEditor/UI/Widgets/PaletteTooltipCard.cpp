@@ -14,7 +14,12 @@
 namespace MapEditor::UI {
 namespace {
 
+namespace SC = SemanticColors;
+
 constexpr float kMetricEpsilon = 1e-3f;
+constexpr float kBannerPadX = 7.0f;
+constexpr float kBannerPadY = 4.0f;
+constexpr float kBannerLineGap = 2.0f;
 
 [[nodiscard]] bool nearlyEqual(float a, float b) noexcept {
   return std::abs(a - b) <= kMetricEpsilon;
@@ -26,6 +31,136 @@ constexpr float kMetricEpsilon = 1e-3f;
   }
   const float raw = ImGui::GetStyle().FontScaleDpi;
   return (std::isfinite(raw) && raw > 0.0f) ? std::max(0.5f, raw) : 1.0f;
+}
+
+struct BannerTierColors {
+  ImVec4 bg{};
+  ImVec4 border{};
+  ImVec4 fg{};
+};
+
+[[nodiscard]] BannerTierColors resolveBannerTierColors(int scorePct) {
+  if (scorePct >= 85) {
+    const ImVec4 fg = SC::SuccessText();
+    return {SC::BadgeBg(SC::SAVED), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
+  }
+  if (scorePct >= 70) {
+    const ImVec4 fg = SC::InfoText();
+    return {SC::BadgeBg(SC::INFO), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
+  }
+  if (scorePct >= 50) {
+    const ImVec4 fg = SC::WarningText();
+    return {SC::BadgeBg(SC::WARNING), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
+  }
+  return {SC::FieldTint(SC::MUTED, 0.10f),
+          ImGui::GetStyleColorVec4(ImGuiCol_Border), SC::BadgeMutedText()};
+}
+
+struct BannerMetrics {
+  bool active = false;
+  ImVec2 primarySize{};
+  ImVec2 secondarySize{};
+  float dividerY = 0.0f;
+  float boxY = 0.0f;
+  float boxH = 0.0f;
+  float cardW = 0.0f;
+  float cardH = 0.0f;
+};
+
+[[nodiscard]] BannerMetrics measureFooterBanner(
+    const TooltipCardLayout &baseLayout, const TooltipFooterBanner &banner) {
+  BannerMetrics m{};
+  m.cardW = std::ceil(baseLayout.width);
+  m.cardH = std::ceil(baseLayout.height);
+
+  const bool hasPrimary = !banner.primary_line.empty();
+  const bool hasSecondary = !banner.secondary_line.empty();
+  if (!banner.visible || (!hasPrimary && !hasSecondary)) {
+    return m;
+  }
+
+  if (hasPrimary) {
+    Typography::ScopedFont f1(Typography::Role::Small,
+                              Typography::Weight::Bold);
+    m.primarySize = ImGui::CalcTextSize(
+        banner.primary_line.data(),
+        banner.primary_line.data() + banner.primary_line.size());
+  }
+  if (hasSecondary) {
+    Typography::ScopedFont f2(Typography::Role::Small);
+    m.secondarySize = ImGui::CalcTextSize(
+        banner.secondary_line.data(),
+        banner.secondary_line.data() + banner.secondary_line.size());
+  }
+
+  const float pad = baseLayout.padding;
+  const float uiScale = std::max(0.5f, baseLayout.scale.uiScale);
+  const float textW = std::max(m.primarySize.x, m.secondarySize.x);
+  const float textH = (hasPrimary ? m.primarySize.y : 0.0f) +
+                      ((hasPrimary && hasSecondary) ? kBannerLineGap : 0.0f) +
+                      (hasSecondary ? m.secondarySize.y : 0.0f);
+  const float minCardW = std::ceil(pad * 2.0f + textW + kBannerPadX * 2.0f);
+  const float dividerGap = std::round(6.0f * uiScale);
+
+  m.active = true;
+  m.dividerY = std::max(m.cardH - std::floor(pad * 0.4f), baseLayout.dividerY);
+  m.boxY = m.dividerY + dividerGap;
+  m.boxH = std::ceil(textH + kBannerPadY * 2.0f);
+  m.cardW = std::max(m.cardW, minCardW);
+  m.cardH = std::ceil(m.boxY + m.boxH + pad);
+  return m;
+}
+
+void drawFooterBanner(ImDrawList *dl, const ImVec2 &origin, float pad,
+                      const BannerMetrics &m,
+                      const TooltipFooterBanner &banner, bool isLightTheme) {
+  if (!dl || !m.active) {
+    return;
+  }
+
+  const float x0 = std::floor(origin.x);
+  const float y0 = std::floor(origin.y);
+  const TooltipPaintPalette palette = resolveTooltipPaintPalette(isLightTheme);
+
+  const float gx0 = std::floor(x0 + pad);
+  const float gx1 = std::floor(x0 + m.cardW - pad);
+  const float gy = std::floor(y0 + m.dividerY);
+  if (gx1 > gx0) {
+    dl->AddRectFilled({gx0, gy - 1.0f}, {gx1, gy}, palette.dividerDark, 0.0f);
+    dl->AddRectFilled({gx0, gy}, {gx1, gy + 1.0f}, palette.dividerLight, 0.0f);
+  }
+
+  const ImVec2 pMin(gx0, std::floor(y0 + m.boxY));
+  const ImVec2 pMax(gx1, std::floor(y0 + m.boxY + m.boxH));
+  if (pMax.x <= pMin.x + 2.0f || pMax.y <= pMin.y + 2.0f) {
+    return;
+  }
+
+  const BannerTierColors tier = resolveBannerTierColors(banner.score_pct);
+  dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(tier.bg), 2.0f);
+  dl->AddRect(pMin, pMax, ImGui::ColorConvertFloat4ToU32(tier.border), 2.0f);
+
+  dl->PushClipRect(ImVec2(pMin.x + 1.0f, pMin.y + 1.0f),
+                   ImVec2(pMax.x - 1.0f, pMax.y - 1.0f), true);
+  const float textX = std::floor(pMin.x + kBannerPadX);
+  float textY = std::floor(pMin.y + kBannerPadY);
+
+  if (!banner.primary_line.empty()) {
+    Typography::ScopedFont f1(Typography::Role::Small,
+                              Typography::Weight::Bold);
+    dl->AddText(ImVec2(textX, textY), ImGui::ColorConvertFloat4ToU32(tier.fg),
+                banner.primary_line.data(),
+                banner.primary_line.data() + banner.primary_line.size());
+    textY = std::floor(textY + m.primarySize.y + kBannerLineGap);
+  }
+  if (!banner.secondary_line.empty()) {
+    Typography::ScopedFont f2(Typography::Role::Small);
+    dl->AddText(ImVec2(textX, textY),
+                ImGui::ColorConvertFloat4ToU32(SC::BadgeMutedText()),
+                banner.secondary_line.data(),
+                banner.secondary_line.data() + banner.secondary_line.size());
+  }
+  dl->PopClipRect();
 }
 
 } // namespace
@@ -228,6 +363,9 @@ void PaletteTooltipCard::renderTooltip(
     return;
   }
 
+  const BannerMetrics bannerMetrics =
+      measureFooterBanner(cachedLayout_, params.footer_banner);
+
   // Dear ImGui v1.93.1 tooltips use PopupBorderSize (not WindowBorderSize),
   // WindowRounding, WindowPadding, and PopupBg. Zero them out so our custom
   // 3-layer RPG bevel chrome draws cleanly with no outer frame artifact.
@@ -238,8 +376,7 @@ void PaletteTooltipCard::renderTooltip(
 
   if (ImGui::BeginTooltip()) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(std::ceil(cachedLayout_.width),
-                        std::ceil(cachedLayout_.height)));
+    ImGui::Dummy(ImVec2(bannerMetrics.cardW, bannerMetrics.cardH));
     const TooltipPaintContext paintCtx{
         .brush = params.brush,
         .rawItemId = params.brush ? uint16_t{0} : params.rawItemId,
@@ -251,8 +388,22 @@ void PaletteTooltipCard::renderTooltip(
         .isLightTheme = isLightTheme,
         .dpiScale = dpiScale,
     };
-    renderTooltipLayout(ImGui::GetWindowDrawList(), origin, cachedCard_,
-                        cachedLayout_, paintCtx);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    if (bannerMetrics.active) {
+      TooltipCardLayout unifiedLayout = cachedLayout_;
+      unifiedLayout.width = bannerMetrics.cardW;
+      unifiedLayout.height = bannerMetrics.cardH;
+      if (!cachedCard_.twoColumn && unifiedLayout.leftDivider.has_value()) {
+        unifiedLayout.leftDivider->w =
+            std::max(unifiedLayout.leftDivider->w,
+                     bannerMetrics.cardW - unifiedLayout.padding * 2.0f);
+      }
+      renderTooltipLayout(dl, origin, cachedCard_, unifiedLayout, paintCtx);
+      drawFooterBanner(dl, origin, unifiedLayout.padding, bannerMetrics,
+                       params.footer_banner, isLightTheme);
+    } else {
+      renderTooltipLayout(dl, origin, cachedCard_, cachedLayout_, paintCtx);
+    }
     ImGui::EndTooltip();
   }
 

@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -101,40 +102,15 @@ namespace {
 }
 
 void appendEscapedTomlString(std::string &out, std::string_view text) {
-  out.push_back('"');
-  for (const unsigned char uc : text) {
-    switch (uc) {
-    case '\\':
-      out.append("\\\\");
-      break;
-    case '"':
-      out.append("\\\"");
-      break;
-    case '\b':
-      out.append("\\b");
-      break;
-    case '\t':
-      out.append("\\t");
-      break;
-    case '\n':
-      out.append("\\n");
-      break;
-    case '\f':
-      out.append("\\f");
-      break;
-    case '\r':
-      out.append("\\r");
-      break;
-    default:
-      if (uc < 0x20u || uc == 0x7Fu) {
-        out.append(std::format("\\u{:04X}", static_cast<unsigned int>(uc)));
-      } else {
-        out.push_back(static_cast<char>(uc));
-      }
-      break;
-    }
-  }
-  out.push_back('"');
+  std::ostringstream oss;
+  const toml::value<std::string> node{std::string(text)};
+  constexpr auto kFlags =
+      toml::toml_formatter::default_flags &
+      ~toml::format_flags::allow_literal_strings &
+      ~toml::format_flags::allow_multi_line_strings &
+      ~toml::format_flags::allow_real_tabs_in_strings;
+  oss << toml::toml_formatter(node, kFlags);
+  out.append(oss.str());
 }
 
 void appendInlineItemRef(std::string &out, const PersistedItemRef &ref) {

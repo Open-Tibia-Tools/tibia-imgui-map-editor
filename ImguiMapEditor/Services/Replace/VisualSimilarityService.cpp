@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stop_token>
 #include <thread>
 #include <utility>
@@ -30,25 +31,80 @@ using Domain::Replace::VisualIndexEntrySnapshot;
 constexpr size_t kWorkerChunkSize = 32u;
 constexpr size_t kMaxBackgroundWorkers = 8u;
 
-[[nodiscard]] Domain::ItemType makeRasterWorkItemCopy(const Domain::ItemType& src) {
-    Domain::ItemType copy;
-    copy.server_id = src.server_id;
-    copy.client_id = src.client_id;
-    copy.group = src.group;
-    copy.flags = src.flags;
-    copy.width = src.width;
-    copy.height = src.height;
-    copy.layers = src.layers;
-    copy.pattern_x = src.pattern_x;
-    copy.pattern_y = src.pattern_y;
-    copy.pattern_z = src.pattern_z;
-    copy.frames = src.frames;
-    copy.animate_always = src.animate_always;
-    copy.light_level = src.light_level;
-    copy.has_animation_data = src.has_animation_data;
-    copy.elevation = src.elevation;
-    copy.sprite_ids = src.sprite_ids;
-    return copy;
+// Compact projection of Domain::ItemType containing only the geometry,
+// animation, lighting, flag, and sprite-ID fields read by rasterizeItemSprite()
+// and extractItemFeatures(). Avoids cloning per-item metadata strings on the
+// main thread before handing work to background workers.
+template <typename Dst, typename Src>
+void copyRasterFields(Dst& dst, Src&& src) {
+    dst.server_id = src.server_id;
+    dst.client_id = src.client_id;
+    dst.group = src.group;
+    dst.flags = src.flags;
+    dst.width = src.width;
+    dst.height = src.height;
+    dst.layers = src.layers;
+    dst.pattern_x = src.pattern_x;
+    dst.pattern_y = src.pattern_y;
+    dst.pattern_z = src.pattern_z;
+    dst.frames = src.frames;
+    dst.light_level = src.light_level;
+    dst.elevation = src.elevation;
+    dst.animate_always = src.animate_always;
+    dst.has_animation_data = src.has_animation_data;
+    dst.sprite_ids = std::forward<Src>(src).sprite_ids;
+}
+
+struct RasterWorkItem {
+    uint32_t server_id = 0u;
+    uint32_t client_id = 0u;
+    Domain::ItemGroup group = Domain::ItemGroup::None;
+    Domain::ItemFlag flags = Domain::ItemFlag::None;
+    uint8_t width = 1u;
+    uint8_t height = 1u;
+    uint8_t layers = 1u;
+    uint8_t pattern_x = 1u;
+    uint8_t pattern_y = 1u;
+    uint8_t pattern_z = 1u;
+    uint8_t frames = 1u;
+    uint8_t light_level = 0u;
+    uint16_t elevation = 0u;
+    bool animate_always = false;
+    bool has_animation_data = false;
+    std::vector<uint32_t> sprite_ids;
+
+    [[nodiscard]] static RasterWorkItem fromItemType(const Domain::ItemType& src) {
+        RasterWorkItem work;
+        copyRasterFields(work, src);
+        return work;
+    }
+
+    [[nodiscard]] Domain::ItemType intoItemType() && {
+        Domain::ItemType item;
+        copyRasterFields(item, std::move(*this));
+        return item;
+    }
+};
+
+[[nodiscard]] std::vector<VisualIndexEntrySnapshot>
+normalizeAndDeduplicateEntries(std::vector<VisualIndexEntrySnapshot>&& items) {
+    std::sort(items.begin(), items.end(),
+              [](const auto& a, const auto& b) noexcept {
+                  return a.item_id < b.item_id;
+              });
+    std::vector<VisualIndexEntrySnapshot> clean;
+    clean.reserve(items.size());
+    for (auto& entry : items) {
+        if (!isValidVisualEntry(entry)) {
+            continue;
+        }
+        if (!clean.empty() && clean.back().item_id == entry.item_id) {
+            clean.back() = std::move(entry);
+        } else {
+            clean.push_back(std::move(entry));
+        }
+    }
+    return clean;
 }
 
 [[nodiscard]] std::vector<uint16_t> collectIndexableItemIds(
@@ -58,7 +114,9 @@ constexpr size_t kMaxBackgroundWorkers = 8u;
     ids.reserve(store.getItemTypes().size());
     for (uint32_t id = 1u; id <= max_id; ++id) {
         const Domain::ItemType* def = store.getItemTypeByServerId(id);
-        if (def && def->client_id != 0u) ids.push_back(static_cast<uint16_t>(id));
+        if (def && def->client_id != 0u) {
+            ids.push_back(static_cast<uint16_t>(id));
+        }
     }
     return ids;
 }
@@ -77,18 +135,146 @@ constexpr size_t kMaxBackgroundWorkers = 8u;
 
 struct VisualSimilarityService::BackgroundJobState {
     std::shared_ptr<IO::ISpriteSource> sprite_source;
-    std::vector<Domain::ItemType> work_items;
-    std::vector<std::vector<VisualIndexEntrySnapshot>> worker_outputs;
-    std::vector<std::jthread> workers;
-    std::atomic<size_t> next_index{0u};
+    std::vector<RasterWorkItem> work_items;
+    std::vector<VisualIndexEntrySnapshot> finalized_entries;
     std::atomic<uint32_t> indexed_count{0u};
-    std::atomic<size_t> active_workers{0u};
+    std::atomic<bool> completed{false};
+    std::atomic<bool> cancelled{false};
     uint32_t total_count = 0u;
     uint64_t content_fingerprint = 0u;
     std::filesystem::path cache_dir;
     bool enable_disk_cache = true;
-    bool cancelled = false;
+    bool loaded_from_cache = false;
+    std::jthread coordinator;
+
+    void run(std::stop_token stop_token);
 };
+
+void VisualSimilarityService::BackgroundJobState::run(std::stop_token stop_token) {
+    struct CompletionGuard {
+        std::atomic<bool>& completed;
+        ~CompletionGuard() noexcept {
+            completed.store(true, std::memory_order_release);
+        }
+    } done_guard{completed};
+
+    const bool use_cache =
+        enable_disk_cache && !cache_dir.empty() && content_fingerprint != 0u;
+    const std::filesystem::path cache_path =
+        use_cache ? IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(
+                        cache_dir, content_fingerprint)
+                  : std::filesystem::path{};
+
+    // Step 1: Attempt warm load from binary disk cache off the UI thread.
+    if (use_cache && !stop_token.stop_requested()) {
+        if (auto snapshot = IO::VisualIndexCacheCodec::loadFromFile(
+                cache_path, content_fingerprint, kVisualIndexScorerFlags)) {
+            if (stop_token.stop_requested()) {
+                return;
+            }
+            finalized_entries =
+                normalizeAndDeduplicateEntries(std::move(snapshot->entries));
+            loaded_from_cache = true;
+            indexed_count.store(total_count, std::memory_order_relaxed);
+            spdlog::info("[VisualSimilarity] Loaded {} items from binary cache '{}'",
+                         finalized_entries.size(), Utils::fromUtf8Path(cache_path));
+            return;
+        }
+    }
+
+    if (stop_token.stop_requested() || work_items.empty()) {
+        return;
+    }
+
+    // Step 2: Cache miss — extract visual features in parallel across workers.
+    const unsigned int hw = std::thread::hardware_concurrency();
+    const size_t desired_workers = std::clamp<size_t>(
+        hw == 0u ? 4u : static_cast<size_t>(hw), 1u, kMaxBackgroundWorkers);
+    const size_t worker_count = std::min(desired_workers, work_items.size());
+
+    std::vector<std::vector<VisualIndexEntrySnapshot>> worker_outputs(worker_count);
+    std::atomic<size_t> next_index{0u};
+    const size_t total = work_items.size();
+
+    auto runWorker = [&](size_t worker_idx) {
+        std::unique_ptr<IO::ISpriteSource> local_reader =
+            sprite_source->createThreadLocalReader();
+        IO::ISpriteSource& reader =
+            local_reader ? *local_reader : *sprite_source;
+
+        auto& out = worker_outputs[worker_idx];
+        out.reserve((total / std::max<size_t>(1u, worker_count)) + kWorkerChunkSize);
+
+        while (!stop_token.stop_requested()) {
+            const size_t start =
+                next_index.fetch_add(kWorkerChunkSize, std::memory_order_relaxed);
+            if (start >= total) {
+                break;
+            }
+            const size_t end = std::min(start + kWorkerChunkSize, total);
+            for (size_t i = start; i < end && !stop_token.stop_requested(); ++i) {
+                const Domain::ItemType item = std::move(work_items[i]).intoItemType();
+                if (auto entry = extractItemFeatures(item, reader)) {
+                    out.push_back(std::move(*entry));
+                }
+                indexed_count.fetch_add(1u, std::memory_order_relaxed);
+            }
+        }
+    };
+
+    {
+        std::vector<std::jthread> helpers;
+        helpers.reserve(worker_count > 1u ? worker_count - 1u : 0u);
+        for (size_t idx = 1u; idx < worker_count; ++idx) {
+            helpers.emplace_back([&, idx]() { runWorker(idx); });
+        }
+        runWorker(0u);
+    }
+
+    work_items.clear();
+    work_items.shrink_to_fit();
+
+    if (stop_token.stop_requested()) {
+        return;
+    }
+
+    // Step 3: Sort, deduplicate, and save binary cache atomically off the UI thread.
+    size_t total_entries = 0u;
+    for (const auto& bucket : worker_outputs) {
+        total_entries += bucket.size();
+    }
+    std::vector<VisualIndexEntrySnapshot> merged;
+    merged.reserve(total_entries);
+    for (auto& bucket : worker_outputs) {
+        for (auto& entry : bucket) {
+            merged.push_back(std::move(entry));
+        }
+    }
+    worker_outputs.clear();
+
+    std::vector<VisualIndexEntrySnapshot> normalized =
+        normalizeAndDeduplicateEntries(std::move(merged));
+
+    if (use_cache && !stop_token.stop_requested()) {
+        Domain::Replace::VisualIndexSnapshot snapshot;
+        snapshot.header.schema_version = Domain::Replace::kVisualIndexCacheSchemaVersion;
+        snapshot.header.scorer_flags = kVisualIndexScorerFlags;
+        snapshot.header.content_fingerprint = content_fingerprint;
+        snapshot.header.item_count = static_cast<uint32_t>(normalized.size());
+        snapshot.entries = std::move(normalized);
+
+        IO::VisualIndexCacheCodec::ensureCacheReadme(cache_dir);
+        const auto write_res =
+            IO::VisualIndexCacheCodec::saveToFile(cache_path, snapshot);
+        if (!write_res.ok) {
+            spdlog::warn("[VisualSimilarity] Failed to save cache '{}': {}",
+                         Utils::fromUtf8Path(cache_path), write_res.error);
+        }
+        normalized = std::move(snapshot.entries);
+    }
+
+    finalized_entries = std::move(normalized);
+}
 
 VisualSimilarityService::VisualSimilarityService() = default;
 VisualSimilarityService::~VisualSimilarityService() { stopBackgroundIndexing(); }
@@ -101,6 +287,8 @@ uint64_t VisualSimilarityService::computeClientAssetFingerprint(
 
 bool VisualSimilarityService::epochsMatch(const VisualSimilarityContext& ctx) const noexcept {
     return has_epoch_ &&
+           indexed_item_store_ == ctx.item_store &&
+           indexed_sprite_source_ == ctx.sprite_source.get() &&
            indexed_catalog_epoch_ == ctx.catalog_epoch &&
            indexed_brush_epoch_ == ctx.brush_epoch;
 }
@@ -120,6 +308,8 @@ void VisualSimilarityService::reset() {
     sync_indexed_count_ = 0u;
     sync_total_count_ = 0u;
     has_epoch_ = false;
+    indexed_item_store_ = nullptr;
+    indexed_sprite_source_ = nullptr;
     indexed_catalog_epoch_ = 0u;
     indexed_brush_epoch_ = 0u;
     indexed_ = false;
@@ -141,47 +331,52 @@ VisualSimilarityService::getIndexingProgress() const noexcept {
     if (bg_job_) {
         return {.indexed = std::min(bg_job_->indexed_count.load(std::memory_order_relaxed),
                                     bg_job_->total_count),
-                .total = bg_job_->total_count, .finished = false, .loaded_from_cache = false};
+                .total = bg_job_->total_count,
+                .finished = false,
+                .loaded_from_cache = false};
     }
-    return {.indexed = sync_indexed_count_, .total = sync_total_count_,
-            .finished = indexed_, .loaded_from_cache = loaded_from_cache_};
+    return {.indexed = sync_indexed_count_,
+            .total = sync_total_count_,
+            .finished = indexed_,
+            .loaded_from_cache = loaded_from_cache_};
 }
 
 void VisualSimilarityService::rebuildEntryLookup() noexcept {
     uint16_t max_id = 0u;
-    for (const auto& entry : entries_) max_id = std::max(max_id, entry.item_id);
+    for (const auto& entry : entries_) {
+        max_id = std::max(max_id, entry.item_id);
+    }
     id_to_entry_index_.assign(static_cast<size_t>(max_id) + 1u, kInvalidEntryIndex);
     for (size_t i = 0u; i < entries_.size(); ++i) {
         id_to_entry_index_[entries_[i].item_id] = static_cast<uint32_t>(i);
     }
 }
 
-void VisualSimilarityService::finalizeEntries(
-    std::vector<VisualIndexEntrySnapshot>&& items, bool from_cache) {
-    std::sort(items.begin(), items.end(),
-              [](const auto& a, const auto& b) noexcept { return a.item_id < b.item_id; });
-    std::vector<VisualIndexEntrySnapshot> clean;
-    clean.reserve(items.size());
-    for (auto& entry : items) {
-        if (!isValidVisualEntry(entry)) continue;
-        if (!clean.empty() && clean.back().item_id == entry.item_id) {
-            clean.back() = std::move(entry);
-        } else {
-            clean.push_back(std::move(entry));
-        }
-    }
-    entries_ = std::move(clean);
+void VisualSimilarityService::commitNormalizedEntries(
+    std::vector<VisualIndexEntrySnapshot>&& clean_entries, bool from_cache) {
+    entries_ = std::move(clean_entries);
     rebuildEntryLookup();
     stage1_pool_cache_.clear();
     indexed_ = true;
     loaded_from_cache_ = from_cache;
 }
 
+void VisualSimilarityService::finalizeEntries(
+    std::vector<VisualIndexEntrySnapshot>&& items, bool from_cache) {
+    commitNormalizedEntries(normalizeAndDeduplicateEntries(std::move(items)), from_cache);
+}
+
 void VisualSimilarityService::ensureEpochAndSyncPlan(const VisualSimilarityContext& ctx) {
-    if (has_epoch_ && !epochsMatch(ctx)) reset();
-    if (bg_job_) stopBackgroundIndexing();
+    if (has_epoch_ && !epochsMatch(ctx)) {
+        reset();
+    }
+    if (bg_job_) {
+        stopBackgroundIndexing();
+    }
     if (!has_epoch_) {
         has_epoch_ = true;
+        indexed_item_store_ = ctx.item_store;
+        indexed_sprite_source_ = ctx.sprite_source.get();
         indexed_catalog_epoch_ = ctx.catalog_epoch;
         indexed_brush_epoch_ = ctx.brush_epoch;
     }
@@ -202,14 +397,22 @@ void VisualSimilarityService::ensureEpochAndSyncPlan(const VisualSimilarityConte
     }
 }
 
-bool VisualSimilarityService::stepIndexingCount(const VisualSimilarityContext& ctx, size_t count) {
-    if (!ctx.item_store || !ctx.sprite_source) { reset(); return false; }
+bool VisualSimilarityService::stepSyncIndexing(
+    const VisualSimilarityContext& ctx,
+    size_t max_items,
+    std::optional<std::chrono::microseconds> budget) {
+    if (!ctx.item_store || !ctx.sprite_source) {
+        reset();
+        return false;
+    }
     ensureEpochAndSyncPlan(ctx);
-    if (indexed_) return false;
+    if (indexed_) {
+        return false;
+    }
 
-    const size_t batch = std::max<size_t>(1u, count);
+    const auto start_time = std::chrono::steady_clock::now();
     size_t processed = 0u;
-    while (processed < batch && sync_cursor_ < sync_work_ids_.size()) {
+    while (processed < max_items && sync_cursor_ < sync_work_ids_.size()) {
         const uint16_t item_id = sync_work_ids_[sync_cursor_++];
         if (const Domain::ItemType* def = ctx.item_store->getItemTypeByServerId(item_id)) {
             if (auto extracted = extractItemFeatures(*def, *ctx.sprite_source)) {
@@ -218,6 +421,15 @@ bool VisualSimilarityService::stepIndexingCount(const VisualSimilarityContext& c
         }
         ++sync_indexed_count_;
         ++processed;
+        if (budget.has_value()) {
+            if (*budget <= std::chrono::microseconds::zero()) {
+                break;
+            }
+            if ((processed & 7u) == 0u &&
+                (std::chrono::steady_clock::now() - start_time) >= *budget) {
+                break;
+            }
+        }
     }
 
     if (sync_cursor_ >= sync_work_ids_.size()) {
@@ -227,74 +439,49 @@ bool VisualSimilarityService::stepIndexingCount(const VisualSimilarityContext& c
         return false;
     }
     return true;
+}
+
+bool VisualSimilarityService::stepIndexingCount(const VisualSimilarityContext& ctx, size_t count) {
+    return stepSyncIndexing(ctx, std::max<size_t>(1u, count), std::nullopt);
 }
 
 bool VisualSimilarityService::stepIndexing(const VisualSimilarityContext& ctx,
                                            std::chrono::microseconds budget) {
-    if (!ctx.item_store || !ctx.sprite_source) { reset(); return false; }
-    ensureEpochAndSyncPlan(ctx);
-    if (indexed_) return false;
-
-    const auto start_time = std::chrono::steady_clock::now();
-    size_t processed = 0u;
-    while (sync_cursor_ < sync_work_ids_.size()) {
-        const uint16_t item_id = sync_work_ids_[sync_cursor_++];
-        if (const Domain::ItemType* def = ctx.item_store->getItemTypeByServerId(item_id)) {
-            if (auto extracted = extractItemFeatures(*def, *ctx.sprite_source)) {
-                entries_.push_back(std::move(*extracted));
-            }
-        }
-        ++sync_indexed_count_;
-        ++processed;
-        if (budget <= std::chrono::microseconds::zero()) break;
-        if ((processed & 7u) == 0u &&
-            (std::chrono::steady_clock::now() - start_time) >= budget) break;
-    }
-
-    if (sync_cursor_ >= sync_work_ids_.size()) {
-        finalizeEntries(std::move(entries_), /*from_cache=*/false);
-        sync_work_ids_.clear();
-        sync_work_ids_.shrink_to_fit();
-        return false;
-    }
-    return true;
+    return stepSyncIndexing(ctx, std::numeric_limits<size_t>::max(), budget);
 }
 
 void VisualSimilarityService::indexAll(const VisualSimilarityContext& ctx) {
-    if (!ctx.item_store || !ctx.sprite_source) { reset(); return; }
+    if (!ctx.item_store || !ctx.sprite_source) {
+        reset();
+        return;
+    }
     while (stepIndexingCount(ctx, 512u)) {}
 }
 
 bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityContext& ctx) {
-    if (!ctx.item_store || !ctx.sprite_source) { reset(); return false; }
-    if (has_epoch_ && !epochsMatch(ctx)) reset();
-    if (indexed_ && epochsMatch(ctx)) return false;
-    if (bg_job_ && epochsMatch(ctx)) return true;
+    if (!ctx.item_store || !ctx.sprite_source) {
+        reset();
+        return false;
+    }
+    if (has_epoch_ && !epochsMatch(ctx)) {
+        reset();
+    }
+    if (indexed_ && epochsMatch(ctx)) {
+        return false;
+    }
+    if (bg_job_ && epochsMatch(ctx)) {
+        return true;
+    }
 
     has_epoch_ = true;
+    indexed_item_store_ = ctx.item_store;
+    indexed_sprite_source_ = ctx.sprite_source.get();
     indexed_catalog_epoch_ = ctx.catalog_epoch;
     indexed_brush_epoch_ = ctx.brush_epoch;
     semantic_flags_.ensureBuilt(ctx.item_store, ctx.brush_registry,
                                 ctx.catalog_epoch, ctx.brush_epoch);
     smart_meta_.ensureBuilt(ctx.item_store, semantic_flags_, ctx.brush_registry,
                             ctx.catalog_epoch, ctx.brush_epoch);
-
-    const uint64_t fingerprint =
-        computeClientAssetFingerprint(ctx.item_store, ctx.sprite_source.get());
-
-    if (ctx.enable_disk_cache && !ctx.cache_dir.empty() && fingerprint != 0u) {
-        const auto cache_path = IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(
-            ctx.cache_dir, fingerprint);
-        if (auto snapshot = IO::VisualIndexCacheCodec::loadFromFile(
-                cache_path, fingerprint, kVisualIndexScorerFlags)) {
-            finalizeEntries(std::move(snapshot->entries), /*from_cache=*/true);
-            sync_total_count_ = static_cast<uint32_t>(entries_.size());
-            sync_indexed_count_ = sync_total_count_;
-            spdlog::info("[VisualSimilarity] Loaded {} items from binary cache '{}'",
-                         entries_.size(), Utils::fromUtf8Path(cache_path));
-            return false;
-        }
-    }
 
     const auto ids = collectIndexableItemIds(*ctx.item_store);
     if (ids.empty()) {
@@ -304,6 +491,9 @@ bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityCont
         return false;
     }
 
+    const uint64_t fingerprint =
+        computeClientAssetFingerprint(ctx.item_store, ctx.sprite_source.get());
+
     auto job = std::make_unique<BackgroundJobState>();
     job->sprite_source = ctx.sprite_source;
     job->content_fingerprint = fingerprint;
@@ -312,51 +502,15 @@ bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityCont
     job->work_items.reserve(ids.size());
     for (const uint16_t id : ids) {
         if (const Domain::ItemType* def = ctx.item_store->getItemTypeByServerId(id)) {
-            job->work_items.push_back(makeRasterWorkItemCopy(*def));
+            job->work_items.push_back(RasterWorkItem::fromItemType(*def));
         }
     }
     job->total_count = static_cast<uint32_t>(job->work_items.size());
 
-    const unsigned int hw = std::thread::hardware_concurrency();
-    const size_t desired_workers =
-        std::clamp<size_t>(hw == 0u ? 4u : static_cast<size_t>(hw), 1u, kMaxBackgroundWorkers);
-    const size_t worker_count = std::min(desired_workers, job->work_items.size());
-    job->worker_outputs.resize(worker_count);
-    job->active_workers.store(worker_count, std::memory_order_release);
-
     BackgroundJobState* job_ptr = job.get();
-    job->workers.reserve(worker_count);
-    for (size_t worker_idx = 0u; worker_idx < worker_count; ++worker_idx) {
-        job->workers.emplace_back([job_ptr, worker_idx](std::stop_token stop_token) {
-            struct ActiveGuard {
-                std::atomic<size_t>& active;
-                ~ActiveGuard() noexcept { active.fetch_sub(1u, std::memory_order_release); }
-            } guard{job_ptr->active_workers};
-
-            std::unique_ptr<IO::ISpriteSource> local_reader =
-                job_ptr->sprite_source->createThreadLocalReader();
-            IO::ISpriteSource& reader =
-                local_reader ? *local_reader : *job_ptr->sprite_source;
-
-            auto& out = job_ptr->worker_outputs[worker_idx];
-            const size_t total = job_ptr->work_items.size();
-            out.reserve((total / std::max<size_t>(1u, job_ptr->worker_outputs.size())) +
-                        kWorkerChunkSize);
-
-            while (!stop_token.stop_requested()) {
-                const size_t start =
-                    job_ptr->next_index.fetch_add(kWorkerChunkSize, std::memory_order_relaxed);
-                if (start >= total) break;
-                const size_t end = std::min(start + kWorkerChunkSize, total);
-                for (size_t i = start; i < end && !stop_token.stop_requested(); ++i) {
-                    if (auto entry = extractItemFeatures(job_ptr->work_items[i], reader)) {
-                        out.push_back(std::move(*entry));
-                    }
-                    job_ptr->indexed_count.fetch_add(1u, std::memory_order_relaxed);
-                }
-            }
-        });
-    }
+    job->coordinator = std::jthread([job_ptr](std::stop_token stop_token) {
+        job_ptr->run(stop_token);
+    });
 
     sync_work_ids_.clear();
     sync_initialized_ = false;
@@ -367,59 +521,39 @@ bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityCont
 }
 
 bool VisualSimilarityService::pollBackgroundIndexing() {
-    if (!bg_job_ || bg_job_->active_workers.load(std::memory_order_acquire) > 0u) {
+    if (!bg_job_ || !bg_job_->completed.load(std::memory_order_acquire)) {
         return false;
     }
 
-    bg_job_->workers.clear();
-    if (bg_job_->cancelled) {
+    if (bg_job_->coordinator.joinable()) {
+        bg_job_->coordinator.join();
+    }
+    if (bg_job_->cancelled.load(std::memory_order_acquire)) {
         bg_job_.reset();
         return false;
     }
 
-    size_t total_entries = 0u;
-    for (const auto& bucket : bg_job_->worker_outputs) total_entries += bucket.size();
-    std::vector<VisualIndexEntrySnapshot> merged;
-    merged.reserve(total_entries);
-    for (auto& bucket : bg_job_->worker_outputs) {
-        for (auto& entry : bucket) merged.push_back(std::move(entry));
-    }
-
     const uint32_t total_items = bg_job_->total_count;
-    const uint64_t fingerprint = bg_job_->content_fingerprint;
-    const std::filesystem::path cache_dir = bg_job_->cache_dir;
-    const bool enable_disk_cache = bg_job_->enable_disk_cache;
+    const bool from_cache = bg_job_->loaded_from_cache;
+    std::vector<VisualIndexEntrySnapshot> ready = std::move(bg_job_->finalized_entries);
     bg_job_.reset();
 
-    finalizeEntries(std::move(merged), /*from_cache=*/false);
-    sync_total_count_ = total_items;
-    sync_indexed_count_ = total_items;
-
-    if (enable_disk_cache && !cache_dir.empty() && fingerprint != 0u) {
-        Domain::Replace::VisualIndexSnapshot snapshot;
-        snapshot.header.schema_version = Domain::Replace::kVisualIndexCacheSchemaVersion;
-        snapshot.header.scorer_flags = kVisualIndexScorerFlags;
-        snapshot.header.content_fingerprint = fingerprint;
-        snapshot.header.item_count = static_cast<uint32_t>(entries_.size());
-        snapshot.entries = entries_;
-
-        IO::VisualIndexCacheCodec::ensureCacheReadme(cache_dir);
-        const auto cache_path = IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(
-            cache_dir, fingerprint);
-        const auto write_res = IO::VisualIndexCacheCodec::saveToFile(cache_path, snapshot);
-        if (!write_res.ok) {
-            spdlog::warn("[VisualSimilarity] Failed to save cache '{}': {}",
-                         Utils::fromUtf8Path(cache_path), write_res.error);
-        }
-    }
+    commitNormalizedEntries(std::move(ready), from_cache);
+    sync_total_count_ =
+        from_cache ? static_cast<uint32_t>(entries_.size()) : total_items;
+    sync_indexed_count_ = sync_total_count_;
     return true;
 }
 
 void VisualSimilarityService::stopBackgroundIndexing() {
-    if (!bg_job_) return;
-    bg_job_->cancelled = true;
-    for (auto& worker : bg_job_->workers) worker.request_stop();
-    bg_job_->workers.clear();
+    if (!bg_job_) {
+        return;
+    }
+    bg_job_->cancelled.store(true, std::memory_order_release);
+    bg_job_->coordinator.request_stop();
+    if (bg_job_->coordinator.joinable()) {
+        bg_job_->coordinator.join();
+    }
     bg_job_.reset();
 }
 

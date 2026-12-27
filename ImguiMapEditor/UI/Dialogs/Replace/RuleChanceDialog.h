@@ -19,7 +19,7 @@ namespace MapEditor::UI::Dialogs {
 
 /**
  * Modal editor for per-target replacement probabilities of a single rule row.
- * Uses CTA-First Pattern A footer: [Apply] [Distribute Evenly] [Cancel].
+ * Uses CTA-First Pattern A footer: [Apply] [Even Split] [Cancel].
  */
 class RuleChanceDialog {
 public:

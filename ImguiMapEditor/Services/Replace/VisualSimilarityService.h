@@ -4,6 +4,7 @@
 #include "Services/Replace/SemanticFlagTable.h"
 #include "Services/Replace/SmartMetaTable.h"
 #include "Services/Replace/VisualStage2Reranker.h"
+#include "Utils/HashUtils.h"
 
 #include <chrono>
 #include <cstddef>
@@ -59,7 +60,7 @@ public:
         const Domain::ItemDefinitionStore* item_store,
         const IO::ISpriteSource* sprite_source) noexcept;
 
-    // Lifecycle & epoch validation (Q3 fix)
+    // Lifecycle & epoch validation
     void reset();
     void onClientUnloaded();
     [[nodiscard]] bool isIndexed(const VisualSimilarityContext& ctx) const noexcept;
@@ -135,15 +136,13 @@ private:
 
     struct Stage1CacheKeyHash {
         [[nodiscard]] size_t operator()(const Stage1CacheKey& k) const noexcept {
-            uint64_t h = 14695981039346656037ULL;
-            const auto mix = [&](uint64_t v) noexcept {
-                h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u);
-            };
-            mix(k.item_id);
-            mix(static_cast<uint64_t>(k.hard_filter));
-            mix(k.min_score_quantized);
-            mix(k.affinity_strength_quantized);
-            mix(static_cast<uint64_t>(static_cast<uint32_t>(k.color_shape_bias_quantized)));
+            uint64_t h = Utils::kFnv64OffsetBasis;
+            h = Utils::fnv1a64Mix(h, k.item_id);
+            h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(k.hard_filter));
+            h = Utils::fnv1a64Mix(h, k.min_score_quantized);
+            h = Utils::fnv1a64Mix(h, k.affinity_strength_quantized);
+            h = Utils::fnv1a64Mix(
+                h, static_cast<uint64_t>(static_cast<uint32_t>(k.color_shape_bias_quantized)));
             return static_cast<size_t>(h);
         }
     };
@@ -153,7 +152,13 @@ private:
 
     [[nodiscard]] bool epochsMatch(const VisualSimilarityContext& ctx) const noexcept;
     void ensureEpochAndSyncPlan(const VisualSimilarityContext& ctx);
+    bool stepSyncIndexing(const VisualSimilarityContext& ctx,
+                          size_t max_items,
+                          std::optional<std::chrono::microseconds> budget);
     void rebuildEntryLookup() noexcept;
+    void commitNormalizedEntries(
+        std::vector<Domain::Replace::VisualIndexEntrySnapshot>&& clean_entries,
+        bool from_cache);
     void finalizeEntries(std::vector<Domain::Replace::VisualIndexEntrySnapshot>&& items,
                          bool from_cache);
 
@@ -182,8 +187,10 @@ private:
     uint32_t sync_indexed_count_ = 0u;
     uint32_t sync_total_count_ = 0u;
 
-    // Epoch & completion state
+    // Epoch, identity & completion state
     bool has_epoch_ = false;
+    const Domain::ItemDefinitionStore* indexed_item_store_ = nullptr;
+    const IO::ISpriteSource* indexed_sprite_source_ = nullptr;
     uint64_t indexed_catalog_epoch_ = 0u;
     uint64_t indexed_brush_epoch_ = 0u;
     bool indexed_ = false;

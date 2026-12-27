@@ -47,11 +47,8 @@ resolveItemRef(const PersistedItemRef &ref,
                size_t &resolved_via_client_id,
                size_t &unresolved_items) noexcept {
   if (!item_store) {
-    if (ref.server_id != 0u) {
+    if (ref.server_id != 0u && ref.client_id == 0u) {
       return ref.server_id;
-    }
-    if (ref.client_id > 0u && ref.client_id <= kMaxServerId) {
-      return static_cast<uint16_t>(ref.client_id);
     }
     ++unresolved_items;
     return 0u;

@@ -4,6 +4,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
@@ -23,6 +24,7 @@ constexpr float kBadgePadX = 5.0f;
 constexpr float kBadgePadY = 2.0f;
 constexpr float kBadgeGap = 4.0f;
 constexpr float kBadgeRounding = 3.0f;
+constexpr size_t kMaxBadgesPerRow = 5u;
 
 struct BadgeSpec {
   std::array<char, 32> label{};
@@ -31,6 +33,7 @@ struct BadgeSpec {
   ImVec4 accent{};
   ImVec4 text_color{};
   bool muted = false;
+  bool clickable_dry_run = false;
 };
 
 [[nodiscard]] size_t formatInto(std::array<char, 32> &dst,
@@ -45,18 +48,18 @@ struct BadgeSpec {
 
 [[nodiscard]] size_t collectBadges(const RuleRowTelemetry &telemetry,
                                    ReplaceScope scope,
-                                   std::array<BadgeSpec, 3> &out) {
+                                   std::array<BadgeSpec, kMaxBadgesPerRow> &out) {
   size_t count = 0u;
 
   const bool is_dup =
       hasFlag(telemetry.flags, RuleDiagnosticFlags::DuplicateSource) ||
       hasFlag(telemetry.flags, RuleDiagnosticFlags::ShadowedSource);
-  if (is_dup) {
+  if (is_dup && count < out.size()) {
     BadgeSpec &b = out[count++];
     const bool shadowed =
         hasFlag(telemetry.flags, RuleDiagnosticFlags::ShadowedSource);
-    if (telemetry.duplicate_with_row >= 0) {
-      const int row_num = telemetry.duplicate_with_row + 1;
+    if (telemetry.duplicate_with_row.has_value()) {
+      const size_t row_num = *telemetry.duplicate_with_row + 1u;
       const auto res = std::format_to_n(b.label.data(), b.label.size() - 1u,
                                         "DUP #{}", row_num);
       *res.out = '\0';
@@ -89,7 +92,7 @@ struct BadgeSpec {
   const bool is_gnd =
       telemetry.ground_mismatch ||
       hasFlag(telemetry.flags, RuleDiagnosticFlags::GroundMismatch);
-  if (is_gnd) {
+  if (is_gnd && count < out.size()) {
     BadgeSpec &b = out[count++];
     b.label_len = formatInto(b.label, "!GND");
     *std::format_to_n(
@@ -101,7 +104,34 @@ struct BadgeSpec {
     b.text_color = SC::DangerText();
   }
 
-  if (telemetry.hits_known) {
+  if (hasFlag(telemetry.flags, RuleDiagnosticFlags::ZeroProbability) &&
+      count < out.size()) {
+    BadgeSpec &b = out[count++];
+    b.label_len = formatInto(b.label, "0%");
+    *std::format_to_n(
+         b.tooltip.data(), b.tooltip.size() - 1u,
+         "All replacement targets have 0% chance - this rule will never "
+         "replace any items.")
+         .out = '\0';
+    b.accent = SC::WARNING;
+    b.text_color = SC::WarningText();
+  }
+
+  if (hasFlag(telemetry.flags, RuleDiagnosticFlags::IncompleteRule) &&
+      count < out.size()) {
+    BadgeSpec &b = out[count++];
+    b.label_len = formatInto(b.label, "NO TARGET");
+    *std::format_to_n(
+         b.tooltip.data(), b.tooltip.size() - 1u,
+         "Incomplete rule: add at least one source and replacement target "
+         "(or switch to Remove mode).")
+         .out = '\0';
+    b.accent = SC::MUTED;
+    b.text_color = SC::BadgeMutedText();
+    b.muted = true;
+  }
+
+  if (telemetry.hits_known && count < out.size()) {
     BadgeSpec &b = out[count++];
     const auto res =
         std::format_to_n(b.label.data(), b.label.size() - 1u, "{} {}",
@@ -120,47 +150,66 @@ struct BadgeSpec {
       b.text_color = SC::InfoText();
     } else {
       b.accent = SC::MUTED;
-      b.text_color = SC::TextDim();
+      b.text_color = SC::BadgeMutedText();
       b.muted = true;
     }
-  } else if (scope == ReplaceScope::AllMap) {
+  } else if (scope == ReplaceScope::AllMap && count < out.size()) {
     BadgeSpec &b = out[count++];
     b.label_len = formatInto(b.label, "? hits");
     *std::format_to_n(
          b.tooltip.data(), b.tooltip.size() - 1u,
-         "All Map dry-run counts are on-demand. Click the Count toolbar "
-         "button to scan.")
+         "All Map dry-run counts are on-demand. Click to scan matches in All "
+         "Map scope.")
          .out = '\0';
     b.accent = SC::MUTED;
-    b.text_color = SC::TextDim();
+    b.text_color = SC::BadgeMutedText();
     b.muted = true;
+    b.clickable_dry_run = true;
   }
 
   return count;
 }
 
-void drawBadge(const BadgeSpec &badge, int id) {
+void drawBadge(const BadgeSpec &badge, int id, float row_h,
+               ReplaceActionList *actions_out) {
   const ImVec2 text_sz = ImGui::CalcTextSize(
       badge.label.data(), badge.label.data() + badge.label_len);
   const float w = std::ceil(text_sz.x + kBadgePadX * 2.0f);
-  const float h = std::ceil(text_sz.y + kBadgePadY * 2.0f);
+  const float pill_h = std::ceil(text_sz.y + kBadgePadY * 2.0f);
+  const float hit_h = std::max(row_h, pill_h);
+  const float y_off = std::floor(std::max(0.0f, (hit_h - pill_h) * 0.5f));
 
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   ImGui::PushID(id);
-  ImGui::InvisibleButton("##telemetry_badge", ImVec2(w, h));
+  const bool clicked = ImGui::InvisibleButton("##telemetry_badge", ImVec2(w, hit_h));
   const bool hovered = ImGui::IsItemHovered();
   ImGui::PopID();
 
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  const ImVec2 p_min(std::floor(pos.x), std::floor(pos.y));
-  const ImVec2 p_max(p_min.x + w, p_min.y + h);
+  const bool clickable = badge.clickable_dry_run && actions_out != nullptr;
+  if (clickable && hovered) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  }
+  if (clickable && clicked) {
+    actions_out->push_back(TriggerManualDryRunCountAction{});
+  }
 
-  const ImVec4 bg_col = badge.muted ? SC::FieldTint(badge.accent, 0.08f)
-                                    : SC::BadgeBg(badge.accent);
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  const ImVec2 p_min(std::floor(pos.x), std::floor(pos.y + y_off));
+  const ImVec2 p_max(p_min.x + w, p_min.y + pill_h);
+
+  const ImVec4 bg_col =
+      (clickable && hovered)
+          ? SC::FieldTint(SC::INFO, 0.16f)
+          : (badge.muted ? SC::FieldTint(badge.accent, 0.08f)
+                         : SC::BadgeBg(badge.accent));
   const ImVec4 border_col =
-      badge.muted ? ImGui::GetStyleColorVec4(ImGuiCol_Border)
-                  : ImVec4(badge.text_color.x, badge.text_color.y,
-                           badge.text_color.z, hovered ? 0.85f : 0.45f);
+      (clickable && hovered)
+          ? SC::InfoText()
+          : (badge.muted ? ImGui::GetStyleColorVec4(ImGuiCol_Border)
+                         : ImVec4(badge.text_color.x, badge.text_color.y,
+                                  badge.text_color.z, hovered ? 0.85f : 0.45f));
+  const ImVec4 fg_col =
+      (clickable && hovered) ? SC::InfoText() : badge.text_color;
 
   dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(bg_col),
                     kBadgeRounding);
@@ -168,7 +217,7 @@ void drawBadge(const BadgeSpec &badge, int id) {
               kBadgeRounding, 0, 1.0f);
   dl->AddText(
       ImVec2(std::floor(p_min.x + kBadgePadX), std::floor(p_min.y + kBadgePadY)),
-      ImGui::ColorConvertFloat4ToU32(badge.text_color), badge.label.data(),
+      ImGui::ColorConvertFloat4ToU32(fg_col), badge.label.data(),
       badge.label.data() + badge.label_len);
 
   if (hovered && badge.tooltip[0] != '\0') {
@@ -180,8 +229,9 @@ void drawBadge(const BadgeSpec &badge, int id) {
 
 void RuleTelemetryBadges::render(const RuleRowTelemetry &telemetry,
                                  ReplaceScope scope, bool same_line_before,
-                                 float same_line_spacing) {
-  std::array<BadgeSpec, 3> badges{};
+                                 float same_line_spacing,
+                                 ReplaceActionList *actions_out) {
+  std::array<BadgeSpec, kMaxBadgesPerRow> badges{};
   const size_t count = collectBadges(telemetry, scope, badges);
   if (count == 0u) {
     return;
@@ -190,12 +240,13 @@ void RuleTelemetryBadges::render(const RuleRowTelemetry &telemetry,
   if (same_line_before) {
     ImGui::SameLine(0.0f, same_line_spacing);
   }
+  const float row_h = ImGui::GetFrameHeight();
   Typography::ScopedFont small_font(Typography::Role::Small);
   for (size_t i = 0; i < count; ++i) {
     if (i > 0u) {
       ImGui::SameLine(0.0f, kBadgeGap);
     }
-    drawBadge(badges[i], static_cast<int>(i));
+    drawBadge(badges[i], static_cast<int>(i), row_h, actions_out);
   }
 }
 

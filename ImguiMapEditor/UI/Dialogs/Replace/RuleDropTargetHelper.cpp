@@ -2,6 +2,9 @@
 
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Replace/ReplaceGridSlotVisuals.h"
+#include "UI/Utils/UIUtils.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
 #include <array>
@@ -146,18 +149,19 @@ ActiveRuleDragInfo peekActiveRuleDrag() noexcept {
 }
 
 void emitRuleCellDragSource(size_t row, CellColumn col, size_t idx,
-                            uint16_t item_id) {
+                            uint16_t item_id,
+                            const ReplaceDialogRenderContext &ctx,
+                            const PaletteSlotColors &slot_colors,
+                            int64_t anim_ms) {
   if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
     return;
   }
   const ReplaceRuleCellDragPayload drag{row, col, idx, item_id};
   ImGui::SetDragDropPayload(kReplaceRuleCellDragPayloadType, &drag,
                             sizeof(drag));
-  std::array<char, 48> lbl{};
-  *std::format_to_n(lbl.data(), lbl.size() - 1u, "Move {} #{}",
-                    col == CellColumn::Source ? "source" : "target", item_id)
-       .out = '\0';
-  ImGui::TextUnformatted(lbl.data());
+  renderSingleItemDragPreview(
+      item_id, col == CellColumn::Source ? "Move source" : "Move target", ctx,
+      slot_colors, anim_ms);
   ImGui::EndDragDropSource();
 }
 
@@ -185,6 +189,75 @@ bool acceptTargetCellSwapDrop(size_t row, size_t target_idx,
   }
   ImGui::EndDragDropTarget();
   return accepted;
+}
+
+void drawTargetSwapHoverOverlay(ImDrawList *dl, ImVec2 cell_min,
+                                ImVec2 cell_max) {
+  if (!dl) {
+    return;
+  }
+  dl->AddRect(cell_min, cell_max, ImGui::ColorConvertFloat4ToU32(SC::InfoText()),
+              0.0f, 0, 2.0f);
+
+  Typography::ScopedFont small_bold(Typography::Role::Small,
+                                    Typography::Weight::Bold);
+  constexpr std::string_view kLabel = "Replace";
+  const ImVec2 tsz =
+      ImGui::CalcTextSize(kLabel.data(), kLabel.data() + kLabel.size());
+  const float cell_w = cell_max.x - cell_min.x;
+  const float pill_w =
+      std::min(std::max(12.0f, cell_w - 2.0f), std::ceil(tsz.x + 8.0f));
+  const float pill_h = std::ceil(tsz.y + 2.0f);
+  const float px = std::floor(cell_min.x + (cell_w - pill_w) * 0.5f);
+  const float py = std::max(std::floor(cell_min.y + 1.0f),
+                            std::floor(cell_max.y - pill_h - 2.0f));
+  const ImVec2 p_min(px, py);
+  const ImVec2 p_max(px + pill_w, std::min(cell_max.y - 1.0f, py + pill_h));
+
+  const ImVec4 bg = SC::INFO;
+  const ImU32 fg = ImGui::ColorConvertFloat4ToU32(SC::AccentButtonText(bg));
+  dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(bg), 2.0f);
+  dl->PushClipRect(ImVec2(p_min.x + 1.0f, p_min.y),
+                   ImVec2(p_max.x - 1.0f, p_max.y), true);
+  dl->AddText(ImVec2(std::floor(p_min.x + (pill_w - tsz.x) * 0.5f),
+                     std::floor(p_min.y + ((p_max.y - p_min.y) - tsz.y) * 0.5f)),
+              fg, kLabel.data(), kLabel.data() + kLabel.size());
+  dl->PopClipRect();
+}
+
+void renderRuleAddDropSlot(DropZone zone, bool remove_mode, float icon_sz,
+                           const PaletteSlotColors &slot_colors) {
+  const float slot_sz = paletteGridCellWidth(icon_sz);
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const ImVec2 s_min(std::floor(pos.x), std::floor(pos.y));
+  const ImVec2 s_max(s_min.x + slot_sz, s_min.y + slot_sz);
+
+  ImGui::InvisibleButton(zone == DropZone::Source ? "##add_src" : "##add_tgt",
+                         ImVec2(slot_sz, slot_sz));
+  const bool hovered = ImGui::IsItemHovered();
+  const bool accepts_drop = !(zone == DropZone::Target && remove_mode);
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  drawSunkenSlotChrome(dl, s_min, s_max, false, hovered && accepts_drop,
+                       slot_colors);
+  const char *glyph =
+      (zone == DropZone::Target && remove_mode) ? ICON_FA_TRASH : ICON_FA_PLUS;
+  const ImVec4 fg = (zone == DropZone::Target && remove_mode)
+                        ? SC::DangerText()
+                        : SC::MutedText();
+  const ImVec2 tsz = ImGui::CalcTextSize(glyph);
+  dl->AddText(ImVec2(std::floor(s_min.x + (slot_sz - tsz.x) * 0.5f),
+                     std::floor(s_min.y + (slot_sz - tsz.y) * 0.5f)),
+              ImGui::ColorConvertFloat4ToU32(fg), glyph);
+
+  if (hovered) {
+    Utils::SetTooltipOnHover(
+        zone == DropZone::Source
+            ? "Drop item(s) anywhere in IF FOUND to add sources"
+            : (remove_mode
+                   ? "Row is in Remove mode - toggle the trash button to add targets"
+                   : "Drop item(s) anywhere in THEN to add replacement targets"));
+  }
 }
 
 bool handleRuleColumnDropTarget(ImGuiID target_id, ImVec2 rect_min,
@@ -228,15 +301,34 @@ bool handleRuleColumnDropTarget(ImGuiID target_id, ImVec2 rect_min,
   return true;
 }
 
+void registerRuleColumnDropZone(const char *id, ImVec2 col_min, float col_w,
+                                float cell_w, float bottom_y, size_t row,
+                                DropZone zone, bool accepts_drop,
+                                ReplaceActionList &actions_out) {
+  const ImVec2 r_min(col_min.x - 2.0f, col_min.y - 2.0f);
+  const ImVec2 r_max(col_min.x + col_w + 2.0f,
+                     std::max(col_min.y + cell_w + 2.0f, bottom_y));
+  static_cast<void>(handleRuleColumnDropTarget(ImGui::GetID(id), r_min, r_max,
+                                               row, zone, accepts_drop,
+                                               actions_out));
+}
+
 void renderNewRuleDropZoneBanner(bool empty_rules,
                                  ReplaceActionList &actions_out) {
-  constexpr float kZoneH = 48.0f;
+  float small_lh = 0.0f;
+  {
+    Typography::ScopedFont small_probe(Typography::Role::Small);
+    small_lh = ImGui::GetTextLineHeight();
+  }
+  const float zone_h =
+      empty_rules ? std::max(58.0f, std::ceil(small_lh * 2.0f + 24.0f))
+                  : std::max(44.0f, std::ceil(small_lh + 22.0f));
   const float w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   const ImVec2 z_min(std::floor(pos.x), std::floor(pos.y));
-  const ImVec2 z_max(z_min.x + w, z_min.y + kZoneH);
+  const ImVec2 z_max(z_min.x + w, z_min.y + zone_h);
 
-  ImGui::InvisibleButton("##new_rule_drop_zone", ImVec2(w, kZoneH));
+  ImGui::InvisibleButton("##new_rule_drop_zone", ImVec2(w, zone_h));
   const ActiveRuleDragInfo drag = peekActiveRuleDrag();
   const bool compatible =
       drag.is_item_drag ||
@@ -282,17 +374,48 @@ void renderNewRuleDropZoneBanner(bool empty_rules,
                       : "Drop a tile here to add another rule";
   }
 
+  const float max_text_w = std::max(40.0f, w - 16.0f);
+  dl->PushClipRect(ImVec2(z_min.x + 6.0f, z_min.y + 4.0f),
+                   ImVec2(z_max.x - 6.0f, z_max.y - 4.0f), true);
   {
     Typography::ScopedFont font(Typography::Role::Small,
                                 drop_hovered ? Typography::Weight::Bold
                                              : Typography::Weight::Regular);
-    const ImVec2 tsz = ImGui::CalcTextSize(msg.data(), msg.data() + msg.size());
-    dl->AddText(ImVec2(std::floor(z_min.x + (w - tsz.x) * 0.5f),
-                       std::floor(z_min.y + (kZoneH - tsz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(drop_hovered ? SC::InfoText()
-                                                            : SC::MutedText()),
-                msg.data(), msg.data() + msg.size());
+    std::array<char, 128> primary_buf{};
+    const std::string_view primary =
+        ellipsizeUtf8Line(msg, max_text_w, primary_buf.data(),
+                          primary_buf.size());
+    const ImVec2 tsz =
+        ImGui::CalcTextSize(primary.data(), primary.data() + primary.size());
+
+    if (empty_rules && !drop_hovered) {
+      constexpr std::string_view kOnboardingHint =
+          "Drag items or brushes here - Ctrl/Shift multi-select, Ctrl+D duplicate";
+      constexpr float kLineGap = 4.0f;
+      std::array<char, 128> hint_buf{};
+      const std::string_view hint = ellipsizeUtf8Line(
+          kOnboardingHint, max_text_w, hint_buf.data(), hint_buf.size());
+      const ImVec2 hsz =
+          ImGui::CalcTextSize(hint.data(), hint.data() + hint.size());
+      const float block_h = tsz.y + kLineGap + hsz.y;
+      const float start_y = std::floor(z_min.y + (zone_h - block_h) * 0.5f);
+      dl->AddText(ImVec2(std::floor(z_min.x + (w - tsz.x) * 0.5f), start_y),
+                  ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()),
+                  primary.data(), primary.data() + primary.size());
+      dl->AddText(ImVec2(std::floor(z_min.x + (w - hsz.x) * 0.5f),
+                         std::floor(start_y + tsz.y + kLineGap)),
+                  ImGui::ColorConvertFloat4ToU32(SC::BadgeMutedText()),
+                  hint.data(), hint.data() + hint.size());
+    } else {
+      dl->AddText(ImVec2(std::floor(z_min.x + (w - tsz.x) * 0.5f),
+                         std::floor(z_min.y + (zone_h - tsz.y) * 0.5f)),
+                  ImGui::ColorConvertFloat4ToU32(drop_hovered
+                                                     ? SC::InfoText()
+                                                     : SC::BadgeMutedText()),
+                  primary.data(), primary.data() + primary.size());
+    }
   }
+  dl->PopClipRect();
 }
 
 } // namespace MapEditor::UI::Dialogs

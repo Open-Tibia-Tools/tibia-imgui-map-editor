@@ -6,6 +6,7 @@
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <imgui.h>
 #include <span>
@@ -26,7 +27,7 @@ struct ReplaceGridSlotVisuals {
 };
 
 /**
- * Collects deduplicated valid item IDs (>= 100) owned by `brush`.
+ * Collects deduplicated valid item IDs (> 0) owned by `brush`.
  * When `scope_filter_sorted` is non-empty (sorted ascending), only IDs present
  * in that scope are kept.
  */
@@ -34,10 +35,27 @@ void collectBrushOwnedItemIds(const Brushes::IBrush *brush,
                               std::span<const uint16_t> scope_filter_sorted,
                               std::vector<uint16_t> &out);
 
+/**
+ * UTF-8 safe single-line ASCII "..." ellipsization into caller-supplied buffer.
+ * Returns `s` unchanged if it fits within `max_w`.
+ */
+[[nodiscard]] std::string_view ellipsizeUtf8Line(std::string_view s,
+                                                 float max_w, char *buf,
+                                                 size_t cap);
+
 [[nodiscard]] ReplaceGridSlotVisuals
 resolveReplaceGridSlotVisuals(const ReplaceDialogRenderContext &ctx,
                               uint16_t item_id, const Brushes::IBrush *brush,
                               bool hovered, int64_t anim_ms);
+
+/**
+ * Draws a compact sunken item preview slot (size `sz` x `sz`) at `p_min`.
+ */
+void drawCompactItemPreview(ImDrawList *dl, ImVec2 p_min, float sz,
+                            uint16_t item_id,
+                            const ReplaceDialogRenderContext &ctx,
+                            const PaletteSlotColors &slot_colors,
+                            int64_t anim_ms);
 
 void drawReplaceGridCaptionLabel(ImDrawList *dl, float x0, float x1, float y0,
                                  float y1, std::string_view label,
@@ -49,6 +67,16 @@ void drawReplaceGridCaptionLabel(ImDrawList *dl, float x0, float x1, float y0,
  */
 void drawMultiSelectSlotOverlay(ImDrawList *dl, ImVec2 slot_min,
                                 ImVec2 slot_max);
+
+/**
+ * Renders a single-item drag preview (20x20 sprite + optional prefix & item
+ * display name) inside BeginDragDropSource.
+ */
+void renderSingleItemDragPreview(uint16_t item_id,
+                                 std::string_view prefix_label,
+                                 const ReplaceDialogRenderContext &ctx,
+                                 const PaletteSlotColors &slot_colors,
+                                 int64_t anim_ms);
 
 /**
  * Renders the rich drag preview inside BeginDragDropSource for 1..N items

@@ -1,5 +1,6 @@
 #include "IO/VisualIndexCacheCodec.h"
 
+#include "Utils/HashUtils.h"
 #include "Utils/PathUtf8.h"
 
 #include <algorithm>
@@ -32,9 +33,6 @@ constexpr uint8_t kFlagLight = 1u << 1u;
 constexpr uint8_t kFlagAnimated = 1u << 2u;
 constexpr uint8_t kFlagAllMask = kFlagOpaque | kFlagLight | kFlagAnimated;
 
-constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
-constexpr uint64_t kFnvPrime = 1099511628211ULL;
-
 constexpr std::string_view kCacheReadmeContent =
     "# Visual Similarity Cache\n"
     "\n"
@@ -56,11 +54,8 @@ constexpr std::string_view kCacheReadmeContent =
     "The editor will simply regenerate the index in the background on next use.\n";
 
 [[nodiscard]] uint64_t computeFnv1a64(std::span<const uint8_t> bytes) noexcept {
-    uint64_t hash = kFnvOffsetBasis;
-    for (const uint8_t byte : bytes) {
-        hash ^= static_cast<uint64_t>(byte);
-        hash *= kFnvPrime;
-    }
+    uint64_t hash = Utils::kFnv64OffsetBasis;
+    Utils::fnv1a64MixBytes(hash, bytes);
     return hash;
 }
 

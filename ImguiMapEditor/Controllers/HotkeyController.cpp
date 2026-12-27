@@ -149,8 +149,9 @@ HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
 }
 
 void HotkeyController::processKey(int key, int mods, bool editor_active, bool is_repeat) {
-    // Only process in editor mode
-    if (!editor_active) {
+    // Only process in editor mode, and never while a non-modal tool UI
+    // (such as the Replace Tool or OKLab Tuning dialog) owns keyboard focus.
+    if (!editor_active || canvas_hotkeys_blocked_) {
         return;
     }
 

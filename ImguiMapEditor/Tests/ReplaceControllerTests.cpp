@@ -19,24 +19,22 @@
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/MapItemCollectorAndBrushScopeTests.h"
+#include "Tests/ReplaceControllerEdgeCaseTests.h"
 #include "Tests/ReplaceCrossClientRuleTests.h"
+#include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <thread>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -51,120 +49,22 @@ using namespace MapEditor::Domain::Replace;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Replace;
 using namespace MapEditor::Services::Selection;
+using MapEditor::Tests::ReplaceFixtures::FakeSession;
+using MapEditor::Tests::ReplaceFixtures::makeBaseStore;
+using MapEditor::Tests::ReplaceFixtures::makeItem;
+using MapEditor::Tests::ReplaceFixtures::makeItemType;
+using MapEditor::Tests::ReplaceFixtures::makeSingleCtrl;
+using MapEditor::Tests::ReplaceFixtures::populate16Chunks;
+using MapEditor::Tests::ReplaceFixtures::RecordingNotificationSink;
+using MapEditor::Tests::ReplaceFixtures::setControllerRules;
+using MapEditor::Tests::ReplaceFixtures::snapshotPreviewRegion;
+using MapEditor::Tests::ReplaceFixtures::snapshotRegion;
+using MapEditor::Tests::ReplaceFixtures::TileSnapshotIds;
+using MapEditor::Tests::ReplaceFixtures::waitUntilVisualReady;
 using VisualSimilarityTestSupport::MockSpriteSource;
 using VisualSimilarityTestSupport::makeSolidSprite;
 using VisualSimilarityTestSupport::makeSprite;
 using VisualSimilarityTestSupport::require;
-
-class RecordingNotificationSink final : public INotificationSink {
-public:
-  struct Toast { NotificationLevel level; std::string message; };
-  void notify(NotificationLevel level, std::string_view message, int) override {
-    toasts.push_back({level, std::string(message)});
-  }
-  void clear() noexcept { toasts.clear(); }
-  [[nodiscard]] bool has(NotificationLevel level, std::string_view sub) const {
-    return std::any_of(toasts.begin(), toasts.end(), [&](const Toast &t) {
-      return t.level == level && t.message.find(sub) != std::string::npos;
-    });
-  }
-  std::vector<Toast> toasts;
-};
-
-ItemType makeType(uint16_t id, ItemGroup group = ItemGroup::None, uint32_t spr = 0u,
-                  ItemFlag flags = ItemFlag::None, int8_t top_order = 0) {
-  ItemType t; t.server_id = id; t.client_id = id + 1000u; t.group = group; t.flags = flags; t.always_on_top_order = top_order;
-  if (spr != 0u) t.sprite_ids = {spr};
-  return t;
-}
-
-ItemDefinitionStore makeBaseStore() {
-  ItemDefinitionStore store;
-  std::vector<ItemType> items = {
-      makeType(100, ItemGroup::Ground, 1u), makeType(101, ItemGroup::Ground, 2u),
-      makeType(102, ItemGroup::Ground, 3u), makeType(103, ItemGroup::Ground, 1u),
-      makeType(200, ItemGroup::None, 4u),   makeType(201, ItemGroup::None, 5u),
-      makeType(202, ItemGroup::None, 6u),   makeType(250, ItemGroup::None, 4u),
-      makeType(251, ItemGroup::None, 4u),   makeType(260, ItemGroup::None, 5u)};
-  for (uint16_t bid = 500; bid <= 513; ++bid)
-    items.push_back(makeType(bid, ItemGroup::None, 2u, ItemFlag::AlwaysOnBottom, 1));
-  store.setItems(std::move(items));
-  return store;
-}
-std::unique_ptr<Item> makeItem(const ItemDefinitionStore &store, uint16_t id) {
-  auto item = std::make_unique<Item>(id, 1);
-  if (const ItemType *t = store.getItemTypeByServerId(id)) {
-    item->setType(t); item->setClientId(t->client_id);
-  }
-  return item;
-}
-struct FakeSession {
-  ChunkedMap map; HistoryManager history; SelectionService selection;
-  uint64_t map_mutation_epoch = 1; ViewportRegion viewport{};
-  std::vector<Position> last_notified_positions;
-  FakeSession(uint16_t w = 256, uint16_t h = 256) { map.createNew(w, h, 1098); }
-  ReplaceSessionBinding bind(const ItemDefinitionStore *store,
-                             std::shared_ptr<IO::ISpriteSource> sprites = nullptr,
-                             BrushRegistry *registry = nullptr) {
-    return {.map = &map, .item_store = store, .sprite_source = std::move(sprites),
-            .history = &history, .selection = &selection, .brush_registry = registry,
-            .catalog_epoch = 1, .brush_epoch = 1, .map_mutation_epoch = map_mutation_epoch,
-            .build_viewport_region = [this]() { return viewport; },
-            .notify_tiles_mutated = [this](std::span<const Position> p) {
-              last_notified_positions.assign(p.begin(), p.end());
-            }};
-  }
-};
-
-ReplaceController makeSingleCtrl(FakeSession &s, const ItemDefinitionStore &store,
-                                 INotificationSink &sink, const std::filesystem::path &dir,
-                                 std::shared_ptr<IO::ISpriteSource> sprites = nullptr,
-                                 BrushRegistry *reg = nullptr, bool disk_cache = false) {
-  return ReplaceController(
-      [&s, &store, sprites = std::move(sprites), reg](SessionID id) {
-        return id == 1u ? s.bind(&store, sprites, reg) : ReplaceSessionBinding{};
-      },
-      &sink, dir / "rules.toml", dir / "visual_cache", disk_cache);
-}
-
-void populate16Chunks(ChunkedMap &map, const ItemDefinitionStore &store) {
-  for (int32_t cx = 0; cx < 4; ++cx)
-    for (int32_t cy = 0; cy < 4; ++cy)
-      map.getOrCreateTile(Position{cx * 32 + 3, cy * 32 + 3, 7})
-          ->setGround(makeItem(store, 100));
-}
-
-void waitUntilVisualReady(ReplaceController &ctrl, SessionID sid) {
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (!ctrl.isVisualIndexReady(sid) && std::chrono::steady_clock::now() < deadline) {
-    ctrl.processFrame();
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  ctrl.processFrame();
-  require(ctrl.isVisualIndexReady(sid), "visual index did not finish in time");
-}
-
-struct TileSnapshotIds {
-  uint32_t ground_id = 0;
-  std::vector<uint32_t> stack_ids;
-  bool operator==(const TileSnapshotIds &) const = default;
-};
-
-std::vector<TileSnapshotIds> snapshotRegion(const ChunkedMap &map, int32_t x0,
-                                            int32_t y0, int32_t x1, int32_t y1, int16_t z) {
-  std::vector<TileSnapshotIds> out;
-  for (int32_t y = y0; y <= y1; ++y)
-    for (int32_t x = x0; x <= x1; ++x) {
-      TileSnapshotIds ts;
-      if (const Tile *t = map.getTile(Position{x, y, z})) {
-        if (const Item *g = t->getGround()) ts.ground_id = g->getServerId();
-        for (const auto &it : t->getItems())
-          if (it) ts.stack_ids.push_back(it->getServerId());
-      }
-      out.push_back(std::move(ts));
-    }
-  return out;
-}
 
 void testSessionIsolationAndRuleCrudAndEntryPoints() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_iso");
@@ -192,8 +92,8 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
   require(ctrl.isWindowOpen(1u) && !ctrl.isWindowOpen(2u) &&
               ctrl.findSessionState(1u)->scope == ReplaceScope::Selection,
           "open(selection_only=true) failed");
-  ctrl.getRuleModelMut(1u).addRuleWithSource(100u);
-  ctrl.notifyRulesMutated(1u);
+  const std::array<uint16_t, 1> src100{100u};
+  ctrl.addRulesWithSources(1u, src100);
   require(ctrl.saveRuleSetAs(1u, "Forest").ok &&
               ctrl.findSessionState(1u)->active_rule_set_name == "Forest" &&
               !ctrl.findSessionState(1u)->rules_dirty &&
@@ -250,11 +150,10 @@ void testSessionDestroyedDuringMultiStepPlan() {
   ReplaceController ctrl(
       [&](SessionID id) { return (id == 1u && s1) ? s1->bind(&store) : ReplaceSessionBinding{}; },
       &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
-  ctrl.setOnConfirmExecuteRequested([&](std::string, std::string) { confirm_called = true; });
+  ctrl.setOnConfirmExecuteRequested([&](SessionID, std::string, std::string) { confirm_called = true; });
   ctrl.open(1u);
   ctrl.setScope(1u, ReplaceScope::AllMap);
-  ctrl.getRuleModelMut(1u).setRules({RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
-  ctrl.notifyRulesMutated(1u);
+  setControllerRules(ctrl, 1u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
   require(ctrl.requestExecute(1u) && ctrl.isPlanRunning(), "plan must start");
   ctrl.processFrame(std::chrono::microseconds(0));
   require(ctrl.isPlanRunning(), "0us step must leave plan running");
@@ -270,16 +169,17 @@ void testStalePlanDetectionOnMapMutation() {
   const ItemDefinitionStore store = makeBaseStore();
   FakeSession s1;
   s1.map.getOrCreateTile(Position{10, 10, 7})->setGround(makeItem(store, 100));
-  RecordingNotificationSink sink; std::string confirm_msg;
+  RecordingNotificationSink sink; std::string confirm_msg; SessionID confirm_sid = 0u;
   auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
-  ctrl.setOnConfirmExecuteRequested([&](std::string, std::string msg) { confirm_msg = std::move(msg); });
+  ctrl.setOnConfirmExecuteRequested([&](SessionID sid, std::string, std::string msg) {
+    confirm_sid = sid; confirm_msg = std::move(msg);
+  });
   ctrl.open(1u); ctrl.setScope(1u, ReplaceScope::AllMap);
-  ctrl.getRuleModelMut(1u).setRules({RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
-  ctrl.notifyRulesMutated(1u);
+  setControllerRules(ctrl, 1u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
 
   require(ctrl.requestExecute(1u), "requestExecute failed");
   ctrl.processFrame();
-  require(ctrl.hasPendingConfirmation() &&
+  require(ctrl.hasPendingConfirmation() && confirm_sid == 1u &&
               confirm_msg.find("Up to 1 item(s) can be replaced:") != std::string::npos &&
               confirm_msg.find("Rule 1: 1 hit(s)") != std::string::npos,
           "Redux confirmation summary mismatch");
@@ -316,48 +216,41 @@ void testP04NonDestructiveLivePreviewAndBitExactCommit() {
   RecordingNotificationSink sink;
   auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
   ctrl.open(1u); ctrl.setScope(1u, ReplaceScope::AllMap);
-  ctrl.getRuleModelMut(1u).setRules({
+  setControllerRules(ctrl, 1u, {
       RuleGroup{.sources = {100}, .targets = {{101, 33}, {102, 34}, {103, 33}}},
       RuleGroup{.sources = {200}, .targets = {{201, 45}, {202, 25}}},
   });
-  ctrl.notifyRulesMutated(1u);
   ctrl.setLivePreviewEnabled(1u, true); ctrl.processFrame();
   const ReplacePreviewSnapshot *snap1 = ctrl.getActivePreviewSnapshot();
-  require(snap1 && snap1->enabled && !snap1->empty() && snap1->seed != 0ULL &&
+  require(snap1 && snap1->enabled && !snap1->empty() && snap1->tile_overrides != nullptr &&
+              snap1->total_affected_tiles > 0u && snap1->seed != 0ULL &&
               s1.map.getRevision() == rev_before &&
               snapshotRegion(s1.map, 10, 10, 17, 17, 7) == tiles_before && !s1.history.canUndo(),
           "P04 CRITICAL: Live Preview must populate snapshot without mutating map");
 
-  const uint64_t seed1 = snap1->seed; const auto ops1 = snap1->ops;
+  const uint64_t seed1 = snap1->seed;
+  const auto preview1 = snapshotPreviewRegion(s1.map, *snap1, 10, 10, 17, 17, 7);
   const uint64_t seed2 = ctrl.rerollPreviewSeed(1u);
   require(seed2 != 0ULL && seed2 != seed1, "rerollPreviewSeed must change seed");
   ctrl.processFrame();
   const ReplacePreviewSnapshot *snap2 = ctrl.getActivePreviewSnapshot();
-  require(snap2 && snap2->seed == seed2 && !snap2->empty() && snap2->ops != ops1 &&
+  const auto preview2 =
+      snap2 ? snapshotPreviewRegion(s1.map, *snap2, 10, 10, 17, 17, 7)
+            : std::vector<TileSnapshotIds>{};
+  require(snap2 && snap2->seed == seed2 && !snap2->empty() && snap2->tile_overrides != nullptr &&
+              preview2 != preview1 &&
               s1.map.getRevision() == rev_before &&
               snapshotRegion(s1.map, 10, 10, 17, 17, 7) == tiles_before && !s1.history.canUndo(),
           "P04 CRITICAL: rerollPreviewSeed must update preview without mutating map");
 
-  const auto expected_ops = snap2->ops;
   require(ctrl.requestExecute(1u), "requestExecute failed");
   ctrl.processFrame();
   require(ctrl.confirmPendingExecute().status == ReplaceApplyStatus::Ok &&
               s1.map.getRevision() != rev_before && s1.history.canUndo(),
           "confirmPendingExecute failed");
 
-  std::unordered_map<uint64_t, uint16_t> want_ground, want_stack;
-  for (const auto &op : expected_ops)
-    (op.is_ground ? want_ground : want_stack)[op.pos.pack()] = op.target_id;
-  for (int32_t y = 10; y <= 17; ++y)
-    for (int32_t x = 10; x <= 17; ++x) {
-      const Position p{x, y, 7};
-      const Tile *t = s1.map.getTile(p);
-      const uint16_t wg = want_ground.contains(p.pack()) ? want_ground[p.pack()] : 100u;
-      const uint16_t ws = want_stack.contains(p.pack()) ? want_stack[p.pack()] : 200u;
-      require(t && t->getGround()->getServerId() == wg &&
-                  t->getItem(0)->getServerId() == ws,
-              "P04 bit-for-bit parity mismatch between preview and committed map");
-    }
+  require(snapshotRegion(s1.map, 10, 10, 17, 17, 7) == preview2,
+          "P04 bit-for-bit parity mismatch between preview and committed map");
   std::cout << "[PASS] P04 Non-Destructive Live Preview & bit-exact commit\n";
 }
 void testP01TelemetryAndPostExecuteToasts() {
@@ -374,11 +267,10 @@ void testP01TelemetryAndPostExecuteToasts() {
   ctrl.setDryRunDebounce(std::chrono::milliseconds(0));
   ctrl.open(1u);
   ctrl.setScope(1u, ReplaceScope::Viewport);
-  ctrl.getRuleModelMut(1u).setRules({
+  setControllerRules(ctrl, 1u, {
       RuleGroup{.sources = {100}, .targets = {{200, 100}}},
       RuleGroup{.sources = {100}, .targets = {{101, 100}}},
   });
-  ctrl.notifyRulesMutated(1u);
 
   const auto &diag = ctrl.findSessionState(1u)->row_telemetry;
   require(diag.size() == 2u &&
@@ -428,8 +320,7 @@ void testP01TelemetryAndPostExecuteToasts() {
       miss_pos = Position{x, 50, 7}; break;
     }
   s1.map.getOrCreateTile(miss_pos)->setGround(makeItem(store, 103));
-  ctrl.getRuleModelMut(1u).setRules({RuleGroup{.sources = {103}, .targets = {{102, 1}}}});
-  ctrl.notifyRulesMutated(1u);
+  setControllerRules(ctrl, 1u, {RuleGroup{.sources = {103}, .targets = {{102, 1}}}});
   require(ctrl.requestExecute(1u), "missed-roll execute failed");
   ctrl.processFrame();
   require(ctrl.hasPendingConfirmation() &&
@@ -456,7 +347,7 @@ void testP08OklabHybridUnifiedSmartSuggestions() {
   }));
   ItemDefinitionStore store;
   auto mk = [](uint16_t id, ItemGroup g, uint32_t spr, ItemFlag fl, const char *name) {
-    ItemType t = makeType(id, g, spr, fl); t.name = name; return t;
+    ItemType t = makeItemType(id, g, spr, fl); t.name = name; return t;
   };
   store.setItems({mk(301, ItemGroup::Ground, 1u, ItemFlag::None, "grass tile"), mk(302, ItemGroup::Ground, 2u, ItemFlag::None, "lush grass"),
                   mk(303, ItemGroup::Ground, 3u, ItemFlag::None, "lava floor"), mk(304, ItemGroup::None, 4u, ItemFlag::Pickupable, "ruby sword"),
@@ -546,8 +437,7 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
   NullNotificationSink sink;
   auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites, nullptr, true);
   ctrl.open(1u); ctrl.setScope(1u, ReplaceScope::AllMap);
-  ctrl.getRuleModelMut(1u).setRules({RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
-  ctrl.notifyRulesMutated(1u);
+  setControllerRules(ctrl, 1u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
   require(ctrl.requestExecute(1u), "requestExecute failed");
   ctrl.processFrame(std::chrono::microseconds(0));
   require(ctrl.isPlanRunning(), "expected running plan");
@@ -559,11 +449,11 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
 
   sprites->state().uncached_calls.store(0u);
   auto warm_ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites, nullptr, true);
-  warm_ctrl.open(1u); warm_ctrl.processFrame();
+  warm_ctrl.open(1u); waitUntilVisualReady(warm_ctrl, 1u);
   require(warm_ctrl.isVisualIndexReady(1u) &&
               warm_ctrl.getVisualIndexingProgress().loaded_from_cache &&
               sprites->state().uncached_calls.load() == 0u,
-          "P09 warm cache start must load with zero sprite decodes");
+          "P09 warm cache start must load off-thread with zero sprite decodes");
 
   sprites->state().decode_delay = std::chrono::milliseconds(3);
   sprites->state().fingerprint = 0x1122334455667788ULL;
@@ -621,15 +511,16 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
     feedback_called = true; feedback_warn = w;
   });
 
-  ctrl.open(1u); ctrl.getRuleModelMut(1u).addRuleWithSource(251u);
-  ctrl.notifyRulesMutated(1u); ctrl.setStrictDoorMatching(1u, true);
+  ctrl.open(1u);
+  const std::array<uint16_t, 1> door_src{251u};
+  ctrl.addRulesWithSources(1u, door_src);
+  ctrl.setStrictDoorMatching(1u, true);
   const AutoMatchReport strict_rep = ctrl.runAutoMatch(1u, *br.wall_b);
   require(strict_rep.matched_rules == 0u && strict_rep.hasWarnings() &&
               strict_rep.diagnostics.front().kind == AutoMatchDiagnosticKind::MissingDoorType &&
               feedback_called && feedback_warn,
           "P10 strict_door_matching MissingDoorType diagnostic missing");
-  ctrl.getRuleModelMut(1u).setRules({RuleGroup{.sources = {100}}});
-  ctrl.notifyRulesMutated(1u);
+  setControllerRules(ctrl, 1u, {RuleGroup{.sources = {100}}});
   require(ctrl.runAutoMatch(1u, *br.dirt).matched_rules == 1u &&
               ctrl.findSessionState(1u)->rule_model.getRule(0)->targets[0].id == 101u,
           "P10 runAutoMatch grass->dirt failed");
@@ -720,6 +611,7 @@ int main() {
     testAppSettingsReplaceToolRoundTrip();
     MapEditor::Tests::MapScopeBrushes::runAll();
     MapEditor::Tests::ReplaceCrossClient::runAll();
+    MapEditor::Tests::ReplaceControllerEdgeCases::runAll();
     std::cout << "ALL ReplaceControllerTests PASSED\n";
     return 0;
   } catch (const std::exception &e) { std::cerr << "ReplaceControllerTests FAILED: " << e.what() << "\n"; return 1; }

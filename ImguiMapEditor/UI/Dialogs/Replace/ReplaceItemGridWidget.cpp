@@ -1,5 +1,6 @@
 #include "UI/Dialogs/Replace/ReplaceItemGridWidget.h"
 
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
@@ -9,7 +10,10 @@
 #include "UI/Dialogs/Replace/ReplaceSimilarityBadges.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
+#include "UI/Utils/UIUtils.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/HashUtils.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
 #include <array>
@@ -24,14 +28,11 @@ namespace {
 
 namespace SC = SemanticColors;
 
-[[nodiscard]] uint64_t fnvMix(uint64_t h, uint64_t v) noexcept {
-  return (h ^ v) * 1099511628211ULL;
-}
-
 template <typename T, typename ExtractFn>
 [[nodiscard]] uint64_t sampleSpanHash(std::span<const T> data,
                                       ExtractFn &&extract) noexcept {
-  uint64_t h = fnvMix(14695981039346656037ULL, data.size());
+  uint64_t h = MapEditor::Utils::fnv1a64Mix(
+      MapEditor::Utils::kFnv64OffsetBasis, data.size());
   if (data.empty()) {
     return h;
   }
@@ -41,9 +42,9 @@ template <typename T, typename ExtractFn>
           ? 1u
           : std::max<size_t>(1u, data.size() / kMaxSamples);
   for (size_t i = 0u; i < data.size(); i += stride) {
-    h = fnvMix(h, extract(data[i]));
+    h = MapEditor::Utils::fnv1a64Mix(h, extract(data[i]));
   }
-  return fnvMix(h, extract(data.back()));
+  return MapEditor::Utils::fnv1a64Mix(h, extract(data.back()));
 }
 
 [[nodiscard]] bool matchesNumericText(uint32_t value, std::string_view q) {
@@ -116,12 +117,8 @@ void ReplaceItemGridWidget::finalizeSyncedEntries(
         [&](const FilteredEntry &a, const FilteredEntry &b) {
           int cmp = 0;
           if (toolbar.sort_key == Services::PaletteSortKey::ById) {
-            const uint32_t ia = is_brush_mode && a.brush
-                                    ? a.brush->getPreviewItemId()
-                                    : a.item_id;
-            const uint32_t ib = is_brush_mode && b.brush
-                                    ? b.brush->getPreviewItemId()
-                                    : b.item_id;
+            const uint32_t ia = a.item_id;
+            const uint32_t ib = b.item_id;
             cmp = (ia < ib) ? -1 : (ia > ib ? 1 : 0);
           } else {
             cmp = MapEditor::Utils::compareIgnoreCaseAscii(a.label, b.label);
@@ -176,11 +173,13 @@ bool ReplaceItemGridWidget::prepareSyncCache(
 void ReplaceItemGridWidget::syncItemEntries(
     const ReplaceDialogRenderContext &ctx,
     const ReplaceGridToolbarState &toolbar,
-    std::span<const uint16_t> item_ids) {
+    std::span<const uint16_t> item_ids, uint64_t source_epoch) {
   const std::string_view q =
       MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
-  const uint64_t hash =
-      sampleSpanHash(item_ids, [](uint16_t id) noexcept { return uint64_t{id}; });
+  const uint64_t hash = MapEditor::Utils::fnv1a64Mix(
+      sampleSpanHash(item_ids,
+                     [](uint16_t id) noexcept { return uint64_t{id}; }),
+      source_epoch);
   std::vector<uint16_t> prev_selected;
   uint16_t prev_anchor_id = 0u;
   if (selection_.selectedCount() > 0u) {
@@ -200,11 +199,12 @@ void ReplaceItemGridWidget::syncItemEntries(
     prev_anchor_id = 0u;
   }
   for (const uint16_t id : item_ids) {
-    if (id < 100u) continue;
+    if (id == 0u) continue;
     const Domain::ItemType *t =
         ctx.item_store ? ctx.item_store->getItemTypeByServerId(id) : nullptr;
     if (matchesItemFilter(id, t, q)) {
-      entries_.push_back({id, nullptr, {}, false, formatRawDisplayName(id, t)});
+      entries_.push_back(
+          {id, Core::InvalidBrushId, {}, false, formatRawDisplayName(id, t)});
     }
   }
   finalizeSyncedEntries(toolbar, false, prev_selected, prev_anchor_id);
@@ -226,7 +226,8 @@ void ReplaceItemGridWidget::syncMatchEntries(
                             (qf(m.match_score) << 28u) |
                             (qf(m.affinity_multiplier) << 40u) |
                             (uint64_t{m.has_breakdown ? 1u : 0u} << 52u);
-        return fnvMix(hi, (qf(m.shape_score) << 16u) | qf(m.color_score));
+        return MapEditor::Utils::fnv1a64Mix(
+            hi, (qf(m.shape_score) << 16u) | qf(m.color_score));
       });
   std::vector<uint16_t> prev_selected;
   uint16_t prev_anchor_id = 0u;
@@ -247,13 +248,13 @@ void ReplaceItemGridWidget::syncMatchEntries(
     prev_anchor_id = 0u;
   }
   for (const auto &m : matches) {
-    if (m.item_id < 100u) continue;
+    if (m.item_id == 0u) continue;
     const Domain::ItemType *t =
         ctx.item_store ? ctx.item_store->getItemTypeByServerId(m.item_id)
                        : nullptr;
     if (matchesItemFilter(m.item_id, t, q)) {
-      entries_.push_back(
-          {m.item_id, nullptr, m, true, formatRawDisplayName(m.item_id, t)});
+      entries_.push_back({m.item_id, Core::InvalidBrushId, m, true,
+                          formatRawDisplayName(m.item_id, t)});
     }
   }
   finalizeSyncedEntries(toolbar, false, prev_selected, prev_anchor_id);
@@ -262,21 +263,26 @@ void ReplaceItemGridWidget::syncMatchEntries(
 void ReplaceItemGridWidget::syncBrushEntries(
     const ReplaceDialogRenderContext &ctx,
     const ReplaceGridToolbarState &toolbar,
-    std::span<const Brushes::IBrush *const> brushes) {
+    std::span<const Core::BrushId> brush_ids) {
   const std::string_view q =
       MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
-  const uint64_t hash =
-      sampleSpanHash(brushes, [](const Brushes::IBrush *b) noexcept {
-        return reinterpret_cast<uintptr_t>(b);
-      });
+  const uint64_t hash = sampleSpanHash(
+      brush_ids, [](Core::BrushId bid) noexcept { return uint64_t{bid}; });
   bool preserve_selection = false;
-  if (!prepareSyncCache(3u, brushes.data(), brushes.size(), hash, ctx, toolbar,
-                        q, preserve_selection)) {
+  if (!prepareSyncCache(3u, brush_ids.data(), brush_ids.size(), hash, ctx,
+                        toolbar, q, preserve_selection)) {
     return;
   }
-  for (const Brushes::IBrush *b : brushes) {
-    if (matchesBrushFilter(b, ctx.item_store, q)) {
-      entries_.push_back({b->getPreviewItemId(), b, {}, false, b->getName()});
+  if (ctx.brush_registry) {
+    for (const Core::BrushId bid : brush_ids) {
+      if (bid == Core::InvalidBrushId) {
+        continue;
+      }
+      const Brushes::IBrush *b = ctx.brush_registry->getBrushById(bid);
+      if (matchesBrushFilter(b, ctx.item_store, q)) {
+        entries_.push_back(
+            {b->getPreviewItemId(), bid, {}, false, b->getName()});
+      }
     }
   }
   finalizeSyncedEntries(toolbar, true, {}, 0u);
@@ -304,15 +310,15 @@ void ReplaceItemGridWidget::handleItemDragDropSource(
 }
 
 void ReplaceItemGridWidget::handleBrushDragDropSource(
-    int row, const FilteredEntry &entry, const ReplaceDialogRenderContext &ctx,
+    int row, const Brushes::IBrush *brush,
+    const ReplaceDialogRenderContext &ctx,
     std::span<const uint16_t> drag_scope_filter_sorted) {
-  if (!entry.brush ||
+  if (!brush ||
       !ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
     return;
   }
   active_drag_row_ = row;
-  collectBrushOwnedItemIds(entry.brush, drag_scope_filter_sorted,
-                           drag_ids_scratch_);
+  collectBrushOwnedItemIds(brush, drag_scope_filter_sorted, drag_ids_scratch_);
   if (drag_ids_scratch_.size() > kMaxReplaceDragItems) {
     drag_ids_scratch_.resize(kMaxReplaceDragItems);
   }
@@ -322,9 +328,45 @@ void ReplaceItemGridWidget::handleBrushDragDropSource(
     ImGui::SetDragDropPayload(kReplaceItemDragPayloadType, &payload,
                               sizeof(payload));
   }
-  renderBrushDragPreview(ctx, entry.brush, drag_ids_scratch_.size(),
+  renderBrushDragPreview(ctx, brush, drag_ids_scratch_.size(),
                          !drag_scope_filter_sorted.empty());
   ImGui::EndDragDropSource();
+}
+
+void ReplaceItemGridWidget::renderItemContextMenu(
+    int index, const FilteredEntry &entry, const GridActionContext &action_ctx,
+    ReplaceActionList *actions_out) {
+  if (!actions_out || !ImGui::BeginPopupContextItem("##grid_slot_ctx")) {
+    return;
+  }
+  tooltip_card_.onClickItem(entry.item_id);
+  if (!selection_.isSelected(static_cast<size_t>(index))) {
+    selection_.selectOnly(index);
+  }
+  selection_.collectSelectedIds(entry_item_ids_, drag_ids_scratch_);
+  if (drag_ids_scratch_.empty() && entry.item_id != 0u) {
+    drag_ids_scratch_.push_back(entry.item_id);
+  }
+  const bool has_ids = !drag_ids_scratch_.empty();
+  if (action_ctx.selected_rule_row.has_value()) {
+    if (ImGui::MenuItem(ICON_FA_ARROW_RIGHT " Add to selected rule (THEN)",
+                        nullptr, false, has_ids)) {
+      actions_out->push_back(AddTargetsToRuleAction{
+          .row = *action_ctx.selected_rule_row,
+          .item_ids = drag_ids_scratch_,
+      });
+    }
+  } else if (action_ctx.mode == GridActionContext::Mode::SuggestionTargets) {
+    ImGui::MenuItem(ICON_FA_ARROW_RIGHT " Add to selected rule (THEN)", nullptr,
+                    false, false);
+    Utils::SetTooltipOnHover("Select a rule row first",
+                             ImGuiHoveredFlags_AllowWhenDisabled);
+  }
+  if (ImGui::MenuItem(ICON_FA_PLUS " Add as new rule (IF FOUND)", nullptr,
+                      false, has_ids)) {
+    actions_out->push_back(AddRuleSourcesAction{drag_ids_scratch_});
+  }
+  ImGui::EndPopup();
 }
 
 void ReplaceItemGridWidget::renderHoverTooltip(
@@ -333,12 +375,16 @@ void ReplaceItemGridWidget::renderHoverTooltip(
     int64_t anim_elapsed_ms) {
   const double now_sec = ImGui::GetTime();
   if (!ctx.tooltips_enabled || !hovered_entry || wheel_scrolled ||
-      ImGui::GetDragDropPayload() != nullptr) {
+      ImGui::GetDragDropPayload() != nullptr ||
+      ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
     static_cast<void>(tooltip_card_.updateHoverTarget(nullptr, 0u, now_sec,
                                                       ctx.tooltip_delay_ms));
     return;
   }
-  const Brushes::IBrush *brush = hovered_entry->brush;
+  const Brushes::IBrush *brush =
+      (hovered_entry->brush_id != Core::InvalidBrushId && ctx.brush_registry)
+          ? ctx.brush_registry->getBrushById(hovered_entry->brush_id)
+          : nullptr;
   const uint16_t raw_id = brush ? uint16_t{0u} : hovered_entry->item_id;
   if (!tooltip_card_.updateHoverTarget(brush, raw_id, now_sec,
                                        ctx.tooltip_delay_ms)) {
@@ -346,6 +392,10 @@ void ReplaceItemGridWidget::renderHoverTooltip(
   }
 
   if (ctx.client_data) {
+    TooltipFooterBanner banner =
+        hovered_entry->has_score
+            ? buildSimilarityTooltipBanner(ctx, hovered_entry->match)
+            : TooltipFooterBanner{};
     tooltip_card_.renderTooltip({
         .brush = brush,
         .rawItemId = raw_id,
@@ -358,10 +408,8 @@ void ReplaceItemGridWidget::renderHoverTooltip(
         .elapsedMs = anim_elapsed_ms,
         .nowSeconds = now_sec,
         .isLightTheme = slot_colors.isLightTheme,
+        .footer_banner = std::move(banner),
     });
-    if (hovered_entry->has_score) {
-      renderSimilarityTooltipBand(ctx, hovered_entry->match);
-    }
   } else {
     renderFallbackTooltip(ctx, hovered_entry->item_id, brush,
                           hovered_entry->has_score ? &hovered_entry->match
@@ -373,8 +421,8 @@ void ReplaceItemGridWidget::renderEntriesGrid(
     const char *child_id, const ReplaceDialogRenderContext &ctx,
     const ReplaceGridToolbarState &toolbar, bool is_brush_mode,
     bool show_score_chips, bool allow_drag, std::string_view empty_message,
-    uint16_t *clicked_item_out, const Brushes::IBrush **selected_brush_in_out,
-    ReplaceActionList *actions_out,
+    uint16_t *clicked_item_out, Core::BrushId *selected_brush_id_in_out,
+    ReplaceActionList *actions_out, const GridActionContext &action_ctx,
     std::span<const uint16_t> drag_scope_filter_sorted,
     bool *reset_filter_clicked_out, const char *reset_filter_label) {
   const int spacing =
@@ -477,6 +525,11 @@ void ReplaceItemGridWidget::renderEntriesGrid(
           const int r_end = std::min(r_start + cols, total);
           for (int i = r_start; i < r_end; ++i) {
             const FilteredEntry &entry = entries_[static_cast<size_t>(i)];
+            const Brushes::IBrush *entry_brush =
+                (is_brush_mode && entry.brush_id != Core::InvalidBrushId &&
+                 ctx.brush_registry)
+                    ? ctx.brush_registry->getBrushById(entry.brush_id)
+                    : nullptr;
             ImGui::SetCursorPos(ImVec2(
                 start_x +
                     static_cast<float>(justifiedColumnX(layout, i - r_start)),
@@ -491,17 +544,35 @@ void ReplaceItemGridWidget::renderEntriesGrid(
 
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
               if (is_brush_mode) {
-                if (selected_brush_in_out) *selected_brush_in_out = entry.brush;
-                tooltip_card_.onClick(entry.brush);
+                if (selected_brush_id_in_out) {
+                  *selected_brush_id_in_out = entry.brush_id;
+                }
+                tooltip_card_.onClick(entry_brush);
               } else if (selection_.handleMouseDown(i, io.KeyCtrl,
                                                     io.KeyShift)) {
                 tooltip_card_.onClickItem(entry.item_id);
                 if (clicked_item_out) *clicked_item_out = entry.item_id;
               }
             }
+            if (!is_brush_mode && actions_out && hovered && !io.KeyCtrl &&
+                !io.KeyShift && entry.item_id != 0u &&
+                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+              tooltip_card_.onClickItem(entry.item_id);
+              if (action_ctx.mode == GridActionContext::Mode::LibrarySources) {
+                actions_out->push_back(AddRuleSourcesAction{{entry.item_id}});
+              } else if (action_ctx.selected_rule_row.has_value()) {
+                actions_out->push_back(AddTargetsToRuleAction{
+                    .row = *action_ctx.selected_rule_row,
+                    .item_ids = {entry.item_id},
+                });
+              }
+            }
+            if (!is_brush_mode) {
+              renderItemContextMenu(i, entry, action_ctx, actions_out);
+            }
 
             if (is_brush_mode && allow_drag) {
-              handleBrushDragDropSource(row, entry, ctx,
+              handleBrushDragDropSource(row, entry_brush, ctx,
                                         drag_scope_filter_sorted);
             } else if (!is_brush_mode && allow_drag) {
               handleItemDragDropSource(i, row, entry, ctx);
@@ -509,12 +580,12 @@ void ReplaceItemGridWidget::renderEntriesGrid(
 
             const bool selected =
                 is_brush_mode
-                    ? (selected_brush_in_out &&
-                       *selected_brush_in_out == entry.brush)
+                    ? (selected_brush_id_in_out &&
+                       *selected_brush_id_in_out != Core::InvalidBrushId &&
+                       *selected_brush_id_in_out == entry.brush_id)
                     : selection_.isSelected(static_cast<size_t>(i));
             const ReplaceGridSlotVisuals vis = resolveReplaceGridSlotVisuals(
-                ctx, entry.item_id, is_brush_mode ? entry.brush : nullptr,
-                hovered, anim_ms);
+                ctx, entry.item_id, entry_brush, hovered, anim_ms);
             const ImVec2 slot_max =
                 reserve_score_strip ? ImVec2(c_max.x, c_min.y + slot_h) : c_max;
             renderGridSlot(
@@ -574,7 +645,7 @@ void ReplaceItemGridWidget::renderEntriesGrid(
   ImGui::PopStyleVar();
 
   if (show_sel_bar) {
-    selection_.renderActionBar(entry_item_ids_, actions_out);
+    selection_.renderActionBar(entry_item_ids_, action_ctx, actions_out);
   }
   renderHoverTooltip(ctx, slot_colors, hovered_entry, wheel_scrolled, anim_ms);
 }
@@ -586,11 +657,13 @@ void ReplaceItemGridWidget::renderItems(const char *child_id,
                                         bool allow_drag,
                                         std::string_view empty_message,
                                         uint16_t *clicked_item_out,
-                                        ReplaceActionList *actions_out) {
-  syncItemEntries(ctx, toolbar, item_ids);
+                                        ReplaceActionList *actions_out,
+                                        GridActionContext action_ctx,
+                                        uint64_t source_epoch) {
+  syncItemEntries(ctx, toolbar, item_ids, source_epoch);
   renderEntriesGrid(child_id, ctx, toolbar, false, false, allow_drag,
-                    empty_message, clicked_item_out, nullptr, actions_out, {},
-                    nullptr, nullptr);
+                    empty_message, clicked_item_out, nullptr, actions_out,
+                    action_ctx, {}, nullptr, nullptr);
 }
 
 void ReplaceItemGridWidget::renderMatches(
@@ -598,24 +671,25 @@ void ReplaceItemGridWidget::renderMatches(
     const ReplaceGridToolbarState &toolbar,
     std::span<const Domain::Replace::SimilarItemMatch> matches,
     bool show_score_chips, bool allow_drag, std::string_view empty_message,
-    uint16_t *clicked_item_out, ReplaceActionList *actions_out) {
+    uint16_t *clicked_item_out, ReplaceActionList *actions_out,
+    GridActionContext action_ctx) {
   syncMatchEntries(ctx, toolbar, matches);
   renderEntriesGrid(child_id, ctx, toolbar, false, show_score_chips, allow_drag,
-                    empty_message, clicked_item_out, nullptr, actions_out, {},
-                    nullptr, nullptr);
+                    empty_message, clicked_item_out, nullptr, actions_out,
+                    action_ctx, {}, nullptr, nullptr);
 }
 
 void ReplaceItemGridWidget::renderBrushes(
     const char *child_id, const ReplaceDialogRenderContext &ctx,
     const ReplaceGridToolbarState &toolbar,
-    std::span<const Brushes::IBrush *const> brushes,
-    std::string_view empty_message,
-    const Brushes::IBrush **selected_brush_in_out,
+    std::span<const Core::BrushId> brush_ids, std::string_view empty_message,
+    Core::BrushId *selected_brush_id_in_out,
     std::span<const uint16_t> drag_scope_filter_sorted,
     bool *reset_filter_clicked_out, const char *reset_filter_label) {
-  syncBrushEntries(ctx, toolbar, brushes);
+  syncBrushEntries(ctx, toolbar, brush_ids);
   renderEntriesGrid(child_id, ctx, toolbar, true, false, true, empty_message,
-                    nullptr, selected_brush_in_out, nullptr,
+                    nullptr, selected_brush_id_in_out, nullptr,
+                    GridActionContext::librarySources(),
                     drag_scope_filter_sorted, reset_filter_clicked_out,
                     reset_filter_label);
 }

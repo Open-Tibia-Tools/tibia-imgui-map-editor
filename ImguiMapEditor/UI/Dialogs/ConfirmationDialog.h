@@ -24,11 +24,13 @@ public:
      * @param message Warning message to display
      * @param confirm_label Label for confirm button (default: "OK")
      * @param destructive Style confirm CTA in destructive red when true
+     * @param confirm_icon Optional FontAwesome glyph prefix (e.g. ICON_FA_PLAY)
      */
     void show(const std::string& title, 
               const std::string& message,
               const std::string& confirm_label = "OK",
-              bool destructive = false);
+              bool destructive = false,
+              const std::string& confirm_icon = {});
     
     /**
      * Reset pending/open dialog state without invoking confirmation.
@@ -43,6 +45,7 @@ public:
         title_.clear();
         message_.clear();
         confirm_label_.clear();
+        confirm_icon_.clear();
     }
     
     /**
@@ -63,6 +66,7 @@ private:
     std::string title_;
     std::string message_;
     std::string confirm_label_;
+    std::string confirm_icon_;
     std::string pending_close_title_;
 };
 

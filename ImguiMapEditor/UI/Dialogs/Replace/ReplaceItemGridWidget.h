@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/AppSettings.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
@@ -24,7 +25,7 @@ namespace MapEditor::UI::Dialogs {
 /**
  * Reusable virtualized item & brush grid widget for the Replace Tool.
  * Supports ImGuiListClipper justified layout (with active drag-row pinning),
- * PaletteSlotRenderer slots, P01 similarity score captions, deferred mouse-up
+ * PaletteSlotRenderer slots, similarity score captions, deferred mouse-up
  * Ctrl/Shift/Ctrl+A multi-select (via ReplaceGridSelectionState),
  * "TME_ITEM_DRAG" multi-item & brush-item drag sources, and PaletteTooltipCard.
  */
@@ -46,28 +47,30 @@ public:
     return entries_.size();
   }
 
-  void renderItems(const char *child_id, const ReplaceDialogRenderContext &ctx,
-                   const ReplaceGridToolbarState &toolbar,
-                   std::span<const uint16_t> item_ids, bool allow_drag,
-                   std::string_view empty_message,
-                   uint16_t *clicked_item_out = nullptr,
-                   ReplaceActionList *actions_out = nullptr);
+  void renderItems(
+      const char *child_id, const ReplaceDialogRenderContext &ctx,
+      const ReplaceGridToolbarState &toolbar,
+      std::span<const uint16_t> item_ids, bool allow_drag,
+      std::string_view empty_message, uint16_t *clicked_item_out = nullptr,
+      ReplaceActionList *actions_out = nullptr,
+      GridActionContext action_ctx = GridActionContext::librarySources(),
+      uint64_t source_epoch = 0u);
 
-  void renderMatches(const char *child_id,
-                     const ReplaceDialogRenderContext &ctx,
-                     const ReplaceGridToolbarState &toolbar,
-                     std::span<const Domain::Replace::SimilarItemMatch> matches,
-                     bool show_score_chips, bool allow_drag,
-                     std::string_view empty_message,
-                     uint16_t *clicked_item_out = nullptr,
-                     ReplaceActionList *actions_out = nullptr);
+  void renderMatches(
+      const char *child_id, const ReplaceDialogRenderContext &ctx,
+      const ReplaceGridToolbarState &toolbar,
+      std::span<const Domain::Replace::SimilarItemMatch> matches,
+      bool show_score_chips, bool allow_drag, std::string_view empty_message,
+      uint16_t *clicked_item_out = nullptr,
+      ReplaceActionList *actions_out = nullptr,
+      GridActionContext action_ctx = GridActionContext::librarySources());
 
   void renderBrushes(const char *child_id,
                      const ReplaceDialogRenderContext &ctx,
                      const ReplaceGridToolbarState &toolbar,
-                     std::span<const Brushes::IBrush *const> brushes,
+                     std::span<const Core::BrushId> brush_ids,
                      std::string_view empty_message,
-                     const Brushes::IBrush **selected_brush_in_out = nullptr,
+                     Core::BrushId *selected_brush_id_in_out = nullptr,
                      std::span<const uint16_t> drag_scope_filter_sorted = {},
                      bool *reset_filter_clicked_out = nullptr,
                      const char *reset_filter_label = nullptr);
@@ -75,7 +78,7 @@ public:
 private:
   struct FilteredEntry {
     uint16_t item_id = 0u;
-    const Brushes::IBrush *brush = nullptr;
+    Core::BrushId brush_id = Core::InvalidBrushId;
     Domain::Replace::SimilarItemMatch match{};
     bool has_score = false;
     std::string label;
@@ -110,7 +113,8 @@ private:
 
   void syncItemEntries(const ReplaceDialogRenderContext &ctx,
                        const ReplaceGridToolbarState &toolbar,
-                       std::span<const uint16_t> item_ids);
+                       std::span<const uint16_t> item_ids,
+                       uint64_t source_epoch);
 
   void syncMatchEntries(
       const ReplaceDialogRenderContext &ctx,
@@ -119,7 +123,7 @@ private:
 
   void syncBrushEntries(const ReplaceDialogRenderContext &ctx,
                         const ReplaceGridToolbarState &toolbar,
-                        std::span<const Brushes::IBrush *const> brushes);
+                        std::span<const Core::BrushId> brush_ids);
 
   void finalizeSyncedEntries(const ReplaceGridToolbarState &toolbar,
                              bool is_brush_mode,
@@ -129,9 +133,12 @@ private:
   void handleItemDragDropSource(int index, int row, const FilteredEntry &entry,
                                 const ReplaceDialogRenderContext &ctx);
   void handleBrushDragDropSource(
-      int row, const FilteredEntry &entry,
+      int row, const Brushes::IBrush *brush,
       const ReplaceDialogRenderContext &ctx,
       std::span<const uint16_t> drag_scope_filter_sorted);
+  void renderItemContextMenu(int index, const FilteredEntry &entry,
+                             const GridActionContext &action_ctx,
+                             ReplaceActionList *actions_out);
 
   void renderEntriesGrid(const char *child_id,
                          const ReplaceDialogRenderContext &ctx,
@@ -139,8 +146,9 @@ private:
                          bool is_brush_mode, bool show_score_chips,
                          bool allow_drag, std::string_view empty_message,
                          uint16_t *clicked_item_out,
-                         const Brushes::IBrush **selected_brush_in_out,
+                         Core::BrushId *selected_brush_id_in_out,
                          ReplaceActionList *actions_out,
+                         const GridActionContext &action_ctx,
                          std::span<const uint16_t> drag_scope_filter_sorted,
                          bool *reset_filter_clicked_out,
                          const char *reset_filter_label);

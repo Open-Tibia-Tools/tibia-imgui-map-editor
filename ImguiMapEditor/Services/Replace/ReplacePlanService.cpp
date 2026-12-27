@@ -9,13 +9,10 @@
 #include "Domain/Tile.h"
 #include "Services/Replace/ReplacePreviewTileMap.h"
 #include "Services/Replace/RuleModel.h"
+#include "Services/Replace/SyncForkJoinPool.h"
 #include "Services/Selection/SelectionService.h"
 
 #include <algorithm>
-#include <condition_variable>
-#include <exception>
-#include <functional>
-#include <mutex>
 #include <random>
 #include <thread>
 #include <utility>
@@ -27,21 +24,7 @@ using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::Position;
 using Domain::Tile;
-using Domain::Replace::ItemLocationKind;
-using Domain::Replace::kChanceMax;
-using Domain::Replace::PlannedItemOp;
-using Domain::Replace::PlannedItemTarget;
-using Domain::Replace::PlannedOpKind;
-using Domain::Replace::PlannedTileOps;
-using Domain::Replace::ReplacementRule;
-using Domain::Replace::ReplacementTarget;
-using Domain::Replace::ReplacePlan;
-using Domain::Replace::ReplacePreviewSnapshot;
-using Domain::Replace::ReplacePreviewTileOp;
-using Domain::Replace::ReplaceScope;
-using Domain::Replace::RuleAction;
-using Domain::Replace::RuleMatchStats;
-using Domain::Replace::SelectionTargetMode;
+using namespace Domain::Replace;
 
 namespace {
 
@@ -51,17 +34,12 @@ constexpr size_t kSelectionClockStride = 64u;
 constexpr size_t kInlineChunkClockStride = 16u;
 constexpr size_t kParallelMinChunks = 8u;
 
-[[nodiscard]] uint64_t generateRandomSeed() {
-  std::random_device rd;
-  const uint64_t seed =
-      (static_cast<uint64_t>(rd()) << 32) | static_cast<uint64_t>(rd());
-  return seed != 0ULL ? seed : 1ULL;
-}
-
 [[nodiscard]] uint64_t packChunkKey(int32_t cx, int32_t cy,
                                     int16_t z) noexcept {
-  const uint64_t ux = static_cast<uint64_t>(static_cast<uint32_t>(cx)) & 0xFFFFFFFULL;
-  const uint64_t uy = static_cast<uint64_t>(static_cast<uint32_t>(cy)) & 0xFFFFFFFULL;
+  const uint64_t ux =
+      static_cast<uint64_t>(static_cast<uint32_t>(cx)) & 0xFFFFFFFULL;
+  const uint64_t uy =
+      static_cast<uint64_t>(static_cast<uint32_t>(cy)) & 0xFFFFFFFULL;
   const uint64_t uz = static_cast<uint64_t>(static_cast<uint16_t>(z)) & 0xFFULL;
   return (ux << 36) | (uy << 8) | uz;
 }
@@ -70,107 +48,31 @@ constexpr size_t kParallelMinChunks = 8u;
                                             int32_t roll) noexcept {
   int32_t cumulative = 0;
   for (const ReplacementTarget &t : rule.targets) {
-    if (t.probability <= 0) continue;
+    if (t.probability <= 0) {
+      continue;
+    }
     cumulative += std::min<int32_t>(t.probability, kChanceMax);
-    if (roll <= cumulative) return t.id;
+    if (roll <= cumulative) {
+      return t.id;
+    }
   }
   return 0u;
 }
 
 } // namespace
 
-// Synchronous fork-join pool: worker 0 runs on caller thread; all workers join
-// before run() returns (zero background threads between frames).
-class ReplacePlanService::WorkerPool {
-public:
-  explicit WorkerPool(size_t total_workers)
-      : total_workers_(std::max<size_t>(1u, total_workers)) {
-    threads_.reserve(total_workers_ - 1u);
-    for (size_t i = 1; i < total_workers_; ++i) {
-      threads_.emplace_back([this, i]() { workerLoop(i); });
+uint64_t generateNonZeroSeed(uint64_t avoid) {
+  std::random_device rd;
+  for (int i = 0; i < 8; ++i) {
+    const uint64_t seed =
+        (static_cast<uint64_t>(rd()) << 32) | static_cast<uint64_t>(rd());
+    if (seed != 0ULL && seed != avoid) {
+      return seed;
     }
   }
-
-  ~WorkerPool() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      stopping_ = true;
-    }
-    start_cv_.notify_all();
-    for (auto &t : threads_) {
-      if (t.joinable()) t.join();
-    }
-  }
-
-  WorkerPool(const WorkerPool &) = delete;
-  WorkerPool &operator=(const WorkerPool &) = delete;
-  [[nodiscard]] size_t workerCount() const noexcept { return total_workers_; }
-
-  void run(size_t active_workers, const std::function<void(size_t)> &fn) {
-    const size_t clamped = std::clamp<size_t>(active_workers, 1u, total_workers_);
-    if (clamped <= 1u || threads_.empty()) {
-      fn(0);
-      return;
-    }
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      current_fn_ = &fn;
-      active_workers_ = clamped;
-      remaining_bg_ = clamped - 1u;
-      first_error_ = nullptr;
-      ++generation_;
-    }
-    start_cv_.notify_all();
-    std::exception_ptr main_err;
-    try { fn(0); } catch (...) { main_err = std::current_exception(); }
-    std::exception_ptr bg_err;
-    {
-      std::unique_lock<std::mutex> lock(mutex_);
-      done_cv_.wait(lock, [this]() noexcept { return remaining_bg_ == 0u; });
-      current_fn_ = nullptr;
-      bg_err = std::exchange(first_error_, nullptr);
-    }
-    if (main_err) std::rethrow_exception(main_err);
-    if (bg_err) std::rethrow_exception(bg_err);
-  }
-
-private:
-  void workerLoop(size_t idx) {
-    uint64_t seen_gen = 0;
-    for (;;) {
-      const std::function<void(size_t)> *task = nullptr;
-      size_t active = 0;
-      {
-        std::unique_lock<std::mutex> lock(mutex_);
-        start_cv_.wait(lock, [this, seen_gen]() noexcept {
-          return stopping_ || generation_ != seen_gen;
-        });
-        if (stopping_) return;
-        seen_gen = generation_;
-        active = active_workers_;
-        task = current_fn_;
-      }
-      if (idx >= active || task == nullptr) continue;
-      std::exception_ptr err;
-      try { (*task)(idx); } catch (...) { err = std::current_exception(); }
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (err && !first_error_) first_error_ = err;
-      if (--remaining_bg_ == 0u) done_cv_.notify_one();
-    }
-  }
-
-  size_t total_workers_ = 1;
-  std::vector<std::thread> threads_;
-  std::mutex mutex_;
-  std::condition_variable start_cv_;
-  std::condition_variable done_cv_;
-  const std::function<void(size_t)> *current_fn_ = nullptr;
-  size_t active_workers_ = 0;
-  size_t remaining_bg_ = 0;
-  uint64_t generation_ = 0;
-  std::exception_ptr first_error_;
-  bool stopping_ = false;
-};
+  const uint64_t fallback = Core::splitMix64(avoid ^ 0x9E3779B97F4A7C15ULL);
+  return fallback != 0ULL ? fallback : 1ULL;
+}
 
 ReplacePlanService::ReplacePlanService() = default;
 ReplacePlanService::~ReplacePlanService() = default;
@@ -210,16 +112,19 @@ void ReplacePlanService::clearWorkingState() noexcept {
   captured_map_mutation_epoch_ = 0;
   plan_seed_ = 0;
   has_active_rules_ = false;
-  clip_selection_to_viewport_ = false;
   expanded_rules_.clear();
   rule_index_by_from_id_.clear();
   per_row_stats_.clear();
-  for (auto &bounds : viewport_bounds_) bounds.clear();
+  for (auto &bounds : viewport_bounds_) {
+    bounds.clear();
+  }
   chunk_units_.clear();
   selected_positions_.clear();
   cursor_ = 0;
   main_scratch_.clear();
-  for (auto &scratch : worker_scratches_) scratch.clear();
+  for (auto &scratch : worker_scratches_) {
+    scratch.clear();
+  }
   finalized_plan_ = {};
 }
 
@@ -265,14 +170,21 @@ void ReplacePlanService::buildRuleLookup() {
 }
 
 void ReplacePlanService::ensureWorkerPool() {
-  if (worker_pool_ != nullptr) return;
+  if (worker_pool_ != nullptr) {
+    return;
+  }
   const unsigned hw = std::thread::hardware_concurrency();
   const size_t n = static_cast<size_t>(std::clamp(hw == 0u ? 1u : hw, 1u, 16u));
-  worker_pool_ = std::make_unique<WorkerPool>(n);
+  worker_pool_ = std::make_unique<SyncForkJoinPool>(n);
   worker_scratches_.resize(n);
 }
 
 void ReplacePlanService::start(const ReplacePlanJobContext &ctx) {
+  startInternal(ctx, /*clip_selection_to_viewport=*/false);
+}
+
+void ReplacePlanService::startInternal(const ReplacePlanJobContext &ctx,
+                                       bool clip_selection_to_viewport) {
   clearWorkingState();
   progress_.reset();
   map_ = ctx.map;
@@ -282,24 +194,41 @@ void ReplacePlanService::start(const ReplacePlanJobContext &ctx) {
   captured_map_mutation_epoch_ = ctx.map_mutation_epoch;
   captured_map_revision_ =
       map_ != nullptr ? static_cast<uint64_t>(map_->getRevision()) : 0ULL;
-  plan_seed_ = request_.seed != 0ULL ? request_.seed : generateRandomSeed();
+  plan_seed_ = request_.seed != 0ULL ? request_.seed : generateNonZeroSeed();
 
   buildRuleLookup();
   state_ = ReplacePlanState::Running;
   progress_.active = true;
-  if (map_ == nullptr || !has_active_rules_) return;
+  if (map_ == nullptr || !has_active_rules_) {
+    return;
+  }
 
   for (const auto &slice : request_.viewport.floors) {
-    if (slice.z < ChunkedMap::FLOOR_MIN || slice.z > ChunkedMap::FLOOR_MAX) continue;
+    if (slice.z < ChunkedMap::FLOOR_MIN || slice.z > ChunkedMap::FLOOR_MAX) {
+      continue;
+    }
     Domain::ViewportTileBounds norm = slice.bounds;
-    if (norm.min_x > norm.max_x) std::swap(norm.min_x, norm.max_x);
-    if (norm.min_y > norm.max_y) std::swap(norm.min_y, norm.max_y);
+    if (norm.min_x > norm.max_x) {
+      std::swap(norm.min_x, norm.max_x);
+    }
+    if (norm.min_y > norm.max_y) {
+      std::swap(norm.min_y, norm.max_y);
+    }
     viewport_bounds_[static_cast<size_t>(slice.z)].push_back(norm);
   }
 
   if (request_.scope == ReplaceScope::Selection) {
     if (selection_ != nullptr && !selection_->isEmpty()) {
-      selected_positions_ = selection_->getSelectedTiles();
+      if (clip_selection_to_viewport) {
+        selection_->forEachSelectedTileState(
+            [this](const Position &pos, const auto &) {
+              if (isPositionInViewport(pos.x, pos.y, pos.z)) {
+                selected_positions_.push_back(pos);
+              }
+            });
+      } else {
+        selected_positions_ = selection_->getSelectedTiles();
+      }
       std::sort(selected_positions_.begin(), selected_positions_.end());
     }
     progress_.total_units = selected_positions_.size();
@@ -311,7 +240,9 @@ void ReplacePlanService::start(const ReplacePlanJobContext &ctx) {
         tmp_chunks.clear();
         map_->getVisibleChunks(b.min_x, b.min_y, b.max_x, b.max_y, z, tmp_chunks);
         for (const Chunk *chunk : tmp_chunks) {
-          if (!chunk || chunk->isEmpty()) continue;
+          if (!chunk || chunk->isEmpty()) {
+            continue;
+          }
           const int32_t cx = chunk->world_x >> 5;
           const int32_t cy = chunk->world_y >> 5;
           if (seen_chunks.insert(packChunkKey(cx, cy, z))) {
@@ -416,9 +347,6 @@ bool ReplacePlanService::step(std::chrono::microseconds budget) {
     size_t processed = 0;
     while (cursor_ < selected_positions_.size()) {
       const Position &pos = selected_positions_[cursor_++];
-      if (clip_selection_to_viewport_ && !isPositionInViewport(pos.x, pos.y, pos.z)) {
-        continue;
-      }
       if (const Tile *tile = map_->getTile(pos)) {
         if (request_.selection_mode == SelectionTargetMode::SelectedTiles) {
           processTileAll(*tile, main_scratch_);
@@ -656,35 +584,42 @@ void ReplacePlanService::finalize() {
 }
 
 ReplacePreviewSnapshot
-ReplacePlanService::buildPreviewSnapshot(const ReplacePreviewRequest &req) {
+ReplacePlanService::buildPreviewSnapshotWithPool(
+    const ReplacePreviewRequest &req) {
   ReplacePreviewSnapshot snapshot;
   snapshot.enabled = true;
   snapshot.rules_epoch = req.rules_epoch;
   snapshot.map_mutation_epoch = req.map_mutation_epoch;
   snapshot.scope = req.scope;
   snapshot.viewport = req.active_viewport;
-  if (req.map == nullptr || req.active_viewport.empty()) return snapshot;
+  if (req.map == nullptr || req.active_viewport.empty()) {
+    return snapshot;
+  }
 
-  ReplacePlanService planner;
-  planner.start(ReplacePlanJobContext{
-      .map = req.map,
-      .item_store = req.item_store,
-      .selection = req.selection,
-      .map_mutation_epoch = req.map_mutation_epoch,
-      .request = {.groups = req.groups,
+  startInternal(
+      ReplacePlanJobContext{
+          .map = req.map,
+          .item_store = req.item_store,
+          .selection = req.selection,
+          .map_mutation_epoch = req.map_mutation_epoch,
+          .request =
+              {
+                  .groups = req.groups,
                   .scope = (req.scope == ReplaceScope::Selection)
                                ? ReplaceScope::Selection
                                : ReplaceScope::Viewport,
                   .viewport = req.active_viewport,
                   .selection_mode = req.selection_mode,
                   .seed = req.seed,
-                  .use_position_hash_rng = true},
-  });
-  if (req.scope == ReplaceScope::Selection) {
-    planner.clip_selection_to_viewport_ = true;
+                  .use_position_hash_rng = true,
+              },
+      },
+      /*clip_selection_to_viewport=*/req.scope == ReplaceScope::Selection);
+
+  while (isActive()) {
+    step(std::chrono::milliseconds(50));
   }
-  while (planner.isActive()) planner.step(std::chrono::milliseconds(50));
-  const ReplacePlan plan = planner.takePlan();
+  const ReplacePlan plan = takePlan();
 
   snapshot.seed = plan.seed;
   snapshot.map_revision = plan.map_revision;
@@ -693,26 +628,13 @@ ReplacePlanService::buildPreviewSnapshot(const ReplacePreviewRequest &req) {
     snapshot.tile_overrides = ReplacePreviewTileMap::build(
         *req.map, *req.item_store, plan, req.max_override_tiles);
   }
-  snapshot.ops.reserve(std::min<size_t>(plan.total_planned_ops, req.max_preview_ops));
-
-  for (const PlannedTileOps &te : plan.tile_ops) {
-    for (const PlannedItemOp &op : te.ops) {
-      if (snapshot.ops.size() >= req.max_preview_ops) return snapshot;
-      bool is_ground = (op.location.kind == ItemLocationKind::Ground);
-      if (req.item_store != nullptr && op.target_id != 0u &&
-          (op.kind == PlannedOpKind::AddToTile || op.kind == PlannedOpKind::Replace)) {
-        if (const Domain::ItemType *t = req.item_store->getItemTypeByServerId(op.target_id)) {
-          is_ground = t->isGround();
-        }
-      }
-      snapshot.ops.push_back({.pos = te.pos,
-                              .kind = op.kind,
-                              .source_id = op.source_id,
-                              .target_id = op.target_id,
-                              .is_ground = is_ground});
-    }
-  }
   return snapshot;
+}
+
+ReplacePreviewSnapshot
+ReplacePlanService::buildPreviewSnapshot(const ReplacePreviewRequest &req) {
+  ReplacePlanService planner;
+  return planner.buildPreviewSnapshotWithPool(req);
 }
 
 } // namespace MapEditor::Services::Replace

@@ -13,14 +13,15 @@
 #include "Services/Replace/MapItemCollector.h"
 #include "Services/Replace/ReplaceApplyService.h"
 #include "Services/Replace/ReplacePlanService.h"
+#include "Services/Replace/ReplacePreviewTileMap.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/ReplaceEngineEdgeCaseTests.h"
 
 #include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -179,18 +180,20 @@ void testPrecedenceShadowingSinglePassAndThreePhase() {
       .item_store = &store,
       .request =
           {.groups = {RuleGroup{.sources = {100}, .remove = true},
-                      RuleGroup{.sources = {200}, .targets = {{102, 100}}, .action = RuleAction::Add},
-                      RuleGroup{.sources = {102}, .targets = {{103, 100}}}},
+                      RuleGroup{.sources = {200}, .targets = {{201, 100}}, .action = RuleAction::Add},
+                      RuleGroup{.sources = {201}, .targets = {{202, 100}}}},
            .scope = ReplaceScope::AllMap,
            .seed = 11},
   });
   HistoryManager history;
   const auto applied = ReplaceApplyService::apply(
       {.map = &map, .item_store = &store, .history = &history}, plan);
-  require(applied.status == ReplaceApplyStatus::Ok &&
-              t1->hasGround() && t1->getGround()->getServerId() == 102u,
-          "Add-before-Remove must allow newly added ground 102 to survive without chaining");
+  require(applied.status == ReplaceApplyStatus::Ok && !t1->hasGround() &&
+              t1->getItemCount() == 2u && t1->getItem(0)->getServerId() == 200u &&
+              t1->getItem(1)->getServerId() == 201u,
+          "Add-before-Remove must allow newly added item 201 to survive without chaining to 202");
 
+  t1->setGround(makeItem(store, 102));
   ReplacePlan zero_plan;
   zero_plan.map_revision = map.getRevision();
   zero_plan.tile_ops.push_back(PlannedTileOps{
@@ -520,22 +523,35 @@ void testScopesCollectorAndP04PositionHashParity() {
                   .use_position_hash_rng = true},
   });
 
-  std::vector<std::tuple<Position, PlannedOpKind, uint16_t, uint16_t>> visible;
+  size_t visible_affected_tiles = 0u;
   for (const auto &te : full_plan.tile_ops) {
     if (te.pos.z == 7 && te.pos.x >= 10 && te.pos.x <= 20 && te.pos.y >= 10 &&
-        te.pos.y <= 20) {
-      for (const auto &op : te.ops) {
-        visible.emplace_back(te.pos, op.kind, op.source_id, op.target_id);
-      }
+        te.pos.y <= 20 && !te.ops.empty()) {
+      ++visible_affected_tiles;
     }
   }
-  require(visible.size() == preview.ops.size(),
-          "P04 viewport preview op count must match full-map visible op count");
-  for (size_t i = 0; i < preview.ops.size(); ++i) {
-    const auto &[pos, kind, src, tgt] = visible[i];
-    require(preview.ops[i].pos == pos && preview.ops[i].kind == kind &&
-                preview.ops[i].source_id == src && preview.ops[i].target_id == tgt,
-            "P04 preview op must be bit-identical to full-map position-hash plan");
+  require(preview.tile_overrides != nullptr &&
+              preview.total_affected_tiles == visible_affected_tiles,
+          "P04 viewport preview affected tile count must match full-map visible tile count");
+
+  auto orig_clone = map.clone();
+  require(ReplaceApplyService::apply(
+              {.map = &map, .item_store = &store}, full_plan)
+                  .status == ReplaceApplyStatus::Ok,
+          "P04 full-map apply failed");
+  for (int32_t x = 10; x <= 20; ++x) {
+    for (int32_t y = 10; y <= 20; ++y) {
+      const Tile *ov = preview.tile_overrides->findOverrideTile(x, y, 7);
+      const Tile *applied = map.getTile(Position{x, y, 7});
+      const Tile *orig = orig_clone->getTile(Position{x, y, 7});
+      if (ov != nullptr) {
+        require(applied != nullptr && ov->hasSameState(applied),
+                "P04 preview override tile must be bit-identical to full-map applied tile");
+      } else {
+        require(applied != nullptr && orig != nullptr && applied->hasSameState(orig),
+                "P04 unaffected viewport tile must match unchanged original tile");
+      }
+    }
   }
 }
 
@@ -717,6 +733,7 @@ int main() {
     testScopesCollectorAndP04PositionHashParity();
     testP10PostBorderizeSingleUndoRedo();
     testLivePreviewTileOverridesParityAndReadOnly();
+    MapEditor::Tests::ReplaceEngineEdgeCases::runAll();
     std::cout << "ReplaceEngineTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

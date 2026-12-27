@@ -11,6 +11,31 @@
 namespace MapEditor::UI::Dialogs {
 
 /**
+ * Configures multi-select action bar, RMB context menu, and double-click
+ * quick-add behavior for a ReplaceItemGridWidget instance.
+ */
+struct GridActionContext {
+  enum class Mode : uint8_t {
+    LibrarySources = 0,
+    SuggestionTargets = 1,
+  };
+
+  Mode mode = Mode::LibrarySources;
+  std::optional<size_t> selected_rule_row{};
+
+  [[nodiscard]] static constexpr GridActionContext
+  librarySources(std::optional<size_t> selected_row = std::nullopt) noexcept {
+    return {.mode = Mode::LibrarySources, .selected_rule_row = selected_row};
+  }
+
+  [[nodiscard]] static constexpr GridActionContext
+  suggestionTargets(std::optional<size_t> selected_row) noexcept {
+    return {.mode = Mode::SuggestionTargets,
+            .selected_rule_row = selected_row};
+  }
+};
+
+/**
  * Encapsulates the deferred mouse-up Ctrl/Shift/Ctrl+A multi-selection state
  * machine and contextual bottom selection bar for ReplaceItemGridWidget.
  */
@@ -68,6 +93,7 @@ public:
                           size_t max_count = 0u) const;
 
   void renderActionBar(std::span<const uint16_t> entry_item_ids,
+                       const GridActionContext &action_ctx,
                        ReplaceActionList *actions_out);
 
 private:

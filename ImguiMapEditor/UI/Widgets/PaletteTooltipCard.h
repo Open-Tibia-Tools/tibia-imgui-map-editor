@@ -26,6 +26,17 @@ class UiSpriteFactory;
 namespace MapEditor::UI {
 
 /**
+ * Optional semantic footer banner rendered inside the same beveled tooltip card
+ * (e.g. visual similarity breakdown without splitting into a second tooltip).
+ */
+struct TooltipFooterBanner {
+  bool visible = false;
+  int score_pct = 0;
+  std::string primary_line;
+  std::string secondary_line;
+};
+
+/**
  * Parameters for rendering a 1:1 REDUX-WX brush preview tooltip card.
  * Populate `sourcePalette` / `sourceTileset` in search or Filter-all mode to
  * display the full-width origin and double-click jump footer.
@@ -45,6 +56,7 @@ struct PaletteTooltipRenderParams {
   std::string_view sourcePalette{};
   std::string_view sourceTileset{};
   bool showJumpHint = false;
+  TooltipFooterBanner footer_banner{};
 };
 
 /**
@@ -53,6 +65,7 @@ struct PaletteTooltipRenderParams {
  */
 class PaletteTooltipCard {
 public:
+  using TooltipFooterBanner = MapEditor::UI::TooltipFooterBanner;
   /**
    * Unified hover delay tracker for either a brush pointer or a raw server item
    * ID (zero BrushRegistry mutation on hover).

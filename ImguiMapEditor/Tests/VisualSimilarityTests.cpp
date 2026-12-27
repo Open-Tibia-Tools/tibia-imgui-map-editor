@@ -17,6 +17,7 @@
 #include "Services/Replace/VisualStage2Reranker.h"
 #include "Services/Visual/SpriteVisualSignature.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/VisualSimilarityEdgeCaseTests.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
 
 #include <algorithm>
@@ -464,14 +465,22 @@ void testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing() {
                 std::filesystem::is_regular_file(cache_dir / "README.md"),
             "V2 background rebuild failed");
 
-    // Warm start from newly saved v2 cache with zero sprite decodes
+    // Warm start from newly saved v2 cache off-thread with zero sprite decodes
     sprites->state().uncached_calls.store(0u);
     VisualSimilarityService warm_svc;
-    require(!warm_svc.startBackgroundIndexing(ctx) && warm_svc.isIndexed(ctx) &&
+    require(warm_svc.startBackgroundIndexing(ctx),
+            "Warm start must load binary cache asynchronously off UI thread");
+    const auto warm_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    bool warm_done = false;
+    while (std::chrono::steady_clock::now() < warm_deadline) {
+        if (warm_svc.pollBackgroundIndexing()) { warm_done = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(warm_done && warm_svc.isIndexed(ctx) &&
                 warm_svc.getIndexingProgress().loaded_from_cache &&
                 sprites->state().uncached_calls.load() == 0u &&
                 warm_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
-            "Warm start from v2 binary cache must perform zero sprite decodes");
+            "Warm start from v2 binary cache must complete off-thread with zero sprite decodes");
 
     // Cancellation & client unload
     sprites->state().decode_delay = std::chrono::milliseconds(2);
@@ -718,6 +727,8 @@ int main() {
         testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing();
         testFluidCorpseShieldClassificationAndRerankGateMonotonicity();
         testTwoPassHollowGroundRimAndGrayRock();
+        MapEditor::Tests::VisualSimilarityEdgeCases::
+            testDistinctStoresAndSpriteSourcesWithSameEpochDoNotServeStaleEntries();
         std::cout << "ALL VisualSimilarityTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

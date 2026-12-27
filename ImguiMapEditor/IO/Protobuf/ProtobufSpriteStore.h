@@ -22,7 +22,7 @@ namespace MapEditor::IO {
 /**
  * Thread-safe ISpriteSource backed by CipSoft Protobuf `.bmp.lzma` sprite sheets
  * with an O(log N) sheet range index, single-flight decode deduplication, and
- * a bounded 128-sheet LRU cache.
+ * a bounded 256-sheet LRU cache.
  */
 class ProtobufSpriteStore final : public ISpriteSource {
 public:
@@ -48,24 +48,35 @@ public:
         std::string& error,
         size_t cache_limit = kDecodedSheetCacheLimit);
 
-    [[nodiscard]] const std::filesystem::path& assetsDir() const noexcept { return assets_dir_; }
+    [[nodiscard]] const std::filesystem::path& assetsDir() const noexcept { return index_->assets_dir; }
     [[nodiscard]] const CatalogContentDocument& catalogDocument() const noexcept { return catalog_doc_; }
-    [[nodiscard]] size_t sheetCount() const noexcept { return sheets_.size(); }
-    [[nodiscard]] std::span<const SheetDescriptor> sheets() const noexcept { return sheets_; }
+    [[nodiscard]] size_t sheetCount() const noexcept { return index_->sheets.size(); }
+    [[nodiscard]] std::span<const SheetDescriptor> sheets() const noexcept { return index_->sheets; }
 
     [[nodiscard]] std::optional<size_t> findSheetIndex(uint32_t id) const noexcept;
     [[nodiscard]] bool hasSprite(uint32_t id) const noexcept;
 
     // ISpriteSource
-    [[nodiscard]] uint32_t getSpriteCount() const override { return max_sprite_id_; }
+    [[nodiscard]] uint32_t getSpriteCount() const override { return index_->max_sprite_id; }
     [[nodiscard]] uint32_t getSignature() const override { return 0u; }
     [[nodiscard]] bool isTransparent() const override { return true; }
-    [[nodiscard]] uint64_t getContentFingerprint() const noexcept override { return content_fingerprint_; }
+    [[nodiscard]] uint64_t getContentFingerprint() const noexcept override { return index_->content_fingerprint; }
     [[nodiscard]] std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const override;
     [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
+    [[nodiscard]] std::optional<DecodedSprite> loadDecodedSpriteUncached(uint32_t sprite_id) override;
+    [[nodiscard]] std::unique_ptr<ISpriteSource> createThreadLocalReader() const override;
     [[nodiscard]] bool hasVisiblePixels(uint32_t sprite_id) override;
 
 private:
+    struct ImmutableSheetIndex {
+        std::filesystem::path assets_dir;
+        std::vector<SheetDescriptor> sheets;
+        uint32_t max_sprite_id = 0;
+        uint64_t content_fingerprint = 0;
+    };
+
+    class ThreadLocalReader;
+
     struct CachedSheetSlot {
         std::shared_ptr<std::vector<uint8_t>> pixels;
         std::list<size_t>::iterator lru_it;
@@ -76,12 +87,9 @@ private:
     void touchCacheSlotLocked(size_t sheet_index) const noexcept;
     void pruneCacheLocked(size_t keep_sheet_index) const noexcept;
 
-    std::filesystem::path assets_dir_;
+    std::shared_ptr<const ImmutableSheetIndex> index_;
     CatalogContentDocument catalog_doc_;
     size_t cache_limit_ = kDecodedSheetCacheLimit;
-    std::vector<SheetDescriptor> sheets_;
-    uint32_t max_sprite_id_ = 0;
-    uint64_t content_fingerprint_ = 0;
 
     mutable std::mutex cache_mutex_;
     mutable std::vector<CachedSheetSlot> cache_slots_;

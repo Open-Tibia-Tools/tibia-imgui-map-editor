@@ -2,6 +2,7 @@
 
 #include "Domain/Replace/ReplaceTypes.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
+#include "UI/Widgets/PaletteTooltipCard.h"
 
 #include <cstdint>
 #include <imgui.h>
@@ -21,8 +22,9 @@ namespace MapEditor::UI::Dialogs {
 void drawSimilarityScoreCaption(ImDrawList *dl, ImVec2 strip_min,
                                 ImVec2 strip_max, float score);
 
-void renderSimilarityTooltipBand(const ReplaceDialogRenderContext &ctx,
-                                 const Domain::Replace::SimilarItemMatch &match);
+[[nodiscard]] TooltipFooterBanner
+buildSimilarityTooltipBanner(const ReplaceDialogRenderContext &ctx,
+                             const Domain::Replace::SimilarItemMatch &match);
 
 void renderFallbackTooltip(const ReplaceDialogRenderContext &ctx,
                            uint16_t item_id, const Brushes::IBrush *brush,

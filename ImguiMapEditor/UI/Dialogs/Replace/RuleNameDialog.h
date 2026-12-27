@@ -59,8 +59,11 @@ private:
   bool should_open_ = false;
   bool is_open_ = false;
   bool focus_input_ = false;
+  bool user_edited_ = false;
+  bool submit_attempted_ = false;
   Mode mode_ = Mode::SaveAs;
   std::string old_name_;
+  std::string initial_name_;
   std::array<char, 128> input_buf_{};
   std::string active_popup_title_;
   std::string pending_close_title_;

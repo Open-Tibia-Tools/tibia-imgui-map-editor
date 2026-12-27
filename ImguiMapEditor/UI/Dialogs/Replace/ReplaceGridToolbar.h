@@ -26,7 +26,7 @@ struct ReplaceGridToolbarState {
   int grid_spacing = 4;
   bool show_labels = false;
   bool show_brush_indicator = true;
-  bool show_similarity_scores = true; // P01
+  bool show_similarity_scores = true;
   std::array<char, 128> filter_buf{};
 
   [[nodiscard]] std::string_view filterText() const noexcept {
@@ -37,14 +37,15 @@ struct ReplaceGridToolbarState {
 };
 
 /**
- * Renders the compact square icon-only toolbar (Sort Asc/Desc, Labels, Size,
- * Brush Indicator, Grid Spacing, optional P01 Similarity Score %, and Search).
+ * Renders the compact square icon-only toolbar (optional Sort Asc/Desc, Labels,
+ * Size, Brush Indicator, Grid Spacing, optional Similarity Score %, and Search).
  * Returns true if any view/filter state changed.
  */
 inline bool renderReplaceGridToolbar(const char *id_prefix,
                                      ReplaceGridToolbarState &state,
                                      bool show_score_toggle,
-                                     bool *view_prefs_changed_out = nullptr) {
+                                     bool *view_prefs_changed_out = nullptr,
+                                     bool show_sort_buttons = true) {
   namespace SC = SemanticColors;
   constexpr std::array<int, 5> kTileSizePresets{32, 48, 64, 96, 128};
   constexpr std::array<std::pair<int, const char *>, 3> kSpacingPresets{{
@@ -82,21 +83,24 @@ inline bool renderReplaceGridToolbar(const char *id_prefix,
     }
   };
 
-  const bool has_sort = (state.sort_key != Services::PaletteSortKey::Default);
-  Utils::RenderSquareMenuButton(
-      "sort_asc", ICON_FA_ARROW_DOWN_A_Z, "Sort ascending (A-Z)",
-      "##SortAscPopup",
-      [&]() { renderSortMenu(Services::PaletteSortDirection::Ascending); },
-      has_sort && state.sort_dir == Services::PaletteSortDirection::Ascending,
-      false, SC::INFO, btn_sz);
-  ImGui::SameLine(0.0f, kGap);
-  Utils::RenderSquareMenuButton(
-      "sort_desc", ICON_FA_ARROW_DOWN_Z_A, "Sort descending (Z-A)",
-      "##SortDescPopup",
-      [&]() { renderSortMenu(Services::PaletteSortDirection::Descending); },
-      has_sort && state.sort_dir == Services::PaletteSortDirection::Descending,
-      false, SC::INFO, btn_sz);
-  ImGui::SameLine(0.0f, kGap);
+  if (show_sort_buttons) {
+    const bool has_sort = (state.sort_key != Services::PaletteSortKey::Default);
+    Utils::RenderSquareMenuButton(
+        "sort_asc", ICON_FA_ARROW_DOWN_A_Z, "Sort ascending (A-Z)",
+        "##SortAscPopup",
+        [&]() { renderSortMenu(Services::PaletteSortDirection::Ascending); },
+        has_sort && state.sort_dir == Services::PaletteSortDirection::Ascending,
+        false, SC::INFO, btn_sz);
+    ImGui::SameLine(0.0f, kGap);
+    Utils::RenderSquareMenuButton(
+        "sort_desc", ICON_FA_ARROW_DOWN_Z_A, "Sort descending (Z-A)",
+        "##SortDescPopup",
+        [&]() { renderSortMenu(Services::PaletteSortDirection::Descending); },
+        has_sort &&
+            state.sort_dir == Services::PaletteSortDirection::Descending,
+        false, SC::INFO, btn_sz);
+    ImGui::SameLine(0.0f, kGap);
+  }
   if (Utils::RenderSquareIconButton("toggle_labels", ICON_FA_TAG,
                                     "Toggle item labels", state.show_labels,
                                     false, SC::INFO, btn_sz)) {

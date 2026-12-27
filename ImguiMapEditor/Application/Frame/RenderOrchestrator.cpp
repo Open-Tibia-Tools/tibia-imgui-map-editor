@@ -123,7 +123,7 @@ void RenderOrchestrator::render(Context &ctx) {
       ctx.rendering_manager->setCurrentHouseId(active_house_id);
     }
 
-    // Sync non-destructive P04 Replace preview overlay before map canvas renders
+    // Sync non-destructive Replace preview overlay before map canvas renders
     if (ctx.on_sync_replace_preview) {
       auto *cd =
           ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
@@ -138,6 +138,9 @@ void RenderOrchestrator::render(Context &ctx) {
   } else {
     if (ctx.on_sync_replace_preview) {
       ctx.on_sync_replace_preview(nullptr, nullptr);
+    }
+    if (ctx.dialogs && ctx.dialogs->replace_dialog.isOpen()) {
+      ctx.dialogs->replace_dialog.close();
     }
     if (ctx.dialogs && ctx.dialogs->oklab_tuning_dialog.isOpen()) {
       ctx.dialogs->oklab_tuning_dialog.close();

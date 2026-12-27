@@ -1,5 +1,6 @@
 #include "UI/Dialogs/Replace/ReplaceBrushSplitPane.h"
 
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -23,8 +24,9 @@ namespace BH = Brushes::Helpers;
 
 void ReplaceBrushSplitPane::renderCategoryDropdown(
     int &selected_category_in_out, size_t total_brush_count,
-    const std::array<std::vector<const Brushes::IBrush *>,
-                     BH::kReplaceCatalogBucketSpecs.size()> &category_buckets) {
+    const std::array<std::vector<Core::BrushId>,
+                     BH::kReplaceCatalogBucketSpecs.size()>
+        &category_bucket_ids) {
   constexpr size_t kBucketCount = BH::kReplaceCatalogBucketSpecs.size();
   const bool is_light = SC::IsLightTheme();
 
@@ -38,7 +40,7 @@ void ReplaceBrushSplitPane::renderCategoryDropdown(
     const size_t idx = static_cast<size_t>(selected_category_in_out);
     const auto &spec = BH::kReplaceCatalogBucketSpecs[idx];
     *std::format_to_n(preview_buf.data(), preview_buf.size() - 1u, "{} ({})",
-                      spec.display_name, category_buckets[idx].size())
+                      spec.display_name, category_bucket_ids[idx].size())
          .out = '\0';
   }
 
@@ -58,7 +60,7 @@ void ReplaceBrushSplitPane::renderCategoryDropdown(
     ImGui::Separator();
 
     for (size_t i = 0u; i < kBucketCount; ++i) {
-      const auto &bucket = category_buckets[i];
+      const auto &bucket = category_bucket_ids[i];
       if (bucket.empty()) {
         continue;
       }
@@ -125,7 +127,7 @@ void ReplaceBrushSplitPane::renderScopeSubTabPill(const char *id_prefix,
                        const char *noun_s, const char *noun_p) {
       const ImVec4 bg = active ? SC::INFO : inactive_bg;
       const ImVec4 fg =
-          active ? SC::AccentButtonText(SC::INFO) : SC::MutedText();
+          active ? SC::AccentButtonText(SC::INFO) : SC::BadgeMutedText();
       ImGui::PushStyleColor(ImGuiCol_Button, bg);
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                             active ? SC::Lighten(SC::INFO, 0.08f)
@@ -163,7 +165,7 @@ void ReplaceBrushSplitPane::renderScopeSubTabPill(const char *id_prefix,
 void ReplaceBrushSplitPane::render(const RenderParams &p,
                                    ReplaceActionList &actions_out) {
   if (!p.ctx || !p.toolbar || !p.settings || !p.brushes_grid ||
-      !p.related_grid || !p.selected_brush_in_out) {
+      !p.related_grid || !p.selected_brush_id_in_out) {
     return;
   }
 
@@ -212,8 +214,8 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
   if (ImGui::BeginChild("##BrushesTopPane", ImVec2(0.0f, top_h),
                         ImGuiChildFlags_None)) {
     p.brushes_grid->renderBrushes("##LibraryBrushesGrid", *p.ctx, *p.toolbar,
-                                  p.brushes, p.empty_brushes_msg,
-                                  p.selected_brush_in_out,
+                                  p.brush_ids, p.empty_brushes_msg,
+                                  p.selected_brush_id_in_out,
                                   p.drag_scope_filter_sorted,
                                   p.reset_category_clicked_out,
                                   p.reset_category_label);
@@ -244,7 +246,11 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
                 line_col, (splitter_hovered || splitter_active) ? 2.0f : 1.0f);
   }
 
-  const Brushes::IBrush *selected_brush = *p.selected_brush_in_out;
+  const Core::BrushId selected_brush_id = *p.selected_brush_id_in_out;
+  const Brushes::IBrush *selected_brush =
+      (selected_brush_id != Core::InvalidBrushId && p.ctx->brush_registry)
+          ? p.ctx->brush_registry->getBrushById(selected_brush_id)
+          : nullptr;
   if (ImGui::BeginChild("##BrushesBottomPane", ImVec2(0.0f, 0.0f),
                         ImGuiChildFlags_None)) {
     const float row_right_x =
@@ -309,7 +315,7 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
                 : "Select a brush above to enable Auto-Match",
             false, selected_brush == nullptr, SC::INFO, frame_h)) {
       actions_out.push_back(AutoMatchBrushAction{
-          .target_brush = selected_brush,
+          .target_brush_id = selected_brush_id,
           .options =
               Domain::Replace::AutoMatchOptions{
                   .strict_door_matching = p.settings->strict_door_matching,
@@ -322,10 +328,10 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
       ReplaceGridToolbarState related_toolbar = *p.toolbar;
       related_toolbar.clearFilter();
       uint16_t clicked_related = 0u;
-      p.related_grid->renderItems("##LibraryRelatedItemsGrid", *p.ctx,
-                                  related_toolbar, p.related_item_ids, true,
-                                  p.empty_related_msg, &clicked_related,
-                                  &actions_out);
+      p.related_grid->renderItems(
+          "##LibraryRelatedItemsGrid", *p.ctx, related_toolbar,
+          p.related_item_ids, true, p.empty_related_msg, &clicked_related,
+          &actions_out, GridActionContext::librarySources(p.selected_rule_row));
       if (clicked_related != 0u) {
         actions_out.push_back(SelectSuggestionSourceAction{clicked_related});
       }

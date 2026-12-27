@@ -6,12 +6,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <imgui.h>
+#include <span>
 #include <vector>
+
+namespace MapEditor::UI {
+struct PaletteSlotColors;
+} // namespace MapEditor::UI
 
 namespace MapEditor::UI::Dialogs {
 
 /**
- * P02 interactive inline probability editor for RuleBuilderWidget:
+ * Interactive inline probability editor for RuleBuilderWidget:
  *  - 6px segmented 0..100% budget bar beneath target slots
  *  - Horizontal mouse scrub on per-target '%' labels with single-Undo coalescing
  *  - Anchored ICON_FA_SLIDERS popover with per-target sliders, ICON_FA_LOCK,
@@ -54,7 +59,19 @@ public:
 
 private:
   [[nodiscard]] bool isTargetLocked(size_t idx) const noexcept;
-  void toggleTargetLock(size_t idx) noexcept;
+  void toggleTargetLock(size_t idx);
+  [[nodiscard]] bool
+  queryHasBrushWeightsCached(const ReplaceDialogRenderContext &ctx, size_t row,
+                             std::span<const uint16_t> target_ids);
+  void renderPopoverTargetRow(size_t idx, uint16_t item_id, float frame_h,
+                              const ReplaceDialogRenderContext &ctx,
+                              const PaletteSlotColors &slot_colors,
+                              std::span<const int32_t> current_probs,
+                              ReplaceActionList &actions_out);
+  void renderPopoverFooter(const ReplaceDialogRenderContext &ctx,
+                           const Domain::Replace::RuleGroup &group,
+                           std::span<const int32_t> current_probs,
+                           int32_t total, ReplaceActionList &actions_out);
 
   // Inline horizontal scrub state (coalesced to one Undo snapshot per gesture)
   bool scrubbing_ = false;
@@ -72,10 +89,20 @@ private:
   size_t popover_row_ = 0u;
   size_t popover_target_count_ = 0u;
   ImVec2 popover_anchor_{0.0f, 0.0f};
-  uint64_t locked_mask_ = 0ULL;
+  std::vector<uint8_t> locked_flags_;
   bool popover_slider_undo_pushed_ = false;
   std::vector<int32_t> probs_scratch_;
   std::vector<uint16_t> brush_ids_scratch_;
+
+  // Cached brush-weight availability for the active popover row
+  bool brush_weights_cache_valid_ = false;
+  bool cached_has_brush_weights_ = false;
+  size_t cached_brush_weights_row_ = 0u;
+  uint64_t cached_brush_weights_rules_rev_ = 0u;
+  uint64_t cached_brush_weights_brush_epoch_ = 0u;
+  uint64_t cached_brush_weights_catalog_epoch_ = 0u;
+  const void *cached_brush_weights_item_store_ = nullptr;
+  const void *cached_brush_weights_registry_ = nullptr;
 };
 
 } // namespace MapEditor::UI::Dialogs

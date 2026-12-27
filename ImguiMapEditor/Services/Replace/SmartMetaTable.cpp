@@ -4,6 +4,7 @@
 #include "Domain/ItemType.h"
 #include "Services/Replace/SemanticFlagTable.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/HashUtils.h"
 
 #include <algorithm>
 #include <array>
@@ -22,8 +23,6 @@ using Domain::SlotPosition;
 using Domain::WeaponType;
 using Domain::Replace::ItemArchetype;
 
-constexpr uint32_t kFnv32OffsetBasis = 2166136261u;
-constexpr uint32_t kFnv32Prime = 16777619u;
 constexpr size_t kArchetypeCount = 9u;
 
 // Official CipSoft DAT / Protobuf market categories (1..27).
@@ -69,40 +68,35 @@ enum class SmartStructuralBit : uint32_t {
 [[nodiscard]] constexpr bool hasBit(uint32_t bits, SmartStructuralBit bit) noexcept {
     return (bits & static_cast<uint32_t>(bit)) != 0u;
 }
+
 [[nodiscard]] constexpr bool isAsciiDigit(unsigned char c) noexcept {
     return c >= '0' && c <= '9';
 }
+
 [[nodiscard]] constexpr bool isAsciiAlnum(unsigned char c) noexcept {
     return isAsciiDigit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
-[[nodiscard]] constexpr char toLowerAscii(unsigned char c) noexcept {
-    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
-}
+
 [[nodiscard]] constexpr bool isStopWord(std::string_view token) noexcept {
     return token == "a" || token == "an" || token == "the" || token == "of" ||
            token == "in" || token == "on" || token == "to" || token == "with";
 }
-[[nodiscard]] constexpr bool isSyntheticItemName(std::string_view name) noexcept {
-    if (name.size() < 6u) return false;
-    if (toLowerAscii(static_cast<unsigned char>(name[0])) != 'i' ||
-        toLowerAscii(static_cast<unsigned char>(name[1])) != 't' ||
-        toLowerAscii(static_cast<unsigned char>(name[2])) != 'e' ||
-        toLowerAscii(static_cast<unsigned char>(name[3])) != 'm' ||
-        name[4] != ' ') {
+
+[[nodiscard]] bool isSyntheticItemName(std::string_view name) noexcept {
+    if (name.size() < 6u || !Utils::startsWithInsensitive(name, "item ")) {
         return false;
     }
     for (size_t i = 5u; i < name.size(); ++i) {
-        if (!isAsciiDigit(static_cast<unsigned char>(name[i]))) return false;
+        if (!isAsciiDigit(static_cast<unsigned char>(name[i]))) {
+            return false;
+        }
     }
     return true;
 }
 
-[[nodiscard]] constexpr uint32_t hashTokenFnv1a32(std::string_view token) noexcept {
-    uint32_t hash = kFnv32OffsetBasis;
-    for (const char ch : token) {
-        hash ^= static_cast<uint32_t>(static_cast<unsigned char>(ch));
-        hash *= kFnv32Prime;
-    }
+[[nodiscard]] uint32_t hashTokenFnv1a32(std::string_view token) noexcept {
+    uint32_t hash = Utils::kFnvOffsetBasis;
+    Utils::mixSeed(hash, token);
     return hash;
 }
 
@@ -110,39 +104,41 @@ void tokenizeAsciiName(std::string_view name,
                        std::array<uint32_t, kMaxSmartNameTokens>& out_tokens,
                        uint8_t& out_count) noexcept {
     out_count = 0u;
-    if (name.empty()) return;
+    if (name.empty()) {
+        return;
+    }
     std::array<char, 64> buf{};
     size_t i = 0u;
     const size_t n = name.size();
     while (i < n && out_count < kMaxSmartNameTokens) {
-        while (i < n && !isAsciiAlnum(static_cast<unsigned char>(name[i]))) ++i;
-        size_t len = 0u;
-        while (i < n && isAsciiAlnum(static_cast<unsigned char>(name[i]))) {
-            if (len < buf.size()) buf[len++] = toLowerAscii(static_cast<unsigned char>(name[i]));
+        while (i < n && !isAsciiAlnum(static_cast<unsigned char>(name[i]))) {
             ++i;
         }
-        if (len < 2u) continue;
+        size_t len = 0u;
+        while (i < n && isAsciiAlnum(static_cast<unsigned char>(name[i]))) {
+            if (len < buf.size()) {
+                buf[len++] = Utils::toLowerAsciiChar(name[i]);
+            }
+            ++i;
+        }
+        if (len < 2u) {
+            continue;
+        }
         const std::string_view token(buf.data(), len);
-        if (isStopWord(token)) continue;
+        if (isStopWord(token)) {
+            continue;
+        }
         const uint32_t hash = hashTokenFnv1a32(token);
         bool dup = false;
         for (uint8_t k = 0u; k < out_count; ++k) {
-            if (out_tokens[k] == hash) { dup = true; break; }
+            if (out_tokens[k] == hash) {
+                dup = true;
+                break;
+            }
         }
-        if (!dup) out_tokens[out_count++] = hash;
-    }
-}
-
-[[nodiscard]] constexpr bool isEquipmentMarketCategory(uint8_t cat) noexcept {
-    switch (cat) {
-        case kMarketArmors: case kMarketAmulets: case kMarketBoots:
-        case kMarketHelmetsHats: case kMarketLegs: case kMarketRings:
-        case kMarketShields: case kMarketAmmunition: case kMarketAxes:
-        case kMarketClubs: case kMarketDistanceWeapons: case kMarketSwords:
-        case kMarketWandsRods: case kMarketQuiver: case kMarketFistWeapons:
-            return true;
-        default:
-            return false;
+        if (!dup) {
+            out_tokens[out_count++] = hash;
+        }
     }
 }
 
@@ -154,9 +150,10 @@ void tokenizeAsciiName(std::string_view name,
         case kMarketBoots:           return ItemSubClass::Boots;
         case kMarketShields:
         case kMarketQuiver:          return ItemSubClass::Shield;
-        case kMarketAxes: case kMarketClubs:
-        case kMarketSwords: case kMarketFistWeapons:
-                                     return ItemSubClass::MeleeWeapon;
+        case kMarketAxes:
+        case kMarketClubs:
+        case kMarketSwords:
+        case kMarketFistWeapons:     return ItemSubClass::MeleeWeapon;
         case kMarketDistanceWeapons: return ItemSubClass::RangedWeapon;
         case kMarketWandsRods:       return ItemSubClass::WandRod;
         case kMarketAmulets:
@@ -174,9 +171,17 @@ void tokenizeAsciiName(std::string_view name,
     return sc == ItemSubClass::Helmet || sc == ItemSubClass::BodyArmor ||
            sc == ItemSubClass::Legs || sc == ItemSubClass::Boots;
 }
+
 [[nodiscard]] constexpr bool isWeaponSubClass(ItemSubClass sc) noexcept {
     return sc == ItemSubClass::MeleeWeapon || sc == ItemSubClass::RangedWeapon ||
            sc == ItemSubClass::WandRod;
+}
+
+[[nodiscard]] constexpr bool isEquipmentMarketCategory(uint8_t cat) noexcept {
+    const ItemSubClass sc = subClassFromMarketCategory(cat);
+    return isWearableArmorSubClass(sc) || isWeaponSubClass(sc) ||
+           sc == ItemSubClass::Shield || sc == ItemSubClass::Jewelry ||
+           sc == ItemSubClass::Ammo;
 }
 [[nodiscard]] constexpr bool isStorageContainerArchetype(ItemArchetype a) noexcept {
     return a == ItemArchetype::WorldContainer || a == ItemArchetype::CarryContainer;

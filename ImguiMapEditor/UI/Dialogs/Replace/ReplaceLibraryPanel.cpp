@@ -22,31 +22,17 @@ namespace {
 namespace SC = SemanticColors;
 namespace BH = Brushes::Helpers;
 
-[[nodiscard]] uint64_t hashItemIdsQuick(std::span<const uint16_t> ids) noexcept {
-  uint64_t h = 14695981039346656037ULL ^ ids.size();
-  h *= 1099511628211ULL;
-  if (ids.empty()) {
-    return h;
-  }
-  const size_t step =
-      ids.size() <= 32u ? 1u : std::max<size_t>(1u, ids.size() / 32u);
-  for (size_t i = 0u; i < ids.size(); i += step) {
-    h = (h ^ ids[i]) * 1099511628211ULL;
-  }
-  return (h ^ ids.back()) * 1099511628211ULL;
-}
-
-void resolveScopedBrushes(const Brushes::BrushRegistry *registry,
-                          std::span<const Core::BrushId> brush_ids,
-                          std::vector<const Brushes::IBrush *> &out) {
+void collectValidScopedBrushIds(const Brushes::BrushRegistry *registry,
+                                std::span<const Core::BrushId> brush_ids,
+                                std::vector<Core::BrushId> &out) {
   out.clear();
   if (!registry || brush_ids.empty()) {
     return;
   }
   out.reserve(brush_ids.size());
   for (const Core::BrushId bid : brush_ids) {
-    if (const Brushes::IBrush *b = registry->getBrushById(bid)) {
-      out.push_back(b);
+    if (bid != Core::InvalidBrushId && registry->getBrushById(bid) != nullptr) {
+      out.push_back(bid);
     }
   }
 }
@@ -54,13 +40,13 @@ void resolveScopedBrushes(const Brushes::BrushRegistry *registry,
 } // namespace
 
 void ReplaceLibraryPanel::ScopedBrushPaneState::clearBrushes() noexcept {
-  resolved_brushes.clear();
-  selected_brush = nullptr;
-  last_related_brush = nullptr;
+  valid_brush_ids.clear();
+  selected_brush_id = Core::InvalidBrushId;
+  last_related_brush_id = Core::InvalidBrushId;
   related_item_ids.clear();
-  last_scope_items_ptr = nullptr;
+  last_scope_items_epoch = 0u;
   last_scope_items_size = 0u;
-  last_scope_items_hash = 0u;
+  last_brush_epoch = 0u;
   brushes_grid.reset();
   related_grid.reset();
 }
@@ -87,12 +73,12 @@ void ReplaceLibraryPanel::clearBrushReferences() noexcept {
   catalog_cache_.clear();
   last_brush_registry_ = nullptr;
   last_brush_epoch_ = 0u;
-  cached_brushes_.clear();
-  for (auto &bucket : category_buckets_) {
+  cached_brush_ids_.clear();
+  for (auto &bucket : category_bucket_ids_) {
     bucket.clear();
   }
   selected_category_ = -1;
-  selected_brush_ = nullptr;
+  selected_brush_id_ = Core::InvalidBrushId;
   related_item_ids_.clear();
   items_grid_.reset();
   brushes_grid_.reset();
@@ -143,33 +129,40 @@ void ReplaceLibraryPanel::syncSettingsFromToolbar(
 
 void ReplaceLibraryPanel::syncBrushCatalogIfNeeded(
     const ReplaceDialogRenderContext &ctx) {
-  if (ctx.brush_registry == last_brush_registry_ &&
+  if (static_cast<const void *>(ctx.brush_registry) == last_brush_registry_ &&
       ctx.brush_epoch == last_brush_epoch_) {
     return;
   }
 
-  last_brush_registry_ = ctx.brush_registry;
+  last_brush_registry_ = static_cast<const void *>(ctx.brush_registry);
   last_brush_epoch_ = ctx.brush_epoch;
-  cached_brushes_.clear();
-  for (auto &bucket : category_buckets_) {
+  cached_brush_ids_.clear();
+  for (auto &bucket : category_bucket_ids_) {
     bucket.clear();
   }
 
   if (!ctx.brush_registry) {
     selected_category_ = -1;
-    selected_brush_ = nullptr;
+    selected_brush_id_ = Core::InvalidBrushId;
     related_item_ids_.clear();
     return;
   }
 
   const auto all = ctx.brush_registry->getAllBrushes();
-  cached_brushes_.reserve(all.size());
-  std::unordered_set<const Brushes::IBrush *> seen;
-  seen.reserve(all.size());
+  std::vector<const Brushes::IBrush *> sorted_all;
+  sorted_all.reserve(all.size());
+  std::array<std::vector<const Brushes::IBrush *>, kBrushBucketCount>
+      sorted_buckets{};
+  std::unordered_set<Core::BrushId> seen_ids;
+  seen_ids.reserve(all.size());
 
-  // Key strictly by const IBrush* (never deduplicate by lookId - D12/Q15 fix).
+  // Key strictly by BrushId so distinct brushes sharing a lookId stay distinct.
   for (const Brushes::IBrush *brush : all) {
     if (!BH::isUsableCatalogBrush(brush, true)) {
+      continue;
+    }
+    const Core::BrushId bid = ctx.brush_registry->getBrushId(brush);
+    if (bid == Core::InvalidBrushId) {
       continue;
     }
     const int bucket_idx = BH::brushCatalogBucketIndex(brush, true);
@@ -177,41 +170,58 @@ void ReplaceLibraryPanel::syncBrushCatalogIfNeeded(
         static_cast<size_t>(bucket_idx) >= kBrushBucketCount) {
       continue;
     }
-    if (seen.insert(brush).second) {
-      cached_brushes_.push_back(brush);
-      category_buckets_[static_cast<size_t>(bucket_idx)].push_back(brush);
+    if (seen_ids.insert(bid).second) {
+      sorted_all.push_back(brush);
+      sorted_buckets[static_cast<size_t>(bucket_idx)].push_back(brush);
     }
   }
 
-  std::stable_sort(cached_brushes_.begin(), cached_brushes_.end(),
+  std::stable_sort(sorted_all.begin(), sorted_all.end(),
                    BH::compareCatalogBrushesCanonical);
-  for (auto &bucket : category_buckets_) {
-    std::stable_sort(bucket.begin(), bucket.end(),
+  cached_brush_ids_.reserve(sorted_all.size());
+  for (const Brushes::IBrush *brush : sorted_all) {
+    cached_brush_ids_.push_back(ctx.brush_registry->getBrushId(brush));
+  }
+
+  for (size_t i = 0u; i < kBrushBucketCount; ++i) {
+    auto &bucket_ptrs = sorted_buckets[i];
+    std::stable_sort(bucket_ptrs.begin(), bucket_ptrs.end(),
                      BH::compareCatalogBrushesWithinBucket);
+    auto &bucket_ids = category_bucket_ids_[i];
+    bucket_ids.reserve(bucket_ptrs.size());
+    for (const Brushes::IBrush *brush : bucket_ptrs) {
+      bucket_ids.push_back(ctx.brush_registry->getBrushId(brush));
+    }
   }
 
   if (selected_category_ >= 0 &&
       (static_cast<size_t>(selected_category_) >= kBrushBucketCount ||
-       category_buckets_[static_cast<size_t>(selected_category_)].empty())) {
+       category_bucket_ids_[static_cast<size_t>(selected_category_)].empty())) {
     selected_category_ = -1;
   }
 
-  if (selected_brush_ && !seen.contains(selected_brush_)) {
-    selected_brush_ = nullptr;
+  if (selected_brush_id_ != Core::InvalidBrushId &&
+      !seen_ids.contains(selected_brush_id_)) {
+    selected_brush_id_ = Core::InvalidBrushId;
     related_item_ids_.clear();
-  } else if (selected_brush_) {
-    rebuildRelatedItemsForSelectedBrush();
+  } else if (selected_brush_id_ != Core::InvalidBrushId) {
+    rebuildRelatedItemsForSelectedBrush(ctx.brush_registry);
   }
 }
 
-void ReplaceLibraryPanel::rebuildRelatedItemsForSelectedBrush() {
-  collectBrushOwnedItemIds(selected_brush_, {}, related_item_ids_);
+void ReplaceLibraryPanel::rebuildRelatedItemsForSelectedBrush(
+    const Brushes::BrushRegistry *registry) {
+  const Brushes::IBrush *brush =
+      (registry && selected_brush_id_ != Core::InvalidBrushId)
+          ? registry->getBrushById(selected_brush_id_)
+          : nullptr;
+  collectBrushOwnedItemIds(brush, {}, related_item_ids_);
 }
 
-void ReplaceLibraryPanel::renderItemsTab(const ReplaceDialogRenderContext &ctx,
-                                         ReplaceDialogViewSettings &settings,
-                                         bool *settings_dirty_out,
-                                         ReplaceActionList &actions_out) {
+void ReplaceLibraryPanel::renderItemsTab(
+    const ReplaceDialogRenderContext &ctx, ReplaceDialogViewSettings &settings,
+    bool *settings_dirty_out, std::optional<size_t> selected_rule_row,
+    ReplaceActionList &actions_out) {
   catalog_cache_.syncSourceIfNeeded({
       .clientData = ctx.client_data,
       .technicalItems = ctx.technical_items,
@@ -262,7 +272,8 @@ void ReplaceLibraryPanel::renderItemsTab(const ReplaceDialogRenderContext &ctx,
   uint16_t clicked = 0u;
   items_grid_.renderItems("##LibraryItemsGrid", ctx, toolbar_, visible_ids,
                           true, "No client items loaded.", &clicked,
-                          &actions_out);
+                          &actions_out,
+                          GridActionContext::librarySources(selected_rule_row));
   if (clicked != 0u) {
     actions_out.push_back(SelectSuggestionSourceAction{clicked});
   }
@@ -270,17 +281,18 @@ void ReplaceLibraryPanel::renderItemsTab(const ReplaceDialogRenderContext &ctx,
 
 void ReplaceLibraryPanel::renderBrushesTab(
     const ReplaceDialogRenderContext &ctx, ReplaceDialogViewSettings &settings,
-    bool *settings_dirty_out, ReplaceActionList &actions_out) {
+    bool *settings_dirty_out, std::optional<size_t> selected_rule_row,
+    ReplaceActionList &actions_out) {
   syncBrushCatalogIfNeeded(ctx);
   ReplaceBrushSplitPane::renderCategoryDropdown(
-      selected_category_, cached_brushes_.size(), category_buckets_);
+      selected_category_, cached_brush_ids_.size(), category_bucket_ids_);
 
-  const std::span<const Brushes::IBrush *const> active_brushes =
+  const std::span<const Core::BrushId> active_brush_ids =
       (selected_category_ >= 0 &&
        static_cast<size_t>(selected_category_) < kBrushBucketCount)
-          ? std::span<const Brushes::IBrush *const>(
-                category_buckets_[static_cast<size_t>(selected_category_)])
-          : std::span<const Brushes::IBrush *const>(cached_brushes_);
+          ? std::span<const Core::BrushId>(
+                category_bucket_ids_[static_cast<size_t>(selected_category_)])
+          : std::span<const Core::BrushId>(cached_brush_ids_);
 
   const std::string_view q =
       MapEditor::Utils::trimAsciiWhitespace(toolbar_.filterText());
@@ -304,7 +316,7 @@ void ReplaceLibraryPanel::renderBrushesTab(
     reset_lbl = "Search All Brushes";
   }
 
-  const Brushes::IBrush *prev_selected = selected_brush_;
+  const Core::BrushId prev_selected = selected_brush_id_;
   brush_split_pane_.render(
       {.id_prefix = "all_brushes_split",
        .ctx = &ctx,
@@ -313,20 +325,22 @@ void ReplaceLibraryPanel::renderBrushesTab(
        .settings_dirty_out = settings_dirty_out,
        .brushes_grid = &brushes_grid_,
        .related_grid = &related_grid_,
-       .brushes = active_brushes,
-       .selected_brush_in_out = &selected_brush_,
+       .brush_ids = active_brush_ids,
+       .selected_brush_id_in_out = &selected_brush_id_,
        .related_item_ids = related_item_ids_,
        .drag_scope_filter_sorted = {},
        .empty_brushes_msg = empty_msg,
        .empty_related_msg =
-           selected_brush_ ? "Selected brush has no related items."
-                           : "Select a brush above to inspect related items.",
+           selected_brush_id_ != Core::InvalidBrushId
+               ? "Selected brush has no related items."
+               : "Select a brush above to inspect related items.",
+       .selected_rule_row = selected_rule_row,
        .reset_category_clicked_out = reset_ptr,
        .reset_category_label = reset_lbl},
       actions_out);
 
-  if (selected_brush_ != prev_selected) {
-    rebuildRelatedItemsForSelectedBrush();
+  if (selected_brush_id_ != prev_selected) {
+    rebuildRelatedItemsForSelectedBrush(ctx.brush_registry);
   }
   if (reset_to_all) {
     selected_category_ = -1;
@@ -337,98 +351,89 @@ void ReplaceLibraryPanel::renderScopedTab(
     const char *id_prefix, std::string_view scope_name,
     bool show_refresh_button, const ReplaceDialogRenderContext &ctx,
     ReplaceDialogViewSettings &settings, bool *settings_dirty_out,
-    std::span<const uint16_t> scope_items,
+    std::optional<size_t> selected_rule_row,
+    std::span<const uint16_t> scope_items, uint64_t scope_items_epoch,
     std::span<const Core::BrushId> scope_brush_ids, ScopedBrushPaneState &pane,
     std::string_view empty_items_msg, std::string_view empty_brushes_msg,
     ReplaceActionList &actions_out) {
-  resolveScopedBrushes(ctx.brush_registry, scope_brush_ids,
-                       pane.resolved_brushes);
-  if (pane.selected_brush &&
-      std::find(pane.resolved_brushes.begin(), pane.resolved_brushes.end(),
-                pane.selected_brush) == pane.resolved_brushes.end()) {
-    pane.selected_brush = nullptr;
-    pane.last_related_brush = nullptr;
+  collectValidScopedBrushIds(ctx.brush_registry, scope_brush_ids,
+                             pane.valid_brush_ids);
+  if (pane.selected_brush_id != Core::InvalidBrushId &&
+      std::find(pane.valid_brush_ids.begin(), pane.valid_brush_ids.end(),
+                pane.selected_brush_id) == pane.valid_brush_ids.end()) {
+    pane.selected_brush_id = Core::InvalidBrushId;
+    pane.last_related_brush_id = Core::InvalidBrushId;
     pane.related_item_ids.clear();
   }
 
-  const uint64_t scope_hash = hashItemIdsQuick(scope_items);
-  if (pane.selected_brush != pane.last_related_brush ||
-      pane.last_scope_items_ptr != scope_items.data() ||
+  if (pane.selected_brush_id != pane.last_related_brush_id ||
+      pane.last_scope_items_epoch != scope_items_epoch ||
       pane.last_scope_items_size != scope_items.size() ||
-      pane.last_scope_items_hash != scope_hash) {
-    pane.last_related_brush = pane.selected_brush;
-    pane.last_scope_items_ptr = scope_items.data();
+      pane.last_brush_epoch != ctx.brush_epoch) {
+    pane.last_related_brush_id = pane.selected_brush_id;
+    pane.last_scope_items_epoch = scope_items_epoch;
     pane.last_scope_items_size = scope_items.size();
-    pane.last_scope_items_hash = scope_hash;
-    collectBrushOwnedItemIds(pane.selected_brush, scope_items,
-                             pane.related_item_ids);
+    pane.last_brush_epoch = ctx.brush_epoch;
+    const Brushes::IBrush *resolved =
+        (pane.selected_brush_id != Core::InvalidBrushId && ctx.brush_registry)
+            ? ctx.brush_registry->getBrushById(pane.selected_brush_id)
+            : nullptr;
+    collectBrushOwnedItemIds(resolved, scope_items, pane.related_item_ids);
   }
 
   const float frame_h = ImGui::GetFrameHeight();
+  const float line_start_x = ImGui::GetCursorPosX();
   const float avail_w = ImGui::GetContentRegionAvail().x;
-  const float row_right_x = ImGui::GetCursorPosX() + avail_w;
+  const float row_right_x = line_start_x + avail_w;
   bool brushes_active = (pane.sub_tab == ScopeSubTab::Brushes);
   ReplaceBrushSplitPane::renderScopeSubTabPill(
       id_prefix, brushes_active, scope_items.size(),
-      pane.resolved_brushes.size(), scope_name, avail_w >= 230.0f, frame_h);
+      pane.valid_brush_ids.size(), scope_name, avail_w >= 230.0f, frame_h);
   pane.sub_tab = brushes_active ? ScopeSubTab::Brushes : ScopeSubTab::Items;
 
-  const float right_w =
-      show_refresh_button ? (frame_h * 2.0f + 4.0f) : frame_h;
-  const float target_x = row_right_x - right_w;
-  const float prev_right_x =
-      ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
-  if (target_x >= prev_right_x + 4.0f) {
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(target_x);
-  } else {
-    ImGui::SameLine(0.0f, 4.0f);
-  }
-
-  ImGui::PushID(id_prefix);
-  if (show_refresh_button) {
-    if (Utils::RenderSquareIconButton("refresh_scope", ICON_FA_ARROWS_ROTATE,
-                                      "Refresh items and brushes in viewport",
-                                      false, false, SC::INFO, frame_h)) {
-      actions_out.push_back(RefreshViewportLibraryAction{});
-    }
-    ImGui::SameLine(0.0f, 4.0f);
-  }
-
-  if (pane.sub_tab == ScopeSubTab::Items) {
-    std::array<char, 80> add_tip{};
-    *std::format_to_n(add_tip.data(), add_tip.size() - 1u,
-                      "Add all {} items as rules", scope_name)
-         .out = '\0';
-    if (Utils::RenderSquareIconButton("add_all_scope", ICON_FA_SQUARE_PLUS,
-                                      add_tip.data(), false,
-                                      scope_items.empty(), SC::INFO, frame_h)) {
-      actions_out.push_back(AddAllLibraryItemsAsRulesAction{
-          std::vector<uint16_t>(scope_items.begin(), scope_items.end())});
-    }
-  } else {
-    std::array<char, 96> add_tip{};
-    if (pane.selected_brush && !pane.related_item_ids.empty()) {
-      *std::format_to_n(add_tip.data(), add_tip.size() - 1u,
-                        "Add {} {} of '{}' in {} as rules",
-                        pane.related_item_ids.size(),
-                        pane.related_item_ids.size() == 1u ? "item" : "items",
-                        pane.selected_brush->getName(), scope_name)
-           .out = '\0';
+  const bool show_add_all_items = (pane.sub_tab == ScopeSubTab::Items);
+  const int action_btn_count =
+      (show_refresh_button ? 1 : 0) + (show_add_all_items ? 1 : 0);
+  if (action_btn_count > 0) {
+    const float right_w =
+        static_cast<float>(action_btn_count) * frame_h +
+        static_cast<float>(action_btn_count - 1) * 4.0f;
+    const float target_x = row_right_x - right_w;
+    const float prev_right_x =
+        ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x +
+        ImGui::GetScrollX();
+    if (target_x >= prev_right_x + 4.0f) {
+      ImGui::SameLine();
+      ImGui::SetCursorPosX(target_x);
     } else {
+      ImGui::SetCursorPosX(std::max(line_start_x, target_x));
+    }
+
+    ImGui::PushID(id_prefix);
+    if (show_refresh_button) {
+      if (Utils::RenderSquareIconButton("refresh_scope", ICON_FA_ARROWS_ROTATE,
+                                        "Refresh items and brushes in viewport",
+                                        false, false, SC::INFO, frame_h)) {
+        actions_out.push_back(RefreshViewportLibraryAction{});
+      }
+      if (show_add_all_items) {
+        ImGui::SameLine(0.0f, 4.0f);
+      }
+    }
+    if (show_add_all_items) {
+      std::array<char, 80> add_tip{};
       *std::format_to_n(add_tip.data(), add_tip.size() - 1u,
-                        "Select a brush to add its {} items as rules",
-                        scope_name)
+                        "Add all {} items as rules", scope_name)
            .out = '\0';
+      if (Utils::RenderSquareIconButton(
+              "add_all_scope", ICON_FA_SQUARE_PLUS, add_tip.data(), false,
+              scope_items.empty(), SC::INFO, frame_h)) {
+        actions_out.push_back(AddAllLibraryItemsAsRulesAction{
+            std::vector<uint16_t>(scope_items.begin(), scope_items.end())});
+      }
     }
-    if (Utils::RenderSquareIconButton("add_brush_scope_items",
-                                      ICON_FA_SQUARE_PLUS, add_tip.data(),
-                                      false, pane.related_item_ids.empty(),
-                                      SC::INFO, frame_h)) {
-      actions_out.push_back(AddRuleSourcesAction{pane.related_item_ids});
-    }
+    ImGui::PopID();
   }
-  ImGui::PopID();
 
   if (pane.sub_tab == ScopeSubTab::Items) {
     uint16_t clicked = 0u;
@@ -436,15 +441,18 @@ void ReplaceLibraryPanel::renderScopedTab(
     *std::format_to_n(grid_id.data(), grid_id.size() - 1u, "##{}ItemsGrid",
                       id_prefix)
          .out = '\0';
-    pane.items_grid.renderItems(grid_id.data(), ctx, toolbar_, scope_items,
-                                true, empty_items_msg, &clicked, &actions_out);
+    pane.items_grid.renderItems(
+        grid_id.data(), ctx, toolbar_, scope_items, true, empty_items_msg,
+        &clicked, &actions_out,
+        GridActionContext::librarySources(selected_rule_row),
+        scope_items_epoch);
     if (clicked != 0u) {
       actions_out.push_back(SelectSuggestionSourceAction{clicked});
     }
   } else {
-    const Brushes::IBrush *prev = pane.selected_brush;
+    const Core::BrushId prev = pane.selected_brush_id;
     std::array<char, 96> empty_rel{};
-    if (pane.selected_brush) {
+    if (pane.selected_brush_id != Core::InvalidBrushId) {
       *std::format_to_n(empty_rel.data(), empty_rel.size() - 1u,
                         "Selected brush has no items in {}.", scope_name)
            .out = '\0';
@@ -462,17 +470,21 @@ void ReplaceLibraryPanel::renderScopedTab(
          .settings_dirty_out = settings_dirty_out,
          .brushes_grid = &pane.brushes_grid,
          .related_grid = &pane.related_grid,
-         .brushes = pane.resolved_brushes,
-         .selected_brush_in_out = &pane.selected_brush,
+         .brush_ids = pane.valid_brush_ids,
+         .selected_brush_id_in_out = &pane.selected_brush_id,
          .related_item_ids = pane.related_item_ids,
          .drag_scope_filter_sorted = scope_items,
          .empty_brushes_msg = empty_brushes_msg,
-         .empty_related_msg = empty_rel.data()},
+         .empty_related_msg = empty_rel.data(),
+         .selected_rule_row = selected_rule_row},
         actions_out);
-    if (pane.selected_brush != prev) {
-      pane.last_related_brush = pane.selected_brush;
-      collectBrushOwnedItemIds(pane.selected_brush, scope_items,
-                               pane.related_item_ids);
+    if (pane.selected_brush_id != prev) {
+      pane.last_related_brush_id = pane.selected_brush_id;
+      const Brushes::IBrush *resolved =
+          (pane.selected_brush_id != Core::InvalidBrushId && ctx.brush_registry)
+              ? ctx.brush_registry->getBrushById(pane.selected_brush_id)
+              : nullptr;
+      collectBrushOwnedItemIds(resolved, scope_items, pane.related_item_ids);
     }
   }
 }
@@ -480,6 +492,7 @@ void ReplaceLibraryPanel::renderScopedTab(
 void ReplaceLibraryPanel::render(const ReplaceDialogRenderContext &ctx,
                                  ReplaceDialogViewSettings &settings,
                                  bool *settings_dirty_out,
+                                 std::optional<size_t> selected_rule_row,
                                  ReplaceActionList &actions_out) {
   syncToolbarFromSettings(settings);
 
@@ -500,12 +513,14 @@ void ReplaceLibraryPanel::render(const ReplaceDialogRenderContext &ctx,
 
   if (ImGui::BeginTabBar("##ReplaceLibraryTabs")) {
     if (ImGui::BeginTabItem("Items")) {
-      renderItemsTab(ctx, settings, settings_dirty_out, actions_out);
+      renderItemsTab(ctx, settings, settings_dirty_out, selected_rule_row,
+                     actions_out);
       ImGui::EndTabItem();
     }
 
     if (ImGui::BeginTabItem("Brushes")) {
-      renderBrushesTab(ctx, settings, settings_dirty_out, actions_out);
+      renderBrushesTab(ctx, settings, settings_dirty_out, selected_rule_row,
+                       actions_out);
       ImGui::EndTabItem();
     }
 
@@ -516,7 +531,8 @@ void ReplaceLibraryPanel::render(const ReplaceDialogRenderContext &ctx,
       }
       renderScopedTab(
           "viewport_scope", "viewport", true, ctx, settings, settings_dirty_out,
-          ctx.viewport_items, ctx.viewport_brushes, viewport_pane_,
+          selected_rule_row, ctx.viewport_items, ctx.viewport_items_epoch,
+          ctx.viewport_brushes, viewport_pane_,
           "No items found in viewport. Click Refresh to rescan.",
           "No brushes found in viewport. Click Refresh to rescan.",
           actions_out);
@@ -526,8 +542,9 @@ void ReplaceLibraryPanel::render(const ReplaceDialogRenderContext &ctx,
     if (ImGui::BeginTabItem("Selection")) {
       renderScopedTab(
           "selection_scope", "selection", false, ctx, settings,
-          settings_dirty_out, ctx.selection_items, ctx.selection_brushes,
-          selection_pane_, "No items in current map selection.",
+          settings_dirty_out, selected_rule_row, ctx.selection_items,
+          ctx.selection_items_epoch, ctx.selection_brushes, selection_pane_,
+          "No items in current map selection.",
           "No brushes in current map selection.", actions_out);
       ImGui::EndTabItem();
     }

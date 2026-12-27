@@ -5,8 +5,10 @@
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "IO/AtomicFile.h"
+#include "Services/Replace/ReplacePlanCoordinator.h"
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Replace/ReplaceRulesStore.h"
+#include "Services/Replace/ReplaceSessionState.h"
 #include "Services/Replace/RuleModel.h"
 #include "Services/Replace/VisualSimilarityService.h"
 
@@ -20,7 +22,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -49,6 +53,7 @@ class SelectionService;
 namespace Controllers {
 
 using SessionID = uint64_t;
+using SmartSuggestionsCache = Services::Replace::SmartSuggestionsCache;
 
 /**
  * Lightweight, non-owning snapshot of a session's replace-relevant state,
@@ -76,31 +81,20 @@ struct ReplaceSessionBinding {
 
 using ReplaceSessionResolver = std::function<ReplaceSessionBinding(SessionID)>;
 
-struct SmartSuggestionsCache {
-  uint16_t source_item_id = 0u;
-  std::vector<Domain::Replace::SimilarItemMatch> oklab_hybrid;
-  size_t last_rerank_gate_count = 0u;
-  bool populated = false;
-
-  void clear() noexcept {
-    source_item_id = 0u;
-    oklab_hybrid.clear();
-    last_rerank_gate_count = 0u;
-    populated = false;
-  }
-};
-
 /**
- * Headless session coordinator for Advanced Replace Tool, unified OKLab Hybrid
- * V2 Smart Suggestions, P01 Live Telemetry, P04 Non-Destructive Live Preview,
- * P09 Background Indexing/Cancellation, and P10 Auto-Match / Post-Borderize.
+ * Headless session coordinator for the Advanced Replace Tool: rule state,
+ * unified OKLab Smart Suggestions, live dry-run telemetry, non-destructive
+ * live preview, background visual indexing, and brush auto-matching.
  */
 class ReplaceController {
 public:
   using SessionID = MapEditor::Controllers::SessionID;
   using SessionResolver = ReplaceSessionResolver;
+  using TelemetryCacheKey = Services::Replace::TelemetryCacheKey;
+  using PreviewCacheKey = Services::Replace::PreviewCacheKey;
+  using SessionState = Services::Replace::ReplaceSessionState;
   using ConfirmExecuteCallback =
-      std::function<void(std::string title, std::string message)>;
+      std::function<void(SessionID, std::string title, std::string message)>;
   using AutoMatchFeedbackCallback =
       std::function<void(std::string title, std::string message,
                          bool has_warnings)>;
@@ -108,80 +102,6 @@ public:
   static constexpr std::chrono::milliseconds kFirstFrameBudget{28};
   static constexpr std::chrono::milliseconds kContinuationBudget{12};
   static constexpr std::chrono::milliseconds kDefaultDryRunDebounce{250};
-
-  struct TelemetryCacheKey {
-    uint64_t rules_revision = 0;
-    uint64_t map_revision = 0;
-    uint64_t map_mutation_epoch = 0;
-    Domain::Replace::ReplaceScope scope =
-        Domain::Replace::ReplaceScope::Viewport;
-    uint64_t selection_epoch = 0;
-    Domain::Replace::ViewportRegion viewport{};
-    bool valid = false;
-
-    [[nodiscard]] bool operator==(const TelemetryCacheKey &) const = default;
-  };
-
-  struct PreviewCacheKey {
-    uint64_t rules_revision = 0;
-    uint64_t map_revision = 0;
-    uint64_t map_mutation_epoch = 0;
-    Domain::Replace::ReplaceScope scope =
-        Domain::Replace::ReplaceScope::Viewport;
-    uint64_t preview_seed = 0;
-    uint64_t selection_epoch = 0;
-    Domain::Replace::ViewportRegion viewport{};
-    bool valid = false;
-
-    [[nodiscard]] bool operator==(const PreviewCacheKey &) const = default;
-  };
-
-  struct SessionState {
-    Services::Replace::RuleModel rule_model;
-    Domain::Replace::ReplaceScope scope =
-        Domain::Replace::ReplaceScope::Viewport;
-    bool scope_initialized = false;
-    std::string active_rule_set_name;
-    bool rules_dirty = false;
-    bool rules_just_saved = false;
-    bool window_open = false;
-    uint16_t selected_suggestion_item_id = 0u;
-    std::vector<uint16_t> viewport_items;
-    std::vector<Core::BrushId> viewport_brushes;
-    std::vector<uint16_t> selection_items;
-    std::vector<Core::BrushId> selection_brushes;
-    bool viewport_items_loaded = false;
-    bool selection_items_dirty = true;
-    uint64_t viewport_brush_epoch = 0ULL;
-    uint64_t selection_brush_epoch = 0ULL;
-
-    SmartSuggestionsCache suggestions;
-    Domain::Replace::OklabTuningParams oklab_tuning{};
-
-    // P01 Dry-Run Telemetry
-    std::vector<Domain::Replace::RuleRowTelemetry> row_telemetry;
-
-    // P04 Non-Destructive Live Preview (read-only snapshot; never mutates map)
-    bool live_preview_enabled = false;
-    bool preview_hold_before = false;
-    uint64_t preview_seed = 0ULL;
-    Domain::Replace::ReplacePreviewSnapshot preview_snapshot;
-
-    // P10 Auto-Match & Post-Borderize
-    bool post_borderize = false;
-    Domain::Replace::AutoMatchOptions auto_match_options{};
-
-    // Internal cache/invalidation bookkeeping
-    uint64_t selection_epoch = 0ULL;
-    uint64_t observed_rules_revision = 0ULL;
-    const Domain::ItemDefinitionStore *diag_item_store = nullptr;
-    uint64_t diag_catalog_epoch = 0ULL;
-    bool dry_run_dirty = true;
-    std::chrono::steady_clock::time_point dry_run_dirty_since{};
-    TelemetryCacheKey telemetry_cache_key{};
-    TelemetryCacheKey pending_telemetry_key{};
-    PreviewCacheKey preview_cache_key{};
-  };
 
   explicit ReplaceController(
       SessionResolver session_resolver,
@@ -240,14 +160,123 @@ public:
   bool requestExecute(SessionID session_id);
   void cancelActivePlan();
   Domain::Replace::ReplaceApplyResult confirmPendingExecute();
-  void dismissPendingExecute() noexcept { pending_plan_.reset(); }
-
-  // === Rule Model & Session Mutations ===
-
-  Services::Replace::RuleModel &getRuleModelMut(SessionID session_id) {
-    return getOrCreateSession(session_id).rule_model;
+  void dismissPendingExecute() noexcept {
+    plan_coordinator_.dismissPendingExecute();
   }
-  void notifyRulesMutated(SessionID session_id);
+
+  // === Rule Mutations & Queries ===
+
+  size_t addRulesWithSources(SessionID session_id,
+                             std::span<const uint16_t> item_ids) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.addRulesWithSources(item_ids);
+    });
+  }
+  Services::Replace::ExternalDropResult
+  applyExternalDrop(SessionID session_id,
+                    const Services::Replace::ExternalDropRequest &request) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.applyExternalDrop(request);
+    });
+  }
+  bool moveRuleCell(SessionID session_id,
+                    const Services::Replace::CellMoveRequest &request) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.moveCell(request);
+    });
+  }
+  bool removeRuleCell(SessionID session_id, size_t row,
+                      Services::Replace::CellColumn column, size_t index) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return column == Services::Replace::CellColumn::Source
+                 ? rm.removeSource(row, index)
+                 : rm.removeTarget(row, index);
+    });
+  }
+  bool removeRule(SessionID session_id, size_t row) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.removeRule(row);
+    });
+  }
+  std::optional<size_t> duplicateRuleRow(SessionID session_id, size_t row) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.duplicateRow(row);
+    });
+  }
+  bool cycleRuleAction(SessionID session_id, size_t row) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.cycleRuleAction(row);
+    });
+  }
+  bool setRuleAction(SessionID session_id, size_t row,
+                     Domain::Replace::RuleAction action, bool remove = false) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.setRuleAction(row, action, remove);
+    });
+  }
+  bool toggleRuleRemoval(SessionID session_id, size_t row) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.toggleRuleRemoval(row);
+    });
+  }
+  bool addTargetsToRule(SessionID session_id, size_t row,
+                        std::span<const uint16_t> item_ids) {
+    return applyExternalDrop(
+               session_id,
+               Services::Replace::ExternalDropRequest{
+                   .zone = Services::Replace::DropZone::Target,
+                   .row = row,
+                   .replace_target_index = std::nullopt,
+                   .item_ids = item_ids,
+               })
+        .mutated;
+  }
+  void pushRuleUndoSnapshot(SessionID session_id) {
+    getOrCreateSession(session_id).rule_model.pushUndoSnapshot();
+  }
+  bool setTargetProbabilities(SessionID session_id, size_t row,
+                              std::span<const int32_t> probabilities) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.setTargetProbabilities(row, probabilities);
+    });
+  }
+  bool setTargetProbabilitiesWithoutUndo(
+      SessionID session_id, size_t row,
+      std::span<const int32_t> probabilities) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.setTargetProbabilitiesWithoutUndo(row, probabilities);
+    });
+  }
+  bool distributeEvenly(SessionID session_id, size_t row,
+                        std::span<const uint8_t> locked_flags = {}) {
+    return mutateRules(session_id, [&](Services::Replace::RuleModel &rm) {
+      return rm.distributeEvenly(row, locked_flags);
+    });
+  }
+  bool applyBrushWeights(SessionID session_id, size_t row);
+  bool undoRules(SessionID session_id) {
+    return mutateRules(
+        session_id, [](Services::Replace::RuleModel &rm) { return rm.undo(); });
+  }
+  bool redoRules(SessionID session_id) {
+    return mutateRules(
+        session_id, [](Services::Replace::RuleModel &rm) { return rm.redo(); });
+  }
+  bool clearAllRules(SessionID session_id) {
+    return mutateRules(session_id, [](Services::Replace::RuleModel &rm) {
+      if (rm.getRuleCount() == 0u) {
+        return false;
+      }
+      rm.clear();
+      return true;
+    });
+  }
+  [[nodiscard]] bool hasCompleteRule(SessionID session_id) const noexcept {
+    const SessionState *s = findSessionState(session_id);
+    return s != nullptr && s->hasCompleteRule();
+  }
+
+  // === Session Controls ===
 
   void setScope(SessionID session_id, Domain::Replace::ReplaceScope scope);
   void refreshViewportItems(SessionID session_id);
@@ -257,14 +286,16 @@ public:
                             const Domain::Replace::OklabTuningParams &params);
   void triggerManualDryRunCount(SessionID session_id);
 
-  // P04 Non-Destructive Live Preview Controls
-  void setLivePreviewEnabled(SessionID session_id, bool enabled);
+  void setLivePreviewEnabled(SessionID session_id, bool enabled) {
+    getOrCreateSession(session_id).setLivePreview(enabled);
+  }
   void setPreviewHoldBefore(SessionID session_id, bool hold_before) {
     getOrCreateSession(session_id).preview_hold_before = hold_before;
   }
-  uint64_t rerollPreviewSeed(SessionID session_id);
+  uint64_t rerollPreviewSeed(SessionID session_id) {
+    return getOrCreateSession(session_id).rerollPreviewSeed();
+  }
 
-  // P10 Auto-Match & Post-Borderize Controls
   void setPostBorderize(SessionID session_id, bool enabled) {
     getOrCreateSession(session_id).post_borderize = enabled;
   }
@@ -278,6 +309,10 @@ public:
   }
   Domain::Replace::AutoMatchReport runAutoMatch(
       SessionID session_id, const Brushes::IBrush &target_brush,
+      std::optional<Domain::Replace::AutoMatchOptions> options_override =
+          std::nullopt);
+  Domain::Replace::AutoMatchReport runAutoMatch(
+      SessionID session_id, Core::BrushId target_brush_id,
       std::optional<Domain::Replace::AutoMatchOptions> options_override =
           std::nullopt);
 
@@ -303,7 +338,7 @@ public:
     return rules_store_.findRuleSet(name);
   }
 
-  // === Lifecycle Hooks (All 6 Boundaries) ===
+  // === Lifecycle Hooks ===
 
   void onTabChanged(SessionID session_id);
   void onSessionDestroyed(SessionID session_id);
@@ -337,22 +372,22 @@ public:
     return focus_request_epoch_;
   }
   [[nodiscard]] bool isPlanRunning() const noexcept {
-    return plan_service_.isActive();
+    return plan_coordinator_.isPlanRunning();
   }
   [[nodiscard]] Services::Replace::ReplacePlanProgress
   getPlanProgress() const noexcept {
-    return plan_service_.getProgress();
+    return plan_coordinator_.getPlanProgress();
   }
   [[nodiscard]] Services::Replace::ReplacePlanState
   getPlanState() const noexcept {
-    return plan_service_.getState();
+    return plan_coordinator_.getPlanState();
   }
   [[nodiscard]] bool hasPendingConfirmation() const noexcept {
-    return pending_plan_.has_value();
+    return plan_coordinator_.hasPendingConfirmation();
   }
   [[nodiscard]] bool
   hasPendingConfirmationFor(SessionID session_id) const noexcept {
-    return pending_plan_.has_value() && pending_plan_->session_id == session_id;
+    return plan_coordinator_.hasPendingConfirmationFor(session_id);
   }
   [[nodiscard]] Domain::Replace::VisualIndexingProgress
   getVisualIndexingProgress() const noexcept {
@@ -388,10 +423,26 @@ public:
   }
 
 private:
-  struct PendingPlan {
-    SessionID session_id = 0;
-    Domain::Replace::ReplacePlan plan{};
-  };
+  template <typename Fn> auto mutateRules(SessionID session_id, Fn &&fn) {
+    SessionState &s = getOrCreateSession(session_id);
+    auto result = std::forward<Fn>(fn)(s.rule_model);
+    using R = std::decay_t<decltype(result)>;
+    bool mutated = false;
+    if constexpr (std::is_same_v<R, bool>) {
+      mutated = result;
+    } else if constexpr (std::is_same_v<R, size_t>) {
+      mutated = result > 0u;
+    } else if constexpr (std::is_same_v<
+                             R, Services::Replace::ExternalDropResult>) {
+      mutated = result.mutated;
+    } else {
+      mutated = result.has_value();
+    }
+    if (mutated) {
+      markRulesChangedInternal(session_id, s, resolveBinding(session_id), true);
+    }
+    return result;
+  }
 
   SessionState &getOrCreateSession(SessionID session_id);
   [[nodiscard]] ReplaceSessionBinding
@@ -402,20 +453,9 @@ private:
   [[nodiscard]] Services::Replace::VisualSimilarityContext
   buildVisualContext(const ReplaceSessionBinding &binding) const;
 
-  void syncStaticDiagnostics(SessionState &state,
-                             const ReplaceSessionBinding &binding,
-                             bool force = false);
   void markRulesChangedInternal(SessionID session_id, SessionState &state,
                                 const ReplaceSessionBinding &binding,
                                 bool mark_dirty);
-  void refreshSuggestionsInternal(SessionState &state,
-                                  const ReplaceSessionBinding &binding);
-  void refreshDryRunTelemetryInternal(
-      SessionState &state, const ReplaceSessionBinding &binding,
-      const Domain::Replace::ViewportRegion &viewport);
-  void updatePreviewSnapshotInternal(
-      SessionState &state, const ReplaceSessionBinding &binding,
-      const Domain::Replace::ViewportRegion &viewport);
   void stepActivePlan(std::chrono::microseconds budget);
   void processActiveSessionFrame(SessionID session_id, SessionState &state);
 
@@ -426,7 +466,7 @@ private:
 
   Services::Replace::ReplaceRulesStore rules_store_;
   Services::Replace::VisualSimilarityService visual_similarity_;
-  Services::Replace::ReplacePlanService plan_service_;
+  Services::Replace::ReplacePlanCoordinator plan_coordinator_;
   std::filesystem::path visual_cache_dir_;
   bool enable_visual_disk_cache_ = true;
 
@@ -436,10 +476,6 @@ private:
 
   std::unordered_map<SessionID, SessionState> sessions_;
   std::optional<SessionID> active_session_id_;
-  std::optional<SessionID> active_plan_session_id_;
-  const Domain::ChunkedMap *active_plan_map_ = nullptr;
-  bool active_plan_first_frame_ = true;
-  std::optional<PendingPlan> pending_plan_;
   uint64_t focus_request_epoch_ = 0ULL;
 };
 

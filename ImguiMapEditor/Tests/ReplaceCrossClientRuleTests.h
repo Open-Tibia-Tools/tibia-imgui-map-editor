@@ -10,81 +10,26 @@
 
 #include "Controllers/ReplaceController.h"
 #include "Core/INotificationSink.h"
-#include "Domain/ChunkedMap.h"
-#include "Domain/History/HistoryManager.h"
 #include "Domain/ItemDefinitionStore.h"
-#include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
-#include "Services/Selection/SelectionService.h"
+#include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestTempDir.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
-#include <stdexcept>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace MapEditor::Tests::ReplaceCrossClient {
 
 namespace Detail {
 
-inline void requireCheck(bool cond, const char *msg) {
-  if (!cond) {
-    throw std::runtime_error(msg);
-  }
-}
-
-class ToastRecorder final : public Core::INotificationSink {
-public:
-  struct Entry {
-    Core::NotificationLevel level;
-    std::string message;
-  };
-  void notify(Core::NotificationLevel level, std::string_view message,
-              int) override {
-    entries.push_back({level, std::string(message)});
-  }
-  void clear() noexcept { entries.clear(); }
-  [[nodiscard]] bool has(Core::NotificationLevel level,
-                         std::string_view sub) const {
-    return std::any_of(entries.begin(), entries.end(), [&](const Entry &e) {
-      return e.level == level && e.message.find(sub) != std::string::npos;
-    });
-  }
-  std::vector<Entry> entries;
-};
-
-inline Domain::ItemType makeItemDef(uint16_t sid, uint32_t cid) {
-  Domain::ItemType t;
-  t.server_id = sid;
-  t.client_id = cid;
-  return t;
-}
-
-struct SessionFixture {
-  Domain::ChunkedMap map;
-  Domain::History::HistoryManager history;
-  Services::Selection::SelectionService selection;
-
-  SessionFixture() { map.createNew(64, 64, 1098); }
-
-  Controllers::ReplaceSessionBinding
-  bind(const Domain::ItemDefinitionStore *store, bool has_otb) {
-    return Controllers::ReplaceSessionBinding{
-        .map = &map,
-        .item_store = store,
-        .history = &history,
-        .selection = &selection,
-        .has_otb = has_otb,
-        .catalog_epoch = 1,
-        .brush_epoch = 1,
-        .map_mutation_epoch = 1,
-    };
-  }
-};
+using ReplaceFixtures::FakeSession;
+using ReplaceFixtures::makeClientItemDef;
+using ReplaceFixtures::RecordingNotificationSink;
+using ReplaceFixtures::requireCheck;
+using ReplaceFixtures::setControllerRules;
 
 inline void testCrossClientPersistenceDisambiguationAndSiblings() {
   TestHarness::ScopedTempDir tmp("tme_replace_cross_client");
@@ -92,28 +37,32 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
 
   Domain::ItemDefinitionStore otb_store;
   otb_store.setItems({
-      makeItemDef(1296, 1783), // primary OTB SID for CID 1783
-      makeItemDef(1297, 1783), // second OTB SID sharing CID 1783
-      makeItemDef(12454, 11498),
-      makeItemDef(15000, 33333), // exists only in OTB client
+      makeClientItemDef(1296, 1783), // primary OTB SID for CID 1783
+      makeClientItemDef(1297, 1783), // second OTB SID sharing CID 1783
+      makeClientItemDef(12454, 11498),
+      makeClientItemDef(15000, 33333), // exists only in OTB client
   });
 
   Domain::ItemDefinitionStore proto_store;
   proto_store.setItems({
-      makeItemDef(1783, 1783),
-      makeItemDef(11498, 11498),
+      makeClientItemDef(1783, 1783),
+      makeClientItemDef(11498, 11498),
       // SID 1296 in proto is a different item with CID 1296
-      makeItemDef(1296, 1296),
+      makeClientItemDef(1296, 1296),
   });
 
-  SessionFixture otb_session;
-  SessionFixture proto_session;
-  ToastRecorder sink;
+  FakeSession otb_session(64, 64);
+  FakeSession proto_session(64, 64);
+  RecordingNotificationSink sink;
 
   Controllers::ReplaceController ctrl(
       [&](Controllers::SessionID id) -> Controllers::ReplaceSessionBinding {
-        if (id == 1u) return otb_session.bind(&otb_store, /*has_otb=*/true);
-        if (id == 2u) return proto_session.bind(&proto_store, /*has_otb=*/false);
+        if (id == 1u) {
+          return otb_session.bind(&otb_store, nullptr, nullptr, /*has_otb=*/true);
+        }
+        if (id == 2u) {
+          return proto_session.bind(&proto_store, nullptr, nullptr, /*has_otb=*/false);
+        }
         return {};
       },
       &sink, rules_path, tmp.path / "cache", false);
@@ -127,9 +76,9 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
 
   // 2. OTB saves rule using disambiguated SID 1297 (CID 1783) -> SID 12454 (CID 11498)
   ctrl.open(1u, false);
-  ctrl.getRuleModelMut(1u).setRules({
-      Domain::Replace::RuleGroup{.sources = {1297u}, .targets = {{12454u, 100}}},
-  });
+  setControllerRules(
+      ctrl, 1u,
+      {Domain::Replace::RuleGroup{.sources = {1297u}, .targets = {{12454u, 100}}}});
   requireCheck(ctrl.saveRuleSetAs(1u, "OtbPack").ok,
                "saveRuleSetAs OtbPack failed");
 
@@ -150,7 +99,7 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
                    proto_rules[0].sources == std::vector<uint16_t>{1783u} &&
                    proto_rules[0].targets ==
                        std::vector<Domain::Replace::ReplacementTarget>{{11498u, 100}} &&
-                   sink.entries.empty(),
+                   sink.toasts.empty(),
                "OTB -> Protobuf load must resolve active IDs cleanly with no warning");
 
   // 4. Protobuf saves ProtoPack -> server_id omitted; sibling OtbPack untouched!
@@ -185,12 +134,11 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
                "Reloading OtbPack under OTB must preserve disambiguated SID 1297");
 
   // 7. Unresolved item triggers warning toast and skips missing item cleanly
-  ctrl.getRuleModelMut(1u).setRules({
-      Domain::Replace::RuleGroup{
-          .sources = {1296u},
-          .targets = {{12454u, 60}, {15000u, 40}},
-      },
-  });
+  setControllerRules(ctrl, 1u,
+                     {Domain::Replace::RuleGroup{
+                         .sources = {1296u},
+                         .targets = {{12454u, 60}, {15000u, 40}},
+                     }});
   requireCheck(ctrl.saveRuleSetAs(1u, "PartialPack").ok,
                "saveRuleSetAs PartialPack failed");
   sink.clear();
@@ -228,16 +176,16 @@ inline void testLegacyV1TomlLoadedThroughController() {
   }
 
   Domain::ItemDefinitionStore otb_store;
-  otb_store.setItems({makeItemDef(1296, 1783), makeItemDef(12454, 11498)});
+  otb_store.setItems({makeClientItemDef(1296, 1783), makeClientItemDef(12454, 11498)});
   Domain::ItemDefinitionStore proto_store;
-  proto_store.setItems({makeItemDef(1783, 1783), makeItemDef(11498, 11498)});
+  proto_store.setItems({makeClientItemDef(1783, 1783), makeClientItemDef(11498, 11498)});
 
-  SessionFixture otb_s, proto_s;
-  ToastRecorder sink;
+  FakeSession otb_s(64, 64), proto_s(64, 64);
+  RecordingNotificationSink sink;
   Controllers::ReplaceController ctrl(
       [&](Controllers::SessionID id) -> Controllers::ReplaceSessionBinding {
-        return id == 1u ? otb_s.bind(&otb_store, true)
-                        : proto_s.bind(&proto_store, false);
+        return id == 1u ? otb_s.bind(&otb_store, nullptr, nullptr, true)
+                        : proto_s.bind(&proto_store, nullptr, nullptr, false);
       },
       &sink, rules_path, tmp.path / "cache", false);
 
@@ -247,7 +195,7 @@ inline void testLegacyV1TomlLoadedThroughController() {
                    r_otb[0].sources == std::vector<uint16_t>{1296u} &&
                    r_otb[0].targets ==
                        std::vector<Domain::Replace::ReplacementTarget>{{12454u, 100}} &&
-                   sink.entries.empty(),
+                   sink.toasts.empty(),
                "OTB must load legacy v1 server_id rule cleanly");
 
   sink.clear();

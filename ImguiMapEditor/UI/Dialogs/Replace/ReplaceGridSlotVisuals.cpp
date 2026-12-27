@@ -9,6 +9,7 @@
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Helpers/RawItemFormatting.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -40,8 +41,10 @@ resolveAnimatedItemTexture(Services::SpriteManager *sprites,
 }
 
 [[nodiscard]] float calcTextW(std::string_view sv) {
-  return sv.empty() ? 0.0f
-                    : ImGui::CalcTextSize(sv.data(), sv.data() + sv.size()).x;
+  if (sv.empty() || ImGui::GetCurrentContext() == nullptr) {
+    return 0.0f;
+  }
+  return ImGui::CalcTextSize(sv.data(), sv.data() + sv.size()).x;
 }
 
 [[nodiscard]] size_t nextUtf8Boundary(std::string_view s, size_t i) noexcept {
@@ -66,15 +69,58 @@ resolveAnimatedItemTexture(Services::SpriteManager *sprites,
   return best;
 }
 
-[[nodiscard]] std::string_view ellipsizeLine(std::string_view s, float max_w,
-                                             char *buf, size_t cap) {
-  if (s.empty() || calcTextW(s) <= max_w) {
+void drawMiniSpriteIcon(const ReplaceDialogRenderContext &ctx, uint16_t item_id,
+                        const Brushes::IBrush *brush, float size,
+                        const PaletteSlotColors &colors, int64_t anim_ms) {
+  const ImVec2 p_min = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2(size, size));
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  if (!brush) {
+    drawCompactItemPreview(dl, p_min, size, item_id, ctx, colors, anim_ms);
+    return;
+  }
+  const ImVec2 s_min(std::floor(p_min.x), std::floor(p_min.y));
+  const ImVec2 s_max(s_min.x + std::floor(size), s_min.y + std::floor(size));
+  const float inset = std::min(kPaletteSlotIconInset, size * 0.12f);
+  const float icon_sz = std::max(1.0f, (s_max.x - s_min.x) - 2.0f * inset);
+  const ReplaceGridSlotVisuals vis =
+      resolveReplaceGridSlotVisuals(ctx, item_id, brush, false, anim_ms);
+  renderGridSlot(dl,
+                 {.cellMin = s_min,
+                  .cellMax = s_max,
+                  .iconSize = icon_sz,
+                  .preview = &vis.preview,
+                  .label = {},
+                  .dogEarCategory = vis.dog_ear,
+                  .indicator = vis.indicator,
+                  .showLabels = false,
+                  .showDogEar = false,
+                  .showDecayBadge = false,
+                  .selected = false,
+                  .hovered = false},
+                 colors);
+}
+
+} // namespace
+
+std::string_view ellipsizeUtf8Line(std::string_view s, float max_w, char *buf,
+                                   size_t cap) {
+  if (s.empty()) {
+    return s;
+  }
+  if (max_w > 0.0f && calcTextW(s) <= max_w) {
     return s;
   }
   constexpr std::string_view kDots = "...";
+  if (!buf || cap <= kDots.size() + 1u) {
+    return (max_w > 0.0f && calcTextW(kDots) <= max_w) ? kDots
+                                                       : std::string_view{};
+  }
   const float dots_w = calcTextW(kDots);
-  if (max_w <= dots_w || cap <= kDots.size() + 1u) {
-    return kDots;
+  if (max_w <= dots_w) {
+    std::memcpy(buf, kDots.data(), kDots.size());
+    buf[kDots.size()] = '\0';
+    return {buf, kDots.size()};
   }
   size_t keep =
       std::min(fitUtf8Prefix(s, max_w - dots_w), cap - kDots.size() - 1u);
@@ -89,23 +135,6 @@ resolveAnimatedItemTexture(Services::SpriteManager *sprites,
   buf[keep + kDots.size()] = '\0';
   return {buf, keep + kDots.size()};
 }
-
-void drawMiniSpriteIcon(const ReplaceDialogRenderContext &ctx, uint16_t item_id,
-                        const Brushes::IBrush *brush, float size) {
-  const ImVec2 p_min = ImGui::GetCursorScreenPos();
-  const ImVec2 p_max(p_min.x + size, p_min.y + size);
-  ImGui::Dummy(ImVec2(size, size));
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  const PaletteSlotColors colors = resolvePaletteSlotColors();
-  const ReplaceGridSlotVisuals vis =
-      resolveReplaceGridSlotVisuals(ctx, item_id, brush, false, 0);
-  dl->AddRectFilled(p_min, p_max, colors.wellNormal, 2.0f);
-  drawSlotSprite(dl, ImVec2(p_min.x + 1.0f, p_min.y + 1.0f),
-                 ImVec2(p_max.x - 1.0f, p_max.y - 1.0f), vis.preview, colors);
-  dl->AddRect(p_min, p_max, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
-}
-
-} // namespace
 
 void collectBrushOwnedItemIds(const Brushes::IBrush *brush,
                               std::span<const uint16_t> scope_filter_sorted,
@@ -126,7 +155,7 @@ void collectBrushOwnedItemIds(const Brushes::IBrush *brush,
   seen.reserve(raw_ids.size());
   out.reserve(raw_ids.size());
   for (const uint16_t id : raw_ids) {
-    if (id < 100u || !seen.insert(id).second) {
+    if (id == 0u || !seen.insert(id).second) {
       continue;
     }
     if (!scope_filter_sorted.empty() &&
@@ -198,6 +227,36 @@ resolveReplaceGridSlotVisuals(const ReplaceDialogRenderContext &ctx,
   return out;
 }
 
+void drawCompactItemPreview(ImDrawList *dl, ImVec2 p_min, float sz,
+                            uint16_t item_id,
+                            const ReplaceDialogRenderContext &ctx,
+                            const PaletteSlotColors &slot_colors,
+                            int64_t anim_ms) {
+  if (!dl || sz <= 2.0f) {
+    return;
+  }
+  const ImVec2 s_min(std::floor(p_min.x), std::floor(p_min.y));
+  const ImVec2 s_max(s_min.x + std::floor(sz), s_min.y + std::floor(sz));
+  const float inset = std::min(kPaletteSlotIconInset, sz * 0.12f);
+  const float icon_sz = std::max(1.0f, (s_max.x - s_min.x) - 2.0f * inset);
+  const ReplaceGridSlotVisuals vis =
+      resolveReplaceGridSlotVisuals(ctx, item_id, nullptr, false, anim_ms);
+  renderGridSlot(dl,
+                 {.cellMin = s_min,
+                  .cellMax = s_max,
+                  .iconSize = icon_sz,
+                  .preview = &vis.preview,
+                  .label = {},
+                  .dogEarCategory = vis.dog_ear,
+                  .indicator = vis.indicator,
+                  .showLabels = false,
+                  .showDogEar = false,
+                  .showDecayBadge = false,
+                  .selected = false,
+                  .hovered = false},
+                 slot_colors);
+}
+
 void drawReplaceGridCaptionLabel(ImDrawList *dl, float x0, float x1, float y0,
                                  float y1, std::string_view label,
                                  const PaletteSlotColors &colors) {
@@ -248,9 +307,9 @@ void drawReplaceGridCaptionLabel(ImDrawList *dl, float x0, float x1, float y0,
 
   std::array<char, 128> b1{};
   std::array<char, 128> b2{};
-  l1 = ellipsizeLine(l1, max_w, b1.data(), b1.size());
+  l1 = ellipsizeUtf8Line(l1, max_w, b1.data(), b1.size());
   if (!l2.empty()) {
-    l2 = ellipsizeLine(l2, max_w, b2.data(), b2.size());
+    l2 = ellipsizeUtf8Line(l2, max_w, b2.data(), b2.size());
   }
 
   dl->PushClipRect(ImVec2(x0 + 2.0f, y0 + 1.0f), ImVec2(x1 - 2.0f, y1 - 1.0f),
@@ -313,17 +372,50 @@ void drawMultiSelectSlotOverlay(ImDrawList *dl, ImVec2 slot_min,
   }
 }
 
+void renderSingleItemDragPreview(uint16_t item_id,
+                                 std::string_view prefix_label,
+                                 const ReplaceDialogRenderContext &ctx,
+                                 const PaletteSlotColors &slot_colors,
+                                 int64_t anim_ms) {
+  constexpr float kIconSz = 20.0f;
+  drawMiniSpriteIcon(ctx, item_id, nullptr, kIconSz, slot_colors, anim_ms);
+  ImGui::SameLine(0.0f, 6.0f);
+
+  const Domain::ItemType *type =
+      ctx.item_store ? ctx.item_store->getItemTypeByServerId(item_id) : nullptr;
+  if (!type && ctx.client_data) {
+    type = ctx.client_data->getItemTypeByServerId(item_id);
+  }
+  const std::string display = formatRawDisplayName(item_id, type);
+
+  Typography::ScopedFont small_font(Typography::Role::Small);
+  const float line_h = ImGui::GetTextLineHeight();
+  if (kIconSz > line_h) {
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kIconSz - line_h) * 0.5f);
+  }
+  if (prefix_label.empty()) {
+    ImGui::TextUnformatted(display.data(), display.data() + display.size());
+  } else {
+    std::array<char, 160> buf{};
+    const auto res = std::format_to_n(buf.data(), buf.size() - 1u, "{}: {}",
+                                      prefix_label, display);
+    *res.out = '\0';
+    ImGui::TextUnformatted(buf.data(), res.out);
+  }
+}
+
 void renderMultiItemDragPreview(const ReplaceDialogRenderContext &ctx,
                                 std::span<const uint16_t> item_ids,
                                 std::string_view single_label) {
   constexpr float kIconSz = 20.0f;
   constexpr size_t kMaxIcons = 4u;
+  const PaletteSlotColors slot_colors = resolvePaletteSlotColors();
   const size_t shown = std::min(item_ids.size(), kMaxIcons);
   for (size_t k = 0u; k < shown; ++k) {
     if (k > 0u) {
       ImGui::SameLine(0.0f, 3.0f);
     }
-    drawMiniSpriteIcon(ctx, item_ids[k], nullptr, kIconSz);
+    drawMiniSpriteIcon(ctx, item_ids[k], nullptr, kIconSz, slot_colors, 0);
   }
   if (item_ids.size() > kMaxIcons) {
     ImGui::SameLine(0.0f, 4.0f);
@@ -341,6 +433,10 @@ void renderMultiItemDragPreview(const ReplaceDialogRenderContext &ctx,
   }
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
+    const float line_h = ImGui::GetTextLineHeight();
+    if (kIconSz > line_h) {
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kIconSz - line_h) * 0.5f);
+    }
     if (item_ids.size() == 1u && !single_label.empty()) {
       ImGui::TextUnformatted(single_label.data(),
                              single_label.data() + single_label.size());
@@ -359,11 +455,17 @@ void renderBrushDragPreview(const ReplaceDialogRenderContext &ctx,
                             const Brushes::IBrush *brush, size_t item_count,
                             bool scoped) {
   constexpr float kIconSz = 20.0f;
+  const PaletteSlotColors slot_colors = resolvePaletteSlotColors();
   if (brush) {
-    drawMiniSpriteIcon(ctx, brush->getPreviewItemId(), brush, kIconSz);
+    drawMiniSpriteIcon(ctx, brush->getPreviewItemId(), brush, kIconSz,
+                       slot_colors, 0);
     ImGui::SameLine(0.0f, 6.0f);
   }
   Typography::ScopedFont small_font(Typography::Role::Small);
+  const float line_h = ImGui::GetTextLineHeight();
+  if (kIconSz > line_h) {
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kIconSz - line_h) * 0.5f);
+  }
   std::array<char, 128> lbl{};
   const std::string_view name =
       (brush && !brush->getName().empty()) ? std::string_view(brush->getName())

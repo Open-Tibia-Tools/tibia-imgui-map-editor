@@ -405,13 +405,18 @@ set(SERVICES_SOURCES
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
     Services/Replace/RuleModel.cpp
+    Services/Replace/RuleProbabilityMath.cpp
     Services/Replace/ReplaceRuleIdResolver.cpp
     Services/Replace/ReplaceRulesStore.cpp
     Services/Replace/MapItemCollector.cpp
     Services/Replace/ReplacePlanService.cpp
+    Services/Replace/ReplacePlanCoordinator.cpp
+    Services/Replace/ReplaceSessionState.cpp
     Services/Replace/ReplaceApplyService.cpp
     Services/Replace/ReplacePreviewTileMap.cpp
     Services/Replace/BrushAutoMatcher.cpp
+    Services/Replace/BrushSourceRoleResolver.cpp
+    Services/Replace/BrushWeightExtractor.cpp
     Services/Replace/SemanticFlagTable.cpp
     Services/Replace/SmartMetaTable.cpp
     Services/Replace/VisualShapeDescriptors.cpp

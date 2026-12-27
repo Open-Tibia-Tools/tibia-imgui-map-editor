@@ -44,7 +44,7 @@ struct ScoreTierStyle {
     return {SC::BadgeBg(SC::WARNING), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
   }
   return {SC::FieldTint(SC::MUTED, 0.10f),
-          ImGui::GetStyleColorVec4(ImGuiCol_Border), SC::TextDim()};
+          ImGui::GetStyleColorVec4(ImGuiCol_Border), SC::BadgeMutedText()};
 }
 
 [[nodiscard]] int toRoundedPercent(float score) noexcept {
@@ -109,113 +109,35 @@ void drawSimilarityScoreCaption(ImDrawList *dl, ImVec2 strip_min,
   dl->PopClipRect();
 }
 
-void renderSimilarityTooltipBand(
-    const ReplaceDialogRenderContext &ctx,
-    const Domain::Replace::SimilarItemMatch &match) {
-  if (match.score < 0.0f || !ImGui::BeginTooltip()) {
-    return;
+TooltipFooterBanner
+buildSimilarityTooltipBanner(const ReplaceDialogRenderContext &ctx,
+                             const Domain::Replace::SimilarItemMatch &match) {
+  TooltipFooterBanner banner{};
+  if (match.score < 0.0f) {
+    return banner;
   }
-  // Keep every Typography::ScopedFont inside an inner block strictly BEFORE
-  // ImGui::EndTooltip() to guarantee zero Missing PopFont assertions.
-  {
-    if (match.has_breakdown) {
-      const int match_pct = toRoundedPercent(match.match_score);
-      const int shape_pct = toRoundedPercent(match.shape_score);
-      const int color_pct = toRoundedPercent(match.color_score);
-      std::array<char, 80> line1{};
-      const auto r1 = std::format_to_n(
-          line1.data(), line1.size() - 1u,
-          "Match: {}% | Shape: {}% | Color: {}%", match_pct, shape_pct,
-          color_pct);
-      *r1.out = '\0';
-
-      const char *class_label = resolveMatchClassLabel(ctx, match);
-      const double aff =
-          std::clamp(static_cast<double>(match.affinity_multiplier), 0.0, 9.99);
-      std::array<char, 64> line2{};
-      const auto r2 =
-          std::format_to_n(line2.data(), line2.size() - 1u,
-                           "Class: {} ({:.2f}x)", class_label, aff);
-      *r2.out = '\0';
-
-      ImVec2 sz1{};
-      ImVec2 sz2{};
-      {
-        Typography::ScopedFont f1(Typography::Role::Small,
-                                  Typography::Weight::Bold);
-        sz1 = ImGui::CalcTextSize(line1.data(), r1.out);
-      }
-      {
-        Typography::ScopedFont f2(Typography::Role::Small);
-        sz2 = ImGui::CalcTextSize(line2.data(), r2.out);
-      }
-
-      const float min_w = std::ceil(std::max(sz1.x, sz2.x) + 14.0f);
-      const float draw_w =
-          std::ceil(std::max(ImGui::GetContentRegionAvail().x, min_w));
-      constexpr float kLineGap = 2.0f;
-      const float h = std::ceil(sz1.y + kLineGap + sz2.y + 8.0f);
-      const ImVec2 pos = ImGui::GetCursorScreenPos();
-      // Reserve min_w (not draw_w) so AlwaysAutoResize can shrink when
-      // switching from a wider tooltip card to a narrower one.
-      ImGui::Dummy(ImVec2(min_w, h));
-      ImDrawList *dl = ImGui::GetWindowDrawList();
-      const ImVec2 p_min(std::floor(pos.x), std::floor(pos.y));
-      const ImVec2 p_max(p_min.x + draw_w, p_min.y + h);
-      const ScoreTierStyle tier = resolveScoreTierStyle(match_pct);
-      dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(tier.bg),
-                        2.0f);
-      dl->AddRect(p_min, p_max, ImGui::ColorConvertFloat4ToU32(tier.border),
-                  2.0f);
-
-      const float y1 = std::floor(p_min.y + 4.0f);
-      const float y2 = std::floor(y1 + sz1.y + kLineGap);
-      {
-        Typography::ScopedFont f1(Typography::Role::Small,
-                                  Typography::Weight::Bold);
-        dl->AddText(ImVec2(std::floor(p_min.x + 6.0f), y1),
-                    ImGui::ColorConvertFloat4ToU32(tier.fg), line1.data(),
-                    r1.out);
-      }
-      {
-        Typography::ScopedFont f2(Typography::Role::Small);
-        dl->AddText(ImVec2(std::floor(p_min.x + 6.0f), y2),
-                    ImGui::ColorConvertFloat4ToU32(SC::TextDim()), line2.data(),
-                    r2.out);
-      }
-    } else {
-      const double clamped =
-          std::clamp(static_cast<double>(match.score) * 100.0, 0.0, 100.0);
-      const int pct =
-          std::clamp(static_cast<int>(std::lround(clamped)), 0, 100);
-      std::array<char, 48> buf{};
-      const auto res = std::format_to_n(buf.data(), buf.size() - 1u,
-                                        "Similarity: {:.1f}%", clamped);
-      *res.out = '\0';
-
-      Typography::ScopedFont small_bold(Typography::Role::Small,
-                                        Typography::Weight::Bold);
-      const ImVec2 tsz = ImGui::CalcTextSize(buf.data(), res.out);
-      const float min_w = std::ceil(tsz.x + 14.0f);
-      const float draw_w =
-          std::ceil(std::max(ImGui::GetContentRegionAvail().x, min_w));
-      const float h = std::ceil(tsz.y + 6.0f);
-      const ImVec2 pos = ImGui::GetCursorScreenPos();
-      ImGui::Dummy(ImVec2(min_w, h));
-      ImDrawList *dl = ImGui::GetWindowDrawList();
-      const ImVec2 p_min(std::floor(pos.x), std::floor(pos.y));
-      const ImVec2 p_max(p_min.x + draw_w, p_min.y + h);
-      const ScoreTierStyle tier = resolveScoreTierStyle(pct);
-      dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(tier.bg),
-                        2.0f);
-      dl->AddRect(p_min, p_max, ImGui::ColorConvertFloat4ToU32(tier.border),
-                  2.0f);
-      dl->AddText(ImVec2(std::floor(p_min.x + 6.0f),
-                         std::floor(p_min.y + (h - tsz.y) * 0.5f)),
-                  ImGui::ColorConvertFloat4ToU32(tier.fg), buf.data(), res.out);
-    }
+  banner.visible = true;
+  if (match.has_breakdown) {
+    const int match_pct = toRoundedPercent(match.match_score);
+    const int shape_pct = toRoundedPercent(match.shape_score);
+    const int color_pct = toRoundedPercent(match.color_score);
+    const double aff =
+        std::clamp(static_cast<double>(match.affinity_multiplier), 0.0, 9.99);
+    banner.score_pct = match_pct;
+    banner.primary_line = std::format(
+        "Match: {}% | Shape: {}% | Color: {}%", match_pct, shape_pct,
+        color_pct);
+    banner.secondary_line =
+        std::format("Class: {} ({:.2f}x)", resolveMatchClassLabel(ctx, match),
+                    aff);
+  } else {
+    const double clamped =
+        std::clamp(static_cast<double>(match.score) * 100.0, 0.0, 100.0);
+    banner.score_pct =
+        std::clamp(static_cast<int>(std::lround(clamped)), 0, 100);
+    banner.primary_line = std::format("Similarity: {:.1f}%", clamped);
   }
-  ImGui::EndTooltip();
+  return banner;
 }
 
 void renderFallbackTooltip(const ReplaceDialogRenderContext &ctx,
@@ -260,42 +182,24 @@ void renderFallbackTooltip(const ReplaceDialogRenderContext &ctx,
       ImGui::TextColored(SC::MutedText(), "%s", meta.data());
     }
     if (!brush && match && match->score >= 0.0f) {
-      if (match->has_breakdown) {
-        const int match_pct = toRoundedPercent(match->match_score);
-        std::array<char, 80> l1{};
-        *std::format_to_n(l1.data(), l1.size() - 1u,
-                          "Match: {}% | Shape: {}% | Color: {}%", match_pct,
-                          toRoundedPercent(match->shape_score),
-                          toRoundedPercent(match->color_score))
-             .out = '\0';
-        std::array<char, 64> l2{};
-        *std::format_to_n(
-             l2.data(), l2.size() - 1u, "Class: {} ({:.2f}x)",
-             resolveMatchClassLabel(ctx, *match),
-             std::clamp(static_cast<double>(match->affinity_multiplier), 0.0,
-                        9.99))
-             .out = '\0';
-        {
+      const TooltipFooterBanner banner =
+          buildSimilarityTooltipBanner(ctx, *match);
+      if (banner.visible) {
+        if (!banner.primary_line.empty()) {
           Typography::ScopedFont f1(Typography::Role::Small,
-                                    Typography::Weight::Bold);
-          ImGui::TextColored(resolveScoreTierStyle(match_pct).fg, "%s",
-                             l1.data());
+                                    match->has_breakdown
+                                        ? Typography::Weight::Bold
+                                        : Typography::Weight::Regular);
+          ImGui::TextColored(resolveScoreTierStyle(banner.score_pct).fg, "%.*s",
+                             static_cast<int>(banner.primary_line.size()),
+                             banner.primary_line.data());
         }
-        {
+        if (!banner.secondary_line.empty()) {
           Typography::ScopedFont f2(Typography::Role::Small);
-          ImGui::TextColored(SC::TextDim(), "%s", l2.data());
+          ImGui::TextColored(SC::BadgeMutedText(), "%.*s",
+                             static_cast<int>(banner.secondary_line.size()),
+                             banner.secondary_line.data());
         }
-      } else {
-        const double clamped =
-            std::clamp(static_cast<double>(match->score) * 100.0, 0.0, 100.0);
-        const int pct =
-            std::clamp(static_cast<int>(std::lround(clamped)), 0, 100);
-        std::array<char, 48> sbuf{};
-        *std::format_to_n(sbuf.data(), sbuf.size() - 1u, "Similarity: {:.1f}%",
-                          clamped)
-             .out = '\0';
-        Typography::ScopedFont small_font(Typography::Role::Small);
-        ImGui::TextColored(resolveScoreTierStyle(pct).fg, "%s", sbuf.data());
       }
     }
   }

@@ -23,6 +23,8 @@ class SelectionService;
 
 namespace MapEditor::Services::Replace {
 
+class SyncForkJoinPool;
+
 enum class ReplacePlanState : uint8_t {
   Idle = 0,
   Running = 1,
@@ -70,9 +72,13 @@ struct ReplacePreviewRequest {
   Domain::Replace::SelectionTargetMode selection_mode =
       Domain::Replace::SelectionTargetMode::SelectedEntities;
   std::vector<Domain::Replace::RuleGroup> groups;
-  size_t max_preview_ops = 8192;
   size_t max_override_tiles = 16384;
 };
+
+/**
+ * Generates a non-zero 64-bit RNG seed, avoiding `avoid` whenever possible.
+ */
+[[nodiscard]] uint64_t generateNonZeroSeed(uint64_t avoid = 0ULL);
 
 /**
  * Pure read-only Plan-Then-Apply planner for Mass Replace.
@@ -128,9 +134,19 @@ public:
   }
 
   /**
-   * Build a P04 non-destructive live preview snapshot over `active_viewport`
+   * Build a non-destructive live preview snapshot over `active_viewport`
    * using deterministic position-hash RNG (`use_position_hash_rng = true`) so
    * visible preview rolls match full-scope execution bit-for-bit.
+   *
+   * Reuses this instance's internal worker pool and scratch buffers across
+   * repeated calls (e.g. camera pans) with zero per-call thread churn.
+   */
+  [[nodiscard]] Domain::Replace::ReplacePreviewSnapshot
+  buildPreviewSnapshotWithPool(const ReplacePreviewRequest &req);
+
+  /**
+   * One-shot convenience wrapper for callers/tests without a persistent
+   * `ReplacePlanService` instance.
    */
   [[nodiscard]] static Domain::Replace::ReplacePreviewSnapshot
   buildPreviewSnapshot(const ReplacePreviewRequest &req);
@@ -143,8 +159,6 @@ public:
                    uint64_t item_ordinal) noexcept;
 
 private:
-  class WorkerPool;
-
   struct ChunkWorkUnit {
     int32_t cx = 0;
     int32_t cy = 0;
@@ -179,6 +193,8 @@ private:
     }
   };
 
+  void startInternal(const ReplacePlanJobContext &ctx,
+                     bool clip_selection_to_viewport);
   void clearWorkingState() noexcept;
   void buildRuleLookup();
   void ensureWorkerPool();
@@ -216,7 +232,6 @@ private:
   uint64_t captured_map_mutation_epoch_ = 0;
   uint64_t plan_seed_ = 0;
   bool has_active_rules_ = false;
-  bool clip_selection_to_viewport_ = false;
 
   std::vector<Domain::Replace::ReplacementRule> expanded_rules_;
   std::vector<int32_t> rule_index_by_from_id_;
@@ -228,7 +243,7 @@ private:
   size_t cursor_ = 0;
 
   WorkerScratch main_scratch_;
-  std::unique_ptr<WorkerPool> worker_pool_;
+  std::unique_ptr<SyncForkJoinPool> worker_pool_;
   std::vector<WorkerScratch> worker_scratches_;
 
   Domain::Replace::ReplacePlan finalized_plan_;

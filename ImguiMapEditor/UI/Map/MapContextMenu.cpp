@@ -193,7 +193,7 @@ void MapContextMenu::renderClipboardActions(
   if (has_selection && replace_selected_tiles_callback_) {
     if (Utils::menuItemWithIcon(
             "Replace tiles...",
-            Utils::MenuVisualIcon::fromGlyph(ICON_FA_WAND_MAGIC_SPARKLES))) {
+            Utils::MenuVisualIcon::fromGlyph(ICON_FA_ARROWS_ROTATE))) {
       replace_selected_tiles_callback_();
     }
   }

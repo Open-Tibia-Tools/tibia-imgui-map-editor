@@ -61,6 +61,12 @@ namespace SemanticColors {
         inline ImVec4 SampleStyleColor(ImGuiCol idx, const ImVec4& fallback) {
             return ImGui::GetCurrentContext() ? ImGui::GetStyleColorVec4(idx) : fallback;
         }
+
+        inline ImVec4 CompositeOver(const ImVec4& bg, const ImVec4& fg) {
+            const ImVec4 c = ClampRgb(fg);
+            return (c.w < 1.0f) ? BlendRgb(bg, c, c.w, 1.0f)
+                                : ImVec4(c.x, c.y, c.z, 1.0f);
+        }
     } // namespace detail
 
     // Helpers for deriving hover/active variants
@@ -185,6 +191,90 @@ namespace SemanticColors {
             : win_bg;
         const float weight = (RelativeLuminance(accent) > 0.30f) ? 0.14f : 0.20f;
         return detail::BlendRgb(base, accent, weight, 1.0f);
+    }
+
+    // Readable muted text guaranteed >= 4.5:1 WCAG AA contrast inside tinted
+    // BadgeBg / FieldTint pills and tooltip cards across all 16 themes.
+    [[nodiscard]] inline ImVec4 BadgeMutedText() {
+        constexpr float kTargetContrast = 4.7f;
+        const ImVec4 win_bg = detail::ClampRgb(detail::SampleStyleColor(
+            ImGuiCol_WindowBg, ImVec4{ 0.12f, 0.12f, 0.12f, 1.00f }));
+        const ImVec4 opaque_bg(win_bg.x, win_bg.y, win_bg.z, 1.0f);
+        const bool light = IsLightTheme();
+        const ImVec4 eff_primary = detail::CompositeOver(opaque_bg, TextPrimary());
+        ImVec4 candidate = detail::BlendRgb(eff_primary, opaque_bg, 0.28f, 1.0f);
+
+        const ImVec4 ref_badge = BadgeBg(light ? INFO : WARNING);
+        const ImVec4 ref_field = FieldTint(MUTED, 0.10f);
+        const ImVec4 ref_card = light
+            ? ImVec4{ 235.0f / 255.0f, 236.0f / 255.0f, 240.0f / 255.0f, 1.0f }
+            : ImVec4{  24.0f / 255.0f,  26.0f / 255.0f,  30.0f / 255.0f, 1.0f };
+
+        auto pickWorst = [light](const ImVec4& a, const ImVec4& b) {
+            const float la = RelativeLuminance(a);
+            const float lb = RelativeLuminance(b);
+            return light ? ((la < lb) ? a : b) : ((la > lb) ? a : b);
+        };
+        const ImVec4 worst_surface =
+            pickWorst(pickWorst(opaque_bg, ref_badge), pickWorst(ref_field, ref_card));
+
+        auto adjustToward = [&](const ImVec4& from, const ImVec4& toward) {
+            if (ContrastRatio(from, worst_surface) >= kTargetContrast) {
+                return from;
+            }
+            float lo = 0.0f;
+            float hi = 1.0f;
+            for (int i = 0; i < 10; ++i) {
+                const float mid = 0.5f * (lo + hi);
+                if (ContrastRatio(detail::BlendRgb(from, toward, mid, 1.0f),
+                                  worst_surface) >= kTargetContrast) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            return detail::BlendRgb(from, toward, hi, 1.0f);
+        };
+
+        candidate = adjustToward(candidate, eff_primary);
+        if (ContrastRatio(candidate, worst_surface) < kTargetContrast) {
+            const ImVec4 extreme = light
+                ? ImVec4{ 0.04f, 0.04f, 0.05f, 1.00f }
+                : ImVec4{ 0.96f, 0.96f, 0.98f, 1.00f };
+            candidate = adjustToward(candidate, extreme);
+        }
+        return candidate;
+    }
+
+    // Recessed tinted fill for ImGui::ProgressBar so overlaid ImGuiCol_Text
+    // maintains >= 4.5:1 WCAG AA contrast across all 16 themes.
+    [[nodiscard]] inline ImVec4 ProgressBarFill(const ImVec4& accent = INFO) {
+        constexpr float kTargetContrast = 4.7f;
+        const bool light = IsLightTheme();
+        const ImVec4 text_col = detail::ClampRgb(TextPrimary());
+        const ImVec4 base_fill = FieldTint(accent, light ? 0.28f : 0.40f);
+        auto textContrast = [&](const ImVec4& fill) {
+            const ImVec4 eff_text = detail::CompositeOver(fill, text_col);
+            return ContrastRatio(eff_text, fill);
+        };
+        if (textContrast(base_fill) >= kTargetContrast) {
+            return base_fill;
+        }
+        const ImVec4 recess = light
+            ? ImVec4{ 0.97f, 0.97f, 0.97f, 1.00f }
+            : ImVec4{ 0.04f, 0.04f, 0.06f, 1.00f };
+        float lo = 0.0f;
+        float hi = 1.0f;
+        for (int i = 0; i < 10; ++i) {
+            const float mid = 0.5f * (lo + hi);
+            const ImVec4 cand = detail::BlendRgb(base_fill, recess, mid, 1.0f);
+            if (textContrast(cand) >= kTargetContrast) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return detail::BlendRgb(base_fill, recess, hi, 1.0f);
     }
 } // namespace SemanticColors
 

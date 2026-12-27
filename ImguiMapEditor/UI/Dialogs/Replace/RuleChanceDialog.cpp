@@ -2,19 +2,19 @@
 
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/Texture.h"
 #include "Services/Replace/RuleModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
+#include "UI/Dialogs/Replace/ReplaceGridSlotVisuals.h"
 #include "UI/Helpers/RawItemFormatting.h"
-#include "UI/Utils/BrushPreviewResolver.h"
-#include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <format>
 #include <imgui.h>
@@ -26,56 +26,7 @@ namespace SC = SemanticColors;
 constexpr const char *kPopupTitle = "Edit Replacement Chances###RuleChanceDialog";
 constexpr ImGuiWindowFlags kPopupFlags =
     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize;
-
-void scaleProbabilitiesToBudget(std::vector<int32_t> &probs) noexcept {
-  int64_t total = 0;
-  for (int32_t &p : probs) {
-    p = std::max<int32_t>(0, p);
-    total += p;
-  }
-  if (total <= Domain::Replace::kChanceMax || total <= 0) {
-    return;
-  }
-  int32_t assigned = 0;
-  for (size_t i = 0; i < probs.size(); ++i) {
-    const int32_t scaled = static_cast<int32_t>(
-        (static_cast<int64_t>(probs[i]) * Domain::Replace::kChanceMax) / total);
-    const int32_t clamped =
-        std::min(scaled, std::max<int32_t>(0, Domain::Replace::kChanceMax - assigned));
-    probs[i] = clamped;
-    assigned += clamped;
-  }
-}
-
-void drawTargetThumbnail(const Domain::ItemDefinitionStore *item_store,
-                         Services::SpriteManager *sprite_manager,
-                         uint16_t item_id, const PaletteSlotColors &colors) {
-  constexpr float kIconSz = 28.0f;
-  const float slot_sz = kIconSz + 2.0f * kPaletteSlotIconInset;
-  const ImVec2 pos = ImGui::GetCursorScreenPos();
-  ImGui::Dummy(ImVec2(slot_sz, slot_sz));
-
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  const ImVec2 s_min(std::floor(pos.x), std::floor(pos.y));
-  const ImVec2 s_max(s_min.x + slot_sz, s_min.y + slot_sz);
-  drawSunkenSlotChrome(dl, s_min, s_max, false, false, colors);
-
-  const ImVec2 i_min(s_min.x + kPaletteSlotIconInset,
-                     s_min.y + kPaletteSlotIconInset);
-  const ImVec2 i_max(s_max.x - kPaletteSlotIconInset,
-                     s_max.y - kPaletteSlotIconInset);
-
-  Utils::ResolvedBrushPreview preview{};
-  preview.fallbackLabel = "?";
-  if (item_store && sprite_manager && item_id != 0u) {
-    if (const Domain::ItemType *type = item_store->getItemTypeByServerId(item_id)) {
-      preview.texture = Utils::GetItemPreview(*sprite_manager, type);
-      preview.isItem = true;
-      preview.previewId = item_id;
-    }
-  }
-  drawSlotSprite(dl, i_min, i_max, preview, colors);
-}
+constexpr float kThumbSlotSize = 32.0f;
 
 } // namespace
 
@@ -88,11 +39,17 @@ void RuleChanceDialog::open(size_t row, const Domain::Replace::RuleGroup &group)
   probabilities_.clear();
   target_ids_.reserve(group.targets.size());
   probabilities_.reserve(group.targets.size());
+  int64_t total = 0;
   for (const auto &target : group.targets) {
     target_ids_.push_back(target.id);
-    probabilities_.push_back(target.probability);
+    const int32_t clamped = std::max<int32_t>(0, target.probability);
+    probabilities_.push_back(clamped);
+    total += clamped;
   }
-  scaleProbabilitiesToBudget(probabilities_);
+  if (total > Domain::Replace::kChanceMax) {
+    probabilities_ =
+        Services::Replace::RuleModel::normalizeProbabilitiesTo100(probabilities_);
+  }
   should_open_ = true;
 }
 
@@ -153,7 +110,7 @@ RuleChanceDialog::render(const Domain::ItemDefinitionStore *item_store,
 
   const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
   ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 0.0f), ImVec2(640.0f, 520.0f));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 0.0f), ImVec2(720.0f, 560.0f));
 
   if (ImGui::BeginPopupModal(kPopupTitle, nullptr, kPopupFlags)) {
     {
@@ -168,18 +125,29 @@ RuleChanceDialog::render(const Domain::ItemDefinitionStore *item_store,
     ImGui::Spacing();
 
     const PaletteSlotColors slot_colors = resolvePaletteSlotColors();
-    const float list_h =
-        std::min(280.0f, std::max(72.0f, static_cast<float>(target_ids_.size()) * 42.0f + 12.0f));
+    ReplaceDialogRenderContext preview_ctx{};
+    preview_ctx.item_store = item_store;
+    preview_ctx.sprite_manager = sprite_manager;
 
-    if (ImGui::BeginChild("##ChanceTargetList", ImVec2(480.0f, list_h),
+    const float est_row_h =
+        std::max(44.0f, ImGui::GetTextLineHeight() + ImGui::GetFrameHeight() + 14.0f);
+    const float list_h = std::min(
+        280.0f, std::max(72.0f, static_cast<float>(target_ids_.size()) * est_row_h + 12.0f));
+    const float pct_col_w = ImGui::CalcTextSize("100%").x + 12.0f;
+
+    if (ImGui::BeginChild("##ChanceTargetList", ImVec2(-FLT_MIN, list_h),
                           ImGuiChildFlags_Borders)) {
+      ImDrawList *dl = ImGui::GetWindowDrawList();
       for (size_t i = 0; i < target_ids_.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         const uint16_t item_id = target_ids_[i];
         const Domain::ItemType *type =
             item_store ? item_store->getItemTypeByServerId(item_id) : nullptr;
 
-        drawTargetThumbnail(item_store, sprite_manager, item_id, slot_colors);
+        const ImVec2 thumb_pos = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(kThumbSlotSize, kThumbSlotSize));
+        drawCompactItemPreview(dl, thumb_pos, kThumbSlotSize, item_id,
+                               preview_ctx, slot_colors, 0);
         ImGui::SameLine();
 
         ImGui::BeginGroup();
@@ -192,7 +160,8 @@ RuleChanceDialog::render(const Domain::ItemDefinitionStore *item_store,
             std::max<int32_t>(0, Domain::Replace::kChanceMax - others);
         int val = std::clamp<int>(probabilities_[i], 0, Domain::Replace::kChanceMax);
 
-        ImGui::SetNextItemWidth(std::max(180.0f, ImGui::GetContentRegionAvail().x - 56.0f));
+        ImGui::SetNextItemWidth(
+            std::max(160.0f, ImGui::GetContentRegionAvail().x - pct_col_w));
         if (ImGui::SliderInt("##chance_slider", &val, 0,
                              Domain::Replace::kChanceMax, "%d%%")) {
           probabilities_[i] = std::clamp<int32_t>(val, 0, max_allowed);
@@ -242,11 +211,11 @@ RuleChanceDialog::render(const Domain::ItemDefinitionStore *item_store,
     ImGui::Spacing();
 
     // Pattern A right-aligned equal-width cluster:
-    // [Apply] [Distribute Evenly] [Cancel]
+    // [Apply] [Even Split] [Cancel]
     const ImGuiStyle &style = ImGui::GetStyle();
     const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
     constexpr const char *kApplyLabel = ICON_FA_CHECK " Apply";
-    constexpr const char *kDistributeLabel = ICON_FA_SCALE_BALANCED " Distribute Evenly";
+    constexpr const char *kDistributeLabel = ICON_FA_SCALE_BALANCED " Even Split";
     constexpr const char *kCancelLabel = ICON_FA_XMARK " Cancel";
 
     const float btn_w = std::max(

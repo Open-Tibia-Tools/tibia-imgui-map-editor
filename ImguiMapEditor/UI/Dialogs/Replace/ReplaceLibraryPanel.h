@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Brushes/Helpers/BrushCatalogHelpers.h"
+#include "Core/BrushId.h"
 #include "UI/Dialogs/Replace/ReplaceBrushSplitPane.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
 #include "UI/Dialogs/Replace/ReplaceItemGridWidget.h"
@@ -9,13 +10,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
-class IBrush;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::UI::Dialogs {
@@ -38,8 +39,9 @@ public:
   bool clearMultiSelection() noexcept;
 
   void render(const ReplaceDialogRenderContext &ctx,
-              ReplaceDialogViewSettings &settings,
-              bool *settings_dirty_out, ReplaceActionList &actions_out);
+              ReplaceDialogViewSettings &settings, bool *settings_dirty_out,
+              std::optional<size_t> selected_rule_row,
+              ReplaceActionList &actions_out);
 
 private:
   enum class ScopeSubTab : uint8_t {
@@ -52,13 +54,13 @@ private:
     ReplaceItemGridWidget items_grid;
     ReplaceItemGridWidget brushes_grid;
     ReplaceItemGridWidget related_grid;
-    std::vector<const Brushes::IBrush *> resolved_brushes;
-    const Brushes::IBrush *selected_brush = nullptr;
-    const Brushes::IBrush *last_related_brush = nullptr;
+    std::vector<Core::BrushId> valid_brush_ids;
+    Core::BrushId selected_brush_id = Core::InvalidBrushId;
+    Core::BrushId last_related_brush_id = Core::InvalidBrushId;
     std::vector<uint16_t> related_item_ids;
-    const void *last_scope_items_ptr = nullptr;
+    uint64_t last_scope_items_epoch = 0u;
     size_t last_scope_items_size = 0u;
-    uint64_t last_scope_items_hash = 0u;
+    uint64_t last_brush_epoch = 0u;
 
     void clearBrushes() noexcept;
     void resetSession() noexcept;
@@ -71,22 +73,27 @@ private:
   void syncToolbarFromSettings(const ReplaceDialogViewSettings &settings);
   void syncSettingsFromToolbar(ReplaceDialogViewSettings &settings) const;
   void syncBrushCatalogIfNeeded(const ReplaceDialogRenderContext &ctx);
-  void rebuildRelatedItemsForSelectedBrush();
+  void
+  rebuildRelatedItemsForSelectedBrush(const Brushes::BrushRegistry *registry);
 
   void renderItemsTab(const ReplaceDialogRenderContext &ctx,
                       ReplaceDialogViewSettings &settings,
                       bool *settings_dirty_out,
+                      std::optional<size_t> selected_rule_row,
                       ReplaceActionList &actions_out);
   void renderBrushesTab(const ReplaceDialogRenderContext &ctx,
                         ReplaceDialogViewSettings &settings,
                         bool *settings_dirty_out,
+                        std::optional<size_t> selected_rule_row,
                         ReplaceActionList &actions_out);
   void renderScopedTab(const char *id_prefix, std::string_view scope_name,
                        bool show_refresh_button,
                        const ReplaceDialogRenderContext &ctx,
                        ReplaceDialogViewSettings &settings,
                        bool *settings_dirty_out,
+                       std::optional<size_t> selected_rule_row,
                        std::span<const uint16_t> scope_items,
+                       uint64_t scope_items_epoch,
                        std::span<const Core::BrushId> scope_brush_ids,
                        ScopedBrushPaneState &pane,
                        std::string_view empty_items_msg,
@@ -102,13 +109,13 @@ private:
   ScopedBrushPaneState viewport_pane_;
   ScopedBrushPaneState selection_pane_;
 
-  const Brushes::BrushRegistry *last_brush_registry_ = nullptr;
+  const void *last_brush_registry_ = nullptr;
   uint64_t last_brush_epoch_ = 0u;
-  std::vector<const Brushes::IBrush *> cached_brushes_;
-  std::array<std::vector<const Brushes::IBrush *>, kBrushBucketCount>
-      category_buckets_{};
+  std::vector<Core::BrushId> cached_brush_ids_;
+  std::array<std::vector<Core::BrushId>, kBrushBucketCount>
+      category_bucket_ids_{};
   int selected_category_ = -1; // -1 = All Brushes, 0..7 = bucket index
-  const Brushes::IBrush *selected_brush_ = nullptr;
+  Core::BrushId selected_brush_id_ = Core::InvalidBrushId;
   std::vector<uint16_t> related_item_ids_;
 
   bool viewport_lazy_requested_ = false;

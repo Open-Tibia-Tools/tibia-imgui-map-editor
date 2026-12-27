@@ -52,6 +52,17 @@ public:
      * @param editor_active Whether the editor is in active state
      */
     void processKey(int key, int mods, bool editor_active, bool is_repeat = false);
+
+    /**
+     * Block or unblock canvas/editor hotkeys while a non-modal tool UI
+     * (such as ReplaceDialog or OklabTuningDialog) owns keyboard focus.
+     */
+    void setCanvasHotkeysBlocked(bool blocked) noexcept {
+        canvas_hotkeys_blocked_ = blocked;
+    }
+    [[nodiscard]] bool areCanvasHotkeysBlocked() const noexcept {
+        return canvas_hotkeys_blocked_;
+    }
     
     // Action callbacks for operations that require Application orchestration
     void setSaveCallback(ActionCallback cb) { on_save_ = std::move(cb); }
@@ -90,6 +101,7 @@ private:
     Brushes::BrushController* brush_controller_ = nullptr;
     Core::ICanvasModeService* mode_coordinator_ = nullptr;
     Domain::SelectionSettings* selection_settings_ = nullptr;
+    bool canvas_hotkeys_blocked_ = false;
     
     ActionCallback on_save_;
     ActionCallback on_new_map_;

@@ -25,7 +25,16 @@ constexpr std::array<std::pair<ReplaceScope, const char *>, 3> kScopeItems{{
     {ReplaceScope::AllMap, "All Map"},
 }};
 
-[[nodiscard]] const char *scopeLabel(ReplaceScope scope) noexcept {
+constexpr const char *kExecuteLabel = ICON_FA_PLAY " Execute Replace";
+constexpr const char *kCloseLabel = ICON_FA_XMARK " Close";
+constexpr const char *kBeforeLabel = ICON_FA_EYE_SLASH " Before";
+constexpr const char *kPostBorderizeLabel = "Re-align borders & walls";
+
+[[nodiscard]] const char *scopeDisplayLabel(ReplaceScope scope,
+                                            bool has_selection) noexcept {
+  if (scope == ReplaceScope::Selection) {
+    return has_selection ? "Selection" : "Selection (empty)";
+  }
   for (const auto &[s, lbl] : kScopeItems) {
     if (s == scope) {
       return lbl;
@@ -49,6 +58,7 @@ void ReplaceDialog::raise() noexcept {
 
 void ReplaceDialog::close() noexcept {
   is_open_ = false;
+  is_focused_ = false;
   focus_requested_ = false;
   last_hold_before_ = false;
   rule_builder_.resetSessionState();
@@ -140,7 +150,7 @@ void ReplaceDialog::renderPlanningBar(const ReplaceDialogRenderContext &ctx,
       std::max(120.0f, ImGui::GetContentRegionAvail().x - cancel_w - gap);
   const float frame_h = ImGui::GetFrameHeight();
 
-  ImGui::PushStyleColor(ImGuiCol_PlotHistogram, SC::INFO);
+  ImGui::PushStyleColor(ImGuiCol_PlotHistogram, SC::ProgressBarFill(SC::INFO));
   ImGui::ProgressBar(frac, ImVec2(bar_w, frame_h), label.data());
   ImGui::PopStyleColor(1);
 
@@ -152,23 +162,130 @@ void ReplaceDialog::renderPlanningBar(const ReplaceDialogRenderContext &ctx,
   ImGui::Spacing();
 }
 
+ReplaceDialog::FooterLayout
+ReplaceDialog::computeFooterLayout(const ReplaceDialogRenderContext &ctx,
+                                   float avail_w) const {
+  FooterLayout out{};
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const float frame_h = ImGui::GetFrameHeight();
+  const float gap = style.ItemSpacing.x;
+  const float group_gap = gap + 6.0f;
+
+  if (ctx.live_preview_enabled) {
+    *std::format_to_n(out.preview_label.data(), out.preview_label.size() - 1u,
+                      ICON_FA_EYE " Live Preview ({})",
+                      ctx.preview_affected_tiles)
+         .out = '\0';
+  } else {
+    *std::format_to_n(out.preview_label.data(), out.preview_label.size() - 1u,
+                      ICON_FA_EYE " Live Preview")
+         .out = '\0';
+  }
+
+  const float max_scope_text_w = std::max({
+      ImGui::CalcTextSize("Selection (empty)").x,
+      ImGui::CalcTextSize("Viewport").x,
+      ImGui::CalcTextSize("All Map").x,
+  });
+  out.scope_combo_w =
+      std::max(112.0f, std::ceil(max_scope_text_w +
+                                 style.FramePadding.x * 2.0f + frame_h + 4.0f));
+  const float scope_group_w =
+      ImGui::CalcTextSize("Scope:").x + 4.0f + out.scope_combo_w;
+
+  const float preview_btn_w =
+      ImGui::CalcTextSize(out.preview_label.data()).x +
+      style.FramePadding.x * 2.0f;
+  const float before_btn_w =
+      ImGui::CalcTextSize(kBeforeLabel).x + style.FramePadding.x * 2.0f;
+  const float preview_group_w =
+      preview_btn_w + 4.0f + frame_h + 4.0f + before_btn_w;
+
+  const float checkbox_w = frame_h + style.ItemInnerSpacing.x +
+                           ImGui::CalcTextSize(kPostBorderizeLabel).x;
+
+  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
+  const float ideal_btn_w =
+      std::max(116.0f, std::max(ImGui::CalcTextSize(kExecuteLabel).x,
+                                ImGui::CalcTextSize(kCloseLabel).x) +
+                           pad_x);
+  out.btn_w =
+      std::min(ideal_btn_w, std::max(88.0f, (avail_w - gap) * 0.5f));
+  out.cluster_w = out.btn_w * 2.0f + gap;
+
+  const float single_line_w = scope_group_w + group_gap + preview_group_w +
+                              group_gap + checkbox_w + gap + out.cluster_w;
+  if (single_line_w <= avail_w) {
+    out.row_count = 1;
+    return out;
+  }
+
+  // Prefer balanced 2-row footer:
+  //   Row 1: Scope + Live Preview controls
+  //   Row 2: Re-align checkbox (left) + [Execute Replace] [Close] (right)
+  if (scope_group_w + group_gap + preview_group_w <= avail_w &&
+      checkbox_w + gap + out.cluster_w <= avail_w) {
+    out.preview_new_line = false;
+    out.checkbox_new_line = true;
+    out.cluster_new_line = false;
+    out.row_count = 2;
+    return out;
+  }
+
+  // Narrow / large-font fallback: deterministic greedy line packing.
+  float cur_x = scope_group_w;
+  int rows = 1;
+  if (cur_x + group_gap + preview_group_w <= avail_w) {
+    out.preview_new_line = false;
+    cur_x += group_gap + preview_group_w;
+  } else {
+    out.preview_new_line = true;
+    ++rows;
+    cur_x = preview_group_w;
+  }
+
+  if (cur_x + group_gap + checkbox_w <= avail_w) {
+    out.checkbox_new_line = false;
+    cur_x += group_gap + checkbox_w;
+  } else {
+    out.checkbox_new_line = true;
+    ++rows;
+    cur_x = checkbox_w;
+  }
+
+  if (cur_x + gap + out.cluster_w <= avail_w) {
+    out.cluster_new_line = false;
+  } else {
+    out.cluster_new_line = true;
+    ++rows;
+  }
+  out.row_count = rows;
+  return out;
+}
+
 void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
+                                 const FooterLayout &layout,
                                  ReplaceActionList &actions_out) {
   renderPlanningBar(ctx, actions_out);
 
   const ImGuiStyle &style = ImGui::GetStyle();
   const float frame_h = ImGui::GetFrameHeight();
   const float gap = style.ItemSpacing.x;
+  const float group_gap = gap + 6.0f;
+  const float line_start_x = ImGui::GetCursorPosX();
+  const float avail_w = ImGui::GetContentRegionAvail().x;
 
   // Scope selector
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(SC::MutedText(), "Scope:");
   ImGui::SameLine(0.0f, 4.0f);
-  ImGui::SetNextItemWidth(112.0f);
-  if (ImGui::BeginCombo("##ReplaceScopeCombo", scopeLabel(ctx.scope))) {
+  ImGui::SetNextItemWidth(layout.scope_combo_w);
+  if (ImGui::BeginCombo("##ReplaceScopeCombo",
+                        scopeDisplayLabel(ctx.scope, ctx.has_selection))) {
     for (size_t i = 0u; i < kScopeItems.size(); ++i) {
       ImGui::PushID(static_cast<int>(i));
-      const auto [scope_val, lbl] = kScopeItems[i];
+      const ReplaceScope scope_val = kScopeItems[i].first;
+      const char *lbl = scopeDisplayLabel(scope_val, ctx.has_selection);
       const bool selected = (ctx.scope == scope_val);
       if (ImGui::Selectable(lbl, selected)) {
         if (!selected) {
@@ -183,23 +300,33 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
     ImGui::EndCombo();
   }
 
-  // P04 Live Preview controls
-  ImGui::SameLine(0.0f, gap + 6.0f);
+  // Live Preview controls
+  if (!layout.preview_new_line) {
+    ImGui::SameLine(0.0f, group_gap);
+  }
   {
     const bool active = ctx.live_preview_enabled;
     if (active) {
-      ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO, 0.08f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO, 0.08f));
-      ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+      const ImVec4 info_fg = SC::InfoText();
+      ImGui::PushStyleColor(ImGuiCol_Button, SC::BadgeBg(SC::INFO));
+      ImGui::PushStyleColor(
+          ImGuiCol_ButtonHovered,
+          SC::FieldTint(SC::INFO, SC::IsLightTheme() ? 0.22f : 0.28f));
+      ImGui::PushStyleColor(
+          ImGuiCol_ButtonActive,
+          SC::FieldTint(SC::INFO, SC::IsLightTheme() ? 0.30f : 0.36f));
+      ImGui::PushStyleColor(ImGuiCol_Text, info_fg);
+      ImGui::PushStyleColor(ImGuiCol_Border, info_fg);
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     }
-    if (ImGui::Button(ICON_FA_EYE " Live Preview")) {
+    if (ImGui::Button(layout.preview_label.data())) {
       actions_out.push_back(ToggleLivePreviewAction{!active});
     }
     if (active) {
-      ImGui::PopStyleColor(4);
+      ImGui::PopStyleVar(1);
+      ImGui::PopStyleColor(5);
     }
-    if (active && ctx.preview_affected_tiles > 0u) {
+    if (active) {
       std::array<char, 192> tip{};
       *std::format_to_n(
            tip.data(), tip.size() - 1u,
@@ -227,7 +354,7 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
 
   ImGui::SameLine(0.0f, 4.0f);
   ImGui::BeginDisabled(!ctx.live_preview_enabled);
-  ImGui::Button("Before");
+  ImGui::Button(kBeforeLabel);
   const bool hold_now = ctx.live_preview_enabled && ImGui::IsItemActive();
   ImGui::EndDisabled();
   Utils::SetTooltipOnHover(
@@ -238,10 +365,12 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
     actions_out.push_back(SetPreviewHoldBeforeAction{hold_now});
   }
 
-  // P10 Post-borderize opt-in checkbox (default OFF)
-  ImGui::SameLine(0.0f, gap + 6.0f);
+  // Post-borderize opt-in checkbox (default OFF)
+  if (!layout.checkbox_new_line) {
+    ImGui::SameLine(0.0f, group_gap);
+  }
   bool post_borderize = ctx.post_borderize;
-  if (ImGui::Checkbox("Re-align borders & walls", &post_borderize)) {
+  if (ImGui::Checkbox(kPostBorderizeLabel, &post_borderize)) {
     actions_out.push_back(SetPostBorderizeAction{post_borderize});
   }
   Utils::SetTooltipOnHover(
@@ -249,41 +378,42 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
       "replacing items, all inside a single Ctrl+Z undo operation.");
 
   // Pattern A right-aligned equal-width cluster: [Execute Replace] [Close]
-  constexpr const char *kExecuteLabel = ICON_FA_PLAY " Execute Replace";
-  constexpr const char *kCloseLabel = ICON_FA_XMARK " Close";
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  const float btn_w = std::max(
-      116.0f, std::max(ImGui::CalcTextSize(kExecuteLabel).x,
-                       ImGui::CalcTextSize(kCloseLabel).x) +
-                  pad_x);
-  const float cluster_w = btn_w * 2.0f + gap;
-  const float line_start_x = ImGui::GetCursorPosX();
   const float target_x =
-      line_start_x + ImGui::GetContentRegionAvail().x - cluster_w;
-  const float prev_right_x =
-      ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
-  if (target_x >= prev_right_x + gap) {
+      std::max(line_start_x, line_start_x + avail_w - layout.cluster_w);
+  if (!layout.cluster_new_line) {
     ImGui::SameLine();
-    ImGui::SetCursorPosX(target_x);
-    footer_wrapped_ = false;
-  } else {
-    ImGui::SetCursorPosX(std::max(line_start_x, target_x));
-    footer_wrapped_ = true;
+  }
+  ImGui::SetCursorPosX(target_x);
+
+  const bool selection_empty =
+      (ctx.scope == ReplaceScope::Selection && !ctx.has_selection);
+  const bool execute_disabled =
+      ctx.is_planning || !ctx.has_complete_rule || selection_empty;
+  const char *execute_tip = "Scan scope and confirm replacement rules";
+  if (ctx.is_planning) {
+    execute_tip = "A map scan is already in progress";
+  } else if (!ctx.has_complete_rule) {
+    execute_tip =
+        "Add at least one complete rule (IF FOUND + target or Remove mode) "
+        "to execute";
+  } else if (selection_empty) {
+    execute_tip =
+        "Select tiles on the map or switch Scope to Viewport / All Map";
   }
 
   // Primary CTA: Execute Replace
-  ImGui::BeginDisabled(ctx.is_planning);
+  ImGui::BeginDisabled(execute_disabled);
   ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO, 0.08f));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO, 0.08f));
   ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  if (ImGui::Button(kExecuteLabel, ImVec2(btn_w, frame_h)) && !ctx.is_planning) {
+  if (ImGui::Button(kExecuteLabel, ImVec2(layout.btn_w, frame_h)) &&
+      !execute_disabled) {
     actions_out.push_back(ExecuteReplaceAction{});
   }
   ImGui::PopStyleColor(4);
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover("Scan scope and confirm replacement rules",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetTooltipOnHover(execute_tip, ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine(0.0f, gap);
 
@@ -292,7 +422,7 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
   close_bg.w *= 0.50f;
   ImGui::PushStyleColor(ImGuiCol_Button, close_bg);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  if (ImGui::Button(kCloseLabel, ImVec2(btn_w, frame_h))) {
+  if (ImGui::Button(kCloseLabel, ImVec2(layout.btn_w, frame_h))) {
     actions_out.push_back(RequestCloseAction{});
   }
   ImGui::PopStyleVar(1);
@@ -303,12 +433,14 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
 ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
   ReplaceActionList actions;
   if (!is_open_) {
+    is_focused_ = false;
     if (last_hold_before_) {
       last_hold_before_ = false;
       actions.push_back(SetPreviewHoldBeforeAction{false});
     }
     return actions;
   }
+  is_focused_ = false;
 
   ReplaceDialogViewSettings &settings =
       ctx.view_settings ? *ctx.view_settings : fallback_settings_;
@@ -338,6 +470,9 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
   bool open_flag = true;
   if (ImGui::Begin("Advanced Replace Tool###ReplaceToolDialog", &open_flag,
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
+    is_focused_ =
+        is_open_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+
     const ImVec2 win_sz = ImGui::GetWindowSize();
     if (win_sz.x >= Services::ReplaceToolSettings::MIN_WINDOW_WIDTH &&
         win_sz.y >= Services::ReplaceToolSettings::MIN_WINDOW_HEIGHT) {
@@ -353,15 +488,28 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
 
     handleShortcuts(ctx, actions);
 
-    const float frame_h = ImGui::GetFrameHeightWithSpacing();
-    const float extra_plan_h = ctx.is_planning ? (frame_h + 4.0f) : 0.0f;
-    const bool reserve_wrapped_footer =
-        footer_wrapped_ || (ImGui::GetContentRegionAvail().x < 960.0f);
-    const float extra_wrap_h = reserve_wrapped_footer ? frame_h : 0.0f;
-    const float footer_h = frame_h + ImGui::GetStyle().ItemSpacing.y * 3.0f +
-                           extra_plan_h + extra_wrap_h + 6.0f;
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+    const FooterLayout footer_layout = computeFooterLayout(ctx, avail_w);
+    const float row_h = ImGui::GetFrameHeight();
+    const float spacing_y = style.ItemSpacing.y;
+    const float plan_h = ctx.is_planning ? (row_h + spacing_y * 2.0f) : 0.0f;
+    const float rows_h =
+        static_cast<float>(footer_layout.row_count) * row_h +
+        static_cast<float>(std::max(0, footer_layout.row_count - 1)) *
+            spacing_y;
+    const float footer_h = plan_h + rows_h + spacing_y * 3.0f + 4.0f;
     const float body_h =
         std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
+
+    const auto validSelectedRow = [&]() noexcept -> std::optional<size_t> {
+      const auto row = rule_builder_.getSelectedRow();
+      if (row.has_value() && ctx.rule_model &&
+          *row < ctx.rule_model->getRuleCount()) {
+        return row;
+      }
+      return std::nullopt;
+    };
 
     // 4-Column Layout with exact 3 : 4 : 3 : 2 proportions
     if (ImGui::BeginTable("##ReplaceFourColumns", 4,
@@ -382,7 +530,8 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
       ImGui::TableSetColumnIndex(0);
       if (ImGui::BeginChild("##ReplaceColLibrary", ImVec2(0.0f, body_h),
                             ImGuiChildFlags_None)) {
-        library_panel_.render(ctx, settings, ctx.settings_dirty_out, actions);
+        library_panel_.render(ctx, settings, ctx.settings_dirty_out,
+                              validSelectedRow(), actions);
       }
       ImGui::EndChild();
 
@@ -397,7 +546,7 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
       if (ImGui::BeginChild("##ReplaceColSuggestions", ImVec2(0.0f, body_h),
                             ImGuiChildFlags_None)) {
         suggestions_panel_.render(ctx, settings, ctx.settings_dirty_out,
-                                  actions);
+                                  validSelectedRow(), actions);
       }
       ImGui::EndChild();
 
@@ -413,7 +562,7 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
 
     ImGui::Separator();
     ImGui::Spacing();
-    renderFooter(ctx, actions);
+    renderFooter(ctx, footer_layout, actions);
   }
   ImGui::End();
 
