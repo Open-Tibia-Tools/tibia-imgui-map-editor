@@ -73,7 +73,7 @@ bool emitLookItemDisguise(const Services::ClientDataService *client_data,
   item_renderer->queueWithColor(item_type, shifted_x, shifted_y, size, tile_x,
                                 tile_y, tile_z, anim_ticks, missing_sprites,
                                 color.r, color.g, color.b, alpha, nullptr,
-                                nullptr, 0);
+                                nullptr);
   return true;
 }
 

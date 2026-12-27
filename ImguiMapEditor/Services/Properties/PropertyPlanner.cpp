@@ -6,6 +6,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -58,28 +59,6 @@ clampPodiumData(const Domain::PodiumData &p) noexcept {
   };
 }
 
-[[nodiscard]] constexpr unsigned char asciiLowerByte(char c) noexcept {
-  const auto uc = static_cast<unsigned char>(c);
-  return (uc >= 'A' && uc <= 'Z') ? static_cast<unsigned char>(uc + ('a' - 'A'))
-                                  : uc;
-}
-
-[[nodiscard]] int compareAsciiCaseInsensitive(std::string_view a,
-                                              std::string_view b) noexcept {
-  const size_t n = std::min(a.size(), b.size());
-  for (size_t i = 0; i < n; ++i) {
-    const unsigned char ca = asciiLowerByte(a[i]);
-    const unsigned char cb = asciiLowerByte(b[i]);
-    if (ca != cb) {
-      return (ca < cb) ? -1 : 1;
-    }
-  }
-  if (a.size() != b.size()) {
-    return (a.size() < b.size()) ? -1 : 1;
-  }
-  return 0;
-}
-
 [[nodiscard]] bool hasStaleMirroredInt(const Domain::Item &item,
                                        std::string_view key,
                                        int64_t expected) noexcept {
@@ -119,7 +98,7 @@ findItemRecursiveMutable(Domain::Item *item, uint64_t instance_id) noexcept {
   if (!item) return nullptr;
   if (item->getInstanceId() == instance_id) return item;
   if (!item->isContainer()) return nullptr;
-  for (const auto &child : std::as_const(*item).getContainerItems()) {
+  for (const auto &child : item->getContainerItems()) {
     if (auto *found = findItemRecursiveMutable(child.get(), instance_id)) {
       return found;
     }
@@ -284,7 +263,7 @@ collectSpawnCreatures(const Domain::ChunkedMap &map,
 
   std::ranges::sort(entries, [](const SpawnCreatureTimeEntry &a,
                                 const SpawnCreatureTimeEntry &b) noexcept {
-    if (const int cmp = compareAsciiCaseInsensitive(a.name, b.name); cmp != 0) {
+    if (const int cmp = Utils::compareIgnoreCaseAscii(a.name, b.name); cmp != 0) {
       return cmp < 0;
     }
     if (a.is_npc != b.is_npc) {
@@ -363,7 +342,8 @@ ItemPropertyPlan planItemEditForItem(
   }
 
   if (caps.supports_tier) {
-    const uint8_t next_tier = static_cast<uint8_t>(std::clamp<int32_t>(edit.tier, 0, 255));
+    const uint8_t next_tier =
+        static_cast<uint8_t>(std::clamp<int32_t>(edit.tier, 0, kMaxItemTier));
     if (item.getTier() != next_tier || hasStaleMirroredInt(item, "tier", next_tier)) {
       plan.update_tier = true;
       plan.tier = next_tier;
@@ -493,7 +473,7 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
                   spawn->npc_radius == plan.npc_radius);
   plan.spawn_changed = !(uses_split ? same_split
                                     : (spawn->radius == plan.radius &&
-                                       spawn->npc_radius <= plan.radius));
+                                       spawn->npc_radius == 0));
 
   for (const auto &entry : edit.creature_edits) {
     if (!entry.pos.isValid() || entry.instance_id == 0u) {

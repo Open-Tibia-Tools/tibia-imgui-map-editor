@@ -3,6 +3,7 @@
 #include "ItemType.h"
 #include "OpaqueTileData.h"
 #include <algorithm>
+#include <limits>
 #include <spdlog/spdlog.h>
 #include <utility>
 
@@ -31,7 +32,7 @@ void Tile::stampItemTree(Item &item) {
   if (!item.isContainer()) {
     return;
   }
-  for (auto &child : item.getContainerItems()) {
+  for (const auto &child : item.getContainerItems()) {
     if (child) {
       stampItemTree(*child);
     }
@@ -269,6 +270,7 @@ void Tile::emplaceGround(uint32_t server_id, const ItemType *type,
   stampItemTree(ground_);
   setGroundBrushId(ground_.getOwnerBrushId());
   if (mark_dirty) markDirty();
+  else syncPodiumCountToChunk();
 }
 
 std::unique_ptr<Item> Tile::removeGround() {
@@ -422,7 +424,38 @@ void Tile::removeFlag(TileFlag flag) {
   if (next != flags_) { flags_ = next; markDirty(); }
 }
 
+uint16_t Tile::countPodiumOutfits() const noexcept {
+  uint16_t count = 0;
+  if (has_ground_ && ground_.hasPodiumOutfit()) {
+    ++count;
+  }
+  for (const auto &item : items_) {
+    if (item && item->hasPodiumOutfit() &&
+        count < std::numeric_limits<uint16_t>::max()) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void Tile::refreshCachedPodiumCount() noexcept {
+  cached_podium_count_ = countPodiumOutfits();
+}
+
+void Tile::syncPodiumCountToChunk() noexcept {
+  const uint16_t actual = countPodiumOutfits();
+  if (actual != cached_podium_count_) {
+    const int32_t delta = static_cast<int32_t>(actual) -
+                          static_cast<int32_t>(cached_podium_count_);
+    cached_podium_count_ = actual;
+    if (parent_chunk_) {
+      parent_chunk_->updatePodiumCount(delta);
+    }
+  }
+}
+
 void Tile::markDirty() {
+  syncPodiumCountToChunk();
   if (parent_chunk_) {
     parent_chunk_->setDirty(true);
   }

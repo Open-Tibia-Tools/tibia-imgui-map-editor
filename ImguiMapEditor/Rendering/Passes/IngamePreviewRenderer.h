@@ -241,13 +241,14 @@ private:
 
   void drawTileGround(const Domain::Tile &tile, int tx, int ty, int z, float px,
                       float py, float tile_alpha, bool tile_opened,
-                      const AnimationTicks &anim_ticks, bool collect_lighting);
+                      const AnimationTicks &anim_ticks, bool collect_lighting,
+                      bool animate_podium_outfits);
 
   void emitPreviewItem(const ItemRenderer::RenderItem &entry, int tx, int ty,
                        int z, float px, float py, float tile_alpha,
                        bool hook_south, bool hook_east,
                        const AnimationTicks &anim_ticks, bool collect_lighting,
-                       float *elev_out);
+                       bool animate_podium_outfits, float *elev_out);
 
   void drawPlayer(const Domain::PreviewPlayerState &player, float px, float py,
                   float alpha, const AnimationTicks &anim_ticks,

@@ -10,6 +10,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemFactory.h"
+#include "Services/Properties/PropertyCommitHelpers.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
 #include <utility>
@@ -18,37 +19,13 @@ namespace MapEditor::Services::Properties::PropertyApplier {
 
 namespace {
 
+using Detail::applyWithDocument;
+using Detail::commitSingleTile;
+using Detail::getItemStore;
+using Detail::refreshSelectionServerId;
 using Domain::History::ActionType;
 using Domain::Selection::EntityId;
 using Domain::Selection::EntityType;
-using Domain::Selection::SelectionEntry;
-
-void refreshSelectionServerId(Services::Selection::SelectionService *sel,
-                              const Domain::Tile &tile,
-                              const Domain::Item *item, uint16_t new_sid) {
-  if (!sel || !item) return;
-  const Domain::Position &pos = tile.getPosition();
-  if (tile.getGround() == item) {
-    const EntityId id{pos, EntityType::Ground, 0};
-    if (sel->isSelected(id)) {
-      sel->removeEntity(id);
-      sel->addEntity(SelectionEntry::forGround(pos, new_sid));
-    }
-    return;
-  }
-  const auto &items = tile.getItems();
-  for (size_t i = 0; i < items.size(); ++i) {
-    if (items[i].get() == item) {
-      const auto idx = static_cast<uint32_t>(i);
-      const EntityId id{pos, EntityType::Item, idx};
-      if (sel->isSelected(id)) {
-        sel->removeEntity(id);
-        sel->addEntity(SelectionEntry::forItem(pos, idx, new_sid));
-      }
-      return;
-    }
-  }
-}
 
 [[nodiscard]] bool itemContainsPointer(const Domain::Item *root,
                                        const Domain::Item *target) noexcept {
@@ -59,44 +36,6 @@ void refreshSelectionServerId(Services::Selection::SelectionService *sel,
     if (itemContainsPointer(child.get(), target)) return true;
   }
   return false;
-}
-
-template <typename MutateFn>
-PropertyApplyResult commitSingleTile(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
-    Services::Selection::SelectionService *selection, Domain::Tile &tile,
-    const Domain::Position &pos, const std::string &label, ActionType type,
-    MutateFn &&mutate) {
-  if (history) {
-    history->beginOperation(label, type, selection);
-    history->recordTileBefore(pos, &tile);
-  }
-  if (!mutate()) {
-    if (history) history->cancelOperation();
-    return {.applied = false, .target_missing = false};
-  }
-  tile.markDirty();
-  map.markChanged();
-  if (history) history->endOperation(&map, selection);
-  return {.applied = true, .target_missing = false, .mutated_positions = {pos}};
-}
-
-template <typename Fn>
-PropertyApplyResult applyWithDocument(Core::IMapDocumentView &document,
-                                      Fn &&fn) {
-  Domain::ChunkedMap *map = document.getMap();
-  if (!map) return {.applied = false, .target_missing = true};
-  PropertyApplyResult result = fn(*map);
-  if (result.applied && !result.mutated_positions.empty()) {
-    document.notifyTilesMutated(result.mutated_positions);
-  }
-  return result;
-}
-
-const Domain::ItemDefinitionStore *
-getItemStore(const Core::IMapDocumentView &document) noexcept {
-  const auto *client = document.getClientData();
-  return client ? &client->getItemDefinitionStore() : nullptr;
 }
 
 } // namespace
@@ -312,7 +251,7 @@ PropertyApplyResult addContainerItem(
             .rejected_not_pickupable = true};
   }
   const uint16_t cap = ContainerEditSession::resolveContainerCapacity(*container, item_store);
-  if (std::as_const(*container).getContainerItems().size() >= cap) {
+  if (container->getContainerItems().size() >= cap) {
     return {.applied = false, .target_missing = false};
   }
   auto child = ItemFactory::create(server_id, type);
@@ -321,7 +260,7 @@ PropertyApplyResult addContainerItem(
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Add container item", ActionType::Properties, [&] {
         tile->addContainerItem(*container, std::move(child));
-        auto &children = container->getContainerItems();
+        auto &children = container->mutableContainerItems();
         if (insert_index.has_value() && *insert_index + 1u < children.size()) {
           std::rotate(children.begin() + static_cast<std::ptrdiff_t>(*insert_index),
                       children.end() - 1, children.end());
@@ -339,13 +278,13 @@ PropertyApplyResult removeContainerItem(
       tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, container_instance_id)
            : nullptr;
   if (!tile || !container) return {.applied = false, .target_missing = true};
-  if (child_index >= std::as_const(*container).getContainerItems().size()) {
+  if (child_index >= container->getContainerItems().size()) {
     return {.applied = false, .target_missing = false};
   }
 
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Remove container item", ActionType::Properties, [&] {
-        auto &children = container->getContainerItems();
+        auto &children = container->mutableContainerItems();
         children.erase(children.begin() + static_cast<std::ptrdiff_t>(child_index));
         return true;
       });
@@ -367,9 +306,9 @@ PropertyApplyResult moveContainerItem(
            : nullptr;
   if (!tile || !src || !dst) return {.applied = false, .target_missing = true};
 
-  const size_t src_size = std::as_const(*src).getContainerItems().size();
+  const size_t src_size = src->getContainerItems().size();
   if (src_index >= src_size) return {.applied = false, .target_missing = false};
-  if (itemContainsPointer(std::as_const(*src).getContainerItems()[src_index].get(), dst)) {
+  if (itemContainsPointer(src->getContainerItems()[src_index].get(), dst)) {
     return {.applied = false, .target_missing = false};
   }
 
@@ -379,17 +318,17 @@ PropertyApplyResult moveContainerItem(
     if (final_dst == src_index) return {.applied = false, .target_missing = false};
   } else {
     const uint16_t cap = ContainerEditSession::resolveContainerCapacity(*dst, item_store);
-    const size_t dst_size = std::as_const(*dst).getContainerItems().size();
+    const size_t dst_size = dst->getContainerItems().size();
     if (dst_size >= cap) return {.applied = false, .target_missing = false};
     final_dst = std::min(dst_index, dst_size);
   }
 
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Move container item", ActionType::Properties, [&] {
-        auto &src_children = src->getContainerItems();
+        auto &src_children = src->mutableContainerItems();
         auto moved = std::move(src_children[src_index]);
         src_children.erase(src_children.begin() + static_cast<std::ptrdiff_t>(src_index));
-        auto &dst_children = dst->getContainerItems();
+        auto &dst_children = dst->mutableContainerItems();
         dst_children.insert(dst_children.begin() + static_cast<std::ptrdiff_t>(final_dst),
                             std::move(moved));
         return true;
@@ -417,7 +356,7 @@ PropertyApplyResult applyContainerSessionCommit(
       map, history, nullptr, *tile, pos, "Edit container properties", ActionType::Properties, [&] {
         std::vector<std::unique_ptr<Domain::Item>> new_children;
         if (cloned_root->isContainer()) {
-          new_children = std::move(cloned_root->getContainerItems());
+          new_children = std::move(cloned_root->mutableContainerItems());
           cloned_root->clearContainerItems();
         }
         const uint64_t saved_root_id = live_root->getInstanceId();

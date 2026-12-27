@@ -336,7 +336,7 @@ void BrowseTileWindow::handleStackAction(
   auto applyStackMove = [&](uint64_t id, size_t dst_idx) {
     if (!document_ || !history_ || id == 0u) return;
     const auto plan = TileActionService::planTileStackMove(
-        *map_, current_pos_, id, dst_idx, store, brushes_);
+        *map_, current_pos_, id, dst_idx);
     if (TileActionService::applyTileStackMove(*document_, *history_, plan)
             .applied) {
       absorbSelectionRevision();

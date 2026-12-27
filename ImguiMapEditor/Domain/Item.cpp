@@ -301,7 +301,7 @@ const std::vector<std::unique_ptr<Item>>& Item::getContainerItems() const {
     return extended_ ? extended_->container_items : empty;
 }
 
-std::vector<std::unique_ptr<Item>>& Item::getContainerItems() {
+std::vector<std::unique_ptr<Item>>& Item::mutableContainerItems() {
     ensureExtended();
     return extended_->container_items;
 }

@@ -139,7 +139,7 @@ ValidationResult validateItemEdit(const Domain::ChunkedMap &map,
         tile ? tile->getPosition() : Domain::Position{};
     if (const auto conflict = options.uniqueness_index->findConflict(
             static_cast<uint16_t>(edit.unique_id), item_pos,
-            item.getInstanceId())) {
+            item.getInstanceId(), options.excluded_uid_instance_ids)) {
       addWarning(result,
                  PropertyValidationIssue::WarningKind::DuplicateUniqueId,
                  "unique_id", "Duplicate Unique ID",
@@ -159,10 +159,10 @@ ValidationResult validateItemEdit(const Domain::ChunkedMap &map,
              "Action ID must be 0 (unset) or between 100 and 65535.");
   }
 
-  // Tier: 0..255
-  if (edit.tier < 0 || edit.tier > 255) {
+  // Tier: 0..kMaxItemTier
+  if (edit.tier < 0 || edit.tier > kMaxItemTier) {
     addError(result, "tier", "Invalid Tier",
-             "Item tier must be between 0 and 255.");
+             std::format("Item tier must be between 0 and {}.", kMaxItemTier));
   }
 
   // House Door ID validation & duplicate warning (only for door_id > 0)
@@ -205,9 +205,10 @@ ValidationResult validateItemEdit(const Domain::ChunkedMap &map,
 
   // Writable / readable text length validation
   if (caps.shows_text_section) {
-    if (edit.text.size() >= 0xFFFFu) {
+    if (edit.text.size() > kMaxOtbmTextLength) {
       addError(result, "text", "Text Too Long",
-               "Text exceeds maximum OTBM length (65534 bytes).");
+               std::format("Text exceeds maximum OTBM length ({} bytes).",
+                           kMaxOtbmTextLength));
     } else if ((caps.can_read_text || caps.can_write_text) &&
                caps.max_text_len > 0u && edit.text.size() > caps.max_text_len) {
       addWarning(result,

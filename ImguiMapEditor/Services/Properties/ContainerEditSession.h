@@ -78,6 +78,9 @@ public:
   }
   [[nodiscard]] uint64_t
   getOriginalInstanceId(const ContainerPath &path) const noexcept;
+  // Returns all non-zero original instance IDs captured from the opened
+  // container snapshot (including any original children later moved/removed).
+  [[nodiscard]] std::vector<uint64_t> collectOriginalInstanceIds() const;
 
   // === Tibia Backpack-Stack Navigation ===
   bool openNestedContainer(const ContainerPath &path,
@@ -155,6 +158,7 @@ private:
   Domain::Position tile_pos_{};
   uint64_t root_instance_id_ = 0;
   std::unique_ptr<Domain::Item> working_root_;
+  std::vector<uint64_t> original_instance_ids_;
   std::vector<ContainerPath> open_containers_;
   ContainerPath active_item_path_;
   std::vector<std::unique_ptr<Domain::Item>> clipboard_;

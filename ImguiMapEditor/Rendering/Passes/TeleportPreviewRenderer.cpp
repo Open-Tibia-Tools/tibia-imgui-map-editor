@@ -3,6 +3,7 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/GamePreviewState.h"
+#include "Rendering/Core/FboBindingRestoreGuard.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
@@ -22,23 +23,6 @@ constexpr int64_t kAnimQuantizeMs = 50;
          glad_glBindFramebuffer != nullptr &&
          glad_glGetIntegerv != nullptr;
 }
-
-struct ScopedFboBindingGuard {
-  GLint prev_draw_fbo = 0;
-  GLint prev_read_fbo = 0;
-
-  ScopedFboBindingGuard() noexcept {
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw_fbo);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read_fbo);
-  }
-  ~ScopedFboBindingGuard() noexcept {
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prev_draw_fbo));
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
-  }
-
-  ScopedFboBindingGuard(const ScopedFboBindingGuard &) = delete;
-  ScopedFboBindingGuard &operator=(const ScopedFboBindingGuard &) = delete;
-};
 
 } // namespace
 
@@ -75,6 +59,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
   const GameCacheKey key{
       .session_id = session_id,
       .map_ptr = &map,
+      .client_data = client_data_,
       .map_rev = map.getRevision(),
       .dest = dest,
       .width_px = width_px,
@@ -118,7 +103,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
 
   FramebufferCrop crop{};
   {
-    ScopedFboBindingGuard fbo_guard;
+    FboBindingRestoreGuard fbo_guard;
     game_fbo_.bind();
     crop = game_renderer_->renderGamePreviewToViewport(
         map, state, view_settings, width_px, height_px, anim_ticks,
@@ -158,6 +143,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
       .session_id = session_id,
       .map_ptr = &map,
       .client_data = client_data,
+      .minimap_renderer = &minimap_renderer,
       .map_rev = map.getRevision(),
       .dest = dest,
       .zoom_step = clamped_zoom,

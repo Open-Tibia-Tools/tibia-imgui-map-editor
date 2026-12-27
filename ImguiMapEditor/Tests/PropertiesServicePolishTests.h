@@ -259,7 +259,7 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
 
     // Ground stays rejected; border items CAN now be reordered freely (Round 3B)
     const auto gnd_plan =
-        PropertyPlanner::planTileStackMove(map, mpos, gnd_id, 2u, &store, &reg);
+        PropertyPlanner::planTileStackMove(map, mpos, gnd_id, 2u);
     require(!gnd_plan.has_changes && gnd_plan.blocked_by_ground && !gnd_plan.target_missing,
             "Round3B: planTileStackMove must still reject ground item");
     require(!PropertyApplier::applyTileStackMove(doc, doc, gnd_plan).applied,
@@ -267,7 +267,7 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
 
     // Flag border (idx 0) moves freely to idx 3 + 1-step Undo/Redo
     const auto b0_plan =
-        PropertyPlanner::planTileStackMove(map, mpos, b0_id, 3u, &store, &reg);
+        PropertyPlanner::planTileStackMove(map, mpos, b0_id, 3u);
     require(b0_plan.has_changes && !b0_plan.blocked_by_ground &&
                 b0_plan.from_index == 0u && b0_plan.target_index == 3u,
             "Round3B: planTileStackMove must allow moving flag border freely");
@@ -280,7 +280,7 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
 
     // Registry border (idx 1) moves freely to idx 4 + Undo
     const auto b1_plan =
-        PropertyPlanner::planTileStackMove(map, mpos, b1_id, 4u, &store, &reg);
+        PropertyPlanner::planTileStackMove(map, mpos, b1_id, 4u);
     require(b1_plan.has_changes && b1_plan.target_index == 4u &&
                 PropertyApplier::applyTileStackMove(doc, doc, b1_plan).applied &&
                 mtile->getItem(4)->getInstanceId() == b1_id &&
@@ -292,7 +292,7 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
     doc.getSelectionService().selectItem(&map, mpos, 4u);
     const size_t notifies_before = doc.notifyCalls();
     const auto top_plan =
-        PropertyPlanner::planTileStackMove(map, mpos, scroll_mv_id, 0u, &store, &reg);
+        PropertyPlanner::planTileStackMove(map, mpos, scroll_mv_id, 0u);
     require(top_plan.has_changes && top_plan.from_index == 4u &&
                 top_plan.target_index == 0u,
             "Round3B: non-border item must be allowed to move all the way to index 0 past borders");
@@ -323,7 +323,7 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
             "Round3B: Redo must re-apply tile stack move");
 
     // Missing instance_id -> target_missing
-    require(PropertyPlanner::planTileStackMove(map, mpos, 999999u, 2u, &store, &reg)
+    require(PropertyPlanner::planTileStackMove(map, mpos, 999999u, 2u)
                 .target_missing,
             "Round2: unknown instance_id must report target_missing");
 

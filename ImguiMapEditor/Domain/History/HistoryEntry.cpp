@@ -95,7 +95,7 @@ void resolveItemTypesRecursive(Item* item, const ItemDefinitionStore* itemStore)
         item->setType(type);
     }
     if (item->isContainer()) {
-        for (auto& child : item->getContainerItems()) {
+        for (const auto& child : item->getContainerItems()) {
             resolveItemTypesRecursive(child.get(), itemStore);
         }
     }

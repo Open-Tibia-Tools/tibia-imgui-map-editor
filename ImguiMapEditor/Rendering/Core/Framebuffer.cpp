@@ -1,4 +1,5 @@
 #include "Framebuffer.h"
+#include "Rendering/Core/FboBindingRestoreGuard.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -53,25 +54,7 @@ bool Framebuffer::resize(int width, int height) {
     if (width == width_ && height == height_ && fbo_ != 0) return true;
 
     const GLuint old_fbo = fbo_;
-    struct FboBindingRestoreGuard {
-        GLuint prev_draw = 0;
-        GLuint prev_read = 0;
-        explicit FboBindingRestoreGuard(GLuint retiring_fbo) {
-            GLint draw_id = 0;
-            GLint read_id = 0;
-            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_id);
-            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_id);
-            const auto draw_u = static_cast<GLuint>(draw_id);
-            const auto read_u = static_cast<GLuint>(read_id);
-            // If this FBO itself was bound during resize, do not rebind its deleted name.
-            prev_draw = (retiring_fbo != 0 && draw_u == retiring_fbo) ? 0u : draw_u;
-            prev_read = (retiring_fbo != 0 && read_u == retiring_fbo) ? 0u : read_u;
-        }
-        ~FboBindingRestoreGuard() {
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev_draw);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_read);
-        }
-    } fbo_guard(old_fbo);
+    FboBindingRestoreGuard fbo_guard(old_fbo);
 
     cleanup();
 

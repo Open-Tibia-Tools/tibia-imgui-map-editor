@@ -79,6 +79,7 @@ private:
   struct GameCacheKey {
     uint64_t session_id = 0;
     const Domain::ChunkedMap *map_ptr = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     uint32_t map_rev = 0;
     Domain::Position dest{};
     int width_px = 0;
@@ -100,6 +101,7 @@ private:
     uint64_t session_id = 0;
     const Domain::ChunkedMap *map_ptr = nullptr;
     const Services::ClientDataService *client_data = nullptr;
+    const MinimapRenderer *minimap_renderer = nullptr;
     uint32_t map_rev = 0;
     Domain::Position dest{};
     int zoom_step = 12;

@@ -437,14 +437,22 @@ inline void testMigratedLegacyPropertyRegressions() {
               sp->getInstanceId() == sp_id && Spawn(*sp).getInstanceId() == 0u,
           "Creature/Spawn self-assignment must preserve instance_id; copy resets to 0");
 
-  // Unified spawn unchanged edit with stale npc_radius is a no-op.
-  const uint32_t rev0 = map.getRevision();
-  const auto sp_noop = PropertyPlanner::planSpawnEdit(
+  // Unified spawn edit with stale non-zero npc_radius normalizes npc_radius to 0,
+  // and a subsequent unchanged edit once normalized is a strict no-op.
+  const auto sp_norm = PropertyPlanner::planSpawnEdit(
       map, {PropertyTargetKind::Spawn, p, sp_id}, {.radius = 5, .npc_radius = 5});
+  require(sp_norm.has_changes && sp_norm.spawn_changed && sp_norm.npc_radius == 0 &&
+              PropertyApplier::applySpawnEdit(map, &hist, &sel, sp_norm).applied &&
+              tile->getSpawn()->radius == 5 && tile->getSpawn()->npc_radius == 0,
+          "Unified spawn edit must normalize stale non-zero npc_radius to 0");
+  const uint32_t rev0 = map.getRevision();
+  const size_t hist_before = hist.entryCount();
+  const auto sp_noop = PropertyPlanner::planSpawnEdit(
+      map, {PropertyTargetKind::Spawn, p, sp_id}, {.radius = 5});
   require(!sp_noop.has_changes &&
               !PropertyApplier::applySpawnEdit(map, &hist, &sel, sp_noop).applied &&
-              !hist.canUndo() && map.getRevision() == rev0,
-          "Unchanged unified spawn edit with stale npc_radius must be a no-op");
+              hist.entryCount() == hist_before && map.getRevision() == rev0,
+          "Unchanged unified spawn edit with npc_radius==0 must be a no-op");
 
   // Delete ground clears SelectionService + undo restores ground.
   sel.selectGround(&map, p);

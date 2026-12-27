@@ -96,11 +96,15 @@ void ItemRenderer::queueWithColor(
     float size, int tile_x, int tile_y, int tile_z,
     const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
     float r, float g, float b, float alpha, float *accumulated_elevation,
-    const Domain::Item *item_inst, uint32_t sprite_id_offset,
-    bool tile_has_hook_south, bool tile_has_hook_east, uint32_t render_flags,
-    uint32_t house_id) {
+    const Domain::Item *item_inst, const ItemDrawOptions &options) {
   if (!item_type || item_type->sprite_ids.empty())
     return;
+
+  const uint32_t sprite_id_offset = options.sprite_id_offset;
+  const bool tile_has_hook_south = options.tile_has_hook_south;
+  const bool tile_has_hook_east = options.tile_has_hook_east;
+  const uint32_t render_flags = options.render_flags;
+  const uint32_t house_id = options.house_id;
 
   const float scale = size / TILE_SIZE;
   float adjusted_x = screen_x;
@@ -276,8 +280,8 @@ void ItemRenderer::queueWithColor(
   if (podium && creature_renderer_ && !readonly_lookup_) {
     PodiumRenderer::queue(*podium, item_type, *creature_renderer_, client_data_,
                           screen_x, screen_y, size, TileColor(r, g, b), alpha,
-                          prior_elevation, anim_ticks, animate_podium_outfits_,
-                          missing_sprites);
+                          prior_elevation, anim_ticks,
+                          options.animate_podium_outfits, missing_sprites);
   }
 }
 

@@ -57,7 +57,8 @@ void PropertyUniquenessIndex::onTilesMutated(
 
 std::optional<Domain::Position> PropertyUniquenessIndex::findConflict(
     uint16_t uid, const Domain::Position &exclude_pos,
-    uint64_t exclude_instance_id) const noexcept {
+    uint64_t exclude_instance_id,
+    std::span<const uint64_t> excluded_instance_ids) const noexcept {
   if (!built_ || uid < kMinUniqueId) {
     return std::nullopt;
   }
@@ -69,6 +70,11 @@ std::optional<Domain::Position> PropertyUniquenessIndex::findConflict(
   std::optional<Domain::Position> best_pos;
   for (const UidOccurrence &occ : it->second) {
     if (occ.pos == exclude_pos && occ.instance_id == exclude_instance_id) {
+      continue;
+    }
+    if (occ.instance_id != 0u && !excluded_instance_ids.empty() &&
+        std::ranges::find(excluded_instance_ids, occ.instance_id) !=
+            excluded_instance_ids.end()) {
       continue;
     }
     if (!best_pos.has_value() || occ.pos < *best_pos) {

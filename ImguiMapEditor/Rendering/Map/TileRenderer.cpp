@@ -149,6 +149,9 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   ResolvedTileHooks tile_hooks;
   const TileRenderMeta tile_meta{tile.getHouseId(), tile.isHouseTile(),
                                  tileHasNonTechBlocking(tile, client_data_, technical_items_)};
+  const bool animate_podiums =
+      !is_lod_active_ && view_settings_ && view_settings_->animate_creatures &&
+      current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
   if (tile.hasGround()) {
     const auto *ground = tile.getGround();
@@ -167,7 +170,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     ground_renderer_.queue(ground, screen_x, screen_y, size, tile_x, tile_y,
                            tile_z, anim_ticks, ground_color, ground_alpha,
                            is_ground_selected, view_settings_, missing_sprites,
-                           &accumulated_elevation, &tile_meta);
+                           &accumulated_elevation, &tile_meta, animate_podiums);
   }
 
   // Clear scratch buffers
@@ -228,18 +231,18 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     }
     tile_hooks.finalize();
 
-    const bool animate_podiums =
-        !is_lod_active_ && view_settings_ &&
-        view_settings_->animate_creatures &&
-        current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
-    item_renderer_.setAnimatePodiumOutfits(animate_podiums);
-
-    item_renderer_.queueAll(render_cache_, screen_x, screen_y, size, tile_x,
-                            tile_y, tile_z, anim_ticks, ground_color,
-                            item_alpha, isItemSelected, view_settings_,
-                            missing_sprites, &accumulated_elevation,
-                            tile_hooks.hook_south, tile_hooks.hook_east,
-                            check_tooltips, &tile_needs_tooltip, &tile_meta);
+    item_renderer_.queueAll(
+        render_cache_, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+        anim_ticks, ground_color, item_alpha, isItemSelected, view_settings_,
+        missing_sprites, &accumulated_elevation,
+        ItemRenderer::ItemRenderParams{
+            .tile_has_hook_south = tile_hooks.hook_south,
+            .tile_has_hook_east = tile_hooks.hook_east,
+            .check_tooltips = check_tooltips,
+            .out_has_tooltip = &tile_needs_tooltip,
+            .tile_meta = &tile_meta,
+            .animate_podium_outfits = animate_podiums,
+        });
   } else {
     on_top_item_cache_.clear();
   }
@@ -278,7 +281,17 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       TileColor item_color = ground_color;
       if (is_sel) { item_color.r *= 0.5f; item_color.g *= 0.5f; item_color.b *= 0.5f; }
       const uint32_t rf = buildSpriteRenderFlags(false, false, entry.type->isBlocking(), tile_meta.is_house_tile, is_sel);
-      item_renderer_.queueWithColor(entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b, item_alpha, nullptr, entry.item, 0, tile_hooks.hook_south, tile_hooks.hook_east, rf, tile_meta.house_id);
+      item_renderer_.queueWithColor(
+          entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+          anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b,
+          item_alpha, nullptr, entry.item,
+          ItemRenderer::ItemDrawOptions{
+              .tile_has_hook_south = tile_hooks.hook_south,
+              .tile_has_hook_east = tile_hooks.hook_east,
+              .render_flags = rf,
+              .house_id = tile_meta.house_id,
+              .animate_podium_outfits = animate_podiums,
+          });
     }
     if (check_tooltips && !tile_needs_tooltip && OverlayCollector::needsTooltip(entry.item)) {
       tile_needs_tooltip = true;
@@ -299,10 +312,10 @@ void TileRenderer::queueItemWithColor(
     float r, float g, float b, float alpha, float *accumulated_elevation,
     const Domain::Item *item_inst, uint32_t sprite_id_offset) {
   // Delegate to ItemRenderer
-  item_renderer_.queueWithColor(item_type, screen_x, screen_y, size, tile_x,
-                                tile_y, tile_z, anim_ticks, missing_sprites, r,
-                                g, b, alpha, accumulated_elevation, item_inst,
-                                sprite_id_offset);
+  item_renderer_.queueWithColor(
+      item_type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
+      missing_sprites, r, g, b, alpha, accumulated_elevation, item_inst,
+      ItemRenderer::ItemDrawOptions{.sprite_id_offset = sprite_id_offset});
 }
 
 void TileRenderer::queueItem(const Domain::ItemType *item_type, float screen_x,

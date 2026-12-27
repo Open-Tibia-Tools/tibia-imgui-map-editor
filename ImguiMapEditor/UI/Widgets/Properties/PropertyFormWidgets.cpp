@@ -433,7 +433,7 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
       ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - cnt_w);
     }
     ImGui::AlignTextToFramePadding();
-    const ImVec4 col = (text.size() >= Services::Properties::kMaxOtbmTextLength)
+    const ImVec4 col = (text.size() > Services::Properties::kMaxOtbmTextLength)
                            ? SemanticColors::DangerText()
                            : ((opts.max_text_len > 0u && text.size() > opts.max_text_len)
                                   ? SemanticColors::WarningText()

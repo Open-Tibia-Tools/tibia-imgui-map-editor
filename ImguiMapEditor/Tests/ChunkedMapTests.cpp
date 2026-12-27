@@ -1,4 +1,5 @@
 #include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
@@ -107,12 +108,111 @@ void testTownsAndWaypoints() {
   require(map.getWaypoints().empty(), "waypoints should be empty after remove by name");
 }
 
+void testChunkPodiumCountAndContainerAccessor() {
+  // 1. Domain::Item read-only getContainerItems() must never allocate ExtendedAttributes
+  Item plain_item(2376);
+  require(!plain_item.hasExtendedAttributes() &&
+              plain_item.getContainerItems().empty() &&
+              !plain_item.hasExtendedAttributes(),
+          "getContainerItems() const must not allocate ExtendedAttributes");
+  plain_item.mutableContainerItems().push_back(std::make_unique<Item>(2148));
+  require(plain_item.hasExtendedAttributes() &&
+              plain_item.getContainerItems().size() == 1u,
+          "mutableContainerItems() must allocate and store container children");
+
+  // 2. Chunk::podium_count_ / hasPodiumOutfits() across all tile & chunk mutations
+  ChunkedMap map;
+  map.createNew(128, 128, 1340);
+  const Position p1{5, 5, 7};
+  const Position p2{6, 5, 7};
+  Tile *t1 = map.getOrCreateTile(p1);
+  auto *chunk = map.getChunk(0, 0, 7);
+  require(chunk != nullptr && !chunk->hasPodiumOutfits() &&
+              chunk->getPodiumCount() == 0u,
+          "new chunk should have 0 podiums");
+
+  // Add item with podium data
+  auto pod1 = std::make_unique<Item>(35973);
+  pod1->setPodiumData(MapEditor::Domain::PodiumData{.look_type = 128});
+  t1->addItem(std::move(pod1));
+  require(chunk->hasPodiumOutfits() && chunk->getPodiumCount() == 1u,
+          "addItem with podium must increment chunk podium_count_");
+
+  // Mutate existing item in place via setPodiumData / clearPodiumData + markDirty
+  t1->addItem(std::make_unique<Item>(35973));
+  require(chunk->getPodiumCount() == 1u,
+          "plain podium item without PodiumData must not increment podium_count_");
+  t1->getItem(1)->setPodiumData(MapEditor::Domain::PodiumData{.look_type = 130});
+  t1->markDirty();
+  require(chunk->getPodiumCount() == 2u,
+          "in-place setPodiumData + markDirty must increment chunk podium_count_");
+  t1->getItem(1)->clearPodiumData();
+  t1->markDirty();
+  require(chunk->getPodiumCount() == 1u,
+          "in-place clearPodiumData + markDirty must decrement chunk podium_count_");
+
+  // Ground with podium + emplaceGround(..., mark_dirty=false)
+  auto gpod = std::make_unique<Item>(100);
+  gpod->setPodiumData(MapEditor::Domain::PodiumData{.look_type = 131});
+  t1->setGround(std::move(gpod));
+  require(chunk->getPodiumCount() == 2u,
+          "setGround with podium must increment podium_count_");
+  t1->emplaceGround(100, nullptr, 1, false);
+  require(chunk->getPodiumCount() == 1u,
+          "emplaceGround(mark_dirty=false) replacing podium ground must decrement podium_count_");
+
+  // removeItem and clearItems
+  (void)t1->removeItem(0);
+  require(!chunk->hasPodiumOutfits() && chunk->getPodiumCount() == 0u,
+          "removeItem must decrement podium_count_ to 0");
+
+  // setTile + TileSnapshot undo/redo + removeTile
+  MapEditor::Domain::History::HistoryManager history;
+  history.beginOperation("Place podium via setTile",
+                         MapEditor::Domain::History::ActionType::Properties);
+  history.recordTileBefore(p2, map.getTile(p2));
+  auto t2 = std::make_unique<Tile>(p2);
+  auto pod2 = std::make_unique<Item>(35973);
+  pod2->setPodiumData(MapEditor::Domain::PodiumData{.look_type = 132});
+  t2->addItem(std::move(pod2));
+  map.setTile(p2, std::move(t2));
+  history.endOperation(&map);
+  require(chunk->getPodiumCount() == 1u && chunk->hasPodiumOutfits(),
+          "setTile with podium must increment chunk podium_count_");
+
+  require(!history.undo(&map).empty() && chunk->getPodiumCount() == 0u &&
+              !chunk->hasPodiumOutfits(),
+          "TileSnapshot undo must decrement chunk podium_count_ to 0");
+  require(!history.redo(&map).empty() && chunk->getPodiumCount() == 1u &&
+              chunk->hasPodiumOutfits(),
+          "TileSnapshot redo must restore chunk podium_count_ to 1");
+
+  // Chunk::mergeFrom
+  auto src_chunk = std::make_unique<MapEditor::Domain::Chunk>();
+  src_chunk->world_x = 0;
+  src_chunk->world_y = 0;
+  Tile *src_tile = src_chunk->emplaceTile(7, 5, Position{7, 5, 7}, false);
+  auto pod3 = std::make_unique<Item>(35973);
+  pod3->setPodiumData(MapEditor::Domain::PodiumData{.look_type = 133});
+  src_tile->addItem(std::move(pod3));
+  require(src_chunk->getPodiumCount() == 1u, "src_chunk podium count");
+  map.insertOrMergeChunk(0, 0, 7, std::move(src_chunk));
+  require(chunk->getPodiumCount() == 2u,
+          "Chunk::mergeFrom must accumulate podium_count_");
+
+  (void)map.removeTile(p2);
+  (void)map.removeTile(Position{7, 5, 7});
+  require(chunk->getPodiumCount() == 0u && !chunk->hasPodiumOutfits(),
+          "removeTile must drop podium_count_ back to 0");
+}
+
 } // namespace
 
 int main() {
   try {
     testTileLifecycleAndChunkBoundaries();
     testTownsAndWaypoints();
+    testChunkPodiumCountAndContainerAccessor();
     std::cout << "ChunkedMapTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

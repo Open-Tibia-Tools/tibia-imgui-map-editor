@@ -15,30 +15,6 @@
 
 namespace {
 constexpr float TILE_SIZE = MapEditor::Config::Rendering::TILE_SIZE;
-
-// Podium outfits use CreatureSpriteService (main-thread GPU atlas/LUT uploads),
-// so chunks containing podium outfits must bake on the main thread just like
-// creature-bearing chunks.
-bool chunkHasPodiumOutfit(const MapEditor::Domain::Chunk &chunk) noexcept {
-  bool found = false;
-  chunk.forEachTile([&](const MapEditor::Domain::Tile *tile) {
-    if (found || !tile) {
-      return;
-    }
-    if (const auto *ground = tile->getGround();
-        ground && ground->hasPodiumOutfit()) {
-      found = true;
-      return;
-    }
-    for (const auto &item : tile->getItems()) {
-      if (item && item->hasPodiumOutfit()) {
-        found = true;
-        return;
-      }
-    }
-  });
-  return found;
-}
 } // namespace
 
 namespace MapEditor {
@@ -218,10 +194,12 @@ void ChunkRenderingStrategy::prewarmColdChunks(
   const size_t current_atlas_count = sprite_manager_.getAtlasSpriteCount();
 
   // Collect eligible cold chunks in a single pass (zero per-frame allocations).
+  // Podium outfits use CreatureSpriteService (main-thread GPU uploads), so
+  // chunks containing podium outfits bake on the main thread like creatures.
   prewarm_candidates_.clear();
   for (const VisibleChunk &vc : visible_chunks) {
     const Domain::Chunk *c = vc.chunk;
-    if (!c || c->getCreatureCount() > 0 ||
+    if (!c || c->getCreatureCount() > 0 || c->hasPodiumOutfits() ||
         tile_renderer_.hasSelectionOverlap(c->world_x, c->world_y, floor_z)) {
       continue;
     }
@@ -234,7 +212,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
         existing->selection_revision == 0 &&
         (!existing->has_pending_sprites ||
          existing->atlas_sprite_count == current_atlas_count);
-    if (!valid && !chunkHasPodiumOutfit(*c)) {
+    if (!valid) {
       prewarm_candidates_.push_back(c);
     }
   }

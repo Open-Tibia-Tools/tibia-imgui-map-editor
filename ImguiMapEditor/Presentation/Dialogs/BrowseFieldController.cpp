@@ -137,8 +137,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
       return false;
     }
     const auto plan = PropertyPlanner::planTileStackMove(
-        map, tile_pos_, action.item_instance_id, action.stack_index - 1u, store,
-        ctx.brushes);
+        map, tile_pos_, action.item_instance_id, action.stack_index - 1u);
     const auto res =
         PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
     if (res.applied && ctx.dialog) {
@@ -152,8 +151,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
       return false;
     }
     const auto plan = PropertyPlanner::planTileStackMove(
-        map, tile_pos_, action.item_instance_id, action.stack_index + 1u, store,
-        ctx.brushes);
+        map, tile_pos_, action.item_instance_id, action.stack_index + 1u);
     const auto res =
         PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
     if (res.applied && ctx.dialog) {
@@ -167,8 +165,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
       return false;
     }
     const auto plan = PropertyPlanner::planTileStackMove(
-        map, tile_pos_, action.item_instance_id, action.target_stack_index,
-        store, ctx.brushes);
+        map, tile_pos_, action.item_instance_id, action.target_stack_index);
     const auto res =
         PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
     if (res.applied && ctx.dialog) {

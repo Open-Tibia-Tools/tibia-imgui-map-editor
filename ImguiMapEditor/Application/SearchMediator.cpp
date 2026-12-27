@@ -90,7 +90,7 @@ findLiveItemOnTile(Domain::Tile *tile, uint64_t entity_instance_id) {
   for (size_t head = 0; head < bfs_queue.size(); ++head) {
     const auto [container, depth] = bfs_queue[head];
     const auto next_depth = static_cast<uint16_t>(depth + 1u);
-    for (const auto &child : std::as_const(*container).getContainerItems()) {
+    for (const auto &child : container->getContainerItems()) {
       if (Domain::Item *matched = matchOrEnqueue(child.get(), next_depth)) {
         return matched;
       }

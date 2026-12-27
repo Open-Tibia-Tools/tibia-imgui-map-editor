@@ -228,8 +228,8 @@ public:
     
     void addContainerItem(std::unique_ptr<Item> item);
     void clearContainerItems() noexcept;
-    const std::vector<std::unique_ptr<Item>>& getContainerItems() const;
-    std::vector<std::unique_ptr<Item>>& getContainerItems();
+    [[nodiscard]] const std::vector<std::unique_ptr<Item>>& getContainerItems() const;
+    [[nodiscard]] std::vector<std::unique_ptr<Item>>& mutableContainerItems();
     bool isContainer() const { return extended_ && !extended_->container_items.empty(); }
     
     // ========== Utility ==========

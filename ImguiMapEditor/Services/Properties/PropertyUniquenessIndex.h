@@ -46,12 +46,14 @@ public:
 
   /**
    * Returns the lexicographically smallest conflicting position owning `uid`,
-   * excluding the item at `(exclude_pos, exclude_instance_id)`.
+   * excluding the item at `(exclude_pos, exclude_instance_id)` and any entry
+   * whose non-zero `instance_id` appears in `excluded_instance_ids`.
    * Returns std::nullopt if the index is not built, uid < 1000, or no conflict.
    */
   [[nodiscard]] std::optional<Domain::Position>
   findConflict(uint16_t uid, const Domain::Position &exclude_pos,
-               uint64_t exclude_instance_id = 0) const noexcept;
+               uint64_t exclude_instance_id = 0,
+               std::span<const uint64_t> excluded_instance_ids = {}) const noexcept;
 
   [[nodiscard]] size_t countOccurrences(uint16_t uid) const noexcept;
   [[nodiscard]] size_t trackedUniqueIdCount() const noexcept {

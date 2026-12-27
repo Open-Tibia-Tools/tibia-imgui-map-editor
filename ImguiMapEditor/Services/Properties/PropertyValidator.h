@@ -3,6 +3,7 @@
 #include "Core/Config.h"
 #include "Services/Properties/PropertyTypes.h"
 #include <cstdint>
+#include <span>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -17,6 +18,7 @@ class PropertyUniquenessIndex;
 struct ItemValidationOptions {
   bool warn_duplicate_door_id = true;
   const PropertyUniquenessIndex *uniqueness_index = nullptr;
+  std::span<const uint64_t> excluded_uid_instance_ids{};
 };
 
 struct PodiumRawValues {

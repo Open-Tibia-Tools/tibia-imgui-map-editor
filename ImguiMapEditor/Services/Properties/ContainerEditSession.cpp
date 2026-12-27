@@ -83,11 +83,24 @@ void copyPreservedInstanceIdsRecursive(const Domain::Item &src,
   dst.setInstanceId(src.getInstanceId());
   if (!src.isContainer()) return;
   const auto &src_children = src.getContainerItems();
-  auto &dst_children = dst.getContainerItems();
+  const auto &dst_children = dst.getContainerItems();
   const size_t count = std::min(src_children.size(), dst_children.size());
   for (size_t i = 0; i < count; ++i) {
     if (src_children[i] && dst_children[i]) {
       copyPreservedInstanceIdsRecursive(*src_children[i], *dst_children[i]);
+    }
+  }
+}
+
+void collectOriginalInstanceIdsRecursive(const Domain::Item &item,
+                                         std::vector<uint64_t> &out) {
+  if (const uint64_t id = item.getInstanceId(); id != 0u) {
+    out.push_back(id);
+  }
+  if (!item.isContainer()) return;
+  for (const auto &child : item.getContainerItems()) {
+    if (child) {
+      collectOriginalInstanceIdsRecursive(*child, out);
     }
   }
 }
@@ -152,6 +165,11 @@ bool ContainerEditSession::open(const Domain::ChunkedMap &map,
   tile_pos_ = pos;
   root_instance_id_ = root_instance_id;
   working_root_ = cloneSubtreePreservingIds(*live_root);
+  collectOriginalInstanceIdsRecursive(*live_root, original_instance_ids_);
+  std::ranges::sort(original_instance_ids_);
+  original_instance_ids_.erase(
+      std::unique(original_instance_ids_.begin(), original_instance_ids_.end()),
+      original_instance_ids_.end());
   open_containers_.push_back(ContainerPath{});
   autoExpandNestedContainers(*working_root_, ContainerPath{}, 0u, store);
   active_item_path_.clear();
@@ -194,6 +212,7 @@ void ContainerEditSession::close() noexcept {
   tile_pos_ = {};
   root_instance_id_ = 0u;
   working_root_.reset();
+  original_instance_ids_.clear();
   open_containers_.clear();
   active_item_path_.clear();
   clipboard_.clear();
@@ -216,9 +235,9 @@ ContainerEditSession::getMutableItemAt(const ContainerPath &path) noexcept {
   if (!working_root_) return nullptr;
   Domain::Item *current = working_root_.get();
   for (const size_t idx : path) {
-    const auto &const_children = std::as_const(*current).getContainerItems();
-    if (idx >= const_children.size() || !const_children[idx]) return nullptr;
-    current = current->getContainerItems()[idx].get();
+    const auto &children = current->getContainerItems();
+    if (idx >= children.size() || !children[idx]) return nullptr;
+    current = children[idx].get();
   }
   return current;
 }
@@ -227,6 +246,11 @@ uint64_t ContainerEditSession::getOriginalInstanceId(
     const ContainerPath &path) const noexcept {
   const Domain::Item *item = getItemAt(path);
   return item ? item->getInstanceId() : 0u;
+}
+
+std::vector<uint64_t>
+ContainerEditSession::collectOriginalInstanceIds() const {
+  return original_instance_ids_;
 }
 
 void ContainerEditSession::insertOpenContainerUnderParent(
@@ -289,7 +313,7 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
   if (!container || !canPlaceInContainer(server_id, store)) return false;
 
   const uint16_t capacity = resolveContainerCapacity(*container, store);
-  if (std::as_const(*container).getContainerItems().size() >= capacity) {
+  if (container->getContainerItems().size() >= capacity) {
     return false;
   }
 
@@ -299,7 +323,7 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
   if (!child) return false;
   child->setInstanceId(0u);
 
-  auto &children = container->getContainerItems();
+  auto &children = container->mutableContainerItems();
   const size_t actual_idx =
       insert_index.has_value() ? std::min(*insert_index, children.size()) : children.size();
   children.insert(children.begin() + static_cast<std::ptrdiff_t>(actual_idx), std::move(child));
@@ -313,13 +337,12 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
 bool ContainerEditSession::removeItem(const ContainerPath &container_path,
                                       size_t child_index) {
   Domain::Item *container = getMutableItemAt(container_path);
-  if (!container ||
-      child_index >= std::as_const(*container).getContainerItems().size()) {
+  if (!container || child_index >= container->getContainerItems().size()) {
     return false;
   }
 
   const ContainerPath removed_path = makeChildPath(container_path, child_index);
-  auto &children = container->getContainerItems();
+  auto &children = container->mutableContainerItems();
   children.erase(children.begin() + static_cast<std::ptrdiff_t>(child_index));
 
   std::erase_if(open_containers_, [&removed_path](const ContainerPath &p) noexcept {
@@ -378,7 +401,7 @@ bool ContainerEditSession::moveItem(const ContainerPath &src_container,
   Domain::Item *src = getMutableItemAt(src_container);
   Domain::Item *dst = getMutableItemAt(dst_container);
   if (!src || !dst) return false;
-  const size_t src_count = std::as_const(*src).getContainerItems().size();
+  const size_t src_count = src->getContainerItems().size();
   if (src_idx >= src_count) return false;
 
   const ContainerPath old_moved_path = makeChildPath(src_container, src_idx);
@@ -387,7 +410,7 @@ bool ContainerEditSession::moveItem(const ContainerPath &src_container,
   if (src_container == dst_container) {
     const size_t final_dst = std::min(dst_idx, src_count - 1u);
     if (final_dst == src_idx) return false;
-    auto &children = src->getContainerItems();
+    auto &children = src->mutableContainerItems();
     auto moved = std::move(children[src_idx]);
     children.erase(children.begin() + static_cast<std::ptrdiff_t>(src_idx));
     children.insert(children.begin() + static_cast<std::ptrdiff_t>(final_dst),
@@ -402,7 +425,7 @@ bool ContainerEditSession::moveItem(const ContainerPath &src_container,
   }
 
   const uint16_t dst_cap = resolveContainerCapacity(*dst, store);
-  const size_t dst_count = std::as_const(*dst).getContainerItems().size();
+  const size_t dst_count = dst->getContainerItems().size();
   if (dst_count >= dst_cap) return false;
 
   const size_t final_dst_idx = std::min(dst_idx, dst_count);
@@ -413,11 +436,11 @@ bool ContainerEditSession::moveItem(const ContainerPath &src_container,
   }
   const ContainerPath new_moved_path = makeChildPath(adjusted_dst, final_dst_idx);
 
-  auto &src_children = src->getContainerItems();
+  auto &src_children = src->mutableContainerItems();
   auto moved = std::move(src_children[src_idx]);
   src_children.erase(src_children.begin() + static_cast<std::ptrdiff_t>(src_idx));
 
-  auto &dst_children = getMutableItemAt(adjusted_dst)->getContainerItems();
+  auto &dst_children = getMutableItemAt(adjusted_dst)->mutableContainerItems();
   dst_children.insert(dst_children.begin() + static_cast<std::ptrdiff_t>(final_dst_idx),
                       std::move(moved));
 
@@ -453,14 +476,13 @@ ContainerEditSession::pasteContents(const ContainerPath &dst_container_path,
   if (!dst) return 0u;
 
   const uint16_t capacity = resolveContainerCapacity(*dst, store);
-  const size_t current_size = std::as_const(*dst).getContainerItems().size();
+  const size_t current_size = dst->getContainerItems().size();
   size_t remaining = (current_size < capacity)
                          ? (static_cast<size_t>(capacity) - current_size)
                          : 0u;
 
   size_t pasted = 0u;
   size_t rejected = 0u;
-  auto &dst_children = dst->getContainerItems();
   for (const auto &clip_item : clipboard_) {
     if (!clip_item) continue;
     if (!canPlaceInContainer(*clip_item, store)) {
@@ -468,7 +490,7 @@ ContainerEditSession::pasteContents(const ContainerPath &dst_container_path,
       continue;
     }
     if (remaining == 0u) continue;
-    dst_children.push_back(clip_item->clone());
+    dst->addContainerItem(clip_item->clone());
     ++pasted;
     --remaining;
   }

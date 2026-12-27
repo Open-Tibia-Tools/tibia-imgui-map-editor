@@ -126,9 +126,7 @@ planTileStackSwap(const Domain::ChunkedMap &map, const Domain::Position &pos,
 
 [[nodiscard]] TileStackMovePlan planTileStackMove(
     const Domain::ChunkedMap &map, const Domain::Position &pos,
-    uint64_t item_instance_id, size_t target_index,
-    const Domain::ItemDefinitionStore *item_store = nullptr,
-    const Brushes::BrushRegistry *brushes = nullptr);
+    uint64_t item_instance_id, size_t target_index);
 
 [[nodiscard]] TileEntityDeletePlan
 planTileEntityDelete(const Domain::ChunkedMap &map,

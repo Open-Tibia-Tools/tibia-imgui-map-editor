@@ -407,6 +407,7 @@ set(SERVICES_SOURCES
     Services/Properties/PropertyValidator.cpp
     Services/Properties/PropertyPlanner.cpp
     Services/Properties/TileActionService.cpp
+    Services/Properties/EntityBrushResolver.cpp
     Services/Properties/ContainerEditSession.cpp
     Services/Properties/PropertyApplier.cpp
     Services/Properties/MapPropertyService.cpp
@@ -945,6 +946,7 @@ add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core
 # Properties System Rework
 add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
 add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp LABELS core services)
+add_tme_test(EntityBrushResolverTests Tests/EntityBrushResolverTests.cpp LABELS core brush services)
 add_tme_test(PropertiesUiControllerTests Tests/PropertiesUiControllerTests.cpp LABELS core services ui)
 add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
 endif()

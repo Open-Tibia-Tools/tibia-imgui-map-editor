@@ -15,6 +15,7 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/PropertyCommitHelpers.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
@@ -24,10 +25,13 @@ namespace MapEditor::Services::Properties::TileActionService {
 
 namespace {
 
+using Detail::applyWithDocument;
+using Detail::commitSingleTile;
+using Detail::getItemStore;
+using Detail::refreshSelectionServerId;
 using Domain::History::ActionType;
 using Domain::Selection::EntityId;
 using Domain::Selection::EntityType;
-using Domain::Selection::SelectionEntry;
 
 [[nodiscard]] uint16_t
 resolveRotateTargetId(const Domain::ItemDefinitionStore *store,
@@ -44,64 +48,6 @@ resolveRotateTargetId(const Domain::ItemDefinitionStore *store,
     cur = next->rotateTo;
   }
   return (cur == current_id && prev != current_id) ? prev : type.rotateTo;
-}
-
-void refreshSelectionServerId(Services::Selection::SelectionService *sel,
-                              const Domain::Tile &tile,
-                              const Domain::Item *item, uint16_t new_sid) {
-  if (!sel || !item) return;
-  const Domain::Position &pos = tile.getPosition();
-  if (tile.getGround() == item) {
-    const EntityId id{pos, EntityType::Ground, 0};
-    if (sel->isSelected(id)) {
-      sel->removeEntity(id);
-      sel->addEntity(SelectionEntry::forGround(pos, new_sid));
-    }
-    return;
-  }
-  const auto &items = tile.getItems();
-  for (size_t i = 0; i < items.size(); ++i) {
-    if (items[i].get() == item) {
-      const auto idx = static_cast<uint32_t>(i);
-      const EntityId id{pos, EntityType::Item, idx};
-      if (sel->isSelected(id)) {
-        sel->removeEntity(id);
-        sel->addEntity(SelectionEntry::forItem(pos, idx, new_sid));
-      }
-      return;
-    }
-  }
-}
-
-template <typename MutateFn>
-PropertyApplyResult commitSingleTile(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
-    Services::Selection::SelectionService *sel, Domain::Tile &tile,
-    const Domain::Position &pos, const std::string &label, ActionType type,
-    MutateFn &&mutate) {
-  if (history) {
-    history->beginOperation(label, type, sel);
-    history->recordTileBefore(pos, &tile);
-  }
-  if (!mutate()) {
-    if (history) history->cancelOperation();
-    return {.applied = false, .target_missing = false};
-  }
-  tile.markDirty();
-  map.markChanged();
-  if (history) history->endOperation(&map, sel);
-  return {.applied = true, .target_missing = false, .mutated_positions = {pos}};
-}
-
-template <typename Fn>
-PropertyApplyResult applyWithDocument(Core::IMapDocumentView &doc, Fn &&fn) {
-  Domain::ChunkedMap *map = doc.getMap();
-  if (!map) return {.applied = false, .target_missing = true};
-  PropertyApplyResult res = fn(*map);
-  if (res.applied && !res.mutated_positions.empty()) {
-    doc.notifyTilesMutated(res.mutated_positions);
-  }
-  return res;
 }
 
 } // namespace
@@ -156,11 +102,7 @@ TileStackSwapPlan planTileStackSwap(const Domain::ChunkedMap &map,
 
 TileStackMovePlan planTileStackMove(
     const Domain::ChunkedMap &map, const Domain::Position &pos,
-    uint64_t item_instance_id, size_t target_index,
-    const Domain::ItemDefinitionStore *item_store,
-    const Brushes::BrushRegistry *brushes) {
-  (void)item_store;
-  (void)brushes;
+    uint64_t item_instance_id, size_t target_index) {
   TileStackMovePlan plan{
       .pos = pos,
       .item_instance_id = item_instance_id,
@@ -383,7 +325,7 @@ PropertyApplyResult applyTileStackMove(
 
   return commitSingleTile(
       map, history, sel, *tile, plan.pos, "Reorder item",
-      ActionType::Properties, [&] {
+      ActionType::Reorder, [&] {
         auto moved = tile->removeItem(plan.from_index);
         if (!moved) {
           return false;
@@ -553,9 +495,8 @@ PropertyApplyResult applyDoorSwitch(Core::IMapDocumentView &doc, Core::ISessionH
                                     const DoorSwitchPlan &plan) {
   return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
     auto *bs = doc.getBrushSystem();
-    const auto *cd = doc.getClientData();
     return applyDoorSwitch(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan,
-                           bs ? &bs->getRegistry() : nullptr, cd ? &cd->getItemDefinitionStore() : nullptr);
+                           bs ? &bs->getRegistry() : nullptr, getItemStore(doc));
   });
 }
 
