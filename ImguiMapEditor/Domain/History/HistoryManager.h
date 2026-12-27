@@ -121,6 +121,9 @@ public:
     bool canRedo() const { return buffer_.canRedo(); }
     
     std::string getUndoDescription() const { return buffer_.getUndoDescription(); }
+    [[nodiscard]] std::optional<ActionType> getUndoActionType() const noexcept {
+        return buffer_.getUndoActionType();
+    }
     std::string getRedoDescription() const { return buffer_.getRedoDescription(); }
     
     // ========================

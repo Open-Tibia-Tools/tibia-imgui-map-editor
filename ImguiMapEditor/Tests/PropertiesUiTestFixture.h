@@ -15,6 +15,7 @@
 #include "Services/Selection/SelectionService.h"
 #include <cstdint>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -198,6 +199,12 @@ struct PropertiesTestFixture {
     brushes.addBrush(std::move(wall));
   }
 
+  void addItemTypeIfMissing(MapEditor::Domain::ItemType type) {
+    if (!cd.getItemTypeByServerId(type.server_id)) {
+      cd.getItemTypes().push_back(std::move(type));
+    }
+  }
+
   std::unique_ptr<MapEditor::Domain::Item> makeItem(uint16_t sid,
                                                     uint16_t count = 1) const {
     auto it = std::make_unique<MapEditor::Domain::Item>(sid, count);
@@ -208,6 +215,121 @@ struct PropertiesTestFixture {
 
 inline void sendKey(ImGuiKey key, bool down) {
   ImGui::GetIO().AddKeyEvent(key, down);
+}
+
+[[nodiscard]] inline ImGuiWindow *
+findWindowContaining(std::string_view needle) noexcept {
+  ImGuiContext *g = ImGui::GetCurrentContext();
+  if (!g) {
+    return nullptr;
+  }
+  for (ImGuiWindow *w : g->Windows) {
+    if (w && w->Name &&
+        std::string_view(w->Name).find(needle) != std::string_view::npos) {
+      return w;
+    }
+  }
+  return nullptr;
+}
+
+[[nodiscard]] inline ImGuiWindow *
+findWindowByLeaf(std::string_view needle) noexcept {
+  ImGuiContext *g = ImGui::GetCurrentContext();
+  if (!g) {
+    return nullptr;
+  }
+  for (ImGuiWindow *w : g->Windows) {
+    if (!w || !w->Name) {
+      continue;
+    }
+    const std::string_view name(w->Name);
+    const size_t slash = name.rfind('/');
+    const std::string_view leaf =
+        (slash != std::string_view::npos) ? name.substr(slash + 1u) : name;
+    if (leaf.find(needle) != std::string_view::npos) {
+      return w;
+    }
+  }
+  return nullptr;
+}
+
+[[nodiscard]] inline bool isTooltipActiveThisFrame() noexcept {
+  ImGuiContext *g = ImGui::GetCurrentContext();
+  if (!g) {
+    return false;
+  }
+  for (ImGuiWindow *w : g->Windows) {
+    if (w && (w->Flags & ImGuiWindowFlags_Tooltip) != 0 &&
+        w->LastFrameActive == g->FrameCount) {
+      return true;
+    }
+  }
+  return false;
+}
+
+template <typename StepFn>
+inline void pressKey(StepFn &&step, ImGuiKey key) {
+  sendKey(key, true);
+  step();
+  sendKey(key, false);
+  step();
+}
+
+template <typename StepFn>
+inline void tapPopupButton(StepFn &&step, int right_steps) {
+  pressKey(step, ImGuiKey_LeftArrow);
+  pressKey(step, ImGuiKey_LeftArrow);
+  for (int i = 0; i < right_steps; ++i) {
+    pressKey(step, ImGuiKey_RightArrow);
+  }
+  pressKey(step, ImGuiKey_Space);
+}
+
+template <typename StepFn>
+inline void clickScreenPos(StepFn &&step, float x, float y) {
+  ImGuiIO &io = ImGui::GetIO();
+  io.AddMousePosEvent(x, y);
+  step();
+  io.AddMouseButtonEvent(0, true);
+  step();
+  io.AddMouseButtonEvent(0, false);
+  step();
+}
+
+template <typename StepFn>
+inline void doubleClickScreenPos(StepFn &&step, float x, float y) {
+  ImGuiIO &io = ImGui::GetIO();
+  io.AddMousePosEvent(x, y);
+  step();
+  io.AddMouseButtonEvent(0, true);
+  step();
+  io.AddMouseButtonEvent(0, false);
+  step();
+  io.AddMouseButtonEvent(0, true);
+  step();
+  io.AddMouseButtonEvent(0, false);
+  step();
+}
+
+template <typename StepFn>
+[[nodiscard]] inline ImGuiWindow *openContextPopupAt(StepFn &&step, float x,
+                                                     float y) {
+  ImGuiIO &io = ImGui::GetIO();
+  io.AddMousePosEvent(x, y);
+  step();
+  io.AddMouseButtonEvent(1, true);
+  step();
+  io.AddMouseButtonEvent(1, false);
+  step();
+  ImGuiContext *g = ImGui::GetCurrentContext();
+  return (g && !g->OpenPopupStack.empty()) ? g->OpenPopupStack.back().Window
+                                           : nullptr;
+}
+
+template <typename StepFn>
+inline void clickPopupAtY(StepFn &&step, ImGuiWindow *popup, float y) {
+  const float px = (popup->InnerRect.Min.x + popup->InnerRect.Max.x) * 0.5f;
+  clickScreenPos(step, px, y);
 }
 
 } // namespace PropertiesUiTestSupport

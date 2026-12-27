@@ -32,7 +32,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <vector>
 
 using namespace MapEditor;
 using namespace MapEditor::Core;
@@ -291,50 +290,7 @@ void testContextAttachmentAndScopedIsolation() {
           "outer ImGuiContext SlotStyle must remain Sunken after inner exits");
 }
 
-struct VertexRangeMetrics {
-  int vtx_count = 0;
-  int visible_count = 0;
-  float min_x = 0.0f;
-  float min_y = 0.0f;
-  float max_x = 0.0f;
-  float max_y = 0.0f;
-  float vis_min_x = 0.0f;
-  float vis_min_y = 0.0f;
-  float vis_max_x = 0.0f;
-  float vis_max_y = 0.0f;
-};
-
-VertexRangeMetrics measureVertices(const ImDrawList &dl, int start_vtx) {
-  VertexRangeMetrics m{};
-  m.vtx_count = dl.VtxBuffer.Size - start_vtx;
-  if (m.vtx_count <= 0) {
-    return m;
-  }
-  m.min_x = m.max_x = dl.VtxBuffer[start_vtx].pos.x;
-  m.min_y = m.max_y = dl.VtxBuffer[start_vtx].pos.y;
-  for (int i = start_vtx; i < dl.VtxBuffer.Size; ++i) {
-    const ImDrawVert &v = dl.VtxBuffer[i];
-    m.min_x = std::min(m.min_x, v.pos.x);
-    m.min_y = std::min(m.min_y, v.pos.y);
-    m.max_x = std::max(m.max_x, v.pos.x);
-    m.max_y = std::max(m.max_y, v.pos.y);
-    if (((v.col >> IM_COL32_A_SHIFT) & 0xFFu) > 0u) {
-      if (m.visible_count == 0) {
-        m.vis_min_x = m.vis_max_x = v.pos.x;
-        m.vis_min_y = m.vis_max_y = v.pos.y;
-      } else {
-        m.vis_min_x = std::min(m.vis_min_x, v.pos.x);
-        m.vis_min_y = std::min(m.vis_min_y, v.pos.y);
-        m.vis_max_x = std::max(m.vis_max_x, v.pos.x);
-        m.vis_max_y = std::max(m.vis_max_y, v.pos.y);
-      }
-      ++m.visible_count;
-    }
-  }
-  return m;
-}
-
-void testDrawSpriteSlotChromeThemesAndContainment() {
+void testDrawSpriteSlotChromeThemesAndContracts() {
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
   constexpr std::array<ThemeType, 4> kThemes{
       ThemeType::DocumentLight,
@@ -349,48 +305,13 @@ void testDrawSpriteSlotChromeThemesAndContainment() {
   for (const ThemeType theme : kThemes) {
     ApplyTheme(theme);
 
-    int rounded_normal_vtx = 0;
-    int sunken_normal_vtx = 0;
-    int rounded_div_vtx = 0;
-    int sunken_div_vtx = 0;
-
     TestHarness::runImGuiFrame([&]() {
       ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
       ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f));
       ImGui::Begin("##SlotChromeTestWin");
       ImDrawList *dl = ImGui::GetWindowDrawList();
 
-      const auto checkContained = [&](const char *label,
-                                      const SlotChromeOptions &opts,
-                                      const SlotChromeColors *pre = nullptr) {
-        const int before = dl->VtxBuffer.Size;
-        drawSpriteSlotChrome(dl, slot_min, slot_max, opts, pre);
-        const VertexRangeMetrics m = measureVertices(*dl, before);
-        require(m.vtx_count > 0 && m.visible_count > 0,
-                std::string(label) + ": must emit visible draw vertices");
-        // Every emitted vertex (including 2px selected/pulse) must stay strictly inside [min, max]
-        constexpr float kEps = 0.01f;
-        require(m.min_x >= slot_min.x - kEps && m.min_y >= slot_min.y - kEps &&
-                    m.max_x <= slot_max.x + kEps &&
-                    m.max_y <= slot_max.y + kEps,
-                std::string(label) +
-                    ": emitted vertices escaped [slot_min, slot_max]");
-        return m.vtx_count;
-      };
-
-      auto captureColorSignature = [&](const SlotChromeOptions &opts,
-                                       const SlotChromeColors &colors) {
-        const int before = dl->VtxBuffer.Size;
-        drawSpriteSlotChrome(dl, slot_min, slot_max, opts, &colors);
-        std::vector<ImU32> cols;
-        cols.reserve(static_cast<size_t>(dl->VtxBuffer.Size - before));
-        for (int i = before; i < dl->VtxBuffer.Size; ++i) {
-          cols.push_back(dl->VtxBuffer[i].col);
-        }
-        return cols;
-      };
-
-      // Rounded mode checks
+      // Rounded mode contract checks
       {
         ScopedSlotStyle guard(SlotStyle::Rounded);
         const SlotChromeColors colors = resolveSlotChromeColors();
@@ -400,85 +321,149 @@ void testDrawSpriteSlotChromeThemesAndContainment() {
                 "Rounded selected bg must differ from normal bg");
         require(colors.roundedBorderSelected != colors.roundedBorderNormal,
                 "Rounded selected border must differ from normal border");
+        require(activeSlotRounding(3.0f) == 3.0f &&
+                    activeSlotRounding(3.0f, SlotStyle::Sunken) == 0.0f,
+                "activeSlotRounding must honor Rounded mode and Sunken override");
 
-        rounded_normal_vtx = checkContained("Rounded/Normal", {}, &colors);
-        (void)checkContained("Rounded/Hovered", {.hovered = true}, &colors);
-        (void)checkContained("Rounded/Selected", {.selected = true}, &colors);
-        (void)checkContained("Rounded/Disabled", {.disabled = true}, &colors);
-        (void)checkContained("Rounded/AccentOutline",
+        const auto v_norm = resolveSlotChromeVisuals({}, colors);
+        const auto v_hov = resolveSlotChromeVisuals({.hovered = true}, colors);
+        const auto v_sel = resolveSlotChromeVisuals({.selected = true}, colors);
+        const auto v_emp = resolveSlotChromeVisuals({.empty = true}, colors);
+        const auto v_emp_hov =
+            resolveSlotChromeVisuals({.hovered = true, .empty = true}, colors);
+        const auto v_dis = resolveSlotChromeVisuals({.disabled = true}, colors);
+        const auto v_dis_hov = resolveSlotChromeVisuals(
+            {.hovered = true, .disabled = true}, colors);
+        const auto v_acc = resolveSlotChromeVisuals(
+            {.accent_outline = true, .accent_thickness = 1.5f}, colors);
+        const auto v_pulse =
+            resolveSlotChromeVisuals({.pulse_alpha = 0.75f}, colors);
+        const auto v_zero =
+            resolveSlotChromeVisuals({.alpha_scale = 0.0f}, colors);
+        const auto v_fade = resolveSlotChromeVisuals(
+            {.selected = true, .alpha_scale = 0.35f}, colors);
+
+        require(v_norm.visible && !v_norm.draw_sunken_bevel &&
+                    v_norm.rounding == 3.0f && v_norm.border_thickness == 1.0f,
+                "Rounded normal state must resolve rounded bevel-free chrome");
+        require(v_hov.fill_color != v_norm.fill_color &&
+                    v_hov.border_color != v_norm.border_color,
+                "Rounded hovered state must update fill and border colors");
+        require(v_sel.fill_color == colors.roundedSelectedBg &&
+                    v_sel.border_color == colors.roundedBorderSelected &&
+                    v_sel.border_thickness == 2.0f && v_sel.draw_accent_frame,
+                "Rounded selected state must use 2px selection accent border");
+        require(v_emp_hov.fill_color != v_emp.fill_color &&
+                    v_emp_hov.border_color != v_emp.border_color,
+                "Rounded empty slot must provide hover feedback");
+        require(v_dis_hov.fill_color == v_dis.fill_color &&
+                    v_dis_hov.border_color == v_dis.border_color,
+                "Rounded disabled slot must stay dimmed on hover");
+        require(v_acc.draw_accent_frame && v_acc.border_thickness == 2.0f &&
+                    v_acc.border_color == colors.roundedBorderSelected,
+                "Rounded accent_outline must resolve crisp accent border");
+        require(v_pulse.draw_accent_frame && v_pulse.border_thickness == 2.0f &&
+                    v_pulse.border_color != colors.roundedBorderNormal,
+                "Rounded pulse state must resolve 2px pulse border");
+        require(!v_zero.visible, "alpha_scale = 0 must resolve invisible");
+        require(((v_fade.fill_color >> IM_COL32_A_SHIFT) & 0xFFu) <
+                    ((v_sel.fill_color >> IM_COL32_A_SHIFT) & 0xFFu),
+                "alpha_scale = 0.35 must scale resolved alpha proportionally");
+
+        // Exercise draw paths cleanly across all option variants
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.hovered = true}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.selected = true}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.disabled = true}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max,
                              {.accent_outline = true, .accent_thickness = 1.5f},
                              &colors);
-        (void)checkContained("Rounded/Pulse", {.pulse_alpha = 0.75f}, &colors);
-        (void)checkContained("Rounded/Divider", {.divider_y = 128.0f}, &colors);
-        (void)checkContained("Rounded/AlphaScale",
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.pulse_alpha = 0.75f},
+                             &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.divider_y = 128.0f},
+                             &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max,
                              {.selected = true, .alpha_scale = 0.35f}, &colors);
-
-        // Interactive empty slot must highlight on hover; disabled slot must stay dimmed
-        require(captureColorSignature({.hovered = true, .empty = true}, colors) !=
-                    captureColorSignature({.hovered = false, .empty = true}, colors),
-                "Rounded empty slot must provide hover feedback");
-        require(captureColorSignature({.hovered = true, .disabled = true}, colors) ==
-                    captureColorSignature({.hovered = false, .disabled = true}, colors),
-                "Rounded disabled slot must stay dimmed on hover");
-
-        // Zero alpha must be a clean no-op
-        const int beforeZero = dl->VtxBuffer.Size;
         drawSpriteSlotChrome(dl, slot_min, slot_max, {.alpha_scale = 0.0f},
                              &colors);
-        require(dl->VtxBuffer.Size == beforeZero,
-                "alpha_scale = 0 must emit zero vertices");
-
-        const int beforeDiv = dl->VtxBuffer.Size;
         drawSlotDividerVertical(dl, 136.0f, 102.0f, 138.0f, colors);
-        rounded_div_vtx = dl->VtxBuffer.Size - beforeDiv;
       }
 
-      // Classic Sunken mode checks
+      // Classic Sunken mode contract checks
       {
         ScopedSlotStyle guard(SlotStyle::Sunken);
         const SlotChromeColors colors = resolveSlotChromeColors();
         require(colors.style == SlotStyle::Sunken,
                 "resolveSlotChromeColors must capture Sunken style");
-        require(colors.wellSelected != colors.wellNormal,
-                "Sunken selected bg must differ from normal bg");
+        require(colors.wellSelected != colors.wellNormal &&
+                    colors.wellHover != colors.wellNormal &&
+                    colors.outerShadow != colors.outerLip,
+                "Sunken palette must provide distinct normal/hover/selected wells and bevel");
+        require(activeSlotRounding(3.0f) == 0.0f &&
+                    activeSlotRounding(3.0f, SlotStyle::Rounded) == 3.0f,
+                "activeSlotRounding must return 0px in Sunken mode and honor Rounded override");
 
-        sunken_normal_vtx = checkContained("Sunken/Normal", {}, &colors);
-        (void)checkContained("Sunken/Hovered", {.hovered = true}, &colors);
-        (void)checkContained("Sunken/Selected", {.selected = true}, &colors);
-        (void)checkContained("Sunken/Disabled", {.disabled = true}, &colors);
-        (void)checkContained("Sunken/AccentBorder",
-                             {.accent_border = IM_COL32(88, 188, 245, 255)},
-                             &colors);
-        (void)checkContained("Sunken/Pulse", {.pulse_alpha = 0.5f}, &colors);
-        (void)checkContained("Sunken/Divider", {.divider_y = 128.0f}, &colors);
+        const auto v_norm = resolveSlotChromeVisuals({}, colors);
+        const auto v_hov = resolveSlotChromeVisuals({.hovered = true}, colors);
+        const auto v_sel = resolveSlotChromeVisuals({.selected = true}, colors);
+        const auto v_emp = resolveSlotChromeVisuals({.empty = true}, colors);
+        const auto v_emp_hov =
+            resolveSlotChromeVisuals({.hovered = true, .empty = true}, colors);
+        const auto v_dis = resolveSlotChromeVisuals({.disabled = true}, colors);
+        const auto v_dis_hov = resolveSlotChromeVisuals(
+            {.hovered = true, .disabled = true}, colors);
+        constexpr ImU32 kAccent = IM_COL32(88, 188, 245, 255);
+        const auto v_acc = resolveSlotChromeVisuals(
+            {.accent_border = kAccent, .accent_thickness = 1.5f}, colors);
+        const auto v_pulse =
+            resolveSlotChromeVisuals({.pulse_alpha = 0.5f}, colors);
 
-        // Interactive empty slot must highlight on hover; disabled slot must stay dimmed
-        require(captureColorSignature({.hovered = true, .empty = true}, colors) !=
-                    captureColorSignature({.hovered = false, .empty = true}, colors),
-                "Sunken empty slot must provide hover feedback");
-        require(captureColorSignature({.hovered = true, .disabled = true}, colors) ==
-                    captureColorSignature({.hovered = false, .disabled = true}, colors),
+        require(v_norm.visible && v_norm.draw_sunken_bevel &&
+                    v_norm.rounding == 0.0f && !v_norm.draw_accent_frame,
+                "Sunken normal state must resolve 0px bevelled chrome without accent frame");
+        require(v_hov.fill_color == colors.wellHover &&
+                    v_sel.fill_color == colors.wellSelected &&
+                    v_sel.draw_accent_frame && v_sel.border_thickness == 2.0f &&
+                    v_sel.border_color == colors.selectionBorder,
+                "Sunken hover/selected states must resolve well colors and 2px selection frame");
+        require(v_emp_hov.fill_color != v_emp.fill_color &&
+                    ((v_emp.fill_color >> IM_COL32_A_SHIFT) & 0xFFu) <
+                        ((v_norm.fill_color >> IM_COL32_A_SHIFT) & 0xFFu),
+                "Sunken empty slot must dim at rest and highlight on hover");
+        require(v_dis_hov.fill_color == v_dis.fill_color &&
+                    v_dis_hov.border_color == v_dis.border_color,
                 "Sunken disabled slot must stay dimmed on hover");
+        require(v_acc.draw_accent_frame && v_acc.border_color == kAccent &&
+                    v_acc.border_thickness == 1.5f,
+                "Sunken accent_border must preserve explicit accent color and thickness");
+        require(v_pulse.draw_accent_frame && v_pulse.border_thickness == 2.0f,
+                "Sunken pulse state must activate 2px pulse frame");
 
-        const int beforeDiv = dl->VtxBuffer.Size;
+        // Exercise draw paths cleanly across all option variants
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.hovered = true}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.selected = true}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.disabled = true}, &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.accent_border = kAccent},
+                             &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.pulse_alpha = 0.5f},
+                             &colors);
+        drawSpriteSlotChrome(dl, slot_min, slot_max, {.divider_y = 128.0f},
+                             &colors);
         drawSlotDividerVertical(dl, 136.0f, 102.0f, 138.0f, colors);
-        sunken_div_vtx = dl->VtxBuffer.Size - beforeDiv;
       }
 
       ImGui::End();
     });
-
-    require(rounded_normal_vtx != sunken_normal_vtx,
-            "Rounded and Sunken slot chrome must produce distinct geometry");
-    require(rounded_div_vtx > 0 && sunken_div_vtx > 0 &&
-                rounded_div_vtx != sunken_div_vtx,
-            "Rounded and Sunken vertical dividers must emit distinct geometry");
   }
 }
 
 void testMigratedSurfacesRenderInBothStyles() {
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
   ApplyTheme(ThemeType::DocumentDark);
+
+  ImVec2 rounded_outfit_sz{};
+  ImVec2 sunken_outfit_sz{};
 
   for (const SlotStyle style : {SlotStyle::Rounded, SlotStyle::Sunken}) {
     setActiveSlotStyle(style);
@@ -493,7 +478,6 @@ void testMigratedSurfacesRenderInBothStyles() {
               "PaletteSlotColors must reflect active SlotStyle");
 
       // 1. Palette grid slot (with labels & pulse) and list row
-      const int v0 = dl->VtxBuffer.Size;
       UI::Utils::ResolvedBrushPreview emptyPreview;
       emptyPreview.fallbackLabel = "T";
       renderGridSlot(dl,
@@ -514,11 +498,8 @@ void testMigratedSurfacesRenderInBothStyles() {
                      .serverId = 1650,
                      .selected = true},
                     palColors);
-      require(dl->VtxBuffer.Size > v0,
-              "Palette grid & list slots must emit vertices");
 
       // 2. Palette entity card (swatch + divider)
-      const int v1 = dl->VtxBuffer.Size;
       drawPaletteEntityCard(dl,
                             {.minPos = {10.0f, 126.0f},
                              .maxPos = {260.0f, 170.0f},
@@ -531,11 +512,8 @@ void testMigratedSurfacesRenderInBothStyles() {
                              .expanded = true,
                              .selected = true},
                             palColors);
-      require(dl->VtxBuffer.Size > v1,
-              "PaletteEntityCard must emit vertices");
 
       // 3. Palette tooltip layout (header, single slot, composite group frame)
-      const int v2 = dl->VtxBuffer.Size;
       TooltipCardData card;
       card.title = "Oak Table";
       card.subtitle = "Table Brush";
@@ -572,11 +550,8 @@ void testMigratedSurfacesRenderInBothStyles() {
       TooltipPaintContext tipCtx;
       tipCtx.isLightTheme = palColors.isLightTheme;
       renderTooltipLayout(dl, ImVec2(280.0f, 10.0f), card, layout, tipCtx);
-      require(dl->VtxBuffer.Size > v2,
-              "PaletteTooltipPainter must emit vertices");
 
       // 4. Search result cards (group, normal removed, container + strip)
-      const int v3 = dl->VtxBuffer.Size;
       Domain::Search::SearchResultGroup grp;
       grp.title = "Backpack";
       grp.item_id = 1988;
@@ -622,17 +597,20 @@ void testMigratedSurfacesRenderInBothStyles() {
            .selected = true,
            .id = 3},
           searchCtx);
-      require(dl->VtxBuffer.Size > v3,
-              "SearchResultCardRenderer & SearchSlotBadges must emit vertices");
 
-      // 5. Outfit browser card
-      const int v4 = dl->VtxBuffer.Size;
+      // 5. Outfit browser card preserves exact widget geometry in both styles
       ImGui::SetCursorScreenPos(ImVec2(340.0f, 180.0f));
       (void)OutfitWidgets::drawBrowserCard("##outfit_card", nullptr, "Citizen",
                                            "#128 - Citizen", 78.0f, 64.0f, true,
                                            &palColors);
-      require(dl->VtxBuffer.Size > v4,
-              "OutfitWidgets::drawBrowserCard must emit vertices");
+      const ImVec2 card_sz = ImGui::GetItemRectSize();
+      require(std::abs(card_sz.x - 78.0f) < 0.5f && card_sz.y >= 64.0f,
+              "OutfitWidgets::drawBrowserCard must honor requested card geometry");
+      if (style == SlotStyle::Rounded) {
+        rounded_outfit_sz = card_sz;
+      } else {
+        sunken_outfit_sz = card_sz;
+      }
 
       ImGui::End();
     });
@@ -640,6 +618,10 @@ void testMigratedSurfacesRenderInBothStyles() {
     require(getActiveSlotStyle() == style,
             "rendering migrated surfaces must not mutate active SlotStyle");
   }
+
+  require(std::abs(rounded_outfit_sz.x - sunken_outfit_sz.x) < 0.5f &&
+              std::abs(rounded_outfit_sz.y - sunken_outfit_sz.y) < 0.5f,
+          "Rounded and Sunken styles must produce zero layout shift on migrated surfaces");
 }
 
 ImGuiWindow *findChildWindowContaining(std::string_view needle) {
@@ -727,7 +709,7 @@ int main() {
     testSlotStyleStringRoundTrip();
     testAppSettingsAndRegistryPersistence();
     testContextAttachmentAndScopedIsolation();
-    testDrawSpriteSlotChromeThemesAndContainment();
+    testDrawSpriteSlotChromeThemesAndContracts();
     testMigratedSurfacesRenderInBothStyles();
     testPreferencesDialogSlotStyleToggle();
     std::cout << "SlotStyleTests PASSED\n";

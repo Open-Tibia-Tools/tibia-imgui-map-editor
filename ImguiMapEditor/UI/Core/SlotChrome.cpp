@@ -96,23 +96,14 @@ resolveSlotSurfaceTokens(bool isLightTheme, bool hasMatchingContext) noexcept {
 
 void drawSunkenChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
                           float y1, const SlotChromeOptions &opts,
-                          const SlotChromeColors &c, float alpha) {
-  const bool active_state =
-      !opts.disabled && (opts.selected || opts.pressed || opts.hovered);
-  const bool dim_at_rest = opts.disabled || (opts.empty && !active_state);
-  const ImU32 wellBg =
-      opts.disabled   ? c.wellNormal
-      : opts.selected ? c.wellSelected
-      : opts.pressed  ? c.wellSelected
-      : opts.hovered  ? c.wellHover
-                      : c.wellNormal;
-  const float fillAlpha = dim_at_rest ? alpha * 0.70f : alpha;
+                          const SlotChromeColors &c,
+                          const ResolvedSlotChrome &vis) {
   dl->AddRectFilled(ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x1 - 1.0f, y1 - 1.0f),
-                    scaleColorAlpha(wellBg, fillAlpha), 0.0f);
+                    vis.fill_color, 0.0f);
 
   // Pixel-snapped 1px Tibia-client outer sunken groove (top/left shadow, bottom/right lip).
-  const ImU32 shadow = scaleColorAlpha(c.outerShadow, alpha);
-  const ImU32 lip = scaleColorAlpha(c.outerLip, alpha);
+  const ImU32 shadow = scaleColorAlpha(c.outerShadow, vis.alpha);
+  const ImU32 lip = scaleColorAlpha(c.outerLip, vis.alpha);
   dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + 1.0f), shadow, 0.0f);
   dl->AddRectFilled(ImVec2(x0, y0 + 1.0f), ImVec2(x0 + 1.0f, y1), shadow, 0.0f);
   dl->AddRectFilled(ImVec2(x0 + 1.0f, y1 - 1.0f), ImVec2(x1, y1), lip, 0.0f);
@@ -121,82 +112,42 @@ void drawSunkenChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
   if (opts.divider_y > y0 + 2.0f && opts.divider_y < y1 - 2.0f) {
     const float dy = std::floor(opts.divider_y);
     dl->AddRectFilled(ImVec2(x0 + 1.0f, dy - 1.0f), ImVec2(x1 - 1.0f, dy),
-                      scaleColorAlpha(c.dividerShadow, alpha), 0.0f);
+                      scaleColorAlpha(c.dividerShadow, vis.alpha), 0.0f);
     dl->AddRectFilled(ImVec2(x0 + 1.0f, dy), ImVec2(x1 - 1.0f, dy + 1.0f),
-                      scaleColorAlpha(c.dividerLip, alpha), 0.0f);
+                      scaleColorAlpha(c.dividerLip, vis.alpha), 0.0f);
   }
 
-  if (opts.pulse_alpha > 0.001f) {
-    drawPixelSnappedFrame(
-        dl, x0, y0, x1, y1, 2.0f,
-        scaleColorAlpha(computePulseBorderColor(c.isLightTheme, opts.pulse_alpha),
-                        alpha));
-  } else if (opts.selected) {
-    drawPixelSnappedFrame(dl, x0, y0, x1, y1, 2.0f,
-                          scaleColorAlpha(c.selectionBorder, alpha));
-  } else if (opts.accent_border != 0u) {
-    drawPixelSnappedFrame(dl, x0, y0, x1, y1,
-                          std::max(1.0f, opts.accent_thickness),
-                          scaleColorAlpha(opts.accent_border, alpha));
-  } else if (opts.accent_outline) {
-    drawPixelSnappedFrame(dl, x0, y0, x1, y1,
-                          std::max(1.0f, opts.accent_thickness),
-                          scaleColorAlpha(c.selectionBorder, alpha));
+  if (vis.draw_accent_frame) {
+    drawPixelSnappedFrame(dl, x0, y0, x1, y1, vis.border_thickness,
+                          vis.border_color);
   }
 }
 
 void drawRoundedChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
                            float y1, const SlotChromeOptions &opts,
-                           const SlotChromeColors &c, float alpha) {
+                           const SlotChromeColors &c,
+                           const ResolvedSlotChrome &vis) {
   const float maxR = std::floor(std::min(x1 - x0, y1 - y0) * 0.5f);
-  const float r = std::clamp(std::round(opts.rounding), 0.0f, maxR);
+  const float r = std::clamp(vis.rounding, 0.0f, maxR);
 
-  const ImU32 fillBg =
-      opts.disabled   ? c.roundedEmptyBg
-      : opts.selected ? c.roundedSelectedBg
-      : opts.pressed  ? c.roundedPressedBg
-      : opts.hovered  ? c.roundedHoverBg
-      : opts.empty    ? c.roundedEmptyBg
-                      : c.roundedNormalBg;
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
-                    scaleColorAlpha(fillBg, alpha), r);
+  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), vis.fill_color, r);
 
   if (opts.divider_y > y0 + 2.0f && opts.divider_y < y1 - 2.0f) {
     const float dy = std::floor(opts.divider_y);
     dl->AddLineH(x0 + 2.0f, x1 - 2.0f, dy,
-                 scaleColorAlpha(c.roundedDivider, alpha), 1.0f);
-  }
-
-  ImU32 borderCol = c.roundedBorderNormal;
-  float thickness = 1.0f;
-  if (opts.pulse_alpha > 0.001f) {
-    borderCol = computePulseBorderColor(c.isLightTheme, opts.pulse_alpha);
-    thickness = 2.0f;
-  } else if (opts.selected) {
-    borderCol = c.roundedBorderSelected;
-    thickness = 2.0f;
-  } else if (opts.accent_border != 0u) {
-    borderCol = opts.accent_border;
-    thickness = std::max(1.0f, std::round(opts.accent_thickness));
-  } else if (opts.accent_outline) {
-    borderCol = c.roundedBorderSelected;
-    thickness = std::max(1.0f, std::round(opts.accent_thickness));
-  } else if (opts.hovered && !opts.disabled) {
-    borderCol = c.roundedBorderHover;
-    thickness = 1.0f;
+                 scaleColorAlpha(c.roundedDivider, vis.alpha), 1.0f);
   }
 
   // Keep strokes strictly inside [x0,y0]..[x1,y1] with zero layout shift or bleed.
   // Integer coordinates, rounding, and thickness hit ImGui 1.93's baked corner path.
   if ((dl->Flags & ImDrawFlags_StrokeLegacy) != 0) {
-    const float inset = std::max(0.0f, (thickness - 1.0f) * 0.5f);
+    const float inset = std::max(0.0f, (vis.border_thickness - 1.0f) * 0.5f);
     const float strokeR = std::max(0.0f, r - inset);
     dl->AddRect(ImVec2(x0 + inset, y0 + inset), ImVec2(x1 - inset, y1 - inset),
-                scaleColorAlpha(borderCol, alpha), strokeR, thickness);
+                vis.border_color, strokeR, vis.border_thickness);
   } else {
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1),
-                scaleColorAlpha(borderCol, alpha), r, thickness,
-                ImDrawFlags_StrokeInside);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), vis.border_color, r,
+                vis.border_thickness, ImDrawFlags_StrokeInside);
   }
 }
 
@@ -317,6 +268,91 @@ SlotChromeColors resolveSlotChromeColors(bool isLightTheme) {
   return c;
 }
 
+ResolvedSlotChrome
+resolveSlotChromeVisuals(const SlotChromeOptions &opts,
+                         const SlotChromeColors &colors) noexcept {
+  ResolvedSlotChrome vis{};
+  vis.style = opts.style_override.value_or(colors.style);
+  vis.alpha = std::clamp(opts.alpha_scale, 0.0f, 1.0f);
+  if (vis.alpha <= 0.001f) {
+    return vis;
+  }
+  vis.visible = true;
+
+  if (vis.style == Core::SlotStyle::Sunken) {
+    vis.draw_sunken_bevel = true;
+    vis.rounding = 0.0f;
+    const bool active_state =
+        !opts.disabled && (opts.selected || opts.pressed || opts.hovered);
+    const bool dim_at_rest = opts.disabled || (opts.empty && !active_state);
+    const ImU32 wellBg =
+        opts.disabled   ? colors.wellNormal
+        : opts.selected ? colors.wellSelected
+        : opts.pressed  ? colors.wellSelected
+        : opts.hovered  ? colors.wellHover
+                        : colors.wellNormal;
+    const float fillAlpha = dim_at_rest ? vis.alpha * 0.70f : vis.alpha;
+    vis.fill_color = scaleColorAlpha(wellBg, fillAlpha);
+
+    if (opts.pulse_alpha > 0.001f) {
+      vis.draw_accent_frame = true;
+      vis.border_thickness = 2.0f;
+      vis.border_color = scaleColorAlpha(
+          computePulseBorderColor(colors.isLightTheme, opts.pulse_alpha),
+          vis.alpha);
+    } else if (opts.selected) {
+      vis.draw_accent_frame = true;
+      vis.border_thickness = 2.0f;
+      vis.border_color = scaleColorAlpha(colors.selectionBorder, vis.alpha);
+    } else if (opts.accent_border != 0u) {
+      vis.draw_accent_frame = true;
+      vis.border_thickness = std::max(1.0f, opts.accent_thickness);
+      vis.border_color = scaleColorAlpha(opts.accent_border, vis.alpha);
+    } else if (opts.accent_outline) {
+      vis.draw_accent_frame = true;
+      vis.border_thickness = std::max(1.0f, opts.accent_thickness);
+      vis.border_color = scaleColorAlpha(colors.selectionBorder, vis.alpha);
+    }
+    return vis;
+  }
+
+  vis.rounding = std::max(0.0f, std::round(opts.rounding));
+  const ImU32 fillBg =
+      opts.disabled   ? colors.roundedEmptyBg
+      : opts.selected ? colors.roundedSelectedBg
+      : opts.pressed  ? colors.roundedPressedBg
+      : opts.hovered  ? colors.roundedHoverBg
+      : opts.empty    ? colors.roundedEmptyBg
+                      : colors.roundedNormalBg;
+  vis.fill_color = scaleColorAlpha(fillBg, vis.alpha);
+
+  ImU32 borderCol = colors.roundedBorderNormal;
+  float thickness = 1.0f;
+  if (opts.pulse_alpha > 0.001f) {
+    borderCol = computePulseBorderColor(colors.isLightTheme, opts.pulse_alpha);
+    thickness = 2.0f;
+    vis.draw_accent_frame = true;
+  } else if (opts.selected) {
+    borderCol = colors.roundedBorderSelected;
+    thickness = 2.0f;
+    vis.draw_accent_frame = true;
+  } else if (opts.accent_border != 0u) {
+    borderCol = opts.accent_border;
+    thickness = std::max(1.0f, std::round(opts.accent_thickness));
+    vis.draw_accent_frame = true;
+  } else if (opts.accent_outline) {
+    borderCol = colors.roundedBorderSelected;
+    thickness = std::max(1.0f, std::round(opts.accent_thickness));
+    vis.draw_accent_frame = true;
+  } else if (opts.hovered && !opts.disabled) {
+    borderCol = colors.roundedBorderHover;
+    thickness = 1.0f;
+  }
+  vis.border_color = scaleColorAlpha(borderCol, vis.alpha);
+  vis.border_thickness = thickness;
+  return vis;
+}
+
 float activeSlotRounding(
     float rounded_radius,
     std::optional<Core::SlotStyle> style_override) noexcept {
@@ -331,10 +367,6 @@ void drawSpriteSlotChrome(ImDrawList *dl, ImVec2 min, ImVec2 max,
   if (!dl) {
     return;
   }
-  const float alpha = std::clamp(opts.alpha_scale, 0.0f, 1.0f);
-  if (alpha <= 0.001f) {
-    return;
-  }
   const float x0 = std::floor(min.x);
   const float y0 = std::floor(min.y);
   const float x1 = std::floor(max.x);
@@ -346,12 +378,15 @@ void drawSpriteSlotChrome(ImDrawList *dl, ImVec2 min, ImVec2 max,
   SlotChromeColors local_colors;
   const SlotChromeColors &colors =
       pre_resolved ? *pre_resolved : (local_colors = resolveSlotChromeColors());
-  const Core::SlotStyle style = opts.style_override.value_or(colors.style);
+  const ResolvedSlotChrome vis = resolveSlotChromeVisuals(opts, colors);
+  if (!vis.visible) {
+    return;
+  }
 
-  if (style == Core::SlotStyle::Sunken) {
-    drawSunkenChromeImpl(dl, x0, y0, x1, y1, opts, colors, alpha);
+  if (vis.style == Core::SlotStyle::Sunken) {
+    drawSunkenChromeImpl(dl, x0, y0, x1, y1, opts, colors, vis);
   } else {
-    drawRoundedChromeImpl(dl, x0, y0, x1, y1, opts, colors, alpha);
+    drawRoundedChromeImpl(dl, x0, y0, x1, y1, opts, colors, vis);
   }
 }
 

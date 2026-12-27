@@ -82,8 +82,24 @@ struct SlotChromeOptions {
   std::optional<Core::SlotStyle> style_override = std::nullopt;
 };
 
+struct ResolvedSlotChrome {
+  Core::SlotStyle style = Core::SlotStyle::Rounded;
+  ImU32 fill_color = 0;
+  ImU32 border_color = 0;
+  float border_thickness = 0.0f;
+  float rounding = 0.0f;
+  float alpha = 0.0f;
+  bool visible = false;
+  bool draw_sunken_bevel = false;
+  bool draw_accent_frame = false;
+};
+
 [[nodiscard]] SlotChromeColors resolveSlotChromeColors();
 [[nodiscard]] SlotChromeColors resolveSlotChromeColors(bool isLightTheme);
+
+[[nodiscard]] ResolvedSlotChrome
+resolveSlotChromeVisuals(const SlotChromeOptions &opts,
+                         const SlotChromeColors &colors) noexcept;
 
 [[nodiscard]] float activeSlotRounding(
     float rounded_radius = 3.0f,
