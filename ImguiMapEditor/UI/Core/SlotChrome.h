@@ -105,6 +105,12 @@ resolveSlotChromeVisuals(const SlotChromeOptions &opts,
     float rounded_radius = 3.0f,
     std::optional<Core::SlotStyle> style_override = std::nullopt) noexcept;
 
+void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
+                           float y1, float thickness, ImU32 color);
+
+void drawContainedStroke(ImDrawList *dl, float x0, float y0, float x1, float y1,
+                         ImU32 color, float rounding, float thickness);
+
 void drawSpriteSlotChrome(ImDrawList *dl, ImVec2 min, ImVec2 max,
                           const SlotChromeOptions &opts = {},
                           const SlotChromeColors *pre_resolved = nullptr);

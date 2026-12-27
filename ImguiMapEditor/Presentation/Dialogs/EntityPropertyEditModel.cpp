@@ -211,13 +211,15 @@ bool EntityPropertyEditModel::hasUnsavedChanges(const Context &ctx) const {
   const Domain::ChunkedMap &map = *ctx.map;
   if (target_.kind == PropertyTargetKind::Item) {
     if (container_session_.isOpen()) {
+      if (container_session_.hasWorkingTreeChanges()) return true;
+      if (!has_user_edits_) return false;
       const ContainerSessionActions::ContainerActionContext act_ctx{
           &map, ctx.client_data, ctx.brushes, ctx.validation_options,
           ctx.show_notifications};
-      return container_session_.hasWorkingTreeChanges() ||
-             ContainerSessionActions::hasActiveItemBufferChanges(
-                 container_session_, active_item_caps_, item_edit_, act_ctx);
+      return ContainerSessionActions::hasActiveItemBufferChanges(
+          container_session_, active_item_caps_, item_edit_, act_ctx);
     }
+    if (!has_user_edits_) return false;
     const Domain::Tile *tile = map.getTile(target_.pos);
     const Domain::Item *live =
         tile ? PropertyPlanner::findItemByInstanceId(*tile, target_.instance_id)
@@ -232,6 +234,7 @@ bool EntityPropertyEditModel::hasUnsavedChanges(const Context &ctx) const {
                ctx.validation_options)
                .hasErrors();
   }
+  if (!has_user_edits_) return false;
   if (target_.kind == PropertyTargetKind::Creature) {
     return PropertyPlanner::planCreatureEdit(map, target_, creature_edit_)
                .has_changes ||

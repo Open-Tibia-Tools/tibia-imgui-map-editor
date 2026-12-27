@@ -332,7 +332,7 @@ void testTeleportEyedropperAndUidDoorConflicts() {
           "Esc during picking cancels picking keeping window open");
 
   ctrl.handleWindowAction({.pick_teleport_on_map = true}, procCtx());
-  require(ctrl.handleTeleportPickClick(void_dest, &map) &&
+  require(ctrl.handleTeleportPickClick(void_dest) &&
               !ctrl.isPickingTeleportDestination() &&
               ctrl.getItemEdit().teleport_dest == void_dest,
           "handleTeleportPickClick fills destination and exits pick mode");
@@ -351,7 +351,7 @@ void testTeleportEyedropperAndUidDoorConflicts() {
           "safe Esc on InvalidTeleportDest must NOT save");
 
   ctrl.handleWindowAction({.pick_teleport_on_map = true}, procCtx());
-  require(ctrl.handleTeleportPickClick(walkable_dest, &map),
+  require(ctrl.handleTeleportPickClick(walkable_dest),
           "picking walkable tile succeeds");
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   require(!ctrl.isOpen() && tp_tile->getItem(0)->getTeleportDestination() &&
@@ -570,7 +570,7 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
               ctrl.getTarget().pos == c1_pos,
           "clean RMB Properties... switches directly to Creature Properties");
 
-  // 3. R3 #6: Generalized Unsaved Changes switch guard across ALL 4 entity types
+  // 3. Unsaved Changes switch guard across all 4 entity types
   // (a) Spawn: Cancel (Esc), Discard & Open, Save & Open (with deferred delete + 1-step Undo)
   require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}), "open Spawn guard");
   ctrl.getSpawnEditMutable().radius = 6;
@@ -669,6 +669,46 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
   step();
   require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
           "switching from dirty Container shows Unsaved Changes");
+  ctrl.cancel(&win, &confirm, &find_dlg);
+  step();
+
+  // (e) Pre-existing invalid values on untouched Item/Spawn do NOT falsely
+  // trigger Unsaved Changes; user-entered invalid edits DO trigger it.
+  sp_tile->getItem(0)->setActionId(50);
+  require(openTgt({PropertyTargetKind::Item, sp_pos, sword_id}),
+          "open legacy Item with pre-existing invalid AID=50");
+  ctrl.handleWindowAction(
+      {.open_entity_properties =
+           PropertyTarget{PropertyTargetKind::Spawn, sp_pos, sp_id}},
+      procCtx());
+  step();
+  require(!confirm.isOpen() && ctrl.isOpen() &&
+              ctrl.getTarget().kind == PropertyTargetKind::Spawn,
+          "untouched Item with pre-existing invalid AID must switch without prompt");
+
+  sp_tile->getSpawn()->radius = 25; // > default max_spawn_radius (15)
+  require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}),
+          "open legacy Spawn with pre-existing out-of-range radius");
+  ctrl.handleWindowAction(
+      {.open_entity_properties =
+           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
+      procCtx());
+  step();
+  require(!confirm.isOpen() && ctrl.isOpen() &&
+              ctrl.getTarget().kind == PropertyTargetKind::Creature,
+          "untouched Spawn with pre-existing out-of-range radius must switch without prompt");
+
+  sp_tile->getSpawn()->radius = 3;
+  require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}),
+          "open valid Spawn before entering invalid edit");
+  ctrl.getSpawnEditMutable().radius = 99;
+  ctrl.handleWindowAction(
+      {.open_entity_properties =
+           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
+      procCtx());
+  step();
+  require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+          "user-entered invalid Spawn edit must trigger Unsaved Changes prompt");
   ctrl.cancel(&win, &confirm, &find_dlg);
   step();
 }

@@ -233,6 +233,7 @@ void ContainerEditSession::close() noexcept {
   root_instance_id_ = 0u;
   working_root_.reset();
   opened_snapshot_.reset();
+  acknowledged_external_snapshot_.reset();
   original_instance_ids_.clear();
   open_containers_.clear();
   active_item_path_.clear();
@@ -267,11 +268,6 @@ uint64_t ContainerEditSession::getOriginalInstanceId(
     const ContainerPath &path) const noexcept {
   const Domain::Item *item = getItemAt(path);
   return item ? item->getInstanceId() : 0u;
-}
-
-std::vector<uint64_t>
-ContainerEditSession::collectOriginalInstanceIds() const {
-  return original_instance_ids_;
 }
 
 void ContainerEditSession::insertOpenContainerUnderParent(
@@ -559,6 +555,32 @@ bool ContainerEditSession::hasExternalSubtreeDiverged(
       PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
   if (!live_root) return true;
   return !hasSameSubtreeStateAndIds(live_root, opened_snapshot_.get());
+}
+
+void ContainerEditSession::acknowledgeExternalState(
+    const Domain::ChunkedMap &map) {
+  if (!working_root_ || root_instance_id_ == 0u) {
+    acknowledged_external_snapshot_.reset();
+    return;
+  }
+  const Domain::Item *live_root =
+      PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
+  acknowledged_external_snapshot_ =
+      live_root ? cloneSubtreePreservingIds(*live_root) : nullptr;
+}
+
+bool ContainerEditSession::hasUnacknowledgedExternalDivergence(
+    const Domain::ChunkedMap &map) const {
+  if (!working_root_ || !opened_snapshot_ || root_instance_id_ == 0u) {
+    return false;
+  }
+  const Domain::Item *live_root =
+      PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
+  if (!live_root) return true;
+  const Domain::Item *baseline = acknowledged_external_snapshot_
+                                     ? acknowledged_external_snapshot_.get()
+                                     : opened_snapshot_.get();
+  return !hasSameSubtreeStateAndIds(live_root, baseline);
 }
 
 bool ContainerEditSession::hasWorkingTreeChanges() const {

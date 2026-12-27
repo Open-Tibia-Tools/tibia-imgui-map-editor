@@ -4,7 +4,6 @@
 #include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
-#include "Services/Properties/TileActionService.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -144,15 +143,6 @@ planCreatureEdit(const Domain::ChunkedMap &map, const PropertyTarget &target,
 planSpawnEdit(const Domain::ChunkedMap &map, const PropertyTarget &target,
               const SpawnPropertyEdit &edit,
               int32_t max_radius = Config::Spawn::MAX_RADIUS);
-
-// Re-export tile-level action planners from TileActionService.
-using TileActionService::isBorderItem;
-using TileActionService::planDoorSwitch;
-using TileActionService::planItemRotate;
-using TileActionService::planTileEntityDelete;
-using TileActionService::planTileFlagToggle;
-using TileActionService::planTileStackMove;
-using TileActionService::planTileStackSwap;
 
 // Applies an ItemPropertyPlan directly to a single Domain::Item instance
 // (shared by PropertyApplier and ContainerEditSession).

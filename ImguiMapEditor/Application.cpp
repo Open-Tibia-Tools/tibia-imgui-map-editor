@@ -68,8 +68,7 @@ bool Application::initialize() {
   dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
   dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
   dialogs_.preferences.setApplySettingsCallback([this]() {
-    imgui_context_data_.slot_style = settings_registry_->getAppSettings().slotStyle;
-    UI::setActiveSlotStyle(imgui_context_data_.slot_style);
+    UI::setActiveSlotStyle(settings_registry_->getAppSettings().slotStyle);
     if (brush_system_) brush_system_->saveSettings();
     if (version_manager_.hasSecondaryClient()) {
       version_manager_.getSecondaryClient()->saveSettingsToConfig(

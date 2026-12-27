@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -348,11 +349,12 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
   PropertyUniquenessIndex uid_index;
   uid_index.rebuild(map);
 
-  // R1 #2: collectOriginalInstanceIds preserves removed child IDs & suppresses false self-subtree conflict
+  // collectOriginalInstanceIds preserves removed child IDs & suppresses false self-subtree conflict
   ContainerEditSession session;
   require(session.open(map, p_cont, root_id, &cat.store), "open session");
   require(session.removeItem({}, 0), "remove original child_a");
-  const std::vector<uint64_t> orig_ids = session.collectOriginalInstanceIds();
+  const std::span<const uint64_t> orig_ids =
+      session.collectOriginalInstanceIds();
   require(orig_ids.size() == 4u &&
               std::ranges::find(orig_ids, root_id) != orig_ids.end() &&
               std::ranges::find(orig_ids, a_id) != orig_ids.end() &&
@@ -442,10 +444,12 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
               ext_val.validation.issues[0].conflict_pos == p_other,
           "validateContainerTree must report external map UID conflict position");
 
-  // R3 #3: hasExternalSubtreeDiverged, hasWorkingTreeChanges, setItemTeleportDestination
+  // External divergence detection, acknowledgment baseline, working-tree diff,
+  // and narrow teleport patching
   ContainerEditSession div_sess;
   require(div_sess.open(map, p_cont, root_id, &cat.store) &&
               !div_sess.hasExternalSubtreeDiverged(map) &&
+              !div_sess.hasUnacknowledgedExternalDivergence(map) &&
               !div_sess.hasWorkingTreeChanges(),
           "freshly opened container session has no external divergence or working changes");
 
@@ -453,18 +457,35 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
   require(div_sess.setItemTeleportDestination({2u}, dest) &&
               div_sess.hasWorkingTreeChanges() &&
               !div_sess.hasExternalSubtreeDiverged(map) &&
+              !div_sess.hasUnacknowledgedExternalDivergence(map) &&
               div_sess.getItemAt({2u})->getTeleportDestination() != nullptr &&
               *div_sess.getItemAt({2u})->getTeleportDestination() == dest &&
               div_sess.getItemAt({2u})->getActionId() == 0u,
           "setItemTeleportDestination must patch only teleport_dest and mark working tree changed");
 
   t_cont->addContainerItem(*live_bp, cat.makeItem(200));
-  require(div_sess.hasExternalSubtreeDiverged(map),
+  require(div_sess.hasExternalSubtreeDiverged(map) &&
+              div_sess.hasUnacknowledgedExternalDivergence(map),
           "hasExternalSubtreeDiverged must detect external child addition");
+
+  // Acknowledging external state suppresses repeated divergence on unrelated
+  // map edits, while a subsequent real container mutation re-triggers it.
+  div_sess.acknowledgeExternalState(map);
+  require(div_sess.hasExternalSubtreeDiverged(map) &&
+              !div_sess.hasUnacknowledgedExternalDivergence(map),
+          "acknowledgeExternalState updates unacknowledged baseline while preserving opened baseline");
+  t_other->addItem(cat.makeItem(200));
+  require(!div_sess.hasUnacknowledgedExternalDivergence(map),
+          "unrelated tile mutation must not trigger unacknowledged external divergence");
+  live_bp->mutableContainerItems()[0]->setActionId(777);
+  require(div_sess.hasUnacknowledgedExternalDivergence(map),
+          "second external mutation on the container itself must re-trigger unacknowledged divergence");
+
   require(ContainerSessionActions::reloadSessionPreservingSelection(
               div_sess, map, out_root_tgt, &client) &&
-              !div_sess.hasExternalSubtreeDiverged(map),
-          "reloadSessionPreservingSelection resets external divergence snapshot");
+              !div_sess.hasExternalSubtreeDiverged(map) &&
+              !div_sess.hasUnacknowledgedExternalDivergence(map),
+          "reloadSessionPreservingSelection resets external divergence snapshots");
 
   live_bp->mutableContainerItems()[1]->setActionId(444);
   require(div_sess.hasExternalSubtreeDiverged(map),

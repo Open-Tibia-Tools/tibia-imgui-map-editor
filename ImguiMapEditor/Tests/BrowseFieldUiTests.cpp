@@ -79,7 +79,7 @@ void testControllerVariantActionsAndToolbar() {
   const uint64_t door_id = tile->getItem(1)->getInstanceId();
   const uint64_t sword_id = tile->getItem(2)->getInstanceId();
 
-  // R2 #14: std::variant BrowseFieldAction helpers
+  // std::variant BrowseFieldAction helpers
   const BrowseFieldAction empty_act{};
   const BrowseFieldAction close_act{BrowseFieldCloseAction{}};
   const BrowseFieldAction stack_act{
@@ -526,8 +526,12 @@ void testLiveContextMenusAndDispatcher() {
   auto procCtx = [&]() {
     return BrowseFieldController::ProcessContext{
         .dialog = &dlg, .document = &doc, .history = &doc,
-        .client_data = &fx.cd, .brushes = &reg, .brush_controller = &brush_ctrl,
-        .context_dispatch = &dispatch_ctx, .active_session_id = 95,
+        .client_data = &fx.cd, .brushes = &reg, .mutable_brushes = &reg,
+        .brush_controller = &brush_ctrl, .active_session_id = 95,
+        .on_context_action =
+            [&](const MapContextAction &act) {
+              return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
+            },
         .show_notifications = false};
   };
   auto step = [&]() { runImGuiFrame([&]() { ctrl.processFrame(procCtx()); }); };

@@ -645,6 +645,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/ContainerSessionActions.cpp
     Presentation/Dialogs/EntityPropertyEditModel.cpp
     Presentation/Dialogs/EntityPropertiesController.cpp
+    Presentation/Dialogs/TileStackActionDispatcher.cpp
     Presentation/Dialogs/BrowseTileController.cpp
     Presentation/Dialogs/BrowseFieldController.cpp
     Presentation/Dialogs/MapPropertiesController.cpp

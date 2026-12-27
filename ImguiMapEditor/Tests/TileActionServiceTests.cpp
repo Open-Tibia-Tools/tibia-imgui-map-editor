@@ -97,7 +97,7 @@ void testBorderClassificationAndStackReorder(
   const uint64_t sword_id = mtile->getItem(3)->getInstanceId();
   const uint64_t scroll_id = mtile->getItem(4)->getInstanceId();
 
-  // Stack swap records ActionType::Reorder (R1 #15)
+  // Stack swap records ActionType::Reorder
   require(TileActionService::applyTileStackSwap(
               doc, doc, TileActionService::planTileStackSwap(map, mpos, 2u, 3u))
                   .applied &&
@@ -235,7 +235,7 @@ void testRotateDoorSwitchFlagsDeleteAndSurvivingTarget(
               .blocked_by_house_pz,
           "house-PZ lock");
 
-  // R3 #11: computeSurvivingTargetAfterDelete across all entity kinds & stack slots
+  // computeSurvivingTargetAfterDelete across all entity kinds & stack slots
   require(TileActionService::computeSurvivingTargetAfterDelete(
               tile, {PropertyTargetKind::Item, pos, chair_id})
                   .instance_id == door_id,
@@ -308,7 +308,7 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
   ClientDataService client;
   client.getMutableItemDefinitionStore().setItems(cat.store.getItemTypes());
 
-  // 1. R1 #7: Unified spawn stale npc_radius normalization to 0 & strict no-op once normalized
+  // 1. Unified spawn stale npc_radius normalization to 0 & strict no-op once normalized
   {
     ChunkedMap uni_map;
     uni_map.createNew(64, 64, 1340, toRawOtbmVersion(OtbmVersion::V4), 3, 60);

@@ -15,6 +15,7 @@
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Utils/DragDropUtils.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "Utils/StackFormat.h"
 #include <array>
 #include <cmath>
@@ -295,7 +296,7 @@ void testTeleportAndContainerPickCoordinators() {
 }
 
 void testStackFormatAndTypedDragDrop() {
-  // R2 #9: StackFormat normal formatting, null-termination, and truncation
+  // StackFormat normal formatting, null-termination, and truncation
   std::array<char, 16> buf{};
   const std::string_view full =
       MapEditor::Utils::formatToStack(buf, "ID: {}", 12345);
@@ -308,7 +309,40 @@ void testStackFormatAndTypedDragDrop() {
   require(trunc == "ABCDE" && tiny[5] == '\0',
           "formatToStack must truncate cleanly at N-1 with null terminator");
 
-  // R2 #5: getActiveTypedPayload<T> & acceptTypedPayload<T> null/wrong-size rejection
+  // TileStackVisuals zero-allocation stack formatting for names & badges
+  {
+    PropertiesTestFixture fx;
+    auto sw = fx.makeItem(2376);
+    sw->setActionId(1200);
+    sw->setUniqueId(5000);
+    sw->setTier(3);
+    std::array<char, 64> name_buf{};
+    require(UI::Properties::TileStackVisuals::formatItemName(
+                *sw, sw->getType(), name_buf) == "Sword",
+            "formatItemName returns ItemType name without copying");
+    const std::string_view unnamed =
+        UI::Properties::TileStackVisuals::formatItemName(*sw, nullptr,
+                                                         name_buf);
+    require(unnamed == "Item #2376" && name_buf[unnamed.size()] == '\0',
+            "formatItemName formats unnamed item into stack buffer");
+
+    std::array<char, 192> badge_buf{};
+    const std::string_view badges =
+        UI::Properties::TileStackVisuals::formatItemBadges(*sw, sw->getType(),
+                                                           true, badge_buf);
+    require(badges == "[GND] AID:1200 UID:5000 T3" &&
+                badge_buf[badges.size()] == '\0',
+            "formatItemBadges formats all active badge segments into stack buffer");
+
+    std::array<char, 10> tight_buf{};
+    const std::string_view tight =
+        UI::Properties::TileStackVisuals::formatItemBadges(*sw, sw->getType(),
+                                                           true, tight_buf);
+    require(tight == "[GND] AID" && tight_buf[tight.size()] == '\0',
+            "formatItemBadges truncates cleanly without trailing space or overrun");
+  }
+
+  // getActiveTypedPayload<T> & acceptTypedPayload<T> null/wrong-size rejection
   struct SmallPayload {
     uint32_t a = 0;
   };

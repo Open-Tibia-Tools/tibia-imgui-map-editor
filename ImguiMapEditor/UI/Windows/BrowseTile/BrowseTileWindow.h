@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace MapEditor {
@@ -165,7 +166,7 @@ public:
   [[nodiscard]] bool isWideLayout() const noexcept { return is_wide_layout_; }
   [[nodiscard]] float getSplitRatioH() const noexcept { return split_ratio_h_; }
   [[nodiscard]] float getSplitRatioV() const noexcept { return split_ratio_v_; }
-  [[nodiscard]] const char *resolveInspectorCtaLabel() const noexcept;
+  static constexpr std::string_view kInspectorCtaLabel = "Properties";
   void setBatchSpawnTime(int32_t seconds) noexcept {
     inspector_.setBatchSpawnTime(seconds);
   }

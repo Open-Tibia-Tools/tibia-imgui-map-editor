@@ -27,7 +27,6 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
   last_mutation_epoch_ = ctx.map_mutation_epoch;
   open_ = true;
   pending_window_focus_ = pending_external_conflict_ = false;
-  pending_external_conflict_epoch_ = acknowledged_external_conflict_epoch_ = 0u;
   teleport_pick_.reset();
   ctx.window->open();
   return true;
@@ -38,7 +37,6 @@ void EntityPropertiesController::cancel(
     UI::Dialogs::FindItemDialog *find_item_dialog) noexcept {
   if (window) window->close();
   if (confirm_dialog) confirm_dialog->reset();
-  fallback_confirm_.reset();
   container_pick_.cancel(find_item_dialog);
   model_.reset();
   warning_queue_.clear();
@@ -47,7 +45,6 @@ void EntityPropertiesController::cancel(
   pending_switch_after_commit_.reset();
   open_ = pending_window_focus_ = pending_external_conflict_ = false;
   session_id_ = last_mutation_epoch_ = 0u;
-  pending_external_conflict_epoch_ = acknowledged_external_conflict_epoch_ = 0u;
 }
 
 void EntityPropertiesController::cancelIfSession(
@@ -92,24 +89,23 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
   }
 
   const auto &session = model_.getContainerSession();
-  if (session.isOpen() && session.hasExternalSubtreeDiverged(*map) &&
-      cur_epoch != acknowledged_external_conflict_epoch_) {
+  if (session.isOpen() && session.hasUnacknowledgedExternalDivergence(*map)) {
     if (!model_.hasUnsavedChanges(buildModelContext(ctx))) {
       model_.reloadContainerFromMap(*map, ctx.client_data, ctx.brushes);
-      acknowledged_external_conflict_epoch_ = 0u;
-    } else {
+    } else if (ctx.confirm_dialog) {
       warning_queue_.clear();
       pending_switch_target_.reset();
       pending_switch_after_commit_.reset();
       pending_external_conflict_ = true;
-      pending_external_conflict_epoch_ = cur_epoch;
-      UI::ConfirmationDialog &dlg =
-          ctx.confirm_dialog ? *ctx.confirm_dialog : fallback_confirm_;
-      dlg.show("External Container Changes",
-               "This container was modified on the map while open. "
-               "Reload external changes, keep your edits and overwrite on "
-               "save, or close without saving?",
-               "Reload External", false, "Cancel", "Keep & Overwrite");
+      ctx.confirm_dialog->show(
+          "External Container Changes",
+          "This container was modified on the map while open. "
+          "Reload external changes, keep your edits and overwrite on "
+          "save, or close without saving?",
+          "Reload External", false, "Cancel", "Keep & Overwrite");
+    } else {
+      cancel(ctx.window, nullptr, ctx.find_item_dialog);
+      return false;
     }
     return true;
   }
@@ -119,23 +115,21 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
 }
 
 void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
-  UI::ConfirmationDialog &confirm_dlg =
-      ctx.confirm_dialog ? *ctx.confirm_dialog : fallback_confirm_;
   container_pick_.syncOpenState(open_, ctx.active_session_id,
                                 ctx.find_item_dialog);
   if (!open_) {
-    (void)confirm_dlg.render();
+    if (ctx.confirm_dialog) (void)ctx.confirm_dialog->render();
     return;
   }
   if (!ctx.window || !ctx.document || !ctx.document->getMap() ||
       ctx.active_session_id != session_id_) {
     cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
-    (void)confirm_dlg.render();
+    if (ctx.confirm_dialog) (void)ctx.confirm_dialog->render();
     return;
   }
   if (std::exchange(pending_window_focus_, false)) ctx.window->requestFocus();
   if (!syncWithMapEpoch(ctx)) {
-    (void)confirm_dlg.render();
+    if (ctx.confirm_dialog) (void)ctx.confirm_dialog->render();
     return;
   }
 
@@ -153,7 +147,8 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
       .suppress_escape_close = teleport_pick_.consumeSuppressEscape(),
       .use_large_container_icons =
           ctx.app_settings ? ctx.app_settings->useLargeContainerIcons : true,
-      .modal_popup_open = confirm_dlg.isOpen() || hasPendingWarning() ||
+      .modal_popup_open = (ctx.confirm_dialog && ctx.confirm_dialog->isOpen()) ||
+                          hasPendingWarning() ||
                           pending_switch_target_.has_value() ||
                           pending_external_conflict_,
   };
@@ -162,7 +157,9 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
   if (const auto action = ctx.window->render(win_ctx); action.hasAction()) {
     handleWindowAction(action, ctx);
   }
-  processConfirmationDialog(confirm_dlg, ctx);
+  if (ctx.confirm_dialog) {
+    processConfirmationDialog(*ctx.confirm_dialog, ctx);
+  }
 }
 
 void EntityPropertiesController::handleWindowAction(
@@ -262,7 +259,7 @@ void EntityPropertiesController::requestDirectContainerItemPick(
 }
 
 bool EntityPropertiesController::handleTeleportPickClick(
-    const Domain::Position &pos, const Domain::ChunkedMap * /*map*/) {
+    const Domain::Position &pos) {
   if (!open_) return false;
   auto &session = model_.mutableContainerSession();
   const bool applied = teleport_pick_.applyPickedDestination(
@@ -299,12 +296,19 @@ void EntityPropertiesController::submitCommit(const ProcessContext &ctx) {
     return;
   }
 
-  UI::ConfirmationDialog &confirm_dlg =
-      ctx.confirm_dialog ? *ctx.confirm_dialog : fallback_confirm_;
-  const bool has_warnings =
-      warning_queue_.enqueueWarnings(model_.getValidation(), confirm_dlg);
-  model_.clearValidation();
-  if (has_warnings) return;
+  if (model_.getValidation().hasConfirmations()) {
+    if (!ctx.confirm_dialog) {
+      pending_switch_after_commit_.reset();
+      return;
+    }
+    const bool has_warnings =
+        warning_queue_.enqueueWarnings(model_.getValidation(),
+                                       *ctx.confirm_dialog);
+    model_.clearValidation();
+    if (has_warnings) return;
+  } else {
+    model_.clearValidation();
+  }
   commitToMap(ctx);
 }
 
@@ -317,10 +321,11 @@ void EntityPropertiesController::requestSwitchTarget(
     openSwitchTarget(next, ctx);
     return;
   }
+  if (!ctx.confirm_dialog) {
+    return;
+  }
   pending_switch_target_ = next;
-  UI::ConfirmationDialog &confirm_dlg =
-      ctx.confirm_dialog ? *ctx.confirm_dialog : fallback_confirm_;
-  confirm_dlg.show(
+  ctx.confirm_dialog->show(
       "Unsaved Changes",
       std::format("{} has unsaved changes. Save before opening {}?",
                   model_.displayEntityLabel(),
@@ -357,16 +362,16 @@ void EntityPropertiesController::processConfirmationDialog(
 
   if (pending_external_conflict_) {
     pending_external_conflict_ = false;
-    const uint64_t conflict_epoch =
-        std::exchange(pending_external_conflict_epoch_, 0u);
     if (res == UI::ConfirmationDialog::Result::Confirmed) {
       if (ctx.document && ctx.document->getMap()) {
         model_.reloadContainerFromMap(*ctx.document->getMap(), ctx.client_data,
                                       ctx.brushes);
-        acknowledged_external_conflict_epoch_ = 0u;
       }
     } else if (res == UI::ConfirmationDialog::Result::ExtraAction) {
-      acknowledged_external_conflict_epoch_ = conflict_epoch;
+      if (ctx.document && ctx.document->getMap()) {
+        model_.mutableContainerSession().acknowledgeExternalState(
+            *ctx.document->getMap());
+      }
     } else {
       cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
     }

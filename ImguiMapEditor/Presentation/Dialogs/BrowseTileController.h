@@ -99,6 +99,8 @@ private:
     Services::Properties::PropertyTarget target{};
     Services::Properties::ItemPropertyCapabilities caps{};
     Services::Properties::ItemPropertyEdit edit{};
+    Services::Properties::ItemPropertyEdit baseline_live_edit{};
+    uint64_t expected_map_epoch = 0;
   };
 
   void handleFrameAction(const UI::BrowseTileWindow::FrameAction &action,
@@ -108,7 +110,7 @@ private:
   void handleInspectorAction(
       const UI::BrowseTile::TileEntityInspector::InspectorAction &action,
       const ProcessContext &ctx);
-  void deleteTarget(const Services::Properties::PropertyTarget &target,
+  bool deleteTarget(const Services::Properties::PropertyTarget &target,
                     const ProcessContext &ctx);
   void submitItemCommit(const ProcessContext &ctx);
   void commitItemPlan(const PendingItemCommit &commit,
@@ -123,14 +125,9 @@ private:
   [[nodiscard]] UI::BrowseTile::TileEntityInspector::Context
   buildInspectorContext(const ProcessContext &ctx, const Domain::Position &pos,
                         const Domain::Tile *tile) const noexcept;
-  [[nodiscard]] std::optional<size_t>
-  findSelectedItemStackIndex(const Domain::Tile *tile,
-                             const Services::Properties::PropertyTarget &target)
-      const noexcept;
 
   ValidationWarningQueue warning_queue_{};
   std::optional<PendingItemCommit> pending_item_commit_;
-  UI::ConfirmationDialog fallback_confirm_{};
 };
 
 } // namespace Presentation

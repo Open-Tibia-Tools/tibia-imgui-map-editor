@@ -12,34 +12,14 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <span>
 #include <string_view>
+#include <utility>
 
 namespace MapEditor::UI::Properties::TileStackVisuals {
 
 namespace {
 namespace SC = SemanticColors;
-
-void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
-                           float y1, float thickness, ImU32 color) {
-  const float t = std::max(1.0f, std::round(thickness));
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y0 + t), ImVec2(x0 + t, y1 - t), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x1 - t, y0 + t), ImVec2(x1, y1 - t), color, 0.0f);
-}
-
-void drawContainedStroke(ImDrawList *dl, float x0, float y0, float x1, float y1,
-                         ImU32 color, float rounding, float thickness) {
-  if ((dl->Flags & ImDrawFlags_StrokeLegacy) != 0) {
-    const float inset = std::max(0.0f, (thickness - 1.0f) * 0.5f);
-    dl->AddRect(ImVec2(x0 + inset, y0 + inset), ImVec2(x1 - inset, y1 - inset),
-                color, std::max(0.0f, rounding - inset), thickness);
-  } else {
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), color, rounding, thickness,
-                ImDrawFlags_StrokeInside);
-  }
-}
-
 } // namespace
 
 const Domain::ItemType *
@@ -53,35 +33,69 @@ resolveItemType(const Domain::Item &item,
              : nullptr;
 }
 
-std::string formatItemName(const Domain::Item &item,
-                           const Domain::ItemType *type) {
-  return (type && !type->name.empty())
-             ? type->name
-             : std::format("Item #{}", item.getServerId());
+std::string_view formatItemName(const Domain::Item &item,
+                                const Domain::ItemType *type,
+                                std::span<char> fallback_buf) {
+  if (type && !type->name.empty()) {
+    return type->name;
+  }
+  if (fallback_buf.empty()) {
+    return {};
+  }
+  const auto res = std::format_to_n(
+      fallback_buf.data(), static_cast<std::ptrdiff_t>(fallback_buf.size() - 1u),
+      "Item #{}", item.getServerId());
+  const auto len = static_cast<size_t>(res.out - fallback_buf.data());
+  fallback_buf[len] = '\0';
+  return std::string_view(fallback_buf.data(), len);
 }
 
-std::string formatItemBadges(const Domain::Item &item,
-                             const Domain::ItemType *type, bool is_ground) {
-  std::string out;
-  auto add = [&](std::string_view tag) {
-    if (!out.empty()) out += ' ';
-    out.append(tag);
+std::string_view formatItemBadges(const Domain::Item &item,
+                                  const Domain::ItemType *type, bool is_ground,
+                                  std::span<char> out_buf) {
+  if (out_buf.empty()) {
+    return {};
+  }
+  size_t pos = 0u;
+  const size_t max_len = out_buf.size() - 1u;
+
+  auto appendLiteral = [&](std::string_view tag) noexcept {
+    if (tag.empty()) return;
+    const size_t sep = (pos > 0u) ? 1u : 0u;
+    if (pos + sep >= max_len) return;
+    if (sep != 0u) out_buf[pos++] = ' ';
+    const size_t n = std::min(tag.size(), max_len - pos);
+    std::copy_n(tag.data(), n, out_buf.data() + pos);
+    pos += n;
   };
-  if (is_ground) add("[GND]");
+  auto appendFormatted = [&]<typename... Args>(
+                             std::format_string<Args...> fmt, Args &&...args) {
+    const size_t sep = (pos > 0u) ? 1u : 0u;
+    if (pos + sep >= max_len) return;
+    if (sep != 0u) out_buf[pos++] = ' ';
+    const auto res = std::format_to_n(
+        out_buf.data() + pos, static_cast<std::ptrdiff_t>(max_len - pos), fmt,
+        std::forward<Args>(args)...);
+    pos = static_cast<size_t>(res.out - out_buf.data());
+  };
+
+  if (is_ground) appendLiteral("[GND]");
   if (type && type->isStackable() && item.getCount() > 1u) {
-    add(std::format("x{}", item.getCount()));
+    appendFormatted("x{}", item.getCount());
   }
-  if (item.getCharges() > 0u) add(std::format("Chg:{}", item.getCharges()));
-  if (item.getActionId() > 0u) add(std::format("AID:{}", item.getActionId()));
-  if (item.getUniqueId() > 0u) add(std::format("UID:{}", item.getUniqueId()));
-  if (item.getDoorId() > 0u) add(std::format("Door:{}", item.getDoorId()));
-  if (item.getTeleportDestination() != nullptr) add("[TP]");
+  if (item.getCharges() > 0u) appendFormatted("Chg:{}", item.getCharges());
+  if (item.getActionId() > 0u) appendFormatted("AID:{}", item.getActionId());
+  if (item.getUniqueId() > 0u) appendFormatted("UID:{}", item.getUniqueId());
+  if (item.getDoorId() > 0u) appendFormatted("Door:{}", item.getDoorId());
+  if (item.getTeleportDestination() != nullptr) appendLiteral("[TP]");
   if (item.isContainer()) {
-    add(std::format("[Cont:{}]", item.getContainerItems().size()));
+    appendFormatted("[Cont:{}]", item.getContainerItems().size());
   }
-  if (!item.getText().empty()) add("[Text]");
-  if (item.getTier() > 0u) add(std::format("T{}", item.getTier()));
-  return out;
+  if (!item.getText().empty()) appendLiteral("[Text]");
+  if (item.getTier() > 0u) appendFormatted("T{}", item.getTier());
+
+  out_buf[pos] = '\0';
+  return std::string_view(out_buf.data(), pos);
 }
 
 ImU32 scaleAlphaU32(ImVec4 color, float alpha_scale) noexcept {
@@ -262,12 +276,8 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                   params.content_alpha);
 
   const float text_x = icon_x + kIconBoxSize + 8.0f;
-  std::array<char, 48> name_buf{};
-  const std::string_view name =
-      (type && !type->name.empty())
-          ? std::string_view(type->name)
-          : MapEditor::Utils::formatToStack(name_buf, "Item #{}",
-                                            item.getServerId());
+  std::array<char, 64> name_buf{};
+  const std::string_view name = formatItemName(item, type, name_buf);
   dl->PushClipRect(ImVec2(text_x, row_min.y), ImVec2(text_max_x, row_max.y),
                    true);
   {
@@ -279,8 +289,10 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
-    const std::string badges = formatItemBadges(item, type, params.is_ground);
-    std::array<char, 160> meta_buf{};
+    std::array<char, 192> badges_buf{};
+    const std::string_view badges =
+        formatItemBadges(item, type, params.is_ground, badges_buf);
+    std::array<char, 224> meta_buf{};
     const std::string_view meta =
         badges.empty()
             ? MapEditor::Utils::formatToStack(meta_buf, "SID: {}",
@@ -316,7 +328,8 @@ void drawDropInsertionBar(ImDrawList *dl, float bar_y, float min_x, float max_x,
 void drawDragBubbleCard(const Domain::Item &item,
                         const TileStackRenderContext &ctx) {
   const Domain::ItemType *type = resolveItemType(item, ctx);
-  const std::string name = formatItemName(item, type);
+  std::array<char, 64> name_buf{};
+  const std::string_view name = formatItemName(item, type, name_buf);
   constexpr const char *kSubtext = "Drop to reorder";
 
   float name_w = 0.0f;
@@ -326,7 +339,8 @@ void drawDragBubbleCard(const Domain::Item &item,
   {
     Typography::ScopedFont bold_f(Typography::Role::Body,
                                   Typography::Weight::Bold);
-    const ImVec2 sz = ImGui::CalcTextSize(name.c_str());
+    const ImVec2 sz =
+        ImGui::CalcTextSize(name.data(), name.data() + name.size());
     name_w = sz.x;
     name_h = sz.y;
   }
@@ -400,7 +414,8 @@ void drawDragBubbleCard(const Domain::Item &item,
     Typography::ScopedFont bold_f(Typography::Role::Body,
                                   Typography::Weight::Bold);
     dl->AddText(ImVec2(text_x, text_y),
-                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), name.c_str());
+                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), name.data(),
+                name.data() + name.size());
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);

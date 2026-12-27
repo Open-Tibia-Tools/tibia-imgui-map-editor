@@ -25,7 +25,6 @@
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
-#include <optional>
 #include <string>
 
 namespace MapEditor {
@@ -153,13 +152,9 @@ void PropertiesWiring::wire(const Context &ctx) {
                                         .isPickingTeleportDestination();
                 },
             .on_pick =
-                [dialogs = ctx.dialogs,
-                 tm = ctx.tab_manager](const Domain::Position &pos) {
-                  if (!dialogs) return false;
-                  const auto *session = tm ? tm->getActiveSession() : nullptr;
-                  return dialogs->entity_properties_controller
-                      .handleTeleportPickClick(
-                          pos, session ? session->getMap() : nullptr);
+                [dialogs = ctx.dialogs](const Domain::Position &pos) {
+                  return dialogs && dialogs->entity_properties_controller
+                                        .handleTeleportPickClick(pos);
                 },
             .on_cancel =
                 [dialogs = ctx.dialogs]() {
@@ -419,11 +414,6 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
   ctx.dialogs->entity_properties_controller.processFrame(
       buildEntityProcessContext(ctx, active));
 
-  std::optional<Presentation::MapContextActionDispatcher::Context> dispatch_ctx;
-  if (active) {
-    dispatch_ctx = buildContextMenuDispatchContext(ctx, *active);
-  }
-
   ctx.dialogs->browse_field_controller.processFrame(
       Presentation::BrowseFieldController::ProcessContext{
           .dialog = &ctx.dialogs->browse_field,
@@ -434,15 +424,21 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
                                 ? ctx.version_manager->getSpriteManager()
                                 : nullptr,
           .brushes = resolveBrushRegistry(ctx),
+          .mutable_brushes = resolveMutableBrushRegistry(ctx),
           .brush_controller = ctx.brush_controller,
           .technical_items = ctx.technical_items,
-          .context_dispatch = dispatch_ctx ? &*dispatch_ctx : nullptr,
           .active_session_id = active ? active->getID() : 0u,
           .on_open_properties =
               [ctx](const PropertyTarget &target) {
                 (void)openEntityProperties(ctx, target);
               },
           .on_select_raw = [ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
+          .on_context_action =
+              [ctx, active](const UI::MapContextAction &action) -> bool {
+                if (!active) return false;
+                return Presentation::MapContextActionDispatcher::dispatch(
+                    action, buildContextMenuDispatchContext(ctx, *active));
+              },
           .show_notifications = true,
       });
 }

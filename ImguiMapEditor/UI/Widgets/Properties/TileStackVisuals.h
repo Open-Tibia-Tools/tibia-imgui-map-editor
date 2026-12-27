@@ -3,7 +3,8 @@
 #include "UI/Core/SlotChrome.h"
 #include "UI/Widgets/Properties/TileStackTypes.h"
 #include <imgui.h>
-#include <string>
+#include <span>
+#include <string_view>
 
 namespace MapEditor::Domain {
 class Item;
@@ -21,12 +22,13 @@ inline constexpr float kGripColWidth = 18.0f;
 resolveItemType(const Domain::Item &item,
                 const TileStackRenderContext &ctx) noexcept;
 
-[[nodiscard]] std::string formatItemName(const Domain::Item &item,
-                                         const Domain::ItemType *type);
+[[nodiscard]] std::string_view
+formatItemName(const Domain::Item &item, const Domain::ItemType *type,
+               std::span<char> fallback_buf);
 
-[[nodiscard]] std::string formatItemBadges(const Domain::Item &item,
-                                           const Domain::ItemType *type,
-                                           bool is_ground);
+[[nodiscard]] std::string_view
+formatItemBadges(const Domain::Item &item, const Domain::ItemType *type,
+                 bool is_ground, std::span<char> out_buf);
 
 [[nodiscard]] ImU32 scaleAlphaU32(ImVec4 color, float alpha_scale) noexcept;
 

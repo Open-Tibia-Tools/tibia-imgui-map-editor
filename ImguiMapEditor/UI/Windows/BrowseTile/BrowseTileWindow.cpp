@@ -80,10 +80,6 @@ void BrowseTileWindow::restoreState(const Core::ISessionUiState &ui_state) {
   split_ratio_h_ = std::clamp(st.split_ratio_h, kMinSplitH, kMaxSplitH);
 }
 
-const char *BrowseTileWindow::resolveInspectorCtaLabel() const noexcept {
-  return "Properties";
-}
-
 BrowseTile::TileEntityInspector::Context
 BrowseTileWindow::buildInspectorContext(const RenderContext &ctx,
                                         const Domain::Tile *tile) const noexcept {
@@ -340,7 +336,7 @@ void BrowseTileWindow::renderInspectorPane(
             chrome_ctx, selected_target_,
             {.can_open_properties =
                  selected_target_.isValid() && ctx.can_open_properties,
-             .cta_label = resolveInspectorCtaLabel()},
+             .cta_label = kInspectorCtaLabel.data()},
             width, hdr_h) &&
         selected_target_.isValid() && ctx.can_open_properties) {
       emit_action(FrameAction{.open_properties = selected_target_});

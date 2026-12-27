@@ -3,26 +3,12 @@
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Creature.h"
-#include "Domain/Item.h"
-#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Presentation/Dialogs/ContainerSessionActions.h"
-#include "Presentation/NotificationHelper.h"
-#include "Services/ClientDataService.h"
-#include "Services/Properties/PropertyApplier.h"
-#include "Services/Properties/PropertyPlanner.h"
+#include "Presentation/Dialogs/TileStackActionDispatcher.h"
 #include <type_traits>
 #include <variant>
 
 namespace MapEditor::Presentation {
-
-namespace {
-
-using namespace Services::Properties;
-using ContainerSessionActions::resolveItemStore;
-
-} // namespace
 
 bool BrowseFieldController::openForTile(const Domain::Position &pos,
                                         const OpenContext &ctx) {
@@ -110,249 +96,35 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
 
 bool BrowseFieldController::handleStackAction(
     const UI::Properties::TileStackAction &action, const ProcessContext &ctx) {
-  using UI::Properties::TileStackActionKind;
   if (!open_ || !action.hasAction()) {
     return false;
   }
-
   if (!ctx.document || !ctx.document->getMap() ||
       ctx.active_session_id != session_id_) {
     return false;
   }
 
-  Domain::ChunkedMap &map = *ctx.document->getMap();
-  const Domain::ItemDefinitionStore *store = resolveItemStore(ctx.client_data);
-  const PropertyTarget target{
-      .kind = PropertyTargetKind::Item,
-      .pos = tile_pos_,
-      .instance_id = action.item_instance_id,
-  };
+  const auto res = TileStackActionDispatcher::dispatch(
+      action,
+      TileStackActionDispatcher::Context{
+          .document = ctx.document,
+          .history = ctx.history,
+          .client_data = ctx.client_data,
+          .brushes = ctx.brushes,
+          .mutable_brushes = ctx.mutable_brushes,
+          .brush_controller = ctx.brush_controller,
+          .tile_pos = tile_pos_,
+          .on_open_properties = ctx.on_open_properties,
+          .on_select_raw = ctx.on_select_raw,
+          .on_context_action = ctx.on_context_action,
+          .show_notifications = ctx.show_notifications,
+          .notify_noop_actions = true,
+      });
 
-  switch (action.kind) {
-  case TileStackActionKind::None:
-  case TileStackActionKind::SelectItem:
-  case TileStackActionKind::SelectCreature:
-  case TileStackActionKind::SelectSpawn:
-    return false;
-
-  case TileStackActionKind::OpenProperties:
-    if (PropertyPlanner::isTargetAlive(map, target) && ctx.on_open_properties) {
-      ctx.on_open_properties(target);
-      return true;
-    }
-    return false;
-
-  case TileStackActionKind::MoveUp: {
-    if (!ctx.history || action.is_ground || action.stack_index == 0u) {
-      return false;
-    }
-    const auto plan = PropertyPlanner::planTileStackMove(
-        map, tile_pos_, action.item_instance_id, action.stack_index - 1u);
-    const auto res =
-        PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
-    if (res.applied && ctx.dialog) {
-      ctx.dialog->setSelectedInstanceId(action.item_instance_id);
-    }
-    return res.applied;
+  if (res.mutated && res.updated_target.has_value() && ctx.dialog) {
+    ctx.dialog->setSelectedInstanceId(res.updated_target->instance_id);
   }
-
-  case TileStackActionKind::MoveDown: {
-    if (!ctx.history || action.is_ground) {
-      return false;
-    }
-    const auto plan = PropertyPlanner::planTileStackMove(
-        map, tile_pos_, action.item_instance_id, action.stack_index + 1u);
-    const auto res =
-        PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
-    if (res.applied && ctx.dialog) {
-      ctx.dialog->setSelectedInstanceId(action.item_instance_id);
-    }
-    return res.applied;
-  }
-
-  case TileStackActionKind::MoveItemToIndex: {
-    if (!ctx.history || action.is_ground || action.item_instance_id == 0u) {
-      return false;
-    }
-    const auto plan = PropertyPlanner::planTileStackMove(
-        map, tile_pos_, action.item_instance_id, action.target_stack_index);
-    const auto res =
-        PropertyApplier::applyTileStackMove(*ctx.document, *ctx.history, plan);
-    if (res.applied && ctx.dialog) {
-      ctx.dialog->setSelectedInstanceId(action.item_instance_id);
-    }
-    return res.applied;
-  }
-
-  case TileStackActionKind::SelectRaw:
-    if (action.server_id > 0u) {
-      if (ctx.context_dispatch) {
-        const UI::MapContextAction act =
-            UI::ContextActions::SelectBrushCandidateAction{
-                .selection = Brushes::ResolvedBrushSelection{
-                    .mode = Brushes::BrushPickMode::Raw,
-                    .displayName = "RAW Item",
-                    .rawItemId = action.server_id,
-                    .previewItemId = action.server_id,
-                }};
-        if (MapContextActionDispatcher::dispatch(act, *ctx.context_dispatch)) {
-          return true;
-        }
-      }
-      if (ctx.on_select_raw) {
-        ctx.on_select_raw(action.server_id);
-        return true;
-      }
-    }
-    return false;
-
-  case TileStackActionKind::MapContext: {
-    if (std::holds_alternative<std::monostate>(action.context_action)) {
-      return false;
-    }
-    if (ctx.on_context_action) {
-      return ctx.on_context_action(action.context_action);
-    }
-    if (ctx.context_dispatch) {
-      return MapContextActionDispatcher::dispatch(action.context_action,
-                                                  *ctx.context_dispatch);
-    }
-    return false;
-  }
-
-  case TileStackActionKind::SwitchDoor: {
-    if (!ctx.history) {
-      return false;
-    }
-    const auto plan = PropertyPlanner::planDoorSwitch(
-        map, target, ctx.brushes, ctx.client_data);
-    const auto res =
-        PropertyApplier::applyDoorSwitch(*ctx.document, *ctx.history, plan);
-    if (!res.applied && ctx.show_notifications) {
-      showInfo("Selected item is not a switchable door.", 2000);
-    }
-    return res.applied;
-  }
-
-  case TileStackActionKind::Rotate: {
-    if (!ctx.history) {
-      return false;
-    }
-    const auto plan = PropertyPlanner::planItemRotate(map, target, store);
-    if (plan.has_changes) {
-      return PropertyApplier::applyItemRotate(*ctx.document, *ctx.history, plan)
-          .applied;
-    }
-    if (ctx.context_dispatch) {
-      const UI::MapContextAction act = UI::ContextActions::RotateItemAction{
-          .pos = tile_pos_, .instance_id = action.item_instance_id};
-      if (MapContextActionDispatcher::dispatch(act, *ctx.context_dispatch)) {
-        return true;
-      }
-    }
-    if (ctx.show_notifications) {
-      showInfo("Selected item cannot be rotated.", 2000);
-    }
-    return false;
-  }
-
-  case TileStackActionKind::Delete: {
-    if (!ctx.history) {
-      return false;
-    }
-    const auto plan = PropertyPlanner::planTileEntityDelete(map, target);
-    return PropertyApplier::applyTileEntityDelete(*ctx.document, *ctx.history,
-                                                  plan)
-        .applied;
-  }
-
-  case TileStackActionKind::OpenCreatureProperties: {
-    const Domain::Tile *tile = map.getTile(tile_pos_);
-    const uint64_t cid =
-        action.item_instance_id != 0u
-            ? action.item_instance_id
-            : ((tile && tile->getCreature())
-                   ? tile->getCreature()->getInstanceId()
-                   : 0u);
-    const PropertyTarget creature_target{
-        .kind = PropertyTargetKind::Creature,
-        .pos = tile_pos_,
-        .instance_id = cid,
-    };
-    if (PropertyPlanner::isTargetAlive(map, creature_target) &&
-        ctx.on_open_properties) {
-      ctx.on_open_properties(creature_target);
-      return true;
-    }
-    return false;
-  }
-
-  case TileStackActionKind::OpenSpawnProperties: {
-    const Domain::Tile *tile = map.getTile(tile_pos_);
-    const uint64_t sid =
-        action.item_instance_id != 0u
-            ? action.item_instance_id
-            : ((tile && tile->getSpawn()) ? tile->getSpawn()->getInstanceId()
-                                          : 0u);
-    const PropertyTarget spawn_target{
-        .kind = PropertyTargetKind::Spawn,
-        .pos = tile_pos_,
-        .instance_id = sid,
-    };
-    if (PropertyPlanner::isTargetAlive(map, spawn_target) &&
-        ctx.on_open_properties) {
-      ctx.on_open_properties(spawn_target);
-      return true;
-    }
-    return false;
-  }
-
-  case TileStackActionKind::DeleteCreature: {
-    if (!ctx.history) {
-      return false;
-    }
-    const Domain::Tile *tile = map.getTile(tile_pos_);
-    const uint64_t cid =
-        action.item_instance_id != 0u
-            ? action.item_instance_id
-            : ((tile && tile->getCreature())
-                   ? tile->getCreature()->getInstanceId()
-                   : 0u);
-    const PropertyTarget creature_target{
-        .kind = PropertyTargetKind::Creature,
-        .pos = tile_pos_,
-        .instance_id = cid,
-    };
-    const auto plan =
-        PropertyPlanner::planTileEntityDelete(map, creature_target);
-    const auto res = PropertyApplier::applyTileEntityDelete(*ctx.document,
-                                                            *ctx.history, plan);
-    return res.applied;
-  }
-
-  case TileStackActionKind::DeleteSpawn: {
-    if (!ctx.history) {
-      return false;
-    }
-    const Domain::Tile *tile = map.getTile(tile_pos_);
-    const uint64_t sid =
-        action.item_instance_id != 0u
-            ? action.item_instance_id
-            : ((tile && tile->getSpawn()) ? tile->getSpawn()->getInstanceId()
-                                          : 0u);
-    const PropertyTarget spawn_target{
-        .kind = PropertyTargetKind::Spawn,
-        .pos = tile_pos_,
-        .instance_id = sid,
-    };
-    const auto plan = PropertyPlanner::planTileEntityDelete(map, spawn_target);
-    const auto res = PropertyApplier::applyTileEntityDelete(*ctx.document,
-                                                            *ctx.history, plan);
-    return res.applied;
-  }
-  }
-
-  return false;
+  return res.handled;
 }
 
 } // namespace MapEditor::Presentation

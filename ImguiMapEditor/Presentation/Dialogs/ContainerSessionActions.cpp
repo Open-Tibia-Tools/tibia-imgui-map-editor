@@ -214,9 +214,8 @@ bool hasActiveItemBufferChanges(const ContainerEditSession &session,
     return true;
   }
   const Domain::Tile *tile = ctx.map->getTile(session.getTilePosition());
-  const std::vector<uint64_t> excluded = session.collectOriginalInstanceIds();
   Services::Properties::ItemValidationOptions opts = ctx.validation_options;
-  opts.excluded_uid_instance_ids = excluded;
+  opts.excluded_uid_instance_ids = session.collectOriginalInstanceIds();
   return Services::Properties::PropertyValidator::validateItemEdit(
              *ctx.map, tile, *active, active_caps, active_edit, opts)
       .hasErrors();
@@ -251,10 +250,8 @@ bool flushActiveItemEdit(ContainerEditSession &session,
     return false;
   }
   const Domain::Tile *tile = ctx.map->getTile(session.getTilePosition());
-  const std::vector<uint64_t> excluded_ids =
-      session.collectOriginalInstanceIds();
   Services::Properties::ItemValidationOptions val_opts = ctx.validation_options;
-  val_opts.excluded_uid_instance_ids = excluded_ids;
+  val_opts.excluded_uid_instance_ids = session.collectOriginalInstanceIds();
   const ValidationResult val = Services::Properties::PropertyValidator::
       validateItemEdit(*ctx.map, tile, *active_item, active_caps, active_edit,
                        val_opts);
@@ -474,10 +471,9 @@ ContainerTreeValidationResult validateContainerTree(
   }
   const Domain::Tile *tile = ctx.map->getTile(session.getTilePosition());
   const Domain::ItemDefinitionStore *store = resolveItemStore(ctx.client_data);
-  const std::vector<uint64_t> excluded_ids =
-      session.collectOriginalInstanceIds();
   ContainerActionContext tree_ctx = ctx;
-  tree_ctx.validation_options.excluded_uid_instance_ids = excluded_ids;
+  tree_ctx.validation_options.excluded_uid_instance_ids =
+      session.collectOriginalInstanceIds();
   std::unordered_set<uint16_t> seen_tree_uids;
   validateNodeRecursive(*root, ContainerPath{}, *ctx.map, tile, store, tree_ctx,
                         seen_tree_uids, res);

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "Domain/Position.h"
-#include "Presentation/MapContextActionDispatcher.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
+#include "UI/Map/MapContextAction.h"
 #include <cstdint>
 #include <functional>
 
@@ -33,9 +33,9 @@ namespace Presentation {
 
 /**
  * Value-ownable Presentation controller for the separate non-modal
- * BrowseFieldDialog popup. Routes item stack edits (reorder, rotate, switch
- * door, delete) through PropertyPlanner/PropertyApplier and hands off
- * OpenProperties to EntityPropertiesController.
+ * BrowseFieldDialog popup. Delegates tile-stack actions to
+ * TileStackActionDispatcher and hands off OpenProperties to
+ * EntityPropertiesController.
  */
 class BrowseFieldController {
 public:
@@ -60,9 +60,9 @@ public:
     Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
+    Brushes::BrushRegistry *mutable_brushes = nullptr;
     const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
-    const MapContextActionDispatcher::Context *context_dispatch = nullptr;
     SessionID active_session_id = 0;
     OpenPropertiesCallback on_open_properties;
     SelectRawCallback on_select_raw;

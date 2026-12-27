@@ -6,7 +6,6 @@
 #include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTypes.h"
-#include "Services/Properties/TileActionService.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -102,13 +101,5 @@ applySpawnEdit(Core::IMapDocumentView &document,
 applyContainerSessionCommit(Core::IMapDocumentView &document,
                             Core::ISessionHistoryView &history_view,
                             const ContainerEditSession &session);
-
-// Re-export tile-level action appliers from TileActionService.
-using TileActionService::applyDoorSwitch;
-using TileActionService::applyItemRotate;
-using TileActionService::applyTileEntityDelete;
-using TileActionService::applyTileFlagToggle;
-using TileActionService::applyTileStackMove;
-using TileActionService::applyTileStackSwap;
 
 } // namespace MapEditor::Services::Properties::PropertyApplier

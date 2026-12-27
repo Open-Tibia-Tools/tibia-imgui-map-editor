@@ -23,15 +23,6 @@ namespace SC = SemanticColors;
   return (col & ~(0xFFu << IM_COL32_A_SHIFT)) | (scaled << IM_COL32_A_SHIFT);
 }
 
-void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
-                           float y1, float thickness, ImU32 color) {
-  const float t = std::max(1.0f, std::round(thickness));
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y0 + t), ImVec2(x0 + t, y1 - t), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x1 - t, y0 + t), ImVec2(x1, y1 - t), color, 0.0f);
-}
-
 [[nodiscard]] ImU32 computePulseBorderColor(bool isLightTheme,
                                             float pulseAlpha) noexcept {
   const float t = std::clamp(pulseAlpha, 0.0f, 1.0f);
@@ -140,18 +131,38 @@ void drawRoundedChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
 
   // Keep strokes strictly inside [x0,y0]..[x1,y1] with zero layout shift or bleed.
   // Integer coordinates, rounding, and thickness hit ImGui 1.93's baked corner path.
-  if ((dl->Flags & ImDrawFlags_StrokeLegacy) != 0) {
-    const float inset = std::max(0.0f, (vis.border_thickness - 1.0f) * 0.5f);
-    const float strokeR = std::max(0.0f, r - inset);
-    dl->AddRect(ImVec2(x0 + inset, y0 + inset), ImVec2(x1 - inset, y1 - inset),
-                vis.border_color, strokeR, vis.border_thickness);
-  } else {
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), vis.border_color, r,
-                vis.border_thickness, ImDrawFlags_StrokeInside);
-  }
+  drawContainedStroke(dl, x0, y0, x1, y1, vis.border_color, r,
+                      vis.border_thickness);
 }
 
 } // namespace
+
+void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
+                           float y1, float thickness, ImU32 color) {
+  if (!dl) {
+    return;
+  }
+  const float t = std::max(1.0f, std::round(thickness));
+  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), color, 0.0f);
+  dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), color, 0.0f);
+  dl->AddRectFilled(ImVec2(x0, y0 + t), ImVec2(x0 + t, y1 - t), color, 0.0f);
+  dl->AddRectFilled(ImVec2(x1 - t, y0 + t), ImVec2(x1, y1 - t), color, 0.0f);
+}
+
+void drawContainedStroke(ImDrawList *dl, float x0, float y0, float x1, float y1,
+                         ImU32 color, float rounding, float thickness) {
+  if (!dl) {
+    return;
+  }
+  if ((dl->Flags & ImDrawFlags_StrokeLegacy) != 0) {
+    const float inset = std::max(0.0f, (thickness - 1.0f) * 0.5f);
+    dl->AddRect(ImVec2(x0 + inset, y0 + inset), ImVec2(x1 - inset, y1 - inset),
+                color, std::max(0.0f, rounding - inset), thickness);
+  } else {
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), color, rounding, thickness,
+                ImDrawFlags_StrokeInside);
+  }
+}
 
 Core::SlotStyle getActiveSlotStyle() noexcept {
   const auto *ctx = tryGetImGuiContextData();

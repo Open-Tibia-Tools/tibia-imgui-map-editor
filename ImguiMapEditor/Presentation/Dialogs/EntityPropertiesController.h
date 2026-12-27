@@ -138,8 +138,7 @@ public:
         model_.getActiveItemCapabilities().is_teleport);
   }
   [[nodiscard]] bool
-  handleTeleportPickClick(const Domain::Position &pos,
-                          const Domain::ChunkedMap *map = nullptr);
+  handleTeleportPickClick(const Domain::Position &pos);
   void cancelTeleportPicking() noexcept { teleport_pick_.cancelFromHotkey(); }
 
   // Exclusive FindItemDialog picker ownership query
@@ -219,8 +218,6 @@ private:
   bool pending_external_conflict_ = false;
   SessionID session_id_ = 0;
   uint64_t last_mutation_epoch_ = 0;
-  uint64_t pending_external_conflict_epoch_ = 0;
-  uint64_t acknowledged_external_conflict_epoch_ = 0;
 
   EntityPropertyEditModel model_{};
   ValidationWarningQueue warning_queue_{};
@@ -229,7 +226,6 @@ private:
   std::optional<Services::Properties::PropertyTarget> pending_switch_target_;
   std::optional<Services::Properties::PropertyTarget>
       pending_switch_after_commit_;
-  UI::ConfirmationDialog fallback_confirm_{};
 };
 
 } // namespace Presentation

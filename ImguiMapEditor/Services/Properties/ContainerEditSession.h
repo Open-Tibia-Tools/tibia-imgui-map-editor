@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -80,7 +81,10 @@ public:
   getOriginalInstanceId(const ContainerPath &path) const noexcept;
   // Returns all non-zero original instance IDs captured from the opened
   // container snapshot (including any original children later moved/removed).
-  [[nodiscard]] std::vector<uint64_t> collectOriginalInstanceIds() const;
+  [[nodiscard]] std::span<const uint64_t>
+  collectOriginalInstanceIds() const noexcept {
+    return original_instance_ids_;
+  }
 
   // === Tibia Backpack-Stack Navigation ===
   bool openNestedContainer(const ContainerPath &path,
@@ -133,6 +137,14 @@ public:
   // snapshot captured when this session was opened.
   [[nodiscard]] bool
   hasExternalSubtreeDiverged(const Domain::ChunkedMap &map) const;
+  // Records the current live root container subtree on `map` as the baseline
+  // for further external-change detection ("Keep & Overwrite").
+  void acknowledgeExternalState(const Domain::ChunkedMap &map);
+  // True when the live root container subtree on `map` differs from the most
+  // recently acknowledged external snapshot (if set), or from the opened
+  // snapshot otherwise.
+  [[nodiscard]] bool
+  hasUnacknowledgedExternalDivergence(const Domain::ChunkedMap &map) const;
   // True when working_root_ differs from the snapshot captured on open().
   [[nodiscard]] bool hasWorkingTreeChanges() const;
 
@@ -174,6 +186,7 @@ private:
   uint64_t root_instance_id_ = 0;
   std::unique_ptr<Domain::Item> working_root_;
   std::unique_ptr<Domain::Item> opened_snapshot_;
+  std::unique_ptr<Domain::Item> acknowledged_external_snapshot_;
   std::vector<uint64_t> original_instance_ids_;
   std::vector<ContainerPath> open_containers_;
   ContainerPath active_item_path_;

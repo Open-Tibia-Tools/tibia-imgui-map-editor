@@ -225,7 +225,8 @@ void renderTierSection(
   }
   renderLabeledRow("Tier", label_w, [&]() {
     mergeFieldResult(
-        res, inputIntRange("##Tier", edit.tier, 0, 255, commit_mode,
+        res, inputIntRange("##Tier", edit.tier, 0,
+                           Services::Properties::kMaxItemTier, commit_mode,
                            {.step = 1,
                             .step_fast = 5,
                             .tooltip = "Forge upgrade tier (0-255, OTBM v4+)"}));

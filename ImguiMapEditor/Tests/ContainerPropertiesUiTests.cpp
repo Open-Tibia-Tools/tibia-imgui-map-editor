@@ -376,14 +376,14 @@ void testFe5FlushReopenAndInContainerTeleport() {
               ctrl.getItemEdit().action_id == 6667,
           "handleFindItemResult must not clobber unsaved item_edit_");
 
-  // R3 #6: Narrow teleport pick inside container must NOT flush unvalidated action_id=50
+  // Narrow teleport pick inside container must NOT flush unvalidated action_id=50
   ctrl.handleWindowAction(
       {.container_action = {ContainerGridActionKind::SelectSlot, 0, 1}},
       procCtx());
   ctrl.getItemEditMutable().action_id = 50;
   ctrl.handleWindowAction({.pick_teleport_on_map = true}, procCtx());
   require(ctrl.isPickingTeleportDestination() &&
-              ctrl.handleTeleportPickClick(dest, &map) &&
+              ctrl.handleTeleportPickClick(dest) &&
               !ctrl.isPickingTeleportDestination() &&
               ctrl.getItemEdit().teleport_dest == dest,
           "narrow teleport pick updates teleport_dest");
@@ -470,7 +470,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   };
   auto step = [&]() { runImGuiFrame([&]() { ctrl.processFrame(epProc()); }); };
 
-  // R3 #2-wiring: Intra-container UID swap (5000 <-> 5001) -> ZERO warnings
+  // Intra-container UID swap (5000 <-> 5001) produces zero warnings
   require(epOpen(), "open bp for UID swap");
   ctrl.handleWindowAction(
       {.container_action = {ContainerGridActionKind::SelectSlot, 0, 0}},
@@ -538,7 +538,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   ctrl.cancel(&win, &confirm, &find_dlg);
   step();
 
-  // R3 #3: External Container Subtree Mutation Guard
+  // External container subtree mutation guard
   require(epOpen(), "open clean container");
   step();
   t_a->addContainerItem(*t_a->getItem(0), fx.makeItem(2148, 7));
@@ -587,8 +587,31 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
           "external conflict prompt opened for Keep & Overwrite");
   tapPopupButton(step, 1); // Keep & Overwrite
   require(ctrl.isOpen() && !confirm.isOpen() &&
+              !ctrl.hasPendingExternalConflict() &&
               ctrl.getItemEdit().action_id == 999,
           "Keep & Overwrite preserves local edit without closing");
+
+  // Unrelated map edit after Keep & Overwrite must NOT re-prompt
+  t_b->addItem(fx.makeItem(2376));
+  doc.bumpEpoch();
+  step();
+  require(ctrl.isOpen() && !confirm.isOpen() &&
+              !ctrl.hasPendingExternalConflict() &&
+              ctrl.getItemEdit().action_id == 999,
+          "unrelated map edit after Keep & Overwrite must not re-prompt");
+
+  // Second genuine external edit on the container itself MUST re-prompt
+  t_a->getItem(0)->setActionId(555);
+  doc.bumpEpoch();
+  step();
+  require(confirm.isOpen() && ctrl.hasPendingExternalConflict() &&
+              confirm.getTitle() == "External Container Changes",
+          "subsequent external container mutation must re-prompt after Keep & Overwrite");
+  tapPopupButton(step, 1); // Keep & Overwrite again
+  require(ctrl.isOpen() && !confirm.isOpen() &&
+              ctrl.getItemEdit().action_id == 999,
+          "second Keep & Overwrite preserves local edit");
+
   ctrl.handleWindowAction({.commit_requested = true}, epProc());
   require(!ctrl.isOpen() && t_a->getItem(0)->getActionId() == 999u,
           "OK after Keep & Overwrite commits user edit");

@@ -287,29 +287,24 @@ void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
   }
 
   // Standardized "Properties" header CTA across every entity type + click emit
-  auto checkCta = [&](const char *what) {
-    renderAt(kWide);
-    require(std::string_view(bt.resolveInspectorCtaLabel()) == "Properties",
-            std::string("header CTA must be 'Properties' for ") + what);
-  };
+  require(BrowseTileWindow::kInspectorCtaLabel == "Properties",
+          "BrowseTileWindow inspector header CTA constant must be 'Properties'");
+  auto checkCta = [&]() { renderAt(kWide); };
   doc.getSelectionService().clear();
-  checkCta("no selection");
+  checkCta();
   doc.getSelectionService().selectGround(&map, pos);
-  checkCta("Ground");
-  constexpr std::array<const char *, 7> kKinds{
-      "Plain", "Rotatable", "Teleport", "Container",
-      "Podium", "Writable", "Depot"};
-  for (size_t i = 0u; i < kKinds.size(); ++i) {
+  checkCta();
+  for (size_t i = 0u; i < 7u; ++i) {
     doc.getSelectionService().clear();
     doc.getSelectionService().selectItem(&map, pos, static_cast<uint32_t>(i));
-    checkCta(kKinds[i]);
+    checkCta();
   }
   doc.getSelectionService().clear();
   doc.getSelectionService().selectCreature(&map, pos);
-  checkCta("Creature");
+  checkCta();
   doc.getSelectionService().clear();
   doc.getSelectionService().selectSpawn(&map, pos);
-  checkCta("Spawn");
+  checkCta();
 
   ImGuiWindow *in_pane = findWindowByLeaf("##BrowseTileInspectorPane");
   const float hdr_h = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
@@ -453,7 +448,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
     });
   };
 
-  // R3 #15-sync: unrelated-tile mutation preserves in-progress edit & validation
+  // Unrelated-tile mutation preserves in-progress edit & validation
   doc.getSelectionService().selectItem(&map, pos_a, 0u);
   step();
   require(bt.getSelectedTarget().instance_id == sword_a_id, "selected sword_a");
@@ -497,7 +492,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
   require(bt.getItemEdit().action_id == 321 && bt.getValidation().issues.empty(),
           "inspected entity mutation reloads buffer and clears validation");
 
-  // R3 #1: BrowseTileController surfaces DuplicateUniqueId + Go To Conflict + Save Anyway
+  // BrowseTileController surfaces DuplicateUniqueId + Go To Conflict + Save Anyway
   typeIntoField(uid_id, "6000");
   require(bt_confirm.isOpen() && bt_ctrl.hasPendingWarning() &&
               bt_confirm.getExtraActionLabel() == "Go To Conflict" &&
@@ -509,14 +504,35 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
               t_a->getItem(0)->getUniqueId() == 0u,
           "Go To Conflict jumps without committing");
 
+  // External mutation on the SAME live item while confirm dialog is open aborts
+  // the stale pending commit instead of overwriting the newer map edit.
   typeIntoField(uid_id, "6000");
-  require(bt_confirm.isOpen(), "warning re-opened");
+  require(bt_confirm.isOpen() && bt_ctrl.hasPendingWarning(),
+          "warning re-opened for staleness guard test");
+  t_a->getItem(0)->setActionId(777);
+  map.markChanged();
+  doc.bumpEpoch();
+  tapPopupButton(step, 0); // Save Anyway on stale item
+  require(!bt_confirm.isOpen() && !bt_ctrl.hasPendingWarning() &&
+              t_a->getItem(0)->getActionId() == 777u &&
+              t_a->getItem(0)->getUniqueId() == 0u &&
+              bt.getItemEdit().action_id == 777 &&
+              bt.getItemEdit().unique_id == 0,
+          "external mutation while confirm dialog is open must abort stale commit");
+
+  // Unrelated-tile mutation while confirm dialog is open still allows commit.
+  typeIntoField(uid_id, "6000");
+  require(bt_confirm.isOpen(), "warning re-opened for unrelated-tile commit");
+  t_unrel->addItem(fx.makeItem(2376));
+  map.markChanged();
+  doc.bumpEpoch();
   tapPopupButton(step, 0); // Save Anyway
   require(!bt_confirm.isOpen() && t_a->getItem(0)->getUniqueId() == 6000u &&
+              t_a->getItem(0)->getActionId() == 777u &&
               uid_index.countOccurrences(6000) == 2u,
-          "Save Anyway commits UID and updates index");
+          "Save Anyway commits UID after unrelated-tile edit and updates index");
 
-  // R3 #1/#11: Same-frame tile deletion survival between stack pane and inspector pane
+  // Same-frame tile deletion survival between stack pane and inspector pane
   map.getOrCreateTile(del_pos)->setGround(fx.makeItem(100));
   doc.getSelectionService().clear();
   doc.getSelectionService().selectGround(&map, del_pos);
