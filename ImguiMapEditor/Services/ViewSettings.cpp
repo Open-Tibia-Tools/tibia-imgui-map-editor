@@ -39,6 +39,7 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   highlight_locked_doors =
       config.get<bool>("view.highlight_locked_doors", true);
   show_invalid_items = config.get<bool>("view.show_invalid_items", false);
+  show_parity_warnings = config.get<bool>("view.show_parity_warnings", true);
 
   // Preview
   show_ingame_box = config.get<bool>("view.show_ingame_box", false);
@@ -76,6 +77,8 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   show_browse_tile = config.get<bool>("view.show_browse_tile", false);
   show_waypoints = config.get<bool>("view.show_waypoints", true);
   show_wall_hooks = config.get<bool>("view.show_wall_hooks", false);
+  use_wall_hook_fallback =
+      config.get<bool>("view.use_wall_hook_fallback", true);
   show_wall_outline = config.get<bool>("view.show_wall_outline", false);
   show_towns = config.get<bool>("view.show_towns", false);
   show_zone_borders = config.get<bool>("view.show_zone_borders", true);
@@ -118,6 +121,7 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.highlight_items", highlight_items);
   config.set("view.highlight_locked_doors", highlight_locked_doors);
   config.set("view.show_invalid_items", show_invalid_items);
+  config.set("view.show_parity_warnings", show_parity_warnings);
 
   // Preview
   config.set("view.show_ingame_box", show_ingame_box);
@@ -152,6 +156,7 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.show_browse_tile", show_browse_tile);
   config.set("view.show_waypoints", show_waypoints);
   config.set("view.show_wall_hooks", show_wall_hooks);
+  config.set("view.use_wall_hook_fallback", use_wall_hook_fallback);
   config.set("view.show_wall_outline", show_wall_outline);
   config.set("view.show_towns", show_towns);
   config.set("view.always_show_zones", always_show_zones);
