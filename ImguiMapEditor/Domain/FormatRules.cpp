@@ -12,9 +12,11 @@ buildDefaultProfile(ItemDataSource source,
   const ServerFamily family = inferServerFamily(source);
   profile.server_family = family;
   profile.source = FormatDetectionSource::InferredFromClient;
+  profile.container_format = MapContainerFormat::Otbm;
+  profile.compress_gzip = false;
+  profile.fluid_mapping = defaultFluidForFamily(family);
 
   if (family == ServerFamily::Canary) {
-    profile.container_format = MapContainerFormat::Otbm;
     const bool has_v5 =
         std::find(supported_versions.begin(), supported_versions.end(),
                   toRawOtbmVersion(OtbmVersion::V5)) !=
@@ -26,40 +28,20 @@ buildDefaultProfile(ItemDataSource source,
     } else {
       profile.otbm_version = OtbmVersion::V5;
     }
-    profile.compress_gzip = false;
     profile.use_attribute_map = true;
     profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
     profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
     profile.zone_system_id = std::string(ZoneSystems::kCanary);
-    profile.fluid_mapping = FluidMapping::Canary;
     return profile;
   }
 
-  if (family == ServerFamily::Srv) {
-    profile.container_format = MapContainerFormat::Otbm;
-    profile.otbm_version = !supported_versions.empty()
-                               ? otbmVersionFromRaw(supported_versions.front())
-                               : OtbmVersion::V3;
-    profile.compress_gzip = false;
-    profile.use_attribute_map = false;
-    profile.spawn_mode = SpawnStorageMode::Unified;
-    profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
-    profile.zone_system_id.clear();
-    profile.fluid_mapping = FluidMapping::Srv;
-    return profile;
-  }
-
-  // ServerFamily::Tfs (OTB / DAT fallback)
-  profile.container_format = MapContainerFormat::Otbm;
   profile.otbm_version = !supported_versions.empty()
                              ? otbmVersionFromRaw(supported_versions.front())
                              : OtbmVersion::V3;
-  profile.compress_gzip = false;
   profile.use_attribute_map = false;
   profile.spawn_mode = SpawnStorageMode::Unified;
   profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
   profile.zone_system_id.clear();
-  profile.fluid_mapping = FluidMapping::Tfs;
   return profile;
 }
 
@@ -110,7 +92,7 @@ void populateTfsRules(EffectiveFormatRules &rules,
   rules.warn_items_major_below_3 = false;
   rules.require_non_empty_map_data = true;
   rules.require_waypoints_node_on_v3_plus = true;
-  rules.supports_gzip_warning_on_tfs = true;
+  rules.warns_on_gzip_compression = true;
   rules.supports_v1_inline_count = false;
   rules.supports_charges_u16 = !is_pre_800;
   rules.max_string_bytes = 65535u;
@@ -166,18 +148,15 @@ void populateTfsRules(EffectiveFormatRules &rules,
       HouseTilePolicy::DisallowZeroTileHouses | HouseTilePolicy::DropMovables;
   rules.stack_quirks = StackOrderQuirks::LastDuplicateTileWins;
   rules.warns_on_deprecated_items = true;
+  rules.render_invalidates_deprecated_items = true;
   rules.warns_on_deequip_transforms = is_modern_1097_plus;
   rules.hides_zero_client_id_items = false;
 }
 
 void populateCanaryRules(EffectiveFormatRules &rules,
-                         const MapFormatProfile &map_profile,
-                         const ClientVersion *client) noexcept {
+                         const MapFormatProfile &map_profile) noexcept {
   rules.server_family = ServerFamily::Canary;
-  rules.item_def_precedence =
-      (client && client->getDataSource() == ItemDataSource::DAT)
-          ? ItemDefPrecedence::DatOnly
-          : ItemDefPrecedence::CanaryProtobuf;
+  rules.item_def_precedence = ItemDefPrecedence::CanaryProtobuf;
   rules.fluid_mapping = map_profile.fluid_mapping;
 
   const bool use_attr_map = map_profile.use_attribute_map;
@@ -199,7 +178,7 @@ void populateCanaryRules(EffectiveFormatRules &rules,
   rules.warn_items_major_below_3 = true;
   rules.require_non_empty_map_data = true;
   rules.require_waypoints_node_on_v3_plus = true;
-  rules.supports_gzip_warning_on_tfs = false;
+  rules.warns_on_gzip_compression = false;
   rules.supports_v1_inline_count = false;
   rules.supports_charges_u16 = true;
   rules.max_string_bytes = 8192u;
@@ -249,6 +228,7 @@ void populateCanaryRules(EffectiveFormatRules &rules,
     rules.stack_quirks |= StackOrderQuirks::ClampEmptySplashToWater;
   }
   rules.warns_on_deprecated_items = false;
+  rules.render_invalidates_deprecated_items = false;
   rules.warns_on_deequip_transforms = true;
   rules.hides_zero_client_id_items = !use_attr_map;
 }
@@ -275,7 +255,7 @@ void populateSrvRules(EffectiveFormatRules &rules,
   rules.warn_items_major_below_3 = false;
   rules.require_non_empty_map_data = true;
   rules.require_waypoints_node_on_v3_plus = true;
-  rules.supports_gzip_warning_on_tfs = true;
+  rules.warns_on_gzip_compression = true;
   rules.supports_v1_inline_count = true;
   rules.supports_charges_u16 = false;
   rules.max_string_bytes = 65535u;
@@ -315,6 +295,7 @@ void populateSrvRules(EffectiveFormatRules &rules,
       HouseTilePolicy::DisallowZeroTileHouses | HouseTilePolicy::DropMovables;
   rules.stack_quirks = StackOrderQuirks::LastDuplicateTileWins;
   rules.warns_on_deprecated_items = true;
+  rules.render_invalidates_deprecated_items = true;
   rules.warns_on_deequip_transforms = false;
   rules.hides_zero_client_id_items = false;
 }
@@ -361,7 +342,7 @@ RenderParityFlags EffectiveFormatRules::toRenderParityFlags() const noexcept {
       .default_podium_direction = default_podium_direction,
       .max_tile_visible_things = max_tile_visible_things,
       .stack_quirks = stack_quirks,
-      .disallow_deprecated_items = warns_on_deprecated_items,
+      .disallow_deprecated_items = render_invalidates_deprecated_items,
       .skip_zero_client_id = hides_zero_client_id_items,
       .remap_tantugly_podium_ex = remap_tantugly_podium_ex,
   };
@@ -380,6 +361,18 @@ ServerFamily inferServerFamily(ItemDataSource source) noexcept {
   return ServerFamily::Tfs;
 }
 
+FluidMapping defaultFluidForFamily(ServerFamily family) noexcept {
+  switch (family) {
+  case ServerFamily::Canary:
+    return FluidMapping::Canary;
+  case ServerFamily::Srv:
+    return FluidMapping::Srv;
+  case ServerFamily::Tfs:
+    return FluidMapping::Tfs;
+  }
+  return FluidMapping::Tfs;
+}
+
 std::string_view serverFamilyDisplayName(ServerFamily family) noexcept {
   switch (family) {
   case ServerFamily::Tfs:
@@ -390,6 +383,233 @@ std::string_view serverFamilyDisplayName(ServerFamily family) noexcept {
     return "SRV";
   }
   return "TFS";
+}
+
+std::string_view fluidMappingDisplayName(FluidMapping mapping) noexcept {
+  switch (mapping) {
+  case FluidMapping::Tfs:
+    return "TFS";
+  case FluidMapping::Canary:
+    return "Canary";
+  case FluidMapping::Srv:
+    return "SRV";
+  }
+  return "TFS";
+}
+
+std::string_view spawnModeDisplayName(SpawnStorageMode mode) noexcept {
+  return (mode == SpawnStorageMode::SplitMonsterNpc)
+             ? "Split (-monster.xml / -npc.xml)"
+             : "Unified (-spawn.xml)";
+}
+
+std::string zoneSystemDisplayName(std::string_view zone_system_id,
+                                  std::string_view custom_display_name) {
+  if (zone_system_id.empty()) {
+    return "No Zones";
+  }
+  if (!custom_display_name.empty()) {
+    return std::string(custom_display_name);
+  }
+  if (zone_system_id == ZoneSystems::kCanary) {
+    return "Canary Zones";
+  }
+  if (zone_system_id == ZoneSystems::kTfs) {
+    return "TFS Zones";
+  }
+  return std::string(zone_system_id);
+}
+
+std::string formatClientVersionShort(uint32_t version_number) {
+  if (version_number == 0u) {
+    return {};
+  }
+  return version_number >= 100u
+             ? std::format("{}.{:02}", version_number / 100u,
+                           version_number % 100u)
+             : std::to_string(version_number);
+}
+
+std::string formatMapSummaryLine(const MapFormatProfile &profile,
+                                 const MapSummaryOptions &options) {
+  const std::string_view family =
+      serverFamilyDisplayName(profile.server_family);
+  std::string out;
+  out.reserve(112);
+
+  if (!options.client_label.empty()) {
+    out += std::format("{} ({})", family, options.client_label);
+  } else if (options.client_version_number > 0u) {
+    out += std::format("{} ({})", family,
+                       formatClientVersionShort(options.client_version_number));
+  } else {
+    out += family;
+  }
+
+  const bool is_sec = (profile.container_format == MapContainerFormat::Sec);
+  if (is_sec) {
+    out += " | SEC";
+  } else {
+    out += std::format(" | OTBM v{}",
+                       toDisplayOtbmVersion(profile.otbm_version));
+    if (options.include_items_version) {
+      out += std::format(" | Items {}.{}", options.items_major,
+                         options.items_minor);
+    }
+  }
+
+  if (options.include_spawns) {
+    out += profile.usesSplitSpawns() ? " | Split Spawns" : " | Unified Spawns";
+  }
+
+  if (options.include_zones) {
+    out += " | ";
+    out += zoneSystemDisplayName(profile.zone_system_id,
+                                 options.zone_display_name);
+  }
+
+  if (!is_sec && options.include_attr_map &&
+      profile.server_family == ServerFamily::Canary) {
+    if (profile.use_attribute_map) {
+      out += " | AttrMap 128";
+    } else if (options.include_strict_attr_label) {
+      out += " | Strict 9-Attr";
+    }
+  }
+
+  if (!is_sec && options.include_compression) {
+    if (profile.compress_gzip) {
+      out += " | GZIP";
+    } else if (options.include_uncompressed_label) {
+      out += " | Uncompressed";
+    }
+  }
+
+  return out;
+}
+
+std::string formatMapSummaryLine(const MapFormatProfile &profile,
+                                 uint32_t client_version_number,
+                                 uint32_t items_major,
+                                 uint32_t items_minor,
+                                 std::string_view zone_display_name) {
+  return formatMapSummaryLine(
+      profile,
+      MapSummaryOptions{
+          .client_version_number = client_version_number,
+          .items_major = items_major,
+          .items_minor = items_minor,
+          .zone_display_name = zone_display_name,
+      });
+}
+
+std::string formatMapConciseSummary(const MapFormatProfile &profile,
+                                    bool is_sec,
+                                    std::string_view zone_display_name) {
+  const std::string_view family =
+      serverFamilyDisplayName(profile.server_family);
+  if (is_sec || profile.container_format == MapContainerFormat::Sec) {
+    return std::format("{} | SEC", family);
+  }
+  std::string out = std::format(
+      "{} | OTBM v{}", family, toDisplayOtbmVersion(profile.otbm_version));
+  if (profile.compress_gzip) {
+    out += " | GZIP";
+  }
+  out += profile.usesSplitSpawns() ? " | Split Spawns" : " | Unified Spawns";
+  if (!profile.zone_system_id.empty()) {
+    out += " | ";
+    out += zoneSystemDisplayName(profile.zone_system_id, zone_display_name);
+  }
+  return out;
+}
+
+MapFormatProfile
+inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept {
+  MapFormatProfile profile;
+  if (facts.is_sec) {
+    profile.container_format = MapContainerFormat::Sec;
+    profile.server_family = ServerFamily::Srv;
+    profile.source = FormatDetectionSource::DetectedFromFile;
+    profile.otbm_version = facts.otbm_version;
+    profile.compress_gzip = false;
+    profile.use_attribute_map = false;
+    profile.spawn_mode = SpawnStorageMode::Unified;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
+    profile.fluid_mapping = FluidMapping::Srv;
+    return profile;
+  }
+
+  profile.container_format = MapContainerFormat::Otbm;
+  profile.otbm_version = facts.otbm_version;
+  profile.compress_gzip = facts.is_compressed;
+
+  const bool is_v5 = (facts.otbm_version == OtbmVersion::V5);
+  const bool is_v6 = (facts.otbm_version == OtbmVersion::V6);
+  const bool items_canary_4 = (facts.items_major >= 4u);
+  const bool items_canary_0 =
+      (facts.items_major == 0u && facts.items_minor == 0u) &&
+      (facts.has_parsed_header || facts.client_version >= 1200u);
+
+  const bool hard_canary_wire =
+      facts.is_compressed || is_v6 || facts.saw_attribute_map_128 ||
+      facts.saw_canary_tile_zones || facts.has_ext_spawn_npc_file ||
+      facts.has_ext_zone_file || facts.has_explicit_split_spawn;
+  const bool soft_canary_header = is_v5 || items_canary_4 || items_canary_0;
+
+  if (hard_canary_wire) {
+    profile.server_family = ServerFamily::Canary;
+    profile.source = FormatDetectionSource::DetectedFromFile;
+    profile.use_attribute_map =
+        is_v6 || facts.saw_attribute_map_128 || !facts.is_compressed;
+  } else if (facts.saw_tfs_tile_zones) {
+    profile.server_family = ServerFamily::Tfs;
+    profile.source = FormatDetectionSource::DetectedFromFile;
+    profile.use_attribute_map = false;
+  } else if (soft_canary_header) {
+    profile.server_family = ServerFamily::Canary;
+    profile.source = FormatDetectionSource::DetectedFromFile;
+    profile.use_attribute_map = !facts.is_compressed;
+  } else if (facts.has_explicit_unified_spawn) {
+    profile.server_family = ServerFamily::Tfs;
+    profile.source = FormatDetectionSource::DetectedFromFile;
+    profile.use_attribute_map = false;
+  } else if (facts.client_data_source.has_value()) {
+    profile.server_family = inferServerFamily(*facts.client_data_source);
+    profile.source = FormatDetectionSource::InferredFromClient;
+    profile.use_attribute_map =
+        (*facts.client_data_source == ItemDataSource::Protobuf) &&
+        !facts.is_compressed;
+  } else {
+    profile.server_family = ServerFamily::Tfs;
+    profile.source = FormatDetectionSource::InferredFromClient;
+    profile.use_attribute_map = false;
+  }
+
+  profile.fluid_mapping = defaultFluidForFamily(profile.server_family);
+
+  if (facts.has_ext_spawn_npc_file || facts.has_explicit_split_spawn) {
+    profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
+  } else if (facts.has_explicit_unified_spawn) {
+    profile.spawn_mode = SpawnStorageMode::Unified;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
+  } else if (profile.server_family == ServerFamily::Canary &&
+             (is_v5 || is_v6)) {
+    profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
+  } else {
+    profile.spawn_mode = SpawnStorageMode::Unified;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
+  }
+
+  if (facts.saw_canary_tile_zones || facts.has_ext_zone_file) {
+    profile.zone_system_id = std::string(ZoneSystems::kCanary);
+  } else if (facts.saw_tfs_tile_zones) {
+    profile.zone_system_id = std::string(ZoneSystems::kTfs);
+  }
+
+  return profile;
 }
 
 MapFormatProfile
@@ -407,17 +627,23 @@ EffectiveFormatRules resolveFormatRules(const MapFormatProfile &map_profile,
                                         const ClientVersion *client,
                                         uint32_t map_items_major,
                                         uint32_t map_items_minor) noexcept {
+  const ClientVersion *matched_client =
+      (client != nullptr &&
+       inferServerFamily(client->getDataSource()) == map_profile.server_family)
+          ? client
+          : nullptr;
+
   EffectiveFormatRules rules;
   switch (map_profile.server_family) {
   case ServerFamily::Tfs:
-    populateTfsRules(rules, map_profile, client, map_items_major,
+    populateTfsRules(rules, map_profile, matched_client, map_items_major,
                      map_items_minor);
     break;
   case ServerFamily::Canary:
-    populateCanaryRules(rules, map_profile, client);
+    populateCanaryRules(rules, map_profile);
     break;
   case ServerFamily::Srv:
-    populateSrvRules(rules, map_profile, client);
+    populateSrvRules(rules, map_profile, matched_client);
     break;
   }
   return rules;

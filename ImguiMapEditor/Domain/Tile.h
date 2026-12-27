@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/BrushId.h"
 #include "Creature.h"
+#include "Domain/BitmaskEnum.h"
 #include "Item.h"
 #include "Position.h"
 #include "Spawn.h"
@@ -20,40 +21,14 @@ class Chunk; // Forward declaration
 enum class TileFlag : uint32_t {
   None = 0,
   ProtectionZone = 1u << 0, // 0x0001
-  Deprecated = 1u << 1,     // 0x0002 — reserved/deprecated bit
+  Deprecated = 1u << 1,     // 0x0002 - reserved/deprecated bit
   NoPvp = 1u << 2,          // 0x0004
   NoLogout = 1u << 3,       // 0x0008
   PvpZone = 1u << 4,        // 0x0010
   Refresh = 1u << 5         // 0x0020
 };
 
-[[nodiscard]] constexpr TileFlag operator|(TileFlag a, TileFlag b) noexcept {
-  return static_cast<TileFlag>(static_cast<uint32_t>(a) |
-                               static_cast<uint32_t>(b));
-}
-
-[[nodiscard]] constexpr TileFlag operator&(TileFlag a, TileFlag b) noexcept {
-  return static_cast<TileFlag>(static_cast<uint32_t>(a) &
-                               static_cast<uint32_t>(b));
-}
-
-[[nodiscard]] constexpr TileFlag operator~(TileFlag a) noexcept {
-  return static_cast<TileFlag>(~static_cast<uint32_t>(a));
-}
-
-constexpr TileFlag &operator|=(TileFlag &a, TileFlag b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr TileFlag &operator&=(TileFlag &a, TileFlag b) noexcept {
-  a = a & b;
-  return a;
-}
-
-[[nodiscard]] constexpr bool hasFlag(TileFlag flags, TileFlag flag) noexcept {
-  return (static_cast<uint32_t>(flags) & static_cast<uint32_t>(flag)) != 0u;
-}
+template <> struct EnableBitmaskOperators<TileFlag> : std::true_type {};
 
 inline constexpr TileFlag kExclusivePvpZoneFlags =
     TileFlag::ProtectionZone | TileFlag::NoPvp | TileFlag::PvpZone;

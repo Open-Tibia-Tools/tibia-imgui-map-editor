@@ -220,8 +220,34 @@ inline void testP016P118P125P205ProtobufParity() {
     doc.objects.push_back(makePbObj(104u, f, anim));
   }
 
+  // 105: P2-05 tie-breaks: bank > liquidcontainer > liquidpool + bottom only
+  {
+    IO::ProtobufAppearanceFlags f;
+    f.bank = IO::ProtobufBank{.waypoints = 130u};
+    f.liquidcontainer = true;
+    f.liquidpool = true;
+    f.bottom = true;
+    doc.objects.push_back(makePbObj(105u, f));
+  }
+
   const auto conv = IO::ProtobufToDatConverter::convert(doc);
-  requireCheck(conv.success && conv.items.size() == 5u, "Protobuf conversion failed");
+  requireCheck(conv.success && conv.items.size() == 6u, "Protobuf conversion failed");
+  requireCheck(conv.items[3].is_container && !conv.items[3].is_ground &&
+                   !conv.items[3].is_fluid_container && !conv.items[3].is_fluid &&
+                   conv.items[3].ground_speed == 100u && conv.items[3].is_on_top &&
+                   !conv.items[3].is_ground_border && !conv.items[3].is_on_bottom,
+               "ProtobufToDatConverter must enforce container > bank and top > bottom");
+  requireCheck(!conv.items[4].is_container && !conv.items[4].is_ground &&
+                   conv.items[4].is_fluid_container && !conv.items[4].is_fluid &&
+                   conv.items[4].is_ground_border && conv.items[4].is_on_bottom &&
+                   !conv.items[4].is_on_top,
+               "ProtobufToDatConverter must enforce liquidcontainer > liquidpool and clip > top > bottom");
+  requireCheck(!conv.items[5].is_container && conv.items[5].is_ground &&
+                   !conv.items[5].is_fluid_container && !conv.items[5].is_fluid &&
+                   conv.items[5].ground_speed == 130u &&
+                   !conv.items[5].is_ground_border && !conv.items[5].is_on_top &&
+                   conv.items[5].is_on_bottom,
+               "ProtobufToDatConverter must enforce bank > liquidcontainer > liquidpool and bottom");
   requireCheck(conv.items[3].loop_count == 1 && conv.items[3].start_frame == 200u,
                "P2-05: Counted(loopCount=0) must be >= 1 and defaultStartPhase must not clamp to 127");
   requireCheck(conv.items[4].loop_count == 0 && conv.items[4].start_frame == 255u,
@@ -238,11 +264,15 @@ inline void testP016P118P125P205ProtobufParity() {
   requireCheck(res[2].slot_position == SlotPosition::Purse,
                "P1-25: clothes.slot 12 must map to SlotPosition::Purse");
   requireCheck(res[3].group == ItemGroup::Container && res[3].isContainer() &&
+                   res[3].speed == 100u &&
                    res[3].alwaysOnTopOrder() == 3 && res[3].isOnTop() && !res[3].isOnBottom(),
-               "P2-05: container > bank and top (3) > bottom (2) tie-breaks mismatch");
+               "P2-05: container > bank (with bank speed preserved) and top (3) > bottom (2) mismatch");
   requireCheck(res[4].group == ItemGroup::Fluid &&
                    res[4].alwaysOnTopOrder() == 1 && res[4].isOnBottom() && !res[4].isOnTop(),
                "P2-05: liquidcontainer > liquidpool and clip (1) > top (3) tie-breaks mismatch");
+  requireCheck(res[5].group == ItemGroup::Ground && res[5].speed == 130u &&
+                   res[5].alwaysOnTopOrder() == 2 && res[5].isOnBottom() && !res[5].isOnTop(),
+               "P2-05: bank > liquidcontainer > liquidpool and bottom (2) mismatch");
 
   // Also verify P1-18 OTB FLAG_HAS_HEIGHT preserved with 0 px DAT elevation
   auto otbZeroElev = makeServer(1200u, 2200u, ItemGroup::None, ItemFlag::HasElevation);
@@ -320,6 +350,7 @@ inline void testXmlParityP013P120ToP124P128P217() {
   auto r100 = resolveSingleOtbDat(otb100, makeDat(100u));
   applyXmlAndNormalize(r100, 0, xmlRes.items[0]);
   requireCheck(!r100[0].isMoveable() && r100[0].isContainer() &&
+                   r100[0].isRewardChest() &&
                    r100[0].allowPickupable() && r100[0].isPickupable() &&
                    r100[0].allowDistRead() &&
                    xmlRes.items[0].special_item_type == IO::XmlSpecialItemType::RewardChest,
@@ -348,8 +379,9 @@ inline void testXmlParityP013P120ToP124P128P217() {
   auto r102 = resolveSingleOtbDat(makeServer(102u, 102u), makeDat(102u));
   applyXmlAndNormalize(r102, 0, xmlRes.items[2]);
   requireCheck(r102[0].canWriteText() && r102[0].canReadText() && r102[0].maxTextLen == 0u &&
+                   r102[0].write_once_item_id == 6389u &&
                    xmlRes.items[2].write_once_item_id == std::optional<uint16_t>(6389u),
-               "P1-22/P1-24: writeable=1 + maxtextlen=0 must keep CanReadText true");
+               "P1-22/P1-24: writeable=1 + maxtextlen=0 must keep CanReadText true and map write_once_item_id");
 
   // 103: writeable=0 clears BOTH CanWriteText & CanReadText even if OTB had maxTextLen=64
   auto otb103 = makeServer(103u, 103u, ItemGroup::Writeable, ItemFlag::CanReadText);
@@ -383,19 +415,25 @@ inline void testXmlParityP013P120ToP124P128P217() {
   auto r107 = resolveSingleOtbDat(makeServer(107u, 107u), makeDat(107u));
   applyXmlAndNormalize(r107, 0, xmlRes.items[7]);
   requireCheck(r107[0].weapon_type == WeaponType::Shield && r107[0].isFluidContainer() &&
+                   r107[0].hasFluidSource() && r107[0].fluid_source == "water" &&
                    xmlRes.items[7].fluid_source == std::optional<std::string>("water"),
                "P1-24: spellbook/fluidcontainer/fluidsource failed");
 
   auto r108 = resolveSingleOtbDat(makeServer(108u, 108u), makeDat(108u));
   applyXmlAndNormalize(r108, 0, xmlRes.items[8]);
   requireCheck(r108[0].weapon_type == WeaponType::Distance && !r108[0].allowDistRead() &&
+                   r108[0].isCarpet() &&
                    xmlRes.items[8].special_item_type == IO::XmlSpecialItemType::Carpet,
                "P1-24/P2-17: missile/carpet/allowdistread=no failed");
 
-  requireCheck(xmlRes.items[9].special_item_type == IO::XmlSpecialItemType::Ladder &&
-                   xmlRes.items[10].special_item_type == IO::XmlSpecialItemType::Dummy &&
-                   xmlRes.items[11].special_item_type == IO::XmlSpecialItemType::MagicShieldPotion,
-               "P1-24: ladder/dummy/magicshieldpotion special types failed");
+  auto r109 = resolveSingleOtbDat(makeServer(109u, 109u), makeDat(109u));
+  applyXmlAndNormalize(r109, 0, xmlRes.items[9]);
+  auto r110 = resolveSingleOtbDat(makeServer(110u, 110u), makeDat(110u));
+  applyXmlAndNormalize(r110, 0, xmlRes.items[10]);
+  auto r111 = resolveSingleOtbDat(makeServer(111u, 111u), makeDat(111u));
+  applyXmlAndNormalize(r111, 0, xmlRes.items[11]);
+  requireCheck(r109[0].isLadder() && r110[0].isDummy() && r111[0].isMagicShieldPotion(),
+               "ItemXmlOverrideApplier must map ladder/dummy/magicshieldpotion onto Domain::ItemType");
 }
 
 inline void testP007FluidDetectionAndP126DatOnlyClientIdRemap() {

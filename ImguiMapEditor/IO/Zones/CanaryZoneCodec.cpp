@@ -1,5 +1,6 @@
 #include "CanaryZoneCodec.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/NodeFileWriter.h"
@@ -46,6 +47,23 @@ std::string_view CanaryZoneCodec::displayName() const noexcept {
 
 std::unique_ptr<Domain::IZoneStore> CanaryZoneCodec::createEmptyStore() const {
   return std::make_unique<Domain::CanaryZoneStore>();
+}
+
+bool CanaryZoneCodec::isAllowedBy(
+    const Domain::EffectiveFormatRules &rules) const noexcept {
+  return rules.allow_canary_tile_zone_19;
+}
+
+bool CanaryZoneCodec::isHeaderExtAllowedBy(
+    const Domain::EffectiveFormatRules &rules) const noexcept {
+  return rules.allow_ext_zone_file_24;
+}
+
+bool CanaryZoneCodec::allowsDiskAutoProbe() const noexcept { return true; }
+
+bool CanaryZoneCodec::allowsTileFlagBy(
+    const Domain::EffectiveFormatRules & /*rules*/) const noexcept {
+  return false;
 }
 
 ProbeConfidence CanaryZoneCodec::probe(const ZoneProbeContext &ctx,

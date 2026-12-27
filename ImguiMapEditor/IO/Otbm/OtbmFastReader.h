@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -91,15 +92,14 @@ struct FastPayload {
   }
 };
 
-struct RawTileZoneEntry {
-  Domain::Position pos;
+struct RawFlagZoneEntry {
+  std::string system_id;
   std::vector<uint16_t> ids;
 };
 
-struct RawCustomZoneNode {
+struct RawCustomZoneEntry {
   std::string system_id;
   uint8_t node_type = 0;
-  Domain::Position pos;
   std::vector<uint8_t> payload;
 };
 
@@ -115,16 +115,27 @@ struct OtbmPositionHash {
 };
 
 struct OtbmWorkerBatch {
+  OtbmWorkerBatch() = default;
+  OtbmWorkerBatch(const OtbmWorkerBatch &) = delete;
+  OtbmWorkerBatch &operator=(const OtbmWorkerBatch &) = delete;
+  OtbmWorkerBatch(OtbmWorkerBatch &&) = default;
+  OtbmWorkerBatch &operator=(OtbmWorkerBatch &&) = default;
+
   std::array<Core::FlatHashMap<uint64_t, std::unique_ptr<Domain::Chunk>>,
              Domain::ChunkedMap::FLOOR_COUNT>
       floor_chunks;
   std::vector<std::pair<uint32_t, Domain::Position>> house_tiles;
-  std::vector<RawTileZoneEntry> canary_zone_tiles;
-  std::vector<RawTileZoneEntry> tfs_zone_tiles;
-  std::vector<RawCustomZoneNode> custom_zone_nodes;
+  std::unordered_map<Domain::Position, size_t, OtbmPositionHash>
+      house_tile_index;
+  std::unordered_map<Domain::Position, std::vector<uint16_t>, OtbmPositionHash>
+      canary_zone_tiles;
+  std::unordered_map<Domain::Position, std::vector<RawFlagZoneEntry>,
+                     OtbmPositionHash>
+      flag_zone_tiles;
+  std::unordered_map<Domain::Position, std::vector<RawCustomZoneEntry>,
+                     OtbmPositionHash>
+      custom_zone_nodes;
   std::unordered_set<Domain::Position, OtbmPositionHash> positions_with_zones;
-  bool saw_canary_tile_zones = false;
-  bool saw_tfs_tile_zones = false;
   bool saw_attribute_map = false;
   std::vector<std::string> warnings;
   bool failed = false;
@@ -190,7 +201,6 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         const Domain::ItemDefinitionStore *client_data,
                         const ZoneCodecRegistry *zone_codecs,
                         const Domain::EffectiveFormatRules &rules,
-                        bool explicit_rules,
                         OtbmWorkerBatch &batch);
 
 std::unique_ptr<Domain::Item>
@@ -200,7 +210,6 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
 bool parseItemAttributes(FastPayload &p, Domain::Item &item,
                          const Domain::ItemDefinitionStore *client_data,
                          const Domain::EffectiveFormatRules &rules,
-                         bool explicit_rules,
                          std::vector<std::string> &warnings,
                          bool &out_saw_attribute_map);
 
@@ -208,7 +217,6 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             Domain::Item &parent_item, OtbmVersion otbm_ver,
                             const Domain::ItemDefinitionStore *client_data,
                             const Domain::EffectiveFormatRules &rules,
-                            bool explicit_rules,
                             std::vector<uint8_t> &scratch,
                             std::vector<std::string> &warnings,
                             bool &out_saw_attribute_map, int depth);

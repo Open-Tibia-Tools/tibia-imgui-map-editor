@@ -11,7 +11,6 @@
 
 namespace MapEditor::Domain {
 class Item;
-class ItemDefinitionStore;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::IO {
@@ -39,28 +38,18 @@ void recordItemStringDiagnostics(const OtbmStringCheck &check, uint32_t item_id,
                                  const char *label, size_t size,
                                  OtbmWriterDetail::ConversionContext &ctx);
 
+[[nodiscard]] bool
+hasCustomAttrRuleForKey(const Domain::EffectiveFormatRules &rules,
+                        std::string_view key) noexcept;
+
 /**
- * P1-08: Resolve an AttributeMap-preserved int32 (aid/uid/tier/charges) without
- * losing overflowing values on 2nd+ saves when the narrow typed field is 0.
+ * Resolve an AttributeMap-preserved int32 (aid/uid/tier/charges) only when the
+ * narrow typed field still matches the truncated low bits of the overflowed
+ * value, so resetting the typed field to 0 never resurrects a stale overflow.
  */
 [[nodiscard]] std::optional<int32_t>
 resolvePreservedInt32(const Domain::Item &item, std::string_view key,
                       uint32_t typed_val, int64_t max_native) noexcept;
-
-// Bidirectional OTBM_ATTR_ATTRIBUTE_MAP (128) & Canary Podium projection (P0-04, P0-05)
-void writeAttributeMapIfNonEmpty(NodeFileWriteHandle &writer,
-                                 const Domain::Item &item,
-                                 uint32_t effective_server_id,
-                                 OtbmWriterDetail::ConversionContext &ctx);
-
-void countOmittedGenericAttrs(const Domain::Item &item,
-                              OtbmWriterDetail::ConversionContext &ctx);
-
-bool parseAndSyncAttributeMap(FastPayload &p, Domain::Item &item,
-                              const Domain::ItemDefinitionStore *client_data,
-                              const Domain::EffectiveFormatRules &rules,
-                              bool explicit_rules,
-                              std::vector<std::string> &warnings);
 
 // Native OTBM_ATTR_PODIUMOUTFIT (40) codec (TFS >= 1097)
 void writePodiumOutfitAttr40(NodeFileWriteHandle &writer,
@@ -68,7 +57,7 @@ void writePodiumOutfitAttr40(NodeFileWriteHandle &writer,
 
 bool readPodiumOutfitAttr40(FastPayload &p, Domain::Item &item);
 
-// Data-driven Domain::CustomItemAttrRule codec (P2-14)
+// Data-driven Domain::CustomItemAttrRule codec
 void writeCustomNativeAttrs(NodeFileWriteHandle &writer,
                             const Domain::Item &item,
                             OtbmWriterDetail::ConversionContext &ctx,

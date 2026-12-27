@@ -245,6 +245,7 @@ set(IO_SOURCES
     IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterItems.cpp
+    IO/Otbm/OtbmAttributeMapCodec.cpp
     IO/Otbm/OtbmItemAttrCodec.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp

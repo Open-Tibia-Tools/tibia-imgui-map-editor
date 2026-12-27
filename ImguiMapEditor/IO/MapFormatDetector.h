@@ -2,6 +2,7 @@
 
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/FluidColorMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
@@ -63,7 +64,8 @@ public:
                    const ZoneProbeContext &ctx,
                    std::vector<std::string> &warnings,
                    std::string *out_sidecar_rel = nullptr,
-                   bool allow_canary_disk_probe = true);
+                   bool allow_disk_probe = true,
+                   const Domain::EffectiveFormatRules *rules = nullptr);
 
   [[nodiscard]] static FormatDetectionResult
   detect(const FormatDetectionInput &input, const ZoneCodecRegistry &registry);

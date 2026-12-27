@@ -43,8 +43,13 @@ struct ConversionContext {
     size_t depot_id_gt_255 = 0;
     size_t door_id_overflows = 0;
     size_t oversized_item_strings = 0;
+    size_t server_limit_item_strings = 0;
+    size_t clamped_u8_subtypes = 0;
     size_t invalid_generic_attrs = 0;
     size_t omitted_legacy_charges = 0;
+
+    // Reusable scratch buffer to avoid per-item heap allocations
+    std::vector<uint8_t> emitted_custom_opaque_ids_scratch;
 };
 
 [[nodiscard]] inline bool isValidOtbmPosition(const Domain::Position& pos) noexcept {

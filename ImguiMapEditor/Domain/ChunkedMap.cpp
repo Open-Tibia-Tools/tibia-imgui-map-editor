@@ -1,5 +1,7 @@
 #include "ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <ranges>
 #include <spdlog/spdlog.h>
@@ -7,6 +9,11 @@
 
 namespace MapEditor {
 namespace Domain {
+
+uint64_t ChunkedMap::allocateInstanceId() noexcept {
+  static std::atomic<uint64_t> next_id{1u};
+  return next_id.fetch_add(1u, std::memory_order_relaxed);
+}
 
 Tile *ChunkedMap::getTile(int32_t x, int32_t y, int16_t z) const {
   return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getTile(x, y);
@@ -256,22 +263,15 @@ void ChunkedMap::createNew(uint16_t width, uint16_t height,
   version_.items_major_version = items_major;
   version_.items_minor_version = items_minor;
   const OtbmVersion parsed_ver = otbmVersionFromRaw(otbm_version);
-  format_profile_.otbm_version = parsed_ver;
-  format_profile_.compress_gzip = false;
   const bool is_canary_default =
       (parsed_ver == OtbmVersion::V5 || parsed_ver == OtbmVersion::V6);
-  format_profile_.server_family =
-      is_canary_default ? ServerFamily::Canary : ServerFamily::Tfs;
-  format_profile_.use_attribute_map = is_canary_default;
-  format_profile_.spawn_mode = is_canary_default
-                                   ? SpawnStorageMode::SplitMonsterNpc
-                                   : SpawnStorageMode::Unified;
-  format_profile_.spawn_codec_id =
-      std::string(is_canary_default ? SpawnCodecs::kCanarySplit
-                                    : SpawnCodecs::kTfsUnified);
-  format_profile_.fluid_mapping =
-      is_canary_default ? FluidMapping::Canary : FluidMapping::Tfs;
-  format_profile_.zone_system_id.clear();
+  ClientTemplate synthetic_tpl{};
+  synthetic_tpl.version = client_version;
+  synthetic_tpl.data_source =
+      is_canary_default ? ItemDataSource::Protobuf : ItemDataSource::OTB;
+  synthetic_tpl.otbm_versions = {otbm_version};
+  format_profile_ = resolveDefaultMapFormatProfile(synthetic_tpl);
+  format_profile_.otbm_version = parsed_ver;
   descriptions_.clear();
   if (!description.empty()) {
     descriptions_.push_back(description);

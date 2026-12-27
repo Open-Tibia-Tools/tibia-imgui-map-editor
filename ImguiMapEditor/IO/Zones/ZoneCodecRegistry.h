@@ -3,6 +3,7 @@
 #include "IZoneCodec.h"
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -30,5 +31,17 @@ public:
 private:
   std::vector<std::unique_ptr<IZoneCodec>> codecs_;
 };
+
+[[nodiscard]] inline const ZoneCodecRegistry &
+resolveZoneCodecRegistry(const ZoneCodecRegistry *provided,
+                         std::optional<ZoneCodecRegistry> &fallback) {
+  if (provided) {
+    return *provided;
+  }
+  if (!fallback.has_value()) {
+    fallback.emplace(ZoneCodecRegistry::createDefault());
+  }
+  return *fallback;
+}
 
 } // namespace MapEditor::IO

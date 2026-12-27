@@ -262,10 +262,10 @@ bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
         }
       }
       if (!zids.empty()) {
-        batch.saw_canary_tile_zones = true;
-        batch.positions_with_zones.insert(tile.getPosition());
-        batch.canary_zone_tiles.push_back(
-            RawTileZoneEntry{tile.getPosition(), std::move(zids)});
+        const Domain::Position &pos = tile.getPosition();
+        batch.positions_with_zones.insert(pos);
+        auto &dst = batch.canary_zone_tiles[pos];
+        dst.insert(dst.end(), zids.begin(), zids.end());
       }
       if (cur >= end || *cur != kNodeEndLocal) {
         batch.error = "Missing closing byte or stray byte in OTBM_TILE_ZONE at " +
@@ -277,7 +277,7 @@ bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
     }
   }
 
-  // P1-12: Stop preserving/re-emitting malformed OTBM_TILE_ZONE opaque nodes
+  // Skip malformed OTBM_TILE_ZONE nodes rather than re-emitting invalid bytes
   // (Canary/Crystal throw IOMapException and TFS/SRV fail to load node 19).
   appendOtbmWarning(batch.warnings, "Skipped malformed OTBM_TILE_ZONE node at " +
                                         formatTilePos(tile.getPosition()));

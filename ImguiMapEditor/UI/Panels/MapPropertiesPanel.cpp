@@ -165,7 +165,7 @@ bool renderServerFamilyAndToggles(
           : "TFS/SRV servers do not support GZIP-compressed OTBM maps.",
       ImGuiHoveredFlags_AllowWhenDisabled);
   if (edit.compress_gzip) {
-    if (rules.supports_gzip_warning_on_tfs) {
+    if (rules.warns_on_gzip_compression) {
       renderInlineCaption(ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
                           std::format("{} does not support GZIP-compressed OTBM maps.",
                                       Domain::serverFamilyDisplayName(edit.server_family)));

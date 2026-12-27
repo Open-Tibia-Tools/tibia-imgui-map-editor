@@ -45,8 +45,8 @@ bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
                             ") with out-of-range temple floor z=" +
                             std::to_string(z));
     } else if (map.getTown(town_id) != nullptr) {
-      // P2-10: All 7 servers use last-wins for duplicate town_id and allow
-      // empty names / (0,0,0) temples.
+      // All 7 servers use last-wins for duplicate town_id and allow empty names
+      // / (0,0,0) temples.
       appendOtbmWarning(result.warnings,
                         "Duplicate town ID " + std::to_string(town_id) +
                             ", overwriting with latest definition");
@@ -93,7 +93,7 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                                              std::to_string(y) + ":" +
                                              std::to_string(z));
     } else {
-      // P1-16: Case-sensitive waypoint deduplication matching all 7 servers.
+      // Case-sensitive waypoint deduplication matching all 7 servers.
       if (!seen_names.insert(name).second) {
         appendOtbmWarning(result.warnings,
                           "Duplicate waypoint '" + name + "', skipping");
@@ -151,7 +151,7 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
         result.error = "Truncated OTBM_ATTR_DESCRIPTION string";
         return false;
       }
-      // P2-16: Drop empty "" description consistently across header and fast reader.
+      // Drop empty "" description consistently across header and fast reader.
       if (!desc.empty()) {
         map.addDescription(desc);
         result.version.descriptions.push_back(desc);
@@ -315,14 +315,13 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
   result.item_count += batch_items;
 
   if (!overwritten_positions.empty()) {
-    // TFS 0x0040 zones and custom tile nodes follow last-tile-wins.
-    // Canary TileZone remains additive matching Zone::addPosition().
-    std::erase_if(merged_zones.tfs_tiles, [&](const RawTileZoneEntry &e) {
-      return overwritten_positions.contains(e.pos);
-    });
-    std::erase_if(merged_zones.custom_nodes, [&](const RawCustomZoneNode &n) {
-      return overwritten_positions.contains(n.pos);
-    });
+    for (const Domain::Position &pos : overwritten_positions) {
+      if (merged_zones.positions_with_zones.erase(pos) > 0u) {
+        merged_zones.canary_tiles.erase(pos);
+        merged_zones.flag_tiles.erase(pos);
+        merged_zones.custom_nodes.erase(pos);
+      }
+    }
   }
 
   for (const auto &[house_id, pos] : batch.house_tiles) {
@@ -331,28 +330,29 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
     }
     map.addHouseTile(house_id, pos);
   }
-  if (batch.saw_canary_tile_zones) {
-    merged_zones.saw_canary = true;
-    for (auto &entry : batch.canary_zone_tiles) {
-      if (!dropped_positions.contains(entry.pos)) {
-        merged_zones.positions_with_zones.insert(entry.pos);
-        merged_zones.canary_tiles.push_back(std::move(entry));
+  for (auto &[pos, ids] : batch.canary_zone_tiles) {
+    if (!dropped_positions.contains(pos) && !ids.empty()) {
+      merged_zones.positions_with_zones.insert(pos);
+      auto &dst = merged_zones.canary_tiles[pos];
+      dst.insert(dst.end(), ids.begin(), ids.end());
+    }
+  }
+  for (auto &[pos, entries] : batch.flag_zone_tiles) {
+    if (!dropped_positions.contains(pos) && !entries.empty()) {
+      merged_zones.positions_with_zones.insert(pos);
+      auto &dst = merged_zones.flag_tiles[pos];
+      for (auto &entry : entries) {
+        dst.push_back(std::move(entry));
       }
     }
   }
-  if (batch.saw_tfs_tile_zones) {
-    merged_zones.saw_tfs = true;
-    for (auto &entry : batch.tfs_zone_tiles) {
-      if (!dropped_positions.contains(entry.pos)) {
-        merged_zones.positions_with_zones.insert(entry.pos);
-        merged_zones.tfs_tiles.push_back(std::move(entry));
+  for (auto &[pos, nodes] : batch.custom_zone_nodes) {
+    if (!dropped_positions.contains(pos) && !nodes.empty()) {
+      merged_zones.positions_with_zones.insert(pos);
+      auto &dst = merged_zones.custom_nodes[pos];
+      for (auto &node : nodes) {
+        dst.push_back(std::move(node));
       }
-    }
-  }
-  for (auto &node : batch.custom_zone_nodes) {
-    if (!dropped_positions.contains(node.pos)) {
-      merged_zones.positions_with_zones.insert(node.pos);
-      merged_zones.custom_nodes.push_back(std::move(node));
     }
   }
 }

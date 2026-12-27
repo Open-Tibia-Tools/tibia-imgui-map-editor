@@ -232,7 +232,7 @@ bool renderCompressionAndAttrMapRows(Domain::MapFormatProfile &profile,
             : "TFS/SRV servers do not support GZIP-compressed OTBM maps.",
         ImGuiHoveredFlags_AllowWhenDisabled);
     if (profile.compress_gzip) {
-      if (rules.supports_gzip_warning_on_tfs) {
+      if (rules.warns_on_gzip_compression) {
         renderInlineNote(ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
                          std::format("Warning: {} does not support GZIP-compressed OTBM maps.",
                                      Domain::serverFamilyDisplayName(profile.server_family)),

@@ -267,7 +267,7 @@ void ItemDefinitionResolver::applyDatClassificationAndGameplay(
     const IO::DatItemFragment &dat) {
   item.group = datGroup(dat);
 
-  if (dat.is_ground && dat.ground_speed > 0) {
+  if (dat.ground_speed > 0) {
     item.speed = dat.ground_speed;
   }
 

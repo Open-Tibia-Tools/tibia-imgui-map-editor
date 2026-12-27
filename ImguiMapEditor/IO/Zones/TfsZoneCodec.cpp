@@ -1,4 +1,5 @@
 #include "TfsZoneCodec.h"
+#include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "IO/NodeFileWriter.h"
@@ -18,6 +19,23 @@ std::string_view TfsZoneCodec::displayName() const noexcept {
 
 std::unique_ptr<Domain::IZoneStore> TfsZoneCodec::createEmptyStore() const {
   return std::make_unique<Domain::TfsZoneStore>();
+}
+
+bool TfsZoneCodec::isAllowedBy(
+    const Domain::EffectiveFormatRules &rules) const noexcept {
+  return rules.allow_tfs_zone_flag_0x0040;
+}
+
+bool TfsZoneCodec::isHeaderExtAllowedBy(
+    const Domain::EffectiveFormatRules & /*rules*/) const noexcept {
+  return true;
+}
+
+bool TfsZoneCodec::allowsDiskAutoProbe() const noexcept { return false; }
+
+bool TfsZoneCodec::allowsTileFlagBy(
+    const Domain::EffectiveFormatRules &rules) const noexcept {
+  return rules.allow_tfs_zone_flag_0x0040;
 }
 
 ProbeConfidence TfsZoneCodec::probe(const ZoneProbeContext &ctx,
@@ -53,6 +71,18 @@ bool TfsZoneCodec::readOtbmTileFlagTrailingBytes(
     }
   } while (zone_id != 0u);
   return true;
+}
+
+void TfsZoneCodec::applyTileFlagZoneIds(const Domain::Position &pos,
+                                        std::span<const uint16_t> zone_ids,
+                                        Domain::IZoneStore &store) const {
+  if (store.systemId() != Domain::ZoneSystems::kTfs) {
+    return;
+  }
+  auto &tfs = static_cast<Domain::TfsZoneStore &>(store);
+  for (uint16_t zid : zone_ids) {
+    tfs.addZoneId(pos, zid);
+  }
 }
 
 uint32_t

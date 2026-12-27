@@ -13,6 +13,7 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+struct EffectiveFormatRules;
 class Tile;
 } // namespace MapEditor::Domain
 
@@ -47,6 +48,26 @@ public:
   [[nodiscard]] virtual int priority() const noexcept = 0;
   [[nodiscard]] virtual std::unique_ptr<Domain::IZoneStore>
   createEmptyStore() const = 0;
+
+  [[nodiscard]] virtual bool
+  isAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept {
+    (void)rules;
+    return true;
+  }
+
+  [[nodiscard]] virtual bool
+  isHeaderExtAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept {
+    return isAllowedBy(rules);
+  }
+
+  [[nodiscard]] virtual bool allowsDiskAutoProbe() const noexcept {
+    return true;
+  }
+
+  [[nodiscard]] virtual bool
+  allowsTileFlagBy(const Domain::EffectiveFormatRules &rules) const noexcept {
+    return isAllowedBy(rules);
+  }
 
   [[nodiscard]] virtual ProbeConfidence
   probe(const ZoneProbeContext &ctx,
@@ -106,6 +127,16 @@ public:
     (void)out_zone_ids;
     (void)warnings;
     return true;
+  }
+
+  // Apply decoded tile-flag zone IDs (collected on worker threads by
+  // readOtbmTileFlagTrailingBytes) into this codec's store during merge.
+  virtual void applyTileFlagZoneIds(const Domain::Position &pos,
+                                    std::span<const uint16_t> zone_ids,
+                                    Domain::IZoneStore &store) const {
+    (void)pos;
+    (void)zone_ids;
+    (void)store;
   }
 
   [[nodiscard]] virtual uint32_t

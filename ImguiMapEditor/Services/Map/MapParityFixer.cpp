@@ -332,7 +332,7 @@ void applyItemAndHeaderFixes(
 
   // 6) P1-09: Disable unsupported GZIP compression under TFS / SRV
   if (plan.disable_gzip && map.getFormatProfile().compress_gzip &&
-      rules.supports_gzip_warning_on_tfs) {
+      rules.warns_on_gzip_compression) {
     Domain::MapFormatProfile profile = map.getFormatProfile();
     profile.compress_gzip = false;
     map.setFormatProfile(profile);

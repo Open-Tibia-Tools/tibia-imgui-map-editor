@@ -1304,10 +1304,11 @@ frameDurations = true
 frameGroups = true
 
 # =============================================================================
-# Protobuf / Tibia 12+ Clients (13.30 - 15.25)
-# All Protobuf / Canary / Crystal templates share bundled data/1525-CrystalServer
-# (full monsters, NPCs, Monsters.xml and NPCs.xml tilesets, matching REDUX-WX).
-# Appearances filename (appearances-*.dat) is resolved freshly from catalog-content.json.
+# Protobuf / Tibia 12+ Clients (13.30 - 15.30)
+# All Protobuf / Canary / Crystal templates (including 15.30) intentionally alias
+# bundled data/1525-CrystalServer (full monsters, NPCs, Monsters.xml and NPCs.xml
+# tilesets, matching REDUX-WX). Appearances filename (appearances-*.dat) is
+# resolved freshly from catalog-content.json.
 # =============================================================================
 
 [[clients]]
@@ -1464,8 +1465,8 @@ version = 1286
 description = "Tibia 12.86 (DAT-only)"
 configType = "dat"
 datFormat = "1057"
-otbId = 0
-otbMajor = 0
+otbId = 62
+otbMajor = 3
 otbmVersions = [3]
 datSignature = "00004A10"
 sprSignature = "59E48E02"
@@ -1483,8 +1484,8 @@ version = 1286
 description = "Tibia 12.86 assets preset"
 configType = "otb"
 datFormat = "1057"
-otbId = 0
-otbMajor = 0
+otbId = 62
+otbMajor = 3
 otbmVersions = [3]
 datSignature = "00004A10"
 sprSignature = "59E48E02"

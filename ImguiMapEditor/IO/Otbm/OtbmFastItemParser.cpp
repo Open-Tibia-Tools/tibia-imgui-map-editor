@@ -2,6 +2,7 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "IO/Otbm/OtbmAttributeMapCodec.h"
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "OtbmFastOpaqueParser.h"
 #include <cstdint>
@@ -33,7 +34,7 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
   if (type) {
     item->setType(type);
     item->setClientId(type->client_id);
-    // P1-05: Empty fluid containers / splashes default to LIQUID_NONE (0) when
+    // Empty fluid containers / splashes default to LIQUID_NONE (0) when
     // OTBM_ATTR_COUNT is absent (matching all 7 servers).
     if (type->isFluidContainer() || type->isSplash()) {
       item->setSubtype(Domain::LIQUID_NONE);
@@ -54,7 +55,6 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
 bool parseItemAttributes(FastPayload &p, Domain::Item &item,
                          const Domain::ItemDefinitionStore *client_data,
                          const Domain::EffectiveFormatRules &rules,
-                         bool explicit_rules,
                          std::vector<std::string> &warnings,
                          bool &out_saw_attribute_map) {
   uint8_t attr = 0;
@@ -204,8 +204,8 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
     }
     case OtbmAttribute::AttributeMap: {
       out_saw_attribute_map = true;
-      if (!OtbmItemAttrCodec::parseAndSyncAttributeMap(
-              p, item, client_data, rules, explicit_rules, warnings)) {
+      if (!OtbmAttributeMapCodec::parseAndSyncAttributeMap(
+              p, item, client_data, rules, warnings)) {
         return false;
       }
       break;
@@ -236,7 +236,6 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             Domain::Item &parent_item, OtbmVersion otbm_ver,
                             const Domain::ItemDefinitionStore *client_data,
                             const Domain::EffectiveFormatRules &rules,
-                            bool explicit_rules,
                             std::vector<uint8_t> &scratch,
                             std::vector<std::string> &warnings,
                             bool &out_saw_attribute_map, int depth) {
@@ -270,7 +269,7 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
     }
 
     if (!parseItemAttributes(child, *child_item, client_data, rules,
-                             explicit_rules, warnings, out_saw_attribute_map)) {
+                             warnings, out_saw_attribute_map)) {
       return false;
     }
 
@@ -288,7 +287,7 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
 
     if (cur < end && *cur == kNodeStart) {
       if (!parseContainerChildren(cur, end, *child_item, otbm_ver, client_data,
-                                  rules, explicit_rules, scratch, warnings,
+                                  rules, scratch, warnings,
                                   out_saw_attribute_map, depth + 1)) {
         return false;
       }

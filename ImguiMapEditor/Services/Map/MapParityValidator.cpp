@@ -173,7 +173,7 @@ void appendHeaderAndMetadataIssues(const Domain::ChunkedMap &map,
   }
 
   // P1-09: GZIP compression under TFS / SRV
-  if (profile.compress_gzip && rules.supports_gzip_warning_on_tfs) {
+  if (profile.compress_gzip && rules.warns_on_gzip_compression) {
     emitIssue(out_issues, ParityRuleId::GzipUnsupportedOnTfs,
               ParitySeverity::Error, std::nullopt, 0u,
               std::format("GZIP compression is enabled, but {} servers cannot read GZIP OTBM files.",

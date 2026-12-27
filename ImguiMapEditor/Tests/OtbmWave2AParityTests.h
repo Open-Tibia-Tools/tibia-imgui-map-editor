@@ -43,6 +43,9 @@ inline void testW2AStructuralHeadersV6AndRootV1(const fs::path &dir,
   for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V4, OtbmVersion::V5, OtbmVersion::V6}) {
     ChunkedMap emptyMap;
     emptyMap.createNew(64, 64, 1525, toRawOtbmVersion(ver), 4, 4);
+    auto emptyProf = emptyMap.getFormatProfile();
+    emptyProf.zone_system_id.clear(); // Explicitly empty MapData (no ExtZoneFile)
+    emptyMap.setFormatProfile(emptyProf);
     const fs::path p = dir / ("w2a_struct_v" + std::to_string(toRawOtbmVersion(ver)) + ".otbm");
     const auto w = OtbmWriter::write(p, emptyMap, ver, &store);
     require(w.success, "Struct write failed for ver=" + std::to_string(toRawOtbmVersion(ver)));

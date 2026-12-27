@@ -16,6 +16,14 @@ public:
   [[nodiscard]] std::unique_ptr<Domain::IZoneStore>
   createEmptyStore() const override;
 
+  [[nodiscard]] bool
+  isAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+  [[nodiscard]] bool
+  isHeaderExtAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+  [[nodiscard]] bool allowsDiskAutoProbe() const noexcept override;
+  [[nodiscard]] bool
+  allowsTileFlagBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+
   [[nodiscard]] ProbeConfidence
   probe(const ZoneProbeContext &ctx,
         std::string *out_sidecar_rel = nullptr) const override;

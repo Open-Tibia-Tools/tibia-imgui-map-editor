@@ -148,14 +148,32 @@ struct ConvertedGroup {
 
 void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     if (f.bank.has_value()) {
-        item.is_ground = true;
         item.ground_speed = clampU16(f.bank->waypoints.value_or(0u));
     }
 
-    item.is_ground_border = f.clip;
-    item.is_on_bottom = f.clip || f.bottom;
-    item.is_on_top = f.top;
-    item.is_container = f.container;
+    // Mutually-exclusive group tie-break matching Canary loadFromProtobuf:
+    // container > bank (ground) > liquidcontainer (fluid) > liquidpool (splash).
+    if (f.container) {
+        item.is_container = true;
+    } else if (f.bank.has_value()) {
+        item.is_ground = true;
+    } else if (f.liquidcontainer) {
+        item.is_fluid_container = true;
+    } else if (f.liquidpool) {
+        item.is_fluid = true;
+    }
+
+    // Mutually-exclusive stacking tie-break matching Canary loadFromProtobuf:
+    // clip (1) > top (3) > bottom (2).
+    if (f.clip) {
+        item.is_ground_border = true;
+        item.is_on_bottom = true;
+    } else if (f.top) {
+        item.is_on_top = true;
+    } else if (f.bottom) {
+        item.is_on_bottom = true;
+    }
+
     item.is_stackable = f.cumulative;
     item.usable = f.usable;
     item.force_use = f.forceuse;
@@ -171,14 +189,12 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
         item.max_text_length = std::max(item.max_text_length, len_once);
     }
 
-    item.is_fluid = f.liquidpool;
     item.is_unpassable = f.unpass;
     item.is_unmoveable = f.unmove;
     item.blocks_missiles = f.unsight;
     item.blocks_pathfinder = f.avoid;
     item.no_move_animation = f.noMovementAnimation;
     item.is_pickupable = f.take;
-    item.is_fluid_container = f.liquidcontainer;
     item.is_hangable = f.hang;
 
     if (f.hook.has_value()) {

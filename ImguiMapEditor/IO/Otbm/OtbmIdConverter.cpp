@@ -4,11 +4,20 @@
 #include "../NodeFileReader.h"
 #include "../NodeFileWriter.h"
 #include "../SidecarPathUtils.h"
+#include "../Zones/IZoneCodec.h"
+#include "../Zones/ZoneCodecRegistry.h"
 #include "Core/FlatHashMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "Domain/Position.h"
+#include "Utils/AsciiStringUtils.h"
+#include <algorithm>
+#include <bit>
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <span>
 #include <spdlog/spdlog.h>
 #include <string_view>
 #include <system_error>
@@ -25,19 +34,42 @@ enum class AttrMapWireType : uint8_t { String = 1, Integer = 2, Float = 3, Boole
 struct ConvertContext {
     ConversionDirection direction = ConversionDirection::ServerToClient;
     const Domain::ItemDefinitionStore* client_data = nullptr;
+    const ZoneCodecRegistry* zone_codecs = nullptr;
+    Domain::OtbmHeaderFacts header_facts;
+    Domain::EffectiveFormatRules rules;
+    bool has_explicit_rules = false;
     uint32_t otbm_version = 0;
     bool root_version_parsed = false;
+    Domain::Position current_area_base{};
     size_t items_converted = 0;
     size_t items_skipped = 0;
     size_t ambiguous_client_to_server_count = 0;
     std::unordered_set<uint32_t> ambiguous_client_ids;
     std::string error;
     std::vector<std::string> warnings;
+
     [[nodiscard]] bool supportsAttributeMap() const noexcept {
-        return otbm_version == static_cast<uint32_t>(OtbmVersion::V4) ||
-               otbm_version == static_cast<uint32_t>(OtbmVersion::V6);
+        return rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap);
     }
 };
+
+void refreshInferredRules(ConvertContext& ctx) noexcept {
+    if (ctx.has_explicit_rules) {
+        return;
+    }
+    Domain::MapFormatProfile profile =
+        Domain::inferHeaderFormatProfile(ctx.header_facts);
+    // RME/Canary OTBM V4 natively supports AttributeMap (128) even on legacy
+    // 3.x item headers (TFS only supports V2/V3).
+    if (profile.otbm_version == Domain::OtbmVersion::V4 &&
+        !ctx.header_facts.is_compressed) {
+        profile.server_family = Domain::ServerFamily::Canary;
+        profile.use_attribute_map = true;
+    }
+    ctx.rules = Domain::resolveFormatRules(
+        profile, nullptr, ctx.header_facts.items_major,
+        ctx.header_facts.items_minor);
+}
 
 struct AttrMapEntry {
     std::string key;
@@ -96,6 +128,53 @@ bool readStr16(std::string_view buf, size_t& off, std::string* out) {
     if (out) out->assign(buf.data() + off, len);
     off += len;
     return true;
+}
+
+bool isSplitSpawnName(std::string_view name) noexcept {
+    return Utils::endsWithInsensitive(name, "-monster.xml") ||
+           Utils::endsWithInsensitive(name, "-monsters.xml") ||
+           Utils::endsWithInsensitive(name, "-npc.xml") ||
+           Utils::endsWithInsensitive(name, "-npcs.xml") ||
+           Utils::endsWithInsensitive(name, "-spawn-npc.xml");
+}
+
+void inspectMapDataHeaderAttrs(std::string_view raw, ConvertContext& ctx) {
+    size_t off = 0;
+    while (off < raw.size()) {
+        uint8_t attr = 0;
+        if (!readPod(raw, off, attr)) {
+            break;
+        }
+        std::string value;
+        switch (static_cast<OtbmAttribute>(attr)) {
+            case OtbmAttribute::Description:
+            case OtbmAttribute::ExtFile:
+            case OtbmAttribute::ExtHouseFile:
+                if (!readStr16(raw, off, nullptr)) return;
+                break;
+            case OtbmAttribute::ExtSpawnFile:
+                if (!readStr16(raw, off, &value)) return;
+                if (isSafeSidecarPath(value) && isSplitSpawnName(value)) {
+                    ctx.header_facts.has_explicit_split_spawn = true;
+                }
+                break;
+            case OtbmAttribute::ExtSpawnNpcFile:
+                if (!readStr16(raw, off, &value)) return;
+                if (isSafeSidecarPath(value)) {
+                    ctx.header_facts.has_ext_spawn_npc_file = true;
+                    ctx.header_facts.has_explicit_split_spawn = true;
+                }
+                break;
+            case OtbmAttribute::ExtZoneFile:
+                if (!readStr16(raw, off, &value)) return;
+                if (isSafeSidecarPath(value)) {
+                    ctx.header_facts.has_ext_zone_file = true;
+                }
+                break;
+            default:
+                return;
+        }
+    }
 }
 
 // Item attributes ONLY (never called inside Tile attribute loop!)
@@ -161,7 +240,6 @@ bool scanItemAttributes(std::string_view raw, ParsedItemAttrs& out) {
             out.has_attr_map = true;
             return true;
         } else {
-            // Stop before the unknown attribute so AttributeMap is never appended after it.
             out.prefix = raw.substr(0, attr_start);
             out.suffix = raw.substr(attr_start);
             return true;
@@ -226,7 +304,6 @@ void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertConte
                         " exceeds 65535 on an OTBM target without AttributeMap support";
             return;
         }
-        // Validate attributes BEFORE emitting u16(0).
         ParsedItemAttrs parsed;
         if (!scanItemAttributes(remaining_data, parsed)) {
             ctx.error = "Cannot promote item ID " + std::to_string(item_id) + " -> " +
@@ -280,6 +357,53 @@ void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertConte
     writeParsedItemAttrs(writer, parsed, ctx);
 }
 
+bool forwardTileFlagCodecTrailingBytes(
+    uint32_t flags,
+    std::span<const uint8_t> payload,
+    size_t& off,
+    const Domain::Position& pos,
+    NodeFileWriteHandle& writer,
+    ConvertContext& ctx
+) {
+    if (!ctx.zone_codecs) {
+        return true;
+    }
+    struct FlagCodecEntry {
+        uint32_t mask = 0;
+        const IZoneCodec* codec = nullptr;
+    };
+    std::vector<FlagCodecEntry> matched;
+    for (const auto& codec_ptr : ctx.zone_codecs->all()) {
+        if (!codec_ptr) continue;
+        const uint32_t mask = codec_ptr->handledTileFlagMask();
+        if (mask != 0u && (flags & mask) != 0u) {
+            matched.push_back(FlagCodecEntry{mask, codec_ptr.get()});
+        }
+    }
+    if (matched.empty()) {
+        return true;
+    }
+    std::sort(matched.begin(), matched.end(),
+              [](const FlagCodecEntry& a, const FlagCodecEntry& b) {
+                  return std::countr_zero(a.mask) < std::countr_zero(b.mask);
+              });
+
+    std::vector<uint16_t> decoded_ids;
+    for (const auto& entry : matched) {
+        const size_t trail_start = off;
+        decoded_ids.clear();
+        if (!entry.codec->readOtbmTileFlagTrailingBytes(
+                flags, payload, off, pos, decoded_ids, ctx.warnings)) {
+            ctx.error = "Truncated zone trailing bytes in TileFlags attribute";
+            return false;
+        }
+        if (off > trail_start) {
+            writer.writeRAW(payload.data() + trail_start, off - trail_start);
+        }
+    }
+    return true;
+}
+
 void processTileNode(BinaryNode* node, uint8_t node_type, NodeFileWriteHandle& writer, ConvertContext& ctx) {
     uint8_t x_off = 0, y_off = 0;
     if (!node->getU8(x_off) || !node->getU8(y_off)) return;
@@ -292,38 +416,45 @@ void processTileNode(BinaryNode* node, uint8_t node_type, NodeFileWriteHandle& w
         writer.writeU32(house_id);
     }
 
+    const Domain::Position tile_pos(
+        ctx.current_area_base.x + static_cast<int32_t>(x_off),
+        ctx.current_area_base.y + static_cast<int32_t>(y_off),
+        ctx.current_area_base.z);
+
+    std::string raw_attrs;
+    if (const size_t rem = node->bytesRemaining(); rem > 0) {
+        node->getRAW(raw_attrs, rem);
+    }
+    const std::string_view attr_view(raw_attrs);
+    const std::span<const uint8_t> attr_span(
+        reinterpret_cast<const uint8_t*>(raw_attrs.data()), raw_attrs.size());
+
     std::vector<uint32_t> extended_inline_items;
+    size_t off = 0;
     uint8_t raw_attr = 0;
-    // Strict tile-only attribute loop (never invokes item attribute helpers).
-    while (node->bytesRemaining() > 0 && node->getU8(raw_attr)) {
+    while (off < attr_view.size() && readPod(attr_view, off, raw_attr)) {
         const auto attr = static_cast<OtbmAttribute>(raw_attr);
         if (attr == OtbmAttribute::TileFlags) {
             uint32_t flags = 0;
-            if (!node->getU32(flags)) {
+            if (!readPod(attr_view, off, flags)) {
                 ctx.error = "Truncated TileFlags attribute in tile node";
                 return;
             }
             writer.writeU8(raw_attr);
             writer.writeU32(flags);
-            if ((flags & static_cast<uint32_t>(OtbmTileFlag::ZoneBrush)) != 0u) {
-                uint16_t zone_id = 0;
-                do {
-                    if (!node->getU16(zone_id)) {
-                        ctx.error = "Truncated TFS zone ID list in TileFlags attribute";
-                        return;
-                    }
-                    writer.writeU16(zone_id);
-                } while (zone_id != 0);
+            if (!forwardTileFlagCodecTrailingBytes(flags, attr_span, off,
+                                                   tile_pos, writer, ctx)) {
+                return;
             }
         } else if (attr == OtbmAttribute::Item) {
             uint16_t item_id = 0;
-            if (!node->getU16(item_id)) {
+            if (!readPod(attr_view, off, item_id)) {
                 ctx.error = "Truncated inline Item attribute in tile node";
                 return;
             }
             uint8_t v1_count = 0;
             const bool has_v1_count = needsV1InlineCount(item_id, ctx);
-            if (has_v1_count && !node->getU8(v1_count)) {
+            if (has_v1_count && !readPod(attr_view, off, v1_count)) {
                 ctx.error = "Truncated V1 inline item count in tile node";
                 return;
             }
@@ -342,9 +473,8 @@ void processTileNode(BinaryNode* node, uint8_t node_type, NodeFileWriteHandle& w
             }
         } else {
             writer.writeU8(raw_attr);
-            if (const size_t rem = node->bytesRemaining(); rem > 0) {
-                std::string data;
-                if (node->getRAW(data, rem)) writer.writeRAW(data);
+            if (off < attr_span.size()) {
+                writer.writeRAW(attr_span.data() + off, attr_span.size() - off);
             }
             break;
         }
@@ -381,11 +511,43 @@ void processNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertContext& 
     writer.startNode(node_type);
     if (depth == 0 && isOtbmRootNodeType(node_type) && !ctx.root_version_parsed) {
         uint32_t raw_version = 0;
+        uint16_t width = 0, height = 0;
+        uint32_t items_major = 0, items_minor = 0;
         if (node->getU32(raw_version)) {
-            // P0-04: Preserve raw_version = 5 (OtbmVersion::V6) without flattening.
             ctx.otbm_version = raw_version;
             ctx.root_version_parsed = true;
+            ctx.header_facts.otbm_version = Domain::otbmVersionFromRaw(raw_version);
+            ctx.header_facts.has_parsed_header = true;
             writer.writeU32(raw_version);
+            if (node->getU16(width) && node->getU16(height) &&
+                node->getU32(items_major) && node->getU32(items_minor)) {
+                ctx.header_facts.items_major = items_major;
+                ctx.header_facts.items_minor = items_minor;
+                writer.writeU16(width);
+                writer.writeU16(height);
+                writer.writeU32(items_major);
+                writer.writeU32(items_minor);
+            }
+            refreshInferredRules(ctx);
+        }
+        copyRemaining(node, writer);
+    } else if (depth == 1 && node_type == static_cast<uint8_t>(OtbmNode::MapData)) {
+        std::string md_bytes;
+        if (const size_t rem = node->bytesRemaining(); rem > 0) {
+            if (node->getRAW(md_bytes, rem)) {
+                inspectMapDataHeaderAttrs(md_bytes, ctx);
+                refreshInferredRules(ctx);
+                writer.writeRAW(md_bytes);
+            }
+        }
+    } else if (node_type == static_cast<uint8_t>(OtbmNode::TileArea)) {
+        uint16_t bx = 0, by = 0;
+        uint8_t bz = 0;
+        if (node->getU16(bx) && node->getU16(by) && node->getU8(bz)) {
+            ctx.current_area_base = Domain::Position(bx, by, static_cast<int16_t>(bz));
+            writer.writeU16(bx);
+            writer.writeU16(by);
+            writer.writeU8(bz);
         }
         copyRemaining(node, writer);
     } else if (node_type == static_cast<uint8_t>(OtbmNode::Item)) {
@@ -415,12 +577,18 @@ bool isValidOtbmMagic(std::string_view magic) noexcept {
 
 OtbmConvertResult OtbmIdConverter::convert(
     const std::filesystem::path& input_path, const std::filesystem::path& output_path,
-    ConversionDirection direction, const Domain::ItemDefinitionStore* client_data) {
+    ConversionDirection direction, const Domain::ItemDefinitionStore* client_data,
+    const ZoneCodecRegistry* zone_codecs,
+    const std::optional<Domain::EffectiveFormatRules>& rules) {
     OtbmConvertResult result;
     if (!client_data) {
         result.error = "Client data required for conversion";
         return result;
     }
+
+    std::optional<ZoneCodecRegistry> default_codecs;
+    const ZoneCodecRegistry& effective_codecs =
+        resolveZoneCodecRegistry(zone_codecs, default_codecs);
 
     const bool is_gzip = GzipCodec::isGzipFile(input_path);
     std::vector<uint8_t> decompressed_input;
@@ -479,6 +647,12 @@ OtbmConvertResult OtbmIdConverter::convert(
     ConvertContext ctx;
     ctx.direction = direction;
     ctx.client_data = client_data;
+    ctx.zone_codecs = &effective_codecs;
+    ctx.header_facts.is_compressed = is_gzip;
+    if (rules.has_value()) {
+        ctx.rules = *rules;
+        ctx.has_explicit_rules = true;
+    }
     if (direction == ConversionDirection::ClientToServer) {
         Core::FlatHashMap<uint32_t, uint32_t> seen_server_for_client;
         for (const auto& it : client_data->getItemTypes()) {
@@ -517,7 +691,7 @@ OtbmConvertResult OtbmIdConverter::convert(
         result.error = std::move(ctx.error);
         return result;
     }
-    // P2-15: Verify reader health after traversal so truncated inputs never succeed silently.
+    // Verify reader health after traversal so truncated inputs never succeed silently.
     if (!reader->isOk()) {
         cleanupTruncatedOutput();
         const std::string detail = reader->getErrorMessage();

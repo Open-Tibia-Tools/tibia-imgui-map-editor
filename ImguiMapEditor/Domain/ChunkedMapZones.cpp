@@ -14,7 +14,7 @@ void ChunkedMap::setZoneStore(std::unique_ptr<IZoneStore> store) {
   markChanged();
 }
 
-void ChunkedMap::ensureZoneStoreForProfile() {
+void ChunkedMap::ensureZoneStoreForProfile(const ZoneStoreFactory &factory) {
   const auto &target_id = format_profile_.zone_system_id;
   if (target_id.empty()) {
     if (zone_store_ && zone_store_->empty()) {
@@ -26,6 +26,12 @@ void ChunkedMap::ensureZoneStoreForProfile() {
     return;
   }
   if (!zone_store_ || zone_store_->empty()) {
+    if (factory) {
+      if (auto created = factory(target_id)) {
+        zone_store_ = std::move(created);
+        return;
+      }
+    }
     if (target_id == ZoneSystems::kTfs) {
       zone_store_ = std::make_unique<TfsZoneStore>();
     } else if (target_id == ZoneSystems::kCanary) {

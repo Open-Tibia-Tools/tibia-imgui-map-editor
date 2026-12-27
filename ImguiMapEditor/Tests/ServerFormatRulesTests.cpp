@@ -15,6 +15,7 @@
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ConfigService.h"
 #include "Services/OtbmSettings.h"
+#include "Tests/ServerFormatRulesHardeningTests.h"
 
 #include <array>
 #include <cstdint>
@@ -736,7 +737,8 @@ int main() {
     testItemTypeParityAdditions();
     testTileSnapshotAndMapPropertiesUndoRedo();
     testPersistenceTemplatesAndOtbmSettings();
-    std::cout << "[PASS] ServerFormatRulesTests (all Wave 1 domain checks passed)\n";
+    ServerFormatRulesHardeningTests::runAll();
+    std::cout << "[PASS] ServerFormatRulesTests (all Wave 1 + Wave 6 domain checks passed)\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "[FAIL] ServerFormatRulesTests: " << e.what() << "\n";

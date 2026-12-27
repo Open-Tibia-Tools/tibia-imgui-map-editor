@@ -3,6 +3,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "IO/Otbm/OtbmAttributeMapCodec.h"
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include <algorithm>
 #include <cstdint>
@@ -199,26 +200,37 @@ void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
                                        ctx.fluid_remap->to);
   }
 
+  auto clampWireU8Subtype = [&](uint16_t raw_subtype) -> uint8_t {
+    if (raw_subtype > 0xFFu) {
+      if (++ctx.clamped_u8_subtypes == 1) {
+        spdlog::warn("OTBM item {} subtype {} exceeds 255; clamping to 255",
+                     item.getServerId(), raw_subtype);
+      }
+      return 0xFFu;
+    }
+    return static_cast<uint8_t>(raw_subtype);
+  };
+
   if (version == OtbmVersion::V1 && (is_stackable || is_splash || is_fluid)) {
     if (!rules.supports_v1_inline_count) {
       ctx.diagnostics.warnings_v1_inline_count++;
     }
-    writer.writeU8(static_cast<uint8_t>(subtype));
+    writer.writeU8(clampWireU8Subtype(subtype));
   }
   if (version >= OtbmVersion::V2 && (is_stackable || is_splash || is_fluid)) {
     if (rules.allowsItemAttr(ItemAttrMask::Count)) {
       writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Count));
-      writer.writeU8(static_cast<uint8_t>(subtype));
+      writer.writeU8(clampWireU8Subtype(subtype));
     } else {
       ctx.diagnostics.omitted_incompatible_item_attrs++;
     }
   }
 
   if (rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-    OtbmItemAttrCodec::writeAttributeMapIfNonEmpty(writer, item,
-                                                   effective_server_id, ctx);
+    OtbmAttributeMapCodec::writeAttributeMapIfNonEmpty(writer, item,
+                                                       effective_server_id, ctx);
   } else {
-    OtbmItemAttrCodec::countOmittedGenericAttrs(item, ctx);
+    OtbmAttributeMapCodec::countOmittedGenericAttrs(item, ctx);
   }
 
   writeNativeChargesAttr(writer, item, version, is_stackable, is_splash,
@@ -282,7 +294,8 @@ void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
 
   writeSpecificItemAttrs(writer, item, ctx);
 
-  std::vector<uint8_t> emitted_custom_opaque_ids;
+  auto &emitted_custom_opaque_ids = ctx.emitted_custom_opaque_ids_scratch;
+  emitted_custom_opaque_ids.clear();
   if (!rules.custom_native_attrs.empty()) {
     OtbmItemAttrCodec::writeCustomNativeAttrs(writer, item, ctx,
                                               emitted_custom_opaque_ids);
