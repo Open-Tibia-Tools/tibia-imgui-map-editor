@@ -1,12 +1,39 @@
 #include "Services/Properties/MapPropertyService.h"
 
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapFormatProfile.h"
 #include "Services/ClientVersionRegistry.h"
 #include <format>
 
 namespace MapEditor::Services::Properties::MapPropertyService {
+
+namespace {
+
+[[nodiscard]] std::string
+resolveSpawnCodecId(const Domain::MapFormatProfile &cur_profile,
+                    Domain::SpawnStorageMode next_mode,
+                    const std::string &requested_codec_id) {
+  auto defaultFor = [](Domain::SpawnStorageMode mode) -> std::string {
+    return mode == Domain::SpawnStorageMode::SplitMonsterNpc
+               ? std::string(Domain::SpawnCodecs::kCanarySplit)
+               : std::string(Domain::SpawnCodecs::kTfsUnified);
+  };
+  if (requested_codec_id.empty()) {
+    return defaultFor(next_mode);
+  }
+  const bool is_standard_codec =
+      requested_codec_id == Domain::SpawnCodecs::kTfsUnified ||
+      requested_codec_id == Domain::SpawnCodecs::kCanarySplit;
+  if (next_mode != cur_profile.spawn_mode &&
+      requested_codec_id == cur_profile.spawn_codec_id && is_standard_codec) {
+    return defaultFor(next_mode);
+  }
+  return requested_codec_id;
+}
+
+} // namespace
 
 bool isSupported(const Domain::ChunkedMap &map) noexcept {
   return map.getFormatProfile().container_format ==
@@ -22,9 +49,19 @@ readMapMetadata(const Domain::ChunkedMap &map,
   summary.map_height = map.getHeight();
 
   const auto &ver = map.getVersion();
-  summary.otbm_version = ver.otbm_version;
+  const auto &profile = map.getFormatProfile();
+  summary.server_family = profile.server_family;
+  summary.otbm_version = profile.otbm_version;
   summary.items_major = ver.items_major_version;
   summary.items_minor = ver.items_minor_version;
+  summary.compress_gzip = profile.compress_gzip;
+  summary.use_attribute_map = profile.use_attribute_map;
+  summary.spawn_mode = profile.spawn_mode;
+  summary.spawn_codec_id = profile.spawn_codec_id;
+  summary.zone_system_id = profile.zone_system_id;
+  summary.fluid_mapping = profile.fluid_mapping;
+  summary.server_family_label =
+      std::string(Domain::serverFamilyDisplayName(profile.server_family));
 
   summary.client_version_name = std::format("Unknown (v{})", ver.client_version);
   if (registry) {
@@ -35,7 +72,6 @@ readMapMetadata(const Domain::ChunkedMap &map,
     }
   }
 
-  const auto &profile = map.getFormatProfile();
   summary.spawn_format_label = profile.usesSplitSpawns()
                                    ? "Split (-monster.xml + -npc.xml)"
                                    : "Unified (-spawn.xml)";
@@ -54,6 +90,8 @@ readMapMetadata(const Domain::ChunkedMap &map,
 
 MapPropertyEdit readMapProperties(const Domain::ChunkedMap &map) {
   const auto &descriptions = map.getDescriptions();
+  const auto &profile = map.getFormatProfile();
+  const auto &ver = map.getVersion();
   return MapPropertyEdit{
       .description = descriptions.empty() ? std::string{} : descriptions.front(),
       .house_file = map.getHouseFile(),
@@ -62,6 +100,16 @@ MapPropertyEdit readMapProperties(const Domain::ChunkedMap &map) {
       .npc_file = map.getNpcFile(),
       .zone_file = map.getZoneFile(),
       .waypoint_file = map.getWaypointFile(),
+      .server_family = profile.server_family,
+      .otbm_version = profile.otbm_version,
+      .compress_gzip = profile.compress_gzip,
+      .use_attribute_map = profile.use_attribute_map,
+      .spawn_mode = profile.spawn_mode,
+      .spawn_codec_id = profile.spawn_codec_id,
+      .zone_system_id = profile.zone_system_id,
+      .fluid_mapping = profile.fluid_mapping,
+      .items_major = ver.items_major_version,
+      .items_minor = ver.items_minor_version,
   };
 }
 
@@ -91,13 +139,50 @@ MapPropertyPlan planMapProperties(const Domain::ChunkedMap &map,
   plan.zone_file = edit.zone_file;
   plan.waypoint_file = edit.waypoint_file;
 
+  const auto &cur_profile = map.getFormatProfile();
+  Domain::MapFormatProfile next_profile = cur_profile;
+  next_profile.server_family = edit.server_family;
+  next_profile.otbm_version = edit.otbm_version;
+  next_profile.compress_gzip = edit.compress_gzip;
+  next_profile.use_attribute_map = edit.use_attribute_map;
+  next_profile.spawn_mode = edit.spawn_mode;
+  next_profile.spawn_codec_id =
+      resolveSpawnCodecId(cur_profile, edit.spawn_mode, edit.spawn_codec_id);
+  next_profile.zone_system_id = edit.zone_system_id;
+  next_profile.fluid_mapping = edit.fluid_mapping;
+
+  const bool format_changed =
+      next_profile.server_family != cur_profile.server_family ||
+      next_profile.otbm_version != cur_profile.otbm_version ||
+      next_profile.compress_gzip != cur_profile.compress_gzip ||
+      next_profile.use_attribute_map != cur_profile.use_attribute_map ||
+      next_profile.spawn_mode != cur_profile.spawn_mode ||
+      next_profile.spawn_codec_id != cur_profile.spawn_codec_id ||
+      next_profile.zone_system_id != cur_profile.zone_system_id ||
+      next_profile.fluid_mapping != cur_profile.fluid_mapping;
+  if (format_changed) {
+    next_profile.source = Domain::FormatDetectionSource::ExplicitUser;
+  }
+
+  plan.next_format_profile = std::move(next_profile);
+  plan.next_items_major = edit.items_major;
+  plan.next_items_minor = edit.items_minor;
+
+  const auto &cur_ver = map.getVersion();
+  const bool version_changed =
+      plan.next_items_major != cur_ver.items_major_version ||
+      plan.next_items_minor != cur_ver.items_minor_version ||
+      Domain::toRawOtbmVersion(plan.next_format_profile.otbm_version) !=
+          cur_ver.otbm_version;
+
   plan.has_changes = plan.next_descriptions != existing ||
                      plan.house_file != map.getHouseFile() ||
                      plan.spawn_file != map.getSpawnFile() ||
                      plan.monster_file != map.getMonsterFile() ||
                      plan.npc_file != map.getNpcFile() ||
                      plan.zone_file != map.getZoneFile() ||
-                     plan.waypoint_file != map.getWaypointFile();
+                     plan.waypoint_file != map.getWaypointFile() ||
+                     format_changed || version_changed;
   return plan;
 }
 
@@ -114,6 +199,8 @@ bool applyMapProperties(Domain::ChunkedMap &map,
     history->recordMapPropertiesBefore(&map);
   }
 
+  // Update map-level metadata and 3-axis format profile only; never mutates
+  // tile/item generic_attributes or opaque_attributes in memory.
   map.setDescriptions(plan.next_descriptions);
   map.setHouseFile(plan.house_file);
   map.setSpawnFile(plan.spawn_file);
@@ -121,6 +208,14 @@ bool applyMapProperties(Domain::ChunkedMap &map,
   map.setNpcFile(plan.npc_file);
   map.setZoneFile(plan.zone_file);
   map.setWaypointFile(plan.waypoint_file);
+  map.setFormatProfile(plan.next_format_profile);
+
+  auto next_ver = map.getVersion();
+  next_ver.otbm_version =
+      Domain::toRawOtbmVersion(plan.next_format_profile.otbm_version);
+  next_ver.items_major_version = plan.next_items_major;
+  next_ver.items_minor_version = plan.next_items_minor;
+  map.setVersion(next_ver);
   map.markChanged();
 
   if (history) {

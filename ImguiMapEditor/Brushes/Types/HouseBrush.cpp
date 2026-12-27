@@ -49,9 +49,14 @@ bool HouseBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
 
   const Domain::Position pos = tile->getPosition();
   const uint32_t oldHouseId = tile->getHouseId();
+  const bool hadConflictingFlags =
+      tile->hasFlag(Domain::TileFlag::NoPvp) ||
+      tile->hasFlag(Domain::TileFlag::PvpZone) ||
+      tile->hasFlag(Domain::TileFlag::Refresh);
   bool mutated = (oldHouseId != houseId_) ||
                  (tile->getHouseBrushId() != ctx.ownerBrushId) ||
-                 !tile->hasFlag(Domain::TileFlag::ProtectionZone);
+                 !tile->hasFlag(Domain::TileFlag::ProtectionZone) ||
+                 hadConflictingFlags;
   if (oldHouseId != 0 && oldHouseId != houseId_) {
     map.removeHouseTile(oldHouseId, pos);
   }
@@ -67,6 +72,12 @@ bool HouseBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
   tile->setHouseId(houseId_);
   tile->setHouseBrushId(ctx.ownerBrushId);
   tile->addFlag(Domain::TileFlag::ProtectionZone);
+  tile->setZoneBrushId(Domain::TileFlag::NoPvp, InvalidBrushId);
+  tile->setZoneBrushId(Domain::TileFlag::PvpZone, InvalidBrushId);
+  if (tile->hasFlag(Domain::TileFlag::Refresh)) {
+    tile->removeFlag(Domain::TileFlag::Refresh);
+  }
+  tile->setZoneBrushId(Domain::TileFlag::Refresh, InvalidBrushId);
 
   if (ctx.brushSettings && ctx.brushSettings->getHouseBrushRemoveItems()) {
     if (tile->removeItemsIf([&](const Domain::Item *item) {
@@ -158,6 +169,7 @@ bool HouseBrush::eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile,
     tile->setHouseId(0);
     tile->setHouseBrushId(InvalidBrushId);
     tile->removeFlag(Domain::TileFlag::ProtectionZone);
+    tile->setZoneBrushId(Domain::TileFlag::ProtectionZone, InvalidBrushId);
     modified = true;
   }
 

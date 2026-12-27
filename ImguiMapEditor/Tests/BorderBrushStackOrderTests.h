@@ -417,16 +417,16 @@ inline void testWallDoorAndMaterialSwapStackOrder() {
           "applyDoor morphing ord=2 wall to OnTop door must re-sort door+deco after prop");
 
   require(wallA->removeDoor(map, *tw), "removeDoor must succeed");
-  require(tileItemIds(tw) == (std::vector<uint16_t>{4793, 1025, 2406, 9999}),
-          "removeDoor morphing OnTop door back to ord=2 wall must restore wall+deco before prop");
+  require(tileItemIds(tw) == (std::vector<uint16_t>{4793, 1025, 9999, 2406}),
+          "removeDoor morphing OnTop door back to ord=2 wall keeps ord=0 deco in common tier (P2-03)");
 
   const auto swapPlan = Services::Map::planWallMaterialSwap(
       map, reg, pw, *wallB, 7u, false, 64);
   require(swapPlan.valid && swapPlan.diffs.size() == 1 && swapPlan.diffs[0].after,
           "WallMaterialSwap plan must succeed");
   require(tileItemIds(swapPlan.diffs[0].after.get()) ==
-              (std::vector<uint16_t>{4793, 9999, 1210, 2406}),
-          "WallMaterialSwap changing ord=2 wall to OnTop wall must re-sort with deco");
+              (std::vector<uint16_t>{4793, 9999, 2406, 1210}),
+          "WallMaterialSwap changing ord=2 wall to OnTop wall must preserve tier ordering");
 }
 
 inline void testBorderOnlyFloodFillStackOrder() {

@@ -3,7 +3,10 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
 #include "Domain/Creature.h"
+#include "Domain/FluidColorMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
@@ -364,6 +367,61 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
   require(tier_v5_plan.has_changes && !tier_v5_plan.update_tier &&
               tier_v5_plan.action_id == 4444u,
           "OTBM v5 weapon edit must ignore tier and apply AID cleanly");
+
+  // EffectiveFormatRules-driven capabilities across Canary/Crystal/TFS/SRV (P0-03/05/07)
+  const MapFormatProfile canary_attr_v5{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V5,
+      .use_attribute_map = true,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .fluid_mapping = FluidMapping::Canary,
+  };
+  const auto rules_canary_attr = resolveFormatRules(canary_attr_v5, nullptr, 4, 4);
+  const auto pod_canary_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, rules_canary_attr);
+  const auto sc_canary_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *soulcutter, wild_tile, &cat.store, rules_canary_attr);
+  require(pod_canary_v5.is_podium && !pod_canary_v5.podium_omitted_by_format &&
+              pod_canary_v5.podium_supports_look_type_ex &&
+              pod_canary_v5.default_podium_direction == 2u &&
+              pod_canary_v5.fluid_mapping == FluidMapping::Canary &&
+              sc_canary_v5.supports_tier && !sc_canary_v5.tier_omitted_by_format,
+          "Canary use_attribute_map=true unlocks Podium+LookTypeEx+South and Tier across V5");
+
+  MapFormatProfile crystal_strict = canary_attr_v5;
+  crystal_strict.use_attribute_map = false;
+  const auto pod_crystal = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, resolveFormatRules(crystal_strict, nullptr, 4, 4));
+  require(!pod_crystal.is_podium && pod_crystal.podium_omitted_by_format &&
+              !pod_crystal.podium_omitted_reason.empty() &&
+              !pod_crystal.podium_supports_look_type_ex &&
+              pod_crystal.default_podium_direction == 2u &&
+              pod_crystal.fluid_mapping == FluidMapping::Canary,
+          "Canary strict (Crystal) disables podium with explanation and keeps Canary fluid mapping");
+
+  ClientVersion tfs860;
+  tfs860.setVersion(860);
+  tfs860.setDataSource(ItemDataSource::OTB);
+  const MapFormatProfile tfs_prof{.server_family = ServerFamily::Tfs,
+                                  .otbm_version = OtbmVersion::V3,
+                                  .fluid_mapping = FluidMapping::Tfs};
+  const auto pod_tfs860 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, resolveFormatRules(tfs_prof, &tfs860, 3, 20));
+  require(!pod_tfs860.is_podium && pod_tfs860.podium_omitted_by_format &&
+              !pod_tfs860.podium_omitted_reason.empty() &&
+              !pod_tfs860.podium_supports_look_type_ex &&
+              pod_tfs860.default_podium_direction == 0u &&
+              pod_tfs860.fluid_mapping == FluidMapping::Tfs,
+          "TFS < 1097 disables podium with explanation and uses North/Tfs fluid mapping");
+
+  ChunkedMap canary_map;
+  canary_map.createNew(32, 32, 1525, toRawOtbmVersion(OtbmVersion::V6), 4, 4);
+  canary_map.setFormatProfile(canary_attr_v5);
+  const auto pod_from_map = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, canary_map);
+  require(pod_from_map.is_podium && pod_from_map.podium_supports_look_type_ex &&
+              pod_from_map.default_podium_direction == 2u,
+          "ChunkedMap overload resolves EffectiveFormatRules from map profile");
 }
 
 void testItemPlannerApplierAndEntityInvariants(
@@ -598,6 +656,67 @@ void testMapPropertyService() {
               !doc.redo().empty() &&
               otbm_map.getDescriptions()[0] == "Updated primary",
           "MapPropertiesDelta undo/redo");
+
+  // 3-axis format profile editing + Undo/Redo + non-destructive attribute preservation (P1-09)
+  ChunkedMap fmt_map;
+  fmt_map.createNew(256, 256, 1098);
+  MockDocumentSession fmt_doc(fmt_map);
+  Tile *attr_tile = fmt_map.getOrCreateTile({4, 4, 7});
+  auto attr_item = std::make_unique<Item>(2376);
+  attr_item->setGenericAttribute("custom_tag", std::string("keep-me"));
+  attr_item->addOpaqueAttribute(OpaqueTileAttribute{0x66u, {1u, 2u, 3u}});
+  attr_tile->addItemDirect(std::move(attr_item));
+
+  MapPropertyEdit fmt_edit = MapPropertyService::readMapProperties(fmt_map);
+  fmt_edit.server_family = ServerFamily::Canary;
+  fmt_edit.otbm_version = OtbmVersion::V6;
+  fmt_edit.compress_gzip = true;
+  fmt_edit.use_attribute_map = true;
+  fmt_edit.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  fmt_edit.zone_system_id = std::string(ZoneSystems::kCanary);
+  fmt_edit.fluid_mapping = FluidMapping::Canary;
+  fmt_edit.items_major = 4u;
+  fmt_edit.items_minor = 4u;
+
+  const auto fmt_plan = MapPropertyService::planMapProperties(fmt_map, fmt_edit);
+  require(fmt_plan.supported && fmt_plan.has_changes &&
+              MapPropertyService::applyMapProperties(fmt_doc, fmt_doc, fmt_plan),
+          "3-axis MapPropertyService edit must apply cleanly");
+
+  const auto meta = MapPropertyService::readMapMetadata(fmt_map);
+  const auto reread = MapPropertyService::readMapProperties(fmt_map);
+  require(fmt_map.isCompressed() && meta.server_family == ServerFamily::Canary &&
+              meta.otbm_version == OtbmVersion::V6 && meta.compress_gzip &&
+              meta.use_attribute_map && meta.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
+              meta.spawn_codec_id == SpawnCodecs::kCanarySplit &&
+              meta.zone_system_id == ZoneSystems::kCanary &&
+              meta.fluid_mapping == FluidMapping::Canary &&
+              meta.items_major == 4u && meta.items_minor == 4u &&
+              reread.compress_gzip && reread.use_attribute_map &&
+              reread.server_family == ServerFamily::Canary,
+          "readMapMetadata/readMapProperties must expose all 3-axis format fields");
+
+  // Switching server_family / use_attribute_map must never wipe item attributes in memory
+  MapPropertyEdit toggle_back = reread;
+  toggle_back.server_family = ServerFamily::Tfs;
+  toggle_back.use_attribute_map = false;
+  require(MapPropertyService::applyMapProperties(
+              fmt_doc, fmt_doc, MapPropertyService::planMapProperties(fmt_map, toggle_back)) &&
+              attr_tile->getItem(0)->hasGenericAttribute("custom_tag") &&
+              attr_tile->getItem(0)->hasOpaqueAttributes(),
+          "format edits must never wipe generic_attributes or opaque_attributes in memory");
+
+  require(!fmt_doc.undo().empty() &&
+              fmt_map.getFormatProfile().server_family == ServerFamily::Canary &&
+              fmt_map.getFormatProfile().use_attribute_map &&
+              !fmt_doc.undo().empty() && !fmt_map.isCompressed() &&
+              fmt_map.getFormatProfile().server_family == ServerFamily::Tfs &&
+              !fmt_map.getFormatProfile().use_attribute_map &&
+              !fmt_doc.redo().empty() && fmt_map.isCompressed() &&
+              fmt_map.getFormatProfile().server_family == ServerFamily::Canary &&
+              fmt_map.getFormatProfile().otbm_version == OtbmVersion::V6 &&
+              fmt_map.getVersion().items_major_version == 4u,
+          "3-axis MapPropertyService changes must round-trip Undo/Redo atomically");
 
   ChunkedMap sec_map;
   sec_map.createNew(64, 64, 760);

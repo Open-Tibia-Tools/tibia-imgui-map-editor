@@ -4,9 +4,12 @@
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Domain/ClientVersion.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
 #include "Domain/Tile.h"
 #include <algorithm>
@@ -86,12 +89,55 @@ resolveRotateVariants(const Domain::Item &item, const Domain::ItemType *type,
   return true;
 }
 
+[[nodiscard]] Domain::EffectiveFormatRules
+resolveRulesFromLegacyMapVersion(
+    const Domain::ChunkedMap::MapVersion &version) noexcept {
+  Domain::MapFormatProfile profile{};
+  const Domain::OtbmVersion otbm =
+      Domain::otbmVersionFromRaw(version.otbm_version);
+  profile.otbm_version = otbm;
+
+  const bool looks_canary =
+      otbm == Domain::OtbmVersion::V5 || otbm == Domain::OtbmVersion::V6 ||
+      version.items_major_version >= 4u ||
+      (version.items_major_version == 0u && version.items_minor_version == 0u &&
+       version.client_version >= 1200u);
+
+  if (looks_canary) {
+    profile.server_family = Domain::ServerFamily::Canary;
+    profile.fluid_mapping = Domain::FluidMapping::Canary;
+    // Without an explicit MapFormatProfile, V5 defaults to strict mode
+    // (matching legacy MapVersion-only callers), while V3/V4/V6 enable
+    // AttributeMap (128).
+    profile.use_attribute_map = (otbm != Domain::OtbmVersion::V5);
+    return Domain::resolveFormatRules(profile, nullptr,
+                                      version.items_major_version,
+                                      version.items_minor_version);
+  }
+
+  profile.server_family = Domain::ServerFamily::Tfs;
+  profile.fluid_mapping = Domain::FluidMapping::Tfs;
+  if (version.client_version > 0u) {
+    Domain::ClientVersion synthetic_client;
+    synthetic_client.setVersion(version.client_version);
+    synthetic_client.setDataSource(Domain::ItemDataSource::OTB);
+    synthetic_client.setOtbMajor(version.items_major_version);
+    synthetic_client.setOtbVersion(version.items_minor_version);
+    return Domain::resolveFormatRules(profile, &synthetic_client,
+                                      version.items_major_version,
+                                      version.items_minor_version);
+  }
+  return Domain::resolveFormatRules(profile, nullptr,
+                                    version.items_major_version,
+                                    version.items_minor_version);
+}
+
 } // namespace
 
 ItemPropertyCapabilities resolveItemCapabilities(
     const Domain::Item &item, const Domain::Tile *tile,
     const Domain::ItemDefinitionStore *store,
-    const Domain::ChunkedMap::MapVersion &version,
+    const Domain::EffectiveFormatRules &rules,
     const Brushes::BrushRegistry *brushes) {
   const Domain::ItemType *type = item.getType();
   if (!type && store) {
@@ -159,31 +205,72 @@ ItemPropertyCapabilities resolveItemCapabilities(
                             !item.getText().empty();
   caps.max_text_len = type != nullptr ? type->maxTextLen : 0u;
 
+  caps.fluid_mapping = rules.fluid_mapping;
+  caps.default_podium_direction = rules.default_podium_direction;
+  caps.podium_supports_look_type_ex = rules.podium_supports_look_type_ex;
+
   caps.classification = type != nullptr ? type->classification : 0u;
   const bool item_tier_eligible =
       (type != nullptr &&
        (type->classification > 0u || type->isWeapon() || type->isArmor())) ||
       item.getTier() > 0u;
-  const bool version_supports_tiers =
-      Domain::otbmSupportsClassificationTiers(version.items_major_version,
-                                              version.items_minor_version);
-  const bool otbm_supports_tier =
-      Domain::otbmSupportsNativeTier(version.otbm_version);
-  caps.supports_tier =
-      otbm_supports_tier && version_supports_tiers && item_tier_eligible;
+  const bool format_can_encode_tier =
+      rules.allowsItemAttr(Domain::ItemAttrMask::Tier) ||
+      (rules.encode_tier_in_attribute_map &&
+       rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap));
+  caps.supports_tier = rules.supports_classification_tiers &&
+                       format_can_encode_tier && item_tier_eligible;
   caps.tier_omitted_by_format =
-      !otbm_supports_tier && version_supports_tiers && item_tier_eligible;
+      item_tier_eligible && !caps.supports_tier &&
+      (rules.supports_classification_tiers ||
+       (rules.server_family == Domain::ServerFamily::Canary &&
+        !format_can_encode_tier));
 
   const bool raw_is_podium =
       (type != nullptr && type->isPodium()) || item.hasPodiumOutfit();
-  const bool otbm_omits_podium =
-      Domain::otbmOmitsPodiumOutfit(version.otbm_version);
-  caps.is_podium = raw_is_podium && !otbm_omits_podium;
-  caps.podium_omitted_by_format = raw_is_podium && otbm_omits_podium;
+  const bool format_supports_podium =
+      rules.podium_encoding != Domain::PodiumWireEncoding::None;
+  caps.is_podium = raw_is_podium && format_supports_podium;
+  caps.podium_omitted_by_format = raw_is_podium && !format_supports_podium;
+  if (caps.podium_omitted_by_format) {
+    if (rules.server_family == Domain::ServerFamily::Canary) {
+      caps.podium_omitted_reason =
+          "Podium outfit data requires AttributeMap (128), which is disabled "
+          "in strict Canary/Crystal mode.";
+    } else if (rules.server_family == Domain::ServerFamily::Srv) {
+      caps.podium_omitted_reason =
+          "Podium outfit data is not supported by SRV format.";
+    } else {
+      caps.podium_omitted_reason =
+          "Podium outfit data requires TFS client 10.97 or newer.";
+    }
+  }
 
   caps.rotate_variants = resolveRotateVariants(item, type, store);
 
   return caps;
+}
+
+ItemPropertyCapabilities resolveItemCapabilities(
+    const Domain::Item &item, const Domain::Tile *tile,
+    const Domain::ItemDefinitionStore *store, const Domain::ChunkedMap &map,
+    const Brushes::BrushRegistry *brushes,
+    const Domain::ClientVersion *client) {
+  const auto &version = map.getVersion();
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      map.getFormatProfile(), client, version.items_major_version,
+      version.items_minor_version);
+  return resolveItemCapabilities(item, tile, store, rules, brushes);
+}
+
+ItemPropertyCapabilities resolveItemCapabilities(
+    const Domain::Item &item, const Domain::Tile *tile,
+    const Domain::ItemDefinitionStore *store,
+    const Domain::ChunkedMap::MapVersion &version,
+    const Brushes::BrushRegistry *brushes) {
+  const Domain::EffectiveFormatRules rules =
+      resolveRulesFromLegacyMapVersion(version);
+  return resolveItemCapabilities(item, tile, store, rules, brushes);
 }
 
 std::string_view

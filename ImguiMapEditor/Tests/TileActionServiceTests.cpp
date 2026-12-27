@@ -84,30 +84,47 @@ void testBorderClassificationAndStackReorder(
   const Position mpos{20, 20, 7};
   Tile *mtile = map.getOrCreateTile(mpos);
   mtile->setGround(cat.makeItem(100));
-  mtile->addItem(cat.makeItem(101));                       // idx 0: border (flag)
-  mtile->addItemDirect(ItemFactory::create(102, nullptr)); // idx 1: border (registry)
-  mtile->addItem(cat.makeItem(900));                       // idx 2: chair
-  mtile->addItem(cat.makeItem(34082));                     // idx 3: sword
-  mtile->addItem(cat.makeItem(401));                       // idx 4: scroll
+  mtile->addItem(cat.makeItem(101));                       // idx 0: border A (bucket 1)
+  mtile->addItem(cat.makeItem(101));                       // idx 1: border B (bucket 1)
+  mtile->addItemDirect(ItemFactory::create(102, nullptr)); // idx 2: unknown/null type (bucket 3)
+  mtile->addItem(cat.makeItem(900));                       // idx 3: chair (bucket 3)
+  mtile->addItem(cat.makeItem(34082));                     // idx 4: sword (bucket 3)
+  mtile->addItem(cat.makeItem(401));                       // idx 5: scroll (bucket 3)
+  mtile->addItem(cat.makeItem(103));                       // idx 6: arch top (bucket 4)
 
   const uint64_t gnd_id = mtile->getGround()->getInstanceId();
   const uint64_t b0_id = mtile->getItem(0)->getInstanceId();
   const uint64_t b1_id = mtile->getItem(1)->getInstanceId();
-  const uint64_t chair_id = mtile->getItem(2)->getInstanceId();
-  const uint64_t sword_id = mtile->getItem(3)->getInstanceId();
-  const uint64_t scroll_id = mtile->getItem(4)->getInstanceId();
+  const uint64_t reg_b_id = mtile->getItem(2)->getInstanceId();
+  const uint64_t chair_id = mtile->getItem(3)->getInstanceId();
+  const uint64_t sword_id = mtile->getItem(4)->getInstanceId();
+  const uint64_t scroll_id = mtile->getItem(5)->getInstanceId();
+  const uint64_t top_id = mtile->getItem(6)->getInstanceId();
 
-  // Stack swap records ActionType::Reorder
+  // Same-bucket swap records ActionType::Reorder; cross-tier swap is blocked (P1-03)
   require(TileActionService::applyTileStackSwap(
-              doc, doc, TileActionService::planTileStackSwap(map, mpos, 2u, 3u))
+              doc, doc, TileActionService::planTileStackSwap(map, mpos, 3u, 4u))
                   .applied &&
-              mtile->getItem(2)->getInstanceId() == sword_id &&
+              mtile->getItem(3)->getInstanceId() == sword_id &&
               doc.getHistoryManager().getUndoActionType() == ActionType::Reorder &&
               !doc.undo().empty() &&
-              mtile->getItem(2)->getInstanceId() == chair_id,
-          "applyTileStackSwap must record ActionType::Reorder and undo cleanly");
+              mtile->getItem(3)->getInstanceId() == chair_id,
+          "same-tier applyTileStackSwap must record ActionType::Reorder and undo cleanly");
 
-  // Ground stays rejected; border items reorder freely
+  const auto bad_swap = TileActionService::planTileStackSwap(map, mpos, 0u, 3u);
+  require(!bad_swap.has_changes && bad_swap.blocked_by_stack_tier &&
+              !bad_swap.block_reason.empty() &&
+              !TileActionService::applyTileStackSwap(doc, doc, bad_swap).applied,
+          "cross-tier swap (border vs common) must be blocked with reason");
+  TileStackSwapPlan bypass_swap = bad_swap;
+  bypass_swap.blocked_by_stack_tier = false;
+  bypass_swap.has_changes = true;
+  bypass_swap.instance_id_a = b0_id;
+  bypass_swap.instance_id_b = chair_id;
+  require(!TileActionService::applyTileStackSwap(doc, doc, bypass_swap).applied,
+          "applyTileStackSwap must re-check stack tier invariant");
+
+  // Ground stays rejected; cross-tier moves blocked; same-tier moves succeed (P1-03)
   const auto gnd_plan =
       TileActionService::planTileStackMove(map, mpos, gnd_id, 2u);
   require(!gnd_plan.has_changes && gnd_plan.blocked_by_ground &&
@@ -115,51 +132,61 @@ void testBorderClassificationAndStackReorder(
               !TileActionService::applyTileStackMove(doc, doc, gnd_plan).applied,
           "planTileStackMove/applyTileStackMove must reject ground item");
 
-  const auto b0_plan = TileActionService::planTileStackMove(map, mpos, b0_id, 3u);
-  require(b0_plan.has_changes && !b0_plan.blocked_by_ground &&
-              b0_plan.from_index == 0u && b0_plan.target_index == 3u &&
-              TileActionService::applyTileStackMove(doc, doc, b0_plan).applied &&
+  const auto b0_cross = TileActionService::planTileStackMove(map, mpos, b0_id, 3u);
+  require(!b0_cross.has_changes && b0_cross.blocked_by_stack_tier &&
+              !b0_cross.block_reason.empty() &&
+              !TileActionService::applyTileStackMove(doc, doc, b0_cross).applied,
+          "border move into common tier must be blocked");
+  TileStackMovePlan bypass_move = b0_cross;
+  bypass_move.blocked_by_stack_tier = false;
+  bypass_move.has_changes = true;
+  require(!TileActionService::applyTileStackMove(doc, doc, bypass_move).applied,
+          "applyTileStackMove must re-check contiguous bucket span invariant");
+
+  const auto b0_same = TileActionService::planTileStackMove(map, mpos, b0_id, 1u);
+  require(b0_same.has_changes && !b0_same.blocked_by_stack_tier &&
+              TileActionService::applyTileStackMove(doc, doc, b0_same).applied &&
               doc.getHistoryManager().getUndoActionType() == ActionType::Reorder &&
               mtile->getItem(0)->getInstanceId() == b1_id &&
-              mtile->getItem(3)->getInstanceId() == b0_id &&
+              mtile->getItem(1)->getInstanceId() == b0_id &&
               !doc.undo().empty() &&
               mtile->getItem(0)->getInstanceId() == b0_id,
-          "flag border must move freely with ActionType::Reorder and undo in 1 step");
+          "border must reorder freely within border tier and undo in 1 step");
 
-  const auto b1_plan = TileActionService::planTileStackMove(map, mpos, b1_id, 4u);
-  require(b1_plan.has_changes && b1_plan.target_index == 4u &&
-              TileActionService::applyTileStackMove(doc, doc, b1_plan).applied &&
-              mtile->getItem(4)->getInstanceId() == b1_id &&
-              !doc.undo().empty() &&
-              mtile->getItem(1)->getInstanceId() == b1_id,
-          "registry border must move freely and undo cleanly");
+  // Common -> border (0) and Common -> OnTop (6) are blocked
+  require(TileActionService::planTileStackMove(map, mpos, scroll_id, 0u)
+              .blocked_by_stack_tier &&
+          TileActionService::planTileStackMove(map, mpos, scroll_id, 6u)
+              .blocked_by_stack_tier &&
+          TileActionService::planTileStackMove(map, mpos, top_id, 5u)
+              .blocked_by_stack_tier,
+          "moves crossing common/border/on-top boundaries must be blocked");
 
-  // Moving last item (idx 4) to target 0 moves past borders and syncs SelectionService
-  doc.getSelectionService().selectItem(&map, mpos, 3u);
+  // Moving scroll (idx 5) within common span [2..5] to idx 2 syncs SelectionService + Undo/Redo
   doc.getSelectionService().selectItem(&map, mpos, 4u);
+  doc.getSelectionService().selectItem(&map, mpos, 5u);
   const size_t notifies_before = doc.notifyCalls();
-  const auto top_plan =
-      TileActionService::planTileStackMove(map, mpos, scroll_id, 0u);
-  require(top_plan.has_changes && top_plan.from_index == 4u &&
-              top_plan.target_index == 0u &&
-              TileActionService::applyTileStackMove(doc, doc, top_plan).applied &&
+  const auto common_plan =
+      TileActionService::planTileStackMove(map, mpos, scroll_id, 2u);
+  require(common_plan.has_changes && !common_plan.blocked_by_stack_tier &&
+              common_plan.from_index == 5u && common_plan.target_index == 2u &&
+              TileActionService::applyTileStackMove(doc, doc, common_plan).applied &&
               doc.notifyCalls() == notifies_before + 1u &&
-              mtile->getItem(0)->getInstanceId() == scroll_id &&
-              mtile->getItem(1)->getInstanceId() == b0_id &&
-              mtile->getItem(2)->getInstanceId() == b1_id &&
-              mtile->getItem(3)->getInstanceId() == chair_id &&
-              mtile->getItem(4)->getInstanceId() == sword_id &&
-              doc.getSelectionService().isItemSelected(mpos, 0u) &&
-              doc.getSelectionService().isItemSelected(mpos, 4u) &&
-              !doc.getSelectionService().isItemSelected(mpos, 3u),
-          "applyTileStackMove must reorder items freely across borders and sync SelectionService");
+              mtile->getItem(2)->getInstanceId() == scroll_id &&
+              mtile->getItem(3)->getInstanceId() == reg_b_id &&
+              mtile->getItem(4)->getInstanceId() == chair_id &&
+              mtile->getItem(5)->getInstanceId() == sword_id &&
+              doc.getSelectionService().isItemSelected(mpos, 2u) &&
+              doc.getSelectionService().isItemSelected(mpos, 5u) &&
+              !doc.getSelectionService().isItemSelected(mpos, 4u),
+          "applyTileStackMove must reorder within common tier and sync SelectionService");
 
   require(!doc.undo().empty() &&
-              mtile->getItem(0)->getInstanceId() == b0_id &&
-              mtile->getItem(4)->getInstanceId() == scroll_id &&
+              mtile->getItem(2)->getInstanceId() == reg_b_id &&
+              mtile->getItem(5)->getInstanceId() == scroll_id &&
               !doc.redo().empty() &&
-              mtile->getItem(0)->getInstanceId() == scroll_id &&
-              mtile->getItem(4)->getInstanceId() == sword_id,
+              mtile->getItem(2)->getInstanceId() == scroll_id &&
+              mtile->getItem(5)->getInstanceId() == sword_id,
           "1-step Undo/Redo must round-trip tile stack move");
 
   require(TileActionService::planTileStackMove(map, mpos, 999999u, 2u)
@@ -229,6 +256,24 @@ void testRotateDoorSwitchFlagsDeleteAndSurvivingTarget(
                   .applied &&
               tile->hasFlag(TileFlag::ProtectionZone),
           "PZ toggle on");
+  // PvP zone mutual exclusion + owner brush ID clearing (P1-11)
+  tile->setZoneBrushId(TileFlag::ProtectionZone, 77u);
+  tile->addFlag(TileFlag::NoLogout);
+  const auto nopvp_plan = TileActionService::planTileFlagToggle(
+      map, pos, TileFlag::NoPvp, "NoPvP");
+  require(nopvp_plan.has_changes &&
+              Domain::hasFlag(nopvp_plan.resulting_flags, TileFlag::NoPvp) &&
+              Domain::hasFlag(nopvp_plan.resulting_flags, TileFlag::NoLogout) &&
+              !Domain::hasFlag(nopvp_plan.resulting_flags, TileFlag::ProtectionZone) &&
+              TileActionService::applyTileFlagToggle(doc, doc, nopvp_plan).applied &&
+              tile->hasFlag(TileFlag::NoPvp) &&
+              tile->hasFlag(TileFlag::NoLogout) &&
+              !tile->hasFlag(TileFlag::ProtectionZone) &&
+              tile->getZoneBrushId(TileFlag::ProtectionZone) == Core::InvalidBrushId &&
+              !doc.undo().empty() && tile->hasFlag(TileFlag::ProtectionZone) &&
+              !tile->hasFlag(TileFlag::NoPvp),
+          "NoPvp toggle must mutually exclude PZ, clear PZ brush ID, and preserve NoLogout");
+  tile->removeFlag(TileFlag::NoLogout);
   tile->setHouseId(1);
   require(TileActionService::planTileFlagToggle(map, pos,
                                                 TileFlag::ProtectionZone, "PZ")

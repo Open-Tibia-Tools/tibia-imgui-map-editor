@@ -84,9 +84,16 @@ bool WallDecorationBrush::applyToTile(Domain::Tile &tile,
       continue;
     }
 
-    tile.insertItem(index + 1, Types::createTypedItem(ctx, decorationId));
+    auto decoration = Types::createTypedItem(ctx, decorationId);
+    const Domain::Item *baseItem = item;
+    const Domain::Item *decorationPtr = decoration.get();
+    tile.insertAfterMaintainingTier(index, std::move(decoration));
     insertedAny = true;
-    ++index;
+    if (tile.getItem(index) != baseItem ||
+        (index + 1u < tile.getItemCount() &&
+         tile.getItem(index + 1u) == decorationPtr)) {
+      ++index;
+    }
   }
 
   if (removedExisting || insertedAny) {
