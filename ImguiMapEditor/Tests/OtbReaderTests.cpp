@@ -139,9 +139,9 @@ void testSyntheticOtbAttributes(const fs::path& dir) {
     b.writeEscapedBytes(csd.data(), csd.size());
 
     // Item 1: Name, Description, Light(0x24), MinimapColor(0x21), MaxReadChars(0x23),
-    //         StackOrder(0x2B), Classification(0x2E), LookThrough, followed by Speed(0x14)
+    //         StackOrder(0x2B), Classification(0x2E), Ammo, followed by Speed(0x14)
     b.beginNode(1u); // group = Ground
-    b.writeU32(OtbFlags::Unpassable | OtbFlags::LookThrough | OtbFlags::StackOrder);
+    b.writeU32(OtbFlags::Unpassable | OtbFlags::Ammo | OtbFlags::StackOrder);
     b.writeAttrU16(0x10u, 101u);                // ServerId
     b.writeAttrU16(0x11u, 202u);                // ClientId
     b.writeAttrString(0x12u, "magic sword");    // Name (raw len bytes, NOT u16-prefixed)
@@ -195,7 +195,7 @@ void testSyntheticOtbAttributes(const fs::path& dir) {
     const auto& i1 = res.items[0];
     require(i1.server_id == 101 && i1.client_id == 202, "Item 1 IDs mismatch");
     require(i1.group == ItemGroup::Ground, "Item 1 group mismatch");
-    require((i1.otb_flags & OtbFlags::LookThrough) != 0, "Item 1 LookThrough flag missing");
+    require((i1.otb_flags & OtbFlags::Ammo) != 0, "Item 1 Ammo flag missing");
     require(hasFlag(i1.flags, ItemFlag::Unpassable) && hasFlag(i1.flags, ItemFlag::AlwaysOnBottom),
             "Item 1 flags mismatch");
     require(i1.name == "magic sword" && i1.description == "a sharp blade",

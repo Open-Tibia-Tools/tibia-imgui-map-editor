@@ -59,9 +59,6 @@ namespace CanonicalFlags {
     // 10.50+ / extended additions
     constexpr uint8_t HAS_BONES = 0x27; // 39 (8 int16_t offsets: N/S/E/W x,y)
     constexpr uint8_t USABLE = 41;
-    constexpr uint8_t NPC_SALE_DATA = 42;
-    constexpr uint8_t CHANGER = 43;
-    constexpr uint8_t PODIUM = 44;
 
     // Special flags (high values to avoid collision)
     constexpr uint8_t FLOOR_CHANGE = 252;
@@ -153,7 +150,7 @@ namespace CanonicalFlags {
         FlagWireEntry{0x26, TOP_EFFECT},
     });
 
-    // Gen 3 (7.55 - 7.72): adds GROUND_BORDER (0x01), FORCE_USE=0x06, MULTI_USE=0x07, FLOOR_CHANGE=0x17
+    // Gen 3 (7.55 - 7.72): adds GROUND_BORDER (0x01), FORCE_USE=0x06, MULTI_USE=0x07, DONT_HIDE=0x16, FLOOR_CHANGE=0x17
     inline constexpr std::array<uint8_t, 256> FLAG_TABLE_GEN3 = buildFlagLookup(std::array{
         FlagWireEntry{0x00, GROUND},
         FlagWireEntry{0x01, GROUND_BORDER},
@@ -177,6 +174,7 @@ namespace CanonicalFlags {
         FlagWireEntry{0x13, HOOK_EAST},
         FlagWireEntry{0x14, ROTATABLE},
         FlagWireEntry{0x15, HAS_LIGHT},
+        FlagWireEntry{0x16, DONT_HIDE},
         FlagWireEntry{0x17, FLOOR_CHANGE},
         FlagWireEntry{0x18, HAS_OFFSET},
         FlagWireEntry{0x19, HAS_ELEVATION},

@@ -10,6 +10,7 @@
 #include "IO/SrvReader.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "Tests/ItemResolverParityTests.h"
 #include "Tests/ItemResolverPrecedenceFixtures.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/XmlClientDataFixture.h"
@@ -529,43 +530,7 @@ void testDatAndProtobufMetadataPropagation() {
   using ItemResolverPrecedenceTests::makeServer;
   using ItemResolverPrecedenceTests::resolveSingleOtbDat;
 
-  // 1) DatReaderBase CanonicalFlags::PODIUM -> DatItemFragment::is_podium
-  {
-    struct CanonicalDatReader final : IO::DatReaderBase {
-      std::pair<uint32_t, uint32_t> getVersionRange() const override { return {1098u, 1098u}; }
-      const char *getName() const override { return "CanonicalTest"; }
-    };
-
-    TestHarness::ScopedTempDir tmp("tme_dat_podium");
-    const auto datPath = tmp.path / "podium.dat";
-    {
-      std::vector<uint8_t> bytes;
-      auto u8 = [&](uint8_t v) { bytes.push_back(v); };
-      auto u16 = [&](uint16_t v) {
-        u8(static_cast<uint8_t>(v & 0xFFu));
-        u8(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-      };
-      auto u32 = [&](uint32_t v) {
-        for (int s = 0; s < 32; s += 8) u8(static_cast<uint8_t>((v >> s) & 0xFFu));
-      };
-      u32(0x12345678u);
-      u16(100u); u16(0u); u16(0u); u16(0u);
-      u8(IO::CanonicalFlags::PODIUM);
-      u8(IO::CanonicalFlags::LAST);
-      // Texture group: 1x1x1x1x1x1x1 + u16 sprite id 1
-      for (int i = 0; i < 7; ++i) u8(1u);
-      u16(1u);
-      std::ofstream out(datPath, std::ios::binary | std::ios::trunc);
-      out.write(reinterpret_cast<const char *>(bytes.data()),
-                static_cast<std::streamsize>(bytes.size()));
-    }
-    CanonicalDatReader reader;
-    const auto datRes = reader.read(datPath);
-    require(datRes.success && datRes.items.size() == 1 && datRes.items[0].is_podium,
-            "DatReaderBase must wire CanonicalFlags::PODIUM to DatItemFragment::is_podium");
-  }
-
-  // 2) ProtobufToDatConverter -> ItemDefinitionResolver::resolve propagation
+  // ProtobufToDatConverter -> ItemDefinitionResolver::resolve propagation
   auto makePbObj = [](uint32_t id, IO::ProtobufAppearanceFlags flags) {
     IO::ProtobufAppearance app;
     app.id = id;
@@ -714,6 +679,7 @@ int main() {
   try {
     std::cout << "Running ItemDatabaseResolver tests...\n";
     ItemResolverPrecedenceTests::runAll();
+    ItemResolverParityTests::runAll();
     testBorderAndWallHelpersUseResolvedFields();
     testProtobufAndDatOnlyStackOrders();
     testOtbDatDisjointTopOrder3AndLegacyFallback();

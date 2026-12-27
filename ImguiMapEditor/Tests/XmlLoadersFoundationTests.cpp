@@ -198,20 +198,18 @@ void testItemXmlReaderEdgeCasesAndFlags(const fs::path &tmp) {
             "  </item>"
             "</items>");
   const auto res = MapEditor::IO::ItemXmlReader::load(p);
-  require(res.success && res.items.size() == 7,
-          "ItemXmlReader 65535/swap/fromclientid count mismatch: " +
+  require(res.success && res.items.size() == 4,
+          "ItemXmlReader 65535/inverted-noop/fromclientid count mismatch: " +
               std::to_string(res.items.size()));
+  require(!res.warnings.empty(), "Inverted fromid/toid range must emit a warning");
   require(res.items[1].server_id == 65535, "toid=65535 must not overflow");
   require(res.items[0].maxTextLen == 120 &&
               res.items[0].slot_position == MapEditor::Domain::SlotPosition::Right &&
               res.items[0].force_use == true && res.items[0].useable == true &&
               res.items[0].full_tile == true && !res.items[0].armor.has_value(),
           "ItemXmlReader flags/maxtextlength/non-throwing parse mismatch");
-  require(res.items[2].server_id == 500 &&
-              res.items[2].slot_position == MapEditor::Domain::SlotPosition::Left,
-          "inverted range swap or left-hand failed");
-  require(res.items[5].server_id == 0 && res.items[5].client_id == 900 &&
-              res.items[5].useable == true,
+  require(res.items[2].server_id == 0 && res.items[2].client_id == 900 &&
+              res.items[2].useable == true,
           "fromclientid fragment mismatch");
 
   MapEditor::Domain::ItemType resolved;

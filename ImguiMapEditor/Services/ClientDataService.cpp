@@ -277,6 +277,19 @@ bool ClientDataService::loadItemData(
     spdlog::warn("Failed to load items.xml: {}", xml_result.error);
     return false;
   }
+  if (!xml_result.fluid_entries.empty()) {
+    std::vector<Domain::FluidXmlEntry> fluid_views;
+    fluid_views.reserve(xml_result.fluid_entries.size());
+    for (const auto &entry : xml_result.fluid_entries) {
+      fluid_views.push_back(Domain::FluidXmlEntry{
+          .id = entry.id,
+          .name = entry.name,
+      });
+    }
+    if (const auto detected = Domain::detectFluidMapping(fluid_views)) {
+      detected_fluid_mapping_ = *detected;
+    }
+  }
   size_t merged_count = 0;
   auto &items = item_store_.getItemTypes();
   for (const auto &xml_fragment : xml_result.items) {
@@ -294,19 +307,25 @@ bool ClientDataService::loadItemData(
     auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
     if (!item) continue;
     if (xml_fragment.server_id != 0 && xml_fragment.client_id.has_value()) {
-      const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
       const auto dat_it = client_item_fragment_index_.find(xml_fragment.client_id.value());
-      if (server_it != server_item_fragment_index_.end() &&
-          dat_it != client_item_fragment_index_.end()) {
-        auto server_fragment = server_item_fragments_[server_it->second];
-        server_fragment.client_id = xml_fragment.client_id.value();
+      if (dat_it != client_item_fragment_index_.end()) {
+        const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
+        if (server_it != server_item_fragment_index_.end()) {
+          auto server_fragment = server_item_fragments_[server_it->second];
+          server_fragment.client_id = xml_fragment.client_id.value();
 
-        IO::DatResult remap_dat;
-        remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
-        auto remapped = ItemDefinitionResolver::resolve(
-            data_source_, std::vector<IO::ServerItemFragment>{server_fragment}, remap_dat);
-        if (!remapped.empty()) {
-          *item = std::move(remapped.front());
+          IO::DatResult remap_dat;
+          remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
+          auto remapped = ItemDefinitionResolver::resolve(
+              data_source_, std::vector<IO::ServerItemFragment>{server_fragment}, remap_dat);
+          if (!remapped.empty()) {
+            *item = std::move(remapped.front());
+          }
+        } else if (data_source_ == Domain::ItemDataSource::Protobuf ||
+                   data_source_ == Domain::ItemDataSource::DAT) {
+          ItemDefinitionResolver::applyDatVisualsOnly(
+              *item, client_item_fragments_[dat_it->second],
+              DatVisualOverwriteMode::ReplaceVisuals);
         }
       }
     }
@@ -337,6 +356,7 @@ void ClientDataService::clear() {
   client_item_fragments_.clear();
   client_item_fragment_index_.clear();
   data_source_ = Domain::ItemDataSource::OTB;
+  detected_fluid_mapping_.reset();
   max_server_id_ = 0;
   max_client_id_ = 0;
 

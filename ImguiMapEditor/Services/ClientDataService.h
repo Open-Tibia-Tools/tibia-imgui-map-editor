@@ -1,6 +1,7 @@
 #pragma once
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/PreviewInteractionRules.h"
@@ -112,6 +113,9 @@ public:
     int getClientVersionNumber() const { return static_cast<int>(client_version_); }
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
     Domain::ItemDataSource getDataSource() const { return data_source_; }
+    [[nodiscard]] std::optional<Domain::FluidMapping> getDetectedFluidMapping() const noexcept {
+        return detected_fluid_mapping_;
+    }
     [[nodiscard]] uint64_t getCatalogEpoch() const noexcept { return catalog_epoch_; }
 
     const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
@@ -206,6 +210,7 @@ private:
     uint32_t max_client_id_ = 0;
     uint64_t catalog_epoch_ = 0;
     Domain::ItemDataSource data_source_ = Domain::ItemDataSource::OTB;
+    std::optional<Domain::FluidMapping> detected_fluid_mapping_;
 
     // Item type storage
     Domain::ItemDefinitionStore item_store_;

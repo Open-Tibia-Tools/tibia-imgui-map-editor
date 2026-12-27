@@ -38,7 +38,7 @@ namespace OtbFlags {
     inline constexpr uint32_t IsAnimation = 1u << 24;
     inline constexpr uint32_t FullGround = 1u << 25;
     inline constexpr uint32_t ForceUse = 1u << 26;
-    inline constexpr uint32_t LookThrough = 1u << 27;
+    inline constexpr uint32_t Ammo = 1u << 27;
 } // namespace OtbFlags
 
 /**

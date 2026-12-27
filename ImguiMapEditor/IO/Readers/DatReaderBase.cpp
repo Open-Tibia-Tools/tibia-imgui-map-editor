@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <array>
+#include <format>
 #include <ranges>
 #include <stdexcept>
 
@@ -12,8 +13,19 @@ namespace IO {
 
 using namespace CanonicalFlags;
 
-DatResult DatReaderBase::read(const std::filesystem::path& path, uint32_t expected_signature) {
+DatResult DatReaderBase::read(const std::filesystem::path& path,
+                              uint32_t expected_signature,
+                              bool strict_unknown_flags) {
     DatResult result;
+    const bool prev_strict = strict_unknown_flags_;
+    struct StrictRestoreGuard {
+        bool& target;
+        bool saved;
+        ~StrictRestoreGuard() { target = saved; }
+    } strict_guard{strict_unknown_flags_, prev_strict};
+    if (strict_unknown_flags) {
+        strict_unknown_flags_ = true;
+    }
 
     const std::string path_utf8 = Utils::fromUtf8Path(path);
     BinaryReader reader(path);
@@ -302,19 +314,6 @@ void DatReaderBase::readItemFlags(ClientItem& item, BinaryReader& reader) {
                 break;
             }
 
-            case NPC_SALE_DATA:
-                reader.readU16();
-                reader.readU16();
-                reader.readU16();
-                break;
-
-            case CHANGER:
-                break;
-
-            case PODIUM:
-                item.is_podium = true;
-                break;
-
             case USABLE:
                 item.usable = true;
                 break;
@@ -332,6 +331,11 @@ void DatReaderBase::readItemFlags(ClientItem& item, BinaryReader& reader) {
                 break;
 
             default:
+                if (strict_unknown_flags_) {
+                    throw std::runtime_error(std::format(
+                        "Unknown DAT flag 0x{:02X} (raw: 0x{:02X}) for item {}",
+                        flag, raw_flag, item.id));
+                }
                 spdlog::warn("Unknown flag 0x{:02X} (raw: 0x{:02X}) for item {}",
                              flag, raw_flag, item.id);
                 break;

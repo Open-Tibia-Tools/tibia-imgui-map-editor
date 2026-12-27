@@ -153,7 +153,6 @@ struct MemReader {
     case HAS_LIGHT: if (!r.skip(4u)) return false; break;
     case HAS_OFFSET: if (cfg.has_offset_payload && !r.skip(4u)) return false; break;
     case HAS_BONES: if (!r.skip(16u)) return false; break;
-    case NPC_SALE_DATA: if (!r.skip(6u)) return false; break;
     case MARKET_ITEM: {
       uint16_t len = 0;
       if (!r.skip(6u) || !r.readU16(len) || !r.skip(static_cast<size_t>(len) + 4u)) return false;
