@@ -55,6 +55,8 @@ struct ViewSettings {
   // === Preview ===
   bool show_ingame_box = false; // 15x11 floating preview window
   bool show_tooltips = true;
+  bool lifo_equal_top_order_hint =
+      false; // Approximate TFS 10.98 LIFO equal-top-order stacking in In-Game Preview
 
   // === Lighting Settings ===
   bool map_lighting_enabled = false;     // Enable lighting in main map viewport

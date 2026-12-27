@@ -16,6 +16,7 @@
 #include "Tests/PaletteModalDrainTests.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
+#include "UI/Core/Theme.h"
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "UI/Dialogs/EditTownDialog.h"
 #include "UI/Dialogs/NewMapDialog.h"
@@ -23,11 +24,13 @@
 #include "UI/Panels/NewMapPanel.h"
 #include "UI/Panels/Zones/CanaryZonePanelView.h"
 #include "UI/Panels/Zones/ZonePanelRegistry.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <imgui.h>
@@ -679,6 +682,51 @@ void testCanaryZonePanelRejectsDefaultName() {
           "Valid Canary zone name must create zone and close modal");
 }
 
+void testUiUtilsPatternAClusterHelpers() {
+  ScopedHeadlessImGui imgui(ImVec2(800.0f, 400.0f));
+  float w_min = 0.0f;
+  float w_wide = 0.0f;
+  float w_hidden_id = 0.0f;
+  float cursor_after_align = 0.0f;
+  float win_content_right = 0.0f;
+  bool accent_disabled_clicked = true;
+  bool neutral_disabled_clicked = true;
+  bool dismiss_disabled_clicked = true;
+
+  runImGuiFrame([&]() {
+    ImGui::SetNextWindowSize(ImVec2(520.0f, 180.0f), ImGuiCond_Always);
+    ImGui::Begin("##UiUtilsPatternATest");
+    w_min = UI::Utils::computeClusterButtonWidth({"OK", "Cancel"}, 96.0f, 16.0f);
+    w_wide = UI::Utils::computeClusterButtonWidth(
+        {"Save Converted Copy...", "Cancel"}, 96.0f, 16.0f);
+    w_hidden_id = UI::Utils::computeClusterButtonWidth(
+        {"OK##very_long_hidden_suffix_ignored", "Cancel"}, 96.0f, 16.0f);
+    win_content_right =
+        ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    UI::Utils::alignRightCluster(3u, w_min);
+    cursor_after_align = ImGui::GetCursorPosX();
+    const ImVec2 sz(w_min, ImGui::GetFrameHeight());
+    accent_disabled_clicked =
+        UI::Utils::renderAccentButton("Save", SemanticColors::INFO, sz, true);
+    ImGui::SameLine();
+    neutral_disabled_clicked = UI::Utils::renderNeutralButton("Apply", sz, true);
+    ImGui::SameLine();
+    dismiss_disabled_clicked =
+        UI::Utils::renderSubtleDismissButton("Cancel", sz, true);
+    ImGui::End();
+  });
+
+  const float expected_start =
+      win_content_right - (w_min * 3.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f);
+  require(w_min >= 96.0f && w_wide > w_min && w_hidden_id == w_min,
+          "computeClusterButtonWidth sizing or ##id stripping mismatch");
+  require(std::abs(cursor_after_align - expected_start) < 1.5f,
+          "alignRightCluster must right-align equal-width cluster");
+  require(!accent_disabled_clicked && !neutral_disabled_clicked &&
+              !dismiss_disabled_clicked,
+          "Disabled Pattern A helper buttons must return false");
+}
+
 } // namespace
 
 int main() {
@@ -689,6 +737,7 @@ int main() {
     testFluidMappingAndPodiumSectionParity();
     testEditTownDialogUint32Ids();
     testCanaryZonePanelRejectsDefaultName();
+    testUiUtilsPatternAClusterHelpers();
     std::cout << "FormatWidgetsUiTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

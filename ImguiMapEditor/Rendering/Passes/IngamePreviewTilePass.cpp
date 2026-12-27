@@ -386,6 +386,15 @@ void IngamePreviewTilePass::renderFloor(
                                    map.getVersion().items_major_version,
                                    map.getVersion().items_minor_version)
             .toRenderParityFlags();
+    const bool lifo_hint =
+        params.lifo_equal_top_order_hint ||
+        (view_settings_ ? view_settings_->lifo_equal_top_order_hint
+                        : preview_clean_settings_.lifo_equal_top_order_hint);
+    if (lifo_hint &&
+        map.getFormatProfile().server_family == Domain::ServerFamily::Tfs) {
+      active_parity_flags_.stack_quirks |=
+          Domain::StackOrderQuirks::LifoEqualTopOrderHint;
+    }
   }
   preview_item_renderer_.setRenderParityFlags(active_parity_flags_);
 

@@ -118,9 +118,16 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
   // pattern_x: 0=unhooked yellow (16), 1=hooked south cyan (17), 2=hooked east magenta (18)
   hangable_t.sprite_ids = {16, 17, 18};
 
+  Domain::ItemType splash_t{};
+  splash_t.server_id = 2016; splash_t.client_id = 2016;
+  splash_t.group = Domain::ItemGroup::Splash;
+  splash_t.pattern_x = 4; splash_t.pattern_y = 2;
+  // slot 0 = red (empty), slot 1 = blue (water)
+  splash_t.sprite_ids = {11, 12, 11, 11, 11, 11, 11, 11};
+
   cd.getItemTypes() = {ground_t, border_red, wall_blue, fluid_4x3, podium_t,
                        tantugly_raw, tantugly_remap, dep_ontop, anim_t,
-                       blocking_multi, wall_no_dat_hook, hangable_t};
+                       blocking_multi, wall_no_dat_hook, hangable_t, splash_t};
   cd.rebuildItemIndexes();
   cd.registerWallHookFallback(1050u, 1u); // south fallback via walls.xml
 
@@ -426,9 +433,100 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     const auto p_off = samplePx(px_off, 2 * 32 + 16, 2 * 32 + 16);
     require(p_off[0] == 240 && p_off[1] == 220 && p_off[2] == 40,
             "WallHookFallback=false must render unhooked yellow sprite (cached == dynamic)");
+
+    // Explicit MapRenderer::setUseWallHookFallback override must survive render()
+    // even when ViewSettings::use_wall_hook_fallback has the opposite value.
+    vs.use_wall_hook_fallback = true;
+    map_renderer.setUseWallHookFallback(false);
+    map_renderer.render(map, mr_state, 256, 256, {});
+    glFinish();
+    require(!map_renderer.getUseWallHookFallback() &&
+                !map_renderer.getTileRenderer().getUseWallHookFallback(),
+            "Explicit setUseWallHookFallback(false) was overwritten by ViewSettings in render()");
+    const uint64_t vk_override_off = Rendering::ChunkRenderingStrategy::computeViewKey(
+        vs, false, cd.getCatalogEpoch(), parity, false);
+    require(mr_state.chunk_cache.get(0, 0, 7)->view_key == vk_override_off,
+            "TerrainPass did not hash explicit setUseWallHookFallback(false) override");
+
+    vs.use_wall_hook_fallback = false;
+    map_renderer.setUseWallHookFallback(true);
+    map_renderer.render(map, mr_state, 256, 256, {});
+    glFinish();
+    require(map_renderer.getUseWallHookFallback() &&
+                map_renderer.getTileRenderer().getUseWallHookFallback(),
+            "Explicit setUseWallHookFallback(true) was overwritten by ViewSettings in render()");
+
+    // Clearing the override resumes tracking ViewSettings::use_wall_hook_fallback.
+    map_renderer.clearUseWallHookFallbackOverride();
+    map_renderer.render(map, mr_state, 256, 256, {});
+    glFinish();
+    require(!map_renderer.getUseWallHookFallback() &&
+                !map_renderer.getTileRenderer().getUseWallHookFallback(),
+            "clearUseWallHookFallbackOverride() must resume tracking ViewSettings");
   }
 
-  std::cout << "[PASS] VisualParityGlCases (P0-05, P0-07, P0-15, P1-03, P1-27, P2-01 cached==dynamic)\n";
+  // 5. TileRenderer clamp_empty_splash_to_water cached==dynamic parity across
+  //    both fast path (no creatures) and 4-stage creature-bearing diagonal path.
+  {
+    Domain::ChunkedMap map;
+    auto *fast_tile = map.getOrCreateTile(1, 1, 7);
+    fast_tile->emplaceGround(100, cd.getItemTypeByServerId(100));
+    auto sp1 = std::make_unique<Domain::Item>(2016, 0u);
+    sp1->setType(cd.getItemTypeByServerId(2016));
+    fast_tile->addItem(std::move(sp1));
+
+    auto *diag_splash_tile = map.getOrCreateTile(2, 3, 7);
+    diag_splash_tile->emplaceGround(100, cd.getItemTypeByServerId(100));
+    auto sp2 = std::make_unique<Domain::Item>(2016, 0u);
+    sp2->setType(cd.getItemTypeByServerId(2016));
+    diag_splash_tile->addItem(std::move(sp2));
+
+    auto *diag_creature_tile = map.getOrCreateTile(3, 2, 7);
+    diag_creature_tile->emplaceGround(100, cd.getItemTypeByServerId(100));
+    diag_creature_tile->setCreature(
+        std::make_unique<Domain::Creature>("DiagDummy", 60, 2, false));
+
+    Services::ViewSettings vs;
+    vs.show_creatures = true;
+    vs.animate_items = false;
+    vs.animate_creatures = false;
+    Rendering::TileRenderer tr(batch, sm, &cd, &vs);
+    Rendering::RenderState rstate(&cd);
+    const auto *chunk = map.getChunk(0, 0, 7);
+
+    // Crystal/strict Canary flags: ClampEmptySplashToWater enabled -> blue water (slot 1)
+    Domain::RenderParityFlags clamp_flags{};
+    clamp_flags.fluid_mapping = Domain::FluidMapping::Canary;
+    clamp_flags.stack_quirks = Domain::StackOrderQuirks::ClampEmptySplashToWater;
+    tr.setRenderParityFlags(clamp_flags);
+    const uint64_t vk_clamp = Rendering::ChunkRenderingStrategy::computeViewKey(
+        vs, false, 0, clamp_flags, true);
+    const auto px_clamp = renderPair(*chunk, tr, rstate, vk_clamp, {}, false, {});
+    const auto p_fast_clamp = samplePx(px_clamp, 1 * 32 + 16, 1 * 32 + 16);
+    const auto p_diag_clamp = samplePx(px_clamp, 2 * 32 + 16, 3 * 32 + 16);
+    require(p_fast_clamp[0] == 40 && p_fast_clamp[1] == 120 && p_fast_clamp[2] == 230,
+            "TileRenderer fast path must clamp empty splash to water when flag is set");
+    require(p_diag_clamp[0] == 40 && p_diag_clamp[1] == 120 && p_diag_clamp[2] == 230,
+            "TileRenderer diagonal path must clamp empty splash to water when flag is set");
+
+    // Standard flags (ClampEmptySplashToWater off): empty splash stays slot 0 (red)
+    Domain::RenderParityFlags no_clamp_flags{};
+    no_clamp_flags.fluid_mapping = Domain::FluidMapping::Canary;
+    tr.setRenderParityFlags(no_clamp_flags);
+    const uint64_t vk_no_clamp = Rendering::ChunkRenderingStrategy::computeViewKey(
+        vs, false, 0, no_clamp_flags, true);
+    require(vk_no_clamp != vk_clamp,
+            "ClampEmptySplashToWater flag change must invalidate computeViewKey");
+    const auto px_raw = renderPair(*chunk, tr, rstate, vk_no_clamp, {}, false, {});
+    const auto p_fast_raw = samplePx(px_raw, 1 * 32 + 16, 1 * 32 + 16);
+    const auto p_diag_raw = samplePx(px_raw, 2 * 32 + 16, 3 * 32 + 16);
+    require(p_fast_raw[0] == 200 && p_fast_raw[1] == 40 && p_fast_raw[2] == 40,
+            "TileRenderer fast path must keep empty splash slot 0 when clamp flag is off");
+    require(p_diag_raw[0] == 200 && p_diag_raw[1] == 40 && p_diag_raw[2] == 40,
+            "TileRenderer diagonal path must keep empty splash slot 0 when clamp flag is off");
+  }
+
+  std::cout << "[PASS] VisualParityGlCases (cached==dynamic, wall hook override, empty splash clamp)\n";
 }
 
 } // namespace VisualParityGlCases

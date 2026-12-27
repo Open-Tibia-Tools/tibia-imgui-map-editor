@@ -147,6 +147,7 @@ private:
     bool show_creatures = true;
     bool show_player = false;
     bool anim_creatures = true;
+    bool lifo_equal_top_order_hint = false;
     Domain::Position walking_tile{};
   };
 

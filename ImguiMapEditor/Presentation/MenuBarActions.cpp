@@ -337,6 +337,8 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_SHADE", &view_settings_.show_shade, SHOW_SHADE);
     bindToggle("GHOST_LOWER_FLOORS", &view_settings_.ghost_lower_floors, GHOST_LOWER);
     bindToggle("SHOW_WALL_OUTLINES", &view_settings_.show_wall_outline);
+    bindToggle("USE_WALL_HOOK_FALLBACK", &view_settings_.use_wall_hook_fallback);
+    bindToggle("INGAME_LIFO_TOP_ORDER_HINT", &view_settings_.lifo_equal_top_order_hint);
 
     // === Show ===
     bindToggle("SHOW_PREVIEW", &view_settings_.animate_items);
@@ -414,6 +416,26 @@ void MenuBar::registerActions() {
     bindCallback("WIN_SEARCH_RESULTS", on_show_search_results_, hasSession);
     bindToggle("WIN_INGAME_PREVIEW", &view_settings_.show_ingame_box, SHOW_INGAME_BOX);
     bindCallback("NEW_PALETTE", on_new_palette_);
+}
+
+bool MenuBar::isActionChecked(const std::string& action_id) const {
+    const auto it = actions_.find(action_id);
+    if (it == actions_.end() || !it->second.is_checked) {
+        return false;
+    }
+    return it->second.is_checked();
+}
+
+bool MenuBar::triggerAction(const std::string& action_id) {
+    const auto it = actions_.find(action_id);
+    if (it == actions_.end() || !it->second.execute) {
+        return false;
+    }
+    if (it->second.is_enabled && !it->second.is_enabled()) {
+        return false;
+    }
+    it->second.execute();
+    return true;
 }
 
 } // namespace Presentation

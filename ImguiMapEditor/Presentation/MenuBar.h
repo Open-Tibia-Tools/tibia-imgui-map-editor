@@ -130,6 +130,12 @@ public:
 
     Domain::SelectionSettings& getSelectionSettings() { return selection_settings_; }
 
+    [[nodiscard]] bool hasAction(const std::string& action_id) const noexcept {
+        return actions_.contains(action_id);
+    }
+    [[nodiscard]] bool isActionChecked(const std::string& action_id) const;
+    bool triggerAction(const std::string& action_id);
+
 private:
     struct MenuActionBinding {
         std::function<void()> execute;

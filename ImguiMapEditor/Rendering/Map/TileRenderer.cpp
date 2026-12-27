@@ -276,7 +276,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
 
   // ONTOP ITEM RENDERING - Per-tile immediate (OTClient parity: Tile::drawTop)
   // Routed through queueResolvedItem so invalid/deprecated checks, ColorFilter,
-  // locked-door highlights, and tooltips stay identical across all layers (P2-01).
+  // locked-door highlights, and tooltips stay identical across all layers.
   if (!on_top_item_cache_.empty()) {
     const ItemRenderer::ItemRenderParams on_top_params{
         .tile_has_hook_south = tile_hooks.hook_south,

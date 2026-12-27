@@ -221,7 +221,7 @@ void ItemRenderer::queueResolvedItem(
   }
 
   // Item is invalid if missing/unrenderable, malformed OTBM, or deprecated under
-  // active parity rules (P0-15: identical on cached & dynamic paths).
+  // active parity rules (identical on cached & dynamic paths).
   const bool is_invalid = isItemRenderInvalid(
       item, item_type, parity_flags_.disallow_deprecated_items);
   const bool is_sel = isSelected(entry.stack_index);
@@ -272,8 +272,8 @@ void ItemRenderer::queueResolvedItem(
       sprite_offset = Services::SECONDARY_SPRITE_OFFSET;
     }
 
-    // P1-29: groundless tiles with items are unwalkable on all servers; tag
-    // items on groundless tiles so Show Blocking highlights them cleanly.
+    // Groundless tiles with items are unwalkable on all servers; tag items on
+    // groundless tiles so Show Blocking highlights them cleanly.
     const bool is_blocking =
         item_type->isBlocking() ||
         (params.tile_meta && !params.tile_meta->has_ground &&
@@ -310,7 +310,7 @@ void ItemRenderer::queueAll(
     const Services::ViewSettings *view_settings,
     std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
     const ItemRenderParams &params) {
-  // PASS 1a: OnBottom order == 1 (borders/clips) — zero-allocation 2-pass (P1-03)
+  // PASS 1a: OnBottom order == 1 (borders/clips) - zero-allocation 2-pass
   for (const auto &entry : items) {
     if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop() &&
         entry.type->always_on_top_order == 1) {
@@ -321,7 +321,7 @@ void ItemRenderer::queueAll(
     }
   }
 
-  // PASS 1b: OnBottom order != 1 (walls/bottom) — zero-allocation 2-pass (P1-03)
+  // PASS 1b: OnBottom order != 1 (walls/bottom) - zero-allocation 2-pass
   for (const auto &entry : items) {
     if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop() &&
         entry.type->always_on_top_order != 1) {
