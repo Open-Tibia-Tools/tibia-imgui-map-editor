@@ -52,19 +52,6 @@ std::string readXmlRootName(const std::filesystem::path &path) {
   return false;
 }
 
-[[nodiscard]] Domain::FluidMapping
-defaultFluidForFamily(Domain::ServerFamily family) noexcept {
-  switch (family) {
-  case Domain::ServerFamily::Canary:
-    return Domain::FluidMapping::Canary;
-  case Domain::ServerFamily::Srv:
-    return Domain::FluidMapping::Srv;
-  case Domain::ServerFamily::Tfs:
-    return Domain::FluidMapping::Tfs;
-  }
-  return Domain::FluidMapping::Tfs;
-}
-
 } // namespace
 
 Domain::MapFormatProfile FormatDetectionResult::toProfile() const {
@@ -84,7 +71,7 @@ Domain::MapFormatProfile FormatDetectionResult::toProfile() const {
 
 Domain::SpawnStorageMode
 MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
-  // P0-08: Only trust a safe non-empty ExtSpawnNpcFile path (never an ignored unsafe path).
+  // Only trust a safe non-empty ExtSpawnNpcFile path (never an ignored unsafe path).
   const bool has_safe_npc =
       !input.header_npc_file.empty() && isSafeSidecarPath(input.header_npc_file);
   if (has_safe_npc) {
@@ -120,8 +107,8 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
     }
   }
 
-  // Tier 1 lock (P0-08): Non-V5/V6 map with safe ExtSpawnFile pointing to <spawns>
-  // and no safe ExtSpawnNpcFile locks Unified and FORBIDS disk probing for stray -npc.xml.
+  // Non-V5/V6 map with safe ExtSpawnFile pointing to <spawns> and no safe
+  // ExtSpawnNpcFile locks Unified and forbids disk probing for stray -npc.xml.
   const bool family_forbids_disk =
       input.server_family_hint.has_value() &&
       *input.server_family_hint != Domain::ServerFamily::Canary;
@@ -156,7 +143,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
 Domain::ZoneSystemId MapFormatDetector::detectZoneSystem(
     const ZoneCodecRegistry &registry, const ZoneProbeContext &ctx,
     std::vector<std::string> &warnings, std::string *out_sidecar_rel,
-    bool allow_canary_disk_probe) {
+    bool allow_disk_probe, const Domain::EffectiveFormatRules *rules) {
   ProbeConfidence best_conf = ProbeConfidence::None;
   const IZoneCodec *best_codec = nullptr;
   std::string best_sidecar;
@@ -170,13 +157,15 @@ Domain::ZoneSystemId MapFormatDetector::detectZoneSystem(
     if (conf == ProbeConfidence::None) {
       continue;
     }
-    if (conf == ProbeConfidence::SidecarAutoDetected &&
-        codec_ptr->systemId() == Domain::ZoneSystems::kCanary) {
-      if (!allow_canary_disk_probe) {
+    if (conf == ProbeConfidence::SidecarAutoDetected) {
+      if (!codec_ptr->allowsDiskAutoProbe()) {
         continue;
       }
-      // Tier 3 (P1-12): Only canonical *-zones.xml (never singular *-zone.xml).
-      if (!rel.empty() && !Utils::endsWithInsensitive(rel, "-zones.xml")) {
+      if (rules != nullptr) {
+        if (!codec_ptr->isAllowedBy(*rules)) {
+          continue;
+        }
+      } else if (!allow_disk_probe) {
         continue;
       }
     }
@@ -216,12 +205,7 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
   const auto &hdr = input.header;
   const uint32_t raw_ver =
       std::max(hdr.version.raw_version, hdr.version.otbm_version);
-  out.otbm_version = Domain::otbmVersionFromRaw(raw_ver);
-
   const bool is_gzip = hdr.is_compressed || hdr.version.is_compressed;
-  const bool is_v6 = (out.otbm_version == Domain::OtbmVersion::V6);
-  const bool is_v5 = (out.otbm_version == Domain::OtbmVersion::V5);
-  out.compress_gzip = is_gzip;
 
   const std::string header_spawn =
       !hdr.spawn_file.empty() ? hdr.spawn_file : hdr.version.spawn_file;
@@ -239,14 +223,6 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
   const bool has_safe_zone =
       !header_zone.empty() && isSafeSidecarPath(header_zone);
 
-  const bool header_has_dims =
-      hdr.success || hdr.version.width > 0 || hdr.version.height > 0;
-  const bool items_4_4 = (hdr.version.client_version_major == 4u &&
-                          hdr.version.client_version_minor == 4u);
-  const bool items_0_0 = header_has_dims &&
-                         hdr.version.client_version_major == 0u &&
-                         hdr.version.client_version_minor == 0u;
-
   const auto dir = input.otbm_path.parent_path();
   const std::string stem = fromUtf8Path(input.otbm_path.stem());
   std::string spawn_xml_root = Utils::toLowerAscii(input.detected_xml_root);
@@ -259,60 +235,38 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
        (isSplitSpawnFilename(header_spawn) || spawn_xml_root == "monsters" ||
         spawn_xml_root == "npcs"));
 
-  // ===== Tier 1: OTBM Binary Evidence =====
-  const bool tier1_canary_wire =
-      is_gzip || is_v6 || input.saw_attribute_map_128 ||
-      hdr.saw_canary_tile_zones || has_safe_npc || has_safe_zone || is_v5 ||
-      items_4_4 || items_0_0 || spawn_is_explicit_split;
+  const Domain::OtbmHeaderFacts facts{
+      .otbm_version = Domain::otbmVersionFromRaw(raw_ver),
+      .items_major = hdr.version.client_version_major,
+      .items_minor = hdr.version.client_version_minor,
+      .has_parsed_header =
+          hdr.success || hdr.version.width > 0 || hdr.version.height > 0,
+      .is_compressed = is_gzip,
+      .is_sec = false,
+      .saw_attribute_map_128 = input.saw_attribute_map_128,
+      .saw_canary_tile_zones = hdr.saw_canary_tile_zones,
+      .saw_tfs_tile_zones = hdr.saw_tfs_tile_zones,
+      .has_ext_spawn_npc_file = has_safe_npc,
+      .has_ext_zone_file = has_safe_zone,
+      .has_explicit_split_spawn = spawn_is_explicit_split,
+      .has_explicit_unified_spawn =
+          has_safe_spawn && !has_safe_npc && spawn_xml_root == "spawns",
+      .client_data_source = input.client_data_source,
+  };
+  const Domain::MapFormatProfile inferred =
+      Domain::inferHeaderFormatProfile(facts);
 
-  bool family_determined = false;
-  if (tier1_canary_wire) {
-    out.server_family = Domain::ServerFamily::Canary;
-    out.source = Domain::FormatDetectionSource::DetectedFromFile;
-    family_determined = true;
-    // Uncompressed Canary maps use AttributeMap (128); only GZIP maps (e.g.
-    // Crystal) default to strict 9-attr mode unless attr 128 or V6 is present.
-    out.use_attribute_map = is_v6 || input.saw_attribute_map_128 || !is_gzip;
-  } else if (hdr.saw_tfs_tile_zones) {
-    out.server_family = Domain::ServerFamily::Tfs;
-    out.source = Domain::FormatDetectionSource::DetectedFromFile;
-    out.disk_probing_forbidden = true;
-    family_determined = true;
-  } else if (has_safe_spawn && !has_safe_npc && spawn_xml_root == "spawns") {
-    // Safe ExtSpawnFile with root <spawns> and no ExtSpawnNpcFile locks TFS + Unified
-    // and FORBIDS disk probing for stray Canary -npc.xml / -zones.xml (P0-08).
-    out.server_family = Domain::ServerFamily::Tfs;
-    out.source = Domain::FormatDetectionSource::DetectedFromFile;
-    out.disk_probing_forbidden = true;
-    family_determined = true;
-  }
-
-  // ===== Tier 2: Client ItemDataSource + Detected FluidMapping =====
-  if (!family_determined) {
-    if (input.client_data_source.has_value()) {
-      out.server_family = Domain::inferServerFamily(*input.client_data_source);
-      out.source = Domain::FormatDetectionSource::InferredFromClient;
-      if (*input.client_data_source == Domain::ItemDataSource::Protobuf) {
-        out.use_attribute_map =
-            is_v6 || input.saw_attribute_map_128 || !is_gzip;
-      } else {
-        // OTB / SRV / DAT with zero Tier 1 Canary evidence: forbid Canary disk probing.
-        out.disk_probing_forbidden = true;
-      }
-    } else {
-      out.server_family = Domain::ServerFamily::Tfs;
-      out.source = Domain::FormatDetectionSource::InferredFromClient;
-      out.disk_probing_forbidden = true;
-    }
-  }
-
+  out.server_family = inferred.server_family;
+  out.source = inferred.source;
+  out.otbm_version = inferred.otbm_version;
+  out.compress_gzip = inferred.compress_gzip;
+  out.use_attribute_map = inferred.use_attribute_map;
+  out.disk_probing_forbidden =
+      (out.server_family != Domain::ServerFamily::Canary);
   out.fluid_mapping = input.detected_fluid_mapping.value_or(
-      defaultFluidForFamily(out.server_family));
+      Domain::defaultFluidForFamily(out.server_family));
 
-  // ===== Tier 3: Spawns & Zones (Canary disk probing only for Canary family) =====
-  const bool allow_canary_disk =
-      (out.server_family == Domain::ServerFamily::Canary) &&
-      !out.disk_probing_forbidden;
+  const bool allow_canary_disk = !out.disk_probing_forbidden;
 
   SpawnProbeInput spawn_in;
   spawn_in.otbm_path = input.otbm_path;
@@ -332,6 +286,9 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
           ? Domain::SpawnCodecs::kCanarySplit
           : Domain::SpawnCodecs::kTfsUnified);
 
+  const Domain::EffectiveFormatRules inferred_rules =
+      Domain::resolveFormatRules(inferred, nullptr, facts.items_major,
+                                 facts.items_minor);
   ZoneProbeContext zctx;
   zctx.otbm_path = input.otbm_path;
   zctx.stem = stem;
@@ -341,9 +298,9 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
   zctx.saw_tfs_tile_zones = hdr.saw_tfs_tile_zones;
   zctx.seen_custom_zone_systems = hdr.seen_custom_zone_systems;
   zctx.warnings = &out.warnings;
-  out.zone_system_id =
-      detectZoneSystem(registry, zctx, out.warnings,
-                       &out.detected_zone_sidecar_rel, allow_canary_disk);
+  out.zone_system_id = detectZoneSystem(
+      registry, zctx, out.warnings, &out.detected_zone_sidecar_rel,
+      allow_canary_disk, &inferred_rules);
 
   return out;
 }

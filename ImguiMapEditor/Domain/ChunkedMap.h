@@ -11,8 +11,10 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -289,7 +291,14 @@ public:
     return opaque_spawn_xml_;
   }
 
+  [[nodiscard]] uint64_t getInstanceId() const noexcept {
+    return instance_id_;
+  }
+
   // ========== Format Profile & Pluggable Zones ==========
+  using ZoneStoreFactory =
+      std::function<std::unique_ptr<IZoneStore>(std::string_view)>;
+
   [[nodiscard]] const MapFormatProfile &getFormatProfile() const noexcept {
     return format_profile_;
   }
@@ -303,7 +312,7 @@ public:
     return zone_store_.get();
   }
   void setZoneStore(std::unique_ptr<IZoneStore> store);
-  void ensureZoneStoreForProfile();
+  void ensureZoneStoreForProfile(const ZoneStoreFactory &factory = {});
   [[nodiscard]] CanaryZoneStore *getCanaryZoneStore() noexcept;
   [[nodiscard]] const CanaryZoneStore *getCanaryZoneStore() const noexcept;
   [[nodiscard]] TfsZoneStore *getTfsZoneStore() noexcept;
@@ -420,6 +429,7 @@ public:
   const Waypoint *getWaypointByName(const std::string &name) const;
 
 private:
+  [[nodiscard]] static uint64_t allocateInstanceId() noexcept;
   [[nodiscard]] uint32_t allocateTileEpoch() noexcept {
     if (next_tile_epoch_ == 0) {
       next_tile_epoch_ = 1;
@@ -428,6 +438,7 @@ private:
   }
   void rebuildWaypointLookup();
 
+  uint64_t instance_id_ = allocateInstanceId();
   std::array<ChunkedFloor, FLOOR_COUNT> floors_;
   uint32_t next_tile_epoch_ = 1;
 

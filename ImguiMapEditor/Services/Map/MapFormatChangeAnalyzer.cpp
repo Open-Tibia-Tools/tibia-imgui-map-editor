@@ -161,7 +161,7 @@ void appendAutoAdaptedImpacts(
   }
 
   if (proposed_profile.compress_gzip &&
-      next_rules.supports_gzip_warning_on_tfs) {
+      next_rules.warns_on_gzip_compression) {
     out.lossy_on_save.push_back(FormatChangeImpact{
         .category = FormatChangeImpactCategory::LossyOnSave,
         .code = "gzip_unsupported_tfs",

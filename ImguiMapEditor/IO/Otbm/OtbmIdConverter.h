@@ -1,6 +1,8 @@
 #pragma once
 
+#include "Domain/FormatRules.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -9,6 +11,7 @@ namespace Domain {
 class ItemDefinitionStore;
 }
 namespace IO {
+class ZoneCodecRegistry;
 
 /**
  * ID conversion mode
@@ -46,13 +49,17 @@ public:
      * @param output_path Destination OTBM file
      * @param direction Conversion direction (server->client or client->server)
      * @param client_data Client data for ID lookups
+     * @param zone_codecs Optional zone codec registry for tile-flag trailing bytes
+     * @param rules Optional explicit format rules overriding header inference
      * @return Conversion result with statistics
      */
     static OtbmConvertResult convert(
         const std::filesystem::path& input_path,
         const std::filesystem::path& output_path,
         ConversionDirection direction,
-        const Domain::ItemDefinitionStore* client_data
+        const Domain::ItemDefinitionStore* client_data,
+        const ZoneCodecRegistry* zone_codecs = nullptr,
+        const std::optional<Domain::EffectiveFormatRules>& rules = std::nullopt
     );
 };
 

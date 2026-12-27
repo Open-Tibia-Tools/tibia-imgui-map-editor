@@ -1,9 +1,11 @@
 #pragma once
 
+#include "Domain/BitmaskEnum.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/MapFormatProfile.h"
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,36 +52,7 @@ enum class ItemAttrMask : uint32_t {
           Count | Charges,
 };
 
-[[nodiscard]] constexpr ItemAttrMask operator|(ItemAttrMask a,
-                                               ItemAttrMask b) noexcept {
-  return static_cast<ItemAttrMask>(static_cast<uint32_t>(a) |
-                                   static_cast<uint32_t>(b));
-}
-
-[[nodiscard]] constexpr ItemAttrMask operator&(ItemAttrMask a,
-                                               ItemAttrMask b) noexcept {
-  return static_cast<ItemAttrMask>(static_cast<uint32_t>(a) &
-                                   static_cast<uint32_t>(b));
-}
-
-[[nodiscard]] constexpr ItemAttrMask operator~(ItemAttrMask a) noexcept {
-  return static_cast<ItemAttrMask>(~static_cast<uint32_t>(a));
-}
-
-constexpr ItemAttrMask &operator|=(ItemAttrMask &a, ItemAttrMask b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr ItemAttrMask &operator&=(ItemAttrMask &a, ItemAttrMask b) noexcept {
-  a = a & b;
-  return a;
-}
-
-[[nodiscard]] constexpr bool hasFlag(ItemAttrMask mask,
-                                     ItemAttrMask bit) noexcept {
-  return (static_cast<uint32_t>(mask) & static_cast<uint32_t>(bit)) != 0u;
-}
+template <> struct EnableBitmaskOperators<ItemAttrMask> : std::true_type {};
 
 enum class CustomAttrWireFormat : uint8_t { U8, U16, U32, StringU16 };
 
@@ -97,38 +70,7 @@ enum class HouseTilePolicy : uint8_t {
   DropFlagOnlyTiles = 1u << 3,
 };
 
-[[nodiscard]] constexpr HouseTilePolicy operator|(HouseTilePolicy a,
-                                                  HouseTilePolicy b) noexcept {
-  return static_cast<HouseTilePolicy>(static_cast<uint8_t>(a) |
-                                      static_cast<uint8_t>(b));
-}
-
-[[nodiscard]] constexpr HouseTilePolicy operator&(HouseTilePolicy a,
-                                                  HouseTilePolicy b) noexcept {
-  return static_cast<HouseTilePolicy>(static_cast<uint8_t>(a) &
-                                      static_cast<uint8_t>(b));
-}
-
-[[nodiscard]] constexpr HouseTilePolicy operator~(HouseTilePolicy a) noexcept {
-  return static_cast<HouseTilePolicy>(~static_cast<uint8_t>(a));
-}
-
-constexpr HouseTilePolicy &operator|=(HouseTilePolicy &a,
-                                      HouseTilePolicy b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr HouseTilePolicy &operator&=(HouseTilePolicy &a,
-                                      HouseTilePolicy b) noexcept {
-  a = a & b;
-  return a;
-}
-
-[[nodiscard]] constexpr bool hasFlag(HouseTilePolicy mask,
-                                     HouseTilePolicy bit) noexcept {
-  return (static_cast<uint8_t>(mask) & static_cast<uint8_t>(bit)) != 0u;
-}
+template <> struct EnableBitmaskOperators<HouseTilePolicy> : std::true_type {};
 
 enum class StackOrderQuirks : uint8_t {
   None = 0,
@@ -139,38 +81,7 @@ enum class StackOrderQuirks : uint8_t {
   ReserveLocalPlayerSlot = 1u << 4,
 };
 
-[[nodiscard]] constexpr StackOrderQuirks operator|(StackOrderQuirks a,
-                                                   StackOrderQuirks b) noexcept {
-  return static_cast<StackOrderQuirks>(static_cast<uint8_t>(a) |
-                                       static_cast<uint8_t>(b));
-}
-
-[[nodiscard]] constexpr StackOrderQuirks operator&(StackOrderQuirks a,
-                                                   StackOrderQuirks b) noexcept {
-  return static_cast<StackOrderQuirks>(static_cast<uint8_t>(a) &
-                                       static_cast<uint8_t>(b));
-}
-
-[[nodiscard]] constexpr StackOrderQuirks operator~(StackOrderQuirks a) noexcept {
-  return static_cast<StackOrderQuirks>(~static_cast<uint8_t>(a));
-}
-
-constexpr StackOrderQuirks &operator|=(StackOrderQuirks &a,
-                                       StackOrderQuirks b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr StackOrderQuirks &operator&=(StackOrderQuirks &a,
-                                       StackOrderQuirks b) noexcept {
-  a = a & b;
-  return a;
-}
-
-[[nodiscard]] constexpr bool hasFlag(StackOrderQuirks mask,
-                                     StackOrderQuirks bit) noexcept {
-  return (static_cast<uint8_t>(mask) & static_cast<uint8_t>(bit)) != 0u;
-}
+template <> struct EnableBitmaskOperators<StackOrderQuirks> : std::true_type {};
 
 struct RenderParityFlags {
   FluidMapping fluid_mapping = FluidMapping::Tfs;
@@ -199,7 +110,7 @@ struct EffectiveFormatRules {
   bool warn_items_major_below_3 = false;
   bool require_non_empty_map_data = true;
   bool require_waypoints_node_on_v3_plus = true;
-  bool supports_gzip_warning_on_tfs = true;
+  bool warns_on_gzip_compression = true;
   bool supports_v1_inline_count = false;
   bool supports_charges_u16 = true;
   uint32_t max_string_bytes = 65535;
@@ -237,6 +148,7 @@ struct EffectiveFormatRules {
       HouseTilePolicy::DisallowZeroTileHouses | HouseTilePolicy::DropMovables;
   StackOrderQuirks stack_quirks = StackOrderQuirks::LastDuplicateTileWins;
   bool warns_on_deprecated_items = true;
+  bool render_invalidates_deprecated_items = true;
   bool warns_on_deequip_transforms = false;
   bool hides_zero_client_id_items = false;
 
@@ -248,9 +160,70 @@ struct EffectiveFormatRules {
   [[nodiscard]] RenderParityFlags toRenderParityFlags() const noexcept;
 };
 
+// Pure structural facts extracted from an OTBM header / container for canonical
+// Canary vs TFS vs SRV profile inference.
+struct OtbmHeaderFacts {
+  OtbmVersion otbm_version = OtbmVersion::V3;
+  uint32_t items_major = 0;
+  uint32_t items_minor = 0;
+  bool has_parsed_header = false; // True when read from an OTBM file (treats items 0.0 as Canary)
+  bool is_compressed = false;
+  bool is_sec = false;
+  bool saw_attribute_map_128 = false;
+  bool saw_canary_tile_zones = false;
+  bool saw_tfs_tile_zones = false;
+  bool has_ext_spawn_npc_file = false;
+  bool has_ext_zone_file = false;
+  bool has_explicit_split_spawn = false;
+  bool has_explicit_unified_spawn = false;
+  std::optional<ItemDataSource> client_data_source;
+  uint32_t client_version = 0;
+};
+
+struct MapSummaryOptions {
+  uint32_t client_version_number = 0;
+  std::string_view client_label;
+  uint32_t items_major = 0;
+  uint32_t items_minor = 0;
+  std::string_view zone_display_name;
+  bool include_items_version = true;
+  bool include_spawns = true;
+  bool include_attr_map = true;
+  bool include_strict_attr_label = true;
+  bool include_zones = true;
+  bool include_compression = true;
+  bool include_uncompressed_label = true;
+};
+
 // Pure stateless domain resolvers (3-axis model: ServerFamily x ClientVersion x MapFormatProfile)
 [[nodiscard]] ServerFamily inferServerFamily(ItemDataSource source) noexcept;
+[[nodiscard]] FluidMapping defaultFluidForFamily(ServerFamily family) noexcept;
 [[nodiscard]] std::string_view serverFamilyDisplayName(ServerFamily family) noexcept;
+[[nodiscard]] std::string_view fluidMappingDisplayName(FluidMapping mapping) noexcept;
+[[nodiscard]] std::string_view spawnModeDisplayName(SpawnStorageMode mode) noexcept;
+[[nodiscard]] std::string zoneSystemDisplayName(
+    std::string_view zone_system_id,
+    std::string_view custom_display_name = {});
+[[nodiscard]] std::string formatClientVersionShort(uint32_t version_number);
+
+[[nodiscard]] std::string formatMapSummaryLine(
+    const MapFormatProfile &profile,
+    const MapSummaryOptions &options = {});
+
+[[nodiscard]] std::string formatMapSummaryLine(
+    const MapFormatProfile &profile,
+    uint32_t client_version_number,
+    uint32_t items_major,
+    uint32_t items_minor,
+    std::string_view zone_display_name = {});
+
+[[nodiscard]] std::string formatMapConciseSummary(
+    const MapFormatProfile &profile,
+    bool is_sec = false,
+    std::string_view zone_display_name = {});
+
+[[nodiscard]] MapFormatProfile
+inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept;
 
 [[nodiscard]] MapFormatProfile
 resolveDefaultMapFormatProfile(const ClientVersion &client) noexcept;

@@ -284,8 +284,8 @@ void testCanaryParityRulesAndAttributeMapSafety() {
     PodiumData pod;
     pod.look_type_ex = 206;
     item->setPodiumData(pod);
-    item->setGenericAttribute("aid", int64_t{70000});
-    item->setGenericAttribute("uid", int64_t{-1});
+    item->setActionId(static_cast<uint16_t>(70000)); item->setGenericAttribute("aid", int64_t{70000});
+    item->setUniqueId(static_cast<uint16_t>(-1)); item->setGenericAttribute("uid", int64_t{-1});
     item->setGenericAttribute("", std::string{"bad"});
     item->setGenericAttribute("__world.internal", int64_t{1});
     item->setGenericAttribute("name", int64_t{42});

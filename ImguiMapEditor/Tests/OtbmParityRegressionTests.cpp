@@ -8,6 +8,7 @@
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
+#include "OtbmHardeningTests.h"
 #include "OtbmParityRegressionHelpers.h"
 #include "OtbmParitySidecarTests.h"
 #include "OtbmWave2AParityTests.h"
@@ -370,6 +371,7 @@ int main() {
     OtbmParityTest::testW2AItemAttrMatrixAndCanaryPodium(tmp.path, store);
     OtbmParityTest::testW2ATileLayoutZonesAndSidecars(tmp.path, store);
     OtbmParityTest::testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(tmp.path);
+    OtbmHardeningTests::runAll(tmp.path, store);
     std::cout << "OtbmParityRegressionTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

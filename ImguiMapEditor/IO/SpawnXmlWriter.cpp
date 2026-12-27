@@ -1,21 +1,28 @@
 #include "SpawnXmlWriter.h"
 #include "Domain/FormatRules.h"
 #include "IO/Spawns/SpawnCodecRegistry.h"
+#include <optional>
 
 namespace MapEditor::IO {
 
 SpawnWriteResult SpawnXmlWriter::write(const std::filesystem::path &path,
                                        const Domain::ChunkedMap &map,
-                                       const SpawnWriteOptions &options) {
-  const auto registry = SpawnCodecRegistry::createDefault();
-  const ISpawnCodec *codec = nullptr;
-  if (options.filter == SpawnKindFilter::All) {
-    codec = registry.find(map.getFormatProfile().spawn_codec_id);
-    if (!codec || codec->storageMode() != Domain::SpawnStorageMode::Unified) {
-      codec = registry.find(Domain::SpawnCodecs::kTfsUnified);
-    }
-  } else {
-    codec = registry.find(Domain::SpawnCodecs::kCanarySplit);
+                                       const SpawnWriteOptions &options,
+                                       const SpawnCodecRegistry *registry) {
+  std::optional<SpawnCodecRegistry> default_registry;
+  const SpawnCodecRegistry &effective_registry =
+      registry ? *registry : default_registry.emplace(SpawnCodecRegistry::createDefault());
+  const Domain::SpawnStorageMode required_mode =
+      (options.filter == SpawnKindFilter::All)
+          ? Domain::SpawnStorageMode::Unified
+          : Domain::SpawnStorageMode::SplitMonsterNpc;
+  const ISpawnCodec *codec =
+      effective_registry.find(map.getFormatProfile().spawn_codec_id);
+  if (!codec || codec->storageMode() != required_mode) {
+    codec = effective_registry.find(
+        required_mode == Domain::SpawnStorageMode::Unified
+            ? Domain::SpawnCodecs::kTfsUnified
+            : Domain::SpawnCodecs::kCanarySplit);
   }
   if (!codec) {
     SpawnWriteResult res;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/BitmaskEnum.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -84,33 +85,7 @@ enum class ItemFlag : uint64_t {
   DualWielding = 1ULL << 44
 };
 
-[[nodiscard]] constexpr ItemFlag operator|(ItemFlag a, ItemFlag b) noexcept {
-  return static_cast<ItemFlag>(static_cast<uint64_t>(a) |
-                               static_cast<uint64_t>(b));
-}
-
-[[nodiscard]] constexpr ItemFlag operator&(ItemFlag a, ItemFlag b) noexcept {
-  return static_cast<ItemFlag>(static_cast<uint64_t>(a) &
-                               static_cast<uint64_t>(b));
-}
-
-[[nodiscard]] constexpr ItemFlag operator~(ItemFlag a) noexcept {
-  return static_cast<ItemFlag>(~static_cast<uint64_t>(a));
-}
-
-constexpr ItemFlag &operator|=(ItemFlag &a, ItemFlag b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr ItemFlag &operator&=(ItemFlag &a, ItemFlag b) noexcept {
-  a = a & b;
-  return a;
-}
-
-[[nodiscard]] constexpr bool hasFlag(ItemFlag flags, ItemFlag flag) noexcept {
-  return (static_cast<uint64_t>(flags) & static_cast<uint64_t>(flag)) != 0;
-}
+template <> struct EnableBitmaskOperators<ItemFlag> : std::true_type {};
 
 /**
  * Slot position flags (from items.json slotType)
@@ -133,29 +108,7 @@ enum class SlotPosition : uint16_t {
   Purse = 1 << 12
 };
 
-constexpr inline SlotPosition operator|(SlotPosition a, SlotPosition b) noexcept {
-  return static_cast<SlotPosition>(static_cast<uint16_t>(a) |
-                                   static_cast<uint16_t>(b));
-}
-
-constexpr inline SlotPosition operator&(SlotPosition a, SlotPosition b) noexcept {
-  return static_cast<SlotPosition>(static_cast<uint16_t>(a) &
-                                   static_cast<uint16_t>(b));
-}
-
-constexpr inline SlotPosition operator~(SlotPosition a) noexcept {
-  return static_cast<SlotPosition>(~static_cast<uint16_t>(a));
-}
-
-constexpr inline SlotPosition &operator|=(SlotPosition &a, SlotPosition b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr inline SlotPosition &operator&=(SlotPosition &a, SlotPosition b) noexcept {
-  a = a & b;
-  return a;
-}
+template <> struct EnableBitmaskOperators<SlotPosition> : std::true_type {};
 
 /**
  * Weapon types (from items.json / items.xml / Protobuf weaponType)
@@ -188,6 +141,18 @@ enum class ItemTypeEnum : uint8_t {
   Key,
   Podium,
   Rune
+};
+
+/**
+ * Special XML item classifications preserved on resolved item definitions.
+ */
+enum class SpecialItemType : uint8_t {
+  None = 0,
+  RewardChest,
+  Carpet,
+  Ladder,
+  Dummy,
+  MagicShieldPotion
 };
 
 /**
@@ -275,7 +240,8 @@ public:
   std::string market_name;
 
   // Writeable properties (RME-compatible from items.json)
-  uint16_t maxTextLen = 0; 
+  uint16_t maxTextLen = 0;
+  uint16_t write_once_item_id = 0;
   uint16_t rotateTo = 0;
 
   // Display and Stats
@@ -288,6 +254,8 @@ public:
   SlotPosition slot_position = SlotPosition::None;
   WeaponType weapon_type = WeaponType::None;
   ItemTypeEnum item_type = ItemTypeEnum::None;
+  SpecialItemType special_item_type = SpecialItemType::None;
+  std::string fluid_source;
 
   // Floor change details
   bool floor_change = false;
@@ -374,6 +342,24 @@ public:
   bool isBed() const { return item_type == ItemTypeEnum::Bed; }
   [[nodiscard]] bool isRune() const noexcept {
     return item_type == ItemTypeEnum::Rune;
+  }
+  [[nodiscard]] bool isRewardChest() const noexcept {
+    return special_item_type == SpecialItemType::RewardChest;
+  }
+  [[nodiscard]] bool isCarpet() const noexcept {
+    return special_item_type == SpecialItemType::Carpet;
+  }
+  [[nodiscard]] bool isLadder() const noexcept {
+    return special_item_type == SpecialItemType::Ladder;
+  }
+  [[nodiscard]] bool isDummy() const noexcept {
+    return special_item_type == SpecialItemType::Dummy;
+  }
+  [[nodiscard]] bool isMagicShieldPotion() const noexcept {
+    return special_item_type == SpecialItemType::MagicShieldPotion;
+  }
+  [[nodiscard]] bool hasFluidSource() const noexcept {
+    return !fluid_source.empty();
   }
   [[nodiscard]] bool hasSlotPosition(SlotPosition mask) const noexcept {
     return (slot_position & mask) != SlotPosition::None;

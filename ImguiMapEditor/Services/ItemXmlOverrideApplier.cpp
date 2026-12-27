@@ -73,10 +73,23 @@ void mergeXmlFloorChangeOverride(Domain::ItemType &item,
   if (xml.floor_change_west_ex.has_value()) item.floor_change_west_ex = *xml.floor_change_west_ex;
 }
 
-} // namespace
+[[nodiscard]] Domain::SpecialItemType mapSpecialItemType(
+    IO::XmlSpecialItemType special) noexcept {
+  switch (special) {
+    case IO::XmlSpecialItemType::None: return Domain::SpecialItemType::None;
+    case IO::XmlSpecialItemType::RewardChest:
+      return Domain::SpecialItemType::RewardChest;
+    case IO::XmlSpecialItemType::Carpet: return Domain::SpecialItemType::Carpet;
+    case IO::XmlSpecialItemType::Ladder: return Domain::SpecialItemType::Ladder;
+    case IO::XmlSpecialItemType::Dummy: return Domain::SpecialItemType::Dummy;
+    case IO::XmlSpecialItemType::MagicShieldPotion:
+      return Domain::SpecialItemType::MagicShieldPotion;
+  }
+  return Domain::SpecialItemType::None;
+}
 
-void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
-                                   const IO::XmlItemFragment &xml) {
+void applyIdentityAndClassification(Domain::ItemType &item,
+                                    const IO::XmlItemFragment &xml) {
   if (xml.client_id.has_value()) {
     item.client_id = *xml.client_id;
   }
@@ -86,9 +99,11 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
       item.group = ItemGroup::Container;
     }
   }
-  if (xml.special_item_type.has_value() &&
-      *xml.special_item_type == IO::XmlSpecialItemType::RewardChest) {
-    item.group = ItemGroup::Container;
+  if (xml.special_item_type.has_value()) {
+    item.special_item_type = mapSpecialItemType(*xml.special_item_type);
+    if (*xml.special_item_type == IO::XmlSpecialItemType::RewardChest) {
+      item.group = ItemGroup::Container;
+    }
   }
   if (xml.group.has_value()) {
     item.group = *xml.group;
@@ -105,27 +120,20 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
   if (xml.editor_suffix.has_value()) {
     item.editor_suffix = *xml.editor_suffix;
   }
-  if (xml.weight.has_value()) {
-    item.weight = *xml.weight;
+  if (xml.fluid_source.has_value()) {
+    item.fluid_source = *xml.fluid_source;
   }
-  if (xml.armor.has_value()) {
-    item.armor = *xml.armor;
-  }
-  if (xml.defense.has_value()) {
-    item.defense = *xml.defense;
-  }
-  if (xml.attack.has_value()) {
-    item.attack = *xml.attack;
-  }
-  if (xml.shootRange.has_value()) {
-    item.shootRange = *xml.shootRange;
-  }
-  if (xml.ammoType.has_value()) {
-    item.ammoType = *xml.ammoType;
-  }
-  if (xml.volume.has_value()) {
-    item.volume = *xml.volume;
-  }
+}
+
+void applyStatsAndText(Domain::ItemType &item,
+                       const IO::XmlItemFragment &xml) {
+  if (xml.weight.has_value()) item.weight = *xml.weight;
+  if (xml.armor.has_value()) item.armor = *xml.armor;
+  if (xml.defense.has_value()) item.defense = *xml.defense;
+  if (xml.attack.has_value()) item.attack = *xml.attack;
+  if (xml.shootRange.has_value()) item.shootRange = *xml.shootRange;
+  if (xml.ammoType.has_value()) item.ammoType = *xml.ammoType;
+  if (xml.volume.has_value()) item.volume = *xml.volume;
   if (xml.rotateTo.has_value()) {
     item.rotateTo = *xml.rotateTo;
     setFlag(item, ItemFlag::Rotatable, item.rotateTo != 0);
@@ -138,30 +146,25 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
   if (xml.can_read_text.has_value()) {
     setFlag(item, ItemFlag::CanReadText, *xml.can_read_text);
   }
-  if (xml.maxTextLen.has_value()) {
-    item.maxTextLen = *xml.maxTextLen;
+  if (xml.maxTextLen.has_value()) item.maxTextLen = *xml.maxTextLen;
+  if (xml.write_once_item_id.has_value()) {
+    item.write_once_item_id = *xml.write_once_item_id;
   }
   if (xml.allow_dist_read.has_value()) {
     setFlag(item, ItemFlag::AllowDistRead, *xml.allow_dist_read);
   }
-  if (xml.light_level.has_value()) {
-    item.light_level = *xml.light_level;
-  }
-  if (xml.light_color.has_value()) {
-    item.light_color = *xml.light_color;
-  }
-  if (xml.speed_bonus.has_value()) {
-    item.speed_bonus = *xml.speed_bonus;
-  }
-  if (xml.charges.has_value()) {
-    item.charges = *xml.charges;
-  }
+}
+
+void applyLightDecayAndEquipment(Domain::ItemType &item,
+                                 const IO::XmlItemFragment &xml) {
+  if (xml.light_level.has_value()) item.light_level = *xml.light_level;
+  if (xml.light_color.has_value()) item.light_color = *xml.light_color;
+  if (xml.speed_bonus.has_value()) item.speed_bonus = *xml.speed_bonus;
+  if (xml.charges.has_value()) item.charges = *xml.charges;
   if (xml.extra_chargeable.has_value()) {
     item.extra_chargeable = *xml.extra_chargeable;
   }
-  if (xml.classification.has_value()) {
-    item.classification = *xml.classification;
-  }
+  if (xml.classification.has_value()) item.classification = *xml.classification;
   if (xml.decayTo.has_value()) {
     if (*xml.decayTo < 0) {
       item.decayTo = 0;
@@ -175,18 +178,18 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
       }
     }
   }
-  if (xml.decayDuration.has_value()) {
-    item.decayDuration = *xml.decayDuration;
-  }
-  if (xml.stopDuration.has_value()) {
-    item.stopDuration = *xml.stopDuration;
-  }
+  if (xml.decayDuration.has_value()) item.decayDuration = *xml.decayDuration;
+  if (xml.stopDuration.has_value()) item.stopDuration = *xml.stopDuration;
   if (xml.transform_de_equip_to.has_value()) {
     item.transform_de_equip_to = *xml.transform_de_equip_to;
   }
-  if (xml.minimap_color.has_value()) {
-    item.minimap_color = *xml.minimap_color;
-  }
+  if (xml.minimap_color.has_value()) item.minimap_color = *xml.minimap_color;
+  if (xml.slot_position.has_value()) item.slot_position = *xml.slot_position;
+  if (xml.weapon_type.has_value()) item.weapon_type = *xml.weapon_type;
+}
+
+void applyBehaviorFlags(Domain::ItemType &item,
+                        const IO::XmlItemFragment &xml) {
   if (xml.is_moveable.has_value()) {
     setFlag(item, ItemFlag::Moveable, *xml.is_moveable);
   }
@@ -232,16 +235,19 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
     setFlag(item, ItemFlag::DualWielding, *xml.is_dual_wielding);
   }
   mergeXmlFloorChangeOverride(item, xml);
-
-  if (xml.slot_position.has_value()) {
-    item.slot_position = *xml.slot_position;
-  }
-  if (xml.weapon_type.has_value()) {
-    item.weapon_type = *xml.weapon_type;
-  }
   if (xml.is_corpse.has_value()) {
     setFlag(item, ItemFlag::Corpse, *xml.is_corpse);
   }
+}
+
+} // namespace
+
+void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
+                                   const IO::XmlItemFragment &xml) {
+  applyIdentityAndClassification(item, xml);
+  applyStatsAndText(item, xml);
+  applyLightDecayAndEquipment(item, xml);
+  applyBehaviorFlags(item, xml);
   if (marksLockedDoor(item)) {
     item.locked_door = true;
   }
