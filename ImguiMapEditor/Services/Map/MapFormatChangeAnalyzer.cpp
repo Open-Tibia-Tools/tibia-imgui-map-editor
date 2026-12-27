@@ -12,25 +12,15 @@
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
-#include "Services/ClientDataService.h"
 #include "Services/Map/MapParityRules.h"
 #include <format>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace MapEditor::Services {
 namespace {
-
-[[nodiscard]] std::string_view
-fluidMappingName(Domain::FluidMapping mapping) noexcept {
-  switch (mapping) {
-  case Domain::FluidMapping::Tfs:    return "TFS";
-  case Domain::FluidMapping::Canary: return "Canary";
-  case Domain::FluidMapping::Srv:    return "SRV";
-  }
-  return "TFS";
-}
 
 struct ItemScanContext {
   const Domain::ItemDefinitionStore *catalog = nullptr;
@@ -146,6 +136,7 @@ void appendAutoAdaptedImpacts(
     const Domain::MapFormatProfile &proposed_profile,
     const Domain::EffectiveFormatRules &next_rules, uint32_t cur_major,
     uint32_t cur_minor, uint32_t eff_next_major, uint32_t eff_next_minor,
+    bool cur_items_invalid_for_next, bool next_items_valid,
     bool split_to_unified, FormatChangeAnalysis &out) {
   if (out.otbm_version_changed) {
     out.auto_adapted.push_back(FormatChangeImpact{
@@ -160,17 +151,9 @@ void appendAutoAdaptedImpacts(
     });
   }
 
-  if (proposed_profile.compress_gzip &&
-      next_rules.warns_on_gzip_compression) {
-    out.lossy_on_save.push_back(FormatChangeImpact{
-        .category = FormatChangeImpactCategory::LossyOnSave,
-        .code = "gzip_unsupported_tfs",
-        .message = std::format(
-            "GZIP compression is enabled for {} family, which cannot load GZIP OTBM files.",
-            Domain::serverFamilyDisplayName(proposed_profile.server_family)),
-        .affected_count = 1u,
-    });
-  } else if (out.gzip_changed) {
+  const bool gzip_unsupported =
+      proposed_profile.compress_gzip && next_rules.warns_on_gzip_compression;
+  if (out.gzip_changed && !gzip_unsupported) {
     out.auto_adapted.push_back(FormatChangeImpact{
         .category = FormatChangeImpactCategory::AutoAdapted,
         .code = "gzip_toggle",
@@ -181,13 +164,9 @@ void appendAutoAdaptedImpacts(
     });
   }
 
-  const bool cur_items_invalid_for_next =
-      !next_rules.validateHeaderItems(cur_major, cur_minor,
-                                      next_rules.default_otbm_version);
-  const bool next_items_valid = next_rules.validateHeaderItems(
-      eff_next_major, eff_next_minor, next_rules.default_otbm_version);
-  if ((cur_items_invalid_for_next && next_items_valid) ||
-      (cur_major == 0u && cur_minor == 0u && eff_next_major > 0u)) {
+  if (next_items_valid &&
+      (cur_items_invalid_for_next ||
+       (cur_major == 0u && cur_minor == 0u && eff_next_major > 0u))) {
     out.header_items_upgraded = true;
     out.auto_adapted.push_back(FormatChangeImpact{
         .category = FormatChangeImpactCategory::AutoAdapted,
@@ -205,8 +184,8 @@ void appendAutoAdaptedImpacts(
         .code = "fluid_mapping",
         .message = std::format(
             "Fluid mapping changes from {} to {} ({} item(s) eligible for optional subtype remapping).",
-            fluidMappingName(current_profile.fluid_mapping),
-            fluidMappingName(proposed_profile.fluid_mapping),
+            Domain::fluidMappingDisplayName(current_profile.fluid_mapping),
+            Domain::fluidMappingDisplayName(proposed_profile.fluid_mapping),
             out.fluid_item_count),
         .affected_count = out.fluid_item_count,
     });
@@ -222,13 +201,12 @@ void appendAutoAdaptedImpacts(
   }
 }
 
-void appendLossyAndBlockerImpacts(
-    const Domain::ChunkedMap &map,
-    const Domain::MapFormatProfile &current_profile,
-    const Domain::MapFormatProfile &proposed_profile,
-    const Domain::EffectiveFormatRules &next_rules,
-    const Domain::MapFormatProfile *workspace_intent, bool split_to_unified,
-    FormatChangeAnalysis &out) {
+void appendLossyImpacts(const Domain::ChunkedMap &map,
+                        const Domain::MapFormatProfile &proposed_profile,
+                        const Domain::EffectiveFormatRules &next_rules,
+                        bool next_items_valid,
+                        const std::string &invalid_header_reason,
+                        bool split_to_unified, FormatChangeAnalysis &out) {
   auto pushLossy = [&](std::string code, std::string msg, size_t count) {
     out.lossy_on_save.push_back(FormatChangeImpact{
         .category = FormatChangeImpactCategory::LossyOnSave,
@@ -237,6 +215,28 @@ void appendLossyAndBlockerImpacts(
         .affected_count = count,
     });
   };
+
+  if (!next_items_valid) {
+    pushLossy("invalid_header_version",
+              !invalid_header_reason.empty()
+                  ? invalid_header_reason
+                  : std::format("Proposed OTBM v{} / items version is rejected by {}.",
+                                Domain::toDisplayOtbmVersion(
+                                    proposed_profile.otbm_version),
+                                Domain::serverFamilyDisplayName(
+                                    proposed_profile.server_family)),
+              1u);
+  }
+
+  if (proposed_profile.compress_gzip &&
+      next_rules.warns_on_gzip_compression) {
+    pushLossy(
+        "gzip_unsupported_tfs",
+        std::format(
+            "GZIP compression is enabled for {} family, which cannot load GZIP OTBM files.",
+            Domain::serverFamilyDisplayName(proposed_profile.server_family)),
+        1u);
+  }
 
   if (out.lossy_server_id_overflow_count > 0u) {
     pushLossy("lossy_server_id_overflow",
@@ -308,7 +308,12 @@ void appendLossyAndBlockerImpacts(
                   : std::string("Switching Split -> Unified spawns changes sidecars to single -spawn.xml (no weights/alternatives)."),
               out.lossy_split_spawn_creature_count);
   }
+}
 
+void appendBlockerImpacts(const Domain::MapFormatProfile &current_profile,
+                          const Domain::MapFormatProfile &proposed_profile,
+                          const Domain::MapFormatProfile *workspace_intent,
+                          FormatChangeAnalysis &out) {
   if (out.id_space_changed) {
     std::string msg = std::format(
         "Switching item ID space ({} -> {}) requires Save Converted Copy.",
@@ -360,12 +365,6 @@ FormatChangeAnalysis MapFormatChangeAnalyzer::analyze(
   const uint32_t cur_major = cur_ver.items_major_version;
   const uint32_t cur_minor = cur_ver.items_minor_version;
 
-  const Domain::ClientVersion *effective_client =
-      (client_version &&
-       Domain::inferServerFamily(client_version->getDataSource()) ==
-           proposed_profile.server_family)
-          ? client_version
-          : nullptr;
   const bool same_family =
       current_profile.server_family == proposed_profile.server_family;
   const uint32_t req_major =
@@ -377,7 +376,7 @@ FormatChangeAnalysis MapFormatChangeAnalyzer::analyze(
           : (same_family ? cur_minor : 0u);
 
   const Domain::EffectiveFormatRules next_rules = Domain::resolveFormatRules(
-      proposed_profile, effective_client, req_major, req_minor);
+      proposed_profile, client_version, req_major, req_minor);
 
   const uint32_t eff_next_major =
       req_major > 0u ? req_major : next_rules.default_items_major;
@@ -440,28 +439,23 @@ FormatChangeAnalysis MapFormatChangeAnalyzer::analyze(
     }
   });
 
+  const bool cur_items_invalid_for_next = !next_rules.validateHeaderItems(
+      cur_major, cur_minor, proposed_profile.otbm_version);
+  std::string invalid_header_reason;
+  const bool next_items_valid = next_rules.validateHeaderItems(
+      eff_next_major, eff_next_minor, proposed_profile.otbm_version,
+      &invalid_header_reason);
+
   appendAutoAdaptedImpacts(current_profile, proposed_profile, next_rules,
                            cur_major, cur_minor, eff_next_major, eff_next_minor,
+                           cur_items_invalid_for_next, next_items_valid,
                            split_to_unified, out);
-  appendLossyAndBlockerImpacts(map, current_profile, proposed_profile,
-                               next_rules, workspace_intent, split_to_unified,
-                               out);
+  appendLossyImpacts(map, proposed_profile, next_rules, next_items_valid,
+                     invalid_header_reason, split_to_unified, out);
+  appendBlockerImpacts(current_profile, proposed_profile, workspace_intent,
+                       out);
 
   return out;
-}
-
-FormatChangeAnalysis MapFormatChangeAnalyzer::analyze(
-    const Domain::ChunkedMap &map, const ClientDataService *client_data,
-    const Domain::MapFormatProfile &current_profile,
-    const Domain::MapFormatProfile &proposed_profile,
-    const Domain::ClientVersion *client_version,
-    const Domain::MapFormatProfile *workspace_intent,
-    uint32_t proposed_items_major, uint32_t proposed_items_minor) {
-  const Domain::ItemDefinitionStore *catalog =
-      client_data ? &client_data->getItemDefinitionStore() : nullptr;
-  return analyze(map, catalog, current_profile, proposed_profile,
-                 client_version, workspace_intent, proposed_items_major,
-                 proposed_items_minor);
 }
 
 } // namespace MapEditor::Services

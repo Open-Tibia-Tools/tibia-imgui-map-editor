@@ -2,8 +2,11 @@
 
 #include "Domain/FluidColorMap.h"
 #include "Domain/FormatRules.h"
+#include "Domain/Position.h"
 #include "Services/Map/MapParityTypes.h"
+#include <cstddef>
 #include <span>
+#include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -14,8 +17,6 @@ class HistoryManager;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-
-class ClientDataService;
 
 /**
  * Transactional, undoable 1-click repair collaborator for MapParityValidator.
@@ -31,13 +32,6 @@ public:
       const ParityIssue &issue,
       Domain::History::HistoryManager *history = nullptr);
 
-  static ParityFixResult fixIssue(
-      Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
-      const Domain::EffectiveFormatRules &rules,
-      const ParityIssue &issue,
-      Domain::History::HistoryManager *history = nullptr);
-
   static ParityFixResult fixAllSafe(
       Domain::ChunkedMap &map,
       const Domain::ItemDefinitionStore *catalog,
@@ -45,12 +39,27 @@ public:
       std::span<const ParityIssue> issues,
       Domain::History::HistoryManager *history = nullptr);
 
-  static ParityFixResult fixAllSafe(
+  /**
+   * Pure scan returning tile positions containing at least one fluid/splash
+   * item whose subtype changes when translating from_mapping -> to_mapping.
+   */
+  [[nodiscard]] static std::vector<Domain::Position>
+  collectFluidRemapPositions(const Domain::ChunkedMap &map,
+                             const Domain::ItemDefinitionStore *catalog,
+                             Domain::FluidMapping from_mapping,
+                             Domain::FluidMapping to_mapping);
+
+  /**
+   * Mutates fluid subtypes on the specified tile positions (marking modified
+   * tiles dirty). Callers own the HistoryManager transaction boundary.
+   */
+  static size_t remapFluidsOnPositions(
       Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
-      const Domain::EffectiveFormatRules &rules,
-      std::span<const ParityIssue> issues,
-      Domain::History::HistoryManager *history = nullptr);
+      const Domain::ItemDefinitionStore *catalog,
+      std::span<const Domain::Position> positions,
+      Domain::FluidMapping from_mapping,
+      Domain::FluidMapping to_mapping,
+      std::vector<Domain::Position> *out_affected = nullptr);
 
   /**
    * Undoable fluid subtype translator across FluidMapping dialects
@@ -59,13 +68,6 @@ public:
   static ParityFixResult remapFluidSubtypes(
       Domain::ChunkedMap &map,
       const Domain::ItemDefinitionStore *catalog,
-      Domain::FluidMapping from_mapping,
-      Domain::FluidMapping to_mapping,
-      Domain::History::HistoryManager *history = nullptr);
-
-  static ParityFixResult remapFluidSubtypes(
-      Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
       Domain::FluidMapping from_mapping,
       Domain::FluidMapping to_mapping,
       Domain::History::HistoryManager *history = nullptr);

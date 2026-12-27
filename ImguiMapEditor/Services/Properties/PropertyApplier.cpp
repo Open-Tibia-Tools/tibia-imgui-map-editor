@@ -62,6 +62,12 @@ PropertyApplyResult applyItemEdit(
         if (!PropertyPlanner::applyItemPlanToItem(*item, plan, item_store)) {
           return false;
         }
+        // Guarantee shadowed AttributeMap overflow keys are cleared whenever
+        // typed action_id / unique_id / charges / tier fields are committed.
+        item->eraseGenericAttribute("aid");
+        item->eraseGenericAttribute("uid");
+        item->eraseGenericAttribute("charges");
+        item->eraseGenericAttribute("tier");
         if (plan.update_server_id && plan.server_id != 0u) {
           refreshSelectionServerId(selection, *tile, item, plan.server_id);
         }

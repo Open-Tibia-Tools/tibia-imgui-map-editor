@@ -23,7 +23,7 @@ void checkItemIdentityAndCatalog(const Domain::Item &item,
                                  std::vector<ParityIssue> &out) {
   const uint32_t sid = item.getServerId();
 
-  // P1-04: Invalid / unregistered item ID or duplicate ground in Tile::items_
+  // Invalid / unregistered item ID or duplicate ground in Tile::items_
   if (item.isInvalidOtbmItem() || (catalog_available && type == nullptr)) {
     out.push_back(ParityIssue{
         .rule = ParityRuleId::InvalidItemId,
@@ -48,7 +48,7 @@ void checkItemIdentityAndCatalog(const Domain::Item &item,
     });
   }
 
-  // P0-15: ItemGroup::Deprecated under TFS / SRV
+  // ItemGroup::Deprecated under TFS / SRV
   if (rules.toRenderParityFlags().disallow_deprecated_items &&
       MapCleanupService::isItemDeprecated(type)) {
     out.push_back(ParityIssue{
@@ -63,8 +63,8 @@ void checkItemIdentityAndCatalog(const Domain::Item &item,
     });
   }
 
-  // P0-14: Server-dropped items on HOUSETILE (top-level stacked items)
-  if (is_house_tile && is_stacked_item && depth == 0u &&
+  // Server-dropped items on HOUSETILE (both ground-slot and top-level stacked items)
+  if (is_house_tile && depth == 0u &&
       MapCleanupService::isItemDroppedOnHouseTile(type, rules.house_policy)) {
     const char *reason = (type && type->isBed())          ? "bed"
                          : (type && type->isTrashHolder()) ? "trash holder"
@@ -81,7 +81,7 @@ void checkItemIdentityAndCatalog(const Domain::Item &item,
     });
   }
 
-  // P1-28: transformDeEquipTo & Canary strict clientId == 0
+  // transformDeEquipTo & Canary strict clientId == 0
   if (type != nullptr) {
     if (rules.warns_on_deequip_transforms && type->transform_de_equip_to != 0u) {
       out.push_back(ParityIssue{
@@ -217,6 +217,8 @@ void checkCanaryAttributeMapSafety(const Domain::Item &item,
       }
     }
 
+    inspectStringConstraints(key, "Item custom attribute key", rules, pos, sid,
+                             out);
     if (const auto *s = std::get_if<std::string>(&val)) {
       inspectStringConstraints(*s, "Item custom attribute", rules, pos, sid,
                                out);
@@ -545,7 +547,7 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
   const Domain::Position pos{tile.getX(), tile.getY(), floor};
   const bool is_house = tile.isHouseTile();
 
-  // P1-29: Flag-only tiles under Canary (flags/house with no ground and no items)
+  // Flag-only tiles under Canary (flags/house with no ground and no items)
   if (Domain::hasFlag(rules.house_policy,
                       Domain::HouseTilePolicy::DropFlagOnlyTiles) &&
       MapCleanupService::isFlagOnlyTile(tile)) {
@@ -559,7 +561,7 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
     });
   }
 
-  // P0-18: > 10 visible things (ground + items + creature)
+  // Tile visible thing cap (ground + items + creature)
   const size_t visible_things =
       (tile.hasGround() ? 1u : 0u) + tile.getItemCount() +
       (tile.hasCreature() ? 1u : 0u);
@@ -576,7 +578,7 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
     });
   }
 
-  // P0-11: Spawn time below family minimum
+  // Spawn time below family minimum
   if (const Domain::Creature *creature = tile.getCreature()) {
     if (creature->spawn_time < rules.min_spawn_time_sec) {
       out.push_back(ParityIssue{

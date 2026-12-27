@@ -442,6 +442,9 @@ void testFixAllSafeAndHistoryUndoRedo() {
           "Single-issue fixIssue(GZIP) failed");
   require(!single_hist.undo(&map, &catalog).empty() && map.getFormatProfile().compress_gzip,
           "Undo of single-issue fixIssue(GZIP) failed");
+  require(!single_hist.redo(&map, &catalog).empty() && !map.getFormatProfile().compress_gzip &&
+              !single_hist.undo(&map, &catalog).empty() && map.getFormatProfile().compress_gzip,
+          "Redo/Undo of single-issue fixIssue(GZIP) failed");
 
   HistoryManager history;
   const ParityFixResult fix_res =
@@ -516,6 +519,11 @@ void testFixAllSafeAndHistoryUndoRedo() {
     require(!v1hist.undo(&v1map, &catalog).empty() &&
                 v1map.getFormatProfile().otbm_version == OtbmVersion::V1,
             "Undo of V1 upgrade must restore V1");
+    require(!v1hist.redo(&v1map, &catalog).empty() &&
+                v1map.getFormatProfile().otbm_version == OtbmVersion::V3 &&
+                !v1hist.undo(&v1map, &catalog).empty() &&
+                v1map.getFormatProfile().otbm_version == OtbmVersion::V1,
+            "Redo/Undo of V1 upgrade must toggle V3/V1");
     MapFormatProfile srv_p = p;
     srv_p.server_family = ServerFamily::Srv;
     v1map.setFormatProfile(srv_p);
@@ -685,7 +693,6 @@ void testViewSettingsAndParityWarningOverlay() {
     overlay.render(dl, cam, &map, 7, true);
     require(overlay.getLastRenderedMarkerCount() == 2u && dl->VtxBuffer.Size > vtx_before,
             "Floor 7 viewport must draw exactly 2 markers");
-
     cam.zoom = 0.2f;
     overlay.render(dl, cam, &map, 7, true);
     require(overlay.getLastRenderedMarkerCount() == 2u, "Low-zoom LOD must render 2 markers");
@@ -693,14 +700,11 @@ void testViewSettingsAndParityWarningOverlay() {
     overlay.render(dl, cam, &map, 7, true);
     require(overlay.getLastRenderedMarkerCount() == 2u, "Medium-zoom LOD must render 2 markers");
     cam.zoom = 1.0f;
-
     overlay.render(dl, cam, &map, 7, false);
     require(overlay.getLastRenderedMarkerCount() == 0u, "Disabled toggle must draw 0");
-
     cam.floor = 6;
     overlay.render(dl, cam, &map, 6, true);
     require(overlay.getLastRenderedMarkerCount() == 1u, "Floor 6 must draw 1 marker");
-
     ChunkedMap other_map;
     other_map.createNew(32, 32, 1098);
     overlay.render(dl, cam, &other_map, 6, true);
@@ -719,11 +723,7 @@ void testViewSettingsAndParityWarningOverlay() {
     rvs.show_parity_warnings = true;
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     const int vtx_before = dl->VtxBuffer.Size;
-    UI::WorldOverlayRequest req;
-    req.drawList = dl;
-    req.camera = &cam;
-    req.map = &map;
-    req.viewSettings = &rvs;
+    UI::WorldOverlayRequest req{.drawList = dl, .camera = &cam, .map = &map, .viewSettings = &rvs};
     mgr.renderWorldOverlays(req);
     require(dl->VtxBuffer.Size > vtx_before, "OverlayManager must render ParityWarningOverlay");
   });

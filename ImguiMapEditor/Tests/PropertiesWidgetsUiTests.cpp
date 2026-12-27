@@ -131,10 +131,19 @@ void testItemCreatureSpawnWidgetsAndSectionLayout() {
 
   ChunkedMap map_v4, map_v5;
   map_v4.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
+  map_v4.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V4,
+      .use_attribute_map = true,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .fluid_mapping = FluidMapping::Canary});
   map_v5.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   map_v5.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
       .otbm_version = OtbmVersion::V5,
-      .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .use_attribute_map = false,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .fluid_mapping = FluidMapping::Canary});
   Tile *tile = map_v4.getOrCreateTile({10, 10, 7});
   tile->setHouseId(1u);
   tile->setGround(fx.makeItem(100));
@@ -175,7 +184,7 @@ void testItemCreatureSpawnWidgetsAndSectionLayout() {
                           const char *tag,
                           ImVec2 win_sz = ImVec2(360.0f, 520.0f)) {
     const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(
-        it, tile, &fx.cd.getItemDefinitionStore(), m.getVersion(), &reg);
+        it, tile, &fx.cd.getItemDefinitionStore(), m, &reg);
     ItemPropertyEdit ed = PropertyPlanner::readItemProperties(it);
     float h = 0.0f;
     runImGuiFrame([&]() {
@@ -526,10 +535,10 @@ void testPropertiesAndContainerGridSlotStyleIntegration() {
       float total_h = 0.0f;
       const Item &chair = *tile->getItem(1);
       const auto chair_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-          chair, tile, &fx.cd.getItemDefinitionStore(), map.getVersion());
+          chair, tile, &fx.cd.getItemDefinitionStore(), map);
       ItemPropertyEdit chair_edit = PropertyPlanner::readItemProperties(chair);
       const auto bp_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-          *bp_ptr, tile, &fx.cd.getItemDefinitionStore(), map.getVersion());
+          *bp_ptr, tile, &fx.cd.getItemDefinitionStore(), map);
       const Creature &cr = *tile->getCreature();
       CreaturePropertyEdit cr_edit = PropertyPlanner::readCreatureProperties(cr);
       const Spawn &sp = *tile->getSpawn();

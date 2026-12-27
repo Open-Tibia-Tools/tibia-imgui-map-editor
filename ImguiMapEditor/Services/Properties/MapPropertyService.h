@@ -5,17 +5,25 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class ItemDefinitionStore;
 namespace History {
 class HistoryManager;
 } // namespace History
 } // namespace MapEditor::Domain
+
+namespace MapEditor::IO {
+class ZoneCodecRegistry;
+} // namespace MapEditor::IO
 
 namespace MapEditor::Services {
 class ClientVersionRegistry;
@@ -58,6 +66,29 @@ struct MapPropertyPlan {
   uint32_t next_items_minor = 0;
 };
 
+struct FluidRemapRequest {
+  const Domain::ItemDefinitionStore *catalog = nullptr;
+  Domain::FluidMapping from = Domain::FluidMapping::Tfs;
+  Domain::FluidMapping to = Domain::FluidMapping::Tfs;
+
+  [[nodiscard]] bool isActive() const noexcept { return from != to; }
+};
+
+struct MapPropertyApplyOptions {
+  std::optional<FluidRemapRequest> fluid_remap;
+  const IO::ZoneCodecRegistry *zone_codecs = nullptr;
+};
+
+struct MapPropertyApplyResult {
+  bool properties_applied = false;
+  size_t fluid_items_remapped = 0;
+  std::vector<Domain::Position> affected_positions;
+
+  [[nodiscard]] bool anyChanged() const noexcept {
+    return properties_applied || fluid_items_remapped > 0u;
+  }
+};
+
 namespace MapPropertyService {
 
 /**
@@ -81,15 +112,31 @@ readMapMetadata(const Domain::ChunkedMap &map,
 
 /**
  * Atomic Apply (pure map + optional HistoryManager): records MapPropertiesDelta
- * when changed, skips history on no-op or unsupported format.
+ * and optional fluid subtype remapping inside ONE single HistoryManager
+ * operation so a single Undo reverts both and a single Redo reapplies both.
+ */
+[[nodiscard]] MapPropertyApplyResult applyMapProperties(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    const MapPropertyPlan &plan, const MapPropertyApplyOptions &options);
+
+/**
+ * Atomic Apply (session views + options): commits map properties and optional
+ * fluid subtype remapping in one undo entry, marks document modified, and
+ * notifies mutated tile positions.
+ */
+[[nodiscard]] MapPropertyApplyResult applyMapProperties(
+    Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
+    const MapPropertyPlan &plan, const MapPropertyApplyOptions &options);
+
+/**
+ * Convenience Apply (pure map + optional HistoryManager, no fluid remap).
  */
 [[nodiscard]] bool applyMapProperties(Domain::ChunkedMap &map,
                                       Domain::History::HistoryManager *history,
                                       const MapPropertyPlan &plan);
 
 /**
- * Atomic Apply (session views): applies via MapPropertiesDelta and calls
- * document.setModified(true) when changes were committed.
+ * Convenience Apply (session views, no fluid remap).
  */
 [[nodiscard]] bool applyMapProperties(Core::IMapDocumentView &document,
                                       Core::ISessionHistoryView &history_view,

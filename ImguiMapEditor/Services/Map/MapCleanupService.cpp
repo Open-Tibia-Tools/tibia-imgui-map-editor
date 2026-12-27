@@ -5,6 +5,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/IZoneStore.h"
+#include "Services/Map/ContainerCleanupUtils.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
 #include <unordered_map>
@@ -15,35 +16,6 @@ namespace MapEditor {
 namespace Services {
 
 namespace {
-
-template <typename Predicate>
-size_t removeMatchingContainerChildren(Domain::Item& container,
-                                       const Predicate& should_remove,
-                                       uint16_t depth = 0u) {
-    constexpr uint16_t kMaxDepth = 128u;
-    if (depth >= kMaxDepth || !container.isContainer()) {
-        return 0u;
-    }
-    size_t removed = 0u;
-    auto& children = container.mutableContainerItems();
-    for (size_t i = children.size(); i > 0u; --i) {
-        const size_t idx = i - 1u;
-        Domain::Item* child = children[idx].get();
-        if (!child) {
-            children.erase(children.begin() + static_cast<ptrdiff_t>(idx));
-            ++removed;
-            continue;
-        }
-        if (should_remove(*child)) {
-            children.erase(children.begin() + static_cast<ptrdiff_t>(idx));
-            ++removed;
-        } else if (child->isContainer()) {
-            removed += removeMatchingContainerChildren(
-                *child, should_remove, static_cast<uint16_t>(depth + 1u));
-        }
-    }
-    return removed;
-}
 
 template <typename Predicate>
 CleanupResult removeMatchingItemsAcrossMap(Domain::ChunkedMap& map,
@@ -69,7 +41,7 @@ CleanupResult removeMatchingItemsAcrossMap(Domain::ChunkedMap& map,
                     ++tile_removed;
                 } else if (ground && ground->isContainer()) {
                     const size_t nested =
-                        removeMatchingContainerChildren(*ground, should_remove);
+                        pruneContainerChildren(*ground, should_remove);
                     if (nested > 0u) {
                         tile->markDirty();
                         tile_removed += nested;
@@ -87,7 +59,7 @@ CleanupResult removeMatchingItemsAcrossMap(Domain::ChunkedMap& map,
                     ++tile_removed;
                 } else if (item->isContainer()) {
                     const size_t nested =
-                        removeMatchingContainerChildren(*item, should_remove);
+                        pruneContainerChildren(*item, should_remove);
                     if (nested > 0u) {
                         tile->markDirty();
                         tile_removed += nested;
@@ -211,6 +183,20 @@ CleanupResult MapCleanupService::cleanHouseItems(
             }
             
             bool tile_changed = false;
+            if (tile->hasGround()) {
+                if (const Domain::Item* ground = tile->getGround()) {
+                    const Domain::ItemType* ground_type =
+                        client_data.getItemTypeByServerId(ground->getServerId());
+                    if (!ground_type) {
+                        ground_type = ground->getType();
+                    }
+                    if (isItemDroppedOnHouseTile(ground_type, policy)) {
+                        tile->removeGround();
+                        result.items_removed++;
+                        tile_changed = true;
+                    }
+                }
+            }
             // Check stacked items - iterate backwards to safely remove
             const auto& items = tile->getItems();
             for (size_t i = items.size(); i > 0; --i) {
@@ -449,7 +435,7 @@ CleanupResult MapCleanupService::clearInvalidHouses(
     };
 
     // Preserve non-empty houses (even with town_id == 0); compact stale/duplicate
-    // tile entries and collect 0-tile houses for removal (P0-09).
+    // tile entries and collect 0-tile houses for removal.
     std::vector<Domain::Position> validTiles;
     std::vector<uint32_t> zeroTileHouseIds;
     for (const auto& [houseId, housePtr] : map.getHouses()) {

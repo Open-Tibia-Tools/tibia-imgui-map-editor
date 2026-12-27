@@ -4,7 +4,10 @@
 #include "Domain/FormatRules.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapFormatProfile.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
+#include "Services/Map/MapParityFixer.h"
 #include <format>
 
 namespace MapEditor::Services::Properties::MapPropertyService {
@@ -186,58 +189,131 @@ MapPropertyPlan planMapProperties(const Domain::ChunkedMap &map,
   return plan;
 }
 
+MapPropertyApplyResult applyMapProperties(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    const MapPropertyPlan &plan, const MapPropertyApplyOptions &options) {
+  MapPropertyApplyResult result{};
+  if (!plan.supported || !isSupported(map)) {
+    return result;
+  }
+
+  const bool apply_props = plan.has_changes;
+  const bool remap_requested =
+      options.fluid_remap.has_value() && options.fluid_remap->isActive();
+  std::vector<Domain::Position> remap_positions;
+  if (remap_requested) {
+    remap_positions = MapParityFixer::collectFluidRemapPositions(
+        map, options.fluid_remap->catalog, options.fluid_remap->from,
+        options.fluid_remap->to);
+  }
+
+  if (!apply_props && remap_positions.empty()) {
+    return result;
+  }
+
+  if (history) {
+    history->beginOperation(
+        !remap_positions.empty() ? "Edit map properties & remap fluids"
+                                 : "Edit map properties",
+        Domain::History::ActionType::Properties, nullptr);
+    if (apply_props) {
+      history->recordMapPropertiesBefore(&map);
+    }
+    if (!remap_positions.empty()) {
+      history->reserveTiles(remap_positions.size());
+      for (const auto &pos : remap_positions) {
+        history->recordTileBefore(pos, map.getTile(pos));
+      }
+    }
+  }
+
+  if (apply_props) {
+    // Update map-level metadata and 3-axis format profile only; never mutates
+    // tile/item generic_attributes or opaque_attributes in memory.
+    map.setDescriptions(plan.next_descriptions);
+    map.setHouseFile(plan.house_file);
+    map.setSpawnFile(plan.spawn_file);
+    map.setMonsterFile(plan.monster_file);
+    map.setNpcFile(plan.npc_file);
+    map.setZoneFile(plan.zone_file);
+    map.setWaypointFile(plan.waypoint_file);
+    map.setFormatProfile(plan.next_format_profile);
+
+    if (options.zone_codecs) {
+      const IO::ZoneCodecRegistry *codecs = options.zone_codecs;
+      map.ensureZoneStoreForProfile(
+          [codecs](std::string_view id) {
+            return codecs->createEmptyStore(id);
+          });
+    } else {
+      map.ensureZoneStoreForProfile();
+    }
+
+    auto next_ver = map.getVersion();
+    next_ver.otbm_version =
+        Domain::toRawOtbmVersion(plan.next_format_profile.otbm_version);
+    next_ver.items_major_version = plan.next_items_major;
+    next_ver.items_minor_version = plan.next_items_minor;
+    map.setVersion(next_ver);
+    result.properties_applied = true;
+  }
+
+  if (!remap_positions.empty()) {
+    result.fluid_items_remapped = MapParityFixer::remapFluidsOnPositions(
+        map, options.fluid_remap->catalog, remap_positions,
+        options.fluid_remap->from, options.fluid_remap->to,
+        &result.affected_positions);
+  }
+
+  if (result.anyChanged()) {
+    map.markChanged();
+    if (history) {
+      history->endOperation(&map, nullptr);
+    }
+  } else if (history) {
+    history->cancelOperation();
+  }
+  return result;
+}
+
+MapPropertyApplyResult applyMapProperties(
+    Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
+    const MapPropertyPlan &plan, const MapPropertyApplyOptions &options) {
+  Domain::ChunkedMap *map = document.getMap();
+  if (!map) {
+    return {};
+  }
+  MapPropertyApplyOptions eff_options = options;
+  if (eff_options.fluid_remap.has_value() &&
+      eff_options.fluid_remap->catalog == nullptr) {
+    if (const auto *cd = document.getClientData()) {
+      eff_options.fluid_remap->catalog = &cd->getItemDefinitionStore();
+    }
+  }
+  const MapPropertyApplyResult result = applyMapProperties(
+      *map, &history_view.getHistoryManager(), plan, eff_options);
+  if (result.anyChanged()) {
+    document.setModified(true);
+    if (!result.affected_positions.empty()) {
+      document.notifyTilesMutated(result.affected_positions);
+    }
+  }
+  return result;
+}
+
 bool applyMapProperties(Domain::ChunkedMap &map,
                         Domain::History::HistoryManager *history,
                         const MapPropertyPlan &plan) {
-  if (!plan.supported || !plan.has_changes || !isSupported(map)) {
-    return false;
-  }
-
-  if (history) {
-    history->beginOperation("Edit map properties",
-                            Domain::History::ActionType::Properties, nullptr);
-    history->recordMapPropertiesBefore(&map);
-  }
-
-  // Update map-level metadata and 3-axis format profile only; never mutates
-  // tile/item generic_attributes or opaque_attributes in memory.
-  map.setDescriptions(plan.next_descriptions);
-  map.setHouseFile(plan.house_file);
-  map.setSpawnFile(plan.spawn_file);
-  map.setMonsterFile(plan.monster_file);
-  map.setNpcFile(plan.npc_file);
-  map.setZoneFile(plan.zone_file);
-  map.setWaypointFile(plan.waypoint_file);
-  map.setFormatProfile(plan.next_format_profile);
-  map.ensureZoneStoreForProfile();
-
-  auto next_ver = map.getVersion();
-  next_ver.otbm_version =
-      Domain::toRawOtbmVersion(plan.next_format_profile.otbm_version);
-  next_ver.items_major_version = plan.next_items_major;
-  next_ver.items_minor_version = plan.next_items_minor;
-  map.setVersion(next_ver);
-  map.markChanged();
-
-  if (history) {
-    history->endOperation(&map, nullptr);
-  }
-  return true;
+  return applyMapProperties(map, history, plan, MapPropertyApplyOptions{})
+      .properties_applied;
 }
 
 bool applyMapProperties(Core::IMapDocumentView &document,
                         Core::ISessionHistoryView &history_view,
                         const MapPropertyPlan &plan) {
-  Domain::ChunkedMap *map = document.getMap();
-  if (!map) {
-    return false;
-  }
-  const bool applied =
-      applyMapProperties(*map, &history_view.getHistoryManager(), plan);
-  if (applied) {
-    document.setModified(true);
-  }
-  return applied;
+  return applyMapProperties(document, history_view, plan,
+                            MapPropertyApplyOptions{})
+      .properties_applied;
 }
 
 } // namespace MapEditor::Services::Properties::MapPropertyService

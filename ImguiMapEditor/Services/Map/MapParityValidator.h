@@ -25,17 +25,15 @@ class HistoryManager;
 
 namespace MapEditor::Services {
 
-class ClientDataService;
+class ClientDataService; // Wave 6 merge hook: remove after w6d merge
 
 /**
  * Incremental server-format parity validator for ChunkedMap.
  *
  * Maintains a per-chunk cache (`ChunkParitySummary`) keyed by
  * (ChunkKey, chunk.getContentVersion(), format_rules_hash, catalog_epoch)
- * so rescanning unchanged chunks (e.g. on Ctrl+S) completes in < 1 ms.
- * Also provides O(visible chunks) cached tile marker queries for
- * ParityWarningOverlay, undoable 1-click fixes via MapParityFixer, and
- * pre-flight format transition analysis via MapFormatChangeAnalyzer.
+ * and ABA-safe map instance ID so rescanning unchanged chunks completes in
+ * < 1 ms without rebuilding overlay indices on cache hits.
  */
 class MapParityValidator {
 public:
@@ -55,11 +53,6 @@ public:
       uint64_t catalog_epoch,
       const Domain::ClientVersion *client = nullptr);
 
-  const ParityScanReport &scan(
-      const Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
-      const Domain::ClientVersion *client = nullptr);
-
   const ParityScanReport &scanWithRules(
       const Domain::ChunkedMap &map,
       const Domain::EffectiveFormatRules &rules,
@@ -72,12 +65,30 @@ public:
 
   // ========== Cached Overlay & Tile Queries (O(1), Zero Alloc) ==========
 
-  [[nodiscard]] const Domain::ChunkedMap *getCachedMap() const noexcept {
-    return cached_map_;
+  [[nodiscard]] uint64_t getCachedMapInstanceId() const noexcept {
+    return cached_map_instance_id_;
+  }
+
+  // Wave 6 merge hook: remove after w6d merge (use getCachedMapInstanceId())
+  struct CachedMapIdCompat {
+    uint64_t id = 0;
+    [[nodiscard]] bool operator==(const Domain::ChunkedMap *map) const noexcept {
+      return id == (map ? map->getInstanceId() : 0u);
+    }
+    [[nodiscard]] bool operator!=(const Domain::ChunkedMap *map) const noexcept {
+      return !(*this == map);
+    }
+  };
+  [[nodiscard]] CachedMapIdCompat getCachedMap() const noexcept {
+    return CachedMapIdCompat{cached_map_instance_id_};
   }
 
   [[nodiscard]] size_t getCachedChunkCount() const noexcept {
     return chunk_cache_.size();
+  }
+
+  [[nodiscard]] uint64_t getOverlayRebuildCount() const noexcept {
+    return overlay_rebuild_count_;
   }
 
   [[nodiscard]] bool hasTileMarkers() const noexcept {
@@ -115,7 +126,8 @@ public:
 
   ParityFixResult fixAllSafe(
       Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
+      const Domain::ItemDefinitionStore *catalog,
+      uint64_t catalog_epoch,
       const Domain::ClientVersion *client = nullptr,
       Domain::History::HistoryManager *history = nullptr);
 
@@ -126,6 +138,7 @@ public:
       Domain::FluidMapping to_mapping,
       Domain::History::HistoryManager *history = nullptr);
 
+  // Wave 6 merge hook: remove after w6d merge
   static ParityFixResult remapFluidSubtypes(
       Domain::ChunkedMap &map,
       const ClientDataService *client_data,
@@ -145,6 +158,7 @@ public:
       uint32_t proposed_items_major = 0,
       uint32_t proposed_items_minor = 0);
 
+  // Wave 6 merge hook: remove after w6d merge
   [[nodiscard]] static FormatChangeAnalysis analyzeFormatChange(
       const Domain::ChunkedMap &map,
       const ClientDataService *client_data,
@@ -211,10 +225,12 @@ private:
 
   void rebuildOverlayIndices();
 
-  const Domain::ChunkedMap *cached_map_ = nullptr;
+  uint64_t cached_map_instance_id_ = 0;
   uint64_t cached_format_rules_hash_ = 0;
   uint64_t cached_catalog_epoch_ = 0;
+  uint64_t cached_global_overlay_hash_ = 0;
   uint64_t scan_generation_ = 0;
+  uint64_t overlay_rebuild_count_ = 0;
 
   std::unordered_map<ChunkKey, ChunkParitySummary, ChunkKeyHash> chunk_cache_;
   std::unordered_map<Domain::Position, ParitySeverity> tile_worst_severity_;
