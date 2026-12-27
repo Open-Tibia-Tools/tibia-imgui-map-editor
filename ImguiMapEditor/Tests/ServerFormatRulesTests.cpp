@@ -78,32 +78,39 @@ void testResolveFormatRulesMatrix() {
               serverFamilyDisplayName(ServerFamily::Srv) == "SRV",
           "serverFamilyDisplayName mismatch");
 
-  // 1) TFS 7.70 (< 800): OTB v2 >= 2.3, no Charges (22), no Podium (40) / Tier (41)
+  // 1) TFS 7.70 (< 800): OTB v2 >= 2.3 (clamped from template otbMajor=1), no Charges (22), no V1 inline count
   {
     ClientVersion cv(1, 770, "7.70", 3);
     cv.setDataSource(ItemDataSource::OTB);
-    cv.setOtbMajor(2);
+    cv.setOtbMajor(1); // Matches real clients_templates.toml 7.70 entry
     const MapFormatProfile prof = resolveDefaultMapFormatProfile(cv);
     require(prof.server_family == ServerFamily::Tfs && prof.fluid_mapping == FluidMapping::Tfs &&
                 prof.spawn_codec_id == SpawnCodecs::kTfsUnified, "TFS 7.70 default profile mismatch");
     const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
-    require(r.min_items_major == 2u && r.min_items_minor == 3u, "TFS < 810 must require OTB >= 2.3");
-    require(!r.supports_charges_u16 && !r.allowsItemAttr(ItemAttrMask::Charges) &&
-                r.allowsItemAttr(ItemAttrMask::RuneCharges), "TFS < 800 must disable u16 Charges (22)");
+    require(r.min_items_major == 2u && r.min_items_minor == 3u &&
+                r.default_items_major == 2u && r.default_items_minor == 3u &&
+                r.validateHeaderItems(r.default_items_major, r.default_items_minor, r.default_otbm_version),
+            "TFS 7.70 defaults must clamp to >= 2.3 and pass validateHeaderItems()");
+    require(!r.supports_v1_inline_count && !r.supports_charges_u16 &&
+                !r.allowsItemAttr(ItemAttrMask::Charges) && r.allowsItemAttr(ItemAttrMask::RuneCharges),
+            "TFS < 800 must disable V1 inline count and u16 Charges (22)");
     require(!r.allowsItemAttr(ItemAttrMask::PodiumOutfit) && !r.allowsItemAttr(ItemAttrMask::Tier) &&
                 r.podium_encoding == PodiumWireEncoding::None && !r.warns_on_deequip_transforms,
             "TFS 7.70 must disallow PodiumOutfit/Tier/deequip warnings");
   }
 
-  // 2) TFS 8.00: OTB v2 >= 2.3, Charges (22) enabled, no Podium/Tier
+  // 2) TFS 8.00: OTB v2 >= 2.3, Charges (22) enabled, no V1 inline count, no Podium/Tier
   {
     ClientVersion cv(2, 800, "8.00", 7);
     cv.setDataSource(ItemDataSource::OTB);
     cv.setOtbMajor(2);
-    const EffectiveFormatRules r = resolveFormatRules(resolveDefaultMapFormatProfile(cv), &cv);
+    MapFormatProfile v1_prof = resolveDefaultMapFormatProfile(cv);
+    v1_prof.otbm_version = OtbmVersion::V1;
+    const EffectiveFormatRules r = resolveFormatRules(v1_prof, &cv);
     require(r.min_items_major == 2u && r.min_items_minor == 3u &&
-                r.supports_charges_u16 && r.allowsItemAttr(ItemAttrMask::Charges),
-            "TFS 8.00 OTB/Charges mismatch");
+                !r.supports_v1_inline_count && r.supports_charges_u16 &&
+                r.allowsItemAttr(ItemAttrMask::Charges),
+            "TFS 8.00 OTB/V1/Charges mismatch");
     require(!r.allowsItemAttr(ItemAttrMask::PodiumOutfit) && !r.allowsItemAttr(ItemAttrMask::Tier) &&
                 !r.allowsItemAttr(ItemAttrMask::AttributeMap) &&
                 r.tile_attr_mode == TileAttrParserMode::Loop && r.min_spawn_time_sec == 10 &&
@@ -131,8 +138,10 @@ void testResolveFormatRulesMatrix() {
     cv.setOtbMajor(3);
     MapFormatProfile prof = resolveDefaultMapFormatProfile(cv);
     prof.zone_system_id = std::string(ZoneSystems::kTfs);
+    prof.otbm_version = OtbmVersion::V1; // Even with V1 profile, TFS 10.98 does not support V1 inline count
     const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
-    require(r.allowsItemAttr(ItemAttrMask::PodiumOutfit) && r.allowsItemAttr(ItemAttrMask::Tier) &&
+    require(!r.supports_v1_inline_count &&
+                r.allowsItemAttr(ItemAttrMask::PodiumOutfit) && r.allowsItemAttr(ItemAttrMask::Tier) &&
                 !r.allowsItemAttr(ItemAttrMask::AttributeMap) &&
                 r.podium_encoding == PodiumWireEncoding::OtbmAttr40 &&
                 r.default_podium_direction == 0u && r.warns_on_deequip_transforms &&
@@ -218,9 +227,10 @@ void testResolveFormatRulesMatrix() {
     const MapFormatProfile prof = resolveDefaultMapFormatProfile(cv);
     const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
     require(prof.server_family == ServerFamily::Srv && prof.fluid_mapping == FluidMapping::Srv &&
-                r.item_def_precedence == ItemDefPrecedence::Srv && !r.supports_charges_u16 &&
-                !r.allow_ext_spawn_npc_23 && !r.allow_tfs_zone_flag_0x0040 &&
-                r.min_spawn_time_sec == 10, "SRV format rules mismatch");
+                r.item_def_precedence == ItemDefPrecedence::Srv && r.supports_v1_inline_count &&
+                !r.supports_charges_u16 && !r.allow_ext_spawn_npc_23 &&
+                !r.allow_tfs_zone_flag_0x0040 && r.min_spawn_time_sec == 10,
+            "SRV format rules mismatch");
   }
 }
 
@@ -698,6 +708,17 @@ void testPersistenceTemplatesAndOtbmSettings() {
         require(!tpl.otbm_versions.empty() && tpl.otbm_versions.front() == 2u,
                 "7.60..7.92 OTB template '" + tpl.name + "' must default otbmVersions to [3] (raw=2)");
       }
+      // Every built-in template's resolved defaults must pass its own validateHeaderItems()
+      ClientVersion cv(1u, tpl.version, tpl.name, tpl.otb_id);
+      cv.setDataSource(tpl.data_source);
+      cv.setOtbMajor(tpl.otb_major);
+      cv.setMapVersionsSupported(tpl.otbm_versions);
+      const MapFormatProfile def_prof = resolveDefaultMapFormatProfile(cv);
+      const EffectiveFormatRules rules = resolveFormatRules(def_prof, &cv);
+      std::string reason;
+      require(rules.validateHeaderItems(rules.default_items_major, rules.default_items_minor,
+                                        rules.default_otbm_version, &reason),
+              "Template '" + tpl.name + "' resolved defaults failed validateHeaderItems: " + reason);
     }
     require(saw1530 && saw760To792 == 5, "Missing 15.30 or 7.60..7.92 OTB templates");
   }

@@ -131,8 +131,7 @@ bool isAllItemsCatalogCandidate(const Domain::ItemType &item) noexcept {
   if (item.client_id == 0u) {
     return false;
   }
-  if (item.group == Domain::ItemGroup::Deprecated ||
-      item.group == Domain::ItemGroup::Charges) {
+  if (item.group == Domain::ItemGroup::Deprecated) {
     return false;
   }
   return true;

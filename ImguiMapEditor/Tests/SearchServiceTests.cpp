@@ -423,8 +423,8 @@ void testItemCatalogFilters() {
   std::vector<size_t> idx;
 
   const auto all = queryCatalogIds(catalog, data, FindItemQuery{.include_creatures = true}, idx);
-  require(!containsId(all, 99) && !containsId(all, 100) && !containsId(all, 101),
-          "Catalog must exclude server_id<100, Deprecated, and Changes");
+  require(!containsId(all, 99) && !containsId(all, 100) && containsId(all, 101),
+          "Catalog must exclude server_id<100 and Deprecated, and include ItemGroup::Charges");
 
   using TF = FindItemTypeFilter::Flag;
   const std::vector<std::tuple<TF, uint32_t, uint32_t>> or_cases{
@@ -466,6 +466,7 @@ void testItemCatalogFilters() {
       {PF::HasLight, 205, 200},       {PF::Animation, 206, 200},
       {PF::AlwaysTop, 301, 200},      {PF::IgnoreLook, 300, 200},
       {PF::HasCharges, 300, 200},     {PF::HasCharges, 301, 200},
+      {PF::HasCharges, 101, 200},
       {PF::ClientCharges, 213, 300},  {PF::Decays, 212, 200},
       {PF::HasSpeed, 301, 200},
   };
@@ -514,8 +515,8 @@ void testItemCatalogScoringSortAndEpochCache() {
   const auto by_name = queryCatalogIds(catalog, data, FindItemQuery{
       .text = "*sword*", .sort_key = FindItemSortKey::ByName,
       .sort_dir = FindItemSortDir::Ascending}, idx);
-  require(def_all.front() == 200 && def_all.back() == 0 &&
-              by_id.front() == 21600 && by_id.back() == 200 && by_name.front() == 210,
+  require(def_all.front() == 101 && def_all.back() == 0 &&
+              by_id.front() == 21600 && by_id.back() == 101 && by_name.front() == 210,
           "Default/ById/ByName catalog sorting mismatch");
 
   const uint64_t epoch0 = catalog.cachedEpoch();

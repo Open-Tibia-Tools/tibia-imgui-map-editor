@@ -188,8 +188,8 @@ inline void testAllItemsHardFilterAndPlaceholderClassification() {
                  "ItemGroup::Deprecated must be rejected");
     auto chg = makeBareItem(100u, 100u);
     chg.group = Domain::ItemGroup::Charges;
-    requireCheck(!UI::isAllItemsCatalogCandidate(chg),
-                 "ItemGroup::Charges must be rejected by catalog filter");
+    requireCheck(UI::isAllItemsCatalogCandidate(chg),
+                 "ItemGroup::Charges (e.g. TFS 8.0 runes) must pass catalog filter");
     const auto ok = makeBareItem(100u, 100u);
     requireCheck(UI::isAllItemsCatalogCandidate(ok),
                  "Valid item 100 must pass hard filter");
@@ -415,9 +415,9 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
       UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view);
   requireCheck(rebuildsAfterInit == 1u, "Expected exactly 1 initial source rebuild");
 
-  // Hard-excluded items must NEVER enter allItems_
+  // Hard-excluded items must NEVER enter allItems_; ItemGroup::Charges (202) IS valid.
   const auto allIds = UI::AllItemsPaletteViewTestAccess::allServerIds(view);
-  requireCheck(allIds == std::vector<uint16_t>({460u, 1000u, 15653u, 15654u, 15655u}),
+  requireCheck(allIds == std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u, 15655u}),
                "Hard filter mismatch in AllItemsPaletteView::allItems_");
   // Before sprite drain: 15653 and 15654 are immediately empty; 1000 and 15655 are pending sprite check
   requireCheck(UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 2u &&
@@ -437,8 +437,8 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
                    UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 3u,
                "Completing sprite drain must classify 15655 (transparent sprite 20) as empty and free cache");
   requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
-                   std::vector<uint16_t>({460u, 1000u}),
-               "Default ON toggle must hide 15653/15654/15655 (even when in Blank.xml) and keep 460/1000");
+                   std::vector<uint16_t>({202u, 460u, 1000u}),
+               "Default ON toggle must hide 15653/15654/15655 (even when in Blank.xml) and keep 202/460/1000");
 
   // Hover-creating a RawBrush (bumps mutationEpoch, NOT namedBrushEpoch) must NOT trigger source rebuild!
   (void)brushReg.getOrCreateRAWBrush(15654u);
@@ -450,14 +450,14 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   settings.paletteAllItemsHideEmpty = false;
   UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
   requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
-                   std::vector<uint16_t>({460u, 1000u, 15653u, 15654u, 15655u}),
+                   std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u, 15655u}),
                "Toggling Hide empty OFF must reveal empty placeholders only");
 
   // Toggle ON hides them again
   settings.paletteAllItemsHideEmpty = true;
   UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
   requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
-                   std::vector<uint16_t>({460u, 1000u}),
+                   std::vector<uint16_t>({202u, 460u, 1000u}),
                "Toggling Hide empty back ON must hide placeholders again");
 
   // Adding a non-Raw XML brush bumps namedBrushEpoch -> triggers rebuild and exposes bound item 15654
@@ -472,7 +472,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
   requireCheck(UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view) == rebuildsAfterInit + 1u &&
                    UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
-                       std::vector<uint16_t>({460u, 1000u, 15654u}),
+                       std::vector<uint16_t>({202u, 460u, 1000u, 15654u}),
                "addBrush() must invalidate cache via namedBrushEpoch and reveal bound item 15654");
 
   // TechnicalItemRegistry mutation bumps version and triggers source re-evaluation
@@ -489,7 +489,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   requireCheck(UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view) == rebuildsBeforeTech + 1u &&
                    UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 1u &&
                    UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
-                       std::vector<uint16_t>({460u, 1000u, 15653u, 15654u}),
+                       std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u}),
                "Newly classified technical item 15653 must become visible when Hide empty is ON");
 
   // jumpToBrush on an empty placeholder (15655) must use transientShowEmptyOverride_
@@ -507,7 +507,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
                      !UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, settings) &&
                      UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(view) == 15655u &&
                      UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
-                         std::vector<uint16_t>({460u, 1000u, 15653u, 15654u, 15655u}),
+                         std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u, 15655u}),
                  "jumpToBrush must activate transient empty override, reveal 15655, and queue scroll");
     ctx.onSettingsChanged = nullptr;
   }

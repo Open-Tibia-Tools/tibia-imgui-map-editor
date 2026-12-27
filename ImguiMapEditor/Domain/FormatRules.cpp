@@ -63,6 +63,16 @@ buildDefaultProfile(ItemDataSource source,
   return profile;
 }
 
+void clampDefaultItemsToMinimum(EffectiveFormatRules &rules) noexcept {
+  if (rules.default_items_major < rules.min_items_major) {
+    rules.default_items_major = rules.min_items_major;
+    rules.default_items_minor = rules.min_items_minor;
+  } else if (rules.default_items_major == rules.min_items_major &&
+             rules.default_items_minor < rules.min_items_minor) {
+    rules.default_items_minor = rules.min_items_minor;
+  }
+}
+
 void populateTfsRules(EffectiveFormatRules &rules,
                       const MapFormatProfile &map_profile,
                       const ClientVersion *client,
@@ -96,12 +106,12 @@ void populateTfsRules(EffectiveFormatRules &rules,
   rules.default_items_minor = (client && client->getOtbVersion() > 0u)
                                   ? client->getOtbVersion()
                                   : (is_pre_810 ? 7u : 57u);
+  clampDefaultItemsToMinimum(rules);
   rules.warn_items_major_below_3 = false;
   rules.require_non_empty_map_data = true;
   rules.require_waypoints_node_on_v3_plus = true;
   rules.supports_gzip_warning_on_tfs = true;
-  rules.supports_v1_inline_count =
-      (map_profile.otbm_version == OtbmVersion::V1) || is_pre_800;
+  rules.supports_v1_inline_count = false;
   rules.supports_charges_u16 = !is_pre_800;
   rules.max_string_bytes = 65535u;
   rules.warns_on_non_utf8_0xfd = false;
@@ -261,6 +271,7 @@ void populateSrvRules(EffectiveFormatRules &rules,
       (client && client->getOtbMajor() > 0u) ? client->getOtbMajor() : 1u;
   rules.default_items_minor =
       (client && client->getOtbVersion() > 0u) ? client->getOtbVersion() : 3u;
+  clampDefaultItemsToMinimum(rules);
   rules.warn_items_major_below_3 = false;
   rules.require_non_empty_map_data = true;
   rules.require_waypoints_node_on_v3_plus = true;
