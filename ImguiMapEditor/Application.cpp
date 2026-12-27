@@ -393,6 +393,11 @@ void Application::onMapLoaded(
 }
 
 void Application::shutdown() {
+  // Detach ParityWarningOverlay before dialogs_ (validator owner) is destroyed.
+  if (ui_.map_panel) {
+    ui_.map_panel->setParityValidator(nullptr);
+  }
+
   SearchMediator::onClientUnloaded(buildSearchMediatorContext());
   replace_mediator_.onClientUnloaded();
 

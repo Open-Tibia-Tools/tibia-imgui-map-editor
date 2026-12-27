@@ -1,10 +1,10 @@
 #include "StartupController.h"
+#include "Domain/FormatRules.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
-#include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <chrono>
@@ -308,8 +308,8 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   map_info.use_attribute_map = detected.use_attribute_map;
   map_info.spawn_mode = detected.spawn_mode;
   map_info.zone_system_id = detected.zone_system_id;
-  map_info.format_summary = UI::MapFormatOptionsWidget::formatConciseSummary(
-      detected.toProfile(), /*is_sec=*/false);
+  map_info.format_summary =
+      Domain::formatMapConciseSummary(detected.toProfile(), /*is_sec=*/false);
   return map_info;
 }
 
@@ -332,7 +332,7 @@ UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
     info.server_family = Domain::ServerFamily::Srv;
     info.use_attribute_map = false;
     info.spawn_mode = Domain::SpawnStorageMode::Unified;
-    info.format_summary = UI::MapFormatOptionsWidget::formatConciseSummary(
+    info.format_summary = Domain::formatMapConciseSummary(
         info.resolveFormatProfile(), /*is_sec=*/true);
     return info;
   }

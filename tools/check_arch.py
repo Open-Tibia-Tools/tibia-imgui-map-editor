@@ -294,6 +294,12 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
                 forbidden_includes.append(f"{rel} -> {resolved}")
                 continue
 
+            if layer == "Controllers" and (
+                resolved == "UI/Widgets" or resolved.startswith("UI/Widgets/")
+            ):
+                forbidden_includes.append(f"{rel} -> {resolved}")
+                continue
+
             if layer == "Controllers" and inc_layer == "Controllers":
                 allowed_stems = {path.stem} | SAME_CONTROLLER_HEADER_MAP.get(path.stem, set())
                 if Path(resolved).stem not in allowed_stems:

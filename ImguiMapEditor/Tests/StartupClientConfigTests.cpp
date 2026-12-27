@@ -449,10 +449,11 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
             "peekSelectedMapInfo must populate spawn_mode=SplitMonsterNpc");
     require(peeked.zone_system_id == ZoneSystems::kCanary,
             "peekSelectedMapInfo must populate zone_system_id=canary");
-    require(peeked.format_summary == "Canary | OTBM v5 | GZIP | Split Spawns",
+    require(peeked.format_summary ==
+                "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones",
             "peekSelectedMapInfo format_summary mismatch: " + peeked.format_summary);
     require(SelectedMapPanel::formatSummary(peeked) ==
-                "Canary | OTBM v5 | GZIP | Split Spawns",
+                "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones",
             "SelectedMapPanel::formatSummary mismatch: " +
                 SelectedMapPanel::formatSummary(peeked));
 

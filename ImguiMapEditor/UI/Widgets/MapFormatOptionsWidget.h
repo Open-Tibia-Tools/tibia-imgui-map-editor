@@ -28,7 +28,7 @@ struct MapFormatOptionsContext {
   std::optional<Domain::FluidMapping> detected_fluid_mapping = std::nullopt;
   const ZonePanelRegistry *zone_registry = nullptr;
   bool disabled = false;
-  // ADR-05: Locks only spawn_mode & zone_system_id when multi-tab workspace
+  // Locks only spawn_mode & zone_system_id when multi-tab workspace
   // intent is active (never locks compress_gzip or use_attribute_map).
   bool lock_workspace_intent = false;
   bool show_compression = true;
@@ -102,7 +102,7 @@ public:
                     const ZonePanelRegistry *zone_registry = nullptr);
 
   // Concise ASCII-safe summary for Startup SelectedMapPanel & tab pills, e.g.:
-  //   "Canary | OTBM v5 | GZIP | Split Spawns"
+  //   "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones"
   [[nodiscard]] static std::string
   formatConciseSummary(const Domain::MapFormatProfile &profile,
                        bool is_sec = false,

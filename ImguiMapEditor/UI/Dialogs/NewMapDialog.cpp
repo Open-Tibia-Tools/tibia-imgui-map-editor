@@ -3,6 +3,7 @@
 #include "Domain/OtbmVersion.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cfloat>
@@ -85,22 +86,13 @@ void NewMapDialog::render() {
       // === FOOTER: Pattern A [Create Map] [Cancel] ===
       ImGui::Separator();
 
-      const ImGuiStyle &style = ImGui::GetStyle();
-      const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-      const char *create_label = ICON_FA_CHECK " Create Map";
-      const char *cancel_label = ICON_FA_XMARK " Cancel";
-      const float button_width = std::max(
-          Config::UI::MODAL_BUTTON_W,
-          std::max(ImGui::CalcTextSize(create_label).x,
-                   ImGui::CalcTextSize(cancel_label).x) +
-              pad_x);
-      const float button_height = ImGui::GetFrameHeight();
-      const ImVec2 button_size(button_width, button_height);
-      const float spacing = 10.0f;
-      const float total_width = button_width * 2.0f + spacing;
-      const float start_x =
-          std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
+      constexpr const char *kCreateLabel = ICON_FA_CHECK " Create Map";
+      constexpr const char *kCancelLabel = ICON_FA_XMARK " Cancel";
+      constexpr float kSpacing = 10.0f;
+      const float button_width = Utils::computeClusterButtonWidth(
+          {kCreateLabel, kCancelLabel}, Config::UI::MODAL_BUTTON_W);
+      const ImVec2 button_size(button_width, ImGui::GetFrameHeight());
+      Utils::alignRightCluster(2u, button_width, kSpacing);
 
       const bool can_create =
           !state_.map_name.empty() &&
@@ -108,12 +100,8 @@ void NewMapDialog::render() {
            state_.selected_template_index >= 0);
 
       // Primary CTA first on left: Create Map
-      ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-      ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-      ImGui::BeginDisabled(!can_create);
-      if (ImGui::Button(create_label, button_size) && can_create) {
+      if (Utils::renderAccentButton(kCreateLabel, SC::INFO, button_size,
+                                    !can_create)) {
         state_.otbm_version =
             Domain::toRawOtbmVersion(state_.format_profile.otbm_version);
         visible_ = false;
@@ -123,22 +111,18 @@ void NewMapDialog::render() {
         state_ = {};
         ImGui::CloseCurrentPopup();
       }
-      ImGui::EndDisabled();
-      ImGui::PopStyleColor(4);
 
-      if (!can_create &&
-          ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (state_.map_name.empty()) {
-          ImGui::SetTooltip("Enter a map name");
-        } else {
-          ImGui::SetTooltip("Select a client version first");
-        }
+      if (!can_create) {
+        Utils::SetTooltipOnHover(state_.map_name.empty()
+                                     ? "Enter a map name"
+                                     : "Select a client version first",
+                                 ImGuiHoveredFlags_AllowWhenDisabled);
       }
 
-      ImGui::SameLine(0.0f, spacing);
+      ImGui::SameLine(0.0f, kSpacing);
 
-      // Neutral dismissal last on right: Cancel
-      if (ImGui::Button(cancel_label, button_size)) {
+      // Subtle dismissal last on right: Cancel
+      if (Utils::renderSubtleDismissButton(kCancelLabel, button_size)) {
         visible_ = false;
         state_ = {};
         ImGui::CloseCurrentPopup();

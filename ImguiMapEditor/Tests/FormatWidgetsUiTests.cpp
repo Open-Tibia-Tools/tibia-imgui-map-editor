@@ -166,13 +166,11 @@ void testMapFormatOptionsWidgetLogicAndRender() {
   MapFormatOptionsWidget widget;
   const auto zone_reg = ZonePanelRegistry::createDefault();
 
-  // TFS with V1 + GZIP + Canary Zones mismatch -> renders all warnings cleanly
   MapFormatProfile tfs_warn = tfs_def.profile;
   tfs_warn.otbm_version = OtbmVersion::V1;
   tfs_warn.compress_gzip = true;
   tfs_warn.zone_system_id = std::string(ZoneSystems::kCanary);
-  uint32_t tfs_maj = 2u;
-  uint32_t tfs_min = 0u;
+  uint32_t tfs_maj = 2u, tfs_min = 0u;
   ImVec2 reset_btn_center{};
   bool reset_modified = false;
   auto stepTfs = [&]() {
@@ -181,15 +179,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
       ImGui::SetNextWindowSize(ImVec2(460.0f, 540.0f), ImGuiCond_Always);
       ImGui::Begin("##FormatOptsTfsTest");
       const ImVec2 win_min = ImGui::GetCursorScreenPos();
-      const float avail_w = ImGui::GetContentRegionAvail().x;
       const float fh = ImGui::GetFrameHeight();
-      reset_btn_center =
-          ImVec2(win_min.x + avail_w - fh * 0.5f, win_min.y + fh * 0.5f);
+      reset_btn_center = ImVec2(win_min.x + ImGui::GetContentRegionAvail().x - fh * 0.5f,
+                                win_min.y + fh * 0.5f);
       reset_modified |= widget.render(
           tfs_warn, tfs_maj, tfs_min,
-          {.client_version = &tfs1098,
-           .zone_registry = &zone_reg,
-           .id_scope = "TfsWarnTest"});
+          {.client_version = &tfs1098, .zone_registry = &zone_reg, .id_scope = "TfsWarnTest"});
       ImGui::End();
     });
   };
@@ -200,32 +195,19 @@ void testMapFormatOptionsWidgetLogicAndRender() {
               tfs_maj == 3u && tfs_min == 57u,
           "Clicking Reset square icon button must restore TFS 10.98 defaults");
 
-  // Canary with items 0.0 + V6 unsupported in strict mode + GZIP
   MapFormatProfile canary_warn = canary_def.profile;
   canary_warn.otbm_version = OtbmVersion::V6;
   canary_warn.use_attribute_map = false;
   canary_warn.compress_gzip = true;
-  uint32_t c_maj = 0u;
-  uint32_t c_min = 0u;
+  uint32_t c_maj = 0u, c_min = 0u;
+  MapFormatDefaults srv_def = MapFormatOptionsWidget::resolveDefaultsForClient(srv770);
   runImGuiFrame([&]() {
-    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(460.0f, 540.0f), ImGuiCond_Always);
     ImGui::Begin("##FormatOptsCanaryTest");
     (void)widget.render(canary_warn, c_maj, c_min,
-                        {.client_version = &canary1530,
-                         .zone_registry = &zone_reg,
+                        {.client_version = &canary1530, .zone_registry = &zone_reg,
                          .id_scope = "CanaryWarnTest"});
-    ImGui::End();
-  });
-
-  // SRV smoke render
-  MapFormatDefaults srv_def =
-      MapFormatOptionsWidget::resolveDefaultsForClient(srv770);
-  runImGuiFrame([&]() {
-    ImGui::SetNextWindowSize(ImVec2(460.0f, 460.0f), ImGuiCond_Always);
-    ImGui::Begin("##FormatOptsSrvTest");
-    (void)widget.render(srv_def.profile, srv_def.items_major,
-                        srv_def.items_minor,
+    (void)widget.render(srv_def.profile, srv_def.items_major, srv_def.items_minor,
                         {.client_version = &srv770, .id_scope = "SrvTest"});
     ImGui::End();
   });
@@ -327,6 +309,12 @@ void testSelectedMapInfoAndPanel() {
   require(gz_summary == "Canary | OTBM v5 | GZIP | Split Spawns",
           "GZIP Canary SelectedMapPanel summary mismatch: " + gz_summary);
   require(isPureAscii(gz_summary), "SelectedMapPanel summary must be ASCII");
+
+  gz_v5.zone_file = "world-zones.xml";
+  require(SelectedMapPanel::formatSummary(gz_v5) ==
+              "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones",
+          "Canary Zones must be shown cleanly in concise summary: " +
+              SelectedMapPanel::formatSummary(gz_v5));
 
   SelectedMapInfo tfs_zones{};
   tfs_zones.valid = true;
@@ -597,6 +585,10 @@ void testEditTownDialogUint32Ids() {
   require(!history.undo(&map).empty() &&
               map.getTown(kLargeId)->name == "MegaCity",
           "Undoing large uint32_t town edit must restore original name");
+  require(!history.redo(&map).empty() &&
+              map.getTown(kLargeId)->id == kLargeId &&
+              map.getTown(kLargeId)->name == "MegaCityRenamed",
+          "Redoing large uint32_t town edit must restore renamed name and exact ID");
 
   // Also test creating a new town with large uint32_t ID > INT32_MAX
   ChunkedMap create_map;

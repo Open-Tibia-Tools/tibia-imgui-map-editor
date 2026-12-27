@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace MapEditor {
 class ClientVersionManager;
@@ -58,12 +59,15 @@ public:
       const Domain::Position &camera_center)>;
   using MapSavedCallback = std::function<void(bool success)>;
 
+  using SessionID = EditorSession::SessionID;
+
   // Notification types
   enum class NotificationType { Success, Error, Info, Warning };
   using NotificationCallback =
       std::function<void(NotificationType type, const std::string &message)>;
   using PreSaveGateCallback =
-      std::function<void(EditorSession &, std::function<void()> on_proceed_save)>;
+      std::function<void(EditorSession &, std::function<void()> on_proceed_save,
+                         std::function<void()> on_cancel_save)>;
 
   MapOperationHandler(Services::ConfigService &config,
                        Services::ClientVersionRegistry &versions,
@@ -80,9 +84,18 @@ public:
 
   // Modern map operations (direct, no dialog state)
   void handleOpenMap();     // Opens file browser
-  void handleSaveMap();     // Saves current map
+  void handleSaveMap();     // Saves active map
+  void handleSaveSession(SessionID session_id,
+                         std::function<void()> on_saved = {},
+                         std::function<void()> on_cancelled = {});
   void handleSaveAsMap();   // Save as dialog
-  void handleSaveAllMaps(); // Saves all open maps
+  void handleSaveAllMaps(std::function<void()> on_all_saved = {},
+                         std::function<void()> on_cancelled = {});
+  [[nodiscard]] bool isSaveAllInProgress() const noexcept {
+    return save_all_active_;
+  }
+  void setSaveAllCompletionCallbacks(std::function<void()> on_all_saved,
+                                     std::function<void()> on_cancelled);
   void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
                                uint32_t items_major, uint32_t items_minor,
                                bool remap_fluid_subtypes = false);
@@ -176,11 +189,18 @@ private:
   void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
                        bool ignore_signatures = false);
   void transferNewResources(MapLoadingResult result);
-  void requestGuardedSave(EditorSession &session,
+  [[nodiscard]] EditorSession *
+  findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
+  void requestGuardedSave(SessionID session_id,
                           const std::filesystem::path &save_path,
-                          bool is_save_as);
-  void performSave(EditorSession &session,
-                   const std::filesystem::path &save_path, bool is_save_as);
+                          bool is_save_as,
+                          std::function<void()> on_saved = {},
+                          std::function<void()> on_cancelled = {});
+  [[nodiscard]] bool performSave(EditorSession &session,
+                                 const std::filesystem::path &save_path,
+                                 bool is_save_as);
+  void advanceSaveAllQueue();
+  void completeSaveAllQueue(bool succeeded);
   void notify(NotificationType type, const std::string &message);
   void recordPendingCreatedProfile(const std::filesystem::path &path,
                                    const Domain::MapFormatProfile &profile);
@@ -235,6 +255,14 @@ private:
   std::unordered_map<std::string, PendingCreatedProfile>
       pending_created_profiles_;
   std::string compat_popup_profile_key_;
+
+  // Pending Save All queue (advances across tabs as async Pre-Save Gates finish)
+  std::vector<SessionID> pending_save_all_queue_;
+  size_t pending_save_all_index_ = 0;
+  bool save_all_active_ = false;
+  uint64_t save_all_generation_ = 0;
+  std::function<void()> save_all_on_complete_;
+  std::function<void()> save_all_on_cancel_;
 
   // Callbacks
   MapLoadedCallback on_map_loaded_;

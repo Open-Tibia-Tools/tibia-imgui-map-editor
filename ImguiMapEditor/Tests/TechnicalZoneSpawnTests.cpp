@@ -390,22 +390,23 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
 
   DialogContainer dialogs;
   ops.setPreSaveGateCallback(
-      [&dialogs](AppLogic::EditorSession &sess, std::function<void()> on_proceed) {
-        dialogs.map_parity_validator_controller.bindContext({
+      [&dialogs](AppLogic::EditorSession &sess,
+                 std::function<void()> on_proceed,
+                 std::function<void()> on_cancel) {
+        Presentation::MapParityValidatorController::LiveContext live{
             .session_id = sess.getID(),
             .map = sess.getMap(),
             .map_name = sess.getDisplayName(),
             .history = &sess.getHistoryManager(),
-            .use_toast_fallback = false,
-        });
-        (void)dialogs.map_parity_validator_controller.requestSaveWithParityGate(
-            std::move(on_proceed));
+        };
+        (void)dialogs.map_parity_validator_controller
+            .requestSaveWithParityGateFor(live, std::move(on_proceed),
+                                          std::move(on_cancel));
       });
   ops.handleSaveMap();
   require(dialogs.map_parity_validator_controller.isPreSaveGateOpen() &&
               !fs::exists(gatedPath) && tabs.getActiveSession()->isModified(),
           "Pre-Save Gate must block save when critical parity errors exist");
-  dialogs.map_parity_validator_controller.getDialog().closePreSaveGate();
   dialogs.map_parity_validator_controller.handlePreSaveGateResult(
       UI::PreSaveGateResult::SaveAnyway);
   require(!dialogs.map_parity_validator_controller.isPreSaveGateOpen() &&

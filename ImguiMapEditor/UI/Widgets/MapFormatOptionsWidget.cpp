@@ -33,25 +33,6 @@ constexpr std::array<Domain::FluidMapping, 3> kAllFluidMappings = {
     Domain::FluidMapping::Srv,
 };
 
-[[nodiscard]] Domain::ItemDataSource
-defaultDataSourceForFamily(Domain::ServerFamily family) noexcept {
-  switch (family) {
-  case Domain::ServerFamily::Canary: return Domain::ItemDataSource::Protobuf;
-  case Domain::ServerFamily::Srv:    return Domain::ItemDataSource::SRV;
-  case Domain::ServerFamily::Tfs:    return Domain::ItemDataSource::OTB;
-  }
-  return Domain::ItemDataSource::OTB;
-}
-
-[[nodiscard]] Domain::ClientVersion
-makeSyntheticClientFromTemplate(const Domain::ClientTemplate &tpl) noexcept {
-  Domain::ClientVersion cv(0u, tpl.version, tpl.name, tpl.otb_id);
-  cv.setDataSource(tpl.data_source);
-  cv.setOtbMajor(tpl.otb_major);
-  cv.setMapVersionsSupported(tpl.otbm_versions);
-  return cv;
-}
-
 [[nodiscard]] bool matchesClientNaturalFamily(
     Domain::ServerFamily family, const Domain::ClientVersion *cv,
     const Domain::ClientTemplate *tpl) noexcept {
@@ -60,21 +41,37 @@ makeSyntheticClientFromTemplate(const Domain::ClientTemplate &tpl) noexcept {
   return true;
 }
 
-[[nodiscard]] Domain::EffectiveFormatRules resolveRulesForContext(
-    const Domain::MapFormatProfile &profile, uint32_t items_major,
-    uint32_t items_minor, const MapFormatOptionsContext &ctx) noexcept {
-  if (!matchesClientNaturalFamily(profile.server_family, ctx.client_version,
-                                  ctx.client_template)) {
-    return Domain::resolveFormatRules(profile, nullptr, items_major, items_minor);
+[[nodiscard]] std::string_view resolveCustomZoneDisplayName(
+    std::string_view zone_system_id,
+    const ZonePanelRegistry *zone_registry) noexcept {
+  if (zone_registry != nullptr && !zone_system_id.empty()) {
+    if (const auto *view = zone_registry->find(zone_system_id)) {
+      return view->displayName();
+    }
   }
-  if (ctx.client_version != nullptr) {
-    return Domain::resolveFormatRules(profile, ctx.client_version, items_major, items_minor);
+  return {};
+}
+
+[[nodiscard]] Domain::MapFormatProfile
+makeFallbackProfileForFamily(Domain::ServerFamily family) noexcept {
+  Domain::MapFormatProfile profile{};
+  profile.server_family = family;
+  profile.source = Domain::FormatDetectionSource::InferredFromClient;
+  profile.container_format = Domain::MapContainerFormat::Otbm;
+  profile.fluid_mapping = Domain::defaultFluidForFamily(family);
+  if (family == Domain::ServerFamily::Canary) {
+    profile.otbm_version = Domain::OtbmVersion::V5;
+    profile.use_attribute_map = true;
+    profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+    profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
+    profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
+  } else {
+    profile.otbm_version = Domain::OtbmVersion::V3;
+    profile.use_attribute_map = false;
+    profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+    profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
   }
-  if (ctx.client_template != nullptr) {
-    const auto synthetic = makeSyntheticClientFromTemplate(*ctx.client_template);
-    return Domain::resolveFormatRules(profile, &synthetic, items_major, items_minor);
-  }
-  return Domain::resolveFormatRules(profile, nullptr, items_major, items_minor);
+  return profile;
 }
 
 void renderFieldLabel(const char *label, bool overridden, float label_w) {
@@ -202,7 +199,7 @@ bool renderItemsVersionRow(Domain::MapFormatProfile &profile,
 
   std::string reason;
   const bool valid = rules.validateHeaderItems(items_major, items_minor,
-                                               rules.default_otbm_version, &reason);
+                                               profile.otbm_version, &reason);
   if (rules.warn_items_major_below_3 && items_major < 3u) {
     renderInlineNote(ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
                      "Warning: Canary/Crystal rejects items version < 3.0 (e.g. 0.0). Recommended: 4.4.",
@@ -407,15 +404,14 @@ MapFormatDefaults MapFormatOptionsWidget::resolveDefaults(
     const Domain::ClientTemplate *client_template,
     std::optional<Domain::FluidMapping> detected_fluid) noexcept {
   MapFormatDefaults defaults{};
-  const bool matches_family = matchesClientNaturalFamily(family, client_version, client_template);
+  const bool matches_family =
+      matchesClientNaturalFamily(family, client_version, client_template);
   if (client_version != nullptr && matches_family) {
     defaults.profile = Domain::resolveDefaultMapFormatProfile(*client_version);
   } else if (client_template != nullptr && matches_family) {
     defaults.profile = Domain::resolveDefaultMapFormatProfile(*client_template);
   } else {
-    Domain::ClientTemplate synthetic_tpl{};
-    synthetic_tpl.data_source = defaultDataSourceForFamily(family);
-    defaults.profile = Domain::resolveDefaultMapFormatProfile(synthetic_tpl);
+    defaults.profile = makeFallbackProfileForFamily(family);
   }
 
   defaults.profile.server_family = family;
@@ -423,17 +419,19 @@ MapFormatDefaults MapFormatOptionsWidget::resolveDefaults(
     defaults.profile.fluid_mapping = *detected_fluid;
   }
 
-  Domain::EffectiveFormatRules rules{};
-  if (matches_family && client_version != nullptr) {
-    rules = Domain::resolveFormatRules(defaults.profile, client_version);
-  } else if (matches_family && client_template != nullptr) {
-    const auto synthetic_cv = makeSyntheticClientFromTemplate(*client_template);
-    rules = Domain::resolveFormatRules(defaults.profile, &synthetic_cv);
-  } else {
-    rules = Domain::resolveFormatRules(defaults.profile, nullptr);
-  }
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      defaults.profile, matches_family ? client_version : nullptr);
   defaults.items_major = rules.default_items_major;
   defaults.items_minor = rules.default_items_minor;
+  if (matches_family && client_version == nullptr &&
+      client_template != nullptr && family != Domain::ServerFamily::Canary) {
+    if (client_template->otb_major > 0u) {
+      defaults.items_major = client_template->otb_major;
+    }
+    if (client_template->otb_id > 0u) {
+      defaults.items_minor = client_template->otb_id;
+    }
+  }
   return defaults;
 }
 
@@ -494,110 +492,63 @@ bool MapFormatOptionsWidget::resetToDefaults(
 
 std::string_view MapFormatOptionsWidget::fluidMappingDisplayName(
     Domain::FluidMapping mapping) noexcept {
-  switch (mapping) {
-  case Domain::FluidMapping::Tfs:    return "TFS";
-  case Domain::FluidMapping::Canary: return "Canary";
-  case Domain::FluidMapping::Srv:    return "SRV";
-  }
-  return "TFS";
+  return Domain::fluidMappingDisplayName(mapping);
 }
 
 std::string_view MapFormatOptionsWidget::spawnModeDisplayName(
     Domain::SpawnStorageMode mode) noexcept {
-  return (mode == Domain::SpawnStorageMode::SplitMonsterNpc)
-             ? "Split (-monster.xml / -npc.xml)"
-             : "Unified (-spawn.xml)";
+  return Domain::spawnModeDisplayName(mode);
 }
 
 std::string MapFormatOptionsWidget::zoneSystemDisplayName(
     std::string_view zone_system_id, const ZonePanelRegistry *zone_registry) {
-  if (zone_system_id.empty()) return "No Zones";
-  if (zone_registry != nullptr) {
-    if (const auto *view = zone_registry->find(zone_system_id)) {
-      return std::string(view->displayName());
-    }
-  }
-  if (zone_system_id == Domain::ZoneSystems::kCanary) return "Canary Zones";
-  if (zone_system_id == Domain::ZoneSystems::kTfs) return "TFS Zones";
-  return std::string(zone_system_id);
+  return Domain::zoneSystemDisplayName(
+      zone_system_id,
+      resolveCustomZoneDisplayName(zone_system_id, zone_registry));
 }
 
 std::string
 MapFormatOptionsWidget::formatClientVersionShort(uint32_t version_number) {
-  if (version_number == 0u) return {};
-  return version_number >= 100u
-             ? std::format("{}.{:02}", version_number / 100u, version_number % 100u)
-             : std::to_string(version_number);
+  return Domain::formatClientVersionShort(version_number);
 }
 
 std::string MapFormatOptionsWidget::formatSummaryLine(
     const Domain::MapFormatProfile &profile, uint32_t client_version_number,
     uint32_t items_major, uint32_t items_minor,
     const ZonePanelRegistry *zone_registry) {
-  return formatSummaryLine(
-      profile,
-      MapFormatSummaryContext{.client_version_number = client_version_number,
-                              .items_major = items_major,
-                              .items_minor = items_minor},
-      zone_registry);
+  return Domain::formatMapSummaryLine(
+      profile, client_version_number, items_major, items_minor,
+      resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry));
 }
 
 std::string MapFormatOptionsWidget::formatSummaryLine(
     const Domain::MapFormatProfile &profile,
     const MapFormatSummaryContext &summary_ctx,
     const ZonePanelRegistry *zone_registry) {
-  const std::string_view family = Domain::serverFamilyDisplayName(profile.server_family);
-  std::string out;
-  out.reserve(112);
-  if (!summary_ctx.client_label.empty()) {
-    out += std::format("{} ({})", family, summary_ctx.client_label);
-  } else if (summary_ctx.client_version_number > 0u) {
-    out += std::format("{} ({})", family, formatClientVersionShort(summary_ctx.client_version_number));
-  } else {
-    out += family;
-  }
-
-  const bool is_sec = (profile.container_format == Domain::MapContainerFormat::Sec);
-  if (is_sec) {
-    out += " | SEC";
-  } else {
-    out += std::format(" | OTBM v{}", Domain::toDisplayOtbmVersion(profile.otbm_version));
-    if (summary_ctx.include_items_version) {
-      out += std::format(" | Items {}.{}", summary_ctx.items_major, summary_ctx.items_minor);
-    }
-  }
-  out += profile.usesSplitSpawns() ? " | Split Spawns" : " | Unified Spawns";
-  if (summary_ctx.include_zones) {
-    out += " | ";
-    out += zoneSystemDisplayName(profile.zone_system_id, zone_registry);
-  }
-  if (!is_sec && summary_ctx.include_attr_map &&
-      profile.server_family == Domain::ServerFamily::Canary) {
-    out += profile.use_attribute_map ? " | AttrMap 128" : " | Strict 9-Attr";
-  }
-  if (!is_sec && summary_ctx.include_compression) {
-    out += profile.compress_gzip ? " | GZIP" : " | Uncompressed";
-  }
-  return out;
+  const Domain::MapSummaryOptions opts{
+      .client_version_number = summary_ctx.client_version_number,
+      .client_label = summary_ctx.client_label,
+      .items_major = summary_ctx.items_major,
+      .items_minor = summary_ctx.items_minor,
+      .zone_display_name =
+          resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry),
+      .include_items_version = summary_ctx.include_items_version,
+      .include_spawns = true,
+      .include_attr_map = summary_ctx.include_attr_map,
+      .include_strict_attr_label = true,
+      .include_zones = summary_ctx.include_zones,
+      .include_compression = summary_ctx.include_compression,
+      .include_uncompressed_label = true,
+  };
+  return Domain::formatMapSummaryLine(profile, opts);
 }
 
 std::string MapFormatOptionsWidget::formatConciseSummary(
     const Domain::MapFormatProfile &profile, bool is_sec,
     const ZonePanelRegistry *zone_registry) {
-  const std::string_view family = Domain::serverFamilyDisplayName(profile.server_family);
-  if (is_sec || profile.container_format == Domain::MapContainerFormat::Sec) {
-    return std::format("{} | SEC", family);
-  }
-  std::string out = std::format("{} | OTBM v{}", family,
-                                Domain::toDisplayOtbmVersion(profile.otbm_version));
-  if (profile.compress_gzip) out += " | GZIP";
-  out += profile.usesSplitSpawns() ? " | Split Spawns" : " | Unified Spawns";
-  if (!profile.zone_system_id.empty() &&
-      profile.zone_system_id != Domain::ZoneSystems::kCanary) {
-    out += " | ";
-    out += zoneSystemDisplayName(profile.zone_system_id, zone_registry);
-  }
-  return out;
+  return Domain::formatMapConciseSummary(
+      profile, is_sec,
+      resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry));
 }
 
 void MapFormatOptionsWidget::ensureDefaultZoneOptions() {
@@ -619,7 +570,8 @@ bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
   bool changed = false;
   ImGui::PushID(ctx.id_scope ? ctx.id_scope : "MapFormatOptions");
 
-  const auto rules = resolveRulesForContext(profile, items_major, items_minor, ctx);
+  const auto rules = Domain::resolveFormatRules(profile, ctx.client_version,
+                                                items_major, items_minor);
   const auto defaults = resolveDefaults(profile.server_family, ctx.client_version,
                                         ctx.client_template, ctx.detected_fluid_mapping);
   const bool has_overrides = hasCustomOverrides(profile, items_major, items_minor, ctx);

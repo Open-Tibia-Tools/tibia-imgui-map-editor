@@ -1,5 +1,4 @@
 #include "MapOperationHandler.h"
-#include <ranges>
 
 #include "ClientVersionManager.h"
 #include "IO/Otbm/OtbmReader.h"
@@ -15,9 +14,105 @@
 #include <nfd.hpp>
 #include <optional>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace AppLogic {
+
+namespace {
+
+std::string joinCommaSeparated(const std::vector<std::string> &items) {
+  std::string out;
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (i > 0) out += ", ";
+    out += items[i];
+  }
+  return out;
+}
+
+std::string formatMissingClientReason(const Domain::ClientVersion *cv,
+                                      uint32_t index,
+                                      const std::filesystem::path &data_root) {
+  std::error_code ec;
+  if (!cv) return std::format("Client version {} not found.", index);
+  if (!cv->isConfigured()) {
+    return std::format("No client path configured for version {}.", index);
+  }
+  if (!cv->getClientPath().empty() &&
+      !std::filesystem::exists(cv->getClientPath(), ec)) {
+    return "Client path does not exist:\n" + Utils::fromUtf8Path(cv->getClientPath());
+  }
+
+  std::vector<std::string> missing_files;
+  const bool is_proto = (cv->getDataSource() == Domain::ItemDataSource::Protobuf);
+  if (is_proto) {
+    const auto catalog = cv->getCatalogPath();
+    const auto spr = cv->getSprPath();
+    if (catalog.empty() || !std::filesystem::exists(catalog, ec)) {
+      missing_files.push_back(catalog.empty()
+                                  ? "assets/catalog-content.json"
+                                  : Utils::fromUtf8Path(catalog.filename()));
+    } else {
+      if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
+        missing_files.push_back(Utils::fromUtf8Path(spr.filename()));
+      }
+      if (cv->getAppearancesPath().empty()) {
+        missing_files.push_back("appearances-*.dat");
+      }
+    }
+  } else {
+    auto missingName = [&ec](const std::filesystem::path &p,
+                             const char *fb) -> std::string {
+      if (!p.empty() && std::filesystem::exists(p, ec)) return {};
+      return p.empty() ? std::string(fb) : Utils::fromUtf8Path(p.filename());
+    };
+    if (cv->getResolvedDatPath().empty()) {
+      if (auto d = missingName(cv->getDatPath(), "Tibia.dat"); !d.empty()) {
+        missing_files.push_back(std::move(d));
+      }
+    }
+    if (cv->getResolvedSprPath().empty()) {
+      if (auto s = missingName(cv->getSprPath(), "Tibia.spr"); !s.empty()) {
+        missing_files.push_back(std::move(s));
+      }
+    }
+    if (cv->getDataSource() == Domain::ItemDataSource::OTB ||
+        cv->getDataSource() == Domain::ItemDataSource::SRV) {
+      const char *fb = (cv->getDataSource() == Domain::ItemDataSource::SRV)
+                           ? "items.srv"
+                           : "items.otb";
+      const auto meta = cv->getItemMetadataPath(std::nullopt, data_root);
+      auto db = missingName(meta, fb);
+      if (!db.empty()) {
+        const auto base = data_root.empty()
+                              ? (std::filesystem::current_path(ec) / "data")
+                              : data_root;
+        const auto fallback =
+            base / (meta.empty() ? std::filesystem::path(fb) : meta.filename());
+        if (std::filesystem::exists(fallback, ec)) db.clear();
+      }
+      if (!db.empty()) missing_files.push_back(std::move(db));
+    }
+  }
+
+  return std::format(
+      "{} missing from:\n{}\nPlease add missing {}files or configure the correct client path.",
+      joinCommaSeparated(missing_files), Utils::fromUtf8Path(cv->getClientPath()),
+      is_proto ? "Protobuf asset " : "");
+}
+
+std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
+  std::error_code ec;
+  auto norm = std::filesystem::weakly_canonical(path, ec);
+  if (ec || norm.empty()) norm = path.lexically_normal();
+  std::string key = Utils::fromUtf8Path(norm);
+#ifdef _WIN32
+  key = Utils::toLowerAscii(key);
+#endif
+  return key;
+}
+
+} // namespace
 
 MapOperationHandler::MapOperationHandler(
     Services::ConfigService &config, Services::ClientVersionRegistry &versions,
@@ -36,26 +131,15 @@ MapOperationHandler::MapOperationHandler(
       otbm_settings_);
 
   // Create conversion handler with notification callback
-  // Map ConversionNotificationType to our NotificationType for consistency
   conversion_handler_ = std::make_unique<MapConversionHandler>(
-      tab_manager,
-      nullptr, // client_data set later via setExistingResources
+      tab_manager, nullptr,
       [this](ConversionNotificationType type, const std::string &msg) {
-        // Convert ConversionNotificationType to NotificationType
-        NotificationType nt;
+        NotificationType nt = NotificationType::Info;
         switch (type) {
-        case ConversionNotificationType::Info:
-          nt = NotificationType::Info;
-          break;
-        case ConversionNotificationType::Success:
-          nt = NotificationType::Success;
-          break;
-        case ConversionNotificationType::Warning:
-          nt = NotificationType::Warning;
-          break;
-        case ConversionNotificationType::Error:
-          nt = NotificationType::Error;
-          break;
+        case ConversionNotificationType::Info:    nt = NotificationType::Info; break;
+        case ConversionNotificationType::Success: nt = NotificationType::Success; break;
+        case ConversionNotificationType::Warning: nt = NotificationType::Warning; break;
+        case ConversionNotificationType::Error:   nt = NotificationType::Error; break;
         }
         notify(nt, msg);
       });
@@ -113,33 +197,62 @@ void MapOperationHandler::handleOpenMap() {
   }
 }
 
+EditorSession *MapOperationHandler::findSessionById(
+    SessionID session_id, int *out_tab_index) const {
+  if (out_tab_index) {
+    *out_tab_index = -1;
+  }
+  if (session_id == 0u) {
+    return nullptr;
+  }
+  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
+    if (auto *s = tab_manager_.getSession(i); s && s->getID() == session_id) {
+      if (out_tab_index) {
+        *out_tab_index = i;
+      }
+      return s;
+    }
+  }
+  return nullptr;
+}
+
 void MapOperationHandler::handleSaveMap() {
   auto *session = tab_manager_.getActiveSession();
   if (!session || !session->getMap()) {
     spdlog::warn("No active map to save");
-    if (on_map_saved_)
-      on_map_saved_(false);
+    if (on_map_saved_) on_map_saved_(false);
+    return;
+  }
+  handleSaveSession(session->getID());
+}
+
+void MapOperationHandler::handleSaveSession(
+    SessionID session_id, std::function<void()> on_saved,
+    std::function<void()> on_cancelled) {
+  auto *session = findSessionById(session_id);
+  if (!session || !session->getMap()) {
+    spdlog::warn("Target map session {} not found for save", session_id);
+    if (on_map_saved_) on_map_saved_(false);
+    if (on_cancelled) on_cancelled();
     return;
   }
 
-  auto *map = session->getMap();
-  std::filesystem::path save_path = Utils::toUtf8Path(map->getFilename());
-
+  std::filesystem::path save_path =
+      Utils::toUtf8Path(session->getMap()->getFilename());
   if (save_path.empty()) {
     NFD::UniquePath outPath;
     nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
-    nfdresult_t result =
-        NFD::SaveDialog(outPath, filters, 1, nullptr, "untitled.otbm");
-
-    if (result != NFD_OKAY) {
-      if (on_map_saved_)
-        on_map_saved_(false);
+    if (NFD::SaveDialog(outPath, filters, 1, nullptr, "untitled.otbm") !=
+        NFD_OKAY) {
+      if (on_map_saved_) on_map_saved_(false);
+      if (on_cancelled) on_cancelled();
       return;
     }
     save_path = outPath.get();
   }
 
-  requestGuardedSave(*session, save_path, false);
+  requestGuardedSave(session_id, save_path, false, std::move(on_saved),
+                     std::move(on_cancelled));
 }
 
 void MapOperationHandler::handleSaveAsMap() {
@@ -170,7 +283,7 @@ void MapOperationHandler::handleSaveAsMap() {
   }
 
   std::filesystem::path save_path = outPath.get();
-  requestGuardedSave(*session, save_path, true);
+  requestGuardedSave(session->getID(), save_path, true);
 }
 
 void MapOperationHandler::handleSaveConvertedCopy(
@@ -290,31 +403,46 @@ void MapOperationHandler::handleSaveConvertedCopy(
 }
 
 void MapOperationHandler::requestGuardedSave(
-    EditorSession &session, const std::filesystem::path &save_path,
-    bool is_save_as) {
-  const auto session_id = session.getID();
-  auto do_save = [this, session_id, save_path, is_save_as]() {
-    for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
-      if (auto *s = tab_manager_.getSession(i);
-          s && s->getID() == session_id) {
-        performSave(*s, save_path, is_save_as);
+    SessionID session_id, const std::filesystem::path &save_path,
+    bool is_save_as, std::function<void()> on_saved,
+    std::function<void()> on_cancelled) {
+  auto *session = findSessionById(session_id);
+  if (!session || !session->getMap()) {
+    if (on_cancelled) {
+      on_cancelled();
+    }
+    return;
+  }
+
+  auto do_save = [this, session_id, save_path, is_save_as,
+                  on_saved = std::move(on_saved),
+                  on_cancelled]() {
+    if (auto *s = findSessionById(session_id); s && s->getMap()) {
+      if (performSave(*s, save_path, is_save_as)) {
+        if (on_saved) {
+          on_saved();
+        }
         return;
       }
     }
+    if (on_cancelled) {
+      on_cancelled();
+    }
   };
+
   if (pre_save_gate_) {
-    pre_save_gate_(session, std::move(do_save));
+    pre_save_gate_(*session, std::move(do_save), std::move(on_cancelled));
   } else {
     do_save();
   }
 }
 
-void MapOperationHandler::performSave(EditorSession &session,
+bool MapOperationHandler::performSave(EditorSession &session,
                                       const std::filesystem::path &save_path,
                                       bool is_save_as) {
   auto *map = session.getMap();
   if (!map)
-    return;
+    return false;
 
   Utils::ScopedFlag loading(
       is_loading_); // Saving is also a "loading" operation for UI blocking
@@ -345,62 +473,124 @@ void MapOperationHandler::performSave(EditorSession &session,
                  save_result.tiles_saved, save_result.items_saved);
     session.setModified(false);
 
+    for (const auto &w : save_result.warnings) {
+      spdlog::warn("Map save warning: {}", w);
+    }
     if (save_result.invalid_generic_attrs > 0) {
-      for (const auto &w : save_result.warnings) {
-        spdlog::warn("Map save warning: {}", w);
-      }
-      const size_t extra_warnings =
-          save_result.warnings.size() > 1u ? save_result.warnings.size() - 1u
-                                           : 0u;
-      std::string warning_msg = std::format(
+      const size_t extra = save_result.warnings.size() > 1u
+                               ? save_result.warnings.size() - 1u
+                               : 0u;
+      std::string msg = std::format(
           "Map saved with warning: skipped {} generic attribute(s) exceeding "
           "OTBM wire limits.",
           save_result.invalid_generic_attrs);
-      if (extra_warnings > 0u) {
-        warning_msg +=
-            std::format(" (+{} other warning(s) in log)", extra_warnings);
-      }
-      notify(NotificationType::Warning, warning_msg);
+      if (extra > 0u) msg += std::format(" (+{} other warning(s) in log)", extra);
+      notify(NotificationType::Warning, msg);
     } else if (!save_result.warnings.empty()) {
-      for (const auto &w : save_result.warnings) {
-        spdlog::warn("Map save warning: {}", w);
-      }
       notify(NotificationType::Warning,
              std::format("Map saved with {} warning(s). Check log for details.",
                          save_result.warnings.size()));
     } else {
-      std::string success_message =
-          is_save_as ? "Map saved as " + Utils::fromUtf8Path(save_path.filename())
-                     : "Map saved successfully!";
-      notify(NotificationType::Success, success_message);
+      notify(NotificationType::Success,
+             is_save_as ? "Map saved as " + Utils::fromUtf8Path(save_path.filename())
+                        : "Map saved successfully!");
     }
 
-    if (on_map_saved_ && !is_save_as) {
-      on_map_saved_(true);
+    if (on_map_saved_ && !is_save_as) on_map_saved_(true);
+    return true;
+  }
+
+  map->setFilename(prev_filename);
+  session.setFilePath(prev_session_path);
+  spdlog::error("Failed to save map: {}", save_result.error);
+  notify(NotificationType::Error, "Failed to save map: " + save_result.error);
+  if (on_map_saved_ && !is_save_as) on_map_saved_(false);
+  return false;
+}
+
+void MapOperationHandler::setSaveAllCompletionCallbacks(
+    std::function<void()> on_all_saved, std::function<void()> on_cancelled) {
+  save_all_on_complete_ = std::move(on_all_saved);
+  save_all_on_cancel_ = std::move(on_cancelled);
+}
+
+void MapOperationHandler::handleSaveAllMaps(
+    std::function<void()> on_all_saved, std::function<void()> on_cancelled) {
+  ++save_all_generation_;
+  pending_save_all_queue_.clear();
+  pending_save_all_index_ = 0;
+  save_all_active_ = false;
+  save_all_on_complete_ = std::move(on_all_saved);
+  save_all_on_cancel_ = std::move(on_cancelled);
+
+  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
+    if (auto *session = tab_manager_.getSession(i);
+        session && session->isModified()) {
+      pending_save_all_queue_.push_back(session->getID());
     }
-  } else {
-    map->setFilename(prev_filename);
-    session.setFilePath(prev_session_path);
-    spdlog::error("Failed to save map: {}", save_result.error);
-    notify(NotificationType::Error, "Failed to save map: " + save_result.error);
-    if (on_map_saved_ && !is_save_as) {
-      on_map_saved_(false);
+  }
+  if (pending_save_all_queue_.empty()) {
+    completeSaveAllQueue(true);
+    return;
+  }
+  save_all_active_ = true;
+  advanceSaveAllQueue();
+}
+
+void MapOperationHandler::advanceSaveAllQueue() {
+  while (save_all_active_ &&
+         pending_save_all_index_ < pending_save_all_queue_.size()) {
+    const SessionID target_id =
+        pending_save_all_queue_[pending_save_all_index_++];
+    int tab_idx = -1;
+    EditorSession *session = findSessionById(target_id, &tab_idx);
+    if (!session || !session->getMap() || !session->isModified()) {
+      continue;
     }
+    if (tab_idx >= 0) {
+      tab_manager_.setActiveTab(tab_idx);
+    }
+
+    auto completed_sync = std::make_shared<bool>(false);
+    auto step_in_progress = std::make_shared<bool>(true);
+    const uint64_t generation = save_all_generation_;
+
+    handleSaveSession(
+        target_id,
+        [this, generation, completed_sync, step_in_progress]() {
+          if (!save_all_active_ || save_all_generation_ != generation) return;
+          if (*step_in_progress) {
+            *completed_sync = true;
+          } else {
+            advanceSaveAllQueue();
+          }
+        },
+        [this, generation]() {
+          if (!save_all_active_ || save_all_generation_ != generation) return;
+          completeSaveAllQueue(false);
+        });
+
+    *step_in_progress = false;
+    if (!save_all_active_ || !*completed_sync) {
+      return;
+    }
+  }
+
+  if (save_all_active_) {
+    completeSaveAllQueue(true);
   }
 }
 
-void MapOperationHandler::handleSaveAllMaps() {
-  for (auto i : std::views::iota(0, tab_manager_.getTabCount())) {
-    auto *session = tab_manager_.getSession(i);
-    if (session && session->isModified()) {
-      tab_manager_.setActiveTab(i);
-      handleSaveMap();
-      // If save was cancelled or paused by the Pre-Save Parity Gate modal, stop
-      // iterating so the pending gate for this tab is not overwritten.
-      if (session->isModified()) {
-        break;
-      }
-    }
+void MapOperationHandler::completeSaveAllQueue(bool succeeded) {
+  pending_save_all_queue_.clear();
+  pending_save_all_index_ = 0;
+  save_all_active_ = false;
+  auto on_complete = std::exchange(save_all_on_complete_, nullptr);
+  auto on_cancel = std::exchange(save_all_on_cancel_, nullptr);
+  if (succeeded) {
+    if (on_complete) on_complete();
+  } else if (on_cancel) {
+    on_cancel();
   }
 }
 
@@ -426,13 +616,9 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   }
 
   const auto data_root = Services::StoragePaths::getBundledDataDir();
-
-  if (index == 0) {
-    index = current_client_index_;
-  }
+  if (index == 0) index = current_client_index_;
   if (index == 0 && !existing_client_data_) {
-    const auto header = IO::OtbmReader::readHeader(path);
-    if (header.success) {
+    if (const auto header = IO::OtbmReader::readHeader(path); header.success) {
       const bool is_otbm_v5_or_v6 =
           (header.version.otbm_version >=
            Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
@@ -445,10 +631,8 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
       if (!matched && is_otbm_v5_or_v6) {
         for (const auto *cv : versions_.getAllVersions()) {
           if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
-              cv->validateFiles(data_root)) {
-            if (!matched || cv->isDefault()) {
-              matched = cv;
-            }
+              cv->validateFiles(data_root) && (!matched || cv->isDefault())) {
+            matched = cv;
           }
         }
       }
@@ -466,120 +650,20 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
     Utils::ScopedFlag loading(is_loading_);
     loadMapFromPath(path, index, ignore_signatures);
   } else {
-    std::string reason;
-    if (!client_version) {
-      reason = "Client version " + std::to_string(index) + " not found.";
-    } else if (!client_version->isConfigured()) {
-      reason = "No client path configured for version " +
-               std::to_string(index) + ".";
-    } else if (!client_version->getClientPath().empty() &&
-               !std::filesystem::exists(client_version->getClientPath(), ec)) {
-      reason = "Client path does not exist:\n" +
-               Utils::fromUtf8Path(client_version->getClientPath());
-    } else if (client_version->getDataSource() == Domain::ItemDataSource::Protobuf) {
-      std::vector<std::string> missing_files;
-      const auto catalog = client_version->getCatalogPath();
-      const auto spr = client_version->getSprPath();
-      if (catalog.empty() || !std::filesystem::exists(catalog, ec)) {
-        missing_files.push_back(catalog.empty()
-                                    ? "assets/catalog-content.json"
-                                    : Utils::fromUtf8Path(catalog.filename()));
-      } else {
-        if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
-          missing_files.push_back(Utils::fromUtf8Path(spr.filename()));
-        }
-        if (client_version->getAppearancesPath().empty()) {
-          missing_files.push_back("appearances-*.dat");
-        }
-      }
-      for (size_t i = 0; i < missing_files.size(); ++i) {
-        if (i > 0) reason += ", ";
-        reason += missing_files[i];
-      }
-      reason += " missing from:\n" + Utils::fromUtf8Path(client_version->getClientPath()) +
-                "\nPlease add missing Protobuf asset files or configure the correct client path.";
-    } else {
-      auto missing = [&ec](const std::filesystem::path &p, const char *fallback_name) -> std::string {
-        if (!p.empty() && std::filesystem::exists(p, ec)) {
-          return "";
-        }
-        return p.empty() ? std::string(fallback_name) : Utils::fromUtf8Path(p.filename());
-      };
-      std::vector<std::string> missing_files;
-      auto dat_resolved = client_version->getResolvedDatPath();
-      auto spr_resolved = client_version->getResolvedSprPath();
-      auto dat = dat_resolved.empty()
-          ? missing(client_version->getDatPath(), "Tibia.dat")
-          : std::string();
-      auto spr = spr_resolved.empty()
-          ? missing(client_version->getSprPath(), "Tibia.spr")
-          : std::string();
-
-      if (!dat.empty()) missing_files.push_back(dat);
-      if (!spr.empty()) missing_files.push_back(spr);
-
-      if (client_version->getDataSource() == Domain::ItemDataSource::OTB ||
-          client_version->getDataSource() == Domain::ItemDataSource::SRV) {
-        const char *fb_name =
-            (client_version->getDataSource() == Domain::ItemDataSource::SRV)
-                ? "items.srv"
-                : "items.otb";
-        auto metadata_path = client_version->getItemMetadataPath(std::nullopt, data_root);
-        auto db_missing = missing(metadata_path, fb_name);
-        if (!db_missing.empty()) {
-          const auto base = data_root.empty()
-              ? (std::filesystem::current_path(ec) / "data")
-              : data_root;
-          auto fallback = base /
-                          (metadata_path.empty() ? std::filesystem::path(fb_name)
-                                                 : metadata_path.filename());
-          if (std::filesystem::exists(fallback, ec)) {
-            db_missing.clear();
-          }
-        }
-        if (!db_missing.empty()) missing_files.push_back(db_missing);
-      }
-      for (size_t i = 0; i < missing_files.size(); ++i) {
-        if (i > 0) reason += ", ";
-        reason += missing_files[i];
-      }
-      reason += " missing from:\n" + Utils::fromUtf8Path(client_version->getClientPath()) +
-                "\nPlease add missing files or configure the correct client path.";
-    }
     notify(NotificationType::Error,
-           "Client index " + std::to_string(index) +
-               " not configured.\n" + reason);
+           std::format("Client index {} not configured.\n{}", index,
+                       formatMissingClientReason(client_version, index,
+                                                 data_root)));
   }
 }
 
 void MapOperationHandler::handleConvertToServerId() {
-  if (conversion_handler_) {
-    conversion_handler_->convertToServerId();
-  }
+  if (conversion_handler_) conversion_handler_->convertToServerId();
 }
 
 void MapOperationHandler::handleConvertToClientId() {
-  if (conversion_handler_) {
-    conversion_handler_->convertToClientId();
-  }
+  if (conversion_handler_) conversion_handler_->convertToClientId();
 }
-
-namespace {
-
-std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
-  std::error_code ec;
-  auto norm = std::filesystem::weakly_canonical(path, ec);
-  if (ec || norm.empty()) {
-    norm = path.lexically_normal();
-  }
-  std::string key = Utils::fromUtf8Path(norm);
-#ifdef _WIN32
-  key = Utils::toLowerAscii(key);
-#endif
-  return key;
-}
-
-} // namespace
 
 void MapOperationHandler::recordPendingCreatedProfile(
     const std::filesystem::path &path,
@@ -588,45 +672,33 @@ void MapOperationHandler::recordPendingCreatedProfile(
   std::error_code ec_time, ec_size;
   const auto mtime = std::filesystem::last_write_time(path, ec_time);
   const auto size = std::filesystem::file_size(path, ec_size);
-  if (ec_time || ec_size) {
-    return;
-  }
+  if (ec_time || ec_size) return;
   const std::string key = normalizeCreatedProfileKey(path);
   pending_created_profiles_[key] = PendingCreatedProfile{profile, mtime, size};
-  if (compat_popup_profile_key_ == key) {
-    compat_popup_profile_key_.clear();
-  }
+  if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
 }
 
 std::optional<Domain::MapFormatProfile>
 MapOperationHandler::findPendingCreatedProfile(
     const std::filesystem::path &path, bool consume) {
   pruneCancelledCompatProfile();
-  if (pending_created_profiles_.empty()) {
-    return std::nullopt;
-  }
+  if (pending_created_profiles_.empty()) return std::nullopt;
   const std::string key = normalizeCreatedProfileKey(path);
   auto it = pending_created_profiles_.find(key);
-  if (it == pending_created_profiles_.end()) {
-    return std::nullopt;
-  }
+  if (it == pending_created_profiles_.end()) return std::nullopt;
   std::error_code ec_time, ec_size;
   const auto mtime = std::filesystem::last_write_time(path, ec_time);
   const auto size = std::filesystem::file_size(path, ec_size);
   if (ec_time || ec_size || mtime != it->second.last_write_time ||
       size != it->second.file_size) {
     pending_created_profiles_.erase(it);
-    if (compat_popup_profile_key_ == key) {
-      compat_popup_profile_key_.clear();
-    }
+    if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
     return std::nullopt;
   }
   const Domain::MapFormatProfile profile = it->second.profile;
   if (consume) {
     pending_created_profiles_.erase(it);
-    if (compat_popup_profile_key_ == key) {
-      compat_popup_profile_key_.clear();
-    }
+    if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
   }
   return profile;
 }
@@ -635,9 +707,7 @@ void MapOperationHandler::clearPendingCreatedProfile(
     const std::filesystem::path &path) {
   const std::string key = normalizeCreatedProfileKey(path);
   pending_created_profiles_.erase(key);
-  if (compat_popup_profile_key_ == key) {
-    compat_popup_profile_key_.clear();
-  }
+  if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
 }
 
 void MapOperationHandler::trackCompatPopupProfile(
