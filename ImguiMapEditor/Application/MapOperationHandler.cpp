@@ -1,6 +1,7 @@
 #include "MapOperationHandler.h"
 #include <ranges>
 
+#include "ClientVersionManager.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
@@ -170,6 +171,114 @@ void MapOperationHandler::handleSaveAsMap() {
 
   std::filesystem::path save_path = outPath.get();
   requestGuardedSave(*session, save_path, true);
+}
+
+void MapOperationHandler::handleSaveConvertedCopy(
+    const Domain::MapFormatProfile &target_profile, uint32_t items_major,
+    uint32_t items_minor) {
+  auto *session = tab_manager_.getActiveSession();
+  if (!session || !session->getMap()) {
+    notify(NotificationType::Warning, "No active map to convert.");
+    return;
+  }
+
+  const auto *map = session->getMap();
+  const auto current_family = map->getFormatProfile().server_family;
+  const auto conversion_mode = Services::MapSavingService::resolveConversionMode(
+      current_family, target_profile.server_family);
+
+  if (conversion_mode != IO::OtbmConversionMode::None && !existing_client_data_) {
+    notify(NotificationType::Error,
+           "Client item catalog is required to save an ID-converted copy.");
+    return;
+  }
+
+  std::string stem = "untitled";
+  const std::filesystem::path current_path =
+      Utils::toUtf8Path(map->getFilename());
+  if (!current_path.empty() && !current_path.stem().empty()) {
+    stem = Utils::fromUtf8Path(current_path.stem());
+  }
+  const std::string suffix =
+      (current_family != target_profile.server_family)
+          ? ("_" + Utils::toLowerAscii(std::string(
+                       Domain::serverFamilyDisplayName(
+                           target_profile.server_family))))
+          : std::string("_converted");
+  const std::string default_name = stem + suffix + ".otbm";
+
+  NFD::UniquePath outPath;
+  nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
+  const nfdresult_t nfd_result =
+      NFD::SaveDialog(outPath, filters, 1, nullptr, default_name.c_str());
+  if (nfd_result != NFD_OKAY) {
+    return;
+  }
+
+  const std::filesystem::path save_path = Utils::toUtf8Path(outPath.get());
+  Utils::ScopedFlag loading(is_loading_);
+
+  Services::MapSavingService saving_service(
+      existing_client_data_, &otbm_settings_, &loading_service_->zoneCodecs());
+  saving_service.setSaveHouses(true);
+  saving_service.setSaveSpawns(true);
+
+  const Services::ConvertedCopyOptions copy_opts{
+      .target_profile = target_profile,
+      .target_items_major = items_major,
+      .target_items_minor = items_minor,
+      .client_version =
+          version_manager_ ? version_manager_->getLoadedClientSnapshot()
+                           : nullptr,
+      .conversion_mode = conversion_mode,
+  };
+
+  spdlog::info("Saving converted copy ({} OTBM v{}) to: {}",
+               Domain::serverFamilyDisplayName(target_profile.server_family),
+               Domain::toDisplayOtbmVersion(target_profile.otbm_version),
+               Utils::fromUtf8Path(save_path));
+
+  const auto save_result = saving_service.saveConvertedCopy(
+      save_path, *map, copy_opts,
+      [](int percent, const std::string &status) {
+        spdlog::info("Converted copy progress: {}% - {}", percent, status);
+      });
+
+  if (!save_result.success) {
+    spdlog::error("Failed to save converted copy: {}", save_result.error);
+    notify(NotificationType::Error,
+           "Failed to save converted copy: " + save_result.error);
+    return;
+  }
+
+  for (const auto &w : save_result.warnings) {
+    spdlog::warn("Converted copy warning: {}", w);
+  }
+
+  const std::string filename = Utils::fromUtf8Path(save_path.filename());
+  const std::string_view family_label =
+      Domain::serverFamilyDisplayName(target_profile.server_family);
+  std::string summary =
+      (conversion_mode != IO::OtbmConversionMode::None)
+          ? std::format("Saved converted copy '{}' ({} OTBM v{}, {} IDs "
+                        "converted, {} skipped).",
+                        filename, family_label,
+                        Domain::toDisplayOtbmVersion(target_profile.otbm_version),
+                        save_result.items_converted, save_result.items_skipped)
+          : std::format("Saved converted copy '{}' ({} OTBM v{}, {} tiles).",
+                        filename, family_label,
+                        Domain::toDisplayOtbmVersion(target_profile.otbm_version),
+                        save_result.tiles_saved);
+
+  if (!save_result.warnings.empty() || save_result.items_skipped > 0u) {
+    if (!save_result.warnings.empty()) {
+      summary += std::format(" {} warning(s) logged.",
+                             save_result.warnings.size());
+    }
+    notify(NotificationType::Warning, summary);
+  } else {
+    notify(NotificationType::Success, summary);
+  }
 }
 
 void MapOperationHandler::requestGuardedSave(

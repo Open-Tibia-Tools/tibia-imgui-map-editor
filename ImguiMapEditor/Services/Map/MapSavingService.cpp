@@ -136,43 +136,63 @@ PlannedSidecars MapSavingService::planSidecars(
   PlannedSidecars plan;
   const std::filesystem::path dir = logical_otbm_path.parent_path();
   const std::string stem = IO::fromUtf8Path(logical_otbm_path.stem());
-  plan.split_spawns = map.getFormatProfile().usesSplitSpawns();
+  const Domain::MapFormatProfile &effective_profile =
+      options.profile_override ? *options.profile_override
+                               : map.getFormatProfile();
+  const bool fresh = options.derive_fresh_sidecar_names;
+  plan.split_spawns = effective_profile.usesSplitSpawns();
 
-  const auto *zone_store = map.getZoneStore();
-  if (zone_codecs) {
-    if (zone_store) {
-      plan.active_zone_codec = zone_codecs->find(zone_store->systemId());
-    } else if (map.getFormatProfile().hasZones()) {
+  const auto *raw_zone_store = map.getZoneStore();
+  const Domain::IZoneStore *zone_store = nullptr;
+  if (options.profile_override) {
+    if (effective_profile.hasZones() && zone_codecs) {
       plan.active_zone_codec =
-          zone_codecs->find(map.getFormatProfile().zone_system_id);
+          zone_codecs->find(effective_profile.zone_system_id);
+      if (raw_zone_store &&
+          raw_zone_store->systemId() == effective_profile.zone_system_id) {
+        zone_store = raw_zone_store;
+      }
+    }
+  } else {
+    zone_store = raw_zone_store;
+    if (zone_codecs) {
+      if (zone_store) {
+        plan.active_zone_codec = zone_codecs->find(zone_store->systemId());
+      } else if (effective_profile.hasZones()) {
+        plan.active_zone_codec =
+            zone_codecs->find(effective_profile.zone_system_id);
+      }
     }
   }
 
+  const std::string configured_house = fresh ? std::string() : map.getHouseFile();
   if (options.save_houses &&
-      (!map.getHouseFile().empty() || !map.getHouses().empty())) {
+      (!configured_house.empty() || !map.getHouses().empty())) {
     plan.house_file = resolveSafeSidecarFilename(
-        map.getHouseFile(), stem + "-house.xml", plan.warnings, "house");
+        configured_house, stem + "-house.xml", plan.warnings, "house");
     plan.house_path = dir / IO::toUtf8Path(plan.house_file);
     plan.write_houses = true;
   }
 
   if (options.save_spawns) {
     const bool has_spawns = mapHasSpawns(map);
+    const std::string cfg_monster = fresh ? std::string() : map.getMonsterFile();
+    const std::string cfg_npc = fresh ? std::string() : map.getNpcFile();
+    const std::string cfg_spawn = fresh ? std::string() : map.getSpawnFile();
     if (plan.split_spawns) {
-      if (!map.getMonsterFile().empty() || !map.getNpcFile().empty() ||
-          !map.getSpawnFile().empty() || has_spawns) {
+      if (!cfg_monster.empty() || !cfg_npc.empty() || !cfg_spawn.empty() ||
+          has_spawns) {
         plan.monster_file = resolveSafeSidecarFilename(
-            map.getMonsterFile(), stem + "-monster.xml", plan.warnings,
-            "monster");
+            cfg_monster, stem + "-monster.xml", plan.warnings, "monster");
         plan.npc_file = resolveSafeSidecarFilename(
-            map.getNpcFile(), stem + "-npc.xml", plan.warnings, "NPC");
+            cfg_npc, stem + "-npc.xml", plan.warnings, "NPC");
         plan.monster_path = dir / IO::toUtf8Path(plan.monster_file);
         plan.npc_path = dir / IO::toUtf8Path(plan.npc_file);
         plan.write_split_spawns = true;
       }
-    } else if (!map.getSpawnFile().empty() || has_spawns) {
+    } else if (!cfg_spawn.empty() || has_spawns) {
       plan.spawn_file = resolveSafeSidecarFilename(
-          map.getSpawnFile(), stem + "-spawn.xml", plan.warnings, "spawn");
+          cfg_spawn, stem + "-spawn.xml", plan.warnings, "spawn");
       plan.spawn_path = dir / IO::toUtf8Path(plan.spawn_file);
       plan.write_unified_spawns = true;
     }
@@ -181,7 +201,7 @@ PlannedSidecars MapSavingService::planSidecars(
   if (plan.active_zone_codec) {
     std::unique_ptr<Domain::IZoneStore> fallback_store;
     const Domain::IZoneStore *effective_zone_store = zone_store;
-    if (!effective_zone_store) {
+    if (!effective_zone_store && !fresh) {
       fallback_store = plan.active_zone_codec->createEmptyStore();
       effective_zone_store = fallback_store.get();
     }
@@ -189,6 +209,7 @@ PlannedSidecars MapSavingService::planSidecars(
         plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) {
       const std::string default_zf =
           plan.active_zone_codec->defaultSidecarFilename(stem);
+      const std::string cfg_zone = fresh ? std::string() : map.getZoneFile();
       if (!default_zf.empty()) {
         const bool is_canary_zone =
             (plan.active_zone_codec->systemId() == Domain::ZoneSystems::kCanary);
@@ -199,13 +220,13 @@ PlannedSidecars MapSavingService::planSidecars(
               " server family rejects attribute 24.");
           if (zone_store && !zone_store->empty()) {
             plan.zone_file = resolveSafeSidecarFilename(
-                map.getZoneFile(), default_zf, plan.warnings, "zones");
+                cfg_zone, default_zf, plan.warnings, "zones");
             plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
             plan.write_zones = true;
           }
         } else {
           plan.zone_file = resolveSafeSidecarFilename(
-              map.getZoneFile(), default_zf, plan.warnings, "zones");
+              cfg_zone, default_zf, plan.warnings, "zones");
           plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
           plan.write_zones = true;
         }
@@ -215,12 +236,12 @@ PlannedSidecars MapSavingService::planSidecars(
 
   if (options.waypoint_target == Domain::OtbmWriteTarget::Xml ||
       options.waypoint_target == Domain::OtbmWriteTarget::Both) {
+    const std::string cfg_wp = fresh ? std::string() : map.getWaypointFile();
     const std::string wp_rel = resolveSafeSidecarFilename(
-        map.getWaypointFile(), stem + "-waypoint.xml", plan.warnings,
-        "waypoint");
+        cfg_wp, stem + "-waypoint.xml", plan.warnings, "waypoint");
     const auto wp_path = dir / IO::toUtf8Path(wp_rel);
-    if (!map.getWaypoints().empty() || !map.getWaypointFile().empty() ||
-        isRegularFile(wp_path)) {
+    if (!map.getWaypoints().empty() || !cfg_wp.empty() ||
+        (!fresh && isRegularFile(wp_path))) {
       plan.waypoint_file = wp_rel;
       plan.waypoint_path = wp_path;
       plan.write_waypoints = true;
@@ -285,15 +306,77 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
                   std::move(progress));
 }
 
+IO::OtbmConversionMode
+MapSavingService::resolveConversionMode(Domain::ServerFamily from,
+                                        Domain::ServerFamily to) noexcept {
+  const bool from_client_ids = (from == Domain::ServerFamily::Canary);
+  const bool to_client_ids = (to == Domain::ServerFamily::Canary);
+  if (!from_client_ids && to_client_ids) {
+    return IO::OtbmConversionMode::ToClient;
+  }
+  if (from_client_ids && !to_client_ids) {
+    return IO::OtbmConversionMode::ToServer;
+  }
+  return IO::OtbmConversionMode::None;
+}
+
+MapSaveResult MapSavingService::saveConvertedCopy(
+    const std::filesystem::path &path, const Domain::ChunkedMap &map,
+    const ConvertedCopyOptions &options, SaveProgressCallback progress) {
+  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
+      zone_codecs_ ? nullptr
+                   : std::make_unique<IO::ZoneCodecRegistry>(
+                         IO::ZoneCodecRegistry::createDefault());
+  const IO::ZoneCodecRegistry *effective_codecs =
+      zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
+
+  const Domain::EffectiveFormatRules base_rules = Domain::resolveFormatRules(
+      options.target_profile, options.client_version,
+      options.target_items_major, options.target_items_minor);
+  const uint32_t eff_major =
+      (options.target_items_major == 0u && options.target_items_minor == 0u)
+          ? base_rules.default_items_major
+          : options.target_items_major;
+  const uint32_t eff_minor =
+      (options.target_items_major == 0u && options.target_items_minor == 0u)
+          ? base_rules.default_items_minor
+          : options.target_items_minor;
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      options.target_profile, options.client_version, eff_major, eff_minor);
+
+  const SidecarPlanOptions plan_opts{
+      .save_houses = save_houses_,
+      .save_spawns = save_spawns_,
+      .waypoint_target = otbm_settings_ ? otbm_settings_->waypoint_write
+                                        : Domain::OtbmWriteTarget::Otbm,
+      .derive_fresh_sidecar_names = true,
+      .profile_override = &options.target_profile,
+  };
+  const PlannedSidecars planned =
+      planSidecars(path, map, rules, plan_opts, effective_codecs);
+
+  const SaveImplOverrides overrides{
+      .target_profile = &options.target_profile,
+      .items_major = eff_major,
+      .items_minor = eff_minor,
+      .conversion_mode = options.conversion_mode,
+  };
+  return saveImpl(path, map, rules, planned, effective_codecs,
+                  std::move(progress), overrides);
+}
+
 MapSaveResult MapSavingService::saveImpl(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     const Domain::EffectiveFormatRules &rules, const PlannedSidecars &planned,
     const IO::ZoneCodecRegistry *effective_codecs,
-    SaveProgressCallback progress) {
+    SaveProgressCallback progress, const SaveImplOverrides &overrides) {
   MapSaveResult result;
   result.warnings = planned.warnings;
 
-  const uint32_t raw_version = map.getVersion().otbm_version;
+  const uint32_t raw_version =
+      overrides.target_profile
+          ? Domain::toRawOtbmVersion(overrides.target_profile->otbm_version)
+          : map.getVersion().otbm_version;
   const auto version = static_cast<IO::OtbmVersion>(raw_version);
   if (raw_version > Domain::kOtbmVersionMax) {
     const std::string msg =
@@ -322,27 +405,49 @@ MapSaveResult MapSavingService::saveImpl(
   IO::OtbmWriteOptions write_options;
   write_options.use_otb_magic =
       otbm_settings_ ? otbm_settings_->use_otb_magic : false;
-  write_options.compress_gzip = map.isCompressed();
+  write_options.compress_gzip = overrides.target_profile
+                                    ? overrides.target_profile->compress_gzip
+                                    : map.isCompressed();
   write_options.zone_codecs = effective_codecs;
   write_options.rules = rules;
   write_options.logical_output_path = path;
-  if (planned.write_houses) {
-    write_options.sidecars.house_file = planned.house_file;
-  }
-  if (planned.write_split_spawns) {
-    write_options.sidecars.spawn_monster_file = planned.monster_file;
-    write_options.sidecars.spawn_npc_file = planned.npc_file;
-  } else if (planned.write_unified_spawns) {
-    write_options.sidecars.spawn_file = planned.spawn_file;
-  }
-  if (planned.write_zones) {
-    write_options.sidecars.zone_file = planned.zone_file;
+  write_options.items_major_override = overrides.items_major;
+  write_options.items_minor_override = overrides.items_minor;
+  if (overrides.target_profile) {
+    write_options.split_spawns_override =
+        overrides.target_profile->usesSplitSpawns();
+    write_options.zone_system_id_override =
+        overrides.target_profile->zone_system_id;
+    // Prevent stale source-map sidecar paths from leaking into converted copy.
+    write_options.sidecars.house_file =
+        planned.write_houses ? planned.house_file : std::string();
+    write_options.sidecars.spawn_file =
+        planned.write_unified_spawns ? planned.spawn_file : std::string();
+    write_options.sidecars.spawn_monster_file =
+        planned.write_split_spawns ? planned.monster_file : std::string();
+    write_options.sidecars.spawn_npc_file =
+        planned.write_split_spawns ? planned.npc_file : std::string();
+    write_options.sidecars.zone_file =
+        planned.write_zones ? planned.zone_file : std::string();
+  } else {
+    if (planned.write_houses) {
+      write_options.sidecars.house_file = planned.house_file;
+    }
+    if (planned.write_split_spawns) {
+      write_options.sidecars.spawn_monster_file = planned.monster_file;
+      write_options.sidecars.spawn_npc_file = planned.npc_file;
+    } else if (planned.write_unified_spawns) {
+      write_options.sidecars.spawn_file = planned.spawn_file;
+    }
+    if (planned.write_zones) {
+      write_options.sidecars.zone_file = planned.zone_file;
+    }
   }
 
   auto otbm_result = IO::OtbmWriter::write(
       staged_otbm, map, version,
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr,
-      IO::OtbmConversionMode::None, waypoint_target,
+      overrides.conversion_mode, waypoint_target,
       [&progress](int percent, const std::string &status) {
         if (progress) {
           progress(percent * 80 / 100, status);
@@ -352,6 +457,8 @@ MapSaveResult MapSavingService::saveImpl(
 
   appendUniqueWarnings(result.warnings, otbm_result.warnings);
   result.invalid_generic_attrs = otbm_result.invalid_generic_attrs;
+  result.items_converted = otbm_result.items_converted;
+  result.items_skipped = otbm_result.items_skipped;
   result.diagnostics = otbm_result.diagnostics;
 
   if (!otbm_result.success) {
@@ -439,6 +546,10 @@ MapSaveResult MapSavingService::saveImpl(
     if (progress) progress(95, "Writing zones...");
     std::unique_ptr<Domain::IZoneStore> fallback_store;
     const Domain::IZoneStore *zone_store = map.getZoneStore();
+    if (zone_store &&
+        zone_store->systemId() != planned.active_zone_codec->systemId()) {
+      zone_store = nullptr;
+    }
     if (!zone_store) {
       fallback_store = planned.active_zone_codec->createEmptyStore();
       zone_store = fallback_store.get();

@@ -72,11 +72,20 @@ void openMapPropertiesDialog(const CallbackMediator::Context &ctx) {
   auto *session =
       ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
   if (session && session->getMap() && ctx.map_properties_controller) {
+    const auto *client_data =
+        (ctx.version_manager && ctx.version_manager->getClientData())
+            ? ctx.version_manager->getClientData()
+            : session->getClientData();
+    const auto *client_version =
+        ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
+                            : nullptr;
     (void)ctx.map_properties_controller->open({
         .dialog = ctx.map_properties,
         .map = session->getMap(),
         .versions = ctx.versions,
         .session_id = session->getID(),
+        .client_data = client_data,
+        .client_version = client_version,
     });
   }
 }
@@ -356,9 +365,13 @@ void wireTabSessionCallbacks(
 
   ctx.tab_manager->setSessionModifiedCallback(
       [ctx, suppressModifiedInvalidation](bool /*modified*/) {
-        if (*suppressModifiedInvalidation) return;
         if (auto *session = ctx.tab_manager->getActiveSession()) {
-          if (ctx.rendering_manager) {
+          if (ctx.version_manager && ctx.tab_manager->getTabCount() == 1 &&
+              session->getMap()) {
+            ctx.version_manager->setWorkspaceMappingIntent(
+                session->getMap()->getFormatProfile());
+          }
+          if (!*suppressModifiedInvalidation && ctx.rendering_manager) {
             if (auto *state =
                     ctx.rendering_manager->getRenderState(session->getID())) {
               state->invalidateAll();
@@ -409,9 +422,38 @@ void CallbackMediator::wireAll(Context &ctx) {
     });
   }
 
-  // Wave 4 merge hook: wire MapPropertiesController new setters
-  // (setSaveConvertedCopyCallback, setDetectedFluidMappingProvider,
-  // setWorkspaceIntentLockedProvider, setClientVersionProvider)
+  if (ctx.map_properties_controller) {
+    ctx.map_properties_controller->setDetectedFluidMappingProvider(
+        [vm = ctx.version_manager,
+         tabs = ctx.tab_manager]() -> std::optional<Domain::FluidMapping> {
+          if (vm && vm->getClientData()) {
+            return vm->getClientData()->getDetectedFluidMapping();
+          }
+          if (tabs) {
+            if (const auto *session = tabs->getActiveSession();
+                session && session->getClientData()) {
+              return session->getClientData()->getDetectedFluidMapping();
+            }
+          }
+          return std::nullopt;
+        });
+    ctx.map_properties_controller->setWorkspaceIntentLockedProvider(
+        [tabs = ctx.tab_manager]() -> bool {
+          return tabs && tabs->getTabCount() > 1;
+        });
+    ctx.map_properties_controller->setClientVersionProvider(
+        [vm = ctx.version_manager]() -> const Domain::ClientVersion * {
+          return vm ? vm->getLoadedClientSnapshot() : nullptr;
+        });
+    ctx.map_properties_controller->setSaveConvertedCopyCallback(
+        [ops = ctx.map_operations](const Domain::MapFormatProfile &profile,
+                                   uint32_t items_major, uint32_t items_minor) {
+          if (ops) {
+            ops->handleSaveConvertedCopy(profile, items_major, items_minor);
+          }
+        });
+  }
+
   PropertiesWiring::wire(makePropertiesWiringContext(ctx));
   SearchMediator::wire(makeSearchMediatorContext(ctx));
   spdlog::info("CallbackMediator: All callbacks wired");

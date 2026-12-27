@@ -73,6 +73,10 @@ struct OtbmWriteOptions {
     std::optional<Domain::EffectiveFormatRules> rules;
     std::filesystem::path logical_output_path;
     OtbmSidecarOverrides sidecars;
+    std::optional<uint32_t> items_major_override;
+    std::optional<uint32_t> items_minor_override;
+    std::optional<bool> split_spawns_override;
+    std::optional<Domain::ZoneSystemId> zone_system_id_override;
 };
 
 /**

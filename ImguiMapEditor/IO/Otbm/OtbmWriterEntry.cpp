@@ -112,8 +112,10 @@ void writeMapTree(
     writer.writeU16(static_cast<uint16_t>(map.getHeight()));
 
     const auto& map_version = map.getVersion();
-    writer.writeU32(map_version.items_major_version);
-    writer.writeU32(map_version.items_minor_version);
+    writer.writeU32(options.items_major_override.value_or(
+        map_version.items_major_version));
+    writer.writeU32(options.items_minor_override.value_or(
+        map_version.items_minor_version));
 
     // Map data node
     writer.startNode(static_cast<uint8_t>(OtbmNode::MapData));
@@ -129,7 +131,8 @@ void writeMapTree(
     }
 
     // External sidecar files (respect explicit OtbmSidecarOverrides before map metadata)
-    const bool split_spawns = map.getFormatProfile().usesSplitSpawns();
+    const bool split_spawns = options.split_spawns_override.value_or(
+        map.getFormatProfile().usesSplitSpawns());
     std::string primary_spawn_file;
     if (split_spawns) {
         if (options.sidecars.spawn_monster_file.has_value()) {
@@ -475,18 +478,32 @@ OtbmWriteResult OtbmWriter::write(
     ConversionContext ctx;
     ctx.mode = conversion_mode;
     ctx.client_data = client_data;
-    ctx.zone_store = map.getZoneStore();
     ctx.rules = options.rules.has_value()
                     ? *options.rules
                     : Domain::resolveFormatRules(
                           map.getFormatProfile(), nullptr,
-                          map.getVersion().items_major_version,
-                          map.getVersion().items_minor_version);
-    if (ctx.zone_store && effective_codecs) {
-        ctx.active_zone_codec = effective_codecs->find(ctx.zone_store->systemId());
-    } else if (map.getFormatProfile().hasZones() && effective_codecs) {
-        ctx.active_zone_codec =
-            effective_codecs->find(map.getFormatProfile().zone_system_id);
+                          options.items_major_override.value_or(
+                              map.getVersion().items_major_version),
+                          options.items_minor_override.value_or(
+                              map.getVersion().items_minor_version));
+    if (options.zone_system_id_override.has_value()) {
+        const auto& target_zone_id = *options.zone_system_id_override;
+        if (!target_zone_id.empty() && effective_codecs) {
+            ctx.active_zone_codec = effective_codecs->find(target_zone_id);
+            if (map.getZoneStore() &&
+                map.getZoneStore()->systemId() == target_zone_id) {
+                ctx.zone_store = map.getZoneStore();
+            }
+        }
+    } else {
+        ctx.zone_store = map.getZoneStore();
+        if (ctx.zone_store && effective_codecs) {
+            ctx.active_zone_codec =
+                effective_codecs->find(ctx.zone_store->systemId());
+        } else if (map.getFormatProfile().hasZones() && effective_codecs) {
+            ctx.active_zone_codec =
+                effective_codecs->find(map.getFormatProfile().zone_system_id);
+        }
     }
 
     if (conversion_mode != OtbmConversionMode::None && !client_data) {

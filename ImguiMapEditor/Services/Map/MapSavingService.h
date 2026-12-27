@@ -13,6 +13,7 @@
 namespace MapEditor {
 namespace Domain {
 class ChunkedMap;
+class ClientVersion;
 }
 namespace IO {
 class IZoneCodec;
@@ -40,6 +41,8 @@ struct MapSaveResult {
 
   size_t tiles_saved = 0;
   size_t items_saved = 0;
+  size_t items_converted = 0;
+  size_t items_skipped = 0;
   size_t invalid_generic_attrs = 0;
   size_t omitted_zero_tile_houses = 0;
   IO::OtbmWriteDiagnostics diagnostics;
@@ -49,6 +52,16 @@ struct SidecarPlanOptions {
   bool save_houses = true;
   bool save_spawns = true;
   Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm;
+  bool derive_fresh_sidecar_names = false;
+  const Domain::MapFormatProfile *profile_override = nullptr;
+};
+
+struct ConvertedCopyOptions {
+  Domain::MapFormatProfile target_profile{};
+  uint32_t target_items_major = 0;
+  uint32_t target_items_minor = 0;
+  const Domain::ClientVersion *client_version = nullptr;
+  IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
 };
 
 /**
@@ -119,16 +132,38 @@ public:
                      const Domain::ChunkedMap &map,
                      SaveProgressCallback progress = nullptr);
 
+  /**
+   * Save a non-destructive converted copy targeting a new MapFormatProfile and
+   * optional ServerId <-> ClientId conversion. Never mutates @p map and derives
+   * fresh sidecar filenames from @p path.stem().
+   */
+  MapSaveResult saveConvertedCopy(const std::filesystem::path &path,
+                                  const Domain::ChunkedMap &map,
+                                  const ConvertedCopyOptions &options,
+                                  SaveProgressCallback progress = nullptr);
+
+  [[nodiscard]] static IO::OtbmConversionMode
+  resolveConversionMode(Domain::ServerFamily from,
+                        Domain::ServerFamily to) noexcept;
+
   void setSaveHouses(bool save) { save_houses_ = save; }
   void setSaveSpawns(bool save) { save_spawns_ = save; }
 
 private:
+  struct SaveImplOverrides {
+    const Domain::MapFormatProfile *target_profile = nullptr;
+    std::optional<uint32_t> items_major;
+    std::optional<uint32_t> items_minor;
+    IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
+  };
+
   MapSaveResult saveImpl(const std::filesystem::path &path,
                          const Domain::ChunkedMap &map,
                          const Domain::EffectiveFormatRules &rules,
                          const PlannedSidecars &planned,
                          const IO::ZoneCodecRegistry *effective_codecs,
-                         SaveProgressCallback progress);
+                         SaveProgressCallback progress,
+                         const SaveImplOverrides &overrides = {});
 
   ClientDataService *client_data_;
   const OtbmSettings *otbm_settings_;

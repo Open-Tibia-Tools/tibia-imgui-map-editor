@@ -5,6 +5,8 @@
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
+#include "Services/ClientDataService.h"
+#include "Services/Map/MapSavingService.h"
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -383,12 +385,188 @@ void testParallelOverlappingTileAreaDeterminism() {
   fs::remove_all(tempDir, ec);
 }
 
+void testSaveConvertedCopyRoundTrip() {
+  using MapEditor::Domain::House;
+  using MapEditor::Domain::MapFormatProfile;
+  using MapEditor::Domain::OtbmVersion;
+  using MapEditor::Domain::ServerFamily;
+  using MapEditor::Domain::SpawnStorageMode;
+  using MapEditor::IO::OtbmConversionMode;
+  using MapEditor::Services::ClientDataService;
+  using MapEditor::Services::ConvertedCopyOptions;
+  using MapEditor::Services::MapSavingService;
+
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Canary) ==
+              OtbmConversionMode::ToClient,
+          "TFS -> Canary must convert ServerId -> ClientId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Srv,
+                                                  ServerFamily::Canary) ==
+              OtbmConversionMode::ToClient,
+          "SRV -> Canary must convert ServerId -> ClientId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Canary,
+                                                  ServerFamily::Tfs) ==
+              OtbmConversionMode::ToServer,
+          "Canary -> TFS must convert ClientId -> ServerId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Tfs) ==
+              OtbmConversionMode::None,
+          "TFS -> TFS must not run ID conversion");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Srv) ==
+              OtbmConversionMode::None,
+          "TFS -> SRV must not run ID conversion");
+
+  const fs::path tempDir =
+      fs::temp_directory_path() / "tme-save-converted-copy-test";
+  std::error_code ec;
+  fs::remove_all(tempDir, ec);
+  fs::create_directories(tempDir, ec);
+
+  ClientDataService client_data;
+  {
+    ItemType grass;
+    grass.server_id = 100;
+    grass.client_id = 3100;
+    grass.group = MapEditor::Domain::ItemGroup::Ground;
+    grass.name = "grass";
+
+    ItemType sign;
+    sign.server_id = 200;
+    sign.client_id = 3200;
+    sign.name = "sign";
+
+    client_data.getMutableItemDefinitionStore().setItems({grass, sign});
+  }
+
+  ChunkedMap source_map;
+  source_map.createNew(64, 64, 1098,
+                       MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3), 3,
+                       57, "TFS Source Map");
+  MapFormatProfile src_profile;
+  src_profile.server_family = ServerFamily::Tfs;
+  src_profile.otbm_version = OtbmVersion::V3;
+  src_profile.compress_gzip = false;
+  src_profile.use_attribute_map = false;
+  src_profile.spawn_mode = SpawnStorageMode::Unified;
+  src_profile.spawn_codec_id =
+      std::string(MapEditor::Domain::SpawnCodecs::kTfsUnified);
+  source_map.setFormatProfile(src_profile);
+  source_map.setHouseFile("original-house.xml");
+  source_map.setSpawnFile("original-spawn.xml");
+
+  auto house = std::make_unique<House>(42);
+  house->name = "Converted Copy House";
+  house->entry_position = Position{10, 10, 7};
+  house->town_id = 1;
+  house->addTile(Position{10, 10, 7});
+  source_map.addHouse(std::move(house));
+
+  auto *tile = source_map.getOrCreateTile(Position{10, 10, 7});
+  tile->setHouseId(42);
+  auto ground_item = std::make_unique<Item>(100);
+  ground_item->setType(client_data.getItemTypeByServerId(100));
+  tile->setGround(std::move(ground_item));
+  auto sign_item = std::make_unique<Item>(200);
+  sign_item->setType(client_data.getItemTypeByServerId(200));
+  sign_item->setDescription("Preserved in Canary AttrMap");
+  tile->addItem(std::move(sign_item));
+
+  MapFormatProfile target_profile;
+  target_profile.server_family = ServerFamily::Canary;
+  target_profile.otbm_version = OtbmVersion::V5;
+  target_profile.compress_gzip = true;
+  target_profile.use_attribute_map = true;
+  target_profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  target_profile.spawn_codec_id =
+      std::string(MapEditor::Domain::SpawnCodecs::kCanarySplit);
+
+  const fs::path converted_path = tempDir / "converted_canary.otbm";
+  MapSavingService saver(&client_data);
+  const auto save_res = saver.saveConvertedCopy(
+      converted_path, source_map,
+      ConvertedCopyOptions{
+          .target_profile = target_profile,
+          .target_items_major = 4,
+          .target_items_minor = 4,
+          .conversion_mode = MapSavingService::resolveConversionMode(
+              src_profile.server_family, target_profile.server_family),
+      });
+  require(save_res.success, "saveConvertedCopy failed");
+  require(save_res.items_converted >= 2,
+          "saveConvertedCopy should convert ground + sign IDs");
+  require(save_res.items_skipped == 0,
+          "saveConvertedCopy should not skip mapped items");
+
+  // Source map must remain completely untouched.
+  require(source_map.getFormatProfile().server_family == ServerFamily::Tfs,
+          "Source map family was mutated");
+  require(!source_map.isCompressed(), "Source map GZIP flag was mutated");
+  require(source_map.getHouseFile() == "original-house.xml",
+          "Source map house file was mutated");
+  require(source_map.getSpawnFile() == "original-spawn.xml",
+          "Source map spawn file was mutated");
+  require(source_map.getTile(Position{10, 10, 7})->getGround()->getServerId() ==
+              100,
+          "Source map ground ID was mutated");
+
+  // Fresh sidecar filenames derived from output stem, never clobbering source.
+  require(fs::exists(tempDir / "converted_canary-house.xml"),
+          "Converted copy house sidecar missing");
+  require(!fs::exists(tempDir / "original-house.xml"),
+          "Converted copy leaked source house sidecar name");
+
+  // Verify written OTBM header, compression, converted IDs, and AttrMap desc.
+  ItemDefinitionStore canary_store;
+  {
+    ItemType c_grass;
+    c_grass.server_id = 3100;
+    c_grass.client_id = 3100;
+    c_grass.group = MapEditor::Domain::ItemGroup::Ground;
+    ItemType c_sign;
+    c_sign.server_id = 3200;
+    c_sign.client_id = 3200;
+    canary_store.setItems({c_grass, c_sign});
+  }
+  MapEditor::IO::OtbmReadOptions read_opts;
+  read_opts.client_data = &canary_store;
+  read_opts.rules = MapEditor::Domain::resolveFormatRules(target_profile,
+                                                          nullptr, 4, 4);
+  const auto read_res = OtbmReader::read(converted_path, read_opts);
+  require(read_res.success && read_res.map != nullptr,
+          "Failed to read back converted copy");
+  require(read_res.map->isCompressed(),
+          "Converted copy should be GZIP-compressed");
+  require(read_res.map->getVersion().otbm_version ==
+              MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V5),
+          "Converted copy OTBM version mismatch");
+  require(read_res.map->getVersion().items_major_version == 4 &&
+              read_res.map->getVersion().items_minor_version == 4,
+          "Converted copy header items version mismatch");
+  require(read_res.map->getHouseFile() == "converted_canary-house.xml",
+          "Converted copy EXT_HOUSE_FILE header mismatch");
+
+  const auto *out_tile = read_res.map->getTile(Position{10, 10, 7});
+  require(out_tile && out_tile->getGround() &&
+              out_tile->getGround()->getServerId() == 3100,
+          "Converted ground ID mismatch");
+  require(out_tile->getItemCount() == 1 &&
+              out_tile->getItem(0)->getServerId() == 3200,
+          "Converted item ID mismatch");
+  require(out_tile->getItem(0)->getDescription() ==
+              "Preserved in Canary AttrMap",
+          "Converted item AttributeMap desc not preserved");
+
+  fs::remove_all(tempDir, ec);
+}
+
 } // namespace
 
 int main() {
   try {
     testOtbmRoundTrip();
     testParallelOverlappingTileAreaDeterminism();
+    testSaveConvertedCopyRoundTrip();
     std::cout << "OtbmRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {
