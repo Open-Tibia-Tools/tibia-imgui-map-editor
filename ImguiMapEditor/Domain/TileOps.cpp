@@ -21,7 +21,7 @@ constexpr uint32_t kKnownMapFlagsMask =
 
 } // namespace
 
-bool Tile::hasSerializableContent() const noexcept {
+bool Tile::hasOtbmContent() const noexcept {
   if (has_ground_ || !items_.empty()) {
     return true;
   }
@@ -31,16 +31,25 @@ bool Tile::hasSerializableContent() const noexcept {
   if (!extra_) {
     return false;
   }
-  if (extra_->spawn != nullptr || extra_->creature != nullptr) {
+  return extra_->opaque_data && extra_->opaque_data->hasContent();
+}
+
+bool Tile::hasSerializableContent() const noexcept {
+  if (hasOtbmContent()) {
     return true;
   }
-  return extra_->opaque_data && extra_->opaque_data->hasContent();
+  return extra_ && (extra_->spawn != nullptr || extra_->creature != nullptr);
 }
 
 void Tile::orMapFlags(uint32_t raw_flags) {
   const TileFlag known = static_cast<TileFlag>(raw_flags & kKnownMapFlagsMask);
   const uint32_t unknown = raw_flags & ~kKnownMapFlagsMask;
-  const TileFlag next_flags = flags_ | known;
+  TileFlag next_flags = flags_ | known;
+  const TileFlag combined_pvp = next_flags & kExclusivePvpZoneFlags;
+  if (combined_pvp != TileFlag::None) {
+    next_flags = (next_flags & ~kExclusivePvpZoneFlags) |
+                 resolveExclusivePvpFlag(combined_pvp);
+  }
   bool changed = false;
   if (next_flags != flags_) {
     flags_ = next_flags;

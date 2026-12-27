@@ -363,8 +363,8 @@ void testContainerGroupDoesNotClobberExplicitItemTypes() {
     xml.item_type = cases[i].first;
     applyXmlAndNormalize(resolved, 0, xml);
 
-    require(resolved[0].item_type == cases[i].first && !resolved[0].isContainer(),
-            std::string("OTB Container group must not clobber XML ") + cases[i].second);
+    require(resolved[0].item_type == cases[i].first && resolved[0].isContainer(),
+            std::string("OTB Container group must retain container capability while preserving XML ") + cases[i].second);
   }
 
   auto plainContainer = resolveSingleOtbDat(

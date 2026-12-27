@@ -442,7 +442,7 @@ void populateFuzzMap(ChunkedMap &map, const FuzzCatalog &cat,
                      const std::vector<Position> &positions) {
   map.createNew(64, 64, 1340, toRawOtbmVersion(OtbmVersion::V4), 3, 60);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = toRawOtbmVersion(OtbmVersion::V4),
+      .otbm_version = OtbmVersion::V4,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
   });
   auto house = std::make_unique<House>(1);

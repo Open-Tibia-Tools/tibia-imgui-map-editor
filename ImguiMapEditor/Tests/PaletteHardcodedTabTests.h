@@ -48,9 +48,10 @@ inline void requireCheck(bool cond, const std::string &msg) {
 inline AppLogic::EditorSession makeCanarySession(uint64_t id) {
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->createNew(64, 64, 1525, 4, 0, 0);
-  map->setFormatProfile(
-      {4, Domain::SpawnStorageMode::SplitMonsterNpc,
-       std::string(Domain::ZoneSystems::kCanary)});
+  map->setFormatProfile(Domain::MapFormatProfile{
+      .otbm_version = Domain::OtbmVersion::V5,
+      .spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = std::string(Domain::ZoneSystems::kCanary)});
   map->setZoneStore(std::make_unique<Domain::CanaryZoneStore>());
   map->addHouse(std::make_unique<Domain::House>(1));
   map->addHouse(std::make_unique<Domain::House>(2));
@@ -71,9 +72,10 @@ inline AppLogic::EditorSession makeStandardSession(uint64_t id) {
 inline AppLogic::EditorSession makeTfsSession(uint64_t id) {
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->createNew(64, 64, 1098, 2, 3, 57);
-  map->setFormatProfile(
-      {2, Domain::SpawnStorageMode::Unified,
-       std::string(Domain::ZoneSystems::kTfs)});
+  map->setFormatProfile(Domain::MapFormatProfile{
+      .otbm_version = Domain::OtbmVersion::V3,
+      .spawn_mode = Domain::SpawnStorageMode::Unified,
+      .zone_system_id = std::string(Domain::ZoneSystems::kTfs)});
   map->setZoneStore(std::make_unique<Domain::TfsZoneStore>());
   return AppLogic::EditorSession(
       std::make_unique<Domain::MapInstance>(std::move(map)), id);

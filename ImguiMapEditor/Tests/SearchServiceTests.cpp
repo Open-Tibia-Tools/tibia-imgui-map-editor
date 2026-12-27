@@ -429,7 +429,7 @@ void testItemCatalogFilters() {
   using TF = FindItemTypeFilter::Flag;
   const std::vector<std::tuple<TF, uint32_t, uint32_t>> or_cases{
       {TF::Depot, 200, 203},     {TF::Mailbox, 201, 200},    {TF::TrashHolder, 202, 200},
-      {TF::Container, 203, 200}, {TF::Door, 204, 200},       {TF::MagicField, 205, 200},
+      {TF::Container, 203, 201}, {TF::Door, 204, 200},       {TF::MagicField, 205, 200},
       {TF::Teleport, 206, 200},  {TF::Bed, 207, 200},        {TF::Key, 208, 200},
       {TF::Podium, 209, 200},    {TF::Weapon, 210, 211},     {TF::Ammo, 211, 300},
       {TF::Armor, 212, 211},     {TF::Armor, 300, 211},      {TF::Rune, 213, 212},

@@ -14,7 +14,7 @@ void applyNewMapFormatProfile(Domain::ChunkedMap &map,
     return;
   }
   Domain::MapFormatProfile profile = *config.format_profile;
-  profile.otbm_version = config.otbm_version;
+  profile.otbm_version = Domain::otbmVersionFromRaw(config.otbm_version);
   map.setFormatProfile(profile);
   if (!profile.hasZones()) {
     return;

@@ -10,7 +10,7 @@ namespace MapEditor::Domain::History {
 // Binary serialization format:
 // [has_data: 1 byte]
 // [Position: 10 bytes (x:4, y:4, z:2)]
-// [flags: 2 bytes]
+// [flags: 4 bytes]
 // [house_id: 4 bytes]
 // [optional_border: 1 byte]
 // [has_ground: 1 byte]
@@ -123,6 +123,7 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
         write(buf, static_cast<uint8_t>(podium->show_outfit ? 1u : 0u));
         write(buf, static_cast<uint8_t>(podium->show_mount ? 1u : 0u));
         write(buf, podium->look_type);
+        write(buf, podium->look_type_ex);
         write(buf, podium->look_head);
         write(buf, podium->look_body);
         write(buf, podium->look_legs);
@@ -199,6 +200,7 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
         podium.show_outfit = read<uint8_t>(ptr) != 0u;
         podium.show_mount = read<uint8_t>(ptr) != 0u;
         podium.look_type = read<uint16_t>(ptr);
+        podium.look_type_ex = read<uint16_t>(ptr);
         podium.look_head = read<uint8_t>(ptr);
         podium.look_body = read<uint8_t>(ptr);
         podium.look_legs = read<uint8_t>(ptr);
@@ -243,7 +245,7 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     write(data_, position_.z);
     
     // Flags
-    write(data_, static_cast<uint16_t>(tile->getFlags()));
+    write(data_, static_cast<uint32_t>(tile->getFlags()));
     
     // House ID
     write(data_, tile->getHouseId());
@@ -301,11 +303,17 @@ void TileSnapshot::serializeTile(const Tile* tile) {
         write(data_, creature->spawn_time);
         write(data_, creature->direction);
         write(data_, static_cast<uint8_t>(creature->is_npc ? 1 : 0));
-        write(data_, creature->weight);
+        write(data_, static_cast<uint8_t>(creature->weight.has_value() ? 1 : 0));
+        if (creature->weight.has_value()) {
+            write(data_, *creature->weight);
+        }
         write(data_, static_cast<uint16_t>(creature->alternatives.size()));
         for (const auto& alt : creature->alternatives) {
             writeString(data_, alt.name);
-            write(data_, alt.weight);
+            write(data_, static_cast<uint8_t>(alt.weight.has_value() ? 1 : 0));
+            if (alt.weight.has_value()) {
+                write(data_, *alt.weight);
+            }
             write(data_, alt.spawn_time);
             write(data_, alt.direction);
         }
@@ -358,7 +366,7 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     auto tile = std::make_unique<Tile>(pos);
     
     // Flags
-    uint16_t flags = read<uint16_t>(ptr);
+    uint32_t flags = read<uint32_t>(ptr);
     tile->setFlags(flags);
     
     // House ID
@@ -425,12 +433,17 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
         if (creature_instance_id != 0u) {
             creature->setInstanceId(creature_instance_id);
         }
-        creature->weight = read<uint32_t>(ptr);
+        if (read<uint8_t>(ptr) != 0u) {
+            creature->weight = read<uint32_t>(ptr);
+        }
         uint16_t alt_count = read<uint16_t>(ptr);
         creature->alternatives.reserve(alt_count);
         for (uint16_t i = 0; i < alt_count; ++i) {
             std::string alt_name = readString(ptr);
-            uint32_t alt_weight = read<uint32_t>(ptr);
+            std::optional<uint32_t> alt_weight;
+            if (read<uint8_t>(ptr) != 0u) {
+                alt_weight = read<uint32_t>(ptr);
+            }
             int32_t alt_spawn_time = read<int32_t>(ptr);
             int32_t alt_direction = read<int32_t>(ptr);
             creature->alternatives.push_back(CreatureAlternative{

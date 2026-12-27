@@ -357,7 +357,10 @@ void testZonesHsvClustersZoneBrushAndOverlays(const ItemFixtures &fx) {
   auto tools = Services::ZoneToolRegistry::createDefault();
   ChunkedMap map;
   map.createNew(64, 64, 1525, 5, 0, 0);
-  map.setFormatProfile({5, SpawnStorageMode::SplitMonsterNpc, "canary"});
+  map.setFormatProfile(MapFormatProfile{
+      .otbm_version = OtbmVersion::V5,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = "canary"});
   map.setZoneStore(std::make_unique<CanaryZoneStore>());
   map.addZone(1, "Boss");
   map.addZone(2, "Outer");
@@ -411,7 +414,10 @@ void testZonesHsvClustersZoneBrushAndOverlays(const ItemFixtures &fx) {
   // TFS ZoneBrush + zoneId=0 clear + undo.
   ChunkedMap tfsMap;
   tfsMap.createNew(64, 64, 1098, 2, 3, 57);
-  tfsMap.setFormatProfile({2, SpawnStorageMode::Unified, "tfs"});
+  tfsMap.setFormatProfile(MapFormatProfile{
+      .otbm_version = OtbmVersion::V3,
+      .spawn_mode = SpawnStorageMode::Unified,
+      .zone_system_id = "tfs"});
   tfsMap.setZoneStore(std::make_unique<TfsZoneStore>());
   addGroundTile(tfsMap, fx, a1);
   HistoryManager tfsHist;

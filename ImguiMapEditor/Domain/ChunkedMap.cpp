@@ -114,7 +114,6 @@ void ChunkedMap::clear() {
   house_file_.clear();
   zone_file_.clear();
   waypoint_file_.clear();
-  is_compressed_ = false;
   client_version_ = 0;
   zone_store_.reset();
   format_profile_ = {};
@@ -141,7 +140,6 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
   cloned->house_file_ = house_file_;
   cloned->zone_file_ = zone_file_;
   cloned->waypoint_file_ = waypoint_file_;
-  cloned->is_compressed_ = is_compressed_;
   cloned->client_version_ = client_version_;
   cloned->version_ = version_;
   cloned->format_profile_ = format_profile_;
@@ -231,7 +229,16 @@ void ChunkedMap::setName(const std::string &name) {
 
 void ChunkedMap::createNew(uint16_t width, uint16_t height,
                            uint32_t client_version) {
-  createNew(width, height, client_version, 2, 1, 1, "");
+  if (client_version >= 1200u) {
+    createNew(width, height, client_version,
+              toRawOtbmVersion(OtbmVersion::V5), 4u, 4u, "");
+  } else if (client_version > 0u && client_version < 810u) {
+    createNew(width, height, client_version,
+              toRawOtbmVersion(OtbmVersion::V3), 2u, 7u, "");
+  } else {
+    createNew(width, height, client_version,
+              toRawOtbmVersion(OtbmVersion::V3), 3u, 57u, "");
+  }
 }
 
 void ChunkedMap::createNew(uint16_t width, uint16_t height,
@@ -246,10 +253,22 @@ void ChunkedMap::createNew(uint16_t width, uint16_t height,
   version_.otbm_version = otbm_version;
   version_.items_major_version = items_major;
   version_.items_minor_version = items_minor;
-  format_profile_.otbm_version = otbm_version;
-  format_profile_.spawn_mode =
-      (otbm_version == 4u) ? SpawnStorageMode::SplitMonsterNpc
-                           : SpawnStorageMode::Unified;
+  const OtbmVersion parsed_ver = otbmVersionFromRaw(otbm_version);
+  format_profile_.otbm_version = parsed_ver;
+  format_profile_.compress_gzip = false;
+  const bool is_canary_default =
+      (parsed_ver == OtbmVersion::V5 || parsed_ver == OtbmVersion::V6);
+  format_profile_.server_family =
+      is_canary_default ? ServerFamily::Canary : ServerFamily::Tfs;
+  format_profile_.use_attribute_map = is_canary_default;
+  format_profile_.spawn_mode = is_canary_default
+                                   ? SpawnStorageMode::SplitMonsterNpc
+                                   : SpawnStorageMode::Unified;
+  format_profile_.spawn_codec_id =
+      std::string(is_canary_default ? SpawnCodecs::kCanarySplit
+                                    : SpawnCodecs::kTfsUnified);
+  format_profile_.fluid_mapping =
+      is_canary_default ? FluidMapping::Canary : FluidMapping::Tfs;
   format_profile_.zone_system_id.clear();
   descriptions_.clear();
   if (!description.empty()) {

@@ -143,8 +143,7 @@ void testSpawnTintNpcRadiusAndAllFlags(
         {{13, 10, 7}, Domain::TileFlag::PvpZone},
         {{14, 10, 7}, Domain::TileFlag::Refresh},
         {{15, 10, 7},
-         Domain::TileFlag::ProtectionZone | Domain::TileFlag::NoPvp |
-             Domain::TileFlag::NoLogout | Domain::TileFlag::PvpZone |
+         Domain::TileFlag::ProtectionZone | Domain::TileFlag::NoLogout |
              Domain::TileFlag::Refresh},
     };
     for (const auto &[pos, flag] : flagTiles) {

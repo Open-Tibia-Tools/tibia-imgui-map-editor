@@ -89,7 +89,10 @@ std::unique_ptr<ChunkedMap> makeZonedMap(uint16_t w, uint16_t h, OtbmVersion v,
   auto m = std::make_unique<ChunkedMap>();
   const bool v5 = (v == OtbmVersion::V5);
   m->createNew(w, h, v5 ? 1525 : 1098, static_cast<uint32_t>(v), v5 ? 0 : 3, v5 ? 0 : 57);
-  m->setFormatProfile({static_cast<uint32_t>(v), sm, std::string(zoneSys)});
+  m->setFormatProfile(MapFormatProfile{
+      .otbm_version = v,
+      .spawn_mode = sm,
+      .zone_system_id = std::string(zoneSys)});
   if (zoneSys == ZoneSystems::kCanary) m->setZoneStore(std::make_unique<CanaryZoneStore>());
   else if (zoneSys == ZoneSystems::kTfs) m->setZoneStore(std::make_unique<TfsZoneStore>());
   return m;
@@ -305,7 +308,9 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   canaryCfg.map_name = "empty_canary"; canaryCfg.map_width = 64; canaryCfg.map_height = 64;
   canaryCfg.otbm_version = static_cast<uint32_t>(OtbmVersion::V2);
   canaryCfg.format_profile = MapFormatProfile{
-      canaryCfg.otbm_version, SpawnStorageMode::SplitMonsterNpc, std::string(ZoneSystems::kCanary)};
+      .otbm_version = otbmVersionFromRaw(canaryCfg.otbm_version),
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = std::string(ZoneSystems::kCanary)};
   const fs::path canaryPath = root / "empty_canary.otbm";
   require(ops.createAndSaveNewMap(canaryCfg, canaryPath) && fs::exists(root / "empty_canary-zones.xml"),
           "Empty Canary createAndSaveNewMap must write -zones.xml");
@@ -318,7 +323,9 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   MapEditor::AppLogic::NewMapConfig tfsCfg = canaryCfg;
   tfsCfg.map_name = "empty_tfs";
   tfsCfg.format_profile = MapFormatProfile{
-      tfsCfg.otbm_version, SpawnStorageMode::Unified, std::string(ZoneSystems::kTfs)};
+      .otbm_version = otbmVersionFromRaw(tfsCfg.otbm_version),
+      .spawn_mode = SpawnStorageMode::Unified,
+      .zone_system_id = std::string(ZoneSystems::kTfs)};
   require(ops.createAndSaveNewMap(tfsCfg, root / "empty_tfs.otbm") &&
               !fs::exists(root / "empty_tfs-zones.xml"), "Empty TFS map must not emit -zones.xml");
 }

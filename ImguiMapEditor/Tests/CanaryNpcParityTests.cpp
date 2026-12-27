@@ -169,8 +169,8 @@ void testProtobufTemplatesAndDataDirMigration(const fs::path &root) {
   const fs::path tpl_path =
       fs::path(CANARY_NPC_PARITY_SOURCE_DIR) / "clients_templates.toml";
   const auto templates = ClientVersionPersistence::loadTemplatesFromToml(tpl_path);
-  require(templates.size() == 139u,
-          "clients_templates.toml must retain exact 139 templates");
+  require(templates.size() == 140u,
+          "clients_templates.toml must retain exact 140 templates");
 
   size_t proto_1330_plus = 0;
   for (const auto &tpl : templates) {

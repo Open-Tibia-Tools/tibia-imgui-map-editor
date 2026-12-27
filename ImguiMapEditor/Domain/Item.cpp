@@ -5,6 +5,9 @@
 namespace MapEditor {
 namespace Domain {
 
+static_assert(sizeof(Domain::Item) <= 48,
+              "Domain::Item must remain <= 48 bytes to keep tiles compact");
+
 ExtendedAttributes::ExtendedAttributes() = default;
 ExtendedAttributes::~ExtendedAttributes() = default;
 

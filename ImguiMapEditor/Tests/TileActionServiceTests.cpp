@@ -352,7 +352,7 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
     ChunkedMap sp_map;
     sp_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
     sp_map.setFormatProfile(MapFormatProfile{
-        .otbm_version = toRawOtbmVersion(OtbmVersion::V4),
+        .otbm_version = OtbmVersion::V4,
         .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
     MockDocumentSession sp_doc(sp_map, &client);
 
@@ -484,7 +484,7 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
     ChunkedMap wa_map;
     wa_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
     wa_map.setFormatProfile(MapFormatProfile{
-        .otbm_version = toRawOtbmVersion(OtbmVersion::V5),
+        .otbm_version = OtbmVersion::V5,
         .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
     MockDocumentSession wa_doc(wa_map, &client);
 

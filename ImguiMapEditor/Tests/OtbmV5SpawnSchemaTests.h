@@ -202,8 +202,10 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     fs::create_directories(uniDir);
     ChunkedMap v5Unified;
     v5Unified.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
-    v5Unified.setFormatProfile({static_cast<uint32_t>(OtbmVersion::V5),
-                                SpawnStorageMode::Unified, ""});
+    v5Unified.setFormatProfile(MapFormatProfile{
+        .otbm_version = OtbmVersion::V5,
+        .spawn_mode = SpawnStorageMode::Unified,
+        .zone_system_id = ""});
     v5Unified.setSpawnFile("uni-spawn.xml");
     v5Unified.setNpcFile("stray-npc.xml");
     const Position p{10, 10, 7};
@@ -274,7 +276,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     tAlt->setCreature(std::move(mAlt));
 
     auto mZero = std::make_unique<Creature>("Rat", 60, 2, false);
-    require(mZero->weight == 0, "Default Creature::weight must match Redux (0)");
+    require(!mZero->weight.has_value(),
+            "Default Creature::weight must be unset (std::nullopt)");
     mZero->setPosition(pZeroWeight);
     tZero->setCreature(std::move(mZero));
 

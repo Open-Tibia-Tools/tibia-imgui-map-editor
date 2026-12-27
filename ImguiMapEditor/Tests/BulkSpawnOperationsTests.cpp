@@ -306,7 +306,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
   SelectionService sel;
 
@@ -386,7 +386,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
     ChunkedMap mixed_map;
     mixed_map.createNew(64, 64, 1525);
     mixed_map.setFormatProfile(MapFormatProfile{
-        .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+        .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
     History::HistoryManager mixed_hist;
     SelectionService mixed_sel;
     const Position p_mix{12, 12, 7}, p_npc_at_4{16, 12, 7}, p_sym{24, 12, 7};
@@ -477,7 +477,7 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
   SelectionService sel;
 
@@ -555,7 +555,7 @@ void testBulkSpawnDialogAndControllerLifecycle() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   MockSessionViews session(map);
 
   const Position p1{10, 10, 7};

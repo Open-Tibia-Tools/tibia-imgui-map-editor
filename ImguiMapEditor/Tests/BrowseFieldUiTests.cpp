@@ -205,7 +205,7 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   ChunkedMap map;
   map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = toRawOtbmVersion(OtbmVersion::V4),
+      .otbm_version = OtbmVersion::V4,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   MockDocumentSession doc(map, &fx.cd);
 

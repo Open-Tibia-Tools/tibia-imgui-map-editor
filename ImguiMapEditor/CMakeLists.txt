@@ -127,6 +127,7 @@ set(DOMAIN_SOURCES
     Domain/Item.cpp
     Domain/Tile.cpp
     Domain/TileOps.cpp
+    Domain/FormatRules.cpp
     Domain/ClientVersion.cpp
     Domain/MapInstance.cpp
     Domain/Chunk.cpp
@@ -930,6 +931,7 @@ add_tme_test(BucketRegionCollectorTests Tests/BucketRegionCollectorTests.cpp LAB
 add_tme_test(BucketRegionPreviewTests Tests/BucketRegionPreviewTests.cpp LABELS brush selection)
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
+add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
 add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)

@@ -406,7 +406,7 @@ void ItemCatalogService::rebuildCatalog(const ClientDataService &client_data) {
   for (const auto &item : items) {
     if (item.server_id < kMinCatalogServerId ||
         item.group == Domain::ItemGroup::Deprecated ||
-        item.group == Domain::ItemGroup::Changes) {
+        item.group == Domain::ItemGroup::Charges) {
       continue;
     }
     CatalogEntry entry;

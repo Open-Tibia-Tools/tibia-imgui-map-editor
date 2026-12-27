@@ -17,7 +17,7 @@ enum class ItemGroup : uint8_t {
   Weapon,
   Ammunition,
   Armor,
-  Changes, // Deprecated
+  Charges, // OTB group 6 (ITEM_GROUP_CHARGES)
   Teleport,
   MagicField,
   Writeable,
@@ -78,24 +78,37 @@ enum class ItemFlag : uint64_t {
   FloorChange = 1ULL << 38,
   LyingObject = 1ULL << 39,
   WriteOnce = 1ULL << 40,
-  Corpse = 1ULL << 41
+  Corpse = 1ULL << 41,
+  AllowPickupable = 1ULL << 42,
+  WrapKit = 1ULL << 43,
+  DualWielding = 1ULL << 44
 };
 
-inline ItemFlag operator|(ItemFlag a, ItemFlag b) {
+[[nodiscard]] constexpr ItemFlag operator|(ItemFlag a, ItemFlag b) noexcept {
   return static_cast<ItemFlag>(static_cast<uint64_t>(a) |
                                static_cast<uint64_t>(b));
 }
 
-inline ItemFlag operator&(ItemFlag a, ItemFlag b) {
+[[nodiscard]] constexpr ItemFlag operator&(ItemFlag a, ItemFlag b) noexcept {
   return static_cast<ItemFlag>(static_cast<uint64_t>(a) &
                                static_cast<uint64_t>(b));
 }
 
-inline ItemFlag operator~(ItemFlag a) {
+[[nodiscard]] constexpr ItemFlag operator~(ItemFlag a) noexcept {
   return static_cast<ItemFlag>(~static_cast<uint64_t>(a));
 }
 
-inline bool hasFlag(ItemFlag flags, ItemFlag flag) {
+constexpr ItemFlag &operator|=(ItemFlag &a, ItemFlag b) noexcept {
+  a = a | b;
+  return a;
+}
+
+constexpr ItemFlag &operator&=(ItemFlag &a, ItemFlag b) noexcept {
+  a = a & b;
+  return a;
+}
+
+[[nodiscard]] constexpr bool hasFlag(ItemFlag flags, ItemFlag flag) noexcept {
   return (static_cast<uint64_t>(flags) & static_cast<uint64_t>(flag)) != 0;
 }
 
@@ -115,7 +128,9 @@ enum class SlotPosition : uint16_t {
   Ring = 1 << 8,
   Ammo = 1 << 9,
   Hand = Right | Left,
-  TwoHand = 1 << 10
+  TwoHand = 1 << 10,
+  StoreInbox = 1 << 11,
+  Purse = 1 << 12
 };
 
 constexpr inline SlotPosition operator|(SlotPosition a, SlotPosition b) noexcept {
@@ -206,6 +221,7 @@ public:
 
   // Movement/attributes properties
   uint16_t speed = 0; // Ground speed
+  int32_t speed_bonus = 0; // Equipment / XML speed modifier (signed)
   uint8_t ground_speed = 0;
   int8_t always_on_top_order = 0; // Render order (previously top_order)
 
@@ -234,9 +250,11 @@ public:
   uint8_t walk_frames = 1;
   bool has_frame_groups = false;
 
-  // Light properties
+  // Light properties (visual truth from DAT/appearances; OTB preserved separately)
   uint8_t light_level = 0;
   uint8_t light_color = 0;
+  uint8_t otb_light_level = 0;
+  uint8_t otb_light_color = 0;
 
   // Minimap color (from DAT/XML)
   uint16_t minimap_color = 0;
@@ -293,6 +311,8 @@ public:
   bool decay_target_known = false;
   uint32_t decayDuration = 0;
   bool stopDuration = false;
+  uint16_t transform_de_equip_to = 0;
+  uint16_t proficiency_id = 0;
   std::string ammoType;
 
   // Disguise target
@@ -313,8 +333,11 @@ public:
   }
 
   bool isGround() const { return group == ItemGroup::Ground; }
+  [[nodiscard]] bool isDeprecated() const noexcept {
+    return group == ItemGroup::Deprecated;
+  }
   bool isContainer() const {
-    return item_type == ItemTypeEnum::Container;
+    return group == ItemGroup::Container || item_type == ItemTypeEnum::Container;
   }
   bool isSplash() const { return group == ItemGroup::Splash; }
   bool isFluid() const { return group == ItemGroup::Fluid; }
@@ -335,7 +358,8 @@ public:
     return hasFlag(ItemFlag::WriteOnce);
   }
   [[nodiscard]] bool hasCharges() const noexcept {
-    return hasFlag(ItemFlag::ClientCharges) || charges > 0 || extra_chargeable;
+    return group == ItemGroup::Charges || hasFlag(ItemFlag::ClientCharges) ||
+           charges > 0 || extra_chargeable;
   }
   [[nodiscard]] uint16_t containerSize() const noexcept { return volume; }
   bool isKey() const {
@@ -375,9 +399,12 @@ public:
     return hasFlag(ItemFlag::Rotatable) && rotateTo != 0;
   }
 
-  // Check if this item has elevation (raises items on top of it)
-  bool hasElevation() const {
-    return hasFlag(ItemFlag::HasElevation) && elevation > 0;
+  // Check if this item has logical elevation (decoupled from elevationPixels())
+  [[nodiscard]] bool hasElevation() const noexcept {
+    return hasFlag(ItemFlag::HasElevation);
+  }
+  [[nodiscard]] uint16_t elevationPixels() const noexcept {
+    return hasFlag(ItemFlag::HasElevation) ? elevation : uint16_t{0};
   }
 
   // Get the first sprite ID for rendering
@@ -426,6 +453,15 @@ public:
   bool hookSouth() const { return hasFlag(ItemFlag::HookSouth); }
   bool hookEast() const { return hasFlag(ItemFlag::HookEast); }
   bool isHangable() const { return hasFlag(ItemFlag::IsHangable); }
+  [[nodiscard]] bool allowPickupable() const noexcept {
+    return hasFlag(ItemFlag::AllowPickupable);
+  }
+  [[nodiscard]] bool isWrapKit() const noexcept {
+    return hasFlag(ItemFlag::WrapKit);
+  }
+  [[nodiscard]] bool isDualWielding() const noexcept {
+    return hasFlag(ItemFlag::DualWielding);
+  }
   [[nodiscard]] bool isCorpse() const noexcept {
     return hasFlag(ItemFlag::Corpse);
   }
@@ -448,6 +484,21 @@ using ItemType = ItemDefinition;
 [[nodiscard]] inline ItemStackTier
 getItemStackTier(const ItemType *type) noexcept {
   return type ? type->stackTier() : ItemStackTier{};
+}
+
+// Normalized stack ordering bucket:
+// 1 = Order1/Clip, 2 = Order2/Wall, 3 = Common/Order0, 4 = OnTop/Order3
+[[nodiscard]] inline int itemStackBucket(const ItemType *type) noexcept {
+  if (!type) {
+    return 3;
+  }
+  if (type->isOnTop()) {
+    return 4;
+  }
+  if (type->isOnBottom()) {
+    return (type->alwaysOnTopOrder() <= 1) ? 1 : 2;
+  }
+  return 3;
 }
 
 } // namespace Domain

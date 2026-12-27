@@ -62,10 +62,13 @@ bool CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                    Config::Spawn::MIN_SPAWN_TIME,
                    Config::Spawn::MAX_SPAWN_TIME);
     if (splitSpawns && !isNpc_) {
-      creature->weight = static_cast<uint32_t>(
+      const int clamped_weight =
           std::clamp(settings->getDefaultCreatureWeight(),
                      Config::Spawn::MIN_CREATURE_WEIGHT,
-                     Config::Spawn::MAX_CREATURE_WEIGHT));
+                     Config::Spawn::MAX_CREATURE_WEIGHT);
+      if (clamped_weight > 0) {
+        creature->weight = static_cast<uint32_t>(clamped_weight);
+      }
     }
   } else {
     creature->spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;

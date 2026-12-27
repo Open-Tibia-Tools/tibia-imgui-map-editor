@@ -263,7 +263,7 @@ void MapLoadingService::loadZoneSidecars(
                                               &detected_sidecar);
 
   Domain::MapFormatProfile profile = map.getFormatProfile();
-  profile.otbm_version = map.getVersion().otbm_version;
+  profile.otbm_version = Domain::otbmVersionFromRaw(map.getVersion().otbm_version);
   profile.spawn_mode = detected_spawn_mode;
   profile.zone_system_id = detected_zone_sys;
 

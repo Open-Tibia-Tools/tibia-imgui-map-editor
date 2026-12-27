@@ -133,7 +133,7 @@ void testItemCreatureSpawnWidgetsAndSectionLayout() {
   map_v4.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
   map_v5.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   map_v5.setFormatProfile(MapFormatProfile{
-      .otbm_version = toRawOtbmVersion(OtbmVersion::V5),
+      .otbm_version = OtbmVersion::V5,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   Tile *tile = map_v4.getOrCreateTile({10, 10, 7});
   tile->setHouseId(1u);

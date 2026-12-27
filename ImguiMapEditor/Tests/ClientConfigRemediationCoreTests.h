@@ -136,24 +136,24 @@ inline void testClientVersionPersistenceToml(const fs::path& tmp) {
 #ifdef REMEDIATION_TESTS_SOURCE_DIR
     const auto templates = ClientVersionPersistence::loadTemplatesFromToml(
         fs::path(REMEDIATION_TESTS_SOURCE_DIR) / "clients_templates.toml");
-    require(templates.size() == 139u,
-            "Expected 139 templates in clients_templates.toml, got " + std::to_string(templates.size()));
+    require(templates.size() == 140u,
+            "Expected 140 templates in clients_templates.toml, got " + std::to_string(templates.size()));
 
     bool saw855 = false;
-    int proto1330To1525 = 0;
+    int proto1330To1530 = 0;
     for (const auto& t : templates) {
         if (t.name == "8.55" && t.version == 855u) {
             require(t.dat_format == DatFormat::Format86, "8.55 template must have DatFormat::Format86");
             saw855 = true;
         }
-        if (t.version >= 1330u && t.version <= 1525u) {
-            require(t.data_source == ItemDataSource::Protobuf, "13.30-15.25 must be Protobuf");
+        if (t.version >= 1330u && t.version <= 1530u) {
+            require(t.data_source == ItemDataSource::Protobuf, "13.30-15.30 must be Protobuf");
             require(std::find(t.otbm_versions.begin(), t.otbm_versions.end(), 4u) != t.otbm_versions.end(),
-                    "13.30-15.25 must support raw OTBM 4 (OTBM 5)");
-            ++proto1330To1525;
+                    "13.30-15.30 must support raw OTBM 4 (OTBM 5)");
+            ++proto1330To1530;
         }
     }
-    require(saw855 && proto1330To1525 == 7, "Missing 8.55 or 13.30-15.25 Protobuf templates");
+    require(saw855 && proto1330To1530 == 8, "Missing 8.55 or 13.30-15.30 Protobuf templates");
 #endif
 
     // Verify loadFromToml skips version == 0

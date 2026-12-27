@@ -249,8 +249,7 @@ TileFlagTogglePlan planTileFlagToggle(const Domain::ChunkedMap &map,
       return plan;
     }
     plan.enable = false;
-    plan.resulting_flags = static_cast<Domain::TileFlag>(
-        static_cast<uint16_t>(cur) & ~static_cast<uint16_t>(flag));
+    plan.resulting_flags = cur & ~flag;
     plan.has_changes = true;
   } else if (!tile->hasGround()) {
     plan.blocked_missing_ground = true;

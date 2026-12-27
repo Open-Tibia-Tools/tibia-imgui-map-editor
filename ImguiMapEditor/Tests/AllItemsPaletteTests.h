@@ -187,9 +187,9 @@ inline void testAllItemsHardFilterAndPlaceholderClassification() {
     requireCheck(!UI::isAllItemsCatalogCandidate(dep),
                  "ItemGroup::Deprecated must be rejected");
     auto chg = makeBareItem(100u, 100u);
-    chg.group = Domain::ItemGroup::Changes;
+    chg.group = Domain::ItemGroup::Charges;
     requireCheck(!UI::isAllItemsCatalogCandidate(chg),
-                 "ItemGroup::Changes (deprecated) must be rejected");
+                 "ItemGroup::Charges must be rejected by catalog filter");
     const auto ok = makeBareItem(100u, 100u);
     requireCheck(UI::isAllItemsCatalogCandidate(ok),
                  "Valid item 100 must pass hard filter");
@@ -381,7 +381,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     dep.group = Domain::ItemGroup::Deprecated;
     items.push_back(std::move(dep));
     auto chg = makeBareItem(202u, 202u, {10u});
-    chg.group = Domain::ItemGroup::Changes;
+    chg.group = Domain::ItemGroup::Charges;
     items.push_back(std::move(chg));
   }
   // Eligible items:

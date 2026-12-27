@@ -146,7 +146,7 @@ Domain::MapFormatProfile MapFormatDetector::probeFileHeaderAndSidecars(
     const std::filesystem::path &otbm_path, const OtbmResult &header,
     const ZoneCodecRegistry &registry, std::vector<std::string> &warnings) {
   Domain::MapFormatProfile profile;
-  profile.otbm_version = header.version.otbm_version;
+  profile.otbm_version = Domain::otbmVersionFromRaw(header.version.otbm_version);
 
   const std::string stem = fromUtf8Path(otbm_path.stem());
   SpawnProbeInput spawn_in;

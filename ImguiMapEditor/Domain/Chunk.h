@@ -163,6 +163,7 @@ public:
   void updateSpawnCount(int delta) { spawn_count_ += delta; }
 
   int getCreatureCount() const { return creature_count_; }
+  [[nodiscard]] bool hasCreatures() const noexcept { return creature_count_ > 0; }
   void updateCreatureCount(int delta) { creature_count_ += delta; }
 
   [[nodiscard]] uint16_t getPodiumCount() const noexcept {

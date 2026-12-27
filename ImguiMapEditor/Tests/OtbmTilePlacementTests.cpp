@@ -344,9 +344,9 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
               zt4->getOpaqueData()->opaqueChildNodes.size() == 1 &&
               zt4->getOpaqueData()->opaqueChildNodes[0].children.size() == 1,
           "V4 TileZone with subchild must be preserved recursively as opaque");
-  require(zt4->hasFlag(TileFlag::ProtectionZone) && zt4->hasFlag(TileFlag::NoPvp) &&
+  require(zt4->hasFlag(TileFlag::ProtectionZone) && !zt4->hasFlag(TileFlag::NoPvp) &&
               zt4->getOpaqueData()->unknownMapFlags == ((1u << 12) | (1u << 13)),
-          "Duplicate OTBM_ATTR_TILE_FLAGS must OR known and unknown bits");
+          "Duplicate OTBM_ATTR_TILE_FLAGS must enforce PZ > NoPvp exclusion while OR-ing unknown bits");
 
   // hasSameState distinguishes opaque_data
   Tile a(Position{1, 1, 7}), b(Position{1, 1, 7});

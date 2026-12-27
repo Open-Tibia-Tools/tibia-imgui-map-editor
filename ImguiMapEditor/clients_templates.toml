@@ -3,7 +3,7 @@
 # Schema notes:
 #   configType   : "otb" | "srv" | "dat" | "protobuf"
 #   datFormat    : "710" | "74" | "755" | "78" | "86" | "96" | "1010" | "1050" | "1057" (omitted for protobuf)
-#   otbmVersions : 1-based OTBM versions [1..5] (mapped internally to OtbmVersion V1=0..V5=4)
+#   otbmVersions : 1-based OTBM versions [1..6] (mapped internally to OtbmVersion V1=0..V6=5)
 #   datSignature / sprSignature : 8-char uppercase hex
 
 # =============================================================================
@@ -75,7 +75,7 @@ configType = "otb"
 datFormat = "755"
 otbId = 3
 otbMajor = 1
-otbmVersions = [1]
+otbmVersions = [3]
 datSignature = "439D5A33"
 sprSignature = "439852BE"
 dataDirectory = "760"
@@ -94,7 +94,7 @@ configType = "otb"
 datFormat = "755"
 otbId = 3
 otbMajor = 1
-otbmVersions = [1]
+otbmVersions = [3]
 datSignature = "439D5A33"
 sprSignature = "439852BE"
 dataDirectory = "760"
@@ -113,7 +113,7 @@ configType = "otb"
 datFormat = "78"
 otbId = 4
 otbMajor = 1
-otbmVersions = [1]
+otbmVersions = [3]
 datSignature = "44CE4743"
 sprSignature = "44CE4206"
 dataDirectory = "780"
@@ -132,7 +132,7 @@ configType = "otb"
 datFormat = "78"
 otbId = 5
 otbMajor = 1
-otbmVersions = [1]
+otbmVersions = [3]
 datSignature = "457D854E"
 sprSignature = "457957C8"
 dataDirectory = "790"
@@ -151,7 +151,7 @@ configType = "otb"
 datFormat = "78"
 otbId = 6
 otbMajor = 1
-otbmVersions = [1]
+otbmVersions = [3]
 datSignature = "459E7B73"
 sprSignature = "45880FE8"
 dataDirectory = "792"
@@ -1426,6 +1426,24 @@ configType = "protobuf"
 otbId = 4
 otbMajor = 4
 otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1525-CrystalServer"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "15.30"
+version = 1530
+description = "Tibia 15.30 Protobuf assets (Canary / Crystal)"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [3, 5]
 datSignature = "00000000"
 sprSignature = "00000000"
 dataDirectory = "1525-CrystalServer"

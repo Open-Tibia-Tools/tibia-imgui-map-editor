@@ -33,6 +33,7 @@ struct PodiumData {
     bool show_outfit = true;
     bool show_mount = true;
     uint16_t look_type = 0;
+    uint16_t look_type_ex = 0;   // Item appearance ID (Canary AttributeMap 128)
     uint8_t look_head = 0;
     uint8_t look_body = 0;
     uint8_t look_legs = 0;

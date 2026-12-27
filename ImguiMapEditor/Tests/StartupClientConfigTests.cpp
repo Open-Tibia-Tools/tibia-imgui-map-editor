@@ -223,12 +223,15 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
 
 void testNewMapPanel(const fs::path& tmp) {
     require(NewMapPanel::clampOtbmVersion(-5) == 0u, "clampOtbmVersion(-5) != 0");
-    for (int raw = 0; raw <= 4; ++raw) {
+    for (int raw = 0; raw <= static_cast<int>(kOtbmVersionMax); ++raw) {
         require(NewMapPanel::clampOtbmVersion(raw) == static_cast<uint32_t>(raw),
-                "clampOtbmVersion should preserve 0..4");
+                "clampOtbmVersion should preserve 0..kOtbmVersionMax");
     }
-    require(NewMapPanel::clampOtbmVersion(5) == 4u, "clampOtbmVersion(5) != 4");
-    require(NewMapPanel::clampOtbmVersion(99) == 4u, "clampOtbmVersion(99) != 4");
+    require(NewMapPanel::clampOtbmVersion(static_cast<int>(kOtbmVersionMax + 1u)) ==
+                kOtbmVersionMax,
+            "clampOtbmVersion(kOtbmVersionMax+1) != kOtbmVersionMax");
+    require(NewMapPanel::clampOtbmVersion(99) == kOtbmVersionMax,
+            "clampOtbmVersion(99) != kOtbmVersionMax");
 
     ClientTemplate tpl1525;
     tpl1525.version = 1525;

@@ -259,7 +259,9 @@ public:
   void setHouseFile(const std::string &file) { house_file_ = file; }
   void setZoneFile(const std::string &file) { zone_file_ = file; }
   void setWaypointFile(const std::string &file) { waypoint_file_ = file; }
-  void setCompressed(bool compressed) { is_compressed_ = compressed; }
+  void setCompressed(bool compressed) noexcept {
+    format_profile_.compress_gzip = compressed;
+  }
 
   uint16_t getWidth() const { return width_; }
   uint16_t getHeight() const { return height_; }
@@ -275,7 +277,9 @@ public:
   const std::string &getHouseFile() const { return house_file_; }
   const std::string &getZoneFile() const { return zone_file_; }
   const std::string &getWaypointFile() const { return waypoint_file_; }
-  bool isCompressed() const { return is_compressed_; }
+  [[nodiscard]] bool isCompressed() const noexcept {
+    return format_profile_.compress_gzip;
+  }
 
   // ========== Format Profile & Pluggable Zones ==========
   [[nodiscard]] const MapFormatProfile &getFormatProfile() const noexcept {
@@ -283,7 +287,7 @@ public:
   }
   void setFormatProfile(const MapFormatProfile &profile) {
     format_profile_ = profile;
-    version_.otbm_version = profile.otbm_version;
+    version_.otbm_version = toRawOtbmVersion(profile.otbm_version);
     markChanged();
   }
   [[nodiscard]] IZoneStore *getZoneStore() noexcept { return zone_store_.get(); }
@@ -370,7 +374,7 @@ public:
   const MapVersion &getVersion() const { return version_; }
   void setVersion(const MapVersion &v) {
     version_ = v;
-    format_profile_.otbm_version = v.otbm_version;
+    format_profile_.otbm_version = otbmVersionFromRaw(v.otbm_version);
     markChanged();
   }
 
@@ -429,7 +433,6 @@ private:
   std::string house_file_;
   std::string zone_file_;
   std::string waypoint_file_;
-  bool is_compressed_ = false;
   uint32_t client_version_ = 0;
 
   MapFormatProfile format_profile_;

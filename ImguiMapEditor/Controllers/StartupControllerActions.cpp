@@ -281,7 +281,8 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
   map_config.items_minor = config.items_minor;
   map_config.description = config.description;
   map_config.format_profile = config.format_profile;
-  map_config.format_profile->otbm_version = config.otbm_version;
+  map_config.format_profile->otbm_version =
+      Domain::otbmVersionFromRaw(config.otbm_version);
 
   // Open save dialog to pick file location
   NFD::UniquePath outPath;

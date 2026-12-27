@@ -70,9 +70,11 @@ void appendCreatureAndAlternatives(pugi::xml_node& spawnNode,
                                    std::string_view pathUtf8,
                                    std::vector<std::string>* warningsOut) {
     const char* creatureTag = creature.is_npc ? "npc" : "monster";
-    const bool emitWeight = isSplitSpawns && !creature.is_npc && creature.weight > 0u;
+    const bool emitWeight =
+        isSplitSpawns && !creature.is_npc && creature.weight.has_value();
     appendCreatureXml(spawnNode, creatureTag, creature.name, dx, dy, checkPos.z,
-                      creature.spawn_time, creature.direction, creature.weight,
+                      creature.spawn_time, creature.direction,
+                      creature.weight.value_or(0u),
                       isSplitSpawns, emitWeight);
 
     if (creature.alternatives.empty()) {
@@ -82,8 +84,9 @@ void appendCreatureAndAlternatives(pugi::xml_node& spawnNode,
     if (isSplitSpawns && !creature.is_npc) {
         for (const auto& alt : creature.alternatives) {
             appendCreatureXml(spawnNode, "monster", alt.name, dx, dy, checkPos.z,
-                              alt.spawn_time, alt.direction, alt.weight,
-                              true, alt.weight > 0u);
+                              alt.spawn_time, alt.direction,
+                              alt.weight.value_or(0u),
+                              true, alt.weight.has_value());
         }
     } else if (!isSplitSpawns) {
         const std::string warning = std::format(

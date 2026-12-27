@@ -150,7 +150,8 @@ bool NewMapPanel::render(State &state) {
   int ov = static_cast<int>(state.otbm_version);
   if (ImGui::InputInt("##otbm", &ov, 0, 0)) {
     state.otbm_version = clampOtbmVersion(ov);
-    state.format_profile.otbm_version = state.otbm_version;
+    state.format_profile.otbm_version =
+        Domain::otbmVersionFromRaw(state.otbm_version);
     changed = true;
   }
   if (ImGui::IsItemHovered()) {
@@ -424,12 +425,27 @@ void NewMapPanel::applyTemplate(State &state, int template_index,
   state.items_major = tpl.otb_major;
   state.items_minor = tpl.otb_id;
   if (!state.lock_format_to_workspace) {
-    state.format_profile.otbm_version = state.otbm_version;
+    state.format_profile.otbm_version =
+        Domain::otbmVersionFromRaw(state.otbm_version);
     if (tpl.data_source == Domain::ItemDataSource::Protobuf) {
+      state.format_profile.server_family = Domain::ServerFamily::Canary;
+      state.format_profile.use_attribute_map = true;
+      state.format_profile.fluid_mapping = Domain::FluidMapping::Canary;
       state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
       state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
     } else {
+      state.format_profile.server_family =
+          (tpl.data_source == Domain::ItemDataSource::SRV)
+              ? Domain::ServerFamily::Srv
+              : Domain::ServerFamily::Tfs;
+      state.format_profile.use_attribute_map = false;
+      state.format_profile.fluid_mapping =
+          (tpl.data_source == Domain::ItemDataSource::SRV)
+              ? Domain::FluidMapping::Srv
+              : Domain::FluidMapping::Tfs;
       state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
       state.format_profile.zone_system_id.clear();
     }
   }
@@ -449,12 +465,27 @@ void NewMapPanel::applyClientVersion(State &state,
   state.items_major = cv.getOtbMajor();
   state.items_minor = cv.getOtbVersion();
   if (!state.lock_format_to_workspace) {
-    state.format_profile.otbm_version = state.otbm_version;
+    state.format_profile.otbm_version =
+        Domain::otbmVersionFromRaw(state.otbm_version);
     if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+      state.format_profile.server_family = Domain::ServerFamily::Canary;
+      state.format_profile.use_attribute_map = true;
+      state.format_profile.fluid_mapping = Domain::FluidMapping::Canary;
       state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
       state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
     } else {
+      state.format_profile.server_family =
+          (cv.getDataSource() == Domain::ItemDataSource::SRV)
+              ? Domain::ServerFamily::Srv
+              : Domain::ServerFamily::Tfs;
+      state.format_profile.use_attribute_map = false;
+      state.format_profile.fluid_mapping =
+          (cv.getDataSource() == Domain::ItemDataSource::SRV)
+              ? Domain::FluidMapping::Srv
+              : Domain::FluidMapping::Tfs;
       state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
       state.format_profile.zone_system_id.clear();
     }
   }

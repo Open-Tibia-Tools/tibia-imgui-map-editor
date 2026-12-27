@@ -15,40 +15,61 @@ struct InvalidZoneState;
 class Chunk; // Forward declaration
 
 /**
- * Tile flags for special properties
+ * Tile flags for special properties (widened to uint32_t for future extensions)
  */
-enum class TileFlag : uint16_t {
+enum class TileFlag : uint32_t {
   None = 0,
-  ProtectionZone = 1 << 0, // 0x0001
-  Deprecated = 1 << 1,     // 0x0002 — reserved/deprecated bit
-  NoPvp = 1 << 2,          // 0x0004
-  NoLogout = 1 << 3,       // 0x0008
-  PvpZone = 1 << 4,        // 0x0010
-  Refresh = 1 << 5         // 0x0020
+  ProtectionZone = 1u << 0, // 0x0001
+  Deprecated = 1u << 1,     // 0x0002 — reserved/deprecated bit
+  NoPvp = 1u << 2,          // 0x0004
+  NoLogout = 1u << 3,       // 0x0008
+  PvpZone = 1u << 4,        // 0x0010
+  Refresh = 1u << 5         // 0x0020
 };
 
-inline TileFlag operator|(TileFlag a, TileFlag b) {
-  return static_cast<TileFlag>(static_cast<uint16_t>(a) |
-                               static_cast<uint16_t>(b));
+[[nodiscard]] constexpr TileFlag operator|(TileFlag a, TileFlag b) noexcept {
+  return static_cast<TileFlag>(static_cast<uint32_t>(a) |
+                               static_cast<uint32_t>(b));
 }
 
-inline TileFlag operator&(TileFlag a, TileFlag b) {
-  return static_cast<TileFlag>(static_cast<uint16_t>(a) &
-                               static_cast<uint16_t>(b));
+[[nodiscard]] constexpr TileFlag operator&(TileFlag a, TileFlag b) noexcept {
+  return static_cast<TileFlag>(static_cast<uint32_t>(a) &
+                               static_cast<uint32_t>(b));
 }
 
-inline TileFlag &operator|=(TileFlag &a, TileFlag b) {
+[[nodiscard]] constexpr TileFlag operator~(TileFlag a) noexcept {
+  return static_cast<TileFlag>(~static_cast<uint32_t>(a));
+}
+
+constexpr TileFlag &operator|=(TileFlag &a, TileFlag b) noexcept {
   a = a | b;
   return a;
 }
 
-inline TileFlag &operator&=(TileFlag &a, TileFlag b) {
+constexpr TileFlag &operator&=(TileFlag &a, TileFlag b) noexcept {
   a = a & b;
   return a;
 }
 
-inline bool hasFlag(TileFlag flags, TileFlag flag) {
-  return (static_cast<uint16_t>(flags) & static_cast<uint16_t>(flag)) != 0;
+[[nodiscard]] constexpr bool hasFlag(TileFlag flags, TileFlag flag) noexcept {
+  return (static_cast<uint32_t>(flags) & static_cast<uint32_t>(flag)) != 0u;
+}
+
+inline constexpr TileFlag kExclusivePvpZoneFlags =
+    TileFlag::ProtectionZone | TileFlag::NoPvp | TileFlag::PvpZone;
+
+[[nodiscard]] constexpr TileFlag
+resolveExclusivePvpFlag(TileFlag flags) noexcept {
+  if (hasFlag(flags, TileFlag::ProtectionZone)) {
+    return TileFlag::ProtectionZone;
+  }
+  if (hasFlag(flags, TileFlag::NoPvp)) {
+    return TileFlag::NoPvp;
+  }
+  if (hasFlag(flags, TileFlag::PvpZone)) {
+    return TileFlag::PvpZone;
+  }
+  return TileFlag::None;
 }
 
 /**
@@ -135,12 +156,19 @@ public:
    */
   void addStackedItem(std::unique_ptr<Item> item);
   /**
-   * Insert a border item into `items_`: `isOnTop()` borders are appended at the
-   * top of the stack (consistent with `addStackedItem`); `isOnBottom()` borders
-   * are prepended to the start of their `alwaysOnTopOrder` bucket; non-bottom,
-   * non-top borders are inserted immediately after the `isOnBottom()` prefix.
+   * Insert a border item into `items_`: `isOnTop()` borders are prepended to
+   * the start of the `OnTop` bucket so descending zOrder loops yield [low, high];
+   * `isOnBottom()` borders are prepended to the start of their `alwaysOnTopOrder`
+   * bucket; non-bottom, non-top borders are inserted after the `isOnBottom()` prefix.
    */
   void addBorderItem(std::unique_ptr<Item> item);
+  /**
+   * Insert `item` immediately after `anchor_index` only when doing so preserves
+   * the contiguous `isOnBottom()` prefix and `itemStackBucket()` ordering;
+   * otherwise delegates to `addStackedItem()`.
+   */
+  void insertAfterMaintainingTier(size_t anchor_index,
+                                  std::unique_ptr<Item> item);
   void insertItem(size_t index, std::unique_ptr<Item> item);
   void addItemDirect(std::unique_ptr<Item> item);
   Item *addContainerItem(Item &container, std::unique_ptr<Item> child);
@@ -166,6 +194,7 @@ public:
   }
 
   bool isEmpty() const { return !has_ground_ && items_.empty(); }
+  [[nodiscard]] bool hasOtbmContent() const noexcept;
   [[nodiscard]] bool hasSerializableContent() const noexcept;
   [[nodiscard]] bool isBlocking() const noexcept;
 
@@ -178,10 +207,7 @@ public:
   void orMapFlags(uint32_t raw_flags);
   void orUnknownMapFlags(uint32_t bits);
   bool hasFlag(TileFlag flag) const { return Domain::hasFlag(flags_, flag); }
-  void addFlag(TileFlag flag) {
-    const TileFlag next = flags_ | flag;
-    if (next != flags_) { flags_ = next; markDirty(); }
-  }
+  void addFlag(TileFlag flag);
   void removeFlag(TileFlag flag);
 
   void markDirty();
@@ -308,10 +334,10 @@ private:
 
   Position position_;
   TileFlag flags_ = TileFlag::None;
-  bool optional_border_ = false;
-  bool has_ground_ = false;
   uint32_t house_id_ = 0;
   uint16_t cached_podium_count_ = 0;
+  bool optional_border_ = false;
+  bool has_ground_ = false;
   uint64_t next_entity_token_ = 1;
   Item ground_;
   std::vector<std::unique_ptr<Item>> items_;

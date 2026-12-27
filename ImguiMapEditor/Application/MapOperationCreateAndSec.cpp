@@ -67,7 +67,7 @@ bool MapOperationHandler::createAndSaveNewMap(
 
   if (config.format_profile.has_value()) {
     Domain::MapFormatProfile profile = *config.format_profile;
-    profile.otbm_version = config.otbm_version;
+    profile.otbm_version = Domain::otbmVersionFromRaw(config.otbm_version);
     map->setFormatProfile(profile);
     if (profile.hasZones()) {
       map->setZoneStore(
@@ -90,7 +90,7 @@ bool MapOperationHandler::createAndSaveNewMap(
   if (save_result.success) {
     if (config.format_profile.has_value()) {
       Domain::MapFormatProfile saved_profile = *config.format_profile;
-      saved_profile.otbm_version = config.otbm_version;
+      saved_profile.otbm_version = Domain::otbmVersionFromRaw(config.otbm_version);
       recordPendingCreatedProfile(save_path, saved_profile);
     }
     spdlog::info("New map saved to: {}", save_path_utf8);

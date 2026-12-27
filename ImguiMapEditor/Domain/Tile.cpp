@@ -10,6 +10,11 @@
 namespace MapEditor {
 namespace Domain {
 
+#if !defined(_ITERATOR_DEBUG_LEVEL) || _ITERATOR_DEBUG_LEVEL == 0
+static_assert(sizeof(Domain::Tile) <= 120,
+              "Domain::Tile must remain <= 120 bytes to keep large maps compact");
+#endif
+
 TileExtraData::TileExtraData() = default;
 TileExtraData::~TileExtraData() = default;
 TileExtraData::TileExtraData(TileExtraData &&) noexcept = default;
@@ -91,10 +96,11 @@ void Tile::setHouseExitBrushId(Core::BrushId brushId) {
 }
 
 bool Tile::isBlocking() const noexcept {
-  if (has_ground_) {
-    if (const ItemType *type = ground_.getType(); type && type->isBlocking()) {
-      return true;
-    }
+  if (!has_ground_) {
+    return true;
+  }
+  if (const ItemType *type = ground_.getType(); type && type->isBlocking()) {
+    return true;
   }
   for (const auto &item : items_) {
     if (item) {
@@ -342,7 +348,15 @@ void Tile::addBorderItem(std::unique_ptr<Item> item) {
   stampItemTree(*item);
   const ItemType *type = item->getType();
   if (type && type->isOnTop()) {
-    items_.push_back(std::move(item));
+    auto it = items_.begin();
+    while (it != items_.end()) {
+      const ItemType *it_type = (*it)->getType();
+      if (it_type && it_type->isOnTop()) {
+        break;
+      }
+      ++it;
+    }
+    items_.insert(it, std::move(item));
     markDirty();
     return;
   }
@@ -361,6 +375,25 @@ void Tile::addBorderItem(std::unique_ptr<Item> item) {
   }
   items_.insert(it, std::move(item));
   markDirty();
+}
+
+void Tile::insertAfterMaintainingTier(size_t anchor_index,
+                                      std::unique_ptr<Item> item) {
+  if (!item) {
+    return;
+  }
+  if (anchor_index < items_.size() && items_[anchor_index]) {
+    const ItemType *anchor_type = items_[anchor_index]->getType();
+    const ItemType *item_type = item->getType();
+    if (itemStackBucket(anchor_type) == itemStackBucket(item_type) &&
+        (!item_type || !item_type->isOnBottom() ||
+         (anchor_type && anchor_type->isOnBottom() &&
+          item_type->alwaysOnTopOrder() == anchor_type->alwaysOnTopOrder()))) {
+      insertItem(anchor_index + 1u, std::move(item));
+      return;
+    }
+  }
+  addStackedItem(std::move(item));
 }
 
 void Tile::insertItem(size_t index, std::unique_ptr<Item> item) {
@@ -418,9 +451,21 @@ Item *Tile::addContainerItem(Item &container, std::unique_ptr<Item> child) {
   return raw;
 }
 
+void Tile::addFlag(TileFlag flag) {
+  TileFlag next = flags_ | (flag & ~kExclusivePvpZoneFlags);
+  const TileFlag incoming_pvp = flag & kExclusivePvpZoneFlags;
+  if (incoming_pvp != TileFlag::None) {
+    next = (next & ~kExclusivePvpZoneFlags) |
+           resolveExclusivePvpFlag(incoming_pvp);
+  }
+  if (next != flags_) {
+    flags_ = next;
+    markDirty();
+  }
+}
+
 void Tile::removeFlag(TileFlag flag) {
-  const TileFlag next = static_cast<TileFlag>(static_cast<uint16_t>(flags_) &
-                                              ~static_cast<uint16_t>(flag));
+  const TileFlag next = flags_ & ~flag;
   if (next != flags_) { flags_ = next; markDirty(); }
 }
 

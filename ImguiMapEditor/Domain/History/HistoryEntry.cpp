@@ -129,6 +129,12 @@ void applyMapPropertiesSnapshot(ChunkedMap* map,
     map->setNpcFile(snap.npc_file);
     map->setZoneFile(snap.zone_file);
     map->setWaypointFile(snap.waypoint_file);
+    map->setFormatProfile(snap.format_profile);
+    auto version = map->getVersion();
+    version.otbm_version = toRawOtbmVersion(snap.format_profile.otbm_version);
+    version.items_major_version = snap.items_major_version;
+    version.items_minor_version = snap.items_minor_version;
+    map->setVersion(version);
 }
 
 void applyMetadataBeforeTiles(ChunkedMap* map,

@@ -222,7 +222,7 @@ void MapSearchScanner::buildItemScanTable() {
     for (const ItemType &type : item_store_->getItemTypes()) {
       if (type.server_id > max_id) continue;
       uint8_t flags = kScanFlagKnown;
-      if (type.isContainer()) flags |= kScanFlagContainer;
+      if (type.isContainer() && !type.isDepot()) flags |= kScanFlagContainer;
       if (type.isTeleport()) flags |= kScanFlagTeleport;
       if (type.isPickupable()) flags |= kScanFlagPickupable;
       item_flags_[type.server_id] = flags;
@@ -657,7 +657,7 @@ uint8_t MapSearchScanner::lookupItemScanFlags(const Item &item,
   const ItemType *type = resolveItemType(item);
   uint8_t flags = kScanFlagNone;
   if (type != nullptr) {
-    if (type->isContainer()) flags |= kScanFlagContainer;
+    if (type->isContainer() && !type->isDepot()) flags |= kScanFlagContainer;
     if (type->isTeleport()) flags |= kScanFlagTeleport;
     if (type->isPickupable()) flags |= kScanFlagPickupable;
   }

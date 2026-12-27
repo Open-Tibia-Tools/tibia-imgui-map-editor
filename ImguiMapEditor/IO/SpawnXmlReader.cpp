@@ -174,19 +174,19 @@ int32_t parseCreatureDirection(const pugi::xml_node& creatureNode,
     return 2;
 }
 
-uint32_t parseCreatureWeight(const pugi::xml_node& creatureNode,
-                             std::string_view name,
-                             const Domain::Position& creaturePos) {
+std::optional<uint32_t> parseCreatureWeight(const pugi::xml_node& creatureNode,
+                                            std::string_view name,
+                                            const Domain::Position& creaturePos) {
     if (const auto weightAttr = creatureNode.attribute("weight")) {
         const auto parsedWeight = parseXmlInt64(weightAttr);
         if (parsedWeight && *parsedWeight >= 0 &&
             *parsedWeight <= static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
             return static_cast<uint32_t>(*parsedWeight);
         }
-        spdlog::warn("SpawnXmlReader: Creature '{}' has invalid weight ('{}') at {},{},{} - defaulting to 0",
+        spdlog::warn("SpawnXmlReader: Creature '{}' has invalid weight ('{}') at {},{},{} - omitting weight",
                      name, weightAttr.value(), creaturePos.x, creaturePos.y, creaturePos.z);
     }
-    return 0u;
+    return std::nullopt;
 }
 
 [[nodiscard]] std::optional<ParsedCreatureEntry> parseCreatureEntry(const pugi::xml_node& creatureNode,
@@ -246,7 +246,8 @@ uint32_t parseCreatureWeight(const pugi::xml_node& creatureNode,
 
     const Domain::Position creaturePos(
         static_cast<int32_t>(cx), static_cast<int32_t>(cy), static_cast<int16_t>(cz));
-    const uint32_t weight = parseCreatureWeight(creatureNode, name, creaturePos);
+    const std::optional<uint32_t> weight =
+        parseCreatureWeight(creatureNode, name, creaturePos);
 
     return ParsedCreatureEntry{
         .name = std::move(name),

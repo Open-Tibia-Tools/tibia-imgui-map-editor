@@ -241,7 +241,10 @@ void testMetadataTilePreservationAndOtbmRoundTrip(const TestItems &fx) {
 
   TestEnv env;
   env.map.createNew(64, 64, 1525, 4, 0, 0);
-  env.map.setFormatProfile({5, SpawnStorageMode::SplitMonsterNpc, "canary"});
+  env.map.setFormatProfile(MapFormatProfile{
+      .otbm_version = OtbmVersion::V5,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = "canary"});
   env.map.setZoneStore(std::make_unique<CanaryZoneStore>());
   env.map.addZone(1, "BossRoom");
   GroundBrush *gb = registerTestGroundBrush(env.reg);
@@ -286,7 +289,10 @@ void testMetadataTilePreservationAndOtbmRoundTrip(const TestItems &fx) {
   // TFS map: GroundBrush Ctrl-erase via AutoborderEngine preserves TFS zone shell.
   ChunkedMap tfsMap;
   tfsMap.createNew(64, 64, 1098, 2, 3, 57);
-  tfsMap.setFormatProfile({2, SpawnStorageMode::Unified, "tfs"});
+  tfsMap.setFormatProfile(MapFormatProfile{
+      .otbm_version = OtbmVersion::V3,
+      .spawn_mode = SpawnStorageMode::Unified,
+      .zone_system_id = "tfs"});
   tfsMap.setZoneStore(std::make_unique<TfsZoneStore>());
   const Position pTfs{10, 12, 7};
   addGroundTile(tfsMap, fx, pTfs);

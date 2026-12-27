@@ -378,7 +378,7 @@ OtbmReadResult OtbmFastReader::read(
   }
 
   Domain::MapFormatProfile profile = map.getFormatProfile();
-  profile.otbm_version = version;
+  profile.otbm_version = Domain::otbmVersionFromRaw(version);
   map.setFormatProfile(profile);
 
   map.setCompressed(result.is_compressed);

@@ -85,6 +85,7 @@ HouseSnapshot snapshotHouse(const House& house) {
 }
 
 MapPropertiesSnapshot snapshotMapProperties(const ChunkedMap& map) {
+    const auto& version = map.getVersion();
     return MapPropertiesSnapshot{
         .descriptions = map.getDescriptions(),
         .house_file = map.getHouseFile(),
@@ -93,6 +94,9 @@ MapPropertiesSnapshot snapshotMapProperties(const ChunkedMap& map) {
         .npc_file = map.getNpcFile(),
         .zone_file = map.getZoneFile(),
         .waypoint_file = map.getWaypointFile(),
+        .format_profile = map.getFormatProfile(),
+        .items_major_version = version.items_major_version,
+        .items_minor_version = version.items_minor_version,
     };
 }
 } // namespace

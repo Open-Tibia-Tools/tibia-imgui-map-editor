@@ -6,6 +6,7 @@
 #include "Domain/Spawn.h"
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,7 @@ struct ParsedCreatureEntry {
     Domain::Position pos;
     int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
     int32_t direction = 2;
-    uint32_t weight = 0u;
+    std::optional<uint32_t> weight;
     bool is_npc = false;
 };
 

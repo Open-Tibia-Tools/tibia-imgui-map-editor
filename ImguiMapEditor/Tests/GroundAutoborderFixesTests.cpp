@@ -311,7 +311,7 @@ void testWorkflowAndServiceFixes() {
     ChunkedMap map;
     map.createNew(16, 16, 1098);
     MapFormatProfile profile;
-    profile.otbm_version = 4;
+    profile.otbm_version = OtbmVersion::V5;
     profile.zone_system_id = std::string(ZoneSystems::kCanary);
     map.setFormatProfile(profile);
     map.setZoneStore(std::make_unique<CanaryZoneStore>());
