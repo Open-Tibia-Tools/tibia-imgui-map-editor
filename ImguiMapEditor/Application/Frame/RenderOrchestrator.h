@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/ClientVersionTypes.h"
 #include "Domain/MapFormatProfile.h"
 #include "Presentation/BackgroundRenderer.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
@@ -188,14 +189,19 @@ private:
 
   struct ParityStatusCache {
     uint64_t session_id = 0;
-    const Domain::ChunkedMap *map = nullptr;
+    uint64_t map_instance_id = 0;
     uint32_t map_revision = 0;
     uint64_t mutation_epoch = 0;
     uint64_t catalog_epoch = 0;
     Domain::MapFormatProfile format_profile{};
     uint32_t items_major = 0;
     uint32_t items_minor = 0;
-    const Domain::ClientVersion *client_version = nullptr;
+    bool has_client_version = false;
+    uint32_t client_version_index = 0;
+    uint32_t client_version_number = 0;
+    Domain::ItemDataSource client_data_source = Domain::ItemDataSource::OTB;
+    uint32_t client_otb_major = 0;
+    uint32_t client_otb_minor = 0;
     size_t last_error_count = 0;
     size_t last_warning_count = 0;
     bool valid = false;

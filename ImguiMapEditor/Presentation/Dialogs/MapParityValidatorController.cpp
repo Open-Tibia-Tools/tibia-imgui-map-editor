@@ -5,13 +5,10 @@
 #include "Domain/FormatRules.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/MapFormatProfile.h"
-#include "Domain/OtbmVersion.h"
-#include "Presentation/NotificationHelper.h"
-#include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 
+#include <algorithm>
 #include <format>
-#include <imgui.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -21,8 +18,7 @@ constexpr size_t kMaxPreSavePreviewErrors = 5u;
 
 [[nodiscard]] UI::PreSaveGateSummary
 buildPreSaveSummary(const Services::ParityScanReport &report,
-                    const std::string &map_name,
-                    std::string format_summary) {
+                    const std::string &map_name, std::string format_summary) {
   UI::PreSaveGateSummary summary;
   summary.map_name = map_name;
   summary.format_summary = std::move(format_summary);
@@ -44,133 +40,119 @@ buildPreSaveSummary(const Services::ParityScanReport &report,
 
 } // namespace
 
-Services::MapParityValidator &
-MapParityValidatorController::getValidator() noexcept {
-  return ctx_.validator ? *ctx_.validator : owned_validator_;
+MapParityValidatorController::LiveContext
+MapParityValidatorController::resolveLiveContext() const {
+  return live_context_provider_ ? live_context_provider_() : LiveContext{};
 }
 
-const Services::MapParityValidator &
-MapParityValidatorController::getValidator() const noexcept {
-  return ctx_.validator ? *ctx_.validator : owned_validator_;
+void MapParityValidatorController::setLiveContextProvider(
+    LiveContextProvider provider) {
+  live_context_provider_ = std::move(provider);
 }
 
-UI::MapParityValidatorDialog &
-MapParityValidatorController::getDialog() noexcept {
-  return ctx_.dialog ? *ctx_.dialog : owned_dialog_;
-}
-
-const UI::MapParityValidatorDialog &
-MapParityValidatorController::getDialog() const noexcept {
-  return ctx_.dialog ? *ctx_.dialog : owned_dialog_;
-}
-
-const Domain::ItemDefinitionStore *
-MapParityValidatorController::resolveCatalog() const noexcept {
-  if (ctx_.client_data) {
-    return &ctx_.client_data->getItemDefinitionStore();
-  }
-  return ctx_.catalog;
-}
-
-uint64_t MapParityValidatorController::resolveCatalogEpoch() const noexcept {
-  if (ctx_.client_data) {
-    return ctx_.client_data->getCatalogEpoch();
-  }
-  return ctx_.catalog_epoch;
+void MapParityValidatorController::setCallbacks(Callbacks callbacks) {
+  callbacks_ = std::move(callbacks);
 }
 
 void MapParityValidatorController::emitNotification(
     Core::NotificationLevel level, std::string_view message) const {
-  if (ctx_.on_notify) {
-    ctx_.on_notify(level, message);
+  if (callbacks_.on_notify) {
+    callbacks_.on_notify(level, message);
+  }
+}
+
+void MapParityValidatorController::cancelPendingSaveGate(
+    bool invoke_cancel) noexcept {
+  pending_gate_session_id_ = 0u;
+  pending_save_callback_ = nullptr;
+  auto cancel = std::exchange(pending_cancel_callback_, nullptr);
+  pre_save_gate_modal_.close();
+  if (invoke_cancel && cancel) {
+    try {
+      cancel();
+    } catch (...) {
+    }
+  }
+}
+
+void MapParityValidatorController::onSessionChanged(
+    SessionID active_session_id) {
+  if (active_session_id == last_session_id_) {
     return;
   }
-  if (ctx_.use_toast_fallback && ImGui::GetCurrentContext() != nullptr) {
-    showNotification(mapToToastType(level), message);
+  last_session_id_ = active_session_id;
+  dialog_.reset();
+  if (active_session_id == 0u) {
+    validator_.clearCache();
+    last_scanned_map_instance_id_ = 0u;
+    return;
   }
-}
-
-void MapParityValidatorController::cancelPendingSaveGate() noexcept {
-  pending_save_callback_ = nullptr;
-  getDialog().closePreSaveGate();
-}
-
-void MapParityValidatorController::bindContext(Context ctx) {
-  const bool session_changed =
-      (ctx.session_id != bound_session_id_) || (ctx.map != ctx_.map);
-  if (session_changed) {
-    cancelPendingSaveGate();
-    if (ctx.dialog != ctx_.dialog && ctx_.dialog != nullptr) {
-      ctx_.dialog->reset();
-    }
-  }
-
-  ctx_ = std::move(ctx);
-  bound_session_id_ = ctx_.session_id;
-
-  if (session_changed) {
-    getDialog().reset();
-    if (!ctx_.map) {
-      getValidator().clearCache();
-    } else if (getDialog().isOpen()) {
-      (void)rescan();
-    }
+  if (dialog_.isOpen()) {
+    (void)rescan();
   }
 }
 
 void MapParityValidatorController::detachSession(
     SessionID session_id) noexcept {
-  if (session_id != 0u && bound_session_id_ == session_id) {
-    clearContext();
+  if (session_id == 0u) {
+    return;
+  }
+  if (pending_gate_session_id_ == session_id) {
+    cancelPendingSaveGate(/*invoke_cancel=*/true);
+  }
+  if (last_session_id_ == session_id) {
+    dialog_.reset();
+    dialog_.close();
+    validator_.clearCache();
+    last_scanned_map_instance_id_ = 0u;
+    last_session_id_ = 0u;
   }
 }
 
-void MapParityValidatorController::clearContext() noexcept {
-  cancelPendingSaveGate();
-  getDialog().reset();
-  getDialog().close();
-  getValidator().clearCache();
-  ctx_ = Context{};
-  bound_session_id_ = 0u;
+void MapParityValidatorController::resetSessionState() noexcept {
+  cancelPendingSaveGate(/*invoke_cancel=*/true);
+  dialog_.reset();
+  dialog_.close();
+  validator_.clearCache();
+  last_scanned_map_instance_id_ = 0u;
+  last_session_id_ = 0u;
 }
 
 void MapParityValidatorController::open() {
-  getDialog().open();
-  if (ctx_.map) {
-    (void)rescan();
+  dialog_.open();
+  const LiveContext live = resolveLiveContext();
+  if (live.map) {
+    (void)rescanWith(live);
   }
 }
 
-void MapParityValidatorController::close() noexcept { getDialog().close(); }
+void MapParityValidatorController::close() noexcept { dialog_.close(); }
 
-bool MapParityValidatorController::isOpen() const noexcept {
-  return getDialog().isOpen();
-}
-
-bool MapParityValidatorController::isPreSaveGateOpen() const noexcept {
-  return getDialog().isPreSaveGateOpen();
+const Services::ParityScanReport &
+MapParityValidatorController::rescanWith(const LiveContext &live) {
+  if (!live.map) {
+    validator_.clearCache();
+    last_scanned_map_instance_id_ = 0u;
+    last_session_id_ = 0u;
+    return validator_.getLastReport();
+  }
+  const auto &report = validator_.scan(*live.map, live.catalog,
+                                       live.catalog_epoch, live.client_version);
+  last_scanned_map_instance_id_ = live.map->getInstanceId();
+  last_session_id_ = live.session_id;
+  return report;
 }
 
 const Services::ParityScanReport &MapParityValidatorController::rescan() {
-  auto &validator = getValidator();
-  if (!ctx_.map) {
-    validator.clearCache();
-    return validator.getLastReport();
-  }
-  return validator.scan(*ctx_.map, resolveCatalog(), resolveCatalogEpoch(),
-                        ctx_.client_version);
-}
-
-const Services::ParityScanReport &
-MapParityValidatorController::getLastReport() const noexcept {
-  return getValidator().getLastReport();
+  return rescanWith(resolveLiveContext());
 }
 
 void MapParityValidatorController::notifyFixApplied(
-    const Services::ParityFixResult &result, std::string_view success_message) {
-  if (ctx_.on_map_mutated) {
-    ctx_.on_map_mutated(result.affected_positions,
-                        result.map_properties_changed);
+    const LiveContext &live, const Services::ParityFixResult &result,
+    std::string_view success_message) {
+  if (callbacks_.on_map_mutated) {
+    callbacks_.on_map_mutated(live.session_id, result.affected_positions,
+                              result.map_properties_changed);
   }
   (void)rescan();
   emitNotification(Core::NotificationLevel::Success, success_message);
@@ -179,16 +161,16 @@ void MapParityValidatorController::notifyFixApplied(
 Services::ParityFixResult
 MapParityValidatorController::fixIssue(uint32_t issue_id) {
   Services::ParityFixResult empty{};
-  if (!ctx_.map || issue_id == 0u) {
+  const LiveContext live = resolveLiveContext();
+  if (!live.map || issue_id == 0u) {
     return empty;
   }
 
-  auto &validator = getValidator();
-  if (validator.getCachedMap() != ctx_.map) {
-    (void)rescan();
+  if (last_scanned_map_instance_id_ != live.map->getInstanceId()) {
+    (void)rescanWith(live);
   }
 
-  const auto &issues = validator.getLastReport().issues;
+  const auto &issues = validator_.getLastReport().issues;
   const Services::ParityIssue *target = nullptr;
   for (const auto &issue : issues) {
     if (issue.id == issue_id) {
@@ -201,17 +183,18 @@ MapParityValidatorController::fixIssue(uint32_t issue_id) {
   }
 
   const Services::ParityIssue target_copy = *target;
-  const auto &ver = ctx_.map->getVersion();
+  const auto &ver = live.map->getVersion();
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      ctx_.map->getFormatProfile(), ctx_.client_version,
+      live.map->getFormatProfile(), live.client_version,
       ver.items_major_version, ver.items_minor_version);
 
-  const Services::ParityFixResult res = validator.fixIssue(
-      *ctx_.map, resolveCatalog(), rules, target_copy, ctx_.history);
+  const Services::ParityFixResult res = validator_.fixIssue(
+      *live.map, live.catalog, rules, target_copy, live.history);
   if (res.anyChanged()) {
     notifyFixApplied(
-        res, std::format("Fixed parity issue: {} (Ctrl+Z to undo).",
-                         Services::parityRuleLabel(target_copy.rule)));
+        live, res,
+        std::format("Fixed parity issue: {} (Ctrl+Z to undo).",
+                    Services::parityRuleLabel(target_copy.rule)));
   } else {
     emitNotification(Core::NotificationLevel::Info,
                      "No changes were needed for this parity issue.");
@@ -221,27 +204,28 @@ MapParityValidatorController::fixIssue(uint32_t issue_id) {
 
 Services::ParityFixResult MapParityValidatorController::fixAllSafe() {
   Services::ParityFixResult empty{};
-  if (!ctx_.map) {
+  const LiveContext live = resolveLiveContext();
+  if (!live.map) {
     return empty;
   }
 
-  auto &validator = getValidator();
-  if (validator.getCachedMap() != ctx_.map) {
-    (void)rescan();
+  if (last_scanned_map_instance_id_ != live.map->getInstanceId()) {
+    (void)rescanWith(live);
   }
 
-  const auto &ver = ctx_.map->getVersion();
+  const auto &ver = live.map->getVersion();
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      ctx_.map->getFormatProfile(), ctx_.client_version,
+      live.map->getFormatProfile(), live.client_version,
       ver.items_major_version, ver.items_minor_version);
 
-  const Services::ParityFixResult res = validator.fixAllSafe(
-      *ctx_.map, resolveCatalog(), rules, validator.getLastReport().issues,
-      ctx_.history);
+  const Services::ParityFixResult res = validator_.fixAllSafe(
+      *live.map, live.catalog, rules, validator_.getLastReport().issues,
+      live.history);
   if (res.anyChanged()) {
     notifyFixApplied(
-        res, std::format("Fixed {} parity issue(s) (Ctrl+Z to undo).",
-                         res.issues_fixed));
+        live, res,
+        std::format("Fixed {} parity issue(s) (Ctrl+Z to undo).",
+                    res.issues_fixed));
   } else {
     emitNotification(Core::NotificationLevel::Info,
                      "No auto-fixable parity issues found.");
@@ -250,13 +234,37 @@ Services::ParityFixResult MapParityValidatorController::fixAllSafe() {
 }
 
 SaveGateOutcome MapParityValidatorController::requestSaveWithParityGate(
-    std::function<void()> on_proceed_save) {
-  if (!ctx_.map) {
+    std::function<void()> on_proceed_save,
+    std::function<void()> on_cancel_save) {
+  return requestSaveWithParityGateFor(resolveLiveContext(),
+                                      std::move(on_proceed_save),
+                                      std::move(on_cancel_save));
+}
+
+SaveGateOutcome MapParityValidatorController::requestSaveWithParityGateFor(
+    const LiveContext &target, std::function<void()> on_proceed_save,
+    std::function<void()> on_cancel_save) {
+  if (!target.map) {
+    if (on_cancel_save) {
+      on_cancel_save();
+    }
     return SaveGateOutcome::NoActiveMap;
   }
 
-  cancelPendingSaveGate();
-  const Services::ParityScanReport &report = rescan();
+  cancelPendingSaveGate(/*invoke_cancel=*/true);
+
+  const LiveContext active = resolveLiveContext();
+  const bool target_is_active =
+      (active.map == nullptr) ||
+      (active.map->getInstanceId() == target.map->getInstanceId());
+
+  Services::MapParityValidator inactive_validator;
+  const Services::ParityScanReport &report =
+      target_is_active
+          ? rescanWith(target)
+          : inactive_validator.scan(*target.map, target.catalog,
+                                    target.catalog_epoch,
+                                    target.client_version);
 
   if (report.error_count == 0u) {
     if (report.warning_count > 0u) {
@@ -276,12 +284,14 @@ SaveGateOutcome MapParityValidatorController::requestSaveWithParityGate(
     return SaveGateOutcome::ProceededImmediately;
   }
 
+  pending_gate_session_id_ = target.session_id;
   pending_save_callback_ = std::move(on_proceed_save);
+  pending_cancel_callback_ = std::move(on_cancel_save);
   const std::string display_name =
-      !ctx_.map_name.empty() ? ctx_.map_name : ctx_.map->getName();
-  getDialog().openPreSaveGate(buildPreSaveSummary(
+      !target.map_name.empty() ? target.map_name : target.map->getName();
+  pre_save_gate_modal_.open(buildPreSaveSummary(
       report, display_name,
-      buildFormatSummary(ctx_.map, ctx_.client_version)));
+      buildFormatSummary(target.map, target.client_version)));
   return SaveGateOutcome::BlockedForReview;
 }
 
@@ -290,39 +300,70 @@ void MapParityValidatorController::handlePreSaveGateResult(
   switch (result) {
   case UI::PreSaveGateResult::None:
     return;
-  case UI::PreSaveGateResult::ReviewIssues:
+  case UI::PreSaveGateResult::ReviewIssues: {
+    const SessionID gate_sid = std::exchange(pending_gate_session_id_, 0u);
     pending_save_callback_ = nullptr;
+    auto cancel = std::exchange(pending_cancel_callback_, nullptr);
+    pre_save_gate_modal_.close();
+    if (cancel) {
+      cancel();
+    }
+    if (gate_sid != 0u && callbacks_.on_focus_session) {
+      callbacks_.on_focus_session(gate_sid);
+    }
     open();
     return;
+  }
   case UI::PreSaveGateResult::SaveAnyway: {
+    pending_gate_session_id_ = 0u;
+    pending_cancel_callback_ = nullptr;
     auto proceed = std::exchange(pending_save_callback_, nullptr);
+    pre_save_gate_modal_.close();
     if (proceed) {
       proceed();
     }
     return;
   }
-  case UI::PreSaveGateResult::Cancel:
+  case UI::PreSaveGateResult::Cancel: {
+    pending_gate_session_id_ = 0u;
     pending_save_callback_ = nullptr;
+    auto cancel = std::exchange(pending_cancel_callback_, nullptr);
+    pre_save_gate_modal_.close();
+    if (cancel) {
+      cancel();
+    }
     return;
+  }
   }
 }
 
 void MapParityValidatorController::render() {
-  auto &dialog = getDialog();
-  if (dialog.isOpen()) {
-    if (ctx_.map && getValidator().getCachedMap() != ctx_.map) {
-      (void)rescan();
+  const LiveContext live = resolveLiveContext();
+  if (live.session_id != last_session_id_) {
+    dialog_.reset();
+    last_session_id_ = live.session_id;
+  }
+
+  if (dialog_.isOpen()) {
+    if (!live.map) {
+      if (last_scanned_map_instance_id_ != 0u) {
+        validator_.clearCache();
+        last_scanned_map_instance_id_ = 0u;
+      }
+    } else if (last_scanned_map_instance_id_ != live.map->getInstanceId()) {
+      (void)rescanWith(live);
     }
 
     UI::ParityValidatorViewModel vm;
-    vm.has_map = (ctx_.map != nullptr);
-    vm.map_name = !ctx_.map_name.empty()
-                      ? ctx_.map_name
-                      : (ctx_.map ? ctx_.map->getName() : std::string{});
-    vm.format_summary = buildFormatSummary(ctx_.map, ctx_.client_version);
-    vm.report = ctx_.map ? &getLastReport() : nullptr;
+    vm.has_map = (live.map != nullptr);
+    vm.map_name = !live.map_name.empty()
+                      ? live.map_name
+                      : (live.map ? live.map->getName() : std::string{});
+    vm.format_summary = buildFormatSummary(live.map, live.client_version);
+    vm.report = live.map ? &getLastReport() : nullptr;
     vm.show_parity_overlay =
-        ctx_.view_settings ? ctx_.view_settings->show_parity_warnings : true;
+        live.view_settings ? live.view_settings->show_parity_warnings : true;
+    vm.pre_save_gate_open = pre_save_gate_modal_.isOpen();
 
     UI::ParityValidatorCallbacks cbs{
         .on_rescan = [this]() { (void)rescan(); },
@@ -330,22 +371,23 @@ void MapParityValidatorController::render() {
         .on_fix_all_safe = [this]() { (void)fixAllSafe(); },
         .on_jump_to_pos =
             [this](const Domain::Position &pos) {
-              if (ctx_.on_jump_to_pos) {
-                ctx_.on_jump_to_pos(pos);
+              if (callbacks_.on_jump_to_pos) {
+                callbacks_.on_jump_to_pos(pos);
               }
             },
         .on_toggle_parity_overlay =
             [this](bool enabled) {
-              if (ctx_.view_settings) {
-                ctx_.view_settings->show_parity_warnings = enabled;
+              const LiveContext cur = resolveLiveContext();
+              if (cur.view_settings) {
+                cur.view_settings->show_parity_warnings = enabled;
               }
             },
         .on_close = [this]() { close(); },
     };
-    dialog.render(vm, cbs);
+    dialog_.render(vm, cbs);
   }
 
-  const UI::PreSaveGateResult gate_result = dialog.renderPreSaveGateModal();
+  const UI::PreSaveGateResult gate_result = pre_save_gate_modal_.render();
   if (gate_result != UI::PreSaveGateResult::None) {
     handlePreSaveGateResult(gate_result);
   }
@@ -356,34 +398,23 @@ std::string MapParityValidatorController::buildFormatSummary(
   if (!map) {
     return {};
   }
-  const auto &profile = map->getFormatProfile();
   const auto &ver = map->getVersion();
-  const std::string_view family =
-      Domain::serverFamilyDisplayName(profile.server_family);
-
-  std::string out;
+  Domain::MapSummaryOptions opts{};
   if (client && !client->getName().empty()) {
-    out = std::format("{} ({})", family, client->getName());
-  } else {
-    out = std::string(family);
+    opts.client_label = client->getName();
+  } else if (client) {
+    opts.client_version_number = client->getVersion();
   }
-
-  if (profile.container_format == Domain::MapContainerFormat::Sec) {
-    out += " | SEC";
-  } else {
-    out += std::format(" | OTBM v{} | Items {}.{}",
-                       Domain::toDisplayOtbmVersion(profile.otbm_version),
-                       ver.items_major_version, ver.items_minor_version);
-  }
-
-  if (profile.server_family == Domain::ServerFamily::Canary &&
-      profile.use_attribute_map) {
-    out += " | AttrMap 128";
-  }
-  if (profile.compress_gzip) {
-    out += " | GZIP";
-  }
-  return out;
+  opts.items_major = ver.items_major_version;
+  opts.items_minor = ver.items_minor_version;
+  opts.include_items_version = true;
+  opts.include_spawns = false;
+  opts.include_zones = false;
+  opts.include_attr_map = true;
+  opts.include_strict_attr_label = false;
+  opts.include_compression = true;
+  opts.include_uncompressed_label = false;
+  return Domain::formatMapSummaryLine(map->getFormatProfile(), opts);
 }
 
 } // namespace MapEditor::Presentation

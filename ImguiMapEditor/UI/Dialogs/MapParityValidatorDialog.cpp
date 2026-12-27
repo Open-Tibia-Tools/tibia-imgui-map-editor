@@ -19,10 +19,6 @@ namespace SC = SemanticColors;
 
 constexpr const char *kMainWindowTitle =
     "Map Parity Validator###MapParityValidatorDialog";
-constexpr const char *kPreSaveGateTitle =
-    "Parity Errors Detected###MapParityPreSaveGateModal";
-constexpr ImGuiWindowFlags kGateModalFlags =
-    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
 
 template <size_t N, typename... Args>
 [[nodiscard]] const char *formatToBuf(std::array<char, N> &buf,
@@ -52,46 +48,6 @@ template <size_t N, typename... Args>
   }
 }
 
-[[nodiscard]] float alignPatternACluster3(const char *a, const char *b,
-                                          const char *c, float min_w) {
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  const float btn_w = std::max(
-      min_w, std::max({ImGui::CalcTextSize(a).x, ImGui::CalcTextSize(b).x,
-                       ImGui::CalcTextSize(c).x}) +
-                 pad_x);
-  const float total_w = btn_w * 3.0f + style.ItemSpacing.x * 2.0f;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - total_w));
-  return btn_w;
-}
-
-[[nodiscard]] bool renderAccentButton(const char *label, const ImVec2 &size,
-                                      const ImVec4 &accent, bool disabled) {
-  ImGui::BeginDisabled(disabled);
-  ImGui::PushStyleColor(ImGuiCol_Button, accent);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(accent));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(accent));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(accent));
-  const bool pressed = ImGui::Button(label, size);
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
-  return pressed;
-}
-
-[[nodiscard]] bool renderSubtleDismissButton(const char *label,
-                                             const ImVec2 &size) {
-  ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
-  bg.w *= 0.45f;
-  ImGui::PushStyleColor(ImGuiCol_Button, bg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  const bool pressed = ImGui::Button(label, size);
-  ImGui::PopStyleVar(1);
-  ImGui::PopStyleColor(1);
-  return pressed;
-}
-
 [[nodiscard]] bool renderFilterPill(const char *label, bool active,
                                     const ImVec4 &accent,
                                     const ImVec4 &inactive_text) {
@@ -99,8 +55,10 @@ template <size_t N, typename... Args>
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 0.0f : 1.0f);
   ImGui::PushStyleColor(ImGuiCol_Button, bg);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(bg, active ? 0.12f : 0.08f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(bg, active ? 0.12f : 0.05f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                        SC::Lighten(bg, active ? 0.12f : 0.08f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                        SC::Darken(bg, active ? 0.12f : 0.05f));
   ImGui::PushStyleColor(ImGuiCol_Text,
                         active ? SC::AccentButtonText(accent) : inactive_text);
   const bool clicked = ImGui::Button(label);
@@ -184,66 +142,12 @@ template <size_t N, typename... Args>
   }
 }
 
-void renderPreSaveErrorPreview(const PreSaveGateSummary &summary) {
-  if (summary.top_errors.empty()) {
-    return;
-  }
-  ImGui::Spacing();
-  const float preview_h = std::min(
-      150.0f, 26.0f * static_cast<float>(summary.top_errors.size() + 1u));
-  if (ImGui::BeginChild("##GateErrorsPreview", ImVec2(520.0f, preview_h),
-                        ImGuiChildFlags_Borders)) {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    std::array<char, 96> buf{};
-    int idx = 0;
-    for (const auto &err : summary.top_errors) {
-      ImGui::PushID(idx++);
-      const char *prefix =
-          err.position.has_value()
-              ? formatToBuf(buf, "[{}] ({},{},{})",
-                            Services::parityRuleCode(err.rule), err.position->x,
-                            err.position->y, err.position->z)
-              : formatToBuf(buf, "[{}] Map",
-                            Services::parityRuleCode(err.rule));
-      ImGui::TextColored(SC::DangerText(), "%s", prefix);
-      ImGui::SameLine();
-      ImGui::TextUnformatted(err.message.c_str());
-      ImGui::PopID();
-    }
-    if (summary.error_count > summary.top_errors.size()) {
-      ImGui::TextColored(
-          SC::MutedText(), "%s",
-          formatToBuf(buf, "... and {} more error(s).",
-                      summary.error_count - summary.top_errors.size()));
-    }
-  }
-  ImGui::EndChild();
-}
-
 } // namespace
 
 void MapParityValidatorDialog::open() noexcept { is_open_ = true; }
 void MapParityValidatorDialog::close() noexcept { is_open_ = false; }
 
-void MapParityValidatorDialog::openPreSaveGate(PreSaveGateSummary summary) {
-  gate_summary_ = std::move(summary);
-  if (gate_pending_close_title_ == kPreSaveGateTitle) {
-    gate_pending_close_title_.clear();
-  }
-  gate_should_open_ = true;
-}
-
-void MapParityValidatorDialog::closePreSaveGate() noexcept {
-  if (gate_open_) {
-    gate_pending_close_title_ = kPreSaveGateTitle;
-  }
-  gate_should_open_ = false;
-  gate_open_ = false;
-  gate_summary_ = PreSaveGateSummary{};
-}
-
 void MapParityValidatorDialog::reset() noexcept {
-  closePreSaveGate();
   selected_issue_id_ = 0u;
   last_filtered_count_ = 0u;
   filtered_indices_.clear();
@@ -425,12 +329,16 @@ void MapParityValidatorDialog::renderResultsTable(
     ImGui::TableSetupColumn("Severity",
                             ImGuiTableColumnFlags_WidthFixed |
                                 ImGuiTableColumnFlags_DefaultSort |
-                                ImGuiTableColumnFlags_PreferSortDescending, 88.0f);
+                                ImGuiTableColumnFlags_PreferSortDescending,
+                            88.0f);
     ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthFixed, 178.0f);
-    ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthFixed, 118.0f);
-    ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthFixed,
+                            118.0f);
+    ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch,
+                            1.0f);
     ImGui::TableSetupColumn("Action",
-                            ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort,
+                            ImGuiTableColumnFlags_WidthFixed |
+                                ImGuiTableColumnFlags_NoSort,
                             72.0f);
     ImGui::TableHeadersRow();
 
@@ -482,13 +390,13 @@ void MapParityValidatorDialog::renderResultsTable(
         if (issue.position.has_value()) {
           const auto &p = *issue.position;
           if (ImGui::SmallButton(formatToBuf(
-                  text_buf, ICON_FA_LOCATION_DOT " ({}, {}, {})##jump",
-                  p.x, p.y, p.z))) {
+                  text_buf, ICON_FA_LOCATION_DOT " ({}, {}, {})##jump", p.x,
+                  p.y, p.z))) {
             selected_issue_id_ = issue.id;
             pending.jump_to_pos = p;
           }
-          Utils::SetTooltipOnHover(
-              formatToBuf(text_buf, "Jump camera to ({}, {}, {})", p.x, p.y, p.z));
+          Utils::SetTooltipOnHover(formatToBuf(
+              text_buf, "Jump camera to ({}, {}, {})", p.x, p.y, p.z));
         } else {
           ImGui::TextColored(SC::MutedText(), "Map");
           if (issue.entity_id != 0u) {
@@ -513,7 +421,8 @@ void MapParityValidatorDialog::renderResultsTable(
             selected_issue_id_ = issue.id;
             pending.fix_issue_id = issue.id;
           }
-          Utils::SetTooltipOnHover("Apply safe undoable fix (Ctrl+Z supported)");
+          Utils::SetTooltipOnHover(
+              "Apply safe undoable fix (Ctrl+Z supported)");
         } else {
           ImGui::TextColored(SC::MutedText(), "-");
         }
@@ -535,11 +444,13 @@ void MapParityValidatorDialog::renderFooter(
   constexpr const char *kCloseLabel = ICON_FA_XMARK " Close";
 
   // Pattern A right-aligned equal-width cluster: [Fix All Safe (N)] [Rescan] [Close]
-  const float btn_w =
-      alignPatternACluster3(fix_lbl, kRescanLabel, kCloseLabel, 115.0f);
-  const float spacing = ImGui::GetStyle().ItemSpacing.x;
+  const float btn_w = Utils::computeClusterButtonWidth(
+      {fix_lbl, kRescanLabel, kCloseLabel}, 115.0f);
+  const ImVec2 btn_size(btn_w, ImGui::GetFrameHeight());
+  Utils::alignRightCluster(3u, btn_w);
+
   const bool fix_disabled = (!view.has_map || fixable == 0u);
-  if (renderAccentButton(fix_lbl, ImVec2(btn_w, 0.0f), SC::INFO, fix_disabled)) {
+  if (Utils::renderAccentButton(fix_lbl, SC::INFO, btn_size, fix_disabled)) {
     pending.fix_all_safe = true;
   }
   Utils::SetTooltipOnHover(
@@ -548,17 +459,15 @@ void MapParityValidatorDialog::renderFooter(
           : "Apply all safe undoable parity fixes in one undo step (Ctrl+Z)",
       ImGuiHoveredFlags_AllowWhenDisabled);
 
-  ImGui::SameLine(0.0f, spacing);
-  ImGui::BeginDisabled(!view.has_map);
-  if (ImGui::Button(kRescanLabel, ImVec2(btn_w, 0.0f))) {
+  ImGui::SameLine();
+  if (Utils::renderNeutralButton(kRescanLabel, btn_size, !view.has_map)) {
     pending.rescan = true;
   }
-  ImGui::EndDisabled();
   Utils::SetTooltipOnHover("Rescan active map for server parity issues",
                            ImGuiHoveredFlags_AllowWhenDisabled);
 
-  ImGui::SameLine(0.0f, spacing);
-  if (renderSubtleDismissButton(kCloseLabel, ImVec2(btn_w, 0.0f))) {
+  ImGui::SameLine();
+  if (Utils::renderSubtleDismissButton(kCloseLabel, btn_size)) {
     pending.close_requested = true;
   }
   Utils::SetTooltipOnHover("Close validator window (Esc)");
@@ -581,7 +490,7 @@ void MapParityValidatorDialog::render(
                    ImGuiWindowFlags_NoCollapse)) {
     Typography::ScopedFont body_font(Typography::Role::Body);
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::GetIO().WantTextInput && !isPreSaveGateOpen() &&
+        !ImGui::GetIO().WantTextInput && !view.pre_save_gate_open &&
         ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       open_flag = false;
     }
@@ -591,8 +500,8 @@ void MapParityValidatorDialog::render(
     renderFilterBar(view);
     ImGui::Spacing();
 
-    const float footer_h =
-        ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+    const float footer_h = ImGui::GetFrameHeightWithSpacing() +
+                           ImGui::GetStyle().ItemSpacing.y * 2.0f;
     const float body_h =
         std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_h);
     renderResultsTable(view, body_h, pending);
@@ -606,7 +515,8 @@ void MapParityValidatorDialog::render(
   if (!open_flag) {
     pending.close_requested = true;
   }
-  if (pending.toggle_overlay.has_value() && callbacks.on_toggle_parity_overlay) {
+  if (pending.toggle_overlay.has_value() &&
+      callbacks.on_toggle_parity_overlay) {
     callbacks.on_toggle_parity_overlay(*pending.toggle_overlay);
   }
   if (pending.jump_to_pos.has_value() && callbacks.on_jump_to_pos) {
@@ -627,110 +537,6 @@ void MapParityValidatorDialog::render(
       callbacks.on_close();
     }
   }
-}
-
-PreSaveGateResult MapParityValidatorDialog::renderPreSaveGateModal() {
-  Utils::drainPendingPopupModalClose(gate_pending_close_title_,
-                                     kGateModalFlags);
-  if (!gate_should_open_ && !gate_open_) {
-    return PreSaveGateResult::None;
-  }
-  if (gate_should_open_) {
-    ImGui::OpenPopup(kPreSaveGateTitle);
-    gate_should_open_ = false;
-    gate_open_ = true;
-  }
-
-  ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
-                          ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  PreSaveGateResult result = PreSaveGateResult::None;
-  if (ImGui::BeginPopupModal(kPreSaveGateTitle, nullptr, kGateModalFlags)) {
-    {
-      Typography::ScopedFont title_font(Typography::Role::Title,
-                                        Typography::Weight::Bold);
-      ImGui::TextColored(SC::DangerText(),
-                         ICON_FA_TRIANGLE_EXCLAMATION
-                         " Critical Server Parity Errors Detected");
-    }
-    {
-      Typography::ScopedFont body_font(Typography::Role::Body);
-      ImGui::Spacing();
-      std::array<char, 256> buf{};
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 500.0f);
-      ImGui::TextUnformatted(formatToBuf(
-          buf, "Found {} error(s) and {} warning(s) for {} ({}).",
-          gate_summary_.error_count, gate_summary_.warning_count,
-          gate_summary_.map_name.empty() ? std::string_view("this map")
-                                         : std::string_view(gate_summary_.map_name),
-          gate_summary_.format_summary.empty()
-              ? std::string_view("Active Format")
-              : std::string_view(gate_summary_.format_summary)));
-      ImGui::TextColored(
-          SC::MutedText(),
-          "Saving with critical errors may cause the target server to reject or "
-          "corrupt this map on load.");
-      ImGui::PopTextWrapPos();
-
-      renderPreSaveErrorPreview(gate_summary_);
-
-      if (gate_summary_.fixable_count > 0u) {
-        Typography::ScopedFont small_font(Typography::Role::Small);
-        ImGui::TextColored(
-            SC::InfoText(), "%s",
-            formatToBuf(buf,
-                        ICON_FA_WAND_MAGIC_SPARKLES
-                        " Tip: {} issue(s) can be auto-fixed in Map Parity Validator.",
-                        gate_summary_.fixable_count));
-      }
-
-      ImGui::Spacing();
-      ImGui::Separator();
-      ImGui::Spacing();
-
-      // Pattern A right-aligned equal-width cluster: [Review Issues] [Save Anyway] [Cancel]
-      constexpr const char *kReviewLabel = ICON_FA_LIST_CHECK " Review Issues";
-      constexpr const char *kSaveLabel = ICON_FA_FLOPPY_DISK " Save Anyway";
-      constexpr const char *kCancelLabel = ICON_FA_XMARK " Cancel";
-
-      const float btn_w =
-          alignPatternACluster3(kReviewLabel, kSaveLabel, kCancelLabel, 124.0f);
-      const float spacing = ImGui::GetStyle().ItemSpacing.x;
-      auto closeWith = [&](PreSaveGateResult r) {
-        result = r;
-        ImGui::CloseCurrentPopup();
-        gate_open_ = false;
-      };
-
-      if (renderAccentButton(kReviewLabel, ImVec2(btn_w, 0.0f), SC::INFO, false)) {
-        closeWith(PreSaveGateResult::ReviewIssues);
-      }
-      Utils::SetTooltipOnHover(
-          "Abort save and open Map Parity Validator to review and fix issues");
-
-      ImGui::SameLine(0.0f, spacing);
-      if (renderAccentButton(kSaveLabel, ImVec2(btn_w, 0.0f), SC::WARNING, false)) {
-        closeWith(PreSaveGateResult::SaveAnyway);
-      }
-      Utils::SetTooltipOnHover(
-          "Proceed with saving the map despite critical parity errors");
-
-      ImGui::SameLine(0.0f, spacing);
-      if (renderSubtleDismissButton(kCancelLabel, ImVec2(btn_w, 0.0f))) {
-        closeWith(PreSaveGateResult::Cancel);
-      }
-      Utils::SetTooltipOnHover("Cancel save (Esc)");
-
-      if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-          !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        closeWith(PreSaveGateResult::Cancel);
-      }
-    }
-    ImGui::EndPopup();
-  } else if (gate_open_) {
-    gate_open_ = false;
-    result = PreSaveGateResult::Cancel;
-  }
-  return result;
 }
 
 } // namespace MapEditor::UI

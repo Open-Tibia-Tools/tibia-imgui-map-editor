@@ -1,9 +1,9 @@
 #include "StartupController.h"
+#include "Domain/FormatRules.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
-#include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -258,7 +258,7 @@ void StartupController::selectSECMapFolder(const std::filesystem::path &folder) 
   map_info.server_family = Domain::ServerFamily::Srv;
   map_info.use_attribute_map = false;
   map_info.spawn_mode = Domain::SpawnStorageMode::Unified;
-  map_info.format_summary = UI::MapFormatOptionsWidget::formatConciseSummary(
+  map_info.format_summary = Domain::formatMapConciseSummary(
       map_info.resolveFormatProfile(), /*is_sec=*/true);
 
   dialog_.setSelectedMapInfo(map_info);

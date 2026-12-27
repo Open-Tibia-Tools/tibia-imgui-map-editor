@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/ClientVersionTypes.h"
 #include "Domain/FluidColorMap.h"
 #include "Domain/MapFormatProfile.h"
 #include <cstdint>
@@ -16,6 +17,7 @@ class ISessionHistoryView;
 namespace Domain {
 class ChunkedMap;
 class ClientVersion;
+class ItemDefinitionStore;
 } // namespace Domain
 
 namespace Services {
@@ -32,9 +34,10 @@ namespace Presentation {
 /**
  * Value-ownable Presentation controller for the non-modal MapPropertiesDialog.
  * Binds open edits to SessionID so tab switches, closes, or map reloads can
- * never apply metadata to the wrong map, drives live FormatChangeAnalysis
- * pre-flight feedback, and commits via MapPropertyService + optional undoable
- * fluid subtype remapping.
+ * never apply metadata to the wrong map, queries live ClientVersion and item
+ * catalog providers on every frame/commit to prevent UAF on client reload,
+ * drives live FormatChangeAnalysis pre-flight feedback, and commits via
+ * MapPropertyService + optional undoable fluid subtype remapping.
  */
 class MapPropertiesController {
 public:
@@ -46,6 +49,12 @@ public:
       std::function<std::optional<Domain::FluidMapping>()>;
   using WorkspaceIntentLockedProvider = std::function<bool()>;
   using ClientVersionProvider = std::function<const Domain::ClientVersion *()>;
+
+  struct CatalogSnapshot {
+    const Domain::ItemDefinitionStore *catalog = nullptr;
+    uint64_t catalog_epoch = 0;
+  };
+  using CatalogProvider = std::function<CatalogSnapshot()>;
 
   struct OpenContext {
     UI::MapPropertiesDialog *dialog = nullptr;
@@ -77,6 +86,9 @@ public:
   void setClientVersionProvider(ClientVersionProvider provider) {
     client_version_provider_ = std::move(provider);
   }
+  void setCatalogProvider(CatalogProvider provider) {
+    catalog_provider_ = std::move(provider);
+  }
 
   [[nodiscard]] bool open(const OpenContext &ctx);
 
@@ -94,10 +106,16 @@ public:
 
 private:
   struct AnalysisKey {
-    const Domain::ChunkedMap *map = nullptr;
+    uint64_t map_instance_id = 0;
     uint32_t map_revision = 0;
-    const Services::ClientDataService *client_data = nullptr;
-    const Domain::ClientVersion *client_version = nullptr;
+    uint64_t catalog_epoch = 0;
+    bool has_catalog = false;
+    bool has_client_version = false;
+    uint32_t client_version_index = 0;
+    uint32_t client_version_number = 0;
+    Domain::ItemDataSource client_data_source = Domain::ItemDataSource::OTB;
+    uint32_t client_otb_major = 0;
+    uint32_t client_otb_minor = 0;
     bool workspace_locked = false;
     Domain::MapFormatProfile proposed_profile{};
     uint32_t proposed_items_major = 0;
@@ -106,30 +124,36 @@ private:
     [[nodiscard]] bool operator==(const AnalysisKey &) const = default;
   };
 
-  [[nodiscard]] const Domain::ClientVersion *
-  resolveClientVersion(const Domain::ChunkedMap &map) const noexcept;
+  [[nodiscard]] const Domain::ClientVersion *resolveClientVersion(
+      const Domain::ChunkedMap &map,
+      const Domain::ClientVersion *transient_client_version = nullptr)
+      const noexcept;
+  [[nodiscard]] CatalogSnapshot resolveCatalog(
+      const Core::IMapDocumentView *document,
+      const Services::ClientDataService *transient_client_data = nullptr) const;
   [[nodiscard]] std::optional<Domain::FluidMapping>
   resolveDetectedFluidMapping(
       const Services::ClientDataService *client_data) const;
   [[nodiscard]] bool isWorkspaceIntentLocked() const;
 
-  void refreshAnalysisIfNeeded(UI::MapPropertiesDialog &dialog,
-                               const Domain::ChunkedMap &map,
-                               const Services::ClientDataService *client_data);
+  void refreshAnalysisIfNeeded(
+      UI::MapPropertiesDialog &dialog, const Domain::ChunkedMap &map,
+      const CatalogSnapshot &catalog_snap,
+      const Services::ClientDataService *live_client_data,
+      const Domain::ClientVersion *transient_client_version = nullptr);
   void commitEdit(const ProcessContext &ctx, bool close_after_commit);
 
   bool open_ = false;
   SessionID session_id_ = 0;
   UI::MapPropertiesDialog *active_dialog_ = nullptr;
   const Services::ClientVersionRegistry *versions_ = nullptr;
-  const Services::ClientDataService *open_client_data_ = nullptr;
-  const Domain::ClientVersion *open_client_version_ = nullptr;
   std::optional<AnalysisKey> last_analysis_key_;
 
   SaveConvertedCopyCallback on_save_converted_copy_;
   DetectedFluidMappingProvider detected_fluid_mapping_provider_;
   WorkspaceIntentLockedProvider workspace_intent_locked_provider_;
   ClientVersionProvider client_version_provider_;
+  CatalogProvider catalog_provider_;
 };
 
 } // namespace Presentation

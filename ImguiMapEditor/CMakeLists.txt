@@ -472,6 +472,7 @@ set(UI_SOURCES
     UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
     UI/Dialogs/MapParityValidatorDialog.cpp
+    UI/Dialogs/PreSaveParityGateModal.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
     UI/Dialogs/SpawnValidatorDialogPanels.cpp

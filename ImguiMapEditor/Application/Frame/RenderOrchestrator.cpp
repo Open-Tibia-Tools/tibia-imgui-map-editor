@@ -249,28 +249,41 @@ void RenderOrchestrator::syncActiveParityStatusPill(
   const auto *client_version =
       ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
                           : nullptr;
+  const uint64_t map_instance_id = map->getInstanceId();
   const uint64_t catalog_epoch =
       client_data ? client_data->getCatalogEpoch() : 0u;
   const uint32_t map_rev = map->getRevision();
   const uint64_t mutation_epoch = session->getMapMutationEpoch();
   const auto &profile = map->getFormatProfile();
   const auto &ver = map->getVersion();
+  const bool has_cv = (client_version != nullptr);
+  const uint32_t cv_index = has_cv ? client_version->getIndex() : 0u;
+  const uint32_t cv_num = has_cv ? client_version->getVersion() : 0u;
+  const Domain::ItemDataSource cv_src =
+      has_cv ? client_version->getDataSource() : Domain::ItemDataSource::OTB;
+  const uint32_t cv_otb_maj = has_cv ? client_version->getOtbMajor() : 0u;
+  const uint32_t cv_otb_min = has_cv ? client_version->getOtbVersion() : 0u;
   const auto &prev_report = parity_ctrl.getLastReport();
 
   const bool unchanged =
       parity_status_cache_.valid &&
       parity_status_cache_.session_id == session->getID() &&
-      parity_status_cache_.map == map &&
+      parity_status_cache_.map_instance_id == map_instance_id &&
       parity_status_cache_.map_revision == map_rev &&
       parity_status_cache_.mutation_epoch == mutation_epoch &&
       parity_status_cache_.catalog_epoch == catalog_epoch &&
       parity_status_cache_.format_profile == profile &&
       parity_status_cache_.items_major == ver.items_major_version &&
       parity_status_cache_.items_minor == ver.items_minor_version &&
-      parity_status_cache_.client_version == client_version &&
+      parity_status_cache_.has_client_version == has_cv &&
+      parity_status_cache_.client_version_index == cv_index &&
+      parity_status_cache_.client_version_number == cv_num &&
+      parity_status_cache_.client_data_source == cv_src &&
+      parity_status_cache_.client_otb_major == cv_otb_maj &&
+      parity_status_cache_.client_otb_minor == cv_otb_min &&
       parity_status_cache_.last_error_count == prev_report.error_count &&
       parity_status_cache_.last_warning_count == prev_report.warning_count &&
-      parity_ctrl.getValidator().getCachedMap() == map;
+      parity_ctrl.getLastScannedMapInstanceId() == map_instance_id;
   if (unchanged) {
     return;
   }
@@ -281,14 +294,19 @@ void RenderOrchestrator::syncActiveParityStatusPill(
                                                          client_version));
   parity_status_cache_ = ParityStatusCache{
       .session_id = session->getID(),
-      .map = map,
+      .map_instance_id = map_instance_id,
       .map_revision = map_rev,
       .mutation_epoch = mutation_epoch,
       .catalog_epoch = catalog_epoch,
       .format_profile = profile,
       .items_major = ver.items_major_version,
       .items_minor = ver.items_minor_version,
-      .client_version = client_version,
+      .has_client_version = has_cv,
+      .client_version_index = cv_index,
+      .client_version_number = cv_num,
+      .client_data_source = cv_src,
+      .client_otb_major = cv_otb_maj,
+      .client_otb_minor = cv_otb_min,
       .last_error_count = report.error_count,
       .last_warning_count = report.warning_count,
       .valid = true,
@@ -417,23 +435,34 @@ void RenderOrchestrator::renderDialogs(
   auto modal_result = dialogs.unsaved_changes.render();
   switch (modal_result) {
   case UI::UnsavedChangesModal::Result::Save: {
-    bool can_close = *ctx.pending_close_all
-                         ? !ctx.tab_manager->hasUnsavedChanges()
-                         : (ctx.tab_manager->getActiveSession() &&
-                            !ctx.tab_manager->getActiveSession()->isModified());
-    if (can_close) {
-      if (*ctx.pending_close_all) {
+    if (*ctx.pending_close_all) {
+      if (ctx.map_operations && ctx.map_operations->isSaveAllInProgress()) {
+        bool *pending_close_all = ctx.pending_close_all;
+        auto on_switch = ctx.on_perform_version_switch;
+        auto *vm = ctx.version_manager;
+        ctx.map_operations->setSaveAllCompletionCallbacks(
+            [pending_close_all, on_switch]() {
+              *pending_close_all = false;
+              if (on_switch) {
+                on_switch();
+              }
+            },
+            [pending_close_all, vm]() {
+              *pending_close_all = false;
+              if (vm) {
+                vm->clearPendingSwitchTarget();
+              }
+            });
+      } else if (!ctx.tab_manager->hasUnsavedChanges()) {
         *ctx.pending_close_all = false;
-        if (ctx.on_perform_version_switch)
+        if (ctx.on_perform_version_switch) {
           ctx.on_perform_version_switch();
+        }
       } else {
-        if (ctx.on_request_close_tab)
-          ctx.on_request_close_tab(ctx.get_active_tab_index());
-      }
-    } else {
-      *ctx.pending_close_all = false;
-      if (ctx.version_manager) {
-        ctx.version_manager->clearPendingSwitchTarget();
+        *ctx.pending_close_all = false;
+        if (ctx.version_manager) {
+          ctx.version_manager->clearPendingSwitchTarget();
+        }
       }
     }
     break;
@@ -441,11 +470,9 @@ void RenderOrchestrator::renderDialogs(
   case UI::UnsavedChangesModal::Result::Discard:
     if (*ctx.pending_close_all) {
       *ctx.pending_close_all = false;
-      if (ctx.on_perform_version_switch)
+      if (ctx.on_perform_version_switch) {
         ctx.on_perform_version_switch();
-    } else {
-      if (ctx.on_request_close_tab)
-        ctx.on_request_close_tab(ctx.get_active_tab_index());
+      }
     }
     break;
   case UI::UnsavedChangesModal::Result::Cancel:

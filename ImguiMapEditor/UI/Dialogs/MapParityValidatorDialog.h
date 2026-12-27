@@ -26,6 +26,7 @@ struct ParityValidatorViewModel {
   std::string format_summary;
   const Services::ParityScanReport *report = nullptr;
   bool show_parity_overlay = true;
+  bool pre_save_gate_open = false;
 };
 
 struct ParityValidatorCallbacks {
@@ -37,53 +38,27 @@ struct ParityValidatorCallbacks {
   std::function<void()> on_close;
 };
 
-struct PreSaveGateSummary {
-  std::string map_name;
-  std::string format_summary;
-  size_t error_count = 0;
-  size_t warning_count = 0;
-  size_t fixable_count = 0;
-  std::vector<Services::ParityIssue> top_errors;
-};
-
-enum class PreSaveGateResult : uint8_t {
-  None = 0,
-  ReviewIssues = 1,
-  SaveAnyway = 2,
-  Cancel = 3,
-};
-
 /**
- * Pure ImGui view for the Map Parity Validator tool window and Pre-Save Gate
- * modal. Holds no service or map pointers; operates solely on view models and
- * callbacks. Value-storable inside DialogContainer.
+ * Pure ImGui view for the Map Parity Validator tool window. Holds no service or
+ * map pointers; operates solely on view models and callbacks. Value-storable
+ * inside MapParityValidatorController.
  */
 class MapParityValidatorDialog {
 public:
   MapParityValidatorDialog() = default;
 
-  // Main validator window lifecycle
   void open() noexcept;
   void close() noexcept;
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
 
-  // Pre-Save Gate modal lifecycle
-  void openPreSaveGate(PreSaveGateSummary summary);
-  void closePreSaveGate() noexcept;
-  [[nodiscard]] bool isPreSaveGateOpen() const noexcept {
-    return gate_open_ || gate_should_open_;
-  }
-
   /**
-   * Reset transient UI state (selection, search filter, Pre-Save Gate modal)
-   * when switching tabs or detaching from a map.
+   * Reset transient UI state (selection and filtered indices) when switching
+   * tabs or detaching from a map.
    */
   void reset() noexcept;
 
   void render(const ParityValidatorViewModel &view,
               const ParityValidatorCallbacks &callbacks);
-
-  [[nodiscard]] PreSaveGateResult renderPreSaveGateModal();
 
   // Inspection / filter helpers
   [[nodiscard]] ParitySeverityFilter getSeverityFilter() const noexcept {
@@ -101,9 +76,6 @@ public:
   }
   [[nodiscard]] size_t getLastFilteredCount() const noexcept {
     return last_filtered_count_;
-  }
-  [[nodiscard]] const PreSaveGateSummary &getPreSaveGateSummary() const noexcept {
-    return gate_summary_;
   }
 
 private:
@@ -134,12 +106,6 @@ private:
   uint32_t selected_issue_id_ = 0;
   size_t last_filtered_count_ = 0;
   std::vector<size_t> filtered_indices_;
-
-  // Pre-Save Gate modal state
-  bool gate_should_open_ = false;
-  bool gate_open_ = false;
-  std::string gate_pending_close_title_;
-  PreSaveGateSummary gate_summary_;
 };
 
 } // namespace MapEditor::UI

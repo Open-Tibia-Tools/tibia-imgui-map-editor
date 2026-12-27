@@ -349,23 +349,13 @@ void MapPropertiesPanel::applyServerFamilySelection(
   applyProfileToEdit(edit, next, defaults.items_major, defaults.items_minor);
 }
 
-[[nodiscard]] Domain::EffectiveFormatRules resolvePanelRules(
-    const Domain::MapFormatProfile &p, const Domain::ClientVersion *cv,
-    uint32_t major, uint32_t minor) noexcept {
-  const Domain::ClientVersion *matched =
-      (cv && Domain::inferServerFamily(cv->getDataSource()) == p.server_family)
-          ? cv
-          : nullptr;
-  return Domain::resolveFormatRules(p, matched, major, minor);
-}
-
 MapPropertiesPanel::SidecarAvailability
 MapPropertiesPanel::computeSidecarAvailability(
     const Services::Properties::MapPropertyEdit &edit,
     const Domain::ClientVersion *client_version) noexcept {
   const auto profile = buildProfileFromEdit(edit);
-  const auto rules =
-      resolvePanelRules(profile, client_version, edit.items_major, edit.items_minor);
+  const auto rules = Domain::resolveFormatRules(
+      profile, client_version, edit.items_major, edit.items_minor);
   const bool split = profile.usesSplitSpawns();
   return {.house_enabled = true,
           .spawn_enabled = !split,
@@ -393,8 +383,8 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
     renderSectionDivider();
 
     auto profile = buildProfileFromEdit(edit);
-    auto rules = resolvePanelRules(profile, options.client_version,
-                                   edit.items_major, edit.items_minor);
+    auto rules = Domain::resolveFormatRules(profile, options.client_version,
+                                            edit.items_major, edit.items_minor);
     const MapFormatOptionsContext opts_ctx{
         .client_version = options.client_version,
         .detected_fluid_mapping = options.detected_fluid_mapping,
@@ -423,8 +413,8 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
     }
 
     renderSectionDivider();
-    rules = resolvePanelRules(profile, options.client_version,
-                              edit.items_major, edit.items_minor);
+    rules = Domain::resolveFormatRules(profile, options.client_version,
+                                       edit.items_major, edit.items_minor);
     if (renderSidecarSection(edit, computeSidecarAvailability(edit, options.client_version),
                              rules, label_col)) {
       res.changed = true;

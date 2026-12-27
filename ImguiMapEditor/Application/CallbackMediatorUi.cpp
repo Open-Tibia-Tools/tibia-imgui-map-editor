@@ -35,8 +35,9 @@ namespace MapEditor {
 void createInstantUnnamedMap(const CallbackMediator::Context &ctx);
 void openExportMinimapDialog(const CallbackMediator::Context &ctx);
 void openMapPropertiesDialog(const CallbackMediator::Context &ctx);
-void bindParityValidatorSession(const CallbackMediator::Context &ctx,
-                                AppLogic::EditorSession *session);
+Presentation::MapParityValidatorController::LiveContext
+buildParityLiveContext(const CallbackMediator::Context &ctx,
+                       AppLogic::EditorSession *session);
 
 namespace {
 
@@ -209,16 +210,18 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
 
   ctx.map_operations->setPreSaveGateCallback(
       [ctx](AppLogic::EditorSession &session,
-            std::function<void()> on_proceed_save) {
+            std::function<void()> on_proceed_save,
+            std::function<void()> on_cancel_save) {
         if (!ctx.dialogs) {
           if (on_proceed_save) {
             on_proceed_save();
           }
           return;
         }
-        bindParityValidatorSession(ctx, &session);
+        const auto live = buildParityLiveContext(ctx, &session);
         (void)ctx.dialogs->map_parity_validator_controller
-            .requestSaveWithParityGate(std::move(on_proceed_save));
+            .requestSaveWithParityGateFor(live, std::move(on_proceed_save),
+                                          std::move(on_cancel_save));
       });
 }
 

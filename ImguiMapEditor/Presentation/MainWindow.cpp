@@ -2,7 +2,6 @@
 
 #include "Domain/ClientVersion.h"
 #include "Domain/FormatRules.h"
-#include "Domain/OtbmVersion.h"
 #include "Domain/SelectionSettings.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClipboardService.h"
@@ -88,47 +87,41 @@ ActiveMapStatusPill MainWindow::buildActiveMapStatusPill(
 
   const auto &profile = map->getFormatProfile();
   const auto &ver = map->getVersion();
-  const std::string_view family =
-      Domain::serverFamilyDisplayName(profile.server_family);
 
-  if (profile.container_format == Domain::MapContainerFormat::Sec) {
-    pill.format_label = std::format("{} | SEC", family);
-  } else {
-    pill.format_label = std::format(
-        "{} | OTBM v{}", family,
-        Domain::toDisplayOtbmVersion(profile.otbm_version));
-  }
+  pill.format_label = Domain::formatMapSummaryLine(
+      profile,
+      Domain::MapSummaryOptions{
+          .include_items_version = false,
+          .include_spawns = false,
+          .include_attr_map = false,
+          .include_strict_attr_label = false,
+          .include_zones = false,
+          .include_compression = false,
+          .include_uncompressed_label = false,
+      });
 
   pill.is_gzip = profile.compress_gzip;
   pill.has_attr_map =
       (profile.server_family == Domain::ServerFamily::Canary) &&
       profile.use_attribute_map;
 
-  std::string tip;
+  Domain::MapSummaryOptions tip_opts{};
   if (client && !client->getName().empty()) {
-    tip = std::format("{} ({})", family, client->getName());
-  } else {
-    tip = std::string(family);
+    tip_opts.client_label = client->getName();
+  } else if (client) {
+    tip_opts.client_version_number = client->getVersion();
   }
-  if (profile.container_format == Domain::MapContainerFormat::Sec) {
-    tip += " | SEC";
-  } else {
-    tip += std::format(" | OTBM v{} | Items {}.{}",
-                       Domain::toDisplayOtbmVersion(profile.otbm_version),
-                       ver.items_major_version, ver.items_minor_version);
-  }
-  tip += profile.usesSplitSpawns() ? " | Split Spawns" : " | Unified Spawns";
-  if (profile.hasZones()) {
-    tip += std::format(" | Zones: {}", profile.zone_system_id);
-  } else {
-    tip += " | No Zones";
-  }
-  if (pill.has_attr_map) {
-    tip += " | AttrMap 128";
-  }
-  tip += pill.is_gzip ? " | GZIP" : " | Uncompressed";
-  tip += "\nClick to open Map Properties";
-  pill.format_tooltip = std::move(tip);
+  tip_opts.items_major = ver.items_major_version;
+  tip_opts.items_minor = ver.items_minor_version;
+  tip_opts.include_items_version = true;
+  tip_opts.include_spawns = true;
+  tip_opts.include_attr_map = true;
+  tip_opts.include_strict_attr_label = false;
+  tip_opts.include_zones = true;
+  tip_opts.include_compression = true;
+  tip_opts.include_uncompressed_label = true;
+  pill.format_tooltip = Domain::formatMapSummaryLine(profile, tip_opts) +
+                        "\nClick to open Map Properties";
 
   if (report) {
     pill.error_count = report->error_count;
