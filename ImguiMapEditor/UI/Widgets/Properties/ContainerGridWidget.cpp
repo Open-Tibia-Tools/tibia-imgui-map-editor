@@ -162,8 +162,11 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
   const ImU32 hdr_border = opts.is_container_active
                                ? ImGui::ColorConvertFloat4ToU32(SemanticColors::InfoText())
                                : ImGui::GetColorU32(ImGuiCol_Border);
-  dl->AddRectFilled(hdr_min, hdr_max, ImGui::ColorConvertFloat4ToU32(hdr_bg), 3.0f, ImDrawFlags_RoundCornersTop);
-  dl->AddRect(hdr_min, hdr_max, hdr_border, 3.0f, opts.is_container_active ? 1.5f : 1.0f,
+  const float card_rounding = activeSlotRounding(3.0f);
+  dl->AddRectFilled(hdr_min, hdr_max, ImGui::ColorConvertFloat4ToU32(hdr_bg),
+                    card_rounding, ImDrawFlags_RoundCornersTop);
+  dl->AddRect(hdr_min, hdr_max, hdr_border, card_rounding,
+              opts.is_container_active ? 1.5f : 1.0f,
               ImDrawFlags_RoundCornersTop);
 
   ImGui::SetCursorScreenPos(hdr_min);
@@ -174,7 +177,8 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
     ImVec4 hov = ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered);
     hov.w = 0.25f;
     dl->AddRectFilled(hdr_min, ImVec2(hdr_min.x + focus_w, hdr_max.y),
-                      ImGui::ColorConvertFloat4ToU32(hov), 3.0f, ImDrawFlags_RoundCornersTopLeft);
+                      ImGui::ColorConvertFloat4ToU32(hov), card_rounding,
+                      ImDrawFlags_RoundCornersTopLeft);
   }
   Utils::SetTooltipOnHover("Click to inspect this container's properties",
                            ImGuiHoveredFlags_DelayNormal);
@@ -377,9 +381,10 @@ ContainerGridAction renderContainerGrid(const Domain::Item &container,
   const ImVec2 grid_min = ImGui::GetCursorScreenPos();
   const ImVec2 grid_max(grid_min.x + panel_w, grid_min.y + grid_h);
   ImDrawList *dl = ImGui::GetWindowDrawList();
+  const float card_rounding = activeSlotRounding(3.0f);
   const ImDrawFlags round_flags = opts.show_header ? ImDrawFlags_RoundCornersBottom : ImDrawFlags_RoundCornersAll;
-  dl->AddRectFilled(grid_min, grid_max, ImGui::GetColorU32(ImGuiCol_ChildBg), 3.0f, round_flags);
-  dl->AddRect(grid_min, grid_max, ImGui::GetColorU32(ImGuiCol_Border), 3.0f, 1.0f, round_flags);
+  dl->AddRectFilled(grid_min, grid_max, ImGui::GetColorU32(ImGuiCol_ChildBg), card_rounding, round_flags);
+  dl->AddRect(grid_min, grid_max, ImGui::GetColorU32(ImGuiCol_Border), card_rounding, 1.0f, round_flags);
 
   const SlotChromeColors slot_colors = resolveSlotChromeColors();
   bool any_slot_hovered = false;

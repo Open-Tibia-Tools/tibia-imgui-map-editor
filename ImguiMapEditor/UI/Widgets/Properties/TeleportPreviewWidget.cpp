@@ -71,9 +71,9 @@ void drawMinimapReticle(ImDrawList *dl, float cx, float cy, float px_per_tile,
 
   const float box_r = std::max(3.0f, px_per_tile * 0.5f);
   dl->AddRect(ImVec2(cx - box_r - 1.0f, cy - box_r - 1.0f),
-              ImVec2(cx + box_r + 1.0f, cy + box_r + 1.0f), kHalo, 0.0f, 0, 2.0f);
+              ImVec2(cx + box_r + 1.0f, cy + box_r + 1.0f), kHalo, 0.0f, 2.0f);
   dl->AddRect(ImVec2(cx - box_r, cy - box_r), ImVec2(cx + box_r, cy + box_r),
-              col, 0.0f, 0, 1.5f);
+              col, 0.0f, 1.5f);
 }
 
 void drawMinimapBounds(ImDrawList *dl, ImVec2 origin, ImVec2 preview_max,
@@ -93,7 +93,7 @@ void drawMinimapBounds(ImDrawList *dl, ImVec2 origin, ImVec2 preview_max,
   const ImVec2 b_max(cx + (map_w - center_wx) * px_per_tile_x,
                      cy + (map_h - center_wy) * px_per_tile_y);
   dl->PushClipRect(origin, preview_max, true);
-  dl->AddRect(b_min, b_max, IM_COL32(160, 175, 200, 96), 0.0f, 0, 1.0f);
+  dl->AddRect(b_min, b_max, IM_COL32(160, 175, 200, 96), 0.0f, 1.0f);
   dl->PopClipRect();
 }
 
@@ -156,10 +156,10 @@ void renderGameCanvas(const std::optional<Domain::Position> &dest, int cols,
     const ImVec2 c_max(c_min.x + cell_w, c_min.y + cell_h);
     dl->AddRect(ImVec2(c_min.x - 1.0f, c_min.y - 1.0f),
                 ImVec2(c_max.x + 1.0f, c_max.y + 1.0f), IM_COL32(0, 0, 0, 190),
-                0.0f, 0, 2.0f);
+                0.0f, 2.0f);
     dl->AddRect(c_min, c_max,
                 ImGui::ColorConvertFloat4ToU32(centerAccentForStatus(status)),
-                0.0f, 0, 2.0f);
+                0.0f, 2.0f);
   }
 
   dl->AddRect(origin, preview_max, ImGui::GetColorU32(ImGuiCol_Border), 3.0f);

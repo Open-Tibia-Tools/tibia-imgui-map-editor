@@ -404,7 +404,7 @@ void drawDragBubbleCard(const Domain::Item &item,
   dl->AddRectFilled(pos, card_max, ImGui::ColorConvertFloat4ToU32(card_bg),
                     kRounding);
   dl->AddRect(pos, card_max, ImGui::ColorConvertFloat4ToU32(card_border),
-              kRounding, 0, 1.5f);
+              kRounding, 1.5f);
 
   const ImVec2 icon_min(pos.x + kPadX, pos.y + kPadY);
   drawItemRowIcon(dl, item, type, icon_min, ctx, 1.0f);

@@ -78,9 +78,9 @@ void TeleportPickOverlay::render(ImDrawList *draw_list,
   // Subtle fill tint + crisp dark halo + bright highlight frame
   draw_list->AddRectFilled(rmin, rmax, fill_col);
   draw_list->AddRect(ImVec2(rmin.x - 1.0f, rmin.y - 1.0f),
-                     ImVec2(rmax.x + 1.0f, rmax.y + 1.0f), kHaloCol, 0.0f, 0,
+                     ImVec2(rmax.x + 1.0f, rmax.y + 1.0f), kHaloCol, 0.0f,
                      2.0f);
-  draw_list->AddRect(rmin, rmax, outline_col, 0.0f, 0, 2.0f);
+  draw_list->AddRect(rmin, rmax, outline_col, 0.0f, 2.0f);
 
   // Crosshair ticks at edge midpoints so exact destination tile pops at any zoom
   const float outer_tick = std::clamp(tile_px * 0.28f, 4.0f, 10.0f);
@@ -125,7 +125,7 @@ void TeleportPickOverlay::render(ImDrawList *draw_list,
   const ImVec2 pill_max(pill_pos.x + box_w, pill_pos.y + box_h);
 
   draw_list->AddRectFilled(pill_pos, pill_max, IM_COL32(16, 18, 22, 224), 4.0f);
-  draw_list->AddRect(pill_pos, pill_max, outline_col, 4.0f, 0, 1.0f);
+  draw_list->AddRect(pill_pos, pill_max, outline_col, 4.0f, 1.0f);
   draw_list->AddText(ImVec2(pill_pos.x + kPadX, pill_pos.y + kPadY),
                      IM_COL32(245, 248, 252, 255), label_buf.data());
 }

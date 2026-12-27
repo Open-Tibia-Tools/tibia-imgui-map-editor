@@ -475,12 +475,22 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
         ImGui::TextColored(SC::MutedText(), "s");
 
         ImGui::SameLine(0.0f, sp);
+        auto drawDangerTrashButton = [&](const char *tooltip, bool disabled) {
+          if (!disabled) {
+            ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
+          }
+          const bool clicked = Utils::RenderSquareIconButton(
+              "DelCr", ICON_FA_TRASH, nullptr, false, disabled, SC::DANGER);
+          if (!disabled) {
+            ImGui::PopStyleColor(1);
+          }
+          Utils::SetTooltipOnHover(tooltip, ImGuiHoveredFlags_AllowWhenDisabled);
+          return clicked;
+        };
         if (live_mode) {
           const bool can_delete =
               entry.pos.isValid() && entry.instance_id != 0u;
-          if (Utils::RenderSquareIconButton("DelCr", ICON_FA_TRASH,
-                                            "Delete creature", false,
-                                            !can_delete, SC::DANGER)) {
+          if (drawDangerTrashButton("Delete creature", !can_delete)) {
             res.delete_creature_target = Services::Properties::PropertyTarget{
                 .kind = Services::Properties::PropertyTargetKind::Creature,
                 .pos = entry.pos,
@@ -495,10 +505,8 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
             res.changed = true;
           }
         } else {
-          if (Utils::RenderSquareIconButton(
-                  "DelCr", ICON_FA_TRASH,
-                  "Mark creature for deletion (applied on OK)", false, false,
-                  SC::DANGER)) {
+          if (drawDangerTrashButton("Mark creature for deletion (applied on OK)",
+                                    false)) {
             entry.marked_for_delete = true;
             res.changed = true;
           }

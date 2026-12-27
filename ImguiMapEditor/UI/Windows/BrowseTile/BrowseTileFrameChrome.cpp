@@ -177,7 +177,7 @@ StackHeaderResult renderStackHeader(const ChromeRenderContext &ctx,
   if (state.can_delete) {
     ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
   }
-  if (Utils::RenderSquareIconButton("BTStackDelete", ICON_FA_TRASH, del_tip,
+  if (Utils::RenderSquareIconButton("BTStackDelete", ICON_FA_TRASH, nullptr,
                                     false, !state.can_delete, SC::DANGER,
                                     btn_sz)) {
     res.delete_requested = true;
@@ -185,6 +185,7 @@ StackHeaderResult renderStackHeader(const ChromeRenderContext &ctx,
   if (state.can_delete) {
     ImGui::PopStyleColor(1);
   }
+  Utils::SetTooltipOnHover(del_tip, ImGuiHoveredFlags_AllowWhenDisabled);
 
   return res;
 }
@@ -301,17 +302,33 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
   }
 
   const float title_max_x = std::max(cursor_x, btn_x - 8.0f);
-  dl->PushClipRect(ImVec2(cursor_x, hdr_min.y), ImVec2(title_max_x, hdr_max.y),
-                   true);
+  const ImVec2 title_min(cursor_x, hdr_min.y);
+  const ImVec2 title_max(title_max_x, hdr_max.y);
+  float title_w = 0.0f;
+  dl->PushClipRect(title_min, title_max, true);
   {
     Typography::ScopedFont bold_f(Typography::Role::Body,
                                   Typography::Weight::Bold);
     const ImVec2 sz = ImGui::CalcTextSize(title.c_str());
+    title_w = sz.x;
     dl->AddText(ImVec2(cursor_x, std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
                 ImGui::ColorConvertFloat4ToU32(SC::HeaderText()),
                 title.c_str());
   }
   dl->PopClipRect();
+
+  const float avail_title_w = title_max_x - cursor_x;
+  if (avail_title_w > 0.0f && title_w > avail_title_w &&
+      ImGui::IsWindowHovered(ImGuiHoveredFlags_None) &&
+      ImGui::IsMousePosValid() &&
+      ImGui::IsMouseHoveringRect(title_min, title_max)) {
+    const std::string full_tip =
+        item ? std::format("{} (SID: {})", title, item->getServerId()) : title;
+    if (ImGui::BeginTooltip()) {
+      ImGui::TextUnformatted(full_tip.c_str());
+      ImGui::EndTooltip();
+    }
+  }
 
   const char *cta_tip = state.can_open_properties
                             ? "Open full Properties window"

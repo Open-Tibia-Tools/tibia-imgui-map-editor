@@ -203,7 +203,7 @@ bool drawColorPalette(uint8_t &head, uint8_t &body, uint8_t &legs, uint8_t &feet
     dl->PopClipRect();
     const ImU32 border_col = active ? ImGui::GetColorU32(SemanticColors::INFO)
                                     : ImGui::GetColorU32(ImGuiCol_Border);
-    dl->AddRect(pos, max_p, border_col, 4.0f, 0, active ? 2.0f : 1.0f);
+    dl->AddRect(pos, max_p, border_col, 4.0f, active ? 2.0f : 1.0f);
     ImGui::PopID();
   }
 
@@ -237,11 +237,11 @@ bool drawColorPalette(uint8_t &head, uint8_t &body, uint8_t &legs, uint8_t &feet
       const uint32_t rgb = Rendering::getOutfitColorRGB(static_cast<uint8_t>(cid));
       dl->AddRectFilled(p0, p1, ImGui::ColorConvertFloat4ToU32(unpackOutfitRgb(rgb)));
       if (sel) {
-        dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 255), 0.0f, 0, 2.0f);
+        dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 255), 0.0f, 2.0f);
         dl->AddRect(ImVec2(p0.x + 1.0f, p0.y + 1.0f),
                     ImVec2(p1.x - 1.0f, p1.y - 1.0f), IM_COL32(0, 0, 0, 255));
       } else if (hov) {
-        dl->AddRect(p0, p1, hover_ring, 0.0f, 0, 1.5f);
+        dl->AddRect(p0, p1, hover_ring, 0.0f, 1.5f);
       }
       if (hov) {
         ImGui::SetTooltip("%s", std::format("Color #{} (#{:06X})", cid, rgb).c_str());

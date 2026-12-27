@@ -476,7 +476,7 @@ void FindItemResultsView::renderGridHoverPill(const Services::Search::CatalogEnt
   ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
   bg.w = std::max(bg.w, 0.94f);
   dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(bg), 4.0f);
-  dl->AddRect(p_min, p_max, ImGui::GetColorU32(ImGuiCol_Border), 4.0f, 0, 1.0f);
+  dl->AddRect(p_min, p_max, ImGui::GetColorU32(ImGuiCol_Border), 4.0f, 1.0f);
   dl->PushClipRect(ImVec2(p_min.x + kPadX, p_min.y), ImVec2(p_max.x - kPadX, p_max.y), true);
   dl->AddText(ImVec2(p_min.x + kPadX, std::floor(p_min.y + kPadY)),
               ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()), buf.data(), res.out);

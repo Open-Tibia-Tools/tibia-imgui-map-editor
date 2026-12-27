@@ -137,7 +137,7 @@ void drawStackCountBadge(ImDrawList *draw_list, ImVec2 slot_min, ImVec2 slot_max
   draw_list->AddRectFilled(ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1),
                            IM_COL32(14, 16, 20, 215), kRounding);
   draw_list->AddRect(ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1),
-                     IM_COL32(255, 255, 255, 36), kRounding, 0, 1.0f);
+                     IM_COL32(255, 255, 255, 36), kRounding, 1.0f);
   draw_list->AddText(ImVec2(text_x, text_y), IM_COL32(255, 255, 255, 255), buf.data(), end);
   draw_list->PopClipRect();
 }

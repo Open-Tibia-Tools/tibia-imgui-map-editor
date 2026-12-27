@@ -8,6 +8,7 @@
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
+#include "Tests/PropertiesMicroPolishTests.h"
 #include "Tests/PropertiesPolishUiTests.h"
 #include "Tests/PropertiesSlotStyleWave2Tests.h"
 #include "Tests/PropertiesTilePropsUiTests.h"
@@ -654,6 +655,7 @@ int main() {
     PropertiesWave4Tests::runAll();
     PropertiesTilePropsUiTests::runAll();
     PropertiesSlotStyleWave2Tests::runAll();
+    PropertiesMicroPolishTests::runAll();
     return 0;
   } catch (const std::exception &ex) {
     std::cerr << "[FAIL] PropertiesUiControllerTests: " << ex.what() << "\n";
