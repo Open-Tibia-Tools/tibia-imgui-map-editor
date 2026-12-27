@@ -4,6 +4,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/Creature.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Spawn.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -15,6 +16,7 @@
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/VisualParityGlCases.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -348,7 +350,13 @@ void testAnimatedItemsFlagsGhostClearAndTabs() {
   const auto *g8_before = ghost_state.chunk_cache.get(0, 0, 8);
   require(g6_before && g6_before->valid && g8_before && g8_before->valid, "Ghost floors 6 & 8 should be cached");
   const uint32_t g6_base = g6_before->base_instance, g8_base = g8_before->base_instance;
-  require(g6_before->view_key == Rendering::ChunkRenderingStrategy::computeViewKey(settings), "GhostFloorRenderer view_key mismatch");
+  const auto map_parity = Domain::resolveFormatRules(
+      map.getFormatProfile(), nullptr, map.getVersion().items_major_version,
+      map.getVersion().items_minor_version).toRenderParityFlags();
+  require(g6_before->view_key ==
+              Rendering::ChunkRenderingStrategy::computeViewKey(
+                  settings, false, 0, map_parity, true),
+          "GhostFloorRenderer view_key mismatch");
   map_renderer.render(map, ghost_state, 256, 256, ticks0); glFinish();
   require(ghost_state.chunk_cache.get(0, 0, 6)->base_instance == g6_base &&
               ghost_state.chunk_cache.get(0, 0, 8)->base_instance == g8_base,
@@ -490,6 +498,8 @@ int main() {
   try {
     GlContextGuard gl;
     testAnimatedItemsFlagsGhostClearAndTabs();
+    VisualParityGlCases::runVisualParityGlTests<SyntheticSpriteSource, OffscreenFbo>(
+        require, countPixelDiffs);
     testReal1525IdleAnimatedCreatureParity();
     std::cout << "ALL RenderCacheEdgeCaseTests PASSED\n";
     return 0;

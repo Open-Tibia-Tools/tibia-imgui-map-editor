@@ -6,6 +6,26 @@
 
 namespace MapEditor {
 namespace Rendering {
+namespace {
+
+[[nodiscard]] uint64_t hashTilePosition(int tile_x, int tile_y,
+                                        int tile_z) noexcept {
+  uint64_t h =
+      (static_cast<uint64_t>(static_cast<uint32_t>(tile_x)) *
+       0x9E3779B185EBCA87ULL) ^
+      (static_cast<uint64_t>(static_cast<uint32_t>(tile_y)) *
+       0xC2B2AE3D27D4EB4FULL) ^
+      (static_cast<uint64_t>(static_cast<uint32_t>(tile_z)) *
+       0x165667B19E3779F9ULL);
+  h ^= h >> 33;
+  h *= 0xFF51AFD7ED558CCDULL;
+  h ^= h >> 33;
+  h *= 0xC4CEB9FE1A85EC53ULL;
+  h ^= h >> 33;
+  return h;
+}
+
+} // namespace
 
 int64_t ItemAnimation::euclideanModulo(int64_t a, int64_t m) noexcept {
   if (m <= 0) {
@@ -58,10 +78,17 @@ int ItemAnimation::getPhaseFromAnimation(
                  static_cast<int64_t>(tile_z) * 7);
   const int64_t tile_offset = is_async ? raw_tile_hash : 0;
 
-  // start_frame == 255 is the random-start sentinel; never apply 255 % frames
-  const bool is_random_sentinel = (start_frame == 255);
+  // Sentinel start_frame values (P1-30):
+  // - 255 (0xFF / -1): random start phase (DAT / Protobuf randomStartPhase)
+  // - 254 (0xFE / -2): synchronized/random max sentinel (Canary oldProtocol / AnimPhaseRandom)
+  // Both resolve deterministically from tile position so synchronized items vary
+  // cleanly across tiles without flickering or 255 % frames bias.
+  const bool is_random_sentinel = (start_frame == 255u || start_frame == 254u);
   const int start_phase =
-      (!is_random_sentinel && start_frame > 0) ? (start_frame % frames) : 0;
+      is_random_sentinel
+          ? static_cast<int>(hashTilePosition(tile_x, tile_y, tile_z) %
+                             static_cast<uint64_t>(frames))
+          : ((start_frame > 0) ? (start_frame % frames) : 0);
 
   const int64_t safe_ms = std::max<int64_t>(0, global_ms);
 

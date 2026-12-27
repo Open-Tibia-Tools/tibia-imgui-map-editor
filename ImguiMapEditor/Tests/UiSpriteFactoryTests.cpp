@@ -116,6 +116,44 @@ void testFluidAndPatterns() {
   auto ui_fp = Utils::calculateUiPattern(fluid); // default WATER -> idx 1 -> (1,0)
   require(ui_fp.x == 1 && ui_fp.y == 0, "Fluid UI default water");
 
+  // P0-07: Canary 4x3 (12-pattern) fluid sheet slots: 8=Ink, 9=Chocolate, 10=Candy, 11=blank
+  Domain::ItemType canary_fluid;
+  canary_fluid.group = Domain::ItemGroup::Fluid;
+  canary_fluid.pattern_x = 4;
+  canary_fluid.pattern_y = 3;
+  Utils::MapPatternContext cfctx;
+  cfctx.has_subtype = true;
+  cfctx.fluid_mapping = Domain::FluidMapping::Canary;
+
+  cfctx.subtype = Domain::SequentialFluids::kInk; // 18 -> slot 8 -> (0, 2)
+  auto c_ink = Utils::calculateMapPattern(canary_fluid, cfctx);
+  require(c_ink.x == 0 && c_ink.y == 2, "Canary 4x3 Ink (18) -> (0,2)");
+
+  cfctx.subtype = Domain::SequentialFluids::kChocolate; // 20 -> slot 9 -> (1, 2)
+  auto c_choc = Utils::calculateMapPattern(canary_fluid, cfctx);
+  require(c_choc.x == 1 && c_choc.y == 2, "Canary 4x3 Chocolate (20) -> (1,2)");
+
+  cfctx.subtype = Domain::SequentialFluids::kCandy; // 19 -> slot 10 -> (2, 2)
+  auto c_candy = Utils::calculateMapPattern(canary_fluid, cfctx);
+  require(c_candy.x == 2 && c_candy.y == 2, "Canary 4x3 Candy (19) -> (2,2)");
+
+  cfctx.subtype = Domain::SequentialFluids::kBlood; // 5 -> slot 2 -> (2, 0)
+  auto c_blood = Utils::calculateMapPattern(canary_fluid, cfctx);
+  require(c_blood.x == 2 && c_blood.y == 0, "Canary Blood (5) -> (2,0)");
+
+  // Canary UI pattern helper with explicit FluidMapping
+  auto ui_candy = Utils::calculateUiPattern(
+      canary_fluid, Domain::SequentialFluids::kCandy, Domain::FluidMapping::Canary);
+  require(ui_candy.x == 2 && ui_candy.y == 2, "UI Canary 4x3 Candy -> (2,2)");
+
+  // Classic 4x2 (8-pattern) OTB sheet must NOT index slot >= 8
+  auto classic_ink = Utils::calculateMapPattern(fluid, Utils::MapPatternContext{
+      .subtype = Domain::SequentialFluids::kInk,
+      .has_subtype = true,
+      .fluid_mapping = Domain::FluidMapping::Canary,
+  });
+  require(classic_ink.x == 0 && classic_ink.y == 0, "Canary 4x2 Ink falls back to slot 0");
+
   Domain::ItemType stack;
   stack.flags = Domain::ItemFlag::Stackable;
   stack.pattern_x = 4;

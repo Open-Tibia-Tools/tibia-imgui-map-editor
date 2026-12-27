@@ -24,6 +24,7 @@ struct MapPatternContext {
   bool hook_south = false;
   bool hook_east = false;
   uint8_t fallback_wall_pattern = 0;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
 };
 
 [[nodiscard]] inline uint8_t euclidModU8(int value, uint8_t modulus) noexcept {
@@ -52,7 +53,9 @@ calculateMapPattern(const Domain::ItemType &type,
 
   if (type.isFluidContainer() || type.isSplash()) {
     const uint16_t fluid = ctx.has_subtype ? ctx.subtype : Domain::LIQUID_NONE;
-    const uint8_t idx = Domain::serverFluidToSpritePattern(fluid);
+    const uint16_t slot_count = static_cast<uint16_t>(pat_x) * pat_y;
+    const uint8_t idx = Domain::serverFluidToSpritePatternForSlots(
+        fluid, slot_count, ctx.fluid_mapping);
     const auto pxy = Domain::resolveSubtypePattern(idx, pat_x, pat_y);
     return PatternCoord{pxy.x, pxy.y, 0};
   }
@@ -72,8 +75,10 @@ calculateMapPattern(const Domain::ItemType &type,
 }
 
 [[nodiscard]] inline PatternCoord
-calculateUiPattern(const Domain::ItemType &type,
-                   std::optional<uint16_t> subtype = std::nullopt) noexcept {
+calculateUiPattern(
+    const Domain::ItemType &type,
+    std::optional<uint16_t> subtype = std::nullopt,
+    Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs) noexcept {
   const uint8_t pat_x = std::max<uint8_t>(1, type.pattern_x);
   const uint8_t pat_y = std::max<uint8_t>(1, type.pattern_y);
 
@@ -83,7 +88,9 @@ calculateUiPattern(const Domain::ItemType &type,
 
   if (type.isFluidContainer() || type.isSplash()) {
     const uint16_t fluid = subtype.value_or(Domain::LIQUID_WATER);
-    const uint8_t idx = Domain::serverFluidToSpritePattern(fluid);
+    const uint16_t slot_count = static_cast<uint16_t>(pat_x) * pat_y;
+    const uint8_t idx = Domain::serverFluidToSpritePatternForSlots(
+        fluid, slot_count, fluid_mapping);
     const auto pxy = Domain::resolveSubtypePattern(idx, pat_x, pat_y);
     return PatternCoord{pxy.x, pxy.y, 0};
   }

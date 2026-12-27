@@ -40,6 +40,8 @@ bool MapRenderer::initialize() {
   tile_renderer_ = std::make_unique<TileRenderer>(
       *sprite_batch_, *sprite_manager_, client_data_, view_settings_);
   tile_renderer_->setTechnicalItemRegistry(technical_items_);
+  tile_renderer_->setRenderParityFlags(last_parity_flags_);
+  tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);
 
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
@@ -100,6 +102,19 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
   // Setup frame
   if (!setupFrame(viewport_width, viewport_height)) {
     return;
+  }
+
+  // Resolve per-frame visual parity flags once from map format rules (P0-07, P0-05, P0-15)
+  last_parity_flags_ =
+      Domain::resolveFormatRules(map.getFormatProfile(), nullptr,
+                                 map.getVersion().items_major_version,
+                                 map.getVersion().items_minor_version)
+          .toRenderParityFlags();
+  // Wave 3 merge hook: wire ViewSettings::use_wall_hook_fallback
+  // if (view_settings_) { use_wall_hook_fallback_ = view_settings_->use_wall_hook_fallback; }
+  if (tile_renderer_) {
+    tile_renderer_->setRenderParityFlags(last_parity_flags_);
+    tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);
   }
 
   // Calculate visible bounds and MVP
@@ -210,6 +225,13 @@ void MapRenderer::setTechnicalItemRegistry(
   technical_items_ = tech_items;
   if (tile_renderer_) {
     tile_renderer_->setTechnicalItemRegistry(tech_items);
+  }
+}
+
+void MapRenderer::setUseWallHookFallback(bool enabled) noexcept {
+  use_wall_hook_fallback_ = enabled;
+  if (tile_renderer_) {
+    tile_renderer_->setUseWallHookFallback(enabled);
   }
 }
 

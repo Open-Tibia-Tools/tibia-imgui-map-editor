@@ -157,10 +157,16 @@ bool TilePartCollector::isBlockingMultiTileCommon(
     return false;
   }
   if (type->width > 1 || type->height > 1) return true;
+  // P2-02: scan max (pixel_w, pixel_h) across all non-zero sprite_ids
+  uint16_t max_w = 0u;
+  uint16_t max_h = 0u;
   for (uint32_t sid : type->sprite_ids) {
-    if (sid != 0) {
-      const auto [pw, ph] = dims.resolve(sid);
-      return pw > 32u || ph > 32u;
+    if (sid == 0u) continue;
+    const auto [pw, ph] = dims.resolve(sid);
+    max_w = std::max(max_w, pw);
+    max_h = std::max(max_h, ph);
+    if (max_w > 32u || max_h > 32u) {
+      return true;
     }
   }
   return false;
@@ -332,11 +338,23 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
     accum =
         std::min(kMaxElev, accum + static_cast<float>(out_ground_type->elevation));
   }
+  // Zero-allocation 2-pass order 1 before != 1 matching ItemRenderer / TileRendererDiagonal (P1-03)
   for (const auto &rb : raw_bottom_) {
-    on_bottom_.push_back(
-        {rb.item, rb.type, rb.stack_index, std::min(accum, kMaxElev), false});
-    if (rb.type && rb.type->hasElevation()) {
-      accum = std::min(kMaxElev, accum + static_cast<float>(rb.type->elevation));
+    if (rb.type && rb.type->always_on_top_order == 1) {
+      on_bottom_.push_back(
+          {rb.item, rb.type, rb.stack_index, std::min(accum, kMaxElev), false});
+      if (rb.type->hasElevation()) {
+        accum = std::min(kMaxElev, accum + static_cast<float>(rb.type->elevation));
+      }
+    }
+  }
+  for (const auto &rb : raw_bottom_) {
+    if (!rb.type || rb.type->always_on_top_order != 1) {
+      on_bottom_.push_back(
+          {rb.item, rb.type, rb.stack_index, std::min(accum, kMaxElev), false});
+      if (rb.type && rb.type->hasElevation()) {
+        accum = std::min(kMaxElev, accum + static_cast<float>(rb.type->elevation));
+      }
     }
   }
   if (out_ground && out_ground_in_stage_d) {
