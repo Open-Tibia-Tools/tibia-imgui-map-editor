@@ -153,8 +153,22 @@ void testBundledMenuBarToml() {
             "Search menu must expose REPLACE_ITEMS right under FIND_ITEM.");
     require(actions.contains("MAP_PARITY_VALIDATOR"),
             "Map menu must expose MAP_PARITY_VALIDATOR.");
-    require(actions.contains("SHOW_PARITY_WARNINGS"),
-            "Show menu must expose SHOW_PARITY_WARNINGS.");
+    require(!actions.contains("SHOW_PARITY_WARNINGS"),
+            "Show menu must NOT expose removed SHOW_PARITY_WARNINGS.");
+
+    bool map_has_diagnostics_label = false;
+    for (const auto& menu : result.definition.menus) {
+        if (menu.name != "Map") continue;
+        for (const auto& item : menu.items) {
+            if (item.action == "MAP_PARITY_VALIDATOR") {
+                require(item.name == "Map Diagnostics...",
+                        "MAP_PARITY_VALIDATOR must be labeled 'Map Diagnostics...', got: " + item.name);
+                map_has_diagnostics_label = true;
+            }
+        }
+    }
+    require(map_has_diagnostics_label,
+            "Map menu must expose MAP_PARITY_VALIDATOR as 'Map Diagnostics...'.");
 
     // Verify View menu exposes USE_WALL_HOOK_FALLBACK and INGAME_LIFO_TOP_ORDER_HINT
     // with pure-ASCII labels and descriptive tooltips.

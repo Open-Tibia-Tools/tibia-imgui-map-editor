@@ -31,6 +31,7 @@ struct MapFormatOptionsContext {
   // Locks only spawn_mode & zone_system_id when multi-tab workspace
   // intent is active (never locks compress_gzip or use_attribute_map).
   bool lock_workspace_intent = false;
+  bool show_zones = true;
   bool show_compression = true;
   bool show_attribute_map = true;
   bool show_reset_button = true;
@@ -101,13 +102,6 @@ public:
                     const MapFormatSummaryContext &summary_ctx,
                     const ZonePanelRegistry *zone_registry = nullptr);
 
-  // Concise ASCII-safe summary for Startup SelectedMapPanel & tab pills, e.g.:
-  //   "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones"
-  [[nodiscard]] static std::string
-  formatConciseSummary(const Domain::MapFormatProfile &profile,
-                       bool is_sec = false,
-                       const ZonePanelRegistry *zone_registry = nullptr);
-
   [[nodiscard]] static std::string_view
   fluidMappingDisplayName(Domain::FluidMapping mapping) noexcept;
 
@@ -121,16 +115,24 @@ public:
   [[nodiscard]] static std::string
   formatClientVersionShort(uint32_t version_number);
 
-  // Renders all concrete switches from MapFormatProfile + items_major/minor.
+  // Shared top-level Zones combo (None / TFS Zones / Canary Zones) and
+  // Compression checkbox reused by NewMapPanel and MapPropertiesPanel.
+  [[nodiscard]] static bool renderZoneSystemCombo(
+      Domain::MapFormatProfile &profile,
+      const Domain::EffectiveFormatRules &rules,
+      const ZonePanelRegistry *zone_registry, bool lock_workspace_intent,
+      const char *combo_id, float warning_indent_x = 0.0f);
+
+  [[nodiscard]] static bool renderCompressionCheckbox(
+      Domain::MapFormatProfile &profile,
+      const Domain::EffectiveFormatRules &rules, const char *checkbox_id,
+      float warning_indent_x = 0.0f);
+
+  // Renders all enabled switches from MapFormatProfile + items_major/minor.
   // Returns true whenever any value was modified by the user.
   [[nodiscard]] bool render(Domain::MapFormatProfile &profile,
                             uint32_t &items_major, uint32_t &items_minor,
                             const MapFormatOptionsContext &ctx = {});
-
-private:
-  void ensureDefaultZoneOptions();
-
-  std::vector<std::pair<std::string, std::string>> cached_zone_options_;
 };
 
 } // namespace MapEditor::UI

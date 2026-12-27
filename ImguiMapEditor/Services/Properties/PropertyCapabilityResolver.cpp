@@ -176,7 +176,7 @@ ItemPropertyCapabilities resolveItemCapabilities(
   caps.tier_omitted_by_format =
       item_tier_eligible && !caps.supports_tier &&
       (rules.supports_classification_tiers ||
-       (rules.server_family == Domain::ServerFamily::Canary &&
+       (Domain::isProtobufServerFamily(rules.server_family) &&
         !format_can_encode_tier));
 
   const bool raw_is_podium =
@@ -186,7 +186,7 @@ ItemPropertyCapabilities resolveItemCapabilities(
   caps.is_podium = raw_is_podium && format_supports_podium;
   caps.podium_omitted_by_format = raw_is_podium && !format_supports_podium;
   if (caps.podium_omitted_by_format) {
-    if (rules.server_family == Domain::ServerFamily::Canary) {
+    if (Domain::isProtobufServerFamily(rules.server_family)) {
       caps.podium_omitted_reason =
           "Podium outfit data requires AttributeMap (128), which is disabled "
           "in strict Canary/Crystal mode.";

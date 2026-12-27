@@ -112,7 +112,6 @@ buildParityLiveContext(const CallbackMediator::Context &ctx,
       ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
                           : nullptr;
   live.history = &session->getHistoryManager();
-  live.view_settings = ctx.view_settings;
   return live;
 }
 
@@ -123,23 +122,11 @@ void bindParityValidatorSession(const CallbackMediator::Context &ctx,
   }
   if (!session || !session->getMap()) {
     ctx.dialogs->map_parity_validator_controller.resetSessionState();
-    if (ctx.main_window) {
-      ctx.main_window->setActiveMapStatusPill({});
-    }
     return;
   }
 
   ctx.dialogs->map_parity_validator_controller.onSessionChanged(
       session->getID());
-  const auto &report = ctx.dialogs->map_parity_validator_controller.rescan();
-  const auto *client_version =
-      ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
-                          : nullptr;
-  if (ctx.main_window) {
-    ctx.main_window->setActiveMapStatusPill(
-        Presentation::MainWindow::buildActiveMapStatusPill(
-            session->getMap(), &report, client_version));
-  }
   if (ctx.version_manager && ctx.version_manager->getSpriteManager()) {
     ctx.version_manager->getSpriteManager()->setActiveFluidMapping(
         session->getMap()->getFormatProfile().fluid_mapping);
@@ -184,7 +171,9 @@ void CallbackMediator::requestCloseTabWithUnsavedCheck(const Context &ctx,
 
   if (session->isModified() && ctx.unsaved_modal && ctx.map_operations) {
     ctx.unsaved_modal->setSaveCallback([ctx, target_sid, perform_close]() {
-      ctx.map_operations->handleSaveSession(target_sid, perform_close, {});
+      if (ctx.map_operations->handleSaveSession(target_sid)) {
+        perform_close();
+      }
     });
     ctx.unsaved_modal->setDiscardCallback(perform_close);
     ctx.unsaved_modal->show(session->getDisplayName());
@@ -463,25 +452,7 @@ void CallbackMediator::wireAll(Context &ctx) {
                     }
                   }
                 },
-            .on_focus_session =
-                [tab_mgr = ctx.tab_manager](
-                    Presentation::MapParityValidatorController::SessionID sid) {
-                  if (!tab_mgr || sid == 0u) {
-                    return;
-                  }
-                  for (int i = 0; i < tab_mgr->getTabCount(); ++i) {
-                    if (auto *s = tab_mgr->getSession(i);
-                        s && s->getID() == sid) {
-                      tab_mgr->setActiveTab(i);
-                      return;
-                    }
-                  }
-                },
         });
-  }
-  if (ctx.map_panel && ctx.dialogs) {
-    ctx.map_panel->setParityValidator(
-        &ctx.dialogs->map_parity_validator_controller.getValidator());
   }
   if (ctx.workspace_controller) {
     ctx.workspace_controller->setParitySessionBoundCallback(
@@ -491,9 +462,6 @@ void CallbackMediator::wireAll(Context &ctx) {
     ctx.workspace_controller->setParitySessionUnboundCallback([ctx]() {
       if (ctx.dialogs) {
         ctx.dialogs->map_parity_validator_controller.resetSessionState();
-      }
-      if (ctx.main_window) {
-        ctx.main_window->setActiveMapStatusPill({});
       }
     });
   }
@@ -635,13 +603,6 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
   if (ctx.main_window) {
     ctx.main_window->setCloseTabCallback([ctx](int index) {
       CallbackMediator::requestCloseTabWithUnsavedCheck(ctx, index);
-    });
-    ctx.main_window->setOpenMapPropertiesCallback(
-        [ctx]() { openMapPropertiesDialog(ctx); });
-    ctx.main_window->setOpenParityValidatorCallback([ctx]() {
-      if (ctx.dialogs) {
-        ctx.dialogs->map_parity_validator_controller.open();
-      }
     });
   }
 

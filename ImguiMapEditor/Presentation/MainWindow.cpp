@@ -1,22 +1,15 @@
 #include "MainWindow.h"
 
-#include "Domain/ClientVersion.h"
-#include "Domain/FormatRules.h"
 #include "Domain/SelectionSettings.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClipboardService.h"
-#include "Services/Map/MapParityTypes.h"
 #include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
-#include <string_view>
 
 namespace MapEditor::Presentation {
 
@@ -42,31 +35,6 @@ ImVec4 computeTabColor(bool is_modified, bool is_active) {
   return ImVec4(SC::SAVED.x, SC::SAVED.y, SC::SAVED.z, 0.7f);
 }
 
-[[nodiscard]] float calcPillWidth(const char *display_text,
-                                  float pad_x) noexcept {
-  return ImGui::CalcTextSize(display_text, nullptr, true).x + pad_x * 2.0f;
-}
-
-[[nodiscard]] bool renderStatusPillButton(const char *label,
-                                          const ImVec4 &accent,
-                                          const ImVec4 &text_color,
-                                          float pad_x) {
-  const ImVec4 bg = SC::BadgeBg(accent);
-  const ImVec4 border(accent.x, accent.y, accent.z, 0.55f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad_x, 2.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  ImGui::PushStyleColor(ImGuiCol_Button, bg);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(bg, 0.09f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(bg, 0.05f));
-  ImGui::PushStyleColor(ImGuiCol_Border, border);
-  ImGui::PushStyleColor(ImGuiCol_Text, text_color);
-  const bool clicked = ImGui::Button(label);
-  ImGui::PopStyleColor(5);
-  ImGui::PopStyleVar(3);
-  return clicked;
-}
-
 } // namespace
 
 MainWindow::MainWindow(Services::ViewSettings &view_settings,
@@ -76,174 +44,6 @@ MainWindow::MainWindow(Services::ViewSettings &view_settings,
     : view_settings_(view_settings), map_panel_(map_panel),
       ingame_box_window_(ingame_box_window), menu_bar_(menu_bar),
       tab_manager_(tab_manager) {}
-
-ActiveMapStatusPill MainWindow::buildActiveMapStatusPill(
-    const Domain::ChunkedMap *map, const Services::ParityScanReport *report,
-    const Domain::ClientVersion *client) {
-  ActiveMapStatusPill pill;
-  if (!map) {
-    return pill;
-  }
-
-  const auto &profile = map->getFormatProfile();
-  const auto &ver = map->getVersion();
-
-  pill.format_label = Domain::formatMapSummaryLine(
-      profile,
-      Domain::MapSummaryOptions{
-          .include_items_version = false,
-          .include_spawns = false,
-          .include_attr_map = false,
-          .include_strict_attr_label = false,
-          .include_zones = false,
-          .include_compression = false,
-          .include_uncompressed_label = false,
-      });
-
-  pill.is_gzip = profile.compress_gzip;
-  pill.has_attr_map =
-      (profile.server_family == Domain::ServerFamily::Canary) &&
-      profile.use_attribute_map;
-
-  Domain::MapSummaryOptions tip_opts{};
-  if (client && !client->getName().empty()) {
-    tip_opts.client_label = client->getName();
-  } else if (client) {
-    tip_opts.client_version_number = client->getVersion();
-  }
-  tip_opts.items_major = ver.items_major_version;
-  tip_opts.items_minor = ver.items_minor_version;
-  tip_opts.include_items_version = true;
-  tip_opts.include_spawns = true;
-  tip_opts.include_attr_map = true;
-  tip_opts.include_strict_attr_label = false;
-  tip_opts.include_zones = true;
-  tip_opts.include_compression = true;
-  tip_opts.include_uncompressed_label = true;
-  pill.format_tooltip = Domain::formatMapSummaryLine(profile, tip_opts) +
-                        "\nClick to open Map Properties";
-
-  if (report) {
-    pill.error_count = report->error_count;
-    pill.warning_count = report->warning_count;
-  }
-  pill.visible = true;
-  return pill;
-}
-
-void MainWindow::renderActiveMapStatusPills() {
-  if (!status_pill_.visible) {
-    return;
-  }
-
-  UI::Typography::ScopedFont small_font(UI::Typography::Role::Small);
-
-  constexpr float kPillPadX = 8.0f;
-  constexpr float kPillGap = 6.0f;
-
-  std::array<char, 128> format_btn_buf{};
-  const auto fmt_res = std::format_to_n(
-      format_btn_buf.data(), format_btn_buf.size() - 1,
-      ICON_FA_SERVER " {}##MapStatusFormatPill",
-      status_pill_.format_label.empty()
-          ? std::string_view("Format")
-          : std::string_view(status_pill_.format_label));
-  *fmt_res.out = '\0';
-
-  constexpr const char *kGzipLabel =
-      ICON_FA_FILE_ZIPPER " GZIP##MapStatusGzipPill";
-  constexpr const char *kAttrMapLabel = "AttrMap##MapStatusAttrMapPill";
-
-  const size_t alert_total =
-      status_pill_.error_count + status_pill_.warning_count;
-  std::array<char, 64> parity_btn_buf{};
-  if (alert_total > 0u) {
-    const auto p_res = std::format_to_n(
-        parity_btn_buf.data(), parity_btn_buf.size() - 1,
-        ICON_FA_TRIANGLE_EXCLAMATION " {}##MapStatusParityPill", alert_total);
-    *p_res.out = '\0';
-  } else {
-    const auto p_res = std::format_to_n(
-        parity_btn_buf.data(), parity_btn_buf.size() - 1,
-        ICON_FA_CIRCLE_CHECK " 0##MapStatusParityPill");
-    *p_res.out = '\0';
-  }
-
-  float total_w = calcPillWidth(format_btn_buf.data(), kPillPadX) + kPillGap +
-                  calcPillWidth(parity_btn_buf.data(), kPillPadX);
-  if (status_pill_.is_gzip) {
-    total_w += calcPillWidth(kGzipLabel, kPillPadX) + kPillGap;
-  }
-  if (status_pill_.has_attr_map) {
-    total_w += calcPillWidth(kAttrMapLabel, kPillPadX) + kPillGap;
-  }
-
-  // Right-align on the same toolbar row when space allows; wrap cleanly if narrow.
-  ImGui::SameLine(0.0f, 12.0f);
-  const float avail_x = ImGui::GetContentRegionAvail().x;
-  if (avail_x >= total_w) {
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - total_w));
-  } else {
-    ImGui::NewLine();
-  }
-
-  if (renderStatusPillButton(format_btn_buf.data(), SC::INFO, SC::InfoText(),
-                             kPillPadX) &&
-      on_open_map_properties_) {
-    on_open_map_properties_();
-  }
-  if (!status_pill_.format_tooltip.empty()) {
-    UI::Utils::SetTooltipOnHover(status_pill_.format_tooltip);
-  } else {
-    UI::Utils::SetTooltipOnHover("Click to open Map Properties");
-  }
-
-  if (status_pill_.is_gzip) {
-    ImGui::SameLine(0.0f, kPillGap);
-    if (renderStatusPillButton(kGzipLabel, SC::INFO, SC::BadgeMutedText(),
-                               kPillPadX) &&
-        on_open_map_properties_) {
-      on_open_map_properties_();
-    }
-    UI::Utils::SetTooltipOnHover(
-        "GZIP OTBM compression enabled - Click to open Map Properties");
-  }
-
-  if (status_pill_.has_attr_map) {
-    ImGui::SameLine(0.0f, kPillGap);
-    if (renderStatusPillButton(kAttrMapLabel, SC::INFO, SC::BadgeMutedText(),
-                               kPillPadX) &&
-        on_open_map_properties_) {
-      on_open_map_properties_();
-    }
-    UI::Utils::SetTooltipOnHover(
-        "Canary AttributeMap (128) enabled - Click to open Map Properties");
-  }
-
-  ImGui::SameLine(0.0f, kPillGap);
-  const ImVec4 parity_accent =
-      status_pill_.error_count > 0u
-          ? SC::DANGER
-          : (status_pill_.warning_count > 0u ? SC::WARNING : SC::SAVED);
-  const ImVec4 parity_text =
-      status_pill_.error_count > 0u
-          ? SC::DangerText()
-          : (status_pill_.warning_count > 0u ? SC::WarningText()
-                                             : SC::SuccessText());
-  if (renderStatusPillButton(parity_btn_buf.data(), parity_accent, parity_text,
-                             kPillPadX) &&
-      on_open_parity_validator_) {
-    on_open_parity_validator_();
-  }
-
-  std::array<char, 128> parity_tip_buf{};
-  const auto tip_res = std::format_to_n(
-      parity_tip_buf.data(), parity_tip_buf.size() - 1,
-      "Errors: {} | Warnings: {} - Click to open Map Parity Validator",
-      status_pill_.error_count, status_pill_.warning_count);
-  *tip_res.out = '\0';
-  UI::Utils::SetTooltipOnHover(parity_tip_buf.data());
-}
 
 void MainWindow::renderLightingToolbar() {
   ImGui::Checkbox("Enable Lighting", &view_settings_.map_lighting_enabled);
@@ -268,7 +68,6 @@ void MainWindow::renderLightingToolbar() {
     ImGui::SetTooltip("Client Ambient Floor (%%): underground ignores server "
                       "light; slider raises minimum ambient.");
   }
-  renderActiveMapStatusPills();
   ImGui::Separator();
 }
 

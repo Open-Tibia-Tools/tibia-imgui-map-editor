@@ -125,7 +125,7 @@ bool MapOperationHandler::createAndSaveNewMap(
 
   // Save to disk (no client_data needed for empty map)
   Services::MapSavingService saving_service(
-      nullptr, &otbm_settings_, &loading_service_->zoneCodecs());
+      nullptr, &loading_service_->zoneCodecs());
   saving_service.setSaveHouses(false);
   saving_service.setSaveSpawns(false);
 

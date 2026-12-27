@@ -37,6 +37,7 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -462,24 +463,17 @@ void testMapPropertiesDialogAndController() {
           "cancelIfSession closes matching session");
 }
 
-void testMapPropertiesFormatWorkflowAndPreflight() {
+void testMapPropertiesFormatWorkflowAndO1Checks() {
   ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
   PropertiesTestFixture fx;
-  ItemType vial{};
-  vial.server_id = 2006;
-  vial.client_id = 2006;
-  vial.name = "vial";
-  vial.group = ItemGroup::Fluid;
+  ItemType vial{}; vial.server_id = vial.client_id = 2006; vial.name = "vial"; vial.group = ItemGroup::Fluid;
   fx.addItemTypeIfMissing(std::move(vial));
-  ItemType podium_type{};
-  podium_type.server_id = 35100;
-  podium_type.client_id = 35100;
-  podium_type.name = "podium of renown";
-  podium_type.item_type = ItemTypeEnum::Podium;
+  ItemType podium_type{}; podium_type.server_id = podium_type.client_id = 35100;
+  podium_type.name = "podium of renown"; podium_type.item_type = ItemTypeEnum::Podium;
   fx.addItemTypeIfMissing(std::move(podium_type));
   fx.cd.rebuildItemIndexes();
 
-  // 1. Sidecar dimming: TFS Unified/TFS Zones vs Canary Split + Canary Zones
+  // 1. Sidecar dimming: TFS Unified/TFS Zones vs Canary & Crystal Split + Canary Zones
   MapPropertyEdit tfs_edit{.server_family = ServerFamily::Tfs,
                            .spawn_mode = SpawnStorageMode::Unified};
   const auto tfs_avail = MapPropertiesPanel::computeSidecarAvailability(tfs_edit);
@@ -494,31 +488,44 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   require(!tfs_zones_avail.npc_enabled && !tfs_zones_avail.zone_enabled,
           "TFS rejects -npc.xml (attr 23) and uses inline 0x0040 instead of -zones.xml");
 
-  MapPropertyEdit canary_edit{.server_family = ServerFamily::Canary,
-                              .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-                              .zone_system_id = std::string(ZoneSystems::kCanary)};
-  const auto canary_avail = MapPropertiesPanel::computeSidecarAvailability(canary_edit);
-  require(canary_avail.house_enabled && !canary_avail.spawn_enabled &&
-              canary_avail.monster_enabled && canary_avail.npc_enabled &&
-              canary_avail.zone_enabled && canary_avail.waypoint_enabled,
-          "Canary Split + Canary Zones enables -monster.xml, -npc.xml, and -zones.xml");
-  canary_edit.zone_system_id.clear();
-  require(!MapPropertiesPanel::computeSidecarAvailability(canary_edit).zone_enabled,
-          "Canary with No Zones disables -zones.xml");
+  for (ServerFamily proto_fam : {ServerFamily::Canary, ServerFamily::Crystal}) {
+    MapPropertyEdit proto_edit{.server_family = proto_fam,
+                               .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+                               .zone_system_id = std::string(ZoneSystems::kCanary)};
+    const auto proto_avail = MapPropertiesPanel::computeSidecarAvailability(proto_edit);
+    require(proto_avail.house_enabled && !proto_avail.spawn_enabled &&
+                proto_avail.monster_enabled && proto_avail.npc_enabled &&
+                proto_avail.zone_enabled && proto_avail.waypoint_enabled,
+            "Canary/Crystal Split + Canary Zones enables -monster.xml, -npc.xml, and -zones.xml");
+    proto_edit.zone_system_id.clear();
+    require(!MapPropertiesPanel::computeSidecarAvailability(proto_edit).zone_enabled,
+            "Canary/Crystal with No Zones disables -zones.xml");
+  }
 
-  // 2. Server Family selection respects lock_workspace_intent
-  MapPropertyEdit locked_edit = canary_edit;
-  locked_edit.zone_system_id = std::string(ZoneSystems::kCanary);
+  // 2. Server Family selection: workspace lock preserved within same ID space, unlocked across ID space
+  MapPropertyEdit locked_edit{.server_family = ServerFamily::Canary,
+                              .spawn_mode = SpawnStorageMode::Unified,
+                              .spawn_codec_id = std::string(SpawnCodecs::kTfsUnified),
+                              .zone_system_id = std::string(ZoneSystems::kCanary)};
+  MapPropertiesPanel::applyServerFamilySelection(
+      locked_edit, ServerFamily::Crystal, {.lock_workspace_intent = true});
+  require(locked_edit.server_family == ServerFamily::Crystal &&
+              locked_edit.compress_gzip && !locked_edit.use_attribute_map &&
+              locked_edit.spawn_mode == SpawnStorageMode::Unified &&
+              locked_edit.zone_system_id == ZoneSystems::kCanary,
+          "Same-ID-space Canary -> Crystal preserves workspace-locked spawn_mode & zone_system_id");
+
   MapPropertiesPanel::applyServerFamilySelection(
       locked_edit, ServerFamily::Tfs, {.lock_workspace_intent = true});
   require(locked_edit.server_family == ServerFamily::Tfs &&
-              locked_edit.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
-              locked_edit.zone_system_id == ZoneSystems::kCanary,
-          "applyServerFamilySelection preserves spawn_mode & zone_system_id when workspace locked");
+              !locked_edit.compress_gzip && !locked_edit.use_attribute_map &&
+              locked_edit.spawn_mode == SpawnStorageMode::Unified &&
+              locked_edit.zone_system_id.empty(),
+          "Cross-ID-space Crystal -> TFS applies TFS defaults for Save Converted Copy");
 
-  // 3. Canary map with AttributeMap (128), podium, desc, custom attr, and Canary zone
+  // 3. Populated Canary map: instant O(1) open + in-place Canary <-> Crystal switch
   ChunkedMap canary_map;
-  canary_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  canary_map.createNew(512, 512, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   canary_map.setFormatProfile(MapFormatProfile{
       .server_family = ServerFamily::Canary, .otbm_version = OtbmVersion::V5,
       .compress_gzip = false, .use_attribute_map = true,
@@ -531,8 +538,14 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   zstore->addZoneId(Position{10, 10, 7}, 1);
   canary_map.setZoneStore(std::move(zstore));
 
+  // Populate 4096 tiles across 16 chunks to verify MapPropertiesController::open() is O(1)
+  for (int cy = 0; cy < 4; ++cy)
+    for (int cx = 0; cx < 4; ++cx)
+      for (int ly = 0; ly < 16; ++ly)
+        for (int lx = 0; lx < 16; ++lx)
+          canary_map.getOrCreateTile({cx * 32 + lx, cy * 32 + ly, 7})->setGround(fx.makeItem(100));
+
   Tile *t_canary = canary_map.getOrCreateTile({10, 10, 7});
-  t_canary->setGround(fx.makeItem(100));
   auto desc_sword = fx.makeItem(2376);
   desc_sword->setDescription("Legendary blade");
   desc_sword->setGenericAttribute("custom_tag", std::string("keep-me"));
@@ -543,8 +556,9 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   t_canary->addItem(std::move(pod));
   t_canary->addItem(fx.makeItem(2006, 5));
 
-  ClientVersion canary_cv(1u, 1525u, "Canary 15.25", 0u);
+  ClientVersion canary_cv(1u, 1525u, "Canary 15.25", 4u);
   canary_cv.setDataSource(ItemDataSource::Protobuf);
+  canary_cv.setOtbMajor(4u);
 
   MockDocumentSession canary_doc(canary_map, &fx.cd);
   MapPropertiesDialog dlg;
@@ -567,23 +581,23 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
       ctrl.processFrame({&dlg, &canary_doc, &canary_doc, 11, false});
     });
   };
+  const auto t_open0 = std::chrono::steady_clock::now();
   require(ctrl.open({&dlg, &canary_map, nullptr, 11, &fx.cd, &canary_cv}) &&
-              dlg.hasFormatChangeAnalysis() && !dlg.requiresConvertedCopy(),
-          "Canary map opens with clean initial pre-flight analysis");
+              !dlg.requiresConvertedCopy(),
+          "Canary map opens cleanly in-place");
+  const double open_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_open0).count();
+  require(open_ms < 50.0, "MapPropertiesController::open must be O(1) with zero tile scanning");
   stepCanary();
 
-  // Toggle GZIP ON & AttributeMap (128) OFF -> auto_adapted + lossy warnings, still in-place!
-  dlg.getEditMutable().compress_gzip = true;
-  dlg.getEditMutable().use_attribute_map = false;
-  dlg.getEditMutable().zone_system_id.clear();
+  // Switch Canary -> Crystal: stays IN-PLACE (!requiresConvertedCopy), sets GZIP ON & AttrMap OFF
+  MapPropertiesPanel::applyServerFamilySelection(
+      dlg.getEditMutable(), ServerFamily::Crystal, {.client_version = &canary_cv});
   stepCanary();
-  const auto &lossy_an = dlg.getFormatChangeAnalysis();
-  require(!dlg.requiresConvertedCopy() && lossy_an.gzip_changed &&
-              !lossy_an.auto_adapted.empty() && lossy_an.hasWarnings() &&
-              lossy_an.lossy_podium_count >= 1u &&
-              lossy_an.lossy_custom_attr_count >= 1u &&
-              lossy_an.lossy_canary_zone_tile_count >= 1u,
-          "Disabling AttributeMap (128) & zones reports exact lossy counts without blocking in-place save");
+  require(dlg.getEdit().server_family == ServerFamily::Crystal &&
+              dlg.getEdit().compress_gzip && !dlg.getEdit().use_attribute_map &&
+              !dlg.isIdSpaceChanged() && !dlg.requiresConvertedCopy(),
+          "Canary -> Crystal switch must stay in-place without triggering Save Converted Copy");
 
   // Click [Apply] (left button in Pattern A [Apply] [Save] [Cancel] cluster) -> updates in-place keeping dialog open
   ImGuiWindow *dlg_win = findWindowContaining("Map Properties");
@@ -598,39 +612,39 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
                 ImGui::CalcTextSize("Cancel").x}) + pad_x);
   const float apply_x = dlg_win->InnerRect.Max.x - (btn_w * 2.5f + sp * 2.0f);
   clickScreenPos(stepCanary, apply_x, footer_y);
-  require(ctrl.isOpen() && dlg.isOpen() && canary_map.isCompressed() &&
+  require(ctrl.isOpen() && dlg.isOpen() &&
+              canary_map.getFormatProfile().server_family == ServerFamily::Crystal &&
+              canary_map.isCompressed() &&
               !canary_map.getFormatProfile().use_attribute_map &&
               !dlg.hasPendingChanges() &&
               t_canary->getItem(0)->hasGenericAttribute("custom_tag") &&
               t_canary->getItem(0)->hasOpaqueAttributes(),
-          "[Apply] commits GZIP + AttributeMap in-place without closing or destroying generic/opaque attrs");
+          "[Apply] commits Crystal switch in-place without closing or destroying generic/opaque attrs");
 
-  // ADR-05 workspace intent lock: GZIP/AttributeMap allowed, spawn_mode change blocked!
+  // ADR-05 workspace intent lock: Crystal -> Canary allowed in-place, spawn_mode change requires converted copy
   workspace_locked = true;
-  dlg.getEditMutable().compress_gzip = false;
-  dlg.getEditMutable().use_attribute_map = true;
+  MapPropertiesPanel::applyServerFamilySelection(
+      dlg.getEditMutable(), ServerFamily::Canary,
+      {.client_version = &canary_cv, .lock_workspace_intent = true});
   stepCanary();
   require(!dlg.requiresConvertedCopy(),
-          "ADR-05: toggling GZIP & AttributeMap never triggers workspace tab conflict");
+          "ADR-05: Crystal -> Canary switch never triggers workspace tab conflict");
 
   dlg.getEditMutable().spawn_mode = SpawnStorageMode::Unified;
   stepCanary();
-  require(dlg.requiresConvertedCopy() &&
-              dlg.getFormatChangeAnalysis().workspace_tab_conflict,
-          "ADR-05: changing spawn_mode while workspace locked triggers requiresConvertedCopy");
+  require(dlg.requiresConvertedCopy() && dlg.hasWorkspaceIntentConflict(),
+          "ADR-05: changing spawn_mode while workspace locked triggers requiresConvertedCopy in O(1)");
 
-  // Switch ServerFamily Canary -> TFS (8.60 items 3.20) -> ID-space change + cross-family client guard + remap_fluid
+  // Switch ServerFamily Crystal -> TFS (8.60 items 3.20) -> ID-space change triggers [Save Converted Copy...]
   workspace_locked = false;
   MapPropertiesPanel::applyServerFamilySelection(dlg.getEditMutable(),
                                                  ServerFamily::Tfs);
   dlg.getEditMutable().items_major = 3u;
   dlg.getEditMutable().items_minor = 20u;
   stepCanary();
-  require(dlg.requiresConvertedCopy() &&
-              dlg.getFormatChangeAnalysis().id_space_changed &&
-              dlg.getFormatChangeAnalysis().lossy_podium_count >= 1u &&
-              dlg.getFormatChangeAnalysis().fluid_item_count >= 1u,
-          "Switching Canary 15.25 -> TFS 8.60 (3.20) blocks in-place, flags podium loss, and counts remappable fluids");
+  require(dlg.requiresConvertedCopy() && dlg.isIdSpaceChanged() &&
+              dlg.isFluidMappingChanged(),
+          "Switching Crystal -> TFS triggers requiresConvertedCopy & fluid mapping delta in O(1)");
   dlg.setRemapFluidSubtypes(true);
 
   // Click [Save Converted Copy...] (left button in Pattern A [Save Converted Copy...] [Cancel])
@@ -647,10 +661,10 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
               converted_profile.server_family == ServerFamily::Tfs &&
               converted_major == 3u && converted_minor == 20u &&
               converted_remap_fluid &&
-              canary_map.getFormatProfile().server_family == ServerFamily::Canary,
+              canary_map.getFormatProfile().server_family == ServerFamily::Crystal,
           "Save Converted Copy CTA propagates proposed profile, items version & remap_fluid_subtypes without mutating live map");
 
-  // 4. Optional fluid subtype remap + Undo/Redo
+  // 4. Optional fluid subtype remap + Undo/Redo (lightweight checkbox, zero pre-scan)
   ChunkedMap fluid_map;
   fluid_map.createNew(32, 32, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
   fluid_map.setFormatProfile(MapFormatProfile{
@@ -669,9 +683,8 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   };
   dlg.getEditMutable().fluid_mapping = FluidMapping::Canary;
   stepFluid();
-  require(dlg.getFormatChangeAnalysis().fluid_mapping_changed &&
-              dlg.getFormatChangeAnalysis().fluid_item_count == 1u,
-          "Changing fluid_mapping detects 1 remappable fluid item");
+  require(dlg.isFluidMappingChanged(),
+          "Changing fluid_mapping exposes lightweight remap checkbox");
 
   dlg.setRemapFluidSubtypes(true);
   sendKey(ImGuiKey_Enter, true);
@@ -694,19 +707,12 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
               fluid_map.getTile({5, 5, 7})->getItem(0)->getSubtype() == expected_canary_blood,
           "Single atomic Undo reverts both properties & fluid subtypes and single Redo reapplies both");
 
-  // 5. Live client_version_provider_() updates while MapPropertiesDialog stays open
+  // 5. Live client_version_provider_() updates while MapPropertiesDialog stays open (no UAF)
   ChunkedMap live_tfs_map;
   live_tfs_map.createNew(32, 32, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
-  live_tfs_map.setFormatProfile(MapFormatProfile{
-      .server_family = ServerFamily::Tfs, .otbm_version = OtbmVersion::V3,
-      .fluid_mapping = FluidMapping::Tfs});
-  Tile *pod_tile = live_tfs_map.getOrCreateTile({6, 6, 7});
-  pod_tile->setGround(fx.makeItem(100));
-  auto tfs_pod = fx.makeItem(35100);
-  tfs_pod->setPodiumData(PodiumData{.direction = 0u});
-  pod_tile->addItem(std::move(tfs_pod));
+  live_tfs_map.setFormatProfile({.server_family = ServerFamily::Tfs, .otbm_version = OtbmVersion::V3,
+                                 .fluid_mapping = FluidMapping::Tfs});
   MockDocumentSession live_doc(live_tfs_map, &fx.cd);
-
   auto makeOtbClient = [](uint32_t idx, uint32_t ver, const char *name, uint32_t minor) {
     auto cv = std::make_unique<ClientVersion>(idx, ver, name, minor);
     cv->setDataSource(ItemDataSource::OTB);
@@ -717,15 +723,10 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
   MapPropertiesController live_ctrl;
   live_ctrl.setClientVersionProvider([&]() -> const ClientVersion * { return live_cv.get(); });
   require(live_ctrl.open({&dlg, &live_tfs_map, nullptr, 33, &fx.cd, live_cv.get()}), "open live TFS map");
-  auto stepLive = [&]() {
-    runImGuiFrame([&]() { live_ctrl.processFrame({&dlg, &live_doc, &live_doc, 33, false}); });
-  };
+  auto stepLive = [&]() { runImGuiFrame([&]() { live_ctrl.processFrame({&dlg, &live_doc, &live_doc, 33, false}); }); };
   stepLive();
-  require(dlg.getFormatChangeAnalysis().lossy_podium_count == 0u, "TFS 10.98 supports attr 40 podiums");
   live_cv = makeOtbClient(2u, 860u, "TFS 8.60", 20u); // Free old ClientVersion while dialog open
   stepLive();
-  require(dlg.getFormatChangeAnalysis().lossy_podium_count == 1u,
-          "Live client_version_provider_() switch while dialog open must re-analyze without UAF");
   live_cv.reset();
   stepLive();
   live_ctrl.cancel(&dlg);
@@ -739,7 +740,7 @@ int main() {
     testMapContextActionDispatcher();
     testEditorSessionUidIndexAndMapInputHooks();
     testMapPropertiesDialogAndController();
-    testMapPropertiesFormatWorkflowAndPreflight();
+    testMapPropertiesFormatWorkflowAndO1Checks();
     std::cout << "MapPropertiesAndContextUiTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

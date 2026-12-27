@@ -20,9 +20,9 @@ class Tile;
 namespace MapEditor::Services {
 
 /**
- * Pure, stateless parity rule evaluators shared by MapParityValidator,
- * MapFormatChangeAnalyzer, and MapParityFixer (single source of truth for
- * item/string/tile compatibility checks).
+ * Pure, stateless parity rule evaluators shared by MapParityValidator and
+ * MapParityFixer (single source of truth for item/string/tile compatibility
+ * checks).
  */
 namespace MapParityRules {
 

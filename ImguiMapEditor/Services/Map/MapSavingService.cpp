@@ -11,7 +11,6 @@
 #include "IO/WaypointXmlWriter.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
-#include "Services/OtbmSettings.h"
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -289,10 +288,8 @@ bool writePlannedSidecars(IO::AtomicFileTransaction &tx,
 } // namespace
 
 MapSavingService::MapSavingService(ClientDataService *client_data,
-                                   const OtbmSettings *otbm_settings,
                                    const IO::ZoneCodecRegistry *zone_codecs)
-    : client_data_(client_data), otbm_settings_(otbm_settings),
-      zone_codecs_(zone_codecs) {}
+    : client_data_(client_data), zone_codecs_(zone_codecs) {}
 
 PlannedSidecars MapSavingService::planSidecars(
     const std::filesystem::path &logical_otbm_path,
@@ -386,8 +383,7 @@ MapSaveResult MapSavingService::save(
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
-      .waypoint_target = otbm_settings_ ? otbm_settings_->waypoint_write
-                                        : Domain::OtbmWriteTarget::Otbm,
+      .waypoint_target = Domain::OtbmWriteTarget::Otbm,
   };
   const PlannedSidecars planned =
       planSidecars(path, map, rules, plan_opts, &effective_codecs);
@@ -416,8 +412,7 @@ MapSaveResult MapSavingService::save(
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
-      .waypoint_target = otbm_settings_ ? otbm_settings_->waypoint_write
-                                        : Domain::OtbmWriteTarget::Otbm,
+      .waypoint_target = Domain::OtbmWriteTarget::Otbm,
   };
   const PlannedSidecars planned =
       planSidecars(path, map, rules, plan_opts, &effective_codecs);
@@ -429,8 +424,8 @@ MapSaveResult MapSavingService::save(
 IO::OtbmConversionMode
 MapSavingService::resolveConversionMode(Domain::ServerFamily from,
                                         Domain::ServerFamily to) noexcept {
-  const bool from_client_ids = (from == Domain::ServerFamily::Canary);
-  const bool to_client_ids = (to == Domain::ServerFamily::Canary);
+  const bool from_client_ids = Domain::familyUsesClientIds(from);
+  const bool to_client_ids = Domain::familyUsesClientIds(to);
   if (!from_client_ids && to_client_ids) {
     return IO::OtbmConversionMode::ToClient;
   }
@@ -462,8 +457,7 @@ MapSaveResult MapSavingService::saveConvertedCopy(
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
-      .waypoint_target = otbm_settings_ ? otbm_settings_->waypoint_write
-                                        : Domain::OtbmWriteTarget::Otbm,
+      .waypoint_target = Domain::OtbmWriteTarget::Otbm,
       .derive_fresh_sidecar_names = true,
       .profile_override = &options.target_profile,
   };
@@ -487,8 +481,7 @@ IO::OtbmWriteOptions MapSavingService::buildOtbmWriteOptions(
     const IO::ZoneCodecRegistry *effective_codecs,
     const SaveImplOverrides &overrides) const {
   IO::OtbmWriteOptions write_options;
-  write_options.use_otb_magic =
-      otbm_settings_ ? otbm_settings_->use_otb_magic : false;
+  write_options.use_otb_magic = false;
   write_options.compress_gzip = overrides.target_profile
                                     ? overrides.target_profile->compress_gzip
                                     : map.isCompressed();
@@ -559,9 +552,8 @@ MapSaveResult MapSavingService::saveImpl(
     result.warnings.push_back(msg);
   }
 
-  const Domain::OtbmWriteTarget waypoint_target =
-      otbm_settings_ ? otbm_settings_->waypoint_write
-                     : Domain::OtbmWriteTarget::Otbm;
+  constexpr Domain::OtbmWriteTarget waypoint_target =
+      Domain::OtbmWriteTarget::Otbm;
 
   IO::AtomicFileTransaction tx;
   tx.setCrashMarker(IO::appendUtf8Suffix(path, ".saving.txt"),

@@ -10,7 +10,6 @@
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
@@ -237,8 +236,7 @@ void testClientVersionAndMapOpValidation(const fs::path& tmp, const fs::path& pr
     MapTabManager tabs;
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
-    OtbmSettings otbmSettings;
-    MapOperationHandler handler(cfg, reg, recent, view, tabs, brushes, tilesets, otbmSettings);
+    MapOperationHandler handler(cfg, reg, recent, view, tabs, brushes, tilesets);
 
     std::vector<std::string> errors;
     handler.setNotificationCallback([&](MapOperationHandler::NotificationType type, const std::string& msg) {

@@ -6,7 +6,6 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Utils/PathUtf8.h"
@@ -83,7 +82,6 @@ public:
                     Services::ViewSettings &view_settings,
                     MapEditor::Brushes::BrushRegistry &brush_registry,
                     Services::TilesetService &tileset_service,
-                    const Services::OtbmSettings &otbm_settings,
                     const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
   ~MapLoadingService();
@@ -273,7 +271,6 @@ private:
   Services::ViewSettings &view_settings_;
   MapEditor::Brushes::BrushRegistry &brush_registry_;
   Services::TilesetService &tileset_service_;
-  const Services::OtbmSettings &otbm_settings_;
   std::unique_ptr<IO::ZoneCodecRegistry> owned_zone_codecs_;
   const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
 

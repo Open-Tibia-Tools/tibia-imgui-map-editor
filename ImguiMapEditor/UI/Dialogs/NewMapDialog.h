@@ -12,8 +12,8 @@ namespace UI {
  * Uses NewMapPanel as the content component.
  *
  * Two-column layout:
- *   Left: Tier 1 (Map Name, Client Version, Server Family, 1-line Format
- *         Summary Bar, Map Size) + Tier 2 (collapsed Advanced Format Options)
+ *   Left: Map Name, Client Version, Server Family, Zones, Compression,
+ *         Map Size, and collapsed Advanced Format Options
  *   Right: Description (multi-line)
  *   Footer: Pattern A [Create Map] [Cancel]
  *

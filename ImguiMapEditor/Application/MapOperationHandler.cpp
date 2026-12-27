@@ -119,16 +119,13 @@ MapOperationHandler::MapOperationHandler(
     Services::RecentLocationsService &recent_locations,
     Services::ViewSettings &view_settings, AppLogic::MapTabManager &tab_manager,
     Brushes::BrushRegistry &brush_registry,
-    Services::TilesetService &tileset_service,
-    const Services::OtbmSettings &otbm_settings)
+    Services::TilesetService &tileset_service)
     : config_(config), versions_(versions), recent_locations_(recent_locations),
       view_settings_(view_settings), tab_manager_(tab_manager),
-      brush_registry_(brush_registry), tileset_service_(tileset_service),
-      otbm_settings_(otbm_settings) {
+      brush_registry_(brush_registry), tileset_service_(tileset_service) {
 
   loading_service_ = std::make_unique<MapLoadingService>(
-      versions, view_settings_, brush_registry_, tileset_service_,
-      otbm_settings_);
+      versions, view_settings_, brush_registry_, tileset_service_);
 
   // Create conversion handler with notification callback
   conversion_handler_ = std::make_unique<MapConversionHandler>(
@@ -228,18 +225,15 @@ void MapOperationHandler::handleSaveMap() {
     if (on_map_saved_) on_map_saved_(false);
     return;
   }
-  handleSaveSession(session->getID());
+  (void)handleSaveSession(session->getID());
 }
 
-void MapOperationHandler::handleSaveSession(
-    SessionID session_id, std::function<void()> on_saved,
-    std::function<void()> on_cancelled) {
+bool MapOperationHandler::handleSaveSession(SessionID session_id) {
   auto *session = findSessionById(session_id);
   if (!session || !session->getMap()) {
     spdlog::warn("Target map session {} not found for save", session_id);
     if (on_map_saved_) on_map_saved_(false);
-    if (on_cancelled) on_cancelled();
-    return;
+    return false;
   }
 
   std::filesystem::path save_path =
@@ -250,14 +244,12 @@ void MapOperationHandler::handleSaveSession(
     if (NFD::SaveDialog(outPath, filters, 1, nullptr, "untitled.otbm") !=
         NFD_OKAY) {
       if (on_map_saved_) on_map_saved_(false);
-      if (on_cancelled) on_cancelled();
-      return;
+      return false;
     }
     save_path = outPath.get();
   }
 
-  requestGuardedSave(session_id, save_path, false, std::move(on_saved),
-                     std::move(on_cancelled));
+  return performSave(*session, save_path, false);
 }
 
 void MapOperationHandler::handleSaveAsMap() {
@@ -288,7 +280,7 @@ void MapOperationHandler::handleSaveAsMap() {
   }
 
   std::filesystem::path save_path = outPath.get();
-  requestGuardedSave(session->getID(), save_path, true);
+  (void)performSave(*session, save_path, true);
 }
 
 void MapOperationHandler::handleSaveConvertedCopy(
@@ -337,18 +329,20 @@ void MapOperationHandler::handleSaveConvertedCopy(
   Utils::ScopedFlag loading(is_loading_);
 
   Services::MapSavingService saving_service(
-      existing_client_data_, &otbm_settings_, &loading_service_->zoneCodecs());
+      existing_client_data_, &loading_service_->zoneCodecs());
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 
   const Domain::ClientVersion *loaded_cv =
       version_manager_ ? version_manager_->getLoadedClientSnapshot() : nullptr;
+  const bool loaded_matches_target =
+      loaded_cv &&
+      (Domain::inferServerFamily(loaded_cv->getDataSource()) ==
+           target_profile.server_family ||
+       (loaded_cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
+        Domain::isProtobufServerFamily(target_profile.server_family)));
   const Domain::ClientVersion *target_cv =
-      (loaded_cv &&
-       Domain::inferServerFamily(loaded_cv->getDataSource()) ==
-           target_profile.server_family)
-          ? loaded_cv
-          : nullptr;
+      loaded_matches_target ? loaded_cv : nullptr;
 
   const Services::ConvertedCopyOptions copy_opts{
       .target_profile = target_profile,
@@ -407,41 +401,6 @@ void MapOperationHandler::handleSaveConvertedCopy(
   }
 }
 
-void MapOperationHandler::requestGuardedSave(
-    SessionID session_id, const std::filesystem::path &save_path,
-    bool is_save_as, std::function<void()> on_saved,
-    std::function<void()> on_cancelled) {
-  auto *session = findSessionById(session_id);
-  if (!session || !session->getMap()) {
-    if (on_cancelled) {
-      on_cancelled();
-    }
-    return;
-  }
-
-  auto do_save = [this, session_id, save_path, is_save_as,
-                  on_saved = std::move(on_saved),
-                  on_cancelled]() {
-    if (auto *s = findSessionById(session_id); s && s->getMap()) {
-      if (performSave(*s, save_path, is_save_as)) {
-        if (on_saved) {
-          on_saved();
-        }
-        return;
-      }
-    }
-    if (on_cancelled) {
-      on_cancelled();
-    }
-  };
-
-  if (pre_save_gate_) {
-    pre_save_gate_(*session, std::move(do_save), std::move(on_cancelled));
-  } else {
-    do_save();
-  }
-}
-
 bool MapOperationHandler::performSave(EditorSession &session,
                                       const std::filesystem::path &save_path,
                                       bool is_save_as) {
@@ -457,7 +416,7 @@ bool MapOperationHandler::performSave(EditorSession &session,
   spdlog::info("Saving map to: {}", Utils::fromUtf8Path(save_path));
 
   Services::MapSavingService saving_service(
-      existing_client_data_, &otbm_settings_, &loading_service_->zoneCodecs());
+      existing_client_data_, &loading_service_->zoneCodecs());
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 
@@ -513,40 +472,15 @@ bool MapOperationHandler::performSave(EditorSession &session,
   return false;
 }
 
-void MapOperationHandler::setSaveAllCompletionCallbacks(
-    std::function<void()> on_all_saved, std::function<void()> on_cancelled) {
-  save_all_on_complete_ = std::move(on_all_saved);
-  save_all_on_cancel_ = std::move(on_cancelled);
-}
-
-void MapOperationHandler::handleSaveAllMaps(
-    std::function<void()> on_all_saved, std::function<void()> on_cancelled) {
-  ++save_all_generation_;
-  pending_save_all_queue_.clear();
-  pending_save_all_index_ = 0;
-  save_all_active_ = false;
-  save_all_on_complete_ = std::move(on_all_saved);
-  save_all_on_cancel_ = std::move(on_cancelled);
-
+void MapOperationHandler::handleSaveAllMaps() {
+  std::vector<SessionID> modified_ids;
   for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
     if (auto *session = tab_manager_.getSession(i);
         session && session->isModified()) {
-      pending_save_all_queue_.push_back(session->getID());
+      modified_ids.push_back(session->getID());
     }
   }
-  if (pending_save_all_queue_.empty()) {
-    completeSaveAllQueue(true);
-    return;
-  }
-  save_all_active_ = true;
-  advanceSaveAllQueue();
-}
-
-void MapOperationHandler::advanceSaveAllQueue() {
-  while (save_all_active_ &&
-         pending_save_all_index_ < pending_save_all_queue_.size()) {
-    const SessionID target_id =
-        pending_save_all_queue_[pending_save_all_index_++];
+  for (const SessionID target_id : modified_ids) {
     int tab_idx = -1;
     EditorSession *session = findSessionById(target_id, &tab_idx);
     if (!session || !session->getMap() || !session->isModified()) {
@@ -555,47 +489,9 @@ void MapOperationHandler::advanceSaveAllQueue() {
     if (tab_idx >= 0) {
       tab_manager_.setActiveTab(tab_idx);
     }
-
-    auto completed_sync = std::make_shared<bool>(false);
-    auto step_in_progress = std::make_shared<bool>(true);
-    const uint64_t generation = save_all_generation_;
-
-    handleSaveSession(
-        target_id,
-        [this, generation, completed_sync, step_in_progress]() {
-          if (!save_all_active_ || save_all_generation_ != generation) return;
-          if (*step_in_progress) {
-            *completed_sync = true;
-          } else {
-            advanceSaveAllQueue();
-          }
-        },
-        [this, generation]() {
-          if (!save_all_active_ || save_all_generation_ != generation) return;
-          completeSaveAllQueue(false);
-        });
-
-    *step_in_progress = false;
-    if (!save_all_active_ || !*completed_sync) {
+    if (!handleSaveSession(target_id)) {
       return;
     }
-  }
-
-  if (save_all_active_) {
-    completeSaveAllQueue(true);
-  }
-}
-
-void MapOperationHandler::completeSaveAllQueue(bool succeeded) {
-  pending_save_all_queue_.clear();
-  pending_save_all_index_ = 0;
-  save_all_active_ = false;
-  auto on_complete = std::exchange(save_all_on_complete_, nullptr);
-  auto on_cancel = std::exchange(save_all_on_cancel_, nullptr);
-  if (succeeded) {
-    if (on_complete) on_complete();
-  } else if (on_cancel) {
-    on_cancel();
   }
 }
 

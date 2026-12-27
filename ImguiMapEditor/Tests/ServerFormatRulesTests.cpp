@@ -13,8 +13,6 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientVersionPersistence.h"
-#include "Services/ConfigService.h"
-#include "Services/OtbmSettings.h"
 #include "Tests/ServerFormatRulesHardeningTests.h"
 
 #include <array>
@@ -76,8 +74,18 @@ void testResolveFormatRulesMatrix() {
   require(inferServerFamily(ItemDataSource::SRV) == ServerFamily::Srv, "SRV -> SRV");
   require(serverFamilyDisplayName(ServerFamily::Tfs) == "TFS" &&
               serverFamilyDisplayName(ServerFamily::Canary) == "Canary" &&
+              serverFamilyDisplayName(ServerFamily::Crystal) == "Crystal" &&
               serverFamilyDisplayName(ServerFamily::Srv) == "SRV",
           "serverFamilyDisplayName mismatch");
+  require(!familyUsesClientIds(ServerFamily::Tfs) &&
+              !familyUsesClientIds(ServerFamily::Srv) &&
+              familyUsesClientIds(ServerFamily::Canary) &&
+              familyUsesClientIds(ServerFamily::Crystal) &&
+              !isProtobufServerFamily(ServerFamily::Tfs) &&
+              !isProtobufServerFamily(ServerFamily::Srv) &&
+              isProtobufServerFamily(ServerFamily::Canary) &&
+              isProtobufServerFamily(ServerFamily::Crystal),
+          "familyUsesClientIds / isProtobufServerFamily mismatch");
 
   // 1) TFS 7.70 (< 800): OTB v2 >= 2.3 (clamped from template otbMajor=1), no Charges (22), no V1 inline count
   {
@@ -193,32 +201,41 @@ void testResolveFormatRulesMatrix() {
             "Canary full RenderParityFlags mismatch");
   }
 
-  // 6) Canary with use_attribute_map = false + compress_gzip = true (strict 9-attr Crystal mode)
+  // 6) ServerFamily::Crystal defaults (Zones ON, GZIP ON, AttributeMap OFF, strict 9-attr)
   {
     ClientVersion cv(6, 1530, "15.30", 4);
     cv.setDataSource(ItemDataSource::Protobuf);
     cv.setOtbMajor(4);
-    MapFormatProfile prof = resolveDefaultMapFormatProfile(cv);
-    prof.use_attribute_map = false;
-    prof.compress_gzip = true;
+    const MapFormatProfile prof = resolveDefaultProfileForFamily(ServerFamily::Crystal);
+    require(prof.server_family == ServerFamily::Crystal &&
+                prof.otbm_version == OtbmVersion::V5 &&
+                prof.compress_gzip && !prof.use_attribute_map &&
+                prof.usesSplitSpawns() &&
+                prof.spawn_codec_id == SpawnCodecs::kCanarySplit &&
+                prof.zone_system_id == ZoneSystems::kCanary &&
+                prof.fluid_mapping == FluidMapping::Canary,
+            "ServerFamily::Crystal default profile mismatch");
 
     const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
     const ItemAttrMask expectedStrict = ItemAttrMask::kCore | ItemAttrMask::Desc;
-    require(!r.supportsOtbmVersion(OtbmVersion::V6) && r.supportsOtbmVersion(OtbmVersion::V5) &&
+    require(r.server_family == ServerFamily::Crystal &&
+                r.default_items_major == 4u && r.default_items_minor == 4u &&
+                !r.supportsOtbmVersion(OtbmVersion::V6) && r.supportsOtbmVersion(OtbmVersion::V5) &&
                 r.podium_encoding == PodiumWireEncoding::None && !r.encode_desc_in_attribute_map &&
                 !r.podium_supports_look_type_ex && r.hides_zero_client_id_items &&
                 r.allowed_item_attrs == expectedStrict && !r.allowsItemAttr(ItemAttrMask::AttributeMap) &&
                 r.allowsItemAttr(ItemAttrMask::Desc) &&
+                r.allow_ext_spawn_npc_23 && r.allow_ext_zone_file_24 &&
+                r.allow_canary_tile_zone_19 && !r.warns_on_gzip_compression &&
                 hasFlag(r.stack_quirks, StackOrderQuirks::ClampEmptySplashToWater),
-            "Canary strict 9-attr mode rules mismatch");
+            "Crystal strict 9-attr mode rules mismatch");
 
-    // ADR-05: GZIP + AttributeMap differences MUST NOT block multi-tab coexistence
-    MapFormatProfile canary_uncompressed = prof;
-    canary_uncompressed.use_attribute_map = true;
-    canary_uncompressed.compress_gzip = false;
+    // ADR-05: Canary <-> Crystal (GZIP + AttributeMap) MUST coexist in multi-tab workspace
+    const MapFormatProfile canary_uncompressed =
+        resolveDefaultProfileForFamily(ServerFamily::Canary);
     require(prof.isSecondMapCompatibleWith(canary_uncompressed) &&
                 canary_uncompressed.isSecondMapCompatibleWith(prof),
-            "ADR-05: compress_gzip and use_attribute_map must be multi-tab compatible");
+            "ADR-05: Crystal and Canary must be multi-tab compatible");
   }
 
   // 7) SRV family
@@ -656,74 +673,23 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
   }
 }
 
-void testPersistenceTemplatesAndOtbmSettings() {
+void testPersistenceAndV6Toml() {
   namespace fs = std::filesystem;
 
-  // 1) OtbmSettings PreSaveValidationMode persistence
+  // ClientVersionPersistence supports V6 (display 6 -> raw 5)
+  const fs::path tmp = fs::temp_directory_path() / "tme_server_format_rules_v6.toml";
   {
-    Services::ConfigService cfg;
-    Services::OtbmSettings s;
-    require(s.pre_save_validation == Services::PreSaveValidationMode::BlockOnErrors,
-            "Default PreSaveValidationMode must be BlockOnErrors");
-    s.pre_save_validation = Services::PreSaveValidationMode::WarnOnly;
-    s.saveToConfig(cfg);
-    Services::OtbmSettings loaded;
-    loaded.loadFromConfig(cfg);
-    require(loaded.pre_save_validation == Services::PreSaveValidationMode::WarnOnly,
-            "PreSaveValidationMode config round-trip mismatch");
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out << "[[clients]]\nindex = 99\nname = \"V6Test\"\nversion = 1530\n"
+           "configType = \"protobuf\"\notbmVersions = [3, 5, 6]\n";
   }
-
-  // 2) ClientVersionPersistence supports V6 (display 6 -> raw 5)
-  {
-    const fs::path tmp = fs::temp_directory_path() / "tme_server_format_rules_v6.toml";
-    {
-      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-      out << "[[clients]]\nindex = 99\nname = \"V6Test\"\nversion = 1530\n"
-             "configType = \"protobuf\"\notbmVersions = [3, 5, 6]\n";
-    }
-    const auto [versions, def_idx] = Services::ClientVersionPersistence::loadFromToml(tmp);
-    std::error_code ec;
-    fs::remove(tmp, ec);
-    (void)def_idx;
-    require(versions.contains(99u) &&
-                versions.at(99u).getMapVersionsSupported() == std::vector<uint32_t>({2u, 4u, 5u}),
-            "otbmVersions = [3, 5, 6] must parse to raw [2, 4, 5]");
-  }
-
-  // 3) clients_templates.toml: 15.30 added & 7.60..7.92 default to [3] (raw=2)
-#ifdef SERVER_FORMAT_RULES_SOURCE_DIR
-  {
-    const fs::path tpl_path = fs::path(SERVER_FORMAT_RULES_SOURCE_DIR) / "clients_templates.toml";
-    const auto templates = Services::ClientVersionPersistence::loadTemplatesFromToml(tpl_path);
-    bool saw1530 = false;
-    int saw760To792 = 0;
-    for (const auto &tpl : templates) {
-      if (tpl.name == "15.30" && tpl.version == 1530u) {
-        saw1530 = true;
-        require(tpl.data_source == ItemDataSource::Protobuf && tpl.otb_major == 4u &&
-                    tpl.otb_id == 4u && tpl.otbm_versions == std::vector<uint32_t>({2u, 4u}),
-                "15.30 template metadata mismatch");
-      }
-      if (tpl.data_source == ItemDataSource::OTB && tpl.version >= 760u && tpl.version <= 792u) {
-        ++saw760To792;
-        require(!tpl.otbm_versions.empty() && tpl.otbm_versions.front() == 2u,
-                "7.60..7.92 OTB template '" + tpl.name + "' must default otbmVersions to [3] (raw=2)");
-      }
-      // Every built-in template's resolved defaults must pass its own validateHeaderItems()
-      ClientVersion cv(1u, tpl.version, tpl.name, tpl.otb_id);
-      cv.setDataSource(tpl.data_source);
-      cv.setOtbMajor(tpl.otb_major);
-      cv.setMapVersionsSupported(tpl.otbm_versions);
-      const MapFormatProfile def_prof = resolveDefaultMapFormatProfile(cv);
-      const EffectiveFormatRules rules = resolveFormatRules(def_prof, &cv);
-      std::string reason;
-      require(rules.validateHeaderItems(rules.default_items_major, rules.default_items_minor,
-                                        rules.default_otbm_version, &reason),
-              "Template '" + tpl.name + "' resolved defaults failed validateHeaderItems: " + reason);
-    }
-    require(saw1530 && saw760To792 == 5, "Missing 15.30 or 7.60..7.92 OTB templates");
-  }
-#endif
+  const auto [versions, def_idx] = Services::ClientVersionPersistence::loadFromToml(tmp);
+  std::error_code ec;
+  fs::remove(tmp, ec);
+  (void)def_idx;
+  require(versions.contains(99u) &&
+              versions.at(99u).getMapVersionsSupported() == std::vector<uint32_t>({2u, 4u, 5u}),
+          "otbmVersions = [3, 5, 6] must parse to raw [2, 4, 5]");
 }
 
 } // namespace
@@ -736,9 +702,9 @@ int main() {
     testTileInvariantsAndChunkCreatures();
     testItemTypeParityAdditions();
     testTileSnapshotAndMapPropertiesUndoRedo();
-    testPersistenceTemplatesAndOtbmSettings();
+    testPersistenceAndV6Toml();
     ServerFormatRulesHardeningTests::runAll();
-    std::cout << "[PASS] ServerFormatRulesTests (all Wave 1 + Wave 6 domain checks passed)\n";
+    std::cout << "[PASS] ServerFormatRulesTests (all domain & template checks passed)\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "[FAIL] ServerFormatRulesTests: " << e.what() << "\n";

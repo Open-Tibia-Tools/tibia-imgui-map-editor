@@ -3,7 +3,6 @@
 #include "Domain/FormatRules.h"
 #include "Domain/OtbmDataTypes.h"
 #include "IO/Otbm/OtbmWriter.h"
-#include "Services/OtbmSettings.h"
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -101,7 +100,6 @@ struct PlannedSidecars {
 class MapSavingService {
 public:
   explicit MapSavingService(ClientDataService *client_data = nullptr,
-                            const OtbmSettings *otbm_settings = nullptr,
                             const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
   /**
@@ -176,7 +174,6 @@ private:
                          const SaveImplOverrides &overrides = {});
 
   ClientDataService *client_data_;
-  const OtbmSettings *otbm_settings_;
   const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
   bool save_houses_ = true;
   bool save_spawns_ = true;

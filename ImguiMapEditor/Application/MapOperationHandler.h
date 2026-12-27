@@ -6,7 +6,6 @@
 #include "Services/ConfigService.h"
 #include "Application/MapLoadingService.h"
 #include "Services/Map/MapSavingService.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/MapCompatibilityPopup.h"
@@ -65,9 +64,6 @@ public:
   enum class NotificationType { Success, Error, Info, Warning };
   using NotificationCallback =
       std::function<void(NotificationType type, const std::string &message)>;
-  using PreSaveGateCallback =
-      std::function<void(EditorSession &, std::function<void()> on_proceed_save,
-                         std::function<void()> on_cancel_save)>;
 
   MapOperationHandler(Services::ConfigService &config,
                        Services::ClientVersionRegistry &versions,
@@ -75,8 +71,7 @@ public:
                        Services::ViewSettings &view_settings,
                        AppLogic::MapTabManager &tab_manager,
                        Brushes::BrushRegistry &brush_registry,
-                       Services::TilesetService &tileset_service,
-                       const Services::OtbmSettings &otbm_settings);
+                       Services::TilesetService &tileset_service);
 
   // Destructor must be declared here and defined in .cpp due to
   // forward-declared unique_ptr member
@@ -85,17 +80,9 @@ public:
   // Modern map operations (direct, no dialog state)
   void handleOpenMap();     // Opens file browser
   void handleSaveMap();     // Saves active map
-  void handleSaveSession(SessionID session_id,
-                         std::function<void()> on_saved = {},
-                         std::function<void()> on_cancelled = {});
+  bool handleSaveSession(SessionID session_id);
   void handleSaveAsMap();   // Save as dialog
-  void handleSaveAllMaps(std::function<void()> on_all_saved = {},
-                         std::function<void()> on_cancelled = {});
-  [[nodiscard]] bool isSaveAllInProgress() const noexcept {
-    return save_all_active_;
-  }
-  void setSaveAllCompletionCallbacks(std::function<void()> on_all_saved,
-                                     std::function<void()> on_cancelled);
+  void handleSaveAllMaps();
   void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
                                uint32_t items_major, uint32_t items_minor,
                                bool remap_fluid_subtypes = false);
@@ -146,9 +133,6 @@ public:
   void setNotificationCallback(NotificationCallback callback) {
     on_notification_ = std::move(callback);
   }
-  void setPreSaveGateCallback(PreSaveGateCallback callback) {
-    pre_save_gate_ = std::move(callback);
-  }
   [[nodiscard]] std::optional<Domain::FluidMapping>
   getDetectedFluidMapping() const noexcept;
 
@@ -193,16 +177,9 @@ private:
   void transferNewResources(MapLoadingResult result);
   [[nodiscard]] EditorSession *
   findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
-  void requestGuardedSave(SessionID session_id,
-                          const std::filesystem::path &save_path,
-                          bool is_save_as,
-                          std::function<void()> on_saved = {},
-                          std::function<void()> on_cancelled = {});
   [[nodiscard]] bool performSave(EditorSession &session,
                                  const std::filesystem::path &save_path,
                                  bool is_save_as);
-  void advanceSaveAllQueue();
-  void completeSaveAllQueue(bool succeeded);
   void notify(NotificationType type, const std::string &message);
   void recordPendingCreatedProfile(const std::filesystem::path &path,
                                    const Domain::MapFormatProfile &profile);
@@ -220,7 +197,6 @@ private:
   AppLogic::MapTabManager &tab_manager_;
   Brushes::BrushRegistry &brush_registry_;
   Services::TilesetService &tileset_service_;
-  const Services::OtbmSettings &otbm_settings_;
 
   // Loading service (owned)
   std::unique_ptr<MapLoadingService> loading_service_;
@@ -258,19 +234,10 @@ private:
       pending_created_profiles_;
   std::string compat_popup_profile_key_;
 
-  // Pending Save All queue (advances across tabs as async Pre-Save Gates finish)
-  std::vector<SessionID> pending_save_all_queue_;
-  size_t pending_save_all_index_ = 0;
-  bool save_all_active_ = false;
-  uint64_t save_all_generation_ = 0;
-  std::function<void()> save_all_on_complete_;
-  std::function<void()> save_all_on_cancel_;
-
   // Callbacks
   MapLoadedCallback on_map_loaded_;
   MapSavedCallback on_map_saved_;
   NotificationCallback on_notification_;
-  PreSaveGateCallback pre_save_gate_;
 };
 
 } // namespace AppLogic

@@ -9,9 +9,10 @@
 namespace MapEditor::Domain {
 
 enum class ServerFamily : uint8_t {
-  Tfs = 0,    // TFS / OTB family (7.x - 10.98+, including TFS-ZONES)
-  Canary = 1, // Canary / Protobuf family (Canary, Crystal, OTServBR)
-  Srv = 2,    // SRV / .sec family (items.srv + sector files)
+  Tfs = 0,     // TFS / OTB family (7.x - 10.98+, including TFS-ZONES)
+  Canary = 1,  // Canary / Protobuf family (uncompressed, AttributeMap 128)
+  Crystal = 2, // Crystal / Protobuf family (GZIP compressed, strict 9-attr)
+  Srv = 3,     // SRV / .sec family (items.srv + sector files)
 };
 
 enum class FormatDetectionSource : uint8_t {

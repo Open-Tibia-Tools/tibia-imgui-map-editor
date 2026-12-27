@@ -549,7 +549,7 @@ inline void verifySingleRealServer(const fs::path &root_dir,
   const fs::path saved_otbm =
       tmp.path / (Utils::fromUtf8Path(map_path.stem()) + ".otbm");
 
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
   saver.setSaveHouses(true);
   saver.setSaveSpawns(true);
 
@@ -706,7 +706,7 @@ inline void runIfEnvSet() {
        "canary"},
       {"Crystal-15.30", "crystalserver-main", ItemDataSource::Protobuf, 1530, 4,
        4, "data/items/appearances.dat", "data/items/items.xml",
-       "data-global/world/world.otbm", ServerFamily::Canary,
+       "data-global/world/world.otbm", ServerFamily::Crystal,
        FluidMapping::Canary, true, false, SpawnStorageMode::SplitMonsterNpc,
        "canary"},
   });

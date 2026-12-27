@@ -4,7 +4,6 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
-#include "Services/Map/MapParityTypes.h"
 #include "Services/Properties/MapPropertyService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Widgets/MapFormatOptionsWidget.h"
@@ -14,10 +13,10 @@ namespace MapEditor {
 namespace UI {
 
 /**
- * Pure DTO view rendering Map metadata, 3-axis format controls (reusing
- * MapFormatOptionsWidget), sidecar files dimmed by EffectiveFormatRules,
- * editable description, and live pre-flight FormatChangeAnalysis summary.
- * Holds zero raw ChunkedMap* pointers.
+ * Pure DTO view rendering Map metadata, Server Family, Zones, Compression,
+ * collapsible Advanced Format Options (reusing MapFormatOptionsWidget),
+ * sidecar files dimmed by EffectiveFormatRules, editable description, and
+ * lightweight fluid-subtype remap toggle. Holds zero raw ChunkedMap* pointers.
  */
 class MapPropertiesPanel {
 public:
@@ -40,7 +39,8 @@ public:
     const Domain::ClientVersion *client_version = nullptr;
     std::optional<Domain::FluidMapping> detected_fluid_mapping = std::nullopt;
     bool lock_workspace_intent = false;
-    const Services::FormatChangeAnalysis *format_analysis = nullptr;
+    bool id_space_changed = false;
+    bool fluid_mapping_changed = false;
     bool *remap_fluid_subtypes = nullptr;
   };
 

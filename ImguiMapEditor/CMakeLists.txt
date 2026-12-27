@@ -371,7 +371,6 @@ set(SERVICES_SOURCES
     Services/Map/MapCleanupService.cpp
     Services/Map/MapParityRules.cpp
     Services/Map/MapParityFixer.cpp
-    Services/Map/MapFormatChangeAnalyzer.cpp
     Services/Map/MapParityValidator.cpp
     Services/Map/SpawnValidatorService.cpp
     Services/Map/MinimapExportService.cpp
@@ -381,7 +380,6 @@ set(SERVICES_SOURCES
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
     Services/TechnicalItemRegistry.cpp
-    Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
     Services/Selection/SelectionActions.cpp
@@ -472,7 +470,6 @@ set(UI_SOURCES
     UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
     UI/Dialogs/MapParityValidatorDialog.cpp
-    UI/Dialogs/PreSaveParityGateModal.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
     UI/Dialogs/SpawnValidatorDialogPanels.cpp
@@ -688,7 +685,6 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TileFlagOverlay.cpp
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/MissingGroundOverlay.cpp
-    Presentation/Overlays/ParityWarningOverlay.cpp
     Presentation/Overlays/SearchTargetPulseOverlay.cpp
     Presentation/Overlays/TeleportPickOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp

@@ -41,6 +41,15 @@ constexpr std::array<Domain::FluidMapping, 3> kAllFluidMappings = {
   return true;
 }
 
+[[nodiscard]] bool matchesClientProtobufSpace(
+    Domain::ServerFamily family, const Domain::ClientVersion *cv,
+    const Domain::ClientTemplate *tpl) noexcept {
+  if (!Domain::isProtobufServerFamily(family)) return false;
+  if (cv != nullptr) return cv->getDataSource() == Domain::ItemDataSource::Protobuf;
+  if (tpl != nullptr) return tpl->data_source == Domain::ItemDataSource::Protobuf;
+  return false;
+}
+
 [[nodiscard]] std::string_view resolveCustomZoneDisplayName(
     std::string_view zone_system_id,
     const ZonePanelRegistry *zone_registry) noexcept {
@@ -52,26 +61,31 @@ constexpr std::array<Domain::FluidMapping, 3> kAllFluidMappings = {
   return {};
 }
 
-[[nodiscard]] Domain::MapFormatProfile
-makeFallbackProfileForFamily(Domain::ServerFamily family) noexcept {
-  Domain::MapFormatProfile profile{};
-  profile.server_family = family;
-  profile.source = Domain::FormatDetectionSource::InferredFromClient;
-  profile.container_format = Domain::MapContainerFormat::Otbm;
-  profile.fluid_mapping = Domain::defaultFluidForFamily(family);
-  if (family == Domain::ServerFamily::Canary) {
-    profile.otbm_version = Domain::OtbmVersion::V5;
-    profile.use_attribute_map = true;
-    profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
-    profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
-    profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
-  } else {
-    profile.otbm_version = Domain::OtbmVersion::V3;
-    profile.use_attribute_map = false;
-    profile.spawn_mode = Domain::SpawnStorageMode::Unified;
-    profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
+[[nodiscard]] std::vector<std::pair<std::string, std::string>>
+buildOrderedZoneOptions(const ZonePanelRegistry *zone_registry) {
+  std::vector<std::pair<std::string, std::string>> options;
+  if (zone_registry != nullptr) {
+    for (const auto &view : zone_registry->all()) {
+      if (view && !view->systemId().empty()) {
+        options.emplace_back(std::string(view->systemId()),
+                             std::string(view->displayName()));
+      }
+    }
+    std::stable_sort(options.begin(), options.end(),
+                     [](const auto &a, const auto &b) {
+                       auto rank = [](std::string_view id) {
+                         if (id == Domain::ZoneSystems::kTfs) return 0;
+                         if (id == Domain::ZoneSystems::kCanary) return 1;
+                         return 2;
+                       };
+                       return rank(a.first) < rank(b.first);
+                     });
+    return options;
   }
-  return profile;
+  options.emplace_back(std::string(Domain::ZoneSystems::kTfs), "TFS Zones");
+  options.emplace_back(std::string(Domain::ZoneSystems::kCanary),
+                       "Canary Zones");
+  return options;
 }
 
 void renderFieldLabel(const char *label, bool overridden, float label_w) {
@@ -218,31 +232,15 @@ bool renderCompressionAndAttrMapRows(Domain::MapFormatProfile &profile,
                                      float label_w) {
   bool changed = false;
   if (ctx.show_compression) {
-    renderFieldLabel("Compression", profile.compress_gzip != defaults.profile.compress_gzip, label_w);
-    if (ImGui::Checkbox("GZIP compressed OTBM##CompressGzip", &profile.compress_gzip)) {
-      profile.source = Domain::FormatDetectionSource::ExplicitUser;
-      changed = true;
-    }
-    Utils::SetTooltipOnHover(
-        profile.server_family == Domain::ServerFamily::Canary
-            ? "Requires server GZIP support, e.g. Crystal toggleCompressedMap = true"
-            : "TFS/SRV servers do not support GZIP-compressed OTBM maps.",
-        ImGuiHoveredFlags_AllowWhenDisabled);
-    if (profile.compress_gzip) {
-      if (rules.warns_on_gzip_compression) {
-        renderInlineNote(ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
-                         std::format("Warning: {} does not support GZIP-compressed OTBM maps.",
-                                     Domain::serverFamilyDisplayName(profile.server_family)),
-                         label_w);
-      } else {
-        renderInlineNote(ICON_FA_CIRCLE_INFO, SC::InfoText(),
-                         "Requires server GZIP support, e.g. Crystal toggleCompressedMap = true.",
-                         label_w);
-      }
-    }
+    renderFieldLabel("Compression",
+                     profile.compress_gzip != defaults.profile.compress_gzip,
+                     label_w);
+    changed |= MapFormatOptionsWidget::renderCompressionCheckbox(
+        profile, rules, "GZIP compressed OTBM##CompressGzip", label_w);
   }
 
-  if (ctx.show_attribute_map && profile.server_family == Domain::ServerFamily::Canary) {
+  if (ctx.show_attribute_map &&
+      Domain::isProtobufServerFamily(profile.server_family)) {
     renderFieldLabel("AttributeMap",
                      profile.use_attribute_map != defaults.profile.use_attribute_map, label_w);
     if (ImGui::Checkbox("Use AttributeMap (128)##UseAttrMap", &profile.use_attribute_map)) {
@@ -251,13 +249,13 @@ bool renderCompressionAndAttrMapRows(Domain::MapFormatProfile &profile,
     }
     Utils::SetTooltipOnHover(
         "Enabled: Full Canary mode (podiums, descriptions, tiers, custom attrs in attr 128). "
-        "Disabled: Strict 9-attribute mode compatible with Crystal.",
+        "Disabled: Strict 9-attribute mode (Crystal default).",
         ImGuiHoveredFlags_AllowWhenDisabled);
     renderInlineNote(
         nullptr, SC::MutedText(),
         profile.use_attribute_map
             ? "Full Canary mode (podiums, desc, tiers & custom attrs in attr 128)."
-            : "Strict 9-attr mode (Crystal compatible; omits attr 128 podiums & custom attrs).",
+            : "Strict 9-attr mode (Crystal default; omits attr 128 podiums & custom attrs).",
         label_w);
   }
   return changed;
@@ -266,67 +264,14 @@ bool renderCompressionAndAttrMapRows(Domain::MapFormatProfile &profile,
 bool renderZoneSystemRow(
     Domain::MapFormatProfile &profile, const Domain::EffectiveFormatRules &rules,
     const MapFormatDefaults &defaults, const MapFormatOptionsContext &ctx,
-    const std::vector<std::pair<std::string, std::string>> &fallback_options,
     float label_w) {
-  bool changed = false;
   renderFieldLabel("Zone System",
                    !ctx.lock_workspace_intent &&
                        profile.zone_system_id != defaults.profile.zone_system_id,
                    label_w);
-  ImGui::BeginDisabled(ctx.lock_workspace_intent);
-
-  const std::string preview =
-      profile.zone_system_id.empty()
-          ? std::string("None")
-          : MapFormatOptionsWidget::zoneSystemDisplayName(profile.zone_system_id, ctx.zone_registry);
-  ImGui::SetNextItemWidth(-FLT_MIN);
-  if (ImGui::BeginCombo("##ZoneSystem", preview.c_str())) {
-    if (ImGui::Selectable("None", profile.zone_system_id.empty()) && !profile.zone_system_id.empty()) {
-      profile.zone_system_id.clear();
-      profile.source = Domain::FormatDetectionSource::ExplicitUser;
-      changed = true;
-    }
-    auto renderOpt = [&](size_t idx, std::string_view opt_id, std::string_view opt_lbl) {
-      ImGui::PushID(static_cast<int>(idx));
-      const bool selected = (profile.zone_system_id == opt_id);
-      const std::string lbl(opt_lbl);
-      if (ImGui::Selectable(lbl.c_str(), selected) && !selected) {
-        profile.zone_system_id = std::string(opt_id);
-        profile.source = Domain::FormatDetectionSource::ExplicitUser;
-        changed = true;
-      }
-      if (selected) ImGui::SetItemDefaultFocus();
-      ImGui::PopID();
-    };
-    if (ctx.zone_registry != nullptr) {
-      const auto &views = ctx.zone_registry->all();
-      for (size_t i = 0; i < views.size(); ++i) {
-        if (views[i] && !views[i]->systemId().empty()) {
-          renderOpt(i, views[i]->systemId(), views[i]->displayName());
-        }
-      }
-    } else {
-      for (size_t i = 0; i < fallback_options.size(); ++i) {
-        renderOpt(i, fallback_options[i].first, fallback_options[i].second);
-      }
-    }
-    ImGui::EndCombo();
-  }
-  ImGui::EndDisabled();
-  if (ctx.lock_workspace_intent) {
-    Utils::SetTooltipOnHover("Inherited from active workspace. Close all maps to change zone system.",
-                             ImGuiHoveredFlags_AllowWhenDisabled);
-  }
-
-  if (profile.zone_system_id == Domain::ZoneSystems::kCanary && !rules.allow_canary_tile_zone_19) {
-    renderInlineNote(ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
-                     "Warning: Canary Zones require Canary server family (omitted on TFS/SRV).",
-                     label_w);
-  } else if (profile.zone_system_id == Domain::ZoneSystems::kTfs && !rules.allow_tfs_zone_flag_0x0040) {
-    renderInlineNote(ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
-                     "Warning: TFS Zones (flag 0x0040) are only supported by TFS.", label_w);
-  }
-  return changed;
+  return MapFormatOptionsWidget::renderZoneSystemCombo(
+      profile, rules, ctx.zone_registry, ctx.lock_workspace_intent,
+      "##ZoneSystem", label_w);
 }
 
 bool renderSpawnAndFluidRows(Domain::MapFormatProfile &profile,
@@ -406,25 +351,28 @@ MapFormatDefaults MapFormatOptionsWidget::resolveDefaults(
   MapFormatDefaults defaults{};
   const bool matches_family =
       matchesClientNaturalFamily(family, client_version, client_template);
+  const bool matches_proto =
+      matchesClientProtobufSpace(family, client_version, client_template);
   if (client_version != nullptr && matches_family) {
     defaults.profile = Domain::resolveDefaultMapFormatProfile(*client_version);
   } else if (client_template != nullptr && matches_family) {
     defaults.profile = Domain::resolveDefaultMapFormatProfile(*client_template);
   } else {
-    defaults.profile = makeFallbackProfileForFamily(family);
+    defaults.profile = Domain::resolveDefaultProfileForFamily(family);
   }
 
   defaults.profile.server_family = family;
-  if (detected_fluid.has_value() && matches_family) {
+  if (detected_fluid.has_value() && (matches_family || matches_proto)) {
     defaults.profile.fluid_mapping = *detected_fluid;
   }
 
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      defaults.profile, matches_family ? client_version : nullptr);
+      defaults.profile,
+      (matches_family || matches_proto) ? client_version : nullptr);
   defaults.items_major = rules.default_items_major;
   defaults.items_minor = rules.default_items_minor;
   if (matches_family && client_version == nullptr &&
-      client_template != nullptr && family != Domain::ServerFamily::Canary) {
+      client_template != nullptr && !Domain::isProtobufServerFamily(family)) {
     if (client_template->otb_major > 0u) {
       defaults.items_major = client_template->otb_major;
     }
@@ -460,7 +408,7 @@ bool MapFormatOptionsWidget::hasCustomOverrides(
       profile.fluid_mapping != defaults.profile.fluid_mapping) {
     return true;
   }
-  if (profile.server_family == Domain::ServerFamily::Canary &&
+  if (Domain::isProtobufServerFamily(profile.server_family) &&
       profile.use_attribute_map != defaults.profile.use_attribute_map) {
     return true;
   }
@@ -543,23 +491,97 @@ std::string MapFormatOptionsWidget::formatSummaryLine(
   return Domain::formatMapSummaryLine(profile, opts);
 }
 
-std::string MapFormatOptionsWidget::formatConciseSummary(
-    const Domain::MapFormatProfile &profile, bool is_sec,
-    const ZonePanelRegistry *zone_registry) {
-  return Domain::formatMapConciseSummary(
-      profile, is_sec,
-      resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry));
+bool MapFormatOptionsWidget::renderZoneSystemCombo(
+    Domain::MapFormatProfile &profile,
+    const Domain::EffectiveFormatRules &rules,
+    const ZonePanelRegistry *zone_registry, bool lock_workspace_intent,
+    const char *combo_id, float warning_indent_x) {
+  bool changed = false;
+  ImGui::BeginDisabled(lock_workspace_intent);
+
+  const std::string preview =
+      profile.zone_system_id.empty()
+          ? std::string("None")
+          : zoneSystemDisplayName(profile.zone_system_id, zone_registry);
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  if (ImGui::BeginCombo(combo_id, preview.c_str())) {
+    if (ImGui::Selectable("None", profile.zone_system_id.empty()) &&
+        !profile.zone_system_id.empty()) {
+      profile.zone_system_id.clear();
+      profile.source = Domain::FormatDetectionSource::ExplicitUser;
+      changed = true;
+    }
+    if (profile.zone_system_id.empty()) ImGui::SetItemDefaultFocus();
+    const auto options = buildOrderedZoneOptions(zone_registry);
+    for (size_t i = 0; i < options.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
+      const bool selected = (profile.zone_system_id == options[i].first);
+      if (ImGui::Selectable(options[i].second.c_str(), selected) && !selected) {
+        profile.zone_system_id = options[i].first;
+        profile.source = Domain::FormatDetectionSource::ExplicitUser;
+        changed = true;
+      }
+      if (selected) ImGui::SetItemDefaultFocus();
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::EndDisabled();
+  if (lock_workspace_intent) {
+    Utils::SetTooltipOnHover(
+        "Inherited from active workspace. Close all maps to change zone system.",
+        ImGuiHoveredFlags_AllowWhenDisabled);
+  } else {
+    Utils::SetTooltipOnHover(
+        "Zone storage format: None, TFS Zones (flag 0x0040), or Canary Zones (-zones.xml).",
+        ImGuiHoveredFlags_AllowWhenDisabled);
+  }
+
+  if (profile.zone_system_id == Domain::ZoneSystems::kCanary &&
+      !rules.allow_canary_tile_zone_19) {
+    renderInlineNote(
+        ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
+        "Warning: Canary Zones require Canary or Crystal server family (omitted on TFS/SRV).",
+        warning_indent_x);
+  } else if (profile.zone_system_id == Domain::ZoneSystems::kTfs &&
+             !rules.allow_tfs_zone_flag_0x0040) {
+    renderInlineNote(
+        ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
+        "Warning: TFS Zones (flag 0x0040) are only supported by TFS.",
+        warning_indent_x);
+  }
+  return changed;
 }
 
-void MapFormatOptionsWidget::ensureDefaultZoneOptions() {
-  if (!cached_zone_options_.empty()) return;
-  const auto reg = ZonePanelRegistry::createDefault();
-  for (const auto &view : reg.all()) {
-    if (view && !view->systemId().empty()) {
-      cached_zone_options_.emplace_back(std::string(view->systemId()),
-                                        std::string(view->displayName()));
+bool MapFormatOptionsWidget::renderCompressionCheckbox(
+    Domain::MapFormatProfile &profile,
+    const Domain::EffectiveFormatRules &rules, const char *checkbox_id,
+    float warning_indent_x) {
+  bool changed = false;
+  if (ImGui::Checkbox(checkbox_id, &profile.compress_gzip)) {
+    profile.source = Domain::FormatDetectionSource::ExplicitUser;
+    changed = true;
+  }
+  Utils::SetTooltipOnHover(
+      Domain::isProtobufServerFamily(profile.server_family)
+          ? "Save OTBM with GZIP compression (enabled by default for Crystal toggleCompressedMap = true)."
+          : "TFS/SRV servers do not support GZIP-compressed OTBM maps.",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+  if (profile.compress_gzip) {
+    if (rules.warns_on_gzip_compression) {
+      renderInlineNote(
+          ICON_FA_TRIANGLE_EXCLAMATION, SC::WarningText(),
+          std::format("Warning: {} does not support GZIP-compressed OTBM maps.",
+                      Domain::serverFamilyDisplayName(profile.server_family)),
+          warning_indent_x);
+    } else if (profile.server_family == Domain::ServerFamily::Canary) {
+      renderInlineNote(
+          ICON_FA_CIRCLE_INFO, SC::InfoText(),
+          "Requires server GZIP support (enabled by default on Crystal).",
+          warning_indent_x);
     }
   }
+  return changed;
 }
 
 bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
@@ -617,13 +639,13 @@ bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
   const float label_w =
       std::ceil(max_lbl + ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x + 6.0f + sp_x);
 
-  if (ctx.zone_registry == nullptr) ensureDefaultZoneOptions();
-
   ImGui::BeginDisabled(ctx.disabled);
   changed |= renderOtbmVersionRow(profile, rules, defaults, label_w);
   changed |= renderItemsVersionRow(profile, items_major, items_minor, rules, defaults, label_w);
   changed |= renderCompressionAndAttrMapRows(profile, rules, defaults, ctx, label_w);
-  changed |= renderZoneSystemRow(profile, rules, defaults, ctx, cached_zone_options_, label_w);
+  if (ctx.show_zones) {
+    changed |= renderZoneSystemRow(profile, rules, defaults, ctx, label_w);
+  }
   changed |= renderSpawnAndFluidRows(profile, defaults, ctx, label_w);
   ImGui::EndDisabled();
 

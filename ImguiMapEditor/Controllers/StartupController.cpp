@@ -295,7 +295,7 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   map_info.items_minor_version = ver.client_version_minor;
   map_info.is_sec = false;
 
-  // Populate 3-axis MapFormatProfile summary from MapFormatDetector
+  // Detect spawn layout via MapFormatDetector (respecting stray sidecar rules)
   IO::FormatDetectionInput det_in;
   det_in.otbm_path = path;
   det_in.header = otbm_result;
@@ -304,12 +304,7 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   }
   const auto zone_codecs = IO::ZoneCodecRegistry::createDefault();
   const auto detected = IO::MapFormatDetector::detect(det_in, zone_codecs);
-  map_info.server_family = detected.server_family;
-  map_info.use_attribute_map = detected.use_attribute_map;
   map_info.spawn_mode = detected.spawn_mode;
-  map_info.zone_system_id = detected.zone_system_id;
-  map_info.format_summary =
-      Domain::formatMapConciseSummary(detected.toProfile(), /*is_sec=*/false);
   return map_info;
 }
 
@@ -329,11 +324,7 @@ UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
     info.description = ".SEC map file folder.";
     info.is_sec = true;
     info.valid = true;
-    info.server_family = Domain::ServerFamily::Srv;
-    info.use_attribute_map = false;
     info.spawn_mode = Domain::SpawnStorageMode::Unified;
-    info.format_summary = Domain::formatMapConciseSummary(
-        info.resolveFormatProfile(), /*is_sec=*/true);
     return info;
   }
   return buildSelectedMapInfo(path, IO::OtbmReader::readHeader(path), registry);

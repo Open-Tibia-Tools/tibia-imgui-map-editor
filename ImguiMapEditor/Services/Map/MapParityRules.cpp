@@ -483,7 +483,7 @@ bool isItemDescriptionLossy(
     return false;
   }
   const bool canary_desc_discarded =
-      (profile.server_family == Domain::ServerFamily::Canary &&
+      (Domain::isProtobufServerFamily(profile.server_family) &&
        !rules.encode_desc_in_attribute_map);
   const bool desc_disallowed =
       !rules.allowsItemAttr(Domain::ItemAttrMask::Desc) &&

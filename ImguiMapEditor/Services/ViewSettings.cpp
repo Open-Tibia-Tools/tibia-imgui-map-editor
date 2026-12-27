@@ -39,7 +39,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   highlight_locked_doors =
       config.get<bool>("view.highlight_locked_doors", true);
   show_invalid_items = config.get<bool>("view.show_invalid_items", false);
-  show_parity_warnings = config.get<bool>("view.show_parity_warnings", true);
 
   // Preview
   show_ingame_box = config.get<bool>("view.show_ingame_box", false);
@@ -123,7 +122,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.highlight_items", highlight_items);
   config.set("view.highlight_locked_doors", highlight_locked_doors);
   config.set("view.show_invalid_items", show_invalid_items);
-  config.set("view.show_parity_warnings", show_parity_warnings);
 
   // Preview
   config.set("view.show_ingame_box", show_ingame_box);

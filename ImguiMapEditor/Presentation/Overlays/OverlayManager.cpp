@@ -9,7 +9,6 @@
 #include "Presentation/Overlays/HouseOverlay.h"
 #include "Presentation/Overlays/MissingGroundOverlay.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
-#include "Presentation/Overlays/ParityWarningOverlay.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SearchTargetPulseOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
@@ -86,7 +85,6 @@ OverlayManager::OverlayManager()
       tile_flag_overlay_(std::make_unique<Rendering::TileFlagOverlay>()),
       zone_overlay_(std::make_unique<Rendering::ZoneOverlay>()),
       missing_ground_overlay_(std::make_unique<Rendering::MissingGroundOverlay>()),
-      parity_warning_overlay_(std::make_unique<ParityWarningOverlay>()),
       creature_hud_overlay_(std::make_unique<CreatureHudOverlay>()),
       search_target_pulse_overlay_(std::make_unique<SearchTargetPulseOverlay>()),
       teleport_pick_overlay_(std::make_unique<TeleportPickOverlay>()),
@@ -134,9 +132,6 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
     }
     if (missing_ground_overlay_) {
       missing_ground_overlay_->invalidateCache();
-    }
-    if (parity_warning_overlay_) {
-      parity_warning_overlay_->clearCache();
     }
     if (search_target_pulse_overlay_) {
       search_target_pulse_overlay_->clearCache();
@@ -288,13 +283,6 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
         req.viewSettings->show_as_minimap);
   }
 
-  if (parity_warning_overlay_) {
-    parity_warning_overlay_->render(
-        req.drawList, *req.camera, req.map, floor_i16,
-        req.viewSettings->show_parity_warnings &&
-            !req.viewSettings->show_as_minimap);
-  }
-
   if (creature_hud_overlay_) {
     creature_hud_overlay_->render(req.drawList, *req.camera, req.map,
                                   req.clientData, *req.viewSettings, floor_i16);
@@ -363,19 +351,6 @@ void OverlayManager::renderStatusOverlay(const UI::StatusOverlayRequest &req) {
   status_overlay_->render(req.drawList, *req.camera, req.selectionCount,
                           req.showCursorInStatus, req.framerate,
                           req.uniqueTileCount);
-}
-
-void OverlayManager::setParityValidator(
-    const Services::MapParityValidator *validator) noexcept {
-  if (parity_warning_overlay_) {
-    parity_warning_overlay_->setValidator(validator);
-  }
-}
-
-const Services::MapParityValidator *
-OverlayManager::getParityValidator() const noexcept {
-  return parity_warning_overlay_ ? parity_warning_overlay_->getValidator()
-                                 : nullptr;
 }
 
 void OverlayManager::bindSelectionService(

@@ -20,8 +20,10 @@ namespace {
 
 namespace SC = SemanticColors;
 
-constexpr std::array<Domain::ServerFamily, 3> kServerFamilies = {
-    Domain::ServerFamily::Tfs, Domain::ServerFamily::Canary,
+constexpr std::array<Domain::ServerFamily, 4> kServerFamilies = {
+    Domain::ServerFamily::Tfs,
+    Domain::ServerFamily::Canary,
+    Domain::ServerFamily::Crystal,
     Domain::ServerFamily::Srv,
 };
 
@@ -47,14 +49,6 @@ recommendedFamilyForSelection(const Domain::ClientVersion *cv,
   if (cv != nullptr) return Domain::inferServerFamily(cv->getDataSource());
   if (tpl != nullptr) return Domain::inferServerFamily(tpl->data_source);
   return std::nullopt;
-}
-
-[[nodiscard]] uint32_t
-selectedClientVersionNumber(const Domain::ClientVersion *cv,
-                            const Domain::ClientTemplate *tpl) noexcept {
-  if (cv != nullptr) return cv->getVersion();
-  if (tpl != nullptr) return tpl->version;
-  return 0u;
 }
 
 } // namespace
@@ -168,7 +162,27 @@ bool NewMapPanel::render(State &state) {
     ImGui::EndDisabled();
     ImGui::Spacing();
 
-    renderSummaryBar(state, active_cv, active_tpl, has_version);
+    const auto rules = Domain::resolveFormatRules(
+        state.format_profile, active_cv, state.items_major, state.items_minor);
+
+    ImGui::TextColored(label, ICON_FA_LAYER_GROUP " Zones");
+    ImGui::BeginDisabled(!has_version);
+    if (MapFormatOptionsWidget::renderZoneSystemCombo(
+            state.format_profile, rules, nullptr,
+            state.lock_format_to_workspace, "##NewMapZones")) {
+      changed = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+
+    ImGui::TextColored(label, ICON_FA_FILE_ZIPPER " Compression");
+    ImGui::BeginDisabled(!has_version);
+    if (MapFormatOptionsWidget::renderCompressionCheckbox(
+            state.format_profile, rules,
+            "GZIP compressed OTBM##NewMapGzip")) {
+      changed = true;
+    }
+    ImGui::EndDisabled();
     ImGui::Spacing();
 
     applyGlow(size_glow);
@@ -184,6 +198,9 @@ bool NewMapPanel::render(State &state) {
         .detected_fluid_mapping = state.detected_fluid_mapping,
         .disabled = !has_version,
         .lock_workspace_intent = state.lock_format_to_workspace,
+        .show_zones = false,
+        .show_compression = false,
+        .show_attribute_map = true,
         .id_scope = "NewMapFormatOptions",
     };
     const bool has_overrides = has_version &&
@@ -241,45 +258,9 @@ bool NewMapPanel::renderServerFamilyCombo(State &state, const Domain::ClientVers
     ImGui::EndCombo();
   }
   Utils::SetTooltipOnHover(
-      "Server engine family (TFS, Canary, or SRV). Selecting a client version auto-selects its recommended family.",
+      "Server engine family (TFS, Canary, Crystal, or SRV). Selecting a client version auto-selects its recommended family.",
       ImGuiHoveredFlags_AllowWhenDisabled);
   return changed;
-}
-
-void NewMapPanel::renderSummaryBar(const State &state, const Domain::ClientVersion *cv,
-                                   const Domain::ClientTemplate *tpl, bool has_version) const {
-  const MapFormatOptionsContext opts_ctx{
-      .client_version = cv, .client_template = tpl,
-      .detected_fluid_mapping = state.detected_fluid_mapping,
-      .lock_workspace_intent = state.lock_format_to_workspace,
-  };
-  const bool has_overrides = has_version &&
-      MapFormatOptionsWidget::hasCustomOverrides(
-          state.format_profile, state.items_major, state.items_minor, opts_ctx);
-  const ImVec4 accent = has_version ? (has_overrides ? SC::WARNING : SC::INFO) : SC::MUTED;
-
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, SC::BadgeBg(accent));
-  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(accent.x, accent.y, accent.z, 0.45f));
-  if (ImGui::BeginChild("##FormatSummaryBar", ImVec2(-FLT_MIN, 0.0f),
-                        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    if (!has_version) {
-      ImGui::TextColored(SC::BadgeMutedText(),
-                         ICON_FA_CIRCLE_INFO " Select a client version to resolve default map format.");
-    } else {
-      const std::string line = MapFormatOptionsWidget::formatSummaryLine(
-          state.format_profile, selectedClientVersionNumber(cv, tpl),
-          state.items_major, state.items_minor);
-      ImGui::TextColored(has_overrides ? SC::WarningText() : SC::InfoText(),
-                         "%s", has_overrides ? ICON_FA_TRIANGLE_EXCLAMATION : ICON_FA_CIRCLE_INFO);
-      ImGui::SameLine(0.0f, 6.0f);
-      ImGui::PushTextWrapPos(0.0f);
-      ImGui::TextUnformatted(line.data(), line.data() + line.size());
-      ImGui::PopTextWrapPos();
-    }
-  }
-  ImGui::EndChild();
-  ImGui::PopStyleColor(2);
 }
 
 bool NewMapPanel::renderSizeRow(State &state, bool has_version) {
@@ -426,21 +407,6 @@ void NewMapPanel::applyServerFamily(State &state, Domain::ServerFamily family,
   auto defaults = MapFormatOptionsWidget::resolveDefaults(family, cv, tpl, state.detected_fluid_mapping);
   defaults.profile.source = Domain::FormatDetectionSource::ExplicitUser;
   applyResolvedFormat(state, defaults);
-}
-
-std::string NewMapPanel::formatSummaryBar(
-    const State &state, const Services::ClientVersionRegistry *registry) {
-  uint32_t ver_num = 0u;
-  if (registry != nullptr) {
-    if (state.selected_client_index != 0u) {
-      if (const auto *cv = registry->getVersion(state.selected_client_index)) ver_num = cv->getVersion();
-    } else if (state.selected_template_index >= 0 &&
-               state.selected_template_index < static_cast<int>(registry->getTemplates().size())) {
-      ver_num = registry->getTemplates()[static_cast<size_t>(state.selected_template_index)].version;
-    }
-  }
-  return MapFormatOptionsWidget::formatSummaryLine(
-      state.format_profile, ver_num, state.items_major, state.items_minor);
 }
 
 } // namespace MapEditor::UI

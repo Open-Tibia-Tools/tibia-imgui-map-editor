@@ -18,7 +18,7 @@ namespace {
 namespace SC = SemanticColors;
 
 constexpr const char *kMainWindowTitle =
-    "Map Parity Validator###MapParityValidatorDialog";
+    "Map Diagnostics###MapParityValidatorDialog";
 
 template <size_t N, typename... Args>
 [[nodiscard]] const char *formatToBuf(std::array<char, N> &buf,
@@ -189,7 +189,7 @@ void MapParityValidatorDialog::sortFilteredIndices(
 }
 
 void MapParityValidatorDialog::renderTopBar(
-    const ParityValidatorViewModel &view, PendingActions &pending) {
+    const ParityValidatorViewModel &view) {
   ImGui::AlignTextToFramePadding();
   if (view.has_map) {
     std::array<char, 256> hdr_buf{};
@@ -205,24 +205,6 @@ void MapParityValidatorDialog::renderTopBar(
     ImGui::TextColored(SC::MutedText(),
                        ICON_FA_SHIELD_HALVED " No active map loaded.");
   }
-
-  constexpr const char *kOverlayLabel = "Show Parity Overlay";
-  const float checkbox_w = ImGui::GetFrameHeight() +
-                           ImGui::GetStyle().ItemInnerSpacing.x +
-                           ImGui::CalcTextSize(kOverlayLabel).x;
-  if (ImGui::GetContentRegionAvail().x > checkbox_w + 16.0f) {
-    ImGui::SameLine();
-    const float rem = ImGui::GetContentRegionAvail().x;
-    if (rem > checkbox_w) {
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - checkbox_w);
-    }
-  }
-  bool overlay_enabled = view.show_parity_overlay;
-  if (ImGui::Checkbox(kOverlayLabel, &overlay_enabled)) {
-    pending.toggle_overlay = overlay_enabled;
-  }
-  Utils::SetTooltipOnHover(
-      "Highlight tiles with parity errors and warnings on the map viewport");
 }
 
 void MapParityValidatorDialog::renderFilterBar(
@@ -490,12 +472,11 @@ void MapParityValidatorDialog::render(
                    ImGuiWindowFlags_NoCollapse)) {
     Typography::ScopedFont body_font(Typography::Role::Body);
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::GetIO().WantTextInput && !view.pre_save_gate_open &&
-        ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       open_flag = false;
     }
 
-    renderTopBar(view, pending);
+    renderTopBar(view);
     ImGui::Spacing();
     renderFilterBar(view);
     ImGui::Spacing();
@@ -514,10 +495,6 @@ void MapParityValidatorDialog::render(
 
   if (!open_flag) {
     pending.close_requested = true;
-  }
-  if (pending.toggle_overlay.has_value() &&
-      callbacks.on_toggle_parity_overlay) {
-    callbacks.on_toggle_parity_overlay(*pending.toggle_overlay);
   }
   if (pending.jump_to_pos.has_value() && callbacks.on_jump_to_pos) {
     callbacks.on_jump_to_pos(*pending.jump_to_pos);

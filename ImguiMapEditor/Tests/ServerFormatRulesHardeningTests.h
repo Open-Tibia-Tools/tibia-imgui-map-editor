@@ -11,6 +11,7 @@
 #include "Domain/Zones/IZoneStore.h"
 #include "Services/ClientVersionPersistence.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -149,7 +150,7 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
             "inferHeaderFormatProfile V5 uncompressed mismatch");
   }
 
-  // Canary GZIP without attr 128 -> strict Crystal mode (use_attribute_map = false)
+  // GZIP without attr 128 -> ServerFamily::Crystal (compress_gzip = true, use_attribute_map = false)
   {
     OtbmHeaderFacts f{};
     f.otbm_version = OtbmVersion::V5;
@@ -159,9 +160,9 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
     f.is_compressed = true;
     f.saw_attribute_map_128 = false;
     const MapFormatProfile p = inferHeaderFormatProfile(f);
-    require(p.server_family == ServerFamily::Canary && p.compress_gzip &&
+    require(p.server_family == ServerFamily::Crystal && p.compress_gzip &&
                 !p.use_attribute_map,
-            "inferHeaderFormatProfile GZIP without attr 128 must disable AttributeMap");
+            "inferHeaderFormatProfile GZIP without attr 128 must infer Crystal with AttributeMap off");
   }
 
   // Canary V3 with ExtZoneFile (even if items 3.57)
@@ -278,16 +279,32 @@ inline void testChunkedMapInstanceIdCreateNewAndZoneFactory() {
           "Domain/BitmaskEnum ItemFlag XOR operator failed");
 }
 
-inline void testTemplates1286Consistency() {
+inline void testAllClientTemplatesConsistency() {
 #ifdef SERVER_FORMAT_RULES_SOURCE_DIR
   const auto tpl_path =
       std::filesystem::path(SERVER_FORMAT_RULES_SOURCE_DIR) /
       "clients_templates.toml";
   const auto templates =
       Services::ClientVersionPersistence::loadTemplatesFromToml(tpl_path);
+  require(templates.size() >= 140u,
+          "Expected all client templates in clients_templates.toml");
   bool saw_dat = false;
   bool saw_assets = false;
+  bool saw1530 = false;
+  int saw760To792 = 0;
   for (const auto &tpl : templates) {
+    const bool supports_v3 =
+        std::find(tpl.otbm_versions.begin(), tpl.otbm_versions.end(), 2u) !=
+        tpl.otbm_versions.end();
+    require(supports_v3,
+            "Template '" + tpl.name + "' must support OTBM v3 (raw=2)");
+    if (tpl.data_source == ItemDataSource::Protobuf && tpl.version >= 1330u) {
+      require(!tpl.otbm_versions.empty() && tpl.otbm_versions.front() == 4u,
+              "Protobuf >= 13.30 template '" + tpl.name + "' must default to OTBM v5 (raw=4)");
+    } else {
+      require(!tpl.otbm_versions.empty() && tpl.otbm_versions.front() == 2u,
+              "Template '" + tpl.name + "' must default to OTBM v3 (raw=2)");
+    }
     if (tpl.name == "12.86-dat") {
       saw_dat = true;
       require(tpl.otb_major == 3u && tpl.otb_id == 62u,
@@ -296,9 +313,32 @@ inline void testTemplates1286Consistency() {
       saw_assets = true;
       require(tpl.otb_major == 3u && tpl.otb_id == 62u,
               "12.86-assets must have otbMajor=3, otbId=62");
+    } else if (tpl.name == "15.30" && tpl.version == 1530u) {
+      saw1530 = true;
+      require(tpl.data_source == ItemDataSource::Protobuf &&
+                  tpl.otb_major == 4u && tpl.otb_id == 4u &&
+                  tpl.otbm_versions == std::vector<uint32_t>({4u, 3u, 2u}),
+              "15.30 template metadata mismatch");
     }
+    if (tpl.data_source == ItemDataSource::OTB && tpl.version >= 760u &&
+        tpl.version <= 792u) {
+      ++saw760To792;
+    }
+    ClientVersion cv(1u, tpl.version, tpl.name, tpl.otb_id);
+    cv.setDataSource(tpl.data_source);
+    cv.setOtbMajor(tpl.otb_major);
+    cv.setMapVersionsSupported(tpl.otbm_versions);
+    const MapFormatProfile def_prof = resolveDefaultMapFormatProfile(cv);
+    const EffectiveFormatRules rules = resolveFormatRules(def_prof, &cv);
+    std::string reason;
+    require(rules.validateHeaderItems(rules.default_items_major,
+                                      rules.default_items_minor,
+                                      rules.default_otbm_version, &reason),
+            "Template '" + tpl.name +
+                "' resolved defaults failed validateHeaderItems: " + reason);
   }
-  require(saw_dat && saw_assets, "Missing 12.86-dat or 12.86-assets template");
+  require(saw_dat && saw_assets && saw1530 && saw760To792 == 5,
+          "Missing expected 12.86, 15.30, or 7.60..7.92 templates");
 #endif
 }
 
@@ -306,7 +346,7 @@ inline void runAll() {
   testCrossFamilyClientVersionGuardInResolveFormatRules();
   testCanonicalHeaderInferenceAndSummaryFormatting();
   testChunkedMapInstanceIdCreateNewAndZoneFactory();
-  testTemplates1286Consistency();
+  testAllClientTemplatesConsistency();
 }
 
 } // namespace ServerFormatRulesHardeningTests

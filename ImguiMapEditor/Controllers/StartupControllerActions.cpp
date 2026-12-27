@@ -255,11 +255,7 @@ void StartupController::selectSECMapFolder(const std::filesystem::path &folder) 
   map_info.items_major_version = 0;
   map_info.items_minor_version = 0;
   map_info.created = "";
-  map_info.server_family = Domain::ServerFamily::Srv;
-  map_info.use_attribute_map = false;
   map_info.spawn_mode = Domain::SpawnStorageMode::Unified;
-  map_info.format_summary = Domain::formatMapConciseSummary(
-      map_info.resolveFormatProfile(), /*is_sec=*/true);
 
   dialog_.setSelectedMapInfo(map_info);
 

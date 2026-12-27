@@ -441,15 +441,16 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
     crystal_in.saw_attribute_map_128 = false;
 
     const auto crystal_det = MapFormatDetector::detect(crystal_in, codecs);
-    require(crystal_det.server_family == ServerFamily::Canary &&
+    require(crystal_det.server_family == ServerFamily::Crystal &&
                 crystal_det.compress_gzip && !crystal_det.use_attribute_map &&
                 crystal_det.source == FormatDetectionSource::DetectedFromFile,
-            "GZIP without attr 128 must detect Canary + compress_gzip=true + use_attribute_map=false");
+            "GZIP without attr 128 must detect Crystal + compress_gzip=true + use_attribute_map=false");
 
     crystal_in.saw_attribute_map_128 = true;
     const auto gz_attr128_det = MapFormatDetector::detect(crystal_in, codecs);
-    require(gz_attr128_det.compress_gzip && gz_attr128_det.use_attribute_map,
-            "GZIP with attr 128 must set use_attribute_map=true");
+    require(gz_attr128_det.server_family == ServerFamily::Canary &&
+                gz_attr128_det.compress_gzip && gz_attr128_det.use_attribute_map,
+            "GZIP with attr 128 must detect Canary + use_attribute_map=true");
 
     // Uncompressed Canary V5 / stock Canary V3 (Protobuf) with 0 attr-128 items MUST keep use_attribute_map=true!
     FormatDetectionInput uncomp_v5_in;
@@ -553,7 +554,7 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
                 plan.zone_file == "myworld-zones.xml",
             "planSidecars must derive exact filenames from logical_otbm_path.stem()");
 
-    MapSavingService saver(nullptr, nullptr, &codecs);
+    MapSavingService saver(nullptr, &codecs);
     const ChunkedMap &const_map = map;
     const auto save_res = saver.save(otbm_path, const_map);
     require(save_res.success && save_res.omitted_zero_tile_houses == 1u,
@@ -592,7 +593,7 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
     t->addItemDirect(std::move(item));
 
     const fs::path strict_path = dir_logical / "crystal_city.otbm";
-    MapSavingService saver(nullptr, nullptr, &codecs);
+    MapSavingService saver(nullptr, &codecs);
     const ChunkedMap &const_strict = canary_no_store;
     const auto strict_res = saver.save(strict_path, const_strict);
     require(strict_res.success,

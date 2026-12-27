@@ -5,7 +5,6 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/HotkeyRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/SecondaryClientData.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
@@ -230,10 +229,6 @@ PreferencesDialog::Result PreferencesDialog::render() {
         ImGui::EndChild();
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem(ICON_FA_FILE " OTBM")) {
-        renderOtbmTab();
-        ImGui::EndTabItem();
-      }
       if (ImGui::BeginTabItem(ICON_FA_CLONE " Secondary Client")) {
         const float body_h =
             std::max(100.0f, ImGui::GetContentRegionAvail().y - footer_height);
@@ -247,19 +242,17 @@ PreferencesDialog::Result PreferencesDialog::render() {
       ImGui::EndTabBar();
     }
 
-    // Pinned footer (rendered cleanly below scrollable tab body; OTBM draws its own)
-    if (!otbm_tab_active_) {
-      ImGui::Separator();
-      ImGui::Spacing();
-      const float button_width = 110.0f;
-      ImGui::SetCursorPosX(
-          ImGui::GetCursorPosX() +
-          std::max(0.0f, (ImGui::GetContentRegionAvail().x - button_width) * 0.5f));
-      if (ImGui::Button(ICON_FA_CHECK " Close", ImVec2(button_width, 0))) {
-        result = Result::Closed;
-        ImGui::CloseCurrentPopup();
-        is_open_ = false;
-      }
+    // Pinned footer (rendered cleanly below scrollable tab body)
+    ImGui::Separator();
+    ImGui::Spacing();
+    const float button_width = 110.0f;
+    ImGui::SetCursorPosX(
+        ImGui::GetCursorPosX() +
+        std::max(0.0f, (ImGui::GetContentRegionAvail().x - button_width) * 0.5f));
+    if (ImGui::Button(ICON_FA_CHECK " Close", ImVec2(button_width, 0))) {
+      result = Result::Closed;
+      ImGui::CloseCurrentPopup();
+      is_open_ = false;
     }
 
     if (opened_client_config) {
@@ -274,8 +267,6 @@ PreferencesDialog::Result PreferencesDialog::render() {
       ImGui::CloseCurrentPopup();
       is_open_ = false;
     }
-
-    otbm_tab_active_ = false;
 
     ImGui::EndPopup();
 

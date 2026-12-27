@@ -19,12 +19,10 @@
 #include "Presentation/Dialogs/MapParityValidatorController.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestImGuiHarness.h"
-#include "UI/Dialogs/PreSaveParityGateModal.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -73,10 +71,6 @@ struct TempDirGuard {
   }
 };
 
-inline void sendKey(ImGuiKey key, bool down) {
-  ImGui::GetIO().AddKeyEvent(key, down);
-}
-
 inline void clickAt(auto &&step_frame, float x, float y) {
   ImGuiIO &io = ImGui::GetIO();
   io.AddMousePosEvent(x, y);
@@ -95,81 +89,6 @@ inline ImGuiWindow *findPopupContaining(std::string_view substr) {
     }
   }
   return nullptr;
-}
-
-inline void testPreSaveParityGateModalStandalone() {
-  ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
-  PreSaveParityGateModal modal;
-
-  auto makeSummary = []() {
-    PreSaveGateSummary s;
-    s.map_name = "GateModalTest.otbm";
-    s.format_summary = "TFS (10.98) | OTBM v3 | Items 3.57";
-    s.error_count = 2u;
-    s.warning_count = 1u;
-    s.fixable_count = 1u;
-    s.top_errors.push_back(ParityIssue{
-        .id = 1u,
-        .rule = ParityRuleId::DeprecatedItem,
-        .severity = ParitySeverity::Error,
-        .position = Position{4, 4, 7},
-        .message = "Deprecated item 204",
-        .can_auto_fix = true,
-    });
-    return s;
-  };
-
-  auto clickClusterButton = [&](int btn_index_0_to_2) -> PreSaveGateResult {
-    PreSaveGateResult got = PreSaveGateResult::None;
-    modal.open(makeSummary());
-    auto step = [&]() {
-      runImGuiFrame([&]() {
-        const PreSaveGateResult r = modal.render();
-        if (r != PreSaveGateResult::None) got = r;
-      });
-    };
-    step();
-    step();
-    ImGuiWindow *win = findPopupContaining("MapParityPreSaveGateModal");
-    requireExtra(win != nullptr && modal.isOpen(),
-                 "PreSaveParityGateModal popup must render");
-    const ImGuiStyle &st = ImGui::GetStyle();
-    const float btn_w = std::max(
-        124.0f,
-        std::max({ImGui::CalcTextSize(ICON_FA_LIST_CHECK " Review Issues").x,
-                  ImGui::CalcTextSize(ICON_FA_FLOPPY_DISK " Save Anyway").x,
-                  ImGui::CalcTextSize(ICON_FA_XMARK " Cancel").x}) +
-            st.FramePadding.x * 2.0f + 16.0f);
-    const float total_w = btn_w * 3.0f + st.ItemSpacing.x * 2.0f;
-    const float right = win->InnerRect.Max.x - st.WindowPadding.x;
-    const float start_x = right - total_w;
-    const float click_x =
-        start_x + (static_cast<float>(btn_index_0_to_2) + 0.5f) * btn_w +
-        static_cast<float>(btn_index_0_to_2) * st.ItemSpacing.x;
-    const float click_y = win->InnerRect.Max.y - st.WindowPadding.y -
-                          ImGui::GetFrameHeight() * 0.5f;
-    clickAt(step, click_x, click_y);
-    return got;
-  };
-
-  requireExtra(
-      clickClusterButton(0) == PreSaveGateResult::ReviewIssues && !modal.isOpen(),
-      "Pattern A left button must return ReviewIssues");
-  requireExtra(
-      clickClusterButton(1) == PreSaveGateResult::SaveAnyway && !modal.isOpen(),
-      "Pattern A middle button must return SaveAnyway");
-  requireExtra(
-      clickClusterButton(2) == PreSaveGateResult::Cancel && !modal.isOpen(),
-      "Pattern A right button must return Cancel");
-
-  modal.open(makeSummary());
-  runImGuiFrame([&]() { (void)modal.render(); });
-  PreSaveGateResult esc_res = PreSaveGateResult::None;
-  sendKey(ImGuiKey_Escape, true);
-  runImGuiFrame([&]() { esc_res = modal.render(); });
-  sendKey(ImGuiKey_Escape, false);
-  requireExtra(esc_res == PreSaveGateResult::Cancel && !modal.isOpen(),
-               "Escape on PreSaveParityGateModal must return Cancel");
 }
 
 inline void testControllerClientReloadSafety() {
@@ -210,7 +129,6 @@ inline void testControllerClientReloadSafety() {
   t->emplaceGround(100, live_catalog->getItemTypeByServerId(100));
   t->addItemDirect(std::make_unique<Item>(204));
   HistoryManager hist;
-  ViewSettings vs;
 
   MapParityValidatorController ctrl;
   ctrl.setLiveContextProvider([&]() {
@@ -222,7 +140,6 @@ inline void testControllerClientReloadSafety() {
         .catalog_epoch = live_epoch,
         .client_version = live_client.get(),
         .history = &hist,
-        .view_settings = &vs,
     };
   });
 
@@ -245,28 +162,19 @@ inline void testControllerClientReloadSafety() {
                "LiveContextProvider must resolve reloaded catalog without UAF");
   runImGuiFrame([&]() { ctrl.render(); });
 
-  int save_calls = 0;
-  requireExtra(ctrl.requestSaveWithParityGate([&]() { ++save_calls; }) ==
-                       SaveGateOutcome::ProceededImmediately &&
-                   save_calls == 1,
-               "Save gate after client reload must use fresh catalog and proceed");
-
   // Unload map & client completely while dialog stays open -> safe null handling
   live_map.reset();
   live_catalog.reset();
   live_client.reset();
   runImGuiFrame([&]() { ctrl.render(); });
-  requireExtra(ctrl.rescan().empty() &&
-                   ctrl.requestSaveWithParityGate([&]() { ++save_calls; }) ==
-                       SaveGateOutcome::NoActiveMap &&
-                   save_calls == 1,
+  requireExtra(ctrl.rescan().empty(),
                "Unloading map/client while open must safely clear cache without UAF");
   ctrl.close();
 }
 
-inline void testInactiveTabSaveBeforeCloseAndSaveAllQueue() {
+inline void testDirectSaveBeforeCloseAndSaveAllWithoutModal() {
   ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
-  TempDirGuard tmp("tme-parity-save-continuations");
+  TempDirGuard tmp("tme-direct-save-continuations");
 
   ConfigService config;
   ClientVersionRegistry versions;
@@ -275,9 +183,8 @@ inline void testInactiveTabSaveBeforeCloseAndSaveAllQueue() {
   AppLogic::MapTabManager tabs;
   Brushes::BrushRegistry brushes;
   TilesetService tilesets(brushes);
-  OtbmSettings otbm_settings;
   AppLogic::MapOperationHandler ops(config, versions, recent, view_settings,
-                                    tabs, brushes, tilesets, otbm_settings);
+                                    tabs, brushes, tilesets);
   DialogContainer dialogs;
 
   auto makeCanaryErrorMap = [&](const std::string &name, const fs::path &path) {
@@ -312,31 +219,6 @@ inline void testInactiveTabSaveBeforeCloseAndSaveAllQueue() {
   tabs.getSession(1)->setModified(true);
   tabs.setActiveTab(1); // Tab 0 is INACTIVE, Tab 1 is ACTIVE!
 
-  auto &parity_ctrl = dialogs.map_parity_validator_controller;
-  parity_ctrl.setLiveContextProvider([&]() {
-    auto *s = tabs.getActiveSession();
-    return MapParityValidatorController::LiveContext{
-        .session_id = s ? s->getID() : 0u,
-        .map = s ? s->getMap() : nullptr,
-        .map_name = s ? s->getDisplayName() : std::string{},
-        .history = s ? &s->getHistoryManager() : nullptr,
-        .view_settings = &view_settings,
-    };
-  });
-  ops.setPreSaveGateCallback(
-      [&](AppLogic::EditorSession &sess, std::function<void()> on_proceed,
-          std::function<void()> on_cancel) {
-        MapParityValidatorController::LiveContext live{
-            .session_id = sess.getID(),
-            .map = sess.getMap(),
-            .map_name = sess.getDisplayName(),
-            .history = &sess.getHistoryManager(),
-            .view_settings = &view_settings,
-        };
-        (void)parity_ctrl.requestSaveWithParityGateFor(
-            live, std::move(on_proceed), std::move(on_cancel));
-      });
-
   std::vector<int> closed_indices;
   CallbackMediator::Context med_ctx{
       .tab_manager = &tabs,
@@ -370,31 +252,15 @@ inline void testInactiveTabSaveBeforeCloseAndSaveAllQueue() {
     clickAt(step, save_x, save_y);
   };
 
-  // 1) Inactive-tab Save-Before-Close: Cancel aborts; SaveAnyway saves & closes Tab 0 only
+  // 1) Inactive-tab Save-Before-Close saves Tab 0 immediately (no Pre-Save Gate modal) and closes Tab 0 only
   CallbackMediator::requestCloseTabWithUnsavedCheck(med_ctx, 0);
   triggerUnsavedSaveClick();
-  requireExtra(parity_ctrl.isPreSaveGateOpen() &&
-                   parity_ctrl.getPreSaveGateModal().getSummary().map_name ==
-                       "tab0_inactive_err*" &&
-                   !fs::exists(p0) && !fs::exists(p1) && closed_indices.empty(),
-               "Closing dirty inactive Tab 0 must gate Tab 0 (not active Tab 1) without closing yet");
-  parity_ctrl.handlePreSaveGateResult(PreSaveGateResult::Cancel);
-  requireExtra(!parity_ctrl.isPreSaveGateOpen() && !fs::exists(p0) &&
-                   tabs.getSession(0)->isModified() && closed_indices.empty(),
-               "Cancel in Pre-Save Gate must abort inactive tab save & close");
-
-  CallbackMediator::requestCloseTabWithUnsavedCheck(med_ctx, 0);
-  triggerUnsavedSaveClick();
-  requireExtra(parity_ctrl.isPreSaveGateOpen(),
-               "Second Save-Before-Close attempt must re-open Pre-Save Gate");
-  parity_ctrl.handlePreSaveGateResult(PreSaveGateResult::SaveAnyway);
-  requireExtra(!parity_ctrl.isPreSaveGateOpen() && fs::exists(p0) &&
-                   !tabs.getSession(0)->isModified() &&
+  requireExtra(fs::exists(p0) && !tabs.getSession(0)->isModified() &&
                    closed_indices.size() == 1u && closed_indices[0] == 0 &&
                    !fs::exists(p1) && tabs.getSession(1)->isModified(),
-               "SaveAnyway must save Tab 0, close Tab 0 via on_saved, and leave active Tab 1 untouched");
+               "Direct Save-Before-Close must save & close Tab 0 immediately and leave active Tab 1 untouched");
 
-  // 2) Save All queue across 3 tabs: Tab 0 (error), Tab 1 (clean), Tab 2 (error)
+  // 2) Save All executes synchronously across all 3 tabs without any Pre-Save Gate modal
   std::error_code ec;
   fs::remove(p0, ec);
   tabs.openMap(makeCanaryErrorMap("tab2_err", p2), p2);
@@ -402,41 +268,11 @@ inline void testInactiveTabSaveBeforeCloseAndSaveAllQueue() {
   tabs.getSession(1)->setModified(true);
   tabs.getSession(2)->setModified(true);
 
-  int all_done = 0;
-  int all_cancelled = 0;
-  ops.handleSaveAllMaps([&]() { ++all_done; }, [&]() { ++all_cancelled; });
-  requireExtra(ops.isSaveAllInProgress() && parity_ctrl.isPreSaveGateOpen() &&
-                   !fs::exists(p0) && !fs::exists(p1) && !fs::exists(p2),
-               "Save All must pause on Tab 0 Pre-Save Gate");
-
-  parity_ctrl.handlePreSaveGateResult(PreSaveGateResult::SaveAnyway);
-  requireExtra(ops.isSaveAllInProgress() && parity_ctrl.isPreSaveGateOpen() &&
-                   fs::exists(p0) && !tabs.getSession(0)->isModified() &&
+  ops.handleSaveAllMaps();
+  requireExtra(fs::exists(p0) && !tabs.getSession(0)->isModified() &&
                    fs::exists(p1) && !tabs.getSession(1)->isModified() &&
-                   !fs::exists(p2) && tabs.getSession(2)->isModified() &&
-                   all_done == 0 && all_cancelled == 0,
-               "After Tab 0 SaveAnyway, Save All queue must advance past Tab 1 and pause on Tab 2");
-
-  parity_ctrl.handlePreSaveGateResult(PreSaveGateResult::SaveAnyway);
-  requireExtra(!ops.isSaveAllInProgress() && !parity_ctrl.isPreSaveGateOpen() &&
-                   fs::exists(p2) && !tabs.getSession(2)->isModified() &&
-                   all_done == 1 && all_cancelled == 0,
-               "After Tab 2 SaveAnyway, Save All queue must complete cleanly");
-
-  // 3) Save All halting cleanly on Cancel
-  fs::remove(p0, ec);
-  fs::remove(p1, ec);
-  fs::remove(p2, ec);
-  tabs.getSession(0)->setModified(true);
-  tabs.getSession(1)->setModified(true);
-  ops.handleSaveAllMaps([&]() { ++all_done; }, [&]() { ++all_cancelled; });
-  requireExtra(ops.isSaveAllInProgress() && parity_ctrl.isPreSaveGateOpen(),
-               "Second Save All must pause on Tab 0");
-  parity_ctrl.handlePreSaveGateResult(PreSaveGateResult::Cancel);
-  requireExtra(!ops.isSaveAllInProgress() && !parity_ctrl.isPreSaveGateOpen() &&
-                   !fs::exists(p0) && !fs::exists(p1) && all_done == 1 &&
-                   all_cancelled == 1,
-               "Cancel in Pre-Save Gate must halt Save All queue cleanly");
+                   fs::exists(p2) && !tabs.getSession(2)->isModified(),
+               "Save All must save all dirty tabs directly without any modal");
 }
 
 } // namespace MapParityValidatorUiExtra

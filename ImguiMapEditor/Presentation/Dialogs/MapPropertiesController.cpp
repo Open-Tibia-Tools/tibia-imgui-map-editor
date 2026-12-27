@@ -8,7 +8,6 @@
 #include "Presentation/NotificationHelper.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/Map/MapParityValidator.h"
 #include "Services/Properties/MapPropertyService.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Panels/MapPropertiesPanel.h"
@@ -79,59 +78,15 @@ bool MapPropertiesController::isWorkspaceIntentLocked() const {
                                            : false;
 }
 
-void MapPropertiesController::refreshAnalysisIfNeeded(
+void MapPropertiesController::syncFormatContext(
     UI::MapPropertiesDialog &dialog, const Domain::ChunkedMap &map,
-    const CatalogSnapshot &catalog_snap,
     const Services::ClientDataService *live_client_data,
-    const Domain::ClientVersion *transient_client_version) {
+    const Domain::ClientVersion *transient_client_version) const {
   const Domain::ClientVersion *cv =
       resolveClientVersion(map, transient_client_version);
   const auto detected_fluid = resolveDetectedFluidMapping(live_client_data);
   const bool workspace_locked = isWorkspaceIntentLocked();
   dialog.setFormatContext(cv, detected_fluid, workspace_locked);
-
-  if (!dialog.isSupported()) {
-    dialog.clearFormatChangeAnalysis();
-    last_analysis_key_.reset();
-    return;
-  }
-
-  const auto &edit = dialog.getEdit();
-  const auto plan = MapProps::planMapProperties(map, edit);
-  const Domain::MapFormatProfile proposed =
-      plan.supported ? plan.next_format_profile
-                     : UI::MapPropertiesPanel::buildProfileFromEdit(edit);
-
-  const AnalysisKey key{
-      .map_instance_id = map.getInstanceId(),
-      .map_revision = map.getRevision(),
-      .catalog_epoch = catalog_snap.catalog_epoch,
-      .has_catalog = (catalog_snap.catalog != nullptr),
-      .has_client_version = (cv != nullptr),
-      .client_version_index = cv ? cv->getIndex() : 0u,
-      .client_version_number = cv ? cv->getVersion() : 0u,
-      .client_data_source =
-          cv ? cv->getDataSource() : Domain::ItemDataSource::OTB,
-      .client_otb_major = cv ? cv->getOtbMajor() : 0u,
-      .client_otb_minor = cv ? cv->getOtbVersion() : 0u,
-      .workspace_locked = workspace_locked,
-      .proposed_profile = proposed,
-      .proposed_items_major = edit.items_major,
-      .proposed_items_minor = edit.items_minor,
-  };
-  if (last_analysis_key_.has_value() && *last_analysis_key_ == key &&
-      dialog.hasFormatChangeAnalysis()) {
-    return;
-  }
-
-  const Domain::MapFormatProfile &current_profile = map.getFormatProfile();
-  const Domain::MapFormatProfile *workspace_intent =
-      workspace_locked ? &current_profile : nullptr;
-  auto analysis = Services::MapParityValidator::analyzeFormatChange(
-      map, catalog_snap.catalog, current_profile, proposed, cv,
-      workspace_intent, edit.items_major, edit.items_minor);
-  dialog.setFormatChangeAnalysis(std::move(analysis));
-  last_analysis_key_ = key;
 }
 
 bool MapPropertiesController::open(const OpenContext &ctx) {
@@ -147,12 +102,9 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
   open_ = true;
   active_dialog_ = ctx.dialog;
   versions_ = ctx.versions;
-  last_analysis_key_.reset();
 
   ctx.dialog->open(edit, metadata, supported);
-  const CatalogSnapshot catalog_snap = resolveCatalog(nullptr, ctx.client_data);
-  refreshAnalysisIfNeeded(*ctx.dialog, *ctx.map, catalog_snap, ctx.client_data,
-                          ctx.client_version);
+  syncFormatContext(*ctx.dialog, *ctx.map, ctx.client_data, ctx.client_version);
   return true;
 }
 
@@ -165,7 +117,6 @@ void MapPropertiesController::cancel(UI::MapPropertiesDialog *dialog) noexcept {
   session_id_ = 0u;
   active_dialog_ = nullptr;
   versions_ = nullptr;
-  last_analysis_key_.reset();
 }
 
 void MapPropertiesController::cancelIfSession(
@@ -196,7 +147,7 @@ void MapPropertiesController::commitEdit(const ProcessContext &ctx,
     return;
   }
 
-  // Never bypass a requires-converted-copy blocker in-place.
+  // Never bypass an ID-space or workspace-intent conversion requirement in-place.
   if (ctx.dialog->requiresConvertedCopy()) {
     return;
   }
@@ -232,8 +183,7 @@ void MapPropertiesController::commitEdit(const ProcessContext &ctx,
     const auto updated_meta = MapProps::readMapMetadata(*map, versions_);
     const auto updated_edit = MapProps::readMapProperties(*map);
     ctx.dialog->syncCommittedState(updated_edit, updated_meta);
-    last_analysis_key_.reset();
-    refreshAnalysisIfNeeded(*ctx.dialog, *map, catalog_snap, live_client_data);
+    syncFormatContext(*ctx.dialog, *map, live_client_data);
   }
 }
 
@@ -249,13 +199,11 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
 
   const Services::ClientDataService *live_client_data =
       ctx.document ? ctx.document->getClientData() : nullptr;
-  const CatalogSnapshot catalog_snap = resolveCatalog(ctx.document);
   const Domain::ChunkedMap *active_map =
       ctx.document ? ctx.document->getMap() : nullptr;
 
   if (open_ && active_map) {
-    refreshAnalysisIfNeeded(*ctx.dialog, *active_map, catalog_snap,
-                            live_client_data);
+    syncFormatContext(*ctx.dialog, *active_map, live_client_data);
   } else if (open_) {
     ctx.dialog->setFormatContext(nullptr, std::nullopt, false);
   }
@@ -263,10 +211,6 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
   const UI::MapPropertiesDialog::Result result = ctx.dialog->render();
 
   if (result == UI::MapPropertiesDialog::Result::None) {
-    if (open_ && active_map) {
-      refreshAnalysisIfNeeded(*ctx.dialog, *active_map, catalog_snap,
-                              live_client_data);
-    }
     return;
   }
 
@@ -282,7 +226,6 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
   open_ = false;
   session_id_ = 0u;
   active_dialog_ = nullptr;
-  last_analysis_key_.reset();
 
   auto clearOpenRefs = [&]() noexcept { versions_ = nullptr; };
 

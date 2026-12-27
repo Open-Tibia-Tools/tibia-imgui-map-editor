@@ -2,7 +2,7 @@
 
 #include "Domain/ClientVersion.h"
 #include "Domain/FluidColorMap.h"
-#include "Services/Map/MapParityTypes.h"
+#include "Domain/FormatRules.h"
 #include "Services/Properties/MapPropertyService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Panels/MapPropertiesPanel.h"
@@ -13,8 +13,9 @@ namespace UI {
 
 /**
  * Pure non-modal floating window for editing OTBM map metadata/properties and
- * 3-axis MapFormatProfile settings. Holds only DTO copies and emits Result
- * actions for MapPropertiesController.
+ * format settings. Holds only DTO copies, computes ID-space and workspace
+ * conversion requirements strictly in O(1), and emits Result actions for
+ * MapPropertiesController.
  */
 class MapPropertiesDialog {
 public:
@@ -39,8 +40,6 @@ public:
     edit_ = {};
     baseline_edit_ = {};
     metadata_ = {};
-    format_analysis_ = {};
-    has_format_analysis_ = false;
     remap_fluid_subtypes_ = false;
     client_version_ = nullptr;
     detected_fluid_mapping_ = std::nullopt;
@@ -65,38 +64,30 @@ public:
     lock_workspace_intent_ = lock_workspace_intent;
   }
 
-  void setFormatChangeAnalysis(Services::FormatChangeAnalysis analysis) {
-    format_analysis_ = std::move(analysis);
-    has_format_analysis_ = true;
-    if (!format_analysis_.fluid_mapping_changed ||
-        format_analysis_.fluid_item_count == 0u) {
-      remap_fluid_subtypes_ = false;
-    }
-  }
-
-  void clearFormatChangeAnalysis() noexcept {
-    format_analysis_ = {};
-    has_format_analysis_ = false;
-    remap_fluid_subtypes_ = false;
-  }
-
   [[nodiscard]] Result render();
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
   [[nodiscard]] bool isSupported() const noexcept { return is_supported_; }
+  [[nodiscard]] bool isIdSpaceChanged() const noexcept {
+    return Domain::familyUsesClientIds(baseline_edit_.server_family) !=
+           Domain::familyUsesClientIds(edit_.server_family);
+  }
+  [[nodiscard]] bool hasWorkspaceIntentConflict() const noexcept {
+    return lock_workspace_intent_ &&
+           (edit_.spawn_mode != baseline_edit_.spawn_mode ||
+            edit_.zone_system_id != baseline_edit_.zone_system_id);
+  }
   [[nodiscard]] bool requiresConvertedCopy() const noexcept {
-    return has_format_analysis_ && format_analysis_.hasBlockers();
+    return isIdSpaceChanged() || hasWorkspaceIntentConflict();
+  }
+  [[nodiscard]] bool isFluidMappingChanged() const noexcept {
+    return edit_.fluid_mapping != baseline_edit_.fluid_mapping;
   }
   [[nodiscard]] bool hasPendingChanges() const noexcept {
-    return edit_ != baseline_edit_ ||
-           (remap_fluid_subtypes_ && has_format_analysis_ &&
-            format_analysis_.fluid_mapping_changed &&
-            format_analysis_.fluid_item_count > 0u);
+    return edit_ != baseline_edit_;
   }
   [[nodiscard]] bool shouldRemapFluidSubtypes() const noexcept {
-    return remap_fluid_subtypes_ && has_format_analysis_ &&
-           format_analysis_.fluid_mapping_changed &&
-           format_analysis_.fluid_item_count > 0u;
+    return remap_fluid_subtypes_ && isFluidMappingChanged();
   }
   void setRemapFluidSubtypes(bool enabled) noexcept {
     remap_fluid_subtypes_ = enabled;
@@ -114,13 +105,6 @@ public:
   getMetadata() const noexcept {
     return metadata_;
   }
-  [[nodiscard]] const Services::FormatChangeAnalysis &
-  getFormatChangeAnalysis() const noexcept {
-    return format_analysis_;
-  }
-  [[nodiscard]] bool hasFormatChangeAnalysis() const noexcept {
-    return has_format_analysis_;
-  }
 
 private:
   bool is_open_ = false;
@@ -129,8 +113,6 @@ private:
   Services::Properties::MapPropertyEdit edit_{};
   Services::Properties::MapPropertyEdit baseline_edit_{};
   Services::Properties::MapMetadataSummary metadata_{};
-  Services::FormatChangeAnalysis format_analysis_{};
-  bool has_format_analysis_ = false;
   bool remap_fluid_subtypes_ = false;
   const Domain::ClientVersion *client_version_ = nullptr;
   std::optional<Domain::FluidMapping> detected_fluid_mapping_ = std::nullopt;

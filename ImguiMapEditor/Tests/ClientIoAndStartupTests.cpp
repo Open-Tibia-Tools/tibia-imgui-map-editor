@@ -22,7 +22,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
@@ -367,10 +366,9 @@ void testStartupNullClientCannotForceLoad(const fs::path& dir) {
     MapTabManager tabManager;
     BrushRegistry brushRegistry;
     TilesetService tilesetService(brushRegistry);
-    OtbmSettings otbmSettings;
     AppStateManager stateManager;
     MapOperationHandler mapOps(config, registry, recent, viewSettings, tabManager,
-                               brushRegistry, tilesetService, otbmSettings);
+                               brushRegistry, tilesetService);
 
     StartupDialog dialog;
     dialog.initialize(&registry, &config);

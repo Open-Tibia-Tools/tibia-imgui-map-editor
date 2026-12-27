@@ -54,10 +54,6 @@ public:
                                 const Domain::ClientVersion *cv = nullptr,
                                 const Domain::ClientTemplate *tpl = nullptr);
 
-  [[nodiscard]] static std::string
-  formatSummaryBar(const State &state,
-                   const Services::ClientVersionRegistry *registry = nullptr);
-
 private:
   void refreshCachedClients();
   [[nodiscard]] const Domain::ClientVersion *
@@ -67,9 +63,6 @@ private:
   bool renderClientVersionCombo(State &state);
   bool renderServerFamilyCombo(State &state, const Domain::ClientVersion *cv,
                                const Domain::ClientTemplate *tpl);
-  void renderSummaryBar(const State &state, const Domain::ClientVersion *cv,
-                        const Domain::ClientTemplate *tpl,
-                        bool has_version) const;
   bool renderSizeRow(State &state, bool has_version);
 
   Services::ClientVersionRegistry *registry_ = nullptr;

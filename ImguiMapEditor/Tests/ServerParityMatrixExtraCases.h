@@ -141,7 +141,7 @@ inline void testCrossFamilyConvertedCopyBidirectional(
   const auto codecs = ZoneCodecRegistry::createDefault();
   ClientDataService cd;
   cd.getMutableItemDefinitionStore().setItems(tfs_store.getItemTypes());
-  MapSavingService saver(&cd, nullptr, &codecs);
+  MapSavingService saver(&cd, &codecs);
 
   ClientVersion cvCanary(1u, 1525u, "15.25", 4u);
   cvCanary.setDataSource(ItemDataSource::Protobuf);
@@ -330,11 +330,9 @@ inline void testMapFormatOptionsUnlockOnIdSpaceChanged() {
 
   auto runAndClickReset = [&](Services::Properties::MapPropertyEdit &edit,
                               bool id_space_changed) {
-    FormatChangeAnalysis analysis{};
-    analysis.id_space_changed = id_space_changed;
     const MapPropertiesPanel::RenderOptions opts{
         .lock_workspace_intent = true,
-        .format_analysis = &analysis,
+        .id_space_changed = id_space_changed,
     };
 
     auto step = [&]() {

@@ -1,5 +1,4 @@
 #pragma once
-#include "Domain/OtbmDataTypes.h"
 #include "Services/SecondaryClientConstants.h"
 #include "UI/Core/Theme.h"
 #include <cstdint>
@@ -25,7 +24,6 @@ struct AppSettings;
 class BrushSettingsService;
 class ClientVersionRegistry;
 class HotkeyRegistry;
-struct OtbmSettings;
 class SecondaryClientData;
 struct ViewSettings;
 } // namespace Services
@@ -95,10 +93,6 @@ public:
     hotkey_registry_ = registry;
   }
 
-  void setOtbmSettings(Services::OtbmSettings *settings) {
-    otbm_settings_ = settings;
-  }
-
   void setBrushSettings(Services::BrushSettingsService *settings) {
     brush_settings_ = settings;
   }
@@ -160,12 +154,8 @@ private:
   bool hotkeys_dirty_ = false;
   std::unique_ptr<HotkeyEditorState> hotkey_editor_state_;
 
-  // OTBM settings
-  Services::OtbmSettings *otbm_settings_ = nullptr;
+  // Brush settings
   Services::BrushSettingsService *brush_settings_ = nullptr;
-  bool otbm_destructive_ack_ = false;
-  int selected_otbm_type_ = 0;
-  bool otbm_tab_active_ = false;
 
   // App settings & theme
   Services::AppSettings *app_settings_ = nullptr;
@@ -189,8 +179,6 @@ private:
   void renderPropertiesSection();
   void renderPaletteTooltipSection();
   void renderIngamePreviewSection();
-  void renderOtbmTab();
-  void renderOtbmSettingsPanel();
   void renderSecondaryClientTab();
   void renderHotkeysTab();
 };

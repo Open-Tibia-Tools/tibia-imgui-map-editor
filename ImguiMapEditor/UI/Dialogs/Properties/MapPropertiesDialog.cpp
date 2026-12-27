@@ -164,6 +164,10 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
       const float content_h =
           std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
 
+      if (!isFluidMappingChanged()) {
+        remap_fluid_subtypes_ = false;
+      }
+
       MapPropertiesPanel::RenderResult panel_res{};
       if (ImGui::BeginChild("##MapPropsContent", ImVec2(0.0f, content_h),
                             ImGuiChildFlags_None)) {
@@ -171,13 +175,17 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
             .client_version = client_version_,
             .detected_fluid_mapping = detected_fluid_mapping_,
             .lock_workspace_intent = lock_workspace_intent_,
-            .format_analysis =
-                has_format_analysis_ ? &format_analysis_ : nullptr,
+            .id_space_changed = isIdSpaceChanged(),
+            .fluid_mapping_changed = isFluidMappingChanged(),
             .remap_fluid_subtypes = &remap_fluid_subtypes_,
         };
         panel_res = panel_.render(edit_, metadata_, panel_opts);
       }
       ImGui::EndChild();
+
+      if (!isFluidMappingChanged()) {
+        remap_fluid_subtypes_ = false;
+      }
 
       ImGui::Separator();
       ImGui::Spacing();

@@ -14,7 +14,6 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/ContainerCleanupUtils.h"
 #include "Services/Map/MapCleanupService.h"
-#include "Services/Map/MapFormatChangeAnalyzer.h"
 #include "Services/Map/MapParityValidator.h"
 
 #include <algorithm>
@@ -34,13 +33,6 @@ inline void requireExtra(bool cond, const std::string &msg) {
   if (!cond) {
     throw std::runtime_error(msg);
   }
-}
-
-inline bool hasFormatImpactCode(
-    const std::vector<MapEditor::Services::FormatChangeImpact> &impacts,
-    std::string_view code) {
-  return std::any_of(impacts.begin(), impacts.end(),
-                     [code](const auto &imp) { return imp.code == code; });
 }
 
 inline size_t countExtraRule(
@@ -106,11 +98,6 @@ inline void testWaypointStringConstraints() {
                "Canary waypoint >= 8192 bytes must emit OversizedString Error with waypoint position");
   requireExtra(saw_unsafe_wp,
                "Canary waypoint with 0xFE byte must emit UnsafeStringBytes Warning with waypoint position");
-  requireExtra(validator.getTileWorstSeverity(pos_long) == ParitySeverity::Error,
-               "Oversized waypoint must populate overlay marker at waypoint position");
-  requireExtra(
-      validator.getTileWorstSeverity(pos_unsafe) == ParitySeverity::Warning,
-      "Unsafe-bytes waypoint must populate warning overlay marker at waypoint position");
 
   // Control: TFS allows 8200-byte / 0xFE waypoint names (wire limit is 65535)
   ChunkedMap tfs_map;
@@ -226,48 +213,7 @@ inline void testFixAllSafeMismatchedCachedMapGuard() {
                "Redo must reapply guarded fixAllSafe on map_c");
 }
 
-inline void testAlreadyGzipCanaryToTfsAnalyzerWarning() {
-  using namespace MapEditor::Domain;
-  using namespace MapEditor::Services;
-
-  ClientVersion canary_cv(3, 1525, "15.25", 4);
-  canary_cv.setDataSource(ItemDataSource::Protobuf);
-  canary_cv.setOtbMajor(4);
-
-  ClientVersion tfs_cv(1, 1098, "10.98", 57);
-  tfs_cv.setDataSource(ItemDataSource::OTB);
-  tfs_cv.setOtbMajor(3);
-
-  ChunkedMap map;
-  map.createNew(32, 32, 1525);
-  MapFormatProfile cur_gzip_canary = resolveDefaultMapFormatProfile(canary_cv);
-  cur_gzip_canary.compress_gzip = true;
-  map.setFormatProfile(cur_gzip_canary);
-
-  MapFormatProfile proposed_tfs_gzip = resolveDefaultMapFormatProfile(tfs_cv);
-  proposed_tfs_gzip.compress_gzip = true;
-
-  const FormatChangeAnalysis a_kept = MapParityValidator::analyzeFormatChange(
-      map, static_cast<const ItemDefinitionStore *>(nullptr), cur_gzip_canary,
-      proposed_tfs_gzip, &tfs_cv);
-  requireExtra(!a_kept.gzip_changed &&
-                   hasFormatImpactCode(a_kept.lossy_on_save,
-                                       "gzip_unsupported_tfs"),
-               "Converting already-GZIP Canary map to GZIP TFS must emit gzip_unsupported_tfs");
-
-  MapFormatProfile proposed_tfs_plain = resolveDefaultMapFormatProfile(tfs_cv);
-  proposed_tfs_plain.compress_gzip = false;
-  const FormatChangeAnalysis a_plain = MapParityValidator::analyzeFormatChange(
-      map, static_cast<const ItemDefinitionStore *>(nullptr), cur_gzip_canary,
-      proposed_tfs_plain, &tfs_cv);
-  requireExtra(a_plain.gzip_changed &&
-                   hasFormatImpactCode(a_plain.auto_adapted, "gzip_toggle") &&
-                   !hasFormatImpactCode(a_plain.lossy_on_save,
-                                        "gzip_unsupported_tfs"),
-               "Disabling GZIP when switching Canary -> TFS must emit gzip_toggle only");
-}
-
-inline void testAbaInstanceIdAndOverlayRebuildSkip() {
+inline void testAbaInstanceIdSafety() {
   using namespace MapEditor::Domain;
   using namespace MapEditor::Services;
 
@@ -298,15 +244,13 @@ inline void testAbaInstanceIdAndOverlayRebuildSkip() {
   const uint64_t id_a = map_a->getInstanceId();
   const ParityScanReport &r1 = validator.scan(*map_a, &catalog, 1u, &tfs_cv);
   requireExtra(r1.error_count == 1u &&
-                   validator.getCachedMapInstanceId() == id_a &&
-                   validator.getOverlayRebuildCount() == 1u,
-               "First scan must populate instance ID cache and rebuild overlays once");
+                   validator.getCachedMapInstanceId() == id_a,
+               "First scan must populate instance ID cache");
 
-  // Unchanged rescan must skip rebuildOverlayIndices()
+  // Unchanged rescan must hit cache
   const ParityScanReport &r2 = validator.scan(*map_a, &catalog, 1u, &tfs_cv);
-  requireExtra(r2.stats.chunks_rescanned == 0u && r2.stats.chunks_purged == 0u &&
-                   validator.getOverlayRebuildCount() == 1u,
-               "Unchanged cache-hit scan must skip rebuildOverlayIndices()");
+  requireExtra(r2.stats.chunks_rescanned == 0u && r2.stats.chunks_purged == 0u,
+               "Unchanged cache-hit scan must reuse all cached chunks");
 
   // Destroying map_a and constructing map_b at the EXACT same address must invalidate cache
   map_a->~ChunkedMap();
@@ -323,9 +267,8 @@ inline void testAbaInstanceIdAndOverlayRebuildSkip() {
 
   const ParityScanReport &rb = validator.scan(*map_b, &catalog, 1u, &tfs_cv);
   requireExtra(rb.error_count == 0u && rb.stats.chunks_rescanned == 1u &&
-                   validator.getCachedMapInstanceId() == id_b &&
-                   validator.getOverlayRebuildCount() == 2u,
-               "ABA address reuse must force a full rescan and overlay rebuild");
+                   validator.getCachedMapInstanceId() == id_b,
+               "ABA address reuse must force a full rescan");
 
   map_b->~ChunkedMap();
 }
@@ -421,67 +364,11 @@ inline void testHouseTileGroundSlotAndAttributeMapKeyConstraints() {
                "Redo must re-remove house ground-slot items");
 }
 
-inline void testAnalyzerInvalidProposedOtbmVersionAndDeepCompaction() {
+inline void testDeepContainerCompaction() {
   using namespace MapEditor::Domain;
   using namespace MapEditor::Services;
 
-  ClientVersion tfs_cv(1, 1098, "10.98", 57);
-  tfs_cv.setDataSource(ItemDataSource::OTB);
-  tfs_cv.setOtbMajor(3);
-
-  ClientVersion canary_cv(3, 1525, "15.25", 4);
-  canary_cv.setDataSource(ItemDataSource::Protobuf);
-  canary_cv.setOtbMajor(4);
-
-  // 1) TFS proposing invalid OTBM V1 must be caught (not validated against default V3)
-  ChunkedMap tfs_map;
-  tfs_map.createNew(32, 32, 1098);
-  MapFormatProfile tfs_cur = resolveDefaultMapFormatProfile(tfs_cv);
-  tfs_map.setFormatProfile(tfs_cur);
-  auto tver = tfs_map.getVersion();
-  tver.items_major_version = 3;
-  tver.items_minor_version = 57;
-  tfs_map.setVersion(tver);
-
-  MapFormatProfile tfs_v1 = tfs_cur;
-  tfs_v1.otbm_version = OtbmVersion::V1;
-  const FormatChangeAnalysis a_tfs_v1 = MapFormatChangeAnalyzer::analyze(
-      tfs_map, nullptr, tfs_cur, tfs_v1, &tfs_cv, nullptr, 3u, 57u);
-  requireExtra(
-      hasFormatImpactCode(a_tfs_v1.lossy_on_save, "invalid_header_version") &&
-          !a_tfs_v1.header_items_upgraded,
-      "MapFormatChangeAnalyzer must catch unsupported TFS OTBM V1");
-
-  // 2) Canary strict (use_attribute_map = false) proposing OTBM V6 must be caught
-  ChunkedMap canary_map;
-  canary_map.createNew(32, 32, 1525);
-  MapFormatProfile can_cur = resolveDefaultMapFormatProfile(canary_cv);
-  canary_map.setFormatProfile(can_cur);
-  auto cver = canary_map.getVersion();
-  cver.items_major_version = 4;
-  cver.items_minor_version = 4;
-  canary_map.setVersion(cver);
-
-  MapFormatProfile can_strict_v6 = can_cur;
-  can_strict_v6.use_attribute_map = false;
-  can_strict_v6.otbm_version = OtbmVersion::V6;
-  const FormatChangeAnalysis a_strict_v6 = MapFormatChangeAnalyzer::analyze(
-      canary_map, nullptr, can_cur, can_strict_v6, &canary_cv, nullptr, 4u, 4u);
-  requireExtra(
-      hasFormatImpactCode(a_strict_v6.lossy_on_save, "invalid_header_version"),
-      "MapFormatChangeAnalyzer must catch unsupported Canary strict OTBM V6");
-
-  // Control: Canary full (use_attribute_map = true) supports OTBM V6
-  MapFormatProfile can_full_v6 = can_cur;
-  can_full_v6.use_attribute_map = true;
-  can_full_v6.otbm_version = OtbmVersion::V6;
-  const FormatChangeAnalysis a_full_v6 = MapFormatChangeAnalyzer::analyze(
-      canary_map, nullptr, can_cur, can_full_v6, &canary_cv, nullptr, 4u, 4u);
-  requireExtra(
-      !hasFormatImpactCode(a_full_v6.lossy_on_save, "invalid_header_version"),
-      "Canary full AttributeMap must accept OTBM V6");
-
-  // 3) Shared O(N) ContainerCleanupUtils compaction + depth parity (> 128, up to 256)
+  // Shared O(N) ContainerCleanupUtils compaction + depth parity (> 128, up to 256)
   static_assert(kMaxContainerDepth == 256u,
                 "kMaxContainerDepth must match OtbmFastItemParser (256)");
   auto root_bag = std::make_unique<Item>(205);
@@ -515,10 +402,9 @@ inline void testAnalyzerInvalidProposedOtbmVersionAndDeepCompaction() {
 inline void runAll() {
   testWaypointStringConstraints();
   testFixAllSafeMismatchedCachedMapGuard();
-  testAlreadyGzipCanaryToTfsAnalyzerWarning();
-  testAbaInstanceIdAndOverlayRebuildSkip();
+  testAbaInstanceIdSafety();
   testHouseTileGroundSlotAndAttributeMapKeyConstraints();
-  testAnalyzerInvalidProposedOtbmVersionAndDeepCompaction();
+  testDeepContainerCompaction();
 }
 
 } // namespace MapParityValidatorExtraCases

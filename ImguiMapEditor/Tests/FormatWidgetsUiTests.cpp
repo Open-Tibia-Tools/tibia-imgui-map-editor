@@ -106,14 +106,13 @@ void testMapFormatOptionsWidgetLogicAndRender() {
           "Canary 15.30 summary line mismatch: " + canary_line);
   require(isPureAscii(canary_line), "Canary summary line must be ASCII-safe");
 
-  MapFormatProfile crystal_prof = canary_def.profile;
-  crystal_prof.use_attribute_map = false;
-  crystal_prof.compress_gzip = true;
+  const MapFormatDefaults crystal_def = MapFormatOptionsWidget::resolveDefaults(
+      ServerFamily::Crystal, &canary1530);
   const std::string crystal_line = MapFormatOptionsWidget::formatSummaryLine(
-      crystal_prof, 1530u, 4u, 4u);
+      crystal_def.profile, 1530u, crystal_def.items_major, crystal_def.items_minor);
   require(crystal_line ==
-              "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | Strict 9-Attr | GZIP",
-          "Crystal-mode summary line mismatch: " + crystal_line);
+              "Crystal (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | Strict 9-Attr | GZIP",
+          "Crystal-family summary line mismatch: " + crystal_line);
 
   // 2. Override detection & ADR-05 workspace lock behavior
   const MapFormatOptionsContext canary_ctx{.client_version = &canary1530};
@@ -242,7 +241,7 @@ void testNewMapPanelAndDialogFlow() {
               locked_state.format_profile.zone_system_id == ZoneSystems::kTfs,
           "Locked workspace NewMapPanel must preserve spawn/zone while updating family/attrmap");
 
-  // Headless NewMapDialog smoke + summary bar check
+  // Headless NewMapDialog smoke + 4-family Server Family / Zones / Compression defaults
   NewMapDialog dlg;
   dlg.initialize(&reg);
   bool confirmed = false;
@@ -252,14 +251,36 @@ void testNewMapPanelAndDialogFlow() {
     confirmed_state = st;
   });
   dlg.show();
-  NewMapPanel::applyClientVersion(dlg.getStateMutable(), canary);
-  dlg.getStateMutable().format_profile.compress_gzip = true;
 
-  const std::string summary =
-      NewMapPanel::formatSummaryBar(dlg.getState(), &reg);
-  require(summary ==
-              "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | AttrMap 128 | GZIP",
-          "NewMapPanel::formatSummaryBar mismatch: " + summary);
+  NewMapPanel::applyClientVersion(dlg.getStateMutable(), tfs);
+  require(dlg.getState().format_profile.server_family == ServerFamily::Tfs &&
+              dlg.getState().format_profile.zone_system_id.empty() &&
+              !dlg.getState().format_profile.compress_gzip &&
+              !dlg.getState().format_profile.use_attribute_map,
+          "TFS default in NewMapPanel must have Zones=None, GZIP=OFF, AttrMap=OFF");
+
+  NewMapPanel::applyClientVersion(dlg.getStateMutable(), canary);
+  require(dlg.getState().format_profile.server_family == ServerFamily::Canary &&
+              dlg.getState().format_profile.zone_system_id == ZoneSystems::kCanary &&
+              !dlg.getState().format_profile.compress_gzip &&
+              dlg.getState().format_profile.use_attribute_map,
+          "Canary default in NewMapPanel must have Zones=Canary, GZIP=OFF, AttrMap=ON");
+
+  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Crystal, &canary);
+  require(dlg.getState().format_profile.server_family == ServerFamily::Crystal &&
+              dlg.getState().format_profile.zone_system_id == ZoneSystems::kCanary &&
+              dlg.getState().format_profile.compress_gzip &&
+              !dlg.getState().format_profile.use_attribute_map &&
+              dlg.getState().items_major == 4u && dlg.getState().items_minor == 4u,
+          "Crystal default in NewMapPanel must have Zones=Canary, GZIP=ON, AttrMap=OFF, items 4.4");
+
+  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Srv, &tfs);
+  require(dlg.getState().format_profile.server_family == ServerFamily::Srv &&
+              dlg.getState().format_profile.zone_system_id.empty() &&
+              !dlg.getState().format_profile.compress_gzip,
+          "SRV default in NewMapPanel must have Zones=None, GZIP=OFF");
+
+  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Crystal, &canary);
 
   bool modal_open = false;
   runImGuiFrame([&]() {
@@ -288,15 +309,9 @@ void testSelectedMapInfoAndPanel() {
   v6.otbm_version = toRawOtbmVersion(OtbmVersion::V6);
   v6.items_major_version = 4u;
   v6.items_minor_version = 4u;
-  v6.server_family = ServerFamily::Canary;
-  v6.use_attribute_map = true;
   v6.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
   require(v6.displayOtbmVersion() == 6u,
           "SelectedMapInfo::displayOtbmVersion() must return 6 for V6 (raw=5)");
-  require(SelectedMapPanel::formatSummary(v6) ==
-              "Canary | OTBM v6 | Split Spawns",
-          "V6 SelectedMapPanel summary mismatch: " +
-              SelectedMapPanel::formatSummary(v6));
 
   SelectedMapInfo gz_v5{};
   gz_v5.valid = true;
@@ -305,38 +320,23 @@ void testSelectedMapInfoAndPanel() {
   gz_v5.is_compressed = true;
   gz_v5.monster_file = "world-monster.xml";
   gz_v5.npc_file = "world-npc.xml";
-  const std::string gz_summary = SelectedMapPanel::formatSummary(gz_v5);
-  require(gz_summary == "Canary | OTBM v5 | GZIP | Split Spawns",
-          "GZIP Canary SelectedMapPanel summary mismatch: " + gz_summary);
-  require(isPureAscii(gz_summary), "SelectedMapPanel summary must be ASCII");
-
   gz_v5.zone_file = "world-zones.xml";
-  require(SelectedMapPanel::formatSummary(gz_v5) ==
-              "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones",
-          "Canary Zones must be shown cleanly in concise summary: " +
-              SelectedMapPanel::formatSummary(gz_v5));
 
-  SelectedMapInfo tfs_zones{};
-  tfs_zones.valid = true;
-  tfs_zones.name = "tfs_world";
-  tfs_zones.otbm_version = toRawOtbmVersion(OtbmVersion::V3);
-  tfs_zones.items_major_version = 3u;
-  tfs_zones.items_minor_version = 57u;
-  tfs_zones.zone_system_id = std::string(ZoneSystems::kTfs);
-  require(SelectedMapPanel::formatSummary(tfs_zones) ==
-              "TFS | OTBM v3 | Unified Spawns | TFS Zones",
-          "TFS Zones SelectedMapPanel summary mismatch: " +
-              SelectedMapPanel::formatSummary(tfs_zones));
+  SelectedMapInfo tfs_map{};
+  tfs_map.valid = true;
+  tfs_map.name = "tfs_world";
+  tfs_map.otbm_version = toRawOtbmVersion(OtbmVersion::V3);
+  tfs_map.items_major_version = 3u;
+  tfs_map.items_minor_version = 57u;
+  tfs_map.spawn_mode = SpawnStorageMode::Unified;
 
   SelectedMapInfo sec{};
   sec.valid = true;
   sec.is_sec = true;
   sec.name = "..\\legacy\\sec";
-  require(SelectedMapPanel::formatSummary(sec) == "SRV | SEC",
-          "SEC SelectedMapPanel summary mismatch");
 
   SelectedMapPanel panel;
-  for (const SelectedMapInfo &info : {gz_v5, v6, tfs_zones, sec, SelectedMapInfo{}}) {
+  for (const SelectedMapInfo &info : {gz_v5, v6, tfs_map, sec, SelectedMapInfo{}}) {
     panel.setMapInfo(info);
     runImGuiFrame([&]() {
       ImGui::SetNextWindowSize(ImVec2(320.0f, 520.0f), ImGuiCond_Always);
@@ -399,7 +399,7 @@ void testFluidMappingAndPodiumSectionParity() {
   ChunkedMap crystal_map;
   crystal_map.createNew(32, 32, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   crystal_map.setFormatProfile(MapFormatProfile{
-      .server_family = ServerFamily::Canary,
+      .server_family = ServerFamily::Crystal,
       .otbm_version = OtbmVersion::V5,
       .compress_gzip = true,
       .use_attribute_map = false,

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
 #include <cstdint>
@@ -32,62 +31,14 @@ struct SelectedMapInfo {
   bool is_sec = false;              // True when directory is a .sec map
   bool valid = false;
 
-  // 3-axis format summary fields (populated explicitly by detector/controller
-  // or inferred cleanly via resolveFormatProfile() when left unset).
-  std::optional<Domain::ServerFamily> server_family;
-  std::optional<bool> use_attribute_map;
+  // Detected spawn layout (controls Monster/NPC vs Spawn File rows in Map Details)
   std::optional<Domain::SpawnStorageMode> spawn_mode;
-  Domain::ZoneSystemId zone_system_id;
-  std::string format_summary;
 
   [[nodiscard]] uint32_t displayOtbmVersion() const noexcept {
     return otbm_version <= Domain::kOtbmVersionMax
                ? Domain::toDisplayOtbmVersion(
                      Domain::otbmVersionFromRaw(otbm_version))
                : otbm_version;
-  }
-
-  [[nodiscard]] Domain::MapFormatProfile resolveFormatProfile() const {
-    Domain::OtbmHeaderFacts facts{};
-    facts.otbm_version = Domain::otbmVersionFromRaw(otbm_version);
-    facts.items_major = items_major_version;
-    facts.items_minor = items_minor_version;
-    facts.has_parsed_header = false;
-    facts.is_compressed = is_compressed;
-    facts.is_sec = is_sec;
-    facts.has_ext_spawn_npc_file = !npc_file.empty();
-    facts.has_ext_zone_file = !zone_file.empty();
-    facts.has_explicit_split_spawn = !npc_file.empty() || !monster_file.empty();
-    facts.saw_canary_tile_zones =
-        (zone_system_id == Domain::ZoneSystems::kCanary);
-    facts.saw_tfs_tile_zones = (zone_system_id == Domain::ZoneSystems::kTfs);
-    facts.client_version = client_version;
-
-    Domain::MapFormatProfile profile = Domain::inferHeaderFormatProfile(facts);
-
-    if (!zone_system_id.empty()) {
-      profile.zone_system_id = zone_system_id;
-    }
-    if (server_family.has_value()) {
-      profile.server_family = *server_family;
-      profile.fluid_mapping =
-          Domain::defaultFluidForFamily(profile.server_family);
-    }
-    if (spawn_mode.has_value()) {
-      profile.spawn_mode = *spawn_mode;
-      profile.spawn_codec_id =
-          profile.usesSplitSpawns()
-              ? std::string(Domain::SpawnCodecs::kCanarySplit)
-              : std::string(Domain::SpawnCodecs::kTfsUnified);
-    }
-    if (use_attribute_map.has_value()) {
-      profile.use_attribute_map = *use_attribute_map;
-    } else if (server_family.has_value()) {
-      profile.use_attribute_map =
-          !is_sec && profile.server_family == Domain::ServerFamily::Canary &&
-          !is_compressed;
-    }
-    return profile;
   }
 };
 

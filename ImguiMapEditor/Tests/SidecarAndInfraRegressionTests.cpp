@@ -26,7 +26,6 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/CreaturePreviewProvider.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"
@@ -117,9 +116,8 @@ void testMultiTabLoadSidecarCreatureStamping() {
   Services::ViewSettings viewSettings;
   Brushes::BrushRegistry brushReg;
   Services::TilesetService tilesetSvc(brushReg);
-  Services::OtbmSettings otbmSettings;
   AppLogic::MapLoadingService loader(versionReg, viewSettings, brushReg,
-                                     tilesetSvc, otbmSettings);
+                                     tilesetSvc);
 
   const auto loaded =
       loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
@@ -157,9 +155,8 @@ void testHybridSpawnAndNpcSidecarLoading() {
   Services::ViewSettings viewSettings;
   Brushes::BrushRegistry brushReg;
   Services::TilesetService tilesetSvc(brushReg);
-  Services::OtbmSettings otbmSettings;
   AppLogic::MapLoadingService loader(versionReg, viewSettings, brushReg,
-                                     tilesetSvc, otbmSettings);
+                                     tilesetSvc);
 
   auto writeBaseMap = [&](const fs::path &otbmPath, const std::string &spawnFile,
                           const std::string &npcFile) {

@@ -1,6 +1,5 @@
 #include "SelectedMapPanel.h"
 #include "UI/Core/Theme.h"
-#include "UI/Widgets/MapFormatOptionsWidget.h"
 #include <IconsFontAwesome6.h>
 #include <format>
 #include <imgui.h>
@@ -10,14 +9,6 @@ namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
-
-std::string SelectedMapPanel::formatSummary(const SelectedMapInfo &info) {
-  if (!info.format_summary.empty()) {
-    return info.format_summary;
-  }
-  const Domain::MapFormatProfile profile = info.resolveFormatProfile();
-  return MapFormatOptionsWidget::formatConciseSummary(profile, info.is_sec);
-}
 
 void SelectedMapPanel::render() {
   renderStartupCardHeader("Map Details");
@@ -57,10 +48,7 @@ void SelectedMapPanel::render() {
 
       renderStartupInfoSeparator();
 
-      // Block 2: Format summary & compatibility
-      renderStartupInfoRow(ICON_FA_SERVER, "Format", formatSummary(map_info_),
-                           SC::InfoText(), true);
-
+      // Block 2: OTBM & items compatibility
       if (map_info_.is_sec) {
         renderStartupInfoRow(ICON_FA_FILE_CODE, "OTBM Version", "N/A (.sec)",
                              SC::MutedText());

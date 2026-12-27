@@ -266,10 +266,22 @@ void testNewMapPanel(const fs::path& tmp) {
                 cvState.items_minor == state.items_minor,
             "applyClientVersion and applyTemplate must resolve identical MapFormatProfile");
 
+    NewMapPanel::applyServerFamily(cvState, ServerFamily::Crystal, &cv1525, nullptr);
+    require(cvState.format_profile.server_family == ServerFamily::Crystal &&
+                cvState.format_profile.compress_gzip &&
+                !cvState.format_profile.use_attribute_map &&
+                cvState.format_profile.usesSplitSpawns() &&
+                cvState.format_profile.zone_system_id == ZoneSystems::kCanary &&
+                cvState.format_profile.fluid_mapping == FluidMapping::Canary &&
+                cvState.items_major == 4u && cvState.items_minor == 4u,
+            "applyServerFamily(Crystal) must set GZIP=ON, AttrMap=OFF, Canary Zones, items 4.4");
+
     NewMapPanel::applyServerFamily(cvState, ServerFamily::Tfs, &cv1525, nullptr);
     require(cvState.format_profile.server_family == ServerFamily::Tfs &&
+                !cvState.format_profile.compress_gzip &&
                 !cvState.format_profile.use_attribute_map &&
                 !cvState.format_profile.usesSplitSpawns() &&
+                cvState.format_profile.zone_system_id.empty() &&
                 cvState.format_profile.fluid_mapping == FluidMapping::Tfs &&
                 cvState.items_major == 3u && cvState.items_minor == 57u,
             "applyServerFamily(Tfs) must switch profile & items defaults cleanly");
@@ -439,26 +451,12 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
                 peeked.zone_file == "synth-zones.xml" &&
                 peeked.house_file == "synth-house.xml",
             "peekSelectedMapInfo sidecar filenames mismatch");
-    require(peeked.server_family.has_value() &&
-                *peeked.server_family == ServerFamily::Canary,
-            "peekSelectedMapInfo must populate server_family=Canary");
-    require(peeked.use_attribute_map.has_value() && !(*peeked.use_attribute_map),
-            "GZIP Crystal-style V5 without attr 128 must set use_attribute_map=false");
     require(peeked.spawn_mode.has_value() &&
                 *peeked.spawn_mode == SpawnStorageMode::SplitMonsterNpc,
             "peekSelectedMapInfo must populate spawn_mode=SplitMonsterNpc");
-    require(peeked.zone_system_id == ZoneSystems::kCanary,
-            "peekSelectedMapInfo must populate zone_system_id=canary");
-    require(peeked.format_summary ==
-                "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones",
-            "peekSelectedMapInfo format_summary mismatch: " + peeked.format_summary);
-    require(SelectedMapPanel::formatSummary(peeked) ==
-                "Canary | OTBM v5 | GZIP | Split Spawns | Canary Zones",
-            "SelectedMapPanel::formatSummary mismatch: " +
-                SelectedMapPanel::formatSummary(peeked));
 
     // P0-08: TFS OTBM v3 with <spawns> sidecar + stray -npc.xml/-zones.xml must
-    // stay TFS / Unified / no zones in StartupController::peekSelectedMapInfo
+    // stay Unified in StartupController::peekSelectedMapInfo
     const fs::path tfsDir = tmp / "tfs_stray_sidecars";
     fs::create_directories(tfsDir);
     ChunkedMap tfsMap;
@@ -476,20 +474,15 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
     require(OtbmWriter::write(tfsPath, tfsMap, OtbmVersion::V3).success,
             "Failed to write TFS test map");
     const SelectedMapInfo tfsPeek = StartupController::peekSelectedMapInfo(tfsPath, registry);
-    require(tfsPeek.valid && tfsPeek.server_family == ServerFamily::Tfs &&
-                tfsPeek.spawn_mode == SpawnStorageMode::Unified &&
-                tfsPeek.zone_system_id.empty() &&
-                tfsPeek.use_attribute_map == false,
-            "P0-08: TFS map with stray Canary files must remain TFS/Unified/no-zones");
+    require(tfsPeek.valid && tfsPeek.spawn_mode == SpawnStorageMode::Unified,
+            "P0-08: TFS map with stray Canary files must remain Unified");
 
-    // SEC directory must populate Srv 3-axis summary fields
+    // SEC directory must populate valid is_sec flag
     const fs::path secDir = tmp / "sec_sample";
     fs::create_directories(secDir);
     const SelectedMapInfo secPeek = StartupController::peekSelectedMapInfo(secDir, registry);
-    require(secPeek.valid && secPeek.is_sec &&
-                secPeek.server_family == ServerFamily::Srv &&
-                secPeek.format_summary == "SRV | SEC",
-            "SEC peekSelectedMapInfo 3-axis fields mismatch");
+    require(secPeek.valid && secPeek.is_sec,
+            "SEC peekSelectedMapInfo must mark is_sec=true");
 
     // Verify StartupDialog::setDetectedFluidMapping propagates into NewMapDialog state
     NewMapDialog nmd;

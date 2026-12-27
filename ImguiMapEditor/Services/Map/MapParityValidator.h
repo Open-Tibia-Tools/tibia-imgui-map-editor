@@ -7,10 +7,8 @@
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Position.h"
 #include "Services/Map/MapParityTypes.h"
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -26,12 +24,12 @@ class HistoryManager;
 namespace MapEditor::Services {
 
 /**
- * Incremental server-format parity validator for ChunkedMap.
+ * Incremental server-format parity diagnostics scanner for ChunkedMap.
  *
  * Maintains a per-chunk cache (`ChunkParitySummary`) keyed by
  * (ChunkKey, chunk.getContentVersion(), format_rules_hash, catalog_epoch)
  * and ABA-safe map instance ID so rescanning unchanged chunks completes in
- * < 1 ms without rebuilding overlay indices on cache hits.
+ * < 1 ms. Runs only when explicitly invoked via Map -> Map Diagnostics...
  */
 class MapParityValidator {
 public:
@@ -61,7 +59,7 @@ public:
     return last_report_;
   }
 
-  // ========== Cached Overlay & Tile Queries (O(1), Zero Alloc) ==========
+  // ========== Cache State ==========
 
   [[nodiscard]] uint64_t getCachedMapInstanceId() const noexcept {
     return cached_map_instance_id_;
@@ -70,25 +68,6 @@ public:
   [[nodiscard]] size_t getCachedChunkCount() const noexcept {
     return chunk_cache_.size();
   }
-
-  [[nodiscard]] uint64_t getOverlayRebuildCount() const noexcept {
-    return overlay_rebuild_count_;
-  }
-
-  [[nodiscard]] bool hasTileMarkers() const noexcept {
-    return !tile_worst_severity_.empty();
-  }
-
-  [[nodiscard]] size_t getFloorMarkerCount(int16_t floor) const noexcept;
-
-  [[nodiscard]] std::optional<ParitySeverity>
-  getTileWorstSeverity(const Domain::Position &pos) const noexcept;
-
-  [[nodiscard]] std::span<const TileParityMarker>
-  getChunkTileMarkers(int32_t cx, int32_t cy, int16_t floor) const noexcept;
-
-  [[nodiscard]] std::span<const TileParityMarker>
-  getGlobalFloorMarkers(int16_t floor) const noexcept;
 
   void clearCache() noexcept;
 
@@ -121,18 +100,6 @@ public:
       Domain::FluidMapping from_mapping,
       Domain::FluidMapping to_mapping,
       Domain::History::HistoryManager *history = nullptr);
-
-  // ========== Pre-flight Format Change Analyzer ==========
-
-  [[nodiscard]] static FormatChangeAnalysis analyzeFormatChange(
-      const Domain::ChunkedMap &map,
-      const Domain::ItemDefinitionStore *catalog,
-      const Domain::MapFormatProfile &current_profile,
-      const Domain::MapFormatProfile &proposed_profile,
-      const Domain::ClientVersion *client_version = nullptr,
-      const Domain::MapFormatProfile *workspace_intent = nullptr,
-      uint32_t proposed_items_major = 0,
-      uint32_t proposed_items_minor = 0);
 
   [[nodiscard]] static uint64_t computeFormatRulesHash(
       const Domain::MapFormatProfile &profile,
@@ -168,7 +135,6 @@ private:
     uint64_t last_seen_scan_gen = 0;
 
     std::vector<ParityIssue> issues;
-    std::vector<TileParityMarker> tile_markers;
     std::vector<uint32_t> live_house_ids;
     std::vector<Domain::Position> spawn_positions;
   };
@@ -188,20 +154,12 @@ private:
       const Domain::EffectiveFormatRules &rules,
       std::vector<ParityIssue> &out_issues) const;
 
-  void rebuildOverlayIndices();
-
   uint64_t cached_map_instance_id_ = 0;
   uint64_t cached_format_rules_hash_ = 0;
   uint64_t cached_catalog_epoch_ = 0;
-  uint64_t cached_global_overlay_hash_ = 0;
   uint64_t scan_generation_ = 0;
-  uint64_t overlay_rebuild_count_ = 0;
 
   std::unordered_map<ChunkKey, ChunkParitySummary, ChunkKeyHash> chunk_cache_;
-  std::unordered_map<Domain::Position, ParitySeverity> tile_worst_severity_;
-  std::array<std::vector<TileParityMarker>, Domain::ChunkedMap::FLOOR_COUNT>
-      global_floor_markers_{};
-  std::array<size_t, Domain::ChunkedMap::FLOOR_COUNT> floor_marker_counts_{};
 
   ParityScanReport last_report_;
 };

@@ -129,7 +129,7 @@ void testThirdRectZoneSystemProof(const fs::path &root,
 
   // Save + auto-detect + round-trip via custom codec & sidecar
   const fs::path map_path = dir / "arena.otbm";
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
   require(saver.save(map_path, map).success, "MockRect save failed");
   require(fs::exists(dir / "arena-rectzones.txt"),
           "MockRect sidecar was not written");

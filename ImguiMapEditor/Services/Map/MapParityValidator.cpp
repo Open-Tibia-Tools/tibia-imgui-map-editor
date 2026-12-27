@@ -9,7 +9,6 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "Services/Map/MapCleanupService.h"
-#include "Services/Map/MapFormatChangeAnalyzer.h"
 #include "Services/Map/MapParityFixer.h"
 #include "Services/Map/MapParityRules.h"
 #include "Utils/AsciiStringUtils.h"
@@ -33,19 +32,6 @@ void hashMixU64(uint64_t &h, uint64_t value) noexcept {
 void hashMixString(uint64_t &h, std::string_view text) noexcept {
   hashMixU64(h, text.size());
   for (char c : text) hashMixU64(h, static_cast<uint8_t>(c));
-}
-
-[[nodiscard]] uint64_t
-computeGlobalOverlayHash(std::span<const ParityIssue> global_issues) noexcept {
-  uint64_t h = kFnvOffsetBasis;
-  for (const ParityIssue &issue : global_issues) {
-    if (!issue.position.has_value() || issue.severity == ParitySeverity::Info) {
-      continue;
-    }
-    hashMixU64(h, issue.position->pack());
-    hashMixU64(h, static_cast<uint64_t>(issue.severity));
-  }
-  return h;
 }
 
 [[nodiscard]] bool spawnHasAnyCreature(const Domain::ChunkedMap &map,
@@ -88,41 +74,6 @@ computeGlobalOverlayHash(std::span<const ParityIssue> global_issues) noexcept {
     if (found) return true;
   }
   return false;
-}
-
-void accumulateTileMarker(
-    std::vector<TileParityMarker> &markers,
-    std::unordered_map<Domain::Position, size_t> &pos_to_idx,
-    const Domain::Position &pos, ParitySeverity severity) {
-  auto [it, inserted] = pos_to_idx.emplace(pos, markers.size());
-  if (inserted) {
-    const bool is_err = (severity == ParitySeverity::Error);
-    markers.push_back(TileParityMarker{
-        .x = pos.x, .y = pos.y, .z = pos.z, .worst_severity = severity,
-        .error_count = static_cast<uint16_t>(is_err ? 1u : 0u),
-        .warning_count = static_cast<uint16_t>(is_err ? 0u : 1u)});
-    return;
-  }
-  TileParityMarker &marker = markers[it->second];
-  if (severity == ParitySeverity::Error) {
-    marker.worst_severity = ParitySeverity::Error;
-    if (marker.error_count < 0xFFFFu) marker.error_count++;
-  } else if (marker.warning_count < 0xFFFFu) {
-    marker.warning_count++;
-  }
-}
-
-void buildChunkTileMarkers(const std::vector<ParityIssue> &issues,
-                           std::vector<TileParityMarker> &out_markers) {
-  out_markers.clear();
-  if (issues.empty()) return;
-  std::unordered_map<Domain::Position, size_t> pos_to_idx;
-  for (const ParityIssue &issue : issues) {
-    if (issue.position.has_value() && issue.severity != ParitySeverity::Info) {
-      accumulateTileMarker(out_markers, pos_to_idx, *issue.position,
-                           issue.severity);
-    }
-  }
 }
 
 void emitIssue(std::vector<ParityIssue> &out, ParityRuleId rule,
@@ -303,43 +254,9 @@ void MapParityValidator::clearCache() noexcept {
   cached_map_instance_id_ = 0;
   cached_format_rules_hash_ = 0;
   cached_catalog_epoch_ = 0;
-  cached_global_overlay_hash_ = 0;
   scan_generation_ = 0;
-  overlay_rebuild_count_ = 0;
   chunk_cache_.clear();
-  tile_worst_severity_.clear();
-  for (auto &vec : global_floor_markers_) vec.clear();
-  floor_marker_counts_.fill(0u);
   last_report_ = ParityScanReport{};
-}
-
-size_t MapParityValidator::getFloorMarkerCount(int16_t floor) const noexcept {
-  return (floor >= Domain::ChunkedMap::FLOOR_MIN &&
-          floor <= Domain::ChunkedMap::FLOOR_MAX)
-             ? floor_marker_counts_[static_cast<size_t>(floor)]
-             : 0u;
-}
-
-std::optional<ParitySeverity>
-MapParityValidator::getTileWorstSeverity(const Domain::Position &pos) const noexcept {
-  const auto it = tile_worst_severity_.find(pos);
-  return it != tile_worst_severity_.end() ? std::optional(it->second) : std::nullopt;
-}
-
-std::span<const TileParityMarker> MapParityValidator::getChunkTileMarkers(
-    int32_t cx, int32_t cy, int16_t floor) const noexcept {
-  const auto it = chunk_cache_.find(ChunkKey{.cx = cx, .cy = cy, .floor = floor});
-  return it != chunk_cache_.end() ? std::span<const TileParityMarker>(it->second.tile_markers)
-                                  : std::span<const TileParityMarker>{};
-}
-
-std::span<const TileParityMarker>
-MapParityValidator::getGlobalFloorMarkers(int16_t floor) const noexcept {
-  return (floor >= Domain::ChunkedMap::FLOOR_MIN &&
-          floor <= Domain::ChunkedMap::FLOOR_MAX)
-             ? std::span<const TileParityMarker>(
-                   global_floor_markers_[static_cast<size_t>(floor)])
-             : std::span<const TileParityMarker>{};
 }
 
 void MapParityValidator::scanChunk(const Domain::Chunk &chunk, int16_t floor,
@@ -349,7 +266,6 @@ void MapParityValidator::scanChunk(const Domain::Chunk &chunk, int16_t floor,
                                    bool catalog_available,
                                    ChunkParitySummary &out) {
   out.issues.clear();
-  out.tile_markers.clear();
   out.live_house_ids.clear();
   out.spawn_positions.clear();
 
@@ -365,7 +281,6 @@ void MapParityValidator::scanChunk(const Domain::Chunk &chunk, int16_t floor,
   });
 
   out.live_house_ids.assign(chunk_houses.begin(), chunk_houses.end());
-  buildChunkTileMarkers(out.issues, out.tile_markers);
 }
 
 void MapParityValidator::appendGlobalAndEntityIssues(
@@ -408,48 +323,6 @@ void MapParityValidator::appendGlobalAndEntityIssues(
   }
 
   appendZoneIssues(map, profile, rules, out_issues);
-}
-
-void MapParityValidator::rebuildOverlayIndices() {
-  ++overlay_rebuild_count_;
-  tile_worst_severity_.clear();
-  for (auto &vec : global_floor_markers_) vec.clear();
-  floor_marker_counts_.fill(0u);
-
-  for (const auto &[key, summary] : chunk_cache_) {
-    if (key.floor >= Domain::ChunkedMap::FLOOR_MIN &&
-        key.floor <= Domain::ChunkedMap::FLOOR_MAX) {
-      floor_marker_counts_[static_cast<size_t>(key.floor)] += summary.tile_markers.size();
-    }
-    for (const TileParityMarker &marker : summary.tile_markers) {
-      const Domain::Position pos{marker.x, marker.y, marker.z};
-      auto [it, inserted] = tile_worst_severity_.emplace(pos, marker.worst_severity);
-      if (!inserted &&
-          static_cast<uint8_t>(marker.worst_severity) > static_cast<uint8_t>(it->second)) {
-        it->second = marker.worst_severity;
-      }
-    }
-  }
-
-  std::unordered_map<Domain::Position, size_t> global_marker_idx;
-  for (const ParityIssue &issue : last_report_.issues) {
-    if (!issue.position.has_value() || issue.severity == ParitySeverity::Info) continue;
-    const Domain::Position &pos = *issue.position;
-    if (pos.z < Domain::ChunkedMap::FLOOR_MIN || pos.z > Domain::ChunkedMap::FLOOR_MAX) {
-      continue;
-    }
-    auto [it, inserted] = tile_worst_severity_.emplace(pos, issue.severity);
-    const bool already_in_chunk =
-        !inserted && static_cast<uint8_t>(it->second) >= static_cast<uint8_t>(issue.severity);
-    if (!inserted && static_cast<uint8_t>(issue.severity) > static_cast<uint8_t>(it->second)) {
-      it->second = issue.severity;
-    }
-    if (already_in_chunk) continue;
-    auto &floor_vec = global_floor_markers_[static_cast<size_t>(pos.z)];
-    const size_t prev_count = floor_vec.size();
-    accumulateTileMarker(floor_vec, global_marker_idx, pos, issue.severity);
-    if (floor_vec.size() > prev_count) floor_marker_counts_[static_cast<size_t>(pos.z)]++;
-  }
 }
 
 const ParityScanReport &MapParityValidator::scan(
@@ -521,7 +394,6 @@ const ParityScanReport &MapParityValidator::scanWithRules(
 
   ParityScanReport report;
   appendGlobalAndEntityIssues(map, profile, rules, report.issues);
-  const uint64_t global_overlay_hash = computeGlobalOverlayHash(report.issues);
 
   for (const auto &[key, summary] : chunk_cache_) {
     (void)key;
@@ -545,13 +417,6 @@ const ParityScanReport &MapParityValidator::scanWithRules(
   report.stats = stats;
 
   last_report_ = std::move(report);
-  const bool need_overlay_rebuild =
-      first_scan_for_map || stats.chunks_rescanned > 0u ||
-      stats.chunks_purged > 0u || global_overlay_hash != cached_global_overlay_hash_;
-  if (need_overlay_rebuild) {
-    cached_global_overlay_hash_ = global_overlay_hash;
-    rebuildOverlayIndices();
-  }
   return last_report_;
 }
 
@@ -587,18 +452,6 @@ ParityFixResult MapParityValidator::remapFluidSubtypes(
     Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,
     Domain::History::HistoryManager *history) {
   return MapParityFixer::remapFluidSubtypes(map, catalog, from_mapping, to_mapping, history);
-}
-
-FormatChangeAnalysis MapParityValidator::analyzeFormatChange(
-    const Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
-    const Domain::MapFormatProfile &current_profile,
-    const Domain::MapFormatProfile &proposed_profile,
-    const Domain::ClientVersion *client_version,
-    const Domain::MapFormatProfile *workspace_intent,
-    uint32_t proposed_items_major, uint32_t proposed_items_minor) {
-  return MapFormatChangeAnalyzer::analyze(
-      map, catalog, current_profile, proposed_profile, client_version,
-      workspace_intent, proposed_items_major, proposed_items_minor);
 }
 
 } // namespace MapEditor::Services

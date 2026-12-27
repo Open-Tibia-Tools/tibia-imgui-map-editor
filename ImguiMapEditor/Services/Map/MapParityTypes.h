@@ -116,15 +116,6 @@ struct ParityIssue {
   bool can_auto_fix = false;
 };
 
-struct TileParityMarker {
-  int32_t x = 0;
-  int32_t y = 0;
-  int16_t z = 0;
-  ParitySeverity worst_severity = ParitySeverity::Warning;
-  uint16_t error_count = 0;
-  uint16_t warning_count = 0;
-};
-
 struct ParityScanStats {
   size_t chunks_total = 0;
   size_t chunks_rescanned = 0;
@@ -156,58 +147,6 @@ struct ParityFixResult {
   [[nodiscard]] bool anyChanged() const noexcept {
     return issues_fixed > 0u || items_modified > 0u || houses_removed > 0u ||
            map_properties_changed;
-  }
-};
-
-enum class FormatChangeImpactCategory : uint8_t {
-  AutoAdapted = 0,
-  LossyOnSave = 1,
-  RequiresConvertedCopy = 2,
-};
-
-struct FormatChangeImpact {
-  FormatChangeImpactCategory category = FormatChangeImpactCategory::AutoAdapted;
-  std::string code;
-  std::string message; // ASCII-safe summary for MapPropertiesPanel
-  size_t affected_count = 0;
-};
-
-struct FormatChangeAnalysis {
-  std::vector<FormatChangeImpact> auto_adapted;
-  std::vector<FormatChangeImpact> lossy_on_save;
-  std::vector<FormatChangeImpact> requires_converted_copy;
-
-  // Quantitative breakdown for Wave 4 UI controls and badges
-  size_t fluid_item_count = 0;
-  size_t lossy_desc_count = 0;
-  size_t lossy_podium_count = 0;
-  size_t lossy_tier_count = 0;
-  size_t lossy_duration_count = 0;
-  size_t lossy_custom_attr_count = 0;
-  size_t lossy_server_id_overflow_count = 0;
-  size_t lossy_tfs_zone_tile_count = 0;
-  size_t lossy_canary_zone_tile_count = 0;
-  size_t lossy_split_spawn_creature_count = 0;
-  size_t ambiguous_client_to_server_count = 0;
-  size_t catalog_ambiguous_client_id_count = 0;
-
-  bool id_space_changed = false;
-  bool workspace_tab_conflict = false;
-  bool header_items_upgraded = false;
-  bool gzip_changed = false;
-  bool otbm_version_changed = false;
-  bool fluid_mapping_changed = false;
-  bool spawn_mode_changed = false;
-
-  [[nodiscard]] bool hasBlockers() const noexcept {
-    return !requires_converted_copy.empty();
-  }
-  [[nodiscard]] bool hasWarnings() const noexcept {
-    return !lossy_on_save.empty();
-  }
-  [[nodiscard]] bool hasAnyImpact() const noexcept {
-    return !auto_adapted.empty() || !lossy_on_save.empty() ||
-           !requires_converted_copy.empty();
   }
 };
 

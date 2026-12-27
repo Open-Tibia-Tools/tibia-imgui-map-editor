@@ -404,6 +404,10 @@ void testSaveConvertedCopyRoundTrip() {
                                                   ServerFamily::Canary) ==
               OtbmConversionMode::ToClient,
           "TFS -> Canary must convert ServerId -> ClientId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Crystal) ==
+              OtbmConversionMode::ToClient,
+          "TFS -> Crystal must convert ServerId -> ClientId");
   require(MapSavingService::resolveConversionMode(ServerFamily::Srv,
                                                   ServerFamily::Canary) ==
               OtbmConversionMode::ToClient,
@@ -412,6 +416,18 @@ void testSaveConvertedCopyRoundTrip() {
                                                   ServerFamily::Tfs) ==
               OtbmConversionMode::ToServer,
           "Canary -> TFS must convert ClientId -> ServerId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Crystal,
+                                                  ServerFamily::Tfs) ==
+              OtbmConversionMode::ToServer,
+          "Crystal -> TFS must convert ClientId -> ServerId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Canary,
+                                                  ServerFamily::Crystal) ==
+              OtbmConversionMode::None,
+          "Canary -> Crystal shares client ID space and must NOT run ID conversion");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Crystal,
+                                                  ServerFamily::Canary) ==
+              OtbmConversionMode::None,
+          "Crystal -> Canary shares client ID space and must NOT run ID conversion");
   require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
                                                   ServerFamily::Tfs) ==
               OtbmConversionMode::None,

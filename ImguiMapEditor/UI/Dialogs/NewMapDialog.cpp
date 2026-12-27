@@ -35,7 +35,7 @@ void NewMapDialog::render() {
 
   const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
   const float default_w = std::max(Config::UI::NEW_MAP_DIALOG_W, 760.0f);
-  const float default_h = std::max(Config::UI::NEW_MAP_DIALOG_H, 430.0f);
+  const float default_h = std::max(Config::UI::NEW_MAP_DIALOG_H, 480.0f);
   ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(default_w, default_h), ImGuiCond_Appearing);
   ImGui::SetNextWindowSizeConstraints(

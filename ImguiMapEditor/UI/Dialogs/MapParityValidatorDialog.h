@@ -25,8 +25,6 @@ struct ParityValidatorViewModel {
   std::string map_name;
   std::string format_summary;
   const Services::ParityScanReport *report = nullptr;
-  bool show_parity_overlay = true;
-  bool pre_save_gate_open = false;
 };
 
 struct ParityValidatorCallbacks {
@@ -34,7 +32,6 @@ struct ParityValidatorCallbacks {
   std::function<void(uint32_t issue_id)> on_fix_issue;
   std::function<void()> on_fix_all_safe;
   std::function<void(const Domain::Position &)> on_jump_to_pos;
-  std::function<void(bool enabled)> on_toggle_parity_overlay;
   std::function<void()> on_close;
 };
 
@@ -85,13 +82,11 @@ private:
     bool fix_all_safe = false;
     bool rescan = false;
     bool close_requested = false;
-    std::optional<bool> toggle_overlay;
   };
 
   void rebuildFilteredIndices(const Services::ParityScanReport *report);
   void sortFilteredIndices(const Services::ParityScanReport &report);
-  void renderTopBar(const ParityValidatorViewModel &view,
-                    PendingActions &pending);
+  void renderTopBar(const ParityValidatorViewModel &view);
   void renderFilterBar(const ParityValidatorViewModel &view);
   void renderResultsTable(const ParityValidatorViewModel &view, float height,
                           PendingActions &pending);

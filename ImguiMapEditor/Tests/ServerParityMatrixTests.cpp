@@ -161,7 +161,7 @@ void testTfsPre800AndCrossFamilyClientGuard(const fs::path &root,
   pod->setTier(2u);
   t->addItemDirect(std::move(pod));
 
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
   const fs::path p_mut = root / "tfs792_mut.otbm";
   const auto r_mut = saver.save(p_mut, map, nullptr, &cv792);
   require(r_mut.success && r_mut.diagnostics.omitted_incompatible_item_attrs >= 3u,
@@ -215,7 +215,7 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
   const auto codecs = ZoneCodecRegistry::createDefault();
   const ClientVersion cv860 = makeCv(1, 860, "8.60", 20, 3, ItemDataSource::OTB);
   const ClientVersion cv1098 = makeCv(2, 1098, "10.98", 57, 3, ItemDataSource::OTB);
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
 
   // 2A) TFS 8.60 (3.20)
   {
@@ -340,7 +340,7 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
       makeCv(3, 1525, "15.25", 4, 4, ItemDataSource::Protobuf);
   const ClientVersion cvCrystal =
       makeCv(4, 1530, "15.30", 4, 4, ItemDataSource::Protobuf);
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
 
   for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V5, OtbmVersion::V6}) {
     ChunkedMap m;
@@ -425,13 +425,11 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
             "Canary MapFormatDetector mismatch");
   }
 
-  // 3B) Crystal (use_attribute_map=false, GZIP 1F 8B, strict 9-attr allowlist)
+  // 3B) Crystal (ServerFamily::Crystal: use_attribute_map=false, GZIP 1F 8B, strict 9-attr allowlist)
   {
     ChunkedMap m;
     m.createNew(64, 64, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4, "CrystalStrict");
-    MapFormatProfile prof = resolveDefaultMapFormatProfile(cvCrystal);
-    prof.compress_gzip = true;
-    prof.use_attribute_map = false;
+    MapFormatProfile prof = resolveDefaultProfileForFamily(ServerFamily::Crystal);
     m.setFormatProfile(prof);
 
     auto cz = std::make_unique<CanaryZoneStore>();
@@ -482,11 +480,11 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
     det_in.has_attribute_map_scan = true;
     det_in.client_data_source = ItemDataSource::Protobuf;
     const auto det = MapFormatDetector::detect(det_in, codecs);
-    require(det.server_family == ServerFamily::Canary && det.compress_gzip &&
+    require(det.server_family == ServerFamily::Crystal && det.compress_gzip &&
                 !det.use_attribute_map &&
                 det.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
                 det.zone_system_id == ZoneSystems::kCanary,
-            "Crystal MapFormatDetector must detect Canary + GZIP + use_attribute_map=false");
+            "Crystal MapFormatDetector must detect Crystal + GZIP + use_attribute_map=false");
   }
 }
 
@@ -528,7 +526,7 @@ void testSrvV1EndToEnd(const fs::path &root, const ItemDefinitionStore &store) {
               rep.issues[0].rule == ParityRuleId::OtbmV1Deprecated,
           "SRV V1 must emit only OtbmV1Deprecated Warning and 0 Errors");
 
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
   const fs::path out = root / "matrix_srv_v1.otbm";
   const auto sres = saver.save(out, m, nullptr, &cvSrv);
   require(sres.success && sres.diagnostics.warnings_v1_inline_count == 0u &&

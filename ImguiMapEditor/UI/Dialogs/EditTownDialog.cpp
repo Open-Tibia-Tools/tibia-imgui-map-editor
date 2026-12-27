@@ -347,7 +347,6 @@ void EditTownDialog::renderFormFields(
       editId_ = *parsed;
     }
   }
-  Utils::SetTooltipOnHover("Unsigned 32-bit Town ID (1 - 4294967295)");
 
   const int maxX =
       map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
@@ -416,7 +415,7 @@ bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
   } else if (idOutOfRange) {
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION
-                       " Town ID must be between 1 and 4294967295.");
+                       " Town ID must be a positive number.");
   } else if (idTaken) {
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION

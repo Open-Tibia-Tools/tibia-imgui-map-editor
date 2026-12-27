@@ -5,7 +5,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
@@ -37,9 +36,6 @@ public:
   AppSettings &getAppSettings();
   const AppSettings &getAppSettings() const;
 
-  OtbmSettings &getOtbmSettings();
-  const OtbmSettings &getOtbmSettings() const;
-
   Domain::SelectionSettings &getSelectionSettings();
   const Domain::SelectionSettings &getSelectionSettings() const;
 
@@ -61,7 +57,6 @@ private:
 
   ViewSettings view_settings_;
   AppSettings app_settings_;
-  OtbmSettings otbm_settings_;
   Domain::SelectionSettings selection_settings_;
   HotkeyRegistry hotkey_registry_;
   TechnicalItemRegistry technical_items_;

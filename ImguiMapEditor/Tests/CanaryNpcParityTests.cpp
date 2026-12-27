@@ -17,7 +17,6 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/CanaryNpcParityCases.h"
@@ -81,9 +80,7 @@ void testTownCameraCenterParity(const fs::path &root) {
   ViewSettings view_settings;
   BrushRegistry brushes;
   TilesetService tilesets(brushes);
-  OtbmSettings otbm_settings;
-  MapLoadingService loader(versions, view_settings, brushes, tilesets,
-                           otbm_settings);
+  MapLoadingService loader(versions, view_settings, brushes, tilesets);
 
   ClientDataService client_data;
   populateMinimalGround(client_data, 100);
@@ -532,9 +529,7 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
     tilesets.setClientDataService(&cd);
-    OtbmSettings otbm_settings;
-    MapLoadingService loader(versions, view_settings, brushes, tilesets,
-                             otbm_settings);
+    MapLoadingService loader(versions, view_settings, brushes, tilesets);
 
     const auto loaded =
         loader.loadMapWithExistingClientData(otbm, &cd, nullptr);

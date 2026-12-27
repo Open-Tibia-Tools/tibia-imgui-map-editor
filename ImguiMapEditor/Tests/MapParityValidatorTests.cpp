@@ -15,12 +15,9 @@
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
-#include "Presentation/Overlays/OverlayManager.h"
-#include "Presentation/Overlays/ParityWarningOverlay.h"
 #include "Services/ConfigService.h"
 #include "Services/Map/MapParityValidator.h"
 #include "Services/ViewSettings.h"
-#include "Tests/TestImGuiHarness.h"
 
 #include <cstdint>
 #include <iostream>
@@ -34,7 +31,6 @@ namespace {
 using namespace MapEditor;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
-using namespace MapEditor::Presentation;
 using namespace MapEditor::Services;
 
 void require(bool cond, const std::string &msg) {
@@ -97,32 +93,6 @@ ClientVersion makeClient(uint32_t id, uint32_t ver, const char *name,
   cv.setOtbMajor(otb_major);
   return cv;
 }
-
-class FakeCamera final : public ICoordinateTransformer {
-public:
-  float zoom = 1.0f;
-  int floor = 7;
-  glm::vec2 vp_pos{0.0f, 0.0f};
-  glm::vec2 vp_size{640.0f, 480.0f};
-  glm::vec2 cam_pos{0.0f, 0.0f};
-
-  Position screenToTile(const glm::vec2 &p) const override {
-    const float px = Config::Rendering::TILE_SIZE * zoom;
-    return Position{static_cast<int32_t>((p.x - vp_pos.x) / px + cam_pos.x),
-                    static_cast<int32_t>((p.y - vp_pos.y) / px + cam_pos.y),
-                    static_cast<int16_t>(floor)};
-  }
-  glm::vec2 tileToScreen(const Position &t) const override {
-    const float px = Config::Rendering::TILE_SIZE * zoom;
-    return {vp_pos.x + (static_cast<float>(t.x) - cam_pos.x) * px,
-            vp_pos.y + (static_cast<float>(t.y) - cam_pos.y) * px};
-  }
-  glm::vec2 getCameraPosition() const override { return cam_pos; }
-  float getZoom() const override { return zoom; }
-  int getCurrentFloor() const override { return floor; }
-  glm::vec2 getViewportPos() const override { return vp_pos; }
-  glm::vec2 getViewportSize() const override { return vp_size; }
-};
 
 void testIncrementalChunkCacheAndPurge() {
   const ItemDefinitionStore catalog = buildTestCatalog();
@@ -534,77 +504,11 @@ void testFixAllSafeAndHistoryUndoRedo() {
   }
 }
 
-void testAnalyzeFormatChangeAndFluidRemapUndoRedo() {
+void testFluidRemapUndoRedoAndViewSettings() {
   const ItemDefinitionStore catalog = buildTestCatalog();
-  const ClientVersion canary_cv = makeClient(3, 1525, "15.25", 4, 4, ItemDataSource::Protobuf);
   const ClientVersion tfs_cv = makeClient(1, 1098, "10.98", 57, 3, ItemDataSource::OTB);
 
-  // 1) Canary AttrMap ON -> OFF + GZIP + items 0.0 -> 4.4 + disabling Canary zones
-  {
-    ChunkedMap map;
-    map.createNew(64, 64, 1525);
-    MapFormatProfile cur = resolveDefaultMapFormatProfile(canary_cv);
-    cur.use_attribute_map = true;
-    map.setFormatProfile(cur);
-    auto ver = map.getVersion();
-    ver.items_major_version = 0; ver.items_minor_version = 0;
-    map.setVersion(ver);
-
-    Tile *t = placeGround(map, catalog, {5, 5, 7});
-    auto it = std::make_unique<Item>(70000);
-    it->setDescription("Canary AttrMap desc");
-    it->setTier(4);
-    PodiumData pod;
-    pod.look_type = 128;
-    it->setPodiumData(pod);
-    it->setGenericAttribute("quest_tag", std::string{"abc"});
-    t->addItemDirect(std::move(it));
-
-    auto cz = std::make_unique<CanaryZoneStore>();
-    cz->addZone(1, "BossRoom");
-    cz->addZoneId({5, 5, 7}, 1);
-    cz->addZoneId({6, 5, 7}, 1);
-    map.setZoneStore(std::move(cz));
-
-    MapFormatProfile proposed = cur;
-    proposed.use_attribute_map = false;
-    proposed.compress_gzip = true;
-    proposed.zone_system_id.clear();
-
-    const FormatChangeAnalysis a = MapParityValidator::analyzeFormatChange(
-        map, &catalog, cur, proposed, &canary_cv, nullptr, 4u, 4u);
-    require(!a.hasBlockers() && a.gzip_changed && a.header_items_upgraded &&
-                a.lossy_desc_count == 1u && a.lossy_podium_count == 1u &&
-                a.lossy_tier_count == 1u && a.lossy_custom_attr_count == 1u &&
-                a.lossy_server_id_overflow_count == 1u &&
-                a.lossy_canary_zone_tile_count == 2u,
-            "Canary AttrMap ON -> OFF analysis counts mismatch");
-  }
-
-  // 2) Canary -> TFS ID space change + ambiguous catalog count + workspace conflict + GZIP on TFS
-  {
-    ChunkedMap map;
-    map.createNew(64, 64, 1525);
-    MapFormatProfile canary_prof = resolveDefaultMapFormatProfile(canary_cv);
-    map.setFormatProfile(canary_prof);
-
-    Tile *t = placeGround(map, catalog, {4, 4, 7});
-    t->addItemDirect(std::make_unique<Item>(500));
-    t->addItemDirect(std::make_unique<Item>(500));
-
-    MapFormatProfile tfs_prof = resolveDefaultMapFormatProfile(tfs_cv);
-    tfs_prof.compress_gzip = true;
-
-    const FormatChangeAnalysis a = MapParityValidator::analyzeFormatChange(
-        map, &catalog, canary_prof, tfs_prof, &tfs_cv, &canary_prof);
-    require(a.hasBlockers() && a.id_space_changed &&
-                a.ambiguous_client_to_server_count == 2u &&
-                a.catalog_ambiguous_client_id_count == 1u &&
-                a.workspace_tab_conflict && a.hasWarnings(),
-            "Canary -> TFS analysis blockers/warnings mismatch");
-  }
-
-  // 3) Fluid mapping TFS -> Canary + undoable remapFluidSubtypes()
+  // Fluid mapping TFS -> Canary + undoable remapFluidSubtypes()
   {
     ChunkedMap map;
     map.createNew(64, 64, 1098);
@@ -617,13 +521,6 @@ void testAnalyzeFormatChangeAndFluidRemapUndoRedo() {
     auto bag = std::make_unique<Item>(205);
     bag->addContainerItem(std::make_unique<Item>(209, LIQUID_SLIME));
     t->addItemDirect(std::move(bag));
-
-    MapFormatProfile proposed = tfs_prof;
-    proposed.fluid_mapping = FluidMapping::Canary;
-    const FormatChangeAnalysis a = MapParityValidator::analyzeFormatChange(
-        map, &catalog, tfs_prof, proposed, &tfs_cv);
-    require(a.fluid_mapping_changed && a.fluid_item_count == 2u,
-            "Expected 2 remappable fluid items");
 
     HistoryManager history;
     const ParityFixResult remapped = MapParityValidator::remapFluidSubtypes(
@@ -643,90 +540,18 @@ void testAnalyzeFormatChangeAndFluidRemapUndoRedo() {
                 t->getItem(2)->getContainerItems()[0]->getSubtype() == SequentialFluids::kSlime,
             "Fluid remap redo failed");
   }
-}
 
-void testViewSettingsAndParityWarningOverlay() {
   ViewSettings vs;
-  require(vs.show_parity_warnings && vs.use_wall_hook_fallback,
-          "ViewSettings parity toggles must default true");
+  require(vs.use_wall_hook_fallback,
+          "ViewSettings::use_wall_hook_fallback must default true");
 
   ConfigService cfg;
-  vs.show_parity_warnings = false;
   vs.use_wall_hook_fallback = false;
   vs.saveToConfig(cfg);
   ViewSettings loaded;
   loaded.loadFromConfig(cfg);
-  require(!loaded.show_parity_warnings && !loaded.use_wall_hook_fallback,
+  require(!loaded.use_wall_hook_fallback,
           "ViewSettings persistence failed");
-
-  TestHarness::ScopedHeadlessImGui imgui;
-  const ItemDefinitionStore catalog = buildTestCatalog();
-  const ClientVersion tfs_cv = makeClient(1, 1098, "10.98", 57, 3, ItemDataSource::OTB);
-
-  ChunkedMap map;
-  map.createNew(128, 128, 1098);
-  map.setFormatProfile(resolveDefaultMapFormatProfile(tfs_cv));
-
-  placeGround(map, catalog, {2, 2, 7})->addItemDirect(std::make_unique<Item>(204)); // Error
-  Tile *warn_t = placeGround(map, catalog, {4, 2, 7});
-  for (int i = 0; i < 10; ++i) warn_t->addItemDirect(std::make_unique<Item>(201));  // Warning
-  placeGround(map, catalog, {6, 2, 7})->setSpawn(std::make_unique<Spawn>(Position{6, 2, 7}, 1)); // Info
-  placeGround(map, catalog, {2, 2, 6})->addItemDirect(std::make_unique<Item>(204)); // Floor 6
-  placeGround(map, catalog, {100, 100, 7})->addItemDirect(std::make_unique<Item>(204)); // Offscreen
-
-  MapParityValidator validator;
-  const ParityScanReport &rep = validator.scan(map, &catalog, 1u, &tfs_cv);
-  require(rep.error_count == 3u && rep.warning_count == 1u && rep.info_count == 1u,
-          "Unexpected counts for overlay test map");
-  require(validator.getTileWorstSeverity({2, 2, 7}) == ParitySeverity::Error &&
-              validator.getTileWorstSeverity({4, 2, 7}) == ParitySeverity::Warning &&
-              !validator.getTileWorstSeverity({6, 2, 7}).has_value(),
-          "Tile severity lookup mismatch");
-
-  FakeCamera cam;
-  ParityWarningOverlay overlay;
-  overlay.setValidator(&validator);
-
-  TestHarness::runImGuiFrame([&]() {
-    ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    const int vtx_before = dl->VtxBuffer.Size;
-    overlay.render(dl, cam, &map, 7, true);
-    require(overlay.getLastRenderedMarkerCount() == 2u && dl->VtxBuffer.Size > vtx_before,
-            "Floor 7 viewport must draw exactly 2 markers");
-    cam.zoom = 0.2f;
-    overlay.render(dl, cam, &map, 7, true);
-    require(overlay.getLastRenderedMarkerCount() == 2u, "Low-zoom LOD must render 2 markers");
-    cam.zoom = 0.4f;
-    overlay.render(dl, cam, &map, 7, true);
-    require(overlay.getLastRenderedMarkerCount() == 2u, "Medium-zoom LOD must render 2 markers");
-    cam.zoom = 1.0f;
-    overlay.render(dl, cam, &map, 7, false);
-    require(overlay.getLastRenderedMarkerCount() == 0u, "Disabled toggle must draw 0");
-    cam.floor = 6;
-    overlay.render(dl, cam, &map, 6, true);
-    require(overlay.getLastRenderedMarkerCount() == 1u, "Floor 6 must draw 1 marker");
-    ChunkedMap other_map;
-    other_map.createNew(32, 32, 1098);
-    overlay.render(dl, cam, &other_map, 6, true);
-    require(overlay.getLastRenderedMarkerCount() == 0u, "Mismatched map must draw 0");
-  });
-
-  OverlayManager mgr;
-  mgr.setParityValidator(&validator);
-  require(mgr.getParityValidator() == &validator, "OverlayManager validator binding failed");
-  TestHarness::runImGuiFrame([&]() {
-    cam.floor = 7;
-    ViewSettings rvs;
-    rvs.show_grid = rvs.show_special_tiles = rvs.show_houses = false;
-    rvs.highlight_locked_doors = rvs.show_zones = rvs.show_missing_ground = false;
-    rvs.show_creatures = false;
-    rvs.show_parity_warnings = true;
-    ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    const int vtx_before = dl->VtxBuffer.Size;
-    UI::WorldOverlayRequest req{.drawList = dl, .camera = &cam, .map = &map, .viewSettings = &rvs};
-    mgr.renderWorldOverlays(req);
-    require(dl->VtxBuffer.Size > vtx_before, "OverlayManager must render ParityWarningOverlay");
-  });
 }
 } // namespace
 #include "Tests/MapParityValidatorExtraCases.h"
@@ -736,8 +561,7 @@ int main() {
     testCanaryParityRulesAndAttributeMapSafety();
     testTfsParityRules();
     testFixAllSafeAndHistoryUndoRedo();
-    testAnalyzeFormatChangeAndFluidRemapUndoRedo();
-    testViewSettingsAndParityWarningOverlay();
+    testFluidRemapUndoRedoAndViewSettings();
     MapParityValidatorExtraCases::runAll();
     std::cout << "MapParityValidatorTests: ALL PASSED\n";
     return 0;

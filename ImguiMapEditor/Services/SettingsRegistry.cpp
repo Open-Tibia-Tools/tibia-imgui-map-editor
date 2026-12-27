@@ -110,8 +110,6 @@ bool SettingsRegistry::load() {
 
   app_settings_.loadFromConfig(*config_service_);
 
-  otbm_settings_.loadFromConfig(*config_service_);
-
   technical_items_.loadFromConfig(*config_service_);
 
   hotkey_registry_ = HotkeyRegistry::loadOrCreateDefaults();
@@ -133,8 +131,6 @@ void SettingsRegistry::save() {
   saveSelectionSettings(*config_service_, selection_settings_);
 
   app_settings_.saveToConfig(*config_service_);
-
-  otbm_settings_.saveToConfig(*config_service_);
 
   technical_items_.saveToConfig(*config_service_);
 
@@ -168,11 +164,6 @@ const ViewSettings &SettingsRegistry::getViewSettings() const {
 AppSettings &SettingsRegistry::getAppSettings() { return app_settings_; }
 const AppSettings &SettingsRegistry::getAppSettings() const {
   return app_settings_;
-}
-
-OtbmSettings &SettingsRegistry::getOtbmSettings() { return otbm_settings_; }
-const OtbmSettings &SettingsRegistry::getOtbmSettings() const {
-  return otbm_settings_;
 }
 
 Domain::SelectionSettings &SettingsRegistry::getSelectionSettings() {

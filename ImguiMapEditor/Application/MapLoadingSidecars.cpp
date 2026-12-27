@@ -376,29 +376,14 @@ void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
       {stem + "-waypoint.xml", stem + "-waypoints.xml"},
       warnings, "waypoint");
 
-  if (otbm_settings_.waypoint_read == Domain::OtbmReadSource::Otbm) {
-    if (map.getWaypoints().empty() && !wp_res.path.empty()) {
-      if (wp_res.used_fallback && map.getWaypointFile().empty()) {
-        map.setWaypointFile(wp_res.relative_name);
-      }
-      auto result = IO::WaypointXmlReader::read(wp_res.path, map);
-      if (!result.success) {
-        const std::string msg =
-            std::format("XML waypoint fallback failed for '{}': {}",
-                        Utils::fromUtf8Path(wp_res.path), result.error);
-        spdlog::warn("{}", msg);
-        warnings.push_back(msg);
-      }
-    }
-  } else if (!wp_res.path.empty()) {
+  if (map.getWaypoints().empty() && !wp_res.path.empty()) {
     if (wp_res.used_fallback && map.getWaypointFile().empty()) {
       map.setWaypointFile(wp_res.relative_name);
     }
-    map.clearWaypoints();
     auto result = IO::WaypointXmlReader::read(wp_res.path, map);
     if (!result.success) {
       const std::string msg =
-          std::format("XML waypoint load failed for '{}': {}",
+          std::format("XML waypoint fallback failed for '{}': {}",
                       Utils::fromUtf8Path(wp_res.path), result.error);
       spdlog::warn("{}", msg);
       warnings.push_back(msg);

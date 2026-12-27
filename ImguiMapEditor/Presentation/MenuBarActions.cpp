@@ -370,7 +370,6 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_INVALID_TILES", &view_settings_.show_invalid_tiles);
     bindToggle("SHOW_INVALID_ZONES", &view_settings_.show_invalid_zones);
     bindToggle("SHOW_MISSING_GROUND", &view_settings_.show_missing_ground);
-    bindToggle("SHOW_PARITY_WARNINGS", &view_settings_.show_parity_warnings);
     auto hasZoneSystem = [this]() {
         auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
         return s && s->getMap() && s->getMap()->getFormatProfile().hasZones();

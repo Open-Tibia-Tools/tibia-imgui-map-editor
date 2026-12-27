@@ -130,11 +130,9 @@ MapLoadingService::MapLoadingService(Services::ClientVersionRegistry &version_re
                                      Services::ViewSettings &view_settings,
                                      ::MapEditor::Brushes::BrushRegistry &brush_registry,
                                      Services::TilesetService &tileset_service,
-                                     const Services::OtbmSettings &otbm_settings,
                                      const IO::ZoneCodecRegistry *zone_codecs)
     : version_registry_(version_registry), view_settings_(view_settings),
       brush_registry_(brush_registry), tileset_service_(tileset_service),
-      otbm_settings_(otbm_settings),
       owned_zone_codecs_(
           zone_codecs
               ? nullptr

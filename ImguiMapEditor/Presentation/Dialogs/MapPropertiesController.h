@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Domain/ClientVersionTypes.h"
 #include "Domain/FluidColorMap.h"
 #include "Domain/MapFormatProfile.h"
 #include <cstdint>
@@ -40,7 +39,7 @@ namespace Presentation {
  * Binds open edits to SessionID so tab switches, closes, or map reloads can
  * never apply metadata to the wrong map, queries live ClientVersion and item
  * catalog providers on every frame/commit to prevent UAF on client reload,
- * drives live FormatChangeAnalysis pre-flight feedback, and commits via
+ * performs zero tile/chunk scans on open or edit, and commits via
  * MapPropertyService + optional undoable fluid subtype remapping.
  */
 class MapPropertiesController {
@@ -112,25 +111,6 @@ public:
   }
 
 private:
-  struct AnalysisKey {
-    uint64_t map_instance_id = 0;
-    uint32_t map_revision = 0;
-    uint64_t catalog_epoch = 0;
-    bool has_catalog = false;
-    bool has_client_version = false;
-    uint32_t client_version_index = 0;
-    uint32_t client_version_number = 0;
-    Domain::ItemDataSource client_data_source = Domain::ItemDataSource::OTB;
-    uint32_t client_otb_major = 0;
-    uint32_t client_otb_minor = 0;
-    bool workspace_locked = false;
-    Domain::MapFormatProfile proposed_profile{};
-    uint32_t proposed_items_major = 0;
-    uint32_t proposed_items_minor = 0;
-
-    [[nodiscard]] bool operator==(const AnalysisKey &) const = default;
-  };
-
   [[nodiscard]] const Domain::ClientVersion *resolveClientVersion(
       const Domain::ChunkedMap &map,
       const Domain::ClientVersion *transient_client_version = nullptr)
@@ -143,18 +123,16 @@ private:
       const Services::ClientDataService *client_data) const;
   [[nodiscard]] bool isWorkspaceIntentLocked() const;
 
-  void refreshAnalysisIfNeeded(
+  void syncFormatContext(
       UI::MapPropertiesDialog &dialog, const Domain::ChunkedMap &map,
-      const CatalogSnapshot &catalog_snap,
       const Services::ClientDataService *live_client_data,
-      const Domain::ClientVersion *transient_client_version = nullptr);
+      const Domain::ClientVersion *transient_client_version = nullptr) const;
   void commitEdit(const ProcessContext &ctx, bool close_after_commit);
 
   bool open_ = false;
   SessionID session_id_ = 0;
   UI::MapPropertiesDialog *active_dialog_ = nullptr;
   const Services::ClientVersionRegistry *versions_ = nullptr;
-  std::optional<AnalysisKey> last_analysis_key_;
 
   SaveConvertedCopyCallback on_save_converted_copy_;
   DetectedFluidMappingProvider detected_fluid_mapping_provider_;

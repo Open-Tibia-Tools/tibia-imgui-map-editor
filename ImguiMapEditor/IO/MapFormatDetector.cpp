@@ -111,7 +111,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
   // ExtSpawnNpcFile locks Unified and forbids disk probing for stray -npc.xml.
   const bool family_forbids_disk =
       input.server_family_hint.has_value() &&
-      *input.server_family_hint != Domain::ServerFamily::Canary;
+      !Domain::isProtobufServerFamily(*input.server_family_hint);
   const bool locked_tfs_unified =
       !is_v5_or_v6 && has_safe_spawn && header_spawn_xml_root == "spawns";
   const bool can_probe_split_disk =
@@ -119,7 +119,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
       !locked_tfs_unified &&
       (is_v5_or_v6 ||
        (input.server_family_hint.has_value() &&
-        *input.server_family_hint == Domain::ServerFamily::Canary));
+        Domain::isProtobufServerFamily(*input.server_family_hint)));
 
   if (can_probe_split_disk && hasCanarySplitSidecarOnDisk(dir, stem)) {
     return Domain::SpawnStorageMode::SplitMonsterNpc;
@@ -262,7 +262,7 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
   out.compress_gzip = inferred.compress_gzip;
   out.use_attribute_map = inferred.use_attribute_map;
   out.disk_probing_forbidden =
-      (out.server_family != Domain::ServerFamily::Canary);
+      !Domain::isProtobufServerFamily(out.server_family);
   out.fluid_mapping = input.detected_fluid_mapping.value_or(
       Domain::defaultFluidForFamily(out.server_family));
 

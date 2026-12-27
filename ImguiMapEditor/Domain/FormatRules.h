@@ -196,8 +196,18 @@ struct MapSummaryOptions {
 };
 
 // Pure stateless domain resolvers (3-axis model: ServerFamily x ClientVersion x MapFormatProfile)
+[[nodiscard]] constexpr bool
+isProtobufServerFamily(ServerFamily family) noexcept {
+  return family == ServerFamily::Canary || family == ServerFamily::Crystal;
+}
+[[nodiscard]] constexpr bool
+familyUsesClientIds(ServerFamily family) noexcept {
+  return isProtobufServerFamily(family);
+}
 [[nodiscard]] ServerFamily inferServerFamily(ItemDataSource source) noexcept;
 [[nodiscard]] FluidMapping defaultFluidForFamily(ServerFamily family) noexcept;
+[[nodiscard]] MapFormatProfile
+resolveDefaultProfileForFamily(ServerFamily family) noexcept;
 [[nodiscard]] std::string_view serverFamilyDisplayName(ServerFamily family) noexcept;
 [[nodiscard]] std::string_view fluidMappingDisplayName(FluidMapping mapping) noexcept;
 [[nodiscard]] std::string_view spawnModeDisplayName(SpawnStorageMode mode) noexcept;

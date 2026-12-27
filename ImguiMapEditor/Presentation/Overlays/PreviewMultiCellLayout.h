@@ -41,14 +41,8 @@ template <typename SlotT> struct PreviewMultiCellScratch {
         detected.has_value()) {
       return *detected;
     }
-    switch (Domain::inferServerFamily(clientData->getDataSource())) {
-    case Domain::ServerFamily::Canary:
-      return Domain::FluidMapping::Canary;
-    case Domain::ServerFamily::Srv:
-      return Domain::FluidMapping::Srv;
-    case Domain::ServerFamily::Tfs:
-      return Domain::FluidMapping::Tfs;
-    }
+    return Domain::defaultFluidForFamily(
+        Domain::inferServerFamily(clientData->getDataSource()));
   }
   return Domain::FluidMapping::Tfs;
 }

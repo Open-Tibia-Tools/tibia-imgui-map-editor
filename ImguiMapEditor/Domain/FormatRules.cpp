@@ -8,15 +8,11 @@ namespace {
 [[nodiscard]] MapFormatProfile
 buildDefaultProfile(ItemDataSource source,
                     std::span<const uint32_t> supported_versions) noexcept {
-  MapFormatProfile profile;
   const ServerFamily family = inferServerFamily(source);
-  profile.server_family = family;
+  MapFormatProfile profile = resolveDefaultProfileForFamily(family);
   profile.source = FormatDetectionSource::InferredFromClient;
-  profile.container_format = MapContainerFormat::Otbm;
-  profile.compress_gzip = false;
-  profile.fluid_mapping = defaultFluidForFamily(family);
 
-  if (family == ServerFamily::Canary) {
+  if (isProtobufServerFamily(family)) {
     const bool has_v5 =
         std::find(supported_versions.begin(), supported_versions.end(),
                   toRawOtbmVersion(OtbmVersion::V5)) !=
@@ -28,20 +24,12 @@ buildDefaultProfile(ItemDataSource source,
     } else {
       profile.otbm_version = OtbmVersion::V5;
     }
-    profile.use_attribute_map = true;
-    profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
-    profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
-    profile.zone_system_id = std::string(ZoneSystems::kCanary);
     return profile;
   }
 
   profile.otbm_version = !supported_versions.empty()
                              ? otbmVersionFromRaw(supported_versions.front())
                              : OtbmVersion::V3;
-  profile.use_attribute_map = false;
-  profile.spawn_mode = SpawnStorageMode::Unified;
-  profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
-  profile.zone_system_id.clear();
   return profile;
 }
 
@@ -153,9 +141,9 @@ void populateTfsRules(EffectiveFormatRules &rules,
   rules.hides_zero_client_id_items = false;
 }
 
-void populateCanaryRules(EffectiveFormatRules &rules,
-                         const MapFormatProfile &map_profile) noexcept {
-  rules.server_family = ServerFamily::Canary;
+void populateProtobufFamilyRules(EffectiveFormatRules &rules,
+                                 const MapFormatProfile &map_profile) noexcept {
+  rules.server_family = map_profile.server_family;
   rules.item_def_precedence = ItemDefPrecedence::CanaryProtobuf;
   rules.fluid_mapping = map_profile.fluid_mapping;
 
@@ -364,6 +352,7 @@ ServerFamily inferServerFamily(ItemDataSource source) noexcept {
 FluidMapping defaultFluidForFamily(ServerFamily family) noexcept {
   switch (family) {
   case ServerFamily::Canary:
+  case ServerFamily::Crystal:
     return FluidMapping::Canary;
   case ServerFamily::Srv:
     return FluidMapping::Srv;
@@ -373,12 +362,52 @@ FluidMapping defaultFluidForFamily(ServerFamily family) noexcept {
   return FluidMapping::Tfs;
 }
 
+MapFormatProfile
+resolveDefaultProfileForFamily(ServerFamily family) noexcept {
+  MapFormatProfile profile{};
+  profile.server_family = family;
+  profile.source = FormatDetectionSource::InferredFromClient;
+  profile.container_format = MapContainerFormat::Otbm;
+  profile.fluid_mapping = defaultFluidForFamily(family);
+
+  switch (family) {
+  case ServerFamily::Canary:
+    profile.otbm_version = OtbmVersion::V5;
+    profile.compress_gzip = false;
+    profile.use_attribute_map = true;
+    profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
+    profile.zone_system_id = std::string(ZoneSystems::kCanary);
+    break;
+  case ServerFamily::Crystal:
+    profile.otbm_version = OtbmVersion::V5;
+    profile.compress_gzip = true;
+    profile.use_attribute_map = false;
+    profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
+    profile.zone_system_id = std::string(ZoneSystems::kCanary);
+    break;
+  case ServerFamily::Srv:
+  case ServerFamily::Tfs:
+    profile.otbm_version = OtbmVersion::V3;
+    profile.compress_gzip = false;
+    profile.use_attribute_map = false;
+    profile.spawn_mode = SpawnStorageMode::Unified;
+    profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
+    profile.zone_system_id.clear();
+    break;
+  }
+  return profile;
+}
+
 std::string_view serverFamilyDisplayName(ServerFamily family) noexcept {
   switch (family) {
   case ServerFamily::Tfs:
     return "TFS";
   case ServerFamily::Canary:
     return "Canary";
+  case ServerFamily::Crystal:
+    return "Crystal";
   case ServerFamily::Srv:
     return "SRV";
   }
@@ -469,7 +498,7 @@ std::string formatMapSummaryLine(const MapFormatProfile &profile,
   }
 
   if (!is_sec && options.include_attr_map &&
-      profile.server_family == ServerFamily::Canary) {
+      isProtobufServerFamily(profile.server_family)) {
     if (profile.use_attribute_map) {
       out += " | AttrMap 128";
     } else if (options.include_strict_attr_label) {
@@ -551,35 +580,42 @@ inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept {
       (facts.items_major == 0u && facts.items_minor == 0u) &&
       (facts.has_parsed_header || facts.client_version >= 1200u);
 
-  const bool hard_canary_wire =
+  const bool hard_protobuf_wire =
       facts.is_compressed || is_v6 || facts.saw_attribute_map_128 ||
       facts.saw_canary_tile_zones || facts.has_ext_spawn_npc_file ||
       facts.has_ext_zone_file || facts.has_explicit_split_spawn;
-  const bool soft_canary_header = is_v5 || items_canary_4 || items_canary_0;
+  const bool soft_protobuf_header = is_v5 || items_canary_4 || items_canary_0;
+  const ServerFamily proto_family =
+      (facts.is_compressed && !facts.saw_attribute_map_128 && !is_v6)
+          ? ServerFamily::Crystal
+          : ServerFamily::Canary;
+  const bool proto_attr_map =
+      is_v6 || facts.saw_attribute_map_128 || !facts.is_compressed;
 
-  if (hard_canary_wire) {
-    profile.server_family = ServerFamily::Canary;
+  if (hard_protobuf_wire) {
+    profile.server_family = proto_family;
     profile.source = FormatDetectionSource::DetectedFromFile;
-    profile.use_attribute_map =
-        is_v6 || facts.saw_attribute_map_128 || !facts.is_compressed;
+    profile.use_attribute_map = proto_attr_map;
   } else if (facts.saw_tfs_tile_zones) {
     profile.server_family = ServerFamily::Tfs;
     profile.source = FormatDetectionSource::DetectedFromFile;
     profile.use_attribute_map = false;
-  } else if (soft_canary_header) {
-    profile.server_family = ServerFamily::Canary;
+  } else if (soft_protobuf_header) {
+    profile.server_family = proto_family;
     profile.source = FormatDetectionSource::DetectedFromFile;
-    profile.use_attribute_map = !facts.is_compressed;
+    profile.use_attribute_map = proto_attr_map;
   } else if (facts.has_explicit_unified_spawn) {
     profile.server_family = ServerFamily::Tfs;
     profile.source = FormatDetectionSource::DetectedFromFile;
     profile.use_attribute_map = false;
   } else if (facts.client_data_source.has_value()) {
-    profile.server_family = inferServerFamily(*facts.client_data_source);
+    const bool is_proto_client =
+        (*facts.client_data_source == ItemDataSource::Protobuf);
+    profile.server_family =
+        is_proto_client ? proto_family
+                        : inferServerFamily(*facts.client_data_source);
     profile.source = FormatDetectionSource::InferredFromClient;
-    profile.use_attribute_map =
-        (*facts.client_data_source == ItemDataSource::Protobuf) &&
-        !facts.is_compressed;
+    profile.use_attribute_map = is_proto_client && proto_attr_map;
   } else {
     profile.server_family = ServerFamily::Tfs;
     profile.source = FormatDetectionSource::InferredFromClient;
@@ -594,7 +630,7 @@ inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept {
   } else if (facts.has_explicit_unified_spawn) {
     profile.spawn_mode = SpawnStorageMode::Unified;
     profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
-  } else if (profile.server_family == ServerFamily::Canary &&
+  } else if (isProtobufServerFamily(profile.server_family) &&
              (is_v5 || is_v6)) {
     profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
     profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
@@ -627,11 +663,12 @@ EffectiveFormatRules resolveFormatRules(const MapFormatProfile &map_profile,
                                         const ClientVersion *client,
                                         uint32_t map_items_major,
                                         uint32_t map_items_minor) noexcept {
-  const ClientVersion *matched_client =
-      (client != nullptr &&
-       inferServerFamily(client->getDataSource()) == map_profile.server_family)
-          ? client
-          : nullptr;
+  const bool client_matches_family =
+      client != nullptr &&
+      (inferServerFamily(client->getDataSource()) == map_profile.server_family ||
+       (client->getDataSource() == ItemDataSource::Protobuf &&
+        isProtobufServerFamily(map_profile.server_family)));
+  const ClientVersion *matched_client = client_matches_family ? client : nullptr;
 
   EffectiveFormatRules rules;
   switch (map_profile.server_family) {
@@ -640,7 +677,8 @@ EffectiveFormatRules resolveFormatRules(const MapFormatProfile &map_profile,
                      map_items_minor);
     break;
   case ServerFamily::Canary:
-    populateCanaryRules(rules, map_profile);
+  case ServerFamily::Crystal:
+    populateProtobufFamilyRules(rules, map_profile);
     break;
   case ServerFamily::Srv:
     populateSrvRules(rules, map_profile, matched_client);
