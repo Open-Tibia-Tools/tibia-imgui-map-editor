@@ -110,7 +110,7 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
 
   // Resolve per-frame visual parity flags once from map format rules (P0-07, P0-05, P0-15)
   last_parity_flags_ =
-      Domain::resolveFormatRules(map.getFormatProfile(), nullptr,
+      Domain::resolveFormatRules(map.getFormatProfile(), client_version_,
                                  map.getVersion().items_major_version,
                                  map.getVersion().items_minor_version)
           .toRenderParityFlags();

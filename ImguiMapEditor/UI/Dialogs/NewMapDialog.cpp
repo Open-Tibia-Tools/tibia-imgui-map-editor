@@ -21,6 +21,7 @@ void NewMapDialog::show() {
   visible_ = true;
   state_ = {};
   state_.description = "Made with Tibia Imgui Map Editor!";
+  state_.detected_fluid_mapping = detected_fluid_mapping_;
   panel_.reset();
 }
 

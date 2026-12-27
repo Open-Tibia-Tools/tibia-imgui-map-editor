@@ -100,6 +100,13 @@ public:
   void setReplaceSessionUnboundCallback(std::function<void()> cb) {
     on_replace_session_unbound_ = std::move(cb);
   }
+  void setParitySessionBoundCallback(
+      std::function<void(AppLogic::EditorSession *)> cb) {
+    on_parity_session_bound_ = std::move(cb);
+  }
+  void setParitySessionUnboundCallback(std::function<void()> cb) {
+    on_parity_session_unbound_ = std::move(cb);
+  }
 
 private:
   UI::MapPanel &map_panel_;
@@ -113,6 +120,8 @@ private:
   std::function<void()> on_search_session_unbound_;
   std::function<void(AppLogic::EditorSession *)> on_replace_session_bound_;
   std::function<void()> on_replace_session_unbound_;
+  std::function<void(AppLogic::EditorSession *)> on_parity_session_bound_;
+  std::function<void()> on_parity_session_unbound_;
 };
 
 } // namespace MapEditor::Presentation

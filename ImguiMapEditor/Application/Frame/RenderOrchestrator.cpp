@@ -140,6 +140,18 @@ void RenderOrchestrator::render(Context &ctx) {
     }
 
     auto *current_map = session ? session->getMap() : nullptr;
+    const auto *client_version =
+        ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
+                            : nullptr;
+    if (ctx.rendering_manager) {
+      ctx.rendering_manager->setClientVersion(client_version);
+    }
+    if (current_map && ctx.version_manager &&
+        ctx.version_manager->getSpriteManager()) {
+      ctx.version_manager->getSpriteManager()->setActiveFluidMapping(
+          current_map->getFormatProfile().fluid_mapping);
+    }
+    syncActiveParityStatusPill(ctx, session);
 
     // Derive active house highlight ID live from active House/HouseExit brush (Redux parity)
     if (ctx.rendering_manager) {
@@ -185,6 +197,12 @@ void RenderOrchestrator::render(Context &ctx) {
     if (ctx.dialogs && ctx.dialogs->oklab_tuning_dialog.isOpen()) {
       ctx.dialogs->oklab_tuning_dialog.close();
     }
+    if (parity_status_cache_.valid) {
+      parity_status_cache_ = {};
+      if (ctx.main_window) {
+        ctx.main_window->setActiveMapStatusPill({});
+      }
+    }
   }
 
   renderDialogs(ctx, &anim_ticks);
@@ -208,6 +226,73 @@ void RenderOrchestrator::beginFrame(Context &ctx) {
   if (ctx.app_settings) {
     UI::setActiveSlotStyle(ctx.app_settings->slotStyle);
   }
+}
+
+void RenderOrchestrator::syncActiveParityStatusPill(
+    Context &ctx, AppLogic::EditorSession *session) {
+  auto *map = session ? session->getMap() : nullptr;
+  if (!session || !map || !ctx.dialogs || !ctx.main_window) {
+    if (parity_status_cache_.valid) {
+      parity_status_cache_ = {};
+      if (ctx.main_window) {
+        ctx.main_window->setActiveMapStatusPill({});
+      }
+    }
+    return;
+  }
+
+  auto &parity_ctrl = ctx.dialogs->map_parity_validator_controller;
+  auto *client_data =
+      (ctx.version_manager && ctx.version_manager->getClientData())
+          ? ctx.version_manager->getClientData()
+          : session->getClientData();
+  const auto *client_version =
+      ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
+                          : nullptr;
+  const uint64_t catalog_epoch =
+      client_data ? client_data->getCatalogEpoch() : 0u;
+  const uint32_t map_rev = map->getRevision();
+  const uint64_t mutation_epoch = session->getMapMutationEpoch();
+  const auto &profile = map->getFormatProfile();
+  const auto &ver = map->getVersion();
+  const auto &prev_report = parity_ctrl.getLastReport();
+
+  const bool unchanged =
+      parity_status_cache_.valid &&
+      parity_status_cache_.session_id == session->getID() &&
+      parity_status_cache_.map == map &&
+      parity_status_cache_.map_revision == map_rev &&
+      parity_status_cache_.mutation_epoch == mutation_epoch &&
+      parity_status_cache_.catalog_epoch == catalog_epoch &&
+      parity_status_cache_.format_profile == profile &&
+      parity_status_cache_.items_major == ver.items_major_version &&
+      parity_status_cache_.items_minor == ver.items_minor_version &&
+      parity_status_cache_.client_version == client_version &&
+      parity_status_cache_.last_error_count == prev_report.error_count &&
+      parity_status_cache_.last_warning_count == prev_report.warning_count &&
+      parity_ctrl.getValidator().getCachedMap() == map;
+  if (unchanged) {
+    return;
+  }
+
+  const auto &report = parity_ctrl.rescan();
+  ctx.main_window->setActiveMapStatusPill(
+      Presentation::MainWindow::buildActiveMapStatusPill(map, &report,
+                                                         client_version));
+  parity_status_cache_ = ParityStatusCache{
+      .session_id = session->getID(),
+      .map = map,
+      .map_revision = map_rev,
+      .mutation_epoch = mutation_epoch,
+      .catalog_epoch = catalog_epoch,
+      .format_profile = profile,
+      .items_major = ver.items_major_version,
+      .items_minor = ver.items_minor_version,
+      .client_version = client_version,
+      .last_error_count = report.error_count,
+      .last_warning_count = report.warning_count,
+      .valid = true,
+  };
 }
 
 void RenderOrchestrator::renderEditorState(
@@ -536,6 +621,9 @@ void RenderOrchestrator::renderDialogs(
         ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
     ctx.on_render_replace_modals(active, cd, sm);
   }
+
+  // Map Parity Validator window & Pre-Save Parity Gate modal
+  dialogs.map_parity_validator_controller.render();
 
   // Global Client Configuration dialog (available in both Startup and Editor states)
   dialogs.client_config.render(dialogs.client_config_controller);

@@ -95,7 +95,8 @@ rasterizeItemSprite(const Domain::ItemType& type,
         return std::nullopt;
     }
 
-    const auto pat = calculateUiPattern(type, options.subtype);
+    const auto pat =
+        calculateUiPattern(type, options.subtype, options.fluid_mapping);
     const uint32_t safe_frames = std::max<uint32_t>(1u, type.frames);
     const int use_frame = static_cast<int>(options.frame % safe_frames);
 

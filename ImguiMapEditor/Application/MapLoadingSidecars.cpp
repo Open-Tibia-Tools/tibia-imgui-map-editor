@@ -240,46 +240,24 @@ void MapLoadingService::loadHouseSidecar(const std::filesystem::path &dir,
 }
 
 void MapLoadingService::loadZoneSidecars(
-    const std::filesystem::path &otbm_path,
     const std::filesystem::path &dir,
     const std::string &stem,
     Domain::ChunkedMap &map,
-    Domain::SpawnStorageMode detected_spawn_mode,
+    const Domain::ZoneSystemId &zone_system_id,
     std::vector<std::string> &warnings) {
   const IO::ZoneCodecRegistry &codecs = zoneCodecs();
-
-  IO::ZoneProbeContext zctx;
-  zctx.otbm_path = otbm_path;
-  zctx.stem = stem;
-  zctx.otbm_version = map.getVersion().otbm_version;
-  zctx.header_zone_file = map.getZoneFile();
-  zctx.saw_canary_tile_zones = last_saw_canary_zones_;
-  zctx.saw_tfs_tile_zones = last_saw_tfs_zones_;
-  zctx.seen_custom_zone_systems = last_seen_custom_zones_;
-  zctx.warnings = &warnings;
-  std::string detected_sidecar;
-  const Domain::ZoneSystemId detected_zone_sys =
-      IO::MapFormatDetector::detectZoneSystem(codecs, zctx, warnings,
-                                              &detected_sidecar);
-
-  Domain::MapFormatProfile profile = map.getFormatProfile();
-  profile.otbm_version = Domain::otbmVersionFromRaw(map.getVersion().otbm_version);
-  profile.spawn_mode = detected_spawn_mode;
-  profile.zone_system_id = detected_zone_sys;
-
-  if (!detected_zone_sys.empty()) {
+  if (!zone_system_id.empty()) {
     if (!map.getZoneStore() ||
-        map.getZoneStore()->systemId() != detected_zone_sys) {
-      map.setZoneStore(codecs.createEmptyStore(detected_zone_sys));
+        map.getZoneStore()->systemId() != zone_system_id) {
+      map.setZoneStore(codecs.createEmptyStore(zone_system_id));
     }
-    if (const auto *codec = codecs.find(detected_zone_sys);
+    if (const auto *codec = codecs.find(zone_system_id);
         codec && map.getZoneStore()) {
       codec->readSidecar(dir, stem, map, *map.getZoneStore(), warnings);
     }
   } else {
     map.setZoneStore(nullptr);
   }
-  map.setFormatProfile(profile);
 }
 
 void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
@@ -288,20 +266,10 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
                                      std::vector<std::string> &warnings) {
   const std::filesystem::path dir = otbm_path.parent_path();
   const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
-
-  IO::SpawnProbeInput spawn_probe;
-  spawn_probe.otbm_path = otbm_path;
-  spawn_probe.stem = stem;
-  spawn_probe.otbm_version = map.getVersion().otbm_version;
-  spawn_probe.header_spawn_file = map.getSpawnFile();
-  spawn_probe.header_monster_file = map.getMonsterFile();
-  spawn_probe.header_npc_file = map.getNpcFile();
-  spawn_probe.has_ext_spawn_npc_file = last_has_ext_spawn_npc_file_;
-  const Domain::SpawnStorageMode detected_spawn_mode =
-      IO::MapFormatDetector::detectSpawnMode(spawn_probe);
+  const Domain::MapFormatProfile profile = map.getFormatProfile();
 
   const int loaded_creatures =
-      loadSpawnSidecars(dir, stem, map, detected_spawn_mode, warnings);
+      loadSpawnSidecars(dir, stem, map, profile.spawn_mode, warnings);
   if (client_data && loaded_creatures > 0) {
     if (stampSidecarCreatureOutfits(map, *client_data)) {
       syncCreatureBrushesAndTilesets(*client_data);
@@ -309,7 +277,7 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
   }
 
   loadHouseSidecar(dir, stem, map, warnings);
-  loadZoneSidecars(otbm_path, dir, stem, map, detected_spawn_mode, warnings);
+  loadZoneSidecars(dir, stem, map, profile.zone_system_id, warnings);
   loadWaypoints(otbm_path, map, warnings);
 }
 

@@ -326,7 +326,8 @@ void computeItemPartRects(const Domain::ItemType &item_type,
 
   Utils::MapPatternContext pctx{params.tile_x, params.tile_y, params.tile_z,
                                 params.subtype, params.has_subtype,
-                                params.hook_south, params.hook_east};
+                                params.hook_south, params.hook_east, 0u,
+                                params.fluid_mapping};
 
   if (item_type.width <= 1 && item_type.height <= 1 && item_type.layers <= 1) {
     uint32_t sprite_id = 0;
@@ -472,7 +473,7 @@ bool computeCreaturePartRects(const Domain::Creature &creature,
                               params.elevation, false, 0, false, false,
                               params.anim_global_ms, params.show_item_animations,
                               params.zoom, 0, params.origin_x, params.origin_y,
-                              params.scale};
+                              params.scale, params.fluid_mapping};
     computeItemPartRects(*item_type, ip, dims, out_parts);
     return true;
   }

@@ -83,6 +83,10 @@ public:
     parity_flags_override_.reset();
   }
 
+  void setClientVersion(const Domain::ClientVersion *client) noexcept {
+    client_version_ = client;
+  }
+
   [[nodiscard]] const Domain::RenderParityFlags &
   getActiveRenderParityFlags() const noexcept {
     return active_parity_flags_;
@@ -180,6 +184,7 @@ private:
   const FloorVisibilityCalculator &floor_calculator_;
 
   Services::ViewSettings preview_clean_settings_;
+  const Domain::ClientVersion *client_version_ = nullptr;
   std::optional<Domain::RenderParityFlags> parity_flags_override_;
   Domain::RenderParityFlags active_parity_flags_{};
   SpriteEmitter preview_emitter_;

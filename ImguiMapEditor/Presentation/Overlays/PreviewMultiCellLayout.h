@@ -2,6 +2,7 @@
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/FluidColorMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
@@ -29,6 +30,29 @@ template <typename SlotT> struct PreviewMultiCellScratch {
   std::vector<const Domain::ItemType *> tileItemTypes;
 };
 
+[[nodiscard]] inline Domain::FluidMapping resolvePreviewFluidMapping(
+    const Domain::ChunkedMap *map,
+    const Services::ClientDataService *clientData) noexcept {
+  if (map) {
+    return map->getFormatProfile().fluid_mapping;
+  }
+  if (clientData) {
+    if (const auto detected = clientData->getDetectedFluidMapping();
+        detected.has_value()) {
+      return *detected;
+    }
+    switch (Domain::inferServerFamily(clientData->getDataSource())) {
+    case Domain::ServerFamily::Canary:
+      return Domain::FluidMapping::Canary;
+    case Domain::ServerFamily::Srv:
+      return Domain::FluidMapping::Srv;
+    case Domain::ServerFamily::Tfs:
+      return Domain::FluidMapping::Tfs;
+    }
+  }
+  return Domain::FluidMapping::Tfs;
+}
+
 [[nodiscard]] inline PreviewItemPatternLayout resolvePreviewItemPatternLayout(
     const Services::Preview::PreviewItemData &item,
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
@@ -50,6 +74,7 @@ template <typename SlotT> struct PreviewMultiCellScratch {
   pctx.tile_y = worldPos.y;
   pctx.tile_z = worldPos.z;
   pctx.has_subtype = true;
+  pctx.fluid_mapping = resolvePreviewFluidMapping(map, clientData);
   if (item.explicit_subtype.has_value()) {
     pctx.subtype = *item.explicit_subtype;
   } else if (itemType.isFluidContainer()) {

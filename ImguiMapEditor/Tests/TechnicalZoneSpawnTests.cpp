@@ -1,3 +1,5 @@
+#include "Application/ClientVersionManager.h"
+#include "Application/DialogContainer.h"
 #include "Application/EditorSession.h"
 #include "Application/MapOperationHandler.h"
 #include "Brushes/BrushController.h"
@@ -333,6 +335,82 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
       .zone_system_id = std::string(ZoneSystems::kTfs)};
   require(ops.createAndSaveNewMap(tfsCfg, root / "empty_tfs.otbm") &&
               !fs::exists(root / "empty_tfs-zones.xml"), "Empty TFS map must not emit -zones.xml");
+
+  // Wave 4-D: createAndSaveNewMap applies full 3-axis MapFormatProfile (GZIP + Canary 4.4 default)
+  MapEditor::AppLogic::NewMapConfig crystalCfg;
+  crystalCfg.map_name = "empty_crystal_gz";
+  crystalCfg.map_width = 64;
+  crystalCfg.map_height = 64;
+  crystalCfg.otbm_version = Domain::toRawOtbmVersion(OtbmVersion::V5);
+  crystalCfg.items_major = 0;
+  crystalCfg.items_minor = 0;
+  crystalCfg.format_profile = MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V5,
+      .compress_gzip = true,
+      .use_attribute_map = false,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit),
+      .zone_system_id = std::string(ZoneSystems::kCanary),
+      .fluid_mapping = Domain::FluidMapping::Canary,
+  };
+  const fs::path crystalPath = root / "empty_crystal_gz.otbm";
+  require(ops.createAndSaveNewMap(crystalCfg, crystalPath),
+          "createAndSaveNewMap for GZIP Crystal profile must succeed");
+  const auto crystalHdr = OtbmReader::readHeader(crystalPath);
+  require(crystalHdr.success && crystalHdr.is_compressed &&
+              crystalHdr.version.client_version_major == 4u &&
+              crystalHdr.version.client_version_minor == 4u,
+          "createAndSaveNewMap must persist GZIP compression and Canary default items 4.4");
+
+  // Wave 4-D: Pre-Save Parity Gate wiring through MapOperationHandler::handleSaveMap()
+  ClientVersionManager vm;
+  ClientVersion canaryCv(1, 1525, "15.25", 4);
+  canaryCv.setOtbMajor(4);
+  canaryCv.setDataSource(Domain::ItemDataSource::Protobuf);
+  versions.addClient(canaryCv);
+  vm.setWorkspaceMappingIntent(*crystalCfg.format_profile);
+  ops.setClientVersionManager(&vm);
+
+  // ADR-05: Canary uncompressed+AttrMap128 workspace accepts Crystal GZIP+no-AttrMap128 map
+  MapFormatProfile canaryIntent = *crystalCfg.format_profile;
+  canaryIntent.compress_gzip = false;
+  canaryIntent.use_attribute_map = true;
+  vm.setWorkspaceMappingIntent(canaryIntent);
+  require(crystalCfg.format_profile->isSecondMapCompatibleWith(canaryIntent),
+          "ADR-05: Crystal GZIP/no-AttrMap must coexist with Canary uncompressed/AttrMap");
+
+  auto gatedMap = std::make_unique<ChunkedMap>();
+  gatedMap->createNew(64, 64, 1525, Domain::toRawOtbmVersion(OtbmVersion::V5), 0, 0);
+  gatedMap->setFormatProfile(canaryIntent); // Canary with items 0.0 -> critical parity Error!
+  const fs::path gatedPath = root / "gated_save.otbm";
+  gatedMap->setFilename(gatedPath.u8string().empty() ? "" : std::string(reinterpret_cast<const char *>(gatedPath.u8string().data()), gatedPath.u8string().size()));
+  tabs.openMap(std::move(gatedMap), gatedPath);
+  tabs.getActiveSession()->setModified(true);
+
+  DialogContainer dialogs;
+  ops.setPreSaveGateCallback(
+      [&dialogs](AppLogic::EditorSession &sess, std::function<void()> on_proceed) {
+        dialogs.map_parity_validator_controller.bindContext({
+            .session_id = sess.getID(),
+            .map = sess.getMap(),
+            .map_name = sess.getDisplayName(),
+            .history = &sess.getHistoryManager(),
+            .use_toast_fallback = false,
+        });
+        (void)dialogs.map_parity_validator_controller.requestSaveWithParityGate(
+            std::move(on_proceed));
+      });
+  ops.handleSaveMap();
+  require(dialogs.map_parity_validator_controller.isPreSaveGateOpen() &&
+              !fs::exists(gatedPath) && tabs.getActiveSession()->isModified(),
+          "Pre-Save Gate must block save when critical parity errors exist");
+  dialogs.map_parity_validator_controller.getDialog().closePreSaveGate();
+  dialogs.map_parity_validator_controller.handlePreSaveGateResult(
+      UI::PreSaveGateResult::SaveAnyway);
+  require(!dialogs.map_parity_validator_controller.isPreSaveGateOpen() &&
+              fs::exists(gatedPath) && !tabs.getActiveSession()->isModified(),
+          "SaveAnyway must invoke deferred performSave and clear dirty flag");
 }
 
 void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {

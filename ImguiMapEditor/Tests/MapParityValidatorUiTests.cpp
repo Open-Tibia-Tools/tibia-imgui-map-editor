@@ -1,3 +1,4 @@
+#include "Application/DialogContainer.h"
 #include "Application/MapTabManager.h"
 #include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
@@ -17,6 +18,7 @@
 #include "Presentation/Dialogs/MapParityValidatorController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
+#include "Presentation/Overlays/OverlayManager.h"
 #include "Services/Map/MapParityTypes.h"
 #include "Services/Map/MapParityValidator.h"
 #include "Services/ViewSettings.h"
@@ -532,7 +534,15 @@ void testMainWindowActiveMapStatusPill() {
   // 2) Live headless ImGui rendering + click callbacks in MainWindow::renderEditor()
   ViewSettings vs;
   SelectionSettings sel_settings;
-  UI::MapPanel map_panel;
+  auto overlay_mgr = std::make_unique<Presentation::OverlayManager>();
+  auto *overlay_raw = overlay_mgr.get();
+  DialogContainer dialogs;
+  UI::MapPanel map_panel(std::move(overlay_mgr));
+  map_panel.setParityValidator(
+      &dialogs.map_parity_validator_controller.getValidator());
+  require(overlay_raw->getParityValidator() ==
+              &dialogs.map_parity_validator_controller.getValidator(),
+          "MapPanel::setParityValidator must forward to OverlayManager");
   UI::IngameBoxWindow ingame_box;
   AppLogic::MapTabManager tabs;
   tabs.createNewMap(32, 32, 1525);

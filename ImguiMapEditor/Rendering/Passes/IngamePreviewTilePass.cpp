@@ -382,7 +382,7 @@ void IngamePreviewTilePass::renderFloor(
     active_parity_flags_ = *parity_flags_override_;
   } else {
     active_parity_flags_ =
-        Domain::resolveFormatRules(map.getFormatProfile(), nullptr,
+        Domain::resolveFormatRules(map.getFormatProfile(), client_version_,
                                    map.getVersion().items_major_version,
                                    map.getVersion().items_minor_version)
             .toRenderParityFlags();

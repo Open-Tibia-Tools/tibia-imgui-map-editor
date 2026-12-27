@@ -95,6 +95,9 @@ bool IngameBoxWindow::ensureRendererAndFbo(Rendering::MapRenderer* renderer, int
             *renderer->getSpriteBatch(), *renderer->getSpriteManager(), renderer->getClientData());
         current_map_renderer_ = renderer;
     }
+    if (renderer_ && renderer) {
+        renderer_->setClientVersion(renderer->getClientVersion());
+    }
     if (fbo_w <= 0 || fbo_h <= 0) {
         return renderer_ != nullptr;
     }

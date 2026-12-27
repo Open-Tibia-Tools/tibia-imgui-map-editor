@@ -1,16 +1,108 @@
 #include "MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
+#include "Domain/FormatRules.h"
+#include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/SecReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/StoragePaths.h"
 #include "Utils/PathUtf8.h"
+#include <algorithm>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace AppLogic {
 
 namespace {
+
+void appendUniqueWarnings(std::vector<std::string> &dest,
+                          const std::vector<std::string> &src) {
+  for (const auto &w : src) {
+    if (!w.empty() && std::find(dest.begin(), dest.end(), w) == dest.end()) {
+      dest.push_back(w);
+    }
+  }
+}
+
+[[nodiscard]] IO::OtbmResult
+buildDetectionHeaderFromRead(const IO::OtbmReadResult &read_res) {
+  IO::OtbmResult hdr;
+  hdr.success = read_res.success;
+  hdr.version = read_res.version;
+  hdr.is_compressed = read_res.is_compressed || read_res.version.is_compressed;
+  hdr.spawn_file = read_res.spawn_file;
+  hdr.monster_file = read_res.monster_file;
+  hdr.npc_file = read_res.npc_file;
+  hdr.house_file = read_res.house_file;
+  hdr.zone_file = read_res.zone_file;
+  hdr.saw_canary_tile_zones = read_res.saw_canary_tile_zones;
+  hdr.saw_tfs_tile_zones = read_res.saw_tfs_tile_zones;
+  hdr.seen_custom_zone_systems = read_res.seen_custom_zone_systems;
+  return hdr;
+}
+
+[[nodiscard]] Domain::EffectiveFormatRules
+resolvePreReadOtbmRules(const std::filesystem::path &path,
+                        const IO::OtbmResult &header,
+                        const Services::ClientDataService *client_data,
+                        const Domain::ClientVersion *client_version,
+                        const IO::ZoneCodecRegistry &zone_codecs) {
+  IO::FormatDetectionInput det_in;
+  det_in.otbm_path = path;
+  det_in.header = header;
+  if (client_data) {
+    det_in.client_data_source = client_data->getDataSource();
+    det_in.detected_fluid_mapping = client_data->getDetectedFluidMapping();
+  } else if (client_version) {
+    det_in.client_data_source = client_version->getDataSource();
+  }
+  const auto detected = IO::MapFormatDetector::detect(det_in, zone_codecs);
+  return Domain::resolveFormatRules(detected.toProfile(), client_version,
+                                    header.version.client_version_major,
+                                    header.version.client_version_minor);
+}
+
+[[nodiscard]] Domain::MapFormatProfile
+detectPostReadFormatProfile(const std::filesystem::path &path,
+                            const IO::OtbmReadResult &otbm_result,
+                            const Services::ClientDataService *client_data,
+                            const Domain::ClientVersion *client_version,
+                            const IO::ZoneCodecRegistry &zone_codecs,
+                            std::vector<std::string> &warnings) {
+  IO::FormatDetectionInput det_in;
+  det_in.otbm_path = path;
+  det_in.header = buildDetectionHeaderFromRead(otbm_result);
+  det_in.saw_attribute_map_128 = otbm_result.saw_attribute_map;
+  det_in.has_attribute_map_scan = true;
+  if (client_data) {
+    det_in.client_data_source = client_data->getDataSource();
+    det_in.detected_fluid_mapping = client_data->getDetectedFluidMapping();
+  } else if (client_version) {
+    det_in.client_data_source = client_version->getDataSource();
+  }
+  const auto detected = IO::MapFormatDetector::detect(det_in, zone_codecs);
+  appendUniqueWarnings(warnings, detected.warnings);
+  return detected.toProfile();
+}
+
+void applySecFormatProfile(Domain::ChunkedMap &map,
+                           const Services::ClientDataService *client_data) {
+  Domain::MapFormatProfile profile;
+  profile.server_family = Domain::ServerFamily::Srv;
+  profile.source = Domain::FormatDetectionSource::DetectedFromFile;
+  profile.container_format = Domain::MapContainerFormat::Sec;
+  profile.otbm_version = Domain::OtbmVersion::V1;
+  profile.compress_gzip = false;
+  profile.use_attribute_map = false;
+  profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+  profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
+  profile.zone_system_id.clear();
+  profile.fluid_mapping =
+      (client_data && client_data->getDetectedFluidMapping().has_value())
+          ? *client_data->getDetectedFluidMapping()
+          : Domain::FluidMapping::Srv;
+  map.setFormatProfile(profile);
+}
 
 size_t reconstructOptionalBorderFlags(
     Domain::ChunkedMap &map,
@@ -89,14 +181,17 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   // If user already selected a client, use that; otherwise auto-detect
   if (current_client_index == 0) {
     const Domain::ClientVersion *version = nullptr;
-    const bool is_otbm_v5 =
-        (header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+    const bool is_otbm_v5_or_v6 =
+        (header.version.otbm_version >=
+         Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
     const auto data_root = Services::StoragePaths::getBundledDataDir();
 
-    if (!is_otbm_v5 || otb_minor != 0 || header.version.client_version_major != 0) {
-      version = version_registry_.findBestMatch(otb_minor, header.version.client_version_major);
+    if (!is_otbm_v5_or_v6 || otb_minor != 0 ||
+        header.version.client_version_major != 0) {
+      version = version_registry_.findBestMatch(
+          otb_minor, header.version.client_version_major);
     }
-    if (!version && is_otbm_v5) {
+    if (!version && is_otbm_v5_or_v6) {
       for (const auto *cv : version_registry_.getAllVersions()) {
         if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
             cv->validateFiles(data_root)) {
@@ -135,17 +230,23 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
     return result;
   }
 
-  // Create map and load OTBM - map is now owned by result
-  IO::OtbmReadResult otbm_result = IO::OtbmReader::read(
-      path, client_data_service_ ? &client_data_service_->getItemDefinitionStore() : nullptr,
-      [](int percent, const std::string &status) {
-        spdlog::debug("Map load: {}% - {}", percent, status);
-      },
-      zone_codecs_);
+  const auto *client_version = version_registry_.getVersion(current_client_index);
+  const Domain::EffectiveFormatRules pre_rules = resolvePreReadOtbmRules(
+      path, header, client_data_service_.get(), client_version, zoneCodecs());
 
-  result.warnings.insert(result.warnings.end(),
-                         otbm_result.warnings.begin(),
-                         otbm_result.warnings.end());
+  // Create map and load OTBM using resolved EffectiveFormatRules
+  IO::OtbmReadOptions read_opts;
+  read_opts.client_data =
+      client_data_service_ ? &client_data_service_->getItemDefinitionStore()
+                           : nullptr;
+  read_opts.rules = pre_rules;
+  read_opts.zone_codecs = zone_codecs_;
+  read_opts.progress = [](int percent, const std::string &status) {
+    spdlog::debug("Map load: {}% - {}", percent, status);
+  };
+  IO::OtbmReadResult otbm_result = IO::OtbmReader::read(path, read_opts);
+
+  appendUniqueWarnings(result.warnings, otbm_result.warnings);
 
   if (!otbm_result.success) {
     result.error = otbm_result.error;
@@ -159,8 +260,8 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   // Copy version info from OTBM result to map for saving
   Domain::ChunkedMap::MapVersion map_version;
   map_version.otbm_version = otbm_result.version.otbm_version;
-  if (auto *cv = version_registry_.getVersion(current_client_index)) {
-    map_version.client_version = cv->getVersion();
+  if (client_version) {
+    map_version.client_version = client_version->getVersion();
   }
   map_version.items_major_version = otbm_result.version.client_version_major;
   map_version.items_minor_version = otbm_result.version.client_version_minor;
@@ -169,10 +270,11 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   current_map_->setFilename(Utils::fromUtf8Path(path));
   current_map_->setName(Utils::fromUtf8Path(path.stem()));
 
-  last_has_ext_spawn_npc_file_ = otbm_result.version.has_ext_spawn_npc_file;
-  last_saw_canary_zones_ = otbm_result.saw_canary_tile_zones;
-  last_saw_tfs_zones_ = otbm_result.saw_tfs_tile_zones;
-  last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
+  // Run 3-tier post-read format detection (OTBM bytes + ClientData + disk)
+  const Domain::MapFormatProfile detected_profile =
+      detectPostReadFormatProfile(path, otbm_result, client_data_service_.get(),
+                                  client_version, zoneCodecs(), result.warnings);
+  current_map_->setFormatProfile(detected_profile);
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
   loadSidecars(path, *current_map_, client_data_service_.get(), result.warnings);
@@ -247,17 +349,22 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
                header.version.height, header.version.client_version_major,
                header.version.client_version_minor);
 
-  // Load OTBM using the EXISTING client data - items get correct ItemType
-  // pointers
-  IO::OtbmReadResult otbm_result = IO::OtbmReader::read(
-      path, existing_client_data ? &existing_client_data->getItemDefinitionStore() : nullptr, [](int percent, const std::string &status) {
-        spdlog::debug("Map load: {}% - {}", percent, status);
-      },
-      zone_codecs_);
+  const auto *client_version =
+      version_registry_.findBestByVersion(existing_client_data->getClientVersion());
+  const Domain::EffectiveFormatRules pre_rules = resolvePreReadOtbmRules(
+      path, header, existing_client_data, client_version, zoneCodecs());
 
-  result.warnings.insert(result.warnings.end(),
-                         otbm_result.warnings.begin(),
-                         otbm_result.warnings.end());
+  // Load OTBM using the EXISTING client data + resolved EffectiveFormatRules
+  IO::OtbmReadOptions read_opts;
+  read_opts.client_data = &existing_client_data->getItemDefinitionStore();
+  read_opts.rules = pre_rules;
+  read_opts.zone_codecs = zone_codecs_;
+  read_opts.progress = [](int percent, const std::string &status) {
+    spdlog::debug("Map load: {}% - {}", percent, status);
+  };
+  IO::OtbmReadResult otbm_result = IO::OtbmReader::read(path, read_opts);
+
+  appendUniqueWarnings(result.warnings, otbm_result.warnings);
 
   if (!otbm_result.success) {
     result.error = otbm_result.error;
@@ -280,10 +387,11 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   map_version.items_minor_version = otbm_result.version.client_version_minor;
   loaded_map->setVersion(map_version);
 
-  last_has_ext_spawn_npc_file_ = otbm_result.version.has_ext_spawn_npc_file;
-  last_saw_canary_zones_ = otbm_result.saw_canary_tile_zones;
-  last_saw_tfs_zones_ = otbm_result.saw_tfs_tile_zones;
-  last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
+  // Run 3-tier post-read format detection (OTBM bytes + ClientData + disk)
+  const Domain::MapFormatProfile detected_profile =
+      detectPostReadFormatProfile(path, otbm_result, existing_client_data,
+                                  client_version, zoneCodecs(), result.warnings);
+  loaded_map->setFormatProfile(detected_profile);
 
   // Load any map-local creature/NPC XML overrides before sidecar stamping (Tab 2+ parity)
   if (tryLoadCreatures(*existing_client_data, path.parent_path(), {}, {})) {
@@ -383,6 +491,7 @@ MapLoadingResult MapLoadingService::loadSecMapWithExistingClientData(
     map_version.items_major_version = 0;
     map_version.items_minor_version = 0;
     result.map->setVersion(map_version);
+    applySecFormatProfile(*result.map, existing_client_data);
   }
 
   return result;
@@ -431,6 +540,7 @@ MapLoadingService::loadSecMap(const std::filesystem::path &directory,
   map_version.items_major_version = 0;
   map_version.items_minor_version = 0;
   result.map->setVersion(map_version);
+  applySecFormatProfile(*result.map, client_data_service_.get());
 
   // Cache sprites for performance
   if (client_data_service_ && sprite_manager_) {

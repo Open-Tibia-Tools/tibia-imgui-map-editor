@@ -359,6 +359,9 @@ bool rebuildBucketSilhouette(const BucketPreviewRequest &req,
   pick_ctx.map_mutation_epoch = req.map_mutation_epoch;
   pick_ctx.build_hover_hatch = req.build_hatch;
   pick_ctx.extract_cpu_segments = req.extract_cpu_segments;
+  if (req.map) {
+    pick_ctx.fluid_mapping = req.map->getFormatProfile().fluid_mapping;
+  }
 
   const auto fr = Rendering::FloorIterator::calculateRangeWithToggle(
       req.active_floor, show_all, vis_mode);

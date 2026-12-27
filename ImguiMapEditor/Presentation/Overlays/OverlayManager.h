@@ -73,7 +73,7 @@ public:
   }
 
   void setParityValidator(
-      const Services::MapParityValidator *validator) noexcept;
+      const Services::MapParityValidator *validator) noexcept override;
   [[nodiscard]] const Services::MapParityValidator *
   getParityValidator() const noexcept;
 

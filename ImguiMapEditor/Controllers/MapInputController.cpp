@@ -146,6 +146,9 @@ SelectionPickContext MapInputController::buildPickContext(
   ctx.anim_creature_ms = (anim_time_ms != 0) ? anim_time_ms : last_creature_anim_ms_;
   ctx.allow_lazy_decode = allow_lazy_decode;
   ctx.map_mutation_epoch = document ? document->getMapMutationEpoch() : 0;
+  if (document && document->getMap()) {
+    ctx.fluid_mapping = document->getMap()->getFormatProfile().fluid_mapping;
+  }
   return ctx;
 }
 

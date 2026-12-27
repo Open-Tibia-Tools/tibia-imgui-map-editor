@@ -75,10 +75,9 @@ calculateMapPattern(const Domain::ItemType &type,
 }
 
 [[nodiscard]] inline PatternCoord
-calculateUiPattern(
-    const Domain::ItemType &type,
-    std::optional<uint16_t> subtype = std::nullopt,
-    Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs) noexcept {
+calculateUiPattern(const Domain::ItemType &type,
+                   std::optional<uint16_t> subtype,
+                   Domain::FluidMapping fluid_mapping) noexcept {
   const uint8_t pat_x = std::max<uint8_t>(1, type.pattern_x);
   const uint8_t pat_y = std::max<uint8_t>(1, type.pattern_y);
 

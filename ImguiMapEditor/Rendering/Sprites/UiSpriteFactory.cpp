@@ -323,14 +323,14 @@ uint64_t UiSpriteFactory::makeItemKey(uint32_t item_id, uint8_t pat_x,
          (static_cast<uint64_t>(pat_z) & 0xFULL);
 }
 
-SpriteFrame UiSpriteFactory::composeItemFrame(IO::ISpriteSource *src,
-                                              const Domain::ItemType *type,
-                                              std::optional<uint16_t> subtype,
-                                              int frame) {
+SpriteFrame UiSpriteFactory::composeItemFrame(
+    IO::ISpriteSource *src, const Domain::ItemType *type,
+    std::optional<uint16_t> subtype, int frame,
+    Domain::FluidMapping fluid_mapping) {
   if (!src || !type || type->sprite_ids.empty()) {
     return {};
   }
-  const auto pat = Utils::calculateUiPattern(*type, subtype);
+  const auto pat = Utils::calculateUiPattern(*type, subtype, fluid_mapping);
   const int safe_frames = std::max<int>(1, type->frames);
   const int req_frame = ((frame % safe_frames) + safe_frames) % safe_frames;
 
@@ -394,14 +394,16 @@ SpriteFrame UiSpriteFactory::composeItemFrame(IO::ISpriteSource *src,
   return compositeGridParts(parts, col_widths, row_heights, bounds);
 }
 
-const SpriteFrame &
-UiSpriteFactory::getItemFrame(const Domain::ItemType *type,
-                              std::optional<uint16_t> subtype, int frame) {
+const SpriteFrame &UiSpriteFactory::getItemFrame(
+    const Domain::ItemType *type, std::optional<uint16_t> subtype, int frame,
+    std::optional<Domain::FluidMapping> fluid_mapping) {
   static const SpriteFrame kEmpty{};
   if (!sprite_source_ || !type || type->sprite_ids.empty()) {
     return kEmpty;
   }
-  const auto pat = Utils::calculateUiPattern(*type, subtype);
+  const Domain::FluidMapping eff_mapping =
+      fluid_mapping.value_or(fluid_mapping_);
+  const auto pat = Utils::calculateUiPattern(*type, subtype, eff_mapping);
   const uint32_t key_id = (type->server_id != 0) ? type->server_id
                                                  : type->client_id;
   const uint64_t key = makeItemKey(key_id, pat.x, pat.y, pat.z, frame);
@@ -409,7 +411,8 @@ UiSpriteFactory::getItemFrame(const Domain::ItemType *type,
     return *cached;
   }
   return frame_cache_.insert(
-      key, composeItemFrame(sprite_source_.get(), type, subtype, frame));
+      key, composeItemFrame(sprite_source_.get(), type, subtype, frame,
+                            eff_mapping));
 }
 
 Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
@@ -439,13 +442,15 @@ Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
   return ptr;
 }
 
-Rendering::Texture *
-UiSpriteFactory::getItemTexture(const Domain::ItemType *type,
-                                std::optional<uint16_t> subtype, int frame) {
+Rendering::Texture *UiSpriteFactory::getItemTexture(
+    const Domain::ItemType *type, std::optional<uint16_t> subtype, int frame,
+    std::optional<Domain::FluidMapping> fluid_mapping) {
   if (!sprite_source_ || !type || type->sprite_ids.empty()) {
     return nullptr;
   }
-  const auto pat = Utils::calculateUiPattern(*type, subtype);
+  const Domain::FluidMapping eff_mapping =
+      fluid_mapping.value_or(fluid_mapping_);
+  const auto pat = Utils::calculateUiPattern(*type, subtype, eff_mapping);
   const uint32_t key_id = (type->server_id != 0) ? type->server_id
                                                  : type->client_id;
   const uint64_t key = makeItemKey(key_id, pat.x, pat.y, pat.z, frame);
@@ -454,7 +459,8 @@ UiSpriteFactory::getItemTexture(const Domain::ItemType *type,
                           it->second.lru_it);
     return it->second.texture.get();
   }
-  const SpriteFrame &composed = getItemFrame(type, subtype, frame);
+  const SpriteFrame &composed =
+      getItemFrame(type, subtype, frame, eff_mapping);
   return getOrUploadTexture(key, composed, frame > 0);
 }
 

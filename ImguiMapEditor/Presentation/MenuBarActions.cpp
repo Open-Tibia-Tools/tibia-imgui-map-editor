@@ -197,6 +197,7 @@ void MenuBar::registerActions() {
     bindCallback("MAP_CLEAN_INVALID_ZONES", on_clean_invalid_zones_, hasSession);
     bindCallback("MAP_PROPERTIES", on_map_properties_, hasSession, MAP_PROPERTIES);
     bindCallback("MAP_VALIDATE_SPAWNS", on_validate_spawns_, hasSession);
+    bindCallback("MAP_PARITY_VALIDATOR", on_parity_validator_, hasSession);
     bindCallback("CLEAN_HOUSE_ITEMS", on_clean_house_items_, hasSession);
     bindCallback("CONVERT_TO_SERVER_ID", on_convert_to_server_id_, hasSession);
     bindCallback("CONVERT_TO_CLIENT_ID", on_convert_to_client_id_, hasSession);
@@ -367,6 +368,7 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_INVALID_TILES", &view_settings_.show_invalid_tiles);
     bindToggle("SHOW_INVALID_ZONES", &view_settings_.show_invalid_zones);
     bindToggle("SHOW_MISSING_GROUND", &view_settings_.show_missing_ground);
+    bindToggle("SHOW_PARITY_WARNINGS", &view_settings_.show_parity_warnings);
     auto hasZoneSystem = [this]() {
         auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
         return s && s->getMap() && s->getMap()->getFormatProfile().hasZones();

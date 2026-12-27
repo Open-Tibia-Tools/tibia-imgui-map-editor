@@ -374,6 +374,7 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
           .animate_items = ctx.animateItems && ctx.animTicks != nullptr,
           .item_elapsed_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
           .world_pos = cr.worldPos,
+          .fluid_mapping = resolvePreviewFluidMapping(ctx.map, ctx.clientData),
       });
     }
     if (cursor < totalInstances) {

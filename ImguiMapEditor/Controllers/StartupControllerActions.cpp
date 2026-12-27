@@ -3,6 +3,7 @@
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -112,10 +113,11 @@ void StartupController::evaluateClientCompatibility(
     client_info.otbm_version = map_info.otbm_version;
   }
 
-  const bool is_otbm_v5 =
-      (map_info.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+  const bool is_otbm_v5_or_v6 =
+      (map_info.otbm_version >=
+       Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
   const bool protobuf_v5_compat =
-      is_otbm_v5 &&
+      is_otbm_v5_or_v6 &&
       client->getDataSource() == Domain::ItemDataSource::Protobuf &&
       ((map_info.items_major_version == 0u &&
         map_info.items_minor_version == 0u) ||
@@ -253,6 +255,11 @@ void StartupController::selectSECMapFolder(const std::filesystem::path &folder) 
   map_info.items_major_version = 0;
   map_info.items_minor_version = 0;
   map_info.created = "";
+  map_info.server_family = Domain::ServerFamily::Srv;
+  map_info.use_attribute_map = false;
+  map_info.spawn_mode = Domain::SpawnStorageMode::Unified;
+  map_info.format_summary = UI::MapFormatOptionsWidget::formatConciseSummary(
+      map_info.resolveFormatProfile(), /*is_sec=*/true);
 
   dialog_.setSelectedMapInfo(map_info);
 
@@ -262,8 +269,11 @@ void StartupController::selectSECMapFolder(const std::filesystem::path &folder) 
 
 void StartupController::handleNewMapFlow() {
   spdlog::info("Opening new map modal");
-  
-  // Just show the modal in StartupDialog - no state transition needed
+
+  const auto detected_fluid =
+      detected_fluid_mapping_provider_ ? detected_fluid_mapping_provider_()
+                                       : map_ops_.getDetectedFluidMapping();
+  dialog_.setDetectedFluidMapping(detected_fluid);
   dialog_.showNewMapModal();
 }
 
@@ -279,6 +289,7 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
   map_config.otbm_version = config.otbm_version;
   map_config.items_major = config.items_major;
   map_config.items_minor = config.items_minor;
+  map_config.client_index = config.selected_client_index;
   map_config.description = config.description;
   map_config.format_profile = config.format_profile;
   map_config.format_profile->otbm_version =

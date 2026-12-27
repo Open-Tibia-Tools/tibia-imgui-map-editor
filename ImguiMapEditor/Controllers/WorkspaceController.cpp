@@ -2,6 +2,7 @@
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -37,6 +38,10 @@ void WorkspaceController::bindSession(
   if (session && session->getMap()) {
     map_panel_.setMapBounds(session->getMap()->getWidth(),
                             session->getMap()->getHeight());
+    if (sprite_manager) {
+      sprite_manager->setActiveFluidMapping(
+          session->getMap()->getFormatProfile().fluid_mapping);
+    }
   }
   if (initial_camera_pos) {
     map_panel_.setCameraCenter(*initial_camera_pos);
@@ -84,11 +89,17 @@ void WorkspaceController::bindSession(
   if (on_replace_session_bound_) {
     on_replace_session_bound_(session);
   }
+  if (on_parity_session_bound_) {
+    on_parity_session_bound_(session);
+  }
 }
 
 void WorkspaceController::unbindSession() {
   if (hooks_.on_close_properties_dialogs) {
     hooks_.on_close_properties_dialogs();
+  }
+  if (on_parity_session_unbound_) {
+    on_parity_session_unbound_();
   }
   if (on_search_session_unbound_) {
     on_search_session_unbound_();

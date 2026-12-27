@@ -148,6 +148,10 @@ void testBundledMenuBarToml() {
     require(edit_has_replace, "Edit menu must retain REPLACE_ITEMS.");
     require(search_has_replace_after_find,
             "Search menu must expose REPLACE_ITEMS right under FIND_ITEM.");
+    require(actions.contains("MAP_PARITY_VALIDATOR"),
+            "Map menu must expose MAP_PARITY_VALIDATOR.");
+    require(actions.contains("SHOW_PARITY_WARNINGS"),
+            "Show menu must expose SHOW_PARITY_WARNINGS.");
 }
 
 void testCyclicSubmenu() {
