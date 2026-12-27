@@ -121,7 +121,7 @@ void ParityWarningOverlay::render(
   if (!show_parity_warnings || !draw_list || !map || !validator) {
     return;
   }
-  if (validator->getCachedMap() != map ||
+  if (validator->getCachedMapInstanceId() != map->getInstanceId() ||
       validator->getFloorMarkerCount(floor) == 0u) {
     return;
   }

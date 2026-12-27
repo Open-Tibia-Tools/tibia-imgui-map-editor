@@ -4,17 +4,13 @@
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/WallBrush.h"
-#include "Domain/ClientVersion.h"
 #include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "Domain/MapFormatProfile.h"
-#include "Domain/OtbmVersion.h"
 #include "Domain/Tile.h"
 #include <algorithm>
 #include <cstdint>
-#include <optional>
 #include <vector>
 
 namespace MapEditor::Services::Properties::PropertyCapabilityResolver {
@@ -87,49 +83,6 @@ resolveRotateVariants(const Domain::Item &item, const Domain::ItemType *type,
   }
 
   return true;
-}
-
-[[nodiscard]] Domain::EffectiveFormatRules
-resolveRulesFromLegacyMapVersion(
-    const Domain::ChunkedMap::MapVersion &version) noexcept {
-  Domain::MapFormatProfile profile{};
-  const Domain::OtbmVersion otbm =
-      Domain::otbmVersionFromRaw(version.otbm_version);
-  profile.otbm_version = otbm;
-
-  const bool looks_canary =
-      otbm == Domain::OtbmVersion::V5 || otbm == Domain::OtbmVersion::V6 ||
-      version.items_major_version >= 4u ||
-      (version.items_major_version == 0u && version.items_minor_version == 0u &&
-       version.client_version >= 1200u);
-
-  if (looks_canary) {
-    profile.server_family = Domain::ServerFamily::Canary;
-    profile.fluid_mapping = Domain::FluidMapping::Canary;
-    // Without an explicit MapFormatProfile, V5 defaults to strict mode
-    // (matching legacy MapVersion-only callers), while V3/V4/V6 enable
-    // AttributeMap (128).
-    profile.use_attribute_map = (otbm != Domain::OtbmVersion::V5);
-    return Domain::resolveFormatRules(profile, nullptr,
-                                      version.items_major_version,
-                                      version.items_minor_version);
-  }
-
-  profile.server_family = Domain::ServerFamily::Tfs;
-  profile.fluid_mapping = Domain::FluidMapping::Tfs;
-  if (version.client_version > 0u) {
-    Domain::ClientVersion synthetic_client;
-    synthetic_client.setVersion(version.client_version);
-    synthetic_client.setDataSource(Domain::ItemDataSource::OTB);
-    synthetic_client.setOtbMajor(version.items_major_version);
-    synthetic_client.setOtbVersion(version.items_minor_version);
-    return Domain::resolveFormatRules(profile, &synthetic_client,
-                                      version.items_major_version,
-                                      version.items_minor_version);
-  }
-  return Domain::resolveFormatRules(profile, nullptr,
-                                    version.items_major_version,
-                                    version.items_minor_version);
 }
 
 } // namespace
@@ -260,16 +213,6 @@ ItemPropertyCapabilities resolveItemCapabilities(
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
       map.getFormatProfile(), client, version.items_major_version,
       version.items_minor_version);
-  return resolveItemCapabilities(item, tile, store, rules, brushes);
-}
-
-ItemPropertyCapabilities resolveItemCapabilities(
-    const Domain::Item &item, const Domain::Tile *tile,
-    const Domain::ItemDefinitionStore *store,
-    const Domain::ChunkedMap::MapVersion &version,
-    const Brushes::BrushRegistry *brushes) {
-  const Domain::EffectiveFormatRules rules =
-      resolveRulesFromLegacyMapVersion(version);
   return resolveItemCapabilities(item, tile, store, rules, brushes);
 }
 

@@ -161,6 +161,12 @@ private:
     bool remap_fluid_subtypes = false;
   };
 
+  [[nodiscard]] IO::OtbmWriteOptions buildOtbmWriteOptions(
+      const std::filesystem::path &path, const Domain::ChunkedMap &map,
+      const Domain::EffectiveFormatRules &rules, const PlannedSidecars &planned,
+      const IO::ZoneCodecRegistry *effective_codecs,
+      const SaveImplOverrides &overrides) const;
+
   MapSaveResult saveImpl(const std::filesystem::path &path,
                          const Domain::ChunkedMap &map,
                          const Domain::EffectiveFormatRules &rules,

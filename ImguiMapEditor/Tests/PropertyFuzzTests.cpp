@@ -443,7 +443,7 @@ void runContainerFuzzStep(std::mt19937_64 &rng, ChunkedMap &map,
       }
       if (const Item *tgt = sess.getItemAt(path)) {
         const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(
-            *tgt, map.getTile(pos), &cat.store, map.getVersion());
+            *tgt, map.getTile(pos), &cat.store, map);
         (void)sess.applyEditToItem(path, caps, buildRandomItemEdit(rng, *tgt, caps),
                                    map.getWidth(), map.getHeight());
       }
@@ -592,7 +592,7 @@ void runSeededFuzzCorpus(const FuzzCatalog &cat, const std::filesystem::path &tm
       const auto [pos, id] = live[static_cast<size_t>(randRange(rng, 0, static_cast<int>(live.size()) - 1))];
       const Tile *tile = map.getTile(pos);
       const Item *item = PropertyPlanner::findItemByInstanceId(*tile, id);
-      const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(*item, tile, &cat.store, map.getVersion());
+      const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(*item, tile, &cat.store, map);
       const auto plan = PropertyPlanner::planItemEdit(
           map, {PropertyTargetKind::Item, pos, id}, caps, buildRandomItemEdit(rng, *item, caps));
       checkApply(plan.has_changes, PropertyApplier::applyItemEdit(map, &history, nullptr, plan), "item");
@@ -617,7 +617,7 @@ void runSeededFuzzCorpus(const FuzzCatalog &cat, const std::filesystem::path &tm
     } else if (op < 85) {
       const Tile *tile = map.getTile(positions[0]);
       const Item *item = tile->getItem(1);
-      const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(*item, tile, &cat.store, map.getVersion());
+      const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(*item, tile, &cat.store, map);
       const auto noop = PropertyPlanner::planItemEdit(
           map, {PropertyTargetKind::Item, positions[0], item->getInstanceId()},
           caps, PropertyPlanner::readItemProperties(*item));

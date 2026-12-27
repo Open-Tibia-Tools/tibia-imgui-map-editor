@@ -121,7 +121,7 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
   // AID/UID/Tier bounds + kMaxItemTier (255) boundary & clamp
   const Item *live_d2 = t2->getItem(0);
   const auto d2_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *live_d2, t2, &cat.store, map.getVersion());
+      *live_d2, t2, &cat.store, map);
   require(PropertyValidator::validateItemEdit(
               map, t2, *live_d2, d2_caps,
               {.action_id = 50, .unique_id = 500, .tier = 300})
@@ -130,7 +130,7 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
 
   auto sword = cat.makeItem(700);
   const auto sw_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *sword, t2, &cat.store, map.getVersion());
+      *sword, t2, &cat.store, map);
   require(!PropertyValidator::validateItemEdit(
                map, t2, *sword, sw_caps,
                {.tier = static_cast<int32_t>(kMaxItemTier)})
@@ -166,7 +166,7 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
   // Teleport OOB, blocking, void, walkable
   auto tele = cat.makeItem(500);
   const auto tele_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *tele, t1, &cat.store, map.getVersion());
+      *tele, t1, &cat.store, map);
   require(PropertyValidator::validateItemEdit(
               map, t1, *tele, tele_caps, {.teleport_dest = Position{99, 10, 7}})
               .hasErrors(),
@@ -190,7 +190,7 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
   // Text kMaxOtbmTextLength = 0xFFFEu exact boundary & maxTextLen warning
   auto book = cat.makeItem(400);
   const auto book_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *book, t1, &cat.store, map.getVersion());
+      *book, t1, &cat.store, map);
   require(!PropertyValidator::validateItemEdit(
                map, t1, *book, book_caps,
                {.text = std::string(kMaxOtbmTextLength, 'a')})
@@ -209,7 +209,7 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
   // Podium, Creature, Spawn bounds
   auto pod = cat.makeItem(600);
   const auto pod_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *pod, t1, &cat.store, map.getVersion());
+      *pod, t1, &cat.store, map);
   PodiumData bad_pod{.direction = 4, .look_head = 133, .look_addon = 4};
   require(PropertyValidator::validateItemEdit(map, t1, *pod, pod_caps,
                                               {.podium = bad_pod})

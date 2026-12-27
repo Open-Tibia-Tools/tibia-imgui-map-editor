@@ -222,6 +222,9 @@ void MapSearchScanner::buildItemScanTable() {
     for (const ItemType &type : item_store_->getItemTypes()) {
       if (type.server_id > max_id) continue;
       uint8_t flags = kScanFlagKnown;
+      // RME Redux Find Containers parity: exclude town Depot lockers from
+      // SearchCategory::Container (unlike ItemCatalogService's orthogonal
+      // Depot/Container type masks and server-side container serialization).
       if (type.isContainer() && !type.isDepot()) flags |= kScanFlagContainer;
       if (type.isTeleport()) flags |= kScanFlagTeleport;
       if (type.isPickupable()) flags |= kScanFlagPickupable;
@@ -657,6 +660,7 @@ uint8_t MapSearchScanner::lookupItemScanFlags(const Item &item,
   const ItemType *type = resolveItemType(item);
   uint8_t flags = kScanFlagNone;
   if (type != nullptr) {
+    // Same RME Redux Find Containers depot exclusion as buildItemScanTable().
     if (type->isContainer() && !type->isDepot()) flags |= kScanFlagContainer;
     if (type->isTeleport()) flags |= kScanFlagTeleport;
     if (type->isPickupable()) flags |= kScanFlagPickupable;

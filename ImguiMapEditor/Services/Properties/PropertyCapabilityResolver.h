@@ -41,16 +41,6 @@ namespace MapEditor::Services::Properties::PropertyCapabilityResolver {
     const Domain::ClientVersion *client = nullptr);
 
 /**
- * Compatibility overload for callers that only hold ChunkedMap::MapVersion:
- * synthesizes EffectiveFormatRules via Domain::resolveFormatRules().
- */
-[[nodiscard]] ItemPropertyCapabilities resolveItemCapabilities(
-    const Domain::Item &item, const Domain::Tile *tile,
-    const Domain::ItemDefinitionStore *store,
-    const Domain::ChunkedMap::MapVersion &version,
-    const Brushes::BrushRegistry *brushes = nullptr);
-
-/**
  * Returns the canonical RME Redux modal window title for an item's resolved
  * capabilities.
  */

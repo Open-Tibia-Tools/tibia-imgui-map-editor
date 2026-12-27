@@ -14,6 +14,7 @@
 #include "Services/OtbmSettings.h"
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <system_error>
@@ -30,11 +31,6 @@ void appendUniqueWarnings(std::vector<std::string> &dest,
       dest.push_back(msg);
     }
   }
-}
-
-bool isRegularFile(const std::filesystem::path &path) {
-  std::error_code ec;
-  return !path.empty() && std::filesystem::is_regular_file(path, ec);
 }
 
 std::string resolveSafeSidecarFilename(const std::string &configured,
@@ -71,13 +67,7 @@ bool mapHasSpawns(const Domain::ChunkedMap &map) {
 [[nodiscard]] Domain::EffectiveFormatRules
 resolveSaveRules(const Domain::ChunkedMap &map,
                  const Domain::ClientVersion *client_version) noexcept {
-  const Domain::ClientVersion *effective_client =
-      (client_version &&
-       Domain::inferServerFamily(client_version->getDataSource()) ==
-           map.getFormatProfile().server_family)
-          ? client_version
-          : nullptr;
-  return Domain::resolveFormatRules(map.getFormatProfile(), effective_client,
+  return Domain::resolveFormatRules(map.getFormatProfile(), client_version,
                                     map.getVersion().items_major_version,
                                     map.getVersion().items_minor_version);
 }
@@ -126,6 +116,174 @@ void applyPlannedSidecarsToMap(Domain::ChunkedMap &map,
   if (planned.write_waypoints && map.getWaypointFile().empty()) {
     map.setWaypointFile(planned.waypoint_file);
   }
+}
+
+void planZoneSidecar(const std::filesystem::path &dir, const std::string &stem,
+                     const Domain::ChunkedMap &map,
+                     const Domain::EffectiveFormatRules &rules,
+                     const Domain::IZoneStore *zone_store, bool fresh,
+                     PlannedSidecars &plan) {
+  if (!plan.active_zone_codec) {
+    return;
+  }
+  const std::string default_zf =
+      plan.active_zone_codec->defaultSidecarFilename(stem);
+  if (default_zf.empty()) {
+    return;
+  }
+
+  std::unique_ptr<Domain::IZoneStore> fallback_store;
+  const Domain::IZoneStore *effective_zone_store = zone_store;
+  if (!effective_zone_store) {
+    fallback_store = plan.active_zone_codec->createEmptyStore();
+    effective_zone_store = fallback_store.get();
+  }
+  const bool wants_sidecar =
+      (effective_zone_store &&
+       plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) ||
+      fresh;
+  if (!wants_sidecar) {
+    return;
+  }
+
+  if (!plan.active_zone_codec->isHeaderExtAllowedBy(rules) ||
+      !plan.active_zone_codec->isAllowedBy(rules)) {
+    const std::string msg =
+        "Omitted OTBM_ATTR_EXT_ZONE_FILE (24) because target " +
+        std::string(Domain::serverFamilyDisplayName(rules.server_family)) +
+        " server family rejects attribute 24.";
+    spdlog::warn("{}", msg);
+    plan.warnings.push_back(msg);
+    plan.write_zones = false;
+    plan.zone_file.clear();
+    plan.zone_path.clear();
+    return;
+  }
+
+  const std::string cfg_zone = fresh ? std::string() : map.getZoneFile();
+  plan.zone_file =
+      resolveSafeSidecarFilename(cfg_zone, default_zf, plan.warnings, "zones");
+  plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
+  plan.write_zones = true;
+}
+
+template <typename WriteFn>
+bool stageAndWriteFile(IO::AtomicFileTransaction &tx,
+                       const std::filesystem::path &target, const char *label,
+                       MapSaveResult &result, WriteFn &&write_fn) {
+  std::string err;
+  const auto staged = tx.stagePath(target, &err);
+  if (staged.empty()) {
+    result.error =
+        err.empty() ? (std::string("Failed to stage ") + label) : err;
+    return false;
+  }
+  if (!write_fn(staged, &err)) {
+    result.error =
+        err.empty() ? (std::string("Failed to write ") + label) : err;
+    return false;
+  }
+  tx.registerTarget(target, staged);
+  return true;
+}
+
+bool writePlannedSidecars(IO::AtomicFileTransaction &tx,
+                          const Domain::ChunkedMap &map,
+                          const Domain::EffectiveFormatRules &rules,
+                          const PlannedSidecars &planned,
+                          const SaveProgressCallback &progress,
+                          MapSaveResult &result) {
+  if (planned.write_houses) {
+    if (progress) progress(85, "Writing houses...");
+    const IO::HouseWriteOptions house_opts{
+        .omit_zero_tile_houses = Domain::hasFlag(
+            rules.house_policy, Domain::HouseTilePolicy::DisallowZeroTileHouses),
+    };
+    if (!stageAndWriteFile(
+            tx, planned.house_path, "house file", result,
+            [&](const std::filesystem::path &p, std::string *err) {
+              const auto hres = IO::HouseXmlWriter::write(p, map, house_opts);
+              appendUniqueWarnings(result.warnings, hres.warnings);
+              result.omitted_zero_tile_houses += hres.omitted_zero_tile_houses;
+              if (!hres.success && err) *err = hres.error;
+              return hres.success;
+            })) {
+      return false;
+    }
+  }
+
+  auto writeSpawnSidecar = [&](const std::filesystem::path &target,
+                               const char *label,
+                               IO::SpawnKindFilter filter) -> bool {
+    const IO::SpawnWriteOptions spawn_opts{
+        .filter = filter,
+        .rules = rules,
+        .omit_empty_spawns = true,
+    };
+    return stageAndWriteFile(
+        tx, target, label, result,
+        [&](const std::filesystem::path &p, std::string *err) {
+          const auto sres = IO::SpawnXmlWriter::write(p, map, spawn_opts);
+          appendUniqueWarnings(result.warnings, sres.warnings);
+          if (!sres.success && err) *err = sres.error;
+          return sres.success;
+        });
+  };
+
+  if (planned.write_split_spawns) {
+    if (progress) progress(90, "Writing monster & NPC spawns...");
+    if (!writeSpawnSidecar(planned.monster_path, "monster spawn file",
+                           IO::SpawnKindFilter::MonstersOnly) ||
+        !writeSpawnSidecar(planned.npc_path, "NPC spawn file",
+                           IO::SpawnKindFilter::NpcsOnly)) {
+      return false;
+    }
+  } else if (planned.write_unified_spawns) {
+    if (progress) progress(92, "Writing spawns...");
+    if (!writeSpawnSidecar(planned.spawn_path, "spawn file",
+                           IO::SpawnKindFilter::All)) {
+      return false;
+    }
+  }
+
+  if (planned.write_zones && planned.active_zone_codec) {
+    if (progress) progress(95, "Writing zones...");
+    std::unique_ptr<Domain::IZoneStore> fallback_store;
+    const Domain::IZoneStore *zone_store = map.getZoneStore();
+    if (zone_store &&
+        zone_store->systemId() != planned.active_zone_codec->systemId()) {
+      zone_store = nullptr;
+    }
+    if (!zone_store) {
+      fallback_store = planned.active_zone_codec->createEmptyStore();
+      zone_store = fallback_store.get();
+    }
+    if (zone_store &&
+        !stageAndWriteFile(
+            tx, planned.zone_path, "zones file", result,
+            [&](const std::filesystem::path &p, std::string *err) {
+              std::string zerr;
+              const bool ok = planned.active_zone_codec->writeSidecar(
+                  p, map, *zone_store, zerr);
+              if (!ok && err) *err = std::move(zerr);
+              return ok;
+            })) {
+      return false;
+    }
+  }
+
+  if (planned.write_waypoints) {
+    if (progress) progress(97, "Writing waypoints...");
+    if (!stageAndWriteFile(
+            tx, planned.waypoint_path, "waypoint file", result,
+            [&](const std::filesystem::path &p, std::string *err) {
+              return IO::WaypointXmlWriter::write(p, map, err);
+            })) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 } // namespace
@@ -194,45 +352,7 @@ PlannedSidecars MapSavingService::planSidecars(
     }
   }
 
-  if (plan.active_zone_codec) {
-    std::unique_ptr<Domain::IZoneStore> fallback_store;
-    const Domain::IZoneStore *effective_zone_store = zone_store;
-    if (!effective_zone_store) {
-      fallback_store = plan.active_zone_codec->createEmptyStore();
-      effective_zone_store = fallback_store.get();
-    }
-    const bool wants_sidecar =
-        (effective_zone_store &&
-         plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) ||
-        (fresh &&
-         effective_profile.zone_system_id == Domain::ZoneSystems::kCanary);
-    if (wants_sidecar) {
-      const std::string default_zf =
-          plan.active_zone_codec->defaultSidecarFilename(stem);
-      const std::string cfg_zone = fresh ? std::string() : map.getZoneFile();
-      if (!default_zf.empty()) {
-        const bool is_canary_zone =
-            (plan.active_zone_codec->systemId() == Domain::ZoneSystems::kCanary);
-        if (is_canary_zone && !rules.allow_ext_zone_file_24) {
-          plan.warnings.push_back(
-              "Omitted OTBM_ATTR_EXT_ZONE_FILE (24) because target " +
-              std::string(Domain::serverFamilyDisplayName(rules.server_family)) +
-              " server family rejects attribute 24.");
-          if (zone_store && !zone_store->empty()) {
-            plan.zone_file = resolveSafeSidecarFilename(
-                cfg_zone, default_zf, plan.warnings, "zones");
-            plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
-            plan.write_zones = true;
-          }
-        } else {
-          plan.zone_file = resolveSafeSidecarFilename(
-              cfg_zone, default_zf, plan.warnings, "zones");
-          plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
-          plan.write_zones = true;
-        }
-      }
-    }
-  }
+  planZoneSidecar(dir, stem, map, rules, zone_store, fresh, plan);
 
   if (options.waypoint_target == Domain::OtbmWriteTarget::Xml ||
       options.waypoint_target == Domain::OtbmWriteTarget::Both) {
@@ -240,8 +360,10 @@ PlannedSidecars MapSavingService::planSidecars(
     const std::string wp_rel = resolveSafeSidecarFilename(
         cfg_wp, stem + "-waypoint.xml", plan.warnings, "waypoint");
     const auto wp_path = dir / IO::toUtf8Path(wp_rel);
-    if (!map.getWaypoints().empty() || !cfg_wp.empty() ||
-        (!fresh && isRegularFile(wp_path))) {
+    std::error_code ec;
+    const bool existing_wp =
+        !fresh && !wp_path.empty() && std::filesystem::is_regular_file(wp_path, ec);
+    if (!map.getWaypoints().empty() || !cfg_wp.empty() || existing_wp) {
       plan.waypoint_file = wp_rel;
       plan.waypoint_path = wp_path;
       plan.write_waypoints = true;
@@ -255,12 +377,9 @@ MapSaveResult MapSavingService::save(
     const std::filesystem::path &path, Domain::ChunkedMap &map,
     SaveProgressCallback progress,
     const Domain::ClientVersion *client_version) {
-  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
-      zone_codecs_ ? nullptr
-                   : std::make_unique<IO::ZoneCodecRegistry>(
-                         IO::ZoneCodecRegistry::createDefault());
-  const IO::ZoneCodecRegistry *effective_codecs =
-      zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
+  std::optional<IO::ZoneCodecRegistry> default_codecs;
+  const IO::ZoneCodecRegistry &effective_codecs =
+      IO::resolveZoneCodecRegistry(zone_codecs_, default_codecs);
 
   const Domain::EffectiveFormatRules rules =
       resolveSaveRules(map, client_version);
@@ -271,12 +390,12 @@ MapSaveResult MapSavingService::save(
                                         : Domain::OtbmWriteTarget::Otbm,
   };
   const PlannedSidecars planned =
-      planSidecars(path, map, rules, plan_opts, effective_codecs);
+      planSidecars(path, map, rules, plan_opts, &effective_codecs);
 
   const SidecarSnapshot prev(map);
   applyPlannedSidecarsToMap(map, planned);
 
-  MapSaveResult result = saveImpl(path, map, rules, planned, effective_codecs,
+  MapSaveResult result = saveImpl(path, map, rules, planned, &effective_codecs,
                                   std::move(progress));
   if (!result.success) {
     prev.restore(map);
@@ -288,12 +407,9 @@ MapSaveResult MapSavingService::save(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     SaveProgressCallback progress,
     const Domain::ClientVersion *client_version) {
-  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
-      zone_codecs_ ? nullptr
-                   : std::make_unique<IO::ZoneCodecRegistry>(
-                         IO::ZoneCodecRegistry::createDefault());
-  const IO::ZoneCodecRegistry *effective_codecs =
-      zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
+  std::optional<IO::ZoneCodecRegistry> default_codecs;
+  const IO::ZoneCodecRegistry &effective_codecs =
+      IO::resolveZoneCodecRegistry(zone_codecs_, default_codecs);
 
   const Domain::EffectiveFormatRules rules =
       resolveSaveRules(map, client_version);
@@ -304,9 +420,9 @@ MapSaveResult MapSavingService::save(
                                         : Domain::OtbmWriteTarget::Otbm,
   };
   const PlannedSidecars planned =
-      planSidecars(path, map, rules, plan_opts, effective_codecs);
+      planSidecars(path, map, rules, plan_opts, &effective_codecs);
 
-  return saveImpl(path, map, rules, planned, effective_codecs,
+  return saveImpl(path, map, rules, planned, &effective_codecs,
                   std::move(progress));
 }
 
@@ -327,32 +443,21 @@ MapSavingService::resolveConversionMode(Domain::ServerFamily from,
 MapSaveResult MapSavingService::saveConvertedCopy(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     const ConvertedCopyOptions &options, SaveProgressCallback progress) {
-  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
-      zone_codecs_ ? nullptr
-                   : std::make_unique<IO::ZoneCodecRegistry>(
-                         IO::ZoneCodecRegistry::createDefault());
-  const IO::ZoneCodecRegistry *effective_codecs =
-      zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
+  std::optional<IO::ZoneCodecRegistry> default_codecs;
+  const IO::ZoneCodecRegistry &effective_codecs =
+      IO::resolveZoneCodecRegistry(zone_codecs_, default_codecs);
 
-  const Domain::ClientVersion *effective_client =
-      (options.client_version &&
-       Domain::inferServerFamily(options.client_version->getDataSource()) ==
-           options.target_profile.server_family)
-          ? options.client_version
-          : nullptr;
-  const Domain::EffectiveFormatRules base_rules = Domain::resolveFormatRules(
-      options.target_profile, effective_client,
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      options.target_profile, options.client_version,
       options.target_items_major, options.target_items_minor);
   const uint32_t eff_major =
       (options.target_items_major == 0u && options.target_items_minor == 0u)
-          ? base_rules.default_items_major
+          ? rules.default_items_major
           : options.target_items_major;
   const uint32_t eff_minor =
       (options.target_items_major == 0u && options.target_items_minor == 0u)
-          ? base_rules.default_items_minor
+          ? rules.default_items_minor
           : options.target_items_minor;
-  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      options.target_profile, effective_client, eff_major, eff_minor);
 
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
@@ -363,7 +468,7 @@ MapSaveResult MapSavingService::saveConvertedCopy(
       .profile_override = &options.target_profile,
   };
   const PlannedSidecars planned =
-      planSidecars(path, map, rules, plan_opts, effective_codecs);
+      planSidecars(path, map, rules, plan_opts, &effective_codecs);
 
   const SaveImplOverrides overrides{
       .target_profile = &options.target_profile,
@@ -372,47 +477,15 @@ MapSaveResult MapSavingService::saveConvertedCopy(
       .conversion_mode = options.conversion_mode,
       .remap_fluid_subtypes = options.remap_fluid_subtypes,
   };
-  return saveImpl(path, map, rules, planned, effective_codecs,
+  return saveImpl(path, map, rules, planned, &effective_codecs,
                   std::move(progress), overrides);
 }
 
-MapSaveResult MapSavingService::saveImpl(
+IO::OtbmWriteOptions MapSavingService::buildOtbmWriteOptions(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     const Domain::EffectiveFormatRules &rules, const PlannedSidecars &planned,
     const IO::ZoneCodecRegistry *effective_codecs,
-    SaveProgressCallback progress, const SaveImplOverrides &overrides) {
-  MapSaveResult result;
-  result.warnings = planned.warnings;
-
-  const uint32_t raw_version =
-      overrides.target_profile
-          ? Domain::toRawOtbmVersion(overrides.target_profile->otbm_version)
-          : map.getVersion().otbm_version;
-  const auto version = static_cast<IO::OtbmVersion>(raw_version);
-  if (raw_version > Domain::kOtbmVersionMax) {
-    const std::string msg =
-        "Map uses unrecognized OTBM version " + std::to_string(raw_version) +
-        "; preserving raw version value";
-    spdlog::warn("{}", msg);
-    result.warnings.push_back(msg);
-  }
-
-  const Domain::OtbmWriteTarget waypoint_target =
-      otbm_settings_ ? otbm_settings_->waypoint_write
-                     : Domain::OtbmWriteTarget::Otbm;
-
-  IO::AtomicFileTransaction tx;
-  tx.setCrashMarker(IO::appendUtf8Suffix(path, ".saving.txt"),
-                    "Saving " + IO::fromUtf8Path(path));
-
-  std::string stage_err;
-  const auto staged_otbm = tx.stagePath(path, &stage_err);
-  if (staged_otbm.empty()) {
-    result.error =
-        stage_err.empty() ? "Failed to stage OTBM output file" : stage_err;
-    return result;
-  }
-
+    const SaveImplOverrides &overrides) const {
   IO::OtbmWriteOptions write_options;
   write_options.use_otb_magic =
       otbm_settings_ ? otbm_settings_->use_otb_magic : false;
@@ -462,6 +535,48 @@ MapSaveResult MapSavingService::saveImpl(
       write_options.sidecars.zone_file = planned.zone_file;
     }
   }
+  return write_options;
+}
+
+MapSaveResult MapSavingService::saveImpl(
+    const std::filesystem::path &path, const Domain::ChunkedMap &map,
+    const Domain::EffectiveFormatRules &rules, const PlannedSidecars &planned,
+    const IO::ZoneCodecRegistry *effective_codecs,
+    SaveProgressCallback progress, const SaveImplOverrides &overrides) {
+  MapSaveResult result;
+  result.warnings = planned.warnings;
+
+  const uint32_t raw_version =
+      overrides.target_profile
+          ? Domain::toRawOtbmVersion(overrides.target_profile->otbm_version)
+          : map.getVersion().otbm_version;
+  const auto version = static_cast<IO::OtbmVersion>(raw_version);
+  if (raw_version > Domain::kOtbmVersionMax) {
+    const std::string msg =
+        "Map uses unrecognized OTBM version " + std::to_string(raw_version) +
+        "; preserving raw version value";
+    spdlog::warn("{}", msg);
+    result.warnings.push_back(msg);
+  }
+
+  const Domain::OtbmWriteTarget waypoint_target =
+      otbm_settings_ ? otbm_settings_->waypoint_write
+                     : Domain::OtbmWriteTarget::Otbm;
+
+  IO::AtomicFileTransaction tx;
+  tx.setCrashMarker(IO::appendUtf8Suffix(path, ".saving.txt"),
+                    "Saving " + IO::fromUtf8Path(path));
+
+  std::string stage_err;
+  const auto staged_otbm = tx.stagePath(path, &stage_err);
+  if (staged_otbm.empty()) {
+    result.error =
+        stage_err.empty() ? "Failed to stage OTBM output file" : stage_err;
+    return result;
+  }
+
+  const IO::OtbmWriteOptions write_options = buildOtbmWriteOptions(
+      path, map, rules, planned, effective_codecs, overrides);
 
   auto otbm_result = IO::OtbmWriter::write(
       staged_otbm, map, version,
@@ -489,112 +604,8 @@ MapSaveResult MapSavingService::saveImpl(
   result.tiles_saved = otbm_result.tiles_written;
   result.items_saved = otbm_result.items_written;
 
-  auto stageAndWrite = [&](const std::filesystem::path &target,
-                           const char *label, auto &&write_fn) -> bool {
-    std::string err;
-    const auto staged = tx.stagePath(target, &err);
-    if (staged.empty()) {
-      result.error =
-          err.empty() ? (std::string("Failed to stage ") + label) : err;
-      return false;
-    }
-    if (!write_fn(staged, &err)) {
-      result.error =
-          err.empty() ? (std::string("Failed to write ") + label) : err;
-      return false;
-    }
-    tx.registerTarget(target, staged);
-    return true;
-  };
-
-  if (planned.write_houses) {
-    if (progress) progress(85, "Writing houses...");
-    const IO::HouseWriteOptions house_opts{
-        .omit_zero_tile_houses = Domain::hasFlag(
-            rules.house_policy, Domain::HouseTilePolicy::DisallowZeroTileHouses),
-    };
-    if (!stageAndWrite(
-            planned.house_path, "house file",
-            [&](const std::filesystem::path &p, std::string *err) {
-              const auto hres = IO::HouseXmlWriter::write(p, map, house_opts);
-              appendUniqueWarnings(result.warnings, hres.warnings);
-              result.omitted_zero_tile_houses += hres.omitted_zero_tile_houses;
-              if (!hres.success && err) *err = hres.error;
-              return hres.success;
-            })) {
-      return result;
-    }
-  }
-
-  auto writeSpawnSidecar = [&](const std::filesystem::path &target,
-                               const char *label,
-                               IO::SpawnKindFilter filter) -> bool {
-    const IO::SpawnWriteOptions spawn_opts{
-        .filter = filter,
-        .rules = rules,
-        .omit_empty_spawns = true,
-    };
-    return stageAndWrite(
-        target, label, [&](const std::filesystem::path &p, std::string *err) {
-          const auto sres = IO::SpawnXmlWriter::write(p, map, spawn_opts);
-          appendUniqueWarnings(result.warnings, sres.warnings);
-          if (!sres.success && err) *err = sres.error;
-          return sres.success;
-        });
-  };
-
-  if (planned.write_split_spawns) {
-    if (progress) progress(90, "Writing monster & NPC spawns...");
-    if (!writeSpawnSidecar(planned.monster_path, "monster spawn file",
-                           IO::SpawnKindFilter::MonstersOnly)) {
-      return result;
-    }
-    if (!writeSpawnSidecar(planned.npc_path, "NPC spawn file",
-                           IO::SpawnKindFilter::NpcsOnly)) {
-      return result;
-    }
-  } else if (planned.write_unified_spawns) {
-    if (progress) progress(92, "Writing spawns...");
-    if (!writeSpawnSidecar(planned.spawn_path, "spawn file",
-                           IO::SpawnKindFilter::All)) {
-      return result;
-    }
-  }
-
-  if (planned.write_zones && planned.active_zone_codec) {
-    if (progress) progress(95, "Writing zones...");
-    std::unique_ptr<Domain::IZoneStore> fallback_store;
-    const Domain::IZoneStore *zone_store = map.getZoneStore();
-    if (zone_store &&
-        zone_store->systemId() != planned.active_zone_codec->systemId()) {
-      zone_store = nullptr;
-    }
-    if (!zone_store) {
-      fallback_store = planned.active_zone_codec->createEmptyStore();
-      zone_store = fallback_store.get();
-    }
-    if (zone_store && !stageAndWrite(
-            planned.zone_path, "zones file",
-            [&](const std::filesystem::path &p, std::string *err) {
-              std::string zerr;
-              const bool ok = planned.active_zone_codec->writeSidecar(
-                  p, map, *zone_store, zerr);
-              if (!ok && err) *err = std::move(zerr);
-              return ok;
-            })) {
-      return result;
-    }
-  }
-
-  if (planned.write_waypoints) {
-    if (progress) progress(97, "Writing waypoints...");
-    if (!stageAndWrite(
-            planned.waypoint_path, "waypoint file",
-            [&](const std::filesystem::path &p, std::string *err) {
-              return IO::WaypointXmlWriter::write(p, map, err);
-            })) {
-      return result;
-    }
+  if (!writePlannedSidecars(tx, map, rules, planned, progress, result)) {
+    return result;
   }
 
   const auto commit_res = tx.commit(true);

@@ -110,7 +110,7 @@ void testContainerSessionStackAndAtomicCommit(
           "copy/paste up to volume with original_instance_id == 0");
 
   const auto sword_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *s.getActiveItem(), tile, &cat.store, map.getVersion());
+      *s.getActiveItem(), tile, &cat.store, map);
   require(s.applyEditToItem({0, 0, 0}, sword_caps, {.action_id = 500}),
           "edit nested active item");
   require(s.closeNestedContainer({0}) &&
@@ -213,7 +213,7 @@ void testAutoExpandDfsAndNestedRotate(const PropertyServiceCatalog &cat) {
 
   // Rotate deeply nested chair {0, 0, 0} -> 901 inside container session & commit/undo
   const auto chair_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *sess.getItemAt({0, 0, 0}), ctile, &cat.store, map.getVersion());
+      *sess.getItemAt({0, 0, 0}), ctile, &cat.store, map);
   ItemPropertyEdit nested_rot =
       PropertyPlanner::readItemProperties(*sess.getItemAt({0, 0, 0}));
   nested_rot.server_id = 901u;
@@ -282,7 +282,7 @@ void testPickupableEnforcementAndLegacyPreservation(
           "ContainerEditSession::addItem must reject non-pickupable items");
 
   const auto rock_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *psess.getItemAt({0}), ptile, &cat.store, map.getVersion());
+      *psess.getItemAt({0}), ptile, &cat.store, map);
   require(psess.applyEditToItem({0}, rock_caps, {.action_id = 4444},
                                 map.getWidth(), map.getHeight(), &cat.store) &&
               psess.moveItem({}, 0, {}, 1, &cat.store) &&
@@ -371,7 +371,7 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
 
   const Item *working_b = session.getItemAt({0});
   const auto b_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *working_b, t_cont, &cat.store, map.getVersion());
+      *working_b, t_cont, &cat.store, map);
   const ItemValidationOptions opts{
       .warn_duplicate_door_id = true,
       .uniqueness_index = &uid_index,

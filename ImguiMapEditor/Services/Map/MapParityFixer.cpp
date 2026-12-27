@@ -8,7 +8,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Services/Map/ContainerCleanupUtils.h"
 #include "Services/Map/MapCleanupService.h"
 #include <algorithm>
 #include <unordered_map>
@@ -16,8 +16,6 @@
 
 namespace MapEditor::Services {
 namespace {
-
-constexpr uint16_t kMaxContainerDepth = 128u;
 
 [[nodiscard]] const Domain::ItemType *
 resolveItemType(const Domain::Item &item,
@@ -31,37 +29,19 @@ resolveItemType(const Domain::Item &item,
 }
 
 size_t removeDeprecatedContainerChildren(
-    Domain::Item &container, const Domain::ItemDefinitionStore *catalog,
-    uint16_t depth = 0u) {
-  if (depth >= kMaxContainerDepth || !container.isContainer()) {
-    return 0u;
-  }
-  size_t removed = 0u;
-  auto &children = container.mutableContainerItems();
-  for (size_t i = children.size(); i > 0u; --i) {
-    const size_t idx = i - 1u;
-    Domain::Item *child = children[idx].get();
-    if (!child) {
-      children.erase(children.begin() + static_cast<ptrdiff_t>(idx));
-      ++removed;
-      continue;
-    }
-    if (MapCleanupService::isItemDeprecated(resolveItemType(*child, catalog))) {
-      children.erase(children.begin() + static_cast<ptrdiff_t>(idx));
-      ++removed;
-    } else if (child->isContainer()) {
-      removed += removeDeprecatedContainerChildren(
-          *child, catalog, static_cast<uint16_t>(depth + 1u));
-    }
-  }
-  return removed;
+    Domain::Item &container, const Domain::ItemDefinitionStore *catalog) {
+  return pruneContainerChildren(
+      container, [catalog](const Domain::Item &child) noexcept {
+        return MapCleanupService::isItemDeprecated(
+            resolveItemType(child, catalog));
+      });
 }
 
 bool itemTreeHasFluidToRemap(const Domain::Item &item,
                              const Domain::ItemDefinitionStore *catalog,
                              Domain::FluidMapping from_mapping,
                              Domain::FluidMapping to_mapping,
-                             uint16_t depth = 0u) noexcept {
+                             size_t depth = 0u) noexcept {
   if (depth >= kMaxContainerDepth) {
     return false;
   }
@@ -75,9 +55,8 @@ bool itemTreeHasFluidToRemap(const Domain::Item &item,
   }
   if (item.isContainer()) {
     for (const auto &child : item.getContainerItems()) {
-      if (child &&
-          itemTreeHasFluidToRemap(*child, catalog, from_mapping, to_mapping,
-                                  static_cast<uint16_t>(depth + 1u))) {
+      if (child && itemTreeHasFluidToRemap(*child, catalog, from_mapping,
+                                           to_mapping, depth + 1u)) {
         return true;
       }
     }
@@ -89,7 +68,7 @@ size_t remapItemTreeFluids(Domain::Item &item,
                            const Domain::ItemDefinitionStore *catalog,
                            Domain::FluidMapping from_mapping,
                            Domain::FluidMapping to_mapping,
-                           uint16_t depth = 0u) noexcept {
+                           size_t depth = 0u) noexcept {
   if (depth >= kMaxContainerDepth) {
     return 0u;
   }
@@ -110,8 +89,7 @@ size_t remapItemTreeFluids(Domain::Item &item,
     for (auto &child : item.mutableContainerItems()) {
       if (child) {
         changed += remapItemTreeFluids(*child, catalog, from_mapping,
-                                       to_mapping,
-                                       static_cast<uint16_t>(depth + 1u));
+                                       to_mapping, depth + 1u);
       }
     }
   }
@@ -185,7 +163,7 @@ void applyHouseAndSpawnFixes(
         &exit_tiles_by_house,
     int32_t min_spawn_sec, ParityFixResult &result,
     std::unordered_set<Domain::Position> &affected_seen) {
-  // 1) P0-09: Remove 0-tile houses and clear dangling exit references
+  // 1) Remove 0-tile houses and clear dangling exit references
   for (uint32_t house_id : plan.zero_tile_houses) {
     if (map.getHouse(house_id) == nullptr) {
       continue;
@@ -210,7 +188,7 @@ void applyHouseAndSpawnFixes(
     }
   }
 
-  // 2) P0-11: Clamp creature spawntime to rules.min_spawn_time_sec
+  // 2) Clamp creature spawntime to rules.min_spawn_time_sec
   for (const auto &pos : plan.clamp_spawntime_tiles) {
     Domain::Tile *tile = map.getTile(pos);
     Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
@@ -243,13 +221,21 @@ void applyItemAndHeaderFixes(
     const Domain::EffectiveFormatRules &rules, const FixPlan &plan,
     ParityFixResult &result,
     std::unordered_set<Domain::Position> &affected_seen) {
-  // 3) P0-14: Remove server-dropped items on HOUSETILE
+  // 3) Remove server-dropped items on HOUSETILE (ground-slot and stacked)
   for (const auto &pos : plan.drop_house_item_tiles) {
     Domain::Tile *tile = map.getTile(pos);
     if (!tile || !tile->isHouseTile()) {
       continue;
     }
     size_t removed = 0u;
+    if (tile->hasGround()) {
+      const Domain::Item *ground = tile->getGround();
+      if (ground && MapCleanupService::isItemDroppedOnHouseTile(
+                        resolveItemType(*ground, catalog), rules.house_policy)) {
+        tile->removeGround();
+        ++removed;
+      }
+    }
     const auto &items = tile->getItems();
     for (size_t i = items.size(); i > 0u; --i) {
       const size_t idx = i - 1u;
@@ -268,7 +254,7 @@ void applyItemAndHeaderFixes(
     }
   }
 
-  // 4) P0-15: Remove ItemGroup::Deprecated items (ground, stacked, containers)
+  // 4) Remove ItemGroup::Deprecated items (ground, stacked, containers)
   for (const auto &pos : plan.deprecated_item_tiles) {
     Domain::Tile *tile = map.getTile(pos);
     if (!tile) {
@@ -307,7 +293,7 @@ void applyItemAndHeaderFixes(
     }
   }
 
-  // 5) P0-17: Upgrade header items_major/items_minor to resolved defaults
+  // 5) Upgrade header items_major/items_minor and OTBM version to defaults
   if (plan.upgrade_header_items) {
     auto ver = map.getVersion();
     const bool needs_items_upgrade =
@@ -330,7 +316,7 @@ void applyItemAndHeaderFixes(
     }
   }
 
-  // 6) P1-09: Disable unsupported GZIP compression under TFS / SRV
+  // 6) Disable unsupported GZIP compression under TFS / SRV
   if (plan.disable_gzip && map.getFormatProfile().compress_gzip &&
       rules.warns_on_gzip_compression) {
     Domain::MapFormatProfile profile = map.getFormatProfile();
@@ -349,15 +335,6 @@ ParityFixResult MapParityFixer::fixIssue(
     Domain::History::HistoryManager *history) {
   const ParityIssue single[1] = {issue};
   return fixAllSafe(map, catalog, rules, single, history);
-}
-
-ParityFixResult MapParityFixer::fixIssue(
-    Domain::ChunkedMap &map, const ClientDataService *client_data,
-    const Domain::EffectiveFormatRules &rules, const ParityIssue &issue,
-    Domain::History::HistoryManager *history) {
-  const Domain::ItemDefinitionStore *catalog =
-      client_data ? &client_data->getItemDefinitionStore() : nullptr;
-  return fixIssue(map, catalog, rules, issue, history);
 }
 
 ParityFixResult MapParityFixer::fixAllSafe(
@@ -452,26 +429,14 @@ ParityFixResult MapParityFixer::fixAllSafe(
   return result;
 }
 
-ParityFixResult MapParityFixer::fixAllSafe(
-    Domain::ChunkedMap &map, const ClientDataService *client_data,
-    const Domain::EffectiveFormatRules &rules,
-    std::span<const ParityIssue> issues,
-    Domain::History::HistoryManager *history) {
-  const Domain::ItemDefinitionStore *catalog =
-      client_data ? &client_data->getItemDefinitionStore() : nullptr;
-  return fixAllSafe(map, catalog, rules, issues, history);
-}
-
-ParityFixResult MapParityFixer::remapFluidSubtypes(
-    Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
-    Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,
-    Domain::History::HistoryManager *history) {
-  ParityFixResult result;
+std::vector<Domain::Position> MapParityFixer::collectFluidRemapPositions(
+    const Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
+    Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping) {
+  std::vector<Domain::Position> target_positions;
   if (from_mapping == to_mapping) {
-    return result;
+    return target_positions;
   }
 
-  std::vector<Domain::Position> target_positions;
   map.forEachTile([&](const Domain::Tile *tile) {
     if (!tile) {
       return;
@@ -494,21 +459,20 @@ ParityFixResult MapParityFixer::remapFluidSubtypes(
       target_positions.push_back(tile->getPosition());
     }
   });
+  return target_positions;
+}
 
-  if (target_positions.empty()) {
-    return result;
+size_t MapParityFixer::remapFluidsOnPositions(
+    Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
+    std::span<const Domain::Position> positions,
+    Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,
+    std::vector<Domain::Position> *out_affected) {
+  if (from_mapping == to_mapping || positions.empty()) {
+    return 0u;
   }
 
-  if (history) {
-    history->beginOperation("Remap fluid subtypes",
-                            Domain::History::ActionType::Properties, nullptr);
-    history->reserveTiles(target_positions.size());
-    for (const auto &pos : target_positions) {
-      history->recordTileBefore(pos, map.getTile(pos));
-    }
-  }
-
-  for (const auto &pos : target_positions) {
+  size_t total_changed = 0u;
+  for (const auto &pos : positions) {
     Domain::Tile *tile = map.getTile(pos);
     if (!tile) {
       continue;
@@ -526,11 +490,40 @@ ParityFixResult MapParityFixer::remapFluidSubtypes(
     }
     if (changed_on_tile > 0u) {
       tile->markDirty();
-      result.items_modified += changed_on_tile;
-      result.issues_fixed += changed_on_tile;
-      result.affected_positions.push_back(pos);
+      total_changed += changed_on_tile;
+      if (out_affected) {
+        out_affected->push_back(pos);
+      }
     }
   }
+  return total_changed;
+}
+
+ParityFixResult MapParityFixer::remapFluidSubtypes(
+    Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
+    Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,
+    Domain::History::HistoryManager *history) {
+  ParityFixResult result;
+  const std::vector<Domain::Position> target_positions =
+      collectFluidRemapPositions(map, catalog, from_mapping, to_mapping);
+  if (target_positions.empty()) {
+    return result;
+  }
+
+  if (history) {
+    history->beginOperation("Remap fluid subtypes",
+                            Domain::History::ActionType::Properties, nullptr);
+    history->reserveTiles(target_positions.size());
+    for (const auto &pos : target_positions) {
+      history->recordTileBefore(pos, map.getTile(pos));
+    }
+  }
+
+  const size_t total_changed = remapFluidsOnPositions(
+      map, catalog, target_positions, from_mapping, to_mapping,
+      &result.affected_positions);
+  result.items_modified = total_changed;
+  result.issues_fixed = total_changed;
 
   if (result.anyChanged()) {
     map.markChanged();
@@ -541,15 +534,6 @@ ParityFixResult MapParityFixer::remapFluidSubtypes(
     history->cancelOperation();
   }
   return result;
-}
-
-ParityFixResult MapParityFixer::remapFluidSubtypes(
-    Domain::ChunkedMap &map, const ClientDataService *client_data,
-    Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,
-    Domain::History::HistoryManager *history) {
-  const Domain::ItemDefinitionStore *catalog =
-      client_data ? &client_data->getItemDefinitionStore() : nullptr;
-  return remapFluidSubtypes(map, catalog, from_mapping, to_mapping, history);
 }
 
 } // namespace MapEditor::Services

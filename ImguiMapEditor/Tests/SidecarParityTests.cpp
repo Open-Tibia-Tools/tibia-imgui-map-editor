@@ -664,8 +664,14 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
     const auto mm_hdr = OtbmReader::readHeader(mismatch_path);
     require(mm_hdr.success && mm_hdr.zone_file.empty() &&
                 !mm_hdr.version.has_ext_zone_file &&
-                mm_hdr.house_file == "legacy_tfs-house.xml",
-            "opts.sidecars must propagate sanitized fallback house_file and omit disallowed ExtZoneFile (24)");
+                mm_hdr.house_file == "legacy_tfs-house.xml" &&
+                !fs::exists(dir_tfs_zone / "legacy_tfs-zones.xml"),
+            "opts.sidecars must propagate sanitized fallback house_file, omit ExtZoneFile (24), and never write orphaned -zones.xml");
+    const auto mm_plan = MapSavingService::planSidecars(
+        mismatch_path, mismatch_map,
+        resolveFormatRules(mismatch_map.getFormatProfile()), {}, &codecs);
+    require(!mm_plan.write_zones && mm_plan.zone_file.empty(),
+            "planSidecars must disable write_zones when codec is disallowed by rules");
   }
 
   // 3) P0-11 + P1-14: SpawnValidatorService respects EffectiveFormatRules min_spawn_time_sec & radius == -1

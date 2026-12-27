@@ -41,7 +41,7 @@ public:
     // ========== Pure Predicates (shared with MapParityValidator) ==========
 
     /**
-     * Returns true when `type` belongs to ItemGroup::Deprecated (P0-15).
+     * Returns true when `type` belongs to ItemGroup::Deprecated.
      */
     [[nodiscard]] static bool isItemDeprecated(
         const Domain::ItemType* type) noexcept;
@@ -56,8 +56,8 @@ public:
 
     /**
      * Returns true when a server enforcing `house_policy` drops an item of
-     * `type` placed on an OTBM_HOUSETILE (P0-14: movables, and beds/trash
-     * holders when DropBedsAndTrashHolders is set).
+     * `type` placed on an OTBM_HOUSETILE (movables, and beds/trash holders
+     * when DropBedsAndTrashHolders is set).
      */
     [[nodiscard]] static bool isItemDroppedOnHouseTile(
         const Domain::ItemType* type,
@@ -65,7 +65,7 @@ public:
 
     /**
      * Returns true when `tile` carries flags or house ownership without any
-     * ground or stacked items (dropped on load by Canary/Crystal, P1-29).
+     * ground or stacked items (dropped on load by Canary/Crystal).
      */
     [[nodiscard]] static bool isFlagOnlyTile(
         const Domain::Tile& tile) noexcept;
@@ -74,7 +74,7 @@ public:
 
     /**
      * Remove items whose ItemType ID doesn't exist in client data, and
-     * optionally items in ItemGroup::Deprecated (P0-15).
+     * optionally items in ItemGroup::Deprecated.
      */
     static CleanupResult cleanInvalidItems(
         Domain::ChunkedMap& map,
@@ -84,7 +84,7 @@ public:
     );
 
     /**
-     * Remove only items belonging to ItemGroup::Deprecated (P0-15).
+     * Remove only items belonging to ItemGroup::Deprecated.
      */
     static CleanupResult clearDeprecatedItems(
         Domain::ChunkedMap& map,
@@ -93,7 +93,7 @@ public:
     );
     
     /**
-     * Remove server-dropped items from tiles that belong to houses (P0-14).
+     * Remove server-dropped items from tiles that belong to houses.
      * When `house_policy_override` is not provided, resolves the policy from
      * `Domain::resolveFormatRules(map.getFormatProfile()).house_policy`.
      */
@@ -125,7 +125,7 @@ public:
     /**
      * Clear orphan house tile IDs (pointing to non-existent houses), stale
      * house exit references, invalid House::tiles entries, and 0-tile houses
-     * (P0-09) while preserving valid non-empty houses with town_id == 0.
+     * while preserving valid non-empty houses with town_id == 0.
      */
     static CleanupResult clearInvalidHouses(
         Domain::ChunkedMap& map,
