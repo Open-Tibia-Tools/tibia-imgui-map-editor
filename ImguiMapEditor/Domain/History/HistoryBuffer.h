@@ -3,6 +3,7 @@
 #include "HistoryConfig.h"
 #include <boost/circular_buffer.hpp>
 #include <memory>
+#include <optional>
 
 namespace MapEditor::Domain::History {
 
@@ -45,6 +46,11 @@ public:
      * Get description of next undo action.
      */
     std::string getUndoDescription() const;
+
+    /**
+     * Get ActionType of next undo action, if any.
+     */
+    [[nodiscard]] std::optional<ActionType> getUndoActionType() const noexcept;
     
     /**
      * Get description of next redo action.

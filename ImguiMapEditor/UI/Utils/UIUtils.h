@@ -16,7 +16,11 @@ namespace MapEditor::UI::Utils {
 inline void
 SetTooltipOnHover(std::string_view text,
                   ImGuiHoveredFlags flags = ImGuiHoveredFlags_None) {
-  if (ImGui::IsItemHovered(flags)) {
+  const ImGuiHoveredFlags mouse_flags =
+      (flags & ImGuiHoveredFlags_ForTooltip)
+          ? flags
+          : (flags | ImGuiHoveredFlags_NoNavOverride);
+  if (ImGui::IsItemHovered(mouse_flags)) {
     ImGui::BeginTooltip();
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
     ImGui::EndTooltip();
@@ -74,5 +78,25 @@ inline void drainPendingPopupModalClose(
   }
   pendingTitle.clear();
 }
+
+struct OkCancelFooterOptions {
+  const char *ok_label = ICON_FA_CHECK " OK";
+  const char *cancel_label = "Cancel";
+  const char *ok_tooltip = "Save changes (Enter)";
+  const char *cancel_tooltip = "Discard changes (Esc)";
+  bool ok_disabled = false;
+};
+
+struct OkCancelFooterResult {
+  bool ok_clicked = false;
+  bool cancel_clicked = false;
+};
+
+/**
+ * Renders a Pattern A right-aligned equal-width [OK] [Cancel] dialog footer
+ * with accent primary CTA and subtle bordered Cancel button.
+ */
+[[nodiscard]] OkCancelFooterResult
+renderOkCancelFooter(const OkCancelFooterOptions &opts = {});
 
 } // namespace MapEditor::UI::Utils

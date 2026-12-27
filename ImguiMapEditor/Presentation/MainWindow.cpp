@@ -1,25 +1,14 @@
 #include "MainWindow.h"
 
-#include "Domain/Creature.h"
-#include "Domain/Item.h"
-#include "Domain/ItemType.h"
-#include "Domain/Spawn.h"
-#include "Presentation/NotificationHelper.h"
+#include "Domain/SelectionSettings.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClipboardService.h"
-#include "Services/Map/EntityPropertyService.h"
 #include "UI/Core/Theme.h"
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <format>
 #include <imgui.h>
-#include <limits>
-#include <optional>
 #include <spdlog/spdlog.h>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace MapEditor::Presentation {
 
@@ -55,239 +44,6 @@ MainWindow::MainWindow(Services::ViewSettings &view_settings,
       ingame_box_window_(ingame_box_window), menu_bar_(menu_bar),
       tab_manager_(tab_manager) {}
 
-AppLogic::EditorSession *
-MainWindow::resolveActiveSessionById(uint64_t session_id) const {
-  if (!tab_manager_) {
-    return nullptr;
-  }
-  auto *active = tab_manager_->getActiveSession();
-  return (active && active->getID() == session_id) ? active : nullptr;
-}
-
-void MainWindow::openPropertiesDialog(Domain::Item *item,
-                                      const Domain::Position &pos) {
-  auto *session = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
-  if (!item || !session || !session->getMap()) {
-    return;
-  }
-
-  const uint64_t session_id = session->getID();
-  const uint64_t item_id = item->getInstanceId();
-  if (item_id == 0) {
-    return;
-  }
-
-  Domain::ChunkedMap *map = session->getMap();
-  const Domain::ItemType *item_type = item->getType();
-  const auto caps = Services::Map::EntityPropertyService::resolveItemCapabilities(
-      *item, map->getVersion().otbm_version);
-  Services::Map::ItemPropertyEdit initial =
-      Services::Map::EntityPropertyService::readItemProperties(*item);
-
-  const uint32_t raw_server_id = item->getServerId();
-  const uint16_t clamped_server_id =
-      raw_server_id <= std::numeric_limits<uint16_t>::max()
-          ? static_cast<uint16_t>(raw_server_id)
-          : uint16_t{0};
-
-  properties_dialog_.open(UI::ItemPropertiesDialog::OpenArgs{
-      .server_id = clamped_server_id,
-      .container_volume = item_type ? item_type->volume : uint16_t{0},
-      .is_stackable = caps.is_stackable,
-      .is_fluid = caps.is_fluid,
-      .is_depot = caps.is_depot,
-      .is_door = caps.is_door,
-      .is_teleport = caps.is_teleport,
-      .is_writable = caps.is_writable,
-      .has_charges = caps.has_charges,
-      .supports_tier = caps.supports_tier,
-      .initial_values = std::move(initial),
-      .on_apply =
-          [this, session_id, pos,
-           item_id](const Services::Map::ItemPropertyEdit &edit) {
-            auto *active = resolveActiveSessionById(session_id);
-            Domain::ChunkedMap *active_map = active ? active->getMap() : nullptr;
-            if (!active || !active_map) {
-              return Services::Map::EntityPropertyUpdateResult{
-                  .applied = false, .target_missing = true};
-            }
-            return Services::Map::EntityPropertyService::applyItemProperties(
-                *active_map, &active->getHistoryManager(), pos, item_id, edit);
-          },
-      .on_remove_container_item =
-          [this, session_id, pos, item_id](size_t child_index) {
-            auto *active = resolveActiveSessionById(session_id);
-            Domain::ChunkedMap *active_map = active ? active->getMap() : nullptr;
-            if (!active || !active_map) {
-              return Services::Map::EntityPropertyUpdateResult{
-                  .applied = false, .target_missing = true};
-            }
-            const auto result =
-                Services::Map::EntityPropertyService::removeContainerItem(
-                    *active_map, &active->getHistoryManager(), pos, item_id,
-                    child_index);
-            if (result.applied) {
-              const std::array<Domain::Position, 1> pos_list = {pos};
-              active->notifyTilesMutated(pos_list);
-            }
-            return result;
-          },
-      .read_container_slots =
-          [this, session_id, pos, item_id](
-              std::vector<UI::ItemPropertiesDialog::ContainerSlotView> &out) {
-            const auto *active = resolveActiveSessionById(session_id);
-            const Domain::Item *live =
-                active ? Services::Map::EntityPropertyService::findItem(
-                             active->getMap(), pos, item_id)
-                       : nullptr;
-            if (!live) {
-              return;
-            }
-            for (const auto &child : live->getContainerItems()) {
-              if (!child) {
-                continue;
-              }
-              const Domain::ItemType *child_type = child->getType();
-              const std::optional<uint16_t> sub =
-                  (child_type && (child_type->isStackable() ||
-                                  child_type->isFluidContainer() ||
-                                  child_type->isSplash()))
-                      ? std::optional<uint16_t>{child->getSubtype()}
-                      : std::nullopt;
-              const uint32_t child_raw_id = child->getServerId();
-              const uint16_t child_server_id =
-                  child_raw_id <= std::numeric_limits<uint16_t>::max()
-                      ? static_cast<uint16_t>(child_raw_id)
-                      : uint16_t{0};
-              out.push_back(UI::ItemPropertiesDialog::ContainerSlotView{
-                  .server_id = child_server_id,
-                  .type = child_type,
-                  .subtype = sub,
-              });
-            }
-          },
-      .is_target_alive =
-          [this, session_id, pos, item_id]() {
-            const auto *active = resolveActiveSessionById(session_id);
-            return active && Services::Map::EntityPropertyService::isItemAlive(
-                                 active->getMap(), pos, item_id);
-          },
-      .on_saved =
-          [this, session_id, pos]() {
-            if (auto *active = resolveActiveSessionById(session_id)) {
-              const std::array<Domain::Position, 1> pos_list = {pos};
-              active->notifyTilesMutated(pos_list);
-            }
-            Presentation::showSuccess("Item properties saved!");
-          },
-  });
-}
-
-void MainWindow::openSpawnPropertiesDialog(Domain::Spawn *spawn,
-                                           const Domain::Position &pos) {
-  auto *session = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
-  Domain::ChunkedMap *map = session ? session->getMap() : nullptr;
-  if (!spawn || !session || !map) {
-    return;
-  }
-
-  const uint64_t session_id = session->getID();
-  const uint64_t spawn_id = spawn->getInstanceId();
-  if (spawn_id == 0) {
-    return;
-  }
-  const bool show_npc_radius = map->getFormatProfile().usesSplitSpawns();
-
-  spawn_properties_dialog_.open(UI::SpawnPropertiesDialog::OpenArgs{
-      .position = pos,
-      .initial_radius = spawn->radius,
-      .initial_npc_radius = show_npc_radius ? spawn->npc_radius : 0,
-      .show_npc_radius = show_npc_radius,
-      .has_monsters = spawn->hasMonsters(),
-      .has_npcs = spawn->hasNpcs(),
-      .on_apply =
-          [this, session_id, pos,
-           spawn_id](const Services::Map::SpawnPropertyEdit &edit) {
-            auto *active = resolveActiveSessionById(session_id);
-            Domain::ChunkedMap *active_map = active ? active->getMap() : nullptr;
-            if (!active || !active_map) {
-              return Services::Map::EntityPropertyUpdateResult{
-                  .applied = false, .target_missing = true};
-            }
-            return Services::Map::EntityPropertyService::applySpawnProperties(
-                *active_map, &active->getHistoryManager(), pos, spawn_id, edit);
-          },
-      .is_target_alive =
-          [this, session_id, pos, spawn_id]() {
-            const auto *active = resolveActiveSessionById(session_id);
-            return active && Services::Map::EntityPropertyService::isSpawnAlive(
-                                 active->getMap(), pos, spawn_id);
-          },
-      .on_saved =
-          [this, session_id, pos]() {
-            if (auto *active = resolveActiveSessionById(session_id)) {
-              const std::array<Domain::Position, 1> pos_list = {pos};
-              active->notifyTilesMutated(pos_list);
-            }
-          },
-  });
-}
-
-void MainWindow::openCreaturePropertiesDialog(
-    Domain::Creature *creature, const std::string &name,
-    const Domain::Position &creature_pos) {
-  auto *session = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
-  if (!creature || !session || !session->getMap()) {
-    return;
-  }
-
-  const uint64_t session_id = session->getID();
-  const uint64_t creature_id = creature->getInstanceId();
-  if (creature_id == 0) {
-    return;
-  }
-
-  creature_properties_dialog_.open(UI::CreaturePropertiesDialog::OpenArgs{
-      .creature_name = name,
-      .position = creature_pos,
-      .initial_spawn_time = creature->spawn_time,
-      .initial_direction = creature->direction,
-      .on_apply =
-          [this, session_id, creature_pos,
-           creature_id](const Services::Map::CreaturePropertyEdit &edit) {
-            auto *active = resolveActiveSessionById(session_id);
-            Domain::ChunkedMap *active_map = active ? active->getMap() : nullptr;
-            if (!active || !active_map) {
-              return Services::Map::EntityPropertyUpdateResult{
-                  .applied = false, .target_missing = true};
-            }
-            return Services::Map::EntityPropertyService::applyCreatureProperties(
-                *active_map, &active->getHistoryManager(), creature_pos,
-                creature_id, edit);
-          },
-      .is_target_alive =
-          [this, session_id, creature_pos, creature_id]() {
-            const auto *active = resolveActiveSessionById(session_id);
-            return active &&
-                   Services::Map::EntityPropertyService::isCreatureAlive(
-                       active->getMap(), creature_pos, creature_id);
-          },
-      .on_saved =
-          [this, session_id, creature_pos]() {
-            if (auto *active = resolveActiveSessionById(session_id)) {
-              const std::array<Domain::Position, 1> pos_list = {creature_pos};
-              active->notifyTilesMutated(pos_list);
-            }
-          },
-  });
-}
-
-void MainWindow::closeAllPropertiesDialogs() {
-  properties_dialog_.close();
-  spawn_properties_dialog_.close();
-  creature_properties_dialog_.close();
-}
-
 void MainWindow::renderLightingToolbar() {
   ImGui::Checkbox("Enable Lighting", &view_settings_.map_lighting_enabled);
   ImGui::SameLine();
@@ -317,7 +73,8 @@ void MainWindow::renderLightingToolbar() {
 bool MainWindow::renderMapTab(int tab_index, AppLogic::EditorSession &session,
                               Rendering::RenderingManager *rendering_manager,
                               Rendering::MapRenderer *map_renderer,
-                              const Rendering::AnimationTicks *anim_ticks) {
+                              const Rendering::AnimationTicks *anim_ticks,
+                              UI::MapContextAction &out_context_action) {
   std::array<char, 128> window_name_buf{};
   const auto name_res = std::format_to_n(
       window_name_buf.data(), window_name_buf.size() - 1, "{}###MapSession{}",
@@ -366,23 +123,15 @@ bool MainWindow::renderMapTab(int tab_index, AppLogic::EditorSession &session,
         map_panel_.clearContextMenuFlag();
       }
 
-      context_menu_.render(
-          UI::MapContextMenu::SessionContext{
-              .document = &session,
-              .history = &session,
-              .paste = &session,
-          },
-          clipboard_,
-          [this](Domain::Item *item, const Domain::Position &pos) {
-            openPropertiesDialog(item, pos);
-          },
-          [this](const Domain::Position &dest) {
-            map_panel_.setCameraCenter(dest);
-          });
-
-      properties_dialog_.render();
-      spawn_properties_dialog_.render();
-      creature_properties_dialog_.render();
+      out_context_action = context_menu_.render(UI::MapContextMenu::RenderContext{
+          .document = &session,
+          .history = &session,
+          .clipboard = clipboard_,
+          .brush_controller = brush_controller_,
+          .pixel_perfect_active =
+              selection_settings_ && selection_settings_->use_pixel_perfect,
+          .allow_search = true,
+      });
     } else {
       ImGui::TextDisabled("Click to activate this map");
     }
@@ -433,14 +182,14 @@ void MainWindow::renderIngamePreview(
                             anim_ticks);
 }
 
-void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
-                              Rendering::RenderingManager *rendering_manager,
-                              const Rendering::AnimationTicks *anim_ticks) {
+UI::MapContextAction
+MainWindow::renderEditor(Domain::ChunkedMap *current_map,
+                         Rendering::RenderingManager *rendering_manager,
+                         const Rendering::AnimationTicks *anim_ticks) {
   auto *map_renderer =
       rendering_manager ? rendering_manager->getRenderer() : nullptr;
   auto *sprite_manager =
       map_renderer ? map_renderer->getSpriteManager() : nullptr;
-  properties_dialog_.setSpriteManager(sprite_manager);
   context_menu_.setSpriteManager(sprite_manager);
 
   if (ImGui::BeginMainMenuBar()) {
@@ -450,6 +199,7 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
 
   ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
 
+  UI::MapContextAction context_action{};
   if (tab_manager_ && tab_manager_->getTabCount() > 0) {
     for (int i = 0; i < tab_manager_->getTabCount(); ++i) {
       auto *session = tab_manager_->getSession(i);
@@ -457,7 +207,7 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
         continue;
       }
       if (!renderMapTab(i, *session, rendering_manager, map_renderer,
-                        anim_ticks)) {
+                        anim_ticks, context_action)) {
         break;
       }
     }
@@ -469,6 +219,7 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
   }
 
   renderIngamePreview(current_map, map_renderer, anim_ticks);
+  return context_action;
 }
 
 } // namespace MapEditor::Presentation

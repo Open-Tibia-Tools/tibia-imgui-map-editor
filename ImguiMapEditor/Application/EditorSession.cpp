@@ -187,10 +187,21 @@ void EditorSession::notifyTilesMutated(
   }
   ++map_mutation_epoch_;
   reconcileSearchResults(positions);
+  updateUniquenessIndexForTiles(positions);
   if (on_tiles_mutated_callback_) {
     on_tiles_mutated_callback_(positions);
   } else if (document_) {
     document_->setModified(true);
+  }
+}
+
+void EditorSession::updateUniquenessIndexForTiles(
+    std::span<const Domain::Position> positions) {
+  if (positions.empty() || !uniqueness_index_.isBuilt()) {
+    return;
+  }
+  if (const Domain::ChunkedMap *map = getMap()) {
+    uniqueness_index_.onTilesMutated(*map, positions);
   }
 }
 
@@ -324,6 +335,7 @@ std::string EditorSession::undo() {
     ++map_mutation_epoch_;
     if (!affected.empty()) {
       reconcileSearchResults(affected);
+      updateUniquenessIndexForTiles(affected);
     }
   }
   return desc;
@@ -338,6 +350,7 @@ std::string EditorSession::redo() {
     ++map_mutation_epoch_;
     if (!affected.empty()) {
       reconcileSearchResults(affected);
+      updateUniquenessIndexForTiles(affected);
     }
   }
   return desc;

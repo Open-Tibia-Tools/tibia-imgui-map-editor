@@ -105,7 +105,7 @@ void testGen1V710(const fs::path& dir) {
     require(res.success && res.items.size() == 1, "Gen1 DAT read failed: " + res.error);
     const auto& it = res.items[0];
     require(it.is_useable && it.force_use, "Gen1 MULTI_USE/FORCE_USE mismatch");
-    require(it.is_writable && it.writable_once && it.max_text_length == 140, "Gen1 WRITABLE_ONCE mismatch");
+    require(!it.is_writable && it.writable_once && it.max_text_length == 140, "Gen1 WRITABLE_ONCE mismatch");
     require(it.floor_change && it.has_offset && it.offset_x == 8 && it.offset_y == 8, "Gen1 offset/floor mismatch");
     require(it.wrappable && it.sprite_ids == std::vector<uint32_t>{42}, "Gen1 sprite/wrappable mismatch");
     require(!DatReaderFactory::read(p, 710, 0xDEADBEEFu).success, "Gen1 expected_signature mismatch should fail");

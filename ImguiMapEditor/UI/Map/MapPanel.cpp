@@ -199,6 +199,14 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
     return;
   }
 
+  if (input_controller_->isTeleportPicking()) {
+    out_tab_preview_active = false;
+    input_controller_->clearMagicWandPreview();
+    input_controller_->clearBucketPreview();
+    input_controller_->clearHoverTarget();
+    return;
+  }
+
   const bool has_brush = brush_controller_ && brush_controller_->hasBrush();
   const Domain::Position tile_pos = camera_.screenToTile(frame.mouse_pos);
   const glm::vec2 pixel_offset =
@@ -407,17 +415,37 @@ void MapPanel::renderWorldOverlays(
     drag_preview_active_ = false;
   }
 
+  const bool teleport_picking =
+      input_controller_ && input_controller_->isTeleportPicking();
   const bool brush_stroke_active =
       input_.isDragSelecting() && input_.dragStartedWithBrush() &&
       !frame.any_popup_open;
   const bool show_preview =
-      session_ && session_->getPreviewService().hasPreview() &&
-      !frame.any_popup_open &&
+      !teleport_picking && session_ &&
+      session_->getPreviewService().hasPreview() && !frame.any_popup_open &&
       (is_hovered_ || drag_preview_active_ || brush_stroke_active) &&
       !tab_preview_active;
   if (show_preview) {
     renderPreviewOverlay(draw_list, map, renderer, anim_ticks, frame.mouse_pos);
   }
+
+  if (teleport_picking) {
+    const bool hovering_canvas = is_hovered_ && !frame.any_popup_open;
+    wants_crosshair_cursor_ = hovering_canvas && !input_.isPanning();
+    if (input_.isPanning()) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    }
+    if (hovering_canvas && overlay_host_) {
+      overlay_host_->renderTeleportPickOverlay(TeleportPickOverlayRequest{
+          .drawList = draw_list,
+          .camera = &camera_,
+          .map = map,
+          .mousePos = frame.mouse_pos,
+      });
+    }
+    return;
+  }
+  wants_crosshair_cursor_ = false;
 
   const auto cursor_spec = Tools::resolveCursorSpec(
       tool_state, brush_controller_, is_hovered_, brush_stroke_active);
@@ -451,6 +479,7 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
   const float h = std::max(1.0f, std::floor(avail_size.y));
 
   const FrameCapture frame = captureCanvasFrame(x, y, w, h);
+  wants_crosshair_cursor_ = false;
 
   Core::ActiveCanvasToolState tool_state{};
   bool tab_preview_active = false;

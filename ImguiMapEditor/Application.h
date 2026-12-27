@@ -26,6 +26,7 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Application/SessionWiringService.h"
 #include "Services/SettingsRegistry.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -97,6 +98,7 @@ private:
 
   PersistenceManager persistence_manager_;
   PlatformManager platform_manager_;
+  UI::ImGuiContextData imgui_context_data_;
 
   bool should_quit_ = false;
 

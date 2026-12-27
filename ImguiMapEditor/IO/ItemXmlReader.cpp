@@ -291,6 +291,9 @@ void applyNumericAttribute(std::string_view key,
     } else if (key == "charges") {
         if (const auto v = parseBoundedInt<uint32_t>(rawValue, 0, kU32Max)) item.charges = *v;
         else warnBadNum();
+    } else if (key == "classification") {
+        if (const auto v = parseBoundedInt<uint8_t>(rawValue, 0, kU8Max)) item.classification = *v;
+        else warnBadNum();
     } else if (key == "decayto") {
         if (const auto parsed = parseInteger<int64_t>(rawValue)) {
             if (*parsed < 0) item.decayTo = -1;

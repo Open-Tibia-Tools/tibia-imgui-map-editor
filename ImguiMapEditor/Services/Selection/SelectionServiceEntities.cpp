@@ -192,6 +192,54 @@ void SelectionService::onTileItemSwapped(const Domain::Position &pos,
   notifyChanged(added, removed);
 }
 
+void SelectionService::onTileItemMoved(const Domain::Position &pos,
+                                       uint32_t from_index, uint32_t to_index) {
+  if (from_index == to_index || !bucket_.hasSelectionAt(pos)) {
+    return;
+  }
+
+  const uint32_t lo = std::min(from_index, to_index);
+  const uint32_t hi = std::max(from_index, to_index);
+  const auto entries = bucket_.getEntriesAt(pos);
+  std::vector<SelectionEntry> affected;
+  for (const auto &entry : entries) {
+    if (entry.getType() == EntityType::Item &&
+        entry.getStackIndex() >= lo && entry.getStackIndex() <= hi) {
+      affected.push_back(entry);
+    }
+  }
+  if (affected.empty()) {
+    return;
+  }
+
+  std::vector<SelectionEntry> removed;
+  std::vector<SelectionEntry> added;
+  removed.reserve(affected.size());
+  added.reserve(affected.size());
+
+  for (const auto &entry : affected) {
+    bucket_.remove(entry.id);
+    removed.push_back(entry);
+  }
+
+  for (const auto &entry : affected) {
+    const uint32_t idx = entry.getStackIndex();
+    uint32_t next_idx = idx;
+    if (idx == from_index) {
+      next_idx = to_index;
+    } else if (from_index < to_index && idx > from_index && idx <= to_index) {
+      next_idx = idx - 1u;
+    } else if (from_index > to_index && idx >= to_index && idx < from_index) {
+      next_idx = idx + 1u;
+    }
+    SelectionEntry shifted = SelectionEntry::forItem(pos, next_idx, entry.item_id);
+    bucket_.add(shifted);
+    added.push_back(shifted);
+  }
+
+  notifyChanged(added, removed);
+}
+
 void SelectionService::onTileItemsCleared(const Domain::Position &pos) {
   deselectAt(pos, SelectionFilter::itemsOnly());
 }

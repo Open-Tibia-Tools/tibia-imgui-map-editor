@@ -8,6 +8,7 @@
 namespace MapEditor {
 
 class ClientVersionManager;
+struct DialogContainer;
 
 namespace AppLogic {
 class EditorSession;
@@ -28,7 +29,6 @@ class ICanvasModeService;
 } // namespace Core
 
 namespace Presentation {
-class MainWindow;
 class MenuBar;
 class SearchClearConfirmController;
 class WorkspaceController;
@@ -62,7 +62,7 @@ public:
     Core::ICanvasModeService *mode_coordinator = nullptr;
     UI::MapPanel *map_panel = nullptr;
     UI::PaletteWindowManager *palette_window_manager = nullptr;
-    Presentation::MainWindow *main_window = nullptr;
+    DialogContainer *dialogs = nullptr;
     Presentation::MenuBar *menu_bar = nullptr;
     AppLogic::HotkeyController *hotkey = nullptr;
     Presentation::WorkspaceController *workspace_controller = nullptr;

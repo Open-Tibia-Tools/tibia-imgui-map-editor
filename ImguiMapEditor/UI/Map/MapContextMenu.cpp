@@ -1,24 +1,21 @@
-#include "MapContextMenu.h"
+#include "UI/Map/MapContextMenu.h"
 
+#include "Brushes/BrushController.h"
 #include "Core/IMapDocumentView.h"
-#include "Core/INotificationSink.h"
 #include "Core/ISessionHistoryView.h"
-#include "Core/ISessionPasteView.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
 #include "Services/ClipboardService.h"
 #include "Services/Selection/BulkSpawnOperations.h"
 #include "Services/Selection/SelectionService.h"
+#include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <format>
 #include <imgui.h>
 #include <string>
-
-#include "MapContextMenuHelpers.h"
 
 namespace MapEditor::UI {
 
@@ -88,39 +85,51 @@ void MapContextMenu::show(const Domain::Position &pos) {
   ImGui::OpenPopup("MapContextMenu");
 }
 
-void MapContextMenu::render(SessionContext session,
-                            Services::ClipboardService *clipboard,
-                            PropertiesCallback on_properties,
-                            GotoCallback on_goto) {
-  properties_callback_ = on_properties;
-  goto_callback_ = on_goto;
-
+MapContextAction MapContextMenu::render(const RenderContext &ctx) {
+  MapContextAction action{};
   if (!is_open_) {
-    return;
+    return action;
   }
 
   current_tile_ = nullptr;
   selected_item_ = nullptr;
   has_single_selection_context_ = false;
+  Services::Properties::ContextMenuTargetInfo target_info{};
 
-  if (session.document && session.document->getMap()) {
-    current_tile_ = session.document->getMap()->getTile(position_);
+  if (ctx.document && ctx.document->getMap()) {
+    const Domain::ChunkedMap &map = *ctx.document->getMap();
+    const auto *client_data = ctx.document->getClientData();
+    const auto *item_store =
+        client_data ? &client_data->getItemDefinitionStore() : nullptr;
+    const auto *selection =
+        ctx.history ? &ctx.history->getSelectionService() : nullptr;
+
+    current_tile_ = map.getTile(position_);
     selected_item_ =
-        getSelectedContextItem(session.document, session.history, position_);
-    if (session.history) {
-      const auto &sel = session.history->getSelectionService();
-      const size_t selected_tile_count = sel.getUniqueTileCount();
+        getSelectedContextItem(ctx.document, ctx.history, position_);
+
+    if (selection) {
+      const size_t selected_tile_count = selection->getUniqueTileCount();
       has_single_selection_context_ =
           selected_tile_count == 0u ||
-          (selected_tile_count == 1u && sel.hasSelectionAt(position_));
+          (selected_tile_count == 1u && selection->hasSelectionAt(position_));
+    } else {
+      has_single_selection_context_ = true;
     }
+
+    const auto resolve_opts =
+        Services::Properties::TargetResolveOptions::fromViewSettings(
+            ctx.document->getViewSettings(), ctx.pixel_perfect_active,
+            item_store);
+    target_info = Services::Properties::PropertyTargetResolver::
+        resolveContextMenuCapability(map, selection, position_, resolve_opts);
   }
 
   if (ImGui::BeginPopup("MapContextMenu")) {
-    renderClipboardActions(session, clipboard);
-    renderItemActions(session.document, session.history);
-    renderBrushSelectionActions(session.document, session.history);
-    renderTileActions(session.document, session.history);
+    renderClipboardActions(ctx, action);
+    renderItemActions(ctx, target_info, action);
+    renderBrushSelectionActions(ctx, action);
+    renderTileActions(target_info, action);
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
       pressed_submenu_header_id_ = 0;
     }
@@ -131,91 +140,76 @@ void MapContextMenu::render(SessionContext session,
     invalidateCandidatesCache();
     invalidateBulkSpawnCache();
   }
+
+  return action;
 }
 
-void MapContextMenu::renderClipboardActions(
-    SessionContext session, Services::ClipboardService *clipboard) {
+void MapContextMenu::renderClipboardActions(const RenderContext &ctx,
+                                            MapContextAction &out_action) {
   const bool has_selection =
-      session.history && !session.history->getSelectionService().isEmpty();
-  const bool can_paste = clipboard && clipboard->canPaste();
+      ctx.history && !ctx.history->getSelectionService().isEmpty();
+  const bool can_paste = ctx.clipboard && ctx.clipboard->canPaste();
 
   if (Utils::menuItemWithIcon(
           "Cut", Utils::MenuVisualIcon::fromGlyph(ICON_FA_SCISSORS), "Ctrl+X",
           false, has_selection)) {
-    if (clipboard && session.document && session.history) {
-      const size_t count = clipboard->cut(*session.document, *session.history);
-      Core::notifyInfo(notification_sink_, std::format("Cut {} tiles", count),
-                       3000);
-    }
+    out_action = ContextActions::CutSelectionAction{};
   }
 
   if (Utils::menuItemWithIcon(
           "Copy", Utils::MenuVisualIcon::fromGlyph(ICON_FA_COPY), "Ctrl+C",
           false, has_selection)) {
-    if (clipboard && session.document && session.history) {
-      const size_t count = clipboard->copy(*session.document, *session.history);
-      Core::notifyInfo(notification_sink_,
-                       std::format("Copied {} tiles", count), 3000);
-    }
+    out_action = ContextActions::CopySelectionAction{};
   }
 
-  const std::string pos_str = std::format("{}, {}, {}", position_.x,
-                                          position_.y,
-                                          static_cast<int>(position_.z));
-
+  const std::string pos_str = formatCopyPosition(position_);
   if (Utils::menuItemWithIcon(
           "Copy Position",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_LOCATION_DOT), nullptr,
           false, has_selection)) {
-    copyTextToClipboard(pos_str, "Position copied to clipboard!",
-                        notification_sink_);
+    out_action = ContextActions::CopyTextAction{
+        .text = pos_str, .toast_message = "Position copied to clipboard!"};
   }
 
   if (Utils::menuItemWithIcon(
           "Paste", Utils::MenuVisualIcon::fromGlyph(ICON_FA_PASTE), "Ctrl+V",
           false, can_paste)) {
-    if (clipboard && session.paste) {
-      const size_t count = clipboard->paste(*session.paste);
-      Core::notifySuccess(notification_sink_,
-                          std::format("Pasted {} tiles", count));
-    }
+    out_action = ContextActions::PasteClipboardAction{};
   }
 
   if (Utils::menuItemWithIcon(
           "Delete", Utils::MenuVisualIcon::fromGlyph(ICON_FA_TRASH), "Del",
           false, has_selection)) {
-    if (session.history) {
-      session.history->deleteSelection();
-      Core::notifyWarning(notification_sink_, "Deleted selection");
-    }
+    out_action = ContextActions::DeleteSelectionAction{};
   }
 
-  if (has_selection && fill_selection_label_callback_ &&
-      fill_selection_callback_) {
-    const std::string fillLabel = fill_selection_label_callback_();
-    if (!fillLabel.empty() &&
-        Utils::menuItemWithIcon(
-            fillLabel.c_str(),
-            Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILL_DRIP))) {
-      fill_selection_callback_();
+  if (has_selection && ctx.brush_controller) {
+    const auto *brush = ctx.brush_controller->getEffectiveBrushForFill();
+    if (brush && ctx.brush_controller->canFillBrush(brush)) {
+      const std::string fill_label = "Fill Selection with " + brush->getName();
+      if (Utils::menuItemWithIcon(
+              fill_label.c_str(),
+              Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILL_DRIP))) {
+        out_action = ContextActions::FillSelectionAction{};
+      }
     }
   }
 
   if (has_selection) {
-    refreshBulkSpawnCache(session.document, session.history);
-    if (cached_has_selected_spawn_ && change_spawn_size_callback_) {
+    refreshBulkSpawnCache(ctx.document, ctx.history);
+    if (cached_has_selected_spawn_) {
       if (Utils::menuItemWithIcon(
               "Change spawn size...",
               Utils::MenuVisualIcon::fromGlyph(ICON_FA_FIRE))) {
-        change_spawn_size_callback_();
+        out_action = ContextActions::ChangeSpawnSizeAction{};
       }
       Utils::SetTooltipOnHover("Change radius of all selected spawns");
     }
-    if (cached_has_selected_monster_ && change_spawn_timer_callback_) {
+    if (cached_has_selected_monster_) {
       if (Utils::menuItemWithIcon(
               "Change spawn timer...",
               Utils::MenuVisualIcon::fromGlyph(ICON_FA_CLOCK))) {
-        change_spawn_timer_callback_();
+        out_action = ContextActions::ChangeSpawnTimerAction{};
       }
       Utils::SetTooltipOnHover("Change respawn timer of all selected monsters");
     }
@@ -227,69 +221,44 @@ void MapContextMenu::renderClipboardActions(
 }
 
 void MapContextMenu::renderTileActions(
-    Core::IMapDocumentView *document,
-    const Core::ISessionHistoryView *history) {
-  if (!document || !document->getMap() || !has_single_selection_context_ ||
-      !current_tile_) {
+    const Services::Properties::ContextMenuTargetInfo &target_info,
+    MapContextAction &out_action) {
+  if (!has_single_selection_context_ || !current_tile_) {
     return;
   }
-
-  Domain::Tile *mutable_tile = document->getMap()->getTile(position_);
-  const auto selection_type = getSelectionContextType(history, position_);
-  Domain::Item *mutable_selected_item =
-      getMutableActiveItem(document, position_, selected_item_,
-                           selection_type == SelectionContextType::None);
-  const bool has_spawn = mutable_tile && mutable_tile->hasSpawn();
-  const bool has_creature = mutable_tile && mutable_tile->hasCreature();
-  const bool item_or_ground_selected =
-      selection_type == SelectionContextType::Item ||
-      selection_type == SelectionContextType::Ground;
-  const bool can_open_properties =
-      (item_or_ground_selected && mutable_selected_item != nullptr &&
-       static_cast<bool>(properties_callback_)) ||
-      (has_spawn && static_cast<bool>(spawn_properties_callback_)) ||
-      (has_creature && static_cast<bool>(creature_properties_callback_)) ||
-      (mutable_selected_item != nullptr &&
-       static_cast<bool>(properties_callback_));
-  const auto *active_item = getActiveItem(current_tile_, selected_item_);
-  const uint16_t browse_item_id =
-      active_item ? active_item->getServerId() : 0U;
 
   ImGui::Separator();
 
   if (Utils::menuItemWithIcon(
           "Properties", Utils::MenuVisualIcon::fromGlyph(ICON_FA_GEAR), nullptr,
-          false, can_open_properties)) {
-    if (item_or_ground_selected && properties_callback_ &&
-        mutable_selected_item) {
-      properties_callback_(mutable_selected_item, position_);
-    } else if (selection_type == SelectionContextType::Creature &&
-               has_creature && creature_properties_callback_) {
-      creature_properties_callback_(mutable_tile->getCreature(),
-                                    mutable_tile->getCreature()->name,
-                                    position_);
-    } else if (has_spawn && spawn_properties_callback_) {
-      spawn_properties_callback_(mutable_tile->getSpawn(), position_);
-    } else if (has_creature && creature_properties_callback_) {
-      creature_properties_callback_(mutable_tile->getCreature(),
-                                    mutable_tile->getCreature()->name,
-                                    position_);
-    } else if (properties_callback_ && mutable_selected_item) {
-      properties_callback_(mutable_selected_item, position_);
-    }
+          false, target_info.can_open_properties)) {
+    out_action = ContextActions::OpenPropertiesAction{
+        .target = target_info.properties_target};
   }
 
-  if (can_open_properties) {
+  if (target_info.can_open_properties) {
     ImGui::Separator();
   }
 
+  const uint64_t browse_item_id =
+      target_info.active_item ? target_info.active_item->getInstanceId() : 0u;
   if (Utils::menuItemWithIcon(
           "Browse Field",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS),
-          "Double Click", false, current_tile_ != nullptr)) {
-    if (browse_tile_callback_) {
-      browse_tile_callback_(browse_item_id);
-    }
+          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS), nullptr,
+          false, target_info.can_browse_field && current_tile_ != nullptr)) {
+    out_action = ContextActions::BrowseFieldAction{
+        .pos = position_, .initial_item_instance_id = browse_item_id};
+  }
+
+  const uint64_t inspect_entity_id =
+      target_info.properties_target.isValid()
+          ? target_info.properties_target.instance_id
+          : browse_item_id;
+  if (Utils::menuItemWithIcon(
+          "Tile Properties", Utils::MenuVisualIcon::fromGlyph(ICON_FA_LIST),
+          "Ctrl+B", false, current_tile_ != nullptr)) {
+    out_action = ContextActions::TilePropertiesAction{
+        .pos = position_, .initial_entity_instance_id = inspect_entity_id};
   }
 }
 

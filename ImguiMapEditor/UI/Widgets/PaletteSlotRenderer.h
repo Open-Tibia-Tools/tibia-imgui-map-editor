@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/TileIndicatorTypes.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Helpers/PaletteGridModel.h"
 
 #include <cstdint>
@@ -19,20 +20,11 @@ inline constexpr float kPaletteListRowMinHeight = 36.0f;
 inline constexpr float kPaletteListIconSize = 32.0f;
 
 /**
- * Theme-adaptive Tibia-client-style sunken slot palette resolved once per frame.
- * Supports all 16 editor themes via SemanticColors::IsLightTheme().
+ * Theme-adaptive slot palette resolved once per frame (extends SlotChromeColors
+ * with palette badge & text colors). Supports all 16 editor themes and both
+ * Rounded & Classic Sunken slot styles.
  */
-struct PaletteSlotColors {
-  bool isLightTheme = false;
-  ImU32 outerShadow = 0;       // 1px top & left outer sunken groove
-  ImU32 outerLip = 0;          // 1px right & bottom outer sunken groove
-  ImU32 wellNormal = 0;        // recessed slot interior (normal)
-  ImU32 wellHover = 0;         // recessed slot interior (hovered)
-  ImU32 wellSelected = 0;      // recessed slot interior (selected)
-  ImU32 selectionBorder = 0;   // crisp 2px selection accent border
-  ImU32 dividerShadow = 0;     // 2px etched divider shadow strip
-  ImU32 dividerLip = 0;        // 2px etched divider lip strip
-  ImU32 missingSpriteWell = 0; // empty / missing sprite interior fill
+struct PaletteSlotColors : SlotChromeColors {
   ImU32 decayBadgeBg = 0;      // circular decay badge fill (alpha 220)
   ImU32 decayBadgeFg = 0;      // decay hourglass fill & cap lines
   ImU32 decayBadgeBorder = 0;  // decay circular outline
@@ -92,12 +84,6 @@ struct PaletteListRowRenderSpec {
 [[nodiscard]] float paletteGridCellWidth(float iconSize) noexcept;
 [[nodiscard]] float paletteGridCellHeight(float iconSize, bool showLabels);
 [[nodiscard]] float paletteListRowHeight();
-
-// Reusable Tibia-client-style sunken slot drawing primitives (also used by tooltips).
-void drawSunkenSlotChrome(ImDrawList *dl, ImVec2 minPos, ImVec2 maxPos,
-                          bool selected, bool hovered,
-                          const PaletteSlotColors &colors,
-                          float dividerY = -1.0f, float pulseAlpha = 0.0f);
 
 void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
                     const Utils::ResolvedBrushPreview &preview,

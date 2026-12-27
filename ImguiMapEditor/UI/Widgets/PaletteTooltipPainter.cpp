@@ -5,6 +5,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Utils/BrushPreviewResolver.h"
@@ -121,9 +122,19 @@ void drawVerticalGroove(ImDrawList *dl, float x, float yTop, float yBottom,
   dl->AddRectFilled({gx, y0}, {gx + 1.0f, y1}, p.dividerLight, 0.0f);
 }
 
-void drawSunkenBox(ImDrawList *dl, float x, float y, float w, float h, const TooltipPaintPalette &p) {
+void drawTooltipSlotBox(ImDrawList *dl, float x, float y, float w, float h,
+                        const TooltipPaintPalette &p, bool isLight,
+                        Core::SlotStyle style) {
   const float x0 = std::floor(x), y0 = std::floor(y), x1 = std::floor(x + w), y1 = std::floor(y + h);
   if (x1 <= x0 + 2.0f || y1 <= y0 + 2.0f) return;
+  if (style == Core::SlotStyle::Rounded) {
+    const float r = std::min(activeSlotRounding(3.0f, style),
+                             std::min(x1 - x0, y1 - y0) * 0.5f);
+    const ImU32 borderCol = isLight ? p.slotBevelDark : p.slotBevelLight;
+    dl->AddRectFilled({x0, y0}, {x1, y1}, p.slotBg, r);
+    dl->AddRect({x0, y0}, {x1, y1}, borderCol, r, 1.0f, ImDrawFlags_StrokeInside);
+    return;
+  }
   dl->AddRectFilled({x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f}, p.slotBg, 0.0f);
   drawBevel1px(dl, x0, y0, x1, y1, p.slotBevelDark, p.slotBevelLight);
 }
@@ -180,11 +191,12 @@ void drawSlotTag(ImDrawList *dl, float sx, float sy, float sw, float sh, std::st
 
 void drawSlotContents(ImDrawList *dl, const ImVec2 &origin, const TooltipPositionedSlot &ps,
                       const TooltipTileSlot &slot, float uiScale, float tagFontSize,
-                      const TooltipPaintContext &ctx, const TooltipPaintPalette &p) {
+                      const TooltipPaintContext &ctx, const TooltipPaintPalette &p,
+                      Core::SlotStyle slotStyle) {
   const float sx = origin.x + ps.slotRect.x, sy = origin.y + ps.slotRect.y;
   const float sw = ps.slotRect.w, sh = ps.slotRect.h;
 
-  if (!ps.flushInGroup) drawSunkenBox(dl, sx, sy, sw, sh, p);
+  if (!ps.flushInGroup) drawTooltipSlotBox(dl, sx, sy, sw, sh, p, ctx.isLightTheme, slotStyle);
   if (slot.overflowCount > 0) {
     std::array<char, 24> buf{};
     if (auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size() - 1, slot.overflowCount);
@@ -209,9 +221,10 @@ void drawSlotContents(ImDrawList *dl, const ImVec2 &origin, const TooltipPositio
 
 void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardData &card,
                         const TooltipRectF &slot, float tagFontSize,
-                        const TooltipPaintContext &ctx, const TooltipPaintPalette &p) {
+                        const TooltipPaintContext &ctx, const TooltipPaintPalette &p,
+                        Core::SlotStyle slotStyle) {
   const float sx = origin.x + slot.x, sy = origin.y + slot.y, sw = slot.w, sh = slot.h;
-  drawSunkenBox(dl, sx, sy, sw, sh, p);
+  drawTooltipSlotBox(dl, sx, sy, sw, sh, p, ctx.isLightTheme, slotStyle);
 
   if (card.headerBadge != TooltipHeaderBadge::None) {
     const float badgeSz = std::max(4.0f, std::min(sw, sh) - 4.0f);
@@ -254,25 +267,26 @@ void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardD
 
 void renderRightSection(ImDrawList *dl, const ImVec2 &origin,
                         const TooltipPositionedSection &sec, float uiScale, float tagFontSize,
-                        const TooltipPaintContext &ctx, const TooltipPaintPalette &p) {
+                        const TooltipPaintContext &ctx, const TooltipPaintPalette &p,
+                        Core::SlotStyle slotStyle) {
   drawText(dl, origin.x + sec.titleX, origin.y + sec.titleY, p.titleText, sec.title);
 
   if (!sec.groupFrames.empty()) {
     for (size_t fi = 0; fi < sec.groupFrames.size(); ++fi) {
       const TooltipRectF &gf = sec.groupFrames[fi];
       const float fx = origin.x + gf.x, fy = origin.y + gf.y;
-      drawSunkenBox(dl, fx, fy, gf.w, gf.h, p);
+      drawTooltipSlotBox(dl, fx, fy, gf.w, gf.h, p, ctx.isLightTheme, slotStyle);
       ScopedDrawClipRect clip(dl, fx, fy, gf.w, gf.h);
       for (const TooltipPositionedSlot &ps : sec.slots) {
         if (ps.flushInGroup && ps.groupFrameIndex == static_cast<int32_t>(fi)) {
-          drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p);
+          drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p, slotStyle);
         }
       }
     }
     for (const TooltipPositionedSlot &ps : sec.slots) {
       const bool inFrame = ps.flushInGroup && ps.groupFrameIndex >= 0 &&
                            static_cast<size_t>(ps.groupFrameIndex) < sec.groupFrames.size();
-      if (!inFrame) drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p);
+      if (!inFrame) drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p, slotStyle);
     }
     return;
   }
@@ -293,9 +307,9 @@ void renderRightSection(ImDrawList *dl, const ImVec2 &origin,
         }
       }
       active.tagAnchor = TooltipTagAnchor::BottomRight;
-      drawSlotContents(dl, origin, ps, active, uiScale, tagFontSize, ctx, p);
+      drawSlotContents(dl, origin, ps, active, uiScale, tagFontSize, ctx, p, slotStyle);
     } else {
-      drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p);
+      drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p, slotStyle);
     }
   }
 }
@@ -404,9 +418,10 @@ void renderTooltipLayout(ImDrawList *dl, const ImVec2 &origin, const TooltipCard
   const float w = std::ceil(layout.width), h = std::ceil(layout.height);
   const ImVec2 snapOrigin(x0, y0);
 
+  const Core::SlotStyle slotStyle = getActiveSlotStyle();
   const TooltipFontSizes fontSizes = computeTooltipFontSizes(Typography::getBaseSize(), layout.scale.tileSize);
   drawCardChrome(dl, x0, y0, w, h, accentCol, p);
-  renderHeaderVisual(dl, snapOrigin, card, layout.headerSlot, fontSizes.tag, ctx, p);
+  renderHeaderVisual(dl, snapOrigin, card, layout.headerSlot, fontSizes.tag, ctx, p, slotStyle);
 
   const float headerClipBottom = std::min(y0 + h - 3.0f, y0 + layout.dividerY);
   {
@@ -436,7 +451,7 @@ void renderTooltipLayout(ImDrawList *dl, const ImVec2 &origin, const TooltipCard
     }
     const float uiScale = std::max(0.5f, layout.scale.uiScale);
     for (const TooltipPositionedSection &sec : layout.rightSections) {
-      renderRightSection(dl, snapOrigin, sec, uiScale, fontSizes.tag, ctx, p);
+      renderRightSection(dl, snapOrigin, sec, uiScale, fontSizes.tag, ctx, p, slotStyle);
     }
   }
 

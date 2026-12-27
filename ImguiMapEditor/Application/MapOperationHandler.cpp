@@ -10,6 +10,7 @@
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/ScopedFlag.h"
+#include <format>
 #include <nfd.hpp>
 #include <optional>
 #include <spdlog/spdlog.h>
@@ -195,13 +196,29 @@ void MapOperationHandler::performSave(EditorSession &session,
                  save_result.tiles_saved, save_result.items_saved);
     session.setModified(false);
 
-    if (!save_result.warnings.empty()) {
+    if (save_result.invalid_generic_attrs > 0) {
+      for (const auto &w : save_result.warnings) {
+        spdlog::warn("Map save warning: {}", w);
+      }
+      const size_t extra_warnings =
+          save_result.warnings.size() > 1u ? save_result.warnings.size() - 1u
+                                           : 0u;
+      std::string warning_msg = std::format(
+          "Map saved with warning: skipped {} generic attribute(s) exceeding "
+          "OTBM wire limits.",
+          save_result.invalid_generic_attrs);
+      if (extra_warnings > 0u) {
+        warning_msg +=
+            std::format(" (+{} other warning(s) in log)", extra_warnings);
+      }
+      notify(NotificationType::Warning, warning_msg);
+    } else if (!save_result.warnings.empty()) {
       for (const auto &w : save_result.warnings) {
         spdlog::warn("Map save warning: {}", w);
       }
       notify(NotificationType::Warning,
-             "Map saved with " + std::to_string(save_result.warnings.size()) +
-                 " warning(s). Check log for details.");
+             std::format("Map saved with {} warning(s). Check log for details.",
+                         save_result.warnings.size()));
     } else {
       std::string success_message =
           is_save_as ? "Map saved as " + Utils::fromUtf8Path(save_path.filename())

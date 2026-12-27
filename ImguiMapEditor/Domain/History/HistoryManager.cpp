@@ -22,6 +22,7 @@ void HistoryManager::beginOperation(const std::string& description, ActionType t
     before_towns_.clear();
     before_house_exits_.clear();
     before_houses_.clear();
+    before_map_properties_.reset();
     recording_zone_store_ = nullptr;
     pending_zone_deltas_.clear();
     
@@ -82,6 +83,18 @@ HouseSnapshot snapshotHouse(const House& house) {
         .beds = house.beds,
     };
 }
+
+MapPropertiesSnapshot snapshotMapProperties(const ChunkedMap& map) {
+    return MapPropertiesSnapshot{
+        .descriptions = map.getDescriptions(),
+        .house_file = map.getHouseFile(),
+        .spawn_file = map.getSpawnFile(),
+        .monster_file = map.getMonsterFile(),
+        .npc_file = map.getNpcFile(),
+        .zone_file = map.getZoneFile(),
+        .waypoint_file = map.getWaypointFile(),
+    };
+}
 } // namespace
 
 void HistoryManager::recordWaypointBefore(ChunkedMap* map, const std::string& name) {
@@ -117,6 +130,11 @@ void HistoryManager::recordHouseBefore(ChunkedMap* map, uint32_t houseId) {
     before_houses_.emplace(
         houseId,
         house ? std::optional<HouseSnapshot>(snapshotHouse(*house)) : std::nullopt);
+}
+
+void HistoryManager::recordMapPropertiesBefore(const ChunkedMap* map) {
+    if (!operation_active_ || !map || before_map_properties_.has_value()) return;
+    before_map_properties_ = snapshotMapProperties(*map);
 }
 
 void HistoryManager::recordZonePositionBefore(ChunkedMap* map, const Position& pos) {
@@ -209,6 +227,12 @@ std::unique_ptr<HistoryEntry> HistoryManager::buildPendingEntry(
             entry->addHouseLifecycleDelta(std::move(delta));
         }
     }
+    if (before_map_properties_.has_value() && map) {
+        MapPropertiesDelta delta{*before_map_properties_, snapshotMapProperties(*map)};
+        if (delta.changed()) {
+            entry->setMapPropertiesDelta(std::move(delta));
+        }
+    }
 
     if (recording_zone_store_) {
         if (map && map->getZoneStore() == recording_zone_store_) {
@@ -246,6 +270,7 @@ void HistoryManager::clearPendingOperationState() {
     before_towns_.clear();
     before_house_exits_.clear();
     before_houses_.clear();
+    before_map_properties_.reset();
     pending_zone_deltas_.clear();
     selection_before_.reset();
 }

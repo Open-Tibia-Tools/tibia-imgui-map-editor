@@ -11,6 +11,11 @@ enum class SpawnStorageMode : uint8_t {
   SplitMonsterNpc  // Pair *-monster.xml + *-npc.xml, weight/alternatives/npc_radius
 };
 
+enum class MapContainerFormat : uint8_t {
+  Otbm = 0,
+  Sec = 1,
+};
+
 // Open identifier so future 3rd zone systems never require modifying core headers.
 // Empty string "" represents "no zone system".
 using ZoneSystemId = std::string;
@@ -25,6 +30,7 @@ struct MapFormatProfile {
   uint32_t otbm_version = 2; // OTBM container version index (0=V1 .. 4=V5)
   SpawnStorageMode spawn_mode = SpawnStorageMode::Unified;
   ZoneSystemId zone_system_id;
+  MapContainerFormat container_format = MapContainerFormat::Otbm;
 
   [[nodiscard]] bool hasZones() const noexcept { return !zone_system_id.empty(); }
   [[nodiscard]] bool usesSplitSpawns() const noexcept {

@@ -88,6 +88,9 @@ public:
   glm::vec2 getViewportSize() const { return camera_.getViewportSize(); }
   glm::vec2 getViewportPos() const { return camera_.getViewportPos(); }
   [[nodiscard]] bool isViewportHovered() const noexcept { return is_hovered_; }
+  [[nodiscard]] bool wantsCrosshairCursor() const noexcept {
+    return wants_crosshair_cursor_;
+  }
 
   // Coordinate transforms (delegates to MapViewCamera)
   Domain::Position screenToTile(const glm::vec2 &screen_pos) const {
@@ -213,6 +216,7 @@ private:
   bool is_focused_ = false;
   bool is_visible_ = true;
   bool drag_preview_active_ = false;
+  bool wants_crosshair_cursor_ = false;
 };
 
 } // namespace UI

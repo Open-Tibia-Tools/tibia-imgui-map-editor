@@ -1,10 +1,8 @@
 #pragma once
 #include "Application/Selection/ISelectionStrategy.h"
-#include "Domain/Creature.h"
-#include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
-#include "Domain/Spawn.h"
+#include "Services/Properties/PropertyTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstddef>
@@ -22,6 +20,7 @@ class ChunkedMap;
 class ICoordinateTransformer;
 } // namespace Domain
 namespace Services {
+struct AppSettings;
 class ClientDataService;
 class SpriteManager;
 struct ViewSettings;
@@ -184,24 +183,29 @@ public:
     return is_brush_dragging_;
   }
 
-  // === Property Dialog Callbacks ===
+  // === Property Target & FE-3 Teleport Eyedropper Hooks ===
 
-  using OpenItemPropertiesCallback =
-      std::function<void(Domain::Item *, const Domain::Position &)>;
-  using OpenSpawnPropertiesCallback =
-      std::function<void(Domain::Spawn *, const Domain::Position &)>;
-  using OpenCreaturePropertiesCallback = std::function<void(
-      Domain::Creature *, const std::string &, const Domain::Position &)>;
+  using OpenPropertyTargetCallback =
+      std::function<void(const Services::Properties::PropertyTarget &)>;
 
-  void setOpenItemPropertiesCallback(OpenItemPropertiesCallback cb) {
-    open_item_properties_callback_ = std::move(cb);
+  struct TeleportPickHooks {
+    std::function<bool()> is_picking;
+    std::function<bool(const Domain::Position &)> on_pick;
+    std::function<void()> on_cancel;
+  };
+
+  void setOpenPropertyTargetCallback(OpenPropertyTargetCallback cb) {
+    open_property_target_callback_ = std::move(cb);
   }
-  void setOpenSpawnPropertiesCallback(OpenSpawnPropertiesCallback cb) {
-    open_spawn_properties_callback_ = std::move(cb);
+  void setTeleportPickHooks(TeleportPickHooks hooks) {
+    teleport_pick_hooks_ = std::move(hooks);
   }
-  void setOpenCreaturePropertiesCallback(OpenCreaturePropertiesCallback cb) {
-    open_creature_properties_callback_ = std::move(cb);
+  [[nodiscard]] bool isTeleportPicking() const noexcept {
+    return teleport_pick_hooks_.is_picking &&
+           teleport_pick_hooks_.is_picking();
   }
+  [[nodiscard]] bool handleTeleportPickClick(const Domain::Position &pos);
+  void cancelTeleportPicking();
 
   // === Context Menu Queries ===
 
@@ -218,6 +222,9 @@ public:
 
   void setClientDataService(Services::ClientDataService *client_data);
   void setSpriteManager(Services::SpriteManager *sprite_manager) noexcept;
+  void setAppSettings(const Services::AppSettings *app_settings) noexcept {
+    app_settings_ = app_settings;
+  }
   void setViewSettings(Services::ViewSettings *view_settings) noexcept {
     view_settings_ = view_settings;
   }
@@ -258,6 +265,7 @@ private:
                              Core::IMapDocumentView *document);
 
   Domain::SelectionSettings &settings_;
+  const Services::AppSettings *app_settings_ = nullptr;
   Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
@@ -337,9 +345,8 @@ private:
   int64_t last_item_anim_ms_ = 0;
   int64_t last_creature_anim_ms_ = 0;
 
-  OpenItemPropertiesCallback open_item_properties_callback_;
-  OpenSpawnPropertiesCallback open_spawn_properties_callback_;
-  OpenCreaturePropertiesCallback open_creature_properties_callback_;
+  OpenPropertyTargetCallback open_property_target_callback_;
+  TeleportPickHooks teleport_pick_hooks_;
 
   // Brush painting & mode coordination (non-owning)
   Brushes::BrushController *brush_controller_ = nullptr;

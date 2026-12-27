@@ -336,6 +336,7 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
     GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window.getNativeHandle());
     native_window_ = glfw_window;
     ImGui_ImplGlfw_InitForOpenGL(glfw_window, true);
+    crosshair_cursor_ = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
 
     // Select appropriate GLSL version based on GL version
     const int gl_major = window.getGLVersionMajor();
@@ -460,6 +461,14 @@ void ImGuiBackend::shutdown() {
     }
 
     UI::Typography::setBoldFont(nullptr);
+    if (crosshair_cursor_) {
+        if (native_window_ && crosshair_override_active_) {
+            glfwSetCursor(static_cast<GLFWwindow*>(native_window_), nullptr);
+        }
+        glfwDestroyCursor(crosshair_cursor_);
+        crosshair_cursor_ = nullptr;
+    }
+    crosshair_override_active_ = false;
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -480,6 +489,26 @@ void ImGuiBackend::newFrame() {
 
 void ImGuiBackend::renderDrawData() {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+void ImGuiBackend::setCrosshairCursorOverride(bool active) {
+    if (!initialized_ || !native_window_) {
+        return;
+    }
+    auto* glfw_window = static_cast<GLFWwindow*>(native_window_);
+    ImGuiIO& io = ImGui::GetIO();
+    if (active && crosshair_cursor_) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        if (!crosshair_override_active_) {
+            glfwSetInputMode(glfw_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            glfwSetCursor(glfw_window, crosshair_cursor_);
+            crosshair_override_active_ = true;
+        }
+    } else if (crosshair_override_active_) {
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+        glfwSetCursor(glfw_window, nullptr);
+        crosshair_override_active_ = false;
+    }
 }
 
 void ImGuiBackend::syncDpiScale() {

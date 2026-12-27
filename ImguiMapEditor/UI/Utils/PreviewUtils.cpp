@@ -7,7 +7,6 @@
 #include "Services/ClientDataService.h"
 #include <algorithm>
 #include <imgui.h>
-#include <string>
 
 namespace MapEditor::UI::Utils {
 
@@ -132,45 +131,6 @@ GetCreaturePreview(Services::ClientDataService &clientData,
     result.size = std::max(result.width, result.height);
   }
   return result;
-}
-
-bool RenderPreviewCard(Rendering::Texture *texture, float size,
-                       bool is_selected, float rounding, float padding) {
-  ImVec2 min = ImGui::GetCursorScreenPos();
-  ImGui::Dummy(ImVec2(size, size));
-  bool is_hovered = ImGui::IsItemHovered();
-  bool is_clicked = ImGui::IsItemClicked();
-
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  ImVec2 max(min.x + size, min.y + size);
-
-  ImU32 bg_col = ImGui::GetColorU32(ImGuiCol_FrameBg);
-  ImU32 border_col = ImGui::GetColorU32(ImGuiCol_Border);
-
-  if (is_selected) {
-    bg_col = ImGui::GetColorU32(ImGuiCol_Header);
-    border_col = IM_COL32(255, 200, 0, 255);
-  } else if (is_hovered) {
-    bg_col = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
-  }
-
-  dl->AddRectFilled(min, max, bg_col, rounding);
-  dl->AddRect(min, max, border_col, rounding);
-
-  if (texture) {
-    const auto fit = FitSpriteInSlot(
-        ImVec2(min.x + padding, min.y + padding),
-        ImVec2(max.x - padding, max.y - padding),
-        static_cast<float>(texture->getWidth()),
-        static_cast<float>(texture->getHeight()));
-    dl->AddImageRounded(
-        static_cast<ImTextureID>(static_cast<uintptr_t>(texture->id())),
-        ImVec2(fit.min_x, fit.min_y),
-        ImVec2(fit.max_x, fit.max_y), ImVec2(0, 0),
-        ImVec2(1, 1), IM_COL32_WHITE, rounding);
-  }
-
-  return is_clicked;
 }
 
 } // namespace MapEditor::UI::Utils

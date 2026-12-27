@@ -72,6 +72,13 @@ std::string HistoryBuffer::getUndoDescription() const {
     return entries_[current_index_ - 1]->getDescription();
 }
 
+std::optional<ActionType> HistoryBuffer::getUndoActionType() const noexcept {
+    if (!canUndo()) {
+        return std::nullopt;
+    }
+    return entries_[current_index_ - 1]->getType();
+}
+
 std::string HistoryBuffer::getRedoDescription() const {
     if (!canRedo()) {
         return "";

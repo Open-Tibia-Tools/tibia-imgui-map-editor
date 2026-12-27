@@ -38,29 +38,15 @@ inline void requireIcon(bool condition, const std::string &msg) {
 inline void verifySpawnHeadlessRender(
     MapEditor::AppLogic::EditorSession *session,
     const MapEditor::Domain::Position &spawnPos,
-    const MapEditor::UI::MapContextMenu::BrushCandidate &spawnCand,
+    MapEditor::Brushes::BrushController &controller,
     const MapEditor::Services::TechnicalItemRegistry &techItems,
     const MapEditor::Brushes::BrushRegistry &registry) {
-  using MapEditor::Brushes::BrushPickMode;
-  using MapEditor::Brushes::ResolvedBrushSelection;
-  using MapEditor::Domain::Item;
-  using MapEditor::Domain::Position;
   using MapEditor::UI::MapContextMenu;
 
   TestHarness::ScopedHeadlessImGui headlessImGui;
   MapContextMenu ctxMenu;
   ctxMenu.setTechnicalItemRegistry(&techItems);
   ctxMenu.setBrushRegistry(&registry);
-  ctxMenu.setSelectBrushCandidateCallback(
-      [](const ResolvedBrushSelection &) { return std::string("Spawn"); });
-  ctxMenu.setGetBrushCandidatesCallback(
-      [&](const Position &, const Item *, BrushPickMode mode) {
-        MapContextMenu::BrushCandidateGroup grp;
-        if (mode == BrushPickMode::Spawn) {
-          grp.candidates.push_back(spawnCand);
-        }
-        return grp;
-      });
 
   auto renderFrame = [&](bool openPopup) {
     TestHarness::runImGuiFrame([&] {
@@ -68,9 +54,11 @@ inline void verifySpawnHeadlessRender(
         if (openPopup) {
           ctxMenu.show(spawnPos);
         }
-        ctxMenu.render(MapContextMenu::SessionContext{
-                           .document = session, .history = session},
-                       nullptr);
+        (void)ctxMenu.render(MapContextMenu::RenderContext{
+            .document = session,
+            .history = session,
+            .brush_controller = &controller,
+        });
       }
       ImGui::End();
     });
@@ -366,7 +354,7 @@ inline void runAll() {
               "Select RAW on technical item 459 must resolve to TechInvisibleStair badge");
 
   verifyDoorPreviewAndPrecedence(controller, registry, clientData, iconCtx);
-  verifySpawnHeadlessRender(session, spawnPos, spawnCand, techItems, registry);
+  verifySpawnHeadlessRender(session, spawnPos, controller, techItems, registry);
   std::cout << "[PASS] ContextMenuVisualIconTests\n";
 }
 

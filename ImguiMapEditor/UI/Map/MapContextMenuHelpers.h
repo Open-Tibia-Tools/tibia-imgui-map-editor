@@ -1,8 +1,6 @@
 #pragma once
 
-#include "MapContextMenu.h"
 #include "Core/IMapDocumentView.h"
-#include "Core/INotificationSink.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -10,33 +8,36 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/Selection/SelectionService.h"
-#include <imgui.h>
+#include "UI/Map/MapContextMenu.h"
+#include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 
 namespace MapEditor::UI {
 
+[[nodiscard]] inline std::string
+formatCopyPosition(const Domain::Position &pos) {
+  return std::format("{}, {}, {}", pos.x, pos.y, static_cast<int>(pos.z));
+}
 
 inline const Domain::Item *getTopItem(const Domain::Tile *tile) {
   if (!tile) {
     return nullptr;
   }
-
   if (!tile->getItems().empty()) {
     return tile->getItems().back().get();
   }
-
   return tile->getGround();
 }
 
-inline const Domain::Item *getSelectedContextItem(
-    const Core::IMapDocumentView *document,
-    const Core::ISessionHistoryView *history,
-    const Domain::Position &position) {
+inline const Domain::Item *
+getSelectedContextItem(const Core::IMapDocumentView *document,
+                       const Core::ISessionHistoryView *history,
+                       const Domain::Position &position) {
   if (!document || !history || !document->getMap()) {
     return nullptr;
   }
-
   const Domain::Tile *tile = document->getMap()->getTile(position);
   if (!tile) {
     return nullptr;
@@ -44,7 +45,7 @@ inline const Domain::Item *getSelectedContextItem(
 
   const auto &selection = history->getSelectionService();
   const auto entries = selection.getEntriesAt(position);
-  if (entries.size() != 1) {
+  if (entries.size() != 1u) {
     return nullptr;
   }
 
@@ -58,25 +59,21 @@ inline const Domain::Item *getSelectedContextItem(
       return tile->getItem(stack_index);
     }
   }
-
   return nullptr;
 }
 
 inline const Domain::Item *getActiveItem(const Domain::Tile *tile,
-                                  const Domain::Item *selected_item) {
-  if (selected_item) {
-    return selected_item;
-  }
-  return getTopItem(tile);
+                                         const Domain::Item *selected_item) {
+  return selected_item ? selected_item : getTopItem(tile);
 }
 
-inline const Domain::Item *getTopSelectedItem(
-    const Core::ISessionHistoryView *history, const Domain::Tile *tile,
-    const Domain::Position &position) {
+inline const Domain::Item *
+getTopSelectedItem(const Core::ISessionHistoryView *history,
+                   const Domain::Tile *tile,
+                   const Domain::Position &position) {
   if (!history || !tile) {
     return nullptr;
   }
-
   const auto &selection = history->getSelectionService();
   if (!selection.hasSelectionAt(position)) {
     return nullptr;
@@ -84,7 +81,7 @@ inline const Domain::Item *getTopSelectedItem(
 
   const auto &items = tile->getItems();
   for (size_t i = items.size(); i > 0; --i) {
-    const uint32_t idx = static_cast<uint32_t>(i - 1);
+    const uint32_t idx = static_cast<uint32_t>(i - 1u);
     if (items[idx] && selection.isItemSelected(position, idx)) {
       return items[idx].get();
     }
@@ -94,7 +91,6 @@ inline const Domain::Item *getTopSelectedItem(
       ground && selection.isGroundSelected(position)) {
     return ground;
   }
-
   return nullptr;
 }
 
@@ -107,18 +103,17 @@ enum class SelectionContextType : uint8_t {
   Multiple,
 };
 
-inline SelectionContextType getSelectionContextType(
-    const Core::ISessionHistoryView *history,
-    const Domain::Position &position) {
+inline SelectionContextType
+getSelectionContextType(const Core::ISessionHistoryView *history,
+                        const Domain::Position &position) {
   if (!history) {
     return SelectionContextType::None;
   }
-
   const auto entries = history->getSelectionService().getEntriesAt(position);
   if (entries.empty()) {
     return SelectionContextType::None;
   }
-  if (entries.size() > 1) {
+  if (entries.size() > 1u) {
     return SelectionContextType::Multiple;
   }
 
@@ -132,7 +127,6 @@ inline SelectionContextType getSelectionContextType(
   case Domain::Selection::EntityType::Spawn:
     return SelectionContextType::Spawn;
   }
-
   return SelectionContextType::None;
 }
 
@@ -145,23 +139,27 @@ struct BrushMenuContext {
   SelectionContextType selection_type = SelectionContextType::None;
 };
 
-inline BrushMenuContext buildBrushMenuContext(
-    const Core::IMapDocumentView *document,
-    const Core::ISessionHistoryView *history, const Domain::Tile *tile,
-    const Domain::Position &position) {
-  const auto *selectedItem = getSelectedContextItem(document, history, position);
-  const auto *topSelectedItem = getTopSelectedItem(history, tile, position);
-  return {.tile = tile,
-          .selected_item = selectedItem,
-          .top_selected_item = topSelectedItem,
-          .active_item = getActiveItem(tile, topSelectedItem ? topSelectedItem
-                                                             : selectedItem),
-          .ground_item = tile ? tile->getGround() : nullptr,
-          .selection_type = getSelectionContextType(history, position)};
+inline BrushMenuContext
+buildBrushMenuContext(const Core::IMapDocumentView *document,
+                      const Core::ISessionHistoryView *history,
+                      const Domain::Tile *tile,
+                      const Domain::Position &position) {
+  const auto *selected_item =
+      getSelectedContextItem(document, history, position);
+  const auto *top_selected_item = getTopSelectedItem(history, tile, position);
+  return {
+      .tile = tile,
+      .selected_item = selected_item,
+      .top_selected_item = top_selected_item,
+      .active_item = getActiveItem(
+          tile, top_selected_item ? top_selected_item : selected_item),
+      .ground_item = tile ? tile->getGround() : nullptr,
+      .selection_type = getSelectionContextType(history, position),
+  };
 }
 
-inline const Domain::Item *getPreferredBrushItem(BrushPickMode mode,
-                                          const BrushMenuContext &context) {
+inline const Domain::Item *
+getPreferredBrushItem(BrushPickMode mode, const BrushMenuContext &context) {
   switch (mode) {
   case BrushPickMode::Raw:
   case BrushPickMode::Ground:
@@ -187,16 +185,14 @@ inline const Domain::Item *getPreferredBrushItem(BrushPickMode mode,
   case BrushPickMode::PvpZone:
     return nullptr;
   }
-
   return nullptr;
 }
 
 inline bool shouldOfferBrushOption(BrushPickMode mode,
-                            const BrushMenuContext &context) {
+                                   const BrushMenuContext &context) {
   if (!context.tile) {
     return false;
   }
-
   switch (mode) {
   case BrushPickMode::Creature:
     return context.selection_type == SelectionContextType::Creature ||
@@ -229,51 +225,7 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
   case BrushPickMode::PvpZone:
     return false;
   }
-
   return false;
-}
-
-inline Domain::Item *getMutableActiveItem(Core::IMapDocumentView *document,
-                                   const Domain::Position &position,
-                                   const Domain::Item *preferred_item,
-                                   bool fallback_to_top = false) {
-  if (!document || !document->getMap()) {
-    return nullptr;
-  }
-
-  auto *tile = document->getMap()->getTile(position);
-  if (!tile) {
-    return nullptr;
-  }
-
-  if (preferred_item) {
-    if (tile->getGround() == preferred_item) {
-      return tile->getGround();
-    }
-
-    for (const auto &item : tile->getItems()) {
-      if (item.get() == preferred_item) {
-        return item.get();
-      }
-    }
-  }
-
-  if (!fallback_to_top) {
-    return nullptr;
-  }
-
-  if (!tile->getItems().empty()) {
-    return tile->getItems().back().get();
-  }
-
-  return tile->getGround();
-}
-
-inline void copyTextToClipboard(const std::string &text,
-                                std::string_view success_message,
-                                Core::INotificationSink *notification_sink) {
-  ImGui::SetClipboardText(text.c_str());
-  Core::notifySuccess(notification_sink, success_message);
 }
 
 struct ContextSearchTarget {
@@ -286,9 +238,10 @@ struct ContextSearchTarget {
   }
 };
 
-[[nodiscard]] inline ContextSearchTarget resolveContextSearchTarget(
-    const Domain::Tile *tile, const Domain::Item *selected_item,
-    SelectionContextType selection_type) noexcept {
+[[nodiscard]] inline ContextSearchTarget
+resolveContextSearchTarget(const Domain::Tile *tile,
+                           const Domain::Item *selected_item,
+                           SelectionContextType selection_type) noexcept {
   ContextSearchTarget target{};
   const bool explicit_creature =
       selection_type == SelectionContextType::Creature;
@@ -309,6 +262,5 @@ struct ContextSearchTarget {
   }
   return target;
 }
-
 
 } // namespace MapEditor::UI

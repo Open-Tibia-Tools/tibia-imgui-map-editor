@@ -144,12 +144,19 @@ std::string MinimapRenderer::getZoomRatioString() const {
 }
 
 MinimapRenderer::VisibleWorldRect
+MinimapRenderer::computeVisibleWorldRect(double center_x, double center_y,
+                                         int view_width, int view_height,
+                                         double tpp) noexcept {
+  const double half_w = static_cast<double>(view_width) * 0.5 * tpp;
+  const double half_h = static_cast<double>(view_height) * 0.5 * tpp;
+  return {center_x - half_w, center_y - half_h, center_x + half_w,
+          center_y + half_h};
+}
+
+MinimapRenderer::VisibleWorldRect
 MinimapRenderer::getVisibleWorldRect() const noexcept {
-  const double tpp = getTilesPerPixel();
-  const double half_w = static_cast<double>(view_width_) * 0.5 * tpp;
-  const double half_h = static_cast<double>(view_height_) * 0.5 * tpp;
-  return {center_x_ - half_w, center_y_ - half_h, center_x_ + half_w,
-          center_y_ + half_h};
+  return computeVisibleWorldRect(center_x_, center_y_, view_width_,
+                                 view_height_, getTilesPerPixel());
 }
 
 void MinimapRenderer::screenToWorld(double sx, double sy, int32_t &world_x,
@@ -233,18 +240,18 @@ void MinimapRenderer::drawQuad(float x0, float y0, float x1, float y1, float u0,
   glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
-void MinimapRenderer::drawShadeOverlay() {
+void MinimapRenderer::drawShadeOverlay(int view_width, int view_height) {
   glUniform1i(loc_mode_, 1);
   glUniform4f(loc_solid_color_, 0.0f, 0.0f, 0.0f, kMinimapShadeAlpha);
-  drawQuad(0.0f, 0.0f, static_cast<float>(view_width_),
-           static_cast<float>(view_height_), 0.0f, 0.0f, 1.0f, 1.0f);
+  drawQuad(0.0f, 0.0f, static_cast<float>(view_width),
+           static_cast<float>(view_height), 0.0f, 0.0f, 1.0f, 1.0f);
   glUniform1i(loc_mode_, 0);
 }
 
 void MinimapRenderer::renderFloorChunked(
     const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data, uint64_t map_key,
-    int16_t floor, const VisibleWorldRect &vis, bool use_overview,
+    int16_t floor, const VisibleWorldRect &vis, double tpp, bool use_overview,
     bool allow_dirty_refresh) {
   const int32_t page_span = use_overview
                                 ? MinimapOverviewCache::WORLD_PAGE_SIZE
@@ -259,7 +266,6 @@ void MinimapRenderer::renderFloorChunked(
   const int32_t px_max = MinimapPageCache::floorDiv(max_tile_x, page_span);
   const int32_t py_max = MinimapPageCache::floorDiv(max_tile_y, page_span);
 
-  const double tpp = getTilesPerPixel();
   glActiveTexture(GL_TEXTURE0);
   for (int32_t py = py_min; py <= py_max; ++py) {
     for (int32_t px = px_min; px <= px_max; ++px) {
@@ -284,19 +290,22 @@ void MinimapRenderer::renderFloorChunked(
   }
 }
 
-void MinimapRenderer::renderFloorFallback(int16_t floor,
-                                          const VisibleWorldRect &vis) {
-  const size_t count = static_cast<size_t>(view_width_) * view_height_;
+void MinimapRenderer::renderFloorFallback(IMinimapDataSource &source,
+                                          int view_width, int view_height,
+                                          int16_t floor,
+                                          const VisibleWorldRect &vis,
+                                          double tpp) {
+  const size_t count =
+      static_cast<size_t>(view_width) * static_cast<size_t>(view_height);
   fallback_buf_.resize(count);
-  const double tpp = getTilesPerPixel();
-  for (int y = 0; y < view_height_; ++y) {
+  for (int y = 0; y < view_height; ++y) {
     const int32_t wy =
         static_cast<int32_t>(std::floor(vis.min_y + (y + 0.5) * tpp));
-    for (int x = 0; x < view_width_; ++x) {
+    for (int x = 0; x < view_width; ++x) {
       const int32_t wx =
           static_cast<int32_t>(std::floor(vis.min_x + (x + 0.5) * tpp));
-      fallback_buf_[static_cast<size_t>(y) * view_width_ + x] =
-          data_source_->getTileColor(wx, wy, floor);
+      fallback_buf_[static_cast<size_t>(y) * static_cast<size_t>(view_width) +
+                    static_cast<size_t>(x)] = source.getTileColor(wx, wy, floor);
     }
   }
   fallback_tex_.create();
@@ -307,16 +316,23 @@ void MinimapRenderer::renderFloorFallback(int16_t floor,
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, view_width_, view_height_, 0,
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, view_width, view_height, 0,
                GL_RED_INTEGER, GL_UNSIGNED_BYTE, fallback_buf_.data());
-  drawQuad(0.0f, 0.0f, static_cast<float>(view_width_),
-           static_cast<float>(view_height_), 0.0f, 0.0f, 1.0f, 1.0f);
+  drawQuad(0.0f, 0.0f, static_cast<float>(view_width),
+           static_cast<float>(view_height), 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
-void MinimapRenderer::renderFrame(bool allow_dirty_refresh) {
+bool MinimapRenderer::renderIntoTarget(RenderTarget &target, int view_width,
+                                       int view_height,
+                                       const RenderViewParams &params) {
+  if (view_width <= 0 || view_height <= 0 ||
+      glad_glGenFramebuffers == nullptr || glad_glBindFramebuffer == nullptr) {
+    return false;
+  }
+
   MinimapGlStateGuard state;
-  if (!ensureGpuResources() || !render_target_.resize(view_width_, view_height_)) {
-    return;
+  if (!ensureGpuResources() || !target.resize(view_width, view_height)) {
+    return false;
   }
 
   glDisable(GL_CULL_FACE);
@@ -326,12 +342,12 @@ void MinimapRenderer::renderFrame(bool allow_dirty_refresh) {
   // Keep FBO alpha strictly 1.0 so semi-transparent floor shading never bleeds window background through ImGui.
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
-  render_target_.beginPass(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+  target.beginPass(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
 
   // Y-up ortho maps sy=0 (North) to FBO row 0 / tex v=0 so ImGui::Image(0,0..1,1)
   // and glReadPixels PNG readback are both right-side-up with zero row flips.
-  const glm::mat4 proj = glm::ortho(0.0f, static_cast<float>(view_width_), 0.0f,
-                                    static_cast<float>(view_height_), -1.0f, 1.0f);
+  const glm::mat4 proj = glm::ortho(0.0f, static_cast<float>(view_width), 0.0f,
+                                    static_cast<float>(view_height), -1.0f, 1.0f);
   shader_->use();
   glUniformMatrix4fv(loc_proj_, 1, GL_FALSE, &proj[0][0]);
   glUniform1i(loc_index_tex_, 0);
@@ -343,29 +359,58 @@ void MinimapRenderer::renderFrame(bool allow_dirty_refresh) {
   glBindVertexArray(quad_vao_.get());
   glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
 
-  if (data_source_) {
-    const VisibleWorldRect vis = getVisibleWorldRect();
+  IMinimapDataSource *source =
+      params.data_source ? params.data_source : data_source_;
+  if (source) {
+    const int clamped_zoom = std::clamp(params.zoom_step, 0, NUM_ZOOM_STEPS - 1);
+    const int16_t clamped_floor = std::clamp<int16_t>(
+        params.floor, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR);
+    const double tpp = kZoomFactors[static_cast<size_t>(clamped_zoom)];
+    const VisibleWorldRect vis = computeVisibleWorldRect(
+        params.center_x, params.center_y, view_width, view_height, tpp);
     const FloorRange range = FloorIterator::calculateRangeWithToggle(
-        floor_, show_all_floors_, floor_visibility_mode_);
-    const bool use_overview = getTilesPerPixel() >= OVERVIEW_THRESHOLD_TPP;
-    const Domain::ChunkedMap *chunked_map = data_source_->getChunkedMap();
-    const Services::ClientDataService *client_data =
-        data_source_->getClientData();
-    const uint64_t map_key = data_source_->getMapKey();
+        clamped_floor, params.show_all_floors, params.floor_visibility_mode);
+    const bool use_overview = tpp >= OVERVIEW_THRESHOLD_TPP;
+    const Domain::ChunkedMap *chunked_map = source->getChunkedMap();
+    const Services::ClientDataService *client_data = source->getClientData();
+    const uint64_t map_key = source->getMapKey();
 
-    for (int z = range.start_z; z >= floor_; --z) {
-      if (z == floor_ && show_all_floors_ && floor_ < range.start_z) {
-        drawShadeOverlay();
+    for (int z = range.start_z; z >= clamped_floor; --z) {
+      if (z == clamped_floor && params.show_all_floors &&
+          clamped_floor < range.start_z) {
+        drawShadeOverlay(view_width, view_height);
       }
       if (chunked_map) {
         renderFloorChunked(*chunked_map, client_data, map_key,
-                           static_cast<int16_t>(z), vis, use_overview,
-                           allow_dirty_refresh);
+                           static_cast<int16_t>(z), vis, tpp, use_overview,
+                           params.allow_dirty_refresh);
       } else {
-        renderFloorFallback(static_cast<int16_t>(z), vis);
+        renderFloorFallback(*source, view_width, view_height,
+                            static_cast<int16_t>(z), vis, tpp);
       }
     }
   }
+  return target.isValid();
+}
+
+void MinimapRenderer::renderFrame(bool allow_dirty_refresh) {
+  (void)renderIntoTarget(render_target_, view_width_, view_height_,
+                         RenderViewParams{
+                             .data_source = data_source_,
+                             .center_x = center_x_,
+                             .center_y = center_y_,
+                             .floor = floor_,
+                             .zoom_step = zoom_step_,
+                             .show_all_floors = show_all_floors_,
+                             .floor_visibility_mode = floor_visibility_mode_,
+                             .allow_dirty_refresh = allow_dirty_refresh,
+                         });
+}
+
+bool MinimapRenderer::renderViewTo(RenderTarget &target, int view_width,
+                                   int view_height,
+                                   const RenderViewParams &params) {
+  return renderIntoTarget(target, view_width, view_height, params);
 }
 
 void MinimapRenderer::update(int view_width, int view_height) {

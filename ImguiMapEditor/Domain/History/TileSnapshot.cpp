@@ -65,38 +65,40 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
     write(buf, item->getDuration());
     
     // Extended attribute flags (what optional data follows)
-    uint8_t flags = 0;
-    std::string text = item->getText();
-    std::string desc = item->getDescription();
+    uint16_t flags = 0;
+    const std::string& text = item->getText();
+    const std::string& desc = item->getDescription();
     const Position* teleport = item->getTeleportDestination();
-    uint32_t depotId = item->getDepotId();
-    uint32_t doorId = item->getDoorId();
+    const uint32_t depotId = item->getDepotId();
+    const uint32_t doorId = item->getDoorId();
+    const PodiumData* podium = item->getPodiumData();
     
-    if (!text.empty()) flags |= 0x01;
-    if (!desc.empty()) flags |= 0x02;
-    if (teleport) flags |= 0x04;
-    if (depotId != 0) flags |= 0x08;
-    if (doorId != 0) flags |= 0x10;
-    if (item->isContainer() && !item->getContainerItems().empty()) flags |= 0x20;
+    if (!text.empty()) flags |= 0x0001u;
+    if (!desc.empty()) flags |= 0x0002u;
+    if (teleport) flags |= 0x0004u;
+    if (depotId != 0) flags |= 0x0008u;
+    if (doorId != 0) flags |= 0x0010u;
+    if (item->isContainer() && !item->getContainerItems().empty()) flags |= 0x0020u;
     const auto& genericAttrs = item->getGenericAttributes();
-    if (!genericAttrs.empty()) flags |= 0x40;
-    if (item->hasOpaqueAttributes() || item->isInvalidOtbmItem()) flags |= 0x80;
+    if (!genericAttrs.empty()) flags |= 0x0040u;
+    if (item->hasOpaqueAttributes() || item->isInvalidOtbmItem()) flags |= 0x0080u;
+    if (podium) flags |= 0x0100u;
     
     write(buf, flags);
     
     // Write optional extended data
-    if (flags & 0x01) writeString(buf, text);
-    if (flags & 0x02) writeString(buf, desc);
-    if (flags & 0x04) {
+    if (flags & 0x0001u) writeString(buf, text);
+    if (flags & 0x0002u) writeString(buf, desc);
+    if (flags & 0x0004u) {
         write(buf, static_cast<int32_t>(teleport->x));
         write(buf, static_cast<int32_t>(teleport->y));
         write(buf, teleport->z);
     }
-    if (flags & 0x08) write(buf, depotId);
-    if (flags & 0x10) write(buf, doorId);
+    if (flags & 0x0008u) write(buf, depotId);
+    if (flags & 0x0010u) write(buf, doorId);
     
     // Container items (recursive)
-    if (flags & 0x20) {
+    if (flags & 0x0020u) {
         const auto& containerItems = item->getContainerItems();
         write(buf, static_cast<uint16_t>(containerItems.size()));
         for (const auto& child : containerItems) {
@@ -104,14 +106,33 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
         }
     }
 
-    // Generic attributes (podium_*, V4 custom attributes)
-    if (flags & 0x40) {
+    // Generic attributes (V4 custom attributes)
+    if (flags & 0x0040u) {
         Detail::writeGenericAttributes(buf, genericAttrs);
     }
 
     // Unknown item attributes & invalid OTBM payload
-    if (flags & 0x80) {
+    if (flags & 0x0080u) {
         Detail::writeItemOpaqueAndInvalid(buf, item);
+    }
+
+    // Typed Podium display data
+    if (flags & 0x0100u) {
+        write(buf, podium->direction);
+        write(buf, static_cast<uint8_t>(podium->show_platform ? 1u : 0u));
+        write(buf, static_cast<uint8_t>(podium->show_outfit ? 1u : 0u));
+        write(buf, static_cast<uint8_t>(podium->show_mount ? 1u : 0u));
+        write(buf, podium->look_type);
+        write(buf, podium->look_head);
+        write(buf, podium->look_body);
+        write(buf, podium->look_legs);
+        write(buf, podium->look_feet);
+        write(buf, podium->look_addon);
+        write(buf, podium->look_mount);
+        write(buf, podium->mount_head);
+        write(buf, podium->mount_body);
+        write(buf, podium->mount_legs);
+        write(buf, podium->mount_feet);
     }
 }
 
@@ -128,46 +149,67 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
         item->setInstanceId(instance_id);
     }
     
-    // ItemData inline properties
+    // ItemData inline properties + uint32_t duration
     item->setActionId(read<uint16_t>(ptr));
     item->setUniqueId(read<uint16_t>(ptr));
     item->setCount(read<uint16_t>(ptr));
     item->setCharges(read<uint16_t>(ptr));
     item->setTier(read<uint8_t>(ptr));
-    item->setDuration(read<uint16_t>(ptr));
+    item->setDuration(read<uint32_t>(ptr));
     
     // Extended attribute flags
-    uint8_t flags = read<uint8_t>(ptr);
+    const uint16_t flags = read<uint16_t>(ptr);
     
     // Read optional extended data
-    if (flags & 0x01) item->setText(readString(ptr));
-    if (flags & 0x02) item->setDescription(readString(ptr));
-    if (flags & 0x04) {
+    if (flags & 0x0001u) item->setText(readString(ptr));
+    if (flags & 0x0002u) item->setDescription(readString(ptr));
+    if (flags & 0x0004u) {
         Position dest;
         dest.x = read<int32_t>(ptr);
         dest.y = read<int32_t>(ptr);
         dest.z = read<int16_t>(ptr);
         item->setTeleportDestination(dest);
     }
-    if (flags & 0x08) item->setDepotId(read<uint32_t>(ptr));
-    if (flags & 0x10) item->setDoorId(read<uint32_t>(ptr));
+    if (flags & 0x0008u) item->setDepotId(read<uint32_t>(ptr));
+    if (flags & 0x0010u) item->setDoorId(read<uint32_t>(ptr));
     
     // Container items (recursive)
-    if (flags & 0x20) {
+    if (flags & 0x0020u) {
         uint16_t count = read<uint16_t>(ptr);
         for (uint16_t i = 0; i < count; ++i) {
             item->addContainerItem(deserializeItem(ptr));
         }
     }
 
-    // Generic attributes (podium_*, V4 custom attributes)
-    if (flags & 0x40) {
+    // Generic attributes (V4 custom attributes)
+    if (flags & 0x0040u) {
         Detail::readGenericAttributes(ptr, *item);
     }
 
     // Unknown item attributes & invalid OTBM payload
-    if (flags & 0x80) {
+    if (flags & 0x0080u) {
         Detail::readItemOpaqueAndInvalid(ptr, *item);
+    }
+
+    // Typed Podium display data
+    if (flags & 0x0100u) {
+        PodiumData podium;
+        podium.direction = read<uint8_t>(ptr);
+        podium.show_platform = read<uint8_t>(ptr) != 0u;
+        podium.show_outfit = read<uint8_t>(ptr) != 0u;
+        podium.show_mount = read<uint8_t>(ptr) != 0u;
+        podium.look_type = read<uint16_t>(ptr);
+        podium.look_head = read<uint8_t>(ptr);
+        podium.look_body = read<uint8_t>(ptr);
+        podium.look_legs = read<uint8_t>(ptr);
+        podium.look_feet = read<uint8_t>(ptr);
+        podium.look_addon = read<uint8_t>(ptr);
+        podium.look_mount = read<uint16_t>(ptr);
+        podium.mount_head = read<uint8_t>(ptr);
+        podium.mount_body = read<uint8_t>(ptr);
+        podium.mount_legs = read<uint8_t>(ptr);
+        podium.mount_feet = read<uint8_t>(ptr);
+        item->setPodiumData(podium);
     }
     
     return item;

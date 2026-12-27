@@ -13,6 +13,7 @@
 #include "Presentation/Overlays/SearchTargetPulseOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
+#include "Presentation/Overlays/TeleportPickOverlay.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
@@ -86,6 +87,7 @@ OverlayManager::OverlayManager()
       missing_ground_overlay_(std::make_unique<Rendering::MissingGroundOverlay>()),
       creature_hud_overlay_(std::make_unique<CreatureHudOverlay>()),
       search_target_pulse_overlay_(std::make_unique<SearchTargetPulseOverlay>()),
+      teleport_pick_overlay_(std::make_unique<TeleportPickOverlay>()),
       overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()),
       selection_observer_(selection_overlay_.get()) {}
 
@@ -329,6 +331,15 @@ void OverlayManager::renderCursorBadge(const UI::CursorBadgeRequest &req) {
   selection_overlay_->renderCursorBadge(
       req.drawList, req.cursorScreen, *req.camera, req.text,
       req.accentColorArgb, req.iconGlyph, req.swatchTex);
+}
+
+void OverlayManager::renderTeleportPickOverlay(
+    const UI::TeleportPickOverlayRequest &req) {
+  if (!teleport_pick_overlay_ || !req.drawList || !req.camera) {
+    return;
+  }
+  teleport_pick_overlay_->render(req.drawList, *req.camera, req.map,
+                                 req.mousePos);
 }
 
 void OverlayManager::renderStatusOverlay(const UI::StatusOverlayRequest &req) {

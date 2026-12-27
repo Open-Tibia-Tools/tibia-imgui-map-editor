@@ -64,7 +64,7 @@ bool parseAttributeMap(FastPayload &p, Domain::Item &item) {
       }
       float f = 0.0f;
       std::memcpy(&f, &val, sizeof(f));
-      item.setGenericAttribute(key, static_cast<double>(f));
+      item.setGenericAttribute(key, f);
       break;
     }
     case AttrMapType::Boolean: {
@@ -170,23 +170,24 @@ bool readPodiumOutfit(FastPayload &p, Domain::Item &item) {
       !p.readU8(mFeet)) {
     return false;
   }
-  item.setGenericAttribute("podium_flags", static_cast<int64_t>(flags));
-  item.setGenericAttribute("podium_direction", static_cast<int64_t>(dir));
-  item.setGenericAttribute("podium_lookType", static_cast<int64_t>(lookType));
-  item.setGenericAttribute("podium_lookHead", static_cast<int64_t>(lHead));
-  item.setGenericAttribute("podium_lookBody", static_cast<int64_t>(lBody));
-  item.setGenericAttribute("podium_lookLegs", static_cast<int64_t>(lLegs));
-  item.setGenericAttribute("podium_lookFeet", static_cast<int64_t>(lFeet));
-  item.setGenericAttribute("podium_lookAddon", static_cast<int64_t>(lAddon));
-  item.setGenericAttribute("podium_lookMount", static_cast<int64_t>(lookMount));
-  item.setGenericAttribute("podium_lookMountHead",
-                           static_cast<int64_t>(mHead));
-  item.setGenericAttribute("podium_lookMountBody",
-                           static_cast<int64_t>(mBody));
-  item.setGenericAttribute("podium_lookMountLegs",
-                           static_cast<int64_t>(mLegs));
-  item.setGenericAttribute("podium_lookMountFeet",
-                           static_cast<int64_t>(mFeet));
+  Domain::PodiumData podium{
+      .direction = dir,
+      .show_platform = (flags & (1u << 0)) != 0,
+      .show_outfit = (flags & (1u << 1)) != 0,
+      .show_mount = (flags & (1u << 2)) != 0,
+      .look_type = lookType,
+      .look_head = lHead,
+      .look_body = lBody,
+      .look_legs = lLegs,
+      .look_feet = lFeet,
+      .look_addon = lAddon,
+      .look_mount = lookMount,
+      .mount_head = mHead,
+      .mount_body = mBody,
+      .mount_legs = mLegs,
+      .mount_feet = mFeet,
+  };
+  item.setPodiumData(podium);
   return true;
 }
 
@@ -333,7 +334,16 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       }
       break;
     }
-    case OtbmAttribute::Duration:
+    case OtbmAttribute::Duration: {
+      uint32_t duration = 0;
+      if (!p.readU32(duration)) {
+        appendOtbmWarning(warnings, "Truncated Duration attribute on item " +
+                                        std::to_string(item.getServerId()));
+        return false;
+      }
+      item.setDuration(duration);
+      break;
+    }
     case OtbmAttribute::DecayingState:
     case OtbmAttribute::WrittenDate:
     case OtbmAttribute::WrittenBy:

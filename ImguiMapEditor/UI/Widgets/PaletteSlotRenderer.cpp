@@ -81,27 +81,6 @@ std::string_view ellipsizeToBuffer(std::string_view text, float maxWidth,
   return std::string_view(buf, total);
 }
 
-void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
-                           float y1, float thickness, ImU32 color) {
-  const float t = std::max(1.0f, std::round(thickness));
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y0 + t), ImVec2(x0 + t, y1 - t), color, 0.0f);
-  dl->AddRectFilled(ImVec2(x1 - t, y0 + t), ImVec2(x1, y1 - t), color, 0.0f);
-}
-
-ImU32 computePulseBorderColor(bool isLightTheme, float pulseAlpha) noexcept {
-  const float t = std::clamp(pulseAlpha, 0.0f, 1.0f);
-  if (isLightTheme) {
-    return IM_COL32(static_cast<int>(std::round(24.0f + 16.0f * t)),
-                    static_cast<int>(std::round(135.0f + 60.0f * t)),
-                    static_cast<int>(std::round(50.0f + 25.0f * t)), 255);
-  }
-  return IM_COL32(static_cast<int>(std::round(35.0f * (1.0f - t) + 55.0f * t)),
-                  static_cast<int>(std::round(160.0f + 95.0f * t)),
-                  static_cast<int>(std::round(65.0f + 45.0f * t)), 255);
-}
-
 struct SplitLabelResult {
   std::string_view line1;
   std::string_view line2;
@@ -195,7 +174,8 @@ void drawSlotIconAndBadges(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
   } else if (preview) {
     drawSlotSprite(dl, iconMin, iconMax, *preview, colors);
   } else {
-    dl->AddRectFilled(iconMin, iconMax, colors.missingSpriteWell, 0.0f);
+    dl->AddRectFilled(iconMin, iconMax, colors.missingSpriteWell,
+                      activeSlotRounding(2.0f, colors.style));
   }
   if (showDogEar) drawDogEarBadge(dl, iconMin, iconMax, category, colors.isLightTheme);
   if (showDecay) drawDecayBadge(dl, iconMin, iconMax, colors);
@@ -209,32 +189,15 @@ PaletteSlotColors resolvePaletteSlotColors() {
 
 PaletteSlotColors resolvePaletteSlotColors(bool isLightTheme) {
   PaletteSlotColors c;
-  c.isLightTheme = isLightTheme;
-  c.selectionBorder = IM_COL32(0, 120, 215, 255); // #0078D7
+  static_cast<SlotChromeColors &>(c) = resolveSlotChromeColors(isLightTheme);
   c.textPrimary = ImGui::ColorConvertFloat4ToU32(SC::TextPrimary());
   c.textMuted = ImGui::ColorConvertFloat4ToU32(SC::TextDim());
 
   if (isLightTheme) {
-    c.outerShadow = IM_COL32(180, 184, 192, 255);   // #B4B8C0
-    c.outerLip = IM_COL32(255, 255, 255, 255);      // #FFFFFF
-    c.wellNormal = IM_COL32(242, 244, 248, 255);    // #F2F4F8
-    c.wellHover = IM_COL32(255, 255, 255, 255);     // #FFFFFF
-    c.wellSelected = IM_COL32(228, 240, 252, 255);  // #E4F0FC
-    c.dividerShadow = IM_COL32(205, 210, 218, 255); // #CDD2DA
-    c.dividerLip = IM_COL32(255, 255, 255, 255);    // #FFFFFF
-    c.missingSpriteWell = IM_COL32(218, 221, 228, 255);
     c.decayBadgeBg = IM_COL32(215, 216, 222, 220);
     c.decayBadgeFg = IM_COL32(180, 120, 0, 255);    // #B47800
     c.decayBadgeBorder = IM_COL32(180, 120, 0, 220);
   } else {
-    c.outerShadow = IM_COL32(14, 15, 17, 255);      // #0E0F11
-    c.outerLip = IM_COL32(52, 56, 64, 255);         // #343840
-    c.wellNormal = IM_COL32(22, 24, 27, 255);       // #16181B
-    c.wellHover = IM_COL32(34, 37, 43, 255);        // #22252B
-    c.wellSelected = IM_COL32(26, 36, 48, 255);     // #1A2430
-    c.dividerShadow = IM_COL32(14, 15, 17, 255);    // #0E0F11
-    c.dividerLip = IM_COL32(46, 50, 58, 255);       // #2E323A
-    c.missingSpriteWell = IM_COL32(42, 45, 50, 255);
     c.decayBadgeBg = IM_COL32(18, 20, 24, 220);
     c.decayBadgeFg = IM_COL32(240, 185, 64, 255);   // #F0B940
     c.decayBadgeBorder = IM_COL32(240, 185, 64, 220);
@@ -292,39 +255,6 @@ float paletteListRowHeight() {
   return std::max(kPaletteListRowMinHeight, std::ceil(ImGui::GetFrameHeight() + 8.0f));
 }
 
-void drawSunkenSlotChrome(ImDrawList *dl, ImVec2 minPos, ImVec2 maxPos,
-                          bool selected, bool hovered,
-                          const PaletteSlotColors &colors, float dividerY,
-                          float pulseAlpha) {
-  if (!dl) return;
-  const float x0 = std::floor(minPos.x), y0 = std::floor(minPos.y);
-  const float x1 = std::floor(maxPos.x), y1 = std::floor(maxPos.y);
-  if (x1 <= x0 + 2.0f || y1 <= y0 + 2.0f) return;
-
-  const ImU32 wellBg =
-      selected ? colors.wellSelected : (hovered ? colors.wellHover : colors.wellNormal);
-  dl->AddRectFilled(ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x1 - 1.0f, y1 - 1.0f), wellBg, 0.0f);
-
-  // Pixel-snapped 1px Tibia-client outer sunken groove (top/left shadow, bottom/right lip).
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + 1.0f), colors.outerShadow, 0.0f);
-  dl->AddRectFilled(ImVec2(x0, y0 + 1.0f), ImVec2(x0 + 1.0f, y1), colors.outerShadow, 0.0f);
-  dl->AddRectFilled(ImVec2(x0 + 1.0f, y1 - 1.0f), ImVec2(x1, y1), colors.outerLip, 0.0f);
-  dl->AddRectFilled(ImVec2(x1 - 1.0f, y0 + 1.0f), ImVec2(x1, y1 - 1.0f), colors.outerLip, 0.0f);
-
-  if (dividerY > y0 + 2.0f && dividerY < y1 - 2.0f) {
-    const float dy = std::floor(dividerY);
-    dl->AddRectFilled(ImVec2(x0 + 1.0f, dy - 1.0f), ImVec2(x1 - 1.0f, dy), colors.dividerShadow, 0.0f);
-    dl->AddRectFilled(ImVec2(x0 + 1.0f, dy), ImVec2(x1 - 1.0f, dy + 1.0f), colors.dividerLip, 0.0f);
-  }
-
-  if (pulseAlpha > 0.001f) {
-    drawPixelSnappedFrame(dl, x0, y0, x1, y1, 2.0f,
-                          computePulseBorderColor(colors.isLightTheme, pulseAlpha));
-  } else if (selected) {
-    drawPixelSnappedFrame(dl, x0, y0, x1, y1, 2.0f, colors.selectionBorder);
-  }
-}
-
 void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
                     const Utils::ResolvedBrushPreview &preview,
                     const PaletteSlotColors &colors) {
@@ -345,7 +275,8 @@ void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
     return;
   }
 
-  dl->AddRectFilled(pMin, pMax, colors.missingSpriteWell, 0.0f);
+  dl->AddRectFilled(pMin, pMax, colors.missingSpriteWell,
+                    activeSlotRounding(2.0f, colors.style));
   const std::string_view rawFallback =
       preview.fallbackLabel.empty() ? std::string_view("?")
                                     : std::string_view(preview.fallbackLabel);
@@ -409,8 +340,12 @@ void renderGridSlot(ImDrawList *dl, const PaletteGridSlotRenderSpec &spec,
   const float dividerY =
       spec.showLabels ? (y0 + iconSz + 2.0f * kPaletteSlotIconInset) : -1.0f;
 
-  drawSunkenSlotChrome(dl, ImVec2(x0, y0), ImVec2(x1, y1), spec.selected,
-                       spec.hovered, colors, dividerY, spec.pulseAlpha);
+  drawSpriteSlotChrome(dl, ImVec2(x0, y0), ImVec2(x1, y1),
+                       {.selected = spec.selected,
+                        .hovered = spec.hovered,
+                        .divider_y = dividerY,
+                        .pulse_alpha = spec.pulseAlpha},
+                       &colors);
 
   const float ix0 = std::floor(x0 + ((x1 - x0) - iconSz) * 0.5f);
   const float iy0 = y0 + kPaletteSlotIconInset;
@@ -428,21 +363,25 @@ void renderListRow(ImDrawList *dl, const PaletteListRowRenderSpec &spec,
   const float rowH = y1 - y0;
   if (x1 <= x0 + 4.0f || rowH <= 4.0f) return;
 
-  drawSunkenSlotChrome(dl, ImVec2(x0, y0), ImVec2(x1, y1), spec.selected,
-                       spec.hovered, colors, -1.0f, spec.pulseAlpha);
+  drawSpriteSlotChrome(dl, ImVec2(x0, y0), ImVec2(x1, y1),
+                       {.selected = spec.selected,
+                        .hovered = spec.hovered,
+                        .pulse_alpha = spec.pulseAlpha},
+                       &colors);
 
   const float ix0 = x0 + kPaletteSlotIconInset;
   const float iy0 = std::floor(y0 + std::max(kPaletteSlotIconInset, (rowH - kPaletteListIconSize) * 0.5f));
   const ImVec2 iconMin(ix0, iy0), iconMax(ix0 + kPaletteListIconSize, iy0 + kPaletteListIconSize);
-  dl->AddRectFilled(iconMin, iconMax, colors.wellNormal, 0.0f);
+  if (colors.style == Core::SlotStyle::Sunken) {
+    dl->AddRectFilled(iconMin, iconMax, colors.wellNormal, 0.0f);
+  }
   drawSlotIconAndBadges(dl, iconMin, iconMax, spec.preview, spec.indicator,
                         spec.dogEarCategory, spec.showDogEar,
                         spec.showDecayBadge, colors);
 
   const float divX = iconMax.x + 2.0f;
   if (divX + 2.0f < x1 - 2.0f) {
-    dl->AddRectFilled(ImVec2(divX, y0 + 2.0f), ImVec2(divX + 1.0f, y1 - 2.0f), colors.dividerShadow, 0.0f);
-    dl->AddRectFilled(ImVec2(divX + 1.0f, y0 + 2.0f), ImVec2(divX + 2.0f, y1 - 2.0f), colors.dividerLip, 0.0f);
+    drawSlotDividerVertical(dl, divX, y0 + 2.0f, y1 - 2.0f, colors);
   }
 
   const float textX = divX + 8.0f;

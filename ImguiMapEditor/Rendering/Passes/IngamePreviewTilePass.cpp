@@ -61,6 +61,7 @@ IngamePreviewTilePass::IngamePreviewTilePass(
       preview_ground_renderer_(preview_item_renderer_, client_data),
       preview_creature_renderer_(preview_emitter_, sprite_manager, client_data,
                                  &preview_item_renderer_) {
+  preview_item_renderer_.setCreatureRenderer(&preview_creature_renderer_);
   missing_sprites_.reserve(Config::Performance::MISSING_SPRITES_RESERVE);
   bottom_items_.reserve(16);
   common_items_.reserve(32);
@@ -122,11 +123,17 @@ Domain::Position IngamePreviewTilePass::computeWalkingTile(
 void IngamePreviewTilePass::emitPreviewItem(
     const ItemRenderer::RenderItem &entry, int tx, int ty, int z, float px,
     float py, float tile_alpha, bool hook_south, bool hook_east,
-    const AnimationTicks &anim_ticks, bool collect_lighting, float *elev_out) {
+    const AnimationTicks &anim_ticks, bool collect_lighting,
+    bool animate_podium_outfits, float *elev_out) {
   if (collect_lighting) recordItemLight(entry.type, px, py, elev_out ? *elev_out : 0.0f);
   preview_item_renderer_.queueWithColor(
       entry.type, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
-      1.0f, 1.0f, 1.0f, tile_alpha, elev_out, entry.item, 0, hook_south, hook_east);
+      1.0f, 1.0f, 1.0f, tile_alpha, elev_out, entry.item,
+      ItemRenderer::ItemDrawOptions{
+          .tile_has_hook_south = hook_south,
+          .tile_has_hook_east = hook_east,
+          .animate_podium_outfits = animate_podium_outfits,
+      });
 }
 
 void IngamePreviewTilePass::emitPlayerAtFloor(
@@ -184,7 +191,8 @@ void IngamePreviewTilePass::renderGroundPass(
       }
 
       drawTileGround(*tile, tx, ty, params.z, px, py, params.draw_alpha,
-                     tile_overrides, anim_ticks, params.collect_lighting);
+                     tile_overrides, anim_ticks, params.collect_lighting,
+                     params.animate_creatures);
     }
   }
 }
@@ -312,12 +320,17 @@ void IngamePreviewTilePass::emitDiagonalSlots(
           preview_item_renderer_.queueWithColor(
               slot.gtype, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
               anim_ticks, missing_sprites_, 1.0f, 1.0f, 1.0f, slot.tile_alpha,
-              &slot.elevation, slot.ground, 0, slot.hook_south, slot.hook_east);
+              &slot.elevation, slot.ground,
+              ItemRenderer::ItemDrawOptions{
+                  .tile_has_hook_south = slot.hook_south,
+                  .tile_has_hook_east = slot.hook_east,
+                  .animate_podium_outfits = params.animate_creatures,
+              });
         } else {
           preview_ground_renderer_.queue(
               slot.ground, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
               anim_ticks, white, slot.tile_alpha, false, &preview_clean_settings_,
-              missing_sprites_, &slot.elevation);
+              missing_sprites_, &slot.elevation, nullptr, params.animate_creatures);
         }
       } else if (slot.gtype && slot.gtype->hasElevation()) {
         slot.elevation = std::min(
@@ -327,7 +340,8 @@ void IngamePreviewTilePass::emitDiagonalSlots(
     for (size_t i = 0; i < slot.bottom_count; ++i) {
       emitPreviewItem(bottom_items_[slot.bottom_begin + i], slot.tx, slot.ty, params.z,
                       slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                      anim_ticks, params.collect_lighting, &slot.elevation);
+                      anim_ticks, params.collect_lighting, params.animate_creatures,
+                      &slot.elevation);
     }
   }
 
@@ -337,7 +351,8 @@ void IngamePreviewTilePass::emitDiagonalSlots(
     for (size_t i = 0; i < slot.common_count; ++i) {
       emitPreviewItem(common_items_[slot.common_begin + i], slot.tx, slot.ty, params.z,
                       slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                      anim_ticks, params.collect_lighting, &slot.elevation);
+                      anim_ticks, params.collect_lighting, params.animate_creatures,
+                      &slot.elevation);
     }
   }
 
@@ -364,14 +379,16 @@ void IngamePreviewTilePass::emitDiagonalSlots(
       for (size_t i = 0; i < slot.common_count; ++i) {
         emitPreviewItem(common_items_[slot.common_begin + i], slot.tx, slot.ty, params.z,
                         slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                        anim_ticks, params.collect_lighting, &slot.elevation);
+                        anim_ticks, params.collect_lighting, params.animate_creatures,
+                        &slot.elevation);
       }
     }
     slot.elevation = 0.0f;
     for (size_t i = 0; i < slot.on_top_count; ++i) {
       emitPreviewItem(on_top_items_[slot.on_top_begin + i], slot.tx, slot.ty, params.z,
                       slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                      anim_ticks, params.collect_lighting, nullptr);
+                      anim_ticks, params.collect_lighting, params.animate_creatures,
+                      nullptr);
     }
   }
 }
@@ -410,7 +427,8 @@ void IngamePreviewTilePass::renderFloor(
 void IngamePreviewTilePass::drawTileGround(
     const Domain::Tile &tile, int tx, int ty, int z, float px, float py,
     float tile_alpha, const Domain::TileOverrideList *tile_overrides,
-    const AnimationTicks &anim_ticks, bool collect_lighting) {
+    const AnimationTicks &anim_ticks, bool collect_lighting,
+    bool animate_podium_outfits) {
   const Domain::Item *ground = tile.getGround();
   const Domain::ItemType *gtype =
       Services::GamePreview::resolvePreviewItemType(ground, tile_overrides, client_data_);
@@ -432,12 +450,16 @@ void IngamePreviewTilePass::drawTileGround(
     hooks.accumulate(type, item->getServerId(), client_data_);
   }
   hooks.finalize();
+  const ItemRenderer::ItemDrawOptions draw_opts{
+      .tile_has_hook_south = hooks.hook_south,
+      .tile_has_hook_east = hooks.hook_east,
+      .animate_podium_outfits = animate_podium_outfits,
+  };
   if (ground) {
     if (collect_lighting) recordItemLight(gtype, px, py, elev);
     preview_item_renderer_.queueWithColor(
         gtype, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
-        1.0f, 1.0f, 1.0f, tile_alpha, &elev, ground, 0, hooks.hook_south,
-        hooks.hook_east);
+        1.0f, 1.0f, 1.0f, tile_alpha, &elev, ground, draw_opts);
   }
 
   for (const auto &item_ptr : tile.getItems()) {
@@ -451,8 +473,7 @@ void IngamePreviewTilePass::drawTileGround(
       if (collect_lighting) recordItemLight(type, px, py, elev);
       preview_item_renderer_.queueWithColor(
           type, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
-          1.0f, 1.0f, 1.0f, tile_alpha, &elev, item, 0, hooks.hook_south,
-          hooks.hook_east);
+          1.0f, 1.0f, 1.0f, tile_alpha, &elev, item, draw_opts);
     }
   }
 }

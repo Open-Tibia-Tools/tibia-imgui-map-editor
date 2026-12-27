@@ -45,6 +45,12 @@ void HistoryEntry::addZoneDelta(std::unique_ptr<IZoneDelta> delta) {
     }
 }
 
+void HistoryEntry::setMapPropertiesDelta(MapPropertiesDelta delta) {
+    if (delta.changed()) {
+        map_properties_delta_ = std::move(delta);
+    }
+}
+
 void HistoryEntry::compress(bool enable) {
     if (!enable || compressed_) return;
     
@@ -89,7 +95,7 @@ void resolveItemTypesRecursive(Item* item, const ItemDefinitionStore* itemStore)
         item->setType(type);
     }
     if (item->isContainer()) {
-        for (auto& child : item->getContainerItems()) {
+        for (const auto& child : item->getContainerItems()) {
             resolveItemTypesRecursive(child.get(), itemStore);
         }
     }
@@ -111,6 +117,18 @@ void applyHouseSnapshot(ChunkedMap* map, const HouseSnapshot& snap) {
     house->client_id = snap.client_id;
     house->beds = snap.beds;
     map->markChanged();
+}
+
+void applyMapPropertiesSnapshot(ChunkedMap* map,
+                                const MapPropertiesSnapshot& snap) {
+    if (!map) return;
+    map->setDescriptions(snap.descriptions);
+    map->setHouseFile(snap.house_file);
+    map->setSpawnFile(snap.spawn_file);
+    map->setMonsterFile(snap.monster_file);
+    map->setNpcFile(snap.npc_file);
+    map->setZoneFile(snap.zone_file);
+    map->setWaypointFile(snap.waypoint_file);
 }
 
 void applyMetadataBeforeTiles(ChunkedMap* map,
@@ -228,6 +246,9 @@ void HistoryEntry::applySnapshots(ChunkedMap* map,
             }
         }
     }
+    if (!snapshots.empty() && map) {
+        map->markChanged();
+    }
 }
 
 void HistoryEntry::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
@@ -236,6 +257,9 @@ void HistoryEntry::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
     applySnapshots(map, beforeSnapshots_, beforeOriginalSizes_, itemStore);
     applyMetadataAfterTiles(map, house_exit_deltas_, town_deltas_,
                             waypoint_deltas_, house_lifecycle_deltas_, true);
+    if (map && map_properties_delta_.has_value()) {
+        applyMapPropertiesSnapshot(map, map_properties_delta_->before);
+    }
     if (map && map->getZoneStore()) {
         auto* store = map->getZoneStore();
         for (const auto& delta : zone_deltas_) {
@@ -258,6 +282,9 @@ void HistoryEntry::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
     applySnapshots(map, afterSnapshots_, afterOriginalSizes_, itemStore);
     applyMetadataAfterTiles(map, house_exit_deltas_, town_deltas_,
                             waypoint_deltas_, house_lifecycle_deltas_, false);
+    if (map && map_properties_delta_.has_value()) {
+        applyMapPropertiesSnapshot(map, map_properties_delta_->after);
+    }
     if (map && map->getZoneStore()) {
         auto* store = map->getZoneStore();
         for (const auto& delta : zone_deltas_) {
@@ -315,6 +342,9 @@ size_t HistoryEntry::memsize() const {
     for (const auto& d : house_lifecycle_deltas_) size += d.memsize();
     for (const auto& d : zone_deltas_) {
         if (d) size += d->memsize();
+    }
+    if (map_properties_delta_.has_value()) {
+        size += map_properties_delta_->memsize();
     }
     
     return size;

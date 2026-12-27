@@ -1,16 +1,11 @@
 #include "CallbackMediator.h"
 
 #include "AppStateManager.h"
-#include "Brushes/BrushController.h"
-#include "Brushes/BrushRegistry.h"
-#include "Brushes/BrushSystem.h"
 #include "ClientVersionManager.h"
 #include "Controllers/HotkeyController.h"
-#include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
-#include "Presentation/Dialogs/BulkSpawnDialogController.h"
-#include "Presentation/MainWindow.h"
+#include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -18,14 +13,10 @@
 #include "Services/SecondaryClientData.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
-#include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
-#include "UI/Dialogs/UnsavedChangesModal.h"
-#include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/PreferencesDialog.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
-#include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
 #include <filesystem>
@@ -103,8 +94,13 @@ void wireMapMenuCallbacks(const CallbackMediator::Context &ctx) {
 
   ctx.menu_bar->setMapPropertiesCallback([ctx]() {
     auto *session = ctx.tab_manager->getActiveSession();
-    if (session && session->getMap()) {
-      ctx.map_properties->show(session->getMap());
+    if (session && session->getMap() && ctx.map_properties_controller) {
+      (void)ctx.map_properties_controller->open({
+          .dialog = ctx.map_properties,
+          .map = session->getMap(),
+          .versions = ctx.versions,
+          .session_id = session->getID(),
+      });
     }
   });
 
@@ -196,12 +192,7 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
   ctx.map_operations->setMapLoadedCallback([ctx](auto map, auto client_data,
                                                  auto sprite_manager,
                                                  const auto &center) {
-    if (ctx.main_window) {
-      ctx.main_window->closeAllPropertiesDialogs();
-    }
-    if (ctx.bulk_spawn_controller) {
-      ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
-    }
+    CallbackMediator::closePropertiesDialogs(ctx);
     if (ctx.on_map_loaded) {
       ctx.on_map_loaded(std::move(map), std::move(client_data),
                         std::move(sprite_manager), center);
@@ -309,43 +300,6 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
 }
 
 void CallbackMediator::wireRibbonCallbacks(Context &ctx) {
-  if (ctx.browse_tile && ctx.brush_controller) {
-    ctx.browse_tile->setSelectRawCallback(
-        [bs = ctx.brush_system, mc = ctx.mode_coordinator,
-         pwm = ctx.palette_window_manager,
-         vm = ctx.version_manager](uint16_t item_id) {
-          Brushes::BrushRegistry *reg = bs ? &bs->getRegistry() : nullptr;
-          if (reg && mc && item_id != 0) {
-            if (auto *raw = reg->getOrCreateRAWBrush(item_id)) {
-              mc->activateBrush(raw, Core::BrushActivationReason::UserPick);
-              if (pwm) {
-                pwm->jumpToBrush("", "", raw);
-              }
-              const auto *cd = vm ? vm->getClientData() : nullptr;
-              const auto meta = UI::resolveBrushDisplayMeta(raw, reg, cd);
-              const std::string label =
-                  meta.displayName.empty() ? raw->getName() : meta.displayName;
-              Presentation::showInfo("Selected brush: " + label, 2000);
-            }
-          }
-        });
-    ctx.browse_tile->setCanSwitchDoorCallback(
-        [bc = ctx.brush_controller](const Domain::Position &pos,
-                                    const Domain::Item *item) {
-          return bc->canSwitchDoorAt(pos, item);
-        });
-    ctx.browse_tile->setSwitchDoorCallback(
-        [bc = ctx.brush_controller](const Domain::Position &pos,
-                                    const Domain::Item *item) {
-          return bc->switchDoorAt(pos, item);
-        });
-    ctx.browse_tile->setDoorOpenStateCallback(
-        [bc = ctx.brush_controller](const Domain::Position &pos,
-                                    const Domain::Item *item) {
-          return bc->getDoorOpenStateAt(pos, item);
-        });
-  }
-
   if (ctx.file_panel) {
     ctx.file_panel->SetNewMapCallback(
         [ctx]() { createInstantUnnamedMap(ctx); });

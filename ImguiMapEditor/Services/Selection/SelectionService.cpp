@@ -434,13 +434,29 @@ SelectionSnapshot SelectionService::createSnapshot() const {
 }
 
 void SelectionService::restoreSnapshot(const SelectionSnapshot &snapshot) {
+  auto restored = snapshot.restore();
+  if (restored.size() == bucket_.size()) {
+    bool identical = true;
+    const auto restored_entries = restored.getAllEntries();
+    for (const auto &entry : restored_entries) {
+      const SelectionEntry *cur = bucket_.find(entry.id);
+      if (!cur || cur->item_id != entry.item_id) {
+        identical = false;
+        break;
+      }
+    }
+    if (identical) {
+      return;
+    }
+  }
+
   const bool was_non_empty = !bucket_.empty();
   std::vector<SelectionEntry> prev_entries;
   if (!observers_.empty() && was_non_empty) {
     prev_entries = bucket_.getAllEntries();
   }
 
-  bucket_ = snapshot.restore();
+  bucket_ = std::move(restored);
 
   if (bucket_.empty()) {
     if (was_non_empty) {

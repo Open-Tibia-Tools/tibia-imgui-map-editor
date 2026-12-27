@@ -186,6 +186,7 @@ set(RENDERING_SOURCES
     Rendering/Passes/IngameFloorFade.cpp
     Rendering/Passes/IngamePreviewRenderer.cpp
     Rendering/Passes/IngamePreviewTilePass.cpp
+    Rendering/Passes/TeleportPreviewRenderer.cpp
     Rendering/Visibility/FloorVisibilityCalculator.cpp
     Rendering/Passes/WallOutlineRenderer.cpp
     Rendering/Passes/ShadeRenderer.cpp
@@ -211,6 +212,7 @@ set(RENDERING_SOURCES
     Rendering/Tile/ItemRenderer.cpp
     Rendering/Tile/GroundRenderer.cpp
     Rendering/Tile/CreatureRenderer.cpp
+    Rendering/Tile/PodiumRenderer.cpp
     Rendering/Tile/ChunkAnimationPatcher.cpp
     Rendering/Tile/ChunkRenderingStrategy.cpp
     Rendering/Passes/SpawnTintPass.cpp
@@ -374,7 +376,6 @@ set(SERVICES_SOURCES
     Services/Selection/FloorScopeHelper.cpp
     Services/Selection/LassoSelectionProcessor.cpp
     Services/Map/MapEditingService.cpp
-    Services/Map/EntityPropertyService.cpp
     Services/Map/ItemPropertyClearService.cpp
     Services/Map/GroundFloodFill.cpp
     Services/Map/GroundFloodFillPlanner.cpp
@@ -402,6 +403,18 @@ set(SERVICES_SOURCES
     Services/Search/ItemCatalogService.cpp
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
+    # Properties System Rework
+    Utils/PositionParser.cpp
+    Services/Properties/PropertyUniquenessIndex.cpp
+    Services/Properties/PropertyTargetResolver.cpp
+    Services/Properties/PropertyCapabilityResolver.cpp
+    Services/Properties/PropertyValidator.cpp
+    Services/Properties/PropertyPlanner.cpp
+    Services/Properties/TileActionService.cpp
+    Services/Properties/EntityBrushResolver.cpp
+    Services/Properties/ContainerEditSession.cpp
+    Services/Properties/PropertyApplier.cpp
+    Services/Properties/MapPropertyService.cpp
 )
 
 set(UI_SOURCES
@@ -416,10 +429,7 @@ set(UI_SOURCES
     UI/Dialogs/ExportMinimapDialog.cpp
     UI/Dialogs/Import/ImportMapDialog.cpp
     UI/Dialogs/Import/ImportMonstersDialog.cpp
-    UI/Dialogs/Properties/CreaturePropertiesDialog.cpp
-    UI/Dialogs/Properties/ItemPropertiesDialog.cpp
     UI/Dialogs/Properties/MapPropertiesDialog.cpp
-    UI/Dialogs/Properties/SpawnPropertiesDialog.cpp
     UI/Dialogs/Startup/AvailableClientsPanel.cpp
     UI/Dialogs/Startup/ClientInfoPanel.cpp
     UI/Dialogs/Startup/RecentMapsPanel.cpp
@@ -464,6 +474,7 @@ set(UI_SOURCES
     UI/Helpers/AllItemsModel.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
+    UI/Core/SlotChrome.cpp
     UI/Core/ThemeDark.cpp
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
@@ -480,9 +491,24 @@ set(UI_SOURCES
     UI/Ribbon/Panels/ThemePanel.cpp
     UI/Ribbon/Panels/ViewPanel.cpp
     UI/Ribbon/RibbonController.cpp
-    UI/Widgets/Properties/PropertyPanelRenderer.cpp
-    UI/Widgets/Properties/PodiumPropertySection.cpp
-    UI/Widgets/Properties/PropertyWidgets.cpp
+    # Properties System Rework
+    UI/Dialogs/Properties/EntityPropertiesWindow.cpp
+    UI/Dialogs/Properties/BrowseFieldDialog.cpp
+    UI/Widgets/Properties/PropertyHeaderWidget.cpp
+    UI/Widgets/Properties/TeleportPreviewWidget.cpp
+    UI/Widgets/Properties/PropertyFormWidgets.cpp
+    UI/Widgets/Properties/ContainerGridWidget.cpp
+    UI/Widgets/Properties/CompactItemSummarySections.cpp
+    UI/Widgets/Properties/ItemPropertySections.cpp
+    UI/Widgets/Properties/CreatureSpawnSections.cpp
+    UI/Widgets/Properties/SpawnCreaturesPanel.cpp
+    UI/Widgets/Properties/TileStackVisuals.cpp
+    UI/Widgets/Properties/TileStackContextMenu.cpp
+    UI/Widgets/Properties/TileEntitiesSection.cpp
+    UI/Widgets/Properties/TileStackView.cpp
+    UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
+    UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
+    UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -496,9 +522,9 @@ set(UI_SOURCES
     UI/Widgets/Search/SearchResultCardRenderer.cpp
     UI/Widgets/Search/FindItemResultsView.cpp
     UI/Widgets/Search/SearchResultsContextMenus.cpp
+    UI/Windows/BrowseTile/BrowseTileFrameChrome.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
-    UI/Windows/BrowseTile/ItemsListRenderer.cpp
-    UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
+    UI/Windows/BrowseTile/TileEntityInspector.cpp
     UI/Windows/IngameBoxToolbar.cpp
     UI/Windows/IngameBoxWindow.cpp
     UI/Windows/IngamePreviewHud.cpp
@@ -518,6 +544,7 @@ set(UI_SOURCES
     UI/Utils/BrushIndicatorResolver.cpp
     UI/Utils/BrushPreviewResolver.cpp
     UI/Utils/PreviewUtils.cpp
+    UI/Utils/UIUtils.cpp
 )
 
 set(PLATFORM_SOURCES
@@ -544,6 +571,7 @@ set(APPLICATION_SOURCES
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
+    Application/PropertiesWiring.cpp
     Application/SearchMediator.cpp
     Application/Selection/SmartSelectionStrategy.cpp
     Application/Selection/PixelPerfectSelectionStrategy.cpp
@@ -584,6 +612,7 @@ set(PRESENTATION_SOURCES
     Presentation/MenuBarActions.cpp
     Presentation/MenuBarIcons.cpp
     Presentation/MainWindow.cpp
+    Presentation/MapContextActionDispatcher.cpp
     Presentation/BackgroundRenderer.cpp
     Presentation/Overlays/OverlayRenderer.cpp
     Presentation/Overlays/SpawnLabelOverlay.cpp
@@ -604,6 +633,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/MissingGroundOverlay.cpp
     Presentation/Overlays/SearchTargetPulseOverlay.cpp
+    Presentation/Overlays/TeleportPickOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/ImportMonstersController.cpp
@@ -612,6 +642,17 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/SearchClearConfirmController.cpp
     Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
+    # Properties System Rework
+    Presentation/Dialogs/ValidationWarningQueue.cpp
+    Presentation/Dialogs/TeleportPickCoordinator.cpp
+    Presentation/Dialogs/ContainerPickCoordinator.cpp
+    Presentation/Dialogs/ContainerSessionActions.cpp
+    Presentation/Dialogs/EntityPropertyEditModel.cpp
+    Presentation/Dialogs/EntityPropertiesController.cpp
+    Presentation/Dialogs/TileStackActionDispatcher.cpp
+    Presentation/Dialogs/BrowseTileController.cpp
+    Presentation/Dialogs/BrowseFieldController.cpp
+    Presentation/Dialogs/MapPropertiesController.cpp
 )
 
 set(BRUSHES_SOURCES
@@ -887,6 +928,7 @@ add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS renderin
 add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
+add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
@@ -904,8 +946,6 @@ add_tme_test(GroundAutoborderFixesTests Tests/GroundAutoborderFixesTests.cpp LAB
 add_tme_test(AutoborderExperimentalTests Tests/AutoborderExperimentalTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridBorderArtTests Tests/DualGridBorderArtTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core brush autoborder services)
-add_tme_test(EntityPropertyAndDialogTests Tests/EntityPropertyAndDialogTests.cpp LABELS core services ui)
-add_tme_test(PropertyPanelRendererTests Tests/PropertyPanelRendererTests.cpp LABELS core services ui)
 add_tme_test(ImportMonstersTests Tests/ImportMonstersTests.cpp LABELS core io ui)
 add_tme_test(CanaryNpcParityTests Tests/CanaryNpcParityTests.cpp SOURCE_DIR_MACRO CANARY_NPC_PARITY_SOURCE_DIR LABELS core io services ui)
 add_tme_test(BrushTraitsAndTileActionsTests Tests/BrushTraitsAndTileActionsTests.cpp LABELS core brush services)
@@ -914,6 +954,23 @@ add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core service
 add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
 add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
 add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
+
+# Properties System Rework
+add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
+add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp LABELS core services)
+add_tme_test(PropertyValidationTests Tests/PropertyValidationTests.cpp LABELS core services)
+add_tme_test(ContainerSessionTests Tests/ContainerSessionTests.cpp LABELS core services)
+add_tme_test(TileActionServiceTests Tests/TileActionServiceTests.cpp LABELS core services)
+add_tme_test(EntityBrushResolverTests Tests/EntityBrushResolverTests.cpp LABELS core brush services)
+add_tme_test(PropertyCoordinatorsUiTests Tests/PropertyCoordinatorsUiTests.cpp LABELS core services ui)
+add_tme_test(EntityPropertiesUiTests Tests/EntityPropertiesUiTests.cpp LABELS core services ui)
+add_tme_test(ContainerPropertiesUiTests Tests/ContainerPropertiesUiTests.cpp LABELS core services ui)
+add_tme_test(BrowseTileUiTests Tests/BrowseTileUiTests.cpp LABELS core services ui)
+add_tme_test(BrowseTileInspectorUiTests Tests/BrowseTileInspectorUiTests.cpp LABELS core services ui)
+add_tme_test(BrowseFieldUiTests Tests/BrowseFieldUiTests.cpp LABELS core services ui)
+add_tme_test(PropertiesWidgetsUiTests Tests/PropertiesWidgetsUiTests.cpp LABELS core services ui)
+add_tme_test(MapPropertiesAndContextUiTests Tests/MapPropertiesAndContextUiTests.cpp LABELS core services ui)
+add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

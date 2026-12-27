@@ -2,6 +2,7 @@
 #include "../../Core/Config.h"
 #include "../ColorFilter.h"
 #include "../Animation/ItemAnimation.h"
+#include "Rendering/Tile/PodiumRenderer.h"
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientConstants.h"
 #include "Services/SecondaryClientData.h"
@@ -95,16 +96,24 @@ void ItemRenderer::queueWithColor(
     float size, int tile_x, int tile_y, int tile_z,
     const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
     float r, float g, float b, float alpha, float *accumulated_elevation,
-    const Domain::Item *item_inst, uint32_t sprite_id_offset,
-    bool tile_has_hook_south, bool tile_has_hook_east, uint32_t render_flags,
-    uint32_t house_id) {
+    const Domain::Item *item_inst, const ItemDrawOptions &options) {
   if (!item_type || item_type->sprite_ids.empty())
     return;
 
-  float scale = size / TILE_SIZE;
+  const uint32_t sprite_id_offset = options.sprite_id_offset;
+  const bool tile_has_hook_south = options.tile_has_hook_south;
+  const bool tile_has_hook_east = options.tile_has_hook_east;
+  const uint32_t render_flags = options.render_flags;
+  const uint32_t house_id = options.house_id;
+
+  const float scale = size / TILE_SIZE;
   float adjusted_x = screen_x;
   float adjusted_y = screen_y;
   const float max_elev = Config::Rendering::MAX_TILE_ELEVATION * scale;
+  const float prior_elevation =
+      accumulated_elevation ? *accumulated_elevation : 0.0f;
+  const Domain::PodiumData *podium =
+      item_inst ? item_inst->getPodiumData() : nullptr;
 
   if (accumulated_elevation) {
     const float clamped = std::min(*accumulated_elevation, max_elev);
@@ -123,143 +132,157 @@ void ItemRenderer::queueWithColor(
         *accumulated_elevation + static_cast<float>(item_type->elevation) * scale);
   }
 
-  const int pat_x_count = std::max<int>(1, item_type->pattern_x);
-  const int pat_y_count = std::max<int>(1, item_type->pattern_y);
-  const int pat_z_count = std::max<int>(1, item_type->pattern_z);
-  const bool has_patterns =
-      (pat_x_count > 1 || pat_y_count > 1 || pat_z_count > 1);
+  const bool draw_base_sprite = (!podium || podium->show_platform);
+  if (draw_base_sprite) {
+    const int pat_x_count = std::max<int>(1, item_type->pattern_x);
+    const int pat_y_count = std::max<int>(1, item_type->pattern_y);
+    const int pat_z_count = std::max<int>(1, item_type->pattern_z);
+    const bool has_patterns =
+        (pat_x_count > 1 || pat_y_count > 1 || pat_z_count > 1);
 
-  Utils::MapPatternContext pctx;
-  pctx.tile_x = tile_x;
-  pctx.tile_y = tile_y;
-  pctx.tile_z = tile_z;
-  pctx.has_subtype = (item_inst != nullptr);
-  pctx.subtype = item_inst ? static_cast<uint16_t>(item_inst->getSubtype()) : 0u;
-  pctx.hook_south = tile_has_hook_south;
-  pctx.hook_east = tile_has_hook_east;
+    Utils::MapPatternContext pctx;
+    pctx.tile_x = tile_x;
+    pctx.tile_y = tile_y;
+    pctx.tile_z = tile_z;
+    pctx.has_subtype = (item_inst != nullptr);
+    pctx.subtype =
+        item_inst ? static_cast<uint16_t>(item_inst->getSubtype()) : 0u;
+    pctx.hook_south = tile_has_hook_south;
+    pctx.hook_east = tile_has_hook_east;
 
-  // Fast path: any 1x1x1 item (covers ~95% of all ground tiles & items,
-  // including patterned grounds, animated 1x1 items, hangables, fluids, and
-  // stackables) without allocating/zeroing multi-sprite grid buffers.
-  if (item_type->width <= 1 && item_type->height <= 1 &&
-      item_type->layers <= 1) {
-    uint32_t sprite_id = 0;
-    uint16_t base_pattern_slot = 0;
-    const size_t num_sprites = item_type->sprite_ids.size();
+    // Fast path: any 1x1x1 item (covers ~95% of all ground tiles & items,
+    // including patterned grounds, animated 1x1 items, hangables, fluids, and
+    // stackables) without allocating/zeroing multi-sprite grid buffers.
+    if (item_type->width <= 1 && item_type->height <= 1 &&
+        item_type->layers <= 1) {
+      uint32_t sprite_id = 0;
+      uint16_t base_pattern_slot = 0;
+      const size_t num_sprites = item_type->sprite_ids.size();
 
-    if (item_inst && item_type->isStackable() && pat_x_count == 1 &&
-        pat_y_count == 1 && pat_z_count == 1 && item_type->frames <= 1 &&
-        num_sprites > 1) {
-      const size_t idx =
-          Domain::stackableCountToIndex(item_inst->getSubtype());
-      sprite_id = item_type->sprite_ids[std::min(idx, num_sprites - 1)];
-    } else if (!has_patterns && item_type->frames <= 1) {
-      sprite_id = item_type->sprite_ids[0];
+      if (item_inst && item_type->isStackable() && pat_x_count == 1 &&
+          pat_y_count == 1 && pat_z_count == 1 && item_type->frames <= 1 &&
+          num_sprites > 1) {
+        const size_t idx =
+            Domain::stackableCountToIndex(item_inst->getSubtype());
+        sprite_id = item_type->sprite_ids[std::min(idx, num_sprites - 1)];
+      } else if (!has_patterns && item_type->frames <= 1) {
+        sprite_id = item_type->sprite_ids[0];
+      } else {
+        const Utils::PatternCoord pat =
+            Utils::calculateMapPattern(*item_type, pctx);
+        const int frames = std::max<int>(1, item_type->frames);
+        const int frame =
+            (frames > 1)
+                ? ItemAnimation::getPhase(*item_type, anim_ticks.global_ms,
+                                          tile_x, tile_y, tile_z)
+                : 0;
+        base_pattern_slot = static_cast<uint16_t>(
+            (pat.z * pat_y_count + pat.y) * pat_x_count + pat.x);
+        size_t sprite_index = static_cast<size_t>(
+            (((frame % frames) * pat_z_count + pat.z) * pat_y_count + pat.y) *
+                pat_x_count +
+            pat.x);
+        if (sprite_index >= num_sprites) {
+          sprite_index %= num_sprites;
+        }
+        sprite_id = item_type->sprite_ids[sprite_index];
+      }
+
+      if (sprite_id > 0 && sprite_id_offset > 0) {
+        sprite_id += sprite_id_offset;
+      }
+
+      if (sprite_id > 0) {
+        const AtlasRegion *region = lookupRegion(sprite_id);
+        if (region) {
+          const float quad_w = static_cast<float>(region->pixel_width) * scale;
+          const float quad_h = static_cast<float>(region->pixel_height) * scale;
+          const float draw_x = std::round(
+              adjusted_x -
+              static_cast<float>(std::max(0, region->pixel_width - 32)) *
+                  scale);
+          const float draw_y = std::round(
+              adjusted_y -
+              static_cast<float>(std::max(0, region->pixel_height - 32)) *
+                  scale);
+          emitSingleQuad(draw_x, draw_y, quad_w, quad_h, sprite_id, *region, r,
+                         g, b, alpha, render_flags, house_id);
+          if (item_type->frames > 1 && emitter_.hasTileCache()) {
+            if (auto *patches = emitter_.getAnimatedPatches()) {
+              AnimatedPatch patch;
+              patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
+              patch.item_type = item_type;
+              patch.tile_x = tile_x;
+              patch.tile_y = tile_y;
+              patch.tile_z = static_cast<int16_t>(tile_z);
+              patch.pattern_layer_base = base_pattern_slot;
+              patch.cell_index = 0;
+              patch.sprite_id_offset = sprite_id_offset;
+              patch.current_sprite_id = sprite_id;
+              patch.last_pixel_w = static_cast<uint16_t>(region->pixel_width);
+              patch.last_pixel_h = static_cast<uint16_t>(region->pixel_height);
+              patches->push_back(patch);
+            }
+          }
+        } else if (!sprite_manager_.isFailed(sprite_id)) {
+          missing_sprites.push_back(sprite_id);
+        }
+      } else if (item_type->frames > 1 && emitter_.hasTileCache() &&
+                 hasAnyNonZeroSpriteAcrossFrames(item_type, base_pattern_slot,
+                                                 0)) {
+        const float quad_w = 32.0f * scale;
+        const float quad_h = 32.0f * scale;
+        emitter_.emitById(std::round(adjusted_x), std::round(adjusted_y),
+                          quad_w, quad_h, SpriteAtlasLUT::TRANSPARENT_LUT_ID, r,
+                          g, b, alpha, render_flags, house_id);
+        if (auto *patches = emitter_.getAnimatedPatches()) {
+          AnimatedPatch patch;
+          patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
+          patch.item_type = item_type;
+          patch.tile_x = tile_x;
+          patch.tile_y = tile_y;
+          patch.tile_z = static_cast<int16_t>(tile_z);
+          patch.pattern_layer_base = base_pattern_slot;
+          patch.cell_index = 0;
+          patch.sprite_id_offset = sprite_id_offset;
+          patch.current_sprite_id = 0;
+          patch.last_pixel_w = 32;
+          patch.last_pixel_h = 32;
+          patches->push_back(patch);
+        }
+      }
     } else {
+      const int layers = std::max<int>(1, item_type->layers);
+      const int frames = std::max<int>(1, item_type->frames);
       const Utils::PatternCoord pat =
           Utils::calculateMapPattern(*item_type, pctx);
-      const int frames = std::max<int>(1, item_type->frames);
       const int frame =
           (frames > 1)
               ? ItemAnimation::getPhase(*item_type, anim_ticks.global_ms,
                                         tile_x, tile_y, tile_z)
               : 0;
-      base_pattern_slot = static_cast<uint16_t>(
-          (pat.z * pat_y_count + pat.y) * pat_x_count + pat.x);
-      size_t sprite_index = static_cast<size_t>(
-          (((frame % frames) * pat_z_count + pat.z) * pat_y_count + pat.y) *
-              pat_x_count +
-          pat.x);
-      if (sprite_index >= num_sprites) {
-        sprite_index %= num_sprites;
-      }
-      sprite_id = item_type->sprite_ids[sprite_index];
-    }
 
-    if (sprite_id > 0 && sprite_id_offset > 0) {
-      sprite_id += sprite_id_offset;
-    }
+      const uint16_t base_pattern_slot = static_cast<uint16_t>(
+          ((pat.z * pat_y_count + pat.y) * pat_x_count + pat.x) * layers);
+      const size_t pattern_offset = static_cast<size_t>(
+          ((((frame % frames) * pat_z_count + pat.z) * pat_y_count + pat.y) *
+               pat_x_count +
+           pat.x) *
+          layers);
 
-    if (sprite_id > 0) {
-      const AtlasRegion *region = lookupRegion(sprite_id);
-      if (region) {
-        const float quad_w = static_cast<float>(region->pixel_width) * scale;
-        const float quad_h = static_cast<float>(region->pixel_height) * scale;
-        const float draw_x = std::round(
-            adjusted_x -
-            static_cast<float>(std::max(0, region->pixel_width - 32)) * scale);
-        const float draw_y = std::round(
-            adjusted_y -
-            static_cast<float>(std::max(0, region->pixel_height - 32)) * scale);
-        emitSingleQuad(draw_x, draw_y, quad_w, quad_h, sprite_id, *region, r, g,
-                       b, alpha, render_flags, house_id);
-        if (item_type->frames > 1 && emitter_.hasTileCache()) {
-          if (auto *patches = emitter_.getAnimatedPatches()) {
-            AnimatedPatch patch;
-            patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
-            patch.item_type = item_type;
-            patch.tile_x = tile_x;
-            patch.tile_y = tile_y;
-            patch.tile_z = static_cast<int16_t>(tile_z);
-            patch.pattern_layer_base = base_pattern_slot;
-            patch.cell_index = 0;
-            patch.sprite_id_offset = sprite_id_offset;
-            patch.current_sprite_id = sprite_id;
-            patch.last_pixel_w = static_cast<uint16_t>(region->pixel_width);
-            patch.last_pixel_h = static_cast<uint16_t>(region->pixel_height);
-            patches->push_back(patch);
-          }
-        }
-      } else if (!sprite_manager_.isFailed(sprite_id)) {
-        missing_sprites.push_back(sprite_id);
-      }
-    } else if (item_type->frames > 1 && emitter_.hasTileCache() &&
-               hasAnyNonZeroSpriteAcrossFrames(item_type, base_pattern_slot,
-                                               0)) {
-      const float quad_w = 32.0f * scale;
-      const float quad_h = 32.0f * scale;
-      emitter_.emitById(std::round(adjusted_x), std::round(adjusted_y), quad_w,
-                        quad_h, SpriteAtlasLUT::TRANSPARENT_LUT_ID, r, g, b,
-                        alpha, render_flags, house_id);
-      if (auto *patches = emitter_.getAnimatedPatches()) {
-        AnimatedPatch patch;
-        patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
-        patch.item_type = item_type;
-        patch.tile_x = tile_x;
-        patch.tile_y = tile_y;
-        patch.tile_z = static_cast<int16_t>(tile_z);
-        patch.pattern_layer_base = base_pattern_slot;
-        patch.cell_index = 0;
-        patch.sprite_id_offset = sprite_id_offset;
-        patch.current_sprite_id = 0;
-        patch.last_pixel_w = 32;
-        patch.last_pixel_h = 32;
-        patches->push_back(patch);
-      }
+      emitMultiSpriteGrid(item_type, adjusted_x, adjusted_y, scale,
+                          pattern_offset, sprite_id_offset, missing_sprites, r,
+                          g, b, alpha, tile_x, tile_y, tile_z,
+                          base_pattern_slot, render_flags, house_id);
     }
-    return;
   }
 
-  const int layers = std::max<int>(1, item_type->layers);
-  const int frames = std::max<int>(1, item_type->frames);
-  const Utils::PatternCoord pat = Utils::calculateMapPattern(*item_type, pctx);
-  const int frame = (frames > 1)
-                        ? ItemAnimation::getPhase(*item_type, anim_ticks.global_ms,
-                                                  tile_x, tile_y, tile_z)
-                        : 0;
-
-  const uint16_t base_pattern_slot = static_cast<uint16_t>(
-      ((pat.z * pat_y_count + pat.y) * pat_x_count + pat.x) * layers);
-  const size_t pattern_offset = static_cast<size_t>(
-      ((((frame % frames) * pat_z_count + pat.z) * pat_y_count + pat.y) *
-           pat_x_count +
-       pat.x) *
-      layers);
-
-  emitMultiSpriteGrid(item_type, adjusted_x, adjusted_y, scale, pattern_offset,
-                      sprite_id_offset, missing_sprites, r, g, b, alpha,
-                      tile_x, tile_y, tile_z, base_pattern_slot, render_flags,
-                      house_id);
+  if (podium && creature_renderer_ && !readonly_lookup_) {
+    PodiumRenderer::queue(*podium, item_type, *creature_renderer_, client_data_,
+                          screen_x, screen_y, size, TileColor(r, g, b), alpha,
+                          prior_elevation, anim_ticks,
+                          options.animate_podium_outfits, missing_sprites);
+  }
 }
 
 void ItemRenderer::emitMultiSpriteGrid(

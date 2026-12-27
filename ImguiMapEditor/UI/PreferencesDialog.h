@@ -186,6 +186,7 @@ private:
   void renderTypographySection();
   void renderBrushesSection();
   void renderSelectionSection();
+  void renderPropertiesSection();
   void renderPaletteTooltipSection();
   void renderIngamePreviewSection();
   void renderOtbmTab();

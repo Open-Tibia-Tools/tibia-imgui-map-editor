@@ -142,6 +142,13 @@ struct StatusOverlayRequest {
   size_t uniqueTileCount = 0;
 };
 
+struct TeleportPickOverlayRequest {
+  ImDrawList *drawList = nullptr;
+  const Domain::ICoordinateTransformer *camera = nullptr;
+  const Domain::ChunkedMap *map = nullptr;
+  glm::vec2 mousePos{0.0f, 0.0f};
+};
+
 /**
  * Narrow UI-facing contract for map canvas overlays.
  * Implemented in Presentation/Overlays/OverlayManager so UI/Map never depends
@@ -166,6 +173,8 @@ public:
   virtual void renderWorldOverlays(const WorldOverlayRequest &req) = 0;
   virtual void renderPreviewOverlay(const PreviewOverlayRequest &req) = 0;
   virtual void renderCursorBadge(const CursorBadgeRequest &req) = 0;
+  virtual void renderTeleportPickOverlay(
+      const TeleportPickOverlayRequest &req) = 0;
   virtual void renderStatusOverlay(const StatusOverlayRequest &req) = 0;
 };
 

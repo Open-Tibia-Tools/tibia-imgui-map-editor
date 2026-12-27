@@ -14,6 +14,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
@@ -48,7 +49,8 @@ void drawCenteredText(ImDrawList *dl, ImVec2 min_p, ImVec2 max_p, ImU32 col, std
 }
 
 void drawMissingFallback(ImDrawList *dl, ImVec2 smin, ImVec2 smax, const PaletteSlotColors &c) {
-  dl->AddRectFilled(smin, smax, c.missingSpriteWell, 0.0f);
+  dl->AddRectFilled(smin, smax, c.missingSpriteWell,
+                    activeSlotRounding(2.0f, c.style));
   Typography::ScopedFont small_font(Typography::Role::Small);
   const SearchTokenColors tokens = resolveSearchTokenColors(c.isLightTheme);
   drawCenteredText(dl, smin, smax, tokens.meta_muted, "?");
@@ -135,7 +137,7 @@ void drawStackCountBadge(ImDrawList *draw_list, ImVec2 slot_min, ImVec2 slot_max
   draw_list->AddRectFilled(ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1),
                            IM_COL32(14, 16, 20, 215), kRounding);
   draw_list->AddRect(ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1),
-                     IM_COL32(255, 255, 255, 36), kRounding, 0, 1.0f);
+                     IM_COL32(255, 255, 255, 36), kRounding, 1.0f);
   draw_list->AddText(ImVec2(text_x, text_y), IM_COL32(255, 255, 255, 255), buf.data(), end);
   draw_list->PopClipRect();
 }
@@ -238,7 +240,7 @@ ContainerStripInteraction renderContainerContentStrip(
     if (available_width >= kContainerSlotSize) {
       const ImVec2 smin(base_x, base_y), smax(base_x + kContainerSlotSize, base_y + kContainerSlotSize);
       const bool hovered = allow_hover && has_ctx && pointInRect(mouse, smin, smax);
-      drawSunkenSlotChrome(draw_list, smin, smax, false, hovered, colors);
+      drawSpriteSlotChrome(draw_list, smin, smax, {.hovered = hovered}, &colors);
       if (hovered) {
         result.empty_slot_hovered = true;
         ImGui::BeginTooltip();
@@ -262,11 +264,15 @@ ContainerStripInteraction renderContainerContentStrip(
     const ImVec2 smin(sx, base_y), smax(sx + kContainerSlotSize, base_y + kContainerSlotSize);
     const ImVec2 imin(smin.x + 1.0f, smin.y + 1.0f), imax(smax.x - 1.0f, smax.y - 1.0f);
     const bool hovered = allow_hover && has_ctx && pointInRect(mouse, smin, smax);
-    drawSunkenSlotChrome(draw_list, smin, smax, false, hovered, colors);
+    drawSpriteSlotChrome(
+        draw_list, smin, smax,
+        {.hovered = hovered,
+         .accent_border = hovered ? hover_col : 0u,
+         .accent_thickness = 1.0f},
+        &colors);
     drawItemSpriteInSlot(draw_list, imin, imax, items[i].item_id, items[i].subtype, ctx, hovered);
     if (items[i].count > 1) drawStackCountBadge(draw_list, imin, imax, items[i].count);
     if (hovered) {
-      draw_list->AddRect(smin, smax, hover_col, 0.0f, 0, 1.0f);
       result.hovered_item_index = i;
       std::array<char, 160> tip{};
       char *end = formatContainedLabel(tip.data(), tip.size() - 1, "", items[i], ctx.client_data);
@@ -281,7 +287,12 @@ ContainerStripInteraction renderContainerContentStrip(
     if (ox + kContainerSlotSize <= base_x + available_width + 0.5f) {
       const ImVec2 omin(ox, base_y), omax(ox + kContainerSlotSize, base_y + kContainerSlotSize);
       const bool hovered = allow_hover && has_ctx && pointInRect(mouse, omin, omax);
-      drawSunkenSlotChrome(draw_list, omin, omax, false, hovered, colors);
+      drawSpriteSlotChrome(
+          draw_list, omin, omax,
+          {.hovered = hovered,
+           .accent_border = hovered ? hover_col : 0u,
+           .accent_thickness = 1.0f},
+          &colors);
       std::array<char, 24> buf{};
       const auto res = std::format_to_n(buf.data(), buf.size() - 1, "+{}", layout.overflow_count);
       *res.out = '\0';
@@ -291,7 +302,6 @@ ContainerStripInteraction renderContainerContentStrip(
                          std::string_view(buf.data(), static_cast<size_t>(res.out - buf.data())));
       }
       if (hovered) {
-        draw_list->AddRect(omin, omax, hover_col, 0.0f, 0, 1.0f);
         result.overflow_hovered = true;
         renderOverflowTooltip(items, layout.visible_item_slots, layout.overflow_count, ctx.client_data);
       }

@@ -16,6 +16,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/PaletteGridModel.h"
@@ -84,7 +85,8 @@ struct SlotVisuals {
 void drawListSlotIcon(ImDrawList *dl, ImVec2 s_min, ImVec2 s_max, const SlotVisuals &vis,
                       bool show_dog_ear, bool selected, bool hovered,
                       const PaletteSlotColors &colors) {
-  drawSunkenSlotChrome(dl, s_min, s_max, selected, hovered, colors);
+  drawSpriteSlotChrome(dl, s_min, s_max, {.selected = selected, .hovered = hovered},
+                       &colors);
   const ImVec2 i_min(s_min.x + kPaletteSlotIconInset, s_min.y + kPaletteSlotIconInset);
   const ImVec2 i_max(s_max.x - kPaletteSlotIconInset, s_max.y - kPaletteSlotIconInset);
   if (vis.indicator != Core::TileIndicatorType::None) drawTileIndicator(dl, vis.indicator, i_min, i_max);
@@ -474,7 +476,7 @@ void FindItemResultsView::renderGridHoverPill(const Services::Search::CatalogEnt
   ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
   bg.w = std::max(bg.w, 0.94f);
   dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(bg), 4.0f);
-  dl->AddRect(p_min, p_max, ImGui::GetColorU32(ImGuiCol_Border), 4.0f, 0, 1.0f);
+  dl->AddRect(p_min, p_max, ImGui::GetColorU32(ImGuiCol_Border), 4.0f, 1.0f);
   dl->PushClipRect(ImVec2(p_min.x + kPadX, p_min.y), ImVec2(p_max.x - kPadX, p_max.y), true);
   dl->AddText(ImVec2(p_min.x + kPadX, std::floor(p_min.y + kPadY)),
               ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()), buf.data(), res.out);

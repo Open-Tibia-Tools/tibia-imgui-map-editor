@@ -10,7 +10,8 @@
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
-#include "Services/Map/EntityPropertyService.h"
+#include "Services/Properties/PropertyApplier.h"
+#include "Services/Properties/PropertyPlanner.h"
 #include "Services/Selection/BulkSpawnOperations.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/TestImGuiHarness.h"
@@ -39,7 +40,7 @@ using namespace MapEditor::Services::Selection;
 namespace BulkOps = MapEditor::Services::Selection::BulkSpawnOperations;
 using MapEditor::Presentation::BulkSpawnDialogController;
 using MapEditor::Presentation::BulkSpawnRequestStatus;
-using MapEditor::Services::Map::EntityPropertyService::applySpawnProperties;
+namespace Props = MapEditor::Services::Properties;
 using MapEditor::UI::BulkSpawnValueDialog;
 using MapEditor::UI::MapContextMenu;
 
@@ -450,7 +451,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
   }
 }
 
-void testEntityPropertyServiceUnifiedShrinkA3() {
+void testPropertyApplierUnifiedShrinkA3() {
   ChunkedMap unified;
   unified.createNew(32, 32, 1098);
   History::HistoryManager history;
@@ -459,21 +460,17 @@ void testEntityPropertyServiceUnifiedShrinkA3() {
   unified.getTile(p)->setSpawn(std::make_unique<Spawn>(
       IO::SpawnXmlReader::makeSpawn(p, 5, SpawnKind::Monster | SpawnKind::Npc)));
   const uint64_t id = unified.getTile(p)->getSpawn()->getInstanceId();
-
-  const auto edit = applySpawnProperties(
-      unified, &history, p, id, {.radius = 2, .npc_radius = std::nullopt});
+  const auto plan = Props::PropertyPlanner::planSpawnEdit(
+      unified, {Props::PropertyTargetKind::Spawn, p, id}, {.radius = 2});
+  const auto edit = Props::PropertyApplier::applySpawnEdit(unified, &history, nullptr, plan);
   require(edit.applied && !edit.target_missing &&
               unified.getTile(p)->getSpawn()->radius == 2 &&
               unified.getTile(p)->getSpawn()->npc_radius == 0,
-          "A3: unified applySpawnProperties shrink must clear stale npc_radius");
-  require(!history.undo(&unified, nullptr).empty() &&
-              unified.getTile(p)->getSpawn()->radius == 5 &&
-              unified.getTile(p)->getSpawn()->npc_radius == 5,
-          "A3 undo mismatch");
-  require(!history.redo(&unified, nullptr).empty() &&
-              unified.getTile(p)->getSpawn()->radius == 2 &&
-              unified.getTile(p)->getSpawn()->npc_radius == 0,
-          "A3 redo mismatch");
+          "A3: unified applySpawnEdit shrink must clear stale npc_radius");
+  require(!history.undo(&unified, nullptr).empty() && unified.getTile(p)->getSpawn()->radius == 5 &&
+              unified.getTile(p)->getSpawn()->npc_radius == 5, "A3 undo mismatch");
+  require(!history.redo(&unified, nullptr).empty() && unified.getTile(p)->getSpawn()->radius == 2 &&
+              unified.getTile(p)->getSpawn()->npc_radius == 0, "A3 redo mismatch");
 }
 
 void testApplyBulkMonsterSpawnTimerAndAlternatives() {
@@ -711,16 +708,15 @@ void testBulkSpawnDialogAndControllerLifecycle() {
               session.lastMutated().size() == 2u,
           "session overload must mutate and call notifyTilesMutated");
 
-  // 6. MapContextMenu smoke render with multi-tile selection & callbacks wired.
+  // 6. MapContextMenu smoke render with multi-tile selection.
   MapContextMenu ctx_menu;
-  ctx_menu.setChangeSpawnSizeCallback([]() {});
-  ctx_menu.setChangeSpawnTimerCallback([]() {});
   TestHarness::runImGuiFrame([&] {
     if (ImGui::Begin("TestCanvas")) {
       ctx_menu.show(p1);
-      ctx_menu.render(MapContextMenu::SessionContext{
-                          .document = &session, .history = &session},
-                      nullptr);
+      const auto act = ctx_menu.render(MapContextMenu::RenderContext{
+          .document = &session, .history = &session});
+      require(std::holds_alternative<std::monostate>(act),
+              "Unclicked MapContextMenu must return monostate");
     }
     ImGui::End();
   });
@@ -736,7 +732,7 @@ int main() {
     testSummarizeSelectedSpawnsAndCreatures();
     testApplyBulkSpawnSizeUnifiedAndUndoRedo();
     testApplyBulkSpawnSizeOtbm5SplitSpawns();
-    testEntityPropertyServiceUnifiedShrinkA3();
+    testPropertyApplierUnifiedShrinkA3();
     testApplyBulkMonsterSpawnTimerAndAlternatives();
     testBulkSpawnDialogAndControllerLifecycle();
     std::cout << "BulkSpawnOperationsTests: ALL PASSED\n";

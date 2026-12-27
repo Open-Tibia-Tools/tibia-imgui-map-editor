@@ -1,214 +1,212 @@
 #include "UI/Panels/MapPropertiesPanel.h"
-#include "Core/Config.h"
-#include "Domain/ChunkedMap.h"
+
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <format>
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
+#include <string>
 
 namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
 
-void MapPropertiesPanel::initialize(Services::ClientVersionRegistry *registry) {
-  registry_ = registry;
-}
+MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
+    Services::Properties::MapPropertyEdit &edit,
+    const Services::Properties::MapMetadataSummary &metadata) const {
+  Typography::ScopedFont body_font(Typography::Role::Body);
+  RenderResult res{};
 
-MapPropertiesPanel::State
-MapPropertiesPanel::loadFromMap(Domain::ChunkedMap *map) {
-  State s;
-  if (!map)
-    return s;
-
-  s.map_name = map->getName();
-  s.description = map->getDescription();
-  s.map_width = map->getWidth();
-  s.map_height = map->getHeight();
-  s.house_file = map->getHouseFile();
-  s.spawn_file = map->getSpawnFile();
-  s.monster_file = map->getMonsterFile();
-  s.npc_file = map->getNpcFile();
-  s.zone_file = map->getZoneFile();
-  s.waypoint_file = map->getWaypointFile();
-
-  const auto &ver = map->getVersion();
-  s.otbm_version = ver.otbm_version;
-  s.items_major = ver.items_major_version;
-  s.items_minor = ver.items_minor_version;
-
-  s.client_version_name = std::format("Unknown (v{})", ver.client_version);
-  if (registry_) {
-    auto *cv = registry_->findBestMatch(ver.items_minor_version,
-                                        ver.items_major_version);
-    if (cv) {
-      s.client_version_name =
-          std::format("{} ({})", cv->getName(), cv->getVersion());
-    }
-  }
-
-  const auto &profile = map->getFormatProfile();
-  s.spawn_format_label = profile.usesSplitSpawns()
-                             ? "Split (-monster.xml + -npc.xml)"
-                             : "Unified (-spawn.xml)";
-  if (profile.zone_system_id.empty()) {
-    s.zone_system_label = "None";
-  } else if (profile.zone_system_id == Domain::ZoneSystems::kCanary) {
-    s.zone_system_label = "Canary (zones.xml + TileZone)";
-  } else if (profile.zone_system_id == Domain::ZoneSystems::kTfs) {
-    s.zone_system_label = "TFS (OTBM flag 0x0040 IDs)";
-  } else {
-    s.zone_system_label = profile.zone_system_id;
-  }
-
-  return s;
-}
-
-bool MapPropertiesPanel::render(State &state) {
-  bool changed = false;
-  auto avail = ImGui::GetContentRegionAvail();
-
-  float right_w = avail.x * RIGHT_RATIO - ImGui::GetStyle().ItemSpacing.x * 0.5f;
-  float left_w = avail.x - right_w - ImGui::GetStyle().ItemSpacing.x;
-
-  auto label = SC::TextDim();
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  const float spacing = ImGui::GetStyle().ItemSpacing.x;
+  const float right_w = std::max(180.0f, avail.x * RIGHT_RATIO - spacing * 0.5f);
+  const float left_w = std::max(240.0f, avail.x - right_w - spacing);
+  const ImVec4 label_col = SC::TextDim();
 
   // =========================================================
-  //  LEFT COLUMN
+  // LEFT COLUMN - Read-only metadata + editable sidecar files
   // =========================================================
-  ImGui::BeginChild("##left", ImVec2(left_w, avail.y), ImGuiChildFlags_Borders);
+  if (ImGui::BeginChild("##MapPropsLeft", ImVec2(left_w, avail.y),
+                        ImGuiChildFlags_Borders)) {
+    std::string map_name = metadata.map_name;
+    std::string client_ver = metadata.client_version_name;
+    std::string spawn_fmt = metadata.spawn_format_label;
+    std::string zone_sys = metadata.zone_system_label;
 
-  // ---- Map Name (read-only) ----
-  ImGui::TextColored(label, ICON_FA_FILE " Map Name");
-  ImGui::BeginDisabled();
-  ImGui::SetNextItemWidth(-1);
-  ImGui::InputText("##mapname", &state.map_name, ImGuiInputTextFlags_ReadOnly);
-  ImGui::EndDisabled();
-  ImGui::Spacing();
+    ImGui::TextColored(label_col, ICON_FA_FILE " Map Name");
+    ImGui::BeginDisabled();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##mapname", &map_name, ImGuiInputTextFlags_ReadOnly);
+    ImGui::EndDisabled();
+    ImGui::Spacing();
 
-  // ---- Client Version (read-only) ----
-  ImGui::TextColored(label, ICON_FA_CODE_BRANCH " Client Version");
-  ImGui::BeginDisabled();
-  ImGui::SetNextItemWidth(-1);
-  ImGui::InputText("##clientver", &state.client_version_name,
-                   ImGuiInputTextFlags_ReadOnly);
-  ImGui::EndDisabled();
-  ImGui::Spacing();
+    ImGui::TextColored(label_col, ICON_FA_CODE_BRANCH " Client Version");
+    ImGui::BeginDisabled();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##clientver", &client_ver, ImGuiInputTextFlags_ReadOnly);
+    ImGui::EndDisabled();
+    ImGui::Spacing();
 
-  // ---- Version Details (read-only) ----
-  ImGui::Spacing();
-  ImGui::BeginDisabled();
+    // Version details (read-only)
+    ImGui::BeginDisabled();
+    {
+      constexpr float kVersionFieldW = 60.0f;
+      constexpr float kVersionGap = 7.0f;
+      const float ver_start_x = ImGui::GetCursorPosX();
+      {
+        Typography::ScopedFont small_font(Typography::Role::Small);
+        ImGui::TextColored(label_col, "OTBM");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ver_start_x + kVersionFieldW + kVersionGap);
+        ImGui::TextColored(label_col, "Major");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ver_start_x + (kVersionFieldW + kVersionGap) * 2.0f);
+        ImGui::TextColored(label_col, "Minor");
+      }
 
-  float fw = 60.0f;
-  ImGui::TextColored(label, "OTBM");      ImGui::SameLine(72);
-  ImGui::TextColored(label, "Major");      ImGui::SameLine(144);
-  ImGui::TextColored(label, "Minor");
-
-  ImGui::SetNextItemWidth(fw);
-  int ov = (int)state.otbm_version;
-  ImGui::InputInt("##otbm", &ov, 0, 0);
-  ImGui::SameLine(0, 7);
-  ImGui::SetNextItemWidth(fw);
-  int ma = (int)state.items_major;
-  ImGui::InputInt("##major", &ma, 0, 0);
-  ImGui::SameLine(0, 7);
-  ImGui::SetNextItemWidth(fw);
-  int mi = (int)state.items_minor;
-  ImGui::InputInt("##minor", &mi, 0, 0);
-
-  ImGui::EndDisabled();
-
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-
-  // ---- Size (read-only) ----
-  ImGui::BeginDisabled();
-  ImGui::TextColored(label, "Size");
-  ImGui::SameLine(90);
-  ImGui::TextColored(label, "X");
-  ImGui::SameLine(175);
-  ImGui::TextColored(label, "Y");
-
-  ImGui::SetNextItemWidth(80);
-  int w = state.map_width;
-  ImGui::InputInt("##w", &w, 0, 0);
-  ImGui::SameLine(0, 8);
-  ImGui::SetNextItemWidth(80);
-  int h = state.map_height;
-  ImGui::InputInt("##h", &h, 0, 0);
-  ImGui::EndDisabled();
-
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-
-  // ---- Format Profile (read-only) ----
-  ImGui::TextColored(label, ICON_FA_SLIDERS " Format Profile");
-  ImGui::BeginDisabled();
-  ImGui::TextUnformatted("Spawn Format:");
-  ImGui::SameLine(112.0f);
-  ImGui::SetNextItemWidth(-1.0f);
-  ImGui::InputText("##spawnfmt", &state.spawn_format_label,
-                   ImGuiInputTextFlags_ReadOnly);
-  ImGui::TextUnformatted("Zone System:");
-  ImGui::SameLine(112.0f);
-  ImGui::SetNextItemWidth(-1.0f);
-  ImGui::InputText("##zonesys", &state.zone_system_label,
-                   ImGuiInputTextFlags_ReadOnly);
-  ImGui::EndDisabled();
-
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-
-  // ---- External Files (editable) ----
-  ImGui::TextColored(label, ICON_FA_LINK " External Files");
-
-  auto renderSidecarField = [&](const char *field_label, const char *id,
-                                std::string &value, const char *tooltip) {
-    ImGui::TextUnformatted(field_label);
-    ImGui::SameLine(112.0f);
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputText(id, &value)) {
-      changed = true;
+      int otbm_ver = static_cast<int>(metadata.otbm_version);
+      int items_major = static_cast<int>(metadata.items_major);
+      int items_minor = static_cast<int>(metadata.items_minor);
+      ImGui::SetNextItemWidth(kVersionFieldW);
+      ImGui::InputInt("##otbm", &otbm_ver, 0, 0, ImGuiInputTextFlags_ReadOnly);
+      ImGui::SameLine(0.0f, kVersionGap);
+      ImGui::SetNextItemWidth(kVersionFieldW);
+      ImGui::InputInt("##major", &items_major, 0, 0,
+                      ImGuiInputTextFlags_ReadOnly);
+      ImGui::SameLine(0.0f, kVersionGap);
+      ImGui::SetNextItemWidth(kVersionFieldW);
+      ImGui::InputInt("##minor", &items_minor, 0, 0,
+                      ImGuiInputTextFlags_ReadOnly);
     }
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("%s", tooltip);
+    ImGui::EndDisabled();
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    // Size (read-only)
+    ImGui::TextColored(label_col, ICON_FA_EXPAND " Map Size");
+    ImGui::BeginDisabled();
+    {
+      constexpr float kSizeFieldW = 80.0f;
+      constexpr float kSizeGap = 8.0f;
+      const float size_start_x = ImGui::GetCursorPosX();
+      {
+        Typography::ScopedFont small_font(Typography::Role::Small);
+        ImGui::TextColored(label_col, "Width (X)");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(size_start_x + kSizeFieldW + kSizeGap);
+        ImGui::TextColored(label_col, "Height (Y)");
+      }
+
+      int map_w = static_cast<int>(metadata.map_width);
+      int map_h = static_cast<int>(metadata.map_height);
+      ImGui::SetNextItemWidth(kSizeFieldW);
+      ImGui::InputInt("##w", &map_w, 0, 0, ImGuiInputTextFlags_ReadOnly);
+      ImGui::SameLine(0.0f, kSizeGap);
+      ImGui::SetNextItemWidth(kSizeFieldW);
+      ImGui::InputInt("##h", &map_h, 0, 0, ImGuiInputTextFlags_ReadOnly);
     }
-  };
+    ImGui::EndDisabled();
 
-  renderSidecarField("House File:", "##housefile", state.house_file,
-                     "External XML file for house data (e.g., map-house.xml)");
-  renderSidecarField("Spawn File:", "##spawnfile", state.spawn_file,
-                     "External XML file for Unified spawns (e.g., map-spawn.xml)");
-  renderSidecarField("Monster File:", "##monsterfile", state.monster_file,
-                     "External XML file for Split monster spawns (e.g., map-monster.xml)");
-  renderSidecarField("NPC File:", "##npcfile", state.npc_file,
-                     "External XML file for Split NPC spawns (e.g., map-npc.xml)");
-  renderSidecarField("Zone File:", "##zonefile", state.zone_file,
-                     "External XML file for Canary zones (e.g., map-zones.xml)");
-  renderSidecarField("Waypoint File:", "##waypointfile", state.waypoint_file,
-                     "External XML file for waypoints (e.g., map-waypoint.xml)");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
 
+    constexpr std::array<const char *, 8> kLeftFormLabels = {
+        "Spawn Format:", "Zone System:", "House File:", "Spawn File:",
+        "Monster File:", "NPC File:",    "Zone File:",  "Waypoint File:",
+    };
+    float max_form_label_w = 0.0f;
+    for (const char *lbl : kLeftFormLabels) {
+      max_form_label_w = std::max(max_form_label_w, ImGui::CalcTextSize(lbl).x);
+    }
+    const float form_label_w =
+        std::max(104.0f, std::ceil(max_form_label_w + spacing));
+
+    auto alignFormRow = [&](const char *field_label) {
+      const float row_start_x = ImGui::GetCursorPosX();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(field_label);
+      ImGui::SameLine();
+      ImGui::SetCursorPosX(
+          std::max(ImGui::GetCursorPosX(), row_start_x + form_label_w));
+      ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+
+    // Format profile (read-only)
+    ImGui::TextColored(label_col, ICON_FA_SLIDERS " Format Profile");
+    ImGui::BeginDisabled();
+    alignFormRow("Spawn Format:");
+    ImGui::InputText("##spawnfmt", &spawn_fmt, ImGuiInputTextFlags_ReadOnly);
+
+    alignFormRow("Zone System:");
+    ImGui::InputText("##zonesys", &zone_sys, ImGuiInputTextFlags_ReadOnly);
+    ImGui::EndDisabled();
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    // External sidecar files (editable)
+    ImGui::TextColored(label_col, ICON_FA_LINK " External Files");
+
+    auto renderSidecarField = [&](const char *field_label, const char *id,
+                                  std::string &value, const char *tooltip) {
+      alignFormRow(field_label);
+      if (ImGui::InputText(id, &value)) {
+        res.changed = true;
+      }
+      Utils::SetTooltipOnHover(tooltip);
+    };
+
+    renderSidecarField(
+        "House File:", "##housefile", edit.house_file,
+        "External XML file for house data (e.g., map-house.xml)");
+    renderSidecarField(
+        "Spawn File:", "##spawnfile", edit.spawn_file,
+        "External XML file for Unified spawns (e.g., map-spawn.xml)");
+    renderSidecarField(
+        "Monster File:", "##monsterfile", edit.monster_file,
+        "External XML file for Split monster spawns (e.g., map-monster.xml)");
+    renderSidecarField(
+        "NPC File:", "##npcfile", edit.npc_file,
+        "External XML file for Split NPC spawns (e.g., map-npc.xml)");
+    renderSidecarField(
+        "Zone File:", "##zonefile", edit.zone_file,
+        "External XML file for Canary zones (e.g., map-zones.xml)");
+    renderSidecarField(
+        "Waypoint File:", "##waypointfile", edit.waypoint_file,
+        "External XML file for waypoints (e.g., map-waypoint.xml)");
+  }
   ImGui::EndChild();
 
   ImGui::SameLine();
 
   // =========================================================
-  //  RIGHT COLUMN - Description
+  // RIGHT COLUMN - Primary Map Description
   // =========================================================
-  ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_Borders);
-  ImGui::TextColored(label, ICON_FA_FILE_LINES " Description");
-  ImGui::Spacing();
-  if (ImGui::InputTextMultiline("##desc", &state.description,
-                                ImVec2(-1, ImGui::GetContentRegionAvail().y - 1),
-                                ImGuiInputTextFlags_None))
-    changed = true;
+  if (ImGui::BeginChild("##MapPropsRight", ImVec2(right_w, avail.y),
+                        ImGuiChildFlags_Borders)) {
+    ImGui::TextColored(label_col, ICON_FA_FILE_LINES " Description");
+    ImGui::Spacing();
+    const float desc_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 1.0f);
+    if (ImGui::InputTextMultiline("##desc", &edit.description,
+                                  ImVec2(-FLT_MIN, desc_h),
+                                  ImGuiInputTextFlags_None)) {
+      res.changed = true;
+    }
+    res.multiline_text_active = ImGui::IsItemActive();
+  }
   ImGui::EndChild();
 
-  return changed;
+  return res;
 }
 
 } // namespace UI

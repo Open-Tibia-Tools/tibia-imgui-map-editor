@@ -10,10 +10,7 @@ ItemFactory::create(uint16_t server_id, const Domain::ItemType *type,
   uint16_t resolved_subtype = 1;
   std::optional<uint16_t> resolved_charges;
 
-  const bool is_chargeable =
-      type && (type->charges > 0 ||
-               type->hasFlag(Domain::ItemFlag::ClientCharges) ||
-               type->extra_chargeable);
+  const bool is_chargeable = type && type->hasCharges();
 
   if (params.charges.has_value()) {
     if (!type || is_chargeable) {
@@ -39,6 +36,14 @@ ItemFactory::create(uint16_t server_id, const Domain::ItemType *type,
     } else if (type->isSplash()) {
       resolved_subtype = Domain::LIQUID_WATER;
     }
+  }
+
+  // Keep subtype synchronized with non-zero charges on non-stackable items
+  // (matches PropertyPlanner and OTBM Charges attribute round-trip).
+  if (resolved_charges.has_value() && *resolved_charges > 0u &&
+      (!type || (!type->isStackable() && !type->isFluidContainer() &&
+                 !type->isSplash()))) {
+    resolved_subtype = *resolved_charges;
   }
 
   auto item = std::make_unique<Domain::Item>(server_id, resolved_subtype);

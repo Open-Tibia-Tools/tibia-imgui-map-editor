@@ -9,12 +9,18 @@
 #include "Services/SecondaryClientData.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
+#include "Utils/StackFormat.h"
 #include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "ext/imhotkey/imHotKey.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
 #include <imgui.h>
 #include <iterator>
@@ -24,6 +30,98 @@ namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
+
+namespace {
+
+struct SlotStyleOption {
+  Core::SlotStyle style;
+  const char *label;
+  const char *active_label;
+  const char *description;
+  const char *preview_id;
+};
+
+constexpr std::array<SlotStyleOption, 2> kSlotStyleOptions = {{
+    {Core::SlotStyle::Rounded, "Rounded", "Rounded (Active)",
+     "Soft rounded corners with theme-tinted selection", "##SlotPreviewRounded"},
+    {Core::SlotStyle::Sunken, "Classic Sunken", "Classic Sunken (Active)",
+     "Classic Tibia-style 1px beveled recessed wells", "##SlotPreviewSunken"},
+}};
+
+[[nodiscard]] const SlotStyleOption &findSlotStyleOption(Core::SlotStyle style) noexcept {
+  for (const auto &opt : kSlotStyleOptions) {
+    if (opt.style == style) {
+      return opt;
+    }
+  }
+  return kSlotStyleOptions[0];
+}
+
+void drawSlotPreviewGlyph(ImDrawList *dl, ImVec2 min_pos, ImVec2 max_pos,
+                          const char *glyph, ImU32 color) {
+  const ImVec2 sz = ImGui::CalcTextSize(glyph);
+  const ImVec2 pos(
+      std::floor(min_pos.x + ((max_pos.x - min_pos.x) - sz.x) * 0.5f),
+      std::floor(min_pos.y + ((max_pos.y - min_pos.y) - sz.y) * 0.5f));
+  dl->AddText(pos, color, glyph);
+}
+
+bool renderSlotStylePreviewOption(const SlotStyleOption &opt, bool is_active) {
+  constexpr float kSlotSz = 32.0f;
+  constexpr float kSlotGap = 4.0f;
+  constexpr float kLabelGap = 4.0f;
+  constexpr float kSlotsW = kSlotSz * 2.0f + kSlotGap;
+
+  const char *header = is_active ? opt.active_label : opt.label;
+  float label_w = 0.0f;
+  float label_h = 0.0f;
+  {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    // Size from active_label so toggling styles never shifts sibling preview blocks horizontally.
+    const ImVec2 lsz = ImGui::CalcTextSize(opt.active_label);
+    label_w = lsz.x;
+    label_h = lsz.y;
+  }
+
+  const float block_w = std::max(kSlotsW, std::ceil(label_w));
+  const float block_h = std::ceil(label_h + kLabelGap + kSlotSz);
+  const ImVec2 origin = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(opt.preview_id, ImVec2(block_w, block_h));
+  const bool hovered = ImGui::IsItemHovered();
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    const ImU32 title_col = ImGui::GetColorU32(
+        is_active ? SC::InfoText() : (hovered ? SC::HeaderText() : SC::MutedText()));
+    dl->AddText(ImVec2(std::floor(origin.x), std::floor(origin.y)),
+                title_col, header);
+  }
+
+  const float slot_y = std::floor(origin.y + label_h + kLabelGap);
+  const ImVec2 s0_min(std::floor(origin.x), slot_y);
+  const ImVec2 s0_max(s0_min.x + kSlotSz, s0_min.y + kSlotSz);
+  const ImVec2 s1_min(s0_max.x + kSlotGap, slot_y);
+  const ImVec2 s1_max(s1_min.x + kSlotSz, s1_min.y + kSlotSz);
+
+  {
+    ScopedSlotStyle scoped(opt.style);
+    drawSpriteSlotChrome(dl, s0_min, s0_max, {.hovered = hovered});
+    drawSpriteSlotChrome(dl, s1_min, s1_max, {.selected = true});
+  }
+
+  drawSlotPreviewGlyph(dl, s0_min, s0_max, ICON_FA_CUBE,
+                       ImGui::GetColorU32(SC::TextPrimary()));
+  drawSlotPreviewGlyph(dl, s1_min, s1_max, ICON_FA_SHIELD,
+                       ImGui::GetColorU32(SC::InfoText()));
+
+  std::array<char, 128> tip_buf{};
+  Utils::SetTooltipOnHover(MapEditor::Utils::formatToStack(
+      tip_buf, "{}: {}", opt.label, opt.description));
+  return clicked;
+}
+
+} // namespace
 
 bool saveHotkeysToFile(const Domain::HotkeyBindingMap &bindings) {
   return Services::HotkeyRegistry::saveToUserConfig(bindings);
@@ -56,7 +154,8 @@ void PreferencesDialog::refreshSecondaryPresets() {
                                      cv->getVersion(), badge)
                        : std::format("{} [{}]", cv->getName(), badge);
     if (secondary_folder_path_[0] != '\0' &&
-        preset.folder_path == Utils::toUtf8Path(secondary_folder_path_)) {
+        preset.folder_path ==
+            ::MapEditor::Utils::toUtf8Path(secondary_folder_path_)) {
       selected_secondary_preset_ = static_cast<int>(secondary_presets_.size());
     }
     secondary_presets_.push_back(std::move(preset));
@@ -97,12 +196,11 @@ PreferencesDialog::Result PreferencesDialog::render() {
         opened_client_config = true;
       }
       ImGui::EndDisabled();
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip(
-            on_open_client_config_
-                ? "Open Client Configuration to add, edit, or test client profiles"
-                : "Client Configuration is unavailable");
-      }
+      Utils::SetTooltipOnHover(
+          on_open_client_config_
+              ? "Open Client Configuration to add, edit, or test client profiles"
+              : "Client Configuration is unavailable",
+          ImGuiHoveredFlags_AllowWhenDisabled);
       ImGui::Separator();
       ImGui::Spacing();
     }
@@ -195,8 +293,8 @@ PreferencesDialog::Result PreferencesDialog::render() {
 void PreferencesDialog::renderEditorTab() {
   ImGui::Spacing();
 
-  // === Theme ===
-  if (ImGui::CollapsingHeader(ICON_FA_PALETTE " Theme",
+  // === Theme & Appearance ===
+  if (ImGui::CollapsingHeader(ICON_FA_PALETTE " Theme & Appearance",
                               ImGuiTreeNodeFlags_DefaultOpen)) {
     ImGui::Spacing();
 
@@ -217,26 +315,89 @@ void PreferencesDialog::renderEditorTab() {
         ImGui::TextUnformatted(ICON_FA_SQUARE);
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        std::string label = std::string(theme_icon) + " " + theme.name;
-        if (ImGui::Selectable(label.c_str(), is_selected)) {
+        std::array<char, 96> label_buf{};
+        const auto label =
+            MapEditor::Utils::formatToStack(label_buf, "{} {}", theme_icon, theme.name);
+        if (ImGui::Selectable(label.data(), is_selected)) {
           ApplyTheme(theme.type);
           if (theme_ptr_) *theme_ptr_ = theme.type;
           if (on_apply_settings_) on_apply_settings_();
         }
-        if (ImGui::IsItemHovered() && theme.description) ImGui::SetTooltip("%s", theme.description);
+        if (theme.description) {
+          Utils::SetTooltipOnHover(theme.description);
+        }
         ImGui::PopID();
       }
       ImGui::EndCombo();
     }
 
-    if (theme_ptr_) {
+    auto renderComboDescription = [](const char *desc) {
+      if (!desc || desc[0] == '\0') {
+        return;
+      }
       ImGui::SameLine();
+      ImGui::BeginGroup();
+      ImGui::AlignTextToFramePadding();
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextColored(SC::MutedText(), "%s", desc);
+      ImGui::PopTextWrapPos();
+      ImGui::EndGroup();
+    };
+
+    if (theme_ptr_) {
       auto it = std::ranges::find_if(AVAILABLE_THEMES, [this](const ThemeInfo &ti) {
         return ti.type == *theme_ptr_;
       });
       if (it != std::end(AVAILABLE_THEMES)) {
-        ImGui::TextUnformatted(it->description);
+        renderComboDescription(it->description);
       }
+    }
+
+    if (app_settings_) {
+      ImGui::Spacing();
+      ImGui::TextUnformatted("Tile / Slot Style");
+
+      const SlotStyleOption &active_opt = findSlotStyleOption(app_settings_->slotStyle);
+      ImGui::SetNextItemWidth(combo_width);
+      if (ImGui::BeginCombo("##SlotStyleCombo", active_opt.label)) {
+        for (const auto &opt : kSlotStyleOptions) {
+          ImGui::PushID(static_cast<int>(opt.style));
+          const bool is_sel = (app_settings_->slotStyle == opt.style);
+          if (ImGui::Selectable(opt.label, is_sel)) {
+            app_settings_->slotStyle = opt.style;
+            setActiveSlotStyle(opt.style);
+            if (on_apply_settings_) {
+              on_apply_settings_();
+            }
+          }
+          Utils::SetTooltipOnHover(opt.description);
+          ImGui::PopID();
+        }
+        ImGui::EndCombo();
+      }
+
+      renderComboDescription(findSlotStyleOption(app_settings_->slotStyle).description);
+
+      ImGui::Spacing();
+      if (ImGui::BeginChild("##SlotStylePreview", ImVec2(0.0f, 0.0f),
+                            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+        for (size_t i = 0; i < kSlotStyleOptions.size(); ++i) {
+          if (i > 0) {
+            ImGui::SameLine(0.0f, 24.0f);
+          }
+          const auto &opt = kSlotStyleOptions[i];
+          if (renderSlotStylePreviewOption(opt, app_settings_->slotStyle == opt.style)) {
+            if (app_settings_->slotStyle != opt.style) {
+              app_settings_->slotStyle = opt.style;
+              setActiveSlotStyle(opt.style);
+              if (on_apply_settings_) {
+                on_apply_settings_();
+              }
+            }
+          }
+        }
+      }
+      ImGui::EndChild();
     }
 
     ImGui::Spacing();
@@ -245,6 +406,7 @@ void PreferencesDialog::renderEditorTab() {
   renderTypographySection();
   renderBrushesSection();
   renderSelectionSection();
+  renderPropertiesSection();
   renderPaletteTooltipSection();
 
   if (view_settings_ && ImGui::CollapsingHeader(ICON_FA_MAP " Minimap",
@@ -256,8 +418,8 @@ void PreferencesDialog::renderEditorTab() {
       view_settings_->minimap_update_delay_ms = delay;
     }
     if (ImGui::IsItemDeactivatedAfterEdit() && on_apply_settings_) on_apply_settings_();
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Debounce interval for refreshing dirty minimap chunks while editing.");
+    Utils::SetTooltipOnHover(
+        "Debounce interval for refreshing dirty minimap chunks while editing.");
     ImGui::Spacing();
   }
 
@@ -294,8 +456,9 @@ void PreferencesDialog::renderSecondaryClientTab() {
     ImGui::Spacing();
 
     // Wrap long folder paths safely
-    ImGui::TextWrapped("Folder: %s",
-                       Utils::fromUtf8Path(sec_client->getFolderPath()).c_str());
+    ImGui::TextWrapped(
+        "Folder: %s",
+        ::MapEditor::Utils::fromUtf8Path(sec_client->getFolderPath()).c_str());
     ImGui::Text("Version: %u.%02u", sec_client->getClientVersion() / 100,
                 sec_client->getClientVersion() % 100);
     ImGui::Text("Items: %zu", sec_client->getItemCount());
@@ -372,7 +535,8 @@ void PreferencesDialog::renderSecondaryClientTab() {
             selected_secondary_preset_ = static_cast<int>(i);
             ::MapEditor::Utils::copyTruncate(
                 secondary_folder_path_,
-                Utils::fromUtf8Path(secondary_presets_[i].folder_path));
+                ::MapEditor::Utils::fromUtf8Path(
+                    secondary_presets_[i].folder_path));
             secondary_error_.clear();
           }
           ImGui::PopStyleColor();
@@ -409,9 +573,7 @@ void PreferencesDialog::renderSecondaryClientTab() {
         secondary_error_.clear();
       }
     }
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Browse for custom client folder");
-    }
+    Utils::SetTooltipOnHover("Browse for custom client folder");
 
     ImGui::TextWrapped(
         "Client version will be auto-detected from client files/signatures.");
@@ -438,8 +600,8 @@ void PreferencesDialog::renderSecondaryClientTab() {
                       ImVec2(-1, 30))) {
       if (on_load_secondary_) {
         secondary_error_.clear();
-        bool success =
-            on_load_secondary_(Utils::toUtf8Path(secondary_folder_path_));
+        bool success = on_load_secondary_(
+            ::MapEditor::Utils::toUtf8Path(secondary_folder_path_));
 
         if (!success) {
           secondary_error_ =
@@ -450,9 +612,10 @@ void PreferencesDialog::renderSecondaryClientTab() {
     }
     ImGui::EndDisabled();
     ImGui::PopStyleColor(4);
-    if (!can_load && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      ImGui::SetTooltip(
-          "Select a configured client or enter a client folder path first");
+    if (!can_load) {
+      Utils::SetTooltipOnHover(
+          "Select a configured client or enter a client folder path first",
+          ImGuiHoveredFlags_AllowWhenDisabled);
     }
   }
 }

@@ -47,6 +47,8 @@ void Item::copyExtendedFrom(const Item& other) {
     copy->description = other.extended_->description;
     copy->depot_id = other.extended_->depot_id;
     copy->door_id = other.extended_->door_id;
+    copy->duration = other.extended_->duration;
+    copy->podium_data = other.extended_->podium_data;
     copy->generic_attributes = other.extended_->generic_attributes;
     copy->invalid_otbm_data = other.extended_->invalid_otbm_data;
     copy->opaque_attributes = other.extended_->opaque_attributes;
@@ -73,6 +75,24 @@ void Item::releaseExtendedIfEmpty() noexcept {
 }
 
 // ========== Extended Attributes ==========
+
+uint32_t Item::getDuration() const noexcept {
+    return (extended_ && data_.has_duration) ? extended_->duration : 0u;
+}
+
+void Item::setDuration(uint32_t duration) {
+    if (duration > 0u) {
+        ensureExtended();
+        data_.has_duration = 1;
+        extended_->duration = duration;
+    } else {
+        data_.has_duration = 0;
+        if (extended_) {
+            extended_->duration = 0u;
+            releaseExtendedIfEmpty();
+        }
+    }
+}
 
 const std::string& Item::getText() const {
     static const std::string empty_string;
@@ -166,52 +186,68 @@ void Item::setDoorId(uint32_t id) {
     }
 }
 
-void Item::setGenericAttribute(const std::string& key, const ExtendedAttributes::AttributeValue& value) {
+void Item::setGenericAttribute(std::string_view key, const ExtendedAttributes::AttributeValue& value) {
     ensureExtended();
-    extended_->generic_attributes[key] = value;
+    if (auto it = extended_->generic_attributes.find(key);
+        it != extended_->generic_attributes.end()) {
+        it->second = value;
+    } else {
+        extended_->generic_attributes.emplace(std::string(key), value);
+    }
 }
 
-const ExtendedAttributes::AttributeValue* Item::getGenericAttribute(const std::string& key) const {
-    if (!extended_) return nullptr;
-    auto it = extended_->generic_attributes.find(key);
-    if (it != extended_->generic_attributes.end()) {
-        return &it->second;
+const ExtendedAttributes::AttributeValue* Item::getGenericAttribute(std::string_view key) const noexcept {
+    if (!extended_ || extended_->generic_attributes.empty()) {
+        return nullptr;
     }
-    return nullptr;
+    const auto it = extended_->generic_attributes.find(key);
+    return (it != extended_->generic_attributes.end()) ? &it->second : nullptr;
 }
 
 bool Item::hasGenericAttribute(std::string_view key) const noexcept {
     if (!extended_ || extended_->generic_attributes.empty()) {
         return false;
     }
-    for (const auto& entry : extended_->generic_attributes) {
-        if (entry.first == key) {
-            return true;
-        }
-    }
-    return false;
+    return extended_->generic_attributes.contains(key);
 }
 
 void Item::eraseGenericAttribute(std::string_view key) {
     if (!extended_ || extended_->generic_attributes.empty()) {
         return;
     }
-    for (auto it = extended_->generic_attributes.begin();
-         it != extended_->generic_attributes.end(); ++it) {
-        if (it->first == key) {
-            extended_->generic_attributes.erase(it);
-            releaseExtendedIfEmpty();
-            return;
-        }
+    if (const auto it = extended_->generic_attributes.find(key);
+        it != extended_->generic_attributes.end()) {
+        extended_->generic_attributes.erase(it);
+        releaseExtendedIfEmpty();
     }
 }
 
-bool Item::hasPodiumOutfit() const {
-    return getGenericAttribute("podium_flags") != nullptr;
+const PodiumData* Item::getPodiumData() const noexcept {
+    return (extended_ && data_.has_podium && extended_->podium_data.has_value())
+               ? &(*extended_->podium_data)
+               : nullptr;
 }
 
-const std::unordered_map<std::string, ExtendedAttributes::AttributeValue>& Item::getGenericAttributes() const {
-    static const std::unordered_map<std::string, ExtendedAttributes::AttributeValue> empty;
+void Item::setPodiumData(const PodiumData& podium) {
+    ensureExtended();
+    data_.has_podium = 1;
+    extended_->podium_data = podium;
+}
+
+void Item::clearPodiumData() noexcept {
+    data_.has_podium = 0;
+    if (extended_) {
+        extended_->podium_data.reset();
+        releaseExtendedIfEmpty();
+    }
+}
+
+bool Item::hasPodiumOutfit() const noexcept {
+    return data_.has_podium != 0 && extended_ && extended_->podium_data.has_value();
+}
+
+const ExtendedAttributes::GenericAttributeMap& Item::getGenericAttributes() const {
+    static const ExtendedAttributes::GenericAttributeMap empty;
     return extended_ ? extended_->generic_attributes : empty;
 }
 
@@ -265,7 +301,7 @@ const std::vector<std::unique_ptr<Item>>& Item::getContainerItems() const {
     return extended_ ? extended_->container_items : empty;
 }
 
-std::vector<std::unique_ptr<Item>>& Item::getContainerItems() {
+std::vector<std::unique_ptr<Item>>& Item::mutableContainerItems() {
     ensureExtended();
     return extended_->container_items;
 }
@@ -290,8 +326,7 @@ bool Item::hasSameState(const Item* other) const {
         data_.unique_id != other->data_.unique_id ||
         data_.count != other->data_.count ||
         data_.charges != other->data_.charges ||
-        data_.tier != other->data_.tier ||
-        data_.duration != other->data_.duration) {
+        data_.tier != other->data_.tier) {
         return false;
     }
 
@@ -300,7 +335,9 @@ bool Item::hasSameState(const Item* other) const {
         data_.has_description != other->data_.has_description ||
         data_.has_teleport != other->data_.has_teleport ||
         data_.has_depot != other->data_.has_depot ||
-        data_.has_door != other->data_.has_door) {
+        data_.has_door != other->data_.has_door ||
+        data_.has_duration != other->data_.has_duration ||
+        data_.has_podium != other->data_.has_podium) {
         return false;
     }
 
@@ -314,6 +351,8 @@ bool Item::hasSameState(const Item* other) const {
             extended_->description != other->extended_->description ||
             extended_->depot_id != other->extended_->depot_id ||
             extended_->door_id != other->extended_->door_id ||
+            extended_->duration != other->extended_->duration ||
+            extended_->podium_data != other->extended_->podium_data ||
             extended_->teleport_dest != other->extended_->teleport_dest ||
             extended_->generic_attributes != other->extended_->generic_attributes ||
             extended_->invalid_otbm_data != other->extended_->invalid_otbm_data ||

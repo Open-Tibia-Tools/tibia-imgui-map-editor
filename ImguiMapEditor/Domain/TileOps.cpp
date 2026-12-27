@@ -120,6 +120,7 @@ std::unique_ptr<Tile> Tile::clone() const {
     if (extra_->creature) dst.creature = std::make_unique<Creature>(*extra_->creature);
     if (extra_->opaque_data) dst.opaque_data = std::make_unique<InvalidZoneState>(*extra_->opaque_data);
   }
+  tile->refreshCachedPodiumCount();
   return tile;
 }
 

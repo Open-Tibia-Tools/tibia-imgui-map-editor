@@ -160,7 +160,6 @@ void DatReaderBase::readItemFlags(ClientItem& item, BinaryReader& reader) {
                 break;
 
             case WRITABLE_ONCE:
-                item.is_writable = true;
                 item.writable_once = true;
                 item.max_text_length = reader.readU16();
                 break;

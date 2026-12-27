@@ -30,6 +30,8 @@ class TechnicalItemRegistry;
 
 namespace Rendering {
 
+class CreatureRenderer;
+
 /**
  * Handles item sprite rendering with stacking, patterns, and animation.
  *
@@ -48,6 +50,24 @@ public:
     uint32_t stack_index = 0;
   };
 
+  struct ItemRenderParams {
+    bool tile_has_hook_south = false;
+    bool tile_has_hook_east = false;
+    bool check_tooltips = false;
+    bool *out_has_tooltip = nullptr;
+    const TileRenderMeta *tile_meta = nullptr;
+    bool animate_podium_outfits = false;
+  };
+
+  struct ItemDrawOptions {
+    uint32_t sprite_id_offset = 0;
+    bool tile_has_hook_south = false;
+    bool tile_has_hook_east = false;
+    uint32_t render_flags = 0;
+    uint32_t house_id = 0;
+    bool animate_podium_outfits = false;
+  };
+
   // NOTE: client_data is const - read-only access for item type lookup
   ItemRenderer(SpriteEmitter &emitter, Services::SpriteManager &sprites,
                const Services::ClientDataService *client_data);
@@ -62,6 +82,10 @@ public:
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) noexcept {
     technical_items_ = tech_items;
+  }
+
+  void setCreatureRenderer(CreatureRenderer *creature_renderer) noexcept {
+    creature_renderer_ = creature_renderer;
   }
 
   void queueIndicator(float screen_x, float screen_y, float size,
@@ -96,10 +120,7 @@ public:
                     const Services::ViewSettings *view_settings,
                     std::vector<uint32_t> &missing_sprites,
                     float *accumulated_elevation,
-                    bool tile_has_hook_south = false,
-                    bool tile_has_hook_east = false,
-                    bool check_tooltips = false, bool *out_has_tooltip = nullptr,
-                    const TileRenderMeta *tile_meta = nullptr);
+                    const ItemRenderParams &params = {});
 
   template <typename SelectFunc>
   void
@@ -109,9 +130,7 @@ public:
            const TileColor &ground_color, float alpha, SelectFunc &&isSelected,
            const Services::ViewSettings *view_settings,
            std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
-           bool tile_has_hook_south = false, bool tile_has_hook_east = false,
-           bool check_tooltips = false, bool *out_has_tooltip = nullptr,
-           const TileRenderMeta *tile_meta = nullptr);
+           const ItemRenderParams &params = {});
 
   /**
    * Queue a single item with explicit color.
@@ -124,10 +143,7 @@ public:
                       float b, float alpha,
                       float *accumulated_elevation = nullptr,
                       const Domain::Item *item_inst = nullptr,
-                      uint32_t sprite_id_offset = 0,
-                      bool tile_has_hook_south = false,
-                      bool tile_has_hook_east = false,
-                      uint32_t render_flags = 0, uint32_t house_id = 0);
+                      const ItemDrawOptions &options = {});
 
   /**
    * Queue an invalid item placeholder (colored square).
@@ -156,6 +172,7 @@ private:
   Services::SpriteManager &sprite_manager_;
   const Services::ClientDataService *client_data_; // Non-owning, read-only
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  CreatureRenderer *creature_renderer_ = nullptr; // Non-owning, for podiums
   Services::SecondaryClientHandle secondary_client_;
   bool readonly_lookup_ = false;
 };
@@ -168,9 +185,7 @@ void ItemRenderer::queueResolvedItem(
     const TileColor &ground_color, float alpha, SelectFunc &&isSelected,
     const Services::ViewSettings *view_settings,
     std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
-    bool tile_has_hook_south, bool tile_has_hook_east,
-    bool check_tooltips, bool *out_has_tooltip,
-    const TileRenderMeta *tile_meta) {
+    const ItemRenderParams &params) {
   bool show_invalid = view_settings && view_settings->show_invalid_items;
   bool highlight_locked_doors =
       view_settings && view_settings->highlight_locked_doors;
@@ -186,9 +201,10 @@ void ItemRenderer::queueResolvedItem(
   }
 
   // Integrated Tooltip Check (Bolt Optimization)
-  if (check_tooltips && out_has_tooltip && !(*out_has_tooltip)) {
+  if (params.check_tooltips && params.out_has_tooltip &&
+      !(*params.out_has_tooltip)) {
     if (OverlayCollector::needsTooltip(item)) {
-      *out_has_tooltip = true;
+      *params.out_has_tooltip = true;
     }
   }
 
@@ -247,15 +263,21 @@ void ItemRenderer::queueResolvedItem(
 
     const uint32_t render_flags = buildSpriteRenderFlags(
         false, is_border, item_type->isBlocking(),
-        tile_meta && tile_meta->is_house_tile, is_sel);
-    const uint32_t house_id = tile_meta ? tile_meta->house_id : 0u;
+        params.tile_meta && params.tile_meta->is_house_tile, is_sel);
+    const uint32_t house_id = params.tile_meta ? params.tile_meta->house_id : 0u;
 
     queueWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,
                    tile_z, anim_ticks, missing_sprites, item_color.r,
                    item_color.g, item_color.b, use_alpha,
-                   accumulated_elevation, item, sprite_offset,
-                   tile_has_hook_south, tile_has_hook_east, render_flags,
-                   house_id);
+                   accumulated_elevation, item,
+                   ItemDrawOptions{
+                       .sprite_id_offset = sprite_offset,
+                       .tile_has_hook_south = params.tile_has_hook_south,
+                       .tile_has_hook_east = params.tile_has_hook_east,
+                       .render_flags = render_flags,
+                       .house_id = house_id,
+                       .animate_podium_outfits = params.animate_podium_outfits,
+                   });
   } else if (is_invalid) {
     queueIndicator(screen_x, screen_y, size,
                    Core::TileIndicatorType::InvalidItem, alpha, is_sel);
@@ -270,17 +292,14 @@ void ItemRenderer::queueAll(
     float alpha, SelectFunc &&isSelected,
     const Services::ViewSettings *view_settings,
     std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
-    bool tile_has_hook_south, bool tile_has_hook_east,
-    bool check_tooltips, bool *out_has_tooltip,
-    const TileRenderMeta *tile_meta) {
+    const ItemRenderParams &params) {
   // PASS 1: OnBottom items — forward (exclude OnTop so dual-flag items render strictly once in Bucket 3)
   for (const auto &entry : items) {
     if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop()) {
       queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
                         anim_ticks, ground_color, alpha, isSelected,
                         view_settings, missing_sprites, accumulated_elevation,
-                        tile_has_hook_south, tile_has_hook_east,
-                        check_tooltips, out_has_tooltip, tile_meta);
+                        params);
     }
   }
 
@@ -291,8 +310,7 @@ void ItemRenderer::queueAll(
     queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
                       anim_ticks, ground_color, alpha, isSelected,
                       view_settings, missing_sprites, accumulated_elevation,
-                      tile_has_hook_south, tile_has_hook_east,
-                      check_tooltips, out_has_tooltip, tile_meta);
+                      params);
   }
 
   // NOTE: OnTop items rendered per-tile in TileRenderer::queueTile()

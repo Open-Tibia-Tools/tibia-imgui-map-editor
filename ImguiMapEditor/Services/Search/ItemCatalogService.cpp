@@ -332,9 +332,7 @@ ItemCatalogService::computePropertyMask(const Domain::ItemType &item) noexcept {
   add(FindItemPropertyFilter::Flag::AlwaysTop, item.always_on_top_order > 0);
   add(FindItemPropertyFilter::Flag::IgnoreLook,
       item.hasFlag(ItemFlag::IgnoreLook));
-  add(FindItemPropertyFilter::Flag::HasCharges,
-      item.charges > 0 || item.hasFlag(ItemFlag::ClientCharges) ||
-          item.extra_chargeable);
+  add(FindItemPropertyFilter::Flag::HasCharges, item.hasCharges());
   add(FindItemPropertyFilter::Flag::ClientCharges,
       item.hasFlag(ItemFlag::ClientCharges));
   add(FindItemPropertyFilter::Flag::Decays, item.decays());

@@ -36,7 +36,7 @@ constexpr std::array<std::string_view, 4> kClearedGenericAttrKeys = {
   if (!item->isContainer()) {
     return nullptr;
   }
-  const auto &children = std::as_const(*item).getContainerItems();
+  const auto &children = item->getContainerItems();
   for (const auto &child : children) {
     if (auto *found = findItemRecursive(child.get(), instance_id, depth + 1)) {
       return found;
@@ -168,7 +168,7 @@ void clearItemTreeTopDown(Domain::Item *item,
   if (!item->isContainer()) {
     return;
   }
-  const auto &children = std::as_const(*item).getContainerItems();
+  const auto &children = item->getContainerItems();
   for (const auto &child : children) {
     clearItemTreeTopDown(child.get(), target_ids, depth + 1, items_cleared,
                          tile_mutated);

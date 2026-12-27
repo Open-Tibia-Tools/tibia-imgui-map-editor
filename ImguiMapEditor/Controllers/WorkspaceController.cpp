@@ -53,13 +53,8 @@ void WorkspaceController::bindSession(
   // 4. Update Minimap
   minimap_window_.setMap(session ? session->getMap() : nullptr, client_data);
 
-  // 5. Update BrowseTileWindow
-  browse_tile_window_.setMap(session ? session->getMap() : nullptr, client_data,
-                             sprite_manager);
-  if (session) {
-    browse_tile_window_.setSelection(&session->getSelectionService());
-    browse_tile_window_.setSession(session, session);
-  }
+  // 5. Reset BrowseTileWindow transient view state for new session
+  browse_tile_window_.reset();
 
   // 6. Initialize PaletteWindowManager (now requires both registries)
   if (palette_window_manager_ && tileset_registry && palette_registry) {
@@ -107,9 +102,7 @@ void WorkspaceController::unbindSession() {
 
   minimap_window_.setMap(nullptr, nullptr);
 
-  browse_tile_window_.setMap(nullptr, nullptr, nullptr);
-  browse_tile_window_.setSelection(nullptr);
-  browse_tile_window_.setSession(nullptr, nullptr);
+  browse_tile_window_.reset();
 
   // Reset controllers that hold pointers to session/client data
   mode_service_.forgetSelectedBrush();

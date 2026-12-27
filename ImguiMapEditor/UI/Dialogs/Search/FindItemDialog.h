@@ -120,6 +120,17 @@ public:
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
 
+  [[nodiscard]] const Domain::Search::FindItemOpenOptions &
+  openOptions() const noexcept {
+    return options_;
+  }
+  [[nodiscard]] const std::vector<size_t> &filteredIndices() const noexcept {
+    return filtered_indices_;
+  }
+  [[nodiscard]] size_t filteredResultCount() const noexcept {
+    return filtered_indices_.size();
+  }
+
   [[nodiscard]] bool shouldSuppressCanvasRightClick() const noexcept {
     return results_view_.shouldSuppressCanvasRightClick();
   }

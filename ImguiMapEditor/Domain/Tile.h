@@ -186,6 +186,13 @@ public:
 
   void markDirty();
 
+  [[nodiscard]] uint16_t getPodiumCount() const noexcept {
+    return cached_podium_count_;
+  }
+  [[nodiscard]] uint16_t countPodiumOutfits() const noexcept;
+  void refreshCachedPodiumCount() noexcept;
+  void syncPodiumCountToChunk() noexcept;
+
   // House association
   uint32_t getHouseId() const { return house_id_; }
   void setHouseId(uint32_t id) {
@@ -304,6 +311,7 @@ private:
   bool optional_border_ = false;
   bool has_ground_ = false;
   uint32_t house_id_ = 0;
+  uint16_t cached_podium_count_ = 0;
   uint64_t next_entity_token_ = 1;
   Item ground_;
   std::vector<std::unique_ptr<Item>> items_;

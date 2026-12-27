@@ -105,6 +105,7 @@ struct DatItemFragment {
     bool is_podium = false;
     bool is_ammo = false;
     std::optional<Domain::WeaponType> weapon_type;
+    uint8_t classification = 0;
     bool decays = false;
 
     // Animation data
@@ -204,6 +205,7 @@ struct XmlItemFragment {
     std::optional<uint16_t> speed;
     std::optional<uint32_t> charges;
     std::optional<bool> extra_chargeable;
+    std::optional<uint8_t> classification;
     std::optional<int32_t> decayTo; // Negative value (e.g. -1) explicitly clears decay
     std::optional<uint32_t> decayDuration;
     std::optional<bool> stopDuration;

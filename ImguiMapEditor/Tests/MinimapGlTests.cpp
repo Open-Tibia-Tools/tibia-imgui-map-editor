@@ -13,6 +13,7 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
+#include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Services/ViewSettings.h"
@@ -214,9 +215,50 @@ void testMinimapRendererAndParity() {
             "Expected overview LOD page cached");
     checkPixelRgb(rgba, w, 32, 32, rr, rg, rb, 1, "Overview LOD chunk color");
 
+    // 4b. Verify MinimapRenderer::renderViewTo reuses caches with ZERO camera/state mutation
+    const double saved_cx = renderer.getCenterX();
+    const double saved_cy = renderer.getCenterY();
+    const int16_t saved_floor = renderer.getFloor();
+    const int saved_zoom = renderer.getZoomStep();
+    const bool saved_all = renderer.isShowAllFloors();
+    const uint32_t saved_tex = renderer.getTextureId();
+
+    Rendering::RenderTarget tp_target;
+    Rendering::ChunkedMapMinimapSource tp_src(&map, nullptr);
+    require(renderer.renderViewTo(
+                tp_target, 480, 352,
+                Rendering::MinimapRenderer::RenderViewParams{
+                    .data_source = &tp_src,
+                    .center_x = 20.5,
+                    .center_y = 20.5,
+                    .floor = 7,
+                    .zoom_step = 12, // 4 px/tile
+                    .show_all_floors = false,
+                    .floor_visibility_mode =
+                        Core::FloorVisibilityMode::ClientVisible,
+                    .allow_dirty_refresh = true,
+                }) &&
+                tp_target.isValid() && tp_target.getTextureId() != saved_tex,
+            "renderViewTo must render into external RenderTarget");
+    require(renderer.getCenterX() == saved_cx &&
+                renderer.getCenterY() == saved_cy &&
+                renderer.getFloor() == saved_floor &&
+                renderer.getZoomStep() == saved_zoom &&
+                renderer.isShowAllFloors() == saved_all &&
+                renderer.getTextureId() == saved_tex,
+            "renderViewTo must NOT mutate MinimapRenderer camera, zoom, floor, or target");
+
+    std::vector<uint8_t> tp_rgba(480u * 352u * 4u);
+    glBindTexture(GL_TEXTURE_2D, tp_target.getTextureId());
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, tp_rgba.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    // Center tile (20,20,7) is green (index 30) and sits at exact screen center (240, 176)
+    checkPixelRgb(tp_rgba, 480, 240, 176, gr, gg, gb, 1,
+                  "renderViewTo center tile (20.5, 20.5) exact alignment");
+
     renderer.releaseGpuResources();
   }
-  std::cout << "[PASS] GL 3.3 MinimapRenderer orientation, dirty sync, shade, overview LOD\n";
+  std::cout << "[PASS] GL 3.3 MinimapRenderer orientation, dirty sync, shade, overview LOD & renderViewTo\n";
 
   // 5. Shift+E (show_as_minimap) bit-exact renderCached vs renderDynamic parity (GL 4.5 matching SpriteBatch/MDI)
   GlContextGuard gl_parity(4, 5);
@@ -294,6 +336,35 @@ void testMinimapRendererAndParity() {
           "show_as_minimap cached vs dynamic parity failed, diffs=" +
               std::to_string(diffs));
   std::cout << "[PASS] show_as_minimap cached vs dynamic bit-exact parity\n";
+
+  // 6. TeleportPreviewRenderer::renderMinimapPreview caching + zoom step invalidation
+  {
+    Rendering::MinimapRenderer mm_renderer;
+    mm_renderer.setShaderDirectory(shadersDir);
+    Rendering::TeleportPreviewRenderer tp_renderer(batch, sprite_mgr, nullptr);
+    const auto t1 = tp_renderer.renderMinimapPreview(
+        7u, map, nullptr, mm_renderer, {20, 20, 7}, 12, false,
+        Core::FloorVisibilityMode::ClientVisible, 480, 352);
+    require(t1.isValid() && t1.width_px == 480 && t1.height_px == 352 &&
+                t1.uv0_x == 0.0f && t1.uv0_y == 0.0f &&
+                t1.uv1_x == 1.0f && t1.uv1_y == 1.0f &&
+                tp_renderer.getMinimapRenderCount() == 1u,
+            "TeleportPreviewRenderer::renderMinimapPreview initial render failed");
+    const auto t2 = tp_renderer.renderMinimapPreview(
+        7u, map, nullptr, mm_renderer, {20, 20, 7}, 12, false,
+        Core::FloorVisibilityMode::ClientVisible, 480, 352);
+    require(t2.texture_id == t1.texture_id &&
+                tp_renderer.getMinimapRenderCount() == 1u,
+            "TeleportPreviewRenderer::renderMinimapPreview must hit cache on identical key");
+    (void)tp_renderer.renderMinimapPreview(
+        7u, map, nullptr, mm_renderer, {20, 20, 7}, 14, false,
+        Core::FloorVisibilityMode::ClientVisible, 480, 352);
+    require(tp_renderer.getMinimapRenderCount() == 2u,
+            "TeleportPreviewRenderer::renderMinimapPreview must re-render on zoom change");
+    tp_renderer.releaseGpuResources();
+    mm_renderer.releaseGpuResources();
+  }
+  std::cout << "[PASS] TeleportPreviewRenderer Minimap FBO caching & zoom invalidation\n";
 }
 
 } // namespace

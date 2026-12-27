@@ -20,7 +20,8 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
                            const Services::ViewSettings *view_settings,
                            std::vector<uint32_t> &missing_sprites,
                            float *accumulated_elevation,
-                           const TileRenderMeta *tile_meta) {
+                           const TileRenderMeta *tile_meta,
+                           bool animate_podium_outfits) {
   if (!ground)
     return false;
 
@@ -103,8 +104,13 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
     item_renderer_.queueWithColor(
         item_type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
         missing_sprites, final_color.r, final_color.g, final_color.b,
-        final_alpha, accumulated_elevation, ground, sprite_offset, false, false,
-        render_flags, house_id);
+        final_alpha, accumulated_elevation, ground,
+        ItemRenderer::ItemDrawOptions{
+            .sprite_id_offset = sprite_offset,
+            .render_flags = render_flags,
+            .house_id = house_id,
+            .animate_podium_outfits = animate_podium_outfits,
+        });
     return true;
   } else if (is_invalid) {
     item_renderer_.queueIndicator(screen_x, screen_y, size,

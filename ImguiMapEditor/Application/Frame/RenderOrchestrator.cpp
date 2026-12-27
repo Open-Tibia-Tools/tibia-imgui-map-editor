@@ -4,6 +4,7 @@
 #include "Application/DialogContainer.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/PropertiesWiring.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
 #include "Controllers/SearchController.h"
@@ -12,13 +13,17 @@
 #include "Platform/ImGuiBackend.h"
 #include "Core/Config.h"
 #include "Core/UiAnimationMode.h"
+#include "Domain/Creature.h"
+#include "Domain/Spawn.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
+#include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Presentation/MainWindow.h"
+#include "Presentation/MapContextActionDispatcher.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -29,13 +34,13 @@
 #include "Services/ConfigService.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Ribbon/RibbonController.h"
-#include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
@@ -51,6 +56,34 @@
 // ImGuiToast integration
 #include "ImGuiNotify.hpp"
 namespace MapEditor {
+
+namespace {
+
+[[nodiscard]] PropertiesWiring::Context makePropertiesContext(
+    const RenderOrchestrator::Context &ctx,
+    const Rendering::AnimationTicks *anim_ticks = nullptr) noexcept {
+  return PropertiesWiring::Context{
+      .tab_manager = ctx.tab_manager,
+      .version_manager = ctx.version_manager,
+      .app_settings = ctx.app_settings,
+      .view_settings = ctx.view_settings,
+      .brush_system = ctx.brush_system,
+      .brush_controller = ctx.brush_controller,
+      .mode_coordinator = ctx.mode_coordinator,
+      .rendering_manager = ctx.rendering_manager,
+      .map_panel = ctx.map_panel,
+      .minimap = ctx.minimap,
+      .browse_tile = ctx.browse_tile,
+      .palette_window_manager = ctx.palette_window_manager,
+      .search_controller = ctx.search_controller,
+      .dialogs = ctx.dialogs,
+      .clipboard = ctx.clipboard,
+      .technical_items = ctx.technical_items,
+      .anim_ticks = anim_ticks,
+  };
+}
+
+} // namespace
 
 void RenderOrchestrator::render(Context &ctx) {
   beginFrame(ctx);
@@ -73,9 +106,9 @@ void RenderOrchestrator::render(Context &ctx) {
 
   // Only render MainWindow in Editor state
   // (Startup state is handled by StartupDialog directly)
+  Rendering::AnimationTicks anim_ticks;
   if (ctx.state_manager->isInState(AppStateManager::State::Editor)) {
     // Calculate independent animation ticks for items and creatures
-    Rendering::AnimationTicks anim_ticks;
     int64_t ui_elapsed_ms = 0;
     if (session) {
       auto now = std::chrono::steady_clock::now();
@@ -123,14 +156,30 @@ void RenderOrchestrator::render(Context &ctx) {
       ctx.rendering_manager->setCurrentHouseId(active_house_id);
     }
 
-    // Render main window (Editor only now)
-    ctx.main_window->renderEditor(current_map, ctx.rendering_manager,
-                                  &anim_ticks);
+    // Render main window (Editor only now) & dispatch any BE-7 context action
+    const UI::MapContextAction context_action = ctx.main_window->renderEditor(
+        current_map, ctx.rendering_manager, &anim_ticks);
+    if (!std::holds_alternative<std::monostate>(context_action) && session) {
+      const auto prop_ctx = makePropertiesContext(ctx, &anim_ticks);
+      (void)Presentation::MapContextActionDispatcher::dispatch(
+          context_action,
+          PropertiesWiring::buildContextMenuDispatchContext(prop_ctx, *session));
+    }
 
-    renderEditorState(ctx, session, ui_elapsed_ms);
+    renderEditorState(ctx, session, ui_elapsed_ms, &anim_ticks);
   }
 
-  renderDialogs(ctx);
+  renderDialogs(ctx, &anim_ticks);
+
+  const bool want_crosshair =
+      ctx.state_manager &&
+      ctx.state_manager->isInState(AppStateManager::State::Editor) &&
+      ctx.dialogs &&
+      ctx.dialogs->entity_properties_controller.isPickingTeleportDestination() &&
+      ctx.map_panel && ctx.map_panel->wantsCrosshairCursor();
+  if (ctx.imgui_backend) {
+    ctx.imgui_backend->setCrosshairCursorOverride(want_crosshair);
+  }
 
   renderNotifications();
   endFrame(ctx);
@@ -138,11 +187,14 @@ void RenderOrchestrator::render(Context &ctx) {
 
 void RenderOrchestrator::beginFrame(Context &ctx) {
   ctx.imgui_backend->newFrame();
+  if (ctx.app_settings) {
+    UI::setActiveSlotStyle(ctx.app_settings->slotStyle);
+  }
 }
 
-void RenderOrchestrator::renderEditorState(Context &ctx,
-                                           AppLogic::EditorSession *session,
-                                           int64_t ui_elapsed_ms) {
+void RenderOrchestrator::renderEditorState(
+    Context &ctx, AppLogic::EditorSession *session, int64_t ui_elapsed_ms,
+    const Rendering::AnimationTicks *anim_ticks) {
   // Render ribbon
   if (ctx.ribbon) {
     ctx.ribbon->Render();
@@ -170,11 +222,9 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
     ctx.minimap->setViewSettings(ctx.view_settings);
     ctx.minimap->render(&ctx.view_settings->show_minimap_window);
 
-    // Browse tile window
-    if (ctx.view_settings->show_browse_tile) {
-      ctx.browse_tile->setSelection(&session->getSelectionService());
-    }
-    ctx.browse_tile->render(&ctx.view_settings->show_browse_tile);
+    // Browse tile window (orchestrated by BrowseTileController)
+    PropertiesWiring::processBrowseTileFrame(
+        makePropertiesContext(ctx, anim_ticks), session);
 
     // Tileset/Palettes widget (brush selection)
     // New PaletteWindowManager - render all category and detached windows
@@ -231,9 +281,15 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
           ctx.settings_registry) {
         ctx.settings_registry->save();
       }
-      if (!std::holds_alternative<std::monostate>(result) &&
-          ctx.on_find_item_result) {
-        ctx.on_find_item_result(std::move(result));
+      if (!std::holds_alternative<std::monostate>(result)) {
+        if (ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
+          const auto prop_ctx = makePropertiesContext(ctx, anim_ticks);
+          (void)ctx.dialogs->entity_properties_controller.handleFindItemResult(
+              result,
+              PropertiesWiring::buildEntityProcessContext(prop_ctx, session));
+        } else if (ctx.on_find_item_result) {
+          ctx.on_find_item_result(std::move(result));
+        }
       }
     }
   } else if (ctx.dialogs && ctx.dialogs->find_item.isOpen()) {
@@ -245,7 +301,8 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
   }
 }
 
-void RenderOrchestrator::renderDialogs(Context &ctx) {
+void RenderOrchestrator::renderDialogs(
+    Context &ctx, const Rendering::AnimationTicks *anim_ticks) {
   auto &dialogs = *ctx.dialogs;
 
   // Unsaved changes modal
@@ -308,7 +365,12 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
   }
   dialogs.preferences.render();
 
-  dialogs.map_properties.render();
+  {
+    auto *active =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    PropertiesWiring::processDialogsFrame(makePropertiesContext(ctx, anim_ticks),
+                                          active);
+  }
   dialogs.set_outfit.render();
 
   // Cleanup confirmation
@@ -361,6 +423,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
         dialogs.spawn_validator_dialog.close();
       }
     } else if (dialogs.spawn_validator_dialog.isOpen()) {
+      const auto prop_ctx = makePropertiesContext(ctx, anim_ticks);
       UI::SpawnValidatorDialog::Context sv_ctx{
           .map = active->getMap(),
           .history = &active->getHistoryManager(),
@@ -369,14 +432,28 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
           .on_jump_to_pos = [mp = ctx.map_panel](const Domain::Position &pos) {
             if (mp) mp->setCameraCenter(pos.x, pos.y, pos.z);
           },
-          .on_edit_spawn = [mw = ctx.main_window](Domain::Spawn *spawn,
-                                                  const Domain::Position &pos) {
-            if (mw && spawn) mw->openSpawnPropertiesDialog(spawn, pos);
+          .on_edit_spawn = [prop_ctx](Domain::Spawn *spawn,
+                                      const Domain::Position &pos) {
+            if (!spawn) return;
+            (void)PropertiesWiring::openEntityProperties(
+                prop_ctx,
+                Services::Properties::PropertyTarget{
+                    .kind = Services::Properties::PropertyTargetKind::Spawn,
+                    .pos = pos,
+                    .instance_id = spawn->getInstanceId(),
+                });
           },
-          .on_edit_creature = [mw = ctx.main_window](Domain::Creature *creature,
-                                                     const std::string &name,
-                                                     const Domain::Position &pos) {
-            if (mw && creature) mw->openCreaturePropertiesDialog(creature, name, pos);
+          .on_edit_creature = [prop_ctx](Domain::Creature *creature,
+                                         const std::string & /*name*/,
+                                         const Domain::Position &pos) {
+            if (!creature) return;
+            (void)PropertiesWiring::openEntityProperties(
+                prop_ctx,
+                Services::Properties::PropertyTarget{
+                    .kind = Services::Properties::PropertyTargetKind::Creature,
+                    .pos = pos,
+                    .instance_id = creature->getInstanceId(),
+                });
           },
           .on_tiles_mutated = [active](std::span<const Domain::Position> positions) {
             if (active && !positions.empty()) {

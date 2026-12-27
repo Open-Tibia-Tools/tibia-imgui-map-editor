@@ -91,6 +91,28 @@ bool MapPanelInput::handleInput(
     Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, int64_t anim_time_ms) {
+  // FE-3 Teleport Eyedropper intercept: LMB picks tile, RMB cancels, while
+  // camera pan/zoom and floor switching stay responsive.
+  if (input_controller && input_controller->isTeleportPicking()) {
+    handleMousePan(camera, is_hovered, is_focused);
+    handleMouseZoom(camera, is_hovered);
+    handleFloorChange(camera, is_hovered, is_focused);
+    if (is_hovered && !suppress_right_click_ &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      input_controller->cancelTeleportPicking();
+      return true;
+    }
+    if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      const ImGuiIO &io = ImGui::GetIO();
+      const Domain::Position tile_pos =
+          camera.screenToTile(glm::vec2(io.MousePos.x, io.MousePos.y));
+      (void)input_controller->handleTeleportPickClick(tile_pos);
+      swallow_left_release_ = true;
+      return true;
+    }
+    return true;
+  }
+
   // Handle paste mode intercept
   if (session && session->isPasting()) {
     handlePasteMode(camera, session, is_hovered);

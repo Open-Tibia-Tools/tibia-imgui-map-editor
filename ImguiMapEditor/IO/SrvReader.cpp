@@ -130,8 +130,11 @@ SrvResult SrvReader::read(const std::filesystem::path& path) {
                     else if (flag == "text") {
                         currentItem->flags = currentItem->flags | Domain::ItemFlag::CanReadText;
                     }
-                    else if (flag == "write" || flag == "writeonce") {
+                    else if (flag == "write") {
                         currentItem->flags = currentItem->flags | Domain::ItemFlag::CanWriteText | Domain::ItemFlag::CanReadText;
+                    }
+                    else if (flag == "writeonce") {
+                        currentItem->flags = currentItem->flags | Domain::ItemFlag::WriteOnce | Domain::ItemFlag::CanReadText;
                     }
                     else if (flag == "fluidcontainer") {
                         currentItem->group = Domain::ItemGroup::Fluid;

@@ -45,6 +45,18 @@ public:
     double max_y = 0.0;
   };
 
+  struct RenderViewParams {
+    IMinimapDataSource *data_source = nullptr; // optional; falls back to data_source_
+    double center_x = 0.0;
+    double center_y = 0.0;
+    int16_t floor = 7;
+    int zoom_step = DEFAULT_ZOOM_STEP;
+    bool show_all_floors = true;
+    Core::FloorVisibilityMode floor_visibility_mode =
+        Core::FloorVisibilityMode::ClientVisible;
+    bool allow_dirty_refresh = true;
+  };
+
   MinimapRenderer() = default;
   ~MinimapRenderer() = default;
 
@@ -74,6 +86,9 @@ public:
   void forceRefresh() noexcept { view_dirty_ = true; }
 
   void update(int view_width, int view_height);
+  [[nodiscard]] bool renderViewTo(RenderTarget &target, int view_width,
+                                  int view_height,
+                                  const RenderViewParams &params);
   bool captureCleanRgba(std::vector<uint8_t> &out_rgba, int &out_w, int &out_h);
 
   void forgetMap(uint64_t map_key);
@@ -109,17 +124,24 @@ public:
   }
 
 private:
+  [[nodiscard]] static VisibleWorldRect
+  computeVisibleWorldRect(double center_x, double center_y, int view_width,
+                          int view_height, double tpp) noexcept;
   bool ensureGpuResources();
+  bool renderIntoTarget(RenderTarget &target, int view_width, int view_height,
+                        const RenderViewParams &params);
   void renderFrame(bool allow_dirty_refresh);
   void renderFloorChunked(const Domain::ChunkedMap &map,
                           const Services::ClientDataService *client_data,
                           uint64_t map_key, int16_t floor,
-                          const VisibleWorldRect &vis, bool use_overview,
-                          bool allow_dirty_refresh);
-  void renderFloorFallback(int16_t floor, const VisibleWorldRect &vis);
+                          const VisibleWorldRect &vis, double tpp,
+                          bool use_overview, bool allow_dirty_refresh);
+  void renderFloorFallback(IMinimapDataSource &source, int view_width,
+                           int view_height, int16_t floor,
+                           const VisibleWorldRect &vis, double tpp);
   void drawQuad(float x0, float y0, float x1, float y1, float u0, float v0,
                 float u1, float v1);
-  void drawShadeOverlay();
+  void drawShadeOverlay(int view_width, int view_height);
 
   IMinimapDataSource *data_source_ = nullptr;
 

@@ -155,6 +155,13 @@ public:
                          uint32_t index_b);
 
   /**
+   * Keep selected item stack indices consistent after moving an item from
+   * from_index to to_index (remove at from_index, insert at to_index).
+   */
+  void onTileItemMoved(const Domain::Position &pos, uint32_t from_index,
+                       uint32_t to_index);
+
+  /**
    * Drop all selected Item entries at pos after Tile::clearItems()
    * (preserves Ground/Creature/Spawn selection at pos).
    */

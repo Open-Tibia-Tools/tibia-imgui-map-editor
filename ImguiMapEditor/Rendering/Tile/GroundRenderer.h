@@ -74,7 +74,8 @@ public:
              const Services::ViewSettings *view_settings,
              std::vector<uint32_t> &missing_sprites,
              float *accumulated_elevation,
-             const TileRenderMeta *tile_meta = nullptr);
+             const TileRenderMeta *tile_meta = nullptr,
+             bool animate_podium_outfits = false);
 
 private:
   ItemRenderer &item_renderer_;

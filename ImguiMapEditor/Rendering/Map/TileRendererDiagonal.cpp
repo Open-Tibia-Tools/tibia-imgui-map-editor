@@ -263,16 +263,24 @@ void TileRenderer::queueChunk(
                                  slot.tile_x, slot.tile_y, floor_z, anim_ticks,
                                  slot.ground_color, alpha, is_ground_selected,
                                  view_settings_, missing_sprites,
-                                 &slot.elevation, &slot.meta);
+                                 &slot.elevation, &slot.meta,
+                                 animate_creatures);
         }
       }
+      const ItemRenderer::ItemRenderParams render_params{
+          .tile_has_hook_south = slot.hook_south,
+          .tile_has_hook_east = slot.hook_east,
+          .check_tooltips = slot.check_tooltips,
+          .out_has_tooltip = &slot.tile_needs_tooltip,
+          .tile_meta = &slot.meta,
+          .animate_podium_outfits = animate_creatures,
+      };
       for (size_t i = 0; i < slot.bottom_count; ++i) {
         item_renderer_.queueResolvedItem(
             diag_bottom_cache_[slot.bottom_begin + i], slot.screen_x,
             slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
             slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
-            missing_sprites, &slot.elevation, slot.hook_south, slot.hook_east,
-            slot.check_tooltips, &slot.tile_needs_tooltip, &slot.meta);
+            missing_sprites, &slot.elevation, render_params);
       }
     }
 
@@ -280,13 +288,20 @@ void TileRenderer::queueChunk(
     for (ChunkDiagSlot &slot : diag_slots_) {
       if (slot.defer_common_after_creatures) continue;
       auto isItemSelected = makeItemSelector(slot);
+      const ItemRenderer::ItemRenderParams render_params{
+          .tile_has_hook_south = slot.hook_south,
+          .tile_has_hook_east = slot.hook_east,
+          .check_tooltips = slot.check_tooltips,
+          .out_has_tooltip = &slot.tile_needs_tooltip,
+          .tile_meta = &slot.meta,
+          .animate_podium_outfits = animate_creatures,
+      };
       for (size_t i = 0; i < slot.common_count; ++i) {
         item_renderer_.queueResolvedItem(
             diag_common_cache_[slot.common_begin + i], slot.screen_x,
             slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
             slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
-            missing_sprites, &slot.elevation, slot.hook_south, slot.hook_east,
-            slot.check_tooltips, &slot.tile_needs_tooltip, &slot.meta);
+            missing_sprites, &slot.elevation, render_params);
       }
     }
 
@@ -307,14 +322,20 @@ void TileRenderer::queueChunk(
     for (ChunkDiagSlot &slot : diag_slots_) {
       auto isItemSelected = makeItemSelector(slot);
       if (slot.defer_common_after_creatures) {
+        const ItemRenderer::ItemRenderParams render_params{
+            .tile_has_hook_south = slot.hook_south,
+            .tile_has_hook_east = slot.hook_east,
+            .check_tooltips = slot.check_tooltips,
+            .out_has_tooltip = &slot.tile_needs_tooltip,
+            .tile_meta = &slot.meta,
+            .animate_podium_outfits = animate_creatures,
+        };
         for (size_t i = 0; i < slot.common_count; ++i) {
           item_renderer_.queueResolvedItem(
               diag_common_cache_[slot.common_begin + i], slot.screen_x,
               slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z,
               anim_ticks, slot.ground_color, slot.item_alpha, isItemSelected,
-              view_settings_, missing_sprites, &slot.elevation, slot.hook_south,
-              slot.hook_east, slot.check_tooltips, &slot.tile_needs_tooltip,
-              &slot.meta);
+              view_settings_, missing_sprites, &slot.elevation, render_params);
         }
       }
       for (size_t i = 0; i < slot.on_top_count; ++i) {
@@ -339,7 +360,13 @@ void TileRenderer::queueChunk(
               entry.type, slot.screen_x, slot.screen_y, size, slot.tile_x,
               slot.tile_y, floor_z, anim_ticks, missing_sprites, item_color.r,
               item_color.g, item_color.b, slot.item_alpha, nullptr, entry.item,
-              0, slot.hook_south, slot.hook_east, rf, slot.meta.house_id);
+              ItemRenderer::ItemDrawOptions{
+                  .tile_has_hook_south = slot.hook_south,
+                  .tile_has_hook_east = slot.hook_east,
+                  .render_flags = rf,
+                  .house_id = slot.meta.house_id,
+                  .animate_podium_outfits = animate_creatures,
+              });
         }
         if (slot.check_tooltips && !slot.tile_needs_tooltip &&
             OverlayCollector::needsTooltip(entry.item)) {

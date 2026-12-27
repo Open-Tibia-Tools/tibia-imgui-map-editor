@@ -41,11 +41,10 @@ bool SpawnBrush::drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
   const int clampedRadius =
       std::clamp(radius, Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
-  const bool splitSpawns = map.getFormatProfile().usesSplitSpawns();
-  const int32_t npcRadius = splitSpawns ? clampedRadius : 0;
+  constexpr int32_t kInheritNpcRadius = 0;
   auto spawn = std::make_unique<Domain::Spawn>(
       tile->getPosition(), clampedRadius,
-      Domain::SpawnKind::Monster | Domain::SpawnKind::Npc, npcRadius);
+      Domain::SpawnKind::Monster | Domain::SpawnKind::Npc, kInheritNpcRadius);
   tile->setSpawn(std::move(spawn));
   tile->setSpawnBrushId(ctx.ownerBrushId);
   map.markChanged();

@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -164,6 +165,18 @@ public:
   int getCreatureCount() const { return creature_count_; }
   void updateCreatureCount(int delta) { creature_count_ += delta; }
 
+  [[nodiscard]] uint16_t getPodiumCount() const noexcept {
+    return podium_count_;
+  }
+  [[nodiscard]] bool hasPodiumOutfits() const noexcept {
+    return podium_count_ > 0u;
+  }
+  void updatePodiumCount(int32_t delta) noexcept {
+    const int32_t next = static_cast<int32_t>(podium_count_) + delta;
+    podium_count_ = static_cast<uint16_t>(
+        std::clamp<int32_t>(next, 0, std::numeric_limits<uint16_t>::max()));
+  }
+
   bool isDirty() const { return dirty_; }
   void setDirty(bool d = true) {
     dirty_ = d;
@@ -218,6 +231,7 @@ private:
   int non_empty_count_ = 0;
   int spawn_count_ = 0;
   int creature_count_ = 0;
+  uint16_t podium_count_ = 0;
   uint32_t content_version_ = 1;
   bool dirty_ = true;
 

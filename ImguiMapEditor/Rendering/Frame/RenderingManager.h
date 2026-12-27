@@ -13,6 +13,7 @@ struct Position;
 namespace Rendering {
 class MapRenderer;
 class RenderState;
+class TeleportPreviewRenderer;
 } // namespace Rendering
 namespace Services {
 class ClientDataService;
@@ -29,6 +30,12 @@ namespace MapEditor::Rendering {
  */
 class RenderingManager {
 public:
+  RenderingManager();
+  ~RenderingManager();
+
+  RenderingManager(const RenderingManager &) = delete;
+  RenderingManager &operator=(const RenderingManager &) = delete;
+
   /**
    * Factory method to create a MapRenderer.
    * Ensures rendering components are created in the rendering layer.
@@ -58,6 +65,12 @@ public:
   MapRenderer *getRenderer() const { return renderer_.get(); }
 
   /**
+   * Lazily create or retrieve the shared TeleportPreviewRenderer bound to the
+   * current MapRenderer. Returns nullptr if MapRenderer or its services are unset.
+   */
+  [[nodiscard]] TeleportPreviewRenderer *getOrCreateTeleportPreview();
+
+  /**
    * Check if renderer is available.
    */
   bool hasRenderer() const { return renderer_ != nullptr; }
@@ -85,6 +98,7 @@ public:
 
 private:
   std::unique_ptr<MapRenderer> renderer_;
+  std::unique_ptr<TeleportPreviewRenderer> teleport_preview_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   uint32_t current_house_id_ = 0;
   std::filesystem::path shader_directory_;

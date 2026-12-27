@@ -127,7 +127,7 @@ std::unique_ptr<Domain::Item> SecItemParser::parseItem(
         } else if (attr_name == "remainingexpiretime" || attr_name == "savedexpiretime") {
             script.readSymbol('=');
             int time = script.readNumber();
-            item->setDuration(static_cast<uint16_t>(time));
+            item->setDuration(static_cast<uint32_t>(std::max(0, time)));
         } else if (attr_name == "keyholenumber" || attr_name == "keynumber") {
             script.readSymbol('=');
             int door_id = script.readNumber();

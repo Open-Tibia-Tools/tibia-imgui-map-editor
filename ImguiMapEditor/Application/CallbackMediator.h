@@ -13,6 +13,7 @@
 namespace MapEditor {
 class AppStateManager;
 class ClientVersionManager;
+struct DialogContainer;
 
 namespace Platform {
 class GlfwWindow;
@@ -42,12 +43,14 @@ class BrushSystem;
 
 namespace Services {
 struct AppSettings;
+class ClipboardService;
 class ConfigService;
 class ClientVersionRegistry;
 class RecentLocationsService;
 class ClientDataService;
 class SettingsRegistry;
 class SpriteManager;
+class TechnicalItemRegistry;
 struct ViewSettings;
 } // namespace Services
 
@@ -95,6 +98,7 @@ namespace Presentation {
 class MainWindow;
 class MenuBar;
 class BulkSpawnDialogController;
+class MapPropertiesController;
 class SearchClearConfirmController;
 class WorkspaceController;
 } // namespace Presentation
@@ -124,11 +128,13 @@ public:
 
     // Services
     Services::AppSettings *app_settings = nullptr;
+    Services::ClipboardService *clipboard = nullptr;
     Services::ConfigService *config = nullptr;
     Services::SettingsRegistry *settings_registry = nullptr;
     Services::ClientVersionRegistry *versions = nullptr;
     Services::RecentLocationsService *recent = nullptr;
     Services::ViewSettings *view_settings = nullptr;
+    const Services::TechnicalItemRegistry *technical_items = nullptr;
     Domain::SelectionSettings *selection_settings = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;
 
@@ -162,12 +168,14 @@ public:
         nullptr;
 
     // Dialogs
+    DialogContainer *dialogs = nullptr;
     UI::UnsavedChangesModal *unsaved_modal = nullptr;
     UI::ExportMinimapDialog *export_minimap = nullptr;
     UI::ImportMapDialog *import_map = nullptr;
     UI::ImportMonstersDialog *import_monsters = nullptr;
     UI::PreferencesDialog *preferences = nullptr;
     UI::MapPropertiesDialog *map_properties = nullptr;
+    Presentation::MapPropertiesController *map_properties_controller = nullptr;
     UI::SetOutfitDialog *set_outfit = nullptr;
     UI::ConfirmationDialog *cleanup_confirm = nullptr;
     UI::SpawnValidatorDialog *spawn_validator = nullptr;
@@ -202,6 +210,7 @@ public:
    * Wire all callbacks between components.
    */
   void wireAll(Context &ctx);
+  static void closePropertiesDialogs(const Context &ctx);
 
 private:
   void wirePlatformCallbacks(Context &ctx);
@@ -213,7 +222,6 @@ private:
   void wireCleanupCallbacks(Context &ctx);
   void wireInputCallbacks(Context &ctx);
   void wireMinimapCallbacks(Context &ctx);
-  static void closePropertiesDialogs(const Context &ctx);
 
   /**
    * Helper to wire close map logic (handles unsaved changes checks).

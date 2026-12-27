@@ -42,6 +42,7 @@ Tile *Chunk::emplaceTile(int local_x, int local_y, const Position &pos,
     t = getTileBySlot(slot);
     if (t->hasSpawn()) spawn_count_--;
     if (t->hasCreature()) creature_count_--;
+    updatePodiumCount(-static_cast<int32_t>(t->getPodiumCount()));
     *t = Tile(pos);
   } else {
     slot = allocSlot();
@@ -74,6 +75,7 @@ void Chunk::setTile(int local_x, int local_y, std::unique_ptr<Tile> tile) {
     t = getTileBySlot(slot);
     if (t->hasSpawn()) spawn_count_--;
     if (t->hasCreature()) creature_count_--;
+    updatePodiumCount(-static_cast<int32_t>(t->getPodiumCount()));
   } else {
     slot = allocSlot();
     tile_indices_[idx] = slot;
@@ -83,6 +85,8 @@ void Chunk::setTile(int local_x, int local_y, std::unique_ptr<Tile> tile) {
   }
   if (tile->hasSpawn()) spawn_count_++;
   if (tile->hasCreature()) creature_count_++;
+  tile->refreshCachedPodiumCount();
+  updatePodiumCount(static_cast<int32_t>(tile->getPodiumCount()));
   *t = std::move(*tile);
   t->setParentChunk(this);
   invalidateSpawns();
@@ -104,12 +108,14 @@ std::unique_ptr<Tile> Chunk::removeTile(int local_x, int local_y) {
   occupancy_mask_[idx >> 6] &= ~(1ULL << (idx & 63));
   if (t->hasSpawn()) spawn_count_--;
   if (t->hasCreature()) creature_count_--;
+  updatePodiumCount(-static_cast<int32_t>(t->getPodiumCount()));
   auto out = std::make_unique<Tile>(std::move(*t));
   out->setParentChunk(nullptr);
   if (non_empty_count_ == 0) {
     pages_.clear();
     free_slots_.clear();
     next_slot_ = 0;
+    podium_count_ = 0;
   } else {
     *t = Tile();
     free_slots_.push_back(slot);
@@ -133,6 +139,7 @@ void Chunk::mergeFrom(Chunk &src) {
         dst_tile = getTileBySlot(dst_slot);
         if (dst_tile->hasSpawn()) spawn_count_--;
         if (dst_tile->hasCreature()) creature_count_--;
+        updatePodiumCount(-static_cast<int32_t>(dst_tile->getPodiumCount()));
       } else {
         dst_slot = allocSlot();
         tile_indices_[idx] = dst_slot;
@@ -142,6 +149,8 @@ void Chunk::mergeFrom(Chunk &src) {
       }
       if (src_tile->hasSpawn()) spawn_count_++;
       if (src_tile->hasCreature()) creature_count_++;
+      src_tile->refreshCachedPodiumCount();
+      updatePodiumCount(static_cast<int32_t>(src_tile->getPodiumCount()));
       *dst_tile = std::move(*src_tile);
       dst_tile->setParentChunk(this);
       src.tile_indices_[idx] = EMPTY_SLOT;
@@ -154,6 +163,7 @@ void Chunk::mergeFrom(Chunk &src) {
   src.non_empty_count_ = 0;
   src.spawn_count_ = 0;
   src.creature_count_ = 0;
+  src.podium_count_ = 0;
   invalidateSpawns();
   setDirty(true);
 }

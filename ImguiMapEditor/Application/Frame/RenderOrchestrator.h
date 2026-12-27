@@ -16,11 +16,16 @@ class GlfwWindow;
 
 namespace Services {
 struct AppSettings;
+class ClipboardService;
 class ConfigService;
 class SettingsRegistry;
 class TechnicalItemRegistry;
 struct ViewSettings;
 } // namespace Services
+
+namespace Core {
+class ICanvasModeService;
+} // namespace Core
 
 namespace Controllers {
 class SearchController;
@@ -34,6 +39,7 @@ class MapOperationHandler;
 } // namespace AppLogic
 
 namespace Rendering {
+struct AnimationTicks;
 class MapRenderer;
 class RenderingManager;
 } // namespace Rendering
@@ -93,10 +99,12 @@ public:
 
     // Services
     Services::AppSettings *app_settings = nullptr;
+    Services::ClipboardService *clipboard = nullptr;
     Services::ConfigService *config = nullptr;
     Services::SettingsRegistry *settings_registry = nullptr;
     Services::ViewSettings *view_settings = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
+    Core::ICanvasModeService *mode_coordinator = nullptr;
 
     // Rendering
     Rendering::RenderingManager *rendering_manager = nullptr;
@@ -149,8 +157,10 @@ public:
 private:
   void beginFrame(Context &ctx);
   void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
-                         int64_t ui_elapsed_ms);
-  void renderDialogs(Context &ctx);
+                         int64_t ui_elapsed_ms,
+                         const Rendering::AnimationTicks *anim_ticks);
+  void renderDialogs(Context &ctx,
+                     const Rendering::AnimationTicks *anim_ticks);
   void renderNotifications();
   void endFrame(Context &ctx);
 
