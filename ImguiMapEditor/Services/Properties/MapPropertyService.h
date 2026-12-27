@@ -2,6 +2,9 @@
 
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
+#include "Domain/FluidColorMap.h"
+#include "Domain/MapFormatProfile.h"
+#include "Domain/OtbmVersion.h"
 #include "Services/Properties/PropertyTypes.h"
 #include <cstdint>
 #include <string>
@@ -23,11 +26,19 @@ namespace MapEditor::Services::Properties {
 struct MapMetadataSummary {
   std::string map_name;
   std::string client_version_name;
-  uint32_t otbm_version = 0;
+  Domain::ServerFamily server_family = Domain::ServerFamily::Tfs;
+  Domain::OtbmVersion otbm_version = Domain::OtbmVersion::V3;
   uint32_t items_major = 0;
   uint32_t items_minor = 0;
   uint16_t map_width = 0;
   uint16_t map_height = 0;
+  bool compress_gzip = false;
+  bool use_attribute_map = false;
+  Domain::SpawnStorageMode spawn_mode = Domain::SpawnStorageMode::Unified;
+  std::string spawn_codec_id;
+  Domain::ZoneSystemId zone_system_id;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
+  std::string server_family_label;
   std::string spawn_format_label;
   std::string zone_system_label;
 };
@@ -42,6 +53,9 @@ struct MapPropertyPlan {
   std::string npc_file;
   std::string zone_file;
   std::string waypoint_file;
+  Domain::MapFormatProfile next_format_profile;
+  uint32_t next_items_major = 0;
+  uint32_t next_items_minor = 0;
 };
 
 namespace MapPropertyService {

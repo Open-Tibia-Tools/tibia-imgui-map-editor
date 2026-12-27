@@ -50,6 +50,38 @@ resolveRotateTargetId(const Domain::ItemDefinitionStore *store,
   return (cur == current_id && prev != current_id) ? prev : type.rotateTo;
 }
 
+[[nodiscard]] constexpr std::string_view stackBucketLabel(int bucket) noexcept {
+  switch (bucket) {
+  case 1: return "Bottom/Border (Order 1)";
+  case 2: return "Bottom/Wall (Order 2)";
+  case 3: return "Common (Order 0)";
+  case 4: return "On-Top (Order 3)";
+  default: return "Unknown";
+  }
+}
+
+[[nodiscard]] std::pair<size_t, size_t> findContiguousBucketSpan(
+    const std::vector<std::unique_ptr<Domain::Item>> &items, size_t index) noexcept {
+  if (index >= items.size() || !items[index]) return {index, index};
+  const int bucket = Domain::itemStackBucket(items[index]->getType());
+  size_t begin = index, end = index + 1u;
+  while (begin > 0u && items[begin - 1u] &&
+         Domain::itemStackBucket(items[begin - 1u]->getType()) == bucket) --begin;
+  while (end < items.size() && items[end] &&
+         Domain::itemStackBucket(items[end]->getType()) == bucket) ++end;
+  return {begin, end};
+}
+
+void clearConflictingPvpBrushIds(Domain::Tile &tile, Domain::TileFlag flag) {
+  const Domain::TileFlag kept =
+      Domain::resolveExclusivePvpFlag(flag & Domain::kExclusivePvpZoneFlags);
+  if (kept == Domain::TileFlag::None) return;
+  for (const Domain::TileFlag exclusive :
+       {Domain::TileFlag::ProtectionZone, Domain::TileFlag::NoPvp, Domain::TileFlag::PvpZone}) {
+    if (exclusive != kept) tile.setZoneBrushId(exclusive, Core::InvalidBrushId);
+  }
+}
+
 } // namespace
 
 bool isBorderItem(const Domain::Item &item,
@@ -153,47 +185,54 @@ TileStackSwapPlan planTileStackSwap(const Domain::ChunkedMap &map,
     plan.target_missing = true;
     return plan;
   }
+  const int bucket_a = Domain::itemStackBucket(a->getType());
+  const int bucket_b = Domain::itemStackBucket(b->getType());
+  if (bucket_a != bucket_b) {
+    plan.blocked_by_stack_tier = true;
+    plan.block_reason = std::format(
+        "Cannot swap items across different stack tiers ({} vs {}).",
+        stackBucketLabel(bucket_a), stackBucketLabel(bucket_b));
+    return plan;
+  }
   plan.instance_id_a = a->getInstanceId();
   plan.instance_id_b = b->getInstanceId();
   plan.has_changes = true;
   return plan;
 }
 
-TileStackMovePlan planTileStackMove(
-    const Domain::ChunkedMap &map, const Domain::Position &pos,
-    uint64_t item_instance_id, size_t target_index) {
+TileStackMovePlan planTileStackMove(const Domain::ChunkedMap &map,
+                                    const Domain::Position &pos,
+                                    uint64_t item_instance_id, size_t target_index) {
   TileStackMovePlan plan{
-      .pos = pos,
-      .item_instance_id = item_instance_id,
-      .target_index = target_index,
-  };
+      .pos = pos, .item_instance_id = item_instance_id, .target_index = target_index};
   const Domain::Tile *tile = map.getTile(pos);
-  if (!tile || item_instance_id == 0u) {
-    plan.target_missing = true;
-    return plan;
-  }
+  if (!tile || item_instance_id == 0u) { plan.target_missing = true; return plan; }
   if (const Domain::Item *ground = tile->getGround();
       ground && ground->getInstanceId() == item_instance_id) {
     plan.blocked_by_ground = true;
     return plan;
   }
-
   const auto &items = tile->getItems();
   size_t src_index = items.size();
   for (size_t i = 0; i < items.size(); ++i) {
-    if (items[i] && items[i]->getInstanceId() == item_instance_id) {
-      src_index = i;
-      break;
-    }
+    if (items[i] && items[i]->getInstanceId() == item_instance_id) { src_index = i; break; }
   }
-  if (src_index >= items.size()) {
-    plan.target_missing = true;
-    return plan;
-  }
+  if (src_index >= items.size()) { plan.target_missing = true; return plan; }
 
   plan.from_index = src_index;
   const size_t clamped_target = std::min(target_index, items.size() - 1u);
   plan.target_index = clamped_target;
+  const auto [bucket_begin, bucket_end] = findContiguousBucketSpan(items, src_index);
+  if (clamped_target < bucket_begin || clamped_target >= bucket_end) {
+    const int src_bucket = Domain::itemStackBucket(items[src_index]->getType());
+    const int dst_bucket = Domain::itemStackBucket(
+        items[clamped_target] ? items[clamped_target]->getType() : nullptr);
+    plan.blocked_by_stack_tier = true;
+    plan.block_reason = std::format(
+        "Cannot move {} item into {} stack tier.",
+        stackBucketLabel(src_bucket), stackBucketLabel(dst_bucket));
+    return plan;
+  }
   plan.has_changes = (clamped_target != src_index);
   return plan;
 }
@@ -255,7 +294,14 @@ TileFlagTogglePlan planTileFlagToggle(const Domain::ChunkedMap &map,
     plan.blocked_missing_ground = true;
   } else {
     plan.enable = true;
-    plan.resulting_flags = cur | flag;
+    const Domain::TileFlag incoming_pvp = flag & Domain::kExclusivePvpZoneFlags;
+    if (incoming_pvp != Domain::TileFlag::None) {
+      plan.resulting_flags = (cur & ~Domain::kExclusivePvpZoneFlags) |
+                             Domain::resolveExclusivePvpFlag(incoming_pvp) |
+                             (flag & ~Domain::kExclusivePvpZoneFlags);
+    } else {
+      plan.resulting_flags = cur | flag;
+    }
     plan.has_changes = true;
   }
   return plan;
@@ -344,7 +390,9 @@ PropertyApplyResult applyTileStackSwap(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *sel, const TileStackSwapPlan &plan) {
   if (plan.target_missing) return {.applied = false, .target_missing = true};
-  if (!plan.has_changes) return {.applied = false, .target_missing = false};
+  if (!plan.has_changes || plan.blocked_by_stack_tier) {
+    return {.applied = false, .target_missing = false};
+  }
   Domain::Tile *tile = map.getTile(plan.pos);
   const Domain::Item *a = tile ? tile->getItem(plan.index_a) : nullptr;
   const Domain::Item *b = tile ? tile->getItem(plan.index_b) : nullptr;
@@ -352,6 +400,10 @@ PropertyApplyResult applyTileStackSwap(
       (plan.instance_id_a != 0u && a->getInstanceId() != plan.instance_id_a) ||
       (plan.instance_id_b != 0u && b->getInstanceId() != plan.instance_id_b)) {
     return {.applied = false, .target_missing = true};
+  }
+  if (Domain::itemStackBucket(a->getType()) !=
+      Domain::itemStackBucket(b->getType())) {
+    return {.applied = false, .target_missing = false};
   }
   return commitSingleTile(map, history, sel, *tile, plan.pos, "Reorder item", ActionType::Reorder,
                           [&] {
@@ -368,7 +420,7 @@ PropertyApplyResult applyTileStackMove(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *sel, const TileStackMovePlan &plan) {
   if (plan.target_missing) return {.applied = false, .target_missing = true};
-  if (!plan.has_changes || plan.blocked_by_ground) {
+  if (!plan.has_changes || plan.blocked_by_ground || plan.blocked_by_stack_tier) {
     return {.applied = false, .target_missing = false};
   }
   Domain::Tile *tile = map.getTile(plan.pos);
@@ -378,6 +430,11 @@ PropertyApplyResult applyTileStackMove(
     return {.applied = false, .target_missing = true};
   }
   if (plan.from_index == plan.target_index) {
+    return {.applied = false, .target_missing = false};
+  }
+  const auto [bucket_begin, bucket_end] =
+      findContiguousBucketSpan(tile->getItems(), plan.from_index);
+  if (plan.target_index < bucket_begin || plan.target_index >= bucket_end) {
     return {.applied = false, .target_missing = false};
   }
 
@@ -457,8 +514,10 @@ PropertyApplyResult applyTileFlagToggle(
   const std::string label = plan.flag_label.empty() ? std::string("Toggle tile flag")
                                                     : std::format("Toggle {}", plan.flag_label);
   return commitSingleTile(map, history, sel, *tile, plan.pos, label, ActionType::Properties, [&] {
-    if (plan.enable) tile->addFlag(plan.flag);
-    else {
+    if (plan.enable) {
+      tile->addFlag(plan.flag);
+      clearConflictingPvpBrushIds(*tile, plan.flag);
+    } else {
       tile->removeFlag(plan.flag);
       tile->setZoneBrushId(plan.flag, Core::InvalidBrushId);
     }
