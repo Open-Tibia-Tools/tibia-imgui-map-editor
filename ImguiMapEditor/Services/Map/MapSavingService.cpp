@@ -139,8 +139,13 @@ PlannedSidecars MapSavingService::planSidecars(
   plan.split_spawns = map.getFormatProfile().usesSplitSpawns();
 
   const auto *zone_store = map.getZoneStore();
-  if (zone_store && zone_codecs) {
-    plan.active_zone_codec = zone_codecs->find(zone_store->systemId());
+  if (zone_codecs) {
+    if (zone_store) {
+      plan.active_zone_codec = zone_codecs->find(zone_store->systemId());
+    } else if (map.getFormatProfile().hasZones()) {
+      plan.active_zone_codec =
+          zone_codecs->find(map.getFormatProfile().zone_system_id);
+    }
   }
 
   if (options.save_houses &&
@@ -173,21 +178,37 @@ PlannedSidecars MapSavingService::planSidecars(
     }
   }
 
-  if (plan.active_zone_codec && zone_store &&
-      plan.active_zone_codec->wantsSidecarWrite(map, *zone_store)) {
-    const std::string default_zf =
-        plan.active_zone_codec->defaultSidecarFilename(stem);
-    if (!default_zf.empty()) {
-      plan.zone_file = resolveSafeSidecarFilename(map.getZoneFile(), default_zf,
-                                                  plan.warnings, "zones");
-      plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
-      plan.write_zones = true;
-      if (!rules.allow_ext_zone_file_24 &&
-          plan.active_zone_codec->systemId() == Domain::ZoneSystems::kCanary) {
-        plan.warnings.push_back(
-            "Omitted OTBM_ATTR_EXT_ZONE_FILE (24) because target " +
-            std::string(Domain::serverFamilyDisplayName(rules.server_family)) +
-            " server family rejects attribute 24.");
+  if (plan.active_zone_codec) {
+    std::unique_ptr<Domain::IZoneStore> fallback_store;
+    const Domain::IZoneStore *effective_zone_store = zone_store;
+    if (!effective_zone_store) {
+      fallback_store = plan.active_zone_codec->createEmptyStore();
+      effective_zone_store = fallback_store.get();
+    }
+    if (effective_zone_store &&
+        plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) {
+      const std::string default_zf =
+          plan.active_zone_codec->defaultSidecarFilename(stem);
+      if (!default_zf.empty()) {
+        const bool is_canary_zone =
+            (plan.active_zone_codec->systemId() == Domain::ZoneSystems::kCanary);
+        if (is_canary_zone && !rules.allow_ext_zone_file_24) {
+          plan.warnings.push_back(
+              "Omitted OTBM_ATTR_EXT_ZONE_FILE (24) because target " +
+              std::string(Domain::serverFamilyDisplayName(rules.server_family)) +
+              " server family rejects attribute 24.");
+          if (zone_store && !zone_store->empty()) {
+            plan.zone_file = resolveSafeSidecarFilename(
+                map.getZoneFile(), default_zf, plan.warnings, "zones");
+            plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
+            plan.write_zones = true;
+          }
+        } else {
+          plan.zone_file = resolveSafeSidecarFilename(
+              map.getZoneFile(), default_zf, plan.warnings, "zones");
+          plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
+          plan.write_zones = true;
+        }
       }
     }
   }
@@ -414,10 +435,15 @@ MapSaveResult MapSavingService::saveImpl(
     }
   }
 
-  if (planned.write_zones && planned.active_zone_codec && map.getZoneStore()) {
+  if (planned.write_zones && planned.active_zone_codec) {
     if (progress) progress(95, "Writing zones...");
-    const auto *zone_store = map.getZoneStore();
-    if (!stageAndWrite(
+    std::unique_ptr<Domain::IZoneStore> fallback_store;
+    const Domain::IZoneStore *zone_store = map.getZoneStore();
+    if (!zone_store) {
+      fallback_store = planned.active_zone_codec->createEmptyStore();
+      zone_store = fallback_store.get();
+    }
+    if (zone_store && !stageAndWrite(
             planned.zone_path, "zones file",
             [&](const std::filesystem::path &p, std::string *err) {
               std::string zerr;

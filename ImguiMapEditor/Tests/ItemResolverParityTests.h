@@ -320,9 +320,19 @@ inline void testXmlParityP013P120ToP124P128P217() {
   auto r100 = resolveSingleOtbDat(otb100, makeDat(100u));
   applyXmlAndNormalize(r100, 0, xmlRes.items[0]);
   requireCheck(!r100[0].isMoveable() && r100[0].isContainer() &&
-                   r100[0].allowPickupable() && r100[0].allowDistRead() &&
+                   r100[0].allowPickupable() && r100[0].isPickupable() &&
+                   r100[0].allowDistRead() &&
                    xmlRes.items[0].special_item_type == IO::XmlSpecialItemType::RewardChest,
                "P0-13/P1-21/P1-24/P2-17 checks failed on item 100");
+  // P1-21: allowpickupable="0" clears base Pickupable (e.g. Canary item 19202 override)
+  auto otb100Clear = makeServer(100u, 100u, ItemGroup::None, ItemFlag::Pickupable);
+  auto r100Clear = resolveSingleOtbDat(otb100Clear, makeDat(100u));
+  IO::XmlItemFragment clearPickupFrag;
+  clearPickupFrag.server_id = 100u;
+  clearPickupFrag.allow_pickupable = false;
+  applyXmlAndNormalize(r100Clear, 0, clearPickupFrag);
+  requireCheck(!r100Clear[0].allowPickupable() && !r100Clear[0].isPickupable(),
+               "P1-21: allowpickupable=0 must clear Pickupable so isPickupable() is false");
 
   // 101: movable=true, speed=-12 -> speed_bonus=-12 (ground speed preserved), transformDeEquipTo, blockpathfind
   auto otb101 = makeServer(101u, 101u, ItemGroup::Ground);

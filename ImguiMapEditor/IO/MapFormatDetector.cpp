@@ -270,15 +270,9 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
     out.server_family = Domain::ServerFamily::Canary;
     out.source = Domain::FormatDetectionSource::DetectedFromFile;
     family_determined = true;
-    if (is_v6 || input.saw_attribute_map_128) {
-      out.use_attribute_map = true;
-    } else if (is_gzip) {
-      out.use_attribute_map = input.saw_attribute_map_128;
-    } else if (input.has_attribute_map_scan) {
-      out.use_attribute_map = input.saw_attribute_map_128;
-    } else {
-      out.use_attribute_map = true;
-    }
+    // Uncompressed Canary maps use AttributeMap (128); only GZIP maps (e.g.
+    // Crystal) default to strict 9-attr mode unless attr 128 or V6 is present.
+    out.use_attribute_map = is_v6 || input.saw_attribute_map_128 || !is_gzip;
   } else if (hdr.saw_tfs_tile_zones) {
     out.server_family = Domain::ServerFamily::Tfs;
     out.source = Domain::FormatDetectionSource::DetectedFromFile;
@@ -299,9 +293,8 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
       out.server_family = Domain::inferServerFamily(*input.client_data_source);
       out.source = Domain::FormatDetectionSource::InferredFromClient;
       if (*input.client_data_source == Domain::ItemDataSource::Protobuf) {
-        out.use_attribute_map = input.has_attribute_map_scan
-                                    ? input.saw_attribute_map_128
-                                    : !is_gzip;
+        out.use_attribute_map =
+            is_v6 || input.saw_attribute_map_128 || !is_gzip;
       } else {
         // OTB / SRV / DAT with zero Tier 1 Canary evidence: forbid Canary disk probing.
         out.disk_probing_forbidden = true;

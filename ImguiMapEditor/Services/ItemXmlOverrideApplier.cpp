@@ -195,6 +195,9 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
   }
   if (xml.allow_pickupable.has_value()) {
     setFlag(item, ItemFlag::AllowPickupable, *xml.allow_pickupable);
+    if (!*xml.allow_pickupable) {
+      setFlag(item, ItemFlag::Pickupable, false);
+    }
   }
   if (xml.is_unpassable.has_value()) {
     setFlag(item, ItemFlag::Unpassable, *xml.is_unpassable);

@@ -452,9 +452,7 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
       profile.use_attribute_map =
           result.saw_attribute_map ||
           raw_version == static_cast<uint32_t>(OtbmVersion::V6) ||
-          (!result.is_compressed &&
-           (raw_version == static_cast<uint32_t>(OtbmVersion::V5) ||
-            result.saw_canary_tile_zones));
+          !result.is_compressed;
       profile.fluid_mapping = Domain::FluidMapping::Canary;
     } else {
       profile.server_family = Domain::ServerFamily::Tfs;

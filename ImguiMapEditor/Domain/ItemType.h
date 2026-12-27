@@ -425,7 +425,10 @@ public:
   // Unified helpers to replace old boolean fields
   bool isBlocking() const { return hasFlag(ItemFlag::Unpassable); }
   bool isMoveable() const { return hasFlag(ItemFlag::Moveable); }
-  bool isPickupable() const { return hasFlag(ItemFlag::Pickupable); }
+  bool isPickupable() const {
+    return hasFlag(ItemFlag::Pickupable) ||
+           hasFlag(ItemFlag::AllowPickupable);
+  }
   bool isStackable() const { return hasFlag(ItemFlag::Stackable); }
   bool isOnBottom() const { return hasFlag(ItemFlag::AlwaysOnBottom); }
   bool isOnTop() const { return hasFlag(ItemFlag::OnTop); }

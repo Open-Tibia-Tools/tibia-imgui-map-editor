@@ -450,6 +450,36 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
     const auto gz_attr128_det = MapFormatDetector::detect(crystal_in, codecs);
     require(gz_attr128_det.compress_gzip && gz_attr128_det.use_attribute_map,
             "GZIP with attr 128 must set use_attribute_map=true");
+
+    // Uncompressed Canary V5 / stock Canary V3 (Protobuf) with 0 attr-128 items MUST keep use_attribute_map=true!
+    FormatDetectionInput uncomp_v5_in;
+    uncomp_v5_in.otbm_path = root / "canary_empty_v5.otbm";
+    uncomp_v5_in.header.success = true;
+    uncomp_v5_in.header.is_compressed = false;
+    uncomp_v5_in.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
+    uncomp_v5_in.header.version.client_version_major = 4u;
+    uncomp_v5_in.header.version.client_version_minor = 4u;
+    uncomp_v5_in.has_attribute_map_scan = true;
+    uncomp_v5_in.saw_attribute_map_128 = false;
+    const auto uncomp_v5_det = MapFormatDetector::detect(uncomp_v5_in, codecs);
+    require(uncomp_v5_det.server_family == ServerFamily::Canary &&
+                !uncomp_v5_det.compress_gzip && uncomp_v5_det.use_attribute_map,
+            "Uncompressed Canary V5 with no attr 128 items yet must keep use_attribute_map=true");
+
+    FormatDetectionInput uncomp_v3_pb;
+    uncomp_v3_pb.otbm_path = root / "canary_stock_v3.otbm";
+    uncomp_v3_pb.header.success = true;
+    uncomp_v3_pb.header.is_compressed = false;
+    uncomp_v3_pb.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V3);
+    uncomp_v3_pb.header.version.client_version_major = 3u;
+    uncomp_v3_pb.header.version.client_version_minor = 62u;
+    uncomp_v3_pb.client_data_source = ItemDataSource::Protobuf;
+    uncomp_v3_pb.has_attribute_map_scan = true;
+    uncomp_v3_pb.saw_attribute_map_128 = false;
+    const auto uncomp_v3_det = MapFormatDetector::detect(uncomp_v3_pb, codecs);
+    require(uncomp_v3_det.server_family == ServerFamily::Canary &&
+                uncomp_v3_det.use_attribute_map,
+            "Uncompressed Protobuf Canary V3 with no attr 128 items must keep use_attribute_map=true");
   }
 
   // 4) Tier 1 V6 & Tier 1 TFS 0x0040 & Tier 3 canonical *-zones.xml only (reject *-zone.xml).
@@ -571,10 +601,36 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
                 strict_res.diagnostics.emitted_empty_waypoints == 1u,
             "MapSavingService must pass rules to OtbmWriter and propagate OtbmWriteDiagnostics");
     const auto strict_hdr = OtbmReader::readHeader(strict_path);
+    const fs::path strict_zones = dir_logical / "crystal_city-zones.xml";
     require(strict_hdr.success &&
                 strict_hdr.zone_file == "crystal_city-zones.xml" &&
-                strict_hdr.zone_file.find(".tmp.") == std::string::npos,
-            "logical_output_path must prevent .tmp.<pid>-zones.xml even when zone_store is null");
+                strict_hdr.zone_file.find(".tmp.") == std::string::npos &&
+                fs::exists(strict_zones),
+            "Canary zone_system_id with null zone_store must emit logical ExtZoneFile and write <stem>-zones.xml on disk");
+    ChunkedMap zparse_check;
+    zparse_check.setZoneStore(std::make_unique<CanaryZoneStore>());
+    require(ZonesXmlReader::read(strict_zones, zparse_check).success,
+            "Written empty <stem>-zones.xml must parse cleanly");
+
+    // Reopening an uncompressed Canary V3 map (with ExtZoneFile & 0 attr-128 items) keeps use_attribute_map=true
+    ChunkedMap canary_v3_reopen;
+    canary_v3_reopen.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V3), 4, 4);
+    MapFormatProfile v3p = canary_v3_reopen.getFormatProfile();
+    v3p.server_family = ServerFamily::Canary;
+    v3p.otbm_version = OtbmVersion::V3;
+    v3p.use_attribute_map = true;
+    v3p.zone_system_id = std::string(ZoneSystems::kCanary);
+    canary_v3_reopen.setFormatProfile(v3p);
+    putGround(canary_v3_reopen, store, {10, 10, 7});
+    const fs::path v3_path = dir_logical / "canary_v3_reopen.otbm";
+    require(saver.save(v3_path, canary_v3_reopen).success &&
+                fs::exists(dir_logical / "canary_v3_reopen-zones.xml"),
+            "Saving uncompressed Canary V3 must succeed and create -zones.xml");
+    const auto v3_reloaded = OtbmReader::read(v3_path, &store);
+    require(v3_reloaded.success && v3_reloaded.map &&
+                v3_reloaded.map->getFormatProfile().server_family == ServerFamily::Canary &&
+                v3_reloaded.map->getFormatProfile().use_attribute_map,
+            "Reopening uncompressed Canary V3 without attr-128 items must keep use_attribute_map=true");
 
     // 2b) TFS family + CanaryZoneStore: ExtZoneFile (24) omitted, diagnostic incremented, warning NOT duplicated
     const fs::path dir_tfs_zone = root / "merge_hook_tfs_canary_zone";
