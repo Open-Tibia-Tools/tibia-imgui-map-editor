@@ -166,6 +166,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
     Domain::ChunkedMap m;
     m.createNew(32, 32, 1098);
     Domain::MapFormatProfile splitProfile;
+    splitProfile.server_family = Domain::ServerFamily::Canary;
     splitProfile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
     m.setFormatProfile(splitProfile);
     m.setSpawnFile(spawnFile);

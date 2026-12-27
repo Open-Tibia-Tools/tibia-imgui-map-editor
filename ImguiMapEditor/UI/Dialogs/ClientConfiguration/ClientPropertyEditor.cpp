@@ -68,7 +68,7 @@ const char* dataSourceTooltip(Domain::ItemDataSource ds) {
     case Domain::ItemDataSource::OTB:
         return "Legacy DAT/SPR client with OpenTibia items.otb mapping";
     case Domain::ItemDataSource::SRV:
-        return "Legacy DAT/SPR client with CipSoft items.srv mapping";
+        return "Legacy DAT/SPR client with SRV items.srv mapping";
     case Domain::ItemDataSource::DAT:
         return "Load item definitions directly from .dat (no items.otb / items.srv)";
     case Domain::ItemDataSource::Protobuf:

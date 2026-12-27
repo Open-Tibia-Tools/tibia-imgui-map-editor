@@ -20,7 +20,7 @@
 namespace MapEditor::IO {
 
 /**
- * Thread-safe ISpriteSource backed by CipSoft Protobuf `.bmp.lzma` sprite sheets
+ * Thread-safe ISpriteSource backed by Protobuf `.bmp.lzma` sprite sheets
  * with an O(log N) sheet range index, single-flight decode deduplication, and
  * a bounded 256-sheet LRU cache.
  */

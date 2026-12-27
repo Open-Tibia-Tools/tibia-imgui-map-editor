@@ -11,6 +11,7 @@
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Services/OtbmSettings.h"
+#include <algorithm>
 #include <memory>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -19,6 +20,16 @@
 
 namespace MapEditor::Services {
 namespace {
+
+void appendUniqueWarnings(std::vector<std::string> &dest,
+                          const std::vector<std::string> &src) {
+  for (const auto &msg : src) {
+    if (!msg.empty() &&
+        std::find(dest.begin(), dest.end(), msg) == dest.end()) {
+      dest.push_back(msg);
+    }
+  }
+}
 
 bool isRegularFile(const std::filesystem::path &path) {
   std::error_code ec;
@@ -109,19 +120,6 @@ void applyPlannedSidecarsToMap(Domain::ChunkedMap &map,
   }
 }
 
-[[nodiscard]] bool
-mapNeedsHeaderSidecarFill(const Domain::ChunkedMap &map,
-                          const PlannedSidecars &planned) noexcept {
-  if (planned.write_houses && map.getHouseFile().empty()) return true;
-  if (planned.write_split_spawns &&
-      (map.getMonsterFile().empty() || map.getNpcFile().empty())) {
-    return true;
-  }
-  if (planned.write_unified_spawns && map.getSpawnFile().empty()) return true;
-  if (planned.write_zones && map.getZoneFile().empty()) return true;
-  return false;
-}
-
 } // namespace
 
 MapSavingService::MapSavingService(ClientDataService *client_data,
@@ -187,8 +185,9 @@ PlannedSidecars MapSavingService::planSidecars(
       if (!rules.allow_ext_zone_file_24 &&
           plan.active_zone_codec->systemId() == Domain::ZoneSystems::kCanary) {
         plan.warnings.push_back(
-            "Map uses Canary zone sidecar '" + plan.zone_file +
-            "' under a server family that does not support ExtZoneFile (24).");
+            "Omitted OTBM_ATTR_EXT_ZONE_FILE (24) because target " +
+            std::string(Domain::serverFamilyDisplayName(rules.server_family)) +
+            " server family rejects attribute 24.");
       }
     }
   }
@@ -261,15 +260,6 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const PlannedSidecars planned =
       planSidecars(path, map, rules, plan_opts, effective_codecs);
 
-  // Wave 2 merge hook: remove this clone fallback once OtbmWriteOptions carries
-  // opts.rules, opts.logical_output_path, and opts.sidecars directly.
-  if (mapNeedsHeaderSidecarFill(map, planned)) {
-    auto header_view = map.clone();
-    applyPlannedSidecarsToMap(*header_view, planned);
-    return saveImpl(path, *header_view, rules, planned, effective_codecs,
-                    std::move(progress));
-  }
-
   return saveImpl(path, map, rules, planned, effective_codecs,
                   std::move(progress));
 }
@@ -313,7 +303,20 @@ MapSaveResult MapSavingService::saveImpl(
       otbm_settings_ ? otbm_settings_->use_otb_magic : false;
   write_options.compress_gzip = map.isCompressed();
   write_options.zone_codecs = effective_codecs;
-  // Wave 2 merge hook: pass opts.rules, opts.logical_output_path, opts.sidecars from planned
+  write_options.rules = rules;
+  write_options.logical_output_path = path;
+  if (planned.write_houses) {
+    write_options.sidecars.house_file = planned.house_file;
+  }
+  if (planned.write_split_spawns) {
+    write_options.sidecars.spawn_monster_file = planned.monster_file;
+    write_options.sidecars.spawn_npc_file = planned.npc_file;
+  } else if (planned.write_unified_spawns) {
+    write_options.sidecars.spawn_file = planned.spawn_file;
+  }
+  if (planned.write_zones) {
+    write_options.sidecars.zone_file = planned.zone_file;
+  }
 
   auto otbm_result = IO::OtbmWriter::write(
       staged_otbm, map, version,
@@ -326,9 +329,9 @@ MapSaveResult MapSavingService::saveImpl(
       },
       write_options);
 
-  result.warnings.insert(result.warnings.end(), otbm_result.warnings.begin(),
-                         otbm_result.warnings.end());
+  appendUniqueWarnings(result.warnings, otbm_result.warnings);
   result.invalid_generic_attrs = otbm_result.invalid_generic_attrs;
+  result.diagnostics = otbm_result.diagnostics;
 
   if (!otbm_result.success) {
     result.error = otbm_result.error;
@@ -367,9 +370,7 @@ MapSaveResult MapSavingService::saveImpl(
             planned.house_path, "house file",
             [&](const std::filesystem::path &p, std::string *err) {
               const auto hres = IO::HouseXmlWriter::write(p, map, house_opts);
-              result.warnings.insert(result.warnings.end(),
-                                     hres.warnings.begin(),
-                                     hres.warnings.end());
+              appendUniqueWarnings(result.warnings, hres.warnings);
               result.omitted_zero_tile_houses += hres.omitted_zero_tile_houses;
               if (!hres.success && err) *err = hres.error;
               return hres.success;
@@ -389,8 +390,7 @@ MapSaveResult MapSavingService::saveImpl(
     return stageAndWrite(
         target, label, [&](const std::filesystem::path &p, std::string *err) {
           const auto sres = IO::SpawnXmlWriter::write(p, map, spawn_opts);
-          result.warnings.insert(result.warnings.end(), sres.warnings.begin(),
-                                 sres.warnings.end());
+          appendUniqueWarnings(result.warnings, sres.warnings);
           if (!sres.success && err) *err = sres.error;
           return sres.success;
         });

@@ -88,14 +88,14 @@ struct ChannelMaskExtractor {
         ++pos;
     }
     if (pos >= compressed.size()) {
-        error = "Missing CipSoft sprite sheet header";
+        error = "Missing Protobuf sprite sheet header";
         return false;
     }
 
     const auto& magic = CipBmpLzma::kCipMagic;
     if (pos + magic.size() > compressed.size() ||
         !std::equal(magic.begin(), magic.end(), compressed.begin() + static_cast<std::ptrdiff_t>(pos))) {
-        error = "Invalid CipSoft sprite sheet magic bytes";
+        error = "Invalid Protobuf sprite sheet magic bytes";
         return false;
     }
     pos += magic.size();
@@ -105,7 +105,7 @@ struct ChannelMaskExtractor {
     while (pos < compressed.size()) {
         const uint8_t byte = compressed[pos++];
         if (varint_shift >= 64u || (varint_shift == 63u && (byte & 0x7Eu) != 0u)) {
-            error = "CipSoft sprite sheet varint overflows 64 bits";
+            error = "Protobuf sprite sheet varint overflows 64 bits";
             return false;
         }
         if ((byte & 0x80u) == 0u) {
@@ -115,12 +115,12 @@ struct ChannelMaskExtractor {
         varint_shift += 7u;
     }
     if (!varint_terminated) {
-        error = "Truncated CipSoft sprite sheet varint";
+        error = "Truncated Protobuf sprite sheet varint";
         return false;
     }
 
     if (pos + 13u > compressed.size()) {
-        error = "Incomplete LZMA header in CipSoft sprite sheet";
+        error = "Incomplete LZMA header in Protobuf sprite sheet";
         return false;
     }
 
@@ -384,7 +384,7 @@ bool CipBmpLzma::decode(std::span<const uint8_t> compressed,
     out_rgba.clear();
 
     if (compressed.empty()) {
-        error = "Compressed CipSoft sprite sheet buffer is empty";
+        error = "Compressed Protobuf sprite sheet buffer is empty";
         return false;
     }
 
@@ -420,7 +420,7 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     FILE* file = std::fopen(path.c_str(), "rb");
 #endif
     if (!file) {
-        error = std::format("Failed to open CipSoft sprite sheet '{}'", path_utf8);
+        error = std::format("Failed to open Protobuf sprite sheet '{}'", path_utf8);
         return false;
     }
 
@@ -428,12 +428,12 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     const long size = std::ftell(file);
     if (size <= 0) {
         std::fclose(file);
-        error = std::format("CipSoft sprite sheet '{}' is empty", path_utf8);
+        error = std::format("Protobuf sprite sheet '{}' is empty", path_utf8);
         return false;
     }
     if (static_cast<uint64_t>(size) > kMaxCompressedFileBytes) {
         std::fclose(file);
-        error = std::format("CipSoft sprite sheet '{}' exceeds {} byte limit",
+        error = std::format("Protobuf sprite sheet '{}' exceeds {} byte limit",
                             path_utf8, kMaxCompressedFileBytes);
         return false;
     }
@@ -444,7 +444,7 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     const size_t got = std::fread(buffer.data(), 1u, buffer.size(), file);
     std::fclose(file);
     if (got != buffer.size()) {
-        error = std::format("Failed to read CipSoft sprite sheet '{}'", path_utf8);
+        error = std::format("Failed to read Protobuf sprite sheet '{}'", path_utf8);
         return false;
     }
 

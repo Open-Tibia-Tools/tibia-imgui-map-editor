@@ -20,12 +20,12 @@ public:
     static constexpr uint32_t kMaxLzmaDictSize = 64u * 1024u * 1024u;
     static constexpr std::array<uint8_t, 5> kCipMagic{0x70, 0x0A, 0xFA, 0x80, 0x24};
 
-    /// Decodes a CipSoft `.bmp.lzma` buffer into top-down 384x384 RGBA8 pixels.
+    /// Decodes a Protobuf `.bmp.lzma` buffer into top-down 384x384 RGBA8 pixels.
     [[nodiscard]] static bool decode(std::span<const uint8_t> compressed,
                                      std::vector<uint8_t>& out_rgba,
                                      std::string& error);
 
-    /// Reads and decodes a CipSoft `.bmp.lzma` file into top-down 384x384 RGBA8 pixels.
+    /// Reads and decodes a Protobuf `.bmp.lzma` file into top-down 384x384 RGBA8 pixels.
     [[nodiscard]] static bool decodeFile(const std::filesystem::path& path,
                                          std::vector<uint8_t>& out_rgba,
                                          std::string& error);

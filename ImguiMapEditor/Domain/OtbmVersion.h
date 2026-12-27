@@ -60,33 +60,4 @@ otbmSupportsInlineWaypoints(OtbmVersion version) noexcept {
   return toRawOtbmVersion(version) >= toRawOtbmVersion(OtbmVersion::V3);
 }
 
-/**
- * Legacy version-coupled helpers kept temporarily for Wave 1 compilation.
- * Wave 2 migrates all callers to Domain::EffectiveFormatRules and deletes these.
- */
-[[deprecated("Use Domain::EffectiveFormatRules::allowsItemAttr(ItemAttrMask::Tier)")]]
-[[nodiscard]] constexpr bool
-otbmSupportsNativeTier(uint32_t raw_version) noexcept {
-  return !isOtbmVersion(raw_version, OtbmVersion::V5);
-}
-
-[[deprecated("Use Domain::EffectiveFormatRules::allowsItemAttr(ItemAttrMask::AttributeMap)")]]
-[[nodiscard]] constexpr bool
-otbmSupportsAttributeMap(uint32_t raw_version) noexcept {
-  return isOtbmVersion(raw_version, OtbmVersion::V4);
-}
-
-[[deprecated("Use Domain::EffectiveFormatRules::supports_classification_tiers")]]
-[[nodiscard]] constexpr bool
-otbmSupportsClassificationTiers(uint32_t items_major,
-                                uint32_t items_minor) noexcept {
-  return items_major > 3u || (items_major == 3u && items_minor >= 60u);
-}
-
-[[deprecated("Use Domain::EffectiveFormatRules::podium_encoding")]]
-[[nodiscard]] constexpr bool
-otbmOmitsPodiumOutfit(uint32_t raw_version) noexcept {
-  return isOtbmVersion(raw_version, OtbmVersion::V5);
-}
-
 } // namespace MapEditor::Domain

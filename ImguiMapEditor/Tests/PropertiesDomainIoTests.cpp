@@ -67,20 +67,11 @@ static_assert(std::is_same_v<IO::OtbmVersion, Domain::OtbmVersion>,
               "IO::OtbmVersion and Domain::OtbmVersion must alias one enum");
 static_assert(kValidFluidTypes.size() == 22u,
               "kValidFluidTypes must contain all 22 canonical Redux fluids");
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V1)));
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V2)));
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V3)));
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V4)));
-static_assert(!otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V5)));
-static_assert(!otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V1)));
-static_assert(!otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V3)));
-static_assert(otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V4)));
-static_assert(!otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V5)));
-static_assert(!otbmSupportsClassificationTiers(3u, 59u));
-static_assert(otbmSupportsClassificationTiers(3u, 60u));
-static_assert(otbmSupportsClassificationTiers(4u, 0u));
-static_assert(otbmOmitsPodiumOutfit(toRawOtbmVersion(OtbmVersion::V5)));
-static_assert(!otbmOmitsPodiumOutfit(toRawOtbmVersion(OtbmVersion::V4)));
+static_assert(kOtbmVersionMax == 5u &&
+              toDisplayOtbmVersion(OtbmVersion::V6) == 6u);
+static_assert(!otbmSupportsInlineWaypoints(OtbmVersion::V2) &&
+              otbmSupportsInlineWaypoints(OtbmVersion::V3) &&
+              otbmSupportsInlineWaypoints(OtbmVersion::V6));
 
 void require(bool cond, std::string_view msg) {
   if (!cond) {

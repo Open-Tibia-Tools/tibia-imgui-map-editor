@@ -537,9 +537,82 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
                 hdr.monster_file == "myworld-monster.xml" &&
                 hdr.npc_file == "myworld-npc.xml",
             "P1-10/P2-11: const save must emit explicit logical Ext*File names (never .tmp.)");
+    require(save_res.diagnostics.emitted_empty_waypoints == 1u,
+            "MapSavingService must propagate OtbmWriteDiagnostics into MapSaveResult");
   }
 
-  // 2) P0-11 + P1-14: SpawnValidatorService respects EffectiveFormatRules min_spawn_time_sec & radius == -1
+  // 2) Wave 2 merge hook proof: logical_output_path, rules, sidecars, diagnostics & deduped warnings
+  {
+    const auto codecs = ZoneCodecRegistry::createDefault();
+
+    // 2a) logical_output_path without zone_store (plan.write_zones == false) must NEVER emit .tmp.-zones.xml
+    const fs::path dir_logical = root / "merge_hook_logical";
+    fs::create_directories(dir_logical);
+    ChunkedMap canary_no_store;
+    canary_no_store.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+    MapFormatProfile prof = canary_no_store.getFormatProfile();
+    prof.server_family = ServerFamily::Canary;
+    prof.use_attribute_map = false; // Strict 9-attr Crystal mode
+    prof.zone_system_id = std::string(ZoneSystems::kCanary);
+    canary_no_store.setFormatProfile(prof);
+    Tile *t = putGround(canary_no_store, store, {10, 10, 7});
+    auto item = std::make_unique<Item>(200);
+    item->setType(store.getItemTypeByServerId(200));
+    item->setDuration(900); // Disallowed in strict Canary mode -> must count in diagnostics
+    t->addItemDirect(std::move(item));
+
+    const fs::path strict_path = dir_logical / "crystal_city.otbm";
+    MapSavingService saver(nullptr, nullptr, &codecs);
+    const ChunkedMap &const_strict = canary_no_store;
+    const auto strict_res = saver.save(strict_path, const_strict);
+    require(strict_res.success,
+            "Strict Canary const save failed: " + strict_res.error);
+    require(strict_res.diagnostics.omitted_incompatible_item_attrs >= 1u &&
+                strict_res.diagnostics.emitted_empty_waypoints == 1u,
+            "MapSavingService must pass rules to OtbmWriter and propagate OtbmWriteDiagnostics");
+    const auto strict_hdr = OtbmReader::readHeader(strict_path);
+    require(strict_hdr.success &&
+                strict_hdr.zone_file == "crystal_city-zones.xml" &&
+                strict_hdr.zone_file.find(".tmp.") == std::string::npos,
+            "logical_output_path must prevent .tmp.<pid>-zones.xml even when zone_store is null");
+
+    // 2b) TFS family + CanaryZoneStore: ExtZoneFile (24) omitted, diagnostic incremented, warning NOT duplicated
+    const fs::path dir_tfs_zone = root / "merge_hook_tfs_canary_zone";
+    fs::create_directories(dir_tfs_zone);
+    ChunkedMap mismatch_map;
+    mismatch_map.createNew(64, 64, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
+    mismatch_map.setZoneStore(std::make_unique<CanaryZoneStore>());
+    mismatch_map.getCanaryZoneStore()->addZone(1, "BossRoom");
+    mismatch_map.getCanaryZoneStore()->addZoneId({12, 12, 7}, 1);
+    putGround(mismatch_map, store, {12, 12, 7});
+    // Also test unsafe house_file sanitization propagated via opts.sidecars
+    mismatch_map.addHouse(std::make_unique<House>(1));
+    mismatch_map.getTile({12, 12, 7})->setHouseId(1);
+    mismatch_map.addHouseTile(1, {12, 12, 7});
+    mismatch_map.setHouseFile("../escape-house.xml");
+
+    const fs::path mismatch_path = dir_tfs_zone / "legacy_tfs.otbm";
+    const ChunkedMap &const_mismatch = mismatch_map;
+    const auto mm_res = saver.save(mismatch_path, const_mismatch);
+    require(mm_res.success, "TFS mismatch save failed: " + mm_res.error);
+    require(mm_res.diagnostics.omitted_disallowed_sidecar_attrs == 1u,
+            "TFS save with CanaryZoneStore must record omitted_disallowed_sidecar_attrs == 1");
+    size_t ext24_warn_count = 0u;
+    for (const auto &w : mm_res.warnings) {
+      if (w.find("OTBM_ATTR_EXT_ZONE_FILE (24)") != std::string::npos) {
+        ++ext24_warn_count;
+      }
+    }
+    require(ext24_warn_count == 1u,
+            "ExtZoneFile (24) warning must be deduplicated across planSidecars and OtbmWriter");
+    const auto mm_hdr = OtbmReader::readHeader(mismatch_path);
+    require(mm_hdr.success && mm_hdr.zone_file.empty() &&
+                !mm_hdr.version.has_ext_zone_file &&
+                mm_hdr.house_file == "legacy_tfs-house.xml",
+            "opts.sidecars must propagate sanitized fallback house_file and omit disallowed ExtZoneFile (24)");
+  }
+
+  // 3) P0-11 + P1-14: SpawnValidatorService respects EffectiveFormatRules min_spawn_time_sec & radius == -1
   {
     ChunkedMap tfs_map;
     tfs_map.createNew(128, 128, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);

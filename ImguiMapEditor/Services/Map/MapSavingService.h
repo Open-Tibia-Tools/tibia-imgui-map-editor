@@ -42,6 +42,7 @@ struct MapSaveResult {
   size_t items_saved = 0;
   size_t invalid_generic_attrs = 0;
   size_t omitted_zero_tile_houses = 0;
+  IO::OtbmWriteDiagnostics diagnostics;
 };
 
 struct SidecarPlanOptions {

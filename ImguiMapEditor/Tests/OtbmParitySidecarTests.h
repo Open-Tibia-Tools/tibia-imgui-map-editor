@@ -143,7 +143,7 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   require(saver.save(bothPath, map).success, "Save Both waypoints failed");
   require(fs::exists(bothDir / "world-waypoint.xml"), "Singular -waypoint.xml must be created");
   const auto rBoth = OtbmReader::read(bothPath, &store);
-  require(rBoth.success && rBoth.map && rBoth.map->getWaypoints().size() == 2,
+  require(rBoth.success && rBoth.map && rBoth.map->getWaypoints().size() == 3,
           "Both target must also write inline waypoints");
 
   map.clearWaypoints();
