@@ -12,6 +12,7 @@
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
+#include <type_traits>
 #include <variant>
 
 namespace MapEditor::Presentation {
@@ -85,7 +86,7 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
   };
 
   const auto action = ctx.dialog->render(render_ctx);
-  if (action.hasAction()) {
+  if (UI::hasBrowseFieldAction(action)) {
     (void)handleAction(action, ctx);
   }
   if (!ctx.dialog->isOpen() && open_) {
@@ -98,13 +99,29 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
 
 bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
                                          const ProcessContext &ctx) {
-  if (!open_ || !action.hasAction()) {
+  if (!open_) {
     return false;
   }
+  return std::visit(
+      [&](const auto &act) -> bool {
+        using T = std::decay_t<decltype(act)>;
+        if constexpr (std::is_same_v<T, std::monostate>) {
+          return false;
+        } else if constexpr (std::is_same_v<T, UI::BrowseFieldCloseAction>) {
+          cancel(ctx.dialog);
+          return true;
+        } else {
+          return handleStackAction(act, ctx);
+        }
+      },
+      action);
+}
 
-  if (action.kind == UI::BrowseFieldActionKind::Close) {
-    cancel(ctx.dialog);
-    return true;
+bool BrowseFieldController::handleStackAction(
+    const UI::Properties::TileStackAction &action, const ProcessContext &ctx) {
+  using UI::Properties::TileStackActionKind;
+  if (!open_ || !action.hasAction()) {
+    return false;
   }
 
   if (!ctx.document || !ctx.document->getMap() ||
@@ -121,18 +138,20 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
   };
 
   switch (action.kind) {
-  case UI::BrowseFieldActionKind::None:
-  case UI::BrowseFieldActionKind::Close:
+  case TileStackActionKind::None:
+  case TileStackActionKind::SelectItem:
+  case TileStackActionKind::SelectCreature:
+  case TileStackActionKind::SelectSpawn:
     return false;
 
-  case UI::BrowseFieldActionKind::OpenProperties:
+  case TileStackActionKind::OpenProperties:
     if (PropertyPlanner::isTargetAlive(map, target) && ctx.on_open_properties) {
       ctx.on_open_properties(target);
       return true;
     }
     return false;
 
-  case UI::BrowseFieldActionKind::MoveUp: {
+  case TileStackActionKind::MoveUp: {
     if (!ctx.history || action.is_ground || action.stack_index == 0u) {
       return false;
     }
@@ -146,7 +165,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return res.applied;
   }
 
-  case UI::BrowseFieldActionKind::MoveDown: {
+  case TileStackActionKind::MoveDown: {
     if (!ctx.history || action.is_ground) {
       return false;
     }
@@ -160,7 +179,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return res.applied;
   }
 
-  case UI::BrowseFieldActionKind::MoveItemToIndex: {
+  case TileStackActionKind::MoveItemToIndex: {
     if (!ctx.history || action.is_ground || action.item_instance_id == 0u) {
       return false;
     }
@@ -174,7 +193,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return res.applied;
   }
 
-  case UI::BrowseFieldActionKind::SelectRaw:
+  case TileStackActionKind::SelectRaw:
     if (action.server_id > 0u) {
       if (ctx.context_dispatch) {
         const UI::MapContextAction act =
@@ -196,7 +215,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     }
     return false;
 
-  case UI::BrowseFieldActionKind::MapContext: {
+  case TileStackActionKind::MapContext: {
     if (std::holds_alternative<std::monostate>(action.context_action)) {
       return false;
     }
@@ -234,7 +253,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
                                                 fallback);
   }
 
-  case UI::BrowseFieldActionKind::SwitchDoor: {
+  case TileStackActionKind::SwitchDoor: {
     if (!ctx.history) {
       return false;
     }
@@ -248,7 +267,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return res.applied;
   }
 
-  case UI::BrowseFieldActionKind::Rotate: {
+  case TileStackActionKind::Rotate: {
     if (!ctx.history) {
       return false;
     }
@@ -270,7 +289,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return false;
   }
 
-  case UI::BrowseFieldActionKind::Delete: {
+  case TileStackActionKind::Delete: {
     if (!ctx.history) {
       return false;
     }
@@ -284,7 +303,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return res.applied;
   }
 
-  case UI::BrowseFieldActionKind::OpenCreatureProperties: {
+  case TileStackActionKind::OpenCreatureProperties: {
     const Domain::Tile *tile = map.getTile(tile_pos_);
     const uint64_t cid =
         action.item_instance_id != 0u
@@ -305,7 +324,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return false;
   }
 
-  case UI::BrowseFieldActionKind::OpenSpawnProperties: {
+  case TileStackActionKind::OpenSpawnProperties: {
     const Domain::Tile *tile = map.getTile(tile_pos_);
     const uint64_t sid =
         action.item_instance_id != 0u
@@ -325,7 +344,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return false;
   }
 
-  case UI::BrowseFieldActionKind::DeleteCreature: {
+  case TileStackActionKind::DeleteCreature: {
     if (!ctx.history) {
       return false;
     }
@@ -348,7 +367,7 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
     return res.applied;
   }
 
-  case UI::BrowseFieldActionKind::DeleteSpawn: {
+  case TileStackActionKind::DeleteSpawn: {
     if (!ctx.history) {
       return false;
     }

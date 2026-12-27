@@ -6,6 +6,7 @@
 #include "Services/ConfigService.h"
 #include "Services/SettingsRegistry.h"
 #include "Tests/TestImGuiHarness.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Helpers/BrushTooltipLayout.h"
@@ -168,6 +169,13 @@ void testContextAttachmentAndScopedIsolation() {
     require(getActiveSlotStyle() == SlotStyle::Rounded,
             "ScopedSlotStyle without context must be a safe no-op");
   }
+  const SlotChromeColors lightNoCtx = resolveSlotChromeColors(true);
+  const SlotChromeColors darkNoCtx = resolveSlotChromeColors(false);
+  require(lightNoCtx.wellNormal != darkNoCtx.wellNormal &&
+              lightNoCtx.roundedNormalBg != darkNoCtx.roundedNormalBg &&
+              lightNoCtx.wellSelected != lightNoCtx.wellNormal &&
+              darkNoCtx.wellSelected != darkNoCtx.wellNormal,
+          "headless theme-derived SlotChrome fallback palettes must be distinct");
 
   // Per-ImGuiContext attachment & nested ScopedSlotStyle isolation
   TestHarness::ScopedHeadlessImGui outer(ImVec2(800.0f, 600.0f));
@@ -180,7 +188,7 @@ void testContextAttachmentAndScopedIsolation() {
 
   setActiveSlotStyle(SlotStyle::Sunken);
   require(getActiveSlotStyle() == SlotStyle::Sunken,
-          "setActiveSlotStyle(Sunken) must mutate attached UiStyleContext");
+          "setActiveSlotStyle(Sunken) must mutate attached ImGuiContextData");
   require(activeSlotRounding(3.0f) == 0.0f,
           "activeSlotRounding in Sunken mode must return 0.0f");
   require(activeSlotRounding(4.0f, SlotStyle::Rounded) == 4.0f,
@@ -202,19 +210,74 @@ void testContextAttachmentAndScopedIsolation() {
           "exiting outer ScopedSlotStyle must restore Sunken");
 
   // Works even when io.UserData is nullptr (e.g. raw ImGui context)
-  detachUiStyleContext(&outer.ui_style_context);
+  require(detachImGuiContextData(&outer.imgui_context_data),
+          "detachImGuiContextData must detach matching context");
   require(ImGui::GetIO().UserData == nullptr,
-          "detachUiStyleContext must clear io.UserData");
+          "detachImGuiContextData must clear io.UserData");
+  require(tryGetImGuiContextData() == nullptr,
+          "tryGetImGuiContextData must return nullptr when UserData is null");
   require(getActiveSlotStyle() == SlotStyle::Rounded,
           "null UserData must fall back to Rounded");
   {
     ScopedSlotStyle nullUserDataScope(SlotStyle::Sunken);
     require(getActiveSlotStyle() == SlotStyle::Sunken,
             "ScopedSlotStyle must work even when io.UserData was nullptr");
+    {
+      ScopedSlotStyle nestedNullScope(SlotStyle::Rounded);
+      require(getActiveSlotStyle() == SlotStyle::Rounded,
+              "nested ScopedSlotStyle over null-backed local context must work");
+    }
+    require(getActiveSlotStyle() == SlotStyle::Sunken,
+            "exiting nested ScopedSlotStyle must restore Sunken");
   }
   require(ImGui::GetIO().UserData == nullptr,
           "ScopedSlotStyle must restore nullptr io.UserData on exit");
-  attachUiStyleContext(&outer.ui_style_context);
+
+  // Foreign io.UserData without kMagic must be safely ignored without UB and
+  // never overwritten by attach/detach/set/ScopedSlotStyle.
+  struct ForeignUserData {
+    uint64_t foreign_magic = 0xDEADBEEFCAFEBABEULL;
+    uint32_t foreign_version = 1u;
+    uint32_t sentinel = 0x12345678u;
+  };
+  ForeignUserData foreign{};
+  ImGui::GetIO().UserData = &foreign;
+  require(tryGetImGuiContextData() == nullptr,
+          "foreign io.UserData without kMagic must return nullptr");
+  require(getActiveSlotStyle() == SlotStyle::Rounded,
+          "foreign io.UserData must safely fall back to SlotStyle::Rounded");
+  setActiveSlotStyle(SlotStyle::Sunken);
+  require(foreign.foreign_magic == 0xDEADBEEFCAFEBABEULL &&
+              foreign.sentinel == 0x12345678u,
+          "setActiveSlotStyle must not mutate foreign io.UserData");
+  require(!attachImGuiContextData(&outer.imgui_context_data) &&
+              ImGui::GetIO().UserData == &foreign,
+          "attachImGuiContextData must refuse to overwrite foreign io.UserData");
+  require(!detachImGuiContextData(nullptr) &&
+              ImGui::GetIO().UserData == &foreign,
+          "detachImGuiContextData(nullptr) must not clear foreign io.UserData");
+  {
+    ScopedSlotStyle foreignScope(SlotStyle::Sunken);
+    require(ImGui::GetIO().UserData == &foreign &&
+                getActiveSlotStyle() == SlotStyle::Rounded,
+            "ScopedSlotStyle must not clobber foreign io.UserData");
+  }
+  require(ImGui::GetIO().UserData == &foreign,
+          "foreign io.UserData must remain intact after ScopedSlotStyle exits");
+
+  // Version mismatch must also be safely rejected
+  ImGuiContextData wrongVersion{};
+  wrongVersion.version = ImGuiContextData::kVersion + 1u;
+  wrongVersion.slot_style = SlotStyle::Sunken;
+  ImGui::GetIO().UserData = &wrongVersion;
+  require(tryGetImGuiContextData() == nullptr &&
+              getActiveSlotStyle() == SlotStyle::Rounded,
+          "ImGuiContextData with mismatched version must fall back to Rounded");
+
+  // Restore outer ImGuiContextData cleanly
+  ImGui::GetIO().UserData = nullptr;
+  require(attachImGuiContextData(&outer.imgui_context_data),
+          "re-attaching outer ImGuiContextData must succeed");
 
   // Per-ImGuiContext isolation: second context must not leak into outer context
   setActiveSlotStyle(SlotStyle::Sunken);

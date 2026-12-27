@@ -5,11 +5,12 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/StackFormat.h"
 #include <algorithm>
+#include <array>
 #include <cfloat>
-#include <format>
 #include <imgui.h>
-#include <string>
+#include <string_view>
 #include <utility>
 
 namespace MapEditor::UI {
@@ -19,64 +20,16 @@ namespace {
 namespace SC = SemanticColors;
 
 [[nodiscard]] BrowseFieldAction
-convertStackAction(Properties::TileStackAction &&src) {
-  BrowseFieldAction out{
-      .kind = BrowseFieldActionKind::None,
-      .item_instance_id = src.item_instance_id,
-      .stack_index = src.stack_index,
-      .is_ground = src.is_ground,
-      .server_id = src.server_id,
-      .target_stack_index = src.target_stack_index,
-      .context_action = std::move(src.context_action),
-  };
+toBrowseFieldAction(Properties::TileStackAction &&src) {
   switch (src.kind) {
   case Properties::TileStackActionKind::None:
   case Properties::TileStackActionKind::SelectItem:
   case Properties::TileStackActionKind::SelectCreature:
   case Properties::TileStackActionKind::SelectSpawn:
-    out.kind = BrowseFieldActionKind::None;
-    break;
-  case Properties::TileStackActionKind::OpenProperties:
-    out.kind = BrowseFieldActionKind::OpenProperties;
-    break;
-  case Properties::TileStackActionKind::MoveUp:
-    out.kind = BrowseFieldActionKind::MoveUp;
-    break;
-  case Properties::TileStackActionKind::MoveDown:
-    out.kind = BrowseFieldActionKind::MoveDown;
-    break;
-  case Properties::TileStackActionKind::MoveItemToIndex:
-    out.kind = BrowseFieldActionKind::MoveItemToIndex;
-    break;
-  case Properties::TileStackActionKind::SelectRaw:
-    out.kind = BrowseFieldActionKind::SelectRaw;
-    break;
-  case Properties::TileStackActionKind::SwitchDoor:
-    out.kind = BrowseFieldActionKind::SwitchDoor;
-    break;
-  case Properties::TileStackActionKind::Rotate:
-    out.kind = BrowseFieldActionKind::Rotate;
-    break;
-  case Properties::TileStackActionKind::Delete:
-    out.kind = BrowseFieldActionKind::Delete;
-    break;
-  case Properties::TileStackActionKind::OpenCreatureProperties:
-    out.kind = BrowseFieldActionKind::OpenCreatureProperties;
-    break;
-  case Properties::TileStackActionKind::OpenSpawnProperties:
-    out.kind = BrowseFieldActionKind::OpenSpawnProperties;
-    break;
-  case Properties::TileStackActionKind::DeleteCreature:
-    out.kind = BrowseFieldActionKind::DeleteCreature;
-    break;
-  case Properties::TileStackActionKind::DeleteSpawn:
-    out.kind = BrowseFieldActionKind::DeleteSpawn;
-    break;
-  case Properties::TileStackActionKind::MapContext:
-    out.kind = BrowseFieldActionKind::MapContext;
-    break;
+    return std::monostate{};
+  default:
+    return std::move(src);
   }
-  return out;
 }
 
 } // namespace
@@ -111,24 +64,33 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
     {
       Typography::ScopedFont bold_f(Typography::Role::Body,
                                     Typography::Weight::Bold);
-      const std::string hdr = std::format("Tile ({}, {}, {})", ctx.tile_pos.x,
-                                          ctx.tile_pos.y, ctx.tile_pos.z);
-      ImGui::TextColored(SC::HeaderText(), "%s", hdr.c_str());
+      std::array<char, 64> hdr_buf{};
+      const std::string_view hdr = MapEditor::Utils::formatToStack(
+          hdr_buf, "Tile ({}, {}, {})", ctx.tile_pos.x, ctx.tile_pos.y,
+          ctx.tile_pos.z);
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::HeaderText());
+      ImGui::TextUnformatted(hdr.data(), hdr.data() + hdr.size());
+      ImGui::PopStyleColor();
     }
     ImGui::SameLine();
     {
       Typography::ScopedFont small_f(Typography::Role::Small);
-      const std::string cnt =
+      std::array<char, 32> cnt_buf{};
+      const std::string_view cnt =
           total_items == 0u
-              ? std::string("Empty tile")
-              : std::format("{} {}", total_items,
-                            total_items == 1u ? "item" : "items");
+              ? std::string_view("Empty tile")
+              : MapEditor::Utils::formatToStack(
+                    cnt_buf, "{} {}", total_items,
+                    total_items == 1u ? "item" : "items");
       const float avail_x = ImGui::GetContentRegionAvail().x;
-      const float txt_w = ImGui::CalcTextSize(cnt.c_str()).x;
+      const float txt_w =
+          ImGui::CalcTextSize(cnt.data(), cnt.data() + cnt.size()).x;
       if (avail_x > txt_w) {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - txt_w);
       }
-      ImGui::TextColored(SC::MutedText(), "%s", cnt.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+      ImGui::TextUnformatted(cnt.data(), cnt.data() + cnt.size());
+      ImGui::PopStyleColor();
     }
 
     ImGui::Spacing();
@@ -162,7 +124,7 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
         .entities_child_id = "##BrowseFieldEntities",
     };
 
-    action = convertStackAction(stack_view_.render(stack_ctx, stack_opts, body_h));
+    action = toBrowseFieldAction(stack_view_.render(stack_ctx, stack_opts, body_h));
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -171,23 +133,23 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
 
     const bool any_popup_now =
         ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    if (!action.hasAction() &&
+    if (!hasBrowseFieldAction(action) &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
         !ImGui::IsAnyItemActive() && !popup_was_open && !any_popup_now) {
       if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !had_popup_open_last_frame_) {
-        action.kind = BrowseFieldActionKind::Close;
+        action = BrowseFieldCloseAction{};
       } else {
-        action = convertStackAction(stack_view_.checkItemKeyboardShortcuts());
+        action = toBrowseFieldAction(stack_view_.checkItemKeyboardShortcuts());
       }
     }
     had_popup_open_last_frame_ = any_popup_now;
   }
   ImGui::End();
 
-  if (!open_flag && !action.hasAction()) {
-    action.kind = BrowseFieldActionKind::Close;
+  if (!open_flag && !hasBrowseFieldAction(action)) {
+    action = BrowseFieldCloseAction{};
   }
-  if (action.kind == BrowseFieldActionKind::Close) {
+  if (std::holds_alternative<BrowseFieldCloseAction>(action)) {
     close();
   }
   return action;
@@ -203,7 +165,7 @@ void BrowseFieldDialog::renderFooter(BrowseFieldAction &action) {
       std::max(0.0f, ImGui::GetContentRegionAvail().x - button_width);
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
   if (ImGui::Button(close_label, ImVec2(button_width, 0.0f))) {
-    action.kind = BrowseFieldActionKind::Close;
+    action = BrowseFieldCloseAction{};
   }
   Utils::SetTooltipOnHover("Close Browse Field (Esc)");
 }

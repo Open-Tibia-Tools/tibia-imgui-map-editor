@@ -23,6 +23,7 @@
 #include "Presentation/Dialogs/BrowseFieldController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
+#include "Services/Properties/EntityBrushResolver.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Search/ItemCatalogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
@@ -33,7 +34,6 @@
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
-#include "UI/Widgets/Properties/TileStackBrushResolver.h"
 #include "UI/Widgets/Properties/TileStackView.h"
 #include <cstdint>
 #include <imgui.h>
@@ -154,11 +154,11 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
   bf_map.addWaypoint("East Gate", bf_pos);
   bf_map.addTown(2u, "Carlin", bf_pos);
 
-  auto hasMode = [](const std::vector<ItemBrushGroup> &groups,
+  auto hasMode = [](const std::vector<EntityBrushGroup> &groups,
                     BrushPickMode mode, const IBrush *expected = nullptr) {
     for (const auto &g : groups) {
       if (g.mode == mode && !g.candidates.empty()) {
-        if (!expected || g.candidates.front().selection.brush == expected) {
+        if (!expected || g.candidates.front().brush == expected) {
           return true;
         }
       }
@@ -167,49 +167,50 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
   };
 
   // 1. Per-item brush resolution matches ONLY brushes belonging to that item
-  const auto g_groups = resolveItemBrushGroups(
-      *bf_tile, *bf_tile->getGround(), true, &reg, &brush_ctrl, &fx.cd);
+  const auto g_groups = EntityBrushResolver::resolveItemBrushGroups(
+      *bf_tile, *bf_tile->getGround(), true, &reg, &brush_ctrl, false);
   require(g_groups.size() == 1u &&
               hasMode(g_groups, BrushPickMode::Ground, gb_ptr),
           "Round3B: Ground row must resolve only GroundBrush");
 
-  const auto door_groups = resolveItemBrushGroups(
-      *bf_tile, *bf_tile->getItem(0), false, &reg, &brush_ctrl, &fx.cd);
+  const auto door_groups = EntityBrushResolver::resolveItemBrushGroups(
+      *bf_tile, *bf_tile->getItem(0), false, &reg, &brush_ctrl, false);
   require(hasMode(door_groups, BrushPickMode::Wall, wb_ptr) &&
               hasMode(door_groups, BrushPickMode::Door,
                       brush_ctrl.getNormalDoorBrush()) &&
               !hasMode(door_groups, BrushPickMode::Ground),
           "Round3B: Door item row must resolve WallBrush + DoorBrush only");
 
-  const auto doodad_groups = resolveItemBrushGroups(
-      *bf_tile, *bf_tile->getItem(1), false, &reg, &brush_ctrl, &fx.cd);
+  const auto doodad_groups = EntityBrushResolver::resolveItemBrushGroups(
+      *bf_tile, *bf_tile->getItem(1), false, &reg, &brush_ctrl, false);
   require(doodad_groups.size() == 1u &&
               hasMode(doodad_groups, BrushPickMode::Doodad, db_ptr),
           "Round3B: Doodad item row must resolve DoodadBrush only");
 
-  const auto carpet_groups = resolveItemBrushGroups(
-      *bf_tile, *bf_tile->getItem(2), false, &reg, &brush_ctrl, &fx.cd);
+  const auto carpet_groups = EntityBrushResolver::resolveItemBrushGroups(
+      *bf_tile, *bf_tile->getItem(2), false, &reg, &brush_ctrl, false);
   require(carpet_groups.size() == 1u &&
               hasMode(carpet_groups, BrushPickMode::Carpet, cb_ptr),
           "Round3B: Carpet item row must resolve CarpetBrush only");
 
-  const auto table_groups = resolveItemBrushGroups(
-      *bf_tile, *bf_tile->getItem(3), false, &reg, &brush_ctrl, &fx.cd);
+  const auto table_groups = EntityBrushResolver::resolveItemBrushGroups(
+      *bf_tile, *bf_tile->getItem(3), false, &reg, &brush_ctrl, false);
   require(table_groups.size() == 1u &&
               hasMode(table_groups, BrushPickMode::Table, tb_ptr),
           "Round3B: Table item row must resolve TableBrush only");
 
-  const auto tp_groups = resolveItemBrushGroups(
-      *bf_tile, *bf_tile->getItem(4), false, &reg, &brush_ctrl, &fx.cd);
+  const auto tp_groups = EntityBrushResolver::resolveItemBrushGroups(
+      *bf_tile, *bf_tile->getItem(4), false, &reg, &brush_ctrl, false);
   require(tp_groups.empty(),
           "Round3B: Plain teleport item row must have no non-RAW brush groups");
 
-  const auto cr_sel = resolveCreatureBrushSelection(
+  const auto cr_sel = EntityBrushResolver::resolveCreatureBrushSelection(
       *bf_tile, *bf_tile->getCreature(), &reg, &brush_ctrl);
   require(cr_sel.has_value() && cr_sel->brush == creature_brush,
           "Round3B: Creature row must resolve matching CreatureBrush");
 
-  const auto sp_sel = resolveSpawnBrushSelection(*bf_tile, &reg, &brush_ctrl);
+  const auto sp_sel =
+      EntityBrushResolver::resolveSpawnBrushSelection(*bf_tile, &reg, &brush_ctrl);
   require(sp_sel.has_value() && sp_sel->brush == brush_ctrl.getSpawnBrush(),
           "Round3B: Spawn row must resolve SpawnBrush");
 
@@ -387,17 +388,17 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
 
   auto dispatchAct = [&](MapContextAction act) {
     return bf_ctrl.handleAction(
-        BrowseFieldAction{.kind = BrowseFieldActionKind::MapContext,
-                          .context_action = std::move(act)},
+        TileStackAction{.kind = TileStackActionKind::MapContext,
+                        .context_action = std::move(act)},
         bfProc());
   };
 
   require(dispatchAct(ContextActions::SelectBrushCandidateAction{
-              .selection = g_groups.front().candidates.front().selection}) &&
+              .selection = g_groups.front().candidates.front()}) &&
               brush_ctrl.getCurrentBrush() == gb_ptr,
           "Round3B: Select Ground Brush must activate GroundBrush");
   require(dispatchAct(ContextActions::SelectBrushCandidateAction{
-              .selection = doodad_groups.front().candidates.front().selection}) &&
+              .selection = doodad_groups.front().candidates.front()}) &&
               brush_ctrl.getCurrentBrush() == db_ptr,
           "Round3B: Select Doodad Brush must activate DoodadBrush");
   require(dispatchAct(ContextActions::SelectBrushCandidateAction{

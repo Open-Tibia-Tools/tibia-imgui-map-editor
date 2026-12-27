@@ -7,21 +7,21 @@
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
 #include "Utils/PositionParser.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
 #include <cfloat>
 #include <cmath>
-#include <format>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
 namespace {
 
-constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East", "South", "West"};
 constexpr float kMinTextHeight = 72.0f;
 constexpr float kMaxTextHeight = 1200.0f;
 
@@ -275,12 +275,16 @@ PositionInputResult inputPositionWithPaste(std::optional<Domain::Position> &pos,
 
 bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_container, float width) {
   bool known = (is_fluid_container && fluid_type == Domain::LIQUID_NONE);
-  std::string preview_name = known ? "None" : std::format("Unknown ({})", fluid_type);
+  std::array<char, 64> preview_buf{};
+  std::string_view preview_name =
+      known ? std::string_view("None")
+            : MapEditor::Utils::formatToStack(preview_buf, "Unknown ({})",
+                                              fluid_type);
   std::optional<Domain::FluidColorGroup> preview_group;
   for (const auto &entry : Domain::kValidFluidTypes) {
     if (entry.id == fluid_type) {
       known = true;
-      preview_name = std::string(entry.name);
+      preview_name = entry.name;
       preview_group = entry.color_group;
       break;
     }
@@ -294,7 +298,7 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
 
   ImGui::SetNextItemWidth(combo_w);
   bool changed = false;
-  const bool open = ImGui::BeginCombo("##FluidCombo", preview_name.c_str());
+  const bool open = ImGui::BeginCombo("##FluidCombo", preview_name.data());
   const bool wheel_guarded = isMouseWheelGuardedOnLastItem();
   if (open) {
     if (is_fluid_container &&
@@ -313,7 +317,9 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
       ImGui::PopID();
     }
     if (!known) {
-      const std::string fallback = std::format("Unknown ({})", fluid_type);
+      std::array<char, 48> fallback_buf{};
+      const std::string_view fallback = MapEditor::Utils::formatToStack(
+          fallback_buf, "Unknown ({})", fluid_type);
       (void)renderFluidRow("unknown", fallback, std::nullopt, true);
     }
     ImGui::EndCombo();
@@ -332,13 +338,18 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
 
 bool inputDepotTown(const char *label, uint32_t &depot_id, const Domain::ChunkedMap *map, float width) {
   bool found = (depot_id == 0u);
-  std::string preview =
-      (depot_id == 0u) ? "No Town" : std::format("Undefined Town (id:{})", depot_id);
+  std::array<char, 128> preview_buf{};
+  std::string_view preview =
+      (depot_id == 0u)
+          ? std::string_view("No Town")
+          : MapEditor::Utils::formatToStack(
+                preview_buf, "Undefined Town (id:{})", depot_id);
   if (map && depot_id > 0u) {
     for (const auto &town : map->getTowns()) {
       if (town.id == depot_id) {
         found = true;
-        preview = std::format("{} (ID: {})", town.name, town.id);
+        preview = MapEditor::Utils::formatToStack(
+            preview_buf, "{} (ID: {})", town.name, town.id);
         break;
       }
     }
@@ -346,15 +357,17 @@ bool inputDepotTown(const char *label, uint32_t &depot_id, const Domain::Chunked
 
   ImGui::SetNextItemWidth(width > 0.0f ? width : -FLT_MIN);
   bool changed = false;
-  const bool open = ImGui::BeginCombo(label, preview.c_str());
+  const bool open = ImGui::BeginCombo(label, preview.data());
   const bool wheel_guarded = isMouseWheelGuardedOnLastItem();
   if (open) {
     if (map) {
       for (const auto &town : map->getTowns()) {
         ImGui::PushID(static_cast<int>(town.id));
         const bool sel = (depot_id == town.id);
-        const std::string lbl = std::format("{} (ID: {})", town.name, town.id);
-        if (ImGui::Selectable(lbl.c_str(), sel) && !wheel_guarded && !sel) {
+        std::array<char, 128> lbl_buf{};
+        const std::string_view lbl = MapEditor::Utils::formatToStack(
+            lbl_buf, "{} (ID: {})", town.name, town.id);
+        if (ImGui::Selectable(lbl.data(), sel) && !wheel_guarded && !sel) {
           depot_id = town.id;
           changed = true;
         }
@@ -363,8 +376,10 @@ bool inputDepotTown(const char *label, uint32_t &depot_id, const Domain::Chunked
       }
     }
     if (!found) {
-      const std::string undef = std::format("Undefined Town (id:{})", depot_id);
-      (void)ImGui::Selectable(undef.c_str(), true);
+      std::array<char, 64> undef_buf{};
+      const std::string_view undef = MapEditor::Utils::formatToStack(
+          undef_buf, "Undefined Town (id:{})", depot_id);
+      (void)ImGui::Selectable(undef.data(), true);
       ImGui::SetItemDefaultFocus();
     }
     ImGui::Separator();
@@ -408,12 +423,18 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
   ImGui::TextColored(SemanticColors::HeaderText(), "Text");
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
-    const std::string status_txt = std::format("{} {}", status_icon, status_label);
-    const std::string cnt = (opts.max_text_len > 0u)
-                                ? std::format("{} / {}", text.size(), opts.max_text_len)
-                                : std::format("{} chars", text.size());
-    const float status_w = ImGui::CalcTextSize(status_txt.c_str()).x;
-    const float cnt_w = ImGui::CalcTextSize(cnt.c_str()).x;
+    std::array<char, 64> status_buf{};
+    const std::string_view status_txt = MapEditor::Utils::formatToStack(
+        status_buf, "{} {}", status_icon, status_label);
+    std::array<char, 48> cnt_buf{};
+    const std::string_view cnt =
+        (opts.max_text_len > 0u)
+            ? MapEditor::Utils::formatToStack(cnt_buf, "{} / {}", text.size(),
+                                              opts.max_text_len)
+            : MapEditor::Utils::formatToStack(cnt_buf, "{} chars", text.size());
+    const float status_w =
+        ImGui::CalcTextSize(status_txt.data(), status_txt.data() + status_txt.size()).x;
+    const float cnt_w = ImGui::CalcTextSize(cnt.data(), cnt.data() + cnt.size()).x;
     const float sp = ImGui::GetStyle().ItemSpacing.x;
     const float avail_after_title =
         std::max(0.0f, ImGui::GetContentRegionAvail().x - title_w - sp);
@@ -423,7 +444,10 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
     if (status_fits_same_line) {
       ImGui::SameLine(0.0f, sp);
       ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", status_txt.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(status_txt.data(),
+                             status_txt.data() + status_txt.size());
+      ImGui::PopStyleColor();
       setPropertyTooltipOnHover(status_tooltip);
     }
 
@@ -438,10 +462,15 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
                            : ((opts.max_text_len > 0u && text.size() > opts.max_text_len)
                                   ? SemanticColors::WarningText()
                                   : SemanticColors::MutedText());
-    ImGui::TextColored(col, "%s", cnt.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextUnformatted(cnt.data(), cnt.data() + cnt.size());
+    ImGui::PopStyleColor();
 
     if (!status_fits_same_line) {
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", status_txt.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(status_txt.data(),
+                             status_txt.data() + status_txt.size());
+      ImGui::PopStyleColor();
       setPropertyTooltipOnHover(status_tooltip);
     }
   }

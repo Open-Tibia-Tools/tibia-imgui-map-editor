@@ -12,21 +12,19 @@
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
-#include <format>
 #include <imgui.h>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
 namespace {
 
-constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East",
-                                                          "South", "West"};
 constexpr std::array<const char *, 4> kDirectionArrows = {
     ICON_FA_ARROW_UP, ICON_FA_ARROW_RIGHT, ICON_FA_ARROW_DOWN,
     ICON_FA_ARROW_LEFT};
@@ -63,10 +61,13 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   }
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const std::string pos_txt =
-        std::format("Center: {}, {}, {}", spawn.position.x, spawn.position.y,
-                    spawn.position.z);
-    ImGui::TextColored(SemanticColors::MutedText(), "%s", pos_txt.c_str());
+    std::array<char, 64> pos_buf{};
+    const std::string_view pos_txt = MapEditor::Utils::formatToStack(
+        pos_buf, "Center: {}, {}, {}", spawn.position.x, spawn.position.y,
+        spawn.position.z);
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+    ImGui::TextUnformatted(pos_txt.data(), pos_txt.data() + pos_txt.size());
+    ImGui::PopStyleColor();
   }
   ImGui::EndGroup();
 }
@@ -176,10 +177,13 @@ void renderLiveContainsRow(const Services::Properties::SpawnPropertyEdit &edit,
       return;
     }
     if (monster_count > 0u) {
-      const std::string m_txt = std::format(
-          "{} {} {}", ICON_FA_DRAGON, monster_count,
+      std::array<char, 64> m_buf{};
+      const std::string_view m_txt = MapEditor::Utils::formatToStack(
+          m_buf, "{} {} {}", ICON_FA_DRAGON, monster_count,
           monster_count == 1u ? "Monster" : "Monsters");
-      ImGui::TextColored(SemanticColors::DangerText(), "%s", m_txt.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::DangerText());
+      ImGui::TextUnformatted(m_txt.data(), m_txt.data() + m_txt.size());
+      ImGui::PopStyleColor();
     }
     if (monster_count > 0u && npc_count > 0u) {
       ImGui::SameLine(0.0f, 0.0f);
@@ -187,10 +191,13 @@ void renderLiveContainsRow(const Services::Properties::SpawnPropertyEdit &edit,
       ImGui::SameLine(0.0f, 0.0f);
     }
     if (npc_count > 0u) {
-      const std::string n_txt =
-          std::format("{} {} {}", ICON_FA_USER, npc_count,
-                      npc_count == 1u ? "NPC" : "NPCs");
-      ImGui::TextColored(SemanticColors::InfoText(), "%s", n_txt.c_str());
+      std::array<char, 64> n_buf{};
+      const std::string_view n_txt = MapEditor::Utils::formatToStack(
+          n_buf, "{} {} {}", ICON_FA_USER, npc_count,
+          npc_count == 1u ? "NPC" : "NPCs");
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::InfoText());
+      ImGui::TextUnformatted(n_txt.data(), n_txt.data() + n_txt.size());
+      ImGui::PopStyleColor();
     }
   });
 }
@@ -213,11 +220,13 @@ EntitySectionResult renderCreaturePropertySection(
   };
 
   if (ctx.show_header) {
-    const std::string subtitle =
+    std::array<char, 64> sub_buf{};
+    const std::string_view subtitle =
         ctx.tile_pos.has_value()
-            ? std::format("Pos: {}, {}, {}", ctx.tile_pos->x, ctx.tile_pos->y,
-                          ctx.tile_pos->z)
-            : std::string{};
+            ? MapEditor::Utils::formatToStack(sub_buf, "Pos: {}, {}, {}",
+                                              ctx.tile_pos->x, ctx.tile_pos->y,
+                                              ctx.tile_pos->z)
+            : std::string_view{};
     renderCreaturePropertyHeader(creature, hdr_ctx, subtitle, edit.direction);
     ImGui::Separator();
   }
@@ -236,16 +245,17 @@ EntitySectionResult renderCreaturePropertySection(
   const float label_w =
       std::max(base_label_w,
                std::ceil(max_label_w + ImGui::GetStyle().ItemSpacing.x));
-  const std::string time_tip = std::format("Respawn time in seconds ({}-{})",
-                                           Config::Spawn::MIN_SPAWN_TIME,
-                                           Config::Spawn::MAX_SPAWN_TIME);
+  std::array<char, 64> time_tip_buf{};
+  const std::string_view time_tip = MapEditor::Utils::formatToStack(
+      time_tip_buf, "Respawn time in seconds ({}-{})",
+      Config::Spawn::MIN_SPAWN_TIME, Config::Spawn::MAX_SPAWN_TIME);
   renderLabeledRow(time_label, label_w, [&]() {
     const auto field = inputIntRange(
         "##SpawnTime", edit.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
         Config::Spawn::MAX_SPAWN_TIME, commit_mode,
         {.step = 5,
          .step_fast = 60,
-         .tooltip = time_tip.c_str(),
+         .tooltip = time_tip.data(),
          .request_focus = ctx.focus_spawn_time});
     res.changed |= field.changed;
     res.committed |= field.committed;
@@ -303,15 +313,21 @@ EntitySectionResult renderSpawnPropertySection(
   const float label_w =
       std::max(base_label_w,
                std::ceil(max_label_w + ImGui::GetStyle().ItemSpacing.x));
-  const std::string primary_tip =
+  std::array<char, 96> primary_tip_buf{};
+  const std::string_view primary_tip =
       separate_mode
-          ? std::format("Canary *-monster.xml spawn radius ({}-{} tiles)",
-                        Config::Spawn::MIN_RADIUS, effective_max)
+          ? MapEditor::Utils::formatToStack(
+                primary_tip_buf,
+                "Canary *-monster.xml spawn radius ({}-{} tiles)",
+                Config::Spawn::MIN_RADIUS, effective_max)
           : (npc_only
-                 ? std::format("Canary *-npc.xml spawn radius ({}-{} tiles)",
-                               Config::Spawn::MIN_RADIUS, effective_max)
-                 : std::format("Spawn radius ({}-{} tiles)",
-                               Config::Spawn::MIN_RADIUS, effective_max));
+                 ? MapEditor::Utils::formatToStack(
+                       primary_tip_buf,
+                       "Canary *-npc.xml spawn radius ({}-{} tiles)",
+                       Config::Spawn::MIN_RADIUS, effective_max)
+                 : MapEditor::Utils::formatToStack(
+                       primary_tip_buf, "Spawn radius ({}-{} tiles)",
+                       Config::Spawn::MIN_RADIUS, effective_max));
 
   renderLabeledRow(primary_label, label_w, [&]() {
     const auto field = inputIntRange(
@@ -319,7 +335,7 @@ EntitySectionResult renderSpawnPropertySection(
         commit_mode,
         {.step = 1,
          .step_fast = 5,
-         .tooltip = primary_tip.c_str(),
+         .tooltip = primary_tip.data(),
          .request_focus = ctx.focus_radius});
     if (field.changed || field.committed) {
       if (split_spawns && !edit.separate_npc_radius) {
@@ -352,14 +368,16 @@ EntitySectionResult renderSpawnPropertySection(
     if (edit.separate_npc_radius) {
       ImGui::Spacing();
       int32_t npc_rad = edit.npc_radius.value_or(0);
-      const std::string npc_tip = std::format(
+      std::array<char, 128> npc_tip_buf{};
+      const std::string_view npc_tip = MapEditor::Utils::formatToStack(
+          npc_tip_buf,
           "Canary *-npc.xml spawn radius for this shared center "
           "(0 = inherit Monster Radius, {}-{} tiles)",
           Config::Spawn::MIN_RADIUS, effective_max);
       renderLabeledRow("NPC Radius", label_w, [&]() {
         const auto field = inputIntRange(
             "##NpcRadius", npc_rad, 0, effective_max, commit_mode,
-            {.step = 1, .step_fast = 5, .tooltip = npc_tip.c_str()});
+            {.step = 1, .step_fast = 5, .tooltip = npc_tip.data()});
         if (field.changed || field.committed) {
           edit.npc_radius = npc_rad;
           res.changed |= field.changed;

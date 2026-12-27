@@ -97,6 +97,10 @@ public:
   }
 
 private:
+  [[nodiscard]] bool
+  handleStackAction(const UI::Properties::TileStackAction &action,
+                    const ProcessContext &ctx);
+
   bool open_ = false;
   SessionID session_id_ = 0;
   Domain::Position tile_pos_{};

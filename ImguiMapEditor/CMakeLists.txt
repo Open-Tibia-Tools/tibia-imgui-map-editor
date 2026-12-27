@@ -498,7 +498,6 @@ set(UI_SOURCES
     UI/Widgets/Properties/ItemPropertySections.cpp
     UI/Widgets/Properties/CreatureSpawnSections.cpp
     UI/Widgets/Properties/SpawnCreaturesPanel.cpp
-    UI/Widgets/Properties/TileStackBrushResolver.cpp
     UI/Widgets/Properties/TileStackVisuals.cpp
     UI/Widgets/Properties/TileStackContextMenu.cpp
     UI/Widgets/Properties/TileEntitiesSection.cpp
@@ -541,6 +540,7 @@ set(UI_SOURCES
     UI/Utils/BrushIndicatorResolver.cpp
     UI/Utils/BrushPreviewResolver.cpp
     UI/Utils/PreviewUtils.cpp
+    UI/Utils/UIUtils.cpp
 )
 
 set(PLATFORM_SOURCES

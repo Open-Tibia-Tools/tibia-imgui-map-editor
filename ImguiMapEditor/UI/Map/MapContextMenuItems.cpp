@@ -3,9 +3,7 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
-#include "Brushes/Helpers/DoorResolveUtils.h"
 #include "Brushes/Types/DoorBrush.h"
-#include "Brushes/Types/WallBrush.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
@@ -16,6 +14,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/EntityBrushResolver.h"
 #include "Services/Properties/TileActionService.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
@@ -231,9 +230,10 @@ resolveCandidateGroup(const Brushes::BrushController &brush_controller,
                       const Domain::Item *preferred_item, BrushPickMode mode) {
   const auto *registry = brush_controller.getBrushRegistry();
   auto resolved =
-      brush_controller.resolveBrushesFromTile(tile, mode, preferred_item);
+      Services::Properties::EntityBrushResolver::resolveTileBrushesForMode(
+          tile, mode, preferred_item, registry, &brush_controller);
   MapContextMenu::BrushCandidateGroup out;
-  out.primaryIndex = resolved.primaryIndex;
+  out.primaryIndex = resolved.primary_index;
   out.candidates.reserve(resolved.candidates.size());
   for (auto &sel : resolved.candidates) {
     std::string display_name;
@@ -257,31 +257,6 @@ resolveCandidateGroup(const Brushes::BrushController &brush_controller,
         .selection = std::move(sel), .name = std::move(display_name)});
   }
   return out;
-}
-
-[[nodiscard]] std::optional<bool>
-queryDoorOpenState(const Domain::Tile *tile, const Domain::Item *item,
-                   const Brushes::BrushController *brush_controller,
-                   const Brushes::BrushRegistry *registry,
-                   const Domain::Position &pos) {
-  if (!tile || !item) {
-    return std::nullopt;
-  }
-  if (brush_controller) {
-    return brush_controller->getDoorOpenStateAt(pos, item);
-  }
-  if (!registry || item->getServerId() == 0u || item->getServerId() > 0xFFFFu) {
-    return std::nullopt;
-  }
-  const auto resolved = Brushes::resolveDoorTarget(tile, registry, item);
-  if (!resolved.wallBrush || resolved.item != item) {
-    return std::nullopt;
-  }
-  if (const auto door = resolved.wallBrush->findDoorForItem(
-          static_cast<uint16_t>(item->getServerId()))) {
-    return door->isOpen;
-  }
-  return std::nullopt;
 }
 
 } // namespace
@@ -335,9 +310,12 @@ void MapContextMenu::renderItemActions(
           ? brush_registry_
           : (ctx.brush_controller ? ctx.brush_controller->getBrushRegistry()
                                   : nullptr);
-  const auto door_state = queryDoorOpenState(
-      current_tile_, selected_item, ctx.brush_controller, effective_registry,
-      position_);
+  const auto door_state =
+      selected_item
+          ? Services::Properties::EntityBrushResolver::queryItemDoorOpenState(
+                current_tile_, *selected_item, effective_registry,
+                ctx.brush_controller, position_)
+          : std::nullopt;
   const bool can_switch_door =
       selected_item != nullptr &&
       Services::Properties::TileActionService::planDoorSwitch(

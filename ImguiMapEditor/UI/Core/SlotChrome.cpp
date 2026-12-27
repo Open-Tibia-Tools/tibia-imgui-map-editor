@@ -35,14 +35,63 @@ void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
 [[nodiscard]] ImU32 computePulseBorderColor(bool isLightTheme,
                                             float pulseAlpha) noexcept {
   const float t = std::clamp(pulseAlpha, 0.0f, 1.0f);
-  if (isLightTheme) {
-    return IM_COL32(static_cast<int>(std::round(24.0f + 16.0f * t)),
-                    static_cast<int>(std::round(135.0f + 60.0f * t)),
-                    static_cast<int>(std::round(50.0f + 25.0f * t)), 255);
+  const ImVec4 base =
+      isLightTheme ? SC::Darken(SC::SAVED, 0.18f) : SC::Darken(SC::SAVED, 0.10f);
+  const ImVec4 peak =
+      isLightTheme ? SC::SAVED : SC::Lighten(SC::SAVED, 0.18f);
+  return ImGui::ColorConvertFloat4ToU32(SC::detail::BlendRgb(base, peak, t, 1.0f));
+}
+
+struct SlotSurfaceTokens {
+  ImVec4 window_bg{};
+  ImVec4 frame_bg{};
+  ImVec4 frame_hover{};
+  ImVec4 frame_active{};
+  ImVec4 border{};
+  ImVec4 text_disabled{};
+};
+
+[[nodiscard]] ImVec4 compositeOpaque(const ImVec4 &base,
+                                     const ImVec4 &fg) noexcept {
+  const ImVec4 c = SC::detail::ClampRgb(fg);
+  return (c.w < 1.0f) ? SC::detail::BlendRgb(base, c, c.w, 1.0f) : c;
+}
+
+[[nodiscard]] SlotSurfaceTokens
+resolveSlotSurfaceTokens(bool isLightTheme, bool hasMatchingContext) noexcept {
+  SlotSurfaceTokens surf{};
+  if (hasMatchingContext) {
+    const ImVec4 raw_win =
+        SC::detail::ClampRgb(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+    surf.window_bg = ImVec4(raw_win.x, raw_win.y, raw_win.z, 1.0f);
+    surf.frame_bg =
+        compositeOpaque(surf.window_bg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    surf.frame_hover = compositeOpaque(
+        surf.window_bg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+    surf.frame_active = compositeOpaque(
+        surf.window_bg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgActive));
+    surf.border = SC::detail::ClampRgb(ImGui::GetStyleColorVec4(ImGuiCol_Border));
+    surf.text_disabled =
+        SC::detail::ClampRgb(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    return surf;
   }
-  return IM_COL32(static_cast<int>(std::round(35.0f * (1.0f - t) + 55.0f * t)),
-                  static_cast<int>(std::round(160.0f + 95.0f * t)),
-                  static_cast<int>(std::round(65.0f + 45.0f * t)), 255);
+
+  if (isLightTheme) {
+    surf.window_bg = SC::VALUE;
+    surf.frame_bg = SC::Darken(SC::VALUE, 0.06f);
+    surf.frame_hover = SC::Darken(SC::VALUE, 0.11f);
+    surf.frame_active = SC::Darken(SC::VALUE, 0.17f);
+    surf.border = ImVec4(SC::LABEL.x, SC::LABEL.y, SC::LABEL.z, 0.75f);
+    surf.text_disabled = SC::EMPTY;
+  } else {
+    surf.window_bg = SC::Darken(SC::EMPTY, 0.29f);
+    surf.frame_bg = SC::Darken(SC::EMPTY, 0.22f);
+    surf.frame_hover = SC::Darken(SC::EMPTY, 0.16f);
+    surf.frame_active = SC::Darken(SC::EMPTY, 0.11f);
+    surf.border = ImVec4(SC::LABEL.x, SC::LABEL.y, SC::LABEL.z, 0.35f);
+    surf.text_disabled = SC::LABEL;
+  }
+  return surf;
 }
 
 void drawSunkenChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
@@ -153,36 +202,13 @@ void drawRoundedChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
 
 } // namespace
 
-void attachUiStyleContext(UiStyleContext *ctx) noexcept {
-  if (ImGui::GetCurrentContext() == nullptr) {
-    return;
-  }
-  ImGui::GetIO().UserData = ctx;
-}
-
-void detachUiStyleContext(UiStyleContext *ctx) noexcept {
-  if (ImGui::GetCurrentContext() == nullptr) {
-    return;
-  }
-  ImGuiIO &io = ImGui::GetIO();
-  if (ctx == nullptr || io.UserData == ctx) {
-    io.UserData = nullptr;
-  }
-}
-
 Core::SlotStyle getActiveSlotStyle() noexcept {
-  if (ImGui::GetCurrentContext() == nullptr) {
-    return Core::SlotStyle::Rounded;
-  }
-  const auto *ctx = static_cast<const UiStyleContext *>(ImGui::GetIO().UserData);
+  const auto *ctx = tryGetImGuiContextData();
   return ctx ? ctx->slot_style : Core::SlotStyle::Rounded;
 }
 
 void setActiveSlotStyle(Core::SlotStyle style) noexcept {
-  if (ImGui::GetCurrentContext() == nullptr) {
-    return;
-  }
-  if (auto *ctx = static_cast<UiStyleContext *>(ImGui::GetIO().UserData)) {
+  if (auto *ctx = tryGetImGuiContextData()) {
     ctx->slot_style = style;
   }
 }
@@ -191,19 +217,30 @@ ScopedSlotStyle::ScopedSlotStyle(Core::SlotStyle style) noexcept {
   if (ImGui::GetCurrentContext() == nullptr) {
     return;
   }
-  ImGuiIO &io = ImGui::GetIO();
-  prev_user_data_ = io.UserData;
-  if (const auto *existing = static_cast<const UiStyleContext *>(prev_user_data_)) {
-    local_ctx_ = *existing;
+  if (auto *existing = tryGetImGuiContextData()) {
+    prev_style_ = existing->slot_style;
+    existing->slot_style = style;
+    mode_ = RestoreMode::RestoreValue;
+    return;
   }
-  local_ctx_.slot_style = style;
-  io.UserData = &local_ctx_;
-  active_ = true;
+  if (ImGui::GetIO().UserData == nullptr) {
+    local_ctx_.slot_style = style;
+    if (attachImGuiContextData(&local_ctx_)) {
+      mode_ = RestoreMode::DetachLocal;
+    }
+  }
 }
 
 ScopedSlotStyle::~ScopedSlotStyle() noexcept {
-  if (active_ && ImGui::GetCurrentContext() != nullptr) {
-    ImGui::GetIO().UserData = prev_user_data_;
+  if (ImGui::GetCurrentContext() == nullptr) {
+    return;
+  }
+  if (mode_ == RestoreMode::RestoreValue) {
+    if (auto *existing = tryGetImGuiContextData()) {
+      existing->slot_style = prev_style_;
+    }
+  } else if (mode_ == RestoreMode::DetachLocal) {
+    (void)detachImGuiContextData(&local_ctx_);
   }
 }
 
@@ -215,31 +252,46 @@ SlotChromeColors resolveSlotChromeColors(bool isLightTheme) {
   SlotChromeColors c;
   c.style = getActiveSlotStyle();
   c.isLightTheme = isLightTheme;
-  c.selectionBorder = IM_COL32(0, 120, 215, 255); // #0078D7
-
-  if (isLightTheme) {
-    c.outerShadow = IM_COL32(180, 184, 192, 255);   // #B4B8C0
-    c.outerLip = IM_COL32(255, 255, 255, 255);      // #FFFFFF
-    c.wellNormal = IM_COL32(242, 244, 248, 255);    // #F2F4F8
-    c.wellHover = IM_COL32(255, 255, 255, 255);     // #FFFFFF
-    c.wellSelected = IM_COL32(228, 240, 252, 255);  // #E4F0FC
-    c.dividerShadow = IM_COL32(205, 210, 218, 255); // #CDD2DA
-    c.dividerLip = IM_COL32(255, 255, 255, 255);    // #FFFFFF
-    c.missingSpriteWell = IM_COL32(218, 221, 228, 255);
-  } else {
-    c.outerShadow = IM_COL32(14, 15, 17, 255);      // #0E0F11
-    c.outerLip = IM_COL32(52, 56, 64, 255);         // #343840
-    c.wellNormal = IM_COL32(22, 24, 27, 255);       // #16181B
-    c.wellHover = IM_COL32(34, 37, 43, 255);        // #22252B
-    c.wellSelected = IM_COL32(26, 36, 48, 255);     // #1A2430
-    c.dividerShadow = IM_COL32(14, 15, 17, 255);    // #0E0F11
-    c.dividerLip = IM_COL32(46, 50, 58, 255);       // #2E323A
-    c.missingSpriteWell = IM_COL32(42, 45, 50, 255);
-  }
 
   const bool hasMatchingContext =
       ImGui::GetCurrentContext() != nullptr &&
       (SC::IsLightTheme() == isLightTheme);
+  const SlotSurfaceTokens surf =
+      resolveSlotSurfaceTokens(isLightTheme, hasMatchingContext);
+  const auto toU32 = [hasMatchingContext](const ImVec4 &col) noexcept -> ImU32 {
+    return hasMatchingContext ? ImGui::GetColorU32(col)
+                              : ImGui::ColorConvertFloat4ToU32(col);
+  };
+
+  c.selectionBorder = toU32(SC::INFO);
+
+  if (isLightTheme) {
+    const ImVec4 base =
+        SC::detail::BlendRgb(surf.window_bg, surf.frame_bg, 0.50f, 1.0f);
+    const ImVec4 well_norm =
+        (SC::RelativeLuminance(base) > 0.82f) ? SC::Darken(base, 0.05f) : base;
+    c.outerShadow = toU32(SC::Darken(well_norm, 0.22f));
+    c.outerLip = toU32(SC::Lighten(surf.window_bg, 0.10f));
+    c.wellNormal = toU32(well_norm);
+    c.wellHover = toU32(SC::Lighten(well_norm, 0.06f));
+    c.wellSelected = toU32(SC::detail::BlendRgb(well_norm, SC::INFO, 0.18f, 1.0f));
+    c.dividerShadow = toU32(SC::Darken(well_norm, 0.13f));
+    c.dividerLip = c.outerLip;
+    c.missingSpriteWell = toU32(SC::Darken(well_norm, 0.09f));
+  } else {
+    const ImVec4 base =
+        SC::detail::BlendRgb(surf.window_bg, surf.frame_bg, 0.35f, 1.0f);
+    const ImVec4 well_norm = SC::Darken(base, 0.03f);
+    c.outerShadow = toU32(SC::Darken(well_norm, 0.06f));
+    c.outerLip = toU32(SC::Lighten(surf.frame_bg, 0.10f));
+    c.wellNormal = toU32(well_norm);
+    c.wellHover = toU32(SC::Lighten(well_norm, 0.06f));
+    c.wellSelected = toU32(SC::detail::BlendRgb(well_norm, SC::INFO, 0.22f, 1.0f));
+    c.dividerShadow = c.outerShadow;
+    c.dividerLip = toU32(SC::Lighten(surf.frame_bg, 0.07f));
+    c.missingSpriteWell = toU32(SC::Lighten(well_norm, 0.08f));
+  }
+
   if (hasMatchingContext) {
     c.roundedNormalBg = ImGui::GetColorU32(ImGuiCol_FrameBg);
     c.roundedHoverBg = ImGui::GetColorU32(ImGuiCol_FrameBgHovered);
@@ -250,25 +302,16 @@ SlotChromeColors resolveSlotChromeColors(bool isLightTheme) {
     c.roundedBorderHover = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     c.roundedBorderSelected = ImGui::GetColorU32(SC::INFO);
     c.roundedDivider = scaleColorAlpha(c.roundedBorderNormal, 0.70f);
-  } else if (isLightTheme) {
-    c.roundedNormalBg = IM_COL32(230, 224, 212, 255);
-    c.roundedHoverBg = IM_COL32(214, 209, 196, 255);
-    c.roundedPressedBg = IM_COL32(196, 191, 178, 255);
-    c.roundedSelectedBg = IM_COL32(187, 201, 216, 255);
-    c.roundedEmptyBg = scaleColorAlpha(c.roundedNormalBg, 0.55f);
-    c.roundedBorderNormal = IM_COL32(158, 153, 140, 204);
-    c.roundedBorderHover = IM_COL32(107, 107, 117, 255);
-    c.roundedBorderSelected = ImGui::ColorConvertFloat4ToU32(SC::INFO);
-    c.roundedDivider = scaleColorAlpha(c.roundedBorderNormal, 0.70f);
   } else {
-    c.roundedNormalBg = IM_COL32(36, 33, 23, 255);
-    c.roundedHoverBg = IM_COL32(46, 41, 33, 255);
-    c.roundedPressedBg = IM_COL32(54, 51, 41, 255);
-    c.roundedSelectedBg = IM_COL32(39, 56, 71, 255);
+    c.roundedNormalBg = toU32(surf.frame_bg);
+    c.roundedHoverBg = toU32(surf.frame_hover);
+    c.roundedPressedBg = toU32(surf.frame_active);
+    c.roundedSelectedBg =
+        toU32(SC::detail::BlendRgb(surf.frame_bg, SC::INFO, 0.24f, 1.0f));
     c.roundedEmptyBg = scaleColorAlpha(c.roundedNormalBg, 0.55f);
-    c.roundedBorderNormal = IM_COL32(140, 135, 120, 64);
-    c.roundedBorderHover = IM_COL32(138, 133, 120, 255);
-    c.roundedBorderSelected = ImGui::ColorConvertFloat4ToU32(SC::INFO);
+    c.roundedBorderNormal = toU32(surf.border);
+    c.roundedBorderHover = toU32(surf.text_disabled);
+    c.roundedBorderSelected = toU32(SC::INFO);
     c.roundedDivider = scaleColorAlpha(c.roundedBorderNormal, 0.70f);
   }
   return c;

@@ -10,6 +10,8 @@ namespace MapEditor {
 namespace Domain {
 struct Creature;
 class Item;
+class ItemDefinition;
+using ItemType = ItemDefinition;
 } // namespace Domain
 
 namespace Rendering {
@@ -31,6 +33,25 @@ struct PropertyHeaderContext {
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   const Services::AppSettings *app_settings = nullptr;
 };
+
+struct ItemSlotIconContext {
+  Services::ClientDataService *client_data = nullptr;
+  Services::SpriteManager *sprite_manager = nullptr;
+  const Services::TechnicalItemRegistry *technical_items = nullptr;
+};
+
+// Draws an item's technical indicator, fitted sprite texture, or fallback
+// cube glyph inside [icon_min, icon_max].
+void renderItemSlotIcon(ImDrawList *dl, const Domain::ItemType *type,
+                        std::optional<uint16_t> subtype, ImVec2 icon_min,
+                        ImVec2 icon_max, const ItemSlotIconContext &ctx,
+                        float alpha_scale = 1.0f);
+
+// Overload deriving fluid/splash/stackable subtype automatically from `item`.
+void renderItemSlotIcon(ImDrawList *dl, const Domain::Item &item,
+                        const Domain::ItemType *type, ImVec2 icon_min,
+                        ImVec2 icon_max, const ItemSlotIconContext &ctx,
+                        float alpha_scale = 1.0f);
 
 // Optional live preview overrides driven by the user's current edit buffer
 // (Rotate-to variant server_id and Stackable/Charges/Fluid subtype).

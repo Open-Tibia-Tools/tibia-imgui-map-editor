@@ -255,7 +255,7 @@ inline void runAll() {
     bf_dlg.setSelectedInstanceId(border_id);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
     require(bf_ctrl.handleAction(
-                {BrowseFieldActionKind::MoveDown, border_id, 0u, false, 4542u},
+                TileStackAction{TileStackActionKind::MoveDown, border_id, 0u, false, 4542u},
                 bfProc()) &&
                 bf_tile->getItem(0)->getInstanceId() == chair_id &&
                 bf_tile->getItem(1)->getInstanceId() == border_id,
@@ -271,7 +271,7 @@ inline void runAll() {
                 bf_dlg.canMoveSelectedDown(),
             "Round3B: item below border must enable both Move Up and Move Down");
     require(bf_ctrl.handleAction(
-                {BrowseFieldActionKind::MoveUp, chair_id, 1u, false, 1650u},
+                TileStackAction{TileStackActionKind::MoveUp, chair_id, 1u, false, 1650u},
                 bfProc()) &&
                 bf_tile->getItem(0)->getInstanceId() == chair_id &&
                 bf_tile->getItem(1)->getInstanceId() == border_id &&
@@ -281,10 +281,10 @@ inline void runAll() {
 
     // Drag-drop MoveItemToIndex reorders freely across borders + 1-step Undo/Redo
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::MoveItemToIndex,
-                 .item_instance_id = sword_id,
-                 .stack_index = 3u,
-                 .target_stack_index = 1u},
+                TileStackAction{.kind = TileStackActionKind::MoveItemToIndex,
+                                .item_instance_id = sword_id,
+                                .stack_index = 3u,
+                                .target_stack_index = 1u},
                 bfProc()) &&
                 bf_tile->getItem(0)->getInstanceId() == border_id &&
                 bf_tile->getItem(1)->getInstanceId() == sword_id &&
@@ -301,20 +301,20 @@ inline void runAll() {
 
     // Dropping an item onto target index 0 now moves all the way to index 0 (past border!)
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::MoveItemToIndex,
-                 .item_instance_id = door_id,
-                 .stack_index = 3u,
-                 .target_stack_index = 0u},
+                TileStackAction{.kind = TileStackActionKind::MoveItemToIndex,
+                                .item_instance_id = door_id,
+                                .stack_index = 3u,
+                                .target_stack_index = 0u},
                 bfProc()) &&
                 bf_tile->getItem(0)->getInstanceId() == door_id &&
                 bf_tile->getItem(1)->getInstanceId() == border_id,
             "Round3B: MoveItemToIndex to index 0 must move item past border to index 0");
     // Move border back to index 0 so downstream assertions start from [border, door, sword, chair]
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::MoveItemToIndex,
-                 .item_instance_id = border_id,
-                 .stack_index = 1u,
-                 .target_stack_index = 0u},
+                TileStackAction{.kind = TileStackActionKind::MoveItemToIndex,
+                                .item_instance_id = border_id,
+                                .stack_index = 1u,
+                                .target_stack_index = 0u},
                 bfProc()) &&
                 bf_tile->getItem(0)->getInstanceId() == border_id &&
                 bf_tile->getItem(1)->getInstanceId() == door_id,
@@ -323,14 +323,14 @@ inline void runAll() {
     // Border item Properties and Delete stay 100% enabled
     opened_target.reset();
     require(bf_ctrl.handleAction(
-                {BrowseFieldActionKind::OpenProperties, border_id, 0u, false, 4542u},
+                TileStackAction{TileStackActionKind::OpenProperties, border_id, 0u, false, 4542u},
                 bfProc()) &&
                 opened_target.has_value() &&
                 opened_target->kind == PropertyTargetKind::Item &&
                 opened_target->instance_id == border_id,
             "Round2: OpenProperties on border item must succeed");
     require(bf_ctrl.handleAction(
-                {BrowseFieldActionKind::Delete, border_id, 0u, false, 4542u},
+                TileStackAction{TileStackActionKind::Delete, border_id, 0u, false, 4542u},
                 bfProc()) &&
                 bf_tile->getItemCount() == 3u,
             "Round2: Delete on border item must remain enabled");
@@ -341,8 +341,8 @@ inline void runAll() {
     // Bottom section actions: Creature & Spawn OpenProperties + undoable Delete
     opened_target.reset();
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::OpenCreatureProperties,
-                 .item_instance_id = creature_id},
+                TileStackAction{.kind = TileStackActionKind::OpenCreatureProperties,
+                                .item_instance_id = creature_id},
                 bfProc()) &&
                 opened_target.has_value() &&
                 opened_target->kind == PropertyTargetKind::Creature &&
@@ -351,8 +351,8 @@ inline void runAll() {
 
     opened_target.reset();
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::OpenSpawnProperties,
-                 .item_instance_id = spawn_id},
+                TileStackAction{.kind = TileStackActionKind::OpenSpawnProperties,
+                                .item_instance_id = spawn_id},
                 bfProc()) &&
                 opened_target.has_value() &&
                 opened_target->kind == PropertyTargetKind::Spawn &&
@@ -360,8 +360,8 @@ inline void runAll() {
             "Round2: OpenSpawnProperties must route Spawn target");
 
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::DeleteCreature,
-                 .item_instance_id = creature_id},
+                TileStackAction{.kind = TileStackActionKind::DeleteCreature,
+                                .item_instance_id = creature_id},
                 bfProc()) &&
                 !bf_tile->hasCreature(),
             "Round2: DeleteCreature must remove creature");
@@ -373,8 +373,8 @@ inline void runAll() {
     require(bf_chunk != nullptr && bf_chunk->getSpawnTiles().size() == 1u,
             "Round2: spawn tile cached before Browse Field delete");
     require(bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::DeleteSpawn,
-                 .item_instance_id = spawn_id},
+                TileStackAction{.kind = TileStackActionKind::DeleteSpawn,
+                                .item_instance_id = spawn_id},
                 bfProc()) &&
                 !bf_tile->hasSpawn() && bf_chunk->getSpawnTiles().empty(),
             "Round2: DeleteSpawn must remove spawn and invalidate chunk spawns");

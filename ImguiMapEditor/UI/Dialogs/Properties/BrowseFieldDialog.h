@@ -1,10 +1,9 @@
 #pragma once
 
 #include "Domain/Position.h"
-#include "UI/Map/MapContextAction.h"
 #include "UI/Widgets/Properties/TileStackView.h"
-#include <cstddef>
 #include <cstdint>
+#include <variant>
 
 namespace MapEditor {
 
@@ -26,37 +25,16 @@ class TechnicalItemRegistry;
 
 namespace UI {
 
-enum class BrowseFieldActionKind : uint8_t {
-  None = 0,
-  OpenProperties,
-  MoveUp,
-  MoveDown,
-  MoveItemToIndex,
-  SelectRaw,
-  SwitchDoor,
-  Rotate,
-  Delete,
-  OpenCreatureProperties,
-  OpenSpawnProperties,
-  DeleteCreature,
-  DeleteSpawn,
-  MapContext,
-  Close,
-};
+struct BrowseFieldCloseAction {};
 
-struct BrowseFieldAction {
-  BrowseFieldActionKind kind = BrowseFieldActionKind::None;
-  uint64_t item_instance_id = 0;
-  size_t stack_index = 0; // Index inside tile->getItems() when !is_ground
-  bool is_ground = false;
-  uint16_t server_id = 0;
-  size_t target_stack_index = 0; // Destination index for MoveItemToIndex
-  MapContextAction context_action{};
+using BrowseFieldAction =
+    std::variant<std::monostate, Properties::TileStackAction,
+                 BrowseFieldCloseAction>;
 
-  [[nodiscard]] bool hasAction() const noexcept {
-    return kind != BrowseFieldActionKind::None;
-  }
-};
+[[nodiscard]] inline bool
+hasBrowseFieldAction(const BrowseFieldAction &action) noexcept {
+  return !std::holds_alternative<std::monostate>(action);
+}
 
 /**
  * Separate non-modal floating "Browse Field" popup mirroring RME Redux's

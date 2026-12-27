@@ -2,19 +2,16 @@
 
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/Texture.h"
-#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
-#include "UI/Utils/BrushIndicatorResolver.h"
-#include "UI/Utils/PreviewUtils.h"
-#include "UI/Widgets/TileIndicatorPainter.h"
+#include "UI/Widgets/Properties/PropertyHeaderWidget.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
-#include <optional>
 #include <string_view>
 
 namespace MapEditor::UI::Properties::TileStackVisuals {
@@ -183,36 +180,12 @@ void drawItemRowIcon(ImDrawList *dl, const Domain::Item &item,
   const float pad = draw_frame ? (box_size >= 24.0f ? 2.0f : 1.0f) : 0.0f;
   const ImVec2 inner_min(icon_min.x + pad, icon_min.y + pad);
   const ImVec2 inner_max(icon_max.x - pad, icon_max.y - pad);
-  const auto indicator =
-      Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
-  if (indicator != Core::TileIndicatorType::None) {
-    drawTileIndicator(dl, indicator, inner_min, inner_max, alpha_scale);
-    return;
-  }
-  if (ctx.sprite_manager && type) {
-    const bool uses_sub =
-        type->isFluidContainer() || type->isSplash() || type->isStackable();
-    const std::optional<uint16_t> sub =
-        uses_sub ? std::optional<uint16_t>(item.getSubtype()) : std::nullopt;
-    if (const auto *tex =
-            Utils::GetItemPreview(*ctx.sprite_manager, type, sub, 0);
-        tex && tex->isValid()) {
-      const Utils::FittedRect fit = Utils::FitSpriteInSlot(
-          inner_min, inner_max,
-          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-      const ImU32 tint = ImGui::ColorConvertFloat4ToU32(
-          ImVec4(1.0f, 1.0f, 1.0f, alpha_scale));
-      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-                   ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
-      return;
-    }
-  }
-  const ImVec2 gsz = ImGui::CalcTextSize(ICON_FA_CUBE);
-  dl->AddText(ImVec2(std::floor(icon_min.x + (box_size - gsz.x) * 0.5f),
-                     std::floor(icon_min.y + (box_size - gsz.y) * 0.5f)),
-              scaleAlphaU32(SC::MutedText(), alpha_scale), ICON_FA_CUBE);
+  renderItemSlotIcon(
+      dl, item, type, inner_min, inner_max,
+      {.client_data = ctx.client_data,
+       .sprite_manager = ctx.sprite_manager,
+       .technical_items = ctx.technical_items},
+      alpha_scale);
 }
 
 void drawPressHoldLiftChrome(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
@@ -289,7 +262,12 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                   params.content_alpha);
 
   const float text_x = icon_x + kIconBoxSize + 8.0f;
-  const std::string name = formatItemName(item, type);
+  std::array<char, 48> name_buf{};
+  const std::string_view name =
+      (type && !type->name.empty())
+          ? std::string_view(type->name)
+          : MapEditor::Utils::formatToStack(name_buf, "Item #{}",
+                                            item.getServerId());
   dl->PushClipRect(ImVec2(text_x, row_min.y), ImVec2(text_max_x, row_max.y),
                    true);
   {
@@ -297,20 +275,23 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                                   Typography::Weight::Bold);
     dl->AddText(ImVec2(text_x, std::floor(row_min.y + 3.0f + params.lift_y)),
                 scaleAlphaU32(SC::HeaderText(), params.content_alpha),
-                name.c_str());
+                name.data(), name.data() + name.size());
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
     const std::string badges = formatItemBadges(item, type, params.is_ground);
-    const std::string meta =
+    std::array<char, 160> meta_buf{};
+    const std::string_view meta =
         badges.empty()
-            ? std::format("SID: {}", item.getServerId())
-            : std::format("SID: {}  {}", item.getServerId(), badges);
+            ? MapEditor::Utils::formatToStack(meta_buf, "SID: {}",
+                                              item.getServerId())
+            : MapEditor::Utils::formatToStack(meta_buf, "SID: {}  {}",
+                                              item.getServerId(), badges);
     const float meta_y = std::floor(
         row_max.y - ImGui::GetTextLineHeight() - 3.0f + params.lift_y);
     dl->AddText(ImVec2(text_x, meta_y),
                 scaleAlphaU32(SC::MutedText(), params.content_alpha),
-                meta.c_str());
+                meta.data(), meta.data() + meta.size());
   }
   dl->PopClipRect();
   dl->PopClipRect();

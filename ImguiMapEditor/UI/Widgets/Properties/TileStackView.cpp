@@ -6,6 +6,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Properties/TileActionService.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/DragDropUtils.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackContextMenu.h"
@@ -47,13 +48,11 @@ makeRowAction(TileStackActionKind kind, const Domain::Item &item,
 
 [[nodiscard]] uint64_t
 queryActiveDragInstanceId(const Domain::Position &tile_pos) noexcept {
-  if (const ImGuiPayload *payload = ImGui::GetDragDropPayload();
-      payload && payload->IsDataType(kTileStackDragPayloadType) &&
-      payload->DataSize == sizeof(TileStackDragPayload)) {
-    const auto *data = static_cast<const TileStackDragPayload *>(payload->Data);
-    if (data->source_tile_pos == tile_pos) {
-      return data->instance_id;
-    }
+  if (const auto *data =
+          Utils::getActiveTypedPayload<TileStackDragPayload>(
+              kTileStackDragPayloadType);
+      data && data->source_tile_pos == tile_pos) {
+    return data->instance_id;
   }
   return 0u;
 }
@@ -426,10 +425,9 @@ void TileStackView::renderRow(
     constexpr ImGuiDragDropFlags kAcceptFlags =
         ImGuiDragDropFlags_AcceptBeforeDelivery |
         ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
-    if (const ImGuiPayload *p =
-            ImGui::AcceptDragDropPayload(kTileStackDragPayloadType, kAcceptFlags);
-        p && p->DataSize == sizeof(TileStackDragPayload)) {
-      const auto *drag = static_cast<const TileStackDragPayload *>(p->Data);
+    bool is_delivery = false;
+    if (const auto *drag = Utils::acceptTypedPayload<TileStackDragPayload>(
+            kTileStackDragPayloadType, kAcceptFlags, &is_delivery)) {
       if (drag->source_tile_pos == ctx.tile_pos) {
         const bool insert_before =
             ImGui::GetMousePos().y < (row_min.y + row_max.y) * 0.5f;
@@ -443,7 +441,7 @@ void TileStackView::renderRow(
               .min_x = row_min.x,
               .max_x = row_max.x,
           };
-          if (p->IsDelivery()) {
+          if (is_delivery) {
             const size_t target_idx = (raw_slot > drag->source_stack_index)
                                           ? (raw_slot - 1u)
                                           : raw_slot;

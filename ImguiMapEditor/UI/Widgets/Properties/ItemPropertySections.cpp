@@ -3,28 +3,24 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
-#include "UI/Utils/BrushIndicatorResolver.h"
-#include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
 #include "UI/Widgets/Properties/CompactItemSummarySections.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
-#include "UI/Widgets/TileIndicatorPainter.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Utils/StackFormat.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
-#include <format>
 #include <imgui.h>
 #include <optional>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
@@ -85,8 +81,9 @@ void renderCountChargesOrFluidSection(
   }
 
   if (caps.has_charges) {
-    const std::string tip = std::format("Item charges (0 = none, 1-{})",
-                                        caps.max_count_or_charges);
+    std::array<char, 64> tip_buf{};
+    const std::string_view tip = MapEditor::Utils::formatToStack(
+        tip_buf, "Item charges (0 = none, 1-{})", caps.max_count_or_charges);
     renderLabeledRow("Charges", label_w, [&]() {
       mergeFieldResult(
           res,
@@ -95,7 +92,7 @@ void renderCountChargesOrFluidSection(
               static_cast<int32_t>(caps.max_count_or_charges), commit_mode,
               {.step = 1,
                .step_fast = 10,
-               .tooltip = tip.c_str(),
+               .tooltip = tip.data(),
                .request_focus =
                    (ctx.initial_focus == ItemInitialFocus::CountOrCharges)}));
     });
@@ -172,37 +169,15 @@ void drawRotateVariantTiles(
                           std::floor(t_min.y + tile_pad));
     const ImVec2 icon_max(std::floor(t_max.x - tile_pad),
                           std::floor(t_max.y - tile_pad));
-    bool drew_sprite = false;
-    const auto indicator = Utils::resolveItemIndicator(
-        var_type, ctx.client_data, ctx.technical_items);
-    if (indicator != Core::TileIndicatorType::None) {
-      drawTileIndicator(dl, indicator, icon_min, icon_max);
-      drew_sprite = true;
-    } else if (ctx.sprite_manager && var_type) {
-      if (const auto *tex = Utils::GetItemPreview(*ctx.sprite_manager, var_type,
-                                                  std::nullopt, 0);
-          tex && tex->isValid()) {
-        const Utils::FittedRect fit = Utils::FitSpriteInSlot(
-            icon_min, icon_max,
-            static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-            static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-        dl->AddImage(
-            static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-            ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-            ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
-        drew_sprite = true;
-      }
-    }
-    if (!drew_sprite) {
-      const ImVec2 gsz = ImGui::CalcTextSize(ICON_FA_CUBE);
-      dl->AddText(ImVec2(std::floor(t_min.x + (tile_sz - gsz.x) * 0.5f),
-                         std::floor(t_min.y + (tile_sz - gsz.y) * 0.5f)),
-                  ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
-                  ICON_FA_CUBE);
-    }
+    renderItemSlotIcon(
+        dl, var_type, std::nullopt, icon_min, icon_max,
+        {.client_data = ctx.client_data,
+         .sprite_manager = ctx.sprite_manager,
+         .technical_items = ctx.technical_items});
 
-    const std::string tip = std::format("ID: {}", variant_id);
-    setPropertyTooltipOnHover(tip);
+    std::array<char, 24> tip_buf{};
+    setPropertyTooltipOnHover(
+        MapEditor::Utils::formatToStack(tip_buf, "ID: {}", variant_id));
     ImGui::PopID();
 
     if (++col >= max_per_row) {
@@ -241,9 +216,12 @@ void renderTierSection(
     PropertyCommitMode commit_mode, float label_w, ItemSectionResult &res) {
   if (caps.classification > 0u) {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const std::string cls =
-        std::format("Forge Classification: {}", caps.classification);
-    ImGui::TextColored(SC::MutedText(), "%s", cls.c_str());
+    std::array<char, 48> cls_buf{};
+    const std::string_view cls = MapEditor::Utils::formatToStack(
+        cls_buf, "Forge Classification: {}", caps.classification);
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+    ImGui::TextUnformatted(cls.data(), cls.data() + cls.size());
+    ImGui::PopStyleColor();
   }
   renderLabeledRow("Tier", label_w, [&]() {
     mergeFieldResult(

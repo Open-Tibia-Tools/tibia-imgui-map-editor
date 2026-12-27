@@ -10,20 +10,21 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ToolbarButtons.h"
+#include "UI/Widgets/Properties/PropertyFormWidgets.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
-#include <format>
 #include <random>
+#include <string_view>
 #include <utility>
 
 namespace MapEditor::UI::OutfitWidgets {
 namespace {
 
-constexpr std::array<const char *, 4> kDirNames = {"North", "East", "South", "West"};
 constexpr std::array<const char *, 4> kPartNames = {"Head", "Primary", "Secondary", "Detail"};
 
 uint8_t &partRef(uint8_t &head, uint8_t &body, uint8_t &legs, uint8_t &feet, int part) noexcept {
@@ -60,7 +61,7 @@ int64_t nowMs() noexcept {
 }
 
 const char *directionName(uint8_t dir) noexcept {
-  return kDirNames[static_cast<size_t>(dir & 3u)];
+  return Properties::kDirectionLabels[static_cast<size_t>(dir & 3u)];
 }
 
 ImVec4 unpackOutfitRgb(uint32_t rgb) noexcept {
@@ -113,7 +114,7 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
 }
 
 bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
-                     const std::string &caption, const std::string &tooltip,
+                     std::string_view caption, std::string_view tooltip,
                      float card_w, float thumb_sz, bool selected,
                      const SlotChromeColors *pre_resolved) {
   const float pad = 4.0f;
@@ -135,11 +136,14 @@ bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
 
   dl->PushClipRect(ImVec2(pos.x + pad, tmax.y), ImVec2(max_p.x - pad, max_p.y), true);
   dl->AddText(ImVec2(pos.x + pad, tmax.y + pad),
-              ImGui::GetColorU32(ImGuiCol_Text), caption.c_str());
+              ImGui::GetColorU32(ImGuiCol_Text),
+              caption.data(), caption.data() + caption.size());
   dl->PopClipRect();
 
   if (hovered && !tooltip.empty()) {
-    ImGui::SetTooltip("%s", tooltip.c_str());
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(tooltip.data(), tooltip.data() + tooltip.size());
+    ImGui::EndTooltip();
   }
   return clicked;
 }
@@ -244,7 +248,12 @@ bool drawColorPalette(uint8_t &head, uint8_t &body, uint8_t &legs, uint8_t &feet
         dl->AddRect(p0, p1, hover_ring, 0.0f, 1.5f);
       }
       if (hov) {
-        ImGui::SetTooltip("%s", std::format("Color #{} (#{:06X})", cid, rgb).c_str());
+        std::array<char, 48> tip_buf{};
+        const std::string_view tip = MapEditor::Utils::formatToStack(
+            tip_buf, "Color #{} (#{:06X})", cid, rgb);
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted(tip.data(), tip.data() + tip.size());
+        ImGui::EndTooltip();
       }
       ImGui::PopID();
     }
@@ -254,13 +263,19 @@ bool drawColorPalette(uint8_t &head, uint8_t &body, uint8_t &legs, uint8_t &feet
   if (opts.show_summary) {
     ImGui::Spacing();
     const uint8_t cur_idx = static_cast<uint8_t>(std::min<int>(active_col, kPaletteColorCount - 1));
-    const std::string summary =
-        std::format("Selected: #{} (#{:06X})", cur_idx, Rendering::getOutfitColorRGB(cur_idx));
+    std::array<char, 48> sum_buf{};
+    const std::string_view summary = MapEditor::Utils::formatToStack(
+        sum_buf, "Selected: #{} (#{:06X})", cur_idx,
+        Rendering::getOutfitColorRGB(cur_idx));
     if (opts.compact) {
       Typography::ScopedFont small_font(Typography::Role::Small);
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", summary.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(summary.data(), summary.data() + summary.size());
+      ImGui::PopStyleColor();
     } else {
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", summary.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(summary.data(), summary.data() + summary.size());
+      ImGui::PopStyleColor();
     }
   }
 

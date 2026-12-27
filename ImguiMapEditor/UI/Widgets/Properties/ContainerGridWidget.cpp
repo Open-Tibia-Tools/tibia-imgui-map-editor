@@ -2,26 +2,24 @@
 
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/ContainerEditSession.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
-#include "UI/Utils/BrushIndicatorResolver.h"
-#include "UI/Utils/PreviewUtils.h"
+#include "UI/Utils/DragDropUtils.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/TileIndicatorPainter.h"
+#include "UI/Widgets/Properties/PropertyHeaderWidget.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <format>
 #include <imgui.h>
 #include <optional>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
@@ -43,44 +41,29 @@ resolveType(const Domain::Item &item, const ContainerGridContext &ctx) noexcept 
   return ctx.client_data ? ctx.client_data->getItemTypeByServerId(item.getServerId()) : nullptr;
 }
 
-[[nodiscard]] std::string formatItemName(const Domain::Item &item, const Domain::ItemType *type) {
-  return (type && !type->name.empty()) ? type->name : std::format("Item #{}", item.getServerId());
+template <size_t N>
+[[nodiscard]] std::string_view
+formatItemNameToStack(std::array<char, N> &buf, const Domain::Item &item,
+                      const Domain::ItemType *type) {
+  if (type && !type->name.empty()) {
+    return type->name;
+  }
+  return MapEditor::Utils::formatToStack(buf, "Item #{}", item.getServerId());
 }
 
-void drawItemIconInRect(ImDrawList *dl, const Domain::Item &item, const Domain::ItemType *type,
-                        ImVec2 icon_min, ImVec2 icon_max, const ContainerGridContext &ctx) {
-  const auto indicator = Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
-  if (indicator != Core::TileIndicatorType::None) {
-    drawTileIndicator(dl, indicator, icon_min, icon_max);
-    return;
-  }
-  if (ctx.sprite_manager && type) {
-    const bool uses_sub = type->isFluidContainer() || type->isSplash() || type->isStackable();
-    const std::optional<uint16_t> sub = uses_sub ? std::optional<uint16_t>(item.getSubtype()) : std::nullopt;
-    if (const auto *tex = Utils::GetItemPreview(*ctx.sprite_manager, type, sub, 0);
-        tex && tex->isValid()) {
-      const Utils::FittedRect fit = Utils::FitSpriteInSlot(
-          icon_min, icon_max, static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-                   ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
-      return;
-    }
-  }
-  const ImVec2 sz = ImGui::CalcTextSize(ICON_FA_CUBE);
-  dl->AddText(ImVec2(std::floor(icon_min.x + (icon_max.x - icon_min.x - sz.x) * 0.5f),
-                     std::floor(icon_min.y + (icon_max.y - icon_min.y - sz.y) * 0.5f)),
-              ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText()), ICON_FA_CUBE);
+[[nodiscard]] ItemSlotIconContext
+makeIconContext(const ContainerGridContext &ctx) noexcept {
+  return {.client_data = ctx.client_data,
+          .sprite_manager = ctx.sprite_manager,
+          .technical_items = ctx.technical_items};
 }
 
 void drawStackCountBadge(ImDrawList *dl, ImVec2 slot_min, ImVec2 slot_max, uint16_t count) {
   Typography::ScopedFont small_f(Typography::Role::Small);
   std::array<char, 16> buf{};
-  const size_t len = static_cast<size_t>(std::format_to_n(buf.data(), buf.size() - 1, "{}", count).out - buf.data());
-  buf[len] = '\0';
+  const std::string_view txt = MapEditor::Utils::formatToStack(buf, "{}", count);
 
-  const ImVec2 tsz = ImGui::CalcTextSize(buf.data(), buf.data() + len);
+  const ImVec2 tsz = ImGui::CalcTextSize(txt.data(), txt.data() + txt.size());
   const ImVec2 p_max(slot_max.x - 1.0f, slot_max.y - 1.0f);
   const ImVec2 p_min(std::max(slot_min.x + 1.0f, p_max.x - tsz.x - 4.0f),
                      std::max(slot_min.y + 1.0f, p_max.y - tsz.y - 1.0f));
@@ -88,7 +71,8 @@ void drawStackCountBadge(ImDrawList *dl, ImVec2 slot_min, ImVec2 slot_max, uint1
   bg.w = 0.82f;
   dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(bg), 2.0f);
   dl->AddText(ImVec2(std::floor(p_min.x + 2.0f), std::floor(p_min.y)),
-              ImGui::ColorConvertFloat4ToU32(SemanticColors::TextPrimary()), buf.data(), buf.data() + len);
+              ImGui::ColorConvertFloat4ToU32(SemanticColors::TextPrimary()),
+              txt.data(), txt.data() + txt.size());
 }
 
 void drawNestedContainerCornerMark(ImDrawList *dl, ImVec2 slot_max, float slot_min_y, bool large) {
@@ -107,32 +91,42 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
   constexpr float kMiniIcon = 16.0f;
   const float ix = hdr_min.x + 6.0f;
   const float iy = std::floor(hdr_min.y + (hdr_h - kMiniIcon) * 0.5f);
-  drawItemIconInRect(dl, container, type, ImVec2(ix, iy), ImVec2(ix + kMiniIcon, iy + kMiniIcon), ctx);
+  renderItemSlotIcon(dl, container, type, ImVec2(ix, iy),
+                     ImVec2(ix + kMiniIcon, iy + kMiniIcon),
+                     makeIconContext(ctx));
 
   float cx = ix + kMiniIcon + 6.0f;
   {
     Typography::ScopedFont f(Typography::Role::Body,
                              opts.is_container_active ? Typography::Weight::Bold : Typography::Weight::Regular);
-    const std::string name = formatItemName(container, type);
-    const ImVec2 nsz = ImGui::CalcTextSize(name.c_str());
+    std::array<char, 48> name_buf{};
+    const std::string_view name = formatItemNameToStack(name_buf, container, type);
+    const ImVec2 nsz = ImGui::CalcTextSize(name.data(), name.data() + name.size());
     dl->AddText(ImVec2(cx, std::floor(hdr_min.y + (hdr_h - nsz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(SemanticColors::HeaderText()), name.c_str());
+                ImGui::ColorConvertFloat4ToU32(SemanticColors::HeaderText()),
+                name.data(), name.data() + name.size());
     cx += nsz.x + 6.0f;
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
     if (opts.parent_slot_index.has_value()) {
-      const std::string tag = std::format("[Slot {}]", *opts.parent_slot_index + 1u);
-      const ImVec2 tsz = ImGui::CalcTextSize(tag.c_str());
+      std::array<char, 32> tag_buf{};
+      const std::string_view tag =
+          MapEditor::Utils::formatToStack(tag_buf, "[Slot {}]", *opts.parent_slot_index + 1u);
+      const ImVec2 tsz = ImGui::CalcTextSize(tag.data(), tag.data() + tag.size());
       dl->AddText(ImVec2(cx, std::floor(hdr_min.y + (hdr_h - tsz.y) * 0.5f)),
-                  ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText()), tag.c_str());
+                  ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText()),
+                  tag.data(), tag.data() + tag.size());
       cx += tsz.x + 6.0f;
     }
-    const std::string cap = std::format("{}/{}", used, capacity);
-    const ImVec2 csz = ImGui::CalcTextSize(cap.c_str());
+    std::array<char, 32> cap_buf{};
+    const std::string_view cap =
+        MapEditor::Utils::formatToStack(cap_buf, "{}/{}", used, capacity);
+    const ImVec2 csz = ImGui::CalcTextSize(cap.data(), cap.data() + cap.size());
     const ImVec4 col = (used >= capacity && capacity > 0u) ? SemanticColors::WarningText() : SemanticColors::MutedText();
     dl->AddText(ImVec2(cx, std::floor(hdr_min.y + (hdr_h - csz.y) * 0.5f)),
-                ImGui::ColorConvertFloat4ToU32(col), cap.c_str());
+                ImGui::ColorConvertFloat4ToU32(col),
+                cap.data(), cap.data() + cap.size());
   }
   dl->PopClipRect();
 }
@@ -184,9 +178,9 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
                            ImGuiHoveredFlags_DelayNormal);
 
   if (opts.allow_drag_drop && ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
-      const auto *drag = static_cast<const ContainerDragPayload *>(p->Data);
-      if (drag && drag->open_panel_index != opts.panel_index) {
+    if (const auto *drag = Utils::acceptTypedPayload<ContainerDragPayload>(
+            resolveDragPayloadType(opts.dockable_mode))) {
+      if (drag->open_panel_index != opts.panel_index) {
         action = {.kind = ContainerGridActionKind::MoveSlot,
                   .panel_index = opts.panel_index,
                   .slot_index = static_cast<uint32_t>(used),
@@ -262,8 +256,10 @@ void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz
                        &slot_colors);
 
   if (slot_item) {
-    drawItemIconInRect(dl, *slot_item, slot_type, ImVec2(s_min.x + kSlotPad, s_min.y + kSlotPad),
-                       ImVec2(s_max.x - kSlotPad, s_max.y - kSlotPad), ctx);
+    renderItemSlotIcon(dl, *slot_item, slot_type,
+                       ImVec2(s_min.x + kSlotPad, s_min.y + kSlotPad),
+                       ImVec2(s_max.x - kSlotPad, s_max.y - kSlotPad),
+                       makeIconContext(ctx));
     if (slot_type && slot_type->isStackable() && slot_item->getCount() > 1u) {
       drawStackCountBadge(dl, s_min, s_max, slot_item->getCount());
     }
@@ -272,13 +268,22 @@ void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz
 
   if (hovered) {
     if (slot_item) {
-      std::string tip = std::format("{} (ID: {})", formatItemName(*slot_item, slot_type), slot_item->getServerId());
-      if (slot_type && slot_type->isStackable() && slot_item->getCount() > 1u) {
-        tip += std::format(" x{}", slot_item->getCount());
-      }
-      if (is_child_cont) tip += "\nClick to open nested container";
+      std::array<char, 48> name_buf{};
+      const std::string_view item_name = formatItemNameToStack(name_buf, *slot_item, slot_type);
+      const bool show_count = slot_type && slot_type->isStackable() && slot_item->getCount() > 1u;
+      std::array<char, 256> tip_buf{};
+      const std::string_view tip =
+          show_count
+              ? MapEditor::Utils::formatToStack(
+                    tip_buf, "{} (ID: {}) x{}{}", item_name,
+                    slot_item->getServerId(), slot_item->getCount(),
+                    is_child_cont ? "\nClick to open nested container" : "")
+              : MapEditor::Utils::formatToStack(
+                    tip_buf, "{} (ID: {}){}", item_name,
+                    slot_item->getServerId(),
+                    is_child_cont ? "\nClick to open nested container" : "");
       ImGui::BeginTooltip();
-      ImGui::TextUnformatted(tip.c_str());
+      ImGui::TextUnformatted(tip.data(), tip.data() + tip.size());
       ImGui::EndTooltip();
     } else {
       Utils::SetTooltipOnHover("Empty Slot - Click to add item");
@@ -316,14 +321,18 @@ void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz
       ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
     const ContainerDragPayload payload{opts.panel_index, static_cast<uint32_t>(slot_idx)};
     ImGui::SetDragDropPayload(resolveDragPayloadType(opts.dockable_mode), &payload, sizeof(payload));
-    const std::string lbl = formatItemName(*slot_item, slot_type);
-    ImGui::Text("%s (#%u)", lbl.c_str(), static_cast<unsigned>(slot_item->getServerId()));
+    std::array<char, 48> name_buf{};
+    std::array<char, 160> drag_buf{};
+    const std::string_view drag_lbl = MapEditor::Utils::formatToStack(
+        drag_buf, "{} (#{})", formatItemNameToStack(name_buf, *slot_item, slot_type),
+        slot_item->getServerId());
+    ImGui::TextUnformatted(drag_lbl.data(), drag_lbl.data() + drag_lbl.size());
     ImGui::EndDragDropSource();
   }
   if (opts.allow_drag_drop && ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
-      const auto *drag = static_cast<const ContainerDragPayload *>(p->Data);
-      if (drag && !(drag->open_panel_index == opts.panel_index && drag->slot_index == static_cast<uint32_t>(slot_idx))) {
+    if (const auto *drag = Utils::acceptTypedPayload<ContainerDragPayload>(
+            resolveDragPayloadType(opts.dockable_mode))) {
+      if (!(drag->open_panel_index == opts.panel_index && drag->slot_index == static_cast<uint32_t>(slot_idx))) {
         const bool drop_into = (slot_item && is_child_cont);
         action = {.kind = drop_into ? ContainerGridActionKind::DropIntoContainerSlot
                                     : ContainerGridActionKind::MoveSlot,
@@ -407,15 +416,13 @@ ContainerGridAction renderContainerGrid(const Domain::Item &container,
   ImGui::EndGroup();
 
   if (opts.allow_drag_drop && !any_slot_hovered && !action.hasAction() && ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
-      const auto *drag = static_cast<const ContainerDragPayload *>(p->Data);
-      if (drag) {
-        action = {.kind = ContainerGridActionKind::MoveSlot,
-                  .panel_index = opts.panel_index,
-                  .slot_index = static_cast<uint32_t>(used),
-                  .src_panel_index = drag->open_panel_index,
-                  .src_slot_index = drag->slot_index};
-      }
+    if (const auto *drag = Utils::acceptTypedPayload<ContainerDragPayload>(
+            resolveDragPayloadType(opts.dockable_mode))) {
+      action = {.kind = ContainerGridActionKind::MoveSlot,
+                .panel_index = opts.panel_index,
+                .slot_index = static_cast<uint32_t>(used),
+                .src_panel_index = drag->open_panel_index,
+                .src_slot_index = drag->slot_index};
     }
     ImGui::EndDragDropTarget();
   }

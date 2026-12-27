@@ -9,19 +9,19 @@
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
+#include "UI/Widgets/Properties/PropertyFormWidgets.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
-#include <format>
 #include <imgui.h>
 #include <limits>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI {
 namespace {
 
 constexpr const char *kPodiumPickerPopupId = "##PodiumOutfitPickerPopup";
-constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East", "South", "West"};
 
 [[nodiscard]] Domain::Outfit makePodiumOutfit(const Domain::PodiumData &podium,
                                               bool honor_flags) noexcept {
@@ -159,13 +159,21 @@ bool OutfitPickerWidget::renderStandardLeftColumn(
   ImGui::Separator();
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    ImGui::TextColored(SemanticColors::MutedText(), "%s", std::format("LookType: {}", outfit.lookType).c_str());
+    std::array<char, 40> look_buf{};
+    const std::string_view look_lbl = MapEditor::Utils::formatToStack(
+        look_buf, "LookType: {}", outfit.lookType);
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+    ImGui::TextUnformatted(look_lbl.data(), look_lbl.data() + look_lbl.size());
+    ImGui::PopStyleColor();
     if (outfit.lookMount != 0) {
       const auto *md = ctx.client_data ? ctx.client_data->getMountByClientId(outfit.lookMount) : nullptr;
-      const std::string mount_lbl = (md && !md->name.empty())
-          ? std::format("Mount: {} (#{})", md->name, outfit.lookMount)
-          : std::format("Mount: #{}", outfit.lookMount);
-      ImGui::TextWrapped("%s", mount_lbl.c_str());
+      std::array<char, 128> mount_buf{};
+      const std::string_view mount_lbl = (md && !md->name.empty())
+          ? MapEditor::Utils::formatToStack(mount_buf, "Mount: {} (#{})",
+                                            md->name, outfit.lookMount)
+          : MapEditor::Utils::formatToStack(mount_buf, "Mount: #{}",
+                                            outfit.lookMount);
+      ImGui::TextWrapped("%s", mount_lbl.data());
     } else {
       ImGui::TextColored(SemanticColors::MutedText(), "Mount: None");
     }
@@ -482,7 +490,8 @@ bool OutfitPickerWidget::renderPodiumIdRow(const char *label,
   int val = static_cast<int>(id_value);
   ImGui::SetNextItemWidth(input_w);
   const int step = show_browse_btn ? 1 : 0;
-  if (ImGui::InputInt("##IdInput", &val, step, step * 10)) {
+  const bool edited = ImGui::InputInt("##IdInput", &val, step, step * 10);
+  if (edited && !Properties::isMouseWheelGuardedOnLastItem()) {
     const auto clamped = static_cast<uint16_t>(
         std::clamp(val, 0, static_cast<int>(std::numeric_limits<uint16_t>::max())));
     if (clamped != id_value) {
@@ -511,11 +520,14 @@ bool OutfitPickerWidget::renderPodiumIdRow(const char *label,
     changed = true;
   }
 
-  const std::string entry_name = browser_.lookupName(id_value, is_mount);
+  const std::string_view entry_name = browser_.lookupName(id_value, is_mount);
   if (!entry_name.empty()) {
     Typography::ScopedFont small_font(Typography::Role::Small);
     ImGui::SetCursorPosX(row_start_x + label_w);
-    ImGui::TextColored(SemanticColors::MutedText(), "%s", entry_name.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+    ImGui::TextUnformatted(entry_name.data(),
+                           entry_name.data() + entry_name.size());
+    ImGui::PopStyleColor();
   }
   ImGui::PopID();
   return changed;
@@ -545,15 +557,14 @@ bool OutfitPickerWidget::renderPodiumControls(
       changed |= ImGui::Checkbox("Show Platform", &podium.show_platform);
     }
 
-    int dir_val = static_cast<int>(podium.direction & 3u);
+    int32_t dir_val = static_cast<int32_t>(podium.direction & 3u);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Direction");
     ImGui::SameLine();
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_start_x + label_w));
-    ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x));
-    if (ImGui::Combo("##PodDirCombo", &dir_val, kDirectionLabels.data(),
-                     static_cast<int>(kDirectionLabels.size()))) {
-      podium.direction = static_cast<uint8_t>(std::clamp(dir_val, 0, 3));
+    const float dir_w = std::max(100.0f, ImGui::GetContentRegionAvail().x);
+    if (Properties::inputDirectionCombo("##PodDirCombo", dir_val, dir_w)) {
+      podium.direction = static_cast<uint8_t>(std::clamp<int32_t>(dir_val, 0, 3));
       changed = true;
     }
   }

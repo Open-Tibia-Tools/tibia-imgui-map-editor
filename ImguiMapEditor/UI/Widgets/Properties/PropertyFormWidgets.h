@@ -3,6 +3,7 @@
 #include "Core/Config.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
+#include <array>
 #include <cstdint>
 #include <imgui.h>
 #include <optional>
@@ -17,6 +18,9 @@ class ChunkedMap;
 } // namespace Domain
 
 namespace UI::Properties {
+
+inline constexpr std::array<const char *, 4> kDirectionLabels = {
+    "North", "East", "South", "West"};
 
 enum class PropertyCommitMode : uint8_t {
   Buffered = 0,       // Modal dialogs: update buffer live, clamp on deactivate/step

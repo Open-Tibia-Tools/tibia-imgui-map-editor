@@ -3,7 +3,7 @@
 #include "Domain/Outfit.h"
 #include <cstdint>
 #include <imgui.h>
-#include <string>
+#include <string_view>
 
 namespace MapEditor {
 
@@ -45,8 +45,8 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
                        const char *empty_label = "No Preview");
 
 [[nodiscard]] bool drawBrowserCard(
-    const char *id, const Rendering::Texture *tex, const std::string &caption,
-    const std::string &tooltip, float card_w, float thumb_sz, bool selected,
+    const char *id, const Rendering::Texture *tex, std::string_view caption,
+    std::string_view tooltip, float card_w, float thumb_sz, bool selected,
     const SlotChromeColors *pre_resolved = nullptr);
 
 [[nodiscard]] float calcOutfitPartRowMinWidth() noexcept;

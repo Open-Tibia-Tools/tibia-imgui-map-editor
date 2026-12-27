@@ -11,14 +11,15 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/EntityBrushResolver.h"
 #include "Services/Properties/TileActionService.h"
+#include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/Properties/TileStackBrushResolver.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <format>
@@ -137,6 +138,45 @@ makeTextureIcon(const Rendering::Texture *tex,
   return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
 }
 
+struct BrushGroupUiMeta {
+  const char *label = nullptr;
+  const char *icon = nullptr;
+};
+
+[[nodiscard]] constexpr BrushGroupUiMeta
+resolveBrushGroupUiMeta(BrushPickMode mode) noexcept {
+  switch (mode) {
+  case BrushPickMode::Ground:
+    return {"Select Ground Brush", ICON_FA_LAYER_GROUP};
+  case BrushPickMode::Wall:
+    return {"Select Wall Brush", ICON_FA_DUNGEON};
+  case BrushPickMode::WallDecoration:
+    return {"Select Wall Decoration", ICON_FA_PAINT_ROLLER};
+  case BrushPickMode::Doodad:
+    return {"Select Doodad Brush", ICON_FA_TREE};
+  case BrushPickMode::Carpet:
+    return {"Select Carpet Brush", ICON_FA_RUG};
+  case BrushPickMode::Table:
+    return {"Select Table Brush", ICON_FA_TABLE};
+  case BrushPickMode::Border:
+    return {"Select Border Brush", ICON_FA_BORDER_ALL};
+  case BrushPickMode::Door:
+    return {"Select Door Brush", ICON_FA_DOOR_CLOSED};
+  default:
+    return {nullptr, nullptr};
+  }
+}
+
+[[nodiscard]] std::string formatBrushCandidateLabel(
+    const ResolvedBrushSelection &sel, const BrushRegistry *reg,
+    const Services::ClientDataService *client_data) {
+  if (sel.brush) {
+    const auto meta = UI::resolveBrushDisplayMeta(sel.brush, reg, client_data);
+    return meta.displayName.empty() ? sel.brush->getName() : meta.displayName;
+  }
+  return sel.displayName;
+}
+
 void renderBrushGroupsSection(const Domain::Item &item, size_t stack_index,
                               bool is_ground, uint16_t sid,
                               const BrushRegistry *reg,
@@ -144,33 +184,36 @@ void renderBrushGroupsSection(const Domain::Item &item, size_t stack_index,
                               ImGuiID &pressed_submenu_header_id,
                               TileStackAction &action) {
   if (!ctx.tile) return;
-  const auto groups = resolveItemBrushGroups(
-      *ctx.tile, item, is_ground, reg, ctx.brush_controller, ctx.client_data);
+  const auto groups =
+      Services::Properties::EntityBrushResolver::resolveItemBrushGroups(
+          *ctx.tile, item, is_ground, reg, ctx.brush_controller, false);
   for (const auto &group : groups) {
-    if (group.candidates.size() == 1u) {
+    const auto ui = resolveBrushGroupUiMeta(group.mode);
+    if (!ui.label || group.empty()) continue;
+
+    if (group.size() == 1u) {
       const auto &only = group.candidates.front();
       const auto icon = resolveSelectionIcon(
-          only.selection, group.icon, ctx.client_data, ctx.sprite_manager,
+          only, ui.icon, ctx.client_data, ctx.sprite_manager,
           ctx.technical_items);
-      if (Utils::menuItemWithIcon(group.label, icon)) {
+      if (Utils::menuItemWithIcon(ui.label, icon)) {
         action = makeContextAction(
-            ContextActions::SelectBrushCandidateAction{
-                .selection = only.selection},
+            ContextActions::SelectBrushCandidateAction{.selection = only},
             item.getInstanceId(), stack_index, is_ground, sid);
       }
       continue;
     }
 
-    const auto &primary = group.candidates.front();
+    const size_t primary_idx = group.resolvedPrimaryIndex();
+    const auto &primary = group.candidates[primary_idx];
     const auto hdr_icon = resolveSelectionIcon(
-        primary.selection, group.icon, ctx.client_data, ctx.sprite_manager,
+        primary, ui.icon, ctx.client_data, ctx.sprite_manager,
         ctx.technical_items);
     const auto res = Utils::beginClickableMenuWithIcon(
-        group.label, hdr_icon, pressed_submenu_header_id);
+        ui.label, hdr_icon, pressed_submenu_header_id);
     if (res.headerClicked) {
       action = makeContextAction(
-          ContextActions::SelectBrushCandidateAction{
-              .selection = primary.selection},
+          ContextActions::SelectBrushCandidateAction{.selection = primary},
           item.getInstanceId(), stack_index, is_ground, sid);
       ImGui::CloseCurrentPopup();
       if (res.menuOpen) ImGui::EndMenu();
@@ -179,14 +222,15 @@ void renderBrushGroupsSection(const Domain::Item &item, size_t stack_index,
         const auto &cand = group.candidates[idx];
         ImGui::PushID(static_cast<int>(idx));
         const auto c_icon = resolveSelectionIcon(
-            cand.selection, group.icon, ctx.client_data, ctx.sprite_manager,
+            cand, ui.icon, ctx.client_data, ctx.sprite_manager,
             ctx.technical_items);
-        const char *lbl = cand.display_name.empty() ? "(unnamed)"
-                                                    : cand.display_name.c_str();
-        if (Utils::menuItemWithIcon(lbl, c_icon, nullptr, idx == 0u)) {
+        const std::string display_name =
+            formatBrushCandidateLabel(cand, reg, ctx.client_data);
+        const char *lbl =
+            display_name.empty() ? "(unnamed)" : display_name.c_str();
+        if (Utils::menuItemWithIcon(lbl, c_icon, nullptr, idx == primary_idx)) {
           action = makeContextAction(
-              ContextActions::SelectBrushCandidateAction{
-                  .selection = cand.selection},
+              ContextActions::SelectBrushCandidateAction{.selection = cand},
               item.getInstanceId(), stack_index, is_ground, sid);
         }
         ImGui::PopID();
@@ -237,8 +281,8 @@ void renderItemRowContextMenu(const Domain::Item &item,
                      .has_changes;
   const auto door_state =
       can_switch_door
-          ? queryItemDoorOpenState(ctx.tile, item, ctx.brush_controller, reg,
-                                   ctx.tile_pos)
+          ? Services::Properties::EntityBrushResolver::queryItemDoorOpenState(
+                ctx.tile, item, reg, ctx.brush_controller, ctx.tile_pos)
           : std::nullopt;
   const Domain::Position *dest = item.getTeleportDestination();
   const bool has_valid_dest = (dest != nullptr && dest->isValid());
@@ -403,9 +447,11 @@ void renderCreatureContextMenu(const Domain::Creature &creature,
   }
 
   const auto brush_sel =
-      ctx.tile ? resolveCreatureBrushSelection(*ctx.tile, creature, ctx.brushes,
-                                               ctx.brush_controller)
-               : std::nullopt;
+      ctx.tile
+          ? Services::Properties::EntityBrushResolver::
+                resolveCreatureBrushSelection(*ctx.tile, creature, ctx.brushes,
+                                              ctx.brush_controller)
+          : std::nullopt;
   const auto brush_icon =
       brush_sel.has_value()
           ? resolveSelectionIcon(*brush_sel, ICON_FA_DRAGON, ctx.client_data,
@@ -470,8 +516,9 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
 
   const auto brush_sel =
       ctx.tile
-          ? resolveSpawnBrushSelection(*ctx.tile, ctx.brushes,
-                                       ctx.brush_controller)
+          ? Services::Properties::EntityBrushResolver::
+                resolveSpawnBrushSelection(*ctx.tile, ctx.brushes,
+                                           ctx.brush_controller)
           : std::nullopt;
   const auto spawn_icon = Utils::MenuVisualIcon::fromIndicator(
       Core::TileIndicatorType::Spawn, ICON_FA_CROSSHAIRS);

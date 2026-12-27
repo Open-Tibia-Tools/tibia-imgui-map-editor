@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor::Services {
@@ -30,7 +31,8 @@ public:
   [[nodiscard]] uint16_t firstMountId() const noexcept {
     return mounts_.empty() ? uint16_t{0} : mounts_.front().id;
   }
-  [[nodiscard]] std::string lookupName(uint16_t id, bool is_mount) const;
+  [[nodiscard]] std::string_view lookupName(uint16_t id,
+                                            bool is_mount) const noexcept;
 
   void renderSearchBar(const char *id_scope = "CatalogSearch");
 

@@ -17,13 +17,14 @@
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "Utils/PositionParser.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
-#include <format>
 #include <imgui.h>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
@@ -219,12 +220,17 @@ void renderCompactPodiumSummary(
     {
       Typography::ScopedFont small_f(Typography::Role::Small);
       if (has_outfit) {
-        const std::string line =
+        std::array<char, 48> line_buf{};
+        const std::string_view line =
             data.look_mount > 0u
-                ? std::format("Look {} | Mount {}", data.look_type,
-                              data.look_mount)
-                : std::format("Look {}", data.look_type);
-        ImGui::TextColored(SC::HeaderText(), "%s", line.c_str());
+                ? MapEditor::Utils::formatToStack(line_buf, "Look {} | Mount {}",
+                                                  data.look_type,
+                                                  data.look_mount)
+                : MapEditor::Utils::formatToStack(line_buf, "Look {}",
+                                                  data.look_type);
+        ImGui::PushStyleColor(ImGuiCol_Text, SC::HeaderText());
+        ImGui::TextUnformatted(line.data(), line.data() + line.size());
+        ImGui::PopStyleColor();
         ImGui::TextColored(SC::MutedText(), "%s",
                            OutfitWidgets::directionName(data.direction));
       } else {
@@ -247,7 +253,9 @@ void renderCompactContainerSummary(
           ? caps.container_volume
           : Services::Properties::ContainerEditSession::resolveContainerCapacity(
                 item, store);
-  const std::string count_txt = std::format("{}/{}", children.size(), cap);
+  std::array<char, 32> count_buf{};
+  const std::string_view count_txt =
+      MapEditor::Utils::formatToStack(count_buf, "{}/{}", children.size(), cap);
 
   if (ctx.sprite_manager) {
     ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
@@ -269,7 +277,9 @@ void renderCompactContainerSummary(
     float count_w = 0.0f;
     {
       Typography::ScopedFont small_f(Typography::Role::Small);
-      count_w = ImGui::CalcTextSize(count_txt.c_str()).x;
+      count_w = ImGui::CalcTextSize(count_txt.data(),
+                                    count_txt.data() + count_txt.size())
+                    .x;
     }
 
     const float avail_w = ImGui::GetContentRegionAvail().x;
@@ -288,9 +298,13 @@ void renderCompactContainerSummary(
     size_t show_count = std::min(children.size(), max_fit);
     if (children.size() > show_count && show_count > 1u) {
       Typography::ScopedFont small_f(Typography::Role::Small);
-      const std::string more_probe =
-          std::format("+{}", children.size() - show_count);
-      const float more_w = ImGui::CalcTextSize(more_probe.c_str()).x;
+      std::array<char, 24> probe_buf{};
+      const std::string_view more_probe = MapEditor::Utils::formatToStack(
+          probe_buf, "+{}", children.size() - show_count);
+      const float more_w =
+          ImGui::CalcTextSize(more_probe.data(),
+                              more_probe.data() + more_probe.size())
+              .x;
       const float used_w =
           static_cast<float>(show_count) * (kThumbSz + kGap) + kThumbSz +
           kGap + more_w;
@@ -335,14 +349,25 @@ void renderCompactContainerSummary(
             dl, *child, ctype, ImVec2(t_min.x + 2.0f, t_min.y + 2.0f), icon_ctx,
             1.0f, kThumbSz - 4.0f, false);
 
-        const std::string cname =
-            TileStackVisuals::formatItemName(*child, ctype);
-        const std::string tip =
-            (ctype && ctype->isStackable() && child->getCount() > 1u)
-                ? std::format("{} x{} (click to open in Properties)", cname,
-                              child->getCount())
-                : std::format("{} (click to open in Properties)", cname);
-        setPropertyTooltipOnHover(tip);
+        if (isLastItemHoveredByMouse()) {
+          std::array<char, 48> name_buf{};
+          const std::string_view cname =
+              (ctype && !ctype->name.empty())
+                  ? std::string_view(ctype->name)
+                  : MapEditor::Utils::formatToStack(name_buf, "Item #{}",
+                                                    child->getServerId());
+          std::array<char, 192> tip_buf{};
+          const std::string_view tip =
+              (ctype && ctype->isStackable() && child->getCount() > 1u)
+                  ? MapEditor::Utils::formatToStack(
+                        tip_buf, "{} x{} (click to open in Properties)", cname,
+                        child->getCount())
+                  : MapEditor::Utils::formatToStack(
+                        tip_buf, "{} (click to open in Properties)", cname);
+          ImGui::BeginTooltip();
+          ImGui::TextUnformatted(tip.data(), tip.data() + tip.size());
+          ImGui::EndTooltip();
+        }
         ImGui::PopID();
       }
       ImGui::PopID();
@@ -392,14 +417,19 @@ void renderCompactContainerSummary(
       const size_t extra = children.size() - show_count;
       ImGui::SameLine(0.0f, kGap);
       Typography::ScopedFont small_f(Typography::Role::Small);
-      const std::string more = std::format("+{}", extra);
-      const float more_w = ImGui::CalcTextSize(more.c_str()).x;
+      std::array<char, 24> more_buf{};
+      const std::string_view more =
+          MapEditor::Utils::formatToStack(more_buf, "+{}", extra);
+      const float more_w =
+          ImGui::CalcTextSize(more.data(), more.data() + more.size()).x;
       const float cur_x = ImGui::GetCursorPosX();
       if (cur_x + more_w + 6.0f < row_start_x + avail_w - count_w) {
         ImGui::SetCursorPosY(
             row_y +
             std::floor((kThumbSz - ImGui::GetTextLineHeight()) * 0.5f));
-        ImGui::TextColored(SC::MutedText(), "%s", more.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+        ImGui::TextUnformatted(more.data(), more.data() + more.size());
+        ImGui::PopStyleColor();
       }
     }
 
@@ -414,7 +444,10 @@ void renderCompactContainerSummary(
           row_y +
           std::max(0.0f,
                    std::floor((kThumbSz - ImGui::GetTextLineHeight()) * 0.5f)));
-      ImGui::TextColored(SC::MutedText(), "%s", count_txt.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+      ImGui::TextUnformatted(count_txt.data(),
+                             count_txt.data() + count_txt.size());
+      ImGui::PopStyleColor();
     }
   });
 }

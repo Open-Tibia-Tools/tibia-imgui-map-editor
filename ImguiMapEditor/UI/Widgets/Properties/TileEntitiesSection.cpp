@@ -16,13 +16,15 @@
 #include "UI/Widgets/Properties/TileStackContextMenu.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
-#include <format>
 #include <imgui.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor::UI::Properties::TileEntitiesSection {
@@ -198,12 +200,15 @@ void renderCreatureRow(const Domain::Creature &creature,
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
-    const std::string meta = std::format(
-        "{} - {}s", creature.is_npc ? "NPC" : "Monster", creature.spawn_time);
+    std::array<char, 48> meta_buf{};
+    const std::string_view meta = MapEditor::Utils::formatToStack(
+        meta_buf, "{} - {}s", creature.is_npc ? "NPC" : "Monster",
+        creature.spawn_time);
     const float meta_y =
         std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f);
     dl->AddText(ImVec2(text_x, meta_y),
-                ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                meta.data(), meta.data() + meta.size());
   }
   dl->PopClipRect();
   ImGui::PopID();
@@ -292,23 +297,27 @@ void renderSpawnRow(const Domain::Spawn &spawn,
         ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
     const bool show_split_npc =
         split_mode && spawn.npc_radius > 0 && spawn.npc_radius != spawn.radius;
-    const std::string meta =
+    std::array<char, 64> meta_buf{};
+    const std::string_view meta =
         show_split_npc
-            ? std::format("Radius: {} ({}x{}) | NPC r={}", r, side, side,
-                          spawn.npc_radius)
-            : std::format("Radius: {} ({}x{})", r, side, side);
+            ? MapEditor::Utils::formatToStack(
+                  meta_buf, "Radius: {} ({}x{}) | NPC r={}", r, side, side,
+                  spawn.npc_radius)
+            : MapEditor::Utils::formatToStack(meta_buf, "Radius: {} ({}x{})", r,
+                                              side, side);
     const float meta_y =
         std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f);
     dl->AddText(ImVec2(text_x, meta_y),
-                ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                meta.data(), meta.data() + meta.size());
   }
   dl->PopClipRect();
   ImGui::PopID();
 }
 
 void renderMarkerRow(Core::TileIndicatorType indicator,
-                     const std::string &title, const std::string &sublabel,
-                     const std::string &tooltip,
+                     std::string_view title, std::string_view sublabel,
+                     std::string_view tooltip,
                      const char *name_toast_subject,
                      const std::string &copy_name,
                      const Domain::Position &tile_pos,
@@ -353,7 +362,7 @@ void renderMarkerRow(Core::TileIndicatorType indicator,
                                   Typography::Weight::Bold);
     dl->AddText(ImVec2(text_x, std::floor(row_min.y + 3.0f)),
                 ImGui::ColorConvertFloat4ToU32(SC::HeaderText()),
-                title.c_str());
+                title.data(), title.data() + title.size());
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
@@ -361,7 +370,7 @@ void renderMarkerRow(Core::TileIndicatorType indicator,
         std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f);
     dl->AddText(ImVec2(text_x, sub_y),
                 ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
-                sublabel.c_str());
+                sublabel.data(), sublabel.data() + sublabel.size());
   }
   dl->PopClipRect();
 }
@@ -380,9 +389,10 @@ void renderMarkerRowsList(const CollectedMarkers &markers,
   for (size_t i = 0; i < markers.waypoints.size(); ++i) {
     const auto *wp = markers.waypoints[i];
     ImGui::PushID(static_cast<int>(i));
-    const std::string tip = std::format(
-        "Waypoint '{}' at ({}, {}, {}) (Right-click to copy)", wp->name,
-        wp->position.x, wp->position.y, wp->position.z);
+    std::array<char, 192> tip_buf{};
+    const std::string_view tip = MapEditor::Utils::formatToStack(
+        tip_buf, "Waypoint '{}' at ({}, {}, {}) (Right-click to copy)",
+        wp->name, wp->position.x, wp->position.y, wp->position.z);
     renderMarkerRow(Core::TileIndicatorType::Waypoint, wp->name, "Waypoint",
                     tip, "Waypoint", wp->name, ctx.tile_pos, opts, slot_colors,
                     action);
@@ -391,9 +401,12 @@ void renderMarkerRowsList(const CollectedMarkers &markers,
   for (size_t i = 0; i < markers.towns.size(); ++i) {
     const auto *town = markers.towns[i];
     ImGui::PushID(static_cast<int>(10000u + i));
-    const std::string title = std::format("{} (#{})", town->name, town->id);
-    const std::string tip = std::format(
-        "Town '{}' (#{}) temple at ({}, {}, {}) (Right-click to copy)",
+    std::array<char, 128> title_buf{};
+    const std::string_view title = MapEditor::Utils::formatToStack(
+        title_buf, "{} (#{})", town->name, town->id);
+    std::array<char, 192> tip_buf{};
+    const std::string_view tip = MapEditor::Utils::formatToStack(
+        tip_buf, "Town '{}' (#{}) temple at ({}, {}, {}) (Right-click to copy)",
         town->name, town->id, town->temple_position.x, town->temple_position.y,
         town->temple_position.z);
     renderMarkerRow(Core::TileIndicatorType::TownTemple, title, "Town Temple",
@@ -456,13 +469,18 @@ void renderSection(const TileStackRenderContext &ctx,
   if (total > 0u) {
     ImGui::SameLine();
     Typography::ScopedFont small_f(Typography::Role::Small);
-    const std::string cnt = std::format("{}", total);
+    std::array<char, 24> cnt_buf{};
+    const std::string_view cnt =
+        MapEditor::Utils::formatToStack(cnt_buf, "{}", total);
     const float avail_x = ImGui::GetContentRegionAvail().x;
-    const float txt_w = ImGui::CalcTextSize(cnt.c_str()).x;
+    const float txt_w =
+        ImGui::CalcTextSize(cnt.data(), cnt.data() + cnt.size()).x;
     if (avail_x > txt_w) {
       ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - txt_w);
     }
-    ImGui::TextColored(SC::MutedText(), "%s", cnt.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+    ImGui::TextUnformatted(cnt.data(), cnt.data() + cnt.size());
+    ImGui::PopStyleColor();
   }
 
   const char *child_id =

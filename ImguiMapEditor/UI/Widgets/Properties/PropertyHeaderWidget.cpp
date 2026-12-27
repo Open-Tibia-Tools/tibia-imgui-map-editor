@@ -13,14 +13,14 @@
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <format>
 #include <imgui.h>
 #include <optional>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
@@ -34,13 +34,14 @@ void drawHeaderBoxChrome(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max) {
 }
 
 void drawCenteredFallbackGlyph(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max,
-                               const char *glyph) {
+                               const char *glyph, float alpha_scale = 1.0f) {
   const ImVec2 sz = ImGui::CalcTextSize(glyph);
   const ImVec2 pos(
       std::floor(box_min.x + (box_max.x - box_min.x - sz.x) * 0.5f),
       std::floor(box_min.y + (box_max.y - box_min.y - sz.y) * 0.5f));
-  dl->AddText(pos, ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText()),
-              glyph);
+  ImVec4 col = SemanticColors::MutedText();
+  col.w = std::clamp(col.w * alpha_scale, 0.0f, 1.0f);
+  dl->AddText(pos, ImGui::ColorConvertFloat4ToU32(col), glyph);
 }
 
 void drawFittedHeaderTexture(ImDrawList *dl, const Rendering::Texture *tex,
@@ -97,6 +98,55 @@ resolveCreatureHeaderTexture(const Domain::Creature &creature,
 
 } // namespace
 
+void renderItemSlotIcon(ImDrawList *dl, const Domain::ItemType *type,
+                        std::optional<uint16_t> subtype, ImVec2 icon_min,
+                        ImVec2 icon_max, const ItemSlotIconContext &ctx,
+                        float alpha_scale) {
+  if (!dl) {
+    return;
+  }
+  const float alpha = std::clamp(alpha_scale, 0.0f, 1.0f);
+  const auto indicator =
+      Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
+  if (indicator != Core::TileIndicatorType::None) {
+    drawTileIndicator(dl, indicator, icon_min, icon_max, alpha);
+    return;
+  }
+  if (ctx.sprite_manager && type) {
+    ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
+        ctx.sprite_manager->getGeneration());
+    if (const auto *tex =
+            Utils::GetItemPreview(*ctx.sprite_manager, type, subtype, 0);
+        tex && tex->isValid()) {
+      const Utils::FittedRect fit = Utils::FitSpriteInSlot(
+          icon_min, icon_max,
+          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
+          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+      const ImU32 tint =
+          (alpha >= 0.999f)
+              ? IM_COL32_WHITE
+              : ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, alpha));
+      dl->AddImage(
+          static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+          ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+      return;
+    }
+  }
+  drawCenteredFallbackGlyph(dl, icon_min, icon_max, ICON_FA_CUBE, alpha);
+}
+
+void renderItemSlotIcon(ImDrawList *dl, const Domain::Item &item,
+                        const Domain::ItemType *type, ImVec2 icon_min,
+                        ImVec2 icon_max, const ItemSlotIconContext &ctx,
+                        float alpha_scale) {
+  const bool uses_subtype =
+      type && (type->isFluidContainer() || type->isSplash() || type->isStackable());
+  const std::optional<uint16_t> subtype =
+      uses_subtype ? std::optional<uint16_t>(item.getSubtype()) : std::nullopt;
+  renderItemSlotIcon(dl, type, subtype, icon_min, icon_max, ctx, alpha_scale);
+}
+
 Rendering::Texture *
 resolveCreatureDirectionTexture(const Domain::Creature &creature,
                                 const PropertyHeaderContext &ctx,
@@ -127,54 +177,54 @@ void renderItemPropertyHeader(
   ImDrawList *dl = ImGui::GetWindowDrawList();
   drawHeaderBoxChrome(dl, box_min, box_max);
 
-  bool drew_preview = false;
-  const auto indicator =
-      Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
-  if (indicator != Core::TileIndicatorType::None) {
-    drawTileIndicator(dl, indicator,
-                      ImVec2(box_min.x + kHeaderIconPad, box_min.y + kHeaderIconPad),
-                      ImVec2(box_max.x - kHeaderIconPad, box_max.y - kHeaderIconPad));
-    drew_preview = true;
-  } else if (ctx.sprite_manager && type) {
-    ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
-        ctx.sprite_manager->getGeneration());
-    const bool uses_subtype =
-        type->isFluidContainer() || type->isSplash() || type->isStackable();
-    const uint16_t effective_sub =
-        preview_override.subtype.value_or(item.getSubtype());
-    const std::optional<uint16_t> subtype =
-        uses_subtype ? std::optional<uint16_t>(effective_sub) : std::nullopt;
-    if (const auto *tex =
-            Utils::GetItemPreview(*ctx.sprite_manager, type, subtype, 0);
-        tex && tex->isValid()) {
-      drawFittedHeaderTexture(dl, tex, box_min, box_max);
-      drew_preview = true;
-    }
-  }
-  if (!drew_preview) {
-    drawCenteredFallbackGlyph(dl, box_min, box_max, ICON_FA_CUBE);
-  }
+  const bool uses_subtype =
+      type && (type->isFluidContainer() || type->isSplash() || type->isStackable());
+  const std::optional<uint16_t> subtype =
+      uses_subtype ? std::optional<uint16_t>(
+                         preview_override.subtype.value_or(item.getSubtype()))
+                   : std::nullopt;
+  renderItemSlotIcon(
+      dl, type, subtype,
+      ImVec2(box_min.x + kHeaderIconPad, box_min.y + kHeaderIconPad),
+      ImVec2(box_max.x - kHeaderIconPad, box_max.y - kHeaderIconPad),
+      {.client_data = ctx.client_data,
+       .sprite_manager = ctx.sprite_manager,
+       .technical_items = ctx.technical_items});
 
   ImGui::SameLine();
   ImGui::BeginGroup();
   {
     Typography::ScopedFont title_font(Typography::Role::Body,
                                       Typography::Weight::Bold);
-    const std::string display_name =
-        (type && !type->name.empty()) ? type->name : std::format("Item #{}", sid);
-    ImGui::TextColored(SemanticColors::HeaderText(), "%s", display_name.c_str());
+    std::array<char, 48> fallback_buf{};
+    const std::string_view display_name =
+        (type && !type->name.empty())
+            ? std::string_view(type->name)
+            : MapEditor::Utils::formatToStack(fallback_buf, "Item #{}", sid);
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::HeaderText());
+    ImGui::TextUnformatted(display_name.data(),
+                           display_name.data() + display_name.size());
+    ImGui::PopStyleColor();
   }
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const std::string id_line =
+    std::array<char, 64> id_buf{};
+    const std::string_view id_line =
         (cid == 0u || cid == sid)
-            ? std::format("ID: {}", sid)
-            : std::format("SID: {}  CID: {}", sid, cid);
+            ? MapEditor::Utils::formatToStack(id_buf, "ID: {}", sid)
+            : MapEditor::Utils::formatToStack(id_buf, "SID: {}  CID: {}", sid,
+                                              cid);
     if (subtitle.empty()) {
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", id_line.c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(id_line.data(), id_line.data() + id_line.size());
+      ImGui::PopStyleColor();
     } else {
-      const std::string full = std::format("{} - {}", id_line, subtitle);
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", full.c_str());
+      std::array<char, 160> full_buf{};
+      const std::string_view full = MapEditor::Utils::formatToStack(
+          full_buf, "{} - {}", id_line, subtitle);
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(full.data(), full.data() + full.size());
+      ImGui::PopStyleColor();
     }
   }
   ImGui::EndGroup();
@@ -218,8 +268,12 @@ void renderCreaturePropertyHeader(const Domain::Creature &creature,
     ImGui::TextColored(kind_col, "%s", kind_label);
     if (!subtitle.empty()) {
       ImGui::SameLine(0.0f, 0.0f);
-      const std::string sep = std::format(" - {}", subtitle);
-      ImGui::TextColored(SemanticColors::MutedText(), "%s", sep.c_str());
+      std::array<char, 128> sep_buf{};
+      const std::string_view sep =
+          MapEditor::Utils::formatToStack(sep_buf, " - {}", subtitle);
+      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+      ImGui::TextUnformatted(sep.data(), sep.data() + sep.size());
+      ImGui::PopStyleColor();
     }
   }
   ImGui::EndGroup();

@@ -1,31 +1,21 @@
 #pragma once
 
 #include "Core/SlotStyle.h"
+#include "UI/Core/ImGuiContextData.h"
 
+#include <cstdint>
 #include <imgui.h>
 #include <optional>
 
 namespace MapEditor::UI {
-
-/**
- * Per-ImGuiContext UI style state attached to ImGui::GetIO().UserData.
- * Owned as a value member by Application (and ScopedHeadlessImGui in tests)
- * so global style preferences propagate without singletons or static globals.
- */
-struct UiStyleContext {
-  Core::SlotStyle slot_style = Core::SlotStyle::Rounded;
-};
-
-void attachUiStyleContext(UiStyleContext *ctx) noexcept;
-void detachUiStyleContext(UiStyleContext *ctx) noexcept;
 
 [[nodiscard]] Core::SlotStyle getActiveSlotStyle() noexcept;
 void setActiveSlotStyle(Core::SlotStyle style) noexcept;
 
 /**
  * RAII guard that temporarily overrides the active ImGuiContext's SlotStyle.
- * Safe in headless tests (even without a pre-attached UiStyleContext) and used
- * for side-by-side Rounded vs Classic Sunken previews inside PreferencesDialog.
+ * Safe in headless tests (even without a pre-attached ImGuiContextData) and
+ * refuses to clobber foreign ImGuiIO::UserData pointers.
  */
 class ScopedSlotStyle {
 public:
@@ -38,9 +28,11 @@ public:
   ScopedSlotStyle &operator=(ScopedSlotStyle &&) = delete;
 
 private:
-  void *prev_user_data_ = nullptr;
-  UiStyleContext local_ctx_{};
-  bool active_ = false;
+  enum class RestoreMode : uint8_t { None, RestoreValue, DetachLocal };
+
+  ImGuiContextData local_ctx_{};
+  Core::SlotStyle prev_style_ = Core::SlotStyle::Rounded;
+  RestoreMode mode_ = RestoreMode::None;
 };
 
 /**

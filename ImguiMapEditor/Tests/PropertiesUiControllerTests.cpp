@@ -20,8 +20,12 @@
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
+#include "UI/Utils/DragDropUtils.h"
+#include "Utils/StackFormat.h"
+#include <array>
 #include <cstdint>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -542,32 +546,37 @@ void testBrowseFieldDialogAndController() {
   require(ctrl.isOpen() && dlg.isOpen() && dlg.getSelectedInstanceId() == sword_id,
           "BrowseFieldDialog must render rows and keep selection");
 
-  require(ctrl.handleAction({BrowseFieldActionKind::MoveUp, sword_id, 2, false, 2376},
+  require(ctrl.handleAction(TileStackAction{TileStackActionKind::MoveUp, sword_id, 2, false, 2376},
                             procCtx()) &&
               tile->getItem(1)->getInstanceId() == sword_id,
           "MoveUp must swap stack order");
-  require(ctrl.handleAction({BrowseFieldActionKind::Rotate, chair_id, 0, false, 1650},
+  require(ctrl.handleAction(TileStackAction{TileStackActionKind::Rotate, chair_id, 0, false, 1650},
                             procCtx()) &&
               tile->getItem(0)->getServerId() == 1651,
           "Rotate must rotate chair");
-  require(ctrl.handleAction({BrowseFieldActionKind::SwitchDoor, door_id, 2, false, 1209},
+  require(ctrl.handleAction(TileStackAction{TileStackActionKind::SwitchDoor, door_id, 2, false, 1209},
                             procCtx()) &&
               tile->getItem(2)->getServerId() == 1210,
           "SwitchDoor must toggle door");
-  require(ctrl.handleAction({BrowseFieldActionKind::SelectRaw, sword_id, 1, false, 2376},
+  require(ctrl.handleAction(TileStackAction{TileStackActionKind::SelectRaw, sword_id, 1, false, 2376},
                             procCtx()) &&
               selected_raw_sid == 2376,
           "SelectRaw must invoke callback");
-  require(ctrl.handleAction({BrowseFieldActionKind::OpenProperties, sword_id, 1, false, 2376},
+  require(ctrl.handleAction(TileStackAction{TileStackActionKind::OpenProperties, sword_id, 1, false, 2376},
                             procCtx()) &&
               opened_props && opened_props->instance_id == sword_id,
           "OpenProperties must emit target");
-  require(ctrl.handleAction({BrowseFieldActionKind::Delete, sword_id, 1, false, 2376},
+  require(ctrl.handleAction(TileStackAction{TileStackActionKind::Delete, sword_id, 1, false, 2376},
                             procCtx()) &&
               tile->getItemCount() == 2u,
           "Delete must remove item");
   require(!doc.undo().empty() && tile->getItemCount() == 3u,
           "Undo must restore deleted item");
+  require(ctrl.handleAction(BrowseFieldCloseAction{}, procCtx()) &&
+              !ctrl.isOpen() && !dlg.isOpen(),
+          "BrowseFieldCloseAction must close dialog");
+  require(ctrl.openForTile(pos, {&dlg, &map, 50, sword_id}),
+          "reopen BrowseFieldDialog for session cancel check");
 
   ctrl.cancelIfSession(99, &dlg);
   require(ctrl.isOpen(), "cancelIfSession must ignore mismatched session");
@@ -632,10 +641,44 @@ void testMapPropertiesDialogAndController() {
   require(!ctrl.isOpen() && !dlg.isOpen(), "cancelIfSession must cancel matching session");
 }
 
+void testStackFormatAndTypedDragDropHelpers() {
+  // StackFormat: normal formatting, null-termination, and truncation bounds
+  std::array<char, 16> buf{};
+  const std::string_view full =
+      MapEditor::Utils::formatToStack(buf, "ID: {}", 12345);
+  require(full == "ID: 12345" && buf[full.size()] == '\0',
+          "formatToStack must null-terminate normal output");
+
+  std::array<char, 6> tiny{};
+  const std::string_view trunc =
+      MapEditor::Utils::formatToStack(tiny, "ABCDEFGHIJK");
+  require(trunc == "ABCDE" && tiny[5] == '\0',
+          "formatToStack must truncate cleanly at N-1 with null terminator");
+
+  // DragDropUtils: rejects mismatched payload sizes safely
+  struct SmallPayload { uint32_t a = 0; };
+  struct BigPayload { uint64_t a = 0; uint64_t b = 0; };
+  ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
+  runImGuiFrame([&]() {
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    const SmallPayload src{42u};
+    ImGui::SetDragDropPayload("TEST_TYPED_DD", &src, sizeof(src));
+    g->DragDropActive = true;
+    require(UI::Utils::getActiveTypedPayload<SmallPayload>("TEST_TYPED_DD") != nullptr &&
+                UI::Utils::getActiveTypedPayload<SmallPayload>("TEST_TYPED_DD")->a == 42u,
+            "getActiveTypedPayload must return data when type and size match");
+    require(UI::Utils::getActiveTypedPayload<BigPayload>("TEST_TYPED_DD") == nullptr,
+            "getActiveTypedPayload must reject payload when sizeof(T) mismatches");
+    g->DragDropActive = false;
+  });
+}
+
 } // namespace
 
 int main() {
   try {
+    testStackFormatAndTypedDragDropHelpers();
+    std::cout << "[PASS] StackFormat & typed DragDropUtils helpers\n";
     testConfirmationDialogThreeButtonAndSafeEsc();
     std::cout << "[PASS] ConfirmationDialog 3-button Pattern A & safe Esc\n";
     testEntityPropertiesItemCreatureSpawnAndAba();

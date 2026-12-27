@@ -9,23 +9,24 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/EntityBrushResolver.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
-#include "UI/Widgets/Properties/TileStackBrushResolver.h"
 #include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
-#include <format>
 #include <imgui.h>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Properties {
 
@@ -86,8 +87,9 @@ void renderCreatureRowContextMenu(
   if (ctx.map && ctx.brushes) {
     if (const Domain::Tile *tile = ctx.map->getTile(entry.pos);
         tile && tile->getCreature()) {
-      brush_sel = resolveCreatureBrushSelection(
-          *tile, *tile->getCreature(), ctx.brushes, ctx.brush_controller);
+      brush_sel = Services::Properties::EntityBrushResolver::
+          resolveCreatureBrushSelection(*tile, *tile->getCreature(),
+                                        ctx.brushes, ctx.brush_controller);
     }
   }
   const auto brush_icon = resolveCreatureBrushMenuIcon(brush_sel, ctx);
@@ -240,20 +242,28 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
   {
     Typography::ScopedFont title_font(Typography::Role::Body,
                                       Typography::Weight::Bold);
-    const std::string header =
-        std::format("Creatures in Spawn ({})", edit.creature_edits.size());
-    ImGui::TextColored(SC::HeaderText(), "%s", header.c_str());
+    std::array<char, 48> hdr_buf{};
+    const std::string_view header = MapEditor::Utils::formatToStack(
+        hdr_buf, "Creatures in Spawn ({})", edit.creature_edits.size());
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::HeaderText());
+    ImGui::TextUnformatted(header.data(), header.data() + header.size());
+    ImGui::PopStyleColor();
   }
   if (delete_count > 0u) {
     ImGui::SameLine();
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const std::string badge = std::format("[{} to delete]", delete_count);
+    std::array<char, 32> badge_buf{};
+    const std::string_view badge = MapEditor::Utils::formatToStack(
+        badge_buf, "[{} to delete]", delete_count);
     const float avail_x = ImGui::GetContentRegionAvail().x;
-    const float txt_w = ImGui::CalcTextSize(badge.c_str()).x;
+    const float txt_w =
+        ImGui::CalcTextSize(badge.data(), badge.data() + badge.size()).x;
     if (avail_x > txt_w) {
       ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - txt_w);
     }
-    ImGui::TextColored(SC::DangerText(), "%s", badge.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
+    ImGui::TextUnformatted(badge.data(), badge.data() + badge.size());
+    ImGui::PopStyleColor();
   }
   ImGui::Separator();
 
@@ -375,10 +385,17 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
         }
         renderCreatureRowContextMenu(entry, live_mode, ctx, res);
 
-        const std::string jump_tip = std::format(
-            "Click to center map on ({}, {}, {}) | Right-click for options",
-            entry.pos.x, entry.pos.y, entry.pos.z);
-        setPropertyTooltipOnHover(jump_tip);
+        if (isLastItemHoveredByMouse()) {
+          std::array<char, 96> tip_buf{};
+          const std::string_view jump_tip = MapEditor::Utils::formatToStack(
+              tip_buf,
+              "Click to center map on ({}, {}, {}) | Right-click for options",
+              entry.pos.x, entry.pos.y, entry.pos.z);
+          ImGui::BeginTooltip();
+          ImGui::TextUnformatted(jump_tip.data(),
+                                 jump_tip.data() + jump_tip.size());
+          ImGui::EndTooltip();
+        }
 
         dl->PushClipRect(row_min, click_max, true);
 
@@ -427,24 +444,21 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
         }
         {
           Typography::ScopedFont small_f(Typography::Role::Small);
-          std::string meta;
-          if (is_marked) {
-            meta = entry.is_npc
-                       ? std::format("({}, {}) - NPC - Delete on OK",
-                                     entry.pos.x, entry.pos.y)
-                       : std::format("({}, {}) - Delete on OK", entry.pos.x,
-                                     entry.pos.y);
-          } else {
-            meta = entry.is_npc
-                       ? std::format("({}, {}) - NPC", entry.pos.x, entry.pos.y)
-                       : std::format("({}, {})", entry.pos.x, entry.pos.y);
-          }
+          std::array<char, 64> meta_buf{};
+          const std::string_view meta =
+              is_marked
+                  ? MapEditor::Utils::formatToStack(
+                        meta_buf, "({}, {}){} - Delete on OK", entry.pos.x,
+                        entry.pos.y, entry.is_npc ? " - NPC" : "")
+                  : MapEditor::Utils::formatToStack(
+                        meta_buf, "({}, {}){}", entry.pos.x, entry.pos.y,
+                        entry.is_npc ? " - NPC" : "");
           const float meta_y =
               std::floor(click_max.y - ImGui::GetTextLineHeight() - 2.0f);
           dl->AddText(ImVec2(text_x, meta_y),
                       ImGui::ColorConvertFloat4ToU32(
                           is_marked ? SC::DangerText() : SC::MutedText()),
-                      meta.c_str());
+                      meta.data(), meta.data() + meta.size());
         }
         dl->PopClipRect();
 

@@ -9,14 +9,14 @@
 #include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/Properties/CreatureSpawnSections.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
 #include <cfloat>
-#include <format>
 #include <imgui.h>
 #include <optional>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::UI {
 
@@ -140,16 +140,15 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
 
   std::array<char, 128> title_buf{};
   const std::string_view base_title = resolveWindowTitle(ctx);
-  *std::format_to_n(title_buf.data(), title_buf.size() - 1,
-                    "{}###EntityPropertiesWindow", base_title)
-       .out = '\0';
+  const std::string_view win_title = MapEditor::Utils::formatToStack(
+      title_buf, "{}###EntityPropertiesWindow", base_title);
 
   bool open_flag = is_open_;
   bool multiline_text_active = false;
   const ImGuiWindowFlags flags =
       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
 
-  if (ImGui::Begin(title_buf.data(), &open_flag, flags)) {
+  if (ImGui::Begin(win_title.data(), &open_flag, flags)) {
     Typography::ScopedFont body_font(Typography::Role::Body);
     const ImGuiStyle &style = ImGui::GetStyle();
     const float footer_h =
@@ -382,15 +381,20 @@ void EntityPropertiesWindow::renderContainerStackColumn(
   ImGui::TextColored(SC::HeaderText(), ICON_FA_BOX_OPEN " Containers");
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const std::string count_txt =
-        std::format("({} open)", open_containers.size());
+    std::array<char, 32> count_buf{};
+    const std::string_view count_txt = MapEditor::Utils::formatToStack(
+        count_buf, "({} open)", open_containers.size());
     ImGui::SameLine();
     const float avail_x = ImGui::GetContentRegionAvail().x;
-    const float txt_w = ImGui::CalcTextSize(count_txt.c_str()).x;
+    const float txt_w =
+        ImGui::CalcTextSize(count_txt.data(), count_txt.data() + count_txt.size()).x;
     if (avail_x > txt_w) {
       ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - txt_w);
     }
-    ImGui::TextColored(SC::MutedText(), "%s", count_txt.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
+    ImGui::TextUnformatted(count_txt.data(),
+                           count_txt.data() + count_txt.size());
+    ImGui::PopStyleColor();
   }
   ImGui::Separator();
   ImGui::Spacing();
@@ -448,45 +452,12 @@ void EntityPropertiesWindow::renderContainerStackColumn(
 }
 
 void EntityPropertiesWindow::renderFooter(WindowAction &action) {
-  // Pattern A right-aligned equal-width cluster: [OK] [Cancel]
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  const char *ok_label = ICON_FA_CHECK " OK";
-  const char *cancel_label = "Cancel";
-  const float button_width = std::max(
-      Config::UI::MODAL_BUTTON_W,
-      std::max(ImGui::CalcTextSize(ok_label).x,
-               ImGui::CalcTextSize(cancel_label).x) +
-          pad_x);
-  const float spacing = style.ItemSpacing.x;
-  const float total_width = button_width * 2.0f + spacing;
-  const float start_x =
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
-
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
-
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  if (ImGui::Button(ok_label, ImVec2(button_width, 0.0f))) {
-    action.commit_requested = true;
-  }
-  ImGui::PopStyleColor(4);
-  Utils::SetTooltipOnHover("Save property changes (Enter)");
-
-  ImGui::SameLine(0.0f, spacing);
-
-  ImVec4 cancel_bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
-  cancel_bg.w *= 0.45f;
-  ImGui::PushStyleColor(ImGuiCol_Button, cancel_bg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  if (ImGui::Button(cancel_label, ImVec2(button_width, 0.0f))) {
-    action.cancel_requested = true;
-  }
-  ImGui::PopStyleVar(1);
-  ImGui::PopStyleColor(1);
-  Utils::SetTooltipOnHover("Discard changes (Esc)");
+  const auto footer = Utils::renderOkCancelFooter({
+      .ok_tooltip = "Save property changes (Enter)",
+      .cancel_tooltip = "Discard changes (Esc)",
+  });
+  action.commit_requested |= footer.ok_clicked;
+  action.cancel_requested |= footer.cancel_clicked;
 }
 
 } // namespace MapEditor::UI

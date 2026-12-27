@@ -7,10 +7,12 @@
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
-#include <format>
+#include <array>
 #include <imgui.h>
+#include <string_view>
 #include <unordered_map>
 
 namespace MapEditor::UI {
@@ -102,8 +104,8 @@ void OutfitCatalogBrowser::ensureLoaded(
   std::sort(mounts_.begin(), mounts_.end(), by_id);
 }
 
-std::string OutfitCatalogBrowser::lookupName(uint16_t id,
-                                             bool is_mount) const {
+std::string_view OutfitCatalogBrowser::lookupName(uint16_t id,
+                                                  bool is_mount) const noexcept {
   if (id == 0) {
     return {};
   }
@@ -209,11 +211,17 @@ bool OutfitCatalogBrowser::renderGrid(
         Rendering::Texture *tex = OutfitWidgets::resolveBrowserCardTexture(
             entry.id, is_mount, use_mount_colors, preview_colors, animate_card,
             elapsed_ms, client_data, sprite_manager);
-        const std::string caption =
-            entry.name.empty() ? std::format("#{}", entry.id) : entry.name;
-        const std::string tip =
-            entry.name.empty() ? std::format("ID #{}", entry.id)
-                               : std::format("#{} - {}", entry.id, entry.name);
+        std::array<char, 24> cap_buf{};
+        const std::string_view caption =
+            entry.name.empty()
+                ? MapEditor::Utils::formatToStack(cap_buf, "#{}", entry.id)
+                : std::string_view(entry.name);
+        std::array<char, 128> tip_buf{};
+        const std::string_view tip =
+            entry.name.empty()
+                ? MapEditor::Utils::formatToStack(tip_buf, "ID #{}", entry.id)
+                : MapEditor::Utils::formatToStack(tip_buf, "#{} - {}",
+                                                  entry.id, entry.name);
         if (OutfitWidgets::drawBrowserCard("##card", tex, caption, tip, kCardW,
                                            kThumb, selected_id == entry.id,
                                            &slot_colors)) {

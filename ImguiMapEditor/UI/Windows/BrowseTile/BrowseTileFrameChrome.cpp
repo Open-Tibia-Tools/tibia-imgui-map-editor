@@ -3,6 +3,7 @@
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
+#include "Domain/ItemType.h"
 #include "Rendering/Core/Texture.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "UI/Core/Theme.h"
@@ -13,11 +14,11 @@
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <format>
-#include <string>
 #include <string_view>
 
 namespace MapEditor::UI::BrowseTile::FrameChrome {
@@ -115,12 +116,16 @@ StackHeaderResult renderStackHeader(const ChromeRenderContext &ctx,
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
-    const std::string count_txt = std::format("({})", state.item_count);
-    const ImVec2 sz = ImGui::CalcTextSize(count_txt.c_str());
+    std::array<char, 24> count_buf{};
+    const std::string_view count_txt =
+        MapEditor::Utils::formatToStack(count_buf, "({})", state.item_count);
+    const ImVec2 sz =
+        ImGui::CalcTextSize(count_txt.data(), count_txt.data() + count_txt.size());
     if (cursor_x + sz.x <= left_max_x) {
       dl->AddText(
           ImVec2(cursor_x, std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
-          ImGui::ColorConvertFloat4ToU32(SC::MutedText()), count_txt.c_str());
+          ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+          count_txt.data(), count_txt.data() + count_txt.size());
     }
   }
   dl->PopClipRect();
@@ -148,10 +153,11 @@ StackHeaderResult renderStackHeader(const ChromeRenderContext &ctx,
     const char *hint = can_toggle        ? " (click to toggle)"
                        : house_pz_locked ? " (required by house tile)"
                                          : " (requires ground)";
-    const std::string tip =
-        std::format("{}: {}{}", label, active ? "Yes" : "No", hint);
+    std::array<char, 96> tip_buf{};
+    const std::string_view tip = MapEditor::Utils::formatToStack(
+        tip_buf, "{}: {}{}", label, active ? "Yes" : "No", hint);
 
-    if (Utils::RenderSquareIconButton(id, icon, tip.c_str(), active,
+    if (Utils::RenderSquareIconButton(id, icon, tip.data(), active,
                                       !can_toggle, active_color, btn_sz)) {
       res.toggle_flag = TileFlagToggleRequest{flag, label};
     }
@@ -199,7 +205,8 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
   ImDrawList *dl = ImGui::GetWindowDrawList();
   drawBarSurface(dl, hdr_min, hdr_max, false, true);
 
-  std::string title = "Inspector";
+  std::array<char, 48> title_fallback_buf{};
+  std::string_view title = "Inspector";
   const Domain::Item *item = nullptr;
   const Domain::ItemType *item_type = nullptr;
   const Domain::Creature *creature = nullptr;
@@ -219,12 +226,16 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
       item = PropertyPlanner::findItemByInstanceId(*ctx.tile, target.instance_id);
       if (item) {
         item_type = Properties::TileStackVisuals::resolveItemType(*item, icon_ctx);
-        title = Properties::TileStackVisuals::formatItemName(*item, item_type);
+        title = (item_type && !item_type->name.empty())
+                    ? std::string_view(item_type->name)
+                    : MapEditor::Utils::formatToStack(
+                          title_fallback_buf, "Item #{}", item->getServerId());
       }
     } else if (target.kind == PropertyTargetKind::Creature) {
       creature = ctx.tile->getCreature();
       if (creature) {
-        title = creature->name.empty() ? "Unnamed Creature" : creature->name;
+        title = creature->name.empty() ? std::string_view("Unnamed Creature")
+                                       : std::string_view(creature->name);
       }
     } else if (target.kind == PropertyTargetKind::Spawn &&
                ctx.tile->getSpawn()) {
@@ -240,12 +251,13 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
   const bool use_default_cta =
       (state.cta_label == nullptr ||
        std::string_view(state.cta_label) == "Properties");
-  std::string custom_cta;
+  std::array<char, 64> custom_cta_buf{};
   const char *cta_cstr = kDefaultCta;
   if (!use_default_cta) {
-    custom_cta =
-        std::format(ICON_FA_UP_RIGHT_FROM_SQUARE " {}", state.cta_label);
-    cta_cstr = custom_cta.c_str();
+    cta_cstr = MapEditor::Utils::formatToStack(
+                   custom_cta_buf, ICON_FA_UP_RIGHT_FROM_SQUARE " {}",
+                   state.cta_label)
+                   .data();
   }
   const float full_btn_w = ImGui::CalcTextSize(cta_cstr).x + 16.0f;
   const bool compact_icon_only = (width - full_btn_w - kBarPadX * 2.0f < 84.0f);
@@ -309,11 +321,12 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
   {
     Typography::ScopedFont bold_f(Typography::Role::Body,
                                   Typography::Weight::Bold);
-    const ImVec2 sz = ImGui::CalcTextSize(title.c_str());
+    const ImVec2 sz =
+        ImGui::CalcTextSize(title.data(), title.data() + title.size());
     title_w = sz.x;
     dl->AddText(ImVec2(cursor_x, std::floor(hdr_min.y + (height - sz.y) * 0.5f)),
                 ImGui::ColorConvertFloat4ToU32(SC::HeaderText()),
-                title.c_str());
+                title.data(), title.data() + title.size());
   }
   dl->PopClipRect();
 
@@ -322,10 +335,14 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
       ImGui::IsWindowHovered(ImGuiHoveredFlags_None) &&
       ImGui::IsMousePosValid() &&
       ImGui::IsMouseHoveringRect(title_min, title_max)) {
-    const std::string full_tip =
-        item ? std::format("{} (SID: {})", title, item->getServerId()) : title;
+    std::array<char, 160> tip_buf{};
+    const std::string_view full_tip =
+        item ? MapEditor::Utils::formatToStack(tip_buf, "{} (SID: {})", title,
+                                               item->getServerId())
+             : title;
     if (ImGui::BeginTooltip()) {
-      ImGui::TextUnformatted(full_tip.c_str());
+      ImGui::TextUnformatted(full_tip.data(),
+                             full_tip.data() + full_tip.size());
       ImGui::EndTooltip();
     }
   }
