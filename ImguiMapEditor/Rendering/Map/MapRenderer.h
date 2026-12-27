@@ -25,7 +25,6 @@
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -104,14 +103,6 @@ public:
   void setCurrentHouseId(uint32_t house_id) noexcept {
     current_house_id_ = house_id;
   }
-  void setUseWallHookFallback(bool enabled) noexcept;
-  void clearUseWallHookFallbackOverride() noexcept;
-  [[nodiscard]] bool getUseWallHookFallback() const noexcept {
-    if (use_wall_hook_fallback_override_.has_value()) {
-      return *use_wall_hook_fallback_override_;
-    }
-    return view_settings_ ? view_settings_->use_wall_hook_fallback : true;
-  }
   void setClientVersion(const Domain::ClientVersion *client) noexcept {
     client_version_ = client;
   }
@@ -187,7 +178,6 @@ private:
   // Camera component (handles position, zoom, matrix)
   ViewCamera camera_;
   bool show_grid_ = true;
-  std::optional<bool> use_wall_hook_fallback_override_;
   Domain::RenderParityFlags last_parity_flags_{};
 
   // Stats

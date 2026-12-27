@@ -62,7 +62,6 @@ public:
       bool secondary_active = false,
       uint64_t catalog_epoch = 0,
       const Domain::RenderParityFlags &parity_flags = {},
-      std::optional<bool> use_wall_hook_fallback = std::nullopt,
       std::optional<bool> effective_animate_items = std::nullopt,
       std::optional<bool> effective_animate_creatures = std::nullopt) noexcept;
 

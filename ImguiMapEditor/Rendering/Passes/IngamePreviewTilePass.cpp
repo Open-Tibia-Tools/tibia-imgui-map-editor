@@ -386,15 +386,6 @@ void IngamePreviewTilePass::renderFloor(
                                    map.getVersion().items_major_version,
                                    map.getVersion().items_minor_version)
             .toRenderParityFlags();
-    const bool lifo_hint =
-        params.lifo_equal_top_order_hint ||
-        (view_settings_ ? view_settings_->lifo_equal_top_order_hint
-                        : preview_clean_settings_.lifo_equal_top_order_hint);
-    if (lifo_hint &&
-        map.getFormatProfile().server_family == Domain::ServerFamily::Tfs) {
-      active_parity_flags_.stack_quirks |=
-          Domain::StackOrderQuirks::LifoEqualTopOrderHint;
-    }
   }
   preview_item_renderer_.setRenderParityFlags(active_parity_flags_);
 
@@ -444,14 +435,11 @@ void IngamePreviewTilePass::drawTileGround(
 
   const size_t top_limit =
       computeTopItemBudget(active_parity_flags_, is_player_tile);
-  const bool lifo_top = Domain::hasFlag(
-      active_parity_flags_.stack_quirks,
-      Domain::StackOrderQuirks::LifoEqualTopOrderHint);
 
   float elev = 0.0f;
   ResolvedTileHooks hooks;
   if (ground) {
-    hooks.accumulate(gtype, ground->getServerId(), client_data_, false);
+    hooks.accumulate(gtype);
   }
   for (const auto &item_ptr : tile.getItems()) {
     const Domain::Item *item = item_ptr.get();
@@ -459,9 +447,8 @@ void IngamePreviewTilePass::drawTileGround(
         Services::GamePreview::resolvePreviewItemType(item, tile_overrides,
                                                       client_data_);
     if (shouldSkipPreviewItem(item, type, active_parity_flags_)) continue;
-    hooks.accumulate(type, item->getServerId(), client_data_, false);
+    hooks.accumulate(type);
   }
-  hooks.finalize(false);
   const ItemRenderer::ItemDrawOptions draw_opts{
       .tile_has_hook_south = hooks.hook_south,
       .tile_has_hook_east = hooks.hook_east,
@@ -478,12 +465,13 @@ void IngamePreviewTilePass::drawTileGround(
         1.0f, 1.0f, 1.0f, tile_alpha, &elev, ground, draw_opts);
   }
 
-  forEachTileItemInOrder(tile.getItems(), lifo_top, [&](const Domain::Item *item) {
-    if (thing_count >= top_limit) return false;
+  for (const auto &item_ptr : tile.getItems()) {
+    if (thing_count >= top_limit) break;
+    const Domain::Item *item = item_ptr.get();
     const Domain::ItemType *type =
         Services::GamePreview::resolvePreviewItemType(item, tile_overrides,
                                                       client_data_);
-    if (shouldSkipPreviewItem(item, type, active_parity_flags_)) return true;
+    if (shouldSkipPreviewItem(item, type, active_parity_flags_)) continue;
     if (!type->isOnTop() && type->isOnBottom() &&
         type->always_on_top_order == 1) {
       ++thing_count;
@@ -494,8 +482,7 @@ void IngamePreviewTilePass::drawTileGround(
             1.0f, 1.0f, 1.0f, tile_alpha, &elev, item, draw_opts);
       }
     }
-    return true;
-  });
+  }
 }
 
 void IngamePreviewTilePass::drawPlayer(

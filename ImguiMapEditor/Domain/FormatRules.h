@@ -74,11 +74,10 @@ template <> struct EnableBitmaskOperators<HouseTilePolicy> : std::true_type {};
 
 enum class StackOrderQuirks : uint8_t {
   None = 0,
-  LifoEqualTopOrderHint = 1u << 0,
-  LastGroundWinsAlways = 1u << 1,
-  ClampEmptySplashToWater = 1u << 2,
-  LastDuplicateTileWins = 1u << 3,
-  ReserveLocalPlayerSlot = 1u << 4,
+  LastGroundWinsAlways = 1u << 0,
+  ClampEmptySplashToWater = 1u << 1,
+  LastDuplicateTileWins = 1u << 2,
+  ReserveLocalPlayerSlot = 1u << 3,
 };
 
 template <> struct EnableBitmaskOperators<StackOrderQuirks> : std::true_type {};

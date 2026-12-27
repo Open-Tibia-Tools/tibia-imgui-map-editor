@@ -41,7 +41,6 @@ bool MapRenderer::initialize() {
       *sprite_batch_, *sprite_manager_, client_data_, view_settings_);
   tile_renderer_->setTechnicalItemRegistry(technical_items_);
   tile_renderer_->setRenderParityFlags(last_parity_flags_);
-  tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
 
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
@@ -78,7 +77,6 @@ void MapRenderer::setViewSettings(Services::ViewSettings *settings) {
   view_settings_ = settings;
   if (tile_renderer_) {
     tile_renderer_->setViewSettings(settings);
-    tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
   }
 }
 
@@ -113,7 +111,6 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
           .toRenderParityFlags();
   if (tile_renderer_) {
     tile_renderer_->setRenderParityFlags(last_parity_flags_);
-    tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
   }
 
   // Calculate visible bounds and MVP
@@ -224,20 +221,6 @@ void MapRenderer::setTechnicalItemRegistry(
   technical_items_ = tech_items;
   if (tile_renderer_) {
     tile_renderer_->setTechnicalItemRegistry(tech_items);
-  }
-}
-
-void MapRenderer::setUseWallHookFallback(bool enabled) noexcept {
-  use_wall_hook_fallback_override_ = enabled;
-  if (tile_renderer_) {
-    tile_renderer_->setUseWallHookFallback(enabled);
-  }
-}
-
-void MapRenderer::clearUseWallHookFallbackOverride() noexcept {
-  use_wall_hook_fallback_override_.reset();
-  if (tile_renderer_) {
-    tile_renderer_->setUseWallHookFallback(getUseWallHookFallback());
   }
 }
 

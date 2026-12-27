@@ -201,40 +201,51 @@ void testPodiumLookTypeExAndDefaults() {
   std::cout << "[PASS] PodiumRenderer look_type_ex, strict ID lookup, Tantugly remap & direction defaults\n";
 }
 
-void testWallHookFallbackParameter() {
-  Services::ClientDataService cd;
-  cd.registerWallHookFallback(1050u, 1u); // south fallback
-
-  Domain::ItemType wall_no_dat_hook{};
-  wall_no_dat_hook.server_id = 1050u;
-  wall_no_dat_hook.client_id = 1050u;
+void testResolvedTileHooksDatOnly() {
+  Domain::ItemType plain_wall{};
+  plain_wall.server_id = 1050u;
+  plain_wall.client_id = 1050u;
 
   Domain::ItemType wall_with_dat_east{};
   wall_with_dat_east.server_id = 1051u;
   wall_with_dat_east.client_id = 1051u;
   wall_with_dat_east.flags = Domain::ItemFlag::HookEast;
 
-  // Main canvas default: allow_wall_fallback = true -> picks up fallback south
-  Rendering::ResolvedTileHooks h_allow;
-  h_allow.accumulate(&wall_no_dat_hook, 1050u, &cd, true);
-  h_allow.finalize(true);
-  require(h_allow.hook_south && !h_allow.hook_east,
-          "allow_wall_fallback=true must apply walls.xml fallback");
+  Domain::ItemType wall_with_dat_south{};
+  wall_with_dat_south.server_id = 1052u;
+  wall_with_dat_south.client_id = 1052u;
+  wall_with_dat_south.flags = Domain::ItemFlag::HookSouth;
 
-  // IngamePreview / disabled toggle: allow_wall_fallback = false -> ignores walls.xml fallback
-  Rendering::ResolvedTileHooks h_disallow;
-  h_disallow.accumulate(&wall_no_dat_hook, 1050u, &cd, false);
-  h_disallow.finalize(false);
-  require(!h_disallow.hook_south && !h_disallow.hook_east,
-          "P1-27: allow_wall_fallback=false must ignore walls.xml fallback");
+  // Plain wall without DAT hook flags must leave both hooks false
+  Rendering::ResolvedTileHooks hooks;
+  hooks.accumulate(&plain_wall);
+  require(!hooks.hook_south && !hooks.hook_east,
+          "Plain wall without DAT hook flags must not set hooks");
 
-  // Explicit DAT hooks STILL apply when allow_wall_fallback = false
-  h_disallow.accumulate(&wall_with_dat_east, 1051u, &cd, false);
-  h_disallow.finalize(false);
-  require(!h_disallow.hook_south && h_disallow.hook_east,
-          "Explicit DAT HookEast must remain active when allow_wall_fallback=false");
+  // Explicit DAT HookEast applies directly
+  hooks.accumulate(&wall_with_dat_east);
+  require(!hooks.hook_south && hooks.hook_east,
+          "Explicit DAT HookEast must set hook_east");
 
-  std::cout << "[PASS] ResolvedTileHooks allow_wall_fallback toggle (P1-27)\n";
+  // Explicit DAT HookSouth accumulates alongside HookEast and wins in PatternCalculator
+  hooks.accumulate(&wall_with_dat_south);
+  require(hooks.hook_south && hooks.hook_east,
+          "Explicit DAT HookSouth must set hook_south");
+
+  Domain::ItemType hangable{};
+  hangable.flags = Domain::ItemFlag::IsHangable;
+  hangable.pattern_x = 3;
+  Utils::MapPatternContext pctx{};
+  require(Utils::calculateMapPattern(hangable, pctx).x == 0u,
+          "Hangable without DAT hooks must select unhooked pattern 0");
+  pctx.hook_east = true;
+  require(Utils::calculateMapPattern(hangable, pctx).x == 2u,
+          "Hangable with DAT HookEast must select pattern 2");
+  pctx.hook_south = true;
+  require(Utils::calculateMapPattern(hangable, pctx).x == 1u,
+          "Hangable with both DAT HookSouth and HookEast must prefer South (pattern 1)");
+
+  std::cout << "[PASS] ResolvedTileHooks explicit DAT HookSouth/HookEast only\n";
 }
 
 void testIngamePreviewStackCapAndQuirks() {
@@ -348,7 +359,7 @@ void testIngamePreviewStackCapAndQuirks() {
             "TFS tile at 10 topItems must still render map creature");
   }
 
-  // 3. P1-01 (LifoEqualTopOrderHint) + P1-03 (order 1 before order 2) + P0-15 + P1-28
+  // 3. P1-03 (order 1 before order 2, standard FIFO) + P0-15 + P1-28
   {
     Domain::Tile tile(Domain::Position{12, 10, 7});
     auto add = [&](uint32_t sid, const Domain::ItemType *t) {
@@ -373,23 +384,12 @@ void testIngamePreviewStackCapAndQuirks() {
     require(bot.size() == 3u && bot[0].item->getServerId() == 201u &&
                 bot[1].item->getServerId() == 301u &&
                 bot[2].item->getServerId() == 302u,
-            "P1-03: order 1 (201) must precede order 2 (301, 302) regardless of tile.items_ order");
+            "P1-03: order 1 (201) must precede order 2 (301, 302) in standard FIFO order");
     require(com.empty(),
             "P0-15 & P1-28: deprecated and zero-client-id items must be skipped in preview");
-
-    Domain::RenderParityFlags lifo = normal;
-    lifo.stack_quirks = Domain::StackOrderQuirks::LifoEqualTopOrderHint;
-    bot.clear(); com.clear(); top.clear();
-    (void)collectPreviewTileStack(
-        tile, nullptr, nullptr, lifo, true, false,
-        [](const Domain::ItemType *) { return false; }, never_multi, bot, com, top);
-    require(bot.size() == 3u && bot[0].item->getServerId() == 201u &&
-                bot[1].item->getServerId() == 302u &&
-                bot[2].item->getServerId() == 301u,
-            "P1-01: LifoEqualTopOrderHint must reverse equal-order walls (302 before 301) while keeping order 1 first");
   }
 
-  std::cout << "[PASS] IngamePreviewTileStack 10-thing cap, Canary reservation, LIFO & filters\n";
+  std::cout << "[PASS] IngamePreviewTileStack 10-thing cap, Canary reservation, FIFO & filters\n";
 }
 
 void testMixedSizeSpriteOcclusionScan() {
@@ -425,7 +425,7 @@ int main() {
   try {
     testCanary12PatternFluidSlots();
     testPodiumLookTypeExAndDefaults();
-    testWallHookFallbackParameter();
+    testResolvedTileHooksDatOnly();
     testIngamePreviewStackCapAndQuirks();
     testMixedSizeSpriteOcclusionScan();
     std::cout << "ALL VisualParityTests PASSED\n";

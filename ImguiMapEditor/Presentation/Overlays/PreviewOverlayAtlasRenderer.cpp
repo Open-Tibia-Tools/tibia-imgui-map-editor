@@ -187,7 +187,7 @@ void PreviewOverlayAtlasRenderer::emitOccluderEntry(
           Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
           const auto layout = resolvePreviewItemPatternLayout(
               pItem, *t, occ.worldPos, ctx.map, ctx.clientData, ctx.animTicks,
-              ctx.animateItems, false, false, 0, false);
+              ctx.animateItems, false, false, false);
           emitItemToAtlas(ctx, pItem, occ.worldPos, tileBasePx, accumElev,
                           glm::vec4(1.0f), applyElev, true, t, pending, outInd,
                           layout);
@@ -219,8 +219,7 @@ void PreviewOverlayAtlasRenderer::emitPreviewTileEntry(
                 ? resolvePreviewItemPatternLayout(
                       tile.items[i], *types[i], entry.worldPos, ctx.map,
                       ctx.clientData, ctx.animTicks, ctx.animateItems,
-                      hooks.hook_south, hooks.hook_east,
-                      hooks.wall_hook_fallback, tile.replace_map_hooks)
+                      hooks.hook_south, hooks.hook_east, tile.replace_map_hooks)
                 : PreviewItemPatternLayout{};
         float &elevRef = applyElev ? accumElev : zeroElev;
         emitItemToAtlas(ctx, tile.items[i], entry.worldPos, tileBasePx, elevRef,

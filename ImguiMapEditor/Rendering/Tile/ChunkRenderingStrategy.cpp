@@ -161,7 +161,6 @@ ChunkRenderingStrategy::~ChunkRenderingStrategy() = default;
 uint64_t ChunkRenderingStrategy::computeViewKey(
     const Services::ViewSettings &s, bool secondary_active,
     uint64_t catalog_epoch, const Domain::RenderParityFlags &parity_flags,
-    std::optional<bool> use_wall_hook_fallback,
     std::optional<bool> effective_animate_items,
     std::optional<bool> effective_animate_creatures) noexcept {
   const bool zoom_allows_anim =
@@ -170,8 +169,6 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
       effective_animate_items.value_or(s.animate_items && zoom_allows_anim);
   const bool anim_creatures = effective_animate_creatures.value_or(
       s.animate_creatures && zoom_allows_anim);
-  const bool wall_hook_fallback =
-      use_wall_hook_fallback.value_or(s.use_wall_hook_fallback);
 
   uint64_t key = 0;
   key |= (static_cast<uint64_t>(s.ghost_items) << 0);
@@ -186,7 +183,6 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
   key |= (static_cast<uint64_t>(anim_items) << 10);
   key |= (static_cast<uint64_t>(anim_creatures) << 11);
   key |= (static_cast<uint64_t>(s.show_as_minimap) << 12);
-  key |= (static_cast<uint64_t>(wall_hook_fallback) << 13);
 
   // Pack RenderParityFlags into bits 16..31 (16 bits total) so fluid dialect,
   // deprecated item rendering, podium defaults, stack quirks, and visible-thing

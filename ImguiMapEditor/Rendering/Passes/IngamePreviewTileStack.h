@@ -36,26 +36,6 @@ shouldSkipPreviewItem(const Domain::Item *item, const Domain::ItemType *type,
   return false;
 }
 
-template <typename Fn>
-inline void
-forEachTileItemInOrder(const std::vector<std::unique_ptr<Domain::Item>> &items,
-                       bool reverse, Fn &&fn) {
-  const size_t n = items.size();
-  if (!reverse) {
-    for (size_t i = 0; i < n; ++i) {
-      if (!fn(items[i].get())) {
-        break;
-      }
-    }
-  } else {
-    for (size_t i = n; i > 0; --i) {
-      if (!fn(items[i - 1].get())) {
-        break;
-      }
-    }
-  }
-}
-
 [[nodiscard]] inline size_t
 effectiveMaxTileThings(const Domain::RenderParityFlags &flags) noexcept {
   return (flags.max_tile_visible_things > 0u)
@@ -95,10 +75,9 @@ struct PreviewTileStackOutput {
 // Preview:
 // - Enforces MAX_STACKPOS = 10 (ground -> topItems -> creatures -> top downItems),
 //   with Canary's 10th-slot reservation for the local player tile.
-// - Enforces zero-allocation 2-pass order == 1 before != 1.
-// - Supports optional TFS 10.98 LifoEqualTopOrderHint.
+// - Enforces zero-allocation 2-pass order == 1 before != 1 (standard FIFO).
 // - Skips deprecated items and zero-client-id items.
-// - Always disables wall_hook_fallback.
+// - Uses explicit client DAT HookSouth / HookEast flags only.
 template <typename IsSingleTileFn, typename IsBlockingMultiFn>
 [[nodiscard]] inline PreviewTileStackOutput collectPreviewTileStack(
     const Domain::Tile &tile, const Domain::TileOverrideList *tile_overrides,
@@ -116,8 +95,6 @@ template <typename IsSingleTileFn, typename IsBlockingMultiFn>
   const size_t top_limit = computeTopItemBudget(flags, is_player_tile);
   const bool reserve_player_slot = Domain::hasFlag(
       flags.stack_quirks, Domain::StackOrderQuirks::ReserveLocalPlayerSlot);
-  const bool lifo_top = Domain::hasFlag(
-      flags.stack_quirks, Domain::StackOrderQuirks::LifoEqualTopOrderHint);
 
   ResolvedTileHooks hooks;
   const Domain::Item *raw_ground = tile.getGround();
@@ -148,23 +125,24 @@ template <typename IsSingleTileFn, typename IsBlockingMultiFn>
   size_t thing_count = 0u;
   if (out.ground) {
     ++thing_count;
-    hooks.accumulate(out.gtype, out.ground->getServerId(), client_data, false);
+    hooks.accumulate(out.gtype);
   }
 
   const auto &items = tile.getItems();
   // Pass 1: always_on_top_order == 1 (borders/clips)
-  forEachTileItemInOrder(items, lifo_top, [&](const Domain::Item *item) {
-    if (thing_count >= top_limit) return false;
+  for (const auto &item_ptr : items) {
+    if (thing_count >= top_limit) break;
+    const Domain::Item *item = item_ptr.get();
     const Domain::ItemType *type =
         Services::GamePreview::resolvePreviewItemType(item, tile_overrides,
                                                       client_data);
-    if (shouldSkipPreviewItem(item, type, flags)) return true;
+    if (shouldSkipPreviewItem(item, type, flags)) continue;
     if (!type->isOnBottom() || type->isOnTop() ||
         type->always_on_top_order != 1) {
-      return true;
+      continue;
     }
     ++thing_count;
-    hooks.accumulate(type, item->getServerId(), client_data, false);
+    hooks.accumulate(type);
     if (out.tile_ground_is_flat && is_single_tile(type)) {
       if (type->hasElevation()) {
         out.elevation = std::min(
@@ -173,39 +151,38 @@ template <typename IsSingleTileFn, typename IsBlockingMultiFn>
     } else {
       bottom_items.push_back({item, type});
     }
-    return true;
-  });
+  }
 
   // Pass 2: always_on_top_order != 1 bottom items (walls)
-  forEachTileItemInOrder(items, lifo_top, [&](const Domain::Item *item) {
-    if (thing_count >= top_limit) return false;
+  for (const auto &item_ptr : items) {
+    if (thing_count >= top_limit) break;
+    const Domain::Item *item = item_ptr.get();
     const Domain::ItemType *type =
         Services::GamePreview::resolvePreviewItemType(item, tile_overrides,
                                                       client_data);
-    if (shouldSkipPreviewItem(item, type, flags)) return true;
+    if (shouldSkipPreviewItem(item, type, flags)) continue;
     if (!type->isOnBottom() || type->isOnTop() ||
         type->always_on_top_order == 1) {
-      return true;
+      continue;
     }
     ++thing_count;
-    hooks.accumulate(type, item->getServerId(), client_data, false);
+    hooks.accumulate(type);
     bottom_items.push_back({item, type});
-    return true;
-  });
+  }
 
   // Pass 3: OnTop items (order 3)
-  forEachTileItemInOrder(items, lifo_top, [&](const Domain::Item *item) {
-    if (thing_count >= top_limit) return false;
+  for (const auto &item_ptr : items) {
+    if (thing_count >= top_limit) break;
+    const Domain::Item *item = item_ptr.get();
     const Domain::ItemType *type =
         Services::GamePreview::resolvePreviewItemType(item, tile_overrides,
                                                       client_data);
-    if (shouldSkipPreviewItem(item, type, flags)) return true;
-    if (!type->isOnTop()) return true;
+    if (shouldSkipPreviewItem(item, type, flags)) continue;
+    if (!type->isOnTop()) continue;
     ++thing_count;
-    hooks.accumulate(type, item->getServerId(), client_data, false);
+    hooks.accumulate(type);
     on_top_items.push_back({item, type});
-    return true;
-  });
+  }
 
   // Creatures: Canary reserves the 10th slot for the local player & returns at
   // 10; TFS always sends creatures and only caps downItems at 10.
@@ -268,12 +245,11 @@ template <typename IsSingleTileFn, typename IsBlockingMultiFn>
 
   for (size_t i = common_begin; i < common_items.size(); ++i) {
     const auto &entry = common_items[i];
-    hooks.accumulate(entry.type, entry.item->getServerId(), client_data, false);
+    hooks.accumulate(entry.type);
     if (is_blocking_multi(entry.type)) {
       out.has_blocking_multi = true;
     }
   }
-  hooks.finalize(false);
   out.hook_south = hooks.hook_south;
   out.hook_east = hooks.hook_east;
   return out;

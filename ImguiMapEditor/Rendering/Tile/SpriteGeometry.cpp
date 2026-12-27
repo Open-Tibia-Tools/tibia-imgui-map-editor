@@ -324,10 +324,16 @@ void computeItemPartRects(const Domain::ItemType &item_type,
       params.zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   const int64_t effective_ms = animate ? params.anim_global_ms : 0;
 
-  Utils::MapPatternContext pctx{params.tile_x, params.tile_y, params.tile_z,
-                                params.subtype, params.has_subtype,
-                                params.hook_south, params.hook_east, 0u,
-                                params.fluid_mapping};
+  Utils::MapPatternContext pctx{
+      .tile_x = params.tile_x,
+      .tile_y = params.tile_y,
+      .tile_z = params.tile_z,
+      .subtype = params.subtype,
+      .has_subtype = params.has_subtype,
+      .hook_south = params.hook_south,
+      .hook_east = params.hook_east,
+      .fluid_mapping = params.fluid_mapping,
+  };
 
   if (item_type.width <= 1 && item_type.height <= 1 && item_type.layers <= 1) {
     uint32_t sprite_id = 0;

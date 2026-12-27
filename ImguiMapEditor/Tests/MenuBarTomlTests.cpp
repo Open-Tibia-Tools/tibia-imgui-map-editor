@@ -1,8 +1,5 @@
-#include "Domain/SelectionSettings.h"
 #include "IO/MenuBarTomlReader.h"
-#include "Presentation/MenuBar.h"
 #include "Presentation/MenuBarIcons.h"
-#include "Services/ViewSettings.h"
 
 #include <array>
 #include <filesystem>
@@ -169,66 +166,6 @@ void testBundledMenuBarToml() {
     }
     require(map_has_diagnostics_label,
             "Map menu must expose MAP_PARITY_VALIDATOR as 'Map Diagnostics...'.");
-
-    // Verify View menu exposes USE_WALL_HOOK_FALLBACK and INGAME_LIFO_TOP_ORDER_HINT
-    // with pure-ASCII labels and descriptive tooltips.
-    auto isPureAscii = [](std::string_view text) {
-        for (unsigned char ch : text) {
-            if (ch > 0x7Fu) return false;
-        }
-        return true;
-    };
-    bool view_has_wall_hook_fallback = false;
-    bool view_has_lifo_hint = false;
-    for (const auto& menu : result.definition.menus) {
-        if (menu.name != "View") continue;
-        for (const auto& item : menu.items) {
-            if (item.action == "USE_WALL_HOOK_FALLBACK") {
-                require(item.name == "Use Wall Hook Fallback (imgui)",
-                        "Unexpected USE_WALL_HOOK_FALLBACK label: " + item.name);
-                require(!item.help.empty() && isPureAscii(item.name) && isPureAscii(item.help),
-                        "USE_WALL_HOOK_FALLBACK must have non-empty ASCII tooltip.");
-                view_has_wall_hook_fallback = true;
-            } else if (item.action == "INGAME_LIFO_TOP_ORDER_HINT") {
-                require(item.name == "TFS 10.98 LIFO Top-Order Preview (imgui)",
-                        "Unexpected INGAME_LIFO_TOP_ORDER_HINT label: " + item.name);
-                require(!item.help.empty() && isPureAscii(item.name) && isPureAscii(item.help),
-                        "INGAME_LIFO_TOP_ORDER_HINT must have non-empty ASCII tooltip.");
-                view_has_lifo_hint = true;
-            }
-        }
-    }
-    require(view_has_wall_hook_fallback,
-            "View menu must expose USE_WALL_HOOK_FALLBACK.");
-    require(view_has_lifo_hint,
-            "View menu must expose INGAME_LIFO_TOP_ORDER_HINT.");
-
-    // Verify MenuBar::registerActions() binds both toggles directly to ViewSettings.
-    MapEditor::Services::ViewSettings view_settings;
-    MapEditor::Domain::SelectionSettings selection_settings;
-    MapEditor::Presentation::MenuBar menu_bar(view_settings, selection_settings,
-                                              nullptr, nullptr);
-    require(menu_bar.hasAction("USE_WALL_HOOK_FALLBACK"),
-            "MenuBar must register USE_WALL_HOOK_FALLBACK action.");
-    require(menu_bar.hasAction("INGAME_LIFO_TOP_ORDER_HINT"),
-            "MenuBar must register INGAME_LIFO_TOP_ORDER_HINT action.");
-    require(view_settings.use_wall_hook_fallback &&
-                menu_bar.isActionChecked("USE_WALL_HOOK_FALLBACK"),
-            "USE_WALL_HOOK_FALLBACK must default to checked.");
-    require(!view_settings.lifo_equal_top_order_hint &&
-                !menu_bar.isActionChecked("INGAME_LIFO_TOP_ORDER_HINT"),
-            "INGAME_LIFO_TOP_ORDER_HINT must default to unchecked.");
-
-    require(menu_bar.triggerAction("USE_WALL_HOOK_FALLBACK"),
-            "triggerAction(USE_WALL_HOOK_FALLBACK) failed.");
-    require(!view_settings.use_wall_hook_fallback &&
-                !menu_bar.isActionChecked("USE_WALL_HOOK_FALLBACK"),
-            "Toggling USE_WALL_HOOK_FALLBACK must flip ViewSettings::use_wall_hook_fallback.");
-    require(menu_bar.triggerAction("INGAME_LIFO_TOP_ORDER_HINT"),
-            "triggerAction(INGAME_LIFO_TOP_ORDER_HINT) failed.");
-    require(view_settings.lifo_equal_top_order_hint &&
-                menu_bar.isActionChecked("INGAME_LIFO_TOP_ORDER_HINT"),
-            "Toggling INGAME_LIFO_TOP_ORDER_HINT must flip ViewSettings::lifo_equal_top_order_hint.");
 }
 
 void testCyclicSubmenu() {

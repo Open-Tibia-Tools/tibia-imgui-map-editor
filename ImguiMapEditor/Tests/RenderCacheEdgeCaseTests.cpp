@@ -355,7 +355,7 @@ void testAnimatedItemsFlagsGhostClearAndTabs() {
       map.getVersion().items_minor_version).toRenderParityFlags();
   require(g6_before->view_key ==
               Rendering::ChunkRenderingStrategy::computeViewKey(
-                  settings, false, 0, map_parity, true),
+                  settings, false, 0, map_parity),
           "GhostFloorRenderer view_key mismatch");
   map_renderer.render(map, ghost_state, 256, 256, ticks0); glFinish();
   require(ghost_state.chunk_cache.get(0, 0, 6)->base_instance == g6_base &&

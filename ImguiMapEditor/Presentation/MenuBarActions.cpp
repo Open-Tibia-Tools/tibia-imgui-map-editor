@@ -337,8 +337,6 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_SHADE", &view_settings_.show_shade, SHOW_SHADE);
     bindToggle("GHOST_LOWER_FLOORS", &view_settings_.ghost_lower_floors, GHOST_LOWER);
     bindToggle("SHOW_WALL_OUTLINES", &view_settings_.show_wall_outline);
-    bindToggle("USE_WALL_HOOK_FALLBACK", &view_settings_.use_wall_hook_fallback);
-    bindToggle("INGAME_LIFO_TOP_ORDER_HINT", &view_settings_.lifo_equal_top_order_hint);
 
     // === Show ===
     bindToggle("SHOW_PREVIEW", &view_settings_.animate_items);

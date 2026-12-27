@@ -44,8 +44,7 @@ void GhostFloorRenderer::render(const RenderContext &context) {
   const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
       *context.view_settings, !tile_renderer_.canParallelPrewarm(),
       tile_renderer_.getCatalogEpoch(), tile_renderer_.getRenderParityFlags(),
-      tile_renderer_.getUseWallHookFallback(), animate_items,
-      animate_creatures);
+      animate_items, animate_creatures);
 
   // Ghost higher floor
   if (const auto ghost_higher = FloorIterator::getGhostHigherFloor(

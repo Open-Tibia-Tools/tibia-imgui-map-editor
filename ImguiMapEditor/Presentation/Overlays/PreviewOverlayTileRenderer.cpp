@@ -57,7 +57,7 @@ void PreviewOverlayTileRenderer::renderTileSprites(
         float &elevRef = applyElev ? accumulatedElevation : zeroElevation;
         renderItem(ctx, tile.items[i], worldPos, elevRef, tintColor, applyElev,
                    false, previewHooks.hook_south, previewHooks.hook_east,
-                   previewHooks.wall_hook_fallback, replaceMapHooks, types[i]);
+                   replaceMapHooks, types[i]);
       },
       [&]() {
         if (const Domain::Outfit *outfit =
@@ -121,7 +121,7 @@ void PreviewOverlayTileRenderer::renderOccluderTile(
                 *type, worldPos, elevPx, *ctx.occlusionScratch)) {
           const auto pItem = makePreviewItemFromDomain(*item);
           renderItem(ctx, pItem, worldPos, accumulatedElevation, IM_COL32_WHITE,
-                     applyElev, true, false, false, 0, false, type);
+                     applyElev, true, false, false, false, type);
         } else if (applyElev && type->hasElevation()) {
           accumulatedElevation = std::min(
               maxElev, accumulatedElevation +
@@ -135,8 +135,8 @@ void PreviewOverlayTileRenderer::renderItem(
     const Services::Preview::PreviewItemData &item,
     const Domain::Position &worldPos, float &accumulatedElevation,
     ImU32 tintColor, bool applyElevation, bool clipToCoveredCells,
-    bool previewHookSouth, bool previewHookEast, uint8_t previewWallFallback,
-    bool replaceMapHooks, const Domain::ItemType *preResolvedType) {
+    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks,
+    const Domain::ItemType *preResolvedType) {
   if (item.itemId == 0) {
     return;
   }
@@ -173,8 +173,7 @@ void PreviewOverlayTileRenderer::renderItem(
 
   const auto layout = resolvePreviewItemPatternLayout(
       item, *itemType, worldPos, ctx.map, ctx.clientData, ctx.animTicks,
-      ctx.animateItems, previewHookSouth, previewHookEast, previewWallFallback,
-      replaceMapHooks);
+      ctx.animateItems, previewHookSouth, previewHookEast, replaceMapHooks);
 
   const glm::vec2 screenPos =
       previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,

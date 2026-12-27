@@ -227,8 +227,6 @@ items = [
   { separator = true },
   { action = "GHOST_LOWER_FLOORS", name = "Ghost Lower Floors (imgui)", hotkey = "Ctrl+Shift+L", icon = "ghost", help = "Render lower floors at reduced alpha." },
   { action = "SHOW_WALL_OUTLINES", name = "Show Wall Outlines (imgui)", icon = "border-none", help = "Draw orange blocking ground overlay and yellow wall lines." },
-  { action = "USE_WALL_HOOK_FALLBACK", name = "Use Wall Hook Fallback (imgui)", icon = "anchor", help = "Infer wall hook direction from walls.xml when client DAT lacks hook flags." },
-  { action = "INGAME_LIFO_TOP_ORDER_HINT", name = "TFS 10.98 LIFO Top-Order Preview (imgui)", icon = "layer-group", help = "Reverse equal top-order items in In-Game Preview to approximate TFS 10.98 LIFO load ordering." },
 ]
 
 [[submenu]]

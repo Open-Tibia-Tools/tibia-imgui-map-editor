@@ -15,9 +15,7 @@
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
-#include "Services/ConfigService.h"
 #include "Services/Map/MapParityValidator.h"
-#include "Services/ViewSettings.h"
 
 #include <cstdint>
 #include <iostream>
@@ -504,7 +502,7 @@ void testFixAllSafeAndHistoryUndoRedo() {
   }
 }
 
-void testFluidRemapUndoRedoAndViewSettings() {
+void testFluidRemapUndoRedo() {
   const ItemDefinitionStore catalog = buildTestCatalog();
   const ClientVersion tfs_cv = makeClient(1, 1098, "10.98", 57, 3, ItemDataSource::OTB);
 
@@ -540,18 +538,6 @@ void testFluidRemapUndoRedoAndViewSettings() {
                 t->getItem(2)->getContainerItems()[0]->getSubtype() == SequentialFluids::kSlime,
             "Fluid remap redo failed");
   }
-
-  ViewSettings vs;
-  require(vs.use_wall_hook_fallback,
-          "ViewSettings::use_wall_hook_fallback must default true");
-
-  ConfigService cfg;
-  vs.use_wall_hook_fallback = false;
-  vs.saveToConfig(cfg);
-  ViewSettings loaded;
-  loaded.loadFromConfig(cfg);
-  require(!loaded.use_wall_hook_fallback,
-          "ViewSettings persistence failed");
 }
 } // namespace
 #include "Tests/MapParityValidatorExtraCases.h"
@@ -561,7 +547,7 @@ int main() {
     testCanaryParityRulesAndAttributeMapSafety();
     testTfsParityRules();
     testFixAllSafeAndHistoryUndoRedo();
-    testFluidRemapUndoRedoAndViewSettings();
+    testFluidRemapUndoRedo();
     MapParityValidatorExtraCases::runAll();
     std::cout << "MapParityValidatorTests: ALL PASSED\n";
     return 0;

@@ -54,8 +54,6 @@ struct ViewSettings {
   // === Preview ===
   bool show_ingame_box = false; // 15x11 floating preview window
   bool show_tooltips = true;
-  bool lifo_equal_top_order_hint =
-      false; // Approximate TFS 10.98 LIFO equal-top-order stacking in In-Game Preview
 
   // === Lighting Settings ===
   bool map_lighting_enabled = false;     // Enable lighting in main map viewport
@@ -80,7 +78,6 @@ struct ViewSettings {
   bool show_brush_settings = true;  // Tool Options dockable window
   bool show_waypoints = true;
   bool show_wall_hooks = false;
-  bool use_wall_hook_fallback = true; // Use walls.xml orientation fallback when DAT lacks hook flags
   bool show_wall_outline =
       false; // Orange blocking ground overlay + yellow wall lines
   bool show_towns = false;

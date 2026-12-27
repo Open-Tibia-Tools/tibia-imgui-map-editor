@@ -162,8 +162,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       if (!type && client_data_) {
         type = client_data_->getItemTypeByServerId(ground->getServerId());
       }
-      tile_hooks.accumulate(type, ground->getServerId(), client_data_,
-                            use_wall_hook_fallback_);
+      tile_hooks.accumulate(type);
     }
 
     // Queue ground first - delegate to GroundRenderer
@@ -225,15 +224,13 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       render_cache_.push_back({item.get(), type, idx});
 
       if (type) {
-        tile_hooks.accumulate(type, item->getServerId(), client_data_,
-                              use_wall_hook_fallback_);
+        tile_hooks.accumulate(type);
 
         if (type->isOnTop()) {
           on_top_item_cache_.push_back({item.get(), type, idx});
         }
       }
     }
-    tile_hooks.finalize(use_wall_hook_fallback_);
 
     item_renderer_.queueAll(
         render_cache_, screen_x, screen_y, size, tile_x, tile_y, tile_z,
@@ -439,7 +436,6 @@ TileRenderer TileRenderer::createWorkerClone() const {
   worker.setLODMode(is_lod_active_);
   worker.setTechnicalItemRegistry(technical_items_);
   worker.setRenderParityFlags(parity_flags_);
-  worker.setUseWallHookFallback(use_wall_hook_fallback_);
   worker.item_renderer_.setReadOnlyLookup(true);
   return worker;
 }

@@ -436,35 +436,28 @@ inline void testAuditGapRegressions() {
             "Review P2 #14: unowned wall realigned in-place must stay selected");
   }
 
-  // Review P2 #7 & P3: Rendering::ResolvedTileHooks priority & ground fallback.
+  // Rendering::ResolvedTileHooks: explicit DAT HookSouth / HookEast accumulation.
   {
-    Services::ClientDataService cds;
-    cds.registerWallHookFallback(5001, 1u); // south
-    cds.registerWallHookFallback(5002, 2u); // east
-
     ItemType plain, hookSouth, hookEast;
     hookSouth.flags = ItemFlag::HookSouth;
     hookEast.flags = ItemFlag::HookEast;
 
     Rendering::ResolvedTileHooks h1;
-    h1.accumulate(&plain, 5002, &cds);
-    h1.accumulate(&plain, 5001, &cds);
-    h1.finalize();
-    require(h1.hook_south && !h1.hook_east,
-            "ResolvedTileHooks: fallback 1u (south) must beat 2u (east)");
+    h1.accumulate(&plain);
+    require(!h1.hook_south && !h1.hook_east,
+            "ResolvedTileHooks: plain item without DAT hooks must leave both false");
 
     Rendering::ResolvedTileHooks h2;
-    h2.accumulate(&plain, 5001, &cds);
-    h2.accumulate(&hookEast, 5002, &cds);
-    h2.finalize();
+    h2.accumulate(&plain);
+    h2.accumulate(&hookEast);
     require(!h2.hook_south && h2.hook_east,
-            "ResolvedTileHooks: explicit DAT HookEast must override fallback 1u");
+            "ResolvedTileHooks: explicit DAT HookEast must set hook_east");
 
     Rendering::ResolvedTileHooks h3;
-    h3.accumulate(&plain, 5002, &cds);
-    h3.finalize();
-    require(!h3.hook_south && h3.hook_east,
-            "ResolvedTileHooks: ground/slot fallback 2u must resolve east hook");
+    h3.accumulate(&hookEast);
+    h3.accumulate(&hookSouth);
+    require(h3.hook_south && h3.hook_east,
+            "ResolvedTileHooks: explicit DAT HookSouth and HookEast must both accumulate");
   }
 }
 

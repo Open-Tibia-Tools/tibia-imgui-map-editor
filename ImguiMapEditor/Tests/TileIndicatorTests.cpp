@@ -172,31 +172,19 @@ void testComputeViewKeyInvariance() {
           "show_invalid_items must change view_key when secondary client is "
           "active");
 
-  // P0-07 / P0-15 / P1-27: RenderParityFlags & use_wall_hook_fallback affect view_key.
+  // P0-07 / P0-15: RenderParityFlags affect view_key.
   Domain::RenderParityFlags canary_flags{};
   canary_flags.fluid_mapping = Domain::FluidMapping::Canary;
   const uint64_t vk_canary = Rendering::ChunkRenderingStrategy::computeViewKey(
-      base, false, 0, canary_flags, true);
+      base, false, 0, canary_flags);
   require(vk_canary != baseKey,
           "fluid_mapping change must invalidate computeViewKey");
 
   Domain::RenderParityFlags dep_flags{};
   dep_flags.disallow_deprecated_items = true;
   require(Rendering::ChunkRenderingStrategy::computeViewKey(
-              base, false, 0, dep_flags, true) != baseKey,
+              base, false, 0, dep_flags) != baseKey,
           "disallow_deprecated_items must invalidate computeViewKey");
-
-  const uint64_t vk_hook_off_explicit =
-      Rendering::ChunkRenderingStrategy::computeViewKey(
-          base, false, 0, Domain::RenderParityFlags{}, false);
-  require(vk_hook_off_explicit != baseKey,
-          "use_wall_hook_fallback toggle must invalidate computeViewKey");
-
-  Services::ViewSettings hook_off = base;
-  hook_off.use_wall_hook_fallback = false;
-  require(Rendering::ChunkRenderingStrategy::computeViewKey(hook_off, false) ==
-              vk_hook_off_explicit,
-          "ViewSettings::use_wall_hook_fallback must propagate to default computeViewKey");
 
   // P2-01: zoom-gated effective_animate_items / effective_animate_creatures
   Services::ViewSettings zoomed_out = base;
@@ -243,32 +231,6 @@ void testComputeViewKeyInvariance() {
   require(Rendering::ChunkRenderingStrategy::computeViewKey(
               base, false, 0, splash_clamp) != baseKey,
           "ClampEmptySplashToWater must invalidate computeViewKey");
-
-  // ViewSettings ConfigService round-trip for lifo_equal_top_order_hint & use_wall_hook_fallback
-  const auto vs_path =
-      std::filesystem::temp_directory_path() / "tme_view_settings_parity_test.toml";
-  std::error_code ec;
-  std::filesystem::remove(vs_path, ec);
-  {
-    Services::ViewSettings writer_vs{};
-    writer_vs.use_wall_hook_fallback = false;
-    writer_vs.lifo_equal_top_order_hint = true;
-    Services::ConfigService cfg;
-    cfg.setConfigPath(vs_path);
-    writer_vs.saveToConfig(cfg);
-    require(cfg.save(), "Failed to save temp ViewSettings config");
-  }
-  {
-    Services::ViewSettings reader_vs{};
-    Services::ConfigService cfg;
-    cfg.setConfigPath(vs_path);
-    require(cfg.load(), "Failed to reload temp ViewSettings config");
-    reader_vs.loadFromConfig(cfg);
-    require(!reader_vs.use_wall_hook_fallback &&
-                reader_vs.lifo_equal_top_order_hint,
-            "ViewSettings must persist view.use_wall_hook_fallback and view.lifo_equal_top_order_hint");
-  }
-  std::filesystem::remove(vs_path, ec);
 
   std::cout << "[PASS] ChunkRenderingStrategy::computeViewKey invariance & parity hashing\n";
 }

@@ -111,6 +111,16 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
   wall_no_dat_hook.always_on_top_order = 2;
   wall_no_dat_hook.sprite_ids = {10};
 
+  Domain::ItemType wall_dat_south = wall_no_dat_hook;
+  wall_dat_south.server_id = 1052; wall_dat_south.client_id = 1052;
+  wall_dat_south.flags =
+      Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::HookSouth;
+
+  Domain::ItemType wall_dat_east = wall_no_dat_hook;
+  wall_dat_east.server_id = 1053; wall_dat_east.client_id = 1053;
+  wall_dat_east.flags =
+      Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::HookEast;
+
   Domain::ItemType hangable_t{};
   hangable_t.server_id = 1051; hangable_t.client_id = 1051;
   hangable_t.flags = Domain::ItemFlag::IsHangable;
@@ -127,9 +137,9 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
 
   cd.getItemTypes() = {ground_t, border_red, wall_blue, fluid_4x3, podium_t,
                        tantugly_raw, tantugly_remap, dep_ontop, anim_t,
-                       blocking_multi, wall_no_dat_hook, hangable_t, splash_t};
+                       blocking_multi, wall_no_dat_hook, wall_dat_south,
+                       wall_dat_east, hangable_t, splash_t};
   cd.rebuildItemIndexes();
-  cd.registerWallHookFallback(1050u, 1u); // south fallback via walls.xml
 
   Rendering::SpriteBatch batch;
   require(batch.initialize(), "VisualParityGl: SpriteBatch::initialize failed");
@@ -232,7 +242,7 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     Rendering::RenderState rstate(&cd);
     const auto *chunk = map.getChunk(0, 0, 7);
     const uint64_t vk_canary = Rendering::ChunkRenderingStrategy::computeViewKey(
-        vs, false, 0, canary_flags, true);
+        vs, false, 0, canary_flags);
     Rendering::RenderOverlayUniforms ov{};
     ov.show_invalid_tiles = true;
 
@@ -263,7 +273,7 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     tfs_flags.remap_tantugly_podium_ex = false;
     tr.setRenderParityFlags(tfs_flags);
     const uint64_t vk_tfs = Rendering::ChunkRenderingStrategy::computeViewKey(
-        vs, false, 0, tfs_flags, true);
+        vs, false, 0, tfs_flags);
     const auto px_tfs = renderPair(*chunk, tr, rstate, vk_tfs, {}, false, ov);
     const auto p_pod_tfs = samplePx(px_tfs, 4 * 32 + 16, 1 * 32 + 16);
     const auto p_dep_tfs = samplePx(px_tfs, 6 * 32 + 16, 1 * 32 + 16);
@@ -334,19 +344,23 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
             "P2-01: non-ground blocking multi-tile in ground slot must keep ground_alpha (opaque)");
   }
 
-  // 4. Wave 3 merge hook: ViewSettings::use_wall_hook_fallback propagates through
-  //    MapRenderer -> TileRenderer -> createWorkerClone -> TerrainPass & GhostFloorRenderer
+  // 4. DAT-only hangable hooks across MapRenderer -> TileRenderer -> TerrainPass & GhostFloorRenderer
   {
     Domain::ChunkedMap map;
-    for (int16_t z : {int16_t(6), int16_t(7)}) {
-      auto *t = map.getOrCreateTile(2, 2, z);
+    auto placeHangablePair = [&](int x, int y, int16_t z, uint32_t wall_id) {
+      auto *t = map.getOrCreateTile(x, y, z);
       t->emplaceGround(100, cd.getItemTypeByServerId(100));
-      auto wall = std::make_unique<Domain::Item>(1050);
-      wall->setType(cd.getItemTypeByServerId(1050));
+      auto wall = std::make_unique<Domain::Item>(wall_id);
+      wall->setType(cd.getItemTypeByServerId(wall_id));
       t->addItem(std::move(wall));
       auto hang = std::make_unique<Domain::Item>(1051);
       hang->setType(cd.getItemTypeByServerId(1051));
       t->addItem(std::move(hang));
+    };
+    for (int16_t z : {int16_t(6), int16_t(7)}) {
+      placeHangablePair(2, 2, z, 1050); // no DAT hook -> unhooked yellow
+      placeHangablePair(3, 2, z, 1052); // DAT HookSouth -> cyan
+      placeHangablePair(4, 2, z, 1053); // DAT HookEast -> magenta
     }
 
     Services::ViewSettings vs;
@@ -356,19 +370,12 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     vs.ghost_higher_floors = true;
     vs.animate_items = false;
     vs.animate_creatures = false;
-    vs.use_wall_hook_fallback = true;
 
     Rendering::MapRenderer map_renderer(&cd, &sm);
     require(map_renderer.initialize(),
-            "WallHookFallback: MapRenderer::initialize failed");
+            "DatHooks: MapRenderer::initialize failed");
     map_renderer.setViewSettings(&vs);
-    map_renderer.setCameraPosition(2.0f, 2.0f);
-    require(map_renderer.getUseWallHookFallback() &&
-                map_renderer.getTileRenderer().getUseWallHookFallback() &&
-                map_renderer.getTileRenderer()
-                    .createWorkerClone()
-                    .getUseWallHookFallback(),
-            "WallHookFallback: initial enabled state did not propagate");
+    map_renderer.setCameraPosition(3.0f, 2.0f);
 
     Rendering::RenderState mr_state(&cd);
     map_renderer.render(map, mr_state, 256, 256, {});
@@ -379,90 +386,37 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
                             map.getVersion().items_major_version,
                             map.getVersion().items_minor_version)
                             .toRenderParityFlags();
-    const uint64_t vk_on = Rendering::ChunkRenderingStrategy::computeViewKey(
+    const uint64_t vk = Rendering::ChunkRenderingStrategy::computeViewKey(
         vs, false, cd.getCatalogEpoch(), parity);
-    const auto *c7_on = mr_state.chunk_cache.get(0, 0, 7);
-    const auto *c6_on = mr_state.chunk_cache.get(0, 0, 6);
-    require(c7_on && c7_on->valid && c7_on->view_key == vk_on &&
-                c6_on && c6_on->valid && c6_on->view_key == vk_on,
-            "WallHookFallback: TerrainPass/GhostFloorRenderer view_key mismatch when enabled");
+    const auto *c7 = mr_state.chunk_cache.get(0, 0, 7);
+    const auto *c6 = mr_state.chunk_cache.get(0, 0, 6);
+    require(c7 && c7->valid && c7->view_key == vk &&
+                c6 && c6->valid && c6->view_key == vk,
+            "DatHooks: TerrainPass/GhostFloorRenderer view_key mismatch");
 
-    const auto *chunk7 = map.getChunk(0, 0, 7);
-    Rendering::RenderState pair_state(&cd);
-    const auto px_on = renderPairWith(*map_renderer.getSpriteBatch(), *chunk7,
-                                      map_renderer.getTileRenderer(),
-                                      pair_state, vk_on, {}, false, {});
-    const auto p_on = samplePx(px_on, 2 * 32 + 16, 2 * 32 + 16);
-    require(p_on[0] == 40 && p_on[1] == 220 && p_on[2] == 220,
-            "WallHookFallback=true must render hooked-south cyan sprite");
-
-    // Toggle ViewSettings::use_wall_hook_fallback live and re-render via MapRenderer
-    vs.use_wall_hook_fallback = false;
-    map_renderer.render(map, mr_state, 256, 256, {});
-    glFinish();
-
-    require(!map_renderer.getUseWallHookFallback() &&
-                !map_renderer.getTileRenderer().getUseWallHookFallback() &&
-                !map_renderer.getTileRenderer()
-                     .createWorkerClone()
-                     .getUseWallHookFallback(),
-            "WallHookFallback: disabled toggle did not propagate to MapRenderer/TileRenderer/workerClone");
-
-    const uint64_t vk_off = Rendering::ChunkRenderingStrategy::computeViewKey(
-        vs, false, cd.getCatalogEpoch(), parity);
-    require(vk_off != vk_on,
-            "WallHookFallback: toggling ViewSettings must change computeViewKey");
-    const auto *c7_off = mr_state.chunk_cache.get(0, 0, 7);
-    const auto *c6_off = mr_state.chunk_cache.get(0, 0, 6);
-    require(c7_off && c7_off->valid && c7_off->view_key == vk_off &&
-                c6_off && c6_off->valid && c6_off->view_key == vk_off,
-            "WallHookFallback: TerrainPass/GhostFloorRenderer did not invalidate view_key on disable");
-
-    // Second frame with disabled fallback must not thrash cache between TerrainPass & GhostFloorRenderer
-    const uint32_t c7_base = c7_off->base_instance;
-    const uint32_t c6_base = c6_off->base_instance;
+    // Second frame must not thrash cache between TerrainPass & GhostFloorRenderer
+    const uint32_t c7_base = c7->base_instance;
+    const uint32_t c6_base = c6->base_instance;
     map_renderer.render(map, mr_state, 256, 256, {});
     glFinish();
     require(mr_state.chunk_cache.get(0, 0, 7)->base_instance == c7_base &&
                 mr_state.chunk_cache.get(0, 0, 6)->base_instance == c6_base,
-            "WallHookFallback: TerrainPass & GhostFloorRenderer thrashed cache after toggle");
+            "DatHooks: TerrainPass & GhostFloorRenderer thrashed cache");
 
-    const auto px_off = renderPairWith(*map_renderer.getSpriteBatch(), *chunk7,
-                                       map_renderer.getTileRenderer(),
-                                       pair_state, vk_off, {}, false, {});
-    const auto p_off = samplePx(px_off, 2 * 32 + 16, 2 * 32 + 16);
-    require(p_off[0] == 240 && p_off[1] == 220 && p_off[2] == 40,
-            "WallHookFallback=false must render unhooked yellow sprite (cached == dynamic)");
-
-    // Explicit MapRenderer::setUseWallHookFallback override must survive render()
-    // even when ViewSettings::use_wall_hook_fallback has the opposite value.
-    vs.use_wall_hook_fallback = true;
-    map_renderer.setUseWallHookFallback(false);
-    map_renderer.render(map, mr_state, 256, 256, {});
-    glFinish();
-    require(!map_renderer.getUseWallHookFallback() &&
-                !map_renderer.getTileRenderer().getUseWallHookFallback(),
-            "Explicit setUseWallHookFallback(false) was overwritten by ViewSettings in render()");
-    const uint64_t vk_override_off = Rendering::ChunkRenderingStrategy::computeViewKey(
-        vs, false, cd.getCatalogEpoch(), parity, false);
-    require(mr_state.chunk_cache.get(0, 0, 7)->view_key == vk_override_off,
-            "TerrainPass did not hash explicit setUseWallHookFallback(false) override");
-
-    vs.use_wall_hook_fallback = false;
-    map_renderer.setUseWallHookFallback(true);
-    map_renderer.render(map, mr_state, 256, 256, {});
-    glFinish();
-    require(map_renderer.getUseWallHookFallback() &&
-                map_renderer.getTileRenderer().getUseWallHookFallback(),
-            "Explicit setUseWallHookFallback(true) was overwritten by ViewSettings in render()");
-
-    // Clearing the override resumes tracking ViewSettings::use_wall_hook_fallback.
-    map_renderer.clearUseWallHookFallbackOverride();
-    map_renderer.render(map, mr_state, 256, 256, {});
-    glFinish();
-    require(!map_renderer.getUseWallHookFallback() &&
-                !map_renderer.getTileRenderer().getUseWallHookFallback(),
-            "clearUseWallHookFallbackOverride() must resume tracking ViewSettings");
+    const auto *chunk7 = map.getChunk(0, 0, 7);
+    Rendering::RenderState pair_state(&cd);
+    const auto px = renderPairWith(*map_renderer.getSpriteBatch(), *chunk7,
+                                   map_renderer.getTileRenderer(),
+                                   pair_state, vk, {}, false, {});
+    const auto p_unhooked = samplePx(px, 2 * 32 + 16, 2 * 32 + 16);
+    const auto p_south = samplePx(px, 3 * 32 + 16, 2 * 32 + 16);
+    const auto p_east = samplePx(px, 4 * 32 + 16, 2 * 32 + 16);
+    require(p_unhooked[0] == 240 && p_unhooked[1] == 220 && p_unhooked[2] == 40,
+            "Wall without DAT hook must render unhooked yellow sprite (cached == dynamic)");
+    require(p_south[0] == 40 && p_south[1] == 220 && p_south[2] == 220,
+            "Wall with DAT HookSouth must render hooked-south cyan sprite (cached == dynamic)");
+    require(p_east[0] == 220 && p_east[1] == 40 && p_east[2] == 220,
+            "Wall with DAT HookEast must render hooked-east magenta sprite (cached == dynamic)");
   }
 
   // 5. TileRenderer clamp_empty_splash_to_water cached==dynamic parity across
@@ -500,7 +454,7 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     clamp_flags.stack_quirks = Domain::StackOrderQuirks::ClampEmptySplashToWater;
     tr.setRenderParityFlags(clamp_flags);
     const uint64_t vk_clamp = Rendering::ChunkRenderingStrategy::computeViewKey(
-        vs, false, 0, clamp_flags, true);
+        vs, false, 0, clamp_flags);
     const auto px_clamp = renderPair(*chunk, tr, rstate, vk_clamp, {}, false, {});
     const auto p_fast_clamp = samplePx(px_clamp, 1 * 32 + 16, 1 * 32 + 16);
     const auto p_diag_clamp = samplePx(px_clamp, 2 * 32 + 16, 3 * 32 + 16);
@@ -514,7 +468,7 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     no_clamp_flags.fluid_mapping = Domain::FluidMapping::Canary;
     tr.setRenderParityFlags(no_clamp_flags);
     const uint64_t vk_no_clamp = Rendering::ChunkRenderingStrategy::computeViewKey(
-        vs, false, 0, no_clamp_flags, true);
+        vs, false, 0, no_clamp_flags);
     require(vk_no_clamp != vk_clamp,
             "ClampEmptySplashToWater flag change must invalidate computeViewKey");
     const auto px_raw = renderPair(*chunk, tr, rstate, vk_no_clamp, {}, false, {});
@@ -526,7 +480,7 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
             "TileRenderer diagonal path must keep empty splash slot 0 when clamp flag is off");
   }
 
-  std::cout << "[PASS] VisualParityGlCases (cached==dynamic, wall hook override, empty splash clamp)\n";
+  std::cout << "[PASS] VisualParityGlCases (cached==dynamic, DAT hooks, empty splash clamp)\n";
 }
 
 } // namespace VisualParityGlCases

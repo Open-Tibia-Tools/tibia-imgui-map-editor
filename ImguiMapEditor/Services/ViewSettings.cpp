@@ -43,8 +43,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   // Preview
   show_ingame_box = config.get<bool>("view.show_ingame_box", false);
   show_tooltips = config.get<bool>("view.show_tooltips", true);
-  lifo_equal_top_order_hint =
-      config.get<bool>("view.lifo_equal_top_order_hint", false);
 
   // Lighting Settings
   map_lighting_enabled = config.get<bool>("view.map_lighting_enabled", false);
@@ -78,8 +76,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   show_browse_tile = config.get<bool>("view.show_browse_tile", false);
   show_waypoints = config.get<bool>("view.show_waypoints", true);
   show_wall_hooks = config.get<bool>("view.show_wall_hooks", false);
-  use_wall_hook_fallback =
-      config.get<bool>("view.use_wall_hook_fallback", true);
   show_wall_outline = config.get<bool>("view.show_wall_outline", false);
   show_towns = config.get<bool>("view.show_towns", false);
   show_zone_borders = config.get<bool>("view.show_zone_borders", true);
@@ -126,7 +122,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   // Preview
   config.set("view.show_ingame_box", show_ingame_box);
   config.set("view.show_tooltips", show_tooltips);
-  config.set("view.lifo_equal_top_order_hint", lifo_equal_top_order_hint);
 
   // Lighting Settings
   config.set("view.map_lighting_enabled", map_lighting_enabled);
@@ -157,7 +152,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.show_browse_tile", show_browse_tile);
   config.set("view.show_waypoints", show_waypoints);
   config.set("view.show_wall_hooks", show_wall_hooks);
-  config.set("view.use_wall_hook_fallback", use_wall_hook_fallback);
   config.set("view.show_wall_outline", show_wall_outline);
   config.set("view.show_towns", show_towns);
   config.set("view.always_show_zones", always_show_zones);

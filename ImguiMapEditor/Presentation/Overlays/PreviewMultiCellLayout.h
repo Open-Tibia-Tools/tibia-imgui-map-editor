@@ -52,8 +52,7 @@ template <typename SlotT> struct PreviewMultiCellScratch {
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const Domain::ChunkedMap *map, Services::ClientDataService *clientData,
     const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool previewHookSouth, bool previewHookEast, uint8_t previewWallFallback,
-    bool replaceMapHooks) {
+    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks) {
   PreviewItemPatternLayout layout;
   layout.width = std::max(1, static_cast<int>(itemType.width));
   layout.height = std::max(1, static_cast<int>(itemType.height));
@@ -81,7 +80,6 @@ template <typename SlotT> struct PreviewMultiCellScratch {
     Rendering::ResolvedTileHooks hooks;
     hooks.hook_south = itemType.hookSouth() || previewHookSouth;
     hooks.hook_east = itemType.hookEast() || previewHookEast;
-    hooks.wall_hook_fallback = previewWallFallback;
     if (!replaceMapHooks && map) {
       if (const auto *mapTile = map->getTile(worldPos)) {
         auto acc = [&](const Domain::Item *ti) {
@@ -92,7 +90,7 @@ template <typename SlotT> struct PreviewMultiCellScratch {
               ti->getType()
                   ? ti->getType()
                   : clientData->getItemTypeByServerId(ti->getServerId());
-          hooks.accumulate(t, ti->getServerId(), clientData);
+          hooks.accumulate(t);
         };
         if (mapTile->hasGround()) {
           acc(mapTile->getGround());
@@ -104,7 +102,6 @@ template <typename SlotT> struct PreviewMultiCellScratch {
     }
     pctx.hook_south = hooks.hook_south;
     pctx.hook_east = hooks.hook_east;
-    pctx.fallback_wall_pattern = hooks.wall_hook_fallback;
   }
 
   const auto pat = Utils::calculateMapPattern(itemType, pctx);

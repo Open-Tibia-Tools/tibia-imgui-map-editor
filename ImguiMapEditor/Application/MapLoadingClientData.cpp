@@ -256,28 +256,6 @@ void MapLoadingService::syncBrushAndCreatureBindings() {
     wall_brush->forEachDoorTogglePair([&](uint16_t from_id, uint16_t to_id) {
       client_data_service_->registerDoorToggleMapping(from_id, to_id);
     });
-
-    std::vector<uint16_t> owned_wall_ids;
-    wall_brush->collectOwnedItemIds(owned_wall_ids);
-    for (const uint16_t wid : owned_wall_ids) {
-      const auto align = wall_brush->getAlignmentForItem(wid);
-      if (!align) {
-        continue;
-      }
-      uint8_t fb = 0u;
-      if (*align == MapEditor::Brushes::WallAlign::Horizontal ||
-          *align == MapEditor::Brushes::WallAlign::SouthT ||
-          *align == MapEditor::Brushes::WallAlign::NorthT) {
-        fb = 1u;
-      } else if (*align == MapEditor::Brushes::WallAlign::Vertical ||
-                 *align == MapEditor::Brushes::WallAlign::WestT ||
-                 *align == MapEditor::Brushes::WallAlign::EastT) {
-        fb = 2u;
-      }
-      if (fb != 0u) {
-        client_data_service_->registerWallHookFallback(wid, fb);
-      }
-    }
   }
 
   const auto user_preview_toml =

@@ -218,14 +218,6 @@ public:
     return parity_flags_;
   }
 
-  void setUseWallHookFallback(bool enabled) noexcept {
-    use_wall_hook_fallback_ = enabled;
-  }
-
-  [[nodiscard]] bool getUseWallHookFallback() const noexcept {
-    return use_wall_hook_fallback_;
-  }
-
   /**
    * Set LOD active state.
    * If true, applies optimizations (e.g. simplified creature rendering).
@@ -329,7 +321,6 @@ private:
   // Current zoom level (set via setZoom())
   float current_zoom_ = 1.0f;
   Domain::RenderParityFlags parity_flags_{};
-  bool use_wall_hook_fallback_ = true;
 
   // Optimization: Cached selection bounds to skip map lookups
   int32_t sel_min_x_ = 0, sel_min_y_ = 0;

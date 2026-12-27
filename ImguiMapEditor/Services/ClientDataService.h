@@ -133,8 +133,6 @@ public:
     void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
     [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
     [[nodiscard]] uint16_t resolveOpenedHoleId(uint16_t server_id) const noexcept;
-    void registerWallHookFallback(uint16_t server_id, uint8_t pattern);
-    [[nodiscard]] uint8_t getWallHookFallback(uint16_t server_id) const noexcept;
 
     bool loadPreviewItemsToml(const std::filesystem::path& toml_path,
                               bool layer_on_existing = false);
@@ -219,7 +217,6 @@ private:
         Domain::PreviewInteractionConfig::makeAttributeDefaults()
     };
     GamePreview::PreviewInteractionCatalog preview_interactions_;
-    std::vector<uint8_t> wall_hook_fallback_;
     std::vector<IO::ServerItemFragment> server_item_fragments_;
     std::unordered_map<uint32_t, size_t> server_item_fragment_index_;
     std::vector<IO::ClientItem> client_item_fragments_;

@@ -97,10 +97,15 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
   wall_blue.server_id = 108; wall_blue.client_id = 108;
   wall_blue.sprite_ids = {21};
 
+  Domain::ItemType wall_dat_south = wall_no_hook;
+  wall_dat_south.server_id = 109; wall_dat_south.client_id = 109;
+  wall_dat_south.flags =
+      Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::HookSouth;
+
   cd.getItemTypes() = {ground_t, dep_t, splash_t, wall_no_hook, hang_t,
-                       common_elev, common_top, wall_red, wall_blue};
+                       common_elev, common_top, wall_red, wall_blue,
+                       wall_dat_south};
   cd.rebuildItemIndexes();
-  cd.registerWallHookFallback(103u, 1u); // walls.xml fallback south (must be ignored in IngamePreview!)
 
   Rendering::SpriteBatch batch;
   require(batch.initialize(), "ParityGl: SpriteBatch::initialize failed");
@@ -144,7 +149,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
                          (crop.virtual_center_y + (ty - 100)) * 32 + 16);
   };
 
-  // 1. P0-15 (TFS skips deprecated) + P1-27 (wall_hook_fallback=false -> yellow px=0)
+  // 1. P0-15 (TFS skips deprecated) + DAT-only hangable hooks (no hook -> yellow, HookSouth -> magenta)
   {
     auto map = buildMap(Domain::ServerFamily::Tfs, false);
     auto dep = std::make_unique<Domain::Item>(101);
@@ -158,13 +163,24 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     map.getTile(101, 100, 7)->addItem(std::move(w));
     map.getTile(101, 100, 7)->addItem(std::move(h));
 
+    auto ws = std::make_unique<Domain::Item>(109);
+    ws->setType(cd.getItemTypeByServerId(109));
+    auto hs = std::make_unique<Domain::Item>(104);
+    hs->setType(cd.getItemTypeByServerId(104));
+    map.getTile(102, 100, 7)->addItem(std::move(ws));
+    map.getTile(102, 100, 7)->addItem(std::move(hs));
+
     const auto p_dep = renderAndSample(map, 100, 100);
     require(p_dep[0] == 200 && p_dep[1] == 200 && p_dep[2] == 200,
             "P0-15: TFS IngamePreview must skip deprecated item so ground shows through");
 
     const auto p_hang = renderAndSample(map, 101, 100);
     require(p_hang[0] == 240 && p_hang[1] == 210 && p_hang[2] == 30,
-            "P1-27: IngamePreview must disable wall_hook_fallback (render unhooked yellow px=0)");
+            "IngamePreview must render hangable on unhooked wall as unhooked yellow (px=0)");
+
+    const auto p_hang_south = renderAndSample(map, 102, 100);
+    require(p_hang_south[0] == 220 && p_hang_south[1] == 40 && p_hang_south[2] == 220,
+            "IngamePreview must render hangable on DAT HookSouth wall as hooked magenta (px=1)");
   }
 
   // 2. P1-06: Canary strict (use_attribute_map=false) clamps empty splash (0) -> blue water (1)
@@ -179,7 +195,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
             "P1-06: Canary strict IngamePreview must clamp empty splash (0) to water (blue)");
   }
 
-  // 3. P1-01: LifoEqualTopOrderHint reverses equal-order walls [wall_red, wall_blue]
+  // 3. Standard FIFO equal-order walls [wall_red, wall_blue] across TFS and Canary
   {
     auto map = buildMap(Domain::ServerFamily::Tfs, false);
     auto wr = std::make_unique<Domain::Item>(107);
@@ -196,78 +212,36 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     const auto crop = preview.computeGeometry(st.viewport, 480, 352);
     require(fbo.resize(crop.fbo_width_px, crop.fbo_height_px), "ParityGl: FBO resize failed");
 
-    auto runPassWith = [&](Domain::RenderParityFlags flags) {
-      pass.setRenderParityFlags(flags);
-      pass.beginFrame();
-      const glm::mat4 mvp = glm::ortho(
-          0.0f, static_cast<float>(crop.fbo_width_px),
-          static_cast<float>(crop.fbo_height_px), 0.0f, -1.0f, 1.0f);
-      fbo.bind();
-      glViewport(0, 0, crop.fbo_width_px, crop.fbo_height_px);
-      glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-      glClear(GL_COLOR_BUFFER_BIT);
-      batch.begin(mvp);
-      Rendering::IngamePreviewTilePass::FloorPassParams fp{
-          .z = 7, .cam_x = 100, .cam_y = 100, .cam_z = 7,
-          .virtual_center_x = crop.virtual_center_x,
-          .virtual_center_y = crop.virtual_center_y,
-          .min_gx = 0, .min_gy = 0,
-          .max_gx = crop.draw_w_tiles - 1, .max_gy = crop.draw_h_tiles - 1,
-      };
-      pass.renderFloor(map, st, fp, ticks);
-      batch.end(sm.getAtlasManager());
-      fbo.unbind();
-      const auto rgba = readFbo(fbo);
-      return sampleTopDown(rgba, fbo.getWidth(), fbo.getHeight(),
-                           crop.virtual_center_x * 32 + 16,
-                           crop.virtual_center_y * 32 + 16);
+    pass.setRenderParityFlags(Domain::RenderParityFlags{});
+    pass.beginFrame();
+    const glm::mat4 mvp = glm::ortho(
+        0.0f, static_cast<float>(crop.fbo_width_px),
+        static_cast<float>(crop.fbo_height_px), 0.0f, -1.0f, 1.0f);
+    fbo.bind();
+    glViewport(0, 0, crop.fbo_width_px, crop.fbo_height_px);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    batch.begin(mvp);
+    Rendering::IngamePreviewTilePass::FloorPassParams fp{
+        .z = 7, .cam_x = 100, .cam_y = 100, .cam_z = 7,
+        .virtual_center_x = crop.virtual_center_x,
+        .virtual_center_y = crop.virtual_center_y,
+        .min_gx = 0, .min_gy = 0,
+        .max_gx = crop.draw_w_tiles - 1, .max_gy = crop.draw_h_tiles - 1,
     };
-
-    Domain::RenderParityFlags fifo_flags{};
-    const auto p_fifo = runPassWith(fifo_flags);
+    pass.renderFloor(map, st, fp, ticks);
+    batch.end(sm.getAtlasManager());
+    fbo.unbind();
+    const auto p_fifo = sampleTopDown(
+        readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+        crop.virtual_center_x * 32 + 16, crop.virtual_center_y * 32 + 16);
     require(p_fifo[0] == 30 && p_fifo[1] == 120 && p_fifo[2] == 240,
             "Standard FIFO must draw wall_blue on top of wall_red");
 
-    Domain::RenderParityFlags lifo_flags{};
-    lifo_flags.stack_quirks = Domain::StackOrderQuirks::LifoEqualTopOrderHint;
-    const auto p_lifo = runPassWith(lifo_flags);
-    require(p_lifo[0] == 230 && p_lifo[1] == 30 && p_lifo[2] == 30,
-            "LifoEqualTopOrderHint must draw wall_red on top of wall_blue");
+    const auto p_tfs = renderAndSample(map, 100, 100);
+    require(p_tfs[0] == 30 && p_tfs[1] == 120 && p_tfs[2] == 240,
+            "Production TFS IngamePreview must draw equal-order walls FIFO (wall_blue on top)");
 
-    // 4. Production wiring: ViewSettings::lifo_equal_top_order_hint flows live
-    //    through IngamePreviewRenderer -> IngamePreviewTilePass on TFS maps
-    //    without any parity_flags_override (and leaves Canary maps unaffected).
-    auto renderWithViewSettings = [&](const Domain::ChunkedMap &m,
-                                      const Services::ViewSettings &vs) {
-      Domain::GamePreviewState pst;
-      pst.viewport = {15, 11};
-      pst.floor_fade = {0, 50};
-      pst.lighting_enabled = false;
-      pst.locked_pos = {100, 100, 7};
-      const auto pcrop = preview.computeGeometry(pst.viewport, 480, 352);
-      require(fbo.resize(pcrop.fbo_width_px, pcrop.fbo_height_px),
-              "ParityGl: FBO resize failed");
-      fbo.bind();
-      preview.renderGamePreview(m, pst, vs, 480, 352, ticks, false);
-      fbo.unbind();
-      const auto rgba = readFbo(fbo);
-      return sampleTopDown(rgba, fbo.getWidth(), fbo.getHeight(),
-                           pcrop.virtual_center_x * 32 + 16,
-                           pcrop.virtual_center_y * 32 + 16);
-    };
-
-    Services::ViewSettings vs_lifo = clean_vs;
-    vs_lifo.lifo_equal_top_order_hint = false;
-    const auto p_prod_fifo = renderWithViewSettings(map, vs_lifo);
-    require(p_prod_fifo[0] == 30 && p_prod_fifo[1] == 120 && p_prod_fifo[2] == 240,
-            "Production IngamePreview with lifo_equal_top_order_hint=false must draw wall_blue on top");
-
-    vs_lifo.lifo_equal_top_order_hint = true;
-    const auto p_prod_lifo = renderWithViewSettings(map, vs_lifo);
-    require(p_prod_lifo[0] == 230 && p_prod_lifo[1] == 30 && p_prod_lifo[2] == 30,
-            "Production IngamePreview with lifo_equal_top_order_hint=true must draw wall_red on top on TFS");
-
-    // Canary map must NOT apply TFS LIFO hint even when ViewSettings toggle is true.
     auto canary_map = buildMap(Domain::ServerFamily::Canary, true);
     auto c_wr = std::make_unique<Domain::Item>(107);
     c_wr->setType(cd.getItemTypeByServerId(107));
@@ -275,43 +249,12 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     c_wb->setType(cd.getItemTypeByServerId(108));
     canary_map.getTile(100, 100, 7)->addItem(std::move(c_wr));
     canary_map.getTile(100, 100, 7)->addItem(std::move(c_wb));
-    const auto p_canary_lifo = renderWithViewSettings(canary_map, vs_lifo);
-    require(p_canary_lifo[0] == 30 && p_canary_lifo[1] == 120 && p_canary_lifo[2] == 240,
-            "Canary map must remain FIFO even when ViewSettings::lifo_equal_top_order_hint=true");
-
-    // Direct IngamePreviewTilePass::setViewSettings() propagates toggle without override.
-    pass.clearRenderParityFlagsOverride();
-    pass.setViewSettings(&vs_lifo);
-    pass.beginFrame();
-    const glm::mat4 mvp_direct = glm::ortho(
-        0.0f, static_cast<float>(crop.fbo_width_px),
-        static_cast<float>(crop.fbo_height_px), 0.0f, -1.0f, 1.0f);
-    fbo.bind();
-    glViewport(0, 0, crop.fbo_width_px, crop.fbo_height_px);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    batch.begin(mvp_direct);
-    Rendering::IngamePreviewTilePass::FloorPassParams direct_fp{
-        .z = 7, .cam_x = 100, .cam_y = 100, .cam_z = 7,
-        .virtual_center_x = crop.virtual_center_x,
-        .virtual_center_y = crop.virtual_center_y,
-        .min_gx = 0, .min_gy = 0,
-        .max_gx = crop.draw_w_tiles - 1, .max_gy = crop.draw_h_tiles - 1,
-    };
-    pass.renderFloor(map, st, direct_fp, ticks);
-    batch.end(sm.getAtlasManager());
-    fbo.unbind();
-    require(Domain::hasFlag(pass.getActiveRenderParityFlags().stack_quirks,
-                            Domain::StackOrderQuirks::LifoEqualTopOrderHint),
-            "IngamePreviewTilePass::setViewSettings must activate LifoEqualTopOrderHint on TFS");
-    const auto p_direct_lifo = sampleTopDown(
-        readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
-        crop.virtual_center_x * 32 + 16, crop.virtual_center_y * 32 + 16);
-    require(p_direct_lifo[0] == 230 && p_direct_lifo[1] == 30 && p_direct_lifo[2] == 30,
-            "IngamePreviewTilePass::setViewSettings must render wall_red on top on TFS");
+    const auto p_canary = renderAndSample(canary_map, 100, 100);
+    require(p_canary[0] == 30 && p_canary[1] == 120 && p_canary[2] == 240,
+            "Production Canary IngamePreview must draw equal-order walls FIFO (wall_blue on top)");
   }
 
-  std::cout << "[PASS] IngamePreview GL parity rules (deprecated, LIFO production wiring, empty splash, wall hooks)\n";
+  std::cout << "[PASS] IngamePreview GL parity rules (deprecated, FIFO stacking, empty splash, DAT hooks)\n";
 }
 
 } // namespace IngamePreviewParityGlCases

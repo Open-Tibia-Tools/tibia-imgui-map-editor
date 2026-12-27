@@ -350,7 +350,6 @@ void ClientDataService::clear() {
   door_toggle_map_.clear();
   preview_interaction_config_ = Domain::PreviewInteractionConfig::makeAttributeDefaults();
   preview_interactions_.clear();
-  wall_hook_fallback_.clear();
   server_item_fragments_.clear();
   server_item_fragment_index_.clear();
   client_item_fragments_.clear();
@@ -467,16 +466,6 @@ void ClientDataService::setPreviewInteractionConfig(
 void ClientDataService::rebuildPreviewInteractions() {
   preview_interactions_.rebuild(item_store_, preview_interaction_config_,
                                 door_toggle_map_);
-}
-
-void ClientDataService::registerWallHookFallback(uint16_t server_id, uint8_t pattern) {
-  if (server_id == 0 || (pattern != 1u && pattern != 2u)) return;
-  if (server_id >= wall_hook_fallback_.size()) wall_hook_fallback_.resize(static_cast<size_t>(server_id) + 1u, 0u);
-  if (wall_hook_fallback_[server_id] == 0u) wall_hook_fallback_[server_id] = pattern;
-}
-
-uint8_t ClientDataService::getWallHookFallback(uint16_t server_id) const noexcept {
-  return (server_id < wall_hook_fallback_.size()) ? wall_hook_fallback_[server_id] : 0u;
 }
 
 bool ClientDataService::loadMountData(const std::filesystem::path &mounts_xml_path) {

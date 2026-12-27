@@ -121,8 +121,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
       *context.view_settings, !tile_renderer_.canParallelPrewarm(),
       tile_renderer_.getCatalogEpoch(), tile_renderer_.getRenderParityFlags(),
-      tile_renderer_.getUseWallHookFallback(), animate_items,
-      animate_creatures);
+      animate_items, animate_creatures);
   const bool is_main_floor = (floor == context.current_floor);
   const bool collect_tooltips =
       is_main_floor && !is_lod_active_ && context.view_settings->show_tooltips;

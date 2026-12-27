@@ -335,15 +335,12 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
 
   const auto &items = tile->getItems();
 
-  const bool allow_wall_fallback =
-      !ctx_.view_settings || ctx_.view_settings->use_wall_hook_fallback;
   Rendering::ResolvedTileHooks hooks;
   const Domain::Item *ground = tile->hasGround() ? tile->getGround() : nullptr;
   const Domain::ItemType *ground_type = resolveItemType(ground);
   bool ground_in_stage_d = false;
   if (ground) {
-    hooks.accumulate(ground_type, ground->getServerId(), client_data_,
-                     allow_wall_fallback);
+    hooks.accumulate(ground_type);
   }
   if (ground_type) {
     if (isBlockingMultiTileCommon(ground_type)) {
@@ -357,8 +354,7 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       continue;
     }
     const Domain::ItemType *type = resolveItemType(item);
-    hooks.accumulate(type, item->getServerId(), client_data_,
-                     allow_wall_fallback);
+    hooks.accumulate(type);
     if (type && type->isOnTop()) {
       on_top_.push_back({item, type, idx, 0.0f, false});
     } else if (type && type->isOnBottom()) {
@@ -367,7 +363,6 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       raw_common_.push_back({item, type, idx});
     }
   }
-  hooks.finalize(allow_wall_fallback);
   hook_south = hooks.hook_south;
   hook_east = hooks.hook_east;
 

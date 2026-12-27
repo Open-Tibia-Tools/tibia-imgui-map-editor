@@ -23,7 +23,6 @@ struct MapPatternContext {
   bool has_subtype = false;
   bool hook_south = false;
   bool hook_east = false;
-  uint8_t fallback_wall_pattern = 0;
   Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
 };
 
@@ -44,7 +43,7 @@ calculateMapPattern(const Domain::ItemType &type,
   const uint8_t pat_z = std::max<uint8_t>(1, type.pattern_z);
 
   if (type.isHangable()) {
-    uint8_t px = ctx.hook_south ? 1u : (ctx.hook_east ? 2u : ctx.fallback_wall_pattern);
+    uint8_t px = ctx.hook_south ? 1u : (ctx.hook_east ? 2u : 0u);
     if (px >= pat_x) {
       px = 0;
     }

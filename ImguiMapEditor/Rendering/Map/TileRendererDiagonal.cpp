@@ -191,8 +191,7 @@ void TileRenderer::queueChunk(
           if (!gtype && client_data_) {
             gtype = client_data_->getItemTypeByServerId(ground->getServerId());
           }
-          hooks.accumulate(gtype, ground->getServerId(), client_data_,
-                           use_wall_hook_fallback_);
+          hooks.accumulate(gtype);
         }
       }
 
@@ -233,8 +232,7 @@ void TileRenderer::queueChunk(
         if (!type && client_data_) {
           type = client_data_->getItemTypeByServerId(item->getServerId());
         }
-        hooks.accumulate(type, item->getServerId(), client_data_,
-                         use_wall_hook_fallback_);
+        hooks.accumulate(type);
         if (type && type->isOnTop()) {
           diag_on_top_cache_.push_back({item.get(), type, idx});
         } else if (type && type->isOnBottom()) {
@@ -246,7 +244,6 @@ void TileRenderer::queueChunk(
           }
         }
       }
-      hooks.finalize(use_wall_hook_fallback_);
       slot.hook_south = hooks.hook_south;
       slot.hook_east = hooks.hook_east;
       slot.bottom_count = diag_bottom_cache_.size() - slot.bottom_begin;
