@@ -33,6 +33,7 @@ clampPodiumData(const Domain::PodiumData &p) noexcept {
       .show_outfit = p.show_outfit,
       .show_mount = p.show_mount,
       .look_type = p.look_type,
+      .look_type_ex = p.look_type_ex,
       .look_head = clampColor(p.look_head),
       .look_body = clampColor(p.look_body),
       .look_legs = clampColor(p.look_legs),
