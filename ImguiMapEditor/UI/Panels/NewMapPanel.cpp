@@ -1,285 +1,319 @@
 #include "UI/Panels/NewMapPanel.h"
 #include "Core/Config.h"
+#include "Domain/FormatRules.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
-#include "UI/Panels/Zones/ZonePanelRegistry.h"
+#include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
 #include <format>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
-namespace MapEditor {
-namespace UI {
+namespace MapEditor::UI {
+
+namespace {
 
 namespace SC = SemanticColors;
+
+constexpr std::array<Domain::ServerFamily, 3> kServerFamilies = {
+    Domain::ServerFamily::Tfs, Domain::ServerFamily::Canary,
+    Domain::ServerFamily::Srv,
+};
+
+void applyResolvedFormat(NewMapPanel::State &state,
+                         const MapFormatDefaults &defaults) {
+  const auto prev_spawn_mode = state.format_profile.spawn_mode;
+  const auto prev_spawn_codec = state.format_profile.spawn_codec_id;
+  const auto prev_zone_system = state.format_profile.zone_system_id;
+  state.format_profile = defaults.profile;
+  if (state.lock_format_to_workspace) {
+    state.format_profile.spawn_mode = prev_spawn_mode;
+    state.format_profile.spawn_codec_id = prev_spawn_codec;
+    state.format_profile.zone_system_id = prev_zone_system;
+  }
+  state.otbm_version = Domain::toRawOtbmVersion(state.format_profile.otbm_version);
+  state.items_major = defaults.items_major;
+  state.items_minor = defaults.items_minor;
+}
+
+[[nodiscard]] std::optional<Domain::ServerFamily>
+recommendedFamilyForSelection(const Domain::ClientVersion *cv,
+                              const Domain::ClientTemplate *tpl) noexcept {
+  if (cv != nullptr) return Domain::inferServerFamily(cv->getDataSource());
+  if (tpl != nullptr) return Domain::inferServerFamily(tpl->data_source);
+  return std::nullopt;
+}
+
+[[nodiscard]] uint32_t
+selectedClientVersionNumber(const Domain::ClientVersion *cv,
+                            const Domain::ClientTemplate *tpl) noexcept {
+  if (cv != nullptr) return cv->getVersion();
+  if (tpl != nullptr) return tpl->version;
+  return 0u;
+}
+
+} // namespace
 
 void NewMapPanel::initialize(Services::ClientVersionRegistry *registry) {
   registry_ = registry;
   refreshCachedClients();
-  refreshZoneSystemOptions();
 }
-
 void NewMapPanel::reset() {
   size_touched_ = false;
   refreshCachedClients();
-  if (zone_system_options_.empty()) {
-    refreshZoneSystemOptions();
-  }
-}
-
-void NewMapPanel::refreshZoneSystemOptions() {
-  zone_system_options_.clear();
-  const auto reg = ZonePanelRegistry::createDefault();
-  for (const auto &view : reg.all()) {
-    if (view && !view->systemId().empty()) {
-      zone_system_options_.emplace_back(std::string(view->systemId()),
-                                        std::string(view->displayName()));
-    }
-  }
 }
 
 void NewMapPanel::refreshCachedClients() {
   cached_clients_.clear();
-  if (!registry_) {
-    return;
-  }
-
+  if (!registry_) return;
   const auto data_root = Services::StoragePaths::getBundledDataDir();
   const uint32_t default_index = registry_->getDefaultVersion();
-
   for (const auto *cv : registry_->getAllVersions()) {
-    if (!cv || !cv->isConfigured()) {
-      continue;
-    }
-    ConfiguredClientOption opt;
-    opt.index = cv->getIndex();
-    opt.version = cv->getVersion();
-    opt.name = cv->getName();
-    opt.files_valid = cv->validateFiles(data_root);
-    opt.is_default =
-        cv->isDefault() || (default_index != 0 && cv->getIndex() == default_index);
-    cached_clients_.push_back(std::move(opt));
+    if (!cv || !cv->isConfigured()) continue;
+    cached_clients_.push_back(ConfiguredClientOption{
+        .index = cv->getIndex(),
+        .version = cv->getVersion(),
+        .name = cv->getName(),
+        .files_valid = cv->validateFiles(data_root),
+        .is_default = cv->isDefault() || (default_index != 0 && cv->getIndex() == default_index),
+    });
   }
+  std::stable_sort(
+      cached_clients_.begin(), cached_clients_.end(),
+      [](const ConfiguredClientOption &a, const ConfiguredClientOption &b) {
+        if (a.files_valid != b.files_valid) return a.files_valid > b.files_valid;
+        if (a.is_default != b.is_default) return a.is_default > b.is_default;
+        return a.index < b.index;
+      });
+}
 
-  std::stable_sort(cached_clients_.begin(), cached_clients_.end(),
-                   [](const ConfiguredClientOption &a,
-                      const ConfiguredClientOption &b) {
-                     if (a.files_valid != b.files_valid) {
-                       return a.files_valid > b.files_valid;
-                     }
-                     if (a.is_default != b.is_default) {
-                       return a.is_default > b.is_default;
-                     }
-                     return a.index < b.index;
-                   });
+const Domain::ClientVersion *
+NewMapPanel::resolveSelectedClient(const State &state) const noexcept {
+  return (registry_ && state.selected_client_index != 0u)
+             ? registry_->getVersion(state.selected_client_index)
+             : nullptr;
+}
+
+const Domain::ClientTemplate *
+NewMapPanel::resolveSelectedTemplate(const State &state) const noexcept {
+  if (!registry_ || state.selected_client_index != 0u) return nullptr;
+  const auto &tpls = registry_->getTemplates();
+  if (state.selected_template_index < 0 ||
+      state.selected_template_index >= static_cast<int>(tpls.size())) {
+    return nullptr;
+  }
+  return &tpls[static_cast<size_t>(state.selected_template_index)];
 }
 
 bool NewMapPanel::render(State &state) {
+  Typography::ScopedFont body_font(Typography::Role::Body);
   bool changed = false;
-  auto avail = ImGui::GetContentRegionAvail();
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  const float spacing = ImGui::GetStyle().ItemSpacing.x;
+  const float right_w = std::max(180.0f, avail.x * RIGHT_RATIO - spacing * 0.5f);
+  const float left_w = std::max(260.0f, avail.x - right_w - spacing);
 
-  // Column widths: 3/5 left, 2/5 right
-  float right_w = avail.x * RIGHT_RATIO - ImGui::GetStyle().ItemSpacing.x * 0.5f;
-  float left_w = avail.x - right_w - ImGui::GetStyle().ItemSpacing.x;
-
-  // === GUIDED GLOW STATE ===
   const bool has_version =
       state.selected_client_index != 0 || state.selected_template_index >= 0;
-  bool name_glow = state.map_name.empty();
-  bool ver_glow = !state.map_name.empty() && !has_version;
-  bool size_glow = !state.map_name.empty() && has_version && !size_touched_;
-  float pulse = (sinf(static_cast<float>(ImGui::GetTime()) * 3.0f) + 1.0f) * 0.5f;
+  const Domain::ClientVersion *active_cv = resolveSelectedClient(state);
+  const Domain::ClientTemplate *active_tpl = resolveSelectedTemplate(state);
 
+  const bool name_glow = state.map_name.empty();
+  const bool ver_glow = !state.map_name.empty() && !has_version;
+  const bool size_glow = !state.map_name.empty() && has_version && !size_touched_;
+  const float pulse = (std::sin(static_cast<float>(ImGui::GetTime()) * 3.0f) + 1.0f) * 0.5f;
   const ImVec4 glow_base = SC::InfoText();
-  auto applyGlow = [&](bool cond) {
+  const auto applyGlow = [&](bool cond) {
     if (cond) {
       ImGui::PushStyleColor(
           ImGuiCol_Border,
           ImVec4(glow_base.x, glow_base.y, glow_base.z, 0.35f + pulse * 0.45f));
     }
   };
-  auto popGlow = [](bool cond) {
-    if (cond)
-      ImGui::PopStyleColor(1);
-  };
-
+  const auto popGlow = [](bool cond) { if (cond) ImGui::PopStyleColor(1); };
   const ImVec4 label = SC::MutedText();
 
-  // =========================================================
-  //  LEFT COLUMN
-  // =========================================================
-  float content_h = avail.y;
-  ImGui::BeginChild("##left", ImVec2(left_w, content_h), ImGuiChildFlags_Borders);
-
-  // ---- Map Name ----
-  ImGui::TextColored(label, ICON_FA_FILE " Map Name");
-  name_buffer_ = state.map_name;
-  applyGlow(name_glow);
-  ImGui::SetNextItemWidth(-1);
-  if (ImGui::InputText("##mapname", &name_buffer_)) {
-    state.map_name = name_buffer_;
-    changed = true;
-  }
-  popGlow(name_glow);
-  ImGui::Spacing();
-
-  // ---- Client Version ----
-  ImGui::TextColored(label, ICON_FA_CODE_BRANCH " Client Version");
-  applyGlow(ver_glow);
-  ImGui::BeginDisabled(state.map_name.empty());
-  if (renderClientVersionCombo(state))
-    changed = true;
-  ImGui::EndDisabled();
-  popGlow(ver_glow);
-  ImGui::Spacing();
-
-  // ---- Version Details (always visible) ----
-  ImGui::Spacing();
-  ImGui::BeginDisabled(!has_version);
-
-  float fw = 60.0f;
-  // Labels
-  ImGui::TextColored(label, "OTBM");
-  ImGui::SameLine(72);
-  ImGui::TextColored(label, "Major");
-  ImGui::SameLine(144);
-  ImGui::TextColored(label, "Minor");
-  // Inputs
-  ImGui::SetNextItemWidth(fw);
-  int ov = static_cast<int>(state.otbm_version);
-  if (ImGui::InputInt("##otbm", &ov, 0, 0)) {
-    state.otbm_version = clampOtbmVersion(ov);
-    state.format_profile.otbm_version =
-        Domain::otbmVersionFromRaw(state.otbm_version);
-    changed = true;
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("OTBM %u (raw %u; valid range 0-4 = OTBM 1-5)",
-                      state.otbm_version + 1, state.otbm_version);
-  }
-  ImGui::SameLine(0, 7);
-  ImGui::SetNextItemWidth(fw);
-  int ma = static_cast<int>(state.items_major);
-  if (ImGui::InputInt("##major", &ma, 0, 0)) {
-    state.items_major = static_cast<uint32_t>(std::max(0, ma));
-    changed = true;
-  }
-  ImGui::SameLine(0, 7);
-  ImGui::SetNextItemWidth(fw);
-  int mi = static_cast<int>(state.items_minor);
-  if (ImGui::InputInt("##minor", &mi, 0, 0)) {
-    state.items_minor = static_cast<uint32_t>(std::max(0, mi));
-    changed = true;
-  }
-
-  ImGui::EndDisabled();
-
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-
-  // ---- Mapping Format Profile (Spawn Format + Zone System) ----
-  ImGui::BeginDisabled(!has_version || state.lock_format_to_workspace);
-  const float format_w = std::max(120.0f, (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f);
-  ImGui::TextColored(label, "Spawn Format");
-  ImGui::SameLine(format_w + 16.0f);
-  ImGui::TextColored(label, "Zone System");
-
-  const char *spawn_preview =
-      state.format_profile.usesSplitSpawns() ? "Split (-monster.xml + -npc.xml)"
-                                             : "Unified (-spawn.xml)";
-  ImGui::SetNextItemWidth(format_w);
-  if (ImGui::BeginCombo("##spawnfmt", spawn_preview)) {
-    if (ImGui::Selectable("Unified (-spawn.xml)",
-                          !state.format_profile.usesSplitSpawns())) {
-      state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+  if (ImGui::BeginChild("##left", ImVec2(left_w, avail.y), ImGuiChildFlags_Borders)) {
+    ImGui::TextColored(label, ICON_FA_FILE " Map Name");
+    name_buffer_ = state.map_name;
+    applyGlow(name_glow);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputText("##mapname", &name_buffer_)) {
+      state.map_name = name_buffer_;
       changed = true;
     }
-    if (ImGui::Selectable("Split (-monster.xml + -npc.xml)",
-                          state.format_profile.usesSplitSpawns())) {
-      state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
-      changed = true;
-    }
-    ImGui::EndCombo();
-  }
-  if (state.lock_format_to_workspace &&
-      ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Inherited from active workspace. Close all maps to change mapping intent.");
-  }
+    popGlow(name_glow);
+    ImGui::Spacing();
 
-  ImGui::SameLine(0, 8);
-  if (zone_system_options_.empty()) {
-    refreshZoneSystemOptions();
-  }
-  const std::string &zid = state.format_profile.zone_system_id;
-  const char *zone_preview = "None";
-  if (!zid.empty()) {
-    zone_preview = zid.c_str();
-    for (const auto &[opt_id, opt_label] : zone_system_options_) {
-      if (opt_id == zid) {
-        zone_preview = opt_label.c_str();
-        break;
-      }
-    }
-  }
-  ImGui::SetNextItemWidth(format_w);
-  if (ImGui::BeginCombo("##zonesys", zone_preview)) {
-    if (ImGui::Selectable("None", zid.empty())) {
-      state.format_profile.zone_system_id.clear();
+    ImGui::TextColored(label, ICON_FA_CODE_BRANCH " Client Version");
+    applyGlow(ver_glow);
+    ImGui::BeginDisabled(state.map_name.empty());
+    if (renderClientVersionCombo(state)) {
+      active_cv = resolveSelectedClient(state);
+      active_tpl = resolveSelectedTemplate(state);
       changed = true;
     }
-    for (size_t i = 0; i < zone_system_options_.size(); ++i) {
-      const auto &[opt_id, opt_label] = zone_system_options_[i];
-      ImGui::PushID(static_cast<int>(i));
-      if (ImGui::Selectable(opt_label.c_str(), zid == opt_id)) {
-        state.format_profile.zone_system_id = opt_id;
+    ImGui::EndDisabled();
+    popGlow(ver_glow);
+    ImGui::Spacing();
+
+    ImGui::TextColored(label, ICON_FA_SERVER " Server Family");
+    ImGui::BeginDisabled(!has_version);
+    if (renderServerFamilyCombo(state, active_cv, active_tpl)) changed = true;
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+
+    renderSummaryBar(state, active_cv, active_tpl, has_version);
+    ImGui::Spacing();
+
+    applyGlow(size_glow);
+    if (renderSizeRow(state, has_version)) changed = true;
+    popGlow(size_glow);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const MapFormatOptionsContext opts_ctx{
+        .client_version = active_cv, .client_template = active_tpl,
+        .detected_fluid_mapping = state.detected_fluid_mapping,
+        .disabled = !has_version,
+        .lock_workspace_intent = state.lock_format_to_workspace,
+        .id_scope = "NewMapFormatOptions",
+    };
+    const bool has_overrides = has_version &&
+        MapFormatOptionsWidget::hasCustomOverrides(
+            state.format_profile, state.items_major, state.items_minor, opts_ctx);
+    const char *adv_header = has_overrides
+        ? ICON_FA_TRIANGLE_EXCLAMATION " Advanced Format Options###AdvancedFormatOptions"
+        : "Advanced Format Options###AdvancedFormatOptions";
+    if (ImGui::CollapsingHeader(adv_header, ImGuiTreeNodeFlags_None)) {
+      ImGui::Spacing();
+      if (format_options_widget_.render(state.format_profile, state.items_major,
+                                        state.items_minor, opts_ctx)) {
+        state.otbm_version = Domain::toRawOtbmVersion(state.format_profile.otbm_version);
         changed = true;
       }
+    }
+  }
+  ImGui::EndChild();
+  ImGui::SameLine();
+
+  if (ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_Borders)) {
+    ImGui::TextColored(label, ICON_FA_FILE_LINES " Description");
+    ImGui::Spacing();
+    const float desc_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 1.0f);
+    if (ImGui::InputTextMultiline("##desc", &state.description, ImVec2(-FLT_MIN, desc_h))) changed = true;
+  }
+  ImGui::EndChild();
+  return changed;
+}
+
+bool NewMapPanel::renderServerFamilyCombo(State &state, const Domain::ClientVersion *cv,
+                                          const Domain::ClientTemplate *tpl) {
+  bool changed = false;
+  const auto recommended = recommendedFamilyForSelection(cv, tpl);
+  auto familyLabel = [&](Domain::ServerFamily fam) {
+    std::string lbl(Domain::serverFamilyDisplayName(fam));
+    if (recommended.has_value() && *recommended == fam) lbl += " (Recommended)";
+    return lbl;
+  };
+  const std::string preview = familyLabel(state.format_profile.server_family);
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  if (ImGui::BeginCombo("##ServerFamily", preview.c_str())) {
+    for (size_t i = 0; i < kServerFamilies.size(); ++i) {
+      const auto fam = kServerFamilies[i];
+      const bool selected = (state.format_profile.server_family == fam);
+      const std::string item_lbl = familyLabel(fam);
+      ImGui::PushID(static_cast<int>(i));
+      if (ImGui::Selectable(item_lbl.c_str(), selected) && !selected) {
+        applyServerFamily(state, fam, cv, tpl);
+        changed = true;
+      }
+      if (selected) ImGui::SetItemDefaultFocus();
       ImGui::PopID();
     }
     ImGui::EndCombo();
   }
-  if (state.lock_format_to_workspace &&
-      ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Inherited from active workspace. Close all maps to change mapping intent.");
+  Utils::SetTooltipOnHover(
+      "Server engine family (TFS, Canary, or SRV). Selecting a client version auto-selects its recommended family.",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+  return changed;
+}
+
+void NewMapPanel::renderSummaryBar(const State &state, const Domain::ClientVersion *cv,
+                                   const Domain::ClientTemplate *tpl, bool has_version) const {
+  const MapFormatOptionsContext opts_ctx{
+      .client_version = cv, .client_template = tpl,
+      .detected_fluid_mapping = state.detected_fluid_mapping,
+      .lock_workspace_intent = state.lock_format_to_workspace,
+  };
+  const bool has_overrides = has_version &&
+      MapFormatOptionsWidget::hasCustomOverrides(
+          state.format_profile, state.items_major, state.items_minor, opts_ctx);
+  const ImVec4 accent = has_version ? (has_overrides ? SC::WARNING : SC::INFO) : SC::MUTED;
+
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, SC::BadgeBg(accent));
+  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(accent.x, accent.y, accent.z, 0.45f));
+  if (ImGui::BeginChild("##FormatSummaryBar", ImVec2(-FLT_MIN, 0.0f),
+                        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    if (!has_version) {
+      ImGui::TextColored(SC::BadgeMutedText(),
+                         ICON_FA_CIRCLE_INFO " Select a client version to resolve default map format.");
+    } else {
+      const std::string line = MapFormatOptionsWidget::formatSummaryLine(
+          state.format_profile, selectedClientVersionNumber(cv, tpl),
+          state.items_major, state.items_minor);
+      ImGui::TextColored(has_overrides ? SC::WarningText() : SC::InfoText(),
+                         "%s", has_overrides ? ICON_FA_TRIANGLE_EXCLAMATION : ICON_FA_CIRCLE_INFO);
+      ImGui::SameLine(0.0f, 6.0f);
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextUnformatted(line.data(), line.data() + line.size());
+      ImGui::PopTextWrapPos();
+    }
   }
-  ImGui::EndDisabled();
+  ImGui::EndChild();
+  ImGui::PopStyleColor(2);
+}
 
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-
-  // ---- Size (labels above, inputs in one row) ----
-  applyGlow(size_glow);
+bool NewMapPanel::renderSizeRow(State &state, bool has_version) {
+  bool changed = false;
   ImGui::BeginDisabled(!has_version);
-  // Labels
-  ImGui::TextColored(label, "Size");
-  ImGui::SameLine(90);
-  ImGui::TextColored(label, "X");
-  ImGui::SameLine(175);
-  ImGui::TextColored(label, "Y");
+  {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    const float row_x = ImGui::GetCursorPosX();
+    ImGui::TextColored(SC::MutedText(), "Map Size");
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(row_x + 88.0f);
+    ImGui::TextColored(SC::MutedText(), "Width (X)");
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(row_x + 176.0f);
+    ImGui::TextColored(SC::MutedText(), "Height (Y)");
+  }
 
-  // Inputs
-  static const char *sz[] = {"256",  "512",   "1024",  "2048",  "4096",
-                             "8192", "16384", "32768", "65000", "Custom"};
-  static_assert(std::size(sz) == Config::UI::SIZE_PRESET_COUNT + 1,
-                "sz[] must match SIZE_PRESET_COUNT + 1");
-  constexpr int preset_count = Config::UI::SIZE_PRESET_COUNT + 1;
-  const char *preview =
-      (state.size_preset_index >= 0 && state.size_preset_index < preset_count)
-          ? sz[state.size_preset_index]
-          : "Custom";
-  ImGui::SetNextItemWidth(80);
+  static constexpr std::array<const char *, Config::UI::SIZE_PRESET_COUNT + 1>
+      kSizeLabels = {"256", "512", "1024", "2048", "4096",
+                     "8192", "16384", "32768", "65000", "Custom"};
+  constexpr int preset_count = static_cast<int>(kSizeLabels.size());
+  const char *preview = (state.size_preset_index >= 0 && state.size_preset_index < preset_count)
+                            ? kSizeLabels[static_cast<size_t>(state.size_preset_index)]
+                            : "Custom";
+
+  ImGui::SetNextItemWidth(80.0f);
   if (ImGui::BeginCombo("##szpreset", preview)) {
     for (int i = 0; i < preset_count; ++i) {
       ImGui::PushID(i);
-      if (ImGui::Selectable(sz[i], state.size_preset_index == i)) {
+      if (ImGui::Selectable(kSizeLabels[static_cast<size_t>(i)], state.size_preset_index == i)) {
         state.size_preset_index = i;
         size_touched_ = true;
         if (i < Config::UI::SIZE_PRESET_COUNT) {
-          state.map_width = Config::UI::SIZE_PRESETS[i];
-          state.map_height = Config::UI::SIZE_PRESETS[i];
+          state.map_width = state.map_height = Config::UI::SIZE_PRESETS[i];
           changed = true;
         }
       }
@@ -288,65 +322,38 @@ bool NewMapPanel::render(State &state) {
     ImGui::EndCombo();
   }
 
-  ImGui::SameLine(0, 8);
-  ImGui::SetNextItemWidth(80);
-  int w = state.map_width;
-  if (ImGui::InputInt("##w", &w, 0, 0)) {
-    state.map_width = static_cast<uint16_t>(
-        std::clamp(w, Config::Map::MIN_SIZE, Config::Map::MAX_SIZE));
-    state.size_preset_index = -1;
-    size_touched_ = changed = true;
-  }
-
-  ImGui::SameLine(0, 8);
-  ImGui::SetNextItemWidth(80);
-  int h = state.map_height;
-  if (ImGui::InputInt("##h", &h, 0, 0)) {
-    state.map_height = static_cast<uint16_t>(
-        std::clamp(h, Config::Map::MIN_SIZE, Config::Map::MAX_SIZE));
-    state.size_preset_index = -1;
-    size_touched_ = changed = true;
-  }
+  auto drawDim = [&](const char *id, uint16_t &dim) {
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SetNextItemWidth(80.0f);
+    int val = dim;
+    if (ImGui::InputInt(id, &val, 0, 0)) {
+      dim = static_cast<uint16_t>(std::clamp(val, Config::Map::MIN_SIZE, Config::Map::MAX_SIZE));
+      state.size_preset_index = -1;
+      size_touched_ = changed = true;
+    }
+  };
+  drawDim("##w", state.map_width);
+  drawDim("##h", state.map_height);
   ImGui::EndDisabled();
-  popGlow(size_glow);
-
-  ImGui::EndChild();
-
-  ImGui::SameLine();
-
-  // =========================================================
-  //  RIGHT COLUMN - Description (compact, ~3 lines)
-  // =========================================================
-  ImGui::BeginChild("##right", ImVec2(right_w, content_h), ImGuiChildFlags_Borders);
-  ImGui::TextColored(label, ICON_FA_FILE_LINES " Description");
-  ImGui::Spacing();
-  if (ImGui::InputTextMultiline("##desc", &state.description,
-                                ImVec2(-1, ImGui::GetContentRegionAvail().y - 1),
-                                ImGuiInputTextFlags_None))
-    changed = true;
-  ImGui::EndChild();
-
   return changed;
 }
 
 bool NewMapPanel::renderClientVersionCombo(State &state) {
-  if (!registry_)
-    return false;
-
+  if (!registry_) return false;
   bool changed = false;
   const auto &tpls = registry_->getTemplates();
+  auto formatOption = [](const ConfiguredClientOption &opt) {
+    const char *badge = opt.files_valid ? "Ready" : "Missing files";
+    return opt.version > 0 ? std::format("{} ({}) [{}]", opt.name, opt.version, badge)
+                           : std::format("{} [{}]", opt.name, badge);
+  };
 
   std::string preview_str = "Select version...";
   if (state.selected_client_index != 0) {
-    auto it = std::find_if(cached_clients_.begin(), cached_clients_.end(),
-                           [&](const ConfiguredClientOption &opt) {
-                             return opt.index == state.selected_client_index;
-                           });
+    auto it = std::ranges::find(cached_clients_, state.selected_client_index,
+                                &ConfiguredClientOption::index);
     if (it != cached_clients_.end()) {
-      const char *badge = it->files_valid ? "Ready" : "Missing files";
-      preview_str = it->version > 0
-                        ? std::format("{} ({}) [{}]", it->name, it->version, badge)
-                        : std::format("{} [{}]", it->name, badge);
+      preview_str = formatOption(*it);
     } else if (const auto *cv = registry_->getVersion(state.selected_client_index)) {
       preview_str = cv->getVersion() > 0
                         ? std::format("{} ({})", cv->getName(), cv->getVersion())
@@ -354,27 +361,20 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
     }
   } else if (state.selected_template_index >= 0 &&
              state.selected_template_index < static_cast<int>(tpls.size())) {
-    const auto &tpl = tpls[state.selected_template_index];
+    const auto &tpl = tpls[static_cast<size_t>(state.selected_template_index)];
     preview_str = std::format("{} ({}) [Requires setup]", tpl.name, tpl.version);
   }
 
-  ImGui::SetNextItemWidth(-1);
+  ImGui::SetNextItemWidth(-FLT_MIN);
   if (ImGui::BeginCombo("##ver", preview_str.c_str())) {
     if (!cached_clients_.empty()) {
       ImGui::TextColored(SC::MutedText(), "Configured Clients");
       ImGui::PushID("ConfiguredClients");
       for (const auto &opt : cached_clients_) {
         ImGui::PushID(static_cast<int>(opt.index));
-        const char *badge = opt.files_valid ? "Ready" : "Missing files";
-        const std::string item_label =
-            opt.version > 0
-                ? std::format("{} ({}) [{}]", opt.name, opt.version, badge)
-                : std::format("{} [{}]", opt.name, badge);
-        const bool selected = (state.selected_client_index == opt.index);
-        ImGui::PushStyleColor(
-            ImGuiCol_Text,
-            opt.files_valid ? SC::SuccessText() : SC::WarningText());
-        if (ImGui::Selectable(item_label.c_str(), selected)) {
+        const std::string item_label = formatOption(opt);
+        ImGui::PushStyleColor(ImGuiCol_Text, opt.files_valid ? SC::SuccessText() : SC::WarningText());
+        if (ImGui::Selectable(item_label.c_str(), state.selected_client_index == opt.index)) {
           if (const auto *cv = registry_->getVersion(opt.index)) {
             applyClientVersion(state, *cv);
             changed = true;
@@ -386,16 +386,13 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
       ImGui::PopID();
       ImGui::Separator();
     }
-
     ImGui::TextColored(SC::MutedText(), "Templates");
     ImGui::PushID("Templates");
     for (size_t i = 0; i < tpls.size(); ++i) {
       ImGui::PushID(static_cast<int>(i));
-      const std::string item_label =
-          std::format("{} ({}) [Requires setup]", tpls[i].name, tpls[i].version);
-      const bool selected = (state.selected_client_index == 0) &&
-                            (state.selected_template_index == static_cast<int>(i));
-      if (ImGui::Selectable(item_label.c_str(), selected)) {
+      const std::string item_label = std::format("{} ({}) [Requires setup]", tpls[i].name, tpls[i].version);
+      if (ImGui::Selectable(item_label.c_str(), state.selected_client_index == 0 &&
+                                                    state.selected_template_index == static_cast<int>(i))) {
         applyTemplate(state, static_cast<int>(i), tpls[i]);
         changed = true;
       }
@@ -408,88 +405,42 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
 }
 
 uint32_t NewMapPanel::clampOtbmVersion(int raw) {
-  return static_cast<uint32_t>(
-      std::clamp(raw, static_cast<int>(Domain::kOtbmVersionMin),
-                 static_cast<int>(Domain::kOtbmVersionMax)));
+  return static_cast<uint32_t>(std::clamp(
+      raw, static_cast<int>(Domain::kOtbmVersionMin), static_cast<int>(Domain::kOtbmVersionMax)));
 }
 
-void NewMapPanel::applyTemplate(State &state, int template_index,
-                                const Domain::ClientTemplate &tpl) {
+void NewMapPanel::applyTemplate(State &state, int template_index, const Domain::ClientTemplate &tpl) {
   state.selected_client_index = 0;
   state.selected_template_index = template_index;
-  const uint32_t raw_otbm =
-      tpl.otbm_versions.empty()
-          ? 2u
-          : *std::max_element(tpl.otbm_versions.begin(), tpl.otbm_versions.end());
-  state.otbm_version = clampOtbmVersion(static_cast<int>(raw_otbm));
-  state.items_major = tpl.otb_major;
-  state.items_minor = tpl.otb_id;
-  if (!state.lock_format_to_workspace) {
-    state.format_profile.otbm_version =
-        Domain::otbmVersionFromRaw(state.otbm_version);
-    if (tpl.data_source == Domain::ItemDataSource::Protobuf) {
-      state.format_profile.server_family = Domain::ServerFamily::Canary;
-      state.format_profile.use_attribute_map = true;
-      state.format_profile.fluid_mapping = Domain::FluidMapping::Canary;
-      state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
-      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
-      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
-    } else {
-      state.format_profile.server_family =
-          (tpl.data_source == Domain::ItemDataSource::SRV)
-              ? Domain::ServerFamily::Srv
-              : Domain::ServerFamily::Tfs;
-      state.format_profile.use_attribute_map = false;
-      state.format_profile.fluid_mapping =
-          (tpl.data_source == Domain::ItemDataSource::SRV)
-              ? Domain::FluidMapping::Srv
-              : Domain::FluidMapping::Tfs;
-      state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
-      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
-      state.format_profile.zone_system_id.clear();
-    }
-  }
+  applyResolvedFormat(state, MapFormatOptionsWidget::resolveDefaultsForTemplate(tpl, state.detected_fluid_mapping));
 }
 
-void NewMapPanel::applyClientVersion(State &state,
-                                     const Domain::ClientVersion &cv) {
+void NewMapPanel::applyClientVersion(State &state, const Domain::ClientVersion &cv) {
   state.selected_client_index = cv.getIndex();
-  // Set non-negative sentinel so NewMapDialog's can_create check stays valid
   state.selected_template_index = 0;
-  const auto &supported = cv.getMapVersionsSupported();
-  const uint32_t raw_otbm =
-      supported.empty()
-          ? cv.getOtbmVersion()
-          : *std::max_element(supported.begin(), supported.end());
-  state.otbm_version = clampOtbmVersion(static_cast<int>(raw_otbm));
-  state.items_major = cv.getOtbMajor();
-  state.items_minor = cv.getOtbVersion();
-  if (!state.lock_format_to_workspace) {
-    state.format_profile.otbm_version =
-        Domain::otbmVersionFromRaw(state.otbm_version);
-    if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
-      state.format_profile.server_family = Domain::ServerFamily::Canary;
-      state.format_profile.use_attribute_map = true;
-      state.format_profile.fluid_mapping = Domain::FluidMapping::Canary;
-      state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
-      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
-      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
-    } else {
-      state.format_profile.server_family =
-          (cv.getDataSource() == Domain::ItemDataSource::SRV)
-              ? Domain::ServerFamily::Srv
-              : Domain::ServerFamily::Tfs;
-      state.format_profile.use_attribute_map = false;
-      state.format_profile.fluid_mapping =
-          (cv.getDataSource() == Domain::ItemDataSource::SRV)
-              ? Domain::FluidMapping::Srv
-              : Domain::FluidMapping::Tfs;
-      state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
-      state.format_profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
-      state.format_profile.zone_system_id.clear();
-    }
-  }
+  applyResolvedFormat(state, MapFormatOptionsWidget::resolveDefaultsForClient(cv, state.detected_fluid_mapping));
 }
 
-} // namespace UI
-} // namespace MapEditor
+void NewMapPanel::applyServerFamily(State &state, Domain::ServerFamily family,
+                                    const Domain::ClientVersion *cv, const Domain::ClientTemplate *tpl) {
+  auto defaults = MapFormatOptionsWidget::resolveDefaults(family, cv, tpl, state.detected_fluid_mapping);
+  defaults.profile.source = Domain::FormatDetectionSource::ExplicitUser;
+  applyResolvedFormat(state, defaults);
+}
+
+std::string NewMapPanel::formatSummaryBar(
+    const State &state, const Services::ClientVersionRegistry *registry) {
+  uint32_t ver_num = 0u;
+  if (registry != nullptr) {
+    if (state.selected_client_index != 0u) {
+      if (const auto *cv = registry->getVersion(state.selected_client_index)) ver_num = cv->getVersion();
+    } else if (state.selected_template_index >= 0 &&
+               state.selected_template_index < static_cast<int>(registry->getTemplates().size())) {
+      ver_num = registry->getTemplates()[static_cast<size_t>(state.selected_template_index)].version;
+    }
+  }
+  return MapFormatOptionsWidget::formatSummaryLine(
+      state.format_profile, ver_num, state.items_major, state.items_minor);
+}
+
+} // namespace MapEditor::UI

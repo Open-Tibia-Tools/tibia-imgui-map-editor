@@ -1,6 +1,7 @@
 #pragma once
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include <string>
 
 namespace MapEditor {
 namespace UI {
@@ -16,6 +17,8 @@ public:
   void setCompatibility(const StartupCompatibilityFlags &compat) {
     compat_ = compat;
   }
+
+  [[nodiscard]] static std::string formatSummary(const SelectedMapInfo &info);
 
   void render();
 

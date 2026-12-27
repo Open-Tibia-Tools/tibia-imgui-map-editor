@@ -72,6 +72,11 @@ struct ItemSectionResult {
   std::optional<uint64_t> open_properties_instance_id;
 };
 
+// Builds default PodiumData honoring format-resolved direction (South = 2 on
+// Canary, North = 0 on TFS) and show_platform = true.
+[[nodiscard]] Domain::PodiumData defaultPodiumForCapabilities(
+    const Services::Properties::ItemPropertyCapabilities &caps) noexcept;
+
 // Shared additive capability-driven item property section renderer used by both
 // EntityPropertiesWindow (full modal) and BrowseTileWindow (compact A1+A3).
 [[nodiscard]] ItemSectionResult renderItemPropertySections(

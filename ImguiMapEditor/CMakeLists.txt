@@ -558,6 +558,7 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
+    UI/Widgets/MapFormatOptionsWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -1033,6 +1034,7 @@ add_tme_test(BrowseTileUiTests Tests/BrowseTileUiTests.cpp LABELS core services 
 add_tme_test(BrowseTileInspectorUiTests Tests/BrowseTileInspectorUiTests.cpp LABELS core services ui)
 add_tme_test(BrowseFieldUiTests Tests/BrowseFieldUiTests.cpp LABELS core services ui)
 add_tme_test(PropertiesWidgetsUiTests Tests/PropertiesWidgetsUiTests.cpp LABELS core services ui)
+add_tme_test(FormatWidgetsUiTests Tests/FormatWidgetsUiTests.cpp SOURCE_DIR_MACRO FORMAT_WIDGETS_UI_TESTS_SOURCE_DIR LABELS core services ui)
 add_tme_test(MapPropertiesAndContextUiTests Tests/MapPropertiesAndContextUiTests.cpp LABELS core services ui)
 add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
 endif()
