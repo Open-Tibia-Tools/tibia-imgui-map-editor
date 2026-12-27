@@ -114,6 +114,7 @@ void testOrthogonalMatrixRoundTrip(const fs::path &root,
     ChunkedMap map;
     map.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V2), 3, 57);
     map.setFormatProfile(MapFormatProfile{
+        .server_family = ServerFamily::Canary,
         .otbm_version = OtbmVersion::V2,
         .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
         .zone_system_id = std::string(ZoneSystems::kCanary)});

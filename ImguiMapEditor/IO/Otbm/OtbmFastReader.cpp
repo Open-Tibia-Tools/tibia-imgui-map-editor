@@ -70,6 +70,26 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
   return *cur;
 }
 
+Domain::EffectiveFormatRules inferHeaderReadRules(
+    uint32_t raw_version, uint32_t otb_major, uint32_t otb_minor,
+    bool is_compressed, const OtbmVersionInfo &version_info) noexcept {
+  Domain::MapFormatProfile profile;
+  profile.otbm_version = Domain::otbmVersionFromRaw(raw_version);
+  profile.compress_gzip = is_compressed;
+  const bool header_canary =
+      is_compressed || raw_version == static_cast<uint32_t>(OtbmVersion::V5) ||
+      raw_version == static_cast<uint32_t>(OtbmVersion::V6) ||
+      version_info.has_ext_spawn_npc_file || version_info.has_ext_zone_file ||
+      (otb_major == 4u && otb_minor == 4u) ||
+      (otb_major == 0u && otb_minor == 0u);
+  profile.server_family =
+      header_canary ? Domain::ServerFamily::Canary : Domain::ServerFamily::Tfs;
+  profile.use_attribute_map =
+      header_canary &&
+      (raw_version == static_cast<uint32_t>(OtbmVersion::V6) || !is_compressed);
+  return Domain::resolveFormatRules(profile, nullptr, otb_major, otb_minor);
+}
+
 } // namespace
 
 OtbmReadResult OtbmFastReader::read(
@@ -77,12 +97,23 @@ OtbmReadResult OtbmFastReader::read(
     const Domain::ItemDefinitionStore *client_data,
     OtbmProgressCallback progress,
     const ZoneCodecRegistry *zone_codecs) {
+  OtbmReadOptions options;
+  options.client_data = client_data;
+  options.zone_codecs = zone_codecs;
+  options.progress = std::move(progress);
+  return read(path, options);
+}
+
+OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
+                                    const OtbmReadOptions &options) {
+  const Domain::ItemDefinitionStore *client_data = options.client_data;
+  const OtbmProgressCallback &progress = options.progress;
   const std::unique_ptr<ZoneCodecRegistry> owned_default_codecs =
-      zone_codecs ? nullptr
-                  : std::make_unique<ZoneCodecRegistry>(
-                        ZoneCodecRegistry::createDefault());
+      options.zone_codecs ? nullptr
+                          : std::make_unique<ZoneCodecRegistry>(
+                                ZoneCodecRegistry::createDefault());
   const ZoneCodecRegistry *effective_codecs =
-      zone_codecs ? zone_codecs : owned_default_codecs.get();
+      options.zone_codecs ? options.zone_codecs : owned_default_codecs.get();
   OtbmReadResult result;
   result.map = std::make_unique<Domain::ChunkedMap>();
   Domain::ChunkedMap &map = *result.map;
@@ -138,21 +169,18 @@ OtbmReadResult OtbmFastReader::read(
   uint32_t raw_version = 0;
   uint16_t width = 0, height = 0;
   uint32_t otb_major = 0, otb_minor = 0;
-  if (!root.readU8(root_type) ||
-      root_type != static_cast<uint8_t>(OtbmNode::RootHeader) ||
+  if (!root.readU8(root_type) || !isOtbmRootNodeType(root_type) ||
       !root.readU32(raw_version) || !root.readU16(width) ||
       !root.readU16(height) || !root.readU32(otb_major) ||
       !root.readU32(otb_minor)) {
     return failRead(result, "Failed to parse OTBM root header");
   }
 
-  const uint32_t version =
-      (raw_version == 4 || raw_version == 5)
-          ? static_cast<uint32_t>(OtbmVersion::V5)
-          : raw_version;
+  // P0-04: Preserve raw_version = 5 as OtbmVersion::V6 without flattening to V5.
+  const uint32_t version = raw_version;
   result.version.raw_version = raw_version;
   result.version.otbm_version = version;
-  if (raw_version > 5u) {
+  if (raw_version > Domain::kOtbmVersionMax) {
     OtbmFastDetail::appendOtbmWarning(
         result.warnings, "Unsupported OTBM version " +
                              std::to_string(raw_version) +
@@ -164,6 +192,14 @@ OtbmReadResult OtbmFastReader::read(
   result.version.client_version_minor = otb_minor;
   result.version.client_version = otb_minor;
   map.setSize(width, height);
+
+  // P1-07: Populate ChunkedMap::MapVersion directly during read().
+  Domain::ChunkedMap::MapVersion map_version;
+  map_version.otbm_version = version;
+  map_version.items_major_version = otb_major;
+  map_version.items_minor_version = otb_minor;
+  map_version.client_version = 0u;
+  map.setVersion(map_version);
 
   if (cur >= end || *cur != kNodeStart) {
     return failRead(result, "No map data node found");
@@ -181,6 +217,13 @@ OtbmReadResult OtbmFastReader::read(
     return failRead(result, result.error);
   }
 
+  const bool explicit_rules = options.rules.has_value();
+  const Domain::EffectiveFormatRules effective_rules =
+      explicit_rules
+          ? *options.rules
+          : inferHeaderReadRules(raw_version, otb_major, otb_minor,
+                                 result.is_compressed, result.version);
+
   if (progress)
     progress(12, "Indexing tile areas...");
 
@@ -190,7 +233,7 @@ OtbmReadResult OtbmFastReader::read(
   };
   std::vector<AreaSlice> areas;
   areas.reserve(2048);
-  std::unordered_set<std::string> seen_waypoints_lower;
+  std::unordered_set<std::string> seen_waypoints;
 
   while (cur < end && *cur == kNodeStart) {
     const uint8_t *node_start = cur;
@@ -212,7 +255,7 @@ OtbmReadResult OtbmFastReader::read(
       (void)OtbmFastDetail::readNodePayload(cur, end, scratch);
       std::string err;
       if (!OtbmFastDetail::parseWaypointsNode(cur, end, map, result, scratch,
-                                              seen_waypoints_lower, err)) {
+                                              seen_waypoints, err)) {
         return failRead(result, err);
       }
     } else {
@@ -239,7 +282,7 @@ OtbmReadResult OtbmFastReader::read(
   if (progress)
     progress(20, "Loading tiles...");
 
-  const OtbmVersion otbm_ver = static_cast<OtbmVersion>(version);
+  const OtbmVersion otbm_ver = Domain::otbmVersionFromRaw(version);
   const size_t hw = std::max<size_t>(1u, std::thread::hardware_concurrency());
   const size_t num_workers =
       (areas.size() >= 16u) ? std::min<size_t>(std::clamp<size_t>(hw, 2u, 12u),
@@ -285,9 +328,9 @@ OtbmReadResult OtbmFastReader::read(
       return;
     batch.scratch.reserve(512);
     for (size_t i = begin_idx; i < stop_idx; ++i) {
-      if (!OtbmFastDetail::parseTileAreaSlice(areas[i].start, areas[i].end,
-                                              otbm_ver, client_data,
-                                              effective_codecs, batch)) {
+      if (!OtbmFastDetail::parseTileAreaSlice(
+              areas[i].start, areas[i].end, otbm_ver, client_data,
+              effective_codecs, effective_rules, explicit_rules, batch)) {
         batch.failed = true;
         if (batch.error.empty()) {
           batch.error = "Failed to parse OTBM_TILE_AREA slice";
@@ -326,9 +369,17 @@ OtbmReadResult OtbmFastReader::read(
   if (progress)
     progress(85, "Assembling map chunks...");
 
+  const bool last_duplicate_tile_wins = Domain::hasFlag(
+      effective_rules.stack_quirks,
+      Domain::StackOrderQuirks::LastDuplicateTileWins);
+
   OtbmFastDetail::MergedZoneEntries merged_zones;
   for (auto &batch : batches) {
-    OtbmFastDetail::mergeBatchIntoMap(batch, map, result, merged_zones);
+    if (batch.saw_attribute_map) {
+      result.saw_attribute_map = true;
+    }
+    OtbmFastDetail::mergeBatchIntoMap(batch, map, result, merged_zones,
+                                      last_duplicate_tile_wins);
   }
 
   result.saw_canary_tile_zones = merged_zones.saw_canary;
@@ -366,7 +417,8 @@ OtbmReadResult OtbmFastReader::read(
     if (const auto *codec = effective_codecs->find(chosen_id)) {
       if (auto store = codec->createEmptyStore()) {
         for (const auto &node : merged_zones.custom_nodes) {
-          if (node.system_id != chosen_id) continue;
+          if (node.system_id != chosen_id)
+            continue;
           std::string zerr;
           (void)codec->readOtbmTileExtension(node.node_type, node.payload,
                                              node.pos, *store, result.warnings,
@@ -379,9 +431,45 @@ OtbmReadResult OtbmFastReader::read(
 
   Domain::MapFormatProfile profile = map.getFormatProfile();
   profile.otbm_version = Domain::otbmVersionFromRaw(version);
+  profile.compress_gzip = result.is_compressed;
+  if (explicit_rules) {
+    profile.server_family = effective_rules.server_family;
+    profile.use_attribute_map =
+        effective_rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap);
+    profile.fluid_mapping = effective_rules.fluid_mapping;
+  } else {
+    const bool has_canary_evidence =
+        result.is_compressed || result.saw_attribute_map ||
+        result.saw_canary_tile_zones ||
+        raw_version == static_cast<uint32_t>(OtbmVersion::V5) ||
+        raw_version == static_cast<uint32_t>(OtbmVersion::V6) ||
+        result.version.has_ext_spawn_npc_file ||
+        result.version.has_ext_zone_file ||
+        (otb_major == 4u && otb_minor == 4u) ||
+        (otb_major == 0u && otb_minor == 0u);
+    if (has_canary_evidence && !result.saw_tfs_tile_zones) {
+      profile.server_family = Domain::ServerFamily::Canary;
+      profile.use_attribute_map =
+          result.saw_attribute_map ||
+          raw_version == static_cast<uint32_t>(OtbmVersion::V6) ||
+          (!result.is_compressed &&
+           (raw_version == static_cast<uint32_t>(OtbmVersion::V5) ||
+            result.saw_canary_tile_zones));
+      profile.fluid_mapping = Domain::FluidMapping::Canary;
+    } else {
+      profile.server_family = Domain::ServerFamily::Tfs;
+      profile.use_attribute_map = false;
+      profile.fluid_mapping = Domain::FluidMapping::Tfs;
+    }
+  }
+  if (result.version.has_ext_spawn_npc_file) {
+    profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+    profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
+  }
   map.setFormatProfile(profile);
+  // Restore exact raw otbm_version + items major/minor in MapVersion (P1-07)
+  map.setVersion(map_version);
 
-  map.setCompressed(result.is_compressed);
   result.success = true;
   if (progress)
     progress(100, "Map loading complete");

@@ -1,9 +1,11 @@
 #pragma once
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/OtbmDataTypes.h"
 #include "OtbmReader.h"  // For OtbmNode, OtbmAttribute, OtbmVersion enums
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,37 @@ enum class OtbmConversionMode {
 };
 
 /**
+ * Optional sidecar filename overrides for OTBM MapData header emission.
+ * When unset (std::nullopt), OtbmWriter falls back to ChunkedMap metadata.
+ */
+struct OtbmSidecarOverrides {
+    std::optional<std::string> house_file;
+    std::optional<std::string> spawn_file;
+    std::optional<std::string> spawn_monster_file;
+    std::optional<std::string> spawn_npc_file;
+    std::optional<std::string> zone_file;
+};
+
+/**
+ * Structured wire-level parity diagnostics recorded during OTBM serialization.
+ */
+struct OtbmWriteDiagnostics {
+    size_t omitted_incompatible_item_attrs = 0;
+    size_t dropped_tile_opaque_attrs = 0;
+    size_t dropped_tile_unknown_flags = 0;
+    size_t dropped_malformed_tile_zones = 0;
+    size_t converted_extra_inline_items = 0;
+    size_t oversized_strings = 0;
+    size_t non_utf8_0xfd_strings = 0;
+    size_t emitted_fallback_description = 0;
+    size_t emitted_empty_waypoints = 0;
+    size_t skipped_spawn_only_tiles = 0;
+    size_t warnings_v1_inline_count = 0;
+    size_t omitted_disallowed_sidecar_attrs = 0;
+    size_t omitted_disallowed_zone_tiles = 0;
+};
+
+/**
  * Optional configuration for OTBM writing
  */
 struct OtbmWriteOptions {
@@ -37,6 +70,9 @@ struct OtbmWriteOptions {
     bool compress_gzip = false;          // Stream GZIP output directly via zlib
     std::function<bool()> is_cancelled;  // Optional cooperative cancellation check
     const ZoneCodecRegistry* zone_codecs = nullptr;
+    std::optional<Domain::EffectiveFormatRules> rules;
+    std::filesystem::path logical_output_path;
+    OtbmSidecarOverrides sidecars;
 };
 
 /**
@@ -53,6 +89,7 @@ struct OtbmWriteResult {
     size_t items_converted = 0;
     size_t items_skipped = 0;
     size_t invalid_generic_attrs = 0;
+    OtbmWriteDiagnostics diagnostics;
 };
 
 /**

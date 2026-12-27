@@ -308,6 +308,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   canaryCfg.map_name = "empty_canary"; canaryCfg.map_width = 64; canaryCfg.map_height = 64;
   canaryCfg.otbm_version = static_cast<uint32_t>(OtbmVersion::V2);
   canaryCfg.format_profile = MapFormatProfile{
+      .server_family = ServerFamily::Canary,
       .otbm_version = otbmVersionFromRaw(canaryCfg.otbm_version),
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .zone_system_id = std::string(ZoneSystems::kCanary)};

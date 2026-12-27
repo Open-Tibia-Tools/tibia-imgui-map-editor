@@ -1,9 +1,11 @@
 #pragma once
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/OtbmVersion.h"
 #include "../NodeFileReader.h"
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +23,7 @@ class ZoneCodecRegistry;
  */
 enum class OtbmNode : uint8_t {
   RootHeader = 0,
+  RootV1 = 1,
   MapData = 2,
   TileArea = 4,
   Tile = 5,
@@ -35,6 +38,11 @@ enum class OtbmNode : uint8_t {
   Waypoint = 16,
   TileZone = 19
 };
+
+[[nodiscard]] constexpr bool isOtbmRootNodeType(uint8_t type) noexcept {
+  return type == static_cast<uint8_t>(OtbmNode::RootHeader) ||
+         type == static_cast<uint8_t>(OtbmNode::RootV1);
+}
 
 /**
  * OTBM attribute types
@@ -162,6 +170,7 @@ struct OtbmReadResult {
   std::string zone_file;
   bool saw_canary_tile_zones = false;
   bool saw_tfs_tile_zones = false;
+  bool saw_attribute_map = false;
   std::vector<std::string> seen_custom_zone_systems;
 
   size_t tile_count = 0;
@@ -177,6 +186,16 @@ using OtbmProgressCallback =
     std::function<void(int percent, const std::string &status)>;
 
 /**
+ * Optional configuration for OTBM reading.
+ */
+struct OtbmReadOptions {
+  const Domain::ItemDefinitionStore *client_data = nullptr;
+  std::optional<Domain::EffectiveFormatRules> rules;
+  const ZoneCodecRegistry *zone_codecs = nullptr;
+  OtbmProgressCallback progress;
+};
+
+/**
  * OTBM map file reader (delegates full reads to OtbmFastReader).
  */
 class OtbmReader {
@@ -188,6 +207,12 @@ public:
                              const Domain::ItemDefinitionStore *client_data = nullptr,
                              OtbmProgressCallback progress = nullptr,
                              const ZoneCodecRegistry *zone_codecs = nullptr);
+
+  /**
+   * Read complete OTBM file using explicit options (including EffectiveFormatRules).
+   */
+  static OtbmReadResult read(const std::filesystem::path &path,
+                             const OtbmReadOptions &options);
 
   /**
    * Read only the header for version detection.

@@ -4,6 +4,7 @@
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/SidecarPathUtils.h"
 #include "Utils/AsciiStringUtils.h"
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -16,17 +17,6 @@ constexpr uint8_t kNodeStart = 0xFE;
 constexpr uint8_t kNodeEnd = 0xFF;
 constexpr uint8_t kMaxFloor =
     static_cast<uint8_t>(Domain::ChunkedMap::FLOOR_MAX);
-
-struct PositionHash {
-  size_t operator()(const Domain::Position &p) const noexcept {
-    uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(p.x)) << 32) |
-                 static_cast<uint64_t>(static_cast<uint32_t>(p.y));
-    h ^= static_cast<uint64_t>(static_cast<uint16_t>(p.z)) *
-         0x9e3779b97f4a7c15ULL;
-    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    return static_cast<size_t>(h ^ (h >> 31));
-  }
-};
 
 } // namespace
 
@@ -48,21 +38,19 @@ bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
     } else if (!tp.readU32(town_id) || !tp.readString(name) || !tp.readU16(x) ||
                !tp.readU16(y) || !tp.readU8(z)) {
       appendOtbmWarning(result.warnings, "Truncated Town node skipped");
-    } else if (map.getTown(town_id) != nullptr) {
-      appendOtbmWarning(result.warnings,
-                        "Duplicate town ID " + std::to_string(town_id) +
-                            ", skipping");
-    } else if (name.empty()) {
-      appendOtbmWarning(result.warnings, "Rejected town ID " +
-                                             std::to_string(town_id) +
-                                             " with empty name");
-    } else if (x == 0 || y == 0 || z > kMaxFloor) {
+    } else if (z > kMaxFloor) {
       appendOtbmWarning(result.warnings,
                         "Rejected town '" + name + "' (ID " +
                             std::to_string(town_id) +
-                            ") with invalid temple position " +
-                            std::to_string(x) + ":" + std::to_string(y) + ":" +
+                            ") with out-of-range temple floor z=" +
                             std::to_string(z));
+    } else if (map.getTown(town_id) != nullptr) {
+      // P2-10: All 7 servers use last-wins for duplicate town_id and allow
+      // empty names / (0,0,0) temples.
+      appendOtbmWarning(result.warnings,
+                        "Duplicate town ID " + std::to_string(town_id) +
+                            ", overwriting with latest definition");
+      map.updateTown(town_id, name, Domain::Position(x, y, z));
     } else {
       map.addTown(town_id, name, Domain::Position(x, y, z));
       result.town_count++;
@@ -83,7 +71,7 @@ bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
 bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                         Domain::ChunkedMap &map, OtbmReadResult &result,
                         std::vector<uint8_t> &scratch,
-                        std::unordered_set<std::string> &seen_lower,
+                        std::unordered_set<std::string> &seen_names,
                         std::string &error) {
   while (cur < end && *cur == kNodeStart) {
     ++cur;
@@ -105,11 +93,10 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                                              std::to_string(y) + ":" +
                                              std::to_string(z));
     } else {
-      const std::string key = Utils::toLowerAscii(name);
-      if (!seen_lower.insert(key).second) {
+      // P1-16: Case-sensitive waypoint deduplication matching all 7 servers.
+      if (!seen_names.insert(name).second) {
         appendOtbmWarning(result.warnings,
-                          "Duplicate waypoint '" + name +
-                              "' (case-insensitive), skipping");
+                          "Duplicate waypoint '" + name + "', skipping");
       } else if (map.upsertWaypoint(name, Domain::Position(x, y, z))) {
         result.waypoint_count++;
       }
@@ -130,7 +117,11 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
 bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
                             Domain::ChunkedMap &map, OtbmReadResult &result) {
   auto readSidecar = [&](const char *label, std::string &res_field,
-                         std::string &ver_field, auto &&map_setter) -> bool {
+                         std::string &ver_field, auto &&map_setter,
+                         bool *out_accepted = nullptr) -> bool {
+    if (out_accepted) {
+      *out_accepted = false;
+    }
     std::string value;
     if (!map_data.readString(value)) {
       result.error = std::string("Truncated ") + label + " attribute string";
@@ -144,6 +135,9 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
     map_setter(value);
     res_field = value;
     ver_field = value;
+    if (out_accepted) {
+      *out_accepted = true;
+    }
     return true;
   };
 
@@ -157,9 +151,12 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
         result.error = "Truncated OTBM_ATTR_DESCRIPTION string";
         return false;
       }
-      map.addDescription(desc);
-      result.version.descriptions.push_back(desc);
-      result.version.description = std::move(desc);
+      // P2-16: Drop empty "" description consistently across header and fast reader.
+      if (!desc.empty()) {
+        map.addDescription(desc);
+        result.version.descriptions.push_back(desc);
+        result.version.description = std::move(desc);
+      }
       break;
     }
     case OtbmAttribute::ExtFile: {
@@ -189,19 +186,27 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
       break;
     }
     case OtbmAttribute::ExtSpawnNpcFile: {
-      result.version.has_ext_spawn_npc_file = true;
+      bool accepted = false;
       if (!readSidecar("NPC spawn file", result.npc_file,
                        result.version.npc_file,
-                       [&](const std::string &v) { map.setNpcFile(v); })) {
+                       [&](const std::string &v) { map.setNpcFile(v); },
+                       &accepted)) {
         return false;
+      }
+      if (accepted) {
+        result.version.has_ext_spawn_npc_file = true;
       }
       break;
     }
     case OtbmAttribute::ExtZoneFile: {
-      result.version.has_ext_zone_file = true;
+      bool accepted = false;
       if (!readSidecar("zone file", result.zone_file, result.version.zone_file,
-                       [&](const std::string &v) { map.setZoneFile(v); })) {
+                       [&](const std::string &v) { map.setZoneFile(v); },
+                       &accepted)) {
         return false;
+      }
+      if (accepted) {
+        result.version.has_ext_zone_file = true;
       }
       break;
     }
@@ -213,13 +218,14 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
       break;
     }
   }
-  const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
+  const bool is_v5_plus =
+      (version >= static_cast<uint32_t>(OtbmVersion::V5));
   const bool monster_named_spawn =
       Utils::endsWithInsensitive(result.spawn_file, "-monster.xml") ||
       Utils::endsWithInsensitive(result.spawn_file, "-monsters.xml");
   if (result.monster_file.empty() && !result.spawn_file.empty() &&
       (result.version.has_ext_spawn_npc_file ||
-       (is_v5 && monster_named_spawn))) {
+       (is_v5_plus && monster_named_spawn))) {
     map.setMonsterFile(result.spawn_file);
     result.monster_file = result.spawn_file;
     result.version.monster_file = result.spawn_file;
@@ -229,12 +235,14 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
 
 void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
                        OtbmReadResult &result,
-                       MergedZoneEntries &merged_zones) {
+                       MergedZoneEntries &merged_zones,
+                       bool last_duplicate_tile_wins) {
   mergeOtbmWarnings(result.warnings, batch.warnings);
 
   size_t batch_tiles = batch.tile_count;
   size_t batch_items = batch.item_count;
-  std::unordered_set<Domain::Position, PositionHash> dropped_positions;
+  std::unordered_set<Domain::Position, OtbmPositionHash> dropped_positions;
+  std::unordered_set<Domain::Position, OtbmPositionHash> overwritten_positions;
 
   for (int16_t z = Domain::ChunkedMap::FLOOR_MIN;
        z <= Domain::ChunkedMap::FLOOR_MAX; ++z) {
@@ -258,24 +266,43 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
             }
             const Domain::Position pos = src_tile->getPosition();
             const Domain::Tile *existing = map.getTile(pos);
-            if (existing && existing->hasSerializableContent()) {
+            if (existing) {
+              const bool existing_has_content =
+                  existing->hasOtbmContent() ||
+                  merged_zones.positions_with_zones.contains(pos);
+              if (existing_has_content && !last_duplicate_tile_wins) {
+                if (batch_tiles > 0) {
+                  --batch_tiles;
+                }
+                const size_t dropped_items = countItemsOnTile(*src_tile);
+                batch_items = (batch_items >= dropped_items)
+                                  ? (batch_items - dropped_items)
+                                  : 0;
+                dropped_positions.insert(pos);
+                appendOtbmWarning(
+                    result.warnings,
+                    "Duplicate tile at " + formatTilePos(pos) +
+                        " ignored across TileAreas (first-non-empty-wins)");
+                return;
+              }
+
+              if (existing_has_content) {
+                appendOtbmWarning(
+                    result.warnings,
+                    "Duplicate tile at " + formatTilePos(pos) +
+                        " overwritten across TileAreas (last-tile-wins)");
+              }
+              if (existing->getHouseId() != 0u) {
+                map.removeHouseTile(existing->getHouseId(), pos);
+              }
+              const size_t prev_items = countItemsOnTile(*existing);
+              result.item_count = (result.item_count >= prev_items)
+                                      ? (result.item_count - prev_items)
+                                      : 0u;
               if (batch_tiles > 0) {
                 --batch_tiles;
               }
-              const size_t dropped_items = countItemsOnTile(*src_tile);
-              batch_items = (batch_items >= dropped_items)
-                                ? (batch_items - dropped_items)
-                                : 0;
-              dropped_positions.insert(pos);
-              appendOtbmWarning(
-                  result.warnings,
-                  "Duplicate tile at " + formatTilePos(pos) +
-                      " ignored across TileAreas (first-non-empty-wins)");
-              return;
-            }
-            if (existing && batch_tiles > 0) {
-              // Replacing an empty placeholder already counted by an earlier batch.
-              --batch_tiles;
+              overwritten_positions.insert(pos);
             }
             map.setTile(pos,
                         std::make_unique<Domain::Tile>(std::move(*src_tile)));
@@ -287,6 +314,17 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
   result.tile_count += batch_tiles;
   result.item_count += batch_items;
 
+  if (!overwritten_positions.empty()) {
+    // TFS 0x0040 zones and custom tile nodes follow last-tile-wins.
+    // Canary TileZone remains additive matching Zone::addPosition().
+    std::erase_if(merged_zones.tfs_tiles, [&](const RawTileZoneEntry &e) {
+      return overwritten_positions.contains(e.pos);
+    });
+    std::erase_if(merged_zones.custom_nodes, [&](const RawCustomZoneNode &n) {
+      return overwritten_positions.contains(n.pos);
+    });
+  }
+
   for (const auto &[house_id, pos] : batch.house_tiles) {
     if (house_id == 0 || dropped_positions.contains(pos)) {
       continue;
@@ -297,6 +335,7 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
     merged_zones.saw_canary = true;
     for (auto &entry : batch.canary_zone_tiles) {
       if (!dropped_positions.contains(entry.pos)) {
+        merged_zones.positions_with_zones.insert(entry.pos);
         merged_zones.canary_tiles.push_back(std::move(entry));
       }
     }
@@ -305,12 +344,14 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
     merged_zones.saw_tfs = true;
     for (auto &entry : batch.tfs_zone_tiles) {
       if (!dropped_positions.contains(entry.pos)) {
+        merged_zones.positions_with_zones.insert(entry.pos);
         merged_zones.tfs_tiles.push_back(std::move(entry));
       }
     }
   }
   for (auto &node : batch.custom_zone_nodes) {
     if (!dropped_positions.contains(node.pos)) {
+      merged_zones.positions_with_zones.insert(node.pos);
       merged_zones.custom_nodes.push_back(std::move(node));
     }
   }

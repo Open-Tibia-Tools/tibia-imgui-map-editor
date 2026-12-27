@@ -264,20 +264,32 @@ void testOtbmPodiumAndDurationV1ToV5(const fs::path &dir) {
             "Round-tripped tile missing items");
 
     const Item *rTorch = rt->getItem(0);
-    require(rTorch->getDuration() == kDurationMs &&
-                !rTorch->hasOpaqueAttributes(),
-            "uint32_t Duration must round-trip natively without opaque_attributes");
-
     const Item *rPod = rt->getItem(1);
-    require(rPod->getGenericAttributes().empty(),
-            "Podium round-trip must never create string-mangled generic_attributes");
+    require(rPod->getGenericAttributes().empty(), "Podium round-trip must not leave generic_attributes");
     if (ver == OtbmVersion::V5) {
-      require(!rPod->hasPodiumOutfit() && rPod->getPodiumData() == nullptr,
-              "OTBM V5 must omit PodiumOutfit");
+      require(rTorch->getDuration() == 0u && !rTorch->hasOpaqueAttributes() &&
+                  wRes.diagnostics.omitted_incompatible_item_attrs > 0u,
+              "P0-03: Canary V5 must omit Duration (16)");
+      const PodiumData *p = rPod->getPodiumData();
+      require(p && p->direction == expectedPod.direction && p->show_platform == expectedPod.show_platform &&
+                  !p->show_outfit && p->show_mount && p->look_mount == expectedPod.look_mount &&
+                  p->mount_head == expectedPod.mount_head,
+              "P0-05: Canary V5 must round-trip PodiumData via AttributeMap (128)");
+      auto strictProf = map.getFormatProfile();
+      strictProf.use_attribute_map = false;
+      map.setFormatProfile(strictProf);
+      const fs::path sp = dir / "podium_duration_v5_strict.otbm";
+      const auto sw = OtbmWriter::write(sp, map, OtbmVersion::V5, &store);
+      const auto sr = OtbmReader::read(sp, &store);
+      require(sw.success && sw.diagnostics.omitted_incompatible_item_attrs >= 2u && sr.success && sr.map &&
+                  sr.map->getTile(pos)->getItem(0)->getDuration() == 0u &&
+                  sr.map->getTile(pos)->getItem(1)->getPodiumData() == nullptr,
+              "Canary strict V5 must omit both Duration and Podium");
     } else {
-      require(rPod->hasPodiumOutfit() && rPod->getPodiumData() != nullptr &&
-                  *rPod->getPodiumData() == expectedPod,
-              "OTBM V1..V4 must round-trip typed PodiumData identically");
+      require(rTorch->getDuration() == kDurationMs && !rTorch->hasOpaqueAttributes(),
+              "TFS V1..V4 uint32_t Duration must round-trip natively without opaque_attributes");
+      require(rPod->hasPodiumOutfit() && rPod->getPodiumData() && *rPod->getPodiumData() == expectedPod,
+              "TFS V1..V4 must round-trip typed PodiumData identically via Attr 40");
     }
   }
 
@@ -316,6 +328,13 @@ void testBe4Float32VsDouble64AndInvalidGenericAttrs(const fs::path &dir) {
 
   ChunkedMap map;
   map.createNew(64, 64, 1340, toRawOtbmVersion(OtbmVersion::V4), 3, 60);
+  map.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V4,
+      .use_attribute_map = true,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
+  });
   HistoryManager hist;
   hist.beginOperation("Float32 vs Double64", ActionType::Properties);
   hist.recordTileBefore(pos, map.getTile(pos));

@@ -6,6 +6,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
 #include "Domain/Spawn.h"
@@ -222,15 +223,43 @@ void assertStateMatches(const ChunkedMap &map, const std::vector<TileSnapshotSta
   }
 }
 
-void normalizeOtbmPair(Item &expected, Item &reloaded, OtbmVersion ver, int step) {
+void normalizeOtbmPair(Item &expected, Item &reloaded,
+                       const EffectiveFormatRules &rules, int step) {
   for (const auto &[key, _] : reloaded.getGenericAttributes()) {
     requireStep(!key.starts_with("podium_"), step, "Reloaded item must not have podium_* attr");
   }
-  if (ver == OtbmVersion::V5) {
-    expected.setTier(0);
-    expected.clearPodiumData();
+  if (!rules.allowsItemAttr(ItemAttrMask::Duration)) {
+    expected.setDuration(0);
   }
-  if (ver != OtbmVersion::V4) {
+  if (!rules.allowsItemAttr(ItemAttrMask::Tier) && !rules.encode_tier_in_attribute_map) {
+    expected.setTier(0);
+  }
+  if (rules.podium_encoding == PodiumWireEncoding::None) {
+    expected.clearPodiumData();
+  } else if (rules.podium_encoding == PodiumWireEncoding::CanaryAttributeMap128 &&
+             expected.getPodiumData() != nullptr) {
+    PodiumData norm = *expected.getPodiumData();
+    if (!norm.show_outfit || (norm.look_type == 0u && norm.look_type_ex == 0u)) {
+      norm.show_outfit = false;
+      norm.look_type = 0u;
+      norm.look_type_ex = 0u;
+      norm.look_head = 0u;
+      norm.look_body = 0u;
+      norm.look_legs = 0u;
+      norm.look_feet = 0u;
+      norm.look_addon = 0u;
+    }
+    if (!norm.show_mount || norm.look_mount == 0u) {
+      norm.show_mount = false;
+      norm.look_mount = 0u;
+      norm.mount_head = 0u;
+      norm.mount_body = 0u;
+      norm.mount_legs = 0u;
+      norm.mount_feet = 0u;
+    }
+    expected.setPodiumData(norm);
+  }
+  if (!rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
     std::vector<std::string> keys;
     for (const auto &[k, _] : expected.getGenericAttributes()) keys.push_back(k);
     for (const auto &k : keys) expected.eraseGenericAttribute(k);
@@ -241,7 +270,7 @@ void normalizeOtbmPair(Item &expected, Item &reloaded, OtbmVersion ver, int step
     const auto &ec = expected.getContainerItems();
     const auto &rc = reloaded.getContainerItems();
     requireStep(ec.size() == rc.size(), step, "OTBM container child count mismatch");
-    for (size_t i = 0; i < ec.size(); ++i) normalizeOtbmPair(*ec[i], *rc[i], ver, step);
+    for (size_t i = 0; i < ec.size(); ++i) normalizeOtbmPair(*ec[i], *rc[i], rules, step);
   }
 }
 
@@ -250,9 +279,35 @@ void verifyOtbmRoundTrip(const ChunkedMap &map, const ItemDefinitionStore &store
                          const std::vector<Position> &positions,
                          const Position &stress_pos, OtbmVersion ver, int step) {
   const auto path = dir / std::format("fuzz_v{}.otbm", toRawOtbmVersion(ver));
-  const auto w = OtbmWriter::write(path, map, ver, &store);
+  // Exercise all 3 server wire profiles across the version matrix:
+  // V1..V3 -> TFS 10.98+ (Attr40 podium, native Duration/Tier, no AttributeMap)
+  // V4     -> Canary full (use_attribute_map=true: AttributeMap 128 podium/tier/desc/Float32/Double64, no Duration)
+  // V5     -> Canary strict / Crystal (use_attribute_map=false: strict 9-attr wire set)
+  MapFormatProfile target_profile = map.getFormatProfile();
+  target_profile.otbm_version = ver;
+  if (ver == OtbmVersion::V4) {
+    target_profile.server_family = ServerFamily::Canary;
+    target_profile.use_attribute_map = true;
+  } else if (ver == OtbmVersion::V5) {
+    target_profile.server_family = ServerFamily::Canary;
+    target_profile.use_attribute_map = false;
+  } else {
+    target_profile.server_family = ServerFamily::Tfs;
+    target_profile.use_attribute_map = false;
+  }
+  const EffectiveFormatRules rules = resolveFormatRules(
+      target_profile, nullptr, map.getVersion().items_major_version,
+      map.getVersion().items_minor_version);
+
+  OtbmWriteOptions wopts;
+  wopts.rules = rules;
+  const auto w = OtbmWriter::write(path, map, ver, &store, OtbmConversionMode::None,
+                                   OtbmWriteTarget::Otbm, nullptr, wopts);
   requireStep(w.success, step, "OtbmWriter failed: " + w.error);
-  const auto r = OtbmReader::read(path, &store);
+  OtbmReadOptions ropts;
+  ropts.client_data = &store;
+  ropts.rules = rules;
+  const auto r = OtbmReader::read(path, ropts);
   requireStep(r.success && r.map != nullptr, step, "OtbmReader failed: " + r.error);
 
   for (const Position &pos : positions) {
@@ -261,30 +316,35 @@ void verifyOtbmRoundTrip(const ChunkedMap &map, const ItemDefinitionStore &store
                 step, "OTBM tile or item count mismatch");
     if (src->getGround()) {
       auto eg = src->getGround()->clone(), rg = dst->getGround()->clone();
-      normalizeOtbmPair(*eg, *rg, ver, step);
+      normalizeOtbmPair(*eg, *rg, rules, step);
       requireStep(eg->hasSameState(rg.get()), step, "OTBM ground hasSameState mismatch");
     }
     for (size_t i = 0; i < src->getItemCount(); ++i) {
       auto ei = src->getItem(i)->clone(), ri = dst->getItem(i)->clone();
-      normalizeOtbmPair(*ei, *ri, ver, step);
+      normalizeOtbmPair(*ei, *ri, rules, step);
       requireStep(ei->hasSameState(ri.get()), step, "OTBM item hasSameState mismatch");
     }
   }
 
   const Item *stress = r.map->getTile(stress_pos)->getItem(0);
-  requireStep(stress->getDuration() == kStressDurationMs, step,
-              "OTBM round-trip lost uint32_t Duration > 65535");
-  if (ver == OtbmVersion::V4) {
+  if (rules.allowsItemAttr(ItemAttrMask::Duration)) {
+    requireStep(stress->getDuration() == kStressDurationMs, step,
+                "TFS OTBM round-trip lost uint32_t Duration > 65535");
+  } else {
+    requireStep(stress->getDuration() == 0u, step,
+                "Canary OTBM round-trip must omit Duration (16)");
+  }
+  if (rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
     const auto *fa = stress->getGenericAttribute("be4_f32");
     const auto *da = stress->getGenericAttribute("be4_f64");
     requireStep(fa && std::holds_alternative<float>(*fa) &&
                     std::bit_cast<uint32_t>(std::get<float>(*fa)) ==
                         std::bit_cast<uint32_t>(kStressFloat32),
-                step, "BE-4 V4 lost bit-exact Float32");
+                step, "BE-4 Canary V4 lost bit-exact Float32");
     requireStep(da && std::holds_alternative<double>(*da) &&
                     std::bit_cast<uint64_t>(std::get<double>(*da)) ==
                         std::bit_cast<uint64_t>(kStressDouble64),
-                step, "BE-4 V4 lost bit-exact Double64");
+                step, "BE-4 Canary V4 lost bit-exact Double64");
   }
 }
 

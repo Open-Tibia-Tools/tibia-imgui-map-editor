@@ -2,6 +2,7 @@
 
 #include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include <array>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -101,6 +103,17 @@ struct RawCustomZoneNode {
   std::vector<uint8_t> payload;
 };
 
+struct OtbmPositionHash {
+  size_t operator()(const Domain::Position &p) const noexcept {
+    uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(p.x)) << 32) |
+                 static_cast<uint64_t>(static_cast<uint32_t>(p.y));
+    h ^= static_cast<uint64_t>(static_cast<uint16_t>(p.z)) *
+         0x9e3779b97f4a7c15ULL;
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    return static_cast<size_t>(h ^ (h >> 31));
+  }
+};
+
 struct OtbmWorkerBatch {
   std::array<Core::FlatHashMap<uint64_t, std::unique_ptr<Domain::Chunk>>,
              Domain::ChunkedMap::FLOOR_COUNT>
@@ -109,8 +122,10 @@ struct OtbmWorkerBatch {
   std::vector<RawTileZoneEntry> canary_zone_tiles;
   std::vector<RawTileZoneEntry> tfs_zone_tiles;
   std::vector<RawCustomZoneNode> custom_zone_nodes;
+  std::unordered_set<Domain::Position, OtbmPositionHash> positions_with_zones;
   bool saw_canary_tile_zones = false;
   bool saw_tfs_tile_zones = false;
+  bool saw_attribute_map = false;
   std::vector<std::string> warnings;
   bool failed = false;
   std::string error;
@@ -174,6 +189,8 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         OtbmVersion otbm_ver,
                         const Domain::ItemDefinitionStore *client_data,
                         const ZoneCodecRegistry *zone_codecs,
+                        const Domain::EffectiveFormatRules &rules,
+                        bool explicit_rules,
                         OtbmWorkerBatch &batch);
 
 std::unique_ptr<Domain::Item>
@@ -182,13 +199,19 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
 
 bool parseItemAttributes(FastPayload &p, Domain::Item &item,
                          const Domain::ItemDefinitionStore *client_data,
-                         std::vector<std::string> &warnings);
+                         const Domain::EffectiveFormatRules &rules,
+                         bool explicit_rules,
+                         std::vector<std::string> &warnings,
+                         bool &out_saw_attribute_map);
 
 bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             Domain::Item &parent_item, OtbmVersion otbm_ver,
                             const Domain::ItemDefinitionStore *client_data,
+                            const Domain::EffectiveFormatRules &rules,
+                            bool explicit_rules,
                             std::vector<uint8_t> &scratch,
-                            std::vector<std::string> &warnings, int depth);
+                            std::vector<std::string> &warnings,
+                            bool &out_saw_attribute_map, int depth);
 
 } // namespace OtbmFastDetail
 
@@ -198,6 +221,9 @@ public:
                              const Domain::ItemDefinitionStore *client_data,
                              OtbmProgressCallback progress,
                              const ZoneCodecRegistry *zone_codecs = nullptr);
+
+  static OtbmReadResult read(const std::filesystem::path &path,
+                             const OtbmReadOptions &options);
 };
 
 } // namespace MapEditor::IO

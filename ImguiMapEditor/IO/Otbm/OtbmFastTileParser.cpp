@@ -1,13 +1,18 @@
 #include "OtbmFastReader.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/Tile.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/Otbm/OtbmTileItemPlacement.h"
+#include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,7 +24,9 @@ constexpr uint8_t kNodeEnd = 0xFF;
 constexpr int32_t kMaxWorldCoord = 65535;
 
 void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
-                                std::unique_ptr<Domain::Item> item) {
+                                std::unique_ptr<Domain::Item> item,
+                                bool last_ground_wins_always,
+                                std::vector<std::string> &warnings) {
   if (!item) {
     return;
   }
@@ -39,12 +46,28 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
           ? ground_type->border_base_ground_id
           : 0u,
       item_type && item_type->isGround(), item_type && item_type->isBorder(),
-      item_type ? item_type->border_base_ground_id : 0u);
+      item_type ? item_type->border_base_ground_id : 0u,
+      last_ground_wins_always, tile.getHouseId() > 0u);
 
-  if (action == OtbmTileItemAction::PlaceAsGround) {
+  switch (action) {
+  case OtbmTileItemAction::PlaceAsGround:
     tile.setGround(std::move(item));
-  } else {
+    break;
+  case OtbmTileItemAction::ReplaceGround:
+    appendOtbmWarning(warnings, "Replaced duplicate ground item " +
+                                    std::to_string(ground ? ground->getServerId() : 0u) +
+                                    " with " + std::to_string(item->getServerId()) +
+                                    " at " + formatTilePos(tile.getPosition()));
+    tile.setGround(std::move(item));
+    break;
+  case OtbmTileItemAction::DropDuplicateGround:
+    appendOtbmWarning(warnings, "Dropped duplicate ground item " +
+                                    std::to_string(item->getServerId()) +
+                                    " at " + formatTilePos(tile.getPosition()));
+    break;
+  case OtbmTileItemAction::InsertIntoTileItems:
     tile.addStackedItem(std::move(item));
+    break;
   }
 }
 
@@ -66,6 +89,7 @@ void pushOpaqueRemainingAttr(FastPayload &tp, uint8_t attr, Domain::Tile &tile,
 bool parseInlineItemAttr(FastPayload &tp, size_t attr_start_pos, uint8_t attr,
                          OtbmVersion otbm_ver,
                          const Domain::ItemDefinitionStore *client_data,
+                         bool last_ground_wins_always,
                          Domain::Tile &tile,
                          std::vector<std::string> &warnings) {
   uint16_t server_id = 0;
@@ -80,7 +104,10 @@ bool parseInlineItemAttr(FastPayload &tp, size_t attr_start_pos, uint8_t attr,
 
   const Domain::ItemType *type =
       client_data ? client_data->getItemTypeByServerId(server_id) : nullptr;
-  uint16_t subtype = 1;
+  // P1-05: Empty fluid containers / splashes default to LIQUID_NONE (0).
+  uint16_t subtype = (type && (type->isFluidContainer() || type->isSplash()))
+                         ? Domain::LIQUID_NONE
+                         : uint16_t{1};
   if (otbm_ver == OtbmVersion::V1 && type != nullptr &&
       (type->isStackable() || type->isSplash() || type->isFluidContainer())) {
     uint8_t c = 0;
@@ -105,7 +132,8 @@ bool parseInlineItemAttr(FastPayload &tp, size_t attr_start_pos, uint8_t attr,
     item->setType(type);
     item->setClientId(type->client_id);
     applyOtbmTileItemPlacement(tile, OtbmItemSlot::TileAttribute,
-                               std::move(item));
+                               std::move(item), last_ground_wins_always,
+                               warnings);
     return true;
   }
 
@@ -147,9 +175,11 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
                         const uint8_t *end, FastPayload &child,
                         OtbmVersion otbm_ver,
                         const Domain::ItemDefinitionStore *client_data,
+                        const Domain::EffectiveFormatRules &rules,
+                        bool explicit_rules, bool last_ground_wins_always,
                         Domain::Tile &tile, std::vector<uint8_t> &scratch,
                         std::vector<std::string> &warnings,
-                        std::string &error) {
+                        bool &out_saw_attribute_map, std::string &error) {
   auto item = parseItemHeader(child, otbm_ver, client_data);
   if (!item) {
     Domain::OpaqueChildNode raw_node;
@@ -166,7 +196,8 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
   }
 
   const uint32_t initial_id = item->getServerId();
-  if (!parseItemAttributes(child, *item, client_data, warnings)) {
+  if (!parseItemAttributes(child, *item, client_data, rules, explicit_rules,
+                           warnings, out_saw_attribute_map)) {
     return wrapInvalidItemChild(item_node_start, cur, end, initial_id, tile,
                                 scratch, error);
   }
@@ -187,8 +218,9 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
   }
 
   if (cur < end && *cur == kNodeStart) {
-    if (!parseContainerChildren(cur, end, *item, otbm_ver, client_data, scratch,
-                                warnings, 0)) {
+    if (!parseContainerChildren(cur, end, *item, otbm_ver, client_data, rules,
+                                explicit_rules, scratch, warnings,
+                                out_saw_attribute_map, 0)) {
       return wrapInvalidItemChild(item_node_start, cur, end, resolved_id, tile,
                                   scratch, error);
     }
@@ -200,8 +232,83 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
   }
   ++cur;
 
-  applyOtbmTileItemPlacement(tile, OtbmItemSlot::ChildNode, std::move(item));
+  applyOtbmTileItemPlacement(tile, OtbmItemSlot::ChildNode, std::move(item),
+                             last_ground_wins_always, warnings);
   return true;
+}
+
+bool decodeTileFlagCodecs(uint32_t flags, FastPayload &tp,
+                          const Domain::Position &pos, Domain::Tile &tile,
+                          const ZoneCodecRegistry *zone_codecs,
+                          OtbmWorkerBatch &batch) {
+  if (!zone_codecs) {
+    tile.orMapFlags(flags);
+    return true;
+  }
+
+  struct FlagCodecEntry {
+    uint32_t mask = 0;
+    const IZoneCodec *codec = nullptr;
+  };
+  std::vector<FlagCodecEntry> matched;
+  uint32_t handled_mask = 0u;
+  for (const auto &codec_ptr : zone_codecs->all()) {
+    if (!codec_ptr) {
+      continue;
+    }
+    const uint32_t mask = codec_ptr->handledTileFlagMask();
+    if (mask != 0u && (flags & mask) != 0u) {
+      handled_mask |= mask;
+      matched.push_back(FlagCodecEntry{mask, codec_ptr.get()});
+    }
+  }
+
+  tile.orMapFlags(flags & ~handled_mask);
+  if (matched.empty()) {
+    return true;
+  }
+
+  std::sort(matched.begin(), matched.end(),
+            [](const FlagCodecEntry &a, const FlagCodecEntry &b) {
+              return std::countr_zero(a.mask) < std::countr_zero(b.mask);
+            });
+
+  const std::span<const uint8_t> payload_span(tp.data, tp.size);
+  for (const auto &entry : matched) {
+    std::vector<uint16_t> ids;
+    if (!entry.codec->readOtbmTileFlagTrailingBytes(
+            flags, payload_span, tp.pos, pos, ids, batch.warnings)) {
+      return false;
+    }
+    if (!ids.empty()) {
+      batch.positions_with_zones.insert(pos);
+      if (entry.codec->systemId() == Domain::ZoneSystems::kTfs) {
+        batch.saw_tfs_tile_zones = true;
+        batch.tfs_zone_tiles.push_back(RawTileZoneEntry{pos, std::move(ids)});
+      }
+    }
+  }
+  return true;
+}
+
+void clearPriorTileBatchData(OtbmWorkerBatch &batch, const Domain::Tile &prev,
+                             const Domain::Position &pos) {
+  const size_t prev_items = countItemsOnTile(prev);
+  batch.item_count =
+      (batch.item_count >= prev_items) ? (batch.item_count - prev_items) : 0u;
+  if (prev.getHouseId() != 0u) {
+    std::erase_if(batch.house_tiles, [&pos](const auto &entry) {
+      return entry.second == pos;
+    });
+  }
+  if (batch.positions_with_zones.contains(pos)) {
+    std::erase_if(batch.tfs_zone_tiles, [&pos](const RawTileZoneEntry &e) {
+      return e.pos == pos;
+    });
+    std::erase_if(batch.custom_zone_nodes, [&pos](const RawCustomZoneNode &n) {
+      return n.pos == pos;
+    });
+  }
 }
 
 } // namespace
@@ -210,6 +317,8 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         OtbmVersion otbm_ver,
                         const Domain::ItemDefinitionStore *client_data,
                         const ZoneCodecRegistry *zone_codecs,
+                        const Domain::EffectiveFormatRules &rules,
+                        bool explicit_rules,
                         OtbmWorkerBatch &batch) {
   const uint8_t *cur = start;
   if (cur >= end || *cur != kNodeStart) {
@@ -233,6 +342,11 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                                           std::to_string(base_z) + " (> 15)");
     return true;
   }
+
+  const bool last_ground_wins_always = Domain::hasFlag(
+      rules.stack_quirks, Domain::StackOrderQuirks::LastGroundWinsAlways);
+  const bool last_duplicate_tile_wins = Domain::hasFlag(
+      rules.stack_quirks, Domain::StackOrderQuirks::LastDuplicateTileWins);
 
   while (cur < end && *cur == kNodeStart) {
     ++cur;
@@ -281,7 +395,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
       } else if (house_id == 0) {
         appendOtbmWarning(batch.warnings, "HouseTile with house_id 0 at " +
                                               formatTilePos(pos) +
-                                              "; treating as non-house tile");
+                                              "; treating as non-house tile (servers may create phantom house 0)");
       }
     }
 
@@ -292,7 +406,9 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
     Domain::Tile *tile = chunk->getTileUnsafe(lx, ly);
     bool slot_was_created = false;
     if (tile) {
-      if (tile->hasSerializableContent()) {
+      const bool existing_has_content =
+          tile->hasOtbmContent() || batch.positions_with_zones.contains(pos);
+      if (existing_has_content && !last_duplicate_tile_wins) {
         appendOtbmWarning(batch.warnings,
                           "Duplicate tile at " + formatTilePos(pos) +
                               " ignored (first-non-empty-wins)");
@@ -302,6 +418,12 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
         }
         continue;
       }
+      if (existing_has_content) {
+        appendOtbmWarning(batch.warnings,
+                          "Duplicate tile at " + formatTilePos(pos) +
+                              " overwritten (last-tile-wins)");
+      }
+      clearPriorTileBatchData(batch, *tile, pos);
       *tile = Domain::Tile(pos);
       tile->setParentChunk(chunk);
     } else {
@@ -335,38 +457,15 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
           done_attrs = true;
           break;
         }
-        constexpr uint32_t kTfsZoneFlag =
-            static_cast<uint32_t>(OtbmTileFlag::ZoneBrush);
-        const bool has_tfs_zones = (flags & kTfsZoneFlag) != 0u;
-        tile->orMapFlags(flags & ~kTfsZoneFlag);
-        if (has_tfs_zones) {
-          std::vector<uint16_t> tfs_ids;
-          uint16_t zone_id = 0;
-          bool truncated = false;
-          do {
-            if (!tp.readU16(zone_id)) {
-              appendOtbmWarning(batch.warnings,
-                                "Truncated TFS zone ID list at " +
-                                    formatTilePos(pos));
-              truncated = true;
-              done_attrs = true;
-              break;
-            }
-            if (zone_id != 0) {
-              tfs_ids.push_back(zone_id);
-            }
-          } while (zone_id != 0);
-          if (!truncated && !tfs_ids.empty()) {
-            batch.saw_tfs_tile_zones = true;
-            batch.tfs_zone_tiles.push_back(
-                RawTileZoneEntry{pos, std::move(tfs_ids)});
-          }
+        if (!decodeTileFlagCodecs(flags, tp, pos, *tile, zone_codecs, batch)) {
+          done_attrs = true;
         }
         break;
       }
       case OtbmAttribute::Item: {
         if (!parseInlineItemAttr(tp, attr_start_pos, attr, otbm_ver,
-                                 client_data, *tile, batch.warnings)) {
+                                 client_data, last_ground_wins_always, *tile,
+                                 batch.warnings)) {
           done_attrs = true;
         }
         break;
@@ -394,8 +493,10 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
 
       if (child_type == static_cast<uint8_t>(OtbmNode::Item)) {
         if (!parseTileItemChild(child_node_start, cur, end, child, otbm_ver,
-                                client_data, *tile, batch.scratch,
-                                batch.warnings, batch.error)) {
+                                client_data, rules, explicit_rules,
+                                last_ground_wins_always, *tile, batch.scratch,
+                                batch.warnings, batch.saw_attribute_map,
+                                batch.error)) {
           return false;
         }
       } else if (child_type == static_cast<uint8_t>(OtbmNode::TileZone)) {
@@ -409,6 +510,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                  custom_codec && cur < end && *cur == kNodeEnd) {
         std::vector<uint8_t> payload(child.data + child.pos,
                                      child.data + child.size);
+        batch.positions_with_zones.insert(pos);
         batch.custom_zone_nodes.push_back(RawCustomZoneNode{
             std::string(custom_codec->systemId()), child_type, pos,
             std::move(payload)});

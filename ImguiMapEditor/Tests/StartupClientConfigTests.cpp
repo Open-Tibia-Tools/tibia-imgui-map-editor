@@ -381,6 +381,11 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
     ChunkedMap map;
     map.createNew(512, 512, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4,
                   "Synthetic GZIP OTBM 5");
+    {
+        auto profile = map.getFormatProfile();
+        profile.zone_system_id = std::string(ZoneSystems::kCanary);
+        map.setFormatProfile(profile);
+    }
     map.setCompressed(true);
     map.setSpawnFile("synth-monster.xml");
     map.setNpcFile("synth-npc.xml");
