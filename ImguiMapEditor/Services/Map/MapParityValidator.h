@@ -158,6 +158,7 @@ private:
   uint64_t cached_format_rules_hash_ = 0;
   uint64_t cached_catalog_epoch_ = 0;
   uint64_t scan_generation_ = 0;
+  uint64_t next_report_revision_ = 1;
 
   std::unordered_map<ChunkKey, ChunkParitySummary, ChunkKeyHash> chunk_cache_;
 

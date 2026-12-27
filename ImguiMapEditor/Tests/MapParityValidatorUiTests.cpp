@@ -267,12 +267,74 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
   ctrl.close();
 }
 
+void testDialogCachesFilteredAndSortedIndicesAcrossSteadyFrames() {
+  ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
+  ParityScanReport report;
+  report.revision = 1u;
+  constexpr size_t kIssueCount = 20000u;
+  report.issues.reserve(kIssueCount);
+  for (size_t i = 0; i < kIssueCount; ++i) {
+    const bool is_warn = (i % 1000u == 0u);
+    report.issues.push_back(ParityIssue{
+        .id = static_cast<uint32_t>(i + 1u),
+        .rule = is_warn ? ParityRuleId::TileStackOverflow
+                        : ParityRuleId::InvalidItemId,
+        .severity = is_warn ? ParitySeverity::Warning : ParitySeverity::Error,
+        .position = Domain::Position{static_cast<uint16_t>(100 + (i % 500)),
+                                     static_cast<uint16_t>(200 + (i / 500)), 7},
+        .message = is_warn ? "Tile has 12 visible things"
+                           : "Item ID 54052 is not registered in loaded catalog.",
+        .can_auto_fix = false,
+    });
+    if (is_warn) {
+      report.warning_count++;
+    } else {
+      report.error_count++;
+    }
+  }
+
+  MapParityValidatorDialog dlg;
+  dlg.open();
+
+  ParityValidatorViewModel vm;
+  vm.has_map = true;
+  vm.map_name = "huge.otbm";
+  vm.format_summary = "TFS | OTBM v3";
+  vm.report = &report;
+  ParityValidatorCallbacks cbs{};
+
+  // Render 10 consecutive steady-state frames: must filter & sort ONLY ONCE.
+  for (int frame = 0; frame < 10; ++frame) {
+    runImGuiFrame([&]() { dlg.render(vm, cbs); });
+  }
+  require(dlg.getLastFilteredCount() == kIssueCount,
+          "Steady frames must preserve full filtered count");
+  require(dlg.getFilterRebuildCount() == 1u && dlg.getSortCount() == 1u,
+          "Steady-state frames must NOT re-filter or re-sort unchanged report");
+
+  // Changing severity filter triggers exactly one rebuild.
+  dlg.setSeverityFilter(ParitySeverityFilter::Warnings);
+  runImGuiFrame([&]() { dlg.render(vm, cbs); });
+  runImGuiFrame([&]() { dlg.render(vm, cbs); });
+  require(dlg.getLastFilteredCount() == 20u &&
+              dlg.getFilterRebuildCount() == 2u && dlg.getSortCount() == 2u,
+          "Severity filter change must rebuild once and stay cached");
+
+  // Bumping report revision (new scan) triggers exactly one rebuild.
+  report.revision = 2u;
+  runImGuiFrame([&]() { dlg.render(vm, cbs); });
+  runImGuiFrame([&]() { dlg.render(vm, cbs); });
+  require(dlg.getFilterRebuildCount() == 3u && dlg.getSortCount() == 3u,
+          "Report revision bump must rebuild once and stay cached");
+}
+
 } // namespace
 
 int main() {
   try {
     testDialogFilteringSortingAndCallbacks();
     testControllerOnDemandOnlyAndFixHistoryUndoRedo();
+    testDialogCachesFilteredAndSortedIndicesAcrossSteadyFrames();
     MapParityValidatorUiExtra::testControllerClientReloadSafety();
     MapParityValidatorUiExtra::testDirectSaveBeforeCloseAndSaveAllWithoutModal();
     std::cout << "MapParityValidatorUiTests: ALL PASSED\n";

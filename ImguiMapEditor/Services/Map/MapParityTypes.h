@@ -125,6 +125,7 @@ struct ParityScanStats {
 };
 
 struct ParityScanReport {
+  uint64_t revision = 0;
   std::vector<ParityIssue> issues;
   size_t error_count = 0;
   size_t warning_count = 0;

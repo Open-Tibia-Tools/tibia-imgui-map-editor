@@ -135,8 +135,10 @@ template <size_t N, typename... Args>
     return (a.position.has_value() && *a.position != *b.position)
                ? (*a.position < *b.position)
                : (a.id < b.id);
-  case 3:
-    return a.message != b.message ? a.message < b.message : a.id < b.id;
+  case 3: {
+    const int cmp = a.message.compare(b.message);
+    return cmp != 0 ? cmp < 0 : a.id < b.id;
+  }
   default:
     return a.id < b.id;
   }
@@ -151,10 +153,79 @@ void MapParityValidatorDialog::reset() noexcept {
   selected_issue_id_ = 0u;
   last_filtered_count_ = 0u;
   filtered_indices_.clear();
+  filter_dirty_ = true;
+  cached_report_ptr_ = nullptr;
+  cached_report_data_ = nullptr;
+  cached_report_revision_ = 0u;
+  cached_report_size_ = 0u;
+  cached_error_count_ = 0u;
+  cached_warning_count_ = 0u;
+  cached_info_count_ = 0u;
+  cached_search_text_.clear();
 }
 
 void MapParityValidatorDialog::setSearchFilter(std::string_view text) noexcept {
   (void)formatToBuf(search_buf_, "{}", text);
+  filter_dirty_ = true;
+}
+
+void MapParityValidatorDialog::syncFilteredIndices(
+    const Services::ParityScanReport *report) {
+  if (!report) {
+    if (filter_dirty_ || cached_report_ptr_ != nullptr ||
+        !filtered_indices_.empty()) {
+      filtered_indices_.clear();
+      last_filtered_count_ = 0u;
+      cached_report_ptr_ = nullptr;
+      cached_report_data_ = nullptr;
+      cached_report_revision_ = 0u;
+      cached_report_size_ = 0u;
+      cached_error_count_ = 0u;
+      cached_warning_count_ = 0u;
+      cached_info_count_ = 0u;
+      filter_dirty_ = false;
+    }
+    return;
+  }
+
+  const std::string_view current_search(search_buf_.data());
+  const bool report_changed =
+      (report != cached_report_ptr_) ||
+      (report->revision != cached_report_revision_) ||
+      (report->issues.size() != cached_report_size_) ||
+      (report->issues.data() != cached_report_data_) ||
+      (report->error_count != cached_error_count_) ||
+      (report->warning_count != cached_warning_count_) ||
+      (report->info_count != cached_info_count_);
+
+  const bool filter_changed =
+      filter_dirty_ || report_changed ||
+      (severity_filter_ != cached_severity_filter_) ||
+      (current_search != cached_search_text_);
+
+  if (filter_changed) {
+    rebuildFilteredIndices(report);
+    cached_report_ptr_ = report;
+    cached_report_data_ = report->issues.data();
+    cached_report_revision_ = report->revision;
+    cached_report_size_ = report->issues.size();
+    cached_error_count_ = report->error_count;
+    cached_warning_count_ = report->warning_count;
+    cached_info_count_ = report->info_count;
+    cached_severity_filter_ = severity_filter_;
+    cached_search_text_.assign(current_search.data(), current_search.size());
+    cached_sort_column_ = sort_column_;
+    cached_sort_ascending_ = sort_ascending_;
+    filter_dirty_ = false;
+    return;
+  }
+
+  if (sort_column_ != cached_sort_column_ ||
+      sort_ascending_ != cached_sort_ascending_) {
+    sortFilteredIndices(*report);
+    cached_sort_column_ = sort_column_;
+    cached_sort_ascending_ = sort_ascending_;
+  }
 }
 
 void MapParityValidatorDialog::rebuildFilteredIndices(
@@ -173,12 +244,14 @@ void MapParityValidatorDialog::rebuildFilteredIndices(
       filtered_indices_.push_back(i);
     }
   }
+  ++filter_rebuild_count_;
   sortFilteredIndices(*report);
   last_filtered_count_ = filtered_indices_.size();
 }
 
 void MapParityValidatorDialog::sortFilteredIndices(
     const Services::ParityScanReport &report) {
+  ++sort_count_;
   std::sort(filtered_indices_.begin(), filtered_indices_.end(),
             [&](size_t ia, size_t ib) {
               const auto &a = report.issues[ia];
@@ -258,7 +331,7 @@ void MapParityValidatorDialog::renderFilterBar(
     Utils::SetTooltipOnHover("Clear search filter");
   }
 
-  rebuildFilteredIndices(view.report);
+  syncFilteredIndices(view.report);
 
   if (view.has_map && view.report) {
     Typography::ScopedFont small_font(Typography::Role::Small);
@@ -326,10 +399,16 @@ void MapParityValidatorDialog::renderResultsTable(
 
     if (ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs();
         specs && specs->SpecsDirty && specs->SpecsCount > 0) {
-      sort_column_ = specs->Specs[0].ColumnIndex;
-      sort_ascending_ =
+      const int next_col = specs->Specs[0].ColumnIndex;
+      const bool next_asc =
           (specs->Specs[0].SortDirection == ImGuiSortDirection_Ascending);
-      sortFilteredIndices(*view.report);
+      if (next_col != sort_column_ || next_asc != sort_ascending_) {
+        sort_column_ = next_col;
+        sort_ascending_ = next_asc;
+        sortFilteredIndices(*view.report);
+        cached_sort_column_ = sort_column_;
+        cached_sort_ascending_ = sort_ascending_;
+      }
       specs->SpecsDirty = false;
     }
 

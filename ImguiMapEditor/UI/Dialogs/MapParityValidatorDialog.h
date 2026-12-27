@@ -62,7 +62,10 @@ public:
     return severity_filter_;
   }
   void setSeverityFilter(ParitySeverityFilter filter) noexcept {
-    severity_filter_ = filter;
+    if (severity_filter_ != filter) {
+      severity_filter_ = filter;
+      filter_dirty_ = true;
+    }
   }
   [[nodiscard]] std::string_view getSearchFilter() const noexcept {
     return search_buf_.data();
@@ -74,6 +77,12 @@ public:
   [[nodiscard]] size_t getLastFilteredCount() const noexcept {
     return last_filtered_count_;
   }
+  [[nodiscard]] uint64_t getFilterRebuildCount() const noexcept {
+    return filter_rebuild_count_;
+  }
+  [[nodiscard]] uint64_t getSortCount() const noexcept {
+    return sort_count_;
+  }
 
 private:
   struct PendingActions {
@@ -84,6 +93,7 @@ private:
     bool close_requested = false;
   };
 
+  void syncFilteredIndices(const Services::ParityScanReport *report);
   void rebuildFilteredIndices(const Services::ParityScanReport *report);
   void sortFilteredIndices(const Services::ParityScanReport &report);
   void renderTopBar(const ParityValidatorViewModel &view);
@@ -101,6 +111,21 @@ private:
   uint32_t selected_issue_id_ = 0;
   size_t last_filtered_count_ = 0;
   std::vector<size_t> filtered_indices_;
+
+  bool filter_dirty_ = true;
+  const Services::ParityScanReport *cached_report_ptr_ = nullptr;
+  const Services::ParityIssue *cached_report_data_ = nullptr;
+  uint64_t cached_report_revision_ = 0;
+  size_t cached_report_size_ = 0;
+  size_t cached_error_count_ = 0;
+  size_t cached_warning_count_ = 0;
+  size_t cached_info_count_ = 0;
+  ParitySeverityFilter cached_severity_filter_ = ParitySeverityFilter::All;
+  std::string cached_search_text_;
+  int cached_sort_column_ = 0;
+  bool cached_sort_ascending_ = false;
+  uint64_t filter_rebuild_count_ = 0;
+  uint64_t sort_count_ = 0;
 };
 
 } // namespace MapEditor::UI

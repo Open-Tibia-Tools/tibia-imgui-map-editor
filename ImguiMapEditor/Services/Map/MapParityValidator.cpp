@@ -257,6 +257,7 @@ void MapParityValidator::clearCache() noexcept {
   scan_generation_ = 0;
   chunk_cache_.clear();
   last_report_ = ParityScanReport{};
+  last_report_.revision = next_report_revision_++;
 }
 
 void MapParityValidator::scanChunk(const Domain::Chunk &chunk, int16_t floor,
@@ -415,6 +416,7 @@ const ParityScanReport &MapParityValidator::scanWithRules(
                            std::chrono::steady_clock::now() - start_clock)
                            .count();
   report.stats = stats;
+  report.revision = next_report_revision_++;
 
   last_report_ = std::move(report);
   return last_report_;
