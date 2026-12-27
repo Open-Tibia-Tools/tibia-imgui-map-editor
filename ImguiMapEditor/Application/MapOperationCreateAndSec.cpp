@@ -129,11 +129,13 @@ bool MapOperationHandler::createAndSaveNewMap(
   saving_service.setSaveHouses(false);
   saving_service.setSaveSpawns(false);
 
-  auto save_result =
-      saving_service.save(save_path, *map, [](int percent, const std::string &) {
+  auto save_result = saving_service.save(
+      save_path, *map,
+      [](int percent, const std::string &) {
         if (percent == 100 || percent % 10 == 0)
           spdlog::debug("Save progress: {}%", percent);
-      });
+      },
+      selected_client);
 
   if (save_result.success) {
     recordPendingCreatedProfile(save_path, profile);

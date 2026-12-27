@@ -267,7 +267,7 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
   for (const auto &group : opaque.tfs_monster_groups) {
     if (!spawn_map.contains(group.spawn_center)) continue;
     const Domain::Tile *tile = map.getTile(group.tile_pos);
-    if (group.bound_to_tile && tile && !tile->hasCreature()) continue;
+    if (group.bound_to_tile && (!tile || !tile->hasCreature())) continue;
     groups_by_center[group.spawn_center].push_back(&group);
     pre_claimed.insert(group.tile_pos);
   }

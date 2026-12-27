@@ -122,7 +122,8 @@ public:
    */
   MapSaveResult save(const std::filesystem::path &path,
                      Domain::ChunkedMap &map,
-                     SaveProgressCallback progress = nullptr);
+                     SaveProgressCallback progress = nullptr,
+                     const Domain::ClientVersion *client_version = nullptr);
 
   /**
    * Const overload for callers holding a read-only map reference.
@@ -131,7 +132,8 @@ public:
    */
   MapSaveResult save(const std::filesystem::path &path,
                      const Domain::ChunkedMap &map,
-                     SaveProgressCallback progress = nullptr);
+                     SaveProgressCallback progress = nullptr,
+                     const Domain::ClientVersion *client_version = nullptr);
 
   /**
    * Save a non-destructive converted copy targeting a new MapFormatProfile and

@@ -69,8 +69,15 @@ bool mapHasSpawns(const Domain::ChunkedMap &map) {
 }
 
 [[nodiscard]] Domain::EffectiveFormatRules
-resolveSaveRules(const Domain::ChunkedMap &map) noexcept {
-  return Domain::resolveFormatRules(map.getFormatProfile(), nullptr,
+resolveSaveRules(const Domain::ChunkedMap &map,
+                 const Domain::ClientVersion *client_version) noexcept {
+  const Domain::ClientVersion *effective_client =
+      (client_version &&
+       Domain::inferServerFamily(client_version->getDataSource()) ==
+           map.getFormatProfile().server_family)
+          ? client_version
+          : nullptr;
+  return Domain::resolveFormatRules(map.getFormatProfile(), effective_client,
                                     map.getVersion().items_major_version,
                                     map.getVersion().items_minor_version);
 }
@@ -190,12 +197,16 @@ PlannedSidecars MapSavingService::planSidecars(
   if (plan.active_zone_codec) {
     std::unique_ptr<Domain::IZoneStore> fallback_store;
     const Domain::IZoneStore *effective_zone_store = zone_store;
-    if (!effective_zone_store && !fresh) {
+    if (!effective_zone_store) {
       fallback_store = plan.active_zone_codec->createEmptyStore();
       effective_zone_store = fallback_store.get();
     }
-    if (effective_zone_store &&
-        plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) {
+    const bool wants_sidecar =
+        (effective_zone_store &&
+         plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) ||
+        (fresh &&
+         effective_profile.zone_system_id == Domain::ZoneSystems::kCanary);
+    if (wants_sidecar) {
       const std::string default_zf =
           plan.active_zone_codec->defaultSidecarFilename(stem);
       const std::string cfg_zone = fresh ? std::string() : map.getZoneFile();
@@ -240,9 +251,10 @@ PlannedSidecars MapSavingService::planSidecars(
   return plan;
 }
 
-MapSaveResult MapSavingService::save(const std::filesystem::path &path,
-                                     Domain::ChunkedMap &map,
-                                     SaveProgressCallback progress) {
+MapSaveResult MapSavingService::save(
+    const std::filesystem::path &path, Domain::ChunkedMap &map,
+    SaveProgressCallback progress,
+    const Domain::ClientVersion *client_version) {
   const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
       zone_codecs_ ? nullptr
                    : std::make_unique<IO::ZoneCodecRegistry>(
@@ -250,7 +262,8 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const IO::ZoneCodecRegistry *effective_codecs =
       zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
 
-  const Domain::EffectiveFormatRules rules = resolveSaveRules(map);
+  const Domain::EffectiveFormatRules rules =
+      resolveSaveRules(map, client_version);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
@@ -271,9 +284,10 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   return result;
 }
 
-MapSaveResult MapSavingService::save(const std::filesystem::path &path,
-                                     const Domain::ChunkedMap &map,
-                                     SaveProgressCallback progress) {
+MapSaveResult MapSavingService::save(
+    const std::filesystem::path &path, const Domain::ChunkedMap &map,
+    SaveProgressCallback progress,
+    const Domain::ClientVersion *client_version) {
   const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
       zone_codecs_ ? nullptr
                    : std::make_unique<IO::ZoneCodecRegistry>(
@@ -281,7 +295,8 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const IO::ZoneCodecRegistry *effective_codecs =
       zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
 
-  const Domain::EffectiveFormatRules rules = resolveSaveRules(map);
+  const Domain::EffectiveFormatRules rules =
+      resolveSaveRules(map, client_version);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,

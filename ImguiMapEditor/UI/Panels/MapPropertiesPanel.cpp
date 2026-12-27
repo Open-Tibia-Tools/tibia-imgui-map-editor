@@ -395,12 +395,13 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
     auto profile = buildProfileFromEdit(edit);
     auto rules = resolvePanelRules(profile, options.client_version,
                                    edit.items_major, edit.items_minor);
-  const MapFormatOptionsContext opts_ctx{
-      .client_version = options.client_version,
-      .detected_fluid_mapping = options.detected_fluid_mapping,
-      .lock_workspace_intent = options.lock_workspace_intent,
-      .show_compression = false, .show_attribute_map = false,
-      .show_reset_button = true, .id_scope = "MapPropsFormatOptions"};
+    const MapFormatOptionsContext opts_ctx{
+        .client_version = options.client_version,
+        .detected_fluid_mapping = options.detected_fluid_mapping,
+        .lock_workspace_intent = options.lock_workspace_intent &&
+            !(options.format_analysis && options.format_analysis->id_space_changed),
+        .show_compression = false, .show_attribute_map = false,
+        .show_reset_button = true, .id_scope = "MapPropsFormatOptions"};
 
     if (renderServerFamilyAndToggles(edit, rules, options, opts_ctx, label_col)) {
       res.changed = res.format_changed = true;

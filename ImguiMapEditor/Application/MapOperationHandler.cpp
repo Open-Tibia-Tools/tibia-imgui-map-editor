@@ -328,10 +328,15 @@ void MapOperationHandler::performSave(EditorSession &session,
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 
+  const Domain::ClientVersion *loaded_cv =
+      version_manager_ ? version_manager_->getLoadedClientSnapshot() : nullptr;
+
   auto save_result = saving_service.save(
-      save_path, *map, [](int percent, const std::string &status) {
+      save_path, *map,
+      [](int percent, const std::string &status) {
         spdlog::info("Save progress: {}% - {}", percent, status);
-      });
+      },
+      loaded_cv);
 
   if (save_result.success) {
     map->setFilename(Utils::fromUtf8Path(save_path));

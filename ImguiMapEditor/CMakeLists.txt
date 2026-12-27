@@ -945,6 +945,7 @@ add_tme_test(BucketRegionPreviewTests Tests/BucketRegionPreviewTests.cpp LABELS 
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
 add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
+add_tme_test(ServerParityMatrixTests Tests/ServerParityMatrixTests.cpp LABELS core io services ui)
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
 add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp LABELS core services ui)
 add_tme_test(MapParityValidatorUiTests Tests/MapParityValidatorUiTests.cpp LABELS core services ui)
