@@ -76,8 +76,12 @@ bool MapRenderer::initialize() {
 
 void MapRenderer::setViewSettings(Services::ViewSettings *settings) {
   view_settings_ = settings;
+  if (view_settings_) {
+    use_wall_hook_fallback_ = view_settings_->use_wall_hook_fallback;
+  }
   if (tile_renderer_) {
     tile_renderer_->setViewSettings(settings);
+    tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);
   }
 }
 
@@ -110,8 +114,9 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
                                  map.getVersion().items_major_version,
                                  map.getVersion().items_minor_version)
           .toRenderParityFlags();
-  // Wave 3 merge hook: wire ViewSettings::use_wall_hook_fallback
-  // if (view_settings_) { use_wall_hook_fallback_ = view_settings_->use_wall_hook_fallback; }
+  if (view_settings_) {
+    use_wall_hook_fallback_ = view_settings_->use_wall_hook_fallback;
+  }
   if (tile_renderer_) {
     tile_renderer_->setRenderParityFlags(last_parity_flags_);
     tile_renderer_->setUseWallHookFallback(use_wall_hook_fallback_);

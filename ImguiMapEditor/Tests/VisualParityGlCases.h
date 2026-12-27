@@ -9,6 +9,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/RenderState.h"
+#include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
@@ -104,10 +105,24 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
   blocking_multi.width = 2; blocking_multi.height = 2;
   blocking_multi.sprite_ids = {19, 19, 19, 19};
 
+  Domain::ItemType wall_no_dat_hook{};
+  wall_no_dat_hook.server_id = 1050; wall_no_dat_hook.client_id = 1050;
+  wall_no_dat_hook.flags = Domain::ItemFlag::AlwaysOnBottom;
+  wall_no_dat_hook.always_on_top_order = 2;
+  wall_no_dat_hook.sprite_ids = {10};
+
+  Domain::ItemType hangable_t{};
+  hangable_t.server_id = 1051; hangable_t.client_id = 1051;
+  hangable_t.flags = Domain::ItemFlag::IsHangable;
+  hangable_t.pattern_x = 3;
+  // pattern_x: 0=unhooked yellow (16), 1=hooked south cyan (17), 2=hooked east magenta (18)
+  hangable_t.sprite_ids = {16, 17, 18};
+
   cd.getItemTypes() = {ground_t, border_red, wall_blue, fluid_4x3, podium_t,
                        tantugly_raw, tantugly_remap, dep_ontop, anim_t,
-                       blocking_multi};
+                       blocking_multi, wall_no_dat_hook, hangable_t};
   cd.rebuildItemIndexes();
+  cd.registerWallHookFallback(1050u, 1u); // south fallback via walls.xml
 
   Rendering::SpriteBatch batch;
   require(batch.initialize(), "VisualParityGl: SpriteBatch::initialize failed");
@@ -122,31 +137,34 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     return std::array<uint8_t, 4>{px[idx], px[idx + 1], px[idx + 2], px[idx + 3]};
   };
 
-  auto renderPair = [&](const Domain::Chunk &chunk, Rendering::TileRenderer &tr,
-                        Rendering::RenderState &rstate, uint64_t vkey,
-                        const Rendering::AnimationTicks &ticks, bool anim_items,
-                        const Rendering::RenderOverlayUniforms &ov) {
-    Rendering::ChunkRenderingStrategy strat(tr, batch, sm);
+  auto renderPairWith = [&](Rendering::SpriteBatch &sb,
+                            const Domain::Chunk &chunk,
+                            Rendering::TileRenderer &tr,
+                            Rendering::RenderState &rstate, uint64_t vkey,
+                            const Rendering::AnimationTicks &ticks,
+                            bool anim_items,
+                            const Rendering::RenderOverlayUniforms &ov) {
+    Rendering::ChunkRenderingStrategy strat(tr, sb, sm);
     std::vector<uint32_t> missing;
     int rendered = 0;
-    batch.setOverlayUniforms(ov);
+    sb.setOverlayUniforms(ov);
 
     fbo_c.bindAndClear();
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    batch.beginTileBatch(mvp, sm.getAtlasManager(), sm.getSpriteLUT());
+    sb.beginTileBatch(mvp, sm.getAtlasManager(), sm.getSpriteLUT());
     Rendering::ChunkRenderingStrategy::Context ctx_c(
         rstate, ticks, missing, rendered, 7, 0.0f, chunk, vkey, anim_items, false);
     strat.renderCached(chunk, ctx_c);
-    batch.endTileBatch();
+    sb.endTileBatch();
     glFinish();
 
     fbo_d.bindAndClear();
-    batch.begin(mvp);
+    sb.begin(mvp);
     Rendering::ChunkRenderingStrategy::Context ctx_d(
         rstate, ticks, missing, rendered, 7, 0.0f, chunk, vkey, anim_items, false);
     strat.renderDynamic(chunk, ctx_d);
-    batch.end(sm.getAtlasManager());
+    sb.end(sm.getAtlasManager());
     glFinish();
 
     const auto px_c = fbo_c.readPixels();
@@ -154,6 +172,12 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     require(countPixelDiffs(px_c, px_d) == 0,
             "Golden Rendering Rule violated: renderCached != renderDynamic");
     return px_c;
+  };
+  auto renderPair = [&](const Domain::Chunk &chunk, Rendering::TileRenderer &tr,
+                        Rendering::RenderState &rstate, uint64_t vkey,
+                        const Rendering::AnimationTicks &ticks, bool anim_items,
+                        const Rendering::RenderOverlayUniforms &ov) {
+    return renderPairWith(batch, chunk, tr, rstate, vkey, ticks, anim_items, ov);
   };
 
   // 1. P0-07 (Canary 4x3 fluids 18/19/20) + P0-05 (Podium look_type_ex + Tantugly remap + show_platform=false)
@@ -303,7 +327,108 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
             "P2-01: non-ground blocking multi-tile in ground slot must keep ground_alpha (opaque)");
   }
 
-  std::cout << "[PASS] VisualParityGlCases (P0-05, P0-07, P0-15, P1-03, P2-01 cached==dynamic)\n";
+  // 4. Wave 3 merge hook: ViewSettings::use_wall_hook_fallback propagates through
+  //    MapRenderer -> TileRenderer -> createWorkerClone -> TerrainPass & GhostFloorRenderer
+  {
+    Domain::ChunkedMap map;
+    for (int16_t z : {int16_t(6), int16_t(7)}) {
+      auto *t = map.getOrCreateTile(2, 2, z);
+      t->emplaceGround(100, cd.getItemTypeByServerId(100));
+      auto wall = std::make_unique<Domain::Item>(1050);
+      wall->setType(cd.getItemTypeByServerId(1050));
+      t->addItem(std::move(wall));
+      auto hang = std::make_unique<Domain::Item>(1051);
+      hang->setType(cd.getItemTypeByServerId(1051));
+      t->addItem(std::move(hang));
+    }
+
+    Services::ViewSettings vs;
+    vs.current_floor = 7;
+    vs.zoom = 1.0f;
+    vs.show_all_floors = true;
+    vs.ghost_higher_floors = true;
+    vs.animate_items = false;
+    vs.animate_creatures = false;
+    vs.use_wall_hook_fallback = true;
+
+    Rendering::MapRenderer map_renderer(&cd, &sm);
+    require(map_renderer.initialize(),
+            "WallHookFallback: MapRenderer::initialize failed");
+    map_renderer.setViewSettings(&vs);
+    map_renderer.setCameraPosition(2.0f, 2.0f);
+    require(map_renderer.getUseWallHookFallback() &&
+                map_renderer.getTileRenderer().getUseWallHookFallback() &&
+                map_renderer.getTileRenderer()
+                    .createWorkerClone()
+                    .getUseWallHookFallback(),
+            "WallHookFallback: initial enabled state did not propagate");
+
+    Rendering::RenderState mr_state(&cd);
+    map_renderer.render(map, mr_state, 256, 256, {});
+    glFinish();
+
+    const auto parity = Domain::resolveFormatRules(
+                            map.getFormatProfile(), nullptr,
+                            map.getVersion().items_major_version,
+                            map.getVersion().items_minor_version)
+                            .toRenderParityFlags();
+    const uint64_t vk_on = Rendering::ChunkRenderingStrategy::computeViewKey(
+        vs, false, cd.getCatalogEpoch(), parity);
+    const auto *c7_on = mr_state.chunk_cache.get(0, 0, 7);
+    const auto *c6_on = mr_state.chunk_cache.get(0, 0, 6);
+    require(c7_on && c7_on->valid && c7_on->view_key == vk_on &&
+                c6_on && c6_on->valid && c6_on->view_key == vk_on,
+            "WallHookFallback: TerrainPass/GhostFloorRenderer view_key mismatch when enabled");
+
+    const auto *chunk7 = map.getChunk(0, 0, 7);
+    Rendering::RenderState pair_state(&cd);
+    const auto px_on = renderPairWith(*map_renderer.getSpriteBatch(), *chunk7,
+                                      map_renderer.getTileRenderer(),
+                                      pair_state, vk_on, {}, false, {});
+    const auto p_on = samplePx(px_on, 2 * 32 + 16, 2 * 32 + 16);
+    require(p_on[0] == 40 && p_on[1] == 220 && p_on[2] == 220,
+            "WallHookFallback=true must render hooked-south cyan sprite");
+
+    // Toggle ViewSettings::use_wall_hook_fallback live and re-render via MapRenderer
+    vs.use_wall_hook_fallback = false;
+    map_renderer.render(map, mr_state, 256, 256, {});
+    glFinish();
+
+    require(!map_renderer.getUseWallHookFallback() &&
+                !map_renderer.getTileRenderer().getUseWallHookFallback() &&
+                !map_renderer.getTileRenderer()
+                     .createWorkerClone()
+                     .getUseWallHookFallback(),
+            "WallHookFallback: disabled toggle did not propagate to MapRenderer/TileRenderer/workerClone");
+
+    const uint64_t vk_off = Rendering::ChunkRenderingStrategy::computeViewKey(
+        vs, false, cd.getCatalogEpoch(), parity);
+    require(vk_off != vk_on,
+            "WallHookFallback: toggling ViewSettings must change computeViewKey");
+    const auto *c7_off = mr_state.chunk_cache.get(0, 0, 7);
+    const auto *c6_off = mr_state.chunk_cache.get(0, 0, 6);
+    require(c7_off && c7_off->valid && c7_off->view_key == vk_off &&
+                c6_off && c6_off->valid && c6_off->view_key == vk_off,
+            "WallHookFallback: TerrainPass/GhostFloorRenderer did not invalidate view_key on disable");
+
+    // Second frame with disabled fallback must not thrash cache between TerrainPass & GhostFloorRenderer
+    const uint32_t c7_base = c7_off->base_instance;
+    const uint32_t c6_base = c6_off->base_instance;
+    map_renderer.render(map, mr_state, 256, 256, {});
+    glFinish();
+    require(mr_state.chunk_cache.get(0, 0, 7)->base_instance == c7_base &&
+                mr_state.chunk_cache.get(0, 0, 6)->base_instance == c6_base,
+            "WallHookFallback: TerrainPass & GhostFloorRenderer thrashed cache after toggle");
+
+    const auto px_off = renderPairWith(*map_renderer.getSpriteBatch(), *chunk7,
+                                       map_renderer.getTileRenderer(),
+                                       pair_state, vk_off, {}, false, {});
+    const auto p_off = samplePx(px_off, 2 * 32 + 16, 2 * 32 + 16);
+    require(p_off[0] == 240 && p_off[1] == 220 && p_off[2] == 40,
+            "WallHookFallback=false must render unhooked yellow sprite (cached == dynamic)");
+  }
+
+  std::cout << "[PASS] VisualParityGlCases (P0-05, P0-07, P0-15, P1-03, P1-27, P2-01 cached==dynamic)\n";
 }
 
 } // namespace VisualParityGlCases

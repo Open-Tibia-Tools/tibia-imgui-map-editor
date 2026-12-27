@@ -186,9 +186,17 @@ void testComputeViewKeyInvariance() {
               base, false, 0, dep_flags, true) != baseKey,
           "disallow_deprecated_items must invalidate computeViewKey");
 
-  require(Rendering::ChunkRenderingStrategy::computeViewKey(
-              base, false, 0, Domain::RenderParityFlags{}, false) != baseKey,
+  const uint64_t vk_hook_off_explicit =
+      Rendering::ChunkRenderingStrategy::computeViewKey(
+          base, false, 0, Domain::RenderParityFlags{}, false);
+  require(vk_hook_off_explicit != baseKey,
           "use_wall_hook_fallback toggle must invalidate computeViewKey");
+
+  Services::ViewSettings hook_off = base;
+  hook_off.use_wall_hook_fallback = false;
+  require(Rendering::ChunkRenderingStrategy::computeViewKey(hook_off, false) ==
+              vk_hook_off_explicit,
+          "ViewSettings::use_wall_hook_fallback must propagate to default computeViewKey");
 
   // P2-01: zoom-gated effective_animate_items / effective_animate_creatures
   Services::ViewSettings zoomed_out = base;
