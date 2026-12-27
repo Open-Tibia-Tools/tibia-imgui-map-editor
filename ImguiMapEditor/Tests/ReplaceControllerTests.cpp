@@ -19,6 +19,7 @@
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/MapItemCollectorAndBrushScopeTests.h"
+#include "Tests/ReplaceCrossClientRuleTests.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
 
@@ -718,6 +719,7 @@ int main() {
     testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup(); testP10RunAutoMatchAndPostBorderizeSingleUndo();
     testAppSettingsReplaceToolRoundTrip();
     MapEditor::Tests::MapScopeBrushes::runAll();
+    MapEditor::Tests::ReplaceCrossClient::runAll();
     std::cout << "ALL ReplaceControllerTests PASSED\n";
     return 0;
   } catch (const std::exception &e) { std::cerr << "ReplaceControllerTests FAILED: " << e.what() << "\n"; return 1; }

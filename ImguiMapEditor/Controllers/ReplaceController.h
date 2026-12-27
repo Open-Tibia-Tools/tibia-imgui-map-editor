@@ -62,6 +62,7 @@ struct ReplaceSessionBinding {
   Domain::History::HistoryManager *history = nullptr;
   Services::Selection::SelectionService *selection = nullptr;
   Brushes::BrushRegistry *brush_registry = nullptr;
+  bool has_otb = false;
   uint64_t catalog_epoch = 0;
   uint64_t brush_epoch = 0;
   uint64_t map_mutation_epoch = 0;
@@ -297,7 +298,7 @@ public:
   [[nodiscard]] std::vector<std::string> listRuleSetNames() const {
     return rules_store_.listRuleSetNames();
   }
-  [[nodiscard]] const Domain::Replace::RuleSet *
+  [[nodiscard]] const Domain::Replace::PersistedRuleSet *
   findRuleSet(std::string_view name) const noexcept {
     return rules_store_.findRuleSet(name);
   }

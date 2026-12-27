@@ -107,6 +107,7 @@ items = [
 name = "Search"
 items = [
   { action = "FIND_ITEM", name = "Find Item...", hotkey = "Ctrl+F", icon = "magnifying-glass", help = "Find all instances of an item type on the map." },
+  { action = "REPLACE_ITEMS", name = "Replace Items...", hotkey = "Ctrl+Shift+F", icon = "arrows-rotate", help = "Open Advanced Replace Tool (works without selection)." },
   { separator = true },
   { action = "SEARCH_ON_MAP_UNIQUE", name = "Find Unique", icon = "fingerprint", help = "Find all items with a unique ID on map." },
   { action = "SEARCH_ON_MAP_ACTION", name = "Find Action", icon = "bolt", help = "Find all items with an action ID on map." },

@@ -546,6 +546,7 @@ ReplaceMediator::Context Application::buildReplaceMediatorContext() noexcept {
       .map_panel = ui_.map_panel.get(),
       .main_window = ui_.main_window.get(),
       .menu_bar = ui_.menu_bar.get(),
+      .edit_panel = ui_.edit_panel_ptr,
       .hotkey = ui_.hotkey_controller.get(),
       .workspace_controller = ui_.workspace_controller.get(),
       .replace_controller = ui_.replace_controller.get(),

@@ -202,6 +202,19 @@ void EditPanel::Render() {
                           h->clearSelection();
                         }
                       });
+
+  ImGui::SameLine();
+  Utils::RenderSeparator();
+  ImGui::SameLine();
+
+  // Replace Items (works without selection)
+  Utils::RenderButton(ICON_FA_ARROWS_ROTATE, nullptr, has_session,
+                      "Replace Items... (Ctrl+Shift+F)", "Open a map first",
+                      [this]() {
+                        if (on_replace_items_) {
+                          on_replace_items_();
+                        }
+                      });
 }
 
 } // namespace Ribbon

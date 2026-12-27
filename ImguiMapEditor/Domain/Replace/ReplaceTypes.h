@@ -19,6 +19,7 @@ namespace MapEditor::Domain::Replace {
 // ============================================================================
 
 inline constexpr uint16_t kTrashItemId = 0xFFFFu;
+inline constexpr uint32_t kReplaceRulesSchemaVersion = 2u;
 inline constexpr int32_t kChanceMax = 100;
 inline constexpr int32_t kChanceScale = 1;
 inline constexpr size_t kMaxRuleSetNameLength = 64;
@@ -83,17 +84,43 @@ struct ReplacementRule {
     [[nodiscard]] bool operator==(const ReplacementRule&) const = default;
 };
 
-struct RuleSet {
-    std::string name;
-    std::vector<RuleGroup> rules;
+struct PersistedItemRef {
+    uint32_t client_id = 0;
+    uint16_t server_id = 0;
 
-    [[nodiscard]] bool operator==(const RuleSet&) const = default;
+    [[nodiscard]] constexpr bool isValid() const noexcept {
+        return client_id != 0u || server_id != 0u;
+    }
+    [[nodiscard]] bool operator==(const PersistedItemRef&) const noexcept = default;
+};
+
+struct PersistedTarget {
+    PersistedItemRef item{};
+    int32_t probability = kChanceMax;
+
+    [[nodiscard]] bool operator==(const PersistedTarget&) const noexcept = default;
+};
+
+struct PersistedRuleGroup {
+    std::vector<PersistedItemRef> sources;
+    RuleAction action = RuleAction::Replace;
+    bool remove = false;
+    std::vector<PersistedTarget> targets;
+
+    [[nodiscard]] bool operator==(const PersistedRuleGroup&) const = default;
+};
+
+struct PersistedRuleSet {
+    std::string name;
+    std::vector<PersistedRuleGroup> rules;
+
+    [[nodiscard]] bool operator==(const PersistedRuleSet&) const = default;
 };
 
 struct ReplaceRulesDocument {
-    uint32_t schema_version = 1;
+    uint32_t schema_version = kReplaceRulesSchemaVersion;
     int32_t chance_scale = kChanceScale;
-    std::vector<RuleSet> rule_sets;
+    std::vector<PersistedRuleSet> rule_sets;
 
     [[nodiscard]] bool operator==(const ReplaceRulesDocument&) const = default;
 };

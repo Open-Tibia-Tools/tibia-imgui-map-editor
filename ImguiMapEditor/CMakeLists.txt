@@ -405,6 +405,7 @@ set(SERVICES_SOURCES
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
     Services/Replace/RuleModel.cpp
+    Services/Replace/ReplaceRuleIdResolver.cpp
     Services/Replace/ReplaceRulesStore.cpp
     Services/Replace/MapItemCollector.cpp
     Services/Replace/ReplacePlanService.cpp

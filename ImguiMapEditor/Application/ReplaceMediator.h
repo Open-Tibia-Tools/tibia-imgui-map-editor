@@ -48,6 +48,9 @@ class ReplaceDialog;
 class RuleChanceDialog;
 class RuleNameDialog;
 } // namespace Dialogs
+namespace Ribbon {
+class EditPanel;
+} // namespace Ribbon
 } // namespace UI
 
 /**
@@ -69,6 +72,7 @@ public:
     UI::MapPanel *map_panel = nullptr;
     Presentation::MainWindow *main_window = nullptr;
     Presentation::MenuBar *menu_bar = nullptr;
+    UI::Ribbon::EditPanel *edit_panel = nullptr;
     AppLogic::HotkeyController *hotkey = nullptr;
     Presentation::WorkspaceController *workspace_controller = nullptr;
     Controllers::ReplaceController *replace_controller = nullptr;

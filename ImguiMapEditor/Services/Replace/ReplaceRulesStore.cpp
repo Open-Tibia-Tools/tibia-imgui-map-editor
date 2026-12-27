@@ -9,9 +9,10 @@
 namespace MapEditor::Services::Replace {
 
 using Domain::Replace::kMaxRuleSetNameLength;
+using Domain::Replace::kReplaceRulesSchemaVersion;
+using Domain::Replace::PersistedRuleGroup;
+using Domain::Replace::PersistedRuleSet;
 using Domain::Replace::ReplaceRulesDocument;
-using Domain::Replace::RuleGroup;
-using Domain::Replace::RuleSet;
 
 ReplaceRulesStore::ReplaceRulesStore()
     : storage_path_(StoragePaths::getReplaceRulesTomlPath()) {}
@@ -44,7 +45,7 @@ RuleSetNameValidation ReplaceRulesStore::validateRuleSetName(
             "Rule set name may only contain ASCII letters, digits, spaces, '-' and '_'.",
     };
   }
-  for (const RuleSet &rs : document_.rule_sets) {
+  for (const PersistedRuleSet &rs : document_.rule_sets) {
     if (ignore_existing.has_value() && rs.name == *ignore_existing) {
       continue;
     }
@@ -75,15 +76,15 @@ IO::AtomicWriteResult ReplaceRulesStore::save() const {
 std::vector<std::string> ReplaceRulesStore::listRuleSetNames() const {
   std::vector<std::string> names;
   names.reserve(document_.rule_sets.size());
-  for (const RuleSet &rs : document_.rule_sets) {
+  for (const PersistedRuleSet &rs : document_.rule_sets) {
     names.push_back(rs.name);
   }
   return names;
 }
 
-const RuleSet *
+const PersistedRuleSet *
 ReplaceRulesStore::findRuleSet(std::string_view name) const noexcept {
-  for (const RuleSet &rs : document_.rule_sets) {
+  for (const PersistedRuleSet &rs : document_.rule_sets) {
     if (rs.name == name) {
       return &rs;
     }
@@ -93,23 +94,29 @@ ReplaceRulesStore::findRuleSet(std::string_view name) const noexcept {
 
 IO::AtomicWriteResult
 ReplaceRulesStore::saveRuleSet(std::string_view name,
-                               std::vector<RuleGroup> rules) {
+                               std::vector<PersistedRuleGroup> rules) {
   const auto validation = validateRuleSetName(name, name);
   if (!validation.ok) {
     return {.ok = false, .error = validation.error};
   }
 
   ReplaceRulesDocument next_doc = document_;
-  auto it = std::find_if(next_doc.rule_sets.begin(), next_doc.rule_sets.end(),
-                         [name](const RuleSet &rs) { return rs.name == name; });
+  next_doc.schema_version = kReplaceRulesSchemaVersion;
+  auto it = std::find_if(
+      next_doc.rule_sets.begin(), next_doc.rule_sets.end(),
+      [name](const PersistedRuleSet &rs) { return rs.name == name; });
   if (it != next_doc.rule_sets.end()) {
     it->rules = std::move(rules);
   } else {
-    next_doc.rule_sets.push_back(
-        RuleSet{.name = std::string(name), .rules = std::move(rules)});
+    next_doc.rule_sets.push_back(PersistedRuleSet{
+        .name = std::string(name),
+        .rules = std::move(rules),
+    });
   }
   std::sort(next_doc.rule_sets.begin(), next_doc.rule_sets.end(),
-            [](const RuleSet &a, const RuleSet &b) { return a.name < b.name; });
+            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
+              return a.name < b.name;
+            });
 
   const auto write_res =
       IO::ReplaceRulesTomlCodec::saveToFile(storage_path_, next_doc);
@@ -125,7 +132,7 @@ ReplaceRulesStore::renameRuleSet(std::string_view old_name,
                                  std::string_view new_name) {
   const auto existing_it = std::find_if(
       document_.rule_sets.begin(), document_.rule_sets.end(),
-      [old_name](const RuleSet &rs) { return rs.name == old_name; });
+      [old_name](const PersistedRuleSet &rs) { return rs.name == old_name; });
   if (existing_it == document_.rule_sets.end()) {
     return {.ok = false,
             .error = std::format("Rule set '{}' does not exist.", old_name)};
@@ -141,11 +148,14 @@ ReplaceRulesStore::renameRuleSet(std::string_view old_name,
   }
 
   ReplaceRulesDocument next_doc = document_;
+  next_doc.schema_version = kReplaceRulesSchemaVersion;
   const size_t idx =
       static_cast<size_t>(std::distance(document_.rule_sets.begin(), existing_it));
   next_doc.rule_sets[idx].name = std::string(new_name);
   std::sort(next_doc.rule_sets.begin(), next_doc.rule_sets.end(),
-            [](const RuleSet &a, const RuleSet &b) { return a.name < b.name; });
+            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
+              return a.name < b.name;
+            });
 
   const auto write_res =
       IO::ReplaceRulesTomlCodec::saveToFile(storage_path_, next_doc);
@@ -159,13 +169,14 @@ ReplaceRulesStore::renameRuleSet(std::string_view old_name,
 IO::AtomicWriteResult ReplaceRulesStore::deleteRuleSet(std::string_view name) {
   const auto existing_it = std::find_if(
       document_.rule_sets.begin(), document_.rule_sets.end(),
-      [name](const RuleSet &rs) { return rs.name == name; });
+      [name](const PersistedRuleSet &rs) { return rs.name == name; });
   if (existing_it == document_.rule_sets.end()) {
     return {.ok = false,
             .error = std::format("Rule set '{}' does not exist.", name)};
   }
 
   ReplaceRulesDocument next_doc = document_;
+  next_doc.schema_version = kReplaceRulesSchemaVersion;
   const size_t idx =
       static_cast<size_t>(std::distance(document_.rule_sets.begin(), existing_it));
   next_doc.rule_sets.erase(next_doc.rule_sets.begin() +
@@ -182,7 +193,9 @@ IO::AtomicWriteResult ReplaceRulesStore::deleteRuleSet(std::string_view name) {
 
 void ReplaceRulesStore::sortRuleSets() {
   std::sort(document_.rule_sets.begin(), document_.rule_sets.end(),
-            [](const RuleSet &a, const RuleSet &b) { return a.name < b.name; });
+            [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
+              return a.name < b.name;
+            });
 }
 
 } // namespace MapEditor::Services::Replace

@@ -34,6 +34,7 @@ class SearchResultsPanel;
 } // namespace Panels
 namespace Ribbon {
 class RibbonController;
+class EditPanel;
 class FilePanel;
 class ThemePanel;
 } // namespace Ribbon
@@ -79,6 +80,7 @@ struct UIComponentContainer {
   std::unique_ptr<UI::ZonePanelRegistry> zone_panels;
 
   // Side pointers (non-owning) for wiring
+  UI::Ribbon::EditPanel *edit_panel_ptr = nullptr;
   UI::Ribbon::FilePanel *file_panel_ptr = nullptr;
   UI::Ribbon::ThemePanel *theme_panel_ptr = nullptr;
 };

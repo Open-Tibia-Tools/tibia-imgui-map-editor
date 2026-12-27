@@ -177,6 +177,7 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
   components.file_panel_ptr = file_panel.get();
 
   auto edit_panel = std::make_unique<UI::Ribbon::EditPanel>(&ctx.tab_manager);
+  components.edit_panel_ptr = edit_panel.get();
   auto view_panel = std::make_unique<UI::Ribbon::ViewPanel>(
       ctx.view_settings, components.map_panel.get(), &ctx.selection_settings);
 

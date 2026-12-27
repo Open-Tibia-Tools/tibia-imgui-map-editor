@@ -22,6 +22,7 @@
 #include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
 #include "UI/Map/MapPanel.h"
+#include "UI/Ribbon/Panels/EditPanel.h"
 
 #include <algorithm>
 #include <imgui.h>
@@ -117,6 +118,10 @@ void ReplaceMediator::wire(const Context &ctx) {
     ctx_.menu_bar->setReplaceOnSelectionCallback(
         [this]() { openForActiveSession(true); });
   }
+  if (ctx_.edit_panel) {
+    ctx_.edit_panel->SetReplaceItemsCallback(
+        [this]() { openForActiveSession(false); });
+  }
   if (ctx_.main_window) {
     ctx_.main_window->setReplaceSelectedTilesCallback(
         [this]() { openForActiveSelectedItems(); });
@@ -160,6 +165,8 @@ ReplaceMediator::resolveSessionBinding(Controllers::SessionID sid) const {
       .history = &session->getHistoryManager(),
       .selection = &session->getSelectionService(),
       .brush_registry = registry,
+      .has_otb = client_data != nullptr &&
+                 client_data->getDataSource() == Domain::ItemDataSource::OTB,
       .catalog_epoch = client_data ? client_data->getCatalogEpoch() : 0u,
       .brush_epoch = registry ? registry->getNamedBrushEpoch() : 0u,
       .map_mutation_epoch = session->getMapMutationEpoch(),

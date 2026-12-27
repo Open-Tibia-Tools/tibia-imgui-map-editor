@@ -9,7 +9,6 @@
 #include <format>
 #include <fstream>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -25,12 +24,14 @@ namespace MapEditor::IO {
 using Domain::Replace::kChanceMax;
 using Domain::Replace::kChanceScale;
 using Domain::Replace::kMaxRuleSetNameLength;
+using Domain::Replace::kReplaceRulesSchemaVersion;
 using Domain::Replace::kTrashItemId;
-using Domain::Replace::ReplacementTarget;
+using Domain::Replace::PersistedItemRef;
+using Domain::Replace::PersistedRuleGroup;
+using Domain::Replace::PersistedRuleSet;
+using Domain::Replace::PersistedTarget;
 using Domain::Replace::ReplaceRulesDocument;
 using Domain::Replace::RuleAction;
-using Domain::Replace::RuleGroup;
-using Domain::Replace::RuleSet;
 
 namespace {
 
@@ -67,6 +68,36 @@ namespace {
   default:
     return "replace";
   }
+}
+
+[[nodiscard]] uint16_t parsePositiveU16(const toml::node_view<const toml::node> &view) noexcept {
+  if (const auto val = view.value<int64_t>()) {
+    if (*val > 0 &&
+        *val <= static_cast<int64_t>(std::numeric_limits<uint16_t>::max())) {
+      return static_cast<uint16_t>(*val);
+    }
+  }
+  return 0u;
+}
+
+[[nodiscard]] uint16_t parsePositiveU16(const toml::node &node) noexcept {
+  if (const auto val = node.value<int64_t>()) {
+    if (*val > 0 &&
+        *val <= static_cast<int64_t>(std::numeric_limits<uint16_t>::max())) {
+      return static_cast<uint16_t>(*val);
+    }
+  }
+  return 0u;
+}
+
+[[nodiscard]] uint32_t parsePositiveU32(const toml::node_view<const toml::node> &view) noexcept {
+  if (const auto val = view.value<int64_t>()) {
+    if (*val > 0 &&
+        *val <= static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+      return static_cast<uint32_t>(*val);
+    }
+  }
+  return 0u;
 }
 
 void appendEscapedTomlString(std::string &out, std::string_view text) {
@@ -106,29 +137,66 @@ void appendEscapedTomlString(std::string &out, std::string_view text) {
   out.push_back('"');
 }
 
-[[nodiscard]] RuleGroup parseRuleGroup(const toml::table &rule_tbl,
-                                       int32_t stored_scale) {
-  RuleGroup group;
+void appendInlineItemRef(std::string &out, const PersistedItemRef &ref) {
+  out.append("{ ");
+  bool need_comma = false;
+  if (ref.client_id > 0u) {
+    out.append(std::format("client_id = {}", ref.client_id));
+    need_comma = true;
+  }
+  if (ref.server_id > 0u) {
+    if (need_comma) {
+      out.append(", ");
+    }
+    out.append(std::format("server_id = {}", ref.server_id));
+  }
+  out.append(" }");
+}
+
+void appendInlineTarget(std::string &out, const PersistedTarget &target) {
+  const int32_t clamped_prob =
+      std::clamp<int32_t>(target.probability, 0, kChanceMax);
+  out.append("{ ");
+  if (target.item.client_id > 0u) {
+    out.append(std::format("client_id = {}, ", target.item.client_id));
+  }
+  if (target.item.server_id > 0u) {
+    out.append(std::format("server_id = {}, ", target.item.server_id));
+  }
+  out.append(std::format("probability = {} }}", clamped_prob));
+}
+
+[[nodiscard]] PersistedRuleGroup parseRuleGroup(const toml::table &rule_tbl,
+                                                int32_t stored_scale) {
+  PersistedRuleGroup group;
 
   if (const auto *sources_arr = rule_tbl["sources"].as_array()) {
     group.sources.reserve(sources_arr->size());
     for (const auto &node : *sources_arr) {
-      if (const auto val = node.value<int64_t>()) {
-        if (*val > 0 &&
-            *val <= static_cast<int64_t>(std::numeric_limits<uint16_t>::max())) {
-          group.sources.push_back(static_cast<uint16_t>(*val));
+      if (const auto *src_tbl = node.as_table()) {
+        const uint32_t cid = parsePositiveU32((*src_tbl)["client_id"]);
+        uint16_t sid = parsePositiveU16((*src_tbl)["server_id"]);
+        if (sid == 0u) {
+          sid = parsePositiveU16((*src_tbl)["id"]);
         }
+        if (cid > 0u || sid > 0u) {
+          group.sources.push_back(
+              PersistedItemRef{.client_id = cid, .server_id = sid});
+        }
+      } else if (const uint16_t legacy_sid = parsePositiveU16(node);
+                 legacy_sid > 0u) {
+        group.sources.push_back(
+            PersistedItemRef{.client_id = 0u, .server_id = legacy_sid});
       }
     }
   } else {
-    const auto legacy_from =
-        rule_tbl["from_id"].value<int64_t>().has_value()
-            ? rule_tbl["from_id"].value<int64_t>()
-            : rule_tbl["fromId"].value<int64_t>();
-    if (legacy_from && *legacy_from > 0 &&
-        *legacy_from <=
-            static_cast<int64_t>(std::numeric_limits<uint16_t>::max())) {
-      group.sources.push_back(static_cast<uint16_t>(*legacy_from));
+    uint16_t legacy_from = parsePositiveU16(rule_tbl["from_id"]);
+    if (legacy_from == 0u) {
+      legacy_from = parsePositiveU16(rule_tbl["fromId"]);
+    }
+    if (legacy_from > 0u) {
+      group.sources.push_back(
+          PersistedItemRef{.client_id = 0u, .server_id = legacy_from});
     }
   }
 
@@ -145,15 +213,16 @@ void appendEscapedTomlString(std::string &out, std::string_view text) {
       if (!target_tbl) {
         continue;
       }
-      const auto raw_id = (*target_tbl)["id"].value<int64_t>();
-      if (!raw_id || *raw_id <= 0 ||
-          *raw_id >
-              static_cast<int64_t>(std::numeric_limits<uint16_t>::max())) {
+      const uint32_t cid = parsePositiveU32((*target_tbl)["client_id"]);
+      uint16_t sid = parsePositiveU16((*target_tbl)["server_id"]);
+      if (sid == 0u) {
+        sid = parsePositiveU16((*target_tbl)["id"]);
+      }
+      if (cid == 0u && sid == kTrashItemId) {
+        saw_trash_target = true;
         continue;
       }
-      const uint16_t id = static_cast<uint16_t>(*raw_id);
-      if (id == kTrashItemId) {
-        saw_trash_target = true;
+      if (cid == 0u && sid == 0u) {
         continue;
       }
       if (const auto legacy_action =
@@ -164,8 +233,8 @@ void appendEscapedTomlString(std::string &out, std::string_view text) {
       }
       const int64_t raw_prob =
           (*target_tbl)["probability"].value_or<int64_t>(0);
-      group.targets.push_back(ReplacementTarget{
-          .id = id,
+      group.targets.push_back(PersistedTarget{
+          .item = PersistedItemRef{.client_id = cid, .server_id = sid},
           .probability = normalizeProbability(raw_prob, stored_scale),
       });
     }
@@ -180,21 +249,22 @@ void appendEscapedTomlString(std::string &out, std::string_view text) {
 }
 
 [[nodiscard]] std::string emitDocumentToml(const ReplaceRulesDocument &doc) {
-  std::vector<const RuleSet *> sorted_sets;
+  std::vector<const PersistedRuleSet *> sorted_sets;
   sorted_sets.reserve(doc.rule_sets.size());
   for (const auto &rs : doc.rule_sets) {
     sorted_sets.push_back(&rs);
   }
   std::sort(sorted_sets.begin(), sorted_sets.end(),
-            [](const RuleSet *a, const RuleSet *b) { return a->name < b->name; });
+            [](const PersistedRuleSet *a, const PersistedRuleSet *b) {
+              return a->name < b->name;
+            });
 
   std::string out;
   out.reserve(512u + sorted_sets.size() * 256u);
-  const uint32_t version = doc.schema_version == 0u ? 1u : doc.schema_version;
-  out.append(std::format("schema_version = {}\n", version));
+  out.append(std::format("schema_version = {}\n", kReplaceRulesSchemaVersion));
   out.append(std::format("chance_scale = {}\n", kChanceScale));
 
-  for (const RuleSet *rs : sorted_sets) {
+  for (const PersistedRuleSet *rs : sorted_sets) {
     if (!rs) {
       continue;
     }
@@ -207,31 +277,48 @@ void appendEscapedTomlString(std::string &out, std::string_view text) {
       continue;
     }
 
-    for (const RuleGroup &rule : rs->rules) {
-      out.append("\n[[rule_sets.rules]]\nsources = [");
-      for (size_t i = 0; i < rule.sources.size(); ++i) {
-        if (i > 0) {
-          out.append(", ");
+    for (const PersistedRuleGroup &rule : rs->rules) {
+      std::vector<PersistedItemRef> valid_sources;
+      valid_sources.reserve(rule.sources.size());
+      for (const auto &src : rule.sources) {
+        if (src.isValid()) {
+          valid_sources.push_back(src);
         }
-        out.append(std::to_string(rule.sources[i]));
       }
-      out.append("]\n");
+      if (valid_sources.empty()) {
+        out.append("\n[[rule_sets.rules]]\nsources = []\n");
+      } else {
+        out.append("\n[[rule_sets.rules]]\nsources = [ ");
+        for (size_t i = 0; i < valid_sources.size(); ++i) {
+          if (i > 0) {
+            out.append(", ");
+          }
+          appendInlineItemRef(out, valid_sources[i]);
+        }
+        out.append(" ]\n");
+      }
+
       out.append(
           std::format("action = \"{}\"\n", actionToString(rule.action)));
       out.append(
           std::format("remove = {}\n", rule.remove ? "true" : "false"));
 
-      if (rule.targets.empty()) {
+      std::vector<const PersistedTarget *> valid_targets;
+      valid_targets.reserve(rule.targets.size());
+      for (const auto &t : rule.targets) {
+        if (t.item.isValid()) {
+          valid_targets.push_back(&t);
+        }
+      }
+
+      if (valid_targets.empty()) {
         out.append("targets = []\n");
       } else {
         out.append("targets = [\n");
-        for (size_t i = 0; i < rule.targets.size(); ++i) {
-          const auto &t = rule.targets[i];
-          const int32_t clamped_prob =
-              std::clamp<int32_t>(t.probability, 0, kChanceMax);
-          out.append(std::format("  {{ id = {}, probability = {} }}", t.id,
-                                 clamped_prob));
-          if (i + 1u < rule.targets.size()) {
+        for (size_t i = 0; i < valid_targets.size(); ++i) {
+          out.append("  ");
+          appendInlineTarget(out, *valid_targets[i]);
+          if (i + 1u < valid_targets.size()) {
             out.push_back(',');
           }
           out.push_back('\n');
@@ -271,7 +358,8 @@ ReplaceRulesTomlCodec::loadFromFile(const std::filesystem::path &path) {
   const bool exists = std::filesystem::exists(path, ec);
   if (ec) {
     result.ok = false;
-    result.error = std::format("Failed to stat '{}': {}", path_utf8, ec.message());
+    result.error =
+        std::format("Failed to stat '{}': {}", path_utf8, ec.message());
     spdlog::error("[ReplaceRulesTomlCodec] {}", result.error);
     return result;
   }
@@ -326,7 +414,7 @@ ReplaceRulesTomlCodec::loadFromFile(const std::filesystem::path &path) {
           continue;
         }
 
-        RuleSet rs;
+        PersistedRuleSet rs;
         rs.name = *name_opt;
         if (const auto *rules_arr = (*set_tbl)["rules"].as_array()) {
           rs.rules.reserve(rules_arr->size());
@@ -351,7 +439,9 @@ ReplaceRulesTomlCodec::loadFromFile(const std::filesystem::path &path) {
     }
 
     std::sort(doc.rule_sets.begin(), doc.rule_sets.end(),
-              [](const RuleSet &a, const RuleSet &b) { return a.name < b.name; });
+              [](const PersistedRuleSet &a, const PersistedRuleSet &b) {
+                return a.name < b.name;
+              });
 
     result.document = std::move(doc);
     result.ok = true;

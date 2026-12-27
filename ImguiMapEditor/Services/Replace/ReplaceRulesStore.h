@@ -45,12 +45,12 @@ public:
   [[nodiscard]] IO::AtomicWriteResult save() const;
 
   [[nodiscard]] std::vector<std::string> listRuleSetNames() const;
-  [[nodiscard]] const Domain::Replace::RuleSet *
+  [[nodiscard]] const Domain::Replace::PersistedRuleSet *
   findRuleSet(std::string_view name) const noexcept;
 
   IO::AtomicWriteResult
   saveRuleSet(std::string_view name,
-              std::vector<Domain::Replace::RuleGroup> rules);
+              std::vector<Domain::Replace::PersistedRuleGroup> rules);
 
   IO::AtomicWriteResult renameRuleSet(std::string_view old_name,
                                       std::string_view new_name);

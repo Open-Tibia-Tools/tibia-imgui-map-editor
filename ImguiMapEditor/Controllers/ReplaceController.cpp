@@ -7,6 +7,7 @@
 #include "Services/Replace/BrushAutoMatcher.h"
 #include "Services/Replace/MapItemCollector.h"
 #include "Services/Replace/ReplaceApplyService.h"
+#include "Services/Replace/ReplaceRuleIdResolver.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/StoragePaths.h"
 
@@ -553,7 +554,10 @@ bool ReplaceController::saveActiveRuleSet(SessionID session_id) {
 IO::AtomicWriteResult ReplaceController::saveRuleSetAs(SessionID session_id,
                                                        std::string_view name) {
   SessionState &s = getOrCreateSession(session_id);
-  const auto res = rules_store_.saveRuleSet(name, s.rule_model.getRules());
+  const ReplaceSessionBinding b = resolveBinding(session_id);
+  const auto res = rules_store_.saveRuleSet(
+      name, ReplaceRuleIdResolver::encodeForPersistence(
+                s.rule_model.getRules(), b.item_store, b.has_otb));
   if (!res.ok) { Core::notifyError(notification_sink_, res.error); return res; }
   s.active_rule_set_name = std::string(name);
   s.rules_dirty = false;
@@ -562,14 +566,22 @@ IO::AtomicWriteResult ReplaceController::saveRuleSetAs(SessionID session_id,
 }
 
 bool ReplaceController::loadRuleSet(SessionID session_id, std::string_view name) {
-  const RuleSet *rs = rules_store_.findRuleSet(name);
+  const PersistedRuleSet *rs = rules_store_.findRuleSet(name);
   if (!rs) return false;
   SessionState &s = getOrCreateSession(session_id);
-  s.rule_model.setRules(rs->rules);
+  const ReplaceSessionBinding b = resolveBinding(session_id);
+  auto resolved = ReplaceRuleIdResolver::resolveForActiveClient(
+      rs->rules, b.item_store, b.has_otb);
+  s.rule_model.setRules(std::move(resolved.rules));
   s.active_rule_set_name = rs->name;
   s.rules_dirty = false;
   s.rules_just_saved = false;
-  markRulesChangedInternal(session_id, s, resolveBinding(session_id), false);
+  markRulesChangedInternal(session_id, s, b, false);
+  if (resolved.unresolved_items > 0u) {
+    Core::notifyWarning(notification_sink_,
+        std::format("Loaded '{}' (skipped {} item(s) not found in current client).",
+                    rs->name, resolved.unresolved_items));
+  }
   return true;
 }
 
@@ -577,9 +589,8 @@ IO::AtomicWriteResult ReplaceController::renameRuleSet(std::string_view old_name
                                                        std::string_view new_name) {
   const auto res = rules_store_.renameRuleSet(old_name, new_name);
   if (!res.ok) { Core::notifyError(notification_sink_, res.error); return res; }
-  for (auto &[_, s] : sessions_) {
+  for (auto &[_, s] : sessions_)
     if (s.active_rule_set_name == old_name) s.active_rule_set_name = std::string(new_name);
-  }
   return res;
 }
 
