@@ -41,7 +41,6 @@
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Ribbon/RibbonController.h"
-#include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
@@ -223,13 +222,9 @@ void RenderOrchestrator::renderEditorState(
     ctx.minimap->setViewSettings(ctx.view_settings);
     ctx.minimap->render(&ctx.view_settings->show_minimap_window);
 
-    // Browse tile window
-    if (ctx.view_settings->show_browse_tile) {
-      ctx.browse_tile->setSelection(&session->getSelectionService());
-      ctx.browse_tile->setSelectionSettings(session->getSelectionSettings());
-      ctx.browse_tile->setUniquenessIndex(&session->getUniquenessIndex());
-    }
-    ctx.browse_tile->render(&ctx.view_settings->show_browse_tile);
+    // Browse tile window (orchestrated by BrowseTileController)
+    PropertiesWiring::processBrowseTileFrame(
+        makePropertiesContext(ctx, anim_ticks), session);
 
     // Tileset/Palettes widget (brush selection)
     // New PaletteWindowManager - render all category and detached windows

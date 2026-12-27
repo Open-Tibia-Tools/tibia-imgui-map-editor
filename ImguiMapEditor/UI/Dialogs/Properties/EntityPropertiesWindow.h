@@ -90,6 +90,7 @@ public:
     bool cancel_requested = false;
     bool go_to_teleport = false;
     bool pick_teleport_on_map = false;
+    bool cancel_teleport_pick = false;
     std::optional<Domain::Position> jump_to_pos;
     std::optional<Services::Properties::PropertyTarget> open_entity_properties;
     MapContextAction context_action{};
@@ -97,7 +98,7 @@ public:
 
     [[nodiscard]] bool hasAction() const noexcept {
       return edited || commit_requested || cancel_requested ||
-             go_to_teleport || pick_teleport_on_map ||
+             go_to_teleport || pick_teleport_on_map || cancel_teleport_pick ||
              jump_to_pos.has_value() || open_entity_properties.has_value() ||
              !std::holds_alternative<std::monostate>(context_action) ||
              container_action.hasAction();

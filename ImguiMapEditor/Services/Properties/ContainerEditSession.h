@@ -122,14 +122,29 @@ public:
       uint16_t map_height = 0,
       const Domain::ItemDefinitionStore *store = nullptr);
 
+  // Narrowly updates ONLY teleport destination on the item at `item_path`
+  // without touching any other fields (safe for FE-3 eyedropper picks).
+  bool setItemTeleportDestination(
+      const ContainerPath &item_path,
+      const std::optional<Domain::Position> &dest);
+
   [[nodiscard]] bool hasChanges(const Domain::ChunkedMap &map) const;
+  // True when the live root container subtree on `map` has diverged from the
+  // snapshot captured when this session was opened.
+  [[nodiscard]] bool
+  hasExternalSubtreeDiverged(const Domain::ChunkedMap &map) const;
+  // True when working_root_ differs from the snapshot captured on open().
+  [[nodiscard]] bool hasWorkingTreeChanges() const;
 
   // Deep-clones working_root_ preserving original_instance_id on every node
   // (0 for newly added/pasted items) for PropertyApplier atomic commit.
   [[nodiscard]] std::unique_ptr<Domain::Item>
   cloneWorkingRootPreservingIds() const;
 
-  // Shared helper: resolves effective capacity of a container item.
+  // Shared helpers
+  [[nodiscard]] static bool
+  isAncestorOrEqual(const ContainerPath &prefix,
+                    const ContainerPath &path) noexcept;
   [[nodiscard]] static uint16_t
   resolveContainerCapacity(const Domain::Item &container,
                            const Domain::ItemDefinitionStore *store) noexcept;
@@ -158,6 +173,7 @@ private:
   Domain::Position tile_pos_{};
   uint64_t root_instance_id_ = 0;
   std::unique_ptr<Domain::Item> working_root_;
+  std::unique_ptr<Domain::Item> opened_snapshot_;
   std::vector<uint64_t> original_instance_ids_;
   std::vector<ContainerPath> open_containers_;
   ContainerPath active_item_path_;

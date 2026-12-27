@@ -194,6 +194,11 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
     action.cancel_requested = true;
   }
 
+  if (!action.cancel_requested && ctx.teleport_picking_active &&
+      Properties::renderTeleportPickBanner(ctx.modal_popup_open)) {
+    action.cancel_teleport_pick = true;
+  }
+
   return action;
 }
 

@@ -27,9 +27,6 @@ namespace Services {
 class ClientDataService;
 class SpriteManager;
 class TechnicalItemRegistry;
-namespace Properties {
-class PropertyUniquenessIndex;
-} // namespace Properties
 } // namespace Services
 
 namespace Presentation {
@@ -65,7 +62,6 @@ public:
     const Brushes::BrushRegistry *brushes = nullptr;
     const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
-    Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
     const MapContextActionDispatcher::Context *context_dispatch = nullptr;
     SessionID active_session_id = 0;
     OpenPropertiesCallback on_open_properties;
@@ -104,7 +100,6 @@ private:
   bool open_ = false;
   SessionID session_id_ = 0;
   Domain::Position tile_pos_{};
-  UI::BrowseFieldDialog *active_dialog_ = nullptr;
 };
 
 } // namespace Presentation

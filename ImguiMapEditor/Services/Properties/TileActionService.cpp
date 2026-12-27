@@ -78,6 +78,65 @@ bool isBorderItem(const Domain::Item &item,
   return type != nullptr && type->isBorder();
 }
 
+PropertyTarget computeSurvivingTargetAfterDelete(
+    const Domain::Tile *tile, const PropertyTarget &deleted) noexcept {
+  if (!tile || !deleted.isValid()) {
+    return {};
+  }
+  const Domain::Position pos = tile->getPosition();
+  const auto &items = tile->getItems();
+  auto makeItem = [&](const Domain::Item *it) noexcept -> PropertyTarget {
+    return it ? PropertyTarget{PropertyTargetKind::Item, pos,
+                               it->getInstanceId(), {}}
+              : PropertyTarget{};
+  };
+  auto pickFallback = [&](bool skip_gnd, bool skip_cr,
+                          bool skip_sp) noexcept -> PropertyTarget {
+    for (size_t i = items.size(); i > 0u; --i) {
+      if (items[i - 1u] &&
+          (deleted.kind != PropertyTargetKind::Item ||
+           items[i - 1u]->getInstanceId() != deleted.instance_id)) {
+        return makeItem(items[i - 1u].get());
+      }
+    }
+    if (!skip_gnd && tile->getGround()) {
+      return makeItem(tile->getGround());
+    }
+    if (!skip_cr && tile->getCreature()) {
+      return {PropertyTargetKind::Creature, pos,
+              tile->getCreature()->getInstanceId(), {}};
+    }
+    if (!skip_sp && tile->getSpawn()) {
+      return {PropertyTargetKind::Spawn, pos,
+              tile->getSpawn()->getInstanceId(), {}};
+    }
+    return {};
+  };
+
+  if (deleted.kind == PropertyTargetKind::Item) {
+    if (tile->getGround() &&
+        tile->getGround()->getInstanceId() == deleted.instance_id) {
+      return pickFallback(true, false, false);
+    }
+    for (size_t i = 0; i < items.size(); ++i) {
+      if (items[i] && items[i]->getInstanceId() == deleted.instance_id) {
+        if (i + 1u < items.size() && items[i + 1u]) {
+          return makeItem(items[i + 1u].get());
+        }
+        if (i > 0u && items[i - 1u]) {
+          return makeItem(items[i - 1u].get());
+        }
+        return pickFallback(false, false, false);
+      }
+    }
+  } else if (deleted.kind == PropertyTargetKind::Creature) {
+    return pickFallback(false, true, false);
+  } else if (deleted.kind == PropertyTargetKind::Spawn) {
+    return pickFallback(false, false, true);
+  }
+  return {};
+}
+
 TileStackSwapPlan planTileStackSwap(const Domain::ChunkedMap &map,
                                     const Domain::Position &pos, size_t index_a,
                                     size_t index_b) {
@@ -491,12 +550,17 @@ PropertyApplyResult applyItemRotate(Core::IMapDocumentView &doc, Core::ISessionH
   return applyWithDocument(doc, [&](Domain::ChunkedMap &m) { return applyItemRotate(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan); });
 }
 
-PropertyApplyResult applyDoorSwitch(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
-                                    const DoorSwitchPlan &plan) {
+PropertyApplyResult applyDoorSwitch(
+    Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+    const DoorSwitchPlan &plan, Brushes::BrushRegistry *fallback_brushes,
+    const Domain::ItemDefinitionStore *fallback_store) {
   return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
     auto *bs = doc.getBrushSystem();
-    return applyDoorSwitch(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan,
-                           bs ? &bs->getRegistry() : nullptr, getItemStore(doc));
+    Brushes::BrushRegistry *reg = bs ? &bs->getRegistry() : fallback_brushes;
+    const Domain::ItemDefinitionStore *store = getItemStore(doc);
+    if (!store) store = fallback_store;
+    return applyDoorSwitch(m, &hist.getHistoryManager(),
+                           &hist.getSelectionService(), plan, reg, store);
   });
 }
 

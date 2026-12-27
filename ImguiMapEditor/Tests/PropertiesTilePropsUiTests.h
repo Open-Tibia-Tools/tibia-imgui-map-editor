@@ -15,6 +15,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Presentation/Dialogs/BrowseTileController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/AppSettings.h"
@@ -182,29 +183,8 @@ inline void runAll() {
   };
 
   BrowseTileWindow bt;
-  bt.setMap(&map, &fx.cd, nullptr);
-  bt.setSession(&doc, &doc);
-  bt.setSelection(&doc.getSelectionService());
-  bt.setSelectionSettings(&sel_settings);
-  bt.setBrushRegistry(&reg);
-  bt.setBrushController(&brush_ctrl);
-  bt.setAppSettings(&app_settings);
-  bt.setViewSettings(&view_settings);
-  bt.setCallbacks({
-      .on_open_properties =
-          [&](const PropertyTarget &t) { opened_props = t; },
-      .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
-      .on_pick_teleport_on_map =
-          [&](const PropertyTarget &t) { picked_tp = t; },
-      .on_open_container_add =
-          [&](const Position &p, uint64_t cid) {
-            container_add_req = std::pair{p, cid};
-          },
-      .on_context_action =
-          [&](const MapContextAction &act) {
-            return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
-          },
-  });
+  ConfirmationDialog bt_confirm;
+  BrowseTileController bt_ctrl;
 
   auto findWin = [](std::string_view needle) -> ImGuiWindow * {
     ImGuiContext *g = ImGui::GetCurrentContext();
@@ -227,8 +207,35 @@ inline void runAll() {
     runImGuiFrame([&]() {
       ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
       ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
-      bt.setSelection(&doc.getSelectionService()); // Simulate per-frame RenderOrchestrator call
-      bt.render(&visible);
+      bt_ctrl.processFrame({
+          .window = &bt,
+          .confirm_dialog = &bt_confirm,
+          .document = &doc,
+          .history = &doc,
+          .client_data = &fx.cd,
+          .brushes = &reg,
+          .mutable_brushes = &reg,
+          .brush_controller = &brush_ctrl,
+          .app_settings = &app_settings,
+          .view_settings = &view_settings,
+          .selection_settings = &sel_settings,
+          .active_session_id = 42,
+          .p_visible = &visible,
+          .on_open_properties =
+              [&](const PropertyTarget &t) { opened_props = t; },
+          .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
+          .on_pick_teleport_on_map =
+              [&](const PropertyTarget &t) { picked_tp = t; },
+          .on_open_container_add =
+              [&](const Position &p, uint64_t cid) {
+                container_add_req = std::pair{p, cid};
+              },
+          .on_context_action =
+              [&](const MapContextAction &act) {
+                return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
+              },
+          .show_notifications = false,
+      });
     });
   };
   auto clickAt = [&](ImVec2 sz, float x, float y) {

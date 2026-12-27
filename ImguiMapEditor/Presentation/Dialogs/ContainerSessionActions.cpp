@@ -27,11 +27,6 @@ using Services::Properties::PropertyValidationIssue;
 using Services::Properties::ValidationResult;
 using UI::Properties::ContainerGridActionKind;
 
-[[nodiscard]] const Domain::ItemDefinitionStore *
-resolveStore(const Services::ClientDataService *client_data) noexcept {
-  return client_data ? &client_data->getItemDefinitionStore() : nullptr;
-}
-
 [[nodiscard]] std::string
 formatItemDisplayName(const Domain::Item &item,
                       const Services::ClientDataService *client_data) {
@@ -44,17 +39,28 @@ formatItemDisplayName(const Domain::Item &item,
              : std::format("Item #{}", item.getServerId());
 }
 
-[[nodiscard]] bool isAncestorOrEqual(const ContainerPath &prefix,
-                                     const ContainerPath &path) noexcept {
-  return prefix.size() <= path.size() &&
-         std::equal(prefix.begin(), prefix.end(), path.begin());
-}
-
 [[nodiscard]] ContainerPath appendSlot(const ContainerPath &parent,
                                        size_t slot_idx) {
   ContainerPath child = parent;
   child.push_back(slot_idx);
   return child;
+}
+
+[[nodiscard]] bool
+findSlotPathByInstanceId(const Domain::Item *node, uint64_t target_id,
+                         ContainerPath &out) {
+  if (!node || target_id == 0u) return false;
+  if (node->getInstanceId() == target_id) return true;
+  if (!node->isContainer()) return false;
+  const auto &children = node->getContainerItems();
+  for (size_t i = 0u; i < children.size(); ++i) {
+    out.push_back(i);
+    if (findSlotPathByInstanceId(children[i].get(), target_id, out)) {
+      return true;
+    }
+    out.pop_back();
+  }
+  return false;
 }
 
 void validateNodeRecursive(const Domain::Item &item, const ContainerPath &path,
@@ -120,6 +126,102 @@ void validateNodeRecursive(const Domain::Item &item, const ContainerPath &path,
 
 } // namespace
 
+const Domain::ItemDefinitionStore *
+resolveItemStore(const Services::ClientDataService *client_data) noexcept {
+  return client_data ? &client_data->getItemDefinitionStore() : nullptr;
+}
+
+bool openSessionForTarget(
+    ContainerEditSession &session, const Domain::ChunkedMap &map,
+    const Domain::Tile &tile,
+    const Services::Properties::PropertyTarget &target,
+    const Services::ClientDataService *client_data,
+    const Brushes::BrushRegistry *brushes,
+    Services::Properties::PropertyTarget &out_root_target,
+    ItemPropertyCapabilities &out_root_caps) {
+  const Domain::ItemDefinitionStore *store = resolveItemStore(client_data);
+  if (target.isNestedContainerItem()) {
+    const uint64_t root_id = target.container_path.front();
+    const Domain::Item *root_item =
+        Services::Properties::PropertyPlanner::findItemByInstanceId(tile,
+                                                                    root_id);
+    ContainerPath child_slot_path;
+    if (!root_item ||
+        !findSlotPathByInstanceId(root_item, target.instance_id,
+                                  child_slot_path) ||
+        child_slot_path.empty()) {
+      return false;
+    }
+    out_root_caps = resolveItemCapabilities(*root_item, &tile, store,
+                                            map.getVersion(), brushes);
+    out_root_target = Services::Properties::PropertyTarget{
+        .kind = Services::Properties::PropertyTargetKind::Item,
+        .pos = target.pos,
+        .instance_id = root_id,
+    };
+    if (!session.open(map, out_root_target, store)) {
+      return false;
+    }
+    ContainerPath ancestor;
+    for (size_t d = 0u; d + 1u < child_slot_path.size(); ++d) {
+      ancestor.push_back(child_slot_path[d]);
+      (void)session.openNestedContainer(ancestor, store);
+    }
+    if (const Domain::Item *child = session.getItemAt(child_slot_path);
+        child && ContainerEditSession::isItemContainer(*child, store)) {
+      (void)session.openNestedContainer(child_slot_path, store);
+    }
+    (void)session.selectActiveItem(child_slot_path);
+    return true;
+  }
+
+  const Domain::Item *item =
+      Services::Properties::PropertyPlanner::findItemByInstanceId(
+          tile, target.instance_id);
+  if (!item) return false;
+  out_root_caps =
+      resolveItemCapabilities(*item, &tile, store, map.getVersion(), brushes);
+  out_root_target = target;
+  return !out_root_caps.is_container || session.open(map, target, store);
+}
+
+bool reloadSessionPreservingSelection(
+    ContainerEditSession &session, const Domain::ChunkedMap &map,
+    const Services::Properties::PropertyTarget &root_target,
+    const Services::ClientDataService *client_data) {
+  const ContainerPath prev_path = session.getActiveItemPath();
+  if (!session.open(map, root_target, resolveItemStore(client_data))) {
+    return false;
+  }
+  if (!prev_path.empty() && session.getItemAt(prev_path) != nullptr) {
+    (void)session.selectActiveItem(prev_path);
+  }
+  return true;
+}
+
+bool hasActiveItemBufferChanges(const ContainerEditSession &session,
+                                const ItemPropertyCapabilities &active_caps,
+                                const ItemPropertyEdit &active_edit,
+                                const ContainerActionContext &ctx) {
+  if (!session.isOpen() || !ctx.map) return false;
+  const Domain::Item *active = session.getActiveItem();
+  if (!active) return false;
+  const Domain::ItemDefinitionStore *store = resolveItemStore(ctx.client_data);
+  if (Services::Properties::PropertyPlanner::planItemEditForItem(
+          *active, active_caps, active_edit, ctx.map->getWidth(),
+          ctx.map->getHeight(), store)
+          .has_changes) {
+    return true;
+  }
+  const Domain::Tile *tile = ctx.map->getTile(session.getTilePosition());
+  const std::vector<uint64_t> excluded = session.collectOriginalInstanceIds();
+  Services::Properties::ItemValidationOptions opts = ctx.validation_options;
+  opts.excluded_uid_instance_ids = excluded;
+  return Services::Properties::PropertyValidator::validateItemEdit(
+             *ctx.map, tile, *active, active_caps, active_edit, opts)
+      .hasErrors();
+}
+
 std::string formatItemSubtitle(const ContainerEditSession &session,
                                const ContainerPath &item_path,
                                const Services::ClientDataService *client_data) {
@@ -149,9 +251,13 @@ bool flushActiveItemEdit(ContainerEditSession &session,
     return false;
   }
   const Domain::Tile *tile = ctx.map->getTile(session.getTilePosition());
+  const std::vector<uint64_t> excluded_ids =
+      session.collectOriginalInstanceIds();
+  Services::Properties::ItemValidationOptions val_opts = ctx.validation_options;
+  val_opts.excluded_uid_instance_ids = excluded_ids;
   const ValidationResult val = Services::Properties::PropertyValidator::
       validateItemEdit(*ctx.map, tile, *active_item, active_caps, active_edit,
-                       ctx.validation_options);
+                       val_opts);
   if (val.hasErrors()) {
     out_validation = val;
     return false;
@@ -160,7 +266,7 @@ bool flushActiveItemEdit(ContainerEditSession &session,
   (void)session.applyEditToItem(session.getActiveItemPath(), active_caps,
                                 active_edit, ctx.map->getWidth(),
                                 ctx.map->getHeight(),
-                                resolveStore(ctx.client_data));
+                                resolveItemStore(ctx.client_data));
   return true;
 }
 
@@ -181,7 +287,7 @@ ContainerActionOutcome applyGridAction(
   }
 
   const ContainerPath panel_path = open_containers[action.panel_index];
-  const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
+  const Domain::ItemDefinitionStore *store = resolveItemStore(ctx.client_data);
   const ContainerPath active_before = session.getActiveItemPath();
 
   auto tryFlushActive = [&]() -> bool {
@@ -298,7 +404,8 @@ ContainerActionOutcome applyGridAction(
 
   case ContainerGridActionKind::RemoveSlot: {
     const ContainerPath removed_path = appendSlot(panel_path, action.slot_index);
-    if (!isAncestorOrEqual(removed_path, active_before) && !tryFlushActive()) {
+    if (!ContainerEditSession::isAncestorOrEqual(removed_path, active_before) &&
+        !tryFlushActive()) {
       return outcome;
     }
     if (session.removeItem(panel_path, static_cast<size_t>(action.slot_index))) {
@@ -366,9 +473,13 @@ ContainerTreeValidationResult validateContainerTree(
     return res;
   }
   const Domain::Tile *tile = ctx.map->getTile(session.getTilePosition());
-  const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
+  const Domain::ItemDefinitionStore *store = resolveItemStore(ctx.client_data);
+  const std::vector<uint64_t> excluded_ids =
+      session.collectOriginalInstanceIds();
+  ContainerActionContext tree_ctx = ctx;
+  tree_ctx.validation_options.excluded_uid_instance_ids = excluded_ids;
   std::unordered_set<uint16_t> seen_tree_uids;
-  validateNodeRecursive(*root, ContainerPath{}, *ctx.map, tile, store, ctx,
+  validateNodeRecursive(*root, ContainerPath{}, *ctx.map, tile, store, tree_ctx,
                         seen_tree_uids, res);
   return res;
 }

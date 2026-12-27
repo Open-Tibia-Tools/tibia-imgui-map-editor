@@ -13,7 +13,6 @@
 #include "MapTabManager.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/PlatformCallbackRouter.h"
-#include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -62,16 +61,7 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
 }
 
 void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
-  if (ctx.dialogs) {
-    PropertiesWiring::cancelAll(ctx.dialogs);
-    return;
-  }
-  if (ctx.bulk_spawn_controller) {
-    ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
-  }
-  if (ctx.map_properties_controller) {
-    ctx.map_properties_controller->cancel(ctx.map_properties);
-  }
+  PropertiesWiring::cancelAll(ctx.dialogs);
 }
 
 namespace {
@@ -195,22 +185,13 @@ void wireTabSessionCallbacks(
       ctx.minimap->restoreState(session->getMinimapState());
       ctx.ingame_box->restoreState(session->getIngamePreviewState());
       ctx.browse_tile->restoreState(*session);
-
-      ctx.browse_tile->setMap(session->getMap(),
-                              ctx.version_manager->getClientData(),
-                              ctx.version_manager->getSpriteManager());
-      ctx.browse_tile->setSelection(&session->getSelectionService());
-      ctx.browse_tile->setSession(session, session);
-      ctx.browse_tile->setUniquenessIndex(&session->getUniquenessIndex());
+      ctx.browse_tile->reset();
     } else {
       if (ctx.minimap) {
         ctx.minimap->setMap(nullptr, nullptr);
       }
       if (ctx.browse_tile) {
-        ctx.browse_tile->setMap(nullptr, nullptr, nullptr);
-        ctx.browse_tile->setSelection(nullptr);
-        ctx.browse_tile->setSession(nullptr, nullptr);
-        ctx.browse_tile->setUniquenessIndex(nullptr);
+        ctx.browse_tile->reset();
       }
     }
 

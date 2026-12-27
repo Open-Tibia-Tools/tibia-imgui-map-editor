@@ -11,6 +11,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/BrowseFieldController.h"
+#include "Presentation/Dialogs/BrowseTileController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/AppSettings.h"
@@ -78,15 +79,31 @@ inline void testBrowseTileWindowLifecycleAndCommitOnDeactivate() {
   Services::AppSettings app_settings;
   Services::ViewSettings view_settings;
   PropertyUniquenessIndex uid_index;
+  doc.setUniquenessIndex(&uid_index);
 
   BrowseTileWindow bt;
-  bt.setMap(&map, &fx.cd, nullptr);
-  bt.setSession(&doc, &doc);
-  bt.setSelection(&doc.getSelectionService());
-  bt.setBrushRegistry(&fx.brushes);
-  bt.setAppSettings(&app_settings);
-  bt.setViewSettings(&view_settings);
-  bt.setUniquenessIndex(&uid_index);
+  ConfirmationDialog bt_confirm;
+  BrowseTileController bt_ctrl;
+  bool visible = true;
+  auto renderBt = [&](bool attach_doc = true) {
+    runImGuiFrame([&]() {
+      bt_ctrl.processFrame({
+          .window = &bt,
+          .confirm_dialog = &bt_confirm,
+          .document = attach_doc ? &doc : nullptr,
+          .history = attach_doc ? &doc : nullptr,
+          .client_data = attach_doc ? &fx.cd : nullptr,
+          .brushes = &fx.brushes,
+          .mutable_brushes = &fx.brushes,
+          .app_settings = &app_settings,
+          .view_settings = &view_settings,
+          .uniqueness_index = attach_doc ? &uid_index : nullptr,
+          .active_session_id = attach_doc ? 1u : 0u,
+          .p_visible = &visible,
+          .show_notifications = false,
+      });
+    });
+  };
 
   // 1) Deferred instance_id selection picks the non-topmost Sword on pos_a.
   doc.getSelectionService().selectTile(&map, pos_a);
@@ -94,8 +111,7 @@ inline void testBrowseTileWindowLifecycleAndCommitOnDeactivate() {
   require(bt.hasPendingSelection(),
           "selectEntityByInstanceId must store deferred selection before render");
 
-  bool visible = true;
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   require(!bt.hasPendingSelection() &&
               bt.getCurrentPosition() == pos_a &&
               bt.getSelectedTarget().kind == PropertyTargetKind::Item &&
@@ -119,24 +135,24 @@ inline void testBrowseTileWindowLifecycleAndCommitOnDeactivate() {
   const ImGuiID aid_widget_id = ImHashStr("##ActionId", 0, scope_id);
 
   ImGui::ActivateItemByID(aid_widget_id);
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   // Clear initial "0" via Backspace then type "1", "2", "3", "4" across frames
   sendKey(ImGuiKey_Backspace, true);
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   sendKey(ImGuiKey_Backspace, false);
 
   for (const char ch : {'1', '2', '3', '4'}) {
     ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(ch));
-    runImGuiFrame([&]() { bt.render(&visible); });
+    renderBt();
     require(tile_a->getItem(0)->getActionId() == 0u &&
                 doc.getHistoryManager().entryCount() == 0u,
             "Multi-char typing in CommitOnDeactivate mode must NOT commit mid-typing");
   }
 
   sendKey(ImGuiKey_Enter, true);
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   sendKey(ImGuiKey_Enter, false);
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
 
   require(tile_a->getItem(0)->getActionId() == 1234u &&
               doc.getHistoryManager().entryCount() == 1u,
@@ -145,20 +161,20 @@ inline void testBrowseTileWindowLifecycleAndCommitOnDeactivate() {
   // External undo/redo must synchronize BrowseTileWindow via epoch/revision
   require(!doc.undo().empty() && tile_a->getItem(0)->getActionId() == 0u,
           "Undo must revert committed BrowseTileWindow Action ID");
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   require(bt.getItemEdit().action_id == 0,
           "BrowseTileWindow must refresh edit buffers after external undo");
 
   require(!doc.redo().empty() && tile_a->getItem(0)->getActionId() == 1234u,
           "Redo must reapply BrowseTileWindow Action ID");
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   require(bt.getItemEdit().action_id == 1234,
           "BrowseTileWindow must refresh edit buffers after external redo");
 
   // 3) Tile-change reset: selecting pos_b resets selection to pos_b's coin
   doc.getSelectionService().clear();
   doc.getSelectionService().selectTile(&map, pos_b);
-  runImGuiFrame([&]() { bt.render(&visible); });
+  renderBt();
   require(bt.getCurrentPosition() == pos_b &&
               bt.getSelectedTarget().kind == PropertyTargetKind::Item &&
               bt.getSelectedTarget().instance_id == coin_b_id &&
@@ -168,18 +184,15 @@ inline void testBrowseTileWindowLifecycleAndCommitOnDeactivate() {
   require(bt.getSelectedTarget().instance_id != letter_a_id,
           "Tile change must never retain stale target from previous tile");
 
-  // 4) setMap(nullptr) resets ALL inspector/selection state cleanly
+  // 4) Unloading map (document=nullptr) resets ALL inspector/selection state cleanly
   bt.selectEntityByInstanceId(coin_b_id);
-  bt.setMap(nullptr, nullptr, nullptr);
-  bt.setSession(nullptr, nullptr);
-  bt.setSelection(nullptr);
+  renderBt(false);
   require(!bt.getCurrentPosition().isValid() &&
               !bt.getSelectedTarget().isValid() &&
               !bt.hasPendingSelection() &&
               bt.getItemEdit().action_id == 0 &&
               bt.getValidation().issues.empty(),
-          "setMap(nullptr) must reset all inspector, selection, and pending state");
-  runImGuiFrame([&]() { bt.render(&visible); });
+          "Unloading map must reset all inspector, selection, and pending state");
 }
 
 inline void testBe7MapContextActionDispatcher() {

@@ -11,6 +11,9 @@ class ChunkedMap;
 class Item;
 class ItemDefinitionStore;
 class Tile;
+namespace Selection {
+struct SelectionEntry;
+} // namespace Selection
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
@@ -100,6 +103,13 @@ namespace PropertyTargetResolver {
     const Domain::ChunkedMap &map,
     const Services::Selection::SelectionService *selection,
     const Domain::Position &pos, const TargetResolveOptions &options = {});
+
+/**
+ * Resolves a single SelectionEntry directly into its ABA PropertyTarget.
+ */
+[[nodiscard]] PropertyTarget resolveFromSelectionEntry(
+    const Domain::ChunkedMap &map,
+    const Domain::Selection::SelectionEntry &entry);
 
 /**
  * Resolves an entity directly by ABA (pos, instance_id), including nested

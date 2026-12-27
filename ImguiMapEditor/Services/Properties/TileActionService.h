@@ -118,6 +118,9 @@ namespace TileActionService {
     const Domain::ItemDefinitionStore *item_store = nullptr,
     const Brushes::BrushRegistry *brushes = nullptr);
 
+[[nodiscard]] PropertyTarget computeSurvivingTargetAfterDelete(
+    const Domain::Tile *tile, const PropertyTarget &deleted) noexcept;
+
 // === Pure Decide ===
 
 [[nodiscard]] TileStackSwapPlan
@@ -210,7 +213,9 @@ applyItemRotate(Core::IMapDocumentView &document,
 [[nodiscard]] PropertyApplyResult
 applyDoorSwitch(Core::IMapDocumentView &document,
                 Core::ISessionHistoryView &history_view,
-                const DoorSwitchPlan &plan);
+                const DoorSwitchPlan &plan,
+                Brushes::BrushRegistry *fallback_brushes = nullptr,
+                const Domain::ItemDefinitionStore *fallback_store = nullptr);
 
 } // namespace TileActionService
 

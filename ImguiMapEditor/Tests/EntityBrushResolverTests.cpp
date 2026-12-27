@@ -12,6 +12,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Properties/ContainerEditSession.h"
@@ -19,6 +20,7 @@
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyCapabilityResolver.h"
 #include "Services/Properties/PropertyPlanner.h"
+#include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Properties/PropertyValidator.h"
@@ -341,6 +343,134 @@ void testTextLengthTierAndUnifiedNpcRadius() {
           "Unified map spawn with npc_radius==0 and same radius must be no-op");
 }
 
+void testWaveR3ServicesRegressions() {
+  using Domain::Selection::SelectionEntry;
+
+  ItemDefinitionStore store;
+  std::vector<ItemType> items;
+  auto reg = [&](uint16_t sid, const char *name, auto &&cfg) {
+    ItemType t{};
+    t.server_id = sid;
+    t.client_id = sid;
+    t.name = name;
+    cfg(t);
+    items.push_back(std::move(t));
+  };
+  reg(100, "grass", [](ItemType &t) { t.group = ItemGroup::Ground; });
+  reg(1988, "backpack", [](ItemType &t) {
+    t.group = ItemGroup::Container;
+    t.item_type = ItemTypeEnum::Container;
+    t.flags = ItemFlag::Pickupable;
+    t.volume = 20;
+  });
+  reg(1387, "magic forcefield", [](ItemType &t) {
+    t.item_type = ItemTypeEnum::Teleport;
+    t.flags = ItemFlag::Pickupable;
+  });
+  reg(2376, "sword", [](ItemType &t) { t.flags = ItemFlag::Pickupable; });
+  store.setItems(std::move(items));
+
+  auto make = [&](uint16_t sid) {
+    auto it = std::make_unique<Item>(sid);
+    it->setType(store.getItemTypeByServerId(sid));
+    return it;
+  };
+
+  ChunkedMap map;
+  map.createNew(64, 64, 1098);
+  const Position p{6, 6, 7};
+  Tile *tile = map.getOrCreateTile(p);
+  tile->setGround(make(100));
+  tile->addItem(make(2376)); // idx 0
+  tile->addItem(make(2376)); // idx 1
+  tile->addItem(make(1988)); // idx 2 (backpack)
+  tile->setCreature(std::make_unique<Creature>("Dragon", 60, 2, false));
+  tile->setSpawn(std::make_unique<Spawn>(p, 3));
+
+  const uint64_t gnd_id = tile->getGround()->getInstanceId();
+  const uint64_t item0_id = tile->getItem(0)->getInstanceId();
+  const uint64_t item1_id = tile->getItem(1)->getInstanceId();
+  const uint64_t bp_id = tile->getItem(2)->getInstanceId();
+  const uint64_t cr_id = tile->getCreature()->getInstanceId();
+  const uint64_t sp_id = tile->getSpawn()->getInstanceId();
+
+  // 1) PropertyTargetResolver::resolveFromSelectionEntry (Ground, Item, Creature, Spawn)
+  const auto r_gnd = PropertyTargetResolver::resolveFromSelectionEntry(
+      map, SelectionEntry::forGround(p, 100));
+  const auto r_it1 = PropertyTargetResolver::resolveFromSelectionEntry(
+      map, SelectionEntry::forItem(p, 1u, 2376));
+  const auto r_cr = PropertyTargetResolver::resolveFromSelectionEntry(
+      map, SelectionEntry::forCreature(p));
+  const auto r_sp = PropertyTargetResolver::resolveFromSelectionEntry(
+      map, SelectionEntry::forSpawn(p));
+  const auto r_bad_idx = PropertyTargetResolver::resolveFromSelectionEntry(
+      map, SelectionEntry::forItem(p, 99u, 2376));
+  const auto r_inv = PropertyTargetResolver::resolveFromSelectionEntry(
+      map, SelectionEntry::invalid());
+  require(r_gnd.kind == PropertyTargetKind::Item && r_gnd.instance_id == gnd_id &&
+              r_it1.kind == PropertyTargetKind::Item && r_it1.instance_id == item1_id &&
+              r_cr.kind == PropertyTargetKind::Creature && r_cr.instance_id == cr_id &&
+              r_sp.kind == PropertyTargetKind::Spawn && r_sp.instance_id == sp_id &&
+              !r_bad_idx.isValid() && !r_inv.isValid(),
+          "resolveFromSelectionEntry must resolve Ground, Item, Creature, Spawn and reject invalid entries");
+
+  // 2) TileActionService::computeSurvivingTargetAfterDelete
+  require(TileActionService::computeSurvivingTargetAfterDelete(
+              tile, {PropertyTargetKind::Item, p, item0_id})
+                  .instance_id == item1_id,
+          "Deleting bottom stacked item must advance to next item (i+1)");
+  require(TileActionService::computeSurvivingTargetAfterDelete(
+              tile, {PropertyTargetKind::Item, p, bp_id})
+                  .instance_id == item1_id,
+          "Deleting top stacked item must fall back to previous item (i-1)");
+  require(TileActionService::computeSurvivingTargetAfterDelete(
+              tile, {PropertyTargetKind::Item, p, gnd_id})
+                  .instance_id == bp_id,
+          "Deleting ground must fall back to topmost stacked item");
+  require(TileActionService::computeSurvivingTargetAfterDelete(
+              tile, {PropertyTargetKind::Creature, p, cr_id})
+                  .instance_id == bp_id,
+          "Deleting creature must skip creature and select topmost item");
+  require(TileActionService::computeSurvivingTargetAfterDelete(
+              tile, {PropertyTargetKind::Spawn, p, sp_id})
+                  .instance_id == bp_id,
+          "Deleting spawn must skip spawn and select topmost item");
+
+  // 3) ContainerEditSession::hasExternalSubtreeDiverged, hasWorkingTreeChanges, setItemTeleportDestination
+  Item *live_bp = tile->getItem(2);
+  tile->addContainerItem(*live_bp, make(1387)); // child 0: teleport inside backpack
+  ContainerEditSession sess;
+  require(sess.open(map, p, bp_id, &store) &&
+              !sess.hasExternalSubtreeDiverged(map) &&
+              !sess.hasWorkingTreeChanges(),
+          "Freshly opened container session must report no external divergence and no working changes");
+
+  const Position dest{12, 12, 7};
+  require(sess.setItemTeleportDestination({0u}, dest) &&
+              sess.hasWorkingTreeChanges() &&
+              !sess.hasExternalSubtreeDiverged(map) &&
+              sess.getItemAt({0u})->getTeleportDestination() != nullptr &&
+              *sess.getItemAt({0u})->getTeleportDestination() == dest &&
+              sess.getItemAt({0u})->getActionId() == 0u,
+          "setItemTeleportDestination must patch only teleport_dest and mark working tree changed");
+
+  tile->addContainerItem(*live_bp, make(2376));
+  require(sess.hasExternalSubtreeDiverged(map),
+          "hasExternalSubtreeDiverged must detect external child addition");
+  require(sess.open(map, p, bp_id, &store) && !sess.hasExternalSubtreeDiverged(map),
+          "Re-opening resets snapshot to latest live container");
+
+  live_bp->mutableContainerItems()[1]->setActionId(444);
+  require(sess.hasExternalSubtreeDiverged(map),
+          "hasExternalSubtreeDiverged must detect external child attribute edit");
+  require(sess.open(map, p, bp_id, &store) && !sess.hasExternalSubtreeDiverged(map),
+          "Re-opening resets snapshot after external edit");
+
+  live_bp->mutableContainerItems().pop_back();
+  require(sess.hasExternalSubtreeDiverged(map),
+          "hasExternalSubtreeDiverged must detect external child removal");
+}
+
 } // namespace
 
 int main() {
@@ -348,6 +478,7 @@ int main() {
     testEntityBrushResolver();
     testSubtreeUidExclusionAndSessionSnapshotIds();
     testTextLengthTierAndUnifiedNpcRadius();
+    testWaveR3ServicesRegressions();
     std::cout << "EntityBrushResolverTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

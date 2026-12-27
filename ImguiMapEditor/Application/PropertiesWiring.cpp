@@ -19,16 +19,12 @@
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
-#include "Services/Properties/PropertyApplier.h"
-#include "Services/Properties/PropertyPlanner.h"
-#include "Services/Properties/TileActionService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
-#include <format>
 #include <optional>
 #include <string>
 
@@ -37,6 +33,15 @@ namespace MapEditor {
 namespace {
 
 using namespace Services::Properties;
+
+[[nodiscard]] Services::ClientDataService *
+resolveClientData(const PropertiesWiring::Context &ctx,
+                  const AppLogic::EditorSession *session) noexcept {
+  if (ctx.version_manager && ctx.version_manager->getClientData()) {
+    return ctx.version_manager->getClientData();
+  }
+  return session ? session->getClientData() : nullptr;
+}
 
 [[nodiscard]] const Brushes::BrushRegistry *
 resolveBrushRegistry(const PropertiesWiring::Context &ctx) noexcept {
@@ -65,8 +70,9 @@ void PropertiesWiring::selectRawBrush(const Context &ctx, uint16_t server_id) {
     if (ctx.palette_window_manager) {
       ctx.palette_window_manager->jumpToBrush("", "", raw);
     }
-    const auto *cd =
-        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+    const auto *active =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    const auto *cd = resolveClientData(ctx, active);
     const auto meta = UI::resolveBrushDisplayMeta(raw, reg, cd);
     const std::string label =
         meta.displayName.empty() ? raw->getName() : meta.displayName;
@@ -83,8 +89,6 @@ bool PropertiesWiring::openEntityProperties(const Context &ctx,
   if (!session || !session->getMap()) {
     return false;
   }
-  auto *cd = ctx.version_manager ? ctx.version_manager->getClientData()
-                                 : session->getClientData();
   return ctx.dialogs->entity_properties_controller.openForTarget(
       target,
       Presentation::EntityPropertiesController::OpenContext{
@@ -92,7 +96,7 @@ bool PropertiesWiring::openEntityProperties(const Context &ctx,
           .confirm_dialog = &ctx.dialogs->properties_confirm,
           .find_item_dialog = &ctx.dialogs->find_item,
           .map = session->getMap(),
-          .client_data = cd,
+          .client_data = resolveClientData(ctx, session),
           .brushes = resolveBrushRegistry(ctx),
           .uniqueness_index = &session->getUniquenessIndex(),
           .session_id = session->getID(),
@@ -108,6 +112,7 @@ void PropertiesWiring::cancelAll(DialogContainer *dialogs) noexcept {
   dialogs->entity_properties_controller.cancel(
       &dialogs->entity_properties, &dialogs->properties_confirm,
       &dialogs->find_item);
+  dialogs->browse_tile_controller.cancel(&dialogs->browse_tile_confirm);
   dialogs->browse_field_controller.cancel(&dialogs->browse_field);
   dialogs->map_properties_controller.cancel(&dialogs->map_properties);
   dialogs->bulk_spawn_controller.cancel(&dialogs->bulk_spawn_value);
@@ -121,6 +126,8 @@ void PropertiesWiring::cancelForSession(DialogContainer *dialogs,
   dialogs->entity_properties_controller.cancelIfSession(
       session_id, &dialogs->entity_properties, &dialogs->properties_confirm,
       &dialogs->find_item);
+  dialogs->browse_tile_controller.cancelIfSession(
+      session_id, &dialogs->browse_tile_confirm);
   dialogs->browse_field_controller.cancelIfSession(session_id,
                                                    &dialogs->browse_field);
   dialogs->map_properties_controller.cancelIfSession(session_id,
@@ -132,93 +139,6 @@ void PropertiesWiring::cancelForSession(DialogContainer *dialogs,
 }
 
 void PropertiesWiring::wire(const Context &ctx) {
-  if (ctx.browse_tile) {
-    ctx.browse_tile->setBrushRegistry(resolveBrushRegistry(ctx));
-    ctx.browse_tile->setBrushController(ctx.brush_controller);
-    ctx.browse_tile->setAppSettings(ctx.app_settings);
-    ctx.browse_tile->setViewSettings(ctx.view_settings);
-    if (ctx.selection_settings) {
-      ctx.browse_tile->setSelectionSettings(ctx.selection_settings);
-    }
-    ctx.browse_tile->setCallbacks(UI::BrowseTileWindow::Callbacks{
-        .on_open_properties =
-            [ctx](const PropertyTarget &target) {
-              (void)openEntityProperties(ctx, target);
-            },
-        .on_jump_to_pos =
-            [mp = ctx.map_panel](const Domain::Position &pos) {
-              if (mp) mp->centerOnTile(pos);
-            },
-        .on_pick_teleport_on_map =
-            [ctx](const PropertyTarget &target) {
-              if (openEntityProperties(ctx, target) && ctx.dialogs) {
-                ctx.dialogs->entity_properties_controller
-                    .startTeleportPicking();
-              }
-            },
-        .on_open_container_add =
-            [ctx](const Domain::Position &pos, uint64_t container_instance_id) {
-              if (!ctx.dialogs || !ctx.tab_manager) return;
-              auto *session = ctx.tab_manager->getActiveSession();
-              if (!session || !session->getMap()) return;
-              ctx.dialogs->entity_properties_controller
-                  .requestDirectContainerItemPick(
-                      {.session_id = session->getID(),
-                       .pos = pos,
-                       .container_instance_id = container_instance_id},
-                      &ctx.dialogs->find_item, ctx.app_settings);
-            },
-        .on_rotate_item =
-            [ctx](const Domain::Position &pos, uint64_t instance_id) -> bool {
-              auto *session = ctx.tab_manager
-                                  ? ctx.tab_manager->getActiveSession()
-                                  : nullptr;
-              if (!session || !session->getMap()) return false;
-              const auto *cd = session->getClientData();
-              const auto *store =
-                  cd ? &cd->getItemDefinitionStore() : nullptr;
-              const PropertyTarget tgt{PropertyTargetKind::Item, pos,
-                                       instance_id, {}};
-              const auto plan = TileActionService::planItemRotate(
-                  *session->getMap(), tgt, store);
-              return TileActionService::applyItemRotate(*session, *session,
-                                                        plan)
-                  .applied;
-            },
-        .on_switch_door =
-            [ctx](const Domain::Position &pos, uint64_t instance_id) -> bool {
-              auto *session = ctx.tab_manager
-                                  ? ctx.tab_manager->getActiveSession()
-                                  : nullptr;
-              if (!session || !session->getMap()) return false;
-              const PropertyTarget tgt{PropertyTargetKind::Item, pos,
-                                       instance_id, {}};
-              const auto plan = TileActionService::planDoorSwitch(
-                  *session->getMap(), tgt, resolveBrushRegistry(ctx),
-                  session->getClientData());
-              return TileActionService::applyDoorSwitch(*session, *session,
-                                                        plan)
-                  .applied;
-            },
-        .on_select_raw =
-            [ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
-        .on_context_action =
-            [ctx](const UI::MapContextAction &action) -> bool {
-              auto *session = ctx.tab_manager
-                                  ? ctx.tab_manager->getActiveSession()
-                                  : nullptr;
-              if (!session) return false;
-              return Presentation::MapContextActionDispatcher::dispatch(
-                  action, buildContextMenuDispatchContext(ctx, *session));
-            },
-        .on_notify =
-            [](Core::NotificationLevel level, std::string_view msg) {
-              Presentation::showNotification(Presentation::mapToToastType(level),
-                                             msg);
-            },
-    });
-  }
-
   if (ctx.input_controller) {
     ctx.input_controller->setAppSettings(ctx.app_settings);
     ctx.input_controller->setOpenPropertyTargetCallback(
@@ -288,8 +208,7 @@ Core::TeleportPreviewProvider PropertiesWiring::buildTeleportPreviewProvider(
   const Domain::ChunkedMap *map = active->getMap();
   const uint64_t session_id = active->getID();
   const Services::ClientDataService *client_data =
-      ctx.version_manager ? ctx.version_manager->getClientData()
-                          : active->getClientData();
+      resolveClientData(ctx, active);
   const Services::ViewSettings *view_settings = ctx.view_settings;
   const Rendering::AnimationTicks ticks =
       ctx.anim_ticks ? *ctx.anim_ticks : Rendering::AnimationTicks{};
@@ -340,8 +259,7 @@ PropertiesWiring::buildEntityProcessContext(const Context &ctx,
       .find_item_dialog = ctx.dialogs ? &ctx.dialogs->find_item : nullptr,
       .document = active,
       .history = active,
-      .client_data =
-          ctx.version_manager ? ctx.version_manager->getClientData() : nullptr,
+      .client_data = resolveClientData(ctx, active),
       .sprite_manager = ctx.version_manager
                             ? ctx.version_manager->getSpriteManager()
                             : nullptr,
@@ -375,9 +293,7 @@ PropertiesWiring::buildContextMenuDispatchContext(
       .paste = &active,
       .session_id = active.getID(),
       .clipboard = ctx.clipboard,
-      .client_data =
-          ctx.version_manager ? ctx.version_manager->getClientData()
-                              : active.getClientData(),
+      .client_data = resolveClientData(ctx, &active),
       .view_settings = ctx.view_settings,
       .uniqueness_index = &active.getUniquenessIndex(),
       .brush_controller = ctx.brush_controller,
@@ -419,6 +335,72 @@ PropertiesWiring::buildContextMenuDispatchContext(
   };
 }
 
+void PropertiesWiring::processBrowseTileFrame(const Context &ctx,
+                                              AppLogic::EditorSession *active) {
+  if (!ctx.dialogs || !ctx.browse_tile) {
+    return;
+  }
+  ctx.dialogs->browse_tile_controller.processFrame(
+      Presentation::BrowseTileController::ProcessContext{
+          .window = ctx.browse_tile,
+          .confirm_dialog = &ctx.dialogs->browse_tile_confirm,
+          .document = active,
+          .history = active,
+          .client_data = resolveClientData(ctx, active),
+          .sprite_manager = ctx.version_manager
+                                ? ctx.version_manager->getSpriteManager()
+                                : nullptr,
+          .technical_items = ctx.technical_items,
+          .brushes = resolveBrushRegistry(ctx),
+          .mutable_brushes = resolveMutableBrushRegistry(ctx),
+          .brush_controller = ctx.brush_controller,
+          .app_settings = ctx.app_settings,
+          .view_settings = ctx.view_settings,
+          .selection_settings =
+              active ? active->getSelectionSettings() : ctx.selection_settings,
+          .uniqueness_index = active ? &active->getUniquenessIndex() : nullptr,
+          .active_session_id = active ? active->getID() : 0u,
+          .p_visible =
+              ctx.view_settings ? &ctx.view_settings->show_browse_tile : nullptr,
+          .on_open_properties =
+              [ctx](const PropertyTarget &target) {
+                (void)openEntityProperties(ctx, target);
+              },
+          .on_jump_to_pos =
+              [mp = ctx.map_panel](const Domain::Position &pos) {
+                if (mp) mp->centerOnTile(pos);
+              },
+          .on_pick_teleport_on_map =
+              [ctx](const PropertyTarget &target) {
+                if (openEntityProperties(ctx, target) && ctx.dialogs) {
+                  ctx.dialogs->entity_properties_controller
+                      .startTeleportPicking();
+                }
+              },
+          .on_open_container_add =
+              [ctx](const Domain::Position &pos,
+                    uint64_t container_instance_id) {
+                if (!ctx.dialogs || !ctx.tab_manager) return;
+                auto *session = ctx.tab_manager->getActiveSession();
+                if (!session || !session->getMap()) return;
+                ctx.dialogs->entity_properties_controller
+                    .requestDirectContainerItemPick(
+                        {.session_id = session->getID(),
+                         .pos = pos,
+                         .container_instance_id = container_instance_id},
+                        &ctx.dialogs->find_item, ctx.app_settings);
+              },
+          .on_select_raw = [ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
+          .on_context_action =
+              [ctx, active](const UI::MapContextAction &action) -> bool {
+                if (!active) return false;
+                return Presentation::MapContextActionDispatcher::dispatch(
+                    action, buildContextMenuDispatchContext(ctx, *active));
+              },
+          .show_notifications = true,
+      });
+}
+
 void PropertiesWiring::processDialogsFrame(const Context &ctx,
                                            AppLogic::EditorSession *active) {
   if (!ctx.dialogs) {
@@ -447,16 +429,13 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
           .dialog = &ctx.dialogs->browse_field,
           .document = active,
           .history = active,
-          .client_data = ctx.version_manager
-                             ? ctx.version_manager->getClientData()
-                             : (active ? active->getClientData() : nullptr),
+          .client_data = resolveClientData(ctx, active),
           .sprite_manager = ctx.version_manager
                                 ? ctx.version_manager->getSpriteManager()
                                 : nullptr,
           .brushes = resolveBrushRegistry(ctx),
           .brush_controller = ctx.brush_controller,
           .technical_items = ctx.technical_items,
-          .uniqueness_index = active ? &active->getUniquenessIndex() : nullptr,
           .context_dispatch = dispatch_ctx ? &*dispatch_ctx : nullptr,
           .active_session_id = active ? active->getID() : 0u,
           .on_open_properties =

@@ -13,16 +13,29 @@ namespace MapEditor::Services::Properties {
 
 namespace {
 
-[[nodiscard]] bool isAncestorOrEqual(const ContainerPath &prefix,
-                                     const ContainerPath &path) noexcept {
-  return prefix.size() <= path.size() &&
-         std::equal(prefix.begin(), prefix.end(), path.begin());
-}
-
 [[nodiscard]] bool isStrictAncestor(const ContainerPath &prefix,
                                     const ContainerPath &path) noexcept {
   return prefix.size() < path.size() &&
          std::equal(prefix.begin(), prefix.end(), path.begin());
+}
+
+[[nodiscard]] bool
+hasSameSubtreeStateAndIds(const Domain::Item *a,
+                          const Domain::Item *b) noexcept {
+  if (a == b) return true;
+  if (!a || !b) return false;
+  if (a->getInstanceId() != b->getInstanceId() || !a->hasSameState(b)) {
+    return false;
+  }
+  const auto &ca = a->getContainerItems();
+  const auto &cb = b->getContainerItems();
+  if (ca.size() != cb.size()) return false;
+  for (size_t i = 0u; i < ca.size(); ++i) {
+    if (!hasSameSubtreeStateAndIds(ca[i].get(), cb[i].get())) {
+      return false;
+    }
+  }
+  return true;
 }
 
 [[nodiscard]] ContainerPath makeChildPath(const ContainerPath &parent,
@@ -61,7 +74,7 @@ void adjustPathForCrossMove(ContainerPath &path,
                             const ContainerPath &adjusted_dst_container,
                             size_t final_dst_idx,
                             const ContainerPath &new_moved_path) {
-  if (isAncestorOrEqual(old_moved_path, path)) {
+  if (ContainerEditSession::isAncestorOrEqual(old_moved_path, path)) {
     ContainerPath remapped = new_moved_path;
     remapped.insert(remapped.end(),
                     path.begin() + static_cast<std::ptrdiff_t>(old_moved_path.size()),
@@ -106,6 +119,12 @@ void collectOriginalInstanceIdsRecursive(const Domain::Item &item,
 }
 
 } // namespace
+
+bool ContainerEditSession::isAncestorOrEqual(
+    const ContainerPath &prefix, const ContainerPath &path) noexcept {
+  return prefix.size() <= path.size() &&
+         std::equal(prefix.begin(), prefix.end(), path.begin());
+}
 
 std::unique_ptr<Domain::Item>
 ContainerEditSession::cloneSubtreePreservingIds(const Domain::Item &source) {
@@ -165,6 +184,7 @@ bool ContainerEditSession::open(const Domain::ChunkedMap &map,
   tile_pos_ = pos;
   root_instance_id_ = root_instance_id;
   working_root_ = cloneSubtreePreservingIds(*live_root);
+  opened_snapshot_ = cloneSubtreePreservingIds(*live_root);
   collectOriginalInstanceIdsRecursive(*live_root, original_instance_ids_);
   std::ranges::sort(original_instance_ids_);
   original_instance_ids_.erase(
@@ -212,6 +232,7 @@ void ContainerEditSession::close() noexcept {
   tile_pos_ = {};
   root_instance_id_ = 0u;
   working_root_.reset();
+  opened_snapshot_.reset();
   original_instance_ids_.clear();
   open_containers_.clear();
   active_item_path_.clear();
@@ -509,11 +530,40 @@ bool ContainerEditSession::applyEditToItem(
   return PropertyPlanner::applyItemPlanToItem(*item, plan, store);
 }
 
+bool ContainerEditSession::setItemTeleportDestination(
+    const ContainerPath &item_path,
+    const std::optional<Domain::Position> &dest) {
+  Domain::Item *item = getMutableItemAt(item_path);
+  if (!item) return false;
+  if (dest.has_value()) {
+    item->setTeleportDestination(*dest);
+  } else {
+    item->clearTeleportDestination();
+  }
+  return true;
+}
+
 bool ContainerEditSession::hasChanges(const Domain::ChunkedMap &map) const {
   if (!working_root_ || root_instance_id_ == 0u) return false;
   const Domain::Item *live_root =
       PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
   return live_root != nullptr && !working_root_->hasSameState(live_root);
+}
+
+bool ContainerEditSession::hasExternalSubtreeDiverged(
+    const Domain::ChunkedMap &map) const {
+  if (!working_root_ || !opened_snapshot_ || root_instance_id_ == 0u) {
+    return false;
+  }
+  const Domain::Item *live_root =
+      PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
+  if (!live_root) return true;
+  return !hasSameSubtreeStateAndIds(live_root, opened_snapshot_.get());
+}
+
+bool ContainerEditSession::hasWorkingTreeChanges() const {
+  if (!working_root_ || !opened_snapshot_) return false;
+  return !hasSameSubtreeStateAndIds(working_root_.get(), opened_snapshot_.get());
 }
 
 std::unique_ptr<Domain::Item>

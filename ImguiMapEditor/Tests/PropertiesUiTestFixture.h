@@ -11,6 +11,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Selection/SelectionService.h"
 #include <cstdint>
 #include <imgui.h>
@@ -56,6 +57,9 @@ public:
     ++notify_calls_;
     ++epoch_;
     last_mutated_.assign(positions.begin(), positions.end());
+    if (uniqueness_index_ && uniqueness_index_->isBuilt() && !positions.empty()) {
+      uniqueness_index_->onTilesMutated(map_, positions);
+    }
   }
 
   MapEditor::Services::Selection::SelectionService &getSelectionService() override {
@@ -70,25 +74,49 @@ public:
   bool canUndo() const override { return history_.canUndo(); }
   bool canRedo() const override { return history_.canRedo(); }
   std::string undo() override {
-    ++epoch_;
-    return history_.undo(
-        &map_, client_ ? &client_->getItemDefinitionStore() : nullptr, &selection_);
+    std::vector<MapEditor::Domain::Position> affected;
+    std::string desc = history_.undo(
+        &map_, client_ ? &client_->getItemDefinitionStore() : nullptr,
+        &selection_, &affected);
+    if (!desc.empty()) {
+      ++epoch_;
+      if (uniqueness_index_ && uniqueness_index_->isBuilt() &&
+          !affected.empty()) {
+        uniqueness_index_->onTilesMutated(map_, affected);
+      }
+    }
+    return desc;
   }
   std::string redo() override {
-    ++epoch_;
-    return history_.redo(
-        &map_, client_ ? &client_->getItemDefinitionStore() : nullptr, &selection_);
+    std::vector<MapEditor::Domain::Position> affected;
+    std::string desc = history_.redo(
+        &map_, client_ ? &client_->getItemDefinitionStore() : nullptr,
+        &selection_, &affected);
+    if (!desc.empty()) {
+      ++epoch_;
+      if (uniqueness_index_ && uniqueness_index_->isBuilt() &&
+          !affected.empty()) {
+        uniqueness_index_->onTilesMutated(map_, affected);
+      }
+    }
+    return desc;
   }
   MapEditor::Domain::History::HistoryManager &getHistoryManager() override {
     return history_;
   }
 
+  void setUniquenessIndex(
+      MapEditor::Services::Properties::PropertyUniquenessIndex *index) noexcept {
+    uniqueness_index_ = index;
+  }
   bool isModified() const noexcept { return modified_; }
   void bumpEpoch() noexcept { ++epoch_; }
 
 private:
   MapEditor::Domain::ChunkedMap &map_;
   MapEditor::Services::ClientDataService *client_ = nullptr;
+  MapEditor::Services::Properties::PropertyUniquenessIndex *uniqueness_index_ =
+      nullptr;
   MapEditor::Services::Selection::SelectionService selection_;
   MapEditor::Domain::History::HistoryManager history_;
   bool modified_ = false;

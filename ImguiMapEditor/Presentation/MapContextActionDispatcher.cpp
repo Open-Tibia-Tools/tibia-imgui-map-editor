@@ -124,18 +124,9 @@ bool dispatchSwitchDoor(const SwitchDoorAction &act,
   };
   const auto plan = TileActionService::planDoorSwitch(
       map, target, registry, cd, prefer_locked);
-  PropertyApplyResult res{};
-  if (ctx.document->getBrushSystem() != nullptr) {
-    res = TileActionService::applyDoorSwitch(*ctx.document, *ctx.history, plan);
-  } else {
-    res = TileActionService::applyDoorSwitch(
-        map, &ctx.history->getHistoryManager(),
-        &ctx.history->getSelectionService(), plan, ctx.brush_registry,
-        resolveItemStore(ctx));
-    if (res.applied && !res.mutated_positions.empty()) {
-      ctx.document->notifyTilesMutated(res.mutated_positions);
-    }
-  }
+  const auto res = TileActionService::applyDoorSwitch(
+      *ctx.document, *ctx.history, plan, ctx.brush_registry,
+      resolveItemStore(ctx));
   if (!res.applied && ctx.show_notifications) {
     showWarning("Item is not a door", 2500);
   }

@@ -599,18 +599,21 @@ inline void runAll() {
     Services::AppSettings app_settings;
     Services::ViewSettings view_settings;
     BrowseTileWindow bt;
-    bt.setMap(&map, &fx.cd, nullptr);
-    bt.setSession(&doc, &doc);
-    bt.setSelection(&doc.getSelectionService());
-    bt.setBrushRegistry(&reg);
-    bt.setAppSettings(&app_settings);
-    bt.setViewSettings(&view_settings);
     bool vis = true;
     auto checkCta = [&](const char *what) {
       runImGuiFrame([&]() {
         ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(620.0f, 480.0f), ImGuiCond_Always);
-        bt.render(&vis);
+        (void)bt.render({.session_id = 1u,
+                         .map = &map,
+                         .selection = &doc.getSelectionService(),
+                         .client_data = &fx.cd,
+                         .brushes = &reg,
+                         .app_settings = &app_settings,
+                         .view_settings = &view_settings,
+                         .map_mutation_epoch = doc.getMapMutationEpoch(),
+                         .has_session = true},
+                        &vis);
       });
       require(std::string_view(bt.resolveInspectorCtaLabel()) == "Properties",
               std::string("Wave2: Tile Properties header CTA must be 'Properties' for ") +

@@ -1,19 +1,14 @@
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 
-#include "Core/IMapDocumentView.h"
-#include "Core/ISessionHistoryView.h"
 #include "Core/ISessionUiState.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
-#include "Domain/Item.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTargetResolver.h"
-#include "Services/Properties/PropertyUniquenessIndex.h"
-#include "Services/Properties/TileActionService.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -21,7 +16,6 @@
 #include <cmath>
 #include <imgui.h>
 #include <utility>
-#include <variant>
 
 namespace MapEditor::UI {
 
@@ -52,7 +46,6 @@ BrowseTileWindow::~BrowseTileWindow() = default;
 
 void BrowseTileWindow::resetInspectorState() noexcept {
   current_pos_ = {-1, -1, -1};
-  current_tile_ = nullptr;
   selected_target_ = {};
   pending_select_instance_id_ = 0u;
   last_selection_revision_ = 0u;
@@ -60,37 +53,17 @@ void BrowseTileWindow::resetInspectorState() noexcept {
   stack_view_.reset(0u);
 }
 
-void BrowseTileWindow::absorbSelectionRevision() noexcept {
-  if (selection_) {
-    last_selection_revision_ = selection_->getRevision();
-  }
+void BrowseTileWindow::reset() noexcept {
+  resetInspectorState();
+  last_session_id_ = 0u;
+  last_map_key_ = 0u;
 }
 
-void BrowseTileWindow::setMap(Domain::ChunkedMap *map,
-                              Services::ClientDataService *client_data,
-                              Services::SpriteManager *sprite_manager) {
-  const bool map_changed = (map_ != map);
-  map_ = map;
-  client_data_ = client_data;
-  sprite_manager_ = sprite_manager;
-  if (!map || map_changed) {
-    resetInspectorState();
-    if (!map) {
-      selection_ = nullptr;
-      document_ = nullptr;
-      history_ = nullptr;
-      uniqueness_index_ = nullptr;
-    }
+void BrowseTileWindow::absorbSelectionRevision(
+    const Services::Selection::SelectionService *selection) noexcept {
+  if (selection) {
+    last_selection_revision_ = selection->getRevision();
   }
-}
-
-void BrowseTileWindow::setSelection(
-    const Services::Selection::SelectionService *selection) {
-  if (selection_ == selection) {
-    return;
-  }
-  selection_ = selection;
-  last_selection_revision_ = 0u;
 }
 
 void BrowseTileWindow::saveState(Core::ISessionUiState &ui_state) {
@@ -111,92 +84,72 @@ const char *BrowseTileWindow::resolveInspectorCtaLabel() const noexcept {
   return "Properties";
 }
 
-std::optional<size_t>
-BrowseTileWindow::findSelectedItemStackIndex() const noexcept {
-  if (!current_tile_ || selected_target_.kind != PropertyTargetKind::Item) {
-    return std::nullopt;
-  }
-  const auto &items = current_tile_->getItems();
-  for (size_t i = 0; i < items.size(); ++i) {
-    if (items[i] && items[i]->getInstanceId() == selected_target_.instance_id) {
-      return i;
-    }
-  }
-  return std::nullopt;
-}
-
 BrowseTile::TileEntityInspector::Context
-BrowseTileWindow::buildInspectorContext() const {
+BrowseTileWindow::buildInspectorContext(const RenderContext &ctx,
+                                        const Domain::Tile *tile) const noexcept {
   return BrowseTile::TileEntityInspector::Context{
-      .map = map_,
-      .tile = current_tile_,
+      .map = ctx.map,
+      .tile = tile,
       .tile_pos = current_pos_,
-      .document = document_,
-      .history = history_,
-      .client_data = client_data_,
-      .sprite_manager = sprite_manager_,
-      .technical_items = technical_items_,
-      .brushes = brushes_,
-      .brush_controller = brush_controller_,
-      .app_settings = app_settings_,
-      .uniqueness_index = uniqueness_index_,
-      .max_spawn_radius = max_spawn_radius_,
-      .on_open_properties = callbacks_.on_open_properties,
-      .on_jump_to_pos = callbacks_.on_jump_to_pos,
-      .on_pick_teleport_on_map = callbacks_.on_pick_teleport_on_map,
-      .on_open_container_add = callbacks_.on_open_container_add,
-      .on_context_action = callbacks_.on_context_action,
-      .on_notify = callbacks_.on_notify,
+      .client_data = ctx.client_data,
+      .sprite_manager = ctx.sprite_manager,
+      .technical_items = ctx.technical_items,
+      .brushes = ctx.brushes,
+      .brush_controller = ctx.brush_controller,
+      .app_settings = ctx.app_settings,
+      .max_spawn_radius = ctx.max_spawn_radius,
+      .map_mutation_epoch = ctx.map_mutation_epoch,
+      .can_pick_teleport = ctx.can_pick_teleport,
+      .can_add_container_item = ctx.can_add_container_item,
   };
 }
 
 BrowseTile::ChromeRenderContext
-BrowseTileWindow::buildChromeContext() const noexcept {
+BrowseTileWindow::buildChromeContext(const RenderContext &ctx,
+                                     const Domain::Tile *tile) const noexcept {
   return BrowseTile::ChromeRenderContext{
-      .map = map_,
-      .tile = current_tile_,
+      .map = ctx.map,
+      .tile = tile,
       .tile_pos = current_pos_,
-      .client_data = client_data_,
-      .sprite_manager = sprite_manager_,
-      .technical_items = technical_items_,
-      .has_session = (map_ != nullptr && document_ != nullptr &&
-                      history_ != nullptr),
+      .client_data = ctx.client_data,
+      .sprite_manager = ctx.sprite_manager,
+      .technical_items = ctx.technical_items,
+      .has_session = ctx.has_session,
   };
 }
 
-void BrowseTileWindow::refreshFromSelection() {
-  if (!selection_ || !map_ || selection_->getUniqueTileCount() != 1u) {
-    if (current_tile_ != nullptr || selected_target_.isValid() ||
-        current_pos_.isValid()) {
+const Domain::Tile *
+BrowseTileWindow::refreshFromSelection(const RenderContext &ctx) {
+  if (!ctx.selection || !ctx.map || ctx.selection->getUniqueTileCount() != 1u) {
+    if (selected_target_.isValid() || current_pos_.isValid()) {
       resetInspectorState();
     }
-    return;
+    return nullptr;
   }
 
-  const auto first_pos = selection_->getFirstPosition();
+  const auto first_pos = ctx.selection->getFirstPosition();
   if (!first_pos.has_value()) {
     resetInspectorState();
-    return;
+    return nullptr;
   }
 
-  const bool pos_changed =
-      (*first_pos != current_pos_) || (current_tile_ == nullptr);
-  const uint64_t sel_rev = selection_->getRevision();
+  const bool pos_changed = (*first_pos != current_pos_);
+  const uint64_t sel_rev = ctx.selection->getRevision();
   const bool selection_changed = (sel_rev != last_selection_revision_);
   last_selection_revision_ = sel_rev;
 
   current_pos_ = *first_pos;
-  current_tile_ = map_->getTile(current_pos_);
-  if (!current_tile_) {
+  const Domain::Tile *tile = ctx.map->getTile(current_pos_);
+  if (!tile) {
     resetInspectorState();
-    return;
+    return nullptr;
   }
 
-  const bool pixel_perfect =
-      selection_settings_ != nullptr && selection_settings_->use_pixel_perfect;
+  const bool pixel_perfect = ctx.selection_settings != nullptr &&
+                             ctx.selection_settings->use_pixel_perfect;
   const TargetResolveOptions resolve_opts =
-      TargetResolveOptions::fromViewSettings(view_settings_, pixel_perfect,
-                                             resolveStore(client_data_));
+      TargetResolveOptions::fromViewSettings(ctx.view_settings, pixel_perfect,
+                                             resolveStore(ctx.client_data));
 
   if (pos_changed || selection_changed) {
     selected_target_ = {};
@@ -204,7 +157,7 @@ void BrowseTileWindow::refreshFromSelection() {
 
   if (pending_select_instance_id_ != 0u) {
     PropertyTarget resolved = PropertyTargetResolver::resolveByInstanceId(
-        *map_, current_pos_, pending_select_instance_id_);
+        *ctx.map, current_pos_, pending_select_instance_id_);
     pending_select_instance_id_ = 0u;
     if (resolved.isValid()) {
       if (resolved.isNestedContainerItem()) {
@@ -216,236 +169,66 @@ void BrowseTileWindow::refreshFromSelection() {
   }
 
   if (!selected_target_.isValid() || selected_target_.pos != current_pos_ ||
-      !PropertyPlanner::isTargetAlive(*map_, selected_target_)) {
+      !PropertyPlanner::isTargetAlive(*ctx.map, selected_target_)) {
     selected_target_ = PropertyTargetResolver::resolveForTileOpen(
-        *map_, selection_, current_pos_, resolve_opts);
+        *ctx.map, ctx.selection, current_pos_, resolve_opts);
   }
 
-  inspector_.sync(selected_target_, buildInspectorContext(),
+  inspector_.sync(selected_target_, buildInspectorContext(ctx, tile),
                   pos_changed || selection_changed);
+  return tile;
 }
 
-PropertyTarget BrowseTileWindow::computeSurvivingTargetAfterDelete(
-    const PropertyTarget &deleted) const noexcept {
-  if (!current_tile_ || !deleted.isValid()) return {};
-  const auto &items = current_tile_->getItems();
-  auto makeItem = [&](const Domain::Item *it) -> PropertyTarget {
-    return it ? PropertyTarget{PropertyTargetKind::Item, current_pos_,
-                               it->getInstanceId(), {}}
-              : PropertyTarget{};
-  };
-  auto pickFallback = [&](bool skip_gnd, bool skip_cr,
-                          bool skip_sp) -> PropertyTarget {
-    for (size_t i = items.size(); i > 0u; --i) {
-      if (items[i - 1u] &&
-          (deleted.kind != PropertyTargetKind::Item ||
-           items[i - 1u]->getInstanceId() != deleted.instance_id)) {
-        return makeItem(items[i - 1u].get());
-      }
-    }
-    if (!skip_gnd && current_tile_->getGround()) {
-      return makeItem(current_tile_->getGround());
-    }
-    if (!skip_cr && current_tile_->getCreature()) {
-      return {PropertyTargetKind::Creature, current_pos_,
-              current_tile_->getCreature()->getInstanceId(), {}};
-    }
-    if (!skip_sp && current_tile_->getSpawn()) {
-      return {PropertyTargetKind::Spawn, current_pos_,
-              current_tile_->getSpawn()->getInstanceId(), {}};
-    }
-    return {};
-  };
-
-  if (deleted.kind == PropertyTargetKind::Item) {
-    if (current_tile_->getGround() &&
-        current_tile_->getGround()->getInstanceId() == deleted.instance_id) {
-      return pickFallback(true, false, false);
-    }
-    for (size_t i = 0; i < items.size(); ++i) {
-      if (items[i] && items[i]->getInstanceId() == deleted.instance_id) {
-        if (i + 1u < items.size() && items[i + 1u]) {
-          return makeItem(items[i + 1u].get());
-        }
-        if (i > 0u && items[i - 1u]) return makeItem(items[i - 1u].get());
-        return pickFallback(false, false, false);
-      }
-    }
-  } else if (deleted.kind == PropertyTargetKind::Creature) {
-    return pickFallback(false, true, false);
-  } else if (deleted.kind == PropertyTargetKind::Spawn) {
-    return pickFallback(false, false, true);
+const Domain::Tile *
+BrowseTileWindow::refetchLiveTileForInspector(const RenderContext &ctx) {
+  if (!ctx.map || !current_pos_.isValid()) {
+    resetInspectorState();
+    return nullptr;
   }
-  return {};
+  const Domain::Tile *live_tile = ctx.map->getTile(current_pos_);
+  if (!live_tile) {
+    resetInspectorState();
+    return nullptr;
+  }
+  if (!selected_target_.isValid() || selected_target_.pos != current_pos_ ||
+      !PropertyPlanner::isTargetAlive(*ctx.map, selected_target_)) {
+    return refreshFromSelection(ctx);
+  }
+  inspector_.sync(selected_target_, buildInspectorContext(ctx, live_tile),
+                  false);
+  return live_tile;
 }
 
-void BrowseTileWindow::deleteTarget(const PropertyTarget &target) {
-  if (!map_ || !document_ || !history_ || !target.isValid()) return;
-  const PropertyTarget survivor =
-      (target == selected_target_) ? computeSurvivingTargetAfterDelete(target)
-                                   : selected_target_;
-  const auto plan = TileActionService::planTileEntityDelete(*map_, target);
-  const auto res =
-      TileActionService::applyTileEntityDelete(*document_, *history_, plan);
-  if (!res.applied) return;
-
-  if (uniqueness_index_ && uniqueness_index_->isBuilt() &&
-      !res.mutated_positions.empty()) {
-    uniqueness_index_->onTilesMutated(*map_, res.mutated_positions);
-  }
-  absorbSelectionRevision();
-  if (target == selected_target_) {
-    selected_target_ = survivor;
-  }
-  current_tile_ = map_->getTile(current_pos_);
-  if (!current_tile_ || !selection_ || selection_->getUniqueTileCount() != 1u) {
-    refreshFromSelection();
-  } else {
-    inspector_.sync(selected_target_, buildInspectorContext(), true);
-  }
-}
-
-void BrowseTileWindow::handleStackAction(
+void BrowseTileWindow::handleLocalStackSelection(
+    const RenderContext &ctx, const Domain::Tile *tile,
     const Properties::TileStackAction &action) {
-  if (!action.hasAction() || !map_ || !current_tile_) return;
-
-  const auto selectTarget = [&](const PropertyTarget &tgt) {
-    if (!tgt.isValid()) return;
-    selected_target_ = tgt;
-    inspector_.sync(selected_target_, buildInspectorContext(), true);
-  };
-  const auto resolveItemId = [&]() noexcept -> uint64_t {
-    return action.item_instance_id != 0u ? action.item_instance_id
-                                         : selected_target_.instance_id;
-  };
-  const PropertyTarget item_target{PropertyTargetKind::Item, current_pos_,
-                                   action.item_instance_id, {}};
-  const auto makeEntityTarget = [&](PropertyTargetKind kind) -> PropertyTarget {
-    uint64_t id = action.item_instance_id;
-    if (id == 0u) {
-      if (kind == PropertyTargetKind::Creature && current_tile_->getCreature()) {
-        id = current_tile_->getCreature()->getInstanceId();
-      } else if (kind == PropertyTargetKind::Spawn && current_tile_->getSpawn()) {
-        id = current_tile_->getSpawn()->getInstanceId();
-      }
+  if (!tile) return;
+  PropertyTarget next{};
+  if (action.kind == Properties::TileStackActionKind::SelectItem) {
+    if (action.item_instance_id != 0u) {
+      next = PropertyTarget{PropertyTargetKind::Item, current_pos_,
+                            action.item_instance_id, {}};
     }
-    return id != 0u ? PropertyTarget{kind, current_pos_, id, {}}
-                    : PropertyTarget{};
-  };
-  const Domain::ItemDefinitionStore *store = resolveStore(client_data_);
-  auto applyStackMove = [&](uint64_t id, size_t dst_idx) {
-    if (!document_ || !history_ || id == 0u) return;
-    const auto plan = TileActionService::planTileStackMove(
-        *map_, current_pos_, id, dst_idx);
-    if (TileActionService::applyTileStackMove(*document_, *history_, plan)
-            .applied) {
-      absorbSelectionRevision();
-      selectTarget({PropertyTargetKind::Item, current_pos_, id, {}});
+  } else if (action.kind == Properties::TileStackActionKind::SelectCreature) {
+    const uint64_t id =
+        action.item_instance_id != 0u
+            ? action.item_instance_id
+            : (tile->getCreature() ? tile->getCreature()->getInstanceId() : 0u);
+    if (id != 0u) {
+      next = PropertyTarget{PropertyTargetKind::Creature, current_pos_, id, {}};
     }
-  };
-
-  switch (action.kind) {
-  case Properties::TileStackActionKind::None:
-    return;
-  case Properties::TileStackActionKind::SelectItem:
-    selectTarget(item_target);
-    return;
-  case Properties::TileStackActionKind::SelectCreature:
-    selectTarget(makeEntityTarget(PropertyTargetKind::Creature));
-    return;
-  case Properties::TileStackActionKind::SelectSpawn:
-    selectTarget(makeEntityTarget(PropertyTargetKind::Spawn));
-    return;
-  case Properties::TileStackActionKind::OpenProperties: {
-    const PropertyTarget tgt =
-        action.item_instance_id != 0u ? item_target : selected_target_;
-    if (tgt.isValid() && callbacks_.on_open_properties) {
-      callbacks_.on_open_properties(tgt);
+  } else if (action.kind == Properties::TileStackActionKind::SelectSpawn) {
+    const uint64_t id =
+        action.item_instance_id != 0u
+            ? action.item_instance_id
+            : (tile->getSpawn() ? tile->getSpawn()->getInstanceId() : 0u);
+    if (id != 0u) {
+      next = PropertyTarget{PropertyTargetKind::Spawn, current_pos_, id, {}};
     }
-    return;
   }
-  case Properties::TileStackActionKind::OpenCreatureProperties:
-  case Properties::TileStackActionKind::OpenSpawnProperties: {
-    const auto kind =
-        action.kind == Properties::TileStackActionKind::OpenCreatureProperties
-            ? PropertyTargetKind::Creature
-            : PropertyTargetKind::Spawn;
-    if (const auto tgt = makeEntityTarget(kind);
-        tgt.isValid() && callbacks_.on_open_properties) {
-      selectTarget(tgt);
-      callbacks_.on_open_properties(tgt);
-    }
-    return;
-  }
-  case Properties::TileStackActionKind::MoveUp:
-  case Properties::TileStackActionKind::MoveDown: {
-    if (action.is_ground) return;
-    const auto idx = action.item_instance_id != 0u
-                         ? std::optional<size_t>(action.stack_index)
-                         : findSelectedItemStackIndex();
-    if (!idx) return;
-    const bool up = (action.kind == Properties::TileStackActionKind::MoveUp);
-    if (up && *idx > 0u) applyStackMove(resolveItemId(), *idx - 1u);
-    else if (!up && *idx + 1u < current_tile_->getItemCount()) {
-      applyStackMove(resolveItemId(), *idx + 1u);
-    }
-    return;
-  }
-  case Properties::TileStackActionKind::MoveItemToIndex:
-    if (!action.is_ground) {
-      applyStackMove(action.item_instance_id, action.target_stack_index);
-    }
-    return;
-  case Properties::TileStackActionKind::Rotate:
-  case Properties::TileStackActionKind::SwitchDoor: {
-    const uint64_t id = resolveItemId();
-    if (id == 0u) return;
-    const bool is_rot = (action.kind == Properties::TileStackActionKind::Rotate);
-    bool applied = false;
-    if (is_rot && callbacks_.on_rotate_item) {
-      applied = callbacks_.on_rotate_item(current_pos_, id);
-    } else if (!is_rot && callbacks_.on_switch_door) {
-      applied = callbacks_.on_switch_door(current_pos_, id);
-    } else if (document_ && history_) {
-      const PropertyTarget tgt{PropertyTargetKind::Item, current_pos_, id, {}};
-      applied = is_rot
-                    ? TileActionService::applyItemRotate(
-                          *document_, *history_,
-                          TileActionService::planItemRotate(*map_, tgt, store))
-                          .applied
-                    : TileActionService::applyDoorSwitch(
-                          *document_, *history_,
-                          TileActionService::planDoorSwitch(*map_, tgt,
-                                                            brushes_,
-                                                            client_data_))
-                          .applied;
-    }
-    if (applied) {
-      absorbSelectionRevision();
-      inspector_.sync(selected_target_, buildInspectorContext(), true);
-    }
-    return;
-  }
-  case Properties::TileStackActionKind::SelectRaw:
-    if (action.server_id > 0u && callbacks_.on_select_raw) {
-      callbacks_.on_select_raw(action.server_id);
-    }
-    return;
-  case Properties::TileStackActionKind::Delete:
-    deleteTarget(action.item_instance_id != 0u ? item_target : selected_target_);
-    return;
-  case Properties::TileStackActionKind::DeleteCreature:
-    deleteTarget(makeEntityTarget(PropertyTargetKind::Creature));
-    return;
-  case Properties::TileStackActionKind::DeleteSpawn:
-    deleteTarget(makeEntityTarget(PropertyTargetKind::Spawn));
-    return;
-  case Properties::TileStackActionKind::MapContext:
-    if (!std::holds_alternative<std::monostate>(action.context_action) &&
-        callbacks_.on_context_action) {
-      (void)callbacks_.on_context_action(action.context_action);
-    }
-    return;
+  if (next.isValid()) {
+    selected_target_ = next;
+    inspector_.sync(selected_target_, buildInspectorContext(ctx, tile), true);
   }
 }
 
@@ -460,7 +243,10 @@ void BrowseTileWindow::updateLayoutMode(float avail_w,
   }
 }
 
-void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h) {
+void BrowseTileWindow::renderStackPane(
+    const RenderContext &ctx, const Domain::Tile *tile, float width,
+    float height, float hdr_h,
+    const std::function<void(FrameAction &&)> &emit_action) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   const bool open = ImGui::BeginChild(
       "##BrowseTileStackPane", ImVec2(width, height), ImGuiChildFlags_None,
@@ -471,58 +257,74 @@ void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float body_h = std::max(40.0f, height - hdr_h);
     const size_t item_count =
-        current_tile_ ? ((current_tile_->hasGround() ? 1u : 0u) +
-                         current_tile_->getItemCount())
-                      : 0u;
-    const auto chrome_ctx = buildChromeContext();
+        tile ? ((tile->hasGround() ? 1u : 0u) + tile->getItemCount()) : 0u;
+    const auto chrome_ctx = buildChromeContext(ctx, tile);
     const auto hdr_res = Chrome::renderStackHeader(
         chrome_ctx,
         {.item_count = item_count,
          .can_delete = chrome_ctx.has_session && selected_target_.isValid()},
         width, hdr_h);
-    if (hdr_res.toggle_flag.has_value() && map_ && document_ && history_) {
-      const auto plan = TileActionService::planTileFlagToggle(
-          *map_, current_pos_, hdr_res.toggle_flag->flag,
-          hdr_res.toggle_flag->label);
-      (void)TileActionService::applyTileFlagToggle(*document_, *history_, plan);
+
+    bool header_mutated = false;
+    if (hdr_res.toggle_flag.has_value()) {
+      emit_action(FrameAction{.toggle_flag = hdr_res.toggle_flag});
+      header_mutated = true;
     }
-    if (hdr_res.delete_requested) {
-      deleteTarget(selected_target_);
+    if (hdr_res.delete_requested && selected_target_.isValid()) {
+      emit_action(FrameAction{.delete_target = selected_target_});
+      header_mutated = true;
     }
 
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
-    const Properties::TileStackRenderContext stack_ctx{
-        .map = map_,
-        .tile = current_tile_,
-        .tile_pos = current_pos_,
-        .client_data = client_data_,
-        .sprite_manager = sprite_manager_,
-        .brushes = brushes_,
-        .brush_controller = brush_controller_,
-        .technical_items = technical_items_,
-        .selected_target = selected_target_,
-    };
-    const Properties::TileStackViewOptions stack_opts{
-        .show_toolbar = false,
-        .selectable_entities = true,
-        .always_show_entities_section = false,
-        .enable_drag_reorder = true,
-        .external_selection = true,
-        .show_list_border = false,
-        .list_child_id = "##BrowseTileStackList",
-        .entities_child_id = "##BrowseTileEntities",
-    };
+    const Domain::Tile *live_tile =
+        header_mutated
+            ? ((ctx.map && current_pos_.isValid())
+                   ? ctx.map->getTile(current_pos_)
+                   : nullptr)
+            : tile;
+    if (live_tile) {
+      ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
+      const Properties::TileStackRenderContext stack_ctx{
+          .map = ctx.map,
+          .tile = live_tile,
+          .tile_pos = current_pos_,
+          .client_data = ctx.client_data,
+          .sprite_manager = ctx.sprite_manager,
+          .brushes = ctx.brushes,
+          .brush_controller = ctx.brush_controller,
+          .technical_items = ctx.technical_items,
+          .selected_target = selected_target_,
+      };
+      const Properties::TileStackViewOptions stack_opts{
+          .show_toolbar = false,
+          .selectable_entities = true,
+          .always_show_entities_section = false,
+          .enable_drag_reorder = true,
+          .external_selection = true,
+          .show_list_border = false,
+          .list_child_id = "##BrowseTileStackList",
+          .entities_child_id = "##BrowseTileEntities",
+      };
 
-    if (const auto act = stack_view_.render(stack_ctx, stack_opts, body_h);
-        act.hasAction()) {
-      handleStackAction(act);
+      if (const auto act = stack_view_.render(stack_ctx, stack_opts, body_h);
+          act.hasAction()) {
+        using Properties::TileStackActionKind;
+        if (act.kind == TileStackActionKind::SelectItem ||
+            act.kind == TileStackActionKind::SelectCreature ||
+            act.kind == TileStackActionKind::SelectSpawn) {
+          handleLocalStackSelection(ctx, live_tile, act);
+        } else {
+          emit_action(FrameAction{.stack_action = act});
+        }
+      }
     }
   }
   ImGui::EndChild();
 }
 
-void BrowseTileWindow::renderInspectorPane(float width, float height,
-                                           float hdr_h) {
+void BrowseTileWindow::renderInspectorPane(
+    const RenderContext &ctx, const Domain::Tile *tile, float width,
+    float height, float hdr_h,
+    const std::function<void(FrameAction &&)> &emit_action) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   const bool open = ImGui::BeginChild(
       "##BrowseTileInspectorPane", ImVec2(width, height), ImGuiChildFlags_None,
@@ -532,24 +334,26 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
   if (open) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float body_h = std::max(40.0f, height - hdr_h);
-    const auto chrome_ctx = buildChromeContext();
+    const auto chrome_ctx = buildChromeContext(ctx, tile);
 
     if (Chrome::renderInspectorHeader(
             chrome_ctx, selected_target_,
             {.can_open_properties =
-                 selected_target_.isValid() &&
-                 static_cast<bool>(callbacks_.on_open_properties),
+                 selected_target_.isValid() && ctx.can_open_properties,
              .cta_label = resolveInspectorCtaLabel()},
             width, hdr_h) &&
-        selected_target_.isValid() && callbacks_.on_open_properties) {
-      callbacks_.on_open_properties(selected_target_);
+        selected_target_.isValid() && ctx.can_open_properties) {
+      emit_action(FrameAction{.open_properties = selected_target_});
     }
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
     if (ImGui::BeginChild("##BrowseTilePropsScroll", ImVec2(width, body_h),
                           ImGuiChildFlags_AlwaysUseWindowPadding)) {
-      if (inspector_.render(selected_target_, buildInspectorContext())) {
-        absorbSelectionRevision();
+      if (auto insp_act =
+              inspector_.render(selected_target_,
+                                buildInspectorContext(ctx, tile));
+          insp_act.hasAction()) {
+        emit_action(FrameAction{.inspector_action = std::move(insp_act)});
       }
     }
     ImGui::EndChild();
@@ -557,10 +361,12 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
   ImGui::EndChild();
 }
 
-void BrowseTileWindow::render(bool *p_visible) {
+BrowseTileWindow::FrameAction
+BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
+  FrameAction returned_action{};
   if (p_visible) visible_ = *p_visible;
   bool *vis_ptr = p_visible ? p_visible : &visible_;
-  if (p_visible && !*p_visible) return;
+  if (p_visible && !*p_visible) return returned_action;
 
   if (focus_requested_) {
     ImGui::SetNextWindowFocus();
@@ -574,22 +380,50 @@ void BrowseTileWindow::render(bool *p_visible) {
   ImGui::PopStyleVar(1);
   if (!win_open) {
     ImGui::End();
-    return;
+    return returned_action;
   }
 
   {
     Typography::ScopedFont body_f(Typography::Role::Body);
     visible_ = *vis_ptr;
-    refreshFromSelection();
 
+    const uintptr_t map_key = reinterpret_cast<uintptr_t>(ctx.map);
+    if (!ctx.map) {
+      if (last_map_key_ != 0u || current_pos_.isValid() ||
+          selected_target_.isValid() || pending_select_instance_id_ != 0u) {
+        resetInspectorState();
+      }
+      last_map_key_ = 0u;
+      last_session_id_ = 0u;
+    } else if (last_map_key_ != 0u &&
+               (map_key != last_map_key_ ||
+                ctx.session_id != last_session_id_)) {
+      resetInspectorState();
+      last_map_key_ = map_key;
+      last_session_id_ = ctx.session_id;
+    } else {
+      last_map_key_ = map_key;
+      last_session_id_ = ctx.session_id;
+    }
+
+    const Domain::Tile *tile = refreshFromSelection(ctx);
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    if (!current_tile_) {
+    if (!tile) {
       const char *empty_msg = "Select a single tile to inspect";
       const ImVec2 sz = ImGui::CalcTextSize(empty_msg);
       ImGui::SetCursorPosX(std::max(8.0f, (avail.x - sz.x) * 0.5f));
       ImGui::SetCursorPosY(std::max(8.0f, (avail.y - sz.y) * 0.5f));
       ImGui::TextColored(SC::MutedText(), "%s", empty_msg);
     } else {
+      auto emitAction = [&](FrameAction &&act) {
+        if (!act.hasAction()) return;
+        if (ctx.on_action) {
+          ctx.on_action(act);
+        } else if (!returned_action.hasAction()) {
+          returned_action = std::move(act);
+        }
+      };
+
       const float frame_h = ImGui::GetFrameHeight();
       const float hdr_h = std::max(30.0f, frame_h + 7.0f);
       const float avail_w = std::max(180.0f, avail.x);
@@ -608,15 +442,19 @@ void BrowseTileWindow::render(bool *p_visible) {
             std::max(80.0f, avail_w - left_w - Chrome::kSplitterW);
 
         ImGui::SetCursorScreenPos(body_origin);
-        renderStackPane(left_w, body_h, hdr_h);
+        renderStackPane(ctx, tile, left_w, body_h, hdr_h, emitAction);
 
         Chrome::renderVerticalSplitter(
             ImVec2(body_origin.x + left_w, body_origin.y), body_h, avail_w,
             kMinSplitH, kMaxSplitH, split_ratio_h_);
 
-        ImGui::SetCursorScreenPos(
-            ImVec2(body_origin.x + left_w + Chrome::kSplitterW, body_origin.y));
-        renderInspectorPane(right_w, body_h, hdr_h);
+        if (const Domain::Tile *insp_tile = refetchLiveTileForInspector(ctx)) {
+          ImGui::SetCursorScreenPos(
+              ImVec2(body_origin.x + left_w + Chrome::kSplitterW,
+                     body_origin.y));
+          renderInspectorPane(ctx, insp_tile, right_w, body_h, hdr_h,
+                              emitAction);
+        }
       } else {
         const float min_top = std::min(120.0f, body_h * 0.40f);
         const float min_bot = std::min(140.0f, body_h * 0.45f);
@@ -628,28 +466,34 @@ void BrowseTileWindow::render(bool *p_visible) {
             std::max(80.0f, body_h - top_h - Chrome::kSplitterH);
 
         ImGui::SetCursorScreenPos(body_origin);
-        renderStackPane(avail_w, top_h, hdr_h);
+        renderStackPane(ctx, tile, avail_w, top_h, hdr_h, emitAction);
 
         Chrome::renderHorizontalSplitter(
             ImVec2(body_origin.x, body_origin.y + top_h), avail_w, body_h,
             kMinSplitV, kMaxSplitV, split_ratio_v_);
 
-        ImGui::SetCursorScreenPos(
-            ImVec2(body_origin.x, body_origin.y + top_h + Chrome::kSplitterH));
-        renderInspectorPane(avail_w, bot_h, hdr_h);
+        if (const Domain::Tile *insp_tile = refetchLiveTileForInspector(ctx)) {
+          ImGui::SetCursorScreenPos(
+              ImVec2(body_origin.x, body_origin.y + top_h + Chrome::kSplitterH));
+          renderInspectorPane(ctx, insp_tile, avail_w, bot_h, hdr_h,
+                              emitAction);
+        }
       }
 
       if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
           !ImGui::IsAnyItemActive() &&
           !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
-          selected_target_.isValid() && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
-        deleteTarget(selected_target_);
+          selected_target_.isValid() && current_pos_.isValid() && ctx.map &&
+          ctx.map->getTile(current_pos_) != nullptr &&
+          ImGui::IsKeyPressed(ImGuiKey_Delete)) {
+        emitAction(FrameAction{.delete_target = selected_target_});
       }
     }
   }
 
   visible_ = *vis_ptr;
   ImGui::End();
+  return returned_action;
 }
 
 } // namespace MapEditor::UI

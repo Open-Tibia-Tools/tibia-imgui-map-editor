@@ -355,6 +355,14 @@ ContextMenuTargetInfo resolveContextMenuCapability(
   return info;
 }
 
+PropertyTarget resolveFromSelectionEntry(
+    const Domain::ChunkedMap &map,
+    const Domain::Selection::SelectionEntry &entry) {
+  if (!entry.isValid()) return {};
+  const Domain::Tile *tile = map.getTile(entry.getPosition());
+  return tile ? resolveFromSingleEntry(*tile, entry) : PropertyTarget{};
+}
+
 PropertyTarget resolveByInstanceId(const Domain::ChunkedMap &map,
                                    const Domain::Position &pos,
                                    uint64_t instance_id) {

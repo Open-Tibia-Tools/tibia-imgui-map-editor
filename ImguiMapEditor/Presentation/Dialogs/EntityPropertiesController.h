@@ -3,8 +3,10 @@
 #include "Core/Config.h"
 #include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
-#include "Presentation/Dialogs/ContainerSessionActions.h"
-#include "Services/Properties/ContainerEditSession.h"
+#include "Presentation/Dialogs/ContainerPickCoordinator.h"
+#include "Presentation/Dialogs/EntityPropertyEditModel.h"
+#include "Presentation/Dialogs/TeleportPickCoordinator.h"
+#include "Presentation/Dialogs/ValidationWarningQueue.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
@@ -14,7 +16,6 @@
 #include <functional>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace MapEditor {
 
@@ -47,19 +48,16 @@ namespace Presentation {
 /**
  * Value-ownable Presentation controller for the non-modal EntityPropertiesWindow.
  *
- * Coordinates:
- * - Item, Container (FE-5 Tibia Backpack-Stack via ContainerEditSession),
- *   Creature, and Spawn property editing with ABA + map_mutation_epoch_ sync.
- * - Exclusive FindItemDialog ConfirmOnly item picker ownership.
- * - FE-3 Teleport Eyedropper map-pick mode + compact floating viewport banner.
- * - BE-1 Map-wide UID conflict warning + "Go To Conflict" camera jump while
- *   keeping EntityPropertiesWindow open.
- * - Pattern A confirmation warning queue with safe Esc -> Cancelled semantics.
+ * Delegates focused responsibilities to EntityPropertyEditModel,
+ * ValidationWarningQueue, TeleportPickCoordinator, and ContainerPickCoordinator,
+ * and holds zero cached raw UI window/dialog pointers.
  */
 class EntityPropertiesController {
 public:
   using SessionID = uint64_t;
   using JumpToPositionCallback = std::function<void(const Domain::Position &)>;
+  using DirectContainerPickRequest =
+      ContainerPickCoordinator::DirectContainerPickRequest;
 
   struct OpenContext {
     UI::EntityPropertiesWindow *window = nullptr;
@@ -110,12 +108,9 @@ public:
 
   void processFrame(const ProcessContext &ctx);
 
-  // Processes a typed WindowAction (invoked by processFrame on UI interaction).
   void handleWindowAction(const UI::EntityPropertiesWindow::WindowAction &action,
                           const ProcessContext &ctx);
 
-  // Handles FindItemDialog results exclusively when ownsFindItemPicker() is true.
-  // Returns true if the result belonged to this controller and was consumed.
   [[nodiscard]] bool handleFindItemResult(
       const UI::Dialogs::FindItemDialogResult &result,
       const Services::ClientDataService *client_data = nullptr,
@@ -127,15 +122,6 @@ public:
   handleFindItemResult(const UI::Dialogs::FindItemDialogResult &result,
                        const ProcessContext &ctx);
 
-  struct DirectContainerPickRequest {
-    SessionID session_id = 0;
-    Domain::Position pos{};
-    uint64_t container_instance_id = 0;
-    std::optional<size_t> insert_index;
-  };
-
-  // Opens FindItemDialog in ConfirmOnly mode to add an item directly to a
-  // container (used by dockable BrowseTileWindow container quick-add [+]).
   void requestDirectContainerItemPick(
       const DirectContainerPickRequest &req,
       UI::Dialogs::FindItemDialog *find_item_dialog,
@@ -143,27 +129,22 @@ public:
 
   // FE-3 Teleport Eyedropper API
   [[nodiscard]] bool isPickingTeleportDestination() const noexcept {
-    return open_ && picking_teleport_;
+    return open_ && teleport_pick_.isPicking();
   }
   void startTeleportPicking() noexcept {
-    if (open_ && target_.kind == Services::Properties::PropertyTargetKind::Item &&
-        active_item_caps_.is_teleport) {
-      picking_teleport_ = true;
-    }
+    teleport_pick_.start(
+        open_ &&
+        model_.getTarget().kind == Services::Properties::PropertyTargetKind::Item &&
+        model_.getActiveItemCapabilities().is_teleport);
   }
-  [[nodiscard]] bool handleTeleportPickClick(const Domain::Position &pos,
-                                             const Domain::ChunkedMap *map = nullptr);
-  void cancelTeleportPicking() noexcept {
-    if (picking_teleport_) {
-      picking_teleport_ = false;
-      suppress_escape_this_frame_ = true;
-    }
-  }
+  [[nodiscard]] bool
+  handleTeleportPickClick(const Domain::Position &pos,
+                          const Domain::ChunkedMap *map = nullptr);
+  void cancelTeleportPicking() noexcept { teleport_pick_.cancelFromHotkey(); }
 
   // Exclusive FindItemDialog picker ownership query
   [[nodiscard]] bool ownsFindItemPicker() const noexcept {
-    return (open_ && pending_container_pick_.has_value()) ||
-           pending_direct_pick_.has_value();
+    return container_pick_.ownsPicker(open_);
   }
 
   // State & inspection accessors
@@ -173,99 +154,81 @@ public:
   }
   [[nodiscard]] const Services::Properties::PropertyTarget &
   getTarget() const noexcept {
-    return target_;
+    return model_.getTarget();
   }
   [[nodiscard]] const Services::Properties::ItemPropertyEdit &
   getItemEdit() const noexcept {
-    return item_edit_;
+    return model_.getItemEdit();
   }
   [[nodiscard]] Services::Properties::ItemPropertyEdit &
   getItemEditMutable() noexcept {
-    has_user_edits_ = true;
-    return item_edit_;
+    return model_.getItemEditMutable();
   }
   [[nodiscard]] const Services::Properties::CreaturePropertyEdit &
   getCreatureEdit() const noexcept {
-    return creature_edit_;
+    return model_.getCreatureEdit();
   }
   [[nodiscard]] Services::Properties::CreaturePropertyEdit &
   getCreatureEditMutable() noexcept {
-    has_user_edits_ = true;
-    return creature_edit_;
+    return model_.getCreatureEditMutable();
   }
   [[nodiscard]] const Services::Properties::SpawnPropertyEdit &
   getSpawnEdit() const noexcept {
-    return spawn_edit_;
+    return model_.getSpawnEdit();
   }
   [[nodiscard]] Services::Properties::SpawnPropertyEdit &
   getSpawnEditMutable() noexcept {
-    has_user_edits_ = true;
-    return spawn_edit_;
+    return model_.getSpawnEditMutable();
   }
   [[nodiscard]] const Services::Properties::ContainerEditSession &
   getContainerSession() const noexcept {
-    return container_session_;
+    return model_.getContainerSession();
   }
   [[nodiscard]] const Services::Properties::ValidationResult &
   getValidation() const noexcept {
-    return validation_;
+    return model_.getValidation();
   }
   [[nodiscard]] const std::string &getActiveItemSubtitle() const noexcept {
-    return active_item_subtitle_;
+    return model_.getActiveItemSubtitle();
   }
   [[nodiscard]] bool hasPendingWarning() const noexcept {
-    return pending_warning_index_ < pending_warnings_.size();
+    return warning_queue_.hasPending();
   }
   [[nodiscard]] bool hasPendingSwitchConfirmation() const noexcept {
     return pending_switch_target_.has_value();
   }
+  [[nodiscard]] bool hasPendingExternalConflict() const noexcept {
+    return pending_external_conflict_;
+  }
 
 private:
-  void syncActiveContainerItemState(
-      const Domain::ChunkedMap &map,
-      const Services::ClientDataService *client_data,
-      const Brushes::BrushRegistry *brushes);
+  [[nodiscard]] EntityPropertyEditModel::Context
+  buildModelContext(const ProcessContext &ctx) const noexcept;
   bool syncWithMapEpoch(const ProcessContext &ctx);
   void submitCommit(const ProcessContext &ctx);
   void requestSwitchTarget(const Services::Properties::PropertyTarget &next,
                            const ProcessContext &ctx);
   void openSwitchTarget(const Services::Properties::PropertyTarget &next,
                         const ProcessContext &ctx);
-  void showCurrentWarning(UI::ConfirmationDialog &dlg);
   void processConfirmationDialog(UI::ConfirmationDialog &dlg,
                                  const ProcessContext &ctx);
   void commitToMap(const ProcessContext &ctx);
-  [[nodiscard]] Services::Properties::ItemValidationOptions
-  buildValidationOptions(const ProcessContext &ctx) const noexcept;
 
   bool open_ = false;
-  bool has_user_edits_ = false;
-  bool picking_teleport_ = false;
-  bool suppress_escape_this_frame_ = false;
+  bool pending_window_focus_ = false;
+  bool pending_external_conflict_ = false;
   SessionID session_id_ = 0;
   uint64_t last_mutation_epoch_ = 0;
+  uint64_t pending_external_conflict_epoch_ = 0;
+  uint64_t acknowledged_external_conflict_epoch_ = 0;
 
-  Services::Properties::PropertyTarget target_{};
-  Services::Properties::ItemPropertyCapabilities root_caps_{};
-  Services::Properties::ItemPropertyCapabilities active_item_caps_{};
-  Services::Properties::ItemPropertyEdit item_edit_{};
-  Services::Properties::CreaturePropertyEdit creature_edit_{};
-  Services::Properties::SpawnPropertyEdit spawn_edit_{};
-  std::string window_title_;
-  std::string active_item_subtitle_;
-
-  Services::Properties::ContainerEditSession container_session_{};
-  Services::Properties::ValidationResult validation_{};
-  std::vector<Services::Properties::PropertyValidationIssue> pending_warnings_;
-  size_t pending_warning_index_ = 0;
+  EntityPropertyEditModel model_{};
+  ValidationWarningQueue warning_queue_{};
+  TeleportPickCoordinator teleport_pick_{};
+  ContainerPickCoordinator container_pick_{};
   std::optional<Services::Properties::PropertyTarget> pending_switch_target_;
-  std::optional<ContainerSessionActions::PendingItemPickRequest>
-      pending_container_pick_;
-  std::optional<DirectContainerPickRequest> pending_direct_pick_;
-
-  UI::EntityPropertiesWindow *active_window_ = nullptr;
-  UI::ConfirmationDialog *active_confirm_ = nullptr;
-  UI::Dialogs::FindItemDialog *active_find_item_ = nullptr;
+  std::optional<Services::Properties::PropertyTarget>
+      pending_switch_after_commit_;
   UI::ConfirmationDialog fallback_confirm_{};
 };
 

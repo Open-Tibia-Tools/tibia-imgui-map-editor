@@ -7,11 +7,11 @@
 #include "Domain/Item.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Presentation/Dialogs/ContainerSessionActions.h"
 #include "Presentation/NotificationHelper.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyPlanner.h"
-#include "Services/Properties/PropertyUniquenessIndex.h"
 #include <type_traits>
 #include <variant>
 
@@ -20,11 +20,7 @@ namespace MapEditor::Presentation {
 namespace {
 
 using namespace Services::Properties;
-
-[[nodiscard]] const Domain::ItemDefinitionStore *
-resolveStore(const Services::ClientDataService *client_data) noexcept {
-  return client_data ? &client_data->getItemDefinitionStore() : nullptr;
-}
+using ContainerSessionActions::resolveItemStore;
 
 } // namespace
 
@@ -37,20 +33,17 @@ bool BrowseFieldController::openForTile(const Domain::Position &pos,
   tile_pos_ = pos;
   session_id_ = ctx.session_id;
   open_ = true;
-  active_dialog_ = ctx.dialog;
   ctx.dialog->open(ctx.initial_item_instance_id);
   return true;
 }
 
 void BrowseFieldController::cancel(UI::BrowseFieldDialog *dialog) noexcept {
-  UI::BrowseFieldDialog *target = dialog ? dialog : active_dialog_;
-  if (target) {
-    target->close();
+  if (dialog) {
+    dialog->close();
   }
   open_ = false;
   session_id_ = 0u;
   tile_pos_ = {};
-  active_dialog_ = nullptr;
 }
 
 void BrowseFieldController::cancelIfSession(
@@ -70,7 +63,6 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
     return;
   }
 
-  active_dialog_ = ctx.dialog;
   const Domain::ChunkedMap &map = *ctx.document->getMap();
   const Domain::Tile *tile = map.getTile(tile_pos_);
 
@@ -93,7 +85,6 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
     open_ = false;
     session_id_ = 0u;
     tile_pos_ = {};
-    active_dialog_ = nullptr;
   }
 }
 
@@ -130,7 +121,7 @@ bool BrowseFieldController::handleStackAction(
   }
 
   Domain::ChunkedMap &map = *ctx.document->getMap();
-  const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
+  const Domain::ItemDefinitionStore *store = resolveItemStore(ctx.client_data);
   const PropertyTarget target{
       .kind = PropertyTargetKind::Item,
       .pos = tile_pos_,
@@ -226,31 +217,7 @@ bool BrowseFieldController::handleStackAction(
       return MapContextActionDispatcher::dispatch(action.context_action,
                                                   *ctx.context_dispatch);
     }
-    if (const auto *sel_brush =
-            std::get_if<UI::ContextActions::SelectBrushCandidateAction>(
-                &action.context_action);
-        sel_brush && sel_brush->selection.rawItemId.has_value() &&
-        ctx.on_select_raw) {
-      ctx.on_select_raw(*sel_brush->selection.rawItemId);
-      return true;
-    }
-    if (const auto *open_props =
-            std::get_if<UI::ContextActions::OpenPropertiesAction>(
-                &action.context_action);
-        open_props && ctx.on_open_properties) {
-      ctx.on_open_properties(open_props->target);
-      return true;
-    }
-    const MapContextActionDispatcher::Context fallback{
-        .document = ctx.document,
-        .history = ctx.history,
-        .session_id = ctx.active_session_id,
-        .client_data = ctx.client_data,
-        .uniqueness_index = ctx.uniqueness_index,
-        .show_notifications = ctx.show_notifications,
-    };
-    return MapContextActionDispatcher::dispatch(action.context_action,
-                                                fallback);
+    return false;
   }
 
   case TileStackActionKind::SwitchDoor: {
@@ -294,13 +261,9 @@ bool BrowseFieldController::handleStackAction(
       return false;
     }
     const auto plan = PropertyPlanner::planTileEntityDelete(map, target);
-    const auto res = PropertyApplier::applyTileEntityDelete(*ctx.document,
-                                                            *ctx.history, plan);
-    if (res.applied && ctx.uniqueness_index &&
-        ctx.uniqueness_index->isBuilt() && !res.mutated_positions.empty()) {
-      ctx.uniqueness_index->onTilesMutated(map, res.mutated_positions);
-    }
-    return res.applied;
+    return PropertyApplier::applyTileEntityDelete(*ctx.document, *ctx.history,
+                                                  plan)
+        .applied;
   }
 
   case TileStackActionKind::OpenCreatureProperties: {

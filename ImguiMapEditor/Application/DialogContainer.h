@@ -14,6 +14,7 @@
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "Presentation/Dialogs/BrowseFieldController.h"
+#include "Presentation/Dialogs/BrowseTileController.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
@@ -45,6 +46,7 @@ struct DialogContainer {
     UI::EntityPropertiesWindow entity_properties;
     UI::BrowseFieldDialog browse_field;
     UI::ConfirmationDialog properties_confirm;
+    UI::ConfirmationDialog browse_tile_confirm;
     UI::SetOutfitDialog set_outfit;
     UI::ConfirmationDialog cleanup_confirm;
     UI::SpawnValidatorDialog spawn_validator_dialog;
@@ -67,6 +69,7 @@ struct DialogContainer {
     Presentation::MapPropertiesController map_properties_controller;
     Presentation::EntityPropertiesController entity_properties_controller;
     Presentation::BrowseFieldController browse_field_controller;
+    Presentation::BrowseTileController browse_tile_controller;
 };
 
 } // namespace MapEditor

@@ -8,13 +8,11 @@
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
-#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/AppSettings.h"
@@ -350,46 +348,12 @@ void MapInputController::onDoubleClick(const Domain::Position &pos,
       map, pos, pixel_offset,
       buildPickContext(pos, zoom, anim_time_ms, true, session));
 
-  auto targetFromEntry =
-      [&](const SelectionEntry &sel_entry)
-      -> Services::Properties::PropertyTarget {
-    if (!sel_entry.isValid()) return {};
-    const Domain::Position tpos = sel_entry.getPosition();
-    const Domain::Tile *tile = map->getTile(tpos);
-    if (!tile) return {};
-    using Services::Properties::PropertyTarget;
-    using Services::Properties::PropertyTargetKind;
-    switch (sel_entry.getType()) {
-    case EntityType::Spawn:
-      return tile->getSpawn()
-                 ? PropertyTarget{PropertyTargetKind::Spawn, tpos,
-                                  tile->getSpawn()->getInstanceId(), {}}
-                 : PropertyTarget{};
-    case EntityType::Creature:
-      return tile->getCreature()
-                 ? PropertyTarget{PropertyTargetKind::Creature, tpos,
-                                  tile->getCreature()->getInstanceId(), {}}
-                 : PropertyTarget{};
-    case EntityType::Ground:
-      return tile->getGround()
-                 ? PropertyTarget{PropertyTargetKind::Item, tpos,
-                                  tile->getGround()->getInstanceId(), {}}
-                 : PropertyTarget{};
-    case EntityType::Item: {
-      const Domain::Item *it = tile->getItem(sel_entry.getStackIndex());
-      return it ? PropertyTarget{PropertyTargetKind::Item, tpos,
-                                 it->getInstanceId(), {}}
-                : PropertyTarget{};
-    }
-    }
-    return {};
-  };
-
   Services::Properties::PropertyTarget target{};
   if (preserve_multi_selection) {
     // Preserve multi-tile selection untouched; inspect cursor tile only.
     if (settings_.use_pixel_perfect && entry.isValid()) {
-      target = targetFromEntry(entry);
+      target = Services::Properties::PropertyTargetResolver::
+          resolveFromSelectionEntry(*map, entry);
     }
     if (!target.isValid()) {
       target = Services::Properties::PropertyTargetResolver::

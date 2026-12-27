@@ -8,14 +8,23 @@
 #include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Presentation/Dialogs/BrowseTileController.h"
+#include "Presentation/Dialogs/EntityPropertiesController.h"
+#include "Services/AppSettings.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "Services/Properties/PropertyUniquenessIndex.h"
+#include "Services/ViewSettings.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
+#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
+#include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
 #include "UI/Widgets/Properties/SpawnCreaturesPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileFrameChrome.h"
+#include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include <array>
 #include <cstdint>
 #include <imgui.h>
@@ -290,6 +299,439 @@ inline void runAll() {
 
   std::cout
       << "[PASS] Micro-Polish (SlotStyle Container Card Rounding, Clipped Inspector Title Tooltip, Spawn Trash Danger Tint)\n";
+
+  // 4. Wave R3 Regressions: Container UID swap/reuse, External Container Sync Guard,
+  //    Generalized Switch Guard & Narrow Teleport Pick, BrowseTileController warnings/sync/delete-safety
+  {
+    using namespace MapEditor::Presentation;
+    using PropertiesUiTestSupport::MockDocumentSession;
+    using PropertiesUiTestSupport::sendKey;
+
+    ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    MockDocumentSession doc(map, &fx.cd);
+
+    const Position pos_a{6, 6, 7};
+    const Position pos_b{14, 14, 7};
+    const Position pos_unrel{25, 25, 7};
+    const Position pos_walk{8, 8, 7};
+    map.getOrCreateTile(pos_walk)->setGround(fx.makeItem(100));
+    Tile *t_unrel = map.getOrCreateTile(pos_unrel);
+    t_unrel->setGround(fx.makeItem(100));
+
+    Tile *t_b = map.getOrCreateTile(pos_b);
+    t_b->setGround(fx.makeItem(100));
+    auto ext_sword = fx.makeItem(2376);
+    ext_sword->setUniqueId(6000);
+    t_b->addItem(std::move(ext_sword));
+
+    Tile *t_a = map.getOrCreateTile(pos_a);
+    t_a->setGround(fx.makeItem(100));
+    auto bp = fx.makeItem(1988);
+    Item *bp_ptr = bp.get();
+    t_a->addItem(std::move(bp));
+    auto ch0 = fx.makeItem(2376);
+    ch0->setUniqueId(5000);
+    t_a->addContainerItem(*bp_ptr, std::move(ch0));
+    auto ch1 = fx.makeItem(2376);
+    ch1->setUniqueId(5001);
+    t_a->addContainerItem(*bp_ptr, std::move(ch1));
+    t_a->addItem(fx.makeItem(2376)); // stacked sword idx 1
+    t_a->setCreature(std::make_unique<Creature>("Dragon", 60, 2, false));
+
+    const uint64_t bp_id = t_a->getItem(0)->getInstanceId();
+    const uint64_t sword_a_id = t_a->getItem(1)->getInstanceId();
+    const uint64_t cr_a_id = t_a->getCreature()->getInstanceId();
+
+    PropertyUniquenessIndex uid_index;
+    uid_index.rebuild(map);
+    doc.setUniquenessIndex(&uid_index);
+
+    EntityPropertiesWindow win;
+    ConfirmationDialog confirm;
+    UI::Dialogs::FindItemDialog find_dlg;
+    EntityPropertiesController ctrl;
+    std::optional<Position> jumped_to;
+
+    auto epOpen = [&](PropertyTarget tgt) {
+      return ctrl.openForTarget(
+          tgt, {.window = &win, .confirm_dialog = &confirm,
+                .find_item_dialog = &find_dlg, .map = &map,
+                .client_data = &fx.cd, .brushes = &fx.brushes,
+                .uniqueness_index = &uid_index, .session_id = 301,
+                .map_mutation_epoch = doc.getMapMutationEpoch(),
+                .show_notifications = false});
+    };
+    auto epProc = [&]() {
+      return EntityPropertiesController::ProcessContext{
+          .window = &win, .confirm_dialog = &confirm,
+          .find_item_dialog = &find_dlg, .document = &doc, .history = &doc,
+          .client_data = &fx.cd, .brushes = &fx.brushes,
+          .uniqueness_index = &uid_index, .active_session_id = 301,
+          .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
+          .show_notifications = false};
+    };
+    auto tapPopupBtn = [&](auto &&step_fn, int right_steps) {
+      auto tap = [&](ImGuiKey k) {
+        sendKey(k, true); step_fn();
+        sendKey(k, false); step_fn();
+      };
+      tap(ImGuiKey_LeftArrow);
+      tap(ImGuiKey_LeftArrow);
+      for (int i = 0; i < right_steps; ++i) tap(ImGuiKey_RightArrow);
+      tap(ImGuiKey_Space);
+    };
+    auto stepEp = [&]() { runImGuiFrame([&]() { ctrl.processFrame(epProc()); }); };
+    auto pressEsc = [&](auto &&step_fn) {
+      sendKey(ImGuiKey_Escape, true); step_fn();
+      sendKey(ImGuiKey_Escape, false);
+    };
+
+    // 4a. Intra-container UID swap (A: 5000->5001, B: 5001->5000) -> ZERO warnings
+    require(epOpen({PropertyTargetKind::Item, pos_a, bp_id}), "R3: open bp for UID swap");
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::SelectSlot, 0, 0}}, epProc());
+    ctrl.getItemEditMutable().unique_id = 5001;
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::SelectSlot, 0, 1}}, epProc());
+    ctrl.getItemEditMutable().unique_id = 5000;
+    ctrl.handleWindowAction({.commit_requested = true}, epProc());
+    require(!confirm.isOpen() && !ctrl.isOpen() &&
+                t_a->getItem(0)->getContainerItems()[0]->getUniqueId() == 5001u &&
+                t_a->getItem(0)->getContainerItems()[1]->getUniqueId() == 5000u &&
+                uid_index.countOccurrences(5000) == 1u &&
+                uid_index.countOccurrences(5001) == 1u,
+            "R3 #2-wiring: intra-container UID swap must produce zero false-positive warnings");
+
+    // 4b. Intra-container UID reuse (A: 5001->0, new child B: 5001) -> ZERO warnings
+    require(epOpen({PropertyTargetKind::Item, pos_a, bp_id}), "R3: open bp for UID reuse");
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::SelectSlot, 0, 0}}, epProc());
+    ctrl.getItemEditMutable().unique_id = 0;
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::AddAtSlot, 0, 2}}, epProc());
+    find_dlg.close();
+    require(ctrl.handleFindItemResult(
+                UI::Dialogs::ConfirmItemAction{.is_creature = false,
+                                               .server_id = 2376,
+                                               .display_name = "Sword"},
+                epProc()),
+            "R3 #2-wiring: add new child inside backpack");
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::SelectSlot, 0, 2}}, epProc());
+    ctrl.getItemEditMutable().unique_id = 5001;
+    ctrl.handleWindowAction({.commit_requested = true}, epProc());
+    require(!confirm.isOpen() && !ctrl.isOpen() &&
+                t_a->getItem(0)->getContainerItems()[0]->getUniqueId() == 0u &&
+                t_a->getItem(0)->getContainerItems()[2]->getUniqueId() == 5001u,
+            "R3 #2-wiring: intra-container UID reuse onto new child must produce zero warnings");
+
+    // 4c. Genuine intra-container duplicate & external conflict STILL warn
+    require(epOpen({PropertyTargetKind::Item, pos_a, bp_id}), "R3: open bp for dup check");
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::SelectSlot, 0, 0}}, epProc());
+    ctrl.getItemEditMutable().unique_id = 5000; // duplicates child 1 inside same container
+    ctrl.handleWindowAction({.commit_requested = true}, epProc());
+    stepEp();
+    require(confirm.isOpen() && confirm.getTitle() == "Duplicate Unique ID",
+            "R3 #2-wiring: genuine intra-container duplicate UID must still warn");
+    pressEsc(stepEp);
+    ctrl.getItemEditMutable().unique_id = 6000; // conflicts externally with pos_b
+    ctrl.handleWindowAction({.commit_requested = true}, epProc());
+    stepEp();
+    require(confirm.isOpen() && confirm.getExtraActionLabel() == "Go To Conflict",
+            "R3 #2-wiring: external map UID conflict from container must warn with Go To Conflict");
+    jumped_to.reset();
+    tapPopupBtn(stepEp, 1); // middle button: Go To Conflict
+    require(jumped_to == pos_b && ctrl.isOpen(),
+            "R3 #2-wiring: Go To Conflict from container must jump to pos_b");
+    ctrl.cancel(&win, &confirm, &find_dlg);
+
+    // 4d. External Container Subtree Mutation Guard (#3)
+    require(epOpen({PropertyTargetKind::Item, pos_a, bp_id}), "R3 #3: open clean container");
+    stepEp();
+    t_a->addContainerItem(*t_a->getItem(0), fx.makeItem(2148, 7));
+    doc.bumpEpoch();
+    stepEp();
+    require(!confirm.isOpen() && !ctrl.hasPendingExternalConflict() &&
+                ctrl.getContainerSession().getWorkingRoot()->getContainerItems().size() == 4u,
+            "R3 #3: clean container must auto-reload external changes without prompt");
+
+    ctrl.getItemEditMutable().action_id = 777;
+    t_a->getItem(0)->mutableContainerItems()[0]->setActionId(333);
+    doc.bumpEpoch();
+    stepEp();
+    require(confirm.isOpen() && ctrl.hasPendingExternalConflict() &&
+                confirm.getTitle() == "External Container Changes" &&
+                confirm.getConfirmLabel() == "Reload External" &&
+                confirm.getExtraActionLabel() == "Keep & Overwrite" &&
+                confirm.getCancelLabel() == "Cancel",
+            "R3 #3: dirty container must prompt on external subtree mutation");
+    pressEsc(stepEp);
+    require(!ctrl.isOpen() && !confirm.isOpen() &&
+                t_a->getItem(0)->getActionId() == 0u &&
+                t_a->getItem(0)->getContainerItems()[0]->getActionId() == 333u,
+            "R3 #3: Cancel on external container conflict must close without overwriting");
+
+    require(epOpen({PropertyTargetKind::Item, pos_a, bp_id}), "R3 #3: reopen for Reload");
+    ctrl.getItemEditMutable().action_id = 888;
+    t_a->getItem(0)->setActionId(222);
+    doc.bumpEpoch();
+    stepEp();
+    require(confirm.isOpen() && ctrl.hasPendingExternalConflict(), "R3 #3: prompt opened");
+    tapPopupBtn(stepEp, 0); // Reload External
+    require(ctrl.isOpen() && !confirm.isOpen() && ctrl.getItemEdit().action_id == 222,
+            "R3 #3: Reload External must reload live container and discard local edits");
+
+    ctrl.getItemEditMutable().action_id = 999;
+    t_a->getItem(0)->setActionId(444);
+    doc.bumpEpoch();
+    stepEp();
+    require(confirm.isOpen() && ctrl.hasPendingExternalConflict(), "R3 #3: prompt opened for Keep");
+    tapPopupBtn(stepEp, 1); // Keep & Overwrite
+    require(ctrl.isOpen() && !confirm.isOpen() && ctrl.getItemEdit().action_id == 999,
+            "R3 #3: Keep & Overwrite must preserve local edit without closing");
+    ctrl.handleWindowAction({.commit_requested = true}, epProc());
+    require(!ctrl.isOpen() && t_a->getItem(0)->getActionId() == 999u,
+            "R3 #3: OK after Keep & Overwrite must commit user edit");
+
+    // 4e. Generalized Switch Guard (Item/Creature/Container) + Narrow Teleport Pick (#6)
+    require(epOpen({PropertyTargetKind::Item, pos_a, sword_a_id}), "R3 #6: open Item");
+    ctrl.getItemEditMutable().unique_id = 6000;
+    ctrl.handleWindowAction(
+        {.open_entity_properties = PropertyTarget{PropertyTargetKind::Creature, pos_a, cr_a_id}},
+        epProc());
+    stepEp();
+    require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes" &&
+                confirm.getConfirmLabel() == "Save & Open",
+            "R3 #6: switching from dirty non-container Item must show Unsaved Changes");
+    tapPopupBtn(stepEp, 0); // Save & Open -> triggers DuplicateUniqueId warning
+    stepEp();
+    require(confirm.isOpen() && confirm.getTitle() == "Duplicate Unique ID" &&
+                ctrl.getTarget().instance_id == sword_a_id,
+            "R3 #6: Save & Open must run full validation warning pipeline before switching");
+    tapPopupBtn(stepEp, 0); // Save Anyway -> commits & opens Creature
+    require(ctrl.isOpen() && ctrl.getTarget().kind == PropertyTargetKind::Creature &&
+                ctrl.getTarget().instance_id == cr_a_id &&
+                t_a->getItem(1)->getUniqueId() == 6000u,
+            "R3 #6: confirming warning after Save & Open must commit item and open target creature");
+
+    ctrl.getCreatureEditMutable().spawn_time = 222;
+    ctrl.handleWindowAction(
+        {.open_entity_properties = PropertyTarget{PropertyTargetKind::Item, pos_a, sword_a_id}},
+        epProc());
+    stepEp();
+    require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+            "R3 #6: switching from dirty Creature must show Unsaved Changes");
+    tapPopupBtn(stepEp, 1); // Discard & Open
+    require(ctrl.isOpen() && ctrl.getTarget().kind == PropertyTargetKind::Item &&
+                t_a->getCreature()->spawn_time == 60,
+            "R3 #6: Discard & Open on Creature must discard edit and switch to Item");
+
+    t_a->setSpawn(std::make_unique<Spawn>(pos_a, 2));
+    const uint64_t sp_a_id = t_a->getSpawn()->getInstanceId();
+    require(epOpen({PropertyTargetKind::Spawn, pos_a, sp_a_id}), "R3 #6: open Spawn");
+    ctrl.getSpawnEditMutable().radius = 5;
+    ctrl.handleWindowAction(
+        {.open_entity_properties = PropertyTarget{PropertyTargetKind::Item, pos_a, sword_a_id}},
+        epProc());
+    stepEp();
+    require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+            "R3 #6: switching from dirty Spawn must show Unsaved Changes");
+    tapPopupBtn(stepEp, 1); // Discard & Open
+    require(ctrl.isOpen() && ctrl.getTarget().kind == PropertyTargetKind::Item &&
+                t_a->getSpawn()->radius == 2,
+            "R3 #6: Discard & Open on Spawn must discard edit and switch to Item");
+    t_a->setSpawn(nullptr);
+
+    t_a->addContainerItem(*t_a->getItem(0), fx.makeItem(1387)); // child idx 4: teleport
+    require(epOpen({PropertyTargetKind::Item, pos_a, bp_id}), "R3 #6: open container with teleport");
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::SelectSlot, 0, 4}}, epProc());
+    ctrl.getItemEditMutable().action_id = 50; // INVALID
+    ctrl.startTeleportPicking();
+    require(ctrl.handleTeleportPickClick(pos_walk, &map) &&
+                ctrl.getItemEdit().teleport_dest == pos_walk,
+            "R3 #6: narrow teleport pick must update teleport_dest");
+    const Item *w_tp = ctrl.getContainerSession().getItemAt({4u});
+    require(w_tp && w_tp->getTeleportDestination() != nullptr &&
+                *w_tp->getTeleportDestination() == pos_walk &&
+                w_tp->getActionId() == 0u,
+            "R3 #6: handleTeleportPickClick must NOT flush unvalidated action_id=50 into working container");
+    ctrl.handleWindowAction(
+        {.open_entity_properties = PropertyTarget{PropertyTargetKind::Creature, pos_a, cr_a_id}},
+        epProc());
+    stepEp();
+    require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+            "R3 #6: switching from dirty Container must show Unsaved Changes");
+    ctrl.cancel(&win, &confirm, &find_dlg);
+    stepEp(); // Drain pending ConfirmationDialog modal close in ImGui
+
+    // 4f. BrowseTileController: unrelated-tile sync resilience (#15-sync), UID warning + Go To Conflict,
+    //     and same-frame tile deletion survival (#1/#11)
+    Services::AppSettings app_settings;
+    Services::ViewSettings view_settings;
+    BrowseTileWindow bt;
+    ConfirmationDialog bt_confirm;
+    BrowseTileController bt_ctrl;
+    bool bt_vis = true;
+    std::function<bool(const MapContextAction &)> custom_ctx_action;
+
+    auto runBt = [&]() {
+      runImGuiFrame([&]() {
+        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(620.0f, 520.0f), ImGuiCond_Always);
+        bt_ctrl.processFrame({
+            .window = &bt, .confirm_dialog = &bt_confirm, .document = &doc,
+            .history = &doc, .client_data = &fx.cd, .brushes = &fx.brushes,
+            .mutable_brushes = &fx.brushes, .app_settings = &app_settings,
+            .view_settings = &view_settings, .uniqueness_index = &uid_index,
+            .active_session_id = 301, .p_visible = &bt_vis,
+            .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
+            .on_context_action = custom_ctx_action,
+            .show_notifications = false,
+        });
+      });
+    };
+
+    t_a->getItem(1)->setUniqueId(0);
+    uid_index.onTileMutated(map, pos_a);
+    doc.getSelectionService().clear();
+    doc.getSelectionService().selectItem(&map, pos_a, 1u); // stacked sword
+    runBt();
+    require(bt.getSelectedTarget().instance_id == sword_a_id, "R3 bt: selected sword_a");
+
+    ImGuiWindow *props_child = nullptr;
+    for (ImGuiWindow *w : GImGui->Windows) {
+      if (w && std::string_view(w->Name).find("##BrowseTilePropsScroll") !=
+                   std::string_view::npos) {
+        props_child = w;
+        break;
+      }
+    }
+    require(props_child != nullptr, "R3 bt: ##BrowseTilePropsScroll exists");
+    const ImGuiID scope_id =
+        ImHashStr("BrowseTileItemProps", 0, props_child->IDStack.back());
+    const ImGuiID aid_id = ImHashStr("##ActionId", 0, scope_id);
+    const ImGuiID uid_id = ImHashStr("##UniqueId", 0, scope_id);
+
+    auto typeIntoField = [&](ImGuiID widget_id, const char *digits) {
+      ImGui::FocusWindow(props_child);
+      ImGui::ActivateItemByID(widget_id);
+      runBt();
+      sendKey(ImGuiKey_Backspace, true);
+      runBt();
+      sendKey(ImGuiKey_Backspace, false);
+      runBt();
+      for (const char *p = digits; *p != '\0'; ++p) {
+        ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(*p));
+        runBt();
+      }
+      sendKey(ImGuiKey_Enter, true);
+      runBt();
+      sendKey(ImGuiKey_Enter, false);
+      runBt();
+    };
+
+    // Enter invalid Action ID = 50 -> validation error populates
+    typeIntoField(aid_id, "50");
+    require(bt.getItemEdit().action_id == 50 && bt.getValidation().hasErrors(),
+            "R3 #15-sync: invalid AID 50 must display validation error");
+
+    // Mutate UNRELATED tile -> edit buffer & validation MUST stay intact!
+    t_unrel->addItem(fx.makeItem(2376));
+    map.markChanged();
+    doc.bumpEpoch();
+    runBt();
+    require(bt.getItemEdit().action_id == 50 && bt.getValidation().hasErrors(),
+            "R3 #15-sync: unrelated tile mutation must NOT wipe in-progress edit or validation");
+
+    // Mutate INSPECTED tile externally -> reloads edit buffer & clears validation!
+    t_a->getItem(1)->setActionId(321);
+    map.markChanged();
+    doc.bumpEpoch();
+    runBt();
+    require(bt.getItemEdit().action_id == 321 && bt.getValidation().issues.empty(),
+            "R3 #15-sync: mutation on inspected entity must reload edit buffer and clear validation");
+
+    // Enter conflicting Unique ID = 6000 -> BrowseTileController surfaces DuplicateUniqueId + Go To Conflict
+    typeIntoField(uid_id, "6000");
+    require(bt_confirm.isOpen() && bt_ctrl.hasPendingWarning() &&
+                bt_confirm.getExtraActionLabel() == "Go To Conflict" &&
+                t_a->getItem(1)->getUniqueId() == 0u,
+            "R3 #1: BrowseTileController must surface DuplicateUniqueId warning instead of swallowing it");
+
+    jumped_to.reset();
+    tapPopupBtn(runBt, 1); // Go To Conflict
+    require(!bt_confirm.isOpen() && jumped_to == pos_b &&
+                t_a->getItem(1)->getUniqueId() == 0u,
+            "R3 #1: Go To Conflict in BrowseTileController must jump to pos_b without committing");
+
+    typeIntoField(uid_id, "6000");
+    require(bt_confirm.isOpen(), "R3 #1: warning re-opened");
+    tapPopupBtn(runBt, 0); // Save Anyway
+    require(!bt_confirm.isOpen() && t_a->getItem(1)->getUniqueId() == 6000u &&
+                uid_index.countOccurrences(6000) == 2u,
+            "R3 #1: Save Anyway in BrowseTileController must commit UID and update index");
+
+    // Same-frame tile deletion survival between stack pane and inspector pane
+    const Position del_pos{28, 28, 7};
+    map.getOrCreateTile(del_pos)->setGround(fx.makeItem(100));
+    doc.getSelectionService().clear();
+    doc.getSelectionService().selectGround(&map, del_pos);
+    runBt();
+    require(bt.getCurrentPosition() == del_pos, "R3 delete-safe: inspecting del_pos");
+
+    bool mid_frame_deleted = false;
+    auto runDeleteFrame = [&]() {
+      runImGuiFrame([&]() {
+        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(620.0f, 520.0f), ImGuiCond_Always);
+        (void)bt.render(
+            {.session_id = 301, .map = &map,
+             .selection = &doc.getSelectionService(), .client_data = &fx.cd,
+             .brushes = &fx.brushes, .app_settings = &app_settings,
+             .view_settings = &view_settings,
+             .map_mutation_epoch = doc.getMapMutationEpoch(),
+             .has_session = true,
+             .on_action = [&](const BrowseTileWindow::FrameAction &act) {
+               if (act.delete_target.has_value()) {
+                 map.removeTile(del_pos);
+                 doc.getSelectionService().clear();
+                 mid_frame_deleted = true;
+               }
+             }},
+            &bt_vis);
+      });
+    };
+    runDeleteFrame();
+    ImGuiWindow *st_pane = nullptr;
+    for (ImGuiWindow *w : GImGui->Windows) {
+      if (w && std::string_view(w->Name).find("##BrowseTileStackPane") !=
+                   std::string_view::npos) {
+        st_pane = w;
+        break;
+      }
+    }
+    require(st_pane != nullptr, "R3 delete-safe: ##BrowseTileStackPane exists");
+    const float hdr_h = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
+    const float btn_sz = std::max(22.0f, hdr_h - 8.0f);
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddMousePosEvent(st_pane->InnerRect.Max.x - 8.0f - btn_sz * 0.5f,
+                        st_pane->InnerRect.Min.y + hdr_h * 0.5f);
+    runDeleteFrame();
+    io.AddMouseButtonEvent(0, true);
+    runDeleteFrame();
+    io.AddMouseButtonEvent(0, false);
+    runDeleteFrame();
+    require(mid_frame_deleted && map.getTile(del_pos) == nullptr &&
+                !bt.getCurrentPosition().isValid() &&
+                !bt.getSelectedTarget().isValid(),
+            "R3 delete-safe: mid-frame tile deletion between stack & inspector panes must survive cleanly");
+
+    std::cout
+        << "[PASS] Wave R3 Regressions (Container UID swap/reuse, External Sync Guard, Generalized Switch Guard, Narrow Teleport Pick, BrowseTileController warnings/sync/delete-safety)\n";
+  }
 }
 
 } // namespace PropertiesMicroPolishTests

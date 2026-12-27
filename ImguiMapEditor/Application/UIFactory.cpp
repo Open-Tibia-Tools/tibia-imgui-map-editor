@@ -71,9 +71,6 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
     components.minimap_window->setShaderDirectory(ctx.shader_directory);
   }
   components.browse_tile_window = std::make_unique<UI::BrowseTileWindow>();
-  components.browse_tile_window->setSelectionSettings(&ctx.selection_settings);
-  components.browse_tile_window->setBrushController(&ctx.brush_controller);
-  components.browse_tile_window->setTechnicalItemRegistry(ctx.technical_items);
 
   auto &brush_settings = ctx.brush_system.getSettingsService();
   brush_settings.addSettingsChangedListener(

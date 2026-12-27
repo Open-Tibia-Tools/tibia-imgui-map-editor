@@ -52,6 +52,43 @@ struct ContainerTreeValidationResult {
   std::optional<Services::Properties::ContainerPath> first_error_path;
 };
 
+[[nodiscard]] const Domain::ItemDefinitionStore *
+resolveItemStore(const Services::ClientDataService *client_data) noexcept;
+
+/**
+ * Opens `session` for an item PropertyTarget (root container or nested child,
+ * auto-expanding ancestor panels and focusing the target item). Populates
+ * `out_root_target` and `out_root_caps` on success.
+ */
+[[nodiscard]] bool openSessionForTarget(
+    Services::Properties::ContainerEditSession &session,
+    const Domain::ChunkedMap &map, const Domain::Tile &tile,
+    const Services::Properties::PropertyTarget &target,
+    const Services::ClientDataService *client_data,
+    const Brushes::BrushRegistry *brushes,
+    Services::Properties::PropertyTarget &out_root_target,
+    Services::Properties::ItemPropertyCapabilities &out_root_caps);
+
+/**
+ * Reloads `session` from `map`, preserving the previously selected path when it
+ * still exists.
+ */
+[[nodiscard]] bool reloadSessionPreservingSelection(
+    Services::Properties::ContainerEditSession &session,
+    const Domain::ChunkedMap &map,
+    const Services::Properties::PropertyTarget &root_target,
+    const Services::ClientDataService *client_data);
+
+/**
+ * Returns true if the active item edit buffer differs from the current working
+ * copy or contains hard validation errors.
+ */
+[[nodiscard]] bool hasActiveItemBufferChanges(
+    const Services::Properties::ContainerEditSession &session,
+    const Services::Properties::ItemPropertyCapabilities &active_caps,
+    const Services::Properties::ItemPropertyEdit &active_edit,
+    const ContainerActionContext &ctx);
+
 /**
  * Formats the Left-Column header subtitle for an item inside a
  * ContainerEditSession (e.g. "Inside: Backpack (Slot 3)" for nested items,

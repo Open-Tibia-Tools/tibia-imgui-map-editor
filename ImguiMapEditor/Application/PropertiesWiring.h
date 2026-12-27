@@ -118,6 +118,9 @@ public:
   buildContextMenuDispatchContext(const Context &ctx,
                                   AppLogic::EditorSession &active);
 
+  static void processBrowseTileFrame(const Context &ctx,
+                                     AppLogic::EditorSession *active);
+
   static void processDialogsFrame(const Context &ctx,
                                   AppLogic::EditorSession *active);
 };

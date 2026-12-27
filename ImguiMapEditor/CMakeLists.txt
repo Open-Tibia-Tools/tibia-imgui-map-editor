@@ -639,8 +639,13 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
     # Properties System Rework
+    Presentation/Dialogs/ValidationWarningQueue.cpp
+    Presentation/Dialogs/TeleportPickCoordinator.cpp
+    Presentation/Dialogs/ContainerPickCoordinator.cpp
     Presentation/Dialogs/ContainerSessionActions.cpp
+    Presentation/Dialogs/EntityPropertyEditModel.cpp
     Presentation/Dialogs/EntityPropertiesController.cpp
+    Presentation/Dialogs/BrowseTileController.cpp
     Presentation/Dialogs/BrowseFieldController.cpp
     Presentation/Dialogs/MapPropertiesController.cpp
 )

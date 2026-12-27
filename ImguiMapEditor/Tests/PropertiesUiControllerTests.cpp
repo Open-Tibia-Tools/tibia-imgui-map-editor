@@ -446,6 +446,7 @@ void testBe1UidConflictAndGoToConflict() {
 
   PropertyUniquenessIndex uid_index;
   uid_index.rebuild(map);
+  doc.setUniquenessIndex(&uid_index);
 
   EntityPropertiesWindow win;
   ConfirmationDialog confirm;
