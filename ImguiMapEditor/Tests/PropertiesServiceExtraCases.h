@@ -155,6 +155,85 @@ inline void testPropertyApplierErasesShadowedGenericOverflow(
               tile->getItem(0)->getUniqueId() == 1500u &&
               tile->getItem(0)->getTier() == 3u,
           "Redo must reapply typed edit and keep shadowed generic keys erased");
+
+  // Editing an unrelated field (text) on an item carrying overflowed aid=70000
+  // (narrowed action_id=4464) & uid=70001 (unique_id=4465) MUST preserve the
+  // untouched overflowed generic attributes, while explicitly changing action_id
+  // erases ONLY "aid" (and Undo restores 70000).
+  const Position book_pos{13, 12, 7};
+  Tile *book_tile = map.getOrCreateTile(book_pos);
+  book_tile->setGround(cat.makeItem(100));
+  auto book = cat.makeItem(400);
+  book->setActionId(static_cast<uint16_t>(70000)); // 4464
+  book->setUniqueId(static_cast<uint16_t>(70001)); // 4465
+  book->setGenericAttribute("aid", int64_t{70000});
+  book->setGenericAttribute("uid", int64_t{70001});
+  book->setGenericAttribute("custom_tag", std::string("keep-book"));
+  book_tile->addItem(std::move(book));
+
+  const Item *live_book = book_tile->getItem(0);
+  const PropertyTarget book_tgt{
+      PropertyTargetKind::Item, book_pos, live_book->getInstanceId(), {}};
+  const auto book_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *live_book, book_tile, &cat.store, map);
+  require(book_caps.shows_text_section, "Book item must expose text section");
+
+  auto getGenericInt = [](const Item &it, std::string_view k) -> int64_t {
+    const auto *attr = it.getGenericAttribute(k);
+    if (!attr) return -1;
+    const auto *iv = std::get_if<int64_t>(attr);
+    return iv ? *iv : -1;
+  };
+
+  // Unchanged read-back must be a true no-op and preserve overflowed aid/uid.
+  const auto book_noop = PropertyPlanner::planItemEdit(
+      map, book_tgt, book_caps, PropertyPlanner::readItemProperties(*live_book));
+  require(!book_noop.has_changes,
+          "Unmodified edit on overflowed AttributeMap item must be a no-op");
+
+  // Edit ONLY text -> must preserve overflowed generic "aid"=70000 & "uid"=70001.
+  auto text_only_edit = PropertyPlanner::readItemProperties(*live_book);
+  text_only_edit.text = "Note";
+  const auto text_plan =
+      PropertyPlanner::planItemEdit(map, book_tgt, book_caps, text_only_edit);
+  require(text_plan.has_changes &&
+              PropertyApplier::applyItemEdit(doc, doc, text_plan).applied,
+          "Text-only edit on overflowed item must apply cleanly");
+  live_book = book_tile->getItem(0);
+  require(live_book->getText() == "Note" && live_book->getActionId() == 4464u &&
+              live_book->getUniqueId() == 4465u &&
+              getGenericInt(*live_book, "aid") == 70000 &&
+              getGenericInt(*live_book, "uid") == 70001 &&
+              live_book->hasGenericAttribute("custom_tag"),
+          "Editing unrelated text must preserve overflowed generic aid=70000 and uid=70001");
+
+  // Explicitly change action_id -> 0: erases "aid" only, keeps "uid"=70001.
+  auto clear_aid_edit = PropertyPlanner::readItemProperties(*live_book);
+  clear_aid_edit.action_id = 0;
+  const auto clear_aid_plan =
+      PropertyPlanner::planItemEdit(map, book_tgt, book_caps, clear_aid_edit);
+  require(clear_aid_plan.has_changes &&
+              PropertyApplier::applyItemEdit(doc, doc, clear_aid_plan).applied,
+          "Explicit action_id=0 edit must apply cleanly");
+  live_book = book_tile->getItem(0);
+  require(live_book->getActionId() == 0u &&
+              !live_book->hasGenericAttribute("aid") &&
+              getGenericInt(*live_book, "uid") == 70001 &&
+              live_book->getText() == "Note",
+          "Explicit action_id edit must erase generic aid while preserving untouched uid=70001");
+
+  // Undo restores action_id=4464 and generic aid=70000; Redo clears aid again.
+  require(!doc.undo().empty() &&
+              book_tile->getItem(0)->getActionId() == 4464u &&
+              getGenericInt(*book_tile->getItem(0), "aid") == 70000 &&
+              getGenericInt(*book_tile->getItem(0), "uid") == 70001 &&
+              book_tile->getItem(0)->getText() == "Note",
+          "Undo of action_id edit must restore overflowed generic aid=70000");
+  require(!doc.redo().empty() &&
+              book_tile->getItem(0)->getActionId() == 0u &&
+              !book_tile->getItem(0)->hasGenericAttribute("aid") &&
+              getGenericInt(*book_tile->getItem(0), "uid") == 70001,
+          "Redo of action_id edit must re-erase generic aid while preserving uid=70001");
 }
 
 inline void testMapPropertyServiceAtomicFluidRemapAndZoneFactory() {

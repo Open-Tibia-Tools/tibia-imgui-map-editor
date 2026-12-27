@@ -8,7 +8,9 @@
 #include "Services/ViewSettings.h"
 
 #include <algorithm>
+#include <exception>
 #include <format>
+#include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -70,7 +72,9 @@ void MapParityValidatorController::cancelPendingSaveGate(
   if (invoke_cancel && cancel) {
     try {
       cancel();
-    } catch (...) {
+    } catch (const std::exception &e) {
+      spdlog::warn("MapParityValidatorController: cancel callback threw: {}",
+                   e.what());
     }
   }
 }

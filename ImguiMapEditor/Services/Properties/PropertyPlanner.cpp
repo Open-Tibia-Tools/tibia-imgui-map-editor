@@ -8,18 +8,14 @@
 #include "Domain/Tile.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <array>
 #include <cstdlib>
+#include <limits>
 #include <string_view>
 #include <utility>
 
 namespace MapEditor::Services::Properties::PropertyPlanner {
 
 namespace {
-
-constexpr std::array<std::string_view, 6> kMirroredV4Keys = {
-    "aid", "uid", "text", "desc", "tier", "charges",
-};
 
 [[nodiscard]] constexpr uint8_t clampColor(uint8_t c) noexcept {
   return std::min<uint8_t>(c, static_cast<uint8_t>(kMaxOutfitColor));
@@ -60,13 +56,33 @@ clampPodiumData(const Domain::PodiumData &p) noexcept {
   };
 }
 
-[[nodiscard]] bool hasStaleMirroredInt(const Domain::Item &item,
-                                       std::string_view key,
-                                       int64_t expected) noexcept {
+[[nodiscard]] bool isPreservedOverflowInt(const Domain::Item &item,
+                                          std::string_view key,
+                                          uint32_t typed_val,
+                                          int64_t max_native) noexcept {
   const auto *attr = item.getGenericAttribute(key);
   if (!attr) return false;
   const auto *val = std::get_if<int64_t>(attr);
-  return !val || *val != expected;
+  if (!val) return false;
+  const bool overflows_native = (*val < 0 || *val > max_native);
+  const uint32_t truncated_narrow =
+      static_cast<uint32_t>(*val) & static_cast<uint32_t>(max_native);
+  return overflows_native && truncated_narrow == typed_val &&
+         *val >= std::numeric_limits<int32_t>::min() &&
+         *val <= std::numeric_limits<int32_t>::max();
+}
+
+[[nodiscard]] bool hasStaleMirroredInt(const Domain::Item &item,
+                                       std::string_view key,
+                                       uint32_t expected,
+                                       int64_t max_native) noexcept {
+  const auto *attr = item.getGenericAttribute(key);
+  if (!attr) return false;
+  if (isPreservedOverflowInt(item, key, expected, max_native)) {
+    return false;
+  }
+  const auto *val = std::get_if<int64_t>(attr);
+  return !val || *val != static_cast<int64_t>(expected);
 }
 
 [[nodiscard]] bool hasStaleMirroredString(const Domain::Item &item,
@@ -306,9 +322,11 @@ ItemPropertyPlan planItemEditForItem(
   }
 
   const bool aid_changed =
-      item.getActionId() != plan.action_id || hasStaleMirroredInt(item, "aid", plan.action_id);
+      item.getActionId() != plan.action_id ||
+      hasStaleMirroredInt(item, "aid", plan.action_id, 0xFFFF);
   const bool uid_changed =
-      item.getUniqueId() != plan.unique_id || hasStaleMirroredInt(item, "uid", plan.unique_id);
+      item.getUniqueId() != plan.unique_id ||
+      hasStaleMirroredInt(item, "uid", plan.unique_id, 0xFFFF);
 
   if (caps.isFluidOrSplash()) {
     if (item.getSubtype() != edit.fluid_type) {
@@ -319,7 +337,8 @@ ItemPropertyPlan planItemEditForItem(
     const uint16_t next_charges = static_cast<uint16_t>(
         std::clamp<int32_t>(edit.charges, 0, caps.max_count_or_charges));
     const bool charges_changed =
-        item.getCharges() != next_charges || hasStaleMirroredInt(item, "charges", next_charges);
+        item.getCharges() != next_charges ||
+        hasStaleMirroredInt(item, "charges", next_charges, 0xFFFF);
     const bool stale_zero_subtype =
         next_charges == 0u && !caps.is_stackable && item.getSubtype() != 1u;
     if (charges_changed || stale_zero_subtype) {
@@ -345,7 +364,8 @@ ItemPropertyPlan planItemEditForItem(
   if (caps.supports_tier) {
     const uint8_t next_tier =
         static_cast<uint8_t>(std::clamp<int32_t>(edit.tier, 0, kMaxItemTier));
-    if (item.getTier() != next_tier || hasStaleMirroredInt(item, "tier", next_tier)) {
+    if (item.getTier() != next_tier ||
+        hasStaleMirroredInt(item, "tier", next_tier, 0xFF)) {
       plan.update_tier = true;
       plan.tier = next_tier;
     }
@@ -528,6 +548,11 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
 bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan,
                          const Domain::ItemDefinitionStore *item_store) {
   if (!plan.has_changes) return false;
+  const uint16_t prev_aid = item.getActionId();
+  const uint16_t prev_uid = item.getUniqueId();
+  const uint16_t prev_charges = item.getCharges();
+  const uint8_t prev_tier = item.getTier();
+
   if (plan.update_server_id && plan.server_id != 0u) {
     item.setServerId(plan.server_id);
     const Domain::ItemType *next_type =
@@ -558,9 +583,23 @@ bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan,
     else item.clearTeleportDestination();
   }
   if (plan.update_podium) item.setPodiumData(plan.podium);
-  for (const std::string_view key : kMirroredV4Keys) {
-    item.eraseGenericAttribute(key);
-  }
+
+  // Preserve overflowed AttributeMap int32 values when their typed field was
+  // untouched; erase shadowed keys whenever that field changed or is stale.
+  auto clearMirroredIntIfChangedOrStale =
+      [&](std::string_view key, uint32_t prev_val, uint32_t next_val,
+          int64_t max_native) {
+        if (next_val != prev_val ||
+            !isPreservedOverflowInt(item, key, next_val, max_native)) {
+          item.eraseGenericAttribute(key);
+        }
+      };
+  clearMirroredIntIfChangedOrStale("aid", prev_aid, item.getActionId(), 0xFFFF);
+  clearMirroredIntIfChangedOrStale("uid", prev_uid, item.getUniqueId(), 0xFFFF);
+  clearMirroredIntIfChangedOrStale("charges", prev_charges, item.getCharges(), 0xFFFF);
+  clearMirroredIntIfChangedOrStale("tier", prev_tier, item.getTier(), 0xFF);
+  item.eraseGenericAttribute("text");
+  item.eraseGenericAttribute("desc");
   return true;
 }
 

@@ -59,8 +59,10 @@ void refreshInferredRules(ConvertContext& ctx) noexcept {
     }
     Domain::MapFormatProfile profile =
         Domain::inferHeaderFormatProfile(ctx.header_facts);
-    // RME/Canary OTBM V4 natively supports AttributeMap (128) even on legacy
-    // 3.x item headers (TFS only supports V2/V3).
+    // Offline ID conversion inspects only the raw OTBM binary stream without
+    // sidecar detection; treat uncompressed OTBM V4 (raw=3, RME/OTServ/Canary
+    // AttributeMap header) as AttributeMap-capable even on legacy 3.x item
+    // headers so valid V4 maps are not rejected during offline conversion.
     if (profile.otbm_version == Domain::OtbmVersion::V4 &&
         !ctx.header_facts.is_compressed) {
         profile.server_family = Domain::ServerFamily::Canary;
