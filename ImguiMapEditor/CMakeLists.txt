@@ -271,6 +271,8 @@ set(IO_SOURCES
     IO/HotkeyTomlReader.cpp
     IO/MenuBarTomlReader.cpp
     IO/PreviewInteractionsTomlReader.cpp
+    IO/ReplaceRulesTomlCodec.cpp
+    IO/VisualIndexCacheCodec.cpp
     IO/OtfiReader.cpp
     IO/Readers/DatReaderBase.cpp
     IO/Readers/DatReaderBaseOps.cpp
@@ -298,9 +300,11 @@ set(IO_SOURCES
 
 set(SERVICES_SOURCES
     Utils/ImageFileLoader.cpp
+    Utils/ItemSpriteRasterizer.cpp
     Utils/SpriteUtils.cpp
     Utils/TileFlagClusters.cpp
     Services/StoragePaths.cpp
+    Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
     Services/BrushSettingsService.cpp
     Services/BrushSettingsPersistence.cpp
@@ -415,6 +419,25 @@ set(SERVICES_SOURCES
     Services/Properties/ContainerEditSession.cpp
     Services/Properties/PropertyApplier.cpp
     Services/Properties/MapPropertyService.cpp
+    Services/Replace/RuleModel.cpp
+    Services/Replace/RuleProbabilityMath.cpp
+    Services/Replace/ReplaceRuleIdResolver.cpp
+    Services/Replace/ReplaceRulesStore.cpp
+    Services/Replace/MapItemCollector.cpp
+    Services/Replace/ReplacePlanService.cpp
+    Services/Replace/ReplacePlanCoordinator.cpp
+    Services/Replace/ReplaceSessionState.cpp
+    Services/Replace/ReplaceApplyService.cpp
+    Services/Replace/ReplacePreviewTileMap.cpp
+    Services/Replace/BrushAutoMatcher.cpp
+    Services/Replace/BrushSourceRoleResolver.cpp
+    Services/Replace/BrushWeightExtractor.cpp
+    Services/Replace/SemanticFlagTable.cpp
+    Services/Replace/SmartMetaTable.cpp
+    Services/Replace/VisualShapeDescriptors.cpp
+    Services/Replace/VisualStage2Reranker.cpp
+    Services/Replace/VisualFeatureExtractor.cpp
+    Services/Replace/VisualSimilarityService.cpp
 )
 
 set(UI_SOURCES
@@ -443,6 +466,21 @@ set(UI_SOURCES
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
+    UI/Dialogs/Replace/ReplaceBrushSplitPane.cpp
+    UI/Dialogs/Replace/ReplaceGridSelectionState.cpp
+    UI/Dialogs/Replace/ReplaceGridSlotVisuals.cpp
+    UI/Dialogs/Replace/ReplaceItemGridWidget.cpp
+    UI/Dialogs/Replace/ReplaceSimilarityBadges.cpp
+    UI/Dialogs/Replace/ReplaceLibraryPanel.cpp
+    UI/Dialogs/Replace/RuleTelemetryBadges.cpp
+    UI/Dialogs/Replace/RuleChanceEditor.cpp
+    UI/Dialogs/Replace/RuleDropTargetHelper.cpp
+    UI/Dialogs/Replace/RuleBuilderWidget.cpp
+    UI/Dialogs/Replace/SmartSuggestionsPanel.cpp
+    UI/Dialogs/Replace/OklabTuningDialog.cpp
+    UI/Dialogs/Replace/SavedRulesPanel.cpp
+    UI/Dialogs/Replace/ReplaceDialog.cpp
+    UI/Dialogs/Replace/RuleNameDialog.cpp
     UI/Map/MapContextMenu.cpp
     UI/Map/MapContextMenuItems.cpp
     UI/Map/MapPanel.cpp
@@ -472,6 +510,7 @@ set(UI_SOURCES
     UI/Helpers/BrushTooltipLayout.cpp
     UI/Helpers/AllBrushesModel.cpp
     UI/Helpers/AllItemsModel.cpp
+    UI/Helpers/AllItemsCatalogCache.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
     UI/Core/SlotChrome.cpp
@@ -572,6 +611,8 @@ set(APPLICATION_SOURCES
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
     Application/PropertiesWiring.cpp
+    Application/ReplaceMediator.cpp
+    Application/ReplaceModalCoordinator.cpp
     Application/SearchMediator.cpp
     Application/Selection/SmartSelectionStrategy.cpp
     Application/Selection/PixelPerfectSelectionStrategy.cpp
@@ -600,6 +641,7 @@ set(CONTROLLER_SOURCES
     Controllers/HotkeyController.cpp
     Controllers/MapInputController.cpp
     Controllers/MapInputBrushFeedback.cpp
+    Controllers/ReplaceController.cpp
     Controllers/SearchController.cpp
     Controllers/StartupController.cpp
     Controllers/StartupControllerActions.cpp
@@ -678,6 +720,7 @@ set(BRUSHES_SOURCES
     Brushes/WallHollowStroke.cpp
     Brushes/Behaviors/WeightedSelection.cpp
     Brushes/Helpers/AlignedBrushHelpers.cpp
+    Brushes/Helpers/BrushCatalogHelpers.cpp
     Brushes/Types/RawBrush.cpp
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp
@@ -953,6 +996,12 @@ add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests
 add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core services search)
 add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
 add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
+add_tme_test(ReplaceRulesTomlTests Tests/ReplaceRulesTomlTests.cpp LABELS core io replace)
+add_tme_test(ReplaceRuleModelTests Tests/ReplaceRuleModelTests.cpp LABELS core services replace)
+add_tme_test(ReplaceEngineTests Tests/ReplaceEngineTests.cpp LABELS core services replace)
+add_tme_test(BrushAutoMatcherTests Tests/BrushAutoMatcherTests.cpp LABELS brush services replace)
+add_tme_test(VisualSimilarityTests Tests/VisualSimilarityTests.cpp LABELS services replace)
+add_tme_test(ReplaceControllerTests Tests/ReplaceControllerTests.cpp LABELS services replace)
 add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
 
 # Properties System Rework

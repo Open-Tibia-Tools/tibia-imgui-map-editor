@@ -16,6 +16,7 @@ inline constexpr const char* COPY          = "COPY";
 inline constexpr const char* PASTE         = "PASTE";
 inline constexpr const char* PASTE_REPLACE = "PASTE_REPLACE";
 inline constexpr const char* DELETE_SEL    = "DELETE";
+inline constexpr const char* REPLACE_ITEMS = "REPLACE_ITEMS";
 inline constexpr const char* SAVE          = "SAVE";
 
 // View / Zoom

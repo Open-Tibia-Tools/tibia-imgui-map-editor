@@ -98,6 +98,25 @@ void testConfirmationDialogAndPatternAFooter() {
   require(!dlg.isOpen() && res == ConfirmationDialog::Result::None,
           "reset() drains popup cleanly");
 
+  // Long message bounded scroll + optional CTA icon parameter
+  std::string long_msg;
+  for (int i = 0; i < 40; ++i) {
+    long_msg += "Rule replacement summary line " + std::to_string(i) + "\n";
+  }
+  res = ConfirmationDialog::Result::None;
+  dlg.show("Execute Replace", long_msg, "Execute Replace", false, "Cancel", "",
+           "P");
+  require(dlg.getConfirmIcon() == "P" && dlg.getCancelLabel() == "Cancel",
+          "ConfirmationDialog stores optional confirm_icon alongside cancel_label");
+  stepDlg();
+  require(dlg.isOpen() && res == ConfirmationDialog::Result::None,
+          "Long scrollable ConfirmationDialog opens cleanly");
+  sendKey(ImGuiKey_Escape, true);
+  stepDlg();
+  sendKey(ImGuiKey_Escape, false);
+  require(res == ConfirmationDialog::Result::Cancelled && !dlg.isOpen(),
+          "Esc dismisses scrollable ConfirmationDialog cleanly");
+
   // 2. Pattern A renderOkCancelFooter: equal-width [OK] [Cancel], ok_disabled
   UI::Utils::OkCancelFooterResult foot_res{};
   bool ok_disabled = false;

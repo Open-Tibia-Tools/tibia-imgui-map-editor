@@ -149,8 +149,9 @@ HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
 }
 
 void HotkeyController::processKey(int key, int mods, bool editor_active, bool is_repeat) {
-    // Only process in editor mode
-    if (!editor_active) {
+    // Only process in editor mode, and never while a non-modal tool UI
+    // (such as the Replace Tool or OKLab Tuning dialog) owns keyboard focus.
+    if (!editor_active || canvas_hotkeys_blocked_) {
         return;
     }
 
@@ -215,7 +216,8 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
     if (is_repeat && (binding->action_id == Domain::Actions::DESELECT ||
                       binding->action_id == Domain::Actions::FLOOD_FILL_GROUND ||
                       binding->action_id == Domain::Actions::FIND_ITEM ||
-                      binding->action_id == Domain::Actions::JUMP_TO_ITEM)) {
+                      binding->action_id == Domain::Actions::JUMP_TO_ITEM ||
+                      binding->action_id == Domain::Actions::REPLACE_ITEMS)) {
         return;
     }
     handleAction(binding->action_id);
@@ -397,6 +399,8 @@ void HotkeyController::handleAction(const std::string& action) {
         if (on_find_item_) on_find_item_();
     } else if (action == JUMP_TO_ITEM) {
         if (on_jump_to_item_) on_jump_to_item_();
+    } else if (action == REPLACE_ITEMS) {
+        if (on_replace_items_) on_replace_items_();
     }
     // Palette switching
     else if (action == PALETTE_HOUSE) {

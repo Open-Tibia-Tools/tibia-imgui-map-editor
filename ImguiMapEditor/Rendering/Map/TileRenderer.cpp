@@ -349,8 +349,9 @@ void TileRenderer::queueTileToCache(const Domain::Tile &tile, int tile_x,
                                     std::vector<uint32_t> &missing_sprites,
                                     std::vector<SpriteInstance> &output_sprites,
                                     float alpha) {
-  // Never bake selection darkening into cached static geometry
+  // Never bake selection darkening or preview tile overrides into cached static geometry
   ScopedSelectionClear selection_guard(*this);
+  ScopedTileOverrideClear override_guard(*this);
 
   // Set output redirection for this renderer and sub-renderers
   emitter_.setCache(&output_sprites);
@@ -383,8 +384,9 @@ void TileRenderer::queueTileToTileCache(
     std::vector<AnimatedPatch> *anim_patches,
     std::vector<const Domain::Tile *> *tooltip_tiles,
     std::vector<CreatureAnimatedPatch> *creature_anim_patches) {
-  // Never bake selection darkening into cached static GPU chunk geometry
+  // Never bake selection darkening or preview tile overrides into cached static GPU chunk geometry
   ScopedSelectionClear selection_guard(*this);
+  ScopedTileOverrideClear override_guard(*this);
 
   emitter_.setTileCache(&output_tiles);
   emitter_.setAnimatedPatches(anim_patches);
@@ -432,6 +434,9 @@ uint64_t TileRenderer::getCatalogEpoch() const noexcept {
 }
 
 TileRenderer TileRenderer::createWorkerClone() const {
+  // Worker clones intentionally leave selection_provider_ and
+  // tile_override_provider_ null so parallel prewarm never bakes transient
+  // selection/preview state into static GPU chunk VBOs.
   TileRenderer worker(sprite_batch_, sprite_manager_, client_data_,
                       view_settings_);
   worker.setZoom(current_zoom_);

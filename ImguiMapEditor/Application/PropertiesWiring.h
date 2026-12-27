@@ -5,6 +5,7 @@
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/Properties/PropertyTypes.h"
 #include <cstdint>
+#include <functional>
 
 namespace MapEditor {
 
@@ -91,6 +92,7 @@ public:
     Services::ClipboardService *clipboard = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     const Rendering::AnimationTicks *anim_ticks = nullptr;
+    std::function<void()> on_replace_selected_tiles;
   };
 
   static void wire(const Context &ctx);

@@ -125,6 +125,29 @@ void testBundledMenuBarToml() {
         require(actions.contains(std::string(id)),
                 std::format("Missing Redux action '{}' in data/menubar.toml.", id));
     }
+
+    // Verify Replace Items... is exposed under both Edit and Search (right after FIND_ITEM).
+    bool edit_has_replace = false;
+    bool search_has_replace_after_find = false;
+    for (const auto& menu : result.definition.menus) {
+        if (menu.name == "Edit") {
+            for (const auto& item : menu.items) {
+                if (item.action == "REPLACE_ITEMS") {
+                    edit_has_replace = true;
+                }
+            }
+        } else if (menu.name == "Search") {
+            for (size_t i = 0; i + 1u < menu.items.size(); ++i) {
+                if (menu.items[i].action == "FIND_ITEM" &&
+                    menu.items[i + 1u].action == "REPLACE_ITEMS") {
+                    search_has_replace_after_find = true;
+                }
+            }
+        }
+    }
+    require(edit_has_replace, "Edit menu must retain REPLACE_ITEMS.");
+    require(search_has_replace_after_find,
+            "Search menu must expose REPLACE_ITEMS right under FIND_ITEM.");
 }
 
 void testCyclicSubmenu() {

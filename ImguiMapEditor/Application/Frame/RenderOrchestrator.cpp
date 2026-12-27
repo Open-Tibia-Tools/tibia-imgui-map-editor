@@ -80,6 +80,7 @@ namespace {
       .clipboard = ctx.clipboard,
       .technical_items = ctx.technical_items,
       .anim_ticks = anim_ticks,
+      .on_replace_selected_tiles = ctx.on_replace_selected_tiles,
   };
 }
 
@@ -156,6 +157,13 @@ void RenderOrchestrator::render(Context &ctx) {
       ctx.rendering_manager->setCurrentHouseId(active_house_id);
     }
 
+    // Sync non-destructive Replace preview overlay before map canvas renders
+    if (ctx.on_sync_replace_preview) {
+      auto *cd =
+          ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+      ctx.on_sync_replace_preview(session, cd);
+    }
+
     // Render main window (Editor only now) & dispatch any BE-7 context action
     const UI::MapContextAction context_action = ctx.main_window->renderEditor(
         current_map, ctx.rendering_manager, &anim_ticks);
@@ -167,6 +175,16 @@ void RenderOrchestrator::render(Context &ctx) {
     }
 
     renderEditorState(ctx, session, ui_elapsed_ms, &anim_ticks);
+  } else {
+    if (ctx.on_sync_replace_preview) {
+      ctx.on_sync_replace_preview(nullptr, nullptr);
+    }
+    if (ctx.dialogs && ctx.dialogs->replace_dialog.isOpen()) {
+      ctx.dialogs->replace_dialog.close();
+    }
+    if (ctx.dialogs && ctx.dialogs->oklab_tuning_dialog.isOpen()) {
+      ctx.dialogs->oklab_tuning_dialog.close();
+    }
   }
 
   renderDialogs(ctx, &anim_ticks);
@@ -298,6 +316,11 @@ void RenderOrchestrator::renderEditorState(
         ctx.settings_registry) {
       ctx.settings_registry->save();
     }
+  }
+
+  // Strict Editor-only render gate for Advanced Replace Tool window
+  if (ctx.on_render_replace_window) {
+    ctx.on_render_replace_window(session, client_data, sprite_manager);
   }
 }
 
@@ -501,6 +524,17 @@ void RenderOrchestrator::renderDialogs(
         break;
       }
     }
+  }
+
+  // Replace Tool modals (chance editor, rule name, confirm execute/delete/clear, unsaved rules)
+  if (ctx.on_render_replace_modals) {
+    auto *active =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    auto *cd =
+        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+    auto *sm =
+        ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
+    ctx.on_render_replace_modals(active, cd, sm);
   }
 
   // Global Client Configuration dialog (available in both Startup and Editor states)

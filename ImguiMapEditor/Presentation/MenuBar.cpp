@@ -259,6 +259,18 @@ void MenuBar::renderFallbackMenu() {
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Edit")) {
+        const std::string sc =
+            formatActionShortcut(Domain::Actions::REPLACE_ITEMS, "Ctrl+Shift+F");
+        if (ImGui::MenuItem(ICON_FA_ARROWS_ROTATE " Replace Items...",
+                            sc.empty() ? nullptr : sc.c_str(), false,
+                            hasActiveSession()) &&
+            on_replace_items_) {
+            on_replace_items_();
+        }
+        setMenuTooltip("Open Advanced Replace Tool (works without selection).");
+        ImGui::EndMenu();
+    }
 }
 
 void MenuBar::renderRecentFilesSubmenu(const char* label) {

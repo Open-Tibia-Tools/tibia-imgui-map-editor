@@ -105,6 +105,14 @@ public:
         on_show_search_results_ = std::move(cb);
     }
 
+    // Replace Tool callbacks
+    void setReplaceItemsCallback(ActionCallback cb) {
+        on_replace_items_ = std::move(cb);
+    }
+    void setReplaceOnSelectionCallback(ActionCallback cb) {
+        on_replace_on_selection_ = std::move(cb);
+    }
+
     // Window menu callbacks
     void setNewPaletteCallback(ActionCallback cb) { on_new_palette_ = std::move(cb); }
 
@@ -210,6 +218,9 @@ private:
     FindItemCallback on_find_item_;
     SearchCategoryCallback on_search_category_;
     ActionCallback on_show_search_results_;
+
+    ActionCallback on_replace_items_;
+    ActionCallback on_replace_on_selection_;
 
     ActionCallback on_new_palette_;
 

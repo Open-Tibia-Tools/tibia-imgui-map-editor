@@ -66,6 +66,7 @@ gha-creds-*.json
 # ============================================================
 data/clients_saved.json
 data/clients_saved.toml
+data/visual_similarity_cache/*.bin
 
 # ============================================================
 # Misc / Project-Specific

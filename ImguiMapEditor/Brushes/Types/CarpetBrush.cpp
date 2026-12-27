@@ -98,6 +98,21 @@ void CarpetBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
   }
 }
 
+std::optional<EdgeType>
+CarpetBrush::findEdgeForItem(uint16_t itemId) const noexcept {
+  if (itemId == 0 || !ownedItemIds_.contains(itemId)) {
+    return std::nullopt;
+  }
+  for (size_t i = 1; i < kEdgeTypeCount; ++i) {
+    for (const auto &[candidateId, _] : itemsByEdge_[i]) {
+      if (candidateId == itemId) {
+        return static_cast<EdgeType>(i);
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 void CarpetBrush::addAlignedItem(EdgeType align, uint16_t itemId,
                                  uint32_t chance) {
   if (align == EdgeType::None ||

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -35,6 +36,35 @@ public:
     [[nodiscard]] virtual bool isTransparent() const = 0;
     [[nodiscard]] virtual std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const = 0;
     [[nodiscard]] virtual std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) = 0;
+
+    /**
+     * Load and decode a sprite without inserting it into unbounded in-memory
+     * caches (used by full-catalog scans such as VisualSimilarityService).
+     * Default delegates to loadDecodedSprite().
+     */
+    [[nodiscard]] virtual std::optional<DecodedSprite>
+    loadDecodedSpriteUncached(uint32_t sprite_id) {
+        return loadDecodedSprite(sprite_id);
+    }
+
+    /**
+     * Content/asset fingerprint hash for validating persistent sprite caches
+     * (never keyed by client display name). Returns 0 if unknown/uncacheable.
+     */
+    [[nodiscard]] virtual uint64_t getContentFingerprint() const noexcept {
+        return 0u;
+    }
+
+    /**
+     * Optionally create a lightweight independent read-only sprite reader
+     * suitable for dedicated use on a single worker thread with zero mutex
+     * contention against this source. Returns nullptr when not supported or
+     * when this source is already efficiently shareable across worker threads.
+     */
+    [[nodiscard]] virtual std::unique_ptr<ISpriteSource>
+    createThreadLocalReader() const {
+        return nullptr;
+    }
 
     /**
      * Load and decode a sprite with an explicit transparency override.

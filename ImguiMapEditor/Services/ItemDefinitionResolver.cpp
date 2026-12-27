@@ -27,6 +27,24 @@ bool marksLockedDoor(const Domain::ItemType &item) {
          Utils::containsInsensitive(item.description, "it is locked");
 }
 
+[[nodiscard]] Domain::SlotPosition mapDatClothSlot(uint16_t cloth_slot) noexcept {
+  using Domain::SlotPosition;
+  switch (cloth_slot) {
+    case 0u: return SlotPosition::TwoHand;
+    case 1u: return SlotPosition::Head;
+    case 2u: return SlotPosition::Necklace;
+    case 3u: return SlotPosition::Backpack;
+    case 4u: return SlotPosition::Armor;
+    case 5u: return SlotPosition::Right;
+    case 6u: return SlotPosition::Left;
+    case 7u: return SlotPosition::Legs;
+    case 8u: return SlotPosition::Feet;
+    case 9u: return SlotPosition::Ring;
+    case 10u: return SlotPosition::Ammo;
+    default: return SlotPosition::None;
+  }
+}
+
 ItemGroup datGroup(const IO::ClientItem &dat) {
   if (dat.is_ground) {
     return ItemGroup::Ground;
@@ -315,6 +333,16 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::MarketItem, dat.has_market_data);
   enableFlag(item, ItemFlag::LensHelp, dat.lens_help > 0);
 
+  if (dat.market_category > 0u &&
+      (datOwnsClassification || item.market_category == 0u)) {
+    item.market_category = static_cast<uint8_t>(
+        std::min<uint16_t>(dat.market_category, uint16_t{255u}));
+  }
+  if (!dat.market_name.empty() &&
+      (datOwnsClassification || item.market_name.empty())) {
+    item.market_name = dat.market_name;
+  }
+
   if ((dat.is_writable || dat.writable_once) && item.maxTextLen == 0) {
     item.maxTextLen = dat.max_text_length;
   }
@@ -340,6 +368,12 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
     if (item.group == ItemGroup::None) {
       item.group = ItemGroup::Ammunition;
     }
+  }
+  if (dat.is_corpse.value_or(false)) {
+    enableFlag(item, ItemFlag::Corpse, true);
+  }
+  if (dat.is_cloth && item.slot_position == Domain::SlotPosition::None) {
+    item.slot_position = mapDatClothSlot(dat.cloth_slot);
   }
   if (dat.decays && !item.hasFlag(ItemFlag::CanNotDecay)) {
     enableFlag(item, ItemFlag::Decays, true);
@@ -483,6 +517,9 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     }
     if (xml.weapon_type.has_value()) {
         item.weapon_type = xml.weapon_type.value();
+    }
+    if (xml.is_corpse.has_value()) {
+        setFlag(item, ItemFlag::Corpse, xml.is_corpse.value());
     }
     if (marksLockedDoor(item)) {
         item.locked_door = true;

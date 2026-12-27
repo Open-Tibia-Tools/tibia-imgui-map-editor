@@ -592,9 +592,22 @@ void testDatAndProtobufMetadataPropagation() {
   { IO::ProtobufAppearanceFlags f; f.wearout = true; doc.objects.push_back(makePbObj(109u, f)); }
   { IO::ProtobufAppearanceFlags f; f.clockexpire = true; doc.objects.push_back(makePbObj(110u, f)); }
   { IO::ProtobufAppearanceFlags f; f.expirestop = true; doc.objects.push_back(makePbObj(111u, f)); }
+  {
+    IO::ProtobufAppearanceFlags f;
+    IO::ProtobufMarketData m; m.name = "mystery relic"; // category omitted -> must be 0
+    f.market = m; doc.objects.push_back(makePbObj(112u, f));
+  }
+  {
+    IO::ProtobufAppearanceFlags f;
+    IO::ProtobufMarketData m; m.category = IO::PbItemCategory::Armors; m.name = "golden armor";
+    f.market = m; doc.objects.push_back(makePbObj(113u, f));
+  }
 
   const auto conv = IO::ProtobufToDatConverter::convert(doc);
-  require(conv.success && conv.items.size() == 12u, "Protobuf conversion failed");
+  require(conv.success && conv.items.size() == 14u, "Protobuf conversion failed");
+  require(conv.items[12].market_category == 0u && conv.items[12].market_name == "mystery relic" &&
+              conv.items[13].market_category == 1u && conv.items[13].market_name == "golden armor",
+          "Protobuf market_category missing-default=0 and explicit category/name mismatch");
   require(conv.items[0].is_podium && conv.items[1].is_ammo,
           "Protobuf showOffSocket/ammo flags mismatch");
   require(conv.items[2].weapon_type == std::optional<WeaponType>(WeaponType::Axe) &&
@@ -621,6 +634,9 @@ void testDatAndProtobufMetadataPropagation() {
   require(resolved[8].decays() && resolved[9].decays() &&
               resolved[10].decays() && resolved[11].decays(),
           "Protobuf decay flags must resolve ItemFlag::Decays");
+  require(resolved[12].market_category == 0u && resolved[12].market_name == "mystery relic" &&
+              resolved[13].market_category == 1u && resolved[13].market_name == "golden armor",
+          "ItemDefinitionResolver must plumb market_category and market_name onto ItemType");
 
   // 3) Precedence guards in applyDatFragment(): CanNotDecay & non-None item_type
   auto noDecayOtb = makeServer(500u, 500u, ItemGroup::None, ItemFlag::CanNotDecay);

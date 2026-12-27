@@ -229,7 +229,13 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
 
     if (f.market.has_value()) {
         item.has_market_data = true;
-        item.market_category = clampU16(static_cast<uint32_t>(f.market->category.value_or(PbItemCategory::Armors)));
+        if (f.market->category.has_value()) {
+            const int32_t raw_cat = static_cast<int32_t>(*f.market->category);
+            item.market_category =
+                raw_cat > 0 ? clampU16(static_cast<uint32_t>(raw_cat)) : uint16_t{0u};
+        } else {
+            item.market_category = 0u;
+        }
         item.trade_as = clampU16(f.market->tradeAsObjectId.value_or(0u));
         item.show_as = clampU16(f.market->showAsObjectId.value_or(0u));
         item.market_name = f.market->name.value_or(std::string{});
@@ -242,6 +248,7 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     item.top_effect = f.topeffect;
     item.is_podium = f.showOffSocket;
     item.is_ammo = f.ammo;
+    item.is_corpse = f.corpse || f.playerCorpse;
     if (f.weaponType.has_value()) {
         item.weapon_type = convertWeaponType(*f.weaponType);
     }

@@ -268,6 +268,7 @@ void testMapContextActionDispatcher() {
   Services::ViewSettings view_settings;
   view_settings.show_browse_tile = false;
 
+  int replace_calls = 0;
   const MapContextActionDispatcher::Context disp_ctx{
       .document = &doc, .history = &doc, .session_id = 77,
       .client_data = &fx.cd, .view_settings = &view_settings,
@@ -276,6 +277,7 @@ void testMapContextActionDispatcher() {
       .entity_properties_window = &props_win,
       .properties_confirm = &props_confirm,
       .browse_field_controller = &bf_ctrl, .browse_field_dialog = &bf_dlg,
+      .on_replace_selected_tiles = [&]() { ++replace_calls; },
       .show_notifications = false};
 
   require(MapContextActionDispatcher::dispatch(
@@ -313,6 +315,15 @@ void testMapContextActionDispatcher() {
               !doc.redo().empty() &&
               t_chair->getItem(0)->getServerId() == 1651u,
           "RotateItemAction rotates and round-trips Undo/Redo");
+
+  require(MapContextActionDispatcher::dispatch(
+              UI::ContextActions::ReplaceSelectedTilesAction{}, disp_ctx) &&
+              replace_calls == 1,
+          "ReplaceSelectedTilesAction dispatches on_replace_selected_tiles");
+  require(!MapContextActionDispatcher::dispatch(
+              UI::ContextActions::ReplaceSelectedTilesAction{},
+              MapContextActionDispatcher::Context{}),
+          "ReplaceSelectedTilesAction returns false when unbound");
 }
 
 void testEditorSessionUidIndexAndMapInputHooks() {

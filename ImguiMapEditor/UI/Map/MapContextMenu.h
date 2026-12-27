@@ -83,6 +83,7 @@ public:
     const Brushes::BrushController *brush_controller = nullptr;
     bool pixel_perfect_active = false;
     bool allow_search = true;
+    bool allow_replace = true;
   };
 
   MapContextMenu();

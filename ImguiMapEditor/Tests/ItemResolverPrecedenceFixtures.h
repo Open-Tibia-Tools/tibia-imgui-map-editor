@@ -1,10 +1,15 @@
 #pragma once
 
 #include "Domain/ItemType.h"
+#include "IO/ItemXmlReader.h"
 #include "IO/Loader/SourceFragments.h"
+#include "IO/Protobuf/AppearancesCodec.h"
+#include "IO/Protobuf/ProtobufToDatConverter.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "Tests/TestTempDir.h"
 #include <cstdint>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -361,6 +366,72 @@ inline void testDatWritableSetsTextFlags() {
                "DAT writable max text length should be preserved");
 }
 
+inline void testCorpseAndClothSlotResolution() {
+  using namespace MapEditor::Domain;
+  using namespace MapEditor::IO;
+
+  // 1) Protobuf corpse / playerCorpse -> DatItemFragment::is_corpse -> ItemFlag::Corpse
+  auto makePbObj = [](uint32_t id, ProtobufAppearanceFlags flags) {
+    ProtobufAppearance app;
+    app.id = id;
+    ProtobufFrameGroup fg;
+    fg.fixedFrameGroup = PbFixedFrameGroup::ObjectInitial;
+    ProtobufSpriteInfo si;
+    si.spriteIds = {1u};
+    fg.spriteInfo = std::move(si);
+    app.frameGroups.push_back(std::move(fg));
+    app.flags = std::move(flags);
+    return app;
+  };
+  ProtobufAppearancesDocument doc;
+  { ProtobufAppearanceFlags f; f.corpse = true; doc.objects.push_back(makePbObj(200u, f)); }
+  { ProtobufAppearanceFlags f; f.playerCorpse = true; doc.objects.push_back(makePbObj(201u, f)); }
+  { ProtobufAppearanceFlags f; f.clothes = ProtobufClothes{.slot = 4u}; doc.objects.push_back(makePbObj(202u, f)); }
+  { ProtobufAppearanceFlags f; f.clothes = ProtobufClothes{.slot = 0u}; doc.objects.push_back(makePbObj(203u, f)); }
+  { ProtobufAppearanceFlags f; doc.objects.push_back(makePbObj(204u, f)); }
+
+  const auto conv = ProtobufToDatConverter::convert(doc);
+  requireCheck(conv.success && conv.items.size() == 5u, "Protobuf corpse/cloth conversion failed");
+  const auto pbResolved = MapEditor::Services::ItemDefinitionResolver::resolve(
+      ItemDataSource::Protobuf, {}, conv);
+  requireCheck(pbResolved[0].isCorpse(), "Protobuf corpse must set ItemFlag::Corpse");
+  requireCheck(pbResolved[1].isCorpse(), "Protobuf playerCorpse must set ItemFlag::Corpse");
+  requireCheck(!pbResolved[2].isCorpse() && pbResolved[2].slot_position == SlotPosition::Armor,
+               "Protobuf clothes slot 4 must map to SlotPosition::Armor");
+  requireCheck(pbResolved[3].slot_position == SlotPosition::TwoHand,
+               "Protobuf clothes slot 0 must map to SlotPosition::TwoHand");
+  requireCheck(pbResolved[4].slot_position == SlotPosition::None,
+               "Non-cloth Protobuf item must keep SlotPosition::None");
+
+  // 2) XML corpseType (non-empty & != "none") and multi-slotType bitwise OR
+  TestHarness::ScopedTempDir tmp("tme_corpse_slot_xml");
+  const auto xmlPath = tmp.path / "items.xml";
+  {
+    std::ofstream out(xmlPath, std::ios::binary | std::ios::trunc);
+    out << "<items>"
+        << "  <item id=\"300\" name=\"dead rat\"><attribute key=\"corpseType\" value=\"blood\" /></item>"
+        << "  <item id=\"301\" name=\"not corpse\"><attribute key=\"corpseType\" value=\"NONE\" /></item>"
+        << "  <item id=\"302\" name=\"multi slot\">"
+        << "    <attribute key=\"slotType\" value=\"hand\" />"
+        << "    <attribute key=\"slotType\" value=\"two-handed\" />"
+        << "  </item>"
+        << "</items>";
+  }
+  const auto xmlRes = ItemXmlReader::load(xmlPath);
+  requireCheck(xmlRes.success && xmlRes.items.size() == 3u, "XML corpseType/slotType parse failed");
+  requireCheck(xmlRes.items[0].is_corpse == std::optional<bool>(true),
+               "XML corpseType=blood must set is_corpse=true");
+  requireCheck(!xmlRes.items[1].is_corpse.has_value(),
+               "XML corpseType=NONE must not set is_corpse");
+  requireCheck(xmlRes.items[2].slot_position ==
+                   std::optional<SlotPosition>(SlotPosition::Hand | SlotPosition::TwoHand),
+               "XML multiple slotType attributes must bitwise OR");
+
+  auto res300 = resolveSingleOtbDat(makeServer(300u, 300u), makeDat(300u));
+  applyXmlAndNormalize(res300, 0, xmlRes.items[0]);
+  requireCheck(res300[0].isCorpse(), "Resolved XML corpse item must have isCorpse()");
+}
+
 inline void runAll() {
   testOtbGroundDatNonGround();
   testDatGroundOtbNonGround();
@@ -378,6 +449,7 @@ inline void runAll() {
   testHangableFlagFromDat();
   testWriteableGroupSurvivesResolver();
   testDatWritableSetsTextFlags();
+  testCorpseAndClothSlotResolution();
 }
 
 } // namespace ItemResolverPrecedenceTests

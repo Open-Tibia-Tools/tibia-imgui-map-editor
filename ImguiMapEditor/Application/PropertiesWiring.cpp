@@ -326,6 +326,7 @@ PropertiesWiring::buildContextMenuDispatchContext(
                                       Domain::Search::SearchScope::Map);
             }
           },
+      .on_replace_selected_tiles = ctx.on_replace_selected_tiles,
       .show_notifications = true,
   };
 }

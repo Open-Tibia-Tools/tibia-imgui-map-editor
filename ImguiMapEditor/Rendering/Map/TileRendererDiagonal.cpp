@@ -1,6 +1,7 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Core/Config.h"
 #include "Domain/Chunk.h"
+#include "Domain/ITileOverrideProvider.h"
 #include "Rendering/ColorFilter.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Tile/TileHookUtils.h"
@@ -41,6 +42,8 @@ void TileRenderer::queueChunkToTileCache(
     std::vector<const Domain::Tile *> *tooltip_tiles,
     std::vector<CreatureAnimatedPatch> *creature_anim_patches,
     bool include_selection) {
+  // Never bake non-destructive preview tile overrides into static GPU VBOs.
+  ScopedTileOverrideClear override_guard(*this);
   // Guard static GPU chunk VBOs unless caching an explicit selection revision.
   std::optional<ScopedSelectionClear> selection_guard;
   if (!include_selection) {
@@ -66,6 +69,14 @@ void TileRenderer::queueChunk(
     float alpha, std::vector<const Domain::Tile *> *tooltip_tiles) {
   if (chunk.isEmpty()) return;
 
+  const auto floor_i16 = static_cast<int16_t>(floor_z);
+  const Domain::ITileOverrideProvider *override_provider =
+      (tile_override_provider_ &&
+       tile_override_provider_->hasOverridesInChunk(
+           chunk.world_x >> 5, chunk.world_y >> 5, floor_i16))
+          ? tile_override_provider_
+          : nullptr;
+
   // Fast path: chunks without visible creatures (or minimap view) keep direct
   // per-tile queuing with zero extra scratch work.
   if (chunk.getCreatureCount() == 0 || !view_settings_ ||
@@ -73,11 +84,17 @@ void TileRenderer::queueChunk(
     chunk.forEachTileDiagonal([&](const Domain::Tile *tile, int lx, int ly) {
       const int tx = chunk.world_x + lx;
       const int ty = chunk.world_y + ly;
-      queueTile(*tile, tx, ty, floor_z,
+      const Domain::Tile *override_tile =
+          override_provider
+              ? override_provider->findOverrideTile(tx, ty, floor_i16)
+              : nullptr;
+      const Domain::Tile &effective_tile =
+          override_tile ? *override_tile : *tile;
+      queueTile(effective_tile, tx, ty, floor_z,
                 chunk_screen_x + static_cast<float>(lx) * TILE_SIZE * zoom,
                 chunk_screen_y + static_cast<float>(ly) * TILE_SIZE * zoom, zoom,
                 anim_ticks, missing_sprites, overlay_collector, alpha);
-      maybeRecordTooltipTile(*tile, tooltip_tiles);
+      maybeRecordTooltipTile(effective_tile, tooltip_tiles);
     });
     return;
   }
@@ -106,12 +123,20 @@ void TileRenderer::queueChunk(
          --ly, ++lx) {
       const Domain::Tile *tile = chunk.getTileUnsafe(lx, ly);
       if (!tile) continue;
-      if (tile->hasCreature()) diag_has_creature = true;
+      const int tx = chunk.world_x + lx;
+      const int ty = chunk.world_y + ly;
+      const Domain::Tile *override_tile =
+          override_provider
+              ? override_provider->findOverrideTile(tx, ty, floor_i16)
+              : nullptr;
+      const Domain::Tile &effective_tile =
+          override_tile ? *override_tile : *tile;
+      if (effective_tile.hasCreature()) diag_has_creature = true;
 
       ChunkDiagSlot slot;
-      slot.tile = tile;
-      slot.tile_x = chunk.world_x + lx;
-      slot.tile_y = chunk.world_y + ly;
+      slot.tile = &effective_tile;
+      slot.tile_x = tx;
+      slot.tile_y = ty;
       slot.screen_x = chunk_screen_x + static_cast<float>(lx) * size;
       slot.screen_y = chunk_screen_y + static_cast<float>(ly) * size;
       diag_slots_.push_back(slot);

@@ -101,7 +101,7 @@ std::vector<fs::path> listVersionDirs(const fs::path &dataRoot) {
   for (const auto &entry : fs::directory_iterator(dataRoot)) {
     if (!entry.is_directory()) continue;
     const auto name = entry.path().filename().string();
-    if (name == "fonts" || name == "shaders") continue;
+    if (name == "fonts" || name == "shaders" || name == "visual_similarity_cache") continue;
     dirs.push_back(entry.path());
   }
   std::sort(dirs.begin(), dirs.end());
@@ -428,7 +428,8 @@ void testClientsTemplatesAndNativeAssets(const fs::path &sourceDir, const fs::pa
   }
 
   for (const auto *rel : {"background.jpg", "hotkeys.toml", "menubar.toml",
-                          "mounts.xml", "preview_items.toml"}) {
+                          "mounts.xml", "preview_items.toml",
+                          "visual_similarity_cache/README.md"}) {
     const auto p = dataRoot / rel;
     require(fs::exists(p) && fs::file_size(p) > 0,
             std::string("ImGui-native asset missing or empty: data/") + rel);

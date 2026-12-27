@@ -198,6 +198,13 @@ void MapRenderer::setSelectionProvider(const ISelectionDataProvider *provider) {
   }
 }
 
+void MapRenderer::setTileOverrideProvider(
+    const Domain::ITileOverrideProvider *provider) {
+  if (tile_renderer_) {
+    tile_renderer_->setTileOverrideProvider(provider);
+  }
+}
+
 void MapRenderer::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *tech_items) {
   technical_items_ = tech_items;

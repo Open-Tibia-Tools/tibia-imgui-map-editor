@@ -8,8 +8,9 @@ namespace UI {
 
 /**
  * Generic modal confirmation dialog for destructive operations and validation
- * warnings. Supports 2-button Pattern A ([Confirm] [Cancel]) and optional
- * 3-button Pattern A ([Confirm] [Extra] [Cancel]) with uniform button widths.
+ * warnings. Supports 2-button Pattern A ([Confirm] [Cancel]), optional
+ * 3-button Pattern A ([Confirm] [Extra] [Cancel]), optional confirm CTA icon,
+ * and bounded scrollable body for long summaries.
  */
 class ConfirmationDialog {
 public:
@@ -28,11 +29,13 @@ public:
    * @param destructive Style confirm CTA in destructive red when true
    * @param cancel_label Label for cancel/escape button (default: "Cancel")
    * @param extra_action_label Optional middle utility button label (hidden if empty)
+   * @param confirm_icon Optional FontAwesome glyph prefix for confirm CTA
    */
   void show(const std::string &title, const std::string &message,
             const std::string &confirm_label = "OK", bool destructive = false,
             const std::string &cancel_label = "Cancel",
-            const std::string &extra_action_label = "");
+            const std::string &extra_action_label = "",
+            const std::string &confirm_icon = "");
 
   /**
    * Reset pending/open dialog state without invoking confirmation.
@@ -49,6 +52,7 @@ public:
     confirm_label_.clear();
     cancel_label_.clear();
     extra_action_label_.clear();
+    confirm_icon_.clear();
   }
 
   /**
@@ -71,6 +75,9 @@ public:
   [[nodiscard]] const std::string &getExtraActionLabel() const noexcept {
     return extra_action_label_;
   }
+  [[nodiscard]] const std::string &getConfirmIcon() const noexcept {
+    return confirm_icon_;
+  }
 
 private:
   bool should_open_ = false;
@@ -81,6 +88,7 @@ private:
   std::string confirm_label_;
   std::string cancel_label_;
   std::string extra_action_label_;
+  std::string confirm_icon_;
   std::string pending_close_title_;
 };
 

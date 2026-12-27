@@ -122,6 +122,7 @@ void MenuBar::registerActions() {
     bindCallback("CLEAR_INVALID_HOUSES", on_clear_invalid_houses_, hasSession);
     bindCallback("BORDERIZE_MAP", on_borderize_map_, hasSession);
     bindCallback("RANDOMIZE_MAP", on_randomize_map_, hasSession);
+    bindCallback("REPLACE_ITEMS", on_replace_items_, hasSession, REPLACE_ITEMS);
 
     bindAction("CUT", [this]() {
         if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
@@ -203,6 +204,7 @@ void MenuBar::registerActions() {
                nullptr, hasSession);
 
     // === Selection ===
+    bindCallback("REPLACE_ON_SELECTION_ITEMS", on_replace_on_selection_, hasSelection);
     bindAction("SEARCH_ON_SELECTION_ITEM", [this]() {
         if (on_find_item_) {
             on_find_item_(SearchScope::Selection, FindItemDefaultAction::SelectItem);

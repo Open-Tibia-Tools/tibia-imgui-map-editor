@@ -77,7 +77,8 @@ enum class ItemFlag : uint64_t {
   Decays = 1ULL << 37,
   FloorChange = 1ULL << 38,
   LyingObject = 1ULL << 39,
-  WriteOnce = 1ULL << 40
+  WriteOnce = 1ULL << 40,
+  Corpse = 1ULL << 41
 };
 
 inline ItemFlag operator|(ItemFlag a, ItemFlag b) {
@@ -252,6 +253,8 @@ public:
 
   // Market/Store properties
   uint16_t wareId = 0;
+  uint8_t market_category = 0;
+  std::string market_name;
 
   // Writeable properties (RME-compatible from items.json)
   uint16_t maxTextLen = 0; 
@@ -423,6 +426,9 @@ public:
   bool hookSouth() const { return hasFlag(ItemFlag::HookSouth); }
   bool hookEast() const { return hasFlag(ItemFlag::HookEast); }
   bool isHangable() const { return hasFlag(ItemFlag::IsHangable); }
+  [[nodiscard]] bool isCorpse() const noexcept {
+    return hasFlag(ItemFlag::Corpse);
+  }
   bool decays() const { return hasFlag(ItemFlag::Decays); }
   int8_t alwaysOnTopOrder() const { return always_on_top_order; }
 

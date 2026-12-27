@@ -22,6 +22,7 @@ struct CopyTextAction {
 };
 
 struct FillSelectionAction {};
+struct ReplaceSelectedTilesAction {};
 struct ChangeSpawnSizeAction {};
 struct ChangeSpawnTimerAction {};
 
@@ -79,6 +80,7 @@ using MapContextAction = std::variant<
     ContextActions::DeleteSelectionAction,
     ContextActions::CopyTextAction,
     ContextActions::FillSelectionAction,
+    ContextActions::ReplaceSelectedTilesAction,
     ContextActions::ChangeSpawnSizeAction,
     ContextActions::ChangeSpawnTimerAction,
     ContextActions::SearchItemOnMapAction,

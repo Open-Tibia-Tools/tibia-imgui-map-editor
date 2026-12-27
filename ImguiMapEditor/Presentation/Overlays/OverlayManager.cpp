@@ -137,8 +137,10 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
       search_target_pulse_overlay_->clearCache();
     }
   }
-  if (!binding.selectionService && status_overlay_) {
-    status_overlay_->clearBounds();
+  if (!binding.selectionService) {
+    if (status_overlay_) {
+      status_overlay_->clearBounds();
+    }
   }
   bindSelectionService(binding.selectionService);
   setSelectionProvider(binding.selectionProvider);

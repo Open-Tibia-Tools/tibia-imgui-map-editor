@@ -14,6 +14,7 @@ namespace MapEditor {
 class AppStateManager;
 class ClientVersionManager;
 struct DialogContainer;
+class ReplaceMediator;
 
 namespace Platform {
 class GlfwWindow;
@@ -166,6 +167,9 @@ public:
     UI::ConfirmationDialog *search_clear_confirm = nullptr;
     Presentation::SearchClearConfirmController *search_clear_controller =
         nullptr;
+
+    // Replace Tool mediator
+    ReplaceMediator *replace_mediator = nullptr;
 
     // Dialogs
     DialogContainer *dialogs = nullptr;

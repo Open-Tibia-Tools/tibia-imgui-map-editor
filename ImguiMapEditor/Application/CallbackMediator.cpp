@@ -2,6 +2,7 @@
 
 #include "AppStateManager.h"
 #include "Application/PropertiesWiring.h"
+#include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
 #include "Brushes/BrushController.h"
 #include "ClientVersionManager.h"
@@ -204,6 +205,9 @@ void wireTabSessionCallbacks(
     }
 
     SearchMediator::onTabChanged(makeSearchMediatorContext(ctx), session);
+    if (ctx.replace_mediator) {
+      ctx.replace_mediator->onTabChanged(session);
+    }
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(

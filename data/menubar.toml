@@ -53,7 +53,7 @@ items = [
   { action = "UNDO", name = "Undo", hotkey = "Ctrl+Z", icon = "rotate-left", help = "Undo last action." },
   { action = "REDO", name = "Redo", hotkey = "Ctrl+Y", icon = "rotate-right", help = "Redo last undid action." },
   { separator = true },
-  { action = "REPLACE_ITEMS", name = "Replace Items...", hotkey = "Ctrl+Shift+F", icon = "arrows-rotate", help = "Replaces all occurrences of one item with another." },
+  { action = "REPLACE_ITEMS", name = "Replace Items...", hotkey = "Ctrl+Shift+F", icon = "arrows-rotate", help = "Open Advanced Replace Tool (works without selection)." },
   { separator = true },
   { submenu = "edit.border_options", name = "Border Options", icon = "border-all" },
   { submenu = "edit.other_options", name = "Other Options", icon = "wrench" },
@@ -107,6 +107,7 @@ items = [
 name = "Search"
 items = [
   { action = "FIND_ITEM", name = "Find Item...", hotkey = "Ctrl+F", icon = "magnifying-glass", help = "Find all instances of an item type on the map." },
+  { action = "REPLACE_ITEMS", name = "Replace Items...", hotkey = "Ctrl+Shift+F", icon = "arrows-rotate", help = "Open Advanced Replace Tool (works without selection)." },
   { separator = true },
   { action = "SEARCH_ON_MAP_UNIQUE", name = "Find Unique", icon = "fingerprint", help = "Find all items with a unique ID on map." },
   { action = "SEARCH_ON_MAP_ACTION", name = "Find Action", icon = "bolt", help = "Find all items with an action ID on map." },
@@ -147,7 +148,7 @@ items = [
 [[menu]]
 name = "Selection"
 items = [
-  { action = "REPLACE_ON_SELECTION_ITEMS", name = "Replace Items on Selection", icon = "arrows-rotate", help = "Replace items on selected area." },
+  { action = "REPLACE_ON_SELECTION_ITEMS", name = "Replace Items on Selection...", icon = "arrows-rotate", help = "Replace items on selected area." },
   { action = "SEARCH_ON_SELECTION_ITEM", name = "Find Item on Selection", icon = "magnifying-glass", help = "Find items on selected area." },
   { action = "REMOVE_ON_SELECTION_ITEM", name = "Remove Item on Selection", icon = "trash-can", help = "Remove item on selected area." },
   { separator = true },

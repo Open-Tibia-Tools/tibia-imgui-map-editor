@@ -5,6 +5,7 @@
 #include "IO/Protobuf/ProtobufToDatConverter.h"
 #include <lzma.h>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -308,6 +310,88 @@ void testCatalogAndSpriteStore(const fs::path& assetsDir) {
     require(!src.hasVisiblePixels(9999), "ProtobufSpriteStore out-of-range sprite must be false");
 }
 
+void testProtobufSpriteStoreUncachedAndThreadLocalSafety(const fs::path& assetsDir) {
+    const fs::path catPath = assetsDir / "catalog-content.json";
+    std::string err;
+    auto store = ProtobufSpriteStore::createFromCatalogFile(catPath, err);
+    require(store != nullptr, "ProtobufSpriteStore reload failed: " + err);
+
+    const std::array<uint32_t, 5> sampleIds{1u, 2u, 145u, 217u, 289u};
+    std::vector<DecodedSprite> baselines;
+    baselines.reserve(sampleIds.size());
+    for (const uint32_t id : sampleIds) {
+        const auto uncached = store->loadDecodedSpriteUncached(id);
+        const auto cached = store->loadDecodedSprite(id);
+        require(uncached.has_value() && cached.has_value() &&
+                    uncached->width == cached->width &&
+                    uncached->height == cached->height &&
+                    uncached->rgba_data == cached->rgba_data,
+                "loadDecodedSpriteUncached must match loadDecodedSprite pixel-for-pixel");
+        baselines.push_back(*uncached);
+    }
+    require(!store->loadDecodedSpriteUncached(0u).has_value() &&
+                !store->loadDecodedSpriteUncached(9999u).has_value(),
+            "loadDecodedSpriteUncached must return nullopt for out-of-range IDs");
+
+    std::atomic<size_t> failures{0u};
+    {
+        std::vector<std::jthread> workers;
+        workers.reserve(4u);
+        for (size_t w = 0u; w < 3u; ++w) {
+            workers.emplace_back([&, w]() {
+                auto reader = store->createThreadLocalReader();
+                if (!reader || reader->getSpriteCount() != 324u ||
+                    reader->getContentFingerprint() != store->getContentFingerprint()) {
+                    failures.fetch_add(1u, std::memory_order_relaxed);
+                    return;
+                }
+                for (int iter = 0; iter < 12; ++iter) {
+                    for (size_t i = 0u; i < sampleIds.size(); ++i) {
+                        const size_t idx = (i + w + static_cast<size_t>(iter)) % sampleIds.size();
+                        const uint32_t id = sampleIds[idx];
+                        const auto dims = reader->getSpriteDimensions(id);
+                        const auto sp = reader->loadDecodedSpriteUncached(id);
+                        if (!sp.has_value() ||
+                            dims.first != baselines[idx].width ||
+                            dims.second != baselines[idx].height ||
+                            sp->width != baselines[idx].width ||
+                            sp->height != baselines[idx].height ||
+                            sp->rgba_data != baselines[idx].rgba_data ||
+                            !reader->hasVisiblePixels(id) ||
+                            reader->hasVisiblePixels(3u)) {
+                            failures.fetch_add(1u, std::memory_order_relaxed);
+                        }
+                    }
+                }
+            });
+        }
+        workers.emplace_back([&]() {
+            for (int iter = 0; iter < 12; ++iter) {
+                for (size_t i = 0u; i < sampleIds.size(); ++i) {
+                    const uint32_t id = sampleIds[i];
+                    const auto u = store->loadDecodedSpriteUncached(id);
+                    const auto c = store->loadDecodedSprite(id);
+                    if (!u.has_value() || !c.has_value() ||
+                        u->rgba_data != baselines[i].rgba_data ||
+                        c->rgba_data != baselines[i].rgba_data) {
+                        failures.fetch_add(1u, std::memory_order_relaxed);
+                    }
+                }
+            }
+        });
+    }
+    require(failures.load() == 0u,
+            "Concurrent ProtobufSpriteStore uncached/ThreadLocalReader decode mismatch");
+
+    // ThreadLocalReader retains immutable sheet index safely after store is released.
+    auto detached_reader = store->createThreadLocalReader();
+    require(detached_reader != nullptr, "detached createThreadLocalReader failed");
+    store.reset();
+    const auto after_drop = detached_reader->loadDecodedSpriteUncached(289u);
+    require(after_drop.has_value() && after_drop->rgba_data == baselines[4].rgba_data,
+            "ThreadLocalReader must remain valid after parent ProtobufSpriteStore is destroyed");
+}
+
 void testAppearancesAndConverter(const fs::path& assetsDir) {
     // Object 100
     PbEncoder ph1, ph2, animObj;
@@ -328,13 +412,14 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     fgObj.tagVarint(1, 2); // ObjectInitial
     fgObj.tagBytes(3, siObj.buf);
 
-    PbEncoder bank, writeMsg, lightMsg, shiftMsg, heightMsg, automapMsg, flags;
+    PbEncoder bank, writeMsg, lightMsg, shiftMsg, heightMsg, automapMsg, marketMissingCat, flags;
     bank.tagVarint(1, 120);
     writeMsg.tagVarint(1, 128);
     lightMsg.tagVarint(1, 7); lightMsg.tagVarint(2, 215);
     shiftMsg.tagI32(1, -4); shiftMsg.tagI32(2, 8);
     heightMsg.tagVarint(1, 16);
     automapMsg.tagVarint(1, 42);
+    marketMissingCat.tagString(4, "magic grass");
     flags.tagBytes(1, bank.buf);
     flags.tagVarint(2, 1);  // clip
     flags.tagVarint(6, 1);  // cumulative
@@ -345,12 +430,23 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     flags.tagBytes(26, shiftMsg.buf);
     flags.tagBytes(27, heightMsg.buf);
     flags.tagBytes(30, automapMsg.buf);
+    flags.tagBytes(36, marketMissingCat.buf);
 
     PbEncoder obj;
     obj.tagVarint(1, 100);
     obj.tagBytes(2, fgObj.buf);
     obj.tagBytes(3, flags.buf);
     obj.tagString(4, "magic grass");
+
+    // Object 101 with explicit market category (Shields = 13)
+    PbEncoder marketShield, flags101, obj101;
+    marketShield.tagVarint(1, 13);
+    marketShield.tagString(4, "dragon shield");
+    flags101.tagBytes(36, marketShield.buf);
+    obj101.tagVarint(1, 101);
+    obj101.tagBytes(2, fgObj.buf);
+    obj101.tagBytes(3, flags101.buf);
+    obj101.tagString(4, "dragon shield");
 
     // Outfit 1 with 2 frame groups
     PbEncoder siIdle, fgIdle, phW1, phW2, animWalk, siWalk, fgWalk, outfit;
@@ -373,6 +469,7 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
 
     PbEncoder root;
     root.tagBytes(1, obj.buf);
+    root.tagBytes(1, obj101.buf);
     root.tagBytes(2, outfit.buf);
     root.tagBytes(5, special.buf);
 
@@ -382,16 +479,21 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     ProtobufAppearancesDocument doc;
     std::string err;
     require(AppearancesCodec::loadFromFile(appPath, doc, err), "AppearancesCodec failed: " + err);
-    require(doc.objects.size() == 1 && doc.outfits.size() == 1, "Appearances counts mismatch");
+    require(doc.objects.size() == 2 && doc.outfits.size() == 1, "Appearances counts mismatch");
     require(doc.specialMeaningAppearanceIds && doc.specialMeaningAppearanceIds->goldCoinId == 3031u,
             "SpecialMeaningIds mismatch");
 
     std::vector<std::string> warnings;
     const DatResult dat = ProtobufToDatConverter::convert(doc, &warnings);
-    require(dat.success && dat.items.size() == 1 && dat.outfits.size() == 1, "ProtobufToDatConverter failed");
+    require(dat.success && dat.items.size() == 2 && dat.outfits.size() == 1, "ProtobufToDatConverter failed");
 
     const auto& it = dat.items[0];
     require(it.id == 100 && it.name == "magic grass", "Converted item id/name mismatch");
+    require(it.has_market_data && it.market_category == 0u && it.market_name == "magic grass",
+            "Missing Protobuf market category must default to 0 (None), never Armors (1)");
+    require(dat.items[1].has_market_data && dat.items[1].market_category == 13u &&
+            dat.items[1].market_name == "dragon shield",
+            "Explicit Protobuf market category/name mismatch");
     require(it.is_ground && it.ground_speed == 120 && it.is_ground_border, "Converted bank/clip mismatch");
     require(it.is_stackable && it.usable && it.is_pickupable, "Converted cumulative/usable/take mismatch");
     require(it.is_writable && it.max_text_length == 128, "Converted write mismatch");
@@ -492,6 +594,7 @@ int main() {
     try {
         TempDirGuard tmp("tme-protobuf-assets-tests");
         testCatalogAndSpriteStore(tmp.path);
+        testProtobufSpriteStoreUncachedAndThreadLocalSafety(tmp.path);
         testAppearancesAndConverter(tmp.path);
         testConditionalTesty1525();
         std::cout << "ProtobufAssetsTests PASSED\n";

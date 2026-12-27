@@ -183,6 +183,14 @@ void MapContextMenu::renderClipboardActions(const RenderContext &ctx,
     out_action = ContextActions::DeleteSelectionAction{};
   }
 
+  if (has_selection && ctx.allow_replace) {
+    if (Utils::menuItemWithIcon(
+            "Replace tiles...",
+            Utils::MenuVisualIcon::fromGlyph(ICON_FA_ARROWS_ROTATE))) {
+      out_action = ContextActions::ReplaceSelectedTilesAction{};
+    }
+  }
+
   if (has_selection && ctx.brush_controller) {
     const auto *brush = ctx.brush_controller->getEffectiveBrushForFill();
     if (brush && ctx.brush_controller->canFillBrush(brush)) {

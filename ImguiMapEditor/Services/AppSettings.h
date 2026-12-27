@@ -72,6 +72,80 @@ normalizeSearchFinderSortDir(uint8_t dir) noexcept {
   return dir <= 1u ? dir : 0u;
 }
 
+[[nodiscard]] constexpr int
+normalizeReplaceToolTileSize(int tileSize) noexcept {
+  if (tileSize == 24 || tileSize == 32 || tileSize == 48 || tileSize == 64 ||
+      tileSize == 96 || tileSize == 128) {
+    return tileSize;
+  }
+  return 32;
+}
+
+[[nodiscard]] constexpr int
+normalizeReplaceToolOklabSortMode(int mode) noexcept {
+  // Matches Domain::Replace::OklabSortMode: BestMatch=0, Color=1, Shape=2,
+  // SameClassFirst=3, SimilarName=4.
+  if (mode >= 0 && mode <= 4) {
+    return mode;
+  }
+  return 1;
+}
+
+[[nodiscard]] constexpr int
+normalizeReplaceToolOklabHardFilter(int mode) noexcept {
+  // Matches Domain::Replace::SuggestionFilterMode: None=0, Similar=1, Exact=2.
+  if (mode >= 0 && mode <= 2) {
+    return mode;
+  }
+  return 0;
+}
+
+[[nodiscard]] constexpr int
+normalizeReplaceToolOklabBadgeMetric(int metric) noexcept {
+  // Matches Domain::Replace::OklabBadgeMetric: ActiveSort=0, OverallMatch=1.
+  if (metric >= 0 && metric <= 1) {
+    return metric;
+  }
+  return 0;
+}
+
+/**
+ * Persisted UI & preference state for Advanced Replace Tool ([replace_tool]).
+ * Rule sets themselves are stored separately in replace_rules.toml.
+ */
+struct ReplaceToolSettings {
+  static constexpr float DEFAULT_WINDOW_WIDTH = 1400.0f;
+  static constexpr float DEFAULT_WINDOW_HEIGHT = 850.0f;
+  static constexpr float MIN_WINDOW_WIDTH = 800.0f;
+  static constexpr float MIN_WINDOW_HEIGHT = 520.0f;
+  static constexpr int DEFAULT_TILE_SIZE = 32;
+  static constexpr int DEFAULT_GRID_SPACING = 4;
+  static constexpr int DEFAULT_OKLAB_SORT_MODE = 1;    // Color (2-Pass default)
+  static constexpr int DEFAULT_OKLAB_HARD_FILTER = 0;  // None
+  static constexpr int DEFAULT_OKLAB_BADGE_METRIC = 0; // ActiveSort
+  static constexpr int CURRENT_OKLAB_TUNING_SCHEMA = 2;
+
+  float window_width = DEFAULT_WINDOW_WIDTH;
+  float window_height = DEFAULT_WINDOW_HEIGHT;
+  int library_tile_size = DEFAULT_TILE_SIZE;
+  int library_grid_spacing = DEFAULT_GRID_SPACING;
+  bool library_show_labels = false;
+  bool library_show_brush_indicator = true;
+  bool library_hide_empty_items = true;
+  bool library_related_collapsed = false;
+  int rule_icon_size = DEFAULT_TILE_SIZE;
+  bool rule_show_labels = false;
+  int suggestions_tile_size = DEFAULT_TILE_SIZE;
+  int suggestions_grid_spacing = DEFAULT_GRID_SPACING;
+  bool suggestions_show_labels = false;
+  bool suggestions_show_brush_indicator = true;
+  bool show_similarity_scores = true;
+  int oklab_sort_mode = DEFAULT_OKLAB_SORT_MODE;
+  int oklab_hard_filter = DEFAULT_OKLAB_HARD_FILTER;
+  int oklab_badge_metric = DEFAULT_OKLAB_BADGE_METRIC;
+  bool strict_door_matching = false;
+};
+
 /**
  * Persisted state for FindItemDialog in SearchAndSelect mode ([search_finder]).
  * Decay markers reuse global AppSettings::paletteShowDecayMarkers.
@@ -223,6 +297,9 @@ struct AppSettings {
   bool doubleClickOpensProperties = true;
   bool warnDuplicateDoorId = true;
   bool useLargeContainerIcons = true;
+
+  // Persisted Advanced Replace Tool UI preferences ([replace_tool])
+  ReplaceToolSettings replaceTool;
 
   // Persisted Ingame Preview player profile
   Domain::Outfit previewOutfit{

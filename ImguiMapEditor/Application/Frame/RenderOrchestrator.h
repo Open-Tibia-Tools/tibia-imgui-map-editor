@@ -16,9 +16,11 @@ class GlfwWindow;
 
 namespace Services {
 struct AppSettings;
+class ClientDataService;
 class ClipboardService;
 class ConfigService;
 class SettingsRegistry;
+class SpriteManager;
 class TechnicalItemRegistry;
 struct ViewSettings;
 } // namespace Services
@@ -135,6 +137,18 @@ public:
         on_find_item_result;
     std::function<void(const UI::Panels::SearchResultsPanelAction &)>
         on_search_results_action;
+
+    // Replace Tool hooks (Editor-only render gate + modal pass)
+    std::function<void(AppLogic::EditorSession *,
+                       Services::ClientDataService *)>
+        on_sync_replace_preview;
+    std::function<void(AppLogic::EditorSession *, Services::ClientDataService *,
+                       Services::SpriteManager *)>
+        on_render_replace_window;
+    std::function<void(AppLogic::EditorSession *, Services::ClientDataService *,
+                       Services::SpriteManager *)>
+        on_render_replace_modals;
+    std::function<void()> on_replace_selected_tiles;
 
     // Map operations (for compatibility popup)
     AppLogic::MapOperationHandler *map_operations = nullptr;

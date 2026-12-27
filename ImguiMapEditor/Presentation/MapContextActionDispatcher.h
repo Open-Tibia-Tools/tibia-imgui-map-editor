@@ -86,6 +86,7 @@ public:
 
     std::function<void(uint32_t)> on_search_item;
     std::function<void(const std::string &)> on_search_creature;
+    std::function<void()> on_replace_selected_tiles;
     std::function<void(const Domain::Position &)> on_jump_to_pos;
 
     bool show_notifications = true;

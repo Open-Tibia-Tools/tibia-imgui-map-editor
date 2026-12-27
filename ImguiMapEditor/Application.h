@@ -9,6 +9,7 @@
 #include "Application/MapTabManager.h"
 #include "Application/PersistenceManager.h"
 #include "Application/PlatformManager.h"
+#include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
 #include "Application/ServiceContainer.h"
 #include "Application/SessionLifecycleManager.h"
@@ -126,6 +127,9 @@ private:
   // Dialogs & controllers
   DialogContainer dialogs_;
 
+  // Replace Tool mediator (declared after ui_ & dialogs_ so observer detaches first)
+  ReplaceMediator replace_mediator_;
+
   // Lifecycle Management
   std::unique_ptr<AppLogic::SessionLifecycleManager> session_lifecycle_;
   std::unique_ptr<SessionWiringService> session_wiring_;
@@ -152,6 +156,7 @@ private:
   // Helper to create the coordinator
   Coordination::VersionSwitchCoordinator createVersionCoordinator();
   [[nodiscard]] SearchMediator::Context buildSearchMediatorContext() noexcept;
+  [[nodiscard]] ReplaceMediator::Context buildReplaceMediatorContext() noexcept;
 };
 
 } // namespace MapEditor

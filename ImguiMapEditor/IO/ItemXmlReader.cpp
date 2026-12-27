@@ -221,7 +221,8 @@ bool applyEnumOrTextAttribute(std::string_view key,
         applyFloorChange(rawValue, item);
     } else if (key == "slottype") {
         if (const auto parsed = parseSlotPosition(rawValue)) {
-            item.slot_position = *parsed;
+            item.slot_position =
+                item.slot_position.value_or(Domain::SlotPosition::None) | *parsed;
         }
     } else if (key == "weapontype") {
         if (const auto parsed = parseWeaponType(rawValue)) {
@@ -229,6 +230,11 @@ bool applyEnumOrTextAttribute(std::string_view key,
         }
     } else if (key == "ammotype") {
         item.ammoType = rawValue;
+    } else if (key == "corpsetype") {
+        const auto trimmed = Utils::trimAsciiWhitespace(rawValue);
+        if (!trimmed.empty() && !Utils::equalsIgnoreCaseAscii(trimmed, "none")) {
+            item.is_corpse = true;
+        }
     } else {
         return false;
     }

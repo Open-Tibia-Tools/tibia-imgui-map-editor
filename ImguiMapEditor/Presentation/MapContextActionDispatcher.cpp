@@ -234,6 +234,10 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
             }
           }
           return fill.applied;
+        } else if constexpr (std::is_same_v<T, ReplaceSelectedTilesAction>) {
+          if (!ctx.on_replace_selected_tiles) return false;
+          ctx.on_replace_selected_tiles();
+          return true;
         } else if constexpr (std::is_same_v<T, ChangeSpawnSizeAction>) {
           if (!ctx.bulk_spawn_controller || !ctx.bulk_spawn_dialog ||
               !ctx.document || !ctx.document->getMap() || !ctx.history) {

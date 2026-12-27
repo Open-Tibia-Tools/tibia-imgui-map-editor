@@ -28,7 +28,9 @@
 
 namespace MapEditor {
 
-namespace Domain {}
+namespace Domain {
+class ITileOverrideProvider;
+}
 
 namespace Services {
 class ClientDataService;
@@ -94,6 +96,7 @@ public:
 
   // Selection provider (interface for clean separation)
   void setSelectionProvider(const ISelectionDataProvider *provider);
+  void setTileOverrideProvider(const Domain::ITileOverrideProvider *provider);
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
   void setCurrentHouseId(uint32_t house_id) noexcept {

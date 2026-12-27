@@ -1,17 +1,22 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
+#include "Domain/Replace/ReplaceTypes.h"
 #include "Domain/SubtypePattern.h"
 #include "IO/ISpriteSource.h"
 #include "IO/MountXmlReader.h"
+#include "IO/SprReader.h"
 #include "Rendering/Sprites/SpriteFrameCache.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemFactory.h"
+#include "Services/StoragePaths.h"
+#include "Tests/TestTempDir.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "Utils/ImageBlending.h"
+#include "Utils/ItemSpriteRasterizer.h"
 #include "Utils/PatternCalculator.h"
 
 #include <cmath>
@@ -384,6 +389,114 @@ void testMountOffsetXmlAndAppSettingsPersistence() {
   std::cout << "[PASS] Mount offset composite, MountXmlReader & AppSettings persistence\n";
 }
 
+void testRasterizerSprSeamsAndStoragePaths() {
+  // 1) ItemSpriteRasterizer: uses loadDecodedSpriteUncached, keeps 2x2 uncropped, falls back to (0,0)
+  struct CountingSpriteSource final : public IO::ISpriteSource {
+    std::unordered_map<uint32_t, IO::DecodedSprite> sprites;
+    size_t cached_calls = 0;
+    size_t uncached_calls = 0;
+    uint32_t getSpriteCount() const override { return 10u; }
+    uint32_t getSignature() const override { return 0u; }
+    bool isTransparent() const override { return true; }
+    std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t) const override { return {32u, 32u}; }
+    std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
+      ++cached_calls;
+      const auto it = sprites.find(id);
+      return it == sprites.end() ? std::nullopt : std::optional<IO::DecodedSprite>(it->second);
+    }
+    std::optional<IO::DecodedSprite> loadDecodedSpriteUncached(uint32_t id) override {
+      ++uncached_calls;
+      const auto it = sprites.find(id);
+      return it == sprites.end() ? std::nullopt : std::optional<IO::DecodedSprite>(it->second);
+    }
+  };
+  CountingSpriteSource src;
+  IO::DecodedSprite red{32u, 32u, std::vector<uint8_t>(32u * 32u * 4u, 0u)};
+  for (size_t i = 0; i < red.rgba_data.size(); i += 4u) {
+    red.rgba_data[i] = 200u;
+    red.rgba_data[i + 3u] = 255u;
+  }
+  src.sprites[1] = red;
+
+  Domain::ItemType multi;
+  multi.width = 2;
+  multi.height = 2;
+  multi.sprite_ids = {1, 0, 0, 0};
+  const auto uncropped = Utils::rasterizeItemSprite(multi, src);
+  require(uncropped.has_value() && uncropped->valid() &&
+              uncropped->width == 64u && uncropped->height == 64u,
+          "ItemSpriteRasterizer must keep uncropped 64x64 bounds by default");
+  require(src.cached_calls == 0u && src.uncached_calls == 1u,
+          "ItemSpriteRasterizer must use loadDecodedSpriteUncached by default");
+
+  Domain::ItemType hang;
+  hang.flags = Domain::ItemFlag::IsHangable;
+  hang.pattern_x = 2;
+  hang.sprite_ids = {1, 0}; // UI pattern selects px=1 (empty) -> must fall back to (0,0)
+  const auto fb = Utils::rasterizeItemSprite(hang, src);
+  require(fb.has_value() && fb->valid() && fb->rgba[0] == 200u && fb->rgba[3] == 255u,
+          "ItemSpriteRasterizer must fall back to (0,0) when UI pattern is empty");
+
+  // 2) SprReader uncached read, content fingerprint, and thread-local reader
+  TestHarness::ScopedTempDir tmp("tme_spr_seams");
+  const auto spr_path = tmp.path / "test.spr";
+  {
+    std::vector<uint8_t> bytes;
+    auto pushU16 = [&](uint16_t v) {
+      bytes.push_back(static_cast<uint8_t>(v & 0xFFu));
+      bytes.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    };
+    auto pushU32 = [&](uint32_t v) {
+      for (int s = 0; s < 32; s += 8) bytes.push_back(static_cast<uint8_t>((v >> s) & 0xFFu));
+    };
+    pushU32(0x11223344u); // signature
+    pushU32(2u);          // extended sprite_count = 2
+    const uint32_t off1 = 8u + 2u * 4u;
+    pushU32(off1);
+    pushU32(0u);          // sprite 2 empty
+    // Sprite 1 header: 3-byte pink key + uint16 compressed_len (2+2+4=8) + 1 colored RGBA pixel
+    bytes.push_back(255u); bytes.push_back(0u); bytes.push_back(255u);
+    pushU16(8u);
+    pushU16(0u);          // 0 transparent pixels
+    pushU16(1u);          // 1 colored pixel
+    bytes.push_back(12u); bytes.push_back(34u); bytes.push_back(56u); bytes.push_back(200u);
+    std::ofstream out(spr_path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
+  IO::SprReader spr;
+  const auto open_res = spr.open(spr_path, 0x11223344u, true, true);
+  require(open_res.success, "Synthetic SprReader::open failed: " + open_res.error);
+  const uint64_t fp_trans = spr.getContentFingerprint();
+  require(fp_trans != 0u, "SprReader content fingerprint must be non-zero");
+  const auto uncached_s1 = spr.loadDecodedSpriteUncached(1u);
+  require(uncached_s1.has_value() && uncached_s1->valid() &&
+              uncached_s1->rgba_data[0] == 12u && uncached_s1->rgba_data[1] == 34u &&
+              uncached_s1->rgba_data[2] == 56u && uncached_s1->rgba_data[3] == 200u,
+          "SprReader::loadDecodedSpriteUncached pixel mismatch");
+  auto tl = spr.createThreadLocalReader();
+  require(tl != nullptr && tl->getContentFingerprint() == fp_trans,
+          "SprReader::createThreadLocalReader failed");
+  const auto tl_s1 = tl->loadDecodedSpriteUncached(1u);
+  require(tl_s1.has_value() && tl_s1->rgba_data == uncached_s1->rgba_data,
+          "SprThreadLocalReader must decode identically to SprReader");
+  spr.setTransparent(false);
+  require(spr.getContentFingerprint() != fp_trans,
+          "SprReader content fingerprint must reflect transparency change");
+
+  // 3) StoragePaths + ReplaceTypes contract smoke check
+  require(Services::StoragePaths::getReplaceRulesTomlPath().filename() == "replace_rules.toml",
+          "getReplaceRulesTomlPath filename mismatch");
+  const auto cache_dir = Services::StoragePaths::getVisualSimilarityCacheDir();
+  require(cache_dir.filename() == "visual_similarity_cache" &&
+              cache_dir.parent_path().filename() == "data",
+          "getVisualSimilarityCacheDir must resolve to <exe_dir>/data/visual_similarity_cache");
+  Domain::Replace::VisualIndexEntrySnapshot snap;
+  require(snap.canonical_mask_32x32.size() == 16u && snap.oklab_bins.size() == 24u,
+          "VisualIndexEntrySnapshot dimensions mismatch");
+  std::cout << "[PASS] ItemSpriteRasterizer, SprReader seams & StoragePaths\n";
+}
+
 } // namespace
 
 int main() {
@@ -393,6 +506,7 @@ int main() {
     testSpriteFrameCache();
     testUiSpriteFactoryAndFit();
     testMountOffsetXmlAndAppSettingsPersistence();
+    testRasterizerSprSeamsAndStoragePaths();
     std::cout << "ALL UiSpriteFactoryTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

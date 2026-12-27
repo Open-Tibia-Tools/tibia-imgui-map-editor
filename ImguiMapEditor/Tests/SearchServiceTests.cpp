@@ -694,11 +694,14 @@ void testSearchControllerLifecycleAndHotkeys() {
   const HotkeyRegistry defs = HotkeyRegistry::createDefaults();
   const auto *fb = defs.findByAction(MapEditor::Domain::Actions::FIND_ITEM);
   const auto *jb = defs.findByAction(MapEditor::Domain::Actions::JUMP_TO_ITEM);
+  const auto *rb = defs.findByAction(MapEditor::Domain::Actions::REPLACE_ITEMS);
+  const auto *csf = defs.findByKey(GLFW_KEY_F, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
   require(fb != nullptr && HotkeyRegistry::formatShortcut(*fb) == "Ctrl+F" &&
               jb != nullptr && HotkeyRegistry::formatShortcut(*jb) == "Ctrl+J" &&
+              rb != nullptr && HotkeyRegistry::formatShortcut(*rb) == "Ctrl+Shift+F" &&
               defs.findByAction("ADVANCED_SEARCH") == nullptr &&
               defs.findByAction("QUICK_SEARCH") == nullptr &&
-              defs.findByKey(GLFW_KEY_F, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) == nullptr,
+              csf != nullptr && csf->action_id == MapEditor::Domain::Actions::REPLACE_ITEMS,
           "HotkeyRegistry search defaults mismatch");
 
   HotkeyBindingMap legacy;

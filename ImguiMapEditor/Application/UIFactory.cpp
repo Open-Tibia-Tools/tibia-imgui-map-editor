@@ -7,6 +7,7 @@
 #include "Brushes/BrushSystem.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
+#include "Controllers/ReplaceController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
@@ -116,6 +117,9 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
 
   components.search_controller =
       std::make_unique<Controllers::SearchController>();
+  components.replace_controller =
+      std::make_unique<Controllers::ReplaceController>(
+          Controllers::ReplaceSessionResolver{}, &ctx.notification_sink);
   components.search_results_panel =
       std::make_unique<UI::Panels::SearchResultsPanel>();
 
@@ -172,6 +176,7 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
   components.file_panel_ptr = file_panel.get();
 
   auto edit_panel = std::make_unique<UI::Ribbon::EditPanel>(&ctx.tab_manager);
+  components.edit_panel_ptr = edit_panel.get();
   auto view_panel = std::make_unique<UI::Ribbon::ViewPanel>(
       ctx.view_settings, components.map_panel.get(), &ctx.selection_settings);
 
