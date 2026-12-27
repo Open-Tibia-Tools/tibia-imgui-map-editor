@@ -160,27 +160,25 @@ void appendAutoAdaptedImpacts(
     });
   }
 
-  if (out.gzip_changed) {
-    if (proposed_profile.compress_gzip &&
-        next_rules.supports_gzip_warning_on_tfs) {
-      out.lossy_on_save.push_back(FormatChangeImpact{
-          .category = FormatChangeImpactCategory::LossyOnSave,
-          .code = "gzip_unsupported_tfs",
-          .message = std::format(
-              "GZIP compression is enabled for {} family, which cannot load GZIP OTBM files.",
-              Domain::serverFamilyDisplayName(proposed_profile.server_family)),
-          .affected_count = 1u,
-      });
-    } else {
-      out.auto_adapted.push_back(FormatChangeImpact{
-          .category = FormatChangeImpactCategory::AutoAdapted,
-          .code = "gzip_toggle",
-          .message = proposed_profile.compress_gzip
-                         ? "Map will be saved with GZIP compression enabled."
-                         : "Map will be saved uncompressed (plain OTBM).",
-          .affected_count = 1u,
-      });
-    }
+  if (proposed_profile.compress_gzip &&
+      next_rules.supports_gzip_warning_on_tfs) {
+    out.lossy_on_save.push_back(FormatChangeImpact{
+        .category = FormatChangeImpactCategory::LossyOnSave,
+        .code = "gzip_unsupported_tfs",
+        .message = std::format(
+            "GZIP compression is enabled for {} family, which cannot load GZIP OTBM files.",
+            Domain::serverFamilyDisplayName(proposed_profile.server_family)),
+        .affected_count = 1u,
+    });
+  } else if (out.gzip_changed) {
+    out.auto_adapted.push_back(FormatChangeImpact{
+        .category = FormatChangeImpactCategory::AutoAdapted,
+        .code = "gzip_toggle",
+        .message = proposed_profile.compress_gzip
+                       ? "Map will be saved with GZIP compression enabled."
+                       : "Map will be saved uncompressed (plain OTBM).",
+        .affected_count = 1u,
+    });
   }
 
   const bool cur_items_invalid_for_next =

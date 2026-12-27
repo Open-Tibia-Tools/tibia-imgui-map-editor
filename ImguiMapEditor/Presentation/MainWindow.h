@@ -10,7 +10,9 @@
 #include "UI/Map/MapContextMenu.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include <cstddef>
 #include <functional>
+#include <string>
 #include <utility>
 
 namespace MapEditor::Rendering {
@@ -28,13 +30,29 @@ class BrushController;
 class BrushRegistry;
 } // namespace Brushes
 namespace Domain {
+class ClientVersion;
 struct SelectionSettings;
 } // namespace Domain
 namespace Services {
 class ClipboardService;
+struct ParityScanReport;
 class TechnicalItemRegistry;
 } // namespace Services
 namespace Presentation {
+
+/**
+ * Compact format & parity health summary rendered as clickable pills in the
+ * active map tab toolbar.
+ */
+struct ActiveMapStatusPill {
+  std::string format_label;   // e.g. "Canary | OTBM v5", "TFS | OTBM v3", "SRV | OTBM v1"
+  std::string format_tooltip; // full format summary shown on hover
+  bool is_gzip = false;
+  bool has_attr_map = false;
+  size_t error_count = 0;
+  size_t warning_count = 0;
+  bool visible = false;
+};
 
 /**
  * Main window UI orchestrator - Editor mode only.
@@ -88,8 +106,31 @@ public:
     context_menu_.setBrushRegistry(brush_registry);
   }
 
+  void setActiveMapStatusPill(ActiveMapStatusPill pill) {
+    status_pill_ = std::move(pill);
+  }
+
+  [[nodiscard]] const ActiveMapStatusPill &
+  getActiveMapStatusPill() const noexcept {
+    return status_pill_;
+  }
+
+  void setOpenMapPropertiesCallback(std::function<void()> callback) {
+    on_open_map_properties_ = std::move(callback);
+  }
+
+  void setOpenParityValidatorCallback(std::function<void()> callback) {
+    on_open_parity_validator_ = std::move(callback);
+  }
+
+  [[nodiscard]] static ActiveMapStatusPill buildActiveMapStatusPill(
+      const Domain::ChunkedMap *map,
+      const Services::ParityScanReport *report = nullptr,
+      const Domain::ClientVersion *client = nullptr);
+
 private:
   void renderLightingToolbar();
+  void renderActiveMapStatusPills();
   bool renderMapTab(int tab_index, AppLogic::EditorSession &session,
                     Rendering::RenderingManager *rendering_manager,
                     Rendering::MapRenderer *map_renderer,
@@ -100,6 +141,9 @@ private:
                            const Rendering::AnimationTicks *anim_ticks);
 
   std::function<void(int)> on_close_requested_;
+  std::function<void()> on_open_map_properties_;
+  std::function<void()> on_open_parity_validator_;
+  ActiveMapStatusPill status_pill_{};
 
   Services::ViewSettings &view_settings_;
   UI::MapPanel &map_panel_;
