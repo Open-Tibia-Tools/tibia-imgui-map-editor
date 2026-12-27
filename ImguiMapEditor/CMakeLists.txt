@@ -323,6 +323,7 @@ set(SERVICES_SOURCES
     Services/CreatureImportService.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
+    Services/ItemXmlOverrideApplier.cpp
     Services/ItemFactory.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp

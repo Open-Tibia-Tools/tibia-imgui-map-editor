@@ -38,10 +38,25 @@ public:
     virtual ~DatReaderBase() = default;
 
     /**
-     * Read DAT file
+     * Read DAT file.
+     * When strict_unknown_flags is true (or setStrictUnknownFlags(true) was called),
+     * encountering an unknown/unmapped DAT flag byte aborts parsing with an error
+     * instead of risking silent stream desynchronization.
      */
     DatResult read(const std::filesystem::path& path,
-                   uint32_t expected_signature = 0);
+                   uint32_t expected_signature = 0,
+                   bool strict_unknown_flags = false);
+
+    /**
+     * Enable or disable strict abort on unknown DAT flag bytes.
+     */
+    void setStrictUnknownFlags(bool strict) noexcept {
+        strict_unknown_flags_ = strict;
+    }
+
+    [[nodiscard]] bool isStrictUnknownFlags() const noexcept {
+        return strict_unknown_flags_;
+    }
 
     /**
      * Optional feature overrides (used when ClientVersion specifies explicit format flags).
@@ -113,6 +128,7 @@ private:
     std::optional<bool> override_extended_;
     std::optional<bool> override_frame_durations_;
     std::optional<bool> override_frame_groups_;
+    bool strict_unknown_flags_ = false;
 };
 
 } // namespace IO

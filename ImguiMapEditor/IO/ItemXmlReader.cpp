@@ -43,7 +43,14 @@ std::optional<float> parseFloatSafe(std::string_view raw) noexcept {
 
 bool parseBoolStr(std::string_view value) noexcept {
     const auto trimmed = Utils::trimAsciiWhitespace(value);
-    return trimmed == "1" || Utils::equalsIgnoreCaseAscii(trimmed, "true");
+    if (trimmed.empty()) {
+        return false;
+    }
+    const unsigned char first = static_cast<unsigned char>(trimmed.front());
+    const char lower = (first >= 'A' && first <= 'Z')
+                           ? static_cast<char>(first + ('a' - 'A'))
+                           : static_cast<char>(first);
+    return lower != '0' && lower != 'f' && lower != 'n';
 }
 
 std::optional<uint16_t> parseIdAttrU16(const pugi::xml_node& node,
@@ -130,6 +137,15 @@ std::optional<Domain::ItemTypeEnum> parseItemTypeEnum(std::string_view raw) {
     return std::nullopt;
 }
 
+std::optional<XmlSpecialItemType> parseSpecialItemType(std::string_view value) {
+    if (value == "rewardchest") return XmlSpecialItemType::RewardChest;
+    if (value == "carpet") return XmlSpecialItemType::Carpet;
+    if (value == "ladder") return XmlSpecialItemType::Ladder;
+    if (value == "dummy") return XmlSpecialItemType::Dummy;
+    if (value == "magicshieldpotion") return XmlSpecialItemType::MagicShieldPotion;
+    return std::nullopt;
+}
+
 void applyFloorChange(std::string_view raw, XmlItemFragment& item) {
     const std::string value = Utils::toLowerAscii(raw);
     item.floor_change = true;
@@ -157,17 +173,18 @@ std::optional<Domain::SlotPosition> parseSlotPosition(std::string_view raw) {
     if (value == "feet") return Domain::SlotPosition::Feet;
     if (value == "ring") return Domain::SlotPosition::Ring;
     if (value == "ammo") return Domain::SlotPosition::Ammo;
-    if (value == "two-handed") return Domain::SlotPosition::TwoHand;
+    if (value == "two-handed" || value == "dualwielding") return Domain::SlotPosition::TwoHand;
     return std::nullopt;
 }
 
 std::optional<Domain::WeaponType> parseWeaponType(std::string_view raw) {
     const std::string value = Utils::toLowerAscii(raw);
+    if (value == "fist") return Domain::WeaponType::Fist;
     if (value == "sword") return Domain::WeaponType::Sword;
     if (value == "club") return Domain::WeaponType::Club;
     if (value == "axe") return Domain::WeaponType::Axe;
-    if (value == "shield") return Domain::WeaponType::Shield;
-    if (value == "distance") return Domain::WeaponType::Distance;
+    if (value == "shield" || value == "spellbook") return Domain::WeaponType::Shield;
+    if (value == "distance" || value == "missile") return Domain::WeaponType::Distance;
     if (value == "wand") return Domain::WeaponType::Wand;
     if (value == "ammunition") return Domain::WeaponType::Ammo;
     return std::nullopt;
@@ -186,12 +203,18 @@ bool applyBooleanAttribute(std::string_view key,
         item.extra_chargeable = parseBoolStr(rawValue);
     } else if (key == "stopduration") {
         item.stopDuration = parseBoolStr(rawValue);
+    } else if (key == "movable" || key == "moveable") {
+        item.is_moveable = parseBoolStr(rawValue);
     } else if (key == "pickupable") {
         item.is_pickupable = parseBoolStr(rawValue);
+    } else if (key == "allowpickupable") {
+        item.allow_pickupable = parseBoolStr(rawValue);
     } else if (key == "unpassable" || key == "blocking") {
         item.is_unpassable = parseBoolStr(rawValue);
     } else if (key == "blockprojectile") {
         item.blocks_projectile = parseBoolStr(rawValue);
+    } else if (key == "blockpathfind") {
+        item.blocks_pathfinder = parseBoolStr(rawValue);
     } else if (key == "walkstack") {
         item.is_walkstack = parseBoolStr(rawValue);
     } else if (key == "alwaysontop") {
@@ -202,6 +225,12 @@ bool applyBooleanAttribute(std::string_view key,
         item.useable = parseBoolStr(rawValue);
     } else if (key == "fulltile" || key == "fullground") {
         item.full_tile = parseBoolStr(rawValue);
+    } else if (key == "wrapcontainer") {
+        item.is_wrappable = parseBoolStr(rawValue);
+    } else if (key == "fluidcontainer") {
+        if (parseBoolStr(rawValue)) {
+            item.group = Domain::ItemGroup::Fluid;
+        }
     } else {
         return false;
     }
@@ -212,17 +241,37 @@ bool applyEnumOrTextAttribute(std::string_view key,
                               const std::string& rawValue,
                               XmlItemFragment& item) {
     if (key == "type") {
-        if (const auto parsed = parseItemTypeEnum(rawValue)) {
+        const std::string lowered = Utils::toLowerAscii(rawValue);
+        if (const auto parsed = parseItemTypeEnum(lowered)) {
             item.item_type = *parsed;
+            if (*parsed == Domain::ItemTypeEnum::Container) {
+                item.group = Domain::ItemGroup::Container;
+            }
+        } else if (const auto special = parseSpecialItemType(lowered)) {
+            item.special_item_type = *special;
+            if (*special == XmlSpecialItemType::RewardChest) {
+                item.group = Domain::ItemGroup::Container;
+            }
         }
     } else if (key == "description") {
         item.description = rawValue;
     } else if (key == "floorchange") {
         applyFloorChange(rawValue, item);
+    } else if (key == "field") {
+        item.group = Domain::ItemGroup::MagicField;
+        item.item_type = Domain::ItemTypeEnum::MagicField;
+    } else if (key == "fluidsource") {
+        const auto trimmed = Utils::trimAsciiWhitespace(rawValue);
+        if (!trimmed.empty()) {
+            item.fluid_source = Utils::toLowerAscii(trimmed);
+        }
     } else if (key == "slottype") {
         if (const auto parsed = parseSlotPosition(rawValue)) {
             item.slot_position =
                 item.slot_position.value_or(Domain::SlotPosition::None) | *parsed;
+        }
+        if (Utils::equalsIgnoreCaseAscii(Utils::trimAsciiWhitespace(rawValue), "dualwielding")) {
+            item.is_dual_wielding = true;
         }
     } else if (key == "weapontype") {
         if (const auto parsed = parseWeaponType(rawValue)) {
@@ -257,6 +306,8 @@ void applyNumericAttribute(std::string_view key,
     constexpr int64_t kU32Max = std::numeric_limits<uint32_t>::max();
     constexpr int64_t kI16Min = std::numeric_limits<int16_t>::min();
     constexpr int64_t kI16Max = std::numeric_limits<int16_t>::max();
+    constexpr int64_t kI32Min = std::numeric_limits<int32_t>::min();
+    constexpr int64_t kI32Max = std::numeric_limits<int32_t>::max();
 
     if (key == "clientid" || key == "client_id") {
         if (const auto v = parseBoundedInt<uint32_t>(rawValue, 0, kU32Max)) item.client_id = *v;
@@ -285,6 +336,9 @@ void applyNumericAttribute(std::string_view key,
     } else if (key == "maxtextlen" || key == "maxtextlength") {
         if (const auto v = parseBoundedInt<uint16_t>(rawValue, 0, kU16Max)) item.maxTextLen = *v;
         else warnBadNum();
+    } else if (key == "writeonceitemid") {
+        if (const auto v = parseBoundedInt<uint16_t>(rawValue, 0, kU16Max)) item.write_once_item_id = *v;
+        else warnBadNum();
     } else if (key == "lightlevel") {
         if (const auto v = parseBoundedInt<uint8_t>(rawValue, 0, kU8Max)) item.light_level = *v;
         else warnBadNum();
@@ -292,7 +346,16 @@ void applyNumericAttribute(std::string_view key,
         if (const auto v = parseBoundedInt<uint8_t>(rawValue, 0, kU8Max)) item.light_color = *v;
         else warnBadNum();
     } else if (key == "speed") {
-        if (const auto v = parseBoundedInt<uint16_t>(rawValue, 0, kU16Max)) item.speed = *v;
+        if (const auto v = parseBoundedInt<int32_t>(rawValue, kI32Min, kI32Max)) item.speed_bonus = *v;
+        else warnBadNum();
+    } else if (key == "transformdeequipto") {
+        if (const auto v = parseBoundedInt<uint16_t>(rawValue, 0, kU16Max)) item.transform_de_equip_to = *v;
+        else warnBadNum();
+    } else if (key == "wrapableto") {
+        if (const auto v = parseBoundedInt<uint16_t>(rawValue, 0, kU16Max)) item.wrapable_to = *v;
+        else warnBadNum();
+    } else if (key == "unwrapableto") {
+        if (const auto v = parseBoundedInt<uint16_t>(rawValue, 0, kU16Max)) item.unwrapable_to = *v;
         else warnBadNum();
     } else if (key == "charges") {
         if (const auto v = parseBoundedInt<uint32_t>(rawValue, 0, kU32Max)) item.charges = *v;
@@ -339,8 +402,20 @@ ItemXmlResult ItemXmlReader::load(const std::filesystem::path& xml_path) {
     for (pugi::xml_node itemNode : rootNode.children("item")) {
         if (auto attr = itemNode.attribute("id")) {
             if (const auto id = parseIdAttrU16(itemNode, attr, "id", result.warnings)) {
-                parseItemNode(itemNode, *id, result.items, result.warnings);
-                result.items_loaded++;
+                if (*id >= 1u && *id < 100u) {
+                    if (const auto nameAttr = itemNode.attribute("name")) {
+                        const auto trimmedName = Utils::trimAsciiWhitespace(nameAttr.value());
+                        if (!trimmedName.empty()) {
+                            result.fluid_entries.push_back(XmlFluidEntry{
+                                .id = *id,
+                                .name = std::string(trimmedName),
+                            });
+                        }
+                    }
+                } else {
+                    parseItemNode(itemNode, *id, result.items, result.warnings);
+                    result.items_loaded++;
+                }
             }
         } else if (itemNode.attribute("fromid")) {
             parseServerIdRangeNode(itemNode, result);
@@ -375,12 +450,12 @@ void ItemXmlReader::parseServerIdRangeNode(const pugi::xml_node& itemNode,
         return;
     }
 
-    uint32_t fromId = *parsedFrom;
-    uint32_t toId = *parsedTo;
+    const uint32_t fromId = *parsedFrom;
+    const uint32_t toId = *parsedTo;
     if (fromId > toId) {
         result.warnings.push_back(std::format(
-            "Inverted fromid/toid range ({} > {}), swapping", fromId, toId));
-        std::swap(fromId, toId);
+            "Inverted fromid/toid range ({} > {}), ignoring", fromId, toId));
+        return;
     }
 
     const PairedClientRange paired =
@@ -420,13 +495,13 @@ void ItemXmlReader::parseClientIdRangeNode(const pugi::xml_node& itemNode,
         return;
     }
 
-    uint32_t fromCid = *parsedFromCid;
-    uint32_t toCid = *parsedToCid;
+    const uint32_t fromCid = *parsedFromCid;
+    const uint32_t toCid = *parsedToCid;
     if (fromCid > toCid) {
         result.warnings.push_back(std::format(
-            "Inverted fromclientid/toclientid range ({} > {}), swapping",
+            "Inverted fromclientid/toclientid range ({} > {}), ignoring",
             fromCid, toCid));
-        std::swap(fromCid, toCid);
+        return;
     }
 
     for (uint32_t currentCid = fromCid; currentCid <= toCid; ++currentCid) {
