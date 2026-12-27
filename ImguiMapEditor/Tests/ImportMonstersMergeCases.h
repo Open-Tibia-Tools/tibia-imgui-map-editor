@@ -308,13 +308,14 @@ inline void testSpawnXmlReaderRadiusExpansionInvalidation(
                 spawn, origin,
                 {origin.x + Config::Spawn::MAX_RADIUS + 5, origin.y, 7}, false,
                 false) &&
-                spawn.radius == Config::Spawn::MAX_RADIUS,
-            "Expansion past MAX_RADIUS must clamp and return true");
-    require(!IO::SpawnXmlReader::expandSpawnRadiusForCreature(
+                spawn.radius == Config::Spawn::MAX_RADIUS + 5,
+            "Expansion past MAX_RADIUS must preserve exact radius (P1-14)");
+    require(IO::SpawnXmlReader::expandSpawnRadiusForCreature(
                 spawn, origin,
                 {origin.x + Config::Spawn::MAX_RADIUS + 10, origin.y, 7}, false,
-                false),
-            "Further expansion once clamped at MAX_RADIUS must return false");
+                false) &&
+                spawn.radius == Config::Spawn::MAX_RADIUS + 10,
+            "Further expansion past MAX_RADIUS must grow without clamping (P1-14)");
   }
 
   // 2) Cross-chunk SpawnXmlReader::read() invalidates center chunk on growth.

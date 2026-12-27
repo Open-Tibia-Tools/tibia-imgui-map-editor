@@ -1,9 +1,12 @@
 #pragma once
 
+#include "Domain/ClientVersionTypes.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +21,36 @@ struct SpawnProbeInput {
   std::string header_npc_file;
   bool has_ext_spawn_npc_file = false;
   std::string detected_xml_root; // Optional pre-parsed root tag ("spawns"/"monsters"/"npcs")
+  std::optional<Domain::ServerFamily> server_family_hint;
+  bool allow_split_disk_probe = true;
+};
+
+struct FormatDetectionInput {
+  std::filesystem::path otbm_path;
+  OtbmResult header;
+  bool saw_attribute_map_128 = false;
+  bool has_attribute_map_scan = false;
+  std::optional<Domain::ItemDataSource> client_data_source;
+  std::optional<Domain::FluidMapping> detected_fluid_mapping;
+  std::string detected_xml_root;
+};
+
+struct FormatDetectionResult {
+  Domain::ServerFamily server_family = Domain::ServerFamily::Tfs;
+  Domain::FormatDetectionSource source =
+      Domain::FormatDetectionSource::InferredFromClient;
+  Domain::OtbmVersion otbm_version = Domain::OtbmVersion::V3;
+  bool compress_gzip = false;
+  bool use_attribute_map = false;
+  Domain::SpawnStorageMode spawn_mode = Domain::SpawnStorageMode::Unified;
+  std::string spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
+  Domain::ZoneSystemId zone_system_id;
+  std::string detected_zone_sidecar_rel;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
+  bool disk_probing_forbidden = false;
+  std::vector<std::string> warnings;
+
+  [[nodiscard]] Domain::MapFormatProfile toProfile() const;
 };
 
 class MapFormatDetector {
@@ -29,7 +62,11 @@ public:
   detectZoneSystem(const ZoneCodecRegistry &registry,
                    const ZoneProbeContext &ctx,
                    std::vector<std::string> &warnings,
-                   std::string *out_sidecar_rel = nullptr);
+                   std::string *out_sidecar_rel = nullptr,
+                   bool allow_canary_disk_probe = true);
+
+  [[nodiscard]] static FormatDetectionResult
+  detect(const FormatDetectionInput &input, const ZoneCodecRegistry &registry);
 
   [[nodiscard]] static Domain::MapFormatProfile
   probeFileHeaderAndSidecars(const std::filesystem::path &otbm_path,

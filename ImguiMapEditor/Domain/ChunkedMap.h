@@ -4,6 +4,7 @@
 #include "Core/FlatHashMap.h"
 #include "House.h"
 #include "MapFormatProfile.h"
+#include "SpawnOpaqueXml.h"
 #include "Tile.h"
 #include "Zones/IZoneStore.h"
 #include <algorithm>
@@ -281,6 +282,13 @@ public:
     return format_profile_.compress_gzip;
   }
 
+  [[nodiscard]] const OpaqueSpawnXmlStore &getOpaqueSpawnXml() const noexcept {
+    return opaque_spawn_xml_;
+  }
+  [[nodiscard]] OpaqueSpawnXmlStore &mutableOpaqueSpawnXml() noexcept {
+    return opaque_spawn_xml_;
+  }
+
   // ========== Format Profile & Pluggable Zones ==========
   [[nodiscard]] const MapFormatProfile &getFormatProfile() const noexcept {
     return format_profile_;
@@ -436,6 +444,7 @@ private:
   uint32_t client_version_ = 0;
 
   MapFormatProfile format_profile_;
+  OpaqueSpawnXmlStore opaque_spawn_xml_;
   std::unique_ptr<IZoneStore> zone_store_;
   std::vector<Town> towns_;
   std::vector<Waypoint> waypoints_;

@@ -8,6 +8,14 @@
 
 namespace MapEditor::Domain {
 
+namespace {
+
+[[nodiscard]] bool isReservedZoneName(std::string_view name) noexcept {
+  return Utils::equalsIgnoreCaseAscii(name, "default");
+}
+
+} // namespace
+
 void CanaryZoneDelta::applyUndo(IZoneStore &store) const {
   if (store.systemId() != ZoneSystems::kCanary) {
     return;
@@ -87,14 +95,14 @@ bool CanaryZoneStore::hasDataAt(const Position &pos) const noexcept {
 }
 
 void CanaryZoneStore::addZone(uint16_t id, const std::string &name) {
-  if (id == 0 || name.empty()) {
+  if (id == 0 || name.empty() || isReservedZoneName(name)) {
     return;
   }
   zones_[id] = name;
 }
 
 uint16_t CanaryZoneStore::createZone(const std::string &name) {
-  if (name.empty() || findZoneIdByName(name) != 0) {
+  if (name.empty() || isReservedZoneName(name) || findZoneIdByName(name) != 0) {
     return 0;
   }
   for (uint32_t candidate = 1; candidate <= 0xFFFFu; ++candidate) {
@@ -109,7 +117,7 @@ uint16_t CanaryZoneStore::createZone(const std::string &name) {
 
 bool CanaryZoneStore::renameZone(uint16_t id, const std::string &new_name) {
   auto it = zones_.find(id);
-  if (it == zones_.end() || new_name.empty()) {
+  if (it == zones_.end() || new_name.empty() || isReservedZoneName(new_name)) {
     return false;
   }
   const uint16_t existing = findZoneIdByName(new_name);
@@ -132,9 +140,8 @@ std::string CanaryZoneStore::getZoneName(uint16_t id) const {
 }
 
 uint16_t CanaryZoneStore::findZoneIdByName(std::string_view name) const {
-  const std::string target = Utils::toLowerAscii(name);
   for (const auto &[id, zone_name] : zones_) {
-    if (Utils::toLowerAscii(zone_name) == target) {
+    if (zone_name == name) {
       return id;
     }
   }

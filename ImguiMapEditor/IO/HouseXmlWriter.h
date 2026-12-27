@@ -1,30 +1,46 @@
 #pragma once
+
 #include "Domain/ChunkedMap.h"
+#include <cstddef>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace MapEditor::IO {
+
+struct HouseWriteOptions {
+  bool omit_zero_tile_houses = true;
+};
+
+struct HouseWriteResult {
+  bool success = false;
+  std::string error;
+  size_t houses_written = 0;
+  size_t omitted_zero_tile_houses = 0;
+  std::vector<std::string> warnings;
+};
 
 /**
  * Writes house data to XML format.
  */
 class HouseXmlWriter {
 public:
-    /**
-     * Write houses.xml file.
-     * @param path Output file path
-     * @param map Map containing house data
-     * @param error_out Optional output error message on failure
-     * @return true on success
-     */
-    static bool write(
-        const std::filesystem::path& path,
-        const Domain::ChunkedMap& map,
-        std::string* error_out = nullptr
-    );
+  /**
+   * Write houses.xml file with explicit options and structured diagnostics.
+   */
+  [[nodiscard]] static HouseWriteResult
+  write(const std::filesystem::path &path, const Domain::ChunkedMap &map,
+        const HouseWriteOptions &options);
+
+  /**
+   * Write houses.xml file using default options (omits 0-tile houses).
+   */
+  static bool write(const std::filesystem::path &path,
+                    const Domain::ChunkedMap &map,
+                    std::string *error_out = nullptr);
 
 private:
-    HouseXmlWriter() = delete;
+  HouseXmlWriter() = delete;
 };
 
 } // namespace MapEditor::IO

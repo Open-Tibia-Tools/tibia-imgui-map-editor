@@ -118,9 +118,13 @@ void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
 
   const uint16_t bossId = store->createZone("Boss");
   require(bossId == 2, "createZone must skip orphan tile ID 1");
-  require(store->createZone("boss") == 0, "createZone must reject CI duplicate");
+  require(store->createZone("Boss") == 0, "createZone must reject exact-case duplicate");
+  require(store->createZone("default") == 0 && store->createZone("Default") == 0,
+          "createZone must reject reserved 'default' zone name (P1-12)");
   const uint16_t arenaId = store->createZone("Arena");
-  require(arenaId == 3 && !store->renameZone(arenaId, "BOSS"), "CI rename collision failed");
+  require(arenaId == 3 && !store->renameZone(arenaId, "Boss") &&
+              !store->renameZone(arenaId, "default"),
+          "Case-sensitive rename collision or reserved 'default' rejection failed");
 
   hist.beginOperation("Rename zone", ActionType::Properties);
   hist.recordZoneMetadataBefore(map.get());

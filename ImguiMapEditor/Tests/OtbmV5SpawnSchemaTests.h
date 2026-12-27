@@ -165,16 +165,16 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     monLoaded.getOrCreateTile(npcSpawnPos);
     monLoaded.getOrCreateTile(emptySpawnPos);
     const auto rmRes = SpawnXmlReader::read(routedMonXml, monLoaded, SpawnKindFilter::MonstersOnly);
-    require(rmRes.success && rmRes.spawns_loaded == 2 && rmRes.creatures_loaded == 1,
-            "S2 MonstersOnly must emit monster-holding spawn and empty spawn only");
+    require(rmRes.success && rmRes.spawns_loaded == 1 && rmRes.creatures_loaded == 1,
+            "S2 MonstersOnly must emit monster-holding spawn and omit empty/npc-only spawns (P2-08)");
     require(monLoaded.getTile(npcSpawnPos)->hasSpawn() &&
                 monLoaded.getTile(npcSpawnPos)->hasCreature() &&
                 !monLoaded.getTile(npcSpawnPos)->getCreature()->is_npc &&
                 monLoaded.getTile(npcSpawnPos)->getCreature()->name == "MovedRat",
             "S2 MonstersOnly dropped monster inside Npc-kind spawn");
-    require(monLoaded.getTile(emptySpawnPos)->hasSpawn() &&
+    require(!monLoaded.getTile(emptySpawnPos)->hasSpawn() &&
                 !monLoaded.getTile(monSpawnPos)->hasSpawn(),
-            "S2 MonstersOnly must keep empty spawn and prune npc-only spawn");
+            "S2 MonstersOnly must omit empty spawn (P2-08) and prune npc-only spawn");
 
     ChunkedMap npcLoaded;
     npcLoaded.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
@@ -342,7 +342,7 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
                 !w4Reload.getTile(pAlt)->hasCreature(),
             "W4 TileSnapshot redo must re-remove creature");
 
-    // Invalid direction (> 3) in XML must default to South (2).
+    // Invalid direction (> 3) in XML must default to North (0) per P1-13.
     const fs::path badDirXml = w4Dir / "bad-dir.xml";
     {
       std::ofstream out(badDirXml, std::ios::binary | std::ios::trunc);
@@ -354,8 +354,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     require(SpawnXmlReader::read(badDirXml, dirMap, SpawnKindFilter::MonstersOnly).success,
             "W4 bad-dir XML read failed");
     const Creature *badDirC = dirMap.getTile({10, 10, 7})->getCreature();
-    require(badDirC && badDirC->direction == 2,
-            "Invalid creature direction in XML must default to South (2)");
+    require(badDirC && badDirC->direction == 0,
+            "Invalid creature direction in XML must default to North (0) per P1-13");
 
     // B4 regression: unified <spawns> save must omit non-standard <alternative>
     // tags AND emit an explicit warning when non-empty creature->alternatives are skipped.

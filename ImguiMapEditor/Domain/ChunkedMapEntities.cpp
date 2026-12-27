@@ -1,9 +1,7 @@
 #include "ChunkedMap.h"
 
-#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <ranges>
-#include <string_view>
 
 namespace MapEditor::Domain {
 namespace {
@@ -125,7 +123,7 @@ bool ChunkedMap::hasTownWithHouses(uint32_t town_id) const {
 void ChunkedMap::rebuildWaypointLookup() {
   waypoint_name_lookup_.clear();
   for (size_t i = 0; i < waypoints_.size(); ++i) {
-    waypoint_name_lookup_[Utils::toLowerAscii(waypoints_[i].name)] = i;
+    waypoint_name_lookup_[waypoints_[i].name] = i;
   }
 }
 
@@ -134,7 +132,7 @@ ChunkedMap::getWaypointByName(const std::string &name) const {
   if (name.empty()) {
     return nullptr;
   }
-  auto it = waypoint_name_lookup_.find(Utils::toLowerAscii(name));
+  auto it = waypoint_name_lookup_.find(name);
   if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return nullptr;
   }
@@ -157,8 +155,7 @@ bool ChunkedMap::upsertWaypoint(const std::string &name, const Position &pos) {
     return false;
   }
 
-  const std::string key = Utils::toLowerAscii(name);
-  auto it = waypoint_name_lookup_.find(key);
+  auto it = waypoint_name_lookup_.find(name);
   if (it != waypoint_name_lookup_.end() && it->second < waypoints_.size()) {
     Waypoint &wp = waypoints_[it->second];
     wp.name = name;
@@ -167,7 +164,7 @@ bool ChunkedMap::upsertWaypoint(const std::string &name, const Position &pos) {
     return true;
   }
 
-  waypoint_name_lookup_[key] = waypoints_.size();
+  waypoint_name_lookup_[name] = waypoints_.size();
   waypoints_.push_back({name, pos});
   markChanged();
   return true;
@@ -178,15 +175,13 @@ bool ChunkedMap::renameWaypoint(const std::string &old_name,
   if (old_name.empty() || new_name.empty()) {
     return false;
   }
-  const std::string old_key = Utils::toLowerAscii(old_name);
-  auto it = waypoint_name_lookup_.find(old_key);
+  auto it = waypoint_name_lookup_.find(old_name);
   if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return false;
   }
   const size_t idx = it->second;
-  const std::string new_key = Utils::toLowerAscii(new_name);
-  if (new_key != old_key) {
-    if (waypoint_name_lookup_.contains(new_key)) {
+  if (new_name != old_name) {
+    if (waypoint_name_lookup_.contains(new_name)) {
       return false;
     }
     waypoints_[idx].name = new_name;
@@ -214,7 +209,7 @@ bool ChunkedMap::removeWaypointByName(const std::string &name) {
   if (name.empty()) {
     return false;
   }
-  auto it = waypoint_name_lookup_.find(Utils::toLowerAscii(name));
+  auto it = waypoint_name_lookup_.find(name);
   if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return false;
   }

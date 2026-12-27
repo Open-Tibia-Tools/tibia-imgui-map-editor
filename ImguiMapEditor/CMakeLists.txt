@@ -257,6 +257,9 @@ set(IO_SOURCES
     IO/PaletteXmlReader.cpp
     IO/SpawnXmlReader.cpp
     IO/SpawnXmlWriter.cpp
+    IO/Spawns/SpawnCodecRegistry.cpp
+    IO/Spawns/UnifiedTfsSpawnCodec.cpp
+    IO/Spawns/SplitCanarySpawnCodec.cpp
     IO/HouseXmlReader.cpp
     IO/HouseXmlWriter.cpp
     IO/WaypointXmlWriter.cpp
@@ -976,6 +979,7 @@ add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core u
 add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
+add_tme_test(SidecarParityTests Tests/SidecarParityTests.cpp LABELS core io services)
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
 add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core ui)
 add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
