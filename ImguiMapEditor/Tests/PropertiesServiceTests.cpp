@@ -52,46 +52,32 @@ void testPositionParser() {
   using Utils::parsePositionString;
   const Position expected{100, 200, 7};
 
-  require(parsePositionString("{x = 100, y = 200, z = 7}") == expected,
-          "Lua table");
-  require(parsePositionString("{z=7, y=200, x=100}") == expected,
-          "Lua reordered");
-  require(parsePositionString(R"({"x": 100, "y": 200, "z": 7})") == expected,
-          "JSON");
+  require(parsePositionString("{x = 100, y = 200, z = 7}") == expected, "Lua table");
+  require(parsePositionString("{z=7, y=200, x=100}") == expected, "Lua reordered");
+  require(parsePositionString(R"({"x": 100, "y": 200, "z": 7})") == expected, "JSON");
   require(parsePositionString("100, 200, 7") == expected, "CSV");
   require(parsePositionString("100;200;7") == expected, "Semicolon");
   require(parsePositionString("100/200/7") == expected, "Slash");
   require(parsePositionString("(100, 200, 7)") == expected, "Parens tuple");
   require(parsePositionString("[100, 200, 7]") == expected, "Brackets tuple");
-  require(parsePositionString("Position(100, 200, 7)") == expected,
-          "Position()");
-  require(parsePositionString("position(100,200,7)") == expected,
-          "lowercase position()");
+  require(parsePositionString("Position(100, 200, 7)") == expected, "Position()");
+  require(parsePositionString("position(100,200,7)") == expected, "lowercase position()");
   require(parsePositionString("100 200 7") == expected, "Space-separated");
-  require(parsePositionString(
-              "{fromPos = {x=100, y=200, z=7}, toPos = {x=120, y=220, z=7}}") ==
-              expected,
+  require(parsePositionString("{fromPos = {x=100, y=200, z=7}, toPos = {x=120, y=220, z=7}}") == expected,
           "Keyed Lua range table");
-  require(parsePositionString("{{100, 200, 7}, {120, 220, 7}}") == expected,
-          "Positional range table");
-  require(parsePositionString("100, 200, 7 - 120, 220, 7") == expected,
-          "Dash range");
+  require(parsePositionString("{{100, 200, 7}, {120, 220, 7}}") == expected, "Positional range table");
+  require(parsePositionString("100, 200, 7 - 120, 220, 7") == expected, "Dash range");
 
   require(!parsePositionString("").has_value(), "empty");
   require(!parsePositionString("-1, 200, 7").has_value(), "negative x");
   require(!parsePositionString("100, 200, 16").has_value(), "z > 15");
   require(!parsePositionString("100, 200").has_value(), "only 2 numbers");
   require(!parsePositionString("100, 200, 7, 8").has_value(), "4 numbers");
-  require(!parsePositionString("100 200 7 garbage").has_value(),
-          "trailing garbage");
-  require(!parsePositionString("max_x = 100, y = 200, z = 7").has_value(),
-          "ident prefix");
-  require(!parsePositionString("100, 200, 7",
-                               {.max_width = 100, .max_height = 300})
-               .has_value(),
+  require(!parsePositionString("100 200 7 garbage").has_value(), "trailing garbage");
+  require(!parsePositionString("max_x = 100, y = 200, z = 7").has_value(), "ident prefix");
+  require(!parsePositionString("100, 200, 7", {.max_width = 100, .max_height = 300}).has_value(),
           "x == max_width OOB");
-  require(parsePositionString("99, 200, 7",
-                              {.max_width = 100, .max_height = 300}) ==
+  require(parsePositionString("99, 200, 7", {.max_width = 100, .max_height = 300}) ==
               Position{99, 200, 7},
           "x < max_width in bounds");
 }
@@ -556,28 +542,39 @@ void testItemPlannerApplierAndEntityInvariants(
           "Rejected non-applicable edits must not allocate ExtendedAttributes");
 
   const Item *tp = tile->getItem(3);
+  const auto tp_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *tp, tile, &cat.store, map.getVersion());
   require(PropertyApplier::applyItemEdit(
-              doc, doc,
-              PropertyPlanner::planItemEdit(
-                  map, {PropertyTargetKind::Item, pos, tp->getInstanceId()},
-                  PropertyCapabilityResolver::resolveItemCapabilities(
-                      *tp, tile, &cat.store, map.getVersion()),
-                  {.action_id = 4001}))
-                  .applied &&
+              doc, doc, PropertyPlanner::planItemEdit(
+                            map, {PropertyTargetKind::Item, pos, tp->getInstanceId()},
+                            tp_caps, {.action_id = 4001})).applied &&
               tp->getTeleportDestination() == nullptr,
           "Editing AID on unset teleport must not materialize (0,0,0)");
 
   const Item *pod = tile->getItem(4);
+  const auto pod_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *pod, tile, &cat.store, map.getVersion());
+  const PropertyTarget pod_tgt{PropertyTargetKind::Item, pos, pod->getInstanceId()};
   require(PropertyApplier::applyItemEdit(
-              doc, doc,
-              PropertyPlanner::planItemEdit(
-                  map, {PropertyTargetKind::Item, pos, pod->getInstanceId()},
-                  PropertyCapabilityResolver::resolveItemCapabilities(
-                      *pod, tile, &cat.store, map.getVersion()),
-                  {.action_id = 3001}))
-                  .applied &&
+              doc, doc, PropertyPlanner::planItemEdit(
+                            map, pod_tgt, pod_caps, {.action_id = 3001})).applied &&
               !pod->hasPodiumOutfit(),
           "Editing AID on fresh podium must not materialize PodiumData");
+
+  // PodiumData::look_type_ex round-trips through clampPodiumData, plan, apply & undo/redo
+  const PodiumData ex_pod{.direction = 2u, .show_platform = true, .show_outfit = false,
+                          .show_mount = false, .look_type = 0u, .look_type_ex = 35105u};
+  require(PropertyApplier::applyItemEdit(
+              doc, doc, PropertyPlanner::planItemEdit(
+                            map, pod_tgt, pod_caps, {.action_id = 3001, .podium = ex_pod}))
+                  .applied &&
+              pod->getPodiumData() != nullptr &&
+              pod->getPodiumData()->look_type_ex == 35105u &&
+              PropertyPlanner::readItemProperties(*pod).podium.has_value() &&
+              PropertyPlanner::readItemProperties(*pod).podium->look_type_ex == 35105u &&
+              !doc.undo().empty() && !tile->getItem(4)->hasPodiumOutfit() &&
+              !doc.redo().empty() && tile->getItem(4)->getPodiumData()->look_type_ex == 35105u,
+          "Podium look_type_ex must survive readItemProperties/plan/apply and undo/redo");
 
   // Lossless >4096B text, readable-only sign, and clearing preexisting text
   const std::string huge_text = std::string(4300, 'T') + "\nEnd";
