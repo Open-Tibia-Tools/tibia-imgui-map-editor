@@ -413,10 +413,6 @@ public:
   getRulesStore() const noexcept {
     return rules_store_;
   }
-  [[nodiscard]] Services::Replace::VisualSimilarityService &
-  getVisualSimilarityService() noexcept {
-    return visual_similarity_;
-  }
   [[nodiscard]] const Services::Replace::VisualSimilarityService &
   getVisualSimilarityService() const noexcept {
     return visual_similarity_;

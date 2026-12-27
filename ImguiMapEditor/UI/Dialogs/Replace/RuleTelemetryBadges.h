@@ -21,6 +21,8 @@ public:
    */
   static void render(const Domain::Replace::RuleRowTelemetry &telemetry,
                      Domain::Replace::ReplaceScope scope,
+                     Domain::Replace::RuleAction action =
+                         Domain::Replace::RuleAction::Replace,
                      bool same_line_before = false,
                      float same_line_spacing = 8.0f,
                      ReplaceActionList *actions_out = nullptr);

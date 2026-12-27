@@ -132,6 +132,7 @@ void ReplaceController::close(SessionID session_id) {
     return;
   }
   it->second.window_open = false;
+  it->second.preview_hold_before = false;
   it->second.preview_snapshot = {};
   it->second.preview_cache_key.valid = false;
   plan_coordinator_.cancelForSession(session_id);
@@ -555,6 +556,9 @@ void ReplaceController::onClientLoaded() {
 void ReplaceController::onSelectionChanged(SessionID session_id) {
   if (const auto it = sessions_.find(session_id); it != sessions_.end()) {
     it->second.onSelectionChanged();
+    if (it->second.scope == ReplaceScope::Selection) {
+      plan_coordinator_.cancelForSession(session_id);
+    }
   }
 }
 

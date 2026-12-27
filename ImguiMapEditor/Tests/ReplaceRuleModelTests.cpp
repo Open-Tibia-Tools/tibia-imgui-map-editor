@@ -167,6 +167,9 @@ void testEvenDistributionAndPlaceNewTargetsInvariant() {
   require(RuleModel::computeEvenProbabilities(3) ==
               std::vector<int32_t>({33, 34, 33}),
           "N=3 must produce canonical 33/34/33");
+  require(RuleModel::distributeEvenlyWithLocks(3) ==
+              RuleModel::computeEvenProbabilities(3),
+          "distributeEvenlyWithLocks without locks must match computeEvenProbabilities");
   require(RuleModel::computeEvenProbabilities(4) ==
               std::vector<int32_t>({25, 25, 25, 25}),
           "N=4 mismatch");

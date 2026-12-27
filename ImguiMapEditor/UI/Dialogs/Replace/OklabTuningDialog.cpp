@@ -38,7 +38,7 @@ constexpr std::array<const char *, 7> kTuningRowLabels{{
     "Sort Mode",
     "Sort Gate",
     "Badge % Shows",
-    "Hard Filter (Optional)",
+    "Hard Filter",
 }};
 
 constexpr std::array<const char *, 9> kTuningTagSamples{{
@@ -63,7 +63,7 @@ constexpr std::array<OklabOptionDescriptor<OklabBadgeMetric>, 2> kBadgeOptions{{
 constexpr std::array<OklabOptionDescriptor<SuggestionFilterMode>, 3>
     kHardFilterOptions{{
         {SuggestionFilterMode::None, "Off (Soft Only)",
-         "Recommended: soft class preference only, no items excluded"},
+         "Optional hard property filter (Off recommended: soft class preference only, no items excluded)"},
         {SuggestionFilterMode::Similar, "Similar properties",
          "Optional filter requiring similar core item properties"},
         {SuggestionFilterMode::Exact, "Exact properties",
@@ -444,10 +444,13 @@ bool OklabTuningDialog::renderDisplayFiltersSection(OklabTuningParams &params,
     }
     Utils::SetTooltipOnHover(badgeOptionTooltip(params.badge_metric));
 
-    // Hard Filter (Optional)
+    // Hard Filter (optional; full note in tooltip)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    renderRowLabel("Hard Filter (Optional)");
+    renderRowLabel("Hard Filter");
+    Utils::SetTooltipOnHover(
+        "Optional hard property filter to restrict Smart Suggestions by item "
+        "properties (Off recommended).");
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::BeginCombo("##TuningHardFilter",
@@ -547,10 +550,17 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
     copied_feedback_seconds_ =
         std::max(0.0f, copied_feedback_seconds_ - ImGui::GetIO().DeltaTime);
   }
-  ImGui::SetNextWindowSize(ImVec2(kDefaultWidth, kDefaultHeight),
+  float label_col_w = 136.0f;
+  float tag_col_w = 74.0f;
+  computeTuningColumnWidths(label_col_w, tag_col_w);
+  const float dyn_min_w = std::max(kMinWidth, label_col_w + tag_col_w + 150.0f);
+  const float dyn_def_w = std::max(kDefaultWidth, dyn_min_w + 36.0f);
+  const float dyn_max_w = std::max(kMaxWidth, dyn_min_w + 180.0f);
+
+  ImGui::SetNextWindowSize(ImVec2(dyn_def_w, kDefaultHeight),
                            ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(kMinWidth, kMinHeight),
-                                      ImVec2(kMaxWidth, kMaxHeight));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(dyn_min_w, kMinHeight),
+                                      ImVec2(dyn_max_w, kMaxHeight));
   if (focus_requested_) {
     ImGui::SetNextWindowFocus();
     focus_requested_ = false;
@@ -569,9 +579,6 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
     }
 
     OklabTuningParams edited = ctx.params;
-    float label_col_w = 136.0f;
-    float tag_col_w = 74.0f;
-    computeTuningColumnWidths(label_col_w, tag_col_w);
 
     const ImGuiStyle &style = ImGui::GetStyle();
     float small_line_h = ImGui::GetTextLineHeight();

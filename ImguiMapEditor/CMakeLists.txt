@@ -468,7 +468,6 @@ set(UI_SOURCES
     UI/Dialogs/Replace/OklabTuningDialog.cpp
     UI/Dialogs/Replace/SavedRulesPanel.cpp
     UI/Dialogs/Replace/ReplaceDialog.cpp
-    UI/Dialogs/Replace/RuleChanceDialog.cpp
     UI/Dialogs/Replace/RuleNameDialog.cpp
     UI/Map/MapContextMenu.cpp
     UI/Map/MapContextMenuItems.cpp

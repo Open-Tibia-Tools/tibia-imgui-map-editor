@@ -97,7 +97,7 @@ class ReplacePlanService {
 public:
   static constexpr uint32_t kGroundContainerSentinel = 0xFFFFFFFFu;
 
-  ReplacePlanService();
+  explicit ReplacePlanService(SyncForkJoinPool *external_pool = nullptr);
   ~ReplacePlanService();
 
   ReplacePlanService(ReplacePlanService &&) noexcept;
@@ -197,6 +197,9 @@ private:
                      bool clip_selection_to_viewport);
   void clearWorkingState() noexcept;
   void buildRuleLookup();
+  [[nodiscard]] SyncForkJoinPool *activeWorkerPool() const noexcept {
+    return external_pool_ != nullptr ? external_pool_ : worker_pool_.get();
+  }
   void ensureWorkerPool();
 
   void stepChunksInline(std::chrono::steady_clock::time_point deadline);
@@ -243,6 +246,7 @@ private:
   size_t cursor_ = 0;
 
   WorkerScratch main_scratch_;
+  SyncForkJoinPool *external_pool_ = nullptr;
   std::unique_ptr<SyncForkJoinPool> worker_pool_;
   std::vector<WorkerScratch> worker_scratches_;
 

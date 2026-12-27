@@ -315,11 +315,13 @@ inline void renderInteractiveRuleCell(
     const ImVec2 pill_pos = ImGui::GetCursorScreenPos();
     chance_editor.renderTargetPercentPill(p.row, p.index, group, cell_w, dimmed,
                                           open_popover, actions_out);
+    const float pill_bottom_y = ImGui::GetItemRectMax().y;
     detail::renderRuleCellContextMenu("##tgt_pct_ctx", p.row, p.column, p.index,
                                       group, selection, chance_editor,
                                       actions_out);
     if (open_popover) {
-      chance_editor.openPopover(p.row, ImVec2(pill_pos.x, pill_pos.y + 20.0f));
+      chance_editor.openPopover(p.row,
+                                ImVec2(pill_pos.x, pill_bottom_y + 2.0f));
     }
     ImGui::EndGroup();
   }

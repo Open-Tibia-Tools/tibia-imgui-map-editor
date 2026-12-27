@@ -81,7 +81,9 @@ void ReplaceDialog::handleShortcuts(const ReplaceDialogRenderContext &ctx,
                                     ReplaceActionList &actions_out) {
   if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) ||
       ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ||
-      ImGui::GetIO().WantTextInput) {
+      ImGui::GetIO().WantTextInput ||
+      ImGui::GetDragDropPayload() != nullptr ||
+      ImGui::IsAnyItemActive()) {
     return;
   }
 
@@ -501,6 +503,8 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
     const float footer_h = plan_h + rows_h + spacing_y * 3.0f + 4.0f;
     const float body_h =
         std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
+
+    rule_builder_.syncSelection(ctx);
 
     const auto validSelectedRow = [&]() noexcept -> std::optional<size_t> {
       const auto row = rule_builder_.getSelectedRow();

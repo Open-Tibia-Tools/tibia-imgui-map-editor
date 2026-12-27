@@ -1,10 +1,8 @@
 #include "Application/ReplaceModalCoordinator.h"
 
-#include "Domain/ItemDefinitionStore.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
-#include "UI/Dialogs/Replace/RuleChanceDialog.h"
 #include "UI/Dialogs/Replace/RuleNameDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 
@@ -20,16 +18,6 @@ void ReplaceModalCoordinator::bind(const Refs &refs) {
   if (refs_.replace_unsaved_rules) {
     refs_.replace_unsaved_rules->setPopupId("###ReplaceUnsavedRulesModal");
   }
-}
-
-void ReplaceModalCoordinator::openChanceEditor(
-    Controllers::SessionID sid, size_t row,
-    const Domain::Replace::RuleGroup &rule) {
-  if (!refs_.rule_chance_dialog || sid == 0u) {
-    return;
-  }
-  pending_chance_session_id_ = sid;
-  refs_.rule_chance_dialog->open(row, rule);
 }
 
 void ReplaceModalCoordinator::openSaveAs(Controllers::SessionID sid,
@@ -141,18 +129,6 @@ void ReplaceModalCoordinator::confirmUnsavedBeforeReplaceSelected(
       "Save them before replacing your rules with selected items?");
 }
 
-void ReplaceModalCoordinator::requestOpenChanceEditor(
-    Controllers::SessionID sid, size_t row) {
-  if (!refs_.controller) {
-    return;
-  }
-  if (const auto *st = refs_.controller->findSessionState(sid)) {
-    if (const auto *rule = st->rule_model.getRule(row)) {
-      openChanceEditor(sid, row, *rule);
-    }
-  }
-}
-
 void ReplaceModalCoordinator::requestClearAllRules(Controllers::SessionID sid) {
   if (!refs_.controller) {
     return;
@@ -224,28 +200,10 @@ void ReplaceModalCoordinator::requestClose(Controllers::SessionID sid) {
   }
 }
 
-void ReplaceModalCoordinator::render(
-    Controllers::SessionID active_sid,
-    const Domain::ItemDefinitionStore *item_store,
-    Services::SpriteManager *sprite_manager) {
+void ReplaceModalCoordinator::render(Controllers::SessionID active_sid) {
   auto *ctrl = refs_.controller;
   if (!ctrl) {
     return;
-  }
-
-  if (refs_.rule_chance_dialog) {
-    const auto res =
-        refs_.rule_chance_dialog->render(item_store, sprite_manager);
-    if (res.status == UI::Dialogs::RuleChanceDialog::Status::Applied) {
-      const auto target_sid = pending_chance_session_id_;
-      pending_chance_session_id_ = 0u;
-      if (target_sid != 0u) {
-        (void)ctrl->setTargetProbabilities(target_sid, res.row,
-                                           res.probabilities);
-      }
-    } else if (res.status == UI::Dialogs::RuleChanceDialog::Status::Cancelled) {
-      pending_chance_session_id_ = 0u;
-    }
   }
 
   if (refs_.rule_name_dialog) {
@@ -351,12 +309,24 @@ bool ReplaceModalCoordinator::hasPendingForSession(
     Controllers::SessionID sid) const noexcept {
   return pending_confirm_session_id_ == sid ||
          pending_unsaved_session_id_ == sid ||
-         pending_chance_session_id_ == sid ||
          pending_save_as_session_id_ == sid;
 }
 
+void ReplaceModalCoordinator::dismissStaleExecuteConfirm(
+    Controllers::SessionID sid) noexcept {
+  if (sid == 0u ||
+      pending_confirm_kind_ != PendingConfirmKind::ExecuteReplace ||
+      pending_confirm_session_id_ != sid) {
+    return;
+  }
+  pending_confirm_kind_ = PendingConfirmKind::None;
+  pending_confirm_session_id_ = 0u;
+  if (refs_.replace_confirm) {
+    refs_.replace_confirm->reset();
+  }
+}
+
 void ReplaceModalCoordinator::reset() noexcept {
-  pending_chance_session_id_ = 0u;
   pending_confirm_kind_ = PendingConfirmKind::None;
   pending_confirm_session_id_ = 0u;
   pending_delete_rule_set_name_.clear();
@@ -367,9 +337,6 @@ void ReplaceModalCoordinator::reset() noexcept {
   pending_after_save_as_ = PendingAfterUnsaved::None;
   pending_save_as_load_name_.clear();
 
-  if (refs_.rule_chance_dialog) {
-    refs_.rule_chance_dialog->reset();
-  }
   if (refs_.rule_name_dialog) {
     refs_.rule_name_dialog->reset();
   }

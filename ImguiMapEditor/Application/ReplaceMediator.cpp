@@ -49,7 +49,6 @@ void ReplaceMediator::wire(const Context &ctx) {
       .controller = ctx_.replace_controller,
       .replace_dialog = ctx_.replace_dialog,
       .oklab_tuning_dialog = ctx_.oklab_tuning_dialog,
-      .rule_chance_dialog = ctx_.rule_chance_dialog,
       .rule_name_dialog = ctx_.rule_name_dialog,
       .replace_confirm = ctx_.replace_confirm,
       .replace_unsaved_rules = ctx_.replace_unsaved_rules,
@@ -421,12 +420,9 @@ void ReplaceMediator::renderEditorWindow(
 }
 
 void ReplaceMediator::renderModals(AppLogic::EditorSession *session,
-                                   Services::ClientDataService *client_data,
-                                   Services::SpriteManager *sprite_manager) {
-  modals_.render(
-      session ? session->getID() : 0u,
-      client_data ? &client_data->getItemDefinitionStore() : nullptr,
-      sprite_manager);
+                                   Services::ClientDataService * /*client_data*/,
+                                   Services::SpriteManager * /*sprite_manager*/) {
+  modals_.render(session ? session->getID() : 0u);
   syncCanvasHotkeyBlock();
 }
 
@@ -461,7 +457,6 @@ void ReplaceMediator::dispatchAction(
           [&](const CycleRuleActionAction &a) { (void)ctrl->cycleRuleAction(sid, a.row); },
           [&](const SetRuleActionAction &a) { (void)ctrl->setRuleAction(sid, a.row, a.action, a.remove); },
           [&](const ToggleRuleRemoveAction &a) { (void)ctrl->toggleRuleRemoval(sid, a.row); },
-          [&](const OpenChanceDialogAction &a) { modals_.requestOpenChanceEditor(sid, a.row); },
           [&](const BeginChanceScrubAction &) { ctrl->pushRuleUndoSnapshot(sid); },
           [&](const LiveChanceScrubAction &a) { (void)ctrl->setTargetProbabilitiesWithoutUndo(sid, a.row, a.probs); },
           [&](const CommitChancePopoverAction &a) { (void)ctrl->setTargetProbabilities(sid, a.row, a.probs); },
@@ -616,6 +611,11 @@ void ReplaceMediator::bindSelectionObserver(AppLogic::EditorSession *session) {
 void ReplaceMediator::handleObservedSelectionChanged() {
   if (ctx_.replace_controller && observed_session_id_ != 0u) {
     ctx_.replace_controller->onSelectionChanged(observed_session_id_);
+    if (!ctx_.replace_controller->hasPendingConfirmationFor(
+            observed_session_id_) &&
+        modals_.hasPendingForSession(observed_session_id_)) {
+      modals_.dismissStaleExecuteConfirm(observed_session_id_);
+    }
   }
 }
 

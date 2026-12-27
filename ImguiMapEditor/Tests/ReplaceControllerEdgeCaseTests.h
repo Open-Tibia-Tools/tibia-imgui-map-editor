@@ -347,11 +347,85 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
   std::cout << "[PASS] Edge Case 8: HotkeyController::setCanvasHotkeysBlocked blocks Delete/Ctrl+Z/Ctrl+S/Esc\n";
 }
 
+inline void testSelectionScopeOnSelectionChangedCancelsActiveAndPendingPlan() {
+  using namespace ReplaceFixtures;
+  using namespace Domain::Replace;
+  using namespace Controllers;
+
+  TestHarness::ScopedTempDir tmp("tme_replace_sel_cancel");
+  const Domain::ItemDefinitionStore store = makeBaseStore();
+  FakeSession s1(512, 512);
+  populate16Chunks(s1.map, store);
+  for (int32_t x = 1; x <= 16; ++x) {
+    const Domain::Position pos{x, 5, 7};
+    s1.map.getOrCreateTile(pos)->setGround(makeItem(store, 100));
+    s1.selection.selectGround(&s1.map, pos);
+  }
+
+  RecordingNotificationSink sink;
+  size_t confirm_count = 0u;
+  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  ctrl.setOnConfirmExecuteRequested(
+      [&](SessionID, std::string, std::string) { ++confirm_count; });
+
+  ctrl.open(1u, /*selection_only=*/true);
+  setControllerRules(
+      ctrl, 1u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
+
+  // 1) Active Selection-scope plan is cancelled immediately on selection change.
+  requireCheck(ctrl.requestExecute(1u) && ctrl.isPlanRunning(),
+               "Selection-scope plan must start");
+  ctrl.processFrame(std::chrono::microseconds(0));
+  requireCheck(ctrl.isPlanRunning() && confirm_count == 0u,
+               "0us step must leave Selection-scope plan running");
+
+  ctrl.onSelectionChanged(1u);
+  requireCheck(!ctrl.isPlanRunning() && !ctrl.hasPendingConfirmation() &&
+                   ctrl.getPlanState() ==
+                       Services::Replace::ReplacePlanState::Cancelled,
+               "onSelectionChanged must cancel active Selection-scope plan");
+  ctrl.processFrame(std::chrono::milliseconds(50));
+  requireCheck(confirm_count == 0u,
+               "Cancelled Selection-scope plan must never trigger confirmation");
+
+  // 2) Pending Selection-scope confirmation plan is cleared on selection change.
+  requireCheck(ctrl.requestExecute(1u), "second Selection requestExecute failed");
+  ctrl.processFrame(std::chrono::milliseconds(200));
+  requireCheck(ctrl.hasPendingConfirmationFor(1u) && confirm_count == 1u,
+               "Selection-scope plan must reach pending confirmation");
+
+  ctrl.onSelectionChanged(1u);
+  requireCheck(!ctrl.hasPendingConfirmationFor(1u) &&
+                   ctrl.confirmPendingExecute().status ==
+                       ReplaceApplyStatus::EmptyPlan,
+               "onSelectionChanged must clear pending Selection-scope confirmation");
+
+  // 3) Negative control: AllMap-scope active & pending plans are NOT cancelled
+  //    by selection changes.
+  ctrl.setScope(1u, ReplaceScope::AllMap);
+  requireCheck(ctrl.requestExecute(1u), "AllMap requestExecute failed");
+  ctrl.processFrame(std::chrono::microseconds(0));
+  requireCheck(ctrl.isPlanRunning(), "AllMap plan must stay running after 0us");
+  ctrl.onSelectionChanged(1u);
+  requireCheck(ctrl.isPlanRunning(),
+               "onSelectionChanged must NOT cancel AllMap-scope active plan");
+
+  ctrl.processFrame(std::chrono::milliseconds(200));
+  requireCheck(ctrl.hasPendingConfirmationFor(1u) && confirm_count == 2u,
+               "AllMap plan must reach pending confirmation");
+  ctrl.onSelectionChanged(1u);
+  requireCheck(ctrl.hasPendingConfirmationFor(1u),
+               "onSelectionChanged must NOT clear AllMap-scope pending confirmation");
+
+  std::cout << "[PASS] Edge Case 9: Selection-scope onSelectionChanged cancels active & pending plans\n";
+}
+
 inline void runAll() {
   testTabSwitchCancelsAsyncAndPendingPlanWithSessionIsolation();
   testMidPlanRuleEditScopeChangeAndLoadRuleSetCancelPlan();
   testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll();
   testHotkeyControllerBlocksCanvasHotkeysWhenBlocked();
+  testSelectionScopeOnSelectionChangedCancelsActiveAndPendingPlan();
 }
 
 } // namespace MapEditor::Tests::ReplaceControllerEdgeCases

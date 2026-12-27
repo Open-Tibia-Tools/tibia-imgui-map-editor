@@ -180,9 +180,11 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
   *std::format_to_n(hdr.data(), hdr.size() - 1u, "Related Items ({})",
                     p.related_item_ids.size())
        .out = '\0';
-  constexpr const char *kStrictLbl = "Strict doors";
+  constexpr const char *kStrictLongLbl = "Strict doors";
+  constexpr const char *kStrictShortLbl = "Strict";
   float hdr_text_w = 0.0f;
-  float strict_w = 0.0f;
+  float strict_long_w = 0.0f;
+  float strict_short_w = 0.0f;
   {
     Typography::ScopedFont small_bold(Typography::Role::Small,
                                       Typography::Weight::Bold);
@@ -190,11 +192,16 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
   }
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    strict_w = ImGui::CalcTextSize(kStrictLbl).x + ImGui::GetFrameHeight() +
-               style.ItemInnerSpacing.x;
+    const float cb_extra = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
+    strict_long_w = ImGui::CalcTextSize(kStrictLongLbl).x + cb_extra;
+    strict_short_w = ImGui::CalcTextSize(kStrictShortLbl).x + cb_extra;
   }
   const float left_w = frame_h + 4.0f + hdr_text_w;
-  const float right_w = frame_h + 4.0f + strict_w + 6.0f + frame_h;
+  const float right_w_long = frame_h + 4.0f + strict_long_w + 6.0f + frame_h;
+  const bool use_short_strict = (right_w_long > avail_w);
+  const float right_w =
+      use_short_strict ? (frame_h + 4.0f + strict_short_w + 6.0f + frame_h)
+                       : right_w_long;
   const bool header_wraps = (left_w + 6.0f + right_w > avail_w);
 
   constexpr float kSplitterH = 6.0f;
@@ -297,7 +304,10 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
 
     {
       Typography::ScopedFont small_font(Typography::Role::Small);
-      if (ImGui::Checkbox(kStrictLbl, &p.settings->strict_door_matching)) {
+      const char *strict_cb_lbl = use_short_strict
+                                      ? "Strict###StrictDoorsCheck"
+                                      : "Strict doors###StrictDoorsCheck";
+      if (ImGui::Checkbox(strict_cb_lbl, &p.settings->strict_door_matching)) {
         if (p.settings_dirty_out) {
           *p.settings_dirty_out = true;
         }

@@ -5,6 +5,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/BrushTooltipCollector.h"
+#include "UI/Utils/ScoreTierStyle.h"
 #include "UI/Widgets/PaletteTooltipPainter.h"
 
 #include <algorithm>
@@ -31,29 +32,6 @@ constexpr float kBannerLineGap = 2.0f;
   }
   const float raw = ImGui::GetStyle().FontScaleDpi;
   return (std::isfinite(raw) && raw > 0.0f) ? std::max(0.5f, raw) : 1.0f;
-}
-
-struct BannerTierColors {
-  ImVec4 bg{};
-  ImVec4 border{};
-  ImVec4 fg{};
-};
-
-[[nodiscard]] BannerTierColors resolveBannerTierColors(int scorePct) {
-  if (scorePct >= 85) {
-    const ImVec4 fg = SC::SuccessText();
-    return {SC::BadgeBg(SC::SAVED), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
-  }
-  if (scorePct >= 70) {
-    const ImVec4 fg = SC::InfoText();
-    return {SC::BadgeBg(SC::INFO), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
-  }
-  if (scorePct >= 50) {
-    const ImVec4 fg = SC::WarningText();
-    return {SC::BadgeBg(SC::WARNING), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
-  }
-  return {SC::FieldTint(SC::MUTED, 0.10f),
-          ImGui::GetStyleColorVec4(ImGuiCol_Border), SC::BadgeMutedText()};
 }
 
 struct BannerMetrics {
@@ -136,7 +114,8 @@ void drawFooterBanner(ImDrawList *dl, const ImVec2 &origin, float pad,
     return;
   }
 
-  const BannerTierColors tier = resolveBannerTierColors(banner.score_pct);
+  const Utils::ScoreTierStyle tier =
+      Utils::resolveScoreTierStyle(banner.score_pct);
   dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(tier.bg), 2.0f);
   dl->AddRect(pMin, pMax, ImGui::ColorConvertFloat4ToU32(tier.border), 2.0f);
 

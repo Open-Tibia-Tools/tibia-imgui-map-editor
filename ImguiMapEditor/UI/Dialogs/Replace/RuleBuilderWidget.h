@@ -27,6 +27,7 @@ public:
   ~RuleBuilderWidget() = default;
 
   void resetSessionState() noexcept;
+  void syncSelection(const ReplaceDialogRenderContext &ctx) noexcept;
 
   [[nodiscard]] std::optional<size_t> getSelectedRow() const noexcept {
     return selection_ ? std::optional<size_t>{selection_->row} : std::nullopt;
@@ -68,6 +69,8 @@ private:
                           uint16_t hovered_item_id, int64_t anim_ms);
 
   std::optional<RuleCellSelection> selection_{};
+  size_t prev_rule_count_ = 0u;
+  bool has_synced_rules_ = false;
   RuleCellRemoveTracker remove_tracker_{};
   bool scroll_has_vbar_ = false;
   RuleChanceEditor chance_editor_;

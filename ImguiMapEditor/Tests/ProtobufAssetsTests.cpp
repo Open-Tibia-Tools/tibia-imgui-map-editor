@@ -5,6 +5,7 @@
 #include "IO/Protobuf/ProtobufToDatConverter.h"
 #include <lzma.h>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -308,6 +310,88 @@ void testCatalogAndSpriteStore(const fs::path& assetsDir) {
     require(!src.hasVisiblePixels(9999), "ProtobufSpriteStore out-of-range sprite must be false");
 }
 
+void testProtobufSpriteStoreUncachedAndThreadLocalSafety(const fs::path& assetsDir) {
+    const fs::path catPath = assetsDir / "catalog-content.json";
+    std::string err;
+    auto store = ProtobufSpriteStore::createFromCatalogFile(catPath, err);
+    require(store != nullptr, "ProtobufSpriteStore reload failed: " + err);
+
+    const std::array<uint32_t, 5> sampleIds{1u, 2u, 145u, 217u, 289u};
+    std::vector<DecodedSprite> baselines;
+    baselines.reserve(sampleIds.size());
+    for (const uint32_t id : sampleIds) {
+        const auto uncached = store->loadDecodedSpriteUncached(id);
+        const auto cached = store->loadDecodedSprite(id);
+        require(uncached.has_value() && cached.has_value() &&
+                    uncached->width == cached->width &&
+                    uncached->height == cached->height &&
+                    uncached->rgba_data == cached->rgba_data,
+                "loadDecodedSpriteUncached must match loadDecodedSprite pixel-for-pixel");
+        baselines.push_back(*uncached);
+    }
+    require(!store->loadDecodedSpriteUncached(0u).has_value() &&
+                !store->loadDecodedSpriteUncached(9999u).has_value(),
+            "loadDecodedSpriteUncached must return nullopt for out-of-range IDs");
+
+    std::atomic<size_t> failures{0u};
+    {
+        std::vector<std::jthread> workers;
+        workers.reserve(4u);
+        for (size_t w = 0u; w < 3u; ++w) {
+            workers.emplace_back([&, w]() {
+                auto reader = store->createThreadLocalReader();
+                if (!reader || reader->getSpriteCount() != 324u ||
+                    reader->getContentFingerprint() != store->getContentFingerprint()) {
+                    failures.fetch_add(1u, std::memory_order_relaxed);
+                    return;
+                }
+                for (int iter = 0; iter < 12; ++iter) {
+                    for (size_t i = 0u; i < sampleIds.size(); ++i) {
+                        const size_t idx = (i + w + static_cast<size_t>(iter)) % sampleIds.size();
+                        const uint32_t id = sampleIds[idx];
+                        const auto dims = reader->getSpriteDimensions(id);
+                        const auto sp = reader->loadDecodedSpriteUncached(id);
+                        if (!sp.has_value() ||
+                            dims.first != baselines[idx].width ||
+                            dims.second != baselines[idx].height ||
+                            sp->width != baselines[idx].width ||
+                            sp->height != baselines[idx].height ||
+                            sp->rgba_data != baselines[idx].rgba_data ||
+                            !reader->hasVisiblePixels(id) ||
+                            reader->hasVisiblePixels(3u)) {
+                            failures.fetch_add(1u, std::memory_order_relaxed);
+                        }
+                    }
+                }
+            });
+        }
+        workers.emplace_back([&]() {
+            for (int iter = 0; iter < 12; ++iter) {
+                for (size_t i = 0u; i < sampleIds.size(); ++i) {
+                    const uint32_t id = sampleIds[i];
+                    const auto u = store->loadDecodedSpriteUncached(id);
+                    const auto c = store->loadDecodedSprite(id);
+                    if (!u.has_value() || !c.has_value() ||
+                        u->rgba_data != baselines[i].rgba_data ||
+                        c->rgba_data != baselines[i].rgba_data) {
+                        failures.fetch_add(1u, std::memory_order_relaxed);
+                    }
+                }
+            }
+        });
+    }
+    require(failures.load() == 0u,
+            "Concurrent ProtobufSpriteStore uncached/ThreadLocalReader decode mismatch");
+
+    // ThreadLocalReader retains immutable sheet index safely after store is released.
+    auto detached_reader = store->createThreadLocalReader();
+    require(detached_reader != nullptr, "detached createThreadLocalReader failed");
+    store.reset();
+    const auto after_drop = detached_reader->loadDecodedSpriteUncached(289u);
+    require(after_drop.has_value() && after_drop->rgba_data == baselines[4].rgba_data,
+            "ThreadLocalReader must remain valid after parent ProtobufSpriteStore is destroyed");
+}
+
 void testAppearancesAndConverter(const fs::path& assetsDir) {
     // Object 100
     PbEncoder ph1, ph2, animObj;
@@ -510,6 +594,7 @@ int main() {
     try {
         TempDirGuard tmp("tme-protobuf-assets-tests");
         testCatalogAndSpriteStore(tmp.path);
+        testProtobufSpriteStoreUncachedAndThreadLocalSafety(tmp.path);
         testAppearancesAndConverter(tmp.path);
         testConditionalTesty1525();
         std::cout << "ProtobufAssetsTests PASSED\n";

@@ -169,7 +169,7 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
         // Resolve semantic state colors across all 16 themes
         ImVec4 accent_bg = SC::INFO;
         ImVec4 strip_col = SC::InfoText();
-        ImVec4 status_text_col = SC::MutedText();
+        ImVec4 status_text_col = SC::BadgeMutedText();
         const char *status_label = "Double-click to load";
         if (is_active) {
           if (ctx.rules_dirty) {
@@ -194,8 +194,10 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
             is_active
                 ? SC::BadgeBg(accent_bg)
                 : (hovered ? SC::FieldTint(SC::INFO, 0.14f)
-                           : SC::FieldTint(SC::MUTED,
-                                           light_theme ? 0.06f : 0.08f));
+                           : (is_selected
+                                  ? SC::FieldTint(SC::INFO, 0.10f)
+                                  : SC::FieldTint(SC::MUTED,
+                                                  light_theme ? 0.06f : 0.08f)));
         const ImVec4 border_col =
             is_active ? strip_col
                       : (is_selected || hovered
@@ -211,7 +213,8 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
               ImDrawFlags_RoundCornersLeft);
         }
         dl->AddRect(c_min, c_max, ImGui::ColorConvertFloat4ToU32(border_col),
-                    kCardRounding, 0, is_active ? 2.0f : 1.0f);
+                    kCardRounding, 0,
+                    is_active ? 2.0f : (is_selected ? 1.5f : 1.0f));
 
         const float text_x = c_min.x + (is_active ? kStripWidth + 8.0f : 10.0f);
         const float text_right = c_max.x - 8.0f;

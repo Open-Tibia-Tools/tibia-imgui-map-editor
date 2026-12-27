@@ -135,15 +135,15 @@ inline constexpr std::array<
     OklabOptionDescriptor<Domain::Replace::OklabSortMode>, 5>
     kOklabSortModeOptions{{
         {Domain::Replace::OklabSortMode::BestMatch, "Best Match",
-         "Combined Stage-1 visual and soft class ranking"},
+         "Balanced visual and item-class ranking"},
         {Domain::Replace::OklabSortMode::Color, "Color",
-         "Instant Stage-2 re-rank by OKLab color within the Primary Gate"},
+         "Re-sort top matches by OKLab color within the Sort Gate"},
         {Domain::Replace::OklabSortMode::Shape, "Shape",
-         "Instant Stage-2 re-rank by shape & contour within the Primary Gate"},
+         "Re-sort top matches by shape and contour within the Sort Gate"},
         {Domain::Replace::OklabSortMode::SameClassFirst, "Same Class First",
-         "Instant Stage-2 re-rank placing matching item classes first (visual floor 38%)"},
+         "Place matching item classes first (minimum 38% visual match)"},
         {Domain::Replace::OklabSortMode::SimilarName, "Similar Name",
-         "Instant Stage-2 re-rank boosting shared item name tokens"},
+         "Boost items sharing name keywords"},
     }};
 
 [[nodiscard]] constexpr const char *
@@ -229,10 +229,6 @@ struct SetRuleActionAction {
 };
 
 struct ToggleRuleRemoveAction {
-  size_t row = 0u;
-};
-
-struct OpenChanceDialogAction {
   size_t row = 0u;
 };
 
@@ -323,7 +319,7 @@ using ReplaceDialogAction = std::variant<
     AddTargetsToRuleAction, DropItemsOnRuleAction, MoveRuleCellAction,
     RemoveRuleCellAction, DeleteRuleRowAction, DuplicateRuleRowAction,
     CycleRuleActionAction, SetRuleActionAction, ToggleRuleRemoveAction,
-    OpenChanceDialogAction, BeginChanceScrubAction, LiveChanceScrubAction,
+    BeginChanceScrubAction, LiveChanceScrubAction,
     CommitChancePopoverAction, ApplyBrushWeightsAction, DistributeEvenlyAction,
     RuleUndoAction, RuleRedoAction, ClearAllRulesRequestedAction,
     AutoMatchBrushAction, UpdateOklabTuningAction,

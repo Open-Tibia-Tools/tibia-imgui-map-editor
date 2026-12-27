@@ -3,6 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Services/Replace/ReplaceApplyService.h"
 #include "Services/Replace/RuleModel.h"
+#include "Services/Replace/SyncForkJoinPool.h"
 
 #include <algorithm>
 #include <format>
@@ -11,6 +12,13 @@
 namespace MapEditor::Services::Replace {
 
 using namespace Domain::Replace;
+
+ReplacePlanCoordinator::ReplacePlanCoordinator()
+    : shared_worker_pool_(std::make_unique<SyncForkJoinPool>(
+          SyncForkJoinPool::defaultWorkerCount())),
+      plan_service_(shared_worker_pool_.get()),
+      preview_planner_(shared_worker_pool_.get()),
+      telemetry_planner_(shared_worker_pool_.get()) {}
 
 ReplacePlanCoordinator::~ReplacePlanCoordinator() {
   plan_service_.cancel();

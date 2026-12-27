@@ -67,10 +67,55 @@ wasLastItemLeftInteracted(bool include_disabled = false) noexcept {
 
 void RuleBuilderWidget::resetSessionState() noexcept {
   selection_.reset();
+  prev_rule_count_ = 0u;
+  has_synced_rules_ = false;
   remove_tracker_.reset();
   scroll_has_vbar_ = false;
   chance_editor_.reset();
   tooltip_card_.reset();
+}
+
+void RuleBuilderWidget::syncSelection(
+    const ReplaceDialogRenderContext &ctx) noexcept {
+  clampSelection(ctx.rule_model);
+  const size_t rule_count = ctx.rule_model ? ctx.rule_model->getRuleCount() : 0u;
+  if (rule_count == 0u) {
+    selection_.reset();
+    prev_rule_count_ = 0u;
+    has_synced_rules_ = true;
+    return;
+  }
+
+  if (has_synced_rules_ && rule_count > prev_rule_count_) {
+    const size_t newest_row = rule_count - 1u;
+    if (const RuleGroup *group = ctx.rule_model->getRule(newest_row)) {
+      selectDefaultCellForRow(newest_row, *group);
+    }
+  }
+  prev_rule_count_ = rule_count;
+  has_synced_rules_ = true;
+
+  if (!selection_.has_value()) {
+    if (ctx.selected_suggestion_item_id != 0u) {
+      for (size_t row = 0u; row < rule_count; ++row) {
+        const RuleGroup *group = ctx.rule_model->getRule(row);
+        if (!group) {
+          continue;
+        }
+        const auto it = std::ranges::find(group->sources,
+                                          ctx.selected_suggestion_item_id);
+        if (it != group->sources.end()) {
+          selection_ = RuleCellSelection{
+              row, CellColumn::Source,
+              static_cast<size_t>(it - group->sources.begin())};
+          return;
+        }
+      }
+    }
+    if (const RuleGroup *first = ctx.rule_model->getRule(0u)) {
+      selectDefaultCellForRow(0u, *first);
+    }
+  }
 }
 
 void RuleBuilderWidget::clampSelection(
@@ -334,8 +379,8 @@ void RuleBuilderWidget::renderRowHeader(size_t row, const RuleGroup &group,
   }
   if (row < ctx.row_telemetry.size()) {
     const size_t prev_actions = actions_out.size();
-    RuleTelemetryBadges::render(ctx.row_telemetry[row], ctx.scope, true, 8.0f,
-                                &actions_out);
+    RuleTelemetryBadges::render(ctx.row_telemetry[row], ctx.scope, group.action,
+                                true, 8.0f, &actions_out);
     if (actions_out.size() > prev_actions) {
       interactive_clicked_out = true;
     }
@@ -598,7 +643,7 @@ void RuleBuilderWidget::render(const ReplaceDialogRenderContext &ctx,
                                bool *settings_dirty_out,
                                ReplaceActionList &actions_out) {
   remove_tracker_.beginFrame();
-  clampSelection(ctx.rule_model);
+  syncSelection(ctx);
   renderHeader(ctx);
   renderToolbar(ctx, settings, settings_dirty_out, actions_out);
 

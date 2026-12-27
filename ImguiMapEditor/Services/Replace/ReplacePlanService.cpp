@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <random>
-#include <thread>
 #include <utility>
 
 namespace MapEditor::Services::Replace {
@@ -33,16 +32,6 @@ constexpr size_t kLookupTableSize = 65536u;
 constexpr size_t kSelectionClockStride = 64u;
 constexpr size_t kInlineChunkClockStride = 16u;
 constexpr size_t kParallelMinChunks = 8u;
-
-[[nodiscard]] uint64_t packChunkKey(int32_t cx, int32_t cy,
-                                    int16_t z) noexcept {
-  const uint64_t ux =
-      static_cast<uint64_t>(static_cast<uint32_t>(cx)) & 0xFFFFFFFULL;
-  const uint64_t uy =
-      static_cast<uint64_t>(static_cast<uint32_t>(cy)) & 0xFFFFFFFULL;
-  const uint64_t uz = static_cast<uint64_t>(static_cast<uint16_t>(z)) & 0xFFULL;
-  return (ux << 36) | (uy << 8) | uz;
-}
 
 [[nodiscard]] uint16_t selectWeightedTarget(const ReplacementRule &rule,
                                             int32_t roll) noexcept {
@@ -74,7 +63,8 @@ uint64_t generateNonZeroSeed(uint64_t avoid) {
   return fallback != 0ULL ? fallback : 1ULL;
 }
 
-ReplacePlanService::ReplacePlanService() = default;
+ReplacePlanService::ReplacePlanService(SyncForkJoinPool *external_pool)
+    : external_pool_(external_pool) {}
 ReplacePlanService::~ReplacePlanService() = default;
 ReplacePlanService::ReplacePlanService(ReplacePlanService &&) noexcept = default;
 ReplacePlanService &
@@ -170,13 +160,16 @@ void ReplacePlanService::buildRuleLookup() {
 }
 
 void ReplacePlanService::ensureWorkerPool() {
-  if (worker_pool_ != nullptr) {
-    return;
+  SyncForkJoinPool *pool = activeWorkerPool();
+  if (pool == nullptr) {
+    const size_t n = SyncForkJoinPool::defaultWorkerCount();
+    worker_pool_ = std::make_unique<SyncForkJoinPool>(n);
+    pool = worker_pool_.get();
   }
-  const unsigned hw = std::thread::hardware_concurrency();
-  const size_t n = static_cast<size_t>(std::clamp(hw == 0u ? 1u : hw, 1u, 16u));
-  worker_pool_ = std::make_unique<SyncForkJoinPool>(n);
-  worker_scratches_.resize(n);
+  const size_t n = pool->workerCount();
+  if (worker_scratches_.size() < n) {
+    worker_scratches_.resize(n);
+  }
 }
 
 void ReplacePlanService::start(const ReplacePlanJobContext &ctx) {
@@ -292,7 +285,8 @@ void ReplacePlanService::stepChunksParallel(
     std::chrono::microseconds budget,
     std::chrono::steady_clock::time_point deadline) {
   ensureWorkerPool();
-  const size_t num_workers = worker_pool_->workerCount();
+  SyncForkJoinPool *pool = activeWorkerPool();
+  const size_t num_workers = pool->workerCount();
   if (num_workers <= 1u) {
     stepChunksInline(deadline);
     return;
@@ -311,7 +305,7 @@ void ReplacePlanService::stepChunksParallel(
       }
     } else {
       const size_t active = std::min(num_workers, count);
-      worker_pool_->run(active, [&](size_t w) {
+      pool->run(active, [&](size_t w) {
         const size_t w_begin = batch_begin + (count * w) / active;
         const size_t w_end = batch_begin + (count * (w + 1u)) / active;
         worker_scratches_[w].clear();

@@ -20,32 +20,30 @@
 #include "Services/Replace/ReplaceApplyService.h"
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Replace/ReplacePreviewTileMap.h"
+#include "Services/Replace/SyncForkJoinPool.h"
+#include "Tests/ReplaceTestFixtures.h"
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace MapEditor::Tests::ReplaceEngineEdgeCases {
 
 namespace Detail {
 
-inline void requireCheck(bool cond, const char *msg) {
-  if (!cond) {
-    throw std::runtime_error(msg);
-  }
-}
+using ReplaceFixtures::makeItem;
+using ReplaceFixtures::requireCheck;
 
-inline Domain::ItemType makeType(uint16_t id,
-                                 Domain::ItemGroup group = Domain::ItemGroup::None,
-                                 Domain::ItemFlag flags = Domain::ItemFlag::None,
-                                 Domain::ItemTypeEnum type_enum = Domain::ItemTypeEnum::None) {
-  Domain::ItemType t;
-  t.server_id = id;
-  t.client_id = static_cast<uint32_t>(id) + 1000u;
-  t.group = group;
-  t.flags = flags;
+inline Domain::ItemType makeEdgeType(
+    uint16_t id, Domain::ItemGroup group = Domain::ItemGroup::None,
+    Domain::ItemFlag flags = Domain::ItemFlag::None,
+    Domain::ItemTypeEnum type_enum = Domain::ItemTypeEnum::None) {
+  Domain::ItemType t = ReplaceFixtures::makeItemType(id, group, 0u, flags);
   t.item_type = type_enum;
   return t;
 }
@@ -53,30 +51,19 @@ inline Domain::ItemType makeType(uint16_t id,
 inline Domain::ItemDefinitionStore makeStore() {
   Domain::ItemDefinitionStore store;
   store.setItems({
-      makeType(100, Domain::ItemGroup::Ground),
-      makeType(101, Domain::ItemGroup::Ground),
-      makeType(102, Domain::ItemGroup::Ground),
-      makeType(200, Domain::ItemGroup::None),
-      makeType(201, Domain::ItemGroup::None),
-      makeType(202, Domain::ItemGroup::None),
-      makeType(300, Domain::ItemGroup::Container, Domain::ItemFlag::None,
-               Domain::ItemTypeEnum::Container),
-      makeType(400, Domain::ItemGroup::None, Domain::ItemFlag::Stackable),
-      makeType(410, Domain::ItemGroup::Fluid),
-      makeType(411, Domain::ItemGroup::Splash),
+      makeEdgeType(100, Domain::ItemGroup::Ground),
+      makeEdgeType(101, Domain::ItemGroup::Ground),
+      makeEdgeType(102, Domain::ItemGroup::Ground),
+      makeEdgeType(200, Domain::ItemGroup::None),
+      makeEdgeType(201, Domain::ItemGroup::None),
+      makeEdgeType(202, Domain::ItemGroup::None),
+      makeEdgeType(300, Domain::ItemGroup::Container, Domain::ItemFlag::None,
+                   Domain::ItemTypeEnum::Container),
+      makeEdgeType(400, Domain::ItemGroup::None, Domain::ItemFlag::Stackable),
+      makeEdgeType(410, Domain::ItemGroup::Fluid),
+      makeEdgeType(411, Domain::ItemGroup::Splash),
   });
   return store;
-}
-
-inline std::unique_ptr<Domain::Item>
-makeItem(const Domain::ItemDefinitionStore &store, uint16_t id,
-         uint16_t count = 1u) {
-  auto item = std::make_unique<Domain::Item>(id, count);
-  if (const Domain::ItemType *t = store.getItemTypeByServerId(id)) {
-    item->setType(t);
-    item->setClientId(t->client_id);
-  }
-  return item;
 }
 
 } // namespace Detail
@@ -344,9 +331,110 @@ inline void testAddToTileWithGroundTargetNeverOverwritesGround() {
   std::cout << "[PASS] Edge Case 4a: AddToTile with Ground target never overwrites ground\n";
 }
 
+inline void testSyncForkJoinPoolReuseExternalPoolAndExceptions() {
+  using namespace Domain;
+  using namespace Domain::Replace;
+  using namespace Services::Replace;
+
+  SyncForkJoinPool pool(4u);
+  Detail::requireCheck(pool.workerCount() == 4u,
+                       "SyncForkJoinPool workerCount mismatch");
+
+  // 1) Reuse across varying active_workers waves (1, 4, 2, 4).
+  std::array<std::atomic<int>, 4> counts{};
+  auto resetCounts = [&]() {
+    for (auto &c : counts) {
+      c.store(0, std::memory_order_relaxed);
+    }
+  };
+
+  pool.run(1u, [&](size_t w) { counts[w].fetch_add(1); });
+  Detail::requireCheck(counts[0] == 1 && counts[1] == 0 && counts[2] == 0 &&
+                           counts[3] == 0,
+                       "run(1) must execute only worker 0");
+
+  resetCounts();
+  pool.run(4u, [&](size_t w) { counts[w].fetch_add(1); });
+  pool.run(4u, [&](size_t w) { counts[w].fetch_add(1); });
+  Detail::requireCheck(counts[0] == 2 && counts[1] == 2 && counts[2] == 2 &&
+                           counts[3] == 2,
+                       "repeated run(4) must reuse workers cleanly");
+
+  resetCounts();
+  pool.run(2u, [&](size_t w) { counts[w].fetch_add(1); });
+  Detail::requireCheck(counts[0] == 1 && counts[1] == 1 && counts[2] == 0 &&
+                           counts[3] == 0,
+                       "run(2) must execute only workers 0 and 1");
+
+  // 2) Background worker exception propagates cleanly without breaking pool.
+  bool caught_bg = false;
+  try {
+    pool.run(4u, [](size_t w) {
+      if (w == 2u) {
+        throw std::runtime_error("bg worker boom");
+      }
+    });
+  } catch (const std::runtime_error &e) {
+    caught_bg = (std::string(e.what()) == "bg worker boom");
+  }
+  Detail::requireCheck(caught_bg,
+                       "SyncForkJoinPool must propagate background exception");
+
+  // 3) Simultaneous main-thread + background exception rethrows main exception
+  //    (logging suppressed background error) and leaves pool reusable.
+  bool caught_main = false;
+  try {
+    pool.run(4u, [](size_t w) {
+      if (w == 0u) {
+        throw std::runtime_error("main thread boom");
+      }
+      if (w == 2u) {
+        throw std::runtime_error("bg suppressed boom");
+      }
+    });
+  } catch (const std::runtime_error &e) {
+    caught_main = (std::string(e.what()) == "main thread boom");
+  }
+  Detail::requireCheck(
+      caught_main,
+      "SyncForkJoinPool must rethrow main-thread exception when both throw");
+
+  resetCounts();
+  pool.run(4u, [&](size_t w) { counts[w].fetch_add(1); });
+  Detail::requireCheck(counts[0] == 1 && counts[1] == 1 && counts[2] == 1 &&
+                           counts[3] == 1,
+                       "SyncForkJoinPool must remain reusable after exceptions");
+
+  // 4) Multiple ReplacePlanService instances sharing one external pool produce
+  //    bit-identical results to single-step inline planning.
+  const ItemDefinitionStore store = Detail::makeStore();
+  ChunkedMap map;
+  map.createNew(512, 512, 1098);
+  ReplaceFixtures::populate16Chunks(map, store);
+
+  const ReplacePlanJobContext job{
+      .map = &map,
+      .item_store = &store,
+      .request = {.groups = {RuleGroup{.sources = {100},
+                                       .targets = {{101, 50}, {102, 50}}}},
+                  .scope = ReplaceScope::AllMap,
+                  .seed = 0x13572468ULL},
+  };
+  ReplacePlanService planner_a(&pool);
+  ReplacePlanService planner_b(&pool);
+  const ReplacePlan plan_a = planner_a.planAll(job);
+  const ReplacePlan plan_b = planner_b.planAll(job);
+  Detail::requireCheck(
+      plan_a.total_potential_matches == 16u && plan_a.tile_ops == plan_b.tile_ops,
+      "Shared external SyncForkJoinPool must yield deterministic identical plans");
+
+  std::cout << "[PASS] Edge Case 9: SyncForkJoinPool reuse, external pool sharing & exception propagation\n";
+}
+
 inline void runAll() {
   testStackableToFluidSubtypeResetAndZeroIdSafety();
   testAddToTileWithGroundTargetNeverOverwritesGround();
+  testSyncForkJoinPoolReuseExternalPoolAndExceptions();
 }
 
 } // namespace MapEditor::Tests::ReplaceEngineEdgeCases

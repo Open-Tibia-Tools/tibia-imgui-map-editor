@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <stop_token>
 #include <thread>
@@ -139,7 +140,7 @@ struct VisualSimilarityService::BackgroundJobState {
     std::vector<VisualIndexEntrySnapshot> finalized_entries;
     std::atomic<uint32_t> indexed_count{0u};
     std::atomic<bool> completed{false};
-    std::atomic<bool> cancelled{false};
+    std::atomic<bool> failed{false};
     uint32_t total_count = 0u;
     uint64_t content_fingerprint = 0u;
     std::filesystem::path cache_dir;
@@ -158,122 +159,146 @@ void VisualSimilarityService::BackgroundJobState::run(std::stop_token stop_token
         }
     } done_guard{completed};
 
-    const bool use_cache =
-        enable_disk_cache && !cache_dir.empty() && content_fingerprint != 0u;
-    const std::filesystem::path cache_path =
-        use_cache ? IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(
-                        cache_dir, content_fingerprint)
-                  : std::filesystem::path{};
+    try {
+        const bool use_cache =
+            enable_disk_cache && !cache_dir.empty() && content_fingerprint != 0u;
+        const std::filesystem::path cache_path =
+            use_cache ? IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(
+                            cache_dir, content_fingerprint)
+                      : std::filesystem::path{};
 
-    // Step 1: Attempt warm load from binary disk cache off the UI thread.
-    if (use_cache && !stop_token.stop_requested()) {
-        if (auto snapshot = IO::VisualIndexCacheCodec::loadFromFile(
-                cache_path, content_fingerprint, kVisualIndexScorerFlags)) {
-            if (stop_token.stop_requested()) {
+        // Step 1: Attempt warm load from binary disk cache off the UI thread.
+        if (use_cache && !stop_token.stop_requested()) {
+            if (auto snapshot = IO::VisualIndexCacheCodec::loadFromFile(
+                    cache_path, content_fingerprint, kVisualIndexScorerFlags)) {
+                work_items.clear();
+                work_items.shrink_to_fit();
+                if (stop_token.stop_requested()) {
+                    return;
+                }
+                finalized_entries =
+                    normalizeAndDeduplicateEntries(std::move(snapshot->entries));
+                loaded_from_cache = true;
+                indexed_count.store(total_count, std::memory_order_relaxed);
+                spdlog::info("[VisualSimilarity] Loaded {} items from binary cache '{}'",
+                             finalized_entries.size(), Utils::fromUtf8Path(cache_path));
                 return;
             }
-            finalized_entries =
-                normalizeAndDeduplicateEntries(std::move(snapshot->entries));
-            loaded_from_cache = true;
-            indexed_count.store(total_count, std::memory_order_relaxed);
-            spdlog::info("[VisualSimilarity] Loaded {} items from binary cache '{}'",
-                         finalized_entries.size(), Utils::fromUtf8Path(cache_path));
+        }
+
+        if (stop_token.stop_requested() || work_items.empty()) {
             return;
         }
-    }
 
-    if (stop_token.stop_requested() || work_items.empty()) {
-        return;
-    }
+        // Step 2: Cache miss — extract visual features in parallel across workers.
+        const unsigned int hw = std::thread::hardware_concurrency();
+        const size_t desired_workers = std::clamp<size_t>(
+            hw == 0u ? 4u : static_cast<size_t>(hw), 1u, kMaxBackgroundWorkers);
+        const size_t worker_count = std::min(desired_workers, work_items.size());
 
-    // Step 2: Cache miss — extract visual features in parallel across workers.
-    const unsigned int hw = std::thread::hardware_concurrency();
-    const size_t desired_workers = std::clamp<size_t>(
-        hw == 0u ? 4u : static_cast<size_t>(hw), 1u, kMaxBackgroundWorkers);
-    const size_t worker_count = std::min(desired_workers, work_items.size());
+        std::vector<std::vector<VisualIndexEntrySnapshot>> worker_outputs(worker_count);
+        std::atomic<size_t> next_index{0u};
+        const size_t total = work_items.size();
 
-    std::vector<std::vector<VisualIndexEntrySnapshot>> worker_outputs(worker_count);
-    std::atomic<size_t> next_index{0u};
-    const size_t total = work_items.size();
+        auto runWorker = [&](size_t worker_idx) noexcept {
+            try {
+                std::unique_ptr<IO::ISpriteSource> local_reader =
+                    sprite_source->createThreadLocalReader();
+                IO::ISpriteSource& reader =
+                    local_reader ? *local_reader : *sprite_source;
 
-    auto runWorker = [&](size_t worker_idx) {
-        std::unique_ptr<IO::ISpriteSource> local_reader =
-            sprite_source->createThreadLocalReader();
-        IO::ISpriteSource& reader =
-            local_reader ? *local_reader : *sprite_source;
+                auto& out = worker_outputs[worker_idx];
+                out.reserve((total / std::max<size_t>(1u, worker_count)) + kWorkerChunkSize);
 
-        auto& out = worker_outputs[worker_idx];
-        out.reserve((total / std::max<size_t>(1u, worker_count)) + kWorkerChunkSize);
-
-        while (!stop_token.stop_requested()) {
-            const size_t start =
-                next_index.fetch_add(kWorkerChunkSize, std::memory_order_relaxed);
-            if (start >= total) {
-                break;
-            }
-            const size_t end = std::min(start + kWorkerChunkSize, total);
-            for (size_t i = start; i < end && !stop_token.stop_requested(); ++i) {
-                const Domain::ItemType item = std::move(work_items[i]).intoItemType();
-                if (auto entry = extractItemFeatures(item, reader)) {
-                    out.push_back(std::move(*entry));
+                while (!stop_token.stop_requested() &&
+                       !failed.load(std::memory_order_relaxed)) {
+                    const size_t start =
+                        next_index.fetch_add(kWorkerChunkSize, std::memory_order_relaxed);
+                    if (start >= total) {
+                        break;
+                    }
+                    const size_t end = std::min(start + kWorkerChunkSize, total);
+                    for (size_t i = start;
+                         i < end && !stop_token.stop_requested() &&
+                         !failed.load(std::memory_order_relaxed);
+                         ++i) {
+                        const Domain::ItemType item = std::move(work_items[i]).intoItemType();
+                        if (auto entry = extractItemFeatures(item, reader)) {
+                            out.push_back(std::move(*entry));
+                        }
+                        indexed_count.fetch_add(1u, std::memory_order_relaxed);
+                    }
                 }
-                indexed_count.fetch_add(1u, std::memory_order_relaxed);
+            } catch (const std::exception& e) {
+                failed.store(true, std::memory_order_release);
+                spdlog::error("[VisualSimilarity] Background worker {} failed: {}",
+                              worker_idx, e.what());
+            } catch (...) {
+                failed.store(true, std::memory_order_release);
+                spdlog::error("[VisualSimilarity] Background worker {} failed with unknown exception.",
+                              worker_idx);
+            }
+        };
+
+        {
+            std::vector<std::jthread> helpers;
+            helpers.reserve(worker_count > 1u ? worker_count - 1u : 0u);
+            for (size_t idx = 1u; idx < worker_count; ++idx) {
+                helpers.emplace_back([&, idx]() { runWorker(idx); });
+            }
+            runWorker(0u);
+        }
+
+        work_items.clear();
+        work_items.shrink_to_fit();
+
+        if (stop_token.stop_requested() || failed.load(std::memory_order_acquire)) {
+            return;
+        }
+
+        // Step 3: Sort, deduplicate, and save binary cache atomically off the UI thread.
+        size_t total_entries = 0u;
+        for (const auto& bucket : worker_outputs) {
+            total_entries += bucket.size();
+        }
+        std::vector<VisualIndexEntrySnapshot> merged;
+        merged.reserve(total_entries);
+        for (auto& bucket : worker_outputs) {
+            for (auto& entry : bucket) {
+                merged.push_back(std::move(entry));
             }
         }
-    };
+        worker_outputs.clear();
 
-    {
-        std::vector<std::jthread> helpers;
-        helpers.reserve(worker_count > 1u ? worker_count - 1u : 0u);
-        for (size_t idx = 1u; idx < worker_count; ++idx) {
-            helpers.emplace_back([&, idx]() { runWorker(idx); });
+        std::vector<VisualIndexEntrySnapshot> normalized =
+            normalizeAndDeduplicateEntries(std::move(merged));
+
+        if (use_cache && !stop_token.stop_requested()) {
+            Domain::Replace::VisualIndexSnapshot snapshot;
+            snapshot.header.schema_version = Domain::Replace::kVisualIndexCacheSchemaVersion;
+            snapshot.header.scorer_flags = kVisualIndexScorerFlags;
+            snapshot.header.content_fingerprint = content_fingerprint;
+            snapshot.header.item_count = static_cast<uint32_t>(normalized.size());
+            snapshot.entries = std::move(normalized);
+
+            IO::VisualIndexCacheCodec::ensureCacheReadme(cache_dir);
+            const auto write_res =
+                IO::VisualIndexCacheCodec::saveToFile(cache_path, snapshot);
+            if (!write_res.ok) {
+                spdlog::warn("[VisualSimilarity] Failed to save cache '{}': {}",
+                             Utils::fromUtf8Path(cache_path), write_res.error);
+            }
+            normalized = std::move(snapshot.entries);
         }
-        runWorker(0u);
+
+        finalized_entries = std::move(normalized);
+    } catch (const std::exception& e) {
+        failed.store(true, std::memory_order_release);
+        spdlog::error("[VisualSimilarity] Background indexing failed: {}", e.what());
+    } catch (...) {
+        failed.store(true, std::memory_order_release);
+        spdlog::error("[VisualSimilarity] Background indexing failed with unknown exception.");
     }
-
-    work_items.clear();
-    work_items.shrink_to_fit();
-
-    if (stop_token.stop_requested()) {
-        return;
-    }
-
-    // Step 3: Sort, deduplicate, and save binary cache atomically off the UI thread.
-    size_t total_entries = 0u;
-    for (const auto& bucket : worker_outputs) {
-        total_entries += bucket.size();
-    }
-    std::vector<VisualIndexEntrySnapshot> merged;
-    merged.reserve(total_entries);
-    for (auto& bucket : worker_outputs) {
-        for (auto& entry : bucket) {
-            merged.push_back(std::move(entry));
-        }
-    }
-    worker_outputs.clear();
-
-    std::vector<VisualIndexEntrySnapshot> normalized =
-        normalizeAndDeduplicateEntries(std::move(merged));
-
-    if (use_cache && !stop_token.stop_requested()) {
-        Domain::Replace::VisualIndexSnapshot snapshot;
-        snapshot.header.schema_version = Domain::Replace::kVisualIndexCacheSchemaVersion;
-        snapshot.header.scorer_flags = kVisualIndexScorerFlags;
-        snapshot.header.content_fingerprint = content_fingerprint;
-        snapshot.header.item_count = static_cast<uint32_t>(normalized.size());
-        snapshot.entries = std::move(normalized);
-
-        IO::VisualIndexCacheCodec::ensureCacheReadme(cache_dir);
-        const auto write_res =
-            IO::VisualIndexCacheCodec::saveToFile(cache_path, snapshot);
-        if (!write_res.ok) {
-            spdlog::warn("[VisualSimilarity] Failed to save cache '{}': {}",
-                         Utils::fromUtf8Path(cache_path), write_res.error);
-        }
-        normalized = std::move(snapshot.entries);
-    }
-
-    finalized_entries = std::move(normalized);
 }
 
 VisualSimilarityService::VisualSimilarityService() = default;
@@ -528,7 +553,8 @@ bool VisualSimilarityService::pollBackgroundIndexing() {
     if (bg_job_->coordinator.joinable()) {
         bg_job_->coordinator.join();
     }
-    if (bg_job_->cancelled.load(std::memory_order_acquire)) {
+    if (bg_job_->coordinator.get_stop_token().stop_requested() ||
+        bg_job_->failed.load(std::memory_order_acquire)) {
         bg_job_.reset();
         return false;
     }
@@ -549,7 +575,6 @@ void VisualSimilarityService::stopBackgroundIndexing() {
     if (!bg_job_) {
         return;
     }
-    bg_job_->cancelled.store(true, std::memory_order_release);
     bg_job_->coordinator.request_stop();
     if (bg_job_->coordinator.joinable()) {
         bg_job_->coordinator.join();

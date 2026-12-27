@@ -552,7 +552,6 @@ ReplaceMediator::Context Application::buildReplaceMediatorContext() noexcept {
       .replace_controller = ui_.replace_controller.get(),
       .replace_dialog = &dialogs_.replace_dialog,
       .oklab_tuning_dialog = &dialogs_.oklab_tuning_dialog,
-      .rule_chance_dialog = &dialogs_.rule_chance_dialog,
       .rule_name_dialog = &dialogs_.rule_name_dialog,
       .replace_confirm = &dialogs_.replace_confirm,
       .replace_unsaved_rules = &dialogs_.replace_unsaved_rules,

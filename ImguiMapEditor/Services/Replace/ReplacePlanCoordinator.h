@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -78,7 +79,7 @@ class ReplacePlanCoordinator {
 public:
   static constexpr size_t kMaxConfirmDisplayedRows = 15u;
 
-  ReplacePlanCoordinator() = default;
+  ReplacePlanCoordinator();
   ~ReplacePlanCoordinator();
 
   ReplacePlanCoordinator(const ReplacePlanCoordinator &) = delete;
@@ -161,6 +162,9 @@ private:
 
   void cancelRunningPlanOnly() noexcept;
 
+  // Shared across all three planners; declared first so planners are destroyed
+  // before the pool tears down its worker threads.
+  std::unique_ptr<SyncForkJoinPool> shared_worker_pool_;
   ReplacePlanService plan_service_;
   ReplacePlanService preview_planner_;
   ReplacePlanService telemetry_planner_;

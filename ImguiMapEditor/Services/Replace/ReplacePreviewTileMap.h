@@ -16,6 +16,16 @@ class ItemDefinitionStore;
 
 namespace MapEditor::Services::Replace {
 
+[[nodiscard]] constexpr uint64_t packChunkKey(int32_t cx, int32_t cy,
+                                              int16_t z) noexcept {
+  const uint64_t ux =
+      static_cast<uint64_t>(static_cast<uint32_t>(cx)) & 0xFFFFFFFULL;
+  const uint64_t uy =
+      static_cast<uint64_t>(static_cast<uint32_t>(cy)) & 0xFFFFFFFULL;
+  const uint64_t uz = static_cast<uint64_t>(static_cast<uint16_t>(z)) & 0xFFULL;
+  return (ux << 36) | (uy << 8) | uz;
+}
+
 /**
  * Strictly read-only virtual tile override map for non-destructive
  * Advanced Replace Live Preview.

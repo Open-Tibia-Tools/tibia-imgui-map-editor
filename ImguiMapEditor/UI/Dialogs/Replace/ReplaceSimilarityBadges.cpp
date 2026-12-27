@@ -9,6 +9,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
+#include "UI/Utils/ScoreTierStyle.h"
 
 #include <algorithm>
 #include <array>
@@ -23,29 +24,6 @@ namespace SC = SemanticColors;
 constexpr float kScoreStripTopGap = 2.0f;
 constexpr float kScorePillPadX = 4.0f;
 constexpr float kScorePillPadY = 2.0f;
-
-struct ScoreTierStyle {
-  ImVec4 bg{};
-  ImVec4 border{};
-  ImVec4 fg{};
-};
-
-[[nodiscard]] ScoreTierStyle resolveScoreTierStyle(int pct) {
-  if (pct >= 85) {
-    const ImVec4 fg = SC::SuccessText();
-    return {SC::BadgeBg(SC::SAVED), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
-  }
-  if (pct >= 70) {
-    const ImVec4 fg = SC::InfoText();
-    return {SC::BadgeBg(SC::INFO), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
-  }
-  if (pct >= 50) {
-    const ImVec4 fg = SC::WarningText();
-    return {SC::BadgeBg(SC::WARNING), ImVec4(fg.x, fg.y, fg.z, 0.55f), fg};
-  }
-  return {SC::FieldTint(SC::MUTED, 0.10f),
-          ImGui::GetStyleColorVec4(ImGuiCol_Border), SC::BadgeMutedText()};
-}
 
 [[nodiscard]] int toRoundedPercent(float score) noexcept {
   return std::clamp(
@@ -99,7 +77,7 @@ void drawSimilarityScoreCaption(ImDrawList *dl, ImVec2 strip_min,
   const ImVec2 p_min(px0, py0);
   const ImVec2 p_max(px0 + pill_w, py0 + pill_h);
 
-  const ScoreTierStyle tier = resolveScoreTierStyle(pct);
+  const Utils::ScoreTierStyle tier = Utils::resolveScoreTierStyle(pct);
   dl->AddRectFilled(p_min, p_max, ImGui::ColorConvertFloat4ToU32(tier.bg), 2.0f);
   dl->AddRect(p_min, p_max, ImGui::ColorConvertFloat4ToU32(tier.border), 2.0f);
   dl->PushClipRect(p_min, p_max, true);
@@ -190,7 +168,8 @@ void renderFallbackTooltip(const ReplaceDialogRenderContext &ctx,
                                     match->has_breakdown
                                         ? Typography::Weight::Bold
                                         : Typography::Weight::Regular);
-          ImGui::TextColored(resolveScoreTierStyle(banner.score_pct).fg, "%.*s",
+          ImGui::TextColored(Utils::resolveScoreTierStyle(banner.score_pct).fg,
+                             "%.*s",
                              static_cast<int>(banner.primary_line.size()),
                              banner.primary_line.data());
         }

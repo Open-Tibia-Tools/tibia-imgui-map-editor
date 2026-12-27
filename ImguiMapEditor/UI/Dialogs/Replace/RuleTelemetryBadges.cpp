@@ -48,6 +48,7 @@ struct BadgeSpec {
 
 [[nodiscard]] size_t collectBadges(const RuleRowTelemetry &telemetry,
                                    ReplaceScope scope,
+                                   Domain::Replace::RuleAction action,
                                    std::array<BadgeSpec, kMaxBadgesPerRow> &out) {
   size_t count = 0u;
 
@@ -95,11 +96,20 @@ struct BadgeSpec {
   if (is_gnd && count < out.size()) {
     BadgeSpec &b = out[count++];
     b.label_len = formatInto(b.label, "!GND");
-    *std::format_to_n(
-         b.tooltip.data(), b.tooltip.size() - 1u,
-         "Ground / non-ground mismatch: replacing ground with non-ground (or "
-         "vice versa) migrates the item between tile ground and item stack.")
-         .out = '\0';
+    if (action == Domain::Replace::RuleAction::Add) {
+      *std::format_to_n(
+           b.tooltip.data(), b.tooltip.size() - 1u,
+           "Add rules ignore Ground targets so existing ground tiles are not "
+           "overwritten.")
+           .out = '\0';
+    } else {
+      *std::format_to_n(
+           b.tooltip.data(), b.tooltip.size() - 1u,
+           "Ground / non-ground mismatch: replacing ground with non-ground "
+           "(or vice versa) migrates the item between tile ground and item "
+           "stack.")
+           .out = '\0';
+    }
     b.accent = SC::DANGER;
     b.text_color = SC::DangerText();
   }
@@ -228,11 +238,12 @@ void drawBadge(const BadgeSpec &badge, int id, float row_h,
 } // namespace
 
 void RuleTelemetryBadges::render(const RuleRowTelemetry &telemetry,
-                                 ReplaceScope scope, bool same_line_before,
-                                 float same_line_spacing,
+                                 ReplaceScope scope,
+                                 Domain::Replace::RuleAction action,
+                                 bool same_line_before, float same_line_spacing,
                                  ReplaceActionList *actions_out) {
   std::array<BadgeSpec, kMaxBadgesPerRow> badges{};
-  const size_t count = collectBadges(telemetry, scope, badges);
+  const size_t count = collectBadges(telemetry, scope, action, badges);
   if (count == 0u) {
     return;
   }

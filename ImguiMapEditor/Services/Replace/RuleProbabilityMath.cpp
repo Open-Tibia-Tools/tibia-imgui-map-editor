@@ -141,12 +141,10 @@ std::vector<int32_t> RuleProbabilityMath::distributeEvenlyWithLocks(
   }
 
   const int32_t budget = std::max<int32_t>(0, kChanceMax - locked_sum);
-  const int32_t m = static_cast<int32_t>(unlocked_indices.size());
-  const int32_t base = budget / m;
-  const int32_t rem = budget % m;
+  const auto distributed =
+      distributeBudgetEvenly(unlocked_indices.size(), budget);
   for (size_t k = 0u; k < unlocked_indices.size(); ++k) {
-    result[unlocked_indices[k]] =
-        base + (static_cast<int32_t>(k) < rem ? 1 : 0);
+    result[unlocked_indices[k]] = distributed[k];
   }
   return result;
 }
