@@ -40,22 +40,29 @@ void testPurePlacementTable() {
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, false, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on empty");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, true, false, false, false, 101, 0, false, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on ground");
 
-  // 10 ChildNode checks
+  // ChildNode checks (P1-04 & P2-06: first ground always placed in ground_ except void border;
+  // 2nd ground NEVER inserted into tile.items_ — DropDuplicateGround on TFS complex/invalid/house/after-items,
+  // ReplaceGround on Canary or TFS consecutive plain grounds).
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 101+364");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 357, 101, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 357+359");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect complex ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 357, 101, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect complex border ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, true, 101, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect invalid ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect foreign ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-equiv border on ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect complex ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101, true) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary last-ground-wins on complex ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 357, 101, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect complex border ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, true, 101, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect invalid ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive plain ground replaces");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS ground after items dropped");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101, false, true) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS house duplicate ground dropped");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 0) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground never enters items_");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 231, 0, false, true, 231) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on ground");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, false, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on empty");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode void border empty");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode void border w/ items");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode sole equiv border");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode equiv border after item");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode P2-06 first ground after item");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, false, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode complex ground on empty");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode ground doodad over ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, false, 0) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground replaces on plain tile");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 101, 0, true, false, 0, false, false) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS 2nd ground after item dropped");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 101, 0, true, false, 0, true, true) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary 2nd ground always replaces");
 }
 
 void testGroundlessRailingsVoidAndHealing(const fs::path &dir,
@@ -127,10 +134,9 @@ void testGroundlessRailingsVoidAndHealing(const fs::path &dir,
   require(t1573 && !t1573->hasGround() && t1573->getItemCount() == 1 && t1573->getItem(0)->getServerId() == 1573, "1573 must stay in items_");
 
   const auto *tSwap = res.map->getTile(Position{102, 100, 7});
-  require(tSwap && !tSwap->hasGround() && tSwap->getItemCount() == 2 &&
-              tSwap->getItem(0)->getServerId() == 2001 &&
-              tSwap->getItem(1)->getServerId() == 101,
-          "Redux placement contract: non-ground inline + ground child keeps !hasGround(), items=[2001, 101]");
+  require(tSwap && tSwap->hasGround() && tSwap->getGround()->getServerId() == 101 &&
+              tSwap->getItemCount() == 1 && tSwap->getItem(0)->getServerId() == 2001,
+          "P2-06 placement contract: non-ground inline 2001 + ground child 101 places 101 as ground, items=[2001]");
 
   const auto *tVoid = res.map->getTile(Position{103, 100, 7});
   require(tVoid && !tVoid->hasGround() && tVoid->getItemCount() == 1 && tVoid->getItem(0)->getServerId() == 3140,
@@ -142,15 +148,14 @@ void testGroundlessRailingsVoidAndHealing(const fs::path &dir,
 
   const auto *tCpx = res.map->getTile(Position{105, 100, 7});
   require(tCpx && tCpx->hasGround() && tCpx->getGround()->getServerId() == 101 &&
-              tCpx->getGround()->getActionId() == 123 && tCpx->getItemCount() == 1 &&
-              tCpx->getItem(0)->getServerId() == 364,
-          "Complex ground must not be overwritten by equiv border 364");
+              tCpx->getGround()->getActionId() == 123 && tCpx->getItemCount() == 0,
+          "P1-04: Complex ground must be protected and duplicate ground 364 dropped (never in items_)");
 
   const auto *tInv = res.map->getTile(Position{106, 100, 7});
   require(tInv && tInv->hasGround() && tInv->getGround()->isInvalidOtbmItem() &&
               tInv->getGround()->getInvalidOtbmData()->kind == InvalidOtbmItemKind::MissingGround &&
-              tInv->getItemCount() == 1 && tInv->getItem(0)->getServerId() == 364,
-          "Invalid inline ground must not be overwritten by equiv border 364");
+              tInv->getItemCount() == 0,
+          "P1-04: Invalid inline ground must be protected and duplicate ground 364 dropped (never in items_)");
 
   const auto *tTwoUnk = res.map->getTile(Position{108, 100, 7});
   require(tTwoUnk && tTwoUnk->hasGround() && tTwoUnk->getGround()->getServerId() == 9991 &&
@@ -340,11 +345,12 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
   const auto zr4 = OtbmReader::read(zOpaque, &store);
   require(zr4.success && zr4.map, "V4 zone opaque read failed");
   const auto *zt4 = zr4.map->getTile(Position{20, 20, 7});
-  require(zt4 && zr4.map->getCanaryZoneStore() == nullptr && zt4->getOpaqueData() &&
-              zt4->getOpaqueData()->opaqueChildNodes.size() == 1 &&
-              zt4->getOpaqueData()->opaqueChildNodes[0].children.size() == 1,
-          "V4 TileZone with subchild must be preserved recursively as opaque");
+  require(zt4 && zr4.map->getCanaryZoneStore() == nullptr &&
+              (!zt4->getOpaqueData() || zt4->getOpaqueData()->opaqueChildNodes.empty()) &&
+              !zr4.warnings.empty(),
+          "P1-12: Malformed TileZone with subchild must be dropped with warning (never preserved as opaque)");
   require(zt4->hasFlag(TileFlag::ProtectionZone) && !zt4->hasFlag(TileFlag::NoPvp) &&
+              zt4->getOpaqueData() &&
               zt4->getOpaqueData()->unknownMapFlags == ((1u << 12) | (1u << 13)),
           "Duplicate OTBM_ATTR_TILE_FLAGS must enforce PZ > NoPvp exclusion while OR-ing unknown bits");
 
@@ -353,7 +359,7 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
   a.orUnknownMapFlags(1u << 10);
   require(!a.hasSameState(&b), "hasSameState must distinguish opaque_data");
 
-  // V5 TileZone sorted/deduped, rejects zoneId == 0, warns saving zoned map to V1-V4
+  // V5 TileZone sorted/deduped, rejects zoneId == 0, warns saving Canary zones to TFS target (P1-12)
   const fs::path zV5 = dir / "zone_v5.otbm";
   {
     NodeFileWriteHandle w(zV5, "OTBM");
@@ -373,9 +379,14 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
   const auto *zs5 = zr5.map->getCanaryZoneStore();
   require(zs5 && zs5->getZoneIds(Position{20, 20, 7}) == (std::vector<uint16_t>{7, 42}),
           "V5 zones must be sorted, deduped, reject 0");
-  const auto wZonedV2 = OtbmWriter::write(dir / "zoned_v2.otbm", *zr5.map, OtbmVersion::V2, &store);
-  require(wZonedV2.success && !wZonedV2.warnings.empty(),
-          "Saving zoned map to V2 must emit a warning");
+  OtbmWriteOptions tfsWriteOpts;
+  tfsWriteOpts.rules = resolveFormatRules(MapFormatProfile{.server_family = ServerFamily::Tfs});
+  const auto wZonedTfs = OtbmWriter::write(dir / "zoned_tfs.otbm", *zr5.map, OtbmVersion::V2,
+                                           &store, OtbmConversionMode::None,
+                                           OtbmWriteTarget::Otbm, nullptr, tfsWriteOpts);
+  require(wZonedTfs.success && !wZonedTfs.warnings.empty() &&
+              wZonedTfs.diagnostics.omitted_disallowed_zone_tiles == 1u,
+          "P1-12: Saving Canary zoned map to TFS target must drop TileZone and emit family-based warning");
 
   // Bare empty allocated tiles skipped on save; non-V4 ground_id > 0xFFFF emits warning
   ChunkedMap emptyAndExt;
@@ -485,16 +496,14 @@ void testOtbmLoadTopOrderSortAndGroundChildSafety(const fs::path &dir) {
 
   const auto *t2 = res.map->getTile(Position{52, 50, 7});
   require(t2 && t2->hasGround() && t2->getGround()->getServerId() == 101 &&
-              t2->getGround()->getActionId() == 77 && t2->getItemCount() == 2 &&
-              t2->getItem(0)->getServerId() == 364 &&
-              t2->getItem(1)->getServerId() == 4464,
-          "OTBM load must sort ground-typed border 364 before 4464 without overwriting complex ground");
+              t2->getGround()->getActionId() == 77 && t2->getItemCount() == 1 &&
+              t2->getItem(0)->getServerId() == 4464,
+          "P1-04: OTBM load must drop 2nd ground 364 on complex ground while keeping 4464");
 
   const auto *t3 = res.map->getTile(Position{53, 50, 7});
-  require(t3 && !t3->hasGround() && t3->getItemCount() == 2 &&
-              t3->getItem(0)->getServerId() == 2001 &&
-              t3->getItem(1)->getServerId() == 101,
-          "OTBM load must keep ground child 101 in items_ after inline 2001");
+  require(t3 && t3->hasGround() && t3->getGround()->getServerId() == 101 &&
+              t3->getItemCount() == 1 && t3->getItem(0)->getServerId() == 2001,
+          "P2-06: OTBM load must place ground child 101 in ground_ even after inline 2001");
 
   const auto *t4 = res.map->getTile(Position{54, 50, 7});
   require(t4 && !t4->hasGround() && t4->getItemCount() == 1 &&

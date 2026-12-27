@@ -34,9 +34,9 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
     return false;
   }
 
-  if (type != static_cast<uint8_t>(OtbmNode::RootHeader)) {
+  if (!isOtbmRootNodeType(type)) {
     result.error =
-        "Invalid root node type: " + std::to_string(type) + " (expected 0)";
+        "Invalid root node type: " + std::to_string(type) + " (expected 0 or 1)";
     return false;
   }
 
@@ -47,12 +47,8 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
     return false;
   }
   result.version.raw_version = raw_version;
-  const uint32_t version =
-      (raw_version == 4 || raw_version == 5)
-          ? static_cast<uint32_t>(OtbmVersion::V5)
-          : raw_version;
-  result.version.otbm_version = version;
-  if (raw_version > 5u) {
+  result.version.otbm_version = raw_version;
+  if (raw_version > Domain::kOtbmVersionMax) {
     OtbmFastDetail::appendOtbmWarning(
         result.warnings, "Unsupported OTBM version " +
                              std::to_string(raw_version) +
@@ -82,13 +78,17 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
   result.version.client_version = minor;
 
   BinaryNode *mapDataNode = root->getChild();
-  if (file.getErrorCode() == NodeFileError::PrematureEnd) {
-    result.error = "Truncated map data header";
-    out_truncated = true;
+  if (!mapDataNode) {
+    if (file.getErrorCode() == NodeFileError::PrematureEnd) {
+      result.error = "Truncated map data header";
+      out_truncated = true;
+    } else {
+      result.error = "No map data node found";
+    }
     return false;
   }
 
-  if (mapDataNode) {
+  {
     uint8_t mapDataType = 0;
     if (!mapDataNode->getU8(mapDataType)) {
       result.error = "Failed to read map data node type";
@@ -101,7 +101,11 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
     }
 
     auto readSidecar = [&](const char *label, std::string &res_field,
-                           std::string &ver_field) -> bool {
+                           std::string &ver_field,
+                           bool *out_accepted = nullptr) -> bool {
+      if (out_accepted) {
+        *out_accepted = false;
+      }
       std::string value;
       if (!mapDataNode->getString(value)) {
         result.error = std::string("Truncated ") + label + " attribute string";
@@ -116,6 +120,9 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
       }
       res_field = value;
       ver_field = value;
+      if (out_accepted) {
+        *out_accepted = true;
+      }
       return true;
     };
 
@@ -130,8 +137,10 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
           out_truncated = true;
           return false;
         }
-        result.version.descriptions.push_back(desc);
-        result.version.description = std::move(desc);
+        if (!desc.empty()) {
+          result.version.descriptions.push_back(desc);
+          result.version.description = std::move(desc);
+        }
         break;
       }
       case static_cast<uint8_t>(OtbmAttribute::ExtFile): {
@@ -161,18 +170,24 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
         break;
       }
       case static_cast<uint8_t>(OtbmAttribute::ExtSpawnNpcFile): {
-        result.version.has_ext_spawn_npc_file = true;
+        bool accepted = false;
         if (!readSidecar("NPC spawn file", result.npc_file,
-                         result.version.npc_file)) {
+                         result.version.npc_file, &accepted)) {
           return false;
+        }
+        if (accepted) {
+          result.version.has_ext_spawn_npc_file = true;
         }
         break;
       }
       case static_cast<uint8_t>(OtbmAttribute::ExtZoneFile): {
-        result.version.has_ext_zone_file = true;
+        bool accepted = false;
         if (!readSidecar("zone file", result.zone_file,
-                         result.version.zone_file)) {
+                         result.version.zone_file, &accepted)) {
           return false;
+        }
+        if (accepted) {
+          result.version.has_ext_zone_file = true;
         }
         break;
       }
@@ -186,13 +201,14 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
       }
     }
 
-    const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
+    const bool is_v5_plus =
+        (raw_version >= static_cast<uint32_t>(OtbmVersion::V5));
     const bool monster_named_spawn =
         Utils::endsWithInsensitive(result.spawn_file, "-monster.xml") ||
         Utils::endsWithInsensitive(result.spawn_file, "-monsters.xml");
     if (result.monster_file.empty() && !result.spawn_file.empty() &&
         (result.version.has_ext_spawn_npc_file ||
-         (is_v5 && monster_named_spawn))) {
+         (is_v5_plus && monster_named_spawn))) {
       result.monster_file = result.spawn_file;
       result.version.monster_file = result.spawn_file;
     }

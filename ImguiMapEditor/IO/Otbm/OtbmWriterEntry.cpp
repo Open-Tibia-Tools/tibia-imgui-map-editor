@@ -1,16 +1,18 @@
 #include "OtbmWriterInternal.h"
 #include "OtbmWriter.h"
+#include "OtbmItemAttrCodec.h"
 #include "../HouseXmlWriter.h"
 #include "../NodeFileWriter.h"
 #include "../SidecarPathUtils.h"
 #include "../SpawnXmlWriter.h"
 #include "../WaypointXmlWriter.h"
 #include "../Zones/ZoneCodecRegistry.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/Tile.h"
-#include <spdlog/spdlog.h>
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -27,36 +29,58 @@ bool isCancelled(const OtbmWriteOptions& options) {
     return options.is_cancelled && options.is_cancelled();
 }
 
-void writeStringAttrIfValid(
+void trackHeaderStringDiagnostics(
+    const OtbmStringCheck& check,
+    const char* label,
+    size_t len,
+    ConversionContext& ctx,
+    std::vector<std::string>& warnings
+) {
+    if (check.exceeds_wire_u16) {
+        ctx.diagnostics.oversized_strings++;
+        const std::string msg = std::string("OTBM ") + label +
+            " exceeds 65535 bytes (" + std::to_string(len) + "), omitting attribute";
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
+    } else if (check.exceeds_server_limit) {
+        ctx.diagnostics.oversized_strings++;
+    }
+    if (check.has_raw_0xfd_to_0xff) {
+        ctx.diagnostics.non_utf8_0xfd_strings++;
+    }
+}
+
+bool writeStringAttrIfValid(
     NodeFileWriteHandle& writer,
     OtbmAttribute attr,
     const std::string& value,
     const char* attr_name,
+    ConversionContext& ctx,
     std::vector<std::string>& warnings
 ) {
     if (value.empty()) {
-        return;
+        return false;
     }
-    if (value.size() > 0xFFFF) {
-        const std::string msg = std::string("OTBM ") + attr_name +
-            " exceeds 65535 bytes (" + std::to_string(value.size()) + "), omitting attribute";
-        spdlog::warn("{}", msg);
-        warnings.push_back(msg);
-        return;
+    const OtbmStringCheck check = OtbmItemAttrCodec::inspectOtbmString(value, ctx.rules);
+    trackHeaderStringDiagnostics(check, attr_name, value.size(), ctx, warnings);
+    if (check.exceeds_wire_u16) {
+        return false;
     }
     writer.writeU8(static_cast<uint8_t>(attr));
     writer.writeString(value);
+    return true;
 }
 
-void writeSidecarAttr(
+bool writeSidecarAttr(
     NodeFileWriteHandle& writer,
     OtbmAttribute attr,
     const std::string& raw,
     const char* attr_name,
+    ConversionContext& ctx,
     std::vector<std::string>& warnings
 ) {
     if (raw.empty()) {
-        return;
+        return false;
     }
     const std::string safe_rel = serializeSafeRelativeSidecar(raw);
     if (safe_rel.empty()) {
@@ -64,14 +88,14 @@ void writeSidecarAttr(
             " path '" + raw + "' is not a safe relative path, omitting attribute";
         spdlog::warn("{}", msg);
         warnings.push_back(msg);
-        return;
+        return false;
     }
-    writeStringAttrIfValid(writer, attr, safe_rel, attr_name, warnings);
+    return writeStringAttrIfValid(writer, attr, safe_rel, attr_name, ctx, warnings);
 }
 
 void writeMapTree(
     NodeFileWriteHandle& writer,
-    const std::filesystem::path& path,
+    const std::filesystem::path& logical_path,
     const Domain::ChunkedMap& map,
     OtbmVersion version,
     ConversionContext& ctx,
@@ -94,36 +118,107 @@ void writeMapTree(
     // Map data node
     writer.startNode(static_cast<uint8_t>(OtbmNode::MapData));
 
+    bool wrote_any_map_attr = false;
+
     // Preserve ALL description attributes (no synthetic editor banner)
     for (const auto& desc : map.getDescriptions()) {
-        writeStringAttrIfValid(writer, OtbmAttribute::Description, desc, "description", result.warnings);
+        if (writeStringAttrIfValid(writer, OtbmAttribute::Description, desc,
+                                   "description", ctx, result.warnings)) {
+            wrote_any_map_attr = true;
+        }
     }
 
-    // External sidecar files (preserve safe relative subdirectories)
+    // External sidecar files (respect explicit OtbmSidecarOverrides before map metadata)
     const bool split_spawns = map.getFormatProfile().usesSplitSpawns();
-    const std::string& primary_spawn_file =
-        (split_spawns && !map.getMonsterFile().empty())
-            ? map.getMonsterFile()
-            : map.getSpawnFile();
-    writeSidecarAttr(writer, OtbmAttribute::ExtSpawnFile, primary_spawn_file,
-                     split_spawns ? "monster file" : "spawn file", result.warnings);
-
+    std::string primary_spawn_file;
     if (split_spawns) {
-        writeSidecarAttr(writer, OtbmAttribute::ExtSpawnNpcFile, map.getNpcFile(),
-                         "npc file", result.warnings);
-    } else if (!map.getNpcFile().empty()) {
-        result.warnings.push_back("Omitted NPC spawn file reference '" + map.getNpcFile() +
+        if (options.sidecars.spawn_monster_file.has_value()) {
+            primary_spawn_file = *options.sidecars.spawn_monster_file;
+        } else if (options.sidecars.spawn_file.has_value()) {
+            primary_spawn_file = *options.sidecars.spawn_file;
+        } else {
+            primary_spawn_file = !map.getMonsterFile().empty()
+                                     ? map.getMonsterFile()
+                                     : map.getSpawnFile();
+        }
+    } else {
+        primary_spawn_file = options.sidecars.spawn_file.has_value()
+                                 ? *options.sidecars.spawn_file
+                                 : map.getSpawnFile();
+    }
+    if (writeSidecarAttr(writer, OtbmAttribute::ExtSpawnFile, primary_spawn_file,
+                         split_spawns ? "monster file" : "spawn file", ctx, result.warnings)) {
+        wrote_any_map_attr = true;
+    }
+
+    const std::string npc_file = options.sidecars.spawn_npc_file.has_value()
+                                     ? *options.sidecars.spawn_npc_file
+                                     : map.getNpcFile();
+    if (split_spawns) {
+        if (ctx.rules.allow_ext_spawn_npc_23) {
+            if (writeSidecarAttr(writer, OtbmAttribute::ExtSpawnNpcFile, npc_file,
+                                 "npc file", ctx, result.warnings)) {
+                wrote_any_map_attr = true;
+            }
+        } else if (!npc_file.empty()) {
+            ctx.diagnostics.omitted_disallowed_sidecar_attrs++;
+            result.warnings.push_back(
+                "Omitted NPC spawn file reference '" + npc_file +
+                "' (OTBM_ATTR_EXT_SPAWN_NPC_FILE = 23) because target " +
+                std::string(Domain::serverFamilyDisplayName(ctx.rules.server_family)) +
+                " server family rejects attribute 23.");
+        }
+    } else if (!npc_file.empty()) {
+        result.warnings.push_back("Omitted NPC spawn file reference '" + npc_file +
                                   "' because spawn mode is Unified.");
     }
 
-    writeSidecarAttr(writer, OtbmAttribute::ExtHouseFile, map.getHouseFile(),
-                     "house file", result.warnings);
+    const std::string house_file = options.sidecars.house_file.has_value()
+                                       ? *options.sidecars.house_file
+                                       : map.getHouseFile();
+    if (writeSidecarAttr(writer, OtbmAttribute::ExtHouseFile, house_file,
+                         "house file", ctx, result.warnings)) {
+        wrote_any_map_attr = true;
+    }
 
+    // P0-08: Never emit OTBM_ATTR_EXT_ZONE_FILE (24) without an active zone codec
+    // or when disallowed by target server family rules.
     if (ctx.active_zone_codec) {
-        ctx.active_zone_codec->writeOtbmHeaderAttrs(writer, map, path, result.warnings);
-    } else if (!map.getZoneFile().empty()) {
-        writeSidecarAttr(writer, OtbmAttribute::ExtZoneFile, map.getZoneFile(),
-                         "zone file", result.warnings);
+        const bool is_canary_zone =
+            (ctx.active_zone_codec->systemId() == Domain::ZoneSystems::kCanary);
+        if (is_canary_zone && !ctx.rules.allow_ext_zone_file_24) {
+            ctx.diagnostics.omitted_disallowed_sidecar_attrs++;
+            result.warnings.push_back(
+                "Omitted OTBM_ATTR_EXT_ZONE_FILE (24) because target " +
+                std::string(Domain::serverFamilyDisplayName(ctx.rules.server_family)) +
+                " server family rejects attribute 24.");
+        } else {
+            std::optional<std::string_view> zone_override;
+            if (options.sidecars.zone_file.has_value()) {
+                zone_override = std::string_view(*options.sidecars.zone_file);
+            }
+            if (ctx.active_zone_codec->writeOtbmHeaderAttrs(
+                    writer, map, logical_path, result.warnings, zone_override)) {
+                wrote_any_map_attr = true;
+            }
+        }
+    } else {
+        const std::string stray_zone = options.sidecars.zone_file.has_value()
+                                           ? *options.sidecars.zone_file
+                                           : map.getZoneFile();
+        if (!stray_zone.empty()) {
+            ctx.diagnostics.omitted_disallowed_sidecar_attrs++;
+            result.warnings.push_back(
+                "Omitted stray zone file reference '" + stray_zone +
+                "' because no zone codec is active.");
+        }
+    }
+
+    // P0-02: Zero-byte MapData breaks OTB::Loader::getProps() on all 5 TFS/SRV servers.
+    if (!wrote_any_map_attr && ctx.rules.require_non_empty_map_data) {
+        writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Description));
+        writer.writeU16(0u);
+        ctx.diagnostics.emitted_fallback_description++;
     }
 
     if (progress) {
@@ -158,9 +253,15 @@ void writeMapTree(
             area_z < 0 || area_z > 15) {
             for (const auto* chunk : chunks) {
                 chunk->forEachTile([&ctx](const Domain::Tile* tile) {
-                    if (tile && (tile->hasSerializableContent() ||
-                                 (ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition())))) {
+                    if (!tile) {
+                        return;
+                    }
+                    const bool has_zone =
+                        ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition());
+                    if (tile->hasOtbmContent() || has_zone) {
                         ctx.skipped_out_of_range_tiles++;
+                    } else if (tile->hasSerializableContent()) {
+                        ctx.diagnostics.skipped_spawn_only_tiles++;
                     }
                 });
             }
@@ -184,8 +285,15 @@ void writeMapTree(
                 return;
             }
             chunk->forEachTile([&](const Domain::Tile* tile) {
-                if (!tile || (!tile->hasSerializableContent() &&
-                              !(ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition())))) {
+                if (!tile) {
+                    return;
+                }
+                const bool has_zone =
+                    ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition());
+                if (!tile->hasOtbmContent() && !has_zone) {
+                    if (tile->hasSerializableContent()) {
+                        ctx.diagnostics.skipped_spawn_only_tiles++;
+                    }
                     return;
                 }
                 if (!isValidOtbmPosition(tile->getPosition())) {
@@ -200,8 +308,7 @@ void writeMapTree(
                     area_opened = true;
                 }
                 if (writeTile(writer, tile->getPosition(), *tile, result.items_written,
-                              version, map_version.items_minor_version,
-                              map_version.client_version, ctx)) {
+                              version, ctx)) {
                     result.tiles_written++;
                 }
             });
@@ -223,7 +330,7 @@ void writeMapTree(
         return;
     }
 
-    // Towns — ALWAYS emit OTBM_TOWNS node even if empty (RME Redux parity)
+    // Towns — ALWAYS emit OTBM_TOWNS node even if empty (RME Redux / server parity)
     writer.startNode(static_cast<uint8_t>(OtbmNode::Towns));
     for (const auto& town : map.getTowns()) {
         if (!isValidOtbmPosition(town.temple_position)) {
@@ -232,12 +339,20 @@ void writeMapTree(
             continue;
         }
         std::string town_name = town.name;
-        if (town_name.size() > 0xFFFF) {
+        const OtbmStringCheck name_check =
+            OtbmItemAttrCodec::inspectOtbmString(town_name, ctx.rules);
+        if (name_check.exceeds_wire_u16) {
+            ctx.diagnostics.oversized_strings++;
             const std::string msg = "OTBM town " + std::to_string(town.id) +
                 " name exceeds 65535 bytes (" + std::to_string(town_name.size()) + "), truncating";
             spdlog::warn("{}", msg);
             result.warnings.push_back(msg);
-            town_name.resize(0xFFFF);
+            town_name.resize(0xFFFFu);
+        } else if (name_check.exceeds_server_limit) {
+            ctx.diagnostics.oversized_strings++;
+        }
+        if (name_check.has_raw_0xfd_to_0xff) {
+            ctx.diagnostics.non_utf8_0xfd_strings++;
         }
         writer.startNode(static_cast<uint8_t>(OtbmNode::Town));
         writer.writeU32(town.id);
@@ -249,13 +364,14 @@ void writeMapTree(
     }
     writer.endNode();
 
-    // Waypoints — inline only on V3+; V5 ALWAYS emits OTBM_WAYPOINTS even if empty.
+    // P0-01: Always emit OTBM_WAYPOINTS (15) on V3+ (even empty) for Canary/Crystal parity
     const bool wants_inline_waypoints =
         (waypoint_target == Domain::OtbmWriteTarget::Otbm ||
          waypoint_target == Domain::OtbmWriteTarget::Both);
     const auto& waypoints = map.getWaypoints();
 
-    auto writeWaypointChildren = [&]() {
+    auto writeWaypointChildren = [&]() -> size_t {
+        size_t written = 0;
         for (const auto& wp : waypoints) {
             if (wp.position.x <= 0 || wp.position.y <= 0) {
                 continue;
@@ -266,12 +382,20 @@ void writeMapTree(
                 continue;
             }
             std::string wp_name = wp.name;
-            if (wp_name.size() > 0xFFFF) {
+            const OtbmStringCheck wp_check =
+                OtbmItemAttrCodec::inspectOtbmString(wp_name, ctx.rules);
+            if (wp_check.exceeds_wire_u16) {
+                ctx.diagnostics.oversized_strings++;
                 const std::string msg = "OTBM waypoint name exceeds 65535 bytes (" +
                     std::to_string(wp_name.size()) + "), truncating";
                 spdlog::warn("{}", msg);
                 result.warnings.push_back(msg);
-                wp_name.resize(0xFFFF);
+                wp_name.resize(0xFFFFu);
+            } else if (wp_check.exceeds_server_limit) {
+                ctx.diagnostics.oversized_strings++;
+            }
+            if (wp_check.has_raw_0xfd_to_0xff) {
+                ctx.diagnostics.non_utf8_0xfd_strings++;
             }
             writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoint));
             writer.writeString(wp_name);
@@ -279,19 +403,22 @@ void writeMapTree(
             writer.writeU16(static_cast<uint16_t>(wp.position.y));
             writer.writeU8(static_cast<uint8_t>(wp.position.z));
             writer.endNode();
+            ++written;
         }
+        return written;
     };
 
-    if (version == OtbmVersion::V5) {
-        writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoints));
-        if (wants_inline_waypoints) {
-            writeWaypointChildren();
-        }
-        writer.endNode();
-    } else if (version >= OtbmVersion::V3) {
-        if (wants_inline_waypoints && !waypoints.empty()) {
+    if (version >= OtbmVersion::V3) {
+        const bool emit_waypoints_node =
+            ctx.rules.require_waypoints_node_on_v3_plus ||
+            (wants_inline_waypoints && !waypoints.empty());
+        if (emit_waypoints_node) {
             writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoints));
-            writeWaypointChildren();
+            const size_t written_count =
+                wants_inline_waypoints ? writeWaypointChildren() : 0u;
+            if (written_count == 0u) {
+                ctx.diagnostics.emitted_empty_waypoints++;
+            }
             writer.endNode();
         }
     } else if (wants_inline_waypoints && !waypoints.empty()) {
@@ -349,6 +476,12 @@ OtbmWriteResult OtbmWriter::write(
     ctx.mode = conversion_mode;
     ctx.client_data = client_data;
     ctx.zone_store = map.getZoneStore();
+    ctx.rules = options.rules.has_value()
+                    ? *options.rules
+                    : Domain::resolveFormatRules(
+                          map.getFormatProfile(), nullptr,
+                          map.getVersion().items_major_version,
+                          map.getVersion().items_minor_version);
     if (ctx.zone_store && effective_codecs) {
         ctx.active_zone_codec = effective_codecs->find(ctx.zone_store->systemId());
     } else if (map.getFormatProfile().hasZones() && effective_codecs) {
@@ -365,6 +498,9 @@ OtbmWriteResult OtbmWriter::write(
         progress(0, "Opening file...");
     }
 
+    const std::filesystem::path& logical_path =
+        options.logical_output_path.empty() ? path : options.logical_output_path;
+
     const std::string magic = options.use_otb_magic ? std::string(4, '\0') : std::string("OTBM");
     NodeFileWriteHandle writer(path, magic, options.compress_gzip);
     if (!writer.isOk()) {
@@ -375,12 +511,13 @@ OtbmWriteResult OtbmWriter::write(
         return result;
     }
 
-    writeMapTree(writer, path, map, version, ctx, waypoint_target, result, options, progress);
+    writeMapTree(writer, logical_path, map, version, ctx, waypoint_target, result, options, progress);
     writer.close();
 
     result.items_converted = ctx.items_converted;
     result.items_skipped = ctx.items_skipped;
     result.invalid_generic_attrs = ctx.invalid_generic_attrs;
+    result.diagnostics = ctx.diagnostics;
 
     if (result.error == "Cancelled") {
         result.success = false;

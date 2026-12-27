@@ -4,12 +4,15 @@
 #include "../NodeFileReader.h"
 #include "../NodeFileWriter.h"
 #include "../SidecarPathUtils.h"
+#include "Core/FlatHashMap.h"
 #include "Domain/ItemDefinitionStore.h"
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <spdlog/spdlog.h>
 #include <string_view>
+#include <system_error>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::IO {
@@ -26,9 +29,14 @@ struct ConvertContext {
     bool root_version_parsed = false;
     size_t items_converted = 0;
     size_t items_skipped = 0;
+    size_t ambiguous_client_to_server_count = 0;
+    std::unordered_set<uint32_t> ambiguous_client_ids;
     std::string error;
     std::vector<std::string> warnings;
-    [[nodiscard]] bool isV4() const noexcept { return otbm_version == static_cast<uint32_t>(OtbmVersion::V4); }
+    [[nodiscard]] bool supportsAttributeMap() const noexcept {
+        return otbm_version == static_cast<uint32_t>(OtbmVersion::V4) ||
+               otbm_version == static_cast<uint32_t>(OtbmVersion::V6);
+    }
 };
 
 struct AttrMapEntry {
@@ -59,6 +67,9 @@ uint32_t convertId(uint32_t id, ConvertContext& ctx) {
         }
     } else if (const auto* t = ctx.client_data->getItemTypeByClientId(id); t && t->server_id > 0) {
         ctx.items_converted++;
+        if (ctx.ambiguous_client_ids.contains(id)) {
+            ctx.ambiguous_client_to_server_count++;
+        }
         return t->server_id;
     }
     ctx.items_skipped++;
@@ -210,9 +221,9 @@ void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertConte
             if (!remaining_data.empty()) writer.writeRAW(remaining_data);
             return;
         }
-        if (!ctx.isV4()) {
+        if (!ctx.supportsAttributeMap()) {
             ctx.error = "Converted item ID " + std::to_string(new_id) +
-                        " exceeds 65535 on a non-V4 OTBM file (cannot emit V4 AttributeMap)";
+                        " exceeds 65535 on an OTBM target without AttributeMap support";
             return;
         }
         // Validate attributes BEFORE emitting u16(0).
@@ -232,13 +243,6 @@ void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertConte
         return;
     }
 
-    if (!ctx.isV4()) {
-        ctx.items_skipped++;
-        writer.writeU16(0);
-        if (!remaining_data.empty()) writer.writeRAW(remaining_data);
-        return;
-    }
-
     ParsedItemAttrs parsed;
     uint32_t ext_id = 0;
     bool found_ext_id = false;
@@ -253,6 +257,9 @@ void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertConte
         }
     }
     if (!found_ext_id) {
+        if (!ctx.supportsAttributeMap()) {
+            ctx.items_skipped++;
+        }
         writer.writeU16(0);
         if (!remaining_data.empty()) writer.writeRAW(remaining_data);
         return;
@@ -322,9 +329,9 @@ void processTileNode(BinaryNode* node, uint8_t node_type, NodeFileWriteHandle& w
             }
             const uint32_t new_id = convertId(item_id, ctx);
             if (new_id > 0xFFFF) {
-                if (!ctx.isV4()) {
+                if (!ctx.supportsAttributeMap()) {
                     ctx.error = "Converted inline item ID " + std::to_string(new_id) +
-                                " exceeds 65535 on a non-V4 OTBM file (cannot emit V4 AttributeMap)";
+                                " exceeds 65535 on an OTBM target without AttributeMap support";
                     return;
                 }
                 extended_inline_items.push_back(new_id);
@@ -372,12 +379,11 @@ void processNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertContext& 
     if (!node->getU8(node_type)) return;
 
     writer.startNode(node_type);
-    if (depth == 0 && node_type == static_cast<uint8_t>(OtbmNode::RootHeader) && !ctx.root_version_parsed) {
+    if (depth == 0 && isOtbmRootNodeType(node_type) && !ctx.root_version_parsed) {
         uint32_t raw_version = 0;
         if (node->getU32(raw_version)) {
-            ctx.otbm_version = (raw_version == 4 || raw_version == 5)
-                                   ? static_cast<uint32_t>(OtbmVersion::V5)
-                                   : raw_version;
+            // P0-04: Preserve raw_version = 5 (OtbmVersion::V6) without flattening.
+            ctx.otbm_version = raw_version;
             ctx.root_version_parsed = true;
             writer.writeU32(raw_version);
         }
@@ -473,25 +479,63 @@ OtbmConvertResult OtbmIdConverter::convert(
     ConvertContext ctx;
     ctx.direction = direction;
     ctx.client_data = client_data;
+    if (direction == ConversionDirection::ClientToServer) {
+        Core::FlatHashMap<uint32_t, uint32_t> seen_server_for_client;
+        for (const auto& it : client_data->getItemTypes()) {
+            if (it.client_id == 0u || it.server_id == 0u) {
+                continue;
+            }
+            auto [slot, inserted] = seen_server_for_client.tryEmplace(it.client_id, it.server_id);
+            if (!inserted && *slot != it.server_id) {
+                ctx.ambiguous_client_ids.insert(it.client_id);
+            }
+        }
+    }
+
     processNode(root, writer, ctx, 0);
     writer.close();
 
     result.items_converted = ctx.items_converted;
     result.items_skipped = ctx.items_skipped;
+    result.ambiguous_client_to_server_count = ctx.ambiguous_client_to_server_count;
     result.warnings = std::move(ctx.warnings);
+    if (result.ambiguous_client_to_server_count > 0) {
+        result.warnings.push_back(
+            std::to_string(result.ambiguous_client_to_server_count) +
+            " item(s) mapped from client IDs shared by multiple server IDs (first-wins resolution).");
+    }
+
+    auto cleanupTruncatedOutput = [&]() {
+        if (output_path != input_path) {
+            std::error_code ec;
+            std::filesystem::remove(output_path, ec);
+        }
+    };
 
     if (!ctx.error.empty()) {
+        cleanupTruncatedOutput();
         result.error = std::move(ctx.error);
         return result;
     }
+    // P2-15: Verify reader health after traversal so truncated inputs never succeed silently.
+    if (!reader->isOk()) {
+        cleanupTruncatedOutput();
+        const std::string detail = reader->getErrorMessage();
+        result.error = detail.empty()
+                           ? "Truncated or malformed OTBM input stream"
+                           : ("Input OTBM read error: " + detail);
+        return result;
+    }
     if (!writer.isOk()) {
+        cleanupTruncatedOutput();
         result.error = writer.getError().empty() ? "Error writing output file" : writer.getError();
         return result;
     }
 
     result.success = true;
-    spdlog::info("OTBM ID conversion complete: {} items converted, {} skipped",
-                 result.items_converted, result.items_skipped);
+    spdlog::info("OTBM ID conversion complete: {} items converted, {} skipped, {} ambiguous",
+                 result.items_converted, result.items_skipped,
+                 result.ambiguous_client_to_server_count);
     return result;
 }
 

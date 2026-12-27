@@ -20,6 +20,13 @@ public:
   probe(const ZoneProbeContext &ctx,
         std::string *out_sidecar_rel = nullptr) const override;
 
+  [[nodiscard]] uint32_t handledTileFlagMask() const noexcept override;
+
+  bool readOtbmTileFlagTrailingBytes(
+      uint32_t tile_flags, std::span<const uint8_t> payload, size_t &offset,
+      const Domain::Position &pos, std::vector<uint16_t> &out_zone_ids,
+      std::vector<std::string> &warnings) const override;
+
   [[nodiscard]] uint32_t
   tileFlagMaskFor(const Domain::Position &pos,
                   const Domain::IZoneStore &store) const noexcept override;

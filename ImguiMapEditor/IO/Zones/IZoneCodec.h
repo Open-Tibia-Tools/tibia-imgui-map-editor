@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -72,14 +73,39 @@ public:
     return false;
   }
 
-  virtual void writeOtbmHeaderAttrs(NodeFileWriteHandle &writer,
-                                    const Domain::ChunkedMap &map,
-                                    const std::filesystem::path &otbm_path,
-                                    std::vector<std::string> &warnings) const {
+  virtual bool writeOtbmHeaderAttrs(
+      NodeFileWriteHandle &writer, const Domain::ChunkedMap &map,
+      const std::filesystem::path &otbm_path,
+      std::vector<std::string> &warnings,
+      std::optional<std::string_view> sidecar_override = std::nullopt) const {
     (void)writer;
     (void)map;
     (void)otbm_path;
     (void)warnings;
+    (void)sidecar_override;
+    return false;
+  }
+
+  // Bitmask of OTBM_ATTR_TILE_FLAGS bits owned by this codec (0 if none).
+  [[nodiscard]] virtual uint32_t handledTileFlagMask() const noexcept {
+    return 0u;
+  }
+
+  // Decode trailing bytes following the uint32_t tile flags when
+  // (tile_flags & handledTileFlagMask()) != 0. Advances `offset` over
+  // consumed bytes and appends decoded zone IDs to `out_zone_ids`.
+  // Returns false on truncated/malformed trailing payload.
+  virtual bool readOtbmTileFlagTrailingBytes(
+      uint32_t tile_flags, std::span<const uint8_t> payload, size_t &offset,
+      const Domain::Position &pos, std::vector<uint16_t> &out_zone_ids,
+      std::vector<std::string> &warnings) const {
+    (void)tile_flags;
+    (void)payload;
+    (void)offset;
+    (void)pos;
+    (void)out_zone_ids;
+    (void)warnings;
+    return true;
   }
 
   [[nodiscard]] virtual uint32_t

@@ -255,6 +255,7 @@ void testParallelOverlappingTileAreaDeterminism() {
   }
 
   for (int run = 0; run < 10; ++run) {
+    // Default parity mode (P2-16): LastDuplicateTileWins across TileAreas & parallel workers
     const auto res = OtbmReader::read(mapPath, &store);
     require(res.success && res.map != nullptr,
             ("Parallel overlap read failed: " + res.error).c_str());
@@ -263,13 +264,13 @@ void testParallelOverlappingTileAreaDeterminism() {
     const auto *t_over = m.getTile(Position{50, 50, 7});
     require(t_over && t_over->getItemCount() == 1,
             "Overlapping tile (50,50,7) missing item");
-    require(t_over->getItem(0)->getActionId() == 1000 &&
-                t_over->getItem(0)->getText() == "Area-0",
-            "First-non-empty-wins mismatch on overlapping tile (50,50,7)");
+    require(t_over->getItem(0)->getActionId() == static_cast<uint16_t>(1000 + kAreas - 1) &&
+                t_over->getItem(0)->getText() == ("Area-" + std::to_string(kAreas - 1)),
+            "Last-duplicate-tile-wins mismatch on overlapping tile (50,50,7)");
 
     const auto *t_house = m.getTile(Position{52, 50, 7});
-    require(t_house && t_house->getHouseId() == 100u,
-            "First-non-empty-wins mismatch on overlapping HouseTile (52,50,7)");
+    require(t_house && t_house->getHouseId() == static_cast<uint32_t>(100 + kAreas - 1),
+            "Last-duplicate-tile-wins mismatch on overlapping HouseTile (52,50,7)");
 
     const auto *t_first = m.getTile(Position{53, 50, 7});
     require(t_first && t_first->getItemCount() == 1 &&
@@ -283,9 +284,9 @@ void testParallelOverlappingTileAreaDeterminism() {
 
     const auto *t_mid = m.getTile(Position{55, 50, 7});
     require(t_mid && t_mid->getItemCount() == 1 &&
-                t_mid->getItem(0)->getActionId() == 1010 &&
-                t_mid->getItem(0)->getText() == "MidEarly",
-            "Mid-stream cross-worker first-non-empty-wins mismatch at (55,50,7)");
+                t_mid->getItem(0)->getActionId() == 2020 &&
+                t_mid->getItem(0)->getText() == "MidLate",
+            "Mid-stream cross-worker last-tile-wins mismatch at (55,50,7)");
 
     // Verify shared house_id=500 tile list strictly preserves source-file order
     const auto *h500 = res.map->getHouse(500u);
@@ -301,6 +302,31 @@ void testParallelOverlappingTileAreaDeterminism() {
     require(m.getTile(Position{96, 96, 7}) != nullptr &&
                 m.getTile(Position{96 + 15, 96 + 12, 7}) != nullptr,
             "Skewed huge TileArea filler tiles missing");
+  }
+
+  // Also verify explicit first-non-empty-wins via OtbmReadOptions::rules
+  {
+    MapEditor::IO::OtbmReadOptions firstWinsOpts;
+    firstWinsOpts.client_data = &store;
+    auto rules = MapEditor::Domain::resolveFormatRules(MapEditor::Domain::MapFormatProfile{});
+    rules.stack_quirks &= ~MapEditor::Domain::StackOrderQuirks::LastDuplicateTileWins;
+    firstWinsOpts.rules = rules;
+
+    const auto res = OtbmReader::read(mapPath, firstWinsOpts);
+    require(res.success && res.map != nullptr, "First-wins parallel overlap read failed");
+    const auto *t_over = res.map->getTile(Position{50, 50, 7});
+    require(t_over && t_over->getItemCount() == 1 &&
+                t_over->getItem(0)->getActionId() == 1000 &&
+                t_over->getItem(0)->getText() == "Area-0",
+            "First-non-empty-wins mismatch on overlapping tile (50,50,7)");
+    const auto *t_house = res.map->getTile(Position{52, 50, 7});
+    require(t_house && t_house->getHouseId() == 100u,
+            "First-non-empty-wins mismatch on overlapping HouseTile (52,50,7)");
+    const auto *t_mid = res.map->getTile(Position{55, 50, 7});
+    require(t_mid && t_mid->getItemCount() == 1 &&
+                t_mid->getItem(0)->getActionId() == 1010 &&
+                t_mid->getItem(0)->getText() == "MidEarly",
+            "First-non-empty-wins mismatch at (55,50,7)");
   }
 
   // Verify boundary TileArea counts around the 16-area parallel threshold (0, 15, 16)
@@ -348,8 +374,9 @@ void testParallelOverlappingTileAreaDeterminism() {
     } else {
       const auto *t = res.map->getTile(Position{33, 33, 7});
       require(t && t->getItemCount() == 1 &&
-                  t->getItem(0)->getActionId() == 3000u,
-              "Boundary OTBM first-non-empty-wins mismatch");
+                  t->getItem(0)->getActionId() ==
+                      static_cast<uint16_t>(3000 + area_count - 1),
+              "Boundary OTBM last-duplicate-tile-wins mismatch");
     }
   }
 

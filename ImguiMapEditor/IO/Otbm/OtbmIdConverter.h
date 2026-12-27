@@ -28,6 +28,7 @@ struct OtbmConvertResult {
 
     size_t items_converted = 0;
     size_t items_skipped = 0;
+    size_t ambiguous_client_to_server_count = 0;
 };
 
 /**

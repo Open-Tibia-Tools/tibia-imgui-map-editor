@@ -30,10 +30,11 @@ public:
                              std::vector<std::string> &warnings,
                              std::string &error) const override;
 
-  void writeOtbmHeaderAttrs(NodeFileWriteHandle &writer,
-                            const Domain::ChunkedMap &map,
-                            const std::filesystem::path &otbm_path,
-                            std::vector<std::string> &warnings) const override;
+  bool writeOtbmHeaderAttrs(
+      NodeFileWriteHandle &writer, const Domain::ChunkedMap &map,
+      const std::filesystem::path &otbm_path,
+      std::vector<std::string> &warnings,
+      std::optional<std::string_view> sidecar_override = std::nullopt) const override;
 
   void writeOtbmTileExtension(NodeFileWriteHandle &writer,
                               const Domain::Position &pos,

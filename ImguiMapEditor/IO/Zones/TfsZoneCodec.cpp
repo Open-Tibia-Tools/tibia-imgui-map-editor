@@ -2,7 +2,9 @@
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "IO/NodeFileWriter.h"
+#include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/Otbm/OtbmReader.h"
+#include <cstring>
 
 namespace MapEditor::IO {
 
@@ -22,6 +24,35 @@ ProbeConfidence TfsZoneCodec::probe(const ZoneProbeContext &ctx,
                                     std::string * /*out_sidecar_rel*/) const {
   return ctx.saw_tfs_tile_zones ? ProbeConfidence::ExplicitInOtbm
                                 : ProbeConfidence::None;
+}
+
+uint32_t TfsZoneCodec::handledTileFlagMask() const noexcept {
+  return static_cast<uint32_t>(OtbmTileFlag::ZoneBrush);
+}
+
+bool TfsZoneCodec::readOtbmTileFlagTrailingBytes(
+    uint32_t tile_flags, std::span<const uint8_t> payload, size_t &offset,
+    const Domain::Position &pos, std::vector<uint16_t> &out_zone_ids,
+    std::vector<std::string> &warnings) const {
+  if ((tile_flags & handledTileFlagMask()) == 0u) {
+    return true;
+  }
+  uint16_t zone_id = 0;
+  do {
+    if (sizeof(uint16_t) > payload.size() - offset) {
+      offset = payload.size();
+      OtbmFastDetail::appendOtbmWarning(
+          warnings,
+          "Truncated TFS zone ID list at " + OtbmFastDetail::formatTilePos(pos));
+      return false;
+    }
+    std::memcpy(&zone_id, payload.data() + offset, sizeof(uint16_t));
+    offset += sizeof(uint16_t);
+    if (zone_id != 0u) {
+      out_zone_ids.push_back(zone_id);
+    }
+  } while (zone_id != 0u);
+  return true;
 }
 
 uint32_t

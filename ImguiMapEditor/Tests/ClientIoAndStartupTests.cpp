@@ -167,6 +167,13 @@ void testOtbmIdConverterExtendedV4(const fs::path& dir) {
 
     ChunkedMap map;
     map.createNew(256, 256, 1098, static_cast<uint32_t>(OtbmVersion::V4), 3, 57, "V4 ID test");
+    map.setFormatProfile(MapFormatProfile{
+        .server_family = ServerFamily::Canary,
+        .otbm_version = OtbmVersion::V4,
+        .use_attribute_map = true,
+        .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+        .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
+    });
     Tile* t = map.getOrCreateTile(Position{100, 100, 7});
     t->setGround(std::make_unique<Item>(100));          // inline tile item (<=65535 -> >65535)
     t->addItemDirect(std::make_unique<Item>(300));    // no AttributeMap (<=65535 -> >65535)
@@ -216,6 +223,12 @@ void testOtbmIdConverterExtendedV4(const fs::path& dir) {
 void testOtbmOversizedStringGuards(const fs::path& dir) {
     ChunkedMap map;
     map.createNew(256, 256, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4, std::string(70000, 'D'));
+    {
+        auto profile = map.getFormatProfile();
+        profile.use_attribute_map = false; // Native u16 OTBM_ATTR_DESC (7) path
+        profile.zone_system_id = std::string(ZoneSystems::kCanary);
+        map.setFormatProfile(profile);
+    }
     map.setSpawnFile("s-mon.xml");
     map.setNpcFile("s-npc.xml");
     map.setHouseFile("s-house.xml");
@@ -278,23 +291,16 @@ void testMalformedTileZonePreserved(const fs::path& dir) {
                 (!readRes.map->getZoneStore() ||
                  !readRes.map->getZoneStore()->hasDataAt(Position{100, 100, 7})),
             "Malformed TileZone must not populate zone store");
+    require(!readRes.warnings.empty(), "P1-12: Malformed TileZone must emit a warning");
     const auto* opaque = t->getOpaqueData();
-    require(opaque != nullptr && opaque->opaqueChildNodes.size() == 1,
-            "Malformed TileZone must be preserved in opaqueChildNodes");
-    require(opaque->opaqueChildNodes[0].nodeType == static_cast<uint8_t>(OtbmNode::TileZone) &&
-                opaque->opaqueChildNodes[0].rawBytes.size() == 4,
-            "Preserved TileZone payload mismatch");
+    require(opaque == nullptr || opaque->opaqueChildNodes.empty(),
+            "P1-12: Malformed TileZone must NOT be preserved in opaqueChildNodes");
 
     const fs::path rtPath = dir / "malformed_zone_rt.otbm";
     require(OtbmWriter::write(rtPath, *readRes.map, OtbmVersion::V5).success, "Round-trip write failed");
     const auto rtRes = OtbmReader::read(rtPath);
     require(rtRes.success && rtRes.map != nullptr, "Round-trip read failed");
-    const Tile* rtt = rtRes.map->getTile(Position{100, 100, 7});
-    require(rtt != nullptr && rtt->getOpaqueData() != nullptr &&
-                rtt->getOpaqueData()->opaqueChildNodes.size() == 1,
-            "Malformed TileZone lost on round-trip");
-    require(rtt->getOpaqueData()->opaqueChildNodes[0].rawBytes == opaque->opaqueChildNodes[0].rawBytes,
-            "Malformed TileZone bytes altered on round-trip");
+    require(rtRes.warnings.empty(), "P1-12: Round-tripped map must not re-emit malformed TileZone");
 }
 
 void testForceUseFromDatFlag() {

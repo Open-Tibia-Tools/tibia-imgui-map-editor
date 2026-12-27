@@ -242,6 +242,7 @@ void testMetadataTilePreservationAndOtbmRoundTrip(const TestItems &fx) {
   TestEnv env;
   env.map.createNew(64, 64, 1525, 4, 0, 0);
   env.map.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
       .otbm_version = OtbmVersion::V5,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .zone_system_id = "canary"});

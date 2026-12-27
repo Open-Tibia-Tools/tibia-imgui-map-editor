@@ -10,6 +10,7 @@
 #include "IO/Otbm/OtbmWriter.h"
 #include "OtbmParityRegressionHelpers.h"
 #include "OtbmParitySidecarTests.h"
+#include "OtbmWave2AParityTests.h"
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -78,9 +79,17 @@ void testAttributeMapWireTypesAndV4DualWrite(const fs::path &dir,
   appendDoubleBytes(rateSeq, expectedDouble);
   require(containsSubseq(outBytes, rateSeq), "Writer must emit DOUBLE = 5 (8 bytes)");
 
-  // V4 dual write + overflowing tier=300 / aid=70000 + strip stale serverId + no empty podium AttrMap
+  // Canary V4 (use_attribute_map=true): AttributeMap dual write + overflowing tier=300 / aid=70000
+  // + 2nd-save preservation (P1-08) + strip stale serverId + Canary podium AttributeMap (P0-05)
   ChunkedMap v4;
   v4.createNew(64, 64, 1340, static_cast<uint32_t>(OtbmVersion::V4), 3, 60);
+  v4.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V4,
+      .use_attribute_map = true,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
+  });
   auto *t = v4.getOrCreateTile(Position{5, 5, 7});
   auto dual = std::make_unique<Item>(200);
   dual->setType(store.getItemTypeByServerId(200));
@@ -119,7 +128,9 @@ void testAttributeMapWireTypesAndV4DualWrite(const fs::path &dir,
   const fs::path dualP = dir / "v4_dual.otbm";
   require(OtbmWriter::write(dualP, v4, OtbmVersion::V4, &store).success, "V4 dual write failed");
   const auto dualBytes = readBytes(dualP);
-  require(!containsSubseq(dualBytes, {128, 0, 0}), "Podium-only item must NOT emit empty AttributeMap (128,0,0)");
+  require(!containsSubseq(dualBytes, {128, 0, 0, 0xFF}), "Podium-only item must NOT emit empty AttributeMap (128,0,0,0xFF)");
+  require(containsSubseq(dualBytes, {'P', 'o', 'd', 'i', 'u', 'm', 'V', 'i', 's', 'i', 'b', 'l', 'e'}),
+          "Canary V4 podium must emit PodiumVisible in AttributeMap (128)");
   require(!containsSubseq(dualBytes, {'s', 'e', 'r', 'v', 'e', 'r', 'I', 'd'}),
           "Stale serverId must be stripped when effective server_id <= 0xFFFF");
 
@@ -137,6 +148,18 @@ void testAttributeMapWireTypesAndV4DualWrite(const fs::path &dir,
   require(dPod && dPod->getPodiumData() && dPod->getPodiumData()->look_type == 128 &&
               dPod->getPodiumData()->look_mount == 901,
           "V4 typed PodiumData round-trip mismatch");
+
+  // P1-08: 2nd-save preservation of overflowing aid=70000 / tier=300 (when typed u16/u8 is 0)
+  const fs::path dualP2 = dir / "v4_dual_second_save.otbm";
+  require(OtbmWriter::write(dualP2, *dr.map, OtbmVersion::V4, &store).success,
+          "V4 dual 2nd write failed");
+  const auto dr2 = OtbmReader::read(dualP2, &store);
+  require(dr2.success && dr2.map, "V4 dual 2nd read failed");
+  const Item *dIt2 = dr2.map->getTile(Position{5, 5, 7})->getItem(0);
+  const auto *aidBig2 = std::get_if<int64_t>(dIt2->getGenericAttribute("aid"));
+  const auto *tierBig2 = std::get_if<int64_t>(dIt2->getGenericAttribute("tier"));
+  require(aidBig2 && *aidBig2 == 70000 && tierBig2 && *tierBig2 == 300,
+          "P1-08: 2nd save lost overflowing aid=70000 / tier=300");
 }
 
 void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
@@ -239,10 +262,10 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
               t2->getItem(1)->getOpaqueAttributes().size() == 5,
           "Duration..SleepStart before ActionId lost attributes on round-trip");
   const auto *o2 = t2->getOpaqueData();
-  require(o2 && o2->opaqueChildNodes.size() == 2 &&
+  require(o2 && o2->opaqueChildNodes.size() == 1 &&
               o2->opaqueChildNodes[0].nodeType == 20 && o2->opaqueChildNodes[0].children.size() == 1 &&
-              o2->opaqueChildNodes[1].nodeType == 19 && o2->opaqueChildNodes[1].children.size() == 1,
-          "Recursive OpaqueChildNode trees lost on round-trip");
+              !rr1.warnings.empty(),
+          "P1-12: Recursive OpaqueChildNode 20 must survive while malformed TileZone (19) is dropped");
 }
 
 void testIdConverterFixesAndStoreCollision(const fs::path &dir,
@@ -343,6 +366,10 @@ int main() {
     OtbmParityTest::testWaypointsAndV5EmptyNode(tmp.path, store);
     OtbmParityTest::testUtf8SubdirMixedSpawnAndRollback(tmp.path, store);
     OtbmParityTest::testFramingHeaderMagicCancelAndGzip(tmp.path, store);
+    OtbmParityTest::testW2AStructuralHeadersV6AndRootV1(tmp.path, store);
+    OtbmParityTest::testW2AItemAttrMatrixAndCanaryPodium(tmp.path, store);
+    OtbmParityTest::testW2ATileLayoutZonesAndSidecars(tmp.path, store);
+    OtbmParityTest::testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(tmp.path);
     std::cout << "OtbmParityRegressionTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {
