@@ -368,6 +368,10 @@ set(SERVICES_SOURCES
     Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
+    Services/Map/MapParityRules.cpp
+    Services/Map/MapParityFixer.cpp
+    Services/Map/MapFormatChangeAnalyzer.cpp
+    Services/Map/MapParityValidator.cpp
     Services/Map/SpawnValidatorService.cpp
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
@@ -680,6 +684,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TileFlagOverlay.cpp
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/MissingGroundOverlay.cpp
+    Presentation/Overlays/ParityWarningOverlay.cpp
     Presentation/Overlays/SearchTargetPulseOverlay.cpp
     Presentation/Overlays/TeleportPickOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
@@ -938,6 +943,7 @@ add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS 
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
 add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
+add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp LABELS core services ui)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
 add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)

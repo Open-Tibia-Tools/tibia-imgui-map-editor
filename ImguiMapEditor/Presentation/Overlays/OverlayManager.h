@@ -9,6 +9,7 @@
 
 namespace MapEditor {
 namespace Services {
+class MapParityValidator;
 class TechnicalItemRegistry;
 } // namespace Services
 namespace Rendering {
@@ -28,6 +29,7 @@ class ZoneOverlay;
 namespace MapEditor::Presentation {
 
 class CreatureHudOverlay;
+class ParityWarningOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
 class TeleportPickOverlay;
@@ -70,6 +72,11 @@ public:
     return selection_observer_.getService();
   }
 
+  void setParityValidator(
+      const Services::MapParityValidator *validator) noexcept;
+  [[nodiscard]] const Services::MapParityValidator *
+  getParityValidator() const noexcept;
+
 private:
   void bindSelectionService(Services::Selection::SelectionService *service);
   void setSelectionProvider(const Rendering::ISelectionDataProvider *provider);
@@ -83,6 +90,7 @@ private:
   std::unique_ptr<Rendering::TileFlagOverlay> tile_flag_overlay_;
   std::unique_ptr<Rendering::ZoneOverlay> zone_overlay_;
   std::unique_ptr<Rendering::MissingGroundOverlay> missing_ground_overlay_;
+  std::unique_ptr<ParityWarningOverlay> parity_warning_overlay_;
   std::unique_ptr<CreatureHudOverlay> creature_hud_overlay_;
   std::unique_ptr<SearchTargetPulseOverlay> search_target_pulse_overlay_;
   std::unique_ptr<TeleportPickOverlay> teleport_pick_overlay_;

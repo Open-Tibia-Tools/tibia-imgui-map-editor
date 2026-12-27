@@ -49,7 +49,8 @@ struct ViewSettings {
   bool show_missing_ground = false; // Highlight hidden or structural missing-ground tiles
   bool highlight_items = false;
   bool highlight_locked_doors = true;
-  bool show_invalid_items = false; // Red overlay on items with invalid IDs
+  bool show_invalid_items = false;   // Red overlay on items with invalid IDs
+  bool show_parity_warnings = true;  // Visual Error/Warning markers from MapParityValidator
 
   // === Preview ===
   bool show_ingame_box = false; // 15x11 floating preview window
@@ -78,6 +79,7 @@ struct ViewSettings {
   bool show_brush_settings = true;  // Tool Options dockable window
   bool show_waypoints = true;
   bool show_wall_hooks = false;
+  bool use_wall_hook_fallback = true; // Use walls.xml orientation fallback when DAT lacks hook flags
   bool show_wall_outline =
       false; // Orange blocking ground overlay + yellow wall lines
   bool show_towns = false;
