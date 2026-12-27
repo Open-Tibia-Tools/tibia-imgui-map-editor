@@ -728,9 +728,8 @@ void testViewSettingsAndParityWarningOverlay() {
     require(dl->VtxBuffer.Size > vtx_before, "OverlayManager must render ParityWarningOverlay");
   });
 }
-
 } // namespace
-
+#include "Tests/MapParityValidatorExtraCases.h"
 int main() {
   try {
     testIncrementalChunkCacheAndPurge();
@@ -739,6 +738,7 @@ int main() {
     testFixAllSafeAndHistoryUndoRedo();
     testAnalyzeFormatChangeAndFluidRemapUndoRedo();
     testViewSettingsAndParityWarningOverlay();
+    MapParityValidatorExtraCases::runAll();
     std::cout << "MapParityValidatorTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &e) {

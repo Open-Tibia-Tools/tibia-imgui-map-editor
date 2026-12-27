@@ -206,6 +206,10 @@ void appendHeaderAndMetadataIssues(const Domain::ChunkedMap &map,
                             town.id, town.name, tp.x, tp.y, tp.z));
     }
   }
+  for (const auto &wp : map.getWaypoints()) {
+    MapParityRules::inspectStringConstraints(wp.name, "Waypoint name", rules,
+                                             wp.position, 0u, out_issues);
+  }
 }
 
 void appendZoneIssues(const Domain::ChunkedMap &map,
@@ -665,6 +669,9 @@ ParityFixResult MapParityValidator::fixAllSafe(
     Domain::ChunkedMap &map, const ClientDataService *client_data,
     const Domain::ClientVersion *client,
     Domain::History::HistoryManager *history) {
+  if (cached_map_ != &map) {
+    scan(map, client_data, client);
+  }
   const auto &ver = map.getVersion();
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
       map.getFormatProfile(), client, ver.items_major_version,

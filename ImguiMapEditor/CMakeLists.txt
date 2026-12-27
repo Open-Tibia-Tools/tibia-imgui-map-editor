@@ -470,6 +470,7 @@ set(UI_SOURCES
     UI/Dialogs/Startup/StartupDialog.cpp
     UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
+    UI/Dialogs/MapParityValidatorDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
     UI/Dialogs/SpawnValidatorDialogPanels.cpp
@@ -706,6 +707,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/BrowseTileController.cpp
     Presentation/Dialogs/BrowseFieldController.cpp
     Presentation/Dialogs/MapPropertiesController.cpp
+    Presentation/Dialogs/MapParityValidatorController.cpp
 )
 
 set(BRUSHES_SOURCES
@@ -944,6 +946,7 @@ add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
 add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
 add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp LABELS core services ui)
+add_tme_test(MapParityValidatorUiTests Tests/MapParityValidatorUiTests.cpp LABELS core services ui)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
 add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
