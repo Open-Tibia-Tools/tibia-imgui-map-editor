@@ -25,7 +25,7 @@ enum class OtbmTileItemAction : uint8_t {
 /**
  * Decides how a deserialized OTBM item should be placed onto a tile.
  *
- * Parity contracts (P1-04 & P2-06):
+ * Parity contracts:
  * - First ground (`!tile_has_ground`) is placed in `tile.ground_` even if
  *   `tile_has_items == true` (matching all 7 servers), except standalone void
  *   ground-typed borders (`ChildNode` with `is_border && border_base_ground_id == 0`).
@@ -55,7 +55,7 @@ enum class OtbmTileItemAction : uint8_t {
     return OtbmTileItemAction::InsertIntoTileItems;
   }
 
-  // First ground on the tile (allowed even if non-ground items were parsed first, P2-06).
+  // First ground on the tile (allowed even if non-ground items were parsed first).
   if (!tile_has_ground) {
     if (slot == OtbmItemSlot::TileAttribute) {
       return OtbmTileItemAction::PlaceAsGround;
@@ -74,7 +74,7 @@ enum class OtbmTileItemAction : uint8_t {
     return OtbmTileItemAction::PlaceAsGround;
   }
 
-  // Second ground on an already-grounded tile (P1-04): NEVER insert into tile.items_.
+  // Second ground on an already-grounded tile: NEVER insert into tile.items_.
   if (last_ground_wins_always) {
     return OtbmTileItemAction::ReplaceGround;
   }

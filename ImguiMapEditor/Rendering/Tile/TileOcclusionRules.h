@@ -8,7 +8,7 @@
 
 namespace MapEditor::Rendering {
 
-// Scans all non-zero sprite_ids for maximum pixel dimensions (P2-02: handles
+// Scans all non-zero sprite_ids for maximum pixel dimensions (handles
 // Protobuf appearances mixing 32x32 and 64x64 frames/patterns).
 [[nodiscard]] inline std::pair<uint16_t, uint16_t>
 maxItemSpriteDimensions(const Domain::ItemType &type,

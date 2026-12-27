@@ -78,7 +78,7 @@ int ItemAnimation::getPhaseFromAnimation(
                  static_cast<int64_t>(tile_z) * 7);
   const int64_t tile_offset = is_async ? raw_tile_hash : 0;
 
-  // Sentinel start_frame values (P1-30):
+  // Sentinel start_frame values:
   // - 255 (0xFF / -1): random start phase (DAT / Protobuf randomStartPhase)
   // - 254 (0xFE / -2): synchronized/random max sentinel (Canary oldProtocol / AnimPhaseRandom)
   // Both resolve deterministically from tile position so synchronized items vary

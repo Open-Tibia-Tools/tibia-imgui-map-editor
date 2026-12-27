@@ -20,6 +20,10 @@ class ClientVersion;
 class ItemDefinitionStore;
 } // namespace Domain
 
+namespace IO {
+class ZoneCodecRegistry;
+} // namespace IO
+
 namespace Services {
 class ClientDataService;
 class ClientVersionRegistry;
@@ -89,6 +93,9 @@ public:
   void setCatalogProvider(CatalogProvider provider) {
     catalog_provider_ = std::move(provider);
   }
+  void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs) noexcept {
+    zone_codecs_ = zone_codecs;
+  }
 
   [[nodiscard]] bool open(const OpenContext &ctx);
 
@@ -154,6 +161,7 @@ private:
   WorkspaceIntentLockedProvider workspace_intent_locked_provider_;
   ClientVersionProvider client_version_provider_;
   CatalogProvider catalog_provider_;
+  const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
 };
 
 } // namespace Presentation

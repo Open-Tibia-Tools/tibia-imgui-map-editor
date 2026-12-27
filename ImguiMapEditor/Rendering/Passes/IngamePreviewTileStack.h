@@ -94,11 +94,11 @@ struct PreviewTileStackOutput {
 // Pure, zero-allocation server GetTileDescription stack builder for In-Game
 // Preview:
 // - Enforces MAX_STACKPOS = 10 (ground -> topItems -> creatures -> top downItems),
-//   with Canary's 10th-slot reservation for the local player tile (P0-18).
-// - Enforces zero-allocation 2-pass order == 1 before != 1 (P1-03).
-// - Supports optional TFS 10.98 LifoEqualTopOrderHint (P1-01).
-// - Skips deprecated items (P0-15) and zero-client-id items (P1-28).
-// - Always disables wall_hook_fallback (P1-27).
+//   with Canary's 10th-slot reservation for the local player tile.
+// - Enforces zero-allocation 2-pass order == 1 before != 1.
+// - Supports optional TFS 10.98 LifoEqualTopOrderHint.
+// - Skips deprecated items and zero-client-id items.
+// - Always disables wall_hook_fallback.
 template <typename IsSingleTileFn, typename IsBlockingMultiFn>
 [[nodiscard]] inline PreviewTileStackOutput collectPreviewTileStack(
     const Domain::Tile &tile, const Domain::TileOverrideList *tile_overrides,

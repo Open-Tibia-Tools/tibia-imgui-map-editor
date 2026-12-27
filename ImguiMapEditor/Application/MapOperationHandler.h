@@ -165,6 +165,8 @@ public:
                             Services::SpriteManager *sprite_manager);
   void setClientVersionManager(ClientVersionManager *version_manager);
   void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs);
+  [[nodiscard]] const IO::ZoneCodecRegistry *
+  getZoneCodecRegistry() const noexcept;
 
   // Second map loading with compatibility check
   void handleSecondMapOpen(const std::filesystem::path &path);

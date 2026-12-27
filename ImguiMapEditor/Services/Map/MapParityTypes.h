@@ -30,26 +30,26 @@ paritySeverityLabel(ParitySeverity severity) noexcept {
 }
 
 enum class ParityRuleId : uint16_t {
-  IncompatibleItemAttributes = 0, // P0-03 / P0-05: desc/podium/tier/duration/serverId>65535/generic/opaque lossy on save
-  CanaryAttributeMapUnsafe,       // #59: overflowed aid/uid > 65535 or empty/__world.* custom keys in AttrMap (128)
-  ZeroTileHouse,                  // P0-09: house with 0 live tiles (aborts Houses::loadHousesXML)
-  SpawnTimeBelowMinimum,          // P0-11: spawntime < rules.min_spawn_time_sec (10s TFS / 1s Canary)
-  HouseTileDroppedItem,           // P0-14: movable (TFS/Canary) or bed/trashholder (Canary) dropped on HOUSETILE
-  DeprecatedItem,                 // P0-15: ItemGroup::Deprecated under TFS/SRV (aborts map load)
-  InvalidHeaderItemsVersion,      // P0-17: header items_major/minor or OTBM version rejected by target family
-  TileStackOverflow,              // P0-18: > 10 visible things (ground + items + creature)
-  InvalidItemId,                  // P1-04: unknown/unregistered item ID (type == nullptr) or invalid OTBM item
-  DuplicateGroundItem,            // P1-04: additional ground-typed item placed in Tile::items_
-  OtbmV1Deprecated,               // P1-06: OTBM V1 (raw = 0) deprecation/compatibility warning
-  GzipUnsupportedOnTfs,           // P1-09: compress_gzip == true under TFS/SRV
-  InvalidZoneConfiguration,       // P1-12: reserved "default" zone name, undefined zone ID, or inactive/mismatched zone store
-  DeEquipTransformItem,           // P1-28: item with transformDeEquipTo rewritten on server load
-  ZeroClientIdItem,               // P1-28: item with clientId == 0 hidden under Canary strict rendering
-  FlagOnlyTile,                   // P1-29: tile with flags/zones/house but no ground and no items under Canary
-  EmptySpawnRegion,               // P2-08: spawn radius containing 0 creatures
-  OversizedString,                // P2-10: OTBM string >= 8192 bytes (Canary) or > 65535 bytes (wire limit)
-  UnsafeStringBytes,              // P2-10: raw 0xFD..0xFF bytes in OTBM strings under Canary
-  InvalidTownMetadata,            // P2-10: empty town name or (0,0,0)/invalid temple position
+  IncompatibleItemAttributes = 0, // desc/podium/tier/duration/serverId>65535/generic/opaque lossy on save
+  CanaryAttributeMapUnsafe,       // overflowed aid/uid > 65535 or empty/__world.* custom keys in AttrMap (128)
+  ZeroTileHouse,                  // house with 0 live tiles (aborts Houses::loadHousesXML)
+  SpawnTimeBelowMinimum,          // spawntime < rules.min_spawn_time_sec (10s TFS / 1s Canary)
+  HouseTileDroppedItem,           // movable (TFS/Canary) or bed/trashholder (Canary) dropped on HOUSETILE
+  DeprecatedItem,                 // ItemGroup::Deprecated under TFS/SRV (aborts map load)
+  InvalidHeaderItemsVersion,      // header items_major/minor or OTBM version rejected by target family
+  TileStackOverflow,              // > 10 visible things (ground + items + creature)
+  InvalidItemId,                  // unknown/unregistered item ID (type == nullptr) or invalid OTBM item
+  DuplicateGroundItem,            // additional ground-typed item placed in Tile::items_
+  OtbmV1Deprecated,               // OTBM V1 (raw = 0) deprecation/compatibility warning
+  GzipUnsupportedOnTfs,           // compress_gzip == true under TFS/SRV
+  InvalidZoneConfiguration,       // reserved "default" zone name, undefined zone ID, or inactive/mismatched zone store
+  DeEquipTransformItem,           // item with transformDeEquipTo rewritten on server load
+  ZeroClientIdItem,               // item with clientId == 0 hidden under Canary strict rendering
+  FlagOnlyTile,                   // tile with flags/zones/house but no ground and no items under Canary
+  EmptySpawnRegion,               // spawn radius containing 0 creatures
+  OversizedString,                // OTBM string >= 8192 bytes (Canary) or > 65535 bytes (wire limit)
+  UnsafeStringBytes,              // raw 0xFD..0xFF bytes in OTBM strings under Canary
+  InvalidTownMetadata,            // empty town name or (0,0,0)/invalid temple position
 };
 
 [[nodiscard]] constexpr std::string_view

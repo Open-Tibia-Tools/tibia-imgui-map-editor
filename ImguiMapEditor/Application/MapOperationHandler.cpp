@@ -172,6 +172,11 @@ void MapOperationHandler::setZoneCodecRegistry(
   }
 }
 
+const IO::ZoneCodecRegistry *
+MapOperationHandler::getZoneCodecRegistry() const noexcept {
+  return loading_service_ ? &loading_service_->zoneCodecs() : nullptr;
+}
+
 std::optional<Domain::FluidMapping>
 MapOperationHandler::getDetectedFluidMapping() const noexcept {
   return existing_client_data_

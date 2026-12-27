@@ -25,8 +25,6 @@ class HistoryManager;
 
 namespace MapEditor::Services {
 
-class ClientDataService; // Wave 6 merge hook: remove after w6d merge
-
 /**
  * Incremental server-format parity validator for ChunkedMap.
  *
@@ -67,20 +65,6 @@ public:
 
   [[nodiscard]] uint64_t getCachedMapInstanceId() const noexcept {
     return cached_map_instance_id_;
-  }
-
-  // Wave 6 merge hook: remove after w6d merge (use getCachedMapInstanceId())
-  struct CachedMapIdCompat {
-    uint64_t id = 0;
-    [[nodiscard]] bool operator==(const Domain::ChunkedMap *map) const noexcept {
-      return id == (map ? map->getInstanceId() : 0u);
-    }
-    [[nodiscard]] bool operator!=(const Domain::ChunkedMap *map) const noexcept {
-      return !(*this == map);
-    }
-  };
-  [[nodiscard]] CachedMapIdCompat getCachedMap() const noexcept {
-    return CachedMapIdCompat{cached_map_instance_id_};
   }
 
   [[nodiscard]] size_t getCachedChunkCount() const noexcept {
@@ -138,30 +122,11 @@ public:
       Domain::FluidMapping to_mapping,
       Domain::History::HistoryManager *history = nullptr);
 
-  // Wave 6 merge hook: remove after w6d merge
-  static ParityFixResult remapFluidSubtypes(
-      Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
-      Domain::FluidMapping from_mapping,
-      Domain::FluidMapping to_mapping,
-      Domain::History::HistoryManager *history = nullptr);
-
   // ========== Pre-flight Format Change Analyzer ==========
 
   [[nodiscard]] static FormatChangeAnalysis analyzeFormatChange(
       const Domain::ChunkedMap &map,
       const Domain::ItemDefinitionStore *catalog,
-      const Domain::MapFormatProfile &current_profile,
-      const Domain::MapFormatProfile &proposed_profile,
-      const Domain::ClientVersion *client_version = nullptr,
-      const Domain::MapFormatProfile *workspace_intent = nullptr,
-      uint32_t proposed_items_major = 0,
-      uint32_t proposed_items_minor = 0);
-
-  // Wave 6 merge hook: remove after w6d merge
-  [[nodiscard]] static FormatChangeAnalysis analyzeFormatChange(
-      const Domain::ChunkedMap &map,
-      const ClientDataService *client_data,
       const Domain::MapFormatProfile &current_profile,
       const Domain::MapFormatProfile &proposed_profile,
       const Domain::ClientVersion *client_version = nullptr,

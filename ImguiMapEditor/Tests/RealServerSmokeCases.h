@@ -32,6 +32,7 @@
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -681,7 +682,7 @@ inline void runIfEnvSet() {
               "TME_REAL_SERVER_DIR does not exist: " + *env_dir);
 
   const auto codecs = ZoneCodecRegistry::createDefault();
-  constexpr RealServerSpec kSpecs[] = {
+  constexpr std::array kSpecs = std::to_array<RealServerSpec>({
       {"TFS-8.0", "TFS-1.5-Downgrades-8.0", ItemDataSource::OTB, 800, 2, 7,
        "data/items/items.otb", "data/items/items.xml", "data/world/world.otbm",
        ServerFamily::Tfs, FluidMapping::Tfs, false, false,
@@ -708,7 +709,7 @@ inline void runIfEnvSet() {
        "data-global/world/world.otbm", ServerFamily::Canary,
        FluidMapping::Canary, true, false, SpawnStorageMode::SplitMonsterNpc,
        "canary"},
-  };
+  });
 
   std::cout << "Running empirical real-server verification against: " << *env_dir
             << "\n";

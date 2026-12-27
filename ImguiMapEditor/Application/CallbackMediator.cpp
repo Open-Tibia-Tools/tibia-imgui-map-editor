@@ -535,6 +535,9 @@ void CallbackMediator::wireAll(Context &ctx) {
         [vm = ctx.version_manager]() -> const Domain::ClientVersion * {
           return vm ? vm->getLoadedClientSnapshot() : nullptr;
         });
+    ctx.map_properties_controller->setZoneCodecRegistry(
+        ctx.map_operations ? ctx.map_operations->getZoneCodecRegistry()
+                           : nullptr);
     ctx.map_properties_controller->setSaveConvertedCopyCallback(
         [ops = ctx.map_operations](const Domain::MapFormatProfile &profile,
                                    uint32_t items_major, uint32_t items_minor,

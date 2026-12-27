@@ -60,7 +60,7 @@ struct SpawnIssue {
 
 /**
  * Pure map-service validator matching RME Redux SpawnValidator (7 issue types)
- * with EffectiveFormatRules-driven min_spawn_time_sec (P0-11) and single/bulk
+ * with EffectiveFormatRules-driven min_spawn_time_sec and single/bulk
  * undoable HistoryManager repair/removal operations.
  */
 class SpawnValidatorService {

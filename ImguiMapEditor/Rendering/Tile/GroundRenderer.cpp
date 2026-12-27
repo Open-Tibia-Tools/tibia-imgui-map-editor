@@ -41,7 +41,7 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
   }
 
   // Ground is invalid if missing/unrenderable, malformed OTBM, or deprecated
-  // under active parity rules (P0-15: identical on cached & dynamic paths).
+  // under active parity rules (identical on cached & dynamic paths).
   const bool is_invalid = isItemRenderInvalid(
       ground, item_type,
       item_renderer_.getRenderParityFlags().disallow_deprecated_items);

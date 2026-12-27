@@ -685,14 +685,14 @@ void testMapPropertiesFormatWorkflowAndPreflight() {
           "Save with Remap fluid subtypes updates profile and translates vial subtype");
 
   require(!fluid_doc.undo().empty() &&
-              fluid_map.getTile({5, 5, 7})->getItem(0)->getSubtype() == 2u &&
-              !fluid_doc.undo().empty() &&
+              !fluid_doc.getHistoryManager().canUndo() &&
               fluid_map.getFormatProfile().fluid_mapping == FluidMapping::Tfs &&
+              fluid_map.getTile({5, 5, 7})->getItem(0)->getSubtype() == 2u &&
               !fluid_doc.redo().empty() &&
+              !fluid_doc.getHistoryManager().canRedo() &&
               fluid_map.getFormatProfile().fluid_mapping == FluidMapping::Canary &&
-              !fluid_doc.redo().empty() &&
               fluid_map.getTile({5, 5, 7})->getItem(0)->getSubtype() == expected_canary_blood,
-          "Fluid subtype remap and MapPropertiesSnapshot round-trip cleanly through Undo/Redo");
+          "Single atomic Undo reverts both properties & fluid subtypes and single Redo reapplies both");
 
   // 5. Live client_version_provider_() updates while MapPropertiesDialog stays open
   ChunkedMap live_tfs_map;

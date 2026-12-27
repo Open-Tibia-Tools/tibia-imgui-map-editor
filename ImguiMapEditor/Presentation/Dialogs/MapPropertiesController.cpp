@@ -201,41 +201,27 @@ void MapPropertiesController::commitEdit(const ProcessContext &ctx,
     return;
   }
 
-  bool props_applied = false;
-  Services::ParityFixResult remap_result{};
   const Domain::FluidMapping next_fluid =
       plan.next_format_profile.fluid_mapping;
   const bool should_remap = remap_requested && prev_fluid != next_fluid;
 
-  // Wave 6 merge hook: pass fluid_remap into MapPropertyService::applyMapProperties
-  // After w6c+w6d merge, replace the two calls below with w6c's atomic overload:
-  //   const auto apply_res = MapProps::applyMapProperties(
-  //       *ctx.document, *ctx.history, plan,
-  //       MapProps::MapPropertyApplyOptions{
-  //           .fluid_remap = should_remap
-  //               ? std::optional<MapProps::FluidRemapRequest>{
-  //                     {.catalog = catalog_snap.catalog, .from = prev_fluid, .to = next_fluid}}
-  //               : std::nullopt});
-  if (plan.has_changes) {
-    props_applied =
-        MapProps::applyMapProperties(*ctx.document, *ctx.history, plan);
-  }
-  if (should_remap) {
-    remap_result = Services::MapParityValidator::remapFluidSubtypes(
-        *map, catalog_snap.catalog, prev_fluid, next_fluid,
-        &ctx.history->getHistoryManager());
-    if (remap_result.anyChanged()) {
-      ctx.document->setModified(true);
-      if (!remap_result.affected_positions.empty()) {
-        ctx.document->notifyTilesMutated(remap_result.affected_positions);
-      }
-    }
-  }
+  const Services::Properties::MapPropertyApplyOptions apply_options{
+      .fluid_remap =
+          should_remap
+              ? std::optional<Services::Properties::FluidRemapRequest>{
+                    {.catalog = catalog_snap.catalog,
+                     .from = prev_fluid,
+                     .to = next_fluid}}
+              : std::nullopt,
+      .zone_codecs = zone_codecs_,
+  };
+  const auto apply_result = MapProps::applyMapProperties(
+      *ctx.document, *ctx.history, plan, apply_options);
 
-  if (ctx.show_notifications && (props_applied || remap_result.anyChanged())) {
-    if (remap_result.items_modified > 0u) {
+  if (ctx.show_notifications && apply_result.anyChanged()) {
+    if (apply_result.fluid_items_remapped > 0u) {
       showSuccess(std::format("Map properties updated ({} fluid item(s) remapped).",
-                              remap_result.items_modified),
+                              apply_result.fluid_items_remapped),
                   2500);
     } else {
       showSuccess("Map properties updated!", 2500);

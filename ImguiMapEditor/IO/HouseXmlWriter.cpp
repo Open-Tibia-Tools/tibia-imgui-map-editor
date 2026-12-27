@@ -66,7 +66,7 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
             });
 
   // Single-pass scan over map tiles to compute exact actual tile count per house
-  // (P0-09: servers abort loadHousesXML on 0-tile houses) and walkable fallback size.
+  // (servers abort loadHousesXML on 0-tile houses) and walkable fallback size.
   std::unordered_map<uint32_t, size_t> actual_tile_counts;
   std::unordered_map<uint32_t, size_t> fallback_walkable_sizes;
   if (options.omit_zero_tile_houses || any_empty_tile_list) {

@@ -8,7 +8,6 @@
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
-#include "Services/ClientDataService.h" // Wave 6 merge hook: remove after w6d merge
 #include "Services/Map/MapCleanupService.h"
 #include "Services/Map/MapFormatChangeAnalyzer.h"
 #include "Services/Map/MapParityFixer.h"
@@ -590,15 +589,6 @@ ParityFixResult MapParityValidator::remapFluidSubtypes(
   return MapParityFixer::remapFluidSubtypes(map, catalog, from_mapping, to_mapping, history);
 }
 
-// Wave 6 merge hook: remove after w6d merge
-ParityFixResult MapParityValidator::remapFluidSubtypes(
-    Domain::ChunkedMap &map, const ClientDataService *client_data,
-    Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,
-    Domain::History::HistoryManager *history) {
-  const auto *catalog = client_data ? &client_data->getItemDefinitionStore() : nullptr;
-  return remapFluidSubtypes(map, catalog, from_mapping, to_mapping, history);
-}
-
 FormatChangeAnalysis MapParityValidator::analyzeFormatChange(
     const Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
     const Domain::MapFormatProfile &current_profile,
@@ -609,20 +599,6 @@ FormatChangeAnalysis MapParityValidator::analyzeFormatChange(
   return MapFormatChangeAnalyzer::analyze(
       map, catalog, current_profile, proposed_profile, client_version,
       workspace_intent, proposed_items_major, proposed_items_minor);
-}
-
-// Wave 6 merge hook: remove after w6d merge
-FormatChangeAnalysis MapParityValidator::analyzeFormatChange(
-    const Domain::ChunkedMap &map, const ClientDataService *client_data,
-    const Domain::MapFormatProfile &current_profile,
-    const Domain::MapFormatProfile &proposed_profile,
-    const Domain::ClientVersion *client_version,
-    const Domain::MapFormatProfile *workspace_intent,
-    uint32_t proposed_items_major, uint32_t proposed_items_minor) {
-  const auto *catalog = client_data ? &client_data->getItemDefinitionStore() : nullptr;
-  return analyzeFormatChange(map, catalog, current_profile, proposed_profile,
-                             client_version, workspace_intent,
-                             proposed_items_major, proposed_items_minor);
 }
 
 } // namespace MapEditor::Services
