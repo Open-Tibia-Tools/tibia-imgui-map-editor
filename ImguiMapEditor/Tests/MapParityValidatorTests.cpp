@@ -38,18 +38,14 @@ using namespace MapEditor::Presentation;
 using namespace MapEditor::Services;
 
 void require(bool cond, const std::string &msg) {
-  if (!cond) {
-    throw std::runtime_error(msg);
-  }
+  if (!cond) throw std::runtime_error(msg);
 }
 
 size_t countRule(const ParityScanReport &report, ParityRuleId rule,
                  std::optional<ParitySeverity> sev = std::nullopt) {
   size_t n = 0;
   for (const auto &issue : report.issues) {
-    if (issue.rule == rule && (!sev.has_value() || issue.severity == *sev)) {
-      ++n;
-    }
+    if (issue.rule == rule && (!sev.has_value() || issue.severity == *sev)) ++n;
   }
   return n;
 }
@@ -69,12 +65,8 @@ ItemDefinitionStore buildTestCatalog() {
                  ItemTypeEnum itype = ItemTypeEnum::None,
                  uint16_t deequip = 0) {
     ItemType t;
-    t.server_id = sid;
-    t.client_id = cid;
-    t.group = grp;
-    t.flags = flags;
-    t.item_type = itype;
-    t.transform_de_equip_to = deequip;
+    t.server_id = sid; t.client_id = cid; t.group = grp;
+    t.flags = flags; t.item_type = itype; t.transform_de_equip_to = deequip;
     items.push_back(std::move(t));
   };
   add(100, 100, ItemGroup::Ground);
@@ -142,11 +134,9 @@ void testIncrementalChunkCacheAndPurge() {
   MapFormatProfile prof = resolveDefaultMapFormatProfile(tfs_cv);
   map.setFormatProfile(prof);
 
-  for (int cy = 0; cy < 4; ++cy) {
-    for (int cx = 0; cx < 4; ++cx) {
+  for (int cy = 0; cy < 4; ++cy)
+    for (int cx = 0; cx < 4; ++cx)
       placeGround(map, catalog, Position{cx * 32 + 2, cy * 32 + 2, 7});
-    }
-  }
 
   MapParityValidator validator;
   const ParityScanReport &r1 = validator.scan(map, &catalog, 1u, &tfs_cv);
@@ -202,8 +192,7 @@ void testCanaryParityRulesAndAttributeMapSafety() {
     prof.otbm_version = OtbmVersion::V1;
     map.setFormatProfile(prof);
     auto ver = map.getVersion();
-    ver.items_major_version = 0;
-    ver.items_minor_version = 0;
+    ver.items_major_version = 0; ver.items_minor_version = 0;
     map.setVersion(ver);
 
     // P0-03/P0-05: serverId>65535, desc, podium, tier, duration, generic, opaque
@@ -299,14 +288,32 @@ void testCanaryParityRulesAndAttributeMapSafety() {
     item->setGenericAttribute("uid", int64_t{-1});
     item->setGenericAttribute("", std::string{"bad"});
     item->setGenericAttribute("__world.internal", int64_t{1});
+    item->setGenericAttribute("name", int64_t{42});
+    item->setGenericAttribute("writer", bool{true});
+    item->setGenericAttribute("date", std::string{"not-an-int"});
+    item->setGenericAttribute("subtype", int64_t{70000});
     item->setGenericAttribute("safe_custom", std::string{"ok"});
     t->addItemDirect(std::move(item));
+
+    auto bad_date = std::make_unique<Item>(201);
+    bad_date->setGenericAttribute("date", int64_t{5000000000LL});
+    t->addItemDirect(std::move(bad_date));
+
+    // Stale overridden aid (action_id=100 != 70000&0xFFFF), non-int uid, and valid name/date must NOT trigger
+    auto clean = std::make_unique<Item>(201);
+    clean->setActionId(100);
+    clean->setGenericAttribute("aid", int64_t{70000});
+    clean->setGenericAttribute("uid", std::string{"ignored-by-codec"});
+    clean->setGenericAttribute("name", std::string{"Magic Sword"});
+    clean->setGenericAttribute("date", int64_t{1700000000});
+    t->addItemDirect(std::move(clean));
 
     const ParityScanReport &rep = validator.scan(map, &catalog, 1u, &canary_cv);
     require(countRule(rep, ParityRuleId::IncompatibleItemAttributes) == 0u,
             "Full Canary AttrMap must accept desc, tier, LookTypeEx, safe custom attrs");
-    require(countRule(rep, ParityRuleId::CanaryAttributeMapUnsafe, ParitySeverity::Warning) == 4u,
-            "#59 must warn on overflowed aid/uid, empty key, and __world.* key");
+    require(countRule(rep, ParityRuleId::CanaryAttributeMapUnsafe, ParitySeverity::Error) == 9u &&
+                countRule(rep, ParityRuleId::CanaryAttributeMapUnsafe, ParitySeverity::Warning) == 0u,
+            "#59 must emit Error on emitted overflow aid/uid, empty/__world.*, wrong-type/out-of-i32 name/writer/date, bad subtype");
   }
 }
 
@@ -383,8 +390,7 @@ void testFixAllSafeAndHistoryUndoRedo() {
   prof.compress_gzip = true;
   map.setFormatProfile(prof);
   auto ver = map.getVersion();
-  ver.items_major_version = 2;
-  ver.items_minor_version = 7;
+  ver.items_major_version = 2; ver.items_minor_version = 7;
   map.setVersion(ver);
 
   auto empty_house = std::make_unique<House>(10);
@@ -484,6 +490,40 @@ void testFixAllSafeAndHistoryUndoRedo() {
   const ParityScanReport &after_redo = validator.scan(map, &catalog, 1u, &tfs_cv);
   require(after_redo.error_count == 0u && after_redo.fixable_count == 0u,
           "Post-redo scan must have 0 errors and 0 fixable issues");
+
+  // OTBM V1 with valid items 3.57 on TFS must emit auto-fixable Error -> V3 + Undo restores V1
+  {
+    ChunkedMap v1map;
+    v1map.createNew(32, 32, 1098);
+    MapFormatProfile p = resolveDefaultMapFormatProfile(tfs_cv);
+    p.otbm_version = OtbmVersion::V1;
+    v1map.setFormatProfile(p);
+    auto v = v1map.getVersion();
+    v.otbm_version = toRawOtbmVersion(OtbmVersion::V1);
+    v.items_major_version = 3; v.items_minor_version = 57;
+    v1map.setVersion(v);
+    MapParityValidator v1val;
+    const ParityScanReport v1rep = v1val.scan(v1map, &catalog, 1u, &tfs_cv);
+    require(countRule(v1rep, ParityRuleId::InvalidHeaderItemsVersion, ParitySeverity::Error) == 1u &&
+                countRule(v1rep, ParityRuleId::OtbmV1Deprecated, ParitySeverity::Warning) == 1u,
+            "TFS + V1 + 3.57 must emit InvalidHeaderItemsVersion Error & OtbmV1Deprecated Warning");
+    const EffectiveFormatRules v1rules = resolveFormatRules(v1map.getFormatProfile(), &tfs_cv, 3, 57);
+    HistoryManager v1hist;
+    require(v1val.fixAllSafe(v1map, &catalog, v1rules, v1rep.issues, &v1hist).map_properties_changed &&
+                v1map.getFormatProfile().otbm_version == OtbmVersion::V3 &&
+                v1val.scan(v1map, &catalog, 1u, &tfs_cv).error_count == 0u,
+            "fixAllSafe must upgrade unsupported TFS V1 to V3");
+    require(!v1hist.undo(&v1map, &catalog).empty() &&
+                v1map.getFormatProfile().otbm_version == OtbmVersion::V1,
+            "Undo of V1 upgrade must restore V1");
+    MapFormatProfile srv_p = p;
+    srv_p.server_family = ServerFamily::Srv;
+    v1map.setFormatProfile(srv_p);
+    const ParityScanReport srv_rep = v1val.scan(v1map, &catalog, 1u, nullptr);
+    require(countRule(srv_rep, ParityRuleId::InvalidHeaderItemsVersion) == 0u &&
+                countRule(srv_rep, ParityRuleId::OtbmV1Deprecated, ParitySeverity::Warning) == 1u,
+            "SRV + V1 must emit only OtbmV1Deprecated Warning");
+  }
 }
 
 void testAnalyzeFormatChangeAndFluidRemapUndoRedo() {
@@ -499,8 +539,7 @@ void testAnalyzeFormatChangeAndFluidRemapUndoRedo() {
     cur.use_attribute_map = true;
     map.setFormatProfile(cur);
     auto ver = map.getVersion();
-    ver.items_major_version = 0;
-    ver.items_minor_version = 0;
+    ver.items_major_version = 0; ver.items_minor_version = 0;
     map.setVersion(ver);
 
     Tile *t = placeGround(map, catalog, {5, 5, 7});

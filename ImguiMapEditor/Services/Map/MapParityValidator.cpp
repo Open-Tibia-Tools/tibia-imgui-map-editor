@@ -164,8 +164,7 @@ void appendHeaderAndMetadataIssues(const Domain::ChunkedMap &map,
     emitIssue(out_issues, ParityRuleId::InvalidHeaderItemsVersion,
               ParitySeverity::Error, std::nullopt, 0u, std::move(header_reason),
               true);
-  } else if (profile.otbm_version != Domain::OtbmVersion::V1 &&
-             !rules.validateHeaderItems(ver.items_major_version,
+  } else if (!rules.validateHeaderItems(ver.items_major_version,
                                         ver.items_minor_version,
                                         profile.otbm_version, &header_reason)) {
     emitIssue(out_issues, ParityRuleId::InvalidHeaderItemsVersion,

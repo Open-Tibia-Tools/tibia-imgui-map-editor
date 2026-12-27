@@ -5,8 +5,10 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "Services/Map/MapCleanupService.h"
 #include <format>
+#include <limits>
 #include <variant>
 
 namespace MapEditor::Services::MapParityRules {
@@ -108,47 +110,107 @@ void checkItemIdentityAndCatalog(const Domain::Item &item,
   }
 }
 
+bool isMirroredAttributeMapKey(std::string_view key) noexcept {
+  return key == "serverId" || key == "aid" || key == "uid" || key == "text" ||
+         key == "desc" || key == "tier" || key == "charges";
+}
+
+bool isCanaryStringAttributeMapKey(std::string_view key) noexcept {
+  return key == "name" || key == "article" || key == "plural" ||
+         key == "writer";
+}
+
 void checkCanaryAttributeMapSafety(const Domain::Item &item,
                                    const Domain::Position &pos,
                                    const Domain::EffectiveFormatRules &rules,
                                    std::vector<ParityIssue> &out) {
   const uint32_t sid = item.getServerId();
+
+  // Only flag aid/uid when OtbmItemAttrCodec::resolvePreservedInt32 will
+  // actually emit an out-of-range integer into AttributeMap (128).
+  if (const auto aid = IO::OtbmItemAttrCodec::resolvePreservedInt32(
+          item, "aid", item.getActionId(), 0xFFFF);
+      aid && (*aid < 0 || *aid > 0xFFFF)) {
+    out.push_back(ParityIssue{
+        .rule = ParityRuleId::CanaryAttributeMapUnsafe,
+        .severity = ParitySeverity::Error,
+        .position = pos,
+        .entity_id = sid,
+        .message = std::format(
+            "Item {} AttributeMap 'aid' ({}) is out of 0..65535 range (aborts Canary load).",
+            sid, *aid),
+        .can_auto_fix = false,
+    });
+  }
+  if (const auto uid = IO::OtbmItemAttrCodec::resolvePreservedInt32(
+          item, "uid", item.getUniqueId(), 0xFFFF);
+      uid && (*uid < 0 || *uid > 0xFFFF)) {
+    out.push_back(ParityIssue{
+        .rule = ParityRuleId::CanaryAttributeMapUnsafe,
+        .severity = ParitySeverity::Error,
+        .position = pos,
+        .entity_id = sid,
+        .message = std::format(
+            "Item {} AttributeMap 'uid' ({}) is out of 0..65535 range (aborts Canary load).",
+            sid, *uid),
+        .can_auto_fix = false,
+    });
+  }
+
   for (const auto &[key, val] : item.getGenericAttributes()) {
-    if (key == "aid" || key == "uid") {
-      const auto *v = std::get_if<int64_t>(&val);
-      if (!v || *v < 0 || *v > 0xFFFF) {
+    if (isMirroredAttributeMapKey(key) || hasCustomAttrRuleForKey(rules, key)) {
+      continue;
+    }
+
+    if (key.empty() || key.starts_with("__world.")) {
+      out.push_back(ParityIssue{
+          .rule = ParityRuleId::CanaryAttributeMapUnsafe,
+          .severity = ParitySeverity::Error,
+          .position = pos,
+          .entity_id = sid,
+          .message = std::format(
+              "Item {} AttributeMap has reserved/empty custom key '{}' (aborts Canary load).",
+              sid, key.empty() ? "<empty>" : key),
+          .can_auto_fix = false,
+      });
+    } else if (isCanaryStringAttributeMapKey(key)) {
+      if (!std::holds_alternative<std::string>(val)) {
         out.push_back(ParityIssue{
             .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-            .severity = ParitySeverity::Warning,
+            .severity = ParitySeverity::Error,
             .position = pos,
             .entity_id = sid,
             .message = std::format(
-                "Item {} AttributeMap '{}' is out of 0..65535 range (rejected by Canary loader).",
+                "Item {} AttributeMap '{}' requires a string value (aborts Canary load).",
                 sid, key),
             .can_auto_fix = false,
         });
       }
-    } else if (key.empty() || key.starts_with("__world.")) {
-      out.push_back(ParityIssue{
-          .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-          .severity = ParitySeverity::Warning,
-          .position = pos,
-          .entity_id = sid,
-          .message = std::format(
-              "Item {} AttributeMap has reserved/empty custom key '{}' (rejected by Canary loader).",
-              sid, key.empty() ? "<empty>" : key),
-          .can_auto_fix = false,
-      });
+    } else if (key == "date") {
+      const auto *v = std::get_if<int64_t>(&val);
+      if (!v || *v < std::numeric_limits<int32_t>::min() ||
+          *v > std::numeric_limits<int32_t>::max()) {
+        out.push_back(ParityIssue{
+            .rule = ParityRuleId::CanaryAttributeMapUnsafe,
+            .severity = ParitySeverity::Error,
+            .position = pos,
+            .entity_id = sid,
+            .message = std::format(
+                "Item {} AttributeMap 'date' requires a 32-bit integer value (aborts Canary load).",
+                sid),
+            .can_auto_fix = false,
+        });
+      }
     } else if (key == "subtype") {
       const auto *v = std::get_if<int64_t>(&val);
       if (!v || *v < 0 || *v > 0xFFFF) {
         out.push_back(ParityIssue{
             .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-            .severity = ParitySeverity::Warning,
+            .severity = ParitySeverity::Error,
             .position = pos,
             .entity_id = sid,
             .message = std::format(
-                "Item {} AttributeMap 'subtype' is out of 0..65535 range (rejected by Canary loader).",
+                "Item {} AttributeMap 'subtype' is out of 0..65535 range (aborts Canary load).",
                 sid),
             .can_auto_fix = false,
         });
