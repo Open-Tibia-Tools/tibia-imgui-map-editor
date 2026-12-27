@@ -229,6 +229,8 @@ bool PixelPerfectHitTester::hitTestItem(
   params.origin_x = 0.0f;
   params.origin_y = 0.0f;
   params.scale = 1.0f;
+  params.fluid_mapping =
+      ctx_.fluid_mapping.value_or(Domain::FluidMapping::Tfs);
 
   Rendering::computeItemPartRects(*item_type, params, dims_, scratch_parts_);
   const int radius = item_type->isFluidContainer() ? kFluidChebyshevRadius
@@ -282,6 +284,8 @@ bool PixelPerfectHitTester::hitTestCreature(
   params.origin_x = 0.0f;
   params.origin_y = 0.0f;
   params.scale = 1.0f;
+  params.fluid_mapping =
+      ctx_.fluid_mapping.value_or(Domain::FluidMapping::Tfs);
 
   const bool has_parts = Rendering::computeCreaturePartRects(
       *creature, params, client_data_, dims_, scratch_parts_);
@@ -331,12 +335,15 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
 
   const auto &items = tile->getItems();
 
+  const bool allow_wall_fallback =
+      !ctx_.view_settings || ctx_.view_settings->use_wall_hook_fallback;
   Rendering::ResolvedTileHooks hooks;
   const Domain::Item *ground = tile->hasGround() ? tile->getGround() : nullptr;
   const Domain::ItemType *ground_type = resolveItemType(ground);
   bool ground_in_stage_d = false;
   if (ground) {
-    hooks.accumulate(ground_type, ground->getServerId(), client_data_);
+    hooks.accumulate(ground_type, ground->getServerId(), client_data_,
+                     allow_wall_fallback);
   }
   if (ground_type) {
     if (isBlockingMultiTileCommon(ground_type)) {
@@ -350,7 +357,8 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       continue;
     }
     const Domain::ItemType *type = resolveItemType(item);
-    hooks.accumulate(type, item->getServerId(), client_data_);
+    hooks.accumulate(type, item->getServerId(), client_data_,
+                     allow_wall_fallback);
     if (type && type->isOnTop()) {
       on_top_.push_back({item, type, idx, 0.0f, false});
     } else if (type && type->isOnBottom()) {
@@ -359,7 +367,7 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       raw_common_.push_back({item, type, idx});
     }
   }
-  hooks.finalize();
+  hooks.finalize(allow_wall_fallback);
   hook_south = hooks.hook_south;
   hook_east = hooks.hook_east;
 

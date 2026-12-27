@@ -68,6 +68,13 @@ void MapPanel::setTechnicalItemRegistry(
   }
 }
 
+void MapPanel::setParityValidator(
+    const Services::MapParityValidator *validator) noexcept {
+  if (overlay_host_) {
+    overlay_host_->setParityValidator(validator);
+  }
+}
+
 void MapPanel::setShaderDirectory(std::filesystem::path shader_directory) {
   if (overlay_host_) {
     overlay_host_->setShaderDirectory(std::move(shader_directory));

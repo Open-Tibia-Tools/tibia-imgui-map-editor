@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 
@@ -24,6 +25,7 @@ struct RasterizedItemSprite {
 struct ItemRasterizeOptions {
     uint32_t frame = 0;
     std::optional<uint16_t> subtype = std::nullopt;
+    Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
     bool crop_empty_cells = false;
     bool use_uncached_sprite_reads = true;
 };

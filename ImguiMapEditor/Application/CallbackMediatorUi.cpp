@@ -1,6 +1,7 @@
 #include "CallbackMediator.h"
 
 #include "AppStateManager.h"
+#include "Application/DialogContainer.h"
 #include "ClientVersionManager.h"
 #include "Controllers/HotkeyController.h"
 #include "MapOperationHandler.h"
@@ -33,6 +34,9 @@ namespace MapEditor {
 
 void createInstantUnnamedMap(const CallbackMediator::Context &ctx);
 void openExportMinimapDialog(const CallbackMediator::Context &ctx);
+void openMapPropertiesDialog(const CallbackMediator::Context &ctx);
+void bindParityValidatorSession(const CallbackMediator::Context &ctx,
+                                AppLogic::EditorSession *session);
 
 namespace {
 
@@ -92,23 +96,20 @@ void wireMapMenuCallbacks(const CallbackMediator::Context &ctx) {
     }
   });
 
-  ctx.menu_bar->setMapPropertiesCallback([ctx]() {
-    auto *session = ctx.tab_manager->getActiveSession();
-    if (session && session->getMap() && ctx.map_properties_controller) {
-      (void)ctx.map_properties_controller->open({
-          .dialog = ctx.map_properties,
-          .map = session->getMap(),
-          .versions = ctx.versions,
-          .session_id = session->getID(),
-      });
-    }
-  });
+  ctx.menu_bar->setMapPropertiesCallback(
+      [ctx]() { openMapPropertiesDialog(ctx); });
 
   ctx.menu_bar->setValidateSpawnsCallback([ctx]() {
     auto *session =
         ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
     if (session && session->getMap() && ctx.spawn_validator) {
       ctx.spawn_validator->open(true);
+    }
+  });
+
+  ctx.menu_bar->setParityValidatorCallback([ctx]() {
+    if (ctx.dialogs) {
+      ctx.dialogs->map_parity_validator_controller.open();
     }
   });
 
@@ -204,6 +205,20 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
         if (ctx.on_notification) {
           ctx.on_notification(static_cast<int>(type), message);
         }
+      });
+
+  ctx.map_operations->setPreSaveGateCallback(
+      [ctx](AppLogic::EditorSession &session,
+            std::function<void()> on_proceed_save) {
+        if (!ctx.dialogs) {
+          if (on_proceed_save) {
+            on_proceed_save();
+          }
+          return;
+        }
+        bindParityValidatorSession(ctx, &session);
+        (void)ctx.dialogs->map_parity_validator_controller
+            .requestSaveWithParityGate(std::move(on_proceed_save));
       });
 }
 

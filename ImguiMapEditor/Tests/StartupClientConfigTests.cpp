@@ -439,10 +439,63 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
                 peeked.zone_file == "synth-zones.xml" &&
                 peeked.house_file == "synth-house.xml",
             "peekSelectedMapInfo sidecar filenames mismatch");
+    require(peeked.server_family.has_value() &&
+                *peeked.server_family == ServerFamily::Canary,
+            "peekSelectedMapInfo must populate server_family=Canary");
+    require(peeked.use_attribute_map.has_value() && !(*peeked.use_attribute_map),
+            "GZIP Crystal-style V5 without attr 128 must set use_attribute_map=false");
+    require(peeked.spawn_mode.has_value() &&
+                *peeked.spawn_mode == SpawnStorageMode::SplitMonsterNpc,
+            "peekSelectedMapInfo must populate spawn_mode=SplitMonsterNpc");
+    require(peeked.zone_system_id == ZoneSystems::kCanary,
+            "peekSelectedMapInfo must populate zone_system_id=canary");
+    require(peeked.format_summary == "Canary | OTBM v5 | GZIP | Split Spawns",
+            "peekSelectedMapInfo format_summary mismatch: " + peeked.format_summary);
     require(SelectedMapPanel::formatSummary(peeked) ==
                 "Canary | OTBM v5 | GZIP | Split Spawns",
             "SelectedMapPanel::formatSummary mismatch: " +
                 SelectedMapPanel::formatSummary(peeked));
+
+    // P0-08: TFS OTBM v3 with <spawns> sidecar + stray -npc.xml/-zones.xml must
+    // stay TFS / Unified / no zones in StartupController::peekSelectedMapInfo
+    const fs::path tfsDir = tmp / "tfs_stray_sidecars";
+    fs::create_directories(tfsDir);
+    ChunkedMap tfsMap;
+    tfsMap.createNew(128, 128, 1098, 2, 3, 57);
+    tfsMap.setSpawnFile("tfs_map-spawn.xml");
+    {
+        std::ofstream sp(tfsDir / "tfs_map-spawn.xml");
+        sp << "<spawns></spawns>\n";
+        std::ofstream strayNpc(tfsDir / "tfs_map-npc.xml");
+        strayNpc << "<npcs></npcs>\n";
+        std::ofstream strayZones(tfsDir / "tfs_map-zones.xml");
+        strayZones << "<zones></zones>\n";
+    }
+    const fs::path tfsPath = tfsDir / "tfs_map.otbm";
+    require(OtbmWriter::write(tfsPath, tfsMap, OtbmVersion::V3).success,
+            "Failed to write TFS test map");
+    const SelectedMapInfo tfsPeek = StartupController::peekSelectedMapInfo(tfsPath, registry);
+    require(tfsPeek.valid && tfsPeek.server_family == ServerFamily::Tfs &&
+                tfsPeek.spawn_mode == SpawnStorageMode::Unified &&
+                tfsPeek.zone_system_id.empty() &&
+                tfsPeek.use_attribute_map == false,
+            "P0-08: TFS map with stray Canary files must remain TFS/Unified/no-zones");
+
+    // SEC directory must populate Srv 3-axis summary fields
+    const fs::path secDir = tmp / "sec_sample";
+    fs::create_directories(secDir);
+    const SelectedMapInfo secPeek = StartupController::peekSelectedMapInfo(secDir, registry);
+    require(secPeek.valid && secPeek.is_sec &&
+                secPeek.server_family == ServerFamily::Srv &&
+                secPeek.format_summary == "SRV | SEC",
+            "SEC peekSelectedMapInfo 3-axis fields mismatch");
+
+    // Verify StartupDialog::setDetectedFluidMapping propagates into NewMapDialog state
+    NewMapDialog nmd;
+    nmd.setDetectedFluidMapping(FluidMapping::Canary);
+    nmd.show();
+    require(nmd.getState().detected_fluid_mapping == FluidMapping::Canary,
+            "NewMapDialog::show() must propagate detected_fluid_mapping to NewMapPanel::State");
 
     // Verify StartupDialog::canLoadNow() gating
     StartupDialog dlg;

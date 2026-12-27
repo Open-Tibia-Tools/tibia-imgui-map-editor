@@ -1,6 +1,8 @@
 #pragma once
+#include "Domain/FluidColorMap.h"
 #include "UI/Panels/NewMapPanel.h"
 #include <functional>
+#include <optional>
 
 namespace MapEditor {
 namespace UI {
@@ -39,11 +41,16 @@ public:
   void setOnConfirm(OnConfirmCallback callback) {
     on_confirm_ = std::move(callback);
   }
+  void setDetectedFluidMapping(
+      std::optional<Domain::FluidMapping> mapping) noexcept {
+    detected_fluid_mapping_ = mapping;
+  }
 
 private:
   bool visible_ = false;
   NewMapPanel panel_;
   NewMapPanel::State state_;
+  std::optional<Domain::FluidMapping> detected_fluid_mapping_;
   OnConfirmCallback on_confirm_;
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Config.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Outfit.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
@@ -32,6 +33,7 @@ struct OutfitRenderParams {
   bool animate_items = false;
   int64_t item_elapsed_ms = 0;
   std::optional<Domain::Position> world_pos;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
 };
 
 struct MountedDrawOrigins {

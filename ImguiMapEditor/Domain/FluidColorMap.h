@@ -90,10 +90,8 @@ struct FluidXmlEntry {
 };
 
 // Maps server fluid type IDs to client sprite pattern color indices (0..7).
-// Temporary default = FluidMapping::Tfs keeps existing callers compiling until Wave 4.
 [[nodiscard]] constexpr uint8_t serverFluidToSpritePattern(
-    uint16_t server_fluid,
-    FluidMapping mapping = FluidMapping::Tfs) noexcept {
+    uint16_t server_fluid, FluidMapping mapping) noexcept {
   switch (mapping) {
   case FluidMapping::Tfs: {
     switch (server_fluid) {
@@ -193,7 +191,7 @@ struct FluidXmlEntry {
 // Classic 8-pattern (4x2) sheets fall back cleanly to 0..7 color groups.
 [[nodiscard]] constexpr uint8_t serverFluidToSpritePatternForSlots(
     uint16_t server_fluid, uint16_t pattern_slot_count,
-    FluidMapping mapping = FluidMapping::Tfs) noexcept {
+    FluidMapping mapping) noexcept {
   if (pattern_slot_count >= 11u) {
     if (mapping == FluidMapping::Canary) {
       const uint16_t wrapped =
@@ -304,7 +302,7 @@ inline constexpr std::array<FluidTypeInfo, 12> kSrvValidFluidTypes = {{
 }};
 
 [[nodiscard]] constexpr std::span<const FluidTypeInfo>
-validFluidTypesForMapping(FluidMapping mapping = FluidMapping::Tfs) noexcept {
+validFluidTypesForMapping(FluidMapping mapping) noexcept {
   switch (mapping) {
   case FluidMapping::Tfs:
     return kValidFluidTypes;
@@ -317,8 +315,7 @@ validFluidTypesForMapping(FluidMapping mapping = FluidMapping::Tfs) noexcept {
 }
 
 [[nodiscard]] constexpr std::string_view
-fluidIdToName(uint16_t fluid_id,
-              FluidMapping mapping = FluidMapping::Tfs) noexcept {
+fluidIdToName(uint16_t fluid_id, FluidMapping mapping) noexcept {
   if (fluid_id == LIQUID_NONE) {
     return "None";
   }

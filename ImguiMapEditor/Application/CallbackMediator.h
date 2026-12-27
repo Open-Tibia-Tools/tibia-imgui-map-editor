@@ -251,7 +251,12 @@ private:
               ctx.unsaved_modal->setSaveCallback(
                   [ctx, perform_close]() {
                       ctx.map_operations->handleSaveMap();
-                      perform_close();
+                      auto *cur = ctx.tab_manager
+                                      ? ctx.tab_manager->getActiveSession()
+                                      : nullptr;
+                      if (!cur || !cur->isModified()) {
+                          perform_close();
+                      }
                   });
               ctx.unsaved_modal->setDiscardCallback(perform_close);
               ctx.unsaved_modal->show(session->getDisplayName());

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/FluidColorMap.h"
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -38,7 +39,8 @@ struct FittedRect {
 Rendering::Texture *
 GetItemPreview(Services::SpriteManager &spriteManager,
                const Domain::ItemType *itemType,
-               std::optional<uint16_t> subtype = std::nullopt, int frame = 0);
+               std::optional<uint16_t> subtype = std::nullopt, int frame = 0,
+               std::optional<Domain::FluidMapping> fluid_mapping = std::nullopt);
 
 // Result struct for creature preview to include recommended size
 struct CreaturePreviewResult {

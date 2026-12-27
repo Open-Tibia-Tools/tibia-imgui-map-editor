@@ -93,6 +93,7 @@ public:
     void setBorderizeMapCallback(ActionCallback cb) { on_borderize_map_ = std::move(cb); }
     void setRandomizeMapCallback(ActionCallback cb) { on_randomize_map_ = std::move(cb); }
     void setValidateSpawnsCallback(ActionCallback cb) { on_validate_spawns_ = std::move(cb); }
+    void setParityValidatorCallback(ActionCallback cb) { on_parity_validator_ = std::move(cb); }
     void setConvertToServerIdCallback(ActionCallback cb) { on_convert_to_server_id_ = std::move(cb); }
     void setConvertToClientIdCallback(ActionCallback cb) { on_convert_to_client_id_ = std::move(cb); }
 
@@ -212,6 +213,7 @@ private:
     ActionCallback on_borderize_map_;
     ActionCallback on_randomize_map_;
     ActionCallback on_validate_spawns_;
+    ActionCallback on_parity_validator_;
     ActionCallback on_convert_to_server_id_;
     ActionCallback on_convert_to_client_id_;
 

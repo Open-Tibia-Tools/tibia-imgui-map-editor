@@ -1,7 +1,10 @@
 #include "StartupController.h"
+#include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
+#include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <chrono>
@@ -26,9 +29,9 @@ std::tm toLocalTime(std::time_t value) {
   return localTime;
 }
 
-bool isOtbmV5ProtobufItems(uint32_t otbm_version, uint32_t items_major,
-                           uint32_t items_minor) noexcept {
-  return otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5) &&
+bool isOtbmV5OrV6ProtobufItems(uint32_t otbm_version, uint32_t items_major,
+                               uint32_t items_minor) noexcept {
+  return otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5) &&
          ((items_major == 0u && items_minor == 0u) ||
           (items_major == 4u && items_minor == 4u));
 }
@@ -259,14 +262,16 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   map_info.height = ver.height;
 
   const uint32_t client_version_id = ver.client_version_minor;
-  if (auto *client_ver =
-          registry.findBestMatch(client_version_id, ver.client_version_major)) {
-    map_info.client_version = client_ver->getVersion();
-  } else if (isOtbmV5ProtobufItems(ver.otbm_version, ver.client_version_major,
-                                   ver.client_version_minor)) {
-    const auto *proto = findBestProtobufClient(
+  const Domain::ClientVersion *matched_client =
+      registry.findBestMatch(client_version_id, ver.client_version_major);
+  if (!matched_client &&
+      isOtbmV5OrV6ProtobufItems(ver.otbm_version, ver.client_version_major,
+                                ver.client_version_minor)) {
+    matched_client = findBestProtobufClient(
         registry, Services::StoragePaths::getBundledDataDir());
-    map_info.client_version = proto ? proto->getVersion() : 0;
+  }
+  if (matched_client) {
+    map_info.client_version = matched_client->getVersion();
   } else if (client_version_id >= 700) {
     map_info.client_version = client_version_id;
   } else {
@@ -289,6 +294,22 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   map_info.items_major_version = ver.client_version_major;
   map_info.items_minor_version = ver.client_version_minor;
   map_info.is_sec = false;
+
+  // Populate 3-axis MapFormatProfile summary from MapFormatDetector
+  IO::FormatDetectionInput det_in;
+  det_in.otbm_path = path;
+  det_in.header = otbm_result;
+  if (matched_client) {
+    det_in.client_data_source = matched_client->getDataSource();
+  }
+  const auto zone_codecs = IO::ZoneCodecRegistry::createDefault();
+  const auto detected = IO::MapFormatDetector::detect(det_in, zone_codecs);
+  map_info.server_family = detected.server_family;
+  map_info.use_attribute_map = detected.use_attribute_map;
+  map_info.spawn_mode = detected.spawn_mode;
+  map_info.zone_system_id = detected.zone_system_id;
+  map_info.format_summary = UI::MapFormatOptionsWidget::formatConciseSummary(
+      detected.toProfile(), /*is_sec=*/false);
   return map_info;
 }
 
@@ -308,6 +329,11 @@ UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
     info.description = ".SEC map file folder.";
     info.is_sec = true;
     info.valid = true;
+    info.server_family = Domain::ServerFamily::Srv;
+    info.use_attribute_map = false;
+    info.spawn_mode = Domain::SpawnStorageMode::Unified;
+    info.format_summary = UI::MapFormatOptionsWidget::formatConciseSummary(
+        info.resolveFormatProfile(), /*is_sec=*/true);
     return info;
   }
   return buildSelectedMapInfo(path, IO::OtbmReader::readHeader(path), registry);
@@ -379,8 +405,9 @@ void StartupController::handleClientAutoMatch(
 
   const bool is_v5_proto =
       map_info.valid && !is_sec &&
-      isOtbmV5ProtobufItems(map_info.otbm_version, map_info.items_major_version,
-                            map_info.items_minor_version);
+      isOtbmV5OrV6ProtobufItems(map_info.otbm_version,
+                                map_info.items_major_version,
+                                map_info.items_minor_version);
 
   if (map_info.valid && !is_sec &&
       (map_info.items_minor_version > 0 || map_info.items_major_version > 0)) {

@@ -62,6 +62,8 @@ public:
   enum class NotificationType { Success, Error, Info, Warning };
   using NotificationCallback =
       std::function<void(NotificationType type, const std::string &message)>;
+  using PreSaveGateCallback =
+      std::function<void(EditorSession &, std::function<void()> on_proceed_save)>;
 
   MapOperationHandler(Services::ConfigService &config,
                        Services::ClientVersionRegistry &versions,
@@ -128,6 +130,11 @@ public:
   void setNotificationCallback(NotificationCallback callback) {
     on_notification_ = std::move(callback);
   }
+  void setPreSaveGateCallback(PreSaveGateCallback callback) {
+    pre_save_gate_ = std::move(callback);
+  }
+  [[nodiscard]] std::optional<Domain::FluidMapping>
+  getDetectedFluidMapping() const noexcept;
 
   const std::filesystem::path &getPendingMapPath() const {
     return pending_map_path_;
@@ -166,6 +173,9 @@ private:
   void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
                        bool ignore_signatures = false);
   void transferNewResources(MapLoadingResult result);
+  void requestGuardedSave(EditorSession &session,
+                          const std::filesystem::path &save_path,
+                          bool is_save_as);
   void performSave(EditorSession &session,
                    const std::filesystem::path &save_path, bool is_save_as);
   void notify(NotificationType type, const std::string &message);
@@ -227,6 +237,7 @@ private:
   MapLoadedCallback on_map_loaded_;
   MapSavedCallback on_map_saved_;
   NotificationCallback on_notification_;
+  PreSaveGateCallback pre_save_gate_;
 };
 
 } // namespace AppLogic

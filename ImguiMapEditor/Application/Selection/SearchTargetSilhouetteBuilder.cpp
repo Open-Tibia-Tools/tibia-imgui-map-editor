@@ -376,6 +376,9 @@ void SearchTargetSilhouetteBuilder::build(
   pick_ctx.map_mutation_epoch = req.map_mutation_epoch;
   pick_ctx.extract_cpu_segments = req.extract_cpu_segments;
   pick_ctx.build_hover_hatch = req.build_hatch;
+  if (req.map) {
+    pick_ctx.fluid_mapping = req.map->getFormatProfile().fluid_mapping;
+  }
 
   // Decode only the target entity's 1-16 sprites on CPU before rasterization so
   // cold jumps produce an exact silhouette on Frame 1 with zero square flash.

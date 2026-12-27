@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/FluidColorMap.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
@@ -7,6 +8,7 @@
 #include "Application/MapOperationHandler.h"
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -84,6 +86,10 @@ public:
   void setClientConfigCallback(std::function<void()> callback) {
     on_open_client_config_ = std::move(callback);
   }
+  void setDetectedFluidMappingProvider(
+      std::function<std::optional<Domain::FluidMapping>()> provider) {
+    detected_fluid_mapping_provider_ = std::move(provider);
+  }
 
   [[nodiscard]] static UI::SelectedMapInfo
   buildSelectedMapInfo(const std::filesystem::path &path,
@@ -136,6 +142,8 @@ private:
   // === Callbacks ===
   std::function<void()> on_open_preferences_;
   std::function<void()> on_open_client_config_;
+  std::function<std::optional<Domain::FluidMapping>()>
+      detected_fluid_mapping_provider_;
 };
 
 } // namespace AppLogic

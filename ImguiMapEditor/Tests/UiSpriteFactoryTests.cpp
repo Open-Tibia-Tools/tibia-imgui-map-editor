@@ -8,6 +8,7 @@
 #include "IO/SprReader.h"
 #include "Rendering/Sprites/SpriteFrameCache.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
+#include "Rendering/Tile/SpriteGeometry.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
@@ -87,12 +88,24 @@ private:
 };
 
 void testFluidAndPatterns() {
-  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_NONE) == 0, "NONE->0");
-  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_WATER) == 1, "WATER->1");
-  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_BLOOD) == 2, "BLOOD->2");
-  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_BEER) == 3, "BEER->3");
-  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_SLIME) == 4, "SLIME->4");
-  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_MANAFLUID) == 7, "MANA->7");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_NONE,
+                                             Domain::FluidMapping::Tfs) == 0,
+          "NONE->0");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_WATER,
+                                             Domain::FluidMapping::Tfs) == 1,
+          "WATER->1");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_BLOOD,
+                                             Domain::FluidMapping::Tfs) == 2,
+          "BLOOD->2");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_BEER,
+                                             Domain::FluidMapping::Tfs) == 3,
+          "BEER->3");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_SLIME,
+                                             Domain::FluidMapping::Tfs) == 4,
+          "SLIME->4");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_MANAFLUID,
+                                             Domain::FluidMapping::Tfs) == 7,
+          "MANA->7");
 
   Domain::ItemType hang;
   hang.flags = Domain::ItemFlag::IsHangable;
@@ -102,7 +115,10 @@ void testFluidAndPatterns() {
   require(Utils::calculateMapPattern(hang, hctx).x == 2, "Hangable east hook");
   hang.pattern_x = 2; // east hook (2) >= pat_x -> clamp to 0
   require(Utils::calculateMapPattern(hang, hctx).x == 0, "Hangable clamp");
-  require(Utils::calculateUiPattern(hang).x == 1, "UI hangable default px=1");
+  require(Utils::calculateUiPattern(hang, std::nullopt,
+                                    Domain::FluidMapping::Tfs)
+                  .x == 1,
+          "UI hangable default px=1");
 
   Domain::ItemType fluid;
   fluid.group = Domain::ItemGroup::Fluid;
@@ -113,7 +129,8 @@ void testFluidAndPatterns() {
   fctx.subtype = Domain::LIQUID_MANAFLUID; // idx 7 -> (3, 1)
   auto fp = Utils::calculateMapPattern(fluid, fctx);
   require(fp.x == 3 && fp.y == 1 && fp.z == 0, "Fluid mana map pattern");
-  auto ui_fp = Utils::calculateUiPattern(fluid); // default WATER -> idx 1 -> (1,0)
+  auto ui_fp = Utils::calculateUiPattern(
+      fluid, std::nullopt, Domain::FluidMapping::Tfs); // default WATER -> idx 1 -> (1,0)
   require(ui_fp.x == 1 && ui_fp.y == 0, "Fluid UI default water");
 
   // P0-07: Canary 4x3 (12-pattern) fluid sheet slots: 8=Ink, 9=Chocolate, 10=Candy, 11=blank
@@ -163,7 +180,8 @@ void testFluidAndPatterns() {
   sctx.subtype = 50; // idx 7 -> (3, 1)
   auto sp = Utils::calculateMapPattern(stack, sctx);
   require(sp.x == 3 && sp.y == 1, "Stackable 50 map pattern");
-  auto ui_sp = Utils::calculateUiPattern(stack); // representative idx 2 -> (2, 0)
+  auto ui_sp = Utils::calculateUiPattern(
+      stack, std::nullopt, Domain::FluidMapping::Tfs); // representative idx 2 -> (2, 0)
   require(ui_sp.x == 2 && ui_sp.y == 0, "Stackable UI representative");
 
   Domain::ItemType ground;
@@ -474,6 +492,64 @@ void testRasterizerSprSeamsAndStoragePaths() {
   const auto fb = Utils::rasterizeItemSprite(hang, src);
   require(fb.has_value() && fb->valid() && fb->rgba[0] == 200u && fb->rgba[3] == 255u,
           "ItemSpriteRasterizer must fall back to (0,0) when UI pattern is empty");
+
+  // Wave 4-D: Strict FluidMapping propagation in UiSpriteFactory, ItemSpriteRasterizer, SpriteGeometry
+  auto makeColorSprite = [](uint8_t r, uint8_t g, uint8_t b) {
+    IO::DecodedSprite s;
+    s.width = 32;
+    s.height = 32;
+    s.rgba_data.assign(32u * 32u * 4u, 0u);
+    for (size_t i = 0; i < s.rgba_data.size(); i += 4u) {
+      s.rgba_data[i] = r;
+      s.rgba_data[i + 1u] = g;
+      s.rgba_data[i + 2u] = b;
+      s.rgba_data[i + 3u] = 255u;
+    }
+    return s;
+  };
+  src.sprites[10] = makeColorSprite(220u, 20u, 20u);  // pattern 2 = Blood (red)
+  src.sprites[11] = makeColorSprite(150u, 30u, 220u); // pattern 7 = Wine (purple)
+  Domain::ItemType dialect_fluid;
+  dialect_fluid.server_id = 2006;
+  dialect_fluid.group = Domain::ItemGroup::Fluid;
+  dialect_fluid.pattern_x = 4;
+  dialect_fluid.pattern_y = 2;
+  dialect_fluid.sprite_ids = {1, 1, 10, 1, 1, 1, 1, 11}; // idx 2 -> spr 10, idx 7 -> spr 11
+
+  // Subtype 2: TFS = Blood (pattern 2 -> red), Canary = Wine (pattern 7 -> purple)
+  const auto tfs_frame = Services::UiSpriteFactory::composeItemFrame(
+      &src, &dialect_fluid, uint16_t{2}, 0, Domain::FluidMapping::Tfs);
+  const auto canary_frame = Services::UiSpriteFactory::composeItemFrame(
+      &src, &dialect_fluid, uint16_t{2}, 0, Domain::FluidMapping::Canary);
+  require(!tfs_frame.empty() && !canary_frame.empty() &&
+              tfs_frame.rgba[0] == 220u && canary_frame.rgba[0] == 150u &&
+              canary_frame.rgba[2] == 220u,
+          "UiSpriteFactory::composeItemFrame must respect explicit FluidMapping dialect");
+
+  const auto tfs_rast = Utils::rasterizeItemSprite(
+      dialect_fluid, src,
+      Utils::ItemRasterizeOptions{.subtype = uint16_t{2},
+                                  .fluid_mapping = Domain::FluidMapping::Tfs});
+  const auto canary_rast = Utils::rasterizeItemSprite(
+      dialect_fluid, src,
+      Utils::ItemRasterizeOptions{.subtype = uint16_t{2},
+                                  .fluid_mapping = Domain::FluidMapping::Canary});
+  require(tfs_rast && canary_rast &&
+              tfs_rast->rgba[0] == 220u && canary_rast->rgba[2] == 220u,
+          "ItemSpriteRasterizer must respect ItemRasterizeOptions::fluid_mapping");
+
+  std::vector<Rendering::SpritePartRect> geom_parts;
+  Rendering::ItemPartGeometryParams gparams{};
+  gparams.has_subtype = true;
+  gparams.subtype = 2u;
+  gparams.fluid_mapping = Domain::FluidMapping::Tfs;
+  Rendering::computeItemPartRects(dialect_fluid, gparams, {}, geom_parts);
+  require(geom_parts.size() == 1u && geom_parts[0].spriteId == 10u,
+          "SpriteGeometry TFS subtype 2 must resolve Blood sprite 10");
+  gparams.fluid_mapping = Domain::FluidMapping::Canary;
+  Rendering::computeItemPartRects(dialect_fluid, gparams, {}, geom_parts);
+  require(geom_parts.size() == 1u && geom_parts[0].spriteId == 11u,
+          "SpriteGeometry Canary subtype 2 must resolve Wine sprite 11");
 
   // 2) SprReader uncached read, content fingerprint, and thread-local reader
   TestHarness::ScopedTempDir tmp("tme_spr_seams");

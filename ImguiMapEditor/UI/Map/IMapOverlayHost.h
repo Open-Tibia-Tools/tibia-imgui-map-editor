@@ -33,6 +33,7 @@ class OverlaySpriteCache;
 } // namespace Rendering
 namespace Services {
 class ClientDataService;
+class MapParityValidator;
 class SpriteManager;
 class TechnicalItemRegistry;
 struct ViewSettings;
@@ -160,6 +161,8 @@ public:
 
   virtual void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) = 0;
+  virtual void setParityValidator(
+      const Services::MapParityValidator * /*validator*/) noexcept {}
   virtual void setShaderDirectory(std::filesystem::path shader_directory) = 0;
   virtual void setActiveZoneId(uint16_t zone_id) noexcept = 0;
   virtual void setLODMode(bool enabled) = 0;

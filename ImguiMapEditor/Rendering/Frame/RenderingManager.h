@@ -8,6 +8,7 @@
 
 namespace MapEditor {
 namespace Domain {
+class ClientVersion;
 struct Position;
 }
 namespace Rendering {
@@ -56,6 +57,10 @@ public:
 
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
+  void setClientVersion(const Domain::ClientVersion *client) noexcept;
+  [[nodiscard]] const Domain::ClientVersion *getClientVersion() const noexcept {
+    return client_version_;
+  }
   void setCurrentHouseId(uint32_t house_id);
   void setShaderDirectory(std::filesystem::path shader_directory);
 
@@ -100,6 +105,7 @@ private:
   std::unique_ptr<MapRenderer> renderer_;
   std::unique_ptr<TeleportPreviewRenderer> teleport_preview_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  const Domain::ClientVersion *client_version_ = nullptr;
   uint32_t current_house_id_ = 0;
   std::filesystem::path shader_directory_;
 

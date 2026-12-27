@@ -1,9 +1,11 @@
 #pragma once
+#include "Domain/FluidColorMap.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -40,6 +42,7 @@ struct SelectionPickContext {
   bool extract_cpu_segments = true;
   int search_range_override = 0;
   uint64_t map_mutation_epoch = 0;
+  std::optional<Domain::FluidMapping> fluid_mapping;
 };
 
 /**

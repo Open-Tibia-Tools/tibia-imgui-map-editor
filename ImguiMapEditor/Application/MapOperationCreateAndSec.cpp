@@ -1,6 +1,7 @@
 #include "MapOperationHandler.h"
 
 #include "Application/ClientVersionManager.h"
+#include "Domain/FormatRules.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
@@ -20,8 +21,16 @@ void MapOperationHandler::handleNewMapDirect(
     const NewMapConfig &config) {
   NewMapConfig effective_config = config;
   if (version_manager_ && version_manager_->hasWorkspaceMappingIntent()) {
-    effective_config.format_profile =
-        *version_manager_->getWorkspaceMappingIntent();
+    const auto &intent = *version_manager_->getWorkspaceMappingIntent();
+    if (effective_config.format_profile.has_value()) {
+      // ADR-05: enforce only workspace-locked spawn/zone axes; preserve per-map
+      // compression, AttributeMap, OTBM version, and fluid dialect.
+      effective_config.format_profile->spawn_mode = intent.spawn_mode;
+      effective_config.format_profile->spawn_codec_id = intent.spawn_codec_id;
+      effective_config.format_profile->zone_system_id = intent.zone_system_id;
+    } else {
+      effective_config.format_profile = intent;
+    }
   }
 
   spdlog::info("Creating new map directly: {} ({}x{})",
@@ -58,21 +67,60 @@ bool MapOperationHandler::createAndSaveNewMap(
   spdlog::info("Creating and saving new map: {} to {}", config.map_name,
                save_path_utf8);
 
-  // Create an empty map with the config data
+  const Domain::ClientVersion *selected_client =
+      config.client_index != 0u
+          ? versions_.getVersion(config.client_index)
+          : (current_client_index_ != 0u
+                 ? versions_.getVersion(current_client_index_)
+                 : nullptr);
+
+  Domain::MapFormatProfile profile;
+  const bool explicit_profile = config.format_profile.has_value();
+  if (explicit_profile) {
+    profile = *config.format_profile;
+  } else if (selected_client) {
+    profile = Domain::resolveDefaultMapFormatProfile(*selected_client);
+  }
+  profile.container_format = Domain::MapContainerFormat::Otbm;
+  profile.otbm_version = Domain::otbmVersionFromRaw(config.otbm_version);
+  if (profile.spawn_codec_id.empty()) {
+    profile.spawn_codec_id = std::string(
+        profile.usesSplitSpawns() ? Domain::SpawnCodecs::kCanarySplit
+                                  : Domain::SpawnCodecs::kTfsUnified);
+  }
+  if ((!explicit_profile ||
+       profile.source == Domain::FormatDetectionSource::InferredFromClient) &&
+      existing_client_data_ &&
+      existing_client_data_->getDetectedFluidMapping().has_value()) {
+    profile.fluid_mapping = *existing_client_data_->getDetectedFluidMapping();
+  }
+
+  const Domain::EffectiveFormatRules rules =
+      Domain::resolveFormatRules(profile, selected_client);
+  const uint32_t eff_items_major =
+      (config.items_major != 0u || config.items_minor != 0u)
+          ? config.items_major
+          : rules.default_items_major;
+  const uint32_t eff_items_minor =
+      (config.items_major != 0u || config.items_minor != 0u)
+          ? config.items_minor
+          : rules.default_items_minor;
+  const uint32_t eff_client_ver =
+      selected_client ? selected_client->getVersion() : 0u;
+
+  // Create an empty map with full 3-axis MapFormatProfile and resolved items version
   auto map = std::make_unique<Domain::ChunkedMap>();
-  map->createNew(config.map_width, config.map_height, 0, config.otbm_version,
-                 config.items_major, config.items_minor, config.description);
+  map->createNew(config.map_width, config.map_height, eff_client_ver,
+                 Domain::toRawOtbmVersion(profile.otbm_version),
+                 eff_items_major, eff_items_minor, config.description);
   map->setName(config.map_name);
   map->setFilename(save_path_utf8);
-
-  if (config.format_profile.has_value()) {
-    Domain::MapFormatProfile profile = *config.format_profile;
-    profile.otbm_version = Domain::otbmVersionFromRaw(config.otbm_version);
-    map->setFormatProfile(profile);
-    if (profile.hasZones()) {
-      map->setZoneStore(
-          loading_service_->zoneCodecs().createEmptyStore(profile.zone_system_id));
-    }
+  map->setFormatProfile(profile);
+  if (profile.hasZones()) {
+    map->setZoneStore(
+        loading_service_->zoneCodecs().createEmptyStore(profile.zone_system_id));
+  } else {
+    map->setZoneStore(nullptr);
   }
 
   // Save to disk (no client_data needed for empty map)
@@ -88,11 +136,7 @@ bool MapOperationHandler::createAndSaveNewMap(
       });
 
   if (save_result.success) {
-    if (config.format_profile.has_value()) {
-      Domain::MapFormatProfile saved_profile = *config.format_profile;
-      saved_profile.otbm_version = Domain::otbmVersionFromRaw(config.otbm_version);
-      recordPendingCreatedProfile(save_path, saved_profile);
-    }
+    recordPendingCreatedProfile(save_path, profile);
     spdlog::info("New map saved to: {}", save_path_utf8);
     config_.addRecentFile(save_path_utf8);
     recent_locations_.addRecentMap(save_path, 0);
@@ -326,11 +370,20 @@ void MapOperationHandler::handleSecondMapOpen(
 
   spdlog::info("Map requires Items {}.{}", map_items_major, map_items_minor);
 
-  // Probe header + sidecars to check both client version and workspace mapping intent
-  std::vector<std::string> probe_warnings;
-  Domain::MapFormatProfile incoming_profile =
-      IO::MapFormatDetector::probeFileHeaderAndSidecars(
-          path, header_result, loading_service_->zoneCodecs(), probe_warnings);
+  // Probe header + sidecars using 3-tier MapFormatDetector with active client context
+  IO::FormatDetectionInput det_in;
+  det_in.otbm_path = path;
+  det_in.header = header_result;
+  if (existing_client_data_) {
+    det_in.client_data_source = existing_client_data_->getDataSource();
+    det_in.detected_fluid_mapping =
+        existing_client_data_->getDetectedFluidMapping();
+  } else if (const auto *cv = versions_.getVersion(current_client_index_)) {
+    det_in.client_data_source = cv->getDataSource();
+  }
+  const auto detected =
+      IO::MapFormatDetector::detect(det_in, loading_service_->zoneCodecs());
+  Domain::MapFormatProfile incoming_profile = detected.toProfile();
   const auto pending_profile =
       findPendingCreatedProfile(path, /*consume=*/false);
   if (pending_profile.has_value()) {
@@ -393,14 +446,14 @@ MapOperationHandler::checkMapCompatibility(
   result.client_items_minor = client_items_minor;
   result.client_version = current_client_index_;
 
-  // Check compatibility - items major and minor must match, except OTBM V5
+  // Check compatibility - items major and minor must match, except OTBM V5/V6
   // Protobuf maps which may omit OTB versions (0.0) or use Canary/Crystal 4.4.
   const bool major_match = (client_items_major == map_items_major);
   const bool minor_match = (client_items_minor == map_items_minor);
-  const bool is_otbm_v5 =
-      (map_otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+  const bool is_otbm_v5_or_v6 =
+      (map_otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
   const bool protobuf_v5_compat =
-      is_otbm_v5 &&
+      is_otbm_v5_or_v6 &&
       client_version->getDataSource() == Domain::ItemDataSource::Protobuf &&
       ((map_items_major == 0 && map_items_minor == 0) ||
        (map_items_major == 4 && map_items_minor == 4));

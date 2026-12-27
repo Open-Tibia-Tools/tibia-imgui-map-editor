@@ -213,6 +213,9 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
   components.main_window->setSelectionSettings(&ctx.selection_settings);
   components.main_window->setTechnicalItemRegistry(ctx.technical_items);
   components.main_window->setBrushRegistry(&ctx.brush_registry);
+  // Wave 4 merge hook: wire MapPropertiesController new setters
+  // (setSaveConvertedCopyCallback, setDetectedFluidMappingProvider,
+  // setWorkspaceIntentLockedProvider, setClientVersionProvider)
 
   auto *input_ctrl = components.input_controller.get();
   Presentation::WorkspaceController::SessionHooks workspace_hooks{

@@ -589,14 +589,17 @@ void testFluidTableMapContainerFormatAndAppSettings(const fs::path &dir) {
     require(entry.id != LIQUID_NONE, "kValidFluidTypes must exclude LIQUID_NONE");
     require(!entry.name.empty(), "Fluid entry must have non-empty name");
     require(seenIds.insert(entry.id).second, "Duplicate fluid ID in kValidFluidTypes");
-    require(fluidIdToName(entry.id) == entry.name, "fluidIdToName mismatch");
+    require(fluidIdToName(entry.id, FluidMapping::Tfs) == entry.name,
+            "fluidIdToName mismatch");
     require(static_cast<uint8_t>(entry.color_group) ==
-                serverFluidToSpritePattern(entry.id),
+                serverFluidToSpritePattern(entry.id, FluidMapping::Tfs),
             "FluidColorGroup must align with serverFluidToSpritePattern()");
   }
   require(seenIds.size() == 22u, "Expected 22 unique fluid types");
-  require(fluidIdToName(LIQUID_NONE) == "None", "LIQUID_NONE name mismatch");
-  require(fluidIdToName(999u) == "Unknown", "Unknown fluid name mismatch");
+  require(fluidIdToName(LIQUID_NONE, FluidMapping::Tfs) == "None",
+          "LIQUID_NONE name mismatch");
+  require(fluidIdToName(999u, FluidMapping::Tfs) == "Unknown",
+          "Unknown fluid name mismatch");
 
   // 2) MapContainerFormat: Otbm default vs Sec set by SecReader
   ChunkedMap newMap;

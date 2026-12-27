@@ -87,6 +87,13 @@ void MapOperationHandler::setZoneCodecRegistry(
   }
 }
 
+std::optional<Domain::FluidMapping>
+MapOperationHandler::getDetectedFluidMapping() const noexcept {
+  return existing_client_data_
+             ? existing_client_data_->getDetectedFluidMapping()
+             : std::nullopt;
+}
+
 void MapOperationHandler::handleOpenMap() {
   NFD::UniquePath outPath;
   nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
@@ -131,7 +138,7 @@ void MapOperationHandler::handleSaveMap() {
     save_path = outPath.get();
   }
 
-  performSave(*session, save_path, false);
+  requestGuardedSave(*session, save_path, false);
 }
 
 void MapOperationHandler::handleSaveAsMap() {
@@ -162,7 +169,27 @@ void MapOperationHandler::handleSaveAsMap() {
   }
 
   std::filesystem::path save_path = outPath.get();
-  performSave(*session, save_path, true);
+  requestGuardedSave(*session, save_path, true);
+}
+
+void MapOperationHandler::requestGuardedSave(
+    EditorSession &session, const std::filesystem::path &save_path,
+    bool is_save_as) {
+  const auto session_id = session.getID();
+  auto do_save = [this, session_id, save_path, is_save_as]() {
+    for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
+      if (auto *s = tab_manager_.getSession(i);
+          s && s->getID() == session_id) {
+        performSave(*s, save_path, is_save_as);
+        return;
+      }
+    }
+  };
+  if (pre_save_gate_) {
+    pre_save_gate_(session, std::move(do_save));
+  } else {
+    do_save();
+  }
 }
 
 void MapOperationHandler::performSave(EditorSession &session,
@@ -246,6 +273,11 @@ void MapOperationHandler::handleSaveAllMaps() {
     if (session && session->isModified()) {
       tab_manager_.setActiveTab(i);
       handleSaveMap();
+      // If save was cancelled or paused by the Pre-Save Parity Gate modal, stop
+      // iterating so the pending gate for this tab is not overwritten.
+      if (session->isModified()) {
+        break;
+      }
     }
   }
 }
@@ -279,15 +311,16 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   if (index == 0 && !existing_client_data_) {
     const auto header = IO::OtbmReader::readHeader(path);
     if (header.success) {
-      const bool is_otbm_v5 =
-          (header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+      const bool is_otbm_v5_or_v6 =
+          (header.version.otbm_version >=
+           Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
       const Domain::ClientVersion *matched = nullptr;
-      if (!is_otbm_v5 || header.version.client_version_minor != 0 ||
+      if (!is_otbm_v5_or_v6 || header.version.client_version_minor != 0 ||
           header.version.client_version_major != 0) {
         matched = versions_.findBestMatch(header.version.client_version_minor,
                                           header.version.client_version_major);
       }
-      if (!matched && is_otbm_v5) {
+      if (!matched && is_otbm_v5_or_v6) {
         for (const auto *cv : versions_.getAllVersions()) {
           if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
               cv->validateFiles(data_root)) {

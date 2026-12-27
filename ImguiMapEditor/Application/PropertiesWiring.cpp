@@ -135,6 +135,7 @@ void PropertiesWiring::cancelForSession(DialogContainer *dialogs,
                                                  &dialogs->bulk_spawn_value);
   dialogs->search_clear_controller.cancelIfSession(
       session_id, &dialogs->search_clear_confirm);
+  dialogs->map_parity_validator_controller.detachSession(session_id);
 }
 
 void PropertiesWiring::wire(const Context &ctx) {

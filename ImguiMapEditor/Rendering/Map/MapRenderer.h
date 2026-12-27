@@ -107,6 +107,12 @@ public:
   [[nodiscard]] bool getUseWallHookFallback() const noexcept {
     return use_wall_hook_fallback_;
   }
+  void setClientVersion(const Domain::ClientVersion *client) noexcept {
+    client_version_ = client;
+  }
+  [[nodiscard]] const Domain::ClientVersion *getClientVersion() const noexcept {
+    return client_version_;
+  }
   [[nodiscard]] const Domain::RenderParityFlags &
   getRenderParityFlags() const noexcept {
     return last_parity_flags_;
@@ -158,6 +164,7 @@ private:
   Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
+  const Domain::ClientVersion *client_version_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   uint32_t current_house_id_ = 0;
   std::filesystem::path shader_directory_;

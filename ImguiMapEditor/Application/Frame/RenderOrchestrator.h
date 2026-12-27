@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/MapFormatProfile.h"
 #include "Presentation/BackgroundRenderer.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Panels/SearchResultsPanel.h"
@@ -13,6 +14,11 @@ namespace Platform {
 class ImGuiBackend;
 class GlfwWindow;
 } // namespace Platform
+
+namespace Domain {
+class ChunkedMap;
+class ClientVersion;
+} // namespace Domain
 
 namespace Services {
 struct AppSettings;
@@ -170,6 +176,8 @@ public:
 
 private:
   void beginFrame(Context &ctx);
+  void syncActiveParityStatusPill(Context &ctx,
+                                  AppLogic::EditorSession *session);
   void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
                          int64_t ui_elapsed_ms,
                          const Rendering::AnimationTicks *anim_ticks);
@@ -177,6 +185,23 @@ private:
                      const Rendering::AnimationTicks *anim_ticks);
   void renderNotifications();
   void endFrame(Context &ctx);
+
+  struct ParityStatusCache {
+    uint64_t session_id = 0;
+    const Domain::ChunkedMap *map = nullptr;
+    uint32_t map_revision = 0;
+    uint64_t mutation_epoch = 0;
+    uint64_t catalog_epoch = 0;
+    Domain::MapFormatProfile format_profile{};
+    uint32_t items_major = 0;
+    uint32_t items_minor = 0;
+    const Domain::ClientVersion *client_version = nullptr;
+    size_t last_error_count = 0;
+    size_t last_warning_count = 0;
+    bool valid = false;
+  };
+
+  ParityStatusCache parity_status_cache_{};
 
   // Startup background image renderer
   Presentation::BackgroundRenderer background_renderer_;

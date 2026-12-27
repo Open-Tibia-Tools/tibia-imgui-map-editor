@@ -41,6 +41,7 @@ class IEditorSessionView;
 class INotificationSink;
 } // namespace Core
 namespace Services {
+class MapParityValidator;
 class TechnicalItemRegistry;
 }
 
@@ -127,6 +128,8 @@ public:
   }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
+  void setParityValidator(
+      const Services::MapParityValidator *validator) noexcept;
   void setShaderDirectory(std::filesystem::path shader_directory);
   void setActiveZoneId(uint16_t zone_id) noexcept;
   void setReplacePreview(
