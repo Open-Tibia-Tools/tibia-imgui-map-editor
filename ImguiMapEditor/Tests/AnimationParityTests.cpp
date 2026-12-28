@@ -7,6 +7,7 @@
 #include "Services/ConfigService.h"
 #include "Services/ViewSettings.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -24,6 +25,134 @@ void require(bool cond, const std::string &msg) {
   if (!cond) {
     throw std::runtime_error(msg);
   }
+}
+
+void testSentinelStartFrameParity() {
+  using Rendering::ItemAnimation;
+
+  const std::vector<std::pair<uint32_t, uint32_t>> durs = {
+      {100, 100}, {200, 200}, {300, 300}};
+  const std::vector<std::pair<uint32_t, uint32_t>> eq4 = {
+      {100, 100}, {100, 100}, {100, 100}, {100, 100}};
+  const std::vector<std::pair<uint32_t, uint32_t>> eq5 = {
+      {100, 100}, {100, 100}, {100, 100}, {100, 100}, {100, 100}};
+  const std::array<std::pair<int, int>, 5> coords = {{
+      {0, 0}, {5, 7}, {100, 200}, {-13, 42}, {512, 1024}}};
+
+  // 1. Legacy (!use_explicit) with sentinel start_frame 255/254 resolves to phase 0
+  //    in lockstep across tiles regardless of animation_mode.
+  for (const uint8_t sentinel : {uint8_t{255}, uint8_t{254}}) {
+    for (const uint8_t mode : {uint8_t{0}, uint8_t{1}}) {
+      require(ItemAnimation::getPhaseFromAnimation(4, false, mode, 0, sentinel, {}, 0, 0, 5, 7, 7) == 0,
+              "Legacy sentinel start_frame must start at phase 0");
+      require(ItemAnimation::getPhaseFromAnimation(4, false, mode, 0, sentinel, {}, 0, 500, 19, 31, 6) == 1,
+              "Legacy sentinel start_frame must advance in lockstep across tiles");
+    }
+  }
+
+  // 2. A1-2: sync mode (animation_mode == 1) with start_frame sentinels 255/254
+  //    must resolve to start_phase = 0 and remain strictly identical across tiles.
+  for (const uint8_t sentinel : {uint8_t{255}, uint8_t{254}}) {
+    for (const auto &[tx, ty] : coords) {
+      require(ItemAnimation::getPhaseFromAnimation(3, true, 1, 0, sentinel, durs, 600, 0, tx, ty, 7) == 0,
+              "Sync mode sentinel start_frame must start at phase 0 across all tiles");
+      require(ItemAnimation::getPhaseFromAnimation(3, true, 1, 0, sentinel, durs, 600, 150, tx, ty, 7) == 1,
+              "Sync mode sentinel start_frame must stay in lockstep at t=150");
+      require(ItemAnimation::getPhaseFromAnimation(3, true, 1, 0, sentinel, durs, 600, 350, tx, ty, 7) == 2,
+              "Sync mode sentinel start_frame must stay in lockstep at t=350");
+      require(ItemAnimation::getPhaseFromAnimation(3, true, 1, 0, sentinel, durs, 600, 600, tx, ty, 7) == 0,
+              "Sync mode sentinel start_frame must wrap in lockstep at t=600");
+    }
+  }
+
+  // Concrete Tibia 10.98 sea/shoreline wave border lockstep:
+  // frames=14, mode=1 (SYNC), loop=0, start_frame=255 (and 254), 14x(200,200), total=2800ms.
+  const std::vector<std::pair<uint32_t, uint32_t>> sea_durs(14, {200, 200});
+  for (const uint8_t sentinel : {uint8_t{255}, uint8_t{254}}) {
+    for (int64_t t = 0; t <= 5600; t += 50) {
+      const int expected = static_cast<int>((t % 2800) / 200);
+      for (int tx = 50; tx <= 57; ++tx) {
+        for (int ty = 100; ty <= 107; ++ty) {
+          for (const int tz : {6, 7}) {
+            const int phase = ItemAnimation::getPhaseFromAnimation(
+                14, true, 1, 0, sentinel, sea_durs, 2800, t, tx, ty, tz);
+            require(phase == expected,
+                    "10.98 sea/shoreline sync animation must stay in exact lockstep across tiles");
+          }
+        }
+      }
+    }
+  }
+
+  // Explicit start_frame in 1..253 preserves start_frame % frames in sync lockstep.
+  for (const auto &[tx, ty] : coords) {
+    require(ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 2, eq4, 400, 0, tx, ty, 7) == 2,
+            "Sync explicit start_frame=2 must start at phase 2 across all tiles");
+    require(ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 253, eq4, 400, 0, tx, ty, 7) == 1,
+            "Sync explicit start_frame=253 must start at 253 % 4 == 1 across all tiles");
+  }
+
+  // 3. Async mode (animation_mode == 0) with start_frame sentinels 255/254
+  //    must decorrelate deterministically per tile and advance sequentially.
+  for (const uint8_t sentinel : {uint8_t{255}, uint8_t{254}}) {
+    const int p0 = ItemAnimation::getPhaseFromAnimation(4, true, 0, 0, sentinel, eq4, 400, 0, 5, 7, 7);
+    const int p0_repeat = ItemAnimation::getPhaseFromAnimation(4, true, 0, 0, sentinel, eq4, 400, 0, 5, 7, 7);
+    require(p0 >= 0 && p0 < 4 && p0 == p0_repeat,
+            "Async sentinel must produce deterministic in-range phase for same tile");
+
+    for (int step = 1; step <= 4; ++step) {
+      const int p_step = ItemAnimation::getPhaseFromAnimation(
+          4, true, 0, 0, sentinel, eq4, 400, step * 100, 5, 7, 7);
+      require(p_step == (p0 + step) % 4,
+              "Async sentinel must advance sequentially through all phases");
+    }
+
+    // Verify spatial decorrelation for both 400ms and 500ms (kLegacyStepMs multiple) cycles.
+    bool saw_distinct_4 = false;
+    bool saw_distinct_5 = false;
+    const int base_5 = ItemAnimation::getPhaseFromAnimation(5, true, 0, 0, sentinel, eq5, 500, 0, 0, 0, 7);
+    require(base_5 >= 0 && base_5 < 5, "Async 5-frame sentinel must stay in range");
+    require(ItemAnimation::getPhaseFromAnimation(5, true, 0, 0, sentinel, eq5, 500, 100, 0, 0, 7) ==
+                (base_5 + 1) % 5,
+            "Async 5-frame sentinel must advance sequentially");
+
+    for (int tx = 0; tx < 16; ++tx) {
+      const int p4 = ItemAnimation::getPhaseFromAnimation(
+          4, true, 0, 0, sentinel, eq4, 400, 0, tx, tx * 3, 7);
+      const int p5 = ItemAnimation::getPhaseFromAnimation(
+          5, true, 0, 0, sentinel, eq5, 500, 0, tx, tx * 3, 7);
+      require(p4 >= 0 && p4 < 4 && p5 >= 0 && p5 < 5,
+              "Async sentinel start_frame 254/255 must never produce out-of-range phases");
+      if (p4 != p0) saw_distinct_4 = true;
+      if (p5 != base_5) saw_distinct_5 = true;
+    }
+    require(saw_distinct_4 && saw_distinct_5,
+            "Async sentinel start_frame 254/255 must decorrelate across tile positions");
+  }
+
+  // Non-uniform durations in async sentinel mode: exact per-phase dwell time & smooth wrap.
+  std::array<int, 3> dwell{0, 0, 0};
+  const int p_start = ItemAnimation::getPhaseFromAnimation(3, true, 0, 0, 255, durs, 600, 0, 11, 23, 7);
+  int prev = p_start;
+  int transitions = 0;
+  for (int64_t t = 0; t < 600; ++t) {
+    const int p = ItemAnimation::getPhaseFromAnimation(3, true, 0, 0, 255, durs, 600, t, 11, 23, 7);
+    require(p >= 0 && p < 3, "Async non-uniform sentinel phase out of range");
+    ++dwell[static_cast<size_t>(p)];
+    if (p != prev) {
+      require(p == (prev + 1) % 3, "Async non-uniform sentinel must advance forward sequentially");
+      prev = p;
+      ++transitions;
+    }
+  }
+  require(dwell[0] == 100 && dwell[1] == 200 && dwell[2] == 300,
+          "Async non-uniform sentinel must preserve exact per-phase durations");
+  require(transitions == 2 || transitions == 3,
+          "Async non-uniform sentinel must transition cleanly over one full cycle");
+  require(ItemAnimation::getPhaseFromAnimation(3, true, 0, 0, 255, durs, 600, 600, 11, 23, 7) == p_start,
+          "Async non-uniform sentinel must wrap cleanly after total_duration");
+
+  std::cout << "[PASS] ItemAnimation sentinel sync/async parity cases\n";
 }
 
 void testLegacyAndAsyncSyncItemAnimation() {
@@ -53,51 +182,7 @@ void testLegacyAndAsyncSyncItemAnimation() {
   require(ItemAnimation::getPhaseFromAnimation(3, true, 0, 0, 0, durs, 600, 600) == 0,
           "Async t=600 should wrap to 0");
 
-  // 3. P1-30: start_frame == 255 (random) and 254 (sync/max) sentinels resolve
-  //    deterministically via tile-position hash even in sync mode (animation_mode=1)
-  {
-    const int p255_a =
-        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 255,
-                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
-                                             400, 0, 5, 7, 7);
-    const int p255_repeat =
-        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 255,
-                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
-                                             400, 0, 5, 7, 7);
-    require(p255_a >= 0 && p255_a < 4 && p255_a == p255_repeat,
-            "start_frame=255 must produce deterministic in-range phase for same tile");
-
-    const int p255_next =
-        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 255,
-                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
-                                             400, 100, 5, 7, 7);
-    require(p255_next == (p255_a + 1) % 4,
-            "start_frame=255 must advance sequentially from its deterministic start phase");
-
-    bool saw_distinct_255 = false;
-    bool saw_distinct_254 = false;
-    const int base_254 =
-        ItemAnimation::getPhaseFromAnimation(4, true, 1, 0, 254,
-                                             {{100, 100}, {100, 100}, {100, 100}, {100, 100}},
-                                             400, 0, 0, 0, 7);
-    require(base_254 >= 0 && base_254 < 4, "start_frame=254 must stay in range");
-    for (int tx = 0; tx < 16; ++tx) {
-      const int p55 = ItemAnimation::getPhaseFromAnimation(
-          4, true, 1, 0, 255,
-          {{100, 100}, {100, 100}, {100, 100}, {100, 100}}, 400, 0, tx, tx * 3, 7);
-      const int p54 = ItemAnimation::getPhaseFromAnimation(
-          4, true, 1, 0, 254,
-          {{100, 100}, {100, 100}, {100, 100}, {100, 100}}, 400, 0, tx, tx * 3, 7);
-      require(p55 >= 0 && p55 < 4 && p54 >= 0 && p54 < 4,
-              "Sentinel start_frame 254/255 must never produce out-of-range phases");
-      if (p55 != p255_a) saw_distinct_255 = true;
-      if (p54 != base_254) saw_distinct_254 = true;
-    }
-    require(saw_distinct_255 && saw_distinct_254,
-            "P1-30: start_frame 255 and 254 must decorrelate across tile positions");
-  }
-
-  // 4. A1-3: forward loop starts from explicit start_frame
+  // 3. A1-3: forward loop starts from explicit start_frame
   const int p_start_1 =
       ItemAnimation::getPhaseFromAnimation(3, true, 0, 0, 1, durs, 600, 0, 0, 0, 0);
   require(p_start_1 == 1, "Explicit start_frame=1 should begin at phase 1");
@@ -273,6 +358,7 @@ void testSettingsTomlRoundTrip() {
 int main() {
   try {
     testLegacyAndAsyncSyncItemAnimation();
+    testSentinelStartFrameParity();
     testCreatureAnimationRules();
     testSettingsTomlRoundTrip();
     std::cout << "ALL AnimationParityTests PASSED\n";

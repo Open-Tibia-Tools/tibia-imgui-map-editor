@@ -1,7 +1,6 @@
 #include "ItemAnimation.h"
 #include "Core/Config.h"
 #include <algorithm>
-#include <cmath>
 #include <cstdlib>
 
 namespace MapEditor {
@@ -79,15 +78,19 @@ int ItemAnimation::getPhaseFromAnimation(
   const int64_t tile_offset = is_async ? raw_tile_hash : 0;
 
   // Sentinel start_frame values:
-  // - 255 (0xFF / -1): random start phase (DAT / Protobuf randomStartPhase)
-  // - 254 (0xFE / -2): synchronized/random max sentinel (Canary oldProtocol / AnimPhaseRandom)
-  // Both resolve deterministically from tile position so synchronized items vary
-  // cleanly across tiles without flickering or 255 % frames bias.
+  // - 255 (0xFF / -1): automatic/random start phase (DAT AnimPhaseAutomatic / Protobuf randomStartPhase)
+  // - 254 (0xFE / -2): random start phase sentinel (AnimPhaseRandom)
+  // In synchronized mode (!is_async), sentinels resolve to phase 0 so all
+  // tiles and borders stay in exact lockstep without 255/254 % frames bias.
+  // In asynchronous mode (is_async), sentinels hash tile position deterministically
+  // so neighboring tiles decorrelate across all phases without flickering.
   const bool is_random_sentinel = (start_frame == 255u || start_frame == 254u);
   const int start_phase =
       is_random_sentinel
-          ? static_cast<int>(hashTilePosition(tile_x, tile_y, tile_z) %
-                             static_cast<uint64_t>(frames))
+          ? (is_async
+                 ? static_cast<int>(hashTilePosition(tile_x, tile_y, tile_z) %
+                                    static_cast<uint64_t>(frames))
+                 : 0)
           : ((start_frame > 0) ? (start_frame % frames) : 0);
 
   const int64_t safe_ms = std::max<int64_t>(0, global_ms);
