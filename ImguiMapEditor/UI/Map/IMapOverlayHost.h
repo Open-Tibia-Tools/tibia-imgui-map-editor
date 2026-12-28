@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/FloorVisibilityMode.h"
+#include "Core/HighlightSettings.h"
 #include "Domain/Position.h"
 #include "Services/Preview/PreviewTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
@@ -20,6 +21,7 @@ class BrushRegistry;
 namespace Domain {
 class ChunkedMap;
 class ICoordinateTransformer;
+class ITileOverrideProvider;
 struct SelectionSettings;
 namespace Search {
 struct SearchCanvasPulseTarget;
@@ -36,6 +38,9 @@ class ClientDataService;
 class SpriteManager;
 class TechnicalItemRegistry;
 struct ViewSettings;
+namespace Preview {
+class PreviewTileOverrideProvider;
+} // namespace Preview
 namespace Selection {
 struct BucketPreviewData;
 struct HoverTargetInfo;
@@ -62,6 +67,15 @@ struct SelectionOverlayRequest {
       Core::FloorVisibilityMode::ClientVisible;
   const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
   const Domain::SelectionSettings *selectionSettings = nullptr;
+  const Core::HighlightSettings *highlightSettings = nullptr;
+  const Domain::ChunkedMap *map = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
+  Services::SpriteManager *spriteManager = nullptr;
+  const Services::ViewSettings *viewSettings = nullptr;
+  const Brushes::BrushRegistry *brushRegistry = nullptr;
+  const Rendering::AnimationTicks *animTicks = nullptr;
+  uint64_t mapMutationEpoch = 0;
+  bool isCameraMoving = false;
   const Services::Selection::MagicWandPreview *magicWandPreview = nullptr;
   const Services::Selection::BucketPreviewData *bucketPreview = nullptr;
   const Services::Selection::HoverTargetInfo *hoverTarget = nullptr;
@@ -91,6 +105,8 @@ struct WorldOverlayRequest {
   const Brushes::BrushRegistry *brushRegistry = nullptr;
   const Domain::Search::SearchCanvasPulseTarget *searchPulseTarget = nullptr;
   const Rendering::AnimationTicks *animTicks = nullptr;
+  const Core::HighlightSettings *highlightSettings = nullptr;
+  const Domain::ITileOverrideProvider *tileOverrides = nullptr;
   uint64_t mapMutationEpoch = 0;
   uint32_t activeHouseId = 0;
   uint16_t activeZoneId = 0;
@@ -121,6 +137,14 @@ struct PreviewOverlayRequest {
   std::optional<int> currentFloor;
   uint64_t previewRevision = 0;
   uint64_t providerId = 0;
+  const Core::HighlightSettings *highlightSettings = nullptr;
+  const Services::ViewSettings *viewSettings = nullptr;
+  uint64_t mapMutationEpoch = 0;
+  const Services::Preview::PreviewTileOverrideProvider *previewTileOverrides =
+      nullptr;
+  const Domain::ITileOverrideProvider *effectiveTileOverrides = nullptr;
+  bool isPasteOrDrag = false;
+  bool anchorInvariantRigid = false;
 };
 
 struct CursorBadgeRequest {

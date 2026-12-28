@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Core/CreatureHudLayout.h"
+#include "Domain/Position.h"
 #include <array>
 #include <cstdint>
 #include <imgui.h>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -12,6 +14,7 @@ class Chunk;
 class ChunkedMap;
 struct Creature;
 class ICoordinateTransformer;
+class ITileOverrideProvider;
 struct Outfit;
 class Tile;
 } // namespace Domain
@@ -47,7 +50,8 @@ public:
               const Domain::ICoordinateTransformer &camera,
               const Domain::ChunkedMap *map,
               const Services::ClientDataService *client_data,
-              const Services::ViewSettings &view_settings, int16_t floor);
+              const Services::ViewSettings &view_settings, int16_t floor,
+              const Domain::ITileOverrideProvider *tile_overrides = nullptr);
 
   // Pure metadata helpers (exposed for unit tests & clean WS1 integration)
   [[nodiscard]] static Domain::Outfit
@@ -98,11 +102,18 @@ private:
     bool show_timers = true;
   };
 
-  void collectVisibleEntries(const Domain::ICoordinateTransformer &camera,
-                             const Services::ClientDataService *client_data,
-                             const CollectBounds &bounds, ImFont *font,
-                             float font_size, float font_ascent,
-                             float ui_scale);
+  void emitTileCreatures(const Domain::Tile &tile, const Domain::Position &pos,
+                         const Domain::ICoordinateTransformer &camera,
+                         const Services::ClientDataService *client_data,
+                         const CollectBounds &bounds, ImFont *font,
+                         float font_size, float font_ascent, float ui_scale);
+
+  void collectVisibleEntries(
+      const Domain::ICoordinateTransformer &camera,
+      const Services::ClientDataService *client_data,
+      const CollectBounds &bounds, ImFont *font, float font_size,
+      float font_ascent, float ui_scale,
+      const Domain::ITileOverrideProvider *tile_overrides);
 
   void submitBatchedDrawCalls(ImDrawList *draw_list, ImFont *font,
                               float font_size, float outline_px, float vp_left,
@@ -111,6 +122,8 @@ private:
 
   // Pre-allocated scratch buffers reused every frame (zero heap allocations)
   std::vector<Domain::Chunk *> chunk_buffer_;
+  std::vector<std::pair<int32_t, int32_t>> override_chunks_;
+  std::vector<Domain::Position> override_positions_;
   std::vector<NameEntry> visible_names_;
   std::vector<TimerEntry> visible_timers_;
 };

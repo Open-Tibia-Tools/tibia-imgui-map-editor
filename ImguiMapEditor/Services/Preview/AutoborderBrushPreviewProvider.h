@@ -116,6 +116,7 @@ private:
     bool isEraser = false;
     bool showFootprintOverlay = false;
     bool isOptBorderDraw = false;
+    bool isBorderArtDraw = false;
     bool emitNullAfterReplacement = false;
     uint32_t footprintTint = 0;
   };
@@ -145,6 +146,10 @@ private:
       const std::vector<Domain::Position> &positions) const;
   static void appendTileItems(PreviewTileData &previewTile,
                               const Domain::Tile &tile);
+  void appendClassifiedTileItems(PreviewTileData &previewTile,
+                                 const Domain::Tile &afterTile,
+                                 const Domain::Tile *beforeTile,
+                                 bool inFootprint, bool isErase) const;
   [[nodiscard]] uint32_t currentSeedValue() const noexcept {
     return seedHistory_.empty() ? 0u : seedHistory_[seedHistoryIndex_];
   }

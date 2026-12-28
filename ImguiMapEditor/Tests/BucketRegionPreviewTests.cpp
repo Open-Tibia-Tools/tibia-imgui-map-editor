@@ -7,6 +7,7 @@
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Core/HighlightSettings.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -14,6 +15,7 @@
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
@@ -33,67 +35,62 @@ using namespace BucketFillTestHelpers;
 using namespace MapEditor;
 using namespace MapEditor::Services;
 
-void testBucketPreviewSettingsRoundTripAndClamping() {
+void testLegacyBucketPreviewKeysIgnoredAndHighlightIntegration() {
   const auto uniq = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto tmpPath =
       std::filesystem::temp_directory_path() /
       ("tme_bucket_preview_prefs_" + std::to_string(uniq) + ".toml");
   {
-    ConfigService emptyCfg;
-    SelectionSettings defaults;
-    defaults.bucket_preview_outline = false;
-    defaults.bucket_preview_hatch = false;
-    defaults.bucket_preview_hatch_opacity = 55;
-    defaults.bucket_preview_wash = true;
-    defaults.bucket_preview_wash_opacity = 44;
-    SettingsRegistry::loadSelectionSettings(emptyCfg, defaults);
-    check(defaults.bucket_preview_outline && defaults.bucket_preview_hatch &&
-              defaults.bucket_preview_hatch_opacity == 25 &&
-              !defaults.bucket_preview_wash &&
-              defaults.bucket_preview_wash_opacity == 12 &&
-              defaults.bucket_preview_color ==
-                  SelectionSettings::kDefaultBucketPreviewColor,
-          "Missing bucket_preview_* keys must load clean defaults");
+    ConfigService legacyW;
+    legacyW.setConfigPath(tmpPath);
+    legacyW.set("selection.bucket_preview_outline", false);
+    legacyW.set("selection.bucket_preview_color", "#3366CC99");
+    legacyW.set("selection.bucket_preview_hatch", false);
+    legacyW.set("selection.bucket_preview_hatch_opacity", 999);
+    legacyW.set("selection.bucket_preview_wash", true);
+    legacyW.set("selection.bucket_preview_wash_opacity", -5);
+    check(legacyW.save(), "save legacy bucket_preview_* keys");
+
+    ConfigService legacyR;
+    legacyR.setConfigPath(tmpPath);
+    check(legacyR.load(), "load legacy bucket_preview_* keys");
+
+    SelectionSettings sel;
+    sel.hover_highlight = false;
+    SettingsRegistry::loadSelectionSettings(legacyR, sel);
+    check(sel.hover_highlight && sel.compensated && sel.border_is_ground,
+          "Retired bucket_preview_* TOML keys must be silently ignored");
+
+    AppSettings app;
+    app.highlight.mode = Core::HighlightMode::Classic;
+    app.highlight.modern_pulse = false;
+    app.loadFromConfig(legacyR);
+    check(app.highlight.mode == Core::HighlightMode::Modern &&
+              app.highlight.modern_pulse &&
+              Core::formatHighlightHexRgb(app.highlight.modern_color) ==
+                  "#FFC444",
+          "HighlightSettings must load clean defaults alongside legacy TOML");
   }
   {
     ConfigService w;
     w.setConfigPath(tmpPath);
-    SelectionSettings saved;
-    saved.bucket_preview_outline = false;
-    saved.bucket_preview_color = {0.2f, 0.4f, 0.8f, 0.6f};
-    saved.bucket_preview_hatch = false;
-    saved.bucket_preview_hatch_opacity = 42;
-    saved.bucket_preview_wash = true;
-    saved.bucket_preview_wash_opacity = 33;
-    SettingsRegistry::saveSelectionSettings(w, saved);
-    check(w.save(), "save bucket_preview_*");
+    AppSettings savedApp;
+    savedApp.highlight.mode = Core::HighlightMode::Modern;
+    savedApp.highlight.modern_color = Core::kModernHighlightPresets[1].rgb;
+    savedApp.highlight.modern_pulse = false;
+    savedApp.saveToConfig(w);
+    check(w.save(), "save HighlightSettings");
+
     ConfigService r;
     r.setConfigPath(tmpPath);
-    check(r.load(), "load bucket_preview_*");
-    SelectionSettings reloaded;
-    SettingsRegistry::loadSelectionSettings(r, reloaded);
-    check(!reloaded.bucket_preview_outline && !reloaded.bucket_preview_hatch &&
-              reloaded.bucket_preview_hatch_opacity == 42 &&
-              reloaded.bucket_preview_wash &&
-              reloaded.bucket_preview_wash_opacity == 33 &&
-              std::fabs(reloaded.bucket_preview_color[0] - 0.2f) < 0.01f &&
-              std::fabs(reloaded.bucket_preview_color[2] - 0.8f) < 0.01f,
-          "bucket_preview_* TOML round-trip mismatch");
-  }
-  {
-    ConfigService w;
-    w.setConfigPath(tmpPath);
-    w.set("selection.bucket_preview_hatch_opacity", 999);
-    w.set("selection.bucket_preview_wash_opacity", -5);
-    check(w.save(), "save clamped bucket_preview_*");
-    ConfigService r;
-    r.setConfigPath(tmpPath);
-    check(r.load(), "load clamped bucket_preview_*");
-    SelectionSettings reloaded;
-    SettingsRegistry::loadSelectionSettings(r, reloaded);
-    check(reloaded.bucket_preview_hatch_opacity == 60 &&
-              reloaded.bucket_preview_wash_opacity == 5,
-          "bucket_preview_* opacities must clamp to [5,60] and [5,50]");
+    check(r.load(), "load HighlightSettings");
+    AppSettings reloaded;
+    reloaded.loadFromConfig(r);
+    check(reloaded.highlight.mode == Core::HighlightMode::Modern &&
+              !reloaded.highlight.modern_pulse &&
+              Core::formatHighlightHexRgb(reloaded.highlight.modern_color) ==
+                  "#38D9FF",
+          "HighlightSettings TOML round-trip mismatch");
   }
   std::error_code ec;
   std::filesystem::remove(tmpPath, ec);
@@ -178,6 +175,22 @@ void testOverlaySpriteCacheAndHeadlessRender() {
     }
   }
   check(sawSilWash, "CPU silhouette fallback must render wash_color spans");
+
+  // HighlightSettings overload drives Classic/Modern & EraseFill cleanly.
+  Core::HighlightSettings modernSettings;
+  modernSettings.mode = Core::HighlightMode::Modern;
+  modernSettings.modern_color = Core::kModernHighlightPresets[1].rgb;
+  modernSettings.modern_pulse = false;
+  const int vModern0 = dl->VtxBuffer.Size;
+  selOverlay.renderBucketPreview(dl, cam, pv, &modernSettings);
+  check(dl->VtxBuffer.Size > vModern0,
+        "HighlightSettings overload must emit Modern bucket preview vertices");
+
+  pv.visual_kind = Services::Map::Fill::BucketVisualKind::EraseFill;
+  const int vErase0 = dl->VtxBuffer.Size;
+  selOverlay.renderBucketPreview(dl, cam, pv, &modernSettings);
+  check(dl->VtxBuffer.Size > vErase0,
+        "HighlightSettings overload must emit Modern EraseFill vertices");
   ImGui::End();
   ImGui::EndFrame();
 }
@@ -442,7 +455,7 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
 
 int main() {
   try {
-    testBucketPreviewSettingsRoundTripAndClamping();
+    testLegacyBucketPreviewKeysIgnoredAndHighlightIntegration();
     testOverlaySpriteCacheAndHeadlessRender();
     testRegionReuseViewportCutoffAndSearchRangeCache();
     std::cout << "BucketRegionPreviewTests PASSED\n";

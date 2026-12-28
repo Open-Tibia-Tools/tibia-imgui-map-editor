@@ -238,7 +238,7 @@ void ReplacePlanService::startInternal(const ReplacePlanJobContext &ctx,
           }
           const int32_t cx = chunk->world_x >> 5;
           const int32_t cy = chunk->world_y >> 5;
-          if (seen_chunks.insert(packChunkKey(cx, cy, z))) {
+          if (seen_chunks.insert(Domain::packChunkKey(cx, cy, z))) {
             chunk_units_.push_back({.cx = cx, .cy = cy, .z = z});
           }
         }
@@ -619,8 +619,10 @@ ReplacePlanService::buildPreviewSnapshotWithPool(
   snapshot.map_revision = plan.map_revision;
   snapshot.total_affected_tiles = plan.tile_ops.size();
   if (req.item_store != nullptr && !plan.tile_ops.empty()) {
+    const uint64_t rev = next_preview_revision_++;
+    if (next_preview_revision_ == 0u) next_preview_revision_ = 1u;
     snapshot.tile_overrides = ReplacePreviewTileMap::build(
-        *req.map, *req.item_store, plan, req.max_override_tiles);
+        *req.map, *req.item_store, plan, req.max_override_tiles, rev);
   }
   return snapshot;
 }

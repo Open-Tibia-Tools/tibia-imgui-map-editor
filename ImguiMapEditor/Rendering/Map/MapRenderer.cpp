@@ -44,12 +44,15 @@ bool MapRenderer::initialize() {
 
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
+  terrain_pass_ = nullptr;
 
   // 1. Terrain Pass (Main map terrain + per-floor spawn/town/waypoint overlays
   //    + inter-floor shade + overlay collection)
   auto terrain_pass = std::make_unique<TerrainPass>(
       *tile_renderer_, chunk_visibility_, *sprite_batch_, *sprite_manager_,
       frame_data_collector_);
+  terrain_pass->setClassicSelectionShade(classic_selection_shade_);
+  terrain_pass_ = terrain_pass.get();
   render_pipeline_.addPass(std::move(terrain_pass));
 
   // 2. Lighting Pass (multiplies terrain and per-floor overlays, matching RME)
@@ -206,6 +209,13 @@ uint32_t MapRenderer::getTextureId() const {
 void MapRenderer::setSelectionProvider(const ISelectionDataProvider *provider) {
   if (tile_renderer_) {
     tile_renderer_->setSelectionProvider(provider);
+  }
+}
+
+void MapRenderer::setClassicSelectionShade(bool enabled) noexcept {
+  classic_selection_shade_ = enabled;
+  if (terrain_pass_) {
+    terrain_pass_->setClassicSelectionShade(enabled);
   }
 }
 

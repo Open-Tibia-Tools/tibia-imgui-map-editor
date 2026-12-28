@@ -26,6 +26,7 @@ public:
     bool ground = false;
     bool creature = false;
     bool spawn = false;
+    bool whole_tile = false;
     uint64_t item_mask = 0; // Fast bitset for stack_index 0..63
     std::vector<uint32_t> overflow_items; // Sorted stack indices >= 64
 
@@ -75,6 +76,12 @@ public:
   void reserve(size_t entry_count, size_t tile_count = 0);
 
   /**
+   * Mark or clear whole-tile / region selection metadata for an already
+   * selected tile position. Returns true iff the flag changed.
+   */
+  bool setWholeTile(const Position &pos, bool whole_tile) noexcept;
+
+  /**
    * Remove all entries at a given position.
    */
   void removeAllAt(const Position &pos);
@@ -99,6 +106,8 @@ public:
                                     uint32_t stack_index) const noexcept;
   [[nodiscard]] bool isCreatureSelected(const Position &pos) const noexcept;
   [[nodiscard]] bool isSpawnSelected(const Position &pos) const noexcept;
+  [[nodiscard]] bool isWholeTileSelected(const Position &pos) const noexcept;
+  [[nodiscard]] bool isAreaTileSelected(const Position &pos) const noexcept;
 
   [[nodiscard]] bool hasSelectionInChunk(int32_t cx, int32_t cy,
                                          int32_t z) const noexcept;
@@ -158,6 +167,7 @@ public:
   }
   std::vector<SelectionEntry> getEntriesOnFloor(int16_t floor) const;
   std::vector<Position> getPositionsOnFloor(int16_t floor) const;
+  [[nodiscard]] std::vector<Position> getWholeTilePositions() const;
 
 private:
   struct PositionHash {

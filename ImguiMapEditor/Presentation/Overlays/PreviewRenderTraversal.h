@@ -1,67 +1,122 @@
 #pragma once
 
-#include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Domain/Outfit.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
+#include "IO/Loader/SourceFragments.h"
+#include "Presentation/Overlays/PreviewOverlayTypes.h"
+#include "Rendering/Tile/SpriteGeometry.h"
 #include "Rendering/Tile/TileHookUtils.h"
-#include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/Preview/PreviewTypes.h"
-#include "UI/Utils/BrushIndicatorResolver.h"
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <span>
 #include <vector>
 
-namespace MapEditor::Presentation {
+namespace MapEditor {
 
-[[nodiscard]] inline const Domain::ItemType *
+namespace Domain {
+class ChunkedMap;
+class Item;
+struct Outfit;
+} // namespace Domain
+
+namespace Rendering {
+struct AnimationTicks;
+} // namespace Rendering
+
+namespace Services {
+class ClientDataService;
+class SpriteManager;
+class TechnicalItemRegistry;
+} // namespace Services
+
+namespace Presentation {
+
+[[nodiscard]] Rendering::SpriteDimensionsResolver
+makePreviewDimsResolver(
+    const Services::SpriteManager *spriteManager,
+    const Services::ClientDataService *clientData) noexcept;
+
+[[nodiscard]] const Domain::ItemType *
 resolvePreviewDomainItemType(const Domain::Item *item,
-                             Services::ClientDataService *clientData) {
-  if (!item) {
-    return nullptr;
-  }
-  if (const auto *type = item->getType()) {
-    return type;
-  }
-  return clientData ? clientData->getItemTypeByServerId(item->getServerId())
-                    : nullptr;
-}
+                             const Services::ClientDataService *clientData);
 
-[[nodiscard]] inline bool isPreviewDrawableOccluderItem(
-    const Domain::ItemType *type, Services::ClientDataService *clientData,
-    const Services::TechnicalItemRegistry *techItems) {
-  return type && type->isValidForRendering() && !type->sprite_ids.empty() &&
-         UI::Utils::resolveItemIndicator(type, clientData, techItems) ==
-             Core::TileIndicatorType::None;
-}
+[[nodiscard]] bool isPreviewDrawableOccluderItem(
+    const Domain::ItemType *type, const Services::ClientDataService *clientData,
+    const Services::TechnicalItemRegistry *techItems);
 
-[[nodiscard]] inline Services::Preview::PreviewItemData
-makePreviewItemFromDomain(const Domain::Item &item) noexcept {
-  const uint16_t sub = static_cast<uint16_t>(item.getSubtype());
-  return Services::Preview::PreviewItemData(item.getServerId(), sub, 0.0f, sub);
-}
+[[nodiscard]] Services::Preview::PreviewItemData
+makePreviewItemFromDomain(const Domain::Item &item) noexcept;
 
-[[nodiscard]] inline const Domain::Outfit *
+[[nodiscard]] const Domain::Outfit *
 resolvePreviewCreatureOutfit(const Services::Preview::PreviewTileData &tile,
-                             Services::ClientDataService *clientData) {
-  if (!tile.creature_name.has_value()) {
-    return nullptr;
-  }
-  const Domain::Outfit *inst =
-      tile.creature_outfit.has_value() ? &*tile.creature_outfit : nullptr;
-  if (clientData) {
-    return clientData->resolveCreatureDisplayOutfitPtr(
-        inst, *tile.creature_name, tile.creature_is_npc);
-  }
-  return (inst && Domain::hasAppearance(*inst)) ? inst : nullptr;
-}
+                             const Services::ClientDataService *clientData);
+
+[[nodiscard]] bool
+isPreviewClientItemAnimated(const IO::ClientItem *data) noexcept;
+
+void resolvePreviewTileItemsAndHooks(
+    const Services::Preview::PreviewTileData &tile,
+    const Services::ClientDataService *clientData,
+    std::vector<const Domain::ItemType *> &outTypes,
+    Rendering::ResolvedTileHooks &outHooks);
+
+[[nodiscard]] Rendering::ResolvedTileHooks resolvePreviewHangableHooks(
+    const Domain::ItemType &itemType, const Domain::Position &worldPos,
+    const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
+    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks);
+
+/**
+ * Resolve exact SpritePartRects for a preview item using the shared
+ * Rendering::computeItemPartRects geometry engine (0.0 px drift with
+ * ItemRenderer, TilePartCollector, and silhouette rasterization).
+ */
+void computePreviewItemPartRects(
+    const Services::Preview::PreviewItemData &item,
+    const Domain::ItemType &itemType, const Domain::Position &worldPos,
+    const glm::vec2 &originPx, float elevationWorldPx, float scale, float zoom,
+    const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
+    const Rendering::AnimationTicks *animTicks, bool animateItems,
+    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks,
+    const Rendering::SpriteDimensionsResolver &dims,
+    std::vector<Rendering::SpritePartRect> &outParts);
+
+/**
+ * Resolve exact SpritePartRects for a preview creature (handling outfit,
+ * mounts, addons, and lookItem disguises) via Rendering::SpriteGeometry.
+ */
+[[nodiscard]] bool computePreviewCreaturePartRects(
+    const Services::Preview::PreviewTileData &tile,
+    const Domain::Position &worldPos, const glm::vec2 &originPx,
+    float elevationWorldPx, float scale, float zoom,
+    const Domain::ChunkedMap *map,
+    const Services::ClientDataService *clientData,
+    const Rendering::AnimationTicks *animTicks, bool animateItems,
+    bool animateCreatures, const Rendering::SpriteDimensionsResolver &dims,
+    std::vector<Rendering::SpritePartRect> &outParts, bool &outIsAnimated);
+
+/**
+ * Pure-CPU painter-ordered preview part collector usable both on CPU fallback
+ * paths (when PreviewOverlayAtlasRenderer is unavailable) and headless tests.
+ */
+void collectPreviewResolvedParts(
+    std::span<const Services::Preview::PreviewTileData> tiles,
+    std::span<const PreviewRenderEntry> renderEntries,
+    const Services::Preview::PreviewOcclusionScratch *occlusionScratch,
+    const Domain::Position &anchorWorldPos, int viewFloor, float zoom,
+    const Domain::ChunkedMap *map,
+    const Services::ClientDataService *clientData,
+    const Services::TechnicalItemRegistry *technicalItems,
+    const Rendering::AnimationTicks *animTicks, bool animateItems,
+    bool animateCreatures, const Rendering::SpriteDimensionsResolver &dims,
+    std::vector<const Domain::ItemType *> &typeScratch,
+    std::vector<Rendering::SpritePartRect> &partScratch,
+    PreviewResolvedPartsSnapshot &out);
 
 /**
  * Shared covered-cell clip epsilon in screen pixels for the CPU ImDrawList
@@ -156,7 +211,7 @@ inline void forEachCoveredCellClip(
  */
 template <typename VisitFn>
 inline void forEachOccluderTileItem(const Domain::Tile &tile,
-                                    Services::ClientDataService *clientData,
+                                    const Services::ClientDataService *clientData,
                                     VisitFn &&visit) {
   if (const auto *ground = tile.getGround()) {
     if (const auto *type = resolvePreviewDomainItemType(ground, clientData)) {
@@ -177,23 +232,6 @@ inline void forEachOccluderTileItem(const Domain::Tile &tile,
     if (type && Services::Preview::classifyItemRenderLayer(type) == 3) {
       visit(item.get(), type, false);
     }
-  }
-}
-
-inline void resolvePreviewTileItemsAndHooks(
-    const Services::Preview::PreviewTileData &tile,
-    Services::ClientDataService *clientData,
-    std::vector<const Domain::ItemType *> &outTypes,
-    Rendering::ResolvedTileHooks &outHooks) {
-  const size_t n = tile.items.size();
-  outTypes.assign(n, nullptr);
-  for (size_t i = 0; i < n; ++i) {
-    const auto &it = tile.items[i];
-    const auto *type = (clientData && it.itemId != 0)
-                           ? clientData->getItemTypeByServerId(it.itemId)
-                           : nullptr;
-    outTypes[i] = type;
-    outHooks.accumulate(type);
   }
 }
 
@@ -224,4 +262,5 @@ inline void walkPreviewTileLayers(
   }
 }
 
-} // namespace MapEditor::Presentation
+} // namespace Presentation
+} // namespace MapEditor

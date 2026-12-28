@@ -1,15 +1,12 @@
 #include "Services/SettingsRegistry.h"
 #include <algorithm>
-#include <array>
-#include <charconv>
-#include <format>
 #include <spdlog/spdlog.h>
-#include <string>
-#include <string_view>
 
 namespace {
 
-// Config keys for SelectionSettings persistence
+// Config keys for SelectionSettings persistence.
+// Legacy hover_highlight_color / hover_highlight_hatch* / bucket_preview_*
+// keys are intentionally retired and silently ignored if present in old TOML.
 constexpr const char *kSelectionFloorScopeKey = "selection.floor_scope";
 constexpr const char *kSelectionUsePixelPerfectKey =
     "selection.use_pixel_perfect";
@@ -25,16 +22,6 @@ constexpr const char *kSelectionBorderizePasteKey =
     "selection.borderize_paste";
 constexpr const char *kSelectionHoverHighlightKey =
     "selection.hover_highlight";
-constexpr const char *kSelectionHoverHighlightColorKey =
-    "selection.hover_highlight_color";
-constexpr const char *kSelectionHoverHighlightHatchKey =
-    "selection.hover_highlight_hatch";
-constexpr const char *kSelectionHoverHighlightHatchOpacityKey =
-    "selection.hover_highlight_hatch_opacity";
-constexpr const char *kSelectionHoverHighlightHatchSyncKey =
-    "selection.hover_highlight_hatch_sync_color";
-constexpr const char *kSelectionHoverHighlightHatchColorKey =
-    "selection.hover_highlight_hatch_color";
 constexpr const char *kSelectionMagicWandModeKey = "selection.magic_wand_mode";
 constexpr const char *kSelectionMagicWandConstrainToRoomKey =
     "selection.magic_wand_constrain_to_room";
@@ -44,45 +31,6 @@ constexpr const char *kSelectionMagicWandVisualSimilarityThresholdKey =
     "selection.magic_wand_visual_similarity_threshold";
 constexpr const char *kSelectionToolShortcutsPressToHoldKey =
     "selection.tool_shortcuts_press_to_hold";
-constexpr const char *kSelectionBucketPreviewOutlineKey =
-    "selection.bucket_preview_outline";
-constexpr const char *kSelectionBucketPreviewColorKey =
-    "selection.bucket_preview_color";
-constexpr const char *kSelectionBucketPreviewHatchKey =
-    "selection.bucket_preview_hatch";
-constexpr const char *kSelectionBucketPreviewHatchOpacityKey =
-    "selection.bucket_preview_hatch_opacity";
-constexpr const char *kSelectionBucketPreviewWashKey =
-    "selection.bucket_preview_wash";
-constexpr const char *kSelectionBucketPreviewWashOpacityKey =
-    "selection.bucket_preview_wash_opacity";
-
-std::string formatHexRgba(const std::array<float, 4> &rgba) {
-  auto toByte = [](float v) -> unsigned {
-    return static_cast<unsigned>(
-        std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255));
-  };
-  return std::format("#{:02X}{:02X}{:02X}{:02X}", toByte(rgba[0]),
-                     toByte(rgba[1]), toByte(rgba[2]), toByte(rgba[3]));
-}
-
-bool parseHexRgba(std::string_view text, std::array<float, 4> &out) {
-  if (text.size() != 9 || text[0] != '#') {
-    return false;
-  }
-  std::array<float, 4> parsed{};
-  for (size_t i = 0; i < 4; ++i) {
-    unsigned int byte = 0;
-    const char *begin = text.data() + 1 + i * 2;
-    const auto res = std::from_chars(begin, begin + 2, byte, 16);
-    if (res.ec != std::errc{} || res.ptr != begin + 2) {
-      return false;
-    }
-    parsed[i] = static_cast<float>(byte) / 255.0f;
-  }
-  out = parsed;
-  return true;
-}
 
 } // namespace
 
@@ -199,25 +147,7 @@ void SettingsRegistry::loadSelectionSettings(
   settings.borderize_paste =
       config.get<bool>(kSelectionBorderizePasteKey, true);
   settings.hover_highlight =
-      config.get<bool>(kSelectionHoverHighlightKey, false);
-  const std::string raw_hover_color =
-      config.get<std::string>(kSelectionHoverHighlightColorKey, "");
-  if (!parseHexRgba(raw_hover_color, settings.hover_highlight_color)) {
-    settings.hover_highlight_color =
-        Domain::SelectionSettings::kDefaultHoverHighlightColor;
-  }
-  settings.hover_highlight_hatch =
-      config.get<bool>(kSelectionHoverHighlightHatchKey, false);
-  settings.hover_highlight_hatch_opacity = std::clamp(
-      config.get<int>(kSelectionHoverHighlightHatchOpacityKey, 25), 5, 60);
-  settings.hover_highlight_hatch_sync_color =
-      config.get<bool>(kSelectionHoverHighlightHatchSyncKey, true);
-  const std::string raw_hatch_color =
-      config.get<std::string>(kSelectionHoverHighlightHatchColorKey, "");
-  if (!parseHexRgba(raw_hatch_color, settings.hover_highlight_hatch_color)) {
-    settings.hover_highlight_hatch_color =
-        Domain::SelectionSettings::kDefaultHoverHighlightColor;
-  }
+      config.get<bool>(kSelectionHoverHighlightKey, true);
   settings.magic_wand_mode =
       std::clamp(config.get<int>(kSelectionMagicWandModeKey, 0), 0, 1);
   settings.magic_wand_constrain_to_room =
@@ -229,22 +159,6 @@ void SettingsRegistry::loadSelectionSettings(
       95);
   settings.tool_shortcuts_press_to_hold =
       config.get<bool>(kSelectionToolShortcutsPressToHoldKey, false);
-  settings.bucket_preview_outline =
-      config.get<bool>(kSelectionBucketPreviewOutlineKey, true);
-  const std::string raw_bucket_color =
-      config.get<std::string>(kSelectionBucketPreviewColorKey, "");
-  if (!parseHexRgba(raw_bucket_color, settings.bucket_preview_color)) {
-    settings.bucket_preview_color =
-        Domain::SelectionSettings::kDefaultBucketPreviewColor;
-  }
-  settings.bucket_preview_hatch =
-      config.get<bool>(kSelectionBucketPreviewHatchKey, true);
-  settings.bucket_preview_hatch_opacity = std::clamp(
-      config.get<int>(kSelectionBucketPreviewHatchOpacityKey, 25), 5, 60);
-  settings.bucket_preview_wash =
-      config.get<bool>(kSelectionBucketPreviewWashKey, false);
-  settings.bucket_preview_wash_opacity = std::clamp(
-      config.get<int>(kSelectionBucketPreviewWashOpacityKey, 12), 5, 50);
 }
 
 void SettingsRegistry::saveSelectionSettings(
@@ -260,15 +174,6 @@ void SettingsRegistry::saveSelectionSettings(
              std::clamp(settings.borderize_drag_threshold, 1, 10000));
   config.set(kSelectionBorderizePasteKey, settings.borderize_paste);
   config.set(kSelectionHoverHighlightKey, settings.hover_highlight);
-  config.set(kSelectionHoverHighlightColorKey,
-             formatHexRgba(settings.hover_highlight_color));
-  config.set(kSelectionHoverHighlightHatchKey, settings.hover_highlight_hatch);
-  config.set(kSelectionHoverHighlightHatchOpacityKey,
-             std::clamp(settings.hover_highlight_hatch_opacity, 5, 60));
-  config.set(kSelectionHoverHighlightHatchSyncKey,
-             settings.hover_highlight_hatch_sync_color);
-  config.set(kSelectionHoverHighlightHatchColorKey,
-             formatHexRgba(settings.hover_highlight_hatch_color));
   config.set(kSelectionMagicWandModeKey,
              std::clamp(settings.magic_wand_mode, 0, 1));
   config.set(kSelectionMagicWandConstrainToRoomKey,
@@ -280,16 +185,6 @@ void SettingsRegistry::saveSelectionSettings(
                         95));
   config.set(kSelectionToolShortcutsPressToHoldKey,
              settings.tool_shortcuts_press_to_hold);
-  config.set(kSelectionBucketPreviewOutlineKey,
-             settings.bucket_preview_outline);
-  config.set(kSelectionBucketPreviewColorKey,
-             formatHexRgba(settings.bucket_preview_color));
-  config.set(kSelectionBucketPreviewHatchKey, settings.bucket_preview_hatch);
-  config.set(kSelectionBucketPreviewHatchOpacityKey,
-             std::clamp(settings.bucket_preview_hatch_opacity, 5, 60));
-  config.set(kSelectionBucketPreviewWashKey, settings.bucket_preview_wash);
-  config.set(kSelectionBucketPreviewWashOpacityKey,
-             std::clamp(settings.bucket_preview_wash_opacity, 5, 50));
 }
 
 HotkeyRegistry &SettingsRegistry::getHotkeyRegistry() {

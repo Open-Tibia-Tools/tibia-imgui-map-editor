@@ -78,6 +78,21 @@ RasterViewCache::get(const Rendering::SpriteAlphaMaskCache &cache,
   return last_view;
 }
 
+bool isSimpleUnit32Ground(
+    const Domain::ItemType *type,
+    const Rendering::SpriteDimensionsResolver &dims) noexcept {
+  if (!type || type->width > 1 || type->height > 1 ||
+      type->draw_offset_x != 0 || type->draw_offset_y != 0 ||
+      type->elevationPixels() != 0u || type->frames > 1 ||
+      type->pattern_x > 1 || type->pattern_y > 1 || type->pattern_z > 1 ||
+      type->layers > 1 || type->sprite_ids.size() != 1u ||
+      type->sprite_ids[0] == 0u) {
+    return false;
+  }
+  const auto [pw, ph] = dims.resolve(type->sprite_ids[0]);
+  return pw == 32u && ph == 32u;
+}
+
 bool tryResolveSimpleGroundSprite(
     const Domain::Tile &tile, const Services::ClientDataService *client_data,
     const Rendering::SpriteDimensionsResolver &dims,
@@ -95,20 +110,11 @@ bool tryResolveSimpleGroundSprite(
           : (client_data
                  ? client_data->getItemTypeByServerId(ground->getServerId())
                  : nullptr);
-  if (!type || type->width > 1 || type->height > 1 ||
-      type->draw_offset_x != 0 || type->draw_offset_y != 0 ||
-      type->elevationPixels() > 0u || type->frames > 1 || type->pattern_x > 1 ||
-      type->pattern_y > 1 || type->pattern_z > 1 || type->layers > 1 ||
-      type->sprite_ids.size() != 1 || type->sprite_ids[0] == 0) {
-    return false;
-  }
-  const uint32_t sid = type->sprite_ids[0];
-  const auto [pw, ph] = dims.resolve(sid);
-  if (pw != 32u || ph != 32u) {
+  if (!isSimpleUnit32Ground(type, dims)) {
     return false;
   }
   out_type = type;
-  out_sprite_id = sid;
+  out_sprite_id = type->sprite_ids[0];
   return true;
 }
 
@@ -136,7 +142,7 @@ void rasterizeSolidRect(int ox, int oy, int pw, int ph, int min_x, int min_y,
                         int mask_w, int mask_h, int step,
                         std::vector<uint8_t> &mask, TargetBlockGrid &grid,
                         uint8_t value, int &t_min_x, int &t_min_y, int &t_max_x,
-                        int &t_max_y) {
+                        int &t_max_y, const RasterPixelMeta &meta) {
   const int lx = ox - min_x;
   const int ly = oy - min_y;
   const int cx0 = std::max(0, lx / step);
@@ -155,9 +161,23 @@ void rasterizeSolidRect(int ox, int oy, int pw, int ph, int min_x, int min_y,
     grid.markRect(cx0, cy0, cx1, cy1);
   }
   for (int my = cy0; my < cy1; ++my) {
-    uint8_t *row = mask.data() + static_cast<size_t>(my) * mask_w;
+    const size_t row_off = static_cast<size_t>(my) * mask_w;
+    uint8_t *row = mask.data() + row_off;
     if (value == 1u) {
       std::fill_n(row + cx0, span_w, uint8_t{1u});
+      if (meta.group_ids) {
+        std::fill_n(meta.group_ids + row_off + cx0, span_w, meta.group_id);
+      }
+      if (meta.depth_keys) {
+        std::fill_n(meta.depth_keys + row_off + cx0, span_w, meta.depth_key);
+      }
+    } else if (meta.depth_keys && value == 2u) {
+      const uint32_t *drow = meta.depth_keys + row_off;
+      for (int mx = cx0; mx < cx1; ++mx) {
+        if (row[mx] == 1u) {
+          row[mx] = resolveNonTargetMaskValue(value, drow[mx], meta.depth_key);
+        }
+      }
     } else {
       for (int mx = cx0; mx < cx1; ++mx) {
         if (row[mx] == 1u) {
@@ -172,7 +192,8 @@ void rasterizeOpaquePart(int pl, int pt, int vw, int vh, int min_x, int min_y,
                          int mask_w, int mask_h, int step, int sel_radius,
                          bool is_sel, uint8_t val, std::vector<uint8_t> &mask,
                          TargetBlockGrid &grid, int &t_min_x, int &t_min_y,
-                         int &t_max_x, int &t_max_y) {
+                         int &t_max_x, int &t_max_y,
+                         const RasterPixelMeta &meta) {
   const int ox = pl - min_x;
   const int oy = pt - min_y;
   const int pad_r = is_sel ? sel_radius : 0;
@@ -224,10 +245,11 @@ void rasterizeOpaquePart(int pl, int pt, int vw, int vh, int min_x, int min_y,
     t_max_y = std::max(t_max_y, cy1 - 1);
     grid.markRect(cx0, cy0, cx1, cy1);
     for (int my = cy0; my < cy1; ++my) {
-      std::fill_n(mask.data() + static_cast<size_t>(my) *
-                                    static_cast<size_t>(mask_w) +
-                      static_cast<size_t>(cx0),
-                  span_w, uint8_t{1u});
+      const size_t off =
+          static_cast<size_t>(my) * static_cast<size_t>(mask_w) + cx0;
+      std::fill_n(mask.data() + off, span_w, uint8_t{1u});
+      if (meta.group_ids) std::fill_n(meta.group_ids + off, span_w, meta.group_id);
+      if (meta.depth_keys) std::fill_n(meta.depth_keys + off, span_w, meta.depth_key);
     }
     return;
   }
@@ -235,13 +257,23 @@ void rasterizeOpaquePart(int pl, int pt, int vw, int vh, int min_x, int min_y,
     return;
   }
   for (int my = cy0; my < cy1; ++my) {
-    uint8_t *row = mask.data() + static_cast<size_t>(my) * mask_w + cx0;
+    const size_t off = static_cast<size_t>(my) * mask_w + cx0;
+    uint8_t *row = mask.data() + off;
     if (std::memchr(row, 1u, span_w) == nullptr) {
       continue;
     }
-    for (size_t i = 0; i < span_w; ++i) {
-      if (row[i] == 1u) {
-        row[i] = val;
+    if (meta.depth_keys && val == 2u) {
+      const uint32_t *drow = meta.depth_keys + off;
+      for (size_t i = 0; i < span_w; ++i) {
+        if (row[i] == 1u) {
+          row[i] = resolveNonTargetMaskValue(val, drow[i], meta.depth_key);
+        }
+      }
+    } else {
+      for (size_t i = 0; i < span_w; ++i) {
+        if (row[i] == 1u) {
+          row[i] = val;
+        }
       }
     }
   }
@@ -253,7 +285,8 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
                         int mask_w, int mask_h, int step,
                         std::vector<uint8_t> &mask, TargetBlockGrid &grid,
                         SilhouetteMaskRole role, int &t_min_x, int &t_min_y,
-                        int &t_max_x, int &t_max_y, bool &had_missing_masks) {
+                        int &t_max_x, int &t_max_y, bool &had_missing_masks,
+                        const RasterPixelMeta &meta) {
   const bool is_sel = (role == SilhouetteMaskRole::Target);
   const bool is_cutout = (role == SilhouetteMaskRole::SurfaceCutout);
   const uint8_t non_sel_val = is_cutout ? 0u : 2u;
@@ -305,7 +338,7 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
       rasterizeOpaquePart(pl, pt, static_cast<int>(view.width),
                           static_cast<int>(view.height), min_x, min_y, mask_w,
                           mask_h, step, sel_radius, is_sel, non_sel_val, mask,
-                          grid, t_min_x, t_min_y, t_max_x, t_max_y);
+                          grid, t_min_x, t_min_y, t_max_x, t_max_y, meta);
       continue;
     }
 
@@ -318,7 +351,8 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
     int w_max_x = -1;
     int w_max_y = -1;
     for (int my = cy0; my < cy1; ++my, py += step) {
-      uint8_t *row = mask.data() + static_cast<size_t>(my) * mask_w;
+      const size_t row_off = static_cast<size_t>(my) * mask_w;
+      uint8_t *row = mask.data() + row_off;
       if (step > 1 && (py < -sel_radius || py >= ph + sel_radius)) {
         continue;
       }
@@ -338,13 +372,19 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
         }
         if (is_sel) {
           row[mx] = 1u;
+          if (meta.group_ids) meta.group_ids[row_off + mx] = meta.group_id;
+          if (meta.depth_keys) meta.depth_keys[row_off + mx] = meta.depth_key;
           wrote_sel = true;
           w_min_x = std::min(w_min_x, mx);
           w_min_y = std::min(w_min_y, my);
           w_max_x = std::max(w_max_x, mx);
           w_max_y = std::max(w_max_y, my);
         } else {
-          row[mx] = non_sel_val;
+          row[mx] = (meta.depth_keys && non_sel_val == 2u)
+                        ? resolveNonTargetMaskValue(
+                              non_sel_val, meta.depth_keys[row_off + mx],
+                              meta.depth_key)
+                        : non_sel_val;
         }
       }
     }
@@ -362,35 +402,35 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
                             int full_h, int out_x0, int out_y0, int out_w,
                             int out_h, int out_min_x, int out_min_y, int step,
                             bool extract_cpu_segments, bool build_hatch,
-                            int hatch_period_px, UnifiedSilhouetteResult &out) {
+                            int hatch_period_px, UnifiedSilhouetteResult &out,
+                            UnifiedSilhouetteScratch *scratch,
+                            const uint8_t *group_ids) {
   out.mask.min_x = out_min_x;
   out.mask.min_y = out_min_y;
   out.mask.width = out_w;
   out.mask.height = out_h;
   out.mask.step = step;
   out.mask.packed_r8.assign(static_cast<size_t>(out_w) * out_h, 0u);
-  int vis_min_x = out_w;
-  int vis_min_y = out_h;
-  int vis_max_x = -1;
-  int vis_max_y = -1;
-  auto rawAt = [&](int gx, int gy) noexcept -> uint8_t {
-    return (gx < 0 || gx >= full_w || gy < 0 || gy >= full_h)
-               ? 0u
-               : mask[static_cast<size_t>(gy) * full_w + gx];
+  int vis_min_x = out_w, vis_min_y = out_h, vis_max_x = -1, vis_max_y = -1;
+  auto isEdgeAgainst = [&](int nx, int ny, uint8_t my_g) noexcept -> bool {
+    if (nx < 0 || nx >= full_w || ny < 0 || ny >= full_h) return true;
+    const size_t idx = static_cast<size_t>(ny) * full_w + nx;
+    const uint8_t nv = mask[idx];
+    if (nv == 0u) return true;
+    if (group_ids && nv == 1u) {
+      const uint8_t ng = group_ids[idx];
+      return ng != my_g && my_g > ng;
+    }
+    return false;
   };
-  auto wx = [&](int cx) noexcept {
-    return static_cast<float>(out_min_x + cx * step);
-  };
-  auto wy = [&](int cy) noexcept {
-    return static_cast<float>(out_min_y + cy * step);
-  };
+  auto wx = [&](int cx) noexcept { return static_cast<float>(out_min_x + cx * step); };
+  auto wy = [&](int cy) noexcept { return static_cast<float>(out_min_y + cy * step); };
 
   for (int y = 0; y < out_h; ++y) {
     const int gy = out_y0 + y;
     const size_t row_off = static_cast<size_t>(gy) * full_w;
     uint8_t *dst = out.mask.packed_r8.data() + static_cast<size_t>(y) * out_w;
-    int top_s = -1;
-    int bot_s = -1;
+    int top_s = -1, bot_s = -1;
     for (int x = 0; x < out_w; ++x) {
       const int gx = out_x0 + x;
       const uint8_t v = mask[row_off + gx];
@@ -398,10 +438,11 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
         dst[x] = UnifiedMaskData::kBitOccluded;
       } else if (v == 1u) {
         uint8_t bits = UnifiedMaskData::kBitVisible;
-        const bool nt = rawAt(gx, gy - 1) == 0u;
-        const bool nb = rawAt(gx, gy + 1) == 0u;
-        const bool nl = rawAt(gx - 1, gy) == 0u;
-        const bool nr = rawAt(gx + 1, gy) == 0u;
+        const uint8_t my_g = group_ids ? group_ids[row_off + gx] : 0u;
+        const bool nt = isEdgeAgainst(gx, gy - 1, my_g);
+        const bool nb = isEdgeAgainst(gx, gy + 1, my_g);
+        const bool nl = isEdgeAgainst(gx - 1, gy, my_g);
+        const bool nr = isEdgeAgainst(gx + 1, gy, my_g);
         if (nt) bits |= UnifiedMaskData::kBitEdgeTop;
         if (nb) bits |= UnifiedMaskData::kBitEdgeBot;
         if (nl) bits |= UnifiedMaskData::kBitEdgeLeft;
@@ -463,8 +504,12 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
   }
 
   const size_t vw = static_cast<size_t>(vis_max_x - vis_min_x + 1);
-  std::vector<int> left_start(vw, -1);
-  std::vector<int> right_start(vw, -1);
+  std::vector<int> local_left;
+  std::vector<int> local_right;
+  auto &left_start = scratch ? scratch->vertical_left_start : local_left;
+  auto &right_start = scratch ? scratch->vertical_right_start : local_right;
+  left_start.assign(vw, -1);
+  right_start.assign(vw, -1);
   for (int y = vis_min_y; y <= vis_max_y + 1; ++y) {
     for (int x = vis_min_x; x <= vis_max_x; ++x) {
       const size_t ci = static_cast<size_t>(x - vis_min_x);

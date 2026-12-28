@@ -412,9 +412,9 @@ void testHoverContourOcclusion() {
   // SmartSelectionStrategy::pickHoverTarget supports contour + optional hatch.
   MapEditor::AppLogic::SmartSelectionStrategy smart(&client_data);
   MapEditor::Domain::SelectionSettings sel_settings;
-  sel_settings.hover_highlight_hatch = false;
   SelectionPickContext smart_ctx{};
   smart_ctx.selection_settings = &sel_settings;
+  smart_ctx.build_hover_hatch = false;
   auto smart_hit = smart.pickHoverTarget(&map, p, {1.0f, 1.0f}, smart_ctx);
   require(smart_hit.isValid() &&
               smart_hit.entry == SelectionEntry::forItem(p, 1, 1001),
@@ -423,7 +423,7 @@ void testHoverContourOcclusion() {
               smart_hit.hatch_segments.empty(),
           "Smart hover without sprite_manager must emit 4-edge perimeter and no hatch when OFF");
 
-  sel_settings.hover_highlight_hatch = true;
+  smart_ctx.build_hover_hatch = true;
   auto smart_hatch_hit =
       smart.pickHoverTarget(&map, p, {1.0f, 1.0f}, smart_ctx);
   require(smart_hatch_hit.contour_segments.size() == 4 &&

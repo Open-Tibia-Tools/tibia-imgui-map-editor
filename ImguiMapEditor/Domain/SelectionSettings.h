@@ -1,12 +1,14 @@
 #pragma once
 #include "SelectionMode.h"
-#include <array>
 
 namespace MapEditor::Domain {
 
 /**
  * Stores current selection preferences.
  * Serialization is handled by Services::SettingsRegistry.
+ *
+ * Highlight visual styling (Classic vs Modern, accent color, pulse) lives in
+ * Core::HighlightSettings on Services::AppSettings.
  */
 struct SelectionSettings {
   /// Floor scope for selection operations
@@ -38,26 +40,8 @@ struct SelectionSettings {
   /// Automatically borderize affected tiles after paste.
   bool borderize_paste = true;
 
-  static constexpr std::array<float, 4> kDefaultHoverHighlightColor = {
-      115.0f / 255.0f, 235.0f / 255.0f, 1.0f, 245.0f / 255.0f};
-
-  /// Show subtle hover highlight in Selection Mode (default OFF).
-  bool hover_highlight = false;
-
-  /// RGBA color (0..1) for the Pixel-Perfect hover contour outline.
-  std::array<float, 4> hover_highlight_color = kDefaultHoverHighlightColor;
-
-  /// Fill visible Pixel-Perfect hover silhouette with 45-degree diagonal hatch (default OFF).
-  bool hover_highlight_hatch = false;
-
-  /// Opacity percentage (5..60) for diagonal hatch fill.
-  int hover_highlight_hatch_opacity = 25;
-
-  /// When true (default), hatch RGB tracks hover_highlight_color.
-  bool hover_highlight_hatch_sync_color = true;
-
-  /// Custom hatch RGB(A) used when hover_highlight_hatch_sync_color is false.
-  std::array<float, 4> hover_highlight_hatch_color = kDefaultHoverHighlightColor;
+  /// Highlight entity under cursor in Selection mode (default ON).
+  bool hover_highlight = true;
 
   /// Magic Wand scope: 0 = Viewport, 1 = Neighbour.
   int magic_wand_mode = 0;
@@ -74,31 +58,6 @@ struct SelectionSettings {
   /// When false (default), Tab (Magic Wand) and Ctrl+D (Bucket Fill) toggle ON/OFF.
   /// When true, Tab and Ctrl+D act as spring-loaded press-and-hold overrides.
   bool tool_shortcuts_press_to_hold = false;
-
-  static constexpr std::array<float, 4> kDefaultBucketPreviewColor = {
-      74.0f / 255.0f, 232.0f / 255.0f, 216.0f / 255.0f, 245.0f / 255.0f};
-  static constexpr std::array<float, 4> kDefaultBucketSwapColor = {
-      1.0f, 200.0f / 255.0f, 87.0f / 255.0f, 245.0f / 255.0f};
-  static constexpr std::array<float, 4> kDefaultBucketEraseColor = {
-      1.0f, 110.0f / 255.0f, 110.0f / 255.0f, 245.0f / 255.0f};
-
-  /// Draw dark-halo silhouette outline for Bucket Fill (Ctrl+D) preview.
-  bool bucket_preview_outline = true;
-
-  /// RGBA color (0..1) for Bucket Fill (Ctrl+D) preview outline and hatch.
-  std::array<float, 4> bucket_preview_color = kDefaultBucketPreviewColor;
-
-  /// Fill visible Bucket Fill preview silhouette with 45-degree diagonal hatch.
-  bool bucket_preview_hatch = true;
-
-  /// Opacity percentage (5..60) for Bucket Fill diagonal hatch.
-  int bucket_preview_hatch_opacity = 25;
-
-  /// Add subtle color wash tint over Bucket Fill preview region (default OFF).
-  bool bucket_preview_wash = false;
-
-  /// Opacity percentage (5..50) for Bucket Fill wash tint.
-  int bucket_preview_wash_opacity = 12;
 };
 
 } // namespace MapEditor::Domain

@@ -62,13 +62,31 @@ void TileRenderer::queueChunkToTileCache(
   emitter_.setTileCache(nullptr);
 }
 
+void TileRenderer::queueVirtualOverrideChunk(
+    int32_t chunk_x, int32_t chunk_y, int floor_z, float chunk_screen_x,
+    float chunk_screen_y, float zoom, const AnimationTicks &anim_ticks,
+    std::vector<uint32_t> &missing_sprites, OverlayCollector *overlay_collector,
+    float alpha) {
+  if (!tile_override_provider_) {
+    return;
+  }
+  const auto floor_i16 = static_cast<int16_t>(floor_z);
+  if (!tile_override_provider_->hasOverridesInChunk(chunk_x, chunk_y,
+                                                    floor_i16)) {
+    return;
+  }
+  queueOverriddenChunk(nullptr, chunk_x * Domain::Chunk::SIZE,
+                       chunk_y * Domain::Chunk::SIZE, floor_z, chunk_screen_x,
+                       chunk_screen_y, zoom, anim_ticks, missing_sprites,
+                       overlay_collector, alpha, nullptr,
+                       *tile_override_provider_);
+}
+
 void TileRenderer::queueChunk(
     const Domain::Chunk &chunk, int floor_z, float chunk_screen_x,
     float chunk_screen_y, float zoom, const AnimationTicks &anim_ticks,
     std::vector<uint32_t> &missing_sprites, OverlayCollector *overlay_collector,
     float alpha, std::vector<const Domain::Tile *> *tooltip_tiles) {
-  if (chunk.isEmpty()) return;
-
   const auto floor_i16 = static_cast<int16_t>(floor_z);
   const Domain::ITileOverrideProvider *override_provider =
       (tile_override_provider_ &&
@@ -77,28 +95,104 @@ void TileRenderer::queueChunk(
           ? tile_override_provider_
           : nullptr;
 
-  // Fast path: chunks without visible creatures (or minimap view) keep direct
-  // per-tile queuing with zero extra scratch work.
+  if (override_provider) {
+    queueOverriddenChunk(&chunk, chunk.world_x, chunk.world_y, floor_z,
+                         chunk_screen_x, chunk_screen_y, zoom, anim_ticks,
+                         missing_sprites, overlay_collector, alpha,
+                         tooltip_tiles, *override_provider);
+    return;
+  }
+
+  if (chunk.isEmpty()) return;
+
+  // Fast path: non-overridden chunks without visible creatures (or minimap
+  // view) keep direct per-tile queuing with zero extra scratch work.
   if (chunk.getCreatureCount() == 0 || !view_settings_ ||
       !view_settings_->show_creatures || view_settings_->show_as_minimap) {
     chunk.forEachTileDiagonal([&](const Domain::Tile *tile, int lx, int ly) {
       const int tx = chunk.world_x + lx;
       const int ty = chunk.world_y + ly;
-      const Domain::Tile *override_tile =
-          override_provider
-              ? override_provider->findOverrideTile(tx, ty, floor_i16)
-              : nullptr;
-      const Domain::Tile &effective_tile =
-          override_tile ? *override_tile : *tile;
-      queueTile(effective_tile, tx, ty, floor_z,
+      queueTile(*tile, tx, ty, floor_z,
                 chunk_screen_x + static_cast<float>(lx) * TILE_SIZE * zoom,
                 chunk_screen_y + static_cast<float>(ly) * TILE_SIZE * zoom, zoom,
                 anim_ticks, missing_sprites, overlay_collector, alpha);
-      maybeRecordTooltipTile(effective_tile, tooltip_tiles);
+      maybeRecordTooltipTile(*tile, tooltip_tiles);
     });
     return;
   }
 
+  queueChunkDiagonals(&chunk, chunk.world_x, chunk.world_y, floor_z,
+                      chunk_screen_x, chunk_screen_y, zoom, anim_ticks,
+                      missing_sprites, overlay_collector, alpha, tooltip_tiles,
+                      nullptr);
+}
+
+void TileRenderer::queueOverriddenChunk(
+    const Domain::Chunk *chunk, int32_t chunk_wx, int32_t chunk_wy,
+    int floor_z, float chunk_screen_x, float chunk_screen_y, float zoom,
+    const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
+    OverlayCollector *overlay_collector, float alpha,
+    std::vector<const Domain::Tile *> *tooltip_tiles,
+    const Domain::ITileOverrideProvider &override_provider) {
+  const auto floor_i16 = static_cast<int16_t>(floor_z);
+  const bool has_creatures =
+      view_settings_ && view_settings_->show_creatures &&
+      !view_settings_->show_as_minimap &&
+      ((chunk && chunk->getCreatureCount() > 0) ||
+       override_provider.hasCreatureOverridesInChunk(chunk_wx >> 5,
+                                                     chunk_wy >> 5, floor_i16));
+  if (has_creatures) {
+    queueChunkDiagonals(chunk, chunk_wx, chunk_wy, floor_z, chunk_screen_x,
+                        chunk_screen_y, zoom, anim_ticks, missing_sprites,
+                        overlay_collector, alpha, tooltip_tiles,
+                        &override_provider);
+    return;
+  }
+
+  constexpr int kSize = Domain::Chunk::SIZE;
+  constexpr int kNumDiagonals = kSize + kSize - 1;
+  const float size = TILE_SIZE * zoom;
+  for (int diagonal = 0; diagonal < kNumDiagonals; ++diagonal) {
+    const int advance = (diagonal >= kSize) ? (diagonal - kSize + 1) : 0;
+    for (int ly = diagonal - advance, lx = advance; ly >= 0 && lx < kSize;
+         --ly, ++lx) {
+      const int tx = chunk_wx + lx;
+      const int ty = chunk_wy + ly;
+      const Domain::TileOverrideView ov =
+          override_provider.resolveOverride(tx, ty, floor_i16);
+      if (ov.kind == Domain::TileOverrideKind::Delete) {
+        continue;
+      }
+      const float sx = chunk_screen_x + static_cast<float>(lx) * size;
+      const float sy = chunk_screen_y + static_cast<float>(ly) * size;
+      if (ov.kind == Domain::TileOverrideKind::Replace) {
+        if (!ov.tile) {
+          continue;
+        }
+        queueTileWithOverride(*ov.tile, tx, ty, floor_z, sx, sy, zoom,
+                              anim_ticks, missing_sprites, nullptr, alpha, &ov);
+      } else {
+        const Domain::Tile *base_tile =
+            chunk ? chunk->getTileUnsafe(lx, ly) : nullptr;
+        if (!base_tile) {
+          continue;
+        }
+        queueTile(*base_tile, tx, ty, floor_z, sx, sy, zoom, anim_ticks,
+                  missing_sprites, overlay_collector, alpha);
+        maybeRecordTooltipTile(*base_tile, tooltip_tiles);
+      }
+    }
+  }
+}
+
+void TileRenderer::queueChunkDiagonals(
+    const Domain::Chunk *chunk, int32_t chunk_wx, int32_t chunk_wy,
+    int floor_z, float chunk_screen_x, float chunk_screen_y, float zoom,
+    const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
+    OverlayCollector *overlay_collector, float alpha,
+    std::vector<const Domain::Tile *> *tooltip_tiles,
+    const Domain::ITileOverrideProvider *override_provider) {
+  const auto floor_i16 = static_cast<int16_t>(floor_z);
   const float size = TILE_SIZE * zoom;
   const float base_item_alpha =
       (alpha >= 1.0f && view_settings_->ghost_items)
@@ -121,24 +215,36 @@ void TileRenderer::queueChunk(
     const int advance = (diagonal >= kSize) ? (diagonal - kSize + 1) : 0;
     for (int ly = diagonal - advance, lx = advance; ly >= 0 && lx < kSize;
          --ly, ++lx) {
-      const Domain::Tile *tile = chunk.getTileUnsafe(lx, ly);
-      if (!tile) continue;
-      const int tx = chunk.world_x + lx;
-      const int ty = chunk.world_y + ly;
-      const Domain::Tile *override_tile =
-          override_provider
-              ? override_provider->findOverrideTile(tx, ty, floor_i16)
-              : nullptr;
-      const Domain::Tile &effective_tile =
-          override_tile ? *override_tile : *tile;
-      if (effective_tile.hasCreature()) diag_has_creature = true;
+      const int tx = chunk_wx + lx;
+      const int ty = chunk_wy + ly;
+      const Domain::Tile *effective_tile = nullptr;
+      Domain::TileOverrideView ov{};
+      bool is_overridden = false;
+      if (override_provider) {
+        ov = override_provider->resolveOverride(tx, ty, floor_i16);
+        if (ov.kind == Domain::TileOverrideKind::Delete) {
+          continue;
+        }
+        if (ov.kind == Domain::TileOverrideKind::Replace) {
+          effective_tile = ov.tile;
+          is_overridden = true;
+        } else {
+          effective_tile = chunk ? chunk->getTileUnsafe(lx, ly) : nullptr;
+        }
+      } else {
+        effective_tile = chunk ? chunk->getTileUnsafe(lx, ly) : nullptr;
+      }
+      if (!effective_tile) continue;
+      if (effective_tile->hasCreature()) diag_has_creature = true;
 
       ChunkDiagSlot slot;
-      slot.tile = &effective_tile;
+      slot.tile = effective_tile;
       slot.tile_x = tx;
       slot.tile_y = ty;
       slot.screen_x = chunk_screen_x + static_cast<float>(lx) * size;
       slot.screen_y = chunk_screen_y + static_cast<float>(ly) * size;
+      slot.override_view = ov;
+      slot.is_overridden = is_overridden;
       diag_slots_.push_back(slot);
     }
 
@@ -146,10 +252,17 @@ void TileRenderer::queueChunk(
 
     if (!diag_has_creature) {
       for (const ChunkDiagSlot &slot : diag_slots_) {
-        queueTile(*slot.tile, slot.tile_x, slot.tile_y, floor_z, slot.screen_x,
-                  slot.screen_y, zoom, anim_ticks, missing_sprites,
-                  overlay_collector, alpha);
-        maybeRecordTooltipTile(*slot.tile, tooltip_tiles);
+        if (slot.is_overridden) {
+          queueTileWithOverride(*slot.tile, slot.tile_x, slot.tile_y, floor_z,
+                                slot.screen_x, slot.screen_y, zoom, anim_ticks,
+                                missing_sprites, nullptr, alpha,
+                                &slot.override_view);
+        } else {
+          queueTile(*slot.tile, slot.tile_x, slot.tile_y, floor_z,
+                    slot.screen_x, slot.screen_y, zoom, anim_ticks,
+                    missing_sprites, overlay_collector, alpha);
+          maybeRecordTooltipTile(*slot.tile, tooltip_tiles);
+        }
       }
       continue;
     }
@@ -188,8 +301,12 @@ void TileRenderer::queueChunk(
            slot.tile_y >= sel_min_y_ && slot.tile_y <= sel_max_y_ &&
            floor_z >= sel_min_z_ && floor_z <= sel_max_z_);
 
+      const bool hide_ground =
+          slot.is_overridden &&
+          isOverrideSlotHidden(slot.override_view,
+                               slot.override_view.ground_doomed);
       ResolvedTileHooks hooks;
-      if (tile.hasGround()) {
+      if (tile.hasGround() && !hide_ground) {
         if (const auto *ground = tile.getGround()) {
           const auto *gtype = ground->getType();
           if (!gtype && client_data_) {
@@ -199,7 +316,8 @@ void TileRenderer::queueChunk(
         }
       }
 
-      if (overlay_collector && tile.getZ() == view_settings_->current_floor) {
+      if (!slot.is_overridden && overlay_collector &&
+          tile.getZ() == view_settings_->current_floor) {
         if (tile.hasSpawn()) {
           overlay_collector->addSpawn(&tile, slot.screen_x, slot.screen_y);
         }
@@ -218,19 +336,26 @@ void TileRenderer::queueChunk(
       // Defense-in-depth: if a non-ground blocking multi-tile common item
       // (e.g. railing 1571/1573) sits in slot.ground, route it through the
       // common-item path so it defers to Stage D after creatures.
-      if (const auto *ground = tile.getGround()) {
-        const auto *gtype = ground->getType();
-        if (!gtype && client_data_) {
-          gtype = client_data_->getItemTypeByServerId(ground->getServerId());
-        }
-        if (gtype && isBlockingMultiTileCommon(gtype, sprite_manager_)) {
-          diag_common_cache_.push_back(
-              {ground, gtype, ItemRenderer::kGroundStackIndex});
-          has_blocking_multi = true;
+      if (!hide_ground) {
+        if (const auto *ground = tile.getGround()) {
+          const auto *gtype = ground->getType();
+          if (!gtype && client_data_) {
+            gtype = client_data_->getItemTypeByServerId(ground->getServerId());
+          }
+          if (gtype && isBlockingMultiTileCommon(gtype, sprite_manager_)) {
+            diag_common_cache_.push_back(
+                {ground, gtype, ItemRenderer::kGroundStackIndex});
+            has_blocking_multi = true;
+          }
         }
       }
       const auto &items = tile.getItems();
       for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
+        if (slot.is_overridden &&
+            isOverrideSlotHidden(slot.override_view,
+                                 slot.override_view.isItemDoomed(idx))) {
+          continue;
+        }
         const auto &item = items[idx];
         const auto *type = item->getType();
         if (!type && client_data_) {
@@ -273,10 +398,27 @@ void TileRenderer::queueChunk(
       };
     };
 
+    auto resolveDiagItemStyle = [](const ChunkDiagSlot &slot,
+                                   uint32_t stack_index,
+                                   float base_alpha) noexcept {
+      if (!slot.is_overridden) {
+        return OverrideSlotStyle{slot.ground_color, base_alpha};
+      }
+      const bool trans = (stack_index == ItemRenderer::kGroundStackIndex)
+                             ? slot.override_view.ground_translucent
+                             : slot.override_view.isItemTranslucent(stack_index);
+      return resolveOverrideSlotStyle(slot.override_view, slot.ground_color,
+                                      base_alpha, trans);
+    };
+
     // Stage A: ground + AlwaysOnBottom items.
     for (ChunkDiagSlot &slot : diag_slots_) {
       auto isItemSelected = makeItemSelector(slot);
-      if (slot.tile->hasGround()) {
+      const bool hide_ground =
+          slot.is_overridden &&
+          isOverrideSlotHidden(slot.override_view,
+                               slot.override_view.ground_doomed);
+      if (slot.tile->hasGround() && !hide_ground) {
         const auto *ground = slot.tile->getGround();
         const bool ground_deferred_to_common =
             slot.common_count > 0 &&
@@ -288,12 +430,35 @@ void TileRenderer::queueChunk(
           const bool is_ground_selected =
               slot.in_selection_bounds &&
               selection_provider_->isGroundSelected(ground_pos);
-          ground_renderer_.queue(ground, slot.screen_x, slot.screen_y, size,
-                                 slot.tile_x, slot.tile_y, floor_z, anim_ticks,
-                                 slot.ground_color, alpha, is_ground_selected,
-                                 view_settings_, missing_sprites,
-                                 &slot.elevation, &slot.meta,
-                                 animate_creatures);
+          if (slot.is_overridden) {
+            const auto gs = resolveOverrideSlotStyle(
+                slot.override_view, slot.ground_color, alpha,
+                slot.override_view.ground_translucent);
+            if (slot.override_view.ground_translucent && gs.alpha < 0.999f &&
+                slot.override_view.underlay_ground != nullptr) {
+              float underlay_elev = 0.0f;
+              TileRenderMeta underlay_meta = slot.meta;
+              ground_renderer_.queue(
+                  slot.override_view.underlay_ground, slot.screen_x,
+                  slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z,
+                  anim_ticks, slot.ground_color, alpha, false, view_settings_,
+                  missing_sprites, &underlay_elev, &underlay_meta,
+                  animate_creatures);
+            }
+            ground_renderer_.queue(ground, slot.screen_x, slot.screen_y, size,
+                                   slot.tile_x, slot.tile_y, floor_z,
+                                   anim_ticks, gs.color, gs.alpha,
+                                   is_ground_selected, view_settings_,
+                                   missing_sprites, &slot.elevation, &slot.meta,
+                                   animate_creatures);
+          } else {
+            ground_renderer_.queue(ground, slot.screen_x, slot.screen_y, size,
+                                   slot.tile_x, slot.tile_y, floor_z,
+                                   anim_ticks, slot.ground_color, alpha,
+                                   is_ground_selected, view_settings_,
+                                   missing_sprites, &slot.elevation, &slot.meta,
+                                   animate_creatures);
+          }
         }
       }
       const ItemRenderer::ItemRenderParams render_params{
@@ -305,24 +470,20 @@ void TileRenderer::queueChunk(
           .animate_podium_outfits = animate_creatures,
       };
       // Zero-allocation 2-pass: order == 1 (borders/clips) before != 1 (walls).
-      for (size_t i = 0; i < slot.bottom_count; ++i) {
-        const auto &entry = diag_bottom_cache_[slot.bottom_begin + i];
-        if (entry.type && entry.type->always_on_top_order == 1) {
-          item_renderer_.queueResolvedItem(
-              entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
-              slot.tile_y, floor_z, anim_ticks, slot.ground_color,
-              slot.item_alpha, isItemSelected, view_settings_, missing_sprites,
-              &slot.elevation, render_params);
-        }
-      }
-      for (size_t i = 0; i < slot.bottom_count; ++i) {
-        const auto &entry = diag_bottom_cache_[slot.bottom_begin + i];
-        if (!entry.type || entry.type->always_on_top_order != 1) {
-          item_renderer_.queueResolvedItem(
-              entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
-              slot.tile_y, floor_z, anim_ticks, slot.ground_color,
-              slot.item_alpha, isItemSelected, view_settings_, missing_sprites,
-              &slot.elevation, render_params);
+      for (const bool order_one : {true, false}) {
+        for (size_t i = 0; i < slot.bottom_count; ++i) {
+          const auto &entry = diag_bottom_cache_[slot.bottom_begin + i];
+          const bool is_order_one =
+              entry.type && entry.type->always_on_top_order == 1;
+          if (is_order_one == order_one) {
+            const auto s =
+                resolveDiagItemStyle(slot, entry.stack_index, slot.item_alpha);
+            item_renderer_.queueResolvedItem(
+                entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
+                slot.tile_y, floor_z, anim_ticks, s.color, s.alpha,
+                isItemSelected, view_settings_, missing_sprites, &slot.elevation,
+                render_params);
+          }
         }
       }
     }
@@ -342,13 +503,15 @@ void TileRenderer::queueChunk(
       for (size_t i = 0; i < slot.common_count; ++i) {
         const auto &entry = diag_common_cache_[slot.common_begin + i];
         // Preserve ground_alpha for non-ground blocking multi-tile item in ground slot.
-        const float entry_alpha =
+        const float entry_base_alpha =
             (entry.stack_index == ItemRenderer::kGroundStackIndex)
                 ? alpha
                 : slot.item_alpha;
+        const auto s =
+            resolveDiagItemStyle(slot, entry.stack_index, entry_base_alpha);
         item_renderer_.queueResolvedItem(
             entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
-            slot.tile_y, floor_z, anim_ticks, slot.ground_color, entry_alpha,
+            slot.tile_y, floor_z, anim_ticks, s.color, s.alpha,
             isItemSelected, view_settings_, missing_sprites, &slot.elevation,
             render_params);
       }
@@ -357,12 +520,23 @@ void TileRenderer::queueChunk(
     // Stage C: creatures on diagonal.
     for (ChunkDiagSlot &slot : diag_slots_) {
       if (!slot.tile->hasCreature()) continue;
+      if (slot.is_overridden &&
+          isOverrideSlotHidden(slot.override_view,
+                               slot.override_view.creature_doomed)) {
+        continue;
+      }
+      const auto cs =
+          slot.is_overridden
+              ? resolveOverrideSlotStyle(slot.override_view, slot.ground_color,
+                                         slot.item_alpha,
+                                         slot.override_view.creature_translucent)
+              : OverrideSlotStyle{slot.ground_color, slot.item_alpha};
       slot.tile->forEachCreature([&](const Domain::Creature &creature) {
         creature_renderer_.queue(
             &creature, slot.screen_x, slot.screen_y, size, slot.tile_x,
-            slot.tile_y, floor_z, anim_ticks, slot.ground_color,
-            slot.item_alpha, static_cast<uint8_t>(creature.direction),
-            animate_creatures, slot.elevation, missing_sprites,
+            slot.tile_y, floor_z, anim_ticks, cs.color, cs.alpha,
+            static_cast<uint8_t>(creature.direction), animate_creatures,
+            slot.elevation, missing_sprites,
             slot.in_selection_bounds ? selection_provider_ : nullptr);
       });
     }
@@ -381,31 +555,37 @@ void TileRenderer::queueChunk(
       if (slot.defer_common_after_creatures) {
         for (size_t i = 0; i < slot.common_count; ++i) {
           const auto &entry = diag_common_cache_[slot.common_begin + i];
-          const float entry_alpha =
+          const float entry_base_alpha =
               (entry.stack_index == ItemRenderer::kGroundStackIndex)
                   ? alpha
                   : slot.item_alpha;
+          const auto s =
+              resolveDiagItemStyle(slot, entry.stack_index, entry_base_alpha);
           item_renderer_.queueResolvedItem(
               entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
-              slot.tile_y, floor_z, anim_ticks, slot.ground_color, entry_alpha,
+              slot.tile_y, floor_z, anim_ticks, s.color, s.alpha,
               isItemSelected, view_settings_, missing_sprites, &slot.elevation,
               stage_d_params);
         }
       }
       // Route OnTop items through queueResolvedItem for full parity with TileRenderer::queueTile.
       for (size_t i = 0; i < slot.on_top_count; ++i) {
+        const auto &entry = diag_on_top_cache_[slot.on_top_begin + i];
+        const auto s =
+            resolveDiagItemStyle(slot, entry.stack_index, slot.item_alpha);
         item_renderer_.queueResolvedItem(
-            diag_on_top_cache_[slot.on_top_begin + i], slot.screen_x,
-            slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
-            slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
-            missing_sprites, nullptr, stage_d_params);
+            entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
+            slot.tile_y, floor_z, anim_ticks, s.color, s.alpha, isItemSelected,
+            view_settings_, missing_sprites, nullptr, stage_d_params);
       }
       emitTilePostIndicators(emitter_, *slot.tile, slot.screen_x, slot.screen_y,
                              size, alpha);
-      if (slot.tile_needs_tooltip && overlay_collector) {
-        overlay_collector->addTooltip(slot.tile, slot.screen_x, slot.screen_y);
+      if (!slot.is_overridden) {
+        if (slot.tile_needs_tooltip && overlay_collector) {
+          overlay_collector->addTooltip(slot.tile, slot.screen_x, slot.screen_y);
+        }
+        maybeRecordTooltipTile(*slot.tile, tooltip_tiles);
       }
-      maybeRecordTooltipTile(*slot.tile, tooltip_tiles);
     }
   }
 }

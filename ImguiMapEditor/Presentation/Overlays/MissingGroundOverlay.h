@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Core/FlatHashMap.h"
+#include "Domain/Position.h"
 #include "Services/Search/MissingGroundClassifier.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <imgui.h>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -16,6 +18,7 @@ namespace MapEditor::Domain {
 class Chunk;
 class ChunkedMap;
 class ICoordinateTransformer;
+class ITileOverrideProvider;
 class IZoneStore;
 } // namespace MapEditor::Domain
 
@@ -50,7 +53,8 @@ public:
               const Services::ClientDataService *client_data,
               const Brushes::BrushRegistry *brush_registry, int16_t floor,
               uint64_t map_mutation_epoch, bool show_missing_ground,
-              bool show_as_minimap);
+              bool show_as_minimap,
+              const Domain::ITileOverrideProvider *tile_overrides = nullptr);
 
   void invalidateCache() noexcept;
 
@@ -82,11 +86,18 @@ private:
   [[nodiscard]] const CachedChunkMask &
   resolveChunkMask(const Domain::ChunkedMap &map, int32_t cx, int32_t cy,
                    int16_t floor);
-  void renderChunkMask(ImDrawList *draw_list,
-                       const Domain::ICoordinateTransformer &camera, int32_t cx,
-                       int32_t cy, int16_t floor, const CachedChunkMask &entry,
-                       int32_t start_x, int32_t start_y, int32_t end_x,
-                       int32_t end_y, float tile_px, float zoom) const;
+  void renderChunkMask(
+      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+      int32_t cx, int32_t cy, int16_t floor, const CachedChunkMask &entry,
+      int32_t start_x, int32_t start_y, int32_t end_x, int32_t end_y,
+      float tile_px, float zoom,
+      const Domain::ITileOverrideProvider *tile_overrides) const;
+
+  void renderOverrideMissingGround(
+      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+      int16_t floor, int32_t start_x, int32_t start_y, int32_t end_x,
+      int32_t end_y, float tile_px, float zoom,
+      const Domain::ITileOverrideProvider &tile_overrides);
 
   Services::Search::MissingGroundClassifier classifier_;
 
@@ -110,6 +121,8 @@ private:
   std::vector<Domain::Chunk *> chunk_buffer_;
   Core::FlatHashSet<uint64_t> candidate_keys_;
   std::vector<ChunkCoord> candidate_chunks_;
+  std::vector<std::pair<int32_t, int32_t>> override_chunks_;
+  std::vector<Domain::Position> override_positions_;
 };
 
 } // namespace MapEditor::Rendering

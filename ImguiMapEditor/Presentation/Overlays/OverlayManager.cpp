@@ -1,8 +1,10 @@
 #include "OverlayManager.h"
 
+#include "Core/HighlightSettings.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/SelectionSettings.h"
+#include "Presentation/Overlays/CommittedSelectionOverlay.h"
 #include "Presentation/Overlays/CreatureHudOverlay.h"
 #include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
@@ -20,8 +22,6 @@
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
-#include <algorithm>
-#include <array>
 #include <cstdint>
 #include <imgui.h>
 #include <memory>
@@ -29,57 +29,12 @@
 
 namespace MapEditor::Presentation {
 
-namespace {
-
-void renderBucketPreviewOverlay(
-    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    Rendering::SelectionOverlay &selection_overlay,
-    const Services::Selection::BucketPreviewData &bucket_pv,
-    const Domain::SelectionSettings *selection_settings) {
-  const bool draw_out =
-      !selection_settings || selection_settings->bucket_preview_outline;
-  std::array<float, 4> bc =
-      selection_settings
-          ? selection_settings->bucket_preview_color
-          : Domain::SelectionSettings::kDefaultBucketPreviewColor;
-  if (bucket_pv.visual_kind == Services::Map::Fill::BucketVisualKind::EraseFill) {
-    bc = Domain::SelectionSettings::kDefaultBucketEraseColor;
-  } else if (bucket_pv.visual_kind ==
-             Services::Map::Fill::BucketVisualKind::BorderSwap) {
-    bc = Domain::SelectionSettings::kDefaultBucketSwapColor;
-    if (selection_settings) {
-      bc[3] = selection_settings->bucket_preview_color[3];
-    }
-  }
-  const ImU32 b_outline =
-      ImGui::ColorConvertFloat4ToU32({bc[0], bc[1], bc[2], bc[3]});
-  const int hatch_pct = std::clamp(
-      selection_settings ? selection_settings->bucket_preview_hatch_opacity : 25,
-      5, 60);
-  const ImU32 b_hatch =
-      (!selection_settings || selection_settings->bucket_preview_hatch)
-          ? ImGui::ColorConvertFloat4ToU32(
-                {bc[0], bc[1], bc[2], static_cast<float>(hatch_pct) / 100.0f})
-          : 0u;
-  const int wash_pct = std::clamp(
-      selection_settings ? selection_settings->bucket_preview_wash_opacity : 12,
-      5, 50);
-  const ImU32 b_wash =
-      (selection_settings && selection_settings->bucket_preview_wash)
-          ? ImGui::ColorConvertFloat4ToU32(
-                {bc[0], bc[1], bc[2], static_cast<float>(wash_pct) / 100.0f})
-          : 0u;
-  selection_overlay.renderBucketPreview(draw_list, camera, bucket_pv, b_outline,
-                                        b_hatch, b_wash, draw_out);
-}
-
-} // namespace
-
 OverlayManager::OverlayManager()
     : door_indicator_overlay_(std::make_unique<Rendering::DoorIndicatorOverlay>()),
       grid_overlay_(std::make_unique<Rendering::GridOverlay>()),
       house_overlay_(std::make_unique<Rendering::HouseOverlay>()),
       status_overlay_(std::make_unique<Rendering::StatusOverlay>()),
+      committed_selection_overlay_(std::make_unique<CommittedSelectionOverlay>()),
       selection_overlay_(std::make_unique<Rendering::SelectionOverlay>()),
       preview_overlay_(std::make_unique<PreviewOverlay>()),
       tile_flag_overlay_(std::make_unique<Rendering::TileFlagOverlay>()),
@@ -89,25 +44,41 @@ OverlayManager::OverlayManager()
       search_target_pulse_overlay_(std::make_unique<SearchTargetPulseOverlay>()),
       teleport_pick_overlay_(std::make_unique<TeleportPickOverlay>()),
       overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()),
-      selection_observer_(selection_overlay_.get()) {}
+      selection_observer_(selection_overlay_.get()) {
+  if (committed_selection_overlay_) {
+    committed_selection_overlay_->setSilhouettePipeline(&silhouette_pipeline_,
+                                                        &silhouette_queue_);
+  }
+  if (selection_overlay_) {
+    selection_overlay_->setSilhouettePipeline(&silhouette_pipeline_,
+                                              &silhouette_queue_);
+  }
+  if (preview_overlay_) {
+    preview_overlay_->setSilhouettePipeline(&silhouette_pipeline_,
+                                            &silhouette_queue_);
+  }
+  if (search_target_pulse_overlay_) {
+    search_target_pulse_overlay_->setSilhouettePipeline(&silhouette_pipeline_,
+                                                        &silhouette_queue_);
+  }
+}
 
 OverlayManager::~OverlayManager() { selection_observer_.reset(); }
 
 void OverlayManager::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *tech_items) {
+  technical_items_ = tech_items;
   if (preview_overlay_) {
     preview_overlay_->setTechnicalItemRegistry(tech_items);
+  }
+  if (committed_selection_overlay_) {
+    committed_selection_overlay_->setTechnicalItemRegistry(tech_items);
   }
 }
 
 void OverlayManager::setShaderDirectory(
     std::filesystem::path shader_directory) {
-  if (selection_overlay_) {
-    selection_overlay_->setShaderDirectory(shader_directory);
-  }
-  if (search_target_pulse_overlay_) {
-    search_target_pulse_overlay_->setShaderDirectory(shader_directory);
-  }
+  silhouette_pipeline_.setShaderDirectory(shader_directory);
   if (preview_overlay_) {
     preview_overlay_->setShaderDirectory(std::move(shader_directory));
   }
@@ -133,6 +104,15 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
     if (missing_ground_overlay_) {
       missing_ground_overlay_->invalidateCache();
     }
+    if (committed_selection_overlay_) {
+      committed_selection_overlay_->clearCache();
+    }
+    if (selection_overlay_) {
+      selection_overlay_->clearSilhouetteCache();
+    }
+    if (preview_overlay_) {
+      preview_overlay_->clearCache();
+    }
     if (search_target_pulse_overlay_) {
       search_target_pulse_overlay_->clearCache();
     }
@@ -152,11 +132,12 @@ bool OverlayManager::isPointOverStatusOverlay(
 }
 
 bool OverlayManager::isGpuSilhouetteAvailable() {
-  return selection_overlay_ && selection_overlay_->isGpuSilhouetteAvailable();
+  return silhouette_pipeline_.ensureInitialized();
 }
 
 void OverlayManager::renderSelectionOverlays(
     const UI::SelectionOverlayRequest &req) {
+  silhouette_queue_.beginFrame();
   if (!req.drawList || !req.camera) {
     return;
   }
@@ -168,61 +149,67 @@ void OverlayManager::renderSelectionOverlays(
                           req.camera->getZoom());
   }
 
+  if (committed_selection_overlay_) {
+    committed_selection_overlay_->render(CommittedSelectionRenderContext{
+        .draw_list = req.drawList,
+        .camera = req.camera,
+        .map = req.map,
+        .selection_provider = req.selectionProvider,
+        .client_data = req.clientData,
+        .sprite_manager = req.spriteManager,
+        .view_settings = req.viewSettings,
+        .brush_registry = req.brushRegistry,
+        .technical_items = technical_items_,
+        .anim_ticks = req.animTicks,
+        .highlight_settings = req.highlightSettings,
+        .active_floor = static_cast<int16_t>(req.camera->getCurrentFloor()),
+        .show_all_floors = req.showAllFloors,
+        .floor_visibility_mode = req.floorVisibilityMode,
+        .map_mutation_epoch = req.mapMutationEpoch,
+        .is_camera_moving = req.isCameraMoving,
+    });
+  }
+
   if (!selection_overlay_) {
     return;
   }
 
   if (req.selectionProvider && !req.selectionProvider->isEmpty()) {
     selection_overlay_->render(req.drawList, *req.camera, req.selectionProvider,
-                               req.showAllFloors, req.floorVisibilityMode);
-  }
-
-  const auto &hc_outline =
-      req.selectionSettings
-          ? req.selectionSettings->hover_highlight_color
-          : Domain::SelectionSettings::kDefaultHoverHighlightColor;
-  const ImU32 hover_col = ImGui::ColorConvertFloat4ToU32(
-      ImVec4(hc_outline[0], hc_outline[1], hc_outline[2], hc_outline[3]));
-  ImU32 hatch_col = 0;
-  if (req.selectionSettings && req.selectionSettings->hover_highlight_hatch) {
-    const auto &hc = req.selectionSettings->hover_highlight_hatch_sync_color
-                         ? req.selectionSettings->hover_highlight_color
-                         : req.selectionSettings->hover_highlight_hatch_color;
-    const float hatch_a =
-        static_cast<float>(std::clamp(
-            req.selectionSettings->hover_highlight_hatch_opacity, 5, 60)) /
-        100.0f;
-    hatch_col =
-        ImGui::ColorConvertFloat4ToU32(ImVec4(hc[0], hc[1], hc[2], hatch_a));
+                               req.showAllFloors, req.floorVisibilityMode,
+                               req.highlightSettings);
   }
 
   if (req.magicWandPreview && req.magicWandPreview->valid) {
     selection_overlay_->renderMagicWandPreview(
         req.drawList, *req.camera, *req.magicWandPreview, req.mousePos,
-        hover_col, hatch_col);
+        req.highlightSettings);
   } else if (req.bucketPreview && req.bucketPreview->valid) {
-    renderBucketPreviewOverlay(req.drawList, *req.camera, *selection_overlay_,
-                               *req.bucketPreview, req.selectionSettings);
+    selection_overlay_->renderBucketPreview(req.drawList, *req.camera,
+                                            *req.bucketPreview,
+                                            req.highlightSettings);
   }
 
   if (req.selectionSettings && req.selectionSettings->hover_highlight &&
       req.hoverTarget && req.hoverTarget->isValid()) {
-    selection_overlay_->renderHoverTarget(
-        req.drawList, *req.camera, *req.hoverTarget, hover_col, hatch_col);
+    selection_overlay_->renderHoverTarget(req.drawList, *req.camera,
+                                          *req.hoverTarget,
+                                          req.highlightSettings);
   }
 
   if (req.showDragBox) {
     selection_overlay_->renderDragBox(req.drawList, req.dragStartScreen,
-                                      req.mousePos, req.dragBoxMode);
+                                      req.mousePos, req.dragBoxMode,
+                                      req.highlightSettings);
     selection_overlay_->renderDragDimensions(
         req.drawList, req.dragStartScreen, req.mousePos, *req.camera,
-        req.dragBoxMode);
+        req.dragBoxMode, req.highlightSettings);
   }
 
   if (req.showLasso && req.lassoPoints && !req.lassoPoints->empty()) {
     selection_overlay_->renderLassoOverlay(
         req.drawList, *req.lassoPoints, req.lassoCurrentMouse, req.lassoMode,
-        req.lassoShowHandles);
+        req.lassoShowHandles, req.highlightSettings);
   }
 }
 
@@ -236,6 +223,10 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
 
   setSelectionProvider(req.selectionProvider);
   if (overlay_renderer_) {
+    const bool classic_shade =
+        !req.highlightSettings ||
+        req.highlightSettings->mode == Core::HighlightMode::Classic;
+    overlay_renderer_->setClassicSelectionShade(classic_shade);
     overlay_renderer_->render(
         req.map, req.clientData, req.spriteManager, req.overlaySpriteCache,
         *req.viewSettings, req.camera->getViewportPos(),
@@ -280,19 +271,21 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
     missing_ground_overlay_->render(
         req.drawList, *req.camera, req.map, req.clientData, req.brushRegistry,
         floor_i16, req.mapMutationEpoch, req.viewSettings->show_missing_ground,
-        req.viewSettings->show_as_minimap);
+        req.viewSettings->show_as_minimap, req.tileOverrides);
   }
 
   if (creature_hud_overlay_) {
     creature_hud_overlay_->render(req.drawList, *req.camera, req.map,
-                                  req.clientData, *req.viewSettings, floor_i16);
+                                  req.clientData, *req.viewSettings, floor_i16,
+                                  req.tileOverrides);
   }
 
   if (search_target_pulse_overlay_) {
     search_target_pulse_overlay_->render(
         req.drawList, *req.camera, req.map, req.clientData, req.spriteManager,
         floor_i16, req.mapMutationEpoch, req.searchPulseTarget,
-        req.viewSettings, req.brushRegistry, req.animTicks);
+        req.viewSettings, req.brushRegistry, req.animTicks,
+        req.highlightSettings);
   }
 }
 
@@ -323,6 +316,13 @@ void OverlayManager::renderPreviewOverlay(
       .currentFloor = req.currentFloor,
       .previewRevision = req.previewRevision,
       .providerId = req.providerId,
+      .highlightSettings = req.highlightSettings,
+      .isPasteOrDrag = req.isPasteOrDrag,
+      .anchorInvariantRigid = req.anchorInvariantRigid,
+      .previewTileOverrides = req.previewTileOverrides,
+      .effectiveTileOverrides = req.effectiveTileOverrides,
+      .viewSettings = req.viewSettings,
+      .mapMutationEpoch = req.mapMutationEpoch,
   });
 }
 

@@ -68,6 +68,10 @@ void OverlayRenderer::setSelectionProvider(
   spawn_renderer_.setSelectionProvider(provider);
 }
 
+void OverlayRenderer::setClassicSelectionShade(bool enabled) noexcept {
+  spawn_renderer_.setClassicSelectionShade(enabled);
+}
+
 // NOTE: renderDraggedItems, renderPastePreview and renderBrushPreview removed
 // Now handled by unified PreviewService/PreviewRenderer
 

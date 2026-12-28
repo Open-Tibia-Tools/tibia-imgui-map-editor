@@ -167,6 +167,18 @@ public:
      * changes. Return 0 if this provider does not track revisions.
      */
     virtual uint64_t getContentRevision() const noexcept { return 0; }
+
+    /**
+     * Returns true for Paste / Drag spatial-region previews (which use
+     * PasteDragPreview styling and outer spatial-bounds perimeters in Modern).
+     */
+    virtual bool isPasteOrDragPreview() const noexcept { return false; }
+
+    /**
+     * Returns true when relative tile contents are invariant under cursor
+     * translation (enables 0-rebuild rigid silhouette translation on move).
+     */
+    virtual bool isAnchorInvariantRigid() const noexcept { return false; }
 };
 
 } // namespace MapEditor::Services::Preview

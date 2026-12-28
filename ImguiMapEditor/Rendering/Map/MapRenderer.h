@@ -97,6 +97,10 @@ public:
 
   // Selection provider (interface for clean separation)
   void setSelectionProvider(const ISelectionDataProvider *provider);
+  void setClassicSelectionShade(bool enabled) noexcept;
+  [[nodiscard]] bool isClassicSelectionShadeEnabled() const noexcept {
+    return classic_selection_shade_;
+  }
   void setTileOverrideProvider(const Domain::ITileOverrideProvider *provider);
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
@@ -174,6 +178,8 @@ private:
 
   // Rendering Pipeline
   RenderPipeline render_pipeline_;
+  TerrainPass *terrain_pass_ = nullptr; // Non-owning pointer into render_pipeline_
+  bool classic_selection_shade_ = true;
 
   // Camera component (handles position, zoom, matrix)
   ViewCamera camera_;

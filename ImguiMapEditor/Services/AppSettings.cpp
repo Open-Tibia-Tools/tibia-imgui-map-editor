@@ -23,6 +23,16 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("app.theme", static_cast<int>(ThemeType::DocumentLight)));
   slotStyle = Core::slotStyleFromString(
       config.get<std::string>("app.slotStyle", "rounded"));
+  highlight.mode = Core::highlightModeFromString(
+      config.get<std::string>("highlight.mode", "modern"));
+  const std::string rawHighlightColor =
+      config.get<std::string>("highlight.modern_color", "");
+  if (!Core::parseHighlightHexRgb(rawHighlightColor, highlight.modern_color)) {
+    highlight.modern_color = Core::kDefaultModernHighlightRgb;
+  }
+  highlight.modern_pulse = config.get<bool>("highlight.modern_pulse", true);
+  highlight.modern_preview_translucent =
+      config.get<bool>("highlight.modern_preview_translucent", false);
   const float loadedIconSize =
       config.get<float>("app.paletteIconSize", DEFAULT_PALETTE_ICON_SIZE);
   paletteIconSize =
@@ -224,6 +234,13 @@ void AppSettings::saveToConfig(ConfigService &config) const {
       sanitizedGridSpacing, ui_font_size_, openPaletteNames);
   config.set("app.theme", static_cast<int>(theme));
   config.set("app.slotStyle", Core::slotStyleToString(slotStyle));
+  config.set("highlight.mode",
+             std::string(Core::highlightModeToString(highlight.mode)));
+  config.set("highlight.modern_color",
+             Core::formatHighlightHexRgb(highlight.modern_color));
+  config.set("highlight.modern_pulse", highlight.modern_pulse);
+  config.set("highlight.modern_preview_translucent",
+             highlight.modern_preview_translucent);
   config.set("app.paletteIconSize", sanitizedIconSize);
   config.set("palette.viewMode",
              std::string(paletteViewModeToString(paletteViewMode)));

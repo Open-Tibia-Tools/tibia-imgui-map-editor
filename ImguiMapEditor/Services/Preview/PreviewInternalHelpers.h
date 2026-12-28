@@ -11,6 +11,7 @@
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Tile.h"
 #include "PreviewTypes.h"
 #include "Services/ClientDataService.h"
 #include <cstdint>
@@ -20,13 +21,29 @@ namespace MapEditor::Services::Preview {
 
 inline constexpr uint32_t kCtrlEraseFootprintColor = 0x55FF4444u;
 
-inline void copyCreatureToPreview(PreviewTileData &previewTile,
-                                  const Domain::Creature *creature) {
+inline void appendAllBeforeItemsAsRemoved(PreviewTileData &previewTile,
+                                          const Domain::Tile &beforeTile) {
+  if (const auto *bg = beforeTile.getGround()) {
+    const uint16_t bsub = static_cast<uint16_t>(bg->getSubtype());
+    previewTile.addRemovedItem(bg->getServerId(), bsub, bsub);
+  }
+  for (const auto &item : beforeTile.getItems()) {
+    if (item) {
+      const uint16_t bsub = static_cast<uint16_t>(item->getSubtype());
+      previewTile.addRemovedItem(item->getServerId(), bsub, bsub);
+    }
+  }
+}
+
+inline void copyCreatureToPreview(
+    PreviewTileData &previewTile, const Domain::Creature *creature,
+    PreviewItemRole role = PreviewItemRole::Primary) {
   if (!creature) {
     return;
   }
   previewTile.creature_name = creature->name;
   previewTile.creature_is_npc = creature->is_npc;
+  previewTile.creature_role = role;
   if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
     previewTile.creature_outfit = creature->outfit;
   }

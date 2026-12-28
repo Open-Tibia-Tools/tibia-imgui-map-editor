@@ -1,6 +1,7 @@
 #include "Rendering/Passes/TerrainPass.h"
 #include "Core/Config.h"
 #include "Core/TileIndicatorTypes.h"
+#include "Domain/Chunk.h"
 #include "Domain/ITileOverrideProvider.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
@@ -13,8 +14,10 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ViewSettings.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 
 namespace MapEditor {
 namespace Rendering {
@@ -59,8 +62,16 @@ void TerrainPass::render(const RenderContext &context) {
   const AtlasRegion *white_pixel =
       sprite_manager_.getAtlasManager().getWhitePixel();
 
-  // Keep cached TileRenderer selection bounds synchronized with live provider
-  tile_renderer_.refreshSelectionBounds();
+  // In Classic mode, keep cached TileRenderer selection bounds synchronized.
+  // In Modern mode, suppress selection darkening across both cached and dynamic
+  // paths so selection edits cause zero chunk VBO rebuilds while preserving
+  // exact renderCached == renderDynamic parity.
+  std::optional<TileRenderer::ScopedSelectionClear> modern_selection_guard;
+  if (!classic_selection_shade_) {
+    modern_selection_guard.emplace(tile_renderer_);
+  } else {
+    tile_renderer_.refreshSelectionBounds();
+  }
 
   sprite_batch_.begin(context.mvp_matrix);
 
@@ -132,10 +143,61 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
 
   int tiles_rendered = 0;
 
-  if (!visible_chunks.empty()) {
-    chunk_strategy_->prewarmColdChunks(
-        visible_chunks, context.state, context.anim_ticks,
-        context.missing_sprites_buffer, floor, view_key, animate_items);
+  const Domain::ITileOverrideProvider *tile_overrides =
+      tile_renderer_.getTileOverrideProvider();
+  const auto floor_i16 = static_cast<int16_t>(floor);
+  const int32_t min_cx = floor_bounds.start_x >> 5;
+  const int32_t min_cy = floor_bounds.start_y >> 5;
+  const int32_t max_cx = floor_bounds.end_x >> 5;
+  const int32_t max_cy = floor_bounds.end_y >> 5;
+
+  virtual_override_chunks_scratch_.clear();
+  if (tile_overrides) {
+    tile_overrides->collectOverrideChunks(min_cx, min_cy, max_cx, max_cy,
+                                          floor_i16,
+                                          virtual_override_chunks_scratch_);
+  }
+
+  if (!visible_chunks.empty() || !virtual_override_chunks_scratch_.empty()) {
+    if (!visible_chunks.empty()) {
+      chunk_strategy_->prewarmColdChunks(
+          visible_chunks, context.state, context.anim_ticks,
+          context.missing_sprites_buffer, floor, view_key, animate_items);
+    }
+
+    render_chunks_scratch_.clear();
+    render_chunks_scratch_.reserve(visible_chunks.size() +
+                                   virtual_override_chunks_scratch_.size());
+    for (const VisibleChunk &vc : visible_chunks) {
+      if (vc.chunk) {
+        render_chunks_scratch_.push_back(RenderChunkSlot{
+            vc.chunk, vc.chunk->world_x >> 5, vc.chunk->world_y >> 5});
+      }
+    }
+    bool added_virtual = false;
+    for (const auto &[vcx, vcy] : virtual_override_chunks_scratch_) {
+      if (vcx < min_cx || vcx > max_cx || vcy < min_cy || vcy > max_cy) {
+        continue;
+      }
+      const bool already_present = std::any_of(
+          render_chunks_scratch_.begin(), render_chunks_scratch_.end(),
+          [vcx, vcy](const RenderChunkSlot &s) noexcept {
+            return s.chunk_x == vcx && s.chunk_y == vcy;
+          });
+      if (!already_present) {
+        render_chunks_scratch_.push_back(RenderChunkSlot{nullptr, vcx, vcy});
+        added_virtual = true;
+      }
+    }
+    if (added_virtual) {
+      std::sort(render_chunks_scratch_.begin(), render_chunks_scratch_.end(),
+                [](const RenderChunkSlot &a, const RenderChunkSlot &b) noexcept {
+                  if (a.chunk_y != b.chunk_y) {
+                    return a.chunk_y < b.chunk_y;
+                  }
+                  return a.chunk_x < b.chunk_x;
+                });
+    }
 
     // Flush any pending shade/overlay sprites before entering chunk loop.
     // Switch lazily between TileBatch and SpriteBatch only when the next chunk
@@ -150,14 +212,37 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
         selection_provider && selection_provider->hasSelection();
     const uint64_t sel_rev =
         has_selection ? selection_provider->getSelectionRevision() : 0u;
-    const Domain::ITileOverrideProvider *tile_overrides =
-        tile_renderer_.getTileOverrideProvider();
-    const auto floor_i16 = static_cast<int16_t>(floor);
+    const AnimationTicks effective_virtual_ticks = AnimationTicks::calculate(
+        animate_items ? context.anim_ticks.global_ms : 0,
+        animate_creatures ? context.anim_ticks.creature_ms : 0);
 
-    for (const VisibleChunk &vc : visible_chunks) {
-      Domain::Chunk *chunk = vc.chunk;
-      const int32_t chunk_x = chunk->world_x >> 5;
-      const int32_t chunk_y = chunk->world_y >> 5;
+    for (const RenderChunkSlot &slot : render_chunks_scratch_) {
+      if (!slot.chunk) {
+        if (batch_mode == ChunkBatchMode::Tile) {
+          sprite_batch_.endTileBatch();
+        }
+        if (batch_mode != ChunkBatchMode::Sprite) {
+          sprite_batch_.begin(context.mvp_matrix);
+          batch_mode = ChunkBatchMode::Sprite;
+        }
+        const float cx_screen =
+            static_cast<float>(slot.chunk_x * Domain::Chunk::SIZE) *
+                Config::Rendering::TILE_SIZE -
+            floor_offset;
+        const float cy_screen =
+            static_cast<float>(slot.chunk_y * Domain::Chunk::SIZE) *
+                Config::Rendering::TILE_SIZE -
+            floor_offset;
+        tile_renderer_.queueVirtualOverrideChunk(
+            slot.chunk_x, slot.chunk_y, floor, cx_screen, cy_screen, 1.0f,
+            effective_virtual_ticks, context.missing_sprites_buffer,
+            &context.state.overlay_collector, 1.0f);
+        continue;
+      }
+
+      Domain::Chunk *chunk = slot.chunk;
+      const int32_t chunk_x = slot.chunk_x;
+      const int32_t chunk_y = slot.chunk_y;
       const bool chunk_has_sel =
           has_selection &&
           selection_provider->hasSelectionInChunk(chunk_x, chunk_y, floor);

@@ -25,9 +25,7 @@ const std::vector<PreviewTileData> &MultiItemBrushPreviewProvider::getTiles() co
 void MultiItemBrushPreviewProvider::regenerate() { buildPreview(); }
 
 PreviewStyle MultiItemBrushPreviewProvider::getStyle() const {
-  return brushSettings_ && brushSettings_->getPreviewBorder()
-             ? PreviewStyle::Outline
-             : PreviewStyle::Ghost;
+  return PreviewStyle::Outline;
 }
 
 bool MultiItemBrushPreviewProvider::checkSettingsChanged() const {

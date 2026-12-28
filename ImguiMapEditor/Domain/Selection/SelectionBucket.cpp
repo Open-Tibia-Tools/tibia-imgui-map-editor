@@ -87,6 +87,7 @@ bool SelectionBucket::remove(const EntityId &id) {
   switch (normalized.type) {
   case EntityType::Ground:
     state->ground = false;
+    state->whole_tile = false;
     break;
   case EntityType::Item:
     state->removeItem(normalized.stack_index);
@@ -112,6 +113,16 @@ bool SelectionBucket::remove(const EntityId &id) {
       markBoundsDirtyIfOnEdge(normalized.position);
     }
   }
+  return true;
+}
+
+bool SelectionBucket::setWholeTile(const Position &pos,
+                                   bool whole_tile) noexcept {
+  TileSelectionState *state = position_index_.find(pos);
+  if (!state || state->empty() || state->whole_tile == whole_tile) {
+    return false;
+  }
+  state->whole_tile = whole_tile;
   return true;
 }
 
@@ -201,6 +212,17 @@ bool SelectionBucket::isCreatureSelected(const Position &pos) const noexcept {
 bool SelectionBucket::isSpawnSelected(const Position &pos) const noexcept {
   const TileSelectionState *state = position_index_.find(pos);
   return state != nullptr && state->spawn;
+}
+
+bool SelectionBucket::isWholeTileSelected(const Position &pos) const noexcept {
+  const TileSelectionState *state = position_index_.find(pos);
+  return state != nullptr && state->whole_tile;
+}
+
+bool SelectionBucket::isAreaTileSelected(const Position &pos) const noexcept {
+  const TileSelectionState *state = position_index_.find(pos);
+  return state != nullptr &&
+         (state->ground || state->spawn || state->whole_tile);
 }
 
 bool SelectionBucket::hasSelectionInChunk(int32_t cx, int32_t cy,
@@ -325,6 +347,19 @@ SelectionBucket::getPositionsOnFloor(int16_t floor) const {
   position_index_.forEach(
       [floor, &result](const Position &pos, const TileSelectionState &) {
         if (pos.z == floor) {
+          result.push_back(pos);
+        }
+      });
+
+  return result;
+}
+
+std::vector<Position> SelectionBucket::getWholeTilePositions() const {
+  std::vector<Position> result;
+
+  position_index_.forEach(
+      [&result](const Position &pos, const TileSelectionState &state) {
+        if (state.whole_tile) {
           result.push_back(pos);
         }
       });

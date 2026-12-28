@@ -154,10 +154,7 @@ void populatePreviewCache(
                            ->magic_wand_visual_similarity_threshold,
                        50, 95)
           : 75;
-  const bool build_hatch =
-      pick_ctx.build_hover_hatch ||
-      (pick_ctx.selection_settings &&
-       pick_ctx.selection_settings->hover_highlight_hatch);
+  const bool build_hatch = pick_ctx.build_hover_hatch;
   const int hatch_period_px =
       SpriteContourBuilder::computeHatchPeriodPx(pick_ctx.zoom);
   const int mask_step = MagicWandPreviewContour::computeMaskStep(pick_ctx.zoom);

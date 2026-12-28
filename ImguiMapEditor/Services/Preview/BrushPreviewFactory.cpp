@@ -134,18 +134,13 @@ BrushPreviewFactory::createProvider(
         Core::TileIndicatorType::None, flagBrush, map);
   }
 
-  case Brushes::CanvasPreviewKind::Eraser: {
-    const bool useLiveErasePreview =
-        map != nullptr &&
-        (!settings ||
-         (settings->getAutoBorder() && settings->getPreviewBorder()));
-    if (useLiveErasePreview) {
+  case Brushes::CanvasPreviewKind::Eraser:
+    if (map != nullptr) {
       return std::make_unique<AutoborderBrushPreviewProvider>(
           brush, settings, map, registry, clientData);
     }
     return std::make_unique<ZoneBrushPreviewProvider>(kEraserBrushColor,
                                                       settings);
-  }
 
   case Brushes::CanvasPreviewKind::House:
     return std::make_unique<ZoneBrushPreviewProvider>(

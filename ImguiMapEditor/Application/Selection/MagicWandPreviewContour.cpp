@@ -6,7 +6,6 @@
 #include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/SelectionSettings.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -56,10 +55,7 @@ void MagicWandPreviewContour::build(
   SelectionPickContext contour_ctx = pick_ctx;
   contour_ctx.allow_lazy_decode = false;
   contour_ctx.build_hover_contour = true;
-  contour_ctx.build_hover_hatch =
-      pick_ctx.build_hover_hatch ||
-      (pick_ctx.selection_settings &&
-       pick_ctx.selection_settings->hover_highlight_hatch);
+  contour_ctx.build_hover_hatch = pick_ctx.build_hover_hatch;
 
   const bool is_ground =
       (target.kind == MagicWandTargetKind::GroundBrush) ||

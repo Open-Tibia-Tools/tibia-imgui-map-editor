@@ -193,6 +193,7 @@ set(RENDERING_SOURCES
     Rendering/Passes/ShadeRenderer.cpp
     Rendering/Overlays/OverlaySpriteCache.cpp
     Rendering/Overlays/OverlayAtlasBatch.cpp
+    Rendering/Overlays/SilhouetteMaskTexture.cpp
     Rendering/Overlays/SilhouetteOverlayRenderer.cpp
     # ItemPreviewRenderer.cpp removed - now using unified PreviewRenderer
     Rendering/Light/LightGatherer.cpp
@@ -305,6 +306,7 @@ set(IO_SOURCES
 
 set(SERVICES_SOURCES
     Utils/ImageFileLoader.cpp
+    Utils/HighlightPalette.cpp
     Utils/ItemSpriteRasterizer.cpp
     Utils/SpriteUtils.cpp
     Utils/TileFlagClusters.cpp
@@ -359,6 +361,7 @@ set(SERVICES_SOURCES
     Services/Preview/AutoborderBrushPreviewProvider.cpp
     Services/Preview/AutoborderBrushPreviewHelpers.cpp
     Services/Preview/PreviewOcclusionCollector.cpp
+    Services/Preview/PreviewTileOverrideProvider.cpp
     Services/Preview/DoorBrushPreviewProvider.cpp
     Services/Preview/CreaturePreviewProvider.cpp
     Services/Preview/DoodadBrushPreviewProvider.cpp
@@ -495,6 +498,7 @@ set(UI_SOURCES
     UI/Map/MapContextMenuItems.cpp
     UI/Map/MapPanel.cpp
     UI/Map/MapPanelInput.cpp
+    UI/Map/MapPanelOverlayBuilder.cpp
     UI/Map/MapPanelToolShortcuts.cpp
     UI/Map/Tools/CanvasToolRouter.cpp
     UI/Map/Tools/CanvasCursorPresenter.cpp
@@ -559,6 +563,7 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/MapFormatOptionsWidget.cpp
+    UI/Widgets/HighlightPreferencesSection.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -638,7 +643,13 @@ set(APPLICATION_SOURCES
     Application/Selection/MagicWandPreviewContour.cpp
     Application/Selection/MagicWandUnifiedMask.cpp
     Application/Selection/UnifiedSilhouetteMask.cpp
+    Application/Selection/SilhouetteMorphology.cpp
     Application/Selection/UnifiedSilhouetteRaster.cpp
+    Application/Selection/TaggedPartsSilhouetteBuilder.cpp
+    Application/Selection/SilhouetteTargetUtils.cpp
+    Application/Selection/SelectionSilhouetteBuilder.cpp
+    Application/Selection/PreviewSilhouetteBuilder.cpp
+    Application/Selection/WysiwygPreviewSilhouetteBuilder.cpp
     Application/Selection/BucketRegionPreview.cpp
     Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
@@ -674,12 +685,19 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
+    Presentation/Overlays/PreviewOverlaySilhouetteRenderer.cpp
     Presentation/Overlays/PreviewOverlayTileRenderer.cpp
+    Presentation/Overlays/PreviewRenderTraversal.cpp
+    Presentation/Overlays/GridSpanEdgeUtils.cpp
+    Presentation/Overlays/HighlightStyleResolver.cpp
+    Presentation/Overlays/OuterAreaPerimeterRenderer.cpp
+    Presentation/Overlays/CommittedSelectionOverlay.cpp
     Presentation/Overlays/DoorIndicatorOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp
     Presentation/Overlays/HouseOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
-    Presentation/Overlays/SelectionOverlayMagicWand.cpp
+    Presentation/Overlays/SelectionGestureOverlay.cpp
+    Presentation/Overlays/MagicWandBucketOverlay.cpp
     Presentation/Overlays/SilhouetteImGuiBridge.cpp
     Presentation/Overlays/StatusOverlay.cpp
     Presentation/Overlays/TileFlagOverlay.cpp
@@ -960,6 +978,15 @@ add_tme_test(BulkSpawnOperationsTests Tests/BulkSpawnOperationsTests.cpp LABELS 
 add_tme_test(MagicWandTests Tests/MagicWandTests.cpp LABELS core services selection)
 add_tme_test(MagicWandSilhouetteTests Tests/MagicWandSilhouetteTests.cpp LABELS core services selection)
 add_tme_test(FillSilhouetteTests Tests/FillSilhouetteTests.cpp LABELS core brush selection)
+add_tme_test(HighlightPaletteTests Tests/HighlightPaletteTests.cpp LABELS core services ui)
+add_tme_test(OuterAreaPerimeterTests Tests/OuterAreaPerimeterTests.cpp LABELS core selection ui)
+add_tme_test(SelectionSilhouetteBuilderTests Tests/SelectionSilhouetteBuilderTests.cpp LABELS core services selection)
+add_tme_test(PreviewSilhouetteBuilderTests Tests/PreviewSilhouetteBuilderTests.cpp LABELS core brush services)
+add_tme_test(WysiwygPreviewTests Tests/WysiwygPreviewTests.cpp LABELS core brush services rendering ui)
+add_tme_test(WysiwygPreviewSilhouetteTests Tests/WysiwygPreviewSilhouetteTests.cpp LABELS core brush services selection)
+add_tme_test(SameDiagWallSilhouetteTests Tests/SameDiagWallSilhouetteTests.cpp LABELS core brush services selection)
+add_tme_test(CarpetSilhouetteMorphologyTests Tests/CarpetSilhouetteMorphologyTests.cpp LABELS core brush services selection)
+add_tme_test(ModernErasePreviewTests Tests/ModernErasePreviewTests.cpp LABELS core brush services rendering ui)
 add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gl)
 add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
 add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)

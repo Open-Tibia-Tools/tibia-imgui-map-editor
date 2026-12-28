@@ -2,6 +2,7 @@
 
 #include "Rendering/Core/GLHandle.h"
 #include "Rendering/Core/Shader.h"
+#include "Rendering/Overlays/SilhouetteMaskTexture.h"
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
@@ -32,9 +33,10 @@ struct SilhouetteDrawParams {
 };
 
 /**
- * Pure OpenGL (ImGui-free) renderer for packed GL_R8 sprite silhouettes.
- * Draws wash, analytic world-locked 45-degree hatch, dark halo, and bright
- * silhouette outline in 1 single quad draw call.
+ * Pure OpenGL (ImGui-free) shared pipeline for packed GL_R8 sprite silhouettes.
+ * Owns a single compiled silhouette_overlay Shader, unit-quad VAO/VBO, and
+ * uniform locations; renders any caller-owned SilhouetteMaskTexture in 1 quad
+ * draw call (wash + analytic world-locked 45-deg hatch + halo + core).
  *
  * Safely returns false from ensureInitialized() in headless environments
  * without an OpenGL context.
@@ -53,19 +55,8 @@ public:
   [[nodiscard]] bool ensureInitialized();
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
-  bool uploadMask(int width, int height, const uint8_t *packed_r8,
-                  uint64_t revision);
-
-  void draw(const SilhouetteDrawParams &params) const;
-
-  [[nodiscard]] int getMaskWidth() const noexcept { return mask_width_; }
-  [[nodiscard]] int getMaskHeight() const noexcept { return mask_height_; }
-  [[nodiscard]] uint64_t getUploadedRevision() const noexcept {
-    return uploaded_revision_;
-  }
-  [[nodiscard]] bool hasMask() const noexcept {
-    return tex_.isValid() && mask_width_ > 0 && mask_height_ > 0;
-  }
+  void draw(const SilhouetteMaskTexture &mask,
+            const SilhouetteDrawParams &params) const;
 
 private:
   bool initialized_ = false;
@@ -74,12 +65,6 @@ private:
   std::unique_ptr<Shader> shader_;
   DeferredVAOHandle vao_;
   DeferredVBOHandle vbo_;
-  DeferredTextureHandle tex_;
-  int mask_width_ = 0;
-  int mask_height_ = 0;
-  int alloc_width_ = 0;
-  int alloc_height_ = 0;
-  uint64_t uploaded_revision_ = 0;
   // Cached uniform locations
   int u_quad_ = -1;
   int u_vp_size_ = -1;

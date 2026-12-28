@@ -31,25 +31,35 @@ void WallPushPullPreviewProvider::setPlan(const Map::WallPushPullPlan &plan) {
 
   tiles_.reserve(plan.diffs.size());
   for (const auto &diff : plan.diffs) {
+    const bool isPlaced = std::binary_search(
+        placedSorted.begin(), placedSorted.end(), diff.position);
+    const bool isRemoved =
+        !isPlaced && std::binary_search(removedSorted.begin(),
+                                        removedSorted.end(), diff.position);
     PreviewTileData pt(diff.position.x - anchor_.x,
                        diff.position.y - anchor_.y,
                        diff.position.z - anchor_.z);
+    pt.is_primary_footprint = isPlaced || isRemoved;
+    const PreviewItemRole stackRole =
+        isPlaced ? PreviewItemRole::Primary
+                 : (isRemoved ? PreviewItemRole::Surviving
+                              : PreviewItemRole::AutoBorderDelta);
     if (diff.after) {
       if (const auto *g = diff.after->getGround()) {
-        pt.addItem(g->getServerId(), g->getCount());
+        pt.addItem(g->getServerId(), g->getCount(), 0.0f, std::nullopt,
+                   PreviewItemRole::ContextExisting);
       }
       for (const auto &item : diff.after->getItems()) {
         if (item) {
-          pt.addItem(item->getServerId(), item->getCount());
+          pt.addItem(item->getServerId(), item->getCount(), 0.0f, std::nullopt,
+                     stackRole);
         }
       }
     }
     pt.replace_map_hooks = true;
-    if (std::binary_search(placedSorted.begin(), placedSorted.end(),
-                           diff.position)) {
+    if (isPlaced) {
       pt.zone_color = kPlacedWashArgb;
-    } else if (std::binary_search(removedSorted.begin(), removedSorted.end(),
-                                  diff.position)) {
+    } else if (isRemoved) {
       pt.zone_color = kRemovedWashArgb;
     }
     if (!pt.empty()) {

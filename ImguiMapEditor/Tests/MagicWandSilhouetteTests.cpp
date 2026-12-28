@@ -152,11 +152,12 @@ void testHangableWallCandleOffsetAndSilhouettes() {
   tile->addItemDirect(makeTyped(3944, cd.getItemTypeByServerId(3944)));
   tile->addItemDirect(makeTyped(1050, cd.getItemTypeByServerId(1050)));
 
-  SelectionSettings sel_settings; sel_settings.hover_highlight_hatch = true;
+  SelectionSettings sel_settings;
   ViewSettings vs; vs.animate_items = true;
   SelectionPickContext ctx{};
   ctx.sprite_manager = &sm; ctx.selection_settings = &sel_settings; ctx.view_settings = &vs;
   ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.allow_lazy_decode = false;
+  ctx.build_hover_hatch = true;
 
   PixelPerfectSelectionStrategy pp(&cd);
   // Frame 0 candle opaque rect is [2..10, -4..8] in tile-local coords.
@@ -232,9 +233,9 @@ void testAdjacentBushesOccludedSilhouettesAndHatchToggle() {
   map.getOrCreateTile({10, 10, 7})->addItem(makeTyped(2767, cd.getItemTypeByServerId(2767)));
   map.getOrCreateTile({10, 11, 7})->addItem(makeTyped(2767, cd.getItemTypeByServerId(2767)));
 
-  SelectionSettings sel_settings; sel_settings.hover_highlight_hatch = false;
+  SelectionSettings sel_settings;
   SelectionPickContext ctx{}; ctx.sprite_manager = &sm; ctx.selection_settings = &sel_settings;
-  ctx.current_floor = 7; ctx.zoom = 1.0f;
+  ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.build_hover_hatch = false;
 
   SmartSelectionStrategy smart(&cd);
   MagicWandPreviewCache cache;
@@ -253,7 +254,7 @@ void testAdjacentBushesOccludedSilhouettesAndHatchToggle() {
               bush_sil.min_local_px.y >= 6.0f && bush_sil.max_local_px.y <= 58.0f,
           "Unified bushes silhouette bounds must be tight inside [6..26, 6..58]");
 
-  sel_settings.hover_highlight_hatch = true;
+  ctx.build_hover_hatch = true;
   MagicWandSelector::computePreview(&map, smart, {10, 10, 7}, {16.0f, 16.0f},
                                     ctx, MagicWandMode::Neighbour, vp, false,
                                     &registry, &cd, false, cache);
@@ -320,9 +321,10 @@ void testMountainGroundBrushUnifiedSilhouetteAndOcclusion() {
   t_front->setGround(makeTyped(4526, cd.getItemTypeByServerId(4526)));
   t_front->addItem(makeTyped(2767, cd.getItemTypeByServerId(2767)));
 
-  SelectionSettings sel_settings; sel_settings.hover_highlight_hatch = true;
+  SelectionSettings sel_settings;
   SelectionPickContext ctx{}; ctx.sprite_manager = &sm; ctx.selection_settings = &sel_settings;
   ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.allow_lazy_decode = false;
+  ctx.build_hover_hatch = true;
 
   PixelPerfectSelectionStrategy pp(&cd);
   MagicWandPreviewCache cache;

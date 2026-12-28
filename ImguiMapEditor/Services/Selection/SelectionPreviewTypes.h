@@ -24,25 +24,8 @@ struct ContourSegment {
 };
 
 /**
- * Result of a non-mutating hover pick in Selection Mode.
- * rect_min_local_px / rect_max_local_px are in tile-local 32px world pixel
- * coordinates relative to entry.getPosition()'s tile origin (0, 0).
- */
-struct HoverTargetInfo {
-  Domain::Selection::SelectionEntry entry;
-  glm::vec2 rect_min_local_px{0.0f, 0.0f};
-  glm::vec2 rect_max_local_px{32.0f, 32.0f};
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
-
-  [[nodiscard]] bool isValid() const noexcept { return entry.isValid(); }
-  [[nodiscard]] static HoverTargetInfo invalid() noexcept {
-    return HoverTargetInfo{};
-  }
-};
-
-/**
- * Packed GL_R8 silhouette mask shared by Magic Wand and Bucket Fill previews.
+ * Packed GL_R8 silhouette mask shared by Hover, Magic Wand, and Bucket Fill
+ * previews.
  * Bit layout per texel:
  *   bit 0 (0x01): VISIBLE  (mask == 1)
  *   bit 1 (0x02): OCCLUDED (mask == 2)
@@ -74,12 +57,52 @@ struct UnifiedMaskData {
   [[nodiscard]] bool isValid() const noexcept {
     return width > 0 && height > 0 && !packed_r8.empty();
   }
+  void reset() noexcept {
+    origin = {};
+    min_x = 0;
+    min_y = 0;
+    width = 0;
+    height = 0;
+    step = 1;
+    min_local_px = {0.0f, 0.0f};
+    max_local_px = {0.0f, 0.0f};
+    revision = 0;
+    packed_r8.clear();
+  }
+  void clear() noexcept { reset(); }
   [[nodiscard]] uint8_t at(int x, int y) const noexcept {
     if (x < 0 || y < 0 || x >= width || y >= height) {
       return 0u;
     }
     return packed_r8[static_cast<size_t>(y) * static_cast<size_t>(width) +
                      static_cast<size_t>(x)];
+  }
+};
+
+/**
+ * Result of a non-mutating hover pick in Selection Mode.
+ * rect_min_local_px / rect_max_local_px are in tile-local 32px world pixel
+ * coordinates relative to entry.getPosition()'s tile origin (0, 0).
+ */
+struct HoverTargetInfo {
+  Domain::Selection::SelectionEntry entry;
+  glm::vec2 rect_min_local_px{0.0f, 0.0f};
+  glm::vec2 rect_max_local_px{32.0f, 32.0f};
+  std::vector<ContourSegment> contour_segments;
+  std::vector<ContourSegment> hatch_segments;
+  UnifiedMaskData mask;
+
+  [[nodiscard]] bool isValid() const noexcept { return entry.isValid(); }
+  void clear() noexcept {
+    entry = Domain::Selection::SelectionEntry::invalid();
+    rect_min_local_px = {0.0f, 0.0f};
+    rect_max_local_px = {32.0f, 32.0f};
+    contour_segments.clear();
+    hatch_segments.clear();
+    mask.clear();
+  }
+  [[nodiscard]] static HoverTargetInfo invalid() noexcept {
+    return HoverTargetInfo{};
   }
 };
 

@@ -161,9 +161,7 @@ AutoborderBrushPreviewProvider::getTiles() const {
 }
 
 PreviewStyle AutoborderBrushPreviewProvider::getStyle() const {
-  return brushSettings_ && brushSettings_->getPreviewBorder()
-             ? PreviewStyle::Outline
-             : PreviewStyle::Ghost;
+  return PreviewStyle::Outline;
 }
 
 std::vector<Domain::Position>
@@ -243,34 +241,51 @@ void AutoborderBrushPreviewProvider::emitPlannedDiffs(
 
   for (const auto &diff : diffs) {
     const bool inFootprint = markIfInFootprint(diff.position);
-    if (!diff.after && !inFootprint && !options.isEraseMode &&
-        !options.isEraser && !options.emitNullAfterReplacement) {
+    const bool isErase = options.isEraseMode || options.isEraser;
+    const bool effectiveFootprint = inFootprint || options.isBorderArtDraw;
+    const Domain::Tile *beforeTile =
+        map_ ? map_->getTile(diff.position) : nullptr;
+    if (!diff.after && !beforeTile && !inFootprint && !isErase &&
+        !options.emitNullAfterReplacement) {
       continue;
     }
 
     PreviewTileData previewTile(diff.position.x - anchor_.x,
                                 diff.position.y - anchor_.y,
                                 diff.position.z - anchor_.z);
-    if (diff.after) {
-      appendTileItems(previewTile, *diff.after);
-      previewTile.replace_map_hooks = true;
-    } else if (options.emitNullAfterReplacement) {
-      previewTile.is_erase_preview = true;
-      previewTile.replace_map_hooks = true;
-    }
-    if (options.isEraseMode || options.isEraser) {
-      previewTile.is_erase_preview = true;
-      previewTile.replace_map_hooks = true;
-    }
+    previewTile.is_primary_footprint = effectiveFootprint;
     if (inFootprint) {
       if (options.showFootprintOverlay) {
         previewTile.zone_color = options.footprintTint;
+        previewTile.is_erase_footprint = true;
       } else if (options.isOptBorderDraw &&
                  !canDrawOptionalBorder(brush_, *map_, diff.position,
                                         intent.context.forcePlace)) {
         previewTile.zone_color = kOptionalBorderColor;
         previewTile.is_invalid = true;
       }
+    }
+    if (diff.after) {
+      appendClassifiedTileItems(previewTile, *diff.after, beforeTile,
+                                effectiveFootprint, isErase);
+      previewTile.replace_map_hooks = true;
+    } else {
+      if (beforeTile) {
+        appendAllBeforeItemsAsRemoved(previewTile, *beforeTile);
+        if (!previewTile.removed_items.empty() && brush_ != nullptr &&
+            brush_->getType() == Brushes::BrushType::Carpet) {
+          previewTile.use_closed_outer_silhouette = true;
+        }
+        previewTile.replace_map_hooks = true;
+      }
+      if (options.emitNullAfterReplacement) {
+        previewTile.is_erase_preview = true;
+        previewTile.replace_map_hooks = true;
+      }
+    }
+    if (isErase) {
+      previewTile.is_erase_preview = true;
+      previewTile.replace_map_hooks = true;
     }
     if (previewTile.empty()) {
       continue;
@@ -295,6 +310,7 @@ void AutoborderBrushPreviewProvider::emitRemainingFootprint(
       PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
                                   pos.z - anchor_.z);
       previewTile.zone_color = options.footprintTint;
+      previewTile.is_erase_footprint = true;
       bounds_.expand(previewTile.relativePosition);
       tiles_.push_back(std::move(previewTile));
     }
@@ -359,9 +375,11 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
     return;
   }
   const auto *groundBrush = Brushes::asBrush<Brushes::GroundBrush>(brush_);
+  const bool previewBorder =
+      !brushSettings_ || brushSettings_->getPreviewBorder();
   const bool borderArtActive =
-      expCfg && expCfg->enable_border_art && !floorBelowActive &&
-      Autoborder::supportsDualGridBrush(brush_);
+      previewBorder && expCfg && expCfg->enable_border_art &&
+      !floorBelowActive && Autoborder::supportsDualGridBrush(brush_);
   const bool isTableAltReplace =
       !isEraseMode && isAlt && brushType == Brushes::BrushType::Table;
 
@@ -375,11 +393,12 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   }
 
   if (isEraser && brushSettings_ &&
-      (!brushSettings_->getAutoBorder() || !brushSettings_->getPreviewBorder())) {
+      (!brushSettings_->getAutoBorder() || !previewBorder)) {
     tiles_.reserve(positions.size());
     for (const auto &pos : positions) {
       PreviewTileData tile(pos.x - anchor_.x, pos.y - anchor_.y, pos.z - anchor_.z);
       tile.zone_color = eraserTint;
+      tile.is_erase_footprint = true;
       bounds_.expand(tile.relativePosition);
       tiles_.push_back(std::move(tile));
     }
@@ -407,7 +426,7 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   }
 
   const bool useDirectDraw =
-      brushSettings_ && !brushSettings_->getAutoBorder() &&
+      brushSettings_ && (!brushSettings_->getAutoBorder() || !previewBorder) &&
       brushType != Brushes::BrushType::OptionalBorder && !borderArtActive;
   const bool structureProtectionActive =
       (brushType == Brushes::BrushType::Ground ||
@@ -430,18 +449,15 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       .showFootprintOverlay = isEraser || isEraseMode,
       .isOptBorderDraw =
           (brushType == Brushes::BrushType::OptionalBorder) && !isEraseMode,
+      .isBorderArtDraw = borderArtActive && !isEraseMode,
       .emitNullAfterReplacement =
           (brushType == Brushes::BrushType::Border) && !isEraseMode,
       .footprintTint = isEraser ? eraserTint : kCtrlEraseFootprintColor,
   };
 
-  std::vector<Domain::Position> sortedFootprint;
-  std::vector<uint8_t> emittedMask;
-  if (emitOptions.showFootprintOverlay || emitOptions.isOptBorderDraw) {
-    sortedFootprint = buildSortedFootprintPositions(
-        *map_, intent.positions, groundBrush, borderArtActive && isEraseMode);
-    emittedMask.assign(sortedFootprint.size(), 0u);
-  }
+  std::vector<Domain::Position> sortedFootprint = buildSortedFootprintPositions(
+      *map_, intent.positions, groundBrush, borderArtActive && isEraseMode);
+  std::vector<uint8_t> emittedMask(sortedFootprint.size(), 0u);
 
   tiles_.reserve(diffs.size() + sortedFootprint.size());
   emitPlannedDiffs(diffs, intent, sortedFootprint, emittedMask, emitOptions);

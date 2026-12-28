@@ -140,6 +140,12 @@ public:
     [[nodiscard]] uint64_t getProviderGeneration() const noexcept {
         return providerGeneration_;
     }
+    [[nodiscard]] bool isPasteOrDragPreview() const noexcept {
+        return provider_ && provider_->isPasteOrDragPreview();
+    }
+    [[nodiscard]] bool isAnchorInvariantRigid() const noexcept {
+        return provider_ && provider_->isAnchorInvariantRigid();
+    }
 
     IPreviewProvider* getProvider() const noexcept { return provider_.get(); }
 

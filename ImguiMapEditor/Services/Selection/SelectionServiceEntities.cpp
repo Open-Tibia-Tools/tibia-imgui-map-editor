@@ -125,6 +125,8 @@ void SelectionService::onTileItemRemoved(const Domain::Position &pos,
     return;
   }
 
+  const bool was_whole_tile = bucket_.isWholeTileSelected(pos);
+
   std::vector<SelectionEntry> removed;
   std::vector<SelectionEntry> added;
   removed.reserve(affected.size());
@@ -141,6 +143,10 @@ void SelectionService::onTileItemRemoved(const Domain::Position &pos,
       bucket_.add(shifted);
       added.push_back(shifted);
     }
+  }
+
+  if (was_whole_tile && bucket_.hasSelectionAt(pos)) {
+    bucket_.setWholeTile(pos, true);
   }
 
   notifyChanged(added, removed);
@@ -165,6 +171,7 @@ void SelectionService::onTileItemSwapped(const Domain::Position &pos,
       ptr_a ? std::optional<SelectionEntry>(*ptr_a) : std::nullopt;
   std::optional<SelectionEntry> entry_b =
       ptr_b ? std::optional<SelectionEntry>(*ptr_b) : std::nullopt;
+  const bool was_whole_tile = bucket_.isWholeTileSelected(pos);
 
   std::vector<SelectionEntry> removed;
   std::vector<SelectionEntry> added;
@@ -187,6 +194,10 @@ void SelectionService::onTileItemSwapped(const Domain::Position &pos,
     SelectionEntry moved = SelectionEntry::forItem(pos, index_a, entry_b->item_id);
     bucket_.add(moved);
     added.push_back(moved);
+  }
+
+  if (was_whole_tile && bucket_.hasSelectionAt(pos)) {
+    bucket_.setWholeTile(pos, true);
   }
 
   notifyChanged(added, removed);
@@ -212,6 +223,8 @@ void SelectionService::onTileItemMoved(const Domain::Position &pos,
     return;
   }
 
+  const bool was_whole_tile = bucket_.isWholeTileSelected(pos);
+
   std::vector<SelectionEntry> removed;
   std::vector<SelectionEntry> added;
   removed.reserve(affected.size());
@@ -235,6 +248,10 @@ void SelectionService::onTileItemMoved(const Domain::Position &pos,
     SelectionEntry shifted = SelectionEntry::forItem(pos, next_idx, entry.item_id);
     bucket_.add(shifted);
     added.push_back(shifted);
+  }
+
+  if (was_whole_tile && bucket_.hasSelectionAt(pos)) {
+    bucket_.setWholeTile(pos, true);
   }
 
   notifyChanged(added, removed);
@@ -333,8 +350,14 @@ void SelectionService::addTileEntities(const Domain::Tile *tile,
     }
   }
 
+  const bool whole_changed = filter.include_ground &&
+                             bucket_.hasEntriesAt(pos) &&
+                             bucket_.setWholeTile(pos, true);
+
   if (!added.empty()) {
     notifyChanged(added, {});
+  } else if (whole_changed) {
+    ++revision_;
   }
 }
 

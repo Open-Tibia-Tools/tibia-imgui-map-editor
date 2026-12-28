@@ -1,57 +1,79 @@
 #pragma once
 #include "Core/FloorVisibilityMode.h"
+#include "Core/HighlightSettings.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
+#include "Presentation/Overlays/MagicWandBucketOverlay.h"
+#include "Presentation/Overlays/SelectionGestureOverlay.h"
 #include "Presentation/Overlays/SilhouetteImGuiBridge.h"
+#include "Rendering/Overlays/SilhouetteMaskTexture.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 namespace MapEditor {
 
 namespace Rendering {
 
-// Forward declaration
 class ISelectionDataProvider;
 
 /**
- * Renders selection highlights, dashed marquee boxes, lasso outlines,
- * and optional Pixel-Perfect hover target outlines.
+ * Facade rendering Classic spawn highlights and hover target outlines while
+ * composing dedicated Presentation collaborators for selection gestures
+ * (SelectionGestureOverlay) and Magic Wand / Bucket previews
+ * (MagicWandBucketOverlay).
  *
- * Single responsibility: selection visualization.
- * Uses ISelectionDataProvider interface for clean separation from
- * SelectionService and avoids per-frame heap allocations.
+ * Uses the shared SilhouetteOverlayRenderer pipeline + SilhouetteSubmissionQueue
+ * with isolated SilhouetteMaskTexture slots (Hover isolated from Magic Wand /
+ * Bucket) so concurrent overlays never collide.
  */
 class SelectionOverlay : public Services::Selection::ISelectionObserver {
 public:
   SelectionOverlay() = default;
   ~SelectionOverlay() override = default;
 
+  void setSilhouettePipeline(
+      SilhouetteOverlayRenderer *pipeline,
+      Presentation::SilhouetteSubmissionQueue *queue) noexcept {
+    silhouette_pipeline_ = pipeline;
+    silhouette_queue_ = queue;
+    magic_wand_bucket_overlay_.setSilhouettePipeline(pipeline, queue);
+  }
+
+  void clearSilhouetteCache() noexcept {
+    magic_wand_bucket_overlay_.clearCache();
+    hover_upload_tracker_.reset();
+    hover_mask_texture_.reset();
+  }
+
   /**
-   * Render multi-floor spawn selection highlights across visible floors.
+   * Render Classic multi-floor spawn selection highlights across visible floors.
+   * Suppressed in Modern mode where CommittedSelectionOverlay owns selected
+   * spawn highlights.
    */
   void render(ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
               const ISelectionDataProvider *selection_provider,
               bool show_all_floors = true,
               Core::FloorVisibilityMode floor_visibility_mode =
-                  Core::FloorVisibilityMode::ClientVisible);
+                  Core::FloorVisibilityMode::ClientVisible,
+              const Core::HighlightSettings *highlight_settings = nullptr);
 
   /**
-   * Render dashed drag selection marquee box tinted by active operation mode.
+   * Render drag selection marquee box tinted by active operation mode and
+   * Classic/Modern highlight settings.
    */
   void renderDragBox(
       ImDrawList *draw_list, const glm::vec2 &start_screen,
       const glm::vec2 &current_screen,
       Services::Selection::SelectionOperationMode mode =
-          Services::Selection::SelectionOperationMode::Replace);
+          Services::Selection::SelectionOperationMode::Replace,
+      const Core::HighlightSettings *highlight_settings = nullptr);
 
   /**
    * Render lasso selection polygon outline using a hoisted scratch buffer.
@@ -61,16 +83,18 @@ public:
       const glm::vec2 &current_mouse,
       Services::Selection::SelectionOperationMode mode =
           Services::Selection::SelectionOperationMode::Replace,
-      bool show_handles = true);
+      bool show_handles = true,
+      const Core::HighlightSettings *highlight_settings = nullptr);
 
   /**
    * Render drag selection dimensions and honest [Replace]/[Add]/[Subtract] badge.
    */
-  void renderDragDimensions(ImDrawList *draw_list,
-                            const glm::vec2 &start_screen,
-                            const glm::vec2 &current_screen,
-                            const Domain::ICoordinateTransformer &camera,
-                            Services::Selection::SelectionOperationMode mode);
+  void renderDragDimensions(
+      ImDrawList *draw_list, const glm::vec2 &start_screen,
+      const glm::vec2 &current_screen,
+      const Domain::ICoordinateTransformer &camera,
+      Services::Selection::SelectionOperationMode mode,
+      const Core::HighlightSettings *highlight_settings = nullptr);
 
   void renderCursorBadge(ImDrawList *draw_list,
                          const glm::vec2 &cursor_screen,
@@ -80,33 +104,38 @@ public:
                          ImTextureID swatch_tex = 0);
 
   /**
-   * Render a subtle Pixel-Perfect hover target outline when hover_highlight is ON.
+   * Render a hover target outline in Selection Mode (GPU Slot 2 using
+   * hover_mask when provided or hover_target.mask when valid and GPU pipeline
+   * is initialized; crisp CPU segments fallback otherwise).
    */
   void renderHoverTarget(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
       const Services::Selection::HoverTargetInfo &hover_target,
-      ImU32 outline_color = IM_COL32(115, 235, 255, 245),
-      ImU32 hatch_color = 0);
+      const Core::HighlightSettings *highlight_settings = nullptr,
+      const Services::Selection::UnifiedMaskData *hover_mask = nullptr);
 
-  /**
-   * Render live Tab-hold Magic Wand preview (fill/hatch, merged perimeter, badge).
-   */
   void renderMagicWandPreview(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
       const Services::Selection::MagicWandPreview &preview,
       const glm::vec2 &mouse_screen,
-      ImU32 outline_color = IM_COL32(115, 235, 255, 235),
-      ImU32 hatch_color = 0);
+      const Core::HighlightSettings *highlight_settings = nullptr);
 
-  /**
-   * Render live Ctrl+D Bucket Fill preview sharing the GPU silhouette renderer
-   * (no inline text box; CanvasCursorPresenter owns Bucket's cursor badge).
-   */
   void renderBucketPreview(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
       const Services::Selection::BucketPreviewData &preview,
-      ImU32 outline_color = IM_COL32(74, 232, 216, 245),
-      ImU32 hatch_color = 0, ImU32 wash_color = 0, bool draw_outline = true);
+      const Core::HighlightSettings *highlight_settings = nullptr);
+
+  void renderBucketPreview(
+      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+      const Services::Selection::BucketPreviewData &preview,
+      const Presentation::SilhouetteOverlayStyle &style,
+      bool draw_outline = true);
+
+  void renderBucketPreview(
+      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+      const Services::Selection::BucketPreviewData &preview,
+      ImU32 outline_color, ImU32 hatch_color, ImU32 wash_color,
+      bool draw_outline = true);
 
   // === ISelectionObserver interface ===
 
@@ -118,11 +147,17 @@ public:
 
   bool isDirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
-  void setShaderDirectory(std::filesystem::path shader_directory) {
-    silhouette_renderer_.setShaderDirectory(std::move(shader_directory));
-  }
   [[nodiscard]] bool isGpuSilhouetteAvailable() {
-    return silhouette_renderer_.ensureInitialized();
+    return silhouette_pipeline_ && silhouette_queue_ &&
+           silhouette_pipeline_->ensureInitialized();
+  }
+  [[nodiscard]] const SilhouetteMaskTexture &
+  getHoverMaskTexture() const noexcept {
+    return hover_mask_texture_;
+  }
+  [[nodiscard]] const SilhouetteMaskTexture &
+  getPreviewMaskTexture() const noexcept {
+    return magic_wand_bucket_overlay_.getMaskTexture();
   }
 
 private:
@@ -136,51 +171,16 @@ private:
                                const ISelectionDataProvider *provider,
                                int floor, float tile_screen_size);
 
-  // Hoisted scratch buffers to guarantee zero per-frame allocations
-  struct PreviewTileSpan {
-    int16_t z;
-    int32_t y;
-    int32_t x0;
-    int32_t x1;
-  };
-  struct PreviewTileEdge {
-    int16_t z;
-    int32_t x0;
-    int32_t y0;
-    int32_t x1;
-    int32_t y1;
-  };
-  std::vector<ImVec2> lasso_scratch_points_;
-  std::unordered_set<uint64_t> preview_tile_set_;
-  std::vector<PreviewTileSpan> preview_spans_;
-  std::vector<PreviewTileEdge> preview_edges_;
-  uint64_t preview_cached_rev_ = 0;
-  Domain::Position preview_cached_origin_;
-  size_t preview_cached_count_ = 0;
-  Presentation::SilhouetteMaskUploadTracker mask_upload_tracker_{};
+  Presentation::SelectionGestureOverlay gesture_overlay_;
+  Presentation::MagicWandBucketOverlay magic_wand_bucket_overlay_;
 
-  void emitUnifiedMaskGpu(ImDrawList *draw_list,
-                          const Domain::ICoordinateTransformer &camera,
-                          const Services::Selection::UnifiedMaskData &m,
-                          float zoom, ImU32 outline_color, ImU32 halo_col,
-                          float halo_thickness, float core_thickness,
-                          ImU32 hatch_color, float hatch_thickness,
-                          ImU32 wash_color);
-  void drawTileSpanFallback(ImDrawList *draw_list,
-                            const Domain::ICoordinateTransformer &camera,
-                            const std::vector<Domain::Position> &tiles,
-                            uint64_t rev, const Domain::Position &origin,
-                            float zoom, bool snap_round, ImU32 outline_color,
-                            ImU32 halo_col, float halo_thickness,
-                            float core_thickness, ImU32 hatch_color,
-                            float hatch_thickness, ImU32 wash_color);
+  SilhouetteMaskTexture hover_mask_texture_;
+  Presentation::SilhouetteMaskUploadTracker hover_upload_tracker_{};
+  SilhouetteOverlayRenderer *silhouette_pipeline_ = nullptr;
+  Presentation::SilhouetteSubmissionQueue *silhouette_queue_ = nullptr;
 
-  // Dirty flag - set by observer callbacks, cleared after render
-  SilhouetteOverlayRenderer silhouette_renderer_;
-  Presentation::SilhouetteCbPayload silhouette_cb_payload_{};
   bool dirty_ = false;
 };
 
 } // namespace Rendering
 } // namespace MapEditor
-

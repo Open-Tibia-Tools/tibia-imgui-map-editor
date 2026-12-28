@@ -129,6 +129,8 @@ struct PreviewFrameCache {
   bool pass2SpansBuilt = false;
   bool pass2OutlineBuilt = false;
   bool hasAnyZone = false;
+  bool hasAnyEraseFootprint = false;
+  bool hasAnyErasePreview = false;
   size_t eraseTileCount = 0;
 
   PreviewTileLookupTable tileLookup;
@@ -147,6 +149,8 @@ struct PreviewFrameCache {
     pass2SpansBuilt = false;
     pass2OutlineBuilt = false;
     hasAnyZone = false;
+    hasAnyEraseFootprint = false;
+    hasAnyErasePreview = false;
     eraseTileCount = 0;
     occlusionScratch.occluders.clear();
     eraseSpans.clear();

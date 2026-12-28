@@ -1,12 +1,15 @@
 #pragma once
 
 #include "Core/CanvasToolTypes.h"
+#include "Core/HighlightSettings.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/CompositeTileOverrideProvider.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
 #include "MapPanelInput.h"
 #include "MapViewCamera.h"
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
+#include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/IUIComponent.h"
 #include <cstdint>
@@ -18,7 +21,6 @@ struct ImDrawList;
 
 namespace MapEditor {
 namespace Domain {
-class ITileOverrideProvider;
 namespace Replace {
 struct ReplacePreviewSnapshot;
 } // namespace Replace
@@ -135,6 +137,10 @@ public:
   void setSelectionSettings(Domain::SelectionSettings *settings) {
     selection_settings_ = settings;
   }
+  void setHighlightSettings(
+      const Core::HighlightSettings *settings) noexcept {
+    highlight_settings_ = settings;
+  }
   void setBrushController(Brushes::BrushController *brush_controller) {
     brush_controller_ = brush_controller;
     input_.setBrushController(brush_controller);
@@ -170,6 +176,15 @@ private:
     bool canvas_active = false;
   };
 
+  struct PreviewSyncResult {
+    const Services::Preview::PreviewTileOverrideProvider *preview_overrides =
+        nullptr;
+    const Domain::ITileOverrideProvider *effective_overrides = nullptr;
+    bool show_preview = false;
+    bool teleport_picking = false;
+    bool brush_stroke_active = false;
+  };
+
   void renderInternal(Domain::ChunkedMap *map, Rendering::RenderState &state,
                       Rendering::MapRenderer *renderer,
                       const Rendering::AnimationTicks *anim_ticks = nullptr);
@@ -180,31 +195,17 @@ private:
                         Core::ActiveCanvasToolState &out_tool_state,
                         bool &out_tab_preview_active);
   void syncCameraSettings();
-  [[nodiscard]] uint32_t resolveActiveHouseId() const;
+  PreviewSyncResult syncActivePreviewProvider(Domain::ChunkedMap *map,
+                                              Rendering::MapRenderer *renderer,
+                                              const FrameCapture &frame,
+                                              bool tab_preview_active);
   void renderCanvas(Domain::ChunkedMap *map, Rendering::RenderState &state,
                     Rendering::MapRenderer *renderer,
                     const Rendering::AnimationTicks *anim_ticks,
                     const Rendering::ISelectionDataProvider *selection_provider,
-                    uint32_t active_house_id);
-  void renderSelectionOverlays(
-      ImDrawList *draw_list,
-      const Rendering::ISelectionDataProvider *selection_provider,
-      const glm::vec2 &mouse_pos);
-  void renderWorldOverlays(
-      ImDrawList *draw_list, Domain::ChunkedMap *map,
-      Rendering::RenderState &state, Rendering::MapRenderer *renderer,
-      const Rendering::AnimationTicks *anim_ticks,
-      const Rendering::ISelectionDataProvider *selection_provider,
-      uint32_t active_house_id, const FrameCapture &frame,
-      const Core::ActiveCanvasToolState &tool_state, bool tab_preview_active);
-
+                    uint32_t active_house_id,
+                    const Domain::ITileOverrideProvider *tile_overrides);
   void renderBackground();
-  void renderOverlay(bool show_cursor_in_status);
-  void renderPreviewOverlay(ImDrawList *draw_list,
-                            const Domain::ChunkedMap *map,
-                            Rendering::MapRenderer *renderer,
-                            const Rendering::AnimationTicks *anim_ticks,
-                            const glm::vec2 &mouse_pos);
 
   MapViewCamera camera_;
   MapPanelInput input_;
@@ -218,11 +219,19 @@ private:
   Controllers::MapInputController *input_controller_ = nullptr;
   Rendering::SelectionDataProviderAdapter selection_adapter_;
   Domain::SelectionSettings *selection_settings_ = nullptr;
+  const Core::HighlightSettings *highlight_settings_ = nullptr;
   Brushes::BrushController *brush_controller_ = nullptr;
   Core::ICanvasModeService *mode_coordinator_ = nullptr;
   const Domain::Replace::ReplacePreviewSnapshot *replace_preview_ = nullptr;
   bool replace_preview_hold_before_ = false;
   std::shared_ptr<const Domain::ITileOverrideProvider> retained_tile_overrides_;
+  Services::Preview::PreviewTileOverrideProvider preview_tile_overrides_;
+  Domain::CompositeTileOverrideProvider composite_tile_overrides_;
+
+  glm::vec2 last_cam_pos_{0.0f, 0.0f};
+  float last_cam_zoom_ = 1.0f;
+  bool has_last_cam_state_ = false;
+  int camera_settle_frames_ = 0;
 
   bool is_hovered_ = false;
   bool is_focused_ = false;

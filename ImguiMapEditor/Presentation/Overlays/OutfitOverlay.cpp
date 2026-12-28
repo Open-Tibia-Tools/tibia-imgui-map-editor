@@ -3,6 +3,7 @@
 #include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
+#include "Rendering/Tile/SpriteGeometry.h"
 #include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <array>
@@ -28,17 +29,6 @@ bool shouldReverseAddons(const IO::DatItemFragment &data, int dir) noexcept {
     return data.reverse_addons_west;
   }
   return false;
-}
-
-const std::vector<uint32_t> &
-selectOutfitSprites(const IO::ClientItem &data, bool use_walking_group) noexcept {
-  if (use_walking_group && !data.walk_sprite_ids.empty()) {
-    return data.walk_sprite_ids;
-  }
-  if (data.has_frame_groups && !data.idle_sprite_ids.empty()) {
-    return data.idle_sprite_ids;
-  }
-  return data.sprite_ids;
 }
 
 void emitEdgeSnappedTextureQuad(ImDrawList *draw_list, const Texture &tex,

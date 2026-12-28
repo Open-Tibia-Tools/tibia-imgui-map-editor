@@ -203,6 +203,15 @@ public:
   isSpawnSelected(const Domain::Position &pos) const noexcept {
     return bucket_.isSpawnSelected(pos);
   }
+  [[nodiscard]] bool
+  isWholeTileSelected(const Domain::Position &pos) const noexcept {
+    return bucket_.isWholeTileSelected(pos);
+  }
+  [[nodiscard]] bool
+  isAreaTileSelected(const Domain::Position &pos) const noexcept {
+    return bucket_.isAreaTileSelected(pos);
+  }
+  void markWholeTile(const Domain::Position &pos);
   [[nodiscard]] bool hasSelectionInChunk(int32_t cx, int32_t cy,
                                          int32_t z) const noexcept {
     return bucket_.hasSelectionInChunk(cx, cy, z);

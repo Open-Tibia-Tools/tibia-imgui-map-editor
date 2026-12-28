@@ -466,6 +466,12 @@ size_t SelectionActions::borderizeSelection(
   }
 
   if (!tracked_items.empty()) {
+    std::vector<Domain::Position> whole_tile_positions;
+    for (const auto &pos : selected_positions) {
+      if (selection.isWholeTileSelected(pos)) {
+        whole_tile_positions.push_back(pos);
+      }
+    }
     SelectionService::BatchScope batch(selection);
     selection.clear();
     for (const auto &entry : non_item_entries) {
@@ -475,6 +481,9 @@ size_t SelectionActions::borderizeSelection(
       if (const Domain::Tile *tile = map->getTile(pos)) {
         reselectTrackedTileItems(pos, *tile, tracked, selection, &registry);
       }
+    }
+    for (const auto &pos : whole_tile_positions) {
+      selection.markWholeTile(pos);
     }
   }
 
