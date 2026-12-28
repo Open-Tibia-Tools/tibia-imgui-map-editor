@@ -127,16 +127,21 @@ public:
     if (!defer_common) {
       for (const auto &s : common_items_) emitItem(s);
     }
-    if (show_creatures_ && tile.hasCreature()) {
-      const Domain::Selection::EntityId cid{
-          pos, Domain::Selection::EntityType::Creature, 0u};
-      const auto role = classify(cid, nullptr, nullptr);
-      if (passes_aabb(cid, role, nullptr, shift_x, shift_y, creature_elev,
-                      dims_)) {
-        computeCreatureParts(tile, pos, shift_x, shift_y, creature_elev,
-                             tmp_parts_);
-        visit(cid, role, nullptr, nullptr, tmp_parts_);
-      }
+    if (show_creatures_) {
+      auto emitCreature = [&](const Domain::Creature *creature, uint32_t slot) {
+        if (!creature) return;
+        const Domain::Selection::EntityId cid{
+            pos, Domain::Selection::EntityType::Creature, slot};
+        const auto role = classify(cid, nullptr, nullptr);
+        if (passes_aabb(cid, role, nullptr, shift_x, shift_y, creature_elev,
+                        dims_)) {
+          computeCreatureParts(*creature, pos, shift_x, shift_y, creature_elev,
+                               tmp_parts_);
+          visit(cid, role, nullptr, nullptr, tmp_parts_);
+        }
+      };
+      emitCreature(tile.getMonster(), 0u);
+      emitCreature(tile.getNpc(), 1u);
     }
     if (defer_common) {
       for (const auto &s : common_items_) emitItem(s);
@@ -158,7 +163,7 @@ private:
                         bool fallback_frame0,
                         std::vector<Rendering::SpritePartRect> &out);
 
-  void computeCreatureParts(const Domain::Tile &tile,
+  void computeCreatureParts(const Domain::Creature &creature,
                             const Domain::Position &pos, float sx, float sy,
                             float elev,
                             std::vector<Rendering::SpritePartRect> &out);

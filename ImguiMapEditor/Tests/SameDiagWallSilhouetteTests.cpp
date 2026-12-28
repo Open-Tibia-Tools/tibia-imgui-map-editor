@@ -1,17 +1,24 @@
 #include "Application/Selection/SilhouetteTypes.h"
 #include "Application/Selection/UnifiedSilhouetteMask.h"
 #include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -50,6 +57,7 @@ using Services::ViewSettings;
 using TestSupport::addItemToTile;
 using TestSupport::countMaskBits;
 using TestSupport::makeDef;
+using TestSupport::makeSimpleDef;
 using TestSupport::MockSpriteSource;
 using TestSupport::require;
 using TestSupport::sampleWorldRel;
@@ -345,6 +353,296 @@ void testStrictlyForegroundOccludersStayOccluded() {
   }
 }
 
+// Test A: Symmetric Ground (g=1) <-> Doomed Border (g=2) cross-tile seam suppression.
+void testGroundDoomedBorderSeamSuppression() {
+  auto src = std::make_shared<MockSpriteSource>();
+  src->addSolid(4001, 32, 32);               // Ground 400 (g=1)
+  src->addRect(4002, 32, 32, 0, 0, 16, 32);  // Left-half border 401 (g=2)
+  src->addRect(4003, 32, 32, 16, 0, 32, 32); // Right-half border 402 (g=2)
+  src->addRect(4004, 32, 32, 0, 0, 16, 32);  // Left-half upright 403 (g=3)
+  SpriteManager sm(src);
+  for (uint32_t sid : {4001u, 4002u, 4003u, 4004u})
+    require(sm.ensureAlphaMaskLoaded(sid), "preload seam test masks failed");
+
+  ClientDataService cd;
+  cd.getMutableItemDefinitionStore().setItems({
+      makeSimpleDef(400, ItemGroup::Ground, 4001, false),
+      makeSimpleDef(401, ItemGroup::None, 4002, true),  // isBorder() -> g=2
+      makeSimpleDef(402, ItemGroup::None, 4003, true),  // isBorder() -> g=2
+      makeSimpleDef(403, ItemGroup::None, 4004, false), // Upright -> g=3
+  });
+
+  const Position westPos{10, 10, 7};
+  const Position eastPos{11, 10, 7};
+  ViewSettings vs;
+  auto hasVertSegAtX = [](const std::vector<AppLogic::ContourSegment> &segs,
+                          float targetX) {
+    return std::any_of(segs.begin(), segs.end(), [targetX](const auto &s) {
+      return std::abs(s.x0 - targetX) < 0.01f &&
+             std::abs(s.x1 - targetX) < 0.01f &&
+             std::abs(s.y0 - s.y1) > 0.5f;
+    });
+  };
+
+  // (A1) Positive: (10,10) new Ground (g=1) touching (11,10) Doomed border (g=2).
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    addItemToTile(map, cd, westPos, 400, true);
+    addItemToTile(map, cd, eastPos, 400, true);
+    addItemToTile(map, cd, eastPos, 401, false);
+
+    PreviewTileData pt0(0, 0, 0), pt1(1, 0, 0);
+    pt0.is_primary_footprint = true;
+    pt0.replace_map_hooks = true;
+    pt0.addItem(400, 0, 0.0f, std::nullopt, PreviewItemRole::Primary);
+
+    pt1.is_primary_footprint = true;
+    pt1.replace_map_hooks = true;
+    pt1.addItem(400, 0, 0.0f, std::nullopt, PreviewItemRole::ContextExisting);
+    pt1.addRemovedItem(401, 0);
+
+    PreviewTileOverrideProvider overrides;
+    require(overrides.rebuild(map, &cd, {pt0, pt1}, westPos, false, 1u, 1u,
+                              map.getRevision()),
+            "(A1) seam suppression rebuild failed");
+    WysiwygPreviewSilhouetteRequest req{.map = &map,
+                                        .preview_overrides = &overrides,
+                                        .client_data = &cd,
+                                        .sprite_manager = &sm,
+                                        .view_settings = &vs,
+                                        .active_floor = 7,
+                                        .zoom = 1.0f,
+                                        .extract_cpu_segments = true};
+    WysiwygPreviewSilhouetteResult out;
+    WysiwygPreviewSilhouetteBuilder::build(req, out);
+    require(out.active && out.has_primary && out.has_alert &&
+                out.alert_kind == AppLogic::PreviewAlertKind::DoomedEntities,
+            "(A1) must emit Primary Gold + DoomedEntities Red");
+    for (int y = 0; y < 32; ++y) {
+      require((sampleWorldRel(out.primary.mask, 31, y) &
+               UnifiedMaskData::kBitEdgeRight) == 0u,
+              "(A1) Primary right edge at shared seam x=31 must be suppressed");
+      require((sampleWorldRel(out.alert.mask, 32, y) &
+               UnifiedMaskData::kBitEdgeLeft) == 0u,
+              "(A1) Alert left edge at shared seam x=32 must be suppressed");
+    }
+    require((sampleWorldRel(out.alert.mask, 47, 16) &
+             UnifiedMaskData::kBitEdgeRight) != 0u,
+            "(A1) Outer edge of Doomed border at x=47 must remain intact");
+    require((sampleWorldRel(out.primary.mask, 0, 16) &
+             UnifiedMaskData::kBitEdgeLeft) != 0u,
+            "(A1) Outer edge of Primary ground at x=0 must remain intact");
+    require(!hasVertSegAtX(out.primary.contour_segments, 32.0f) &&
+                !hasVertSegAtX(out.alert.contour_segments, 32.0f) &&
+                hasVertSegAtX(out.alert.contour_segments, 48.0f),
+            "(A1) CPU contour_segments must stay in parity with suppressed packed_r8");
+  }
+
+  // (A2) Negative: (10,10) AutoBorderDelta Border (g=2) touching (11,10) Doomed border (g=2).
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    addItemToTile(map, cd, westPos, 400, true);
+    addItemToTile(map, cd, eastPos, 400, true);
+    addItemToTile(map, cd, eastPos, 401, false);
+
+    PreviewTileData pt0(0, 0, 0), pt1(1, 0, 0);
+    pt0.is_primary_footprint = true;
+    pt0.replace_map_hooks = true;
+    pt0.addItem(400, 0, 0.0f, std::nullopt, PreviewItemRole::Primary);
+    pt0.addItem(402, 0, 0.0f, std::nullopt, PreviewItemRole::AutoBorderDelta);
+
+    pt1.is_primary_footprint = true;
+    pt1.replace_map_hooks = true;
+    pt1.addItem(400, 0, 0.0f, std::nullopt, PreviewItemRole::ContextExisting);
+    pt1.addRemovedItem(401, 0);
+
+    PreviewTileOverrideProvider overrides;
+    require(overrides.rebuild(map, &cd, {pt0, pt1}, westPos, false, 2u, 2u,
+                              map.getRevision()),
+            "(A2) g=2 border touch rebuild failed");
+    WysiwygPreviewSilhouetteRequest req{.map = &map,
+                                        .preview_overrides = &overrides,
+                                        .client_data = &cd,
+                                        .sprite_manager = &sm,
+                                        .view_settings = &vs,
+                                        .active_floor = 7,
+                                        .zoom = 1.0f,
+                                        .extract_cpu_segments = true};
+    WysiwygPreviewSilhouetteResult out;
+    WysiwygPreviewSilhouetteBuilder::build(req, out);
+    require(out.has_primary && out.has_alert, "(A2) must emit Primary + Alert");
+    require((sampleWorldRel(out.primary.mask, 31, 16) &
+             UnifiedMaskData::kBitEdgeRight) != 0u &&
+                (sampleWorldRel(out.alert.mask, 32, 16) &
+                 UnifiedMaskData::kBitEdgeLeft) != 0u,
+            "(A2) New g=2 Border touching Doomed border must NOT be suppressed");
+  }
+
+  // (A3) Negative: Upright Doomed item (g=3) touching new Ground (g=1).
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    addItemToTile(map, cd, westPos, 400, true);
+    addItemToTile(map, cd, eastPos, 400, true);
+    addItemToTile(map, cd, eastPos, 403, false);
+
+    PreviewTileData pt0(0, 0, 0), pt1(1, 0, 0);
+    pt0.is_primary_footprint = true;
+    pt0.replace_map_hooks = true;
+    pt0.addItem(400, 0, 0.0f, std::nullopt, PreviewItemRole::Primary);
+
+    pt1.is_primary_footprint = true;
+    pt1.replace_map_hooks = true;
+    pt1.addItem(400, 0, 0.0f, std::nullopt, PreviewItemRole::ContextExisting);
+    pt1.addRemovedItem(403, 0);
+
+    PreviewTileOverrideProvider overrides;
+    require(overrides.rebuild(map, &cd, {pt0, pt1}, westPos, false, 3u, 3u,
+                              map.getRevision()),
+            "(A3) upright doomed rebuild failed");
+    WysiwygPreviewSilhouetteRequest req{.map = &map,
+                                        .preview_overrides = &overrides,
+                                        .client_data = &cd,
+                                        .sprite_manager = &sm,
+                                        .view_settings = &vs,
+                                        .active_floor = 7,
+                                        .zoom = 1.0f,
+                                        .extract_cpu_segments = true};
+    WysiwygPreviewSilhouetteResult out;
+    WysiwygPreviewSilhouetteBuilder::build(req, out);
+    require(out.has_primary && out.has_alert, "(A3) must emit Primary + Alert");
+    require((sampleWorldRel(out.primary.mask, 31, 16) &
+             UnifiedMaskData::kBitEdgeRight) != 0u &&
+                (sampleWorldRel(out.alert.mask, 32, 16) &
+                 UnifiedMaskData::kBitEdgeLeft) != 0u,
+            "(A3) Upright g=3 Doomed item must keep full closed Red outline");
+  }
+}
+
+// Test B: Preview-wide no-op fallback vs partial-change 3x3 Ground brush.
+void testPartialAndFullNoOpGroundBrushFallback() {
+  ClientDataService cd;
+  cd.getMutableItemDefinitionStore().setItems({
+      makeSimpleDef(100, ItemGroup::Ground, 1001, false), // Dirt
+      makeSimpleDef(101, ItemGroup::Ground, 1002, false), // Grass
+      makeSimpleDef(201, ItemGroup::None, 2001, true),    // Grass E border
+      makeSimpleDef(202, ItemGroup::None, 2002, true),    // Grass W border
+      makeSimpleDef(300, ItemGroup::None, 3001, false),   // Unrelated prop
+  });
+
+  Brushes::BrushRegistry reg;
+  auto dirtB = std::make_unique<Brushes::GroundBrush>("dirt", 100, reg);
+  auto *dirt = dirtB.get();
+  dirt->addGroundItem(100, 10);
+  dirt->setZOrder(100);
+  reg.addBrush(std::move(dirtB));
+
+  auto grassB = std::make_unique<Brushes::GroundBrush>("grass", 101, reg);
+  auto *grass = grassB.get();
+  grass->addGroundItem(101, 10);
+  grass->setZOrder(200);
+  Brushes::BorderBlock gb;
+  gb.addItem(Brushes::EdgeType::E, 201u, 1u);
+  gb.addItem(Brushes::EdgeType::W, 202u, 1u);
+  reg.registerBorderTemplate(1u, gb);
+  grass->addBorderRule({gb, true, false, "", "", false});
+  grass->addBorderRule({gb, true, false, "", "", true});
+  reg.addBrush(std::move(grassB));
+
+  Services::BrushSettingsService bsettings;
+  bsettings.setAutoBorder(true);
+  bsettings.setPreviewBorder(true);
+
+  auto make3x3 = [](Position c) {
+    std::vector<Position> pts;
+    for (int dy = -1; dy <= 1; ++dy)
+      for (int dx = -1; dx <= 1; ++dx)
+        pts.emplace_back(c.x + dx, c.y + dy, c.z);
+    return pts;
+  };
+
+  // (B1) 3x3 Dirt overlapping 1 already-Dirt tile (with a removed border) + 8 Grass tiles.
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    const Position center{20, 20, 7};
+    const Position existingDirt{19, 19, 7};
+    for (int y = 18; y <= 22; ++y)
+      for (int x = 18; x <= 22; ++x)
+        addItemToTile(map, cd, {x, y, 7}, 101, true);
+    addItemToTile(map, cd, existingDirt, 100, true);
+    addItemToTile(map, cd, existingDirt, 201, false); // old E border to be removed
+
+    Services::Preview::AutoborderBrushPreviewProvider ab(dirt, &bsettings, &map,
+                                                         &reg, &cd);
+    ab.setCustomFootprintOverride(make3x3(center));
+    ab.updateCursorPosition(center);
+    const auto &tiles = ab.getTiles();
+
+    const PreviewTileData *unchangedDirtTile = nullptr;
+    size_t primaryGroundCount = 0;
+    for (const auto &pt : tiles) {
+      const Position wp{center.x + pt.relativePosition.x,
+                        center.y + pt.relativePosition.y, center.z};
+      if (wp == existingDirt) {
+        unchangedDirtTile = &pt;
+      } else if (pt.is_primary_footprint) {
+        require(!pt.items.empty() && pt.items[0].itemId == 100u &&
+                    pt.items[0].role == PreviewItemRole::Primary,
+                "(B1) Newly converted Grass->Dirt footprint tiles must be Primary");
+        ++primaryGroundCount;
+      }
+    }
+    require(primaryGroundCount == 8u && unchangedDirtTile != nullptr,
+            "(B1) Must emit 8 Primary converted tiles + 1 existing Dirt tile");
+    require(!unchangedDirtTile->items.empty() &&
+                unchangedDirtTile->items[0].itemId == 100u &&
+                unchangedDirtTile->items[0].role ==
+                    PreviewItemRole::ContextExisting,
+            "(B1) Already-Dirt tile ground must stay ContextExisting (NOT Primary)");
+    require(unchangedDirtTile->removed_items.size() == 1u &&
+                unchangedDirtTile->removed_items[0].itemId == 201u,
+            "(B1) Old border on already-Dirt tile must be emitted in removed_items");
+  }
+
+  // (B2) 100% No-op: 3x3 Dirt hovering purely over 9 already-Dirt tiles (+ unrelated prop).
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    const Position center{40, 20, 7};
+    for (int y = 18; y <= 22; ++y)
+      for (int x = 38; x <= 42; ++x)
+        addItemToTile(map, cd, {x, y, 7}, 100, true);
+    addItemToTile(map, cd, center, 300, false); // unrelated prop stays ContextExisting
+
+    Services::Preview::AutoborderBrushPreviewProvider ab(dirt, &bsettings, &map,
+                                                         &reg, &cd);
+    ab.setCustomFootprintOverride(make3x3(center));
+    ab.updateCursorPosition(center);
+    const auto &tiles = ab.getTiles();
+
+    size_t promotedCount = 0;
+    bool checkedProp = false;
+    for (const auto &pt : tiles) {
+      if (!pt.is_primary_footprint) continue;
+      require(!pt.items.empty() && pt.items[0].itemId == 100u &&
+                  pt.items[0].role == PreviewItemRole::Primary,
+              "(B2) Pure no-op 3x3 Dirt must promote all 9 footprint tiles to Primary");
+      ++promotedCount;
+      if (pt.relativePosition == Position{0, 0, 0}) {
+        require(pt.items.size() == 2u && pt.items[1].itemId == 300u &&
+                    pt.items[1].role == PreviewItemRole::ContextExisting,
+                "(B2) Unrelated prop on no-op footprint tile must stay ContextExisting");
+        checkedProp = true;
+      }
+    }
+    require(promotedCount == 9u && checkedProp,
+            "(B2) Pure no-op 3x3 Dirt must promote all 9 tiles and preserve prop occluder");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -352,6 +650,8 @@ int main() {
     testDepthKeyPackingAndResolution();
     testSameDiagNeCutoutVsDefaultMode();
     testStrictlyForegroundOccludersStayOccluded();
+    testGroundDoomedBorderSeamSuppression();
+    testPartialAndFullNoOpGroundBrushFallback();
     std::cout << "SameDiagWallSilhouetteTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

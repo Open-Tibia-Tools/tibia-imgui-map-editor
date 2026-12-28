@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/Selection/ActiveStrokeSilhouetteBuilder.h"
 #include "Application/Selection/PreviewSilhouetteBuilder.h"
 #include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Core/Config.h"
@@ -35,6 +36,7 @@ class SpriteManager;
 class TechnicalItemRegistry;
 struct ViewSettings;
 namespace Preview {
+class ActiveStrokeDiffTracker;
 class PreviewTileOverrideProvider;
 } // namespace Preview
 } // namespace Services
@@ -69,6 +71,27 @@ struct PreviewSilhouetteRenderOutcome {
  */
 class PreviewOverlaySilhouetteRenderer {
 public:
+  struct ActiveStrokeRenderContext {
+    ImDrawList *drawList = nullptr;
+    const Domain::ICoordinateTransformer *camera = nullptr;
+    const Domain::ChunkedMap *map = nullptr;
+    const Services::Preview::ActiveStrokeDiffTracker *strokeTracker = nullptr;
+    const Domain::ITileOverrideProvider *replaceOverrides = nullptr;
+    const Services::ClientDataService *clientData = nullptr;
+    Services::SpriteManager *spriteManager = nullptr;
+    const Services::ViewSettings *viewSettings = nullptr;
+    const Services::TechnicalItemRegistry *technicalItems = nullptr;
+    const Rendering::AnimationTicks *animTicks = nullptr;
+    const Core::HighlightSettings *highlightSettings = nullptr;
+    int viewFloor = Config::Map::GROUND_LAYER;
+    glm::vec2 cameraPos{0.0f};
+    glm::vec2 viewportPos{0.0f};
+    glm::vec2 viewportSize{0.0f};
+    float zoom = 1.0f;
+    uint64_t mapMutationEpoch = 0;
+    double nowSec = -1.0; // < 0 samples ImGui::GetTime() when context exists
+  };
+
   struct WysiwygRenderContext {
     ImDrawList *drawList = nullptr;
     const Domain::ICoordinateTransformer *camera = nullptr;
@@ -138,6 +161,13 @@ public:
   void clearCache() noexcept;
 
   /**
+   * Builds (or reuses cached) 3-tier viewport-clipped silhouettes for an active
+   * live-mutating brush stroke driven by ActiveStrokeDiffTracker.
+   */
+  [[nodiscard]] PreviewSilhouetteRenderOutcome
+  renderActiveStroke(const ActiveStrokeRenderContext &ctx);
+
+  /**
    * Builds (or reuses cached) 2-slot WYSIWYG silhouettes (unified Primary Gold
    * -> Alert Red) directly against TerrainPass tile overrides and emits GPU
    * callbacks or CPU fallback polylines onto drawList.
@@ -161,6 +191,11 @@ public:
     return wysiwyg_cache_.result;
   }
 
+  [[nodiscard]] const AppLogic::ActiveStrokeSilhouetteResult &
+  lastActiveStrokeResult() const noexcept {
+    return active_stroke_cache_.result;
+  }
+
 private:
   Rendering::SilhouetteOverlayRenderer *silhouette_pipeline_ = nullptr;
   SilhouetteSubmissionQueue *submission_queue_ = nullptr;
@@ -172,6 +207,7 @@ private:
 
   AppLogic::PreviewSilhouetteCache cache_{};
   AppLogic::WysiwygPreviewSilhouetteCache wysiwyg_cache_{};
+  AppLogic::ActiveStrokeSilhouetteCache active_stroke_cache_{};
   std::vector<AppLogic::PreviewSilhouettePartInput> parts_scratch_;
   std::vector<AppLogic::PreviewSilhouetteSolidRectInput> solid_rects_scratch_;
   std::vector<Rendering::SpritePartRect> erase_rects_scratch_;

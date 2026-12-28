@@ -360,6 +360,7 @@ set(SERVICES_SOURCES
     Services/Preview/BrushPreviewFactory.cpp
     Services/Preview/AutoborderBrushPreviewProvider.cpp
     Services/Preview/AutoborderBrushPreviewHelpers.cpp
+    Services/Preview/ActiveStrokeDiffTracker.cpp
     Services/Preview/PreviewOcclusionCollector.cpp
     Services/Preview/PreviewTileOverrideProvider.cpp
     Services/Preview/DoorBrushPreviewProvider.cpp
@@ -650,6 +651,8 @@ set(APPLICATION_SOURCES
     Application/Selection/SelectionSilhouetteBuilder.cpp
     Application/Selection/PreviewSilhouetteBuilder.cpp
     Application/Selection/WysiwygPreviewSilhouetteBuilder.cpp
+    Application/Selection/StrokeAlertTileOverrideProvider.cpp
+    Application/Selection/ActiveStrokeSilhouetteBuilder.cpp
     Application/Selection/BucketRegionPreview.cpp
     Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
@@ -684,6 +687,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/OutfitOverlay.cpp
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
+    Presentation/Overlays/PreviewModernPerimeterCache.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
     Presentation/Overlays/PreviewOverlaySilhouetteRenderer.cpp
     Presentation/Overlays/PreviewOverlayTileRenderer.cpp
@@ -987,6 +991,8 @@ add_tme_test(WysiwygPreviewSilhouetteTests Tests/WysiwygPreviewSilhouetteTests.c
 add_tme_test(SameDiagWallSilhouetteTests Tests/SameDiagWallSilhouetteTests.cpp LABELS core brush services selection)
 add_tme_test(CarpetSilhouetteMorphologyTests Tests/CarpetSilhouetteMorphologyTests.cpp LABELS core brush services selection)
 add_tme_test(ModernErasePreviewTests Tests/ModernErasePreviewTests.cpp LABELS core brush services rendering ui)
+add_tme_test(ActiveStrokeDiffTrackerTests Tests/ActiveStrokeDiffTrackerTests.cpp LABELS core brush services)
+add_tme_test(ActiveStrokeSilhouetteTests Tests/ActiveStrokeSilhouetteTests.cpp LABELS core brush services selection)
 add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gl)
 add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
 add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)

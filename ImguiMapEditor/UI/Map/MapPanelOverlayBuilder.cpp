@@ -142,6 +142,12 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
     const Services::Preview::PreviewTileOverrideProvider *preview_overrides,
     const Domain::ITileOverrideProvider *effective_overrides) {
   const auto &preview_service = ctx.session->getPreviewService();
+  const auto &stroke_tracker = preview_service.getActiveStrokeTracker();
+  const bool skip_hover_tiles =
+      ctx.highlight_settings &&
+      ctx.highlight_settings->mode == Core::HighlightMode::Modern &&
+      stroke_tracker.isActive() && stroke_tracker.hasChanges() &&
+      !stroke_tracker.isEraseStroke();
   return PreviewOverlayRequest{
       .drawList = draw_list,
       .clientData = ctx.renderer ? ctx.renderer->getClientData() : nullptr,
@@ -149,7 +155,7 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
           ctx.renderer ? ctx.renderer->getSpriteManager() : nullptr,
       .spriteCache =
           ctx.renderer ? ctx.renderer->getOverlaySpriteCache() : nullptr,
-      .tiles = &preview_service.getPreviewTiles(),
+      .tiles = skip_hover_tiles ? nullptr : &preview_service.getPreviewTiles(),
       .anchorWorldPos = preview_service.getAnchorPosition(),
       .cameraPos = ctx.camera->getCameraPosition(),
       .viewportPos = ctx.camera->getViewportPos(),
@@ -171,6 +177,7 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       .mapMutationEpoch = ctx.session->getMapMutationEpoch(),
       .previewTileOverrides = preview_overrides,
       .effectiveTileOverrides = effective_overrides,
+      .activeStrokeTracker = &preview_service.getActiveStrokeTracker(),
       .isPasteOrDrag = preview_service.isPasteOrDragPreview(),
       .anchorInvariantRigid = preview_service.isAnchorInvariantRigid(),
   };

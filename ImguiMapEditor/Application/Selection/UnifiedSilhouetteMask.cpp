@@ -2,6 +2,7 @@
 
 #include "Application/Selection/MagicWandPreviewContour.h"
 #include "Application/Selection/SilhouetteMorphology.h"
+#include "Application/Selection/SilhouetteTargetUtils.h"
 #include "Application/Selection/SilhouetteTypes.h"
 #include "Application/Selection/SpriteContourBuilder.h"
 #include "Application/Selection/TilePartCollector.h"
@@ -101,10 +102,17 @@ enum class RasterStage : uint8_t {
       return true;
     }
   }
-  if (show_creatures && tile.hasCreature()) {
-    if (in.classify_fn(EntityId{pos, Domain::Selection::EntityType::Creature, 0u},
-                       nullptr, nullptr, in.user_data) ==
-        SilhouetteMaskRole::Target) {
+  if (show_creatures) {
+    if (tile.hasMonster() &&
+        in.classify_fn(
+            EntityId{pos, Domain::Selection::EntityType::Creature, 0u}, nullptr,
+            nullptr, in.user_data) == SilhouetteMaskRole::Target) {
+      return true;
+    }
+    if (tile.hasNpc() &&
+        in.classify_fn(
+            EntityId{pos, Domain::Selection::EntityType::Creature, 1u}, nullptr,
+            nullptr, in.user_data) == SilhouetteMaskRole::Target) {
       return true;
     }
   }
@@ -116,19 +124,6 @@ enum class RasterStage : uint8_t {
   const int64_t sa = static_cast<int64_t>(ax) + static_cast<int64_t>(ay);
   const int64_t sb = static_cast<int64_t>(bx) + static_cast<int64_t>(by);
   return (sa != sb) ? (sa < sb) : (ax < bx);
-}
-
-[[nodiscard]] const Domain::Tile *
-resolveEffectiveTile(const Domain::ChunkedMap &map,
-                     const Domain::ITileOverrideProvider *tile_override,
-                     const Domain::Position &pos) noexcept {
-  if (tile_override) {
-    const Domain::TileOverrideView view =
-        tile_override->resolveOverride(pos.x, pos.y, pos.z);
-    if (view.kind == Domain::TileOverrideKind::Replace) return view.tile;
-    if (view.kind == Domain::TileOverrideKind::Delete) return nullptr;
-  }
-  return map.getTile(pos);
 }
 
 void clampMapXY(const Domain::ChunkedMap &map, int32_t &x0, int32_t &x1,
@@ -164,7 +159,8 @@ bool computeTargetBounds(const UnifiedSilhouetteInput &in,
          sy + 160.0f < in.clip_min_y || sy - 160.0f > in.clip_max_y)) {
       continue;
     }
-    const Domain::Tile *tile = resolveEffectiveTile(*in.map, in.tile_override, pos);
+    const Domain::Tile *tile =
+        resolveEffectiveLiveTile(*in.map, in.tile_override, pos);
     if (!tile) continue;
     const Domain::ItemType *g_type = nullptr;
     uint32_t g_sprite_id = 0;
@@ -237,8 +233,9 @@ bool computeGridLayout(const UnifiedSilhouetteInput &in,
            MagicWandPreviewContour::kMaxUnifiedMaskPixels)) {
     return false;
   }
-  int step = std::max(std::clamp(in.min_step_override, 1, 32),
-                      MagicWandPreviewContour::computeMaskStep(in.pick_ctx->zoom));
+  const int base_step =
+      std::max(std::clamp(in.min_step_override, 1, 32),
+               MagicWandPreviewContour::computeMaskStep(in.pick_ctx->zoom));
   const bool zoomed_budget =
       in.has_viewport_clip_px && !in.disallow_downsample && in.pick_ctx->zoom < 0.95f;
   const int max_dim =
@@ -251,14 +248,9 @@ bool computeGridLayout(const UnifiedSilhouetteInput &in,
           ? in.max_mask_pixels_override
           : (zoomed_budget ? MagicWandPreviewContour::kMaxUnifiedMaskPixels
                            : UnifiedSilhouetteMask::kMaxMaskPixels);
+  const int step =
+      computeSharedStep(out_world_w, out_world_h, base_step, max_dim, max_pixels);
   auto dimFor = [](int d, int s) noexcept { return (d + s - 1) / s; };
-  while (step < 32) {
-    const int mw = dimFor(out_world_w, step), mh = dimFor(out_world_h, step);
-    if (mw <= max_dim && mh <= max_dim && static_cast<size_t>(mw) * mh <= max_pixels) {
-      break;
-    }
-    ++step;
-  }
   layout.step = step;
   layout.morph_rad =
       (in.close_target_holes_radius_px > 0)
@@ -728,7 +720,7 @@ bool UnifiedSilhouetteMask::build(const UnifiedSilhouetteInput &in,
       layout.out_w, layout.out_h, layout.out_min_x, layout.out_min_y, layout.step,
       in.extract_cpu_segments, in.build_hatch,
       SpriteContourBuilder::computeHatchPeriodPx(in.pick_ctx->zoom), out,
-      &sc, group_ids_ptr);
+      &sc, group_ids_ptr, in.out_packed_groups);
   return out.mask.isValid();
 }
 

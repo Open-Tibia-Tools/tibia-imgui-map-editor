@@ -262,17 +262,16 @@ void TilePartCollector::computeItemParts(
 }
 
 void TilePartCollector::computeCreatureParts(
-    const Domain::Tile &tile, const Domain::Position &pos, float sx, float sy,
-    float elev, std::vector<Rendering::SpritePartRect> &out) {
+    const Domain::Creature &creature, const Domain::Position &pos, float sx,
+    float sy, float elev, std::vector<Rendering::SpritePartRect> &out) {
   out.clear();
-  const Domain::Creature *creature = tile.getCreature();
-  if (!creature || !ctx_ptr_) return;
+  if (!ctx_ptr_) return;
   const SelectionPickContext &ctx = *ctx_ptr_;
   Rendering::CreaturePartGeometryParams params{
       pos.x,
       pos.y,
       pos.z,
-      static_cast<uint8_t>(creature->direction),
+      static_cast<uint8_t>(creature.direction),
       std::clamp(elev, 0.0f, kMaxElev),
       ctx.anim_time_ms,
       (ctx.anim_creature_ms != 0) ? ctx.anim_creature_ms : ctx.anim_time_ms,
@@ -283,7 +282,7 @@ void TilePartCollector::computeCreatureParts(
       sy,
       1.0f,
       ctx.fluid_mapping.value_or(Domain::FluidMapping::Tfs)};
-  (void)Rendering::computeCreaturePartRects(*creature, params, client_data_,
+  (void)Rendering::computeCreaturePartRects(creature, params, client_data_,
                                             dims_, out);
 }
 
@@ -437,18 +436,26 @@ void TilePartCollector::collectTileWithHit(
   if (!defer_common) {
     for (const auto &s : common_items_) visitItem(s);
   }
-  if (show_creatures_ && tile.hasCreature()) {
-    const bool is_hit =
-        match_hit_id && match_hit_id->type == EntityType::Creature;
-    if (is_hit && out_hit_parts) {
-      computeCreatureParts(tile, pos, shift_x, shift_y, creature_elev,
-                           *out_hit_parts);
-      seen_hit = true;
-    } else if (seen_hit) {
-      computeCreatureParts(tile, pos, shift_x, shift_y, creature_elev,
-                           tmp_parts_);
-      flushTmp();
-    }
+  if (show_creatures_) {
+    auto visitCreature = [&](const Domain::Creature *creature, uint32_t slot) {
+      if (!creature) return;
+      const bool is_hit =
+          match_hit_id && match_hit_id->type == EntityType::Creature &&
+          (match_hit_id->stack_index == slot ||
+           (!tile.hasMonster() && slot == 1u &&
+            match_hit_id->stack_index == 0u));
+      if (is_hit && out_hit_parts) {
+        computeCreatureParts(*creature, pos, shift_x, shift_y, creature_elev,
+                             *out_hit_parts);
+        seen_hit = true;
+      } else if (seen_hit) {
+        computeCreatureParts(*creature, pos, shift_x, shift_y, creature_elev,
+                             tmp_parts_);
+        flushTmp();
+      }
+    };
+    visitCreature(tile.getMonster(), 0u);
+    visitCreature(tile.getNpc(), 1u);
   }
   if (defer_common) {
     for (const auto &s : common_items_) visitItem(s);

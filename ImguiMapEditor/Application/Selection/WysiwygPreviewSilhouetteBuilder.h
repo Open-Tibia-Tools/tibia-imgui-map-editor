@@ -114,6 +114,8 @@ struct WysiwygPreviewSilhouetteCache {
   std::vector<Domain::Position> primary_synthetic;
   std::vector<Domain::Position> alert_synthetic;
   std::vector<uint32_t> predecode_ids;
+  std::vector<uint8_t> primary_groups;
+  std::vector<uint8_t> alert_groups;
   WysiwygPreviewSilhouetteResult result;
 
   void clear() noexcept;

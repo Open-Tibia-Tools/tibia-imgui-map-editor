@@ -196,12 +196,9 @@ void AutoborderBrushPreviewProvider::appendClassifiedTileItems(
         beforeGround != nullptr &&
         beforeGround->getServerId() == afterGround->getServerId() &&
         beforeGround->getSubtype() == afterGround->getSubtype();
-    const bool ownedFootprintGround =
-        isValidGroundFootprint && brush_->ownsItem(afterGround);
     previewTile.addItem(afterGround->getServerId(), afterGround->getCount(),
                         0.0f, std::nullopt,
-                        (ownedFootprintGround || !sameGround) ? changedRole
-                                                              : unchangedRole);
+                        !sameGround ? changedRole : unchangedRole);
   } else if (beforeGround != nullptr) {
     const uint16_t bsub = static_cast<uint16_t>(beforeGround->getSubtype());
     previewTile.addRemovedItem(beforeGround->getServerId(), bsub, bsub);
@@ -274,7 +271,6 @@ void AutoborderBrushPreviewProvider::appendClassifiedTileItems(
     }
   }
 
-  const size_t afterItemsStartIdx = previewTile.items.size();
   for (size_t idx = 0; idx < afterItems.size(); ++idx) {
     const auto &item = afterItems[idx];
     if (!item) continue;
@@ -288,58 +284,6 @@ void AutoborderBrushPreviewProvider::appendClassifiedTileItems(
                         std::nullopt, itemRole);
   }
 
-  // No-op hover fallback: when hovering a brush over identical existing tile
-  // content (0 added/changed items on a valid footprint tile), promote only
-  // items owned by the active brush so cursor feedback never disappears while
-  // unrelated props (e.g., trees/walls) stay ContextExisting occluders.
-  if (!isErase && inFootprint && !previewTile.is_invalid && brush_) {
-    bool hasPrimary = false;
-    for (size_t i = startItemIdx; i < previewTile.items.size(); ++i) {
-      if (previewTile.items[i].role == PreviewItemRole::Primary) {
-        hasPrimary = true;
-        break;
-      }
-    }
-    if (!hasPrimary) {
-      const bool isOptBorder =
-          brush_->getType() == Brushes::BrushType::OptionalBorder;
-      auto isOwnedTarget = [&](const Domain::Item *domItem) -> bool {
-        if (!domItem) {
-          return false;
-        }
-        if (brush_->ownsItem(domItem)) {
-          return true;
-        }
-        if (isOptBorder && registry_) {
-          return registry_->isOptionalBorderItem(
-              static_cast<uint16_t>(domItem->getServerId()));
-        }
-        return false;
-      };
-
-      if (afterGround && startItemIdx < previewTile.items.size() &&
-          isOwnedTarget(afterGround)) {
-        previewTile.items[startItemIdx].role = PreviewItemRole::Primary;
-        hasPrimary = true;
-      }
-      size_t cursorIdx = afterItemsStartIdx;
-      for (const auto &item : afterTile.getItems()) {
-        if (!item) {
-          continue;
-        }
-        if (cursorIdx < previewTile.items.size() && isOwnedTarget(item.get())) {
-          previewTile.items[cursorIdx].role = PreviewItemRole::Primary;
-          hasPrimary = true;
-        }
-        ++cursorIdx;
-      }
-      if (!hasPrimary && brush_->getType() == Brushes::BrushType::Ground &&
-          afterGround && startItemIdx < previewTile.items.size()) {
-        previewTile.items[startItemIdx].role = PreviewItemRole::Primary;
-      }
-    }
-  }
-
   if (brush_ != nullptr && brush_->getType() == Brushes::BrushType::Carpet) {
     bool hasCarpetTarget = !previewTile.removed_items.empty();
     for (size_t i = startItemIdx;
@@ -351,6 +295,116 @@ void AutoborderBrushPreviewProvider::appendClassifiedTileItems(
     }
     if (hasCarpetTarget) {
       previewTile.use_closed_outer_silhouette = true;
+    }
+  }
+}
+
+void AutoborderBrushPreviewProvider::applyNoOpFootprintFallbackIfUnchanged()
+    const {
+  if (!brush_ || !map_ || tiles_.empty()) {
+    return;
+  }
+
+  for (const auto &pt : tiles_) {
+    if (!pt.removed_items.empty() || pt.is_invalid || pt.zone_color != 0u ||
+        pt.is_erase_preview || pt.is_erase_footprint) {
+      return;
+    }
+    for (const auto &item : pt.items) {
+      if (item.role == PreviewItemRole::Primary ||
+          item.role == PreviewItemRole::AutoBorderDelta ||
+          item.role == PreviewItemRole::Doomed) {
+        return;
+      }
+    }
+  }
+
+  const auto brushType = brush_->getType();
+  const bool isOptBorder = (brushType == Brushes::BrushType::OptionalBorder);
+  const bool isGround = (brushType == Brushes::BrushType::Ground);
+  const bool isCarpet = (brushType == Brushes::BrushType::Carpet);
+
+  auto isOwnedTarget = [&](const Domain::Item *domItem) -> bool {
+    if (!domItem) {
+      return false;
+    }
+    if (brush_->ownsItem(domItem)) {
+      return true;
+    }
+    if (isOptBorder && registry_) {
+      return registry_->isOptionalBorderItem(
+          static_cast<uint16_t>(domItem->getServerId()));
+    }
+    return false;
+  };
+
+  for (auto &pt : tiles_) {
+    if (!pt.is_primary_footprint || pt.is_invalid || pt.items.empty()) {
+      continue;
+    }
+    const Domain::Position worldPos{
+        anchor_.x + pt.relativePosition.x, anchor_.y + pt.relativePosition.y,
+        static_cast<int16_t>(anchor_.z + pt.relativePosition.z)};
+    const Domain::Tile *beforeTile = map_->getTile(worldPos);
+    if (!beforeTile) {
+      continue;
+    }
+
+    auto isGroundSlot = [&](uint32_t sid, const Domain::Item *g) noexcept {
+      if (g && g->getType()) {
+        return g->getType()->isGround();
+      }
+      if (clientData_) {
+        if (const auto *type = clientData_->getItemTypeByServerId(sid)) {
+          return type->isGround();
+        }
+      }
+      return true;
+    };
+
+    bool promotedAny = false;
+    size_t itemStart = 0;
+    const Domain::Item *beforeGround = beforeTile->getGround();
+    if (beforeGround && pt.items[0].itemId == beforeGround->getServerId() &&
+        pt.items[0].subtype == beforeGround->getCount() &&
+        isGroundSlot(pt.items[0].itemId, beforeGround)) {
+      if (isOwnedTarget(beforeGround)) {
+        pt.items[0].role = PreviewItemRole::Primary;
+        promotedAny = true;
+      }
+      itemStart = 1;
+    }
+    const auto &beforeItems = beforeTile->getItems();
+    std::array<uint8_t, 32> stackConsumed{};
+    std::vector<uint8_t> heapConsumed;
+    uint8_t *consumed = stackConsumed.data();
+    if (beforeItems.size() > stackConsumed.size()) {
+      heapConsumed.assign(beforeItems.size(), 0u);
+      consumed = heapConsumed.data();
+    }
+    for (size_t i = itemStart; i < pt.items.size(); ++i) {
+      for (size_t bi = 0; bi < beforeItems.size(); ++bi) {
+        const auto &item = beforeItems[bi];
+        if (!item || consumed[bi] != 0u) {
+          continue;
+        }
+        if (item->getServerId() == pt.items[i].itemId &&
+            item->getCount() == pt.items[i].subtype) {
+          consumed[bi] = 1u;
+          if (isOwnedTarget(item.get())) {
+            pt.items[i].role = PreviewItemRole::Primary;
+            promotedAny = true;
+          }
+          break;
+        }
+      }
+    }
+    if (!promotedAny && isGround && beforeGround && itemStart == 1u) {
+      pt.items[0].role = PreviewItemRole::Primary;
+      promotedAny = true;
+    }
+    if (promotedAny && isCarpet) {
+      pt.use_closed_outer_silhouette = true;
     }
   }
 }
@@ -479,6 +533,7 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     if (!inBelowFootprint && before && before->hasSameState(after)) continue;
     PreviewTileData pt(p.x - anchor_.x, p.y - anchor_.y,
                        static_cast<int16_t>(p.z - anchor_.z));
+    pt.is_primary_footprint = inBelowFootprint;
     appendClassifiedTileItems(pt, *after, before, inBelowFootprint, false);
     pt.replace_map_hooks = true;
     if (!pt.empty()) {
@@ -486,6 +541,7 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
       tiles_.push_back(std::move(pt));
     }
   }
+  applyNoOpFootprintFallbackIfUnchanged();
 }
 
 void AutoborderBrushPreviewProvider::buildDirectDrawPreview(

@@ -1,6 +1,7 @@
 #include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
 
 #include "Application/Selection/MagicWandPreviewContour.h"
+#include "Application/Selection/SilhouetteTargetUtils.h"
 #include "Application/Selection/UnifiedSilhouetteRaster.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include <algorithm>
@@ -84,18 +85,12 @@ bool buildFromTaggedParts(const TaggedPartsMaskInput &in,
   const int max_dim = std::max(64, in.max_mask_dim);
   const size_t max_pixels =
       (in.max_mask_pixels > 0u) ? in.max_mask_pixels : 1'500'000u;
-  int step = std::max(std::clamp(in.min_step, 1, 32),
-                      MagicWandPreviewContour::computeMaskStep(in.zoom));
+  const int base_step =
+      std::max(std::clamp(in.min_step, 1, 32),
+               MagicWandPreviewContour::computeMaskStep(in.zoom));
+  const int step =
+      computeSharedStep(out_world_w, out_world_h, base_step, max_dim, max_pixels);
   auto dimFor = [](int d, int s) noexcept { return (d + s - 1) / s; };
-  while (step < 32) {
-    const int mw = dimFor(out_world_w, step);
-    const int mh = dimFor(out_world_h, step);
-    if (mw <= max_dim && mh <= max_dim &&
-        static_cast<size_t>(mw) * static_cast<size_t>(mh) <= max_pixels) {
-      break;
-    }
-    ++step;
-  }
 
   const int guard = clipped ? 1 : 0;
   const int out_w = dimFor(out_world_w, step);

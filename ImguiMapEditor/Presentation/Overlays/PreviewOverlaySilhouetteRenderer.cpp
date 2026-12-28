@@ -5,6 +5,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
+#include "Services/Preview/ActiveStrokeDiffTracker.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,29 @@ constexpr int kClipBucketWorldPx = 128;
     return v;
   }
   return v + (r > 0 ? (kClipBucketWorldPx - r) : -r);
+}
+
+[[nodiscard]] bool
+computeClipBucketRect(const Domain::ICoordinateTransformer &camera,
+                      const Domain::Position &ref_origin, float zoom,
+                      int32_t &out_min_x, int32_t &out_min_y,
+                      int32_t &out_max_x, int32_t &out_max_y) noexcept {
+  const glm::vec2 vp_pos = camera.getViewportPos();
+  const glm::vec2 vp_size = camera.getViewportSize();
+  if (!(vp_size.x > 0.0f && vp_size.y > 0.0f && zoom > 0.0f)) {
+    return false;
+  }
+  const glm::vec2 ref_screen = camera.tileToScreen(ref_origin);
+  const float inv_zoom = 1.0f / zoom;
+  out_min_x = floorClipBucket(static_cast<int>(
+      std::floor((vp_pos.x - ref_screen.x) * inv_zoom - kClipPadWorldPx)));
+  out_min_y = floorClipBucket(static_cast<int>(
+      std::floor((vp_pos.y - ref_screen.y) * inv_zoom - kClipPadWorldPx)));
+  out_max_x = ceilClipBucket(static_cast<int>(std::ceil(
+      (vp_pos.x + vp_size.x - ref_screen.x) * inv_zoom + kClipPadWorldPx)));
+  out_max_y = ceilClipBucket(static_cast<int>(std::ceil(
+      (vp_pos.y + vp_size.y - ref_screen.y) * inv_zoom + kClipPadWorldPx)));
+  return out_min_x < out_max_x && out_min_y < out_max_y;
 }
 
 /**
@@ -230,10 +254,108 @@ void PreviewOverlaySilhouetteRenderer::setSilhouettePipeline(
 void PreviewOverlaySilhouetteRenderer::clearCache() noexcept {
   cache_.clear();
   wysiwyg_cache_.clear();
+  active_stroke_cache_.clear();
   primary_upload_tracker_.reset();
   alert_upload_tracker_.reset();
   primary_texture_.reset();
   alert_texture_.reset();
+}
+
+PreviewSilhouetteRenderOutcome
+PreviewOverlaySilhouetteRenderer::renderActiveStroke(
+    const ActiveStrokeRenderContext &ctx) {
+  PreviewSilhouetteRenderOutcome outcome{};
+  if (!ctx.drawList || !ctx.highlightSettings ||
+      ctx.highlightSettings->mode != Core::HighlightMode::Modern || !ctx.map ||
+      !ctx.strokeTracker || !ctx.strokeTracker->isActive() ||
+      !ctx.strokeTracker->hasChanges() || !(ctx.zoom > 0.0f) ||
+      !std::isfinite(ctx.zoom)) {
+    if (active_stroke_cache_.has_key || active_stroke_cache_.result.active) {
+      active_stroke_cache_.clear();
+      primary_upload_tracker_.reset();
+      alert_upload_tracker_.reset();
+    }
+    return outcome;
+  }
+
+  if (cache_.has_key || wysiwyg_cache_.has_key ||
+      wysiwyg_cache_.result.active) {
+    cache_.clear();
+    wysiwyg_cache_.clear();
+    primary_upload_tracker_.reset();
+    alert_upload_tracker_.reset();
+  }
+
+  const PreviewCameraAdapter fallback_camera(
+      ctx.viewFloor, ctx.cameraPos, ctx.viewportPos, ctx.viewportSize,
+      ctx.zoom);
+  const Domain::ICoordinateTransformer &camera =
+      (ctx.camera != nullptr) ? *ctx.camera : fallback_camera;
+
+  int32_t vp_clip_min_x = 0, vp_clip_min_y = 0;
+  int32_t vp_clip_max_x = 0, vp_clip_max_y = 0;
+  const bool has_clip = computeClipBucketRect(
+      camera, Domain::Position{0, 0, static_cast<int16_t>(ctx.viewFloor)},
+      ctx.zoom, vp_clip_min_x, vp_clip_min_y, vp_clip_max_x, vp_clip_max_y);
+
+  const bool gpu_ok = silhouette_pipeline_ != nullptr &&
+                      submission_queue_ != nullptr &&
+                      silhouette_pipeline_->ensureInitialized();
+
+  const AppLogic::ActiveStrokeSilhouetteRequest req{
+      .map = ctx.map,
+      .tracker = ctx.strokeTracker,
+      .replace_overrides = ctx.replaceOverrides,
+      .client_data = ctx.clientData,
+      .sprite_manager = ctx.spriteManager,
+      .view_settings = ctx.viewSettings,
+      .technical_items = ctx.technicalItems,
+      .active_floor = static_cast<int16_t>(ctx.viewFloor),
+      .zoom = ctx.zoom,
+      .has_viewport_clip_world_px = has_clip,
+      .vp_clip_min_x = vp_clip_min_x,
+      .vp_clip_min_y = vp_clip_min_y,
+      .vp_clip_max_x = vp_clip_max_x,
+      .vp_clip_max_y = vp_clip_max_y,
+      .anim_item_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
+      .anim_creature_ms = ctx.animTicks ? ctx.animTicks->creature_ms : 0,
+      .map_mutation_epoch = ctx.mapMutationEpoch,
+      .extract_cpu_segments = !gpu_ok,
+  };
+
+  const auto &res = AppLogic::ActiveStrokeSilhouetteBuilder::updateCached(
+      req, active_stroke_cache_);
+  outcome.alert_kind = res.alert_kind;
+  if (res.tier == AppLogic::ActiveStrokeSilhouetteTier::PerimeterAndWashLod) {
+    outcome.perimeter_lod_active = true;
+    return outcome;
+  }
+  if (!res.active) {
+    return outcome;
+  }
+
+  const double now_sec =
+      (ctx.nowSec >= 0.0)
+          ? ctx.nowSec
+          : (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0);
+  const Domain::Position fallback_origin{
+      0, 0, static_cast<int16_t>(ctx.viewFloor)};
+
+  if (res.has_primary) {
+    outcome.rendered_primary = submitSilhouetteLayer(
+        ctx.drawList, camera, res.primary, fallback_origin, ctx.zoom, gpu_ok,
+        silhouette_pipeline_, primary_texture_, primary_upload_tracker_,
+        submission_queue_, ctx.highlightSettings,
+        Core::HighlightContext::BrushPreview, now_sec, false);
+  }
+  if (res.has_alert && res.alert_kind != AppLogic::PreviewAlertKind::None) {
+    outcome.rendered_alert = submitSilhouetteLayer(
+        ctx.drawList, camera, res.alert, fallback_origin, ctx.zoom, gpu_ok,
+        silhouette_pipeline_, alert_texture_, alert_upload_tracker_,
+        submission_queue_, ctx.highlightSettings,
+        resolveAlertContext(res.alert_kind), now_sec, false);
+  }
+  return outcome;
 }
 
 PreviewSilhouetteRenderOutcome
@@ -252,8 +374,10 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
     return outcome;
   }
 
-  if (cache_.has_key) {
+  if (cache_.has_key || active_stroke_cache_.has_key ||
+      active_stroke_cache_.result.active) {
     cache_.clear();
+    active_stroke_cache_.clear();
     primary_upload_tracker_.reset();
     alert_upload_tracker_.reset();
   }
@@ -331,14 +455,16 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
   if (!ctx.drawList || !ctx.highlightSettings ||
       ctx.highlightSettings->mode != Core::HighlightMode::Modern ||
       !(ctx.zoom > 0.0f) || !std::isfinite(ctx.zoom)) {
-    if (cache_.has_key || wysiwyg_cache_.has_key) {
+    if (cache_.has_key || wysiwyg_cache_.has_key ||
+        active_stroke_cache_.has_key) {
       clearCache();
     }
     return outcome;
   }
 
   if (ctx.forcePerimeterLod) {
-    if (cache_.has_key || wysiwyg_cache_.has_key) {
+    if (cache_.has_key || wysiwyg_cache_.has_key ||
+        active_stroke_cache_.has_key) {
       clearCache();
     }
     if (!ctx.tiles.empty() ||
@@ -350,8 +476,10 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
     return outcome;
   }
 
-  if (wysiwyg_cache_.has_key || wysiwyg_cache_.result.active) {
+  if (wysiwyg_cache_.has_key || wysiwyg_cache_.result.active ||
+      active_stroke_cache_.has_key || active_stroke_cache_.result.active) {
     wysiwyg_cache_.clear();
+    active_stroke_cache_.clear();
     primary_upload_tracker_.reset();
     alert_upload_tracker_.reset();
   }
@@ -384,26 +512,10 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       static_cast<int16_t>(ctx.viewFloor),
   };
 
-  const glm::vec2 vp_pos = camera.getViewportPos();
-  const glm::vec2 vp_size = camera.getViewportSize();
-  bool has_clip = false;
-  int clip_min_x = 0;
-  int clip_min_y = 0;
-  int clip_max_x = 0;
-  int clip_max_y = 0;
-  if (vp_size.x > 0.0f && vp_size.y > 0.0f) {
-    const glm::vec2 anchor_screen = camera.tileToScreen(origin);
-    const float inv_zoom = 1.0f / ctx.zoom;
-    clip_min_x = floorClipBucket(static_cast<int>(
-        std::floor((vp_pos.x - anchor_screen.x) * inv_zoom - kClipPadWorldPx)));
-    clip_min_y = floorClipBucket(static_cast<int>(
-        std::floor((vp_pos.y - anchor_screen.y) * inv_zoom - kClipPadWorldPx)));
-    clip_max_x = ceilClipBucket(static_cast<int>(std::ceil(
-        (vp_pos.x + vp_size.x - anchor_screen.x) * inv_zoom + kClipPadWorldPx)));
-    clip_max_y = ceilClipBucket(static_cast<int>(std::ceil(
-        (vp_pos.y + vp_size.y - anchor_screen.y) * inv_zoom + kClipPadWorldPx)));
-    has_clip = (clip_min_x < clip_max_x && clip_min_y < clip_max_y);
-  }
+  int32_t clip_min_x = 0, clip_min_y = 0;
+  int32_t clip_max_x = 0, clip_max_y = 0;
+  const bool has_clip = computeClipBucketRect(
+      camera, origin, ctx.zoom, clip_min_x, clip_min_y, clip_max_x, clip_max_y);
 
   const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                       submission_queue_ != nullptr &&

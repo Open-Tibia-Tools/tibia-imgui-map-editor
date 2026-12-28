@@ -85,13 +85,18 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
                         int &t_max_x, int &t_max_y, bool &had_missing_masks,
                         const RasterPixelMeta &meta = {});
 
+void extractContourSegmentsFromPackedMask(
+    const UnifiedMaskData &mask, std::vector<ContourSegment> &out_segments,
+    UnifiedSilhouetteScratch *scratch = nullptr);
+
 void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
                             int full_h, int out_x0, int out_y0, int out_w,
                             int out_h, int out_min_x, int out_min_y, int step,
                             bool extract_cpu_segments, bool build_hatch,
                             int hatch_period_px, UnifiedSilhouetteResult &out,
                             UnifiedSilhouetteScratch *scratch = nullptr,
-                            const uint8_t *group_ids = nullptr);
+                            const uint8_t *group_ids = nullptr,
+                            std::vector<uint8_t> *out_packed_groups = nullptr);
 
 } // namespace AppLogic::SilhouetteRaster
 } // namespace MapEditor

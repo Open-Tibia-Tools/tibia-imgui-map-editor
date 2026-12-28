@@ -3,8 +3,8 @@
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
 #include "Domain/Position.h"
-#include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
 #include "Presentation/Overlays/PreviewFrameCache.h"
+#include "Presentation/Overlays/PreviewModernPerimeterCache.h"
 #include "Presentation/Overlays/PreviewOverlayAtlasRenderer.h"
 #include "Presentation/Overlays/PreviewOverlaySilhouetteRenderer.h"
 #include "Presentation/Overlays/PreviewOverlayTileRenderer.h"
@@ -30,6 +30,7 @@ class SpriteManager;
 class TechnicalItemRegistry;
 struct ViewSettings;
 namespace Preview {
+class ActiveStrokeDiffTracker;
 class PreviewTileOverrideProvider;
 } // namespace Preview
 } // namespace MapEditor::Services
@@ -67,6 +68,8 @@ struct PreviewRenderRequest {
   const Services::Preview::PreviewTileOverrideProvider *previewTileOverrides =
       nullptr;
   const Domain::ITileOverrideProvider *effectiveTileOverrides = nullptr;
+  const Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker =
+      nullptr;
   const Services::ViewSettings *viewSettings = nullptr;
   uint64_t mapMutationEpoch = 0;
 };
@@ -111,37 +114,6 @@ public:
   void render(const PreviewRenderRequest &req);
 
 private:
-  struct ModernPerimeterCache {
-    bool valid = false;
-    bool builtOutline = false;
-    bool builtLod = false;
-    std::vector<PreviewModernZonePerimeterGroup> zoneGroups;
-    std::vector<OutsetPerimeterSegment> eraseFootprintSegments;
-    std::vector<OutsetPerimeterSegment> validOutlineSegments;
-    std::vector<OutsetPerimeterSegment> invalidOutlineSegments;
-    std::vector<OutsetPerimeterSegment> lodPerimeterSegments;
-    std::vector<AreaTileSpan> lodAreaSpans;
-    std::vector<Domain::Position> scratchPositions;
-    std::vector<Domain::Position> scratchSorted;
-    std::vector<OutsetPerimeterSegment> scratchFloorEdges;
-
-    void clear() noexcept {
-      valid = false;
-      builtOutline = false;
-      builtLod = false;
-      for (auto &g : zoneGroups) {
-        g.segments.clear();
-      }
-      zoneGroups.clear();
-      eraseFootprintSegments.clear();
-      validOutlineSegments.clear();
-      invalidOutlineSegments.clear();
-      lodPerimeterSegments.clear();
-      lodAreaSpans.clear();
-      scratchFloorEdges.clear();
-    }
-  };
-
   struct SpritePassOutput {
     const PreviewResolvedPartsSnapshot *resolvedParts = nullptr;
     uint64_t partsRevision = 0u;
@@ -162,15 +134,14 @@ private:
       bool drawOutlineBorder);
   void ensureCpuResolvedParts(const PreviewRenderRequest &req, int viewFloor,
                               bool cacheHit);
-  void ensureModernPerimetersBuilt(
-      const std::vector<Services::Preview::PreviewTileData> &tiles,
-      const Domain::Position &anchorWorldPos, bool needOutline, bool needLod);
   [[nodiscard]] SpritePassOutput
   renderSpritePass(const PreviewRenderRequest &req, int viewFloor,
                    float tileSizePx, ImU32 tintColor, bool isModern,
                    bool cacheHit);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderWysiwygSilhouettePass(const PreviewRenderRequest &req, int viewFloor);
+  void renderActiveStrokePass(const PreviewRenderRequest &req, int viewFloor,
+                              float tileSizePx, ImU32 tintColor);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderSilhouettePass(const PreviewRenderRequest &req, int viewFloor,
                        bool isModern, bool skipSpritesForLod,
@@ -185,7 +156,7 @@ private:
   PreviewOverlayTileRenderer tile_renderer_;
   PreviewOverlaySilhouetteRenderer silhouette_renderer_;
   PreviewFrameCache frame_cache_;
-  ModernPerimeterCache modern_perimeter_cache_{};
+  PreviewModernPerimeterCache modern_perimeter_cache_{};
 
   PreviewResolvedPartsSnapshot cpu_resolved_parts_;
   std::vector<const Domain::ItemType *> cpu_type_scratch_;

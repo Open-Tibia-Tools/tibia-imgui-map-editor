@@ -13,6 +13,7 @@ void PreviewService::setProvider(std::unique_ptr<IPreviewProvider> provider) {
 
 void PreviewService::clearPreview() {
     provider_.reset();
+    activeStrokeTracker_.endStroke();
     if (++providerGeneration_ == 0) {
         providerGeneration_ = 1;
     }

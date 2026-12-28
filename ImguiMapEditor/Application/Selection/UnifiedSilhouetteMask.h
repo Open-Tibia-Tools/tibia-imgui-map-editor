@@ -77,6 +77,7 @@ struct UnifiedSilhouetteInput {
   bool (*chunk_has_target_fn)(int32_t cx, int32_t cy, int16_t z,
                               const void *user_data) = nullptr;
   const void *user_data = nullptr;
+  std::vector<uint8_t> *out_packed_groups = nullptr;
 };
 
 /**

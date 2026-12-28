@@ -289,19 +289,20 @@ void testAutoborderDoomedGhostsAndAlignedMorphs() {
   };
   auto nearEq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-5f; };
 
-  // Ground Pac-Man: Dirt 100 stays Primary/opaque; foreign Grass border 201 is AutoBorderDelta.
+  // Ground Pac-Man: unchanged Dirt 100 stays ContextExisting/opaque; newly added
+  // foreign Grass border 201 is AutoBorderDelta/translucent.
   const Position pac_pos{25, 20, 7}, pac_east{26, 20, 7};
   map.getOrCreateTile(pac_pos)->setGround(fx.makeItem(100));
   map.getOrCreateTile(pac_east)->setGround(fx.makeItem(101));
   runAb(dirt, pac_pos, true, 0u, 15u, "Ground Pac-Man rebuild failed");
   const auto *pac_r = provider.findTileRoles(pac_pos);
   const auto pac_v = provider.resolveOverride(pac_pos.x, pac_pos.y, pac_pos.z);
-  require(pac_r && pac_r->ground_role == PreviewItemRole::Primary &&
-              pac_r->has_primary_target && pac_r->item_roles.size() == 1u &&
+  require(pac_r && pac_r->ground_role == PreviewItemRole::ContextExisting &&
+              !pac_r->has_primary_target && pac_r->item_roles.size() == 1u &&
               pac_r->item_roles[0] == PreviewItemRole::AutoBorderDelta &&
               pac_r->has_autoborder_target && !pac_v.ground_translucent &&
               pac_v.underlay_ground == nullptr && pac_v.isItemTranslucent(0u),
-          "Ground Pac-Man: Dirt Primary/opaque + foreign border AutoBorderDelta");
+          "Ground Pac-Man: unchanged Dirt ContextExisting + foreign border AutoBorderDelta");
 
   // (a) Pure removed neighbor border + (b) Removed footprint non-ground border.
   const Position ab_p{20, 20, 7}, ab_w{19, 20, 7};

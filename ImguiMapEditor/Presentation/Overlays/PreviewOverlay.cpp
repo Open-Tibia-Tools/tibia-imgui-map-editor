@@ -7,6 +7,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
+#include "Services/Preview/ActiveStrokeDiffTracker.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -20,23 +21,6 @@ namespace {
 
 [[nodiscard]] constexpr bool isValidFloor(int wz) noexcept {
   return wz >= Config::Map::MIN_FLOOR && wz <= Config::Map::MAX_FLOOR;
-}
-
-template <typename Pred>
-void collectPreviewWorldPositions(
-    const std::vector<Services::Preview::PreviewTileData> &tiles,
-    const Domain::Position &anchor, Pred &&pred,
-    std::vector<Domain::Position> &out) {
-  out.clear();
-  for (const auto &t : tiles) {
-    if (!pred(t)) continue;
-    const int wz =
-        static_cast<int>(anchor.z) + static_cast<int>(t.relativePosition.z);
-    if (!isValidFloor(wz)) continue;
-    out.push_back(Domain::Position{anchor.x + t.relativePosition.x,
-                                   anchor.y + t.relativePosition.y,
-                                   static_cast<int16_t>(wz)});
-  }
 }
 
 [[nodiscard]] bool hasVisibleLowerFloor(const Domain::ChunkedMap &map,
@@ -56,6 +40,18 @@ void collectPreviewWorldPositions(
     }
   }
   return false;
+}
+
+[[nodiscard]] const Services::ViewSettings *resolveEffectiveViewSettings(
+    const PreviewRenderRequest &req, bool showAllFloors,
+    Core::FloorVisibilityMode visMode,
+    Services::ViewSettings &fallbackVs) noexcept {
+  if (req.viewSettings) return req.viewSettings;
+  fallbackVs.show_all_floors = showAllFloors;
+  fallbackVs.floor_visibility_mode = visMode;
+  fallbackVs.animate_items = req.animateItems;
+  fallbackVs.animate_creatures = req.animateCreatures;
+  return &fallbackVs;
 }
 
 } // namespace
@@ -263,85 +259,6 @@ void PreviewOverlay::ensureCpuResolvedParts(const PreviewRenderRequest &req,
   ++cpu_parts_revision_;
 }
 
-void PreviewOverlay::ensureModernPerimetersBuilt(
-    const std::vector<Services::Preview::PreviewTileData> &tiles,
-    const Domain::Position &anchorWorldPos, bool needOutline, bool needLod) {
-  auto &cache = modern_perimeter_cache_;
-  if (cache.valid && (!needOutline || cache.builtOutline) &&
-      (!needLod || cache.builtLod)) {
-    return;
-  }
-
-  auto extractFiltered = [&](auto &&pred,
-                             std::vector<OutsetPerimeterSegment> &out) {
-    out.clear();
-    collectPreviewWorldPositions(tiles, anchorWorldPos, pred,
-                                 cache.scratchPositions);
-    if (!cache.scratchPositions.empty()) {
-      extractTileSetOutsetPerimeter(cache.scratchPositions, out,
-                                    cache.scratchSorted,
-                                    &cache.scratchFloorEdges);
-    }
-  };
-
-  if (!cache.valid) {
-    cache.zoneGroups.clear();
-    cache.eraseFootprintSegments.clear();
-    if (frame_cache_.hasAnyZone) {
-      for (const auto &t : tiles) {
-        if (t.zone_color == 0u || t.is_erase_footprint) continue;
-        const bool exists = std::any_of(
-            cache.zoneGroups.begin(), cache.zoneGroups.end(),
-            [&t](const PreviewModernZonePerimeterGroup &g) noexcept {
-              return g.zoneColor == t.zone_color && g.isInvalid == t.is_invalid;
-            });
-        if (!exists) {
-          cache.zoneGroups.push_back(
-              PreviewModernZonePerimeterGroup{t.zone_color, t.is_invalid, {}});
-        }
-      }
-      for (auto &g : cache.zoneGroups) {
-        extractFiltered(
-            [&g](const auto &t) noexcept {
-              return !t.is_erase_footprint && t.zone_color == g.zoneColor &&
-                     t.is_invalid == g.isInvalid;
-            },
-            g.segments);
-      }
-    }
-    if (frame_cache_.hasAnyEraseFootprint) {
-      extractFiltered(
-          [](const auto &t) noexcept { return t.is_erase_footprint; },
-          cache.eraseFootprintSegments);
-    }
-    cache.valid = true;
-  }
-
-  if (needOutline && !cache.builtOutline) {
-    extractFiltered([](const auto &t) noexcept { return !t.is_invalid; },
-                    cache.validOutlineSegments);
-    extractFiltered([](const auto &t) noexcept { return t.is_invalid; },
-                    cache.invalidOutlineSegments);
-    cache.builtOutline = true;
-  }
-
-  if (needLod && !cache.builtLod) {
-    cache.lodAreaSpans.clear();
-    const bool anyPrimary = std::any_of(
-        tiles.begin(), tiles.end(),
-        [](const auto &t) noexcept { return t.is_primary_footprint; });
-    extractFiltered(
-        [anyPrimary](const auto &t) noexcept {
-          return !anyPrimary || t.is_primary_footprint;
-        },
-        cache.lodPerimeterSegments);
-    if (!cache.scratchPositions.empty()) {
-      buildCoalescedAreaSpans(cache.scratchPositions, cache.lodAreaSpans);
-    }
-    cache.builtLod = true;
-  }
-}
-
 void PreviewOverlay::rebuildFrameCache(
     const std::vector<Services::Preview::PreviewTileData> &tiles,
     const PreviewFrameCacheKey &key, bool wysiwygOnly) {
@@ -474,14 +391,8 @@ PreviewSilhouetteRenderOutcome
 PreviewOverlay::renderWysiwygSilhouettePass(const PreviewRenderRequest &req,
                                             int viewFloor) {
   Services::ViewSettings fallbackVs{};
-  const Services::ViewSettings *effectiveVs = req.viewSettings;
-  if (!effectiveVs) {
-    fallbackVs.show_all_floors = show_all_floors_;
-    fallbackVs.floor_visibility_mode = floor_visibility_mode_;
-    fallbackVs.animate_items = req.animateItems;
-    fallbackVs.animate_creatures = req.animateCreatures;
-    effectiveVs = &fallbackVs;
-  }
+  const Services::ViewSettings *effectiveVs = resolveEffectiveViewSettings(
+      req, show_all_floors_, floor_visibility_mode_, fallbackVs);
   return silhouette_renderer_.renderWysiwyg(
       PreviewOverlaySilhouetteRenderer::WysiwygRenderContext{
           .drawList = req.drawList, .camera = nullptr, .map = req.map,
@@ -547,8 +458,9 @@ void PreviewOverlay::renderZoneAndPerimeterPass(
   if (isModern && (frame_cache_.hasAnyZone ||
                    frame_cache_.hasAnyEraseFootprint ||
                    wantModernFallbackOutline || needLod)) {
-    ensureModernPerimetersBuilt(tiles, req.anchorWorldPos,
-                                wantModernFallbackOutline, needLod);
+    modern_perimeter_cache_.ensureHoverBuilt(
+        tiles, req.anchorWorldPos, frame_cache_.hasAnyZone,
+        frame_cache_.hasAnyEraseFootprint, wantModernFallbackOutline, needLod);
   }
   const auto &pc = modern_perimeter_cache_;
   PreviewOverlayTileRenderer::ZoneOverlayContext zoneCtx{
@@ -566,16 +478,81 @@ void PreviewOverlay::renderZoneAndPerimeterPass(
       .modernDestructiveAlert = destructiveAlert, .modernPerimeterLod = needLod,
   };
   if (isModern) {
-    zoneCtx.modernZoneGroups = pc.zoneGroups;
-    zoneCtx.modernEraseFootprint = pc.eraseFootprintSegments;
+    zoneCtx.modernZoneGroups = pc.zoneGroups();
+    zoneCtx.modernEraseFootprint = pc.eraseFootprintSegments();
     if (wantModernFallbackOutline) {
-      zoneCtx.modernValidOutline = pc.validOutlineSegments;
-      zoneCtx.modernInvalidOutline = pc.invalidOutlineSegments;
+      zoneCtx.modernValidOutline = pc.validOutlineSegments();
+      zoneCtx.modernInvalidOutline = pc.invalidOutlineSegments();
     }
     if (needLod) {
-      zoneCtx.modernLodPerimeter = pc.lodPerimeterSegments;
-      zoneCtx.modernLodSpans = pc.lodAreaSpans;
+      zoneCtx.modernLodPerimeter = pc.lodPerimeterSegments();
+      zoneCtx.modernLodSpans = pc.lodAreaSpans();
     }
+  }
+  tile_renderer_.renderZoneAndOverlayPasses(zoneCtx);
+}
+
+void PreviewOverlay::renderActiveStrokePass(const PreviewRenderRequest &req,
+                                            int viewFloor, float tileSizePx,
+                                            ImU32 tintColor) {
+  Services::ViewSettings fallbackVs{};
+  const Services::ViewSettings *effectiveVs = resolveEffectiveViewSettings(
+      req, show_all_floors_, floor_visibility_mode_, fallbackVs);
+  const auto *tracker = req.activeStrokeTracker;
+  // MapPanel clears preview_tile_overrides_ during modern_active_stroke, so
+  // effectiveTileOverrides only carries Find/Replace overrides if active.
+  const Domain::ITileOverrideProvider *replaceOv =
+      (req.effectiveTileOverrides !=
+       static_cast<const Domain::ITileOverrideProvider *>(
+           req.previewTileOverrides))
+          ? req.effectiveTileOverrides
+          : nullptr;
+  const auto silOutcome = silhouette_renderer_.renderActiveStroke(
+      PreviewOverlaySilhouetteRenderer::ActiveStrokeRenderContext{
+          .drawList = req.drawList, .camera = nullptr, .map = req.map,
+          .strokeTracker = tracker, .replaceOverrides = replaceOv,
+          .clientData = req.clientData, .spriteManager = req.spriteManager,
+          .viewSettings = effectiveVs, .technicalItems = technical_items_,
+          .animTicks = req.animTicks, .highlightSettings = req.highlightSettings,
+          .viewFloor = viewFloor, .cameraPos = req.cameraPos,
+          .viewportPos = req.viewportPos, .viewportSize = req.viewportSize,
+          .zoom = req.zoom, .mapMutationEpoch = req.mapMutationEpoch,
+      });
+
+  const bool needLod = silOutcome.perimeter_lod_active;
+  const bool needEraseFrame =
+      tracker->isEraseStroke() && req.tiles != nullptr && !req.tiles->empty();
+  if (!needLod && !needEraseFrame) return;
+
+  if (needLod) modern_perimeter_cache_.ensureStrokeLodBuilt(*tracker);
+  if (needEraseFrame) {
+    modern_perimeter_cache_.ensureStrokeEraseFrameBuilt(
+        *req.tiles, req.anchorWorldPos, req.previewRevision);
+  }
+  const bool drawEraseFrame =
+      needEraseFrame && !modern_perimeter_cache_.eraseFootprintSegments().empty();
+  if (!needLod && !drawEraseFrame) return;
+
+  PreviewOverlayTileRenderer::ZoneOverlayContext zoneCtx{
+      .drawList = req.drawList, .anchorWorldPos = req.anchorWorldPos,
+      .viewFloor = viewFloor, .cameraPos = req.cameraPos,
+      .viewportPos = req.viewportPos, .viewportSize = req.viewportSize,
+      .zoom = req.zoom, .tileSizePx = tileSizePx, .tintColor = tintColor,
+      .showSpecialTiles = false, .highlightSettings = req.highlightSettings,
+      .silhouetteAlertActive = silOutcome.rendered_alert,
+      .silhouettePrimaryActive = silOutcome.rendered_primary,
+      .modernDestructiveAlert =
+          tracker->isEraseStroke() ||
+          (!tracker->hasAnyPrimary() && tracker->hasAnyAlert()),
+      .modernPerimeterLod = needLod,
+  };
+  if (drawEraseFrame) {
+    zoneCtx.modernEraseFootprint =
+        modern_perimeter_cache_.eraseFootprintSegments();
+  }
+  if (needLod) {
+    zoneCtx.modernLodPerimeter = modern_perimeter_cache_.lodPerimeterSegments();
+    zoneCtx.modernLodSpans = modern_perimeter_cache_.lodAreaSpans();
   }
   tile_renderer_.renderZoneAndOverlayPasses(zoneCtx);
 }
@@ -584,17 +561,37 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
   const bool isModern =
       req.highlightSettings != nullptr &&
       req.highlightSettings->mode == Core::HighlightMode::Modern;
-  const bool wysiwygActive = isModern && req.previewTileOverrides != nullptr &&
-                             req.previewTileOverrides->isActive();
-  if (!req.drawList || !req.clientData || (!req.spriteCache && !wysiwygActive) ||
-      !req.tiles || !(req.zoom > 0.0f) || !std::isfinite(req.zoom)) {
+  const bool activeStrokeMode =
+      isModern && req.activeStrokeTracker != nullptr &&
+      req.activeStrokeTracker->isActive() &&
+      req.activeStrokeTracker->hasChanges();
+  const bool wysiwygActive =
+      !activeStrokeMode && isModern && req.previewTileOverrides != nullptr &&
+      req.previewTileOverrides->isActive();
+  if (!isModern && req.activeStrokeTracker != nullptr &&
+      req.activeStrokeTracker->isActive()) {
+    silhouette_renderer_.clearCache();
+  }
+  if (!req.drawList || !req.clientData ||
+      (!req.spriteCache && !wysiwygActive && !activeStrokeMode) ||
+      !(req.zoom > 0.0f) || !std::isfinite(req.zoom)) {
     return;
   }
-  const auto &tiles = *req.tiles;
-  if (tiles.empty()) {
+
+  if (activeStrokeMode) {
+    const int viewFloor = req.currentFloor.value_or(
+        static_cast<int>(req.activeStrokeTracker->getFirstTouchedTile().z));
+    const ImU32 tintColor = getPreviewStyleColor(req.style);
+    const float tileSizePx = Config::Rendering::TILE_SIZE * req.zoom;
+    renderActiveStrokePass(req, viewFloor, tileSizePx, tintColor);
+    return;
+  }
+
+  if (!req.tiles || req.tiles->empty()) {
     resetFrameCaches();
     return;
   }
+  const auto &tiles = *req.tiles;
 
   const int viewFloor =
       req.currentFloor.value_or(static_cast<int>(req.anchorWorldPos.z));

@@ -2,6 +2,7 @@
 
 #include "Application/Selection/MagicWandPreviewContour.h"
 #include "Application/Selection/SilhouetteTargetUtils.h"
+#include "Application/Selection/UnifiedSilhouetteRaster.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/ITileOverrideProvider.h"
@@ -60,6 +61,7 @@ classifyPassEntity(const OverrideTileRoles &roles, const EntityId &id,
   const PreviewItemRole role = resolveEntityRole(roles, id);
   switch (pass) {
   case PassKind::Primary:
+    if (role == PreviewItemRole::Doomed) return SilhouetteMaskRole::Ignore;
     if (roles.is_invalid) return SilhouetteMaskRole::Occluder;
     return (role == PreviewItemRole::Primary ||
             role == PreviewItemRole::AutoBorderDelta)
@@ -96,56 +98,25 @@ classifyWysiwygEntity(const EntityId &id, const Domain::ItemType *,
       (ctx && ctx->preview_overrides)
           ? ctx->preview_overrides->findTileRoles(id.position)
           : nullptr;
-  if ((roles && roles->use_closed_outer_silhouette) ||
-      id.type == EntityType::Ground) {
-    return 1u;
-  }
-  if (id.type == EntityType::Item && type != nullptr &&
-      (type->isBorder() || type->isRegisteredBorder())) {
-    return 2u;
-  }
-  return 3u;
+  return classifyLayerGroup(id, type,
+                            roles && roles->use_closed_outer_silhouette);
+}
+
+[[nodiscard]] bool isWysiwygTileTarget(const EntityId &id,
+                                       const Domain::ItemType *,
+                                       const Domain::Item *,
+                                       const void *raw_user) {
+  const auto *roles = static_cast<const OverrideTileRoles *>(raw_user);
+  return roles &&
+         (classifyPassEntity(*roles, id, PassKind::Primary) ==
+              SilhouetteMaskRole::Target ||
+          classifyPassEntity(*roles, id, PassKind::Alert) ==
+              SilhouetteMaskRole::Target);
 }
 
 [[nodiscard]] const Rendering::SpriteAlphaMaskCache *
 resolveAlphaCache(const WysiwygPreviewSilhouetteRequest &req) noexcept {
   return req.sprite_manager ? &req.sprite_manager->getAlphaMaskCache() : nullptr;
-}
-
-void predecodeTileTargets(
-    TilePartCollector &collector, const Domain::Tile &tile,
-    const Domain::Position &pos, const OverrideTileRoles &roles,
-    Services::SpriteManager *sprite_manager,
-    const Rendering::SpriteAlphaMaskCache *alpha_cache,
-    std::vector<uint32_t> &predecode_ids, bool &out_exceeded_cap,
-    bool &out_decoded_any) {
-  if (!alpha_cache) {
-    return;
-  }
-  collector.visitTileClassified(
-      tile, pos, 0.0f, 0.0f, /*fallback_frame0=*/false,
-      [&roles](const EntityId &id, const Domain::ItemType *,
-               const Domain::Item *) {
-        if (classifyPassEntity(roles, id, PassKind::Primary) ==
-                SilhouetteMaskRole::Target ||
-            classifyPassEntity(roles, id, PassKind::Alert) ==
-                SilhouetteMaskRole::Target) {
-          return SilhouetteMaskRole::Target;
-        }
-        return SilhouetteMaskRole::Ignore;
-      },
-      [](const EntityId &, SilhouetteMaskRole role, const Domain::ItemType *,
-         float, float, float, const Rendering::SpriteDimensionsResolver &) {
-        return role == SilhouetteMaskRole::Target;
-      },
-      [&](const EntityId &, SilhouetteMaskRole, const Domain::ItemType *,
-          const Domain::Item *,
-          const std::vector<Rendering::SpritePartRect> &parts) {
-        predecodeSpriteParts(
-            parts, sprite_manager, alpha_cache, predecode_ids,
-            WysiwygPreviewSilhouetteBuilder::kMaxSyncPredecodeSprites,
-            &out_exceeded_cap, &out_decoded_any);
-      });
 }
 
 struct TileClassificationSummary {
@@ -222,14 +193,13 @@ void classifyOverrideTiles(
       const bool is_a = classifyPassEntity(*roles, id, PassKind::Alert) ==
                         SilhouetteMaskRole::Target;
       if (!is_p && !is_a) return;
-      if (item && isItemSyntheticIndicator(item, type, req.client_data,
-                                           req.technical_items)) {
+      bool synth = false;
+      inspectTargetItem(item, type, req.client_data, req.technical_items,
+                        animate_items, zoom_allows_anim, synth,
+                        summary.has_animated_targets);
+      if (synth) {
         tile_primary_synth |= is_p;
         tile_alert_synth |= is_a;
-      }
-      if (!summary.has_animated_targets && animate_items && zoom_allows_anim &&
-          type && type->frames > 1) {
-        summary.has_animated_targets = true;
       }
     };
 
@@ -261,9 +231,7 @@ void classifyOverrideTiles(
                           SilhouetteMaskRole::Target;
         if (is_p || is_a) {
           const Domain::Creature *creature = tile->getCreature();
-          if (req.client_data &&
-              !Domain::hasAppearance(req.client_data->resolveCreatureDisplayOutfit(
-                  creature->outfit, creature->name, creature->is_npc))) {
+          if (creature && isCreatureMissingAppearance(*creature, req.client_data)) {
             tile_primary_synth |= is_p;
             tile_alert_synth |= is_a;
           }
@@ -276,10 +244,11 @@ void classifyOverrideTiles(
       }
       if (roles->has_primary_target || roles->has_autoborder_target ||
           roles->has_alert_target) {
-        predecodeTileTargets(collector, *tile, pos, *roles, req.sprite_manager,
-                             alpha_cache, predecode_ids,
-                             summary.predecode_exceeded_cap,
-                             summary.predecode_decoded_any);
+        predecodeTileTargets(
+            collector, *tile, pos, &isWysiwygTileTarget, roles,
+            req.sprite_manager, alpha_cache, predecode_ids,
+            WysiwygPreviewSilhouetteBuilder::kMaxSyncPredecodeSprites,
+            summary.predecode_exceeded_cap, summary.predecode_decoded_any);
       }
     }
 
@@ -378,6 +347,8 @@ void WysiwygPreviewSilhouetteCache::clear() noexcept {
   primary_synthetic.clear();
   alert_synthetic.clear();
   predecode_ids.clear();
+  primary_groups.clear();
+  alert_groups.clear();
   result.reset();
 }
 
@@ -419,6 +390,7 @@ void WysiwygPreviewSilhouetteBuilder::build(
   std::vector<Domain::Position> local_p_seeds, local_a_seeds;
   std::vector<Domain::Position> local_p_synth, local_a_synth;
   std::vector<uint32_t> local_predecode;
+  std::vector<uint8_t> local_p_groups, local_a_groups;
   UnifiedSilhouetteScratch local_scratch;
 
   auto &primary_seeds =
@@ -430,6 +402,10 @@ void WysiwygPreviewSilhouetteBuilder::build(
       scratch_host ? scratch_host->alert_synthetic : local_a_synth;
   auto &predecode_ids =
       scratch_host ? scratch_host->predecode_ids : local_predecode;
+  auto &primary_groups =
+      scratch_host ? scratch_host->primary_groups : local_p_groups;
+  auto &alert_groups =
+      scratch_host ? scratch_host->alert_groups : local_a_groups;
   UnifiedSilhouetteScratch *scratch =
       scratch_host ? &scratch_host->silhouette_scratch : &local_scratch;
 
@@ -454,8 +430,9 @@ void WysiwygPreviewSilhouetteBuilder::build(
 
   auto runPass = [&](PassKind pass, std::span<const Domain::Position> seeds,
                      std::span<const Domain::Position> synthetic,
-                     bool close_holes,
+                     bool close_holes, std::vector<uint8_t> &out_groups,
                      UnifiedSilhouetteResult &dst) -> bool {
+    out_groups.clear();
     if (seeds.empty() && synthetic.empty()) {
       return false;
     }
@@ -483,6 +460,7 @@ void WysiwygPreviewSilhouetteBuilder::build(
     in.close_target_holes_radius_px =
         close_holes ? kCarpetHoleCloseRadiusPx : 0;
     in.user_data = &ctx;
+    in.out_packed_groups = &out_groups;
 
     const bool ok = UnifiedSilhouetteMask::build(in, dst, scratch);
     out.had_missing_masks |= dst.had_missing_masks;
@@ -492,8 +470,9 @@ void WysiwygPreviewSilhouetteBuilder::build(
   // Pass 1: Unified Primary Gold (footprint Primary + AutoBorderDelta)
   if (req.preview_overrides->hasAnyPrimary() ||
       req.preview_overrides->hasAnyAutoborder()) {
-    out.has_primary = runPass(PassKind::Primary, primary_seeds, primary_synth,
-                              summary.has_closed_primary, out.primary);
+    out.has_primary =
+        runPass(PassKind::Primary, primary_seeds, primary_synth,
+                summary.has_closed_primary, primary_groups, out.primary);
   }
 
   // Pass 2: Alert Red (DoomedEntities > LiveEraseAftermath > InvalidPlacement)
@@ -507,11 +486,18 @@ void WysiwygPreviewSilhouetteBuilder::build(
                                           : PreviewAlertKind::None));
     if (kind != PreviewAlertKind::None) {
       if (runPass(PassKind::Alert, alert_seeds, alert_synth,
-                  summary.has_closed_alert, out.alert)) {
+                  summary.has_closed_alert, alert_groups, out.alert)) {
         out.has_alert = true;
         out.alert_kind = kind;
       }
     }
+  }
+
+  if (out.has_primary && out.has_alert &&
+      out.alert_kind == PreviewAlertKind::DoomedEntities) {
+    suppressGroundDoomedBorderSeam(out.primary, primary_groups, out.alert,
+                                   alert_groups, req.extract_cpu_segments,
+                                   scratch);
   }
 
   out.had_missing_masks |= summary.predecode_exceeded_cap;

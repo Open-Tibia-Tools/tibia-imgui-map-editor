@@ -315,8 +315,8 @@ void testAlertModesDeletedTileAndSilentNeighborRemoval() {
   // 3c-2) Mixed footprint ([Dirt(Primary), OldFootprintBorder(Doomed, 8x32)])
   //       + neighbor ([Dirt(ContextExisting), OldWBorder(Doomed, 8x32),
   //       NewNWBorder(AutoBorderDelta, 32x8)], both order=1; overlap is 8x8=64px):
-  //       Unified Gold = 768 (footprint) + 256 (neighbor border) = 1024 vis / 256 occ;
-  //       Red+hatch = 256 (footprint) + 192 (non-overlapped neighbor tail) = 448 vis / 64 occ!
+  //       Unified Gold = 1024 (footprint, invisible Doomed does NOT occlude!) + 256 (neighbor) = 1280 vis / 0 occ;
+  //       Red Alert = 256 (footprint) + 192 (non-overlapped neighbor tail) = 448 vis / 64 occ!
   PreviewTileData mixedFp = makeTile(
       0, 0, true, {{100, PreviewItemRole::Primary}, {205, PreviewItemRole::Doomed}});
   PreviewTileData mixedNb = makeTile(
@@ -332,7 +332,7 @@ void testAlertModesDeletedTileAndSilentNeighborRemoval() {
   countMaskBits(res.alert.mask, a_vis, a_occ);
   require(res.has_primary && res.has_alert &&
               res.alert_kind == PreviewAlertKind::DoomedEntities &&
-              p_vis == 1024u && p_occ == 256u && a_vis == 448u &&
+              p_vis == 1280u && p_occ == 0u && a_vis == 448u &&
               a_occ == 64u,
           "2-pass Gold/Red must occlude cleanly (p=" + std::to_string(p_vis) + "/" +
               std::to_string(p_occ) + ", a=" + std::to_string(a_vis) + "/" +
@@ -655,6 +655,64 @@ void testCompositeSecondaryOverrideSwapInvalidatesCache() {
           "removing secondary roof override must invalidate cache and restore 1024px");
 }
 
+void testDoomedBorderDoesNotOccludePrimaryOrSuppressInnerSeam() {
+  auto src = std::make_shared<MockSpriteSource>();
+  src->addSolid(1001, 32, 32);               // New Ground (Primary, g=1)
+  src->addRect(1002, 32, 32, 0, 0, 32, 24);  // Removed old cnw border (Doomed)
+  src->addRect(1003, 32, 32, 0, 0, 12, 32);  // New w border (AutoBorderDelta, g=2)
+  SpriteManager sm(src);
+  require(sm.ensureAlphaMaskLoaded(1001) && sm.ensureAlphaMaskLoaded(1002) &&
+              sm.ensureAlphaMaskLoaded(1003),
+          "preload doomed-border regression masks failed");
+
+  ClientDataService cd;
+  ItemDefinition cnwDef = makeDef(200, ItemGroup::None, {1002});
+  ItemDefinition wDef = makeDef(201, ItemGroup::None, {1003});
+  cnwDef.flags = wDef.flags = Domain::ItemFlag::AlwaysOnBottom;
+  cnwDef.always_on_top_order = wDef.always_on_top_order = 1;
+  cd.getMutableItemDefinitionStore().setItems(
+      {makeDef(100, ItemGroup::Ground, {1001}), cnwDef, wDef});
+
+  ChunkedMap map;
+  map.createNew(64, 64, 1098);
+  const Position anchor{10, 10, 7};
+  PreviewTileOverrideProvider overrides;
+  PreviewTileData tile = makeTile(
+      0, 0, true,
+      {{100, PreviewItemRole::Primary},
+       {200, PreviewItemRole::Doomed},
+       {201, PreviewItemRole::AutoBorderDelta}});
+  require(overrides.rebuild(map, &cd, {tile}, anchor, false, 1u, 1u, map.getRevision()),
+          "doomed-border regression rebuild failed");
+
+  ViewSettings vs;
+  WysiwygPreviewSilhouetteRequest req{.map = &map, .preview_overrides = &overrides,
+                                      .client_data = &cd, .sprite_manager = &sm,
+                                      .view_settings = &vs, .active_floor = 7};
+  WysiwygPreviewSilhouetteResult res;
+  WysiwygPreviewSilhouetteBuilder::build(req, res);
+
+  size_t p_vis = 0, p_occ = 0, a_vis = 0, a_occ = 0;
+  countMaskBits(res.primary.mask, p_vis, p_occ);
+  countMaskBits(res.alert.mask, a_vis, a_occ);
+  require(res.has_primary && p_vis == 1024u && p_occ == 0u,
+          "hidden Doomed border must emit 0 kBitOccluded pixels in Primary pass (vis=" +
+              std::to_string(p_vis) + ", occ=" + std::to_string(p_occ) + ")");
+  require((sampleWorldRel(res.primary.mask, 20, 10) & 0x03u) ==
+              UnifiedMaskData::kBitVisible,
+          "ground under hidden Doomed border must stay kBitVisible in Primary pass");
+  require((sampleWorldRel(res.primary.mask, 11, 10) &
+           UnifiedMaskData::kBitEdgeRight) != 0u &&
+              (sampleWorldRel(res.primary.mask, 12, 10) &
+               UnifiedMaskData::kBitEdgeLeft) == 0u,
+          "new w border (g=2) must emit inner kBitEdgeRight at x=11 against Ground (g=1)");
+  require(res.has_alert && res.alert_kind == PreviewAlertKind::DoomedEntities &&
+              a_vis == 480u && a_occ == 288u &&
+              (sampleWorldRel(res.alert.mask, 20, 10) & 0x03u) ==
+                  UnifiedMaskData::kBitVisible,
+          "Doomed cnw border must still produce valid Red alert mask at (20,10)");
+}
+
 } // namespace
 
 int main() {
@@ -666,6 +724,7 @@ int main() {
     testCarpetClosedOuterSilhouetteWith25dOcclusion();
     testSteadyCacheHitAndProgressivePredecode();
     testCompositeSecondaryOverrideSwapInvalidatesCache();
+    testDoomedBorderDoesNotOccludePrimaryOrSuppressInnerSeam();
     std::cout << "WysiwygPreviewSilhouetteTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

@@ -301,6 +301,15 @@ void HistoryManager::cancelOperation() {
     spdlog::debug("[History] Operation canceled");
 }
 
+const TileSnapshot*
+HistoryManager::findPendingBeforeSnapshot(const Position& pos) const noexcept {
+    if (!operation_active_) {
+        return nullptr;
+    }
+    const auto it = before_states_.find(pos);
+    return (it != before_states_.end()) ? &it->second : nullptr;
+}
+
 void HistoryManager::rollbackOperation(ChunkedMap* map,
                                        const ItemDefinitionStore* itemStore,
                                        std::vector<Position>* restoredPositions) {

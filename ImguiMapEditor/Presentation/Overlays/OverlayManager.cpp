@@ -321,6 +321,7 @@ void OverlayManager::renderPreviewOverlay(
       .anchorInvariantRigid = req.anchorInvariantRigid,
       .previewTileOverrides = req.previewTileOverrides,
       .effectiveTileOverrides = req.effectiveTileOverrides,
+      .activeStrokeTracker = req.activeStrokeTracker,
       .viewSettings = req.viewSettings,
       .mapMutationEpoch = req.mapMutationEpoch,
   });

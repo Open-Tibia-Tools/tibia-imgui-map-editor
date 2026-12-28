@@ -337,47 +337,70 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
     drag_preview_active_ = false;
   }
 
+  const bool has_active_stroke_changes =
+      session_ != nullptr &&
+      session_->getPreviewService().getActiveStrokeTracker().isActive() &&
+      session_->getPreviewService().getActiveStrokeTracker().hasChanges();
   result.show_preview =
       map != nullptr && !result.teleport_picking && session_ != nullptr &&
-      session_->getPreviewService().hasPreview() && !frame.any_popup_open &&
+      (session_->getPreviewService().hasPreview() ||
+       has_active_stroke_changes) &&
+      !frame.any_popup_open &&
       (is_hovered_ || drag_preview_active_ || result.brush_stroke_active) &&
       !tab_preview_active;
 
   if (result.show_preview) {
-    const float offset_tiles =
-        Rendering::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
-                                                 camera_.getCurrentFloor()) /
-        Config::Rendering::TILE_SIZE;
-    const glm::vec2 local =
-        (frame.mouse_pos - camera_.getViewportPos() -
-         camera_.getViewportSize() * 0.5f) /
-        (Config::Rendering::TILE_SIZE * camera_.getZoom());
-    const glm::vec2 world_pos =
-        camera_.getCameraPosition() + local + glm::vec2(offset_tiles);
-
     auto &preview_service = session_->getPreviewService();
-    const uint32_t preview_modifiers =
-        (brush_controller_ && brush_controller_->isGeometricDragActive())
-            ? brush_controller_->getLatchedStrokeModifiers()
-            : MapPanelInput::readBrushModifiers(ImGui::GetIO());
-    preview_service.updateModifiers(preview_modifiers);
-    preview_service.updateCursor(camera_.screenToTile(frame.mouse_pos));
-    preview_service.updateFractional(world_pos.x - std::floor(world_pos.x),
-                                     world_pos.y - std::floor(world_pos.y));
-
-    const auto &preview_tiles = preview_service.getPreviewTiles();
-    if (highlight_settings_ &&
+    const auto &stroke_tracker = preview_service.getActiveStrokeTracker();
+    const bool modern_active_stroke =
+        highlight_settings_ &&
         highlight_settings_->mode == Core::HighlightMode::Modern &&
-        !preview_tiles.empty()) {
-      const uint64_t combined_map_rev =
-          (static_cast<uint64_t>(map->getRevision()) << 32) |
-          static_cast<uint32_t>(session_->getMapMutationEpoch());
-      preview_tile_overrides_.rebuild(
-          *map, renderer ? renderer->getClientData() : nullptr, preview_tiles,
-          preview_service.getAnchorPosition(),
-          highlight_settings_->modern_preview_translucent,
-          preview_service.getContentRevision(),
-          preview_service.getProviderGeneration(), combined_map_rev);
+        stroke_tracker.isActive() && stroke_tracker.hasChanges();
+
+    if (!modern_active_stroke || stroke_tracker.isEraseStroke()) {
+      const float offset_tiles =
+          Rendering::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
+                                                   camera_.getCurrentFloor()) /
+          Config::Rendering::TILE_SIZE;
+      const glm::vec2 local =
+          (frame.mouse_pos - camera_.getViewportPos() -
+           camera_.getViewportSize() * 0.5f) /
+          (Config::Rendering::TILE_SIZE * camera_.getZoom());
+      const glm::vec2 world_pos =
+          camera_.getCameraPosition() + local + glm::vec2(offset_tiles);
+
+      const uint32_t preview_modifiers =
+          (brush_controller_ && brush_controller_->isInStroke())
+              ? brush_controller_->getLatchedStrokeModifiers()
+              : MapPanelInput::readBrushModifiers(ImGui::GetIO());
+      preview_service.updateModifiers(preview_modifiers);
+      preview_service.updateCursor(camera_.screenToTile(frame.mouse_pos));
+      preview_service.updateFractional(world_pos.x - std::floor(world_pos.x),
+                                       world_pos.y - std::floor(world_pos.y));
+    }
+
+    if (modern_active_stroke) {
+      // Live-mutating brush stroke: ChunkedMap already holds the live tiles,
+      // so TerrainPass receives ZERO stroke overrides (cached GPU chunk VBOs,
+      // 100% opaque, zero brightness snap on mouse-up). Skip getPreviewTiles()
+      // completely on non-erase strokes to avoid triggering lazy hover plans.
+      preview_tile_overrides_.clear();
+    } else if (highlight_settings_ &&
+               highlight_settings_->mode == Core::HighlightMode::Modern) {
+      const auto &preview_tiles = preview_service.getPreviewTiles();
+      if (!preview_tiles.empty()) {
+        const uint64_t combined_map_rev =
+            (static_cast<uint64_t>(map->getRevision()) << 32) |
+            static_cast<uint32_t>(session_->getMapMutationEpoch());
+        preview_tile_overrides_.rebuild(
+            *map, renderer ? renderer->getClientData() : nullptr, preview_tiles,
+            preview_service.getAnchorPosition(),
+            highlight_settings_->modern_preview_translucent,
+            preview_service.getContentRevision(),
+            preview_service.getProviderGeneration(), combined_map_rev);
+      } else {
+        preview_tile_overrides_.clear();
+      }
     } else {
       preview_tile_overrides_.clear();
     }

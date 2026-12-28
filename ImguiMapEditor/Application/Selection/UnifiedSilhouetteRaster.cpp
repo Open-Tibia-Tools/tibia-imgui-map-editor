@@ -398,19 +398,111 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
   }
 }
 
+void extractContourSegmentsFromPackedMask(
+    const UnifiedMaskData &mask, std::vector<ContourSegment> &out_segments,
+    UnifiedSilhouetteScratch *scratch) {
+  out_segments.clear();
+  if (!mask.isValid()) {
+    return;
+  }
+  const int out_w = mask.width;
+  const int out_h = mask.height;
+  const int step = mask.step;
+  auto wx = [&](int cx) noexcept {
+    return static_cast<float>(mask.min_x + cx * step);
+  };
+  auto wy = [&](int cy) noexcept {
+    return static_cast<float>(mask.min_y + cy * step);
+  };
+
+  int vis_min_x = out_w, vis_min_y = out_h, vis_max_x = -1, vis_max_y = -1;
+  for (int y = 0; y < out_h; ++y) {
+    const uint8_t *row =
+        mask.packed_r8.data() + static_cast<size_t>(y) * out_w;
+    int top_s = -1, bot_s = -1;
+    for (int x = 0; x < out_w; ++x) {
+      const uint8_t bits = row[x];
+      const bool vis = (bits & UnifiedMaskData::kBitVisible) != 0u;
+      const bool nt = vis && (bits & UnifiedMaskData::kBitEdgeTop) != 0u;
+      const bool nb = vis && (bits & UnifiedMaskData::kBitEdgeBot) != 0u;
+      if (vis) {
+        vis_min_x = std::min(vis_min_x, x);
+        vis_min_y = std::min(vis_min_y, y);
+        vis_max_x = std::max(vis_max_x, x);
+        vis_max_y = std::max(vis_max_y, y);
+      }
+      if (nt && top_s < 0) {
+        top_s = x;
+      } else if (!nt && top_s >= 0) {
+        out_segments.push_back({wx(top_s), wy(y), wx(x), wy(y)});
+        top_s = -1;
+      }
+      if (nb && bot_s < 0) {
+        bot_s = x;
+      } else if (!nb && bot_s >= 0) {
+        out_segments.push_back({wx(bot_s), wy(y + 1), wx(x), wy(y + 1)});
+        bot_s = -1;
+      }
+    }
+    if (top_s >= 0) {
+      out_segments.push_back({wx(top_s), wy(y), wx(out_w), wy(y)});
+    }
+    if (bot_s >= 0) {
+      out_segments.push_back({wx(bot_s), wy(y + 1), wx(out_w), wy(y + 1)});
+    }
+  }
+  if (vis_max_x < vis_min_x || vis_max_y < vis_min_y) {
+    return;
+  }
+
+  const size_t vw = static_cast<size_t>(vis_max_x - vis_min_x + 1);
+  std::vector<int> local_left;
+  std::vector<int> local_right;
+  auto &left_start = scratch ? scratch->vertical_left_start : local_left;
+  auto &right_start = scratch ? scratch->vertical_right_start : local_right;
+  left_start.assign(vw, -1);
+  right_start.assign(vw, -1);
+  for (int y = vis_min_y; y <= vis_max_y + 1; ++y) {
+    for (int x = vis_min_x; x <= vis_max_x; ++x) {
+      const size_t ci = static_cast<size_t>(x - vis_min_x);
+      const uint8_t bits = (y <= vis_max_y) ? mask.at(x, y) : 0u;
+      const bool nl = (bits & UnifiedMaskData::kBitEdgeLeft) != 0u;
+      const bool nr = (bits & UnifiedMaskData::kBitEdgeRight) != 0u;
+      if (nl && left_start[ci] < 0) {
+        left_start[ci] = y;
+      } else if (!nl && left_start[ci] >= 0) {
+        out_segments.push_back({wx(x), wy(left_start[ci]), wx(x), wy(y)});
+        left_start[ci] = -1;
+      }
+      if (nr && right_start[ci] < 0) {
+        right_start[ci] = y;
+      } else if (!nr && right_start[ci] >= 0) {
+        out_segments.push_back(
+            {wx(x + 1), wy(right_start[ci]), wx(x + 1), wy(y)});
+        right_start[ci] = -1;
+      }
+    }
+  }
+}
+
 void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
                             int full_h, int out_x0, int out_y0, int out_w,
                             int out_h, int out_min_x, int out_min_y, int step,
                             bool extract_cpu_segments, bool build_hatch,
                             int hatch_period_px, UnifiedSilhouetteResult &out,
                             UnifiedSilhouetteScratch *scratch,
-                            const uint8_t *group_ids) {
+                            const uint8_t *group_ids,
+                            std::vector<uint8_t> *out_packed_groups) {
   out.mask.min_x = out_min_x;
   out.mask.min_y = out_min_y;
   out.mask.width = out_w;
   out.mask.height = out_h;
   out.mask.step = step;
-  out.mask.packed_r8.assign(static_cast<size_t>(out_w) * out_h, 0u);
+  const size_t out_cells = static_cast<size_t>(out_w) * out_h;
+  out.mask.packed_r8.assign(out_cells, 0u);
+  if (out_packed_groups) {
+    out_packed_groups->assign(out_cells, 0u);
+  }
   int vis_min_x = out_w, vis_min_y = out_h, vis_max_x = -1, vis_max_y = -1;
   auto isEdgeAgainst = [&](int nx, int ny, uint8_t my_g) noexcept -> bool {
     if (nx < 0 || nx >= full_w || ny < 0 || ny >= full_h) return true;
@@ -429,8 +521,9 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
   for (int y = 0; y < out_h; ++y) {
     const int gy = out_y0 + y;
     const size_t row_off = static_cast<size_t>(gy) * full_w;
-    uint8_t *dst = out.mask.packed_r8.data() + static_cast<size_t>(y) * out_w;
-    int top_s = -1, bot_s = -1;
+    const size_t out_row = static_cast<size_t>(y) * out_w;
+    uint8_t *dst = out.mask.packed_r8.data() + out_row;
+    uint8_t *dst_g = out_packed_groups ? (out_packed_groups->data() + out_row) : nullptr;
     for (int x = 0; x < out_w; ++x) {
       const int gx = out_x0 + x;
       const uint8_t v = mask[row_off + gx];
@@ -439,55 +532,16 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
       } else if (v == 1u) {
         uint8_t bits = UnifiedMaskData::kBitVisible;
         const uint8_t my_g = group_ids ? group_ids[row_off + gx] : 0u;
-        const bool nt = isEdgeAgainst(gx, gy - 1, my_g);
-        const bool nb = isEdgeAgainst(gx, gy + 1, my_g);
-        const bool nl = isEdgeAgainst(gx - 1, gy, my_g);
-        const bool nr = isEdgeAgainst(gx + 1, gy, my_g);
-        if (nt) bits |= UnifiedMaskData::kBitEdgeTop;
-        if (nb) bits |= UnifiedMaskData::kBitEdgeBot;
-        if (nl) bits |= UnifiedMaskData::kBitEdgeLeft;
-        if (nr) bits |= UnifiedMaskData::kBitEdgeRight;
+        if (isEdgeAgainst(gx, gy - 1, my_g)) bits |= UnifiedMaskData::kBitEdgeTop;
+        if (isEdgeAgainst(gx, gy + 1, my_g)) bits |= UnifiedMaskData::kBitEdgeBot;
+        if (isEdgeAgainst(gx - 1, gy, my_g)) bits |= UnifiedMaskData::kBitEdgeLeft;
+        if (isEdgeAgainst(gx + 1, gy, my_g)) bits |= UnifiedMaskData::kBitEdgeRight;
         dst[x] = bits;
+        if (dst_g) dst_g[x] = my_g;
         vis_min_x = std::min(vis_min_x, x);
         vis_min_y = std::min(vis_min_y, y);
         vis_max_x = std::max(vis_max_x, x);
         vis_max_y = std::max(vis_max_y, y);
-        if (extract_cpu_segments) {
-          if (nt && top_s < 0) {
-            top_s = x;
-          } else if (!nt && top_s >= 0) {
-            out.contour_segments.push_back({wx(top_s), wy(y), wx(x), wy(y)});
-            top_s = -1;
-          }
-          if (nb && bot_s < 0) {
-            bot_s = x;
-          } else if (!nb && bot_s >= 0) {
-            out.contour_segments.push_back(
-                {wx(bot_s), wy(y + 1), wx(x), wy(y + 1)});
-            bot_s = -1;
-          }
-        }
-        continue;
-      }
-      if (extract_cpu_segments) {
-        if (top_s >= 0) {
-          out.contour_segments.push_back({wx(top_s), wy(y), wx(x), wy(y)});
-          top_s = -1;
-        }
-        if (bot_s >= 0) {
-          out.contour_segments.push_back(
-              {wx(bot_s), wy(y + 1), wx(x), wy(y + 1)});
-          bot_s = -1;
-        }
-      }
-    }
-    if (extract_cpu_segments) {
-      if (top_s >= 0) {
-        out.contour_segments.push_back({wx(top_s), wy(y), wx(out_w), wy(y)});
-      }
-      if (bot_s >= 0) {
-        out.contour_segments.push_back(
-            {wx(bot_s), wy(y + 1), wx(out_w), wy(y + 1)});
       }
     }
   }
@@ -495,6 +549,9 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
     out.mask.packed_r8.clear();
     out.mask.width = 0;
     out.mask.height = 0;
+    if (out_packed_groups) {
+      out_packed_groups->clear();
+    }
     return;
   }
   out.mask.min_local_px = {wx(vis_min_x), wy(vis_min_y)};
@@ -503,35 +560,7 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
     return;
   }
 
-  const size_t vw = static_cast<size_t>(vis_max_x - vis_min_x + 1);
-  std::vector<int> local_left;
-  std::vector<int> local_right;
-  auto &left_start = scratch ? scratch->vertical_left_start : local_left;
-  auto &right_start = scratch ? scratch->vertical_right_start : local_right;
-  left_start.assign(vw, -1);
-  right_start.assign(vw, -1);
-  for (int y = vis_min_y; y <= vis_max_y + 1; ++y) {
-    for (int x = vis_min_x; x <= vis_max_x; ++x) {
-      const size_t ci = static_cast<size_t>(x - vis_min_x);
-      const uint8_t bits = (y <= vis_max_y) ? out.mask.at(x, y) : 0u;
-      const bool nl = (bits & UnifiedMaskData::kBitEdgeLeft) != 0u;
-      const bool nr = (bits & UnifiedMaskData::kBitEdgeRight) != 0u;
-      if (nl && left_start[ci] < 0) {
-        left_start[ci] = y;
-      } else if (!nl && left_start[ci] >= 0) {
-        out.contour_segments.push_back(
-            {wx(x), wy(left_start[ci]), wx(x), wy(y)});
-        left_start[ci] = -1;
-      }
-      if (nr && right_start[ci] < 0) {
-        right_start[ci] = y;
-      } else if (!nr && right_start[ci] >= 0) {
-        out.contour_segments.push_back(
-            {wx(x + 1), wy(right_start[ci]), wx(x + 1), wy(y)});
-        right_start[ci] = -1;
-      }
-    }
-  }
+  extractContourSegmentsFromPackedMask(out.mask, out.contour_segments, scratch);
   if (!build_hatch) {
     return;
   }

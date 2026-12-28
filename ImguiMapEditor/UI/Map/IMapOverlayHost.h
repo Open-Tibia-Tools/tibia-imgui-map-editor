@@ -39,6 +39,7 @@ class SpriteManager;
 class TechnicalItemRegistry;
 struct ViewSettings;
 namespace Preview {
+class ActiveStrokeDiffTracker;
 class PreviewTileOverrideProvider;
 } // namespace Preview
 namespace Selection {
@@ -143,6 +144,8 @@ struct PreviewOverlayRequest {
   const Services::Preview::PreviewTileOverrideProvider *previewTileOverrides =
       nullptr;
   const Domain::ITileOverrideProvider *effectiveTileOverrides = nullptr;
+  const Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker =
+      nullptr;
   bool isPasteOrDrag = false;
   bool anchorInvariantRigid = false;
 };

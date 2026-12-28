@@ -435,6 +435,9 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       (intent.context.protectWalls || intent.context.protectMountains);
   if (useDirectDraw) {
     buildDirectDrawPreview(intent, isEraseMode);
+    if (!isEraseMode && !isEraser) {
+      applyNoOpFootprintFallbackIfUnchanged();
+    }
     if (tiles_.empty() && !isEraseMode && !altReplaceActive &&
         !isTableAltReplace && !structureProtectionActive) {
       appendFallbackFootprintPreview(intent.positions);
@@ -462,6 +465,9 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   tiles_.reserve(diffs.size() + sortedFootprint.size());
   emitPlannedDiffs(diffs, intent, sortedFootprint, emittedMask, emitOptions);
   emitRemainingFootprint(sortedFootprint, emittedMask, intent, emitOptions);
+  if (!isEraseMode && !isEraser) {
+    applyNoOpFootprintFallbackIfUnchanged();
+  }
 
   if (tiles_.empty() && !isEraseMode && !altReplaceActive &&
       !isTableAltReplace && !borderArtActive && !structureProtectionActive &&
