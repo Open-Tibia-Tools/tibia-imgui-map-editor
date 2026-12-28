@@ -18,6 +18,42 @@
     "boost-filesystem",
     "boost-circular-buffer",
     "lz4",
-    "liblzma"
+    "liblzma",
+    {
+      "name": "sdl3",
+      "default-features": false,
+      "features": [
+        "vulkan",
+        {
+          "name": "wayland",
+          "platform": "linux"
+        },
+        {
+          "name": "wayland-libdecor",
+          "platform": "linux"
+        },
+        {
+          "name": "x11",
+          "platform": "linux"
+        },
+        {
+          "name": "dbus",
+          "platform": "linux"
+        }
+      ]
+    },
+    {
+      "name": "sdl3-shadercross",
+      "host": true,
+      "platform": "(windows & !arm32 & !uwp) | (linux & x64)"
+    },
+    {
+      "name": "freetype",
+      "default-features": false,
+      "features": [
+        "zlib"
+      ]
+    },
+    "magic-enum"
   ]
 }
