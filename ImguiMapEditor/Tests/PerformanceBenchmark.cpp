@@ -9,22 +9,26 @@
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/ZonesXmlReader.h"
+#include "PerformanceBenchmarkExtra.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/LODPolicy.h"
-#include "PerformanceBenchmarkExtra.h"
 #include "Services/ClientDataService.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Utils/PathUtf8.h"
 
+#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -35,6 +39,12 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <psapi.h>
 #endif
@@ -60,15 +70,19 @@ std::pair<double, double> getWorkingSetMB() {
   return {0.0, 0.0};
 }
 
-struct FrameStats {
-  double avg_ms = 0.0, p95_ms = 0.0, max_ms = 0.0, fps = 0.0, avg_draws = 0.0;
-};
-
-FrameStats summarize(std::vector<double> samples, const std::vector<int> &draws) {
-  FrameStats st{};
+BenchScenarioResult summarize(const std::string &id, const std::string &name,
+                              std::vector<double> samples,
+                              const std::vector<int> &draws) {
+  BenchScenarioResult st{};
+  st.id = id;
+  st.name = name;
   if (samples.empty()) return st;
-  st.avg_ms = std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
+  st.total_ms = std::accumulate(samples.begin(), samples.end(), 0.0);
+  st.avg_ms = st.total_ms / static_cast<double>(samples.size());
   st.fps = (st.avg_ms > 0.0) ? (1000.0 / st.avg_ms) : 0.0;
+  for (double ms : samples) {
+    if (ms > 33.0) ++st.frames_over_33ms;
+  }
   std::sort(samples.begin(), samples.end());
   size_t p95_idx = static_cast<size_t>(std::floor(0.95 * (samples.size() - 1)));
   st.p95_ms = samples[std::min(p95_idx, samples.size() - 1)];
@@ -79,8 +93,8 @@ FrameStats summarize(std::vector<double> samples, const std::vector<int> &draws)
   return st;
 }
 
-void printStats(const std::string &name, const FrameStats &st) {
-  std::cout << std::left << std::setw(42) << name
+void printStats(const BenchScenarioResult &st) {
+  std::cout << std::left << std::setw(42) << st.name
             << " avg=" << std::fixed << std::setprecision(3) << std::setw(8) << st.avg_ms << " ms"
             << " p95=" << std::setw(8) << st.p95_ms << " ms"
             << " max=" << std::setw(8) << st.max_ms << " ms"
@@ -93,6 +107,7 @@ struct GlContextGuard {
   GlContextGuard() {
     if (!glfwInit()) throw std::runtime_error("glfwInit failed");
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -209,32 +224,69 @@ Domain::Position findDenseHotspot(const Domain::ChunkedMap &map) {
   return best;
 }
 
+fs::path resolveDefaultDataDir() {
+  std::string env_val;
+#ifdef _WIN32
+  char *raw = nullptr;
+  size_t len = 0;
+  if (_dupenv_s(&raw, &len, "TME_TEST_DATA_DIR") == 0 && raw) {
+    env_val = raw;
+    std::free(raw);
+  }
+#else
+  if (const char *raw = std::getenv("TME_TEST_DATA_DIR"); raw && raw[0] != '\0') {
+    env_val = raw;
+  }
+#endif
+  if (!env_val.empty()) {
+    const fs::path p = Utils::toUtf8Path(env_val);
+    std::error_code ec;
+    if (fs::exists(p / "world.otbm", ec)) return p;
+    if (fs::exists(p / "tibia-client-15.25.0a00a0" / "world.otbm", ec)) {
+      return p / "tibia-client-15.25.0a00a0";
+    }
+    return p;
+  }
+  return fs::path("C:/Users/karol/Desktop/Testy/tibia-client-15.25.0a00a0");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
   spdlog::set_level(spdlog::level::warn);
-  fs::path test_dir = R"(C:\Users\karol\OneDrive\Desktop\Testy\tibia-client-15.25.0a00a0)";
+  fs::path test_dir = resolveDefaultDataDir();
   bool save_golden = false, save_light_golden = false;
   fs::path golden_dir = fs::current_path() / "golden_ref";
+  fs::path json_out_path;
+  std::string backend = "gl";
+
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
     if (arg == "--save-golden") save_golden = true;
     else if (arg == "--save-light-golden") save_light_golden = true;
-    else if (arg == "--dir" && i + 1 < argc) test_dir = argv[++i];
-    else if (arg == "--golden-dir" && i + 1 < argc) golden_dir = argv[++i];
-  }
-  fs::create_directories(golden_dir);
-  if (!fs::exists(test_dir / "world.otbm")) {
-    std::cerr << "Missing world.otbm in " << test_dir << "\n";
-    return 1;
+    else if (arg == "--dir" && i + 1 < argc) test_dir = Utils::toUtf8Path(argv[++i]);
+    else if (arg == "--golden-dir" && i + 1 < argc) golden_dir = Utils::toUtf8Path(argv[++i]);
+    else if (arg == "--json-out" && i + 1 < argc) json_out_path = Utils::toUtf8Path(argv[++i]);
+    else if (arg == "--backend" && i + 1 < argc) backend = argv[++i];
   }
 
+  std::error_code ec;
+  if (!fs::exists(test_dir / "world.otbm", ec)) {
+    std::cerr << "Missing world.otbm in " << Utils::fromUtf8Path(test_dir) << " (skip exit 77)\n";
+    return 77;
+  }
+  fs::create_directories(golden_dir, ec);
+
   GlContextGuard gl_guard;
-  std::cout << "=== Tibia ImGui Map Editor Performance Benchmark ===\n";
-  std::cout << "OpenGL: " << reinterpret_cast<const char *>(glGetString(GL_VERSION))
-            << " | Renderer: " << reinterpret_cast<const char *>(glGetString(GL_RENDERER)) << "\n";
+  const char *gl_vendor = reinterpret_cast<const char *>(glGetString(GL_VENDOR));
+  const char *gl_renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+  const char *gl_version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+  std::cout << "=== Tibia ImGui Map Editor Performance Benchmark (" << backend << ") ===\n";
+  std::cout << "OpenGL: " << (gl_version ? gl_version : "unknown")
+            << " | Vendor: " << (gl_vendor ? gl_vendor : "unknown")
+            << " | Renderer: " << (gl_renderer ? gl_renderer : "unknown") << "\n";
   auto [ws0, pk0] = getWorkingSetMB();
-  std::cout << "Dataset: " << test_dir.string() << " | Initial WS: " << std::fixed
+  std::cout << "Dataset: " << Utils::fromUtf8Path(test_dir) << " | Initial WS: " << std::fixed
             << std::setprecision(1) << ws0 << " MB\n\n";
 
   // 1. Client 15.25 Protobuf Load
@@ -249,8 +301,9 @@ int main(int argc, char **argv) {
     std::cerr << "ClientDataService::load failed: " << cd_res.error << "\n";
     return 1;
   }
+  const double client_ms = elapsedMs(t0, t1);
   auto [ws1, pk1] = getWorkingSetMB();
-  std::cout << "[1] Client 15.25 Protobuf Load: " << std::setprecision(2) << elapsedMs(t0, t1)
+  std::cout << "[1] Client 15.25 Protobuf Load: " << std::setprecision(2) << client_ms
             << " ms | items=" << cd_res.item_count << " outfits=" << cd_res.outfit_count
             << " sprites=" << cd_res.sprite_count << " | WS=" << std::setprecision(1) << ws1 << " MB\n";
 
@@ -282,8 +335,9 @@ int main(int argc, char **argv) {
   if (fs::exists(test_dir / "world-zones.xml"))
     IO::ZonesXmlReader::read(test_dir / "world-zones.xml", map);
   t1 = Clock::now();
+  const double sidecars_ms = elapsedMs(t0, t1);
   auto [ws2b, pk2b] = getWorkingSetMB();
-  std::cout << "[2b] Sidecars XML Load: " << std::setprecision(2) << elapsedMs(t0, t1)
+  std::cout << "[2b] Sidecars XML Load: " << std::setprecision(2) << sidecars_ms
             << " ms | WS=" << std::setprecision(1) << ws2b << " MB\n\n";
 
   // 3. Data Structure Microbenchmarks
@@ -292,6 +346,7 @@ int main(int argc, char **argv) {
   std::vector<uint32_t> sids;
   for (const auto &it : client_data.getItemTypes())
     if (it.server_id > 0) sids.push_back(it.server_id);
+  double item_lookup_ns = 0.0;
   {
     const auto &store = client_data.getItemDefinitionStore();
     volatile uintptr_t sink = 0;
@@ -301,9 +356,11 @@ int main(int argc, char **argv) {
       sink ^= reinterpret_cast<uintptr_t>(store.getItemTypeByServerId(sids[static_cast<size_t>(i) % sids.size()]));
     t1 = Clock::now();
     double ms = elapsedMs(t0, t1);
+    item_lookup_ns = ms * 1e6 / N;
     std::cout << "[3a] ItemDefinitionStore::getByServerId (5M): " << std::setprecision(2) << ms
-              << " ms (" << (ms * 1e6 / N) << " ns/op) sink=" << (sink & 1) << "\n";
+              << " ms (" << item_lookup_ns << " ns/op) sink=" << (sink & 1) << "\n";
   }
+  double get_tile_ns = 0.0;
   {
     volatile uintptr_t sink = 0;
     constexpr int N = 2'000'000;
@@ -312,9 +369,11 @@ int main(int argc, char **argv) {
       sink ^= reinterpret_cast<uintptr_t>(map.getTile(hotspot.x + ((i & 255) - 128), hotspot.y + (((i >> 8) & 255) - 128), 7));
     t1 = Clock::now();
     double ms = elapsedMs(t0, t1);
+    get_tile_ns = ms * 1e6 / N;
     std::cout << "[3b] ChunkedMap::getTile (2M):                " << std::setprecision(2) << ms
-              << " ms (" << (ms * 1e6 / N) << " ns/op) sink=" << (sink & 1) << "\n";
+              << " ms (" << get_tile_ns << " ns/op) sink=" << (sink & 1) << "\n";
   }
+  double get_chunks_us = 0.0;
   {
     std::vector<Domain::Chunk *> buf;
     size_t total_chunks = 0;
@@ -327,8 +386,9 @@ int main(int argc, char **argv) {
     }
     t1 = Clock::now();
     double ms = elapsedMs(t0, t1);
+    get_chunks_us = ms * 1000.0 / N;
     std::cout << "[3c] ChunkedMap::getVisibleChunks 10% (10k):  " << std::setprecision(2) << ms
-              << " ms (" << (ms * 1000.0 / N) << " us/query, avg " << (total_chunks / N) << " chunks)\n";
+              << " ms (" << get_chunks_us << " us/query, avg " << (total_chunks / N) << " chunks)\n";
   }
 
   // 4. Async Sprite Decode + PBO + LUT Benchmark
@@ -355,6 +415,7 @@ int main(int argc, char **argv) {
     std::sort(region_sprites.begin(), region_sprites.end());
     region_sprites.erase(std::unique(region_sprites.begin(), region_sprites.end()), region_sprites.end());
   }
+  double async_sprites_per_s = 0.0;
   {
     size_t hi = static_cast<size_t>(std::count_if(region_sprites.begin(), region_sprites.end(), [](uint32_t id) { return id >= 100000; }));
     t0 = Clock::now();
@@ -368,10 +429,12 @@ int main(int argc, char **argv) {
     glFinish();
     t1 = Clock::now();
     double ms = elapsedMs(t0, t1);
+    async_sprites_per_s = uploaded / (ms / 1000.0);
     std::cout << "[4] Async Sprite Decode+PBO+LUT (" << region_sprites.size() << " sprites, " << hi
               << " ID>=100k): " << std::setprecision(2) << ms << " ms (" << std::setprecision(0)
-              << (uploaded / (ms / 1000.0)) << " sprites/s)\n";
+              << async_sprites_per_s << " sprites/s)\n";
   }
+  double atlas_get_region_ns = 0.0;
   {
     const auto &atlas = sprite_manager.getAtlasManager();
     volatile uintptr_t sink = 0;
@@ -381,13 +444,16 @@ int main(int argc, char **argv) {
       sink ^= reinterpret_cast<uintptr_t>(atlas.getRegion(region_sprites[static_cast<size_t>(i) % std::max<size_t>(1, region_sprites.size())]));
     t1 = Clock::now();
     double ms = elapsedMs(t0, t1);
+    atlas_get_region_ns = ms * 1e6 / N;
     std::cout << "[4b] AtlasManager::getRegion 15.25 (10M):     " << std::setprecision(2) << ms
-              << " ms (" << (ms * 1e6 / N) << " ns/op) sink=" << (sink & 1) << "\n\n";
+              << " ms (" << atlas_get_region_ns << " ns/op) sink=" << (sink & 1) << "\n\n";
   }
 
   // 5. Headless OpenGL Map Rendering Benchmarks (1920x1080)
   constexpr int VW = 1920, VH = 1080;
+  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
   Rendering::MapRenderer renderer(&client_data, &sprite_manager);
+  renderer.setShaderDirectory(shader_dir);
   if (!renderer.initialize()) return 1;
   Services::ViewSettings settings;
   settings.show_all_floors = true; settings.show_shade = true;
@@ -396,7 +462,7 @@ int main(int argc, char **argv) {
   settings.show_wall_outline = false;
   renderer.setViewSettings(&settings);
 
-  Rendering::RenderState state(&client_data);
+  Rendering::RenderState state(&client_data, shader_dir);
   Rendering::AnimationTicks ticks{};
   auto setView = [&](float cx, float cy, float zoom, int floor) {
     settings.zoom = zoom;
@@ -432,7 +498,8 @@ int main(int argc, char **argv) {
   compareOrSaveGolden(golden_dir / "golden_10_f7.rgba", "10% floor=7", rgba, save_golden);
 
   std::cout << "\n--- Rendering Scenarios (1920x1080, glFinish per frame) ---\n";
-  auto runLoop = [&](const std::string &name, int count, auto stepFn) {
+  std::vector<BenchScenarioResult> scenarios;
+  auto runLoop = [&](const std::string &id, const std::string &name, int count, auto stepFn) {
     std::vector<double> times;
     std::vector<int> draws;
     times.reserve(count);
@@ -445,22 +512,24 @@ int main(int argc, char **argv) {
       times.push_back(elapsedMs(s0, Clock::now()));
       draws.push_back(renderer.getLastDrawCallCount());
     }
-    printStats(name, summarize(times, draws));
+    const auto st = summarize(id, name, std::move(times), draws);
+    printStats(st);
+    scenarios.push_back(st);
   };
 
   setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 1.0f, 7);
   renderer.render(map, state, VW, VH, ticks);
   glFinish();
-  runLoop("R1 Steady 100% zoom (f7, all floors)", 80, [&](int i) { ticks.global_ms = i * 16; });
+  runLoop("R1", "R1 Steady 100% zoom (f7, all floors)", 80, [&](int i) { ticks.global_ms = i * 16; });
 
   const std::vector<int> seq100 = {7, 6, 5, 4, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7};
-  runLoop("R2 Rapid Floor Switch 100% (f3..f10)", 60, [&](int i) {
+  runLoop("R2", "R2 Rapid Floor Switch 100% (f3..f10)", 60, [&](int i) {
     setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 1.0f, seq100[i % seq100.size()]);
   });
-  runLoop("R3 Fast Pan 100% zoom (80 frames)", 80, [&](int i) {
+  runLoop("R3", "R3 Fast Pan 100% zoom (80 frames)", 80, [&](int i) {
     setView(static_cast<float>(hotspot.x - 160 + i * 4), static_cast<float>(hotspot.y - 80 + i * 2), 1.0f, 7);
   });
-  runLoop("R4 Pan 25% zoom (50 frames)", 50, [&](int i) {
+  runLoop("R4", "R4 Pan 25% zoom (50 frames)", 50, [&](int i) {
     setView(static_cast<float>(hotspot.x - 120 + i * 5), static_cast<float>(hotspot.y - 60 + i * 2), 0.25f, 7);
   });
 
@@ -469,17 +538,28 @@ int main(int argc, char **argv) {
   t0 = Clock::now();
   renderer.render(map, state, VW, VH, ticks);
   glFinish();
+  const double r5a_ms = elapsedMs(t0, Clock::now());
   std::cout << std::left << std::setw(42) << "R5a Cold 10% zoom (1st frame build)"
-            << " ms=" << std::fixed << std::setprecision(3) << elapsedMs(t0, Clock::now())
+            << " ms=" << std::fixed << std::setprecision(3) << r5a_ms
             << " draws=" << renderer.getLastDrawCallCount()
             << " cached_chunks=" << state.chunk_cache.getCacheSize() << "\n";
+  scenarios.push_back(BenchScenarioResult{
+      .id = "R5a",
+      .name = "R5a Cold 10% zoom (1st frame build)",
+      .avg_ms = r5a_ms,
+      .p95_ms = r5a_ms,
+      .max_ms = r5a_ms,
+      .fps = r5a_ms > 0.0 ? 1000.0 / r5a_ms : 0.0,
+      .avg_draws = static_cast<double>(renderer.getLastDrawCallCount()),
+      .total_ms = r5a_ms,
+  });
 
-  runLoop("R5b Steady 10% zoom (60 frames)", 60, [&](int) {});
+  runLoop("R5b", "R5b Steady 10% zoom (60 frames)", 60, [&](int) {});
   const std::vector<int> seq10 = {7, 6, 5, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7};
-  runLoop("R5c Rapid Floor Switch 10% (f4..f10)", 26, [&](int i) {
+  runLoop("R5c", "R5c Rapid Floor Switch 10% (f4..f10)", 26, [&](int i) {
     setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 0.10f, seq10[i % seq10.size()]);
   });
-  runLoop("R5d Fast Pan 10% zoom (50 frames)", 50, [&](int i) {
+  runLoop("R5d", "R5d Fast Pan 10% zoom (50 frames)", 50, [&](int i) {
     setView(static_cast<float>(hotspot.x - 200 + i * 8), static_cast<float>(hotspot.y - 100 + i * 4), 0.10f, 7);
   });
 
@@ -488,12 +568,93 @@ int main(int argc, char **argv) {
   settings.map_server_light_color = 215;
   settings.map_client_ambient_percent = 0;
   settings.show_wall_outline = true;
-  runLoop("R6 Lighting + WallOutline 100% pan", 30, [&](int i) {
+  runLoop("R6", "R6 Lighting + WallOutline 100% pan", 30, [&](int i) {
     setView(static_cast<float>(hotspot.x - 60 + i * 4), static_cast<float>(hotspot.y - 30 + i * 2), 1.0f, 7);
   });
 
-  runExtended10PercentBenchmarks(map, client_data, sprite_manager, renderer, state, settings, hotspot, VW, VH, golden_dir, save_light_golden);
+  const auto extra = runExtended10PercentBenchmarks(
+      map, client_data, sprite_manager, renderer, state, settings, hotspot,
+      VW, VH, golden_dir, save_light_golden, gl_renderer);
+  scenarios.insert(scenarios.end(), extra.scenarios.begin(), extra.scenarios.end());
+
   auto [wsf, pkf] = getWorkingSetMB();
-  std::cout << "\nFinal WS: " << std::fixed << std::setprecision(1) << wsf << " MB | Peak WS: " << pkf << " MB\n";
+  std::cout << "\nFinal WS: " << std::fixed << std::setprecision(1) << wsf
+            << " MB | Peak WS: " << pkf << " MB | VRAM Local: "
+            << extra.memory.vram_local_mb << " MB\n";
+
+  if (!json_out_path.empty()) {
+    if (json_out_path.has_parent_path()) {
+      fs::create_directories(json_out_path.parent_path(), ec);
+    }
+    nlohmann::json j;
+    j["backend"] = backend;
+    j["adapter"] = extra.memory.adapter_name;
+    j["gl_vendor"] = gl_vendor ? gl_vendor : "";
+    j["gl_renderer"] = gl_renderer ? gl_renderer : "";
+    j["gl_version"] = gl_version ? gl_version : "";
+    j["dataset"] = Utils::fromUtf8Path(test_dir);
+    j["viewport"] = {{"width", VW}, {"height", VH}};
+    j["load"] = {
+        {"client_ms", client_ms},
+        {"otbm_ms", otbm_ms},
+        {"otbm_mb", otbm_mb},
+        {"sidecars_ms", sidecars_ms},
+        {"items", cd_res.item_count},
+        {"outfits", cd_res.outfit_count},
+        {"sprites", cd_res.sprite_count},
+        {"tiles", otbm_res.tile_count},
+    };
+    j["microbenchmarks"] = {
+        {"item_lookup_ns", item_lookup_ns},
+        {"get_tile_ns", get_tile_ns},
+        {"get_visible_chunks_us", get_chunks_us},
+        {"async_sprites_per_s", async_sprites_per_s},
+        {"atlas_get_region_ns", atlas_get_region_ns},
+    };
+    j["parity"] = {
+        {"zoom_10_f7_diff_pixels", extra.parity_10_f7_diff},
+        {"zoom_10_f5_diff_pixels", extra.parity_10_f5_diff},
+        {"zoom_10_f8_diff_pixels", extra.parity_10_f8_diff},
+    };
+    j["memory"] = {
+        {"adapter", extra.memory.adapter_name},
+        {"initial_ws_mb", ws0},
+        {"final_ws_mb", wsf},
+        {"peak_ws_mb", pkf},
+        {"working_set_mb", extra.memory.working_set_mb},
+        {"peak_working_set_mb", extra.memory.peak_working_set_mb},
+        {"vram_local_mb", extra.memory.vram_local_mb},
+        {"vram_budget_mb", extra.memory.vram_budget_mb},
+        {"atlas_layers", extra.memory.atlas_layers},
+        {"atlas_allocated_layers", extra.memory.atlas_allocated_layers},
+        {"atlas_sprites", extra.memory.atlas_sprites},
+        {"cached_chunks", extra.memory.cached_chunks},
+        {"cached_instances", extra.memory.cached_instances},
+    };
+    nlohmann::json j_scenarios = nlohmann::json::object();
+    for (const auto &s : scenarios) {
+      j_scenarios[s.id] = {
+          {"name", s.name},
+          {"avg_ms", s.avg_ms},
+          {"p95_ms", s.p95_ms},
+          {"max_ms", s.max_ms},
+          {"fps", s.fps},
+          {"avg_draws", s.avg_draws},
+          {"total_ms", s.total_ms},
+          {"frames_over_33ms", s.frames_over_33ms},
+          {"atlas_layers", s.atlas_layers},
+          {"atlas_sprites", s.atlas_sprites},
+      };
+    }
+    j["scenarios"] = std::move(j_scenarios);
+    std::ofstream out(json_out_path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      std::cerr << "Failed to open json-out: " << Utils::fromUtf8Path(json_out_path) << "\n";
+      return 1;
+    }
+    out << j.dump(2) << "\n";
+    std::cout << "Wrote JSON report: " << Utils::fromUtf8Path(json_out_path) << "\n";
+  }
+
   return 0;
 }
