@@ -1080,21 +1080,32 @@ if(TME_BUILD_BENCHMARKS)
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     add_executable(PerformanceBenchmark EXCLUDE_FROM_ALL Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+    add_executable(VisualProofCapture EXCLUDE_FROM_ALL Tests/VisualProofCapture.cpp)
 else()
     add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+    add_executable(VisualProofCapture Tests/VisualProofCapture.cpp)
 endif()
 apply_tme_warnings(PerformanceBenchmark)
+apply_tme_warnings(VisualProofCapture)
 target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
+target_link_libraries(VisualProofCapture PRIVATE TibiaMapEditorCore)
 set_target_properties(PerformanceBenchmark PROPERTIES
+    FOLDER "Benchmarks"
+    RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+)
+set_target_properties(VisualProofCapture PROPERTIES
     FOLDER "Benchmarks"
     RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
 )
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     set_target_properties(PerformanceBenchmark PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+    set_target_properties(VisualProofCapture PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
 endif()
 if(WIN32)
-    target_link_libraries(PerformanceBenchmark PRIVATE psapi)
+    target_link_libraries(PerformanceBenchmark PRIVATE psapi dxgi)
+    target_link_libraries(VisualProofCapture PRIVATE psapi dxgi)
 endif()
 endif()
 
