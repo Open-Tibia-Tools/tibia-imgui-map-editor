@@ -881,7 +881,6 @@ target_include_directories(TibiaMapEditorCore SYSTEM PUBLIC
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/imguinotify
 )
 
 target_link_libraries(TibiaMapEditorCore PUBLIC
