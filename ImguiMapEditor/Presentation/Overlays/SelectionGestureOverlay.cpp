@@ -1,6 +1,7 @@
 #include "Presentation/Overlays/SelectionGestureOverlay.h"
 
 #include "Presentation/Overlays/HighlightStyleResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -331,9 +332,9 @@ void SelectionGestureOverlay::renderCursorBadge(
     ImDrawList *draw_list, const glm::vec2 &cursor_screen,
     const Domain::ICoordinateTransformer &camera, std::string_view text,
     uint32_t accent_color_argb, const char *icon_glyph,
-    ImTextureID swatch_tex) const {
+    Core::TextureHandle swatch_tex) const {
   const bool has_text = !text.empty();
-  const bool has_swatch = (swatch_tex != 0);
+  const bool has_swatch = swatch_tex.isValid();
   const bool has_icon = (icon_glyph != nullptr && icon_glyph[0] != '\0');
   if (!draw_list || (!has_text && !has_swatch && !has_icon)) {
     return;
@@ -383,7 +384,7 @@ void SelectionGestureOverlay::renderCursorBadge(
   if (has_swatch) {
     const ImVec2 s0(std::floor(cursor_x), std::floor(mid_y - kSwatchPx * 0.5f));
     const ImVec2 s1(s0.x + kSwatchPx, s0.y + kSwatchPx);
-    draw_list->AddImage(swatch_tex, s0, s1);
+    UI::addImageNearest(draw_list, swatch_tex, s0, s1);
     draw_list->AddRect(s0, s1, IM_COL32(255, 255, 255, 90), 1.0f, 1.0f,
                        ImDrawFlags_None);
     cursor_x += kSwatchPx + kGap;

@@ -11,6 +11,7 @@
 #include "Services/GamePreview/PreviewPlayerSimulator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -227,8 +228,9 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
 
         const ImVec2 img_min(canvas_origin.x + pad_x, canvas_origin.y + pad_y);
         ImGui::SetCursorScreenPos(img_min);
-        ImGui::Image((ImTextureID)(uintptr_t)tex_id, ImVec2(disp_w, disp_h),
-                     ImVec2(crop.uv0_x, crop.uv0_y), ImVec2(crop.uv1_x, crop.uv1_y));
+        UI::imageNearest(Core::TextureHandle::fromUint(tex_id),
+                         ImVec2(disp_w, disp_h), ImVec2(crop.uv0_x, crop.uv0_y),
+                         ImVec2(crop.uv1_x, crop.uv1_y));
         ImGui::SetCursorScreenPos(img_min);
         ImGui::InvisibleButton("##preview_canvas", ImVec2(disp_w, disp_h),
                                ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);

@@ -3,8 +3,8 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <imgui.h>
 
+#include "Core/TextureHandle.h"
 #include "Rendering/Core/Texture.h"
 
 namespace MapEditor::UI {
@@ -33,7 +33,7 @@ public:
   void loadAll(const std::string &assetsDir);
 
   struct IconInfo {
-    ImTextureID textureId = {};
+    Core::TextureHandle texture{};
     uint32_t width = 0;
     uint32_t height = 0;
   };

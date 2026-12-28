@@ -1,5 +1,6 @@
 #include "UI/Utils/MenuIconWidgets.h"
 
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
@@ -57,15 +58,15 @@ void drawCustomMenuIcon(ImGuiWindow *window, ImDrawList *dl,
     return;
   }
 
-  if (icon.textureId != ImTextureID{}) {
+  if (icon.texture.isValid()) {
     const FittedRect fit =
         FitSpriteInSlot(iconMin, iconMax, std::max(1.0f, icon.texWidth),
                         std::max(1.0f, icon.texHeight));
     const ImU32 tint =
         IM_COL32(255, 255, 255, static_cast<int>(std::lround(255.0f * alpha)));
-    dl->AddImage(icon.textureId, ImVec2(fit.min_x, fit.min_y),
-                 ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
-                 ImVec2(1.0f, 1.0f), tint);
+    UI::addImageNearest(dl, icon.texture, ImVec2(fit.min_x, fit.min_y),
+                        ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
+                        ImVec2(1.0f, 1.0f), tint);
   }
 }
 

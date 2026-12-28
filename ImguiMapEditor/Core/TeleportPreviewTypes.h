@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/TextureHandle.h"
 #include "Domain/Position.h"
 #include <cstdint>
 #include <functional>
@@ -11,7 +12,7 @@ namespace MapEditor::Core {
  * (either 15x11 Game view or Minimap view) for ImGui presentation.
  */
 struct TeleportPreviewTexture {
-  uint32_t texture_id = 0;
+  TextureHandle texture{};
   int width_px = 0;
   int height_px = 0;
   float uv0_x = 0.0f;
@@ -19,7 +20,7 @@ struct TeleportPreviewTexture {
   float uv1_x = 1.0f;
   float uv1_y = 1.0f;
 
-  [[nodiscard]] bool isValid() const noexcept { return texture_id != 0u; }
+  [[nodiscard]] bool isValid() const noexcept { return texture.isValid(); }
 };
 
 /**

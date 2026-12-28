@@ -258,9 +258,8 @@ IconTextureCache::IconInfo IconTextureCache::getIcon(const std::string &name) co
   }
 
   const auto &tex = it->second;
-  return IconInfo{
-      static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-      tex->getWidth(), tex->getHeight()};
+  return IconInfo{Core::TextureHandle::fromUint(tex->id()), tex->getWidth(),
+                  tex->getHeight()};
 }
 
 } // namespace MapEditor::UI

@@ -4,6 +4,7 @@
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Tile/SpriteGeometry.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <array>
@@ -40,8 +41,8 @@ void emitEdgeSnappedTextureQuad(ImDrawList *draw_list, const Texture &tex,
   const float draw_y = std::floor(cell_se_y - h);
   const float snapped_w = std::max(1.0f, std::floor(cell_se_x) - draw_x);
   const float snapped_h = std::max(1.0f, std::floor(cell_se_y) - draw_y);
-  draw_list->AddImage(
-      static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id())),
+  UI::addImageNearest(
+      draw_list, Core::TextureHandle::fromUint(tex.id()),
       ImVec2(draw_x, draw_y), ImVec2(draw_x + snapped_w, draw_y + snapped_h),
       ImVec2(0, 0), ImVec2(1, 1), tint);
 }

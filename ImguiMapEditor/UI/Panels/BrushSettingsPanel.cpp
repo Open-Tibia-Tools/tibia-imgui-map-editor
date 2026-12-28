@@ -16,6 +16,7 @@
 #include "Services/BrushSettingsService.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/IconTextureCache.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
 #include "UI/Helpers/BuiltinToolDescriptors.h"
@@ -109,8 +110,9 @@ void BrushSettingsPanel::renderCreatureToolButtons(
   pushToolButtonColors(isCreatureSelected);
   ImGui::PushID("place_creature_btn");
   const bool clickedCreature =
-      creatureIcon.textureId != ImTextureID{}
-          ? ImGui::ImageButton("##creature", creatureIcon.textureId,
+      creatureIcon.texture.isValid()
+          ? ImGui::ImageButton("##creature",
+                               UI::toImTextureId(creatureIcon.texture),
                                ImVec2(buttonSize, buttonSize))
           : ImGui::Button(ICON_FA_DRAGON "##creature",
                           ImVec2(buttonSize, buttonSize));
@@ -130,11 +132,11 @@ void BrushSettingsPanel::renderCreatureToolButtons(
   ImGui::PushID("place_spawn_btn");
   const ImVec2 spawnMin = ImGui::GetCursorScreenPos();
   const bool clickedSpawn =
-      spawnIcon.textureId != ImTextureID{}
-          ? ImGui::ImageButton("##spawn", spawnIcon.textureId,
+      spawnIcon.texture.isValid()
+          ? ImGui::ImageButton("##spawn", UI::toImTextureId(spawnIcon.texture),
                                ImVec2(buttonSize, buttonSize))
           : ImGui::Button("##spawn", ImVec2(buttonSize, buttonSize));
-  if (spawnIcon.textureId == ImTextureID{}) {
+  if (!spawnIcon.texture.isValid()) {
     drawTileIndicator(ImGui::GetWindowDrawList(), Core::TileIndicatorType::Spawn,
                       spawnMin,
                       ImVec2(spawnMin.x + buttonSize, spawnMin.y + buttonSize));
@@ -158,11 +160,12 @@ void BrushSettingsPanel::renderCreatureToolButtons(
     ImGui::PushID("place_npc_spawn_btn");
     const ImVec2 npcMin = ImGui::GetCursorScreenPos();
     const bool clickedNpcSpawn =
-        npcSpawnIcon.textureId != ImTextureID{}
-            ? ImGui::ImageButton("##npc_spawn", npcSpawnIcon.textureId,
+        npcSpawnIcon.texture.isValid()
+            ? ImGui::ImageButton("##npc_spawn",
+                                 UI::toImTextureId(npcSpawnIcon.texture),
                                  ImVec2(buttonSize, buttonSize))
             : ImGui::Button("##npc_spawn", ImVec2(buttonSize, buttonSize));
-    if (npcSpawnIcon.textureId == ImTextureID{}) {
+    if (!npcSpawnIcon.texture.isValid()) {
       drawTileIndicator(
           ImGui::GetWindowDrawList(), Core::TileIndicatorType::NpcSpawn, npcMin,
           ImVec2(npcMin.x + buttonSize, npcMin.y + buttonSize));
@@ -221,8 +224,9 @@ void BrushSettingsPanel::renderStandardToolGrid(float buttonSize) {
     pushToolButtonColors(isSelected);
     ImGui::PushID(tool->settings_icon_name);
 
-    if (icon.textureId != ImTextureID{}) {
-      if (ImGui::ImageButton(tool->settings_button_id, icon.textureId,
+    if (icon.texture.isValid()) {
+      if (ImGui::ImageButton(tool->settings_button_id,
+                             UI::toImTextureId(icon.texture),
                              ImVec2(buttonSize, buttonSize)) &&
           modeCoordinator_) {
         modeCoordinator_->activateBrush(brush,

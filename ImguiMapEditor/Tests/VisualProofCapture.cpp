@@ -18,6 +18,7 @@
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/MapViewCamera.h"
+#include "UI/Utils/ImGuiTexture.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -234,7 +235,8 @@ void captureSilhouetteAndPreviewShot(
   auto runPass = [&]() {
     imgui.beginFrame();
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(renderer.getTextureId())),
+    dl->AddImage(UI::toImTextureId(
+                     Core::TextureHandle::fromUint(renderer.getTextureId())),
                  ImVec2(0.0f, 0.0f),
                  ImVec2(static_cast<float>(kCaptureWidth), static_cast<float>(kCaptureHeight)),
                  ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
@@ -639,9 +641,9 @@ int main(int argc, char **argv) {
         if (sm.getPendingLoadCount() == 0) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
-      if (tp_tex.texture_id == 0) throw std::runtime_error("TeleportPreviewRenderer failed");
+      if (!tp_tex.isValid()) throw std::runtime_error("TeleportPreviewRenderer failed");
       saveAndRecord("07d_teleport_preview.png",
-                    VisualProof::readTextureTopDown(tp_tex.texture_id, kCaptureWidth, kCaptureHeight));
+                    VisualProof::readTextureTopDown(tp_tex.texture.asUint32(), kCaptureWidth, kCaptureHeight));
       tp_renderer.releaseGpuResources();
     }
   }

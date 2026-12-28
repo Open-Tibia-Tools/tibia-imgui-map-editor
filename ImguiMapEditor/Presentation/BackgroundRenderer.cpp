@@ -1,6 +1,7 @@
 #include "Presentation/BackgroundRenderer.h"
 
 #include "Services/StoragePaths.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "Utils/ImageFileLoader.h"
 #include "Utils/PathUtf8.h"
 #include <cstdint>
@@ -56,7 +57,7 @@ void BackgroundRenderer::render() {
 
   // Stretch image to fill entire viewport
   const ImTextureID tex_id =
-      static_cast<ImTextureID>(static_cast<uintptr_t>(texture_.id()));
+      UI::toImTextureId(Core::TextureHandle::fromUint(texture_.id()));
   ImVec2 p_min(0.0f, 0.0f);
   ImVec2 p_max(viewport_size.x, viewport_size.y);
   draw_list->AddImage(tex_id, p_min, p_max);

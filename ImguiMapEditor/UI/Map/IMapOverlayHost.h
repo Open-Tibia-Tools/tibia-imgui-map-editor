@@ -2,6 +2,7 @@
 
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
+#include "Core/TextureHandle.h"
 #include "Domain/Position.h"
 #include "Services/Preview/PreviewTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
@@ -157,7 +158,7 @@ struct CursorBadgeRequest {
   std::string_view text;
   uint32_t accentColorArgb = 0;
   const char *iconGlyph = nullptr;
-  ImTextureID swatchTex = 0;
+  Core::TextureHandle swatchTex{};
 };
 
 struct StatusOverlayRequest {

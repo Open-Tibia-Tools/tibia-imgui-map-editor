@@ -14,6 +14,7 @@
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
 #include <cmath>
@@ -332,22 +333,22 @@ void PreviewOverlayTileRenderer::renderItem(
         std::max(1.0f, std::floor(part.left + part.width) - drawX);
     const float snappedH =
         std::max(1.0f, std::floor(part.top + part.height) - drawY);
-    const auto texId =
-        static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id()));
+    const Core::TextureHandle texHandle =
+        Core::TextureHandle::fromUint(tex.id());
     if (opts.clipToCoveredCells) {
       forEachCoveredCellClip(
           drawX, drawY, snappedW, snappedH, screenPos, tileSizePx, clipEps,
           true, opts.worldPos, *ctx.occlusionScratch,
           [&](float rx0, float ry0, float rx1, float ry1, float fu0, float fv0,
               float fu1, float fv1) {
-            ctx.drawList->AddImage(texId, ImVec2(rx0, ry0), ImVec2(rx1, ry1),
-                                   ImVec2(fu0, fv0), ImVec2(fu1, fv1),
-                                   opts.tintColor);
+            UI::addImageNearest(ctx.drawList, texHandle, ImVec2(rx0, ry0),
+                                ImVec2(rx1, ry1), ImVec2(fu0, fv0),
+                                ImVec2(fu1, fv1), opts.tintColor);
           });
     } else {
-      ctx.drawList->AddImage(texId, ImVec2(drawX, drawY),
-                             ImVec2(drawX + snappedW, drawY + snappedH),
-                             ImVec2(0, 0), ImVec2(1, 1), opts.tintColor);
+      UI::addImageNearest(ctx.drawList, texHandle, ImVec2(drawX, drawY),
+                          ImVec2(drawX + snappedW, drawY + snappedH),
+                          ImVec2(0, 0), ImVec2(1, 1), opts.tintColor);
     }
   }
 

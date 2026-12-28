@@ -44,13 +44,13 @@ void testRelativeLoadFromNestedWorkingDir() {
   relCache.loadAll("assets/png");
 
   auto optionalBorder = relCache.getIcon("optional_border");
-  require(optionalBorder.textureId != ImTextureID{},
+  require(optionalBorder.texture.isValid(),
           "Optional border icon should load via relative path from nested cwd");
   require(optionalBorder.width > 0 && optionalBorder.height > 0,
           "Optional border icon dimensions should be > 0");
 
   auto eraser = relCache.getIcon("eraser");
-  require(eraser.textureId != ImTextureID{},
+  require(eraser.texture.isValid(),
           "Eraser icon should load via relative path from nested cwd");
   require(eraser.width > 0 && eraser.height > 0,
           "Eraser icon dimensions should be > 0");
@@ -88,17 +88,17 @@ void testPNGIconCacheLoading() {
     cache.loadAll(assetsDir.string());
 
     auto eraserInfo = cache.getIcon("eraser");
-    require(eraserInfo.textureId != ImTextureID{},
+    require(eraserInfo.texture.isValid(),
             "Eraser icon texture should be loaded");
     require(eraserInfo.width > 0 && eraserInfo.height > 0,
             "Eraser icon dimensions should be > 0");
 
     auto pzInfo = cache.getIcon("protection_zone");
-    require(pzInfo.textureId != ImTextureID{},
+    require(pzInfo.texture.isValid(),
             "PZ icon texture should be loaded");
 
     auto npcSpawnInfo = cache.getIcon("place_npc_spawn");
-    require(npcSpawnInfo.textureId != ImTextureID{} &&
+    require(npcSpawnInfo.texture.isValid() &&
                 npcSpawnInfo.width == 32 && npcSpawnInfo.height == 32,
             "place_npc_spawn 32x32 icon texture should be loaded");
 

@@ -119,7 +119,7 @@ void SelectionOverlay::renderCursorBadge(
     ImDrawList *draw_list, const glm::vec2 &cursor_screen,
     const Domain::ICoordinateTransformer &camera, std::string_view text,
     uint32_t accent_color_argb, const char *icon_glyph,
-    ImTextureID swatch_tex) {
+    Core::TextureHandle swatch_tex) {
   gesture_overlay_.renderCursorBadge(draw_list, cursor_screen, camera, text,
                                      accent_color_argb, icon_glyph, swatch_tex);
 }
