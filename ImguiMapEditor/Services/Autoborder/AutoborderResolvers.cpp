@@ -60,6 +60,12 @@ hasOptionalBorderItems(const Domain::Tile &tile,
   if (!registry) {
     return false;
   }
+  if (const auto *ground = tile.getGround();
+      Brushes::GroundBrush::isStandaloneGroundBorder(*registry, ground) &&
+      registry->isOptionalBorderItem(
+          static_cast<uint16_t>(ground->getServerId()))) {
+    return true;
+  }
   for (const auto &item : tile.getItems()) {
     if (item && registry->isOptionalBorderItem(
                     static_cast<uint16_t>(item->getServerId()))) {
@@ -74,10 +80,22 @@ bool removeOptionalBorderItems(Domain::Tile &tile,
   if (!registry) {
     return false;
   }
-  return tile.removeItemsIf([registry](const Domain::Item *item) {
-           return item && registry->isOptionalBorderItem(
-                              static_cast<uint16_t>(item->getServerId()));
-         }) > 0;
+  bool removed = false;
+  if (const auto *ground = tile.getGround();
+      Brushes::GroundBrush::isStandaloneGroundBorder(*registry, ground) &&
+      registry->isOptionalBorderItem(
+          static_cast<uint16_t>(ground->getServerId()))) {
+    tile.removeGround();
+    tile.setGroundBrushId(Core::InvalidBrushId);
+    removed = true;
+  }
+  if (tile.removeItemsIf([registry](const Domain::Item *item) {
+        return item && registry->isOptionalBorderItem(
+                           static_cast<uint16_t>(item->getServerId()));
+      }) > 0) {
+    removed = true;
+  }
+  return removed;
 }
 
 class WallDecorationResolver final : public AutoborderResolver {
@@ -170,8 +188,12 @@ public:
         continue;
       }
       const bool hadOptionalFlag = srcTile->hasOptionalBorder();
+      const bool hasSolidGround =
+          registry ? Brushes::GroundBrush::hasEffectiveGround(*registry,
+                                                              *srcTile)
+                   : srcTile->hasGround();
       const bool hasOrphanItems =
-          !hadOptionalFlag && !srcTile->hasGround() &&
+          !hadOptionalFlag && !hasSolidGround &&
           hasOptionalBorderItems(*srcTile, registry);
       if (!hadOptionalFlag && !hasOrphanItems) {
         continue;
@@ -338,13 +360,25 @@ public:
 
       const auto *afterStructures = scratchMap.getTile(pos);
       const Brushes::GroundBrush *gb =
-          (afterStructures && afterStructures->hasGround())
+          (afterStructures &&
+           Brushes::GroundBrush::hasEffectiveGround(*registry, *afterStructures))
               ? Brushes::GroundBrush::resolveGroundBrush(*registry,
                                                          *afterStructures)
               : findNeighborGroundBrush(scratchMap, *registry, pos, false);
       if (gb) {
         rebuildGroundPreservingMetadata(scratchMap, sourceMap, pos, *gb,
                                         intent.context);
+      } else if (auto *mutTile = scratchMap.getTile(pos);
+                 mutTile &&
+                 Brushes::GroundBrush::isStandaloneGroundBorder(
+                     *registry, mutTile->getGround())) {
+        // Super-erasing the last adjacent ground tile leaves a standalone void
+        // border orphaned in ground_; clear it so the tile can be pruned.
+        mutTile->removeGround();
+        mutTile->setGroundBrushId(Core::InvalidBrushId);
+        mutTile->setOptionalBorder(false);
+        mutTile->setOptionalBorderBrushId(Core::InvalidBrushId);
+        mutTile->markDirty();
       }
 
       if (auto *after = scratchMap.getTile(pos);

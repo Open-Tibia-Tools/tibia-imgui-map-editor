@@ -30,6 +30,11 @@ public:
     uint16_t group = 0;
     EdgeType alignment = EdgeType::None;
     uint16_t groundEquivalent = 0;
+    // Deferred conflict tracking (RME PR #1188): XML registration runs before
+    // ItemType::isGround() is known, so shared non-ground overlays like Banuta
+    // corner 3189 in 7.60/8.00 receive different ground_equivalent values from
+    // two brushes; warn only in bindBorderMetadataToStore() for ground items.
+    uint16_t conflictingGroundEquivalent = 0;
     bool isOptional = false;
     uint32_t primaryTemplateId = 0;
   };
@@ -62,7 +67,7 @@ public:
       uint32_t borderId, uint16_t fallbackServerId,
       std::span<IBrush *const> candidates) const;
 
-  void bindGroundEquivalentIds(Domain::ItemDefinitionStore &store) const;
+  void bindBorderMetadataToStore(Domain::ItemDefinitionStore &store) const;
   void clear() noexcept;
 
 private:

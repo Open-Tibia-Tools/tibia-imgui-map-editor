@@ -242,12 +242,22 @@ void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
       } else {
         if (groundBaseId != 0) {
           setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
+        } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
+          tile.removeGround();
+          tile.setGroundBrushId(InvalidBrushId);
+          tile.markDirty();
         }
         pendingOverlayBorders.push_back(withId);
       }
       actionConsumed[*actionIdx] = 1;
-    } else if ((sc.isDeleteAll() || !sc.keepBorder()) && groundBaseId != 0) {
-      setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
+    } else if (sc.isDeleteAll() || !sc.keepBorder()) {
+      if (groundBaseId != 0) {
+        setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
+      } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
+        tile.removeGround();
+        tile.setGroundBrushId(InvalidBrushId);
+        tile.markDirty();
+      }
     }
   }
 

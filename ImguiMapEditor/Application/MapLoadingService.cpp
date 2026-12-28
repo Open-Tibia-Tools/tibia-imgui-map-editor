@@ -109,6 +109,18 @@ size_t reconstructOptionalBorderFlags(
     if (!tile || tile->hasOptionalBorder()) {
       return;
     }
+    // Check tile->getGround() as well as tile->getItems(): under P1-13 /
+    // single-ground server parity (see RME PR #1188), ground-group optional
+    // border items (e.g. 7.60-7.92 earth optional border 371..382) are stored
+    // directly in tile->ground_.
+    if (const auto *ground = tile->getGround();
+        ground && !ground->isInvalidOtbmItem() &&
+        registry.isOptionalBorderItem(
+            static_cast<uint16_t>(ground->getServerId()))) {
+      tile->setOptionalBorder(true);
+      ++reconstructed;
+      return;
+    }
     for (const auto &item : tile->getItems()) {
       if (item && registry.isOptionalBorderItem(
                       static_cast<uint16_t>(item->getServerId()))) {

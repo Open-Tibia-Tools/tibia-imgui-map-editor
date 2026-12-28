@@ -514,6 +514,8 @@ void testOtbmLoadTopOrderSortAndGroundChildSafety(const fs::path &dir) {
 
 } // namespace
 
+#include "OtbmRealData760BorderTests.h"
+
 int main() {
   try {
     TempDirGuard tmp("tme-otbm-tile-placement-tests");
@@ -524,6 +526,7 @@ int main() {
     testHouseCoordsAndUnknownItemsV1V2(tmp.path, store);
     testZonesFlagsEmptyTileAndNonV4Ground(tmp.path, store);
     testOtbmLoadTopOrderSortAndGroundChildSafety(tmp.path);
+    testRealData760GroundBordersOptionA(tmp.path);
     std::cout << "OtbmTilePlacementTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

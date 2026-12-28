@@ -48,8 +48,65 @@ uint16_t GroundBrush::resolveBorderBaseGroundId(const BrushRegistry &registry,
       registry, static_cast<uint16_t>(item->getServerId()), item->getType());
 }
 
+bool GroundBrush::isStandaloneGroundBorder(const BrushRegistry &registry,
+                                           const Domain::Item *item) {
+  // Under P1-13 / single-ground server parity, standalone ground-group void
+  // and optional borders (e.g. dark wooden floor 3140..3151, 7.60 earth
+  // optional 371..382) are stored in tile.ground_. Distinguish them from real
+  // solid ground tiles (and ground_equivalent borders with baseId != 0) so
+  // auto-bordering, erasing, and neighbor checks treat them as cleanable void
+  // borders rather than blocking unbrushed ground.
+  if (!item || item->isInvalidOtbmItem()) {
+    return false;
+  }
+  const uint16_t sid = Helpers::tryGetServerId16(item);
+  if (sid == 0) {
+    return false;
+  }
+  const Domain::ItemType *type = item->getType();
+  if (!type && registry.getClientDataService()) {
+    type = registry.getClientDataService()->getItemTypeByServerId(sid);
+  }
+  if (type && !type->isGround()) {
+    return false;
+  }
+  if (resolveBorderBaseGroundId(registry, sid, type) != 0) {
+    return false;
+  }
+  // Require direct <borderitem> metadata (not merely a <replace_item with=.../>
+  // output or chance="0" ground variant such as sand dune 8317) and ground-border
+  // ownership so standalone void/optional borders never match real unbrushed
+  // grounds or explicit BorderBrush/CarpetBrush items.
+  const auto *meta = registry.getBorderItemMetadata(sid);
+  if (!meta || meta->groundEquivalent != 0 ||
+      !Helpers::isItemGroundBorder(item, registry)) {
+    return false;
+  }
+  for (const auto *brush : registry.getRegisteredBrushesForItem(sid)) {
+    if (const auto *gb = asBrush<GroundBrush>(brush)) {
+      if (std::ranges::any_of(gb->getGroundItems(), [sid](const auto &entry) {
+            return entry.first == sid;
+          })) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool GroundBrush::hasEffectiveGround(const BrushRegistry &registry,
+                                     const Domain::Tile &tile) {
+  return tile.hasGround() &&
+         !isStandaloneGroundBorder(registry, tile.getGround());
+}
+
 const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry,
                                                    const Domain::Tile &tile) {
+  const auto *ground = tile.getGround();
+  if (isStandaloneGroundBorder(registry, ground)) {
+    return nullptr;
+  }
+
   if (tile.getGroundBrushId() != InvalidBrushId) {
     if (const auto *brush = asBrush<GroundBrush>(
             registry.getBrushById(tile.getGroundBrushId()))) {
@@ -57,7 +114,6 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
     }
   }
 
-  const auto *ground = tile.getGround();
   if (!ground) {
     return nullptr;
   }
@@ -226,7 +282,7 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
                               const DrawContext *ctx) const {
   auto *tile = map.getTile(pos);
 
-  if (!tile || !tile->hasGround()) {
+  if (!tile || !hasEffectiveGround(registry_, *tile)) {
     bool canBuildOuterZilch = false;
     for (int dy = -1; dy <= 1; ++dy) {
       for (int dx = -1; dx <= 1; ++dx) {
@@ -252,6 +308,11 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
         if (tile->hasOptionalBorder()) {
           tile->setOptionalBorder(false);
           tile->setOptionalBorderBrushId(InvalidBrushId);
+          changed = true;
+        }
+        if (isStandaloneGroundBorder(registry_, tile->getGround())) {
+          tile->removeGround();
+          tile->setGroundBrushId(InvalidBrushId);
           changed = true;
         }
         if (tile->removeItemsIf([this](const Domain::Item *item) {

@@ -231,7 +231,7 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
   pendingPlaceholders_ = reader.takePendingPlaceholders();
   loaded_ = report.ok;
   if (loaded_ && clientData_) {
-    brushRegistry_.bindGroundEquivalentIds(
+    brushRegistry_.bindBorderMetadataToStore(
         clientData_->getMutableItemDefinitionStore());
     logDoodadDataDiagnostics(brushRegistry_, *clientData_);
   }

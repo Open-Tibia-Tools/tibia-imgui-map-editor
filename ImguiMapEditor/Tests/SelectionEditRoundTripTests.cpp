@@ -525,6 +525,122 @@ void testClipboardRawGroundAndBrushIdTransfer() {
           "Redo clipboard RAW paste must restore RAW InvalidBrushId and creature/spawn brush IDs");
 }
 
+void testRandomizeSelectionPreservesGroundEquivalentAndVoidBorders() {
+  using namespace MapEditor::AppLogic;
+  using namespace MapEditor::Brushes;
+  using MapEditor::Domain::ItemDefinition;
+  using MapEditor::Domain::ItemGroup;
+  using MapEditor::Services::Selection::SelectionActions;
+
+  MapEditor::Services::ClientDataService cd;
+  std::vector<ItemDefinition> defs;
+  auto addGround = [&](uint16_t sid) {
+    ItemDefinition d;
+    d.server_id = sid;
+    d.client_id = sid;
+    d.group = ItemGroup::Ground;
+    defs.push_back(std::move(d));
+  };
+  addGround(3152); // Banuta variant 1
+  addGround(3153); // Banuta variant 2
+  addGround(3154); // Banuta variant 3
+  addGround(3160); // Banuta ground_equivalent border -> 3152
+  addGround(3139); // Dark wooden floor base
+  addGround(3140); // Dark wooden floor standalone void border (N)
+  addGround(3141); // Dark wooden floor standalone void border (S)
+  cd.getMutableItemDefinitionStore().setItems(std::move(defs));
+
+  auto map = std::make_unique<ChunkedMap>();
+  map->createNew(32, 32, 760);
+  EditorSession session(std::make_unique<MapInstance>(std::move(map)), 1, &cd);
+  BrushSystem bs;
+  auto &reg = bs.getRegistry();
+  reg.setClientDataService(&cd);
+
+  auto banuta = std::make_unique<GroundBrush>("banuta floor", 3152, reg);
+  banuta->addGroundItem(3152, 10);
+  banuta->addGroundItem(3153, 10);
+  banuta->addGroundItem(3154, 10);
+  BorderBlock geBlk;
+  geBlk.setTemplateId(23);
+  geBlk.setGroundEquivalent(3152);
+  geBlk.addItem(EdgeType::N, 3160, 1);
+  reg.registerBorderTemplate(23, geBlk);
+  banuta->addBorderRule({.block = geBlk, .outer = false});
+  reg.addBrush(std::move(banuta));
+
+  auto darkWood = std::make_unique<GroundBrush>("dark wooden floor", 3139, reg);
+  darkWood->addGroundItem(3139, 10);
+  BorderBlock voidBlk;
+  voidBlk.setTemplateId(22);
+  voidBlk.addItem(EdgeType::N, 3140, 1);
+  voidBlk.addItem(EdgeType::S, 3141, 1);
+  reg.registerBorderTemplate(22, voidBlk);
+  darkWood->addBorderRule({.block = voidBlk, .outer = true, .targetNone = true});
+  reg.addBrush(std::move(darkWood));
+  reg.bindBorderMetadataToStore(cd.getMutableItemDefinitionStore());
+  session.setBrushSystem(&bs);
+
+  auto makeGround = [&](uint16_t sid) {
+    auto it = std::make_unique<Item>(sid);
+    if (const auto *t = cd.getItemTypeByServerId(sid)) {
+      it->setType(t);
+      it->setClientId(t->client_id);
+    }
+    return it;
+  };
+
+  auto *m = session.getMap();
+  auto &sel = session.getSelectionService();
+  auto &hist = session.getHistoryManager();
+
+  const Position pBorder{10, 10, 7};
+  const Position pVoid{11, 10, 7};
+  m->getOrCreateTile(pBorder)->setGround(makeGround(3160));
+  m->getOrCreateTile(pVoid)->setGround(makeGround(3140));
+  sel.selectGround(m, pBorder);
+  sel.selectGround(m, pVoid);
+
+  // Only ground_equivalent (3160) and standalone void border (3140) selected -> 0 mutations.
+  require(SelectionActions::randomizeSelection(session, session, &bs) == 0u,
+          "randomizeSelection must not overwrite ground_equivalent or standalone void borders");
+  require(m->getTile(pBorder)->getGround()->getServerId() == 3160u &&
+              m->getTile(pVoid)->getGround()->getServerId() == 3140u,
+          "Border tiles must keep their exact server IDs");
+
+  // Add base Banuta ground tiles: base tiles randomize while 3160 and 3140 stay untouched.
+  for (int x = 12; x <= 19; ++x) {
+    const Position p{x, 10, 7};
+    m->getOrCreateTile(p)->setGround(makeGround(3152));
+    sel.selectGround(m, p);
+  }
+  const size_t randomized = SelectionActions::randomizeSelection(session, session, &bs);
+  require(randomized > 0u, "Base Banuta tiles must still randomize");
+  require(m->getTile(pBorder)->getGround()->getServerId() == 3160u &&
+              m->getTile(pVoid)->getGround()->getServerId() == 3140u,
+          "Mixed randomizeSelection must preserve 3160 and 3140 while randomizing base tiles");
+
+  // Undo & redo must restore/reapply randomized base tiles while keeping 3160/3140 intact.
+  const auto *itemStore = &cd.getItemDefinitionStore();
+  require(!hist.undo(m, itemStore, &sel).empty(), "Undo randomizeSelection failed");
+  for (int x = 12; x <= 19; ++x) {
+    require(m->getTile({x, 10, 7})->getGround()->getServerId() == 3152u,
+            "Undo randomizeSelection must restore base tiles to 3152");
+  }
+  require(!hist.redo(m, itemStore, &sel).empty(), "Redo randomizeSelection failed");
+  require(m->getTile(pBorder)->getGround()->getServerId() == 3160u &&
+              m->getTile(pVoid)->getGround()->getServerId() == 3140u,
+          "Redo randomizeSelection must keep 3160 and 3140 untouched");
+
+  // SelectionActions::borderizeTiles must also re-borderize a standalone void border in ground_.
+  m->getOrCreateTile({20, 20, 7})->setGround(makeGround(3139));
+  m->getOrCreateTile({20, 19, 7})->setGround(makeGround(3140)); // wrong edge (N instead of S)
+  const std::array<Position, 1> bpos{{{20, 19, 7}}};
+  SelectionActions::borderizeTiles(*m, bs, bpos);
+  require(m->getTile({20, 19, 7})->getGround()->getServerId() == 3141u,
+          "borderizeTiles must heal wrong-edge standalone void border stored in ground_");
+}
+
 } // namespace
 
 #include "SelectionMetadataTransferTests.h"
@@ -541,6 +657,7 @@ int main() {
     testTileFlagsAndZoneIdsTransfer();
     testBorderSelectionIsolationAndDragParity();
     testClipboardRawGroundAndBrushIdTransfer();
+    testRandomizeSelectionPreservesGroundEquivalentAndVoidBorders();
     std::cout << "SelectionEditRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

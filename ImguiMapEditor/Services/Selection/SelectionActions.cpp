@@ -299,7 +299,9 @@ size_t borderizeTilesImpl(
       const ::MapEditor::Brushes::GroundBrush *ground_brush =
           tile ? ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry, *tile)
                : nullptr;
-      if (!ground_brush && (!tile || !tile->hasGround())) {
+      if (!ground_brush &&
+          (!tile ||
+           !::MapEditor::Brushes::GroundBrush::hasEffectiveGround(registry, *tile))) {
         ground_brush = findNeighborGroundBrush(map, registry, pos);
       }
       if (ground_brush) {
@@ -507,6 +509,13 @@ size_t SelectionActions::randomizeSelection(
     }
     const Domain::Tile *tile = map->getTile(pos);
     if (!tile || !tile->hasGround()) {
+      continue;
+    }
+    // Preserve ground-equivalent border variants (e.g. Banuta floor edges in
+    // 7.60-8.00) stored directly in tile->ground_ — matching RME PR #1188 and
+    // MapBorderizeService::randomizeMap().
+    if (::MapEditor::Brushes::GroundBrush::resolveBorderBaseGroundId(
+            registry, tile->getGround()) != 0) {
       continue;
     }
     const auto *gb = ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry, *tile);

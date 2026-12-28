@@ -382,7 +382,8 @@ std::vector<GroundBorderCluster> collectNeighborBorderClusters(
     }
     neighbors[i].brush = GroundBrush::resolveGroundBrush(registry, *neighborTile);
     neighbors[i].blocksBorder =
-        neighborTile->hasGround() && !neighbors[i].brush;
+        GroundBrush::hasEffectiveGround(registry, *neighborTile) &&
+        !neighbors[i].brush;
   }
 
   std::vector<GroundBorderCluster> clusters;
@@ -528,7 +529,25 @@ void emitBorderClusterItems(BrushRegistry &registry, Domain::Tile &tile,
     borderCtx.clientData = registry.getClientDataService();
     borderCtx.brushRegistry = &registry;
     borderCtx.ownerBrushId = registry.getBrushId(ownerBrush);
-    tile.addBorderItem(Types::createTypedItem(borderCtx, itemId));
+    auto borderItem = Types::createTypedItem(borderCtx, itemId);
+    const auto *borderType = borderItem ? borderItem->getType() : nullptr;
+
+    // P1-13 / single-ground server parity: standalone ground-group void and
+    // optional borders (e.g. dark wooden floor 3140..3151, 7.60 earth optional
+    // 371..382) live in tile.ground_ on all reference servers and after OTBM
+    // reload. Emit them directly into tile.ground_ on empty tiles (leaving
+    // groundBrushId unset) and skip lower-z-order ground-border duplicates
+    // since clusters are emitted highest-z-order first via rbegin().
+    if (!tile.hasGround() && borderType && borderType->isGround()) {
+      tile.setGround(std::move(borderItem));
+      tile.setGroundBrushId(InvalidBrushId);
+    } else if (borderType && borderType->isGround() &&
+               GroundBrush::isStandaloneGroundBorder(registry,
+                                                     tile.getGround())) {
+      return true;
+    } else {
+      tile.addBorderItem(std::move(borderItem));
+    }
     if (emittedCount < emittedIds.size()) {
       emittedIds[emittedCount++] = itemId;
     }
@@ -589,7 +608,8 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
   const auto *expCfg = ctx ? ctx->experimentalConfig : nullptr;
   const auto pos = tile.getPosition();
   const auto *borderBrush = GroundBrush::resolveGroundBrush(registry_, tile);
-  const bool unbrushedGround = tile.hasGround() && !borderBrush;
+  const bool unbrushedGround =
+      GroundBrush::hasEffectiveGround(registry_, tile) && !borderBrush;
   const bool mergeBorderBrush =
       !ctx || !ctx->brushSettings ||
       ctx->brushSettings->getBorderBrushMergeWithGround();
@@ -598,7 +618,13 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
       mergeBorderBrush ? collectBorderBrushState(tile, registry_)
                        : BorderBrushBitList{};
 
-  // Clean stale borders before unbrushedGround early return.
+  // Clean stale borders before unbrushedGround early return, including any
+  // standalone ground-typed void/optional border stored in tile.ground_.
+  if (GroundBrush::isStandaloneGroundBorder(registry_, tile.getGround())) {
+    tile.removeGround();
+    tile.setGroundBrushId(InvalidBrushId);
+    tile.markDirty();
+  }
   tile.removeItemsIf([this, mergeBorderBrush](const Domain::Item *item) {
     if (Helpers::isItemGroundBorder(item, registry_)) {
       return true;
@@ -614,7 +640,7 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
   }
 
   if (!tile.hasOptionalBorder() && ctx && ctx->autoApplyOptionalBorder &&
-      tile.hasGround() &&
+      GroundBrush::hasEffectiveGround(registry_, tile) &&
       (!borderBrush || !borderBrush->hasOptionalBorderRule()) &&
       OptionalBorderBrush::canApplyToTile(registry_, map, pos, false)) {
     tile.setOptionalBorder(true);

@@ -18,6 +18,20 @@ void ItemDefinitionStore::clear() {
   max_client_id_ = 0;
 }
 
+void ItemDefinitionStore::clearBorderBindings() {
+  for (auto &item : items_) {
+    item.border_base_ground_id = 0;
+    item.is_registered_border = false;
+  }
+}
+
+void ItemDefinitionStore::setRegisteredBorder(uint32_t server_id,
+                                              bool registered) {
+  if (ItemType *type = getItemTypeByServerId(server_id)) {
+    type->is_registered_border = registered;
+  }
+}
+
 void ItemDefinitionStore::setBorderBaseGroundId(uint32_t server_id,
                                                 uint16_t base_ground_id) {
   ItemType *type = getItemTypeByServerId(server_id);

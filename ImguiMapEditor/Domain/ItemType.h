@@ -293,6 +293,13 @@ public:
   // Base ground server ID for ground-equivalent border items
   uint16_t border_base_ground_id = 0;
 
+  // Editor-only XML border membership (from borders.xml / grounds.xml).
+  // Kept separate from client ItemFlag::Border (AlwaysOnBottom && topOrder==1)
+  // because real 7.40-13.30 Tibia.dat/items.otb assets never mark ITEM_GROUP_GROUND
+  // borders with client isBorder(), while hundreds of non-ground borders
+  // intentionally carry topOrder 0 or 2 that rendering/floor-visibility rely on.
+  bool is_registered_border = false;
+
   // Track if XML was merged
   bool xml_loaded = false;
   bool locked_door = false;
@@ -441,6 +448,9 @@ public:
   bool allowDistRead() const { return hasFlag(ItemFlag::AllowDistRead); }
   bool isBorder() const {
     return hasFlag(ItemFlag::AlwaysOnBottom) && always_on_top_order == 1;
+  }
+  [[nodiscard]] bool isRegisteredBorder() const noexcept {
+    return is_registered_border;
   }
   bool isBlockingGround() const {
     return hasFlag(ItemFlag::Unpassable) &&

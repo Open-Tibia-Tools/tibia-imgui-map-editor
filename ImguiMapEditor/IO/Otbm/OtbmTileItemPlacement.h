@@ -25,18 +25,21 @@ enum class OtbmTileItemAction : uint8_t {
 /**
  * Decides how a deserialized OTBM item should be placed onto a tile.
  *
- * Parity contracts:
- * - First ground (`!tile_has_ground`) is placed in `tile.ground_` even if
- *   `tile_has_items == true` (matching all 7 servers), except standalone void
- *   ground-typed borders (`ChildNode` with `is_border && border_base_ground_id == 0`).
- * - Legacy equivalent-border healing (`base + border` or equivalent border)
- *   replaces plain ground silently via `PlaceAsGround`.
+ * Parity contracts (P1-13 / RME PR #1188):
+ * - First ground (`!tile_has_ground`) is ALWAYS placed in `tile.ground_` even
+ *   when `tile_has_items == true` or when the item is a standalone void/optional
+ *   ground-typed border (`border_base_ground_id == 0`, e.g. dark wooden floor
+ *   3140..3151, 7.60 earth optional 371..382), matching all reference servers.
+ * - Legacy equivalent-border healing (`base + border` or multiple equivalent
+ *   border children) replaces plain valid ground silently via `PlaceAsGround`
+ *   when `is_border` is true (via client flag or XML `is_registered_border`).
  * - Any other 2nd ground item (`is_ground_tile && tile_has_ground`) NEVER enters
  *   `tile.items_`:
  *   - Canary (`last_ground_wins_always == true`): `ReplaceGround`.
  *   - TFS (`last_ground_wins_always == false`): `DropDuplicateGround` on
  *     `HOUSETILE`, after non-ground items (`tile_has_items`), or when existing
- *     ground is complex/invalid; otherwise `ReplaceGround` (consecutive plain grounds).
+ *     ground is invalid; otherwise `ReplaceGround` (consecutive grounds replace
+ *     even a complex `G1` while `tile == nullptr` on TFS).
  */
 [[nodiscard]] constexpr OtbmTileItemAction DecideOtbmTileItemPlacement(
     OtbmItemSlot slot,

@@ -105,6 +105,11 @@ public:
 
   static const GroundBrush *resolveGroundBrush(const BrushRegistry &registry,
                                                 const Domain::Tile &tile);
+  [[nodiscard]] static bool
+  isStandaloneGroundBorder(const BrushRegistry &registry,
+                           const Domain::Item *item);
+  [[nodiscard]] static bool hasEffectiveGround(const BrushRegistry &registry,
+                                               const Domain::Tile &tile);
   static uint16_t resolveBorderBaseGroundId(const BrushRegistry &registry,
                                             uint16_t itemId,
                                             const Domain::ItemType *type = nullptr);

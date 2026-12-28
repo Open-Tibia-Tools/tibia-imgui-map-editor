@@ -200,11 +200,17 @@ bool OptionalBorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   const size_t itemsBefore = tile->getItemCount();
+  const uint32_t groundBefore =
+      tile->hasGround() ? tile->getGround()->getServerId() : 0u;
   const bool changed = applyToTile(*tile, ctx.ownerBrushId);
   neighborOpt->rebuildTile(map, pos, ctx);
   const auto *afterTile = map.getTile(pos);
-  const bool mutated =
-      changed || !afterTile || afterTile->getItemCount() != itemsBefore;
+  const uint32_t groundAfter =
+      (afterTile && afterTile->hasGround()) ? afterTile->getGround()->getServerId()
+                                            : 0u;
+  const bool mutated = changed || !afterTile ||
+                       afterTile->getItemCount() != itemsBefore ||
+                       groundAfter != groundBefore;
   if (mutated) {
     map.markChanged();
   }
@@ -223,6 +229,8 @@ bool OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   const auto *registry = ctx.brushRegistry ? ctx.brushRegistry : registry_;
   const auto pos = tile->getPosition();
   const size_t itemsBefore = tile->getItemCount();
+  const uint32_t groundBefore =
+      tile->hasGround() ? tile->getGround()->getServerId() : 0u;
   bool changed = removeFromTile(*tile);
 
   if (registry) {
@@ -233,11 +241,22 @@ bool OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                    GroundBrush::resolveGroundBrush(*registry, *tile)) {
       ownBrush->rebuildTile(map, pos, ctx.rng, &ctx);
     } else {
+      if (const auto *ground = tile->getGround();
+          GroundBrush::isStandaloneGroundBorder(*registry, ground) &&
+          registry->isOptionalBorderItem(
+              static_cast<uint16_t>(ground->getServerId()))) {
+        tile->removeGround();
+        tile->setGroundBrushId(InvalidBrushId);
+        changed = true;
+      }
       if (tile->removeItemsIf([registry](const Domain::Item *item) {
             return item && registry->isOptionalBorderItem(
                                static_cast<uint16_t>(item->getServerId()));
           }) > 0) {
         changed = true;
+      }
+      if (changed) {
+        tile->markDirty();
       }
       if (!tile->hasGround() && Domain::canPruneEmptyTile(map, *tile)) {
         map.removeTile(pos);
@@ -247,7 +266,11 @@ bool OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   const auto *afterTile = map.getTile(pos);
-  if (!afterTile || afterTile->getItemCount() != itemsBefore) {
+  const uint32_t groundAfter =
+      (afterTile && afterTile->hasGround()) ? afterTile->getGround()->getServerId()
+                                            : 0u;
+  if (!afterTile || afterTile->getItemCount() != itemsBefore ||
+      groundAfter != groundBefore) {
     changed = true;
   }
   if (changed) {

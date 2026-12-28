@@ -950,7 +950,7 @@ add_tme_test(MapParityValidatorUiTests Tests/MapParityValidatorUiTests.cpp LABEL
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
 add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
-add_tme_test(OtbmTilePlacementTests Tests/OtbmTilePlacementTests.cpp LABELS core io)
+add_tme_test(OtbmTilePlacementTests Tests/OtbmTilePlacementTests.cpp SOURCE_DIR_MACRO OTBM_TILE_PLACEMENT_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(OtbmParityRegressionTests Tests/OtbmParityRegressionTests.cpp LABELS core io services)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
 add_tme_test(SpriteAlphaMaskCacheTests Tests/SpriteAlphaMaskCacheTests.cpp LABELS core rendering)

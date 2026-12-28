@@ -37,6 +37,15 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
       has_ground ? ground->getType() : nullptr;
   const Domain::ItemType *item_type = item->getType();
 
+  // Check both client OTB/DAT isBorder() and XML-bound isRegisteredBorder():
+  // on real 7.40-13.30 Tibia.dat/items.otb assets, ITEM_GROUP_GROUND borders
+  // (e.g. earth 364, sand, banuta) never carry client AlwaysOnBottom+topOrder=1.
+  // Without isRegisteredBorder(), legacy base+border (101+364) healing is dead
+  // on real clients, spamming ReplaceGround warnings on plain tiles and
+  // silently dropping border 364 on HOUSETILE or propped tiles under TFS.
+  const bool is_border_item =
+      item_type && (item_type->isBorder() || item_type->isRegisteredBorder());
+
   const OtbmTileItemAction action = DecideOtbmTileItemPlacement(
       slot, has_ground, tile.getItemCount() > 0,
       has_ground && ground->isComplex(), ground_invalid,
@@ -44,7 +53,7 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
       (has_ground && !ground_invalid && ground_type)
           ? ground_type->border_base_ground_id
           : 0u,
-      item_type && item_type->isGround(), item_type && item_type->isBorder(),
+      item_type && item_type->isGround(), is_border_item,
       item_type ? item_type->border_base_ground_id : 0u,
       last_ground_wins_always, tile.getHouseId() > 0u);
 
