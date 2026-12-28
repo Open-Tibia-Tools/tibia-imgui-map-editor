@@ -13,6 +13,7 @@
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/CanvasToolTypes.h"
+#include "Core/KeyCodes.h"
 #include "Domain/House.h"
 #include "Domain/ItemType.h"
 #include "Domain/MapBrushSessionState.h"
@@ -26,8 +27,6 @@
 #include "Services/ViewSettings.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Windows/IngameBoxWindow.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <memory>
 #include <utility>
 
@@ -151,24 +150,24 @@ inline void runAll() {
   const int var0 = ctrl.getBrushVariation();
   const bool zonesBefore = viewSettings.show_zones;
 
-  hkCtrl.processKey(GLFW_KEY_X, 0, true, false);
+  hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
   check(ctrl.getBrushVariation() == var0 + 1 &&
             tile->getItem(0)->getServerId() == 1650,
         "X in Paint mode with Doodad must advance brush variation without rotating selected chair");
 
-  hkCtrl.processKey(GLFW_KEY_Z, 0, true, false);
+  hkCtrl.processKey(KeyCode::Z, KeyMod::None, true, false);
   check(ctrl.getBrushVariation() == var0 &&
             tile->getItem(0)->getServerId() == 1650,
         "Z in Paint mode with Doodad must rewind brush variation without rotating selected chair");
 
   const auto seedBefore = session->getPreviewService().getCurrentSeed();
-  hkCtrl.processKey(GLFW_KEY_X, GLFW_MOD_SHIFT, true, false);
+  hkCtrl.processKey(KeyCode::X, KeyMod::Shift, true, false);
   check(ctrl.getBrushVariation() == (var0 + 1) % 4 &&
             session->getPreviewService().getCurrentSeed() == seedBefore &&
             tile->getItem(0)->getServerId() == 1650,
         "Shift+X with Doodad must cycle variant in-place without rotating selected chair");
 
-  hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true, false);
+  hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true, false);
   check(ctrl.getBrushVariation() == var0 &&
             session->getPreviewService().getCurrentSeed() == seedBefore &&
             viewSettings.show_zones == zonesBefore &&
@@ -179,13 +178,13 @@ inline void runAll() {
   modeCoord.setBaseTool(CanvasBaseTool::Select);
   check(!ctrl.hasBrush() && !session->getSelectionService().isEmpty(),
         "Precondition: Select mode with selected chair");
-  hkCtrl.processKey(GLFW_KEY_X, 0, true, false);
+  hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
   check(tile->getItem(0)->getServerId() == 1651,
         "X in Select mode must rotate selected chair clockwise");
-  hkCtrl.processKey(GLFW_KEY_Z, 0, true, false);
+  hkCtrl.processKey(KeyCode::Z, KeyMod::None, true, false);
   check(tile->getItem(0)->getServerId() == 1650,
         "Z in Select mode must rotate selected chair counter-clockwise");
-  hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true, false);
+  hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true, false);
   check(viewSettings.show_zones == !zonesBefore,
         "Shift+Z in Select mode must toggle show_zones");
   viewSettings.show_zones = zonesBefore;
@@ -250,13 +249,13 @@ inline void runAll() {
   session->getSelectionService().clear();
   session->getSelectionService().selectItem(map, chairPos, 0);
   const bool zonesBeforeBucket = viewSettings.show_zones;
-  hkCtrl.processKey(GLFW_KEY_X, 0, true, false);
+  hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
   check(tile->getItem(0)->getServerId() == 1651,
         "X in Bucket mode must rotate selected chair CW");
-  hkCtrl.processKey(GLFW_KEY_Z, 0, true, false);
+  hkCtrl.processKey(KeyCode::Z, KeyMod::None, true, false);
   check(tile->getItem(0)->getServerId() == 1650,
         "Z in Bucket mode must rotate selected chair CCW");
-  hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true, false);
+  hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true, false);
   check(viewSettings.show_zones == !zonesBeforeBucket,
         "Shift+Z in Bucket mode must toggle show_zones");
   viewSettings.show_zones = zonesBeforeBucket;
@@ -273,10 +272,10 @@ inline void runAll() {
                               static_cast<IBrush *>(wallBrush)}) {
     modeCoord.activateBrush(nonVarBrush, BrushActivationReason::UserPick);
     session->getSelectionService().selectItem(map, chairPos, 0);
-    hkCtrl.processKey(GLFW_KEY_X, 0, true, false);
+    hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
     check(tile->getItem(0)->getServerId() == 1651,
           "X on non-variable Paint brush with selection must fall through to rotate CW");
-    hkCtrl.processKey(GLFW_KEY_Z, 0, true, false);
+    hkCtrl.processKey(KeyCode::Z, KeyMod::None, true, false);
     check(tile->getItem(0)->getServerId() == 1650,
           "Z on non-variable Paint brush with selection must fall through to rotate CCW");
   }

@@ -1,7 +1,5 @@
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-
 #include "Application/EditorSession.h"
+#include "Core/KeyCodes.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
@@ -60,22 +58,22 @@ void testSizeHotkeysAndToml(const fs::path &dataRoot) {
     require(defaults.findByAction(action) != nullptr,
             std::string("Missing default hotkey binding: ") + action);
   }
-  require(defaults.findByKey(GLFW_KEY_RIGHT_BRACKET, 0)->action_id ==
+  require(defaults.findByKey(Core::KeyCode::RightBracket, Core::KeyMod::None)->action_id ==
               Domain::Actions::BRUSH_SIZE_INC,
           "']' must bind BRUSH_SIZE_INC");
-  require(defaults.findByKey(GLFW_KEY_LEFT_BRACKET, 0)->action_id ==
+  require(defaults.findByKey(Core::KeyCode::LeftBracket, Core::KeyMod::None)->action_id ==
               Domain::Actions::BRUSH_SIZE_DEC,
           "'[' must bind BRUSH_SIZE_DEC");
-  require(defaults.findByKey(GLFW_KEY_EQUAL, 0)->action_id ==
+  require(defaults.findByKey(Core::KeyCode::Equal, Core::KeyMod::None)->action_id ==
               Domain::Actions::BRUSH_SIZE_INC_ALT,
           "'+'/'=' must bind BRUSH_SIZE_INC_ALT");
-  require(defaults.findByKey(GLFW_KEY_MINUS, 0)->action_id ==
+  require(defaults.findByKey(Core::KeyCode::Minus, Core::KeyMod::None)->action_id ==
               Domain::Actions::BRUSH_SIZE_DEC_ALT,
           "'-' must bind BRUSH_SIZE_DEC_ALT");
-  require(defaults.findByKey(GLFW_KEY_EQUAL, GLFW_MOD_CONTROL)->action_id ==
+  require(defaults.findByKey(Core::KeyCode::Equal, Core::KeyMod::Control)->action_id ==
               Domain::Actions::ZOOM_IN,
           "Ctrl+= must remain ZOOM_IN");
-  require(defaults.findByKey(GLFW_KEY_MINUS, GLFW_MOD_CONTROL)->action_id ==
+  require(defaults.findByKey(Core::KeyCode::Minus, Core::KeyMod::Control)->action_id ==
               Domain::Actions::ZOOM_OUT,
           "Ctrl+- must remain ZOOM_OUT");
 

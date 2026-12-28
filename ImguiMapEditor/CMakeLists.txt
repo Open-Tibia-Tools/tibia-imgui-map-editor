@@ -61,6 +61,7 @@ find_package(fmt REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(LibLZMA REQUIRED)
 find_package(Stb REQUIRED)
+find_package(magic_enum CONFIG REQUIRED)
 
 # nativefiledialog-extended: Try vcpkg first, fallback to local ext/ for Conan
 find_package(nfd CONFIG QUIET)
@@ -563,6 +564,7 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/MapFormatOptionsWidget.cpp
     UI/Widgets/HighlightPreferencesSection.cpp
+    UI/Widgets/HotkeyEditorModal.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -849,6 +851,7 @@ target_link_libraries(TibiaMapEditorEngine PUBLIC
     fmt::fmt
     ZLIB::ZLIB
     LibLZMA::LibLZMA
+    magic_enum::magic_enum
 )
 
 if(WIN32)
@@ -949,6 +952,7 @@ endfunction()
 
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(BrushCoreTests Tests/BrushCoreTests.cpp SOURCE_DIR_MACRO BRUSH_CORE_TESTS_SOURCE_DIR LABELS brush)
+add_tme_test(KeyCodeAndHotkeyTomlTests Tests/KeyCodeAndHotkeyTomlTests.cpp SOURCE_DIR_MACRO KEYCODE_HOTKEY_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)

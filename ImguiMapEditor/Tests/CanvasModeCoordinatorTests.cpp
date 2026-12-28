@@ -9,6 +9,7 @@
 #include "Controllers/MapInputController.h"
 #include "Core/BrushModeKey.h"
 #include "Core/CanvasToolTypes.h"
+#include "Core/KeyCodes.h"
 #include "Domain/CopyBuffer.h"
 #include "Domain/ItemType.h"
 #include "Domain/SelectionSettings.h"
@@ -19,8 +20,6 @@
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapPanelInput.h"
 #include <imgui.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -335,7 +334,7 @@ void testMagicWandSpaceAndPaintToSelectTransitions() {
   check(!h.coord.isMagicWandToggled() && h.ctrl.isSelectMode(),
         "setBaseTool(Select) must exit toggled Magic Wand");
 
-  // 6) End-to-end HotkeyController::processKey(GLFW_KEY_SPACE) with ImGui NavVisible=true
+  // 6) End-to-end HotkeyController::processKey(KeyCode::Space) with ImGui NavVisible=true
   //    must still exit toggled Magic Wand back to the active Paint brush.
   {
     TestHarness::ScopedHeadlessImGui imgui;
@@ -347,7 +346,7 @@ void testMagicWandSpaceAndPaintToSelectTransitions() {
     h.coord.activateBrush(h.chair, BrushActivationReason::UserPick);
     h.coord.toggleMagicWand();
     check(h.coord.isMagicWandToggled(), "Magic Wand toggled ON for NavVisible Space test");
-    h.hotkeys.processKey(GLFW_KEY_SPACE, 0, true, false);
+    h.hotkeys.processKey(KeyCode::Space, KeyMod::None, true, false);
     check(!h.coord.isMagicWandToggled() && h.ctrl.isPaintMode() &&
               h.ctrl.getActivePaintBrush() == h.chair,
           "HotkeyController Space with NavVisible=true must exit toggled Magic Wand to Paint brush");

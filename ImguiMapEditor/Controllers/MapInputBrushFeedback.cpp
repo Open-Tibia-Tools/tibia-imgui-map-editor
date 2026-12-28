@@ -7,6 +7,7 @@
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/HouseExitBrush.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/KeyCodes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
 #include "Domain/ICoordinateTransformer.h"
@@ -18,8 +19,6 @@
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <format>
 #include <optional>
 #include <span>
@@ -47,7 +46,7 @@ bool brushOwnsDirtyNotification(const Brushes::BrushController *brush_ctrl) {
 bool MapInputController::applySingleBrushClick(
     const Domain::Position &pos, int mods, Core::IMapDocumentView *document) {
   const auto modifiers = static_cast<uint32_t>(mods);
-  const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
+  const bool erase_mode = Core::hasMod(mods, Core::KeyMod::Control);
   const auto *brush = brush_controller_->getCurrentBrush();
   const bool applied = erase_mode
                            ? brush_controller_->eraseBrush(pos, modifiers)
@@ -106,7 +105,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
   if (brush_controller_ && brush_controller_->hasBrush()) {
     const auto *brush = brush_controller_->getCurrentBrush();
     const auto modifiers = static_cast<uint32_t>(mods);
-    const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
+    const bool erase_mode = Core::hasMod(mods, Core::KeyMod::Control);
     const bool allow_non_draggable_erase =
         erase_mode && brush &&
         brush->getType() != Brushes::BrushType::TownTemple;
@@ -146,7 +145,7 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
       const bool was_erase = brush_controller_->isStrokeEraseMode();
       const bool release_erase =
           release_mods.has_value()
-              ? ((*release_mods & GLFW_MOD_CONTROL) != 0)
+              ? Core::hasMod(*release_mods, Core::KeyMod::Control)
               : was_erase;
       const bool committed = release_mods.has_value()
                                  ? brush_controller_->endStroke(release_erase)

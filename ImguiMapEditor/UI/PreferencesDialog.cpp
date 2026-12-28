@@ -1,6 +1,4 @@
 #include "PreferencesDialog.h"
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientVersionRegistry.h"
@@ -13,11 +11,11 @@
 #include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/HighlightPreferencesSection.h"
+#include "UI/Widgets/HotkeyEditorModal.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StackFormat.h"
 #include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include "ext/imhotkey/imHotKey.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -122,10 +120,6 @@ bool renderSlotStylePreviewOption(const SlotStyleOption &opt, bool is_active) {
 }
 
 } // namespace
-
-bool saveHotkeysToFile(const Domain::HotkeyBindingMap &bindings) {
-  return Services::HotkeyRegistry::saveToUserConfig(bindings);
-}
 
 void PreferencesDialog::show() {
   should_open_ = true;
@@ -262,7 +256,7 @@ PreferencesDialog::Result PreferencesDialog::render() {
       is_open_ = false;
     } else if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                !ImGui::IsAnyItemActive() &&
-               !ImGui::IsPopupOpen("HotKeys Editor") &&
+               !ImGui::IsPopupOpen(HotkeyEditorModal::kPopupTitle) &&
                ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       result = Result::Closed;
       ImGui::CloseCurrentPopup();
