@@ -21,7 +21,6 @@ class ISelectionDataProvider;
 class MissingGroundOverlay;
 class OverlayRenderer;
 class SelectionOverlay;
-class StatusOverlay;
 class TileFlagOverlay;
 class ZoneOverlay;
 } // namespace Rendering
@@ -33,6 +32,7 @@ class CommittedSelectionOverlay;
 class CreatureHudOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
+class StatusOverlay;
 class TeleportPickOverlay;
 
 /**
@@ -87,7 +87,7 @@ private:
   std::unique_ptr<Rendering::DoorIndicatorOverlay> door_indicator_overlay_;
   std::unique_ptr<Rendering::GridOverlay> grid_overlay_;
   std::unique_ptr<Rendering::HouseOverlay> house_overlay_;
-  std::unique_ptr<Rendering::StatusOverlay> status_overlay_;
+  std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<CommittedSelectionOverlay> committed_selection_overlay_;
   std::unique_ptr<Rendering::SelectionOverlay> selection_overlay_;
   std::unique_ptr<PreviewOverlay> preview_overlay_;

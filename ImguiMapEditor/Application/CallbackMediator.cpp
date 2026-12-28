@@ -18,7 +18,6 @@
 #include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"

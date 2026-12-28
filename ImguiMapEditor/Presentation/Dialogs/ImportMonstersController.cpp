@@ -22,7 +22,6 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/SpawnXmlReader.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/CreatureImportService.h"
@@ -454,8 +453,7 @@ void ImportMonstersController::processDefinitionImport(
     const Context &ctx,
     const UI::ImportMonstersDialog::ImportOptions &options) {
   if (!ctx.client_data) {
-    spdlog::warn("[ImportMonstersController] Definition import aborted: no client data");
-    showError("Cannot import creature definitions: no client data loaded.");
+    spdlog::error("Cannot import creature definitions: no client data loaded.");
     return;
   }
 
@@ -488,7 +486,7 @@ void ImportMonstersController::processDefinitionImport(
 
   const std::string message = formatDefinitionSummaryMessage(result);
   if (!result.success) {
-    showError(message);
+    spdlog::error("{}", message);
     return;
   }
 
@@ -499,9 +497,9 @@ void ImportMonstersController::processDefinitionImport(
     if (ctx.rendering_manager) {
       ctx.rendering_manager->invalidateCache();
     }
-    showSuccess(message);
+    spdlog::info("{}", message);
   } else {
-    showInfo(message);
+    spdlog::info("{}", message);
   }
 }
 
@@ -511,8 +509,7 @@ void ImportMonstersController::processSpawnImport(
   auto *session =
       ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
   if (!session || !session->getMap()) {
-    spdlog::warn("[ImportMonstersController] Import aborted: no active map");
-    showError("Cannot import spawns: no active map loaded.");
+    spdlog::error("Cannot import spawns: no active map loaded.");
     return;
   }
 
@@ -522,7 +519,7 @@ void ImportMonstersController::processSpawnImport(
   const std::string message = formatSummaryMessage(result, options.merge_mode);
 
   if (!result.success) {
-    showError(message);
+    spdlog::error("{}", message);
     return;
   }
 
@@ -544,9 +541,9 @@ void ImportMonstersController::processSpawnImport(
       ctx.rendering_manager->invalidateTiles(session->getID(),
                                              result.affected_positions);
     }
-    showSuccess(message);
+    spdlog::info("{}", message);
   } else {
-    showInfo(message);
+    spdlog::info("{}", message);
   }
 }
 

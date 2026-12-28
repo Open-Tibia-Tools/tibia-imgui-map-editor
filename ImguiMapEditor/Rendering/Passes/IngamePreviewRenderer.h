@@ -5,6 +5,7 @@
 #include "Domain/Position.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/Framebuffer.h"
 #include "Rendering/Light/LightOverlay.h"
 #include "Rendering/Light/PreviewLightMap.h"
 #include "Rendering/Passes/FloorFadeCompositor.h"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <memory>
 #include <optional>
 
 namespace MapEditor {
@@ -91,6 +93,18 @@ public:
       const Services::ViewSettings &view_settings, int widget_w, int widget_h,
       const AnimationTicks &anim_ticks, bool show_player,
       std::optional<int64_t> now_ms_override = std::nullopt);
+
+  // Renders directly into an internally owned display-resolution FBO
+  // (widget_w x widget_h), preserving caller FBO/viewport state.
+  FramebufferCrop renderGamePreviewToOwnedTarget(
+      const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+      const Services::ViewSettings &view_settings, int widget_w, int widget_h,
+      const AnimationTicks &anim_ticks, bool show_player,
+      std::optional<int64_t> now_ms_override = std::nullopt);
+
+  [[nodiscard]] uint32_t getOwnedTextureId() const noexcept {
+    return owned_fbo_ ? owned_fbo_->getTextureId() : 0u;
+  }
 
   // Legacy overload kept for backwards compatibility.
   void render(const Domain::ChunkedMap &map, int viewport_width,
@@ -183,6 +197,7 @@ private:
   PreviewLightMap preview_light_map_;
   LightOverlay light_overlay_;
   bool light_overlay_init_failed_ = false;
+  std::unique_ptr<Framebuffer> owned_fbo_;
 
   std::chrono::steady_clock::time_point start_time_;
 };

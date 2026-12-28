@@ -13,7 +13,6 @@
 #include "Controllers/WorkspaceController.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/Search/SearchTypes.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
@@ -25,6 +24,7 @@
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include <spdlog/spdlog.h>
 #include <string>
 
 namespace MapEditor {
@@ -75,7 +75,7 @@ void PropertiesWiring::selectRawBrush(const Context &ctx, uint16_t server_id) {
     const auto meta = UI::resolveBrushDisplayMeta(raw, reg, cd);
     const std::string label =
         meta.displayName.empty() ? raw->getName() : meta.displayName;
-    Presentation::showInfo("Selected brush: " + label, 2000);
+    spdlog::info("Selected brush: {}", label);
   }
 }
 

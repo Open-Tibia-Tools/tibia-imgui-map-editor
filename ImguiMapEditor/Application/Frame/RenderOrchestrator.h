@@ -180,7 +180,6 @@ private:
                          const Rendering::AnimationTicks *anim_ticks);
   void renderDialogs(Context &ctx,
                      const Rendering::AnimationTicks *anim_ticks);
-  void renderNotifications();
   void endFrame(Context &ctx);
 
   // Startup background image renderer

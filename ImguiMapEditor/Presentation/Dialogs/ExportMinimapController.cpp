@@ -1,11 +1,11 @@
 #include "ExportMinimapController.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/Map/MinimapExportService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
 #include "Utils/PathUtf8.h"
 #include <format>
+#include <spdlog/spdlog.h>
 
 namespace MapEditor::Presentation {
 
@@ -27,7 +27,7 @@ void ExportMinimapController::processResult(const Context &ctx) {
       Services::MinimapExportService::exportMap(*ctx.map, ctx.client_data, opts);
   if (!export_res.success) {
     ctx.dialog->setStatus(export_res.error, true);
-    showError("Minimap export failed: " + export_res.error);
+    spdlog::error("Minimap export failed: {}", export_res.error);
     return;
   }
 
@@ -43,7 +43,7 @@ void ExportMinimapController::processResult(const Context &ctx) {
   const std::string msg =
       std::format("Exported {} file(s) to {}", export_res.files_written,
                   output_dir_utf8);
-  showSuccess(msg);
+  spdlog::info("{}", msg);
   ctx.dialog->close();
 }
 

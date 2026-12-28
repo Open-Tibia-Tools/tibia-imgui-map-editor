@@ -2,7 +2,6 @@
 #include "Application/AppStateManager.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-#include "ImGuiNotify.hpp"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -60,13 +59,11 @@ buildVersionSwitchCallbacks(const VersionSwitchDependencies &deps) {
               },
           .on_notify_user =
               []() {
-                ImGui::InsertNotification(
-                    {ImGuiToastType::Info, 2500, "Ready to open map with selected client"});
+                spdlog::info("Ready to open map with selected client");
               },
           .on_notify_error =
               [](const std::string &error_message) {
-                ImGui::InsertNotification(
-                    {ImGuiToastType::Error, 4500, "%s", error_message.c_str()});
+                spdlog::error("{}", error_message);
               }};
 }
 

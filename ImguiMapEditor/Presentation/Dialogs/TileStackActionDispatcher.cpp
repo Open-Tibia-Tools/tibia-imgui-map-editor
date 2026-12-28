@@ -9,12 +9,12 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/ContainerSessionActions.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/TileActionService.h"
 #include <cstddef>
+#include <spdlog/spdlog.h>
 #include <variant>
 
 namespace MapEditor::Presentation::TileStackActionDispatcher {
@@ -239,7 +239,7 @@ Result dispatch(const TileStackAction &action, const Context &ctx) {
                     .applied;
     }
     if (!applied && ctx.show_notifications && ctx.notify_noop_actions) {
-      showInfo("Selected item cannot be rotated.", 2000);
+      spdlog::info("Selected item cannot be rotated.");
     }
     return {.handled = applied, .mutated = applied};
   }
@@ -257,7 +257,7 @@ Result dispatch(const TileStackAction &action, const Context &ctx) {
                                            ctx.mutable_brushes, store)
             .applied;
     if (!applied && ctx.show_notifications && ctx.notify_noop_actions) {
-      showInfo("Selected item is not a switchable door.", 2000);
+      spdlog::info("Selected item is not a switchable door.");
     }
     return {.handled = applied, .mutated = applied};
   }

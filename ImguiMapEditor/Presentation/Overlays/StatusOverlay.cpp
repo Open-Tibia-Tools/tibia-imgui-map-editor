@@ -3,10 +3,10 @@
 #include <cstdio>
 #include "Core/Config.h"
 #include <format>
+#include <spdlog/spdlog.h>
 #include <string>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Presentation {
 
 void StatusOverlay::render(ImDrawList *draw_list,
                            const Domain::ICoordinateTransformer &camera,
@@ -73,12 +73,17 @@ void StatusOverlay::render(ImDrawList *draw_list,
   last_max_ = pill_max;
 
   // Explicit copy button next to the text
-  ImGui::SetCursorScreenPos(ImVec2(text_pos.x + text_size.x + 8, text_pos.y));
+  const auto now = std::chrono::steady_clock::now();
+  const bool show_copied = (now < copied_feedback_until_);
+  float feedback_x = text_pos.x + text_size.x + 8.0f;
+
+  ImGui::SetCursorScreenPos(ImVec2(feedback_x, text_pos.y));
   if (mouse_in_viewport) {
     if (ImGui::SmallButton(ICON_FA_COPY "##CopyPos")) {
       std::string clip_text = std::format("{}, {}, {}", cursor_tile.x, cursor_tile.y, cursor_tile.z);
       ImGui::SetClipboardText(clip_text.c_str());
-      Presentation::showSuccess("Position copied to clipboard");
+      copied_feedback_until_ = now + std::chrono::milliseconds(1500);
+      spdlog::debug("Position copied to clipboard: {}", clip_text);
     }
     const ImVec2 btn_min = ImGui::GetItemRectMin();
     const ImVec2 btn_max = ImGui::GetItemRectMax();
@@ -86,9 +91,24 @@ void StatusOverlay::render(ImDrawList *draw_list,
     last_min_.y = std::min(last_min_.y, btn_min.y);
     last_max_.x = std::max(last_max_.x, btn_max.x);
     last_max_.y = std::max(last_max_.y, btn_max.y);
+    feedback_x = btn_max.x + 6.0f;
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Copy cursor position (X, Y, Z)");
     }
+  }
+
+  if (show_copied) {
+    const ImVec2 badge_pos(feedback_x, text_pos.y);
+    const ImVec2 badge_sz = ImGui::CalcTextSize("Copied!");
+    const ImVec2 badge_min(badge_pos.x - 4.0f, badge_pos.y - 2.0f);
+    const ImVec2 badge_max(badge_pos.x + badge_sz.x + 4.0f,
+                           badge_pos.y + badge_sz.y + 2.0f);
+    draw_list->AddRectFilled(badge_min, badge_max, Config::Colors::INFO_TEXT_BG);
+    draw_list->AddText(badge_pos, Config::Colors::INFO_TEXT, "Copied!");
+    last_min_.x = std::min(last_min_.x, badge_min.x);
+    last_min_.y = std::min(last_min_.y, badge_min.y);
+    last_max_.x = std::max(last_max_.x, badge_max.x);
+    last_max_.y = std::max(last_max_.y, badge_max.y);
   }
 
   // Tooltip for status text
@@ -109,5 +129,4 @@ void StatusOverlay::render(ImDrawList *draw_list,
   }
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Presentation

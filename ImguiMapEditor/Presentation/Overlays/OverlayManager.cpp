@@ -33,7 +33,7 @@ OverlayManager::OverlayManager()
     : door_indicator_overlay_(std::make_unique<Rendering::DoorIndicatorOverlay>()),
       grid_overlay_(std::make_unique<Rendering::GridOverlay>()),
       house_overlay_(std::make_unique<Rendering::HouseOverlay>()),
-      status_overlay_(std::make_unique<Rendering::StatusOverlay>()),
+      status_overlay_(std::make_unique<StatusOverlay>()),
       committed_selection_overlay_(std::make_unique<CommittedSelectionOverlay>()),
       selection_overlay_(std::make_unique<Rendering::SelectionOverlay>()),
       preview_overlay_(std::make_unique<PreviewOverlay>()),

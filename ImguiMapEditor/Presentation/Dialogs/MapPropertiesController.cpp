@@ -5,13 +5,13 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ItemDefinitionStore.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/Properties/MapPropertyService.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Panels/MapPropertiesPanel.h"
 #include <format>
+#include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -171,11 +171,10 @@ void MapPropertiesController::commitEdit(const ProcessContext &ctx,
 
   if (ctx.show_notifications && apply_result.anyChanged()) {
     if (apply_result.fluid_items_remapped > 0u) {
-      showSuccess(std::format("Map properties updated ({} fluid item(s) remapped).",
-                              apply_result.fluid_items_remapped),
-                  2500);
+      spdlog::info("Map properties updated ({} fluid item(s) remapped).",
+                   apply_result.fluid_items_remapped);
     } else {
-      showSuccess("Map properties updated!", 2500);
+      spdlog::info("Map properties updated!");
     }
   }
 
@@ -255,7 +254,7 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
     if (on_save_converted_copy_) {
       on_save_converted_copy_(proposed, next_major, next_minor, remap_fluid);
     } else if (ctx.show_notifications) {
-      showWarning("Save Converted Copy is not wired for this session.", 3000);
+      spdlog::warn("Save Converted Copy is not wired for this session.");
     }
     return;
   }

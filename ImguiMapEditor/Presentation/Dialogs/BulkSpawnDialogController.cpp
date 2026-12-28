@@ -3,11 +3,11 @@
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include <algorithm>
 #include <format>
+#include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -26,7 +26,7 @@ BulkSpawnDialogController::requestChangeSpawnSize(const RequestContext &ctx) {
       BulkOps::summarizeSelectedSpawnsAndCreatures(*ctx.map, *ctx.selection);
   if (summary.spawn_count == 0u) {
     if (ctx.show_notifications) {
-      showInfo("No spawns selected.", 2500);
+      spdlog::info("No spawns selected.");
     }
     return BulkSpawnRequestStatus::NothingSelected;
   }
@@ -84,7 +84,7 @@ BulkSpawnDialogController::requestChangeSpawnTimer(const RequestContext &ctx) {
       BulkOps::summarizeSelectedSpawnsAndCreatures(*ctx.map, *ctx.selection);
   if (summary.monster_count == 0u) {
     if (ctx.show_notifications) {
-      showInfo("No monsters selected.", 2500);
+      spdlog::info("No monsters selected.");
     }
     return BulkSpawnRequestStatus::NothingSelected;
   }
@@ -159,11 +159,10 @@ void BulkSpawnDialogController::processFrame(const ProcessContext &ctx) {
         req.max_spawn_radius, ctx.dialog->getSizeTarget());
     if (ctx.show_notifications) {
       if (edit_result.updated_count > 0u) {
-        showSuccess(std::format("Updated spawn size to {} on {} spawn(s).",
-                                edit_result.applied_value,
-                                edit_result.updated_count));
+        spdlog::info("Updated spawn size to {} on {} spawn(s).",
+                     edit_result.applied_value, edit_result.updated_count);
       } else {
-        showInfo("No spawn(s) needed updating.", 2500);
+        spdlog::info("No spawn(s) needed updating.");
       }
     }
     break;
@@ -174,11 +173,10 @@ void BulkSpawnDialogController::processFrame(const ProcessContext &ctx) {
         ctx.dialog->includeAlternatives());
     if (ctx.show_notifications) {
       if (edit_result.updated_count > 0u) {
-        showSuccess(std::format("Updated spawn timer to {}s on {} monster(s).",
-                                edit_result.applied_value,
-                                edit_result.updated_count));
+        spdlog::info("Updated spawn timer to {}s on {} monster(s).",
+                     edit_result.applied_value, edit_result.updated_count);
       } else {
-        showInfo("No monster(s) needed updating.", 2500);
+        spdlog::info("No monster(s) needed updating.");
       }
     }
     break;

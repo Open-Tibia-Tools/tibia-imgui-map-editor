@@ -5,7 +5,6 @@
 #include "Application/SessionLifecycleManager.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-#include "ImGuiNotify.hpp"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientVersionRegistry.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
