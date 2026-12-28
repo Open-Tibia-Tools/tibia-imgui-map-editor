@@ -1,5 +1,6 @@
 #version 330 core
 #extension GL_ARB_shader_storage_buffer_object : enable
+#extension GL_ARB_shading_language_420pack : enable
 
 // Per-vertex attributes (unit quad)
 layout (location = 0) in vec2 aPos;       // 0,0 to 1,1
@@ -19,7 +20,7 @@ struct SpriteLUTEntry {
 };
 
 // SSBO path (GL 4.3+)
-#ifdef GL_ARB_shader_storage_buffer_object
+#if defined(GL_ARB_shader_storage_buffer_object) && defined(GL_ARB_shading_language_420pack)
 layout(std430, binding = 0) buffer SpriteLUT {
     SpriteLUTEntry entries[];
 };
@@ -63,7 +64,7 @@ void main() {
     vec4 metaData;
 
     if (uUseSSBO == 1) {
-#ifdef GL_ARB_shader_storage_buffer_object
+#if defined(GL_ARB_shader_storage_buffer_object) && defined(GL_ARB_shading_language_420pack)
         SpriteLUTEntry entry = entries[aSpriteId];
         uvData = entry.uv;
         metaData = entry.meta;

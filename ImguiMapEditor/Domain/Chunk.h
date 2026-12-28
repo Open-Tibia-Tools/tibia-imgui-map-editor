@@ -192,9 +192,6 @@ public:
 
   uint32_t getContentVersion() const { return content_version_; }
 
-  uint32_t cached_static_mesh_id = 0;
-  int static_vertex_count = 0;
-
 private:
   static constexpr int toIndex(int local_x, int local_y) {
     return local_y * SIZE + local_x;

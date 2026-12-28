@@ -56,9 +56,9 @@ bool RingBuffer::initialize(size_t element_size, size_t max_elements) {
     element_size_ = element_size;
     max_elements_ = max_elements;
     section_size_ = element_size * max_elements;
-    
-    // Total buffer size: 3 sections
-    size_t total_size = section_size_ * BUFFER_COUNT;
+    current_section_ = 0;
+    mapped_ptr_ = nullptr;
+    use_persistent_mapping_ = false;
 
     // Create buffer using RAII handle
     buffer_.create();
@@ -69,34 +69,54 @@ bool RingBuffer::initialize(size_t element_size, size_t max_elements) {
 
     glBindBuffer(GL_ARRAY_BUFFER, buffer_.get());
 
-    // GL 4.4+ persistent coherent mapping (guaranteed with GL 4.6 context)
-    // No fallback needed - context creation already handles GL version requirements
-    GLbitfield storage_flags = GL_MAP_WRITE_BIT | 
-                               GL_MAP_PERSISTENT_BIT | 
-                               GL_MAP_COHERENT_BIT;
+    bool has_buffer_storage = false;
+#ifdef GLAD_GL_VERSION_4_4
+    has_buffer_storage = (GLAD_GL_VERSION_4_4 != 0);
+#endif
+#ifdef GLAD_GL_ARB_buffer_storage
+    has_buffer_storage =
+        has_buffer_storage || (GLAD_GL_ARB_buffer_storage != 0);
+#endif
+    has_buffer_storage = has_buffer_storage &&
+                         (glBufferStorage != nullptr) &&
+                         (glMapBufferRange != nullptr);
 
-    glBufferStorage(GL_ARRAY_BUFFER, total_size, nullptr, storage_flags);
+    if (has_buffer_storage) {
+        // GL 4.4+ persistent coherent mapping (3 sections)
+        const size_t total_size = section_size_ * BUFFER_COUNT;
+        const GLbitfield storage_flags = GL_MAP_WRITE_BIT |
+                                         GL_MAP_PERSISTENT_BIT |
+                                         GL_MAP_COHERENT_BIT;
 
-    GLbitfield map_flags = GL_MAP_WRITE_BIT | 
-                           GL_MAP_PERSISTENT_BIT | 
-                           GL_MAP_COHERENT_BIT;
+        glBufferStorage(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(total_size), nullptr, storage_flags);
+        mapped_ptr_ = glMapBufferRange(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(total_size), storage_flags);
 
-    mapped_ptr_ = glMapBufferRange(GL_ARRAY_BUFFER, 0, total_size, map_flags);
-
-    if (!mapped_ptr_) {
-        spdlog::error("RingBuffer: Persistent mapping failed");
-        buffer_.reset();
-        return false;
+        if (mapped_ptr_) {
+            use_persistent_mapping_ = true;
+            spdlog::info("RingBuffer: Using persistent mapping ({} bytes x {} sections)",
+                        section_size_, BUFFER_COUNT);
+        } else {
+            spdlog::warn("RingBuffer: Persistent mapping failed, falling back to buffer orphaning");
+            while (glGetError() != GL_NO_ERROR) {}
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            buffer_.reset();
+            buffer_.create();
+            if (!buffer_.isValid()) {
+                spdlog::error("RingBuffer: Failed to recreate fallback buffer");
+                return false;
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, buffer_.get());
+        }
     }
 
-    use_persistent_mapping_ = true;
-    spdlog::info("RingBuffer: Using persistent mapping ({} bytes x {} sections)",
-                section_size_, BUFFER_COUNT);
+    if (!use_persistent_mapping_) {
+        // GL 3.3 fallback: single mutable buffer updated via orphaning + glMapBufferRange
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(section_size_), nullptr, GL_STREAM_DRAW);
+        spdlog::info("RingBuffer: Using GL 3.3 buffer-orphaning fallback ({} bytes)", section_size_);
+    }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    // Fences are default constructed (null/invalid) - no explicit init needed
-    
     initialized_ = true;
     return true;
 }
@@ -120,6 +140,8 @@ void RingBuffer::cleanup() {
     // Reset buffer (DeferredVBOHandle destructor handles glDeleteBuffers)
     buffer_.reset();
 
+    use_persistent_mapping_ = false;
+    current_section_ = 0;
     initialized_ = false;
 }
 
@@ -128,6 +150,23 @@ void* RingBuffer::waitAndMap(size_t count) {
         spdlog::error("RingBuffer::waitAndMap: not initialized or count too large ({} > {})",
                       count, max_elements_);
         return nullptr;
+    }
+
+    if (!use_persistent_mapping_) {
+        glBindBuffer(GL_ARRAY_BUFFER, buffer_.get());
+        // Orphan previous storage to avoid pipeline stalls on GL 3.3 drivers
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(section_size_), nullptr, GL_STREAM_DRAW);
+        const size_t map_bytes = (count > 0) ? (count * element_size_) : section_size_;
+        void* ptr = glMapBufferRange(
+            GL_ARRAY_BUFFER,
+            0,
+            static_cast<GLsizeiptr>(map_bytes),
+            GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+        if (!ptr) {
+            spdlog::error("RingBuffer: glMapBufferRange fallback failed");
+            return nullptr;
+        }
+        return ptr;
     }
 
     // Wait for fence on current section if it exists
@@ -155,12 +194,15 @@ void* RingBuffer::waitAndMap(size_t count) {
 }
 
 void RingBuffer::finishWrite() {
-    // Persistent mapping: buffer stays mapped, nothing to unmap
-    // This is now a no-op but kept for API compatibility
+    if (!initialized_ || use_persistent_mapping_) {
+        return;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, buffer_.get());
+    glUnmapBuffer(GL_ARRAY_BUFFER);
 }
 
 void RingBuffer::signalFinished() {
-    if (!initialized_) return;
+    if (!initialized_ || !use_persistent_mapping_) return;
 
     // Insert fence for this section (SyncHandle takes ownership)
     fences_[current_section_].reset(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
@@ -170,7 +212,7 @@ void RingBuffer::signalFinished() {
 }
 
 size_t RingBuffer::getCurrentSectionOffset() const {
-    return current_section_ * section_size_;
+    return use_persistent_mapping_ ? (current_section_ * section_size_) : 0;
 }
 
 } // namespace Rendering
