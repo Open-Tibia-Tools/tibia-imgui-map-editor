@@ -2,17 +2,13 @@
 
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <memory>
 #include <vector>
-#include <variant>
-#include <unordered_map>
 #include <optional>
 #include "Core/BrushId.h"
 #include "EntityInstanceToken.h"
 #include "OpaqueTileData.h"
 #include "Position.h"
-#include "Utils/TransparentStringHash.h"
 
 namespace MapEditor {
 namespace Domain {
@@ -61,14 +57,6 @@ struct ExtendedAttributes {
     uint32_t door_id = 0;          // Door ID (0 if not door)
     uint32_t duration = 0;         // OTBM Duration in ms (0 if unset)
     std::optional<PodiumData> podium_data;  // Typed Podium display data
-
-    // Generic attributes from OTBM_ATTR_ATTRIBUTE_MAP
-    using AttributeValue = std::variant<std::string, int64_t, float, double, bool>;
-    using GenericAttributeMap =
-        std::unordered_map<std::string, AttributeValue,
-                           Utils::TransparentStringHash,
-                           Utils::TransparentStringEqual>;
-    GenericAttributeMap generic_attributes;
 
     // Preserved invalid OTBM item payload (missing/malformed item recovery)
     std::optional<InvalidOtbmItemData> invalid_otbm_data;
@@ -184,13 +172,6 @@ public:
     uint32_t getDoorId() const;
     void setDoorId(uint32_t id);
     
-    // Generic Attributes (transparent O(1) lookup via string_view)
-    void setGenericAttribute(std::string_view key, const ExtendedAttributes::AttributeValue& value);
-    [[nodiscard]] const ExtendedAttributes::AttributeValue* getGenericAttribute(std::string_view key) const noexcept;
-    [[nodiscard]] bool hasGenericAttribute(std::string_view key) const noexcept;
-    void eraseGenericAttribute(std::string_view key);
-    const ExtendedAttributes::GenericAttributeMap& getGenericAttributes() const;
-    
     // Podium outfit helpers
     [[nodiscard]] const PodiumData* getPodiumData() const noexcept;
     void setPodiumData(const PodiumData& podium);
@@ -247,7 +228,7 @@ public:
         if (data_.count != 1 || data_.charges > 0 || data_.tier > 0) return true;
 
         // Non-empty extended attributes (text, description, teleport, depot,
-        // door, duration, podium, container items, generic/opaque attrs, invalid OTBM data)
+        // door, duration, podium, container items, opaque attrs, invalid OTBM data)
         return hasNonEmptyExtendedAttributes();
     }
 
@@ -282,7 +263,6 @@ private:
             return true;
         }
         return !extended_->container_items.empty() ||
-               !extended_->generic_attributes.empty() ||
                extended_->invalid_otbm_data.has_value() ||
                !extended_->opaque_attributes.empty();
     }

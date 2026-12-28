@@ -6,14 +6,14 @@
 namespace MapEditor::Core {
 
 // Unified tile indicator taxonomy (RME Redux parity).
-// Values 1..11 are GPU-rendered inside tile_batch/sprite_batch via the lower
+// Values 1..12 are GPU-rendered inside tile_batch/sprite_batch via the lower
 // 4 bits of instance flags (TileRenderFlags::INDICATOR_MASK).
-// Values 12..19 are UI-only badges for palettes, entity cards, tooltips, and
+// Values 13..20 are UI-only badges for palettes, entity cards, tooltips, and
 // brush option buttons.
 enum class TileIndicatorType : uint8_t {
   None = 0,
 
-  // Map / GPU indicators (1..11)
+  // Map / GPU indicators (1..12)
   HouseEntry = 1,
   Spawn = 2,
   TownTemple = 3,
@@ -25,16 +25,17 @@ enum class TileIndicatorType : uint8_t {
   InvalidGround = 9,
   InvalidItem = 10,
   InvalidZone = 11,
+  NpcSpawn = 12,
 
-  // UI-only indicators (12..19)
-  ZonePZ = 12,
-  ZoneNoPvP = 13,
-  ZoneNoLogout = 14,
-  ZonePvP = 15,
-  House = 16,
-  GuildHall = 17,
-  OptionalBorder = 18,
-  Eraser = 19,
+  // UI-only indicators (13..20)
+  ZonePZ = 13,
+  ZoneNoPvP = 14,
+  ZoneNoLogout = 15,
+  ZonePvP = 16,
+  House = 17,
+  GuildHall = 18,
+  OptionalBorder = 19,
+  Eraser = 20,
 };
 
 struct TileIndicatorVisual {
@@ -70,6 +71,8 @@ getTileIndicatorVisual(TileIndicatorType type) noexcept {
     return {"invalid", "inv", 255, 128, 0};
   case TileIndicatorType::InvalidZone:
     return {"invalid", "inv", 255, 0, 255};
+  case TileIndicatorType::NpcSpawn:
+    return {"npc", "n", 255, 153, 0};
   case TileIndicatorType::ZonePZ:
     return {"pz", "pz", 20, 117, 255};
   case TileIndicatorType::ZoneNoPvP:
@@ -104,7 +107,7 @@ isTechnicalIndicator(TileIndicatorType type) noexcept {
 isGpuTileIndicator(TileIndicatorType type) noexcept {
   const auto v = static_cast<uint8_t>(type);
   return v >= static_cast<uint8_t>(TileIndicatorType::HouseEntry) &&
-         v <= static_cast<uint8_t>(TileIndicatorType::InvalidZone);
+         v <= static_cast<uint8_t>(TileIndicatorType::NpcSpawn);
 }
 
 // Exact 7-row 32-bit pixel masks shared with shaders/tile_batch.frag,
@@ -141,6 +144,9 @@ getTileIndicatorBitmapMask(TileIndicatorType type) noexcept {
   case TileIndicatorType::InvalidZone:
     return {0x02280020u, 0x02080000u, 0x0329A9A0u, 0x02AA2AA0u,
             0x02AB2AA0u, 0x02AAAAA0u, 0x032B12A0u};
+  case TileIndicatorType::NpcSpawn:
+    return {0x00000000u, 0x00000000u, 0x0018CC00u, 0x00055400u,
+            0x00055400u, 0x0004D400u, 0x00185400u};
   case TileIndicatorType::None:
   case TileIndicatorType::ZonePZ:
   case TileIndicatorType::ZoneNoPvP:

@@ -46,6 +46,10 @@ void BrushController::initialize(
   historyManager_ = historyManager;
   clientData_ = clientData;
   selection_.bindContext(map, clientData);
+  if (selection_.selectedBrush() == builtins_->npcSpawn() &&
+      !mapUsesSplitSpawns()) {
+    selection_.setBrush(builtins_->spawn());
+  }
   stroke_.bindContext(map, historyManager, clientData);
   stroke_.cancelWallPushPull();
   bucket_.cancelBucketMode(selection_);

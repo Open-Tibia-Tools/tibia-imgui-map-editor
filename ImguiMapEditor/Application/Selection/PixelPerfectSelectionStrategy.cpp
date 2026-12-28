@@ -78,11 +78,16 @@ HoverTargetInfo PixelPerfectSelectionStrategy::pickInternal(
   const int16_t front_z = active_floor;
   const int16_t back_z = active_floor;
 
-  const int search_range = computeSearchRange(ctx);
+  SelectionPickContext resolved_ctx = ctx;
+  if (!resolved_ctx.fluid_mapping.has_value()) {
+    resolved_ctx.fluid_mapping = map->getFormatProfile().fluid_mapping;
+  }
+
+  const int search_range = computeSearchRange(resolved_ctx);
   const float base_floor_offset_px =
       Rendering::FloorIterator::getFloorOffset(active_floor, active_floor);
-  const PixelPerfectHitTester tester(client_data_, ctx.sprite_manager,
-                                     &fallback_mask_cache_, ctx);
+  const PixelPerfectHitTester tester(client_data_, resolved_ctx.sprite_manager,
+                                     &fallback_mask_cache_, resolved_ctx);
 
   for (int16_t z = front_z; z <= back_z; ++z) {
     const float target_floor_offset_px =
@@ -124,10 +129,10 @@ HoverTargetInfo PixelPerfectSelectionStrategy::pickInternal(
         auto hit = tester.findHitOnTile(tile, candidate_pos, candidate_local_px,
                                         is_origin_tile);
         if (hit.isValid()) {
-          if (ctx.build_hover_contour) {
+          if (resolved_ctx.build_hover_contour) {
             HoverContourOcclusion::buildOccludedContour(
-                *map, hit, client_data_, ctx.sprite_manager,
-                &fallback_mask_cache_, ctx, active_floor, front_z,
+                *map, hit, client_data_, resolved_ctx.sprite_manager,
+                &fallback_mask_cache_, resolved_ctx, active_floor, front_z,
                 search_range);
           }
           return hit;

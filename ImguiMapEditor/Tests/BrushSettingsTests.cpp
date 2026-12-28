@@ -97,6 +97,11 @@ void testPNGIconCacheLoading() {
     require(pzInfo.textureId != ImTextureID{},
             "PZ icon texture should be loaded");
 
+    auto npcSpawnInfo = cache.getIcon("place_npc_spawn");
+    require(npcSpawnInfo.textureId != ImTextureID{} &&
+                npcSpawnInfo.width == 32 && npcSpawnInfo.height == 32,
+            "place_npc_spawn 32x32 icon texture should be loaded");
+
     testRelativeLoadFromNestedWorkingDir();
 
     glfwDestroyWindow(window);

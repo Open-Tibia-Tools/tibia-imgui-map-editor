@@ -42,8 +42,11 @@ void copyTileEntityIds(const Domain::Tile &src, Domain::Tile &dst) noexcept {
   if (src.getSpawn() && dst.getSpawn()) {
     dst.getSpawn()->setInstanceId(src.getSpawn()->getInstanceId());
   }
-  if (src.getCreature() && dst.getCreature()) {
-    dst.getCreature()->setInstanceId(src.getCreature()->getInstanceId());
+  if (src.getMonster() && dst.getMonster()) {
+    dst.getMonster()->setInstanceId(src.getMonster()->getInstanceId());
+  }
+  if (src.getNpc() && dst.getNpc()) {
+    dst.getNpc()->setInstanceId(src.getNpc()->getInstanceId());
   }
 }
 

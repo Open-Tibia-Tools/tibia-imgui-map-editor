@@ -109,7 +109,7 @@ private:
                   const Domain::Position &worldPos, float &accumulatedElevation,
                   ImU32 tintColor, bool applyElevation, bool clipToCoveredCells,
                   bool previewHookSouth, bool previewHookEast,
-                  uint8_t previewWallFallback, bool replaceMapHooks,
+                  bool replaceMapHooks,
                   const Domain::ItemType *preResolvedType);
 
   void renderTileOverlays(ImDrawList *drawList,

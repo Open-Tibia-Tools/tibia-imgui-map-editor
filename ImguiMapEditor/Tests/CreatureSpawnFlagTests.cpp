@@ -165,42 +165,32 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
   require(autoTile->getSpawn()->kinds == Domain::SpawnKind::Monster,
           "split-spawn auto-spawn should have Monster kind only");
 
-  // S5: Placing NPC inside existing monster spawn adds Npc kind while keeping
-  // npc_radius == 0 so effectiveRadius(true) inherits radius (4), allowing a
-  // second NPC at distance 4 inside the same spawn box.
-  const Domain::Position npcNearPos{83, 80, 7};
-  const Domain::Position npcEdgePos{84, 80, 7};
+  // P0-07 + NpcSpawnBrush: NPC near Monster-only spawn creates independent NPC spawn
+  const Domain::Position npcNearPos{83, 80, 7}, npcEdgePos{84, 80, 7};
   putGround(map, npcNearPos, groundType);
   putGround(map, npcEdgePos, groundType);
   ::TestHarness::setTestBrush(controller, npc);
-  require(controller.applyBrush(npcNearPos), "NPC inside monster spawn failed");
-  require(autoTile->getSpawn()->hasMonsters() && autoTile->getSpawn()->hasNpcs(),
-          "covering spawn did not accumulate Npc kind");
-  require(autoTile->getSpawn()->npc_radius == 0 &&
-              autoTile->getSpawn()->effectiveRadius(true) == 4,
-          "S5: covering spawn must keep npc_radius==0 and inherit radius==4");
-  require(npc->canDraw(map, npcEdgePos) && controller.applyBrush(npcEdgePos),
-          "S5: 2nd NPC at distance 4 inside radius-4 spawn was rejected");
-
-  // Undo reverts both placed NPCs and restores covering spawn kinds/npc_radius;
-  // Redo re-applies both placements and spawn kind accumulation cleanly.
-  require(!history.undo(&map, nullptr).empty(), "undo 2nd NPC failed");
-  require(!map.getTile(npcEdgePos)->hasCreature(),
-          "undo did not remove 2nd placed NPC");
-  require(!history.undo(&map, nullptr).empty(), "undo 1st NPC failed");
-  require(!map.getTile(npcNearPos)->hasCreature(),
-          "undo did not remove placed NPC");
-  require(autoTile->getSpawn()->kinds == Domain::SpawnKind::Monster &&
+  require(controller.applyBrush(npcNearPos) && autoTile->getSpawn()->isMonsterOnly() &&
               autoTile->getSpawn()->npc_radius == 0,
-          "undo did not restore covering spawn kinds and npc_radius");
-  require(!history.redo(&map, nullptr).empty(), "redo 1st NPC failed");
-  require(map.getTile(npcNearPos)->hasCreature() &&
-              autoTile->getSpawn()->hasMonsters() &&
-              autoTile->getSpawn()->hasNpcs(),
-          "redo did not restore 1st NPC and covering spawn Npc kind");
-  require(!history.redo(&map, nullptr).empty(), "redo 2nd NPC failed");
-  require(map.getTile(npcEdgePos)->hasCreature(),
-          "redo did not restore 2nd placed NPC");
+          "P0-07: Monster-only spawn must NOT be hijacked by nearby NPC placement");
+  const auto *npcSpawnTile = map.getTile(npcNearPos);
+  require(npcSpawnTile && npcSpawnTile->hasSpawn() && npcSpawnTile->getSpawn()->isNpcOnly() &&
+              npcSpawnTile->getSpawn()->radius == 0 && npcSpawnTile->getSpawn()->npc_radius == 4 &&
+              npcSpawnTile->getSpawn()->effectiveRadius(true, true) == 4 &&
+              npcSpawnTile->getSpawn()->effectiveRadius(false, true) == 0,
+          "NPC auto-spawn must create independent NPC-only spawn with npc_radius==4");
+  require(npc->canDraw(map, npcEdgePos) && controller.applyBrush(npcEdgePos) &&
+              !map.getTile(npcEdgePos)->hasSpawn(),
+          "2nd NPC inside NPC-only spawn must succeed without creating duplicate spawn");
+
+  require(!history.undo(&map, nullptr).empty() && !map.getTile(npcEdgePos)->hasCreature() &&
+              !history.undo(&map, nullptr).empty() && !map.getTile(npcNearPos)->hasCreature() &&
+              !map.getTile(npcNearPos)->hasSpawn() && autoTile->getSpawn()->isMonsterOnly(),
+          "Undo must remove NPCs + auto-created NPC spawn while leaving Monster spawn untouched");
+  require(!history.redo(&map, nullptr).empty() && map.getTile(npcNearPos)->hasNpc() &&
+              map.getTile(npcNearPos)->hasSpawn() && map.getTile(npcNearPos)->getSpawn()->isNpcOnly() &&
+              !history.redo(&map, nullptr).empty() && map.getTile(npcEdgePos)->hasNpc(),
+          "Redo must restore NPCs and independent NPC-only spawn");
 
   // undraw on tile without creature is a safe no-op
   const Domain::Position emptyPos{90, 90, 7};
@@ -323,18 +313,25 @@ void testSpawnBrushDragCountAndXml() {
               (!map.getTile(dragEnd) || !map.getTile(dragEnd)->hasSpawn()),
           "spawn drag-rect created extra spawn at corners");
 
-  // Large Shift+drag rect clamps radius to MAX_RADIUS (30)
-  const Domain::Position clampStart{300, 300, 7};
-  const Domain::Position clampEnd{400, 400, 7};
-  const Domain::Position clampCenter{350, 350, 7};
+  // P0-10: 100x100 Shift+drag preserves radius 50; oversized drag clamps to MAX_RADIUS (256)
+  const Domain::Position largeStart{300, 300, 7}, largeEnd{400, 400, 7};
+  controller.beginStroke(Brushes::Modifiers::Shift, false);
+  controller.continueStroke(largeStart);
+  controller.continueStroke(largeEnd);
+  controller.endStroke();
+  const auto *largeTile = map.getTile({350, 350, 7});
+  require(largeTile && largeTile->hasSpawn() && largeTile->getSpawn()->radius == 50,
+          "P0-10: 100x100 spawn drag-rect must preserve radius 50 (no artificial 30 cap)");
+
+  const Domain::Position clampStart{500, 500, 7}, clampEnd{1100, 1100, 7};
   controller.beginStroke(Brushes::Modifiers::Shift, false);
   controller.continueStroke(clampStart);
   controller.continueStroke(clampEnd);
   controller.endStroke();
-  const auto *clampTile = map.getTile(clampCenter);
+  const auto *clampTile = map.getTile({800, 800, 7});
   require(clampTile && clampTile->hasSpawn() &&
               clampTile->getSpawn()->radius == Config::Spawn::MAX_RADIUS,
-          "spawn drag-rect did not clamp radius to MAX_RADIUS");
+          "oversized spawn drag-rect did not clamp radius to MAX_RADIUS");
 
   // Exact tile-bounded creature count & off-viewport radius 25
   Domain::ChunkedMap countMap;
@@ -379,7 +376,7 @@ void testSpawnBrushDragCountAndXml() {
   }
   require(verifiedCount, "local spawn missing from collector");
 
-  // SpawnXmlReader: clamp radius > 30, spawntime 0 -> 60, auto-expand radius
+  // SpawnXmlReader: preserve radius > 30 (P1-14), spawntime 0 -> 60, auto-expand radius
   Domain::ChunkedMap xmlMap;
   for (int x = 100; x <= 110; ++x) {
     xmlMap.getOrCreateTile({x, 100, 7});
@@ -401,8 +398,8 @@ void testSpawnBrushDragCountAndXml() {
   require(xmlMap.getTile({105, 100, 7})->getCreature() &&
               xmlMap.getTile({105, 100, 7})->getCreature()->spawn_time == 60,
           "SpawnXmlReader did not fall back spawntime=0 to 60");
-  require(xmlMap.getTile({110, 100, 7})->getSpawn()->radius == 30,
-          "SpawnXmlReader did not clamp radius=99 to 30");
+  require(xmlMap.getTile({110, 100, 7})->getSpawn()->radius == 99,
+          "SpawnXmlReader must preserve radius=99 without clamping to 30 (P1-14)");
 
   // SpawnXmlWriter uses tile->getPosition() even if spawn->position is stale
   Domain::ChunkedMap writeMap;

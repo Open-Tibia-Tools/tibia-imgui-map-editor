@@ -17,7 +17,21 @@ struct TileRenderMeta {
   uint32_t house_id = 0;
   bool is_house_tile = false;
   bool is_tile_blocking = false;
+  bool has_ground = true;
 };
+
+[[nodiscard]] inline bool
+isItemRenderInvalid(const Domain::Item *item, const Domain::ItemType *type,
+                    bool disallow_deprecated_items) noexcept {
+  if (!item || !type || !type->isValidForRendering() ||
+      item->isInvalidOtbmItem()) {
+    return true;
+  }
+  if (disallow_deprecated_items && type->isDeprecated()) {
+    return true;
+  }
+  return false;
+}
 
 [[nodiscard]] inline Core::TileIndicatorType
 classifyTechnicalItem(const Domain::ItemType *type,
@@ -36,6 +50,9 @@ classifyTechnicalItem(const Domain::ItemType *type,
 tileHasNonTechBlocking(const Domain::Tile &tile,
                        const Services::ClientDataService *client_data,
                        const Services::TechnicalItemRegistry *tech_items) noexcept {
+  if (!tile.hasGround() && !tile.getItems().empty()) {
+    return true;
+  }
   auto isNonTechBlocking = [&](const Domain::Item *item) noexcept {
     if (!item) return false;
     const auto *type = item->getType();

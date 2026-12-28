@@ -24,15 +24,15 @@ FittedRect FitSpriteInSlot(ImVec2 slot_min, ImVec2 slot_max, float tex_w,
   return FittedRect{ox, oy, ox + draw_w, oy + draw_h};
 }
 
-Rendering::Texture *GetItemPreview(Services::SpriteManager &spriteManager,
-                                   const Domain::ItemType *itemType,
-                                   std::optional<uint16_t> subtype,
-                                   int frame) {
+Rendering::Texture *GetItemPreview(
+    Services::SpriteManager &spriteManager, const Domain::ItemType *itemType,
+    std::optional<uint16_t> subtype, int frame,
+    std::optional<Domain::FluidMapping> fluid_mapping) {
   if (!itemType) {
     return nullptr;
   }
-  return spriteManager.getUiSpriteFactory().getItemTexture(itemType, subtype,
-                                                           frame);
+  return spriteManager.getUiSpriteFactory().getItemTexture(
+      itemType, subtype, frame, fluid_mapping);
 }
 
 CreaturePreviewResult

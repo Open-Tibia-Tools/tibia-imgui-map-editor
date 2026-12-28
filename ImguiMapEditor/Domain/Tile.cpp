@@ -10,6 +10,11 @@
 namespace MapEditor {
 namespace Domain {
 
+#if !defined(_ITERATOR_DEBUG_LEVEL) || _ITERATOR_DEBUG_LEVEL == 0
+static_assert(sizeof(Domain::Tile) <= 120,
+              "Domain::Tile must remain <= 120 bytes to keep large maps compact");
+#endif
+
 TileExtraData::TileExtraData() = default;
 TileExtraData::~TileExtraData() = default;
 TileExtraData::TileExtraData(TileExtraData &&) noexcept = default;
@@ -53,9 +58,12 @@ void Tile::assignEntityEpoch(uint32_t epoch) {
     if (extra_->spawn && needsEntityStamp(extra_->spawn->getInstanceId())) {
       extra_->spawn->setInstanceId(allocateEntityInstanceId());
     }
-    if (extra_->creature &&
-        needsEntityStamp(extra_->creature->getInstanceId())) {
-      extra_->creature->setInstanceId(allocateEntityInstanceId());
+    if (extra_->monster &&
+        needsEntityStamp(extra_->monster->getInstanceId())) {
+      extra_->monster->setInstanceId(allocateEntityInstanceId());
+    }
+    if (extra_->npc && needsEntityStamp(extra_->npc->getInstanceId())) {
+      extra_->npc->setInstanceId(allocateEntityInstanceId());
     }
   }
 }
@@ -75,9 +83,31 @@ void Tile::setSpawnBrushId(Core::BrushId brushId) {
   else if (extra_) extra_->spawn_brush_id = Core::InvalidBrushId;
 }
 
+void Tile::setNpcSpawnBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) {
+    ensureExtra().npc_spawn_brush_id = brushId;
+  } else if (extra_) {
+    extra_->npc_spawn_brush_id = Core::InvalidBrushId;
+  }
+}
+
 void Tile::setCreatureBrushId(Core::BrushId brushId) {
-  if (brushId != Core::InvalidBrushId) ensureExtra().creature_brush_id = brushId;
-  else if (extra_) extra_->creature_brush_id = Core::InvalidBrushId;
+  if (extra_ && !extra_->monster && extra_->npc) {
+    setCreatureBrushId(true, brushId);
+    return;
+  }
+  setCreatureBrushId(false, brushId);
+}
+
+void Tile::setCreatureBrushId(bool is_npc, Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) {
+    auto &ex = ensureExtra();
+    if (is_npc) ex.npc_brush_id = brushId;
+    else ex.creature_brush_id = brushId;
+  } else if (extra_) {
+    if (is_npc) extra_->npc_brush_id = Core::InvalidBrushId;
+    else extra_->creature_brush_id = Core::InvalidBrushId;
+  }
 }
 
 void Tile::setHouseBrushId(Core::BrushId brushId) {
@@ -91,10 +121,11 @@ void Tile::setHouseExitBrushId(Core::BrushId brushId) {
 }
 
 bool Tile::isBlocking() const noexcept {
-  if (has_ground_) {
-    if (const ItemType *type = ground_.getType(); type && type->isBlocking()) {
-      return true;
-    }
+  if (!has_ground_) {
+    return true;
+  }
+  if (const ItemType *type = ground_.getType(); type && type->isBlocking()) {
+    return true;
   }
   for (const auto &item : items_) {
     if (item) {
@@ -316,7 +347,11 @@ void Tile::addStackedItem(std::unique_ptr<Item> item) {
 
   stampItemTree(*item);
   const ItemType *type = item->getType();
-  if (type && type->isOnBottom()) {
+  if (type && type->isOnTop()) {
+    // Order 3 (OnTop) always sits at the tail after Common items.
+    items_.push_back(std::move(item));
+  } else if (type && type->isOnBottom()) {
+    // Orders 1..2 (AlwaysOnBottom): FIFO within equal order.
     auto it = items_.begin();
     while (it != items_.end()) {
       const ItemType *it_type = (*it)->getType();
@@ -330,9 +365,46 @@ void Tile::addStackedItem(std::unique_ptr<Item> item) {
     }
     items_.insert(it, std::move(item));
   } else {
-    items_.push_back(std::move(item));
+    // Common (order 0): insert after AlwaysOnBottom and before first OnTop
+    // so Tile::items_ preserves strict [Order1 | Order2 | Common | OnTop].
+    auto it = items_.begin();
+    while (it != items_.end()) {
+      const ItemType *it_type = (*it)->getType();
+      if (it_type && it_type->isOnTop()) {
+        break;
+      }
+      ++it;
+    }
+    items_.insert(it, std::move(item));
   }
   markDirty();
+}
+
+size_t Tile::repositionItemIfTierChanged(size_t index) {
+  if (index >= items_.size() || !items_[index]) {
+    return index;
+  }
+  const int bucket = itemStackBucket(items_[index]->getType());
+  const bool left_ok =
+      (index == 0u) ||
+      (itemStackBucket(items_[index - 1u]->getType()) <= bucket);
+  const bool right_ok =
+      (index + 1u >= items_.size()) ||
+      (bucket <= itemStackBucket(items_[index + 1u]->getType()));
+  if (left_ok && right_ok) {
+    return index;
+  }
+
+  std::unique_ptr<Item> moving = std::move(items_[index]);
+  items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
+  auto it = items_.begin();
+  while (it != items_.end() && itemStackBucket((*it)->getType()) <= bucket) {
+    ++it;
+  }
+  const size_t new_index = static_cast<size_t>(it - items_.begin());
+  items_.insert(it, std::move(moving));
+  markDirty();
+  return new_index;
 }
 
 void Tile::addBorderItem(std::unique_ptr<Item> item) {
@@ -342,7 +414,15 @@ void Tile::addBorderItem(std::unique_ptr<Item> item) {
   stampItemTree(*item);
   const ItemType *type = item->getType();
   if (type && type->isOnTop()) {
-    items_.push_back(std::move(item));
+    auto it = items_.begin();
+    while (it != items_.end()) {
+      const ItemType *it_type = (*it)->getType();
+      if (it_type && it_type->isOnTop()) {
+        break;
+      }
+      ++it;
+    }
+    items_.insert(it, std::move(item));
     markDirty();
     return;
   }
@@ -361,6 +441,25 @@ void Tile::addBorderItem(std::unique_ptr<Item> item) {
   }
   items_.insert(it, std::move(item));
   markDirty();
+}
+
+void Tile::insertAfterMaintainingTier(size_t anchor_index,
+                                      std::unique_ptr<Item> item) {
+  if (!item) {
+    return;
+  }
+  if (anchor_index < items_.size() && items_[anchor_index]) {
+    const ItemType *anchor_type = items_[anchor_index]->getType();
+    const ItemType *item_type = item->getType();
+    if (itemStackBucket(anchor_type) == itemStackBucket(item_type) &&
+        (!item_type || !item_type->isOnBottom() ||
+         (anchor_type && anchor_type->isOnBottom() &&
+          item_type->alwaysOnTopOrder() == anchor_type->alwaysOnTopOrder()))) {
+      insertItem(anchor_index + 1u, std::move(item));
+      return;
+    }
+  }
+  addStackedItem(std::move(item));
 }
 
 void Tile::insertItem(size_t index, std::unique_ptr<Item> item) {
@@ -418,9 +517,21 @@ Item *Tile::addContainerItem(Item &container, std::unique_ptr<Item> child) {
   return raw;
 }
 
+void Tile::addFlag(TileFlag flag) {
+  TileFlag next = flags_ | (flag & ~kExclusivePvpZoneFlags);
+  const TileFlag incoming_pvp = flag & kExclusivePvpZoneFlags;
+  if (incoming_pvp != TileFlag::None) {
+    next = (next & ~kExclusivePvpZoneFlags) |
+           resolveExclusivePvpFlag(incoming_pvp);
+  }
+  if (next != flags_) {
+    flags_ = next;
+    markDirty();
+  }
+}
+
 void Tile::removeFlag(TileFlag flag) {
-  const TileFlag next = static_cast<TileFlag>(static_cast<uint16_t>(flags_) &
-                                              ~static_cast<uint16_t>(flag));
+  const TileFlag next = flags_ & ~flag;
   if (next != flags_) { flags_ = next; markDirty(); }
 }
 

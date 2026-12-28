@@ -16,9 +16,28 @@ public:
   [[nodiscard]] std::unique_ptr<Domain::IZoneStore>
   createEmptyStore() const override;
 
+  [[nodiscard]] bool
+  isAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+  [[nodiscard]] bool
+  isHeaderExtAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+  [[nodiscard]] bool allowsDiskAutoProbe() const noexcept override;
+  [[nodiscard]] bool
+  allowsTileFlagBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+
   [[nodiscard]] ProbeConfidence
   probe(const ZoneProbeContext &ctx,
         std::string *out_sidecar_rel = nullptr) const override;
+
+  [[nodiscard]] uint32_t handledTileFlagMask() const noexcept override;
+
+  bool readOtbmTileFlagTrailingBytes(
+      uint32_t tile_flags, std::span<const uint8_t> payload, size_t &offset,
+      const Domain::Position &pos, std::vector<uint16_t> &out_zone_ids,
+      std::vector<std::string> &warnings) const override;
+
+  void applyTileFlagZoneIds(const Domain::Position &pos,
+                            std::span<const uint16_t> zone_ids,
+                            Domain::IZoneStore &store) const override;
 
   [[nodiscard]] uint32_t
   tileFlagMaskFor(const Domain::Position &pos,

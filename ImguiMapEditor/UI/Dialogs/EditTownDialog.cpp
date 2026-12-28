@@ -8,14 +8,18 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Position.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <imgui.h>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -26,13 +30,56 @@ constexpr const char *kPopupCreateTitle = "Add Town###EditTownDialog";
 constexpr const char *kPopupEditTitle = "Edit Town###EditTownDialog";
 constexpr const char *kIdWarnPopupTitle = "Town ID Changed###TownIdWarnDialog";
 
+void formatTownIdBuffer(std::span<char> buf, uint32_t id) noexcept {
+  if (buf.empty()) {
+    return;
+  }
+  const auto res = std::format_to_n(buf.data(), buf.size() - 1u, "{}", id);
+  *res.out = '\0';
+}
+
+[[nodiscard]] uint32_t
+resolveInitialNewTownId(const Domain::ChunkedMap &map) noexcept {
+  uint32_t next_id = map.getNextTownId();
+  if (next_id != 0u && map.getTown(next_id) == nullptr) {
+    return next_id;
+  }
+  for (uint32_t candidate = 1u; candidate < std::numeric_limits<uint32_t>::max();
+       ++candidate) {
+    if (map.getTown(candidate) == nullptr) {
+      return candidate;
+    }
+  }
+  return 1u;
+}
+
 } // namespace
+
+std::optional<uint32_t>
+EditTownDialog::parseTownId(std::string_view text) noexcept {
+  const std::string_view trimmed = MapEditor::Utils::trimAsciiWhitespace(text);
+  if (trimmed.empty()) {
+    return std::nullopt;
+  }
+  if (trimmed.front() < '0' || trimmed.front() > '9') {
+    return std::nullopt;
+  }
+  uint32_t value = 0u;
+  const char *begin = trimmed.data();
+  const char *end = begin + trimmed.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, value);
+  if (ec != std::errc{} || ptr != end || value == 0u) {
+    return std::nullopt;
+  }
+  return value;
+}
 
 void EditTownDialog::openCreate(const Domain::ChunkedMap &map) {
   isCreateMode_ = true;
   originalId_ = 0;
   nameBuf_[0] = '\0';
-  editId_ = std::clamp(static_cast<int>(map.getNextTownId()), 1, 65535);
+  editId_ = resolveInitialNewTownId(map);
+  formatTownIdBuffer(idBuf_, editId_);
   const int maxX = map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
   const int maxY = map.getHeight() > 0 ? static_cast<int>(map.getHeight()) : 65535;
   editX_ = std::clamp(std::max(1, static_cast<int>(map.getWidth()) / 2), 1, maxX);
@@ -52,7 +99,8 @@ void EditTownDialog::openEdit(const Domain::ChunkedMap &map, uint32_t townId) {
   isCreateMode_ = false;
   originalId_ = town->id;
   MapEditor::Utils::copyTruncate(nameBuf_, town->name);
-  editId_ = std::clamp(static_cast<int>(town->id), 1, 65535);
+  editId_ = town->id;
+  formatTownIdBuffer(idBuf_, editId_);
   editX_ = town->temple_position.x;
   editY_ = town->temple_position.y;
   editZ_ = town->temple_position.z;
@@ -135,7 +183,12 @@ void EditTownDialog::commitSave(Domain::ChunkedMap *map,
     return;
   }
   const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
-  const uint32_t newId = static_cast<uint32_t>(std::clamp(editId_, 1, 65535));
+  const auto parsedId = parseTownId(idBuf_);
+  if (!parsedId.has_value()) {
+    return;
+  }
+  const uint32_t newId = *parsedId;
+  editId_ = newId;
   const int maxX = map->getWidth() > 0 ? static_cast<int>(map->getWidth()) : 65535;
   const int maxY = map->getHeight() > 0 ? static_cast<int>(map->getHeight()) : 65535;
   const Domain::Position temple{
@@ -204,64 +257,52 @@ void EditTownDialog::renderIdChangeWarning(
   if (ImGui::BeginPopupModal(kIdWarnPopupTitle, nullptr,
                              ImGuiWindowFlags_AlwaysAutoResize |
                                  ImGuiWindowFlags_NoResize)) {
-    const size_t houseCount = map ? map->countHousesForTown(originalId_) : 0;
-    const uint32_t newId = static_cast<uint32_t>(std::clamp(editId_, 1, 65535));
-    const std::string msg = std::format(
-        "{} house(s) are assigned to Town #{}.\nUpdate their town ID to #{}?",
-        houseCount, originalId_, newId);
-    ImGui::TextColored(SemanticColors::WarningText(),
-                       ICON_FA_TRIANGLE_EXCLAMATION);
-    ImGui::SameLine();
-    ImGui::TextWrapped("%s", msg.c_str());
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+    {
+      Typography::ScopedFont body_font(Typography::Role::Body);
+      const size_t houseCount = map ? map->countHousesForTown(originalId_) : 0;
+      const uint32_t newId = parseTownId(idBuf_).value_or(editId_);
+      const std::string msg = std::format(
+          "{} house(s) are assigned to Town #{}.\nUpdate their town ID to #{}?",
+          houseCount, originalId_, newId);
+      ImGui::TextColored(SemanticColors::WarningText(),
+                         ICON_FA_TRIANGLE_EXCLAMATION);
+      ImGui::SameLine();
+      ImGui::TextWrapped("%s", msg.c_str());
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
 
-    const char *updLbl = "Update Houses";
-    const char *keepLbl = "Keep Old IDs";
-    const char *cancelLbl = ICON_FA_XMARK " Cancel";
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const float btnW = std::max(
-        110.0f,
-        std::max({ImGui::CalcTextSize(updLbl).x,
-                  ImGui::CalcTextSize(keepLbl).x,
-                  ImGui::CalcTextSize(cancelLbl).x}) +
-            style.FramePadding.x * 2.0f + 12.0f);
-    const float btnH = ImGui::GetFrameHeight();
-    const ImVec2 btnSize(btnW, btnH);
-    const float totalW = btnW * 3.0f + style.ItemSpacing.x * 2.0f;
-    ImGui::SetCursorPosX(
-        ImGui::GetCursorPosX() +
-        std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+      const char *updLbl = "Update Houses";
+      const char *keepLbl = "Keep Old IDs";
+      const char *cancelLbl = ICON_FA_XMARK " Cancel";
+      const float btnW = Utils::computeClusterButtonWidth(
+          {updLbl, keepLbl, cancelLbl}, 110.0f, 12.0f);
+      const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
+      Utils::alignRightCluster(3u, btnW);
 
-    const ImVec4 accent = SemanticColors::INFO;
-    ImGui::PushStyleColor(ImGuiCol_Button, accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
-    if (ImGui::Button(updLbl, btnSize)) {
-      commitSave(map, history, true, result);
-      idWarningOpen_ = false;
-      isOpen_ = false;
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::PopStyleColor(4);
+      if (Utils::renderAccentButton(updLbl, SemanticColors::INFO, btnSize)) {
+        commitSave(map, history, true, result);
+        idWarningOpen_ = false;
+        isOpen_ = false;
+        ImGui::CloseCurrentPopup();
+      }
 
-    ImGui::SameLine();
-    if (ImGui::Button(keepLbl, btnSize)) {
-      commitSave(map, history, false, result);
-      idWarningOpen_ = false;
-      isOpen_ = false;
-      ImGui::CloseCurrentPopup();
-    }
+      ImGui::SameLine();
+      if (Utils::renderNeutralButton(keepLbl, btnSize)) {
+        commitSave(map, history, false, result);
+        idWarningOpen_ = false;
+        isOpen_ = false;
+        ImGui::CloseCurrentPopup();
+      }
 
-    ImGui::SameLine();
-    if (ImGui::Button(cancelLbl, btnSize) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-         ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-      idWarningOpen_ = false;
-      shouldOpen_ = true; // Re-open edit modal
-      ImGui::CloseCurrentPopup();
+      ImGui::SameLine();
+      if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) ||
+          (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+           ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+        idWarningOpen_ = false;
+        shouldOpen_ = true; // Re-open edit modal
+        ImGui::CloseCurrentPopup();
+      }
     }
     ImGui::EndPopup();
   } else {
@@ -300,8 +341,11 @@ void EditTownDialog::renderFormFields(
   ImGui::TextUnformatted("ID:");
   ImGui::TableNextColumn();
   ImGui::SetNextItemWidth(kFieldWidth);
-  if (ImGui::InputInt("##town_id", &editId_, 1, 1)) {
-    editId_ = std::clamp(editId_, 1, 65535);
+  if (ImGui::InputText("##town_id", idBuf_, sizeof(idBuf_),
+                       ImGuiInputTextFlags_CharsDecimal)) {
+    if (const auto parsed = parseTownId(idBuf_); parsed.has_value()) {
+      editId_ = *parsed;
+    }
   }
 
   const int maxX =
@@ -355,9 +399,10 @@ bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
       map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
   const int maxY =
       map.getHeight() > 0 ? static_cast<int>(map.getHeight()) : 65535;
-  const bool idOutOfRange = (editId_ < 1 || editId_ > 65535);
-  const uint32_t newId = static_cast<uint32_t>(std::clamp(editId_, 1, 65535));
-  outIdChanged = !isCreateMode_ && (newId != originalId_);
+  const auto parsedId = parseTownId(idBuf_);
+  const bool idOutOfRange = !parsedId.has_value();
+  const uint32_t newId = parsedId.value_or(0u);
+  outIdChanged = !idOutOfRange && !isCreateMode_ && (newId != originalId_);
   const bool idTaken = !idOutOfRange && (isCreateMode_ || outIdChanged) &&
                        (map.getTown(newId) != nullptr);
   const bool posOutOfRange =
@@ -370,7 +415,7 @@ bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
   } else if (idOutOfRange) {
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION
-                       " Town ID must be between 1 and 65535.");
+                       " Town ID must be a positive number.");
   } else if (idTaken) {
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION
@@ -398,28 +443,12 @@ void EditTownDialog::renderFooterButtons(
   const char *saveLbl =
       isCreateMode_ ? ICON_FA_PLUS " Create" : ICON_FA_FLOPPY_DISK " Save";
   const char *cancelLbl = ICON_FA_XMARK " Cancel";
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float btnW = std::max(
-      96.0f, std::max(ImGui::CalcTextSize(saveLbl).x,
-                      ImGui::CalcTextSize(cancelLbl).x) +
-                 style.FramePadding.x * 2.0f + 16.0f);
+  const float btnW = Utils::computeClusterButtonWidth({saveLbl, cancelLbl});
   const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
-  const float totalW = btnW * 2.0f + style.ItemSpacing.x;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+  Utils::alignRightCluster(2u, btnW);
 
-  const ImVec4 accent = SemanticColors::INFO;
-  ImGui::BeginDisabled(!canSave);
-  ImGui::PushStyleColor(ImGuiCol_Button, accent);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                        SemanticColors::Lighten(accent));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-  ImGui::PushStyleColor(ImGuiCol_Text,
-                        SemanticColors::AccentButtonText(accent));
-  const bool pressedSave = ImGui::Button(saveLbl, btnSize);
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
+  const bool pressedSave = Utils::renderAccentButton(
+      saveLbl, SemanticColors::INFO, btnSize, !canSave);
 
   const bool pressedEnter =
       canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
@@ -438,7 +467,7 @@ void EditTownDialog::renderFooterButtons(
   }
 
   ImGui::SameLine();
-  if (ImGui::Button(cancelLbl, btnSize) ||
+  if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) ||
       (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        ImGui::IsKeyPressed(ImGuiKey_Escape))) {
     ImGui::CloseCurrentPopup();
@@ -483,10 +512,13 @@ EditTownResult EditTownDialog::render(
       return result;
     }
 
-    renderFormFields(*map, brushController, onNotify, modeCoordinator);
-    bool idChanged = false;
-    const bool canSave = renderValidationStatus(*map, idChanged);
-    renderFooterButtons(map, history, canSave, idChanged, result);
+    {
+      Typography::ScopedFont body_font(Typography::Role::Body);
+      renderFormFields(*map, brushController, onNotify, modeCoordinator);
+      bool idChanged = false;
+      const bool canSave = renderValidationStatus(*map, idChanged);
+      renderFooterButtons(map, history, canSave, idChanged, result);
+    }
 
     ImGui::EndPopup();
   } else if (!isPicking_ && !shouldOpenIdWarning_) {

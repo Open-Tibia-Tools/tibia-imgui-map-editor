@@ -1,6 +1,7 @@
 #pragma once
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/PreviewInteractionRules.h"
@@ -112,6 +113,10 @@ public:
     int getClientVersionNumber() const { return static_cast<int>(client_version_); }
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
     Domain::ItemDataSource getDataSource() const { return data_source_; }
+    void setDataSource(Domain::ItemDataSource data_source) noexcept { data_source_ = data_source; }
+    [[nodiscard]] std::optional<Domain::FluidMapping> getDetectedFluidMapping() const noexcept {
+        return detected_fluid_mapping_;
+    }
     [[nodiscard]] uint64_t getCatalogEpoch() const noexcept { return catalog_epoch_; }
 
     const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
@@ -125,12 +130,23 @@ public:
         return item_store_.getItemTypeByClientId(client_id);
     }
 
+    // Resolve item/lookItem by ServerID first, falling back to ClientID
+    // only on Protobuf/DAT catalogs where ClientID is authoritative (never OTB).
+    [[nodiscard]] const Domain::ItemType* resolveItemTypeByLookId(uint32_t id) const {
+        if (const auto* by_sid = item_store_.getItemTypeByServerId(id)) {
+            return by_sid;
+        }
+        if (data_source_ == Domain::ItemDataSource::Protobuf ||
+            data_source_ == Domain::ItemDataSource::DAT) {
+            return item_store_.getItemTypeByClientId(id);
+        }
+        return nullptr;
+    }
+
     void registerDoorToggleMapping(uint16_t from_id, uint16_t to_id);
     void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
     [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
     [[nodiscard]] uint16_t resolveOpenedHoleId(uint16_t server_id) const noexcept;
-    void registerWallHookFallback(uint16_t server_id, uint8_t pattern);
-    [[nodiscard]] uint8_t getWallHookFallback(uint16_t server_id) const noexcept;
 
     bool loadPreviewItemsToml(const std::filesystem::path& toml_path,
                               bool layer_on_existing = false);
@@ -206,6 +222,7 @@ private:
     uint32_t max_client_id_ = 0;
     uint64_t catalog_epoch_ = 0;
     Domain::ItemDataSource data_source_ = Domain::ItemDataSource::OTB;
+    std::optional<Domain::FluidMapping> detected_fluid_mapping_;
 
     // Item type storage
     Domain::ItemDefinitionStore item_store_;
@@ -214,7 +231,6 @@ private:
         Domain::PreviewInteractionConfig::makeAttributeDefaults()
     };
     GamePreview::PreviewInteractionCatalog preview_interactions_;
-    std::vector<uint8_t> wall_hook_fallback_;
     std::vector<IO::ServerItemFragment> server_item_fragments_;
     std::unordered_map<uint32_t, size_t> server_item_fragment_index_;
     std::vector<IO::ClientItem> client_item_fragments_;

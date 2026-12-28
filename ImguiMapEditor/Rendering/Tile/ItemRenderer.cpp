@@ -126,10 +126,11 @@ void ItemRenderer::queueWithColor(
     adjusted_y -= item_type->draw_offset_y * scale;
   }
 
-  if (accumulated_elevation && item_type->hasElevation()) {
+  if (accumulated_elevation && item_type->elevationPixels() > 0u) {
     *accumulated_elevation = std::min(
         max_elev,
-        *accumulated_elevation + static_cast<float>(item_type->elevation) * scale);
+        *accumulated_elevation +
+            static_cast<float>(item_type->elevationPixels()) * scale);
   }
 
   const bool draw_base_sprite = (!podium || podium->show_platform);
@@ -147,8 +148,18 @@ void ItemRenderer::queueWithColor(
     pctx.has_subtype = (item_inst != nullptr);
     pctx.subtype =
         item_inst ? static_cast<uint16_t>(item_inst->getSubtype()) : 0u;
+    const bool clamp_empty_splash =
+        options.clamp_empty_splash_to_water ||
+        Domain::hasFlag(parity_flags_.stack_quirks,
+                        Domain::StackOrderQuirks::ClampEmptySplashToWater);
+    if (clamp_empty_splash && item_type->isSplash() &&
+        (!pctx.has_subtype || pctx.subtype == Domain::LIQUID_NONE)) {
+      pctx.has_subtype = true;
+      pctx.subtype = Domain::SequentialFluids::kWater;
+    }
     pctx.hook_south = tile_has_hook_south;
     pctx.hook_east = tile_has_hook_east;
+    pctx.fluid_mapping = parity_flags_.fluid_mapping;
 
     // Fast path: any 1x1x1 item (covers ~95% of all ground tiles & items,
     // including patterned grounds, animated 1x1 items, hangables, fluids, and
@@ -277,11 +288,12 @@ void ItemRenderer::queueWithColor(
     }
   }
 
-  if (podium && creature_renderer_ && !readonly_lookup_) {
-    PodiumRenderer::queue(*podium, item_type, *creature_renderer_, client_data_,
+  if (podium && !readonly_lookup_) {
+    PodiumRenderer::queue(*podium, item_type, creature_renderer_, client_data_,
                           screen_x, screen_y, size, TileColor(r, g, b), alpha,
                           prior_elevation, anim_ticks,
-                          options.animate_podium_outfits, missing_sprites);
+                          options.animate_podium_outfits, parity_flags_,
+                          missing_sprites);
   }
 }
 

@@ -2,22 +2,26 @@
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/CopyBuffer.h"
+#include "Domain/FormatRules.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
 #include "Domain/HouseMetrics.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/MapInstance.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/HouseXmlWriter.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/ClipboardService.h"
 #include "Services/ConfigService.h"
 #include "Services/Map/MapCleanupService.h"
@@ -269,7 +273,10 @@ void testHouseExitParity(const Fixtures &fx) {
               map.getTile(p1)->hasHouseExit(2),
           "Shared exit must hold both house IDs");
   const fs::path xmlPath = fs::temp_directory_path() / "tme_shared_exits.xml";
-  require(IO::HouseXmlWriter::write(xmlPath, map), "HouseXmlWriter failed");
+  require(IO::HouseXmlWriter::write(xmlPath, map,
+                                    IO::HouseWriteOptions{.omit_zero_tile_houses = false})
+              .success,
+          "HouseXmlWriter failed");
   ChunkedMap xmlMap;
   xmlMap.createNew(64, 64, 1098, 2, 3, 57);
   putGround(xmlMap, fx, p1);
@@ -426,7 +433,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
                 dstMap->getHouse(1)->entry_position == Position{},
             "MapMergeService must strip orphan houses/exits & detach overwritten target");
   }
-  // 4. MapCleanupService::clearInvalidHouses (Decision #2 Option A)
+  // 4. MapCleanupService::clearInvalidHouses (Decision #2 Option A + P0-09 0-tile houses)
   {
     ChunkedMap map;
     map.createNew(64, 64, 1098, 2, 3, 57);
@@ -434,15 +441,135 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     h0->town_id = 0;
     h0->addTile({31, 30, 7});
     map.addHouse(std::move(h0));
+    auto hEmpty = std::make_unique<House>(2);
+    hEmpty->entry_position = Position{33, 30, 7};
+    map.addHouse(std::move(hEmpty));
+    auto hAllStale = std::make_unique<House>(3);
+    hAllStale->addTile({34, 30, 7});
+    map.addHouse(std::move(hAllStale));
     Tile *tv = putHouseTile(map, fx, {30, 30, 7}, 1);
     Tile *to = putHouseTile(map, fx, {32, 30, 7}, 888);
     to->addHouseExitId(888);
+    Tile *tExit = putGround(map, fx, {33, 30, 7});
+    tExit->addHouseExitId(2);
     const auto cres = MapCleanupService::clearInvalidHouses(map);
-    require(cres.items_removed == 3 && map.getHouse(1) != nullptr &&
+    require(cres.items_removed == 5 && map.getHouse(1) != nullptr &&
                 map.getHouse(1)->town_id == 0 && map.getHouse(1)->tiles.size() == 1 &&
+                map.getHouse(2) == nullptr && map.getHouse(3) == nullptr &&
+                !tExit->isHouseExit() &&
                 tv->getHouseId() == 1 && to->getHouseId() == 0 &&
                 !to->hasFlag(TileFlag::ProtectionZone) && !to->isHouseExit(),
-            "clearInvalidHouses failed Decision #2 Option A contract");
+            "clearInvalidHouses failed Decision #2 Option A + P0-09 0-tile house removal");
+  }
+  // 4b. FlagBrush mutual exclusion, HouseBrush Refresh clearing (P1-11, P2-07),
+  //     and MapCleanupService deprecated/house predicates & Refresh cleanup (P0-14, P0-15)
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098, 2, 3, 57);
+    ClientDataService cd;
+    ItemType g{}, mv{}, fix{}, bed{}, trash{}, dep{}, bag{};
+    g.server_id = g.client_id = 100; g.group = ItemGroup::Ground;
+    mv.server_id = mv.client_id = 200; mv.flags = ItemFlag::Moveable;
+    fix.server_id = fix.client_id = 201; fix.flags = ItemFlag::Unpassable;
+    bed.server_id = bed.client_id = 202; bed.item_type = ItemTypeEnum::Bed;
+    trash.server_id = trash.client_id = 203; trash.item_type = ItemTypeEnum::TrashHolder;
+    dep.server_id = dep.client_id = 204; dep.group = ItemGroup::Deprecated;
+    bag.server_id = bag.client_id = 205; bag.group = ItemGroup::Container; bag.item_type = ItemTypeEnum::Container;
+    cd.getMutableItemDefinitionStore().setItems({g, mv, fix, bed, trash, dep, bag});
+
+    const auto *gT = cd.getItemTypeByServerId(100);
+    const auto *mvT = cd.getItemTypeByServerId(200);
+    const auto *fixT = cd.getItemTypeByServerId(201);
+    const auto *bedT = cd.getItemTypeByServerId(202);
+    const auto *trashT = cd.getItemTypeByServerId(203);
+    const auto *depT = cd.getItemTypeByServerId(204);
+    const auto *bagT = cd.getItemTypeByServerId(205);
+
+    // Pure predicates shared with Wave 3 MapParityValidator
+    require(MapCleanupService::isItemDeprecated(depT) &&
+                !MapCleanupService::isItemDeprecated(fixT) &&
+                MapCleanupService::isInvalidOrDeprecatedItem(nullptr, false) &&
+                MapCleanupService::isInvalidOrDeprecatedItem(depT, true) &&
+                !MapCleanupService::isInvalidOrDeprecatedItem(depT, false),
+            "MapCleanupService deprecated predicates mismatch");
+    const HouseTilePolicy tfsPol = HouseTilePolicy::DropMovables;
+    const HouseTilePolicy canPol =
+        HouseTilePolicy::DropMovables | HouseTilePolicy::DropBedsAndTrashHolders;
+    require(MapCleanupService::isItemDroppedOnHouseTile(mvT, tfsPol) &&
+                !MapCleanupService::isItemDroppedOnHouseTile(bedT, tfsPol) &&
+                !MapCleanupService::isItemDroppedOnHouseTile(trashT, tfsPol) &&
+                !MapCleanupService::isItemDroppedOnHouseTile(fixT, tfsPol) &&
+                MapCleanupService::isItemDroppedOnHouseTile(mvT, canPol) &&
+                MapCleanupService::isItemDroppedOnHouseTile(bedT, canPol) &&
+                MapCleanupService::isItemDroppedOnHouseTile(trashT, canPol) &&
+                !MapCleanupService::isItemDroppedOnHouseTile(fixT, canPol),
+            "isItemDroppedOnHouseTile policy mismatch");
+
+    // FlagBrush mutual exclusion & zone brush ID cleanup + HouseBrush Refresh clear
+    Tile *tFlag = map.getOrCreateTile({5, 5, 7});
+    auto gItem = std::make_unique<Item>(100); gItem->setType(gT);
+    tFlag->setGround(std::move(gItem));
+    FlagBrush pzBrush(TileFlag::ProtectionZone, "PZ");
+    FlagBrush noPvpBrush(TileFlag::NoPvp, "NoPvP");
+    FlagBrush noLogBrush(TileFlag::NoLogout, "NoLogout");
+    require(noLogBrush.draw(map, tFlag, {.ownerBrushId = 10u}) &&
+                pzBrush.draw(map, tFlag, {.ownerBrushId = 11u}) &&
+                noPvpBrush.draw(map, tFlag, {.ownerBrushId = 12u}) &&
+                tFlag->hasFlag(TileFlag::NoPvp) &&
+                !tFlag->hasFlag(TileFlag::ProtectionZone) &&
+                tFlag->hasFlag(TileFlag::NoLogout) &&
+                tFlag->getZoneBrushId(TileFlag::ProtectionZone) == InvalidBrushId &&
+                tFlag->getZoneBrushId(TileFlag::NoPvp) == 12u &&
+                tFlag->getZoneBrushId(TileFlag::NoLogout) == 10u,
+            "FlagBrush must enforce PvP mutual exclusion and clear replaced brush IDs");
+
+    tFlag->addFlag(TileFlag::Refresh);
+    tFlag->setZoneBrushId(TileFlag::Refresh, 13u);
+    HouseBrush hb;
+    hb.setHouseId(7);
+    require(hb.draw(map, tFlag, {.ownerBrushId = 14u}) &&
+                tFlag->hasFlag(TileFlag::ProtectionZone) &&
+                !tFlag->hasFlag(TileFlag::NoPvp) &&
+                !tFlag->hasFlag(TileFlag::Refresh) &&
+                tFlag->getZoneBrushId(TileFlag::NoPvp) == InvalidBrushId &&
+                tFlag->getZoneBrushId(TileFlag::Refresh) == InvalidBrushId,
+            "HouseBrush must clear Refresh and conflicting PvP flags/brush IDs");
+
+    // cleanInvalidZones clears Refresh on groundless tile + isFlagOnlyTile
+    Tile *tGroundless = map.getOrCreateTile({6, 5, 7});
+    tGroundless->addFlag(TileFlag::Refresh);
+    tGroundless->setZoneBrushId(TileFlag::Refresh, 99u);
+    require(MapCleanupService::isFlagOnlyTile(*tGroundless) &&
+                !MapCleanupService::isFlagOnlyTile(*tFlag),
+            "isFlagOnlyTile predicate mismatch");
+    const auto zRes = MapCleanupService::cleanInvalidZones(map);
+    require(zRes.items_removed == 1u &&
+                !tGroundless->hasFlag(TileFlag::Refresh) &&
+                tGroundless->getZoneBrushId(TileFlag::Refresh) == InvalidBrushId,
+            "cleanInvalidZones must strip Refresh on groundless tiles");
+
+    // clearDeprecatedItems & cleanInvalidItems (including nested container) + cleanHouseItems Canary
+    addItem(*tFlag, 200, mvT);
+    addItem(*tFlag, 201, fixT);
+    addItem(*tFlag, 202, bedT);
+    addItem(*tFlag, 203, trashT);
+    addItem(*tFlag, 204, depT);
+    Item *cItem = addItem(*tFlag, 205, bagT);
+    auto nestedDep = std::make_unique<Item>(204); nestedDep->setType(depT);
+    cItem->addContainerItem(std::move(nestedDep));
+    addItem(*tFlag, 9999, nullptr); // unknown ID
+
+    const auto depRes = MapCleanupService::clearDeprecatedItems(map, cd);
+    require(depRes.items_removed == 2u && cItem->getContainerItems().empty(),
+            "clearDeprecatedItems must remove top-level and nested deprecated items only");
+    const auto invRes = MapCleanupService::cleanInvalidItems(map, cd);
+    require(invRes.items_removed == 1u,
+            "cleanInvalidItems must remove remaining unknown item");
+
+    map.setFormatProfile(MapFormatProfile{.server_family = ServerFamily::Canary});
+    const auto houseRes = MapCleanupService::cleanHouseItems(map, cd);
+    require(houseRes.items_removed == 3u && tFlag->getItemCount() == 2u,
+            "Canary cleanHouseItems must drop movable, bed, and trashholder while keeping fixed+bag");
   }
   // 5. House::beds -1 sentinel vs explicit beds="0" XML + HistoryManager round-trip
   {
@@ -455,7 +582,10 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     map.addHouse(std::move(hUnset));
     map.addHouse(std::move(hZero));
     const fs::path xmlPath = fs::temp_directory_path() / "tme_house_beds.xml";
-    require(IO::HouseXmlWriter::write(xmlPath, map), "HouseXmlWriter beds failed");
+    require(IO::HouseXmlWriter::write(xmlPath, map,
+                                      IO::HouseWriteOptions{.omit_zero_tile_houses = false})
+                .success,
+            "HouseXmlWriter beds failed");
     const std::string xmlText = readText(xmlPath);
     require(xmlText.find("beds=\"0\"") != std::string::npos &&
                 xmlText.find("beds=") == xmlText.rfind("beds="),

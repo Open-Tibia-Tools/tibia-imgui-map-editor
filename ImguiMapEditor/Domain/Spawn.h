@@ -1,7 +1,10 @@
 #pragma once
+#include "BitmaskEnum.h"
 #include "EntityInstanceToken.h"
 #include "Position.h"
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 namespace MapEditor {
@@ -13,24 +16,7 @@ enum class SpawnKind : uint8_t {
   Npc = 1 << 1
 };
 
-inline constexpr SpawnKind operator|(SpawnKind a, SpawnKind b) noexcept {
-  return static_cast<SpawnKind>(static_cast<uint8_t>(a) |
-                                static_cast<uint8_t>(b));
-}
-
-inline constexpr SpawnKind operator&(SpawnKind a, SpawnKind b) noexcept {
-  return static_cast<SpawnKind>(static_cast<uint8_t>(a) &
-                                static_cast<uint8_t>(b));
-}
-
-inline constexpr SpawnKind &operator|=(SpawnKind &a, SpawnKind b) noexcept {
-  a = a | b;
-  return a;
-}
-
-inline constexpr bool hasFlag(SpawnKind mask, SpawnKind flag) noexcept {
-  return (static_cast<uint8_t>(mask) & static_cast<uint8_t>(flag)) != 0;
-}
+template <> struct EnableBitmaskOperators<SpawnKind> : std::true_type {};
 
 /**
  * Represents a spawn point on the map.
@@ -68,11 +54,40 @@ struct Spawn {
   [[nodiscard]] bool hasNpcs() const noexcept {
     return hasFlag(kinds, SpawnKind::Npc);
   }
-  [[nodiscard]] int32_t effectiveRadius(bool npc = false) const noexcept {
-    if (npc) {
-      return npc_radius > 0 ? npc_radius : radius;
+  [[nodiscard]] bool isMonsterOnly() const noexcept {
+    return hasMonsters() && !hasNpcs();
+  }
+  [[nodiscard]] bool isNpcOnly() const noexcept {
+    return hasNpcs() && !hasMonsters();
+  }
+  [[nodiscard]] bool isDualKind() const noexcept {
+    return hasMonsters() && hasNpcs();
+  }
+  [[nodiscard]] int32_t maxFiniteRadius() const noexcept {
+    return std::max<int32_t>(0, std::max(radius, npc_radius));
+  }
+  [[nodiscard]] static constexpr bool isValidRadius(int32_t r) noexcept {
+    return r >= 1;
+  }
+  [[nodiscard]] static inline bool
+  isWithinRadius(int32_t r, int32_t dx, int32_t dy) noexcept {
+    if (r < 0) {
+      return false;
     }
-    return radius > 0 ? radius : npc_radius;
+    return std::abs(dx) <= r && std::abs(dy) <= r;
+  }
+  [[nodiscard]] int32_t effectiveRadius(bool npc = false,
+                                        bool splitSpawns = false) const noexcept {
+    if (npc) {
+      if (splitSpawns && !hasNpcs()) {
+        return 0;
+      }
+      return npc_radius != 0 ? npc_radius : radius;
+    }
+    if (splitSpawns && !hasMonsters()) {
+      return 0;
+    }
+    return radius != 0 ? radius : npc_radius;
   }
 
   // Selection accessors (like RME's Spawn class)

@@ -4,6 +4,7 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClipboardService.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include <array>
 #include <cmath>
 #include <format>

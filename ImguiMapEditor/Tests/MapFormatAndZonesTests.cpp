@@ -113,9 +113,11 @@ void testOrthogonalMatrixRoundTrip(const fs::path &root,
     fs::create_directories(dir);
     ChunkedMap map;
     map.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V2), 3, 57);
-    map.setFormatProfile({static_cast<uint32_t>(OtbmVersion::V2),
-                          SpawnStorageMode::SplitMonsterNpc,
-                          std::string(ZoneSystems::kCanary)});
+    map.setFormatProfile(MapFormatProfile{
+        .server_family = ServerFamily::Canary,
+        .otbm_version = OtbmVersion::V2,
+        .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+        .zone_system_id = std::string(ZoneSystems::kCanary)});
     map.setZoneStore(std::make_unique<CanaryZoneStore>());
     auto *cz = map.getCanaryZoneStore();
     cz->addZone(5, "Boss");
@@ -149,8 +151,10 @@ void testOrthogonalMatrixRoundTrip(const fs::path &root,
     fs::create_directories(dir);
     ChunkedMap map;
     map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
-    map.setFormatProfile({static_cast<uint32_t>(OtbmVersion::V5),
-                          SpawnStorageMode::Unified, ""});
+    map.setFormatProfile(MapFormatProfile{
+        .otbm_version = OtbmVersion::V5,
+        .spawn_mode = SpawnStorageMode::Unified,
+        .zone_system_id = ""});
     addGrassTile(map, store, p1);
     map.getTile(p1)->setSpawn(std::make_unique<Spawn>(p1, 2));
     auto c = std::make_unique<Creature>("Rat", 60, 1, false);
@@ -178,8 +182,10 @@ void testOrthogonalMatrixRoundTrip(const fs::path &root,
     ChunkedMap map;
     map.createNew(64, 64, is_v5 ? 1525 : 1098, static_cast<uint32_t>(ver),
                   is_v5 ? 0 : 3, is_v5 ? 0 : 57);
-    map.setFormatProfile(
-        {static_cast<uint32_t>(ver), sm, std::string(ZoneSystems::kTfs)});
+    map.setFormatProfile(MapFormatProfile{
+        .otbm_version = ver,
+        .spawn_mode = sm,
+        .zone_system_id = std::string(ZoneSystems::kTfs)});
     map.setZoneStore(std::make_unique<TfsZoneStore>());
     auto *tz = map.getTfsZoneStore();
     tz->addZoneId(p1, 1);
@@ -248,8 +254,8 @@ void testSpawnXmlWriterUnifiedGuard(const fs::path &root) {
   const std::string uni_xml = readFileText(uni);
   const std::string split_xml = readFileText(split);
   require(uni_xml.find("weight=") == std::string::npos &&
-              uni_xml.find("Cave Rat") == std::string::npos,
-          "Unified spawn XML must omit weight and alternatives");
+              uni_xml.find("Cave Rat") != std::string::npos,
+          "Unified spawn XML must omit weight while preserving sibling alternatives (P0-09)");
   require(split_xml.find("weight=\"75\"") != std::string::npos &&
               split_xml.find("Cave Rat") != std::string::npos,
           "Split monster XML must emit weight and alternatives");
@@ -313,9 +319,10 @@ void testWorkspaceMappingIntentLifecycle() {
           "Unlocked Protobuf client default must be Split + Canary");
 
   // Lock intent to Split + TFS
-  const MapFormatProfile intent{static_cast<uint32_t>(OtbmVersion::V5),
-                                SpawnStorageMode::SplitMonsterNpc,
-                                std::string(ZoneSystems::kTfs)};
+  const MapFormatProfile intent{
+      .otbm_version = OtbmVersion::V5,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = std::string(ZoneSystems::kTfs)};
   vm.setWorkspaceMappingIntent(intent);
   const auto locked =
       AppLogic::MapDefaultsResolver::resolveNewMapDefaults(&vm, nullptr);
@@ -325,14 +332,17 @@ void testWorkspaceMappingIntentLifecycle() {
   // Compatibility checks
   const MapFormatProfile same = intent;
   const MapFormatProfile unzoned_same_spawn{
-      static_cast<uint32_t>(OtbmVersion::V2), SpawnStorageMode::SplitMonsterNpc,
-      ""};
-  const MapFormatProfile wrong_spawn{static_cast<uint32_t>(OtbmVersion::V5),
-                                     SpawnStorageMode::Unified,
-                                     std::string(ZoneSystems::kTfs)};
-  const MapFormatProfile wrong_zone{static_cast<uint32_t>(OtbmVersion::V5),
-                                    SpawnStorageMode::SplitMonsterNpc,
-                                    std::string(ZoneSystems::kCanary)};
+      .otbm_version = OtbmVersion::V2,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = ""};
+  const MapFormatProfile wrong_spawn{
+      .otbm_version = OtbmVersion::V5,
+      .spawn_mode = SpawnStorageMode::Unified,
+      .zone_system_id = std::string(ZoneSystems::kTfs)};
+  const MapFormatProfile wrong_zone{
+      .otbm_version = OtbmVersion::V5,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = std::string(ZoneSystems::kCanary)};
   require(same.isSecondMapCompatibleWith(intent), "Same intent must be allowed");
   require(unzoned_same_spawn.isSecondMapCompatibleWith(intent),
           "Unzoned map with matching spawn mode must be allowed inside zoned workspace");
@@ -341,7 +351,9 @@ void testWorkspaceMappingIntentLifecycle() {
   require(!wrong_zone.isSecondMapCompatibleWith(intent),
           "Mismatched zone system must be rejected");
   require(!intent.isSecondMapCompatibleWith(
-              MapFormatProfile{2, SpawnStorageMode::SplitMonsterNpc, ""}),
+              MapFormatProfile{.otbm_version = OtbmVersion::V3,
+                               .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+                               .zone_system_id = ""}),
           "Zoned map inside unzoned workspace must be rejected");
 
   // releaseAll() clears workspace intent

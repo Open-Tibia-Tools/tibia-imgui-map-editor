@@ -1,21 +1,22 @@
 #include "MapDefaultsResolver.h"
 #include "Application/ClientVersionManager.h"
 #include "Domain/ClientVersion.h"
+#include "Domain/FormatRules.h"
 
 namespace MapEditor::AppLogic {
 
 Domain::MapFormatProfile MapDefaultsResolver::defaultProfileForClient(
     const Domain::ClientVersion *client) {
-  Domain::MapFormatProfile profile;
-  if (client && client->getDataSource() == Domain::ItemDataSource::Protobuf) {
-    profile.otbm_version = 4u; // OTBM V5
-    profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
-    profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
-    return profile;
+  if (client) {
+    return Domain::resolveDefaultMapFormatProfile(*client);
   }
-  profile.otbm_version = 2u; // OTBM V3 default for OTB/SRV clients
+  Domain::MapFormatProfile profile;
+  profile.server_family = Domain::ServerFamily::Tfs;
+  profile.otbm_version = Domain::OtbmVersion::V3;
   profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+  profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
   profile.zone_system_id.clear();
+  profile.fluid_mapping = Domain::FluidMapping::Tfs;
   return profile;
 }
 

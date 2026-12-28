@@ -157,9 +157,9 @@ void PreviewOverlayAtlasRenderer::emitItemToAtlas(
         }
       });
 
-  if (applyElev && itemType->hasElevation()) {
-    accumElev =
-        std::min(kMaxElev, accumElev + static_cast<float>(itemType->elevation));
+  if (applyElev && itemType->elevationPixels() > 0u) {
+    accumElev = std::min(
+        kMaxElev, accumElev + static_cast<float>(itemType->elevationPixels()));
   }
 }
 
@@ -187,13 +187,14 @@ void PreviewOverlayAtlasRenderer::emitOccluderEntry(
           Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
           const auto layout = resolvePreviewItemPatternLayout(
               pItem, *t, occ.worldPos, ctx.map, ctx.clientData, ctx.animTicks,
-              ctx.animateItems, false, false, 0, false);
+              ctx.animateItems, false, false, false);
           emitItemToAtlas(ctx, pItem, occ.worldPos, tileBasePx, accumElev,
                           glm::vec4(1.0f), applyElev, true, t, pending, outInd,
                           layout);
-        } else if (applyElev && t->hasElevation()) {
-          accumElev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
-                               accumElev + static_cast<float>(t->elevation));
+        } else if (applyElev && t->elevationPixels() > 0u) {
+          accumElev = std::min(
+              Config::Rendering::MAX_TILE_ELEVATION,
+              accumElev + static_cast<float>(t->elevationPixels()));
         }
       });
 }
@@ -219,8 +220,7 @@ void PreviewOverlayAtlasRenderer::emitPreviewTileEntry(
                 ? resolvePreviewItemPatternLayout(
                       tile.items[i], *types[i], entry.worldPos, ctx.map,
                       ctx.clientData, ctx.animTicks, ctx.animateItems,
-                      hooks.hook_south, hooks.hook_east,
-                      hooks.wall_hook_fallback, tile.replace_map_hooks)
+                      hooks.hook_south, hooks.hook_east, tile.replace_map_hooks)
                 : PreviewItemPatternLayout{};
         float &elevRef = applyElev ? accumElev : zeroElev;
         emitItemToAtlas(ctx, tile.items[i], entry.worldPos, tileBasePx, elevRef,
@@ -374,6 +374,7 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
           .animate_items = ctx.animateItems && ctx.animTicks != nullptr,
           .item_elapsed_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
           .world_pos = cr.worldPos,
+          .fluid_mapping = resolvePreviewFluidMapping(ctx.map, ctx.clientData),
       });
     }
     if (cursor < totalInstances) {

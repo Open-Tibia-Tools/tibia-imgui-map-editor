@@ -17,7 +17,6 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/CanaryNpcParityCases.h"
@@ -81,9 +80,7 @@ void testTownCameraCenterParity(const fs::path &root) {
   ViewSettings view_settings;
   BrushRegistry brushes;
   TilesetService tilesets(brushes);
-  OtbmSettings otbm_settings;
-  MapLoadingService loader(versions, view_settings, brushes, tilesets,
-                           otbm_settings);
+  MapLoadingService loader(versions, view_settings, brushes, tilesets);
 
   ClientDataService client_data;
   populateMinimalGround(client_data, 100);
@@ -169,8 +166,8 @@ void testProtobufTemplatesAndDataDirMigration(const fs::path &root) {
   const fs::path tpl_path =
       fs::path(CANARY_NPC_PARITY_SOURCE_DIR) / "clients_templates.toml";
   const auto templates = ClientVersionPersistence::loadTemplatesFromToml(tpl_path);
-  require(templates.size() == 139u,
-          "clients_templates.toml must retain exact 139 templates");
+  require(templates.size() == 140u,
+          "clients_templates.toml must retain exact 140 templates");
 
   size_t proto_1330_plus = 0;
   for (const auto &tpl : templates) {
@@ -532,9 +529,7 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
     tilesets.setClientDataService(&cd);
-    OtbmSettings otbm_settings;
-    MapLoadingService loader(versions, view_settings, brushes, tilesets,
-                             otbm_settings);
+    MapLoadingService loader(versions, view_settings, brushes, tilesets);
 
     const auto loaded =
         loader.loadMapWithExistingClientData(otbm, &cd, nullptr);

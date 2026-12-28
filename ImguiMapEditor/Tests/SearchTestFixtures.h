@@ -459,10 +459,10 @@ inline void populateCatalogFixture(ClientDataService &data) {
   const auto add = [&](const ItemSpec &s) { items.push_back(makeItemType(s)); };
   const ItemFlag kPickMove = ItemFlag::Pickupable | ItemFlag::Moveable;
 
-  // Excluded: server_id < 100, Deprecated, Changes
+  // Excluded: server_id < 100, Deprecated; ItemGroup::Charges (101) is valid (TFS 8.0 runes)
   add({.server_id = 99, .name = "internal meta"});
   add({.server_id = 100, .name = "deprecated junk", .group = ItemGroup::Deprecated});
-  add({.server_id = 101, .name = "changes junk", .group = ItemGroup::Changes});
+  add({.server_id = 101, .name = "tfs80 sd rune", .group = ItemGroup::Charges});
 
   // 14 item OR types (+ creatures below) & all 22 AND properties
   add({.server_id = 200, .name = "city depot", .group = ItemGroup::Container,

@@ -74,8 +74,12 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       if (item_count > 0) {
         const auto &items = tile.getItems();
         const auto *topmost = items.back().get();
-        if (topmost && topmost->getType()) {
-          topmost_is_border = topmost->getType()->isBorder();
+        const Domain::ItemType *top_type = topmost ? topmost->getType() : nullptr;
+        if (!top_type && topmost && client_data_) {
+          top_type = client_data_->getItemTypeByServerId(topmost->getServerId());
+        }
+        if (top_type) {
+          topmost_is_border = top_type->isBorder();
         }
       }
 
@@ -147,8 +151,10 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // 2. Identify OnTop items (to avoid re-scanning later)
   // 3. Check ground hooks first
   ResolvedTileHooks tile_hooks;
-  const TileRenderMeta tile_meta{tile.getHouseId(), tile.isHouseTile(),
-                                 tileHasNonTechBlocking(tile, client_data_, technical_items_)};
+  const TileRenderMeta tile_meta{
+      tile.getHouseId(), tile.isHouseTile(),
+      tileHasNonTechBlocking(tile, client_data_, technical_items_),
+      tile.hasGround()};
   const bool animate_podiums =
       !is_lod_active_ && view_settings_ && view_settings_->animate_creatures &&
       current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
@@ -160,7 +166,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       if (!type && client_data_) {
         type = client_data_->getItemTypeByServerId(ground->getServerId());
       }
-      tile_hooks.accumulate(type, ground->getServerId(), client_data_);
+      tile_hooks.accumulate(type);
     }
 
     // Queue ground first - delegate to GroundRenderer
@@ -222,14 +228,13 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       render_cache_.push_back({item.get(), type, idx});
 
       if (type) {
-        tile_hooks.accumulate(type, item->getServerId(), client_data_);
+        tile_hooks.accumulate(type);
 
         if (type->isOnTop()) {
           on_top_item_cache_.push_back({item.get(), type, idx});
         }
       }
     }
-    tile_hooks.finalize();
 
     item_renderer_.queueAll(
         render_cache_, screen_x, screen_y, size, tile_x, tile_y, tile_z,
@@ -253,48 +258,39 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // creatures that can be overlapped by SE tile items (drawn later). Deferring
   // per-floor would cause ALL creatures to appear on top of ALL items!
   if (tile.hasCreature() && view_settings_ && view_settings_->show_creatures) {
-    const Domain::Creature *creature = tile.getCreature();
-    if (creature) {
-      const uint8_t direction = static_cast<uint8_t>(creature->direction);
-      const bool animate_creatures =
-          !is_lod_active_ && view_settings_ &&
-          view_settings_->animate_creatures &&
-          current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+    const bool animate_creatures =
+        !is_lod_active_ && view_settings_ &&
+        view_settings_->animate_creatures &&
+        current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
-      // IMMEDIATE per-tile rendering (not deferred!)
+    // IMMEDIATE per-tile rendering (not deferred!) for both Monster and NPC slots
+    tile.forEachCreature([&](const Domain::Creature &creature) {
+      const uint8_t direction = static_cast<uint8_t>(creature.direction);
       creature_renderer_.queue(
-          creature, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+          &creature, screen_x, screen_y, size, tile_x, tile_y, tile_z,
           anim_ticks, ground_color, item_alpha, direction, animate_creatures,
           accumulated_elevation, missing_sprites,
           is_tile_in_selection_bounds ? selection_provider_ : nullptr);
-    }
+    });
   }
 
   // ONTOP ITEM RENDERING - Per-tile immediate (OTClient parity: Tile::drawTop)
-  // Uses pre-collected list from the single-pass analysis
-  for (const auto &entry : on_top_item_cache_) {
-    const bool is_sel = isItemSelected(entry.stack_index);
-    const auto tech = classifyTechnicalItem(entry.type, client_data_, technical_items_);
-    if (tech != Core::TileIndicatorType::None) {
-      item_renderer_.queueIndicator(screen_x, screen_y, size, tech, item_alpha, is_sel);
-    } else {
-      TileColor item_color = ground_color;
-      if (is_sel) { item_color.r *= 0.5f; item_color.g *= 0.5f; item_color.b *= 0.5f; }
-      const uint32_t rf = buildSpriteRenderFlags(false, false, entry.type->isBlocking(), tile_meta.is_house_tile, is_sel);
-      item_renderer_.queueWithColor(
-          entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z,
-          anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b,
-          item_alpha, nullptr, entry.item,
-          ItemRenderer::ItemDrawOptions{
-              .tile_has_hook_south = tile_hooks.hook_south,
-              .tile_has_hook_east = tile_hooks.hook_east,
-              .render_flags = rf,
-              .house_id = tile_meta.house_id,
-              .animate_podium_outfits = animate_podiums,
-          });
-    }
-    if (check_tooltips && !tile_needs_tooltip && OverlayCollector::needsTooltip(entry.item)) {
-      tile_needs_tooltip = true;
+  // Routed through queueResolvedItem so invalid/deprecated checks, ColorFilter,
+  // locked-door highlights, and tooltips stay identical across all layers.
+  if (!on_top_item_cache_.empty()) {
+    const ItemRenderer::ItemRenderParams on_top_params{
+        .tile_has_hook_south = tile_hooks.hook_south,
+        .tile_has_hook_east = tile_hooks.hook_east,
+        .check_tooltips = check_tooltips,
+        .out_has_tooltip = &tile_needs_tooltip,
+        .tile_meta = &tile_meta,
+        .animate_podium_outfits = animate_podiums,
+    };
+    for (const auto &entry : on_top_item_cache_) {
+      item_renderer_.queueResolvedItem(
+          entry, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
+          ground_color, item_alpha, isItemSelected, view_settings_,
+          missing_sprites, nullptr, on_top_params);
     }
   }
   emitTilePostIndicators(emitter_, tile, screen_x, screen_y, size, alpha);
@@ -442,6 +438,7 @@ TileRenderer TileRenderer::createWorkerClone() const {
   worker.setZoom(current_zoom_);
   worker.setLODMode(is_lod_active_);
   worker.setTechnicalItemRegistry(technical_items_);
+  worker.setRenderParityFlags(parity_flags_);
   worker.item_renderer_.setReadOnlyLookup(true);
   return worker;
 }

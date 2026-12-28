@@ -141,11 +141,11 @@ inline void collectDataFromChunk(const Domain::Chunk *chunk,
       checkItem(item_ptr.get());
     }
 
-    if (client_data) {
-      if (const Domain::Creature *creature = tile->getCreature()) {
-        if (creature->outfit.lookType > 0) {
+    if (client_data && tile->hasCreature()) {
+      tile->forEachCreature([&](const Domain::Creature &creature) {
+        if (creature.outfit.lookType > 0) {
           if (const IO::ClientItem *outfit_data =
-                  client_data->getOutfitData(creature->outfit.lookType)) {
+                  client_data->getOutfitData(creature.outfit.lookType)) {
             if (outfit_data->light_level > 0) {
               const uint8_t intensity = static_cast<uint8_t>(
                   std::min<uint16_t>(outfit_data->light_level, 255u));
@@ -163,7 +163,7 @@ inline void collectDataFromChunk(const Domain::Chunk *chunk,
             }
           }
         }
-      }
+      });
     }
   });
 }

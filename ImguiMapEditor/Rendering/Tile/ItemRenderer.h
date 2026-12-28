@@ -2,6 +2,7 @@
 #include "../../Core/Config.h"
 #include "../ColorFilter.h"
 #include "../Overlays/OverlayCollector.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -66,6 +67,7 @@ public:
     uint32_t render_flags = 0;
     uint32_t house_id = 0;
     bool animate_podium_outfits = false;
+    bool clamp_empty_splash_to_water = false;
   };
 
   // NOTE: client_data is const - read-only access for item type lookup
@@ -86,6 +88,15 @@ public:
 
   void setCreatureRenderer(CreatureRenderer *creature_renderer) noexcept {
     creature_renderer_ = creature_renderer;
+  }
+
+  void setRenderParityFlags(const Domain::RenderParityFlags &flags) noexcept {
+    parity_flags_ = flags;
+  }
+
+  [[nodiscard]] const Domain::RenderParityFlags &
+  getRenderParityFlags() const noexcept {
+    return parity_flags_;
   }
 
   void queueIndicator(float screen_x, float screen_y, float size,
@@ -174,6 +185,7 @@ private:
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   CreatureRenderer *creature_renderer_ = nullptr; // Non-owning, for podiums
   Services::SecondaryClientHandle secondary_client_;
+  Domain::RenderParityFlags parity_flags_{};
   bool readonly_lookup_ = false;
 };
 
@@ -208,11 +220,10 @@ void ItemRenderer::queueResolvedItem(
     }
   }
 
-  // Item is invalid if:
-  // 1. item_type is null (ID not in items.otb at all), OR
-  // 2. item_type exists but has no client_id (gap entry in items.otb)
-  bool is_invalid = (item_type == nullptr) || !item_type->isValidForRendering() ||
-                    item->isInvalidOtbmItem();
+  // Item is invalid if missing/unrenderable, malformed OTBM, or deprecated under
+  // active parity rules (identical on cached & dynamic paths).
+  const bool is_invalid = isItemRenderInvalid(
+      item, item_type, parity_flags_.disallow_deprecated_items);
   const bool is_sel = isSelected(entry.stack_index);
 
   if (!is_from_secondary && is_invalid) {
@@ -231,7 +242,7 @@ void ItemRenderer::queueResolvedItem(
 
   if (item_type && !item_type->sprite_ids.empty()) {
     // Calculate item color (borders inherit ground color)
-    bool is_border = item_type->isBorder();
+    const bool is_border = item_type->isBorder() && !item_type->isOnTop();
     TileColor item_color =
         ColorFilter::calculateItemColor(item_type, ground_color, is_border);
 
@@ -261,8 +272,14 @@ void ItemRenderer::queueResolvedItem(
       sprite_offset = Services::SECONDARY_SPRITE_OFFSET;
     }
 
+    // Groundless tiles with items are unwalkable on all servers; tag items on
+    // groundless tiles so Show Blocking highlights them cleanly.
+    const bool is_blocking =
+        item_type->isBlocking() ||
+        (params.tile_meta && !params.tile_meta->has_ground &&
+         params.tile_meta->is_tile_blocking);
     const uint32_t render_flags = buildSpriteRenderFlags(
-        false, is_border, item_type->isBlocking(),
+        false, is_border, is_blocking,
         params.tile_meta && params.tile_meta->is_house_tile, is_sel);
     const uint32_t house_id = params.tile_meta ? params.tile_meta->house_id : 0u;
 
@@ -293,9 +310,21 @@ void ItemRenderer::queueAll(
     const Services::ViewSettings *view_settings,
     std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
     const ItemRenderParams &params) {
-  // PASS 1: OnBottom items — forward (exclude OnTop so dual-flag items render strictly once in Bucket 3)
+  // PASS 1a: OnBottom order == 1 (borders/clips) - zero-allocation 2-pass
   for (const auto &entry : items) {
-    if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop()) {
+    if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop() &&
+        entry.type->always_on_top_order == 1) {
+      queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+                        anim_ticks, ground_color, alpha, isSelected,
+                        view_settings, missing_sprites, accumulated_elevation,
+                        params);
+    }
+  }
+
+  // PASS 1b: OnBottom order != 1 (walls/bottom) - zero-allocation 2-pass
+  for (const auto &entry : items) {
+    if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop() &&
+        entry.type->always_on_top_order != 1) {
       queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
                         anim_ticks, ground_color, alpha, isSelected,
                         view_settings, missing_sprites, accumulated_elevation,

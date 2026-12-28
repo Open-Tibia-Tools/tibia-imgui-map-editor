@@ -104,6 +104,9 @@ struct DatItemFragment {
     std::array<int16_t, 8> bones_offset{};
     bool is_podium = false;
     bool is_ammo = false;
+    bool is_wrap_kit = false;
+    bool is_dual_wielding = false;
+    uint16_t proficiency_id = 0;
     std::optional<Domain::WeaponType> weapon_type;
     uint8_t classification = 0;
     std::optional<bool> is_corpse;
@@ -176,11 +179,21 @@ struct ServerItemFragment {
     uint16_t rotateTo = 0;
 };
 
+enum class XmlSpecialItemType : uint8_t {
+    None = 0,
+    RewardChest,
+    Carpet,
+    Ladder,
+    Dummy,
+    MagicShieldPotion
+};
+
 struct XmlItemFragment {
     uint32_t server_id = 0;
     std::optional<uint32_t> client_id;
     std::optional<Domain::ItemGroup> group;
     std::optional<Domain::ItemTypeEnum> item_type;
+    std::optional<XmlSpecialItemType> special_item_type;
     
     std::optional<std::string> name;
     std::optional<std::string> article;
@@ -199,28 +212,38 @@ struct XmlItemFragment {
     std::optional<bool> can_read_text;
     std::optional<bool> can_write_text;
     std::optional<uint16_t> maxTextLen;
+    std::optional<uint16_t> write_once_item_id;
     std::optional<bool> allow_dist_read;
     
     std::optional<uint8_t> light_level;
     std::optional<uint8_t> light_color;
-    std::optional<uint16_t> speed;
+    std::optional<int32_t> speed_bonus;
     std::optional<uint32_t> charges;
     std::optional<bool> extra_chargeable;
     std::optional<uint8_t> classification;
     std::optional<int32_t> decayTo; // Negative value (e.g. -1) explicitly clears decay
     std::optional<uint32_t> decayDuration;
     std::optional<bool> stopDuration;
+    std::optional<uint16_t> transform_de_equip_to;
     std::optional<uint16_t> minimap_color;
     
+    std::optional<bool> is_moveable;
     std::optional<bool> is_pickupable;
+    std::optional<bool> allow_pickupable;
     std::optional<bool> is_unpassable;
     std::optional<bool> blocks_projectile;
+    std::optional<bool> blocks_pathfinder;
     std::optional<bool> is_walkstack;
     std::optional<bool> is_alwaysontop;
     std::optional<int8_t> top_order;
     std::optional<bool> force_use;
     std::optional<bool> useable;
     std::optional<bool> full_tile;
+    std::optional<bool> is_wrappable;
+    std::optional<uint16_t> wrapable_to;
+    std::optional<uint16_t> unwrapable_to;
+    std::optional<bool> is_dual_wielding;
+    std::optional<std::string> fluid_source;
     
     // Floor change flags
     std::optional<bool> floor_change;

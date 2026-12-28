@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/IRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
@@ -102,6 +103,16 @@ public:
   void setCurrentHouseId(uint32_t house_id) noexcept {
     current_house_id_ = house_id;
   }
+  void setClientVersion(const Domain::ClientVersion *client) noexcept {
+    client_version_ = client;
+  }
+  [[nodiscard]] const Domain::ClientVersion *getClientVersion() const noexcept {
+    return client_version_;
+  }
+  [[nodiscard]] const Domain::RenderParityFlags &
+  getRenderParityFlags() const noexcept {
+    return last_parity_flags_;
+  }
   void setShaderDirectory(std::filesystem::path shader_directory);
 
   // Output
@@ -149,6 +160,7 @@ private:
   Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
+  const Domain::ClientVersion *client_version_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   uint32_t current_house_id_ = 0;
   std::filesystem::path shader_directory_;
@@ -166,6 +178,7 @@ private:
   // Camera component (handles position, zoom, matrix)
   ViewCamera camera_;
   bool show_grid_ = true;
+  Domain::RenderParityFlags last_parity_flags_{};
 
   // Stats
   int last_draw_calls_ = 0;

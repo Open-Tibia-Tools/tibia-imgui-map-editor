@@ -20,11 +20,9 @@
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
-#include "Services/Map/MapSavingService.h"
 #include "Tests/TestTempDir.h"
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -36,7 +34,6 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_set>
-#include <variant>
 #include <vector>
 
 namespace {
@@ -56,49 +53,21 @@ static_assert(sizeof(Item) <= 48,
               "Domain::Item must stay <= 48 bytes on 64-bit targets");
 #endif
 
-// BE-4: Distinct float vs double variant lock
-static_assert(
-    std::is_same_v<ExtendedAttributes::AttributeValue,
-                   std::variant<std::string, int64_t, float, double, bool>>,
-    "ExtendedAttributes::AttributeValue must distinguish float and double");
-
 // Fluid table & OTBM version capability locks
 static_assert(std::is_same_v<IO::OtbmVersion, Domain::OtbmVersion>,
               "IO::OtbmVersion and Domain::OtbmVersion must alias one enum");
-static_assert(kValidFluidTypes.size() == 22u,
-              "kValidFluidTypes must contain all 22 canonical Redux fluids");
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V1)));
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V2)));
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V3)));
-static_assert(otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V4)));
-static_assert(!otbmSupportsNativeTier(toRawOtbmVersion(OtbmVersion::V5)));
-static_assert(!otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V1)));
-static_assert(!otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V3)));
-static_assert(otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V4)));
-static_assert(!otbmSupportsAttributeMap(toRawOtbmVersion(OtbmVersion::V5)));
-static_assert(!otbmSupportsClassificationTiers(3u, 59u));
-static_assert(otbmSupportsClassificationTiers(3u, 60u));
-static_assert(otbmSupportsClassificationTiers(4u, 0u));
-static_assert(otbmOmitsPodiumOutfit(toRawOtbmVersion(OtbmVersion::V5)));
-static_assert(!otbmOmitsPodiumOutfit(toRawOtbmVersion(OtbmVersion::V4)));
+static_assert(kValidFluidTypes.size() == 19u,
+              "kValidFluidTypes must contain the 19 valid TFS fluids (excludes non-existent 8/9/12)");
+static_assert(kOtbmVersionMax == 4u &&
+              toDisplayOtbmVersion(OtbmVersion::V5) == 5u);
+static_assert(!otbmSupportsInlineWaypoints(OtbmVersion::V2) &&
+              otbmSupportsInlineWaypoints(OtbmVersion::V3) &&
+              otbmSupportsInlineWaypoints(OtbmVersion::V5));
 
 void require(bool cond, std::string_view msg) {
   if (!cond) {
     throw std::runtime_error(std::string(msg));
   }
-}
-
-std::vector<uint8_t> readFileBytes(const fs::path &path) {
-  std::ifstream in(path, std::ios::binary);
-  require(in.is_open(), "Failed to open file for byte inspection");
-  return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),
-                              std::istreambuf_iterator<char>());
-}
-
-bool containsSubseq(const std::vector<uint8_t> &haystack,
-                    const std::vector<uint8_t> &needle) {
-  return std::search(haystack.begin(), haystack.end(), needle.begin(),
-                     needle.end()) != haystack.end();
 }
 
 ItemDefinitionStore makeBasicStore() {
@@ -121,7 +90,7 @@ ItemDefinitionStore makeBasicStore() {
   return store;
 }
 
-void testItemDurationPodiumAndTransparentLookup() {
+void testItemDurationAndPodium() {
   Item item(200);
   require(!item.hasExtendedAttributes() && !item.isComplex() &&
               !item.hasSpecialAttributes() && item.getDuration() == 0u,
@@ -167,8 +136,8 @@ void testItemDurationPodiumAndTransparentLookup() {
   item.setPodiumData(pod);
   require(item.hasPodiumOutfit() && item.getPodiumData() != nullptr &&
               *item.getPodiumData() == pod && item.isComplex() &&
-              item.hasSpecialAttributes() && item.getGenericAttributes().empty(),
-          "Typed PodiumData must not pollute generic_attributes");
+              item.hasSpecialAttributes(),
+          "Typed PodiumData must populate ExtendedAttributes and mark item complex/special");
 
   auto clonedPod = item.clone();
   require(clonedPod->hasPodiumOutfit() &&
@@ -185,26 +154,6 @@ void testItemDurationPodiumAndTransparentLookup() {
   require(!item.hasPodiumOutfit() && item.getPodiumData() == nullptr &&
               !item.hasExtendedAttributes() && !item.isComplex(),
           "clearPodiumData() must release empty ExtendedAttributes");
-
-  // BE-5: Transparent string_view heterogeneous lookup
-  const std::string backing = "[alpha_key]";
-  const std::string_view slice(backing.data() + 1, backing.size() - 2);
-  item.setGenericAttribute(slice, int64_t{42});
-  require(item.hasGenericAttribute(slice),
-          "Transparent hasGenericAttribute(string_view) failed");
-  const auto *val = item.getGenericAttribute(slice);
-  require(val != nullptr && std::holds_alternative<int64_t>(*val) &&
-              std::get<int64_t>(*val) == 42,
-          "Transparent getGenericAttribute(string_view) failed");
-  // Update-in-place via string_view
-  item.setGenericAttribute(slice, std::string("updated"));
-  const auto *val2 = item.getGenericAttribute("alpha_key");
-  require(val2 != nullptr && std::holds_alternative<std::string>(*val2) &&
-              std::get<std::string>(*val2) == "updated",
-          "Transparent update-in-place failed");
-  item.eraseGenericAttribute(slice);
-  require(!item.hasGenericAttribute(slice) && !item.hasExtendedAttributes(),
-          "Transparent eraseGenericAttribute(string_view) must remove and release empty ExtendedAttributes");
 }
 
 void testOtbmPodiumAndDurationV1ToV5(const fs::path &dir) {
@@ -264,20 +213,17 @@ void testOtbmPodiumAndDurationV1ToV5(const fs::path &dir) {
             "Round-tripped tile missing items");
 
     const Item *rTorch = rt->getItem(0);
-    require(rTorch->getDuration() == kDurationMs &&
-                !rTorch->hasOpaqueAttributes(),
-            "uint32_t Duration must round-trip natively without opaque_attributes");
-
     const Item *rPod = rt->getItem(1);
-    require(rPod->getGenericAttributes().empty(),
-            "Podium round-trip must never create string-mangled generic_attributes");
     if (ver == OtbmVersion::V5) {
-      require(!rPod->hasPodiumOutfit() && rPod->getPodiumData() == nullptr,
-              "OTBM V5 must omit PodiumOutfit");
+      require(rTorch->getDuration() == 0u && !rTorch->hasOpaqueAttributes() &&
+                  rPod->getPodiumData() == nullptr &&
+                  wRes.diagnostics.omitted_incompatible_item_attrs >= 2u,
+              "Canary V5 strict 9-attr must omit both Duration (16) and Podium (40)");
     } else {
-      require(rPod->hasPodiumOutfit() && rPod->getPodiumData() != nullptr &&
-                  *rPod->getPodiumData() == expectedPod,
-              "OTBM V1..V4 must round-trip typed PodiumData identically");
+      require(rTorch->getDuration() == kDurationMs && !rTorch->hasOpaqueAttributes(),
+              "TFS V1..V4 uint32_t Duration must round-trip natively without opaque_attributes");
+      require(rPod->hasPodiumOutfit() && rPod->getPodiumData() && *rPod->getPodiumData() == expectedPod,
+              "TFS V1..V4 must round-trip typed PodiumData identically via Attr 40");
     }
   }
 
@@ -303,88 +249,6 @@ void testOtbmPodiumAndDurationV1ToV5(const fs::path &dir) {
               restored->getPodiumData() != nullptr &&
               *restored->getPodiumData() == expectedPod,
           "TileSnapshot undo/redo lost uint32_t duration or typed PodiumData");
-}
-
-void testBe4Float32VsDouble64AndInvalidGenericAttrs(const fs::path &dir) {
-  const ItemDefinitionStore store = makeBasicStore();
-  const Position pos{8, 8, 7};
-
-  const float exactF32 = 0.1f; // binary representation differs from double(0.1)
-  const double exactF64 = 0.1;
-  const uint32_t f32Bits = std::bit_cast<uint32_t>(exactF32);
-  const uint64_t f64Bits = std::bit_cast<uint64_t>(exactF64);
-
-  ChunkedMap map;
-  map.createNew(64, 64, 1340, toRawOtbmVersion(OtbmVersion::V4), 3, 60);
-  HistoryManager hist;
-  hist.beginOperation("Float32 vs Double64", ActionType::Properties);
-  hist.recordTileBefore(pos, map.getTile(pos));
-  auto *t = map.getOrCreateTile(pos);
-  auto g = std::make_unique<Item>(100);
-  g->setType(store.getItemTypeByServerId(100));
-  t->setGround(std::move(g));
-
-  auto it = std::make_unique<Item>(200);
-  it->setType(store.getItemTypeByServerId(200));
-  it->setGenericAttribute("f32", exactF32);
-  it->setGenericAttribute("f64", exactF64);
-  it->setGenericAttribute("huge_i64", int64_t{1} << 40);
-  t->addItem(std::move(it));
-  hist.endOperation(&map);
-
-  // 1) Verify TileSnapshot undo/redo preserves distinct float vs double bit-for-bit
-  require(!hist.undo(&map, &store).empty(), "Float32/Double64 undo failed");
-  require(!hist.redo(&map, &store).empty(), "Float32/Double64 redo failed");
-  const Item *snapItem = map.getTile(pos)->getItem(0);
-  const auto *snapF = snapItem->getGenericAttribute("f32");
-  const auto *snapD = snapItem->getGenericAttribute("f64");
-  require(snapF != nullptr && std::holds_alternative<float>(*snapF) &&
-              std::bit_cast<uint32_t>(std::get<float>(*snapF)) == f32Bits,
-          "TileSnapshot lost bit-exact float32 alternative");
-  require(snapD != nullptr && std::holds_alternative<double>(*snapD) &&
-              std::bit_cast<uint64_t>(std::get<double>(*snapD)) == f64Bits,
-          "TileSnapshot lost bit-exact double64 alternative");
-
-  // 2) Verify OTBM V4 wire types: Float=3 (4 bytes) vs Double=5 (8 bytes)
-  const fs::path otbmPath = dir / "be4_float_double.otbm";
-  const auto wRes = OtbmWriter::write(otbmPath, map, OtbmVersion::V4, &store);
-  require(wRes.success, "OtbmWriter V4 failed: " + wRes.error);
-  require(wRes.invalid_generic_attrs == 1u && !wRes.warnings.empty(),
-          "OtbmWriteResult must report invalid_generic_attrs == 1 for out-of-INT32 int64");
-
-  const auto bytes = readFileBytes(otbmPath);
-  std::vector<uint8_t> expectedF32Seq = {'f', '3', '2', 3u};
-  for (int i = 0; i < 4; ++i) {
-    expectedF32Seq.push_back(static_cast<uint8_t>((f32Bits >> (i * 8)) & 0xFFu));
-  }
-  std::vector<uint8_t> expectedF64Seq = {'f', '6', '4', 5u};
-  for (int i = 0; i < 8; ++i) {
-    expectedF64Seq.push_back(static_cast<uint8_t>((f64Bits >> (i * 8)) & 0xFFu));
-  }
-  require(containsSubseq(bytes, expectedF32Seq),
-          "OTBM V4 writer must emit WireAttrType::Float (3) with exact 4 bytes");
-  require(containsSubseq(bytes, expectedF64Seq),
-          "OTBM V4 writer must emit WireAttrType::Double (5) with exact 8 bytes");
-
-  const auto rRes = OtbmReader::read(otbmPath, &store);
-  require(rRes.success && rRes.map != nullptr, "OtbmReader V4 failed");
-  const Item *loaded = rRes.map->getTile(pos)->getItem(0);
-  const auto *readF = loaded->getGenericAttribute("f32");
-  const auto *readD = loaded->getGenericAttribute("f64");
-  require(readF != nullptr && std::holds_alternative<float>(*readF) &&
-              std::bit_cast<uint32_t>(std::get<float>(*readF)) == f32Bits,
-          "OtbmReader must restore AttrMapType::Float (3) as bit-exact float");
-  require(readD != nullptr && std::holds_alternative<double>(*readD) &&
-              std::bit_cast<uint64_t>(std::get<double>(*readD)) == f64Bits,
-          "OtbmReader must restore AttrMapType::Double (5) as bit-exact double");
-
-  // 3) Verify MapSavingService propagates invalid_generic_attrs
-  MapSavingService saver(nullptr, nullptr);
-  const fs::path svcPath = dir / "be4_service_save.otbm";
-  const auto saveRes = saver.save(svcPath, map);
-  require(saveRes.success && saveRes.invalid_generic_attrs == 1u &&
-              !saveRes.warnings.empty(),
-          "MapSavingService must propagate invalid_generic_attrs == 1");
 }
 
 void testItemDefinitionMetadataAndResolver(const fs::path &dir) {
@@ -472,9 +336,15 @@ void testItemDefinitionMetadataAndResolver(const fs::path &dir) {
     const auto resolved =
         ItemDefinitionResolver::resolve(ItemDataSource::Protobuf, {}, conv);
     require(resolved[0].isReadable() && !resolved[0].isWriteable() &&
-                resolved[0].isWriteOnce() && resolved[0].maxTextLen == 96u &&
+                !resolved[0].isWriteOnce() && resolved[0].maxTextLen == 0u &&
                 resolved[0].classification == 4u,
-            "Resolved Protobuf writeOnce/classification mismatch");
+            "P1-07: Protobuf appearances.dat must only set canReadText (writable/writeOnce/maxTextLen come from XML)");
+    const auto resolvedDat =
+        ItemDefinitionResolver::resolve(ItemDataSource::DAT, {}, conv);
+    require(resolvedDat[0].isReadable() && !resolvedDat[0].isWriteable() &&
+                resolvedDat[0].isWriteOnce() && resolvedDat[0].maxTextLen == 96u &&
+                resolvedDat[0].classification == 4u,
+            "DatOnly writeOnce/maxTextLen/classification mismatch");
   }
 
   // 3) SRV: Write vs WriteOnce
@@ -573,20 +443,23 @@ void testItemDefinitionMetadataAndResolver(const fs::path &dir) {
 }
 
 void testFluidTableMapContainerFormatAndAppSettings(const fs::path &dir) {
-  // 1) kValidFluidTypes: 22 unique non-zero fluids matching color_group & name lookup
+  // 1) kValidFluidTypes: 19 unique non-zero TFS fluids matching color_group & name lookup
   std::unordered_set<uint16_t> seenIds;
   for (const auto &entry : kValidFluidTypes) {
     require(entry.id != LIQUID_NONE, "kValidFluidTypes must exclude LIQUID_NONE");
     require(!entry.name.empty(), "Fluid entry must have non-empty name");
     require(seenIds.insert(entry.id).second, "Duplicate fluid ID in kValidFluidTypes");
-    require(fluidIdToName(entry.id) == entry.name, "fluidIdToName mismatch");
+    require(fluidIdToName(entry.id, FluidMapping::Tfs) == entry.name,
+            "fluidIdToName mismatch");
     require(static_cast<uint8_t>(entry.color_group) ==
-                serverFluidToSpritePattern(entry.id),
+                serverFluidToSpritePattern(entry.id, FluidMapping::Tfs),
             "FluidColorGroup must align with serverFluidToSpritePattern()");
   }
-  require(seenIds.size() == 22u, "Expected 22 unique fluid types");
-  require(fluidIdToName(LIQUID_NONE) == "None", "LIQUID_NONE name mismatch");
-  require(fluidIdToName(999u) == "Unknown", "Unknown fluid name mismatch");
+  require(seenIds.size() == 19u, "Expected 19 unique valid TFS fluid types");
+  require(fluidIdToName(LIQUID_NONE, FluidMapping::Tfs) == "None",
+          "LIQUID_NONE name mismatch");
+  require(fluidIdToName(999u, FluidMapping::Tfs) == "Unknown",
+          "Unknown fluid name mismatch");
 
   // 2) MapContainerFormat: Otbm default vs Sec set by SecReader
   ChunkedMap newMap;
@@ -713,9 +586,8 @@ void testHistoryRevisionBumpAndMapPropertiesDelta() {
 int main() {
   try {
     TestHarness::ScopedTempDir tmp("tme-properties-domain-io-tests");
-    testItemDurationPodiumAndTransparentLookup();
+    testItemDurationAndPodium();
     testOtbmPodiumAndDurationV1ToV5(tmp.path);
-    testBe4Float32VsDouble64AndInvalidGenericAttrs(tmp.path);
     testItemDefinitionMetadataAndResolver(tmp.path);
     testFluidTableMapContainerFormatAndAppSettings(tmp.path);
     testHistoryRevisionBumpAndMapPropertiesDelta();

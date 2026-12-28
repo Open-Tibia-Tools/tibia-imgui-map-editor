@@ -14,6 +14,11 @@ class ImGuiBackend;
 class GlfwWindow;
 } // namespace Platform
 
+namespace Domain {
+class ChunkedMap;
+class ClientVersion;
+} // namespace Domain
+
 namespace Services {
 struct AppSettings;
 class ClientDataService;

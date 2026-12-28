@@ -57,6 +57,45 @@ std::filesystem::path resolveProtobufCatalog(const Domain::ClientVersion &cv,
   return {};
 }
 
+bool hasAuthoritativeItemsXml(
+    const std::filesystem::path &map_dir,
+    const std::filesystem::path &client_path,
+    const std::filesystem::path &custom_items_xml_path) {
+  if (!custom_items_xml_path.empty()) {
+    return true;
+  }
+  for (const auto &base_dir : {map_dir, client_path}) {
+    if (base_dir.empty()) {
+      continue;
+    }
+    if (isFilePresent(base_dir / "items.xml") ||
+        isFilePresent(base_dir / "items" / "items.xml")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool hasAuthoritativeCreatureXml(const std::filesystem::path &map_dir,
+                                 const std::filesystem::path &client_path) {
+  for (const auto &base_dir : {map_dir, client_path}) {
+    if (base_dir.empty()) {
+      continue;
+    }
+    for (const auto &rel : {std::filesystem::path("creatures.xml"),
+                            std::filesystem::path("creatures") / "creatures.xml",
+                            std::filesystem::path("monsters.xml"),
+                            std::filesystem::path("npcs.xml"),
+                            std::filesystem::path("creatures") / "monsters.xml",
+                            std::filesystem::path("creatures") / "npcs.xml"}) {
+      if (isFilePresent(base_dir / rel)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 const char *dataSourceLabel(Domain::ItemDataSource src) {
   switch (src) {
   case Domain::ItemDataSource::SRV:
@@ -120,16 +159,27 @@ bool MapLoadingService::validateClientFiles(
   spdlog::info("  SPR: {} -> {}", Utils::fromUtf8Path(spr_path),
                isFilePresent(spr_path) ? "EXISTS" : "NOT FOUND");
 
+  const bool has_explicit_custom_db =
+      !version_info.getCustomItemsDbPath().empty();
+
   bool valid = isFilePresent(dat_path) && isFilePresent(spr_path);
   if (effective_source != Domain::ItemDataSource::DAT) {
     spdlog::info("  Metadata ({}): {} -> {}", metadata_filename,
                  Utils::fromUtf8Path(metadata_path),
                  isFilePresent(metadata_path) ? "EXISTS" : "NOT FOUND");
-    if (!isFilePresent(metadata_path) && !isFilePresent(metadata_fallback_path)) {
-      valid = false;
+    if (isFilePresent(metadata_path)) {
+      final_metadata_path_out = metadata_path;
+    } else if (!has_explicit_custom_db &&
+               isFilePresent(metadata_fallback_path)) {
+      final_metadata_path_out = metadata_fallback_path;
     } else {
-      final_metadata_path_out =
-          isFilePresent(metadata_path) ? metadata_path : metadata_fallback_path;
+      if (has_explicit_custom_db) {
+        spdlog::error(
+            "Configured custom metadata path '{}' does not exist "
+            "(refusing to fall back to bundled defaults).",
+            Utils::fromUtf8Path(metadata_path));
+      }
+      valid = false;
     }
   }
 
@@ -158,16 +208,23 @@ void MapLoadingService::loadMaterialsAndOverrides(
   bool items_override_attempted = false;
   bool custom_items_loaded = false;
   const auto custom_items_xml_path = version_info.getCustomItemsXmlPath();
+  const bool has_override_items_xml =
+      hasAuthoritativeItemsXml(map_dir, client_path, custom_items_xml_path);
+  const bool has_override_creatures_xml =
+      hasAuthoritativeCreatureXml(map_dir, client_path);
 
   // Merge custom/override items.xml definitions into ItemDefinitionStore
-  // after bundled <items> and BEFORE tilesets filter item IDs against it.
+  // BEFORE tilesets filter item IDs against it; never mix bundled defaults
+  // when an explicit user/map/client override exists.
   auto applyItemsBeforeTilesets = [&](bool bundled_items_loaded) {
     if (items_override_attempted) {
       return;
     }
     items_override_attempted = true;
     const std::filesystem::path fallback_items_version_path =
-        bundled_items_loaded ? std::filesystem::path() : version_data_path;
+        (bundled_items_loaded || has_override_items_xml)
+            ? std::filesystem::path()
+            : version_data_path;
     custom_items_loaded = tryLoadItems(map_dir, client_path,
                                        fallback_items_version_path,
                                        custom_items_xml_path);
@@ -178,11 +235,16 @@ void MapLoadingService::loadMaterialsAndOverrides(
                  version_info.getDataDirectory());
   } else {
     spdlog::info("Loading materials from: {}", Utils::fromUtf8Path(version_data_path));
+    const Services::MaterialsLoadOptions materials_options{
+        .skip_bundled_items = has_override_items_xml,
+        .skip_bundled_creatures = has_override_creatures_xml,
+    };
     materials_report = tileset_service_.loadMaterials(
         version_data_path,
         [&](const IO::MaterialsLoadReport &partial_report) {
           applyItemsBeforeTilesets(partial_report.loaded_items);
-        });
+        },
+        materials_options);
     if (!materials_report.ok) {
       spdlog::warn("materials.xml not found in '{}'. Falling back to direct loading.",
                    Utils::fromUtf8Path(version_data_path));
@@ -216,11 +278,12 @@ void MapLoadingService::loadMaterialsAndOverrides(
     spdlog::warn("No items.xml loaded. Item names may be missing.");
   }
 
-  // Apply custom/override creatures.xml AFTER bundled materials.xml so user
-  // overrides take precedence while missing bundled sections still fall back.
+  // Load creatures from user/map/client paths exclusively when present,
+  // falling back to bundled version data only when no override files exist.
   const std::filesystem::path fallback_creatures_version_path =
-      materials_report.loaded_creatures ? std::filesystem::path()
-                                        : version_data_path;
+      (materials_report.loaded_creatures || has_override_creatures_xml)
+          ? std::filesystem::path()
+          : version_data_path;
   if (!tryLoadCreatures(*client_data_service_, map_dir, client_path,
                         fallback_creatures_version_path) &&
       client_data_service_->getCreatures().empty()) {
@@ -256,28 +319,6 @@ void MapLoadingService::syncBrushAndCreatureBindings() {
     wall_brush->forEachDoorTogglePair([&](uint16_t from_id, uint16_t to_id) {
       client_data_service_->registerDoorToggleMapping(from_id, to_id);
     });
-
-    std::vector<uint16_t> owned_wall_ids;
-    wall_brush->collectOwnedItemIds(owned_wall_ids);
-    for (const uint16_t wid : owned_wall_ids) {
-      const auto align = wall_brush->getAlignmentForItem(wid);
-      if (!align) {
-        continue;
-      }
-      uint8_t fb = 0u;
-      if (*align == MapEditor::Brushes::WallAlign::Horizontal ||
-          *align == MapEditor::Brushes::WallAlign::SouthT ||
-          *align == MapEditor::Brushes::WallAlign::NorthT) {
-        fb = 1u;
-      } else if (*align == MapEditor::Brushes::WallAlign::Vertical ||
-                 *align == MapEditor::Brushes::WallAlign::WestT ||
-                 *align == MapEditor::Brushes::WallAlign::EastT) {
-        fb = 2u;
-      }
-      if (fb != 0u) {
-        client_data_service_->registerWallHookFallback(wid, fb);
-      }
-    }
   }
 
   const auto user_preview_toml =

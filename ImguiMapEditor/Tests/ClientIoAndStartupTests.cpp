@@ -22,7 +22,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
@@ -157,23 +156,22 @@ void testOtbInvalidRootAndZeroItems(const fs::path& dir) {
     }
 }
 
-void testOtbmIdConverterExtendedV4(const fs::path& dir) {
+void testOtbmIdConverterRoundTripAndU16Limit(const fs::path& dir) {
     auto mkType = [](uint32_t sid, uint32_t cid, const char* name, ItemGroup grp = ItemGroup::None) {
         ItemType it; it.server_id = sid; it.client_id = cid; it.group = grp; it.name = name; return it;
     };
     ItemDefinitionStore store;
-    store.setItems({mkType(100, 70004, "ground", ItemGroup::Ground), mkType(300, 70002, "plain"),
-                    mkType(400, 70003, "withAttr"), mkType(70000, 70001, "ext")});
+    store.setItems({mkType(100, 3100, "ground", ItemGroup::Ground), mkType(300, 3300, "plain"),
+                    mkType(400, 3400, "withAttr"), mkType(500, 70001, "overflow")});
 
     ChunkedMap map;
     map.createNew(256, 256, 1098, static_cast<uint32_t>(OtbmVersion::V4), 3, 57, "V4 ID test");
     Tile* t = map.getOrCreateTile(Position{100, 100, 7});
-    t->setGround(std::make_unique<Item>(100));          // inline tile item (<=65535 -> >65535)
-    t->addItemDirect(std::make_unique<Item>(300));    // no AttributeMap (<=65535 -> >65535)
-    auto itemWithAttr = std::make_unique<Item>(400);  // has AttributeMap (<=65535 -> >65535)
+    t->setGround(std::make_unique<Item>(100));        // inline tile item
+    t->addItemDirect(std::make_unique<Item>(300));    // plain item node
+    auto itemWithAttr = std::make_unique<Item>(400);  // item node with ActionId
     itemWithAttr->setActionId(555);
     t->addItemDirect(std::move(itemWithAttr));
-    t->addItemDirect(std::make_unique<Item>(70000));  // >65535 -> >65535 (70000 -> 70001)
 
     const fs::path inPath = dir / "v4_in.otbm";
     const fs::path clientPath = dir / "v4_client.otbm";
@@ -181,41 +179,55 @@ void testOtbmIdConverterExtendedV4(const fs::path& dir) {
     require(OtbmWriter::write(inPath, map, OtbmVersion::V4).success, "V4 write failed");
 
     const auto toClient = OtbmIdConverter::convert(inPath, clientPath, ConversionDirection::ServerToClient, &store);
-    require(toClient.success && toClient.items_converted == 4,
-            "ServerToClient must convert all 4 items");
+    require(toClient.success && toClient.items_converted == 3,
+            "ServerToClient must convert all 3 items");
 
     const auto readClient = OtbmReader::read(clientPath);
     require(readClient.success && readClient.map != nullptr, "Read converted V4 failed");
     const Tile* ct = readClient.map->getTile(Position{100, 100, 7});
-    require(ct != nullptr && !ct->hasGround() && ct->getItemCount() == 4,
-            "Unknown ChildNode 70004 must remain in items_ (not promoted to ground)");
-    const Item* c0 = ct->getItem(0);
-    require(c0->getServerId() == 70004u && c0->isInvalidOtbmItem() &&
-                c0->getInvalidOtbmData()->kind == InvalidOtbmItemKind::MissingItem &&
-                c0->getInvalidOtbmData()->hasRawNode(),
-            "Converted ChildNode 70004 must stay in items_[0] with preserved rawNode");
-    require(ct->getItem(1)->getServerId() == 70002u, "300 -> 70002 without AttributeMap failed");
-    require(ct->getItem(2)->getServerId() == 70003u && ct->getItem(2)->getActionId() == 555u,
-            "400 -> 70003 with pre-existing AttributeMap failed");
-    require(ct->getItem(3)->getServerId() == 70001u, "70000 -> 70001 failed");
+    require(ct != nullptr && ct->hasGround() && ct->getGround()->getServerId() == 3100u &&
+                ct->getItemCount() == 2,
+            "Converted inline ground 3100 and 2 items mismatch");
+    require(ct->getItem(0)->getServerId() == 3300u, "300 -> 3300 failed");
+    require(ct->getItem(1)->getServerId() == 3400u && ct->getItem(1)->getActionId() == 555u,
+            "400 -> 3400 with ActionId failed");
 
     const auto toServer = OtbmIdConverter::convert(clientPath, backPath, ConversionDirection::ClientToServer, &store);
-    require(toServer.success && toServer.items_converted == 4,
-            "ClientToServer must convert all 4 items back");
+    require(toServer.success && toServer.items_converted == 3,
+            "ClientToServer must convert all 3 items back");
     const auto readBack = OtbmReader::read(backPath);
     require(readBack.success && readBack.map != nullptr, "Read round-trip V4 failed");
     const Tile* bt = readBack.map->getTile(Position{100, 100, 7});
-    require(bt && !bt->hasGround() && bt->getItemCount() == 4, "Round-trip tile item count mismatch");
-    require(bt->getItem(0)->getServerId() == 100u, "70004 -> 100 failed");
-    require(bt->getItem(1)->getServerId() == 300u, "70002 -> 300 failed");
-    require(bt->getItem(2)->getServerId() == 400u && bt->getItem(2)->getActionId() == 555u,
-            "70003 -> 400 failed");
-    require(bt->getItem(3)->getServerId() == 70000u, "70001 -> 70000 failed");
+    require(bt && bt->hasGround() && bt->getGround()->getServerId() == 100u &&
+                bt->getItemCount() == 2,
+            "Round-trip tile ground/item count mismatch");
+    require(bt->getItem(0)->getServerId() == 300u, "3300 -> 300 failed");
+    require(bt->getItem(1)->getServerId() == 400u && bt->getItem(1)->getActionId() == 555u,
+            "3400 -> 400 failed");
+
+    // Item mapping above u16 ceiling (> 65535) must fail cleanly without leaving truncated output
+    ChunkedMap overMap;
+    overMap.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V4), 3, 57, "Overflow");
+    Tile* ot = overMap.getOrCreateTile(Position{10, 10, 7});
+    ot->setGround(std::make_unique<Item>(100));
+    ot->addItemDirect(std::make_unique<Item>(500));
+    const fs::path overIn = dir / "v4_over_in.otbm";
+    const fs::path overOut = dir / "v4_over_out.otbm";
+    require(OtbmWriter::write(overIn, overMap, OtbmVersion::V4).success, "Overflow write failed");
+    const auto overRes = OtbmIdConverter::convert(overIn, overOut, ConversionDirection::ServerToClient, &store);
+    require(!overRes.success && overRes.error.find("65535") != std::string::npos &&
+                !fs::exists(overOut),
+            "Converted ID > 65535 must fail cleanly and remove partial output");
 }
 
 void testOtbmOversizedStringGuards(const fs::path& dir) {
     ChunkedMap map;
     map.createNew(256, 256, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4, std::string(70000, 'D'));
+    {
+        auto profile = map.getFormatProfile();
+        profile.zone_system_id = std::string(ZoneSystems::kCanary);
+        map.setFormatProfile(profile);
+    }
     map.setSpawnFile("s-mon.xml");
     map.setNpcFile("s-npc.xml");
     map.setHouseFile("s-house.xml");
@@ -278,23 +290,16 @@ void testMalformedTileZonePreserved(const fs::path& dir) {
                 (!readRes.map->getZoneStore() ||
                  !readRes.map->getZoneStore()->hasDataAt(Position{100, 100, 7})),
             "Malformed TileZone must not populate zone store");
+    require(!readRes.warnings.empty(), "P1-12: Malformed TileZone must emit a warning");
     const auto* opaque = t->getOpaqueData();
-    require(opaque != nullptr && opaque->opaqueChildNodes.size() == 1,
-            "Malformed TileZone must be preserved in opaqueChildNodes");
-    require(opaque->opaqueChildNodes[0].nodeType == static_cast<uint8_t>(OtbmNode::TileZone) &&
-                opaque->opaqueChildNodes[0].rawBytes.size() == 4,
-            "Preserved TileZone payload mismatch");
+    require(opaque == nullptr || opaque->opaqueChildNodes.empty(),
+            "P1-12: Malformed TileZone must NOT be preserved in opaqueChildNodes");
 
     const fs::path rtPath = dir / "malformed_zone_rt.otbm";
     require(OtbmWriter::write(rtPath, *readRes.map, OtbmVersion::V5).success, "Round-trip write failed");
     const auto rtRes = OtbmReader::read(rtPath);
     require(rtRes.success && rtRes.map != nullptr, "Round-trip read failed");
-    const Tile* rtt = rtRes.map->getTile(Position{100, 100, 7});
-    require(rtt != nullptr && rtt->getOpaqueData() != nullptr &&
-                rtt->getOpaqueData()->opaqueChildNodes.size() == 1,
-            "Malformed TileZone lost on round-trip");
-    require(rtt->getOpaqueData()->opaqueChildNodes[0].rawBytes == opaque->opaqueChildNodes[0].rawBytes,
-            "Malformed TileZone bytes altered on round-trip");
+    require(rtRes.warnings.empty(), "P1-12: Round-tripped map must not re-emit malformed TileZone");
 }
 
 void testForceUseFromDatFlag() {
@@ -361,10 +366,9 @@ void testStartupNullClientCannotForceLoad(const fs::path& dir) {
     MapTabManager tabManager;
     BrushRegistry brushRegistry;
     TilesetService tilesetService(brushRegistry);
-    OtbmSettings otbmSettings;
     AppStateManager stateManager;
     MapOperationHandler mapOps(config, registry, recent, viewSettings, tabManager,
-                               brushRegistry, tilesetService, otbmSettings);
+                               brushRegistry, tilesetService);
 
     StartupDialog dialog;
     dialog.initialize(&registry, &config);
@@ -473,7 +477,7 @@ int main() {
         TempDirGuard tmp("tme-client-io-startup-tests");
         testDat855AndTemplates();
         testOtbInvalidRootAndZeroItems(tmp.path);
-        testOtbmIdConverterExtendedV4(tmp.path);
+        testOtbmIdConverterRoundTripAndU16Limit(tmp.path);
         testOtbmOversizedStringGuards(tmp.path);
         testMalformedTileZonePreserved(tmp.path);
         testForceUseFromDatFlag();

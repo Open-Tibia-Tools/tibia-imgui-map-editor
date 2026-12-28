@@ -16,6 +16,14 @@ public:
   [[nodiscard]] std::unique_ptr<Domain::IZoneStore>
   createEmptyStore() const override;
 
+  [[nodiscard]] bool
+  isAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+  [[nodiscard]] bool
+  isHeaderExtAllowedBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+  [[nodiscard]] bool allowsDiskAutoProbe() const noexcept override;
+  [[nodiscard]] bool
+  allowsTileFlagBy(const Domain::EffectiveFormatRules &rules) const noexcept override;
+
   [[nodiscard]] ProbeConfidence
   probe(const ZoneProbeContext &ctx,
         std::string *out_sidecar_rel = nullptr) const override;
@@ -30,10 +38,11 @@ public:
                              std::vector<std::string> &warnings,
                              std::string &error) const override;
 
-  void writeOtbmHeaderAttrs(NodeFileWriteHandle &writer,
-                            const Domain::ChunkedMap &map,
-                            const std::filesystem::path &otbm_path,
-                            std::vector<std::string> &warnings) const override;
+  bool writeOtbmHeaderAttrs(
+      NodeFileWriteHandle &writer, const Domain::ChunkedMap &map,
+      const std::filesystem::path &otbm_path,
+      std::vector<std::string> &warnings,
+      std::optional<std::string_view> sidecar_override = std::nullopt) const override;
 
   void writeOtbmTileExtension(NodeFileWriteHandle &writer,
                               const Domain::Position &pos,

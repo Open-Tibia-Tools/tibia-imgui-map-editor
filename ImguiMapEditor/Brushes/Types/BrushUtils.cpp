@@ -66,7 +66,11 @@ bool itemBlocksPlacement(const Domain::Item *item) {
 DrawContext::AltGroundReplaceState
 captureAltGroundReplaceState(const BrushRegistry *registry,
                              const Domain::Tile *anchorTile) {
-  if (!anchorTile || !anchorTile->hasGround()) {
+  const bool hasSolidGround =
+      anchorTile &&
+      (registry ? GroundBrush::hasEffectiveGround(*registry, *anchorTile)
+                : anchorTile->hasGround());
+  if (!hasSolidGround) {
     return {.active = true, .emptyOnly = true};
   }
   const GroundBrush *gb =
@@ -108,7 +112,8 @@ bool shouldSkipAltGroundPlacement(const BrushRegistry *registry,
   }
 
   if (ctx.altReplace->emptyOnly) {
-    return tile.hasGround();
+    return registry ? GroundBrush::hasEffectiveGround(*registry, tile)
+                    : tile.hasGround();
   }
 
   if (ctx.altReplace->replaceBrush != nullptr) {
@@ -118,7 +123,10 @@ bool shouldSkipAltGroundPlacement(const BrushRegistry *registry,
   }
 
   if (ctx.altReplace->replaceRawGroundId != 0) {
-    if (!tile.hasGround()) {
+    const bool hasSolidGround =
+        registry ? GroundBrush::hasEffectiveGround(*registry, tile)
+                 : tile.hasGround();
+    if (!hasSolidGround) {
       return true;
     }
     if (registry && GroundBrush::resolveGroundBrush(*registry, tile) != nullptr) {

@@ -131,10 +131,12 @@ void BorderMetadataStore::registerItemMetadata(uint16_t itemId,
   } else if (it->second.groundEquivalent != 0 &&
              metadata.groundEquivalent != 0 &&
              it->second.groundEquivalent != metadata.groundEquivalent) {
-    spdlog::warn("[BorderMetadataStore] Border item {} has conflicting "
-                 "ground_equivalent metadata (existing base={}, new base={})",
-                 itemId, it->second.groundEquivalent,
-                 metadata.groundEquivalent);
+    // Defer conflict warning until bindBorderMetadataToStore() where
+    // ItemType::isGround() is known, avoiding spurious warnings on shared
+    // non-ground border overlays (e.g. Banuta corner 3189 in 7.60/8.00).
+    if (it->second.conflictingGroundEquivalent == 0) {
+      it->second.conflictingGroundEquivalent = metadata.groundEquivalent;
+    }
   }
 }
 
@@ -264,15 +266,32 @@ std::vector<GroundBrush *> BorderMetadataStore::getGroundBrushesUsingBorder(
   return matches;
 }
 
-void BorderMetadataStore::bindGroundEquivalentIds(
+void BorderMetadataStore::bindBorderMetadataToStore(
     Domain::ItemDefinitionStore &store) const {
+  // Clear stale bindings so material reloads stay idempotent. We bind
+  // editor-only border flags (is_registered_border and border_base_ground_id)
+  // without mutating client OTB/DAT flags (AlwaysOnBottom / always_on_top_order).
+  store.clearBorderBindings();
+
   for (const auto &[itemId, metadata] : item_metadata_) {
-    if (itemId == 0 || metadata.groundEquivalent == 0) {
+    if (itemId == 0) {
       continue;
     }
     const auto *itemType = store.getItemTypeByServerId(itemId);
-    if (!itemType || !itemType->isGround()) {
+    if (!itemType) {
       continue;
+    }
+
+    store.setRegisteredBorder(itemId, true);
+
+    if (metadata.groundEquivalent == 0 || !itemType->isGround()) {
+      continue;
+    }
+    if (metadata.conflictingGroundEquivalent != 0) {
+      spdlog::warn("[BorderMetadataStore] Border item {} has conflicting "
+                   "ground_equivalent metadata (existing base={}, conflicting base={})",
+                   itemId, metadata.groundEquivalent,
+                   metadata.conflictingGroundEquivalent);
     }
     if (itemType->border_base_ground_id != 0 &&
         itemType->border_base_ground_id != metadata.groundEquivalent) {

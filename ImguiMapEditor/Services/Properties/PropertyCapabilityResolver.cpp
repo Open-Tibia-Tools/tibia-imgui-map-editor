@@ -4,14 +4,13 @@
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "Domain/OtbmVersion.h"
 #include "Domain/Tile.h"
 #include <algorithm>
 #include <cstdint>
-#include <optional>
 #include <vector>
 
 namespace MapEditor::Services::Properties::PropertyCapabilityResolver {
@@ -91,7 +90,7 @@ resolveRotateVariants(const Domain::Item &item, const Domain::ItemType *type,
 ItemPropertyCapabilities resolveItemCapabilities(
     const Domain::Item &item, const Domain::Tile *tile,
     const Domain::ItemDefinitionStore *store,
-    const Domain::ChunkedMap::MapVersion &version,
+    const Domain::EffectiveFormatRules &rules,
     const Brushes::BrushRegistry *brushes) {
   const Domain::ItemType *type = item.getType();
   if (!type && store) {
@@ -104,18 +103,23 @@ ItemPropertyCapabilities resolveItemCapabilities(
   caps.is_fluid_container = type != nullptr && type->isFluidContainer();
   const bool is_fluid_or_splash = caps.isFluidOrSplash();
 
-  caps.is_client_charged =
-      type != nullptr && type->hasFlag(Domain::ItemFlag::ClientCharges);
-  caps.is_extra_charged = type != nullptr && type->extra_chargeable;
-  caps.has_charges =
-      (type != nullptr && type->hasCharges()) || item.getCharges() > 0u;
   caps.is_stackable =
       type != nullptr && type->isStackable() && !is_fluid_or_splash;
+  caps.is_client_charged =
+      !caps.is_stackable && type != nullptr &&
+      type->hasFlag(Domain::ItemFlag::ClientCharges);
+  caps.is_extra_charged =
+      !caps.is_stackable && type != nullptr && type->extra_chargeable;
+  caps.has_charges =
+      !caps.is_stackable &&
+      ((type != nullptr && type->hasCharges()) || item.getCharges() > 0u);
 
   if (caps.is_extra_charged) {
     caps.max_count_or_charges = kMaxExtraCharges;
   } else if (caps.is_client_charged) {
     caps.max_count_or_charges = kMaxClientCharges;
+  } else if (caps.has_charges) {
+    caps.max_count_or_charges = kMaxExtraCharges;
   } else {
     caps.max_count_or_charges = kMaxStackCount;
   }
@@ -159,31 +163,58 @@ ItemPropertyCapabilities resolveItemCapabilities(
                             !item.getText().empty();
   caps.max_text_len = type != nullptr ? type->maxTextLen : 0u;
 
+  caps.fluid_mapping = rules.fluid_mapping;
+  caps.default_podium_direction = rules.default_podium_direction;
+
   caps.classification = type != nullptr ? type->classification : 0u;
   const bool item_tier_eligible =
       (type != nullptr &&
        (type->classification > 0u || type->isWeapon() || type->isArmor())) ||
       item.getTier() > 0u;
-  const bool version_supports_tiers =
-      Domain::otbmSupportsClassificationTiers(version.items_major_version,
-                                              version.items_minor_version);
-  const bool otbm_supports_tier =
-      Domain::otbmSupportsNativeTier(version.otbm_version);
-  caps.supports_tier =
-      otbm_supports_tier && version_supports_tiers && item_tier_eligible;
+  const bool format_can_encode_tier =
+      rules.allowsItemAttr(Domain::ItemAttrMask::Tier);
+  caps.supports_tier = rules.supports_classification_tiers &&
+                       format_can_encode_tier && item_tier_eligible;
   caps.tier_omitted_by_format =
-      !otbm_supports_tier && version_supports_tiers && item_tier_eligible;
+      item_tier_eligible && !caps.supports_tier &&
+      (rules.supports_classification_tiers ||
+       (Domain::isProtobufServerFamily(rules.server_family) &&
+        !format_can_encode_tier));
 
   const bool raw_is_podium =
       (type != nullptr && type->isPodium()) || item.hasPodiumOutfit();
-  const bool otbm_omits_podium =
-      Domain::otbmOmitsPodiumOutfit(version.otbm_version);
-  caps.is_podium = raw_is_podium && !otbm_omits_podium;
-  caps.podium_omitted_by_format = raw_is_podium && otbm_omits_podium;
+  const bool format_supports_podium =
+      rules.podium_encoding != Domain::PodiumWireEncoding::None;
+  caps.is_podium = raw_is_podium && format_supports_podium;
+  caps.podium_omitted_by_format = raw_is_podium && !format_supports_podium;
+  if (caps.podium_omitted_by_format) {
+    if (Domain::isProtobufServerFamily(rules.server_family)) {
+      caps.podium_omitted_reason =
+          "Podium outfit data is not supported by Canary/Crystal OTBM format.";
+    } else if (rules.server_family == Domain::ServerFamily::Srv) {
+      caps.podium_omitted_reason =
+          "Podium outfit data is not supported by SRV format.";
+    } else {
+      caps.podium_omitted_reason =
+          "Podium outfit data requires TFS client 10.97 or newer.";
+    }
+  }
 
   caps.rotate_variants = resolveRotateVariants(item, type, store);
 
   return caps;
+}
+
+ItemPropertyCapabilities resolveItemCapabilities(
+    const Domain::Item &item, const Domain::Tile *tile,
+    const Domain::ItemDefinitionStore *store, const Domain::ChunkedMap &map,
+    const Brushes::BrushRegistry *brushes,
+    const Domain::ClientVersion *client) {
+  const auto &version = map.getVersion();
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      map.getFormatProfile(), client, version.items_major_version,
+      version.items_minor_version);
+  return resolveItemCapabilities(item, tile, store, rules, brushes);
 }
 
 std::string_view

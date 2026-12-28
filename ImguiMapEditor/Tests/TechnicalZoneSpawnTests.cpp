@@ -1,3 +1,4 @@
+#include "Application/ClientVersionManager.h"
 #include "Application/EditorSession.h"
 #include "Application/MapOperationHandler.h"
 #include "Brushes/BrushController.h"
@@ -11,6 +12,7 @@
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/MapInstance.h"
 #include "Domain/Spawn.h"
+#include "Domain/SpawnQueries.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "IO/HotkeyTomlReader.h"
@@ -27,6 +29,7 @@
 #include "Services/Map/SpawnValidatorService.h"
 #include "Services/MapMergeService.h"
 #include "Services/Preview/SpawnPreviewProvider.h"
+#include "UI/Helpers/BuiltinToolDescriptors.h"
 #include "Services/Preview/ZoneBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
@@ -89,7 +92,10 @@ std::unique_ptr<ChunkedMap> makeZonedMap(uint16_t w, uint16_t h, OtbmVersion v,
   auto m = std::make_unique<ChunkedMap>();
   const bool v5 = (v == OtbmVersion::V5);
   m->createNew(w, h, v5 ? 1525 : 1098, static_cast<uint32_t>(v), v5 ? 0 : 3, v5 ? 0 : 57);
-  m->setFormatProfile({static_cast<uint32_t>(v), sm, std::string(zoneSys)});
+  m->setFormatProfile(MapFormatProfile{
+      .otbm_version = v,
+      .spawn_mode = sm,
+      .zone_system_id = std::string(zoneSys)});
   if (zoneSys == ZoneSystems::kCanary) m->setZoneStore(std::make_unique<CanaryZoneStore>());
   else if (zoneSys == ZoneSystems::kTfs) m->setZoneStore(std::make_unique<TfsZoneStore>());
   return m;
@@ -115,9 +121,13 @@ void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
 
   const uint16_t bossId = store->createZone("Boss");
   require(bossId == 2, "createZone must skip orphan tile ID 1");
-  require(store->createZone("boss") == 0, "createZone must reject CI duplicate");
+  require(store->createZone("Boss") == 0, "createZone must reject exact-case duplicate");
+  require(store->createZone("default") == 0 && store->createZone("Default") == 0,
+          "createZone must reject reserved 'default' zone name (P1-12)");
   const uint16_t arenaId = store->createZone("Arena");
-  require(arenaId == 3 && !store->renameZone(arenaId, "BOSS"), "CI rename collision failed");
+  require(arenaId == 3 && !store->renameZone(arenaId, "Boss") &&
+              !store->renameZone(arenaId, "default"),
+          "Case-sensitive rename collision or reserved 'default' rejection failed");
 
   hist.beginOperation("Rename zone", ActionType::Properties);
   hist.recordZoneMetadataBefore(map.get());
@@ -297,15 +307,18 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   cfg.setConfigPath(root / "config.toml");
   ClientVersionRegistry versions; RecentLocationsService recent;
   ViewSettings view; MapTabManager tabs; BrushRegistry brushes;
-  TilesetService tilesets(brushes); OtbmSettings otbmSettings;
-  MapOperationHandler ops(cfg, versions, recent, view, tabs, brushes, tilesets, otbmSettings);
+  TilesetService tilesets(brushes);
+  MapOperationHandler ops(cfg, versions, recent, view, tabs, brushes, tilesets);
   const auto codecs = ZoneCodecRegistry::createDefault();
 
   MapEditor::AppLogic::NewMapConfig canaryCfg;
   canaryCfg.map_name = "empty_canary"; canaryCfg.map_width = 64; canaryCfg.map_height = 64;
   canaryCfg.otbm_version = static_cast<uint32_t>(OtbmVersion::V2);
   canaryCfg.format_profile = MapFormatProfile{
-      canaryCfg.otbm_version, SpawnStorageMode::SplitMonsterNpc, std::string(ZoneSystems::kCanary)};
+      .server_family = ServerFamily::Canary,
+      .otbm_version = otbmVersionFromRaw(canaryCfg.otbm_version),
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = std::string(ZoneSystems::kCanary)};
   const fs::path canaryPath = root / "empty_canary.otbm";
   require(ops.createAndSaveNewMap(canaryCfg, canaryPath) && fs::exists(root / "empty_canary-zones.xml"),
           "Empty Canary createAndSaveNewMap must write -zones.xml");
@@ -318,9 +331,65 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   MapEditor::AppLogic::NewMapConfig tfsCfg = canaryCfg;
   tfsCfg.map_name = "empty_tfs";
   tfsCfg.format_profile = MapFormatProfile{
-      tfsCfg.otbm_version, SpawnStorageMode::Unified, std::string(ZoneSystems::kTfs)};
+      .otbm_version = otbmVersionFromRaw(tfsCfg.otbm_version),
+      .spawn_mode = SpawnStorageMode::Unified,
+      .zone_system_id = std::string(ZoneSystems::kTfs)};
   require(ops.createAndSaveNewMap(tfsCfg, root / "empty_tfs.otbm") &&
               !fs::exists(root / "empty_tfs-zones.xml"), "Empty TFS map must not emit -zones.xml");
+
+  // Wave 4-D: createAndSaveNewMap applies full 3-axis MapFormatProfile (GZIP + Canary 4.4 default)
+  MapEditor::AppLogic::NewMapConfig gzCanaryCfg;
+  gzCanaryCfg.map_name = "empty_canary_gz";
+  gzCanaryCfg.map_width = 64;
+  gzCanaryCfg.map_height = 64;
+  gzCanaryCfg.otbm_version = Domain::toRawOtbmVersion(OtbmVersion::V5);
+  gzCanaryCfg.items_major = 0;
+  gzCanaryCfg.items_minor = 0;
+  gzCanaryCfg.format_profile = MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V5,
+      .compress_gzip = true,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit),
+      .zone_system_id = std::string(ZoneSystems::kCanary),
+      .fluid_mapping = Domain::FluidMapping::Canary,
+  };
+  const fs::path gzCanaryPath = root / "empty_canary_gz.otbm";
+  require(ops.createAndSaveNewMap(gzCanaryCfg, gzCanaryPath),
+          "createAndSaveNewMap for GZIP Canary profile must succeed");
+  const auto gzCanaryHdr = OtbmReader::readHeader(gzCanaryPath);
+  require(gzCanaryHdr.success && gzCanaryHdr.is_compressed &&
+              gzCanaryHdr.version.client_version_major == 4u &&
+              gzCanaryHdr.version.client_version_minor == 4u,
+          "createAndSaveNewMap must persist GZIP compression and Canary default items 4.4");
+
+  // Direct immediate save through MapOperationHandler::handleSaveMap() (zero Pre-Save Gate modal)
+  ClientVersionManager vm;
+  ClientVersion canaryCv(1, 1525, "15.25", 4);
+  canaryCv.setOtbMajor(4);
+  canaryCv.setDataSource(Domain::ItemDataSource::Protobuf);
+  versions.addClient(canaryCv);
+  vm.setWorkspaceMappingIntent(*gzCanaryCfg.format_profile);
+  ops.setClientVersionManager(&vm);
+
+  // ADR-05: Uncompressed Canary workspace accepts GZIP Canary map
+  MapFormatProfile canaryIntent = *gzCanaryCfg.format_profile;
+  canaryIntent.compress_gzip = false;
+  vm.setWorkspaceMappingIntent(canaryIntent);
+  require(gzCanaryCfg.format_profile->isSecondMapCompatibleWith(canaryIntent),
+          "ADR-05: GZIP Canary map must coexist with uncompressed Canary workspace");
+
+  auto directMap = std::make_unique<ChunkedMap>();
+  directMap->createNew(64, 64, 1525, Domain::toRawOtbmVersion(OtbmVersion::V5), 0, 0);
+  directMap->setFormatProfile(canaryIntent);
+  const fs::path directPath = root / "direct_save.otbm";
+  directMap->setFilename(directPath.u8string().empty() ? "" : std::string(reinterpret_cast<const char *>(directPath.u8string().data()), directPath.u8string().size()));
+  tabs.openMap(std::move(directMap), directPath);
+  tabs.getActiveSession()->setModified(true);
+
+  ops.handleSaveMap();
+  require(fs::exists(directPath) && !tabs.getActiveSession()->isModified(),
+          "handleSaveMap must save immediately and clear dirty flag without any pre-save gate modal");
 }
 
 void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
@@ -364,6 +433,54 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
   runStroke(bc, 0, true, {10, 10, 7}, {20, 20, 7});
   require(!map->getTile({10, 10, 7})->hasSpawn() && !map->getTile({15, 15, 7})->hasSpawn() &&
               !map->getTile({20, 20, 7})->hasSpawn(), "Ctrl+Drag Bresenham erase failed");
+
+  // Separate NpcSpawnBrush + P0-10 large radius (> 30) + TFS hide/auto-switch
+  auto splitMap = makeZonedMap(200, 200, OtbmVersion::V5,
+                               SpawnStorageMode::SplitMonsterNpc,
+                               ZoneSystems::kCanary);
+  bc.initialize(splitMap.get(), &hist, nullptr);
+  require(bc.mapUsesSplitSpawns() &&
+              UI::isBuiltinToolVisible(&bc, UI::BuiltinToolKind::NpcSpawn),
+          "Split map must report mapUsesSplitSpawns=true and show NpcSpawn tool");
+  ::TestHarness::setTestBrush(bc, bc.getNpcSpawnBrush());
+  // Shift+Drag across 120 tiles -> radius=60 (exceeds old MAX_RADIUS=30!)
+  runStroke(bc, Modifiers::Shift, false, {40, 40, 7}, {160, 160, 7});
+  const Tile *largeNpcTile = splitMap->getTile({100, 100, 7});
+  require(largeNpcTile && largeNpcTile->hasSpawn() &&
+              largeNpcTile->getSpawn()->isNpcOnly() &&
+              largeNpcTile->getSpawn()->radius == 0 &&
+              largeNpcTile->getSpawn()->npc_radius == 60,
+          "NpcSpawnBrush Shift+Drag must create NPC-only spawn with radius 60 (> 30)");
+  require(Domain::hasCoveringSpawn(*splitMap, {155, 155, 7}, true) &&
+              !Domain::hasCoveringSpawn(*splitMap, {155, 155, 7}, false),
+          "P0-07/P0-10: Large radius-60 NPC spawn must cover NPCs at dx=55 and NOT Monsters");
+  SpawnPreviewProvider npcPreview(&settings, splitMap.get(), true);
+  npcPreview.updateCursorPosition({100, 100, 7});
+  require(!npcPreview.getTiles().empty() &&
+              npcPreview.getTiles().front().spawn_is_npc &&
+              npcPreview.getTiles().front().is_invalid,
+          "NPC spawn preview on occupied NPC spawn must mark spawn_is_npc=true and invalid");
+  // Monster SpawnBrush can still merge onto the exact same center tile!
+  ::TestHarness::setTestBrush(bc, bc.getSpawnBrush());
+  require(bc.applyBrush({100, 100, 7}),
+          "Monster SpawnBrush must merge cleanly onto existing NPC-only spawn center");
+  require(largeNpcTile->getSpawn()->hasMonsters() &&
+              largeNpcTile->getSpawn()->hasNpcs() &&
+              largeNpcTile->getSpawn()->npc_radius == 60,
+          "Merged dual spawn must keep both Monster and NPC radii");
+  // Ctrl+Click with NpcSpawnBrush strips ONLY NPC kind, keeping Monster spawn intact!
+  ::TestHarness::setTestBrush(bc, bc.getNpcSpawnBrush());
+  require(bc.eraseBrush({100, 100, 7}), "NpcSpawnBrush erase on dual spawn failed");
+  require(largeNpcTile->hasSpawn() && largeNpcTile->getSpawn()->isMonsterOnly() &&
+              largeNpcTile->getSpawn()->npc_radius == 0,
+          "NpcSpawnBrush erase on dual spawn must strip ONLY NPC kind");
+  // Switching active tab to a TFS unified map must auto-switch away from NpcSpawnBrush
+  // and completely hide NpcSpawn tool in UI!
+  bc.initialize(map.get(), &hist, nullptr);
+  require(!bc.mapUsesSplitSpawns() &&
+              !UI::isBuiltinToolVisible(&bc, UI::BuiltinToolKind::NpcSpawn) &&
+              bc.getSelectedBrush() == bc.getSpawnBrush(),
+          "Switching from Split to Unified TFS map must hide NpcSpawn tool and auto-switch away from NpcSpawnBrush");
 }
 
 void testSpawnValidatorService(const fs::path &root, const ItemType &ground) {
@@ -400,6 +517,29 @@ void testSpawnValidatorService(const fs::path &root, const ItemType &ground) {
           "SpawnValidatorService must detect all 6 runtime issue types");
   SpawnIssue missingProbe; missingProbe.type = SpawnIssueType::MissingTile;
   require(missingProbe.typeLabel() == "Missing Tile", "MissingTile label mismatch");
+
+  // P1-04: Split-map total explicit weight=0 must be flagged as InvalidWeight
+  {
+    auto splitValMap = makeZonedMap(32, 32, OtbmVersion::V5,
+                                    SpawnStorageMode::SplitMonsterNpc,
+                                    ZoneSystems::kCanary);
+    addGrass(*splitValMap, {10, 10, 7}, ground)
+        ->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 2,
+                                           SpawnKind::Monster, 0));
+    auto zeroW = std::make_unique<Creature>("Orc", 60, 2, false);
+    zeroW->weight = 0u;
+    splitValMap->getTile({10, 10, 7})->setMonster(std::move(zeroW));
+    const auto wIssues = SpawnValidatorService::scanMap(*splitValMap, &clientData);
+    bool sawInvalidWeight = false;
+    for (const auto &wi : wIssues) {
+      if (wi.type == SpawnIssueType::InvalidWeight &&
+          wi.typeLabel() == "Invalid Weight") {
+        sawInvalidWeight = true;
+      }
+    }
+    require(sawInvalidWeight,
+            "P1-04: SpawnValidatorService must flag total explicit weight=0 as InvalidWeight");
+  }
 
   for (const auto &iss : issues) {
     if (iss.type == SpawnIssueType::InvalidSpawntime) {

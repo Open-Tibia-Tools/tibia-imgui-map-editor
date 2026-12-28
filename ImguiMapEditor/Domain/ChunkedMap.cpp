@@ -1,5 +1,7 @@
 #include "ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <ranges>
 #include <spdlog/spdlog.h>
@@ -7,6 +9,11 @@
 
 namespace MapEditor {
 namespace Domain {
+
+uint64_t ChunkedMap::allocateInstanceId() noexcept {
+  static std::atomic<uint64_t> next_id{1u};
+  return next_id.fetch_add(1u, std::memory_order_relaxed);
+}
 
 Tile *ChunkedMap::getTile(int32_t x, int32_t y, int16_t z) const {
   return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getTile(x, y);
@@ -83,6 +90,13 @@ const Chunk *ChunkedMap::getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) c
   return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getChunk(chunk_x, chunk_y);
 }
 
+const FloorSpawnSummary &ChunkedMap::getFloorSpawnSummary(int16_t floor) const {
+  static const FloorSpawnSummary kEmpty{};
+  return (floor < FLOOR_MIN || floor > FLOOR_MAX)
+             ? kEmpty
+             : floors_[floor].getSpawnSummary();
+}
+
 size_t ChunkedMap::getTileCount() const {
   size_t count = 0;
   for (const auto &floor : floors_) {
@@ -114,10 +128,10 @@ void ChunkedMap::clear() {
   house_file_.clear();
   zone_file_.clear();
   waypoint_file_.clear();
-  is_compressed_ = false;
   client_version_ = 0;
   zone_store_.reset();
   format_profile_ = {};
+  opaque_spawn_xml_.clear();
   towns_.clear();
   waypoints_.clear();
   waypoint_name_lookup_.clear();
@@ -141,10 +155,10 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
   cloned->house_file_ = house_file_;
   cloned->zone_file_ = zone_file_;
   cloned->waypoint_file_ = waypoint_file_;
-  cloned->is_compressed_ = is_compressed_;
   cloned->client_version_ = client_version_;
   cloned->version_ = version_;
   cloned->format_profile_ = format_profile_;
+  cloned->opaque_spawn_xml_ = opaque_spawn_xml_;
   cloned->zone_store_ = zone_store_ ? zone_store_->clone() : nullptr;
 
   // Deep copy all tiles using Tile::clone()
@@ -195,7 +209,7 @@ void ChunkedMap::setSize(uint16_t width, uint16_t height) {
 
 const std::string &ChunkedMap::getDescription() const {
   static const std::string empty;
-  return descriptions_.empty() ? empty : descriptions_.back();
+  return descriptions_.empty() ? empty : descriptions_.front();
 }
 
 void ChunkedMap::setDescription(const std::string &description) {
@@ -231,7 +245,16 @@ void ChunkedMap::setName(const std::string &name) {
 
 void ChunkedMap::createNew(uint16_t width, uint16_t height,
                            uint32_t client_version) {
-  createNew(width, height, client_version, 2, 1, 1, "");
+  if (client_version >= 1200u) {
+    createNew(width, height, client_version,
+              toRawOtbmVersion(OtbmVersion::V5), 4u, 4u, "");
+  } else if (client_version > 0u && client_version < 810u) {
+    createNew(width, height, client_version,
+              toRawOtbmVersion(OtbmVersion::V3), 2u, 7u, "");
+  } else {
+    createNew(width, height, client_version,
+              toRawOtbmVersion(OtbmVersion::V3), 3u, 57u, "");
+  }
 }
 
 void ChunkedMap::createNew(uint16_t width, uint16_t height,
@@ -246,11 +269,15 @@ void ChunkedMap::createNew(uint16_t width, uint16_t height,
   version_.otbm_version = otbm_version;
   version_.items_major_version = items_major;
   version_.items_minor_version = items_minor;
-  format_profile_.otbm_version = otbm_version;
-  format_profile_.spawn_mode =
-      (otbm_version == 4u) ? SpawnStorageMode::SplitMonsterNpc
-                           : SpawnStorageMode::Unified;
-  format_profile_.zone_system_id.clear();
+  const OtbmVersion parsed_ver = otbmVersionFromRaw(otbm_version);
+  const bool is_canary_default = (parsed_ver == OtbmVersion::V5);
+  ClientTemplate synthetic_tpl{};
+  synthetic_tpl.version = client_version;
+  synthetic_tpl.data_source =
+      is_canary_default ? ItemDataSource::Protobuf : ItemDataSource::OTB;
+  synthetic_tpl.otbm_versions = {otbm_version};
+  format_profile_ = resolveDefaultMapFormatProfile(synthetic_tpl);
+  format_profile_.otbm_version = parsed_ver;
   descriptions_.clear();
   if (!description.empty()) {
     descriptions_.push_back(description);

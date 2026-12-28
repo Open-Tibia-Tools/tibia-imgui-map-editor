@@ -1,6 +1,8 @@
 #pragma once
+#include "Domain/FluidColorMap.h"
 #include "UI/Panels/NewMapPanel.h"
 #include <functional>
+#include <optional>
 
 namespace MapEditor {
 namespace UI {
@@ -10,9 +12,10 @@ namespace UI {
  * Uses NewMapPanel as the content component.
  *
  * Two-column layout:
- *   Left: Map Name, Client Version (template loader), Version Details, Map Size
+ *   Left: Map Name, Client Version, Server Family, Zones, Compression,
+ *         Map Size, and collapsed Advanced Format Options
  *   Right: Description (multi-line)
- *   Footer: Cancel, Create Map
+ *   Footer: Pattern A [Create Map] [Cancel]
  *
  * Tabs: OTBM (default), SEC (placeholder "Coming soon")
  */
@@ -27,16 +30,27 @@ public:
   void show();
   void render();
 
-  bool isVisible() const { return visible_; }
+  [[nodiscard]] bool isVisible() const noexcept { return visible_; }
+  [[nodiscard]] const NewMapPanel::State &getState() const noexcept {
+    return state_;
+  }
+  [[nodiscard]] NewMapPanel::State &getStateMutable() noexcept {
+    return state_;
+  }
 
   void setOnConfirm(OnConfirmCallback callback) {
     on_confirm_ = std::move(callback);
+  }
+  void setDetectedFluidMapping(
+      std::optional<Domain::FluidMapping> mapping) noexcept {
+    detected_fluid_mapping_ = mapping;
   }
 
 private:
   bool visible_ = false;
   NewMapPanel panel_;
   NewMapPanel::State state_;
+  std::optional<Domain::FluidMapping> detected_fluid_mapping_;
   OnConfirmCallback on_confirm_;
 };
 

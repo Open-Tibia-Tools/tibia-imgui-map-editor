@@ -40,7 +40,7 @@ bool isBarePlaceholderMetadata(const Domain::ItemType &item) {
   }
   if (item.volume != 0 || item.maxTextLen != 0 || item.rotateTo != 0 ||
       item.charges != 0 || item.wareId != 0 || item.disguise_target != 0 ||
-      item.border_base_ground_id != 0) {
+      item.border_base_ground_id != 0 || item.is_registered_border) {
     return false;
   }
   if (item.weight != 0.0f || item.armor != 0 || item.defense != 0 ||
@@ -131,8 +131,7 @@ bool isAllItemsCatalogCandidate(const Domain::ItemType &item) noexcept {
   if (item.client_id == 0u) {
     return false;
   }
-  if (item.group == Domain::ItemGroup::Deprecated ||
-      item.group == Domain::ItemGroup::Changes) {
+  if (item.group == Domain::ItemGroup::Deprecated) {
     return false;
   }
   return true;

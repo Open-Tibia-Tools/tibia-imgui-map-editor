@@ -1,10 +1,24 @@
 #pragma once
 
+#include "Domain/FluidColorMap.h"
+#include "Domain/OtbmVersion.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace MapEditor::Domain {
+
+enum class ServerFamily : uint8_t {
+  Tfs = 0,    // TFS / OTB family (7.x - 10.98+, including TFS-ZONES)
+  Canary = 1, // Canary / Crystal Protobuf family (OTBM v2-v5, strict 9-attr, optional GZIP)
+  Srv = 2,    // SRV / .sec family (items.srv + sector files)
+};
+
+enum class FormatDetectionSource : uint8_t {
+  ExplicitUser,       // Explicitly configured in New Map / Map Properties
+  DetectedFromFile,   // Detected from opened map header/bytes
+  InferredFromClient, // Inferred from active ClientVersion
+};
 
 enum class SpawnStorageMode : uint8_t {
   Unified,         // Single *-spawn.xml (<spawns>), no weight/alternatives/npc_radius
@@ -16,7 +30,7 @@ enum class MapContainerFormat : uint8_t {
   Sec = 1,
 };
 
-// Open identifier so future 3rd zone systems never require modifying core headers.
+// Open identifier so future zone systems never require modifying core headers.
 // Empty string "" represents "no zone system".
 using ZoneSystemId = std::string;
 
@@ -26,11 +40,21 @@ inline constexpr std::string_view kCanary = "canary";
 inline constexpr std::string_view kTfs = "tfs";
 } // namespace ZoneSystems
 
+namespace SpawnCodecs {
+inline constexpr std::string_view kTfsUnified = "tfs-unified";
+inline constexpr std::string_view kCanarySplit = "canary-split";
+} // namespace SpawnCodecs
+
 struct MapFormatProfile {
-  uint32_t otbm_version = 2; // OTBM container version index (0=V1 .. 4=V5)
-  SpawnStorageMode spawn_mode = SpawnStorageMode::Unified;
-  ZoneSystemId zone_system_id;
+  ServerFamily server_family = ServerFamily::Tfs;
+  FormatDetectionSource source = FormatDetectionSource::InferredFromClient;
   MapContainerFormat container_format = MapContainerFormat::Otbm;
+  OtbmVersion otbm_version = OtbmVersion::V3;
+  bool compress_gzip = false;
+  SpawnStorageMode spawn_mode = SpawnStorageMode::Unified;
+  std::string spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
+  ZoneSystemId zone_system_id;
+  FluidMapping fluid_mapping = FluidMapping::Tfs;
 
   [[nodiscard]] bool hasZones() const noexcept { return !zone_system_id.empty(); }
   [[nodiscard]] bool usesSplitSpawns() const noexcept {
@@ -53,7 +77,7 @@ struct MapFormatProfile {
   }
 
   // When opening a second map inside a locked workspace:
-  // - Spawn storage mode must match strictly.
+  // - Locks only spawn_mode and zone_system_id (never compress_gzip).
   // - An unzoned map may open inside a zoned workspace (inheriting an empty
   //   store of the workspace's zone system), whereas mismatched zone systems
   //   or a zoned map inside an unzoned workspace are rejected.

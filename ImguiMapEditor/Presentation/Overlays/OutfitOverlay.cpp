@@ -179,10 +179,7 @@ bool OutfitOverlay::renderLookItem(const OutfitRenderParams &params,
     return false;
   }
   const Domain::ItemType *item_type =
-      params.client_data->getItemTypeByServerId(look_item);
-  if (!item_type) {
-    item_type = params.client_data->getItemTypeByClientId(look_item);
-  }
+      params.client_data->resolveItemTypeByLookId(look_item);
   if (!item_type || item_type->sprite_ids.empty()) {
     return false;
   }
@@ -204,6 +201,7 @@ bool OutfitOverlay::renderLookItem(const OutfitRenderParams &params,
     pctx.tile_y = params.world_pos->y;
     pctx.tile_z = params.world_pos->z;
     pctx.has_subtype = false;
+    pctx.fluid_mapping = params.fluid_mapping;
     pat = Utils::calculateMapPattern(*item_type, pctx);
     if (params.animate_items && frames > 1) {
       frame = ItemAnimation::getPhase(*item_type, params.item_elapsed_ms,
@@ -211,7 +209,8 @@ bool OutfitOverlay::renderLookItem(const OutfitRenderParams &params,
                                       params.world_pos->z);
     }
   } else {
-    pat = Utils::calculateUiPattern(*item_type);
+    pat = Utils::calculateUiPattern(*item_type, std::nullopt,
+                                    params.fluid_mapping);
     if (params.animate_items && frames > 1) {
       frame = ItemAnimation::getPhase(*item_type, params.item_elapsed_ms, 0, 0,
                                       0);

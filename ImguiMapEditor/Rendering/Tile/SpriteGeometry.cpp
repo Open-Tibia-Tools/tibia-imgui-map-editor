@@ -324,9 +324,16 @@ void computeItemPartRects(const Domain::ItemType &item_type,
       params.zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   const int64_t effective_ms = animate ? params.anim_global_ms : 0;
 
-  Utils::MapPatternContext pctx{params.tile_x, params.tile_y, params.tile_z,
-                                params.subtype, params.has_subtype,
-                                params.hook_south, params.hook_east};
+  Utils::MapPatternContext pctx{
+      .tile_x = params.tile_x,
+      .tile_y = params.tile_y,
+      .tile_z = params.tile_z,
+      .subtype = params.subtype,
+      .has_subtype = params.has_subtype,
+      .hook_south = params.hook_south,
+      .hook_east = params.hook_east,
+      .fluid_mapping = params.fluid_mapping,
+  };
 
   if (item_type.width <= 1 && item_type.height <= 1 && item_type.layers <= 1) {
     uint32_t sprite_id = 0;
@@ -462,17 +469,14 @@ bool computeCreaturePartRects(const Domain::Creature &creature,
 
   if (outfit.lookType == 0 && outfit.lookItem > 0) {
     const Domain::ItemType *item_type =
-        client_data->getItemTypeByServerId(outfit.lookItem);
-    if (!item_type) {
-      item_type = client_data->getItemTypeByClientId(outfit.lookItem);
-    }
+        client_data->resolveItemTypeByLookId(outfit.lookItem);
     if (!item_type || item_type->sprite_ids.empty()) return false;
 
     ItemPartGeometryParams ip{params.tile_x, params.tile_y, params.tile_z,
                               params.elevation, false, 0, false, false,
                               params.anim_global_ms, params.show_item_animations,
                               params.zoom, 0, params.origin_x, params.origin_y,
-                              params.scale};
+                              params.scale, params.fluid_mapping};
     computeItemPartRects(*item_type, ip, dims, out_parts);
     return true;
   }

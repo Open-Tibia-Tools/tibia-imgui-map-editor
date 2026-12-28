@@ -10,7 +10,7 @@ namespace MapEditor::Domain::History {
 // Binary serialization format:
 // [has_data: 1 byte]
 // [Position: 10 bytes (x:4, y:4, z:2)]
-// [flags: 2 bytes]
+// [flags: 4 bytes]
 // [house_id: 4 bytes]
 // [optional_border: 1 byte]
 // [has_ground: 1 byte]
@@ -79,8 +79,6 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
     if (depotId != 0) flags |= 0x0008u;
     if (doorId != 0) flags |= 0x0010u;
     if (item->isContainer() && !item->getContainerItems().empty()) flags |= 0x0020u;
-    const auto& genericAttrs = item->getGenericAttributes();
-    if (!genericAttrs.empty()) flags |= 0x0040u;
     if (item->hasOpaqueAttributes() || item->isInvalidOtbmItem()) flags |= 0x0080u;
     if (podium) flags |= 0x0100u;
     
@@ -104,11 +102,6 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
         for (const auto& child : containerItems) {
             serializeItem(buf, child.get());
         }
-    }
-
-    // Generic attributes (V4 custom attributes)
-    if (flags & 0x0040u) {
-        Detail::writeGenericAttributes(buf, genericAttrs);
     }
 
     // Unknown item attributes & invalid OTBM payload
@@ -181,11 +174,6 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
         }
     }
 
-    // Generic attributes (V4 custom attributes)
-    if (flags & 0x0040u) {
-        Detail::readGenericAttributes(ptr, *item);
-    }
-
     // Unknown item attributes & invalid OTBM payload
     if (flags & 0x0080u) {
         Detail::readItemOpaqueAndInvalid(ptr, *item);
@@ -213,6 +201,89 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
     }
     
     return item;
+}
+
+void serializeCreature(std::vector<uint8_t>& buf, const Creature* creature) {
+    write(buf, static_cast<uint8_t>(creature ? 1 : 0));
+    if (!creature) {
+        return;
+    }
+    write(buf, creature->getInstanceId());
+    writeString(buf, creature->name);
+    write(buf, creature->spawn_time);
+    write(buf, creature->direction);
+    write(buf, static_cast<uint8_t>(creature->is_npc ? 1 : 0));
+    write(buf, static_cast<uint8_t>(creature->weight.has_value() ? 1 : 0));
+    if (creature->weight.has_value()) {
+        write(buf, *creature->weight);
+    }
+    write(buf, static_cast<uint16_t>(creature->alternatives.size()));
+    for (const auto& alt : creature->alternatives) {
+        writeString(buf, alt.name);
+        write(buf, static_cast<uint8_t>(alt.weight.has_value() ? 1 : 0));
+        if (alt.weight.has_value()) {
+            write(buf, *alt.weight);
+        }
+        write(buf, alt.spawn_time);
+        write(buf, alt.direction);
+    }
+    write(buf, creature->outfit.lookType);
+    write(buf, creature->outfit.lookItem);
+    write(buf, creature->outfit.lookHead);
+    write(buf, creature->outfit.lookBody);
+    write(buf, creature->outfit.lookLegs);
+    write(buf, creature->outfit.lookFeet);
+    write(buf, creature->outfit.lookAddons);
+    write(buf, creature->outfit.lookMount);
+    write(buf, creature->outfit.lookMountHead);
+    write(buf, creature->outfit.lookMountBody);
+    write(buf, creature->outfit.lookMountLegs);
+    write(buf, creature->outfit.lookMountFeet);
+}
+
+std::unique_ptr<Creature> deserializeCreature(const uint8_t*& ptr, const Position& pos) {
+    if (!read<uint8_t>(ptr)) {
+        return nullptr;
+    }
+    uint64_t creature_instance_id = read<uint64_t>(ptr);
+    std::string name = readString(ptr);
+    int32_t spawn_time = read<int32_t>(ptr);
+    int32_t direction = read<int32_t>(ptr);
+    bool is_npc = read<uint8_t>(ptr) != 0;
+    auto creature = std::make_unique<Creature>(name, spawn_time, direction, is_npc);
+    if (creature_instance_id != 0u) {
+        creature->setInstanceId(creature_instance_id);
+    }
+    if (read<uint8_t>(ptr) != 0u) {
+        creature->weight = read<uint32_t>(ptr);
+    }
+    uint16_t alt_count = read<uint16_t>(ptr);
+    creature->alternatives.reserve(alt_count);
+    for (uint16_t i = 0; i < alt_count; ++i) {
+        std::string alt_name = readString(ptr);
+        std::optional<uint32_t> alt_weight;
+        if (read<uint8_t>(ptr) != 0u) {
+            alt_weight = read<uint32_t>(ptr);
+        }
+        int32_t alt_spawn_time = read<int32_t>(ptr);
+        int32_t alt_direction = read<int32_t>(ptr);
+        creature->alternatives.push_back(CreatureAlternative{
+            std::move(alt_name), alt_weight, alt_spawn_time, alt_direction});
+    }
+    creature->outfit.lookType = read<uint16_t>(ptr);
+    creature->outfit.lookItem = read<uint16_t>(ptr);
+    creature->outfit.lookHead = read<uint16_t>(ptr);
+    creature->outfit.lookBody = read<uint16_t>(ptr);
+    creature->outfit.lookLegs = read<uint16_t>(ptr);
+    creature->outfit.lookFeet = read<uint16_t>(ptr);
+    creature->outfit.lookAddons = read<uint16_t>(ptr);
+    creature->outfit.lookMount = read<uint16_t>(ptr);
+    creature->outfit.lookMountHead = read<uint16_t>(ptr);
+    creature->outfit.lookMountBody = read<uint16_t>(ptr);
+    creature->outfit.lookMountLegs = read<uint16_t>(ptr);
+    creature->outfit.lookMountFeet = read<uint16_t>(ptr);
+    creature->setPosition(pos);
+    return creature;
 }
 
 } // anonymous namespace
@@ -243,14 +314,16 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     write(data_, position_.z);
     
     // Flags
-    write(data_, static_cast<uint16_t>(tile->getFlags()));
+    write(data_, static_cast<uint32_t>(tile->getFlags()));
     
     // House ID
     write(data_, tile->getHouseId());
     write(data_, tile->getGroundBrushId());
     write(data_, tile->getOptionalBorderBrushId());
     write(data_, tile->getSpawnBrushId());
-    write(data_, tile->getCreatureBrushId());
+    write(data_, tile->getNpcSpawnBrushId());
+    write(data_, tile->getCreatureBrushId(false));
+    write(data_, tile->getCreatureBrushId(true));
     write(data_, tile->getHouseBrushId());
     write(data_, tile->getHouseExitBrushId());
     const auto& exit_ids = tile->getHouseExitIds();
@@ -292,36 +365,9 @@ void TileSnapshot::serializeTile(const Tile* tile) {
         write(data_, spawn->npc_radius);
     }
     
-    // Creature
-    const Creature* creature = tile->getCreature();
-    write(data_, static_cast<uint8_t>(creature ? 1 : 0));
-    if (creature) {
-        write(data_, creature->getInstanceId());
-        writeString(data_, creature->name);  // Use public member
-        write(data_, creature->spawn_time);
-        write(data_, creature->direction);
-        write(data_, static_cast<uint8_t>(creature->is_npc ? 1 : 0));
-        write(data_, creature->weight);
-        write(data_, static_cast<uint16_t>(creature->alternatives.size()));
-        for (const auto& alt : creature->alternatives) {
-            writeString(data_, alt.name);
-            write(data_, alt.weight);
-            write(data_, alt.spawn_time);
-            write(data_, alt.direction);
-        }
-        write(data_, creature->outfit.lookType);
-        write(data_, creature->outfit.lookItem);
-        write(data_, creature->outfit.lookHead);
-        write(data_, creature->outfit.lookBody);
-        write(data_, creature->outfit.lookLegs);
-        write(data_, creature->outfit.lookFeet);
-        write(data_, creature->outfit.lookAddons);
-        write(data_, creature->outfit.lookMount);
-        write(data_, creature->outfit.lookMountHead);
-        write(data_, creature->outfit.lookMountBody);
-        write(data_, creature->outfit.lookMountLegs);
-        write(data_, creature->outfit.lookMountFeet);
-    }
+    // Creatures (independent Monster and NPC slots)
+    serializeCreature(data_, tile->getMonster());
+    serializeCreature(data_, tile->getNpc());
 
     // Opaque OTBM tile state
     const InvalidZoneState* opaque = tile->getOpaqueData();
@@ -358,7 +404,7 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     auto tile = std::make_unique<Tile>(pos);
     
     // Flags
-    uint16_t flags = read<uint16_t>(ptr);
+    uint32_t flags = read<uint32_t>(ptr);
     tile->setFlags(flags);
     
     // House ID
@@ -366,8 +412,14 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     tile->setHouseId(house_id);
     const auto savedGroundBrushId = read<Core::BrushId>(ptr);
     tile->setOptionalBorderBrushId(read<Core::BrushId>(ptr));
-    tile->setSpawnBrushId(read<Core::BrushId>(ptr));
-    tile->setCreatureBrushId(read<Core::BrushId>(ptr));
+    const auto savedSpawnBrushId = read<Core::BrushId>(ptr);
+    const auto savedNpcSpawnBrushId = read<Core::BrushId>(ptr);
+    const auto savedMonsterBrushId = read<Core::BrushId>(ptr);
+    const auto savedNpcBrushId = read<Core::BrushId>(ptr);
+    tile->setSpawnBrushId(savedSpawnBrushId);
+    tile->setNpcSpawnBrushId(savedNpcSpawnBrushId);
+    tile->setCreatureBrushId(false, savedMonsterBrushId);
+    tile->setCreatureBrushId(true, savedNpcBrushId);
     tile->setHouseBrushId(read<Core::BrushId>(ptr));
     tile->setHouseExitBrushId(read<Core::BrushId>(ptr));
     const uint16_t exit_count = read<uint16_t>(ptr);
@@ -411,45 +463,18 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
             spawn->setInstanceId(spawn_instance_id);
         }
         tile->setSpawn(std::move(spawn));
+        tile->setSpawnBrushId(savedSpawnBrushId);
+        tile->setNpcSpawnBrushId(savedNpcSpawnBrushId);
     }
     
-    // Creature
-    uint8_t has_creature = read<uint8_t>(ptr);
-    if (has_creature) {
-        uint64_t creature_instance_id = read<uint64_t>(ptr);
-        std::string name = readString(ptr);
-        int32_t spawn_time = read<int32_t>(ptr);
-        int32_t direction = read<int32_t>(ptr);
-        bool is_npc = read<uint8_t>(ptr) != 0;
-        auto creature = std::make_unique<Creature>(name, spawn_time, direction, is_npc);
-        if (creature_instance_id != 0u) {
-            creature->setInstanceId(creature_instance_id);
-        }
-        creature->weight = read<uint32_t>(ptr);
-        uint16_t alt_count = read<uint16_t>(ptr);
-        creature->alternatives.reserve(alt_count);
-        for (uint16_t i = 0; i < alt_count; ++i) {
-            std::string alt_name = readString(ptr);
-            uint32_t alt_weight = read<uint32_t>(ptr);
-            int32_t alt_spawn_time = read<int32_t>(ptr);
-            int32_t alt_direction = read<int32_t>(ptr);
-            creature->alternatives.push_back(CreatureAlternative{
-                std::move(alt_name), alt_weight, alt_spawn_time, alt_direction});
-        }
-        creature->outfit.lookType = read<uint16_t>(ptr);
-        creature->outfit.lookItem = read<uint16_t>(ptr);
-        creature->outfit.lookHead = read<uint16_t>(ptr);
-        creature->outfit.lookBody = read<uint16_t>(ptr);
-        creature->outfit.lookLegs = read<uint16_t>(ptr);
-        creature->outfit.lookFeet = read<uint16_t>(ptr);
-        creature->outfit.lookAddons = read<uint16_t>(ptr);
-        creature->outfit.lookMount = read<uint16_t>(ptr);
-        creature->outfit.lookMountHead = read<uint16_t>(ptr);
-        creature->outfit.lookMountBody = read<uint16_t>(ptr);
-        creature->outfit.lookMountLegs = read<uint16_t>(ptr);
-        creature->outfit.lookMountFeet = read<uint16_t>(ptr);
-        creature->setPosition(pos);
-        tile->setCreature(std::move(creature));
+    // Creatures (independent Monster and NPC slots)
+    if (auto monster = deserializeCreature(ptr, pos)) {
+        tile->setMonster(std::move(monster));
+        tile->setCreatureBrushId(false, savedMonsterBrushId);
+    }
+    if (auto npc = deserializeCreature(ptr, pos)) {
+        tile->setNpc(std::move(npc));
+        tile->setCreatureBrushId(true, savedNpcBrushId);
     }
 
     // Opaque OTBM tile state

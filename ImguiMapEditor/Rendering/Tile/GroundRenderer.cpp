@@ -40,11 +40,11 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
     is_from_secondary = (item_type != nullptr);
   }
 
-  // Item is invalid if:
-  // 1. item_type is null (ID not in items.otb at all), OR
-  // 2. item_type exists but has no client_id (gap entry in items.otb)
-  bool is_invalid = (item_type == nullptr) || !item_type->isValidForRendering() ||
-                    ground->isInvalidOtbmItem();
+  // Ground is invalid if missing/unrenderable, malformed OTBM, or deprecated
+  // under active parity rules (identical on cached & dynamic paths).
+  const bool is_invalid = isItemRenderInvalid(
+      ground, item_type,
+      item_renderer_.getRenderParityFlags().disallow_deprecated_items);
 
   if (!is_from_secondary && is_invalid) {
     item_renderer_.queueIndicator(screen_x, screen_y, size,

@@ -13,6 +13,8 @@
 namespace MapEditor {
 namespace Domain {
 
+class ChunkedFloor;
+
 /**
  * A 32x32 chunk of tiles providing spatial locality for cache-efficient
  * iteration, occupancy bitmask skipping, and content version tracking.
@@ -46,8 +48,10 @@ public:
   void mergeFrom(Chunk &src);
   std::vector<Tile *> getNonEmptyTiles() const;
   const std::vector<Tile *> &getSpawnTiles() const;
+  [[nodiscard]] int32_t getMaxFiniteSpawnRadius() const;
 
-  void invalidateSpawns() { spawns_dirty_ = true; }
+  void invalidateSpawns();
+  void setParentFloor(ChunkedFloor *floor) noexcept { parent_floor_ = floor; }
 
   template <typename Func> void forEachTile(Func &&callback) const {
     if (non_empty_count_ == 0)
@@ -163,6 +167,7 @@ public:
   void updateSpawnCount(int delta) { spawn_count_ += delta; }
 
   int getCreatureCount() const { return creature_count_; }
+  [[nodiscard]] bool hasCreatures() const noexcept { return creature_count_ > 0; }
   void updateCreatureCount(int delta) { creature_count_ += delta; }
 
   [[nodiscard]] uint16_t getPodiumCount() const noexcept {
@@ -236,7 +241,9 @@ private:
   bool dirty_ = true;
 
   mutable std::vector<Tile *> spawn_tiles_;
+  mutable int32_t max_finite_spawn_radius_ = 0;
   mutable bool spawns_dirty_ = true;
+  ChunkedFloor *parent_floor_ = nullptr;
 };
 
 } // namespace Domain

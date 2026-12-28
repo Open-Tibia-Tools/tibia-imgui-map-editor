@@ -222,7 +222,10 @@ void MapSearchScanner::buildItemScanTable() {
     for (const ItemType &type : item_store_->getItemTypes()) {
       if (type.server_id > max_id) continue;
       uint8_t flags = kScanFlagKnown;
-      if (type.isContainer()) flags |= kScanFlagContainer;
+      // RME Redux Find Containers parity: exclude town Depot lockers from
+      // SearchCategory::Container (unlike ItemCatalogService's orthogonal
+      // Depot/Container type masks and server-side container serialization).
+      if (type.isContainer() && !type.isDepot()) flags |= kScanFlagContainer;
       if (type.isTeleport()) flags |= kScanFlagTeleport;
       if (type.isPickupable()) flags |= kScanFlagPickupable;
       item_flags_[type.server_id] = flags;
@@ -406,7 +409,9 @@ void MapSearchScanner::processChunk(const ChunkKey &key, ScanSink &sink) const {
     chunk->forEachTile([this, scan_creatures, scan_items, &sink](const Tile *tile) {
       if (tile == nullptr) return;
       if (scan_creatures && tile->hasCreature()) {
-        evaluateCreature(tile->getPosition(), *tile->getCreature(), sink);
+        tile->forEachCreature([this, tile, &sink](const Creature &cr) {
+          evaluateCreature(tile->getPosition(), cr, sink);
+        });
       }
       if (scan_items) evaluateTileItems(tile->getPosition(), *tile, sink);
     });
@@ -420,7 +425,9 @@ void MapSearchScanner::processChunk(const ChunkKey &key, ScanSink &sink) const {
 void MapSearchScanner::processTile(const Tile &tile, bool eval_missing_ground,
                                    ScanSink &sink) const {
   if (mode_.creatures && tile.hasCreature()) {
-    evaluateCreature(tile.getPosition(), *tile.getCreature(), sink);
+    tile.forEachCreature([this, &tile, &sink](const Creature &cr) {
+      evaluateCreature(tile.getPosition(), cr, sink);
+    });
   }
   if (mode_.items) evaluateTileItems(tile.getPosition(), tile, sink);
   if (eval_missing_ground && !tile.hasGround()) {
@@ -657,7 +664,8 @@ uint8_t MapSearchScanner::lookupItemScanFlags(const Item &item,
   const ItemType *type = resolveItemType(item);
   uint8_t flags = kScanFlagNone;
   if (type != nullptr) {
-    if (type->isContainer()) flags |= kScanFlagContainer;
+    // Same RME Redux Find Containers depot exclusion as buildItemScanTable().
+    if (type->isContainer() && !type->isDepot()) flags |= kScanFlagContainer;
     if (type->isTeleport()) flags |= kScanFlagTeleport;
     if (type->isPickupable()) flags |= kScanFlagPickupable;
   }

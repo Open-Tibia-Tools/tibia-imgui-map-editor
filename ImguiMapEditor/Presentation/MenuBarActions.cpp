@@ -197,6 +197,7 @@ void MenuBar::registerActions() {
     bindCallback("MAP_CLEAN_INVALID_ZONES", on_clean_invalid_zones_, hasSession);
     bindCallback("MAP_PROPERTIES", on_map_properties_, hasSession, MAP_PROPERTIES);
     bindCallback("MAP_VALIDATE_SPAWNS", on_validate_spawns_, hasSession);
+    bindCallback("MAP_PARITY_VALIDATOR", on_parity_validator_, hasSession);
     bindCallback("CLEAN_HOUSE_ITEMS", on_clean_house_items_, hasSession);
     bindCallback("CONVERT_TO_SERVER_ID", on_convert_to_server_id_, hasSession);
     bindCallback("CONVERT_TO_CLIENT_ID", on_convert_to_client_id_, hasSession);
@@ -412,6 +413,26 @@ void MenuBar::registerActions() {
     bindCallback("WIN_SEARCH_RESULTS", on_show_search_results_, hasSession);
     bindToggle("WIN_INGAME_PREVIEW", &view_settings_.show_ingame_box, SHOW_INGAME_BOX);
     bindCallback("NEW_PALETTE", on_new_palette_);
+}
+
+bool MenuBar::isActionChecked(const std::string& action_id) const {
+    const auto it = actions_.find(action_id);
+    if (it == actions_.end() || !it->second.is_checked) {
+        return false;
+    }
+    return it->second.is_checked();
+}
+
+bool MenuBar::triggerAction(const std::string& action_id) {
+    const auto it = actions_.find(action_id);
+    if (it == actions_.end() || !it->second.execute) {
+        return false;
+    }
+    if (it->second.is_enabled && !it->second.is_enabled()) {
+        return false;
+    }
+    it->second.execute();
+    return true;
 }
 
 } // namespace Presentation

@@ -255,9 +255,10 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
   {
     TestHarness::ScopedTempDir tmp("ws4_bulk_spawn_xml");
     const auto out_path = tmp.path / "unified-spawn.xml";
-    std::string err;
-    require(IO::SpawnXmlWriter::write(out_path, map, IO::SpawnKindFilter::All,
-                                      &err),
+    IO::SpawnWriteOptions opts;
+    opts.filter = IO::SpawnKindFilter::All;
+    opts.omit_empty_spawns = false;
+    require(IO::SpawnXmlWriter::write(out_path, map, opts).success,
             "SpawnXmlWriter must succeed");
     std::ifstream ifs(out_path);
     const std::string xml((std::istreambuf_iterator<char>(ifs)),
@@ -306,7 +307,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
   SelectionService sel;
 
@@ -347,24 +348,24 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
               map.getTile(p_shared)->getSpawn()->npc_radius == 5,
           "MonsterOnly update mismatch");
 
-  // NpcOnly (shrink to 2) -> shrinks NPC-only (both fields) and Shared npc_radius only.
+  // NpcOnly (shrink to 2) -> shrinks NPC-only (keeps radius=0, sets npc_radius=2) and Shared npc_radius only.
   const auto npc_res = BulkOps::applyBulkSpawnSize(
       map, sel, &history, 2, 30, BulkSpawnSizeTarget::NpcOnly, &sel);
   require(npc_res.updated_count == 2u &&
               map.getTile(p_mon)->getSpawn()->radius == 7 &&
-              map.getTile(p_npc)->getSpawn()->radius == 2 &&
+              map.getTile(p_npc)->getSpawn()->radius == 0 &&
               map.getTile(p_npc)->getSpawn()->npc_radius == 2 &&
               map.getTile(p_shared)->getSpawn()->radius == 7 &&
               map.getTile(p_shared)->getSpawn()->npc_radius == 2,
           "NpcOnly shrink mismatch");
 
-  // Both -> syncs all 3 while keeping Monster-only npc_radius == 0.
+  // Both -> syncs all 3 while keeping Monster-only npc_radius==0 and NPC-only radius==0.
   const auto both_res = BulkOps::applyBulkSpawnSize(
       map, sel, &history, 6, 30, BulkSpawnSizeTarget::Both, &sel);
   require(both_res.updated_count == 3u &&
               map.getTile(p_mon)->getSpawn()->radius == 6 &&
               map.getTile(p_mon)->getSpawn()->npc_radius == 0 &&
-              map.getTile(p_npc)->getSpawn()->radius == 6 &&
+              map.getTile(p_npc)->getSpawn()->radius == 0 &&
               map.getTile(p_npc)->getSpawn()->npc_radius == 6 &&
               map.getTile(p_shared)->getSpawn()->radius == 6 &&
               map.getTile(p_shared)->getSpawn()->npc_radius == 6,
@@ -386,7 +387,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
     ChunkedMap mixed_map;
     mixed_map.createNew(64, 64, 1525);
     mixed_map.setFormatProfile(MapFormatProfile{
-        .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+        .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
     History::HistoryManager mixed_hist;
     SelectionService mixed_sel;
     const Position p_mix{12, 12, 7}, p_npc_at_4{16, 12, 7}, p_sym{24, 12, 7};
@@ -477,7 +478,7 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
   SelectionService sel;
 
@@ -522,17 +523,17 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
               history.entryCount() == 2u,
           "include_alternatives=true must update differing alternative timers");
 
-  // Clamping: 0 -> 1, 999999 -> 86400.
+  // Clamping: 0 -> 10 (P1-10 global MIN_SPAWN_TIME), 999999 -> 86400.
   const auto r_low = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 0, true, &sel);
-  require(r_low.updated_count == 2u && r_low.applied_value == 1 &&
-              map.getTile(p_m1)->getCreature()->spawn_time == 1 &&
-              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 1,
-          "timer 0 must clamp to 1");
+  require(r_low.updated_count == 2u && r_low.applied_value == 10 &&
+              map.getTile(p_m1)->getCreature()->spawn_time == 10 &&
+              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 10,
+          "timer 0 must clamp to 10");
 
   const auto r_high = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 999999, false, &sel);
   require(r_high.updated_count == 2u && r_high.applied_value == 86400 &&
               map.getTile(p_m1)->getCreature()->spawn_time == 86400 &&
-              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 1 &&
+              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 10 &&
               map.getTile(p_npc)->getCreature()->spawn_time == 45,
           "timer 999999 must clamp to 86400 and leave NPC untouched");
 
@@ -555,7 +556,7 @@ void testBulkSpawnDialogAndControllerLifecycle() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      .otbm_version = OtbmVersion::V5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   MockSessionViews session(map);
 
   const Position p1{10, 10, 7};

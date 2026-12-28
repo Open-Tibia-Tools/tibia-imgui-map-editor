@@ -136,6 +136,7 @@ inline void testDatMovementFlagsDoNotOverrideOtb() {
 }
 
 inline void testDatAttributesFillVisuals() {
+  using namespace MapEditor::Domain;
   auto otb = makeServer(100, 200);
   auto dat = makeDat(200);
   dat.has_light = true;
@@ -152,11 +153,18 @@ inline void testDatAttributesFillVisuals() {
                "Light level should be resolved from DAT");
   requireCheck(resolved[0].light_color == 120,
                "Light color should be resolved from DAT");
-  requireCheck(resolved[0].hasElevation(), "Elevation flag should be set");
+  requireCheck(!resolved[0].hasElevation(),
+               "OTB without FLAG_HAS_HEIGHT must not inherit HasElevation from DAT");
   requireCheck(resolved[0].elevation == 4,
-               "Elevation value should be resolved from DAT");
+               "Visual pixel elevation should be resolved from DAT");
   requireCheck(resolved[0].width == 2 && resolved[0].height == 2,
                "Visual dimensions should be filled from DAT");
+
+  // When OTB sets FLAG_HAS_HEIGHT, both hasElevation() and elevationPixels() hold.
+  auto otbElev = makeServer(101, 200, ItemGroup::None, ItemFlag::HasElevation);
+  auto resolvedElev = resolveSingleOtbDat(otbElev, dat);
+  requireCheck(resolvedElev[0].hasElevation() && resolvedElev[0].elevationPixels() == 4,
+               "OTB FLAG_HAS_HEIGHT with DAT elevation must yield hasElevation and elevationPixels==4");
 }
 
 inline void testXmlOverridesApplyOnce() {
@@ -180,8 +188,11 @@ inline void testXmlOverridesApplyOnce() {
   requireCheck(resolved[0].slot_position == SlotPosition::Armor,
                "XML slot position override failed");
   requireCheck(resolved[0].rotateTo == 3000, "XML rotateTo override failed");
+  requireCheck(!resolved[0].isRotatable(),
+               "P1-05: XML rotateTo alone must not force ItemFlag::Rotatable");
+  resolved[0].flags = resolved[0].flags | ItemFlag::Rotatable;
   requireCheck(resolved[0].isRotatable(),
-               "XML rotation target should make item rotatable");
+               "Item with binary Rotatable flag and XML rotateTo must be rotatable");
   requireCheck(resolved[0].charges == 5, "XML charges override failed");
 }
 
@@ -253,20 +264,24 @@ inline void testXmlFlagClearOverrides() {
 }
 
 inline void testXmlClientIdRemapUsesNewDatVisuals() {
+  using namespace MapEditor::Domain;
   const auto server = makeServer(140, 240);
 
   auto oldDat = makeDat(240);
-  oldDat.is_horizontal = true;
+  oldDat.dont_hide = true;
+  oldDat.is_horizontal = true; // gameplay flag: must not leak in TfsOtb mode
   oldDat.sprite_ids = {1001};
 
   auto newDat = makeDat(241);
   newDat.width = 2;
   newDat.height = 2;
-  newDat.is_vertical = true;
+  newDat.is_translucent = true;
+  newDat.is_vertical = true; // gameplay flag: must not leak in TfsOtb mode
   newDat.sprite_ids = {2001, 2002, 2003, 2004};
 
   auto initial = resolveSingleOtbDat(server, oldDat);
-  requireCheck(initial[0].hookEast(), "Initial DAT hook east setup failed");
+  requireCheck(initial[0].isDontHide() && !initial[0].hookEast(),
+               "Initial DAT visual DontHide should apply without leaking HookEast in TfsOtb");
 
   MapEditor::IO::XmlItemFragment xml;
   xml.server_id = 140;
@@ -283,10 +298,10 @@ inline void testXmlClientIdRemapUsesNewDatVisuals() {
   requireCheck(remapped[0].sprite_ids.size() == 4 &&
                    remapped[0].sprite_ids[0] == 2001,
                "XML client id remap should use new DAT sprites");
-  requireCheck(!remapped[0].hookEast(),
-               "Old DAT hook flag should not survive client id remap");
-  requireCheck(remapped[0].hookSouth(),
-               "New DAT hook flag should apply after client id remap");
+  requireCheck(!remapped[0].isDontHide(),
+               "Old DAT visual flag should not survive client id remap");
+  requireCheck(remapped[0].hasFlag(ItemFlag::Translucent) && !remapped[0].hookSouth(),
+               "New DAT visual flag should apply without leaking gameplay HookSouth in TfsOtb");
 }
 
 inline void testLockedDoorAnnotationBacksHelper() {
@@ -322,22 +337,29 @@ inline void testHookFlagsFromDat() {
   dat.is_vertical = true;
   dat.is_horizontal = true;
 
-  auto resolved = resolveSingleOtbDat(makeServer(500, 600), dat);
-  requireCheck(resolved.size() == 1, "Expected 1 resolved item");
-  requireCheck(resolved[0].hookSouth(),
-               "HookSouth flag from DAT (is_vertical) should be set");
-  requireCheck(resolved[0].hookEast(),
-               "HookEast flag from DAT (is_horizontal) should be set");
+  auto datOnly = resolveSingleDat(dat);
+  requireCheck(datOnly.size() == 1, "Expected 1 resolved item");
+  requireCheck(datOnly[0].hookSouth(),
+               "HookSouth flag from DAT (is_vertical) should be set in DatOnly");
+  requireCheck(datOnly[0].hookEast(),
+               "HookEast flag from DAT (is_horizontal) should be set in DatOnly");
+
+  auto otbDat = resolveSingleOtbDat(makeServer(500, 600), dat);
+  requireCheck(!otbDat[0].hookSouth() && !otbDat[0].hookEast(),
+               "DAT hook flags must NOT leak into TfsOtb items");
 }
 
 inline void testHangableFlagFromDat() {
   auto dat = makeDat(800);
   dat.is_hangable = true;
 
-  auto resolved = resolveSingleOtbDat(makeServer(700, 800), dat);
-  requireCheck(resolved.size() == 1, "Expected 1 resolved item");
-  requireCheck(resolved[0].isHangable(),
-               "IsHangable flag from DAT should be set");
+  auto datOnly = resolveSingleDat(dat);
+  requireCheck(datOnly.size() == 1 && datOnly[0].isHangable(),
+               "IsHangable flag from DAT should be set in DatOnly");
+
+  auto otbDat = resolveSingleOtbDat(makeServer(700, 800), dat);
+  requireCheck(!otbDat[0].isHangable(),
+               "DAT IsHangable flag must NOT leak into TfsOtb items");
 }
 
 inline void testWriteableGroupSurvivesResolver() {
@@ -354,16 +376,21 @@ inline void testDatWritableSetsTextFlags() {
   dat.is_writable = true;
   dat.max_text_length = 128;
 
-  auto resolved = resolveSingleOtbDat(makeServer(910, 911), dat);
-  requireCheck(resolved.size() == 1, "Expected 1 resolved item");
-  requireCheck(resolved[0].canReadText(),
-               "DAT writable item should be readable");
-  requireCheck(resolved[0].canWriteText(),
-               "DAT writable item should be writeable");
-  requireCheck(resolved[0].isWriteable(),
-               "DAT writable item should pass isWriteable");
-  requireCheck(resolved[0].maxTextLen == 128,
-               "DAT writable max text length should be preserved");
+  auto datOnly = resolveSingleDat(dat);
+  requireCheck(datOnly.size() == 1, "Expected 1 resolved item");
+  requireCheck(datOnly[0].canReadText(),
+               "DAT writable item should be readable in DatOnly");
+  requireCheck(datOnly[0].canWriteText(),
+               "DAT writable item should be writeable in DatOnly");
+  requireCheck(datOnly[0].isWriteable(),
+               "DAT writable item should pass isWriteable in DatOnly");
+  requireCheck(datOnly[0].maxTextLen == 128,
+               "DAT writable max text length should be preserved in DatOnly");
+
+  auto otbDat = resolveSingleOtbDat(makeServer(910, 911), dat);
+  requireCheck(!otbDat[0].canReadText() && !otbDat[0].canWriteText() &&
+                   otbDat[0].maxTextLen == 0,
+               "DAT writable flags must NOT leak into TfsOtb items");
 }
 
 inline void testCorpseAndClothSlotResolution() {

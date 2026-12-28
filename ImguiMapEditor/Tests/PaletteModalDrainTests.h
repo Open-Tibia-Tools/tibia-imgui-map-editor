@@ -135,8 +135,10 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
 
   Domain::ChunkedMap canaryMap;
   canaryMap.createNew(64, 64, 1525, 4, 0, 0);
-  canaryMap.setFormatProfile({4, Domain::SpawnStorageMode::SplitMonsterNpc,
-                              std::string(Domain::ZoneSystems::kCanary)});
+  canaryMap.setFormatProfile(Domain::MapFormatProfile{
+      .otbm_version = Domain::OtbmVersion::V5,
+      .spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc,
+      .zone_system_id = std::string(Domain::ZoneSystems::kCanary)});
   canaryMap.setZoneStore(std::make_unique<Domain::CanaryZoneStore>());
   canaryMap.addZone(7, "BossA");
 
@@ -340,8 +342,10 @@ inline void testRemainingModalsAndCustomZoneClone() {
   // 3) TfsZonePanelView clearConfirm_ open -> non-zone map -> drains "Clear TFS Zone".
   Domain::ChunkedMap tfsMap;
   tfsMap.createNew(64, 64, 1098, 2, 3, 57);
-  tfsMap.setFormatProfile({2, Domain::SpawnStorageMode::Unified,
-                           std::string(Domain::ZoneSystems::kTfs)});
+  tfsMap.setFormatProfile(Domain::MapFormatProfile{
+      .otbm_version = Domain::OtbmVersion::V3,
+      .spawn_mode = Domain::SpawnStorageMode::Unified,
+      .zone_system_id = std::string(Domain::ZoneSystems::kTfs)});
   auto tfsStore = std::make_unique<Domain::TfsZoneStore>();
   tfsStore->addZoneId({10, 10, 7}, 3);
   tfsMap.setZoneStore(std::move(tfsStore));
@@ -381,7 +385,10 @@ inline void testRemainingModalsAndCustomZoneClone() {
   customReg.registerView(std::make_unique<DummyCustomZoneView>());
   Domain::ChunkedMap customMap;
   customMap.createNew(64, 64, 1098, 2, 3, 57);
-  customMap.setFormatProfile({2, Domain::SpawnStorageMode::Unified, "custom_test"});
+  customMap.setFormatProfile(Domain::MapFormatProfile{
+      .otbm_version = Domain::OtbmVersion::V3,
+      .spawn_mode = Domain::SpawnStorageMode::Unified,
+      .zone_system_id = "custom_test"});
   UI::HardcodedPaletteContext customCtx{.map = &customMap,
                                         .zonePanelRegistry = &customReg};
   UI::ZonePaletteView cw1, cw2;

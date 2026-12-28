@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
 #include <array>
@@ -114,10 +115,13 @@ inputIntRange(const char *label, int32_t &value, int32_t min_val,
 inputPositionWithPaste(std::optional<Domain::Position> &pos,
                        const PositionInputOptions &opts = {});
 
-// Canonical 22-entry RME fluid type combo with color swatches, "None" (0) when
+// Fluid type combo matching the active server FluidMapping dialect
+// (TFS / Canary / SRV), with color swatches, "None" (0) when
 // is_fluid_container, and "Unknown (N)" fallback for non-standard IDs.
 [[nodiscard]] bool inputFluidType(const char *label, uint16_t &fluid_type,
-                                  bool is_fluid_container, float width = 0.0f);
+                                  bool is_fluid_container,
+                                  Domain::FluidMapping fluid_mapping,
+                                  float width = 0.0f);
 
 // Depot town combo listing map->getTowns(), "Undefined Town (id:X)" fallback
 // when missing, and always appending "No Town" (0).

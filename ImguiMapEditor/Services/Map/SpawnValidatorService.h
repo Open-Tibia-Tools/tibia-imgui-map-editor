@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Position.h"
 #include <cstdint>
 #include <span>
@@ -10,6 +11,7 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class ClientVersion;
 namespace History {
 class HistoryManager;
 } // namespace History
@@ -26,15 +28,18 @@ enum class SpawnIssueType : uint8_t {
   BlockedTile,
   MissingTile,
   EmptyTile,
-  UnwalkableZone
+  UnwalkableZone,
+  InvalidWeight
 };
 
 struct SpawnValidationSettings {
   bool check_invalid_spawntime = true;
+  bool check_invalid_weight = true;
   bool check_unknown_creature = true;
   bool check_blocked_tiles = true;
   bool check_missing_or_empty_tiles = true;
   bool check_unwalkable_zone = true;
+  bool use_format_rules_min_spawntime = true;
   int32_t min_spawntime = Config::Spawn::MIN_SPAWN_TIME;
   int32_t max_spawntime = Config::Spawn::MAX_SPAWN_TIME;
 };
@@ -57,12 +62,25 @@ struct SpawnIssue {
 
 /**
  * Pure map-service validator matching RME Redux SpawnValidator (7 issue types)
- * with single and bulk undoable HistoryManager repair/removal operations.
+ * with EffectiveFormatRules-driven min_spawn_time_sec and single/bulk
+ * undoable HistoryManager repair/removal operations.
  */
 class SpawnValidatorService {
 public:
+  [[nodiscard]] static SpawnValidationSettings
+  defaultSettingsForRules(const Domain::EffectiveFormatRules &rules) noexcept;
+
+  [[nodiscard]] static SpawnValidationSettings
+  defaultSettingsForMap(const Domain::ChunkedMap &map,
+                        const Domain::ClientVersion *client = nullptr) noexcept;
+
   [[nodiscard]] static std::vector<SpawnIssue>
   scanMap(const Domain::ChunkedMap &map, const ClientDataService *client_data,
+          const SpawnValidationSettings &settings = {});
+
+  [[nodiscard]] static std::vector<SpawnIssue>
+  scanMap(const Domain::ChunkedMap &map, const ClientDataService *client_data,
+          const Domain::EffectiveFormatRules &rules,
           const SpawnValidationSettings &settings = {});
 
   static bool
@@ -87,6 +105,13 @@ public:
                         Domain::History::HistoryManager *history,
                         std::span<const SpawnIssue> issues,
                         int32_t min_spawntime, int32_t max_spawntime,
+                        std::vector<Domain::Position> *out_affected = nullptr);
+
+  static size_t
+  fixAllSpawntimeIssues(Domain::ChunkedMap &map,
+                        Domain::History::HistoryManager *history,
+                        std::span<const SpawnIssue> issues,
+                        const Domain::EffectiveFormatRules &rules,
                         std::vector<Domain::Position> *out_affected = nullptr);
 };
 

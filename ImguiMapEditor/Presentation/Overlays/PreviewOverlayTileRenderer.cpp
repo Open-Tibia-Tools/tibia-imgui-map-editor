@@ -57,7 +57,7 @@ void PreviewOverlayTileRenderer::renderTileSprites(
         float &elevRef = applyElev ? accumulatedElevation : zeroElevation;
         renderItem(ctx, tile.items[i], worldPos, elevRef, tintColor, applyElev,
                    false, previewHooks.hook_south, previewHooks.hook_east,
-                   previewHooks.wall_hook_fallback, replaceMapHooks, types[i]);
+                   replaceMapHooks, types[i]);
       },
       [&]() {
         if (const Domain::Outfit *outfit =
@@ -91,6 +91,8 @@ void PreviewOverlayTileRenderer::renderTileSprites(
               .animate_items = ctx.animateItems && ctx.animTicks != nullptr,
               .item_elapsed_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
               .world_pos = worldPos,
+              .fluid_mapping =
+                  resolvePreviewFluidMapping(ctx.map, ctx.clientData),
           });
         }
       });
@@ -119,11 +121,11 @@ void PreviewOverlayTileRenderer::renderOccluderTile(
                 *type, worldPos, elevPx, *ctx.occlusionScratch)) {
           const auto pItem = makePreviewItemFromDomain(*item);
           renderItem(ctx, pItem, worldPos, accumulatedElevation, IM_COL32_WHITE,
-                     applyElev, true, false, false, 0, false, type);
-        } else if (applyElev && type->hasElevation()) {
+                     applyElev, true, false, false, false, type);
+        } else if (applyElev && type->elevationPixels() > 0u) {
           accumulatedElevation = std::min(
               maxElev, accumulatedElevation +
-                           static_cast<float>(type->elevation) * ctx.zoom);
+                           static_cast<float>(type->elevationPixels()) * ctx.zoom);
         }
       });
 }
@@ -133,8 +135,8 @@ void PreviewOverlayTileRenderer::renderItem(
     const Services::Preview::PreviewItemData &item,
     const Domain::Position &worldPos, float &accumulatedElevation,
     ImU32 tintColor, bool applyElevation, bool clipToCoveredCells,
-    bool previewHookSouth, bool previewHookEast, uint8_t previewWallFallback,
-    bool replaceMapHooks, const Domain::ItemType *preResolvedType) {
+    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks,
+    const Domain::ItemType *preResolvedType) {
   if (item.itemId == 0) {
     return;
   }
@@ -171,8 +173,7 @@ void PreviewOverlayTileRenderer::renderItem(
 
   const auto layout = resolvePreviewItemPatternLayout(
       item, *itemType, worldPos, ctx.map, ctx.clientData, ctx.animTicks,
-      ctx.animateItems, previewHookSouth, previewHookEast, previewWallFallback,
-      replaceMapHooks);
+      ctx.animateItems, previewHookSouth, previewHookEast, replaceMapHooks);
 
   const glm::vec2 screenPos =
       previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,
@@ -217,10 +218,10 @@ void PreviewOverlayTileRenderer::renderItem(
         }
       });
 
-  if (applyElevation && itemType->hasElevation()) {
+  if (applyElevation && itemType->elevationPixels() > 0u) {
     accumulatedElevation = std::min(
-        maxElev,
-        accumulatedElevation + static_cast<float>(itemType->elevation) * ctx.zoom);
+        maxElev, accumulatedElevation +
+                     static_cast<float>(itemType->elevationPixels()) * ctx.zoom);
   }
 }
 
@@ -234,29 +235,36 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
   if (tile.has_spawn) {
     const glm::vec2 screenPos = previewTileToScreen(
         worldPos, currentFloor, cameraPos, viewportPos, viewportSize, zoom);
-    const ImU32 spawnBorder = tile.is_invalid
-                                  ? IM_COL32(255, 64, 64, 220)
+    const ImU32 validBorder = tile.spawn_is_npc
+                                  ? Config::Colors::NPC_SPAWN_RADIUS_BORDER
                                   : Config::Colors::SPAWN_RADIUS_BORDER;
+    const ImU32 spawnBorder =
+        tile.is_invalid ? IM_COL32(255, 64, 64, 220) : validBorder;
     const int radius = tile.spawn_radius;
-    const float spawnWidth = (radius * 2 + 1) * tileSizePx;
-    const float topLeftX = screenPos.x - (radius * tileSizePx);
-    const float topLeftY = screenPos.y - (radius * tileSizePx);
-    if (tile.is_invalid) {
-      drawList->AddRectFilled(
-          ImVec2(topLeftX, topLeftY),
-          ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
-          IM_COL32(255, 48, 48, 64));
+    if (radius >= 0) {
+      const float spawnWidth = (radius * 2 + 1) * tileSizePx;
+      const float topLeftX = screenPos.x - (radius * tileSizePx);
+      const float topLeftY = screenPos.y - (radius * tileSizePx);
+      if (tile.is_invalid) {
+        drawList->AddRectFilled(
+            ImVec2(topLeftX, topLeftY),
+            ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
+            IM_COL32(255, 48, 48, 64));
+      }
+      drawList->AddRect(ImVec2(topLeftX, topLeftY),
+                        ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
+                        spawnBorder, 0.0f, 0, 2.0f);
     }
-    drawList->AddRect(ImVec2(topLeftX, topLeftY),
-                      ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
-                      spawnBorder, 0.0f, 0, 2.0f);
     const ImVec2 centerTl(screenPos.x, screenPos.y);
     const ImVec2 centerBr(screenPos.x + tileSizePx, screenPos.y + tileSizePx);
     if (tile.is_invalid) {
       drawList->AddRectFilled(centerTl, centerBr, IM_COL32(255, 48, 48, 110));
     }
-    UI::drawMapTileIndicator(drawList, Core::TileIndicatorType::Spawn, centerTl,
-                             centerBr, tile.is_invalid ? 0.45f : 0.9f);
+    const Core::TileIndicatorType indType =
+        tile.spawn_is_npc ? Core::TileIndicatorType::NpcSpawn
+                          : Core::TileIndicatorType::Spawn;
+    UI::drawMapTileIndicator(drawList, indType, centerTl, centerBr,
+                             tile.is_invalid ? 0.45f : 0.9f);
   }
 
   if (tile.indicator_type != Core::TileIndicatorType::None) {

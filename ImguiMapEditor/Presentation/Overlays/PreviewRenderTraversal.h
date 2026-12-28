@@ -193,7 +193,7 @@ inline void resolvePreviewTileItemsAndHooks(
                            ? clientData->getItemTypeByServerId(it.itemId)
                            : nullptr;
     outTypes[i] = type;
-    outHooks.accumulate(type, it.itemId, clientData);
+    outHooks.accumulate(type);
   }
 }
 

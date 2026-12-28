@@ -54,7 +54,8 @@ private:
                           const glm::vec2 &camera_pos,
                           const glm::vec2 &viewport_pos,
                           const glm::vec2 &viewport_size, float zoom,
-                          int creature_count = 0);
+                          int creature_count = 0, bool is_npc = false,
+                          bool inset_for_dual = false);
 
   static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;
 };

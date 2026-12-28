@@ -140,6 +140,17 @@ void RenderOrchestrator::render(Context &ctx) {
     }
 
     auto *current_map = session ? session->getMap() : nullptr;
+    const auto *client_version =
+        ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
+                            : nullptr;
+    if (ctx.rendering_manager) {
+      ctx.rendering_manager->setClientVersion(client_version);
+    }
+    if (current_map && ctx.version_manager &&
+        ctx.version_manager->getSpriteManager()) {
+      ctx.version_manager->getSpriteManager()->setActiveFluidMapping(
+          current_map->getFormatProfile().fluid_mapping);
+    }
 
     // Derive active house highlight ID live from active House/HouseExit brush (Redux parity)
     if (ctx.rendering_manager) {
@@ -332,18 +343,14 @@ void RenderOrchestrator::renderDialogs(
   auto modal_result = dialogs.unsaved_changes.render();
   switch (modal_result) {
   case UI::UnsavedChangesModal::Result::Save: {
-    bool can_close = *ctx.pending_close_all
-                         ? !ctx.tab_manager->hasUnsavedChanges()
-                         : (ctx.tab_manager->getActiveSession() &&
-                            !ctx.tab_manager->getActiveSession()->isModified());
-    if (can_close) {
-      if (*ctx.pending_close_all) {
-        *ctx.pending_close_all = false;
-        if (ctx.on_perform_version_switch)
+    if (*ctx.pending_close_all) {
+      *ctx.pending_close_all = false;
+      if (!ctx.tab_manager->hasUnsavedChanges()) {
+        if (ctx.on_perform_version_switch) {
           ctx.on_perform_version_switch();
-      } else {
-        if (ctx.on_request_close_tab)
-          ctx.on_request_close_tab(ctx.get_active_tab_index());
+        }
+      } else if (ctx.version_manager) {
+        ctx.version_manager->clearPendingSwitchTarget();
       }
     }
     break;
@@ -351,11 +358,9 @@ void RenderOrchestrator::renderDialogs(
   case UI::UnsavedChangesModal::Result::Discard:
     if (*ctx.pending_close_all) {
       *ctx.pending_close_all = false;
-      if (ctx.on_perform_version_switch)
+      if (ctx.on_perform_version_switch) {
         ctx.on_perform_version_switch();
-    } else {
-      if (ctx.on_request_close_tab)
-        ctx.on_request_close_tab(ctx.get_active_tab_index());
+      }
     }
     break;
   case UI::UnsavedChangesModal::Result::Cancel:
@@ -536,6 +541,9 @@ void RenderOrchestrator::renderDialogs(
         ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
     ctx.on_render_replace_modals(active, cd, sm);
   }
+
+  // Map Diagnostics window (opened explicitly via Map -> Map Diagnostics...)
+  dialogs.map_parity_validator_controller.render();
 
   // Global Client Configuration dialog (available in both Startup and Editor states)
   dialogs.client_config.render(dialogs.client_config_controller);

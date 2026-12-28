@@ -185,11 +185,19 @@ size_t ClipboardService::copy(
     }
 
     if (group.has_creature && src_tile->hasCreature()) {
-      if (const Domain::Creature *creature = src_tile->getCreature()) {
-        auto copy_c = std::make_unique<Domain::Creature>(*creature);
-        copy_c->deselect();
-        partial_tile->setCreature(std::move(copy_c));
-        partial_tile->setCreatureBrushId(src_tile->getCreatureBrushId());
+      if (const Domain::Creature *monster = src_tile->getMonster()) {
+        auto copy_m = std::make_unique<Domain::Creature>(*monster);
+        copy_m->deselect();
+        partial_tile->setMonster(std::move(copy_m));
+        partial_tile->setCreatureBrushId(false,
+                                         src_tile->getCreatureBrushId(false));
+      }
+      if (const Domain::Creature *npc = src_tile->getNpc()) {
+        auto copy_n = std::make_unique<Domain::Creature>(*npc);
+        copy_n->deselect();
+        partial_tile->setNpc(std::move(copy_n));
+        partial_tile->setCreatureBrushId(true,
+                                         src_tile->getCreatureBrushId(true));
       }
     }
 
@@ -199,6 +207,7 @@ size_t ClipboardService::copy(
         copy_s->deselect();
         partial_tile->setSpawn(std::move(copy_s));
         partial_tile->setSpawnBrushId(src_tile->getSpawnBrushId());
+        partial_tile->setNpcSpawnBrushId(src_tile->getNpcSpawnBrushId());
       }
     }
 
@@ -352,7 +361,7 @@ size_t ClipboardService::cutImpl(
     }
 
     if (group.has_creature && tile->hasCreature()) {
-      tile->removeCreature();
+      tile->clearCreatures();
       tile_modified = true;
     }
 

@@ -25,7 +25,7 @@ using Domain::Replace::ItemArchetype;
 
 constexpr size_t kArchetypeCount = 9u;
 
-// Official CipSoft DAT / Protobuf market categories (1..27).
+// Standard DAT / Protobuf market categories (1..27).
 constexpr uint8_t kMarketArmors = 1u;
 constexpr uint8_t kMarketAmulets = 2u;
 constexpr uint8_t kMarketBoots = 3u;

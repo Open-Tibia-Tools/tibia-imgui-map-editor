@@ -62,6 +62,15 @@ public:
   [[nodiscard]] bool hasDataAt(const Position &pos) const noexcept override {
     return index_.hasDataAt(pos);
   }
+  void collectOccupiedPositions(std::vector<Position> &out) const override {
+    const auto &all = index_.allTileZones();
+    out.reserve(out.size() + all.size());
+    for (const auto &[pos, ids] : all) {
+      if (!ids.empty()) {
+        out.push_back(pos);
+      }
+    }
+  }
 
   // Tile assignments (pure numeric IDs 1..65535, no names or XML sidecars)
   bool addZoneId(const Position &pos, uint16_t zone_id);

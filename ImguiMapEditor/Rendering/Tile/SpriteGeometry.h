@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Domain/Creature.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "IO/Readers/DatReaderBase.h"
@@ -87,6 +88,7 @@ struct ItemPartGeometryParams {
   float origin_x = 0.0f;
   float origin_y = 0.0f;
   float scale = 1.0f;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
 };
 
 struct CreaturePartGeometryParams {
@@ -103,6 +105,7 @@ struct CreaturePartGeometryParams {
   float origin_x = 0.0f;
   float origin_y = 0.0f;
   float scale = 1.0f;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
 };
 
 /**

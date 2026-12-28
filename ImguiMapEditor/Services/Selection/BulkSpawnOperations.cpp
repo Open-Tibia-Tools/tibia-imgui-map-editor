@@ -68,39 +68,47 @@ computeSpawnRadiusUpdate(const Domain::Position &pos,
   int32_t next_npc_radius = spawn.npc_radius;
 
   switch (target) {
-  case BulkSpawnSizeTarget::Both:
-    if ((!spawn.hasMonsters() || spawn.effectiveRadius(false) == clamped_size) &&
-        (!spawn.hasNpcs() || spawn.effectiveRadius(true) == clamped_size) &&
-        spawn.radius == clamped_size &&
-        (spawn.hasNpcs() || spawn.npc_radius == 0)) {
+  case BulkSpawnSizeTarget::Both: {
+    const bool mon_ok =
+        !spawn.hasMonsters()
+            ? (spawn.radius == 0)
+            : (spawn.effectiveRadius(false, true) == clamped_size);
+    const bool npc_ok =
+        !spawn.hasNpcs()
+            ? (spawn.npc_radius == 0)
+            : (spawn.effectiveRadius(true, true) == clamped_size);
+    if (mon_ok && npc_ok) {
       return std::nullopt;
     }
-    next_radius = clamped_size;
+    next_radius = spawn.hasMonsters() ? clamped_size : 0;
     next_npc_radius =
-        (spawn.npc_radius > 0 || spawn.hasNpcs()) ? clamped_size : 0;
+        (spawn.hasNpcs() || spawn.npc_radius > 0) ? clamped_size : 0;
     break;
+  }
   case BulkSpawnSizeTarget::MonsterOnly:
-    if (!spawn.hasMonsters() || spawn.effectiveRadius(false) == clamped_size) {
+    if (!spawn.hasMonsters() || spawn.effectiveRadius(false, true) == clamped_size) {
       return std::nullopt;
     }
     if (spawn.hasNpcs() && next_npc_radius == 0) {
-      next_npc_radius = spawn.effectiveRadius(true);
+      next_npc_radius = spawn.effectiveRadius(true, true);
     }
     next_radius = clamped_size;
     break;
   case BulkSpawnSizeTarget::NpcOnly:
-    if (!spawn.hasNpcs() ||
-        (spawn.effectiveRadius(true) == clamped_size &&
-         (spawn.hasMonsters() || spawn.radius == clamped_size))) {
+    if (!spawn.hasNpcs()) {
+      return std::nullopt;
+    }
+    if (spawn.effectiveRadius(true, true) == clamped_size &&
+        (spawn.hasMonsters() || spawn.radius == 0)) {
       return std::nullopt;
     }
     if (spawn.hasMonsters() && next_radius == 0) {
-      next_radius = spawn.effectiveRadius(false);
+      next_radius = spawn.effectiveRadius(false, true);
+    }
+    if (!spawn.hasMonsters()) {
+      next_radius = 0;
     }
     next_npc_radius = clamped_size;
-    if (!spawn.hasMonsters()) {
-      next_radius = clamped_size;
-    }
     break;
   }
 
@@ -171,11 +179,8 @@ bool hasSelectedMonster(const Domain::ChunkedMap &map,
           return;
         }
         if (const Domain::Tile *tile = map.getTile(pos);
-            tile && tile->hasCreature()) {
-          if (const Domain::Creature *creature = tile->getCreature();
-              creature && !creature->is_npc) {
-            found = true;
-          }
+            tile && tile->hasMonster()) {
+          found = true;
         }
       });
   return found;
@@ -214,7 +219,7 @@ summarizeSelectedSpawnsAndCreatures(const Domain::ChunkedMap &map,
     }
 
     const bool has_split_diff = uses_split_spawns && spawn->hasMonsters() &&
-                                spawn->hasNpcs() && spawn->npc_radius > 0 &&
+                                spawn->hasNpcs() && spawn->npc_radius != 0 &&
                                 spawn->npc_radius != spawn->radius;
     if (has_split_diff) {
       summary.has_split_npc_radii = true;
@@ -222,9 +227,9 @@ summarizeSelectedSpawnsAndCreatures(const Domain::ChunkedMap &map,
 
     const int32_t both_value =
         uses_split_spawns
-            ? (spawn->hasMonsters() ? spawn->effectiveRadius(false)
-                                    : spawn->effectiveRadius(true))
-            : std::max(spawn->radius, spawn->npc_radius);
+            ? (spawn->hasMonsters() ? spawn->effectiveRadius(false, true)
+                                    : spawn->effectiveRadius(true, true))
+            : spawn->effectiveRadius(false, false);
     accumulateSummaryValue(summary.spawn_count, summary.common_spawn_size,
                            summary.initial_spawn_size, both_value,
                            has_split_diff);
@@ -245,8 +250,8 @@ summarizeSelectedSpawnsAndCreatures(const Domain::ChunkedMap &map,
 
   for (const Domain::Position &pos : creature_positions) {
     const Domain::Tile *tile = map.getTile(pos);
-    const Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
-    if (!creature || creature->is_npc) {
+    const Domain::Creature *creature = tile ? tile->getMonster() : nullptr;
+    if (!creature) {
       continue;
     }
 
@@ -366,8 +371,8 @@ BulkSpawnEditResult applyBulkMonsterSpawnTimer(
   targets.reserve(positions.size());
   for (const Domain::Position &pos : positions) {
     const Domain::Tile *tile = map.getTile(pos);
-    const Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
-    if (!creature || creature->is_npc) {
+    const Domain::Creature *creature = tile ? tile->getMonster() : nullptr;
+    if (!creature) {
       continue;
     }
     if (creatureNeedsTimerUpdate(*creature, clamped_timer,
@@ -390,8 +395,8 @@ BulkSpawnEditResult applyBulkMonsterSpawnTimer(
   result.mutated_positions.reserve(targets.size());
   for (const Domain::Position &pos : targets) {
     Domain::Tile *tile = map.getTile(pos);
-    Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
-    if (!tile || !creature || creature->is_npc) {
+    Domain::Creature *creature = tile ? tile->getMonster() : nullptr;
+    if (!tile || !creature) {
       continue;
     }
     if (history) {

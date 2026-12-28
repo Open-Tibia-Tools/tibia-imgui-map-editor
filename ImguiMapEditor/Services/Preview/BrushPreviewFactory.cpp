@@ -6,6 +6,7 @@
 #include "Brushes/Types/DoorBrush.h"
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Brushes/Types/SpawnBrush.h"
 #include "Core/TileIndicatorTypes.h"
 #include "CreaturePreviewProvider.h"
 #include "DoodadBrushPreviewProvider.h"
@@ -93,8 +94,11 @@ BrushPreviewFactory::createProvider(
         map);
   }
 
-  case Brushes::CanvasPreviewKind::Spawn:
-    return std::make_unique<SpawnPreviewProvider>(settings, map);
+  case Brushes::CanvasPreviewKind::Spawn: {
+    const auto *spawnBrush = Brushes::asBrush<Brushes::SpawnBrush>(brush);
+    return std::make_unique<SpawnPreviewProvider>(
+        settings, map, spawnBrush && spawnBrush->isNpcSpawn());
+  }
 
   case Brushes::CanvasPreviewKind::Autoborder:
     return std::make_unique<AutoborderBrushPreviewProvider>(

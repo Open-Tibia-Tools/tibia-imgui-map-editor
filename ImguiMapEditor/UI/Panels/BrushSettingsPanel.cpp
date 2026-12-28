@@ -85,12 +85,16 @@ void BrushSettingsPanel::render(bool *p_visible) {
 
 void BrushSettingsPanel::renderCreatureToolButtons(
     const Brushes::IBrush *activeBrush, float buttonSize) {
-  if (!ImGui::BeginTable("CreatureToolsGrid", 2,
-                         ImGuiTableFlags_SizingStretchSame)) {
+  const bool showNpcSpawn = controller_ && controller_->mapUsesSplitSpawns();
+  const int numCols = showNpcSpawn ? 3 : 2;
+  if (!ImGui::BeginTable("CreatureToolsGrid", numCols,
+                         ImGuiTableFlags_SizingStretchSame |
+                             ImGuiTableFlags_NoKeepColumnsVisible)) {
     return;
   }
-  ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
-  ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+  for (int c = 0; c < numCols; ++c) {
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+  }
 
   auto resolveIcon = [this](const char *iconName) {
     return iconCache_ ? iconCache_->getIcon(iconName)
@@ -120,23 +124,57 @@ void BrushSettingsPanel::renderCreatureToolButtons(
   ImGui::TableNextColumn();
   centerToolButtonInCell(buttonSize);
   const bool isSpawnSelected =
-      activeBrush && activeBrush->getType() == Brushes::BrushType::Spawn;
+      controller_ && controller_->isCurrentBrush(controller_->getSpawnBrush());
   const auto spawnIcon = resolveIcon("place_spawn");
   pushToolButtonColors(isSpawnSelected);
   ImGui::PushID("place_spawn_btn");
+  const ImVec2 spawnMin = ImGui::GetCursorScreenPos();
   const bool clickedSpawn =
       spawnIcon.textureId != ImTextureID{}
           ? ImGui::ImageButton("##spawn", spawnIcon.textureId,
                                ImVec2(buttonSize, buttonSize))
-          : ImGui::Button(ICON_FA_BULLSEYE "##spawn",
-                          ImVec2(buttonSize, buttonSize));
+          : ImGui::Button("##spawn", ImVec2(buttonSize, buttonSize));
+  if (spawnIcon.textureId == ImTextureID{}) {
+    drawTileIndicator(ImGui::GetWindowDrawList(), Core::TileIndicatorType::Spawn,
+                      spawnMin,
+                      ImVec2(spawnMin.x + buttonSize, spawnMin.y + buttonSize));
+  }
   if (clickedSpawn && modeCoordinator_) {
     modeCoordinator_->activateBrush(controller_->getSpawnBrush(),
                                     Core::BrushActivationReason::UserPick);
   }
-  ImGui::SetItemTooltip("Place Spawn");
+  ImGui::SetItemTooltip("%s",
+                        showNpcSpawn ? "Place Monster Spawn" : "Place Spawn");
   ImGui::PopStyleColor(3);
   ImGui::PopID();
+
+  if (showNpcSpawn) {
+    ImGui::TableNextColumn();
+    centerToolButtonInCell(buttonSize);
+    const bool isNpcSpawnSelected =
+        controller_->isCurrentBrush(controller_->getNpcSpawnBrush());
+    const auto npcSpawnIcon = resolveIcon("place_npc_spawn");
+    pushToolButtonColors(isNpcSpawnSelected);
+    ImGui::PushID("place_npc_spawn_btn");
+    const ImVec2 npcMin = ImGui::GetCursorScreenPos();
+    const bool clickedNpcSpawn =
+        npcSpawnIcon.textureId != ImTextureID{}
+            ? ImGui::ImageButton("##npc_spawn", npcSpawnIcon.textureId,
+                                 ImVec2(buttonSize, buttonSize))
+            : ImGui::Button("##npc_spawn", ImVec2(buttonSize, buttonSize));
+    if (npcSpawnIcon.textureId == ImTextureID{}) {
+      drawTileIndicator(
+          ImGui::GetWindowDrawList(), Core::TileIndicatorType::NpcSpawn, npcMin,
+          ImVec2(npcMin.x + buttonSize, npcMin.y + buttonSize));
+    }
+    if (clickedNpcSpawn && modeCoordinator_) {
+      modeCoordinator_->activateBrush(controller_->getNpcSpawnBrush(),
+                                      Core::BrushActivationReason::UserPick);
+    }
+    ImGui::SetItemTooltip("Place NPC Spawn");
+    ImGui::PopStyleColor(3);
+    ImGui::PopID();
+  }
 
   ImGui::EndTable();
 }

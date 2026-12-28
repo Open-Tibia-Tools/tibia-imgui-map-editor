@@ -143,8 +143,7 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
 
   components.map_operations = std::make_unique<AppLogic::MapOperationHandler>(
       ctx.config, ctx.version_registry, ctx.recent_locations, ctx.view_settings,
-      ctx.tab_manager, ctx.brush_registry, ctx.tileset_service,
-      ctx.otbm_settings);
+      ctx.tab_manager, ctx.brush_registry, ctx.tileset_service);
   components.map_operations->setZoneCodecRegistry(components.zone_codecs.get());
 
   components.startup_controller = std::make_unique<AppLogic::StartupController>(

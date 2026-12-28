@@ -194,13 +194,13 @@ scanMutatedTiles(const ChunkedMap &map, const ItemDefinitionStore *item_store,
     if (!tile) {
       continue;
     }
-    if (const Creature *creature = tile->getCreature()) {
-      if (const uint64_t cid = creature->getInstanceId(); cid != 0u) {
+    tile->forEachCreature([&](const Creature &creature) {
+      if (const uint64_t cid = creature.getInstanceId(); cid != 0u) {
         auto [slot, inserted] = scan.entities.tryEmplace(cid);
         (void)inserted;
-        *slot = LiveEntitySnapshot{.pos = pos, .creature = creature};
+        *slot = LiveEntitySnapshot{.pos = pos, .creature = &creature};
       }
-    }
+    });
     if (const Spawn *spawn = tile->getSpawn()) {
       if (const uint64_t sid = spawn->getInstanceId(); sid != 0u) {
         scan.spawns[sid] = pos;

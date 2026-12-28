@@ -16,7 +16,7 @@ Domain::ItemGroup mapGroup(uint8_t group) {
         case 3: return Domain::ItemGroup::Weapon;
         case 4: return Domain::ItemGroup::Ammunition;
         case 5: return Domain::ItemGroup::Armor;
-        case 6: return Domain::ItemGroup::Changes;
+        case 6: return Domain::ItemGroup::Charges;
         case 7: return Domain::ItemGroup::Teleport;
         case 8: return Domain::ItemGroup::MagicField;
         case 9: return Domain::ItemGroup::Writeable;

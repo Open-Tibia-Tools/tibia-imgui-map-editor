@@ -4,14 +4,17 @@
 #include "Core/FlatHashMap.h"
 #include "House.h"
 #include "MapFormatProfile.h"
+#include "SpawnOpaqueXml.h"
 #include "Tile.h"
 #include "Zones/IZoneStore.h"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -20,6 +23,10 @@ namespace Domain {
 
 class CanaryZoneStore;
 class TfsZoneStore;
+
+struct FloorSpawnSummary {
+  int32_t max_finite_radius = 0;
+};
 
 /**
  * Spatial index for a single floor level using a 2-level flat superchunk page
@@ -145,6 +152,8 @@ public:
 
   size_t getTileCount() const;
   void clear();
+  void invalidateSpawnSummary() noexcept { spawn_summary_dirty_ = true; }
+  [[nodiscard]] const FloorSpawnSummary &getSpawnSummary() const;
 
 private:
   static uint64_t chunkKey(int32_t chunk_x, int32_t chunk_y) {
@@ -163,6 +172,8 @@ private:
   std::unique_ptr<std::array<std::unique_ptr<Superchunk>, PAGE_DIM * PAGE_DIM>>
       pages_;
   Core::FlatHashMap<uint64_t, std::unique_ptr<Chunk>> overflow_chunks_;
+  mutable FloorSpawnSummary spawn_summary_;
+  mutable bool spawn_summary_dirty_ = false;
 };
 
 /**
@@ -197,6 +208,7 @@ public:
                         std::vector<Chunk *> &out_result) const;
 
   const Chunk *getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) const;
+  [[nodiscard]] const FloorSpawnSummary &getFloorSpawnSummary(int16_t floor) const;
 
   void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
                           std::unique_ptr<Chunk> chunk);
@@ -259,7 +271,9 @@ public:
   void setHouseFile(const std::string &file) { house_file_ = file; }
   void setZoneFile(const std::string &file) { zone_file_ = file; }
   void setWaypointFile(const std::string &file) { waypoint_file_ = file; }
-  void setCompressed(bool compressed) { is_compressed_ = compressed; }
+  void setCompressed(bool compressed) noexcept {
+    format_profile_.compress_gzip = compressed;
+  }
 
   uint16_t getWidth() const { return width_; }
   uint16_t getHeight() const { return height_; }
@@ -275,15 +289,31 @@ public:
   const std::string &getHouseFile() const { return house_file_; }
   const std::string &getZoneFile() const { return zone_file_; }
   const std::string &getWaypointFile() const { return waypoint_file_; }
-  bool isCompressed() const { return is_compressed_; }
+  [[nodiscard]] bool isCompressed() const noexcept {
+    return format_profile_.compress_gzip;
+  }
+
+  [[nodiscard]] const OpaqueSpawnXmlStore &getOpaqueSpawnXml() const noexcept {
+    return opaque_spawn_xml_;
+  }
+  [[nodiscard]] OpaqueSpawnXmlStore &mutableOpaqueSpawnXml() noexcept {
+    return opaque_spawn_xml_;
+  }
+
+  [[nodiscard]] uint64_t getInstanceId() const noexcept {
+    return instance_id_;
+  }
 
   // ========== Format Profile & Pluggable Zones ==========
+  using ZoneStoreFactory =
+      std::function<std::unique_ptr<IZoneStore>(std::string_view)>;
+
   [[nodiscard]] const MapFormatProfile &getFormatProfile() const noexcept {
     return format_profile_;
   }
   void setFormatProfile(const MapFormatProfile &profile) {
     format_profile_ = profile;
-    version_.otbm_version = profile.otbm_version;
+    version_.otbm_version = toRawOtbmVersion(profile.otbm_version);
     markChanged();
   }
   [[nodiscard]] IZoneStore *getZoneStore() noexcept { return zone_store_.get(); }
@@ -291,6 +321,7 @@ public:
     return zone_store_.get();
   }
   void setZoneStore(std::unique_ptr<IZoneStore> store);
+  void ensureZoneStoreForProfile(const ZoneStoreFactory &factory = {});
   [[nodiscard]] CanaryZoneStore *getCanaryZoneStore() noexcept;
   [[nodiscard]] const CanaryZoneStore *getCanaryZoneStore() const noexcept;
   [[nodiscard]] TfsZoneStore *getTfsZoneStore() noexcept;
@@ -370,7 +401,7 @@ public:
   const MapVersion &getVersion() const { return version_; }
   void setVersion(const MapVersion &v) {
     version_ = v;
-    format_profile_.otbm_version = v.otbm_version;
+    format_profile_.otbm_version = otbmVersionFromRaw(v.otbm_version);
     markChanged();
   }
 
@@ -407,6 +438,7 @@ public:
   const Waypoint *getWaypointByName(const std::string &name) const;
 
 private:
+  [[nodiscard]] static uint64_t allocateInstanceId() noexcept;
   [[nodiscard]] uint32_t allocateTileEpoch() noexcept {
     if (next_tile_epoch_ == 0) {
       next_tile_epoch_ = 1;
@@ -415,6 +447,7 @@ private:
   }
   void rebuildWaypointLookup();
 
+  uint64_t instance_id_ = allocateInstanceId();
   std::array<ChunkedFloor, FLOOR_COUNT> floors_;
   uint32_t next_tile_epoch_ = 1;
 
@@ -429,10 +462,10 @@ private:
   std::string house_file_;
   std::string zone_file_;
   std::string waypoint_file_;
-  bool is_compressed_ = false;
   uint32_t client_version_ = 0;
 
   MapFormatProfile format_profile_;
+  OpaqueSpawnXmlStore opaque_spawn_xml_;
   std::unique_ptr<IZoneStore> zone_store_;
   std::vector<Town> towns_;
   std::vector<Waypoint> waypoints_;

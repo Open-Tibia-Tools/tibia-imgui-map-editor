@@ -10,7 +10,9 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
 #include "Domain/Item.h"
+#include "Domain/ItemType.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Tests/TestBrushModeHelper.h"
 #include <algorithm>
@@ -251,6 +253,121 @@ inline void requireWallBrushCoreCases() {
     map.getOrCreateTile(plainWallPos)->addItemDirect(makeOwnedItem(reg, *base, 300));
     require(!ctrl.eraseBrush(plainWallPos), "door erase on plain wall must return false");
     require(!history.canUndo(), "no-op door erase must not record undo");
+
+    // 4. P2-03: Tier-safe wall decoration insertion & wall tier-morph rebuild
+    Services::ClientDataService tierCd;
+    ItemType wallType{}, wallOrder1{}, commonDecoType{}, onTopDecoType{},
+        sameTierDecoType{};
+    wallType.server_id = wallType.client_id = 300;
+    wallType.flags = ItemFlag::AlwaysOnBottom;
+    wallType.always_on_top_order = 2;
+    wallOrder1.server_id = wallOrder1.client_id = 301;
+    wallOrder1.flags = ItemFlag::AlwaysOnBottom;
+    wallOrder1.always_on_top_order = 1;
+    commonDecoType.server_id = commonDecoType.client_id = 400; // Order 0 common
+    onTopDecoType.server_id = onTopDecoType.client_id = 402;
+    onTopDecoType.flags = ItemFlag::OnTop;
+    sameTierDecoType.server_id = sameTierDecoType.client_id = 403;
+    sameTierDecoType.flags = ItemFlag::AlwaysOnBottom;
+    sameTierDecoType.always_on_top_order = 2;
+    tierCd.getMutableItemDefinitionStore().setItems(
+        {wallType, wallOrder1, commonDecoType, onTopDecoType, sameTierDecoType});
+    reg.setClientDataService(&tierCd);
+
+    auto commonDecoPtr = std::make_unique<WallDecorationBrush>("common_deco", 400, reg);
+    commonDecoPtr->addWallItem(WallAlign::Horizontal, 400, 10);
+    auto *commonDeco = commonDecoPtr.get();
+    reg.addBrush(std::move(commonDecoPtr));
+
+    auto onTopDecoPtr = std::make_unique<WallDecorationBrush>("ontop_deco", 402, reg);
+    onTopDecoPtr->addWallItem(WallAlign::Horizontal, 402, 10);
+    auto *onTopDeco = onTopDecoPtr.get();
+    reg.addBrush(std::move(onTopDecoPtr));
+
+    auto sameTierDecoPtr = std::make_unique<WallDecorationBrush>("same_deco", 403, reg);
+    sameTierDecoPtr->addWallItem(WallAlign::Horizontal, 403, 10);
+    auto *sameTierDeco = sameTierDecoPtr.get();
+    reg.addBrush(std::move(sameTierDecoPtr));
+
+    auto makeTypedWall = [&](uint16_t sid) {
+      auto it = makeOwnedItem(reg, *base, sid);
+      it->setType(tierCd.getItemTypeByServerId(sid));
+      return it;
+    };
+
+    // Common (order 0) & OnTop (order 3) decorations must NEVER split isOnBottom prefix
+    const Position tierPos{28, 28, 7};
+    auto *tierTile = map.getOrCreateTile(tierPos);
+    tierTile->addStackedItem(makeTypedWall(300));
+    tierTile->addStackedItem(makeTypedWall(300));
+    DrawContext decoCtx{.clientData = &tierCd, .brushRegistry = &reg,
+                        .ownerBrushId = reg.getBrushId(commonDeco)};
+    require(commonDeco->draw(map, tierTile, decoCtx),
+            "common wall deco draw failed");
+    require(tierTile->getItemCount() == 4u &&
+                tierTile->getItem(0)->getServerId() == 300u &&
+                tierTile->getItem(1)->getServerId() == 300u &&
+                tierTile->getItem(2)->getServerId() == 400u &&
+                tierTile->getItem(3)->getServerId() == 400u,
+            "common (order 0) wall decoration must not split contiguous isOnBottom prefix");
+
+    // Adding a 3rd wall inserts at end of isOnBottom prefix (index 2), after Wall1 & Wall2
+    tierTile->addStackedItem(makeTypedWall(300));
+    require(tierTile->getItemCount() == 5u &&
+                tierTile->getItem(2)->getServerId() == 300u &&
+                tierTile->getItem(3)->getServerId() == 400u,
+            "subsequent wall addStackedItem must stay contiguous after Wall1 & Wall2");
+
+    // OnTop (order 3) decoration also keeps prefix contiguous
+    const Position topPos{29, 28, 7};
+    auto *topTile = map.getOrCreateTile(topPos);
+    topTile->addStackedItem(makeTypedWall(300));
+    topTile->addStackedItem(makeTypedWall(300));
+    DrawContext topCtx{.clientData = &tierCd, .brushRegistry = &reg,
+                       .ownerBrushId = reg.getBrushId(onTopDeco)};
+    require(onTopDeco->draw(map, topTile, topCtx) &&
+                topTile->getItemCount() == 4u &&
+                topTile->getItem(0)->getServerId() == 300u &&
+                topTile->getItem(1)->getServerId() == 300u &&
+                topTile->getItem(2)->getServerId() == 402u &&
+                topTile->getItem(3)->getServerId() == 402u,
+            "OnTop (order 3) wall decoration must not split contiguous isOnBottom prefix");
+
+    // Same-tier (order 2) decoration stays directly after each base wall
+    const Position samePos{30, 28, 7};
+    auto *sameTile = map.getOrCreateTile(samePos);
+    sameTile->addStackedItem(makeTypedWall(300));
+    sameTile->addStackedItem(makeTypedWall(300));
+    DrawContext sameCtx{.clientData = &tierCd, .brushRegistry = &reg,
+                        .ownerBrushId = reg.getBrushId(sameTierDeco)};
+    require(sameTierDeco->draw(map, sameTile, sameCtx) &&
+                sameTile->getItemCount() == 4u &&
+                sameTile->getItem(0)->getServerId() == 300u &&
+                sameTile->getItem(1)->getServerId() == 403u &&
+                sameTile->getItem(2)->getServerId() == 300u &&
+                sameTile->getItem(3)->getServerId() == 403u,
+            "same-tier (order 2) wall decoration must remain immediately after each wall");
+
+    // WallBrushRebuild tier morph (order 2 -> order 1) keeps common deco outside isOnBottom prefix
+    const Position morphPos{28, 29, 7};
+    const Position morphSouth{28, 30, 7};
+    auto *morphTile = map.getOrCreateTile(morphPos);
+    morphTile->addStackedItem(makeTypedWall(300));
+    auto rawCommonDeco = makeOwnedItem(reg, *commonDeco, 400);
+    rawCommonDeco->setType(tierCd.getItemTypeByServerId(400));
+    morphTile->addItemDirect(std::move(rawCommonDeco));
+    morphTile->addStackedItem(makeTypedWall(300));
+    map.getOrCreateTile(morphSouth)->addStackedItem(makeTypedWall(301));
+    base->rebuildTile(map, morphPos);
+    bool seenNonBottom = false;
+    for (size_t i = 0; i < morphTile->getItemCount(); ++i) {
+      const auto *t = morphTile->getItem(i)->getType();
+      const bool onBottom = t && t->isOnBottom();
+      if (!onBottom) seenNonBottom = true;
+      require(!seenNonBottom || !onBottom,
+              "WallBrushRebuild must keep isOnBottom prefix contiguous after tier morph");
+    }
+    reg.setClientDataService(nullptr);
   }
 }
 

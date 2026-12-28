@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/GamePreviewState.h"
 #include "Domain/Position.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -12,6 +13,7 @@
 #include "Services/ViewSettings.h"
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -62,6 +64,7 @@ public:
     bool animate_creatures = true;
     bool show_player = false;
     Domain::Position walking_tile{};
+    std::optional<Domain::RenderParityFlags> parity_flags_override;
   };
 
   IngamePreviewTilePass(SpriteBatch &sprite_batch,
@@ -71,6 +74,23 @@ public:
                         Services::ViewSettings clean_settings);
 
   void beginFrame() noexcept { missing_sprites_.clear(); }
+
+  void setRenderParityFlags(const Domain::RenderParityFlags &flags) noexcept {
+    parity_flags_override_ = flags;
+  }
+
+  void clearRenderParityFlagsOverride() noexcept {
+    parity_flags_override_.reset();
+  }
+
+  void setClientVersion(const Domain::ClientVersion *client) noexcept {
+    client_version_ = client;
+  }
+
+  [[nodiscard]] const Domain::RenderParityFlags &
+  getActiveRenderParityFlags() const noexcept {
+    return active_parity_flags_;
+  }
 
   [[nodiscard]] Domain::Position
   computeWalkingTile(const Domain::PreviewPlayerState &player) const noexcept;
@@ -111,6 +131,7 @@ private:
     bool hook_south = false;
     bool hook_east = false;
     bool draw_player_here = false;
+    bool draw_map_creature = false;
     bool defer_common_after_creatures = false;
     bool tile_ground_is_flat = true;
     size_t bottom_begin = 0;
@@ -136,7 +157,7 @@ private:
                          bool player_ne_sw_before_tile, bool &player_drawn);
 
   void drawTileGround(const Domain::Tile &tile, int tx, int ty, int z, float px,
-                      float py, float tile_alpha,
+                      float py, float tile_alpha, bool is_player_tile,
                       const Domain::TileOverrideList *tile_overrides,
                       const AnimationTicks &anim_ticks, bool collect_lighting,
                       bool animate_podium_outfits);
@@ -163,6 +184,9 @@ private:
   const FloorVisibilityCalculator &floor_calculator_;
 
   Services::ViewSettings preview_clean_settings_;
+  const Domain::ClientVersion *client_version_ = nullptr;
+  std::optional<Domain::RenderParityFlags> parity_flags_override_;
+  Domain::RenderParityFlags active_parity_flags_{};
   SpriteEmitter preview_emitter_;
   ItemRenderer preview_item_renderer_;
   GroundRenderer preview_ground_renderer_;

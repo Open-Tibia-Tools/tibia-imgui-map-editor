@@ -144,7 +144,9 @@ size_t MapBorderizeService::borderizeMap(
         before_tile
             ? Brushes::GroundBrush::resolveGroundBrush(registry, *before_tile)
             : nullptr;
-    if (!ground_brush && (!before_tile || !before_tile->hasGround())) {
+    if (!ground_brush &&
+        (!before_tile ||
+         !Brushes::GroundBrush::hasEffectiveGround(registry, *before_tile))) {
       ground_brush = findNeighborGroundBrush(map, registry, pos);
     }
     if (!ground_brush) {

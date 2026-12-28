@@ -71,25 +71,26 @@ bool stampSidecarCreatureOutfits(Domain::ChunkedMap &map,
   // resolved outfits using (name, is_npc) so colliding NPCs render accurately.
   bool synthesized_any = false;
   map.forEachTileMutable([&client_data, &synthesized_any](Domain::Tile *tile) {
-    auto *c = tile ? tile->getCreature() : nullptr;
-    if (!c) {
+    if (!tile || !tile->hasCreature()) {
       return;
     }
-    const Domain::CreatureType *ct =
-        client_data.getCreatureType(c->name, c->is_npc);
-    if (!ct) {
-      ct = client_data.addMissingCreatureType(c->name, c->is_npc);
-      synthesized_any = true;
-    }
-    if (ct && !Domain::hasAppearance(c->outfit)) {
-      c->setOutfit(ct->outfit);
-    }
-    for (const auto &alt : c->alternatives) {
-      if (!client_data.getCreatureType(alt.name, false)) {
-        client_data.addMissingCreatureType(alt.name, false);
+    tile->forEachCreatureMutable([&](Domain::Creature &c) {
+      const Domain::CreatureType *ct =
+          client_data.getCreatureType(c.name, c.is_npc);
+      if (!ct) {
+        ct = client_data.addMissingCreatureType(c.name, c.is_npc);
         synthesized_any = true;
       }
-    }
+      if (ct && !Domain::hasAppearance(c.outfit)) {
+        c.setOutfit(ct->outfit);
+      }
+      for (const auto &alt : c.alternatives) {
+        if (!client_data.getCreatureType(alt.name, c.is_npc)) {
+          client_data.addMissingCreatureType(alt.name, c.is_npc);
+          synthesized_any = true;
+        }
+      }
+    });
   });
   return synthesized_any;
 }
@@ -240,46 +241,24 @@ void MapLoadingService::loadHouseSidecar(const std::filesystem::path &dir,
 }
 
 void MapLoadingService::loadZoneSidecars(
-    const std::filesystem::path &otbm_path,
     const std::filesystem::path &dir,
     const std::string &stem,
     Domain::ChunkedMap &map,
-    Domain::SpawnStorageMode detected_spawn_mode,
+    const Domain::ZoneSystemId &zone_system_id,
     std::vector<std::string> &warnings) {
   const IO::ZoneCodecRegistry &codecs = zoneCodecs();
-
-  IO::ZoneProbeContext zctx;
-  zctx.otbm_path = otbm_path;
-  zctx.stem = stem;
-  zctx.otbm_version = map.getVersion().otbm_version;
-  zctx.header_zone_file = map.getZoneFile();
-  zctx.saw_canary_tile_zones = last_saw_canary_zones_;
-  zctx.saw_tfs_tile_zones = last_saw_tfs_zones_;
-  zctx.seen_custom_zone_systems = last_seen_custom_zones_;
-  zctx.warnings = &warnings;
-  std::string detected_sidecar;
-  const Domain::ZoneSystemId detected_zone_sys =
-      IO::MapFormatDetector::detectZoneSystem(codecs, zctx, warnings,
-                                              &detected_sidecar);
-
-  Domain::MapFormatProfile profile = map.getFormatProfile();
-  profile.otbm_version = map.getVersion().otbm_version;
-  profile.spawn_mode = detected_spawn_mode;
-  profile.zone_system_id = detected_zone_sys;
-
-  if (!detected_zone_sys.empty()) {
+  if (!zone_system_id.empty()) {
     if (!map.getZoneStore() ||
-        map.getZoneStore()->systemId() != detected_zone_sys) {
-      map.setZoneStore(codecs.createEmptyStore(detected_zone_sys));
+        map.getZoneStore()->systemId() != zone_system_id) {
+      map.setZoneStore(codecs.createEmptyStore(zone_system_id));
     }
-    if (const auto *codec = codecs.find(detected_zone_sys);
+    if (const auto *codec = codecs.find(zone_system_id);
         codec && map.getZoneStore()) {
       codec->readSidecar(dir, stem, map, *map.getZoneStore(), warnings);
     }
   } else {
     map.setZoneStore(nullptr);
   }
-  map.setFormatProfile(profile);
 }
 
 void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
@@ -288,20 +267,10 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
                                      std::vector<std::string> &warnings) {
   const std::filesystem::path dir = otbm_path.parent_path();
   const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
-
-  IO::SpawnProbeInput spawn_probe;
-  spawn_probe.otbm_path = otbm_path;
-  spawn_probe.stem = stem;
-  spawn_probe.otbm_version = map.getVersion().otbm_version;
-  spawn_probe.header_spawn_file = map.getSpawnFile();
-  spawn_probe.header_monster_file = map.getMonsterFile();
-  spawn_probe.header_npc_file = map.getNpcFile();
-  spawn_probe.has_ext_spawn_npc_file = last_has_ext_spawn_npc_file_;
-  const Domain::SpawnStorageMode detected_spawn_mode =
-      IO::MapFormatDetector::detectSpawnMode(spawn_probe);
+  const Domain::MapFormatProfile profile = map.getFormatProfile();
 
   const int loaded_creatures =
-      loadSpawnSidecars(dir, stem, map, detected_spawn_mode, warnings);
+      loadSpawnSidecars(dir, stem, map, profile.spawn_mode, warnings);
   if (client_data && loaded_creatures > 0) {
     if (stampSidecarCreatureOutfits(map, *client_data)) {
       syncCreatureBrushesAndTilesets(*client_data);
@@ -309,7 +278,7 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
   }
 
   loadHouseSidecar(dir, stem, map, warnings);
-  loadZoneSidecars(otbm_path, dir, stem, map, detected_spawn_mode, warnings);
+  loadZoneSidecars(dir, stem, map, profile.zone_system_id, warnings);
   loadWaypoints(otbm_path, map, warnings);
 }
 
@@ -369,11 +338,17 @@ bool MapLoadingService::tryLoadItems(
     return client_data_service_->loadItemData(path);
   };
 
-  if (!custom_items_xml_path.empty() && fileExists(custom_items_xml_path) &&
-      load(custom_items_xml_path)) {
-    spdlog::info("Loaded custom items.xml from: {}",
-                 Utils::fromUtf8Path(custom_items_xml_path));
-    return true;
+  if (!custom_items_xml_path.empty()) {
+    if (fileExists(custom_items_xml_path) && load(custom_items_xml_path)) {
+      spdlog::info("Loaded custom items.xml from: {}",
+                   Utils::fromUtf8Path(custom_items_xml_path));
+      return true;
+    }
+    spdlog::error(
+        "Configured custom items.xml '{}' could not be loaded "
+        "(refusing to fall back to bundled defaults).",
+        Utils::fromUtf8Path(custom_items_xml_path));
+    return false;
   }
   if (tryLoadResource("items.xml", map_dir, client_path, load)) {
     return true;
@@ -408,29 +383,14 @@ void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
       {stem + "-waypoint.xml", stem + "-waypoints.xml"},
       warnings, "waypoint");
 
-  if (otbm_settings_.waypoint_read == Domain::OtbmReadSource::Otbm) {
-    if (map.getWaypoints().empty() && !wp_res.path.empty()) {
-      if (wp_res.used_fallback && map.getWaypointFile().empty()) {
-        map.setWaypointFile(wp_res.relative_name);
-      }
-      auto result = IO::WaypointXmlReader::read(wp_res.path, map);
-      if (!result.success) {
-        const std::string msg =
-            std::format("XML waypoint fallback failed for '{}': {}",
-                        Utils::fromUtf8Path(wp_res.path), result.error);
-        spdlog::warn("{}", msg);
-        warnings.push_back(msg);
-      }
-    }
-  } else if (!wp_res.path.empty()) {
+  if (map.getWaypoints().empty() && !wp_res.path.empty()) {
     if (wp_res.used_fallback && map.getWaypointFile().empty()) {
       map.setWaypointFile(wp_res.relative_name);
     }
-    map.clearWaypoints();
     auto result = IO::WaypointXmlReader::read(wp_res.path, map);
     if (!result.success) {
       const std::string msg =
-          std::format("XML waypoint load failed for '{}': {}",
+          std::format("XML waypoint fallback failed for '{}': {}",
                       Utils::fromUtf8Path(wp_res.path), result.error);
       spdlog::warn("{}", msg);
       warnings.push_back(msg);

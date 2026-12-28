@@ -1,5 +1,10 @@
 #include "Core/TileIndicatorTypes.h"
+#include "Domain/FormatRules.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "Domain/Tile.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
+#include "Rendering/Tile/TileIndicatorEmitter.h"
 #include "Services/ConfigService.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
@@ -29,7 +34,8 @@ void testIndicatorVisualMetadata() {
       T::TechInvisibleStair,   T::TechInvisibleWalkable,
       T::TechInvisibleWall,    T::TechPrimalLight,
       T::InvalidGround,        T::InvalidItem,
-      T::InvalidZone,          T::ZonePZ,
+      T::InvalidZone,          T::NpcSpawn,
+      T::ZonePZ,
       T::ZoneNoPvP,            T::ZoneNoLogout,
       T::ZonePvP,              T::House,
       T::GuildHall,            T::OptionalBorder,
@@ -47,6 +53,11 @@ void testIndicatorVisualMetadata() {
 
   require(Core::isGpuTileIndicator(T::HouseEntry), "HouseEntry must be GPU");
   require(Core::isGpuTileIndicator(T::InvalidZone), "InvalidZone must be GPU");
+  require(Core::isGpuTileIndicator(T::NpcSpawn), "NpcSpawn must be GPU");
+  const auto npcVis = Core::getTileIndicatorVisual(T::NpcSpawn);
+  require(std::string(npcVis.fullLabel) == "npc" && npcVis.r == 255 &&
+              npcVis.g == 153 && npcVis.b == 0,
+          "NpcSpawn indicator must be orange #FF9900 'npc'");
   require(!Core::isGpuTileIndicator(T::ZonePZ), "ZonePZ must be UI-only");
   require(!Core::isGpuTileIndicator(T::Eraser), "Eraser must be UI-only");
 
@@ -167,7 +178,123 @@ void testComputeViewKeyInvariance() {
           "show_invalid_items must change view_key when secondary client is "
           "active");
 
-  std::cout << "[PASS] ChunkRenderingStrategy::computeViewKey invariance\n";
+  // P0-07 / P0-15: RenderParityFlags affect view_key.
+  Domain::RenderParityFlags canary_flags{};
+  canary_flags.fluid_mapping = Domain::FluidMapping::Canary;
+  const uint64_t vk_canary = Rendering::ChunkRenderingStrategy::computeViewKey(
+      base, false, 0, canary_flags);
+  require(vk_canary != baseKey,
+          "fluid_mapping change must invalidate computeViewKey");
+
+  Domain::RenderParityFlags dep_flags{};
+  dep_flags.disallow_deprecated_items = true;
+  require(Rendering::ChunkRenderingStrategy::computeViewKey(
+              base, false, 0, dep_flags) != baseKey,
+          "disallow_deprecated_items must invalidate computeViewKey");
+
+  // P2-01: zoom-gated effective_animate_items / effective_animate_creatures
+  Services::ViewSettings zoomed_out = base;
+  zoomed_out.zoom = 0.10f; // < ANIMATION_ZOOM_THRESHOLD (0.20f)
+  zoomed_out.animate_items = true;
+  zoomed_out.animate_creatures = true;
+  const uint64_t vk_zoom_out_on =
+      Rendering::ChunkRenderingStrategy::computeViewKey(zoomed_out, false);
+  Services::ViewSettings zoomed_out_off = zoomed_out;
+  zoomed_out_off.animate_items = false;
+  zoomed_out_off.animate_creatures = false;
+  require(vk_zoom_out_on ==
+              Rendering::ChunkRenderingStrategy::computeViewKey(zoomed_out_off, false),
+          "Below ANIMATION_ZOOM_THRESHOLD, animation toggles must collapse to false in view_key");
+  require(vk_zoom_out_on != baseKey,
+          "Crossing ANIMATION_ZOOM_THRESHOLD must change view_key so cached chunks reset to frame 0");
+
+  // max_tile_visible_things >= 16 must saturate to 15 (never wrap around to 0)
+  Domain::RenderParityFlags vis_0{};
+  vis_0.max_tile_visible_things = 0u;
+  Domain::RenderParityFlags vis_15{};
+  vis_15.max_tile_visible_things = 15u;
+  Domain::RenderParityFlags vis_16{};
+  vis_16.max_tile_visible_things = 16u;
+  Domain::RenderParityFlags vis_255{};
+  vis_255.max_tile_visible_things = 255u;
+  const uint64_t vk_vis_0 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_0);
+  const uint64_t vk_vis_15 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_15);
+  const uint64_t vk_vis_16 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_16);
+  const uint64_t vk_vis_255 =
+      Rendering::ChunkRenderingStrategy::computeViewKey(base, false, 0, vis_255);
+  require(vk_vis_15 != vk_vis_0,
+          "max_tile_visible_things=15 and 0 must produce distinct view keys");
+  require(vk_vis_16 == vk_vis_15 && vk_vis_255 == vk_vis_15 &&
+              vk_vis_16 != vk_vis_0,
+          "max_tile_visible_things >= 16 must saturate to 15 rather than wrapping to 0");
+
+  // ClampEmptySplashToWater quirk must invalidate computeViewKey
+  Domain::RenderParityFlags splash_clamp{};
+  splash_clamp.stack_quirks = Domain::StackOrderQuirks::ClampEmptySplashToWater;
+  require(Rendering::ChunkRenderingStrategy::computeViewKey(
+              base, false, 0, splash_clamp) != baseKey,
+          "ClampEmptySplashToWater must invalidate computeViewKey");
+
+  std::cout << "[PASS] ChunkRenderingStrategy::computeViewKey invariance & parity hashing\n";
+}
+
+void testItemRenderInvalidAndGroundlessBlocking() {
+  // P0-15: isItemRenderInvalid
+  Domain::ItemType valid_type;
+  valid_type.server_id = 100;
+  valid_type.client_id = 100;
+  valid_type.sprite_ids = {1};
+
+  Domain::ItemType deprecated_type = valid_type;
+  deprecated_type.group = Domain::ItemGroup::Deprecated;
+
+  Domain::Item normal_item(100);
+  require(!Rendering::isItemRenderInvalid(&normal_item, &valid_type, true),
+          "Valid item must not be invalid");
+  require(Rendering::isItemRenderInvalid(&normal_item, &deprecated_type, true),
+          "Deprecated item must be invalid when disallow_deprecated_items=true");
+  require(!Rendering::isItemRenderInvalid(&normal_item, &deprecated_type, false),
+          "Deprecated item must be allowed when disallow_deprecated_items=false");
+  require(Rendering::isItemRenderInvalid(&normal_item, nullptr, false),
+          "Null type must be invalid");
+
+  Domain::ItemType zero_cid = valid_type;
+  zero_cid.client_id = 0;
+  require(Rendering::isItemRenderInvalid(&normal_item, &zero_cid, false),
+          "Zero client_id must be invalid");
+
+  // P1-29: tileHasNonTechBlocking treats groundless tiles with items as blocking
+  Domain::Tile empty_tile(Domain::Position{1, 1, 7});
+  require(!Rendering::tileHasNonTechBlocking(empty_tile, nullptr, nullptr),
+          "Empty groundless tile has no items to mark blocking");
+
+  Domain::ItemType border_type;
+  border_type.server_id = 200;
+  border_type.client_id = 200;
+  border_type.flags = Domain::ItemFlag::AlwaysOnBottom;
+  border_type.always_on_top_order = 1;
+  border_type.sprite_ids = {2};
+
+  Domain::Tile groundless_border_tile(Domain::Position{2, 1, 7});
+  auto b_item = std::make_unique<Domain::Item>(200);
+  b_item->setType(&border_type);
+  groundless_border_tile.addItem(std::move(b_item));
+  require(Rendering::tileHasNonTechBlocking(groundless_border_tile, nullptr, nullptr),
+          "P1-29: Groundless tile with non-blocking border must report blocking");
+
+  Domain::ItemType ground_type;
+  ground_type.server_id = 101;
+  ground_type.client_id = 101;
+  ground_type.group = Domain::ItemGroup::Ground;
+  ground_type.sprite_ids = {3};
+  groundless_border_tile.emplaceGround(101, &ground_type);
+  require(!Rendering::tileHasNonTechBlocking(groundless_border_tile, nullptr, nullptr),
+          "Walkable ground + non-blocking border must not report blocking");
+
+  std::cout << "[PASS] isItemRenderInvalid (P0-15) & groundless blocking (P1-29)\n";
 }
 
 void testBitmapMasks() {
@@ -182,7 +309,7 @@ void testBitmapMasks() {
   for (T type : {T::HouseEntry, T::Spawn, T::TownTemple, T::Waypoint,
                  T::TechInvisibleStair, T::TechInvisibleWalkable,
                  T::TechInvisibleWall, T::TechPrimalLight, T::InvalidGround,
-                 T::InvalidItem, T::InvalidZone}) {
+                 T::InvalidItem, T::InvalidZone, T::NpcSpawn}) {
     require(hasAnyBit(Core::getTileIndicatorBitmapMask(type)),
             "GPU indicator type must have non-zero bitmap mask");
   }
@@ -228,6 +355,7 @@ int main() {
     testTechnicalItemRegistryDefaults();
     testTechnicalItemRegistryConfigRoundTrip();
     testComputeViewKeyInvariance();
+    testItemRenderInvalidAndGroundlessBlocking();
     std::cout << "TileIndicatorTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

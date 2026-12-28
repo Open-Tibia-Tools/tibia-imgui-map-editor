@@ -1,5 +1,6 @@
 #include "CanaryZoneCodec.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/NodeFileWriter.h"
@@ -48,6 +49,23 @@ std::unique_ptr<Domain::IZoneStore> CanaryZoneCodec::createEmptyStore() const {
   return std::make_unique<Domain::CanaryZoneStore>();
 }
 
+bool CanaryZoneCodec::isAllowedBy(
+    const Domain::EffectiveFormatRules &rules) const noexcept {
+  return rules.allow_canary_tile_zone_19;
+}
+
+bool CanaryZoneCodec::isHeaderExtAllowedBy(
+    const Domain::EffectiveFormatRules &rules) const noexcept {
+  return rules.allow_ext_zone_file_24;
+}
+
+bool CanaryZoneCodec::allowsDiskAutoProbe() const noexcept { return true; }
+
+bool CanaryZoneCodec::allowsTileFlagBy(
+    const Domain::EffectiveFormatRules & /*rules*/) const noexcept {
+  return false;
+}
+
 ProbeConfidence CanaryZoneCodec::probe(const ZoneProbeContext &ctx,
                                        std::string *out_sidecar_rel) const {
   if (ctx.saw_canary_tile_zones) {
@@ -72,17 +90,13 @@ ProbeConfidence CanaryZoneCodec::probe(const ZoneProbeContext &ctx,
   }
 
   if (!ctx.stem.empty() && !dir.empty()) {
-    for (const std::string &candidate :
-         {ctx.stem + "-zones.xml", ctx.stem + "-zone.xml"}) {
-      if (!isSafeSidecarPath(candidate)) {
-        continue;
+    const std::string candidate = ctx.stem + "-zones.xml";
+    if (isSafeSidecarPath(candidate) &&
+        looksLikeCanaryZonesXml(dir / toUtf8Path(candidate))) {
+      if (out_sidecar_rel) {
+        *out_sidecar_rel = candidate;
       }
-      if (looksLikeCanaryZonesXml(dir / toUtf8Path(candidate))) {
-        if (out_sidecar_rel) {
-          *out_sidecar_rel = candidate;
-        }
-        return ProbeConfidence::SidecarAutoDetected;
-      }
+      return ProbeConfidence::SidecarAutoDetected;
     }
   }
   return ProbeConfidence::None;
@@ -130,29 +144,40 @@ bool CanaryZoneCodec::readOtbmTileExtension(uint8_t node_type,
   return true;
 }
 
-void CanaryZoneCodec::writeOtbmHeaderAttrs(
+bool CanaryZoneCodec::writeOtbmHeaderAttrs(
     NodeFileWriteHandle &writer, const Domain::ChunkedMap &map,
     const std::filesystem::path &otbm_path,
-    std::vector<std::string> &warnings) const {
-  std::string zone_file = map.getZoneFile();
-  if (zone_file.empty()) {
-    const auto *canary = map.getCanaryZoneStore();
-    const bool explicit_canary =
-        map.getFormatProfile().zone_system_id == Domain::ZoneSystems::kCanary;
-    if ((canary && !canary->empty()) || explicit_canary) {
-      zone_file = fromUtf8Path(otbm_path.stem()) + "-zones.xml";
+    std::vector<std::string> &warnings,
+    std::optional<std::string_view> sidecar_override) const {
+  std::string zone_file;
+  if (sidecar_override.has_value()) {
+    zone_file.assign(*sidecar_override);
+  } else {
+    zone_file = map.getZoneFile();
+    if (zone_file.empty()) {
+      const auto *canary = map.getCanaryZoneStore();
+      const bool explicit_canary =
+          map.getFormatProfile().zone_system_id == Domain::ZoneSystems::kCanary;
+      if ((canary && !canary->empty()) || explicit_canary) {
+        zone_file = fromUtf8Path(otbm_path.stem()) + "-zones.xml";
+      }
     }
   }
   if (zone_file.empty()) {
-    return;
+    return false;
   }
   const std::string safe_rel = serializeSafeRelativeSidecar(zone_file);
   if (safe_rel.empty()) {
     warnings.push_back("Omitted unsafe zone file path '" + zone_file + "'");
-    return;
+    return false;
+  }
+  if (safe_rel.size() > 0xFFFFu) {
+    warnings.push_back("Omitted oversized zone file path (> 65535 bytes)");
+    return false;
   }
   writer.writeU8(static_cast<uint8_t>(OtbmAttribute::ExtZoneFile));
   writer.writeString(safe_rel);
+  return true;
 }
 
 void CanaryZoneCodec::writeOtbmTileExtension(
@@ -179,7 +204,8 @@ void CanaryZoneCodec::writeOtbmTileExtension(
   if (valid_zones.empty()) {
     return;
   }
-  if (otbm_version != static_cast<uint32_t>(OtbmVersion::V5)) {
+  // Canary/Crystal support OTBM_TILE_ZONE on V2..V5; only V1 is unsupported.
+  if (otbm_version == static_cast<uint32_t>(OtbmVersion::V1)) {
     non_v5_zone_tiles++;
   }
   if (valid_zones.size() > 0xFFFFu) {
@@ -216,16 +242,13 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
     }
   }
   if (resolved.empty()) {
-    for (const std::string &fb : {stem + "-zones.xml", stem + "-zone.xml"}) {
-      if (!isSafeSidecarPath(fb)) {
-        continue;
-      }
+    const std::string fb = stem + "-zones.xml";
+    if (isSafeSidecarPath(fb)) {
       const auto cand = map_dir / toUtf8Path(fb);
       if (isRegularFile(cand)) {
         resolved = cand;
         rel_name = fb;
         used_fallback = true;
-        break;
       }
     }
   }

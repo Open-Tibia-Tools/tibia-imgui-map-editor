@@ -50,6 +50,8 @@ public:
   findAllByClientId(uint32_t client_id) const;
 
   void clear();
+  void clearBorderBindings();
+  void setRegisteredBorder(uint32_t server_id, bool registered);
   void setBorderBaseGroundId(uint32_t server_id, uint16_t base_ground_id);
   void ensureMetaItem(uint16_t server_id);
 

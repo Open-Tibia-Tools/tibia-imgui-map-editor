@@ -28,7 +28,7 @@ public:
    */
   explicit SpawnPreviewProvider(
       const BrushSettingsService *brushSettings = nullptr,
-      const Domain::ChunkedMap *map = nullptr);
+      const Domain::ChunkedMap *map = nullptr, bool isNpcSpawn = false);
 
   // IPreviewProvider interface
   bool isActive() const override;
@@ -48,6 +48,7 @@ public:
 private:
   const BrushSettingsService *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
+  bool isNpcSpawn_ = false;
   Domain::Position anchor_{0, 0, 0};
   bool hasDragOverride_ = false;
   Domain::Position dragCenter_{0, 0, 0};

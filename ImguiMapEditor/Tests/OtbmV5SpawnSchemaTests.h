@@ -152,6 +152,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     emptyTile->setSpawn(std::make_unique<Spawn>(
         emptySpawnPos, 2, SpawnKind::Monster | SpawnKind::Npc, 2));
 
+    // P0-07: Strict kind isolation on split spawns — Monster-only spawns must
+    // NEVER steal NPCs and NPC-only spawns must NEVER steal Monsters.
     const fs::path routedMonXml = rootDir / "routed-monster.xml";
     const fs::path routedNpcXml = rootDir / "routed-npc.xml";
     require(SpawnXmlWriter::write(routedMonXml, crossKindMap, SpawnKindFilter::MonstersOnly),
@@ -165,16 +167,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     monLoaded.getOrCreateTile(npcSpawnPos);
     monLoaded.getOrCreateTile(emptySpawnPos);
     const auto rmRes = SpawnXmlReader::read(routedMonXml, monLoaded, SpawnKindFilter::MonstersOnly);
-    require(rmRes.success && rmRes.spawns_loaded == 2 && rmRes.creatures_loaded == 1,
-            "S2 MonstersOnly must emit monster-holding spawn and empty spawn only");
-    require(monLoaded.getTile(npcSpawnPos)->hasSpawn() &&
-                monLoaded.getTile(npcSpawnPos)->hasCreature() &&
-                !monLoaded.getTile(npcSpawnPos)->getCreature()->is_npc &&
-                monLoaded.getTile(npcSpawnPos)->getCreature()->name == "MovedRat",
-            "S2 MonstersOnly dropped monster inside Npc-kind spawn");
-    require(monLoaded.getTile(emptySpawnPos)->hasSpawn() &&
-                !monLoaded.getTile(monSpawnPos)->hasSpawn(),
-            "S2 MonstersOnly must keep empty spawn and prune npc-only spawn");
+    require(rmRes.success && rmRes.spawns_loaded == 0 && rmRes.creatures_loaded == 0,
+            "P0-07: MonstersOnly must NOT cross-steal MovedRat from NPC-only spawn or emit empty Monster spawn");
 
     ChunkedMap npcLoaded;
     npcLoaded.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
@@ -182,17 +176,47 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     npcLoaded.getOrCreateTile(npcSpawnPos);
     npcLoaded.getOrCreateTile(emptySpawnPos);
     const auto rnRes = SpawnXmlReader::read(routedNpcXml, npcLoaded, SpawnKindFilter::NpcsOnly);
-    require(rnRes.success && rnRes.spawns_loaded == 1 && rnRes.creatures_loaded == 1,
-            "S2 NpcsOnly must emit npc-holding spawn and omit empty/monster-only spawns");
-    require(npcLoaded.getTile(monSpawnPos)->hasSpawn() &&
-                npcLoaded.getTile(monSpawnPos)->getSpawn()->effectiveRadius(true) == 2 &&
-                npcLoaded.getTile(monSpawnPos)->hasCreature() &&
-                npcLoaded.getTile(monSpawnPos)->getCreature()->is_npc &&
-                npcLoaded.getTile(monSpawnPos)->getCreature()->name == "MovedNpc",
-            "S2 NpcsOnly dropped NPC inside Monster-kind spawn");
-    require(!npcLoaded.getTile(npcSpawnPos)->hasSpawn() &&
-                !npcLoaded.getTile(emptySpawnPos)->hasSpawn(),
-            "S2 NpcsOnly must omit spawns without NPCs");
+    require(rnRes.success && rnRes.spawns_loaded == 0 && rnRes.creatures_loaded == 0,
+            "P0-07: NpcsOnly must NOT cross-steal MovedNpc from Monster-only spawn or emit empty NPC spawn");
+
+    // Matching kinds (Monster inside Monster spawn, NPC inside NPC spawn, and
+    // co-located Monster+NPC on the same tile under a Dual spawn) round-trip cleanly.
+    crossKindMap.getTile(monSpawnPos)->setMonster(
+        std::make_unique<Creature>("CaveRat", 60, 2, false));
+    crossKindMap.getTile(npcSpawnPos)->setNpc(
+        std::make_unique<Creature>("TownGuide", 60, 2, true));
+    crossKindMap.getTile(emptySpawnPos)->setMonster(
+        std::make_unique<Creature>("DualRat", 60, 2, false));
+    crossKindMap.getTile(emptySpawnPos)->setNpc(
+        std::make_unique<Creature>("DualNpc", 60, 2, true));
+    require(SpawnXmlWriter::write(routedMonXml, crossKindMap, SpawnKindFilter::MonstersOnly),
+            "S2 matching MonstersOnly write failed");
+    require(SpawnXmlWriter::write(routedNpcXml, crossKindMap, SpawnKindFilter::NpcsOnly),
+            "S2 matching NpcsOnly write failed");
+
+    ChunkedMap splitReload;
+    splitReload.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
+    splitReload.getOrCreateTile(monSpawnPos);
+    splitReload.getOrCreateTile(npcSpawnPos);
+    splitReload.getOrCreateTile(emptySpawnPos);
+    const auto rm2 = SpawnXmlReader::read(routedMonXml, splitReload, SpawnKindFilter::MonstersOnly);
+    const auto rn2 = SpawnXmlReader::read(routedNpcXml, splitReload, SpawnKindFilter::NpcsOnly);
+    require(rm2.success && rm2.spawns_loaded == 2 && rm2.creatures_loaded == 2 &&
+                rn2.success && rn2.spawns_loaded == 1 && rn2.creatures_loaded == 2,
+            "P0-07/P0-09: Split round-trip must load matching Monster/NPC spawns and co-located Monster+NPC");
+    require(splitReload.getTile(monSpawnPos)->hasMonster() &&
+                !splitReload.getTile(monSpawnPos)->hasNpc() &&
+                splitReload.getTile(monSpawnPos)->getSpawn()->isMonsterOnly(),
+            "Monster spawn must remain Monster-only with CaveRat");
+    require(splitReload.getTile(npcSpawnPos)->hasNpc() &&
+                !splitReload.getTile(npcSpawnPos)->hasMonster() &&
+                splitReload.getTile(npcSpawnPos)->getSpawn()->isNpcOnly(),
+            "NPC spawn must remain NPC-only with TownGuide");
+    require(splitReload.getTile(emptySpawnPos)->hasMonster() &&
+                splitReload.getTile(emptySpawnPos)->hasNpc() &&
+                splitReload.getTile(emptySpawnPos)->getMonster()->name == "DualRat" &&
+                splitReload.getTile(emptySpawnPos)->getNpc()->name == "DualNpc",
+            "P0-09: Dual tile must preserve both Monster and NPC across split save/load");
   }
 
   // S3 regression: V5 + Unified with stray npc_file must write ExtSpawnFile
@@ -202,8 +226,10 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     fs::create_directories(uniDir);
     ChunkedMap v5Unified;
     v5Unified.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
-    v5Unified.setFormatProfile({static_cast<uint32_t>(OtbmVersion::V5),
-                                SpawnStorageMode::Unified, ""});
+    v5Unified.setFormatProfile(MapFormatProfile{
+        .otbm_version = OtbmVersion::V5,
+        .spawn_mode = SpawnStorageMode::Unified,
+        .zone_system_id = ""});
     v5Unified.setSpawnFile("uni-spawn.xml");
     v5Unified.setNpcFile("stray-npc.xml");
     const Position p{10, 10, 7};
@@ -274,7 +300,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     tAlt->setCreature(std::move(mAlt));
 
     auto mZero = std::make_unique<Creature>("Rat", 60, 2, false);
-    require(mZero->weight == 0, "Default Creature::weight must match Redux (0)");
+    require(!mZero->weight.has_value(),
+            "Default Creature::weight must be unset (std::nullopt)");
     mZero->setPosition(pZeroWeight);
     tZero->setCreature(std::move(mZero));
 
@@ -339,7 +366,7 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
                 !w4Reload.getTile(pAlt)->hasCreature(),
             "W4 TileSnapshot redo must re-remove creature");
 
-    // Invalid direction (> 3) in XML must default to South (2).
+    // Invalid direction (> 3) in XML must default to North (0) per P1-13.
     const fs::path badDirXml = w4Dir / "bad-dir.xml";
     {
       std::ofstream out(badDirXml, std::ios::binary | std::ios::trunc);
@@ -351,11 +378,11 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     require(SpawnXmlReader::read(badDirXml, dirMap, SpawnKindFilter::MonstersOnly).success,
             "W4 bad-dir XML read failed");
     const Creature *badDirC = dirMap.getTile({10, 10, 7})->getCreature();
-    require(badDirC && badDirC->direction == 2,
-            "Invalid creature direction in XML must default to South (2)");
+    require(badDirC && badDirC->direction == 0,
+            "Invalid creature direction in XML must default to North (0) per P1-13");
 
-    // B4 regression: unified <spawns> save must omit non-standard <alternative>
-    // tags AND emit an explicit warning when non-empty creature->alternatives are skipped.
+    // P0-09 regression: unified <spawns> save must omit non-standard <alternative>
+    // tags AND emit sibling <monster> entries for creature->alternatives cleanly.
     std::vector<std::string> uniWarnings;
     const fs::path uniAltXml = w4Dir / "b4-unified-alt-warning.xml";
     require(SpawnXmlWriter::write(uniAltXml, w4Map, SpawnKindFilter::All,
@@ -364,8 +391,10 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     const std::string uniAltText = readFileText(uniAltXml);
     require(uniAltText.find("<alternative") == std::string::npos,
             "Unified <spawns> XML must NOT emit non-standard <alternative> tags");
-    require(!uniWarnings.empty(),
-            "Unified <spawns> save must emit a warning when skipping creature->alternatives");
+    require(uniAltText.find("name=\"Orc\"") != std::string::npos &&
+                uniAltText.find("spawntime=\"180\"") != std::string::npos &&
+                uniAltText.find("direction=\"3\"") != std::string::npos,
+            "P0-09: Unified <spawns> save must emit sibling <monster> nodes for creature->alternatives");
   }
 }
 

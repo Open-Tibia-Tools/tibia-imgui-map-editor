@@ -107,8 +107,10 @@ void testThirdRectZoneSystemProof(const fs::path &root,
 
   ChunkedMap map;
   map.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V3), 3, 57);
-  map.setFormatProfile({static_cast<uint32_t>(OtbmVersion::V3),
-                        SpawnStorageMode::Unified, std::string(kRectSystemId)});
+  map.setFormatProfile(MapFormatProfile{
+      .otbm_version = OtbmVersion::V3,
+      .spawn_mode = SpawnStorageMode::Unified,
+      .zone_system_id = std::string(kRectSystemId)});
   auto rect_store = std::make_unique<MockRectZoneStore>();
   auto *rs = rect_store.get();
   map.setZoneStore(std::move(rect_store));
@@ -127,7 +129,7 @@ void testThirdRectZoneSystemProof(const fs::path &root,
 
   // Save + auto-detect + round-trip via custom codec & sidecar
   const fs::path map_path = dir / "arena.otbm";
-  MapSavingService saver(nullptr, nullptr, &codecs);
+  MapSavingService saver(nullptr, &codecs);
   require(saver.save(map_path, map).success, "MockRect save failed");
   require(fs::exists(dir / "arena-rectzones.txt"),
           "MockRect sidecar was not written");
@@ -201,7 +203,7 @@ void testConditionalRealMapsSmoke() {
     require(hdr.success, "Testy 15.25 readHeader failed");
     const auto profile =
         MapFormatDetector::probeFileHeaderAndSidecars(otbm5, hdr, codecs, warnings);
-    require(profile.otbm_version == static_cast<uint32_t>(OtbmVersion::V5) &&
+    require(profile.otbm_version == OtbmVersion::V5 &&
                 profile.usesSplitSpawns() &&
                 profile.zone_system_id == ZoneSystems::kCanary,
             "Testy 15.25 probe must detect V5 + Split + canary");

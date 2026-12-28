@@ -3,7 +3,10 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
 #include "Domain/Creature.h"
+#include "Domain/FluidColorMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
@@ -49,46 +52,32 @@ void testPositionParser() {
   using Utils::parsePositionString;
   const Position expected{100, 200, 7};
 
-  require(parsePositionString("{x = 100, y = 200, z = 7}") == expected,
-          "Lua table");
-  require(parsePositionString("{z=7, y=200, x=100}") == expected,
-          "Lua reordered");
-  require(parsePositionString(R"({"x": 100, "y": 200, "z": 7})") == expected,
-          "JSON");
+  require(parsePositionString("{x = 100, y = 200, z = 7}") == expected, "Lua table");
+  require(parsePositionString("{z=7, y=200, x=100}") == expected, "Lua reordered");
+  require(parsePositionString(R"({"x": 100, "y": 200, "z": 7})") == expected, "JSON");
   require(parsePositionString("100, 200, 7") == expected, "CSV");
   require(parsePositionString("100;200;7") == expected, "Semicolon");
   require(parsePositionString("100/200/7") == expected, "Slash");
   require(parsePositionString("(100, 200, 7)") == expected, "Parens tuple");
   require(parsePositionString("[100, 200, 7]") == expected, "Brackets tuple");
-  require(parsePositionString("Position(100, 200, 7)") == expected,
-          "Position()");
-  require(parsePositionString("position(100,200,7)") == expected,
-          "lowercase position()");
+  require(parsePositionString("Position(100, 200, 7)") == expected, "Position()");
+  require(parsePositionString("position(100,200,7)") == expected, "lowercase position()");
   require(parsePositionString("100 200 7") == expected, "Space-separated");
-  require(parsePositionString(
-              "{fromPos = {x=100, y=200, z=7}, toPos = {x=120, y=220, z=7}}") ==
-              expected,
+  require(parsePositionString("{fromPos = {x=100, y=200, z=7}, toPos = {x=120, y=220, z=7}}") == expected,
           "Keyed Lua range table");
-  require(parsePositionString("{{100, 200, 7}, {120, 220, 7}}") == expected,
-          "Positional range table");
-  require(parsePositionString("100, 200, 7 - 120, 220, 7") == expected,
-          "Dash range");
+  require(parsePositionString("{{100, 200, 7}, {120, 220, 7}}") == expected, "Positional range table");
+  require(parsePositionString("100, 200, 7 - 120, 220, 7") == expected, "Dash range");
 
   require(!parsePositionString("").has_value(), "empty");
   require(!parsePositionString("-1, 200, 7").has_value(), "negative x");
   require(!parsePositionString("100, 200, 16").has_value(), "z > 15");
   require(!parsePositionString("100, 200").has_value(), "only 2 numbers");
   require(!parsePositionString("100, 200, 7, 8").has_value(), "4 numbers");
-  require(!parsePositionString("100 200 7 garbage").has_value(),
-          "trailing garbage");
-  require(!parsePositionString("max_x = 100, y = 200, z = 7").has_value(),
-          "ident prefix");
-  require(!parsePositionString("100, 200, 7",
-                               {.max_width = 100, .max_height = 300})
-               .has_value(),
+  require(!parsePositionString("100 200 7 garbage").has_value(), "trailing garbage");
+  require(!parsePositionString("max_x = 100, y = 200, z = 7").has_value(), "ident prefix");
+  require(!parsePositionString("100, 200, 7", {.max_width = 100, .max_height = 300}).has_value(),
           "x == max_width OOB");
-  require(parsePositionString("99, 200, 7",
-                              {.max_width = 100, .max_height = 300}) ==
+  require(parsePositionString("99, 200, 7", {.max_width = 100, .max_height = 300}) ==
               Position{99, 200, 7},
           "x < max_width in bounds");
 }
@@ -237,7 +226,7 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
   // Depot + Container coexist
   auto depot = cat.makeItem(300);
   const auto d_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *depot, wild_tile, &cat.store, map.getVersion());
+      *depot, wild_tile, &cat.store, map);
   require(d_caps.is_depot && d_caps.is_container &&
               d_caps.container_volume == 30u &&
               PropertyCapabilityResolver::resolveModalDisplayTitle(d_caps) ==
@@ -246,19 +235,19 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
 
   // Charges precedence 65500 / 250 / 100 + splash excludes stackable
   require(PropertyCapabilityResolver::resolveItemCapabilities(
-              *cat.makeItem(200), wild_tile, &cat.store, map.getVersion())
+              *cat.makeItem(200), wild_tile, &cat.store, map)
                   .max_count_or_charges == 100u,
           "stackable max 100");
   require(PropertyCapabilityResolver::resolveItemCapabilities(
-              *cat.makeItem(201), wild_tile, &cat.store, map.getVersion())
+              *cat.makeItem(201), wild_tile, &cat.store, map)
                   .max_count_or_charges == 250u,
           "ClientCharges max 250");
   require(PropertyCapabilityResolver::resolveItemCapabilities(
-              *cat.makeItem(202), wild_tile, &cat.store, map.getVersion())
+              *cat.makeItem(202), wild_tile, &cat.store, map)
                   .max_count_or_charges == 65500u,
           "extra_chargeable max 65500");
   const auto s_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *cat.makeItem(203), wild_tile, &cat.store, map.getVersion());
+      *cat.makeItem(203), wild_tile, &cat.store, map);
   require(s_caps.is_splash && !s_caps.is_stackable &&
               PropertyCapabilityResolver::resolveModalDisplayTitle(s_caps) ==
                   "Splash Properties",
@@ -266,21 +255,21 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
 
   // Rotate-to variants cycle (900 -> 901 -> 902 -> 900) and self-cycle exclusion
   require(PropertyCapabilityResolver::resolveItemCapabilities(
-              *cat.makeItem(900), wild_tile, &cat.store, map.getVersion())
+              *cat.makeItem(900), wild_tile, &cat.store, map)
                   .rotate_variants == std::vector<uint16_t>({900u, 901u, 902u}),
           "rotate_variants must collect full rotateTo cycle");
   require(PropertyCapabilityResolver::resolveItemCapabilities(
-              *cat.makeItem(910), wild_tile, &cat.store, map.getVersion())
+              *cat.makeItem(910), wild_tile, &cat.store, map)
                   .rotate_variants.empty(),
           "1-item self-rotate must not populate rotate_variants");
   require(PropertyCapabilityResolver::resolveItemCapabilities(
-              *cat.makeItem(34082), wild_tile, &cat.store, map.getVersion())
+              *cat.makeItem(34082), wild_tile, &cat.store, map)
                   .rotate_variants.empty(),
           "non-rotatable item must have empty rotate_variants");
 
   // WriteOnce capability flag
   const auto scroll_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *cat.makeItem(401), wild_tile, &cat.store, map.getVersion());
+      *cat.makeItem(401), wild_tile, &cat.store, map);
   require(scroll_caps.writable_once && !scroll_caps.can_write_text &&
               scroll_caps.can_read_text && scroll_caps.shows_text_section,
           "WriteOnce capability flag must resolve cleanly");
@@ -306,7 +295,7 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
 
   const auto checkDoor = [&](uint16_t sid, const Tile *t) {
     return PropertyCapabilityResolver::resolveItemCapabilities(
-        *cat.makeItem(sid), t, &cat.store, map.getVersion(), &brushes);
+        *cat.makeItem(sid), t, &cat.store, map, &brushes);
   };
   require(checkDoor(800, house_tile).door_id_editable &&
               !checkDoor(800, wild_tile).door_id_editable,
@@ -321,39 +310,47 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
               !checkDoor(804, house_tile).door_id_editable,
           "HatchWindow excluded from real door");
 
-  // OTBM/OTB version gates for Tier and Podium (including 15.25 Protobuf 4.4)
-  const ChunkedMap::MapVersion v4_360{toRawOtbmVersion(OtbmVersion::V4), 1340, 3, 60};
-  const ChunkedMap::MapVersion v4_359{toRawOtbmVersion(OtbmVersion::V4), 1280, 3, 59};
-  const ChunkedMap::MapVersion v5_360{toRawOtbmVersion(OtbmVersion::V5), 1400, 3, 60};
-  const ChunkedMap::MapVersion v4_proto{toRawOtbmVersion(OtbmVersion::V4), 1525, 4, 4};
-  const ChunkedMap::MapVersion v5_proto{toRawOtbmVersion(OtbmVersion::V5), 1525, 4, 4};
+  // FormatRules gates for Tier and Podium (TFS OTB 3.60 vs 3.59, Canary strict 9-attr)
+  const MapFormatProfile tfs_v4{.server_family = ServerFamily::Tfs,
+                                .otbm_version = OtbmVersion::V4,
+                                .fluid_mapping = FluidMapping::Tfs};
+  const MapFormatProfile can_v5{.server_family = ServerFamily::Canary,
+                                .otbm_version = OtbmVersion::V5,
+                                .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+                                .fluid_mapping = FluidMapping::Canary};
+  const auto r_tfs_360 = resolveFormatRules(tfs_v4, nullptr, 3, 60);
+  const auto r_tfs_359 = resolveFormatRules(tfs_v4, nullptr, 3, 59);
+  const auto r_can_v5 = resolveFormatRules(can_v5, nullptr, 4, 4);
 
   auto sword = cat.makeItem(700);
   auto soulcutter = cat.makeItem(34082);
   auto podium = cat.makeItem(600);
-  require(PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, v4_360).supports_tier &&
-              !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, v4_359).supports_tier &&
-              !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, v5_360).supports_tier,
-          "OTBM/OTB tier gates");
-  const auto sc_v4 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *soulcutter, wild_tile, &cat.store, v4_proto);
+  require(PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_tfs_360).supports_tier &&
+              !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_tfs_359).supports_tier &&
+              !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_can_v5).supports_tier,
+          "FormatRules tier gates");
+  const auto sc_tfs360 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *soulcutter, wild_tile, &cat.store, r_tfs_360);
   const auto sc_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *soulcutter, wild_tile, &cat.store, v5_proto);
-  require(sc_v4.classification == 4u && sc_v4.supports_tier && !sc_v4.tier_omitted_by_format &&
+      *soulcutter, wild_tile, &cat.store, r_can_v5);
+  require(sc_tfs360.classification == 4u && sc_tfs360.supports_tier && !sc_tfs360.tier_omitted_by_format &&
               sc_v5.classification == 4u && !sc_v5.supports_tier && sc_v5.tier_omitted_by_format,
-          "Protobuf 4.4 OTBM v4 enables Forge Tier while OTBM v5 hides it");
+          "TFS 3.60 enables Forge Tier while Canary strict 9-attr hides it");
 
-  const auto pod_v4 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *podium, wild_tile, &cat.store, v4_proto);
+  const auto pod_tfs360 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, r_tfs_360);
   const auto pod_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *podium, wild_tile, &cat.store, v5_proto);
-  require(pod_v4.is_podium && !pod_v4.podium_omitted_by_format &&
-              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v4) == "Podium Properties" &&
+      *podium, wild_tile, &cat.store, r_can_v5);
+  require(pod_tfs360.is_podium && !pod_tfs360.podium_omitted_by_format &&
+              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_tfs360) == "Podium Properties" &&
               !pod_v5.is_podium && pod_v5.podium_omitted_by_format &&
+              !pod_v5.podium_omitted_reason.empty() &&
+              pod_v5.default_podium_direction == 2u &&
+              pod_v5.fluid_mapping == FluidMapping::Canary &&
               PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v5) == "Item Properties",
-          "OTBM V5 podium omission hides podium completely");
+          "Canary OTBM V5 podium omission hides podium with explanation and keeps Canary fluid mapping");
 
-  // OTBM v5 edit planning silently ignores omitted podium/tier while preserving AID
+  // Canary OTBM v5 edit planning silently ignores omitted podium/tier while preserving AID
   const auto pod_v5_plan = PropertyPlanner::planItemEditForItem(
       *podium, pod_v5, {.action_id = 3333, .podium = PodiumData{.look_type = 134}});
   require(pod_v5_plan.has_changes && !pod_v5_plan.update_podium &&
@@ -364,6 +361,29 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
   require(tier_v5_plan.has_changes && !tier_v5_plan.update_tier &&
               tier_v5_plan.action_id == 4444u,
           "OTBM v5 weapon edit must ignore tier and apply AID cleanly");
+
+  ClientVersion tfs860;
+  tfs860.setVersion(860);
+  tfs860.setDataSource(ItemDataSource::OTB);
+  const MapFormatProfile tfs_prof{.server_family = ServerFamily::Tfs,
+                                  .otbm_version = OtbmVersion::V3,
+                                  .fluid_mapping = FluidMapping::Tfs};
+  const auto pod_tfs860 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, resolveFormatRules(tfs_prof, &tfs860, 3, 20));
+  require(!pod_tfs860.is_podium && pod_tfs860.podium_omitted_by_format &&
+              !pod_tfs860.podium_omitted_reason.empty() &&
+              pod_tfs860.default_podium_direction == 0u &&
+              pod_tfs860.fluid_mapping == FluidMapping::Tfs,
+          "TFS < 1097 disables podium with explanation and uses North/Tfs fluid mapping");
+
+  ChunkedMap canary_map;
+  canary_map.createNew(32, 32, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  canary_map.setFormatProfile(can_v5);
+  const auto pod_from_map = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, canary_map);
+  require(!pod_from_map.is_podium && pod_from_map.podium_omitted_by_format &&
+              pod_from_map.default_podium_direction == 2u,
+          "ChunkedMap overload resolves EffectiveFormatRules from map profile");
 }
 
 void testItemPlannerApplierAndEntityInvariants(
@@ -378,20 +398,14 @@ void testItemPlannerApplierAndEntityInvariants(
   Tile *tile = map.getOrCreateTile(pos);
   tile->setGround(cat.makeItem(100));
 
-  // Charges sync, V4 mirrored generic key cleanup, no-op skip, charges=0 -> subtype=1
+  // Charges sync, no-op skip, charges=0 -> subtype=1
   auto rune = cat.makeItem(201);
-  for (std::string_view k : {"aid", "uid", "tier", "charges"}) {
-    rune->setGenericAttribute(k, int64_t{99999});
-  }
-  rune->setGenericAttribute("text", std::string("stale"));
-  rune->setGenericAttribute("desc", std::string("stale"));
-  rune->setGenericAttribute("custom_quest", int64_t{42});
   tile->addItem(std::move(rune));
 
   const PropertyTarget rune_tgt{PropertyTargetKind::Item, pos,
                                 tile->getItem(0)->getInstanceId(), {}};
   const auto rune_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *tile->getItem(0), tile, &cat.store, map.getVersion());
+      *tile->getItem(0), tile, &cat.store, map);
 
   const auto p15 = PropertyPlanner::planItemEdit(
       map, rune_tgt, rune_caps, {.action_id = 150, .charges = 15});
@@ -401,15 +415,8 @@ void testItemPlannerApplierAndEntityInvariants(
           "applyItemEdit notifies mutated tiles");
   const Item *live_rune = tile->getItem(0);
   require(live_rune->getActionId() == 150u && live_rune->getCharges() == 15u &&
-              live_rune->getSubtype() == 15u &&
-              !live_rune->hasGenericAttribute("aid") &&
-              !live_rune->hasGenericAttribute("uid") &&
-              !live_rune->hasGenericAttribute("text") &&
-              !live_rune->hasGenericAttribute("desc") &&
-              !live_rune->hasGenericAttribute("tier") &&
-              !live_rune->hasGenericAttribute("charges") &&
-              live_rune->hasGenericAttribute("custom_quest"),
-          "charges=15 sync & V4 mirrored key cleanup");
+              live_rune->getSubtype() == 15u,
+          "charges=15 sync failed");
 
   const size_t h_before = doc.getHistoryManager().entryCount();
   const auto noop = PropertyPlanner::planItemEdit(
@@ -431,7 +438,7 @@ void testItemPlannerApplierAndEntityInvariants(
   const PropertyTarget chair_tgt{PropertyTargetKind::Item, pos,
                                  tile->getItem(1)->getInstanceId(), {}};
   const auto chair_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *tile->getItem(1), tile, &cat.store, map.getVersion());
+      *tile->getItem(1), tile, &cat.store, map);
   ItemPropertyEdit rot_edit = PropertyPlanner::readItemProperties(*tile->getItem(1));
   require(rot_edit.server_id == 900u, "readItemProperties must capture server_id");
   rot_edit.server_id = 700u;
@@ -485,7 +492,7 @@ void testItemPlannerApplierAndEntityInvariants(
 
   const Item *plain = tile->getItem(2);
   const auto plain_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *plain, tile, &cat.store, map.getVersion());
+      *plain, tile, &cat.store, map);
   require(!plain->hasExtendedAttributes() &&
               PropertyPlanner::findItemByInstanceId(map, pos, 999999ULL) == nullptr &&
               !plain->hasExtendedAttributes(),
@@ -498,28 +505,40 @@ void testItemPlannerApplierAndEntityInvariants(
           "Rejected non-applicable edits must not allocate ExtendedAttributes");
 
   const Item *tp = tile->getItem(3);
+  const auto tp_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *tp, tile, &cat.store, map);
   require(PropertyApplier::applyItemEdit(
-              doc, doc,
-              PropertyPlanner::planItemEdit(
-                  map, {PropertyTargetKind::Item, pos, tp->getInstanceId()},
-                  PropertyCapabilityResolver::resolveItemCapabilities(
-                      *tp, tile, &cat.store, map.getVersion()),
-                  {.action_id = 4001}))
-                  .applied &&
+              doc, doc, PropertyPlanner::planItemEdit(
+                            map, {PropertyTargetKind::Item, pos, tp->getInstanceId()},
+                            tp_caps, {.action_id = 4001})).applied &&
               tp->getTeleportDestination() == nullptr,
           "Editing AID on unset teleport must not materialize (0,0,0)");
 
   const Item *pod = tile->getItem(4);
+  const auto pod_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *pod, tile, &cat.store, map);
+  const PropertyTarget pod_tgt{PropertyTargetKind::Item, pos, pod->getInstanceId()};
   require(PropertyApplier::applyItemEdit(
-              doc, doc,
-              PropertyPlanner::planItemEdit(
-                  map, {PropertyTargetKind::Item, pos, pod->getInstanceId()},
-                  PropertyCapabilityResolver::resolveItemCapabilities(
-                      *pod, tile, &cat.store, map.getVersion()),
-                  {.action_id = 3001}))
-                  .applied &&
+              doc, doc, PropertyPlanner::planItemEdit(
+                            map, pod_tgt, pod_caps, {.action_id = 3001})).applied &&
               !pod->hasPodiumOutfit(),
           "Editing AID on fresh podium must not materialize PodiumData");
+
+  // PodiumData round-trips through clampPodiumData, plan, apply & undo/redo
+  const PodiumData ex_pod{.direction = 2u, .show_platform = true, .show_outfit = true,
+                          .show_mount = true, .look_type = 128u, .look_mount = 368u};
+  require(PropertyApplier::applyItemEdit(
+              doc, doc, PropertyPlanner::planItemEdit(
+                            map, pod_tgt, pod_caps, {.action_id = 3001, .podium = ex_pod}))
+                  .applied &&
+              pod->getPodiumData() != nullptr &&
+              pod->getPodiumData()->look_type == 128u &&
+              pod->getPodiumData()->look_mount == 368u &&
+              PropertyPlanner::readItemProperties(*pod).podium.has_value() &&
+              PropertyPlanner::readItemProperties(*pod).podium->look_type == 128u &&
+              !doc.undo().empty() && !tile->getItem(4)->hasPodiumOutfit() &&
+              !doc.redo().empty() && tile->getItem(4)->getPodiumData()->look_type == 128u,
+          "Podium outfit/mount must survive readItemProperties/plan/apply and undo/redo");
 
   // Lossless >4096B text, readable-only sign, and clearing preexisting text
   const std::string huge_text = std::string(4300, 'T') + "\nEnd";
@@ -529,7 +548,7 @@ void testItemPlannerApplierAndEntityInvariants(
               PropertyPlanner::planItemEdit(
                   map, {PropertyTargetKind::Item, pos, book->getInstanceId()},
                   PropertyCapabilityResolver::resolveItemCapabilities(
-                      *book, tile, &cat.store, map.getVersion()),
+                      *book, tile, &cat.store, map),
                   {.text = huge_text}))
                   .applied &&
               book->getText() == huge_text && !doc.undo().empty() &&
@@ -539,7 +558,7 @@ void testItemPlannerApplierAndEntityInvariants(
 
   const Item *sign = tile->getItem(6);
   const auto sign_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *sign, tile, &cat.store, map.getVersion());
+      *sign, tile, &cat.store, map);
   require(sign_caps.shows_text_section &&
               PropertyApplier::applyItemEdit(
                   doc, doc,
@@ -551,7 +570,7 @@ void testItemPlannerApplierAndEntityInvariants(
 
   const Item *pre_item = tile->getItem(7);
   const auto pre_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *pre_item, tile, &cat.store, map.getVersion());
+      *pre_item, tile, &cat.store, map);
   require(pre_caps.shows_text_section &&
               PropertyApplier::applyItemEdit(
                   doc, doc,
@@ -560,57 +579,13 @@ void testItemPlannerApplierAndEntityInvariants(
                       pre_caps, {.text = ""}))
                   .applied &&
               !PropertyCapabilityResolver::resolveItemCapabilities(
-                   *tile->getItem(7), tile, &cat.store, map.getVersion())
+                   *tile->getItem(7), tile, &cat.store, map)
                    .shows_text_section,
           "Clearing preexisting text must downgrade shows_text_section");
 }
 
-void testMapPropertyService() {
-  ChunkedMap otbm_map;
-  otbm_map.createNew(256, 256, 1340);
-  otbm_map.setDescriptions({"Primary desc", "Saved with RME", "Extra line"});
-  otbm_map.setHouseFile("old-house.xml");
-  require(otbm_map.getFilename().empty() &&
-              MapPropertyService::isSupported(otbm_map),
-          "unsaved new OTBM map must be supported");
-
-  MockDocumentSession doc(otbm_map);
-  const auto cur = MapPropertyService::readMapProperties(otbm_map);
-  const auto noop = MapPropertyService::planMapProperties(otbm_map, cur);
-  require(noop.supported && !noop.has_changes &&
-              !MapPropertyService::applyMapProperties(doc, doc, noop) &&
-              !doc.isModified() && doc.getHistoryManager().entryCount() == 0u,
-          "no-op map properties skips dirty & history");
-
-  MapPropertyEdit next = cur;
-  next.description = "Updated primary";
-  next.house_file = "world-house.xml";
-  next.waypoint_file = "world-waypoints.xml";
-  const auto plan = MapPropertyService::planMapProperties(otbm_map, next);
-  require(MapPropertyService::applyMapProperties(doc, doc, plan) &&
-              doc.isModified() && doc.getHistoryManager().entryCount() == 1u &&
-              otbm_map.getDescriptions() ==
-                  std::vector<std::string>(
-                      {"Updated primary", "Saved with RME", "Extra line"}) &&
-              otbm_map.getHouseFile() == "world-house.xml",
-          "applyMapProperties preserves descriptions_[1..N] & marks modified");
-  require(!doc.undo().empty() && otbm_map.getDescriptions()[0] == "Primary desc" &&
-              !doc.redo().empty() &&
-              otbm_map.getDescriptions()[0] == "Updated primary",
-          "MapPropertiesDelta undo/redo");
-
-  ChunkedMap sec_map;
-  sec_map.createNew(64, 64, 760);
-  auto profile = sec_map.getFormatProfile();
-  profile.container_format = MapContainerFormat::Sec;
-  sec_map.setFormatProfile(profile);
-  require(!MapPropertyService::isSupported(sec_map) &&
-              !MapPropertyService::planMapProperties(sec_map, next).supported,
-          "SEC map rejected cleanly");
-}
-
 } // namespace
-
+#include "Tests/PropertiesServiceExtraCases.h"
 int main() {
   try {
     PropertyServiceCatalog catalog;
@@ -618,7 +593,7 @@ int main() {
     testTargetResolver(catalog);
     testCapabilityResolver(catalog);
     testItemPlannerApplierAndEntityInvariants(catalog);
-    testMapPropertyService();
+    PropertiesServiceExtraCases::runAll(catalog);
     std::cout << "PropertiesServiceTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

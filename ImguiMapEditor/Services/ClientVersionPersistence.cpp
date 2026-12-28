@@ -70,15 +70,18 @@ std::vector<uint32_t> parseOtbmVersions(const toml::table &tbl,
   if (!arr) return result;
 
   result.reserve(arr->size());
+  constexpr int64_t kMaxDisplayOtbm =
+      static_cast<int64_t>(Domain::kOtbmVersionMax + 1u);
   for (const auto &elem : *arr) {
     const auto raw = elem.value<int64_t>();
     if (!raw.has_value()) continue;
-    // TOML stores 1-based OTBM versions [1..5]; internal Domain/IO uses 0-based [0..4]
-    if (*raw >= 1 && *raw <= 5) {
+    // TOML stores 1-based OTBM versions [1..kOtbmVersionMax+1];
+    // internal Domain/IO uses 0-based [0..kOtbmVersionMax].
+    if (*raw >= 1 && *raw <= kMaxDisplayOtbm) {
       result.push_back(static_cast<uint32_t>(*raw - 1));
     } else {
-      spdlog::warn("Ignoring out-of-range otbmVersion {} for client '{}' (expected 1..5)",
-                   *raw, client_label);
+      spdlog::warn("Ignoring out-of-range otbmVersion {} for client '{}' (expected 1..{})",
+                   *raw, client_label, kMaxDisplayOtbm);
     }
   }
   return result;

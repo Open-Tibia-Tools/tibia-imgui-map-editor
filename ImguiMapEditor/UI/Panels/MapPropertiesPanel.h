@@ -1,28 +1,78 @@
 #pragma once
 
+#include "Domain/ClientVersion.h"
+#include "Domain/FluidColorMap.h"
+#include "Domain/FormatRules.h"
+#include "Domain/MapFormatProfile.h"
 #include "Services/Properties/MapPropertyService.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "UI/Widgets/MapFormatOptionsWidget.h"
+#include <optional>
 
 namespace MapEditor {
 namespace UI {
 
 /**
- * Pure DTO view rendering Map metadata (read-only) and editable OTBM map
- * description & sidecar file names. Holds zero raw ChunkedMap* pointers.
+ * Pure DTO view rendering Map metadata, Server Family, Zones, Compression,
+ * collapsible Advanced Format Options (reusing MapFormatOptionsWidget),
+ * sidecar files dimmed by EffectiveFormatRules, editable description, and
+ * lightweight fluid-subtype remap toggle. Holds zero raw ChunkedMap* pointers.
  */
 class MapPropertiesPanel {
 public:
-  static constexpr float LEFT_RATIO = 0.60f;
-  static constexpr float RIGHT_RATIO = 0.40f;
+  static constexpr float LEFT_RATIO = 0.56f;
+  static constexpr float RIGHT_RATIO = 0.44f;
+
+  struct SidecarAvailability {
+    bool house_enabled = true;
+    bool spawn_enabled = true;
+    bool monster_enabled = false;
+    bool npc_enabled = false;
+    bool zone_enabled = false;
+    bool waypoint_enabled = true;
+
+    [[nodiscard]] bool
+    operator==(const SidecarAvailability &) const noexcept = default;
+  };
+
+  struct RenderOptions {
+    const Domain::ClientVersion *client_version = nullptr;
+    std::optional<Domain::FluidMapping> detected_fluid_mapping = std::nullopt;
+    bool lock_workspace_intent = false;
+    bool id_space_changed = false;
+    bool fluid_mapping_changed = false;
+    bool *remap_fluid_subtypes = nullptr;
+  };
 
   struct RenderResult {
     bool changed = false;
+    bool format_changed = false;
     bool multiline_text_active = false;
   };
 
+  [[nodiscard]] static Domain::MapFormatProfile
+  buildProfileFromEdit(const Services::Properties::MapPropertyEdit &edit);
+
+  static void applyProfileToEdit(Services::Properties::MapPropertyEdit &edit,
+                                 const Domain::MapFormatProfile &profile,
+                                 uint32_t items_major, uint32_t items_minor);
+
+  static void
+  applyServerFamilySelection(Services::Properties::MapPropertyEdit &edit,
+                             Domain::ServerFamily family,
+                             const RenderOptions &options = {});
+
+  [[nodiscard]] static SidecarAvailability computeSidecarAvailability(
+      const Services::Properties::MapPropertyEdit &edit,
+      const Domain::ClientVersion *client_version = nullptr) noexcept;
+
   [[nodiscard]] RenderResult
   render(Services::Properties::MapPropertyEdit &edit,
-         const Services::Properties::MapMetadataSummary &metadata) const;
+         const Services::Properties::MapMetadataSummary &metadata,
+         const RenderOptions &options = {});
+
+private:
+  MapFormatOptionsWidget format_options_widget_{};
 };
 
 } // namespace UI

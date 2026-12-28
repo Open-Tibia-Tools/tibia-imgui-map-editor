@@ -1,11 +1,12 @@
 #include "OtbmFastReader.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "OtbmFastOpaqueParser.h"
 #include <cstdint>
 #include <cstring>
-#include <limits>
-#include <optional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,181 +16,6 @@ namespace {
 constexpr uint8_t kNodeStart = 0xFE;
 constexpr uint8_t kNodeEnd = 0xFF;
 constexpr int kMaxContainerDepth = 256;
-
-// OTBM AttributeMap wire types (RME Redux / TFS standard).
-enum class AttrMapType : uint8_t {
-  String = 1,
-  Integer = 2,
-  Float = 3,
-  Boolean = 4,
-  Double = 5,
-};
-
-bool parseAttributeMap(FastPayload &p, Domain::Item &item) {
-  uint16_t count = 0;
-  if (!p.readU16(count)) {
-    return false;
-  }
-  for (uint16_t i = 0; i < count; ++i) {
-    std::string key;
-    if (!p.readString(key)) {
-      return false;
-    }
-    uint8_t type = 0;
-    if (!p.readU8(type)) {
-      return false;
-    }
-    switch (static_cast<AttrMapType>(type)) {
-    case AttrMapType::String: {
-      std::string val;
-      if (!p.readLongString(val)) {
-        return false;
-      }
-      item.setGenericAttribute(key, val);
-      break;
-    }
-    case AttrMapType::Integer: {
-      uint32_t val = 0;
-      if (!p.readU32(val)) {
-        return false;
-      }
-      item.setGenericAttribute(
-          key, static_cast<int64_t>(static_cast<int32_t>(val)));
-      break;
-    }
-    case AttrMapType::Float: {
-      uint32_t val = 0;
-      if (!p.readU32(val)) {
-        return false;
-      }
-      float f = 0.0f;
-      std::memcpy(&f, &val, sizeof(f));
-      item.setGenericAttribute(key, f);
-      break;
-    }
-    case AttrMapType::Boolean: {
-      uint8_t val = 0;
-      if (!p.readU8(val)) {
-        return false;
-      }
-      item.setGenericAttribute(key, val != 0);
-      break;
-    }
-    case AttrMapType::Double: {
-      uint64_t val = 0;
-      if (!p.readU64(val)) {
-        return false;
-      }
-      double d = 0.0;
-      std::memcpy(&d, &val, sizeof(d));
-      item.setGenericAttribute(key, d);
-      break;
-    }
-    default:
-      return false;
-    }
-  }
-  return true;
-}
-
-void syncAttributeMapFields(Domain::Item &item,
-                            const Domain::ItemDefinitionStore *client_data,
-                            std::vector<std::string> &warnings) {
-  if (const auto *v = item.getGenericAttribute("serverId")) {
-    if (const auto *val = std::get_if<int64_t>(v)) {
-      if (*val > 0 &&
-          *val <= static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
-        const uint32_t new_id = static_cast<uint32_t>(*val);
-        item.setServerId(new_id);
-        const Domain::ItemType *t =
-            client_data ? client_data->getItemTypeByServerId(new_id) : nullptr;
-        item.setType(t);
-        item.setClientId(t ? t->client_id : 0u);
-      } else if (*val != 0) {
-        appendOtbmWarning(warnings,
-                          "AttributeMap 'serverId' out of uint32 range: " +
-                              std::to_string(*val));
-      }
-    }
-  }
-
-  auto applyBoundedInt = [&](const char *key, int64_t max_val,
-                             auto &&setter) {
-    if (const auto *v = item.getGenericAttribute(key)) {
-      if (const auto *val = std::get_if<int64_t>(v)) {
-        if (*val > 0 && *val <= max_val) {
-          setter(*val);
-        } else if (*val < 0 || *val > max_val) {
-          appendOtbmWarning(warnings,
-                            std::string("AttributeMap '") + key + "' value " +
-                                std::to_string(*val) + " out of range [0.." +
-                                std::to_string(max_val) +
-                                "] on item " +
-                                std::to_string(item.getServerId()) +
-                                "; preserving full value in generic_attributes");
-        }
-      }
-    }
-  };
-
-  applyBoundedInt("aid", 65535, [&](int64_t val) {
-    item.setActionId(static_cast<uint16_t>(val));
-  });
-  applyBoundedInt("uid", 65535, [&](int64_t val) {
-    item.setUniqueId(static_cast<uint16_t>(val));
-  });
-  applyBoundedInt("tier", 255, [&](int64_t val) {
-    item.setTier(static_cast<uint8_t>(val));
-  });
-  applyBoundedInt("charges", 65535, [&](int64_t val) {
-    const uint16_t c = static_cast<uint16_t>(val);
-    item.setCharges(c);
-    item.setSubtype(c);
-  });
-
-  if (const auto *v = item.getGenericAttribute("text")) {
-    if (const auto *val = std::get_if<std::string>(v)) {
-      item.setText(*val);
-    }
-  }
-  if (const auto *v = item.getGenericAttribute("desc")) {
-    if (const auto *val = std::get_if<std::string>(v)) {
-      item.setDescription(*val);
-    }
-  }
-}
-
-bool readPodiumOutfit(FastPayload &p, Domain::Item &item) {
-  uint8_t flags = 0, dir = 0, lHead = 0, lBody = 0, lLegs = 0, lFeet = 0;
-  uint8_t lAddon = 0, mHead = 0, mBody = 0, mLegs = 0, mFeet = 0;
-  uint16_t lookType = 0, lookMount = 0;
-  if (!p.readU8(flags) || !p.readU8(dir) || !p.readU16(lookType) ||
-      !p.readU8(lHead) || !p.readU8(lBody) || !p.readU8(lLegs) ||
-      !p.readU8(lFeet) || !p.readU8(lAddon) || !p.readU16(lookMount) ||
-      !p.readU8(mHead) || !p.readU8(mBody) || !p.readU8(mLegs) ||
-      !p.readU8(mFeet)) {
-    return false;
-  }
-  Domain::PodiumData podium{
-      .direction = dir,
-      .show_platform = (flags & (1u << 0)) != 0,
-      .show_outfit = (flags & (1u << 1)) != 0,
-      .show_mount = (flags & (1u << 2)) != 0,
-      .look_type = lookType,
-      .look_head = lHead,
-      .look_body = lBody,
-      .look_legs = lLegs,
-      .look_feet = lFeet,
-      .look_addon = lAddon,
-      .look_mount = lookMount,
-      .mount_head = mHead,
-      .mount_body = mBody,
-      .mount_legs = mLegs,
-      .mount_feet = mFeet,
-  };
-  item.setPodiumData(podium);
-  return true;
-}
 
 } // namespace
 
@@ -207,6 +33,11 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
   if (type) {
     item->setType(type);
     item->setClientId(type->client_id);
+    // Empty fluid containers / splashes default to LIQUID_NONE (0) when
+    // OTBM_ATTR_COUNT is absent (matching all 7 servers).
+    if (type->isFluidContainer() || type->isSplash()) {
+      item->setSubtype(Domain::LIQUID_NONE);
+    }
   }
 
   if (version == OtbmVersion::V1 && type != nullptr &&
@@ -221,17 +52,37 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
 }
 
 bool parseItemAttributes(FastPayload &p, Domain::Item &item,
-                         const Domain::ItemDefinitionStore *client_data,
+                         const Domain::ItemDefinitionStore * /*client_data*/,
+                         const Domain::EffectiveFormatRules &rules,
                          std::vector<std::string> &warnings) {
   uint8_t attr = 0;
   while (p.readU8(attr)) {
+    if (!rules.custom_native_attrs.empty()) {
+      const auto custom_status = OtbmItemAttrCodec::tryReadCustomNativeAttr(
+          p, attr, item, rules, warnings);
+      if (custom_status == OtbmItemAttrCodec::CustomAttrReadStatus::Consumed) {
+        continue;
+      }
+      if (custom_status == OtbmItemAttrCodec::CustomAttrReadStatus::Truncated) {
+        return false;
+      }
+    }
+
     switch (static_cast<OtbmAttribute>(attr)) {
     case OtbmAttribute::Count: {
       uint8_t count = 0;
       if (!p.readU8(count)) {
         return false;
       }
+      const Domain::ItemType *type = item.getType();
+      if (type && type->isStackable() && count == 0u) {
+        count = 1u;
+      }
       item.setSubtype(count);
+      if (type && !type->isStackable() && !type->isFluidContainer() &&
+          !type->isSplash() && type->hasCharges()) {
+        item.setCharges(count);
+      }
       break;
     }
     case OtbmAttribute::RuneCharges: {
@@ -239,9 +90,11 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       if (!p.readU8(count)) {
         return false;
       }
-      item.setSubtype(count);
       const Domain::ItemType *type = item.getType();
-      if (!type || !type->isStackable()) {
+      if (type && type->isStackable()) {
+        item.setSubtype(count == 0u ? uint8_t{1u} : count);
+      } else {
+        item.setSubtype(count);
         item.setCharges(count);
       }
       break;
@@ -251,8 +104,13 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       if (!p.readU16(charges)) {
         return false;
       }
-      item.setCharges(charges);
-      item.setSubtype(charges);
+      const Domain::ItemType *type = item.getType();
+      if (type && type->isStackable()) {
+        item.setSubtype(charges == 0u ? uint16_t{1u} : charges);
+      } else {
+        item.setCharges(charges);
+        item.setSubtype(charges);
+      }
       break;
     }
     case OtbmAttribute::ActionId: {
@@ -319,6 +177,24 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       break;
     }
     case OtbmAttribute::Tier: {
+      if (!rules.allowsItemAttr(Domain::ItemAttrMask::Tier)) {
+        constexpr size_t kTierPayloadBytes = sizeof(uint8_t);
+        if (p.remaining() < kTierPayloadBytes) {
+          appendOtbmWarning(warnings, "Truncated Tier attribute on item " +
+                                          std::to_string(item.getServerId()));
+          return false;
+        }
+        Domain::OpaqueTileAttribute oa;
+        oa.attributeId = attr;
+        oa.rawBytes.assign(p.data + p.pos, p.data + p.pos + kTierPayloadBytes);
+        p.pos += kTierPayloadBytes;
+        item.addOpaqueAttribute(std::move(oa));
+        appendOtbmWarning(
+            warnings, "Item attribute 41 (Tier) not enabled for target format on item " +
+                          std::to_string(item.getServerId()) +
+                          "; preserved opaque payload");
+        break;
+      }
       uint8_t tier = 0;
       if (!p.readU8(tier)) {
         return false;
@@ -327,7 +203,26 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       break;
     }
     case OtbmAttribute::PodiumOutfit: {
-      if (!readPodiumOutfit(p, item)) {
+      if (!rules.allowsItemAttr(Domain::ItemAttrMask::PodiumOutfit)) {
+        constexpr size_t kPodiumOutfitPayloadBytes = 15u;
+        if (p.remaining() < kPodiumOutfitPayloadBytes) {
+          appendOtbmWarning(warnings, "Truncated PodiumOutfit attribute on item " +
+                                          std::to_string(item.getServerId()));
+          return false;
+        }
+        Domain::OpaqueTileAttribute oa;
+        oa.attributeId = attr;
+        oa.rawBytes.assign(p.data + p.pos,
+                           p.data + p.pos + kPodiumOutfitPayloadBytes);
+        p.pos += kPodiumOutfitPayloadBytes;
+        item.addOpaqueAttribute(std::move(oa));
+        appendOtbmWarning(
+            warnings, "Item attribute 40 (PodiumOutfit) not enabled for target format on item " +
+                          std::to_string(item.getServerId()) +
+                          "; preserved opaque payload");
+        break;
+      }
+      if (!OtbmItemAttrCodec::readPodiumOutfitAttr40(p, item)) {
         appendOtbmWarning(warnings, "Truncated PodiumOutfit attribute on item " +
                                         std::to_string(item.getServerId()));
         return false;
@@ -357,15 +252,6 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       }
       break;
     }
-    case OtbmAttribute::AttributeMap: {
-      if (!parseAttributeMap(p, item)) {
-        appendOtbmWarning(warnings, "Failed to parse AttributeMap on item " +
-                                        std::to_string(item.getServerId()));
-        return false;
-      }
-      syncAttributeMapFields(item, client_data, warnings);
-      break;
-    }
     default: {
       Domain::OpaqueTileAttribute oa;
       oa.attributeId = attr;
@@ -391,6 +277,7 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
 bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             Domain::Item &parent_item, OtbmVersion otbm_ver,
                             const Domain::ItemDefinitionStore *client_data,
+                            const Domain::EffectiveFormatRules &rules,
                             std::vector<uint8_t> &scratch,
                             std::vector<std::string> &warnings, int depth) {
   while (cur < end && *cur == kNodeStart) {
@@ -422,7 +309,8 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
       return false;
     }
 
-    if (!parseItemAttributes(child, *child_item, client_data, warnings)) {
+    if (!parseItemAttributes(child, *child_item, client_data, rules,
+                             warnings)) {
       return false;
     }
 
@@ -440,7 +328,7 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
 
     if (cur < end && *cur == kNodeStart) {
       if (!parseContainerChildren(cur, end, *child_item, otbm_ver, client_data,
-                                  scratch, warnings, depth + 1)) {
+                                  rules, scratch, warnings, depth + 1)) {
         return false;
       }
     }

@@ -143,17 +143,27 @@ void BrushesPanel::renderToolButtons() {
 
 void BrushesPanel::renderBrushButtons() {
   std::array<char, 128> tip_buf{};
+  const bool splitSpawns = controller_ && controller_->mapUsesSplitSpawns();
+  size_t rendered = 0;
   for (size_t i = 0; i < kBuiltinToolDescriptors.size(); ++i) {
     const auto &desc = kBuiltinToolDescriptors[i];
-    if (i > 0) {
+    if (!isBuiltinToolVisible(controller_, desc.kind)) {
+      continue;
+    }
+    if (rendered > 0) {
       ImGui::SameLine();
     }
+    ++rendered;
     ImGui::PushID(static_cast<int>(i));
+    const char *base_tip =
+        (splitSpawns && desc.kind == BuiltinToolKind::Spawn)
+            ? "Place monster spawn points"
+            : desc.ribbon_tooltip;
     const char *tip_cstr =
         desc.hotkey_action
-            ? formatTooltipWithShortcut(tip_buf, desc.ribbon_tooltip, hotkeys_,
+            ? formatTooltipWithShortcut(tip_buf, base_tip, hotkeys_,
                                         desc.hotkey_action)
-            : desc.ribbon_tooltip;
+            : base_tip;
     const bool active = isRibbonBrushActive(controller_, desc.kind);
     Utils::RenderToggleButton(
         desc.ribbon_icon, active, tip_cstr,

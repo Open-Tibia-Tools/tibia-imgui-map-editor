@@ -40,6 +40,8 @@ struct TileStackSwapPlan {
   uint64_t instance_id_a = 0;
   uint64_t instance_id_b = 0;
   bool target_missing = false;
+  bool blocked_by_stack_tier = false;
+  std::string block_reason;
   bool has_changes = false;
 };
 
@@ -50,6 +52,8 @@ struct TileStackMovePlan {
   size_t target_index = 0;
   bool target_missing = false;
   bool blocked_by_ground = false;
+  bool blocked_by_stack_tier = false;
+  std::string block_reason;
   bool has_changes = false;
 };
 

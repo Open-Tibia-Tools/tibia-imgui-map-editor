@@ -63,6 +63,15 @@ PropertyApplyResult applyItemEdit(
           return false;
         }
         if (plan.update_server_id && plan.server_id != 0u) {
+          if (!plan.target.isNestedContainerItem()) {
+            const auto &stacked = tile->getItems();
+            for (size_t i = 0; i < stacked.size(); ++i) {
+              if (stacked[i].get() == item) {
+                (void)tile->repositionItemIfTierChanged(i);
+                break;
+              }
+            }
+          }
           refreshSelectionServerId(selection, *tile, item, plan.server_id);
         }
         return true;
@@ -78,8 +87,9 @@ PropertyApplyResult applyCreatureEdit(
     return {.applied = false, .target_missing = true};
   }
   Domain::Tile *tile = map.getTile(plan.target.pos);
-  Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
-  if (!tile || !creature || creature->getInstanceId() != plan.target.instance_id) {
+  Domain::Creature *creature =
+      tile ? tile->findCreatureByInstanceId(plan.target.instance_id) : nullptr;
+  if (!tile || !creature) {
     return {.applied = false, .target_missing = true};
   }
   if (!plan.has_changes) return {.applied = false, .target_missing = false};
@@ -89,6 +99,9 @@ PropertyApplyResult applyCreatureEdit(
       ActionType::Properties, [&] {
         creature->spawn_time = plan.spawn_time;
         creature->direction = plan.direction;
+        if (plan.update_weight) {
+          creature->weight = plan.weight;
+        }
         return true;
       });
 }
@@ -117,8 +130,9 @@ PropertyApplyResult applySpawnEdit(
   verified_deletes.reserve(plan.creature_deletes.size());
   for (const auto &del : plan.creature_deletes) {
     Domain::Tile *ctile = map.getTile(del.pos);
-    Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
-    if (!ctile || !creature || creature->getInstanceId() != del.instance_id) {
+    Domain::Creature *creature =
+        ctile ? ctile->findCreatureByInstanceId(del.instance_id) : nullptr;
+    if (!ctile || !creature) {
       continue;
     }
     const bool duplicate = std::ranges::any_of(
@@ -151,9 +165,9 @@ PropertyApplyResult applySpawnEdit(
       continue;
     }
     Domain::Tile *ctile = map.getTile(change.pos);
-    Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
-    if (!ctile || !creature ||
-        creature->getInstanceId() != change.instance_id) {
+    Domain::Creature *creature =
+        ctile ? ctile->findCreatureByInstanceId(change.instance_id) : nullptr;
+    if (!ctile || !creature) {
       continue;
     }
     const int32_t clamped_time = std::clamp(
@@ -202,6 +216,9 @@ PropertyApplyResult applySpawnEdit(
   if (apply_spawn) {
     spawn->radius = plan.radius;
     spawn->npc_radius = plan.npc_radius;
+    if (map.getFormatProfile().usesSplitSpawns() && plan.npc_radius != 0) {
+      spawn->kinds |= Domain::SpawnKind::Npc;
+    }
     if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
     tile->markDirty();
     addMutatedPos(plan.target.pos);
@@ -212,8 +229,8 @@ PropertyApplyResult applySpawnEdit(
     addMutatedPos(vc.pos);
   }
   for (const auto &vd : verified_deletes) {
-    vd.tile->setCreature(nullptr);
-    if (selection) {
+    (void)vd.tile->removeCreatureByInstanceId(vd.instance_id);
+    if (selection && !vd.tile->hasCreature()) {
       selection->removeEntity(EntityId{vd.pos, EntityType::Creature, 0});
     }
     vd.tile->markDirty();

@@ -18,15 +18,28 @@ enum class OtbmItemSlot : uint8_t {
 enum class OtbmTileItemAction : uint8_t {
   PlaceAsGround,
   InsertIntoTileItems,
+  ReplaceGround,
+  DropDuplicateGround,
 };
 
 /**
  * Decides how a deserialized OTBM item should be placed onto a tile.
  *
- * Ground-equivalent borders live directly in tile ground, prevents unrelated
- * child OTBM_ITEM nodes from overwriting existing ground or promoting
- * standalone void borders, and heals legacy duplicate (base + border) tiles.
- * Mirrors RME Redux `DecideOtbmTileItemPlacement`.
+ * Parity contracts (P1-13 / RME PR #1188):
+ * - First ground (`!tile_has_ground`) is ALWAYS placed in `tile.ground_` even
+ *   when `tile_has_items == true` or when the item is a standalone void/optional
+ *   ground-typed border (`border_base_ground_id == 0`, e.g. dark wooden floor
+ *   3140..3151, 7.60 earth optional 371..382), matching all reference servers.
+ * - Legacy equivalent-border healing (`base + border` or multiple equivalent
+ *   border children) replaces plain valid ground silently via `PlaceAsGround`
+ *   when `is_border` is true (via client flag or XML `is_registered_border`).
+ * - Any other 2nd ground item (`is_ground_tile && tile_has_ground`) NEVER enters
+ *   `tile.items_`:
+ *   - Canary (`last_ground_wins_always == true`): `ReplaceGround`.
+ *   - TFS (`last_ground_wins_always == false`): `DropDuplicateGround` on
+ *     `HOUSETILE`, after non-ground items (`tile_has_items`), or when existing
+ *     ground is invalid; otherwise `ReplaceGround` (consecutive grounds replace
+ *     even a complex `G1` while `tile == nullptr` on TFS).
  */
 [[nodiscard]] constexpr OtbmTileItemAction DecideOtbmTileItemPlacement(
     OtbmItemSlot slot,
@@ -38,32 +51,39 @@ enum class OtbmTileItemAction : uint8_t {
     uint16_t tile_ground_base_id,
     bool is_ground_tile,
     bool is_border,
-    uint16_t border_base_ground_id) noexcept {
-  if (slot == OtbmItemSlot::TileAttribute) {
-    return is_ground_tile ? OtbmTileItemAction::PlaceAsGround
-                          : OtbmTileItemAction::InsertIntoTileItems;
-  }
-
+    uint16_t border_base_ground_id,
+    bool last_ground_wins_always = false,
+    bool is_house_tile = false) noexcept {
   if (!is_ground_tile) {
     return OtbmTileItemAction::InsertIntoTileItems;
   }
 
-  if (!tile_has_ground && !tile_has_items) {
-    return (!is_border || border_base_ground_id != 0)
-               ? OtbmTileItemAction::PlaceAsGround
-               : OtbmTileItemAction::InsertIntoTileItems;
+  // First ground on the tile (allowed even if non-ground items were parsed first).
+  // Reference servers place ANY ground-typed item (including standalone
+  // ground-typed borders with border_base_ground_id == 0) into tile.ground_.
+  if (!tile_has_ground) {
+    return OtbmTileItemAction::PlaceAsGround;
   }
 
   // Heal legacy OTBM maps saved with base+border duplicates or multiple
   // equivalent-border children.
-  if (tile_has_ground && !tile_ground_is_complex && !tile_ground_is_invalid &&
-      is_border && border_base_ground_id != 0 &&
+  if (!tile_ground_is_complex && !tile_ground_is_invalid && is_border &&
+      border_base_ground_id != 0 &&
       (border_base_ground_id == tile_ground_id ||
        border_base_ground_id == tile_ground_base_id)) {
     return OtbmTileItemAction::PlaceAsGround;
   }
 
-  return OtbmTileItemAction::InsertIntoTileItems;
+  // Second ground on an already-grounded tile: NEVER insert into tile.items_.
+  // TFS servers overwrite even a complex G1 with a consecutive G2
+  // while tile == nullptr (no non-ground items yet and not a house tile).
+  if (last_ground_wins_always) {
+    return OtbmTileItemAction::ReplaceGround;
+  }
+  if (is_house_tile || tile_has_items || tile_ground_is_invalid) {
+    return OtbmTileItemAction::DropDuplicateGround;
+  }
+  return OtbmTileItemAction::ReplaceGround;
 }
 
 } // namespace MapEditor::IO

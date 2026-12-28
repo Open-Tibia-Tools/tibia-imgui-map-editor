@@ -148,6 +148,24 @@ void testBundledMenuBarToml() {
     require(edit_has_replace, "Edit menu must retain REPLACE_ITEMS.");
     require(search_has_replace_after_find,
             "Search menu must expose REPLACE_ITEMS right under FIND_ITEM.");
+    require(actions.contains("MAP_PARITY_VALIDATOR"),
+            "Map menu must expose MAP_PARITY_VALIDATOR.");
+    require(!actions.contains("SHOW_PARITY_WARNINGS"),
+            "Show menu must NOT expose removed SHOW_PARITY_WARNINGS.");
+
+    bool map_has_diagnostics_label = false;
+    for (const auto& menu : result.definition.menus) {
+        if (menu.name != "Map") continue;
+        for (const auto& item : menu.items) {
+            if (item.action == "MAP_PARITY_VALIDATOR") {
+                require(item.name == "Map Diagnostics...",
+                        "MAP_PARITY_VALIDATOR must be labeled 'Map Diagnostics...', got: " + item.name);
+                map_has_diagnostics_label = true;
+            }
+        }
+    }
+    require(map_has_diagnostics_label,
+            "Map menu must expose MAP_PARITY_VALIDATOR as 'Map Diagnostics...'.");
 }
 
 void testCyclicSubmenu() {

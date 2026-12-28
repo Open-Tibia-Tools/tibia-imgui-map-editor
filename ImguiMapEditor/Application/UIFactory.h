@@ -13,7 +13,6 @@ struct AppSettings;
 class HotkeyRegistry;
 class ConfigService;
 class ClientVersionRegistry;
-struct OtbmSettings;
 class RecentLocationsService;
 class TechnicalItemRegistry;
 class TilesetService;
@@ -45,7 +44,6 @@ struct UIFactoryContext {
   Services::ConfigService &config;
   Services::ClientVersionRegistry &version_registry;
   Services::RecentLocationsService &recent_locations;
-  Services::OtbmSettings &otbm_settings;
   AppLogic::MapTabManager &tab_manager;
   Core::ICanvasModeService &mode_coordinator;
   Core::INotificationSink &notification_sink;

@@ -544,13 +544,14 @@ bool BrushStrokeSession::endStroke(std::optional<bool> releaseEraseMode) {
                      ? executor_.eraseRecordedPositions(tiles)
                      : executor_.paintRecordedPositions(tiles, strokeFlags_.modifiers, false, endPos);
         });
-  } else if (const IBrush *brush = selection_.activeBrush();
+  } else if (IBrush *brush = selection_.activeBrush();
              brush && brush->getType() == BrushType::Spawn &&
              !strokeFlags_.eraseMode &&
              ((strokeFlags_.modifiers & Modifiers::Shift) != 0)) {
     if (!releaseEraseMode.value_or(strokeFlags_.eraseMode)) {
       (void)geometricDrag_.finishSpawnRect(
-          strokeFlags_.modifiers, map_, historyManager_, builtins_.spawn(),
+          strokeFlags_.modifiers, map_, historyManager_,
+          static_cast<SpawnBrush *>(brush),
           selection_.getBrushSettingsService(), selection_.getPreviewService(),
           executor_.createDrawContext(strokeFlags_.modifiers, false),
           [this](const auto &center) { paintedPositions_.insert(center); notifyTilesMutated({center}); },

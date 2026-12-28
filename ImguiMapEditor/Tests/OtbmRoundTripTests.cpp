@@ -1,10 +1,16 @@
 #include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Tile.h"
+#include "Domain/Zones/TfsZoneStore.h"
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
+#include "Services/ClientDataService.h"
+#include "Services/Map/MapSavingService.h"
+#include "Services/Properties/MapPropertyService.h"
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -255,6 +261,7 @@ void testParallelOverlappingTileAreaDeterminism() {
   }
 
   for (int run = 0; run < 10; ++run) {
+    // Default parity mode (P2-16): LastDuplicateTileWins across TileAreas & parallel workers
     const auto res = OtbmReader::read(mapPath, &store);
     require(res.success && res.map != nullptr,
             ("Parallel overlap read failed: " + res.error).c_str());
@@ -263,13 +270,13 @@ void testParallelOverlappingTileAreaDeterminism() {
     const auto *t_over = m.getTile(Position{50, 50, 7});
     require(t_over && t_over->getItemCount() == 1,
             "Overlapping tile (50,50,7) missing item");
-    require(t_over->getItem(0)->getActionId() == 1000 &&
-                t_over->getItem(0)->getText() == "Area-0",
-            "First-non-empty-wins mismatch on overlapping tile (50,50,7)");
+    require(t_over->getItem(0)->getActionId() == static_cast<uint16_t>(1000 + kAreas - 1) &&
+                t_over->getItem(0)->getText() == ("Area-" + std::to_string(kAreas - 1)),
+            "Last-duplicate-tile-wins mismatch on overlapping tile (50,50,7)");
 
     const auto *t_house = m.getTile(Position{52, 50, 7});
-    require(t_house && t_house->getHouseId() == 100u,
-            "First-non-empty-wins mismatch on overlapping HouseTile (52,50,7)");
+    require(t_house && t_house->getHouseId() == static_cast<uint32_t>(100 + kAreas - 1),
+            "Last-duplicate-tile-wins mismatch on overlapping HouseTile (52,50,7)");
 
     const auto *t_first = m.getTile(Position{53, 50, 7});
     require(t_first && t_first->getItemCount() == 1 &&
@@ -283,9 +290,9 @@ void testParallelOverlappingTileAreaDeterminism() {
 
     const auto *t_mid = m.getTile(Position{55, 50, 7});
     require(t_mid && t_mid->getItemCount() == 1 &&
-                t_mid->getItem(0)->getActionId() == 1010 &&
-                t_mid->getItem(0)->getText() == "MidEarly",
-            "Mid-stream cross-worker first-non-empty-wins mismatch at (55,50,7)");
+                t_mid->getItem(0)->getActionId() == 2020 &&
+                t_mid->getItem(0)->getText() == "MidLate",
+            "Mid-stream cross-worker last-tile-wins mismatch at (55,50,7)");
 
     // Verify shared house_id=500 tile list strictly preserves source-file order
     const auto *h500 = res.map->getHouse(500u);
@@ -301,6 +308,31 @@ void testParallelOverlappingTileAreaDeterminism() {
     require(m.getTile(Position{96, 96, 7}) != nullptr &&
                 m.getTile(Position{96 + 15, 96 + 12, 7}) != nullptr,
             "Skewed huge TileArea filler tiles missing");
+  }
+
+  // Also verify explicit first-non-empty-wins via OtbmReadOptions::rules
+  {
+    MapEditor::IO::OtbmReadOptions firstWinsOpts;
+    firstWinsOpts.client_data = &store;
+    auto rules = MapEditor::Domain::resolveFormatRules(MapEditor::Domain::MapFormatProfile{});
+    rules.stack_quirks &= ~MapEditor::Domain::StackOrderQuirks::LastDuplicateTileWins;
+    firstWinsOpts.rules = rules;
+
+    const auto res = OtbmReader::read(mapPath, firstWinsOpts);
+    require(res.success && res.map != nullptr, "First-wins parallel overlap read failed");
+    const auto *t_over = res.map->getTile(Position{50, 50, 7});
+    require(t_over && t_over->getItemCount() == 1 &&
+                t_over->getItem(0)->getActionId() == 1000 &&
+                t_over->getItem(0)->getText() == "Area-0",
+            "First-non-empty-wins mismatch on overlapping tile (50,50,7)");
+    const auto *t_house = res.map->getTile(Position{52, 50, 7});
+    require(t_house && t_house->getHouseId() == 100u,
+            "First-non-empty-wins mismatch on overlapping HouseTile (52,50,7)");
+    const auto *t_mid = res.map->getTile(Position{55, 50, 7});
+    require(t_mid && t_mid->getItemCount() == 1 &&
+                t_mid->getItem(0)->getActionId() == 1010 &&
+                t_mid->getItem(0)->getText() == "MidEarly",
+            "First-non-empty-wins mismatch at (55,50,7)");
   }
 
   // Verify boundary TileArea counts around the 16-area parallel threshold (0, 15, 16)
@@ -348,10 +380,317 @@ void testParallelOverlappingTileAreaDeterminism() {
     } else {
       const auto *t = res.map->getTile(Position{33, 33, 7});
       require(t && t->getItemCount() == 1 &&
-                  t->getItem(0)->getActionId() == 3000u,
-              "Boundary OTBM first-non-empty-wins mismatch");
+                  t->getItem(0)->getActionId() ==
+                      static_cast<uint16_t>(3000 + area_count - 1),
+              "Boundary OTBM last-duplicate-tile-wins mismatch");
     }
   }
+
+  fs::remove_all(tempDir, ec);
+}
+
+void testSaveConvertedCopyRoundTrip() {
+  using MapEditor::Domain::House;
+  using MapEditor::Domain::MapFormatProfile;
+  using MapEditor::Domain::OtbmVersion;
+  using MapEditor::Domain::ServerFamily;
+  using MapEditor::Domain::SpawnStorageMode;
+  using MapEditor::IO::OtbmConversionMode;
+  using MapEditor::Services::ClientDataService;
+  using MapEditor::Services::ConvertedCopyOptions;
+  using MapEditor::Services::MapSavingService;
+
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Canary) ==
+              OtbmConversionMode::ToClient,
+          "TFS -> Canary must convert ServerId -> ClientId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Srv,
+                                                  ServerFamily::Canary) ==
+              OtbmConversionMode::ToClient,
+          "SRV -> Canary must convert ServerId -> ClientId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Canary,
+                                                  ServerFamily::Tfs) ==
+              OtbmConversionMode::ToServer,
+          "Canary -> TFS must convert ClientId -> ServerId");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Canary,
+                                                  ServerFamily::Canary) ==
+              OtbmConversionMode::None,
+          "Canary -> Canary shares client ID space and must NOT run ID conversion");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Tfs) ==
+              OtbmConversionMode::None,
+          "TFS -> TFS must not run ID conversion");
+  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
+                                                  ServerFamily::Srv) ==
+              OtbmConversionMode::None,
+          "TFS -> SRV must not run ID conversion");
+
+  const fs::path tempDir =
+      fs::temp_directory_path() / "tme-save-converted-copy-test";
+  std::error_code ec;
+  fs::remove_all(tempDir, ec);
+  fs::create_directories(tempDir, ec);
+
+  ClientDataService client_data;
+  {
+    ItemType grass;
+    grass.server_id = 100;
+    grass.client_id = 3100;
+    grass.group = MapEditor::Domain::ItemGroup::Ground;
+    grass.name = "grass";
+
+    ItemType sign;
+    sign.server_id = 200;
+    sign.client_id = 3200;
+    sign.name = "sign";
+
+    ItemType vial;
+    vial.server_id = 2006;
+    vial.client_id = 2874;
+    vial.group = MapEditor::Domain::ItemGroup::Fluid;
+    vial.name = "vial";
+
+    ItemType podium;
+    podium.server_id = 35100;
+    podium.client_id = 35100;
+    podium.item_type = MapEditor::Domain::ItemTypeEnum::Podium;
+    podium.name = "podium";
+
+    client_data.getMutableItemDefinitionStore().setItems(
+        {grass, sign, vial, podium});
+  }
+
+  ChunkedMap source_map;
+  source_map.createNew(64, 64, 1098,
+                       MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3), 3,
+                       57, "TFS Source Map");
+  MapFormatProfile src_profile;
+  src_profile.server_family = ServerFamily::Tfs;
+  src_profile.otbm_version = OtbmVersion::V3;
+  src_profile.compress_gzip = false;
+  src_profile.spawn_mode = SpawnStorageMode::Unified;
+  src_profile.spawn_codec_id =
+      std::string(MapEditor::Domain::SpawnCodecs::kTfsUnified);
+  source_map.setFormatProfile(src_profile);
+  source_map.setHouseFile("original-house.xml");
+  source_map.setSpawnFile("original-spawn.xml");
+
+  auto house = std::make_unique<House>(42);
+  house->name = "Converted Copy House";
+  house->entry_position = Position{10, 10, 7};
+  house->town_id = 1;
+  house->addTile(Position{10, 10, 7});
+  source_map.addHouse(std::move(house));
+
+  auto *tile = source_map.getOrCreateTile(Position{10, 10, 7});
+  tile->setHouseId(42);
+  auto ground_item = std::make_unique<Item>(100);
+  ground_item->setType(client_data.getItemTypeByServerId(100));
+  tile->setGround(std::move(ground_item));
+  auto sign_item = std::make_unique<Item>(200);
+  sign_item->setType(client_data.getItemTypeByServerId(200));
+  sign_item->setDescription("Preserved as native Desc");
+  tile->addItem(std::move(sign_item));
+  auto vial_item = std::make_unique<Item>(2006, 2); // TFS Blood = 2 -> Canary Blood = 5
+  vial_item->setType(client_data.getItemTypeByServerId(2006));
+  tile->addItem(std::move(vial_item));
+
+  MapFormatProfile target_profile;
+  target_profile.server_family = ServerFamily::Canary;
+  target_profile.otbm_version = OtbmVersion::V5;
+  target_profile.compress_gzip = true;
+  target_profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  target_profile.spawn_codec_id =
+      std::string(MapEditor::Domain::SpawnCodecs::kCanarySplit);
+  target_profile.fluid_mapping = MapEditor::Domain::FluidMapping::Canary;
+
+  const fs::path converted_path = tempDir / "converted_canary.otbm";
+  MapSavingService saver(&client_data);
+  const auto save_res = saver.saveConvertedCopy(
+      converted_path, source_map,
+      ConvertedCopyOptions{
+          .target_profile = target_profile,
+          .target_items_major = 4,
+          .target_items_minor = 4,
+          .conversion_mode = MapSavingService::resolveConversionMode(
+              src_profile.server_family, target_profile.server_family),
+          .remap_fluid_subtypes = true,
+      });
+  require(save_res.success, "saveConvertedCopy failed");
+  require(save_res.items_converted >= 3,
+          "saveConvertedCopy should convert ground + sign + vial IDs");
+  require(save_res.items_skipped == 0,
+          "saveConvertedCopy should not skip mapped items");
+
+  // Source map must remain completely untouched (including fluid subtype = 2).
+  require(source_map.getFormatProfile().server_family == ServerFamily::Tfs,
+          "Source map family was mutated");
+  require(!source_map.isCompressed(), "Source map GZIP flag was mutated");
+  require(source_map.getHouseFile() == "original-house.xml",
+          "Source map house file was mutated");
+  require(source_map.getSpawnFile() == "original-spawn.xml",
+          "Source map spawn file was mutated");
+  require(source_map.getTile(Position{10, 10, 7})->getGround()->getServerId() ==
+              100,
+          "Source map ground ID was mutated");
+  require(source_map.getTile(Position{10, 10, 7})->getItem(1)->getSubtype() == 2,
+          "Source map fluid subtype was mutated during converted copy");
+
+  // Fresh sidecar filenames derived from output stem, never clobbering source.
+  require(fs::exists(tempDir / "converted_canary-house.xml"),
+          "Converted copy house sidecar missing");
+  require(!fs::exists(tempDir / "original-house.xml"),
+          "Converted copy leaked source house sidecar name");
+
+  // Verify written OTBM header, compression, converted IDs, AttrMap desc & remapped fluid.
+  ItemDefinitionStore canary_store;
+  {
+    ItemType c_grass;
+    c_grass.server_id = 3100;
+    c_grass.client_id = 3100;
+    c_grass.group = MapEditor::Domain::ItemGroup::Ground;
+    ItemType c_sign;
+    c_sign.server_id = 3200;
+    c_sign.client_id = 3200;
+    ItemType c_vial;
+    c_vial.server_id = 2874;
+    c_vial.client_id = 2874;
+    c_vial.group = MapEditor::Domain::ItemGroup::Fluid;
+    canary_store.setItems({c_grass, c_sign, c_vial});
+  }
+  MapEditor::IO::OtbmReadOptions read_opts;
+  read_opts.client_data = &canary_store;
+  read_opts.rules = MapEditor::Domain::resolveFormatRules(target_profile,
+                                                          nullptr, 4, 4);
+  const auto read_res = OtbmReader::read(converted_path, read_opts);
+  require(read_res.success && read_res.map != nullptr,
+          "Failed to read back converted copy");
+  require(read_res.map->isCompressed(),
+          "Converted copy should be GZIP-compressed");
+  require(read_res.map->getVersion().otbm_version ==
+              MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V5),
+          "Converted copy OTBM version mismatch");
+  require(read_res.map->getVersion().items_major_version == 4 &&
+              read_res.map->getVersion().items_minor_version == 4,
+          "Converted copy header items version mismatch");
+  require(read_res.map->getHouseFile() == "converted_canary-house.xml",
+          "Converted copy EXT_HOUSE_FILE header mismatch");
+
+  const auto *out_tile = read_res.map->getTile(Position{10, 10, 7});
+  require(out_tile && out_tile->getGround() &&
+              out_tile->getGround()->getServerId() == 3100,
+          "Converted ground ID mismatch");
+  require(out_tile->getItemCount() == 2 &&
+              out_tile->getItem(0)->getServerId() == 3200 &&
+              out_tile->getItem(1)->getServerId() == 2874,
+          "Converted item IDs mismatch");
+  require(out_tile->getItem(0)->getDescription() == "Preserved as native Desc",
+          "Converted item native Desc not preserved");
+  const uint16_t expected_canary_blood = MapEditor::Domain::translateFluidId(
+      2u, MapEditor::Domain::FluidMapping::Tfs,
+      MapEditor::Domain::FluidMapping::Canary);
+  require(out_tile->getItem(1)->getSubtype() == expected_canary_blood,
+          "Converted copy did not remap fluid subtype on-the-fly");
+
+  // Cross-family ClientVersion guard: Canary 15.25 client must NOT leak
+  // client_ver=1525 >= 1097 into a TFS 8.60 (items 3.20) converted copy.
+  MapEditor::Domain::ClientVersion canary_cv(1u, 1525u, "Canary 15.25", 0u);
+  canary_cv.setDataSource(MapEditor::Domain::ItemDataSource::Protobuf);
+  ChunkedMap canary_src;
+  canary_src.createNew(32, 32, 1525,
+                       MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  canary_src.setFormatProfile(target_profile);
+  auto *ct = canary_src.getOrCreateTile(Position{5, 5, 7});
+  auto c_ground = std::make_unique<Item>(3100);
+  c_ground->setType(canary_store.getItemTypeByServerId(3100));
+  ct->setGround(std::move(c_ground));
+  auto c_pod = std::make_unique<Item>(35100);
+  c_pod->setType(client_data.getItemTypeByServerId(35100));
+  c_pod->setPodiumData(MapEditor::Domain::PodiumData{
+      .direction = 2u, .look_type = 128u});
+  ct->addItem(std::move(c_pod));
+
+  MapFormatProfile tfs860_profile;
+  tfs860_profile.server_family = ServerFamily::Tfs;
+  tfs860_profile.otbm_version = OtbmVersion::V3;
+  const fs::path tfs860_path = tempDir / "converted_tfs860.otbm";
+  const auto tfs860_res = saver.saveConvertedCopy(
+      tfs860_path, canary_src,
+      ConvertedCopyOptions{
+          .target_profile = tfs860_profile,
+          .target_items_major = 3,
+          .target_items_minor = 20,
+          .client_version = &canary_cv,
+          .conversion_mode = OtbmConversionMode::ToServer,
+      });
+  require(tfs860_res.success &&
+              tfs860_res.diagnostics.omitted_incompatible_item_attrs >= 1u,
+          "TFS 8.60 converted copy must omit PodiumOutfit (40) even with Canary 15.25 ClientVersion");
+  const auto tfs860_read = OtbmReader::read(tfs860_path, &client_data.getItemDefinitionStore());
+  require(tfs860_read.success && tfs860_read.map != nullptr &&
+              tfs860_read.map->getTile(Position{5, 5, 7}) != nullptr &&
+              tfs860_read.map->getTile(Position{5, 5, 7})->getItemCount() == 1 &&
+              !tfs860_read.map->getTile(Position{5, 5, 7})->getItem(0)->hasPodiumOutfit(),
+          "TFS 8.60 converted copy must not contain PodiumOutfit on disk");
+
+  // Zone-system enable -> paint -> disable -> save (omits zones) -> Undo (restores zones)
+  ChunkedMap zmap;
+  zmap.createNew(32, 32, 1098,
+                 MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3), 3, 57);
+  zmap.setFormatProfile(src_profile);
+  zmap.getOrCreateTile(Position{6, 6, 7})->setGround(std::make_unique<Item>(100));
+  require(zmap.getZoneStore() == nullptr, "TFS map without zones starts with null store");
+
+  MapEditor::Domain::History::HistoryManager hist;
+  auto enable_edit =
+      MapEditor::Services::Properties::MapPropertyService::readMapProperties(zmap);
+  enable_edit.zone_system_id = std::string(MapEditor::Domain::ZoneSystems::kTfs);
+  const auto enable_plan =
+      MapEditor::Services::Properties::MapPropertyService::planMapProperties(
+          zmap, enable_edit);
+  require(MapEditor::Services::Properties::MapPropertyService::applyMapProperties(
+              zmap, &hist, enable_plan) &&
+              zmap.getTfsZoneStore() != nullptr,
+          "Enabling TFS zones in MapProperties must instantiate TfsZoneStore");
+  zmap.getTfsZoneStore()->addZoneId(Position{6, 6, 7}, 7u);
+
+  auto disable_edit =
+      MapEditor::Services::Properties::MapPropertyService::readMapProperties(zmap);
+  disable_edit.zone_system_id.clear();
+  const auto disable_plan =
+      MapEditor::Services::Properties::MapPropertyService::planMapProperties(
+          zmap, disable_edit);
+  require(MapEditor::Services::Properties::MapPropertyService::applyMapProperties(
+              zmap, &hist, disable_plan) &&
+              zmap.getTfsZoneStore() != nullptr &&
+              !zmap.getTfsZoneStore()->empty(),
+          "Disabling zones must preserve non-empty zone_store_ in memory for Undo");
+
+  const fs::path disabled_zones_path = tempDir / "disabled_zones.otbm";
+  const auto disabled_save = saver.save(disabled_zones_path, zmap);
+  require(disabled_save.success, "Saving map with disabled zones failed");
+  const auto disabled_read = OtbmReader::read(
+      disabled_zones_path, &client_data.getItemDefinitionStore());
+  require(disabled_read.success && disabled_read.map != nullptr &&
+              (disabled_read.map->getTfsZoneStore() == nullptr ||
+               !disabled_read.map->getTfsZoneStore()->hasDataAt(Position{6, 6, 7})),
+          "MapSavingService::save must omit disabled zones on disk");
+
+  require(!hist.undo(&zmap, &client_data.getItemDefinitionStore(), nullptr).empty() &&
+              zmap.getFormatProfile().zone_system_id ==
+                  MapEditor::Domain::ZoneSystems::kTfs &&
+              zmap.getTfsZoneStore() != nullptr &&
+              zmap.getTfsZoneStore()->hasDataAt(Position{6, 6, 7}),
+          "Undo after disabling zones must restore zone_system_id and painted zones");
+  const fs::path restored_zones_path = tempDir / "restored_zones.otbm";
+  require(saver.save(restored_zones_path, zmap).success,
+          "Saving map after Undo zone restore failed");
+  const auto restored_read = OtbmReader::read(
+      restored_zones_path, &client_data.getItemDefinitionStore());
+  require(restored_read.success && restored_read.map != nullptr &&
+              restored_read.map->getTfsZoneStore() != nullptr &&
+              restored_read.map->getTfsZoneStore()->hasDataAt(Position{6, 6, 7}),
+          "Restored TFS zones must serialize back to disk after Undo");
 
   fs::remove_all(tempDir, ec);
 }
@@ -362,6 +701,7 @@ int main() {
   try {
     testOtbmRoundTrip();
     testParallelOverlappingTileAreaDeterminism();
+    testSaveConvertedCopyRoundTrip();
     std::cout << "OtbmRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

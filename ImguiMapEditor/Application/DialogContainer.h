@@ -20,6 +20,7 @@
 #include "Presentation/Dialogs/BrowseTileController.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
+#include "Presentation/Dialogs/MapParityValidatorController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
@@ -76,6 +77,7 @@ struct DialogContainer {
     Presentation::CleanupController cleanup_controller;
     Presentation::SearchClearConfirmController search_clear_controller;
     Presentation::BulkSpawnDialogController bulk_spawn_controller;
+    Presentation::MapParityValidatorController map_parity_validator_controller;
     Presentation::MapPropertiesController map_properties_controller;
     Presentation::EntityPropertiesController entity_properties_controller;
     Presentation::BrowseFieldController browse_field_controller;

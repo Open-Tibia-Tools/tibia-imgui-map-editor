@@ -20,6 +20,7 @@
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ViewSettings.h"
 #include "Tests/IngamePreviewFadeGlCases.h"
+#include "Tests/IngamePreviewParityGlCases.h"
 #include "Tests/TeleportPreviewGlCases.h"
 
 #include <algorithm>
@@ -656,6 +657,8 @@ int main() {
         require, readFbo, sampleTopDown);
     TeleportPreviewGlCases::runTeleportGamePreviewGlTests<SyntheticSpriteSource>(
         require, sampleTopDown);
+    IngamePreviewParityGlCases::runParityPreviewGlTests<SyntheticSpriteSource>(
+        require, readFbo, sampleTopDown);
     std::cout << "All IngamePreviewGlTests passed.\n";
     return 0;
   } catch (const std::exception &e) {

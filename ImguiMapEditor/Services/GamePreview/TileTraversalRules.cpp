@@ -219,12 +219,12 @@ int getTileElevationItemCount(
         : nullptr;
     int count = 0;
     if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_overrides, client_data);
-        gtype && gtype->elevation > 0) {
+        gtype && gtype->hasElevation()) {
         ++count;
     }
     for (const auto& item : tile->getItems()) {
         if (const auto* type = resolvePreviewItemType(item.get(), tile_overrides, client_data);
-            type && type->elevation > 0) {
+            type && type->hasElevation()) {
             ++count;
         }
     }

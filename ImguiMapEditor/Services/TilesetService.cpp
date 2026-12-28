@@ -1,6 +1,7 @@
 #include "Services/TilesetService.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "IO/MaterialsXmlReader.h"
 #include "IO/PaletteXmlReader.h"
@@ -28,12 +29,11 @@ void logDoodadDataDiagnostics(const ::MapEditor::Brushes::BrushRegistry &registr
   size_t fluidWithoutSubtypeCount = 0;
 
   for (const auto *brush : registry.getAllBrushes()) {
-    if (!brush ||
-        brush->getType() != ::MapEditor::Brushes::BrushType::Doodad) {
+    const auto *doodad =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::DoodadBrush>(brush);
+    if (!doodad) {
       continue;
     }
-    const auto *doodad =
-        static_cast<const ::MapEditor::Brushes::DoodadBrush *>(brush);
     ++totalDoodads;
     disambiguatedAliases +=
         registry.getDuplicateBrushAliases(doodad->getName()).size();
@@ -171,7 +171,8 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
 
 IO::MaterialsLoadReport TilesetService::loadMaterials(
     const std::filesystem::path &dataPath,
-    IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets) {
+    IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets,
+    MaterialsLoadOptions options) {
   const auto materialsPath = dataPath / "materials.xml";
   std::error_code ec;
   if (!std::filesystem::exists(materialsPath, ec) || ec) {
@@ -188,10 +189,10 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
 
   IO::MaterialsXmlReader::DataHooks hooks{
       .load_creatures =
-          [cd = clientData_](
+          [cd = clientData_, skip = options.skip_bundled_creatures](
               const std::filesystem::path &file,
               const IO::MaterialsXmlReader::DataHooks::CreatureVisitor &visit) {
-            if (!cd) {
+            if (skip || !cd) {
               return false;
             }
             std::vector<const Domain::CreatureType *> newlyLoaded;
@@ -206,8 +207,12 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
             return true;
           },
       .load_items =
-          [cd = clientData_](const std::filesystem::path &file) {
-            return cd ? cd->loadItemData(file) : false;
+          [cd = clientData_, skip = options.skip_bundled_items](
+              const std::filesystem::path &file) {
+            if (skip || !cd) {
+              return false;
+            }
+            return cd->loadItemData(file);
           },
       .on_metaitem =
           [cd = clientData_](uint16_t id) {
@@ -226,7 +231,7 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
   pendingPlaceholders_ = reader.takePendingPlaceholders();
   loaded_ = report.ok;
   if (loaded_ && clientData_) {
-    brushRegistry_.bindGroundEquivalentIds(
+    brushRegistry_.bindBorderMetadataToStore(
         clientData_->getMutableItemDefinitionStore());
     logDoodadDataDiagnostics(brushRegistry_, *clientData_);
   }

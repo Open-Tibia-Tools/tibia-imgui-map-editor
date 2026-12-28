@@ -6,7 +6,6 @@
 #include "Services/ConfigService.h"
 #include "Application/MapLoadingService.h"
 #include "Services/Map/MapSavingService.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/MapCompatibilityPopup.h"
@@ -16,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace MapEditor {
 class ClientVersionManager;
@@ -58,6 +58,8 @@ public:
       const Domain::Position &camera_center)>;
   using MapSavedCallback = std::function<void(bool success)>;
 
+  using SessionID = EditorSession::SessionID;
+
   // Notification types
   enum class NotificationType { Success, Error, Info, Warning };
   using NotificationCallback =
@@ -69,8 +71,7 @@ public:
                        Services::ViewSettings &view_settings,
                        AppLogic::MapTabManager &tab_manager,
                        Brushes::BrushRegistry &brush_registry,
-                       Services::TilesetService &tileset_service,
-                       const Services::OtbmSettings &otbm_settings);
+                       Services::TilesetService &tileset_service);
 
   // Destructor must be declared here and defined in .cpp due to
   // forward-declared unique_ptr member
@@ -78,9 +79,13 @@ public:
 
   // Modern map operations (direct, no dialog state)
   void handleOpenMap();     // Opens file browser
-  void handleSaveMap();     // Saves current map
+  void handleSaveMap();     // Saves active map
+  bool handleSaveSession(SessionID session_id);
   void handleSaveAsMap();   // Save as dialog
-  void handleSaveAllMaps(); // Saves all open maps
+  void handleSaveAllMaps();
+  void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
+                               uint32_t items_major, uint32_t items_minor,
+                               bool remap_fluid_subtypes = false);
   void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
                            bool ignore_signatures = false,
                            bool skip_compat_check = false);
@@ -128,6 +133,8 @@ public:
   void setNotificationCallback(NotificationCallback callback) {
     on_notification_ = std::move(callback);
   }
+  [[nodiscard]] std::optional<Domain::FluidMapping>
+  getDetectedFluidMapping() const noexcept;
 
   const std::filesystem::path &getPendingMapPath() const {
     return pending_map_path_;
@@ -142,6 +149,8 @@ public:
                             Services::SpriteManager *sprite_manager);
   void setClientVersionManager(ClientVersionManager *version_manager);
   void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs);
+  [[nodiscard]] const IO::ZoneCodecRegistry *
+  getZoneCodecRegistry() const noexcept;
 
   // Second map loading with compatibility check
   void handleSecondMapOpen(const std::filesystem::path &path);
@@ -166,8 +175,11 @@ private:
   void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
                        bool ignore_signatures = false);
   void transferNewResources(MapLoadingResult result);
-  void performSave(EditorSession &session,
-                   const std::filesystem::path &save_path, bool is_save_as);
+  [[nodiscard]] EditorSession *
+  findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
+  [[nodiscard]] bool performSave(EditorSession &session,
+                                 const std::filesystem::path &save_path,
+                                 bool is_save_as);
   void notify(NotificationType type, const std::string &message);
   void recordPendingCreatedProfile(const std::filesystem::path &path,
                                    const Domain::MapFormatProfile &profile);
@@ -185,7 +197,6 @@ private:
   AppLogic::MapTabManager &tab_manager_;
   Brushes::BrushRegistry &brush_registry_;
   Services::TilesetService &tileset_service_;
-  const Services::OtbmSettings &otbm_settings_;
 
   // Loading service (owned)
   std::unique_ptr<MapLoadingService> loading_service_;

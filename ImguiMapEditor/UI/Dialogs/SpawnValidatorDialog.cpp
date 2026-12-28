@@ -134,9 +134,10 @@ void SpawnValidatorDialog::editIssue(const Context &ctx,
     return;
   }
   Domain::Tile *tile = ctx.map->getTile(issue.pos);
-  if (tile && tile->hasCreature() && ctx.on_edit_creature) {
-    Domain::Creature *c = tile->getCreature();
-    ctx.on_edit_creature(c, c->name, issue.pos);
+  if (tile && ctx.on_edit_creature) {
+    if (Domain::Creature *c = tile->getCreatureByKind(issue.is_npc)) {
+      ctx.on_edit_creature(c, c->name, issue.pos);
+    }
   }
 }
 

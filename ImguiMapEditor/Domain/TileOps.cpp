@@ -21,7 +21,7 @@ constexpr uint32_t kKnownMapFlagsMask =
 
 } // namespace
 
-bool Tile::hasSerializableContent() const noexcept {
+bool Tile::hasOtbmContent() const noexcept {
   if (has_ground_ || !items_.empty()) {
     return true;
   }
@@ -31,16 +31,27 @@ bool Tile::hasSerializableContent() const noexcept {
   if (!extra_) {
     return false;
   }
-  if (extra_->spawn != nullptr || extra_->creature != nullptr) {
+  return extra_->opaque_data && extra_->opaque_data->hasContent();
+}
+
+bool Tile::hasSerializableContent() const noexcept {
+  if (hasOtbmContent()) {
     return true;
   }
-  return extra_->opaque_data && extra_->opaque_data->hasContent();
+  return extra_ &&
+         (extra_->spawn != nullptr || extra_->monster != nullptr ||
+          extra_->npc != nullptr);
 }
 
 void Tile::orMapFlags(uint32_t raw_flags) {
   const TileFlag known = static_cast<TileFlag>(raw_flags & kKnownMapFlagsMask);
   const uint32_t unknown = raw_flags & ~kKnownMapFlagsMask;
-  const TileFlag next_flags = flags_ | known;
+  TileFlag next_flags = flags_ | known;
+  const TileFlag combined_pvp = next_flags & kExclusivePvpZoneFlags;
+  if (combined_pvp != TileFlag::None) {
+    next_flags = (next_flags & ~kExclusivePvpZoneFlags) |
+                 resolveExclusivePvpFlag(combined_pvp);
+  }
   bool changed = false;
   if (next_flags != flags_) {
     flags_ = next_flags;
@@ -106,7 +117,9 @@ std::unique_ptr<Tile> Tile::clone() const {
     dst.ground_brush_id = extra_->ground_brush_id;
     dst.optional_border_brush_id = extra_->optional_border_brush_id;
     dst.spawn_brush_id = extra_->spawn_brush_id;
+    dst.npc_spawn_brush_id = extra_->npc_spawn_brush_id;
     dst.creature_brush_id = extra_->creature_brush_id;
+    dst.npc_brush_id = extra_->npc_brush_id;
     dst.house_brush_id = extra_->house_brush_id;
     dst.house_exit_brush_id = extra_->house_exit_brush_id;
     dst.house_exit_ids = extra_->house_exit_ids;
@@ -117,7 +130,8 @@ std::unique_ptr<Tile> Tile::clone() const {
     dst.pvp_zone_brush_id = extra_->pvp_zone_brush_id;
     dst.refresh_brush_id = extra_->refresh_brush_id;
     if (extra_->spawn) dst.spawn = std::make_unique<Spawn>(*extra_->spawn);
-    if (extra_->creature) dst.creature = std::make_unique<Creature>(*extra_->creature);
+    if (extra_->monster) dst.monster = std::make_unique<Creature>(*extra_->monster);
+    if (extra_->npc) dst.npc = std::make_unique<Creature>(*extra_->npc);
     if (extra_->opaque_data) dst.opaque_data = std::make_unique<InvalidZoneState>(*extra_->opaque_data);
   }
   tile->refreshCachedPodiumCount();
@@ -136,7 +150,9 @@ bool Tile::hasSameState(const Tile *other) const {
       getGroundBrushId() != other->getGroundBrushId() ||
       getOptionalBorderBrushId() != other->getOptionalBorderBrushId() ||
       getSpawnBrushId() != other->getSpawnBrushId() ||
-      getCreatureBrushId() != other->getCreatureBrushId() ||
+      getNpcSpawnBrushId() != other->getNpcSpawnBrushId() ||
+      getCreatureBrushId(false) != other->getCreatureBrushId(false) ||
+      getCreatureBrushId(true) != other->getCreatureBrushId(true) ||
       getHouseBrushId() != other->getHouseBrushId() ||
       getHouseExitBrushId() != other->getHouseExitBrushId() ||
       getHouseExitIds() != other->getHouseExitIds() ||
@@ -186,11 +202,9 @@ bool Tile::hasSameState(const Tile *other) const {
       return false;
   }
 
-  const Creature *c1 = getCreature();
-  const Creature *c2 = other->getCreature();
-  if (c1 || c2) {
-    if (!c1 || !c2)
-      return false;
+  auto creaturesEqual = [](const Creature *c1, const Creature *c2) noexcept {
+    if (!c1 && !c2) return true;
+    if (!c1 || !c2) return false;
     if (c1->name != c2->name || c1->spawn_time != c2->spawn_time ||
         c1->direction != c2->direction || c1->is_npc != c2->is_npc ||
         c1->weight != c2->weight || c1->alternatives != c2->alternatives) {
@@ -198,16 +212,18 @@ bool Tile::hasSameState(const Tile *other) const {
     }
     const auto &o1 = c1->outfit;
     const auto &o2 = c2->outfit;
-    if (o1.lookType != o2.lookType || o1.lookItem != o2.lookItem ||
-        o1.lookHead != o2.lookHead || o1.lookBody != o2.lookBody ||
-        o1.lookLegs != o2.lookLegs || o1.lookFeet != o2.lookFeet ||
-        o1.lookAddons != o2.lookAddons || o1.lookMount != o2.lookMount ||
-        o1.lookMountHead != o2.lookMountHead ||
-        o1.lookMountBody != o2.lookMountBody ||
-        o1.lookMountLegs != o2.lookMountLegs ||
-        o1.lookMountFeet != o2.lookMountFeet) {
-      return false;
-    }
+    return o1.lookType == o2.lookType && o1.lookItem == o2.lookItem &&
+           o1.lookHead == o2.lookHead && o1.lookBody == o2.lookBody &&
+           o1.lookLegs == o2.lookLegs && o1.lookFeet == o2.lookFeet &&
+           o1.lookAddons == o2.lookAddons && o1.lookMount == o2.lookMount &&
+           o1.lookMountHead == o2.lookMountHead &&
+           o1.lookMountBody == o2.lookMountBody &&
+           o1.lookMountLegs == o2.lookMountLegs &&
+           o1.lookMountFeet == o2.lookMountFeet;
+  };
+  if (!creaturesEqual(getMonster(), other->getMonster()) ||
+      !creaturesEqual(getNpc(), other->getNpc())) {
+    return false;
   }
 
   return true;
@@ -216,11 +232,11 @@ bool Tile::hasSameState(const Tile *other) const {
 bool Tile::hasHookSouth() const {
   if (has_ground_) {
     const ItemType *type = ground_.getType();
-    if (type && type->hookSouth()) return true;
+    if (type && type->visualHookSouth()) return true;
   }
   for (const auto &item : items_) {
     const ItemType *type = item->getType();
-    if (type && type->hookSouth()) return true;
+    if (type && type->visualHookSouth()) return true;
   }
   return false;
 }
@@ -228,11 +244,11 @@ bool Tile::hasHookSouth() const {
 bool Tile::hasHookEast() const {
   if (has_ground_) {
     const ItemType *type = ground_.getType();
-    if (type && type->hookEast()) return true;
+    if (type && type->visualHookEast()) return true;
   }
   for (const auto &item : items_) {
     const ItemType *type = item->getType();
-    if (type && type->hookEast()) return true;
+    if (type && type->visualHookEast()) return true;
   }
   return false;
 }
@@ -248,6 +264,7 @@ void Tile::setSpawn(std::unique_ptr<Spawn> spawn) {
   } else if (extra_) {
     extra_->spawn.reset();
     extra_->spawn_brush_id = Core::InvalidBrushId;
+    extra_->npc_spawn_brush_id = Core::InvalidBrushId;
   }
 
   if (parent_chunk_) {
@@ -265,6 +282,7 @@ std::unique_ptr<Spawn> Tile::removeSpawn() {
   if (!extra_ || !extra_->spawn) {
     if (extra_) {
       extra_->spawn_brush_id = Core::InvalidBrushId;
+      extra_->npc_spawn_brush_id = Core::InvalidBrushId;
     }
     return nullptr;
   }
@@ -274,34 +292,54 @@ std::unique_ptr<Spawn> Tile::removeSpawn() {
     parent_chunk_->setDirty(true);
   }
   extra_->spawn_brush_id = Core::InvalidBrushId;
+  extra_->npc_spawn_brush_id = Core::InvalidBrushId;
   return std::move(extra_->spawn);
 }
 
-void Tile::setCreature(std::unique_ptr<Creature> creature) {
-  const bool had_creature = hasCreature();
-  const bool has_creature = (creature != nullptr);
-  if (has_creature) {
-    if (needsEntityStamp(creature->getInstanceId())) {
-      creature->setInstanceId(allocateEntityInstanceId());
+void Tile::setMonster(std::unique_ptr<Creature> monster) {
+  const int prev_count = static_cast<int>(getCreatureCount());
+  if (monster) {
+    monster->is_npc = false;
+    if (needsEntityStamp(monster->getInstanceId())) {
+      monster->setInstanceId(allocateEntityInstanceId());
     }
-    ensureExtra().creature = std::move(creature);
+    ensureExtra().monster = std::move(monster);
   } else if (extra_) {
-    extra_->creature.reset();
+    extra_->monster.reset();
     extra_->creature_brush_id = Core::InvalidBrushId;
   }
-
   if (parent_chunk_) {
-    if (had_creature && !has_creature) {
-      parent_chunk_->updateCreatureCount(-1);
-    } else if (!had_creature && has_creature) {
-      parent_chunk_->updateCreatureCount(1);
+    const int delta = static_cast<int>(getCreatureCount()) - prev_count;
+    if (delta != 0) {
+      parent_chunk_->updateCreatureCount(delta);
     }
     parent_chunk_->setDirty(true);
   }
 }
 
-std::unique_ptr<Creature> Tile::removeCreature() {
-  if (!extra_ || !extra_->creature) {
+void Tile::setNpc(std::unique_ptr<Creature> npc) {
+  const int prev_count = static_cast<int>(getCreatureCount());
+  if (npc) {
+    npc->is_npc = true;
+    if (needsEntityStamp(npc->getInstanceId())) {
+      npc->setInstanceId(allocateEntityInstanceId());
+    }
+    ensureExtra().npc = std::move(npc);
+  } else if (extra_) {
+    extra_->npc.reset();
+    extra_->npc_brush_id = Core::InvalidBrushId;
+  }
+  if (parent_chunk_) {
+    const int delta = static_cast<int>(getCreatureCount()) - prev_count;
+    if (delta != 0) {
+      parent_chunk_->updateCreatureCount(delta);
+    }
+    parent_chunk_->setDirty(true);
+  }
+}
+
+std::unique_ptr<Creature> Tile::removeMonster() {
+  if (!extra_ || !extra_->monster) {
     return nullptr;
   }
   if (parent_chunk_) {
@@ -309,7 +347,73 @@ std::unique_ptr<Creature> Tile::removeCreature() {
     parent_chunk_->setDirty(true);
   }
   extra_->creature_brush_id = Core::InvalidBrushId;
-  return std::move(extra_->creature);
+  return std::move(extra_->monster);
+}
+
+std::unique_ptr<Creature> Tile::removeNpc() {
+  if (!extra_ || !extra_->npc) {
+    return nullptr;
+  }
+  if (parent_chunk_) {
+    parent_chunk_->updateCreatureCount(-1);
+    parent_chunk_->setDirty(true);
+  }
+  extra_->npc_brush_id = Core::InvalidBrushId;
+  return std::move(extra_->npc);
+}
+
+std::unique_ptr<Creature> Tile::removeCreatureByKind(bool is_npc) {
+  return is_npc ? removeNpc() : removeMonster();
+}
+
+std::unique_ptr<Creature> Tile::removeCreatureByInstanceId(uint64_t instance_id) {
+  if (instance_id == 0u || !extra_) {
+    return nullptr;
+  }
+  if (extra_->monster && extra_->monster->getInstanceId() == instance_id) {
+    return removeMonster();
+  }
+  if (extra_->npc && extra_->npc->getInstanceId() == instance_id) {
+    return removeNpc();
+  }
+  return nullptr;
+}
+
+void Tile::clearCreatures() {
+  const int prev_count = static_cast<int>(getCreatureCount());
+  if (!extra_ || prev_count == 0) {
+    return;
+  }
+  extra_->monster.reset();
+  extra_->npc.reset();
+  extra_->creature_brush_id = Core::InvalidBrushId;
+  extra_->npc_brush_id = Core::InvalidBrushId;
+  if (parent_chunk_) {
+    parent_chunk_->updateCreatureCount(-prev_count);
+    parent_chunk_->setDirty(true);
+  }
+}
+
+void Tile::setCreature(std::unique_ptr<Creature> creature) {
+  if (!creature) {
+    clearCreatures();
+    return;
+  }
+  if (creature->is_npc) {
+    setNpc(std::move(creature));
+  } else {
+    setMonster(std::move(creature));
+  }
+}
+
+std::unique_ptr<Creature> Tile::removeCreature() {
+  if (!extra_) {
+    return nullptr;
+  }
+  if (extra_->monster) {
+    return removeMonster();
+  }
+  return removeNpc();
 }
 
 } // namespace Domain

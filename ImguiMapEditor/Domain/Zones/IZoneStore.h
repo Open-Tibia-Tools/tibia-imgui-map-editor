@@ -24,6 +24,9 @@ public:
   virtual void clear() = 0;
   [[nodiscard]] virtual bool empty() const noexcept = 0;
   [[nodiscard]] virtual bool hasDataAt(const Position &pos) const noexcept = 0;
+  virtual void collectOccupiedPositions(std::vector<Position> &out) const {
+    (void)out;
+  }
   [[nodiscard]] virtual bool hasZoneId(const Position &pos,
                                        uint16_t zone_id) const noexcept {
     (void)pos;

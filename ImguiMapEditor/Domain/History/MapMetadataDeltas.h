@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../MapFormatProfile.h"
 #include "../Position.h"
 #include <cstdint>
 #include <optional>
@@ -80,6 +81,9 @@ struct MapPropertiesSnapshot {
   std::string npc_file;
   std::string zone_file;
   std::string waypoint_file;
+  MapFormatProfile format_profile;
+  uint32_t items_major_version = 0;
+  uint32_t items_minor_version = 0;
 
   [[nodiscard]] bool operator==(const MapPropertiesSnapshot &) const = default;
   [[nodiscard]] size_t memsize() const noexcept {
@@ -87,7 +91,9 @@ struct MapPropertiesSnapshot {
                    descriptions.capacity() * sizeof(std::string) +
                    house_file.capacity() + spawn_file.capacity() +
                    monster_file.capacity() + npc_file.capacity() +
-                   zone_file.capacity() + waypoint_file.capacity();
+                   zone_file.capacity() + waypoint_file.capacity() +
+                   format_profile.spawn_codec_id.capacity() +
+                   format_profile.zone_system_id.capacity();
     for (const auto &desc : descriptions) {
       bytes += desc.capacity();
     }

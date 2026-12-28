@@ -114,8 +114,9 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
     if (const auto *type = resolveItemType(ground, clientData);
         isDrawableOccluderType(type, clientData, techItems)) {
       if (itemOverlapsCoveredCells(*type, pos, 0, scratch)) return true;
-      if (type->hasElevation()) {
-        elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(type->elevation));
+      if (type->elevationPixels() > 0u) {
+        elevPx = std::min(
+            kMaxElev, elevPx + static_cast<int32_t>(type->elevationPixels()));
       }
     }
   }
@@ -136,8 +137,9 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
         continue;
       }
       if (itemOverlapsCoveredCells(*type, pos, elevPx, scratch)) return true;
-      if (type->hasElevation()) {
-        elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(type->elevation));
+      if (type->elevationPixels() > 0u) {
+        elevPx = std::min(
+            kMaxElev, elevPx + static_cast<int32_t>(type->elevationPixels()));
       }
     }
   }
@@ -342,8 +344,9 @@ float computeMapTileElevationPx(const Domain::ChunkedMap *map,
   if (const auto *ground = tile->getGround()) {
     const auto *type = resolveItemType(ground, clientData);
     if (isDrawableOccluderType(type, clientData, technicalItems) &&
-        type->hasElevation()) {
-      elevPx = std::min(kMaxElev, elevPx + static_cast<float>(type->elevation));
+        type->elevationPixels() > 0u) {
+      elevPx = std::min(
+          kMaxElev, elevPx + static_cast<float>(type->elevationPixels()));
     }
   }
 
@@ -356,8 +359,9 @@ float computeMapTileElevationPx(const Domain::ChunkedMap *map,
       continue;
     }
     if (isDrawableOccluderType(type, clientData, technicalItems) &&
-        type->hasElevation()) {
-      elevPx = std::min(kMaxElev, elevPx + static_cast<float>(type->elevation));
+        type->elevationPixels() > 0u) {
+      elevPx = std::min(
+          kMaxElev, elevPx + static_cast<float>(type->elevationPixels()));
     }
   }
   return elevPx;
@@ -386,10 +390,7 @@ ItemTileReach computeCreatureTileReach(const PreviewTileData &tile,
 
   if (outfit->lookType == 0 && outfit->lookItem > 0) {
     const Domain::ItemType *itemType =
-        clientData->getItemTypeByServerId(outfit->lookItem);
-    if (!itemType) {
-      itemType = clientData->getItemTypeByClientId(outfit->lookItem);
-    }
+        clientData->resolveItemTypeByLookId(outfit->lookItem);
     if (itemType) {
       const ItemTileReach itemReach =
           computeItemTileReach(*itemType, accumulatedElevPx);
@@ -560,7 +561,7 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
         const int32_t itemElev = elevPx + std::max<int32_t>(0, static_cast<int32_t>(std::lround(resolved[i].elevOffset)));
         const ItemTileReach reach = computeItemTileReach(*resolved[i].type, itemElev);
         maxRx = std::max(maxRx, reach.reachX); maxRy = std::max(maxRy, reach.reachY);
-        if (resolved[i].type->hasElevation()) elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(resolved[i].type->elevation));
+        if (resolved[i].type->elevationPixels() > 0u) elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(resolved[i].type->elevationPixels()));
       }
     }
     if (tile.creature_name.has_value()) {

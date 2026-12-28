@@ -37,12 +37,8 @@ Texture *CreatureSpriteHelper::getThumbnail(const Domain::Outfit &outfit) const 
   auto &factory = sprite_manager_->getUiSpriteFactory();
   if (effective.lookType == 0) {
     if (effective.lookItem > 0) {
-      const auto *item_type = client_data_->getItemTypeByServerId(
+      const auto *item_type = client_data_->resolveItemTypeByLookId(
           static_cast<uint16_t>(effective.lookItem));
-      if (!item_type) {
-        item_type = client_data_->getItemTypeByClientId(
-            static_cast<uint16_t>(effective.lookItem));
-      }
       return factory.getItemTexture(item_type, std::nullopt, 0);
     }
     return nullptr;

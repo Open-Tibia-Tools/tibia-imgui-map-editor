@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "IO/ISpriteSource.h"
@@ -72,7 +73,8 @@ public:
   composeItemFrame(IO::ISpriteSource *sprite_source,
                    const Domain::ItemType *type,
                    std::optional<uint16_t> subtype = std::nullopt,
-                   int frame = 0);
+                   int frame = 0,
+                   Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs);
 
   [[nodiscard]] static SpriteFrame
   composeOutfitFrame(IO::ISpriteSource *sprite_source,
@@ -82,13 +84,22 @@ public:
                      const IO::DatItemFragment *mount_data = nullptr,
                      int mount_frame = 0, bool mount_walking = false);
 
+  void setFluidMapping(Domain::FluidMapping mapping) noexcept {
+    fluid_mapping_ = mapping;
+  }
+  [[nodiscard]] Domain::FluidMapping getFluidMapping() const noexcept {
+    return fluid_mapping_;
+  }
+
   [[nodiscard]] const SpriteFrame &
   getItemFrame(const Domain::ItemType *type,
-               std::optional<uint16_t> subtype = std::nullopt, int frame = 0);
+               std::optional<uint16_t> subtype = std::nullopt, int frame = 0,
+               std::optional<Domain::FluidMapping> fluid_mapping = std::nullopt);
 
   [[nodiscard]] Rendering::Texture *
   getItemTexture(const Domain::ItemType *type,
-                 std::optional<uint16_t> subtype = std::nullopt, int frame = 0);
+                 std::optional<uint16_t> subtype = std::nullopt, int frame = 0,
+                 std::optional<Domain::FluidMapping> fluid_mapping = std::nullopt);
 
   [[nodiscard]] Rendering::Texture *
   getOutfitTexture(const IO::DatItemFragment *outfit_data,
@@ -113,6 +124,7 @@ private:
                                          bool is_animated_frame);
 
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
+  Domain::FluidMapping fluid_mapping_ = Domain::FluidMapping::Tfs;
   SpriteFrameCache frame_cache_;
 
   struct TexEntry {

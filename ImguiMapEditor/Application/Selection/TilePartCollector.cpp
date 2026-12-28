@@ -142,11 +142,7 @@ const Domain::ItemType *TilePartCollector::lookupItemType(
   if (!item) return nullptr;
   if (const auto *cached = item->getType()) return cached;
   if (!client_data) return nullptr;
-  if (const auto *by_sid =
-          client_data->getItemTypeByServerId(item->getServerId())) {
-    return by_sid;
-  }
-  return client_data->getItemTypeByClientId(item->getServerId());
+  return client_data->resolveItemTypeByLookId(item->getServerId());
 }
 
 bool TilePartCollector::isBlockingMultiTileCommon(
@@ -157,10 +153,16 @@ bool TilePartCollector::isBlockingMultiTileCommon(
     return false;
   }
   if (type->width > 1 || type->height > 1) return true;
+  // Scan max (pixel_w, pixel_h) across all non-zero sprite_ids for multi-size appearances.
+  uint16_t max_w = 0u;
+  uint16_t max_h = 0u;
   for (uint32_t sid : type->sprite_ids) {
-    if (sid != 0) {
-      const auto [pw, ph] = dims.resolve(sid);
-      return pw > 32u || ph > 32u;
+    if (sid == 0u) continue;
+    const auto [pw, ph] = dims.resolve(sid);
+    max_w = std::max(max_w, pw);
+    max_h = std::max(max_h, ph);
+    if (max_w > 32u || max_h > 32u) {
+      return true;
     }
   }
   return false;
@@ -242,7 +244,8 @@ void TilePartCollector::computeItemParts(
       0u,
       sx,
       sy,
-      1.0f};
+      1.0f,
+      ctx.fluid_mapping.value_or(Domain::FluidMapping::Tfs)};
   Rendering::computeItemPartRects(*type, params, dims_, out);
   if (fallback_frame0 && alpha_cache_ && type->frames > 1 &&
       params.show_animations) {
@@ -278,7 +281,8 @@ void TilePartCollector::computeCreatureParts(
       (ctx.zoom > 0.0f) ? ctx.zoom : 1.0f,
       sx,
       sy,
-      1.0f};
+      1.0f,
+      ctx.fluid_mapping.value_or(Domain::FluidMapping::Tfs)};
   (void)Rendering::computeCreaturePartRects(*creature, params, client_data_,
                                             dims_, out);
 }
@@ -296,7 +300,7 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
   out_ground_in_stage_d = false;
   bool has_blocking_multi = false;
   if (out_ground) {
-    hooks.accumulate(out_ground_type, out_ground->getServerId(), client_data_);
+    hooks.accumulate(out_ground_type);
   }
   if (out_ground_type) {
     out_ground_in_stage_d = isBlockingMultiTileCommon(out_ground_type, dims_);
@@ -313,7 +317,7 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
     const Domain::Item *item = items[idx].get();
     if (!item) continue;
     const Domain::ItemType *type = lookupItemType(item, client_data_);
-    hooks.accumulate(type, item->getServerId(), client_data_);
+    hooks.accumulate(type);
     if (type && type->isOnTop()) {
       on_top_.push_back({item, type, idx, 0.0f, false});
     } else if (type && type->isOnBottom()) {
@@ -322,30 +326,44 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
       raw_common_.push_back({item, type, idx});
     }
   }
-  hooks.finalize();
   out_hook_south = hooks.hook_south;
   out_hook_east = hooks.hook_east;
 
   float accum = 0.0f;
   if (out_ground && !out_ground_in_stage_d && out_ground_type &&
-      out_ground_type->hasElevation()) {
-    accum =
-        std::min(kMaxElev, accum + static_cast<float>(out_ground_type->elevation));
+      out_ground_type->elevationPixels() > 0u) {
+    accum = std::min(
+        kMaxElev, accum + static_cast<float>(out_ground_type->elevationPixels()));
+  }
+  // Zero-allocation 2-pass order 1 before != 1 matching ItemRenderer / TileRendererDiagonal.
+  for (const auto &rb : raw_bottom_) {
+    if (rb.type && rb.type->always_on_top_order == 1) {
+      on_bottom_.push_back(
+          {rb.item, rb.type, rb.stack_index, std::min(accum, kMaxElev), false});
+      if (rb.type->elevationPixels() > 0u) {
+        accum = std::min(
+            kMaxElev, accum + static_cast<float>(rb.type->elevationPixels()));
+      }
+    }
   }
   for (const auto &rb : raw_bottom_) {
-    on_bottom_.push_back(
-        {rb.item, rb.type, rb.stack_index, std::min(accum, kMaxElev), false});
-    if (rb.type && rb.type->hasElevation()) {
-      accum = std::min(kMaxElev, accum + static_cast<float>(rb.type->elevation));
+    if (!rb.type || rb.type->always_on_top_order != 1) {
+      on_bottom_.push_back(
+          {rb.item, rb.type, rb.stack_index, std::min(accum, kMaxElev), false});
+      if (rb.type && rb.type->elevationPixels() > 0u) {
+        accum = std::min(
+            kMaxElev, accum + static_cast<float>(rb.type->elevationPixels()));
+      }
     }
   }
   if (out_ground && out_ground_in_stage_d) {
     common_items_.push_back({out_ground, out_ground_type, 0u,
                              std::min(accum, kMaxElev), true});
     has_blocking_multi = true;
-    if (out_ground_type && out_ground_type->hasElevation()) {
-      accum = std::min(kMaxElev,
-                       accum + static_cast<float>(out_ground_type->elevation));
+    if (out_ground_type && out_ground_type->elevationPixels() > 0u) {
+      accum = std::min(
+          kMaxElev,
+          accum + static_cast<float>(out_ground_type->elevationPixels()));
     }
   }
   for (const auto &rc : raw_common_) {
@@ -354,8 +372,9 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
     if (isBlockingMultiTileCommon(rc.type, dims_)) {
       has_blocking_multi = true;
     }
-    if (rc.type && rc.type->hasElevation()) {
-      accum = std::min(kMaxElev, accum + static_cast<float>(rc.type->elevation));
+    if (rc.type && rc.type->elevationPixels() > 0u) {
+      accum = std::min(
+          kMaxElev, accum + static_cast<float>(rc.type->elevationPixels()));
     }
   }
   out_defer_common = has_blocking_multi && !tile.hasCreature();

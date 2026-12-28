@@ -158,12 +158,14 @@ bool applyRotateTarget(Domain::ChunkedMap &map, SelectionService &selection,
       item->setType(target.rot_type);
       item->setClientId(target.rot_type->client_id);
     }
+    const size_t next_index =
+        tile->repositionItemIfTierChanged(target.stack_index);
     tile->markDirty();
     const EntityId id{target.pos, EntityType::Item, target.stack_index};
     if (selection.isSelected(id)) {
       selection.removeEntity(id);
       selection.addEntity(SelectionEntry::forItem(
-          target.pos, target.stack_index, target.rotated_id));
+          target.pos, next_index, target.rotated_id));
     }
     return true;
   }
@@ -189,18 +191,22 @@ bool applyRotateTarget(Domain::ChunkedMap &map, SelectionService &selection,
   }
 
   if (target.kind == RotateKind::Creature) {
-    Domain::Creature *creature = tile->getCreature();
-    if (!creature) {
+    if (!tile->hasCreature()) {
       return false;
     }
-    const int32_t old_dir = ((creature->direction % 4) + 4) % 4;
-    const int32_t new_dir = (old_dir + (clockwise ? 1 : 3)) % 4;
-    if (new_dir == old_dir) {
-      return false;
+    bool rotated_any = false;
+    tile->forEachCreatureMutable([&](Domain::Creature &creature) {
+      const int32_t old_dir = ((creature.direction % 4) + 4) % 4;
+      const int32_t new_dir = (old_dir + (clockwise ? 1 : 3)) % 4;
+      if (new_dir != old_dir) {
+        creature.direction = new_dir;
+        rotated_any = true;
+      }
+    });
+    if (rotated_any) {
+      tile->markDirty();
     }
-    creature->direction = new_dir;
-    tile->markDirty();
-    return true;
+    return rotated_any;
   }
 
   return false;

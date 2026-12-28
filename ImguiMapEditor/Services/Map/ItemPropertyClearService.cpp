@@ -1,7 +1,6 @@
 #include "Services/Map/ItemPropertyClearService.h"
 
 #include <algorithm>
-#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,13 +15,6 @@ namespace MapEditor::Services::Map {
 namespace {
 
 constexpr int kMaxContainerDepth = 64;
-
-constexpr std::array<std::string_view, 4> kClearedGenericAttrKeys = {
-    "aid",
-    "uid",
-    "text",
-    "desc",
-};
 
 [[nodiscard]] Domain::Item *findItemRecursive(Domain::Item *item,
                                               uint64_t instance_id,
@@ -67,9 +59,6 @@ void clearItemPropertiesInPlace(Domain::Item &item) {
   item.setText("");
   item.setDescription("");
   item.clearContainerItems();
-  for (std::string_view key : kClearedGenericAttrKeys) {
-    item.eraseGenericAttribute(key);
-  }
 }
 
 struct TileTargetGroup {
@@ -116,18 +105,14 @@ void inspectItemTree(const Domain::Item *item,
       ++summary.clearable_items;
       tile_has_clearable = true;
       const bool has_ext = item->hasExtendedAttributes();
-      if (item->getActionId() != 0 ||
-          (has_ext && item->hasGenericAttribute("aid"))) {
+      if (item->getActionId() != 0) {
         ++summary.items_with_aid;
       }
-      if (item->getUniqueId() != 0 ||
-          (has_ext && item->hasGenericAttribute("uid"))) {
+      if (item->getUniqueId() != 0) {
         ++summary.items_with_uid;
       }
       if (has_ext &&
-          (!item->getText().empty() || !item->getDescription().empty() ||
-           item->hasGenericAttribute("text") ||
-           item->hasGenericAttribute("desc"))) {
+          (!item->getText().empty() || !item->getDescription().empty())) {
         ++summary.items_with_text_or_desc;
       }
       if (item->isContainer()) {
@@ -202,14 +187,8 @@ bool hasClearableItemProperties(const Domain::Item &item) noexcept {
   if (!item.hasExtendedAttributes()) {
     return false;
   }
-  if (!item.getText().empty() || !item.getDescription().empty() ||
-      item.isContainer()) {
-    return true;
-  }
-  return std::ranges::any_of(
-      kClearedGenericAttrKeys, [&item](std::string_view key) noexcept {
-        return item.hasGenericAttribute(key);
-      });
+  return !item.getText().empty() || !item.getDescription().empty() ||
+         item.isContainer();
 }
 
 ClearablePropertiesSummary inspectClearableItemProperties(

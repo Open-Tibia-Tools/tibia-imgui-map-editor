@@ -5,6 +5,7 @@
 #include "IO/Otbm/OtbmReader.h"
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -17,21 +18,26 @@ bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
 bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                         Domain::ChunkedMap &map, OtbmReadResult &result,
                         std::vector<uint8_t> &scratch,
-                        std::unordered_set<std::string> &seen_lower,
+                        std::unordered_set<std::string> &seen_names,
                         std::string &error);
 
 bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
                             Domain::ChunkedMap &map, OtbmReadResult &result);
 
 struct MergedZoneEntries {
-  std::vector<RawTileZoneEntry> canary_tiles;
-  std::vector<RawTileZoneEntry> tfs_tiles;
-  std::vector<RawCustomZoneNode> custom_nodes;
-  bool saw_canary = false;
-  bool saw_tfs = false;
+  std::unordered_map<Domain::Position, std::vector<uint16_t>, OtbmPositionHash>
+      canary_tiles;
+  std::unordered_map<Domain::Position, std::vector<RawFlagZoneEntry>,
+                     OtbmPositionHash>
+      flag_tiles;
+  std::unordered_map<Domain::Position, std::vector<RawCustomZoneEntry>,
+                     OtbmPositionHash>
+      custom_nodes;
+  std::unordered_set<Domain::Position, OtbmPositionHash> positions_with_zones;
 };
 
 void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
-                       OtbmReadResult &result, MergedZoneEntries &merged_zones);
+                       OtbmReadResult &result, MergedZoneEntries &merged_zones,
+                       bool last_duplicate_tile_wins);
 
 } // namespace MapEditor::IO::OtbmFastDetail

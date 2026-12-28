@@ -39,18 +39,18 @@ inline constexpr std::array<FlagVisualDef, 4> kPlayableFlagVisuals{{
 
 [[nodiscard]] constexpr uint8_t
 toPlayableFlagMask(Domain::TileFlag flags) noexcept {
-  const uint16_t raw = static_cast<uint16_t>(flags);
+  const uint32_t raw = static_cast<uint32_t>(flags);
   uint8_t mask = 0;
-  if ((raw & static_cast<uint16_t>(Domain::TileFlag::ProtectionZone)) != 0u) {
+  if ((raw & static_cast<uint32_t>(Domain::TileFlag::ProtectionZone)) != 0u) {
     mask |= kFlagMaskPz;
   }
-  if ((raw & static_cast<uint16_t>(Domain::TileFlag::NoPvp)) != 0u) {
+  if ((raw & static_cast<uint32_t>(Domain::TileFlag::NoPvp)) != 0u) {
     mask |= kFlagMaskNoPvp;
   }
-  if ((raw & static_cast<uint16_t>(Domain::TileFlag::NoLogout)) != 0u) {
+  if ((raw & static_cast<uint32_t>(Domain::TileFlag::NoLogout)) != 0u) {
     mask |= kFlagMaskNoLogout;
   }
-  if ((raw & static_cast<uint16_t>(Domain::TileFlag::PvpZone)) != 0u) {
+  if ((raw & static_cast<uint32_t>(Domain::TileFlag::PvpZone)) != 0u) {
     mask |= kFlagMaskPvpZone;
   }
   return mask;

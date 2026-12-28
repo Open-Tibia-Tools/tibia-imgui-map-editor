@@ -2,6 +2,7 @@
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/FluidColorMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
@@ -29,13 +30,29 @@ template <typename SlotT> struct PreviewMultiCellScratch {
   std::vector<const Domain::ItemType *> tileItemTypes;
 };
 
+[[nodiscard]] inline Domain::FluidMapping resolvePreviewFluidMapping(
+    const Domain::ChunkedMap *map,
+    const Services::ClientDataService *clientData) noexcept {
+  if (map) {
+    return map->getFormatProfile().fluid_mapping;
+  }
+  if (clientData) {
+    if (const auto detected = clientData->getDetectedFluidMapping();
+        detected.has_value()) {
+      return *detected;
+    }
+    return Domain::defaultFluidForFamily(
+        Domain::inferServerFamily(clientData->getDataSource()));
+  }
+  return Domain::FluidMapping::Tfs;
+}
+
 [[nodiscard]] inline PreviewItemPatternLayout resolvePreviewItemPatternLayout(
     const Services::Preview::PreviewItemData &item,
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const Domain::ChunkedMap *map, Services::ClientDataService *clientData,
     const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool previewHookSouth, bool previewHookEast, uint8_t previewWallFallback,
-    bool replaceMapHooks) {
+    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks) {
   PreviewItemPatternLayout layout;
   layout.width = std::max(1, static_cast<int>(itemType.width));
   layout.height = std::max(1, static_cast<int>(itemType.height));
@@ -50,6 +67,7 @@ template <typename SlotT> struct PreviewMultiCellScratch {
   pctx.tile_y = worldPos.y;
   pctx.tile_z = worldPos.z;
   pctx.has_subtype = true;
+  pctx.fluid_mapping = resolvePreviewFluidMapping(map, clientData);
   if (item.explicit_subtype.has_value()) {
     pctx.subtype = *item.explicit_subtype;
   } else if (itemType.isFluidContainer()) {
@@ -60,9 +78,8 @@ template <typename SlotT> struct PreviewMultiCellScratch {
 
   if (itemType.isHangable()) {
     Rendering::ResolvedTileHooks hooks;
-    hooks.hook_south = itemType.hookSouth() || previewHookSouth;
-    hooks.hook_east = itemType.hookEast() || previewHookEast;
-    hooks.wall_hook_fallback = previewWallFallback;
+    hooks.hook_south = itemType.visualHookSouth() || previewHookSouth;
+    hooks.hook_east = itemType.visualHookEast() || previewHookEast;
     if (!replaceMapHooks && map) {
       if (const auto *mapTile = map->getTile(worldPos)) {
         auto acc = [&](const Domain::Item *ti) {
@@ -72,8 +89,10 @@ template <typename SlotT> struct PreviewMultiCellScratch {
           const auto *t =
               ti->getType()
                   ? ti->getType()
-                  : clientData->getItemTypeByServerId(ti->getServerId());
-          hooks.accumulate(t, ti->getServerId(), clientData);
+                  : (clientData
+                         ? clientData->getItemTypeByServerId(ti->getServerId())
+                         : nullptr);
+          hooks.accumulate(t);
         };
         if (mapTile->hasGround()) {
           acc(mapTile->getGround());
@@ -85,7 +104,6 @@ template <typename SlotT> struct PreviewMultiCellScratch {
     }
     pctx.hook_south = hooks.hook_south;
     pctx.hook_east = hooks.hook_east;
-    pctx.fallback_wall_pattern = hooks.wall_hook_fallback;
   }
 
   const auto pat = Utils::calculateMapPattern(itemType, pctx);

@@ -1,6 +1,7 @@
 #include "CallbackMediator.h"
 
 #include "AppStateManager.h"
+#include "Application/DialogContainer.h"
 #include "Application/PropertiesWiring.h"
 #include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
@@ -8,6 +9,7 @@
 #include "ClientVersionManager.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
+#include "Controllers/WorkspaceController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
@@ -16,6 +18,7 @@
 #include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
+#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"
@@ -23,6 +26,7 @@
 #include "SessionWiringService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
 #include "UI/Dialogs/SetOutfitDialog.h"
+#include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
@@ -56,13 +60,126 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
   config.items_minor = map->getVersion().items_minor_version;
   config.description = map->getDescription();
   config.format_profile = map->getFormatProfile();
-  if (ctx.version_manager && ctx.version_manager->hasWorkspaceMappingIntent())
-    config.format_profile = *ctx.version_manager->getWorkspaceMappingIntent();
+  if (ctx.version_manager && ctx.version_manager->hasWorkspaceMappingIntent()) {
+    const auto &intent = *ctx.version_manager->getWorkspaceMappingIntent();
+    config.format_profile->spawn_mode = intent.spawn_mode;
+    config.format_profile->spawn_codec_id = intent.spawn_codec_id;
+    config.format_profile->zone_system_id = intent.zone_system_id;
+  }
   ctx.map_operations->handleNewMapDirect(config);
+}
+
+void openMapPropertiesDialog(const CallbackMediator::Context &ctx) {
+  auto *session =
+      ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+  if (session && session->getMap() && ctx.map_properties_controller) {
+    const auto *client_data =
+        (ctx.version_manager && ctx.version_manager->getClientData())
+            ? ctx.version_manager->getClientData()
+            : session->getClientData();
+    const auto *client_version =
+        ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
+                            : nullptr;
+    (void)ctx.map_properties_controller->open({
+        .dialog = ctx.map_properties,
+        .map = session->getMap(),
+        .versions = ctx.versions,
+        .session_id = session->getID(),
+        .client_data = client_data,
+        .client_version = client_version,
+    });
+  }
+}
+
+Presentation::MapParityValidatorController::LiveContext
+buildParityLiveContext(const CallbackMediator::Context &ctx,
+                       AppLogic::EditorSession *session) {
+  Presentation::MapParityValidatorController::LiveContext live{};
+  if (!session || !session->getMap()) {
+    return live;
+  }
+  auto *client_data =
+      (ctx.version_manager && ctx.version_manager->getClientData())
+          ? ctx.version_manager->getClientData()
+          : session->getClientData();
+  live.session_id = session->getID();
+  live.map = session->getMap();
+  live.map_name = session->getDisplayName();
+  live.catalog =
+      client_data ? &client_data->getItemDefinitionStore() : nullptr;
+  live.catalog_epoch = client_data ? client_data->getCatalogEpoch() : 0u;
+  live.client_version =
+      ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
+                          : nullptr;
+  live.history = &session->getHistoryManager();
+  return live;
+}
+
+void bindParityValidatorSession(const CallbackMediator::Context &ctx,
+                                AppLogic::EditorSession *session) {
+  if (!ctx.dialogs) {
+    return;
+  }
+  if (!session || !session->getMap()) {
+    ctx.dialogs->map_parity_validator_controller.resetSessionState();
+    return;
+  }
+
+  ctx.dialogs->map_parity_validator_controller.onSessionChanged(
+      session->getID());
+  if (ctx.version_manager && ctx.version_manager->getSpriteManager()) {
+    ctx.version_manager->getSpriteManager()->setActiveFluidMapping(
+        session->getMap()->getFormatProfile().fluid_mapping);
+  }
 }
 
 void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
   PropertiesWiring::cancelAll(ctx.dialogs);
+}
+
+void CallbackMediator::requestCloseTabWithUnsavedCheck(const Context &ctx,
+                                                       int index) {
+  if (!ctx.tab_manager || index < 0 ||
+      index >= ctx.tab_manager->getTabCount()) {
+    return;
+  }
+  auto *session = ctx.tab_manager->getSession(index);
+  if (!session) {
+    return;
+  }
+  const auto target_sid = session->getID();
+
+  auto perform_close = [ctx, target_sid]() {
+    if (!ctx.tab_manager) {
+      return;
+    }
+    int live_index = -1;
+    for (int i = 0; i < ctx.tab_manager->getTabCount(); ++i) {
+      if (auto *s = ctx.tab_manager->getSession(i);
+          s && s->getID() == target_sid) {
+        live_index = i;
+        break;
+      }
+    }
+    if (live_index >= 0) {
+      CallbackMediator::closePropertiesDialogs(ctx);
+      if (ctx.request_close_tab) {
+        ctx.request_close_tab(live_index);
+      }
+    }
+  };
+
+  if (session->isModified() && ctx.unsaved_modal && ctx.map_operations) {
+    ctx.unsaved_modal->setSaveCallback([ctx, target_sid, perform_close]() {
+      if (ctx.map_operations->handleSaveSession(target_sid)) {
+        perform_close();
+      }
+    });
+    ctx.unsaved_modal->setDiscardCallback(perform_close);
+    ctx.unsaved_modal->show(session->getDisplayName());
+  } else {
+    perform_close();
+  }
 }
 
 namespace {
@@ -208,6 +325,7 @@ void wireTabSessionCallbacks(
     if (ctx.replace_mediator) {
       ctx.replace_mediator->onTabChanged(session);
     }
+    bindParityValidatorSession(ctx, session);
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(
@@ -226,9 +344,13 @@ void wireTabSessionCallbacks(
 
   ctx.tab_manager->setSessionModifiedCallback(
       [ctx, suppressModifiedInvalidation](bool /*modified*/) {
-        if (*suppressModifiedInvalidation) return;
         if (auto *session = ctx.tab_manager->getActiveSession()) {
-          if (ctx.rendering_manager) {
+          if (ctx.version_manager && ctx.tab_manager->getTabCount() == 1 &&
+              session->getMap()) {
+            ctx.version_manager->setWorkspaceMappingIntent(
+                session->getMap()->getFormatProfile());
+          }
+          if (!*suppressModifiedInvalidation && ctx.rendering_manager) {
             if (auto *state =
                     ctx.rendering_manager->getRenderState(session->getID())) {
               state->invalidateAll();
@@ -260,6 +382,141 @@ void CallbackMediator::wireAll(Context &ctx) {
   wireCleanupCallbacks(ctx);
   wireInputCallbacks(ctx);
   wireMinimapCallbacks(ctx);
+  if (ctx.dialogs) {
+    auto &parity_ctrl = ctx.dialogs->map_parity_validator_controller;
+    parity_ctrl.setLiveContextProvider([ctx]() {
+      auto *session =
+          ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+      return buildParityLiveContext(ctx, session);
+    });
+    parity_ctrl.setCallbacks(
+        Presentation::MapParityValidatorController::Callbacks{
+            .on_jump_to_pos =
+                [mp = ctx.map_panel](const Domain::Position &pos) {
+                  if (mp) {
+                    mp->centerOnTile(pos);
+                  }
+                },
+            .on_notify =
+                [notify = ctx.on_notification](Core::NotificationLevel level,
+                                               std::string_view message) {
+                  if (!notify) {
+                    return;
+                  }
+                  using NT = AppLogic::MapOperationHandler::NotificationType;
+                  NT nt = NT::Info;
+                  switch (level) {
+                  case Core::NotificationLevel::Success:
+                    nt = NT::Success;
+                    break;
+                  case Core::NotificationLevel::Error:
+                    nt = NT::Error;
+                    break;
+                  case Core::NotificationLevel::Warning:
+                    nt = NT::Warning;
+                    break;
+                  case Core::NotificationLevel::Info:
+                    nt = NT::Info;
+                    break;
+                  }
+                  notify(static_cast<int>(nt), std::string(message));
+                },
+            .on_map_mutated =
+                [tab_mgr = ctx.tab_manager, rm = ctx.rendering_manager](
+                    Presentation::MapParityValidatorController::SessionID sid,
+                    std::span<const Domain::Position> positions,
+                    bool props_changed) {
+                  if (!tab_mgr) {
+                    return;
+                  }
+                  AppLogic::EditorSession *target = nullptr;
+                  for (int i = 0; i < tab_mgr->getTabCount(); ++i) {
+                    if (auto *s = tab_mgr->getSession(i);
+                        s && s->getID() == sid) {
+                      target = s;
+                      break;
+                    }
+                  }
+                  if (!target) {
+                    return;
+                  }
+                  if (!positions.empty()) {
+                    target->notifyTilesMutated(positions);
+                  }
+                  if (props_changed || positions.empty()) {
+                    target->setModified(true);
+                    if (rm) {
+                      if (auto *state = rm->getRenderState(sid)) {
+                        state->invalidateAll();
+                      }
+                    }
+                  }
+                },
+        });
+  }
+  if (ctx.workspace_controller) {
+    ctx.workspace_controller->setParitySessionBoundCallback(
+        [ctx](AppLogic::EditorSession *session) {
+          bindParityValidatorSession(ctx, session);
+        });
+    ctx.workspace_controller->setParitySessionUnboundCallback([ctx]() {
+      if (ctx.dialogs) {
+        ctx.dialogs->map_parity_validator_controller.resetSessionState();
+      }
+    });
+  }
+
+  if (ctx.map_properties_controller) {
+    ctx.map_properties_controller->setCatalogProvider(
+        [vm = ctx.version_manager, tabs = ctx.tab_manager]()
+            -> Presentation::MapPropertiesController::CatalogSnapshot {
+          const Services::ClientDataService *cd =
+              (vm && vm->getClientData()) ? vm->getClientData() : nullptr;
+          if (!cd && tabs) {
+            if (const auto *session = tabs->getActiveSession()) {
+              cd = session->getClientData();
+            }
+          }
+          return cd ? Presentation::MapPropertiesController::CatalogSnapshot{
+                          &cd->getItemDefinitionStore(), cd->getCatalogEpoch()}
+                    : Presentation::MapPropertiesController::CatalogSnapshot{};
+        });
+    ctx.map_properties_controller->setDetectedFluidMappingProvider(
+        [vm = ctx.version_manager,
+         tabs = ctx.tab_manager]() -> std::optional<Domain::FluidMapping> {
+          if (vm && vm->getClientData()) {
+            return vm->getClientData()->getDetectedFluidMapping();
+          }
+          if (tabs) {
+            if (const auto *session = tabs->getActiveSession();
+                session && session->getClientData()) {
+              return session->getClientData()->getDetectedFluidMapping();
+            }
+          }
+          return std::nullopt;
+        });
+    ctx.map_properties_controller->setWorkspaceIntentLockedProvider(
+        [tabs = ctx.tab_manager]() -> bool {
+          return tabs && tabs->getTabCount() > 1;
+        });
+    ctx.map_properties_controller->setClientVersionProvider(
+        [vm = ctx.version_manager]() -> const Domain::ClientVersion * {
+          return vm ? vm->getLoadedClientSnapshot() : nullptr;
+        });
+    ctx.map_properties_controller->setZoneCodecRegistry(
+        ctx.map_operations ? ctx.map_operations->getZoneCodecRegistry()
+                           : nullptr);
+    ctx.map_properties_controller->setSaveConvertedCopyCallback(
+        [ops = ctx.map_operations](const Domain::MapFormatProfile &profile,
+                                   uint32_t items_major, uint32_t items_minor,
+                                   bool remap_fluid_subtypes) {
+          if (ops) {
+            ops->handleSaveConvertedCopy(profile, items_major, items_minor,
+                                         remap_fluid_subtypes);
+          }
+        });
+  }
+
   PropertiesWiring::wire(makePropertiesWiringContext(ctx));
   SearchMediator::wire(makeSearchMediatorContext(ctx));
   spdlog::info("CallbackMediator: All callbacks wired");
@@ -344,8 +601,9 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
   }
 
   if (ctx.main_window) {
-    ctx.main_window->setCloseTabCallback(
-        [ctx](int index) { ctx.request_close_tab(index); });
+    ctx.main_window->setCloseTabCallback([ctx](int index) {
+      CallbackMediator::requestCloseTabWithUnsavedCheck(ctx, index);
+    });
   }
 
   ctx.hotkey->setSaveCallback([ctx]() {
@@ -372,17 +630,8 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
       pwm->showOrFocusPalette("hardcoded:town");
     }
   });
-  ctx.hotkey->setMapPropertiesCallback([ctx]() {
-    if (auto *s = ctx.tab_manager->getActiveSession();
-        s && s->getMap() && ctx.map_properties_controller) {
-      (void)ctx.map_properties_controller->open({
-          .dialog = ctx.map_properties,
-          .map = s->getMap(),
-          .versions = ctx.versions,
-          .session_id = s->getID(),
-      });
-    }
-  });
+  ctx.hotkey->setMapPropertiesCallback(
+      [ctx]() { openMapPropertiesDialog(ctx); });
 
   wireTabSessionCallbacks(ctx, std::move(suppressModifiedInvalidation));
 }

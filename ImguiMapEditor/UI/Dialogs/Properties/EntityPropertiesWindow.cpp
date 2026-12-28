@@ -243,6 +243,7 @@ void EntityPropertiesWindow::renderSingleColumnBody(
   } else if (ctx.kind == PropertyTargetKind::Creature && ctx.creature &&
              ctx.creature_edit) {
     const Properties::CreatureSectionContext creature_ctx{
+        .map = ctx.map,
         .client_data = ctx.client_data,
         .sprite_manager = ctx.sprite_manager,
         .app_settings = ctx.app_settings,

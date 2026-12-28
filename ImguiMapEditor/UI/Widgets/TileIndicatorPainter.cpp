@@ -288,6 +288,8 @@ tooltipBadgeToIndicator(TooltipHeaderBadge badge) noexcept {
   switch (badge) {
   case TooltipHeaderBadge::Spawn:
     return T::Spawn;
+  case TooltipHeaderBadge::NpcSpawn:
+    return T::NpcSpawn;
   case TooltipHeaderBadge::House:
     return T::House;
   case TooltipHeaderBadge::GuildHall:
@@ -331,6 +333,8 @@ indicatorToTooltipBadge(Core::TileIndicatorType type) noexcept {
   switch (type) {
   case T::Spawn:
     return B::Spawn;
+  case T::NpcSpawn:
+    return B::NpcSpawn;
   case T::House:
     return B::House;
   case T::GuildHall:

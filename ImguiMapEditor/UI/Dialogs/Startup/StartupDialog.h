@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,6 +95,10 @@ public:
 
   // === Modal control ===
   void showNewMapModal() { show_new_map_modal_ = true; }
+  void setDetectedFluidMapping(
+      std::optional<Domain::FluidMapping> mapping) noexcept {
+    new_map_dialog_.setDetectedFluidMapping(mapping);
+  }
 
   // === State queries ===
   bool isIgnoreSignatures() const { return ignore_signatures_; }

@@ -117,13 +117,21 @@ struct ConvertedGroup {
         out.animation_mode = anim.synchronized.value_or(false) ? 1u : 0u;
         if (anim.loopType == PbAnimationLoopType::PingPong) {
             out.loop_count = -1;
+        } else if (anim.loopType == PbAnimationLoopType::Counted) {
+            const uint32_t raw_loops = std::max<uint32_t>(anim.loopCount.value_or(0u), 1u);
+            out.loop_count = static_cast<int32_t>(std::min<uint32_t>(
+                raw_loops, static_cast<uint32_t>(std::numeric_limits<int32_t>::max())));
+        } else if (anim.loopType == PbAnimationLoopType::Infinite) {
+            out.loop_count = 0;
         } else {
-            out.loop_count = static_cast<int32_t>(anim.loopCount.value_or(0u));
+            out.loop_count = static_cast<int32_t>(std::min<uint32_t>(
+                anim.loopCount.value_or(0u),
+                static_cast<uint32_t>(std::numeric_limits<int32_t>::max())));
         }
         if (anim.randomStartPhase.value_or(false)) {
             out.start_frame = 255u;
         } else {
-            out.start_frame = static_cast<uint8_t>(std::min<uint32_t>(anim.defaultStartPhase.value_or(0u), 127u));
+            out.start_frame = static_cast<uint8_t>(std::min<uint32_t>(anim.defaultStartPhase.value_or(0u), 253u));
         }
 
         out.frame_durations.reserve(anim.spritePhases.size());
@@ -140,14 +148,32 @@ struct ConvertedGroup {
 
 void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     if (f.bank.has_value()) {
-        item.is_ground = true;
         item.ground_speed = clampU16(f.bank->waypoints.value_or(0u));
     }
 
-    item.is_ground_border = f.clip;
-    item.is_on_bottom = f.clip || f.bottom;
-    item.is_on_top = f.top;
-    item.is_container = f.container;
+    // Mutually-exclusive group tie-break matching Canary loadFromProtobuf:
+    // container > bank (ground) > liquidcontainer (fluid) > liquidpool (splash).
+    if (f.container) {
+        item.is_container = true;
+    } else if (f.bank.has_value()) {
+        item.is_ground = true;
+    } else if (f.liquidcontainer) {
+        item.is_fluid_container = true;
+    } else if (f.liquidpool) {
+        item.is_fluid = true;
+    }
+
+    // Mutually-exclusive stacking tie-break matching Canary loadFromProtobuf:
+    // clip (1) > top (3) > bottom (2).
+    if (f.clip) {
+        item.is_ground_border = true;
+        item.is_on_bottom = true;
+    } else if (f.top) {
+        item.is_on_top = true;
+    } else if (f.bottom) {
+        item.is_on_bottom = true;
+    }
+
     item.is_stackable = f.cumulative;
     item.usable = f.usable;
     item.force_use = f.forceuse;
@@ -163,14 +189,12 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
         item.max_text_length = std::max(item.max_text_length, len_once);
     }
 
-    item.is_fluid = f.liquidpool;
     item.is_unpassable = f.unpass;
     item.is_unmoveable = f.unmove;
     item.blocks_missiles = f.unsight;
     item.blocks_pathfinder = f.avoid;
     item.no_move_animation = f.noMovementAnimation;
     item.is_pickupable = f.take;
-    item.is_fluid_container = f.liquidcontainer;
     item.is_hangable = f.hang;
 
     if (f.hook.has_value()) {
@@ -248,6 +272,11 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     item.top_effect = f.topeffect;
     item.is_podium = f.showOffSocket;
     item.is_ammo = f.ammo;
+    item.is_wrap_kit = f.decoItemKit;
+    item.is_dual_wielding = f.dualWielding;
+    if (f.proficiency.has_value() && f.proficiency->proficiencyId.has_value()) {
+        item.proficiency_id = clampU16(*f.proficiency->proficiencyId);
+    }
     item.is_corpse = f.corpse || f.playerCorpse;
     if (f.weaponType.has_value()) {
         item.weapon_type = convertWeaponType(*f.weaponType);

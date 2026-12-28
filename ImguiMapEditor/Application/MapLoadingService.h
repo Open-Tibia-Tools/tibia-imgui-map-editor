@@ -6,7 +6,6 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/OtbmSettings.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Utils/PathUtf8.h"
@@ -41,9 +40,10 @@ struct NewMapConfig {
   std::string map_name;
   uint16_t map_width = Config::Map::DEFAULT_MAP_SIZE;
   uint16_t map_height = Config::Map::DEFAULT_MAP_SIZE;
-  uint32_t otbm_version = 2;
-  uint32_t items_major = 1;
-  uint32_t items_minor = 1;
+  uint32_t otbm_version = Domain::toRawOtbmVersion(Domain::OtbmVersion::V3);
+  uint32_t items_major = 0;
+  uint32_t items_minor = 0;
+  uint32_t client_index = 0;
   std::string description;
   std::optional<Domain::MapFormatProfile> format_profile;
 };
@@ -82,7 +82,6 @@ public:
                     Services::ViewSettings &view_settings,
                     MapEditor::Brushes::BrushRegistry &brush_registry,
                     Services::TilesetService &tileset_service,
-                    const Services::OtbmSettings &otbm_settings,
                     const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
   ~MapLoadingService();
@@ -218,11 +217,10 @@ private:
                         Domain::ChunkedMap &map,
                         std::vector<std::string> &warnings);
 
-  void loadZoneSidecars(const std::filesystem::path &otbm_path,
-                        const std::filesystem::path &dir,
+  void loadZoneSidecars(const std::filesystem::path &dir,
                         const std::string &stem,
                         Domain::ChunkedMap &map,
-                        Domain::SpawnStorageMode detected_spawn_mode,
+                        const Domain::ZoneSystemId &zone_system_id,
                         std::vector<std::string> &warnings);
 
   void loadWaypoints(const std::filesystem::path &otbm_path,
@@ -273,14 +271,8 @@ private:
   Services::ViewSettings &view_settings_;
   MapEditor::Brushes::BrushRegistry &brush_registry_;
   Services::TilesetService &tileset_service_;
-  const Services::OtbmSettings &otbm_settings_;
   std::unique_ptr<IO::ZoneCodecRegistry> owned_zone_codecs_;
   const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
-
-  bool last_has_ext_spawn_npc_file_ = false;
-  bool last_saw_canary_zones_ = false;
-  bool last_saw_tfs_zones_ = false;
-  std::vector<std::string> last_seen_custom_zones_;
 
   // Temporary storage during loading (moved to result after load completes)
   std::unique_ptr<Domain::ChunkedMap> current_map_;

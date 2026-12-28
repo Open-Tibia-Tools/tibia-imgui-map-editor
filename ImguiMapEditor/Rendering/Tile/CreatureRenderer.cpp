@@ -63,10 +63,7 @@ bool emitLookItemDisguise(const Services::ClientDataService *client_data,
                           const TileColor &color, float alpha,
                           std::vector<uint32_t> &missing_sprites) {
   const Domain::ItemType *item_type =
-      client_data->getItemTypeByServerId(look_item);
-  if (!item_type) {
-    item_type = client_data->getItemTypeByClientId(look_item);
-  }
+      client_data->resolveItemTypeByLookId(look_item);
   if (!item_type || item_type->sprite_ids.empty() || !item_renderer) {
     return false;
   }

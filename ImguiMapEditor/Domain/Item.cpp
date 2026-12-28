@@ -5,6 +5,9 @@
 namespace MapEditor {
 namespace Domain {
 
+static_assert(sizeof(Domain::Item) <= 48,
+              "Domain::Item must remain <= 48 bytes to keep tiles compact");
+
 ExtendedAttributes::ExtendedAttributes() = default;
 ExtendedAttributes::~ExtendedAttributes() = default;
 
@@ -49,7 +52,6 @@ void Item::copyExtendedFrom(const Item& other) {
     copy->door_id = other.extended_->door_id;
     copy->duration = other.extended_->duration;
     copy->podium_data = other.extended_->podium_data;
-    copy->generic_attributes = other.extended_->generic_attributes;
     copy->invalid_otbm_data = other.extended_->invalid_otbm_data;
     copy->opaque_attributes = other.extended_->opaque_attributes;
     copy->teleport_dest = other.extended_->teleport_dest;
@@ -186,42 +188,6 @@ void Item::setDoorId(uint32_t id) {
     }
 }
 
-void Item::setGenericAttribute(std::string_view key, const ExtendedAttributes::AttributeValue& value) {
-    ensureExtended();
-    if (auto it = extended_->generic_attributes.find(key);
-        it != extended_->generic_attributes.end()) {
-        it->second = value;
-    } else {
-        extended_->generic_attributes.emplace(std::string(key), value);
-    }
-}
-
-const ExtendedAttributes::AttributeValue* Item::getGenericAttribute(std::string_view key) const noexcept {
-    if (!extended_ || extended_->generic_attributes.empty()) {
-        return nullptr;
-    }
-    const auto it = extended_->generic_attributes.find(key);
-    return (it != extended_->generic_attributes.end()) ? &it->second : nullptr;
-}
-
-bool Item::hasGenericAttribute(std::string_view key) const noexcept {
-    if (!extended_ || extended_->generic_attributes.empty()) {
-        return false;
-    }
-    return extended_->generic_attributes.contains(key);
-}
-
-void Item::eraseGenericAttribute(std::string_view key) {
-    if (!extended_ || extended_->generic_attributes.empty()) {
-        return;
-    }
-    if (const auto it = extended_->generic_attributes.find(key);
-        it != extended_->generic_attributes.end()) {
-        extended_->generic_attributes.erase(it);
-        releaseExtendedIfEmpty();
-    }
-}
-
 const PodiumData* Item::getPodiumData() const noexcept {
     return (extended_ && data_.has_podium && extended_->podium_data.has_value())
                ? &(*extended_->podium_data)
@@ -244,11 +210,6 @@ void Item::clearPodiumData() noexcept {
 
 bool Item::hasPodiumOutfit() const noexcept {
     return data_.has_podium != 0 && extended_ && extended_->podium_data.has_value();
-}
-
-const ExtendedAttributes::GenericAttributeMap& Item::getGenericAttributes() const {
-    static const ExtendedAttributes::GenericAttributeMap empty;
-    return extended_ ? extended_->generic_attributes : empty;
 }
 
 const InvalidOtbmItemData* Item::getInvalidOtbmData() const noexcept {
@@ -354,7 +315,6 @@ bool Item::hasSameState(const Item* other) const {
             extended_->duration != other->extended_->duration ||
             extended_->podium_data != other->extended_->podium_data ||
             extended_->teleport_dest != other->extended_->teleport_dest ||
-            extended_->generic_attributes != other->extended_->generic_attributes ||
             extended_->invalid_otbm_data != other->extended_->invalid_otbm_data ||
             extended_->opaque_attributes != other->extended_->opaque_attributes) {
             return false;

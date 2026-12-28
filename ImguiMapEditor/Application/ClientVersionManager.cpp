@@ -104,7 +104,7 @@ void ClientVersionManager::setWorkspaceMappingIntent(
   workspace_mapping_intent_ = intent;
   spdlog::info(
       "ClientVersionManager: Locked workspace mapping intent (otbm={}, spawn={}, zones='{}')",
-      intent.otbm_version,
+      Domain::toRawOtbmVersion(intent.otbm_version),
       intent.usesSplitSpawns() ? "split" : "unified",
       intent.zone_system_id.empty() ? "none" : intent.zone_system_id);
 }

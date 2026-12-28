@@ -1,5 +1,6 @@
 #include "ZonesXmlReader.h"
 #include "IO/SidecarPathUtils.h"
+#include "Utils/AsciiStringUtils.h"
 #include "XmlUtils.h"
 #include <spdlog/spdlog.h>
 #include <string>
@@ -30,19 +31,27 @@ ZonesXmlReader::Result ZonesXmlReader::read(const std::filesystem::path &path,
     long long raw_id = -1;
     if (auto attr = zoneNode.attribute("zoneid")) {
       raw_id = attr.as_llong(-1);
-    } else if (auto attr = zoneNode.attribute("id")) {
-      raw_id = attr.as_llong(-1);
+    } else if (zoneNode.attribute("id")) {
+      spdlog::warn("ZonesXmlReader: Skipping zone '{}' using non-canonical 'id' attribute (Canary/Crystal require 'zoneid') in '{}'",
+                   name, path_utf8);
+      continue;
     }
 
     if (name.empty() || raw_id <= 0 || raw_id > 0xFFFF) {
-      spdlog::warn("ZonesXmlReader: Skipping malformed zone (name='{}', id={}) in '{}'",
+      spdlog::warn("ZonesXmlReader: Skipping malformed zone (name='{}', zoneid={}) in '{}'",
+                   name, raw_id, path_utf8);
+      continue;
+    }
+
+    if (Utils::equalsIgnoreCaseAscii(name, "default")) {
+      spdlog::warn("ZonesXmlReader: Skipping reserved zone name '{}' (zoneid={}) in '{}'",
                    name, raw_id, path_utf8);
       continue;
     }
 
     const uint16_t id = static_cast<uint16_t>(raw_id);
     if (seen_ids.contains(id) || seen_names.contains(name)) {
-      spdlog::warn("ZonesXmlReader: Skipping duplicate zone (id={}, name='{}') in '{}'",
+      spdlog::warn("ZonesXmlReader: Skipping duplicate zone (zoneid={}, name='{}') in '{}'",
                    id, name, path_utf8);
       continue;
     }

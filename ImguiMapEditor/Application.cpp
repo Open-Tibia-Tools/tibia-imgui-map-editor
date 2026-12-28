@@ -60,7 +60,6 @@ bool Application::initialize() {
   // === Final Wiring ===
   dialogs_.preferences.setNotificationSink(notification_sink_.get());
   dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
-  dialogs_.preferences.setOtbmSettings(&settings_registry_->getOtbmSettings());
   dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
   dialogs_.preferences.setVersionRegistry(&settings_registry_->getVersionRegistry());
   dialogs_.preferences.setAppSettings(&settings_registry_->getAppSettings());
@@ -204,7 +203,6 @@ void Application::initializeUIComponents() {
       .config = settings_registry_->getConfig(),
       .version_registry = settings_registry_->getVersionRegistry(),
       .recent_locations = settings_registry_->getRecentLocations(),
-      .otbm_settings = settings_registry_->getOtbmSettings(),
       .tab_manager = tab_manager_,
       .mode_coordinator = *mode_coordinator_,
       .notification_sink = *notification_sink_,

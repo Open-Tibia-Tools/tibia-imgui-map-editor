@@ -26,7 +26,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/Map/MapBorderizeService.h"
-#include "Services/OtbmSettings.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/Preview/PreviewService.h"
@@ -106,9 +105,8 @@ void testOptionalBorderOtbmReconstruction(const fs::path &tempDir) {
   ClientVersionRegistry versions;
   ViewSettings viewSettings;
   TilesetService tilesets(reg);
-  OtbmSettings otbmSettings;
   MapEditor::AppLogic::MapLoadingService loader(versions, viewSettings, reg,
-                                                tilesets, otbmSettings);
+                                                tilesets);
   const auto loaded =
       loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
   require(loaded.success && loaded.map != nullptr,
@@ -311,7 +309,7 @@ void testWorkflowAndServiceFixes() {
     ChunkedMap map;
     map.createNew(16, 16, 1098);
     MapFormatProfile profile;
-    profile.otbm_version = 4;
+    profile.otbm_version = OtbmVersion::V5;
     profile.zone_system_id = std::string(ZoneSystems::kCanary);
     map.setFormatProfile(profile);
     map.setZoneStore(std::make_unique<CanaryZoneStore>());

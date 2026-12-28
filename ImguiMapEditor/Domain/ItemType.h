@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/BitmaskEnum.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -17,7 +18,7 @@ enum class ItemGroup : uint8_t {
   Weapon,
   Ammunition,
   Armor,
-  Changes, // Deprecated
+  Charges, // OTB group 6 (ITEM_GROUP_CHARGES)
   Teleport,
   MagicField,
   Writeable,
@@ -78,26 +79,17 @@ enum class ItemFlag : uint64_t {
   FloorChange = 1ULL << 38,
   LyingObject = 1ULL << 39,
   WriteOnce = 1ULL << 40,
-  Corpse = 1ULL << 41
+  Corpse = 1ULL << 41,
+  AllowPickupable = 1ULL << 42,
+  WrapKit = 1ULL << 43,
+  DualWielding = 1ULL << 44,
+  Podium = 1ULL << 45,
+  DatHookEast = 1ULL << 46,
+  DatHookSouth = 1ULL << 47,
+  HasDatHooks = 1ULL << 48
 };
 
-inline ItemFlag operator|(ItemFlag a, ItemFlag b) {
-  return static_cast<ItemFlag>(static_cast<uint64_t>(a) |
-                               static_cast<uint64_t>(b));
-}
-
-inline ItemFlag operator&(ItemFlag a, ItemFlag b) {
-  return static_cast<ItemFlag>(static_cast<uint64_t>(a) &
-                               static_cast<uint64_t>(b));
-}
-
-inline ItemFlag operator~(ItemFlag a) {
-  return static_cast<ItemFlag>(~static_cast<uint64_t>(a));
-}
-
-inline bool hasFlag(ItemFlag flags, ItemFlag flag) {
-  return (static_cast<uint64_t>(flags) & static_cast<uint64_t>(flag)) != 0;
-}
+template <> struct EnableBitmaskOperators<ItemFlag> : std::true_type {};
 
 /**
  * Slot position flags (from items.json slotType)
@@ -115,32 +107,12 @@ enum class SlotPosition : uint16_t {
   Ring = 1 << 8,
   Ammo = 1 << 9,
   Hand = Right | Left,
-  TwoHand = 1 << 10
+  TwoHand = 1 << 10,
+  StoreInbox = 1 << 11,
+  Purse = 1 << 12
 };
 
-constexpr inline SlotPosition operator|(SlotPosition a, SlotPosition b) noexcept {
-  return static_cast<SlotPosition>(static_cast<uint16_t>(a) |
-                                   static_cast<uint16_t>(b));
-}
-
-constexpr inline SlotPosition operator&(SlotPosition a, SlotPosition b) noexcept {
-  return static_cast<SlotPosition>(static_cast<uint16_t>(a) &
-                                   static_cast<uint16_t>(b));
-}
-
-constexpr inline SlotPosition operator~(SlotPosition a) noexcept {
-  return static_cast<SlotPosition>(~static_cast<uint16_t>(a));
-}
-
-constexpr inline SlotPosition &operator|=(SlotPosition &a, SlotPosition b) noexcept {
-  a = a | b;
-  return a;
-}
-
-constexpr inline SlotPosition &operator&=(SlotPosition &a, SlotPosition b) noexcept {
-  a = a & b;
-  return a;
-}
+template <> struct EnableBitmaskOperators<SlotPosition> : std::true_type {};
 
 /**
  * Weapon types (from items.json / items.xml / Protobuf weaponType)
@@ -176,6 +148,18 @@ enum class ItemTypeEnum : uint8_t {
 };
 
 /**
+ * Special XML item classifications preserved on resolved item definitions.
+ */
+enum class SpecialItemType : uint8_t {
+  None = 0,
+  RewardChest,
+  Carpet,
+  Ladder,
+  Dummy,
+  MagicShieldPotion
+};
+
+/**
  * Normalized tile stack-ordering tier used to detect whether morphing an item's
  * ID requires re-sorting within `Tile::items_`.
  */
@@ -206,6 +190,7 @@ public:
 
   // Movement/attributes properties
   uint16_t speed = 0; // Ground speed
+  int32_t speed_bonus = 0; // Equipment / XML speed modifier (signed)
   uint8_t ground_speed = 0;
   int8_t always_on_top_order = 0; // Render order (previously top_order)
 
@@ -234,9 +219,11 @@ public:
   uint8_t walk_frames = 1;
   bool has_frame_groups = false;
 
-  // Light properties
+  // Light properties (visual truth from DAT/appearances; OTB preserved separately)
   uint8_t light_level = 0;
   uint8_t light_color = 0;
+  uint8_t otb_light_level = 0;
+  uint8_t otb_light_color = 0;
 
   // Minimap color (from DAT/XML)
   uint16_t minimap_color = 0;
@@ -257,7 +244,8 @@ public:
   std::string market_name;
 
   // Writeable properties (RME-compatible from items.json)
-  uint16_t maxTextLen = 0; 
+  uint16_t maxTextLen = 0;
+  uint16_t write_once_item_id = 0;
   uint16_t rotateTo = 0;
 
   // Display and Stats
@@ -270,6 +258,8 @@ public:
   SlotPosition slot_position = SlotPosition::None;
   WeaponType weapon_type = WeaponType::None;
   ItemTypeEnum item_type = ItemTypeEnum::None;
+  SpecialItemType special_item_type = SpecialItemType::None;
+  std::string fluid_source;
 
   // Floor change details
   bool floor_change = false;
@@ -293,6 +283,8 @@ public:
   bool decay_target_known = false;
   uint32_t decayDuration = 0;
   bool stopDuration = false;
+  uint16_t transform_de_equip_to = 0;
+  uint16_t proficiency_id = 0;
   std::string ammoType;
 
   // Disguise target
@@ -300,6 +292,13 @@ public:
 
   // Base ground server ID for ground-equivalent border items
   uint16_t border_base_ground_id = 0;
+
+  // Editor-only XML border membership (from borders.xml / grounds.xml).
+  // Kept separate from client ItemFlag::Border (AlwaysOnBottom && topOrder==1)
+  // because real 7.40-13.30 Tibia.dat/items.otb assets never mark ITEM_GROUP_GROUND
+  // borders with client isBorder(), while hundreds of non-ground borders
+  // intentionally carry topOrder 0 or 2 that rendering/floor-visibility rely on.
+  bool is_registered_border = false;
 
   // Track if XML was merged
   bool xml_loaded = false;
@@ -313,8 +312,11 @@ public:
   }
 
   bool isGround() const { return group == ItemGroup::Ground; }
+  [[nodiscard]] bool isDeprecated() const noexcept {
+    return group == ItemGroup::Deprecated;
+  }
   bool isContainer() const {
-    return item_type == ItemTypeEnum::Container;
+    return group == ItemGroup::Container || item_type == ItemTypeEnum::Container;
   }
   bool isSplash() const { return group == ItemGroup::Splash; }
   bool isFluid() const { return group == ItemGroup::Fluid; }
@@ -335,14 +337,19 @@ public:
     return hasFlag(ItemFlag::WriteOnce);
   }
   [[nodiscard]] bool hasCharges() const noexcept {
-    return hasFlag(ItemFlag::ClientCharges) || charges > 0 || extra_chargeable;
+    if (isStackable()) {
+      return false;
+    }
+    return group == ItemGroup::Charges || hasFlag(ItemFlag::ClientCharges) ||
+           charges > 0 || extra_chargeable;
   }
   [[nodiscard]] uint16_t containerSize() const noexcept { return volume; }
   bool isKey() const {
     return item_type == ItemTypeEnum::Key;
   }
   bool isPodium() const {
-    return item_type == ItemTypeEnum::Podium;
+    return hasFlag(ItemFlag::Podium) || item_type == ItemTypeEnum::Podium ||
+           group == ItemGroup::Podium;
   }
   bool isDepot() const { return item_type == ItemTypeEnum::Depot; }
   bool isMailbox() const { return item_type == ItemTypeEnum::Mailbox; }
@@ -350,6 +357,24 @@ public:
   bool isBed() const { return item_type == ItemTypeEnum::Bed; }
   [[nodiscard]] bool isRune() const noexcept {
     return item_type == ItemTypeEnum::Rune;
+  }
+  [[nodiscard]] bool isRewardChest() const noexcept {
+    return special_item_type == SpecialItemType::RewardChest;
+  }
+  [[nodiscard]] bool isCarpet() const noexcept {
+    return special_item_type == SpecialItemType::Carpet;
+  }
+  [[nodiscard]] bool isLadder() const noexcept {
+    return special_item_type == SpecialItemType::Ladder;
+  }
+  [[nodiscard]] bool isDummy() const noexcept {
+    return special_item_type == SpecialItemType::Dummy;
+  }
+  [[nodiscard]] bool isMagicShieldPotion() const noexcept {
+    return special_item_type == SpecialItemType::MagicShieldPotion;
+  }
+  [[nodiscard]] bool hasFluidSource() const noexcept {
+    return !fluid_source.empty();
   }
   [[nodiscard]] bool hasSlotPosition(SlotPosition mask) const noexcept {
     return (slot_position & mask) != SlotPosition::None;
@@ -375,9 +400,22 @@ public:
     return hasFlag(ItemFlag::Rotatable) && rotateTo != 0;
   }
 
-  // Check if this item has elevation (raises items on top of it)
-  bool hasElevation() const {
-    return hasFlag(ItemFlag::HasElevation) && elevation > 0;
+  // Logical gameplay elevation (OTB/DAT HasElevation / CONST_PROP_HASHEIGHT)
+  [[nodiscard]] bool hasElevation() const noexcept {
+    return hasFlag(ItemFlag::HasElevation);
+  }
+  // Visual pixel elevation from client .dat (decoupled from gameplay HasElevation)
+  [[nodiscard]] uint16_t elevationPixels() const noexcept {
+    return elevation;
+  }
+  // Visual hook orientation from client .dat (falls back to OTB hooks if DAT absent)
+  [[nodiscard]] bool visualHookSouth() const noexcept {
+    return hasFlag(ItemFlag::HasDatHooks) ? hasFlag(ItemFlag::DatHookSouth)
+                                          : hasFlag(ItemFlag::HookSouth);
+  }
+  [[nodiscard]] bool visualHookEast() const noexcept {
+    return hasFlag(ItemFlag::HasDatHooks) ? hasFlag(ItemFlag::DatHookEast)
+                                          : hasFlag(ItemFlag::HookEast);
   }
 
   // Get the first sprite ID for rendering
@@ -411,6 +449,9 @@ public:
   bool isBorder() const {
     return hasFlag(ItemFlag::AlwaysOnBottom) && always_on_top_order == 1;
   }
+  [[nodiscard]] bool isRegisteredBorder() const noexcept {
+    return is_registered_border;
+  }
   bool isBlockingGround() const {
     return hasFlag(ItemFlag::Unpassable) &&
            hasFlag(ItemFlag::BlockMissiles) &&
@@ -426,6 +467,15 @@ public:
   bool hookSouth() const { return hasFlag(ItemFlag::HookSouth); }
   bool hookEast() const { return hasFlag(ItemFlag::HookEast); }
   bool isHangable() const { return hasFlag(ItemFlag::IsHangable); }
+  [[nodiscard]] bool allowPickupable() const noexcept {
+    return hasFlag(ItemFlag::AllowPickupable);
+  }
+  [[nodiscard]] bool isWrapKit() const noexcept {
+    return hasFlag(ItemFlag::WrapKit);
+  }
+  [[nodiscard]] bool isDualWielding() const noexcept {
+    return hasFlag(ItemFlag::DualWielding);
+  }
   [[nodiscard]] bool isCorpse() const noexcept {
     return hasFlag(ItemFlag::Corpse);
   }
@@ -448,6 +498,21 @@ using ItemType = ItemDefinition;
 [[nodiscard]] inline ItemStackTier
 getItemStackTier(const ItemType *type) noexcept {
   return type ? type->stackTier() : ItemStackTier{};
+}
+
+// Normalized stack ordering bucket:
+// 1 = Order1/Clip, 2 = Order2/Wall, 3 = Common/Order0, 4 = OnTop/Order3
+[[nodiscard]] inline int itemStackBucket(const ItemType *type) noexcept {
+  if (!type) {
+    return 3;
+  }
+  if (type->isOnTop()) {
+    return 4;
+  }
+  if (type->isOnBottom()) {
+    return (type->alwaysOnTopOrder() <= 1) ? 1 : 2;
+  }
+  return 3;
 }
 
 } // namespace Domain

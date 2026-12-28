@@ -2,7 +2,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace MapEditor {
 
@@ -41,6 +43,9 @@ public:
              Core::ICanvasModeService *modeCoordinator = nullptr);
   [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
   [[nodiscard]] bool isPicking() const noexcept { return isPicking_; }
+  [[nodiscard]] uint32_t getEditId() const noexcept { return editId_; }
+  [[nodiscard]] static std::optional<uint32_t>
+  parseTownId(std::string_view text) noexcept;
 
   EditTownResult render(Domain::ChunkedMap *map,
                         Domain::History::HistoryManager *history,
@@ -81,7 +86,8 @@ private:
 
   uint32_t originalId_ = 0;
   char nameBuf_[128] = {};
-  int editId_ = 1;
+  char idBuf_[32] = {};
+  uint32_t editId_ = 1;
   int editX_ = 0;
   int editY_ = 0;
   int editZ_ = 7;

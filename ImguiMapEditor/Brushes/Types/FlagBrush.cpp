@@ -29,11 +29,27 @@ bool FlagBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
     return false;
   }
 
-  if (tile->hasFlag(flag_) && tile->getZoneBrushId(flag_) == ctx.ownerBrushId) {
+  const Domain::TileFlag incoming_pvp = flag_ & Domain::kExclusivePvpZoneFlags;
+  const Domain::TileFlag kept_pvp =
+      Domain::resolveExclusivePvpFlag(incoming_pvp);
+  const bool has_conflicting_pvp =
+      kept_pvp != Domain::TileFlag::None &&
+      ((tile->getFlags() & Domain::kExclusivePvpZoneFlags) != kept_pvp);
+  if (!has_conflicting_pvp && tile->hasFlag(flag_) &&
+      tile->getZoneBrushId(flag_) == ctx.ownerBrushId) {
     return false;
   }
 
   tile->addFlag(flag_);
+  if (kept_pvp != Domain::TileFlag::None) {
+    for (const Domain::TileFlag exclusive :
+         {Domain::TileFlag::ProtectionZone, Domain::TileFlag::NoPvp,
+          Domain::TileFlag::PvpZone}) {
+      if (exclusive != kept_pvp) {
+        tile->setZoneBrushId(exclusive, InvalidBrushId);
+      }
+    }
+  }
   tile->setZoneBrushId(flag_, ctx.ownerBrushId);
   map.markChanged();
 

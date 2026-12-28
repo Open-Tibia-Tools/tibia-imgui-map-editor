@@ -4,10 +4,7 @@
 #include <functional>
 #include <memory>
 
-// Required for template implementation in wireCloseMapLogic
-#include "Application/MapOperationHandler.h"
-#include "Application/AppStateManager.h"
-#include "UI/Dialogs/UnsavedChangesModal.h"
+#include "Application/MapTabManager.h"
 
 // Forward declarations for pointers and references only
 namespace MapEditor {
@@ -215,6 +212,7 @@ public:
    */
   void wireAll(Context &ctx);
   static void closePropertiesDialogs(const Context &ctx);
+  static void requestCloseTabWithUnsavedCheck(const Context &ctx, int index);
 
 private:
   void wirePlatformCallbacks(Context &ctx);
@@ -235,28 +233,9 @@ private:
   template<typename F>
   void wireCloseMapLogic(Context &ctx, F set_callback_fn) {
       set_callback_fn([ctx]() {
-          auto *session = ctx.tab_manager->getActiveSession();
-          int index = ctx.tab_manager->getActiveTabIndex();
-
-          auto perform_close = [ctx, index]() {
-              if (index >= 0) {
-                  CallbackMediator::closePropertiesDialogs(ctx);
-                  if (ctx.request_close_tab) {
-                      ctx.request_close_tab(index);
-                  }
-              }
-          };
-
-          if (session && session->isModified()) {
-              ctx.unsaved_modal->setSaveCallback(
-                  [ctx, perform_close]() {
-                      ctx.map_operations->handleSaveMap();
-                      perform_close();
-                  });
-              ctx.unsaved_modal->setDiscardCallback(perform_close);
-              ctx.unsaved_modal->show(session->getDisplayName());
-          } else {
-              perform_close();
+          if (ctx.tab_manager) {
+              CallbackMediator::requestCloseTabWithUnsavedCheck(
+                  ctx, ctx.tab_manager->getActiveTabIndex());
           }
       });
   }

@@ -149,17 +149,19 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
                 static_cast<uint16_t>(7500 + static_cast<int>(WallAlign::Pole))),
           "P1-7: deleteSelection must rebuild neighbor wall to Pole");
 
-  // Hangables PatternCalculator wall-alignment fallback.
+  // Hangables PatternCalculator explicit DAT hook priority.
   ItemType hangType;
   hangType.flags = ItemFlag::IsHangable;
   hangType.pattern_x = 3;
   Utils::MapPatternContext pctx;
-  pctx.fallback_wall_pattern = 2;
+  require(Utils::calculateMapPattern(hangType, pctx).x == 0,
+          "Hangable without DAT hooks must select unhooked pattern 0");
+  pctx.hook_east = true;
   require(Utils::calculateMapPattern(hangType, pctx).x == 2,
-          "P1-17: hangable fallback_wall_pattern=2 must select East pattern");
+          "Hangable with hook_east must select East pattern 2");
   pctx.hook_south = true;
   require(Utils::calculateMapPattern(hangType, pctx).x == 1,
-          "P1-17: explicit hook_south must override fallback_wall_pattern");
+          "Hangable hook_south must take priority over hook_east");
 
   // Unknown <wall type> skipped & bogus door hate="true" does not leak.
   BrushRegistry xmlReg;

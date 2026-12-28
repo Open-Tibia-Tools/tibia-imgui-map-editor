@@ -5,6 +5,7 @@
  */
 
 #include "Brushes/Core/IBrush.h"
+#include "Domain/Spawn.h"
 
 namespace MapEditor::Services {
 class BrushSettingsService;
@@ -15,14 +16,18 @@ namespace MapEditor::Brushes {
 /**
  * Brush for placing spawn points directly on the map.
  *
- * Uses BrushSettingsService for default radius.
- * Spawn timer is set from BrushSettingsService.defaultSpawnTime.
+ * Parameterized by targetKind (Monster vs Npc):
+ * - On unified maps (TFS): Monster brush creates unified Monster|Npc spawns;
+ *   NPC Spawn brush is hidden/inactive.
+ * - On split-spawn maps (Canary/Crystal): Monster brush creates/erases ONLY
+ *   Monster spawns (magenta), and NPC Spawn brush creates/erases ONLY NPC
+ *   spawns (orange #FF9900), cleanly merging/stripping if sharing a center tile.
  */
 class SpawnBrush : public IBrush {
 public:
   static constexpr BrushType kStaticType = BrushType::Spawn;
 
-  SpawnBrush();
+  explicit SpawnBrush(Domain::SpawnKind targetKind = Domain::SpawnKind::Monster);
   ~SpawnBrush() override = default;
 
   // IBrush interface
@@ -48,11 +53,18 @@ public:
   bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
 
   // Spawn-specific
+  [[nodiscard]] bool isNpcSpawn() const noexcept {
+    return targetKind_ == Domain::SpawnKind::Npc;
+  }
+  [[nodiscard]] Domain::SpawnKind getTargetKind() const noexcept {
+    return targetKind_;
+  }
   void setSettingsService(Services::BrushSettingsService *service) {
     settingsService_ = service;
   }
 
 private:
+  Domain::SpawnKind targetKind_ = Domain::SpawnKind::Monster;
   std::string name_ = "Spawn";
   Services::BrushSettingsService *settingsService_ = nullptr;
 };

@@ -4,6 +4,7 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Brushes/Types/SpawnBrush.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
@@ -35,6 +36,10 @@ resolveBrushIndicator(const Brushes::IBrush *brush,
 
   switch (brush->getType()) {
   case BT::Spawn:
+    if (const auto *sb = Brushes::asBrush<Brushes::SpawnBrush>(brush);
+        sb && sb->isNpcSpawn()) {
+      return TI::NpcSpawn;
+    }
     return TI::Spawn;
   case BT::House:
     return TI::House;

@@ -146,8 +146,14 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
   }
 
   if (mode == BrushPickMode::Spawn) {
-    return Utils::MenuVisualIcon::fromIndicator(Core::TileIndicatorType::Spawn,
-                                                fallback_glyph);
+    const auto ind = sel.brush
+                         ? Utils::resolveBrushIndicator(sel.brush, client_data,
+                                                        ctx.technical_items)
+                         : Core::TileIndicatorType::Spawn;
+    return Utils::MenuVisualIcon::fromIndicator(
+        ind != Core::TileIndicatorType::None ? ind
+                                             : Core::TileIndicatorType::Spawn,
+        fallback_glyph);
   }
 
   if (mode == BrushPickMode::House) {

@@ -166,8 +166,12 @@ void TileRenderer::queueChunk(
         bool topmost_is_border = false;
         if (item_count > 0) {
           const auto *topmost = tile.getItems().back().get();
-          if (topmost && topmost->getType()) {
-            topmost_is_border = topmost->getType()->isBorder();
+          const Domain::ItemType *top_type = topmost ? topmost->getType() : nullptr;
+          if (!top_type && topmost && client_data_) {
+            top_type = client_data_->getItemTypeByServerId(topmost->getServerId());
+          }
+          if (top_type) {
+            topmost_is_border = top_type->isBorder();
           }
         }
         slot.ground_color = ColorFilter::applyItemHighlight(
@@ -176,7 +180,8 @@ void TileRenderer::queueChunk(
       slot.item_alpha = base_item_alpha;
       slot.meta = TileRenderMeta{
           tile.getHouseId(), tile.isHouseTile(),
-          tileHasNonTechBlocking(tile, client_data_, technical_items_)};
+          tileHasNonTechBlocking(tile, client_data_, technical_items_),
+          tile.hasGround()};
       slot.in_selection_bounds =
           selection_provider_ && has_selection_ &&
           (slot.tile_x >= sel_min_x_ && slot.tile_x <= sel_max_x_ &&
@@ -190,7 +195,7 @@ void TileRenderer::queueChunk(
           if (!gtype && client_data_) {
             gtype = client_data_->getItemTypeByServerId(ground->getServerId());
           }
-          hooks.accumulate(gtype, ground->getServerId(), client_data_);
+          hooks.accumulate(gtype);
         }
       }
 
@@ -231,7 +236,7 @@ void TileRenderer::queueChunk(
         if (!type && client_data_) {
           type = client_data_->getItemTypeByServerId(item->getServerId());
         }
-        hooks.accumulate(type, item->getServerId(), client_data_);
+        hooks.accumulate(type);
         if (type && type->isOnTop()) {
           diag_on_top_cache_.push_back({item.get(), type, idx});
         } else if (type && type->isOnBottom()) {
@@ -243,7 +248,6 @@ void TileRenderer::queueChunk(
           }
         }
       }
-      hooks.finalize();
       slot.hook_south = hooks.hook_south;
       slot.hook_east = hooks.hook_east;
       slot.bottom_count = diag_bottom_cache_.size() - slot.bottom_begin;
@@ -300,12 +304,26 @@ void TileRenderer::queueChunk(
           .tile_meta = &slot.meta,
           .animate_podium_outfits = animate_creatures,
       };
+      // Zero-allocation 2-pass: order == 1 (borders/clips) before != 1 (walls).
       for (size_t i = 0; i < slot.bottom_count; ++i) {
-        item_renderer_.queueResolvedItem(
-            diag_bottom_cache_[slot.bottom_begin + i], slot.screen_x,
-            slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
-            slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
-            missing_sprites, &slot.elevation, render_params);
+        const auto &entry = diag_bottom_cache_[slot.bottom_begin + i];
+        if (entry.type && entry.type->always_on_top_order == 1) {
+          item_renderer_.queueResolvedItem(
+              entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
+              slot.tile_y, floor_z, anim_ticks, slot.ground_color,
+              slot.item_alpha, isItemSelected, view_settings_, missing_sprites,
+              &slot.elevation, render_params);
+        }
+      }
+      for (size_t i = 0; i < slot.bottom_count; ++i) {
+        const auto &entry = diag_bottom_cache_[slot.bottom_begin + i];
+        if (!entry.type || entry.type->always_on_top_order != 1) {
+          item_renderer_.queueResolvedItem(
+              entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
+              slot.tile_y, floor_z, anim_ticks, slot.ground_color,
+              slot.item_alpha, isItemSelected, view_settings_, missing_sprites,
+              &slot.elevation, render_params);
+        }
       }
     }
 
@@ -322,81 +340,65 @@ void TileRenderer::queueChunk(
           .animate_podium_outfits = animate_creatures,
       };
       for (size_t i = 0; i < slot.common_count; ++i) {
+        const auto &entry = diag_common_cache_[slot.common_begin + i];
+        // Preserve ground_alpha for non-ground blocking multi-tile item in ground slot.
+        const float entry_alpha =
+            (entry.stack_index == ItemRenderer::kGroundStackIndex)
+                ? alpha
+                : slot.item_alpha;
         item_renderer_.queueResolvedItem(
-            diag_common_cache_[slot.common_begin + i], slot.screen_x,
-            slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
-            slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
-            missing_sprites, &slot.elevation, render_params);
+            entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
+            slot.tile_y, floor_z, anim_ticks, slot.ground_color, entry_alpha,
+            isItemSelected, view_settings_, missing_sprites, &slot.elevation,
+            render_params);
       }
     }
 
     // Stage C: creatures on diagonal.
     for (ChunkDiagSlot &slot : diag_slots_) {
       if (!slot.tile->hasCreature()) continue;
-      if (const Domain::Creature *creature = slot.tile->getCreature()) {
+      slot.tile->forEachCreature([&](const Domain::Creature &creature) {
         creature_renderer_.queue(
-            creature, slot.screen_x, slot.screen_y, size, slot.tile_x,
+            &creature, slot.screen_x, slot.screen_y, size, slot.tile_x,
             slot.tile_y, floor_z, anim_ticks, slot.ground_color,
-            slot.item_alpha, static_cast<uint8_t>(creature->direction),
+            slot.item_alpha, static_cast<uint8_t>(creature.direction),
             animate_creatures, slot.elevation, missing_sprites,
             slot.in_selection_bounds ? selection_provider_ : nullptr);
-      }
+      });
     }
 
     // Stage D: deferred blocking multi-tile common stacks + OnTop + tooltips.
     for (ChunkDiagSlot &slot : diag_slots_) {
       auto isItemSelected = makeItemSelector(slot);
+      const ItemRenderer::ItemRenderParams stage_d_params{
+          .tile_has_hook_south = slot.hook_south,
+          .tile_has_hook_east = slot.hook_east,
+          .check_tooltips = slot.check_tooltips,
+          .out_has_tooltip = &slot.tile_needs_tooltip,
+          .tile_meta = &slot.meta,
+          .animate_podium_outfits = animate_creatures,
+      };
       if (slot.defer_common_after_creatures) {
-        const ItemRenderer::ItemRenderParams render_params{
-            .tile_has_hook_south = slot.hook_south,
-            .tile_has_hook_east = slot.hook_east,
-            .check_tooltips = slot.check_tooltips,
-            .out_has_tooltip = &slot.tile_needs_tooltip,
-            .tile_meta = &slot.meta,
-            .animate_podium_outfits = animate_creatures,
-        };
         for (size_t i = 0; i < slot.common_count; ++i) {
+          const auto &entry = diag_common_cache_[slot.common_begin + i];
+          const float entry_alpha =
+              (entry.stack_index == ItemRenderer::kGroundStackIndex)
+                  ? alpha
+                  : slot.item_alpha;
           item_renderer_.queueResolvedItem(
-              diag_common_cache_[slot.common_begin + i], slot.screen_x,
-              slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z,
-              anim_ticks, slot.ground_color, slot.item_alpha, isItemSelected,
-              view_settings_, missing_sprites, &slot.elevation, render_params);
+              entry, slot.screen_x, slot.screen_y, size, slot.tile_x,
+              slot.tile_y, floor_z, anim_ticks, slot.ground_color, entry_alpha,
+              isItemSelected, view_settings_, missing_sprites, &slot.elevation,
+              stage_d_params);
         }
       }
+      // Route OnTop items through queueResolvedItem for full parity with TileRenderer::queueTile.
       for (size_t i = 0; i < slot.on_top_count; ++i) {
-        const auto &entry = diag_on_top_cache_[slot.on_top_begin + i];
-        const bool is_sel = isItemSelected(entry.stack_index);
-        const auto tech =
-            classifyTechnicalItem(entry.type, client_data_, technical_items_);
-        if (tech != Core::TileIndicatorType::None) {
-          item_renderer_.queueIndicator(slot.screen_x, slot.screen_y, size,
-                                        tech, slot.item_alpha, is_sel);
-        } else {
-          TileColor item_color = slot.ground_color;
-          if (is_sel) {
-            item_color.r *= 0.5f;
-            item_color.g *= 0.5f;
-            item_color.b *= 0.5f;
-          }
-          const uint32_t rf = buildSpriteRenderFlags(
-              false, false, entry.type->isBlocking(), slot.meta.is_house_tile,
-              is_sel);
-          item_renderer_.queueWithColor(
-              entry.type, slot.screen_x, slot.screen_y, size, slot.tile_x,
-              slot.tile_y, floor_z, anim_ticks, missing_sprites, item_color.r,
-              item_color.g, item_color.b, slot.item_alpha, nullptr, entry.item,
-              ItemRenderer::ItemDrawOptions{
-                  .tile_has_hook_south = slot.hook_south,
-                  .tile_has_hook_east = slot.hook_east,
-                  .render_flags = rf,
-                  .house_id = slot.meta.house_id,
-                  .animate_podium_outfits = animate_creatures,
-              });
-        }
-        if (slot.check_tooltips && !slot.tile_needs_tooltip &&
-            OverlayCollector::needsTooltip(entry.item)) {
-          slot.tile_needs_tooltip = true;
-        }
+        item_renderer_.queueResolvedItem(
+            diag_on_top_cache_[slot.on_top_begin + i], slot.screen_x,
+            slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
+            slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
+            missing_sprites, nullptr, stage_d_params);
       }
       emitTilePostIndicators(emitter_, *slot.tile, slot.screen_x, slot.screen_y,
                              size, alpha);

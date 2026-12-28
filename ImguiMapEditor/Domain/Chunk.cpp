@@ -41,7 +41,7 @@ Tile *Chunk::emplaceTile(int local_x, int local_y, const Position &pos,
   if (slot != EMPTY_SLOT) {
     t = getTileBySlot(slot);
     if (t->hasSpawn()) spawn_count_--;
-    if (t->hasCreature()) creature_count_--;
+    creature_count_ -= static_cast<int>(t->getCreatureCount());
     updatePodiumCount(-static_cast<int32_t>(t->getPodiumCount()));
     *t = Tile(pos);
   } else {
@@ -74,7 +74,7 @@ void Chunk::setTile(int local_x, int local_y, std::unique_ptr<Tile> tile) {
   if (slot != EMPTY_SLOT) {
     t = getTileBySlot(slot);
     if (t->hasSpawn()) spawn_count_--;
-    if (t->hasCreature()) creature_count_--;
+    creature_count_ -= static_cast<int>(t->getCreatureCount());
     updatePodiumCount(-static_cast<int32_t>(t->getPodiumCount()));
   } else {
     slot = allocSlot();
@@ -84,7 +84,7 @@ void Chunk::setTile(int local_x, int local_y, std::unique_ptr<Tile> tile) {
     t = getTileBySlot(slot);
   }
   if (tile->hasSpawn()) spawn_count_++;
-  if (tile->hasCreature()) creature_count_++;
+  creature_count_ += static_cast<int>(tile->getCreatureCount());
   tile->refreshCachedPodiumCount();
   updatePodiumCount(static_cast<int32_t>(tile->getPodiumCount()));
   *t = std::move(*tile);
@@ -107,7 +107,7 @@ std::unique_ptr<Tile> Chunk::removeTile(int local_x, int local_y) {
   tile_indices_[idx] = EMPTY_SLOT;
   occupancy_mask_[idx >> 6] &= ~(1ULL << (idx & 63));
   if (t->hasSpawn()) spawn_count_--;
-  if (t->hasCreature()) creature_count_--;
+  creature_count_ -= static_cast<int>(t->getCreatureCount());
   updatePodiumCount(-static_cast<int32_t>(t->getPodiumCount()));
   auto out = std::make_unique<Tile>(std::move(*t));
   out->setParentChunk(nullptr);
@@ -138,7 +138,7 @@ void Chunk::mergeFrom(Chunk &src) {
       if (dst_slot != EMPTY_SLOT) {
         dst_tile = getTileBySlot(dst_slot);
         if (dst_tile->hasSpawn()) spawn_count_--;
-        if (dst_tile->hasCreature()) creature_count_--;
+        creature_count_ -= static_cast<int>(dst_tile->getCreatureCount());
         updatePodiumCount(-static_cast<int32_t>(dst_tile->getPodiumCount()));
       } else {
         dst_slot = allocSlot();
@@ -148,7 +148,7 @@ void Chunk::mergeFrom(Chunk &src) {
         dst_tile = getTileBySlot(dst_slot);
       }
       if (src_tile->hasSpawn()) spawn_count_++;
-      if (src_tile->hasCreature()) creature_count_++;
+      creature_count_ += static_cast<int>(src_tile->getCreatureCount());
       src_tile->refreshCachedPodiumCount();
       updatePodiumCount(static_cast<int32_t>(src_tile->getPodiumCount()));
       *dst_tile = std::move(*src_tile);
@@ -182,13 +182,26 @@ std::vector<Tile *> Chunk::getNonEmptyTiles() const {
   return result;
 }
 
+void Chunk::invalidateSpawns() {
+  spawns_dirty_ = true;
+  if (parent_floor_) {
+    parent_floor_->invalidateSpawnSummary();
+  }
+}
+
 const std::vector<Tile *> &Chunk::getSpawnTiles() const {
   if (spawns_dirty_) updateSpawnCache();
   return spawn_tiles_;
 }
 
+int32_t Chunk::getMaxFiniteSpawnRadius() const {
+  if (spawns_dirty_) updateSpawnCache();
+  return max_finite_spawn_radius_;
+}
+
 void Chunk::updateSpawnCache() const {
   spawn_tiles_.clear();
+  max_finite_spawn_radius_ = 0;
   if (spawn_count_ > 0) {
     spawn_tiles_.reserve(static_cast<size_t>(spawn_count_));
     for (int w = 0; w < MASK_WORDS; ++w) {
@@ -197,7 +210,11 @@ void Chunk::updateSpawnCache() const {
         const int bit = std::countr_zero(mask);
         mask &= (mask - 1);
         Tile *t = getTileBySlot(tile_indices_[(w << 6) | bit]);
-        if (t->hasSpawn()) spawn_tiles_.push_back(t);
+        if (const Spawn *sp = t->getSpawn()) {
+          spawn_tiles_.push_back(t);
+          max_finite_spawn_radius_ =
+              std::max(max_finite_spawn_radius_, sp->maxFiniteRadius());
+        }
       }
     }
   }
@@ -288,6 +305,7 @@ Chunk *ChunkedFloor::getOrCreateChunk(int32_t chunk_x, int32_t chunk_y) {
       slot = std::make_unique<Chunk>();
       slot->world_x = chunk_x * Chunk::SIZE;
       slot->world_y = chunk_y * Chunk::SIZE;
+      slot->setParentFloor(this);
       sc->col_masks[ly] |= (1u << lx);
       sc->row_mask |= (1u << ly);
       sc->occupied_count++;
@@ -301,6 +319,7 @@ Chunk *ChunkedFloor::getOrCreateChunk(int32_t chunk_x, int32_t chunk_y) {
     auto chunk = std::make_unique<Chunk>();
     chunk->world_x = chunk_x * Chunk::SIZE;
     chunk->world_y = chunk_y * Chunk::SIZE;
+    chunk->setParentFloor(this);
     *slot_ptr = std::move(chunk);
   }
   return slot_ptr->get();
@@ -333,10 +352,14 @@ void ChunkedFloor::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
         (static_cast<size_t>(ly) << SUPERCHUNK_BITS) | static_cast<size_t>(lx);
     auto &slot = sc->chunks[local_idx];
     if (!slot) {
+      chunk->setParentFloor(this);
       slot = std::move(chunk);
       sc->col_masks[ly] |= (1u << lx);
       sc->row_mask |= (1u << ly);
       sc->occupied_count++;
+      if (slot->hasSpawns()) {
+        invalidateSpawnSummary();
+      }
     } else {
       mergeInto(slot.get(), chunk.get());
     }
@@ -346,7 +369,12 @@ void ChunkedFloor::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
   const uint64_t key = chunkKey(chunk_x, chunk_y);
   auto [slot_ptr, inserted] = overflow_chunks_.tryEmplace(key, nullptr);
   if (inserted) {
+    chunk->setParentFloor(this);
+    const bool has_sp = chunk->hasSpawns();
     *slot_ptr = std::move(chunk);
+    if (has_sp) {
+      invalidateSpawnSummary();
+    }
   } else {
     mergeInto(slot_ptr->get(), chunk.get());
   }
@@ -490,6 +518,21 @@ void ChunkedFloor::getChunksInRegion(int32_t min_x, int32_t min_y,
   }
 }
 
+const FloorSpawnSummary &ChunkedFloor::getSpawnSummary() const {
+  if (spawn_summary_dirty_) {
+    spawn_summary_.max_finite_radius = 0;
+    forEachChunk([this](const Chunk *chunk) {
+      if (!chunk || !chunk->hasSpawns()) {
+        return;
+      }
+      spawn_summary_.max_finite_radius = std::max(
+          spawn_summary_.max_finite_radius, chunk->getMaxFiniteSpawnRadius());
+    });
+    spawn_summary_dirty_ = false;
+  }
+  return spawn_summary_;
+}
+
 size_t ChunkedFloor::getTileCount() const {
   size_t count = 0;
   forEachChunk([&](const Chunk *chunk) {
@@ -501,6 +544,8 @@ size_t ChunkedFloor::getTileCount() const {
 void ChunkedFloor::clear() {
   pages_.reset();
   overflow_chunks_.clear();
+  spawn_summary_.max_finite_radius = 0;
+  spawn_summary_dirty_ = false;
 }
 
 } // namespace Domain

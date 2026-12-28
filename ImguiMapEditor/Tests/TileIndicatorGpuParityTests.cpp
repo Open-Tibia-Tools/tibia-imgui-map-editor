@@ -356,6 +356,8 @@ void runGpuParityTest() {
              static_cast<uint32_t>(Core::TileIndicatorType::Waypoint), 0u);
   batch.draw(32.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
              static_cast<uint32_t>(Core::TileIndicatorType::Spawn), 0u);
+  batch.draw(64.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
+             static_cast<uint32_t>(Core::TileIndicatorType::NpcSpawn), 0u);
   batch.end(sprite_mgr.getAtlasManager());
   glFinish();
   const auto ind_px = fbo_dynamic.readPixels();
@@ -390,7 +392,15 @@ void runGpuParityTest() {
           "Spawn badge interior must be magenta wash");
   require(hasWhiteGlyph(34, 61), "Spawn badge missing white glyph pixels");
 
-  std::cout << "[PASS] TileIndicatorGpuParityTests (0 parity diffs, zero VBO rebuilds, Waypoint+Spawn badges)\n";
+  const uint8_t *npc_corner = pxAt(64, 0);
+  const uint8_t *npc_wash = pxAt(69, 5);
+  require(npc_corner[0] < 30 && npc_corner[1] < 30 && npc_corner[2] < 30,
+          "NpcSpawn badge corner must be dark border");
+  require(npc_wash[0] > 80 && npc_wash[1] > 40 && npc_wash[2] < 30,
+          "NpcSpawn badge interior must be orange #FF9900 wash");
+  require(hasWhiteGlyph(66, 93), "NpcSpawn badge missing white 'npc' glyph pixels");
+
+  std::cout << "[PASS] TileIndicatorGpuParityTests (0 parity diffs, zero VBO rebuilds, Waypoint+Spawn+NpcSpawn badges)\n";
 }
 
 } // namespace

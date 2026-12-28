@@ -3,6 +3,7 @@
 #include "Outfit.h"
 #include "Position.h"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,7 +12,7 @@ namespace Domain {
 
 struct CreatureAlternative {
   std::string name;
-  uint32_t weight = 0;
+  std::optional<uint32_t> weight;
   int32_t spawn_time = 60;
   int32_t direction = 2;
 
@@ -27,7 +28,7 @@ struct Creature {
   int32_t spawn_time = 60; // Respawn time in seconds
   int32_t direction = 2;   // 0=North, 1=East, 2=South, 3=West (default: South)
   bool is_npc = false;
-  uint32_t weight = 0;
+  std::optional<uint32_t> weight;
   std::vector<CreatureAlternative> alternatives;
   Outfit outfit;
 

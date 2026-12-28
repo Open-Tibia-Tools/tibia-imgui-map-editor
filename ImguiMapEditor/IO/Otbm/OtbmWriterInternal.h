@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/FormatRules.h"
 #include "Domain/OpaqueTileData.h"
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmWriter.h"
@@ -18,22 +19,22 @@ class IZoneCodec;
 namespace MapEditor::IO::OtbmWriterDetail {
 
 constexpr int kMaxContainerDepth = 256;
-constexpr uint32_t kOtbMinorWithCharges = 10;     // CLIENT_VERSION_820 in OTB minor numbering
-constexpr uint32_t kClientVersionWithCharges = 820;
 
 struct ConversionContext {
     OtbmConversionMode mode = OtbmConversionMode::None;
     const Domain::ItemDefinitionStore* client_data = nullptr;
     const IZoneCodec* active_zone_codec = nullptr;
     const Domain::IZoneStore* zone_store = nullptr;
+    Domain::EffectiveFormatRules rules;
+    std::optional<OtbmFluidRemapOptions> fluid_remap;
+    OtbmWriteDiagnostics diagnostics;
     size_t items_converted = 0;
     size_t items_skipped = 0;
 
     // Aggregated warning counters (emitted as single summary warnings per category)
-    size_t non_v4_ext_ids = 0;
-    size_t non_v5_zone_tiles = 0;
+    size_t overflow_item_ids = 0;
+    size_t v1_zone_tiles = 0;
     size_t truncated_zone_tiles = 0;
-    size_t truncated_attr_maps = 0;
     size_t container_depth_exceeded = 0;
     size_t skipped_out_of_range_tiles = 0;
     size_t skipped_out_of_range_teleports = 0;
@@ -41,8 +42,12 @@ struct ConversionContext {
     size_t depot_id_gt_255 = 0;
     size_t door_id_overflows = 0;
     size_t oversized_item_strings = 0;
-    size_t invalid_generic_attrs = 0;
+    size_t server_limit_item_strings = 0;
+    size_t clamped_u8_subtypes = 0;
     size_t omitted_legacy_charges = 0;
+
+    // Reusable scratch buffer to avoid per-item heap allocations
+    std::vector<uint8_t> emitted_custom_opaque_ids_scratch;
 };
 
 [[nodiscard]] inline bool isValidOtbmPosition(const Domain::Position& pos) noexcept {
@@ -64,8 +69,6 @@ bool writeItem(
     NodeFileWriteHandle& writer,
     const Domain::Item* item,
     OtbmVersion version,
-    uint32_t items_minor_version,
-    uint32_t client_version,
     ConversionContext& ctx,
     int depth = 0
 );
@@ -76,8 +79,6 @@ bool writeTile(
     const Domain::Tile& tile,
     size_t& items_written,
     OtbmVersion version,
-    uint32_t items_minor_version,
-    uint32_t client_version,
     ConversionContext& ctx
 );
 

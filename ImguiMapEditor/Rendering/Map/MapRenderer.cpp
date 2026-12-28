@@ -40,6 +40,7 @@ bool MapRenderer::initialize() {
   tile_renderer_ = std::make_unique<TileRenderer>(
       *sprite_batch_, *sprite_manager_, client_data_, view_settings_);
   tile_renderer_->setTechnicalItemRegistry(technical_items_);
+  tile_renderer_->setRenderParityFlags(last_parity_flags_);
 
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
@@ -100,6 +101,16 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
   // Setup frame
   if (!setupFrame(viewport_width, viewport_height)) {
     return;
+  }
+
+  // Resolve per-frame visual parity flags once from map format rules.
+  last_parity_flags_ =
+      Domain::resolveFormatRules(map.getFormatProfile(), client_version_,
+                                 map.getVersion().items_major_version,
+                                 map.getVersion().items_minor_version)
+          .toRenderParityFlags();
+  if (tile_renderer_) {
+    tile_renderer_->setRenderParityFlags(last_parity_flags_);
   }
 
   // Calculate visible bounds and MVP

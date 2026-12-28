@@ -70,8 +70,8 @@ void validateNodeRecursive(const Domain::Item &item, const ContainerPath &path,
                            const ContainerActionContext &ctx,
                            std::unordered_set<uint16_t> &seen_tree_uids,
                            ContainerTreeValidationResult &out) {
-  const ItemPropertyCapabilities caps = resolveItemCapabilities(
-      item, tile, store, map.getVersion(), ctx.brushes);
+  const ItemPropertyCapabilities caps =
+      resolveItemCapabilities(item, tile, store, map, ctx.brushes);
   const ItemPropertyEdit edit = readItemProperties(item);
   const ValidationResult node_res = Services::Properties::PropertyValidator::
       validateItemEdit(map, tile, item, caps, edit, ctx.validation_options);
@@ -152,8 +152,8 @@ bool openSessionForTarget(
         child_slot_path.empty()) {
       return false;
     }
-    out_root_caps = resolveItemCapabilities(*root_item, &tile, store,
-                                            map.getVersion(), brushes);
+    out_root_caps =
+        resolveItemCapabilities(*root_item, &tile, store, map, brushes);
     out_root_target = Services::Properties::PropertyTarget{
         .kind = Services::Properties::PropertyTargetKind::Item,
         .pos = target.pos,
@@ -179,8 +179,7 @@ bool openSessionForTarget(
       Services::Properties::PropertyPlanner::findItemByInstanceId(
           tile, target.instance_id);
   if (!item) return false;
-  out_root_caps =
-      resolveItemCapabilities(*item, &tile, store, map.getVersion(), brushes);
+  out_root_caps = resolveItemCapabilities(*item, &tile, store, map, brushes);
   out_root_target = target;
   return !out_root_caps.is_container || session.open(map, target, store);
 }

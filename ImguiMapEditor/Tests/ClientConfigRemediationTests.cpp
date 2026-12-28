@@ -14,7 +14,6 @@
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
-#include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
@@ -490,9 +489,8 @@ void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
     MapTabManager tabs;
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
-    OtbmSettings otbmSettings;
     AppStateManager state;
-    MapOperationHandler mapOps(config, reg, recent, view, tabs, brushes, tilesets, otbmSettings);
+    MapOperationHandler mapOps(config, reg, recent, view, tabs, brushes, tilesets);
     StartupDialog dialog;
     dialog.initialize(&reg, &config);
     StartupController startup(dialog, mapOps, config, reg, recent, state);

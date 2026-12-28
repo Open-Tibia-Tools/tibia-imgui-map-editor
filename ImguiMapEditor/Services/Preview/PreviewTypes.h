@@ -52,6 +52,7 @@ struct PreviewTileData {
 
   // Spawn indicator for spawn drag preview
   bool has_spawn = false;
+  bool spawn_is_npc = false;
   int32_t spawn_radius = 0; // Radius for drawing spawn border rectangle
 
   // Zone brush color overlay (for Flag, Eraser, House, Waypoint, Zone)

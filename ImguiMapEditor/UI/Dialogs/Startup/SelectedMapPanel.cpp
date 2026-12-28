@@ -48,7 +48,7 @@ void SelectedMapPanel::render() {
 
       renderStartupInfoSeparator();
 
-      // Block 2: Compatibility (3 rows, aligned and colored symmetrically)
+      // Block 2: OTBM & items compatibility
       if (map_info_.is_sec) {
         renderStartupInfoRow(ICON_FA_FILE_CODE, "OTBM Version", "N/A (.sec)",
                              SC::MutedText());
@@ -89,7 +89,11 @@ void SelectedMapPanel::render() {
       }
 
       const bool has_split_spawns =
-          !map_info_.npc_file.empty() || !map_info_.monster_file.empty();
+          map_info_.spawn_mode.has_value()
+              ? (*map_info_.spawn_mode ==
+                 Domain::SpawnStorageMode::SplitMonsterNpc)
+              : (!map_info_.npc_file.empty() ||
+                 !map_info_.monster_file.empty());
       if (has_split_spawns) {
         const std::string &mon_file = !map_info_.monster_file.empty()
                                           ? map_info_.monster_file

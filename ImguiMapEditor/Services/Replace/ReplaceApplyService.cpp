@@ -248,6 +248,20 @@ void applyPhase1Replace(Tile &tile, const PlannedTileOps &entry,
         item->setCount(1u);
       }
     }
+    if (op.target_id != old_id) {
+      if (new_type && new_type->hasCharges()) {
+        if (!old_type || !old_type->hasCharges()) {
+          const uint16_t default_chg = static_cast<uint16_t>(
+              std::min<uint32_t>(new_type->charges, 0xFFFFu));
+          item->setCharges(default_chg);
+          if (default_chg > 0u) {
+            item->setSubtype(default_chg);
+          }
+        }
+      } else if (item->getCharges() > 0u) {
+        item->setCharges(0u);
+      }
+    }
 
     if (op.location.kind == ItemLocationKind::Ground) {
       if (new_type && !new_type->isGround()) {

@@ -1,6 +1,8 @@
 #include "MapConversionHandler.h"
 #include "MapTabManager.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "Utils/PathUtf8.h"
@@ -50,6 +52,14 @@ void MapConversionHandler::executeConversion(
         notify_(ConversionNotificationType::Error, "Client data not loaded");
         return;
     }
+
+    if (client_data_->getDataSource() == Domain::ItemDataSource::Protobuf) {
+        notify_(ConversionNotificationType::Error,
+               "Cannot convert Server ID <-> Client ID using a Protobuf "
+               "(appearances.dat) client where Server ID == Client ID. "
+               "Load an OTB client with items.otb to perform ID conversion.");
+        return;
+    }
     
     auto* map = session->getMap();
     const std::filesystem::path input_path =
@@ -74,14 +84,27 @@ void MapConversionHandler::executeConversion(
     }
     
     const std::filesystem::path output_path = Utils::toUtf8Path(outPath.get());
-    
-    // Binary-level conversion: read OTBM, swap IDs, write back
-    // No domain objects, no complex writer - just byte-level ID swap
+
+    const Domain::ServerFamily target_family =
+        (direction == IO::ConversionDirection::ServerToClient)
+            ? Domain::ServerFamily::Canary
+            : Domain::ServerFamily::Tfs;
+    IO::OtbmConvertTarget target;
+    target.profile = Domain::resolveDefaultProfileForFamily(target_family);
+    const Domain::EffectiveFormatRules target_rules =
+        Domain::resolveFormatRules(target.profile);
+    target.items_major = target_rules.default_items_major;
+    target.items_minor = target_rules.default_items_minor;
+    const auto zone_codecs = IO::ZoneCodecRegistry::createDefault();
+
     auto result = IO::OtbmIdConverter::convert(
         input_path,
         output_path,
         direction,
-        client_data_ ? &client_data_->getItemDefinitionStore() : nullptr
+        &client_data_->getItemDefinitionStore(),
+        &zone_codecs,
+        target_rules,
+        target
     );
     
     if (!result.success) {

@@ -1,8 +1,10 @@
 #pragma once
 
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <cstddef>
 #include <format>
 #include <imgui.h>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -91,6 +93,27 @@ struct OkCancelFooterResult {
   bool ok_clicked = false;
   bool cancel_clicked = false;
 };
+
+/**
+ * Shared Pattern A grouped dialog/modal CTA cluster helpers:
+ * compute uniform sibling width, right-align the cluster, and style
+ * primary/accent, neutral secondary, and subtle bordered dismiss actions.
+ */
+[[nodiscard]] float
+computeClusterButtonWidth(std::initializer_list<const char *> labels,
+                          float min_width = 96.0f, float extra_pad = 16.0f);
+
+void alignRightCluster(size_t button_count, float button_width,
+                       float spacing = -1.0f);
+
+[[nodiscard]] bool renderAccentButton(const char *label, const ImVec4 &accent,
+                                      ImVec2 size, bool disabled = false);
+
+[[nodiscard]] bool renderNeutralButton(const char *label, ImVec2 size,
+                                       bool disabled = false);
+
+[[nodiscard]] bool renderSubtleDismissButton(const char *label, ImVec2 size,
+                                             bool disabled = false);
 
 /**
  * Renders a Pattern A right-aligned equal-width [OK] [Cancel] dialog footer

@@ -205,7 +205,7 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   ChunkedMap map;
   map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
   map.setFormatProfile(MapFormatProfile{
-      .otbm_version = toRawOtbmVersion(OtbmVersion::V4),
+      .otbm_version = OtbmVersion::V4,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   MockDocumentSession doc(map, &fx.cd);
 
@@ -253,7 +253,7 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   ApplyDocumentLightTheme();
   step();
 
-  // Ground stays immovable; border & items reorder freely
+  // Ground stays immovable; cross-tier border/common moves are blocked while same-tier moves succeed
   dlg.setSelectedInstanceId(tile->getGround()->getInstanceId());
   step();
   require(!dlg.canMoveSelectedUp() && !dlg.canMoveSelectedDown(),
@@ -261,30 +261,26 @@ void testBorderUnlockDragDropAndEntityMarkers() {
 
   dlg.setSelectedInstanceId(border_id);
   step();
-  require(ctrl.handleAction(
+  require(!ctrl.handleAction(
               TileStackAction{TileStackActionKind::MoveDown, border_id, 0u,
                               false, 4542u},
               procCtx()) &&
-              tile->getItem(0)->getInstanceId() == chair_id &&
-              tile->getItem(1)->getInstanceId() == border_id &&
-              !doc.undo().empty() &&
               tile->getItem(0)->getInstanceId() == border_id,
-          "MoveDown on border row succeeds and undoes cleanly");
+          "MoveDown on border across common tier is blocked by stack tier guard");
 
   dlg.setSelectedInstanceId(chair_id);
   step();
   require(!dlg.isSelectedRowBorder() && dlg.canMoveSelectedUp() &&
               dlg.canMoveSelectedDown() &&
-              ctrl.handleAction(
+              !ctrl.handleAction(
                   TileStackAction{TileStackActionKind::MoveUp, chair_id, 1u,
                                   false, 1650u},
                   procCtx()) &&
-              tile->getItem(0)->getInstanceId() == chair_id &&
-              !doc.undo().empty() &&
-              tile->getItem(0)->getInstanceId() == border_id,
-          "MoveUp past border succeeds and undoes cleanly");
+              tile->getItem(0)->getInstanceId() == border_id &&
+              tile->getItem(1)->getInstanceId() == chair_id,
+          "MoveUp from common tier across border is blocked by stack tier guard");
 
-  // MoveItemToIndex across borders + Undo/Redo
+  // MoveItemToIndex within common tier [1..3] + Undo/Redo; cross-tier to index 0 is blocked
   require(ctrl.handleAction(
               TileStackAction{.kind = TileStackActionKind::MoveItemToIndex,
                               .item_instance_id = sword_id,
@@ -296,23 +292,16 @@ void testBorderUnlockDragDropAndEntityMarkers() {
               tile->getItem(3)->getInstanceId() == sword_id &&
               !doc.redo().empty() &&
               tile->getItem(1)->getInstanceId() == sword_id,
-          "MoveItemToIndex reorders and round-trips Undo/Redo");
+          "MoveItemToIndex reorders within common tier and round-trips Undo/Redo");
 
-  require(ctrl.handleAction(
+  require(!ctrl.handleAction(
               TileStackAction{.kind = TileStackActionKind::MoveItemToIndex,
                               .item_instance_id = door_id,
                               .stack_index = 3u,
                               .target_stack_index = 0u},
               procCtx()) &&
-              tile->getItem(0)->getInstanceId() == door_id &&
-              ctrl.handleAction(
-                  TileStackAction{.kind = TileStackActionKind::MoveItemToIndex,
-                                  .item_instance_id = border_id,
-                                  .stack_index = 1u,
-                                  .target_stack_index = 0u},
-                  procCtx()) &&
               tile->getItem(0)->getInstanceId() == border_id,
-          "MoveItemToIndex moves items and border freely to index 0");
+          "MoveItemToIndex across border tier is blocked");
 
   // Border Properties & Delete stay enabled
   opened_target.reset();
@@ -371,8 +360,8 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   require(dlg.isOpen(), "empty entities/markers tile renders cleanly");
 
   // Real mouse D&D reorder + double-click Creature/Spawn
-  // Stack on pos: [border(0), door(1), sword(2), chair(3)]
-  require(ctrl.openForTile(pos, {&dlg, &map, 88, chair_id}), "reopen for D&D");
+  // Stack on pos: [border(0), sword(1), chair(2), door(3)]
+  require(ctrl.openForTile(pos, {&dlg, &map, 88, door_id}), "reopen for D&D");
   step();
   ImGuiWindow *list_win = findWindowContaining("##BrowseFieldList");
   require(list_win != nullptr, "##BrowseFieldList exists");
@@ -381,9 +370,9 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   const float top = list_win->DC.CursorStartPos.y;
   const float ground_y = top + 19.0f;
   const float border_y = top + stride * 1.0f + 19.0f;
-  const float door_upper_y = top + stride * 2.0f + 8.0f;
-  const float chair_y = top + stride * 4.0f + 19.0f;
-  const float chair_lower_y = top + stride * 4.0f + 30.0f;
+  const float sword_upper_y = top + stride * 2.0f + 8.0f;
+  const float door_y = top + stride * 4.0f + 19.0f;
+  const float door_lower_y = top + stride * 4.0f + 30.0f;
 
   ImGuiIO &io = ImGui::GetIO();
   // Ground refuses drag
@@ -391,14 +380,14 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   step();
   io.AddMouseButtonEvent(0, true);
   step();
-  io.AddMousePosEvent(row_x, chair_y);
+  io.AddMousePosEvent(row_x, door_y);
   step();
   require(ImGui::GetDragDropPayload() == nullptr,
           "dragging Ground row must never start drag-and-drop");
   io.AddMouseButtonEvent(0, false);
   step();
 
-  // Unlocked border drags to index 3 + Undo
+  // Cross-tier border drag is blocked by tier guard; same-tier common drags reorder + Undo
   auto dragRow = [&](float from_y, float to_y, bool &saw_payload) {
     io.AddMousePosEvent(row_x, from_y);
     step();
@@ -418,20 +407,22 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   };
 
   bool saw_payload = false;
-  dragRow(border_y, chair_lower_y, saw_payload);
-  require(saw_payload && tile->getItem(3)->getInstanceId() == border_id &&
-              !doc.undo().empty() &&
-              tile->getItem(0)->getInstanceId() == border_id,
-          "dragging unlocked border moves to index 3 and undoes cleanly");
+  dragRow(border_y, door_lower_y, saw_payload);
+  require(saw_payload && tile->getItem(0)->getInstanceId() == border_id,
+          "dragging border into common tier is blocked by stack tier guard");
 
-  dragRow(chair_y, door_upper_y, saw_payload);
-  require(saw_payload && tile->getItem(1)->getInstanceId() == chair_id &&
-              tile->getItem(2)->getInstanceId() == door_id,
-          "dropping chair on upper half of door inserts at index 1");
+  dragRow(door_y, sword_upper_y, saw_payload);
+  require(saw_payload && tile->getItem(1)->getInstanceId() == door_id &&
+              tile->getItem(2)->getInstanceId() == sword_id &&
+              !doc.undo().empty() &&
+              tile->getItem(3)->getInstanceId() == door_id &&
+              !doc.redo().empty() &&
+              tile->getItem(1)->getInstanceId() == door_id,
+          "dropping door on upper half of sword inserts at index 1 and undoes/redoes cleanly");
 
   dragRow(top + stride * 2.0f + 19.0f, top + stride * 4.0f + 30.0f, saw_payload);
-  require(tile->getItem(3)->getInstanceId() == chair_id,
-          "dropping chair on lower half of sword moves back to index 3");
+  require(tile->getItem(3)->getInstanceId() == door_id,
+          "dropping door on lower half of chair moves back to index 3");
 
   // Double-clicking Creature & Spawn rows in bottom section
   ImGuiWindow *ent_win = findWindowContaining("##BrowseFieldEntities");

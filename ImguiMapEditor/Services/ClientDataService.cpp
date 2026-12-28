@@ -2,6 +2,7 @@
 #include "IO/MountXmlReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
 #include "ItemDefinitionResolver.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <format>
@@ -272,45 +273,121 @@ bool ClientDataService::loadItemData(
     return false;
   }
 
+  // Never overlay an OTB ServerID-indexed items.xml onto a Protobuf or DAT
+  // (ClientID == ItemID) item store. Check both the sibling directory and, when
+  // items.xml sits under an "items/" subdirectory (bundled pack layout), its
+  // immediate parent directory.
+  if (data_source_ == Domain::ItemDataSource::Protobuf ||
+      data_source_ == Domain::ItemDataSource::DAT) {
+    std::error_code ec_abs;
+    const auto abs_xml = std::filesystem::absolute(items_xml_path, ec_abs);
+    const auto &base_xml = ec_abs ? items_xml_path : abs_xml;
+    const auto sibling_dir = base_xml.parent_path();
+    const auto parent_dir = sibling_dir.parent_path();
+    std::error_code ec_sibling;
+    std::error_code ec_parent;
+    const bool has_sibling_otb =
+        !sibling_dir.empty() &&
+        std::filesystem::is_regular_file(sibling_dir / "items.otb", ec_sibling) &&
+        !ec_sibling;
+    const bool in_items_subdir = Utils::equalsIgnoreCaseAscii(
+        Utils::fromUtf8Path(sibling_dir.filename()), "items");
+    const bool has_parent_otb =
+        in_items_subdir && !parent_dir.empty() && parent_dir != sibling_dir &&
+        std::filesystem::is_regular_file(parent_dir / "items.otb", ec_parent) &&
+        !ec_parent;
+    if (has_sibling_otb || has_parent_otb) {
+      spdlog::error(
+          "Refusing to load OTB-indexed '{}' (items.otb present in directory "
+          "hierarchy) into a {} ClientID item catalog.",
+          Utils::fromUtf8Path(items_xml_path),
+          data_source_ == Domain::ItemDataSource::Protobuf ? "Protobuf" : "DAT");
+      return false;
+    }
+  }
+
   auto xml_result = IO::ItemXmlReader::load(items_xml_path);
   if (!xml_result.success) {
     spdlog::warn("Failed to load items.xml: {}", xml_result.error);
     return false;
   }
+  if (!xml_result.fluid_entries.empty()) {
+    std::vector<Domain::FluidXmlEntry> fluid_views;
+    fluid_views.reserve(xml_result.fluid_entries.size());
+    for (const auto &entry : xml_result.fluid_entries) {
+      fluid_views.push_back(Domain::FluidXmlEntry{
+          .id = entry.id,
+          .name = entry.name,
+      });
+    }
+    if (const auto detected = Domain::detectFluidMapping(fluid_views)) {
+      if (data_source_ == Domain::ItemDataSource::OTB &&
+          *detected == Domain::FluidMapping::Canary) {
+        spdlog::warn(
+            "items.xml '{}' declares Canary sequential fluid IDs under an OTB "
+            "client; keeping FluidMapping::Tfs (override manually in Map "
+            "Properties if intentional).",
+            Utils::fromUtf8Path(items_xml_path));
+      } else {
+        detected_fluid_mapping_ = *detected;
+      }
+    }
+  }
   size_t merged_count = 0;
+  size_t duplicate_xml_ids = 0;
+  const bool alias_allow_pickupable =
+      (data_source_ == Domain::ItemDataSource::Protobuf);
+  std::unordered_set<uint32_t> seen_xml_server_ids;
   auto &items = item_store_.getItemTypes();
   for (const auto &xml_fragment : xml_result.items) {
     if (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value()) {
       const auto matchingServerIds =
           item_store_.findAllByClientId(*xml_fragment.client_id);
       for (const uint32_t sid : matchingServerIds) {
+        if (!seen_xml_server_ids.insert(sid).second) {
+          ++duplicate_xml_ids;
+          continue;
+        }
         if (auto *matchItem = item_store_.getItemTypeByServerId(sid)) {
-          ItemDefinitionResolver::mergeXmlOverride(*matchItem, xml_fragment);
+          ItemDefinitionResolver::mergeXmlOverride(*matchItem, xml_fragment,
+                                                   alias_allow_pickupable);
           merged_count++;
         }
       }
       continue;
     }
+    if (xml_fragment.server_id != 0 &&
+        !seen_xml_server_ids.insert(xml_fragment.server_id).second) {
+      ++duplicate_xml_ids;
+      continue;
+    }
     auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
     if (!item) continue;
     if (xml_fragment.server_id != 0 && xml_fragment.client_id.has_value()) {
-      const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
       const auto dat_it = client_item_fragment_index_.find(xml_fragment.client_id.value());
-      if (server_it != server_item_fragment_index_.end() &&
-          dat_it != client_item_fragment_index_.end()) {
-        auto server_fragment = server_item_fragments_[server_it->second];
-        server_fragment.client_id = xml_fragment.client_id.value();
+      if (dat_it != client_item_fragment_index_.end()) {
+        const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
+        if (server_it != server_item_fragment_index_.end()) {
+          auto server_fragment = server_item_fragments_[server_it->second];
+          server_fragment.client_id = xml_fragment.client_id.value();
 
-        IO::DatResult remap_dat;
-        remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
-        auto remapped = ItemDefinitionResolver::resolve(
-            data_source_, std::vector<IO::ServerItemFragment>{server_fragment}, remap_dat);
-        if (!remapped.empty()) {
-          *item = std::move(remapped.front());
+          IO::DatResult remap_dat;
+          remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
+          auto remapped = ItemDefinitionResolver::resolve(
+              data_source_, std::vector<IO::ServerItemFragment>{server_fragment}, remap_dat);
+          if (!remapped.empty()) {
+            *item = std::move(remapped.front());
+          }
+        } else if (data_source_ == Domain::ItemDataSource::Protobuf ||
+                   data_source_ == Domain::ItemDataSource::DAT) {
+          ItemDefinitionResolver::applyDatVisualsOnly(
+              *item, client_item_fragments_[dat_it->second],
+              DatVisualOverwriteMode::ReplaceVisuals);
         }
       }
     }
-    ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment);
+    ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment,
+                                             alias_allow_pickupable);
     merged_count++;
   }
 
@@ -321,6 +398,10 @@ bool ClientDataService::loadItemData(
   max_client_id_ = item_store_.getMaxClientId();
   ++catalog_epoch_;
 
+  if (duplicate_xml_ids > 0u) {
+    spdlog::warn("Skipped {} duplicate <item> override(s) in items.xml (first-wins)",
+                 duplicate_xml_ids);
+  }
   spdlog::info("Loaded {} items from XML, merged {} with existing types",
                xml_result.items_loaded, merged_count);
   return true;
@@ -331,12 +412,12 @@ void ClientDataService::clear() {
   door_toggle_map_.clear();
   preview_interaction_config_ = Domain::PreviewInteractionConfig::makeAttributeDefaults();
   preview_interactions_.clear();
-  wall_hook_fallback_.clear();
   server_item_fragments_.clear();
   server_item_fragment_index_.clear();
   client_item_fragments_.clear();
   client_item_fragment_index_.clear();
   data_source_ = Domain::ItemDataSource::OTB;
+  detected_fluid_mapping_.reset();
   max_server_id_ = 0;
   max_client_id_ = 0;
 
@@ -447,16 +528,6 @@ void ClientDataService::setPreviewInteractionConfig(
 void ClientDataService::rebuildPreviewInteractions() {
   preview_interactions_.rebuild(item_store_, preview_interaction_config_,
                                 door_toggle_map_);
-}
-
-void ClientDataService::registerWallHookFallback(uint16_t server_id, uint8_t pattern) {
-  if (server_id == 0 || (pattern != 1u && pattern != 2u)) return;
-  if (server_id >= wall_hook_fallback_.size()) wall_hook_fallback_.resize(static_cast<size_t>(server_id) + 1u, 0u);
-  if (wall_hook_fallback_[server_id] == 0u) wall_hook_fallback_[server_id] = pattern;
-}
-
-uint8_t ClientDataService::getWallHookFallback(uint16_t server_id) const noexcept {
-  return (server_id < wall_hook_fallback_.size()) ? wall_hook_fallback_[server_id] : 0u;
 }
 
 bool ClientDataService::loadMountData(const std::filesystem::path &mounts_xml_path) {

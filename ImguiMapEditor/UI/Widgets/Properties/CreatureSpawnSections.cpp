@@ -3,6 +3,7 @@
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Spawn.h"
 #include "Rendering/Core/Texture.h"
 #include "UI/Core/SlotChrome.h"
@@ -39,16 +40,25 @@ void renderLabeledRow(const char *label, float label_w, ControlFn &&draw_fn) {
   draw_fn();
 }
 
-void renderSpawnHeader(const Domain::Spawn &spawn) {
+void renderSpawnHeader(const Domain::Spawn &spawn, bool split_spawns) {
   constexpr float kBoxSz = 36.0f;
   constexpr float kInset = 2.0f;
   const ImVec2 box_min = ImGui::GetCursorScreenPos();
   const ImVec2 box_max(box_min.x + kBoxSz, box_min.y + kBoxSz);
   ImGui::Dummy(ImVec2(kBoxSz, kBoxSz));
 
+  const bool npc_only = split_spawns && spawn.isNpcOnly();
+  const bool monster_only = split_spawns && spawn.isMonsterOnly();
+  const Core::TileIndicatorType indicator =
+      npc_only ? Core::TileIndicatorType::NpcSpawn
+               : Core::TileIndicatorType::Spawn;
+  const char *title = npc_only       ? "NPC Spawn Point"
+                      : monster_only ? "Monster Spawn Point"
+                                     : "Spawn Point";
+
   ImDrawList *dl = ImGui::GetWindowDrawList();
   drawSpriteSlotChrome(dl, box_min, box_max);
-  drawTileIndicator(dl, Core::TileIndicatorType::Spawn,
+  drawTileIndicator(dl, indicator,
                     ImVec2(box_min.x + kInset, box_min.y + kInset),
                     ImVec2(box_max.x - kInset, box_max.y - kInset));
 
@@ -57,7 +67,7 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   {
     Typography::ScopedFont title_font(Typography::Role::Body,
                                       Typography::Weight::Bold);
-    ImGui::TextColored(SemanticColors::HeaderText(), "Spawn Point");
+    ImGui::TextColored(SemanticColors::HeaderText(), "%s", title);
   }
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
@@ -245,13 +255,20 @@ EntitySectionResult renderCreaturePropertySection(
   const float label_w =
       std::max(base_label_w,
                std::ceil(max_label_w + ImGui::GetStyle().ItemSpacing.x));
+  const int32_t min_spawn_time =
+      ctx.map
+          ? std::max<int32_t>(
+                Config::Spawn::MIN_SPAWN_TIME,
+                Domain::resolveFormatRules(ctx.map->getFormatProfile())
+                    .min_spawn_time_sec)
+          : Config::Spawn::MIN_SPAWN_TIME;
   std::array<char, 64> time_tip_buf{};
   const std::string_view time_tip = MapEditor::Utils::formatToStack(
-      time_tip_buf, "Respawn time in seconds ({}-{})",
-      Config::Spawn::MIN_SPAWN_TIME, Config::Spawn::MAX_SPAWN_TIME);
+      time_tip_buf, "Respawn time in seconds ({}-{})", min_spawn_time,
+      Config::Spawn::MAX_SPAWN_TIME);
   renderLabeledRow(time_label, label_w, [&]() {
     const auto field = inputIntRange(
-        "##SpawnTime", edit.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+        "##SpawnTime", edit.spawn_time, min_spawn_time,
         Config::Spawn::MAX_SPAWN_TIME, commit_mode,
         {.step = 5,
          .step_fast = 60,
@@ -260,6 +277,54 @@ EntitySectionResult renderCreaturePropertySection(
     res.changed |= field.changed;
     res.committed |= field.committed;
   });
+
+  if (!creature.is_npc && ctx.map &&
+      ctx.map->getFormatProfile().usesSplitSpawns()) {
+    ImGui::Spacing();
+    bool has_custom_weight = edit.weight.has_value();
+    renderLabeledRow("Weight", label_w, [&]() {
+      if (ImGui::Checkbox("##CustomWeight", &has_custom_weight)) {
+        if (has_custom_weight) {
+          edit.weight = 1u;
+        } else {
+          edit.weight.reset();
+        }
+        res.changed = true;
+        res.committed = true;
+      }
+      setPropertyTooltipOnHover(
+          "Enable explicit Canary/Crystal monster spawn weight "
+          "(unchecked = omit attribute, server default 1)");
+      ImGui::SameLine();
+      if (edit.weight.has_value()) {
+        int32_t w_val = static_cast<int32_t>(std::min<uint32_t>(
+            *edit.weight,
+            static_cast<uint32_t>(Config::Spawn::MAX_CREATURE_WEIGHT)));
+        const auto field = inputIntRange(
+            "##MonsterWeight", w_val, Config::Spawn::MIN_CREATURE_WEIGHT,
+            Config::Spawn::MAX_CREATURE_WEIGHT, commit_mode,
+            {.step = 10,
+             .step_fast = 50,
+             .tooltip = "Weighted spawn selection chance (1-100000; 0 is "
+                        "clamped to 1 if total tile weight is 0)"});
+        if (field.changed || field.committed) {
+          edit.weight = static_cast<uint32_t>(std::max<int32_t>(0, w_val));
+          res.changed |= field.changed;
+          res.committed |= field.committed;
+        }
+      } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(SemanticColors::MutedText(), "Default (1)");
+      }
+    });
+    if (edit.weight.has_value() && *edit.weight == 0u) {
+      Typography::ScopedFont small_f(Typography::Role::Small);
+      ImGui::TextColored(
+          SemanticColors::WarningText(),
+          "Weight 0 causes CrystalServer underflow if total tile weight is 0 "
+          "(clamped to 1 on save).");
+    }
+  }
 
   ImGui::Separator();
   renderLabeledRow("Direction", label_w, [&]() {
@@ -281,8 +346,13 @@ EntitySectionResult renderSpawnPropertySection(
   EntitySectionResult res{};
   ImGui::PushID(ctx.id_scope ? ctx.id_scope : "SpawnPropertySection");
 
+  const int32_t effective_max =
+      std::max<int32_t>(Config::Spawn::MIN_RADIUS, ctx.max_radius);
+  const bool split_spawns = ctx.show_npc_radius_override.value_or(
+      ctx.map != nullptr && ctx.map->getFormatProfile().usesSplitSpawns());
+
   if (ctx.show_header) {
-    renderSpawnHeader(spawn);
+    renderSpawnHeader(spawn, split_spawns);
     ImGui::Separator();
   }
 
@@ -291,12 +361,8 @@ EntitySectionResult renderSpawnPropertySection(
     ImGui::Spacing();
   }
 
-  const int32_t effective_max =
-      std::max<int32_t>(Config::Spawn::MIN_RADIUS, ctx.max_radius);
-  const bool split_spawns = ctx.show_npc_radius_override.value_or(
-      ctx.map != nullptr && ctx.map->getFormatProfile().usesSplitSpawns());
   const bool npc_only = split_spawns && spawn.hasNpcs() && !spawn.hasMonsters();
-  const bool separate_mode = split_spawns && edit.separate_npc_radius;
+  const bool separate_mode = split_spawns && !npc_only && edit.separate_npc_radius;
   const char *primary_label =
       separate_mode
           ? (ctx.compact_layout ? "Monster" : "Monster Radius")
@@ -304,7 +370,7 @@ EntitySectionResult renderSpawnPropertySection(
                       : (ctx.compact_layout ? "Radius" : "Spawn Radius"));
   const float base_label_w = ctx.compact_layout ? 82.0f : 118.0f;
   float max_label_w = ImGui::CalcTextSize(primary_label).x;
-  if (split_spawns && edit.separate_npc_radius) {
+  if (separate_mode) {
     max_label_w = std::max(max_label_w, ImGui::CalcTextSize("NPC Radius").x);
   }
   if (!ctx.compact_layout) {
@@ -329,16 +395,19 @@ EntitySectionResult renderSpawnPropertySection(
                        primary_tip_buf, "Spawn radius ({}-{} tiles)",
                        Config::Spawn::MIN_RADIUS, effective_max));
 
+  if (edit.radius < Config::Spawn::MIN_RADIUS) {
+    edit.radius = Config::Spawn::MIN_RADIUS;
+  }
   renderLabeledRow(primary_label, label_w, [&]() {
     const auto field = inputIntRange(
-        "##SpawnRadius", edit.radius, Config::Spawn::MIN_RADIUS, effective_max,
-        commit_mode,
+        "##SpawnRadius", edit.radius, Config::Spawn::MIN_RADIUS,
+        effective_max, commit_mode,
         {.step = 1,
          .step_fast = 5,
          .tooltip = primary_tip.data(),
          .request_focus = ctx.focus_radius});
     if (field.changed || field.committed) {
-      if (split_spawns && !edit.separate_npc_radius) {
+      if (split_spawns && !separate_mode) {
         edit.npc_radius = npc_only ? edit.radius : 0;
       }
       res.changed |= field.changed;
@@ -346,45 +415,32 @@ EntitySectionResult renderSpawnPropertySection(
     }
   });
 
-  if (split_spawns) {
+  if (split_spawns && spawn.isDualKind()) {
     ImGui::Spacing();
-    if (ImGui::Checkbox("Separate NPC radius", &edit.separate_npc_radius)) {
-      if (edit.separate_npc_radius) {
-        if (edit.npc_radius.value_or(0) <= 0) {
-          edit.npc_radius = std::clamp(edit.radius, Config::Spawn::MIN_RADIUS,
-                                       effective_max);
-        }
-        res.changed = true;
-      } else {
-        edit.npc_radius = npc_only ? edit.radius : 0;
-        res.changed = true;
-        res.committed = true;
+    const int32_t resolved_npc_rad =
+        (edit.npc_radius.has_value() && *edit.npc_radius > 0)
+            ? *edit.npc_radius
+            : edit.radius;
+    int32_t npc_rad =
+        std::clamp(resolved_npc_rad, Config::Spawn::MIN_RADIUS, effective_max);
+    std::array<char, 160> npc_tip_buf{};
+    const std::string_view npc_tip = MapEditor::Utils::formatToStack(
+        npc_tip_buf,
+        "Canary *-npc.xml spawn radius for this legacy shared center "
+        "({}-{} tiles; use Parity Validator to split into a dedicated NPC spawn)",
+        Config::Spawn::MIN_RADIUS, effective_max);
+    renderLabeledRow("NPC Radius", label_w, [&]() {
+      const auto field = inputIntRange(
+          "##NpcRadius", npc_rad, Config::Spawn::MIN_RADIUS, effective_max,
+          commit_mode,
+          {.step = 1, .step_fast = 5, .tooltip = npc_tip.data()});
+      if (field.changed || field.committed) {
+        edit.separate_npc_radius = true;
+        edit.npc_radius = npc_rad;
+        res.changed |= field.changed;
+        res.committed |= field.committed;
       }
-    }
-    setPropertyTooltipOnHover(
-        "Canary split spawns (*-monster.xml and *-npc.xml) allow distinct "
-        "Monster and NPC radii sharing the same spawn center tile");
-
-    if (edit.separate_npc_radius) {
-      ImGui::Spacing();
-      int32_t npc_rad = edit.npc_radius.value_or(0);
-      std::array<char, 128> npc_tip_buf{};
-      const std::string_view npc_tip = MapEditor::Utils::formatToStack(
-          npc_tip_buf,
-          "Canary *-npc.xml spawn radius for this shared center "
-          "(0 = inherit Monster Radius, {}-{} tiles)",
-          Config::Spawn::MIN_RADIUS, effective_max);
-      renderLabeledRow("NPC Radius", label_w, [&]() {
-        const auto field = inputIntRange(
-            "##NpcRadius", npc_rad, 0, effective_max, commit_mode,
-            {.step = 1, .step_fast = 5, .tooltip = npc_tip.data()});
-        if (field.changed || field.committed) {
-          edit.npc_radius = npc_rad;
-          res.changed |= field.changed;
-          res.committed |= field.committed;
-        }
-      });
-    }
+    });
   }
 
   if (!ctx.compact_layout) {

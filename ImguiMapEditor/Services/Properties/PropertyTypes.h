@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
+#include "Domain/MapFormatProfile.h"
+#include "Domain/OtbmVersion.h"
 #include "Domain/Position.h"
 #include <cstddef>
 #include <cstdint>
@@ -82,10 +85,13 @@ struct ItemPropertyCapabilities {
   bool shows_text_section = false; // readable || writable || writeOnce || allowDistRead || !text.empty()
   uint16_t max_text_len = 0;
   bool supports_tier = false;
-  bool tier_omitted_by_format = false; // OTBM v5 omission note
+  bool tier_omitted_by_format = false;
   uint8_t classification = 0;
   bool is_podium = false;
-  bool podium_omitted_by_format = false; // OTBM v5 omission warning
+  bool podium_omitted_by_format = false;
+  std::string podium_omitted_reason;
+  uint8_t default_podium_direction = 0;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
   bool is_container = false;
   uint16_t container_volume = 0;
   std::vector<uint16_t> rotate_variants; // >= 2 distinct IDs in rotateTo cycle
@@ -119,6 +125,9 @@ struct ItemPropertyEdit {
 struct CreaturePropertyEdit {
   int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
   int32_t direction = 2; // 0=North, 1=East, 2=South, 3=West
+  // Split-spawn monsters only (Canary/Crystal): nullopt omits weight attribute
+  // (server default 100); values >= 1 control weighted spawn selection.
+  std::optional<uint32_t> weight;
 
   [[nodiscard]] bool
   operator==(const CreaturePropertyEdit &) const noexcept = default;
@@ -157,6 +166,16 @@ struct MapPropertyEdit {
   std::string npc_file;
   std::string zone_file;
   std::string waypoint_file;
+
+  Domain::ServerFamily server_family = Domain::ServerFamily::Tfs;
+  Domain::OtbmVersion otbm_version = Domain::OtbmVersion::V3;
+  bool compress_gzip = false;
+  Domain::SpawnStorageMode spawn_mode = Domain::SpawnStorageMode::Unified;
+  std::string spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
+  Domain::ZoneSystemId zone_system_id;
+  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
+  uint32_t items_major = 0;
+  uint32_t items_minor = 0;
 
   [[nodiscard]] bool
   operator==(const MapPropertyEdit &) const noexcept = default;

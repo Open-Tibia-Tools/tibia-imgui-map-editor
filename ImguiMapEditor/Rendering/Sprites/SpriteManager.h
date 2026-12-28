@@ -180,6 +180,15 @@ public:
   const UiSpriteFactory &getUiSpriteFactory() const {
     return *ui_sprite_factory_;
   }
+  void setActiveFluidMapping(Domain::FluidMapping mapping) noexcept {
+    if (ui_sprite_factory_) {
+      ui_sprite_factory_->setFluidMapping(mapping);
+    }
+  }
+  [[nodiscard]] Domain::FluidMapping getActiveFluidMapping() const noexcept {
+    return ui_sprite_factory_ ? ui_sprite_factory_->getFluidMapping()
+                              : Domain::FluidMapping::Tfs;
+  }
 
   /**
    * Generation counter incremented whenever caches are cleared.

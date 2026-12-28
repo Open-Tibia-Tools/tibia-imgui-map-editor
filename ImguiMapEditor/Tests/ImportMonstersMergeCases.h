@@ -154,9 +154,10 @@ inline void testMergeModeAndUndoRedo(const std::filesystem::path &dir) {
 
   const auto res = Controller::importSpawns(
       map, history, {.source_path = xml_path, .merge_mode = MergeMode::Merge});
+  // P0-09 2-slot Tile: Orc (Monster) coexists with Guide (NPC) on merge_npc_conflict.
   require(res.success && res.hasMutations() && res.spawns_imported == 1 &&
-              res.spawns_merged == 1 && res.creatures_imported == 3 &&
-              res.creatures_skipped == 1 && history.entryCount() == 1,
+              res.spawns_merged == 1 && res.creatures_imported == 4 &&
+              res.creatures_skipped == 0 && history.entryCount() == 1,
           "Merge import counts or history mismatch");
   require(map.getTile(untouched_pos)->getSpawn()->radius == 2 &&
               map.getTile(untouched_pos)->getCreature()->name == "Spider",
@@ -172,18 +173,23 @@ inline void testMergeModeAndUndoRedo(const std::filesystem::path &dir) {
           "Merge should expand radius and append colliding monster alternative");
   require(map.getTile(merge_empty_offset)->hasCreature() &&
               map.getTile(merge_empty_offset)->getCreature()->name == "Troll" &&
-              map.getTile(merge_npc_conflict)->getCreature()->name == "Guide" &&
-              map.getTile(merge_npc_conflict)->getCreature()->is_npc &&
+              map.getTile(merge_npc_conflict)->hasMonster() &&
+              map.getTile(merge_npc_conflict)->getMonster()->name == "Orc" &&
+              map.getTile(merge_npc_conflict)->hasNpc() &&
+              map.getTile(merge_npc_conflict)->getNpc()->name == "Guide" &&
               map.getTile(added_center)->hasSpawn() &&
               map.getTile(added_center)->getSpawn()->radius == 2 &&
               map.getTile(added_center)->getCreature()->name == "Wolf",
-          "Merge tile placement or NPC conflict state mismatch");
+          "Merge tile placement or co-located Monster+NPC state mismatch");
 
   require(!history.undo(&map, &fx.store).empty() &&
               map.getTile(merge_center)->getSpawn()->radius == 3 &&
               map.getTile(merge_center)->getCreature()->name == "Bug" &&
               map.getTile(merge_center)->getCreature()->alternatives.empty() &&
               !map.getTile(merge_empty_offset)->hasCreature() &&
+              !map.getTile(merge_npc_conflict)->hasMonster() &&
+              map.getTile(merge_npc_conflict)->hasNpc() &&
+              map.getTile(merge_npc_conflict)->getNpc()->name == "Guide" &&
               !map.getTile(added_center)->hasSpawn() &&
               !map.getTile(added_center)->hasCreature() &&
               map.getTile(untouched_pos)->getCreature()->name == "Spider",
@@ -308,13 +314,14 @@ inline void testSpawnXmlReaderRadiusExpansionInvalidation(
                 spawn, origin,
                 {origin.x + Config::Spawn::MAX_RADIUS + 5, origin.y, 7}, false,
                 false) &&
-                spawn.radius == Config::Spawn::MAX_RADIUS,
-            "Expansion past MAX_RADIUS must clamp and return true");
-    require(!IO::SpawnXmlReader::expandSpawnRadiusForCreature(
+                spawn.radius == Config::Spawn::MAX_RADIUS + 5,
+            "Expansion past MAX_RADIUS must preserve exact radius (P1-14)");
+    require(IO::SpawnXmlReader::expandSpawnRadiusForCreature(
                 spawn, origin,
                 {origin.x + Config::Spawn::MAX_RADIUS + 10, origin.y, 7}, false,
-                false),
-            "Further expansion once clamped at MAX_RADIUS must return false");
+                false) &&
+                spawn.radius == Config::Spawn::MAX_RADIUS + 10,
+            "Further expansion past MAX_RADIUS must grow without clamping (P1-14)");
   }
 
   // 2) Cross-chunk SpawnXmlReader::read() invalidates center chunk on growth.

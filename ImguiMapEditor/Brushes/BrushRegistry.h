@@ -145,8 +145,8 @@ public:
   const BorderItemMetadata *getBorderItemMetadata(uint16_t itemId) const {
     return border_metadata_.getItemMetadata(itemId);
   }
-  void bindGroundEquivalentIds(Domain::ItemDefinitionStore &store) const {
-    border_metadata_.bindGroundEquivalentIds(store);
+  void bindBorderMetadataToStore(Domain::ItemDefinitionStore &store) const {
+    border_metadata_.bindBorderMetadataToStore(store);
   }
 
   // ========== Clearing & Enumeration ==========

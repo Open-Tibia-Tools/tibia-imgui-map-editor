@@ -23,6 +23,7 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
     renderer->setShaderDirectory(shader_directory_);
   }
   renderer->setTechnicalItemRegistry(technical_items_);
+  renderer->setClientVersion(client_version_);
   renderer->setCurrentHouseId(current_house_id_);
   spdlog::info(
       "[RenderingManager] MapRenderer constructed, calling initialize()...");
@@ -38,6 +39,7 @@ void RenderingManager::setRenderer(std::unique_ptr<MapRenderer> renderer,
   renderer_ = std::move(renderer);
   if (renderer_) {
     renderer_->setTechnicalItemRegistry(technical_items_);
+    renderer_->setClientVersion(client_version_);
     renderer_->setCurrentHouseId(current_house_id_);
   }
   spdlog::info("RenderingManager: Renderer set ({})",
@@ -53,6 +55,14 @@ void RenderingManager::setTechnicalItemRegistry(
   technical_items_ = tech_items;
   if (renderer_) {
     renderer_->setTechnicalItemRegistry(tech_items);
+  }
+}
+
+void RenderingManager::setClientVersion(
+    const Domain::ClientVersion *client) noexcept {
+  client_version_ = client;
+  if (renderer_) {
+    renderer_->setClientVersion(client);
   }
 }
 
@@ -109,6 +119,7 @@ void RenderingManager::release() {
     spdlog::info("RenderingManager: Releasing renderer");
     renderer_.reset();
   }
+  client_version_ = nullptr;
   // Clear all session states
   session_states_.clear();
 }

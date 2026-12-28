@@ -55,21 +55,23 @@ constexpr float kWellInset = 2.0f;
 }
 
 struct CollectedMarkers {
-  const Domain::Creature *creature = nullptr;
+  const Domain::Creature *monster = nullptr;
+  const Domain::Creature *npc = nullptr;
   const Domain::Spawn *spawn = nullptr;
   std::vector<const Domain::ChunkedMap::Waypoint *> waypoints;
   std::vector<const Domain::ChunkedMap::Town *> towns;
 
   [[nodiscard]] size_t totalCount() const noexcept {
-    return (creature ? 1u : 0u) + (spawn ? 1u : 0u) + waypoints.size() +
-           towns.size();
+    return (monster ? 1u : 0u) + (npc ? 1u : 0u) + (spawn ? 1u : 0u) +
+           waypoints.size() + towns.size();
   }
 };
 
 [[nodiscard]] CollectedMarkers collectMarkers(const TileStackRenderContext &ctx) {
   CollectedMarkers out{};
   if (ctx.tile) {
-    out.creature = ctx.tile->getCreature();
+    out.monster = ctx.tile->getMonster();
+    out.npc = ctx.tile->getNpc();
     out.spawn = ctx.tile->getSpawn();
   }
   if (ctx.map && ctx.tile_pos.isValid()) {
@@ -101,7 +103,7 @@ void renderCreatureRow(const Domain::Creature &creature,
                        const TileStackViewOptions &opts,
                        const SlotChromeColors &slot_colors,
                        TileStackAction &action) {
-  ImGui::PushID("BFEntityCreature");
+  ImGui::PushID(creature.is_npc ? "BFEntityNpc" : "BFEntityMonster");
   const ImVec2 row_min = ImGui::GetCursorScreenPos();
   const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
   const ImVec2 row_max(row_min.x + avail_w, row_min.y + kEntityRowH);
@@ -277,8 +279,19 @@ void renderSpawnRow(const Domain::Spawn &spawn,
   const ImVec2 icon_max(icon_min.x + kEntityIconSz, icon_min.y + kEntityIconSz);
   TileStackVisuals::drawRowWellChrome(dl, icon_min, icon_max, 1.0f,
                                       &slot_colors);
+  const bool split_mode =
+      ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
+  const bool npc_only = split_mode && spawn.isNpcOnly();
+  const bool monster_only = split_mode && spawn.isMonsterOnly();
+  const Core::TileIndicatorType spawn_ind =
+      npc_only ? Core::TileIndicatorType::NpcSpawn
+               : Core::TileIndicatorType::Spawn;
+  const char *spawn_title = npc_only       ? "NPC Spawn Point"
+                            : monster_only ? "Monster Spawn Point"
+                                           : "Spawn Point";
+
   UI::drawTileIndicator(
-      dl, Core::TileIndicatorType::Spawn,
+      dl, spawn_ind,
       ImVec2(icon_min.x + kWellInset, icon_min.y + kWellInset),
       ImVec2(icon_max.x - kWellInset, icon_max.y - kWellInset));
 
@@ -287,16 +300,16 @@ void renderSpawnRow(const Domain::Spawn &spawn,
     Typography::ScopedFont bold_f(Typography::Role::Body,
                                   Typography::Weight::Bold);
     dl->AddText(ImVec2(text_x, std::floor(row_min.y + 3.0f)),
-                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), "Spawn Point");
+                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), spawn_title);
   }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
-    const int32_t r = spawn.radius;
+    const int32_t r = npc_only ? spawn.effectiveRadius(true, true)
+                               : spawn.effectiveRadius(false, split_mode);
     const int32_t side = std::max<int32_t>(1, r * 2 + 1);
-    const bool split_mode =
-        ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
-    const bool show_split_npc =
-        split_mode && spawn.npc_radius > 0 && spawn.npc_radius != spawn.radius;
+    const bool show_split_npc = split_mode && spawn.hasMonsters() &&
+                                spawn.hasNpcs() && spawn.npc_radius != 0 &&
+                                spawn.npc_radius != spawn.radius;
     std::array<char, 64> meta_buf{};
     const std::string_view meta =
         show_split_npc
@@ -380,8 +393,11 @@ void renderMarkerRowsList(const CollectedMarkers &markers,
                           const TileStackViewOptions &opts,
                           TileStackAction &action) {
   const SlotChromeColors slot_colors = resolveSlotChromeColors();
-  if (markers.creature) {
-    renderCreatureRow(*markers.creature, ctx, opts, slot_colors, action);
+  if (markers.monster) {
+    renderCreatureRow(*markers.monster, ctx, opts, slot_colors, action);
+  }
+  if (markers.npc) {
+    renderCreatureRow(*markers.npc, ctx, opts, slot_colors, action);
   }
   if (markers.spawn) {
     renderSpawnRow(*markers.spawn, ctx, opts, slot_colors, action);
@@ -444,8 +460,9 @@ float estimatePreferredHeight(const TileStackRenderContext &ctx,
   const float pad_y = ImGui::GetCurrentContext()
                           ? ImGui::GetStyle().WindowPadding.y * 2.0f
                           : 12.0f;
-  const size_t entity_rows =
-      (markers.creature ? 1u : 0u) + (markers.spawn ? 1u : 0u);
+  const size_t entity_rows = (markers.monster ? 1u : 0u) +
+                             (markers.npc ? 1u : 0u) +
+                             (markers.spawn ? 1u : 0u);
   const size_t marker_rows = markers.waypoints.size() + markers.towns.size();
   const size_t total = entity_rows + marker_rows;
   const float content_h =

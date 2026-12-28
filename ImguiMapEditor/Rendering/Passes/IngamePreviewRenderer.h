@@ -115,6 +115,10 @@ public:
 
   void resetFloorFade() noexcept { floor_fade_.reset(); }
 
+  void setClientVersion(const Domain::ClientVersion *client) noexcept {
+    tile_pass_.setClientVersion(client);
+  }
+
   [[nodiscard]] bool hadMissingSprites() const noexcept {
     return !tile_pass_.getMissingSprites().empty();
   }

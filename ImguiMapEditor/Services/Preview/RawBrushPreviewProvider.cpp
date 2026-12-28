@@ -122,7 +122,7 @@ PreviewTileData buildSimulatedDrawTile(
   bool existingHasElevation = false;
   if (const auto *groundType =
           resolveItemType(existing->getGround(), clientData);
-      groundType && groundType->hasElevation()) {
+      groundType && groundType->elevationPixels() > 0u) {
     existingHasElevation = true;
   }
   for (const auto &itemPtr : existing->getItems()) {
@@ -137,7 +137,7 @@ PreviewTileData buildSimulatedDrawTile(
     if (classifyItemRenderLayer(itType) == 3) {
       hasExistingOnTop = true;
     }
-    if (itType && itType->hasElevation()) {
+    if (itType && itType->elevationPixels() > 0u) {
       existingHasElevation = true;
     }
     keptItems.push_back({itemPtr.get(), itType});

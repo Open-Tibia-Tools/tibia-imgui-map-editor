@@ -18,17 +18,6 @@ namespace MapEditor::Services::Replace::Detail {
 
 constexpr uint16_t kMaxContainerTraversalDepth = 128u;
 
-[[nodiscard]] inline int itemStackTierRank(const Domain::ItemType *type) noexcept {
-  const auto tier = Domain::getItemStackTier(type);
-  if (tier.onBottom && !tier.onTop) {
-    return static_cast<int>(tier.order);
-  }
-  if (tier.onTop) {
-    return 1000;
-  }
-  return 500;
-}
-
 [[nodiscard]] inline Domain::Item *
 findItemByInstanceRecursive(Domain::Item &root, uint64_t instance_id,
                             uint16_t depth = 0u) noexcept {
@@ -138,8 +127,8 @@ inline void stableResortTileItems(Domain::Tile &tile) {
   std::reverse(extracted.begin(), extracted.end());
   std::stable_sort(
       extracted.begin(), extracted.end(), [](const auto &a, const auto &b) {
-        return itemStackTierRank(a.first ? a.first->getType() : nullptr) <
-               itemStackTierRank(b.first ? b.first->getType() : nullptr);
+        return Domain::itemStackBucket(a.first ? a.first->getType() : nullptr) <
+               Domain::itemStackBucket(b.first ? b.first->getType() : nullptr);
       });
   for (auto &[item, saved_id] : extracted) {
     if (!item) {

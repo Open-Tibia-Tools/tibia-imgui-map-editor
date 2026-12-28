@@ -147,7 +147,7 @@ void applyTileDeleteGroups(
     }
 
     if (group.delete_creature && tile->hasCreature()) {
-      tile->removeCreature();
+      tile->clearCreatures();
     }
 
     if (group.delete_spawn && tile->hasSpawn()) {

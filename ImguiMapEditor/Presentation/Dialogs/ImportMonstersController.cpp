@@ -123,9 +123,11 @@ void clearExistingSpawnsAndCreatures(ImportApplyState &state) {
       ++state.result.spawns_removed;
     }
     if (has_creature) {
-      const int entries =
-          1 + static_cast<int>(tile->getCreature()->alternatives.size());
-      tile->removeCreature();
+      int entries = 0;
+      tile->forEachCreature([&entries](const Domain::Creature &cr) {
+        entries += 1 + static_cast<int>(cr.alternatives.size());
+      });
+      tile->clearCreatures();
       state.result.creatures_removed += entries;
     }
     recordAffectedPosition(pos, state.affected_set, state.result);
@@ -140,12 +142,10 @@ void applyParsedCreature(const IO::ParsedCreatureEntry &entry,
     return;
   }
 
-  if (dst_tile->hasCreature()) {
-    Domain::Creature *existing = dst_tile->getCreature();
+  if (Domain::Creature *existing = dst_tile->getCreatureByKind(entry.is_npc)) {
     const bool can_append_alternative =
-        existing && !existing->is_npc && !entry.is_npc &&
-        (state.mode == MergeMode::Merge ||
-         state.imported_creature_positions.contains(entry.pos));
+        state.mode == MergeMode::Merge ||
+        state.imported_creature_positions.contains(entry.pos);
     if (!can_append_alternative) {
       ++state.result.creatures_skipped;
       return;

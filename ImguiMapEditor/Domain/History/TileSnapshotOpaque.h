@@ -7,16 +7,9 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <type_traits>
-#include <variant>
 #include <vector>
 
 namespace MapEditor::Domain::History::Detail {
-
-static_assert(
-    std::is_same_v<ExtendedAttributes::AttributeValue,
-                   std::variant<std::string, int64_t, float, double, bool>>,
-    "TileSnapshot attribute variant tags must match ExtendedAttributes::AttributeValue");
 
 template <typename T>
 inline void writeValue(std::vector<uint8_t> &buf, const T &value) {
@@ -39,19 +32,6 @@ inline void writeString16(std::vector<uint8_t> &buf, const std::string &str) {
 
 inline std::string readString16(const uint8_t *&ptr) {
   const uint16_t len = readValue<uint16_t>(ptr);
-  std::string str(reinterpret_cast<const char *>(ptr), len);
-  ptr += len;
-  return str;
-}
-
-inline void writeString32(std::vector<uint8_t> &buf, const std::string &str) {
-  const uint32_t len = static_cast<uint32_t>(str.size());
-  writeValue(buf, len);
-  buf.insert(buf.end(), str.begin(), str.end());
-}
-
-inline std::string readString32(const uint8_t *&ptr) {
-  const uint32_t len = readValue<uint32_t>(ptr);
   std::string str(reinterpret_cast<const char *>(ptr), len);
   ptr += len;
   return str;
@@ -119,54 +99,6 @@ inline OpaqueChildNode readOpaqueNode(const uint8_t *&ptr) {
     node.children.push_back(readOpaqueNode(ptr));
   }
   return node;
-}
-
-inline void writeGenericAttributes(
-    std::vector<uint8_t> &buf,
-    const ExtendedAttributes::GenericAttributeMap &attrs) {
-  writeValue(buf, static_cast<uint32_t>(attrs.size()));
-  for (const auto &[key, value] : attrs) {
-    writeString32(buf, key);
-    writeValue(buf, static_cast<uint8_t>(value.index()));
-    if (const auto *s = std::get_if<std::string>(&value)) {
-      writeString32(buf, *s);
-    } else if (const auto *i = std::get_if<int64_t>(&value)) {
-      writeValue(buf, *i);
-    } else if (const auto *f = std::get_if<float>(&value)) {
-      writeValue(buf, *f);
-    } else if (const auto *d = std::get_if<double>(&value)) {
-      writeValue(buf, *d);
-    } else if (const auto *b = std::get_if<bool>(&value)) {
-      writeValue(buf, static_cast<uint8_t>(*b ? 1 : 0));
-    }
-  }
-}
-
-inline void readGenericAttributes(const uint8_t *&ptr, Item &item) {
-  const uint32_t count = readValue<uint32_t>(ptr);
-  for (uint32_t i = 0; i < count; ++i) {
-    std::string key = readString32(ptr);
-    const uint8_t tag = readValue<uint8_t>(ptr);
-    switch (tag) {
-    case 0:
-      item.setGenericAttribute(key, readString32(ptr));
-      break;
-    case 1:
-      item.setGenericAttribute(key, readValue<int64_t>(ptr));
-      break;
-    case 2:
-      item.setGenericAttribute(key, readValue<float>(ptr));
-      break;
-    case 3:
-      item.setGenericAttribute(key, readValue<double>(ptr));
-      break;
-    case 4:
-      item.setGenericAttribute(key, readValue<uint8_t>(ptr) != 0);
-      break;
-    default:
-      break;
-    }
-  }
 }
 
 inline void writeItemOpaqueAndInvalid(std::vector<uint8_t> &buf,

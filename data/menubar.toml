@@ -132,6 +132,7 @@ items = [
   { action = "MAP_PROPERTIES", name = "Properties...", hotkey = "Ctrl+P", icon = "gear", help = "Show and change the map properties." },
   { action = "MAP_STATISTICS", name = "Statistics", hotkey = "F8", icon = "chart-bar", help = "Show map statistics." },
   { action = "MAP_VALIDATE_SPAWNS", name = "Validate Spawns...", icon = "triangle-exclamation", help = "Validate spawns for invalid times, unknown creatures, and wall/unwalkable collisions." },
+  { action = "MAP_PARITY_VALIDATOR", name = "Map Diagnostics...", icon = "triangle-exclamation", help = "Run map diagnostics against the active server format profile and apply safe fixes." },
   { separator = true },
   { action = "CLEAN_HOUSE_ITEMS", name = "Remove House Items... (imgui)", icon = "house", help = "Remove moveable items from house tiles.\nWARNING: This action CANNOT be undone!" },
   { submenu = "map.convert_id", name = "Convert Map ID (imgui)", icon = "right-left", requires_session = true },

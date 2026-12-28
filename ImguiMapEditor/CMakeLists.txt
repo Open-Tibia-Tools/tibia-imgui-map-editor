@@ -127,6 +127,7 @@ set(DOMAIN_SOURCES
     Domain/Item.cpp
     Domain/Tile.cpp
     Domain/TileOps.cpp
+    Domain/FormatRules.cpp
     Domain/ClientVersion.cpp
     Domain/MapInstance.cpp
     Domain/Chunk.cpp
@@ -244,6 +245,7 @@ set(IO_SOURCES
     IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterItems.cpp
+    IO/Otbm/OtbmItemAttrCodec.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
     IO/CreatureXmlReader.cpp
@@ -256,6 +258,9 @@ set(IO_SOURCES
     IO/PaletteXmlReader.cpp
     IO/SpawnXmlReader.cpp
     IO/SpawnXmlWriter.cpp
+    IO/Spawns/SpawnCodecRegistry.cpp
+    IO/Spawns/UnifiedTfsSpawnCodec.cpp
+    IO/Spawns/SplitCanarySpawnCodec.cpp
     IO/HouseXmlReader.cpp
     IO/HouseXmlWriter.cpp
     IO/WaypointXmlWriter.cpp
@@ -322,6 +327,7 @@ set(SERVICES_SOURCES
     Services/CreatureImportService.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
+    Services/ItemXmlOverrideApplier.cpp
     Services/ItemFactory.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
@@ -362,6 +368,10 @@ set(SERVICES_SOURCES
     Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
+    Services/Map/MapParityRules.cpp
+    Services/Map/MapParityFixer.cpp
+    Services/Map/MapParityValidator.cpp
+    Services/Map/MixedSpawnExtractor.cpp
     Services/Map/SpawnValidatorService.cpp
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
@@ -370,7 +380,6 @@ set(SERVICES_SOURCES
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
     Services/TechnicalItemRegistry.cpp
-    Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
     Services/Selection/SelectionActions.cpp
@@ -460,6 +469,7 @@ set(UI_SOURCES
     UI/Dialogs/Startup/StartupDialog.cpp
     UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
+    UI/Dialogs/MapParityValidatorDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
     UI/Dialogs/SpawnValidatorDialogPanels.cpp
@@ -548,6 +558,7 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
+    UI/Widgets/MapFormatOptionsWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -695,6 +706,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/BrowseTileController.cpp
     Presentation/Dialogs/BrowseFieldController.cpp
     Presentation/Dialogs/MapPropertiesController.cpp
+    Presentation/Dialogs/MapParityValidatorController.cpp
 )
 
 set(BRUSHES_SOURCES
@@ -930,10 +942,15 @@ add_tme_test(BucketRegionCollectorTests Tests/BucketRegionCollectorTests.cpp LAB
 add_tme_test(BucketRegionPreviewTests Tests/BucketRegionPreviewTests.cpp LABELS brush selection)
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
+add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
+add_tme_test(ServerParityMatrixTests Tests/ServerParityMatrixTests.cpp LABELS core io services ui)
+add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
+add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp LABELS core services ui)
+add_tme_test(MapParityValidatorUiTests Tests/MapParityValidatorUiTests.cpp LABELS core services ui)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
 add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
-add_tme_test(OtbmTilePlacementTests Tests/OtbmTilePlacementTests.cpp LABELS core io)
+add_tme_test(OtbmTilePlacementTests Tests/OtbmTilePlacementTests.cpp SOURCE_DIR_MACRO OTBM_TILE_PLACEMENT_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(OtbmParityRegressionTests Tests/OtbmParityRegressionTests.cpp LABELS core io services)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
 add_tme_test(SpriteAlphaMaskCacheTests Tests/SpriteAlphaMaskCacheTests.cpp LABELS core rendering)
@@ -974,10 +991,13 @@ add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core u
 add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
+add_tme_test(SidecarParityTests Tests/SidecarParityTests.cpp LABELS core io services)
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
 add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core ui)
 add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
 add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core brush io ui)
+add_tme_test(NpcSpawnAndSplitParityTests Tests/NpcSpawnAndSplitParityTests.cpp LABELS core brush io services rendering ui)
+add_tme_test(ServerParityWavesRegressionTests Tests/ServerParityWavesRegressionTests.cpp LABELS core brush io services)
 add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(BrushStrokePolishTests Tests/BrushStrokePolishTests.cpp SOURCE_DIR_MACRO BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR LABELS core brush services ui)
 add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
@@ -1018,6 +1038,7 @@ add_tme_test(BrowseTileUiTests Tests/BrowseTileUiTests.cpp LABELS core services 
 add_tme_test(BrowseTileInspectorUiTests Tests/BrowseTileInspectorUiTests.cpp LABELS core services ui)
 add_tme_test(BrowseFieldUiTests Tests/BrowseFieldUiTests.cpp LABELS core services ui)
 add_tme_test(PropertiesWidgetsUiTests Tests/PropertiesWidgetsUiTests.cpp LABELS core services ui)
+add_tme_test(FormatWidgetsUiTests Tests/FormatWidgetsUiTests.cpp SOURCE_DIR_MACRO FORMAT_WIDGETS_UI_TESTS_SOURCE_DIR LABELS core services ui)
 add_tme_test(MapPropertiesAndContextUiTests Tests/MapPropertiesAndContextUiTests.cpp LABELS core services ui)
 add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
 endif()

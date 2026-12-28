@@ -49,7 +49,7 @@ struct ViewSettings {
   bool show_missing_ground = false; // Highlight hidden or structural missing-ground tiles
   bool highlight_items = false;
   bool highlight_locked_doors = true;
-  bool show_invalid_items = false; // Red overlay on items with invalid IDs
+  bool show_invalid_items = false;   // Red overlay on items with invalid IDs
 
   // === Preview ===
   bool show_ingame_box = false; // 15x11 floating preview window

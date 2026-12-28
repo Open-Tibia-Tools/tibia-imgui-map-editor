@@ -13,6 +13,7 @@
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "UI/Dialogs/Startup/AvailableClientsPanel.h"
 #include "UI/Dialogs/Startup/RecentMapsPanel.h"
+#include "UI/Dialogs/Startup/SelectedMapPanel.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Panels/NewMapPanel.h"
 #include <algorithm>
@@ -223,12 +224,15 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
 
 void testNewMapPanel(const fs::path& tmp) {
     require(NewMapPanel::clampOtbmVersion(-5) == 0u, "clampOtbmVersion(-5) != 0");
-    for (int raw = 0; raw <= 4; ++raw) {
+    for (int raw = 0; raw <= static_cast<int>(kOtbmVersionMax); ++raw) {
         require(NewMapPanel::clampOtbmVersion(raw) == static_cast<uint32_t>(raw),
-                "clampOtbmVersion should preserve 0..4");
+                "clampOtbmVersion should preserve 0..kOtbmVersionMax");
     }
-    require(NewMapPanel::clampOtbmVersion(5) == 4u, "clampOtbmVersion(5) != 4");
-    require(NewMapPanel::clampOtbmVersion(99) == 4u, "clampOtbmVersion(99) != 4");
+    require(NewMapPanel::clampOtbmVersion(static_cast<int>(kOtbmVersionMax + 1u)) ==
+                kOtbmVersionMax,
+            "clampOtbmVersion(kOtbmVersionMax+1) != kOtbmVersionMax");
+    require(NewMapPanel::clampOtbmVersion(99) == kOtbmVersionMax,
+            "clampOtbmVersion(99) != kOtbmVersionMax");
 
     ClientTemplate tpl1525;
     tpl1525.version = 1525;
@@ -243,6 +247,33 @@ void testNewMapPanel(const fs::path& tmp) {
     require(state.selected_template_index == 42, "applyTemplate index mismatch");
     require(state.otbm_version == 4u, "applyTemplate 15.25 must set raw otbm_version=4 (OTBM 5)");
     require(state.items_major == 4u && state.items_minor == 4u, "applyTemplate items version mismatch");
+    require(state.format_profile.server_family == ServerFamily::Canary &&
+                !state.format_profile.compress_gzip &&
+                state.format_profile.usesSplitSpawns() &&
+                state.format_profile.zone_system_id == ZoneSystems::kCanary &&
+                state.format_profile.fluid_mapping == FluidMapping::Canary,
+            "applyTemplate 15.25 must populate full Canary MapFormatProfile");
+
+    ClientVersion cv1525(7, 1525, "15.25", 4);
+    cv1525.setDataSource(ItemDataSource::Protobuf);
+    cv1525.setOtbMajor(4);
+    cv1525.setMapVersionsSupported({4});
+    NewMapPanel::State cvState;
+    NewMapPanel::applyClientVersion(cvState, cv1525);
+    require(cvState.format_profile == state.format_profile &&
+                cvState.otbm_version == state.otbm_version &&
+                cvState.items_major == state.items_major &&
+                cvState.items_minor == state.items_minor,
+            "applyClientVersion and applyTemplate must resolve identical MapFormatProfile");
+
+    NewMapPanel::applyServerFamily(cvState, ServerFamily::Tfs, &cv1525, nullptr);
+    require(cvState.format_profile.server_family == ServerFamily::Tfs &&
+                !cvState.format_profile.compress_gzip &&
+                !cvState.format_profile.usesSplitSpawns() &&
+                cvState.format_profile.zone_system_id.empty() &&
+                cvState.format_profile.fluid_mapping == FluidMapping::Tfs &&
+                cvState.items_major == 3u && cvState.items_minor == 57u,
+            "applyServerFamily(Tfs) must switch profile & items defaults cleanly");
 
 #ifdef STARTUP_CONFIG_TESTS_SOURCE_DIR
     const auto templates = ClientVersionPersistence::loadTemplatesFromToml(
@@ -378,6 +409,11 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
     ChunkedMap map;
     map.createNew(512, 512, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4,
                   "Synthetic GZIP OTBM 5");
+    {
+        auto profile = map.getFormatProfile();
+        profile.zone_system_id = std::string(ZoneSystems::kCanary);
+        map.setFormatProfile(profile);
+    }
     map.setCompressed(true);
     map.setSpawnFile("synth-monster.xml");
     map.setNpcFile("synth-npc.xml");
@@ -404,6 +440,45 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
                 peeked.zone_file == "synth-zones.xml" &&
                 peeked.house_file == "synth-house.xml",
             "peekSelectedMapInfo sidecar filenames mismatch");
+    require(peeked.spawn_mode.has_value() &&
+                *peeked.spawn_mode == SpawnStorageMode::SplitMonsterNpc,
+            "peekSelectedMapInfo must populate spawn_mode=SplitMonsterNpc");
+
+    // P0-08: TFS OTBM v3 with <spawns> sidecar + stray -npc.xml/-zones.xml must
+    // stay Unified in StartupController::peekSelectedMapInfo
+    const fs::path tfsDir = tmp / "tfs_stray_sidecars";
+    fs::create_directories(tfsDir);
+    ChunkedMap tfsMap;
+    tfsMap.createNew(128, 128, 1098, 2, 3, 57);
+    tfsMap.setSpawnFile("tfs_map-spawn.xml");
+    {
+        std::ofstream sp(tfsDir / "tfs_map-spawn.xml");
+        sp << "<spawns></spawns>\n";
+        std::ofstream strayNpc(tfsDir / "tfs_map-npc.xml");
+        strayNpc << "<npcs></npcs>\n";
+        std::ofstream strayZones(tfsDir / "tfs_map-zones.xml");
+        strayZones << "<zones></zones>\n";
+    }
+    const fs::path tfsPath = tfsDir / "tfs_map.otbm";
+    require(OtbmWriter::write(tfsPath, tfsMap, OtbmVersion::V3).success,
+            "Failed to write TFS test map");
+    const SelectedMapInfo tfsPeek = StartupController::peekSelectedMapInfo(tfsPath, registry);
+    require(tfsPeek.valid && tfsPeek.spawn_mode == SpawnStorageMode::Unified,
+            "P0-08: TFS map with stray Canary files must remain Unified");
+
+    // SEC directory must populate valid is_sec flag
+    const fs::path secDir = tmp / "sec_sample";
+    fs::create_directories(secDir);
+    const SelectedMapInfo secPeek = StartupController::peekSelectedMapInfo(secDir, registry);
+    require(secPeek.valid && secPeek.is_sec,
+            "SEC peekSelectedMapInfo must mark is_sec=true");
+
+    // Verify StartupDialog::setDetectedFluidMapping propagates into NewMapDialog state
+    NewMapDialog nmd;
+    nmd.setDetectedFluidMapping(FluidMapping::Canary);
+    nmd.show();
+    require(nmd.getState().detected_fluid_mapping == FluidMapping::Canary,
+            "NewMapDialog::show() must propagate detected_fluid_mapping to NewMapPanel::State");
 
     // Verify StartupDialog::canLoadNow() gating
     StartupDialog dlg;

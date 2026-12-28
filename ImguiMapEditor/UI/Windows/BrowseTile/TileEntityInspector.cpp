@@ -80,7 +80,7 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
     if (const Domain::Item *item = PropertyPlanner::findItemByInstanceId(
             *ctx.tile, target.instance_id)) {
       const auto live_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-          *item, ctx.tile, resolveStore(ctx.client_data), ctx.map->getVersion(),
+          *item, ctx.tile, resolveStore(ctx.client_data), *ctx.map,
           ctx.brushes);
       const auto live_edit = PropertyPlanner::readItemProperties(*item);
       const bool entity_changed =
@@ -96,7 +96,8 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
     if (must_reload) {
       item_caps_ = {};
     }
-    if (const Domain::Creature *creature = ctx.tile->getCreature()) {
+    if (const Domain::Creature *creature =
+            ctx.tile->findCreatureByInstanceId(target.instance_id)) {
       const auto live_edit = PropertyPlanner::readCreatureProperties(*creature);
       if (must_reload || live_edit != last_loaded_creature_edit_) {
         creature_edit_ = live_edit;
@@ -181,11 +182,13 @@ TileEntityInspector::render(const PropertyTarget &target, const Context &ctx) {
       }
     }
   } else if (target.kind == PropertyTargetKind::Creature) {
-    const Domain::Creature *creature = ctx.tile->getCreature();
+    const Domain::Creature *creature =
+        ctx.tile->findCreatureByInstanceId(target.instance_id);
     if (!creature) {
       return action;
     }
     const Properties::CreatureSectionContext cr_ctx{
+        .map = ctx.map,
         .client_data = ctx.client_data,
         .sprite_manager = ctx.sprite_manager,
         .app_settings = ctx.app_settings,

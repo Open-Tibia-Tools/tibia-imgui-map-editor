@@ -160,7 +160,16 @@ ChunkRenderingStrategy::~ChunkRenderingStrategy() = default;
 
 uint64_t ChunkRenderingStrategy::computeViewKey(
     const Services::ViewSettings &s, bool secondary_active,
-    uint64_t catalog_epoch) noexcept {
+    uint64_t catalog_epoch, const Domain::RenderParityFlags &parity_flags,
+    std::optional<bool> effective_animate_items,
+    std::optional<bool> effective_animate_creatures) noexcept {
+  const bool zoom_allows_anim =
+      s.zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+  const bool anim_items =
+      effective_animate_items.value_or(s.animate_items && zoom_allows_anim);
+  const bool anim_creatures = effective_animate_creatures.value_or(
+      s.animate_creatures && zoom_allows_anim);
+
   uint64_t key = 0;
   key |= (static_cast<uint64_t>(s.ghost_items) << 0);
   key |= (static_cast<uint64_t>(s.show_creatures) << 1);
@@ -171,10 +180,29 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
   key |= (static_cast<uint64_t>(secondary_active && s.show_invalid_items) << 7);
   key |= (static_cast<uint64_t>(s.show_wall_outline) << 8);
   key |= (static_cast<uint64_t>(secondary_active) << 9);
-  key |= (static_cast<uint64_t>(s.animate_items) << 10);
-  key |= (static_cast<uint64_t>(s.animate_creatures) << 11);
+  key |= (static_cast<uint64_t>(anim_items) << 10);
+  key |= (static_cast<uint64_t>(anim_creatures) << 11);
   key |= (static_cast<uint64_t>(s.show_as_minimap) << 12);
-  key |= ((catalog_epoch & 0xFFFFFFFFFFFFULL) << 16);
+
+  // Pack RenderParityFlags into bits 16..31 (16 bits total) so fluid dialect,
+  // deprecated item rendering, podium defaults, stack quirks, and visible-thing
+  // cap invalidate cleanly. Saturate max_tile_visible_things to [0..15] so
+  // values >= 16 never wrap around and alias 0 in the 4-bit field.
+  constexpr uint8_t kMaxPackedVisibleThings = 0x0Fu;
+  static_assert(kMaxPackedVisibleThings == 15u,
+                "max_tile_visible_things occupies 4 bits [28..31] in view_key");
+  const uint8_t clamped_visible_things =
+      std::min<uint8_t>(parity_flags.max_tile_visible_things,
+                        kMaxPackedVisibleThings);
+  const uint64_t parity_bits =
+      (static_cast<uint64_t>(static_cast<uint8_t>(parity_flags.fluid_mapping) & 0x3u) << 0) |
+      (static_cast<uint64_t>(parity_flags.default_podium_direction & 0x3u) << 2) |
+      (static_cast<uint64_t>(parity_flags.disallow_deprecated_items ? 1u : 0u) << 4) |
+      (static_cast<uint64_t>(parity_flags.skip_zero_client_id ? 1u : 0u) << 5) |
+      (static_cast<uint64_t>(static_cast<uint8_t>(parity_flags.stack_quirks) & 0x1Fu) << 6) |
+      (static_cast<uint64_t>(clamped_visible_things) << 12);
+  key |= (parity_bits << 16);
+  key |= ((catalog_epoch & 0xFFFFFFFFULL) << 32);
   return key;
 }
 

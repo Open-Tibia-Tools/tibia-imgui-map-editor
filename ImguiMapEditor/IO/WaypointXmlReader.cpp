@@ -1,6 +1,5 @@
 #include "WaypointXmlReader.h"
 #include "IO/XmlUtils.h"
-#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <string>
@@ -19,9 +18,9 @@ WaypointXmlReader::Result WaypointXmlReader::read(const std::filesystem::path& p
         return result;
     }
 
-    std::unordered_set<std::string> seen_names_lower;
+    std::unordered_set<std::string> seen_names;
     for (const auto& existing : map.getWaypoints()) {
-        seen_names_lower.insert(Utils::toLowerAscii(existing.name));
+        seen_names.insert(existing.name);
     }
 
     const std::string path_utf8 = Utils::fromUtf8Path(path);
@@ -42,8 +41,7 @@ WaypointXmlReader::Result WaypointXmlReader::read(const std::filesystem::path& p
             continue;
         }
 
-        const std::string lower_name = Utils::toLowerAscii(name);
-        if (!seen_names_lower.insert(lower_name).second) {
+        if (!seen_names.insert(name).second) {
             spdlog::warn("Duplicate waypoint name '{}' in '{}', skipping", name, path_utf8);
             continue;
         }

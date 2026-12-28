@@ -26,7 +26,7 @@ resolveCaps(const Domain::Item &item, const Domain::Tile *tile,
             const Domain::ChunkedMap &map, const Services::ClientDataService *cd,
             const Brushes::BrushRegistry *brushes) {
   return PropertyCapabilityResolver::resolveItemCapabilities(
-      item, tile, resolveItemStore(cd), map.getVersion(), brushes);
+      item, tile, resolveItemStore(cd), map, brushes);
 }
 
 } // namespace
@@ -93,12 +93,13 @@ bool EntityPropertyEditModel::loadTarget(
           "Pos: {}, {}, {}", target.pos.x, target.pos.y, target.pos.z);
     }
   } else if (target.kind == PropertyTargetKind::Creature) {
-    const Domain::Creature *creature = tile->getCreature();
-    if (!creature || creature->getInstanceId() != target.instance_id) {
+    const Domain::Creature *creature =
+        tile->findCreatureByInstanceId(target.instance_id);
+    if (!creature) {
       return false;
     }
     creature_edit_ = PropertyPlanner::readCreatureProperties(*creature);
-    window_title_ = "Creature Properties";
+    window_title_ = creature->is_npc ? "NPC Properties" : "Creature Properties";
   } else if (target.kind == PropertyTargetKind::Spawn) {
     const Domain::Spawn *spawn = tile->getSpawn();
     if (!spawn || spawn->getInstanceId() != target.instance_id) return false;
@@ -167,9 +168,11 @@ void EntityPropertyEditModel::syncLiveNonContainer(
       }
     }
   } else if (!has_user_edits_ && tile) {
-    if (target_.kind == PropertyTargetKind::Creature && tile->getCreature()) {
-      creature_edit_ =
-          PropertyPlanner::readCreatureProperties(*tile->getCreature());
+    if (target_.kind == PropertyTargetKind::Creature) {
+      if (const Domain::Creature *cr =
+              tile->findCreatureByInstanceId(target_.instance_id)) {
+        creature_edit_ = PropertyPlanner::readCreatureProperties(*cr);
+      }
     } else if (target_.kind == PropertyTargetKind::Spawn && tile->getSpawn()) {
       spawn_edit_ = PropertyPlanner::readSpawnProperties(map, *tile->getSpawn());
     }
@@ -192,7 +195,7 @@ void EntityPropertyEditModel::populateRenderContext(
   out.item_edit = &item_edit_;
   out.item_caps = &active_item_caps_;
   out.creature = (target_.kind == PropertyTargetKind::Creature && tile)
-                     ? tile->getCreature()
+                     ? tile->findCreatureByInstanceId(target_.instance_id)
                      : nullptr;
   out.creature_edit = &creature_edit_;
   out.spawn = (target_.kind == PropertyTargetKind::Spawn && tile)

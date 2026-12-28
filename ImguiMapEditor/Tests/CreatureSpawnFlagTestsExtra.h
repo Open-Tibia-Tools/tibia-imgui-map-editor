@@ -143,8 +143,7 @@ void testSpawnTintNpcRadiusAndAllFlags(
         {{13, 10, 7}, Domain::TileFlag::PvpZone},
         {{14, 10, 7}, Domain::TileFlag::Refresh},
         {{15, 10, 7},
-         Domain::TileFlag::ProtectionZone | Domain::TileFlag::NoPvp |
-             Domain::TileFlag::NoLogout | Domain::TileFlag::PvpZone |
+         Domain::TileFlag::ProtectionZone | Domain::TileFlag::NoLogout |
              Domain::TileFlag::Refresh},
     };
     for (const auto &[pos, flag] : flagTiles) {
@@ -653,11 +652,19 @@ void testCreaturePreviewParityAndOcclusion(
     require(rLookServer.reachX == 2 && rLookServer.reachY == 2,
             "2x2 + offset(8,8) lookItem creature must have reach (2,2)");
 
+    // P2-12: Under OTB, lookItem must NOT fall back to ClientID; under Protobuf/DAT it does.
     lookTile.creature_outfit = Domain::Outfit{.lookItem = 2551};
+    const auto rLookClientOtb =
+        Services::Preview::computeCreatureTileReach(lookTile, 0, &cd);
+    require(rLookClientOtb.reachX == 1 && rLookClientOtb.reachY == 1,
+            "OTB lookItem must not fall back to ClientID");
+
+    cd.setDataSource(Domain::ItemDataSource::Protobuf);
     const auto rLookClient =
         Services::Preview::computeCreatureTileReach(lookTile, 0, &cd);
     require(rLookClient.reachX == 2 && rLookClient.reachY == 2,
-            "lookItem client-ID fallback must resolve reach (2,2)");
+            "Protobuf lookItem client-ID fallback must resolve reach (2,2)");
+    cd.setDataSource(Domain::ItemDataSource::OTB);
 
     // 2x2 lookType (Demon Outcast) & mounted lookType reach
     Services::Preview::PreviewTileData demonTile(0, 0, 0);

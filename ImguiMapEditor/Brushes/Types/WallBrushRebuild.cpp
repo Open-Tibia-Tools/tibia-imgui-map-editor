@@ -63,15 +63,25 @@ void WallBrush::updateWallItemVisualsKeepingOrder(
   const Domain::Item *basePtr = extractedBase.get();
   tile.addStackedItem(std::move(extractedBase));
 
-  size_t insertIdx = tile.getItemCount();
+  size_t anchorIdx = tile.getItemCount();
   for (size_t i = 0; i < tile.getItemCount(); ++i) {
     if (tile.getItem(i) == basePtr) {
-      insertIdx = i + 1;
+      anchorIdx = i;
       break;
     }
   }
+  const Domain::Item *anchorPtr = basePtr;
   for (auto &deco : extractedDecos) {
-    tile.insertItem(insertIdx++, std::move(deco));
+    const Domain::Item *decoPtr = deco.get();
+    tile.insertAfterMaintainingTier(anchorIdx, std::move(deco));
+    if (anchorIdx + 1u < tile.getItemCount() &&
+        tile.getItem(anchorIdx + 1u) == decoPtr) {
+      ++anchorIdx;
+      anchorPtr = decoPtr;
+    } else if (anchorIdx < tile.getItemCount() &&
+               tile.getItem(anchorIdx) != anchorPtr) {
+      ++anchorIdx;
+    }
   }
   tile.markDirty();
 }

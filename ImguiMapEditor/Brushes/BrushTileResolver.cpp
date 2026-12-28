@@ -216,14 +216,23 @@ selectSpecificMode(const BrushTileResolver::Context &ctx,
     return makeSelection(
         ctx.registry->getBrushForCreatureAny(tile.getCreature()->name),
         BrushPickMode::Creature);
-  case BrushPickMode::Spawn:
-    if (tile.getSpawnBrushId() != InvalidBrushId) {
-      return selectBrushById(ctx.registry, tile.getSpawnBrushId(),
-                             BrushPickMode::Spawn);
+  case BrushPickMode::Spawn: {
+    const bool splitSpawns =
+        ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
+    const bool npcOnly =
+        splitSpawns && tile.hasSpawn() && tile.getSpawn()->isNpcOnly();
+    const Core::BrushId storedId =
+        npcOnly ? tile.getNpcSpawnBrushId() : tile.getSpawnBrushId();
+    if (storedId != InvalidBrushId) {
+      return selectBrushById(ctx.registry, storedId, BrushPickMode::Spawn);
     }
-    return (tile.hasSpawn() && ctx.builtins)
-               ? makeSelection(ctx.builtins->spawn(), BrushPickMode::Spawn)
-               : std::nullopt;
+    if (!tile.hasSpawn() || !ctx.builtins) {
+      return std::nullopt;
+    }
+    return makeSelection(
+        npcOnly ? ctx.builtins->npcSpawn() : ctx.builtins->spawn(),
+        BrushPickMode::Spawn);
+  }
   case BrushPickMode::House:
     if (tile.getHouseBrushId() != InvalidBrushId) {
       auto sel = selectBrushById(ctx.registry, tile.getHouseBrushId(),
@@ -368,12 +377,21 @@ BrushTileResolver::resolveBrushFromTile(const Context &ctx,
       return makeSelection(brush, BrushPickMode::Creature);
     }
   }
-  if (auto sel = selectBrushById(ctx.registry, tile.getSpawnBrushId(),
-                                 BrushPickMode::Spawn)) {
-    return sel;
-  }
-  if (tile.hasSpawn() && ctx.builtins) {
-    return makeSelection(ctx.builtins->spawn(), BrushPickMode::Spawn);
+  if (tile.hasSpawn()) {
+    const bool splitSpawns =
+        ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
+    const bool npcOnly = splitSpawns && tile.getSpawn()->isNpcOnly();
+    const Core::BrushId storedId =
+        npcOnly ? tile.getNpcSpawnBrushId() : tile.getSpawnBrushId();
+    if (auto sel = selectBrushById(ctx.registry, storedId,
+                                   BrushPickMode::Spawn)) {
+      return sel;
+    }
+    if (ctx.builtins) {
+      return makeSelection(
+          npcOnly ? ctx.builtins->npcSpawn() : ctx.builtins->spawn(),
+          BrushPickMode::Spawn);
+    }
   }
   if (auto sel = selectWaypointBrush(ctx, tile)) {
     return sel;

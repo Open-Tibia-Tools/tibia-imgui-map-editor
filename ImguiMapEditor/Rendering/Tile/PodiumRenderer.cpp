@@ -50,16 +50,29 @@ std::optional<Domain::Outfit> PodiumRenderer::resolveDisplayOutfit(
   return outfit;
 }
 
+uint8_t PodiumRenderer::resolveEffectiveDirection(
+    const Domain::PodiumData &podium,
+    const Domain::RenderParityFlags &parity_flags) noexcept {
+  if (podium.direction <= 3u) {
+    return podium.direction;
+  }
+  return static_cast<uint8_t>(parity_flags.default_podium_direction & 3u);
+}
+
 void PodiumRenderer::queue(const Domain::PodiumData &podium,
                            const Domain::ItemType *item_type,
-                           CreatureRenderer &creature_renderer,
+                           CreatureRenderer *creature_renderer,
                            const Services::ClientDataService *client_data,
                            float screen_x, float screen_y, float size,
                            const TileColor &color, float alpha,
                            float prior_elevation,
                            const AnimationTicks &anim_ticks,
                            bool animate_podium,
+                           const Domain::RenderParityFlags &parity_flags,
                            std::vector<uint32_t> &missing_sprites) {
+  if (!creature_renderer) {
+    return;
+  }
   const auto resolved_outfit = resolveDisplayOutfit(podium, client_data);
   if (!resolved_outfit) {
     return;
@@ -67,11 +80,12 @@ void PodiumRenderer::queue(const Domain::PodiumData &podium,
 
   const float scale = size / Config::Rendering::TILE_SIZE;
   const float item_elev =
-      item_type ? static_cast<float>(item_type->elevation) * scale : 0.0f;
+      item_type ? static_cast<float>(item_type->elevationPixels()) * scale
+                : 0.0f;
   const float total_elevation = std::max(0.0f, prior_elevation + item_elev);
-  const uint8_t direction = static_cast<uint8_t>(podium.direction & 3u);
 
-  creature_renderer.queueStandingOutfit(
+  const uint8_t direction = resolveEffectiveDirection(podium, parity_flags);
+  creature_renderer->queueStandingOutfit(
       *resolved_outfit, direction, screen_x, screen_y, size, color, alpha,
       total_elevation, anim_ticks, animate_podium, missing_sprites);
 }
