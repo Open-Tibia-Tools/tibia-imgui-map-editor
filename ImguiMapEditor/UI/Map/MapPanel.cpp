@@ -15,6 +15,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include "UI/Map/MapPanelOverlayBuilder.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -466,8 +467,8 @@ void MapPanel::renderCanvas(
   if (uint32_t tex_id = renderer->getTextureId(); tex_id != 0) {
     ImGui::SetCursorScreenPos(
         ImVec2(camera_.getViewportPos().x, camera_.getViewportPos().y));
-    ImGui::Image(
-        static_cast<ImTextureID>(static_cast<uintptr_t>(tex_id)),
+    UI::imageNearest(
+        Core::TextureHandle::fromUint(tex_id),
         ImVec2(camera_.getViewportSize().x, camera_.getViewportSize().y),
         ImVec2(0, 1), ImVec2(1, 0));
   }

@@ -16,6 +16,7 @@
 #include "Services/Preview/CreaturePreviewProvider.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Tests/TestImGuiHarness.h"
+#include "UI/Utils/ImGuiTexture.h"
 
 #include <glm/vec2.hpp>
 
@@ -209,8 +210,8 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
 
   Rendering::OverlaySpriteCache spriteCache(src);
   auto texIdFor = [&](uint32_t sid) {
-    return static_cast<ImTextureID>(
-        static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(sid).id()));
+    return UI::toImTextureId(Core::TextureHandle::fromUint(
+        spriteCache.getTextureOrPlaceholder(sid).id()));
   };
 
   Services::SpriteManager spriteMgr(src, true);
@@ -507,8 +508,8 @@ inline void testPreviewOverlayCreatureCtrlEraseNoOpaqueMask(
   }
   int doomedSubTiles = 0;
   for (uint32_t sid = 500; sid <= 503; ++sid) {
-    const auto tid = static_cast<ImTextureID>(
-        static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(sid).id()));
+    const auto tid = UI::toImTextureId(Core::TextureHandle::fromUint(
+        spriteCache.getTextureOrPlaceholder(sid).id()));
     const auto *q = findQuadByTex(occQuads, tid);
     if (q && q->col == Presentation::kPreviewInvalidTileTint) {
       ++doomedSubTiles;

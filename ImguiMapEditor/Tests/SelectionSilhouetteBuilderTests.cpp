@@ -1,6 +1,7 @@
 #include "Application/Selection/SelectionSilhouetteBuilder.h"
 #include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Core/HighlightSettings.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -617,7 +618,8 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
 
   const int v_badge = dl->VtxBuffer.Size;
   overlay.renderCursorBadge(dl, {250.0f, 250.0f}, cam, "Test Badge",
-                            0xFFFFC444u, nullptr, 1);
+                            0xFFFFC444u, nullptr,
+                            Core::TextureHandle::fromUint(1));
   assertBoundedVertices(v_badge, "renderCursorBadge");
 
   const std::vector<Services::Selection::ContourSegment> vis_segs = {

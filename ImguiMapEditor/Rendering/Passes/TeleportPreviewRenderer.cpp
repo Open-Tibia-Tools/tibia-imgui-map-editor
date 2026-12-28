@@ -114,7 +114,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
   last_had_missing_sprites_ = game_renderer_->hadMissingSprites();
   last_game_key_ = key;
   cached_game_tex_ = Core::TeleportPreviewTexture{
-      .texture_id = game_fbo_.getTextureId(),
+      .texture = Core::TextureHandle::fromUint(game_fbo_.getTextureId()),
       .width_px = width_px,
       .height_px = height_px,
       .uv0_x = crop.uv0_x,
@@ -181,7 +181,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
   ++minimap_render_count_;
   last_minimap_key_ = key;
   cached_minimap_tex_ = Core::TeleportPreviewTexture{
-      .texture_id = minimap_target_.getTextureId(),
+      .texture = Core::TextureHandle::fromUint(minimap_target_.getTextureId()),
       .width_px = width_px,
       .height_px = height_px,
       .uv0_x = 0.0f,

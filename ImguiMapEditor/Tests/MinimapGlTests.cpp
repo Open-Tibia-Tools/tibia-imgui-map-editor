@@ -353,7 +353,7 @@ void testMinimapRendererAndParity() {
     const auto t2 = tp_renderer.renderMinimapPreview(
         7u, map, nullptr, mm_renderer, {20, 20, 7}, 12, false,
         Core::FloorVisibilityMode::ClientVisible, 480, 352);
-    require(t2.texture_id == t1.texture_id &&
+    require(t2.texture == t1.texture &&
                 tp_renderer.getMinimapRenderCount() == 1u,
             "TeleportPreviewRenderer::renderMinimapPreview must hit cache on identical key");
     (void)tp_renderer.renderMinimapPreview(

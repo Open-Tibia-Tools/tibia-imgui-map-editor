@@ -5,6 +5,7 @@
 #include "Services/BrushSettingsService.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
 #include "UI/Utils/IconTextureCache.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include <format>
 #include <imgui.h>
 #include <string>
@@ -35,11 +36,12 @@ bool renderPresetIconButton(const char *id, const UI::IconTextureCache *cache,
   pushActiveGreenIf(active);
   bool clicked = false;
   const auto info = cache ? cache->getIcon(iconName) : UI::IconTextureCache::IconInfo{};
-  if (info.textureId != ImTextureID{}) {
+  if (info.texture.isValid()) {
     const float pad = 2.0f;
     const ImVec2 imgSize(size.x - pad * 2.0f, size.y - pad * 2.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad, pad));
-    clicked = ImGui::ImageButton("##icon", info.textureId, imgSize);
+    clicked =
+        ImGui::ImageButton("##icon", UI::toImTextureId(info.texture), imgSize);
     ImGui::PopStyleVar();
   } else {
     clicked = ImGui::Button(fallbackText, size);

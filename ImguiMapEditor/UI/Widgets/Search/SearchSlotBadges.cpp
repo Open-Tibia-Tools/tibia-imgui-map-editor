@@ -17,6 +17,7 @@
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 
@@ -60,9 +61,10 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture &tex, ImVec2 smi
   const Utils::FittedRect fit = Utils::FitSpriteInSlot(
       smin, smax, static_cast<float>(std::max<uint32_t>(1u, tex.getWidth())),
       static_cast<float>(std::max<uint32_t>(1u, tex.getHeight())));
-  dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id())),
-               ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-               ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+  UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex.id()),
+                      ImVec2(fit.min_x, fit.min_y),
+                      ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
+                      ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
 }
 
 [[nodiscard]] std::string_view lookupItemName(const Services::ClientDataService *data,

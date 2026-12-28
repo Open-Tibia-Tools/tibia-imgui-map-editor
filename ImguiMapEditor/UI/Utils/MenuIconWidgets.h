@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/TextureHandle.h"
 #include "Core/TileIndicatorTypes.h"
 #include <imgui.h>
 
@@ -7,14 +8,13 @@ namespace MapEditor::UI::Utils {
 
 struct MenuVisualIcon {
   const char *faGlyph = nullptr;
-  ImTextureID textureId = {};
+  Core::TextureHandle texture{};
   float texWidth = 0.0f;
   float texHeight = 0.0f;
   Core::TileIndicatorType indicator = Core::TileIndicatorType::None;
 
   [[nodiscard]] bool hasCustomVisual() const noexcept {
-    return textureId != ImTextureID{} ||
-           indicator != Core::TileIndicatorType::None;
+    return texture.isValid() || indicator != Core::TileIndicatorType::None;
   }
 
   [[nodiscard]] static MenuVisualIcon fromGlyph(const char *glyph) noexcept {
@@ -22,10 +22,10 @@ struct MenuVisualIcon {
   }
 
   [[nodiscard]] static MenuVisualIcon
-  fromTexture(ImTextureID tex, float w, float h,
+  fromTexture(Core::TextureHandle tex, float w, float h,
               const char *fallbackGlyph = nullptr) noexcept {
     return {.faGlyph = fallbackGlyph,
-            .textureId = tex,
+            .texture = tex,
             .texWidth = w,
             .texHeight = h};
   }

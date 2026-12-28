@@ -9,6 +9,7 @@
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
@@ -139,8 +140,8 @@ void renderSpawnHeader(const Domain::Spawn &spawn, bool split_spawns) {
           spr_min, spr_max,
           static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
           static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-      dl->AddImage(
-          static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+      UI::addImageNearest(
+          dl, Core::TextureHandle::fromUint(tex->id()),
           ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
           ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
     } else {

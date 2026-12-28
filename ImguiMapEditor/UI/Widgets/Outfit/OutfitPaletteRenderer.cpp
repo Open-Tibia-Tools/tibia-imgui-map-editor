@@ -9,6 +9,7 @@
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "Utils/StackFormat.h"
@@ -109,8 +110,8 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
   const float dh = th * scale;
   const ImVec2 p0(box_min.x + ((box_max.x - box_min.x) - dw) * 0.5f,
                   box_min.y + ((box_max.y - box_min.y) - dh) * 0.5f);
-  const auto tid = static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id()));
-  dl->AddImage(tid, p0, ImVec2(p0.x + dw, p0.y + dh), ImVec2(0, 0), ImVec2(1, 1));
+  UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex->id()), p0,
+                      ImVec2(p0.x + dw, p0.y + dh), ImVec2(0, 0), ImVec2(1, 1));
 }
 
 bool drawBrowserCard(const char *id, const Rendering::Texture *tex,

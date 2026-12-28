@@ -9,6 +9,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
@@ -150,9 +151,9 @@ bool drawTextureFitted(ImDrawList *dl, const Rendering::Texture *tex, float sx, 
   const Utils::FittedRect fit = Utils::FitSpriteInSlot(
       innerMin, innerMax, static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
       static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-  dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-               {fit.min_x, fit.min_y}, {fit.max_x, fit.max_y}, {0.0f, 0.0f}, {1.0f, 1.0f},
-               IM_COL32_WHITE);
+  UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex->id()),
+                      {fit.min_x, fit.min_y}, {fit.max_x, fit.max_y},
+                      {0.0f, 0.0f}, {1.0f, 1.0f}, IM_COL32_WHITE);
   return true;
 }
 

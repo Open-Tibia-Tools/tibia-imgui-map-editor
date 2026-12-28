@@ -81,7 +81,7 @@ void runTeleportGamePreviewGlTests(RequireFn &&require,
           "TeleportPreviewGL: 480x352 Game preview render failed");
 
   std::vector<uint8_t> rgba(480u * 352u * 4u);
-  glBindTexture(GL_TEXTURE_2D, tex1.texture_id);
+  glBindTexture(GL_TEXTURE_2D, tex1.texture.asUint32());
   glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
   glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -95,7 +95,7 @@ void runTeleportGamePreviewGlTests(RequireFn &&require,
   // 2. Cache hit when key unchanged; cache miss after invalidateForSession
   const auto tex2 = tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs,
                                                   ticks, 480, 352);
-  require(tex2.texture_id == tex1.texture_id &&
+  require(tex2.texture == tex1.texture &&
               tp_renderer.getGameRenderCount() == 1u,
           "TeleportPreviewGL: identical frame must hit cache with 0 extra GPU renders");
 
@@ -123,7 +123,7 @@ void runTeleportGamePreviewGlTests(RequireFn &&require,
   require(!tp_renderer.hadMissingSpritesOnLastGameRender() &&
               tp_renderer.getGameRenderCount() == 5u,
           "TeleportPreviewGL: once sprite arrives, missing flag clears");
-  glBindTexture(GL_TEXTURE_2D, tex_green.texture_id);
+  glBindTexture(GL_TEXTURE_2D, tex_green.texture.asUint32());
   glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
   glBindTexture(GL_TEXTURE_2D, 0);
   const auto green_px = sampleTopDown(rgba, 480, 352, 7 * 32 + 16, 5 * 32 + 16);

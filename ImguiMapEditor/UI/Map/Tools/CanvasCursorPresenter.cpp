@@ -48,7 +48,7 @@ void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
       showIconChip && spec->iconGlyph && spec->iconGlyph[0] != '\0';
 
   if (overlayHost && (!spec->badgeText.empty() || hasIcon)) {
-    ImTextureID swatchTex = 0;
+    Core::TextureHandle swatchTex{};
     if (!spec->badgeText.empty() && previewItemId != 0 && clientData &&
         spriteCache) {
       if (const auto *itemType =
@@ -57,7 +57,7 @@ void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
           itemType->sprite_ids.front() != 0) {
         if (auto *tex =
                 spriteCache->tryGetTexture(itemType->sprite_ids.front())) {
-          swatchTex = static_cast<ImTextureID>(tex->id());
+          swatchTex = Core::TextureHandle::fromUint(tex->id());
         }
       }
     }

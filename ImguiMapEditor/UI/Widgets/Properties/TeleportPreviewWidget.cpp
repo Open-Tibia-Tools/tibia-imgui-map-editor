@@ -5,6 +5,7 @@
 #include "Domain/Tile.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "Utils/PositionUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -129,9 +130,8 @@ void renderGameCanvas(const std::optional<Domain::Position> &dest, int cols,
         uv1.y = std::lerp(tex.uv0_y, tex.uv1_y, 8.0f / 11.0f);
       }
       dl->PushClipRect(origin, preview_max, true);
-      dl->AddImage(
-          static_cast<ImTextureID>(static_cast<uintptr_t>(tex.texture_id)),
-          origin, preview_max, uv0, uv1, IM_COL32_WHITE);
+      UI::addImageNearest(dl, tex.texture, origin, preview_max, uv0, uv1,
+                          IM_COL32_WHITE);
       dl->PopClipRect();
       drew_texture = true;
     }
@@ -205,10 +205,9 @@ void renderMinimapCanvas(const std::optional<Domain::Position> &dest,
                                               kFullFboH);
     if (tex.isValid()) {
       dl->PushClipRect(origin, preview_max, true);
-      dl->AddImage(
-          static_cast<ImTextureID>(static_cast<uintptr_t>(tex.texture_id)),
-          origin, preview_max, ImVec2(tex.uv0_x, tex.uv0_y),
-          ImVec2(tex.uv1_x, tex.uv1_y), IM_COL32_WHITE);
+      UI::addImageNearest(dl, tex.texture, origin, preview_max,
+                          ImVec2(tex.uv0_x, tex.uv0_y),
+                          ImVec2(tex.uv1_x, tex.uv1_y), IM_COL32_WHITE);
       dl->PopClipRect();
       drew_texture = true;
     }

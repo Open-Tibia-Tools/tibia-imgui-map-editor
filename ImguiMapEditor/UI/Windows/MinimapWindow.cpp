@@ -5,6 +5,7 @@
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -185,9 +186,8 @@ void MinimapWindow::renderCanvasAndOverlays() {
     renderer_.update(canvas_w, canvas_h);
     const uint32_t tex_id = renderer_.getTextureId();
     if (tex_id != 0) {
-      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex_id)),
-                   canvas_pos, canvas_max, ImVec2(0.0f, 0.0f),
-                   ImVec2(1.0f, 1.0f));
+      UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex_id), canvas_pos,
+                          canvas_max, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
     }
 
     // 1. Subtle gray map bounds border [0..W, 0..H]

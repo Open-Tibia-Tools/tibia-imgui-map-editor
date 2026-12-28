@@ -15,6 +15,7 @@
 #include "Services/ClientDataService.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Utils/ImGuiTexture.h"
 
 #include <glm/vec2.hpp>
 
@@ -120,14 +121,14 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
   occTile->addItemDirect(std::move(fluidItem));
 
   Rendering::OverlaySpriteCache spriteCache(src);
-  const auto noneTexId = static_cast<ImTextureID>(
-      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(200).id()));
-  const auto bloodTexId = static_cast<ImTextureID>(
-      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(202).id()));
-  const auto monTexId = static_cast<ImTextureID>(
-      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(300).id()));
-  const auto npcTexId = static_cast<ImTextureID>(
-      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(301).id()));
+  const auto noneTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
+      spriteCache.getTextureOrPlaceholder(200).id()));
+  const auto bloodTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
+      spriteCache.getTextureOrPlaceholder(202).id()));
+  const auto monTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
+      spriteCache.getTextureOrPlaceholder(300).id()));
+  const auto npcTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
+      spriteCache.getTextureOrPlaceholder(301).id()));
   requireCheck(noneTexId != bloodTexId && monTexId != npcTexId,
                "Precondition: distinct sprites must allocate distinct GL texture IDs");
 

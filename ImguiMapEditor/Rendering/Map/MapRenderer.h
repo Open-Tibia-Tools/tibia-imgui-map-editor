@@ -3,7 +3,6 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Rendering/Animation/AnimationTicks.h"
-#include "Rendering/Backend/IRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Camera/ViewCamera.h"
 #include "Rendering/Core/IRenderPass.h"
@@ -53,7 +52,7 @@ class ISelectionDataProvider;
  * - IngamePreviewRenderer: Preview window rendering
  * - ViewCamera: Handles camera state and view matrices
  */
-class MapRenderer : public IRenderer {
+class MapRenderer {
 public:
   MapRenderer(Services::ClientDataService *client_data,
               Services::SpriteManager *sprite_manager);
@@ -62,7 +61,7 @@ public:
   MapRenderer(const MapRenderer &) = delete;
   MapRenderer &operator=(const MapRenderer &) = delete;
 
-  bool initialize() override;
+  bool initialize();
 
   /**
    * Render with explicit per-session state and external timing.
@@ -75,20 +74,20 @@ public:
    */
   void render(const Domain::ChunkedMap &map, RenderState &state,
               int viewport_width, int viewport_height,
-              const AnimationTicks &anim_ticks) override;
+              const AnimationTicks &anim_ticks);
 
   // Camera control delegates
-  void setCameraPosition(float x, float y) override;
+  void setCameraPosition(float x, float y);
   glm::vec2 getCameraPosition() const { return camera_.getPosition(); }
-  void setZoom(float zoom) override;
+  void setZoom(float zoom);
   float getZoom() const { return camera_.getZoom(); }
-  void setFloor(int floor) override;
+  void setFloor(int floor);
   int getFloor() const { return camera_.getFloor(); }
 
   // Display options
   void setGridVisible(bool visible) { show_grid_ = visible; }
   bool isGridVisible() const { return show_grid_; }
-  void setViewSettings(Services::ViewSettings *settings) override;
+  void setViewSettings(Services::ViewSettings *settings);
 
   /**
    * Set LOD mode to enable/disable simplified rendering and optimizations.
@@ -120,7 +119,7 @@ public:
   void setShaderDirectory(std::filesystem::path shader_directory);
 
   // Output
-  uint32_t getTextureId() const override;
+  uint32_t getTextureId() const;
 
   /**
    * @brief Gets a constant reference to the view camera.
@@ -129,8 +128,8 @@ public:
   const ViewCamera &getCamera() const { return camera_; }
 
   // Stats
-  int getLastDrawCallCount() const override { return last_draw_calls_; }
-  int getLastSpriteCount() const override { return last_sprite_count_; }
+  int getLastDrawCallCount() const { return last_draw_calls_; }
+  int getLastSpriteCount() const { return last_sprite_count_; }
   int getLastChunkCount() const { return last_chunk_count_; }
 
   // Services Access
