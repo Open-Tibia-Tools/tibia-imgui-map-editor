@@ -1,0 +1,354 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct type_Uniforms
+{
+    float4 uWashColor;
+    float4 uHatchColor;
+    float4 uHaloColor;
+    float4 uCoreColor;
+    int2 uMaskSize;
+    float2 uMaskWorldMinPx;
+    float uZoom;
+    float uCellScreenPx;
+    float uHatchPeriodWorldPx;
+    float uHatchWidthPx;
+    float uHaloWidthPx;
+    float uCoreWidthPx;
+    int uSearchRadius;
+    int uMaxSearchRadius;
+};
+
+struct main0_out
+{
+    float4 out_var_SV_Target0 [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 in_var_TEXCOORD0 [[user(locn0)]];
+    float2 in_var_TEXCOORD1 [[user(locn1)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], constant type_Uniforms& Uniforms [[buffer(0)]], texture2d<float> uMaskTex [[texture(0)]], sampler uMaskSampler [[sampler(0)]])
+{
+    main0_out out = {};
+    int2 _73 = int2(floor(in.in_var_TEXCOORD0));
+    int _114;
+    do
+    {
+        int _76 = _73.x;
+        bool _82;
+        if (_76 >= 0)
+        {
+            _82 = _73.y < 0;
+        }
+        else
+        {
+            _82 = true;
+        }
+        bool _89;
+        if (!_82)
+        {
+            _89 = _76 >= Uniforms.uMaskSize.x;
+        }
+        else
+        {
+            _89 = true;
+        }
+        bool _97;
+        if (!_89)
+        {
+            _97 = _73.y >= Uniforms.uMaskSize.y;
+        }
+        else
+        {
+            _97 = true;
+        }
+        if (_97)
+        {
+            _114 = 0;
+            break;
+        }
+        _114 = int(rint(uMaskTex.sample(uMaskSampler, ((float2(_73) + float2(0.5)) / float2(Uniforms.uMaskSize))).x * 255.0));
+        break;
+    } while(false);
+    if ((_114 & 2) != 0)
+    {
+        discard_fragment();
+    }
+    float4 _221;
+    if ((_114 & 1) != 0)
+    {
+        float4 _145;
+        if (Uniforms.uWashColor.w > 0.0)
+        {
+            float4 _144;
+            do
+            {
+                if (Uniforms.uWashColor.w <= 9.9999997473787516355514526367188e-06)
+                {
+                    _144 = float4(0.0);
+                    break;
+                }
+                _144 = float4((Uniforms.uWashColor.xyz * Uniforms.uWashColor.w) / float3(Uniforms.uWashColor.w), Uniforms.uWashColor.w);
+                break;
+            } while(false);
+            _145 = _144;
+        }
+        else
+        {
+            _145 = float4(0.0);
+        }
+        float _150 = Uniforms.uHatchPeriodWorldPx * Uniforms.uZoom;
+        bool _157;
+        if (Uniforms.uHatchColor.w > 0.0)
+        {
+            _157 = _150 >= 2.0;
+        }
+        else
+        {
+            _157 = false;
+        }
+        float4 _220;
+        if (_157)
+        {
+            float2 _162 = Uniforms.uMaskWorldMinPx + in.in_var_TEXCOORD1;
+            float _166 = (_162.x + _162.y) * Uniforms.uZoom;
+            float _170 = _166 - (_150 * floor(_166 / _150));
+            float _175;
+            if (_170 < 0.0)
+            {
+                _175 = _170 + _150;
+            }
+            else
+            {
+                _175 = _170;
+            }
+            float _181 = Uniforms.uHatchWidthPx * 0.5;
+            float _186 = 1.0 - smoothstep(precise::max(0.0, _181 - 0.75), _181 + 0.75, precise::min(_175, _150 - _175) * 0.707106769084930419921875);
+            float4 _219;
+            if (_186 > 0.001000000047497451305389404296875)
+            {
+                float _192 = Uniforms.uHatchColor.w * _186;
+                float4 _218;
+                do
+                {
+                    float _200 = 1.0 - _192;
+                    float _202 = _192 + (_145.w * _200);
+                    if (_202 <= 9.9999997473787516355514526367188e-06)
+                    {
+                        _218 = float4(0.0);
+                        break;
+                    }
+                    _218 = float4(((float4(Uniforms.uHatchColor.xyz, _192).xyz * _192) + ((_145.xyz * _145.w) * _200)) / float3(_202), _202);
+                    break;
+                } while(false);
+                _219 = _218;
+            }
+            else
+            {
+                _219 = _145;
+            }
+            _220 = _219;
+        }
+        else
+        {
+            _220 = _145;
+        }
+        _221 = _220;
+    }
+    else
+    {
+        _221 = float4(0.0);
+    }
+    int _229;
+    if (Uniforms.uMaxSearchRadius > 0)
+    {
+        _229 = clamp(Uniforms.uMaxSearchRadius, 1, 8);
+    }
+    else
+    {
+        _229 = 4;
+    }
+    int _232 = clamp(Uniforms.uSearchRadius, 1, _229);
+    int _233 = -_232;
+    float _235;
+    _235 = 1000000.0;
+    float _236;
+    for (int _238 = _233; _238 <= _232; _235 = _236, _238++)
+    {
+        _236 = _235;
+        float _244;
+        for (int _246 = _233; _246 <= _232; _236 = _244, _246++)
+        {
+            int2 _252 = _73 + int2(_246, _238);
+            int _293;
+            do
+            {
+                int _255 = _252.x;
+                bool _261;
+                if (_255 >= 0)
+                {
+                    _261 = _252.y < 0;
+                }
+                else
+                {
+                    _261 = true;
+                }
+                bool _268;
+                if (!_261)
+                {
+                    _268 = _255 >= Uniforms.uMaskSize.x;
+                }
+                else
+                {
+                    _268 = true;
+                }
+                bool _276;
+                if (!_268)
+                {
+                    _276 = _252.y >= Uniforms.uMaskSize.y;
+                }
+                else
+                {
+                    _276 = true;
+                }
+                if (_276)
+                {
+                    _293 = 0;
+                    break;
+                }
+                _293 = int(rint(uMaskTex.sample(uMaskSampler, ((float2(_252) + float2(0.5)) / float2(Uniforms.uMaskSize))).x * 255.0));
+                break;
+            } while(false);
+            if ((_293 & 60) == 0)
+            {
+                _244 = _236;
+                continue;
+            }
+            float2 _298 = float2(_252);
+            float _315;
+            if ((_293 & 4) != 0)
+            {
+                float2 _304 = (_298 + float2(1.0, 0.0)) - _298;
+                float2 _305 = in.in_var_TEXCOORD0 - _298;
+                _315 = precise::min(_236, length(_305 - (_304 * fast::clamp(dot(_305, _304) / precise::max(dot(_304, _304), 9.9999999747524270787835121154785e-07), 0.0, 1.0))));
+            }
+            else
+            {
+                _315 = _236;
+            }
+            float _328;
+            if ((_293 & 8) != 0)
+            {
+                float2 _321 = in.in_var_TEXCOORD0 - (_298 + float2(0.0, 1.0));
+                _328 = precise::min(_315, length(_321 - (float2(1.0, 0.0) * fast::clamp(_321.x, 0.0, 1.0))));
+            }
+            else
+            {
+                _328 = _315;
+            }
+            float _345;
+            if ((_293 & 16) != 0)
+            {
+                float2 _334 = (_298 + float2(0.0, 1.0)) - _298;
+                float2 _335 = in.in_var_TEXCOORD0 - _298;
+                _345 = precise::min(_328, length(_335 - (_334 * fast::clamp(dot(_335, _334) / precise::max(dot(_334, _334), 9.9999999747524270787835121154785e-07), 0.0, 1.0))));
+            }
+            else
+            {
+                _345 = _328;
+            }
+            float _358;
+            if ((_293 & 32) != 0)
+            {
+                float2 _351 = in.in_var_TEXCOORD0 - (_298 + float2(1.0, 0.0));
+                _358 = precise::min(_345, length(_351 - (float2(0.0, 1.0) * fast::clamp(_351.y, 0.0, 1.0))));
+            }
+            else
+            {
+                _358 = _345;
+            }
+            _244 = _358;
+        }
+    }
+    float _361 = _235 * Uniforms.uCellScreenPx;
+    float _364 = Uniforms.uHaloWidthPx * 0.5;
+    float _367 = Uniforms.uCoreWidthPx * 0.5;
+    float _372 = 1.0 - smoothstep(precise::max(0.0, _364 - 0.5), _364 + 0.5, _361);
+    float _377 = 1.0 - smoothstep(precise::max(0.0, _367 - 0.5), _367 + 0.5, _361);
+    bool _384;
+    if (_372 > 0.001000000047497451305389404296875)
+    {
+        _384 = Uniforms.uHaloColor.w > 0.0;
+    }
+    else
+    {
+        _384 = false;
+    }
+    float4 _418;
+    if (_384)
+    {
+        float _391 = Uniforms.uHaloColor.w * _372;
+        float4 _417;
+        do
+        {
+            float _399 = 1.0 - _391;
+            float _401 = _391 + (_221.w * _399);
+            if (_401 <= 9.9999997473787516355514526367188e-06)
+            {
+                _417 = float4(0.0);
+                break;
+            }
+            _417 = float4(((float4(Uniforms.uHaloColor.xyz, _391).xyz * _391) + ((_221.xyz * _221.w) * _399)) / float3(_401), _401);
+            break;
+        } while(false);
+        _418 = _417;
+    }
+    else
+    {
+        _418 = _221;
+    }
+    bool _425;
+    if (_377 > 0.001000000047497451305389404296875)
+    {
+        _425 = Uniforms.uCoreColor.w > 0.0;
+    }
+    else
+    {
+        _425 = false;
+    }
+    float4 _459;
+    if (_425)
+    {
+        float _432 = Uniforms.uCoreColor.w * _377;
+        float4 _458;
+        do
+        {
+            float _440 = 1.0 - _432;
+            float _442 = _432 + (_418.w * _440);
+            if (_442 <= 9.9999997473787516355514526367188e-06)
+            {
+                _458 = float4(0.0);
+                break;
+            }
+            _458 = float4(((float4(Uniforms.uCoreColor.xyz, _432).xyz * _432) + ((_418.xyz * _418.w) * _440)) / float3(_442), _442);
+            break;
+        } while(false);
+        _459 = _458;
+    }
+    else
+    {
+        _459 = _418;
+    }
+    if (_459.w <= 0.00200000009499490261077880859375)
+    {
+        discard_fragment();
+    }
+    out.out_var_SV_Target0 = _459;
+    return out;
+}
+
