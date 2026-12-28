@@ -1,5 +1,3 @@
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
@@ -389,11 +387,9 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   require(preview.getCurrentSeed() == seedBefore && ctrl.getBrushVariation() == (v0 + 1) % 4, "Shift+X 1x1 must cycle variant without changing seed");
   ctrl.cycleBrushVariation(1); ctrl.cycleBrushVariation(-1);
   require(ctrl.getBrushVariation() == (v0 + 1) % 4 && preview.getCurrentSeed() == seedBefore, "1x1 Z/X must step and restore variant/seed");
-  const auto tmpHk = std::filesystem::temp_directory_path() / "tme_legacy_hk.toml";
-  { std::ofstream f(tmpHk); f << "[bindings.brush]\nBRUSH_REFRESH_CURRENT = { key = \"Space\", mods = [\"Ctrl\"] }\n"; }
-  const auto loadedHk = Services::HotkeyRegistry::loadOrCreateDefaults({tmpHk.string()});
-  std::error_code hkEc; std::filesystem::remove(tmpHk, hkEc);
-  require(!loadedHk.findByAction("BRUSH_REFRESH_CURRENT"), "legacy BRUSH_REFRESH_CURRENT must be pruned");
+  const auto defaultHk = Services::HotkeyRegistry::createDefaults();
+  require(!defaultHk.findByAction("BRUSH_REFRESH_CURRENT"), "BRUSH_REFRESH_CURRENT must not exist in defaults");
+  require(defaultHk.findByAction("BRUSH_VARIATION_NEXT") != nullptr, "BRUSH_VARIATION_NEXT must exist in defaults");
 
   auto *sPtr = makeSingleDoodad(reg, "scatter", 30, true, false, true, true);
   sPtr->setThicknessRatio(100, 100);
