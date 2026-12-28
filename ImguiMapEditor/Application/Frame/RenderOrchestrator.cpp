@@ -24,7 +24,6 @@
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/MapContextActionDispatcher.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -49,12 +48,11 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <span>
+#include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 #include <vector>
 
-// ImGuiToast integration
-#include "ImGuiNotify.hpp"
 namespace MapEditor {
 
 namespace {
@@ -210,7 +208,6 @@ void RenderOrchestrator::render(Context &ctx) {
     ctx.imgui_backend->setCrosshairCursorOverride(want_crosshair);
   }
 
-  renderNotifications();
   endFrame(ctx);
 }
 
@@ -488,8 +485,8 @@ void RenderOrchestrator::renderDialogs(
               active->notifyTilesMutated(positions);
             }
           },
-          .on_notify = [](int type, const std::string &msg) {
-            Presentation::showNotification(type, msg);
+          .on_notify = [](int /*type*/, const std::string &msg) {
+            spdlog::info("{}", msg);
           },
       };
       dialogs.spawn_validator_dialog.render(sv_ctx);
@@ -547,12 +544,6 @@ void RenderOrchestrator::renderDialogs(
 
   // Global Client Configuration dialog (available in both Startup and Editor states)
   dialogs.client_config.render(dialogs.client_config_controller);
-}
-
-void RenderOrchestrator::renderNotifications() {
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f);
-  ImGui::RenderNotifications();
-  ImGui::PopStyleVar(1);
 }
 
 void RenderOrchestrator::endFrame(Context &ctx) {

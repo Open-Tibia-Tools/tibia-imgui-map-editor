@@ -25,12 +25,12 @@
 
 // Services
 #include "Services/ClientDataService.h"
+#include "Services/LoggingNotificationSink.h"
 #include "Services/StoragePaths.h"
 
 // Presentation & UI Components (complete types needed for UIComponentContainer destruction)
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
-#include "Presentation/NotificationHelper.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -193,7 +193,7 @@ void Application::initializeUIComponents() {
               },
       });
 
-  notification_sink_ = std::make_unique<Presentation::ToastNotificationSink>();
+  notification_sink_ = std::make_unique<Services::LoggingNotificationSink>();
 
   UIFactoryContext ctx{
       .view_settings = settings_registry_->getViewSettings(),
@@ -309,8 +309,30 @@ void Application::wireCallbacks() {
                         std::move(sprite_manager), center);
           },
       .on_notification =
-          [](int type, const std::string &message) {
-            Presentation::showNotification(type, message);
+          [sink = notification_sink_.get()](int type,
+                                            const std::string &message) {
+            if (!sink) {
+              return;
+            }
+            using NT = AppLogic::MapOperationHandler::NotificationType;
+            auto level = Core::NotificationLevel::Info;
+            switch (static_cast<NT>(type)) {
+            case NT::Success:
+              level = Core::NotificationLevel::Success;
+              break;
+            case NT::Error:
+              level = Core::NotificationLevel::Error;
+              break;
+            case NT::Warning:
+              level = Core::NotificationLevel::Warning;
+              break;
+            case NT::Info:
+            default:
+              level = Core::NotificationLevel::Info;
+              break;
+            }
+            sink->notify(level, message,
+                         Core::INotificationSink::kDefaultInfoDurationMs);
           }};
 
   // Wire session-destroy callback to cancel active search, pending

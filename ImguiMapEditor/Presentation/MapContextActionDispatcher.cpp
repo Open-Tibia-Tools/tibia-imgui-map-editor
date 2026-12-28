@@ -12,7 +12,6 @@
 #include "Presentation/Dialogs/BrowseFieldController.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClipboardService.h"
@@ -27,6 +26,7 @@
 #include "UI/Windows/PaletteWindowManager.h"
 #include <format>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 #include <type_traits>
 #include <variant>
 
@@ -128,7 +128,7 @@ bool dispatchSwitchDoor(const SwitchDoorAction &act,
       *ctx.document, *ctx.history, plan, ctx.brush_registry,
       resolveItemStore(ctx));
   if (!res.applied && ctx.show_notifications) {
-    showWarning("Item is not a door", 2500);
+    spdlog::warn("Item is not a door");
   }
   return res.applied;
 }
@@ -141,7 +141,7 @@ bool dispatchSelectBrush(const SelectBrushCandidateAction &act,
   if (!ctx.mode_coordinator->selectResolvedBrush(
           act.selection, Core::BrushActivationReason::ContextMenuPick)) {
     if (ctx.show_notifications) {
-      showWarning("No matching brush found for this tile", 2500);
+      spdlog::warn("No matching brush found for this tile");
     }
     return false;
   }
@@ -169,7 +169,7 @@ bool dispatchSelectBrush(const SelectBrushCandidateAction &act,
     label = meta.displayName.empty() ? active->getName() : meta.displayName;
   }
   if (ctx.show_notifications && !label.empty()) {
-    showSuccess(std::format("Selected brush: {}", label), 2000);
+    spdlog::info("Selected brush: {}", label);
   }
   return true;
 }
@@ -187,28 +187,28 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
           if (!ctx.clipboard || !ctx.document || !ctx.history) return false;
           const size_t count = ctx.clipboard->cut(*ctx.document, *ctx.history);
           if (ctx.show_notifications) {
-            showInfo(std::format("Cut {} tiles", count), 3000);
+            spdlog::info("Cut {} tiles", count);
           }
           return true;
         } else if constexpr (std::is_same_v<T, CopySelectionAction>) {
           if (!ctx.clipboard || !ctx.document || !ctx.history) return false;
           const size_t count = ctx.clipboard->copy(*ctx.document, *ctx.history);
           if (ctx.show_notifications) {
-            showInfo(std::format("Copied {} tiles", count), 3000);
+            spdlog::info("Copied {} tiles", count);
           }
           return true;
         } else if constexpr (std::is_same_v<T, PasteClipboardAction>) {
           if (!ctx.clipboard || !ctx.paste) return false;
           const size_t count = ctx.clipboard->paste(*ctx.paste);
           if (ctx.show_notifications) {
-            showSuccess(std::format("Pasted {} tiles", count));
+            spdlog::info("Pasted {} tiles", count);
           }
           return true;
         } else if constexpr (std::is_same_v<T, DeleteSelectionAction>) {
           if (!ctx.history) return false;
           ctx.history->deleteSelection();
           if (ctx.show_notifications) {
-            showWarning("Deleted selection");
+            spdlog::warn("Deleted selection");
           }
           return true;
         } else if constexpr (std::is_same_v<T, CopyTextAction>) {
@@ -216,7 +216,7 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
             ImGui::SetClipboardText(act.text.c_str());
           }
           if (ctx.show_notifications && !act.toast_message.empty()) {
-            showSuccess(act.toast_message);
+            spdlog::info("{}", act.toast_message);
           }
           return true;
         } else if constexpr (std::is_same_v<T, FillSelectionAction>) {
@@ -228,9 +228,9 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
               ctx.history->getSelectionService().getPositions());
           if (ctx.show_notifications) {
             if (fill.applied && fill.capped) {
-              showWarning(fill.summary + " (safety limit reached)");
+              spdlog::warn("{} (safety limit reached)", fill.summary);
             } else if (fill.applied && !fill.summary.empty()) {
-              showSuccess(fill.summary);
+              spdlog::info("{}", fill.summary);
             }
           }
           return fill.applied;

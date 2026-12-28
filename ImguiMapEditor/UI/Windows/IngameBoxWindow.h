@@ -3,7 +3,6 @@
 #include "Domain/GamePreviewState.h"
 #include "Domain/LightingSettings.h"
 #include "Domain/Position.h"
-#include "Rendering/Core/Framebuffer.h"
 #include "UI/Windows/IngamePreviewHud.h"
 #include <array>
 #include <chrono>
@@ -83,7 +82,7 @@ private:
     void syncLightingFromSettings(Services::ViewSettings& settings) noexcept;
     void applyPersistedProfile();
     void saveProfileToAppSettings(bool persist_now);
-    bool ensureRendererAndFbo(Rendering::MapRenderer* renderer, int fbo_w, int fbo_h);
+    bool ensureRenderer(Rendering::MapRenderer* renderer);
 
     // Implemented in IngameBoxToolbar.cpp
     void renderToolbar(Services::ViewSettings& settings,
@@ -117,7 +116,6 @@ private:
 
     Domain::GamePreviewState state_;
 
-    std::unique_ptr<Rendering::Framebuffer> fbo_;
     std::unique_ptr<Rendering::IngamePreviewRenderer> renderer_;
     Rendering::MapRenderer* current_map_renderer_ = nullptr;
     IngamePreviewHud hud_;

@@ -8,7 +8,6 @@
 #include "MapTabManager.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MenuBar.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/SecondaryClientData.h"
@@ -254,10 +253,6 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
 
         spdlog::info("Secondary client v{} loaded: {} items",
                      result.client_version, result.item_count);
-        Presentation::showSuccess(
-            std::format("Secondary client v{}.{:02d} loaded ({} items)",
-                        result.client_version / 100,
-                        result.client_version % 100, result.item_count));
         return true;
       });
 
@@ -278,7 +273,6 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
       }
 
       spdlog::info("Secondary client unloaded");
-      Presentation::showInfo("Secondary client unloaded", 2000);
     }
   });
 

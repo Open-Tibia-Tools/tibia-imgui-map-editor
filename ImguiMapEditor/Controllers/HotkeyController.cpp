@@ -8,7 +8,6 @@
 #include "Core/ICanvasModeService.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/SelectionSettings.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
@@ -256,7 +255,7 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
             const bool toggled = mode_coordinator_->toggleBucketMode(true);
             if (!wasBucket && !toggled &&
                 brush_controller_->getSelectedBrush() == nullptr) {
-                Presentation::showInfo("Select a brush first to use Bucket Fill.");
+                spdlog::info("Select a brush first to use Bucket Fill.");
             }
         }
         return true;

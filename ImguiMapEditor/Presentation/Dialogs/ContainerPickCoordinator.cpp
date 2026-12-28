@@ -3,11 +3,11 @@
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/Search/FindItemFilter.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyApplier.h"
+#include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 
@@ -102,14 +102,14 @@ ContainerPickCoordinator::ResultOutcome ContainerPickCoordinator::handleResult(
             static_cast<uint16_t>(confirmed->server_id), pick->insert_index);
         added = res.applied;
         if (!res.applied && direct_ctx.show_notifications) {
-          showWarning(
+          spdlog::warn(
+              "{}",
               res.target_missing
                   ? "Target container no longer exists."
                   : (res.rejected_not_pickupable
                          ? "Only pickupable items can be placed inside a "
                            "container."
-                         : "Container is full."),
-              2500);
+                         : "Container is full."));
         }
       }
       return {.consumed = true, .added_direct = added};
@@ -134,14 +134,13 @@ ContainerPickCoordinator::ResultOutcome ContainerPickCoordinator::handleResult(
           ContainerSessionActions::resolveItemStore(container_ctx.client_data);
       if (!ContainerEditSession::canPlaceInContainer(sid, store)) {
         if (container_ctx.show_notifications) {
-          showWarning(
-              "Only pickupable items can be placed inside a container.", 2500);
+          spdlog::warn("Only pickupable items can be placed inside a container.");
         }
       } else if (container_ctx.session->addItem(pick->container_path, sid,
                                                 store, pick->insert_index)) {
         added = true;
       } else if (container_ctx.show_notifications) {
-        showWarning("Container is full.", 2000);
+        spdlog::warn("Container is full.");
       }
     }
     return {.consumed = true, .added_to_session = added};

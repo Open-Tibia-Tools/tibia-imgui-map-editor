@@ -1,5 +1,4 @@
 #include "CleanupController.h"
-#include "../NotificationHelper.h"
 #include "Brushes/BrushSystem.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Services/Map/MapBorderizeService.h"
@@ -132,9 +131,6 @@ void CleanupController::processResult(const Context &ctx) {
         *session->getMap(), *ctx.client_data);
     spdlog::info("cleanInvalidItems: processed {} tiles, removed {} items",
                  cleanup_result.tiles_processed, cleanup_result.items_removed);
-    showSuccess("Removed " + std::to_string(cleanup_result.items_removed) +
-                " invalid items from " +
-                std::to_string(cleanup_result.tiles_processed) + " tiles");
     break;
 
   case CleanupType::HouseItems:
@@ -143,8 +139,6 @@ void CleanupController::processResult(const Context &ctx) {
         *session->getMap(), *ctx.client_data);
     spdlog::info("cleanHouseItems: removed {} items",
                  cleanup_result.items_removed);
-    showSuccess("Removed " + std::to_string(cleanup_result.items_removed) +
-                " moveable items from house tiles");
     break;
 
   case CleanupType::InvalidZones:
@@ -153,8 +147,6 @@ void CleanupController::processResult(const Context &ctx) {
         Services::MapCleanupService::cleanInvalidZones(*session->getMap());
     spdlog::info("cleanInvalidZones: cleaned {} invalid zone entries",
                  cleanup_result.items_removed);
-    showSuccess("Cleaned " + std::to_string(cleanup_result.items_removed) +
-                " invalid zone entries");
     break;
 
   case CleanupType::InvalidHouses:
@@ -163,8 +155,6 @@ void CleanupController::processResult(const Context &ctx) {
         Services::MapCleanupService::clearInvalidHouses(*session->getMap());
     spdlog::info("clearInvalidHouses: cleaned {} invalid house references",
                  cleanup_result.items_removed);
-    showSuccess("Cleaned " + std::to_string(cleanup_result.items_removed) +
-                " invalid house references");
     break;
 
   case CleanupType::BorderizeMap:
@@ -174,9 +164,6 @@ void CleanupController::processResult(const Context &ctx) {
         ctx.brush_system->getRegistry(), ctx.client_data,
         &ctx.brush_system->getSettingsService());
     spdlog::info("borderizeMap: modified {} tiles", map_mutated_tiles);
-    showSuccess(map_mutated_tiles > 0
-                    ? "Borderized " + std::to_string(map_mutated_tiles) + " tiles"
-                    : "Map borders are already up to date");
     break;
 
   case CleanupType::RandomizeMap:
@@ -185,10 +172,6 @@ void CleanupController::processResult(const Context &ctx) {
         *session->getMap(), session->getHistoryManager(),
         ctx.brush_system->getRegistry(), ctx.client_data);
     spdlog::info("randomizeMap: modified {} ground tiles", map_mutated_tiles);
-    showSuccess(map_mutated_tiles > 0
-                    ? "Randomized " + std::to_string(map_mutated_tiles) +
-                          " ground tiles"
-                    : "No multi-variant ground tiles were modified");
     break;
 
   case CleanupType::None:

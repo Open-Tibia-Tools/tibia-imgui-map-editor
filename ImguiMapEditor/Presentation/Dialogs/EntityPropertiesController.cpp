@@ -3,11 +3,11 @@
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include <format>
+#include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 
@@ -82,7 +82,7 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
 
   if (!PropertyPlanner::isTargetAlive(*map, model_.getTarget())) {
     if (ctx.show_notifications) {
-      showWarning("Target entity no longer exists on the map.", 2500);
+      spdlog::warn("Target entity no longer exists on the map.");
     }
     cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
     return false;
@@ -286,7 +286,7 @@ void EntityPropertiesController::submitCommit(const ProcessContext &ctx) {
   const auto val_outcome = model_.validateForCommit(buildModelContext(ctx));
   if (val_outcome.target_missing) {
     if (ctx.show_notifications) {
-      showWarning("Target entity no longer exists on the map.", 2500);
+      spdlog::warn("Target entity no longer exists on the map.");
     }
     cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
     return;
@@ -349,7 +349,7 @@ void EntityPropertiesController::openSwitchTarget(const PropertyTarget &next,
   };
   if (!openForTarget(next, open_ctx)) {
     if (ctx.show_notifications) {
-      showWarning("Target entity no longer exists on the map.", 2500);
+      spdlog::warn("Target entity no longer exists on the map.");
     }
     cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
   }
@@ -415,9 +415,9 @@ void EntityPropertiesController::commitToMap(const ProcessContext &ctx) {
                                       ctx.client_data, ctx.max_spawn_radius);
   if (ctx.show_notifications) {
     if (out.apply_result.target_missing) {
-      showWarning("Target entity no longer exists on the map.", 2500);
+      spdlog::warn("Target entity no longer exists on the map.");
     } else if (out.apply_result.applied) {
-      showSuccess(out.success_message, 2000);
+      spdlog::info("{}", out.success_message);
     }
   }
   if (next_switch.has_value()) {

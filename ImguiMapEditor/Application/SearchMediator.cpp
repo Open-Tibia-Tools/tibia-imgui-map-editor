@@ -5,6 +5,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -30,7 +31,6 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Presentation/MenuBar.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyTargetResolver.h"
@@ -132,8 +132,7 @@ void openPropertiesForSearchResult(
   auto *session = ctx.tab_manager->getActiveSession();
   Domain::ChunkedMap *map = session ? session->getMap() : nullptr;
   if (!session || !map || action.entity_instance_id == 0u) {
-    Presentation::showWarning(
-        "Target no longer exists on tile - refresh search results");
+    spdlog::warn("Target no longer exists on tile - refresh search results");
     return;
   }
 
@@ -141,8 +140,7 @@ void openPropertiesForSearchResult(
       Services::Properties::PropertyTargetResolver::resolveByInstanceId(
           *map, action.position, action.entity_instance_id);
   if (!target.isValid()) {
-    Presentation::showWarning(
-        "Target no longer exists on tile - refresh search results");
+    spdlog::warn("Target no longer exists on tile - refresh search results");
     return;
   }
 
@@ -164,8 +162,7 @@ void openPropertiesForSearchResult(
               .map_mutation_epoch = session->getMapMutationEpoch(),
               .show_notifications = true,
           })) {
-    Presentation::showWarning(
-        "Target no longer exists on tile - refresh search results");
+    spdlog::warn("Target no longer exists on tile - refresh search results");
   }
 }
 
@@ -195,10 +192,8 @@ void selectMultipleTilesFromSearch(
   }
 
   const size_t selected_tiles = selection.getUniqueTileCount();
-  Presentation::showInfo(
-      std::format("Selected {} {}", selected_tiles,
-                  selected_tiles == 1 ? "tile" : "tiles"),
-      2000);
+  spdlog::info("Selected {} {}", selected_tiles,
+               selected_tiles == 1 ? "tile" : "tiles");
 }
 
 void clearSingleItemFromSearch(
@@ -225,10 +220,9 @@ void clearSingleItemFromSearch(
           .is_single_item = true,
       });
   if (status == Presentation::ClearRequestStatus::NothingClearable) {
-    Presentation::showInfo("Item has no clearable properties", 2000);
+    spdlog::info("Item has no clearable properties");
   } else if (status == Presentation::ClearRequestStatus::TargetsMissing) {
-    Presentation::showWarning(
-        "Target no longer exists on tile - refresh search results");
+    spdlog::warn("Target no longer exists on tile - refresh search results");
   }
 }
 
@@ -259,14 +253,11 @@ void clearGroupItemsFromSearch(
           .is_single_item = false,
       });
   if (status == Presentation::ClearRequestStatus::NothingClearable) {
-    Presentation::showInfo(
-        act.is_multi_selection
-            ? "No clearable item properties found in selection"
-            : "No clearable item properties found in group",
-        2000);
+    spdlog::info("{}", act.is_multi_selection
+                           ? "No clearable item properties found in selection"
+                           : "No clearable item properties found in group");
   } else if (status == Presentation::ClearRequestStatus::TargetsMissing) {
-    Presentation::showWarning(
-        "Targets no longer exist on map - refresh search results");
+    spdlog::warn("Targets no longer exist on map - refresh search results");
   }
 }
 
@@ -551,9 +542,8 @@ void SearchMediator::handleSearchResultsAction(
                     act.position, act.entity_instance_id, act.item_id, act.kind);
               } else {
                 session->getSearchState().dismissCanvasPulse();
-                Presentation::showWarning(
-                    "Target was moved or removed - click Refresh to rescan",
-                    2500);
+                spdlog::warn(
+                    "Target was moved or removed - click Refresh to rescan");
               }
             }
           }
@@ -587,16 +577,12 @@ void SearchMediator::handleSearchResultsAction(
           selectMultipleTilesFromSearch(ctx, act);
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::CopyPositionAction>) {
-          Presentation::showInfo(
-              std::format("Copied position: {}, {}, {}", act.position.x,
-                          act.position.y, act.position.z),
-              2000);
+          spdlog::info("Copied position: {}, {}, {}", act.position.x,
+                       act.position.y, act.position.z);
         } else if constexpr (std::is_same_v<
                                  T, UI::Panels::CopyBatchPositionsAction>) {
-          Presentation::showInfo(
-              std::format("Copied {} {} to clipboard", act.count,
-                          act.count == 1 ? "position" : "positions"),
-              2000);
+          spdlog::info("Copied {} {} to clipboard", act.count,
+                       act.count == 1 ? "position" : "positions");
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::OpenPropertiesAction>) {
           openPropertiesForSearchResult(ctx, act);

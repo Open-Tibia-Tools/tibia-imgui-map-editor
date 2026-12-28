@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <glad/glad.h>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 
@@ -81,8 +80,7 @@ void IngameBoxWindow::syncLightingFromSettings(Services::ViewSettings& settings)
     state_.client_ambient_percent = std::clamp(settings.preview_client_ambient_percent, 0, 100);
 }
 
-bool IngameBoxWindow::ensureRendererAndFbo(Rendering::MapRenderer* renderer, int fbo_w, int fbo_h) {
-    if (!fbo_) fbo_ = std::make_unique<Rendering::Framebuffer>();
+bool IngameBoxWindow::ensureRenderer(Rendering::MapRenderer* renderer) {
     if (!renderer_ || current_map_renderer_ != renderer) {
         if (!renderer || !renderer->getSpriteBatch() || !renderer->getSpriteManager() ||
             !renderer->getClientData()) {
@@ -98,14 +96,7 @@ bool IngameBoxWindow::ensureRendererAndFbo(Rendering::MapRenderer* renderer, int
     if (renderer_ && renderer) {
         renderer_->setClientVersion(renderer->getClientVersion());
     }
-    if (fbo_w <= 0 || fbo_h <= 0) {
-        return renderer_ != nullptr;
-    }
-    if (!fbo_->resize(fbo_w, fbo_h)) {
-        spdlog::error("IngameBoxWindow: Failed to resize framebuffer to {}x{}", fbo_w, fbo_h);
-        return false;
-    }
-    return fbo_->isValid();
+    return renderer_ != nullptr;
 }
 
 void IngameBoxWindow::render(Domain::ChunkedMap* map,
@@ -218,7 +209,7 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     const float pad_x = (canvas_w - disp_w) * 0.5f;
     const float pad_y = (canvas_h - disp_h) * 0.5f;
 
-    if (!ensureRendererAndFbo(renderer, 0, 0)) {
+    if (!ensureRenderer(renderer)) {
         ImGui::TextColored(SC::WARNING, "Initializing preview...");
         ImGui::End();
         return;
@@ -226,24 +217,17 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
 
     const int disp_wi = std::max(1, static_cast<int>(std::lround(disp_w)));
     const int disp_hi = std::max(1, static_cast<int>(std::lround(disp_h)));
-    if (ensureRendererAndFbo(renderer, disp_wi, disp_hi)) {
-        GLint prev_viewport[4] = {0, 0, 0, 0};
-        glGetIntegerv(GL_VIEWPORT, prev_viewport);
-        fbo_->bind();
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        const Rendering::FramebufferCrop crop = renderer_->renderGamePreviewToViewport(
-            *map, state_, settings, disp_wi, disp_hi, effective_ticks, true);
-        fbo_->unbind();
-        glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
-
+    const Rendering::FramebufferCrop crop = renderer_->renderGamePreviewToOwnedTarget(
+        *map, state_, settings, disp_wi, disp_hi, effective_ticks, true);
+    const uint32_t tex_id = renderer_->getOwnedTextureId();
+    if (tex_id != 0) {
         const ImVec2 canvas_origin = ImGui::GetCursorScreenPos();
         const ImVec2 canvas_max(canvas_origin.x + canvas_w, canvas_origin.y + canvas_h);
         ImGui::GetWindowDrawList()->AddRectFilled(canvas_origin, canvas_max, IM_COL32(16, 16, 18, 255));
 
         const ImVec2 img_min(canvas_origin.x + pad_x, canvas_origin.y + pad_y);
         ImGui::SetCursorScreenPos(img_min);
-        ImGui::Image((ImTextureID)(uintptr_t)fbo_->getTextureId(), ImVec2(disp_w, disp_h),
+        ImGui::Image((ImTextureID)(uintptr_t)tex_id, ImVec2(disp_w, disp_h),
                      ImVec2(crop.uv0_x, crop.uv0_y), ImVec2(crop.uv1_x, crop.uv1_y));
         ImGui::SetCursorScreenPos(img_min);
         ImGui::InvisibleButton("##preview_canvas", ImVec2(disp_w, disp_h),

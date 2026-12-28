@@ -5,12 +5,12 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyCapabilityResolver.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include <algorithm>
 #include <format>
+#include <spdlog/spdlog.h>
 #include <unordered_set>
 
 namespace MapEditor::Presentation::ContainerSessionActions {
@@ -326,7 +326,7 @@ ContainerActionOutcome applyGridAction(
     }
     const size_t copied = session.copyContents(panel_path);
     if (ctx.show_notifications && copied > 0u) {
-      showInfo(std::format("Copied {} item(s) from container.", copied), 2000);
+      spdlog::info("Copied {} item(s) from container.", copied);
     }
     break;
   }
@@ -342,19 +342,16 @@ ContainerActionOutcome applyGridAction(
       outcome.mutated_working_tree = true;
       if (ctx.show_notifications) {
         if (rejected_non_pickupable > 0u) {
-          showWarning("Only pickupable items can be placed inside a container.",
-                      2500);
+          spdlog::warn("Only pickupable items can be placed inside a container.");
         } else {
-          showInfo(std::format("Pasted {} item(s) into container.", pasted),
-                   2000);
+          spdlog::info("Pasted {} item(s) into container.", pasted);
         }
       }
     } else if (ctx.show_notifications) {
       if (rejected_non_pickupable > 0u) {
-        showWarning("Only pickupable items can be placed inside a container.",
-                    2500);
+        spdlog::warn("Only pickupable items can be placed inside a container.");
       } else {
-        showWarning("Container is full.", 2000);
+        spdlog::warn("Container is full.");
       }
     }
     break;
@@ -426,7 +423,7 @@ ContainerActionOutcome applyGridAction(
       outcome.mutated_working_tree = true;
       outcome.selection_changed = true;
     } else if (ctx.show_notifications) {
-      showWarning("Cannot move item into that container slot.", 2000);
+      spdlog::warn("Cannot move item into that container slot.");
     }
     break;
   }
@@ -449,7 +446,7 @@ ContainerActionOutcome applyGridAction(
       outcome.mutated_working_tree = true;
       outcome.selection_changed = true;
     } else if (ctx.show_notifications) {
-      showWarning("Cannot move item into that container.", 2000);
+      spdlog::warn("Cannot move item into that container.");
     }
     break;
   }

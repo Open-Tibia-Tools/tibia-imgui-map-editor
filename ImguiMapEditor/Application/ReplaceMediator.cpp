@@ -12,7 +12,6 @@
 #include "Core/FloorIterator.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Presentation/MenuBar.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/SettingsRegistry.h"
@@ -24,6 +23,7 @@
 
 #include <algorithm>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 
@@ -82,9 +82,9 @@ void ReplaceMediator::wire(const Context &ctx) {
     ctrl->setOnAutoMatchFeedback(
         [](std::string /*title*/, std::string msg, bool has_warnings) {
           if (has_warnings) {
-            Presentation::showWarning(msg);
+            spdlog::warn("{}", msg);
           } else {
-            Presentation::showInfo(msg);
+            spdlog::info("{}", msg);
           }
         });
   }
