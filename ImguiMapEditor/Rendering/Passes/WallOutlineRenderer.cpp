@@ -5,6 +5,8 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
+#include <algorithm>
+#include <cmath>
 #include <glad/glad.h>
 #include <spdlog/spdlog.h>
 #include <utility>
@@ -38,22 +40,6 @@ bool WallOutlineRenderer::initialize() {
   glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
 
   // Vertex format: x, y, r, g, b, a (6 floats per vertex)
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
-                        glByteOffset(2 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-
-  glBindVertexArray(0);
-
-  // Create line VAO/VBO
-  line_vao_.create();
-  line_vbo_.create();
-
-  glBindVertexArray(line_vao_.get());
-  glBindBuffer(GL_ARRAY_BUFFER, line_vbo_.get());
-
-  // Same vertex format for lines
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
@@ -140,21 +126,36 @@ void WallOutlineRenderer::addQuad(float x, float y, float w, float h, float r,
                                               });
 }
 
-void WallOutlineRenderer::addLine(float x1, float y1, float x2, float y2,
-                                  float r, float g, float b, float a) {
-  line_vertices_.insert(line_vertices_.end(), {
-                                                  x1,
-                                                  y1,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
-                                                  x2,
-                                                  y2,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
+void WallOutlineRenderer::addLineQuad(float x1, float y1, float x2, float y2,
+                                      float thickness, float r, float g,
+                                      float b, float a) {
+  const float dx = x2 - x1;
+  const float dy = y2 - y1;
+  const float len = std::hypot(dx, dy);
+  if (len <= 0.0f || thickness <= 0.0f) {
+    return;
+  }
+
+  const float half_w = thickness * 0.5f;
+  const float nx = (-dy / len) * half_w;
+  const float ny = (dx / len) * half_w;
+
+  const float x0a = x1 + nx;
+  const float y0a = y1 + ny;
+  const float x1a = x2 + nx;
+  const float y1a = y2 + ny;
+  const float x1b = x2 - nx;
+  const float y1b = y2 - ny;
+  const float x0b = x1 - nx;
+  const float y0b = y1 - ny;
+
+  quad_vertices_.insert(quad_vertices_.end(), {
+                                                  x0a, y0a, r, g, b, a,
+                                                  x1a, y1a, r, g, b, a,
+                                                  x1b, y1b, r, g, b, a,
+                                                  x0a, y0a, r, g, b, a,
+                                                  x1b, y1b, r, g, b, a,
+                                                  x0b, y0b, r, g, b, a,
                                               });
 }
 
@@ -162,14 +163,13 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
                                       int start_x, int start_y, int end_x,
                                       int end_y, int floor_z,
                                       float floor_offset) {
-  line_vertices_.clear();
   quad_vertices_.clear();
 
   if (!client_data_)
     return;
 
   // Reserve some space
-  line_vertices_.reserve(Config::Performance::WALL_VERTICES_RESERVE);
+  quad_vertices_.reserve(Config::Performance::WALL_VERTICES_RESERVE);
 
   // Chunk-based iteration skips empty regions and avoids O(W*H) tile lookups
   std::vector<Domain::Chunk *> visible_chunks;
@@ -214,8 +214,9 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
                 ? checkWall(chunk->getTileUnsafe(lx + 1, ly))
                 : tileHasWall(map, x + 1, y, floor_z);
         if (east_wall) {
-          addLine(center_x, center_y, center_x + TILE_SIZE, center_y, YELLOW_R,
-                  YELLOW_G, YELLOW_B, YELLOW_A);
+          addLineQuad(center_x, center_y, center_x + TILE_SIZE, center_y,
+                      Config::Rendering::WALL_OUTLINE_WIDTH, YELLOW_R, YELLOW_G,
+                      YELLOW_B, YELLOW_A);
         }
 
         // South neighbor (fast intra-chunk lookup when ly + 1 < 32)
@@ -224,8 +225,9 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
                 ? checkWall(chunk->getTileUnsafe(lx, ly + 1))
                 : tileHasWall(map, x, y + 1, floor_z);
         if (south_wall) {
-          addLine(center_x, center_y, center_x, center_y + TILE_SIZE, YELLOW_R,
-                  YELLOW_G, YELLOW_B, YELLOW_A);
+          addLineQuad(center_x, center_y, center_x, center_y + TILE_SIZE,
+                      Config::Rendering::WALL_OUTLINE_WIDTH, YELLOW_R, YELLOW_G,
+                      YELLOW_B, YELLOW_A);
         }
       }
     }
@@ -273,32 +275,17 @@ void WallOutlineRenderer::render(const RenderContext &context) {
     last_end_y_ = end_y;
     last_floor_offset_ = floor_offset;
 
-    // Upload to VBOs (GL_STATIC_DRAW since we cache it until change)
+    // Upload to VBO (GL_STATIC_DRAW since we cache it until change)
     if (!quad_vertices_.empty()) {
       glBindVertexArray(quad_vao_.get());
       glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
       glBufferData(GL_ARRAY_BUFFER, quad_vertices_.size() * sizeof(float),
                    quad_vertices_.data(), GL_STATIC_DRAW);
     }
-
-    if (!line_vertices_.empty()) {
-      glBindVertexArray(line_vao_.get());
-      glBindBuffer(GL_ARRAY_BUFFER, line_vbo_.get());
-      glBufferData(GL_ARRAY_BUFFER, line_vertices_.size() * sizeof(float),
-                   line_vertices_.data(), GL_STATIC_DRAW);
-    }
-  }
-
-  // Debug output
-  static int frame_count = 0;
-  if (++frame_count % 120 == 0) { // Log every 2 seconds at 60fps
-    spdlog::debug(
-        "WallOutlineRenderer: {} quad verts, {} line verts (cached: {})",
-        quad_vertices_.size(), line_vertices_.size(), cache_valid);
   }
 
   // Early exit if nothing to draw
-  if (quad_vertices_.empty() && line_vertices_.empty())
+  if (quad_vertices_.empty())
     return;
 
   // Setup blending
@@ -308,23 +295,10 @@ void WallOutlineRenderer::render(const RenderContext &context) {
   shader_->use();
   shader_->setMat4("uMVP", mvp);
 
-  // Draw quads (orange overlays)
-  if (!quad_vertices_.empty()) {
-    glBindVertexArray(quad_vao_.get());
-    // No buffer update needed here, it's done in cache check
-    glDrawArrays(GL_TRIANGLES, 0,
-                 static_cast<GLsizei>(quad_vertices_.size() / 6));
-  }
-
-  // Draw lines (yellow wall connections)
-  if (!line_vertices_.empty()) {
-    glLineWidth(
-        Config::Rendering::WALL_OUTLINE_WIDTH); // Make lines more visible
-    glBindVertexArray(line_vao_.get());
-    // No buffer update needed here
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(line_vertices_.size() / 6));
-    glLineWidth(1.0f); // Reset
-  }
+  // Draw quads (orange overlays and extruded yellow wall connections)
+  glBindVertexArray(quad_vao_.get());
+  glDrawArrays(GL_TRIANGLES, 0,
+               static_cast<GLsizei>(quad_vertices_.size() / 6));
 
   glBindVertexArray(0);
 }

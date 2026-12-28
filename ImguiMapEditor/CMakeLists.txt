@@ -154,7 +154,6 @@ set(RENDERING_SOURCES
     Rendering/Animation/ItemAnimation.cpp
     Rendering/Core/Texture.cpp
     Rendering/Core/Shader.cpp
-    Rendering/Core/VertexArray.cpp
     Rendering/Camera/ViewCamera.cpp
     Rendering/Map/MapRenderer.cpp
     Rendering/Core/RenderPipeline.cpp
@@ -221,7 +220,6 @@ set(RENDERING_SOURCES
     Rendering/Overlays/OverlayCollector.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
     Rendering/Tile/CreatureSpriteHelper.cpp
-    Application/Frame/RenderOrchestrator.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
     Rendering/Passes/TerrainPass.cpp
@@ -660,6 +658,7 @@ set(APPLICATION_SOURCES
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp
+    Application/Frame/RenderOrchestrator.cpp
 )
 
 set(CONTROLLER_SOURCES
@@ -795,17 +794,20 @@ set(BRUSHES_SOURCES
     Brushes/Data/DoodadAlternative.cpp
 )
 
-set(CORE_SOURCES
+set(ENGINE_SOURCES
     ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
     ${IO_SOURCES}
     ${SERVICES_SOURCES}
-    ${UI_SOURCES}
+    ${BRUSHES_SOURCES}
+    ${RENDERING_SOURCES}
+)
+
+set(CORE_SOURCES
     ${PLATFORM_SOURCES}
     ${APPLICATION_SOURCES}
     ${CONTROLLER_SOURCES}
     ${PRESENTATION_SOURCES}
-    ${BRUSHES_SOURCES}
+    ${UI_SOURCES}
     Application.cpp
     ${IMGUI_SOURCES}
 )
@@ -818,7 +820,45 @@ function(apply_tme_warnings target_name)
     endif()
 endfunction()
 
-# Shared static library so TibiaMapEditor and all tests compile the engine once
+# Pure engine static library (ImGui-free: Domain, IO, Services, Brushes, Rendering)
+add_library(TibiaMapEditorEngine STATIC ${ENGINE_SOURCES})
+set_target_properties(TibiaMapEditorEngine PROPERTIES
+    UNITY_BUILD ${TME_UNITY_BUILD}
+    FOLDER "Engine"
+)
+apply_tme_warnings(TibiaMapEditorEngine)
+
+target_include_directories(TibiaMapEditorEngine PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+target_include_directories(TibiaMapEditorEngine SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/ext/stb
+    ${Stb_INCLUDE_DIR}
+)
+
+target_link_libraries(TibiaMapEditorEngine PUBLIC
+    glad::glad
+    glm::glm
+    spdlog::spdlog
+    nlohmann_json::nlohmann_json
+    tomlplusplus::tomlplusplus
+    pugixml::pugixml
+    lz4::lz4
+    Boost::boost
+    fmt::fmt
+    ZLIB::ZLIB
+    LibLZMA::LibLZMA
+)
+
+if(WIN32)
+    target_compile_definitions(TibiaMapEditorEngine PUBLIC
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+endif()
+
+# Shared UI/Application static library (Platform, Application, Controllers, Presentation, UI, ImGui)
 add_library(TibiaMapEditorCore STATIC ${CORE_SOURCES})
 set_target_properties(TibiaMapEditorCore PROPERTIES
     UNITY_BUILD ${TME_UNITY_BUILD}
@@ -837,45 +877,22 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-w")
 endif()
 
-target_include_directories(TibiaMapEditorCore PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-)
 target_include_directories(TibiaMapEditorCore SYSTEM PUBLIC
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/imguinotify
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/stb
-    ${Stb_INCLUDE_DIR}
 )
 
 target_link_libraries(TibiaMapEditorCore PUBLIC
-    glad::glad
+    TibiaMapEditorEngine
     glfw
-    glm::glm
-    spdlog::spdlog
-    nlohmann_json::nlohmann_json
-    tomlplusplus::tomlplusplus
-    pugixml::pugixml
-    lz4::lz4
-    Boost::boost
-    fmt::fmt
-    ZLIB::ZLIB
-    LibLZMA::LibLZMA
 )
 
 if(NFD_LOCAL)
     target_link_libraries(TibiaMapEditorCore PUBLIC nfd)
 else()
     target_link_libraries(TibiaMapEditorCore PUBLIC nfd::nfd)
-endif()
-
-if(WIN32)
-    target_compile_definitions(TibiaMapEditorCore PUBLIC
-        NOMINMAX
-        WIN32_LEAN_AND_MEAN
-    )
 endif()
 
 # Main executable
@@ -1110,8 +1127,11 @@ endif()
 endif()
 
 if(TME_ENABLE_PCH)
+    target_precompile_headers(TibiaMapEditorEngine PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/PchEngine.h"
+    )
     target_precompile_headers(TibiaMapEditorCore PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/Pch.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/PchUi.h"
     )
 endif()
 
@@ -1131,11 +1151,19 @@ endif()
 
 if(TME_ENABLE_ARCH_OPTIMIZATIONS)
     if(MSVC)
+        target_compile_options(TibiaMapEditorEngine PRIVATE
+            "$<$<CONFIG:Release>:/arch:AVX2>"
+            "$<$<CONFIG:RelWithDebInfo>:/arch:AVX2>"
+        )
         target_compile_options(TibiaMapEditorCore PRIVATE
             "$<$<CONFIG:Release>:/arch:AVX2>"
             "$<$<CONFIG:RelWithDebInfo>:/arch:AVX2>"
         )
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(TibiaMapEditorEngine PRIVATE
+            "$<$<CONFIG:Release>:-march=native>"
+            "$<$<CONFIG:RelWithDebInfo>:-march=native>"
+        )
         target_compile_options(TibiaMapEditorCore PRIVATE
             "$<$<CONFIG:Release>:-march=native>"
             "$<$<CONFIG:RelWithDebInfo>:-march=native>"
@@ -1149,6 +1177,7 @@ endif()
 # so authoritative ImguiMapEditor assets (clients_templates.toml, shaders, fonts)
 # copied below are never overwritten by stale copies in ../data.
 # Never copy or overwrite user-writable clients_saved.* or legacy JSON config files.
+set(_tme_asset_commands)
 set(TME_DATA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../data")
 if(EXISTS "${TME_DATA_SOURCE}")
     set(TME_COPY_DATA_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/copy_bundled_data.cmake")
@@ -1161,50 +1190,55 @@ file(COPY "${SRC}/"
     PATTERN "hotkeys.json" EXCLUDE
 )
 ]=])
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    list(APPEND _tme_asset_commands
         COMMAND ${CMAKE_COMMAND}
             "-DSRC=${TME_DATA_SOURCE}"
             "-DDST=$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
             -P "${TME_COPY_DATA_SCRIPT}"
-        COMMENT "Copying version data folders..."
     )
 else()
     message(WARNING "Data directory not found at ${TME_DATA_SOURCE} — version-specific data will not be copied to build output")
 endif()
 
 # Copy authoritative data files (clients_templates.toml, shaders, fonts)
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+list(APPEND _tme_asset_commands
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts"
-    # Copy clients_templates.toml
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/clients_templates.toml"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/clients_templates.toml"
-    # Copy shaders
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
-    # Copy fonts
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6/fa-solid-900.ttf"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts/fa-solid-900.ttf"
-    COMMENT "Copying data files..."
 )
 
 # Copy bundled UI icon assets (assets/png, assets/Minimap)
 set(TME_ASSETS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
 if(EXISTS "${TME_ASSETS_SOURCE}")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    list(APPEND _tme_asset_commands
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${TME_ASSETS_SOURCE}"
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
-        COMMENT "Copying bundled UI icon assets..."
     )
 else()
     message(WARNING "Assets directory not found at ${TME_ASSETS_SOURCE} - UI icon assets will not be copied to build output")
 endif()
+
+add_custom_target(TibiaMapEditorAssets
+    ${_tme_asset_commands}
+    COMMENT "Syncing runtime data, shaders, fonts, and UI icon assets..."
+)
+set_target_properties(TibiaMapEditorAssets PROPERTIES FOLDER "Engine")
+unset(_tme_asset_commands)
+
+add_dependencies(TibiaMapEditorEngine TibiaMapEditorAssets)
+add_dependencies(TibiaMapEditorCore TibiaMapEditorAssets)
+add_dependencies(${PROJECT_NAME} TibiaMapEditorAssets)
 
 # Installation
 install(TARGETS ${PROJECT_NAME}

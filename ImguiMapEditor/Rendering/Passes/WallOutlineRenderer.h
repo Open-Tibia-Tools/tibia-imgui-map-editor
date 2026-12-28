@@ -92,10 +92,10 @@ private:
                float a);
 
   /**
-   * Add a line segment to the line vertex buffer.
+   * Add an extruded world-space quad for a line segment to the vertex buffer.
    */
-  void addLine(float x1, float y1, float x2, float y2, float r, float g,
-               float b, float a);
+  void addLineQuad(float x1, float y1, float x2, float y2, float thickness,
+                   float r, float g, float b, float a);
 
   // Services (not owned)
   Services::ClientDataService *client_data_ = nullptr;
@@ -107,12 +107,9 @@ private:
   // GPU resources
   DeferredVAOHandle quad_vao_;
   DeferredVBOHandle quad_vbo_;
-  DeferredVAOHandle line_vao_;
-  DeferredVBOHandle line_vbo_;
 
   // Per-frame vertex data
   std::vector<float> quad_vertices_; // x, y, r, g, b, a per vertex
-  std::vector<float> line_vertices_; // x, y, r, g, b, a per vertex
 
   bool initialized_ = false;
 

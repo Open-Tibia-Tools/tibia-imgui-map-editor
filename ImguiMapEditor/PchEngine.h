@@ -10,6 +10,5 @@
 #include <vector>
 
 #include <glm/glm.hpp>
-#include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
