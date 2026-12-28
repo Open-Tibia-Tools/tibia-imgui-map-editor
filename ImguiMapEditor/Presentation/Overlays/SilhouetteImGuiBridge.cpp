@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Domain/ICoordinateTransformer.h"
+#include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include <algorithm>
 #include <array>
@@ -113,9 +114,33 @@ struct ScopedSilhouetteGlState {
 
 } // namespace
 
+void SilhouetteSubmissionQueue::beginFrame() noexcept {
+  payloads_.clear();
+  last_frame_ = ImGui::GetCurrentContext() ? ImGui::GetFrameCount() : -1;
+}
+
+SilhouetteCbPayload &SilhouetteSubmissionQueue::enqueue(
+    const Rendering::SilhouetteOverlayRenderer &pipeline,
+    const Rendering::SilhouetteMaskTexture &mask_texture,
+    const Rendering::SilhouetteDrawParams &params) {
+  if (!ImGui::GetCurrentContext()) {
+    // Without an active ImGui frame counter, clear before enqueue so headless
+    // callers never leak payloads unboundedly.
+    payloads_.clear();
+    last_frame_ = -1;
+  } else {
+    const int frame = ImGui::GetFrameCount();
+    if (frame != last_frame_) {
+      payloads_.clear();
+      last_frame_ = frame;
+    }
+  }
+  return payloads_.emplace_back(
+      SilhouetteCbPayload{&pipeline, &mask_texture, params});
+}
+
 void SilhouetteMaskUploadTracker::reset() noexcept {
   last_rev = 0;
-  last_origin = {};
   last_min_x = 0;
   last_min_y = 0;
   last_step = 0;
@@ -124,22 +149,30 @@ void SilhouetteMaskUploadTracker::reset() noexcept {
   last_ptr = nullptr;
 }
 
+bool SilhouetteMaskUploadTracker::needsUpload(
+    const Services::Selection::UnifiedMaskData &mask,
+    bool texture_has_mask) const noexcept {
+  if (!mask.isValid()) {
+    return false;
+  }
+  // Note: mask.origin affects screen/world-min uniforms only, never GL_R8
+  // texel content — omitting it enables true 0-upload rigid Paste/Drag moves.
+  return !texture_has_mask || mask.revision == 0u ||
+         mask.revision != last_rev || mask.min_x != last_min_x ||
+         mask.min_y != last_min_y || mask.step != last_step ||
+         mask.width != last_w || mask.height != last_h ||
+         mask.packed_r8.data() != last_ptr;
+}
+
 bool SilhouetteMaskUploadTracker::syncAndUpload(
-    Rendering::SilhouetteOverlayRenderer &renderer,
+    Rendering::SilhouetteMaskTexture &mask_texture,
     const Services::Selection::UnifiedMaskData &mask) {
   if (!mask.isValid()) {
     return false;
   }
-  const bool changed =
-      mask.revision == 0u || mask.revision != last_rev ||
-      mask.origin != last_origin || mask.min_x != last_min_x ||
-      mask.min_y != last_min_y || mask.step != last_step ||
-      mask.width != last_w || mask.height != last_h ||
-      mask.packed_r8.data() != last_ptr;
-  if (changed) {
+  if (needsUpload(mask, mask_texture.hasMask())) {
     ++upload_seq;
     last_rev = mask.revision;
-    last_origin = mask.origin;
     last_min_x = mask.min_x;
     last_min_y = mask.min_y;
     last_step = mask.step;
@@ -147,8 +180,24 @@ bool SilhouetteMaskUploadTracker::syncAndUpload(
     last_h = mask.height;
     last_ptr = mask.packed_r8.data();
   }
-  return renderer.uploadMask(mask.width, mask.height, mask.packed_r8.data(),
-                             upload_seq);
+  return mask_texture.uploadMask(mask.width, mask.height, mask.packed_r8.data(),
+                                 upload_seq);
+}
+
+SilhouetteOverlayStyle
+makeSilhouetteOverlayStyle(const HighlightOverlayVisuals &visuals,
+                           bool allow_hatch) noexcept {
+  return SilhouetteOverlayStyle{
+      .outline_color = visuals.outline_color,
+      .halo_color = visuals.halo_color,
+      .hatch_color = allow_hatch ? visuals.hatch_color : 0u,
+      .wash_color = visuals.wash_color,
+      .halo_width_px = visuals.halo_width_px,
+      .core_width_px = visuals.core_width_px,
+      .hatch_width_px = visuals.hatch_width_px,
+      .hatch_period_world_px = visuals.hatch_period_world_px,
+      .max_search_radius = visuals.max_search_radius,
+  };
 }
 
 glm::vec4 imCol32ToVec4(ImU32 col) noexcept {
@@ -158,6 +207,36 @@ glm::vec4 imCol32ToVec4(ImU32 col) noexcept {
           static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f};
 }
 
+void drawCpuSilhouetteSegments(
+    ImDrawList *draw_list, const glm::vec2 &origin, float zoom,
+    std::span<const Services::Selection::ContourSegment> segments, ImU32 color,
+    float thickness, bool snap_round, const glm::vec2 &vp_pos,
+    const glm::vec2 &vp_size) {
+  if (!draw_list || segments.empty() || color == 0u || !(thickness > 0.0f) ||
+      !(zoom > 0.0f)) {
+    return;
+  }
+  const bool cull = (vp_size.x > 0.0f && vp_size.y > 0.0f);
+  const float vp_x0 = vp_pos.x;
+  const float vp_y0 = vp_pos.y;
+  const float vp_x1 = vp_pos.x + vp_size.x;
+  const float vp_y1 = vp_pos.y + vp_size.y;
+  for (const auto &seg : segments) {
+    const float x0 = origin.x + seg.x0 * zoom;
+    const float y0 = origin.y + seg.y0 * zoom;
+    const float x1 = origin.x + seg.x1 * zoom;
+    const float y1 = origin.y + seg.y1 * zoom;
+    if (cull && (std::max(x0, x1) < vp_x0 || std::min(x0, x1) > vp_x1 ||
+                 std::max(y0, y1) < vp_y0 || std::min(y0, y1) > vp_y1)) {
+      continue;
+    }
+    draw_list->AddLine(
+        snap_round ? ImVec2(std::round(x0), std::round(y0)) : ImVec2(x0, y0),
+        snap_round ? ImVec2(std::round(x1), std::round(y1)) : ImVec2(x1, y1),
+        color, thickness);
+  }
+}
+
 void silhouetteOverlayCallback(const ImDrawList * /*parent*/,
                                const ImDrawCmd *cmd) {
   if (!cmd) {
@@ -165,7 +244,8 @@ void silhouetteOverlayCallback(const ImDrawList * /*parent*/,
   }
   const auto *payload =
       static_cast<const SilhouetteCbPayload *>(cmd->UserCallbackData);
-  if (!payload || !payload->renderer) {
+  if (!payload || !payload->pipeline || !payload->pipeline->isInitialized() ||
+      !payload->mask_texture || !payload->mask_texture->hasMask()) {
     return;
   }
   ImDrawData *dd = ImGui::GetDrawData();
@@ -195,12 +275,12 @@ void silhouetteOverlayCallback(const ImDrawList * /*parent*/,
                    cmd->ClipRect.w)))};
 
   ScopedSilhouetteGlState gl_guard;
-  payload->renderer->draw(dp);
+  payload->pipeline->draw(*payload->mask_texture, dp);
 }
 
 void submitSilhouetteOverlayCallback(ImDrawList *draw_list,
                                      SilhouetteCbPayload &payload) {
-  if (!draw_list || !payload.renderer) {
+  if (!draw_list || !payload.pipeline || !payload.mask_texture) {
     return;
   }
   draw_list->AddCallback(&silhouetteOverlayCallback, &payload);
@@ -210,14 +290,15 @@ void submitSilhouetteOverlayCallback(ImDrawList *draw_list,
 bool submitUnifiedSilhouetteMask(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const Services::Selection::UnifiedMaskData &mask,
-    Rendering::SilhouetteOverlayRenderer &renderer,
-    SilhouetteMaskUploadTracker &tracker, SilhouetteCbPayload &payload,
+    Rendering::SilhouetteOverlayRenderer &pipeline,
+    Rendering::SilhouetteMaskTexture &mask_texture,
+    SilhouetteMaskUploadTracker &tracker, SilhouetteSubmissionQueue &queue,
     const SilhouetteOverlayStyle &style) {
-  if (!draw_list || !mask.isValid()) {
+  if (!draw_list || !mask.isValid() || !pipeline.ensureInitialized()) {
     return false;
   }
   const float zoom = camera.getZoom();
-  if (!(zoom > 0.0f) || !tracker.syncAndUpload(renderer, mask)) {
+  if (!(zoom > 0.0f) || !tracker.syncAndUpload(mask_texture, mask)) {
     return false;
   }
 
@@ -233,22 +314,25 @@ bool submitUnifiedSilhouetteMask(
   const float pad = style.halo_width_px * 0.5f + 1.5f;
   const float qx0 = std::max(
       vp_pos.x,
-      mask_origin_screen.x + (mask.min_local_px.x - static_cast<float>(mask.min_x)) * zoom - pad);
+      mask_origin_screen.x +
+          (mask.min_local_px.x - static_cast<float>(mask.min_x)) * zoom - pad);
   const float qy0 = std::max(
       vp_pos.y,
-      mask_origin_screen.y + (mask.min_local_px.y - static_cast<float>(mask.min_y)) * zoom - pad);
+      mask_origin_screen.y +
+          (mask.min_local_px.y - static_cast<float>(mask.min_y)) * zoom - pad);
   const float qx1 = std::min(
       vp_max_x,
-      mask_origin_screen.x + (mask.max_local_px.x - static_cast<float>(mask.min_x)) * zoom + pad);
+      mask_origin_screen.x +
+          (mask.max_local_px.x - static_cast<float>(mask.min_x)) * zoom + pad);
   const float qy1 = std::min(
       vp_max_y,
-      mask_origin_screen.y + (mask.max_local_px.y - static_cast<float>(mask.min_y)) * zoom + pad);
+      mask_origin_screen.y +
+          (mask.max_local_px.y - static_cast<float>(mask.min_y)) * zoom + pad);
   if (qx1 <= qx0 || qy1 <= qy0) {
     return false;
   }
 
-  payload.renderer = &renderer;
-  auto &dp = payload.params;
+  Rendering::SilhouetteDrawParams dp{};
   dp.quad_screen_px = {qx0, qy0, qx1, qy1};
   dp.scissor_screen_px = {
       static_cast<int>(std::floor(vp_pos.x)),
@@ -273,7 +357,46 @@ bool submitUnifiedSilhouetteMask(
   dp.core_width_px = style.core_width_px;
   dp.max_search_radius = style.max_search_radius;
 
+  SilhouetteCbPayload &payload = queue.enqueue(pipeline, mask_texture, dp);
   submitSilhouetteOverlayCallback(draw_list, payload);
+  return true;
+}
+
+bool submitOrDrawSilhouetteLayer(const SilhouetteLayerRenderInput &input) {
+  if (!input.draw_list || !input.camera || !(input.zoom > 0.0f)) {
+    return false;
+  }
+  const bool has_valid_mask = input.mask != nullptr && input.mask->isValid();
+  if (input.gpu_ok && has_valid_mask && input.pipeline && input.mask_texture &&
+      input.tracker && input.queue) {
+    return submitUnifiedSilhouetteMask(
+        input.draw_list, *input.camera, *input.mask, *input.pipeline,
+        *input.mask_texture, *input.tracker, *input.queue, input.style);
+  }
+  if (input.contour_segments.empty()) {
+    return false;
+  }
+
+  const glm::vec2 vp_pos = input.camera->getViewportPos();
+  const glm::vec2 vp_size = input.camera->getViewportSize();
+  const glm::vec2 origin = input.camera->tileToScreen(
+      has_valid_mask ? input.mask->origin : input.fallback_origin);
+  const bool snap_round = (input.zoom >= 0.75f);
+
+  if (input.style.hatch_color != 0u && !input.hatch_segments.empty()) {
+    drawCpuSilhouetteSegments(input.draw_list, origin, input.zoom,
+                              input.hatch_segments, input.style.hatch_color,
+                              input.style.hatch_width_px, false, vp_pos,
+                              vp_size);
+  }
+  drawCpuSilhouetteSegments(input.draw_list, origin, input.zoom,
+                            input.contour_segments, input.style.halo_color,
+                            input.style.halo_width_px, snap_round, vp_pos,
+                            vp_size);
+  drawCpuSilhouetteSegments(input.draw_list, origin, input.zoom,
+                            input.contour_segments, input.style.outline_color,
+                            input.style.core_width_px, snap_round, vp_pos,
+                            vp_size);
   return true;
 }
 

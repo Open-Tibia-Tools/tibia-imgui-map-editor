@@ -40,8 +40,6 @@ HoverTargetInfo PixelPerfectSelectionStrategy::pickHoverTarget(
   SelectionPickContext hover_ctx = ctx;
   hover_ctx.allow_lazy_decode = false;
   hover_ctx.build_hover_contour = true;
-  hover_ctx.build_hover_hatch =
-      ctx.selection_settings && ctx.selection_settings->hover_highlight_hatch;
   HoverTargetInfo hit = pickInternal(map, pos, pixel_offset, hover_ctx);
   if (!hit.isValid() && hover_ctx.view_settings &&
       hover_ctx.view_settings->show_as_minimap) {
@@ -60,6 +58,7 @@ HoverTargetInfo PixelPerfectSelectionStrategy::pickHoverTarget(
             hit.rect_min_local_px, hit.rect_max_local_px, hit.hatch_segments,
             SpriteContourBuilder::computeHatchPeriodPx(hover_ctx.zoom));
       }
+      HoverContourOcclusion::buildRectMask(hit, hover_ctx.zoom);
     }
   }
   return hit;

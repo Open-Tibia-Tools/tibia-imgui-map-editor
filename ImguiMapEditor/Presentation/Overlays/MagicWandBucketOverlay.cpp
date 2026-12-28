@@ -1,50 +1,32 @@
-#include "SelectionOverlay.h"
+#include "Presentation/Overlays/MagicWandBucketOverlay.h"
+
 #include "Application/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
+#include "Presentation/Overlays/GridSpanEdgeUtils.h"
+#include "Presentation/Overlays/HighlightStyleResolver.h"
+#include "Presentation/Overlays/SelectionGestureOverlay.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Presentation {
 
 namespace {
 
-uint64_t packTileZXY(int16_t z, int32_t x, int32_t y) noexcept {
+[[nodiscard]] uint64_t packTileZXY(int16_t z, int32_t x, int32_t y) noexcept {
   return (static_cast<uint64_t>(static_cast<uint16_t>(z)) << 48) |
          (static_cast<uint64_t>(static_cast<uint32_t>(x) & 0xFFFFFFu) << 24) |
          static_cast<uint64_t>(static_cast<uint32_t>(y) & 0xFFFFFFu);
 }
 
-void drawSilhouetteSegments(
-    ImDrawList *draw_list, const glm::vec2 &origin, float zoom,
-    const std::vector<Services::Selection::ContourSegment> &segs, ImU32 color,
-    float thickness, bool snap_round, float vp_x0, float vp_y0, float vp_x1,
-    float vp_y1) {
-  for (const auto &seg : segs) {
-    const float x0 = origin.x + seg.x0 * zoom;
-    const float y0 = origin.y + seg.y0 * zoom;
-    const float x1 = origin.x + seg.x1 * zoom;
-    const float y1 = origin.y + seg.y1 * zoom;
-    if (std::max(x0, x1) < vp_x0 || std::min(x0, x1) > vp_x1 ||
-        std::max(y0, y1) < vp_y0 || std::min(y0, y1) > vp_y1) {
-      continue;
-    }
-    draw_list->AddLine(
-        snap_round ? ImVec2(std::round(x0), std::round(y0)) : ImVec2(x0, y0),
-        snap_round ? ImVec2(std::round(x1), std::round(y1)) : ImVec2(x1, y1),
-        color, thickness);
-  }
-}
-
 void renderSilhouettePreview(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const Services::Selection::MagicWandPreview &preview, float zoom,
-    const glm::vec2 &vp_pos, float vp_max_x, float vp_max_y,
-    ImU32 outline_color, ImU32 halo_col, float halo_thickness,
-    float core_thickness, bool snap_round, ImU32 hatch_color,
-    float hatch_thickness) {
+    const glm::vec2 &vp_pos, const glm::vec2 &vp_size,
+    const SilhouetteOverlayStyle &style, bool snap_round) {
+  const float vp_max_x = vp_pos.x + vp_size.x;
+  const float vp_max_y = vp_pos.y + vp_size.y;
   auto isVisible = [&](const Services::Selection::MagicWandEntitySilhouette &sil,
                        const glm::vec2 &origin) noexcept {
     const float sx0 = origin.x + sil.min_local_px.x * zoom;
@@ -54,66 +36,72 @@ void renderSilhouettePreview(
     return sx1 >= vp_pos.x && sx0 <= vp_max_x && sy1 >= vp_pos.y &&
            sy0 <= vp_max_y;
   };
-  if (hatch_color != 0) {
+  if (style.hatch_color != 0u) {
     for (const auto &sil : preview.silhouettes) {
       if (sil.hatch_segments.empty()) continue;
       const glm::vec2 origin = camera.tileToScreen(sil.pos);
       if (!isVisible(sil, origin)) continue;
-      drawSilhouetteSegments(draw_list, origin, zoom, sil.hatch_segments,
-                             hatch_color, hatch_thickness, false, vp_pos.x,
-                             vp_pos.y, vp_max_x, vp_max_y);
+      drawCpuSilhouetteSegments(draw_list, origin, zoom, sil.hatch_segments,
+                                style.hatch_color, style.hatch_width_px, false,
+                                vp_pos, vp_size);
     }
   }
   for (const auto &sil : preview.silhouettes) {
     if (sil.contour_segments.empty()) continue;
     const glm::vec2 origin = camera.tileToScreen(sil.pos);
     if (!isVisible(sil, origin)) continue;
-    drawSilhouetteSegments(draw_list, origin, zoom, sil.contour_segments,
-                           halo_col, halo_thickness, snap_round, vp_pos.x,
-                           vp_pos.y, vp_max_x, vp_max_y);
+    drawCpuSilhouetteSegments(draw_list, origin, zoom, sil.contour_segments,
+                              style.halo_color, style.halo_width_px, snap_round,
+                              vp_pos, vp_size);
   }
   for (const auto &sil : preview.silhouettes) {
     if (sil.contour_segments.empty()) continue;
     const glm::vec2 origin = camera.tileToScreen(sil.pos);
     if (!isVisible(sil, origin)) continue;
-    drawSilhouetteSegments(draw_list, origin, zoom, sil.contour_segments,
-                           outline_color, core_thickness, snap_round, vp_pos.x,
-                           vp_pos.y, vp_max_x, vp_max_y);
+    drawCpuSilhouetteSegments(draw_list, origin, zoom, sil.contour_segments,
+                              style.outline_color, style.core_width_px,
+                              snap_round, vp_pos, vp_size);
+  }
+}
+
+[[nodiscard]] Core::HighlightContext
+bucketContextForKind(Services::Map::Fill::BucketVisualKind kind) noexcept {
+  switch (kind) {
+  case Services::Map::Fill::BucketVisualKind::EraseFill:
+    return Core::HighlightContext::DestructivePreview;
+  case Services::Map::Fill::BucketVisualKind::BorderSwap:
+    return Core::HighlightContext::BucketSwapPreview;
+  case Services::Map::Fill::BucketVisualKind::NormalFill:
+  default:
+    return Core::HighlightContext::BucketPreview;
   }
 }
 
 } // namespace
 
-void SelectionOverlay::emitUnifiedMaskGpu(
+bool MagicWandBucketOverlay::emitUnifiedMaskGpu(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const Services::Selection::UnifiedMaskData &m, float zoom,
-    ImU32 outline_color, ImU32 halo_col, float halo_thickness,
-    float core_thickness, ImU32 hatch_color, float hatch_thickness,
-    ImU32 wash_color) {
-  const Presentation::SilhouetteOverlayStyle style{
-      .outline_color = outline_color,
-      .halo_color = halo_col,
-      .hatch_color = hatch_color,
-      .wash_color = wash_color,
-      .halo_width_px = halo_thickness,
-      .core_width_px = core_thickness,
-      .hatch_width_px = hatch_thickness,
-      .hatch_period_world_px = static_cast<float>(
-          AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom)),
-      .max_search_radius = 4,
-  };
-  (void)Presentation::submitUnifiedSilhouetteMask(
-      draw_list, camera, m, silhouette_renderer_, mask_upload_tracker_,
-      silhouette_cb_payload_, style);
+    const SilhouetteOverlayStyle &style) {
+  if (!silhouette_pipeline_ || !silhouette_queue_) {
+    return false;
+  }
+  SilhouetteOverlayStyle resolved = style;
+  if (!(resolved.hatch_period_world_px > 0.0f)) {
+    resolved.hatch_period_world_px = static_cast<float>(
+        AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom));
+  }
+  return submitUnifiedSilhouetteMask(draw_list, camera, m,
+                                     *silhouette_pipeline_, mask_texture_,
+                                     mask_upload_tracker_, *silhouette_queue_,
+                                     resolved);
 }
 
-void SelectionOverlay::drawTileSpanFallback(
+void MagicWandBucketOverlay::drawTileSpanFallback(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const std::vector<Domain::Position> &tiles, uint64_t rev,
     const Domain::Position &origin, float zoom, bool snap_round,
-    ImU32 outline_color, ImU32 halo_col, float halo_thickness,
-    float core_thickness, ImU32 hatch_color, float hatch_thickness,
-    ImU32 wash_color) {
+    const SilhouetteOverlayStyle &style) {
   const float tile_sz = Config::Rendering::TILE_SIZE * zoom;
   const glm::vec2 vp_pos = camera.getViewportPos();
   const glm::vec2 vp_size = camera.getViewportSize();
@@ -134,28 +122,15 @@ void SelectionOverlay::drawTileSpanFallback(
     preview_edges_.clear();
     for (const Domain::Position &pos : tiles) {
       preview_tile_set_.insert(packTileZXY(pos.z, pos.x, pos.y));
-      if (!preview_spans_.empty() && preview_spans_.back().z == pos.z &&
-          preview_spans_.back().y == pos.y &&
-          preview_spans_.back().x1 + 1 == pos.x) {
-        preview_spans_.back().x1 = pos.x;
-      } else {
-        preview_spans_.push_back({pos.z, pos.y, pos.x, pos.x});
-      }
+      appendMergedAreaSpan(preview_spans_, pos.z, pos.y, pos.x, pos.x);
     }
     for (const Domain::Position &pos : tiles) {
-      if (!preview_tile_set_.contains(packTileZXY(pos.z, pos.x, pos.y - 1))) {
-        preview_edges_.push_back({pos.z, pos.x, pos.y, pos.x + 1, pos.y});
-      }
-      if (!preview_tile_set_.contains(packTileZXY(pos.z, pos.x, pos.y + 1))) {
-        preview_edges_.push_back(
-            {pos.z, pos.x, pos.y + 1, pos.x + 1, pos.y + 1});
-      }
-      if (!preview_tile_set_.contains(packTileZXY(pos.z, pos.x - 1, pos.y))) {
-        preview_edges_.push_back({pos.z, pos.x, pos.y, pos.x, pos.y + 1});
-      }
-      if (!preview_tile_set_.contains(packTileZXY(pos.z, pos.x + 1, pos.y))) {
-        preview_edges_.push_back(
-            {pos.z, pos.x + 1, pos.y, pos.x + 1, pos.y + 1});
+      for (const auto &d : kCardinalEdgeDirs) {
+        if (!preview_tile_set_.contains(
+                packTileZXY(pos.z, pos.x + d[0], pos.y + d[1]))) {
+          preview_edges_.push_back(
+              {pos.z, pos.x + d[2], pos.y + d[3], pos.x + d[4], pos.y + d[5]});
+        }
       }
     }
     preview_cached_rev_ = rev;
@@ -183,11 +158,11 @@ void SelectionOverlay::drawTileSpanFallback(
     const float vis_x1 = std::min(sx1, vp_max_x);
     const float vis_y1 = std::min(sy1, vp_max_y);
     if (vis_x1 <= vis_x0 || vis_y1 <= vis_y0) continue;
-    if (wash_color != 0) {
+    if (style.wash_color != 0u) {
       draw_list->AddRectFilled(ImVec2(vis_x0, vis_y0), ImVec2(vis_x1, vis_y1),
-                               wash_color);
+                               style.wash_color);
     }
-    if (hatch_color != 0 && hatch_step >= 2.0f) {
+    if (style.hatch_color != 0u && hatch_step >= 2.0f) {
       if (!has_cached_phase || span.z != cached_phase_z) {
         const glm::vec2 anchor_screen =
             camera.tileToScreen({anchor_tile.x, anchor_tile.y, span.z});
@@ -217,14 +192,15 @@ void SelectionOverlay::drawTileSpanFallback(
         const float lx1 = std::min(vis_x1, cf - vis_y0);
         const float ly1 = cf - lx1;
         if (lx1 > lx0 || ly0 > ly1) {
-          draw_list->AddLine(ImVec2(lx0, ly0), ImVec2(lx1, ly1), hatch_color,
-                             hatch_thickness);
+          draw_list->AddLine(ImVec2(lx0, ly0), ImVec2(lx1, ly1),
+                             style.hatch_color, style.hatch_width_px);
         }
       }
     }
   }
-  if (outline_color == 0) return;
+  if (style.outline_color == 0u) return;
   auto drawEdgePass = [&](ImU32 col, float thick) {
+    if (col == 0u || thick <= 0.0f) return;
     for (const auto &e : preview_edges_) {
       const glm::vec2 p0 = camera.tileToScreen({e.x0, e.y0, e.z});
       const glm::vec2 p1 = camera.tileToScreen({e.x1, e.y1, e.z});
@@ -233,58 +209,48 @@ void SelectionOverlay::drawTileSpanFallback(
       const float bx = snap_round ? std::floor(p1.x) : p1.x;
       const float by = snap_round ? std::floor(p1.y) : p1.y;
       if (std::max(ax, bx) < vp_pos.x || std::min(ax, bx) > vp_max_x ||
-          std::max(ay, by) < vp_pos.y || std::min(ay, by) > vp_max_y) continue;
+          std::max(ay, by) < vp_pos.y || std::min(ay, by) > vp_max_y) {
+        continue;
+      }
       draw_list->AddLine(ImVec2(ax, ay), ImVec2(bx, by), col, thick);
     }
   };
-  drawEdgePass(halo_col, halo_thickness);
-  drawEdgePass(outline_color, core_thickness);
+  drawEdgePass(style.halo_color, style.halo_width_px);
+  drawEdgePass(style.outline_color, style.core_width_px);
 }
 
-void SelectionOverlay::renderMagicWandPreview(
+void MagicWandBucketOverlay::renderMagicWandPreview(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const Services::Selection::MagicWandPreview &preview,
-    const glm::vec2 &mouse_screen, ImU32 outline_color, ImU32 hatch_color) {
+    const glm::vec2 &mouse_screen,
+    const Core::HighlightSettings *highlight_settings,
+    const SelectionGestureOverlay &gesture_overlay) {
   if (!draw_list || !preview.valid || preview.tiles.empty()) return;
   const float zoom = camera.getZoom();
   if (Config::Rendering::TILE_SIZE * zoom <= 0.0f) return;
 
-  const float halo_thickness = std::clamp(1.2f + zoom * 1.8f, 1.8f, 4.5f);
-  const float core_thickness = std::clamp(0.75f + zoom * 0.85f, 1.0f, 2.5f);
+  const auto vis = resolveHighlightVisuals(
+      highlight_settings, Core::HighlightContext::MagicWandPreview, zoom);
+  const auto style = makeSilhouetteOverlayStyle(vis);
   const bool snap_round = (zoom >= 0.75f);
-  const uint8_t core_a =
-      static_cast<uint8_t>((outline_color >> IM_COL32_A_SHIFT) & 0xFFu);
-  const ImU32 halo_col =
-      IM_COL32(0, 0, 0, static_cast<uint8_t>((core_a * 185u) / 255u));
-  const float hatch_thickness = std::clamp(zoom * 1.0f, 1.0f, 3.0f);
   const glm::vec2 vp_pos = camera.getViewportPos();
   const glm::vec2 vp_size = camera.getViewportSize();
-  const float vp_max_x = vp_pos.x + vp_size.x;
-  const float vp_max_y = vp_pos.y + vp_size.y;
 
   if (preview.use_sprite_silhouettes) {
-    if (preview.unified_mask.isValid() &&
-        silhouette_renderer_.ensureInitialized()) {
-      emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
-                         outline_color, halo_col, halo_thickness,
-                         core_thickness, hatch_color, hatch_thickness, 0u);
+    if (preview.unified_mask.isValid() && isGpuSilhouetteAvailable()) {
+      (void)emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
+                               style);
     } else {
-      renderSilhouettePreview(draw_list, camera, preview, zoom, vp_pos, vp_max_x,
-                              vp_max_y, outline_color, halo_col, halo_thickness,
-                              core_thickness, snap_round, hatch_color,
-                              hatch_thickness);
+      renderSilhouettePreview(draw_list, camera, preview, zoom, vp_pos, vp_size,
+                              style, snap_round);
     }
   } else {
-    const uint8_t fill_a = std::min<uint8_t>(38u, static_cast<uint8_t>(core_a / 4u));
-    const ImU32 wash_col =
-        (hatch_color != 0 &&
-         static_cast<float>(AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom)) * zoom >= 2.0f)
-            ? 0u
-            : ((outline_color & 0x00FFFFFFu) | (static_cast<ImU32>(fill_a) << IM_COL32_A_SHIFT));
+    SilhouetteOverlayStyle fallback_style = style;
+    if (style.hatch_color != 0u && style.hatch_period_world_px * zoom >= 2.0f) {
+      fallback_style.wash_color = 0u;
+    }
     drawTileSpanFallback(draw_list, camera, preview.tiles, preview.revision,
-                         preview.origin, zoom, snap_round, outline_color,
-                         halo_col, halo_thickness, core_thickness, hatch_color,
-                         hatch_thickness, wash_col);
+                         preview.origin, zoom, snap_round, fallback_style);
   }
 
   std::array<char, 192> badge_buf{};
@@ -304,41 +270,86 @@ void SelectionOverlay::renderMagicWandPreview(
     *res.out = '\0';
   }
   const uint32_t outline_argb =
-      (static_cast<uint32_t>((outline_color >> IM_COL32_A_SHIFT) & 0xFFu) << 24) |
-      (static_cast<uint32_t>((outline_color >> IM_COL32_R_SHIFT) & 0xFFu) << 16) |
-      (static_cast<uint32_t>((outline_color >> IM_COL32_G_SHIFT) & 0xFFu) << 8) |
-      static_cast<uint32_t>((outline_color >> IM_COL32_B_SHIFT) & 0xFFu);
-  renderCursorBadge(draw_list, mouse_screen, camera, badge_buf.data(),
-                    outline_argb);
+      (static_cast<uint32_t>((vis.outline_color >> IM_COL32_A_SHIFT) & 0xFFu) << 24) |
+      (static_cast<uint32_t>((vis.outline_color >> IM_COL32_R_SHIFT) & 0xFFu) << 16) |
+      (static_cast<uint32_t>((vis.outline_color >> IM_COL32_G_SHIFT) & 0xFFu) << 8) |
+      static_cast<uint32_t>((vis.outline_color >> IM_COL32_B_SHIFT) & 0xFFu);
+  gesture_overlay.renderCursorBadge(draw_list, mouse_screen, camera,
+                                    badge_buf.data(), outline_argb);
 }
 
-void SelectionOverlay::renderBucketPreview(
+void MagicWandBucketOverlay::renderBucketPreview(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const Services::Selection::BucketPreviewData &preview, ImU32 outline_color,
-    ImU32 hatch_color, ImU32 wash_color, bool draw_outline) {
+    const Services::Selection::BucketPreviewData &preview,
+    const Core::HighlightSettings *highlight_settings) {
   if (!draw_list || !preview.valid) return;
   const float zoom = camera.getZoom();
   if (Config::Rendering::TILE_SIZE * zoom <= 0.0f) return;
 
-  const ImU32 eff_outline = draw_outline ? outline_color : 0u;
-  if (eff_outline == 0u && hatch_color == 0u && wash_color == 0u) return;
+  const auto vis = resolveHighlightVisuals(
+      highlight_settings, bucketContextForKind(preview.visual_kind), zoom);
+  renderBucketPreview(draw_list, camera, preview,
+                      makeSilhouetteOverlayStyle(vis), vis.outline_color != 0u);
+}
 
-  const float halo_thickness = std::clamp(1.2f + zoom * 1.8f, 1.8f, 4.5f);
-  const float core_thickness = std::clamp(0.75f + zoom * 0.85f, 1.0f, 2.5f);
+void MagicWandBucketOverlay::renderBucketPreview(
+    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+    const Services::Selection::BucketPreviewData &preview, ImU32 outline_color,
+    ImU32 hatch_color, ImU32 wash_color, bool draw_outline) {
+  const SilhouetteOverlayStyle style{
+      .outline_color = outline_color,
+      .halo_color = 0u,
+      .hatch_color = hatch_color,
+      .wash_color = wash_color,
+      .halo_width_px = 0.0f,
+      .core_width_px = 0.0f,
+      .hatch_width_px = 0.0f,
+      .hatch_period_world_px = 0.0f,
+      .max_search_radius = 4,
+  };
+  renderBucketPreview(draw_list, camera, preview, style, draw_outline);
+}
+
+void MagicWandBucketOverlay::renderBucketPreview(
+    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+    const Services::Selection::BucketPreviewData &preview,
+    const SilhouetteOverlayStyle &style, bool draw_outline) {
+  if (!draw_list || !preview.valid) return;
+  const float zoom = camera.getZoom();
+  if (Config::Rendering::TILE_SIZE * zoom <= 0.0f) return;
+
+  SilhouetteOverlayStyle eff = style;
+  if (!draw_outline) {
+    eff.outline_color = 0u;
+  }
+  if (eff.outline_color == 0u && eff.hatch_color == 0u &&
+      eff.wash_color == 0u) {
+    return;
+  }
+
+  if (!(eff.halo_width_px > 0.0f)) {
+    eff.halo_width_px = std::clamp(1.2f + zoom * 1.8f, 1.8f, 4.5f);
+  }
+  if (!(eff.core_width_px > 0.0f)) {
+    eff.core_width_px = std::clamp(0.75f + zoom * 0.85f, 1.0f, 2.5f);
+  }
+  if (!(eff.hatch_width_px > 0.0f)) {
+    eff.hatch_width_px = std::clamp(zoom * 1.0f, 1.0f, 3.0f);
+  }
+  if (eff.outline_color == 0u) {
+    eff.halo_color = 0u;
+  } else if (eff.halo_color == 0u) {
+    const uint8_t core_a =
+        static_cast<uint8_t>((eff.outline_color >> IM_COL32_A_SHIFT) & 0xFFu);
+    eff.halo_color =
+        IM_COL32(0, 0, 0, static_cast<uint8_t>((core_a * 185u) / 255u));
+  }
   const bool snap_round = (zoom >= 0.75f);
-  const uint8_t core_a =
-      static_cast<uint8_t>((eff_outline >> IM_COL32_A_SHIFT) & 0xFFu);
-  const ImU32 halo_col =
-      (eff_outline != 0u)
-          ? IM_COL32(0, 0, 0, static_cast<uint8_t>((core_a * 185u) / 255u))
-          : 0u;
-  const float hatch_thickness = std::clamp(zoom * 1.0f, 1.0f, 3.0f);
 
   if (preview.use_sprite_silhouettes && preview.unified_mask.isValid()) {
-    if (silhouette_renderer_.ensureInitialized()) {
-      emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
-                         eff_outline, halo_col, halo_thickness, core_thickness,
-                         hatch_color, hatch_thickness, wash_color);
+    if (isGpuSilhouetteAvailable()) {
+      (void)emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
+                               eff);
       return;
     }
     const glm::vec2 vp_pos = camera.getViewportPos();
@@ -346,7 +357,7 @@ void SelectionOverlay::renderBucketPreview(
     const float vp_max_x = vp_pos.x + vp_size.x;
     const float vp_max_y = vp_pos.y + vp_size.y;
     const glm::vec2 origin = camera.tileToScreen(preview.origin);
-    if (wash_color != 0) {
+    if (eff.wash_color != 0u) {
       const auto &m = preview.unified_mask;
       const float step_px = static_cast<float>(m.step) * zoom;
       const float base_x = origin.x + static_cast<float>(m.min_x) * zoom;
@@ -357,35 +368,39 @@ void SelectionOverlay::renderBucketPreview(
         if (sy1 <= vp_pos.y || sy0 >= vp_max_y) continue;
         int run_x = -1;
         for (int x = 0; x <= m.width; ++x) {
-          const bool vis = (x < m.width) &&
-              ((m.at(x, y) & Services::Selection::UnifiedMaskData::kBitVisible) != 0u);
+          const bool vis =
+              (x < m.width) &&
+              ((m.at(x, y) & Services::Selection::UnifiedMaskData::kBitVisible) !=
+               0u);
           if (vis && run_x < 0) {
             run_x = x;
           } else if (!vis && run_x >= 0) {
-            const float sx0 = std::max(vp_pos.x, base_x + static_cast<float>(run_x) * step_px);
-            const float sx1 = std::min(vp_max_x, base_x + static_cast<float>(x) * step_px);
+            const float sx0 =
+                std::max(vp_pos.x, base_x + static_cast<float>(run_x) * step_px);
+            const float sx1 =
+                std::min(vp_max_x, base_x + static_cast<float>(x) * step_px);
             if (sx1 > sx0) {
               draw_list->AddRectFilled(
                   ImVec2(sx0, std::max(vp_pos.y, sy0)),
-                  ImVec2(sx1, std::min(vp_max_y, sy1)), wash_color);
+                  ImVec2(sx1, std::min(vp_max_y, sy1)), eff.wash_color);
             }
             run_x = -1;
           }
         }
       }
     }
-    if (hatch_color != 0 && !preview.hatch_segments.empty()) {
-      drawSilhouetteSegments(draw_list, origin, zoom, preview.hatch_segments,
-                             hatch_color, hatch_thickness, false, vp_pos.x,
-                             vp_pos.y, vp_max_x, vp_max_y);
+    if (eff.hatch_color != 0u && !preview.hatch_segments.empty()) {
+      drawCpuSilhouetteSegments(draw_list, origin, zoom, preview.hatch_segments,
+                                eff.hatch_color, eff.hatch_width_px, false,
+                                vp_pos, vp_size);
     }
-    if (eff_outline != 0 && !preview.contour_segments.empty()) {
-      drawSilhouetteSegments(draw_list, origin, zoom, preview.contour_segments,
-                             halo_col, halo_thickness, snap_round, vp_pos.x,
-                             vp_pos.y, vp_max_x, vp_max_y);
-      drawSilhouetteSegments(draw_list, origin, zoom, preview.contour_segments,
-                             eff_outline, core_thickness, snap_round, vp_pos.x,
-                             vp_pos.y, vp_max_x, vp_max_y);
+    if (eff.outline_color != 0u && !preview.contour_segments.empty()) {
+      drawCpuSilhouetteSegments(draw_list, origin, zoom,
+                                preview.contour_segments, eff.halo_color,
+                                eff.halo_width_px, snap_round, vp_pos, vp_size);
+      drawCpuSilhouetteSegments(draw_list, origin, zoom,
+                                preview.contour_segments, eff.outline_color,
+                                eff.core_width_px, snap_round, vp_pos, vp_size);
     }
     return;
   }
@@ -393,10 +408,8 @@ void SelectionOverlay::renderBucketPreview(
   if (!preview.fallback_tiles.empty()) {
     drawTileSpanFallback(draw_list, camera, preview.fallback_tiles,
                          preview.revision, preview.origin, zoom, snap_round,
-                         eff_outline, halo_col, halo_thickness, core_thickness,
-                         hatch_color, hatch_thickness, wash_color);
+                         eff);
   }
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Presentation

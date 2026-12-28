@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/Selection/SilhouetteTypes.h"
 #include "Application/Selection/UnifiedSilhouetteMask.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Tile/SpriteGeometry.h"
@@ -48,6 +49,10 @@ struct RasterViewCache {
   get(const Rendering::SpriteAlphaMaskCache &cache, uint32_t sid) noexcept;
 };
 
+[[nodiscard]] bool isSimpleUnit32Ground(
+    const Domain::ItemType *type,
+    const Rendering::SpriteDimensionsResolver &dims) noexcept;
+
 [[nodiscard]] bool tryResolveSimpleGroundSprite(
     const Domain::Tile &tile, const Services::ClientDataService *client_data,
     const Rendering::SpriteDimensionsResolver &dims,
@@ -62,13 +67,14 @@ void rasterizeSolidRect(int ox, int oy, int pw, int ph, int min_x, int min_y,
                         int mask_w, int mask_h, int step,
                         std::vector<uint8_t> &mask, TargetBlockGrid &grid,
                         uint8_t value, int &t_min_x, int &t_min_y, int &t_max_x,
-                        int &t_max_y);
+                        int &t_max_y, const RasterPixelMeta &meta = {});
 
 void rasterizeOpaquePart(int pl, int pt, int vw, int vh, int min_x, int min_y,
                          int mask_w, int mask_h, int step, int sel_radius,
                          bool is_sel, uint8_t val, std::vector<uint8_t> &mask,
                          TargetBlockGrid &grid, int &t_min_x, int &t_min_y,
-                         int &t_max_x, int &t_max_y);
+                         int &t_max_x, int &t_max_y,
+                         const RasterPixelMeta &meta = {});
 
 void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
                         const Rendering::SpriteAlphaMaskCache &cache,
@@ -76,13 +82,21 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
                         int mask_w, int mask_h, int step,
                         std::vector<uint8_t> &mask, TargetBlockGrid &grid,
                         SilhouetteMaskRole role, int &t_min_x, int &t_min_y,
-                        int &t_max_x, int &t_max_y, bool &had_missing_masks);
+                        int &t_max_x, int &t_max_y, bool &had_missing_masks,
+                        const RasterPixelMeta &meta = {});
+
+void extractContourSegmentsFromPackedMask(
+    const UnifiedMaskData &mask, std::vector<ContourSegment> &out_segments,
+    UnifiedSilhouetteScratch *scratch = nullptr);
 
 void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
                             int full_h, int out_x0, int out_y0, int out_w,
                             int out_h, int out_min_x, int out_min_y, int step,
                             bool extract_cpu_segments, bool build_hatch,
-                            int hatch_period_px, UnifiedSilhouetteResult &out);
+                            int hatch_period_px, UnifiedSilhouetteResult &out,
+                            UnifiedSilhouetteScratch *scratch = nullptr,
+                            const uint8_t *group_ids = nullptr,
+                            std::vector<uint8_t> *out_packed_groups = nullptr);
 
 } // namespace AppLogic::SilhouetteRaster
 } // namespace MapEditor

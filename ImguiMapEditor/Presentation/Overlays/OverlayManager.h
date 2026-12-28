@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Presentation/Overlays/SilhouetteImGuiBridge.h"
+#include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include <cstdint>
@@ -27,14 +29,16 @@ class ZoneOverlay;
 
 namespace MapEditor::Presentation {
 
+class CommittedSelectionOverlay;
 class CreatureHudOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
 class TeleportPickOverlay;
 
 /**
- * Owns all map canvas overlay instances and orchestrates their rendering
- * through the narrow UI::IMapOverlayHost contract.
+ * Owns all map canvas overlay instances, the single shared GPU silhouette
+ * pipeline, and the per-frame deferred silhouette submission queue,
+ * orchestrating rendering through the narrow UI::IMapOverlayHost contract.
  */
 class OverlayManager final : public UI::IMapOverlayHost {
 public:
@@ -74,10 +78,17 @@ private:
   void bindSelectionService(Services::Selection::SelectionService *service);
   void setSelectionProvider(const Rendering::ISelectionDataProvider *provider);
 
+  // Shared GPU silhouette shader/VAO pipeline and deferred submission queue.
+  // Declared before overlays so overlays destroy before the shared pipeline.
+  Rendering::SilhouetteOverlayRenderer silhouette_pipeline_;
+  SilhouetteSubmissionQueue silhouette_queue_;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+
   std::unique_ptr<Rendering::DoorIndicatorOverlay> door_indicator_overlay_;
   std::unique_ptr<Rendering::GridOverlay> grid_overlay_;
   std::unique_ptr<Rendering::HouseOverlay> house_overlay_;
   std::unique_ptr<Rendering::StatusOverlay> status_overlay_;
+  std::unique_ptr<CommittedSelectionOverlay> committed_selection_overlay_;
   std::unique_ptr<Rendering::SelectionOverlay> selection_overlay_;
   std::unique_ptr<PreviewOverlay> preview_overlay_;
   std::unique_ptr<Rendering::TileFlagOverlay> tile_flag_overlay_;

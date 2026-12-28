@@ -14,8 +14,7 @@
 #include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/IMapOverlayHost.h"
-#include "UI/Map/Tools/CanvasCursorPresenter.h"
-#include "UI/Map/Tools/CanvasToolRouter.h"
+#include "UI/Map/MapPanelOverlayBuilder.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -92,6 +91,8 @@ void MapPanel::resetInputState() {
     session_->getPreviewService().clearPreview();
   }
   drag_preview_active_ = false;
+  preview_tile_overrides_.clear();
+  composite_tile_overrides_.setProviders(nullptr, nullptr);
   input_.reset(input_controller_, session_);
 }
 
@@ -106,6 +107,8 @@ void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
   if (session_changed) {
     resetInputState();
     retained_tile_overrides_.reset();
+    has_last_cam_state_ = false;
+    camera_settle_frames_ = 0;
     if (!session) {
       replace_preview_ = nullptr;
       replace_preview_hold_before_ = false;
@@ -308,23 +311,125 @@ void MapPanel::syncCameraSettings() {
   }
 }
 
-uint32_t MapPanel::resolveActiveHouseId() const {
-  if (!brush_controller_) {
-    return 0;
+MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
+    Domain::ChunkedMap *map, Rendering::MapRenderer *renderer,
+    const FrameCapture &frame, bool tab_preview_active) {
+  PreviewSyncResult result;
+  result.teleport_picking =
+      input_controller_ && input_controller_->isTeleportPicking();
+  result.brush_stroke_active =
+      input_.isDragSelecting() && input_.dragStartedWithBrush() &&
+      !frame.any_popup_open;
+
+  if (map && input_.shouldShowDragPreview() && session_ &&
+      !input_.dragStartedWithBrush()) {
+    auto &preview_service = session_->getPreviewService();
+    if (!drag_preview_active_) {
+      preview_service.setProvider(
+          std::make_unique<Services::Preview::DragPreviewProvider>(
+              session_->getSelectionService(), map, input_.getDragStartTile()));
+      drag_preview_active_ = true;
+    }
+  } else if (drag_preview_active_) {
+    if (session_) {
+      session_->getPreviewService().clearPreview();
+    }
+    drag_preview_active_ = false;
   }
-  const auto *brush = brush_controller_->getCurrentBrush();
-  if (!brush) {
-    return 0;
+
+  const bool has_active_stroke_changes =
+      session_ != nullptr &&
+      session_->getPreviewService().getActiveStrokeTracker().isActive() &&
+      session_->getPreviewService().getActiveStrokeTracker().hasChanges();
+  result.show_preview =
+      map != nullptr && !result.teleport_picking && session_ != nullptr &&
+      (session_->getPreviewService().hasPreview() ||
+       has_active_stroke_changes) &&
+      !frame.any_popup_open &&
+      (is_hovered_ || drag_preview_active_ || result.brush_stroke_active) &&
+      !tab_preview_active;
+
+  if (result.show_preview) {
+    auto &preview_service = session_->getPreviewService();
+    const auto &stroke_tracker = preview_service.getActiveStrokeTracker();
+    const bool modern_active_stroke =
+        highlight_settings_ &&
+        highlight_settings_->mode == Core::HighlightMode::Modern &&
+        stroke_tracker.isActive() && stroke_tracker.hasChanges();
+
+    if (!modern_active_stroke || stroke_tracker.isEraseStroke()) {
+      const float offset_tiles =
+          Rendering::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
+                                                   camera_.getCurrentFloor()) /
+          Config::Rendering::TILE_SIZE;
+      const glm::vec2 local =
+          (frame.mouse_pos - camera_.getViewportPos() -
+           camera_.getViewportSize() * 0.5f) /
+          (Config::Rendering::TILE_SIZE * camera_.getZoom());
+      const glm::vec2 world_pos =
+          camera_.getCameraPosition() + local + glm::vec2(offset_tiles);
+
+      const uint32_t preview_modifiers =
+          (brush_controller_ && brush_controller_->isInStroke())
+              ? brush_controller_->getLatchedStrokeModifiers()
+              : MapPanelInput::readBrushModifiers(ImGui::GetIO());
+      preview_service.updateModifiers(preview_modifiers);
+      preview_service.updateCursor(camera_.screenToTile(frame.mouse_pos));
+      preview_service.updateFractional(world_pos.x - std::floor(world_pos.x),
+                                       world_pos.y - std::floor(world_pos.y));
+    }
+
+    if (modern_active_stroke) {
+      // Live-mutating brush stroke: ChunkedMap already holds the live tiles,
+      // so TerrainPass receives ZERO stroke overrides (cached GPU chunk VBOs,
+      // 100% opaque, zero brightness snap on mouse-up). Skip getPreviewTiles()
+      // completely on non-erase strokes to avoid triggering lazy hover plans.
+      preview_tile_overrides_.clear();
+    } else if (highlight_settings_ &&
+               highlight_settings_->mode == Core::HighlightMode::Modern) {
+      const auto &preview_tiles = preview_service.getPreviewTiles();
+      if (!preview_tiles.empty()) {
+        const uint64_t combined_map_rev =
+            (static_cast<uint64_t>(map->getRevision()) << 32) |
+            static_cast<uint32_t>(session_->getMapMutationEpoch());
+        preview_tile_overrides_.rebuild(
+            *map, renderer ? renderer->getClientData() : nullptr, preview_tiles,
+            preview_service.getAnchorPosition(),
+            highlight_settings_->modern_preview_translucent,
+            preview_service.getContentRevision(),
+            preview_service.getProviderGeneration(), combined_map_rev);
+      } else {
+        preview_tile_overrides_.clear();
+      }
+    } else {
+      preview_tile_overrides_.clear();
+    }
+  } else {
+    preview_tile_overrides_.clear();
   }
-  if (brush->getType() == Brushes::BrushType::House &&
-      brush_controller_->getHouseBrush()) {
-    return brush_controller_->getHouseBrush()->getHouseId();
+
+  const std::shared_ptr<const Domain::ITileOverrideProvider> replace_overrides =
+      (map && renderer && replace_preview_ && replace_preview_->enabled &&
+       !replace_preview_hold_before_)
+          ? replace_preview_->tile_overrides
+          : nullptr;
+  retained_tile_overrides_ = replace_overrides;
+
+  result.preview_overrides =
+      (map && renderer && preview_tile_overrides_.isActive())
+          ? &preview_tile_overrides_
+          : nullptr;
+  const Domain::ITileOverrideProvider *replace_ptr = replace_overrides.get();
+  if (result.preview_overrides && replace_ptr) {
+    composite_tile_overrides_.setProviders(result.preview_overrides,
+                                           replace_ptr);
+    result.effective_overrides = &composite_tile_overrides_;
+  } else {
+    composite_tile_overrides_.setProviders(nullptr, nullptr);
+    result.effective_overrides =
+        result.preview_overrides ? result.preview_overrides : replace_ptr;
   }
-  if (brush->getType() == Brushes::BrushType::HouseExit &&
-      brush_controller_->getHouseExitBrush()) {
-    return brush_controller_->getHouseExitBrush()->getHouseId();
-  }
-  return 0;
+  return result;
 }
 
 void MapPanel::renderCanvas(
@@ -332,10 +437,10 @@ void MapPanel::renderCanvas(
     Rendering::MapRenderer *renderer,
     const Rendering::AnimationTicks *anim_ticks,
     const Rendering::ISelectionDataProvider *selection_provider,
-    uint32_t active_house_id) {
+    uint32_t active_house_id,
+    const Domain::ITileOverrideProvider *tile_overrides) {
   if (!map || !renderer) {
     state.overlay_collector.clear();
-    retained_tile_overrides_.reset();
     renderBackground();
     return;
   }
@@ -343,21 +448,17 @@ void MapPanel::renderCanvas(
   renderer->setCameraPosition(camera_.getCameraPosition().x,
                               camera_.getCameraPosition().y);
   renderer->setSelectionProvider(selection_provider);
+  renderer->setClassicSelectionShade(
+      !highlight_settings_ ||
+      highlight_settings_->mode == Core::HighlightMode::Classic);
   renderer->setCurrentHouseId(active_house_id);
   const bool is_lod_active = Rendering::LODPolicy::isLodActive(camera_.getZoom());
   renderer->setLODMode(is_lod_active);
   if (overlay_host_) {
     overlay_host_->setLODMode(is_lod_active);
   }
-  const std::shared_ptr<const Domain::ITileOverrideProvider> active_overrides =
-      (replace_preview_ && replace_preview_->enabled &&
-       !replace_preview_hold_before_)
-          ? replace_preview_->tile_overrides
-          : nullptr;
-  retained_tile_overrides_ = active_overrides;
   {
-    ScopedRendererTileOverrides override_guard(renderer,
-                                               active_overrides.get());
+    ScopedRendererTileOverrides override_guard(renderer, tile_overrides);
     renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
                      static_cast<int>(camera_.getViewportSize().y),
                      anim_ticks ? *anim_ticks : Rendering::AnimationTicks{});
@@ -370,153 +471,6 @@ void MapPanel::renderCanvas(
         ImVec2(camera_.getViewportSize().x, camera_.getViewportSize().y),
         ImVec2(0, 1), ImVec2(1, 0));
   }
-}
-
-void MapPanel::renderSelectionOverlays(
-    ImDrawList *draw_list,
-    const Rendering::ISelectionDataProvider *selection_provider,
-    const glm::vec2 &mouse_pos) {
-  if (!overlay_host_) {
-    return;
-  }
-
-  overlay_host_->renderSelectionOverlays(SelectionOverlayRequest{
-      .drawList = draw_list,
-      .camera = &camera_,
-      .showGrid = view_settings_ ? view_settings_->show_grid : show_grid_,
-      .showAllFloors = view_settings_ ? view_settings_->show_all_floors : true,
-      .floorVisibilityMode =
-          view_settings_ ? view_settings_->floor_visibility_mode
-                         : Core::FloorVisibilityMode::ClientVisible,
-      .selectionProvider = selection_provider,
-      .selectionSettings = selection_settings_,
-      .magicWandPreview =
-          input_controller_ ? input_controller_->getMagicWandPreview()
-                            : nullptr,
-      .bucketPreview =
-          input_controller_ ? input_controller_->getBucketPreview() : nullptr,
-      .hoverTarget =
-          input_controller_ ? &input_controller_->getHoverTarget() : nullptr,
-      .mousePos = mouse_pos,
-      .showDragBox = input_.isDragSelecting() && input_.shouldShowBoxOverlay(),
-      .dragStartScreen = input_.getDragStartScreen(),
-      .dragBoxMode = input_.getActiveBoxMode(),
-      .showLasso = input_.shouldShowLassoOverlay(),
-      .lassoPoints = &input_.getLassoPoints(),
-      .lassoCurrentMouse = input_.getCurrentMousePos(),
-      .lassoMode = input_.getActiveLassoMode(),
-      .lassoShowHandles = !input_.isLassoFreehand(),
-  });
-}
-
-void MapPanel::renderWorldOverlays(
-    ImDrawList *draw_list, Domain::ChunkedMap *map,
-    Rendering::RenderState &state, Rendering::MapRenderer *renderer,
-    const Rendering::AnimationTicks *anim_ticks,
-    const Rendering::ISelectionDataProvider *selection_provider,
-    uint32_t active_house_id, const FrameCapture &frame,
-    const Core::ActiveCanvasToolState &tool_state, bool tab_preview_active) {
-  if (!map || !overlay_host_ || !view_settings_) {
-    return;
-  }
-
-  const bool is_zone_brush_active =
-      brush_controller_ && brush_controller_->getCurrentBrush() &&
-      brush_controller_->getCurrentBrush()->getType() ==
-          Brushes::BrushType::Zone;
-  const uint16_t live_zone_id =
-      (is_zone_brush_active && brush_controller_->getZoneBrush())
-          ? brush_controller_->getZoneBrush()->getZoneId()
-          : 0;
-
-  overlay_host_->renderWorldOverlays(WorldOverlayRequest{
-      .drawList = draw_list,
-      .camera = &camera_,
-      .map = map,
-      .clientData = renderer ? renderer->getClientData() : nullptr,
-      .spriteManager = renderer ? renderer->getSpriteManager() : nullptr,
-      .overlaySpriteCache =
-          renderer ? renderer->getOverlaySpriteCache() : nullptr,
-      .viewSettings = view_settings_,
-      .overlayCollector = &state.overlay_collector,
-      .selectionProvider = selection_provider,
-      .brushRegistry =
-          brush_controller_ ? brush_controller_->getBrushRegistry() : nullptr,
-      .searchPulseTarget =
-          session_ ? &session_->getSearchPulseTarget() : nullptr,
-      .animTicks = anim_ticks,
-      .mapMutationEpoch = session_ ? session_->getMapMutationEpoch() : 0u,
-      .activeHouseId = active_house_id,
-      .activeZoneId = live_zone_id,
-      .isZoneBrushActive = is_zone_brush_active,
-  });
-
-  if (input_.shouldShowDragPreview() && session_ &&
-      !input_.dragStartedWithBrush()) {
-    auto &preview_service = session_->getPreviewService();
-    if (!drag_preview_active_) {
-      preview_service.setProvider(
-          std::make_unique<Services::Preview::DragPreviewProvider>(
-              session_->getSelectionService(), map, input_.getDragStartTile()));
-      drag_preview_active_ = true;
-    }
-    preview_service.updateCursor(camera_.screenToTile(frame.mouse_pos));
-  } else if (drag_preview_active_) {
-    if (session_) {
-      session_->getPreviewService().clearPreview();
-    }
-    drag_preview_active_ = false;
-  }
-
-  const bool teleport_picking =
-      input_controller_ && input_controller_->isTeleportPicking();
-  const bool brush_stroke_active =
-      input_.isDragSelecting() && input_.dragStartedWithBrush() &&
-      !frame.any_popup_open;
-  const bool show_preview =
-      !teleport_picking && session_ &&
-      session_->getPreviewService().hasPreview() && !frame.any_popup_open &&
-      (is_hovered_ || drag_preview_active_ || brush_stroke_active) &&
-      !tab_preview_active;
-  if (show_preview) {
-    renderPreviewOverlay(draw_list, map, renderer, anim_ticks, frame.mouse_pos);
-  }
-
-  if (teleport_picking) {
-    const bool hovering_canvas = is_hovered_ && !frame.any_popup_open;
-    wants_crosshair_cursor_ = hovering_canvas && !input_.isPanning();
-    if (input_.isPanning()) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    }
-    if (hovering_canvas && overlay_host_) {
-      overlay_host_->renderTeleportPickOverlay(TeleportPickOverlayRequest{
-          .drawList = draw_list,
-          .camera = &camera_,
-          .map = map,
-          .mousePos = frame.mouse_pos,
-      });
-    }
-    return;
-  }
-  wants_crosshair_cursor_ = false;
-
-  const auto cursor_spec = Tools::resolveCursorSpec(
-      tool_state, brush_controller_, is_hovered_, brush_stroke_active);
-  const uint16_t swatch_id =
-      (cursor_spec.has_value() &&
-       cursor_spec->kind == Core::CanvasCursorKind::Bucket &&
-       brush_controller_ &&
-       brush_controller_->canUseBucketForCurrentBrush() &&
-       brush_controller_->getCurrentBrush())
-          ? brush_controller_->getCurrentBrush()->getPreviewItemId()
-          : uint16_t{0};
-  const bool show_cursor_chip =
-      !frame.any_popup_open && (is_hovered_ || brush_stroke_active ||
-                                tool_state.isPanning || tool_state.isLassoActive);
-  Tools::applyCanvasCursor(
-      draw_list, frame.mouse_pos, camera_, overlay_host_.get(), cursor_spec,
-      show_cursor_chip, renderer ? renderer->getClientData() : nullptr,
-      renderer ? renderer->getOverlaySpriteCache() : nullptr, swatch_id);
 }
 
 void MapPanel::renderInternal(Domain::ChunkedMap *map,
@@ -541,21 +495,81 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
 
   const Rendering::ISelectionDataProvider *selection_provider =
       session_ ? &selection_adapter_ : nullptr;
-  const uint32_t active_house_id = resolveActiveHouseId();
+  const uint32_t active_house_id =
+      MapPanelOverlayBuilder::resolveActiveHouseId(brush_controller_);
+
+  const glm::vec2 cam_pos = camera_.getCameraPosition();
+  const float cam_zoom = camera_.getZoom();
+  const bool moved_this_frame =
+      has_last_cam_state_ &&
+      (std::abs(cam_pos.x - last_cam_pos_.x) > 1e-4f ||
+       std::abs(cam_pos.y - last_cam_pos_.y) > 1e-4f ||
+       std::abs(cam_zoom - last_cam_zoom_) > 1e-4f);
+  if (moved_this_frame) {
+    camera_settle_frames_ = 3;
+  } else if (camera_settle_frames_ > 0) {
+    --camera_settle_frames_;
+  }
+  const bool is_camera_moving = (camera_settle_frames_ > 0);
+  last_cam_pos_ = cam_pos;
+  last_cam_zoom_ = cam_zoom;
+  has_last_cam_state_ = true;
+
+  const PreviewSyncResult preview_sync =
+      syncActivePreviewProvider(map, renderer, frame, tab_preview_active);
 
   renderCanvas(map, state, renderer, anim_ticks, selection_provider,
-               active_house_id);
+               active_house_id, preview_sync.effective_overrides);
+
+  const MapPanelOverlayBuildContext overlay_ctx{
+      .camera = &camera_,
+      .input = &input_,
+      .session = session_,
+      .renderer = renderer,
+      .view_settings = view_settings_,
+      .selection_settings = selection_settings_,
+      .highlight_settings = highlight_settings_,
+      .brush_controller = brush_controller_,
+      .input_controller = input_controller_,
+      .selection_provider = selection_provider,
+      .show_grid = show_grid_,
+      .active_house_id = active_house_id,
+  };
 
   ImDrawList *draw_list = ImGui::GetWindowDrawList();
   draw_list->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
-  renderSelectionOverlays(draw_list, selection_provider, frame.mouse_pos);
-  renderWorldOverlays(draw_list, map, state, renderer, anim_ticks,
-                      selection_provider, active_house_id, frame, tool_state,
-                      tab_preview_active);
+  if (overlay_host_) {
+    overlay_host_->renderSelectionOverlays(
+        MapPanelOverlayBuilder::buildSelectionOverlayRequest(
+            overlay_ctx, draw_list, map, anim_ticks, frame.mouse_pos,
+            is_camera_moving));
+    if (map && view_settings_) {
+      overlay_host_->renderWorldOverlays(
+          MapPanelOverlayBuilder::buildWorldOverlayRequest(
+              overlay_ctx, draw_list, map, state, anim_ticks,
+              preview_sync.effective_overrides));
+      if (preview_sync.show_preview && session_) {
+        overlay_host_->renderPreviewOverlay(
+            MapPanelOverlayBuilder::buildPreviewOverlayRequest(
+                overlay_ctx, draw_list, map, anim_ticks,
+                preview_sync.preview_overrides,
+                preview_sync.effective_overrides));
+      }
+      wants_crosshair_cursor_ = MapPanelOverlayBuilder::presentCanvasCursor(
+          overlay_ctx, draw_list, map, overlay_host_.get(), tool_state,
+          frame.mouse_pos, is_hovered_, frame.any_popup_open,
+          preview_sync.teleport_picking, preview_sync.brush_stroke_active);
+    }
+  }
   draw_list->PopClipRect();
 
-  renderOverlay(is_hovered_ ||
-                (frame.over_status_overlay && !frame.any_popup_open));
+  if (overlay_host_) {
+    const bool show_cursor_in_status =
+        is_hovered_ || (frame.over_status_overlay && !frame.any_popup_open);
+    overlay_host_->renderStatusOverlay(
+        MapPanelOverlayBuilder::buildStatusOverlayRequest(
+            overlay_ctx, draw_list, show_cursor_in_status));
+  }
 }
 
 void MapPanel::renderBackground() {
@@ -566,88 +580,6 @@ void MapPanel::renderBackground() {
   draw_list->AddRectFilled(ImVec2(pos.x, pos.y),
                            ImVec2(pos.x + size.x, pos.y + size.y),
                            Config::Colors::MAP_BACKGROUND);
-}
-
-void MapPanel::renderOverlay(bool show_cursor_in_status) {
-  if (!overlay_host_) {
-    return;
-  }
-
-  size_t selection_count = 0;
-  size_t unique_tile_count = 0;
-  if (session_) {
-    const auto &sel = session_->getSelectionService();
-    selection_count = sel.size();
-    unique_tile_count = sel.getUniqueTileCount();
-  }
-  overlay_host_->renderStatusOverlay(StatusOverlayRequest{
-      .drawList = ImGui::GetWindowDrawList(),
-      .camera = &camera_,
-      .selectionCount = selection_count,
-      .showCursorInStatus = show_cursor_in_status,
-      .framerate = ImGui::GetIO().Framerate,
-      .uniqueTileCount = unique_tile_count,
-  });
-}
-
-void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
-                                    const Domain::ChunkedMap *map,
-                                    Rendering::MapRenderer *renderer,
-                                    const Rendering::AnimationTicks *anim_ticks,
-                                    const glm::vec2 &mouse_pos) {
-  if (!session_ || !overlay_host_ || !view_settings_) {
-    return;
-  }
-  const Domain::Position mouse_tile = camera_.screenToTile(mouse_pos);
-  const float floor_offset = Rendering::FloorIterator::getFloorOffset(
-      camera_.getCurrentFloor(), camera_.getCurrentFloor());
-  const float offset_tiles = floor_offset / Config::Rendering::TILE_SIZE;
-  glm::vec2 local = mouse_pos - camera_.getViewportPos() -
-                    camera_.getViewportSize() * 0.5f;
-  local /= (Config::Rendering::TILE_SIZE * camera_.getZoom());
-  const float world_x = camera_.getCameraPosition().x + local.x + offset_tiles;
-  const float world_y = camera_.getCameraPosition().y + local.y + offset_tiles;
-  const float frac_x = world_x - std::floor(world_x);
-  const float frac_y = world_y - std::floor(world_y);
-
-  auto &preview_service = session_->getPreviewService();
-  const ImGuiIO &io = ImGui::GetIO();
-  uint32_t preview_modifiers = 0;
-  if (brush_controller_ && brush_controller_->isGeometricDragActive()) {
-    preview_modifiers = brush_controller_->getLatchedStrokeModifiers();
-  } else {
-    preview_modifiers = MapPanelInput::readBrushModifiers(io);
-  }
-  preview_service.updateModifiers(preview_modifiers);
-  preview_service.updateCursor(mouse_tile);
-  preview_service.updateFractional(frac_x, frac_y);
-
-  const auto &preview_tiles = preview_service.getPreviewTiles();
-  const uint64_t preview_rev = preview_service.getContentRevision();
-
-  overlay_host_->renderPreviewOverlay(PreviewOverlayRequest{
-      .drawList = draw_list,
-      .clientData = renderer ? renderer->getClientData() : nullptr,
-      .spriteManager = renderer ? renderer->getSpriteManager() : nullptr,
-      .spriteCache = renderer ? renderer->getOverlaySpriteCache() : nullptr,
-      .tiles = &preview_tiles,
-      .anchorWorldPos = preview_service.getAnchorPosition(),
-      .cameraPos = camera_.getCameraPosition(),
-      .viewportPos = camera_.getViewportPos(),
-      .viewportSize = camera_.getViewportSize(),
-      .zoom = camera_.getZoom(),
-      .style = preview_service.getStyle(),
-      .map = map,
-      .animTicks = anim_ticks,
-      .animateItems = view_settings_->animate_items,
-      .animateCreatures = view_settings_->animate_creatures,
-      .showSpecialTiles = view_settings_->show_special_tiles,
-      .showAllFloors = view_settings_->show_all_floors,
-      .floorVisibilityMode = view_settings_->floor_visibility_mode,
-      .currentFloor = camera_.getCurrentFloor(),
-      .previewRevision = preview_rev,
-      .providerId = preview_service.getProviderGeneration(),
-  });
 }
 
 } // namespace MapEditor::UI

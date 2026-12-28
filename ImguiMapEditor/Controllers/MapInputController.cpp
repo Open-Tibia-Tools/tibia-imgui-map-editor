@@ -425,7 +425,7 @@ MapInputController::PickCacheBaseKey MapInputController::buildPickCacheBaseKey(
   key.zoom_q = static_cast<int>(std::lround(zoom * 100.0f));
   key.anim_bucket = anim_time_ms / 100;
   key.pixel_perfect = settings_.use_pixel_perfect;
-  key.hatch = settings_.hover_highlight_hatch;
+  key.hatch = pick_ctx.build_hover_hatch;
   key.show_all_floors = vs ? vs->show_all_floors : true;
   key.show_creatures = vs ? vs->show_creatures : true;
   key.show_spawns = vs ? vs->show_spawns : true;
@@ -445,7 +445,9 @@ void MapInputController::updateMagicWandPreview(
   }
   ensureCorrectStrategy(session);
   auto pick_ctx = buildPickContext(pos, camera.getZoom(), anim_time_ms, false, session);
-  pick_ctx.build_hover_hatch = settings_.hover_highlight_hatch;
+  pick_ctx.build_hover_hatch =
+      !app_settings_ ||
+      app_settings_->highlight.mode == Core::HighlightMode::Modern;
   pick_ctx.extract_cpu_segments = !gpu_silhouette_enabled_;
   const auto mode = (settings_.magic_wand_mode == static_cast<int>(Domain::MagicWandMode::Neighbour))
                         ? Domain::MagicWandMode::Neighbour : Domain::MagicWandMode::Viewport;
@@ -488,7 +490,7 @@ void MapInputController::cancelActiveDrag(Core::ISessionUiState *ui_state) {
 void MapInputController::resetInputState(Core::ISessionUiState *ui_state) {
   cancelActiveDrag(ui_state);
   show_context_menu_ = false;
-  hover_target_ = HoverTargetInfo::invalid();
+  hover_target_.clear();
   hover_cache_key_.valid = false;
   clearMagicWandPreview();
   clearBucketPreview();
@@ -509,6 +511,9 @@ void MapInputController::updateHoverTarget(const Domain::Position &pos, const gl
     return;
   }
   hover_target_ = current_strategy_->pickHoverTarget(document->getMap(), pos, pixel_offset, pick_ctx);
+  if (hover_target_.mask.isValid()) {
+    hover_target_.mask.revision = ++hover_mask_revision_;
+  }
   hover_cache_key_ = key;
 }
 uint16_t MapInputController::pickPixelPerfectHoveredItemId(

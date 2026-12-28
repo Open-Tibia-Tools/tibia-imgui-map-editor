@@ -1,5 +1,6 @@
 #include "HoverContourOcclusion.h"
 #include "Application/Selection/SpriteContourBuilder.h"
+#include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
@@ -11,11 +12,47 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::AppLogic {
 
 using namespace Domain::Selection;
+
+void HoverContourOcclusion::buildRectMask(HoverTargetInfo &hit, float zoom) {
+  if (!hit.isValid()) {
+    hit.mask.clear();
+    return;
+  }
+  const float w = hit.rect_max_local_px.x - hit.rect_min_local_px.x;
+  const float h = hit.rect_max_local_px.y - hit.rect_min_local_px.y;
+  if (!(w > 0.0f) || !(h > 0.0f)) {
+    hit.mask.clear();
+    return;
+  }
+  Rendering::SpritePartRect rect{};
+  rect.left = hit.rect_min_local_px.x;
+  rect.top = hit.rect_min_local_px.y;
+  rect.width = w;
+  rect.height = h;
+  SilhouetteRaster::TaggedPartsMaskInput in{};
+  in.origin = hit.entry.getPosition();
+  in.solid_rects = std::span<const Rendering::SpritePartRect>(&rect, 1u);
+  in.zoom = (zoom > 0.0f) ? zoom : 1.0f;
+  in.min_step = 1;
+  in.max_mask_dim = 512;
+  in.max_mask_pixels = 262'144u;
+  in.extract_cpu_segments = false;
+  in.build_hatch = false;
+  UnifiedSilhouetteResult res;
+  if (SilhouetteRaster::buildFromTaggedParts(in, res) && res.mask.isValid()) {
+    res.mask.revision = 1u;
+    hit.mask = std::move(res.mask);
+  } else {
+    hit.mask.clear();
+  }
+}
 
 void HoverContourOcclusion::buildOccludedContour(
     const Domain::ChunkedMap &map, HoverTargetInfo &hit,
@@ -36,6 +73,7 @@ void HoverContourOcclusion::buildOccludedContour(
           hit.rect_min_local_px, hit.rect_max_local_px, hit.hatch_segments,
           hatch_period);
     }
+    buildRectMask(hit, ctx.zoom);
   };
   if (hit.entry.getType() == EntityType::Spawn) {
     emitRectFallback();
@@ -162,13 +200,44 @@ void HoverContourOcclusion::buildOccludedContour(
     }
   }
 
-  // Step D: build occluded outer silhouette contour (and optional hatch).
+  // Step D: build occluded outer silhouette contour (and optional hatch) for
+  // CPU fallback & tests, plus packed GL_R8 UnifiedMaskData for GPU Slot 2.
   SpriteContourBuilder::build(hit_parts, alpha_cache, hit.rect_min_local_px,
                               hit.rect_max_local_px, hit.contour_segments,
                               occluders,
                               ctx.build_hover_hatch ? &hit.hatch_segments
                                                     : nullptr,
                               hatch_period);
+
+  std::vector<SilhouetteRaster::TaggedSpritePart> tagged;
+  tagged.reserve(hit_parts.size() + occluders.size());
+  for (const auto &p : hit_parts) {
+    tagged.push_back({p, SilhouetteMaskRole::Target, false});
+  }
+  for (const auto &occ : occluders) {
+    tagged.push_back({occ, SilhouetteMaskRole::Occluder, false});
+  }
+  SilhouetteRaster::TaggedPartsMaskInput mask_in{};
+  mask_in.origin = hit_pos;
+  mask_in.parts = tagged;
+  mask_in.alpha_cache = alpha_cache;
+  mask_in.zoom = (ctx.zoom > 0.0f) ? ctx.zoom : 1.0f;
+  mask_in.min_step = 1;
+  mask_in.max_mask_dim = 512;
+  mask_in.max_mask_pixels = 262'144u;
+  mask_in.extract_cpu_segments = false;
+  mask_in.build_hatch = false;
+  UnifiedSilhouetteResult mask_res;
+  if (SilhouetteRaster::buildFromTaggedParts(mask_in, mask_res) &&
+      mask_res.mask.isValid()) {
+    mask_res.mask.revision = 1u;
+    hit.mask = std::move(mask_res.mask);
+  } else if (mask_res.had_missing_masks && !hit.contour_segments.empty()) {
+    // Sprite alpha masks were not decoded yet -> match rect fallback on GPU.
+    buildRectMask(hit, ctx.zoom);
+  } else {
+    hit.mask.clear();
+  }
 }
 
 } // namespace MapEditor::AppLogic

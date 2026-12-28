@@ -89,11 +89,13 @@ void CreaturePreviewProvider::buildPreview() const {
   if ((modifiers_ & Brushes::Modifiers::Ctrl) != 0) {
     PreviewTileData tile(0, 0, 0);
     tile.zone_color = kCtrlEraseFootprintColor;
+    tile.is_erase_footprint = true;
     if (map_ && hasCursor_) {
       if (const auto *existing = map_->getTile(anchor_);
           existing && existing->hasCreature()) {
         tile.is_invalid = true;
-        copyCreatureToPreview(tile, existing->getCreature());
+        copyCreatureToPreview(tile, existing->getCreature(),
+                              PreviewItemRole::Doomed);
       }
     }
     tiles_.push_back(std::move(tile));

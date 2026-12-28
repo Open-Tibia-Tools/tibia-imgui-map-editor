@@ -19,6 +19,20 @@ enum class PreviewStyle {
 };
 
 /**
+ * Semantic role of an item or creature within a preview tile.
+ * Distinguishes active brush targets from untouched map context items copied
+ * solely for Z-layering/elevation, autoborder neighbor deltas, and erase
+ * targets/survivors.
+ */
+enum class PreviewItemRole : uint8_t {
+  Primary = 0,     // Newly placed / active brush target on primary footprint
+  AutoBorderDelta, // Added/changed on neighbor tile due to autoborder/alignment
+  ContextExisting, // Untouched existing map item copied for layering/elevation
+  Doomed,          // Existing map item/creature that will be erased
+  Surviving,       // Existing map item/creature surviving an erase preview
+};
+
+/**
  * Single item within a preview tile.
  * Lightweight POD structure for efficient storage.
  */
@@ -27,12 +41,14 @@ struct PreviewItemData {
   uint16_t subtype = 0;         // Stack count or fluid type
   float elevationOffset = 0.0f; // Accumulated elevation (unzoomed world px)
   std::optional<uint16_t> explicit_subtype;
+  PreviewItemRole role = PreviewItemRole::Primary;
 
   PreviewItemData() = default;
   PreviewItemData(uint32_t id, uint16_t sub = 0, float elev = 0.0f,
-                  std::optional<uint16_t> explicitSub = std::nullopt)
+                  std::optional<uint16_t> explicitSub = std::nullopt,
+                  PreviewItemRole itemRole = PreviewItemRole::Primary)
       : itemId(id), subtype(sub), elevationOffset(elev),
-        explicit_subtype(explicitSub) {}
+        explicit_subtype(explicitSub), role(itemRole) {}
 };
 
 /**
@@ -42,6 +58,7 @@ struct PreviewItemData {
 struct PreviewTileData {
   Domain::Position relativePosition{0, 0, 0};
   std::vector<PreviewItemData> items;
+  std::vector<PreviewItemData> removed_items;
 
   // Creature name for creature drag preview (outfit looked up from
   // CreatureType)
@@ -49,6 +66,7 @@ struct PreviewTileData {
   std::optional<Domain::Outfit> creature_outfit;
   uint8_t creature_direction = 2; // 0=North, 1=East, 2=South, 3=West
   bool creature_is_npc = false;
+  PreviewItemRole creature_role = PreviewItemRole::Primary;
 
   // Spawn indicator for spawn drag preview
   bool has_spawn = false;
@@ -79,6 +97,20 @@ struct PreviewTileData {
   // map tile should be visually masked before drawing post-erase items.
   bool is_erase_preview = false;
 
+  // True when this tile belongs to an Erase / Ctrl+Erase brush cursor
+  // footprint (merges into one unified Modern outer cursor frame with zero
+  // wash fill while Classic mode uses zone_color unchanged).
+  bool is_erase_footprint = false;
+
+  // True when this tile is part of the primary brush/paste/drag footprint
+  // (false for autoborder/alignment neighbor-only diff tiles).
+  bool is_primary_footprint = true;
+
+  // True when WYSIWYG silhouette should morphologically close internal pebble
+  // gaps into a tight outer contour (e.g. sparse gravel/debris CarpetBrush)
+  // while preserving strict 2.5D occlusion behind upright props/roofs.
+  bool use_closed_outer_silhouette = false;
+
   // Non-zero for tiles belonging to the same composite stamp instance.
   uint16_t composite_group_id = 0;
 
@@ -89,16 +121,23 @@ struct PreviewTileData {
       : relativePosition(x, y, static_cast<int16_t>(z)) {}
 
   bool empty() const {
-    return items.empty() && !creature_name.has_value() && !has_spawn &&
-           zone_color == 0 &&
+    return items.empty() && removed_items.empty() && !creature_name.has_value() &&
+           !has_spawn && zone_color == 0 &&
            indicator_type == Core::TileIndicatorType::None &&
            preview_flags == Domain::TileFlag::None &&
-           !is_floor_below_punch && !is_erase_preview;
+           !is_floor_below_punch && !is_erase_preview && !is_erase_footprint;
   }
 
   void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f,
-               std::optional<uint16_t> explicitSubtype = std::nullopt) {
-    items.emplace_back(itemId, subtype, elevation, explicitSubtype);
+               std::optional<uint16_t> explicitSubtype = std::nullopt,
+               PreviewItemRole role = PreviewItemRole::Primary) {
+    items.emplace_back(itemId, subtype, elevation, explicitSubtype, role);
+  }
+
+  void addRemovedItem(uint32_t itemId, uint16_t subtype = 0,
+                      std::optional<uint16_t> explicitSubtype = std::nullopt) {
+    removed_items.emplace_back(itemId, subtype, 0.0f, explicitSubtype,
+                               PreviewItemRole::Doomed);
   }
 };
 

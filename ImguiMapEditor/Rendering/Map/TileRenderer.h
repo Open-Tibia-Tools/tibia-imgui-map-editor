@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Config.h"
 #include "Domain/FormatRules.h"
+#include "Domain/ITileOverrideProvider.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -14,6 +15,7 @@
 #include "Rendering/Utils/SpriteEmitter.h"
 #include "Services/SecondaryClientConstants.h"
 #include "Services/ViewSettings.h"
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -24,7 +26,6 @@ namespace MapEditor {
 
 namespace Domain {
 class Chunk;
-class ITileOverrideProvider;
 } // namespace Domain
 
 namespace Services {
@@ -160,6 +161,12 @@ public:
                   OverlayCollector *overlay_collector = nullptr,
                   float alpha = 1.0f,
                   std::vector<const Domain::Tile *> *tooltip_tiles = nullptr);
+
+  void queueVirtualOverrideChunk(
+      int32_t chunk_x, int32_t chunk_y, int floor_z, float chunk_screen_x,
+      float chunk_screen_y, float zoom, const AnimationTicks &anim_ticks,
+      std::vector<uint32_t> &missing_sprites,
+      OverlayCollector *overlay_collector = nullptr, float alpha = 1.0f);
 
   void queueChunkToTileCache(
       const Domain::Chunk &chunk, int floor_z, float chunk_world_x,
@@ -330,6 +337,62 @@ private:
 
   void updateSelectionBounds();
 
+  struct OverrideSlotStyle {
+    TileColor color{1.0f, 1.0f, 1.0f};
+    float alpha = 1.0f;
+  };
+
+  [[nodiscard]] static constexpr bool
+  isOverrideSlotHidden(const Domain::TileOverrideView &ov,
+                       bool slot_doomed) noexcept {
+    return slot_doomed && ov.hide_doomed;
+  }
+
+  [[nodiscard]] static OverrideSlotStyle resolveOverrideSlotStyle(
+      const Domain::TileOverrideView &ov, const TileColor &base_color,
+      float base_alpha, bool slot_translucent) noexcept {
+    const bool any_flagged = ov.ground_translucent ||
+                             ov.creature_translucent ||
+                             ov.translucent_item_mask != 0u ||
+                             ov.tail_items_translucent ||
+                             ov.ground_doomed || ov.creature_doomed ||
+                             ov.hasAnyDoomedItem();
+    const bool apply_invalid =
+        ov.tint_invalid && (slot_translucent || !any_flagged);
+    TileColor col = base_color;
+    if (apply_invalid) {
+      col.g *= 0.38f;
+      col.b *= 0.38f;
+    }
+    const float out_alpha =
+        slot_translucent ? std::clamp(ov.translucent_alpha, 0.0f, 1.0f)
+                         : base_alpha;
+    return {col, out_alpha};
+  }
+
+  void queueTileWithOverride(
+      const Domain::Tile &tile, int tile_x, int tile_y, int tile_z,
+      float screen_x, float screen_y, float zoom,
+      const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
+      OverlayCollector *overlay_collector, float alpha,
+      const Domain::TileOverrideView *override_view);
+
+  void queueOverriddenChunk(
+      const Domain::Chunk *chunk, int32_t chunk_wx, int32_t chunk_wy,
+      int floor_z, float chunk_screen_x, float chunk_screen_y, float zoom,
+      const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
+      OverlayCollector *overlay_collector, float alpha,
+      std::vector<const Domain::Tile *> *tooltip_tiles,
+      const Domain::ITileOverrideProvider &override_provider);
+
+  void queueChunkDiagonals(
+      const Domain::Chunk *chunk, int32_t chunk_wx, int32_t chunk_wy,
+      int floor_z, float chunk_screen_x, float chunk_screen_y, float zoom,
+      const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
+      OverlayCollector *overlay_collector, float alpha,
+      std::vector<const Domain::Tile *> *tooltip_tiles,
+      const Domain::ITileOverrideProvider *override_provider);
+
   // Scratch buffer for avoiding allocations in hot path
   // Stores {Item*, ItemType*} to avoid redundant lookups in the OnTop pass
   std::vector<ItemRenderer::RenderItem> on_top_item_cache_;
@@ -347,6 +410,8 @@ private:
     float item_alpha = 1.0f;
     float elevation = 0.0f;
     TileRenderMeta meta{};
+    Domain::TileOverrideView override_view{};
+    bool is_overridden = false;
     bool in_selection_bounds = false;
     bool hook_south = false;
     bool hook_east = false;

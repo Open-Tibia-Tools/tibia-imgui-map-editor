@@ -167,7 +167,7 @@ public:
                                 float zoom = 0.0f, int64_t anim_time_ms = 0);
 
   void clearHoverTarget() noexcept {
-    hover_target_ = Services::Selection::HoverTargetInfo::invalid();
+    hover_target_.clear();
     hover_cache_key_.valid = false;
   }
 
@@ -290,6 +290,7 @@ private:
 
   // Hover preview target (0-I/O) and Magic Wand Tab-hold preview cache
   Services::Selection::HoverTargetInfo hover_target_;
+  uint64_t hover_mask_revision_ = 0;
   struct PickCacheBaseKey {
     bool valid = false;
     const Core::IMapDocumentView *document = nullptr;

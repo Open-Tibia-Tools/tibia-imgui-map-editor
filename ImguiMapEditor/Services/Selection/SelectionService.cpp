@@ -205,13 +205,19 @@ void SelectionService::selectRegion(Domain::ChunkedMap *map, int32_t min_x,
             }
           }
         }
+        if (!filter.specific_entity.has_value() && filter.include_ground &&
+            bucket_.hasEntriesAt(pos)) {
+          if (bucket_.setWholeTile(pos, true)) {
+            any_added = true;
+          }
+        }
       }
     }
   }
 
   if (collect_added && !added.empty()) {
     notifyChanged(added, {});
-  } else if (!collect_added && any_added) {
+  } else if (any_added) {
     ++revision_;
   }
 }
@@ -381,6 +387,12 @@ void SelectionService::removeEntity(const EntityId &id) {
   notifyChanged({}, {removed});
 }
 
+void SelectionService::markWholeTile(const Domain::Position &pos) {
+  if (bucket_.setWholeTile(pos, true)) {
+    ++revision_;
+  }
+}
+
 void SelectionService::toggleEntity(Domain::ChunkedMap * /*map*/,
                                     const SelectionEntry &entry) {
   if (!entry.isValid()) {
@@ -440,7 +452,9 @@ void SelectionService::restoreSnapshot(const SelectionSnapshot &snapshot) {
     const auto restored_entries = restored.getAllEntries();
     for (const auto &entry : restored_entries) {
       const SelectionEntry *cur = bucket_.find(entry.id);
-      if (!cur || cur->item_id != entry.item_id) {
+      if (!cur || cur->item_id != entry.item_id ||
+          restored.isWholeTileSelected(entry.id.position) !=
+              bucket_.isWholeTileSelected(entry.id.position)) {
         identical = false;
         break;
       }

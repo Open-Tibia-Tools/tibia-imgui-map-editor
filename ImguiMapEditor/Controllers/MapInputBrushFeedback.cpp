@@ -324,7 +324,7 @@ void MapInputController::updateBucketPreview(
     }
   }
   req.hovered_item_id = hovered_border_id;
-  req.build_hatch = settings_.bucket_preview_hatch;
+  req.build_hatch = true;
   req.extract_cpu_segments = !gpu_silhouette_enabled_;
   req.selection_revision = sel_rev;
   req.selection_mask = sel_mask;

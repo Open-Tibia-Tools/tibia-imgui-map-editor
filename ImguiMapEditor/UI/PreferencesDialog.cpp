@@ -12,6 +12,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/HighlightPreferencesSection.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StackFormat.h"
 #include "Utils/StringCopy.h"
@@ -392,6 +393,13 @@ void PreferencesDialog::renderEditorTab() {
     }
 
     ImGui::Spacing();
+  }
+
+  if (app_settings_ &&
+      Widgets::renderHighlightPreferencesSection(app_settings_->highlight)) {
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
   }
 
   renderTypographySection();

@@ -1,9 +1,11 @@
 #include "Presentation/Overlays/PreviewOverlayTileRenderer.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/ICoordinateTransformer.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Presentation/Overlays/PreviewRenderTraversal.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -19,7 +21,127 @@
 
 namespace MapEditor::Presentation {
 
+namespace {
+
+[[nodiscard]] ImU32 applyPulseAlpha(ImU32 col, float pulse_t, float base_alpha,
+                                    float pulse_boost) noexcept {
+  const uint32_t r = (col >> IM_COL32_R_SHIFT) & 0xFFu;
+  const uint32_t g = (col >> IM_COL32_G_SHIFT) & 0xFFu;
+  const uint32_t b = (col >> IM_COL32_B_SHIFT) & 0xFFu;
+  const float a = std::clamp(base_alpha + pulse_boost * pulse_t, 0.0f, 1.0f);
+  return IM_COL32(r, g, b, static_cast<uint32_t>(std::lround(a * 255.0f)));
+}
+
+void drawModernHaloRect(ImDrawList *drawList, const ImVec2 &tl,
+                        const ImVec2 &br, ImU32 haloCol, ImU32 coreCol,
+                        float haloW, float coreW) {
+  if (haloCol != 0u && haloW > 0.0f) {
+    drawList->AddRect(tl, br, haloCol, 0.0f, haloW, ImDrawFlags_None);
+  }
+  if (coreCol != 0u && coreW > 0.0f) {
+    drawList->AddRect(tl, br, coreCol, 0.0f, coreW, ImDrawFlags_None);
+  }
+}
+
+[[nodiscard]] ImU32 makeSemanticPerimeterCore(uint32_t zone_color_argb,
+                                              float pulse_t) noexcept {
+  const uint32_t r = (zone_color_argb >> 16) & 0xFFu;
+  const uint32_t g = (zone_color_argb >> 8) & 0xFFu;
+  const uint32_t b = zone_color_argb & 0xFFu;
+  const uint32_t a = static_cast<uint32_t>(
+      std::clamp(225.0f + 25.0f * pulse_t, 0.0f, 255.0f));
+  return IM_COL32(r, g, b, a);
+}
+
+[[nodiscard]] OuterPerimeterDrawStyle
+makeSolidPerimeterStyle(const HighlightOverlayVisuals &vis,
+                        bool use_silhouette_widths) noexcept {
+  return OuterPerimeterDrawStyle{
+      .core_color = vis.outline_color,
+      .halo_color = vis.halo_color,
+      .core_width_px = use_silhouette_widths ? vis.core_width_px
+                                             : vis.perimeter_core_width_px,
+      .halo_width_px = use_silhouette_widths ? vis.halo_width_px
+                                             : vis.perimeter_halo_width_px,
+      .outset_px = 0.0f,
+  };
+}
+
+void renderModernPerimeterEdges(
+    const PreviewOverlayTileRenderer::ZoneOverlayContext &ctx,
+    const Domain::ICoordinateTransformer &camera,
+    const HighlightOverlayVisuals &modernVis,
+    const HighlightOverlayVisuals &invalidVis,
+    const HighlightOverlayVisuals &destructiveVis) {
+  const int16_t activeFloor = static_cast<int16_t>(ctx.viewFloor);
+  for (const auto &group : ctx.modernZoneGroups) {
+    if (group.segments.empty()) {
+      continue;
+    }
+    OuterPerimeterDrawStyle style{};
+    if (group.isInvalid) {
+      style = makeSolidPerimeterStyle(invalidVis, false);
+    } else if (ctx.modernDestructiveAlert) {
+      style = makeSolidPerimeterStyle(destructiveVis, false);
+    } else {
+      style = OuterPerimeterDrawStyle{
+          .core_color = makeSemanticPerimeterCore(group.zoneColor,
+                                                  modernVis.pulse_intensity),
+          .halo_color = modernVis.halo_color,
+          .core_width_px = modernVis.perimeter_core_width_px,
+          .halo_width_px = modernVis.perimeter_halo_width_px,
+          .outset_px = 0.0f,
+      };
+    }
+    drawOutsetPerimeterSegments(ctx.drawList, camera, group.segments,
+                                activeFloor, style);
+  }
+
+  if (ctx.modernPerimeterLod) {
+    if (!ctx.modernLodPerimeter.empty()) {
+      const auto &vis = ctx.modernDestructiveAlert ? destructiveVis : modernVis;
+      const auto style = makeSolidPerimeterStyle(vis, true);
+      drawOutsetPerimeterSegments(ctx.drawList, camera, ctx.modernLodPerimeter,
+                                  activeFloor, style);
+    }
+    return;
+  }
+
+  if (!ctx.modernEraseFootprint.empty()) {
+    const uint32_t haloA =
+        (destructiveVis.halo_color >> IM_COL32_A_SHIFT) & 0xFFu;
+    const ImU32 subtleHalo =
+        (destructiveVis.halo_color & ~IM_COL32_A_MASK) |
+        (static_cast<ImU32>(std::lround(static_cast<float>(haloA) * 0.55f))
+         << IM_COL32_A_SHIFT);
+    const OuterPerimeterDrawStyle eraseStyle{
+        .core_color =
+            applyPulseAlpha(destructiveVis.outline_color, 0.0f, 0.62f, 0.0f),
+        .halo_color = subtleHalo,
+        .core_width_px = destructiveVis.perimeter_core_width_px,
+        .halo_width_px = destructiveVis.perimeter_halo_width_px,
+        .outset_px = 0.0f,
+    };
+    drawOutsetPerimeterSegments(ctx.drawList, camera, ctx.modernEraseFootprint,
+                                activeFloor, eraseStyle);
+  }
+
+  if (!ctx.modernValidOutline.empty()) {
+    const auto style = makeSolidPerimeterStyle(modernVis, false);
+    drawOutsetPerimeterSegments(ctx.drawList, camera, ctx.modernValidOutline,
+                                activeFloor, style);
+  }
+  if (!ctx.modernInvalidOutline.empty()) {
+    const auto style = makeSolidPerimeterStyle(invalidVis, false);
+    drawOutsetPerimeterSegments(ctx.drawList, camera, ctx.modernInvalidOutline,
+                                activeFloor, style);
+  }
+}
+
+} // namespace
+
 void PreviewOverlayTileRenderer::renderEntries(const EntryRenderContext &ctx) {
+  const auto dims = makePreviewDimsResolver(ctx.spriteManager, ctx.clientData);
   for (const auto &entry : ctx.renderEntries) {
     const glm::vec2 screenPos =
         previewTileToScreen(entry.worldPos, ctx.viewFloor, ctx.cameraPos,
@@ -30,11 +152,10 @@ void PreviewOverlayTileRenderer::renderEntries(const EntryRenderContext &ctx) {
     }
     if (entry.isOccluder) {
       const auto &occ = ctx.occlusionScratch->occluders[entry.index];
-      renderOccluderTile(ctx, *occ.tile, occ.worldPos);
+      renderOccluderTile(ctx, *occ.tile, occ.worldPos, dims);
     } else {
       const auto &tile = ctx.tiles[entry.index];
-      const ImU32 tileTint = resolvePreviewTileTintU32(tile, ctx.baseTint);
-      renderTileSprites(ctx, tile, entry.worldPos, tileTint);
+      renderTileSprites(ctx, tile, entry.worldPos, dims);
     }
   }
 }
@@ -42,11 +163,12 @@ void PreviewOverlayTileRenderer::renderEntries(const EntryRenderContext &ctx) {
 void PreviewOverlayTileRenderer::renderTileSprites(
     const EntryRenderContext &ctx,
     const Services::Preview::PreviewTileData &tile,
-    const Domain::Position &worldPos, ImU32 tintColor) {
+    const Domain::Position &worldPos,
+    const Rendering::SpriteDimensionsResolver &dims) {
   float accumulatedElevation = 0.0f;
   float zeroElevation = 0.0f;
-  const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * ctx.zoom;
-  auto &types = multi_cell_scratch_.tileItemTypes;
+  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
+  auto &types = tile_item_types_scratch_;
   Rendering::ResolvedTileHooks previewHooks;
   resolvePreviewTileItemsAndHooks(tile, ctx.clientData, types, previewHooks);
   const bool replaceMapHooks = tile.replace_map_hooks;
@@ -55,9 +177,22 @@ void PreviewOverlayTileRenderer::renderTileSprites(
       tile, types,
       [&](size_t i, bool applyElev) {
         float &elevRef = applyElev ? accumulatedElevation : zeroElevation;
-        renderItem(ctx, tile.items[i], worldPos, elevRef, tintColor, applyElev,
-                   false, previewHooks.hook_south, previewHooks.hook_east,
-                   replaceMapHooks, types[i]);
+        const ImU32 itemTint = resolvePreviewItemTintU32(
+            tile, tile.items[i].role, ctx.baseTint, ctx.modernHighlight);
+        renderItem(
+            ctx,
+            RenderPreviewItemOptions{
+                .item = &tile.items[i],
+                .worldPos = worldPos,
+                .tintColor = itemTint,
+                .applyElevation = applyElev,
+                .clipToCoveredCells = false,
+                .previewHookSouth = previewHooks.hook_south,
+                .previewHookEast = previewHooks.hook_east,
+                .replaceMapHooks = replaceMapHooks,
+                .preResolvedType = types[i],
+            },
+            elevRef, dims);
       },
       [&]() {
         if (const Domain::Outfit *outfit =
@@ -65,14 +200,16 @@ void PreviewOverlayTileRenderer::renderTileSprites(
           glm::vec2 screenPos =
               previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,
                                   ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-          const float clampedElev =
+          const float elevWorldPx =
               (tile.items.empty() && !tile.replace_map_hooks && ctx.map)
                   ? Services::Preview::computeMapTileElevationPx(
-                        ctx.map, worldPos, ctx.clientData, ctx.technicalItems) *
-                        ctx.zoom
-                  : std::min(accumulatedElevation, maxElev);
+                        ctx.map, worldPos, ctx.clientData, ctx.technicalItems)
+                  : std::min(accumulatedElevation, kMaxElev);
+          const float clampedElev = elevWorldPx * ctx.zoom;
           screenPos.x -= clampedElev;
           screenPos.y -= clampedElev;
+          const ImU32 creatureTint = resolvePreviewItemTintU32(
+              tile, tile.creature_role, ctx.baseTint, ctx.modernHighlight);
           outfit_renderer_.render(Rendering::OutfitRenderParams{
               .draw_list = ctx.drawList,
               .outfit = outfit,
@@ -83,7 +220,7 @@ void PreviewOverlayTileRenderer::renderTileSprites(
               .zoom = ctx.zoom,
               .direction = tile.creature_direction,
               .animation_frame = 0,
-              .tint = tintColor,
+              .tint = creatureTint,
               .animate_creatures =
                   ctx.animateCreatures && ctx.animTicks != nullptr,
               .creature_elapsed_ms =
@@ -100,8 +237,9 @@ void PreviewOverlayTileRenderer::renderTileSprites(
 
 void PreviewOverlayTileRenderer::renderOccluderTile(
     const EntryRenderContext &ctx, const Domain::Tile &tile,
-    const Domain::Position &worldPos) {
-  const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * ctx.zoom;
+    const Domain::Position &worldPos,
+    const Rendering::SpriteDimensionsResolver &dims) {
+  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
   float accumulatedElevation = 0.0f;
 
   forEachOccluderTileItem(
@@ -113,36 +251,41 @@ void PreviewOverlayTileRenderer::renderOccluderTile(
           return;
         }
         const int32_t elevPx =
-            applyElev
-                ? static_cast<int32_t>(
-                      std::lround(accumulatedElevation / ctx.zoom))
-                : 0;
+            applyElev ? static_cast<int32_t>(std::lround(accumulatedElevation))
+                      : 0;
         if (Services::Preview::itemOverlapsCoveredCells(
                 *type, worldPos, elevPx, *ctx.occlusionScratch)) {
           const auto pItem = makePreviewItemFromDomain(*item);
-          renderItem(ctx, pItem, worldPos, accumulatedElevation, IM_COL32_WHITE,
-                     applyElev, true, false, false, false, type);
+          renderItem(
+              ctx,
+              RenderPreviewItemOptions{
+                  .item = &pItem,
+                  .worldPos = worldPos,
+                  .tintColor = IM_COL32_WHITE,
+                  .applyElevation = applyElev,
+                  .clipToCoveredCells = true,
+                  .preResolvedType = type,
+              },
+              accumulatedElevation, dims);
         } else if (applyElev && type->elevationPixels() > 0u) {
           accumulatedElevation = std::min(
-              maxElev, accumulatedElevation +
-                           static_cast<float>(type->elevationPixels()) * ctx.zoom);
+              kMaxElev, accumulatedElevation +
+                            static_cast<float>(type->elevationPixels()));
         }
       });
 }
 
 void PreviewOverlayTileRenderer::renderItem(
-    const EntryRenderContext &ctx,
-    const Services::Preview::PreviewItemData &item,
-    const Domain::Position &worldPos, float &accumulatedElevation,
-    ImU32 tintColor, bool applyElevation, bool clipToCoveredCells,
-    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks,
-    const Domain::ItemType *preResolvedType) {
-  if (item.itemId == 0) {
+    const EntryRenderContext &ctx, const RenderPreviewItemOptions &opts,
+    float &accumulatedElevationWorldPx,
+    const Rendering::SpriteDimensionsResolver &dims) {
+  if (!opts.item || opts.item->itemId == 0) {
     return;
   }
+  const auto &item = *opts.item;
   const auto *itemType =
-      preResolvedType ? preResolvedType
-                      : ctx.clientData->getItemTypeByServerId(item.itemId);
+      opts.preResolvedType ? opts.preResolvedType
+                           : ctx.clientData->getItemTypeByServerId(item.itemId);
   if (!itemType) {
     return;
   }
@@ -152,9 +295,9 @@ void PreviewOverlayTileRenderer::renderItem(
       itemType, ctx.clientData, ctx.technicalItems);
   if (techIndicator != Core::TileIndicatorType::None) {
     const glm::vec2 screenPos =
-        previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,
+        previewTileToScreen(opts.worldPos, ctx.viewFloor, ctx.cameraPos,
                             ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-    const bool isInvalidTint = (tintColor == kPreviewInvalidTileTint);
+    const bool isInvalidTint = (opts.tintColor == kPreviewInvalidTileTint);
     UI::drawMapTileIndicator(
         ctx.drawList, techIndicator, ImVec2(screenPos.x, screenPos.y),
         ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx),
@@ -164,64 +307,54 @@ void PreviewOverlayTileRenderer::renderItem(
   if (itemType->sprite_ids.empty()) {
     return;
   }
-  const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * ctx.zoom;
-  const float elevOffset =
-      applyElevation
-          ? std::min(accumulatedElevation + item.elevationOffset * ctx.zoom,
-                     maxElev)
+  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
+  const float elevWorldPx =
+      opts.applyElevation
+          ? std::min(accumulatedElevationWorldPx + item.elevationOffset,
+                     kMaxElev)
           : 0.0f;
 
-  const auto layout = resolvePreviewItemPatternLayout(
-      item, *itemType, worldPos, ctx.map, ctx.clientData, ctx.animTicks,
-      ctx.animateItems, previewHookSouth, previewHookEast, replaceMapHooks);
-
   const glm::vec2 screenPos =
-      previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,
+      previewTileToScreen(opts.worldPos, ctx.viewFloor, ctx.cameraPos,
                           ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-  const float offsetX = static_cast<float>(itemType->draw_offset_x) * ctx.zoom;
-  const float offsetY = static_cast<float>(itemType->draw_offset_y) * ctx.zoom;
-  const float seX = screenPos.x + tileSizePx - offsetX - elevOffset;
-  const float seY = screenPos.y + tileSizePx - offsetY - elevOffset;
+  computePreviewItemPartRects(
+      item, *itemType, opts.worldPos, screenPos, elevWorldPx, ctx.zoom,
+      ctx.zoom, ctx.map, ctx.clientData, ctx.animTicks, ctx.animateItems,
+      opts.previewHookSouth, opts.previewHookEast, opts.replaceMapHooks, dims,
+      item_parts_scratch_);
+
   const float clipEps = computeCoveredCellClipEpsilonScreenPx(tileSizePx);
+  for (const auto &part : item_parts_scratch_) {
+    auto &tex = ctx.spriteCache->getTextureOrPlaceholder(part.spriteId);
+    const float drawX = std::floor(part.left);
+    const float drawY = std::floor(part.top);
+    const float snappedW =
+        std::max(1.0f, std::floor(part.left + part.width) - drawX);
+    const float snappedH =
+        std::max(1.0f, std::floor(part.top + part.height) - drawY);
+    const auto texId =
+        static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id()));
+    if (opts.clipToCoveredCells) {
+      forEachCoveredCellClip(
+          drawX, drawY, snappedW, snappedH, screenPos, tileSizePx, clipEps,
+          true, opts.worldPos, *ctx.occlusionScratch,
+          [&](float rx0, float ry0, float rx1, float ry1, float fu0, float fv0,
+              float fu1, float fv1) {
+            ctx.drawList->AddImage(texId, ImVec2(rx0, ry0), ImVec2(rx1, ry1),
+                                   ImVec2(fu0, fv0), ImVec2(fu1, fv1),
+                                   opts.tintColor);
+          });
+    } else {
+      ctx.drawList->AddImage(texId, ImVec2(drawX, drawY),
+                             ImVec2(drawX + snappedW, drawY + snappedH),
+                             ImVec2(0, 0), ImVec2(1, 1), opts.tintColor);
+    }
+  }
 
-  layoutPreviewMultiCellItem(
-      *itemType, layout, seX, seY, ctx.zoom, multi_cell_scratch_,
-      [&](uint32_t sid, int &outW, int &outH) -> Rendering::Texture * {
-        auto &tex = ctx.spriteCache->getTextureOrPlaceholder(sid);
-        outW = static_cast<int>(tex.getWidth());
-        outH = static_cast<int>(tex.getHeight());
-        return &tex;
-      },
-      [&](Rendering::Texture *tex, float cellSeX, float cellSeY) {
-        const float w = static_cast<float>(tex->getWidth()) * ctx.zoom;
-        const float h = static_cast<float>(tex->getHeight()) * ctx.zoom;
-        const float drawX = std::floor(cellSeX - w);
-        const float drawY = std::floor(cellSeY - h);
-        const float snappedW = std::max(1.0f, std::floor(cellSeX) - drawX);
-        const float snappedH = std::max(1.0f, std::floor(cellSeY) - drawY);
-        const auto texId =
-            static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id()));
-        if (clipToCoveredCells) {
-          forEachCoveredCellClip(
-              drawX, drawY, snappedW, snappedH, screenPos, tileSizePx, clipEps,
-              true, worldPos, *ctx.occlusionScratch,
-              [&](float rx0, float ry0, float rx1, float ry1, float fu0,
-                  float fv0, float fu1, float fv1) {
-                ctx.drawList->AddImage(texId, ImVec2(rx0, ry0),
-                                       ImVec2(rx1, ry1), ImVec2(fu0, fv0),
-                                       ImVec2(fu1, fv1), tintColor);
-              });
-        } else {
-          ctx.drawList->AddImage(texId, ImVec2(drawX, drawY),
-                                 ImVec2(drawX + snappedW, drawY + snappedH),
-                                 ImVec2(0, 0), ImVec2(1, 1), tintColor);
-        }
-      });
-
-  if (applyElevation && itemType->elevationPixels() > 0u) {
-    accumulatedElevation = std::min(
-        maxElev, accumulatedElevation +
-                     static_cast<float>(itemType->elevationPixels()) * ctx.zoom);
+  if (opts.applyElevation && itemType->elevationPixels() > 0u) {
+    accumulatedElevationWorldPx = std::min(
+        kMaxElev, accumulatedElevationWorldPx +
+                      static_cast<float>(itemType->elevationPixels()));
   }
 }
 
@@ -229,8 +362,12 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
     ImDrawList *drawList, const Services::Preview::PreviewTileData &tile,
     const Domain::Position &worldPos, int currentFloor,
     const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
-    const glm::vec2 &viewportSize, float zoom, bool showSpecialTiles) const {
+    const glm::vec2 &viewportSize, float zoom, bool showSpecialTiles,
+    const HighlightOverlayVisuals *modernVisuals,
+    const HighlightOverlayVisuals *invalidVisuals,
+    bool silhouettePrimaryActive) const {
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
+  const bool isModern = (modernVisuals != nullptr && invalidVisuals != nullptr);
 
   if (tile.has_spawn) {
     const glm::vec2 screenPos = previewTileToScreen(
@@ -245,26 +382,57 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
       const float spawnWidth = (radius * 2 + 1) * tileSizePx;
       const float topLeftX = screenPos.x - (radius * tileSizePx);
       const float topLeftY = screenPos.y - (radius * tileSizePx);
-      if (tile.is_invalid) {
-        drawList->AddRectFilled(
-            ImVec2(topLeftX, topLeftY),
-            ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
-            IM_COL32(255, 48, 48, 64));
+      const ImVec2 spawnTl(topLeftX, topLeftY);
+      const ImVec2 spawnBr(topLeftX + spawnWidth, topLeftY + spawnWidth);
+      if (isModern) {
+        if (tile.is_invalid) {
+          drawList->AddRectFilled(spawnTl, spawnBr, invalidVisuals->wash_color);
+          drawModernHaloRect(drawList, spawnTl, spawnBr,
+                             invalidVisuals->halo_color,
+                             invalidVisuals->outline_color,
+                             invalidVisuals->halo_width_px,
+                             invalidVisuals->core_width_px);
+        } else {
+          const ImU32 pulsedCore = applyPulseAlpha(
+              validBorder, modernVisuals->pulse_intensity, 0.86f, 0.14f);
+          drawModernHaloRect(drawList, spawnTl, spawnBr,
+                             modernVisuals->halo_color, pulsedCore,
+                             modernVisuals->halo_width_px,
+                             modernVisuals->core_width_px);
+        }
+      } else {
+        if (tile.is_invalid) {
+          drawList->AddRectFilled(spawnTl, spawnBr, IM_COL32(255, 48, 48, 64));
+        }
+        drawList->AddRect(spawnTl, spawnBr, spawnBorder, 0.0f, 2.0f,
+                          ImDrawFlags_None);
       }
-      drawList->AddRect(ImVec2(topLeftX, topLeftY),
-                        ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
-                        spawnBorder, 0.0f, 0, 2.0f);
     }
     const ImVec2 centerTl(screenPos.x, screenPos.y);
     const ImVec2 centerBr(screenPos.x + tileSizePx, screenPos.y + tileSizePx);
     if (tile.is_invalid) {
-      drawList->AddRectFilled(centerTl, centerBr, IM_COL32(255, 48, 48, 110));
+      drawList->AddRectFilled(
+          centerTl, centerBr,
+          isModern ? invalidVisuals->wash_color : IM_COL32(255, 48, 48, 110));
     }
     const Core::TileIndicatorType indType =
         tile.spawn_is_npc ? Core::TileIndicatorType::NpcSpawn
                           : Core::TileIndicatorType::Spawn;
     UI::drawMapTileIndicator(drawList, indType, centerTl, centerBr,
                              tile.is_invalid ? 0.45f : 0.9f);
+    if (isModern) {
+      const ImU32 centerCore =
+          tile.is_invalid
+              ? invalidVisuals->outline_color
+              : applyPulseAlpha(validBorder, modernVisuals->pulse_intensity,
+                                0.88f, 0.12f);
+      const ImU32 centerHalo =
+          tile.is_invalid ? invalidVisuals->halo_color
+                          : modernVisuals->halo_color;
+      drawModernHaloRect(drawList, centerTl, centerBr, centerHalo, centerCore,
+                         modernVisuals->perimeter_halo_width_px,
+                         modernVisuals->perimeter_core_width_px);
+    }
   }
 
   if (tile.indicator_type != Core::TileIndicatorType::None) {
@@ -273,11 +441,29 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
     const ImVec2 tl(screenPos.x, screenPos.y);
     const ImVec2 br(screenPos.x + tileSizePx, screenPos.y + tileSizePx);
     if (tile.is_invalid) {
-      drawList->AddRectFilled(tl, br, IM_COL32(255, 48, 48, 110));
-      drawList->AddRect(tl, br, IM_COL32(255, 64, 64, 220), 0.0f, 0, 1.5f);
+      drawList->AddRectFilled(
+          tl, br,
+          isModern ? invalidVisuals->wash_color : IM_COL32(255, 48, 48, 110));
+      if (!isModern) {
+        drawList->AddRect(tl, br, IM_COL32(255, 64, 64, 220), 0.0f, 1.5f,
+                          ImDrawFlags_None);
+      }
     }
     UI::drawMapTileIndicator(drawList, tile.indicator_type, tl, br,
                              tile.is_invalid ? 0.45f : 0.9f);
+    if (isModern) {
+      if (tile.is_invalid) {
+        drawModernHaloRect(drawList, tl, br, invalidVisuals->halo_color,
+                           invalidVisuals->outline_color,
+                           invalidVisuals->halo_width_px,
+                           invalidVisuals->core_width_px);
+      } else if (!silhouettePrimaryActive) {
+        drawModernHaloRect(drawList, tl, br, modernVisuals->halo_color,
+                           modernVisuals->outline_color,
+                           modernVisuals->halo_width_px,
+                           modernVisuals->core_width_px);
+      }
+    }
   }
   if (showSpecialTiles && tile.preview_flags != Domain::TileFlag::None) {
     const glm::vec2 screenPos = previewTileToScreen(
@@ -294,7 +480,17 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
     const ImVec2 br(screenPos.x + tileSizePx - 1.0f,
                     screenPos.y + tileSizePx - 1.0f);
     drawList->AddRectFilled(tl, br, IM_COL32(0, 210, 235, 55));
-    drawList->AddRect(tl, br, IM_COL32(0, 225, 245, 220), 0.0f, 0, 2.0f);
+    if (isModern) {
+      const ImU32 cyanCore = applyPulseAlpha(
+          IM_COL32(0, 225, 245, 255), modernVisuals->pulse_intensity, 0.86f,
+          0.14f);
+      drawModernHaloRect(drawList, tl, br, modernVisuals->halo_color, cyanCore,
+                         modernVisuals->halo_width_px,
+                         modernVisuals->core_width_px);
+    } else {
+      drawList->AddRect(tl, br, IM_COL32(0, 225, 245, 220), 0.0f, 2.0f,
+                        ImDrawFlags_None);
+    }
     drawList->AddLine(tl, br, IM_COL32(0, 225, 245, 140), 1.0f);
   }
 }
@@ -375,9 +571,42 @@ void PreviewOverlayTileRenderer::renderZoneAndOverlayPasses(
   const float vpMaxX = ctx.viewportPos.x + ctx.viewportSize.x;
   const float vpMaxY = ctx.viewportPos.y + ctx.viewportSize.y;
   const float outlineThickness = std::max(1.0f, ctx.zoom * 1.5f);
+  const bool isModern =
+      ctx.highlightSettings != nullptr &&
+      ctx.highlightSettings->mode == Core::HighlightMode::Modern;
 
-  // Pass 2a: Precomputed merged horizontal zone wash spans.
+  HighlightOverlayVisuals modernVisuals{};
+  HighlightOverlayVisuals invalidVisuals{};
+  HighlightOverlayVisuals destructiveVisuals{};
+  if (isModern) {
+    modernVisuals = resolveHighlightVisuals(
+        ctx.highlightSettings, Core::HighlightContext::BrushPreview, ctx.zoom);
+    invalidVisuals = resolveHighlightVisuals(
+        ctx.highlightSettings, Core::HighlightContext::InvalidPreview,
+        ctx.zoom);
+    if (ctx.modernDestructiveAlert || !ctx.modernEraseFootprint.empty()) {
+      destructiveVisuals = resolveHighlightVisuals(
+          ctx.highlightSettings, Core::HighlightContext::DestructivePreview,
+          ctx.zoom);
+    }
+  }
+  const PreviewCameraAdapter camera(
+      ctx.viewFloor, ctx.cameraPos, ctx.viewportPos, ctx.viewportSize,
+      ctx.zoom);
+
+  // Pass 2a: Precomputed merged horizontal zone wash spans (and LOD wash).
+  if (isModern && ctx.modernPerimeterLod && ctx.skipSpritesForLod &&
+      ctx.zoneSpans.empty() && !ctx.modernLodSpans.empty()) {
+    const ImU32 washCol = ctx.modernDestructiveAlert
+                              ? destructiveVisuals.wash_color
+                              : modernVisuals.wash_color;
+    drawAreaTileSpans(ctx.drawList, camera, ctx.modernLodSpans,
+                      static_cast<int16_t>(ctx.viewFloor), washCol);
+  }
   for (const auto &span : ctx.zoneSpans) {
+    if (isModern && span.is_erase_footprint) {
+      continue;
+    }
     const int16_t wz = static_cast<int16_t>(ctx.anchorWorldPos.z + span.z);
     if (wz < Config::Map::MIN_FLOOR || wz > Config::Map::MAX_FLOOR) {
       continue;
@@ -395,11 +624,15 @@ void PreviewOverlayTileRenderer::renderZoneAndOverlayPasses(
     if (vx1 <= vx0 || vy1 <= vy0) {
       continue;
     }
-    ImU32 fillCol = IM_COL32(255, 48, 48, 110);
+    ImU32 fillCol =
+        isModern ? invalidVisuals.wash_color : IM_COL32(255, 48, 48, 110);
     if (!span.is_invalid) {
       const uint32_t rawA = (span.zone_color >> 24) & 0xFFu;
-      const uint32_t a =
+      uint32_t a =
           ctx.skipSpritesForLod ? std::max<uint32_t>(rawA, 0x4Cu) : rawA;
+      if (isModern && ctx.silhouetteAlertActive && !ctx.skipSpritesForLod) {
+        a = std::min<uint32_t>(a, 0x24u);
+      }
       fillCol = IM_COL32((span.zone_color >> 16) & 0xFFu,
                          (span.zone_color >> 8) & 0xFFu,
                          span.zone_color & 0xFFu, a);
@@ -432,17 +665,25 @@ void PreviewOverlayTileRenderer::renderZoneAndOverlayPasses(
     }
     renderTileOverlays(ctx.drawList, tile, worldPos, ctx.viewFloor,
                        ctx.cameraPos, ctx.viewportPos, ctx.viewportSize,
-                       ctx.zoom, ctx.showSpecialTiles);
+                       ctx.zoom, ctx.showSpecialTiles,
+                       isModern ? &modernVisuals : nullptr,
+                       isModern ? &invalidVisuals : nullptr,
+                       ctx.silhouettePrimaryActive);
   }
 
   // Pass 2c: Precomputed zone & footprint perimeter edge segments.
-  drawEdgeSegments(ctx.drawList, ctx.zoneEdges, ctx.anchorWorldPos,
-                   ctx.viewFloor, ctx.cameraPos, ctx.viewportPos,
-                   ctx.viewportSize, ctx.zoom, true, 0u, 1.5f);
-  drawEdgeSegments(ctx.drawList, ctx.outlineEdges, ctx.anchorWorldPos,
-                   ctx.viewFloor, ctx.cameraPos, ctx.viewportPos,
-                   ctx.viewportSize, ctx.zoom, false, ctx.tintColor,
-                   outlineThickness);
+  if (isModern) {
+    renderModernPerimeterEdges(ctx, camera, modernVisuals, invalidVisuals,
+                               destructiveVisuals);
+  } else {
+    drawEdgeSegments(ctx.drawList, ctx.zoneEdges, ctx.anchorWorldPos,
+                     ctx.viewFloor, ctx.cameraPos, ctx.viewportPos,
+                     ctx.viewportSize, ctx.zoom, true, 0u, 1.5f);
+    drawEdgeSegments(ctx.drawList, ctx.outlineEdges, ctx.anchorWorldPos,
+                     ctx.viewFloor, ctx.cameraPos, ctx.viewportPos,
+                     ctx.viewportSize, ctx.zoom, false, ctx.tintColor,
+                     outlineThickness);
+  }
 }
 
 } // namespace MapEditor::Presentation

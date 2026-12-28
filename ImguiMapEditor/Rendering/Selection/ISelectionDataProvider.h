@@ -52,6 +52,11 @@ public:
   [[nodiscard]] virtual bool
   isSpawnSelected(const Domain::Position &pos) const = 0;
 
+  [[nodiscard]] virtual bool
+  isAreaTileSelected(const Domain::Position &pos) const noexcept {
+    return isGroundSelected(pos) || isSpawnSelected(pos);
+  }
+
   /**
    * Chunk-granular selection check (cx = world_x >> 5, cy = world_y >> 5).
    * Used by TerrainPass to route only chunks containing selections to
@@ -70,9 +75,21 @@ public:
 
   using EntryCallback = std::function<void(const Domain::Position &pos,
                                            Domain::Selection::EntityType type)>;
+  using PositionCallback = std::function<void(const Domain::Position &pos)>;
 
   virtual void forEachEntryOnFloor(int16_t floor,
                                    const EntryCallback &callback) const = 0;
+
+  virtual void forEachPositionOnFloor(int16_t floor,
+                                      const PositionCallback &callback) const {
+    if (!callback) {
+      return;
+    }
+    forEachEntryOnFloor(floor, [&callback](const Domain::Position &pos,
+                                           Domain::Selection::EntityType) {
+      callback(pos);
+    });
+  }
 
   // === Non-Virtual Zero-Alloc Convenience Helpers ===
 

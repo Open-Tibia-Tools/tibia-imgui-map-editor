@@ -85,7 +85,9 @@ public:
                             uint32_t modifiers);
 
 private:
-  void notifyMutated(const std::vector<Domain::Position> &positions) const;
+  void notifyMutated(
+      const std::vector<Domain::Position> &positions,
+      std::span<const Domain::Position> newlyPainted = {}) const;
   [[nodiscard]] std::vector<Domain::Position>
   dedupFreshPositions(std::span<const Domain::Position> positions) const;
   [[nodiscard]] Services::Autoborder::PlannedMutationResult

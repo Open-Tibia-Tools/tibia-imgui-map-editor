@@ -138,11 +138,15 @@ bool applyRotateTarget(Domain::ChunkedMap &map, SelectionService &selection,
     }
     const EntityId id{target.pos, EntityType::Item, target.stack_index};
     if (selection.isSelected(id)) {
+      const bool was_whole = selection.isWholeTileSelected(target.pos);
       const auto new_id =
           static_cast<uint16_t>(target.door_item->getServerId());
       selection.removeEntity(id);
       selection.addEntity(
           SelectionEntry::forItem(target.pos, target.stack_index, new_id));
+      if (was_whole) {
+        selection.markWholeTile(target.pos);
+      }
     }
     tile->markDirty();
     return true;
@@ -163,9 +167,13 @@ bool applyRotateTarget(Domain::ChunkedMap &map, SelectionService &selection,
     tile->markDirty();
     const EntityId id{target.pos, EntityType::Item, target.stack_index};
     if (selection.isSelected(id)) {
+      const bool was_whole = selection.isWholeTileSelected(target.pos);
       selection.removeEntity(id);
       selection.addEntity(SelectionEntry::forItem(
-          target.pos, next_index, target.rotated_id));
+          target.pos, static_cast<uint32_t>(next_index), target.rotated_id));
+      if (was_whole) {
+        selection.markWholeTile(target.pos);
+      }
     }
     return true;
   }
@@ -183,9 +191,13 @@ bool applyRotateTarget(Domain::ChunkedMap &map, SelectionService &selection,
     tile->markDirty();
     const EntityId id{target.pos, EntityType::Ground, 0};
     if (selection.isSelected(id)) {
+      const bool was_whole = selection.isWholeTileSelected(target.pos);
       selection.removeEntity(id);
       selection.addEntity(
           SelectionEntry::forGround(target.pos, target.rotated_id));
+      if (was_whole) {
+        selection.markWholeTile(target.pos);
+      }
     }
     return true;
   }

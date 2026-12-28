@@ -24,6 +24,7 @@ public:
   static SelectionSnapshot capture(const SelectionBucket &bucket) {
     SelectionSnapshot snapshot;
     snapshot.entries_ = bucket.getAllEntries();
+    snapshot.whole_tile_positions_ = bucket.getWholeTilePositions();
     return snapshot;
   }
 
@@ -35,6 +36,9 @@ public:
     for (const auto &entry : entries_) {
       bucket.add(entry);
     }
+    for (const auto &pos : whole_tile_positions_) {
+      bucket.setWholeTile(pos, true);
+    }
     return bucket;
   }
 
@@ -43,9 +47,14 @@ public:
   [[nodiscard]] const std::vector<SelectionEntry> &getEntries() const noexcept {
     return entries_;
   }
+  [[nodiscard]] const std::vector<Position> &
+  getWholeTilePositions() const noexcept {
+    return whole_tile_positions_;
+  }
 
 private:
   std::vector<SelectionEntry> entries_;
+  std::vector<Position> whole_tile_positions_;
 };
 
 } // namespace MapEditor::Domain::Selection

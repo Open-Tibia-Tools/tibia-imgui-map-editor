@@ -23,6 +23,9 @@ public:
     const std::vector<PreviewTileData>& getTiles() const override;
     PreviewBounds getBounds() const override;
     void updateCursorPosition(const Domain::Position& cursor) override;
+    uint64_t getContentRevision() const noexcept override { return 1u; }
+    bool isPasteOrDragPreview() const noexcept override { return true; }
+    bool isAnchorInvariantRigid() const noexcept override { return true; }
 
 private:
     const std::vector<Domain::CopyBuffer::CopiedTile>* copiedTiles_;

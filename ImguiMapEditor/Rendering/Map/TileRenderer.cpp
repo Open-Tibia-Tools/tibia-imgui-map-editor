@@ -48,6 +48,22 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
                              float zoom, const AnimationTicks &anim_ticks,
                              std::vector<uint32_t> &missing_sprites,
                              OverlayCollector *overlay_collector, float alpha) {
+  queueTileWithOverride(tile, tile_x, tile_y, tile_z, screen_x, screen_y, zoom,
+                        anim_ticks, missing_sprites, overlay_collector, alpha,
+                        nullptr);
+}
+
+void TileRenderer::queueTileWithOverride(
+    const Domain::Tile &tile, int tile_x, int tile_y, int tile_z,
+    float screen_x, float screen_y, float zoom,
+    const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
+    OverlayCollector *overlay_collector, float alpha,
+    const Domain::TileOverrideView *override_view) {
+  const bool is_overridden =
+      override_view != nullptr &&
+      override_view->kind == Domain::TileOverrideKind::Replace;
+  OverlayCollector *effective_collector =
+      is_overridden ? nullptr : overlay_collector;
 
   float size = TILE_SIZE * zoom;
 
@@ -159,7 +175,10 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       !is_lod_active_ && view_settings_ && view_settings_->animate_creatures &&
       current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
-  if (tile.hasGround()) {
+  const bool hide_ground =
+      is_overridden &&
+      isOverrideSlotHidden(*override_view, override_view->ground_doomed);
+  if (tile.hasGround() && !hide_ground) {
     const auto *ground = tile.getGround();
     if (ground) {
       const auto *type = ground->getType();
@@ -173,10 +192,32 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     const bool is_ground_selected =
         is_tile_in_selection_bounds &&
         selection_provider_->isGroundSelected(tile_pos);
-    ground_renderer_.queue(ground, screen_x, screen_y, size, tile_x, tile_y,
-                           tile_z, anim_ticks, ground_color, ground_alpha,
-                           is_ground_selected, view_settings_, missing_sprites,
-                           &accumulated_elevation, &tile_meta, animate_podiums);
+    if (is_overridden) {
+      const auto g_style = resolveOverrideSlotStyle(
+          *override_view, ground_color, ground_alpha,
+          override_view->ground_translucent);
+      if (override_view->ground_translucent && g_style.alpha < 0.999f &&
+          override_view->underlay_ground != nullptr) {
+        float underlay_elev = 0.0f;
+        TileRenderMeta underlay_meta = tile_meta;
+        ground_renderer_.queue(override_view->underlay_ground, screen_x,
+                               screen_y, size, tile_x, tile_y, tile_z,
+                               anim_ticks, ground_color, ground_alpha, false,
+                               view_settings_, missing_sprites, &underlay_elev,
+                               &underlay_meta, animate_podiums);
+      }
+      ground_renderer_.queue(ground, screen_x, screen_y, size, tile_x, tile_y,
+                             tile_z, anim_ticks, g_style.color, g_style.alpha,
+                             is_ground_selected, view_settings_,
+                             missing_sprites, &accumulated_elevation,
+                             &tile_meta, animate_podiums);
+    } else {
+      ground_renderer_.queue(ground, screen_x, screen_y, size, tile_x, tile_y,
+                             tile_z, anim_ticks, ground_color, ground_alpha,
+                             is_ground_selected, view_settings_,
+                             missing_sprites, &accumulated_elevation,
+                             &tile_meta, animate_podiums);
+    }
   }
 
   // Clear scratch buffers
@@ -189,13 +230,13 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
 
   // Only check tooltips if collector is present and enabled
   // and we are on the main floor (overlays usually main floor only)
-  if (overlay_collector && view_settings_ &&
+  if (effective_collector && view_settings_ &&
       tile.getZ() == view_settings_->current_floor) {
 
       // Spawns are always added to the collector for radius rendering,
       // regardless of tooltip visibility.
       if (tile.hasSpawn()) {
-          overlay_collector->addSpawn(&tile, screen_x, screen_y);
+          effective_collector->addSpawn(&tile, screen_x, screen_y);
       }
 
       // If tooltips are enabled, perform eligibility checks.
@@ -219,6 +260,11 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     }
 
     for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
+      if (is_overridden &&
+          isOverrideSlotHidden(*override_view,
+                               override_view->isItemDoomed(idx))) {
+        continue;
+      }
       const auto &item = items[idx];
       const auto *type = item->getType();
       if (!type && client_data_) {
@@ -236,18 +282,46 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       }
     }
 
-    item_renderer_.queueAll(
-        render_cache_, screen_x, screen_y, size, tile_x, tile_y, tile_z,
-        anim_ticks, ground_color, item_alpha, isItemSelected, view_settings_,
-        missing_sprites, &accumulated_elevation,
-        ItemRenderer::ItemRenderParams{
-            .tile_has_hook_south = tile_hooks.hook_south,
-            .tile_has_hook_east = tile_hooks.hook_east,
-            .check_tooltips = check_tooltips,
-            .out_has_tooltip = &tile_needs_tooltip,
-            .tile_meta = &tile_meta,
-            .animate_podium_outfits = animate_podiums,
-        });
+    const ItemRenderer::ItemRenderParams item_params{
+        .tile_has_hook_south = tile_hooks.hook_south,
+        .tile_has_hook_east = tile_hooks.hook_east,
+        .check_tooltips = check_tooltips,
+        .out_has_tooltip = &tile_needs_tooltip,
+        .tile_meta = &tile_meta,
+        .animate_podium_outfits = animate_podiums,
+    };
+    if (is_overridden && (override_view->tint_invalid ||
+                          override_view->translucent_alpha < 0.999f)) {
+      auto emitWithStyle = [&](const ItemRenderer::RenderItem &entry) {
+        const auto s = resolveOverrideSlotStyle(
+            *override_view, ground_color, item_alpha,
+            override_view->isItemTranslucent(entry.stack_index));
+        item_renderer_.queueResolvedItem(
+            entry, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
+            s.color, s.alpha, isItemSelected, view_settings_, missing_sprites,
+            &accumulated_elevation, item_params);
+      };
+      for (const bool order_one : {true, false}) {
+        for (const auto &entry : render_cache_) {
+          if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop() &&
+              ((entry.type->always_on_top_order == 1) == order_one)) {
+            emitWithStyle(entry);
+          }
+        }
+      }
+      for (const auto &entry : render_cache_) {
+        if (entry.type && (entry.type->isOnBottom() || entry.type->isOnTop())) {
+          continue;
+        }
+        emitWithStyle(entry);
+      }
+    } else {
+      item_renderer_.queueAll(render_cache_, screen_x, screen_y, size, tile_x,
+                              tile_y, tile_z, anim_ticks, ground_color,
+                              item_alpha, isItemSelected, view_settings_,
+                              missing_sprites, &accumulated_elevation,
+                              item_params);
+    }
   } else {
     on_top_item_cache_.clear();
   }
@@ -257,19 +331,28 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // maintain correct isometric depth. NW tiles (drawn first) should have
   // creatures that can be overlapped by SE tile items (drawn later). Deferring
   // per-floor would cause ALL creatures to appear on top of ALL items!
-  if (tile.hasCreature() && view_settings_ && view_settings_->show_creatures) {
+  const bool hide_creature =
+      is_overridden &&
+      isOverrideSlotHidden(*override_view, override_view->creature_doomed);
+  if (tile.hasCreature() && !hide_creature && view_settings_ &&
+      view_settings_->show_creatures) {
     const bool animate_creatures =
         !is_lod_active_ && view_settings_ &&
         view_settings_->animate_creatures &&
         current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+    const auto c_style =
+        is_overridden
+            ? resolveOverrideSlotStyle(*override_view, ground_color, item_alpha,
+                                       override_view->creature_translucent)
+            : OverrideSlotStyle{ground_color, item_alpha};
 
     // IMMEDIATE per-tile rendering (not deferred!) for both Monster and NPC slots
     tile.forEachCreature([&](const Domain::Creature &creature) {
       const uint8_t direction = static_cast<uint8_t>(creature.direction);
       creature_renderer_.queue(
           &creature, screen_x, screen_y, size, tile_x, tile_y, tile_z,
-          anim_ticks, ground_color, item_alpha, direction, animate_creatures,
-          accumulated_elevation, missing_sprites,
+          anim_ticks, c_style.color, c_style.alpha, direction,
+          animate_creatures, accumulated_elevation, missing_sprites,
           is_tile_in_selection_bounds ? selection_provider_ : nullptr);
     });
   }
@@ -287,17 +370,23 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
         .animate_podium_outfits = animate_podiums,
     };
     for (const auto &entry : on_top_item_cache_) {
+      const auto s =
+          is_overridden
+              ? resolveOverrideSlotStyle(
+                    *override_view, ground_color, item_alpha,
+                    override_view->isItemTranslucent(entry.stack_index))
+              : OverrideSlotStyle{ground_color, item_alpha};
       item_renderer_.queueResolvedItem(
           entry, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
-          ground_color, item_alpha, isItemSelected, view_settings_,
-          missing_sprites, nullptr, on_top_params);
+          s.color, s.alpha, isItemSelected, view_settings_, missing_sprites,
+          nullptr, on_top_params);
     }
   }
   emitTilePostIndicators(emitter_, tile, screen_x, screen_y, size, alpha);
 
   // Finalize Tooltip Collection
-  if (tile_needs_tooltip && overlay_collector) {
-      overlay_collector->addTooltip(&tile, screen_x, screen_y);
+  if (tile_needs_tooltip && effective_collector) {
+    effective_collector->addTooltip(&tile, screen_x, screen_y);
   }
 }
 

@@ -1,4 +1,5 @@
 #include "Services/Visual/SpriteVisualSignature.h"
+#include "Utils/OklabColor.h"
 
 #include <algorithm>
 #include <array>
@@ -21,19 +22,6 @@ struct OklabPixel {
     uint8_t contour = 0u;
 };
 
-const std::array<float, 256>& srgbToLinearTable() noexcept {
-    static const std::array<float, 256> kTable = []() {
-        std::array<float, 256> t{};
-        for (size_t i = 0; i < 256; ++i) {
-            const float c = static_cast<float>(i) / 255.0f;
-            t[i] = (c <= 0.04045f) ? (c / 12.92f)
-                                   : std::pow((c + 0.055f) / 1.055f, 2.4f);
-        }
-        return t;
-    }();
-    return kTable;
-}
-
 inline size_t colorBinIndex(size_t li, size_t ai, size_t bi) noexcept {
     return (li * SpriteVisualSignature::kABins + ai) *
                SpriteVisualSignature::kBBins +
@@ -48,25 +36,6 @@ inline void splatAxis(float u, size_t bins, size_t& i0, size_t& i1,
     i0 = static_cast<size_t>(f);
     i1 = std::min(i0 + 1u, bins - 1u);
     frac = clamped - f;
-}
-
-inline void rgbToOklab(uint8_t r8, uint8_t g8, uint8_t b8,
-                       const std::array<float, 256>& lin_lut,
-                       float& out_L, float& out_A, float& out_B) noexcept {
-    const float r = lin_lut[r8];
-    const float g = lin_lut[g8];
-    const float b = lin_lut[b8];
-
-    const float l = std::cbrtf(0.4122214708f * r + 0.5363325363f * g +
-                               0.0514459929f * b);
-    const float m = std::cbrtf(0.2119034982f * r + 0.6806995451f * g +
-                               0.1073969566f * b);
-    const float s = std::cbrtf(0.0883024619f * r + 0.2817188376f * g +
-                               0.6299787005f * b);
-
-    out_L = 0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s;
-    out_A = 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s;
-    out_B = 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s;
 }
 
 inline void splatOklabPixel(std::array<float, SpriteVisualSignature::kColorBins>& hist,
@@ -146,7 +115,6 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
         (max_alpha > kAlphaThreshold) ? kAlphaThreshold
                                       : kTranslucentAlphaThreshold;
 
-    const auto& lin_lut = srgbToLinearTable();
     const float chroma_range =
         (std::isfinite(opts.chroma_range) && opts.chroma_range > 1e-4f)
             ? opts.chroma_range
@@ -172,19 +140,18 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
                 continue;
             }
 
-            float L = 0.0f, A = 0.0f, B = 0.0f;
-            rgbToOklab(rgba[off + 0u], rgba[off + 1u], rgba[off + 2u],
-                       lin_lut, L, A, B);
+            const auto lab = MapEditor::Utils::srgb8ToOklab(
+                rgba[off + 0u], rgba[off + 1u], rgba[off + 2u]);
 
             const float w_px =
                 use_legacy_weight
-                    ? ((L < 0.08f) ? 0.15f : 1.0f)
-                    : computeShadowWeight(L, dark_ramp_end, dark_min_weight);
+                    ? ((lab.L < 0.08f) ? 0.15f : 1.0f)
+                    : computeShadowWeight(lab.L, dark_ramp_end, dark_min_weight);
             if (w_px <= 0.0f) {
                 continue;
             }
             total_color_w += w_px;
-            splatOklabPixel(sig.color_hist, L, A, B, w_px,
+            splatOklabPixel(sig.color_hist, lab.L, lab.a, lab.b, w_px,
                             chroma_range, inv_two_chroma);
         }
     } else {
@@ -206,8 +173,11 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
             }
             px[i].opaque = 1u;
             px[i].contour = 0u;
-            rgbToOklab(rgba[off + 0u], rgba[off + 1u], rgba[off + 2u],
-                       lin_lut, px[i].L, px[i].A, px[i].B);
+            const auto lab = MapEditor::Utils::srgb8ToOklab(
+                rgba[off + 0u], rgba[off + 1u], rgba[off + 2u]);
+            px[i].L = lab.L;
+            px[i].A = lab.a;
+            px[i].B = lab.b;
         }
 
         float interior_L_sum = 0.0f;

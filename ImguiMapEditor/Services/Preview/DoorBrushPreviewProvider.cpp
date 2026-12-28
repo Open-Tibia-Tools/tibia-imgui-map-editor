@@ -53,9 +53,7 @@ DoorBrushPreviewProvider::getTiles() const {
 }
 
 PreviewStyle DoorBrushPreviewProvider::getStyle() const {
-  return brushSettings_ && brushSettings_->getPreviewBorder()
-             ? PreviewStyle::Outline
-             : PreviewStyle::Ghost;
+  return PreviewStyle::Outline;
 }
 
 void DoorBrushPreviewProvider::buildPreview() const {

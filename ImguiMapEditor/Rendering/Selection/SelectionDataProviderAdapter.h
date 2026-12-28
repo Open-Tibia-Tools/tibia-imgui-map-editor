@@ -62,6 +62,10 @@ public:
     return service_ && service_->isSpawnSelected(pos);
   }
 
+  bool isAreaTileSelected(const Domain::Position &pos) const noexcept override {
+    return service_ && service_->isAreaTileSelected(pos);
+  }
+
   bool hasSelectionInChunk(int32_t cx, int32_t cy,
                            int32_t z) const override {
     return service_ && service_->hasSelectionInChunk(cx, cy, z);
@@ -84,6 +88,14 @@ public:
         floor, [&callback](const Domain::Selection::SelectionEntry &entry) {
           callback(entry.getPosition(), entry.getType());
         });
+  }
+
+  void forEachPositionOnFloor(int16_t floor,
+                              const PositionCallback &callback) const override {
+    if (!service_ || !callback) {
+      return;
+    }
+    service_->forEachPositionOnFloor(floor, callback);
   }
 
 private:

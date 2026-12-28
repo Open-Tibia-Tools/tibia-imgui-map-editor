@@ -125,6 +125,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
 
   components.map_panel->setInputController(components.input_controller.get());
   components.map_panel->setSelectionSettings(&ctx.selection_settings);
+  components.map_panel->setHighlightSettings(&ctx.app_settings.highlight);
   components.map_panel->setBrushController(&ctx.brush_controller);
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
   components.map_panel->setNotificationSink(&ctx.notification_sink);

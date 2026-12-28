@@ -234,6 +234,7 @@ private:
   uint64_t captured_map_revision_ = 0;
   uint64_t captured_map_mutation_epoch_ = 0;
   uint64_t plan_seed_ = 0;
+  uint64_t next_preview_revision_ = 1u;
   bool has_active_rules_ = false;
 
   std::vector<Domain::Replace::ReplacementRule> expanded_rules_;

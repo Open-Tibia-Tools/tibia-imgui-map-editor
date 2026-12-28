@@ -36,10 +36,10 @@ std::optional<uint16_t> placedExplicitSubtype(
   return std::nullopt;
 }
 
-void appendExistingItem(PreviewTileData &previewTile,
-                        const Domain::Item &item) {
+void appendExistingItem(PreviewTileData &previewTile, const Domain::Item &item,
+                        PreviewItemRole role) {
   const uint16_t sub = static_cast<uint16_t>(item.getSubtype());
-  previewTile.addItem(item.getServerId(), sub, 0.0f, sub);
+  previewTile.addItem(item.getServerId(), sub, 0.0f, sub, role);
 }
 
 PreviewTileData buildSimulatedEraseTile(int dx, int dy,
@@ -47,6 +47,7 @@ PreviewTileData buildSimulatedEraseTile(int dx, int dy,
                                         uint32_t itemId) {
   PreviewTileData previewTile(dx, dy, 0);
   previewTile.zone_color = kCtrlEraseFootprintColor;
+  previewTile.is_erase_footprint = true;
   if (!existing) {
     return previewTile;
   }
@@ -67,16 +68,27 @@ PreviewTileData buildSimulatedEraseTile(int dx, int dy,
 
   previewTile.is_erase_preview = true;
   previewTile.replace_map_hooks = true;
-  if (const auto *ground = existing->getGround();
-      ground && ground->getServerId() != itemId) {
-    appendExistingItem(previewTile, *ground);
-  }
-  for (const auto &item : existing->getItems()) {
-    if (item && item->getServerId() != itemId) {
-      appendExistingItem(previewTile, *item);
+  if (const auto *ground = existing->getGround()) {
+    if (ground->getServerId() == itemId) {
+      const uint16_t sub = static_cast<uint16_t>(ground->getSubtype());
+      previewTile.addRemovedItem(ground->getServerId(), sub, sub);
+    } else {
+      appendExistingItem(previewTile, *ground, PreviewItemRole::Surviving);
     }
   }
-  copyCreatureToPreview(previewTile, existing->getCreature());
+  for (const auto &item : existing->getItems()) {
+    if (!item) {
+      continue;
+    }
+    if (item->getServerId() == itemId) {
+      const uint16_t sub = static_cast<uint16_t>(item->getSubtype());
+      previewTile.addRemovedItem(item->getServerId(), sub, sub);
+    } else {
+      appendExistingItem(previewTile, *item, PreviewItemRole::Surviving);
+    }
+  }
+  copyCreatureToPreview(previewTile, existing->getCreature(),
+                        PreviewItemRole::Surviving);
   return previewTile;
 }
 
@@ -95,17 +107,20 @@ PreviewTileData buildSimulatedDrawTile(
 
   if (traits->isGround) {
     PreviewTileData previewTile(dx, dy, 0);
-    previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    previewTile.addItem(itemId, subtype, 0.0f, placedSub,
+                        PreviewItemRole::Primary);
     if (existing->hasGround()) {
       previewTile.is_erase_preview = true;
     }
     if (!existing->getItems().empty() || existing->hasCreature()) {
       for (const auto &item : existing->getItems()) {
         if (item) {
-          appendExistingItem(previewTile, *item);
+          appendExistingItem(previewTile, *item,
+                             PreviewItemRole::ContextExisting);
         }
       }
-      copyCreatureToPreview(previewTile, existing->getCreature());
+      copyCreatureToPreview(previewTile, existing->getCreature(),
+                            PreviewItemRole::ContextExisting);
       previewTile.replace_map_hooks = true;
     }
     return previewTile;
@@ -173,18 +188,22 @@ PreviewTileData buildSimulatedDrawTile(
 
   PreviewTileData previewTile(dx, dy, 0);
   if (const auto *ground = existing->getGround()) {
-    appendExistingItem(previewTile, *ground);
+    appendExistingItem(previewTile, *ground, PreviewItemRole::ContextExisting);
   }
   for (size_t i = 0; i < keptItems.size(); ++i) {
     if (i == insertIdx) {
-      previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+      previewTile.addItem(itemId, subtype, 0.0f, placedSub,
+                          PreviewItemRole::Primary);
     }
-    appendExistingItem(previewTile, *keptItems[i].item);
+    appendExistingItem(previewTile, *keptItems[i].item,
+                       PreviewItemRole::ContextExisting);
   }
   if (insertIdx == keptItems.size()) {
-    previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    previewTile.addItem(itemId, subtype, 0.0f, placedSub,
+                        PreviewItemRole::Primary);
   }
-  copyCreatureToPreview(previewTile, existing->getCreature());
+  copyCreatureToPreview(previewTile, existing->getCreature(),
+                        PreviewItemRole::ContextExisting);
   previewTile.replace_map_hooks = true;
   if (simoneReplacedAny) {
     previewTile.is_erase_preview = true;
@@ -395,6 +414,7 @@ void RawBrushPreviewProvider::buildPreview() const {
               : PreviewTileData(dx, dy, 0);
       if (!withinSimulationCap) {
         tile.zone_color = kCtrlEraseFootprintColor;
+        tile.is_erase_footprint = true;
       }
       bounds_.expand(dx, dy, 0);
       tiles_.push_back(std::move(tile));

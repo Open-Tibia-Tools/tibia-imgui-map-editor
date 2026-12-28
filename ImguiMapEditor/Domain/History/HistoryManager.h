@@ -89,6 +89,14 @@ public:
      * Check if operation is in progress.
      */
     bool isOperationActive() const { return operation_active_; }
+
+    /**
+     * Read-only lookup of the pre-operation BEFORE snapshot recorded for `pos`
+     * in the currently active operation. Returns nullptr when no operation is
+     * active or `pos` has not been recorded.
+     */
+    [[nodiscard]] const TileSnapshot*
+    findPendingBeforeSnapshot(const Position& pos) const noexcept;
     
     // ========================
     // Undo/Redo API

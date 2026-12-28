@@ -284,6 +284,19 @@ void BrushStrokeSession::beginStroke(uint32_t modifiers, bool eraseMode) {
   geometricDrag_.begin(enableGeometric);
   wallPushPull_.beginCandidate(brush, modifiers, eraseMode, enableGeometric,
                                map_, selection_.getRegistry());
+  if (auto *ps = selection_.getPreviewService()) {
+    const bool isSpawnRect =
+        (brush->getType() == BrushType::Spawn) &&
+        (eraseMode || ((modifiers & Modifiers::Shift) != 0));
+    if (!enableGeometric && !wallPushPull_.isActive() && !isSpawnRect &&
+        Services::Preview::ActiveStrokeDiffTracker::supportsBrushType(
+            brush->getType())) {
+      ps->getActiveStrokeTracker().beginStroke(
+          brush->getType(), eraseMode, map_, historyManager_, clientData_);
+    } else {
+      ps->getActiveStrokeTracker().endStroke();
+    }
+  }
   spdlog::debug("[BrushStrokeSession] Started {} stroke",
                 eraseMode ? "erase" : "draw");
 }
@@ -363,9 +376,15 @@ bool BrushStrokeSession::tryContinueOrganicStroke(
       .altReplaceState = &altReplaceState_,
       .getBrushPositionsForCenter = [this](const auto &c) { return getBrushPositionsForCenter(c); },
       .isAlreadyPainted = [this](const auto &p) { return paintedPositions_.contains(p); },
-      .markPainted = [this](const auto &p) { paintedPositions_.insert(p); },
+      .markPainted = [this, ps](const auto &p) {
+        paintedPositions_.insert(p);
+        if (ps) ps->getActiveStrokeTracker().markPaintedPosition(p);
+      },
       .populateStrokeScope = [this](auto &i) { executor_.populateStrokeScope(i); },
-      .onTilesMutated = [this](const auto &tiles) { notifyTilesMutated(tiles); }};
+      .onTilesMutated = [this, ps](const auto &tiles) {
+        if (ps) ps->getActiveStrokeTracker().onTilesMutated(tiles);
+        notifyTilesMutated(tiles);
+      }};
   organicBorder_.continueSmartAutoFeatherStroke(ctx, outLine, pos);
   lastStrokePos_ = pos;
   return true;
@@ -419,7 +438,13 @@ void BrushStrokeSession::continueWallLikeStroke(const Domain::Position &pos) {
         .previewService = ps, .activeBrush = brush,
         .strokeModifiers = strokeFlags_.modifiers,
         .drawContext = executor_.createDrawContext(strokeFlags_.modifiers, false),
-        .onTilesMutated = [this](const auto &tiles) { notifyTilesMutated(tiles); }};
+        .onTilesMutated = [this, ps, &placedBoundary](const auto &tiles) {
+          if (ps) {
+            ps->getActiveStrokeTracker().setPaintedPositions(placedBoundary);
+            ps->getActiveStrokeTracker().onTilesMutated(tiles);
+          }
+          notifyTilesMutated(tiles);
+        }};
     if (wallHollow_.continueStroke(hollowCtx, linePositions, placedBoundary)) {
       if (!placedBoundary.empty()) {
         paintedPositions_.clear();
@@ -498,6 +523,7 @@ void BrushStrokeSession::continueDoodadLikeStroke(const Domain::Position &pos) {
 void BrushStrokeSession::resetStrokeState() {
   if (auto *ps = selection_.getPreviewService()) {
     ps->setLatchedAltReplace(std::nullopt);
+    ps->getActiveStrokeTracker().endStroke();
   }
   geometricDrag_.reset(selection_.getPreviewService());
   organicBorder_.reset();

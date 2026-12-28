@@ -1,5 +1,6 @@
 #include "Services/Replace/ReplacePreviewTileMap.h"
 
+#include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Position.h"
@@ -56,15 +57,18 @@ std::shared_ptr<const ReplacePreviewTileMap>
 ReplacePreviewTileMap::build(const Domain::ChunkedMap &map,
                              const Domain::ItemDefinitionStore &item_store,
                              const Domain::Replace::ReplacePlan &plan,
-                             size_t max_override_tiles) {
+                             size_t max_override_tiles, uint64_t revision) {
   if (plan.tile_ops.empty() || max_override_tiles == 0u) {
     return nullptr;
   }
 
   auto result = std::make_shared<ReplacePreviewTileMap>();
+  result->revision_ = (revision != 0u) ? revision : 1u;
   const size_t reserve_tiles = std::min(plan.tile_ops.size(), max_override_tiles);
+  const size_t reserve_chunks = std::max<size_t>(16u, reserve_tiles / 16u);
   result->tiles_.reserve(reserve_tiles);
-  result->chunk_keys_.reserve(std::max<size_t>(16u, reserve_tiles / 16u));
+  result->chunk_keys_.reserve(reserve_chunks);
+  result->chunk_positions_.reserve(reserve_chunks);
 
   for (const Domain::Replace::PlannedTileOps &entry : plan.tile_ops) {
     if (result->tiles_.size() >= max_override_tiles) {
@@ -93,9 +97,15 @@ ReplacePreviewTileMap::build(const Domain::ChunkedMap &map,
       continue;
     }
 
-    result->tiles_.tryEmplace(entry.pos.pack(), std::move(*cloned));
-    result->chunk_keys_.insert(
-        packChunkKey(entry.pos.x >> 5, entry.pos.y >> 5, entry.pos.z));
+    const auto [slot_ptr, inserted] =
+        result->tiles_.tryEmplace(entry.pos.pack(), std::move(*cloned));
+    (void)slot_ptr;
+    if (inserted) {
+      const uint64_t ckey =
+          Domain::packChunkKey(entry.pos.x >> 5, entry.pos.y >> 5, entry.pos.z);
+      result->chunk_keys_.insert(ckey);
+      result->chunk_positions_[ckey].push_back(entry.pos);
+    }
   }
 
   return result->empty() ? nullptr : result;
@@ -103,12 +113,21 @@ ReplacePreviewTileMap::build(const Domain::ChunkedMap &map,
 
 bool ReplacePreviewTileMap::hasOverridesInChunk(
     int32_t chunk_x, int32_t chunk_y, int16_t floor_z) const noexcept {
-  return chunk_keys_.contains(packChunkKey(chunk_x, chunk_y, floor_z));
+  return chunk_keys_.contains(Domain::packChunkKey(chunk_x, chunk_y, floor_z));
 }
 
 const Domain::Tile *ReplacePreviewTileMap::findOverrideTile(
     int32_t x, int32_t y, int16_t z) const noexcept {
   return tiles_.find(Domain::Position(x, y, z).pack());
+}
+
+void ReplacePreviewTileMap::collectOverridePositionsInChunk(
+    int32_t chunk_x, int32_t chunk_y, int16_t floor_z,
+    std::vector<Domain::Position> &out_positions) const {
+  if (const auto *list =
+          chunk_positions_.find(Domain::packChunkKey(chunk_x, chunk_y, floor_z))) {
+    out_positions.insert(out_positions.end(), list->begin(), list->end());
+  }
 }
 
 } // namespace MapEditor::Services::Replace

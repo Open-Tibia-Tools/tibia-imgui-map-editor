@@ -22,24 +22,28 @@ void SpawnLabelOverlay::renderFromCollector(
 
   const float tile_size_px = TILE_SIZE * zoom;
 
-  // Render spawn selection highlights and radius borders
+  // Render Classic spawn selection highlights (suppressed in Modern mode where
+  // CommittedSelectionOverlay renders unified spawn highlights).
   // (Spawn center badges are rendered on GPU in SpawnTintPass.)
-  for (const auto &entry : collector->spawns) {
-    if (!entry.tile || !entry.tile->hasSpawn())
-      continue;
+  if (classic_selection_shade_ && selection_provider_) {
+    for (const auto &entry : collector->spawns) {
+      if (!entry.tile || !entry.tile->hasSpawn())
+        continue;
 
-    const Domain::Position &spawn_pos = entry.tile->getPosition();
-    if (spawn_pos.z != floor)
-      continue;
+      const Domain::Position &spawn_pos = entry.tile->getPosition();
+      if (spawn_pos.z != floor)
+        continue;
 
-    // Selection highlight: yellow border when spawn is selected
-    if (selection_provider_ && selection_provider_->isSpawnSelected(spawn_pos)) {
-      const glm::vec2 screen_pos = Utils::tileToScreen(
-          spawn_pos, camera_pos, viewport_pos, viewport_size, zoom);
-      draw_list->AddRect(ImVec2(screen_pos.x - 2, screen_pos.y - 2),
-                         ImVec2(screen_pos.x + tile_size_px + 2,
-                                screen_pos.y + tile_size_px + 2),
-                         IM_COL32(255, 255, 0, 255), 4.0f, 0, 3.0f);
+      // Selection highlight: yellow border when spawn is selected
+      if (selection_provider_->isSpawnSelected(spawn_pos)) {
+        const glm::vec2 screen_pos = Utils::tileToScreen(
+            spawn_pos, camera_pos, viewport_pos, viewport_size, zoom);
+        draw_list->AddRect(ImVec2(screen_pos.x - 2, screen_pos.y - 2),
+                           ImVec2(screen_pos.x + tile_size_px + 2,
+                                  screen_pos.y + tile_size_px + 2),
+                           IM_COL32(255, 255, 0, 255), 4.0f, 3.0f,
+                           ImDrawFlags_None);
+      }
     }
   }
 
@@ -96,7 +100,8 @@ void SpawnLabelOverlay::renderRadiusBorder(
       ImVec2(screen_top_left.x + inset, screen_top_left.y + inset),
       ImVec2(screen_top_left.x + box_width - inset,
              screen_top_left.y + box_height - inset),
-      border_color, 0.0f, 0, Config::Colors::SPAWN_RADIUS_BORDER_WIDTH);
+      border_color, 0.0f, Config::Colors::SPAWN_RADIUS_BORDER_WIDTH,
+      ImDrawFlags_None);
 
   // Render Creature Count Badge if count > 0
   if (creature_count > 0 && (!is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS)) {

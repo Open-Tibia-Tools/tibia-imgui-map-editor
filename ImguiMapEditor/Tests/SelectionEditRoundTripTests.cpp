@@ -198,17 +198,19 @@ void testDragPreviewNoDoubleStacking() {
 }
 
 void testSelectionSettingsTomlRoundTrip() {
-  // Verify struct default first
+  // Verify struct defaults first
   const SelectionSettings defaults;
-  require(!defaults.hover_highlight,
-          "SelectionSettings::hover_highlight MUST default to false");
+  require(defaults.hover_highlight,
+          "SelectionSettings::hover_highlight MUST default to true");
   require(defaults.compensated && defaults.border_is_ground &&
               defaults.borderize_drag && defaults.borderize_paste &&
               !defaults.merge_move && !defaults.merge_paste &&
               defaults.borderize_drag_threshold == 6000 &&
-              defaults.magic_wand_mode == 0 && !defaults.hover_highlight_hatch &&
-              defaults.hover_highlight_hatch_opacity == 25 &&
-              defaults.hover_highlight_hatch_sync_color,
+              defaults.magic_wand_mode == 0 &&
+              !defaults.magic_wand_constrain_to_room &&
+              !defaults.magic_wand_visual_similarity &&
+              defaults.magic_wand_visual_similarity_threshold == 75 &&
+              !defaults.tool_shortcuts_press_to_hold,
           "SelectionSettings defaults mismatch");
 
   const auto stamp =
@@ -217,15 +219,43 @@ void testSelectionSettingsTomlRoundTrip() {
                         ("tme_selection_settings_" + std::to_string(stamp) +
                          ".toml");
 
-  // Empty config load must yield hover_highlight == false
+  // Empty config load must yield hover_highlight == true
   {
     ConfigService empty_cfg;
     empty_cfg.setConfigPath(tmp_path);
     SelectionSettings loaded;
-    loaded.hover_highlight = true; // prove load overwrites with default false
+    loaded.hover_highlight = false; // prove load overwrites with default true
     SettingsRegistry::loadSelectionSettings(empty_cfg, loaded);
-    require(!loaded.hover_highlight,
-            "missing config key must default hover_highlight to false");
+    require(loaded.hover_highlight,
+            "missing config key must default hover_highlight to true");
+  }
+
+  // Legacy retired visual keys in an older TOML must be silently ignored
+  {
+    ConfigService legacy_w;
+    legacy_w.setConfigPath(tmp_path);
+    legacy_w.set("selection.hover_highlight_color", "#FF00FFFF");
+    legacy_w.set("selection.hover_highlight_hatch", true);
+    legacy_w.set("selection.hover_highlight_hatch_opacity", 40);
+    legacy_w.set("selection.hover_highlight_hatch_sync_color", false);
+    legacy_w.set("selection.hover_highlight_hatch_color", "#112233FF");
+    legacy_w.set("selection.bucket_preview_outline", false);
+    legacy_w.set("selection.bucket_preview_color", "#445566FF");
+    legacy_w.set("selection.bucket_preview_hatch", false);
+    legacy_w.set("selection.bucket_preview_hatch_opacity", 50);
+    legacy_w.set("selection.bucket_preview_wash", true);
+    legacy_w.set("selection.bucket_preview_wash_opacity", 30);
+    require(legacy_w.save(), "legacy TOML save failed");
+
+    ConfigService legacy_r;
+    legacy_r.setConfigPath(tmp_path);
+    require(legacy_r.load(), "legacy TOML load failed");
+    SelectionSettings loaded;
+    loaded.hover_highlight = false;
+    SettingsRegistry::loadSelectionSettings(legacy_r, loaded);
+    require(loaded.hover_highlight && loaded.compensated &&
+                loaded.border_is_ground && loaded.magic_wand_mode == 0,
+            "legacy retired visual keys must be silently ignored on load");
   }
 
   // Save custom settings to TOML and reload
@@ -235,10 +265,11 @@ void testSelectionSettingsTomlRoundTrip() {
     saved.compensated = false; saved.border_is_ground = false;
     saved.merge_move = true; saved.merge_paste = true;
     saved.borderize_drag = false; saved.borderize_drag_threshold = 1234; saved.borderize_paste = false;
-    saved.hover_highlight = true; saved.hover_highlight_color = {1.0f, 0.5f, 0.0f, 0.8f};
-    saved.hover_highlight_hatch = true; saved.hover_highlight_hatch_opacity = 40;
-    saved.hover_highlight_hatch_sync_color = false;
-    saved.hover_highlight_hatch_color = {0.2f, 0.9f, 0.4f, 1.0f}; saved.magic_wand_mode = 1;
+    saved.hover_highlight = false; saved.magic_wand_mode = 1;
+    saved.magic_wand_constrain_to_room = true;
+    saved.magic_wand_visual_similarity = true;
+    saved.magic_wand_visual_similarity_threshold = 85;
+    saved.tool_shortcuts_press_to_hold = true;
 
     ConfigService write_cfg;
     write_cfg.setConfigPath(tmp_path);
@@ -252,19 +283,16 @@ void testSelectionSettingsTomlRoundTrip() {
     require(read_cfg.load(), "ConfigService::load failed");
     SelectionSettings reloaded;
     SettingsRegistry::loadSelectionSettings(read_cfg, reloaded);
-    auto near = [](float a, float b) { return std::abs(a - b) <= (1.5f / 255.0f); };
     require(reloaded.floor_scope == SelectionFloorScope::AllFloors &&
                 reloaded.use_pixel_perfect == true && reloaded.compensated == false &&
                 reloaded.border_is_ground == false && reloaded.merge_move == true &&
                 reloaded.merge_paste == true && reloaded.borderize_drag == false &&
                 reloaded.borderize_drag_threshold == 1234 && reloaded.borderize_paste == false &&
-                reloaded.hover_highlight == true && reloaded.magic_wand_mode == 1 &&
-                reloaded.hover_highlight_hatch && reloaded.hover_highlight_hatch_opacity == 40 &&
-                !reloaded.hover_highlight_hatch_sync_color &&
-                near(reloaded.hover_highlight_color[0], 1.0f) && near(reloaded.hover_highlight_color[1], 0.5f) &&
-                near(reloaded.hover_highlight_color[2], 0.0f) && near(reloaded.hover_highlight_color[3], 0.8f) &&
-                near(reloaded.hover_highlight_hatch_color[0], 0.2f) && near(reloaded.hover_highlight_hatch_color[1], 0.9f) &&
-                near(reloaded.hover_highlight_hatch_color[2], 0.4f),
+                reloaded.hover_highlight == false && reloaded.magic_wand_mode == 1 &&
+                reloaded.magic_wand_constrain_to_room &&
+                reloaded.magic_wand_visual_similarity &&
+                reloaded.magic_wand_visual_similarity_threshold == 85 &&
+                reloaded.tool_shortcuts_press_to_hold,
             "SelectionSettings TOML round-trip mismatch");
   }
 

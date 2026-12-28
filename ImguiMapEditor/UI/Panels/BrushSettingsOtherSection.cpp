@@ -398,9 +398,11 @@ void BrushSettingsPanel::renderOther() {
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip(
-          "Draws a border outline around previewed brush tiles (and enables "
-          "live re-border preview for the Eraser when Automated Bordering is "
-          "ON).\nDoes not disable live sprite preview or Automated Bordering.");
+          "When Automated Bordering is ON:\n"
+          "ON: Simulates live auto-bordering and neighbor border updates before "
+          "clicking.\n"
+          "OFF: Previews only direct brush placement on cursor tiles without "
+          "border simulation (clicking still applies Automated Bordering).");
     }
   }
 

@@ -21,6 +21,7 @@
 #include "Services/Preview/PreviewService.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
+#include <array>
 #include <random>
 #include <utility>
 
@@ -83,7 +84,13 @@ void BrushTileExecutor::bindContext(
 }
 
 void BrushTileExecutor::notifyMutated(
-    const std::vector<Domain::Position> &positions) const {
+    const std::vector<Domain::Position> &positions,
+    std::span<const Domain::Position> newlyPainted) const {
+  if (stroke_.active && !positions.empty()) {
+    if (auto *ps = selection_.getPreviewService()) {
+      ps->getActiveStrokeTracker().onTilesMutated(positions, newlyPainted);
+    }
+  }
   if (onTilesMutated_ && !positions.empty()) onTilesMutated_(positions);
 }
 
@@ -108,7 +115,7 @@ BrushTileExecutor::tryApplyPlannedIntent(
       autoborderEngine_, *map_, *history_, intent, &changedPositions);
   if (result == Services::Autoborder::PlannedMutationResult::Applied) {
     for (const auto &p : intent.positions) paintedPositions_.insert(p);
-    notifyMutated(changedPositions);
+    notifyMutated(changedPositions, intent.positions);
   }
   return result;
 }
@@ -290,7 +297,7 @@ bool BrushTileExecutor::applyDirectDrawBatch(
   }
 
   intent.context.rng = nullptr;
-  notifyMutated(appliedPositions);
+  notifyMutated(appliedPositions, appliedPositions);
   return !appliedPositions.empty();
 }
 
@@ -369,9 +376,11 @@ bool BrushTileExecutor::paintRecordedPosition(const Domain::Position &pos,
   }
   paintedPositions_.insert(pos);
   if (mutated) {
+    const std::array<Domain::Position, 1> painted{pos};
     notifyMutated(oldHouseExitPos
                       ? std::vector<Domain::Position>{*oldHouseExitPos, pos}
-                      : std::vector<Domain::Position>{pos});
+                      : std::vector<Domain::Position>{pos},
+                  painted);
   }
   selection_.finishTownTempleIfCompleted();
   return mutated || isTownTemple;
@@ -420,7 +429,10 @@ void BrushTileExecutor::eraseRecordedPosition(const Domain::Position &pos) {
     return;
   }
   std::vector<Domain::Position> dirty;
-  if (applyDirectEraseTile(pos, intent.context, dirty)) notifyMutated(dirty);
+  if (applyDirectEraseTile(pos, intent.context, dirty)) {
+    const std::array<Domain::Position, 1> erased{pos};
+    notifyMutated(dirty, erased);
+  }
 }
 
 bool BrushTileExecutor::eraseRecordedPositions(
@@ -443,7 +455,7 @@ bool BrushTileExecutor::eraseRecordedPositions(
     applyDirectEraseTile(pos, intent.context, mutated);
   }
   if (!mutated.empty()) {
-    notifyMutated(mutated);
+    notifyMutated(mutated, intent.positions);
     return true;
   }
   return false;
@@ -480,7 +492,7 @@ void BrushTileExecutor::applyWallLikeBatch(std::vector<Domain::Position> batch,
       applyDirectEraseTile(p, intent.context, mutated);
     }
     intent.context.rng = nullptr;
-    notifyMutated(mutated);
+    notifyMutated(mutated, intent.positions);
   } else {
     applyDirectDrawBatch(intent);
   }
@@ -505,16 +517,21 @@ void BrushTileExecutor::paintDoodadRecordedPosition(const Domain::Position &pos,
   if (plan.layout.empty()) return;
 
   recordAffectedBefore(*history_, *map_, plan.affectedPositions);
+  std::vector<Domain::Position> footprint;
+  footprint.reserve(plan.layout.size() + 1u);
   paintedPositions_.insert(pos);
+  footprint.push_back(pos);
   for (const auto &lt : plan.layout) {
-    paintedPositions_.emplace(
+    const Domain::Position wp{
         pos.x + lt.relativePosition.x, pos.y + lt.relativePosition.y,
-        static_cast<int16_t>(pos.z + lt.relativePosition.z));
+        static_cast<int16_t>(pos.z + lt.relativePosition.z)};
+    paintedPositions_.insert(wp);
+    footprint.push_back(wp);
   }
   auto ctx = createDrawContext(modifiers);
   ctx.isDragging = stroke_.active;
   (void)doodadBrush->applyPlacementPlan(*map_, pos, plan, ctx);
-  notifyMutated(plan.affectedPositions);
+  notifyMutated(plan.affectedPositions, footprint);
   if (settings && settings->getRandomizeDoodads()) {
     selection_.rerollDoodadPreview();
   }
@@ -548,7 +565,7 @@ void BrushTileExecutor::eraseDoodadRecordedPosition(const Domain::Position &pos,
                                   !settings || settings->getAutoBorder())) {
     paintedPositions_.insert(pos);
     for (const auto &ap : plan.positions) paintedPositions_.insert(ap);
-    notifyMutated(plan.affectedPositions);
+    notifyMutated(plan.affectedPositions, plan.positions);
   }
 }
 
@@ -565,13 +582,21 @@ bool BrushTileExecutor::applyFloorBelowBatch(
   const uint32_t seedNonce =
       (ps && ps->getCurrentSeed().has_value()) ? *ps->getCurrentSeed() : 0u;
   std::vector<Domain::Position> mutated;
+  const int ox = std::clamp(settings->getFloorBelowOffsetX(), -1, 1);
+  const int oy = std::clamp(settings->getFloorBelowOffsetY(), -1, 1);
   if (applyGroundFloorBelow(*map_, *history_, selection_.getRegistry(), *gb,
-                            positions, createDrawContext(modifiers, false),
-                            settings->getFloorBelowOffsetX(),
-                            settings->getFloorBelowOffsetY(),
-                            settings->getAutoBorder(), mutated, seedNonce)) {
-    for (const auto &p : positions) paintedPositions_.insert(p);
-    notifyMutated(mutated);
+                            positions, createDrawContext(modifiers, false), ox,
+                            oy, settings->getAutoBorder(), mutated,
+                            seedNonce)) {
+    std::vector<Domain::Position> footprint;
+    footprint.reserve(positions.size() * 2u);
+    for (const auto &p : positions) {
+      paintedPositions_.insert(p);
+      footprint.push_back(p);
+      footprint.emplace_back(p.x + ox, p.y + oy,
+                             static_cast<int16_t>(p.z + 1));
+    }
+    notifyMutated(mutated, footprint);
     return true;
   }
   return false;

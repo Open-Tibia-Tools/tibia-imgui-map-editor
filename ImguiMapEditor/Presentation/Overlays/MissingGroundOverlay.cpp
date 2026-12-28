@@ -5,6 +5,7 @@
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
+#include "Domain/ITileOverrideProvider.h"
 #include "Domain/Position.h"
 #include "Domain/Zones/IZoneStore.h"
 #include "Services/ClientDataService.h"
@@ -64,6 +65,8 @@ void MissingGroundOverlay::clearChunkCache() noexcept {
   chunk_buffer_.clear();
   candidate_keys_.clear();
   candidate_chunks_.clear();
+  override_chunks_.clear();
+  override_positions_.clear();
 }
 
 void MissingGroundOverlay::ensureScratchCapacity() {
@@ -74,6 +77,8 @@ void MissingGroundOverlay::ensureScratchCapacity() {
   chunk_buffer_.reserve(kInitialChunkBufferReserve);
   candidate_keys_.reserve(kInitialCandidateReserve);
   candidate_chunks_.reserve(kInitialCandidateReserve);
+  override_chunks_.reserve(16);
+  override_positions_.reserve(64);
   scratch_reserved_ = true;
 }
 
@@ -240,7 +245,11 @@ void MissingGroundOverlay::renderChunkMask(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     int32_t cx, int32_t cy, int16_t floor, const CachedChunkMask &entry,
     int32_t start_x, int32_t start_y, int32_t end_x, int32_t end_y,
-    float tile_px, float zoom) const {
+    float tile_px, float zoom,
+    const Domain::ITileOverrideProvider *tile_overrides) const {
+  const bool chunk_has_overrides =
+      tile_overrides != nullptr &&
+      tile_overrides->hasOverridesInChunk(cx, cy, floor);
   const int32_t base_wx = cx << 5;
   const int32_t base_wy = cy << 5;
   for (size_t word_idx = 0; word_idx < entry.words.size(); ++word_idx) {
@@ -254,7 +263,75 @@ void MissingGroundOverlay::renderChunkMask(
       if (wx < start_x || wx > end_x || wy < start_y || wy > end_y) {
         continue;
       }
+      if (chunk_has_overrides) {
+        const Domain::TileOverrideView view =
+            tile_overrides->resolveOverride(wx, wy, floor);
+        if (view.kind == Domain::TileOverrideKind::Delete) {
+          continue;
+        }
+        if (view.kind == Domain::TileOverrideKind::Replace &&
+            (!view.tile || view.tile->hasGround() || view.tile->isEmpty())) {
+          continue;
+        }
+      }
       const glm::vec2 s = camera.tileToScreen(Domain::Position{wx, wy, floor});
+      UI::drawMissingGroundTileIndicator(
+          draw_list, ImVec2(s.x, s.y), ImVec2(s.x + tile_px, s.y + tile_px),
+          zoom);
+    }
+  }
+}
+
+void MissingGroundOverlay::renderOverrideMissingGround(
+    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+    int16_t floor, int32_t start_x, int32_t start_y, int32_t end_x,
+    int32_t end_y, float tile_px, float zoom,
+    const Domain::ITileOverrideProvider &tile_overrides) {
+  override_chunks_.clear();
+  tile_overrides.collectOverrideChunks(start_x >> 5, start_y >> 5, end_x >> 5,
+                                       end_y >> 5, floor, override_chunks_);
+  if (override_chunks_.empty()) {
+    return;
+  }
+  if (override_chunks_.size() > 1u) {
+    std::sort(override_chunks_.begin(), override_chunks_.end());
+    override_chunks_.erase(
+        std::unique(override_chunks_.begin(), override_chunks_.end()),
+        override_chunks_.end());
+  }
+
+  for (const auto &[cx, cy] : override_chunks_) {
+    const uint64_t key = packChunkKey(cx, cy, floor);
+    const CachedChunkMask *cached =
+        candidate_keys_.contains(key) ? chunk_masks_.find(key) : nullptr;
+    const int32_t base_wx = cx << 5;
+    const int32_t base_wy = cy << 5;
+    override_positions_.clear();
+    tile_overrides.collectOverridePositionsInChunk(cx, cy, floor,
+                                                   override_positions_);
+    for (const Domain::Position &pos : override_positions_) {
+      if (pos.z != floor || pos.x < start_x || pos.x > end_x ||
+          pos.y < start_y || pos.y > end_y) {
+        continue;
+      }
+      const Domain::TileOverrideView view =
+          tile_overrides.resolveOverride(pos.x, pos.y, floor);
+      if (view.kind != Domain::TileOverrideKind::Replace || !view.tile ||
+          view.tile->hasGround() || view.tile->isEmpty()) {
+        continue;
+      }
+      if (cached && cached->initialized && cached->has_any) {
+        const int32_t lx = pos.x - base_wx;
+        const int32_t ly = pos.y - base_wy;
+        if (lx >= 0 && lx < Domain::Chunk::SIZE && ly >= 0 &&
+            ly < Domain::Chunk::SIZE) {
+          const uint32_t bit = static_cast<uint32_t>((ly << 5) | lx);
+          if ((cached->words[bit >> 6] & (uint64_t{1} << (bit & 63u))) != 0u) {
+            continue; // Already drawn by renderChunkMask
+          }
+        }
+      }
+      const glm::vec2 s = camera.tileToScreen(pos);
       UI::drawMissingGroundTileIndicator(
           draw_list, ImVec2(s.x, s.y), ImVec2(s.x + tile_px, s.y + tile_px),
           zoom);
@@ -267,8 +344,8 @@ void MissingGroundOverlay::render(
     const Domain::ChunkedMap *map,
     const Services::ClientDataService *client_data,
     const Brushes::BrushRegistry *brush_registry, int16_t floor,
-    uint64_t map_mutation_epoch, bool show_missing_ground,
-    bool show_as_minimap) {
+    uint64_t map_mutation_epoch, bool show_missing_ground, bool show_as_minimap,
+    const Domain::ITileOverrideProvider *tile_overrides) {
   if (!show_missing_ground) {
     if (!chunk_masks_.empty()) {
       clearChunkCache();
@@ -312,7 +389,7 @@ void MissingGroundOverlay::render(
 
   collectCandidateChunks(*map, floor, start_x, start_y, end_x, end_y, max_map_x,
                          max_map_y);
-  if (candidate_chunks_.empty()) {
+  if (candidate_chunks_.empty() && !tile_overrides) {
     return;
   }
 
@@ -324,7 +401,13 @@ void MissingGroundOverlay::render(
       continue;
     }
     renderChunkMask(draw_list, camera, coord.cx, coord.cy, floor, entry,
-                    start_x, start_y, end_x, end_y, tile_px, zoom);
+                    start_x, start_y, end_x, end_y, tile_px, zoom,
+                    tile_overrides);
+  }
+
+  if (tile_overrides) {
+    renderOverrideMissingGround(draw_list, camera, floor, start_x, start_y,
+                                end_x, end_y, tile_px, zoom, *tile_overrides);
   }
 }
 

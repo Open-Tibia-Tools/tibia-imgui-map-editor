@@ -1,4 +1,5 @@
-#include "SilhouetteOverlayRenderer.h"
+#include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
+
 #include "Rendering/Overlays/OverlayGLHelpers.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include <algorithm>
@@ -82,57 +83,9 @@ bool SilhouetteOverlayRenderer::ensureInitialized() {
   return true;
 }
 
-bool SilhouetteOverlayRenderer::uploadMask(int width, int height,
-                                           const uint8_t *packed_r8,
-                                           uint64_t revision) {
-  if (!initialized_ && !ensureInitialized()) {
-    return false;
-  }
-  if (width <= 0 || height <= 0 || !packed_r8) {
-    return false;
-  }
-  if (revision != 0u && revision == uploaded_revision_ &&
-      width == mask_width_ && height == mask_height_ && tex_.isValid()) {
-    return true;
-  }
-
-  const bool created_tex = !tex_.isValid();
-  if (created_tex) {
-    tex_.create();
-  }
-
-  GLint prev_unpack_align = 4;
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_unpack_align);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, tex_.get());
-  if (created_tex) {
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  }
-
-  if (width > alloc_width_ || height > alloc_height_) {
-    alloc_width_ = (std::max(width, alloc_width_) + 255) & ~255;
-    alloc_height_ = (std::max(height, alloc_height_) + 255) & ~255;
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, alloc_width_, alloc_height_, 0,
-                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
-  }
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RED,
-                  GL_UNSIGNED_BYTE, packed_r8);
-  mask_width_ = width;
-  mask_height_ = height;
-
-  glBindTexture(GL_TEXTURE_2D, 0);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, prev_unpack_align);
-  uploaded_revision_ = revision;
-  return true;
-}
-
-void SilhouetteOverlayRenderer::draw(const SilhouetteDrawParams &params) const {
-  if (!initialized_ || !hasMask() || !(params.zoom > 0.0f) ||
+void SilhouetteOverlayRenderer::draw(const SilhouetteMaskTexture &mask,
+                                     const SilhouetteDrawParams &params) const {
+  if (!initialized_ || !mask.hasMask() || !(params.zoom > 0.0f) ||
       !(params.step_world_px > 0.0f) || params.display_size_px.x <= 0.0f ||
       params.display_size_px.y <= 0.0f) {
     return;
@@ -157,7 +110,7 @@ void SilhouetteOverlayRenderer::draw(const SilhouetteDrawParams &params) const {
   // Critical for Dear ImGui v1.93.1: clear ImGui's bound GL sampler object on unit 0.
   glActiveTexture(GL_TEXTURE0);
   glBindSampler(0, 0);
-  glBindTexture(GL_TEXTURE_2D, tex_.get());
+  glBindTexture(GL_TEXTURE_2D, mask.handle());
 
   shader_->use();
   glUniform4f(u_quad_, params.quad_screen_px.x, params.quad_screen_px.y,
@@ -169,7 +122,7 @@ void SilhouetteOverlayRenderer::draw(const SilhouetteDrawParams &params) const {
   glUniform1f(u_cell_px_, cell_screen_px);
   glUniform1f(u_step_px_, params.step_world_px);
   glUniform1i(u_mask_tex_, 0);
-  glUniform2i(u_mask_size_, mask_width_, mask_height_);
+  glUniform2i(u_mask_size_, mask.width(), mask.height());
   glUniform1f(u_zoom_, params.zoom);
   glUniform2f(u_mask_world_min_, params.mask_world_min_px.x,
               params.mask_world_min_px.y);

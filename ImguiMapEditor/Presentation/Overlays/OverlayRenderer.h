@@ -52,6 +52,7 @@ public:
   void setLODMode(bool enabled);
 
   void setSelectionProvider(const ISelectionDataProvider *provider);
+  void setClassicSelectionShade(bool enabled) noexcept;
 
   // NOTE: renderDraggedItems, renderPastePreview and renderBrushPreview removed
   // Now handled by unified PreviewService/PreviewRenderer

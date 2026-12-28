@@ -168,6 +168,7 @@ void DoodadBrushPreviewProvider::buildErasePreview() const {
   for (const auto &pos : positions) {
     PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
                                 pos.z - anchor_.z);
+    previewTile.is_erase_footprint = true;
     if (map_) {
       bool willEraseAny = false;
       bool hasProtectedOrUnmatched = false;
@@ -177,7 +178,7 @@ void DoodadBrushPreviewProvider::buildErasePreview() const {
           if (brush_.shouldEraseDoodadItem(item, eraseOptions)) {
             willEraseAny = true;
             previewTile.addItem(item->getServerId(), item->getSubtype(), 0.0f,
-                                item->getSubtype());
+                                item->getSubtype(), PreviewItemRole::Doomed);
           } else if (brush_.shouldEraseDoodadItem(item, anyDoodadOpts)) {
             hasProtectedOrUnmatched = true;
           }

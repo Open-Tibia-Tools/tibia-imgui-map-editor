@@ -42,8 +42,21 @@ public:
     selection_provider_ = provider;
   }
 
+  /**
+   * Controls whether the legacy Classic yellow spawn selection rectangle is
+   * rendered. Disabled in Modern mode where CommittedSelectionOverlay owns
+   * selected spawn highlights.
+   */
+  void setClassicSelectionShade(bool enabled) noexcept {
+    classic_selection_shade_ = enabled;
+  }
+  [[nodiscard]] bool isClassicSelectionShadeEnabled() const noexcept {
+    return classic_selection_shade_;
+  }
+
 private:
   bool is_lod_active_ = false;
+  bool classic_selection_shade_ = true;
   const ISelectionDataProvider *selection_provider_ = nullptr;
 
   /**

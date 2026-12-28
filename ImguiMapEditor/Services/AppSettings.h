@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/HighlightSettings.h"
 #include "Core/SlotStyle.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Outfit.h"
@@ -263,6 +264,9 @@ struct AppSettings {
 
   // Global sprite/tile slot chrome style (Rounded vs Classic Sunken)
   Core::SlotStyle slotStyle = Core::SlotStyle::Rounded;
+
+  // Global selection & preview highlighting style ([highlight])
+  Core::HighlightSettings highlight;
 
   // Palette icon size (32-128 pixels, default 32)
   float paletteIconSize = DEFAULT_PALETTE_ICON_SIZE;

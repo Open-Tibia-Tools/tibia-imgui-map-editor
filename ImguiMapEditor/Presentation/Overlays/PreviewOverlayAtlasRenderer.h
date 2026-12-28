@@ -3,9 +3,9 @@
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
-#include "Presentation/Overlays/PreviewMultiCellLayout.h"
 #include "Presentation/Overlays/PreviewOverlayTypes.h"
 #include "Rendering/Overlays/OverlayAtlasBatch.h"
+#include "Rendering/Tile/SpriteGeometry.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/Preview/PreviewTypes.h"
 #include <cstddef>
@@ -40,7 +40,7 @@ namespace MapEditor::Presentation {
  *
  * Owns the OverlayAtlasBatch instance buffer, deferred creature/indicator
  * lists, ImDrawList callback payloads, atlas cache invalidation keys, and
- * reusable multi-cell scratch buffers.
+ * painter-ordered resolved sprite parts for silhouette rendering.
  */
 class PreviewOverlayAtlasRenderer {
 public:
@@ -65,6 +65,8 @@ public:
     const Rendering::AnimationTicks *animTicks = nullptr;
     bool animateItems = false;
     bool animateCreatures = false;
+    bool modernHighlight = false;
+    bool recordResolvedParts = false;
     uint64_t previewRevision = 0;
     uint64_t providerId = 0;
     bool entriesRebuilt = false;
@@ -76,6 +78,17 @@ public:
   void invalidateCache() noexcept { atlas_cache_valid_ = false; }
 
   [[nodiscard]] bool tryRender(const RenderContext &ctx);
+
+  [[nodiscard]] const PreviewResolvedPartsSnapshot &
+  getResolvedParts() const noexcept {
+    return resolved_parts_;
+  }
+  [[nodiscard]] uint64_t getResolvedPartsRevision() const noexcept {
+    return resolved_parts_revision_;
+  }
+  [[nodiscard]] bool hasCachedResolvedParts() const noexcept {
+    return atlas_cache_valid_ && cached_recorded_parts_;
+  }
 
 private:
   struct DeferredIndicator {
@@ -102,38 +115,59 @@ private:
     size_t instance_count = 0;
   };
 
+  struct EmitItemToAtlasOptions {
+    const Services::Preview::PreviewItemData *item = nullptr;
+    Domain::Position worldPos{};
+    glm::vec2 tileBasePx{0.0f};
+    glm::vec4 tint{1.0f};
+    bool applyElevation = true;
+    bool clipToCovered = false;
+    bool previewHookSouth = false;
+    bool previewHookEast = false;
+    bool replaceMapHooks = false;
+    const Domain::ItemType *preResolvedType = nullptr;
+    bool recordParts = false;
+    bool isOccluder = false;
+    bool isInvalid = false;
+    bool isErasePreview = false;
+    bool isPrimaryFootprint = true;
+  };
+
   static void atlasBatchCallback(const ImDrawList *parent,
                                  const ImDrawCmd *cmd);
 
   void emitItemToAtlas(const RenderContext &ctx,
-                       const Services::Preview::PreviewItemData &item,
-                       const Domain::Position &worldPos,
-                       const glm::vec2 &tileBasePx, float &accumElev,
-                       const glm::vec4 &tint, bool applyElev,
-                       bool clipToCovered, const Domain::ItemType *preType,
-                       bool &outPending, Core::TileIndicatorType &outIndicator,
-                       const PreviewItemPatternLayout &layout);
+                       const EmitItemToAtlasOptions &opts, float &accumElev,
+                       const Rendering::SpriteDimensionsResolver &dims,
+                       bool &outPending,
+                       Core::TileIndicatorType &outIndicator);
 
   void emitOccluderEntry(const RenderContext &ctx,
                          const PreviewRenderEntry &entry,
-                         const glm::vec2 &tileBasePx, bool &pending);
+                         const glm::vec2 &tileBasePx,
+                         const Rendering::SpriteDimensionsResolver &dims,
+                         bool recordParts, bool &pending);
 
   void emitPreviewTileEntry(const RenderContext &ctx,
                             const PreviewRenderEntry &entry,
                             const Services::Preview::PreviewTileData &tile,
                             const glm::vec2 &tileBasePx, ImU32 baseTintU,
-                            bool &pending);
+                            const Rendering::SpriteDimensionsResolver &dims,
+                            bool recordParts, bool &pending);
 
   void rebuildInstances(const RenderContext &ctx, uint32_t mapRev,
                         uint64_t atlasVer, uint64_t sprGen, size_t sprCount,
-                        int64_t animBucket);
+                        int64_t itemAnimBucket, int64_t creatureAnimBucket,
+                        bool lodActive, bool animZoomActive, bool recordParts);
 
   void renderDeferredOverlays(const RenderContext &ctx);
 
   Rendering::OutfitOverlay outfit_renderer_;
   Rendering::OverlayAtlasBatch atlas_batch_;
-  PreviewMultiCellScratch<const Rendering::AtlasRegion *> multi_cell_scratch_;
+  std::vector<const Domain::ItemType *> tile_item_types_scratch_;
+  std::vector<Rendering::SpritePartRect> item_parts_scratch_;
   std::vector<Rendering::SpriteInstance> atlas_instances_;
+  PreviewResolvedPartsSnapshot resolved_parts_;
   std::vector<DeferredIndicator> deferred_indicators_;
   std::vector<DeferredCreature> deferred_creatures_;
   std::deque<CallbackPayload> cb_payloads_;
@@ -142,6 +176,12 @@ private:
   bool atlas_cache_valid_ = false;
   bool atlas_has_pending_sprites_ = false;
   bool atlas_has_clipped_occluders_ = false;
+  bool atlas_has_animated_items_ = false;
+  bool atlas_has_animated_creatures_ = false;
+  bool cached_modern_highlight_ = false;
+  bool cached_recorded_parts_ = false;
+  bool cached_lod_active_ = false;
+  bool cached_anim_zoom_active_ = false;
   float cached_clip_eps_world_px_ = 0.0f;
   uint64_t cached_preview_rev_ = 0;
   uint64_t cached_provider_id_ = 0;
@@ -150,10 +190,12 @@ private:
   uint64_t cached_sprite_gen_ = 0;
   size_t cached_sprite_count_ = 0;
   int64_t cached_anim_bucket_ = -1;
+  int64_t cached_creature_anim_bucket_ = -1;
   int cached_floor_ = -1;
   Domain::Position cached_anchor_{0, 0, 0};
   Services::Preview::PreviewStyle cached_style_ =
       Services::Preview::PreviewStyle::Ghost;
+  uint64_t resolved_parts_revision_ = 0;
 };
 
 } // namespace MapEditor::Presentation

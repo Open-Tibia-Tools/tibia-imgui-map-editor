@@ -1,4 +1,5 @@
 #pragma once
+#include "ActiveStrokeDiffTracker.h"
 #include "IPreviewProvider.h"
 #include <memory>
 #include <optional>
@@ -140,11 +141,26 @@ public:
     [[nodiscard]] uint64_t getProviderGeneration() const noexcept {
         return providerGeneration_;
     }
+    [[nodiscard]] bool isPasteOrDragPreview() const noexcept {
+        return provider_ && provider_->isPasteOrDragPreview();
+    }
+    [[nodiscard]] bool isAnchorInvariantRigid() const noexcept {
+        return provider_ && provider_->isAnchorInvariantRigid();
+    }
 
     IPreviewProvider* getProvider() const noexcept { return provider_.get(); }
 
+    [[nodiscard]] ActiveStrokeDiffTracker& getActiveStrokeTracker() noexcept {
+        return activeStrokeTracker_;
+    }
+    [[nodiscard]] const ActiveStrokeDiffTracker&
+    getActiveStrokeTracker() const noexcept {
+        return activeStrokeTracker_;
+    }
+
 private:
     std::unique_ptr<IPreviewProvider> provider_;
+    ActiveStrokeDiffTracker activeStrokeTracker_;
     uint64_t providerGeneration_ = 1;
     
     // Empty tiles returned when no provider

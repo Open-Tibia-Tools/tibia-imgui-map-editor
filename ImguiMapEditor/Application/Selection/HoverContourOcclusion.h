@@ -33,6 +33,12 @@ struct HoverContourOcclusion {
       const Rendering::SpriteAlphaMaskCache *fallback_cache,
       const SelectionPickContext &ctx, int16_t active_floor, int16_t front_z,
       int search_range);
+
+  /**
+   * Builds a solid-rect UnifiedMaskData for fallback hover rectangles
+   * (spawns, missing alpha masks, minimap mode).
+   */
+  static void buildRectMask(HoverTargetInfo &hit, float zoom = 1.0f);
 };
 
 } // namespace AppLogic
