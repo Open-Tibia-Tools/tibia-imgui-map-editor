@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BrushId.h"
+#include "Core/KeyCodes.h"
 #include "Domain/Outfit.h"
 #include <cstdint>
 #include <random>
@@ -150,9 +151,9 @@ defaultPreviewDescriptor(BrushType type, uint32_t lookId, std::string label) {
 // ============================================================================
 
 namespace Modifiers {
-constexpr uint32_t Shift = 0x0001; // Shift modifier key bitmask
-constexpr uint32_t Ctrl = 0x0002;  // Ctrl modifier key bitmask (matches GLFW_MOD_CONTROL)
-constexpr uint32_t Alt = 0x0004;   // Alt modifier key bitmask
+constexpr uint32_t Shift = Core::toMask(Core::KeyMod::Shift);
+constexpr uint32_t Ctrl = Core::toMask(Core::KeyMod::Control);
+constexpr uint32_t Alt = Core::toMask(Core::KeyMod::Alt);
 
 [[nodiscard]] inline constexpr bool isForcePlace(uint32_t mods) noexcept {
   return (mods & (Modifiers::Alt | Modifiers::Shift)) != 0;

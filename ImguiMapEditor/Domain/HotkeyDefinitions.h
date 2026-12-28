@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include "Core/KeyCodes.h"
 #include <string>
 #include <unordered_map>
 
@@ -14,13 +14,19 @@ namespace Domain {
  */
 struct HotkeyBinding {
     std::string action_id;
-    int32_t key = 0;        // GLFW key code or mouse button
-    int32_t mods = 0;       // GLFW modifier bits
+    Core::KeyCode key = Core::KeyCode::None;
+    Core::KeyMod mods = Core::KeyMod::None;
     std::string category;
     bool is_mouse = false;
+    Core::MouseButton mouse_button = Core::MouseButton::Left;
 
-    bool matches(int32_t k, int32_t m) const {
-        return key == k && (m & mods) == mods;
+    [[nodiscard]] bool matches(Core::KeyCode k, Core::KeyMod m) const noexcept {
+        return !is_mouse && key == k && (m & mods) == mods;
+    }
+
+    [[nodiscard]] bool matchesMouse(Core::MouseButton btn,
+                                    Core::KeyMod m) const noexcept {
+        return is_mouse && mouse_button == btn && (m & mods) == mods;
     }
 };
 

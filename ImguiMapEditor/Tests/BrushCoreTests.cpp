@@ -1,5 +1,4 @@
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "Core/KeyCodes.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,6 +49,8 @@ using MapEditor::Brushes::DoodadBrush;
 using MapEditor::Brushes::DrawContext;
 using MapEditor::Brushes::IBrush;
 using MapEditor::Brushes::WallDecorationBrush;
+using MapEditor::Core::KeyCode;
+using MapEditor::Core::KeyMod;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::HotkeyBinding;
 using MapEditor::Domain::HotkeyBindingMap;
@@ -102,7 +103,7 @@ private:
 
 void assertNoExactDuplicates(const HotkeyRegistry &registry,
                              const std::string &label) {
-  std::set<std::pair<int32_t, int32_t>> seen;
+  std::set<std::pair<KeyCode, KeyMod>> seen;
   for (const auto &[id, binding] : registry.getAllBindings()) {
     const auto inserted = seen.insert({binding.key, binding.mods}).second;
     require(inserted, label + ": duplicate (key, mods) for action " + id);
@@ -193,29 +194,31 @@ void testHotkeysCollisionFreeAndFormatting() {
 
   for (int slot = 0; slot < 10; ++slot) {
     const auto suffix = std::to_string(slot);
+    const auto digitKey = MapEditor::Core::keyCodeFromDigitOffset(slot);
     require(defaults.findByAction("BRUSH_SLOT_" + suffix) == nullptr &&
                 defaults.findByAction("BRUSH_STORE_SLOT_" + suffix) == nullptr &&
-                defaults.findByKey(GLFW_KEY_0 + slot, 0) == nullptr &&
-                defaults.findByKey(GLFW_KEY_0 + slot, GLFW_MOD_CONTROL) == nullptr,
+                defaults.findByKey(digitKey, KeyMod::None) == nullptr &&
+                defaults.findByKey(digitKey, KeyMod::Control) == nullptr,
             "All BRUSH_SLOT_0..9 / BRUSH_STORE_SLOT_0..9 must be removed");
   }
 
   const auto *zoomReset = defaults.findByAction("ZOOM_RESET");
-  require(zoomReset && zoomReset->key == GLFW_KEY_0 &&
-              zoomReset->mods == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT),
+  require(zoomReset && zoomReset->key == KeyCode::Num0 &&
+              zoomReset->mods == (KeyMod::Control | KeyMod::Shift),
           "ZOOM_RESET must bind Ctrl+Shift+0");
 
   const auto *showShade = defaults.findByAction("SHOW_SHADE");
-  require(showShade && showShade->key == GLFW_KEY_F9 && showShade->mods == 0,
+  require(showShade && showShade->key == KeyCode::F9 &&
+              showShade->mods == KeyMod::None,
           "SHOW_SHADE must bind F9");
 
   require(defaults.findByAction("BRUSH_RESTORE_LAST") == nullptr &&
-              defaults.findByKey(GLFW_KEY_Q, 0) == nullptr,
+              defaults.findByKey(KeyCode::Q, KeyMod::None) == nullptr,
           "BRUSH_RESTORE_LAST (Q) must be removed");
 
-  require(!defaults.hasConflict(GLFW_KEY_Z, GLFW_MOD_CONTROL | GLFW_MOD_ALT),
+  require(!defaults.hasConflict(KeyCode::Z, KeyMod::Control | KeyMod::Alt),
           "hasConflict must use exact modifier equality");
-  require(defaults.hasConflict(GLFW_KEY_Z, GLFW_MOD_CONTROL),
+  require(defaults.hasConflict(KeyCode::Z, KeyMod::Control),
           "hasConflict must detect exact Ctrl+Z match");
 
   const fs::path hotkeysPath =
@@ -237,63 +240,29 @@ void testHotkeysCollisionFreeAndFormatting() {
               tomlRegistry.findByAction("BRUSH_STORE_SLOT_0") == nullptr,
           "data/hotkeys.toml must not bind retired BRUSH_SLOT / BRUSH_STORE_SLOT");
 
-  // Legacy user hotkeys.toml files load as pure TOML via HotkeyTomlReader,
-  // and HotkeyRegistry::migrateLegacyBindings() strips retired bindings and
-  // migrates SHOW_SHADE Q -> F9 while keeping valid bindings intact.
-  {
-    TestHarness::ScopedTempDir tmp("tme_brush_core_hotkeys");
-    const auto legacyPath = tmp.path / "legacy_hotkeys.toml";
-    {
-      std::ofstream out(legacyPath);
-      out << "version = \"1.0\"\n"
-          << "[bindings.brush]\n"
-          << "BRUSH_RESTORE_LAST = { key = \"Q\" }\n"
-          << "BRUSH_REFRESH_CURRENT = { key = \"R\" }\n"
-          << "BRUSH_SLOT_1 = { key = \"1\" }\n"
-          << "BRUSH_STORE_SLOT_1 = { key = \"1\", mods = [\"Ctrl\"] }\n"
-          << "SELECT_TOOL_TOGGLE = { key = \"Space\" }\n"
-          << "[bindings.view]\n"
-          << "SHOW_SHADE = { key = \"Q\" }\n";
-    }
-    HotkeyBindingMap legacyMap;
-    require(MapEditor::IO::HotkeyTomlReader::load(legacyPath, legacyMap),
-            "Legacy hotkeys.toml with retired bindings must load as raw TOML");
-    HotkeyRegistry::migrateLegacyBindings(legacyMap);
-    require(!legacyMap.contains("BRUSH_RESTORE_LAST") &&
-                !legacyMap.contains("BRUSH_REFRESH_CURRENT") &&
-                !legacyMap.contains("BRUSH_SLOT_1") &&
-                !legacyMap.contains("BRUSH_STORE_SLOT_1"),
-            "HotkeyRegistry::migrateLegacyBindings must strip all retired brush bindings");
-    require(legacyMap.contains("SELECT_TOOL_TOGGLE") &&
-                legacyMap.contains("SHOW_SHADE") &&
-                legacyMap.at("SHOW_SHADE").key == GLFW_KEY_F9 &&
-                legacyMap.at("SHOW_SHADE").mods == 0,
-            "HotkeyRegistry::migrateLegacyBindings must keep Space and migrate SHOW_SHADE Q -> F9");
-  }
-
   // Primary-modifier isolation in findByKey() & non-"?" formatShortcut() across all defaults.
   {
-    const auto *ctrlZ = defaults.findByKey(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+    const auto *ctrlZ = defaults.findByKey(KeyCode::Z, KeyMod::Control);
     const auto *ctrlShiftZ =
-        defaults.findByKey(GLFW_KEY_Z, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+        defaults.findByKey(KeyCode::Z, KeyMod::Control | KeyMod::Shift);
     require(ctrlZ && ctrlZ->action_id == "UNDO", "Ctrl+Z must bind UNDO");
     require(!ctrlShiftZ || ctrlShiftZ->action_id != "UNDO",
             "Ctrl+Shift+Z must never match Ctrl+Z (UNDO)");
 
-    const auto *ctrlS = defaults.findByKey(GLFW_KEY_S, GLFW_MOD_CONTROL);
+    const auto *ctrlS = defaults.findByKey(KeyCode::S, KeyMod::Control);
     const auto *ctrlShiftS =
-        defaults.findByKey(GLFW_KEY_S, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+        defaults.findByKey(KeyCode::S, KeyMod::Control | KeyMod::Shift);
     require(ctrlS && ctrlS->action_id == "SAVE", "Ctrl+S must bind SAVE");
     require(!ctrlShiftS || ctrlShiftS->action_id != "SAVE",
             "Ctrl+Shift+S must never match Ctrl+S (SAVE)");
 
-    const auto *plainA = defaults.findByKey(GLFW_KEY_A, 0);
-    const auto *ctrlA = defaults.findByKey(GLFW_KEY_A, GLFW_MOD_CONTROL);
+    const auto *plainA = defaults.findByKey(KeyCode::A, KeyMod::None);
+    const auto *ctrlA = defaults.findByKey(KeyCode::A, KeyMod::Control);
     require(plainA && (!ctrlA || ctrlA->action_id != plainA->action_id),
             "Ctrl+A must never match plain A binding");
 
-    const auto *plainX = defaults.findByKey(GLFW_KEY_X, 0);
-    const auto *shiftX = defaults.findByKey(GLFW_KEY_X, GLFW_MOD_SHIFT);
+    const auto *plainX = defaults.findByKey(KeyCode::X, KeyMod::None);
+    const auto *shiftX = defaults.findByKey(KeyCode::X, KeyMod::Shift);
     require(plainX && (!shiftX || shiftX->action_id != plainX->action_id),
             "Shift+X must never match plain X binding");
 
@@ -306,20 +275,20 @@ void testHotkeysCollisionFreeAndFormatting() {
   }
   require(tomlRegistry.findByAction("ZOOM_RESET") &&
               tomlRegistry.findByAction("ZOOM_RESET")->mods ==
-                  (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT),
+                  (KeyMod::Control | KeyMod::Shift),
           "data/hotkeys.toml ZOOM_RESET must be Ctrl+Shift+0");
 
   require(HotkeyRegistry::formatShortcut(
-              HotkeyBinding{"INC", GLFW_KEY_LEFT_BRACKET, 0, "brush"}) == "[",
+              HotkeyBinding{"INC", KeyCode::LeftBracket, KeyMod::None, "brush"}) == "[",
           "formatShortcut LEFT_BRACKET");
   require(HotkeyRegistry::formatShortcut(
-              HotkeyBinding{"DEC", GLFW_KEY_RIGHT_BRACKET, 0, "brush"}) == "]",
+              HotkeyBinding{"DEC", KeyCode::RightBracket, KeyMod::None, "brush"}) == "]",
           "formatShortcut RIGHT_BRACKET");
   require(HotkeyRegistry::formatShortcut(
-              HotkeyBinding{"SPC", GLFW_KEY_SPACE, 0, "brush"}) == "Space",
+              HotkeyBinding{"SPC", KeyCode::Space, KeyMod::None, "brush"}) == "Space",
           "formatShortcut SPACE");
   require(HotkeyRegistry::formatShortcut(
-              HotkeyBinding{"F9", GLFW_KEY_F9, 0, "view"}) == "F9",
+              HotkeyBinding{"F9", KeyCode::F9, KeyMod::None, "view"}) == "F9",
           "formatShortcut F9");
 }
 

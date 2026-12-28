@@ -9,16 +9,13 @@
 
 #include "Controllers/HotkeyController.h"
 #include "Controllers/ReplaceController.h"
+#include "Core/KeyCodes.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
-
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 
 #include <array>
 #include <chrono>
@@ -303,10 +300,12 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
                "areCanvasHotkeysBlocked must return true after setting");
 
   // Delete, Ctrl+Z, Ctrl+S, and Esc must all be completely blocked!
-  h.hotkeys.processKey(GLFW_KEY_DELETE, 0, true, false);
-  h.hotkeys.processKey(GLFW_KEY_Z, GLFW_MOD_CONTROL, true, false);
-  h.hotkeys.processKey(GLFW_KEY_S, GLFW_MOD_CONTROL, true, false);
-  h.hotkeys.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  using Core::KeyCode;
+  using Core::KeyMod;
+  h.hotkeys.processKey(KeyCode::Delete, KeyMod::None, true, false);
+  h.hotkeys.processKey(KeyCode::Z, KeyMod::Control, true, false);
+  h.hotkeys.processKey(KeyCode::S, KeyMod::Control, true, false);
+  h.hotkeys.processKey(KeyCode::Escape, KeyMod::None, true, false);
 
   requireCheck(map->getTile(pos)->getItemCount() == 1u &&
                    map->getTile(pos)->getItem(0)->getServerId() == 1650u,
@@ -324,22 +323,22 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
   requireCheck(!h.hotkeys.areCanvasHotkeysBlocked(),
                "areCanvasHotkeysBlocked must return false after clearing");
 
-  h.hotkeys.processKey(GLFW_KEY_S, GLFW_MOD_CONTROL, true, false);
+  h.hotkeys.processKey(KeyCode::S, KeyMod::Control, true, false);
   requireCheck(save_called, "Unblocked Ctrl+S must invoke save callback");
 
-  h.hotkeys.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  h.hotkeys.processKey(KeyCode::Escape, KeyMod::None, true, false);
   requireCheck(!h.coord.isMagicWandToggled(),
                "Unblocked Esc (1st press) must unwind Magic Wand toggle");
-  h.hotkeys.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  h.hotkeys.processKey(KeyCode::Escape, KeyMod::None, true, false);
   requireCheck(h.sel().isEmpty(),
                "Unblocked Esc (2nd press) must clear selection");
 
   h.sel().selectItem(map, pos, 0u);
-  h.hotkeys.processKey(GLFW_KEY_DELETE, 0, true, false);
+  h.hotkeys.processKey(KeyCode::Delete, KeyMod::None, true, false);
   requireCheck(map->getTile(pos)->getItemCount() == 0u,
                "Unblocked Delete must delete selected item");
 
-  h.hotkeys.processKey(GLFW_KEY_Z, GLFW_MOD_CONTROL, true, false);
+  h.hotkeys.processKey(KeyCode::Z, KeyMod::Control, true, false);
   requireCheck(map->getTile(pos)->getItemCount() == 1u &&
                    map->getTile(pos)->getItem(0)->getServerId() == 1650u,
                "Unblocked Ctrl+Z must undo deletion");

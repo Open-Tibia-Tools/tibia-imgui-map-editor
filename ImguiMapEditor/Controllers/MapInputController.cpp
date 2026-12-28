@@ -20,10 +20,9 @@
 #include "Services/Preview/PreviewService.h"
 #include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Selection/FloorScopeHelper.h"
+#include "Core/KeyCodes.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <vector>
@@ -91,7 +90,9 @@ bool shouldPreserveContextSelection(
     const Domain::Position &target_pos, const SelectionEntry &entry, int mods) {
   if (entry.isValid() && selection.isSelected(entry.id)) return true;
   if (!selection.hasSelectionAt(target_pos)) return false;
-  return !entry.isValid() || (mods & (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) != 0;
+  return !entry.isValid() ||
+         Core::hasAnyMod(Core::modFromMask(static_cast<uint32_t>(mods)),
+                         Core::KeyMod::Control | Core::KeyMod::Shift);
 }
 
 } // namespace
@@ -181,7 +182,8 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
   const auto *view = view_settings_ ? view_settings_ : session->getViewSettings();
 
   // Ctrl+Alt+Click: smart pick brush using active strategy (PP-9).
-  if ((mods & GLFW_MOD_CONTROL) && (mods & GLFW_MOD_ALT) && brush_controller_ &&
+  if (Core::hasMod(mods, Core::KeyMod::Control) &&
+      Core::hasMod(mods, Core::KeyMod::Alt) && brush_controller_ &&
       map) {
     ensureCorrectStrategy(session);
     const auto entry = current_strategy_->selectAt(
@@ -208,7 +210,8 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
   const bool show_all = view ? view->show_all_floors : true;
   const auto vis_mode = view ? view->floor_visibility_mode
                              : Core::FloorVisibilityMode::ClientVisible;
-  if ((mods & GLFW_MOD_CONTROL) && (mods & GLFW_MOD_SHIFT)) {
+  if (Core::hasMod(mods, Core::KeyMod::Control) &&
+      Core::hasMod(mods, Core::KeyMod::Shift)) {
     const bool selected = hasSelectionInTileStack(
         map, selection, pos, settings_.floor_scope, settings_.compensated,
         show_all, client, vis_mode);
@@ -217,7 +220,7 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
         settings_.compensated, show_all, view, client, vis_mode);
     return;
   }
-  if (mods & GLFW_MOD_SHIFT) {
+  if (Core::hasMod(mods, Core::KeyMod::Shift)) {
     selectTileStackAcrossFloors(map, selection, pos, settings_.floor_scope,
         SelectionOperationMode::Replace, settings_.compensated, show_all, view, client, vis_mode);
     return;
@@ -226,7 +229,7 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
   const auto entry = current_strategy_->selectAt(
       map, pos, pixel_offset, buildPickContext(pos, zoom, anim_time_ms, true, session));
   if (!entry.isValid()) {
-    if (!(mods & GLFW_MOD_CONTROL)) {
+    if (!Core::hasMod(mods, Core::KeyMod::Control)) {
       if (findSelectedLowerFloorTile(selection, pos, view).has_value()) return;
       selection.clear();
     }
@@ -236,7 +239,7 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
   const bool effective_border_is_ground =
       settings_.border_is_ground && !settings_.use_pixel_perfect;
   applySingleEntrySelection(selection, map, entry,
-                            (mods & GLFW_MOD_CONTROL) != 0,
+                            Core::hasMod(mods, Core::KeyMod::Control),
                             effective_border_is_ground, client);
 }
 
@@ -402,7 +405,7 @@ size_t MapInputController::onMagicWandClick(
                         ? Domain::MagicWandMode::Neighbour : Domain::MagicWandMode::Viewport;
   Brushes::BrushSystem *bs = brush_system_ ? brush_system_ : session->getBrushSystem();
   return MagicWandSelector::select(session->getMap(), session->getSelectionService(), *current_strategy_,
-      camera, pos, pixel_offset, pick_ctx, mode, (mods & GLFW_MOD_CONTROL) != 0,
+      camera, pos, pixel_offset, pick_ctx, mode, Core::hasMod(mods, Core::KeyMod::Control),
       bs ? &bs->getRegistry() : nullptr, client_data_ ? client_data_ : session->getClientData(),
       settings_.magic_wand_constrain_to_room);
 }

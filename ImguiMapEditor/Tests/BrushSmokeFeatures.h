@@ -441,7 +441,7 @@ void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
   require(tileContainsItemId(*tile, 400), "grass doodad was not placed");
   require(tileContainsItemId(*tile, 500), "fire doodad was not placed");
 
-  require(controller.eraseBrush(pos, GLFW_MOD_CONTROL),
+  require(controller.eraseBrush(pos, MapEditor::Brushes::Modifiers::Ctrl),
           "grass doodad ctrl erase did not mutate");
   require(!tileContainsItemId(*tile, 400),
           "ctrl erase left the selected grass doodad");
@@ -459,7 +459,7 @@ void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
   require(countItemId(*tile, 400) == 2,
           "legacy doodad erase fixture did not stack two same-id items");
   ::TestHarness::setTestBrush(controller, grassBrush);
-  require(controller.eraseBrush(pos, GLFW_MOD_CONTROL),
+  require(controller.eraseBrush(pos, MapEditor::Brushes::Modifiers::Ctrl),
           "legacy grass doodad ctrl erase did not mutate");
   require(countItemId(*tile, 400) == 1,
           "ctrl erase did not remove exactly one legacy matching item");

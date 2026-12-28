@@ -4,12 +4,12 @@
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/KeyCodes.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/LassoSelectionProcessor.h"
 #include "Services/Selection/SelectionService.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "UI/Core/ImGuiKeyMap.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -192,13 +192,15 @@ void MapPanelInput::handleSelectionMouseDown(
 
   const bool has_brush = brush_controller_ && brush_controller_->hasBrush();
   drag_started_with_brush_ = has_brush;
-  const bool smart_pick_chord = (mods_at_down_ & GLFW_MOD_CONTROL) != 0 &&
-                                (mods_at_down_ & GLFW_MOD_ALT) != 0;
-  started_with_shift_ = ((mods_at_down_ & GLFW_MOD_SHIFT) != 0) && !has_brush;
+  const bool smart_pick_chord =
+      Core::hasMod(mods_at_down_, Core::KeyMod::Control) &&
+      Core::hasMod(mods_at_down_, Core::KeyMod::Alt);
+  started_with_shift_ =
+      Core::hasMod(mods_at_down_, Core::KeyMod::Shift) && !has_brush;
 
   // Ctrl+Drag never initiates item move drag (I-8)
   can_initiate_item_drag_ = !has_brush && !started_with_shift_ &&
-                            ((mods_at_down_ & GLFW_MOD_CONTROL) == 0);
+                            !Core::hasMod(mods_at_down_, Core::KeyMod::Control);
 
   if (!input_controller || !session) {
     return;
@@ -227,7 +229,7 @@ void MapPanelInput::handleSelectionMouseDown(
   }
 
   // Ctrl+Click toggles entity once on mouse-down; never drags items (I-1, I-8)
-  if ((mods_at_down_ & GLFW_MOD_CONTROL) != 0) {
+  if (Core::hasMod(mods_at_down_, Core::KeyMod::Control)) {
     input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
                                   click_pixel_offset, session, camera.getZoom(),
                                   anim_time_ms);
@@ -261,8 +263,9 @@ void MapPanelInput::handleDragState(
   const float dy = mouse_pos.y - drag_start_screen_.y;
   const float dist_sq = dx * dx + dy * dy;
 
-  const bool smart_pick_chord = (mods_at_down_ & GLFW_MOD_CONTROL) != 0 &&
-                                (mods_at_down_ & GLFW_MOD_ALT) != 0;
+  const bool smart_pick_chord =
+      Core::hasMod(mods_at_down_, Core::KeyMod::Control) &&
+      Core::hasMod(mods_at_down_, Core::KeyMod::Alt);
 
   if (started_with_shift_) {
     // Latch box drag once 3px Euclidean deadzone is exceeded (no 0.1s delay)
@@ -280,10 +283,10 @@ void MapPanelInput::handleDragState(
         drag_notified_ = true;
       } else if (drag_notified_) {
         const ImGuiIO &io = ImGui::GetIO();
+        constexpr Core::KeyMod kInputMods =
+            Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
         const int live_mods =
-            (io.KeyCtrl ? GLFW_MOD_CONTROL : 0) |
-            (io.KeyShift ? GLFW_MOD_SHIFT : 0) |
-            (io.KeyAlt ? GLFW_MOD_ALT : 0);
+            static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
         input_controller->onMouseMove(current_tile, session, live_mods);
       }
     } else if (can_initiate_item_drag_ &&
@@ -325,8 +328,9 @@ void MapPanelInput::handleDragRelease(
   const float dy = mouse_pos.y - drag_start_screen_.y;
   const float dist_sq = dx * dx + dy * dy;
 
-  const bool smart_pick_chord = (mods_at_down_ & GLFW_MOD_CONTROL) != 0 &&
-                                (mods_at_down_ & GLFW_MOD_ALT) != 0;
+  const bool smart_pick_chord =
+      Core::hasMod(mods_at_down_, Core::KeyMod::Control) &&
+      Core::hasMod(mods_at_down_, Core::KeyMod::Alt);
 
   if (started_with_shift_ && (box_drag_active_ || dist_sq >= kBoxDragDeadzoneSq)) {
     const Services::Selection::SelectionOperationMode mode = getActiveBoxMode();
@@ -351,10 +355,10 @@ void MapPanelInput::handleDragRelease(
       spdlog::debug("[DRAG] Calling onLeftDragEnd at ({},{},{})", end_tile.x,
                     end_tile.y, end_tile.z);
       const ImGuiIO &io = ImGui::GetIO();
+      constexpr Core::KeyMod kInputMods =
+          Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
       const int live_mods =
-          (io.KeyCtrl ? GLFW_MOD_CONTROL : 0) |
-          (io.KeyShift ? GLFW_MOD_SHIFT : 0) |
-          (io.KeyAlt ? GLFW_MOD_ALT : 0);
+          static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
       input_controller->onLeftDragEnd(end_tile, session, live_mods);
     }
   } else if (input_controller && session && !handled_click_on_down_) {

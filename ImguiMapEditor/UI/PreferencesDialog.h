@@ -30,6 +30,8 @@ struct ViewSettings;
 
 namespace UI {
 
+class HotkeyEditorModal;
+
 /**
  * Preferences dialog with settings tabs.
  */
@@ -149,10 +151,8 @@ private:
   std::string secondary_error_;
 
   // Hotkey editing state
-  struct HotkeyEditorState;
   Services::HotkeyRegistry *hotkey_registry_ = nullptr;
-  bool hotkeys_dirty_ = false;
-  std::unique_ptr<HotkeyEditorState> hotkey_editor_state_;
+  std::unique_ptr<HotkeyEditorModal> hotkey_editor_modal_;
 
   // Brush settings
   Services::BrushSettingsService *brush_settings_ = nullptr;
