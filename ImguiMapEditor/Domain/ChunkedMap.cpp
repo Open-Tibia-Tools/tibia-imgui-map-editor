@@ -90,6 +90,13 @@ const Chunk *ChunkedMap::getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) c
   return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getChunk(chunk_x, chunk_y);
 }
 
+const FloorSpawnSummary &ChunkedMap::getFloorSpawnSummary(int16_t floor) const {
+  static const FloorSpawnSummary kEmpty{};
+  return (floor < FLOOR_MIN || floor > FLOOR_MAX)
+             ? kEmpty
+             : floors_[floor].getSpawnSummary();
+}
+
 size_t ChunkedMap::getTileCount() const {
   size_t count = 0;
   for (const auto &floor : floors_) {
@@ -202,7 +209,7 @@ void ChunkedMap::setSize(uint16_t width, uint16_t height) {
 
 const std::string &ChunkedMap::getDescription() const {
   static const std::string empty;
-  return descriptions_.empty() ? empty : descriptions_.back();
+  return descriptions_.empty() ? empty : descriptions_.front();
 }
 
 void ChunkedMap::setDescription(const std::string &description) {
@@ -263,8 +270,7 @@ void ChunkedMap::createNew(uint16_t width, uint16_t height,
   version_.items_major_version = items_major;
   version_.items_minor_version = items_minor;
   const OtbmVersion parsed_ver = otbmVersionFromRaw(otbm_version);
-  const bool is_canary_default =
-      (parsed_ver == OtbmVersion::V5 || parsed_ver == OtbmVersion::V6);
+  const bool is_canary_default = (parsed_ver == OtbmVersion::V5);
   ClientTemplate synthetic_tpl{};
   synthetic_tpl.version = client_version;
   synthetic_tpl.data_source =

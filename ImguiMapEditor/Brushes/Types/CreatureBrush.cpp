@@ -32,7 +32,7 @@ bool CreatureBrush::canDrawWithSettings(
   if (!isNpc_ && tile->hasFlag(Domain::TileFlag::ProtectionZone)) {
     return false;
   }
-  if (Domain::hasCoveringSpawn(map, pos, Config::Spawn::MAX_RADIUS, isNpc_)) {
+  if (Domain::hasCoveringSpawn(map, pos, isNpc_)) {
     return true;
   }
   return settings != nullptr && settings->getAutoCreateSpawn();
@@ -74,36 +74,55 @@ bool CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     creature->spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
   }
 
-  // Add to tile (Tile takes ownership)
+  // Add to tile (routes to independent monster or npc slot)
   tile->setCreature(std::move(creature));
-  tile->setCreatureBrushId(ctx.ownerBrushId);
+  tile->setCreatureBrushId(isNpc_, ctx.ownerBrushId);
 
-  bool withinExistingSpawn = false;
+  // Check matching-kind covering spawn (NEVER hijack another kind's spawn on split maps)
+  const bool withinExistingSpawn = Domain::hasCoveringSpawn(map, pos, isNpc_);
   const Domain::SpawnKind placedKind =
       isNpc_ ? Domain::SpawnKind::Npc : Domain::SpawnKind::Monster;
-  Domain::forEachCoveringSpawnMutable(
-      map, pos, Config::Spawn::MAX_RADIUS, isNpc_,
-      [&](Domain::Tile * /*spawnTile*/, Domain::Spawn *spawn) {
-        withinExistingSpawn = true;
-        spawn->kinds |= placedKind;
-      });
 
-  // Auto-create spawn if enabled and not covered by any existing spawn
-  if (!withinExistingSpawn && settings && settings->getAutoCreateSpawn() &&
-      !tile->hasSpawn()) {
+  // Auto-create matching-kind spawn if enabled and not covered by one
+  if (!withinExistingSpawn && settings && settings->getAutoCreateSpawn()) {
     const int radius =
         std::clamp(settings->getDefaultSpawnRadius(),
                    Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
-    const int32_t npcRadius = (splitSpawns && isNpc_) ? radius : 0;
-    const Domain::SpawnKind kinds =
-        splitSpawns ? placedKind
-                    : (Domain::SpawnKind::Monster | Domain::SpawnKind::Npc);
-    auto spawn = std::make_unique<Domain::Spawn>(pos, radius, kinds, npcRadius);
-    tile->setSpawn(std::move(spawn));
-    tile->setSpawnBrushId(InvalidBrushId);
-    spdlog::debug(
-        "[CreatureBrush] Auto-created spawn at ({},{},{}) with radius {}",
-        pos.x, pos.y, pos.z, radius);
+    if (!tile->hasSpawn()) {
+      const int32_t monRadius = (splitSpawns && isNpc_) ? 0 : radius;
+      const int32_t npcRadius = (splitSpawns && isNpc_) ? radius : 0;
+      const Domain::SpawnKind kinds =
+          splitSpawns ? placedKind
+                      : (Domain::SpawnKind::Monster | Domain::SpawnKind::Npc);
+      auto spawn =
+          std::make_unique<Domain::Spawn>(pos, monRadius, kinds, npcRadius);
+      tile->setSpawn(std::move(spawn));
+      if (isNpc_) {
+        tile->setNpcSpawnBrushId(InvalidBrushId);
+      } else {
+        tile->setSpawnBrushId(InvalidBrushId);
+      }
+      spdlog::debug(
+          "[CreatureBrush] Auto-created {} spawn at ({},{},{}) with radius {}",
+          isNpc_ ? "NPC" : "Monster", pos.x, pos.y, pos.z, radius);
+    } else if (splitSpawns) {
+      // Tile already hosts the opposite spawn kind at this exact center:
+      // add this kind cleanly onto the same center tile without clobbering it.
+      Domain::Spawn *existing = tile->getSpawn();
+      if (isNpc_ && !existing->hasNpcs()) {
+        existing->kinds |= Domain::SpawnKind::Npc;
+        existing->npc_radius = radius;
+        tile->setNpcSpawnBrushId(InvalidBrushId);
+        if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
+        tile->markDirty();
+      } else if (!isNpc_ && !existing->hasMonsters()) {
+        existing->kinds |= Domain::SpawnKind::Monster;
+        existing->radius = radius;
+        tile->setSpawnBrushId(InvalidBrushId);
+        if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
+        tile->markDirty();
+      }
+    }
   }
 
   map.markChanged();
@@ -114,8 +133,12 @@ bool CreatureBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile || !tile->hasCreature()) {
     return false;
   }
-  tile->removeCreature();
-  tile->setCreatureBrushId(InvalidBrushId);
+  if (tile->getCreatureByKind(isNpc_)) {
+    (void)tile->removeCreatureByKind(isNpc_);
+    tile->setCreatureBrushId(isNpc_, InvalidBrushId);
+  } else {
+    (void)tile->removeCreature();
+  }
   map.markChanged();
   return true;
 }

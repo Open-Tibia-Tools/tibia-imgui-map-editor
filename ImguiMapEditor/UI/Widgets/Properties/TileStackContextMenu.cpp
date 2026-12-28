@@ -104,8 +104,14 @@ makeTextureIcon(const Rendering::Texture *tex,
     Services::SpriteManager *sprite_manager,
     const Services::TechnicalItemRegistry *tech_items) {
   if (sel.mode == BrushPickMode::Spawn) {
-    return Utils::MenuVisualIcon::fromIndicator(Core::TileIndicatorType::Spawn,
-                                                fallback_glyph);
+    const auto ind = sel.brush
+                         ? Utils::resolveBrushIndicator(sel.brush, client_data,
+                                                        tech_items)
+                         : Core::TileIndicatorType::Spawn;
+    return Utils::MenuVisualIcon::fromIndicator(
+        ind != Core::TileIndicatorType::None ? ind
+                                             : Core::TileIndicatorType::Spawn,
+        fallback_glyph);
   }
   if (sel.mode == BrushPickMode::Door && sel.previewItemId.has_value()) {
     if (auto icon = resolveItemVisualIcon(*sel.previewItemId, client_data,

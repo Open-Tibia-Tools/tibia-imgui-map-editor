@@ -46,18 +46,22 @@ public:
       const IO::DatItemFragment &dat,
       DatVisualOverwriteMode mode = DatVisualOverwriteMode::PreserveServerFallback);
 
-  static void applyDatClassificationAndGameplay(Domain::ItemType &item,
-                                                const IO::DatItemFragment &dat);
+  static void applyDatClassificationAndGameplay(
+      Domain::ItemType &item, const IO::DatItemFragment &dat,
+      Domain::ItemDefPrecedence precedence = Domain::ItemDefPrecedence::DatOnly);
 
   static void normalizeResolvedItemTypes(std::vector<Domain::ItemType> &items);
 
   static void mergeXmlOverride(Domain::ItemType &item,
-                               const IO::XmlItemFragment &xml);
+                               const IO::XmlItemFragment &xml,
+                               bool allow_pickupable_aliases_pickupable = false);
 
 private:
   static void applyServerFragment(Domain::ItemType &item,
                                   const IO::ServerItemFragment &server_item);
-  static Domain::ItemType createDatOwnedItem(const IO::DatItemFragment &dat);
+  static Domain::ItemType
+  createDatOwnedItem(const IO::DatItemFragment &dat,
+                     Domain::ItemDefPrecedence precedence);
   static void normalizeResolvedItemType(Domain::ItemType &item);
 };
 

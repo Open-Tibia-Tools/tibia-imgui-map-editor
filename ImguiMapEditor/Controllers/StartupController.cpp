@@ -262,13 +262,18 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   map_info.height = ver.height;
 
   const uint32_t client_version_id = ver.client_version_minor;
-  const Domain::ClientVersion *matched_client =
-      registry.findBestMatch(client_version_id, ver.client_version_major);
-  if (!matched_client &&
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const bool is_proto_map =
+      IO::MapFormatDetector::isHeaderProtobufMap(path, otbm_result) ||
       isOtbmV5OrV6ProtobufItems(ver.otbm_version, ver.client_version_major,
-                                ver.client_version_minor)) {
-    matched_client = findBestProtobufClient(
-        registry, Services::StoragePaths::getBundledDataDir());
+                                ver.client_version_minor);
+  const Domain::ClientVersion *matched_client = nullptr;
+  if (is_proto_map) {
+    matched_client = findBestProtobufClient(registry, data_root);
+  }
+  if (!matched_client) {
+    matched_client =
+        registry.findBestMatch(client_version_id, ver.client_version_major);
   }
   if (matched_client) {
     map_info.client_version = matched_client->getVersion();
@@ -394,20 +399,27 @@ void StartupController::handleClientAutoMatch(
   const auto &map_info = dialog_.getSelectedMapInfo();
   const auto data_root = Services::StoragePaths::getBundledDataDir();
 
-  const bool is_v5_proto =
+  const bool is_proto_map =
       map_info.valid && !is_sec &&
-      isOtbmV5OrV6ProtobufItems(map_info.otbm_version,
-                                map_info.items_major_version,
-                                map_info.items_minor_version);
+      (isOtbmV5OrV6ProtobufItems(map_info.otbm_version,
+                                 map_info.items_major_version,
+                                 map_info.items_minor_version) ||
+       map_info.is_compressed || !map_info.npc_file.empty() ||
+       !map_info.zone_file.empty() ||
+       map_info.spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc);
 
-  if (map_info.valid && !is_sec &&
+  if (is_proto_map) {
+    matched_version = findBestProtobufClient(registry_, data_root);
+  }
+
+  if (!matched_version && map_info.valid && !is_sec &&
       (map_info.items_minor_version > 0 || map_info.items_major_version > 0)) {
     matched_version = registry_.findBestMatch(map_info.items_minor_version,
                                               map_info.items_major_version);
   }
 
-  // OTBM V5 maps (items 0.0 or 4.4) prefer validated Protobuf clients
-  if (is_v5_proto &&
+  // Protobuf maps prefer validated Protobuf clients
+  if (is_proto_map &&
       (!matched_version ||
        matched_version->getDataSource() != Domain::ItemDataSource::Protobuf ||
        !matched_version->validateFiles(data_root))) {

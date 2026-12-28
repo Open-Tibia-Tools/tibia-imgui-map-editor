@@ -26,7 +26,6 @@
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace OtbmParityTest {
@@ -34,13 +33,12 @@ namespace OtbmParityTest {
 using namespace MapEditor::Domain;
 using namespace MapEditor::IO;
 
-inline void testW2AStructuralHeadersV6AndRootV1(const fs::path &dir,
+inline void testW2AStructuralHeadersV5AndRootV1(const fs::path &dir,
                                                  const ItemDefinitionStore &store) {
-  // P0-01: Empty OTBM_WAYPOINTS (15) emitted on V3, V4, V5, V6
+  // P0-01: Empty OTBM_WAYPOINTS (15) emitted on V3, V4, V5
   // P0-02: Fallback empty OTBM_ATTR_DESCRIPTION (01 00 00) when 0 MapData attrs written
-  // P0-04: raw_version = 5 (OtbmVersion::V6) preserved across write/readHeader/read/IdConverter
   // P1-07: OtbmFastReader::read() populates map.getVersion() directly
-  for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V4, OtbmVersion::V5, OtbmVersion::V6}) {
+  for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V4, OtbmVersion::V5}) {
     ChunkedMap emptyMap;
     emptyMap.createNew(64, 64, 1525, toRawOtbmVersion(ver), 4, 4);
     auto emptyProf = emptyMap.getFormatProfile();
@@ -62,7 +60,7 @@ inline void testW2AStructuralHeadersV6AndRootV1(const fs::path &dir,
     const auto hdr = OtbmReader::readHeader(p);
     require(hdr.success && hdr.version.raw_version == toRawOtbmVersion(ver) &&
                 hdr.version.descriptions.empty(),
-            "P0-04/P2-16: Header must preserve raw_version and drop empty fallback description");
+            "P2-16: Header must preserve raw_version and drop empty fallback description");
     const auto rd = OtbmReader::read(p, &store);
     require(rd.success && rd.map != nullptr, "Struct read failed");
     require(rd.map->getDescriptions().empty(),
@@ -73,22 +71,22 @@ inline void testW2AStructuralHeadersV6AndRootV1(const fs::path &dir,
             "P1-07: OtbmFastReader::read() must populate map.getVersion() directly");
   }
 
-  // P0-04: OtbmIdConverter preserves raw_version = 5 (OtbmVersion::V6)
+  // OtbmIdConverter preserves raw_version = 4 (OtbmVersion::V5)
   {
-    ChunkedMap v6;
-    v6.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V6), 4, 4, "V6 Map");
-    auto *t = v6.getOrCreateTile(Position{5, 5, 7});
+    ChunkedMap v5;
+    v5.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4, "V5 Map");
+    auto *t = v5.getOrCreateTile(Position{5, 5, 7});
     t->setGround(std::make_unique<Item>(100));
     t->addItem(std::make_unique<Item>(200));
-    const fs::path inP = dir / "w2a_v6_in.otbm";
-    const fs::path outP = dir / "w2a_v6_conv.otbm";
-    require(OtbmWriter::write(inP, v6, OtbmVersion::V6, &store).success, "V6 write failed");
+    const fs::path inP = dir / "w2a_v5_in.otbm";
+    const fs::path outP = dir / "w2a_v5_conv.otbm";
+    require(OtbmWriter::write(inP, v5, OtbmVersion::V5, &store).success, "V5 write failed");
     const auto conv = OtbmIdConverter::convert(inP, outP, ConversionDirection::ServerToClient, &store);
-    require(conv.success && conv.items_converted == 2u, "V6 IdConverter failed: " + conv.error);
+    require(conv.success && conv.items_converted == 2u, "V5 IdConverter failed: " + conv.error);
     const auto hdr = OtbmReader::readHeader(outP);
-    require(hdr.success && hdr.version.raw_version == 5u &&
-                hdr.version.otbm_version == 5u,
-            "P0-04: OtbmIdConverter must preserve raw_version=5 (V6)");
+    require(hdr.success && hdr.version.raw_version == 4u &&
+                hdr.version.otbm_version == 4u,
+            "OtbmIdConverter must preserve raw_version=4 (V5)");
   }
 
   // P2-13: Accept OTBM_ROOTV1 (root_type == 1) in readHeader, read, and IdConverter
@@ -136,8 +134,8 @@ inline void testW2AStructuralHeadersV6AndRootV1(const fs::path &dir,
   }
 }
 
-inline void testW2AItemAttrMatrixAndCanaryPodium(const fs::path &dir,
-                                                 const ItemDefinitionStore &store) {
+inline void testW2AItemAttrMatrix(const fs::path &dir,
+                                  const ItemDefinitionStore &store) {
   auto makeRichMap = [&](const MapFormatProfile &profile, uint32_t maj, uint32_t min) {
     ChunkedMap m;
     m.createNew(64, 64, 1525, toRawOtbmVersion(profile.otbm_version), maj, min, "Matrix");
@@ -160,7 +158,6 @@ inline void testW2AItemAttrMatrixAndCanaryPodium(const fs::path &dir,
         .show_outfit = true,
         .show_mount = true,
         .look_type = 136,
-        .look_type_ex = 2160,
         .look_head = 11,
         .look_body = 22,
         .look_legs = 33,
@@ -172,7 +169,6 @@ inline void testW2AItemAttrMatrixAndCanaryPodium(const fs::path &dir,
         .mount_legs = 7,
         .mount_feet = 8,
     });
-    it->setGenericAttribute("boss_key", std::string("val"));
     it->addOpaqueAttribute(OpaqueTileAttribute{static_cast<uint8_t>(OtbmAttribute::DecayingState), {2}});
     it->addOpaqueAttribute(OpaqueTileAttribute{77, {0xAA, 0xBB}});
     t->addItem(std::move(it));
@@ -183,95 +179,33 @@ inline void testW2AItemAttrMatrixAndCanaryPodium(const fs::path &dir,
     return m;
   };
 
-  // 1. Canary full (use_attribute_map=true) on V3, V5, V6 (P0-03, P0-04, P0-05)
-  for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V5, OtbmVersion::V6}) {
+  // 1. Unified Canary / Crystal strict 9-attribute mode on V3 and V5 (P0-03)
+  for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V5}) {
     const MapFormatProfile prof{
         .server_family = ServerFamily::Canary,
         .otbm_version = ver,
-        .use_attribute_map = true,
         .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
         .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
     };
     auto m = makeRichMap(prof, 4, 4);
-    const fs::path p = dir / ("w2a_canary_full_v" + std::to_string(toRawOtbmVersion(ver)) + ".otbm");
+    const fs::path p = dir / ("w2a_canary_strict_v" + std::to_string(toRawOtbmVersion(ver)) + ".otbm");
     const auto w = OtbmWriter::write(p, m, ver, &store);
-    require(w.success && w.diagnostics.omitted_incompatible_item_attrs >= 3u,
-            "P0-03: Canary full must omit Duration + DecayingState + unknown opaque with diagnostics");
-    const auto bytes = readBytes(p);
-    require(containsSubseq(bytes, {'L', 'o', 'o', 'k', 'T', 'y', 'p', 'e', 'E', 'x'}) &&
-                containsSubseq(bytes, {'b', 'o', 's', 's', '_', 'k', 'e', 'y'}),
-            "P0-04/P0-05: Canary AttributeMap must be emitted across V3/V5/V6");
-
-    const auto r = OtbmReader::read(p, &store);
-    require(r.success && r.map, "Canary full read failed");
-    const Item *li = r.map->getTile(Position{10, 10, 7})->getItem(0);
-    require(li->getActionId() == 1111 && li->getUniqueId() == 2222 &&
-                li->getText() == "Hello" && li->getDescription() == "Fancy desc" &&
-                li->getCharges() == 500 && li->getTier() == 4 &&
-                li->getDuration() == 0u && !li->hasOpaqueAttributes(),
-            "P0-03: Canary full round-trip attribute contract mismatch");
-    require(li->getPodiumData() != nullptr &&
-                li->getPodiumData()->direction == 3 &&
-                li->getPodiumData()->look_type == 136 &&
-                li->getPodiumData()->look_type_ex == 2160 &&
-                li->getPodiumData()->look_mount == 850 &&
-                li->getPodiumData()->mount_feet == 8 &&
-                !li->hasGenericAttribute("LookType") &&
-                !li->hasGenericAttribute("PodiumVisible"),
-            "P0-05: Canary podium AttributeMap projection round-trip mismatch");
-    require(r.map->getTile(Position{10, 10, 7})->getItem(1)->getServerId() == 70000u,
-            "P0-04: Canary serverId > 65535 must round-trip across V3/V5/V6");
-  }
-
-  // P0-05: Missing LookDirection in Canary AttributeMap defaults to 2 (South)
-  {
-    const fs::path podDefP = dir / "w2a_canary_pod_default_dir.otbm";
-    {
-      NodeFileWriteHandle w(podDefP, "OTBM");
-      writeHeader(w, OtbmVersion::V5, 4, 4);
-      w.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
-      w.writeU16(1); w.writeU16(1); w.writeU8(7);
-      w.startNode(static_cast<uint8_t>(OtbmNode::Tile)); w.writeU8(0); w.writeU8(0);
-      w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(203);
-      w.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap)); w.writeU16(2);
-      w.writeString("PodiumVisible"); w.writeU8(2); w.writeU32(1);
-      w.writeString("LookType"); w.writeU8(2); w.writeU32(128);
-      w.endNode(); w.endNode(); w.endNode();
-      writeFooter(w);
-    }
-    const auto r = OtbmReader::read(podDefP, &store);
-    require(r.success && r.map, "Canary default dir read failed");
-    const Item *pi = r.map->getTile(Position{1, 1, 7})->getItem(0);
-    require(pi->getPodiumData() != nullptr && pi->getPodiumData()->direction == 2u &&
-                pi->getPodiumData()->look_type == 128u && pi->getPodiumData()->show_outfit,
-            "P0-05: Missing LookDirection must default to 2 (South)");
-  }
-
-  // 2. Canary strict / Crystal (use_attribute_map=false) (P0-03)
-  {
-    const MapFormatProfile prof{
-        .server_family = ServerFamily::Canary,
-        .otbm_version = OtbmVersion::V5,
-        .use_attribute_map = false,
-        .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-        .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
-    };
-    auto m = makeRichMap(prof, 4, 4);
-    const fs::path p = dir / "w2a_canary_strict.otbm";
-    const auto w = OtbmWriter::write(p, m, OtbmVersion::V5, &store);
     require(w.success && w.diagnostics.omitted_incompatible_item_attrs >= 5u,
-            "P0-03: Canary strict must omit Duration/Opaque/Podium/Tier/AttributeMap");
+            "P0-03: Canary/Crystal must omit Duration/Opaque/Podium/Tier/ID>65535");
     const auto r = OtbmReader::read(p, &store);
     require(r.success && r.map, "Canary strict read failed");
     const Item *li = r.map->getTile(Position{10, 10, 7})->getItem(0);
-    require(li->getDescription() == "Fancy desc" && li->getCharges() == 500 &&
-                li->getDuration() == 0u && li->getTier() == 0u &&
-                li->getPodiumData() == nullptr && !li->hasOpaqueAttributes() &&
-                li->getGenericAttributes().empty(),
-            "P0-03: Canary strict 9-attr contract mismatch");
+    require(li->getActionId() == 1111 && li->getUniqueId() == 2222 &&
+                li->getText() == "Hello" && li->getDescription() == "Fancy desc" &&
+                li->getCharges() == 500 && li->getDuration() == 0u &&
+                li->getTier() == 0u && li->getPodiumData() == nullptr &&
+                !li->hasOpaqueAttributes(),
+            "P0-03: Canary/Crystal strict 9-attr contract mismatch");
+    require(r.map->getTile(Position{10, 10, 7})->getItem(1)->getServerId() == 0u,
+            "Canary/Crystal must write 0 for >65535 item IDs");
   }
 
-  // 3. TFS pre-10.97 (client 860, items 3.20) vs TFS 10.98+ (items 3.60) (P0-03)
+  // 2. TFS pre-10.97 (client 860, items 3.20) vs TFS 10.98+ (items 3.60) (P0-03)
   {
     const MapFormatProfile prof{.server_family = ServerFamily::Tfs, .otbm_version = OtbmVersion::V3};
     auto mOld = makeRichMap(prof, 3, 20);
@@ -284,12 +218,11 @@ inline void testW2AItemAttrMatrixAndCanaryPodium(const fs::path &dir,
                                         OtbmConversionMode::None, OtbmWriteTarget::Otbm,
                                         nullptr, oldOpts);
     require(wOld.success && wOld.diagnostics.omitted_incompatible_item_attrs >= 2u,
-            "P0-03: TFS 8.60 must omit Podium(40), Tier(41), and AttributeMap(128)");
+            "P0-03: TFS 8.60 must omit Podium(40), Tier(41), and >65535 IDs");
     const auto rOld = OtbmReader::read(pOld, &store);
     const Item *liOld = rOld.map->getTile(Position{10, 10, 7})->getItem(0);
     require(liOld->getDuration() == 90000u && liOld->getOpaqueAttributes().size() == 2u &&
-                liOld->getPodiumData() == nullptr && liOld->getTier() == 0u &&
-                liOld->getGenericAttributes().empty(),
+                liOld->getPodiumData() == nullptr && liOld->getTier() == 0u,
             "P0-03: TFS 8.60 native attrs mismatch");
 
     auto mNew = makeRichMap(prof, 3, 60);
@@ -300,9 +233,8 @@ inline void testW2AItemAttrMatrixAndCanaryPodium(const fs::path &dir,
     const Item *liNew = rNew.map->getTile(Position{10, 10, 7})->getItem(0);
     require(liNew->getDuration() == 90000u && liNew->getTier() == 4u &&
                 liNew->getPodiumData() != nullptr && liNew->getPodiumData()->look_type == 136u &&
-                liNew->getOpaqueAttributes().size() == 2u &&
-                liNew->getGenericAttributes().empty(),
-            "P0-03: TFS 10.98+ must preserve Duration/Podium40/Tier41/Opaque and omit AttributeMap128");
+                liNew->getOpaqueAttributes().size() == 2u,
+            "P0-03: TFS 10.98+ must preserve Duration/Podium40/Tier41/Opaque");
   }
 }
 
@@ -583,13 +515,13 @@ inline void testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(const fs::pat
             "P2-10: 8192-byte string and raw 0xFD byte must trigger Canary diagnostics");
   }
 
-  // P2-14: Data-driven CustomItemAttrRule loop (U8/U16/U32/StringU16, keyed & opaque)
+  // P2-14: Data-driven CustomItemAttrRule loop (U8/U16/U32/StringU16 stored as opaque_attributes)
   {
     static constexpr std::array<CustomItemAttrRule, 4> kCustomRules = {{
-        {90, CustomAttrWireFormat::U8, "custom_u8"},
-        {91, CustomAttrWireFormat::U16, "custom_u16"},
-        {92, CustomAttrWireFormat::U32, "custom_u32"},
-        {93, CustomAttrWireFormat::StringU16, ""}, // empty key -> opaque_attributes
+        {90, CustomAttrWireFormat::U8},
+        {91, CustomAttrWireFormat::U16},
+        {92, CustomAttrWireFormat::U32},
+        {93, CustomAttrWireFormat::StringU16},
     }};
     EffectiveFormatRules customRules =
         resolveFormatRules(MapFormatProfile{.server_family = ServerFamily::Tfs});
@@ -600,9 +532,9 @@ inline void testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(const fs::pat
     auto *t = cm.getOrCreateTile(Position{3, 3, 7});
     t->setGround(std::make_unique<Item>(100));
     auto it = std::make_unique<Item>(200);
-    it->setGenericAttribute("custom_u8", int64_t{42});
-    it->setGenericAttribute("custom_u16", int64_t{12345});
-    it->setGenericAttribute("custom_u32", int64_t{0x12345678});
+    it->addOpaqueAttribute(OpaqueTileAttribute{90, {42}});
+    it->addOpaqueAttribute(OpaqueTileAttribute{91, {0x39, 0x30}});
+    it->addOpaqueAttribute(OpaqueTileAttribute{92, {0x78, 0x56, 0x34, 0x12}});
     it->addOpaqueAttribute(OpaqueTileAttribute{93, {0x03, 0x00, 'x', 'y', 'z'}});
     t->addItem(std::move(it));
 
@@ -619,12 +551,15 @@ inline void testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(const fs::pat
     const auto cr = OtbmReader::read(cp, rOpts);
     require(cr.success && cr.map, "P2-14: CustomItemAttrRule read failed");
     const Item *ci = cr.map->getTile(Position{3, 3, 7})->getItem(0);
-    require(*std::get_if<int64_t>(ci->getGenericAttribute("custom_u8")) == 42 &&
-                *std::get_if<int64_t>(ci->getGenericAttribute("custom_u16")) == 12345 &&
-                *std::get_if<int64_t>(ci->getGenericAttribute("custom_u32")) == 0x12345678 &&
-                ci->getOpaqueAttributes().size() == 1u &&
-                ci->getOpaqueAttributes()[0].attributeId == 93u &&
-                ci->getOpaqueAttributes()[0].rawBytes ==
+    require(ci->getOpaqueAttributes().size() == 4u &&
+                ci->getOpaqueAttributes()[0].attributeId == 90u &&
+                ci->getOpaqueAttributes()[0].rawBytes == (std::vector<uint8_t>{42}) &&
+                ci->getOpaqueAttributes()[1].attributeId == 91u &&
+                ci->getOpaqueAttributes()[1].rawBytes == (std::vector<uint8_t>{0x39, 0x30}) &&
+                ci->getOpaqueAttributes()[2].attributeId == 92u &&
+                ci->getOpaqueAttributes()[2].rawBytes == (std::vector<uint8_t>{0x78, 0x56, 0x34, 0x12}) &&
+                ci->getOpaqueAttributes()[3].attributeId == 93u &&
+                ci->getOpaqueAttributes()[3].rawBytes ==
                     (std::vector<uint8_t>{0x03, 0x00, 'x', 'y', 'z'}),
             "P2-14: CustomItemAttrRule round-trip mismatch");
   }

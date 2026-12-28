@@ -204,7 +204,7 @@ void CanaryZoneCodec::writeOtbmTileExtension(
   if (valid_zones.empty()) {
     return;
   }
-  // Canary/Crystal support OTBM_TILE_ZONE on V2..V6; only V1 is unsupported.
+  // Canary/Crystal support OTBM_TILE_ZONE on V2..V5; only V1 is unsupported.
   if (otbm_version == static_cast<uint32_t>(OtbmVersion::V1)) {
     non_v5_zone_tiles++;
   }

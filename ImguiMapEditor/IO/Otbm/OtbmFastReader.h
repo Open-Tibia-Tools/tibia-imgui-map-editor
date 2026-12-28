@@ -136,7 +136,6 @@ struct OtbmWorkerBatch {
                      OtbmPositionHash>
       custom_zone_nodes;
   std::unordered_set<Domain::Position, OtbmPositionHash> positions_with_zones;
-  bool saw_attribute_map = false;
   std::vector<std::string> warnings;
   bool failed = false;
   std::string error;
@@ -210,16 +209,14 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
 bool parseItemAttributes(FastPayload &p, Domain::Item &item,
                          const Domain::ItemDefinitionStore *client_data,
                          const Domain::EffectiveFormatRules &rules,
-                         std::vector<std::string> &warnings,
-                         bool &out_saw_attribute_map);
+                         std::vector<std::string> &warnings);
 
 bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             Domain::Item &parent_item, OtbmVersion otbm_ver,
                             const Domain::ItemDefinitionStore *client_data,
                             const Domain::EffectiveFormatRules &rules,
                             std::vector<uint8_t> &scratch,
-                            std::vector<std::string> &warnings,
-                            bool &out_saw_attribute_map, int depth);
+                            std::vector<std::string> &warnings, int depth);
 
 } // namespace OtbmFastDetail
 

@@ -33,7 +33,7 @@ isSingleTileSurface(const Domain::ItemType *type,
                     const Services::SpriteManager &sprite_manager) {
   if (!type || type->width > 1 || type->height > 1) return false;
   if (type->draw_offset_x != 0 || type->draw_offset_y != 0) return false;
-  if (type->hasElevation()) return false;
+  if (type->elevationPixels() > 0u) return false;
   const auto [max_w, max_h] = maxItemSpriteDimensions(*type, sprite_manager);
   return max_w <= 32u && max_h <= 32u;
 }

@@ -310,48 +310,47 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
               !checkDoor(804, house_tile).door_id_editable,
           "HatchWindow excluded from real door");
 
-  // FormatRules gates for Tier and Podium (TFS OTB 3.60 vs 3.59, Canary AttrMap vs strict)
+  // FormatRules gates for Tier and Podium (TFS OTB 3.60 vs 3.59, Canary strict 9-attr)
   const MapFormatProfile tfs_v4{.server_family = ServerFamily::Tfs,
-                                .otbm_version = OtbmVersion::V4};
-  const MapFormatProfile can_v4{.server_family = ServerFamily::Canary,
                                 .otbm_version = OtbmVersion::V4,
-                                .use_attribute_map = true,
+                                .fluid_mapping = FluidMapping::Tfs};
+  const MapFormatProfile can_v5{.server_family = ServerFamily::Canary,
+                                .otbm_version = OtbmVersion::V5,
+                                .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
                                 .fluid_mapping = FluidMapping::Canary};
-  const MapFormatProfile can_v5_strict{.server_family = ServerFamily::Canary,
-                                       .otbm_version = OtbmVersion::V5,
-                                       .use_attribute_map = false,
-                                       .fluid_mapping = FluidMapping::Canary};
   const auto r_tfs_360 = resolveFormatRules(tfs_v4, nullptr, 3, 60);
   const auto r_tfs_359 = resolveFormatRules(tfs_v4, nullptr, 3, 59);
-  const auto r_can_v4 = resolveFormatRules(can_v4, nullptr, 4, 4);
-  const auto r_can_v5_strict = resolveFormatRules(can_v5_strict, nullptr, 4, 4);
+  const auto r_can_v5 = resolveFormatRules(can_v5, nullptr, 4, 4);
 
   auto sword = cat.makeItem(700);
   auto soulcutter = cat.makeItem(34082);
   auto podium = cat.makeItem(600);
   require(PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_tfs_360).supports_tier &&
               !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_tfs_359).supports_tier &&
-              !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_can_v5_strict).supports_tier,
+              !PropertyCapabilityResolver::resolveItemCapabilities(*sword, wild_tile, &cat.store, r_can_v5).supports_tier,
           "FormatRules tier gates");
-  const auto sc_v4 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *soulcutter, wild_tile, &cat.store, r_can_v4);
+  const auto sc_tfs360 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *soulcutter, wild_tile, &cat.store, r_tfs_360);
   const auto sc_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *soulcutter, wild_tile, &cat.store, r_can_v5_strict);
-  require(sc_v4.classification == 4u && sc_v4.supports_tier && !sc_v4.tier_omitted_by_format &&
+      *soulcutter, wild_tile, &cat.store, r_can_v5);
+  require(sc_tfs360.classification == 4u && sc_tfs360.supports_tier && !sc_tfs360.tier_omitted_by_format &&
               sc_v5.classification == 4u && !sc_v5.supports_tier && sc_v5.tier_omitted_by_format,
-          "Canary AttrMap enables Forge Tier while strict mode hides it");
+          "TFS 3.60 enables Forge Tier while Canary strict 9-attr hides it");
 
-  const auto pod_v4 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *podium, wild_tile, &cat.store, r_can_v4);
+  const auto pod_tfs360 = PropertyCapabilityResolver::resolveItemCapabilities(
+      *podium, wild_tile, &cat.store, r_tfs_360);
   const auto pod_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *podium, wild_tile, &cat.store, r_can_v5_strict);
-  require(pod_v4.is_podium && !pod_v4.podium_omitted_by_format &&
-              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v4) == "Podium Properties" &&
+      *podium, wild_tile, &cat.store, r_can_v5);
+  require(pod_tfs360.is_podium && !pod_tfs360.podium_omitted_by_format &&
+              PropertyCapabilityResolver::resolveModalDisplayTitle(pod_tfs360) == "Podium Properties" &&
               !pod_v5.is_podium && pod_v5.podium_omitted_by_format &&
+              !pod_v5.podium_omitted_reason.empty() &&
+              pod_v5.default_podium_direction == 2u &&
+              pod_v5.fluid_mapping == FluidMapping::Canary &&
               PropertyCapabilityResolver::resolveModalDisplayTitle(pod_v5) == "Item Properties",
-          "OTBM V5 podium omission hides podium completely");
+          "Canary OTBM V5 podium omission hides podium with explanation and keeps Canary fluid mapping");
 
-  // OTBM v5 edit planning silently ignores omitted podium/tier while preserving AID
+  // Canary OTBM v5 edit planning silently ignores omitted podium/tier while preserving AID
   const auto pod_v5_plan = PropertyPlanner::planItemEditForItem(
       *podium, pod_v5, {.action_id = 3333, .podium = PodiumData{.look_type = 134}});
   require(pod_v5_plan.has_changes && !pod_v5_plan.update_podium &&
@@ -363,37 +362,6 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
               tier_v5_plan.action_id == 4444u,
           "OTBM v5 weapon edit must ignore tier and apply AID cleanly");
 
-  // EffectiveFormatRules-driven capabilities across Canary/Crystal/TFS/SRV (P0-03/05/07)
-  const MapFormatProfile canary_attr_v5{
-      .server_family = ServerFamily::Canary,
-      .otbm_version = OtbmVersion::V5,
-      .use_attribute_map = true,
-      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-      .fluid_mapping = FluidMapping::Canary,
-  };
-  const auto rules_canary_attr = resolveFormatRules(canary_attr_v5, nullptr, 4, 4);
-  const auto pod_canary_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *podium, wild_tile, &cat.store, rules_canary_attr);
-  const auto sc_canary_v5 = PropertyCapabilityResolver::resolveItemCapabilities(
-      *soulcutter, wild_tile, &cat.store, rules_canary_attr);
-  require(pod_canary_v5.is_podium && !pod_canary_v5.podium_omitted_by_format &&
-              pod_canary_v5.podium_supports_look_type_ex &&
-              pod_canary_v5.default_podium_direction == 2u &&
-              pod_canary_v5.fluid_mapping == FluidMapping::Canary &&
-              sc_canary_v5.supports_tier && !sc_canary_v5.tier_omitted_by_format,
-          "Canary use_attribute_map=true unlocks Podium+LookTypeEx+South and Tier across V5");
-
-  MapFormatProfile crystal_strict = canary_attr_v5;
-  crystal_strict.use_attribute_map = false;
-  const auto pod_crystal = PropertyCapabilityResolver::resolveItemCapabilities(
-      *podium, wild_tile, &cat.store, resolveFormatRules(crystal_strict, nullptr, 4, 4));
-  require(!pod_crystal.is_podium && pod_crystal.podium_omitted_by_format &&
-              !pod_crystal.podium_omitted_reason.empty() &&
-              !pod_crystal.podium_supports_look_type_ex &&
-              pod_crystal.default_podium_direction == 2u &&
-              pod_crystal.fluid_mapping == FluidMapping::Canary,
-          "Canary strict (Crystal) disables podium with explanation and keeps Canary fluid mapping");
-
   ClientVersion tfs860;
   tfs860.setVersion(860);
   tfs860.setDataSource(ItemDataSource::OTB);
@@ -404,17 +372,16 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
       *podium, wild_tile, &cat.store, resolveFormatRules(tfs_prof, &tfs860, 3, 20));
   require(!pod_tfs860.is_podium && pod_tfs860.podium_omitted_by_format &&
               !pod_tfs860.podium_omitted_reason.empty() &&
-              !pod_tfs860.podium_supports_look_type_ex &&
               pod_tfs860.default_podium_direction == 0u &&
               pod_tfs860.fluid_mapping == FluidMapping::Tfs,
           "TFS < 1097 disables podium with explanation and uses North/Tfs fluid mapping");
 
   ChunkedMap canary_map;
-  canary_map.createNew(32, 32, 1525, toRawOtbmVersion(OtbmVersion::V6), 4, 4);
-  canary_map.setFormatProfile(canary_attr_v5);
+  canary_map.createNew(32, 32, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  canary_map.setFormatProfile(can_v5);
   const auto pod_from_map = PropertyCapabilityResolver::resolveItemCapabilities(
       *podium, wild_tile, &cat.store, canary_map);
-  require(pod_from_map.is_podium && pod_from_map.podium_supports_look_type_ex &&
+  require(!pod_from_map.is_podium && pod_from_map.podium_omitted_by_format &&
               pod_from_map.default_podium_direction == 2u,
           "ChunkedMap overload resolves EffectiveFormatRules from map profile");
 }
@@ -431,14 +398,8 @@ void testItemPlannerApplierAndEntityInvariants(
   Tile *tile = map.getOrCreateTile(pos);
   tile->setGround(cat.makeItem(100));
 
-  // Charges sync, V4 mirrored generic key cleanup, no-op skip, charges=0 -> subtype=1
+  // Charges sync, no-op skip, charges=0 -> subtype=1
   auto rune = cat.makeItem(201);
-  for (std::string_view k : {"aid", "uid", "tier", "charges"}) {
-    rune->setGenericAttribute(k, int64_t{99999});
-  }
-  rune->setGenericAttribute("text", std::string("stale"));
-  rune->setGenericAttribute("desc", std::string("stale"));
-  rune->setGenericAttribute("custom_quest", int64_t{42});
   tile->addItem(std::move(rune));
 
   const PropertyTarget rune_tgt{PropertyTargetKind::Item, pos,
@@ -454,15 +415,8 @@ void testItemPlannerApplierAndEntityInvariants(
           "applyItemEdit notifies mutated tiles");
   const Item *live_rune = tile->getItem(0);
   require(live_rune->getActionId() == 150u && live_rune->getCharges() == 15u &&
-              live_rune->getSubtype() == 15u &&
-              !live_rune->hasGenericAttribute("aid") &&
-              !live_rune->hasGenericAttribute("uid") &&
-              !live_rune->hasGenericAttribute("text") &&
-              !live_rune->hasGenericAttribute("desc") &&
-              !live_rune->hasGenericAttribute("tier") &&
-              !live_rune->hasGenericAttribute("charges") &&
-              live_rune->hasGenericAttribute("custom_quest"),
-          "charges=15 sync & V4 mirrored key cleanup");
+              live_rune->getSubtype() == 15u,
+          "charges=15 sync failed");
 
   const size_t h_before = doc.getHistoryManager().entryCount();
   const auto noop = PropertyPlanner::planItemEdit(
@@ -570,20 +524,21 @@ void testItemPlannerApplierAndEntityInvariants(
               !pod->hasPodiumOutfit(),
           "Editing AID on fresh podium must not materialize PodiumData");
 
-  // PodiumData::look_type_ex round-trips through clampPodiumData, plan, apply & undo/redo
-  const PodiumData ex_pod{.direction = 2u, .show_platform = true, .show_outfit = false,
-                          .show_mount = false, .look_type = 0u, .look_type_ex = 35105u};
+  // PodiumData round-trips through clampPodiumData, plan, apply & undo/redo
+  const PodiumData ex_pod{.direction = 2u, .show_platform = true, .show_outfit = true,
+                          .show_mount = true, .look_type = 128u, .look_mount = 368u};
   require(PropertyApplier::applyItemEdit(
               doc, doc, PropertyPlanner::planItemEdit(
                             map, pod_tgt, pod_caps, {.action_id = 3001, .podium = ex_pod}))
                   .applied &&
               pod->getPodiumData() != nullptr &&
-              pod->getPodiumData()->look_type_ex == 35105u &&
+              pod->getPodiumData()->look_type == 128u &&
+              pod->getPodiumData()->look_mount == 368u &&
               PropertyPlanner::readItemProperties(*pod).podium.has_value() &&
-              PropertyPlanner::readItemProperties(*pod).podium->look_type_ex == 35105u &&
+              PropertyPlanner::readItemProperties(*pod).podium->look_type == 128u &&
               !doc.undo().empty() && !tile->getItem(4)->hasPodiumOutfit() &&
-              !doc.redo().empty() && tile->getItem(4)->getPodiumData()->look_type_ex == 35105u,
-          "Podium look_type_ex must survive readItemProperties/plan/apply and undo/redo");
+              !doc.redo().empty() && tile->getItem(4)->getPodiumData()->look_type == 128u,
+          "Podium outfit/mount must survive readItemProperties/plan/apply and undo/redo");
 
   // Lossless >4096B text, readable-only sign, and clearing preexisting text
   const std::string huge_text = std::string(4300, 'T') + "\nEnd";

@@ -7,7 +7,7 @@ namespace MapEditor::Domain {
 /**
  * Canonical OTBM binary container format version index stored in map headers,
  * MapFormatProfile, and client version metadata.
- * Raw values 0..5 correspond to display versions OTBM v1..v6.
+ * Raw values 0..4 correspond to display versions OTBM v1..v5.
  */
 enum class OtbmVersion : uint32_t {
   V1 = 0,
@@ -15,13 +15,12 @@ enum class OtbmVersion : uint32_t {
   V3 = 2,
   V4 = 3,
   V5 = 4,
-  V6 = 5, // Canary OTBM v6 (raw_version = 5)
 };
 
 inline constexpr uint32_t kOtbmVersionMin =
     static_cast<uint32_t>(OtbmVersion::V1);
 inline constexpr uint32_t kOtbmVersionMax =
-    static_cast<uint32_t>(OtbmVersion::V6);
+    static_cast<uint32_t>(OtbmVersion::V5);
 
 [[nodiscard]] constexpr uint32_t
 toRawOtbmVersion(OtbmVersion version) noexcept {
@@ -41,7 +40,7 @@ isValidRawOtbmVersion(uint32_t raw_version) noexcept {
 [[nodiscard]] constexpr OtbmVersion
 otbmVersionFromRaw(uint32_t raw_version) noexcept {
   return raw_version > kOtbmVersionMax
-             ? OtbmVersion::V6
+             ? OtbmVersion::V5
              : static_cast<OtbmVersion>(raw_version);
 }
 

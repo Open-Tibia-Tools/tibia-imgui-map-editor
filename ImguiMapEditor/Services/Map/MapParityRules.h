@@ -36,18 +36,8 @@ resolveItemType(const Domain::Item &item,
                 bool catalog_available) noexcept;
 
 [[nodiscard]] bool
-hasCustomAttrRuleForKey(const Domain::EffectiveFormatRules &rules,
-                        std::string_view key) noexcept;
-
-[[nodiscard]] bool
 hasCustomAttrRuleForWireId(const Domain::EffectiveFormatRules &rules,
                            uint8_t wire_id) noexcept;
-
-[[nodiscard]] bool hasPreservedNonZeroTier(const Domain::Item &item) noexcept;
-
-[[nodiscard]] bool hasLossyGenericAttrs(
-    const Domain::Item &item,
-    const Domain::EffectiveFormatRules &rules) noexcept;
 
 [[nodiscard]] bool hasLossyOpaqueAttrs(
     const Domain::Item &item,

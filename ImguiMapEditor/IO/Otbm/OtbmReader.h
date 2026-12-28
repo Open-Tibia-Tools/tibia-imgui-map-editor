@@ -74,8 +74,7 @@ enum class OtbmAttribute : uint8_t {
   ExtZoneFile = 24,
   // IDs 25-39 reserved
   PodiumOutfit = 40,
-  Tier = 41,
-  AttributeMap = 128
+  Tier = 41
 };
 
 /**
@@ -170,7 +169,6 @@ struct OtbmReadResult {
   std::string zone_file;
   bool saw_canary_tile_zones = false;
   bool saw_tfs_tile_zones = false;
-  bool saw_attribute_map = false;
   std::vector<std::string> seen_custom_zone_systems;
 
   size_t tile_count = 0;

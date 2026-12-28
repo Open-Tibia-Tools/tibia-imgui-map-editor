@@ -33,7 +33,7 @@ public:
    * @param alpha Base alpha for rendering
    */
   void queueCenterIndicator(float screen_x, float screen_y, float size,
-                            float alpha);
+                            float alpha, bool is_npc = false);
 
   /**
    * Render spawn overlays (optional radius tints and GPU center indicators)

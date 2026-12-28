@@ -30,10 +30,9 @@ paritySeverityLabel(ParitySeverity severity) noexcept {
 }
 
 enum class ParityRuleId : uint16_t {
-  IncompatibleItemAttributes = 0, // desc/podium/tier/duration/serverId>65535/generic/opaque lossy on save
-  CanaryAttributeMapUnsafe,       // overflowed aid/uid > 65535 or empty/__world.* custom keys in AttrMap (128)
+  IncompatibleItemAttributes = 0, // desc/podium/tier/duration/serverId>65535/opaque lossy on save
   ZeroTileHouse,                  // house with 0 live tiles (aborts Houses::loadHousesXML)
-  SpawnTimeBelowMinimum,          // spawntime < rules.min_spawn_time_sec (10s TFS / 1s Canary)
+  SpawnTimeBelowMinimum,          // spawntime < rules.min_spawn_time_sec (minimum 10s globally)
   HouseTileDroppedItem,           // movable (TFS/Canary) or bed/trashholder (Canary) dropped on HOUSETILE
   DeprecatedItem,                 // ItemGroup::Deprecated under TFS/SRV (aborts map load)
   InvalidHeaderItemsVersion,      // header items_major/minor or OTBM version rejected by target family
@@ -50,13 +49,13 @@ enum class ParityRuleId : uint16_t {
   OversizedString,                // OTBM string >= 8192 bytes (Canary) or > 65535 bytes (wire limit)
   UnsafeStringBytes,              // raw 0xFD..0xFF bytes in OTBM strings under Canary
   InvalidTownMetadata,            // empty town name or (0,0,0)/invalid temple position
+  MixedMonsterNpcSpawn,           // Canary/Crystal monster spawn containing/sharing NPCs
 };
 
 [[nodiscard]] constexpr std::string_view
 parityRuleCode(ParityRuleId rule) noexcept {
   switch (rule) {
   case ParityRuleId::IncompatibleItemAttributes: return "P0-03";
-  case ParityRuleId::CanaryAttributeMapUnsafe:   return "P0-04";
   case ParityRuleId::ZeroTileHouse:              return "P0-09";
   case ParityRuleId::SpawnTimeBelowMinimum:      return "P0-11";
   case ParityRuleId::HouseTileDroppedItem:       return "P0-14";
@@ -75,6 +74,7 @@ parityRuleCode(ParityRuleId rule) noexcept {
   case ParityRuleId::OversizedString:            return "P2-10";
   case ParityRuleId::UnsafeStringBytes:          return "P2-10";
   case ParityRuleId::InvalidTownMetadata:        return "P2-10";
+  case ParityRuleId::MixedMonsterNpcSpawn:       return "PARITY-SPAWN";
   }
   return "PARITY";
 }
@@ -83,7 +83,6 @@ parityRuleCode(ParityRuleId rule) noexcept {
 parityRuleLabel(ParityRuleId rule) noexcept {
   switch (rule) {
   case ParityRuleId::IncompatibleItemAttributes: return "Lossy Item Attributes";
-  case ParityRuleId::CanaryAttributeMapUnsafe:   return "Unsafe AttributeMap Entry";
   case ParityRuleId::ZeroTileHouse:              return "Zero-Tile House";
   case ParityRuleId::SpawnTimeBelowMinimum:      return "Spawn Time Below Minimum";
   case ParityRuleId::HouseTileDroppedItem:       return "Dropped House Tile Item";
@@ -102,6 +101,7 @@ parityRuleLabel(ParityRuleId rule) noexcept {
   case ParityRuleId::OversizedString:            return "Oversized OTBM String";
   case ParityRuleId::UnsafeStringBytes:          return "Unsafe 0xFD..0xFF String";
   case ParityRuleId::InvalidTownMetadata:        return "Town Metadata Warning";
+  case ParityRuleId::MixedMonsterNpcSpawn:       return "Mixed Monster/NPC Spawn";
   }
   return "Parity Issue";
 }
@@ -147,7 +147,7 @@ struct ParityFixResult {
 
   [[nodiscard]] bool anyChanged() const noexcept {
     return issues_fixed > 0u || items_modified > 0u || houses_removed > 0u ||
-           map_properties_changed;
+           map_properties_changed || !affected_positions.empty();
   }
 };
 

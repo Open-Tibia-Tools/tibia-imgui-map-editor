@@ -72,8 +72,6 @@ detectPostReadFormatProfile(const std::filesystem::path &path,
   IO::FormatDetectionInput det_in;
   det_in.otbm_path = path;
   det_in.header = buildDetectionHeaderFromRead(otbm_result);
-  det_in.saw_attribute_map_128 = otbm_result.saw_attribute_map;
-  det_in.has_attribute_map_scan = true;
   if (client_data) {
     det_in.client_data_source = client_data->getDataSource();
     det_in.detected_fluid_mapping = client_data->getDetectedFluidMapping();
@@ -93,7 +91,6 @@ void applySecFormatProfile(Domain::ChunkedMap &map,
   profile.container_format = Domain::MapContainerFormat::Sec;
   profile.otbm_version = Domain::OtbmVersion::V1;
   profile.compress_gzip = false;
-  profile.use_attribute_map = false;
   profile.spawn_mode = Domain::SpawnStorageMode::Unified;
   profile.spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
   profile.zone_system_id.clear();
@@ -179,25 +176,25 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   // If user already selected a client, use that; otherwise auto-detect
   if (current_client_index == 0) {
     const Domain::ClientVersion *version = nullptr;
-    const bool is_otbm_v5_or_v6 =
-        (header.version.otbm_version >=
-         Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
+    const bool is_protobuf_map =
+        IO::MapFormatDetector::isHeaderProtobufMap(path, header);
     const auto data_root = Services::StoragePaths::getBundledDataDir();
 
-    if (!is_otbm_v5_or_v6 || otb_minor != 0 ||
-        header.version.client_version_major != 0) {
-      version = version_registry_.findBestMatch(
-          otb_minor, header.version.client_version_major);
-    }
-    if (!version && is_otbm_v5_or_v6) {
+    if (is_protobuf_map) {
       for (const auto *cv : version_registry_.getAllVersions()) {
         if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
             cv->validateFiles(data_root)) {
-          if (!version || cv->isDefault()) {
+          if (!version || cv->isDefault() ||
+              cv->getVersion() > version->getVersion()) {
             version = cv;
           }
         }
       }
+    }
+    if (!version && (!is_protobuf_map || otb_minor != 0 ||
+                     header.version.client_version_major != 0)) {
+      version = version_registry_.findBestMatch(
+          otb_minor, header.version.client_version_major);
     }
     if (version) {
       current_client_index = version->getIndex();

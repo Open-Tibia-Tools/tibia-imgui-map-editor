@@ -246,8 +246,6 @@ std::string MapParityValidatorController::buildFormatSummary(
   opts.include_items_version = true;
   opts.include_spawns = false;
   opts.include_zones = false;
-  opts.include_attr_map = true;
-  opts.include_strict_attr_label = false;
   opts.include_compression = true;
   opts.include_uncompressed_label = false;
   return Domain::formatMapSummaryLine(map->getFormatProfile(), opts);

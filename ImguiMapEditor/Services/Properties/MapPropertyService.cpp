@@ -58,7 +58,6 @@ readMapMetadata(const Domain::ChunkedMap &map,
   summary.items_major = ver.items_major_version;
   summary.items_minor = ver.items_minor_version;
   summary.compress_gzip = profile.compress_gzip;
-  summary.use_attribute_map = profile.use_attribute_map;
   summary.spawn_mode = profile.spawn_mode;
   summary.spawn_codec_id = profile.spawn_codec_id;
   summary.zone_system_id = profile.zone_system_id;
@@ -106,7 +105,6 @@ MapPropertyEdit readMapProperties(const Domain::ChunkedMap &map) {
       .server_family = profile.server_family,
       .otbm_version = profile.otbm_version,
       .compress_gzip = profile.compress_gzip,
-      .use_attribute_map = profile.use_attribute_map,
       .spawn_mode = profile.spawn_mode,
       .spawn_codec_id = profile.spawn_codec_id,
       .zone_system_id = profile.zone_system_id,
@@ -147,7 +145,6 @@ MapPropertyPlan planMapProperties(const Domain::ChunkedMap &map,
   next_profile.server_family = edit.server_family;
   next_profile.otbm_version = edit.otbm_version;
   next_profile.compress_gzip = edit.compress_gzip;
-  next_profile.use_attribute_map = edit.use_attribute_map;
   next_profile.spawn_mode = edit.spawn_mode;
   next_profile.spawn_codec_id =
       resolveSpawnCodecId(cur_profile, edit.spawn_mode, edit.spawn_codec_id);
@@ -158,7 +155,6 @@ MapPropertyPlan planMapProperties(const Domain::ChunkedMap &map,
       next_profile.server_family != cur_profile.server_family ||
       next_profile.otbm_version != cur_profile.otbm_version ||
       next_profile.compress_gzip != cur_profile.compress_gzip ||
-      next_profile.use_attribute_map != cur_profile.use_attribute_map ||
       next_profile.spawn_mode != cur_profile.spawn_mode ||
       next_profile.spawn_codec_id != cur_profile.spawn_codec_id ||
       next_profile.zone_system_id != cur_profile.zone_system_id ||
@@ -229,7 +225,7 @@ MapPropertyApplyResult applyMapProperties(
 
   if (apply_props) {
     // Update map-level metadata and 3-axis format profile only; never mutates
-    // tile/item generic_attributes or opaque_attributes in memory.
+    // tile/item opaque_attributes in memory.
     map.setDescriptions(plan.next_descriptions);
     map.setHouseFile(plan.house_file);
     map.setSpawnFile(plan.spawn_file);

@@ -113,6 +113,7 @@ public:
     int getClientVersionNumber() const { return static_cast<int>(client_version_); }
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
     Domain::ItemDataSource getDataSource() const { return data_source_; }
+    void setDataSource(Domain::ItemDataSource data_source) noexcept { data_source_ = data_source; }
     [[nodiscard]] std::optional<Domain::FluidMapping> getDetectedFluidMapping() const noexcept {
         return detected_fluid_mapping_;
     }
@@ -127,6 +128,19 @@ public:
 
     const Domain::ItemType* getItemTypeByClientId(uint32_t client_id) const {
         return item_store_.getItemTypeByClientId(client_id);
+    }
+
+    // Resolve item/lookItem by ServerID first, falling back to ClientID
+    // only on Protobuf/DAT catalogs where ClientID is authoritative (never OTB).
+    [[nodiscard]] const Domain::ItemType* resolveItemTypeByLookId(uint32_t id) const {
+        if (const auto* by_sid = item_store_.getItemTypeByServerId(id)) {
+            return by_sid;
+        }
+        if (data_source_ == Domain::ItemDataSource::Protobuf ||
+            data_source_ == Domain::ItemDataSource::DAT) {
+            return item_store_.getItemTypeByClientId(id);
+        }
+        return nullptr;
     }
 
     void registerDoorToggleMapping(uint16_t from_id, uint16_t to_id);

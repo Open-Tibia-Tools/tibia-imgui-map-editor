@@ -11,6 +11,7 @@
 #include "Services/Map/MapCleanupService.h"
 #include "Services/Map/MapParityFixer.h"
 #include "Services/Map/MapParityRules.h"
+#include "Services/Map/MixedSpawnExtractor.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <chrono>
@@ -37,21 +38,31 @@ void hashMixString(uint64_t &h, std::string_view text) noexcept {
 [[nodiscard]] bool spawnHasAnyCreature(const Domain::ChunkedMap &map,
                                        const Domain::Position &spawn_pos,
                                        const Domain::Spawn &spawn) {
-  if (spawn.radius == -1 || spawn.npc_radius == -1) {
-    bool found = false;
-    map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-      if (!found && chunk && z == spawn_pos.z && chunk->hasCreatures()) {
-        found = true;
+  const bool split = map.getFormatProfile().usesSplitSpawns();
+  auto tileMatchesSpawn = [&](const Domain::Tile *t) noexcept {
+    if (!t || !t->hasCreature()) return false;
+    const int32_t dx = t->getX() - spawn_pos.x;
+    const int32_t dy = t->getY() - spawn_pos.y;
+    if (t->hasMonster()) {
+      const int32_t mr = spawn.effectiveRadius(false, split);
+      if (Domain::Spawn::isValidRadius(mr) &&
+          Domain::Spawn::isWithinRadius(mr, dx, dy)) {
+        return true;
       }
-    });
-    return found;
-  }
+    }
+    if (t->hasNpc()) {
+      const int32_t nr = spawn.effectiveRadius(true, split);
+      if (Domain::Spawn::isValidRadius(nr) &&
+          Domain::Spawn::isWithinRadius(nr, dx, dy)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
-  const int32_t radius =
-      std::max<int32_t>(0, std::max(spawn.radius, spawn.npc_radius));
-  if (radius == 0) {
-    const Domain::Tile *tile = map.getTile(spawn_pos);
-    return tile != nullptr && tile->hasCreature();
+  const int32_t radius = spawn.maxFiniteRadius();
+  if (radius < Config::Spawn::MIN_RADIUS) {
+    return tileMatchesSpawn(map.getTile(spawn_pos));
   }
 
   const int32_t min_x = std::max<int32_t>(0, spawn_pos.x - radius);
@@ -69,7 +80,7 @@ void hashMixString(uint64_t &h, std::string_view text) noexcept {
     const int ly1 = std::min(Domain::Chunk::SIZE, max_y - chunk->world_y + 1);
     bool found = false;
     chunk->forEachTileInRegion(lx0, ly0, lx1, ly1, [&](const Domain::Tile *t) {
-      if (t && t->hasCreature()) found = true;
+      if (!found && tileMatchesSpawn(t)) found = true;
     });
     if (found) return true;
   }
@@ -106,6 +117,29 @@ void appendHeaderAndMetadataIssues(const Domain::ChunkedMap &map,
     emitIssue(out_issues, ParityRuleId::InvalidHeaderItemsVersion,
               ParitySeverity::Error, std::nullopt, 0u,
               std::move(header_reason), true);
+  } else if (rules.server_family == Domain::ServerFamily::Tfs) {
+    if (rules.expected_client_otb_major > 0u &&
+        ver.items_major_version > rules.expected_client_otb_major) {
+      emitIssue(
+          out_issues, ParityRuleId::InvalidHeaderItemsVersion,
+          ParitySeverity::Warning, std::nullopt, 0u,
+          std::format(
+              "Header items version {}.{} exceeds active client OTB major {} "
+              "(strict TFS servers such as 8.00 reject major > {}).",
+              ver.items_major_version, ver.items_minor_version,
+              rules.expected_client_otb_major, rules.expected_client_otb_major),
+          true);
+    } else if (rules.expected_client_version == 800u &&
+               ver.items_minor_version < 7u) {
+      emitIssue(
+          out_issues, ParityRuleId::InvalidHeaderItemsVersion,
+          ParitySeverity::Warning, std::nullopt, 0u,
+          std::format(
+              "Header items minor {} is below 7 for 8.00 client "
+              "(strict TFS 8.00 servers require items >= 2.7).",
+              ver.items_minor_version),
+          true);
+    }
   }
 
   if (profile.compress_gzip && rules.warns_on_gzip_compression) {
@@ -218,17 +252,13 @@ uint64_t MapParityValidator::computeFormatRulesHash(
   uint64_t h = kFnvOffsetBasis;
   const uint64_t flags =
       (profile.compress_gzip ? 1ULL << 0 : 0ULL) |
-      (profile.use_attribute_map ? 1ULL << 1 : 0ULL) |
-      (rules.encode_desc_in_attribute_map ? 1ULL << 2 : 0ULL) |
-      (rules.encode_tier_in_attribute_map ? 1ULL << 3 : 0ULL) |
-      (rules.podium_supports_look_type_ex ? 1ULL << 4 : 0ULL) |
-      (rules.warns_on_non_utf8_0xfd ? 1ULL << 5 : 0ULL) |
-      (rules.warns_on_deprecated_items ? 1ULL << 6 : 0ULL) |
-      (rules.warns_on_deequip_transforms ? 1ULL << 7 : 0ULL) |
-      (rules.hides_zero_client_id_items ? 1ULL << 8 : 0ULL) |
-      (rules.allow_canary_tile_zone_19 ? 1ULL << 9 : 0ULL) |
-      (rules.allow_tfs_zone_flag_0x0040 ? 1ULL << 10 : 0ULL) |
-      (catalog_available ? 1ULL << 11 : 0ULL);
+      (rules.warns_on_non_utf8_0xfd ? 1ULL << 1 : 0ULL) |
+      (rules.warns_on_deprecated_items ? 1ULL << 2 : 0ULL) |
+      (rules.warns_on_deequip_transforms ? 1ULL << 3 : 0ULL) |
+      (rules.hides_zero_client_id_items ? 1ULL << 4 : 0ULL) |
+      (rules.allow_canary_tile_zone_19 ? 1ULL << 5 : 0ULL) |
+      (rules.allow_tfs_zone_flag_0x0040 ? 1ULL << 6 : 0ULL) |
+      (catalog_available ? 1ULL << 7 : 0ULL);
 
   hashMixU64(h, flags);
   hashMixU64(h, static_cast<uint64_t>(profile.server_family));
@@ -242,10 +272,12 @@ uint64_t MapParityValidator::computeFormatRulesHash(
   hashMixU64(h, rules.max_tile_visible_things);
   hashMixU64(h, static_cast<uint64_t>(static_cast<uint32_t>(rules.min_spawn_time_sec)));
   hashMixU64(h, static_cast<uint64_t>(rules.house_policy));
+  hashMixU64(h, rules.expected_client_otb_major);
+  hashMixU64(h, rules.expected_client_otb_minor);
+  hashMixU64(h, rules.expected_client_version);
   for (const auto &rule : rules.custom_native_attrs) {
     hashMixU64(h, rule.wire_id);
     hashMixU64(h, static_cast<uint64_t>(rule.format));
-    hashMixString(h, rule.generic_key);
   }
   return h;
 }
@@ -314,11 +346,29 @@ void MapParityValidator::appendGlobalAndEntityIssues(
     for (const Domain::Position &spawn_pos : summary.spawn_positions) {
       const Domain::Tile *tile = map.getTile(spawn_pos);
       const Domain::Spawn *spawn = tile ? tile->getSpawn() : nullptr;
-      if (spawn && !spawnHasAnyCreature(map, spawn_pos, *spawn)) {
+      if (!spawn) {
+        continue;
+      }
+      if (!spawnHasAnyCreature(map, spawn_pos, *spawn)) {
+        const int32_t display_radius = spawn->effectiveRadius(
+            spawn->isNpcOnly(), profile.usesSplitSpawns());
         emitIssue(out_issues, ParityRuleId::EmptySpawnRegion, ParitySeverity::Info,
                   spawn_pos, 0u,
                   std::format("Spawn region at ({},{},{}) with radius {} contains 0 creatures.",
-                              spawn_pos.x, spawn_pos.y, spawn_pos.z, spawn->radius));
+                              spawn_pos.x, spawn_pos.y, spawn_pos.z,
+                              display_radius));
+      }
+      if (profile.usesSplitSpawns() &&
+          MixedSpawnExtractor::hasMixedOrOrphanNpcInSpawn(map, spawn_pos,
+                                                          *spawn)) {
+        emitIssue(
+            out_issues, ParityRuleId::MixedMonsterNpcSpawn,
+            ParitySeverity::Warning, spawn_pos, 0u,
+            std::format(
+                "Monster spawn at ({},{},{}) shares center or covers NPC(s) "
+                "without a dedicated NPC spawn; extract NPC(s) into separate NPC spawn(s).",
+                spawn_pos.x, spawn_pos.y, spawn_pos.z),
+            true);
       }
     }
   }
@@ -440,12 +490,18 @@ ParityFixResult MapParityValidator::fixAllSafe(
     Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
     uint64_t catalog_epoch, const Domain::ClientVersion *client,
     Domain::History::HistoryManager *history) {
-  if (cached_map_instance_id_ != map.getInstanceId()) {
-    (void)scan(map, catalog, catalog_epoch, client);
-  }
   const auto &ver = map.getVersion();
   const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
       map.getFormatProfile(), client, ver.items_major_version, ver.items_minor_version);
+  const bool catalog_available =
+      catalog != nullptr && !catalog->getItemTypes().empty();
+  const uint64_t rules_hash =
+      computeFormatRulesHash(map.getFormatProfile(), rules, catalog_available);
+  if (cached_map_instance_id_ != map.getInstanceId() ||
+      cached_format_rules_hash_ != rules_hash ||
+      cached_catalog_epoch_ != catalog_epoch) {
+    (void)scanWithRules(map, rules, catalog, catalog_epoch);
+  }
   return MapParityFixer::fixAllSafe(map, catalog, rules, last_report_.issues, history);
 }
 

@@ -248,7 +248,7 @@ void testNewMapPanel(const fs::path& tmp) {
     require(state.otbm_version == 4u, "applyTemplate 15.25 must set raw otbm_version=4 (OTBM 5)");
     require(state.items_major == 4u && state.items_minor == 4u, "applyTemplate items version mismatch");
     require(state.format_profile.server_family == ServerFamily::Canary &&
-                state.format_profile.use_attribute_map &&
+                !state.format_profile.compress_gzip &&
                 state.format_profile.usesSplitSpawns() &&
                 state.format_profile.zone_system_id == ZoneSystems::kCanary &&
                 state.format_profile.fluid_mapping == FluidMapping::Canary,
@@ -266,20 +266,9 @@ void testNewMapPanel(const fs::path& tmp) {
                 cvState.items_minor == state.items_minor,
             "applyClientVersion and applyTemplate must resolve identical MapFormatProfile");
 
-    NewMapPanel::applyServerFamily(cvState, ServerFamily::Crystal, &cv1525, nullptr);
-    require(cvState.format_profile.server_family == ServerFamily::Crystal &&
-                cvState.format_profile.compress_gzip &&
-                !cvState.format_profile.use_attribute_map &&
-                cvState.format_profile.usesSplitSpawns() &&
-                cvState.format_profile.zone_system_id == ZoneSystems::kCanary &&
-                cvState.format_profile.fluid_mapping == FluidMapping::Canary &&
-                cvState.items_major == 4u && cvState.items_minor == 4u,
-            "applyServerFamily(Crystal) must set GZIP=ON, AttrMap=OFF, Canary Zones, items 4.4");
-
     NewMapPanel::applyServerFamily(cvState, ServerFamily::Tfs, &cv1525, nullptr);
     require(cvState.format_profile.server_family == ServerFamily::Tfs &&
                 !cvState.format_profile.compress_gzip &&
-                !cvState.format_profile.use_attribute_map &&
                 !cvState.format_profile.usesSplitSpawns() &&
                 cvState.format_profile.zone_system_id.empty() &&
                 cvState.format_profile.fluid_mapping == FluidMapping::Tfs &&

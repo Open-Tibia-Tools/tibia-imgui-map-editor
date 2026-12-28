@@ -404,10 +404,6 @@ void testSaveConvertedCopyRoundTrip() {
                                                   ServerFamily::Canary) ==
               OtbmConversionMode::ToClient,
           "TFS -> Canary must convert ServerId -> ClientId");
-  require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
-                                                  ServerFamily::Crystal) ==
-              OtbmConversionMode::ToClient,
-          "TFS -> Crystal must convert ServerId -> ClientId");
   require(MapSavingService::resolveConversionMode(ServerFamily::Srv,
                                                   ServerFamily::Canary) ==
               OtbmConversionMode::ToClient,
@@ -416,18 +412,10 @@ void testSaveConvertedCopyRoundTrip() {
                                                   ServerFamily::Tfs) ==
               OtbmConversionMode::ToServer,
           "Canary -> TFS must convert ClientId -> ServerId");
-  require(MapSavingService::resolveConversionMode(ServerFamily::Crystal,
-                                                  ServerFamily::Tfs) ==
-              OtbmConversionMode::ToServer,
-          "Crystal -> TFS must convert ClientId -> ServerId");
   require(MapSavingService::resolveConversionMode(ServerFamily::Canary,
-                                                  ServerFamily::Crystal) ==
-              OtbmConversionMode::None,
-          "Canary -> Crystal shares client ID space and must NOT run ID conversion");
-  require(MapSavingService::resolveConversionMode(ServerFamily::Crystal,
                                                   ServerFamily::Canary) ==
               OtbmConversionMode::None,
-          "Crystal -> Canary shares client ID space and must NOT run ID conversion");
+          "Canary -> Canary shares client ID space and must NOT run ID conversion");
   require(MapSavingService::resolveConversionMode(ServerFamily::Tfs,
                                                   ServerFamily::Tfs) ==
               OtbmConversionMode::None,
@@ -480,7 +468,6 @@ void testSaveConvertedCopyRoundTrip() {
   src_profile.server_family = ServerFamily::Tfs;
   src_profile.otbm_version = OtbmVersion::V3;
   src_profile.compress_gzip = false;
-  src_profile.use_attribute_map = false;
   src_profile.spawn_mode = SpawnStorageMode::Unified;
   src_profile.spawn_codec_id =
       std::string(MapEditor::Domain::SpawnCodecs::kTfsUnified);
@@ -502,7 +489,7 @@ void testSaveConvertedCopyRoundTrip() {
   tile->setGround(std::move(ground_item));
   auto sign_item = std::make_unique<Item>(200);
   sign_item->setType(client_data.getItemTypeByServerId(200));
-  sign_item->setDescription("Preserved in Canary AttrMap");
+  sign_item->setDescription("Preserved as native Desc");
   tile->addItem(std::move(sign_item));
   auto vial_item = std::make_unique<Item>(2006, 2); // TFS Blood = 2 -> Canary Blood = 5
   vial_item->setType(client_data.getItemTypeByServerId(2006));
@@ -512,7 +499,6 @@ void testSaveConvertedCopyRoundTrip() {
   target_profile.server_family = ServerFamily::Canary;
   target_profile.otbm_version = OtbmVersion::V5;
   target_profile.compress_gzip = true;
-  target_profile.use_attribute_map = true;
   target_profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
   target_profile.spawn_codec_id =
       std::string(MapEditor::Domain::SpawnCodecs::kCanarySplit);
@@ -598,9 +584,8 @@ void testSaveConvertedCopyRoundTrip() {
               out_tile->getItem(0)->getServerId() == 3200 &&
               out_tile->getItem(1)->getServerId() == 2874,
           "Converted item IDs mismatch");
-  require(out_tile->getItem(0)->getDescription() ==
-              "Preserved in Canary AttrMap",
-          "Converted item AttributeMap desc not preserved");
+  require(out_tile->getItem(0)->getDescription() == "Preserved as native Desc",
+          "Converted item native Desc not preserved");
   const uint16_t expected_canary_blood = MapEditor::Domain::translateFluidId(
       2u, MapEditor::Domain::FluidMapping::Tfs,
       MapEditor::Domain::FluidMapping::Canary);
@@ -622,7 +607,7 @@ void testSaveConvertedCopyRoundTrip() {
   auto c_pod = std::make_unique<Item>(35100);
   c_pod->setType(client_data.getItemTypeByServerId(35100));
   c_pod->setPodiumData(MapEditor::Domain::PodiumData{
-      .direction = 2u, .look_type = 128u, .look_type_ex = 35105u});
+      .direction = 2u, .look_type = 128u});
   ct->addItem(std::move(c_pod));
 
   MapFormatProfile tfs860_profile;

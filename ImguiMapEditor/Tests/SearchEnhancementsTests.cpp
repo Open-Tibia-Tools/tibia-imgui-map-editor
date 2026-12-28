@@ -310,11 +310,6 @@ void testSingleAndNestedItemPropertyClear() {
   rich->setText("Secret note");
   rich->setDescription("Custom desc");
   rich->setTeleportDestination({333, 444, 7});
-  rich->setGenericAttribute("aid", int64_t{1234});
-  rich->setGenericAttribute("uid", int64_t{5678});
-  rich->setGenericAttribute("text", std::string("gen text"));
-  rich->setGenericAttribute("desc", std::string("gen desc"));
-  rich->setGenericAttribute("custom_keep", std::string("keep_me"));
   {
     auto child = makeTypedItem(data, kPickupItemId);
     child->setActionId(77);
@@ -336,18 +331,13 @@ void testSingleAndNestedItemPropertyClear() {
                 item->getUniqueId() == 0 && item->getText().empty() &&
                 item->getDescription().empty() &&
                 item->getContainerItems().empty() &&
-                !item->hasGenericAttribute("aid") &&
-                !item->hasGenericAttribute("uid") &&
-                !item->hasGenericAttribute("text") &&
-                !item->hasGenericAttribute("desc") &&
                 !hasClearableItemProperties(*item),
-            "clearable fields and 4 OTBM v4 generic attrs must be cleared");
+            "clearable fields must be cleared");
     require(item->getServerId() == kBackpackId && item->getCount() == 7 &&
                 item->getCharges() == 9 &&
                 item->getTeleportDestination() != nullptr &&
-                *item->getTeleportDestination() == Position{333, 444, 7} &&
-                item->hasGenericAttribute("custom_keep"),
-            "server_id/count/charges/teleport/custom_keep must be preserved");
+                *item->getTeleportDestination() == Position{333, 444, 7},
+            "server_id/count/charges/teleport must be preserved");
   };
   require(rich->getInstanceId() == rich_id, "instance_id must be preserved");
   verifyClearedRich(rich);
@@ -364,16 +354,11 @@ void testSingleAndNestedItemPropertyClear() {
                 restored->getDescription() == "Custom desc" &&
                 restored->getTeleportDestination() != nullptr &&
                 *restored->getTeleportDestination() == Position{333, 444, 7} &&
-                restored->hasGenericAttribute("aid") &&
-                restored->hasGenericAttribute("uid") &&
-                restored->hasGenericAttribute("text") &&
-                restored->hasGenericAttribute("desc") &&
-                restored->hasGenericAttribute("custom_keep") &&
                 restored->getContainerItems().size() == 1 &&
                 restored->getContainerItems()[0]->getServerId() == kPickupItemId &&
                 restored->getContainerItems()[0]->getActionId() == 77 &&
                 restored->getContainerItems()[0]->getText() == "inner",
-            "undo must restore properties, nested container items, and generic attrs");
+            "undo must restore properties and nested container items");
   }
   require(!history.redo(&map, &data.getItemDefinitionStore()).empty(),
           "redo single clear must succeed");
@@ -391,7 +376,6 @@ void testSingleAndNestedItemPropertyClear() {
   nested_key->setActionId(9002);
   nested_key->setText("key note");
   nested_key->setDescription("key desc");
-  nested_key->setGenericAttribute("uid", int64_t{9001});
   inner_bag->addContainerItem(std::move(nested_key));
   outer_bp->addContainerItem(std::move(inner_bag));
   map.getOrCreateTile(p2)->addItemDirect(std::move(outer_bp));
@@ -407,8 +391,7 @@ void testSingleAndNestedItemPropertyClear() {
               map.getTile(p2)->getItem(0)->getContainerItems()[0]->getActionId() == 500 &&
               nestedKeyAt()->getUniqueId() == 0 && nestedKeyAt()->getActionId() == 0 &&
               nestedKeyAt()->getText().empty() &&
-              nestedKeyAt()->getDescription().empty() &&
-              !nestedKeyAt()->hasGenericAttribute("uid"),
+              nestedKeyAt()->getDescription().empty(),
           "nested item cleared while ancestors stay intact");
 
   require(!history.undo(&map, &data.getItemDefinitionStore()).empty(),
@@ -416,15 +399,13 @@ void testSingleAndNestedItemPropertyClear() {
   require(nestedKeyAt()->getUniqueId() == 9001 &&
               nestedKeyAt()->getActionId() == 9002 &&
               nestedKeyAt()->getText() == "key note" &&
-              nestedKeyAt()->getDescription() == "key desc" &&
-              nestedKeyAt()->hasGenericAttribute("uid"),
+              nestedKeyAt()->getDescription() == "key desc",
           "undo must restore nested item properties");
 
   require(!history.redo(&map, &data.getItemDefinitionStore()).empty(),
           "redo nested clear must succeed");
   require(nestedKeyAt()->getUniqueId() == 0 && nestedKeyAt()->getActionId() == 0 &&
-              nestedKeyAt()->getText().empty() &&
-              !nestedKeyAt()->hasGenericAttribute("uid"),
+              nestedKeyAt()->getText().empty(),
           "redo must re-clear nested item properties");
 }
 

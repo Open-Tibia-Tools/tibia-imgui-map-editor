@@ -22,7 +22,6 @@
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Tests/TestTempDir.h"
 #include <array>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -37,7 +36,6 @@
 #include <tuple>
 #include <unordered_set>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace {
@@ -52,12 +50,7 @@ using namespace MapEditor::Services::Properties;
 constexpr uint64_t kSeed = 0x50524F50u;
 constexpr int kFuzzSteps = 550;
 constexpr uint32_t kStressDurationMs = 0x12345678u; // > 65535
-constexpr float kStressFloat32 = 0.1f;
-constexpr double kStressDouble64 = 0.1;
 
-constexpr std::array<std::string_view, 6> kMirroredV4Keys = {
-    "aid", "uid", "text", "desc", "tier", "charges",
-};
 constexpr std::array<uint16_t, 6> kCollidingUidPool = {
     1000u, 1500u, 2000u, 2500u, 3000u, 5555u,
 };
@@ -120,12 +113,6 @@ void checkItemInvariants(const Item &item, const Position &pos,
   const uint64_t id = item.getInstanceId();
   requireStep(id != 0u && seen_ids.insert(id).second, step,
               "Every live item & nested child must have a unique non-zero EntityInstanceToken");
-  for (const auto &[key, _] : item.getGenericAttributes()) {
-    requireStep(!key.starts_with("podium_"), step, "Stale podium_* key in generic_attributes");
-    for (const std::string_view m : kMirroredV4Keys) {
-      requireStep(key != m, step, "Stale mirrored V4 key in generic_attributes");
-    }
-  }
   if (item.getUniqueId() >= kMinUniqueId) uid_items.emplace_back(item.getUniqueId(), pos, id);
   if (item.isContainer()) {
     for (const auto &child : item.getContainerItems()) {
@@ -225,46 +212,14 @@ void assertStateMatches(const ChunkedMap &map, const std::vector<TileSnapshotSta
 
 void normalizeOtbmPair(Item &expected, Item &reloaded,
                        const EffectiveFormatRules &rules, int step) {
-  for (const auto &[key, _] : reloaded.getGenericAttributes()) {
-    requireStep(!key.starts_with("podium_"), step, "Reloaded item must not have podium_* attr");
-  }
   if (!rules.allowsItemAttr(ItemAttrMask::Duration)) {
     expected.setDuration(0);
   }
-  if (!rules.allowsItemAttr(ItemAttrMask::Tier) && !rules.encode_tier_in_attribute_map) {
+  if (!rules.allowsItemAttr(ItemAttrMask::Tier)) {
     expected.setTier(0);
   }
   if (rules.podium_encoding == PodiumWireEncoding::None) {
     expected.clearPodiumData();
-  } else if (rules.podium_encoding == PodiumWireEncoding::CanaryAttributeMap128 &&
-             expected.getPodiumData() != nullptr) {
-    PodiumData norm = *expected.getPodiumData();
-    if (!norm.show_outfit || (norm.look_type == 0u && norm.look_type_ex == 0u)) {
-      norm.show_outfit = false;
-      norm.look_type = 0u;
-      norm.look_type_ex = 0u;
-      norm.look_head = 0u;
-      norm.look_body = 0u;
-      norm.look_legs = 0u;
-      norm.look_feet = 0u;
-      norm.look_addon = 0u;
-    }
-    if (!norm.show_mount || norm.look_mount == 0u) {
-      norm.show_mount = false;
-      norm.look_mount = 0u;
-      norm.mount_head = 0u;
-      norm.mount_body = 0u;
-      norm.mount_legs = 0u;
-      norm.mount_feet = 0u;
-    }
-    expected.setPodiumData(norm);
-  }
-  if (!rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-    std::vector<std::string> keys;
-    for (const auto &[k, _] : expected.getGenericAttributes()) keys.push_back(k);
-    for (const auto &k : keys) expected.eraseGenericAttribute(k);
-  } else {
-    for (const std::string_view m : kMirroredV4Keys) reloaded.eraseGenericAttribute(m);
   }
   if (expected.isContainer() && reloaded.isContainer()) {
     const auto &ec = expected.getContainerItems();
@@ -279,22 +234,13 @@ void verifyOtbmRoundTrip(const ChunkedMap &map, const ItemDefinitionStore &store
                          const std::vector<Position> &positions,
                          const Position &stress_pos, OtbmVersion ver, int step) {
   const auto path = dir / std::format("fuzz_v{}.otbm", toRawOtbmVersion(ver));
-  // Exercise all 3 server wire profiles across the version matrix:
-  // V1..V3 -> TFS 10.98+ (Attr40 podium, native Duration/Tier, no AttributeMap)
-  // V4     -> Canary full (use_attribute_map=true: AttributeMap 128 podium/tier/desc/Float32/Double64, no Duration)
-  // V5     -> Canary strict / Crystal (use_attribute_map=false: strict 9-attr wire set)
+  // Exercise both server wire profiles across the version matrix:
+  // V1..V4 -> TFS 10.98+ (Attr40 podium, native Duration/Tier)
+  // V5     -> Canary strict 9-attr wire set
   MapFormatProfile target_profile = map.getFormatProfile();
   target_profile.otbm_version = ver;
-  if (ver == OtbmVersion::V4) {
-    target_profile.server_family = ServerFamily::Canary;
-    target_profile.use_attribute_map = true;
-  } else if (ver == OtbmVersion::V5) {
-    target_profile.server_family = ServerFamily::Canary;
-    target_profile.use_attribute_map = false;
-  } else {
-    target_profile.server_family = ServerFamily::Tfs;
-    target_profile.use_attribute_map = false;
-  }
+  target_profile.server_family =
+      (ver == OtbmVersion::V5) ? ServerFamily::Canary : ServerFamily::Tfs;
   const EffectiveFormatRules rules = resolveFormatRules(
       target_profile, nullptr, map.getVersion().items_major_version,
       map.getVersion().items_minor_version);
@@ -333,18 +279,6 @@ void verifyOtbmRoundTrip(const ChunkedMap &map, const ItemDefinitionStore &store
   } else {
     requireStep(stress->getDuration() == 0u, step,
                 "Canary OTBM round-trip must omit Duration (16)");
-  }
-  if (rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-    const auto *fa = stress->getGenericAttribute("be4_f32");
-    const auto *da = stress->getGenericAttribute("be4_f64");
-    requireStep(fa && std::holds_alternative<float>(*fa) &&
-                    std::bit_cast<uint32_t>(std::get<float>(*fa)) ==
-                        std::bit_cast<uint32_t>(kStressFloat32),
-                step, "BE-4 Canary V4 lost bit-exact Float32");
-    requireStep(da && std::holds_alternative<double>(*da) &&
-                    std::bit_cast<uint64_t>(std::get<double>(*da)) ==
-                        std::bit_cast<uint64_t>(kStressDouble64),
-                step, "BE-4 Canary V4 lost bit-exact Double64");
   }
 }
 
@@ -541,10 +475,6 @@ void populateFuzzMap(ChunkedMap &map, const FuzzCatalog &cat,
   Tile *t4 = map.getTile(positions[4]);
   auto stress = cat.makeItem(200);
   stress->setDuration(kStressDurationMs);
-  stress->setGenericAttribute("be4_f32", kStressFloat32);
-  stress->setGenericAttribute("be4_f64", kStressDouble64);
-  stress->setGenericAttribute("custom_tag", std::string("keep_me"));
-  stress->setGenericAttribute("custom_flag", true);
   t4->addItem(std::move(stress));
   t4->addItem(cat.makeItem(600)); t4->addItem(cat.makeItem(500));
 

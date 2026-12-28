@@ -442,7 +442,6 @@ buildHeaderFacts(const OtbmReadResult &result) noexcept {
       .has_parsed_header = true,
       .is_compressed = result.is_compressed,
       .is_sec = false,
-      .saw_attribute_map_128 = result.saw_attribute_map,
       .saw_canary_tile_zones = result.saw_canary_tile_zones,
       .saw_tfs_tile_zones = result.saw_tfs_tile_zones,
       .has_ext_spawn_npc_file = result.version.has_ext_spawn_npc_file,
@@ -464,8 +463,6 @@ void finalizeFormatProfile(
         Domain::otbmVersionFromRaw(result.version.raw_version);
     profile.compress_gzip = result.is_compressed;
     profile.server_family = effective_rules.server_family;
-    profile.use_attribute_map =
-        effective_rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap);
     profile.fluid_mapping = effective_rules.fluid_mapping;
     if (result.version.has_ext_spawn_npc_file) {
       profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
@@ -528,13 +525,21 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
     return failRead(result, std::move(err));
   }
 
-  const Domain::EffectiveFormatRules effective_rules =
+  Domain::EffectiveFormatRules effective_rules =
       options.rules.has_value()
           ? *options.rules
           : Domain::resolveFormatRules(
                 Domain::inferHeaderFormatProfile(buildHeaderFacts(result)),
                 nullptr, result.version.client_version_major,
                 result.version.client_version_minor);
+  // When caller did not specify rules and the header has no hard Canary wire
+  // markers (GZIP, attr 23, attr 24), allow 0x0040 trailing zone IDs so
+  // rules-free reads of V5 TFS-ZONES files remain lossless.
+  if (!options.rules.has_value() && !result.is_compressed &&
+      !result.version.has_ext_spawn_npc_file &&
+      !result.version.has_ext_zone_file) {
+    effective_rules.allow_tfs_zone_flag_0x0040 = true;
+  }
 
   if (progress) {
     progress(12, "Indexing tile areas...");
@@ -576,9 +581,6 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
 
   OtbmFastDetail::MergedZoneEntries merged_zones;
   for (auto &batch : batches) {
-    if (batch.saw_attribute_map) {
-      result.saw_attribute_map = true;
-    }
     OtbmFastDetail::mergeBatchIntoMap(batch, map, result, merged_zones,
                                       last_duplicate_tile_wins);
   }

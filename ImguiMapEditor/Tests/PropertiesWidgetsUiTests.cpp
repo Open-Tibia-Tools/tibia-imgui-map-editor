@@ -130,18 +130,15 @@ void testItemCreatureSpawnWidgetsAndSectionLayout() {
   }
 
   ChunkedMap map_v4, map_v5;
-  map_v4.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
+  map_v4.createNew(64, 64, 1098, toRawOtbmVersion(OtbmVersion::V4), 3, 60);
   map_v4.setFormatProfile(MapFormatProfile{
-      .server_family = ServerFamily::Canary,
+      .server_family = ServerFamily::Tfs,
       .otbm_version = OtbmVersion::V4,
-      .use_attribute_map = true,
-      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-      .fluid_mapping = FluidMapping::Canary});
+      .fluid_mapping = FluidMapping::Tfs});
   map_v5.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   map_v5.setFormatProfile(MapFormatProfile{
       .server_family = ServerFamily::Canary,
       .otbm_version = OtbmVersion::V5,
-      .use_attribute_map = false,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .fluid_mapping = FluidMapping::Canary});
   Tile *tile = map_v4.getOrCreateTile({10, 10, 7});

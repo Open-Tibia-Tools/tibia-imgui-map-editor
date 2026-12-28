@@ -62,12 +62,11 @@ void applyNewMapFormatAndVersion(
 
   spdlog::info(
       "New map format set: family={}, OTBM v{}, client {}, items {}.{}, "
-      "gzip={}, attrMap128={}, spawns={}, zones='{}'",
+      "gzip={}, spawns={}, zones='{}'",
       Domain::serverFamilyDisplayName(profile.server_family),
       Domain::toDisplayOtbmVersion(profile.otbm_version),
       map_version.client_version, map_version.items_major_version,
       map_version.items_minor_version, profile.compress_gzip,
-      profile.use_attribute_map,
       profile.usesSplitSpawns() ? "split" : "unified",
       profile.zone_system_id.empty() ? "none" : profile.zone_system_id);
 }

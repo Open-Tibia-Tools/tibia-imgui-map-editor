@@ -205,18 +205,15 @@ struct FluidXmlEntry {
       if (wrapped == SequentialFluids::kCandy) {
         return 10u;
       }
-    } else if (mapping == FluidMapping::Tfs && server_fluid == LIQUID_INK) {
-      return 8u;
     }
   }
   return serverFluidToSpritePattern(server_fluid, mapping);
 }
 
-// All 22 canonical TFS/RME fluid types grouped by color.
-inline constexpr std::array<FluidTypeInfo, 22> kValidFluidTypes = {{
+// All 19 canonical TFS fluid types grouped by color (excludes non-existent 8/9/12).
+inline constexpr std::array<FluidTypeInfo, 19> kValidFluidTypes = {{
     // Blue
     {LIQUID_WATER, "Water", FluidColorGroup::Blue},
-    {LIQUID_WATER2, "Water (Alternative)", FluidColorGroup::Blue},
     // Red
     {LIQUID_BLOOD, "Blood", FluidColorGroup::Red},
     {LIQUID_LIFEFLUID, "Lifefluid", FluidColorGroup::Red},
@@ -230,7 +227,6 @@ inline constexpr std::array<FluidTypeInfo, 22> kValidFluidTypes = {{
     {LIQUID_TEA, "Tea", FluidColorGroup::Brown},
     // Green
     {LIQUID_SLIME, "Slime", FluidColorGroup::Green},
-    {LIQUID_SLIME2, "Slime (Alternative)", FluidColorGroup::Green},
     {LIQUID_SWAMP, "Swamp", FluidColorGroup::Green},
     // Yellow
     {LIQUID_FRUIT_JUICE, "Fruit Juice", FluidColorGroup::Yellow},
@@ -242,8 +238,6 @@ inline constexpr std::array<FluidTypeInfo, 22> kValidFluidTypes = {{
     // Purple
     {LIQUID_MANAFLUID, "Manafluid", FluidColorGroup::Purple},
     {LIQUID_WINE, "Wine", FluidColorGroup::Purple},
-    // Other
-    {LIQUID_INK, "Ink", FluidColorGroup::Other},
 }};
 
 // All 20 Canary / Crystal sequential fluid types grouped by color.

@@ -56,13 +56,10 @@ enum class OtbmTileItemAction : uint8_t {
   }
 
   // First ground on the tile (allowed even if non-ground items were parsed first).
+  // Reference servers place ANY ground-typed item (including standalone
+  // ground-typed borders with border_base_ground_id == 0) into tile.ground_.
   if (!tile_has_ground) {
-    if (slot == OtbmItemSlot::TileAttribute) {
-      return OtbmTileItemAction::PlaceAsGround;
-    }
-    return (!is_border || border_base_ground_id != 0)
-               ? OtbmTileItemAction::PlaceAsGround
-               : OtbmTileItemAction::InsertIntoTileItems;
+    return OtbmTileItemAction::PlaceAsGround;
   }
 
   // Heal legacy OTBM maps saved with base+border duplicates or multiple
@@ -75,11 +72,12 @@ enum class OtbmTileItemAction : uint8_t {
   }
 
   // Second ground on an already-grounded tile: NEVER insert into tile.items_.
+  // TFS servers overwrite even a complex G1 with a consecutive G2
+  // while tile == nullptr (no non-ground items yet and not a house tile).
   if (last_ground_wins_always) {
     return OtbmTileItemAction::ReplaceGround;
   }
-  if (is_house_tile || tile_has_items || tile_ground_is_complex ||
-      tile_ground_is_invalid) {
+  if (is_house_tile || tile_has_items || tile_ground_is_invalid) {
     return OtbmTileItemAction::DropDuplicateGround;
   }
   return OtbmTileItemAction::ReplaceGround;

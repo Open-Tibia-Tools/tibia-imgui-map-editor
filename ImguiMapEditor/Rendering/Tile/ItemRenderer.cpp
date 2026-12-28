@@ -126,10 +126,11 @@ void ItemRenderer::queueWithColor(
     adjusted_y -= item_type->draw_offset_y * scale;
   }
 
-  if (accumulated_elevation && item_type->hasElevation()) {
+  if (accumulated_elevation && item_type->elevationPixels() > 0u) {
     *accumulated_elevation = std::min(
         max_elev,
-        *accumulated_elevation + static_cast<float>(item_type->elevation) * scale);
+        *accumulated_elevation +
+            static_cast<float>(item_type->elevationPixels()) * scale);
   }
 
   const bool draw_base_sprite = (!podium || podium->show_platform);
@@ -288,9 +289,8 @@ void ItemRenderer::queueWithColor(
   }
 
   if (podium && !readonly_lookup_) {
-    PodiumRenderer::queue(*podium, item_type, creature_renderer_, this,
-                          client_data_, screen_x, screen_y, size, tile_x,
-                          tile_y, tile_z, TileColor(r, g, b), alpha,
+    PodiumRenderer::queue(*podium, item_type, creature_renderer_, client_data_,
+                          screen_x, screen_y, size, TileColor(r, g, b), alpha,
                           prior_elevation, anim_ticks,
                           options.animate_podium_outfits, parity_flags_,
                           missing_sprites);

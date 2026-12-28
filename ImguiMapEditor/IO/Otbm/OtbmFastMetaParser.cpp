@@ -93,10 +93,12 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                                              std::to_string(y) + ":" +
                                              std::to_string(z));
     } else {
-      // Case-sensitive waypoint deduplication matching all 7 servers.
+      // Case-sensitive last-wins waypoint deduplication matching reference servers.
       if (!seen_names.insert(name).second) {
         appendOtbmWarning(result.warnings,
-                          "Duplicate waypoint '" + name + "', skipping");
+                          "Duplicate waypoint '" + name +
+                              "', overwriting with later entry (last-wins)");
+        (void)map.upsertWaypoint(name, Domain::Position(x, y, z));
       } else if (map.upsertWaypoint(name, Domain::Position(x, y, z))) {
         result.waypoint_count++;
       }

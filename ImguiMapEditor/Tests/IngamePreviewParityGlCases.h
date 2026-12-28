@@ -115,11 +115,10 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
   Services::ViewSettings clean_vs =
       Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
 
-  auto buildMap = [&](Domain::ServerFamily fam, bool use_attr_map) {
+  auto buildMap = [&](Domain::ServerFamily fam) {
     Domain::ChunkedMap m;
     Domain::MapFormatProfile prof;
     prof.server_family = fam;
-    prof.use_attribute_map = use_attr_map;
     prof.fluid_mapping = (fam == Domain::ServerFamily::Canary)
                              ? Domain::FluidMapping::Canary
                              : Domain::FluidMapping::Tfs;
@@ -151,7 +150,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
 
   // 1. P0-15 (TFS skips deprecated) + DAT-only hangable hooks (no hook -> yellow, HookSouth -> magenta)
   {
-    auto map = buildMap(Domain::ServerFamily::Tfs, false);
+    auto map = buildMap(Domain::ServerFamily::Tfs);
     auto dep = std::make_unique<Domain::Item>(101);
     dep->setType(cd.getItemTypeByServerId(101));
     map.getTile(100, 100, 7)->addItem(std::move(dep));
@@ -183,9 +182,9 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
             "IngamePreview must render hangable on DAT HookSouth wall as hooked magenta (px=1)");
   }
 
-  // 2. P1-06: Canary strict (use_attribute_map=false) clamps empty splash (0) -> blue water (1)
+  // 2. P1-06: Canary/Crystal clamps empty splash (0) -> blue water (1)
   {
-    auto map = buildMap(Domain::ServerFamily::Canary, false);
+    auto map = buildMap(Domain::ServerFamily::Canary);
     auto sp = std::make_unique<Domain::Item>(102, 0u);
     sp->setType(cd.getItemTypeByServerId(102));
     map.getTile(100, 100, 7)->addItem(std::move(sp));
@@ -197,7 +196,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
 
   // 3. Standard FIFO equal-order walls [wall_red, wall_blue] across TFS and Canary
   {
-    auto map = buildMap(Domain::ServerFamily::Tfs, false);
+    auto map = buildMap(Domain::ServerFamily::Tfs);
     auto wr = std::make_unique<Domain::Item>(107);
     wr->setType(cd.getItemTypeByServerId(107));
     auto wb = std::make_unique<Domain::Item>(108);
@@ -242,7 +241,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     require(p_tfs[0] == 30 && p_tfs[1] == 120 && p_tfs[2] == 240,
             "Production TFS IngamePreview must draw equal-order walls FIFO (wall_blue on top)");
 
-    auto canary_map = buildMap(Domain::ServerFamily::Canary, true);
+    auto canary_map = buildMap(Domain::ServerFamily::Canary);
     auto c_wr = std::make_unique<Domain::Item>(107);
     c_wr->setType(cd.getItemTypeByServerId(107));
     auto c_wb = std::make_unique<Domain::Item>(108);

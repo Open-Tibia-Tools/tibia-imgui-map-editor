@@ -22,9 +22,9 @@ namespace {
 
 namespace SC = SemanticColors;
 
-constexpr std::array<Domain::OtbmVersion, 6> kAllOtbmVersions = {
+constexpr std::array<Domain::OtbmVersion, 5> kAllOtbmVersions = {
     Domain::OtbmVersion::V1, Domain::OtbmVersion::V2, Domain::OtbmVersion::V3,
-    Domain::OtbmVersion::V4, Domain::OtbmVersion::V5, Domain::OtbmVersion::V6,
+    Domain::OtbmVersion::V4, Domain::OtbmVersion::V5,
 };
 
 constexpr std::array<Domain::FluidMapping, 3> kAllFluidMappings = {
@@ -157,7 +157,7 @@ bool renderOtbmVersionRow(Domain::MapFormatProfile &profile,
     ImGui::EndCombo();
   }
   Utils::SetTooltipOnHover(
-      "OTBM binary container version (v1 - v6). Filtered and validated against the active server family.",
+      "OTBM binary container version (v1 - v5). Filtered and validated against the active server family.",
       ImGuiHoveredFlags_AllowWhenDisabled);
 
   if (profile.otbm_version == Domain::OtbmVersion::V1) {
@@ -225,40 +225,19 @@ bool renderItemsVersionRow(Domain::MapFormatProfile &profile,
   return changed;
 }
 
-bool renderCompressionAndAttrMapRows(Domain::MapFormatProfile &profile,
-                                     const Domain::EffectiveFormatRules &rules,
-                                     const MapFormatDefaults &defaults,
-                                     const MapFormatOptionsContext &ctx,
-                                     float label_w) {
-  bool changed = false;
-  if (ctx.show_compression) {
-    renderFieldLabel("Compression",
-                     profile.compress_gzip != defaults.profile.compress_gzip,
-                     label_w);
-    changed |= MapFormatOptionsWidget::renderCompressionCheckbox(
-        profile, rules, "GZIP compressed OTBM##CompressGzip", label_w);
+bool renderCompressionRow(Domain::MapFormatProfile &profile,
+                          const Domain::EffectiveFormatRules &rules,
+                          const MapFormatDefaults &defaults,
+                          const MapFormatOptionsContext &ctx,
+                          float label_w) {
+  if (!ctx.show_compression) {
+    return false;
   }
-
-  if (ctx.show_attribute_map &&
-      Domain::isProtobufServerFamily(profile.server_family)) {
-    renderFieldLabel("AttributeMap",
-                     profile.use_attribute_map != defaults.profile.use_attribute_map, label_w);
-    if (ImGui::Checkbox("Use AttributeMap (128)##UseAttrMap", &profile.use_attribute_map)) {
-      profile.source = Domain::FormatDetectionSource::ExplicitUser;
-      changed = true;
-    }
-    Utils::SetTooltipOnHover(
-        "Enabled: Full Canary mode (podiums, descriptions, tiers, custom attrs in attr 128). "
-        "Disabled: Strict 9-attribute mode (Crystal default).",
-        ImGuiHoveredFlags_AllowWhenDisabled);
-    renderInlineNote(
-        nullptr, SC::MutedText(),
-        profile.use_attribute_map
-            ? "Full Canary mode (podiums, desc, tiers & custom attrs in attr 128)."
-            : "Strict 9-attr mode (Crystal default; omits attr 128 podiums & custom attrs).",
-        label_w);
-  }
-  return changed;
+  renderFieldLabel("Compression",
+                   profile.compress_gzip != defaults.profile.compress_gzip,
+                   label_w);
+  return MapFormatOptionsWidget::renderCompressionCheckbox(
+      profile, rules, "GZIP compressed OTBM##CompressGzip", label_w);
 }
 
 bool renderZoneSystemRow(
@@ -408,10 +387,6 @@ bool MapFormatOptionsWidget::hasCustomOverrides(
       profile.fluid_mapping != defaults.profile.fluid_mapping) {
     return true;
   }
-  if (Domain::isProtobufServerFamily(profile.server_family) &&
-      profile.use_attribute_map != defaults.profile.use_attribute_map) {
-    return true;
-  }
   return !ctx.lock_workspace_intent &&
          (profile.spawn_mode != defaults.profile.spawn_mode ||
           profile.zone_system_id != defaults.profile.zone_system_id);
@@ -482,8 +457,6 @@ std::string MapFormatOptionsWidget::formatSummaryLine(
           resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry),
       .include_items_version = summary_ctx.include_items_version,
       .include_spawns = true,
-      .include_attr_map = summary_ctx.include_attr_map,
-      .include_strict_attr_label = true,
       .include_zones = summary_ctx.include_zones,
       .include_compression = summary_ctx.include_compression,
       .include_uncompressed_label = true,
@@ -564,7 +537,7 @@ bool MapFormatOptionsWidget::renderCompressionCheckbox(
   }
   Utils::SetTooltipOnHover(
       Domain::isProtobufServerFamily(profile.server_family)
-          ? "Save OTBM with GZIP compression (enabled by default for Crystal toggleCompressedMap = true)."
+          ? "Save OTBM with GZIP compression (supported by CrystalServer; leave unchecked for stock Canary)."
           : "TFS/SRV servers do not support GZIP-compressed OTBM maps.",
       ImGuiHoveredFlags_AllowWhenDisabled);
   if (profile.compress_gzip) {
@@ -574,10 +547,10 @@ bool MapFormatOptionsWidget::renderCompressionCheckbox(
           std::format("Warning: {} does not support GZIP-compressed OTBM maps.",
                       Domain::serverFamilyDisplayName(profile.server_family)),
           warning_indent_x);
-    } else if (profile.server_family == Domain::ServerFamily::Canary) {
+    } else if (Domain::isProtobufServerFamily(profile.server_family)) {
       renderInlineNote(
           ICON_FA_CIRCLE_INFO, SC::InfoText(),
-          "Requires server GZIP support (enabled by default on Crystal).",
+          "Requires server GZIP support (CrystalServer toggleCompressedMap).",
           warning_indent_x);
     }
   }
@@ -630,8 +603,8 @@ bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
     ImGui::Spacing();
   }
 
-  constexpr std::array<const char *, 7> kRowLabels = {
-      "OTBM Version", "Items Version", "Compression", "AttributeMap",
+  constexpr std::array<const char *, 6> kRowLabels = {
+      "OTBM Version", "Items Version", "Compression",
       "Zone System",  "Spawn Format",  "Fluid Mapping",
   };
   float max_lbl = 0.0f;
@@ -642,7 +615,7 @@ bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
   ImGui::BeginDisabled(ctx.disabled);
   changed |= renderOtbmVersionRow(profile, rules, defaults, label_w);
   changed |= renderItemsVersionRow(profile, items_major, items_minor, rules, defaults, label_w);
-  changed |= renderCompressionAndAttrMapRows(profile, rules, defaults, ctx, label_w);
+  changed |= renderCompressionRow(profile, rules, defaults, ctx, label_w);
   if (ctx.show_zones) {
     changed |= renderZoneSystemRow(profile, rules, defaults, ctx, label_w);
   }

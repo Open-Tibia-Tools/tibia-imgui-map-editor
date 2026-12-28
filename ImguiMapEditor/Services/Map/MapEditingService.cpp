@@ -342,12 +342,21 @@ void MapEditingService::moveCreatures(const MovePlan &plan, int32_t dx,
       continue;
     }
 
-    const auto creature_brush_id = from_tile->getCreatureBrushId();
-    auto creature = from_tile->removeCreature();
-    if (creature) {
-      creature->setPosition(to_pos);
-      to_tile->setCreature(std::move(creature));
-      to_tile->setCreatureBrushId(creature_brush_id);
+    const auto monster_brush_id = from_tile->getCreatureBrushId(false);
+    const auto npc_brush_id = from_tile->getCreatureBrushId(true);
+    auto monster = from_tile->removeMonster();
+    auto npc = from_tile->removeNpc();
+    if (monster || npc) {
+      if (monster) {
+        monster->setPosition(to_pos);
+        to_tile->setMonster(std::move(monster));
+        to_tile->setCreatureBrushId(false, monster_brush_id);
+      }
+      if (npc) {
+        npc->setPosition(to_pos);
+        to_tile->setNpc(std::move(npc));
+        to_tile->setCreatureBrushId(true, npc_brush_id);
+      }
       result.moved_creatures.push_back(to_pos);
       result.actual_affected.insert(from_pos);
       result.actual_affected.insert(to_pos);

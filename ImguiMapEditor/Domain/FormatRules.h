@@ -25,9 +25,8 @@ enum class TileAttrParserMode : uint8_t {
 };
 
 enum class PodiumWireEncoding : uint8_t {
-  None,                  // TFS < 10.97 or Canary with use_attribute_map == false
-  OtbmAttr40,            // TFS >= 10.97 (15 B attr 40)
-  CanaryAttributeMap128, // Canary with use_attribute_map == true
+  None,       // TFS < 10.97, Canary/Crystal, or SRV
+  OtbmAttr40, // TFS >= 10.97 (15 B attr 40)
 };
 
 enum class ItemAttrMask : uint32_t {
@@ -46,8 +45,7 @@ enum class ItemAttrMask : uint32_t {
   Charges = 1u << 11,          // 22 (u16)
   PodiumOutfit = 1u << 12,     // 40 (15 B)
   Tier = 1u << 13,             // 41 (1 B)
-  AttributeMap = 1u << 14,     // 128 (Key-Value map)
-  OpaqueUnknown = 1u << 15,    // Re-emit unknown item attribute bytes
+  OpaqueUnknown = 1u << 14,    // Re-emit unknown item attribute bytes
   kCore = ActionId | UniqueId | Text | TeleportDest | DepotId | HouseDoorId |
           Count | Charges,
 };
@@ -59,7 +57,6 @@ enum class CustomAttrWireFormat : uint8_t { U8, U16, U32, StringU16 };
 struct CustomItemAttrRule {
   uint8_t wire_id = 0;
   CustomAttrWireFormat format = CustomAttrWireFormat::U16;
-  std::string_view generic_key; // Empty => opaque_attributes; non-empty => generic_attributes
 };
 
 enum class HouseTilePolicy : uint8_t {
@@ -89,7 +86,6 @@ struct RenderParityFlags {
   StackOrderQuirks stack_quirks = StackOrderQuirks::None;
   bool disallow_deprecated_items = false;
   bool skip_zero_client_id = false;
-  bool remap_tantugly_podium_ex = false;
 
   bool operator==(const RenderParityFlags &) const noexcept = default;
 };
@@ -104,8 +100,12 @@ struct EffectiveFormatRules {
   OtbmVersion default_otbm_version = OtbmVersion::V3;
   uint32_t min_items_major = 3;
   uint32_t min_items_minor = 8;
+  uint32_t max_items_major = 0; // 0 = unbounded
   uint32_t default_items_major = 3;
   uint32_t default_items_minor = 57;
+  uint32_t expected_client_otb_major = 0; // 0 = no active client OTB major
+  uint32_t expected_client_otb_minor = 0;
+  uint32_t expected_client_version = 0;
   bool warn_items_major_below_3 = false;
   bool require_non_empty_map_data = true;
   bool require_waypoints_node_on_v3_plus = true;
@@ -118,11 +118,7 @@ struct EffectiveFormatRules {
   // Item attributes & podium encoding
   ItemAttrMask allowed_item_attrs = ItemAttrMask::kCore | ItemAttrMask::Desc;
   PodiumWireEncoding podium_encoding = PodiumWireEncoding::None;
-  bool encode_desc_in_attribute_map = false;
-  bool encode_tier_in_attribute_map = false;
   bool supports_classification_tiers = false;
-  bool podium_supports_look_type_ex = false;
-  bool remap_tantugly_podium_ex = false;
   uint8_t default_podium_direction = 0;
   std::span<const CustomItemAttrRule> custom_native_attrs{};
 
@@ -168,7 +164,6 @@ struct OtbmHeaderFacts {
   bool has_parsed_header = false; // True when read from an OTBM file (treats items 0.0 as Canary)
   bool is_compressed = false;
   bool is_sec = false;
-  bool saw_attribute_map_128 = false;
   bool saw_canary_tile_zones = false;
   bool saw_tfs_tile_zones = false;
   bool has_ext_spawn_npc_file = false;
@@ -187,8 +182,6 @@ struct MapSummaryOptions {
   std::string_view zone_display_name;
   bool include_items_version = true;
   bool include_spawns = true;
-  bool include_attr_map = true;
-  bool include_strict_attr_label = true;
   bool include_zones = true;
   bool include_compression = true;
   bool include_uncompressed_label = true;
@@ -197,7 +190,7 @@ struct MapSummaryOptions {
 // Pure stateless domain resolvers (3-axis model: ServerFamily x ClientVersion x MapFormatProfile)
 [[nodiscard]] constexpr bool
 isProtobufServerFamily(ServerFamily family) noexcept {
-  return family == ServerFamily::Canary || family == ServerFamily::Crystal;
+  return family == ServerFamily::Canary;
 }
 [[nodiscard]] constexpr bool
 familyUsesClientIds(ServerFamily family) noexcept {

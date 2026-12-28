@@ -176,20 +176,42 @@ SpawnWriteResult SplitCanarySpawnCodec::write(
     spawn_node.append_attribute("radius") = write_radius;
 
     if (const auto ait = assigned.find(pos); ait != assigned.end()) {
-      for (const Domain::Tile *tile : ait->second) {
-        const Domain::Creature *cr = tile->getCreature();
-        if (!cr) continue;
-        const Domain::Position cpos = tile->getPosition();
+      for (const TileCreatureRef &ref : ait->second) {
+        const Domain::Creature *cr = ref.creature;
+        if (!cr || !ref.tile) continue;
+        const Domain::Position cpos = ref.tile->getPosition();
         const int32_t dx = cpos.x - pos.x;
         const int32_t dy = cpos.y - pos.y;
         const int32_t st = clampWriteSpawnTime(
             cr->spawn_time, cr->name, cpos, options.rules, &result.warnings);
-        appendSplitCreatureXml(spawn_node, cr->is_npc ? "npc" : "monster",
-                               cr->name, dx, dy, cpos.z, st, cr->direction,
-                               cr->weight, !cr->is_npc);
-        ++result.creatures_written;
 
-        if (!cr->is_npc && !cr->alternatives.empty()) {
+        if (cr->is_npc) {
+          appendSplitCreatureXml(spawn_node, "npc", cr->name, dx, dy, cpos.z,
+                                 st, cr->direction, std::nullopt, false);
+          ++result.creatures_written;
+          for (const auto &alt : cr->alternatives) {
+            const int32_t alt_st = clampWriteSpawnTime(
+                alt.spawn_time, alt.name, cpos, options.rules, &result.warnings);
+            appendSplitCreatureXml(spawn_node, "npc", alt.name, dx, dy, cpos.z,
+                                   alt_st, alt.direction, std::nullopt, false);
+            ++result.creatures_written;
+          }
+          continue;
+        }
+
+        // Collect surviving monster variants for this tile so we can guard
+        // against totalWeight == 0 underflow in CrystalServer.
+        struct PendingMonster {
+          std::string_view name;
+          int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+          int32_t direction = 0;
+          std::optional<uint32_t> weight;
+        };
+        std::vector<PendingMonster> variants;
+        variants.reserve(1u + cr->alternatives.size());
+        variants.push_back(PendingMonster{cr->name, st, cr->direction, cr->weight});
+
+        if (!cr->alternatives.empty()) {
           std::unordered_set<std::string> seen_names;
           seen_names.insert(Utils::toLowerAscii(cr->name));
           for (const auto &alt : cr->alternatives) {
@@ -204,11 +226,35 @@ SpawnWriteResult SplitCanarySpawnCodec::write(
             }
             const int32_t alt_st = clampWriteSpawnTime(
                 alt.spawn_time, alt.name, cpos, options.rules, &result.warnings);
-            appendSplitCreatureXml(spawn_node, "monster", alt.name, dx, dy,
-                                   cpos.z, alt_st, alt.direction, alt.weight,
-                                   true);
-            ++result.creatures_written;
+            variants.push_back(
+                PendingMonster{alt.name, alt_st, alt.direction, alt.weight});
           }
+        }
+
+        bool any_explicit = false;
+        bool any_omitted = false;
+        uint64_t total_explicit_weight = 0u;
+        for (const auto &v : variants) {
+          if (v.weight.has_value()) {
+            any_explicit = true;
+            total_explicit_weight += *v.weight;
+          } else {
+            any_omitted = true;
+          }
+        }
+        if (any_explicit && !any_omitted && total_explicit_weight == 0u) {
+          pushWarning(
+              &result.warnings,
+              std::format("SplitCanarySpawnCodec: Monster '{}' at ({},{},{}) has total explicit weight=0 (causes server underflow); clamping primary weight to 1",
+                          variants.front().name, cpos.x, cpos.y, cpos.z));
+          variants.front().weight = 1u;
+        }
+
+        for (const auto &v : variants) {
+          appendSplitCreatureXml(spawn_node, "monster", std::string(v.name),
+                                 dx, dy, cpos.z, v.spawn_time, v.direction,
+                                 v.weight, true);
+          ++result.creatures_written;
         }
       }
     }

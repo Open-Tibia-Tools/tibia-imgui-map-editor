@@ -2,6 +2,7 @@
 #include "IO/MountXmlReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
 #include "ItemDefinitionResolver.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <format>
@@ -272,6 +273,39 @@ bool ClientDataService::loadItemData(
     return false;
   }
 
+  // Never overlay an OTB ServerID-indexed items.xml onto a Protobuf or DAT
+  // (ClientID == ItemID) item store. Check both the sibling directory and, when
+  // items.xml sits under an "items/" subdirectory (bundled pack layout), its
+  // immediate parent directory.
+  if (data_source_ == Domain::ItemDataSource::Protobuf ||
+      data_source_ == Domain::ItemDataSource::DAT) {
+    std::error_code ec_abs;
+    const auto abs_xml = std::filesystem::absolute(items_xml_path, ec_abs);
+    const auto &base_xml = ec_abs ? items_xml_path : abs_xml;
+    const auto sibling_dir = base_xml.parent_path();
+    const auto parent_dir = sibling_dir.parent_path();
+    std::error_code ec_sibling;
+    std::error_code ec_parent;
+    const bool has_sibling_otb =
+        !sibling_dir.empty() &&
+        std::filesystem::is_regular_file(sibling_dir / "items.otb", ec_sibling) &&
+        !ec_sibling;
+    const bool in_items_subdir = Utils::equalsIgnoreCaseAscii(
+        Utils::fromUtf8Path(sibling_dir.filename()), "items");
+    const bool has_parent_otb =
+        in_items_subdir && !parent_dir.empty() && parent_dir != sibling_dir &&
+        std::filesystem::is_regular_file(parent_dir / "items.otb", ec_parent) &&
+        !ec_parent;
+    if (has_sibling_otb || has_parent_otb) {
+      spdlog::error(
+          "Refusing to load OTB-indexed '{}' (items.otb present in directory "
+          "hierarchy) into a {} ClientID item catalog.",
+          Utils::fromUtf8Path(items_xml_path),
+          data_source_ == Domain::ItemDataSource::Protobuf ? "Protobuf" : "DAT");
+      return false;
+    }
+  }
+
   auto xml_result = IO::ItemXmlReader::load(items_xml_path);
   if (!xml_result.success) {
     spdlog::warn("Failed to load items.xml: {}", xml_result.error);
@@ -287,21 +321,44 @@ bool ClientDataService::loadItemData(
       });
     }
     if (const auto detected = Domain::detectFluidMapping(fluid_views)) {
-      detected_fluid_mapping_ = *detected;
+      if (data_source_ == Domain::ItemDataSource::OTB &&
+          *detected == Domain::FluidMapping::Canary) {
+        spdlog::warn(
+            "items.xml '{}' declares Canary sequential fluid IDs under an OTB "
+            "client; keeping FluidMapping::Tfs (override manually in Map "
+            "Properties if intentional).",
+            Utils::fromUtf8Path(items_xml_path));
+      } else {
+        detected_fluid_mapping_ = *detected;
+      }
     }
   }
   size_t merged_count = 0;
+  size_t duplicate_xml_ids = 0;
+  const bool alias_allow_pickupable =
+      (data_source_ == Domain::ItemDataSource::Protobuf);
+  std::unordered_set<uint32_t> seen_xml_server_ids;
   auto &items = item_store_.getItemTypes();
   for (const auto &xml_fragment : xml_result.items) {
     if (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value()) {
       const auto matchingServerIds =
           item_store_.findAllByClientId(*xml_fragment.client_id);
       for (const uint32_t sid : matchingServerIds) {
+        if (!seen_xml_server_ids.insert(sid).second) {
+          ++duplicate_xml_ids;
+          continue;
+        }
         if (auto *matchItem = item_store_.getItemTypeByServerId(sid)) {
-          ItemDefinitionResolver::mergeXmlOverride(*matchItem, xml_fragment);
+          ItemDefinitionResolver::mergeXmlOverride(*matchItem, xml_fragment,
+                                                   alias_allow_pickupable);
           merged_count++;
         }
       }
+      continue;
+    }
+    if (xml_fragment.server_id != 0 &&
+        !seen_xml_server_ids.insert(xml_fragment.server_id).second) {
+      ++duplicate_xml_ids;
       continue;
     }
     auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
@@ -329,7 +386,8 @@ bool ClientDataService::loadItemData(
         }
       }
     }
-    ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment);
+    ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment,
+                                             alias_allow_pickupable);
     merged_count++;
   }
 
@@ -340,6 +398,10 @@ bool ClientDataService::loadItemData(
   max_client_id_ = item_store_.getMaxClientId();
   ++catalog_epoch_;
 
+  if (duplicate_xml_ids > 0u) {
+    spdlog::warn("Skipped {} duplicate <item> override(s) in items.xml (first-wins)",
+                 duplicate_xml_ids);
+  }
   spdlog::info("Loaded {} items from XML, merged {} with existing types",
                xml_result.items_loaded, merged_count);
   return true;

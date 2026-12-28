@@ -102,17 +102,17 @@ void testMapFormatOptionsWidgetLogicAndRender() {
       canary_def.profile, canary1530.getVersion(), canary_def.items_major,
       canary_def.items_minor);
   require(canary_line ==
-              "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | AttrMap 128 | Uncompressed",
+              "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | Uncompressed",
           "Canary 15.30 summary line mismatch: " + canary_line);
   require(isPureAscii(canary_line), "Canary summary line must be ASCII-safe");
 
-  const MapFormatDefaults crystal_def = MapFormatOptionsWidget::resolveDefaults(
-      ServerFamily::Crystal, &canary1530);
-  const std::string crystal_line = MapFormatOptionsWidget::formatSummaryLine(
-      crystal_def.profile, 1530u, crystal_def.items_major, crystal_def.items_minor);
-  require(crystal_line ==
-              "Crystal (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | Strict 9-Attr | GZIP",
-          "Crystal-family summary line mismatch: " + crystal_line);
+  MapFormatProfile canary_gz_prof = canary_def.profile;
+  canary_gz_prof.compress_gzip = true;
+  const std::string canary_gz_line = MapFormatOptionsWidget::formatSummaryLine(
+      canary_gz_prof, 1530u, canary_def.items_major, canary_def.items_minor);
+  require(canary_gz_line ==
+              "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | GZIP",
+          "Canary GZIP summary line mismatch: " + canary_gz_line);
 
   // 2. Override detection & ADR-05 workspace lock behavior
   const MapFormatOptionsContext canary_ctx{.client_version = &canary1530};
@@ -129,12 +129,11 @@ void testMapFormatOptionsWidgetLogicAndRender() {
           "Changing FormatDetectionSource alone must not count as override");
 
   overridden.compress_gzip = true;
-  overridden.use_attribute_map = false;
   uint32_t major = 0u;
   uint32_t minor = 0u;
   require(MapFormatOptionsWidget::hasCustomOverrides(overridden, major, minor,
                                                      canary_ctx),
-          "Modified GZIP/AttrMap/items must trigger hasCustomOverrides()");
+          "Modified GZIP/items must trigger hasCustomOverrides()");
 
   // ADR-05: lock_workspace_intent locks ONLY spawn_mode & zone_system_id
   MapFormatOptionsContext locked_ctx = canary_ctx;
@@ -145,7 +144,7 @@ void testMapFormatOptionsWidgetLogicAndRender() {
   require(MapFormatOptionsWidget::resetToDefaults(overridden, major, minor,
                                                   locked_ctx),
           "resetToDefaults must report change");
-  require(!overridden.compress_gzip && overridden.use_attribute_map &&
+  require(!overridden.compress_gzip &&
               major == 4u && minor == 4u &&
               overridden.spawn_mode == SpawnStorageMode::Unified &&
               overridden.zone_system_id == ZoneSystems::kTfs,
@@ -195,8 +194,7 @@ void testMapFormatOptionsWidgetLogicAndRender() {
           "Clicking Reset square icon button must restore TFS 10.98 defaults");
 
   MapFormatProfile canary_warn = canary_def.profile;
-  canary_warn.otbm_version = OtbmVersion::V6;
-  canary_warn.use_attribute_map = false;
+  canary_warn.otbm_version = OtbmVersion::V1;
   canary_warn.compress_gzip = true;
   uint32_t c_maj = 0u, c_min = 0u;
   MapFormatDefaults srv_def = MapFormatOptionsWidget::resolveDefaultsForClient(srv770);
@@ -226,7 +224,7 @@ void testNewMapPanelAndDialogFlow() {
   canary.setMapVersionsSupported({2u, 4u});
   require(reg.addClient(tfs) && reg.addClient(canary), "addClient failed");
 
-  // Workspace lock preserves spawn/zones while allowing compress_gzip/use_attribute_map
+  // Workspace lock preserves spawn/zones while updating family
   NewMapPanel::State locked_state;
   locked_state.lock_format_to_workspace = true;
   locked_state.format_profile.spawn_mode = SpawnStorageMode::Unified;
@@ -235,13 +233,12 @@ void testNewMapPanelAndDialogFlow() {
   locked_state.format_profile.zone_system_id = std::string(ZoneSystems::kTfs);
   NewMapPanel::applyClientVersion(locked_state, canary);
   require(locked_state.format_profile.server_family == ServerFamily::Canary &&
-              locked_state.format_profile.use_attribute_map &&
               locked_state.format_profile.spawn_mode ==
                   SpawnStorageMode::Unified &&
               locked_state.format_profile.zone_system_id == ZoneSystems::kTfs,
-          "Locked workspace NewMapPanel must preserve spawn/zone while updating family/attrmap");
+          "Locked workspace NewMapPanel must preserve spawn/zone while updating family");
 
-  // Headless NewMapDialog smoke + 4-family Server Family / Zones / Compression defaults
+  // Headless NewMapDialog smoke + 3-family Server Family / Zones / Compression defaults
   NewMapDialog dlg;
   dlg.initialize(&reg);
   bool confirmed = false;
@@ -255,24 +252,15 @@ void testNewMapPanelAndDialogFlow() {
   NewMapPanel::applyClientVersion(dlg.getStateMutable(), tfs);
   require(dlg.getState().format_profile.server_family == ServerFamily::Tfs &&
               dlg.getState().format_profile.zone_system_id.empty() &&
-              !dlg.getState().format_profile.compress_gzip &&
-              !dlg.getState().format_profile.use_attribute_map,
-          "TFS default in NewMapPanel must have Zones=None, GZIP=OFF, AttrMap=OFF");
+              !dlg.getState().format_profile.compress_gzip,
+          "TFS default in NewMapPanel must have Zones=None, GZIP=OFF");
 
   NewMapPanel::applyClientVersion(dlg.getStateMutable(), canary);
   require(dlg.getState().format_profile.server_family == ServerFamily::Canary &&
               dlg.getState().format_profile.zone_system_id == ZoneSystems::kCanary &&
               !dlg.getState().format_profile.compress_gzip &&
-              dlg.getState().format_profile.use_attribute_map,
-          "Canary default in NewMapPanel must have Zones=Canary, GZIP=OFF, AttrMap=ON");
-
-  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Crystal, &canary);
-  require(dlg.getState().format_profile.server_family == ServerFamily::Crystal &&
-              dlg.getState().format_profile.zone_system_id == ZoneSystems::kCanary &&
-              dlg.getState().format_profile.compress_gzip &&
-              !dlg.getState().format_profile.use_attribute_map &&
               dlg.getState().items_major == 4u && dlg.getState().items_minor == 4u,
-          "Crystal default in NewMapPanel must have Zones=Canary, GZIP=ON, AttrMap=OFF, items 4.4");
+          "Canary default in NewMapPanel must have Zones=Canary, GZIP=OFF, items 4.4");
 
   NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Srv, &tfs);
   require(dlg.getState().format_profile.server_family == ServerFamily::Srv &&
@@ -280,7 +268,7 @@ void testNewMapPanelAndDialogFlow() {
               !dlg.getState().format_profile.compress_gzip,
           "SRV default in NewMapPanel must have Zones=None, GZIP=OFF");
 
-  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Crystal, &canary);
+  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Canary, &canary);
 
   bool modal_open = false;
   runImGuiFrame([&]() {
@@ -302,16 +290,16 @@ void testNewMapPanelAndDialogFlow() {
 void testSelectedMapInfoAndPanel() {
   ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
 
-  // OTBM V6 displayOtbmVersion()
-  SelectedMapInfo v6{};
-  v6.valid = true;
-  v6.name = "crystal_v6";
-  v6.otbm_version = toRawOtbmVersion(OtbmVersion::V6);
-  v6.items_major_version = 4u;
-  v6.items_minor_version = 4u;
-  v6.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
-  require(v6.displayOtbmVersion() == 6u,
-          "SelectedMapInfo::displayOtbmVersion() must return 6 for V6 (raw=5)");
+  // OTBM V5 displayOtbmVersion()
+  SelectedMapInfo v5{};
+  v5.valid = true;
+  v5.name = "canary_v5";
+  v5.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
+  v5.items_major_version = 4u;
+  v5.items_minor_version = 4u;
+  v5.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  require(v5.displayOtbmVersion() == 5u,
+          "SelectedMapInfo::displayOtbmVersion() must return 5 for V5 (raw=4)");
 
   SelectedMapInfo gz_v5{};
   gz_v5.valid = true;
@@ -336,7 +324,7 @@ void testSelectedMapInfoAndPanel() {
   sec.name = "..\\legacy\\sec";
 
   SelectedMapPanel panel;
-  for (const SelectedMapInfo &info : {gz_v5, v6, tfs_map, sec, SelectedMapInfo{}}) {
+  for (const SelectedMapInfo &info : {gz_v5, v5, tfs_map, sec, SelectedMapInfo{}}) {
     panel.setMapInfo(info);
     runImGuiFrame([&]() {
       ImGui::SetNextWindowSize(ImVec2(320.0f, 520.0f), ImGuiCond_Always);
@@ -364,12 +352,6 @@ void testFluidMappingAndPodiumSectionParity() {
     pod.name = "podium of renown";
     pod.item_type = ItemTypeEnum::Podium;
     fx.addItemTypeIfMissing(std::move(pod));
-
-    ItemType tantugly{};
-    tantugly.server_id = 35105;
-    tantugly.client_id = 35105;
-    tantugly.name = "tantugly statue";
-    fx.addItemTypeIfMissing(std::move(tantugly));
     fx.cd.rebuildItemIndexes();
   }
 
@@ -385,24 +367,14 @@ void testFluidMappingAndPodiumSectionParity() {
     });
   }
 
-  // P0-05: Podium capabilities & default direction across Canary (attr 128),
-  // Canary strict (Crystal), and TFS 10.98
+  // P0-05: Podium capabilities & default direction across Canary (strict 9-attr)
+  // and TFS 10.98 (native Attr 40)
   ChunkedMap canary_map;
   canary_map.createNew(32, 32, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   canary_map.setFormatProfile(MapFormatProfile{
       .server_family = ServerFamily::Canary,
       .otbm_version = OtbmVersion::V5,
-      .use_attribute_map = true,
-      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-      .fluid_mapping = FluidMapping::Canary});
-
-  ChunkedMap crystal_map;
-  crystal_map.createNew(32, 32, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
-  crystal_map.setFormatProfile(MapFormatProfile{
-      .server_family = ServerFamily::Crystal,
-      .otbm_version = OtbmVersion::V5,
       .compress_gzip = true,
-      .use_attribute_map = false,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .fluid_mapping = FluidMapping::Canary});
 
@@ -416,19 +388,15 @@ void testFluidMappingAndPodiumSectionParity() {
   auto pod_item = fx.makeItem(35973);
   const auto canary_caps = PropertyCapabilityResolver::resolveItemCapabilities(
       *pod_item, nullptr, &fx.cd.getItemDefinitionStore(), canary_map);
-  const auto crystal_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *pod_item, nullptr, &fx.cd.getItemDefinitionStore(), crystal_map);
   const auto tfs_caps = PropertyCapabilityResolver::resolveItemCapabilities(
       *pod_item, nullptr, &fx.cd.getItemDefinitionStore(), tfs_map);
 
-  require(canary_caps.is_podium && canary_caps.podium_supports_look_type_ex &&
+  require(!canary_caps.is_podium && canary_caps.podium_omitted_by_format &&
+              !canary_caps.podium_omitted_reason.empty() &&
               canary_caps.default_podium_direction == 2u &&
               canary_caps.fluid_mapping == FluidMapping::Canary,
-          "Canary attr-128 podium caps mismatch");
-  require(!crystal_caps.is_podium && crystal_caps.podium_omitted_by_format &&
-              !crystal_caps.podium_omitted_reason.empty(),
-          "Crystal strict podium caps must expose podium_omitted_reason");
-  require(tfs_caps.is_podium && !tfs_caps.podium_supports_look_type_ex &&
+          "Canary strict podium caps must expose podium_omitted_reason");
+  require(tfs_caps.is_podium &&
               tfs_caps.default_podium_direction == 0u &&
               tfs_caps.fluid_mapping == FluidMapping::Tfs,
           "TFS 10.98 podium caps mismatch");
@@ -441,31 +409,15 @@ void testFluidMappingAndPodiumSectionParity() {
   require(tfs_default_pod.direction == 0u && tfs_default_pod.show_platform,
           "TFS default podium must face North (0) with show_platform=true");
 
-  // Full + compact render with Tantugly look_type_ex = 35105 and omitted reason
+  // Full + compact render on TFS and omitted banner on Canary
   ItemPropertyEdit canary_edit = PropertyPlanner::readItemProperties(*pod_item);
-  canary_edit.podium = canary_default_pod;
-  canary_edit.podium->look_type_ex = 35105u;
-
-  ItemPropertyEdit crystal_edit = PropertyPlanner::readItemProperties(*pod_item);
-  float canary_full_h = 0.0f;
-  float tfs_full_h = 0.0f;
-  float crystal_full_h = 0.0f;
   ItemPropertyEdit tfs_edit = PropertyPlanner::readItemProperties(*pod_item);
+  tfs_edit.podium = tfs_default_pod;
+  tfs_edit.podium->look_type = 128u;
+  float tfs_full_h = 0.0f;
+  float canary_full_h = 0.0f;
 
   runImGuiFrame([&]() {
-    ImGui::SetNextWindowSize(ImVec2(440.0f, 520.0f), ImGuiCond_Always);
-    ImGui::Begin("##PodiumCanaryFull");
-    const float y0 = ImGui::GetCursorPosY();
-    (void)renderItemPropertySections(
-        *pod_item, canary_edit, canary_caps, PropertyCommitMode::Buffered,
-        {.map = &canary_map,
-         .client_data = &fx.cd,
-         .show_header = false,
-         .compact_layout = false,
-         .id_scope = "PodCanaryFull"});
-    canary_full_h = ImGui::GetCursorPosY() - y0;
-    ImGui::End();
-
     ImGui::SetNextWindowSize(ImVec2(440.0f, 520.0f), ImGuiCond_Always);
     ImGui::Begin("##PodiumTfsFull");
     const float y1 = ImGui::GetCursorPosY();
@@ -480,36 +432,36 @@ void testFluidMappingAndPodiumSectionParity() {
     ImGui::End();
 
     ImGui::SetNextWindowSize(ImVec2(440.0f, 520.0f), ImGuiCond_Always);
-    ImGui::Begin("##PodiumCrystalOmitted");
+    ImGui::Begin("##PodiumCanaryOmitted");
     const float y2 = ImGui::GetCursorPosY();
     (void)renderItemPropertySections(
-        *pod_item, crystal_edit, crystal_caps, PropertyCommitMode::Buffered,
-        {.map = &crystal_map,
-         .client_data = &fx.cd,
-         .show_header = false,
-         .compact_layout = false,
-         .id_scope = "PodCrystalOmitted"});
-    crystal_full_h = ImGui::GetCursorPosY() - y2;
-    ImGui::End();
-  });
-
-  require(canary_full_h > tfs_full_h + 16.0f,
-          "Canary podium must render additional Item LookTypeEx controls vs TFS");
-  require(crystal_full_h > 40.0f,
-          "Crystal strict podium must render podium_omitted_reason section");
-
-  // Compact mode with Canary LookTypeEx + Show Platform
-  runImGuiFrame([&]() {
-    ImGui::SetNextWindowSize(ImVec2(320.0f, 400.0f), ImGuiCond_Always);
-    ImGui::Begin("##PodiumCanaryCompact");
-    (void)renderItemPropertySections(
-        *pod_item, canary_edit, canary_caps,
-        PropertyCommitMode::CommitOnDeactivate,
+        *pod_item, canary_edit, canary_caps, PropertyCommitMode::Buffered,
         {.map = &canary_map,
          .client_data = &fx.cd,
          .show_header = false,
+         .compact_layout = false,
+         .id_scope = "PodCanaryOmitted"});
+    canary_full_h = ImGui::GetCursorPosY() - y2;
+    ImGui::End();
+  });
+
+  require(tfs_full_h > canary_full_h + 16.0f,
+          "TFS podium must render full outfit/mount controls vs Canary omitted notice");
+  require(canary_full_h > 40.0f,
+          "Canary strict podium must render podium_omitted_reason section");
+
+  // Compact mode with TFS podium
+  runImGuiFrame([&]() {
+    ImGui::SetNextWindowSize(ImVec2(320.0f, 400.0f), ImGuiCond_Always);
+    ImGui::Begin("##PodiumTfsCompact");
+    (void)renderItemPropertySections(
+        *pod_item, tfs_edit, tfs_caps,
+        PropertyCommitMode::CommitOnDeactivate,
+        {.map = &tfs_map,
+         .client_data = &fx.cd,
+         .show_header = false,
          .compact_layout = true,
-         .id_scope = "PodCanaryCompact"});
+         .id_scope = "PodTfsCompact"});
     ImGui::End();
   });
 }

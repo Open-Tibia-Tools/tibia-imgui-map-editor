@@ -203,10 +203,7 @@ isTargetEntityAnimated(const Domain::Tile &tile,
         return false;
       }
       const Domain::ItemType *item_type =
-          client_data->getItemTypeByServerId(outfit.lookItem);
-      if (!item_type) {
-        item_type = client_data->getItemTypeByClientId(outfit.lookItem);
-      }
+          client_data->resolveItemTypeByLookId(outfit.lookItem);
       return item_type != nullptr && item_type->frames > 1;
     }
     if (!animate_creatures || Rendering::LODPolicy::isLodActive(safe_zoom)) {

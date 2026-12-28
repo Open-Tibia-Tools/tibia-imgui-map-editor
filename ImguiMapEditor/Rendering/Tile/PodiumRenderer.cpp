@@ -1,7 +1,6 @@
 #include "Rendering/Tile/PodiumRenderer.h"
 #include "Core/Config.h"
 #include "Rendering/Tile/CreatureRenderer.h"
-#include "Rendering/Tile/ItemRenderer.h"
 #include "Services/ClientDataService.h"
 #include <algorithm>
 
@@ -51,45 +50,6 @@ std::optional<Domain::Outfit> PodiumRenderer::resolveDisplayOutfit(
   return outfit;
 }
 
-uint16_t PodiumRenderer::resolveEffectiveLookTypeEx(
-    const Domain::PodiumData &podium,
-    const Domain::RenderParityFlags &parity_flags) noexcept {
-  if (!podium.show_outfit || podium.look_type != 0u ||
-      podium.look_type_ex == 0u) {
-    return 0u;
-  }
-  if (parity_flags.remap_tantugly_podium_ex &&
-      podium.look_type_ex == kTantuglySourceLookTypeEx) {
-    return kTantuglyRemappedLookTypeEx;
-  }
-  return podium.look_type_ex;
-}
-
-const Domain::ItemType *PodiumRenderer::resolveDisplayItemType(
-    const Domain::PodiumData &podium,
-    const Services::ClientDataService *client_data,
-    const Domain::RenderParityFlags &parity_flags) noexcept {
-  if (!client_data) {
-    return nullptr;
-  }
-  const uint16_t effective_id =
-      resolveEffectiveLookTypeEx(podium, parity_flags);
-  if (effective_id == 0u) {
-    return nullptr;
-  }
-  // Canary/Protobuf and DAT-only catalogs address LookTypeEx in client
-  // appearance ID space (canary-main protocolgame writes lookTypeEx directly
-  // on the wire). OTB/SRV catalogs resolve strictly by server ID without
-  // falling back across ID spaces on collision.
-  const bool look_type_ex_is_client_id =
-      (client_data->getDataSource() == Domain::ItemDataSource::Protobuf ||
-       client_data->getDataSource() == Domain::ItemDataSource::DAT ||
-       parity_flags.remap_tantugly_podium_ex);
-  return look_type_ex_is_client_id
-             ? client_data->getItemTypeByClientId(effective_id)
-             : client_data->getItemTypeByServerId(effective_id);
-}
-
 uint8_t PodiumRenderer::resolveEffectiveDirection(
     const Domain::PodiumData &podium,
     const Domain::RenderParityFlags &parity_flags) noexcept {
@@ -102,33 +62,14 @@ uint8_t PodiumRenderer::resolveEffectiveDirection(
 void PodiumRenderer::queue(const Domain::PodiumData &podium,
                            const Domain::ItemType *item_type,
                            CreatureRenderer *creature_renderer,
-                           ItemRenderer *item_renderer,
                            const Services::ClientDataService *client_data,
                            float screen_x, float screen_y, float size,
-                           int tile_x, int tile_y, int tile_z,
                            const TileColor &color, float alpha,
                            float prior_elevation,
                            const AnimationTicks &anim_ticks,
                            bool animate_podium,
                            const Domain::RenderParityFlags &parity_flags,
                            std::vector<uint32_t> &missing_sprites) {
-  const float scale = size / Config::Rendering::TILE_SIZE;
-  const float item_elev =
-      item_type ? static_cast<float>(item_type->elevationPixels()) * scale
-                : 0.0f;
-  const float total_elevation = std::max(0.0f, prior_elevation + item_elev);
-
-  if (const Domain::ItemType *display_item =
-          resolveDisplayItemType(podium, client_data, parity_flags);
-      display_item && !display_item->sprite_ids.empty() && item_renderer) {
-    float item_elev_accum = total_elevation;
-    item_renderer->queueWithColor(
-        display_item, screen_x, screen_y, size, tile_x, tile_y, tile_z,
-        anim_ticks, missing_sprites, color.r, color.g, color.b, alpha,
-        &item_elev_accum, nullptr);
-    return;
-  }
-
   if (!creature_renderer) {
     return;
   }
@@ -136,6 +77,12 @@ void PodiumRenderer::queue(const Domain::PodiumData &podium,
   if (!resolved_outfit) {
     return;
   }
+
+  const float scale = size / Config::Rendering::TILE_SIZE;
+  const float item_elev =
+      item_type ? static_cast<float>(item_type->elevationPixels()) * scale
+                : 0.0f;
+  const float total_elevation = std::max(0.0f, prior_elevation + item_elev);
 
   const uint8_t direction = resolveEffectiveDirection(podium, parity_flags);
   creature_renderer->queueStandingOutfit(

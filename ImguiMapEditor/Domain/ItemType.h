@@ -82,7 +82,11 @@ enum class ItemFlag : uint64_t {
   Corpse = 1ULL << 41,
   AllowPickupable = 1ULL << 42,
   WrapKit = 1ULL << 43,
-  DualWielding = 1ULL << 44
+  DualWielding = 1ULL << 44,
+  Podium = 1ULL << 45,
+  DatHookEast = 1ULL << 46,
+  DatHookSouth = 1ULL << 47,
+  HasDatHooks = 1ULL << 48
 };
 
 template <> struct EnableBitmaskOperators<ItemFlag> : std::true_type {};
@@ -326,6 +330,9 @@ public:
     return hasFlag(ItemFlag::WriteOnce);
   }
   [[nodiscard]] bool hasCharges() const noexcept {
+    if (isStackable()) {
+      return false;
+    }
     return group == ItemGroup::Charges || hasFlag(ItemFlag::ClientCharges) ||
            charges > 0 || extra_chargeable;
   }
@@ -334,7 +341,8 @@ public:
     return item_type == ItemTypeEnum::Key;
   }
   bool isPodium() const {
-    return item_type == ItemTypeEnum::Podium;
+    return hasFlag(ItemFlag::Podium) || item_type == ItemTypeEnum::Podium ||
+           group == ItemGroup::Podium;
   }
   bool isDepot() const { return item_type == ItemTypeEnum::Depot; }
   bool isMailbox() const { return item_type == ItemTypeEnum::Mailbox; }
@@ -385,12 +393,22 @@ public:
     return hasFlag(ItemFlag::Rotatable) && rotateTo != 0;
   }
 
-  // Check if this item has logical elevation (decoupled from elevationPixels())
+  // Logical gameplay elevation (OTB/DAT HasElevation / CONST_PROP_HASHEIGHT)
   [[nodiscard]] bool hasElevation() const noexcept {
     return hasFlag(ItemFlag::HasElevation);
   }
+  // Visual pixel elevation from client .dat (decoupled from gameplay HasElevation)
   [[nodiscard]] uint16_t elevationPixels() const noexcept {
-    return hasFlag(ItemFlag::HasElevation) ? elevation : uint16_t{0};
+    return elevation;
+  }
+  // Visual hook orientation from client .dat (falls back to OTB hooks if DAT absent)
+  [[nodiscard]] bool visualHookSouth() const noexcept {
+    return hasFlag(ItemFlag::HasDatHooks) ? hasFlag(ItemFlag::DatHookSouth)
+                                          : hasFlag(ItemFlag::HookSouth);
+  }
+  [[nodiscard]] bool visualHookEast() const noexcept {
+    return hasFlag(ItemFlag::HasDatHooks) ? hasFlag(ItemFlag::DatHookEast)
+                                          : hasFlag(ItemFlag::HookEast);
   }
 
   // Get the first sprite ID for rendering
@@ -411,10 +429,7 @@ public:
   // Unified helpers to replace old boolean fields
   bool isBlocking() const { return hasFlag(ItemFlag::Unpassable); }
   bool isMoveable() const { return hasFlag(ItemFlag::Moveable); }
-  bool isPickupable() const {
-    return hasFlag(ItemFlag::Pickupable) ||
-           hasFlag(ItemFlag::AllowPickupable);
-  }
+  bool isPickupable() const { return hasFlag(ItemFlag::Pickupable); }
   bool isStackable() const { return hasFlag(ItemFlag::Stackable); }
   bool isOnBottom() const { return hasFlag(ItemFlag::AlwaysOnBottom); }
   bool isOnTop() const { return hasFlag(ItemFlag::OnTop); }

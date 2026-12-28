@@ -188,8 +188,11 @@ inline void testXmlOverridesApplyOnce() {
   requireCheck(resolved[0].slot_position == SlotPosition::Armor,
                "XML slot position override failed");
   requireCheck(resolved[0].rotateTo == 3000, "XML rotateTo override failed");
+  requireCheck(!resolved[0].isRotatable(),
+               "P1-05: XML rotateTo alone must not force ItemFlag::Rotatable");
+  resolved[0].flags = resolved[0].flags | ItemFlag::Rotatable;
   requireCheck(resolved[0].isRotatable(),
-               "XML rotation target should make item rotatable");
+               "Item with binary Rotatable flag and XML rotateTo must be rotatable");
   requireCheck(resolved[0].charges == 5, "XML charges override failed");
 }
 

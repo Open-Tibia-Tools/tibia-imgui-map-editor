@@ -102,6 +102,11 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
   ```
   Deduplication is automatic; record every potentially modified tile before mutating. Prefer `applyPlannedIntentWithHistory()` for autoborder edits.
 - **Brushes & Previews**: All 17 `BrushType` values are implemented (`Raw`, `Doodad`, `Ground`, `Wall`, `WallDecoration`, `Table`, `Carpet`, `Door`, `Creature`, `Spawn`, `House`, `HouseExit`, `Waypoint`, `Flag`, `OptionalBorder`, `Eraser`, `Placeholder`) and registered in `BrushRegistry` (including XML via `BrushXmlReader`). `PreviewService` holds at most one active `IPreviewProvider` per session (brush, paste, or drag), created via `BrushPreviewFactory`.
+- **Locked Editor Product Rules (never regress)**:
+  - **Explicit user paths never mix with bundled defaults**: when the user/profile specifies a custom path (`items.xml`, `items.otb`, `creatures.xml`, etc.), never load or overlay bundled `data/<ver>/` defaults (missing custom file = explicit error).
+  - **Spawn radius `>= 1` only**: never allow creating or setting `radius = -1` (unlimited) or `0` in UI/validators; normalize non-positive XML radii on load to the minimum covering finite radius `>= 1`.
+  - **Minimum spawn time = `10s` globally**: enforce `MIN_SPAWN_TIME = 10` and `min_spawn_time_sec = 10` across all server families.
+  - **Strict Canary/Crystal vs TFS split**: Canary/Crystal are Protobuf-only (`appearances.dat`, never `items.otb`), with `OTBM_TILE_ZONE (19)` + `*-zones.xml` and split `*-monster.xml` / `*-npc.xml` spawns; `OTBM_ATTR_ATTRIBUTE_MAP (128)` and `OtbmVersion::V6` are permanently unsupported. Mixed/dual Monster+NPC spawns on Canary/Crystal are flagged and auto-split into separate NPC spawns (`MixedSpawnExtractor`).
 
 ---
 

@@ -45,9 +45,9 @@ void testPurePlacementTable() {
   // ReplaceGround on Canary or TFS consecutive plain grounds).
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 101+364");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 357, 101, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 357+359");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect complex ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive ground replaces complex ground (P1-13)");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101, true) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary last-ground-wins on complex ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 357, 101, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect complex border ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 357, 101, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive ground replaces complex border ground (P1-13)");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, true, 101, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect invalid ground");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive plain ground replaces");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS ground after items dropped");
@@ -55,8 +55,8 @@ void testPurePlacementTable() {
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 0) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground never enters items_");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 231, 0, false, true, 231) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on ground");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, false, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on empty");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode void border empty");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode void border w/ items");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode standalone ground border placed as ground (P1-13)");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode standalone ground border w/ items placed as ground (P1-13)");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode sole equiv border");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode P2-06 first ground after item");
   require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, false, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode complex ground on empty");
@@ -139,17 +139,18 @@ void testGroundlessRailingsVoidAndHealing(const fs::path &dir,
           "P2-06 placement contract: non-ground inline 2001 + ground child 101 places 101 as ground, items=[2001]");
 
   const auto *tVoid = res.map->getTile(Position{103, 100, 7});
-  require(tVoid && !tVoid->hasGround() && tVoid->getItemCount() == 1 && tVoid->getItem(0)->getServerId() == 3140,
-          "Standalone void border 3140 must stay in items_");
+  require(tVoid && tVoid->hasGround() && tVoid->getGround()->getServerId() == 3140 &&
+              tVoid->getItemCount() == 0,
+          "P1-13: Standalone ground-typed border 3140 must be placed in ground_ (matching all 6 servers)");
 
   const auto *tHeal = res.map->getTile(Position{104, 100, 7});
   require(tHeal && tHeal->hasGround() && tHeal->getGround()->getServerId() == 364 && tHeal->getItemCount() == 0,
           "Legacy 101+364 must heal to ground=364, items=[]");
 
   const auto *tCpx = res.map->getTile(Position{105, 100, 7});
-  require(tCpx && tCpx->hasGround() && tCpx->getGround()->getServerId() == 101 &&
-              tCpx->getGround()->getActionId() == 123 && tCpx->getItemCount() == 0,
-          "P1-04: Complex ground must be protected and duplicate ground 364 dropped (never in items_)");
+  require(tCpx && tCpx->hasGround() && tCpx->getGround()->getServerId() == 364 &&
+              tCpx->getItemCount() == 0,
+          "P1-13: Consecutive 2nd ground replaces complex ground on plain TFS tile (matching all 4 TFS servers)");
 
   const auto *tInv = res.map->getTile(Position{106, 100, 7});
   require(tInv && tInv->hasGround() && tInv->getGround()->isInvalidOtbmItem() &&
@@ -506,9 +507,9 @@ void testOtbmLoadTopOrderSortAndGroundChildSafety(const fs::path &dir) {
           "P2-06: OTBM load must place ground child 101 in ground_ even after inline 2001");
 
   const auto *t4 = res.map->getTile(Position{54, 50, 7});
-  require(t4 && !t4->hasGround() && t4->getItemCount() == 1 &&
-              t4->getItem(0)->getServerId() == 3140,
-          "OTBM load must keep standalone void border 3140 in items_");
+  require(t4 && t4->hasGround() && t4->getGround()->getServerId() == 3140 &&
+              t4->getItemCount() == 0,
+          "P1-13: OTBM load must place standalone ground-typed border 3140 in ground_");
 }
 
 } // namespace

@@ -3,7 +3,6 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "IO/Otbm/OtbmAttributeMapCodec.h"
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include <algorithm>
 #include <cstdint>
@@ -45,6 +44,11 @@ void writeNativeChargesAttr(NodeFileWriteHandle &writer, const Item &item,
                             OtbmVersion version, bool is_stackable,
                             bool is_splash, bool is_fluid,
                             ConversionContext &ctx) {
+  // Stackable items (including stackable runes) serialize count via
+  // OTBM_ATTR_COUNT only; emitting ATTR_CHARGES overwrites stack count on servers.
+  if (is_stackable) {
+    return;
+  }
   const EffectiveFormatRules &rules = ctx.rules;
   const bool allow_u16_charges =
       rules.supports_charges_u16 && rules.allowsItemAttr(ItemAttrMask::Charges);
@@ -52,19 +56,16 @@ void writeNativeChargesAttr(NodeFileWriteHandle &writer, const Item &item,
       rules.allowsItemAttr(ItemAttrMask::RuneCharges);
   const bool allow_count = rules.allowsItemAttr(ItemAttrMask::Count);
 
-  if (const auto chg = OtbmItemAttrCodec::resolvePreservedInt32(
-          item, "charges", item.getCharges(), 0xFFFF)) {
-    if (*chg > 0 && *chg <= 0xFFFF) {
-      if (allow_u16_charges) {
-        writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Charges));
-        writer.writeU16(static_cast<uint16_t>(*chg));
-      } else if (*chg <= 0xFF && allow_u8_rune_charges) {
-        writer.writeU8(static_cast<uint8_t>(OtbmAttribute::RuneCharges));
-        writer.writeU8(static_cast<uint8_t>(*chg));
-      } else {
-        ctx.omitted_legacy_charges++;
-        ctx.diagnostics.omitted_incompatible_item_attrs++;
-      }
+  if (const uint16_t chg = item.getCharges(); chg > 0u) {
+    if (allow_u16_charges) {
+      writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Charges));
+      writer.writeU16(chg);
+    } else if (chg <= 0xFFu && allow_u8_rune_charges) {
+      writer.writeU8(static_cast<uint8_t>(OtbmAttribute::RuneCharges));
+      writer.writeU8(static_cast<uint8_t>(chg));
+    } else {
+      ctx.omitted_legacy_charges++;
+      ctx.diagnostics.omitted_incompatible_item_attrs++;
     }
     return;
   }
@@ -169,10 +170,6 @@ void writeSpecificItemAttrs(NodeFileWriteHandle &writer, const Item &item,
     if (rules.podium_encoding == PodiumWireEncoding::OtbmAttr40 &&
         rules.allowsItemAttr(ItemAttrMask::PodiumOutfit)) {
       OtbmItemAttrCodec::writePodiumOutfitAttr40(writer, item);
-    } else if (rules.podium_encoding ==
-                   PodiumWireEncoding::CanaryAttributeMap128 &&
-               rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-      // Projected into AttributeMap (128).
     } else {
       ctx.diagnostics.omitted_incompatible_item_attrs++;
     }
@@ -180,8 +177,7 @@ void writeSpecificItemAttrs(NodeFileWriteHandle &writer, const Item &item,
 }
 
 void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
-                         uint32_t effective_server_id, OtbmVersion version,
-                         ConversionContext &ctx) {
+                         OtbmVersion version, ConversionContext &ctx) {
   const EffectiveFormatRules &rules = ctx.rules;
   const auto *item_type = item.getType();
   if (!item_type && ctx.client_data) {
@@ -226,32 +222,21 @@ void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
     }
   }
 
-  if (rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-    OtbmAttributeMapCodec::writeAttributeMapIfNonEmpty(writer, item,
-                                                       effective_server_id, ctx);
-  } else {
-    OtbmAttributeMapCodec::countOmittedGenericAttrs(item, ctx);
-  }
-
   writeNativeChargesAttr(writer, item, version, is_stackable, is_splash,
                          is_fluid, ctx);
 
-  if (const auto aid = OtbmItemAttrCodec::resolvePreservedInt32(
-          item, "aid", item.getActionId(), 0xFFFF);
-      aid && *aid > 0 && *aid <= 0xFFFF) {
+  if (const uint16_t aid = item.getActionId(); aid > 0u) {
     if (rules.allowsItemAttr(ItemAttrMask::ActionId)) {
       writer.writeU8(static_cast<uint8_t>(OtbmAttribute::ActionId));
-      writer.writeU16(static_cast<uint16_t>(*aid));
+      writer.writeU16(aid);
     } else {
       ctx.diagnostics.omitted_incompatible_item_attrs++;
     }
   }
-  if (const auto uid = OtbmItemAttrCodec::resolvePreservedInt32(
-          item, "uid", item.getUniqueId(), 0xFFFF);
-      uid && *uid > 0 && *uid <= 0xFFFF) {
+  if (const uint16_t uid = item.getUniqueId(); uid > 0u) {
     if (rules.allowsItemAttr(ItemAttrMask::UniqueId)) {
       writer.writeU8(static_cast<uint8_t>(OtbmAttribute::UniqueId));
-      writer.writeU16(static_cast<uint16_t>(*uid));
+      writer.writeU16(uid);
     } else {
       ctx.diagnostics.omitted_incompatible_item_attrs++;
     }
@@ -267,10 +252,7 @@ void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
   }
 
   if (!item.getDescription().empty()) {
-    if (rules.encode_desc_in_attribute_map &&
-        rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-      // Encoded as "desc" inside AttributeMap (128).
-    } else if (rules.allowsItemAttr(ItemAttrMask::Desc)) {
+    if (rules.allowsItemAttr(ItemAttrMask::Desc)) {
       writeNativeStringAttr(writer, OtbmAttribute::Desc, item.getDescription(),
                             item.getServerId(), "description", ctx);
     } else {
@@ -278,15 +260,10 @@ void writeItemAttributes(NodeFileWriteHandle &writer, const Item &item,
     }
   }
 
-  if (const auto tier = OtbmItemAttrCodec::resolvePreservedInt32(
-          item, "tier", item.getTier(), 0xFF);
-      tier && *tier > 0) {
-    if (rules.encode_tier_in_attribute_map &&
-        rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
-      // Encoded as "tier" inside AttributeMap (128).
-    } else if (*tier <= 0xFF && rules.allowsItemAttr(ItemAttrMask::Tier)) {
+  if (const uint8_t tier = item.getTier(); tier > 0u) {
+    if (rules.allowsItemAttr(ItemAttrMask::Tier)) {
       writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Tier));
-      writer.writeU8(static_cast<uint8_t>(*tier));
+      writer.writeU8(tier);
     } else {
       ctx.diagnostics.omitted_incompatible_item_attrs++;
     }
@@ -352,13 +329,10 @@ bool writeItem(NodeFileWriteHandle &writer, const Item *item,
   }
 
   const uint32_t id_to_write = convertItemId(item->getServerId(), ctx);
-  if (id_to_write > 0xFFFFu &&
-      !ctx.rules.allowsItemAttr(ItemAttrMask::AttributeMap)) {
+  if (id_to_write > 0xFFFFu) {
     ctx.diagnostics.omitted_incompatible_item_attrs++;
-    if (++ctx.non_attrmap_ext_ids == 1) {
-      spdlog::warn(
-          "OTBM item ID {} exceeds 65535 on target without AttributeMap (128) support (writing 0)",
-          id_to_write);
+    if (++ctx.overflow_item_ids == 1) {
+      spdlog::warn("OTBM item ID {} exceeds 65535 (writing 0)", id_to_write);
     }
   }
 
@@ -366,7 +340,7 @@ bool writeItem(NodeFileWriteHandle &writer, const Item *item,
   writer.writeU16(id_to_write > 0xFFFFu ? 0u
                                         : static_cast<uint16_t>(id_to_write));
 
-  writeItemAttributes(writer, *item, id_to_write, version, ctx);
+  writeItemAttributes(writer, *item, version, ctx);
 
   const auto &container_items = item->getContainerItems();
   if (!container_items.empty()) {

@@ -79,6 +79,10 @@ public:
   // Built-in brush accessors
   [[nodiscard]] SpawnBrush *spawn() noexcept { return &spawnBrush_; }
   [[nodiscard]] const SpawnBrush *spawn() const noexcept { return &spawnBrush_; }
+  [[nodiscard]] SpawnBrush *npcSpawn() noexcept { return &npcSpawnBrush_; }
+  [[nodiscard]] const SpawnBrush *npcSpawn() const noexcept {
+    return &npcSpawnBrush_;
+  }
   [[nodiscard]] FlagBrush *pz() noexcept { return &pzBrush_; }
   [[nodiscard]] FlagBrush *noPvp() noexcept { return &noPvpBrush_; }
   [[nodiscard]] FlagBrush *noLogout() noexcept { return &noLogoutBrush_; }
@@ -135,6 +139,7 @@ private:
     using Ptr =
         std::conditional_t<std::is_const_v<Self>, const IBrush *, IBrush *>;
     for (Ptr brush : {static_cast<Ptr>(&self.spawnBrush_),
+                      static_cast<Ptr>(&self.npcSpawnBrush_),
                       static_cast<Ptr>(&self.pzBrush_),
                       static_cast<Ptr>(&self.noPvpBrush_),
                       static_cast<Ptr>(&self.noLogoutBrush_),
@@ -163,7 +168,8 @@ private:
   void forEachBuiltin(auto &&fn) { forEachBuiltinImpl(*this, fn); }
   void forEachBuiltin(auto &&fn) const { forEachBuiltinImpl(*this, fn); }
 
-  SpawnBrush spawnBrush_;
+  SpawnBrush spawnBrush_{Domain::SpawnKind::Monster};
+  SpawnBrush npcSpawnBrush_{Domain::SpawnKind::Npc};
   FlagBrush pzBrush_{Domain::TileFlag::ProtectionZone, "PZ"};
   FlagBrush noPvpBrush_{Domain::TileFlag::NoPvp, "NoPvP"};
   FlagBrush noLogoutBrush_{Domain::TileFlag::NoLogout, "NoLogout"};

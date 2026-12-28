@@ -107,9 +107,9 @@ computeTileElevationPx(const Domain::Tile &tile,
 
   if (const Domain::Item *ground = tile.getGround()) {
     if (const Domain::ItemType *type = resolveType(ground);
-        type && type->hasElevation()) {
+        type && type->elevationPixels() > 0u) {
       elev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
-                      elev + static_cast<float>(type->elevation));
+                      elev + static_cast<float>(type->elevationPixels()));
     }
   }
   for (const auto &item : tile.getItems()) {
@@ -117,9 +117,9 @@ computeTileElevationPx(const Domain::Tile &tile,
       continue;
     }
     if (const Domain::ItemType *type = resolveType(item.get());
-        type && !type->isOnTop() && type->hasElevation()) {
+        type && !type->isOnTop() && type->elevationPixels() > 0u) {
       elev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
-                      elev + static_cast<float>(type->elevation));
+                      elev + static_cast<float>(type->elevationPixels()));
     }
   }
   return elev;

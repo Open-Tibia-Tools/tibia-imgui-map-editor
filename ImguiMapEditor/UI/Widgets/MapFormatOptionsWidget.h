@@ -29,11 +29,10 @@ struct MapFormatOptionsContext {
   const ZonePanelRegistry *zone_registry = nullptr;
   bool disabled = false;
   // Locks only spawn_mode & zone_system_id when multi-tab workspace
-  // intent is active (never locks compress_gzip or use_attribute_map).
+  // intent is active (never locks compress_gzip).
   bool lock_workspace_intent = false;
   bool show_zones = true;
   bool show_compression = true;
-  bool show_attribute_map = true;
   bool show_reset_button = true;
   const char *id_scope = "MapFormatOptions";
 };
@@ -44,7 +43,6 @@ struct MapFormatSummaryContext {
   uint32_t items_major = 0;
   uint32_t items_minor = 0;
   bool include_items_version = true;
-  bool include_attr_map = true;
   bool include_zones = true;
   bool include_compression = true;
 };
@@ -90,7 +88,7 @@ public:
 
   // Formats the 1-line ASCII-safe summary bar, e.g.:
   //   "TFS (10.98) | OTBM v3 | Items 3.57 | Unified Spawns | No Zones | Uncompressed"
-  //   "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | AttrMap 128 | Uncompressed"
+  //   "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | GZIP"
   [[nodiscard]] static std::string
   formatSummaryLine(const Domain::MapFormatProfile &profile,
                     uint32_t client_version_number, uint32_t items_major,

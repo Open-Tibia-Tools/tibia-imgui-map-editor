@@ -13,7 +13,8 @@ class ItemXmlOverrideApplier {
 public:
   ItemXmlOverrideApplier() = delete;
 
-  static void apply(Domain::ItemType &item, const IO::XmlItemFragment &xml);
+  static void apply(Domain::ItemType &item, const IO::XmlItemFragment &xml,
+                    bool allow_pickupable_aliases_pickupable = false);
 };
 
 } // namespace MapEditor::Services

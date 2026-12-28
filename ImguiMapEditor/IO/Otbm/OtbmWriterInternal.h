@@ -32,10 +32,9 @@ struct ConversionContext {
     size_t items_skipped = 0;
 
     // Aggregated warning counters (emitted as single summary warnings per category)
-    size_t non_attrmap_ext_ids = 0;
+    size_t overflow_item_ids = 0;
     size_t v1_zone_tiles = 0;
     size_t truncated_zone_tiles = 0;
-    size_t truncated_attr_maps = 0;
     size_t container_depth_exceeded = 0;
     size_t skipped_out_of_range_tiles = 0;
     size_t skipped_out_of_range_teleports = 0;
@@ -45,7 +44,6 @@ struct ConversionContext {
     size_t oversized_item_strings = 0;
     size_t server_limit_item_strings = 0;
     size_t clamped_u8_subtypes = 0;
-    size_t invalid_generic_attrs = 0;
     size_t omitted_legacy_charges = 0;
 
     // Reusable scratch buffer to avoid per-item heap allocations

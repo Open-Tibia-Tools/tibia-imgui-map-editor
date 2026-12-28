@@ -1,6 +1,7 @@
 #include "Services/Properties/PropertyValidator.h"
 
 #include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/House.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
@@ -203,12 +204,32 @@ ValidationResult validateItemEdit(const Domain::ChunkedMap &map,
     }
   }
 
-  // Writable / readable text length validation
+  // Writable / readable text length & target-server byte safety validation
   if (caps.shows_text_section) {
-    if (edit.text.size() > kMaxOtbmTextLength) {
+    const auto &ver = map.getVersion();
+    const Domain::EffectiveFormatRules fmt_rules = Domain::resolveFormatRules(
+        map.getFormatProfile(), nullptr, ver.items_major_version,
+        ver.items_minor_version);
+    const size_t server_limit =
+        (fmt_rules.max_string_bytes < 0xFFFFu)
+            ? static_cast<size_t>(fmt_rules.max_string_bytes)
+            : (kMaxOtbmTextLength + 1u);
+    if (edit.text.size() >= server_limit ||
+        edit.text.size() > kMaxOtbmTextLength) {
       addError(result, "text", "Text Too Long",
-               std::format("Text exceeds maximum OTBM length ({} bytes).",
-                           kMaxOtbmTextLength));
+               std::format("Text exceeds maximum length ({} bytes) for {}.",
+                           std::min(kMaxOtbmTextLength, server_limit - 1u),
+                           Domain::serverFamilyDisplayName(
+                               fmt_rules.server_family)));
+    } else if (fmt_rules.warns_on_non_utf8_0xfd &&
+               std::any_of(edit.text.begin(), edit.text.end(), [](char c) {
+                 return static_cast<uint8_t>(c) >= 0xFDu;
+               })) {
+      addError(result, "text", "Unsupported Raw Bytes",
+               std::format("Text contains raw 0xFD..0xFF bytes which desync {} "
+                           "OTBM string loading.",
+                           Domain::serverFamilyDisplayName(
+                               fmt_rules.server_family)));
     } else if ((caps.can_read_text || caps.can_write_text) &&
                caps.max_text_len > 0u && edit.text.size() > caps.max_text_len) {
       addWarning(result,
@@ -278,6 +299,12 @@ ValidationResult validateCreatureEdit(const CreaturePropertyEdit &edit) {
     addError(result, "direction", "Invalid Direction",
              "Direction must be between 0 and 3.");
   }
+  if (edit.weight.has_value() &&
+      *edit.weight > static_cast<uint32_t>(Config::Spawn::MAX_CREATURE_WEIGHT)) {
+    addError(result, "weight", "Invalid Weight",
+             std::format("Monster spawn weight must be between 0 and {}.",
+                         Config::Spawn::MAX_CREATURE_WEIGHT));
+  }
   return result;
 }
 
@@ -291,11 +318,14 @@ ValidationResult validateSpawnEdit(const SpawnPropertyEdit &edit,
              std::format("Spawn radius must be between {} and {}.",
                          Config::Spawn::MIN_RADIUS, effective_max));
   }
-  if (edit.npc_radius.has_value() &&
-      (*edit.npc_radius < 0 || *edit.npc_radius > effective_max)) {
-    addError(result, "npc_radius", "Invalid NPC Radius",
-             std::format("NPC spawn radius must be between 0 and {}.",
-                         effective_max));
+  if (edit.npc_radius.has_value()) {
+    const int32_t min_npc_r =
+        edit.separate_npc_radius ? Config::Spawn::MIN_RADIUS : 0;
+    if (*edit.npc_radius < min_npc_r || *edit.npc_radius > effective_max) {
+      addError(result, "npc_radius", "Invalid NPC Radius",
+               std::format("NPC spawn radius must be between {} and {}.",
+                           min_npc_r, effective_max));
+    }
   }
   for (size_t i = 0; i < edit.creature_edits.size(); ++i) {
     const auto &entry = edit.creature_edits[i];

@@ -1,13 +1,11 @@
 #include "BuiltinBrushSet.h"
 
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/CreatureBrush.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
 #include "Domain/MapBrushSessionState.h"
-#include "Domain/SpawnQueries.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 
 namespace MapEditor::Brushes {
@@ -73,6 +71,7 @@ void BuiltinBrushSet::bindRegistry(BrushRegistry *previousRegistry,
 void BuiltinBrushSet::setBrushSettingsService(
     Services::BrushSettingsService *service) {
   spawnBrush_.setSettingsService(service);
+  npcSpawnBrush_.setSettingsService(service);
   eraserBrush_.setSettingsService(service);
 }
 
@@ -315,18 +314,6 @@ void BuiltinBrushSet::recordSpecialBrushHistoryBefore(
   }
   case BrushType::Zone:
     history.recordZonePositionBefore(&map, pos);
-    break;
-  case BrushType::Creature:
-    if (!eraseMode) {
-      const auto *cb = static_cast<const CreatureBrush *>(brush);
-      Domain::forEachCoveringSpawn(
-          map, pos, Config::Spawn::MAX_RADIUS, cb->isNpc(),
-          [&](const Domain::Tile *spawnTile, const Domain::Spawn *) {
-            if (spawnTile && spawnTile->getPosition() != pos) {
-              history.recordTileBefore(spawnTile->getPosition(), spawnTile);
-            }
-          });
-    }
     break;
   default:
     break;

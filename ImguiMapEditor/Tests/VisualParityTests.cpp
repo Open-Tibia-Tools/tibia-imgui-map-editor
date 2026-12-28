@@ -4,6 +4,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Application/Selection/TilePartCollector.h"
+#include "Presentation/Overlays/PreviewMultiCellLayout.h"
 #include "Rendering/Passes/IngamePreviewTileStack.h"
 #include "Rendering/Tile/PodiumRenderer.h"
 #include "Rendering/Tile/TileHookUtils.h"
@@ -63,11 +64,11 @@ void testCanary12PatternFluidSlots() {
   require(serverFluidToSpritePatternForSlots(Seq::kChocolate, 8u, FluidMapping::Canary) == 3u,
           "Canary 8-slot Chocolate -> 3");
 
-  // TFS LIQUID_INK (8) uses slot 8 on 4x3 sheets, slot 0 on 4x2 sheets
-  require(serverFluidToSpritePatternForSlots(Domain::LIQUID_INK, 12u, FluidMapping::Tfs) == 8u,
-          "TFS 12-slot Ink (8) -> 8");
+  // P1-11: TFS has no Ink fluid (fluidMap[8 & 7] == CLIENTFLUID_EMPTY == 0)
+  require(serverFluidToSpritePatternForSlots(Domain::LIQUID_INK, 12u, FluidMapping::Tfs) == 0u,
+          "P1-11: TFS 12-slot fluid 8 must map to 0 (empty)");
   require(serverFluidToSpritePatternForSlots(Domain::LIQUID_INK, 8u, FluidMapping::Tfs) == 0u,
-          "TFS 8-slot Ink (8) -> 0");
+          "TFS 8-slot fluid 8 -> 0");
 
   // SRV stays strictly in 0..7 even on 12-slot sheets
   require(serverFluidToSpritePatternForSlots(Seq::kWine, 12u, FluidMapping::Srv) == 7u &&
@@ -77,64 +78,14 @@ void testCanary12PatternFluidSlots() {
   std::cout << "[PASS] 12-pattern Canary/Crystal fluid slot mapping (P0-07)\n";
 }
 
-void testPodiumLookTypeExAndDefaults() {
+void testPodiumDirectionDefaults() {
   using Rendering::PodiumRenderer;
-
-  Services::ClientDataService cd;
-  Domain::ItemType head_raw{};
-  head_raw.server_id = 35105;
-  head_raw.client_id = 35105;
-  head_raw.sprite_ids = {101};
-
-  Domain::ItemType head_remapped{};
-  head_remapped.server_id = 39003;
-  head_remapped.client_id = 39003;
-  head_remapped.sprite_ids = {102};
-
-  Domain::ItemType trophy{};
-  trophy.server_id = 2160;
-  trophy.client_id = 2160;
-  trophy.sprite_ids = {103};
-
-  cd.getItemTypes() = {head_raw, head_remapped, trophy};
-  cd.rebuildItemIndexes();
 
   Domain::RenderParityFlags canary_flags{};
   canary_flags.default_podium_direction = 2u; // South
-  canary_flags.remap_tantugly_podium_ex = true;
 
   Domain::RenderParityFlags tfs_flags{};
   tfs_flags.default_podium_direction = 0u; // North
-  tfs_flags.remap_tantugly_podium_ex = false;
-
-  // look_type == 0 && look_type_ex == 35105 -> remaps to 39003 on Canary, stays 35105 on TFS
-  Domain::PodiumData pod{};
-  pod.show_outfit = true;
-  pod.look_type = 0u;
-  pod.look_type_ex = 35105u;
-  require(PodiumRenderer::resolveEffectiveLookTypeEx(pod, canary_flags) == 39003u,
-          "Canary Tantugly podium remap 35105 -> 39003 failed");
-  require(PodiumRenderer::resolveEffectiveLookTypeEx(pod, tfs_flags) == 35105u,
-          "TFS podium must not remap 35105");
-  const auto *resolved_canary =
-      PodiumRenderer::resolveDisplayItemType(pod, &cd, canary_flags);
-  const auto *resolved_tfs =
-      PodiumRenderer::resolveDisplayItemType(pod, &cd, tfs_flags);
-  require(resolved_canary && resolved_canary->server_id == 39003u,
-          "Canary resolveDisplayItemType must resolve 39003");
-  require(resolved_tfs && resolved_tfs->server_id == 35105u,
-          "TFS resolveDisplayItemType must resolve 35105");
-
-  // look_type != 0 takes priority over look_type_ex
-  pod.look_type = 128u;
-  require(PodiumRenderer::resolveEffectiveLookTypeEx(pod, canary_flags) == 0u,
-          "Non-zero look_type must suppress look_type_ex");
-
-  // show_outfit == false suppresses look_type_ex
-  pod.look_type = 0u;
-  pod.show_outfit = false;
-  require(PodiumRenderer::resolveEffectiveLookTypeEx(pod, canary_flags) == 0u,
-          "show_outfit=false must suppress look_type_ex");
 
   // Direction resolution: explicit 0..3 preserved, unset (>3) falls back to default_podium_direction
   Domain::PodiumData dir_pod{};
@@ -147,58 +98,7 @@ void testPodiumLookTypeExAndDefaults() {
   require(PodiumRenderer::resolveEffectiveDirection(dir_pod, tfs_flags) == 0u,
           "Unset direction must default to North (0) on TFS");
 
-  // Strict ID-space lookup: OTB/SRV must NEVER fall back across server->client
-  // ID spaces on collision, and Canary/Protobuf resolves strictly by client ID.
-  Services::ClientDataService collision_cd;
-  Domain::ItemType coin_otb{};
-  coin_otb.server_id = 2160;
-  coin_otb.client_id = 3043;
-  coin_otb.sprite_ids = {201};
-
-  Domain::ItemType shield_otb{};
-  shield_otb.server_id = 3044;
-  shield_otb.client_id = 2160;
-  shield_otb.sprite_ids = {202};
-
-  collision_cd.getItemTypes() = {coin_otb, shield_otb};
-  collision_cd.rebuildItemIndexes();
-
-  Domain::PodiumData col_pod{};
-  col_pod.show_outfit = true;
-  col_pod.look_type = 0u;
-
-  // TFS/OTB: 3043 only exists as coin_otb.client_id -> must return nullptr!
-  col_pod.look_type_ex = 3043u;
-  require(PodiumRenderer::resolveDisplayItemType(col_pod, &collision_cd,
-                                                 tfs_flags) == nullptr,
-          "OTB podium LookTypeEx must not cross-fallback to client_id 3043");
-  // TFS/OTB: 2160 resolves strictly to server_id 2160 (coin_otb), not client_id 2160
-  col_pod.look_type_ex = 2160u;
-  const auto *otb_hit = PodiumRenderer::resolveDisplayItemType(
-      col_pod, &collision_cd, tfs_flags);
-  require(otb_hit && otb_hit->server_id == 2160u && otb_hit->client_id == 3043u,
-          "OTB podium LookTypeEx=2160 must resolve strictly by server_id");
-
-  // Canary: LookTypeEx is client appearance ID -> 3043 resolves coin_otb,
-  // 2160 resolves shield_otb, and server-only 3044 returns nullptr!
-  col_pod.look_type_ex = 3043u;
-  const auto *can_3043 = PodiumRenderer::resolveDisplayItemType(
-      col_pod, &collision_cd, canary_flags);
-  require(can_3043 && can_3043->server_id == 2160u &&
-              can_3043->client_id == 3043u,
-          "Canary podium LookTypeEx=3043 must resolve strictly by client_id");
-  col_pod.look_type_ex = 2160u;
-  const auto *can_2160 = PodiumRenderer::resolveDisplayItemType(
-      col_pod, &collision_cd, canary_flags);
-  require(can_2160 && can_2160->server_id == 3044u &&
-              can_2160->client_id == 2160u,
-          "Canary podium LookTypeEx=2160 must resolve strictly by client_id");
-  col_pod.look_type_ex = 3044u;
-  require(PodiumRenderer::resolveDisplayItemType(col_pod, &collision_cd,
-                                                 canary_flags) == nullptr,
-          "Canary podium LookTypeEx must not cross-fallback to server_id 3044");
-
-  std::cout << "[PASS] PodiumRenderer look_type_ex, strict ID lookup, Tantugly remap & direction defaults\n";
+  std::cout << "[PASS] PodiumRenderer direction defaults\n";
 }
 
 void testResolvedTileHooksDatOnly() {
@@ -419,15 +319,101 @@ void testMixedSizeSpriteOcclusionScan() {
   std::cout << "[PASS] Mixed-size sprite_ids occlusion scan (P2-02)\n";
 }
 
+void testVisualElevationAndVisualHooks() {
+  // P1-11: DAT visual elevation (elevation=8, !HasElevation) shifts preview stack elevation;
+  // OTB HasElevation with 0px elevation produces 0 visual shift.
+  Domain::ItemType ground_t{};
+  ground_t.server_id = 100; ground_t.client_id = 100;
+  ground_t.group = Domain::ItemGroup::Ground; ground_t.sprite_ids = {1};
+
+  Domain::ItemType datElev{};
+  datElev.server_id = 700; datElev.client_id = 700;
+  datElev.elevation = 8u; datElev.sprite_ids = {2};
+  datElev.flags = Domain::ItemFlag::AlwaysOnBottom; // !hasElevation()
+  datElev.always_on_top_order = 1;
+  require(!datElev.hasElevation() && datElev.elevationPixels() == 8u,
+          "P1-11: DAT visual elevation must return elevationPixels()==8 without HasElevation");
+
+  Domain::ItemType zeroPxElev{};
+  zeroPxElev.server_id = 701; zeroPxElev.client_id = 701;
+  zeroPxElev.elevation = 0u; zeroPxElev.sprite_ids = {3};
+  zeroPxElev.flags = Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::HasElevation;
+  zeroPxElev.always_on_top_order = 1;
+  require(zeroPxElev.hasElevation() && zeroPxElev.elevationPixels() == 0u,
+          "P1-11: HasElevation with 0px elevation must yield elevationPixels()==0");
+
+  auto always_flat = [](const Domain::ItemType *) { return true; };
+  auto never_multi = [](const Domain::ItemType *) { return false; };
+  Domain::RenderParityFlags tfs{};
+  {
+    Domain::Tile t({10, 10, 7});
+    t.emplaceGround(100, &ground_t);
+    auto it = std::make_unique<Domain::Item>(700);
+    it->setType(&datElev);
+    t.addItemDirect(std::move(it));
+    std::vector<Rendering::ItemRenderer::RenderItem> bot, com, top;
+    const auto out = Rendering::collectPreviewTileStack(
+        t, nullptr, nullptr, tfs, false, false, always_flat, never_multi, bot, com, top);
+    require(out.elevation == 8.0f,
+            "P1-11: collectPreviewTileStack must accumulate elevationPixels()=8 without HasElevation");
+  }
+  {
+    Domain::Tile t({11, 10, 7});
+    t.emplaceGround(100, &ground_t);
+    auto it = std::make_unique<Domain::Item>(701);
+    it->setType(&zeroPxElev);
+    t.addItemDirect(std::move(it));
+    std::vector<Rendering::ItemRenderer::RenderItem> bot, com, top;
+    const auto out = Rendering::collectPreviewTileStack(
+        t, nullptr, nullptr, tfs, false, false, always_flat, never_multi, bot, com, top);
+    require(out.elevation == 0.0f,
+            "P1-11: collectPreviewTileStack must yield 0 elevation when elevationPixels()==0");
+  }
+
+  // P2-02: Tile::hasHookSouth/East & PreviewMultiCellLayout use visualHookSouth/East (DAT)
+  // even when gameplay HookSouth/HookEast flags are absent (TFS OTB+DAT).
+  Domain::ItemType datHookWall{};
+  datHookWall.server_id = 710;
+  datHookWall.client_id = 710;
+  datHookWall.flags = Domain::ItemFlag::HasDatHooks |
+                      Domain::ItemFlag::DatHookSouth |
+                      Domain::ItemFlag::DatHookEast; // gameplay HookSouth/East remain false
+
+  Domain::Tile hookTile({10, 10, 7});
+  auto wallItem = std::make_unique<Domain::Item>(710);
+  wallItem->setType(&datHookWall);
+  hookTile.addItemDirect(std::move(wallItem));
+  require(hookTile.hasHookSouth() && hookTile.hasHookEast(),
+          "P2-02: Tile::hasHookSouth/East must respect DAT visualHookSouth/East");
+
+  Domain::ItemType hangable{};
+  hangable.server_id = 711;
+  hangable.client_id = 711;
+  hangable.flags = Domain::ItemFlag::IsHangable |
+                   Domain::ItemFlag::HasDatHooks |
+                   Domain::ItemFlag::DatHookSouth;
+  hangable.pattern_x = 3;
+  Services::Preview::PreviewItemData prevData{};
+  prevData.itemId = 711;
+  const auto layout = Presentation::resolvePreviewItemPatternLayout(
+      prevData, hangable, {10, 10, 7}, nullptr, nullptr, nullptr, false, false,
+      false, true);
+  require(layout.patternOffset == 1u,
+          "P2-02: PreviewMultiCellLayout must select South hook pattern (1) from visualHookSouth()");
+
+  std::cout << "[PASS] Visual elevationPixels() and visualHook* parity (P1-11, P2-02)\n";
+}
+
 } // namespace
 
 int main() {
   try {
     testCanary12PatternFluidSlots();
-    testPodiumLookTypeExAndDefaults();
+    testPodiumDirectionDefaults();
     testResolvedTileHooksDatOnly();
     testIngamePreviewStackCapAndQuirks();
     testMixedSizeSpriteOcclusionScan();
+    testVisualElevationAndVisualHooks();
     std::cout << "ALL VisualParityTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

@@ -74,8 +74,12 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       if (item_count > 0) {
         const auto &items = tile.getItems();
         const auto *topmost = items.back().get();
-        if (topmost && topmost->getType()) {
-          topmost_is_border = topmost->getType()->isBorder();
+        const Domain::ItemType *top_type = topmost ? topmost->getType() : nullptr;
+        if (!top_type && topmost && client_data_) {
+          top_type = client_data_->getItemTypeByServerId(topmost->getServerId());
+        }
+        if (top_type) {
+          topmost_is_border = top_type->isBorder();
         }
       }
 
@@ -254,21 +258,20 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // creatures that can be overlapped by SE tile items (drawn later). Deferring
   // per-floor would cause ALL creatures to appear on top of ALL items!
   if (tile.hasCreature() && view_settings_ && view_settings_->show_creatures) {
-    const Domain::Creature *creature = tile.getCreature();
-    if (creature) {
-      const uint8_t direction = static_cast<uint8_t>(creature->direction);
-      const bool animate_creatures =
-          !is_lod_active_ && view_settings_ &&
-          view_settings_->animate_creatures &&
-          current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+    const bool animate_creatures =
+        !is_lod_active_ && view_settings_ &&
+        view_settings_->animate_creatures &&
+        current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
-      // IMMEDIATE per-tile rendering (not deferred!)
+    // IMMEDIATE per-tile rendering (not deferred!) for both Monster and NPC slots
+    tile.forEachCreature([&](const Domain::Creature &creature) {
+      const uint8_t direction = static_cast<uint8_t>(creature.direction);
       creature_renderer_.queue(
-          creature, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+          &creature, screen_x, screen_y, size, tile_x, tile_y, tile_z,
           anim_ticks, ground_color, item_alpha, direction, animate_creatures,
           accumulated_elevation, missing_sprites,
           is_tile_in_selection_bounds ? selection_provider_ : nullptr);
-    }
+    });
   }
 
   // ONTOP ITEM RENDERING - Per-tile immediate (OTClient parity: Tile::drawTop)

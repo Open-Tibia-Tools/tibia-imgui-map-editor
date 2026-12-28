@@ -72,6 +72,17 @@ resolveRotateTargetId(const Domain::ItemDefinitionStore *store,
   return {begin, end};
 }
 
+void repositionStackedItemIfTierChanged(Domain::Tile &tile,
+                                        const Domain::Item *item) {
+  const auto &stacked = tile.getItems();
+  for (size_t i = 0; i < stacked.size(); ++i) {
+    if (stacked[i].get() == item) {
+      (void)tile.repositionItemIfTierChanged(i);
+      break;
+    }
+  }
+}
+
 void clearConflictingPvpBrushIds(Domain::Tile &tile, Domain::TileFlag flag) {
   const Domain::TileFlag kept =
       Domain::resolveExclusivePvpFlag(flag & Domain::kExclusivePvpZoneFlags);
@@ -134,9 +145,19 @@ PropertyTarget computeSurvivingTargetAfterDelete(
     if (!skip_gnd && tile->getGround()) {
       return makeItem(tile->getGround());
     }
-    if (!skip_cr && tile->getCreature()) {
-      return {PropertyTargetKind::Creature, pos,
-              tile->getCreature()->getInstanceId(), {}};
+    if (!skip_cr && tile->hasCreature()) {
+      const Domain::Creature *fallback_cr = nullptr;
+      tile->forEachCreature([&](const Domain::Creature &cr) {
+        if (!fallback_cr &&
+            (deleted.kind != PropertyTargetKind::Creature ||
+             cr.getInstanceId() != deleted.instance_id)) {
+          fallback_cr = &cr;
+        }
+      });
+      if (fallback_cr) {
+        return {PropertyTargetKind::Creature, pos,
+                fallback_cr->getInstanceId(), {}};
+      }
     }
     if (!skip_sp && tile->getSpawn()) {
       return {PropertyTargetKind::Spawn, pos,
@@ -248,8 +269,8 @@ TileEntityDeletePlan planTileEntityDelete(const Domain::ChunkedMap &map,
   if (target.kind == PropertyTargetKind::Spawn && tile->getSpawn() &&
       tile->getSpawn()->getInstanceId() == target.instance_id) {
     plan.delete_kind = TileDeleteKind::Spawn;
-  } else if (target.kind == PropertyTargetKind::Creature && tile->getCreature() &&
-             tile->getCreature()->getInstanceId() == target.instance_id) {
+  } else if (target.kind == PropertyTargetKind::Creature &&
+             tile->findCreatureByInstanceId(target.instance_id) != nullptr) {
     plan.delete_kind = TileDeleteKind::Creature;
   } else if (target.kind == PropertyTargetKind::Item) {
     if (tile->getGround() && tile->getGround()->getInstanceId() == target.instance_id) {
@@ -468,8 +489,8 @@ PropertyApplyResult applyTileEntityDelete(
   const bool alive =
       (plan.delete_kind == TileDeleteKind::Spawn && tile->getSpawn() &&
        tile->getSpawn()->getInstanceId() == id) ||
-      (plan.delete_kind == TileDeleteKind::Creature && tile->getCreature() &&
-       tile->getCreature()->getInstanceId() == id) ||
+      (plan.delete_kind == TileDeleteKind::Creature &&
+       tile->findCreatureByInstanceId(id) != nullptr) ||
       (plan.delete_kind == TileDeleteKind::Ground && tile->getGround() &&
        tile->getGround()->getInstanceId() == id) ||
       (plan.delete_kind == TileDeleteKind::StackedItem && tile->getItem(plan.item_index) &&
@@ -485,8 +506,10 @@ PropertyApplyResult applyTileEntityDelete(
       if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
       if (sel) sel->removeEntity(EntityId{plan.target.pos, EntityType::Spawn, 0});
     } else if (plan.delete_kind == TileDeleteKind::Creature) {
-      tile->setCreature(nullptr);
-      if (sel) sel->removeEntity(EntityId{plan.target.pos, EntityType::Creature, 0});
+      (void)tile->removeCreatureByInstanceId(id);
+      if (sel && !tile->hasCreature()) {
+        sel->removeEntity(EntityId{plan.target.pos, EntityType::Creature, 0});
+      }
     } else if (plan.delete_kind == TileDeleteKind::Ground) {
       tile->setGround(nullptr);
       if (sel) sel->removeEntity(EntityId{plan.target.pos, EntityType::Ground, 0});
@@ -541,6 +564,7 @@ PropertyApplyResult applyItemRotate(
       item->setType(plan.next_type);
       item->setClientId(plan.next_type->client_id);
     }
+    repositionStackedItemIfTierChanged(*tile, item);
     refreshSelectionServerId(sel, *tile, item, plan.next_server_id);
     return true;
   });
@@ -571,6 +595,7 @@ PropertyApplyResult applyDoorSwitch(
         item->setType(t);
         item->setClientId(t->client_id);
       }
+      repositionStackedItemIfTierChanged(*tile, item);
       switched = true;
     }
     if (switched) {

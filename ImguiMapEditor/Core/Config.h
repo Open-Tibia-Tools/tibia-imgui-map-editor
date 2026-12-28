@@ -95,9 +95,9 @@ inline constexpr uint16_t DEFAULT_MAP_SIZE = 16384;
 // ============================================================================
 namespace Spawn {
 inline constexpr int MIN_RADIUS = 1;
-inline constexpr int MAX_RADIUS = 30;
+inline constexpr int MAX_RADIUS = 256;
 inline constexpr int DEFAULT_RADIUS = 3;
-inline constexpr int MIN_SPAWN_TIME = 1;
+inline constexpr int MIN_SPAWN_TIME = 10;
 inline constexpr int MAX_SPAWN_TIME = 86400;
 inline constexpr int DEFAULT_SPAWN_TIME = 60;
 inline constexpr int MIN_CREATURE_WEIGHT = 0;
@@ -292,13 +292,22 @@ inline constexpr float SPAWN_RADIUS_TINT_B = 1.0f; // Magenta B
 inline constexpr float SPAWN_RADIUS_TINT_FACTOR =
     0.30f; // Higher opacity (easier to see)
 
-// Creature Count Badge
+// Creature Count Badge (Monster / Unified Spawn - Magenta)
 inline constexpr unsigned int SPAWN_BADGE_BG =
     MakeColor(255, 0, 255, 255); // Solid Magenta
 inline constexpr unsigned int SPAWN_BADGE_TEXT =
     MakeColor(255, 255, 255, 255); // White text
 inline constexpr float SPAWN_BADGE_PADDING_X = 6.0f;
 inline constexpr float SPAWN_BADGE_PADDING_Y = 2.0f;
+
+// NPC Spawn colors (Orange / Amber #FF9900 - distinct from Monster Magenta)
+inline constexpr unsigned int NPC_SPAWN_RADIUS_BORDER =
+    MakeColor(255, 153, 0, 255); // Solid Orange (#FF9900)
+inline constexpr float NPC_SPAWN_RADIUS_TINT_R = 1.0f;
+inline constexpr float NPC_SPAWN_RADIUS_TINT_G = 0.60f;
+inline constexpr float NPC_SPAWN_RADIUS_TINT_B = 0.0f;
+inline constexpr unsigned int NPC_SPAWN_BADGE_BG =
+    MakeColor(255, 153, 0, 255); // Solid Orange (#FF9900)
 
 // Color unpacking helper (ImU32 -> float RGBA)
 struct ColorF {

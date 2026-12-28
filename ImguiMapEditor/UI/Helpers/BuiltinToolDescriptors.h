@@ -12,6 +12,7 @@ enum class BuiltinToolKind : uint8_t {
   PaletteGround,
   PaletteRaw,
   Spawn,
+  NpcSpawn,
   ProtectionZone,
   NoPvp,
   NoLogout,
@@ -43,7 +44,7 @@ struct BuiltinToolDescriptor {
   const char *palette_target = nullptr;
 };
 
-inline constexpr std::array<BuiltinToolDescriptor, 20> kBuiltinToolDescriptors =
+inline constexpr std::array<BuiltinToolDescriptor, 21> kBuiltinToolDescriptors =
     {{
         {BuiltinToolKind::PaletteGround, ICON_FA_PAINTBRUSH, " Ground",
          "Paint ground tiles", nullptr, nullptr, nullptr, nullptr, "Terrain"},
@@ -52,6 +53,9 @@ inline constexpr std::array<BuiltinToolDescriptor, 20> kBuiltinToolDescriptors =
          "Raw"},
         {BuiltinToolKind::Spawn, ICON_FA_LOCATION_DOT, " Spawn",
          "Place spawn points", "place_spawn", "##spawn", "Place Spawn"},
+        {BuiltinToolKind::NpcSpawn, ICON_FA_USER, " NPC Spawn",
+         "Place NPC spawn points (Canary/Crystal)", "place_npc_spawn",
+         "##npc_spawn", "Place NPC Spawn"},
         {BuiltinToolKind::ProtectionZone, ICON_FA_SHIELD_HALVED, " PZ",
          "Protection Zone flag (PZ)", "protection_zone", "##protection_zone",
          "Protection Zone"},
@@ -137,6 +141,15 @@ static_assert(validateSettingsStandardTools(),
               "Every entry in kSettingsStandardToolOrder must define "
               "settings_icon_name, settings_button_id, and settings_tooltip.");
 
+[[nodiscard]] inline bool
+isBuiltinToolVisible(const Brushes::BrushController *controller,
+                     BuiltinToolKind kind) noexcept {
+  if (kind == BuiltinToolKind::NpcSpawn) {
+    return controller != nullptr && controller->mapUsesSplitSpawns();
+  }
+  return true;
+}
+
 [[nodiscard]] inline Brushes::IBrush *
 resolveBuiltinToolBrush(Brushes::BrushController *controller,
                         BuiltinToolKind kind) noexcept {
@@ -146,6 +159,8 @@ resolveBuiltinToolBrush(Brushes::BrushController *controller,
   switch (kind) {
   case BuiltinToolKind::Spawn:
     return controller->getSpawnBrush();
+  case BuiltinToolKind::NpcSpawn:
+    return controller->getNpcSpawnBrush();
   case BuiltinToolKind::ProtectionZone:
     return controller->getPZBrush();
   case BuiltinToolKind::NoPvp:

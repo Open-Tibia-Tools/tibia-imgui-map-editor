@@ -539,34 +539,41 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
     Brushes::SpawnBrush spawn_brush;
     Brushes::DrawContext draw_ctx{};
     require(spawn_brush.drawWithRadius(wa_map, sb_tile, draw_ctx, 5) &&
-                sb_tile->hasSpawn() && sb_tile->getSpawn()->radius == 5 &&
+                sb_tile->hasSpawn() && sb_tile->getSpawn()->isMonsterOnly() &&
+                sb_tile->getSpawn()->radius == 5 &&
                 sb_tile->getSpawn()->npc_radius == 0 &&
                 !PropertyPlanner::readSpawnProperties(wa_map, *sb_tile->getSpawn())
                      .separate_npc_radius,
-            "SpawnBrush on Split map must initialize npc_radius=0 (inherit)");
+            "SpawnBrush on Split map must create Monster-only spawn with npc_radius=0");
 
-    sb_tile->getSpawn()->npc_radius = 2;
-    require(PropertyPlanner::readSpawnProperties(wa_map, *sb_tile->getSpawn())
-                .separate_npc_radius,
-            "distinct Monster/NPC radii must auto-enable separate_npc_radius");
+    // Merging NpcSpawnBrush onto the same tile creates a dual spawn with distinct radii
+    Brushes::SpawnBrush npc_spawn_brush(SpawnKind::Npc);
+    require(npc_spawn_brush.drawWithRadius(wa_map, sb_tile, draw_ctx, 2) &&
+                sb_tile->getSpawn()->hasMonsters() &&
+                sb_tile->getSpawn()->hasNpcs() &&
+                sb_tile->getSpawn()->radius == 5 &&
+                sb_tile->getSpawn()->npc_radius == 2 &&
+                PropertyPlanner::readSpawnProperties(wa_map, *sb_tile->getSpawn())
+                    .separate_npc_radius,
+            "NpcSpawnBrush merge with distinct radius must auto-enable separate_npc_radius");
 
     const Position npc_sp_pos{35, 35, 7};
     Tile *npc_sp_tile = wa_map.getOrCreateTile(npc_sp_pos);
     npc_sp_tile->setGround(cat.makeItem(100));
-    npc_sp_tile->setSpawn(std::make_unique<Spawn>(npc_sp_pos, 3, SpawnKind::Npc, 3));
+    npc_sp_tile->setSpawn(std::make_unique<Spawn>(npc_sp_pos, 0, SpawnKind::Npc, 3));
     const PropertyTarget npc_sp_tgt{PropertyTargetKind::Spawn, npc_sp_pos,
                                     npc_sp_tile->getSpawn()->getInstanceId(), {}};
     const auto npc_read =
         PropertyPlanner::readSpawnProperties(wa_map, *npc_sp_tile->getSpawn());
-    require(!npc_read.separate_npc_radius &&
+    require(!npc_read.separate_npc_radius && npc_read.radius == 3 &&
                 !PropertyPlanner::planSpawnEdit(wa_map, npc_sp_tgt, npc_read)
                      .has_changes,
             "untouched NPC-only spawn must be a no-op with separate_npc_radius=false");
     const auto npc_sync_plan = PropertyPlanner::planSpawnEdit(
         wa_map, npc_sp_tgt, {.radius = 6, .npc_radius = std::nullopt});
-    require(npc_sync_plan.has_changes && npc_sync_plan.radius == 6 &&
+    require(npc_sync_plan.has_changes && npc_sync_plan.radius == 0 &&
                 npc_sync_plan.npc_radius == 6,
-            "NPC-only spawn edit must sync radius and npc_radius cleanly");
+            "NPC-only spawn edit must update npc_radius without leaking into Monster radius");
 
     const Position cr_del_pos{16, 15, 7};
     const Position cr_keep_pos{15, 16, 7};
@@ -588,12 +595,24 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
             "spawn read collected both creatures");
     del_edit.radius = 6;
     del_edit.npc_radius = 0;
+    del_edit.separate_npc_radius = false;
     del_edit.creature_edits[0].marked_for_delete = true;
     del_edit.creature_edits[0].spawn_time = 0; // skipped for deleted entry
     del_edit.creature_edits[1].spawn_time = 150;
 
     require(PropertyValidator::validateSpawnEdit(del_edit).isValid(),
             "validateSpawnEdit must skip spawn_time check on marked_for_delete entry");
+
+    // P1-08: separate_npc_radius=true with npc_radius=0 and radius <= 0 must fail validation
+    SpawnPropertyEdit bad_sep = del_edit;
+    bad_sep.separate_npc_radius = true;
+    bad_sep.npc_radius = 0;
+    require(PropertyValidator::validateSpawnEdit(bad_sep).hasErrors(),
+            "P1-08: separate_npc_radius=true with npc_radius=0 must fail validation");
+    SpawnPropertyEdit bad_neg = del_edit;
+    bad_neg.radius = -1;
+    require(PropertyValidator::validateSpawnEdit(bad_neg).hasErrors(),
+            "P1-08: radius=-1 must fail validateSpawnEdit");
 
     const auto del_plan = PropertyPlanner::planSpawnEdit(wa_map, sb_tgt, del_edit);
     require(del_plan.has_changes && del_plan.spawn_changed &&
@@ -624,6 +643,38 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
   }
 }
 
+void testRotateCrossTierRebucket() {
+  // P2-01: applyItemRotate re-buckets item when rotated target changes stack tier
+  ItemDefinitionStore store;
+  ItemType ground; ground.server_id = 100; ground.client_id = 100; ground.group = ItemGroup::Ground;
+  ItemType common; common.server_id = 950; common.client_id = 950; common.flags = ItemFlag::Rotatable; common.rotateTo = 951;
+  ItemType onTop;  onTop.server_id = 951;  onTop.client_id = 951;  onTop.flags = ItemFlag::OnTop | ItemFlag::Rotatable; onTop.rotateTo = 950;
+  ItemType other;  other.server_id = 952;  other.client_id = 952;
+  store.setItems({ground, common, onTop, other});
+
+  ClientDataService client;
+  client.getMutableItemDefinitionStore().setItems(store.getItemTypes());
+
+  ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  MockDocumentSession doc(map, &client);
+  const Position p{5, 5, 7};
+  Tile *t = map.getOrCreateTile(p);
+  t->emplaceGround(100, store.getItemTypeByServerId(100));
+  auto iCommon = ItemFactory::create(950, store.getItemTypeByServerId(950));
+  auto iOther = ItemFactory::create(952, store.getItemTypeByServerId(952));
+  t->addItem(std::move(iCommon)); // idx 0 (Common)
+  t->addItem(std::move(iOther));  // idx 1 (Common)
+  const uint64_t rot_id = t->getItem(0)->getInstanceId();
+
+  const PropertyTarget tgt{PropertyTargetKind::Item, p, rot_id, {}};
+  const auto plan = TileActionService::planItemRotate(map, tgt, &store, false);
+  require(plan.has_changes && TileActionService::applyItemRotate(doc, doc, plan).applied,
+          "P2-01: cross-tier rotate failed");
+  require(t->getItem(0)->getServerId() == 952u && t->getItem(1)->getServerId() == 951u,
+          "P2-01: rotating Common(950) into OnTop(951) must re-bucket after Common(952)");
+}
+
 } // namespace
 
 int main() {
@@ -632,6 +683,7 @@ int main() {
     testBorderClassificationAndStackReorder(catalog);
     testRotateDoorSwitchFlagsDeleteAndSurvivingTarget(catalog);
     testUnifiedAndSplitSpawnNormalizationAndBatchEdits(catalog);
+    testRotateCrossTierRebucket();
     std::cout << "TileActionServiceTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

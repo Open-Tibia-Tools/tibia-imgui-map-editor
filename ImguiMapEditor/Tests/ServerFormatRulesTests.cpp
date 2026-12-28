@@ -48,22 +48,23 @@ static_assert(sizeof(Domain::Tile) <= 120,
 static_assert(sizeof(Domain::TileFlag) == sizeof(uint32_t),
               "Domain::TileFlag must be 32 bits wide");
 
-void testOtbmVersionV6AndHelpers() {
-  require(toRawOtbmVersion(OtbmVersion::V6) == 5u, "V6 raw must be 5");
-  require(kOtbmVersionMax == 5u, "kOtbmVersionMax must be 5");
+void testOtbmVersionV5AndHelpers() {
+  require(toRawOtbmVersion(OtbmVersion::V5) == 4u, "V5 raw must be 4");
+  require(kOtbmVersionMax == 4u, "kOtbmVersionMax must be 4");
   require(toDisplayOtbmVersion(OtbmVersion::V1) == 1u &&
-              toDisplayOtbmVersion(OtbmVersion::V6) == 6u,
+              toDisplayOtbmVersion(OtbmVersion::V5) == 5u,
           "Display OTBM version mismatch");
   require(otbmVersionBit(OtbmVersion::V1) == 1u &&
-              otbmVersionBit(OtbmVersion::V6) == (1u << 5u),
+              otbmVersionBit(OtbmVersion::V5) == (1u << 4u),
           "otbmVersionBit mismatch");
   require(!otbmSupportsInlineWaypoints(OtbmVersion::V1) &&
               !otbmSupportsInlineWaypoints(OtbmVersion::V2) &&
               otbmSupportsInlineWaypoints(OtbmVersion::V3) &&
-              otbmSupportsInlineWaypoints(OtbmVersion::V6),
+              otbmSupportsInlineWaypoints(OtbmVersion::V5),
           "otbmSupportsInlineWaypoints gate mismatch");
-  require(otbmVersionFromRaw(5u) == OtbmVersion::V6 &&
-              otbmVersionFromRaw(99u) == OtbmVersion::V6,
+  require(otbmVersionFromRaw(4u) == OtbmVersion::V5 &&
+              otbmVersionFromRaw(5u) == OtbmVersion::V5 &&
+              otbmVersionFromRaw(99u) == OtbmVersion::V5,
           "otbmVersionFromRaw clamping mismatch");
 }
 
@@ -74,17 +75,14 @@ void testResolveFormatRulesMatrix() {
   require(inferServerFamily(ItemDataSource::SRV) == ServerFamily::Srv, "SRV -> SRV");
   require(serverFamilyDisplayName(ServerFamily::Tfs) == "TFS" &&
               serverFamilyDisplayName(ServerFamily::Canary) == "Canary" &&
-              serverFamilyDisplayName(ServerFamily::Crystal) == "Crystal" &&
               serverFamilyDisplayName(ServerFamily::Srv) == "SRV",
           "serverFamilyDisplayName mismatch");
   require(!familyUsesClientIds(ServerFamily::Tfs) &&
               !familyUsesClientIds(ServerFamily::Srv) &&
               familyUsesClientIds(ServerFamily::Canary) &&
-              familyUsesClientIds(ServerFamily::Crystal) &&
               !isProtobufServerFamily(ServerFamily::Tfs) &&
               !isProtobufServerFamily(ServerFamily::Srv) &&
-              isProtobufServerFamily(ServerFamily::Canary) &&
-              isProtobufServerFamily(ServerFamily::Crystal),
+              isProtobufServerFamily(ServerFamily::Canary),
           "familyUsesClientIds / isProtobufServerFamily mismatch");
 
   // 1) TFS 7.70 (< 800): OTB v2 >= 2.3 (clamped from template otbMajor=1), no Charges (22), no V1 inline count
@@ -117,11 +115,13 @@ void testResolveFormatRulesMatrix() {
     v1_prof.otbm_version = OtbmVersion::V1;
     const EffectiveFormatRules r = resolveFormatRules(v1_prof, &cv);
     require(r.min_items_major == 2u && r.min_items_minor == 3u &&
+                r.expected_client_otb_major == 2u &&
+                r.expected_client_otb_minor == 7u &&
+                r.expected_client_version == 800u &&
                 !r.supports_v1_inline_count && r.supports_charges_u16 &&
                 r.allowsItemAttr(ItemAttrMask::Charges),
             "TFS 8.00 OTB/V1/Charges mismatch");
     require(!r.allowsItemAttr(ItemAttrMask::PodiumOutfit) && !r.allowsItemAttr(ItemAttrMask::Tier) &&
-                !r.allowsItemAttr(ItemAttrMask::AttributeMap) &&
                 r.tile_attr_mode == TileAttrParserMode::Loop && r.min_spawn_time_sec == 10 &&
                 r.item_def_precedence == ItemDefPrecedence::TfsOtb, "TFS 8.00 family defaults mismatch");
   }
@@ -151,7 +151,6 @@ void testResolveFormatRulesMatrix() {
     const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
     require(!r.supports_v1_inline_count &&
                 r.allowsItemAttr(ItemAttrMask::PodiumOutfit) && r.allowsItemAttr(ItemAttrMask::Tier) &&
-                !r.allowsItemAttr(ItemAttrMask::AttributeMap) &&
                 r.podium_encoding == PodiumWireEncoding::OtbmAttr40 &&
                 r.default_podium_direction == 0u && r.warns_on_deequip_transforms &&
                 r.allow_tfs_zone_flag_0x0040 && !r.allow_canary_tile_zone_19 &&
@@ -159,7 +158,7 @@ void testResolveFormatRulesMatrix() {
             "TFS-ZONES 10.98 rule flags mismatch");
   }
 
-  // 5) Canary with use_attribute_map = true (Canary 15.25 mode)
+  // 5) Unified Canary / Crystal Protobuf family (strict 9-attr, per-map GZIP)
   {
     ClientVersion cv(5, 1525, "15.25", 4);
     cv.setDataSource(ItemDataSource::Protobuf);
@@ -167,75 +166,49 @@ void testResolveFormatRulesMatrix() {
     cv.setMapVersionsSupported({4u, 3u, 2u});
     const MapFormatProfile prof = resolveDefaultMapFormatProfile(cv);
     require(prof.server_family == ServerFamily::Canary && prof.otbm_version == OtbmVersion::V5 &&
-                prof.use_attribute_map && !prof.compress_gzip && prof.usesSplitSpawns() &&
+                !prof.compress_gzip && prof.usesSplitSpawns() &&
                 prof.spawn_codec_id == SpawnCodecs::kCanarySplit &&
                 prof.zone_system_id == ZoneSystems::kCanary &&
                 prof.fluid_mapping == FluidMapping::Canary, "Canary default profile mismatch");
 
     const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
+    const ItemAttrMask expectedStrict = ItemAttrMask::kCore | ItemAttrMask::Desc;
     require(r.item_def_precedence == ItemDefPrecedence::CanaryProtobuf &&
-                r.supportsOtbmVersion(OtbmVersion::V6) &&
+                r.supportsOtbmVersion(OtbmVersion::V5) &&
                 r.default_items_major == 4u && r.default_items_minor == 4u &&
                 r.warn_items_major_below_3 && r.max_string_bytes == 8192u &&
                 r.warns_on_non_utf8_0xfd && r.tile_attr_mode == TileAttrParserMode::SinglePassStrict &&
-                r.min_spawn_time_sec == 1 && r.default_podium_direction == 2u &&
-                r.podium_encoding == PodiumWireEncoding::CanaryAttributeMap128 &&
-                r.podium_supports_look_type_ex && r.encode_desc_in_attribute_map &&
-                r.encode_tier_in_attribute_map && r.allow_ext_spawn_npc_23 &&
-                r.allow_ext_zone_file_24 && r.allow_canary_tile_zone_19 &&
-                !r.allow_tfs_zone_flag_0x0040 && r.rejects_default_zone_name,
-            "Canary full AttributeMap rules mismatch");
-    require(r.allowsItemAttr(ItemAttrMask::AttributeMap) && !r.allowsItemAttr(ItemAttrMask::Desc) &&
-                !r.allowsItemAttr(ItemAttrMask::Duration) && !r.allowsItemAttr(ItemAttrMask::PodiumOutfit) &&
-                !r.allowsItemAttr(ItemAttrMask::Tier) && !r.allowsItemAttr(ItemAttrMask::OpaqueUnknown) &&
+                r.min_spawn_time_sec == 10 && r.default_podium_direction == 2u &&
+                r.podium_encoding == PodiumWireEncoding::None &&
+                !r.supports_classification_tiers &&
+                r.allowed_item_attrs == expectedStrict &&
+                r.allow_ext_spawn_npc_23 && r.allow_ext_zone_file_24 &&
+                r.allow_canary_tile_zone_19 && !r.allow_tfs_zone_flag_0x0040 &&
+                r.rejects_default_zone_name && !r.warns_on_gzip_compression &&
+                r.hides_zero_client_id_items,
+            "Canary/Crystal unified Protobuf rules mismatch");
+    require(r.allowsItemAttr(ItemAttrMask::Desc) &&
+                !r.allowsItemAttr(ItemAttrMask::Duration) &&
+                !r.allowsItemAttr(ItemAttrMask::PodiumOutfit) &&
+                !r.allowsItemAttr(ItemAttrMask::Tier) &&
+                !r.allowsItemAttr(ItemAttrMask::OpaqueUnknown) &&
                 !r.validateHeaderItems(0u, 0u, OtbmVersion::V5) &&
-                r.validateHeaderItems(4u, 4u, OtbmVersion::V6),
-            "Canary AttributeMap attr/header checks mismatch");
+                r.validateHeaderItems(4u, 4u, OtbmVersion::V5),
+            "Canary/Crystal strict 9-attr & header checks mismatch");
     const RenderParityFlags rf = r.toRenderParityFlags();
     require(rf.fluid_mapping == FluidMapping::Canary && rf.default_podium_direction == 2u &&
-                rf.max_tile_visible_things == 10u && rf.remap_tantugly_podium_ex &&
-                !rf.skip_zero_client_id &&
+                rf.max_tile_visible_things == 10u && rf.skip_zero_client_id &&
                 hasFlag(rf.stack_quirks, StackOrderQuirks::LastGroundWinsAlways) &&
                 hasFlag(rf.stack_quirks, StackOrderQuirks::ReserveLocalPlayerSlot) &&
-                !hasFlag(rf.stack_quirks, StackOrderQuirks::ClampEmptySplashToWater),
-            "Canary full RenderParityFlags mismatch");
-  }
+                hasFlag(rf.stack_quirks, StackOrderQuirks::ClampEmptySplashToWater),
+            "Canary/Crystal RenderParityFlags mismatch");
 
-  // 6) ServerFamily::Crystal defaults (Zones ON, GZIP ON, AttributeMap OFF, strict 9-attr)
-  {
-    ClientVersion cv(6, 1530, "15.30", 4);
-    cv.setDataSource(ItemDataSource::Protobuf);
-    cv.setOtbMajor(4);
-    const MapFormatProfile prof = resolveDefaultProfileForFamily(ServerFamily::Crystal);
-    require(prof.server_family == ServerFamily::Crystal &&
-                prof.otbm_version == OtbmVersion::V5 &&
-                prof.compress_gzip && !prof.use_attribute_map &&
-                prof.usesSplitSpawns() &&
-                prof.spawn_codec_id == SpawnCodecs::kCanarySplit &&
-                prof.zone_system_id == ZoneSystems::kCanary &&
-                prof.fluid_mapping == FluidMapping::Canary,
-            "ServerFamily::Crystal default profile mismatch");
-
-    const EffectiveFormatRules r = resolveFormatRules(prof, &cv);
-    const ItemAttrMask expectedStrict = ItemAttrMask::kCore | ItemAttrMask::Desc;
-    require(r.server_family == ServerFamily::Crystal &&
-                r.default_items_major == 4u && r.default_items_minor == 4u &&
-                !r.supportsOtbmVersion(OtbmVersion::V6) && r.supportsOtbmVersion(OtbmVersion::V5) &&
-                r.podium_encoding == PodiumWireEncoding::None && !r.encode_desc_in_attribute_map &&
-                !r.podium_supports_look_type_ex && r.hides_zero_client_id_items &&
-                r.allowed_item_attrs == expectedStrict && !r.allowsItemAttr(ItemAttrMask::AttributeMap) &&
-                r.allowsItemAttr(ItemAttrMask::Desc) &&
-                r.allow_ext_spawn_npc_23 && r.allow_ext_zone_file_24 &&
-                r.allow_canary_tile_zone_19 && !r.warns_on_gzip_compression &&
-                hasFlag(r.stack_quirks, StackOrderQuirks::ClampEmptySplashToWater),
-            "Crystal strict 9-attr mode rules mismatch");
-
-    // ADR-05: Canary <-> Crystal (GZIP + AttributeMap) MUST coexist in multi-tab workspace
-    const MapFormatProfile canary_uncompressed =
-        resolveDefaultProfileForFamily(ServerFamily::Canary);
-    require(prof.isSecondMapCompatibleWith(canary_uncompressed) &&
-                canary_uncompressed.isSecondMapCompatibleWith(prof),
-            "ADR-05: Crystal and Canary must be multi-tab compatible");
+    // ADR-05: Uncompressed and GZIP Canary/Crystal maps MUST coexist in multi-tab workspace
+    MapFormatProfile gzip_prof = prof;
+    gzip_prof.compress_gzip = true;
+    require(gzip_prof.isSecondMapCompatibleWith(prof) &&
+                prof.isSecondMapCompatibleWith(gzip_prof),
+            "ADR-05: GZIP and uncompressed Protobuf maps must be multi-tab compatible");
   }
 
   // 7) SRV family
@@ -306,7 +279,7 @@ void testFluidMappingsDetectionAndTranslation() {
               "FluidColorGroup must match serverFluidToSpritePattern");
     }
   }
-  require(validFluidTypesForMapping(FluidMapping::Tfs).size() == 22u &&
+  require(validFluidTypesForMapping(FluidMapping::Tfs).size() == 19u &&
               validFluidTypesForMapping(FluidMapping::Canary).size() == 20u &&
               validFluidTypesForMapping(FluidMapping::Srv).size() == 12u,
           "Fluid mapping table sizes mismatch");
@@ -577,7 +550,7 @@ void testItemTypeParityAdditions() {
 }
 
 void testTileSnapshotAndMapPropertiesUndoRedo() {
-  // 1) TileSnapshot round-trip: uint32_t TileFlag, PodiumData::look_type_ex, optional weight
+  // 1) TileSnapshot round-trip: uint32_t TileFlag, PodiumData, optional weight
   {
     const Position pos{40, 40, 7};
     Tile src(pos);
@@ -590,7 +563,6 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
     pd.direction = 2u;
     pd.show_platform = false;
     pd.look_type = 128u;
-    pd.look_type_ex = 35105u;
     pd.look_mount = 368u;
     podiumItem->setPodiumData(pd);
     src.addItemDirect(std::move(podiumItem));
@@ -608,9 +580,10 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
             "TileSnapshot lost upper uint32_t TileFlag bits");
     require(restored->getItemCount() == 1u &&
                 restored->getItem(0)->getPodiumData() != nullptr &&
-                restored->getItem(0)->getPodiumData()->look_type_ex == 35105u &&
+                restored->getItem(0)->getPodiumData()->look_type == 128u &&
+                restored->getItem(0)->getPodiumData()->look_mount == 368u &&
                 !restored->getItem(0)->getPodiumData()->show_platform,
-            "TileSnapshot lost PodiumData::look_type_ex");
+            "TileSnapshot lost PodiumData");
     const Creature *rc = restored->getCreature();
     require(rc && rc->weight.has_value() && *rc->weight == 0u &&
                 rc->alternatives.size() == 2u &&
@@ -637,7 +610,6 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
     next.server_family = ServerFamily::Canary;
     next.otbm_version = OtbmVersion::V5;
     next.compress_gzip = true;
-    next.use_attribute_map = false;
     next.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
     next.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
     next.zone_system_id = std::string(ZoneSystems::kCanary);
@@ -652,7 +624,6 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
 
     require(map.isCompressed() &&
                 map.getFormatProfile().server_family == ServerFamily::Canary &&
-                !map.getFormatProfile().use_attribute_map &&
                 map.getVersion().items_major_version == 4u &&
                 map.getVersion().items_minor_version == 4u,
             "Map format changes did not apply");
@@ -667,42 +638,41 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
     require(!history.redo(&map).empty(), "Redo map format change failed");
     require(map.isCompressed() && map.getFormatProfile().server_family == ServerFamily::Canary &&
                 map.getFormatProfile().otbm_version == OtbmVersion::V5 &&
-                !map.getFormatProfile().use_attribute_map &&
                 map.getVersion().items_major_version == 4u && map.getVersion().items_minor_version == 4u,
             "Redo failed to reapply MapFormatProfile / GZIP / items version");
   }
 }
 
-void testPersistenceAndV6Toml() {
+void testPersistenceAndV5Toml() {
   namespace fs = std::filesystem;
 
-  // ClientVersionPersistence supports V6 (display 6 -> raw 5)
-  const fs::path tmp = fs::temp_directory_path() / "tme_server_format_rules_v6.toml";
+  // ClientVersionPersistence supports V1..V5 (display 1..5 -> raw 0..4) and ignores unsupported display > 5
+  const fs::path tmp = fs::temp_directory_path() / "tme_server_format_rules_v5.toml";
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out << "[[clients]]\nindex = 99\nname = \"V6Test\"\nversion = 1530\n"
-           "configType = \"protobuf\"\notbmVersions = [3, 5, 6]\n";
+    out << "[[clients]]\nindex = 99\nname = \"V5Test\"\nversion = 1530\n"
+           "configType = \"protobuf\"\notbmVersions = [3, 4, 5]\n";
   }
   const auto [versions, def_idx] = Services::ClientVersionPersistence::loadFromToml(tmp);
   std::error_code ec;
   fs::remove(tmp, ec);
   (void)def_idx;
   require(versions.contains(99u) &&
-              versions.at(99u).getMapVersionsSupported() == std::vector<uint32_t>({2u, 4u, 5u}),
-          "otbmVersions = [3, 5, 6] must parse to raw [2, 4, 5]");
+              versions.at(99u).getMapVersionsSupported() == std::vector<uint32_t>({2u, 3u, 4u}),
+          "otbmVersions = [3, 4, 5] must parse to raw [2, 3, 4]");
 }
 
 } // namespace
 
 int main() {
   try {
-    testOtbmVersionV6AndHelpers();
+    testOtbmVersionV5AndHelpers();
     testResolveFormatRulesMatrix();
     testFluidMappingsDetectionAndTranslation();
     testTileInvariantsAndChunkCreatures();
     testItemTypeParityAdditions();
     testTileSnapshotAndMapPropertiesUndoRedo();
-    testPersistenceAndV6Toml();
+    testPersistenceAndV5Toml();
     ServerFormatRulesHardeningTests::runAll();
     std::cout << "[PASS] ServerFormatRulesTests (all domain & template checks passed)\n";
     return 0;

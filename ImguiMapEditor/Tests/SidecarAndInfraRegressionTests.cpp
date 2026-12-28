@@ -335,18 +335,27 @@ void testPreviewProviderParityAndRevisions() {
               !openTiles[0].creature_is_npc,
           "CreaturePreviewProvider on spawn-free tile must preview auto-spawn and bump revision");
 
+  // On a Split map, an NPC-only spawn does NOT cover a Monster: auto-spawn previews
+  // adding Monster spawn at occupiedSpawnPos (orange NPC spawn stays distinct).
   monPrev.updateCursorPosition(occupiedSpawnPos);
   const auto &occTiles = monPrev.getTiles();
   const uint64_t rev2 = monPrev.getContentRevision();
-  require(rev2 > rev1 && occTiles.size() == 1 && !occTiles[0].has_spawn,
-          "CreaturePreviewProvider must gate auto-spawn on !tile->hasSpawn()");
+  require(rev2 > rev1 && occTiles.size() == 1 && occTiles[0].has_spawn &&
+              !occTiles[0].spawn_is_npc,
+          "Split-map Monster preview on NPC-only spawn tile must preview Monster auto-spawn");
 
+  // Hovering an NPC brush on that same NPC-only spawn tile is already covered -> no auto-spawn.
   CreatureBrush npcBrush("Sam", Outfit{}, true);
   Preview::CreaturePreviewProvider npcPrev("Sam", &settings, 2, &npcBrush,
                                            &map);
+  npcPrev.updateCursorPosition(occupiedSpawnPos);
+  require(npcPrev.getTiles().size() == 1 && !npcPrev.getTiles()[0].has_spawn,
+          "NPC preview on tile already covered by NPC spawn must not auto-spawn");
+
   npcPrev.updateCursorPosition(openPos);
-  require(npcPrev.getTiles().size() == 1 && npcPrev.getTiles()[0].creature_is_npc,
-          "CreaturePreviewProvider must set creature_is_npc=true for NPC brush");
+  require(npcPrev.getTiles().size() == 1 && npcPrev.getTiles()[0].creature_is_npc &&
+              npcPrev.getTiles()[0].has_spawn && npcPrev.getTiles()[0].spawn_is_npc,
+          "CreaturePreviewProvider must set creature_is_npc & spawn_is_npc=true for split-map NPC auto-spawn");
 
   ZoneBrush zoneBrush;
   zoneBrush.setZoneId(1, "Z1");

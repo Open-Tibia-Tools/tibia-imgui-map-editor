@@ -57,10 +57,12 @@ ItemDefinitionStore buildTestCatalog() {
   auto add = [&](uint32_t sid, uint32_t cid, ItemGroup grp,
                  ItemFlag flags = ItemFlag::None,
                  ItemTypeEnum itype = ItemTypeEnum::None,
-                 uint16_t deequip = 0) {
+                 uint16_t deequip = 0, uint32_t decay_dur = 0,
+                 uint16_t decay_to = 0) {
     ItemType t;
     t.server_id = sid; t.client_id = cid; t.group = grp;
     t.flags = flags; t.item_type = itype; t.transform_de_equip_to = deequip;
+    t.decayDuration = decay_dur; t.decayTo = decay_to;
     items.push_back(std::move(t));
   };
   add(100, 100, ItemGroup::Ground);
@@ -72,10 +74,11 @@ ItemDefinitionStore buildTestCatalog() {
   add(204, 204, ItemGroup::Deprecated);
   add(205, 205, ItemGroup::Container, ItemFlag::None, ItemTypeEnum::Container);
   add(206, 206, ItemGroup::None, ItemFlag::None, ItemTypeEnum::Podium);
-  add(207, 207, ItemGroup::None, ItemFlag::None, ItemTypeEnum::None, 208);
+  add(207, 207, ItemGroup::None, ItemFlag::None, ItemTypeEnum::None, 208, 60, 208);
   add(208, 0, ItemGroup::None);
   add(209, 209, ItemGroup::Fluid);
   add(210, 210, ItemGroup::Splash);
+  add(211, 211, ItemGroup::None, ItemFlag::None, ItemTypeEnum::None, 208, 0, 0);
   add(300, 500, ItemGroup::None);
   add(301, 500, ItemGroup::None);
   add(70000, 70000, ItemGroup::None);
@@ -139,31 +142,29 @@ void testIncrementalChunkCacheAndPurge() {
           "Catalog epoch bump must invalidate chunk cache");
 
   prof.server_family = ServerFamily::Canary;
-  prof.use_attribute_map = true;
   map.setFormatProfile(prof);
   const ParityScanReport &r6 = validator.scan(map, &catalog, 2u, &canary_cv);
   require(r6.stats.chunks_rescanned == 15u && r6.stats.chunks_reused == 0u,
           "Format rules hash change must invalidate chunk cache");
 }
 
-void testCanaryParityRulesAndAttributeMapSafety() {
+void testCanaryParityRules() {
   const ItemDefinitionStore catalog = buildTestCatalog();
   const ClientVersion canary_cv = makeClient(3, 1525, "15.25", 4, 4, ItemDataSource::Protobuf);
   MapParityValidator validator;
 
-  // A) Canary strict (use_attribute_map = false)
+  // Canary strict 9-attr rules
   {
     ChunkedMap map;
     map.createNew(64, 64, 1525);
     MapFormatProfile prof = resolveDefaultMapFormatProfile(canary_cv);
-    prof.use_attribute_map = false;
     prof.otbm_version = OtbmVersion::V1;
     map.setFormatProfile(prof);
     auto ver = map.getVersion();
     ver.items_major_version = 0; ver.items_minor_version = 0;
     map.setVersion(ver);
 
-    // P0-03/P0-05: serverId>65535, desc, podium, tier, duration, generic, opaque
+    // P0-03/P0-05: serverId>65535, desc, podium, tier, duration, opaque
     Tile *t1 = placeGround(map, catalog, {5, 5, 7});
     auto it = std::make_unique<Item>(70000);
     it->setDescription("Custom desc");
@@ -172,7 +173,6 @@ void testCanaryParityRulesAndAttributeMapSafety() {
     PodiumData pod;
     pod.look_type = 128;
     it->setPodiumData(pod);
-    it->setGenericAttribute("custom_key", int64_t{42});
     it->addOpaqueAttribute(OpaqueTileAttribute{.attributeId = 99, .rawBytes = {1, 2}});
     t1->addItemDirect(std::move(it));
 
@@ -186,10 +186,11 @@ void testCanaryParityRulesAndAttributeMapSafety() {
       ht->addItemDirect(std::make_unique<Item>(sid));
     }
 
-    // P1-28: transformDeEquipTo & clientId == 0
+    // P1-28/P1-13: transformDeEquipTo with matching decay (207) vs without decay (211) & clientId == 0
     Tile *t2 = placeGround(map, catalog, {7, 5, 7});
     t2->addItemDirect(std::make_unique<Item>(207));
     t2->addItemDirect(std::make_unique<Item>(208));
+    t2->addItemDirect(std::make_unique<Item>(211));
 
     // P1-29 & P1-12: flag-only tile + reserved "Default" zone + undefined zone ID 99
     map.getOrCreateTile({8, 5, 7})->addFlag(TileFlag::ProtectionZone);
@@ -219,69 +220,23 @@ void testCanaryParityRulesAndAttributeMapSafety() {
     require(countRule(rep, ParityRuleId::InvalidHeaderItemsVersion, ParitySeverity::Error) == 1u, "P0-17 failed");
     require(countRule(rep, ParityRuleId::OtbmV1Deprecated, ParitySeverity::Warning) == 1u, "P1-06 failed");
     require(countRule(rep, ParityRuleId::IncompatibleItemAttributes, ParitySeverity::Error) == 1u &&
-                countRule(rep, ParityRuleId::IncompatibleItemAttributes) >= 7u,
+                countRule(rep, ParityRuleId::IncompatibleItemAttributes) >= 6u,
             "P0-03/P0-05 failed");
-    require(countRule(rep, ParityRuleId::SpawnTimeBelowMinimum) == 0u,
-            "P0-11 Canary 1s spawntime must pass");
+    require(countRule(rep, ParityRuleId::SpawnTimeBelowMinimum, ParitySeverity::Error) == 1u,
+            "P1-10: Canary spawntime=1s must fail global minimum 10s");
     require(countRule(rep, ParityRuleId::HouseTileDroppedItem, ParitySeverity::Warning) == 3u, "P0-14 Canary failed");
-    require(countRule(rep, ParityRuleId::DeEquipTransformItem, ParitySeverity::Warning) == 1u, "P1-28 deequip failed");
+    require(countRule(rep, ParityRuleId::DeEquipTransformItem, ParitySeverity::Warning) == 1u,
+            "P1-13: Canary must warn on decaying transformDeEquipTo (207) and skip non-decaying (211)");
     require(countRule(rep, ParityRuleId::ZeroClientIdItem, ParitySeverity::Warning) == 1u, "P1-28 clientId=0 failed");
     require(countRule(rep, ParityRuleId::FlagOnlyTile, ParitySeverity::Warning) == 2u, "P1-29 failed");
     require(countRule(rep, ParityRuleId::InvalidZoneConfiguration, ParitySeverity::Error) == 1u &&
                 countRule(rep, ParityRuleId::InvalidZoneConfiguration, ParitySeverity::Warning) >= 1u,
             "P1-12 Canary zone rules failed");
     require(countRule(rep, ParityRuleId::OversizedString, ParitySeverity::Error) == 1u &&
-                countRule(rep, ParityRuleId::UnsafeStringBytes, ParitySeverity::Warning) == 1u &&
+                countRule(rep, ParityRuleId::UnsafeStringBytes, ParitySeverity::Error) == 1u &&
                 countRule(rep, ParityRuleId::InvalidTownMetadata, ParitySeverity::Warning) == 2u,
             "P2-10 string/town rules failed");
     require(countRule(rep, ParityRuleId::EmptySpawnRegion, ParitySeverity::Info) == 1u, "P2-08 failed");
-  }
-
-  // B) #59 Canary AttributeMap (128) safety (use_attribute_map = true)
-  {
-    ChunkedMap map;
-    map.createNew(64, 64, 1525);
-    MapFormatProfile prof = resolveDefaultMapFormatProfile(canary_cv);
-    prof.use_attribute_map = true;
-    map.setFormatProfile(prof);
-
-    Tile *t = placeGround(map, catalog, {5, 5, 7});
-    auto item = std::make_unique<Item>(201);
-    item->setDescription("Preserved in AttrMap");
-    item->setTier(2);
-    PodiumData pod;
-    pod.look_type_ex = 206;
-    item->setPodiumData(pod);
-    item->setActionId(static_cast<uint16_t>(70000)); item->setGenericAttribute("aid", int64_t{70000});
-    item->setUniqueId(static_cast<uint16_t>(-1)); item->setGenericAttribute("uid", int64_t{-1});
-    item->setGenericAttribute("", std::string{"bad"});
-    item->setGenericAttribute("__world.internal", int64_t{1});
-    item->setGenericAttribute("name", int64_t{42});
-    item->setGenericAttribute("writer", bool{true});
-    item->setGenericAttribute("date", std::string{"not-an-int"});
-    item->setGenericAttribute("subtype", int64_t{70000});
-    item->setGenericAttribute("safe_custom", std::string{"ok"});
-    t->addItemDirect(std::move(item));
-
-    auto bad_date = std::make_unique<Item>(201);
-    bad_date->setGenericAttribute("date", int64_t{5000000000LL});
-    t->addItemDirect(std::move(bad_date));
-
-    // Stale overridden aid (action_id=100 != 70000&0xFFFF), non-int uid, and valid name/date must NOT trigger
-    auto clean = std::make_unique<Item>(201);
-    clean->setActionId(100);
-    clean->setGenericAttribute("aid", int64_t{70000});
-    clean->setGenericAttribute("uid", std::string{"ignored-by-codec"});
-    clean->setGenericAttribute("name", std::string{"Magic Sword"});
-    clean->setGenericAttribute("date", int64_t{1700000000});
-    t->addItemDirect(std::move(clean));
-
-    const ParityScanReport &rep = validator.scan(map, &catalog, 1u, &canary_cv);
-    require(countRule(rep, ParityRuleId::IncompatibleItemAttributes) == 0u,
-            "Full Canary AttrMap must accept desc, tier, LookTypeEx, safe custom attrs");
-    require(countRule(rep, ParityRuleId::CanaryAttributeMapUnsafe, ParitySeverity::Error) == 9u &&
-                countRule(rep, ParityRuleId::CanaryAttributeMapUnsafe, ParitySeverity::Warning) == 0u,
-            "#59 must emit Error on emitted overflow aid/uid, empty/__world.*, wrong-type/out-of-i32 name/writer/date, bad subtype");
   }
 }
 
@@ -315,12 +270,11 @@ void testTfsParityRules() {
   inv->addItemDirect(std::make_unique<Item>(9999));
   inv->addItemDirect(std::make_unique<Item>(101));
 
-  // P0-03: podium + LookTypeEx + tier (< 1097 vs >= 1097)
+  // P0-03: podium + tier (< 1097 vs >= 1097)
   Tile *pod_t = placeGround(map, catalog, {5, 2, 7});
   auto pitem = std::make_unique<Item>(206);
   PodiumData pod;
   pod.look_type = 128;
-  pod.look_type_ex = 201;
   pitem->setPodiumData(pod);
   pitem->setTier(1);
   pod_t->addItemDirect(std::move(pitem));
@@ -344,8 +298,13 @@ void testTfsParityRules() {
           "P1-12 TFS inactive zone failed");
 
   const ParityScanReport &rep1098 = validator.scan(map, &catalog, 1u, &tfs1098);
-  require(countRule(rep1098, ParityRuleId::IncompatibleItemAttributes) == 1u,
-          "TFS 10.98 allows tier & attr 40, warning only on LookTypeEx");
+  require(countRule(rep1098, ParityRuleId::IncompatibleItemAttributes,
+                    ParitySeverity::Error) == 0u &&
+              countRule(rep1098, ParityRuleId::IncompatibleItemAttributes,
+                        ParitySeverity::Warning) == 2u &&
+              countRule(rep1098, ParityRuleId::IncompatibleItemAttributes,
+                        ParitySeverity::Info) == 0u,
+          "P1-05: TFS 10.98 must emit Warning (not Info) for attr 40/41 (TFS 1.2 load abort risk)");
 }
 
 void testFixAllSafeAndHistoryUndoRedo() {
@@ -539,15 +498,111 @@ void testFluidRemapUndoRedo() {
             "Fluid remap redo failed");
   }
 }
+
+void testTfs800HeaderWarningAndMixedNpcSpawnExtraction() {
+  const ItemDefinitionStore catalog = buildTestCatalog();
+
+  // P0-03: TFS 8.00 client (OTB 2.7) with map header items 3.3 -> Warning (fixable to 2.7 + Undo/Redo)
+  {
+    const ClientVersion tfs800 = makeClient(5, 800, "8.00", 7, 2, ItemDataSource::OTB);
+    ChunkedMap map;
+    map.createNew(64, 64, 800, toRawOtbmVersion(OtbmVersion::V3), 3, 3, "Tfs800Hdr");
+    map.setFormatProfile(resolveDefaultMapFormatProfile(tfs800));
+    placeGround(map, catalog, {5, 5, 7});
+
+    MapParityValidator val;
+    const ParityScanReport &rep = val.scan(map, &catalog, 1u, &tfs800);
+    require(countRule(rep, ParityRuleId::InvalidHeaderItemsVersion, ParitySeverity::Warning) == 1u &&
+                rep.fixable_count == 1u,
+            "P0-03: TFS 8.00 with items 3.3 must emit fixable Warning");
+
+    const EffectiveFormatRules rules = resolveFormatRules(map.getFormatProfile(), &tfs800, 3u, 3u);
+    HistoryManager hist;
+    const auto fix = val.fixAllSafe(map, &catalog, rules, rep.issues, &hist);
+    require(fix.map_properties_changed && map.getVersion().items_major_version == 2u &&
+                map.getVersion().items_minor_version == 7u &&
+                val.scan(map, &catalog, 1u, &tfs800).empty(),
+            "P0-03: fixAllSafe must normalize TFS 8.00 header 3.3 -> 2.7");
+    require(!hist.undo(&map, &catalog).empty() &&
+                map.getVersion().items_major_version == 3u &&
+                map.getVersion().items_minor_version == 3u,
+            "P0-03: undo must restore original 3.3 header");
+    require(!hist.redo(&map, &catalog).empty() &&
+                map.getVersion().items_major_version == 2u &&
+                map.getVersion().items_minor_version == 7u,
+            "P0-03: redo must reapply 2.7 header");
+  }
+
+  // NEW: Canary MixedMonsterNpcSpawn detection + atomic MixedSpawnExtractor + Undo/Redo
+  {
+    const ClientVersion canary_cv = makeClient(3, 1525, "15.25", 4, 4, ItemDataSource::Protobuf);
+    ChunkedMap map;
+    map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4, "CanaryMixed");
+    map.setFormatProfile(resolveDefaultMapFormatProfile(canary_cv));
+
+    // Case A: Dual-kind spawn center at (10,10,7) covering Monster at (10,10,7) and NPC at (12,10,7)
+    Tile *tDualCenter = placeGround(map, catalog, {10, 10, 7});
+    tDualCenter->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 3,
+                                                  SpawnKind::Monster | SpawnKind::Npc, 3));
+    tDualCenter->setMonster(std::make_unique<Creature>("Rabbit", 60, 2, false));
+    placeGround(map, catalog, {12, 10, 7})->setNpc(std::make_unique<Creature>("Loui", 60, 2, true));
+
+    // Case B: Monster-only spawn at (30,10,7) with orphan NPC at (31,10,7)
+    Tile *tMonOnly = placeGround(map, catalog, {30, 10, 7});
+    tMonOnly->setSpawn(std::make_unique<Spawn>(Position{30, 10, 7}, 2, SpawnKind::Monster, 0));
+    tMonOnly->setMonster(std::make_unique<Creature>("Rat", 60, 2, false));
+    placeGround(map, catalog, {31, 10, 7})->setNpc(std::make_unique<Creature>("Guide", 60, 2, true));
+
+    MapParityValidator val;
+    const ParityScanReport &before = val.scan(map, &catalog, 1u, &canary_cv);
+    require(countRule(before, ParityRuleId::MixedMonsterNpcSpawn, ParitySeverity::Warning) == 2u &&
+                before.fixable_count == 2u,
+            "Canary must flag both dual-kind spawn and orphan NPC inside Monster spawn");
+
+    const EffectiveFormatRules rules = resolveFormatRules(map.getFormatProfile(), &canary_cv, 4u, 4u);
+    HistoryManager hist;
+    const auto fix = val.fixAllSafe(map, &catalog, rules, before.issues, &hist);
+    require(fix.anyChanged() && hist.canUndo(), "MixedMonsterNpcSpawn auto-fix must mutate with Undo");
+
+    // Both centers are now pure Monster-only; extracted pure NPC spawns cover Loui and Guide with radius >= 1
+    require(map.getTile({10, 10, 7})->getSpawn()->isMonsterOnly() &&
+                map.getTile({10, 10, 7})->getSpawn()->radius == 3 &&
+                map.getTile({12, 10, 7})->getSpawn() != nullptr &&
+                map.getTile({12, 10, 7})->getSpawn()->isNpcOnly() &&
+                map.getTile({12, 10, 7})->getSpawn()->npc_radius >= 1 &&
+                map.getTile({12, 10, 7})->getNpc()->name == "Loui" &&
+                map.getTile({31, 10, 7})->getSpawn() != nullptr &&
+                map.getTile({31, 10, 7})->getSpawn()->isNpcOnly() &&
+                map.getTile({31, 10, 7})->getSpawn()->npc_radius >= 1 &&
+                map.getTile({31, 10, 7})->getNpc()->name == "Guide",
+            "MixedSpawnExtractor must split dual/orphan NPCs into standalone NPC spawns (radius >= 1)");
+
+    const ParityScanReport &after = val.scan(map, &catalog, 1u, &canary_cv);
+    require(countRule(after, ParityRuleId::MixedMonsterNpcSpawn) == 0u,
+            "Post-extraction Canary map must have 0 MixedMonsterNpcSpawn issues");
+
+    require(!hist.undo(&map, &catalog).empty() &&
+                map.getTile({10, 10, 7})->getSpawn()->isDualKind() &&
+                !map.getTile({12, 10, 7})->hasSpawn() &&
+                !map.getTile({31, 10, 7})->hasSpawn(),
+            "Undo must atomically restore original dual/orphan spawn layout");
+    require(!hist.redo(&map, &catalog).empty() &&
+                map.getTile({10, 10, 7})->getSpawn()->isMonsterOnly() &&
+                map.getTile({12, 10, 7})->getSpawn()->isNpcOnly() &&
+                map.getTile({31, 10, 7})->getSpawn()->isNpcOnly(),
+            "Redo must atomically reapply NPC spawn extraction");
+  }
+}
 } // namespace
 #include "Tests/MapParityValidatorExtraCases.h"
 int main() {
   try {
     testIncrementalChunkCacheAndPurge();
-    testCanaryParityRulesAndAttributeMapSafety();
+    testCanaryParityRules();
     testTfsParityRules();
     testFixAllSafeAndHistoryUndoRedo();
     testFluidRemapUndoRedo();
+    testTfs800HeaderWarningAndMixedNpcSpawnExtraction();
     MapParityValidatorExtraCases::runAll();
     std::cout << "MapParityValidatorTests: ALL PASSED\n";
     return 0;

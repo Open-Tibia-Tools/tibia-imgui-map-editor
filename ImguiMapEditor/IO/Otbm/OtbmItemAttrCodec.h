@@ -1,10 +1,13 @@
 #pragma once
 
+#include "Domain/FluidColorMap.h"
 #include "Domain/FormatRules.h"
 #include "IO/Otbm/OtbmFastReader.h"
 #include "IO/Otbm/OtbmWriterInternal.h"
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,19 +41,6 @@ void recordItemStringDiagnostics(const OtbmStringCheck &check, uint32_t item_id,
                                  const char *label, size_t size,
                                  OtbmWriterDetail::ConversionContext &ctx);
 
-[[nodiscard]] bool
-hasCustomAttrRuleForKey(const Domain::EffectiveFormatRules &rules,
-                        std::string_view key) noexcept;
-
-/**
- * Resolve an AttributeMap-preserved int32 (aid/uid/tier/charges) only when the
- * narrow typed field still matches the truncated low bits of the overflowed
- * value, so resetting the typed field to 0 never resurrects a stale overflow.
- */
-[[nodiscard]] std::optional<int32_t>
-resolvePreservedInt32(const Domain::Item &item, std::string_view key,
-                      uint32_t typed_val, int64_t max_native) noexcept;
-
 // Native OTBM_ATTR_PODIUMOUTFIT (40) codec (TFS >= 1097)
 void writePodiumOutfitAttr40(NodeFileWriteHandle &writer,
                              const Domain::Item &item);
@@ -73,6 +63,31 @@ enum class CustomAttrReadStatus : uint8_t {
 tryReadCustomNativeAttr(FastPayload &p, uint8_t attr, Domain::Item &item,
                         const Domain::EffectiveFormatRules &rules,
                         std::vector<std::string> &warnings);
+
+struct RawItemAttrFilterOptions {
+  const Domain::EffectiveFormatRules *target_rules = nullptr;
+  bool is_fluid_or_splash = false;
+  bool is_stackable = false;
+  std::optional<Domain::FluidMapping> source_fluid_mapping;
+  std::optional<Domain::FluidMapping> target_fluid_mapping;
+};
+
+struct RawItemAttrFilterResult {
+  bool ok = true;
+  std::string error;
+  std::vector<uint8_t> filtered_bytes;
+  size_t stripped_attrs = 0;
+  size_t remapped_fluids = 0;
+  size_t dropped_unmapped_fluids = 0;
+};
+
+/**
+ * Filter a raw OTBM item attribute byte stream against target format rules and
+ * optionally translate fluid/splash OTBM_ATTR_COUNT values between dialects.
+ */
+[[nodiscard]] RawItemAttrFilterResult
+filterRawItemAttributes(std::span<const uint8_t> raw_attrs,
+                        const RawItemAttrFilterOptions &options);
 
 } // namespace OtbmItemAttrCodec
 

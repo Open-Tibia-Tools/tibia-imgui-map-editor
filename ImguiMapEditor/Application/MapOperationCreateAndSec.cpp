@@ -23,8 +23,8 @@ void MapOperationHandler::handleNewMapDirect(
   if (version_manager_ && version_manager_->hasWorkspaceMappingIntent()) {
     const auto &intent = *version_manager_->getWorkspaceMappingIntent();
     if (effective_config.format_profile.has_value()) {
-      // ADR-05: enforce only workspace-locked spawn/zone axes; preserve per-map
-      // compression, AttributeMap, OTBM version, and fluid dialect.
+      // Enforce only workspace-locked spawn/zone axes; preserve per-map
+      // compression, OTBM version, and fluid dialect.
       effective_config.format_profile->spawn_mode = intent.spawn_mode;
       effective_config.format_profile->spawn_codec_id = intent.spawn_codec_id;
       effective_config.format_profile->zone_system_id = intent.zone_system_id;
@@ -123,11 +123,12 @@ bool MapOperationHandler::createAndSaveNewMap(
     map->setZoneStore(nullptr);
   }
 
-  // Save to disk (no client_data needed for empty map)
+  // Emit explicit EXT_* headers and valid empty XML sidecars on new
+  // maps so servers never fall back to broken CWD relative paths.
   Services::MapSavingService saving_service(
       nullptr, &loading_service_->zoneCodecs());
-  saving_service.setSaveHouses(false);
-  saving_service.setSaveSpawns(false);
+  saving_service.setSaveHouses(true);
+  saving_service.setSaveSpawns(true);
 
   auto save_result = saving_service.save(
       save_path, *map,
@@ -135,7 +136,8 @@ bool MapOperationHandler::createAndSaveNewMap(
         if (percent == 100 || percent % 10 == 0)
           spdlog::debug("Save progress: {}%", percent);
       },
-      selected_client);
+      selected_client, /*derive_fresh_sidecar_names=*/true,
+      /*emit_empty_sidecars=*/true);
 
   if (save_result.success) {
     recordPendingCreatedProfile(save_path, profile);
@@ -448,19 +450,23 @@ MapOperationHandler::checkMapCompatibility(
   result.client_items_minor = client_items_minor;
   result.client_version = current_client_index_;
 
-  // Check compatibility - items major and minor must match, except OTBM V5/V6
-  // Protobuf maps which may omit OTB versions (0.0) or use Canary/Crystal 4.4.
+  // Check compatibility - items major and minor must match, except Protobuf
+  // maps (Canary/Crystal: OTBM V3 3.62, V4/V5 4.4, or 0.0) under a Protobuf
+  // client where ClientID == appearances.dat ID regardless of OTB minor.
   const bool major_match = (client_items_major == map_items_major);
   const bool minor_match = (client_items_minor == map_items_minor);
-  const bool is_otbm_v5_or_v6 =
+  const bool is_otbm_v5 =
       (map_otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
-  const bool protobuf_v5_compat =
-      is_otbm_v5_or_v6 &&
+  const bool incoming_is_proto_family =
+      incoming_profile &&
+      Domain::isProtobufServerFamily(incoming_profile->server_family);
+  const bool protobuf_compat =
       client_version->getDataSource() == Domain::ItemDataSource::Protobuf &&
-      ((map_items_major == 0 && map_items_minor == 0) ||
-       (map_items_major == 4 && map_items_minor == 4));
+      (incoming_is_proto_family ||
+       (is_otbm_v5 && ((map_items_major == 0 && map_items_minor == 0) ||
+                       (map_items_major == 4 && map_items_minor == 4))));
 
-  if ((major_match && minor_match) || protobuf_v5_compat) {
+  if ((major_match && minor_match) || protobuf_compat) {
     result.compatible = true;
   } else {
     result.compatible = false;

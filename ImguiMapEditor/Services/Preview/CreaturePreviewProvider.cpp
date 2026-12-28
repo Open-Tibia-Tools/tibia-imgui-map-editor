@@ -103,15 +103,23 @@ void CreaturePreviewProvider::buildPreview() const {
 
   bool canDraw = true;
   bool previewAutoSpawn = false;
+  bool previewSpawnIsNpc = false;
   int previewSpawnRadius = Config::Spawn::DEFAULT_RADIUS;
   if (map_ && brush_ && hasCursor_) {
     canDraw = brush_->canDrawWithSettings(*map_, anchor_, brushSettings_);
     const Domain::Tile *existing = map_->getTile(anchor_);
+    const bool splitSpawns = map_->getFormatProfile().usesSplitSpawns();
+    const bool canAutoCreateHere =
+        existing != nullptr &&
+        (!existing->hasSpawn() ||
+         (splitSpawns &&
+          (brush_->isNpc() ? !existing->getSpawn()->hasNpcs()
+                           : !existing->getSpawn()->hasMonsters())));
     if (canDraw && brushSettings_ && brushSettings_->getAutoCreateSpawn() &&
-        existing != nullptr && !existing->hasSpawn() &&
-        !Domain::hasCoveringSpawn(*map_, anchor_, Config::Spawn::MAX_RADIUS,
-                                  brush_->isNpc())) {
+        canAutoCreateHere &&
+        !Domain::hasCoveringSpawn(*map_, anchor_, brush_->isNpc())) {
       previewAutoSpawn = true;
+      previewSpawnIsNpc = splitSpawns && brush_->isNpc();
       previewSpawnRadius =
           std::clamp(brushSettings_->getDefaultSpawnRadius(),
                      Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
@@ -129,6 +137,7 @@ void CreaturePreviewProvider::buildPreview() const {
   tile.is_invalid = !canDraw;
   if (previewAutoSpawn) {
     tile.has_spawn = true;
+    tile.spawn_is_npc = previewSpawnIsNpc;
     tile.spawn_radius = previewSpawnRadius;
   }
   tiles_.push_back(std::move(tile));

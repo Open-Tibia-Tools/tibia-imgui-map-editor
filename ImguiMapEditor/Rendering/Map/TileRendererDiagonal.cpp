@@ -166,8 +166,12 @@ void TileRenderer::queueChunk(
         bool topmost_is_border = false;
         if (item_count > 0) {
           const auto *topmost = tile.getItems().back().get();
-          if (topmost && topmost->getType()) {
-            topmost_is_border = topmost->getType()->isBorder();
+          const Domain::ItemType *top_type = topmost ? topmost->getType() : nullptr;
+          if (!top_type && topmost && client_data_) {
+            top_type = client_data_->getItemTypeByServerId(topmost->getServerId());
+          }
+          if (top_type) {
+            topmost_is_border = top_type->isBorder();
           }
         }
         slot.ground_color = ColorFilter::applyItemHighlight(
@@ -353,14 +357,14 @@ void TileRenderer::queueChunk(
     // Stage C: creatures on diagonal.
     for (ChunkDiagSlot &slot : diag_slots_) {
       if (!slot.tile->hasCreature()) continue;
-      if (const Domain::Creature *creature = slot.tile->getCreature()) {
+      slot.tile->forEachCreature([&](const Domain::Creature &creature) {
         creature_renderer_.queue(
-            creature, slot.screen_x, slot.screen_y, size, slot.tile_x,
+            &creature, slot.screen_x, slot.screen_y, size, slot.tile_x,
             slot.tile_y, floor_z, anim_ticks, slot.ground_color,
-            slot.item_alpha, static_cast<uint8_t>(creature->direction),
+            slot.item_alpha, static_cast<uint8_t>(creature.direction),
             animate_creatures, slot.elevation, missing_sprites,
             slot.in_selection_bounds ? selection_provider_ : nullptr);
-      }
+      });
     }
 
     // Stage D: deferred blocking multi-tile common stacks + OnTop + tooltips.

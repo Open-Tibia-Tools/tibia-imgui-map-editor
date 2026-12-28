@@ -423,12 +423,18 @@ bool MapOperationHandler::performSave(EditorSession &session,
   const Domain::ClientVersion *loaded_cv =
       version_manager_ ? version_manager_->getLoadedClientSnapshot() : nullptr;
 
+  const std::filesystem::path prev_path = Utils::toUtf8Path(prev_filename);
+  const bool stem_changed =
+      is_save_as &&
+      (prev_path.empty() || prev_path.stem() != save_path.stem());
+  const bool emit_empty_sidecars = is_save_as || prev_path.empty();
+
   auto save_result = saving_service.save(
       save_path, *map,
       [](int percent, const std::string &status) {
         spdlog::info("Save progress: {}% - {}", percent, status);
       },
-      loaded_cv);
+      loaded_cv, stem_changed, emit_empty_sidecars);
 
   if (save_result.success) {
     map->setFilename(Utils::fromUtf8Path(save_path));
@@ -440,17 +446,7 @@ bool MapOperationHandler::performSave(EditorSession &session,
     for (const auto &w : save_result.warnings) {
       spdlog::warn("Map save warning: {}", w);
     }
-    if (save_result.invalid_generic_attrs > 0) {
-      const size_t extra = save_result.warnings.size() > 1u
-                               ? save_result.warnings.size() - 1u
-                               : 0u;
-      std::string msg = std::format(
-          "Map saved with warning: skipped {} generic attribute(s) exceeding "
-          "OTBM wire limits.",
-          save_result.invalid_generic_attrs);
-      if (extra > 0u) msg += std::format(" (+{} other warning(s) in log)", extra);
-      notify(NotificationType::Warning, msg);
-    } else if (!save_result.warnings.empty()) {
+    if (!save_result.warnings.empty()) {
       notify(NotificationType::Warning,
              std::format("Map saved with {} warning(s). Check log for details.",
                          save_result.warnings.size()));
@@ -520,16 +516,16 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   if (index == 0) index = current_client_index_;
   if (index == 0 && !existing_client_data_) {
     if (const auto header = IO::OtbmReader::readHeader(path); header.success) {
-      const bool is_otbm_v5_or_v6 =
+      const bool is_otbm_v5 =
           (header.version.otbm_version >=
            Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
       const Domain::ClientVersion *matched = nullptr;
-      if (!is_otbm_v5_or_v6 || header.version.client_version_minor != 0 ||
+      if (!is_otbm_v5 || header.version.client_version_minor != 0 ||
           header.version.client_version_major != 0) {
         matched = versions_.findBestMatch(header.version.client_version_minor,
                                           header.version.client_version_major);
       }
-      if (!matched && is_otbm_v5_or_v6) {
+      if (!matched && is_otbm_v5) {
         for (const auto *cv : versions_.getAllVersions()) {
           if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
               cv->validateFiles(data_root) && (!matched || cv->isDefault())) {

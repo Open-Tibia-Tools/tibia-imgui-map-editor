@@ -41,7 +41,6 @@ struct MapMetadataSummary {
   uint16_t map_width = 0;
   uint16_t map_height = 0;
   bool compress_gzip = false;
-  bool use_attribute_map = false;
   Domain::SpawnStorageMode spawn_mode = Domain::SpawnStorageMode::Unified;
   std::string spawn_codec_id;
   Domain::ZoneSystemId zone_system_id;

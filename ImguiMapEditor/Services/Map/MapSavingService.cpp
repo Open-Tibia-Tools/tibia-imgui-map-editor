@@ -95,24 +95,31 @@ struct SidecarSnapshot {
 };
 
 void applyPlannedSidecarsToMap(Domain::ChunkedMap &map,
-                               const PlannedSidecars &planned) {
-  if (planned.write_houses && map.getHouseFile().empty()) {
+                               const PlannedSidecars &planned,
+                               bool overwrite_existing) {
+  if (planned.write_houses &&
+      (overwrite_existing || map.getHouseFile().empty())) {
     map.setHouseFile(planned.house_file);
   }
   if (planned.write_split_spawns) {
-    if (map.getMonsterFile().empty()) {
+    if (overwrite_existing || map.getMonsterFile().empty()) {
       map.setMonsterFile(planned.monster_file);
     }
-    if (map.getNpcFile().empty()) {
+    if (overwrite_existing || map.getNpcFile().empty()) {
       map.setNpcFile(planned.npc_file);
     }
-  } else if (planned.write_unified_spawns && map.getSpawnFile().empty()) {
+    if (overwrite_existing) {
+      map.setSpawnFile(planned.monster_file);
+    }
+  } else if (planned.write_unified_spawns &&
+             (overwrite_existing || map.getSpawnFile().empty())) {
     map.setSpawnFile(planned.spawn_file);
   }
-  if (planned.write_zones && map.getZoneFile().empty()) {
+  if (planned.write_zones && (overwrite_existing || map.getZoneFile().empty())) {
     map.setZoneFile(planned.zone_file);
   }
-  if (planned.write_waypoints && map.getWaypointFile().empty()) {
+  if (planned.write_waypoints &&
+      (overwrite_existing || map.getWaypointFile().empty())) {
     map.setWaypointFile(planned.waypoint_file);
   }
 }
@@ -121,7 +128,7 @@ void planZoneSidecar(const std::filesystem::path &dir, const std::string &stem,
                      const Domain::ChunkedMap &map,
                      const Domain::EffectiveFormatRules &rules,
                      const Domain::IZoneStore *zone_store, bool fresh,
-                     PlannedSidecars &plan) {
+                     bool emit_empty_sidecars, PlannedSidecars &plan) {
   if (!plan.active_zone_codec) {
     return;
   }
@@ -140,7 +147,7 @@ void planZoneSidecar(const std::filesystem::path &dir, const std::string &stem,
   const bool wants_sidecar =
       (effective_zone_store &&
        plan.active_zone_codec->wantsSidecarWrite(map, *effective_zone_store)) ||
-      fresh;
+      fresh || emit_empty_sidecars;
   if (!wants_sidecar) {
     return;
   }
@@ -318,7 +325,8 @@ PlannedSidecars MapSavingService::planSidecars(
 
   const std::string configured_house = fresh ? std::string() : map.getHouseFile();
   if (options.save_houses &&
-      (!configured_house.empty() || !map.getHouses().empty())) {
+      (options.emit_empty_sidecars || !configured_house.empty() ||
+       !map.getHouses().empty())) {
     plan.house_file = resolveSafeSidecarFilename(
         configured_house, stem + "-house.xml", plan.warnings, "house");
     plan.house_path = dir / IO::toUtf8Path(plan.house_file);
@@ -331,8 +339,8 @@ PlannedSidecars MapSavingService::planSidecars(
     const std::string cfg_npc = fresh ? std::string() : map.getNpcFile();
     const std::string cfg_spawn = fresh ? std::string() : map.getSpawnFile();
     if (plan.split_spawns) {
-      if (!cfg_monster.empty() || !cfg_npc.empty() || !cfg_spawn.empty() ||
-          has_spawns) {
+      if (options.emit_empty_sidecars || !cfg_monster.empty() ||
+          !cfg_npc.empty() || !cfg_spawn.empty() || has_spawns) {
         plan.monster_file = resolveSafeSidecarFilename(
             cfg_monster, stem + "-monster.xml", plan.warnings, "monster");
         plan.npc_file = resolveSafeSidecarFilename(
@@ -341,7 +349,7 @@ PlannedSidecars MapSavingService::planSidecars(
         plan.npc_path = dir / IO::toUtf8Path(plan.npc_file);
         plan.write_split_spawns = true;
       }
-    } else if (!cfg_spawn.empty() || has_spawns) {
+    } else if (options.emit_empty_sidecars || !cfg_spawn.empty() || has_spawns) {
       plan.spawn_file = resolveSafeSidecarFilename(
           cfg_spawn, stem + "-spawn.xml", plan.warnings, "spawn");
       plan.spawn_path = dir / IO::toUtf8Path(plan.spawn_file);
@@ -349,7 +357,8 @@ PlannedSidecars MapSavingService::planSidecars(
     }
   }
 
-  planZoneSidecar(dir, stem, map, rules, zone_store, fresh, plan);
+  planZoneSidecar(dir, stem, map, rules, zone_store, fresh,
+                  options.emit_empty_sidecars, plan);
 
   if (options.waypoint_target == Domain::OtbmWriteTarget::Xml ||
       options.waypoint_target == Domain::OtbmWriteTarget::Both) {
@@ -373,7 +382,8 @@ PlannedSidecars MapSavingService::planSidecars(
 MapSaveResult MapSavingService::save(
     const std::filesystem::path &path, Domain::ChunkedMap &map,
     SaveProgressCallback progress,
-    const Domain::ClientVersion *client_version) {
+    const Domain::ClientVersion *client_version,
+    bool derive_fresh_sidecar_names, bool emit_empty_sidecars) {
   std::optional<IO::ZoneCodecRegistry> default_codecs;
   const IO::ZoneCodecRegistry &effective_codecs =
       IO::resolveZoneCodecRegistry(zone_codecs_, default_codecs);
@@ -384,12 +394,14 @@ MapSaveResult MapSavingService::save(
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
       .waypoint_target = Domain::OtbmWriteTarget::Otbm,
+      .derive_fresh_sidecar_names = derive_fresh_sidecar_names,
+      .emit_empty_sidecars = emit_empty_sidecars,
   };
   const PlannedSidecars planned =
       planSidecars(path, map, rules, plan_opts, &effective_codecs);
 
   const SidecarSnapshot prev(map);
-  applyPlannedSidecarsToMap(map, planned);
+  applyPlannedSidecarsToMap(map, planned, derive_fresh_sidecar_names);
 
   MapSaveResult result = saveImpl(path, map, rules, planned, &effective_codecs,
                                   std::move(progress));
@@ -402,7 +414,8 @@ MapSaveResult MapSavingService::save(
 MapSaveResult MapSavingService::save(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     SaveProgressCallback progress,
-    const Domain::ClientVersion *client_version) {
+    const Domain::ClientVersion *client_version,
+    bool derive_fresh_sidecar_names, bool emit_empty_sidecars) {
   std::optional<IO::ZoneCodecRegistry> default_codecs;
   const IO::ZoneCodecRegistry &effective_codecs =
       IO::resolveZoneCodecRegistry(zone_codecs_, default_codecs);
@@ -413,6 +426,8 @@ MapSaveResult MapSavingService::save(
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
       .waypoint_target = Domain::OtbmWriteTarget::Otbm,
+      .derive_fresh_sidecar_names = derive_fresh_sidecar_names,
+      .emit_empty_sidecars = emit_empty_sidecars,
   };
   const PlannedSidecars planned =
       planSidecars(path, map, rules, plan_opts, &effective_codecs);
@@ -582,7 +597,6 @@ MapSaveResult MapSavingService::saveImpl(
       write_options);
 
   appendUniqueWarnings(result.warnings, otbm_result.warnings);
-  result.invalid_generic_attrs = otbm_result.invalid_generic_attrs;
   result.items_converted = otbm_result.items_converted;
   result.items_skipped = otbm_result.items_skipped;
   result.diagnostics = otbm_result.diagnostics;

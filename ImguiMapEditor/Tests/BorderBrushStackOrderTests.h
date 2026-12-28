@@ -413,8 +413,8 @@ inline void testWallDoorAndMaterialSwapStackOrder() {
 
   require(wallA->applyDoor(map, *tw, DoorType::Normal, false, false),
           "applyDoor must succeed");
-  require(tileItemIds(tw) == (std::vector<uint16_t>{4793, 9999, 1209, 2406}),
-          "applyDoor morphing ord=2 wall to OnTop door must re-sort door+deco after prop");
+  require(tileItemIds(tw) == (std::vector<uint16_t>{4793, 9999, 2406, 1209}),
+          "P1-12: applyDoor morphing ord=2 wall to OnTop door must maintain strict [Order1 | Common | OnTop] order");
 
   require(wallA->removeDoor(map, *tw), "removeDoor must succeed");
   require(tileItemIds(tw) == (std::vector<uint16_t>{4793, 1025, 9999, 2406}),

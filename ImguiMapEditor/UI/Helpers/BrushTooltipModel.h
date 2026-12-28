@@ -59,6 +59,7 @@ enum class TooltipTagAnchor : uint8_t {
 enum class TooltipHeaderBadge : uint8_t {
   None = 0,
   Spawn,
+  NpcSpawn,
   House,
   GuildHall,
   HouseExit,

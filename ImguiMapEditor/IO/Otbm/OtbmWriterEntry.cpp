@@ -252,6 +252,21 @@ void writeTileAreas(
         area_chunks[std::make_tuple(area_x, area_y, static_cast<int>(z))].push_back(chunk);
     });
 
+    // Also include zone-only positions where no Domain::Tile exists yet.
+    std::map<std::tuple<int, int, int>, std::vector<Domain::Position>> zone_only_areas;
+    if (ctx.zone_store && !ctx.zone_store->empty()) {
+        std::vector<Domain::Position> occupied;
+        ctx.zone_store->collectOccupiedPositions(occupied);
+        for (const Domain::Position& zpos : occupied) {
+            if (map.getTile(zpos) != nullptr) {
+                continue;
+            }
+            const auto key = std::make_tuple(zpos.x >> 8, zpos.y >> 8, static_cast<int>(zpos.z));
+            zone_only_areas[key].push_back(zpos);
+            (void)area_chunks[key];
+        }
+    }
+
     const size_t total_areas = area_chunks.size();
     size_t current_area = 0;
 
@@ -281,6 +296,9 @@ void writeTileAreas(
                     }
                 });
             }
+            if (const auto zit = zone_only_areas.find(key); zit != zone_only_areas.end()) {
+                ctx.skipped_out_of_range_tiles += zit->second.size();
+            }
             current_area++;
             continue;
         }
@@ -292,6 +310,16 @@ void writeTileAreas(
             });
 
         bool area_opened = false;
+        auto ensureAreaOpened = [&]() {
+            if (!area_opened) {
+                writer.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
+                writer.writeU16(static_cast<uint16_t>(area_x * 256));
+                writer.writeU16(static_cast<uint16_t>(area_y * 256));
+                writer.writeU8(static_cast<uint8_t>(area_z));
+                area_opened = true;
+            }
+        };
+
         for (const auto* chunk : sorted_chunks) {
             if (isCancelled(options)) {
                 if (area_opened) {
@@ -316,18 +344,32 @@ void writeTileAreas(
                     ctx.skipped_out_of_range_tiles++;
                     return;
                 }
-                if (!area_opened) {
-                    writer.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
-                    writer.writeU16(static_cast<uint16_t>(area_x * 256));
-                    writer.writeU16(static_cast<uint16_t>(area_y * 256));
-                    writer.writeU8(static_cast<uint8_t>(area_z));
-                    area_opened = true;
-                }
+                ensureAreaOpened();
                 if (writeTile(writer, tile->getPosition(), *tile, result.items_written,
                               version, ctx)) {
                     result.tiles_written++;
                 }
             });
+        }
+
+        if (const auto zit = zone_only_areas.find(key); zit != zone_only_areas.end()) {
+            auto sorted_zpos = zit->second;
+            std::sort(sorted_zpos.begin(), sorted_zpos.end(),
+                      [](const Domain::Position& a, const Domain::Position& b) {
+                          return std::tie(a.y, a.x) < std::tie(b.y, b.x);
+                      });
+            for (const Domain::Position& zpos : sorted_zpos) {
+                if (!isValidOtbmPosition(zpos)) {
+                    ctx.skipped_out_of_range_tiles++;
+                    continue;
+                }
+                ensureAreaOpened();
+                const Domain::Tile empty_tile(zpos);
+                if (writeTile(writer, zpos, empty_tile, result.items_written,
+                              version, ctx)) {
+                    result.tiles_written++;
+                }
+            }
         }
 
         if (area_opened) {
@@ -382,9 +424,13 @@ void writeWaypointsNode(
          waypoint_target == Domain::OtbmWriteTarget::Both);
     const auto& waypoints = map.getWaypoints();
 
-    if (version >= OtbmVersion::V3) {
+    const bool require_waypoints_for_family =
+        Domain::isProtobufServerFamily(ctx.rules.server_family);
+
+    if (version >= OtbmVersion::V3 || require_waypoints_for_family) {
         const bool emit_waypoints_node =
             ctx.rules.require_waypoints_node_on_v3_plus ||
+            require_waypoints_for_family ||
             (wants_inline_waypoints && !waypoints.empty());
         if (!emit_waypoints_node) {
             return;
@@ -545,7 +591,6 @@ OtbmWriteResult OtbmWriter::write(
 
     result.items_converted = ctx.items_converted;
     result.items_skipped = ctx.items_skipped;
-    result.invalid_generic_attrs = ctx.invalid_generic_attrs;
     result.diagnostics = ctx.diagnostics;
 
     if (result.error == "Cancelled") {

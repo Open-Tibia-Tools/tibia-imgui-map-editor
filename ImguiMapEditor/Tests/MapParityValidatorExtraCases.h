@@ -89,7 +89,7 @@ inline void testWaypointStringConstraints() {
       saw_oversized_wp = true;
     }
     if (issue.rule == ParityRuleId::UnsafeStringBytes &&
-        issue.severity == ParitySeverity::Warning &&
+        issue.severity == ParitySeverity::Error &&
         issue.position == pos_unsafe) {
       saw_unsafe_wp = true;
     }
@@ -273,7 +273,7 @@ inline void testAbaInstanceIdSafety() {
   map_b->~ChunkedMap();
 }
 
-inline void testHouseTileGroundSlotAndAttributeMapKeyConstraints() {
+inline void testHouseTileGroundSlotAndTextConstraints() {
   using namespace MapEditor::Domain;
   using namespace MapEditor::Domain::History;
   using namespace MapEditor::Services;
@@ -302,7 +302,6 @@ inline void testHouseTileGroundSlotAndAttributeMapKeyConstraints() {
   ChunkedMap map;
   map.createNew(64, 64, 1525);
   MapFormatProfile prof = resolveDefaultMapFormatProfile(canary_cv);
-  prof.use_attribute_map = true;
   map.setFormatProfile(prof);
   auto ver = map.getVersion();
   ver.items_major_version = 4;
@@ -322,15 +321,17 @@ inline void testHouseTileGroundSlotAndAttributeMapKeyConstraints() {
   t_bed->setHouseId(1);
   t_bed->emplaceGround(106, catalog.getItemTypeByServerId(106));
 
-  // AttributeMap custom key constraints: oversized key (>= 8192B) + raw 0xFD key
+  // Item text string constraints: oversized text (>= 8192B) + raw 0xFD byte
   Tile *t_attr = map.getOrCreateTile({6, 4, 7});
   t_attr->emplaceGround(100, catalog.getItemTypeByServerId(100));
-  auto item = std::make_unique<Item>(201);
-  item->setGenericAttribute(std::string(8192u, 'k'), int64_t{1});
-  std::string raw_key = "bad_key_";
-  raw_key.push_back(static_cast<char>(0xFD));
-  item->setGenericAttribute(raw_key, int64_t{2});
-  t_attr->addItemDirect(std::move(item));
+  auto item_long = std::make_unique<Item>(201);
+  item_long->setText(std::string(8192u, 'k'));
+  t_attr->addItemDirect(std::move(item_long));
+  auto item_raw = std::make_unique<Item>(201);
+  std::string raw_text = "bad_text_";
+  raw_text.push_back(static_cast<char>(0xFD));
+  item_raw->setText(raw_text);
+  t_attr->addItemDirect(std::move(item_raw));
 
   MapParityValidator validator;
   const ParityScanReport &rep = validator.scan(map, &catalog, 1u, &canary_cv);
@@ -342,26 +343,30 @@ inline void testHouseTileGroundSlotAndAttributeMapKeyConstraints() {
       countExtraRule(rep, ParityRuleId::OversizedString,
                      ParitySeverity::Error) == 1u &&
           countExtraRule(rep, ParityRuleId::UnsafeStringBytes,
-                         ParitySeverity::Warning) == 1u,
-      "AttributeMap keys must be checked by inspectStringConstraints (8192B & 0xFD)");
+                         ParitySeverity::Error) == 1u,
+      "Item text must be checked by inspectStringConstraints (8192B & 0xFD)");
 
-  // Auto-fix removes dropped ground-slot items on house tiles + Undo/Redo works
+  // Auto-fix removes dropped ground-slot items on house tiles AND sanitizes strings + Undo/Redo works
   const EffectiveFormatRules rules =
       resolveFormatRules(map.getFormatProfile(), &canary_cv, 4u, 4u);
   HistoryManager hist;
   const ParityFixResult fix =
       validator.fixAllSafe(map, &catalog, rules, rep.issues, &hist);
-  requireExtra(fix.items_modified == 2u && !map.getTile({4, 4, 7})->hasGround() &&
-                   !map.getTile({5, 4, 7})->hasGround(),
-               "fixAllSafe must remove server-dropped ground-slot items on HOUSETILE");
+  requireExtra(fix.items_modified == 4u && !map.getTile({4, 4, 7})->hasGround() &&
+                   !map.getTile({5, 4, 7})->hasGround() &&
+                   map.getTile({6, 4, 7})->getItem(0)->getText().size() == 8191u &&
+                   map.getTile({6, 4, 7})->getItem(1)->getText() == "bad_text_",
+               "fixAllSafe must remove server-dropped house items and sanitize invalid Canary strings");
   requireExtra(!hist.undo(&map, &catalog).empty() &&
                    map.getTile({4, 4, 7})->hasGround() &&
-                   map.getTile({5, 4, 7})->hasGround(),
-               "Undo must restore removed house ground-slot items");
+                   map.getTile({5, 4, 7})->hasGround() &&
+                   map.getTile({6, 4, 7})->getItem(0)->getText().size() == 8192u,
+               "Undo must restore removed house ground-slot items and original strings");
   requireExtra(!hist.redo(&map, &catalog).empty() &&
                    !map.getTile({4, 4, 7})->hasGround() &&
-                   !map.getTile({5, 4, 7})->hasGround(),
-               "Redo must re-remove house ground-slot items");
+                   !map.getTile({5, 4, 7})->hasGround() &&
+                   map.getTile({6, 4, 7})->getItem(0)->getText().size() == 8191u,
+               "Redo must re-apply house cleanup and string sanitization");
 }
 
 inline void testDeepContainerCompaction() {
@@ -403,7 +408,7 @@ inline void runAll() {
   testWaypointStringConstraints();
   testFixAllSafeMismatchedCachedMapGuard();
   testAbaInstanceIdSafety();
-  testHouseTileGroundSlotAndAttributeMapKeyConstraints();
+  testHouseTileGroundSlotAndTextConstraints();
   testDeepContainerCompaction();
 }
 

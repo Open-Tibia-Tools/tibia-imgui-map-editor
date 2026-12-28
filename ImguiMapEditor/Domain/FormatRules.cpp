@@ -56,8 +56,15 @@ void populateTfsRules(EffectiveFormatRules &rules,
   rules.fluid_mapping = map_profile.fluid_mapping;
 
   const uint32_t client_ver = client ? client->getVersion() : 0u;
+  const uint32_t client_otb_major = client ? client->getOtbMajor() : 0u;
   const bool is_pre_800 = (client_ver > 0u && client_ver < 800u);
-  const bool is_pre_810 = (client_ver > 0u && client_ver < 810u);
+  const bool is_pre_810 =
+      (client_otb_major > 0u && client_otb_major <= 2u) ||
+      (client_otb_major == 0u && client_ver > 0u && client_ver < 810u) ||
+      (client == nullptr &&
+       ((map_items_major > 0u && map_items_major <= 2u) ||
+        (map_items_major == 3u && map_items_minor >= 3u &&
+         map_items_minor < 8u)));
   const bool is_modern_1097_plus =
       (client_ver >= 1097u) ||
       (client_ver == 0u &&
@@ -70,12 +77,16 @@ void populateTfsRules(EffectiveFormatRules &rules,
 
   rules.min_items_major = is_pre_810 ? 2u : 3u;
   rules.min_items_minor = is_pre_810 ? 3u : 8u;
+  rules.max_items_major = std::max<uint32_t>(3u, client_otb_major);
   rules.default_items_major = (client && client->getOtbMajor() > 0u)
                                   ? client->getOtbMajor()
                                   : (is_pre_810 ? 2u : 3u);
   rules.default_items_minor = (client && client->getOtbVersion() > 0u)
                                   ? client->getOtbVersion()
                                   : (is_pre_810 ? 7u : 57u);
+  rules.expected_client_otb_major = client_otb_major;
+  rules.expected_client_otb_minor = client ? client->getOtbVersion() : 0u;
+  rules.expected_client_version = client_ver;
   clampDefaultItemsToMinimum(rules);
   rules.warn_items_major_below_3 = false;
   rules.require_non_empty_map_data = true;
@@ -101,8 +112,6 @@ void populateTfsRules(EffectiveFormatRules &rules,
   rules.allowed_item_attrs = attrs;
   rules.podium_encoding = is_modern_1097_plus ? PodiumWireEncoding::OtbmAttr40
                                               : PodiumWireEncoding::None;
-  rules.encode_desc_in_attribute_map = false;
-  rules.encode_tier_in_attribute_map = false;
 
   const uint32_t eff_major =
       map_items_major > 0u ? map_items_major : rules.default_items_major;
@@ -112,8 +121,6 @@ void populateTfsRules(EffectiveFormatRules &rules,
   rules.supports_classification_tiers =
       is_modern_1097_plus &&
       (eff_major > 3u || (eff_major == 3u && eff_minor >= 60u));
-  rules.podium_supports_look_type_ex = false;
-  rules.remap_tantugly_podium_ex = false;
   rules.default_podium_direction = 0u; // North
 
   rules.tile_attr_mode = TileAttrParserMode::Loop;
@@ -143,24 +150,18 @@ void populateTfsRules(EffectiveFormatRules &rules,
 
 void populateProtobufFamilyRules(EffectiveFormatRules &rules,
                                  const MapFormatProfile &map_profile) noexcept {
-  rules.server_family = map_profile.server_family;
+  rules.server_family = ServerFamily::Canary;
   rules.item_def_precedence = ItemDefPrecedence::CanaryProtobuf;
   rules.fluid_mapping = map_profile.fluid_mapping;
 
-  const bool use_attr_map = map_profile.use_attribute_map;
-
-  uint16_t ver_mask = otbmVersionBit(OtbmVersion::V2) |
-                      otbmVersionBit(OtbmVersion::V3) |
-                      otbmVersionBit(OtbmVersion::V4) |
-                      otbmVersionBit(OtbmVersion::V5);
-  if (use_attr_map) {
-    ver_mask |= otbmVersionBit(OtbmVersion::V6);
-  }
-  rules.supported_otbm_versions_mask = ver_mask;
+  rules.supported_otbm_versions_mask = otbmVersionBit(OtbmVersion::V3) |
+                                       otbmVersionBit(OtbmVersion::V4) |
+                                       otbmVersionBit(OtbmVersion::V5);
   rules.default_otbm_version = OtbmVersion::V5;
 
   rules.min_items_major = 3u;
   rules.min_items_minor = 0u;
+  rules.max_items_major = 0u;
   rules.default_items_major = 4u;
   rules.default_items_minor = 4u;
   rules.warn_items_major_below_3 = true;
@@ -172,21 +173,10 @@ void populateProtobufFamilyRules(EffectiveFormatRules &rules,
   rules.max_string_bytes = 8192u;
   rules.warns_on_non_utf8_0xfd = true;
 
-  if (use_attr_map) {
-    // Full Canary: native {4,5,6,8,10,14,15,22} + AttributeMap (128)
-    rules.allowed_item_attrs =
-        ItemAttrMask::kCore | ItemAttrMask::AttributeMap;
-    rules.podium_encoding = PodiumWireEncoding::CanaryAttributeMap128;
-  } else {
-    // Strict 9-attribute Canary/Crystal mode: {4,5,6,7,8,10,14,15,22}
-    rules.allowed_item_attrs = ItemAttrMask::kCore | ItemAttrMask::Desc;
-    rules.podium_encoding = PodiumWireEncoding::None;
-  }
-  rules.encode_desc_in_attribute_map = use_attr_map;
-  rules.encode_tier_in_attribute_map = use_attr_map;
-  rules.supports_classification_tiers = use_attr_map;
-  rules.podium_supports_look_type_ex = use_attr_map;
-  rules.remap_tantugly_podium_ex = use_attr_map;
+  // Strict 9-attribute Canary/Crystal wire set: {4,5,6,7,8,10,14,15,22}
+  rules.allowed_item_attrs = ItemAttrMask::kCore | ItemAttrMask::Desc;
+  rules.podium_encoding = PodiumWireEncoding::None;
+  rules.supports_classification_tiers = false;
   rules.default_podium_direction = 2u; // South
 
   rules.tile_attr_mode = TileAttrParserMode::SinglePassStrict;
@@ -195,7 +185,7 @@ void populateProtobufFamilyRules(EffectiveFormatRules &rules,
   rules.max_tile_visible_things = 10u;
 
   rules.allow_ext_spawn_npc_23 = true;
-  rules.min_spawn_time_sec = 1;
+  rules.min_spawn_time_sec = 10;
   rules.default_spawn_direction = 0u;
   rules.disallow_duplicate_monster_per_tile = true;
 
@@ -211,14 +201,12 @@ void populateProtobufFamilyRules(EffectiveFormatRules &rules,
                        HouseTilePolicy::DropFlagOnlyTiles;
   rules.stack_quirks = StackOrderQuirks::LastGroundWinsAlways |
                        StackOrderQuirks::LastDuplicateTileWins |
-                       StackOrderQuirks::ReserveLocalPlayerSlot;
-  if (!use_attr_map) {
-    rules.stack_quirks |= StackOrderQuirks::ClampEmptySplashToWater;
-  }
+                       StackOrderQuirks::ReserveLocalPlayerSlot |
+                       StackOrderQuirks::ClampEmptySplashToWater;
   rules.warns_on_deprecated_items = false;
   rules.render_invalidates_deprecated_items = false;
   rules.warns_on_deequip_transforms = true;
-  rules.hides_zero_client_id_items = !use_attr_map;
+  rules.hides_zero_client_id_items = true;
 }
 
 void populateSrvRules(EffectiveFormatRules &rules,
@@ -256,11 +244,7 @@ void populateSrvRules(EffectiveFormatRules &rules,
       ItemAttrMask::Count | ItemAttrMask::Duration |
       ItemAttrMask::RuntimeState17_21 | ItemAttrMask::OpaqueUnknown;
   rules.podium_encoding = PodiumWireEncoding::None;
-  rules.encode_desc_in_attribute_map = false;
-  rules.encode_tier_in_attribute_map = false;
   rules.supports_classification_tiers = false;
-  rules.podium_supports_look_type_ex = false;
-  rules.remap_tantugly_podium_ex = false;
   rules.default_podium_direction = 0u;
 
   rules.tile_attr_mode = TileAttrParserMode::Loop;
@@ -321,6 +305,16 @@ bool EffectiveFormatRules::validateHeaderItems(
     return false;
   }
 
+  if (max_items_major > 0u && major > max_items_major) {
+    if (out_reason) {
+      *out_reason = std::format(
+          "{} requires items major version <= {} (got {}.{})",
+          serverFamilyDisplayName(server_family), max_items_major, major,
+          minor);
+    }
+    return false;
+  }
+
   return true;
 }
 
@@ -332,7 +326,6 @@ RenderParityFlags EffectiveFormatRules::toRenderParityFlags() const noexcept {
       .stack_quirks = stack_quirks,
       .disallow_deprecated_items = render_invalidates_deprecated_items,
       .skip_zero_client_id = hides_zero_client_id_items,
-      .remap_tantugly_podium_ex = remap_tantugly_podium_ex,
   };
 }
 
@@ -352,7 +345,6 @@ ServerFamily inferServerFamily(ItemDataSource source) noexcept {
 FluidMapping defaultFluidForFamily(ServerFamily family) noexcept {
   switch (family) {
   case ServerFamily::Canary:
-  case ServerFamily::Crystal:
     return FluidMapping::Canary;
   case ServerFamily::Srv:
     return FluidMapping::Srv;
@@ -374,15 +366,6 @@ resolveDefaultProfileForFamily(ServerFamily family) noexcept {
   case ServerFamily::Canary:
     profile.otbm_version = OtbmVersion::V5;
     profile.compress_gzip = false;
-    profile.use_attribute_map = true;
-    profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
-    profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
-    profile.zone_system_id = std::string(ZoneSystems::kCanary);
-    break;
-  case ServerFamily::Crystal:
-    profile.otbm_version = OtbmVersion::V5;
-    profile.compress_gzip = true;
-    profile.use_attribute_map = false;
     profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
     profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
     profile.zone_system_id = std::string(ZoneSystems::kCanary);
@@ -391,7 +374,6 @@ resolveDefaultProfileForFamily(ServerFamily family) noexcept {
   case ServerFamily::Tfs:
     profile.otbm_version = OtbmVersion::V3;
     profile.compress_gzip = false;
-    profile.use_attribute_map = false;
     profile.spawn_mode = SpawnStorageMode::Unified;
     profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
     profile.zone_system_id.clear();
@@ -406,8 +388,6 @@ std::string_view serverFamilyDisplayName(ServerFamily family) noexcept {
     return "TFS";
   case ServerFamily::Canary:
     return "Canary";
-  case ServerFamily::Crystal:
-    return "Crystal";
   case ServerFamily::Srv:
     return "SRV";
   }
@@ -497,15 +477,6 @@ std::string formatMapSummaryLine(const MapFormatProfile &profile,
                                  options.zone_display_name);
   }
 
-  if (!is_sec && options.include_attr_map &&
-      isProtobufServerFamily(profile.server_family)) {
-    if (profile.use_attribute_map) {
-      out += " | AttrMap 128";
-    } else if (options.include_strict_attr_label) {
-      out += " | Strict 9-Attr";
-    }
-  }
-
   if (!is_sec && options.include_compression) {
     if (profile.compress_gzip) {
       out += " | GZIP";
@@ -562,7 +533,6 @@ inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept {
     profile.source = FormatDetectionSource::DetectedFromFile;
     profile.otbm_version = facts.otbm_version;
     profile.compress_gzip = false;
-    profile.use_attribute_map = false;
     profile.spawn_mode = SpawnStorageMode::Unified;
     profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
     profile.fluid_mapping = FluidMapping::Srv;
@@ -574,52 +544,35 @@ inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept {
   profile.compress_gzip = facts.is_compressed;
 
   const bool is_v5 = (facts.otbm_version == OtbmVersion::V5);
-  const bool is_v6 = (facts.otbm_version == OtbmVersion::V6);
   const bool items_canary_4 = (facts.items_major >= 4u);
   const bool items_canary_0 =
       (facts.items_major == 0u && facts.items_minor == 0u) &&
       (facts.has_parsed_header || facts.client_version >= 1200u);
 
   const bool hard_protobuf_wire =
-      facts.is_compressed || is_v6 || facts.saw_attribute_map_128 ||
-      facts.saw_canary_tile_zones || facts.has_ext_spawn_npc_file ||
-      facts.has_ext_zone_file || facts.has_explicit_split_spawn;
+      facts.is_compressed || facts.saw_canary_tile_zones ||
+      facts.has_ext_spawn_npc_file || facts.has_ext_zone_file ||
+      facts.has_explicit_split_spawn;
   const bool soft_protobuf_header = is_v5 || items_canary_4 || items_canary_0;
-  const ServerFamily proto_family =
-      (facts.is_compressed && !facts.saw_attribute_map_128 && !is_v6)
-          ? ServerFamily::Crystal
-          : ServerFamily::Canary;
-  const bool proto_attr_map =
-      is_v6 || facts.saw_attribute_map_128 || !facts.is_compressed;
 
   if (hard_protobuf_wire) {
-    profile.server_family = proto_family;
+    profile.server_family = ServerFamily::Canary;
     profile.source = FormatDetectionSource::DetectedFromFile;
-    profile.use_attribute_map = proto_attr_map;
   } else if (facts.saw_tfs_tile_zones) {
     profile.server_family = ServerFamily::Tfs;
     profile.source = FormatDetectionSource::DetectedFromFile;
-    profile.use_attribute_map = false;
   } else if (soft_protobuf_header) {
-    profile.server_family = proto_family;
+    profile.server_family = ServerFamily::Canary;
     profile.source = FormatDetectionSource::DetectedFromFile;
-    profile.use_attribute_map = proto_attr_map;
   } else if (facts.has_explicit_unified_spawn) {
     profile.server_family = ServerFamily::Tfs;
     profile.source = FormatDetectionSource::DetectedFromFile;
-    profile.use_attribute_map = false;
   } else if (facts.client_data_source.has_value()) {
-    const bool is_proto_client =
-        (*facts.client_data_source == ItemDataSource::Protobuf);
-    profile.server_family =
-        is_proto_client ? proto_family
-                        : inferServerFamily(*facts.client_data_source);
+    profile.server_family = inferServerFamily(*facts.client_data_source);
     profile.source = FormatDetectionSource::InferredFromClient;
-    profile.use_attribute_map = is_proto_client && proto_attr_map;
   } else {
     profile.server_family = ServerFamily::Tfs;
     profile.source = FormatDetectionSource::InferredFromClient;
-    profile.use_attribute_map = false;
   }
 
   profile.fluid_mapping = defaultFluidForFamily(profile.server_family);
@@ -630,8 +583,7 @@ inferHeaderFormatProfile(const OtbmHeaderFacts &facts) noexcept {
   } else if (facts.has_explicit_unified_spawn) {
     profile.spawn_mode = SpawnStorageMode::Unified;
     profile.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
-  } else if (isProtobufServerFamily(profile.server_family) &&
-             (is_v5 || is_v6)) {
+  } else if (isProtobufServerFamily(profile.server_family)) {
     profile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
     profile.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
   } else {
@@ -665,9 +617,7 @@ EffectiveFormatRules resolveFormatRules(const MapFormatProfile &map_profile,
                                         uint32_t map_items_minor) noexcept {
   const bool client_matches_family =
       client != nullptr &&
-      (inferServerFamily(client->getDataSource()) == map_profile.server_family ||
-       (client->getDataSource() == ItemDataSource::Protobuf &&
-        isProtobufServerFamily(map_profile.server_family)));
+      inferServerFamily(client->getDataSource()) == map_profile.server_family;
   const ClientVersion *matched_client = client_matches_family ? client : nullptr;
 
   EffectiveFormatRules rules;
@@ -677,7 +627,6 @@ EffectiveFormatRules resolveFormatRules(const MapFormatProfile &map_profile,
                      map_items_minor);
     break;
   case ServerFamily::Canary:
-  case ServerFamily::Crystal:
     populateProtobufFamilyRules(rules, map_profile);
     break;
   case ServerFamily::Srv:

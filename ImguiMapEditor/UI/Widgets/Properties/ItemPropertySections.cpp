@@ -9,7 +9,6 @@
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
-#include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
 #include "UI/Widgets/Properties/CompactItemSummarySections.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
@@ -331,70 +330,6 @@ void renderPodiumOmittedNotice(std::string_view reason, bool compact) {
   ImGui::PopStyleColor(2);
 }
 
-void renderPodiumLookTypeExRow(Domain::PodiumData &working,
-                               PropertyCommitMode commit_mode,
-                               const ItemSectionContext &ctx, float label_w,
-                               bool &out_changed, bool &out_committed) {
-  const float frame_h = ImGui::GetFrameHeight();
-  const float sp = ImGui::GetStyle().ItemSpacing.x;
-  const char *lbl = ctx.compact_layout ? "LookTypeEx" : "Item LookTypeEx";
-  renderLabeledRow(lbl, label_w, [&]() {
-    const float avail_w = ImGui::GetContentRegionAvail().x;
-    const float input_w = std::max(72.0f, avail_w - frame_h - sp);
-    int32_t ex_val = static_cast<int32_t>(working.look_type_ex);
-    const auto field = inputIntRange(
-        "##PodiumLookTypeEx", ex_val, 0, Services::Properties::kMaxOutfitLook,
-        commit_mode,
-        {.step = 1,
-         .step_fast = 10,
-         .width = input_w,
-         .tooltip =
-             "Item appearance ID displayed on the podium instead of LookType "
-             "(0 = use outfit LookType; Canary AttributeMap 128)"});
-    if (field.changed || field.committed) {
-      working.look_type_ex = static_cast<uint16_t>(
-          std::clamp<int32_t>(ex_val, 0, Services::Properties::kMaxOutfitLook));
-      out_changed |= field.changed;
-      out_committed |= field.committed;
-    }
-    ImGui::SameLine(0.0f, sp);
-    if (Utils::RenderSquareIconButton(
-            "ClearLookTypeEx", ICON_FA_XMARK,
-            working.look_type_ex == 0u ? "Item LookTypeEx is already 0"
-                                       : "Clear Item LookTypeEx (set to 0)",
-            false, working.look_type_ex == 0u)) {
-      working.look_type_ex = 0u;
-      out_changed = true;
-      out_committed = true;
-    }
-  });
-
-  if (working.look_type_ex > 0u) {
-    Typography::ScopedFont small_font(Typography::Role::Small);
-    const Domain::ItemType *ex_type = nullptr;
-    if (ctx.client_data) {
-      ex_type = ctx.client_data->getItemTypeByClientId(working.look_type_ex);
-      if (!ex_type) {
-        ex_type = ctx.client_data->getItemTypeByServerId(working.look_type_ex);
-      }
-    }
-    const float indent_x = ImGui::GetCursorPosX() + label_w;
-    if (ex_type && !ex_type->name.empty()) {
-      ImGui::SetCursorPosX(indent_x);
-      ImGui::PushStyleColor(ImGuiCol_Text, SC::MutedText());
-      ImGui::TextUnformatted(ex_type->name.data(),
-                             ex_type->name.data() + ex_type->name.size());
-      ImGui::PopStyleColor();
-    }
-    if (working.look_type_ex == 35105u) {
-      ImGui::SetCursorPosX(indent_x);
-      ImGui::TextColored(
-          SC::InfoText(),
-          ICON_FA_CIRCLE_INFO " Canary remaps Tantugly LookTypeEx 35105 -> 39003.");
-    }
-  }
-}
-
 void renderPodiumSection(
     Services::Properties::ItemPropertyEdit &edit,
     const Services::Properties::ItemPropertyCapabilities &caps,
@@ -414,10 +349,6 @@ void renderPodiumSection(
         pod_committed = true;
       }
     });
-    if (caps.podium_supports_look_type_ex) {
-      renderPodiumLookTypeExRow(working, commit_mode, ctx, label_w, pod_changed,
-                                pod_committed);
-    }
     if (pod_changed || pod_committed) {
       edit.podium = working;
       res.changed |= pod_changed;
@@ -428,12 +359,6 @@ void renderPodiumSection(
 
   ImGui::TextColored(SC::HeaderText(), "Podium Outfit");
   ImGui::Spacing();
-
-  if (caps.podium_supports_look_type_ex) {
-    renderPodiumLookTypeExRow(working, commit_mode, ctx, label_w, pod_changed,
-                              pod_committed);
-    ImGui::Spacing();
-  }
 
   if (ctx.outfit_picker_widget) {
     const OutfitPickerContext outfit_ctx{.client_data = ctx.client_data,
@@ -496,11 +421,9 @@ void renderPodiumSection(
   if (caps.is_door && caps.is_real_door) consider("Door ID");
   if (caps.is_teleport && ctx.compact_layout) consider("Destination");
   if (caps.is_depot) consider("Depot Town");
-  if (caps.is_podium) {
-    if (ctx.compact_layout) { consider("Outfit"); consider("Platform"); }
-    if (caps.podium_supports_look_type_ex) {
-      consider(ctx.compact_layout ? "LookTypeEx" : "Item LookTypeEx");
-    }
+  if (caps.is_podium && ctx.compact_layout) {
+    consider("Outfit");
+    consider("Platform");
   }
   if (caps.is_container && ctx.compact_layout) consider("Contents");
   return std::max(ctx.compact_layout ? 82.0f : 98.0f,

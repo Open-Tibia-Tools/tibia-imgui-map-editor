@@ -469,10 +469,7 @@ bool computeCreaturePartRects(const Domain::Creature &creature,
 
   if (outfit.lookType == 0 && outfit.lookItem > 0) {
     const Domain::ItemType *item_type =
-        client_data->getItemTypeByServerId(outfit.lookItem);
-    if (!item_type) {
-      item_type = client_data->getItemTypeByClientId(outfit.lookItem);
-    }
+        client_data->resolveItemTypeByLookId(outfit.lookItem);
     if (!item_type || item_type->sprite_ids.empty()) return false;
 
     ItemPartGeometryParams ip{params.tile_x, params.tile_y, params.tile_z,

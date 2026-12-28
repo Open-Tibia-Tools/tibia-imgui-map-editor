@@ -17,8 +17,8 @@ struct ResolvedTileHooks {
     if (!type) {
       return;
     }
-    hook_south |= type->hookSouth();
-    hook_east |= type->hookEast();
+    hook_south |= type->visualHookSouth();
+    hook_east |= type->visualHookEast();
   }
 };
 

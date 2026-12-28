@@ -2,7 +2,6 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
-#include "Utils/AsciiStringUtils.h"
 #include <optional>
 #include <spdlog/spdlog.h>
 
@@ -67,7 +66,7 @@ bool WaypointBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   if (const auto *occupant = map.getWaypointAt(pos);
-      occupant && !Utils::equalsIgnoreCaseAscii(occupant->name, waypointName_)) {
+      occupant && occupant->name != waypointName_) {
     map.removeWaypointAt(pos);
   }
 

@@ -12,32 +12,33 @@
 namespace MapEditor::IO::SpawnDetail {
 
 [[nodiscard]] inline int32_t mergeRadiusValues(int32_t a, int32_t b) noexcept {
-  return (a == -1 || b == -1) ? -1 : std::max(a, b);
+  return std::max(a, b);
 }
 
 [[nodiscard]] inline int32_t
 effectiveSpawnRadius(const Domain::Spawn &spawn,
                      SpawnKindFilter filter) noexcept {
   if (filter == SpawnKindFilter::NpcsOnly) {
-    return spawn.npc_radius != 0 ? spawn.npc_radius : spawn.radius;
+    return spawn.effectiveRadius(/*npc=*/true, /*splitSpawns=*/true);
   }
   if (filter == SpawnKindFilter::MonstersOnly) {
-    return spawn.radius != 0 ? spawn.radius : spawn.npc_radius;
+    return spawn.effectiveRadius(/*npc=*/false, /*splitSpawns=*/true);
   }
-  if (spawn.radius == -1 || spawn.npc_radius == -1) return -1;
-  return std::max(spawn.radius, spawn.npc_radius);
+  return spawn.maxFiniteRadius();
 }
 
 [[nodiscard]] inline bool isValidWriteRadius(int32_t radius) noexcept {
-  return radius == -1 || radius >= 1;
+  return Domain::Spawn::isValidRadius(radius);
 }
 
 [[nodiscard]] inline Domain::Spawn makeSpawnData(const Domain::Position &pos,
                                                  int32_t radius,
                                                  Domain::SpawnKind kind) noexcept {
+  const int32_t mon_radius =
+      Domain::hasFlag(kind, Domain::SpawnKind::Monster) ? radius : 0;
   const int32_t npc_radius =
       Domain::hasFlag(kind, Domain::SpawnKind::Npc) ? radius : 0;
-  return Domain::Spawn(pos, radius, kind, npc_radius);
+  return Domain::Spawn(pos, mon_radius, kind, npc_radius);
 }
 
 [[nodiscard]] inline bool mergeSpawnData(Domain::Spawn &existing,
@@ -59,12 +60,6 @@ effectiveSpawnRadius(const Domain::Spawn &spawn,
         effectiveSpawnRadius(incoming, SpawnKindFilter::MonstersOnly);
     existing.radius =
         had_monsters ? mergeRadiusValues(existing.radius, in_mon) : in_mon;
-  } else if (!had_monsters) {
-    existing.radius = existing.npc_radius != 0
-                          ? existing.npc_radius
-                          : mergeRadiusValues(existing.radius, incoming.radius);
-  } else if (existing.radius == 0) {
-    existing.radius = incoming.radius;
   }
   return existing.kinds != prev_kinds || existing.radius != prev_radius ||
          existing.npc_radius != prev_npc_radius;
@@ -81,16 +76,9 @@ expandSpawnRadiusForCreature(Domain::Spawn &active_spawn,
   const int32_t prev_r = active_spawn.radius;
   const int32_t prev_nr = active_spawn.npc_radius;
   if (is_npc && npc_split_context) {
-    if (active_spawn.npc_radius != -1) {
-      active_spawn.npc_radius = std::max(active_spawn.npc_radius, offset_dist);
-    }
-    if (!active_spawn.hasMonsters() && active_spawn.radius != -1) {
-      active_spawn.radius = std::max(active_spawn.radius, offset_dist);
-    }
+    active_spawn.npc_radius = std::max(active_spawn.npc_radius, offset_dist);
   } else {
-    if (active_spawn.radius != -1) {
-      active_spawn.radius = std::max(active_spawn.radius, offset_dist);
-    }
+    active_spawn.radius = std::max(active_spawn.radius, offset_dist);
     if (is_npc && active_spawn.npc_radius > 0) {
       active_spawn.npc_radius = std::max(active_spawn.npc_radius, offset_dist);
     }

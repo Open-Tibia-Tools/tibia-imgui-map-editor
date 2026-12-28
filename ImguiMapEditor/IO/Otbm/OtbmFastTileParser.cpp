@@ -178,7 +178,7 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
                         bool last_ground_wins_always, Domain::Tile &tile,
                         std::vector<uint8_t> &scratch,
                         std::vector<std::string> &warnings,
-                        bool &out_saw_attribute_map, std::string &error) {
+                        std::string &error) {
   auto item = parseItemHeader(child, otbm_ver, client_data);
   if (!item) {
     Domain::OpaqueChildNode raw_node;
@@ -195,8 +195,7 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
   }
 
   const uint32_t initial_id = item->getServerId();
-  if (!parseItemAttributes(child, *item, client_data, rules, warnings,
-                           out_saw_attribute_map)) {
+  if (!parseItemAttributes(child, *item, client_data, rules, warnings)) {
     return wrapInvalidItemChild(item_node_start, cur, end, initial_id, tile,
                                 scratch, error);
   }
@@ -218,7 +217,7 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
 
   if (cur < end && *cur == kNodeStart) {
     if (!parseContainerChildren(cur, end, *item, otbm_ver, client_data, rules,
-                                scratch, warnings, out_saw_attribute_map, 0)) {
+                                scratch, warnings, 0)) {
       return wrapInvalidItemChild(item_node_start, cur, end, resolved_id, tile,
                                   scratch, error);
     }
@@ -238,6 +237,7 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
 bool decodeTileFlagCodecs(uint32_t flags, FastPayload &tp,
                           const Domain::Position &pos, Domain::Tile &tile,
                           const ZoneCodecRegistry *zone_codecs,
+                          const Domain::EffectiveFormatRules &rules,
                           OtbmWorkerBatch &batch) {
   if (!zone_codecs) {
     tile.orMapFlags(flags);
@@ -251,7 +251,7 @@ bool decodeTileFlagCodecs(uint32_t flags, FastPayload &tp,
   std::vector<FlagCodecEntry> matched;
   uint32_t handled_mask = 0u;
   for (const auto &codec_ptr : zone_codecs->all()) {
-    if (!codec_ptr) {
+    if (!codec_ptr || !codec_ptr->allowsTileFlagBy(rules)) {
       continue;
     }
     const uint32_t mask = codec_ptr->handledTileFlagMask();
@@ -308,6 +308,7 @@ void parseTileAttributes(FastPayload &tp, OtbmVersion otbm_ver,
                          const Domain::Position &pos,
                          const Domain::ItemDefinitionStore *client_data,
                          const ZoneCodecRegistry *zone_codecs,
+                         const Domain::EffectiveFormatRules &rules,
                          bool last_ground_wins_always, Domain::Tile &tile,
                          OtbmWorkerBatch &batch) {
   bool done_attrs = false;
@@ -327,7 +328,8 @@ void parseTileAttributes(FastPayload &tp, OtbmVersion otbm_ver,
         done_attrs = true;
         break;
       }
-      if (!decodeTileFlagCodecs(flags, tp, pos, tile, zone_codecs, batch)) {
+      if (!decodeTileFlagCodecs(flags, tp, pos, tile, zone_codecs, rules,
+                                batch)) {
         done_attrs = true;
       }
       break;
@@ -370,8 +372,7 @@ bool parseTileChildren(const uint8_t *&cur, const uint8_t *end,
     if (child_type == static_cast<uint8_t>(OtbmNode::Item)) {
       if (!parseTileItemChild(child_node_start, cur, end, child, otbm_ver,
                               client_data, rules, last_ground_wins_always, tile,
-                              batch.scratch, batch.warnings,
-                              batch.saw_attribute_map, batch.error)) {
+                              batch.scratch, batch.warnings, batch.error)) {
         return false;
       }
     } else if (child_type == static_cast<uint8_t>(OtbmNode::TileZone)) {
@@ -534,7 +535,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
       batch.house_tiles.emplace_back(house_id, pos);
     }
 
-    parseTileAttributes(tp, otbm_ver, pos, client_data, zone_codecs,
+    parseTileAttributes(tp, otbm_ver, pos, client_data, zone_codecs, rules,
                         last_ground_wins_always, *tile, batch);
 
     if (!parseTileChildren(cur, end, otbm_ver, pos, client_data, zone_codecs,

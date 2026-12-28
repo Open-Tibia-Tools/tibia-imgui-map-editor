@@ -383,15 +383,9 @@ std::optional<ResolvedBrushSelection> resolveCreatureBrushSelection(
     const Domain::Tile &tile, const Domain::Creature &creature,
     const BrushRegistry *brushes, const BrushController *brush_controller) {
   const BrushRegistry *reg = resolveRegistry(brushes, brush_controller);
-  if (reg && tile.getCreatureBrushId() != InvalidBrushId) {
-    if (auto sel = selectBrushById(reg, tile.getCreatureBrushId(),
-                                   BrushPickMode::Creature)) {
-      return sel;
-    }
-  }
-  if (brush_controller) {
-    if (auto sel = brush_controller->resolveBrushFromTile(
-            tile, BrushPickMode::Creature)) {
+  const Core::BrushId storedId = tile.getCreatureBrushId(creature.is_npc);
+  if (reg && storedId != InvalidBrushId) {
+    if (auto sel = selectBrushById(reg, storedId, BrushPickMode::Creature)) {
       return sel;
     }
   }
@@ -403,6 +397,12 @@ std::optional<ResolvedBrushSelection> resolveCreatureBrushSelection(
       return makeSelection(b, BrushPickMode::Creature);
     }
   }
+  if (brush_controller) {
+    if (auto sel = brush_controller->resolveBrushFromTile(
+            tile, BrushPickMode::Creature)) {
+      return sel;
+    }
+  }
   return std::nullopt;
 }
 
@@ -411,9 +411,11 @@ resolveSpawnBrushSelection(const Domain::Tile &tile,
                            const BrushRegistry *brushes,
                            const BrushController *brush_controller) {
   const BrushRegistry *reg = resolveRegistry(brushes, brush_controller);
-  if (reg && tile.getSpawnBrushId() != InvalidBrushId) {
-    if (auto sel =
-            selectBrushById(reg, tile.getSpawnBrushId(), BrushPickMode::Spawn)) {
+  const bool npcOnly = tile.hasSpawn() && tile.getSpawn()->isNpcOnly();
+  const Core::BrushId storedId =
+      npcOnly ? tile.getNpcSpawnBrushId() : tile.getSpawnBrushId();
+  if (reg && storedId != InvalidBrushId) {
+    if (auto sel = selectBrushById(reg, storedId, BrushPickMode::Spawn)) {
       return sel;
     }
   }

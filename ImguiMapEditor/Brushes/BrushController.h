@@ -321,6 +321,7 @@ public:
   // === Built-in Brush Accessors ===
 
   SpawnBrush *getSpawnBrush() { return builtins_->spawn(); }
+  SpawnBrush *getNpcSpawnBrush() { return builtins_->npcSpawn(); }
   FlagBrush *getPZBrush() { return builtins_->pz(); }
   FlagBrush *getNoPvpBrush() { return builtins_->noPvp(); }
   FlagBrush *getNoLogoutBrush() { return builtins_->noLogout(); }

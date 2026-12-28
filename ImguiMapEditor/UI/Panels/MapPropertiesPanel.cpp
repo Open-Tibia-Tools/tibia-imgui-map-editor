@@ -18,10 +18,9 @@ namespace {
 
 namespace SC = SemanticColors;
 
-constexpr std::array<Domain::ServerFamily, 4> kServerFamilies = {
+constexpr std::array<Domain::ServerFamily, 3> kServerFamilies = {
     Domain::ServerFamily::Tfs,
     Domain::ServerFamily::Canary,
-    Domain::ServerFamily::Crystal,
     Domain::ServerFamily::Srv,
 };
 
@@ -107,7 +106,7 @@ bool renderPrimaryFormatControls(
     ImGui::EndCombo();
   }
   Utils::SetTooltipOnHover(
-      "Target server engine family (TFS, Canary, Crystal, or SRV). Switching ID space requires Save Converted Copy.",
+      "Target server engine family (TFS, Canary/Crystal, or SRV). Switching ID space requires Save Converted Copy.",
       ImGuiHoveredFlags_AllowWhenDisabled);
   ImGui::Spacing();
 
@@ -200,7 +199,6 @@ Domain::MapFormatProfile MapPropertiesPanel::buildProfileFromEdit(
           .container_format = Domain::MapContainerFormat::Otbm,
           .otbm_version = e.otbm_version,
           .compress_gzip = e.compress_gzip,
-          .use_attribute_map = e.use_attribute_map,
           .spawn_mode = e.spawn_mode,
           .spawn_codec_id = e.spawn_codec_id,
           .zone_system_id = e.zone_system_id,
@@ -213,7 +211,6 @@ void MapPropertiesPanel::applyProfileToEdit(
   e.server_family = p.server_family;
   e.otbm_version = p.otbm_version;
   e.compress_gzip = p.compress_gzip;
-  e.use_attribute_map = p.use_attribute_map;
   e.spawn_mode = p.spawn_mode;
   e.spawn_codec_id = p.spawn_codec_id;
   e.zone_system_id = p.zone_system_id;
@@ -288,7 +285,6 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
         .lock_workspace_intent = effective_workspace_lock,
         .show_zones = false,
         .show_compression = false,
-        .show_attribute_map = true,
         .show_reset_button = true,
         .id_scope = "MapPropsFormatOptions",
     };

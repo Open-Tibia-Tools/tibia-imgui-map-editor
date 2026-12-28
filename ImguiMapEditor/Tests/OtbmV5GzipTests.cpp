@@ -119,7 +119,7 @@ std::unique_ptr<ChunkedMap> buildOtbm5Map(const ItemDefinitionStore& store, bool
     rune->setUniqueId(8765);
     rune->setText("Arcane");
     rune->setDescription("High charges");
-    rune->setTier(3); // Encoded via AttributeMap (128) on Canary; omitted in strict Crystal mode
+    rune->setTier(3); // Omitted in Canary/Crystal strict 9-attr OTBM
     t1->addItem(std::move(rune));
 
     t1->setSpawn(std::make_unique<Spawn>(Position{100, 100, 7}, 3));
@@ -191,7 +191,7 @@ void verifyLoadedOtbm5(const fs::path& mapPath, const ItemDefinitionStore& store
     require(lrune->getCharges() == 1200, "Tile 1 uint16_t charges (>255) mismatch");
     require(lrune->getActionId() == 4321 && lrune->getUniqueId() == 8765, "Tile 1 aid/uid mismatch");
     require(lrune->getText() == "Arcane" && lrune->getDescription() == "High charges", "Tile 1 text/desc mismatch");
-    require(lrune->getTier() == 3, "Canary OTBM 5 (use_attribute_map=true) must round-trip Tier via AttributeMap");
+    require(lrune->getTier() == 0, "Canary/Crystal OTBM 5 omits Tier (strict 9-attr)");
     require(lt1->getCreature() != nullptr && !lt1->getCreature()->is_npc &&
             lt1->getCreature()->name == "Dragon", "Monster creature mismatch");
 
@@ -235,46 +235,13 @@ void testOtbm5UncompressedAndGzip(const fs::path& rootDir, const ItemDefinitionS
     verifyLoadedOtbm5(directMap, store, true);
 }
 
-void testExtendedServerIdV4AndV5(const fs::path& rootDir, const ItemDefinitionStore& store) {
+void testExtendedServerIdV5Strict(const fs::path& rootDir, const ItemDefinitionStore& store) {
     require(store.getItemTypeByServerId(70000) != nullptr, "ItemDefinitionStore uint32 server_id lookup failed");
     require(store.getItemTypeByClientId(70001) != nullptr, "ItemDefinitionStore uint32 client_id lookup failed");
 
-    // Canary V4 (use_attribute_map=true): server_id > 65535 uses 0 in u16 slot + "serverId" in AttributeMap
-    ChunkedMap v4Map;
-    v4Map.createNew(64, 64, 1340, static_cast<uint32_t>(OtbmVersion::V4), 3, 60, "V4 Extended ID");
-    v4Map.setFormatProfile(MapFormatProfile{
-        .server_family = ServerFamily::Canary,
-        .otbm_version = OtbmVersion::V4,
-        .use_attribute_map = true,
-        .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-        .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
-    });
-    auto* tV4 = v4Map.getOrCreateTile(Position{10, 10, 7});
-    tV4->setGround(std::make_unique<Item>(100));
-    auto extV4 = std::make_unique<Item>(70000);
-    extV4->setType(store.getItemTypeByServerId(70000));
-    extV4->setCharges(1200);
-    tV4->addItem(std::move(extV4));
-
-    const fs::path v4Path = rootDir / "v4_extended.otbm";
-    require(OtbmWriter::write(v4Path, v4Map, OtbmVersion::V4, &store).success, "V4 write failed");
-    const auto v4Read = OtbmReader::read(v4Path, &store);
-    require(v4Read.success && v4Read.map, "V4 read failed");
-    const Tile* ltV4 = v4Read.map->getTile(Position{10, 10, 7});
-    require(ltV4 && ltV4->getItemCount() == 1, "V4 extended item missing");
-    const Item* lExt = ltV4->getItem(0);
-    require(lExt->getServerId() == 70000 && lExt->getType() == store.getItemTypeByServerId(70000),
-            "V4 serverId AttributeMap fallback failed");
-    require(lExt->getCharges() == 1200, "V4 AttributeMap charges mismatch");
-
-    // V5 Canary strict (use_attribute_map=false / Crystal mode): native u16 IDs only, no AttributeMap
+    // V5 Canary/Crystal strict 9-attr: native u16 IDs only; >65535 warns and writes 0; tier omitted
     ChunkedMap v5Map;
-    v5Map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0, "V5 Strict");
-    {
-        auto strictProfile = v5Map.getFormatProfile();
-        strictProfile.use_attribute_map = false;
-        v5Map.setFormatProfile(strictProfile);
-    }
+    v5Map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4, "V5 Strict");
     auto* tV5 = v5Map.getOrCreateTile(Position{12, 12, 7});
     tV5->setGround(std::make_unique<Item>(100));
     auto nativeItem = std::make_unique<Item>(200);
@@ -285,7 +252,9 @@ void testExtendedServerIdV4AndV5(const fs::path& rootDir, const ItemDefinitionSt
     tV5->addItem(std::move(overItem));
 
     const fs::path v5Path = rootDir / "v5_ids.otbm";
-    require(OtbmWriter::write(v5Path, v5Map, OtbmVersion::V5, &store).success, "V5 strict write failed");
+    const auto wRes = OtbmWriter::write(v5Path, v5Map, OtbmVersion::V5, &store);
+    require(wRes.success && !wRes.warnings.empty(),
+            "V5 strict write should succeed with warning for >65535 item ID");
     const auto v5Read = OtbmReader::read(v5Path, &store);
     require(v5Read.success && v5Read.map, "V5 strict read failed");
     const Tile* ltV5 = v5Read.map->getTile(Position{12, 12, 7});
@@ -294,25 +263,10 @@ void testExtendedServerIdV4AndV5(const fs::path& rootDir, const ItemDefinitionSt
     bool sawZeroFallback = false;
     for (const auto& it : ltV5->getItems()) {
         if (it->getServerId() == 200 && it->getCharges() == 1200 && it->getTier() == 0) sawNative = true;
-        if (it->getServerId() == 0 && !it->getGenericAttribute("serverId")) sawZeroFallback = true;
+        if (it->getServerId() == 0) sawZeroFallback = true;
     }
     require(sawNative, "V5 strict native serverId/charges/omitted-tier mismatch");
-    require(sawZeroFallback, "V5 strict (use_attribute_map=false) must omit AttributeMap for >65535 IDs");
-
-    // V5 Canary full (use_attribute_map=true): AttributeMap (128) preserves >65535 IDs and tier (P0-04)
-    {
-        auto fullProfile = v5Map.getFormatProfile();
-        fullProfile.use_attribute_map = true;
-        v5Map.setFormatProfile(fullProfile);
-    }
-    const fs::path v5FullPath = rootDir / "v5_full_attrmap.otbm";
-    require(OtbmWriter::write(v5FullPath, v5Map, OtbmVersion::V5, &store).success, "V5 full write failed");
-    const auto v5FullRead = OtbmReader::read(v5FullPath, &store);
-    require(v5FullRead.success && v5FullRead.map, "V5 full read failed");
-    const Tile* ltV5Full = v5FullRead.map->getTile(Position{12, 12, 7});
-    require(ltV5Full && ltV5Full->getItemCount() == 2, "V5 full items missing");
-    require(ltV5Full->getItem(0)->getTier() == 3 && ltV5Full->getItem(1)->getServerId() == 70000,
-            "V5 Canary full (use_attribute_map=true) must preserve tier & serverId=70000 via AttributeMap");
+    require(sawZeroFallback, "V5 strict must write 0 for >65535 item IDs");
 }
 
 void testOtbmIdConverterGzipV5(const fs::path& rootDir, const ItemDefinitionStore& store) {
@@ -509,7 +463,7 @@ int main() {
         TempDirGuard tmp("tme-otbm-v5-gzip-tests");
         const ItemDefinitionStore store = makeStore();
         testOtbm5UncompressedAndGzip(tmp.path, store);
-        testExtendedServerIdV4AndV5(tmp.path, store);
+        testExtendedServerIdV5Strict(tmp.path, store);
         testOtbmIdConverterGzipV5(tmp.path, store);
         testHistoryUndoRedoV5(store);
         testItemDefinitionResolverProtobuf();

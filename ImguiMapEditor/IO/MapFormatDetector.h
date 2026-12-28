@@ -29,8 +29,6 @@ struct SpawnProbeInput {
 struct FormatDetectionInput {
   std::filesystem::path otbm_path;
   OtbmResult header;
-  bool saw_attribute_map_128 = false;
-  bool has_attribute_map_scan = false;
   std::optional<Domain::ItemDataSource> client_data_source;
   std::optional<Domain::FluidMapping> detected_fluid_mapping;
   std::string detected_xml_root;
@@ -42,7 +40,6 @@ struct FormatDetectionResult {
       Domain::FormatDetectionSource::InferredFromClient;
   Domain::OtbmVersion otbm_version = Domain::OtbmVersion::V3;
   bool compress_gzip = false;
-  bool use_attribute_map = false;
   Domain::SpawnStorageMode spawn_mode = Domain::SpawnStorageMode::Unified;
   std::string spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
   Domain::ZoneSystemId zone_system_id;
@@ -75,6 +72,10 @@ public:
                              const OtbmResult &header,
                              const ZoneCodecRegistry &registry,
                              std::vector<std::string> &warnings);
+
+  [[nodiscard]] static bool
+  isHeaderProtobufMap(const std::filesystem::path &otbm_path,
+                      const OtbmResult &header);
 
 private:
   MapFormatDetector() = delete;

@@ -24,6 +24,10 @@ namespace Domain {
 class CanaryZoneStore;
 class TfsZoneStore;
 
+struct FloorSpawnSummary {
+  int32_t max_finite_radius = 0;
+};
+
 /**
  * Spatial index for a single floor level using a 2-level flat superchunk page
  * table for standard coordinates [0..65535] (zero-hash O(1) lookup and
@@ -148,6 +152,8 @@ public:
 
   size_t getTileCount() const;
   void clear();
+  void invalidateSpawnSummary() noexcept { spawn_summary_dirty_ = true; }
+  [[nodiscard]] const FloorSpawnSummary &getSpawnSummary() const;
 
 private:
   static uint64_t chunkKey(int32_t chunk_x, int32_t chunk_y) {
@@ -166,6 +172,8 @@ private:
   std::unique_ptr<std::array<std::unique_ptr<Superchunk>, PAGE_DIM * PAGE_DIM>>
       pages_;
   Core::FlatHashMap<uint64_t, std::unique_ptr<Chunk>> overflow_chunks_;
+  mutable FloorSpawnSummary spawn_summary_;
+  mutable bool spawn_summary_dirty_ = false;
 };
 
 /**
@@ -200,6 +208,7 @@ public:
                         std::vector<Chunk *> &out_result) const;
 
   const Chunk *getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) const;
+  [[nodiscard]] const FloorSpawnSummary &getFloorSpawnSummary(int16_t floor) const;
 
   void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
                           std::unique_ptr<Chunk> chunk);

@@ -409,7 +409,9 @@ void MapSearchScanner::processChunk(const ChunkKey &key, ScanSink &sink) const {
     chunk->forEachTile([this, scan_creatures, scan_items, &sink](const Tile *tile) {
       if (tile == nullptr) return;
       if (scan_creatures && tile->hasCreature()) {
-        evaluateCreature(tile->getPosition(), *tile->getCreature(), sink);
+        tile->forEachCreature([this, tile, &sink](const Creature &cr) {
+          evaluateCreature(tile->getPosition(), cr, sink);
+        });
       }
       if (scan_items) evaluateTileItems(tile->getPosition(), *tile, sink);
     });
@@ -423,7 +425,9 @@ void MapSearchScanner::processChunk(const ChunkKey &key, ScanSink &sink) const {
 void MapSearchScanner::processTile(const Tile &tile, bool eval_missing_ground,
                                    ScanSink &sink) const {
   if (mode_.creatures && tile.hasCreature()) {
-    evaluateCreature(tile.getPosition(), *tile.getCreature(), sink);
+    tile.forEachCreature([this, &tile, &sink](const Creature &cr) {
+      evaluateCreature(tile.getPosition(), cr, sink);
+    });
   }
   if (mode_.items) evaluateTileItems(tile.getPosition(), tile, sink);
   if (eval_missing_ground && !tile.hasGround()) {

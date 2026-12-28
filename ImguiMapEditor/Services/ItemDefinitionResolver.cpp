@@ -94,7 +94,7 @@ std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
       precedence == ItemDefPrecedence::DatOnly) {
     resolved.reserve(dat_result.items.size());
     for (const auto &dat : dat_result.items) {
-      resolved.push_back(createDatOwnedItem(dat));
+      resolved.push_back(createDatOwnedItem(dat, precedence));
     }
     normalizeResolvedItemTypes(resolved);
     return resolved;
@@ -110,6 +110,15 @@ std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
   for (const auto &server_item : server_items) {
     Domain::ItemType item;
     applyServerFragment(item, server_item);
+
+    // TFS OTB servers ignore legacy OTB FLAG_FLOORCHANGE* bits
+    // (bits 8..12) and resolve floorchange exclusively from items.xml.
+    if (precedence == ItemDefPrecedence::TfsOtb) {
+      item.flags = item.flags &
+                   ~(ItemFlag::FloorChange | ItemFlag::FloorChangeDown |
+                     ItemFlag::FloorChangeNorth | ItemFlag::FloorChangeEast |
+                     ItemFlag::FloorChangeSouth | ItemFlag::FloorChangeWest);
+    }
 
     const auto dat_it = dat_by_client_id.find(item.client_id);
     if (dat_it != dat_by_client_id.end()) {
@@ -172,10 +181,14 @@ void ItemDefinitionResolver::applyServerFragment(
     else if (server_item.group == ItemGroup::Key) item.item_type = ItemTypeEnum::Key;
     else if (server_item.group == ItemGroup::Podium) item.item_type = ItemTypeEnum::Podium;
   }
+  if (server_item.group == ItemGroup::Podium ||
+      item.item_type == ItemTypeEnum::Podium) {
+    enableFlag(item, ItemFlag::Podium, true);
+  }
 }
 
 Domain::ItemType ItemDefinitionResolver::createDatOwnedItem(
-    const IO::DatItemFragment &dat) {
+    const IO::DatItemFragment &dat, ItemDefPrecedence precedence) {
   Domain::ItemType item;
   item.server_id = dat.id;
   item.client_id = dat.id;
@@ -184,7 +197,7 @@ Domain::ItemType ItemDefinitionResolver::createDatOwnedItem(
     item.description = dat.description;
   }
   applyDatVisualsOnly(item, dat, DatVisualOverwriteMode::ReplaceVisuals);
-  applyDatClassificationAndGameplay(item, dat);
+  applyDatClassificationAndGameplay(item, dat, precedence);
   normalizeResolvedItemType(item);
   return item;
 }
@@ -253,18 +266,21 @@ void ItemDefinitionResolver::applyDatVisualsOnly(
     enableFlag(item, ItemFlag::Animation, dat_animated);
   }
 
-  // Visual-only DAT flags
+  // Visual-only DAT flags (including visual hook orientation for hangables)
   setFlag(item, ItemFlag::DontHide, dat.dont_hide);
   setFlag(item, ItemFlag::Translucent, dat.is_translucent);
   setFlag(item, ItemFlag::LyingObject, dat.is_lying_object);
   setFlag(item, ItemFlag::NoMoveAnimation, dat.no_move_animation);
   setFlag(item, ItemFlag::TopEffect, dat.top_effect);
   setFlag(item, ItemFlag::LensHelp, dat.lens_help > 0);
+  setFlag(item, ItemFlag::HasDatHooks, true);
+  setFlag(item, ItemFlag::DatHookEast, dat.is_horizontal);
+  setFlag(item, ItemFlag::DatHookSouth, dat.is_vertical);
 }
 
 void ItemDefinitionResolver::applyDatClassificationAndGameplay(
-    Domain::ItemType &item,
-    const IO::DatItemFragment &dat) {
+    Domain::ItemType &item, const IO::DatItemFragment &dat,
+    ItemDefPrecedence precedence) {
   item.group = datGroup(dat);
 
   if (dat.ground_speed > 0) {
@@ -294,8 +310,12 @@ void ItemDefinitionResolver::applyDatClassificationAndGameplay(
   enableFlag(item, ItemFlag::Stackable, dat.is_stackable);
   enableFlag(item, ItemFlag::Useable, dat.is_useable || dat.usable);
   enableFlag(item, ItemFlag::CanReadText, dat.is_writable || dat.writable_once);
-  enableFlag(item, ItemFlag::CanWriteText, dat.is_writable);
-  enableFlag(item, ItemFlag::WriteOnce, dat.writable_once);
+  // Canary/Crystal read only canReadText from appearances.dat; writable
+  // & maxTextLen come exclusively from items.xml. DatOnly retains DAT flags.
+  if (precedence != ItemDefPrecedence::CanaryProtobuf) {
+    enableFlag(item, ItemFlag::CanWriteText, dat.is_writable);
+    enableFlag(item, ItemFlag::WriteOnce, dat.writable_once);
+  }
   enableFlag(item, ItemFlag::IsHangable, dat.is_hangable);
   enableFlag(item, ItemFlag::HookEast, dat.is_horizontal);
   enableFlag(item, ItemFlag::HookSouth, dat.is_vertical);
@@ -319,12 +339,16 @@ void ItemDefinitionResolver::applyDatClassificationAndGameplay(
   if (dat.market_category > 0u) {
     item.market_category = static_cast<uint8_t>(
         std::min<uint16_t>(dat.market_category, uint16_t{255u}));
+    if (dat.market_category == 12u && item.item_type == ItemTypeEnum::None) {
+      item.item_type = ItemTypeEnum::Rune;
+    }
   }
   if (!dat.market_name.empty()) {
     item.market_name = dat.market_name;
   }
 
-  if ((dat.is_writable || dat.writable_once) && item.maxTextLen == 0) {
+  if (precedence != ItemDefPrecedence::CanaryProtobuf &&
+      (dat.is_writable || dat.writable_once) && item.maxTextLen == 0) {
     item.maxTextLen = dat.max_text_length;
   }
   if (dat.classification > 0) {
@@ -333,8 +357,11 @@ void ItemDefinitionResolver::applyDatClassificationAndGameplay(
   if (dat.proficiency_id > 0u) {
     item.proficiency_id = dat.proficiency_id;
   }
-  if (dat.is_podium && item.item_type == ItemTypeEnum::None) {
-    item.item_type = ItemTypeEnum::Podium;
+  if (dat.is_podium) {
+    enableFlag(item, ItemFlag::Podium, true);
+    if (item.item_type == ItemTypeEnum::None) {
+      item.item_type = ItemTypeEnum::Podium;
+    }
   }
   if (dat.weapon_type.has_value() &&
       *dat.weapon_type != Domain::WeaponType::None &&
@@ -367,9 +394,10 @@ void ItemDefinitionResolver::normalizeResolvedItemTypes(
   }
 }
 
-void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item,
-                                              const IO::XmlItemFragment &xml) {
-  ItemXmlOverrideApplier::apply(item, xml);
+void ItemDefinitionResolver::mergeXmlOverride(
+    Domain::ItemType &item, const IO::XmlItemFragment &xml,
+    bool allow_pickupable_aliases_pickupable) {
+  ItemXmlOverrideApplier::apply(item, xml, allow_pickupable_aliases_pickupable);
 }
 
 void ItemDefinitionResolver::normalizeResolvedItemType(Domain::ItemType &item) {
@@ -403,8 +431,9 @@ void ItemDefinitionResolver::normalizeResolvedItemType(Domain::ItemType &item) {
     item.always_on_top_order = 2;
   }
 
-  if (item.rotateTo != 0) {
-    item.flags = item.flags | ItemFlag::Rotatable;
+  if (item.group == ItemGroup::Podium ||
+      item.item_type == ItemTypeEnum::Podium) {
+    item.flags = item.flags | ItemFlag::Podium;
   }
 
   // Bidirectional sync between ItemFlag::FloorChange* bits and bool fields

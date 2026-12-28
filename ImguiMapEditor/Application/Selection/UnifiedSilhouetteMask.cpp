@@ -133,7 +133,7 @@ bool computeTargetBounds(const UnifiedSilhouetteInput &in,
           if (id.type == Domain::Selection::EntityType::Ground && type &&
               type->width <= 1 && type->height <= 1 &&
               type->draw_offset_x == 0 && type->draw_offset_y == 0 &&
-              !type->hasElevation() && type->frames <= 1 &&
+              type->elevationPixels() == 0u && type->frames <= 1 &&
               type->pattern_x <= 1 && type->pattern_y <= 1 &&
               type->pattern_z <= 1 && type->layers <= 1 &&
               type->sprite_ids.size() == 1 && type->sprite_ids[0] != 0) {

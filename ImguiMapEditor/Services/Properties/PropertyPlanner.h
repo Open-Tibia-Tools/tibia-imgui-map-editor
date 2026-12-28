@@ -67,6 +67,8 @@ struct CreaturePropertyPlan {
   bool has_changes = false;
   int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
   int32_t direction = 2;
+  bool update_weight = false;
+  std::optional<uint32_t> weight;
 };
 
 struct SpawnCreatureTimeChange {

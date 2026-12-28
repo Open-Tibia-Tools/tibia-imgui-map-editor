@@ -24,16 +24,30 @@ bool isMissingPlaceholder(const Domain::CreatureType *type) noexcept {
 
 struct TileRemovalPlan {
   bool remove_spawn = false;
-  bool remove_creature = false;
-  std::vector<uint32_t> alt_indices;
+  bool remove_monster = false;
+  bool remove_npc = false;
+  std::vector<uint32_t> monster_alt_indices;
+  std::vector<uint32_t> npc_alt_indices;
+};
+
+struct VisitedCreatureKey {
+  Domain::Position pos;
+  bool is_npc = false;
+  bool operator==(const VisitedCreatureKey &) const noexcept = default;
+};
+
+struct VisitedCreatureKeyHash {
+  size_t operator()(const VisitedCreatureKey &k) const noexcept {
+    const size_t h = k.pos.hash();
+    return h ^
+           (static_cast<size_t>(k.is_npc ? 0x9E3779B97F4A7C15ULL : 0ULL) +
+            (h << 6) + (h >> 2));
+  }
 };
 
 [[nodiscard]] int32_t
 resolveEffectiveSpawnRadius(const Domain::Spawn &spawn) noexcept {
-  if (spawn.radius == -1 || spawn.npc_radius == -1) {
-    return -1;
-  }
-  return std::max({1, spawn.radius, spawn.npc_radius});
+  return std::max<int32_t>(Config::Spawn::MIN_RADIUS, spawn.maxFiniteRadius());
 }
 
 struct SpawnScanContext {
@@ -44,7 +58,7 @@ struct SpawnScanContext {
   int32_t max_time = Config::Spawn::MAX_SPAWN_TIME;
   uint32_t next_id = 1;
   std::vector<SpawnIssue> issues;
-  std::unordered_set<Domain::Position> visited_creatures;
+  std::unordered_set<VisitedCreatureKey, VisitedCreatureKeyHash> visited_creatures;
 
   void pushIssue(std::string name, Domain::Position pos,
                  Domain::Position spawn_center, int32_t spawntime, bool is_npc,
@@ -102,19 +116,21 @@ void inspectCreatureDatabase(SpawnScanContext &ctx,
        ++alt_idx) {
     const auto &alt = creature.alternatives[alt_idx];
     const Domain::CreatureType *alt_type =
-        ctx.client_data->getCreatureType(alt.name, false);
+        ctx.client_data->getCreatureType(alt.name, is_npc);
     if (isMissingPlaceholder(alt_type)) {
       const Domain::CreatureType *any_alt =
           ctx.client_data->findCreatureTypeAnyKind(alt.name);
-      if (!isMissingPlaceholder(any_alt) && any_alt->is_npc) {
-        ctx.pushIssue(alt.name, check_pos, spawn_pos, spawntime, false,
+      if (!isMissingPlaceholder(any_alt) && any_alt->is_npc != is_npc) {
+        ctx.pushIssue(alt.name, check_pos, spawn_pos, spawntime, is_npc,
                       SpawnIssueType::KindMismatch,
-                      std::format("Alternative #{} '{}' is an NPC, not a monster.",
-                                  alt_idx + 1, alt.name),
+                      std::format("Alternative #{} '{}' is registered as {}, not {}.",
+                                  alt_idx + 1, alt.name,
+                                  any_alt->is_npc ? "NPC" : "Monster",
+                                  is_npc ? "NPC" : "Monster"),
                       true, alt_idx);
       } else {
         ctx.pushIssue(
-            alt.name, check_pos, spawn_pos, spawntime, false,
+            alt.name, check_pos, spawn_pos, spawntime, is_npc,
             SpawnIssueType::UnknownCreature,
             std::format("Alternative #{} creature '{}' not found in database.",
                         alt_idx + 1, alt.name),
@@ -124,24 +140,21 @@ void inspectCreatureDatabase(SpawnScanContext &ctx,
   }
 }
 
-void inspectTileCreature(SpawnScanContext &ctx, const Domain::Tile *tile,
-                         const Domain::Position &check_pos,
-                         const Domain::Position &spawn_pos) {
-  if (!tile || !tile->hasCreature() ||
-      !ctx.visited_creatures.insert(check_pos).second) {
-    return;
-  }
-  const Domain::Creature *creature = tile->getCreature();
-  if (!creature) {
+void inspectSingleCreature(SpawnScanContext &ctx, const Domain::Tile &tile,
+                           const Domain::Creature &creature,
+                           const Domain::Position &check_pos,
+                           const Domain::Position &spawn_pos) {
+  if (!ctx.visited_creatures.insert(VisitedCreatureKey{check_pos, creature.is_npc})
+           .second) {
     return;
   }
 
-  const bool has_ground = tile->hasGround();
-  const bool is_blocking = tile->isBlocking();
-  const bool is_pz = tile->hasFlag(Domain::TileFlag::ProtectionZone);
-  const std::string &name = creature->name;
-  const bool is_npc = creature->is_npc;
-  const int32_t spawntime = creature->spawn_time;
+  const bool has_ground = tile.hasGround();
+  const bool is_blocking = tile.isBlocking();
+  const bool is_pz = tile.hasFlag(Domain::TileFlag::ProtectionZone);
+  const std::string &name = creature.name;
+  const bool is_npc = creature.is_npc;
+  const int32_t spawntime = creature.spawn_time;
 
   if (!has_ground) {
     if (ctx.settings.check_missing_or_empty_tiles) {
@@ -164,67 +177,155 @@ void inspectTileCreature(SpawnScanContext &ctx, const Domain::Tile *tile,
     }
   }
 
-  if (ctx.settings.check_invalid_spawntime &&
-      (spawntime < ctx.min_time || spawntime > ctx.max_time)) {
-    ctx.pushIssue(name, check_pos, spawn_pos, spawntime, is_npc,
-                  SpawnIssueType::InvalidSpawntime,
-                  std::format("Spawntime is {}s (valid range: [{}s, {}s]).",
-                              spawntime, ctx.min_time, ctx.max_time));
+  if (ctx.settings.check_invalid_spawntime) {
+    if (spawntime < ctx.min_time || spawntime > ctx.max_time) {
+      ctx.pushIssue(name, check_pos, spawn_pos, spawntime, is_npc,
+                    SpawnIssueType::InvalidSpawntime,
+                    std::format("Spawntime is {}s (valid range: [{}s, {}s]).",
+                                spawntime, ctx.min_time, ctx.max_time));
+    }
+    for (uint32_t alt_idx = 0u; alt_idx < creature.alternatives.size();
+         ++alt_idx) {
+      const auto &alt = creature.alternatives[alt_idx];
+      if (alt.spawn_time < ctx.min_time || alt.spawn_time > ctx.max_time) {
+        ctx.pushIssue(
+            alt.name, check_pos, spawn_pos, alt.spawn_time, is_npc,
+            SpawnIssueType::InvalidSpawntime,
+            std::format("Alternative '{}' spawntime is {}s (valid range: [{}s, {}s]).",
+                        alt.name, alt.spawn_time, ctx.min_time, ctx.max_time),
+            true, alt_idx);
+      }
+    }
   }
 
-  inspectCreatureDatabase(ctx, *creature, check_pos, spawn_pos);
+  if (ctx.settings.check_invalid_weight && !is_npc &&
+      ctx.map.getFormatProfile().usesSplitSpawns()) {
+    bool any_explicit = creature.weight.has_value();
+    bool any_omitted = !creature.weight.has_value();
+    uint64_t total_weight = creature.weight.value_or(0u);
+    for (const auto &alt : creature.alternatives) {
+      if (alt.weight.has_value()) {
+        any_explicit = true;
+        total_weight += *alt.weight;
+      } else {
+        any_omitted = true;
+      }
+    }
+    if (any_explicit && !any_omitted && total_weight == 0u) {
+      ctx.pushIssue(
+          name, check_pos, spawn_pos, spawntime, false,
+          SpawnIssueType::InvalidWeight,
+          "Total explicit monster weight on tile is 0 (causes UINT32_MAX underflow on CrystalServer; set weight >= 1).");
+    }
+  }
+
+  inspectCreatureDatabase(ctx, creature, check_pos, spawn_pos);
+}
+
+void inspectTileCreatures(SpawnScanContext &ctx, const Domain::Tile *tile,
+                          const Domain::Position &check_pos,
+                          const Domain::Position &spawn_pos,
+                          const Domain::Spawn &spawn) {
+  if (!tile || !tile->hasCreature()) {
+    return;
+  }
+  const bool split_spawns = ctx.map.getFormatProfile().usesSplitSpawns();
+  const int32_t dx = check_pos.x - spawn_pos.x;
+  const int32_t dy = check_pos.y - spawn_pos.y;
+  tile->forEachCreature([&](const Domain::Creature &cr) {
+    const int32_t allowed_r = spawn.effectiveRadius(cr.is_npc, split_spawns);
+    if (!Domain::Spawn::isValidRadius(allowed_r) ||
+        !Domain::Spawn::isWithinRadius(allowed_r, dx, dy)) {
+      return;
+    }
+    inspectSingleCreature(ctx, *tile, cr, check_pos, spawn_pos);
+  });
 }
 
 void scanSpawnArea(SpawnScanContext &ctx, const Domain::Position &spawn_pos,
                    const Domain::Spawn &spawn) {
   const int32_t radius = resolveEffectiveSpawnRadius(spawn);
+  const bool split_spawns = ctx.map.getFormatProfile().usesSplitSpawns();
   const bool spawn_has_monsters = spawn.hasMonsters();
-  uint32_t walkable_tiles = 0;
+  uint32_t walkable_non_pz_tiles = 0;
+  uint32_t walkable_any_tiles = 0;
   uint32_t checked_tiles = 0;
+  bool found_monster = false;
+  bool found_npc = false;
 
-  auto isTileWalkable = [spawn_has_monsters](const Domain::Tile *tile) noexcept {
+  auto classifyTile = [&](const Domain::Tile *tile) noexcept {
     if (!tile || !tile->hasGround() || tile->isBlocking()) {
-      return false;
+      return;
     }
-    return !spawn_has_monsters ||
-           !tile->hasFlag(Domain::TileFlag::ProtectionZone);
+    ++walkable_any_tiles;
+    if (!tile->hasFlag(Domain::TileFlag::ProtectionZone)) {
+      ++walkable_non_pz_tiles;
+    }
   };
-
-  if (radius == -1) {
-    ctx.map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-      if (!chunk || z != spawn_pos.z) return;
-      chunk->forEachTile([&](const Domain::Tile *tile) {
-        if (!tile) return;
-        ++checked_tiles;
-        if (isTileWalkable(tile)) {
-          ++walkable_tiles;
-        }
-        if (tile->hasCreature()) {
-          inspectTileCreature(ctx, tile, tile->getPosition(), spawn_pos);
-        }
-      });
-    });
-  } else {
-    for (int32_t dy = -radius; dy <= radius; ++dy) {
-      for (int32_t dx = -radius; dx <= radius; ++dx) {
-        const int32_t tx = spawn_pos.x + dx;
-        const int32_t ty = spawn_pos.y + dy;
-        if (tx < 0 || ty < 0) continue;
-        const Domain::Position check_pos{tx, ty, spawn_pos.z};
-        ++checked_tiles;
-        const Domain::Tile *tile = ctx.map.getTile(check_pos);
-        if (isTileWalkable(tile)) {
-          ++walkable_tiles;
-        }
-        inspectTileCreature(ctx, tile, check_pos, spawn_pos);
+  auto trackKinds = [&](const Domain::Tile *tile,
+                        const Domain::Position &check_pos) noexcept {
+    if (!tile || !tile->hasCreature()) {
+      return;
+    }
+    const int32_t dx = check_pos.x - spawn_pos.x;
+    const int32_t dy = check_pos.y - spawn_pos.y;
+    if (tile->hasMonster()) {
+      const int32_t mr = spawn.effectiveRadius(false, split_spawns);
+      if (Domain::Spawn::isValidRadius(mr) &&
+          Domain::Spawn::isWithinRadius(mr, dx, dy)) {
+        found_monster = true;
       }
     }
+    if (tile->hasNpc()) {
+      const int32_t nr = spawn.effectiveRadius(true, split_spawns);
+      if (Domain::Spawn::isValidRadius(nr) &&
+          Domain::Spawn::isWithinRadius(nr, dx, dy)) {
+        found_npc = true;
+      }
+    }
+  };
+
+  const int32_t min_x = std::max<int32_t>(0, spawn_pos.x - radius);
+  const int32_t min_y = std::max<int32_t>(0, spawn_pos.y - radius);
+  const int32_t max_x =
+      std::min<int32_t>(Config::Map::MAX_SIZE, spawn_pos.x + radius);
+  const int32_t max_y =
+      std::min<int32_t>(Config::Map::MAX_SIZE, spawn_pos.y + radius);
+  const bool has_valid_bounds = (min_x <= max_x && min_y <= max_y);
+
+  if (has_valid_bounds) {
+    checked_tiles = 1u;
+    std::vector<Domain::Chunk *> chunks;
+    ctx.map.getVisibleChunks(min_x, min_y, max_x, max_y, spawn_pos.z, chunks);
+    for (const Domain::Chunk *chunk : chunks) {
+      if (!chunk || chunk->isEmpty()) {
+        continue;
+      }
+      const int lx0 = std::max(0, min_x - chunk->world_x);
+      const int ly0 = std::max(0, min_y - chunk->world_y);
+      const int lx1 = std::min(Domain::Chunk::SIZE, max_x - chunk->world_x + 1);
+      const int ly1 = std::min(Domain::Chunk::SIZE, max_y - chunk->world_y + 1);
+      chunk->forEachTileInRegion(lx0, ly0, lx1, ly1, [&](const Domain::Tile *tile) {
+        if (!tile) {
+          return;
+        }
+        const Domain::Position check_pos = tile->getPosition();
+        classifyTile(tile);
+        trackKinds(tile, check_pos);
+        inspectTileCreatures(ctx, tile, check_pos, spawn_pos, spawn);
+      });
+    }
   }
+
+  const bool npc_only_effective =
+      (!spawn_has_monsters) || (!split_spawns && found_npc && !found_monster);
+  const uint32_t walkable_tiles =
+      npc_only_effective ? walkable_any_tiles : walkable_non_pz_tiles;
 
   if (ctx.settings.check_unwalkable_zone && walkable_tiles == 0 &&
       checked_tiles > 0) {
     ctx.pushIssue("Spawn Area", spawn_pos, spawn_pos, 0,
-                  spawn.hasNpcs() && !spawn.hasMonsters(),
+                  npc_only_effective,
                   SpawnIssueType::UnwalkableZone,
                   std::format("Spawn radius {} contains 0 walkable tiles; creatures cannot spawn.",
                               radius));
@@ -242,6 +343,7 @@ std::string_view SpawnIssue::typeLabel() const noexcept {
   case SpawnIssueType::MissingTile:      return "Missing Tile";
   case SpawnIssueType::EmptyTile:        return "Empty Tile";
   case SpawnIssueType::UnwalkableZone:   return "Unwalkable Spawn";
+  case SpawnIssueType::InvalidWeight:    return "Invalid Weight";
   }
   return "Issue";
 }
@@ -315,8 +417,8 @@ SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
 bool SpawnValidatorService::removeIssue(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     const SpawnIssue &issue, std::vector<Domain::Position> *out_affected) {
-  const SpawnIssue single[1] = {issue};
-  return removeIssues(map, history, single, out_affected) > 0;
+  return removeIssues(map, history, std::span<const SpawnIssue>(&issue, 1),
+                      out_affected) > 0;
 }
 
 size_t SpawnValidatorService::removeIssues(
@@ -330,9 +432,17 @@ size_t SpawnValidatorService::removeIssues(
     if (issue.type == SpawnIssueType::UnwalkableZone) {
       plans[issue.spawn_center].remove_spawn = true;
     } else if (!issue.is_alternative) {
-      plans[issue.pos].remove_creature = true;
+      if (issue.is_npc) {
+        plans[issue.pos].remove_npc = true;
+      } else {
+        plans[issue.pos].remove_monster = true;
+      }
     } else {
-      plans[issue.pos].alt_indices.push_back(issue.alternative_index);
+      if (issue.is_npc) {
+        plans[issue.pos].npc_alt_indices.push_back(issue.alternative_index);
+      } else {
+        plans[issue.pos].monster_alt_indices.push_back(issue.alternative_index);
+      }
     }
   }
 
@@ -366,26 +476,35 @@ size_t SpawnValidatorService::removeIssues(
       tile_changed = true;
       ++removed_count;
     }
-    if (plan.remove_creature && tile->hasCreature()) {
-      tile->removeCreature();
-      tile_changed = true;
-      ++removed_count;
-    } else if (!plan.alt_indices.empty() && tile->hasCreature()) {
-      if (Domain::Creature *creature = tile->getCreature()) {
-        std::sort(plan.alt_indices.begin(), plan.alt_indices.end(),
-                  std::greater<uint32_t>{});
-        plan.alt_indices.erase(
-            std::unique(plan.alt_indices.begin(), plan.alt_indices.end()),
-            plan.alt_indices.end());
-        auto &alts = creature->alternatives;
-        for (uint32_t idx : plan.alt_indices) {
-          if (idx < alts.size()) {
-            alts.erase(alts.begin() + static_cast<ptrdiff_t>(idx));
-            tile_changed = true;
-            ++removed_count;
-          }
+    auto removeSlotAlts = [&](Domain::Creature *creature,
+                              std::vector<uint32_t> &indices) {
+      if (!creature || indices.empty()) return;
+      std::sort(indices.begin(), indices.end(), std::greater<uint32_t>{});
+      indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+      auto &alts = creature->alternatives;
+      for (uint32_t idx : indices) {
+        if (idx < alts.size()) {
+          alts.erase(alts.begin() + static_cast<ptrdiff_t>(idx));
+          tile_changed = true;
+          ++removed_count;
         }
       }
+    };
+
+    if (plan.remove_monster && tile->hasMonster()) {
+      tile->removeMonster();
+      tile_changed = true;
+      ++removed_count;
+    } else {
+      removeSlotAlts(tile->getMonster(), plan.monster_alt_indices);
+    }
+
+    if (plan.remove_npc && tile->hasNpc()) {
+      tile->removeNpc();
+      tile_changed = true;
+      ++removed_count;
+    } else {
+      removeSlotAlts(tile->getNpc(), plan.npc_alt_indices);
     }
     if (tile_changed) {
       tile->markDirty();
@@ -406,9 +525,10 @@ bool SpawnValidatorService::fixSpawntimeIssue(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     const SpawnIssue &issue, int32_t clamped_spawntime,
     std::vector<Domain::Position> *out_affected) {
-  const SpawnIssue single[1] = {issue};
-  return fixAllSpawntimeIssues(map, history, single, clamped_spawntime,
-                               clamped_spawntime, out_affected) > 0;
+  return fixAllSpawntimeIssues(map, history,
+                               std::span<const SpawnIssue>(&issue, 1),
+                               clamped_spawntime, clamped_spawntime,
+                               out_affected) > 0;
 }
 
 size_t SpawnValidatorService::fixAllSpawntimeIssues(
@@ -422,17 +542,30 @@ size_t SpawnValidatorService::fixAllSpawntimeIssues(
                                 Config::Spawn::MIN_SPAWN_TIME,
                                 Config::Spawn::MAX_SPAWN_TIME);
 
+  struct SpawntimeFixPlan {
+    bool fix_primary = false;
+    std::vector<uint32_t> alt_indices;
+  };
+  std::unordered_map<VisitedCreatureKey, SpawntimeFixPlan,
+                     VisitedCreatureKeyHash>
+      plans;
   std::unordered_set<Domain::Position> target_positions;
   for (const auto &issue : issues) {
-    if (issue.type == SpawnIssueType::InvalidSpawntime &&
-        !issue.is_alternative) {
-      target_positions.insert(issue.pos);
+    if (issue.type != SpawnIssueType::InvalidSpawntime) {
+      continue;
     }
+    auto &plan = plans[VisitedCreatureKey{issue.pos, issue.is_npc}];
+    if (issue.is_alternative) {
+      plan.alt_indices.push_back(issue.alternative_index);
+    } else {
+      plan.fix_primary = true;
+    }
+    target_positions.insert(issue.pos);
   }
-  if (target_positions.empty()) return 0;
+  if (plans.empty()) return 0;
 
   if (history) {
-    history->beginOperation(target_positions.size() == 1
+    history->beginOperation(plans.size() == 1
                                 ? "Fix creature spawntime"
                                 : "Fix invalid spawntimes",
                             Domain::History::ActionType::Properties, nullptr);
@@ -442,16 +575,39 @@ size_t SpawnValidatorService::fixAllSpawntimeIssues(
   }
 
   size_t fixed_count = 0;
-  for (const auto &pos : target_positions) {
-    Domain::Tile *tile = map.getTile(pos);
-    Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
+  for (auto &[key, plan] : plans) {
+    Domain::Tile *tile = map.getTile(key.pos);
+    Domain::Creature *creature =
+        tile ? tile->getCreatureByKind(key.is_npc) : nullptr;
     if (!creature) continue;
-    const int32_t clamped = std::clamp(creature->spawn_time, lo, hi);
-    if (clamped != creature->spawn_time) {
-      creature->spawn_time = clamped;
+    bool tile_changed = false;
+    if (plan.fix_primary) {
+      const int32_t clamped = std::clamp(creature->spawn_time, lo, hi);
+      if (clamped != creature->spawn_time) {
+        creature->spawn_time = clamped;
+        tile_changed = true;
+        ++fixed_count;
+      }
+    }
+    if (!plan.alt_indices.empty()) {
+      std::sort(plan.alt_indices.begin(), plan.alt_indices.end());
+      plan.alt_indices.erase(
+          std::unique(plan.alt_indices.begin(), plan.alt_indices.end()),
+          plan.alt_indices.end());
+      for (uint32_t alt_idx : plan.alt_indices) {
+        if (alt_idx >= creature->alternatives.size()) continue;
+        auto &alt = creature->alternatives[alt_idx];
+        const int32_t alt_clamped = std::clamp(alt.spawn_time, lo, hi);
+        if (alt_clamped != alt.spawn_time) {
+          alt.spawn_time = alt_clamped;
+          tile_changed = true;
+          ++fixed_count;
+        }
+      }
+    }
+    if (tile_changed) {
       tile->markDirty();
-      ++fixed_count;
-      if (out_affected) out_affected->push_back(pos);
+      if (out_affected) out_affected->push_back(key.pos);
     }
   }
 

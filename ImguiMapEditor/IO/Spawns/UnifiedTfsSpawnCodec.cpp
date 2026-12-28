@@ -89,8 +89,8 @@ void writeTfsMonsterGroupXml(pugi::xml_node &spawn_node,
                              const Domain::EffectiveFormatRules &rules,
                              std::vector<std::string> &warnings) {
   const Domain::Tile *tile = map.getTile(group.tile_pos);
-  const int32_t raw_st = (group.bound_to_tile && tile && tile->hasCreature())
-                             ? tile->getCreature()->spawn_time
+  const int32_t raw_st = (group.bound_to_tile && tile && tile->hasMonster())
+                             ? tile->getMonster()->spawn_time
                              : group.spawn_time;
   const int32_t st = clampWriteSpawnTime(raw_st, "<monsters>", group.tile_pos,
                                          rules, &warnings);
@@ -224,13 +224,13 @@ SpawnReadResult UnifiedTfsSpawnCodec::read(
       Domain::Tile *tile = (group.tile_pos == spawn_entry.center)
                                ? center_tile
                                : map.getTile(group.tile_pos);
-      if (tile && !tile->hasCreature() && !group.monsters.empty()) {
+      if (tile && !tile->hasMonster() && !group.monsters.empty()) {
         const int32_t dir = group.direction.value_or(
             static_cast<int32_t>(options.rules.default_spawn_direction));
         auto primary = std::make_unique<Domain::Creature>(
             group.monsters.front().name, group.spawn_time, dir, false);
         primary->setPosition(group.tile_pos);
-        tile->setCreature(std::move(primary));
+        tile->setMonster(std::move(primary));
         stored.bound_to_tile = true;
         ++result.creatures_loaded;
       }
@@ -257,7 +257,6 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
     return result;
   }
 
-  const std::string path_utf8 = Utils::fromUtf8Path(path);
   const auto spawn_map = collectSpawnsByPosition(map);
   const auto &opaque = map.getOpaqueSpawnXml();
 
@@ -265,10 +264,26 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
       groups_by_center;
   std::set<Domain::Position> pre_claimed;
   for (const auto &group : opaque.tfs_monster_groups) {
-    if (!spawn_map.contains(group.spawn_center)) continue;
     const Domain::Tile *tile = map.getTile(group.tile_pos);
-    if (group.bound_to_tile && (!tile || !tile->hasCreature())) continue;
-    groups_by_center[group.spawn_center].push_back(&group);
+    if (group.bound_to_tile && (!tile || !tile->hasMonster())) continue;
+    Domain::Position target_center = group.spawn_center;
+    if (!spawn_map.contains(target_center)) {
+      // Spawn center moved; relocate <monsters> group to a covering spawn.
+      bool relocated = false;
+      for (const auto &[spos, sp] : spawn_map) {
+        if (!sp || spos.z != group.tile_pos.z) continue;
+        const int32_t r = effectiveSpawnRadius(*sp, SpawnKindFilter::All);
+        if (isValidWriteRadius(r) &&
+            Domain::Spawn::isWithinRadius(r, group.tile_pos.x - spos.x,
+                                          group.tile_pos.y - spos.y)) {
+          target_center = spos;
+          relocated = true;
+          break;
+        }
+      }
+      if (!relocated) continue;
+    }
+    groups_by_center[target_center].push_back(&group);
     pre_claimed.insert(group.tile_pos);
   }
   std::map<Domain::Position, std::vector<std::string_view>> opaque_by_center;
@@ -300,13 +315,14 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
       }
     }
     if (const auto ait = assigned.find(pos); ait != assigned.end()) {
-      for (const Domain::Tile *tile : ait->second) {
-        const Domain::Creature *cr = tile->getCreature();
-        if (!cr) continue;
-        const Domain::Position cpos = tile->getPosition();
+      for (const TileCreatureRef &ref : ait->second) {
+        const Domain::Creature *cr = ref.creature;
+        if (!cr || !ref.tile) continue;
+        const Domain::Position cpos = ref.tile->getPosition();
+        const char *tag = cr->is_npc ? "npc" : "monster";
         const int32_t st = clampWriteSpawnTime(
             cr->spawn_time, cr->name, cpos, options.rules, &result.warnings);
-        pugi::xml_node node = spawn_node.append_child(cr->is_npc ? "npc" : "monster");
+        pugi::xml_node node = spawn_node.append_child(tag);
         node.append_attribute("name") = cr->name.c_str();
         node.append_attribute("x") = cpos.x - pos.x;
         node.append_attribute("y") = cpos.y - pos.y;
@@ -314,10 +330,17 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
         node.append_attribute("spawntime") = st;
         node.append_attribute("direction") = cr->direction;
         ++result.creatures_written;
-        if (!cr->alternatives.empty()) {
-          pushWarning(&result.warnings,
-                      std::format("Skipping {} split-spawn alternative(s) on '{}' at ({},{},{}) during unified save to '{}'",
-                                  cr->alternatives.size(), cr->name, cpos.x, cpos.y, cpos.z, path_utf8));
+        for (const auto &alt : cr->alternatives) {
+          const int32_t alt_st = clampWriteSpawnTime(
+              alt.spawn_time, alt.name, cpos, options.rules, &result.warnings);
+          pugi::xml_node alt_node = spawn_node.append_child(tag);
+          alt_node.append_attribute("name") = alt.name.c_str();
+          alt_node.append_attribute("x") = cpos.x - pos.x;
+          alt_node.append_attribute("y") = cpos.y - pos.y;
+          alt_node.append_attribute("z") = static_cast<int>(cpos.z);
+          alt_node.append_attribute("spawntime") = alt_st;
+          alt_node.append_attribute("direction") = alt.direction;
+          ++result.creatures_written;
         }
       }
     }

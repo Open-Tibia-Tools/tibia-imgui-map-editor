@@ -13,8 +13,9 @@
 namespace MapEditor::Services::Preview {
 
 SpawnPreviewProvider::SpawnPreviewProvider(
-    const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map)
-    : brushSettings_(brushSettings), map_(map) {
+    const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map,
+    bool isNpcSpawn)
+    : brushSettings_(brushSettings), map_(map), isNpcSpawn_(isNpcSpawn) {
   buildSquarePreview();
 }
 
@@ -28,8 +29,19 @@ bool SpawnPreviewProvider::isInvalidAt(const Domain::Position &pos) const {
   if (!map_) {
     return false;
   }
+  const bool splitSpawns = map_->getFormatProfile().usesSplitSpawns();
+  if (isNpcSpawn_ && !splitSpawns) {
+    return true;
+  }
   const Domain::Tile *tile = map_->getTile(pos);
-  return tile != nullptr && tile->hasSpawn();
+  if (!tile || !tile->hasSpawn()) {
+    return false;
+  }
+  if (!splitSpawns) {
+    return true;
+  }
+  const Domain::Spawn *spawn = tile->getSpawn();
+  return isNpcSpawn_ ? spawn->hasNpcs() : spawn->hasMonsters();
 }
 
 const std::vector<PreviewTileData> &SpawnPreviewProvider::getTiles() const {
@@ -97,6 +109,7 @@ void SpawnPreviewProvider::buildSquarePreview() const {
   // based on spawn_radius and tints red when is_invalid is true
   PreviewTileData center(0, 0, 0);
   center.has_spawn = true;
+  center.spawn_is_npc = isNpcSpawn_;
   center.spawn_radius = radius;
   center.is_invalid = cachedInvalid_;
   tiles_.push_back(center);

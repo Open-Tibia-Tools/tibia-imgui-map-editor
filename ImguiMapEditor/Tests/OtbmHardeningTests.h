@@ -204,76 +204,30 @@ public:
   }
 };
 
-inline void testIdConverterPromotesExtendedIdsOnCanaryV3AndV5(
+inline void testIdConverterRejectsIdsOver65535(
     const fs::path &dir, const ItemDefinitionStore &store) {
-  struct Case {
-    const char *name;
-    OtbmVersion ver;
-    uint32_t major;
-    uint32_t minor;
-    bool write_ext_zone;
-  };
-  const Case cases[] = {
-      {"canary_v3_items44", OtbmVersion::V3, 4u, 4u, false},
-      {"canary_v3_extzone", OtbmVersion::V3, 3u, 57u, true},
-      {"canary_v5_uncomp", OtbmVersion::V5, 4u, 4u, false},
-  };
-  for (const auto &c : cases) {
-    const fs::path inP = dir / (std::string(c.name) + "_in.otbm");
-    const fs::path outP = dir / (std::string(c.name) + "_out.otbm");
+  for (const auto &[name, ver, major, minor] :
+       {std::tuple{"canary_v5_reject_ext", OtbmVersion::V5, 4u, 4u},
+        std::tuple{"tfs_v3_reject_ext", OtbmVersion::V3, 3u, 57u}}) {
+    const fs::path inP = dir / (std::string(name) + "_in.otbm");
     {
       NodeFileWriteHandle w(inP, "OTBM");
-      writeHeader(w, c.ver, c.major, c.minor);
-      if (c.write_ext_zone) {
-        w.writeU8(static_cast<uint8_t>(OtbmAttribute::ExtZoneFile));
-        w.writeString("world-zones.xml");
-      }
+      writeHeader(w, ver, major, minor);
       w.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
       w.writeU16(10); w.writeU16(10); w.writeU8(7);
       w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
       w.writeU8(0); w.writeU8(0);
       w.startNode(static_cast<uint8_t>(OtbmNode::Item));
       w.writeU16(300); // converts to client_id 70002 (> 65535)
-      w.endNode();
-      w.endNode();
-      w.endNode();
+      w.endNode(); w.endNode(); w.endNode();
       writeFooter(w);
     }
     const auto conv = OtbmIdConverter::convert(
-        inP, outP, ConversionDirection::ServerToClient, &store);
-    require(conv.success && conv.items_converted == 1u,
-            std::string("OtbmIdConverter must promote >65535 on ") + c.name +
-                ": " + conv.error);
-    const auto bytes = readBytes(outP);
-    require(containsSubseq(bytes, {'s', 'e', 'r', 'v', 'e', 'r', 'I', 'd'}),
-            std::string("Converted ") + c.name + " must contain AttributeMap serverId");
-    const auto rd = OtbmReader::read(outP, &store);
-    require(rd.success && rd.map != nullptr &&
-                rd.map->getTile(Position{10, 10, 7}) != nullptr &&
-                rd.map->getTile(Position{10, 10, 7})->getItemCount() == 1u &&
-                rd.map->getTile(Position{10, 10, 7})->getItem(0)->getServerId() == 70002u,
-            std::string("Reloaded ") + c.name + " must preserve promoted serverId 70002");
+        inP, dir / (std::string(name) + "_out.otbm"),
+        ConversionDirection::ServerToClient, &store);
+    require(!conv.success,
+            std::string("OtbmIdConverter must reject > 65535 item ID on ") + name);
   }
-
-  // Plain TFS V3 (3.57, no Canary headers) must still reject > 65535 cleanly
-  const fs::path tfsIn = dir / "tfs_v3_reject_ext.otbm";
-  {
-    NodeFileWriteHandle w(tfsIn, "OTBM");
-    writeHeader(w, OtbmVersion::V3, 3u, 57u);
-    w.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
-    w.writeU16(10); w.writeU16(10); w.writeU8(7);
-    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
-    w.writeU8(0); w.writeU8(0);
-    w.startNode(static_cast<uint8_t>(OtbmNode::Item));
-    w.writeU16(300);
-    w.endNode(); w.endNode(); w.endNode();
-    writeFooter(w);
-  }
-  const auto tfsConv = OtbmIdConverter::convert(
-      tfsIn, dir / "tfs_v3_reject_ext_out.otbm",
-      ConversionDirection::ServerToClient, &store);
-  require(!tfsConv.success,
-          "Plain TFS V3 must still reject > 65535 item ID promotion");
 }
 
 inline void testCustomFlagZoneCodecRoundTripAndIdConverter(
@@ -424,9 +378,9 @@ inline void testCanaryDuplicateTileClearsOldZonesAndPositions(
           "Cross-TileArea Canary duplicate overwrite must clear old canary_zone_tiles & positions_with_zones");
 }
 
-inline void testAttributeMapStringDiagnosticsAndPreservedInt32Reset(
+inline void testStringDiagnosticsSubtypeClampAndCustomSplitSpawn(
     const fs::path &dir, const ItemDefinitionStore &store) {
-  // 1) AttributeMap key/value/desc diagnostics + non-suppression of server_limit after wire_u16
+  // 1) Native string diagnostics + non-suppression of server_limit after wire_u16
   {
     ChunkedMap map;
     map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4u, 4u, "Diag");
@@ -439,22 +393,21 @@ inline void testAttributeMapStringDiagnosticsAndPreservedInt32Reset(
     huge_text->setText(std::string(70000u, 'A'));
     t->addItem(std::move(huge_text));
 
-    // Item 2: AttributeMap key with 0xFD, string value >= 8192 bytes, and desc >= 8192 + 0xFD
-    auto am_item = std::make_unique<Item>(200);
-    am_item->setType(store.getItemTypeByServerId(200));
-    am_item->setGenericAttribute(std::string("bad\xFDkey"), std::string(8500u, 'B'));
+    // Item 2: native desc >= 8192 + raw 0xFD byte
+    auto bad_item = std::make_unique<Item>(200);
+    bad_item->setType(store.getItemTypeByServerId(200));
     std::string bad_desc(8300u, 'C');
     bad_desc[10] = '\xFD';
-    am_item->setDescription(std::move(bad_desc));
-    t->addItem(std::move(am_item));
+    bad_item->setDescription(std::move(bad_desc));
+    t->addItem(std::move(bad_item));
 
-    const auto w = OtbmWriter::write(dir / "attrmap_str_diag.otbm", map,
+    const auto w = OtbmWriter::write(dir / "native_str_diag.otbm", map,
                                      OtbmVersion::V5, &store);
-    require(w.success, "AttributeMap string diagnostics write failed");
-    require(w.diagnostics.oversized_strings >= 3u,
-            "Wire u16 text overflow + AttributeMap >=8192 value & desc must increment oversized_strings");
-    require(w.diagnostics.non_utf8_0xfd_strings >= 2u,
-            "AttributeMap key & desc 0xFD bytes must increment non_utf8_0xfd_strings");
+    require(w.success, "Native string diagnostics write failed");
+    require(w.diagnostics.oversized_strings >= 2u,
+            "Wire u16 text overflow + native >=8192 desc must increment oversized_strings");
+    require(w.diagnostics.non_utf8_0xfd_strings >= 1u,
+            "Native desc 0xFD byte must increment non_utf8_0xfd_strings");
     bool saw_server_limit_warn = false;
     bool saw_u16_omit_warn = false;
     for (const auto &warn : w.warnings) {
@@ -469,55 +422,7 @@ inline void testAttributeMapStringDiagnosticsAndPreservedInt32Reset(
             "server_limit (>= 8192) warning must NOT be suppressed after an earlier wire_u16 omission");
   }
 
-  // 2) resolvePreservedInt32 must NOT resurrect stale 70000 when action_id/tier reset to 0,
-  //    while preserving exact multiples (65536 / 256) when typed field is 0!
-  {
-    Item it(200);
-    it.setActionId(static_cast<uint16_t>(70000));
-    it.setGenericAttribute("aid", int64_t{70000});
-    it.setTier(static_cast<uint8_t>(300));
-    it.setGenericAttribute("tier", int64_t{300});
-
-    require(OtbmItemAttrCodec::resolvePreservedInt32(it, "aid", it.getActionId(), 0xFFFF) == 70000 &&
-                OtbmItemAttrCodec::resolvePreservedInt32(it, "tier", it.getTier(), 0xFF) == 300,
-            "Untouched overflowing aid=70000 / tier=300 must resolve to full int32");
-
-    // User explicitly resets action_id & tier to 0
-    it.setActionId(0u);
-    it.setTier(0u);
-    require(!OtbmItemAttrCodec::resolvePreservedInt32(it, "aid", it.getActionId(), 0xFFFF).has_value() &&
-                !OtbmItemAttrCodec::resolvePreservedInt32(it, "tier", it.getTier(), 0xFF).has_value(),
-            "Resetting action_id/tier to 0 must NOT resurrect stale 70000/300");
-
-    // Round-trip save must drop stale aid=70000 when action_id == 0
-    ChunkedMap m;
-    m.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4u, 4u, "ResetAid");
-    auto *tile = m.getOrCreateTile(Position{4, 4, 7});
-    tile->setGround(std::make_unique<Item>(100));
-    tile->addItem(std::make_unique<Item>(it));
-    const fs::path resetP = dir / "reset_aid.otbm";
-    require(OtbmWriter::write(resetP, m, OtbmVersion::V5, &store).success,
-            "Reset aid write failed");
-    const auto rd = OtbmReader::read(resetP, &store);
-    const Item *reloaded = rd.map->getTile(Position{4, 4, 7})->getItem(0);
-    require(reloaded->getActionId() == 0u &&
-                reloaded->getGenericAttribute("aid") == nullptr &&
-                reloaded->getTier() == 0u &&
-                reloaded->getGenericAttribute("tier") == nullptr,
-            "Reloaded item must NOT resurrect stale aid=70000 or tier=300 after reset to 0");
-
-    // Exact wraparound multiple (65536 & 0xFFFF == 0, 256 & 0xFF == 0) STILL preserved when typed==0
-    Item mult(200);
-    mult.setActionId(0u);
-    mult.setGenericAttribute("aid", int64_t{65536});
-    mult.setTier(0u);
-    mult.setGenericAttribute("tier", int64_t{256});
-    require(OtbmItemAttrCodec::resolvePreservedInt32(mult, "aid", mult.getActionId(), 0xFFFF) == 65536 &&
-                OtbmItemAttrCodec::resolvePreservedInt32(mult, "tier", mult.getTier(), 0xFF) == 256,
-            "Exact wraparound multiples (65536 / 256) must still preserve when typed == 0");
-  }
-
-  // 3) OtbmWriterItems clamps subtype > 255 to 255 instead of silent u8 wraparound
+  // 2) OtbmWriterItems clamps subtype > 255 to 255 instead of silent u8 wraparound
   {
     ChunkedMap m;
     m.createNew(64, 64, 1098, toRawOtbmVersion(OtbmVersion::V3), 3u, 57u, "SubClamp");
@@ -571,10 +476,10 @@ inline void testAttributeMapStringDiagnosticsAndPreservedInt32Reset(
 }
 
 inline void runAll(const fs::path &dir, const ItemDefinitionStore &store) {
-  testIdConverterPromotesExtendedIdsOnCanaryV3AndV5(dir, store);
+  testIdConverterRejectsIdsOver65535(dir, store);
   testCustomFlagZoneCodecRoundTripAndIdConverter(dir, store);
   testCanaryDuplicateTileClearsOldZonesAndPositions(dir, store);
-  testAttributeMapStringDiagnosticsAndPreservedInt32Reset(dir, store);
+  testStringDiagnosticsSubtypeClampAndCustomSplitSpawn(dir, store);
 }
 
 } // namespace OtbmHardeningTests

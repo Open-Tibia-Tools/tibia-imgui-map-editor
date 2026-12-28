@@ -76,11 +76,7 @@ PixelPerfectHitTester::resolveItemType(const Domain::Item *item) const {
   if (!client_data_) {
     return nullptr;
   }
-  if (const auto *by_server =
-          client_data_->getItemTypeByServerId(item->getServerId())) {
-    return by_server;
-  }
-  return client_data_->getItemTypeByClientId(item->getServerId());
+  return client_data_->resolveItemTypeByLookId(item->getServerId());
 }
 
 bool PixelPerfectHitTester::isBlockingMultiTileCommon(
@@ -368,19 +364,20 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
 
   // Pass 2: compute forward cumulative elevation (Ground -> OnBottom -> Common -> Creature).
   float accumulated_elevation = 0.0f;
-  if (ground && !ground_in_stage_d && ground_type && ground_type->hasElevation()) {
+  if (ground && !ground_in_stage_d && ground_type &&
+      ground_type->elevationPixels() > 0u) {
     accumulated_elevation = std::min(
         kMaxElev,
-        accumulated_elevation + static_cast<float>(ground_type->elevation));
+        accumulated_elevation + static_cast<float>(ground_type->elevationPixels()));
   }
 
   for (const auto &rb : raw_bottom_) {
     const float elev = std::min(accumulated_elevation, kMaxElev);
     on_bottom_.push_back({rb.item, rb.type, rb.stack_index, elev, false});
-    if (rb.type && rb.type->hasElevation()) {
+    if (rb.type && rb.type->elevationPixels() > 0u) {
       accumulated_elevation = std::min(
           kMaxElev,
-          accumulated_elevation + static_cast<float>(rb.type->elevation));
+          accumulated_elevation + static_cast<float>(rb.type->elevationPixels()));
     }
   }
 
@@ -388,10 +385,10 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     const float elev = std::min(accumulated_elevation, kMaxElev);
     common_items_.push_back({ground, ground_type, 0u, elev, true});
     has_blocking_multi = true;
-    if (ground_type && ground_type->hasElevation()) {
+    if (ground_type && ground_type->elevationPixels() > 0u) {
       accumulated_elevation = std::min(
           kMaxElev,
-          accumulated_elevation + static_cast<float>(ground_type->elevation));
+          accumulated_elevation + static_cast<float>(ground_type->elevationPixels()));
     }
   }
 
@@ -401,10 +398,10 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     if (isBlockingMultiTileCommon(rc.type)) {
       has_blocking_multi = true;
     }
-    if (rc.type && rc.type->hasElevation()) {
+    if (rc.type && rc.type->elevationPixels() > 0u) {
       accumulated_elevation = std::min(
           kMaxElev,
-          accumulated_elevation + static_cast<float>(rc.type->elevation));
+          accumulated_elevation + static_cast<float>(rc.type->elevationPixels()));
     }
   }
 

@@ -326,9 +326,9 @@ void emitSummaryWarnings(const ConversionContext& ctx, std::vector<std::string>&
         warnings.push_back("Skipped " + std::to_string(ctx.skipped_out_of_range_tiles) +
                            " tile(s) outside valid OTBM coordinates [0..65535, 0..65535, 0..15].");
     }
-    if (ctx.non_attrmap_ext_ids > 0) {
-        warnings.push_back(std::to_string(ctx.non_attrmap_ext_ids) +
-                           " item(s) had ID > 65535 on a target without AttributeMap (128) support and were written as ID 0.");
+    if (ctx.overflow_item_ids > 0) {
+        warnings.push_back(std::to_string(ctx.overflow_item_ids) +
+                           " item(s) had ID > 65535 and were written as ID 0.");
     }
     if (ctx.diagnostics.omitted_incompatible_item_attrs > 0) {
         warnings.push_back("Omitted " +
@@ -373,10 +373,6 @@ void emitSummaryWarnings(const ConversionContext& ctx, std::vector<std::string>&
         warnings.push_back("Truncated zone lists to 65535 entries on " +
                            std::to_string(ctx.truncated_zone_tiles) + " tile(s).");
     }
-    if (ctx.truncated_attr_maps > 0) {
-        warnings.push_back("Truncated AttributeMap to 65535 entries on " +
-                           std::to_string(ctx.truncated_attr_maps) + " item(s).");
-    }
     if (ctx.container_depth_exceeded > 0) {
         warnings.push_back("Container/preserved-node nesting exceeded max depth 256 (" +
                            std::to_string(ctx.container_depth_exceeded) + " truncation(s)).");
@@ -420,10 +416,6 @@ void emitSummaryWarnings(const ConversionContext& ctx, std::vector<std::string>&
         warnings.push_back("Wrote OTBM V1 inline count byte on " +
                            std::to_string(ctx.diagnostics.warnings_v1_inline_count) +
                            " item(s); TFS 8.0+ and Canary/Crystal live loaders do not read V1 inline counts.");
-    }
-    if (ctx.invalid_generic_attrs > 0) {
-        warnings.push_back("Skipped " + std::to_string(ctx.invalid_generic_attrs) +
-                           " generic attribute(s) exceeding OTBM wire limits.");
     }
     if (ctx.omitted_legacy_charges > 0) {
         warnings.push_back("Omitted " + std::to_string(ctx.omitted_legacy_charges) +

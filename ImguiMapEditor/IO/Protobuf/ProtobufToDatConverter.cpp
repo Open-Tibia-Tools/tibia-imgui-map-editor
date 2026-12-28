@@ -131,7 +131,7 @@ struct ConvertedGroup {
         if (anim.randomStartPhase.value_or(false)) {
             out.start_frame = 255u;
         } else {
-            out.start_frame = static_cast<uint8_t>(std::min<uint32_t>(anim.defaultStartPhase.value_or(0u), 254u));
+            out.start_frame = static_cast<uint8_t>(std::min<uint32_t>(anim.defaultStartPhase.value_or(0u), 253u));
         }
 
         out.frame_durations.reserve(anim.spritePhases.size());

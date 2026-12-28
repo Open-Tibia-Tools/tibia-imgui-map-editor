@@ -74,6 +74,15 @@ public:
   void clear() override;
   [[nodiscard]] bool empty() const noexcept override;
   [[nodiscard]] bool hasDataAt(const Position &pos) const noexcept override;
+  void collectOccupiedPositions(std::vector<Position> &out) const override {
+    const auto &all = index_.allTileZones();
+    out.reserve(out.size() + all.size());
+    for (const auto &[pos, ids] : all) {
+      if (!ids.empty()) {
+        out.push_back(pos);
+      }
+    }
+  }
 
   // Named zone definitions
   void addZone(uint16_t id, const std::string &name);

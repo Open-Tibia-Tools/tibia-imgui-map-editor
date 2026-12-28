@@ -69,11 +69,14 @@ void PastePreviewProvider::buildPreview() {
       copyCreatureToPreview(previewTile, ct.tile->getCreature());
     }
 
-    // Add spawn if present (preserve effective radius across split kinds)
+    // Add spawn if present (preserve effective radius and NPC-only color)
     if (ct.tile->hasSpawn()) {
       if (const auto *spawn = ct.tile->getSpawn()) {
         previewTile.has_spawn = true;
-        previewTile.spawn_radius = std::max(spawn->radius, spawn->npc_radius);
+        previewTile.spawn_is_npc = spawn->isNpcOnly();
+        previewTile.spawn_radius =
+            spawn->isNpcOnly() ? spawn->effectiveRadius(true, true)
+                               : spawn->effectiveRadius(false, false);
       }
     }
 

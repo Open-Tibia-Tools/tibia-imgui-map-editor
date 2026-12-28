@@ -130,7 +130,10 @@ void DragPreviewProvider::buildPreview() {
     if (group.has_spawn && tile->hasSpawn()) {
       if (const Domain::Spawn *spawn = tile->getSpawn()) {
         preview_tile.has_spawn = true;
-        preview_tile.spawn_radius = std::max(spawn->radius, spawn->npc_radius);
+        preview_tile.spawn_is_npc = spawn->isNpcOnly();
+        preview_tile.spawn_radius =
+            spawn->isNpcOnly() ? spawn->effectiveRadius(true, true)
+                               : spawn->effectiveRadius(false, false);
       }
     }
 

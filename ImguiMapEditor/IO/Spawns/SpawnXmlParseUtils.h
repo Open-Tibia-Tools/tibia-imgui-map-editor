@@ -76,6 +76,37 @@ inline void pushWarning(std::vector<std::string> *warnings, std::string msg) {
   if (warnings) warnings->push_back(std::move(msg));
 }
 
+[[nodiscard]] inline int32_t computeMinimumCoveringRadius(
+    const pugi::xml_node &spawn_node, const Domain::Position &center) noexcept {
+  auto safeAbsOffset = [](int64_t v) noexcept -> int32_t {
+    const int64_t mag = (v == std::numeric_limits<int64_t>::min())
+                            ? std::numeric_limits<int64_t>::max()
+                            : (v < 0 ? -v : v);
+    return static_cast<int32_t>(
+        std::min<int64_t>(mag, Config::Map::MAX_SIZE));
+  };
+  int32_t max_offset = Config::Spawn::MIN_RADIUS;
+  for (const pugi::xml_node child : spawn_node.children()) {
+    if (child.type() != pugi::node_element) {
+      continue;
+    }
+    const auto ox = parseXmlInt64(child.attribute("x"));
+    const auto oy = parseXmlInt64(child.attribute("y"));
+    if (!ox || !oy || !fitsInt32(*ox) || !fitsInt32(*oy)) {
+      continue;
+    }
+    const int64_t wx = static_cast<int64_t>(center.x) + *ox;
+    const int64_t wy = static_cast<int64_t>(center.y) + *oy;
+    if (wx <= 0 || wy <= 0 || wx > Config::Map::MAX_SIZE ||
+        wy > Config::Map::MAX_SIZE) {
+      continue;
+    }
+    max_offset = std::max<int32_t>(
+        max_offset, std::max(safeAbsOffset(*ox), safeAbsOffset(*oy)));
+  }
+  return std::max<int32_t>(Config::Spawn::MIN_RADIUS, max_offset);
+}
+
 [[nodiscard]] inline std::optional<ParsedSpawnHeader>
 parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
                  std::vector<std::string> *warnings) {
@@ -97,7 +128,7 @@ parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
                                 static_cast<int16_t>(*cz));
   const auto radius_attr = spawn_node.attribute("radius");
   const bool has_children = hasElementChild(spawn_node);
-  int32_t radius = 1;
+  int32_t radius = Config::Spawn::MIN_RADIUS;
   if (!radius_attr) {
     if (!has_children) {
       pushWarning(warnings,
@@ -105,9 +136,10 @@ parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
                               center.x, center.y, center.z, path_utf8));
       return std::nullopt;
     }
+    radius = computeMinimumCoveringRadius(spawn_node, center);
     pushWarning(warnings,
-                std::format("SpawnXmlReader: Missing radius at {},{},{} in '{}' - clamping to 1",
-                            center.x, center.y, center.z, path_utf8));
+                std::format("SpawnXmlReader: Missing radius at {},{},{} in '{}' - normalized to finite radius {}",
+                            center.x, center.y, center.z, path_utf8, radius));
   } else {
     const auto parsed_r = parseXmlInt64(radius_attr);
     if (!parsed_r || !fitsInt32(*parsed_r) || *parsed_r < -1) {
@@ -116,18 +148,17 @@ parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
                               radius_attr.value(), center.x, center.y, center.z, path_utf8));
       return std::nullopt;
     }
-    if (*parsed_r == 0) {
+    if (*parsed_r <= 0) {
       if (!has_children) {
         pushWarning(warnings,
-                    std::format("SpawnXmlReader: Zero radius on empty spawn at {},{},{} in '{}', skipping",
-                                center.x, center.y, center.z, path_utf8));
+                    std::format("SpawnXmlReader: Non-positive radius ({}) on empty spawn at {},{},{} in '{}', skipping",
+                                *parsed_r, center.x, center.y, center.z, path_utf8));
         return std::nullopt;
       }
+      radius = computeMinimumCoveringRadius(spawn_node, center);
       pushWarning(warnings,
-                  std::format("SpawnXmlReader: Clamping radius (0) to 1 at {},{},{} in '{}'",
-                              center.x, center.y, center.z, path_utf8));
-    } else if (*parsed_r == -1) {
-      radius = -1;
+                  std::format("SpawnXmlReader: Normalizing non-positive radius ({}) to finite radius {} at {},{},{} in '{}'",
+                              *parsed_r, radius, center.x, center.y, center.z, path_utf8));
     } else {
       if (*parsed_r > Config::Spawn::MAX_RADIUS) {
         pushWarning(warnings,
@@ -144,7 +175,8 @@ parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
     const pugi::xml_node &node, std::string_view name,
     const Domain::Position &spawn_pos, const Domain::EffectiveFormatRules &rules,
     std::vector<std::string> *warnings) {
-  const int32_t min_time = std::max<int32_t>(1, rules.min_spawn_time_sec);
+  const int32_t min_time = std::max<int32_t>(Config::Spawn::MIN_SPAWN_TIME,
+                                             rules.min_spawn_time_sec);
   if (const auto attr = node.attribute("spawntime")) {
     if (const auto st = parseXmlInt64(attr); st && *st >= 1 && fitsInt32(*st)) {
       const auto value = static_cast<int32_t>(*st);
@@ -172,8 +204,12 @@ parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
 [[nodiscard]] inline int32_t parseCreatureDirection(
     const pugi::xml_node &node, std::string_view name,
     const Domain::Position &spawn_pos, const Domain::EffectiveFormatRules &rules,
-    std::vector<std::string> *warnings) {
-  const int32_t def_dir = static_cast<int32_t>(rules.default_spawn_direction);
+    std::vector<std::string> *warnings, bool is_npc = false) {
+  // TFS NPCs default to South (2) when direction is omitted in XML.
+  const int32_t def_dir =
+      (is_npc && rules.server_family == Domain::ServerFamily::Tfs)
+          ? 2
+          : static_cast<int32_t>(rules.default_spawn_direction);
   if (const auto attr = node.attribute("direction")) {
     if (const auto dir = parseXmlInt64(attr); dir && *dir >= 0 && *dir <= 3) {
       return static_cast<int32_t>(*dir);
@@ -250,12 +286,18 @@ parseCreatureEntry(const pugi::xml_node &node, const Domain::Position &spawn_pos
   }
   const Domain::Position pos(static_cast<int32_t>(cx), static_cast<int32_t>(cy),
                              spawn_pos.z);
+  const int32_t spawn_time =
+      parseCreatureSpawnTime(node, name, spawn_pos, rules, warnings);
+  const int32_t direction =
+      parseCreatureDirection(node, name, spawn_pos, rules, warnings, is_npc);
+  const std::optional<uint32_t> weight =
+      parseCreatureWeight(node, name, pos, warnings);
   return ParsedCreatureEntry{
       .name = std::move(name),
       .pos = pos,
-      .spawn_time = parseCreatureSpawnTime(node, name, spawn_pos, rules, warnings),
-      .direction = parseCreatureDirection(node, name, spawn_pos, rules, warnings),
-      .weight = parseCreatureWeight(node, name, pos, warnings),
+      .spawn_time = spawn_time,
+      .direction = direction,
+      .weight = weight,
       .is_npc = is_npc,
   };
 }

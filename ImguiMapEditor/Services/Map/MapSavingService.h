@@ -42,7 +42,6 @@ struct MapSaveResult {
   size_t items_saved = 0;
   size_t items_converted = 0;
   size_t items_skipped = 0;
-  size_t invalid_generic_attrs = 0;
   size_t omitted_zero_tile_houses = 0;
   IO::OtbmWriteDiagnostics diagnostics;
 };
@@ -52,6 +51,7 @@ struct SidecarPlanOptions {
   bool save_spawns = true;
   Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm;
   bool derive_fresh_sidecar_names = false;
+  bool emit_empty_sidecars = false;
   const Domain::MapFormatProfile *profile_override = nullptr;
 };
 
@@ -121,7 +121,9 @@ public:
   MapSaveResult save(const std::filesystem::path &path,
                      Domain::ChunkedMap &map,
                      SaveProgressCallback progress = nullptr,
-                     const Domain::ClientVersion *client_version = nullptr);
+                     const Domain::ClientVersion *client_version = nullptr,
+                     bool derive_fresh_sidecar_names = false,
+                     bool emit_empty_sidecars = false);
 
   /**
    * Const overload for callers holding a read-only map reference.
@@ -131,7 +133,9 @@ public:
   MapSaveResult save(const std::filesystem::path &path,
                      const Domain::ChunkedMap &map,
                      SaveProgressCallback progress = nullptr,
-                     const Domain::ClientVersion *client_version = nullptr);
+                     const Domain::ClientVersion *client_version = nullptr,
+                     bool derive_fresh_sidecar_names = false,
+                     bool emit_empty_sidecars = false);
 
   /**
    * Save a non-destructive converted copy targeting a new MapFormatProfile and

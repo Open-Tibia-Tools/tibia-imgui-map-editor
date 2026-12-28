@@ -1,6 +1,7 @@
 #include "UI/Windows/BrowseTile/BrowseTileFrameChrome.h"
 
 #include "Core/TileIndicatorTypes.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -232,7 +233,7 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
                           title_fallback_buf, "Item #{}", item->getServerId());
       }
     } else if (target.kind == PropertyTargetKind::Creature) {
-      creature = ctx.tile->getCreature();
+      creature = ctx.tile->findCreatureByInstanceId(target.instance_id);
       if (creature) {
         title = creature->name.empty() ? std::string_view("Unnamed Creature")
                                        : std::string_view(creature->name);
@@ -240,7 +241,13 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
     } else if (target.kind == PropertyTargetKind::Spawn &&
                ctx.tile->getSpawn()) {
       is_spawn = true;
-      title = "Spawn Point";
+      const bool split_mode =
+          ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
+      title = (split_mode && ctx.tile->getSpawn()->isNpcOnly())
+                  ? "NPC Spawn Point"
+                  : ((split_mode && ctx.tile->getSpawn()->isMonsterOnly())
+                         ? "Monster Spawn Point"
+                         : "Spawn Point");
     }
   }
 
@@ -272,8 +279,14 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
   const ImVec2 icon_max(cursor_x + kIconSz, icon_y + kIconSz);
 
   if (is_spawn) {
-    UI::drawTileIndicator(dl, Core::TileIndicatorType::Spawn, icon_min,
-                          icon_max);
+    const bool split_mode =
+        ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
+    const Core::TileIndicatorType sp_ind =
+        (split_mode && ctx.tile && ctx.tile->getSpawn() &&
+         ctx.tile->getSpawn()->isNpcOnly())
+            ? Core::TileIndicatorType::NpcSpawn
+            : Core::TileIndicatorType::Spawn;
+    UI::drawTileIndicator(dl, sp_ind, icon_min, icon_max);
     cursor_x += kIconSz + 6.0f;
   } else if (item) {
     Properties::TileStackVisuals::drawItemRowIcon(dl, *item, item_type,

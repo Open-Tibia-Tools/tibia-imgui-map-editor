@@ -374,9 +374,8 @@ PropertyTarget resolveByInstanceId(const Domain::ChunkedMap &map,
       s && s->getInstanceId() == instance_id) {
     return makeTarget(PropertyTargetKind::Spawn, pos, instance_id);
   }
-  if (const Domain::Creature *c = tile->getCreature();
-      c && c->getInstanceId() == instance_id) {
-    return makeTarget(PropertyTargetKind::Creature, pos, instance_id);
+  if (const Domain::Creature *c = tile->findCreatureByInstanceId(instance_id)) {
+    return makeTarget(PropertyTargetKind::Creature, pos, c->getInstanceId());
   }
 
   std::vector<uint64_t> path;

@@ -254,8 +254,8 @@ void testSpawnXmlWriterUnifiedGuard(const fs::path &root) {
   const std::string uni_xml = readFileText(uni);
   const std::string split_xml = readFileText(split);
   require(uni_xml.find("weight=") == std::string::npos &&
-              uni_xml.find("Cave Rat") == std::string::npos,
-          "Unified spawn XML must omit weight and alternatives");
+              uni_xml.find("Cave Rat") != std::string::npos,
+          "Unified spawn XML must omit weight while preserving sibling alternatives (P0-09)");
   require(split_xml.find("weight=\"75\"") != std::string::npos &&
               split_xml.find("Cave Rat") != std::string::npos,
           "Split monster XML must emit weight and alternatives");

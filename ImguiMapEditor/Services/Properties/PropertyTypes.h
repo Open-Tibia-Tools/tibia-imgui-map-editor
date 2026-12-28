@@ -90,7 +90,6 @@ struct ItemPropertyCapabilities {
   bool is_podium = false;
   bool podium_omitted_by_format = false;
   std::string podium_omitted_reason;
-  bool podium_supports_look_type_ex = false;
   uint8_t default_podium_direction = 0;
   Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
   bool is_container = false;
@@ -126,6 +125,9 @@ struct ItemPropertyEdit {
 struct CreaturePropertyEdit {
   int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
   int32_t direction = 2; // 0=North, 1=East, 2=South, 3=West
+  // Split-spawn monsters only (Canary/Crystal): nullopt omits weight attribute
+  // (server default 100); values >= 1 control weighted spawn selection.
+  std::optional<uint32_t> weight;
 
   [[nodiscard]] bool
   operator==(const CreaturePropertyEdit &) const noexcept = default;
@@ -168,7 +170,6 @@ struct MapPropertyEdit {
   Domain::ServerFamily server_family = Domain::ServerFamily::Tfs;
   Domain::OtbmVersion otbm_version = Domain::OtbmVersion::V3;
   bool compress_gzip = false;
-  bool use_attribute_map = false;
   Domain::SpawnStorageMode spawn_mode = Domain::SpawnStorageMode::Unified;
   std::string spawn_codec_id = std::string(Domain::SpawnCodecs::kTfsUnified);
   Domain::ZoneSystemId zone_system_id;

@@ -5,6 +5,7 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -85,11 +86,15 @@ void renderCreatureRowContextMenu(
 
   std::optional<Brushes::ResolvedBrushSelection> brush_sel;
   if (ctx.map && ctx.brushes) {
-    if (const Domain::Tile *tile = ctx.map->getTile(entry.pos);
-        tile && tile->getCreature()) {
-      brush_sel = Services::Properties::EntityBrushResolver::
-          resolveCreatureBrushSelection(*tile, *tile->getCreature(),
-                                        ctx.brushes, ctx.brush_controller);
+    if (const Domain::Tile *tile = ctx.map->getTile(entry.pos)) {
+      const Domain::Creature *cr =
+          tile->findCreatureByInstanceId(entry.instance_id);
+      if (!cr) cr = tile->getCreatureByKind(entry.is_npc);
+      if (cr) {
+        brush_sel = Services::Properties::EntityBrushResolver::
+            resolveCreatureBrushSelection(*tile, *cr, ctx.brushes,
+                                          ctx.brush_controller);
+      }
     }
   }
   const auto brush_icon = resolveCreatureBrushMenuIcon(brush_sel, ctx);
@@ -177,10 +182,13 @@ void drawCreatureRowThumbnail(
   if (ctx.client_data && ctx.sprite_manager) {
     const Rendering::Texture *tex = nullptr;
     if (ctx.map) {
-      if (const Domain::Tile *tile = ctx.map->getTile(entry.pos);
-          tile && tile->getCreature()) {
-        tex = resolveCreatureDirectionTexture(*tile->getCreature(), hdr_ctx,
-                                              tile->getCreature()->direction);
+      if (const Domain::Tile *tile = ctx.map->getTile(entry.pos)) {
+        const Domain::Creature *cr =
+            tile->findCreatureByInstanceId(entry.instance_id);
+        if (!cr) cr = tile->getCreatureByKind(entry.is_npc);
+        if (cr) {
+          tex = resolveCreatureDirectionTexture(*cr, hdr_ctx, cr->direction);
+        }
       }
     }
     if (!tex) {
@@ -279,13 +287,23 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
   const bool wrap_batch_btn =
       ctx.compact_layout && (batch_avail_w < batch_input_w + sp + batch_btn_min_w);
 
+  const int32_t min_spawn_time =
+      ctx.map
+          ? std::max<int32_t>(
+                1, Domain::resolveFormatRules(ctx.map->getFormatProfile())
+                       .min_spawn_time_sec)
+          : Config::Spawn::MIN_SPAWN_TIME;
+  std::array<char, 64> batch_tip_buf{};
+  const std::string_view batch_tip = MapEditor::Utils::formatToStack(
+      batch_tip_buf, "Batch respawn time in seconds ({}-{})", min_spawn_time,
+      Config::Spawn::MAX_SPAWN_TIME);
   (void)inputIntRange(
-      "##BatchSpawnTime", batch_spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+      "##BatchSpawnTime", batch_spawn_time, min_spawn_time,
       Config::Spawn::MAX_SPAWN_TIME, PropertyCommitMode::Buffered,
       {.step = 5,
        .step_fast = 60,
        .width = wrap_batch_btn ? 0.0f : batch_input_w,
-       .tooltip = "Batch respawn time in seconds (1-86400)"});
+       .tooltip = batch_tip.data()});
 
   if (!wrap_batch_btn) {
     ImGui::SameLine(0.0f, sp);
@@ -295,8 +313,7 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
   }
   if (ImGui::Button("Change all spawn time", ImVec2(-FLT_MIN, 0.0f))) {
     const int32_t clamped = std::clamp<int32_t>(
-        batch_spawn_time, Config::Spawn::MIN_SPAWN_TIME,
-        Config::Spawn::MAX_SPAWN_TIME);
+        batch_spawn_time, min_spawn_time, Config::Spawn::MAX_SPAWN_TIME);
     batch_spawn_time = clamped;
     bool any_changed = false;
     for (auto &entry : edit.creature_edits) {
@@ -470,14 +487,18 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
           ImGui::Dummy(ImVec2(0.0f, y_off));
           ImGui::PopStyleVar(1);
         }
+        std::array<char, 64> row_tip_buf{};
+        const std::string_view row_tip = MapEditor::Utils::formatToStack(
+            row_tip_buf, "Spawn time in seconds ({}-{})", min_spawn_time,
+            Config::Spawn::MAX_SPAWN_TIME);
         const auto field = inputIntRange(
-            "##EntrySpawnTime", entry.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+            "##EntrySpawnTime", entry.spawn_time, min_spawn_time,
             Config::Spawn::MAX_SPAWN_TIME, commit_mode,
             {.step = entry_step,
              .step_fast = compact_no_step ? 0 : 60,
              .width = entry_time_w,
              .tooltip = is_marked ? "Creature is marked for deletion on OK"
-                                  : "Spawn time in seconds (1-86400)",
+                                  : row_tip.data(),
              .disabled = is_marked});
         if (!is_marked) {
           res.changed |= field.changed;

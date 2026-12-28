@@ -39,9 +39,9 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
   source->add(13, 35, 35, 35);    // black (Canary 4x3 slot 8 Ink)
   source->add(14, 94, 41, 5);     // dark brown (Canary 4x3 slot 9 Chocolate)
   source->add(15, 229, 13, 66);   // pink-red (Canary 4x3 slot 10 Candy)
-  source->add(16, 240, 220, 40);  // yellow (podium base / OnTop valid)
-  source->add(17, 40, 220, 220);  // cyan (Tantugly remapped item 39003)
-  source->add(18, 220, 40, 220);  // magenta (Tantugly raw item 35105)
+  source->add(16, 240, 220, 40);  // yellow (podium base / OnTop valid / hangable unhooked)
+  source->add(17, 40, 220, 220);  // cyan (hangable hooked south)
+  source->add(18, 220, 40, 220);  // magenta (hangable hooked east)
   source->add(19, 180, 140, 60);  // tan (non-ground blocking multi-tile common)
 
   Services::SpriteManager sm(source, true);
@@ -77,14 +77,6 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
   podium_t.group = Domain::ItemGroup::Podium;
   podium_t.item_type = Domain::ItemTypeEnum::Podium;
   podium_t.sprite_ids = {16};
-
-  Domain::ItemType tantugly_raw{};
-  tantugly_raw.server_id = 35105; tantugly_raw.client_id = 35105;
-  tantugly_raw.sprite_ids = {18};
-
-  Domain::ItemType tantugly_remap{};
-  tantugly_remap.server_id = 39003; tantugly_remap.client_id = 39003;
-  tantugly_remap.sprite_ids = {17};
 
   Domain::ItemType dep_ontop{};
   dep_ontop.server_id = 500; dep_ontop.client_id = 500;
@@ -136,7 +128,7 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
   splash_t.sprite_ids = {11, 12, 11, 11, 11, 11, 11, 11};
 
   cd.getItemTypes() = {ground_t, border_red, wall_blue, fluid_4x3, podium_t,
-                       tantugly_raw, tantugly_remap, dep_ontop, anim_t,
+                       dep_ontop, anim_t,
                        blocking_multi, wall_no_dat_hook, wall_dat_south,
                        wall_dat_east, hangable_t, splash_t};
   cd.rebuildItemIndexes();
@@ -197,8 +189,8 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     return renderPairWith(batch, chunk, tr, rstate, vkey, ticks, anim_items, ov);
   };
 
-  // 1. P0-07 (Canary 4x3 fluids 18/19/20) + P0-05 (Podium look_type_ex + Tantugly remap + show_platform=false)
-  //    + P1-03 (inverted [Wall(2), Border(1)] -> Wall on top of Border)
+  // 1. P0-07 (Canary 4x3 fluids 18/19/20) + P1-03 (inverted [Wall(2), Border(1)] -> Wall on top of Border)
+  //    + P0-15 (deprecated item handling)
   {
     Domain::ChunkedMap map;
     auto addItem = [&](int x, int y, uint32_t sid, uint16_t sub = 1u) {
@@ -216,11 +208,11 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     addItem(2, 1, 2874, Domain::SequentialFluids::kChocolate);
     addItem(3, 1, 2874, Domain::SequentialFluids::kCandy);
 
-    // (4,1): Podium with show_platform=false, look_type=0, look_type_ex=35105 (Canary remaps -> 39003 cyan)
+    // (4,1): Podium with show_platform=false hides podium base sprite
     auto *pod = addItem(4, 1, 38112);
     pod->setPodiumData(Domain::PodiumData{
-        .direction = 2u, .show_platform = false, .show_outfit = true,
-        .show_mount = false, .look_type = 0u, .look_type_ex = 35105u});
+        .direction = 2u, .show_platform = false, .show_outfit = false,
+        .show_mount = false, .look_type = 0u});
 
     // (5,1): Inverted stack [Wall(order=2, blue), Border(order=1, red)] -> 2-pass must draw blue wall on top!
     addItem(5, 1, 202);
@@ -232,7 +224,6 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
     Domain::RenderParityFlags canary_flags{};
     canary_flags.fluid_mapping = Domain::FluidMapping::Canary;
     canary_flags.default_podium_direction = 2u;
-    canary_flags.remap_tantugly_podium_ex = true;
     canary_flags.disallow_deprecated_items = false;
 
     Services::ViewSettings vs;
@@ -260,25 +251,21 @@ void runVisualParityGlTests(RequireFn &&require, CountDiffsFn &&countPixelDiffs)
             "P0-07: Canary Chocolate (20) must render slot 9 brown");
     require(p_candy[0] == 229 && p_candy[1] == 13 && p_candy[2] == 66,
             "P0-07: Canary Candy (19) must render slot 10 pink-red");
-    require(p_pod[0] == 40 && p_pod[1] == 220 && p_pod[2] == 220,
-            "P0-05: Canary Tantugly podium look_type_ex=35105 must render remapped 39003 (cyan)");
+    require(p_pod[0] == 40 && p_pod[1] == 80 && p_pod[2] == 40,
+            "Podium with show_platform=false must reveal green ground");
     require(p_wall[0] == 40 && p_wall[1] == 120 && p_wall[2] == 230,
             "P1-03: 2-pass OnBottom must draw order-2 wall (blue) over order-1 border (red)");
     require(p_dep_c[0] == 200 && p_dep_c[1] == 40 && p_dep_c[2] == 40,
             "P0-15: Canary (disallow_deprecated=false) must draw deprecated item sprite");
 
-    // Flip to TFS flags (disallow_deprecated=true, remap_tantugly=false) -> invalidates cache via view_key!
+    // Flip to TFS flags (disallow_deprecated=true) -> invalidates cache via view_key!
     Domain::RenderParityFlags tfs_flags{};
     tfs_flags.disallow_deprecated_items = true;
-    tfs_flags.remap_tantugly_podium_ex = false;
     tr.setRenderParityFlags(tfs_flags);
     const uint64_t vk_tfs = Rendering::ChunkRenderingStrategy::computeViewKey(
         vs, false, 0, tfs_flags);
     const auto px_tfs = renderPair(*chunk, tr, rstate, vk_tfs, {}, false, ov);
-    const auto p_pod_tfs = samplePx(px_tfs, 4 * 32 + 16, 1 * 32 + 16);
     const auto p_dep_tfs = samplePx(px_tfs, 6 * 32 + 16, 1 * 32 + 16);
-    require(p_pod_tfs[0] == 220 && p_pod_tfs[1] == 40 && p_pod_tfs[2] == 220,
-            "P0-05: TFS podium look_type_ex=35105 must render raw 35105 (magenta)");
     require(!(p_dep_tfs[0] == 200 && p_dep_tfs[1] == 40 && p_dep_tfs[2] == 40),
             "P0-15: TFS (disallow_deprecated=true) must replace deprecated OnTop with InvalidItem indicator");
   }

@@ -71,25 +71,26 @@ bool stampSidecarCreatureOutfits(Domain::ChunkedMap &map,
   // resolved outfits using (name, is_npc) so colliding NPCs render accurately.
   bool synthesized_any = false;
   map.forEachTileMutable([&client_data, &synthesized_any](Domain::Tile *tile) {
-    auto *c = tile ? tile->getCreature() : nullptr;
-    if (!c) {
+    if (!tile || !tile->hasCreature()) {
       return;
     }
-    const Domain::CreatureType *ct =
-        client_data.getCreatureType(c->name, c->is_npc);
-    if (!ct) {
-      ct = client_data.addMissingCreatureType(c->name, c->is_npc);
-      synthesized_any = true;
-    }
-    if (ct && !Domain::hasAppearance(c->outfit)) {
-      c->setOutfit(ct->outfit);
-    }
-    for (const auto &alt : c->alternatives) {
-      if (!client_data.getCreatureType(alt.name, false)) {
-        client_data.addMissingCreatureType(alt.name, false);
+    tile->forEachCreatureMutable([&](Domain::Creature &c) {
+      const Domain::CreatureType *ct =
+          client_data.getCreatureType(c.name, c.is_npc);
+      if (!ct) {
+        ct = client_data.addMissingCreatureType(c.name, c.is_npc);
         synthesized_any = true;
       }
-    }
+      if (ct && !Domain::hasAppearance(c.outfit)) {
+        c.setOutfit(ct->outfit);
+      }
+      for (const auto &alt : c.alternatives) {
+        if (!client_data.getCreatureType(alt.name, c.is_npc)) {
+          client_data.addMissingCreatureType(alt.name, c.is_npc);
+          synthesized_any = true;
+        }
+      }
+    });
   });
   return synthesized_any;
 }
@@ -337,11 +338,17 @@ bool MapLoadingService::tryLoadItems(
     return client_data_service_->loadItemData(path);
   };
 
-  if (!custom_items_xml_path.empty() && fileExists(custom_items_xml_path) &&
-      load(custom_items_xml_path)) {
-    spdlog::info("Loaded custom items.xml from: {}",
-                 Utils::fromUtf8Path(custom_items_xml_path));
-    return true;
+  if (!custom_items_xml_path.empty()) {
+    if (fileExists(custom_items_xml_path) && load(custom_items_xml_path)) {
+      spdlog::info("Loaded custom items.xml from: {}",
+                   Utils::fromUtf8Path(custom_items_xml_path));
+      return true;
+    }
+    spdlog::error(
+        "Configured custom items.xml '{}' could not be loaded "
+        "(refusing to fall back to bundled defaults).",
+        Utils::fromUtf8Path(custom_items_xml_path));
+    return false;
   }
   if (tryLoadResource("items.xml", map_dir, client_path, load)) {
     return true;

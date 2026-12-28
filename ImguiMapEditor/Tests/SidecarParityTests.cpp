@@ -24,6 +24,7 @@
 #include "Services/Map/SpawnValidatorService.h"
 #include "Tests/TestTempDir.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -128,11 +129,11 @@ void testUnifiedTfsSpawnCodecParity(const fs::path &root,
               read_res.opaque_nodes_preserved == 2,
           "Must load 1 <monsters> group and preserve <tvpspawn> + <customchild>");
 
-  // P1-14: radius > 30 and radius == -1 preserved; z != centerz forced onto centerz (7).
+  // P1-08: radius > 30 preserved; non-positive radius (-1) normalized to finite covering radius (120); z != centerz forced onto 7.
   const Spawn *s45 = map.getTile({100, 100, 7})->getSpawn();
   const Spawn *sinf = map.getTile({200, 200, 7})->getSpawn();
   require(s45 && s45->radius == 45, "radius=45 must not be clamped to 30");
-  require(sinf && sinf->radius == -1, "radius=-1 must be preserved");
+  require(sinf && sinf->radius == 120, "radius=-1 must normalize to finite covering radius 120");
   const Creature *rat = map.getTile({102, 101, 7})->getCreature();
   require(rat != nullptr && rat->name == "Rat" && rat->z == 7,
           "Creature with z=5 must be forced onto spawnPos.z=7");
@@ -140,8 +141,8 @@ void testUnifiedTfsSpawnCodecParity(const fs::path &root,
   require(rat && rat->direction == 0,
           "Missing XML direction must default to 0 (North)");
   const Creature *sam = map.getTile({103, 100, 7})->getCreature();
-  require(sam && sam->is_npc && sam->direction == 0,
-          "Missing NPC XML direction must default to 0 (North)");
+  require(sam && sam->is_npc && sam->direction == 2,
+          "P2-06: Missing TFS NPC XML direction must default to 2 (South)");
   const Creature *demon = map.getTile({320, 200, 7})->getCreature();
   require(demon && demon->name == "Demon",
           "Creature at dx=120 inside radius=-1 spawn must load");
@@ -162,10 +163,10 @@ void testUnifiedTfsSpawnCodecParity(const fs::path &root,
   const std::string out_text = readFile(out_xml);
   require(out_text.find("radius=\"45\"") != std::string::npos,
           "radius=45 missing on save");
-  require(out_text.find("radius=\"-1\"") != std::string::npos &&
+  require(out_text.find("radius=\"120\"") != std::string::npos &&
               out_text.find("name=\"Demon\"") != std::string::npos &&
               out_text.find("x=\"120\"") != std::string::npos,
-          "radius=-1 spawn or far Demon at dx=120 dropped on save (P1-14)");
+          "Normalized finite radius=120 spawn or far Demon at dx=120 dropped on save (P1-08)");
   require(out_text.find("<monsters x=\"40\" y=\"0\" spawntime=\"60\">") !=
                   std::string::npos &&
               out_text.find("<monster name=\"Orc\" chance=\"60\"") !=
@@ -246,9 +247,35 @@ void testSplitCanarySpawnCodecParity(const fs::path &root,
 
   const std::string text = readFile(mon_out);
   require(text.find("name=\"Orc\"") != std::string::npos &&
-              text.find("weight=\"0\"") != std::string::npos &&
-              text.find("spawntime=\"3\"") != std::string::npos,
-          "Explicit weight=\"0\" and Canary spawntime=\"3\" must be emitted (P0-11/P1-15)");
+              text.find("weight=\"1\"") != std::string::npos &&
+              text.find("spawntime=\"10\"") != std::string::npos,
+          "Sole explicit weight=\"0\" must clamp to 1 and Canary spawntime=\"3\" must clamp to 10 (P1-10)");
+  bool saw_weight0_clamp_warn = false;
+  for (const auto &w : write_res.warnings) {
+    if (w.find("total explicit weight=0") != std::string::npos) {
+      saw_weight0_clamp_warn = true;
+    }
+  }
+  require(saw_weight0_clamp_warn,
+          "SplitCanarySpawnCodec must warn when clamping total explicit weight=0 to 1 (P1-04)");
+
+  // Sibling with weight > 0 keeps explicit weight="0" intact (total_weight > 0 is safe)
+  {
+    auto *orc_mut = map.getTile({95, 50, 7})->getMonster();
+    require(orc_mut != nullptr, "Orc missing on split tile");
+    orc_mut->alternatives.clear();
+    orc_mut->alternatives.push_back(
+        CreatureAlternative{"Troll", 50u, 3, 0});
+    const fs::path mon_out2 = root / "canary_sibling_w0_out.xml";
+    const auto w2 = SpawnXmlWriter::write(mon_out2, map, wopts);
+    require(w2.success, "Split write with weighted sibling failed");
+    const std::string text2 = readFile(mon_out2);
+    require(text2.find("name=\"Orc\"") != std::string::npos &&
+                text2.find("weight=\"0\"") != std::string::npos &&
+                text2.find("name=\"Troll\"") != std::string::npos &&
+                text2.find("weight=\"50\"") != std::string::npos,
+            "Explicit weight=\"0\" alongside positive-weight sibling must remain preserved");
+  }
   const auto rat_pos = text.find("name=\"Rat\"");
   const auto rat_end = text.find("/>", rat_pos);
   require(rat_pos != std::string::npos && rat_end != std::string::npos &&
@@ -428,31 +455,23 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
             "Tier 2 OTB client must forbid Canary disk probing and honor detected_fluid_mapping");
   }
 
-  // 3) Tier 1 GZIP (Crystal vs Canary): GZIP without attr 128 => use_attribute_map=false!
+  // 3) Tier 1 GZIP & uncompressed Protobuf/V5 detection (unified Canary family + per-map compress_gzip)
   {
-    FormatDetectionInput crystal_in;
-    crystal_in.otbm_path = root / "crystal_world.otbm";
-    crystal_in.header.success = true;
-    crystal_in.header.is_compressed = true;
-    crystal_in.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
-    crystal_in.header.version.client_version_major = 4u;
-    crystal_in.header.version.client_version_minor = 4u;
-    crystal_in.has_attribute_map_scan = true;
-    crystal_in.saw_attribute_map_128 = false;
+    FormatDetectionInput gz_in;
+    gz_in.otbm_path = root / "canary_gzip_world.otbm";
+    gz_in.header.success = true;
+    gz_in.header.is_compressed = true;
+    gz_in.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
+    gz_in.header.version.client_version_major = 4u;
+    gz_in.header.version.client_version_minor = 4u;
 
-    const auto crystal_det = MapFormatDetector::detect(crystal_in, codecs);
-    require(crystal_det.server_family == ServerFamily::Crystal &&
-                crystal_det.compress_gzip && !crystal_det.use_attribute_map &&
-                crystal_det.source == FormatDetectionSource::DetectedFromFile,
-            "GZIP without attr 128 must detect Crystal + compress_gzip=true + use_attribute_map=false");
+    const auto gz_det = MapFormatDetector::detect(gz_in, codecs);
+    require(gz_det.server_family == ServerFamily::Canary &&
+                gz_det.compress_gzip &&
+                gz_det.source == FormatDetectionSource::DetectedFromFile,
+            "GZIP V5 map must detect Canary + compress_gzip=true");
 
-    crystal_in.saw_attribute_map_128 = true;
-    const auto gz_attr128_det = MapFormatDetector::detect(crystal_in, codecs);
-    require(gz_attr128_det.server_family == ServerFamily::Canary &&
-                gz_attr128_det.compress_gzip && gz_attr128_det.use_attribute_map,
-            "GZIP with attr 128 must detect Canary + use_attribute_map=true");
-
-    // Uncompressed Canary V5 / stock Canary V3 (Protobuf) with 0 attr-128 items MUST keep use_attribute_map=true!
+    // Uncompressed Canary V5 / stock Canary V3 (Protobuf) keeps compress_gzip=false
     FormatDetectionInput uncomp_v5_in;
     uncomp_v5_in.otbm_path = root / "canary_empty_v5.otbm";
     uncomp_v5_in.header.success = true;
@@ -460,12 +479,10 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
     uncomp_v5_in.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
     uncomp_v5_in.header.version.client_version_major = 4u;
     uncomp_v5_in.header.version.client_version_minor = 4u;
-    uncomp_v5_in.has_attribute_map_scan = true;
-    uncomp_v5_in.saw_attribute_map_128 = false;
     const auto uncomp_v5_det = MapFormatDetector::detect(uncomp_v5_in, codecs);
     require(uncomp_v5_det.server_family == ServerFamily::Canary &&
-                !uncomp_v5_det.compress_gzip && uncomp_v5_det.use_attribute_map,
-            "Uncompressed Canary V5 with no attr 128 items yet must keep use_attribute_map=true");
+                !uncomp_v5_det.compress_gzip,
+            "Uncompressed Canary V5 must detect Canary + compress_gzip=false");
 
     FormatDetectionInput uncomp_v3_pb;
     uncomp_v3_pb.otbm_path = root / "canary_stock_v3.otbm";
@@ -475,33 +492,31 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
     uncomp_v3_pb.header.version.client_version_major = 3u;
     uncomp_v3_pb.header.version.client_version_minor = 62u;
     uncomp_v3_pb.client_data_source = ItemDataSource::Protobuf;
-    uncomp_v3_pb.has_attribute_map_scan = true;
-    uncomp_v3_pb.saw_attribute_map_128 = false;
     const auto uncomp_v3_det = MapFormatDetector::detect(uncomp_v3_pb, codecs);
     require(uncomp_v3_det.server_family == ServerFamily::Canary &&
-                uncomp_v3_det.use_attribute_map,
-            "Uncompressed Protobuf Canary V3 with no attr 128 items must keep use_attribute_map=true");
+                !uncomp_v3_det.compress_gzip,
+            "Uncompressed Protobuf Canary V3 must detect Canary + compress_gzip=false");
   }
 
-  // 4) Tier 1 V6 & Tier 1 TFS 0x0040 & Tier 3 canonical *-zones.xml only (reject *-zone.xml).
+  // 4) Tier 1 V5 & Tier 1 TFS 0x0040 & Tier 3 canonical *-zones.xml only (reject *-zone.xml).
   {
     const fs::path dir = root / "det_tier3_singular";
     writeFile(dir / "sing-zone.xml", "<zones/>");
 
-    FormatDetectionInput v6_in;
-    v6_in.otbm_path = dir / "sing.otbm";
-    v6_in.header.success = true;
-    v6_in.header.version.raw_version = toRawOtbmVersion(OtbmVersion::V6);
-    v6_in.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
-    const auto v6_det = MapFormatDetector::detect(v6_in, codecs);
-    require(v6_det.server_family == ServerFamily::Canary &&
-                v6_det.otbm_version == OtbmVersion::V6 &&
-                v6_det.use_attribute_map && v6_det.zone_system_id.empty(),
-            "V6 must preserve V6 + use_attribute_map=true, and Tier 3 must reject singular -zone.xml");
+    FormatDetectionInput v5_in;
+    v5_in.otbm_path = dir / "sing.otbm";
+    v5_in.header.success = true;
+    v5_in.header.version.raw_version = toRawOtbmVersion(OtbmVersion::V5);
+    v5_in.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
+    const auto v5_det = MapFormatDetector::detect(v5_in, codecs);
+    require(v5_det.server_family == ServerFamily::Canary &&
+                v5_det.otbm_version == OtbmVersion::V5 &&
+                v5_det.zone_system_id.empty(),
+            "V5 must preserve V5, and Tier 3 must reject singular -zone.xml");
 
     writeFile(dir / "sing-zones.xml", "<zones/>");
-    const auto v6_plural = MapFormatDetector::detect(v6_in, codecs);
-    require(v6_plural.zone_system_id == ZoneSystems::kCanary,
+    const auto v5_plural = MapFormatDetector::detect(v5_in, codecs);
+    require(v5_plural.zone_system_id == ZoneSystems::kCanary,
             "Tier 3 must accept canonical *-zones.xml for Canary family");
 
     FormatDetectionInput tfs_z_in;
@@ -583,7 +598,6 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
     canary_no_store.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
     MapFormatProfile prof = canary_no_store.getFormatProfile();
     prof.server_family = ServerFamily::Canary;
-    prof.use_attribute_map = false; // Strict 9-attr Crystal mode
     prof.zone_system_id = std::string(ZoneSystems::kCanary);
     canary_no_store.setFormatProfile(prof);
     Tile *t = putGround(canary_no_store, store, {10, 10, 7});
@@ -613,13 +627,12 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
     require(ZonesXmlReader::read(strict_zones, zparse_check).success,
             "Written empty <stem>-zones.xml must parse cleanly");
 
-    // Reopening an uncompressed Canary V3 map (with ExtZoneFile & 0 attr-128 items) keeps use_attribute_map=true
+    // Reopening an uncompressed Canary V3 map (with ExtZoneFile) keeps ServerFamily::Canary & !compress_gzip
     ChunkedMap canary_v3_reopen;
     canary_v3_reopen.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V3), 4, 4);
     MapFormatProfile v3p = canary_v3_reopen.getFormatProfile();
     v3p.server_family = ServerFamily::Canary;
     v3p.otbm_version = OtbmVersion::V3;
-    v3p.use_attribute_map = true;
     v3p.zone_system_id = std::string(ZoneSystems::kCanary);
     canary_v3_reopen.setFormatProfile(v3p);
     putGround(canary_v3_reopen, store, {10, 10, 7});
@@ -630,8 +643,8 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
     const auto v3_reloaded = OtbmReader::read(v3_path, &store);
     require(v3_reloaded.success && v3_reloaded.map &&
                 v3_reloaded.map->getFormatProfile().server_family == ServerFamily::Canary &&
-                v3_reloaded.map->getFormatProfile().use_attribute_map,
-            "Reopening uncompressed Canary V3 without attr-128 items must keep use_attribute_map=true");
+                !v3_reloaded.map->getFormatProfile().compress_gzip,
+            "Reopening uncompressed Canary V3 must keep ServerFamily::Canary and compress_gzip=false");
 
     // 2b) TFS family + CanaryZoneStore: ExtZoneFile (24) omitted, diagnostic incremented, warning NOT duplicated
     const fs::path dir_tfs_zone = root / "merge_hook_tfs_canary_zone";
@@ -675,12 +688,12 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
             "planSidecars must disable write_zones when codec is disallowed by rules");
   }
 
-  // 3) P0-11 + P1-14: SpawnValidatorService respects EffectiveFormatRules min_spawn_time_sec & radius == -1
+  // 3) SpawnValidatorService respects EffectiveFormatRules min_spawn_time_sec & large finite radius (> 30)
   {
     ChunkedMap tfs_map;
     tfs_map.createNew(128, 128, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
     putGround(tfs_map, store, {10, 10, 7})
-        ->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, -1));
+        ->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 80));
     putGround(tfs_map, store, {80, 10, 7})
         ->setCreature(std::make_unique<Creature>("Orc", 5, 0, false));
 
@@ -692,7 +705,7 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
       }
     }
     require(found_tfs_time,
-            "P0-11/P1-14: TFS SpawnValidatorService must flag spawntime=5 (<10s) inside radius=-1 spawn");
+            "TFS SpawnValidatorService must flag spawntime=5 (<10s) inside large finite spawn");
 
     HistoryManager hist;
     const auto tfs_rules = resolveFormatRules(tfs_map.getFormatProfile());
@@ -701,18 +714,16 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
                 tfs_map.getTile({80, 10, 7})->getCreature()->spawn_time == 10,
             "fixAllSpawntimeIssues(rules) must clamp TFS spawntime to 10s");
 
-    // Canary map accepts spawntime = 5 (min = 1s)
+    // Canary map also enforces global minimum spawntime = 10s (P1-10)
     ChunkedMap canary_map;
     canary_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
-    putGround(canary_map, store, {10, 10, 7})
-        ->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 2));
-    putGround(canary_map, store, {11, 10, 7})
-        ->setCreature(std::make_unique<Creature>("Orc", 5, 0, false));
+    putGround(canary_map, store, {10, 10, 7})->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 2));
+    putGround(canary_map, store, {11, 10, 7})->setCreature(std::make_unique<Creature>("Orc", 5, 0, false));
     const auto canary_issues = SpawnValidatorService::scanMap(canary_map, nullptr);
-    for (const auto &iss : canary_issues) {
-      require(iss.type != SpawnIssueType::InvalidSpawntime,
-              "P0-11: Canary SpawnValidatorService must accept spawntime=5 (>=1s)");
-    }
+    const bool found_canary_time = std::ranges::any_of(canary_issues, [](const auto &iss) {
+      return iss.type == SpawnIssueType::InvalidSpawntime && iss.spawntime == 5;
+    });
+    require(found_canary_time, "P1-10: Canary SpawnValidatorService must flag spawntime=5 (<10s)");
   }
 }
 

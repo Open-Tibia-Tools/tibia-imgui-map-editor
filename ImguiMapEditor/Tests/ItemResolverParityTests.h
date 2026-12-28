@@ -345,25 +345,33 @@ inline void testXmlParityP013P120ToP124P128P217() {
   requireCheck(xmlRes.warnings.size() == 1u,
                "P1-20/P2-17: only inverted fromid>toid should warn (negative speed must not warn)");
 
-  // 100: moveable=0, rewardchest->Container, allowpickupable=1, allowdistread="4"->true
+  // 100: moveable=0, rewardchest->Container, allowpickupable=1 (TFS OTB: surface-only, NOT Pickupable), allowdistread="4"->true
   auto otb100 = makeServer(100u, 100u, ItemGroup::None, ItemFlag::Moveable);
   auto r100 = resolveSingleOtbDat(otb100, makeDat(100u));
   applyXmlAndNormalize(r100, 0, xmlRes.items[0]);
   requireCheck(!r100[0].isMoveable() && r100[0].isContainer() &&
                    r100[0].isRewardChest() &&
-                   r100[0].allowPickupable() && r100[0].isPickupable() &&
+                   r100[0].allowPickupable() && !r100[0].isPickupable() &&
                    r100[0].allowDistRead() &&
                    xmlRes.items[0].special_item_type == IO::XmlSpecialItemType::RewardChest,
-               "P0-13/P1-21/P1-24/P2-17 checks failed on item 100");
-  // P1-21: allowpickupable="0" clears base Pickupable (e.g. Canary item 19202 override)
+               "P0-13/P2-03/P1-24/P2-17 checks failed on item 100");
+  // P2-03: TFS OTB allowpickupable="0" leaves base OTB Pickupable intact;
+  // Canary Protobuf (allow_pickupable_aliases_pickupable=true) aliases both 1 and 0 onto Pickupable.
   auto otb100Clear = makeServer(100u, 100u, ItemGroup::None, ItemFlag::Pickupable);
   auto r100Clear = resolveSingleOtbDat(otb100Clear, makeDat(100u));
   IO::XmlItemFragment clearPickupFrag;
   clearPickupFrag.server_id = 100u;
   clearPickupFrag.allow_pickupable = false;
   applyXmlAndNormalize(r100Clear, 0, clearPickupFrag);
-  requireCheck(!r100Clear[0].allowPickupable() && !r100Clear[0].isPickupable(),
-               "P1-21: allowpickupable=0 must clear Pickupable so isPickupable() is false");
+  requireCheck(!r100Clear[0].allowPickupable() && r100Clear[0].isPickupable(),
+               "P2-03: TFS OTB allowpickupable=0 must not clear OTB Pickupable");
+  auto pb100 = ItemDefinitionResolver::resolve(ItemDataSource::Protobuf, {}, IO::DatResult{.items = {makeDat(100u)}});
+  ItemDefinitionResolver::mergeXmlOverride(pb100[0], xmlRes.items[0], /*allow_pickupable_aliases_pickupable=*/true);
+  requireCheck(pb100[0].allowPickupable() && pb100[0].isPickupable(),
+               "P2-03: Canary Protobuf allowpickupable=1 must set Pickupable");
+  ItemDefinitionResolver::mergeXmlOverride(pb100[0], clearPickupFrag, /*allow_pickupable_aliases_pickupable=*/true);
+  requireCheck(!pb100[0].allowPickupable() && !pb100[0].isPickupable(),
+               "P2-03: Canary Protobuf allowpickupable=0 must clear Pickupable");
 
   // 101: movable=true, speed=-12 -> speed_bonus=-12 (ground speed preserved), transformDeEquipTo, blockpathfind
   auto otb101 = makeServer(101u, 101u, ItemGroup::Ground);
@@ -491,9 +499,10 @@ inline void testP007FluidDetectionAndP126DatOnlyClientIdRemap() {
         << "<item id=\"100\" clientid=\"101\" name=\"remapped_dat\"/>"
         << "</items>";
   }
+  // P1-07: OTB client refuses silent switch to FluidMapping::Canary, preserving FluidMapping::Tfs
   requireCheck(otbCd.loadItemData(canaryXml), "Canary items.xml load failed");
-  requireCheck(otbCd.getDetectedFluidMapping() == std::optional<FluidMapping>(FluidMapping::Canary),
-               "P0-07: Canary fluid XML must detect FluidMapping::Canary");
+  requireCheck(otbCd.getDetectedFluidMapping() == std::optional<FluidMapping>(FluidMapping::Tfs),
+               "P1-07: OTB client must refuse switching to FluidMapping::Canary");
 
   const auto srvXml = tmp.path / "srv_items.xml";
   {
@@ -588,6 +597,21 @@ inline void testP007FluidDetectionAndP126DatOnlyClientIdRemap() {
                "P1-26: XML clientid override in Protobuf mode must re-apply visuals from new client_id");
   requireCheck(pbCd.getDetectedFluidMapping() == std::optional<FluidMapping>(FluidMapping::Canary),
                "P0-07: Protobuf ClientDataService must detect Canary fluid mapping from items.xml");
+
+  // P1-01: Protobuf and DAT clients refuse items.xml when items.otb exists in sibling OR parent dir
+  const auto guardedPack = tmp.path / "guarded_otb_pack";
+  const auto guardedItemsDir = guardedPack / "items";
+  std::filesystem::create_directories(guardedItemsDir);
+  {
+    std::ofstream otbDummy(guardedPack / "items.otb", std::ios::binary | std::ios::trunc);
+    otbDummy << "OTBI";
+    std::ofstream xmlDummy(guardedItemsDir / "items.xml", std::ios::binary | std::ios::trunc);
+    xmlDummy << "<items><item id=\"100\" name=\"wrong\"/></items>";
+  }
+  requireCheck(!pbCd.loadItemData(guardedItemsDir / "items.xml"),
+               "P1-01: Protobuf must refuse items.xml when parent directory contains items.otb");
+  requireCheck(!datCd.loadItemData(guardedItemsDir / "items.xml"),
+               "P1-01: DAT client must refuse items.xml when parent directory contains items.otb");
 }
 
 inline void testP117Gen3DontHideAndP217StrictDatAbort() {

@@ -320,7 +320,6 @@ inline void testMapFormatOptionsUnlockOnIdSpaceChanged() {
     e.items_major = 4u;
     e.items_minor = 4u;
     e.compress_gzip = true; // override so ResetFormat button is enabled
-    e.use_attribute_map = true;
     e.spawn_mode = SpawnStorageMode::Unified;
     e.spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
     e.zone_system_id.clear();

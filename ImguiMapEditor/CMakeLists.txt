@@ -245,7 +245,6 @@ set(IO_SOURCES
     IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterItems.cpp
-    IO/Otbm/OtbmAttributeMapCodec.cpp
     IO/Otbm/OtbmItemAttrCodec.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
@@ -372,6 +371,7 @@ set(SERVICES_SOURCES
     Services/Map/MapParityRules.cpp
     Services/Map/MapParityFixer.cpp
     Services/Map/MapParityValidator.cpp
+    Services/Map/MixedSpawnExtractor.cpp
     Services/Map/SpawnValidatorService.cpp
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
@@ -996,6 +996,8 @@ add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core service
 add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core ui)
 add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
 add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core brush io ui)
+add_tme_test(NpcSpawnAndSplitParityTests Tests/NpcSpawnAndSplitParityTests.cpp LABELS core brush io services rendering ui)
+add_tme_test(ServerParityWavesRegressionTests Tests/ServerParityWavesRegressionTests.cpp LABELS core brush io services)
 add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(BrushStrokePolishTests Tests/BrushStrokePolishTests.cpp SOURCE_DIR_MACRO BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR LABELS core brush services ui)
 add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)

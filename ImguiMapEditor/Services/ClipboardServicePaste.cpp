@@ -69,7 +69,7 @@ void applyCopiedTileToMap(
     }
     target_tile.clearItems();
     target_tile.removeGround();
-    target_tile.removeCreature();
+    target_tile.clearCreatures();
   }
 
   bool ground_pasted = false;
@@ -106,14 +106,28 @@ void applyCopiedTileToMap(
     skipped_merge_positions.push_back(world_pos);
   }
 
-  if (ct.tile->hasCreature() &&
-      (!effective_merge || !target_tile.hasCreature())) {
-    auto creature = std::make_unique<Domain::Creature>(*ct.tile->getCreature());
-    creature->deselect();
-    creature->setPosition(world_pos);
-    target_tile.setCreature(std::move(creature));
-    target_tile.setCreatureBrushId(ct.tile->getCreatureBrushId());
-    pasted.creatures.push_back(world_pos);
+  if (ct.tile->hasCreature()) {
+    bool pasted_any_creature = false;
+    if (ct.tile->hasMonster() &&
+        (!effective_merge || !target_tile.hasMonster())) {
+      auto monster = std::make_unique<Domain::Creature>(*ct.tile->getMonster());
+      monster->deselect();
+      monster->setPosition(world_pos);
+      target_tile.setMonster(std::move(monster));
+      target_tile.setCreatureBrushId(false, ct.tile->getCreatureBrushId(false));
+      pasted_any_creature = true;
+    }
+    if (ct.tile->hasNpc() && (!effective_merge || !target_tile.hasNpc())) {
+      auto npc = std::make_unique<Domain::Creature>(*ct.tile->getNpc());
+      npc->deselect();
+      npc->setPosition(world_pos);
+      target_tile.setNpc(std::move(npc));
+      target_tile.setCreatureBrushId(true, ct.tile->getCreatureBrushId(true));
+      pasted_any_creature = true;
+    }
+    if (pasted_any_creature) {
+      pasted.creatures.push_back(world_pos);
+    }
   }
 
   if (ct.tile->hasSpawn() && (!effective_merge || !target_tile.hasSpawn())) {
@@ -122,6 +136,7 @@ void applyCopiedTileToMap(
     spawn->position = world_pos;
     target_tile.setSpawn(std::move(spawn));
     target_tile.setSpawnBrushId(ct.tile->getSpawnBrushId());
+    target_tile.setNpcSpawnBrushId(ct.tile->getNpcSpawnBrushId());
     pasted.spawns.push_back(world_pos);
   }
 }

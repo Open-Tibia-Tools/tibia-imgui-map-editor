@@ -78,8 +78,8 @@ template <typename SlotT> struct PreviewMultiCellScratch {
 
   if (itemType.isHangable()) {
     Rendering::ResolvedTileHooks hooks;
-    hooks.hook_south = itemType.hookSouth() || previewHookSouth;
-    hooks.hook_east = itemType.hookEast() || previewHookEast;
+    hooks.hook_south = itemType.visualHookSouth() || previewHookSouth;
+    hooks.hook_east = itemType.visualHookEast() || previewHookEast;
     if (!replaceMapHooks && map) {
       if (const auto *mapTile = map->getTile(worldPos)) {
         auto acc = [&](const Domain::Item *ti) {
@@ -89,7 +89,9 @@ template <typename SlotT> struct PreviewMultiCellScratch {
           const auto *t =
               ti->getType()
                   ? ti->getType()
-                  : clientData->getItemTypeByServerId(ti->getServerId());
+                  : (clientData
+                         ? clientData->getItemTypeByServerId(ti->getServerId())
+                         : nullptr);
           hooks.accumulate(t);
         };
         if (mapTile->hasGround()) {

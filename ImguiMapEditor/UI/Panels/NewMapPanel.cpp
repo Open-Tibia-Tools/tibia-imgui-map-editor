@@ -20,10 +20,9 @@ namespace {
 
 namespace SC = SemanticColors;
 
-constexpr std::array<Domain::ServerFamily, 4> kServerFamilies = {
+constexpr std::array<Domain::ServerFamily, 3> kServerFamilies = {
     Domain::ServerFamily::Tfs,
     Domain::ServerFamily::Canary,
-    Domain::ServerFamily::Crystal,
     Domain::ServerFamily::Srv,
 };
 
@@ -200,7 +199,6 @@ bool NewMapPanel::render(State &state) {
         .lock_workspace_intent = state.lock_format_to_workspace,
         .show_zones = false,
         .show_compression = false,
-        .show_attribute_map = true,
         .id_scope = "NewMapFormatOptions",
     };
     const bool has_overrides = has_version &&
@@ -258,7 +256,7 @@ bool NewMapPanel::renderServerFamilyCombo(State &state, const Domain::ClientVers
     ImGui::EndCombo();
   }
   Utils::SetTooltipOnHover(
-      "Server engine family (TFS, Canary, Crystal, or SRV). Selecting a client version auto-selects its recommended family.",
+      "Server engine family (TFS, Canary/Crystal, or SRV). Selecting a client version auto-selects its recommended family.",
       ImGuiHoveredFlags_AllowWhenDisabled);
   return changed;
 }

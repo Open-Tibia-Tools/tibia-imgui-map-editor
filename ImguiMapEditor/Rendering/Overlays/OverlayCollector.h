@@ -28,6 +28,8 @@ struct SpawnRadiusEntry {
   int32_t floor;
   int32_t radius;
   int32_t creature_count = 0;
+  bool is_npc = false;
+  bool draw_center_indicator = true;
 };
 
 struct OverlayCollector {
@@ -47,8 +49,10 @@ struct OverlayCollector {
    * Register a spawn for radius tinting and GPU center indicator rendering.
    */
   void addSpawnRadius(int32_t x, int32_t y, int32_t z, int32_t radius,
-                      int32_t creature_count = 0) {
-    spawn_radii.push_back({x, y, z, radius, creature_count});
+                      int32_t creature_count = 0, bool is_npc = false,
+                      bool draw_center_indicator = true) {
+    spawn_radii.push_back(
+        {x, y, z, radius, creature_count, is_npc, draw_center_indicator});
   }
 
   /**

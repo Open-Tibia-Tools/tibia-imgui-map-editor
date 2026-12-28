@@ -58,6 +58,31 @@ void mergeXmlStackingOverride(Domain::ItemType &item,
 
 void mergeXmlFloorChangeOverride(Domain::ItemType &item,
                                  const IO::XmlItemFragment &xml) {
+  const bool has_any_floorchange =
+      xml.floor_change.has_value() || xml.floor_change_down.has_value() ||
+      xml.floor_change_north.has_value() || xml.floor_change_south.has_value() ||
+      xml.floor_change_east.has_value() || xml.floor_change_west.has_value() ||
+      xml.floor_change_north_ex.has_value() ||
+      xml.floor_change_south_ex.has_value() ||
+      xml.floor_change_east_ex.has_value() ||
+      xml.floor_change_west_ex.has_value();
+  if (has_any_floorchange) {
+    // Clear any prior floorchange direction bits before applying XML
+    // override so legacy OTB bits never combine into conflicting directions.
+    item.floor_change_down = false;
+    item.floor_change_north = false;
+    item.floor_change_south = false;
+    item.floor_change_east = false;
+    item.floor_change_west = false;
+    item.floor_change_north_ex = false;
+    item.floor_change_south_ex = false;
+    item.floor_change_east_ex = false;
+    item.floor_change_west_ex = false;
+    item.flags = item.flags &
+                 ~(ItemFlag::FloorChangeDown | ItemFlag::FloorChangeNorth |
+                   ItemFlag::FloorChangeEast | ItemFlag::FloorChangeSouth |
+                   ItemFlag::FloorChangeWest);
+  }
   if (xml.floor_change.has_value()) {
     item.floor_change = *xml.floor_change;
     setFlag(item, ItemFlag::FloorChange, item.floor_change);
@@ -135,8 +160,8 @@ void applyStatsAndText(Domain::ItemType &item,
   if (xml.ammoType.has_value()) item.ammoType = *xml.ammoType;
   if (xml.volume.has_value()) item.volume = *xml.volume;
   if (xml.rotateTo.has_value()) {
+    // Never force ItemFlag::Rotatable from XML rotateTo (matches reference servers).
     item.rotateTo = *xml.rotateTo;
-    setFlag(item, ItemFlag::Rotatable, item.rotateTo != 0);
   }
   if (xml.can_write_text.has_value()) {
     const bool writable = *xml.can_write_text;
@@ -189,7 +214,8 @@ void applyLightDecayAndEquipment(Domain::ItemType &item,
 }
 
 void applyBehaviorFlags(Domain::ItemType &item,
-                        const IO::XmlItemFragment &xml) {
+                        const IO::XmlItemFragment &xml,
+                        bool allow_pickupable_aliases_pickupable) {
   if (xml.is_moveable.has_value()) {
     setFlag(item, ItemFlag::Moveable, *xml.is_moveable);
   }
@@ -198,8 +224,8 @@ void applyBehaviorFlags(Domain::ItemType &item,
   }
   if (xml.allow_pickupable.has_value()) {
     setFlag(item, ItemFlag::AllowPickupable, *xml.allow_pickupable);
-    if (!*xml.allow_pickupable) {
-      setFlag(item, ItemFlag::Pickupable, false);
+    if (allow_pickupable_aliases_pickupable) {
+      setFlag(item, ItemFlag::Pickupable, *xml.allow_pickupable);
     }
   }
   if (xml.is_unpassable.has_value()) {
@@ -243,11 +269,12 @@ void applyBehaviorFlags(Domain::ItemType &item,
 } // namespace
 
 void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
-                                   const IO::XmlItemFragment &xml) {
+                                   const IO::XmlItemFragment &xml,
+                                   bool allow_pickupable_aliases_pickupable) {
   applyIdentityAndClassification(item, xml);
   applyStatsAndText(item, xml);
   applyLightDecayAndEquipment(item, xml);
-  applyBehaviorFlags(item, xml);
+  applyBehaviorFlags(item, xml, allow_pickupable_aliases_pickupable);
   if (marksLockedDoor(item)) {
     item.locked_door = true;
   }

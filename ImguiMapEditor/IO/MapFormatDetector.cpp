@@ -61,7 +61,6 @@ Domain::MapFormatProfile FormatDetectionResult::toProfile() const {
   profile.container_format = Domain::MapContainerFormat::Otbm;
   profile.otbm_version = otbm_version;
   profile.compress_gzip = compress_gzip;
-  profile.use_attribute_map = use_attribute_map;
   profile.spawn_mode = spawn_mode;
   profile.spawn_codec_id = spawn_codec_id;
   profile.zone_system_id = zone_system_id;
@@ -86,7 +85,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
   const auto dir = input.otbm_path.parent_path();
   const std::string stem =
       input.stem.empty() ? fromUtf8Path(input.otbm_path.stem()) : input.stem;
-  const bool is_v5_or_v6 =
+  const bool is_v5 =
       input.otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5);
 
   std::string header_spawn_xml_root;
@@ -107,17 +106,17 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
     }
   }
 
-  // Non-V5/V6 map with safe ExtSpawnFile pointing to <spawns> and no safe
+  // Non-V5 map with safe ExtSpawnFile pointing to <spawns> and no safe
   // ExtSpawnNpcFile locks Unified and forbids disk probing for stray -npc.xml.
   const bool family_forbids_disk =
       input.server_family_hint.has_value() &&
       !Domain::isProtobufServerFamily(*input.server_family_hint);
   const bool locked_tfs_unified =
-      !is_v5_or_v6 && has_safe_spawn && header_spawn_xml_root == "spawns";
+      !is_v5 && has_safe_spawn && header_spawn_xml_root == "spawns";
   const bool can_probe_split_disk =
       input.allow_split_disk_probe && !family_forbids_disk &&
       !locked_tfs_unified &&
-      (is_v5_or_v6 ||
+      (is_v5 ||
        (input.server_family_hint.has_value() &&
         Domain::isProtobufServerFamily(*input.server_family_hint)));
 
@@ -136,8 +135,12 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
     }
   }
 
-  return is_v5_or_v6 ? Domain::SpawnStorageMode::SplitMonsterNpc
-                     : Domain::SpawnStorageMode::Unified;
+  const bool is_protobuf_hint =
+      input.server_family_hint.has_value() &&
+      Domain::isProtobufServerFamily(*input.server_family_hint);
+  return (is_v5 || is_protobuf_hint)
+             ? Domain::SpawnStorageMode::SplitMonsterNpc
+             : Domain::SpawnStorageMode::Unified;
 }
 
 Domain::ZoneSystemId MapFormatDetector::detectZoneSystem(
@@ -243,7 +246,6 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
           hdr.success || hdr.version.width > 0 || hdr.version.height > 0,
       .is_compressed = is_gzip,
       .is_sec = false,
-      .saw_attribute_map_128 = input.saw_attribute_map_128,
       .saw_canary_tile_zones = hdr.saw_canary_tile_zones,
       .saw_tfs_tile_zones = hdr.saw_tfs_tile_zones,
       .has_ext_spawn_npc_file = has_safe_npc,
@@ -253,14 +255,34 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
           has_safe_spawn && !has_safe_npc && spawn_xml_root == "spawns",
       .client_data_source = input.client_data_source,
   };
-  const Domain::MapFormatProfile inferred =
+  Domain::MapFormatProfile inferred =
       Domain::inferHeaderFormatProfile(facts);
+
+  // Tier 3 (no client loaded and no hard header signals): check canonical
+  // Canary sidecars on disk (-monster.xml / -npc.xml / -zones.xml) only when
+  // no unified -spawn.xml is present.
+  if (!input.client_data_source.has_value() &&
+      inferred.source != Domain::FormatDetectionSource::DetectedFromFile &&
+      !stem.empty() && !dir.empty()) {
+    const bool has_unified_disk =
+        isRegularFile(dir / toUtf8Path(stem + "-spawn.xml")) ||
+        isRegularFile(dir / toUtf8Path(stem + "-spawns.xml"));
+    const bool has_canary_disk =
+        hasCanarySplitSidecarOnDisk(dir, stem) ||
+        isRegularFile(dir / toUtf8Path(stem + "-zones.xml"));
+    if (!has_unified_disk && has_canary_disk) {
+      inferred.server_family = Domain::ServerFamily::Canary;
+      inferred.source = Domain::FormatDetectionSource::DetectedFromFile;
+      inferred.fluid_mapping = Domain::FluidMapping::Canary;
+      inferred.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+      inferred.spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit);
+    }
+  }
 
   out.server_family = inferred.server_family;
   out.source = inferred.source;
   out.otbm_version = inferred.otbm_version;
   out.compress_gzip = inferred.compress_gzip;
-  out.use_attribute_map = inferred.use_attribute_map;
   out.disk_probing_forbidden =
       !Domain::isProtobufServerFamily(out.server_family);
   out.fluid_mapping = input.detected_fluid_mapping.value_or(
@@ -315,6 +337,19 @@ Domain::MapFormatProfile MapFormatDetector::probeFileHeaderAndSidecars(
   warnings.insert(warnings.end(), detected.warnings.begin(),
                   detected.warnings.end());
   return detected.toProfile();
+}
+
+bool MapFormatDetector::isHeaderProtobufMap(
+    const std::filesystem::path &otbm_path, const OtbmResult &header) {
+  if (!header.success) {
+    return false;
+  }
+  FormatDetectionInput input;
+  input.otbm_path = otbm_path;
+  input.header = header;
+  const auto codecs = ZoneCodecRegistry::createDefault();
+  const FormatDetectionResult detected = detect(input, codecs);
+  return Domain::isProtobufServerFamily(detected.server_family);
 }
 
 } // namespace MapEditor::IO

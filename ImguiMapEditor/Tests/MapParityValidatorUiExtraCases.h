@@ -195,7 +195,6 @@ inline void testDirectSaveBeforeCloseAndSaveAllWithoutModal() {
     m->setFormatProfile(MapFormatProfile{
         .server_family = ServerFamily::Canary,
         .otbm_version = OtbmVersion::V5,
-        .use_attribute_map = true,
         .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
         .zone_system_id = std::string(ZoneSystems::kCanary),
         .fluid_mapping = FluidMapping::Canary,

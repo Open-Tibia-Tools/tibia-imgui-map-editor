@@ -172,75 +172,81 @@ void CreatureHudOverlay::collectVisibleEntries(
           pos.y > bounds.end_y) {
         return;
       }
-      const Domain::Creature *creature = tile->getCreature();
-      if (!creature) {
-        return;
-      }
-
       const glm::vec2 tile_screen = camera.tileToScreen(pos);
-      SpriteDisplacement disp{};
-      if (bounds.show_names) {
-        const Domain::Outfit outfit =
-            resolveDisplayOutfit(*creature, client_data);
-        disp = resolveSpriteDisplacement(outfit, client_data);
-      }
+      const float elev_px =
+          bounds.show_names ? computeTileElevationPx(*tile, client_data) : 0.0f;
+      int stacked_name_idx = 0;
+      tile->forEachCreature([&](const Domain::Creature &creature) {
+        SpriteDisplacement disp{};
+        if (bounds.show_names) {
+          const Domain::Outfit outfit =
+              resolveDisplayOutfit(creature, client_data);
+          disp = resolveSpriteDisplacement(outfit, client_data);
+        }
 
-      const float max_disp = static_cast<float>(
-          std::max(std::abs(disp.x), std::abs(disp.y)));
-      const float margin =
-          (kBaseFrustumCullMarginPx + max_disp) * cull_scale;
-      if (tile_screen.x < bounds.vp_left - margin ||
-          tile_screen.x > bounds.vp_right + margin ||
-          tile_screen.y < bounds.vp_top - margin ||
-          tile_screen.y > bounds.vp_bottom + margin) {
-        return;
-      }
+        const float max_disp = static_cast<float>(
+            std::max(std::abs(disp.x), std::abs(disp.y)));
+        const float margin =
+            (kBaseFrustumCullMarginPx + max_disp) * cull_scale;
+        if (tile_screen.x < bounds.vp_left - margin ||
+            tile_screen.x > bounds.vp_right + margin ||
+            tile_screen.y < bounds.vp_top - margin ||
+            tile_screen.y > bounds.vp_bottom + margin) {
+          return;
+        }
 
-      if (bounds.show_names && !creature->name.empty()) {
-        const float elev_px = computeTileElevationPx(*tile, client_data);
-        const Core::CreatureHud::NameBarLayout layout =
-            Core::CreatureHud::computeCreatureNameBarLayout(
-                tile_screen.x, tile_screen.y, bounds.zoom, disp.x, disp.y,
-                elev_px, elev_px, ui_scale);
-        const char *begin = creature->name.data();
-        const char *end = begin + creature->name.size();
-        const ImVec2 text_sz =
-            font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
-        visible_names_.push_back(NameEntry{
-            .text_begin = begin,
-            .text_end = end,
-            .text_x = std::round(layout.anchor_x - text_sz.x * 0.5f),
-            .text_y = Core::CreatureHud::computeNameTextTopY(
-                layout.bar_background.y, text_sz.y, font_ascent, ui_scale),
-            .bar_bg = layout.bar_background,
-            .bar_fill = layout.health_fill,
-        });
-      }
+        if (bounds.show_names && !creature.name.empty()) {
+          const Core::CreatureHud::NameBarLayout layout =
+              Core::CreatureHud::computeCreatureNameBarLayout(
+                  tile_screen.x, tile_screen.y, bounds.zoom, disp.x, disp.y,
+                  elev_px, elev_px, ui_scale);
+          const char *begin = creature.name.data();
+          const char *end = begin + creature.name.size();
+          const ImVec2 text_sz =
+              font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
+          const float stack_shift_y =
+              static_cast<float>(stacked_name_idx) * (text_sz.y + 8.0f * ui_scale);
+          auto bar_bg = layout.bar_background;
+          auto bar_fill = layout.health_fill;
+          bar_bg.y -= stack_shift_y;
+          bar_fill.y -= stack_shift_y;
+          visible_names_.push_back(NameEntry{
+              .text_begin = begin,
+              .text_end = end,
+              .text_x = std::round(layout.anchor_x - text_sz.x * 0.5f),
+              .text_y = Core::CreatureHud::computeNameTextTopY(
+                  bar_bg.y, text_sz.y, font_ascent, ui_scale),
+              .bar_bg = bar_bg,
+              .bar_fill = bar_fill,
+          });
+          ++stacked_name_idx;
+        }
 
-      if (bounds.show_timers) {
-        const bool is_npc = resolveEffectiveIsNpc(*creature, client_data);
-        if (Core::CreatureHud::shouldDisplayCreatureTimer(
-                is_npc, creature->spawn_time)) {
-          TimerEntry entry{};
-          const std::string_view formatted =
-              Core::CreatureHud::formatSpawnTimerInto(entry.text_buf,
-                                                      creature->spawn_time);
-          if (!formatted.empty()) {
-            entry.text_len = static_cast<uint8_t>(formatted.size());
-            const Core::CreatureHud::TimerLayout timer_layout =
-                Core::CreatureHud::computeCreatureTimerLayout(
-                    tile_screen.x, tile_screen.y, bounds.zoom, ui_scale);
-            const char *begin = entry.text_buf.data();
-            const char *end = begin + entry.text_len;
-            const ImVec2 text_sz =
-                font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
-            entry.text_x = std::round(timer_layout.right_x - text_sz.x);
-            entry.text_y = Core::CreatureHud::computeTimerTextTopY(
-                timer_layout.bottom_y, text_sz.y, font_ascent);
-            visible_timers_.push_back(entry);
+        if (bounds.show_timers) {
+          const bool is_npc = resolveEffectiveIsNpc(creature, client_data);
+          if (Core::CreatureHud::shouldDisplayCreatureTimer(
+                  is_npc, creature.spawn_time)) {
+            TimerEntry entry{};
+            const std::string_view formatted =
+                Core::CreatureHud::formatSpawnTimerInto(entry.text_buf,
+                                                        creature.spawn_time);
+            if (!formatted.empty()) {
+              entry.text_len = static_cast<uint8_t>(formatted.size());
+              const Core::CreatureHud::TimerLayout timer_layout =
+                  Core::CreatureHud::computeCreatureTimerLayout(
+                      tile_screen.x, tile_screen.y, bounds.zoom, ui_scale);
+              const char *begin = entry.text_buf.data();
+              const char *end = begin + entry.text_len;
+              const ImVec2 text_sz =
+                  font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
+              entry.text_x = std::round(timer_layout.right_x - text_sz.x);
+              entry.text_y = Core::CreatureHud::computeTimerTextTopY(
+                  timer_layout.bottom_y, text_sz.y, font_ascent);
+              visible_timers_.push_back(entry);
+            }
           }
         }
-      }
+      });
     });
   }
 }

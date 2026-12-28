@@ -34,7 +34,8 @@ void testIndicatorVisualMetadata() {
       T::TechInvisibleStair,   T::TechInvisibleWalkable,
       T::TechInvisibleWall,    T::TechPrimalLight,
       T::InvalidGround,        T::InvalidItem,
-      T::InvalidZone,          T::ZonePZ,
+      T::InvalidZone,          T::NpcSpawn,
+      T::ZonePZ,
       T::ZoneNoPvP,            T::ZoneNoLogout,
       T::ZonePvP,              T::House,
       T::GuildHall,            T::OptionalBorder,
@@ -52,6 +53,11 @@ void testIndicatorVisualMetadata() {
 
   require(Core::isGpuTileIndicator(T::HouseEntry), "HouseEntry must be GPU");
   require(Core::isGpuTileIndicator(T::InvalidZone), "InvalidZone must be GPU");
+  require(Core::isGpuTileIndicator(T::NpcSpawn), "NpcSpawn must be GPU");
+  const auto npcVis = Core::getTileIndicatorVisual(T::NpcSpawn);
+  require(std::string(npcVis.fullLabel) == "npc" && npcVis.r == 255 &&
+              npcVis.g == 153 && npcVis.b == 0,
+          "NpcSpawn indicator must be orange #FF9900 'npc'");
   require(!Core::isGpuTileIndicator(T::ZonePZ), "ZonePZ must be UI-only");
   require(!Core::isGpuTileIndicator(T::Eraser), "Eraser must be UI-only");
 
@@ -303,7 +309,7 @@ void testBitmapMasks() {
   for (T type : {T::HouseEntry, T::Spawn, T::TownTemple, T::Waypoint,
                  T::TechInvisibleStair, T::TechInvisibleWalkable,
                  T::TechInvisibleWall, T::TechPrimalLight, T::InvalidGround,
-                 T::InvalidItem, T::InvalidZone}) {
+                 T::InvalidItem, T::InvalidZone, T::NpcSpawn}) {
     require(hasAnyBit(Core::getTileIndicatorBitmapMask(type)),
             "GPU indicator type must have non-zero bitmap mask");
   }

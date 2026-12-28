@@ -98,7 +98,6 @@ struct OtbmWriteResult {
     size_t items_written = 0;
     size_t items_converted = 0;
     size_t items_skipped = 0;
-    size_t invalid_generic_attrs = 0;
     OtbmWriteDiagnostics diagnostics;
 };
 

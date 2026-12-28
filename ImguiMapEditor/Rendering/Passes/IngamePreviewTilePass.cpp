@@ -96,8 +96,8 @@ Domain::Position IngamePreviewTilePass::computeWalkingTile(
         disp_y = static_cast<float>(od->offset_y);
       }
     } else if (eff_outfit.lookItem > 0) {
-      const Domain::ItemType *it = client_data_->getItemTypeByServerId(eff_outfit.lookItem);
-      if (!it) it = client_data_->getItemTypeByClientId(eff_outfit.lookItem);
+      const Domain::ItemType *it =
+          client_data_->resolveItemTypeByLookId(eff_outfit.lookItem);
       if (it) {
         disp_x = static_cast<float>(it->draw_offset_x);
         disp_y = static_cast<float>(it->draw_offset_y);
@@ -309,9 +309,10 @@ void IngamePreviewTilePass::emitDiagonalSlots(
               anim_ticks, white, slot.tile_alpha, false, &preview_clean_settings_,
               missing_sprites_, &slot.elevation, nullptr, params.animate_creatures);
         }
-      } else if (slot.gtype && slot.gtype->hasElevation()) {
+      } else if (slot.gtype && slot.gtype->elevationPixels() > 0u) {
         slot.elevation = std::min(
-            kMaxElevation, slot.elevation + static_cast<float>(slot.gtype->elevation));
+            kMaxElevation,
+            slot.elevation + static_cast<float>(slot.gtype->elevationPixels()));
       }
     }
     for (size_t i = 0; i < slot.bottom_count; ++i) {
@@ -336,12 +337,13 @@ void IngamePreviewTilePass::emitDiagonalSlots(
   // Stage 2c: map creatures and local player.
   for (auto &slot : diag_slots_) {
     if (slot.draw_map_creature && slot.tile && slot.tile->hasCreature()) {
-      if (const Domain::Creature *creature = slot.tile->getCreature()) {
+      slot.tile->forEachCreature([&](const Domain::Creature &creature) {
         preview_creature_renderer_.queue(
-            creature, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
-            anim_ticks, white, slot.tile_alpha, static_cast<uint8_t>(creature->direction),
-            params.animate_creatures, slot.elevation, missing_sprites_);
-      }
+            &creature, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+            anim_ticks, white, slot.tile_alpha,
+            static_cast<uint8_t>(creature.direction), params.animate_creatures,
+            slot.elevation, missing_sprites_);
+      });
     }
     if (slot.draw_player_here && !player_drawn) {
       emitPlayerAtFloor(state, params, slot.tile_alpha, anim_ticks);

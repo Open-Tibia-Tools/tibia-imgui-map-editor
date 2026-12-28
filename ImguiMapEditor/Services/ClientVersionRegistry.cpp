@@ -225,6 +225,20 @@ ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) c
       }
     }
   }
+  if (!best && items_major == 3u && otb_minor == 3u) {
+    // TFS 1.5 Downgrades 8.0 ships world.otbm with items=3.3 while client 8.00
+    // uses OTB 2.7; fall back to an installed 8.00 OTB profile when exact 3.3
+    // does not exist.
+    for (const auto &[index, cv] : versions_) {
+      (void)index;
+      if (cv.getVersion() == 800u &&
+          cv.getDataSource() == Domain::ItemDataSource::OTB) {
+        if (!best || score(cv) > score(*best)) {
+          best = &cv;
+        }
+      }
+    }
+  }
   return best;
 }
 

@@ -1,5 +1,6 @@
 #include "IconTextureCache.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -7,6 +8,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -23,72 +25,66 @@ namespace {
 void makeBackgroundTransparent(unsigned char *data, int width, int height) {
   if (!data || width <= 0 || height <= 0) return;
 
-  std::vector<bool> visited(width * height, false);
+  const size_t pixelCount =
+      static_cast<size_t>(width) * static_cast<size_t>(height);
+  std::vector<uint8_t> visited(pixelCount, 0u);
   std::vector<std::pair<int, int>> queue;
-  queue.reserve(width * height);
+  queue.reserve(pixelCount);
 
   // Read target background color from top-left corner
-  unsigned char bgR = data[0];
-  unsigned char bgG = data[1];
-  unsigned char bgB = data[2];
+  const unsigned char bgR = data[0];
+  const unsigned char bgG = data[1];
+  const unsigned char bgB = data[2];
+
+  auto pixelIndex = [width](int x, int y) noexcept -> size_t {
+    return static_cast<size_t>(y) * static_cast<size_t>(width) +
+           static_cast<size_t>(x);
+  };
 
   auto isBackgroundPixel = [&](int x, int y) {
-    int idx = (y * width + x) * 4;
-    unsigned char r = data[idx + 0];
-    unsigned char g = data[idx + 1];
-    unsigned char b = data[idx + 2];
-    unsigned char a = data[idx + 3];
+    const size_t idx = pixelIndex(x, y) * 4u;
+    const unsigned char r = data[idx + 0u];
+    const unsigned char g = data[idx + 1u];
+    const unsigned char b = data[idx + 2u];
+    const unsigned char a = data[idx + 3u];
 
-    if (a == 0) return false; // Already transparent
-    
-    // Check if it matches the corner color (grey)
+    if (a == 0u) return false; // Already transparent
     if (r == bgR && g == bgG && b == bgB) return true;
-    // Check if it matches pure white (255, 255, 255)
-    if (r == 255 && g == 255 && b == 255) return true;
-    // Check if it matches magenta (255, 0, 255)
-    if (r == 255 && g == 0 && b == 255) return true;
-    
+    if (r == 255u && g == 255u && b == 255u) return true;
+    if (r == 255u && g == 0u && b == 255u) return true;
     return false;
   };
 
   // Add the 4 corners as start points for flood fill
-  std::vector<std::pair<int, int>> starts = {
-      {0, 0}, {width - 1, 0}, {0, height - 1}, {width - 1, height - 1}};
+  const std::array<std::pair<int, int>, 4> starts = {
+      {{0, 0}, {width - 1, 0}, {0, height - 1}, {width - 1, height - 1}}};
 
-  for (const auto &start : starts) {
-    int sx = start.first;
-    int sy = start.second;
-    if (sx >= 0 && sx < width && sy >= 0 && sy < height) {
-      if (isBackgroundPixel(sx, sy)) {
-        int idx = sy * width + sx;
-        if (!visited[idx]) {
-          visited[idx] = true;
-          queue.push_back({sx, sy});
-        }
+  for (const auto &[sx, sy] : starts) {
+    if (sx >= 0 && sx < width && sy >= 0 && sy < height &&
+        isBackgroundPixel(sx, sy)) {
+      const size_t idx = pixelIndex(sx, sy);
+      if (!visited[idx]) {
+        visited[idx] = 1u;
+        queue.emplace_back(sx, sy);
       }
     }
   }
 
+  constexpr std::array<int, 4> kDx = {-1, 1, 0, 0};
+  constexpr std::array<int, 4> kDy = {0, 0, -1, 1};
   size_t head = 0;
   while (head < queue.size()) {
-    auto [cx, cy] = queue[head++];
+    const auto [cx, cy] = queue[head++];
+    data[pixelIndex(cx, cy) * 4u + 3u] = 0u;
 
-    // Make this pixel transparent
-    int idx = (cy * width + cx) * 4;
-    data[idx + 3] = 0;
-
-    // Neighbors (4-connectivity)
-    int dx[] = {-1, 1, 0, 0};
-    int dy[] = {0, 0, -1, 1};
-
-    for (int i = 0; i < 4; ++i) {
-      int nx = cx + dx[i];
-      int ny = cy + dy[i];
+    for (size_t i = 0; i < kDx.size(); ++i) {
+      const int nx = cx + kDx[i];
+      const int ny = cy + kDy[i];
       if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-        int nidx = ny * width + nx;
+        const size_t nidx = pixelIndex(nx, ny);
         if (!visited[nidx] && isBackgroundPixel(nx, ny)) {
-          visited[nidx] = true;
-          queue.push_back({nx, ny});
+          visited[nidx] = 1u;
+          queue.emplace_back(nx, ny);
         }
       }
     }
@@ -144,7 +140,7 @@ std::filesystem::path resolveAssetsDirectory(
 IconTextureCache::~IconTextureCache() = default;
 
 void IconTextureCache::loadAll(const std::string &assetsDir) {
-  const std::vector<std::string> requiredIcons = {
+  constexpr std::array<std::string_view, 17> requiredIcons = {
       "optional_border",
       "eraser",
       "protection_zone",
@@ -160,9 +156,10 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
       "window_normal",
       "door_archway",
       "place_creature",
-      "place_spawn"};
+      "place_spawn",
+      "place_npc_spawn"};
 
-  const std::vector<std::string> optionalIcons = {
+  constexpr std::array<std::string_view, 14> optionalIcons = {
       "circular_1",    "circular_2",    "circular_3",    "circular_4",
       "circular_5",    "circular_6",    "circular_7",    "rectangular_1",
       "rectangular_2", "rectangular_3", "rectangular_4", "rectangular_5",
@@ -176,8 +173,8 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
   const std::string resolvedDirUtf8 = Utils::fromUtf8Path(resolvedDir);
   spdlog::info("[IconTextureCache] Loading assets from: {}", resolvedDirUtf8);
 
-  auto loadIcon = [&](const std::string &iconName, bool required) {
-    const std::string filename = iconName + ".png";
+  auto loadIcon = [&](std::string_view iconName, bool required) {
+    const std::string filename = std::format("{}.png", iconName);
     std::error_code ec;
     std::filesystem::path iconPath = resolvedDir / filename;
 
@@ -238,15 +235,15 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
       return;
     }
 
-    textures_[iconName] = std::move(texture);
+    textures_.emplace(std::string(iconName), std::move(texture));
     spdlog::debug("[IconTextureCache] Loaded icon: {} ({}x{})", iconName,
                   loaded.image.width, loaded.image.height);
   };
 
-  for (const auto &iconName : requiredIcons) {
+  for (const std::string_view iconName : requiredIcons) {
     loadIcon(iconName, true);
   }
-  for (const auto &iconName : optionalIcons) {
+  for (const std::string_view iconName : optionalIcons) {
     loadIcon(iconName, false);
   }
 

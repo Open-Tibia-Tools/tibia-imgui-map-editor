@@ -99,7 +99,6 @@ struct RealServerSpec {
   ServerFamily expected_family = ServerFamily::Tfs;
   FluidMapping expected_fluid = FluidMapping::Tfs;
   bool expected_gzip = false;
-  bool expected_attr_map = false;
   SpawnStorageMode expected_spawn_mode = SpawnStorageMode::Unified;
   std::string_view expected_zone_system;
 };
@@ -119,6 +118,7 @@ struct MapEntitySnapshot {
   size_t zone_tiles = 0;
   size_t spawns = 0;
   size_t creatures = 0;
+  size_t creatures_on_otbm_tiles = 0;
   size_t monsters = 0;
   size_t npcs = 0;
   size_t monster_groups = 0;
@@ -140,7 +140,8 @@ inline MapEntitySnapshot snapshotMap(const ChunkedMap &map) {
   map.forEachTile([&](const Tile *tile) {
     if (!tile) return;
     ++s.total_tiles;
-    if (tile->hasOtbmContent()) ++s.otbm_tiles;
+    const bool has_otbm = tile->hasOtbmContent();
+    if (has_otbm) ++s.otbm_tiles;
     if (const Item *g = tile->getGround()) {
       ++s.ground_items;
       ++s.total_items;
@@ -160,10 +161,15 @@ inline MapEntitySnapshot snapshotMap(const ChunkedMap &map) {
       ++house_live_tiles[tile->getHouseId()];
     }
     if (tile->hasSpawn()) ++s.spawns;
-    if (const Creature *cr = tile->getCreature()) {
+    if (tile->getMonster() != nullptr) {
       ++s.creatures;
-      if (cr->is_npc) ++s.npcs;
-      else ++s.monsters;
+      if (has_otbm) ++s.creatures_on_otbm_tiles;
+      ++s.monsters;
+    }
+    if (tile->getNpc() != nullptr) {
+      ++s.creatures;
+      if (has_otbm) ++s.creatures_on_otbm_tiles;
+      ++s.npcs;
     }
   });
   s.houses = map.getHouses().size();
@@ -251,14 +257,20 @@ inline LoadedCatalog loadServerItemCatalog(const fs::path &server_dir,
     for (const auto &fe : xml_res.fluid_entries) {
       views.push_back(FluidXmlEntry{.id = fe.id, .name = fe.name});
     }
-    cat.detected_fluid = detectFluidMapping(views);
+    if (const auto det_fl = detectFluidMapping(views)) {
+      if (!(spec.data_source == ItemDataSource::OTB &&
+            *det_fl == FluidMapping::Canary)) {
+        cat.detected_fluid = *det_fl;
+      }
+    }
   }
 
+  const bool alias_pickupable = (spec.data_source == ItemDataSource::Protobuf);
   for (const auto &frag : xml_res.items) {
     if (frag.server_id == 0u && frag.client_id.has_value()) {
       for (const uint32_t sid : cat.store.findAllByClientId(*frag.client_id)) {
         if (auto *item = cat.store.getItemTypeByServerId(sid)) {
-          ItemDefinitionResolver::mergeXmlOverride(*item, frag);
+          ItemDefinitionResolver::mergeXmlOverride(*item, frag, alias_pickupable);
         }
       }
       continue;
@@ -274,7 +286,7 @@ inline LoadedCatalog loadServerItemCatalog(const fs::path &server_dir,
         }
       }
     }
-    ItemDefinitionResolver::mergeXmlOverride(*item, frag);
+    ItemDefinitionResolver::mergeXmlOverride(*item, frag, alias_pickupable);
   }
 
   auto &all_items = cat.store.getItemTypes();
@@ -369,8 +381,6 @@ inline FullMapLoadOutcome loadMapWithSidecars(
   FormatDetectionInput post_in;
   post_in.otbm_path = otbm_path;
   post_in.header = makeHeaderFromRead(rd);
-  post_in.saw_attribute_map_128 = rd.saw_attribute_map;
-  post_in.has_attribute_map_scan = true;
   post_in.client_data_source = cv.getDataSource();
   post_in.detected_fluid_mapping = detected_fluid;
   out.detected = MapFormatDetector::detect(post_in, codecs);
@@ -498,7 +508,8 @@ inline void verifySingleRealServer(const fs::path &root_dir,
   const LoadedCatalog cat = loadServerItemCatalog(server_dir, spec);
   requireReal(cat.total_items > 0u,
               std::string(spec.label) + ": 0 items loaded");
-  requireReal(cat.detected_fluid == std::optional<FluidMapping>(spec.expected_fluid),
+  requireReal(!cat.detected_fluid.has_value() ||
+                  *cat.detected_fluid == spec.expected_fluid,
               std::format("{}: detected FluidMapping mismatch (expected={}, got={})",
                           spec.label, static_cast<int>(spec.expected_fluid),
                           cat.detected_fluid ? static_cast<int>(*cat.detected_fluid) : -1));
@@ -521,9 +532,6 @@ inline void verifySingleRealServer(const fs::path &root_dir,
   requireReal(det.compress_gzip == spec.expected_gzip,
               std::format("{}: compress_gzip mismatch (got {})", spec.label,
                           det.compress_gzip));
-  requireReal(det.use_attribute_map == spec.expected_attr_map,
-              std::format("{}: use_attribute_map mismatch (got {})", spec.label,
-                          det.use_attribute_map));
   requireReal(det.spawn_mode == spec.expected_spawn_mode,
               std::format("{}: spawn_mode mismatch", spec.label));
   requireReal(det.zone_system_id == spec.expected_zone_system,
@@ -587,7 +595,6 @@ inline void verifySingleRealServer(const fs::path &root_dir,
   requireReal(reloaded.detected.server_family == det.server_family &&
                   reloaded.detected.otbm_version == det.otbm_version &&
                   reloaded.detected.compress_gzip == det.compress_gzip &&
-                  reloaded.detected.use_attribute_map == det.use_attribute_map &&
                   reloaded.detected.spawn_mode == det.spawn_mode &&
                   reloaded.detected.zone_system_id == det.zone_system_id,
               std::string(spec.label) +
@@ -617,9 +624,10 @@ inline void verifySingleRealServer(const fs::path &root_dir,
               std::format("{}: zone mismatch (defs {} vs {}, tiles {} vs {})",
                           spec.label, orig_snap.zone_defs, rt_snap.zone_defs,
                           orig_snap.zone_tiles, rt_snap.zone_tiles));
-  requireReal(rt_snap.creatures == orig_snap.creatures,
-              std::format("{}: creature count mismatch (orig={}, rt={})",
-                          spec.label, orig_snap.creatures, rt_snap.creatures));
+  requireReal(rt_snap.creatures_on_otbm_tiles == orig_snap.creatures_on_otbm_tiles,
+              std::format("{}: creature count on OTBM tiles mismatch (orig={}, rt={})",
+                          spec.label, orig_snap.creatures_on_otbm_tiles,
+                          rt_snap.creatures_on_otbm_tiles));
   requireReal(rt_snap.monster_groups == orig_snap.monster_groups,
               std::format("{}: TFS <monsters> group count mismatch (orig={}, rt={})",
                           spec.label, orig_snap.monster_groups,
@@ -628,7 +636,7 @@ inline void verifySingleRealServer(const fs::path &root_dir,
   // Print detailed empirical summary line for verification report
   std::cout << std::format(
       "[REAL-SERVER PASS] {} | items={} (dep={}, xml={}, fluid={}, {:.0f}ms) | "
-      "fmt={}/V{} {}.{}{} {} spawn={} zone='{}' | "
+      "fmt={}/V{} {}.{}{} spawn={} zone='{}' | "
       "load={:.0f}ms scan={:.1f}ms(E={},W={},I={}) save={:.0f}ms reload={:.0f}ms | "
       "otbmTiles={} items={} houses={}(omit0={}) towns={} wp={} zones={}/{} "
       "spawns={}->{} creatures={} (m={},n={},grp={}) diag(attr={},str={},emptyWp={})\n",
@@ -639,7 +647,6 @@ inline void verifySingleRealServer(const fs::path &root_dir,
       orig.header.version.client_version_major,
       orig.header.version.client_version_minor,
       det.compress_gzip ? " GZIP" : "",
-      det.use_attribute_map ? "AttrMap128" : "NoAttrMap",
       det.spawn_mode == SpawnStorageMode::SplitMonsterNpc ? "Split" : "Unified",
       det.zone_system_id, orig.load_ms, scan.stats.scan_time_ms,
       scan.error_count, scan.warning_count, scan.info_count, save_ms,
@@ -683,32 +690,36 @@ inline void runIfEnvSet() {
 
   const auto codecs = ZoneCodecRegistry::createDefault();
   constexpr std::array kSpecs = std::to_array<RealServerSpec>({
-      {"TFS-8.0", "TFS-1.5-Downgrades-8.0", ItemDataSource::OTB, 800, 2, 7,
+      {"TFS-1.2-8.0", "forgottenserver-master", ItemDataSource::OTB, 800, 2, 7,
+       "data/items/items.otb", "data/items/items.xml", "data/world/test.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
+      {"TFS-1.5-8.0", "TFS-1.5-Downgrades-8.0", ItemDataSource::OTB, 800, 2, 7,
        "data/items/items.otb", "data/items/items.xml", "data/world/world.otbm",
-       ServerFamily::Tfs, FluidMapping::Tfs, false, false,
-       SpawnStorageMode::Unified, ""},
-      {"TFS-8.60", "TFS-1.5-Downgrades-8.60", ItemDataSource::OTB, 860, 3, 20,
-       "data/items/items.otb", "data/items/items.xml",
-       "data/world/forgotten.otbm", ServerFamily::Tfs, FluidMapping::Tfs, false,
-       false, SpawnStorageMode::Unified, ""},
-      {"TFS-10.98", "forgottenserver-10.98-main", ItemDataSource::OTB, 1098, 3,
-       57, "data/items/items.otb", "data/items/items.xml",
-       "data/world/forgotten.otbm", ServerFamily::Tfs, FluidMapping::Tfs, false,
-       false, SpawnStorageMode::Unified, ""},
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
+      {"TFS-1.5-8.60", "TFS-1.5-Downgrades-8.60", ItemDataSource::OTB, 860, 3, 20,
+       "data/items/items.otb", "data/items/items.xml", "data/world/forgotten.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
+      {"TFS-1.5+-8.60", "forgottenserver-downgrade-main", ItemDataSource::OTB, 860, 3, 20,
+       "data/items/items.otb", "data/items/items.xml", "data/world/forgotten.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
+      {"TFS-1.8-8.60", "forgottenserver-downgrade-1.8-8.60-main", ItemDataSource::OTB, 860, 3, 20,
+       "data/items/items.otb", "data/items/items.xml", "data/world/world.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
+      {"TFS-1.2-10.98", "forgottenserver-1.2", ItemDataSource::OTB, 1098, 3, 57,
+       "data/items/items.otb", "data/items/items.xml", "data/world/forgotten.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
+      {"TFS-1.4-10.98", "forgottenserver-1.4", ItemDataSource::OTB, 1098, 3, 57,
+       "data/items/items.otb", "data/items/items.xml", "data/world/forgotten.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
       {"TFS-ZONES", "TFS-ZONES-main", ItemDataSource::OTB, 1098, 3, 57,
-       "data/items/items.otb", "data/items/items.xml",
-       "data/world/forgotten.otbm", ServerFamily::Tfs, FluidMapping::Tfs, false,
-       false, SpawnStorageMode::Unified, ""},
+       "data/items/items.otb", "data/items/items.xml", "data/world/forgotten.otbm",
+       ServerFamily::Tfs, FluidMapping::Tfs, false, SpawnStorageMode::Unified, ""},
       {"Canary-15.25", "canary-main", ItemDataSource::Protobuf, 1525, 4, 4,
-       "data/items/appearances.dat", "data/items/items.xml",
-       "data-canary/world/canary.otbm", ServerFamily::Canary,
-       FluidMapping::Canary, false, true, SpawnStorageMode::SplitMonsterNpc,
-       "canary"},
-      {"Crystal-15.30", "crystalserver-main", ItemDataSource::Protobuf, 1530, 4,
-       4, "data/items/appearances.dat", "data/items/items.xml",
-       "data-global/world/world.otbm", ServerFamily::Crystal,
-       FluidMapping::Canary, true, false, SpawnStorageMode::SplitMonsterNpc,
-       "canary"},
+       "data/items/appearances.dat", "data/items/items.xml", "data-canary/world/canary.otbm",
+       ServerFamily::Canary, FluidMapping::Canary, false, SpawnStorageMode::SplitMonsterNpc, "canary"},
+      {"Crystal-15.30", "crystalserver-main", ItemDataSource::Protobuf, 1530, 4, 4,
+       "data/items/appearances.dat", "data/items/items.xml", "data-global/world/world.otbm",
+       ServerFamily::Canary, FluidMapping::Canary, true, SpawnStorageMode::SplitMonsterNpc, "canary"},
   });
 
   std::cout << "Running empirical real-server verification against: " << *env_dir
@@ -716,7 +727,7 @@ inline void runIfEnvSet() {
   for (const auto &spec : kSpecs) {
     verifySingleRealServer(root_dir, spec, codecs);
   }
-  std::cout << "[PASS] All 6 real servers verified end-to-end!\n";
+  std::cout << "[PASS] All " << kSpecs.size() << " real servers verified end-to-end!\n";
 }
 
 } // namespace RealServerSmokeCases

@@ -93,29 +93,28 @@ inline void applyParsedCreatureToMap(const ParsedCreatureEntry &entry,
                                              entry.is_npc, npc_split_context)) {
     invalidateSpawnTile(center_tile);
   }
-  if (tile->hasCreature()) {
-    auto *existing = tile->getCreature();
-    if (existing && !existing->is_npc && !entry.is_npc) {
-      if (warn_dup_monster_name && hasMonsterNameOnTile(*existing, entry.name)) {
-        pushWarning(&warnings,
-                    std::format("SplitCanarySpawnCodec: Duplicate monster name '{}' on tile ({},{},{}); servers reject duplicate monster names in a spawn block",
-                                entry.name, entry.pos.x, entry.pos.y, entry.pos.z));
-      }
-      const Domain::CreatureAlternative candidate{
-          entry.name, entry.weight, entry.spawn_time, entry.direction};
-      if (appendUniqueCreatureAlternative(*existing, candidate)) {
-        tile->markDirty();
-        ++creatures_loaded;
-      } else {
-        pushWarning(&warnings,
-                    std::format("SpawnXmlReader: Duplicate creature alternative '{}' at {},{},{}",
-                                entry.name, entry.pos.x, entry.pos.y, entry.pos.z));
-      }
-      return;
+  if (Domain::Creature *existing = tile->getCreatureByKind(entry.is_npc)) {
+    if (!entry.is_npc && warn_dup_monster_name &&
+        hasMonsterNameOnTile(*existing, entry.name)) {
+      pushWarning(&warnings,
+                  std::format("SplitCanarySpawnCodec: Duplicate monster name '{}' on tile ({},{},{}); servers reject duplicate monster names in a spawn block",
+                              entry.name, entry.pos.x, entry.pos.y, entry.pos.z));
     }
-    pushWarning(&warnings,
-                std::format("SpawnXmlReader: Duplicate creature '{}' at {},{},{}",
-                            entry.name, entry.pos.x, entry.pos.y, entry.pos.z));
+    const Domain::CreatureAlternative candidate{
+        entry.name, entry.weight, entry.spawn_time, entry.direction};
+    if (appendUniqueCreatureAlternative(*existing, candidate)) {
+      if (entry.is_npc) {
+        pushWarning(&warnings,
+                    std::format("SpawnXmlReader: Multiple NPCs on tile ({},{},{}); preserving '{}' as alternative",
+                                entry.pos.x, entry.pos.y, entry.pos.z, entry.name));
+      }
+      tile->markDirty();
+      ++creatures_loaded;
+    } else {
+      pushWarning(&warnings,
+                  std::format("SpawnXmlReader: Duplicate creature alternative '{}' at {},{},{}",
+                              entry.name, entry.pos.x, entry.pos.y, entry.pos.z));
+    }
     return;
   }
   auto creature = std::make_unique<Domain::Creature>(
@@ -131,7 +130,8 @@ clampWriteSpawnTime(int32_t spawn_time, std::string_view name,
                     const Domain::Position &pos,
                     const Domain::EffectiveFormatRules &rules,
                     std::vector<std::string> *warnings) {
-  const int32_t min_time = std::max<int32_t>(1, rules.min_spawn_time_sec);
+  const int32_t min_time = std::max<int32_t>(Config::Spawn::MIN_SPAWN_TIME,
+                                             rules.min_spawn_time_sec);
   if (spawn_time < min_time) {
     pushWarning(
         warnings,
@@ -159,67 +159,75 @@ collectSpawnsByPosition(const Domain::ChunkedMap &map) {
   return spawn_map;
 }
 
-[[nodiscard]] inline std::map<int16_t, std::vector<const Domain::Tile *>>
+struct TileCreatureRef {
+  const Domain::Tile *tile = nullptr;
+  const Domain::Creature *creature = nullptr;
+};
+
+[[nodiscard]] inline std::map<int16_t, std::vector<TileCreatureRef>>
 collectCreaturesByFloor(const Domain::ChunkedMap &map) {
-  std::map<int16_t, std::vector<const Domain::Tile *>> by_floor;
+  std::map<int16_t, std::vector<TileCreatureRef>> by_floor;
   map.forEachChunk([&by_floor](const Domain::Chunk *chunk, int16_t z) {
     if (!chunk || !chunk->hasCreatures()) return;
     auto &floor_vec = by_floor[z];
     chunk->forEachTile([&floor_vec](const Domain::Tile *tile) {
-      if (tile && tile->hasCreature()) floor_vec.push_back(tile);
+      if (!tile || !tile->hasCreature()) return;
+      tile->forEachCreature([&floor_vec, tile](const Domain::Creature &cr) {
+        floor_vec.push_back(TileCreatureRef{tile, &cr});
+      });
     });
   });
-  for (auto &[z, tiles] : by_floor) {
-    std::sort(tiles.begin(), tiles.end(),
-              [](const Domain::Tile *a, const Domain::Tile *b) {
-                const auto &pa = a->getPosition();
-                const auto &pb = b->getPosition();
-                return pa.x != pb.x ? pa.x < pb.x : pa.y < pb.y;
+  for (auto &[z, refs] : by_floor) {
+    std::sort(refs.begin(), refs.end(),
+              [](const TileCreatureRef &a, const TileCreatureRef &b) {
+                const auto &pa = a.tile->getPosition();
+                const auto &pb = b.tile->getPosition();
+                if (pa.x != pb.x) return pa.x < pb.x;
+                if (pa.y != pb.y) return pa.y < pb.y;
+                return static_cast<int>(a.creature->is_npc) <
+                       static_cast<int>(b.creature->is_npc);
               });
   }
   return by_floor;
 }
 
-[[nodiscard]] inline std::map<Domain::Position, std::vector<const Domain::Tile *>>
+[[nodiscard]] inline std::map<Domain::Position, std::vector<TileCreatureRef>>
 assignCreaturesToSpawns(
     const std::map<Domain::Position, const Domain::Spawn *> &spawn_map,
-    const std::map<int16_t, std::vector<const Domain::Tile *>> &by_floor,
+    const std::map<int16_t, std::vector<TileCreatureRef>> &by_floor,
     SpawnKindFilter filter, const std::set<Domain::Position> &pre_claimed) {
-  std::map<Domain::Position, std::vector<const Domain::Tile *>> assigned;
-  std::set<Domain::Position> claimed = pre_claimed;
+  std::map<Domain::Position, std::vector<TileCreatureRef>> assigned;
+  std::set<std::pair<Domain::Position, bool>> claimed;
+  for (const auto &p : pre_claimed) {
+    claimed.emplace(p, false);
+  }
   const bool is_split = (filter != SpawnKindFilter::All);
 
-  auto runPass = [&](bool infinite_pass) {
-    for (const auto &[pos, spawn] : spawn_map) {
-      if (!spawn) continue;
-      const int32_t radius = effectiveSpawnRadius(*spawn, filter);
-      if (!isValidWriteRadius(radius) || (radius == -1) != infinite_pass) {
+  for (const auto &[pos, spawn] : spawn_map) {
+    if (!spawn) continue;
+    const int32_t radius = effectiveSpawnRadius(*spawn, filter);
+    if (!isValidWriteRadius(radius)) {
+      continue;
+    }
+    const auto floor_it = by_floor.find(pos.z);
+    if (floor_it == by_floor.end()) continue;
+    auto &out_list = assigned[pos];
+    for (const TileCreatureRef &ref : floor_it->second) {
+      const Domain::Creature *creature = ref.creature;
+      if (!creature || !ref.tile) continue;
+      if (is_split && creature->is_npc != (filter == SpawnKindFilter::NpcsOnly)) {
         continue;
       }
-      const auto floor_it = by_floor.find(pos.z);
-      if (floor_it == by_floor.end()) continue;
-      auto &out_list = assigned[pos];
-      for (const Domain::Tile *tile : floor_it->second) {
-        const Domain::Creature *creature = tile->getCreature();
-        if (!creature) continue;
-        if (is_split && creature->is_npc != (filter == SpawnKindFilter::NpcsOnly)) {
-          continue;
-        }
-        const Domain::Position cpos = tile->getPosition();
-        if (radius != -1 &&
-            (std::abs(cpos.x - pos.x) > radius ||
-             std::abs(cpos.y - pos.y) > radius)) {
-          continue;
-        }
-        if (claimed.insert(cpos).second) {
-          out_list.push_back(tile);
-        }
+      const Domain::Position cpos = ref.tile->getPosition();
+      if (std::abs(cpos.x - pos.x) > radius ||
+          std::abs(cpos.y - pos.y) > radius) {
+        continue;
+      }
+      if (claimed.emplace(cpos, creature->is_npc).second) {
+        out_list.push_back(ref);
       }
     }
-  };
-
-  runPass(false);
-  runPass(true);
+  }
   return assigned;
 }
 

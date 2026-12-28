@@ -12,6 +12,7 @@
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/MapInstance.h"
 #include "Domain/Spawn.h"
+#include "Domain/SpawnQueries.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "IO/HotkeyTomlReader.h"
@@ -28,6 +29,7 @@
 #include "Services/Map/SpawnValidatorService.h"
 #include "Services/MapMergeService.h"
 #include "Services/Preview/SpawnPreviewProvider.h"
+#include "UI/Helpers/BuiltinToolDescriptors.h"
 #include "Services/Preview/ZoneBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
@@ -336,31 +338,30 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
               !fs::exists(root / "empty_tfs-zones.xml"), "Empty TFS map must not emit -zones.xml");
 
   // Wave 4-D: createAndSaveNewMap applies full 3-axis MapFormatProfile (GZIP + Canary 4.4 default)
-  MapEditor::AppLogic::NewMapConfig crystalCfg;
-  crystalCfg.map_name = "empty_crystal_gz";
-  crystalCfg.map_width = 64;
-  crystalCfg.map_height = 64;
-  crystalCfg.otbm_version = Domain::toRawOtbmVersion(OtbmVersion::V5);
-  crystalCfg.items_major = 0;
-  crystalCfg.items_minor = 0;
-  crystalCfg.format_profile = MapFormatProfile{
-      .server_family = ServerFamily::Crystal,
+  MapEditor::AppLogic::NewMapConfig gzCanaryCfg;
+  gzCanaryCfg.map_name = "empty_canary_gz";
+  gzCanaryCfg.map_width = 64;
+  gzCanaryCfg.map_height = 64;
+  gzCanaryCfg.otbm_version = Domain::toRawOtbmVersion(OtbmVersion::V5);
+  gzCanaryCfg.items_major = 0;
+  gzCanaryCfg.items_minor = 0;
+  gzCanaryCfg.format_profile = MapFormatProfile{
+      .server_family = ServerFamily::Canary,
       .otbm_version = OtbmVersion::V5,
       .compress_gzip = true,
-      .use_attribute_map = false,
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .spawn_codec_id = std::string(Domain::SpawnCodecs::kCanarySplit),
       .zone_system_id = std::string(ZoneSystems::kCanary),
       .fluid_mapping = Domain::FluidMapping::Canary,
   };
-  const fs::path crystalPath = root / "empty_crystal_gz.otbm";
-  require(ops.createAndSaveNewMap(crystalCfg, crystalPath),
-          "createAndSaveNewMap for GZIP Crystal profile must succeed");
-  const auto crystalHdr = OtbmReader::readHeader(crystalPath);
-  require(crystalHdr.success && crystalHdr.is_compressed &&
-              crystalHdr.version.client_version_major == 4u &&
-              crystalHdr.version.client_version_minor == 4u,
-          "createAndSaveNewMap must persist GZIP compression and Crystal default items 4.4");
+  const fs::path gzCanaryPath = root / "empty_canary_gz.otbm";
+  require(ops.createAndSaveNewMap(gzCanaryCfg, gzCanaryPath),
+          "createAndSaveNewMap for GZIP Canary profile must succeed");
+  const auto gzCanaryHdr = OtbmReader::readHeader(gzCanaryPath);
+  require(gzCanaryHdr.success && gzCanaryHdr.is_compressed &&
+              gzCanaryHdr.version.client_version_major == 4u &&
+              gzCanaryHdr.version.client_version_minor == 4u,
+          "createAndSaveNewMap must persist GZIP compression and Canary default items 4.4");
 
   // Direct immediate save through MapOperationHandler::handleSaveMap() (zero Pre-Save Gate modal)
   ClientVersionManager vm;
@@ -368,17 +369,15 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   canaryCv.setOtbMajor(4);
   canaryCv.setDataSource(Domain::ItemDataSource::Protobuf);
   versions.addClient(canaryCv);
-  vm.setWorkspaceMappingIntent(*crystalCfg.format_profile);
+  vm.setWorkspaceMappingIntent(*gzCanaryCfg.format_profile);
   ops.setClientVersionManager(&vm);
 
-  // ADR-05: Canary uncompressed+AttrMap128 workspace accepts Crystal GZIP+no-AttrMap128 map
-  MapFormatProfile canaryIntent = *crystalCfg.format_profile;
-  canaryIntent.server_family = ServerFamily::Canary;
+  // ADR-05: Uncompressed Canary workspace accepts GZIP Canary map
+  MapFormatProfile canaryIntent = *gzCanaryCfg.format_profile;
   canaryIntent.compress_gzip = false;
-  canaryIntent.use_attribute_map = true;
   vm.setWorkspaceMappingIntent(canaryIntent);
-  require(crystalCfg.format_profile->isSecondMapCompatibleWith(canaryIntent),
-          "ADR-05: Crystal GZIP/no-AttrMap must coexist with Canary uncompressed/AttrMap");
+  require(gzCanaryCfg.format_profile->isSecondMapCompatibleWith(canaryIntent),
+          "ADR-05: GZIP Canary map must coexist with uncompressed Canary workspace");
 
   auto directMap = std::make_unique<ChunkedMap>();
   directMap->createNew(64, 64, 1525, Domain::toRawOtbmVersion(OtbmVersion::V5), 0, 0);
@@ -434,6 +433,54 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
   runStroke(bc, 0, true, {10, 10, 7}, {20, 20, 7});
   require(!map->getTile({10, 10, 7})->hasSpawn() && !map->getTile({15, 15, 7})->hasSpawn() &&
               !map->getTile({20, 20, 7})->hasSpawn(), "Ctrl+Drag Bresenham erase failed");
+
+  // Separate NpcSpawnBrush + P0-10 large radius (> 30) + TFS hide/auto-switch
+  auto splitMap = makeZonedMap(200, 200, OtbmVersion::V5,
+                               SpawnStorageMode::SplitMonsterNpc,
+                               ZoneSystems::kCanary);
+  bc.initialize(splitMap.get(), &hist, nullptr);
+  require(bc.mapUsesSplitSpawns() &&
+              UI::isBuiltinToolVisible(&bc, UI::BuiltinToolKind::NpcSpawn),
+          "Split map must report mapUsesSplitSpawns=true and show NpcSpawn tool");
+  ::TestHarness::setTestBrush(bc, bc.getNpcSpawnBrush());
+  // Shift+Drag across 120 tiles -> radius=60 (exceeds old MAX_RADIUS=30!)
+  runStroke(bc, Modifiers::Shift, false, {40, 40, 7}, {160, 160, 7});
+  const Tile *largeNpcTile = splitMap->getTile({100, 100, 7});
+  require(largeNpcTile && largeNpcTile->hasSpawn() &&
+              largeNpcTile->getSpawn()->isNpcOnly() &&
+              largeNpcTile->getSpawn()->radius == 0 &&
+              largeNpcTile->getSpawn()->npc_radius == 60,
+          "NpcSpawnBrush Shift+Drag must create NPC-only spawn with radius 60 (> 30)");
+  require(Domain::hasCoveringSpawn(*splitMap, {155, 155, 7}, true) &&
+              !Domain::hasCoveringSpawn(*splitMap, {155, 155, 7}, false),
+          "P0-07/P0-10: Large radius-60 NPC spawn must cover NPCs at dx=55 and NOT Monsters");
+  SpawnPreviewProvider npcPreview(&settings, splitMap.get(), true);
+  npcPreview.updateCursorPosition({100, 100, 7});
+  require(!npcPreview.getTiles().empty() &&
+              npcPreview.getTiles().front().spawn_is_npc &&
+              npcPreview.getTiles().front().is_invalid,
+          "NPC spawn preview on occupied NPC spawn must mark spawn_is_npc=true and invalid");
+  // Monster SpawnBrush can still merge onto the exact same center tile!
+  ::TestHarness::setTestBrush(bc, bc.getSpawnBrush());
+  require(bc.applyBrush({100, 100, 7}),
+          "Monster SpawnBrush must merge cleanly onto existing NPC-only spawn center");
+  require(largeNpcTile->getSpawn()->hasMonsters() &&
+              largeNpcTile->getSpawn()->hasNpcs() &&
+              largeNpcTile->getSpawn()->npc_radius == 60,
+          "Merged dual spawn must keep both Monster and NPC radii");
+  // Ctrl+Click with NpcSpawnBrush strips ONLY NPC kind, keeping Monster spawn intact!
+  ::TestHarness::setTestBrush(bc, bc.getNpcSpawnBrush());
+  require(bc.eraseBrush({100, 100, 7}), "NpcSpawnBrush erase on dual spawn failed");
+  require(largeNpcTile->hasSpawn() && largeNpcTile->getSpawn()->isMonsterOnly() &&
+              largeNpcTile->getSpawn()->npc_radius == 0,
+          "NpcSpawnBrush erase on dual spawn must strip ONLY NPC kind");
+  // Switching active tab to a TFS unified map must auto-switch away from NpcSpawnBrush
+  // and completely hide NpcSpawn tool in UI!
+  bc.initialize(map.get(), &hist, nullptr);
+  require(!bc.mapUsesSplitSpawns() &&
+              !UI::isBuiltinToolVisible(&bc, UI::BuiltinToolKind::NpcSpawn) &&
+              bc.getSelectedBrush() == bc.getSpawnBrush(),
+          "Switching from Split to Unified TFS map must hide NpcSpawn tool and auto-switch away from NpcSpawnBrush");
 }
 
 void testSpawnValidatorService(const fs::path &root, const ItemType &ground) {
@@ -470,6 +517,29 @@ void testSpawnValidatorService(const fs::path &root, const ItemType &ground) {
           "SpawnValidatorService must detect all 6 runtime issue types");
   SpawnIssue missingProbe; missingProbe.type = SpawnIssueType::MissingTile;
   require(missingProbe.typeLabel() == "Missing Tile", "MissingTile label mismatch");
+
+  // P1-04: Split-map total explicit weight=0 must be flagged as InvalidWeight
+  {
+    auto splitValMap = makeZonedMap(32, 32, OtbmVersion::V5,
+                                    SpawnStorageMode::SplitMonsterNpc,
+                                    ZoneSystems::kCanary);
+    addGrass(*splitValMap, {10, 10, 7}, ground)
+        ->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 2,
+                                           SpawnKind::Monster, 0));
+    auto zeroW = std::make_unique<Creature>("Orc", 60, 2, false);
+    zeroW->weight = 0u;
+    splitValMap->getTile({10, 10, 7})->setMonster(std::move(zeroW));
+    const auto wIssues = SpawnValidatorService::scanMap(*splitValMap, &clientData);
+    bool sawInvalidWeight = false;
+    for (const auto &wi : wIssues) {
+      if (wi.type == SpawnIssueType::InvalidWeight &&
+          wi.typeLabel() == "Invalid Weight") {
+        sawInvalidWeight = true;
+      }
+    }
+    require(sawInvalidWeight,
+            "P1-04: SpawnValidatorService must flag total explicit weight=0 as InvalidWeight");
+  }
 
   for (const auto &iss : issues) {
     if (iss.type == SpawnIssueType::InvalidSpawntime) {

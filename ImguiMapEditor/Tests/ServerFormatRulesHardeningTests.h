@@ -92,7 +92,6 @@ inline void testCrossFamilyClientVersionGuardInResolveFormatRules() {
                   tfs_null.allowsItemAttr(ItemAttrMask::PodiumOutfit) &&
               tfs_with_canary.allowsItemAttr(ItemAttrMask::Tier) ==
                   tfs_null.allowsItemAttr(ItemAttrMask::Tier) &&
-              !tfs_with_canary.allowsItemAttr(ItemAttrMask::AttributeMap) &&
               tfs_with_canary.default_items_major == tfs_null.default_items_major &&
               tfs_with_canary.default_items_minor == tfs_null.default_items_minor &&
               tfs_with_canary.warns_on_gzip_compression &&
@@ -112,9 +111,8 @@ inline void testCrossFamilyClientVersionGuardInResolveFormatRules() {
   const EffectiveFormatRules canary_with_tfs =
       resolveFormatRules(canary_prof, &tfs1098);
   require(canary_with_tfs.server_family == ServerFamily::Canary &&
-              canary_with_tfs.podium_encoding ==
-                  PodiumWireEncoding::CanaryAttributeMap128 &&
-              canary_with_tfs.allowsItemAttr(ItemAttrMask::AttributeMap) &&
+              canary_with_tfs.podium_encoding == PodiumWireEncoding::None &&
+              canary_with_tfs.allowsItemAttr(ItemAttrMask::Desc) &&
               !canary_with_tfs.warns_on_gzip_compression &&
               canary_with_tfs.default_items_major ==
                   canary_null.default_items_major &&
@@ -143,14 +141,14 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
     f.items_major = 4u;
     f.items_minor = 4u;
     const MapFormatProfile p = inferHeaderFormatProfile(f);
-    require(p.server_family == ServerFamily::Canary && p.use_attribute_map &&
+    require(p.server_family == ServerFamily::Canary &&
                 !p.compress_gzip && p.usesSplitSpawns() &&
                 p.zone_system_id.empty() &&
                 p.fluid_mapping == FluidMapping::Canary,
             "inferHeaderFormatProfile V5 uncompressed mismatch");
   }
 
-  // GZIP without attr 128 -> ServerFamily::Crystal (compress_gzip = true, use_attribute_map = false)
+  // GZIP V5 -> unified ServerFamily::Canary with independent compress_gzip = true
   {
     OtbmHeaderFacts f{};
     f.otbm_version = OtbmVersion::V5;
@@ -158,11 +156,9 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
     f.items_minor = 4u;
     f.has_parsed_header = true;
     f.is_compressed = true;
-    f.saw_attribute_map_128 = false;
     const MapFormatProfile p = inferHeaderFormatProfile(f);
-    require(p.server_family == ServerFamily::Crystal && p.compress_gzip &&
-                !p.use_attribute_map,
-            "inferHeaderFormatProfile GZIP without attr 128 must infer Crystal with AttributeMap off");
+    require(p.server_family == ServerFamily::Canary && p.compress_gzip,
+            "inferHeaderFormatProfile GZIP must infer Canary with compress_gzip=true");
   }
 
   // Canary V3 with ExtZoneFile (even if items 3.57)
@@ -173,7 +169,7 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
     f.items_minor = 57u;
     f.has_ext_zone_file = true;
     const MapFormatProfile p = inferHeaderFormatProfile(f);
-    require(p.server_family == ServerFamily::Canary && p.use_attribute_map &&
+    require(p.server_family == ServerFamily::Canary &&
                 p.zone_system_id == ZoneSystems::kCanary,
             "inferHeaderFormatProfile V3 + ExtZoneFile must infer Canary");
   }
@@ -196,7 +192,6 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
   MapFormatProfile canary_prof;
   canary_prof.server_family = ServerFamily::Canary;
   canary_prof.otbm_version = OtbmVersion::V5;
-  canary_prof.use_attribute_map = true;
   canary_prof.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
   canary_prof.zone_system_id = std::string(ZoneSystems::kCanary);
   canary_prof.fluid_mapping = FluidMapping::Canary;
@@ -211,8 +206,8 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
   const std::string full = formatMapSummaryLine(canary_prof, 1525u, 4u, 4u);
   require(full.find("Canary (15.25)") != std::string::npos &&
               full.find("Items 4.4") != std::string::npos &&
-              full.find("AttrMap 128") != std::string::npos &&
-              full.find("Canary Zones") != std::string::npos,
+              full.find("Canary Zones") != std::string::npos &&
+              full.find("AttrMap") == std::string::npos,
           "formatMapSummaryLine mismatch: " + full);
 
   require(formatClientVersionShort(1098u) == "10.98" &&

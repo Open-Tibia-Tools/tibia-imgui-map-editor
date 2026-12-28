@@ -103,18 +103,23 @@ ItemPropertyCapabilities resolveItemCapabilities(
   caps.is_fluid_container = type != nullptr && type->isFluidContainer();
   const bool is_fluid_or_splash = caps.isFluidOrSplash();
 
-  caps.is_client_charged =
-      type != nullptr && type->hasFlag(Domain::ItemFlag::ClientCharges);
-  caps.is_extra_charged = type != nullptr && type->extra_chargeable;
-  caps.has_charges =
-      (type != nullptr && type->hasCharges()) || item.getCharges() > 0u;
   caps.is_stackable =
       type != nullptr && type->isStackable() && !is_fluid_or_splash;
+  caps.is_client_charged =
+      !caps.is_stackable && type != nullptr &&
+      type->hasFlag(Domain::ItemFlag::ClientCharges);
+  caps.is_extra_charged =
+      !caps.is_stackable && type != nullptr && type->extra_chargeable;
+  caps.has_charges =
+      !caps.is_stackable &&
+      ((type != nullptr && type->hasCharges()) || item.getCharges() > 0u);
 
   if (caps.is_extra_charged) {
     caps.max_count_or_charges = kMaxExtraCharges;
   } else if (caps.is_client_charged) {
     caps.max_count_or_charges = kMaxClientCharges;
+  } else if (caps.has_charges) {
+    caps.max_count_or_charges = kMaxExtraCharges;
   } else {
     caps.max_count_or_charges = kMaxStackCount;
   }
@@ -160,7 +165,6 @@ ItemPropertyCapabilities resolveItemCapabilities(
 
   caps.fluid_mapping = rules.fluid_mapping;
   caps.default_podium_direction = rules.default_podium_direction;
-  caps.podium_supports_look_type_ex = rules.podium_supports_look_type_ex;
 
   caps.classification = type != nullptr ? type->classification : 0u;
   const bool item_tier_eligible =
@@ -168,9 +172,7 @@ ItemPropertyCapabilities resolveItemCapabilities(
        (type->classification > 0u || type->isWeapon() || type->isArmor())) ||
       item.getTier() > 0u;
   const bool format_can_encode_tier =
-      rules.allowsItemAttr(Domain::ItemAttrMask::Tier) ||
-      (rules.encode_tier_in_attribute_map &&
-       rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap));
+      rules.allowsItemAttr(Domain::ItemAttrMask::Tier);
   caps.supports_tier = rules.supports_classification_tiers &&
                        format_can_encode_tier && item_tier_eligible;
   caps.tier_omitted_by_format =
@@ -188,8 +190,7 @@ ItemPropertyCapabilities resolveItemCapabilities(
   if (caps.podium_omitted_by_format) {
     if (Domain::isProtobufServerFamily(rules.server_family)) {
       caps.podium_omitted_reason =
-          "Podium outfit data requires AttributeMap (128), which is disabled "
-          "in strict Canary/Crystal mode.";
+          "Podium outfit data is not supported by Canary/Crystal OTBM format.";
     } else if (rules.server_family == Domain::ServerFamily::Srv) {
       caps.podium_omitted_reason =
           "Podium outfit data is not supported by SRV format.";

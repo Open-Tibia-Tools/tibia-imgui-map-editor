@@ -220,6 +220,13 @@ bool applyItemRotate(const TileActionOps::Context &ctx,
     target.item->setType(target.rotatedType);
     target.item->setClientId(target.rotatedType->client_id);
   }
+  const auto &stacked = target.tile->getItems();
+  for (size_t i = 0; i < stacked.size(); ++i) {
+    if (stacked[i].get() == target.item) {
+      (void)target.tile->repositionItemIfTierChanged(i);
+      break;
+    }
+  }
   target.tile->markDirty();
   ctx.history->endOperation(ctx.map, nullptr);
   notifyMutated(ctx, pos);

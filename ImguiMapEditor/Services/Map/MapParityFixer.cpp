@@ -10,6 +10,7 @@
 #include "Domain/Tile.h"
 #include "Services/Map/ContainerCleanupUtils.h"
 #include "Services/Map/MapCleanupService.h"
+#include "Services/Map/MixedSpawnExtractor.h"
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
@@ -96,18 +97,80 @@ size_t remapItemTreeFluids(Domain::Item &item,
   return changed;
 }
 
+bool sanitizeOtbmString(std::string &value,
+                        const Domain::EffectiveFormatRules &rules) {
+  if (value.empty()) {
+    return false;
+  }
+  bool changed = false;
+  if (rules.warns_on_non_utf8_0xfd) {
+    const size_t before = value.size();
+    std::erase_if(value, [](char c) noexcept {
+      return static_cast<uint8_t>(c) >= 0xFDu;
+    });
+    if (value.size() != before) {
+      changed = true;
+    }
+  }
+  const size_t max_len =
+      (rules.max_string_bytes < 0xFFFFu)
+          ? static_cast<size_t>(
+                rules.max_string_bytes > 0u ? rules.max_string_bytes - 1u : 0u)
+          : size_t{0xFFFFu};
+  if (value.size() > max_len) {
+    value.resize(max_len);
+    changed = true;
+  }
+  return changed;
+}
+
+size_t sanitizeItemTreeStrings(Domain::Item &item,
+                               const Domain::EffectiveFormatRules &rules,
+                               size_t depth = 0u) {
+  if (depth >= kMaxContainerDepth) {
+    return 0u;
+  }
+  size_t changed = 0u;
+  if (!item.getText().empty()) {
+    std::string text = item.getText();
+    if (sanitizeOtbmString(text, rules)) {
+      item.setText(std::move(text));
+      ++changed;
+    }
+  }
+  if (!item.getDescription().empty()) {
+    std::string desc = item.getDescription();
+    if (sanitizeOtbmString(desc, rules)) {
+      item.setDescription(std::move(desc));
+      ++changed;
+    }
+  }
+  if (item.isContainer()) {
+    for (auto &child : item.mutableContainerItems()) {
+      if (child) {
+        changed += sanitizeItemTreeStrings(*child, rules, depth + 1u);
+      }
+    }
+  }
+  return changed;
+}
+
 struct FixPlan {
   std::unordered_set<uint32_t> zero_tile_houses;
   std::unordered_set<Domain::Position> clamp_spawntime_tiles;
   std::unordered_set<Domain::Position> drop_house_item_tiles;
   std::unordered_set<Domain::Position> deprecated_item_tiles;
+  std::unordered_set<Domain::Position> sanitize_string_tiles;
+  std::unordered_set<Domain::Position> mixed_spawn_tiles;
+  bool sanitize_map_strings = false;
   bool upgrade_header_items = false;
   bool disable_gzip = false;
 
   [[nodiscard]] bool empty() const noexcept {
     return zero_tile_houses.empty() && clamp_spawntime_tiles.empty() &&
            drop_house_item_tiles.empty() && deprecated_item_tiles.empty() &&
-           !upgrade_header_items && !disable_gzip;
+           sanitize_string_tiles.empty() && mixed_spawn_tiles.empty() &&
+           !sanitize_map_strings && !upgrade_header_items && !disable_gzip;
   }
 };
 
@@ -142,6 +205,18 @@ void collectFixPlan(std::span<const ParityIssue> issues, FixPlan &plan) {
       break;
     case ParityRuleId::GzipUnsupportedOnTfs:
       plan.disable_gzip = true;
+      break;
+    case ParityRuleId::OversizedString:
+    case ParityRuleId::UnsafeStringBytes:
+      if (issue.position.has_value()) {
+        plan.sanitize_string_tiles.insert(*issue.position);
+      }
+      plan.sanitize_map_strings = true;
+      break;
+    case ParityRuleId::MixedMonsterNpcSpawn:
+      if (issue.position.has_value()) {
+        plan.mixed_spawn_tiles.insert(*issue.position);
+      }
       break;
     default:
       break;
@@ -191,23 +266,24 @@ void applyHouseAndSpawnFixes(
   // 2) Clamp creature spawntime to rules.min_spawn_time_sec
   for (const auto &pos : plan.clamp_spawntime_tiles) {
     Domain::Tile *tile = map.getTile(pos);
-    Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
-    if (!creature) {
+    if (!tile || !tile->hasCreature()) {
       continue;
     }
     bool tile_changed = false;
-    if (creature->spawn_time < min_spawn_sec) {
-      creature->spawn_time = min_spawn_sec;
-      tile_changed = true;
-      result.items_modified++;
-    }
-    for (auto &alt : creature->alternatives) {
-      if (alt.spawn_time < min_spawn_sec) {
-        alt.spawn_time = min_spawn_sec;
+    tile->forEachCreatureMutable([&](Domain::Creature &creature) {
+      if (creature.spawn_time < min_spawn_sec) {
+        creature.spawn_time = min_spawn_sec;
         tile_changed = true;
         result.items_modified++;
       }
-    }
+      for (auto &alt : creature.alternatives) {
+        if (alt.spawn_time < min_spawn_sec) {
+          alt.spawn_time = min_spawn_sec;
+          tile_changed = true;
+          result.items_modified++;
+        }
+      }
+    });
     if (tile_changed) {
       tile->markDirty();
       result.issues_fixed++;
@@ -299,7 +375,14 @@ void applyItemAndHeaderFixes(
     const bool needs_items_upgrade =
         ver.items_major_version < rules.min_items_major ||
         (ver.items_major_version == rules.min_items_major &&
-         ver.items_minor_version < rules.min_items_minor);
+         ver.items_minor_version < rules.min_items_minor) ||
+        (rules.max_items_major > 0u &&
+         ver.items_major_version > rules.max_items_major) ||
+        (rules.server_family == Domain::ServerFamily::Tfs &&
+         ((rules.expected_client_otb_major > 0u &&
+           ver.items_major_version > rules.expected_client_otb_major) ||
+          (rules.expected_client_version == 800u &&
+           ver.items_minor_version < 7u)));
     const bool needs_otbm_upgrade =
         !rules.supportsOtbmVersion(map.getFormatProfile().otbm_version);
     if (needs_items_upgrade || needs_otbm_upgrade) {
@@ -325,6 +408,65 @@ void applyItemAndHeaderFixes(
     result.map_properties_changed = true;
     result.issues_fixed++;
   }
+
+  // 7) Sanitize oversized / raw 0xFD..0xFF strings on items & map metadata
+  for (const auto &pos : plan.sanitize_string_tiles) {
+    Domain::Tile *tile = map.getTile(pos);
+    if (!tile) {
+      continue;
+    }
+    size_t fixed = 0u;
+    if (Domain::Item *ground = tile->getGround()) {
+      fixed += sanitizeItemTreeStrings(*ground, rules);
+    }
+    for (auto &item : tile->getItems()) {
+      if (item) {
+        fixed += sanitizeItemTreeStrings(*item, rules);
+      }
+    }
+    if (fixed > 0u) {
+      tile->markDirty();
+      result.items_modified += fixed;
+      result.issues_fixed++;
+      appendUniquePosition(result.affected_positions, affected_seen, pos);
+    }
+  }
+
+  if (plan.sanitize_map_strings) {
+    auto descs = map.getDescriptions();
+    bool desc_changed = false;
+    for (auto &d : descs) {
+      if (sanitizeOtbmString(d, rules)) {
+        desc_changed = true;
+        result.issues_fixed++;
+      }
+    }
+    if (desc_changed) {
+      map.setDescriptions(std::move(descs));
+      result.map_properties_changed = true;
+    }
+
+    const auto towns_copy = map.getTowns();
+    for (const auto &town : towns_copy) {
+      std::string name = town.name;
+      if (sanitizeOtbmString(name, rules)) {
+        map.updateTown(town.id, name, town.temple_position);
+        result.map_properties_changed = true;
+        result.issues_fixed++;
+      }
+    }
+
+    const auto wps_copy = map.getWaypoints();
+    for (const auto &wp : wps_copy) {
+      std::string name = wp.name;
+      if (sanitizeOtbmString(name, rules)) {
+        if (!name.empty() && map.renameWaypoint(wp.name, name)) {
+          result.map_properties_changed = true;
+          result.issues_fixed++;
+        }
+      }
+    }
+  }
 }
 
 } // namespace
@@ -333,8 +475,8 @@ ParityFixResult MapParityFixer::fixIssue(
     Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
     const Domain::EffectiveFormatRules &rules, const ParityIssue &issue,
     Domain::History::HistoryManager *history) {
-  const ParityIssue single[1] = {issue};
-  return fixAllSafe(map, catalog, rules, single, history);
+  return fixAllSafe(map, catalog, rules, std::span<const ParityIssue>(&issue, 1),
+                    history);
 }
 
 ParityFixResult MapParityFixer::fixAllSafe(
@@ -377,10 +519,21 @@ ParityFixResult MapParityFixer::fixAllSafe(
     plan.zero_tile_houses.erase(live_id);
   }
 
+  const std::vector<Domain::Position> mixed_spawn_list(
+      plan.mixed_spawn_tiles.begin(), plan.mixed_spawn_tiles.end());
+  const MixedSpawnExtractionPlan mixed_spawn_plan =
+      mixed_spawn_list.empty()
+          ? MixedSpawnExtractionPlan{}
+          : MixedSpawnExtractor::planExtraction(map, mixed_spawn_list);
+
   std::unordered_set<Domain::Position> all_tile_positions;
   for (const auto &p : plan.clamp_spawntime_tiles) all_tile_positions.insert(p);
   for (const auto &p : plan.drop_house_item_tiles) all_tile_positions.insert(p);
   for (const auto &p : plan.deprecated_item_tiles) all_tile_positions.insert(p);
+  for (const auto &p : plan.sanitize_string_tiles) all_tile_positions.insert(p);
+  for (const auto &p : mixed_spawn_plan.touched_tiles) {
+    all_tile_positions.insert(p);
+  }
   for (uint32_t house_id : plan.zero_tile_houses) {
     if (auto it = exit_tiles_by_house.find(house_id);
         it != exit_tiles_by_house.end()) {
@@ -407,15 +560,38 @@ ParityFixResult MapParityFixer::fixAllSafe(
         history->recordHouseBefore(&map, house_id);
       }
     }
-    if (plan.upgrade_header_items || plan.disable_gzip) {
+    if (plan.upgrade_header_items || plan.disable_gzip ||
+        plan.sanitize_map_strings) {
       history->recordMapPropertiesBefore(&map);
+    }
+    if (plan.sanitize_map_strings) {
+      for (const auto &town : map.getTowns()) {
+        std::string probe = town.name;
+        if (sanitizeOtbmString(probe, rules)) {
+          history->recordTownBefore(&map, town.id);
+        }
+      }
+      for (const auto &wp : map.getWaypoints()) {
+        std::string probe = wp.name;
+        if (sanitizeOtbmString(probe, rules)) {
+          history->recordWaypointBefore(&map, wp.name);
+        }
+      }
     }
   }
 
   std::unordered_set<Domain::Position> affected_seen;
-  const int32_t min_spawn_sec = std::max<int32_t>(1, rules.min_spawn_time_sec);
+  const int32_t min_spawn_sec = std::max<int32_t>(
+      Config::Spawn::MIN_SPAWN_TIME, rules.min_spawn_time_sec);
   applyHouseAndSpawnFixes(map, plan, exit_tiles_by_house, min_spawn_sec, result,
                           affected_seen);
+  if (!mixed_spawn_plan.empty()) {
+    const size_t applied = MixedSpawnExtractor::applyPlan(
+        map, mixed_spawn_plan, result.affected_positions, affected_seen);
+    if (applied > 0u) {
+      result.issues_fixed += mixed_spawn_plan.resolved_source_spawns;
+    }
+  }
   applyItemAndHeaderFixes(map, catalog, rules, plan, result, affected_seen);
 
   if (result.anyChanged()) {

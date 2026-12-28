@@ -81,6 +81,9 @@ bool evaluateTileIndicator(vec2 quadCoord, uint indicatorType, out vec4 outColor
         if (uShowInvalidZones == 0) discard;
         zWash  = vec4(1.00, 0.00, 1.00, 0.50);
         inMask = uint[7](0x02280020u, 0x02080000u, 0x0329A9A0u, 0x02AA2AA0u, 0x02AB2AA0u, 0x02AAAAA0u, 0x032B12A0u);
+    } else if (indicatorType == 12u) {
+        zWash  = vec4(1.00, 0.60, 0.00, 0.50);
+        inMask = uint[7](0x00000000u, 0x00000000u, 0x0018CC00u, 0x00055400u, 0x00055400u, 0x0004D400u, 0x00185400u);
     } else {
         return false;
     }

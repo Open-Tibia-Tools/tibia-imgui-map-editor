@@ -9,7 +9,6 @@
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <cstdlib>
-#include <limits>
 #include <string_view>
 #include <utility>
 
@@ -29,7 +28,6 @@ clampPodiumData(const Domain::PodiumData &p) noexcept {
       .show_outfit = p.show_outfit,
       .show_mount = p.show_mount,
       .look_type = p.look_type,
-      .look_type_ex = p.look_type_ex,
       .look_head = clampColor(p.look_head),
       .look_body = clampColor(p.look_body),
       .look_legs = clampColor(p.look_legs),
@@ -54,44 +52,6 @@ clampPodiumData(const Domain::PodiumData &p) noexcept {
       static_cast<int16_t>(std::clamp<int32_t>(
           pos.z, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR)),
   };
-}
-
-[[nodiscard]] bool isPreservedOverflowInt(const Domain::Item &item,
-                                          std::string_view key,
-                                          uint32_t typed_val,
-                                          int64_t max_native) noexcept {
-  const auto *attr = item.getGenericAttribute(key);
-  if (!attr) return false;
-  const auto *val = std::get_if<int64_t>(attr);
-  if (!val) return false;
-  const bool overflows_native = (*val < 0 || *val > max_native);
-  const uint32_t truncated_narrow =
-      static_cast<uint32_t>(*val) & static_cast<uint32_t>(max_native);
-  return overflows_native && truncated_narrow == typed_val &&
-         *val >= std::numeric_limits<int32_t>::min() &&
-         *val <= std::numeric_limits<int32_t>::max();
-}
-
-[[nodiscard]] bool hasStaleMirroredInt(const Domain::Item &item,
-                                       std::string_view key,
-                                       uint32_t expected,
-                                       int64_t max_native) noexcept {
-  const auto *attr = item.getGenericAttribute(key);
-  if (!attr) return false;
-  if (isPreservedOverflowInt(item, key, expected, max_native)) {
-    return false;
-  }
-  const auto *val = std::get_if<int64_t>(attr);
-  return !val || *val != static_cast<int64_t>(expected);
-}
-
-[[nodiscard]] bool hasStaleMirroredString(const Domain::Item &item,
-                                          std::string_view key,
-                                          std::string_view expected) noexcept {
-  const auto *attr = item.getGenericAttribute(key);
-  if (!attr) return false;
-  const auto *val = std::get_if<std::string>(attr);
-  return !val || *val != expected;
 }
 
 [[nodiscard]] const Domain::Item *
@@ -177,7 +137,7 @@ bool isTargetAlive(const Domain::ChunkedMap &map,
   case PropertyTargetKind::Spawn:
     return tile->getSpawn() && tile->getSpawn()->getInstanceId() == target.instance_id;
   case PropertyTargetKind::Creature:
-    return tile->getCreature() && tile->getCreature()->getInstanceId() == target.instance_id;
+    return tile->findCreatureByInstanceId(target.instance_id) != nullptr;
   case PropertyTargetKind::Item:
     return findItemByInstanceId(*tile, target.instance_id) != nullptr;
   case PropertyTargetKind::None:
@@ -211,15 +171,16 @@ ItemPropertyEdit readItemProperties(const Domain::Item &item) {
 CreaturePropertyEdit
 readCreatureProperties(const Domain::Creature &creature) noexcept {
   return {.spawn_time = creature.spawn_time,
-          .direction = std::clamp(creature.direction, 0, kMaxDirection)};
+          .direction = std::clamp(creature.direction, 0, kMaxDirection),
+          .weight = creature.weight};
 }
 
 SpawnPropertyEdit readSpawnProperties(const Domain::Spawn &spawn) noexcept {
   const bool distinct_npc = spawn.hasMonsters() && spawn.hasNpcs() &&
-                            spawn.npc_radius > 0 &&
+                            spawn.npc_radius != 0 &&
                             spawn.npc_radius != spawn.radius;
   const bool npc_only = spawn.hasNpcs() && !spawn.hasMonsters();
-  return {.radius = npc_only ? spawn.effectiveRadius(true) : spawn.radius,
+  return {.radius = npc_only ? spawn.effectiveRadius(true, true) : spawn.radius,
           .npc_radius = spawn.npc_radius,
           .separate_npc_radius = distinct_npc};
 }
@@ -230,13 +191,35 @@ collectSpawnCreatures(const Domain::ChunkedMap &map,
   std::vector<SpawnCreatureTimeEntry> entries;
   const bool uses_split = map.getFormatProfile().usesSplitSpawns();
   const int32_t monster_r =
-      uses_split ? (spawn.hasMonsters() ? spawn.effectiveRadius(false) : -1)
-                 : std::max(spawn.radius, spawn.npc_radius);
+      uses_split ? (spawn.hasMonsters() ? spawn.effectiveRadius(false, true) : 0)
+                 : spawn.effectiveRadius(false, false);
   const int32_t npc_r =
-      uses_split ? (spawn.hasNpcs() ? spawn.effectiveRadius(true) : -1)
-                 : std::max(spawn.radius, spawn.npc_radius);
+      uses_split ? (spawn.hasNpcs() ? spawn.effectiveRadius(true, true) : 0)
+                 : spawn.effectiveRadius(true, false);
+
+  auto maybePushCreature = [&](const Domain::Tile &tile,
+                               const Domain::Creature &creature) {
+    const int32_t allowed_r = creature.is_npc ? npc_r : monster_r;
+    if (!Domain::Spawn::isValidRadius(allowed_r)) {
+      return;
+    }
+    const Domain::Position &pos = tile.getPosition();
+    if (!Domain::Spawn::isWithinRadius(allowed_r, pos.x - spawn.position.x,
+                                       pos.y - spawn.position.y)) {
+      return;
+    }
+    entries.push_back(SpawnCreatureTimeEntry{
+        .pos = pos,
+        .instance_id = creature.getInstanceId(),
+        .name = creature.name,
+        .is_npc = creature.is_npc,
+        .spawn_time = creature.spawn_time,
+        .original_spawn_time = creature.spawn_time,
+    });
+  };
+
   const int32_t scan_r = std::max(monster_r, npc_r);
-  if (scan_r < 0) {
+  if (scan_r < Config::Spawn::MIN_RADIUS) {
     return entries;
   }
 
@@ -253,29 +236,24 @@ collectSpawnCreatures(const Domain::ChunkedMap &map,
                               spawn.position.y + scan_r)
           : (spawn.position.y + scan_r);
 
-  for (int32_t ty = min_y; ty <= max_y; ++ty) {
-    for (int32_t tx = min_x; tx <= max_x; ++tx) {
-      const Domain::Tile *tile = map.getTile(tx, ty, spawn.position.z);
-      const Domain::Creature *creature =
-          (tile && tile->hasCreature()) ? tile->getCreature() : nullptr;
-      if (!creature) {
-        continue;
-      }
-      const int32_t dist =
-          std::max(std::abs(tx - spawn.position.x), std::abs(ty - spawn.position.y));
-      const int32_t allowed_r = creature->is_npc ? npc_r : monster_r;
-      if (allowed_r < 0 || dist > allowed_r) {
-        continue;
-      }
-      entries.push_back(SpawnCreatureTimeEntry{
-          .pos = Domain::Position{tx, ty, spawn.position.z},
-          .instance_id = creature->getInstanceId(),
-          .name = creature->name,
-          .is_npc = creature->is_npc,
-          .spawn_time = creature->spawn_time,
-          .original_spawn_time = creature->spawn_time,
-      });
+  std::vector<Domain::Chunk *> chunks;
+  map.getVisibleChunks(min_x, min_y, max_x, max_y, spawn.position.z, chunks);
+  for (const Domain::Chunk *chunk : chunks) {
+    if (!chunk || !chunk->hasCreatures()) {
+      continue;
     }
+    const int lx0 = std::max(0, min_x - chunk->world_x);
+    const int ly0 = std::max(0, min_y - chunk->world_y);
+    const int lx1 = std::min(Domain::Chunk::SIZE, max_x - chunk->world_x + 1);
+    const int ly1 = std::min(Domain::Chunk::SIZE, max_y - chunk->world_y + 1);
+    chunk->forEachTileInRegion(lx0, ly0, lx1, ly1, [&](const Domain::Tile *tile) {
+      if (!tile || !tile->hasCreature()) {
+        return;
+      }
+      tile->forEachCreature([&](const Domain::Creature &creature) {
+        maybePushCreature(*tile, creature);
+      });
+    });
   }
 
   std::ranges::sort(entries, [](const SpawnCreatureTimeEntry &a,
@@ -321,12 +299,8 @@ ItemPropertyPlan planItemEditForItem(
         item_store ? item_store->getItemTypeByServerId(edit.server_id) : nullptr;
   }
 
-  const bool aid_changed =
-      item.getActionId() != plan.action_id ||
-      hasStaleMirroredInt(item, "aid", plan.action_id, 0xFFFF);
-  const bool uid_changed =
-      item.getUniqueId() != plan.unique_id ||
-      hasStaleMirroredInt(item, "uid", plan.unique_id, 0xFFFF);
+  const bool aid_changed = (item.getActionId() != plan.action_id);
+  const bool uid_changed = (item.getUniqueId() != plan.unique_id);
 
   if (caps.isFluidOrSplash()) {
     if (item.getSubtype() != edit.fluid_type) {
@@ -336,9 +310,7 @@ ItemPropertyPlan planItemEditForItem(
   } else if (caps.has_charges) {
     const uint16_t next_charges = static_cast<uint16_t>(
         std::clamp<int32_t>(edit.charges, 0, caps.max_count_or_charges));
-    const bool charges_changed =
-        item.getCharges() != next_charges ||
-        hasStaleMirroredInt(item, "charges", next_charges, 0xFFFF);
+    const bool charges_changed = (item.getCharges() != next_charges);
     const bool stale_zero_subtype =
         next_charges == 0u && !caps.is_stackable && item.getSubtype() != 1u;
     if (charges_changed || stale_zero_subtype) {
@@ -364,8 +336,7 @@ ItemPropertyPlan planItemEditForItem(
   if (caps.supports_tier) {
     const uint8_t next_tier =
         static_cast<uint8_t>(std::clamp<int32_t>(edit.tier, 0, kMaxItemTier));
-    if (item.getTier() != next_tier ||
-        hasStaleMirroredInt(item, "tier", next_tier, 0xFF)) {
+    if (item.getTier() != next_tier) {
       plan.update_tier = true;
       plan.tier = next_tier;
     }
@@ -384,8 +355,7 @@ ItemPropertyPlan planItemEditForItem(
       plan.door_id = next_door;
     }
   }
-  if (caps.shows_text_section &&
-      (item.getText() != edit.text || hasStaleMirroredString(item, "text", edit.text))) {
+  if (caps.shows_text_section && item.getText() != edit.text) {
     plan.update_text = true;
     plan.text = edit.text;
   }
@@ -445,17 +415,33 @@ CreaturePropertyPlan planCreatureEdit(const Domain::ChunkedMap &map,
                                       const CreaturePropertyEdit &edit) {
   CreaturePropertyPlan plan{.target = target};
   const Domain::Tile *tile = map.getTile(target.pos);
-  const Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
+  const Domain::Creature *creature =
+      tile ? tile->findCreatureByInstanceId(target.instance_id) : nullptr;
   if (target.kind != PropertyTargetKind::Creature || !target.isValid() ||
-      !creature || creature->getInstanceId() != target.instance_id) {
+      !creature) {
     plan.target_missing = true;
     return plan;
   }
   plan.spawn_time = std::clamp(edit.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
                                Config::Spawn::MAX_SPAWN_TIME);
   plan.direction = std::clamp(edit.direction, 0, kMaxDirection);
+  const bool split_monster =
+      !creature->is_npc && map.getFormatProfile().usesSplitSpawns();
+  if (split_monster) {
+    std::optional<uint32_t> clamped_weight = edit.weight;
+    if (clamped_weight.has_value()) {
+      clamped_weight = std::min<uint32_t>(
+          *clamped_weight,
+          static_cast<uint32_t>(Config::Spawn::MAX_CREATURE_WEIGHT));
+    }
+    if (clamped_weight != creature->weight) {
+      plan.update_weight = true;
+      plan.weight = clamped_weight;
+    }
+  }
   plan.has_changes = (creature->spawn_time != plan.spawn_time ||
-                      creature->direction != plan.direction);
+                      creature->direction != plan.direction ||
+                      plan.update_weight);
   return plan;
 }
 
@@ -474,12 +460,26 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
   const int32_t effective_max = std::max<int32_t>(Config::Spawn::MIN_RADIUS, max_radius);
   const bool uses_split = map.getFormatProfile().usesSplitSpawns();
   const bool npc_only = spawn->hasNpcs() && !spawn->hasMonsters();
-  plan.radius = std::clamp<int32_t>(edit.radius, Config::Spawn::MIN_RADIUS, effective_max);
+  auto clampFiniteRadius = [effective_max](int32_t r, int32_t min_val) noexcept {
+    return std::clamp<int32_t>(r, min_val, effective_max);
+  };
+  plan.radius = clampFiniteRadius(edit.radius, Config::Spawn::MIN_RADIUS);
   if (uses_split) {
-    if (edit.npc_radius.has_value()) {
-      plan.npc_radius = std::clamp<int32_t>(*edit.npc_radius, 0, effective_max);
-    } else if (npc_only) {
-      plan.npc_radius = plan.radius;
+    if (npc_only) {
+      const int32_t current_npc_r = spawn->effectiveRadius(true, true);
+      if (!edit.npc_radius.has_value() ||
+          (*edit.npc_radius == current_npc_r && plan.radius != current_npc_r)) {
+        plan.npc_radius = plan.radius;
+      } else {
+        plan.npc_radius =
+            clampFiniteRadius(*edit.npc_radius, Config::Spawn::MIN_RADIUS);
+      }
+      // NPC-only spawns keep radius synced to 0 without stealing Monster kind
+      plan.radius = 0;
+    } else if (edit.npc_radius.has_value()) {
+      const int32_t min_npc =
+          edit.separate_npc_radius ? Config::Spawn::MIN_RADIUS : 0;
+      plan.npc_radius = clampFiniteRadius(*edit.npc_radius, min_npc);
     } else {
       plan.npc_radius = spawn->npc_radius;
     }
@@ -488,8 +488,7 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
   }
 
   const bool same_split =
-      npc_only ? (spawn->effectiveRadius(true) == plan.npc_radius &&
-                  (spawn->radius == plan.radius || spawn->radius == 0))
+      npc_only ? (spawn->effectiveRadius(true, true) == plan.npc_radius)
                : (spawn->radius == plan.radius &&
                   spawn->npc_radius == plan.npc_radius);
   plan.spawn_changed = !(uses_split ? same_split
@@ -501,8 +500,9 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
       continue;
     }
     const Domain::Tile *ctile = map.getTile(entry.pos);
-    const Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
-    if (!creature || creature->getInstanceId() != entry.instance_id) {
+    const Domain::Creature *creature =
+        ctile ? ctile->findCreatureByInstanceId(entry.instance_id) : nullptr;
+    if (!creature) {
       continue;
     }
     if (entry.marked_for_delete) {
@@ -548,10 +548,6 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
 bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan,
                          const Domain::ItemDefinitionStore *item_store) {
   if (!plan.has_changes) return false;
-  const uint16_t prev_aid = item.getActionId();
-  const uint16_t prev_uid = item.getUniqueId();
-  const uint16_t prev_charges = item.getCharges();
-  const uint8_t prev_tier = item.getTier();
 
   if (plan.update_server_id && plan.server_id != 0u) {
     item.setServerId(plan.server_id);
@@ -583,23 +579,6 @@ bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan,
     else item.clearTeleportDestination();
   }
   if (plan.update_podium) item.setPodiumData(plan.podium);
-
-  // Preserve overflowed AttributeMap int32 values when their typed field was
-  // untouched; erase shadowed keys whenever that field changed or is stale.
-  auto clearMirroredIntIfChangedOrStale =
-      [&](std::string_view key, uint32_t prev_val, uint32_t next_val,
-          int64_t max_native) {
-        if (next_val != prev_val ||
-            !isPreservedOverflowInt(item, key, next_val, max_native)) {
-          item.eraseGenericAttribute(key);
-        }
-      };
-  clearMirroredIntIfChangedOrStale("aid", prev_aid, item.getActionId(), 0xFFFF);
-  clearMirroredIntIfChangedOrStale("uid", prev_uid, item.getUniqueId(), 0xFFFF);
-  clearMirroredIntIfChangedOrStale("charges", prev_charges, item.getCharges(), 0xFFFF);
-  clearMirroredIntIfChangedOrStale("tier", prev_tier, item.getTier(), 0xFF);
-  item.eraseGenericAttribute("text");
-  item.eraseGenericAttribute("desc");
   return true;
 }
 

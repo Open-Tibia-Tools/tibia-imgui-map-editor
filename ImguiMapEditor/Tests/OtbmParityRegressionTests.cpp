@@ -12,14 +12,12 @@
 #include "OtbmParityRegressionHelpers.h"
 #include "OtbmParitySidecarTests.h"
 #include "OtbmWave2AParityTests.h"
-#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace {
@@ -38,134 +36,47 @@ using OtbmParityTest::require;
 using OtbmParityTest::writeFooter;
 using OtbmParityTest::writeHeader;
 
-void testAttributeMapWireTypesAndV4DualWrite(const fs::path &dir,
-                                             const ItemDefinitionStore &store) {
-  // Raw Redux/TFS wire bytes: BOOLEAN = 4 (1 byte), DOUBLE = 5 (8 bytes)
-  const fs::path rawP = dir / "attrmap_wire.otbm";
-  const double expectedDouble = 3.25;
+void testUnknownAttr128PreservedAsOpaqueAndNotEmittedOnCanary(
+    const fs::path &dir, const ItemDefinitionStore &store) {
+  // Unexpected byte 128 in an OTBM item is treated as an unknown opaque attr with warning,
+  // and Canary/Crystal writer NEVER emits byte 128.
+  const fs::path rawP = dir / "unknown_attr_128.otbm";
   {
     NodeFileWriteHandle w(rawP, "OTBM");
-    writeHeader(w, OtbmVersion::V4);
+    writeHeader(w, OtbmVersion::V5, 4u, 4u);
     w.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
     w.writeU16(10); w.writeU16(10); w.writeU8(7);
     w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
     w.writeU8(0); w.writeU8(0);
     w.startNode(static_cast<uint8_t>(OtbmNode::Item));
     w.writeU16(200);
-    w.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap));
-    w.writeU16(2);
-    w.writeString("flag"); w.writeU8(4); w.writeU8(1); // BOOLEAN = 4
-    w.writeString("rate"); w.writeU8(5);              // DOUBLE = 5
-    std::vector<uint8_t> dBytes;
-    appendDoubleBytes(dBytes, expectedDouble);
-    w.writeRAW(dBytes.data(), dBytes.size());
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::ActionId)); w.writeU16(4321);
+    w.writeU8(128); w.writeU16(1); w.writeString("legacy"); w.writeU8(4); w.writeU8(1);
     w.endNode();
     w.endNode();
     w.endNode();
     writeFooter(w);
   }
   const auto r1 = OtbmReader::read(rawP, &store);
-  require(r1.success && r1.map, "attrmap_wire read failed");
+  require(r1.success && r1.map && !r1.warnings.empty(),
+          "Unexpected attr 128 must load gracefully with warning");
   const Item *it = r1.map->getTile(Position{10, 10, 7})->getItem(0);
-  const auto *bv = std::get_if<bool>(it->getGenericAttribute("flag"));
-  const auto *dv = std::get_if<double>(it->getGenericAttribute("rate"));
-  require(bv && *bv && dv && std::abs(*dv - expectedDouble) < 1e-12,
-          "AttributeMap BOOLEAN=4 / DOUBLE=5 read failed");
+  require(it && it->getActionId() == 4321 && it->hasOpaqueAttributes() &&
+              it->getOpaqueAttributes()[0].attributeId == 128u,
+          "Attr 128 must be captured as unknown opaque attribute");
 
-  const fs::path outP = dir / "attrmap_wire_out.otbm";
-  require(OtbmWriter::write(outP, *r1.map, OtbmVersion::V4, &store).success, "attrmap write failed");
+  const fs::path outP = dir / "unknown_attr_128_canary_out.otbm";
+  const auto wRes = OtbmWriter::write(outP, *r1.map, OtbmVersion::V5, &store);
+  require(wRes.success && wRes.diagnostics.omitted_incompatible_item_attrs >= 1u,
+          "Canary save must omit unknown attr 128 cleanly");
   const auto outBytes = readBytes(outP);
-  require(containsSubseq(outBytes, {'f', 'l', 'a', 'g', 4, 1}), "Writer must emit BOOLEAN = 4 (1 byte)");
-  std::vector<uint8_t> rateSeq = {'r', 'a', 't', 'e', 5};
-  appendDoubleBytes(rateSeq, expectedDouble);
-  require(containsSubseq(outBytes, rateSeq), "Writer must emit DOUBLE = 5 (8 bytes)");
-
-  // Canary V4 (use_attribute_map=true): AttributeMap dual write + overflowing tier=300 / aid=70000
-  // + 2nd-save preservation (P1-08) + strip stale serverId + Canary podium AttributeMap (P0-05)
-  ChunkedMap v4;
-  v4.createNew(64, 64, 1340, static_cast<uint32_t>(OtbmVersion::V4), 3, 60);
-  v4.setFormatProfile(MapFormatProfile{
-      .server_family = ServerFamily::Canary,
-      .otbm_version = OtbmVersion::V4,
-      .use_attribute_map = true,
-      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-      .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
-  });
-  auto *t = v4.getOrCreateTile(Position{5, 5, 7});
-  auto dual = std::make_unique<Item>(200);
-  dual->setType(store.getItemTypeByServerId(200));
-  dual->setActionId(static_cast<uint16_t>(70000));
-  dual->setGenericAttribute("aid", static_cast<int64_t>(70000));
-  dual->setUniqueId(555);
-  dual->setText("Hi");
-  dual->setDescription("Desc");
-  dual->setCharges(42);
-  dual->setTier(static_cast<uint8_t>(300));
-  dual->setGenericAttribute("tier", static_cast<int64_t>(300));
-  dual->setGenericAttribute("serverId", static_cast<int64_t>(99999)); // stale on <=0xFFFF item
-  t->addItem(std::move(dual));
-
-  auto pod = std::make_unique<Item>(203);
-  pod->setType(store.getItemTypeByServerId(203));
-  pod->setPodiumData(PodiumData{
-      .direction = 2,
-      .show_platform = true,
-      .show_outfit = true,
-      .show_mount = true,
-      .look_type = 128,
-      .look_head = 10,
-      .look_body = 20,
-      .look_legs = 30,
-      .look_feet = 40,
-      .look_addon = 3,
-      .look_mount = 901,
-      .mount_head = 1,
-      .mount_body = 2,
-      .mount_legs = 3,
-      .mount_feet = 4,
-  });
-  t->addItem(std::move(pod));
-
-  const fs::path dualP = dir / "v4_dual.otbm";
-  require(OtbmWriter::write(dualP, v4, OtbmVersion::V4, &store).success, "V4 dual write failed");
-  const auto dualBytes = readBytes(dualP);
-  require(!containsSubseq(dualBytes, {128, 0, 0, 0xFF}), "Podium-only item must NOT emit empty AttributeMap (128,0,0,0xFF)");
-  require(containsSubseq(dualBytes, {'P', 'o', 'd', 'i', 'u', 'm', 'V', 'i', 's', 'i', 'b', 'l', 'e'}),
-          "Canary V4 podium must emit PodiumVisible in AttributeMap (128)");
-  require(!containsSubseq(dualBytes, {'s', 'e', 'r', 'v', 'e', 'r', 'I', 'd'}),
-          "Stale serverId must be stripped when effective server_id <= 0xFFFF");
-
-  const auto dr = OtbmReader::read(dualP, &store);
-  require(dr.success && dr.map, "V4 dual read failed");
-  const Item *dIt = dr.map->getTile(Position{5, 5, 7})->getItem(0);
-  require(dIt->getUniqueId() == 555 && dIt->getText() == "Hi" &&
-              dIt->getDescription() == "Desc" && dIt->getCharges() == 42,
-          "V4 dual native fields mismatch");
-  const auto *aidBig = std::get_if<int64_t>(dIt->getGenericAttribute("aid"));
-  const auto *tierBig = std::get_if<int64_t>(dIt->getGenericAttribute("tier"));
-  require(aidBig && *aidBig == 70000 && tierBig && *tierBig == 300,
-          "Overflowing aid=70000 / tier=300 must be preserved in AttributeMap");
-  const Item *dPod = dr.map->getTile(Position{5, 5, 7})->getItem(1);
-  require(dPod && dPod->getPodiumData() && dPod->getPodiumData()->look_type == 128 &&
-              dPod->getPodiumData()->look_mount == 901,
-          "V4 typed PodiumData round-trip mismatch");
-
-  // P1-08: 2nd-save preservation of overflowing aid=70000 / tier=300 (when typed u16/u8 is 0)
-  const fs::path dualP2 = dir / "v4_dual_second_save.otbm";
-  require(OtbmWriter::write(dualP2, *dr.map, OtbmVersion::V4, &store).success,
-          "V4 dual 2nd write failed");
-  const auto dr2 = OtbmReader::read(dualP2, &store);
-  require(dr2.success && dr2.map, "V4 dual 2nd read failed");
-  const Item *dIt2 = dr2.map->getTile(Position{5, 5, 7})->getItem(0);
-  const auto *aidBig2 = std::get_if<int64_t>(dIt2->getGenericAttribute("aid"));
-  const auto *tierBig2 = std::get_if<int64_t>(dIt2->getGenericAttribute("tier"));
-  require(aidBig2 && *aidBig2 == 70000 && tierBig2 && *tierBig2 == 300,
-          "P1-08: 2nd save lost overflowing aid=70000 / tier=300");
+  require(!containsSubseq(outBytes, {'l', 'e', 'g', 'a', 'c', 'y'}),
+          "Canary save must never re-emit opaque attr 128 bytes");
 }
 
 void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
                                                 const ItemDefinitionStore &store) {
-  // TileSnapshot undo/redo preserving all generic_attributes types + PodiumData + opaque_attributes + invalid_otbm_data + Tile::opaque_data
+  // TileSnapshot undo/redo preserving PodiumData + opaque_attributes + invalid_otbm_data + Tile::opaque_data
   ChunkedMap map;
   map.createNew(64, 64, 1340, static_cast<uint32_t>(OtbmVersion::V4), 3, 60);
   const Position pos{15, 15, 7};
@@ -178,10 +89,6 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
   t->setGround(std::move(g));
   auto item = std::make_unique<Item>(200);
   item->setType(store.getItemTypeByServerId(200));
-  item->setGenericAttribute("s", std::string("hello"));
-  item->setGenericAttribute("i", static_cast<int64_t>(123456));
-  item->setGenericAttribute("b", true);
-  item->setGenericAttribute("d", 2.75);
   item->setPodiumData(PodiumData{.look_type = 130});
   item->addOpaqueAttribute(OpaqueTileAttribute{77, {0xAA, 0xBB}});
   t->addItem(std::move(item));
@@ -201,14 +108,10 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
               rt->getGround()->getInvalidOtbmData()->rawInlineBytes == (std::vector<uint8_t>{0x07, 0x27}),
           "Undo/redo lost ground invalid_otbm_data");
   const Item *ri = rt->getItem(0);
-  require(*std::get_if<std::string>(ri->getGenericAttribute("s")) == "hello" &&
-              *std::get_if<int64_t>(ri->getGenericAttribute("i")) == 123456 &&
-              *std::get_if<bool>(ri->getGenericAttribute("b")) == true &&
-              std::abs(*std::get_if<double>(ri->getGenericAttribute("d")) - 2.75) < 1e-12 &&
-              ri->getPodiumData() != nullptr && ri->getPodiumData()->look_type == 130 &&
+  require(ri->getPodiumData() != nullptr && ri->getPodiumData()->look_type == 130 &&
               ri->getOpaqueAttributes().size() == 1 &&
               ri->getOpaqueAttributes()[0].attributeId == 77,
-          "Undo/redo lost generic/podium/opaque item attrs");
+          "Undo/redo lost podium/opaque item attrs");
   const auto *roq = rt->getOpaqueData();
   require(roq && roq->unknownMapFlags == (1u << 14) && roq->rawMapFlags == ((1u << 14) | 0x01u) &&
               roq->hasStructuralMismatch && roq->opaqueChildNodes.size() == 1 &&
@@ -271,7 +174,7 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
 
 void testIdConverterFixesAndStoreCollision(const fs::path &dir,
                                            const ItemDefinitionStore &store) {
-  // 1. Redux BOOLEAN=4 in AttributeMap + 2. unknown attr before serverId + 5. tile-only attr loop + magic preservation
+  // 1. Tile-only attr loop + \0\0\0\0 magic preservation + item opaque attrs passthrough
   const fs::path inV4 = dir / "conv_v4_fixes.otbm";
   {
     NodeFileWriteHandle w(inV4, std::string(4, '\0'));
@@ -282,13 +185,8 @@ void testIdConverterFixesAndStoreCollision(const fs::path &dir,
     w.writeU8(0); w.writeU8(0);
     w.writeU8(6); w.writeU8(0xAA); // unknown tile attr byte matching OtbmAttribute::Text (6)
     w.startNode(static_cast<uint8_t>(OtbmNode::Item));
-    w.writeU16(300); // converts to 70002 (>65535)
-    w.writeU8(77); w.writeU8(0x01); w.writeU8(0x02); // unknown attr before AttributeMap promotion
-    w.endNode();
-    w.startNode(static_cast<uint8_t>(OtbmNode::Item));
     w.writeU16(200);
-    w.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap)); w.writeU16(1);
-    w.writeString("ok"); w.writeU8(4); w.writeU8(1); // BOOLEAN = 4
+    w.writeU8(77); w.writeU8(0x01); w.writeU8(0x02); // unknown attr preserved verbatim
     w.endNode();
     w.endNode();
     w.endNode();
@@ -300,10 +198,8 @@ void testIdConverterFixesAndStoreCollision(const fs::path &dir,
   const auto cBytes = readBytes(outV4);
   require(std::string(cBytes.begin(), cBytes.begin() + 4) == std::string(4, '\0'),
           "IdConverter must preserve \\0\\0\\0\\0 magic header");
-  // Unknown attr 77 must stay AFTER promoted AttributeMap (never AttributeMap appended after 77)
-  require(!containsSubseq(cBytes, {77, 0x01, 0x02, 128}),
-          "IdConverter must NOT append AttributeMap after unknown item attr");
-  require(containsSubseq(cBytes, {'o', 'k', 4, 1}), "IdConverter must preserve BOOLEAN=4");
+  require(containsSubseq(cBytes, {77, 0x01, 0x02}),
+          "IdConverter must preserve trailing unknown item attributes");
 
   // 3. V1 inline OTBM_ATTR_ITEM count preserved
   const fs::path inV1 = dir / "conv_v1.otbm";
@@ -360,15 +256,15 @@ int main() {
   try {
     TempDirGuard tmp("tme-otbm-parity-regression-tests");
     const ItemDefinitionStore store = makeParityStore();
-    testAttributeMapWireTypesAndV4DualWrite(tmp.path, store);
+    testUnknownAttr128PreservedAsOpaqueAndNotEmittedOnCanary(tmp.path, store);
     testSnapshotOpaqueRuneDurationAndRecursive(tmp.path, store);
     testIdConverterFixesAndStoreCollision(tmp.path, store);
     OtbmParityTest::testHouseXmlEscapingAndStats(tmp.path, store);
     OtbmParityTest::testWaypointsAndV5EmptyNode(tmp.path, store);
     OtbmParityTest::testUtf8SubdirMixedSpawnAndRollback(tmp.path, store);
     OtbmParityTest::testFramingHeaderMagicCancelAndGzip(tmp.path, store);
-    OtbmParityTest::testW2AStructuralHeadersV6AndRootV1(tmp.path, store);
-    OtbmParityTest::testW2AItemAttrMatrixAndCanaryPodium(tmp.path, store);
+    OtbmParityTest::testW2AStructuralHeadersV5AndRootV1(tmp.path, store);
+    OtbmParityTest::testW2AItemAttrMatrix(tmp.path, store);
     OtbmParityTest::testW2ATileLayoutZonesAndSidecars(tmp.path, store);
     OtbmParityTest::testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(tmp.path);
     OtbmHardeningTests::runAll(tmp.path, store);

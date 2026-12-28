@@ -157,9 +157,9 @@ void PreviewOverlayAtlasRenderer::emitItemToAtlas(
         }
       });
 
-  if (applyElev && itemType->hasElevation()) {
-    accumElev =
-        std::min(kMaxElev, accumElev + static_cast<float>(itemType->elevation));
+  if (applyElev && itemType->elevationPixels() > 0u) {
+    accumElev = std::min(
+        kMaxElev, accumElev + static_cast<float>(itemType->elevationPixels()));
   }
 }
 
@@ -191,9 +191,10 @@ void PreviewOverlayAtlasRenderer::emitOccluderEntry(
           emitItemToAtlas(ctx, pItem, occ.worldPos, tileBasePx, accumElev,
                           glm::vec4(1.0f), applyElev, true, t, pending, outInd,
                           layout);
-        } else if (applyElev && t->hasElevation()) {
-          accumElev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
-                               accumElev + static_cast<float>(t->elevation));
+        } else if (applyElev && t->elevationPixels() > 0u) {
+          accumElev = std::min(
+              Config::Rendering::MAX_TILE_ELEVATION,
+              accumElev + static_cast<float>(t->elevationPixels()));
         }
       });
 }

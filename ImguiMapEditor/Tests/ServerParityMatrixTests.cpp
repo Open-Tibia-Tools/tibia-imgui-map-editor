@@ -265,7 +265,7 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
     det_in.client_data_source = ItemDataSource::OTB;
     const auto det = MapFormatDetector::detect(det_in, codecs);
     require(det.server_family == ServerFamily::Tfs && !det.compress_gzip &&
-                !det.use_attribute_map && det.spawn_mode == SpawnStorageMode::Unified &&
+                det.spawn_mode == SpawnStorageMode::Unified &&
                 det.zone_system_id.empty(),
             "TFS 8.60 MapFormatDetector mismatch");
   }
@@ -280,22 +280,19 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
     p->setType(store.getItemTypeByServerId(203));
     p->setPodiumData(PodiumData{.direction = 0u, .look_type = 136u});
     p->setTier(5u);
-    p->setGenericAttribute("canary_only", std::string("drop-on-tfs"));
     t->addItemDirect(std::move(p));
 
     const fs::path out = root / "matrix_tfs1098.otbm";
     const auto sres = saver.save(out, m, nullptr, &cv1098);
-    require(sres.success && sres.diagnostics.emitted_empty_waypoints == 1u &&
-                sres.diagnostics.omitted_incompatible_item_attrs >= 1u,
+    require(sres.success && sres.diagnostics.emitted_empty_waypoints == 1u,
             "TFS 10.98 save failed: " + sres.error);
     const auto rd = OtbmReader::read(out, &store);
     require(rd.success && rd.map != nullptr, "TFS 10.98 reload failed");
     const Item *lp = rd.map->getTile({12, 12, 7})->getItem(0);
     require(lp && lp->getPodiumData() != nullptr &&
                 lp->getPodiumData()->look_type == 136u &&
-                lp->getPodiumData()->direction == 0u && lp->getTier() == 5u &&
-                lp->getGenericAttributes().empty(),
-            "TFS 10.98 must preserve attr 40/41 and omit attr 128");
+                lp->getPodiumData()->direction == 0u && lp->getTier() == 5u,
+            "TFS 10.98 must preserve attr 40/41");
   }
 
   // 2C) TFS-ZONES (0x0040 trailing u16[])
@@ -332,9 +329,9 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
   }
 }
 
-// 3) Canary (use_attribute_map=true, uncompressed, V3/V5/V6) & Crystal (strict 9-attr, GZIP 1F 8B)
-void testCanaryAndCrystalEndToEnd(const fs::path &root,
-                                  const ItemDefinitionStore &canary_store) {
+// 3) Canary (Protobuf family: uncompressed V3/V5 + GZIP 1F 8B V5, strict 9-attr allowlist)
+void testCanaryAndGzipEndToEnd(const fs::path &root,
+                               const ItemDefinitionStore &canary_store) {
   const auto codecs = ZoneCodecRegistry::createDefault();
   const ClientVersion cvCanary =
       makeCv(3, 1525, "15.25", 4, 4, ItemDataSource::Protobuf);
@@ -342,13 +339,12 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
       makeCv(4, 1530, "15.30", 4, 4, ItemDataSource::Protobuf);
   MapSavingService saver(nullptr, &codecs);
 
-  for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V5, OtbmVersion::V6}) {
+  for (OtbmVersion ver : {OtbmVersion::V3, OtbmVersion::V5}) {
     ChunkedMap m;
-    m.createNew(64, 64, 1525, toRawOtbmVersion(ver), 4, 4, "CanaryFull");
+    m.createNew(64, 64, 1525, toRawOtbmVersion(ver), 4, 4, "CanaryUncompressed");
     MapFormatProfile prof = resolveDefaultMapFormatProfile(cvCanary);
     prof.otbm_version = ver;
     prof.compress_gzip = false;
-    prof.use_attribute_map = true;
     m.setFormatProfile(prof);
 
     auto cz = std::make_unique<CanaryZoneStore>();
@@ -357,16 +353,15 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
     m.setZoneStore(std::move(cz));
 
     Tile *t = putGround(m, canary_store, {10, 10, 7}, 3100u);
-    auto pod = std::make_unique<Item>(3203);
-    pod->setType(canary_store.getItemTypeByServerId(3203));
-    pod->setDescription("Canary Podium Desc");
-    pod->setTier(4u);
-    pod->setPodiumData(PodiumData{
-        .direction = 2u, .show_platform = true, .show_outfit = true,
-        .look_type = 0u, .look_type_ex = 35105u});
-    pod->setGenericAttribute("quest_flag", std::string("unlocked"));
-    t->addItemDirect(std::move(pod));
-    t->addItemDirect(std::make_unique<Item>(70000u));
+    auto it = std::make_unique<Item>(3203);
+    it->setType(canary_store.getItemTypeByServerId(3203));
+    it->setActionId(4321);
+    it->setDescription("Canary Native Desc");
+    it->setCharges(150);
+    it->setDuration(50000);
+    it->setTier(4u);
+    it->setPodiumData(PodiumData{.direction = 2u, .look_type = 128u});
+    t->addItemDirect(std::move(it));
 
     t->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 3,
                                         SpawnKind::Monster | SpawnKind::Npc));
@@ -380,56 +375,53 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
         "matrix_canary_v" + std::to_string(toDisplayOtbmVersion(ver));
     const fs::path out = root / (stem + ".otbm");
     const auto sres = saver.save(out, m, nullptr, &cvCanary);
-    require(sres.success && !hasGzipMagic(out),
-            "Canary save failed or unexpectedly compressed: " + sres.error);
+    require(sres.success && !hasGzipMagic(out) &&
+                sres.diagnostics.omitted_incompatible_item_attrs >= 3u,
+            "Canary save failed or did not enforce strict 9-attr allowlist: " + sres.error);
     require(fs::exists(root / (stem + "-monster.xml")) &&
                 fs::exists(root / (stem + "-npc.xml")) &&
                 fs::exists(root / (stem + "-zones.xml")),
             "Canary split spawns & zones sidecars missing");
 
     const auto rd = OtbmReader::read(out, &canary_store);
-    require(rd.success && rd.map != nullptr && rd.saw_attribute_map &&
+    require(rd.success && rd.map != nullptr && !rd.is_compressed &&
                 rd.saw_canary_tile_zones &&
                 rd.version.raw_version == toRawOtbmVersion(ver),
             "Canary OTBM reload failed for V" +
                 std::to_string(toDisplayOtbmVersion(ver)));
     const Tile *lt = rd.map->getTile({10, 10, 7});
-    const Item *lpod = lt->getItem(0);
-    require(lt->getItemCount() == 2u &&
-                lpod->getDescription() == "Canary Podium Desc" &&
-                lpod->getTier() == 4u && lpod->getPodiumData() != nullptr &&
-                lpod->getPodiumData()->direction == 2u &&
-                lpod->getPodiumData()->look_type_ex == 35105u &&
-                lpod->hasGenericAttribute("quest_flag") &&
-                lt->getItem(1)->getServerId() == 70000u,
-            "Canary AttributeMap (128) round-trip mismatch");
+    const Item *li = lt->getItem(0);
+    require(lt->getItemCount() == 1u &&
+                li->getActionId() == 4321u &&
+                li->getDescription() == "Canary Native Desc" &&
+                li->getCharges() == 150u && li->getDuration() == 0u &&
+                li->getTier() == 0u && !li->hasPodiumOutfit(),
+            "Canary strict 9-attr round-trip mismatch");
 
     const std::string mon_xml = readTextFile(root / (stem + "-monster.xml"));
-    require(mon_xml.find("spawntime=\"2\"") != std::string::npos &&
-                mon_xml.find("weight=\"0\"") != std::string::npos,
-            "Canary split spawn must preserve spawntime=2 and weight=0");
+    require(mon_xml.find("spawntime=\"10\"") != std::string::npos &&
+                mon_xml.find("weight=\"1\"") != std::string::npos,
+            "Canary split spawn must clamp spawntime=2 to 10 (P1-10 global min) and clamp sole weight=0 to 1 (P1-04 Crystal underflow guard)");
 
     FormatDetectionInput det_in;
     det_in.otbm_path = out;
     det_in.header = OtbmReader::readHeader(out);
     det_in.header.saw_canary_tile_zones = rd.saw_canary_tile_zones;
-    det_in.saw_attribute_map_128 = rd.saw_attribute_map;
-    det_in.has_attribute_map_scan = true;
     det_in.client_data_source = ItemDataSource::Protobuf;
     const auto det = MapFormatDetector::detect(det_in, codecs);
     require(det.server_family == ServerFamily::Canary &&
                 det.otbm_version == ver && !det.compress_gzip &&
-                det.use_attribute_map &&
                 det.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
                 det.zone_system_id == ZoneSystems::kCanary,
             "Canary MapFormatDetector mismatch");
   }
 
-  // 3B) Crystal (ServerFamily::Crystal: use_attribute_map=false, GZIP 1F 8B, strict 9-attr allowlist)
+  // 3B) Canary GZIP (CrystalServer 15.30 layout: GZIP 1F 8B, strict 9-attr allowlist)
   {
     ChunkedMap m;
-    m.createNew(64, 64, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4, "CrystalStrict");
-    MapFormatProfile prof = resolveDefaultProfileForFamily(ServerFamily::Crystal);
+    m.createNew(64, 64, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4, "CanaryGzip");
+    MapFormatProfile prof = resolveDefaultProfileForFamily(ServerFamily::Canary);
+    prof.compress_gzip = true;
     m.setFormatProfile(prof);
 
     auto cz = std::make_unique<CanaryZoneStore>();
@@ -446,45 +438,40 @@ void testCanaryAndCrystalEndToEnd(const fs::path &root,
     it->setDuration(50000);
     it->setTier(3);
     it->setPodiumData(PodiumData{.direction = 2u, .look_type = 128u});
-    it->setGenericAttribute("custom_drop", std::string("x"));
     t->addItemDirect(std::move(it));
     t->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 2, SpawnKind::Monster));
     t->setCreature(std::make_unique<Creature>("Orc", 1, 0, false));
 
-    const fs::path out = root / "matrix_crystal_gzip.otbm";
+    const fs::path out = root / "matrix_canary_gzip.otbm";
     const auto sres = saver.save(out, m, nullptr, &cvCrystal);
     require(sres.success && hasGzipMagic(out) &&
-                sres.diagnostics.omitted_incompatible_item_attrs >= 4u,
-            "Crystal GZIP save failed or did not enforce strict 9-attr allowlist");
-    require(fs::exists(root / "matrix_crystal_gzip-monster.xml") &&
-                fs::exists(root / "matrix_crystal_gzip-npc.xml") &&
-                fs::exists(root / "matrix_crystal_gzip-zones.xml"),
-            "Crystal sidecars missing");
+                sres.diagnostics.omitted_incompatible_item_attrs >= 3u,
+            "Canary GZIP save failed or did not enforce strict 9-attr allowlist");
+    require(fs::exists(root / "matrix_canary_gzip-monster.xml") &&
+                fs::exists(root / "matrix_canary_gzip-npc.xml") &&
+                fs::exists(root / "matrix_canary_gzip-zones.xml"),
+            "Canary GZIP sidecars missing");
 
     const auto rd = OtbmReader::read(out, &canary_store);
     require(rd.success && rd.map != nullptr && rd.is_compressed &&
-                !rd.saw_attribute_map && rd.saw_canary_tile_zones,
-            "Crystal GZIP reload failed or leaked AttributeMap (128)");
+                rd.saw_canary_tile_zones,
+            "Canary GZIP reload failed");
     const Item *li = rd.map->getTile({10, 10, 7})->getItem(0);
     require(li->getActionId() == 1234u && li->getDescription() == "Native Desc 7" &&
                 li->getCharges() == 300u && li->getDuration() == 0u &&
-                li->getTier() == 0u && !li->hasPodiumOutfit() &&
-                li->getGenericAttributes().empty(),
-            "Crystal strict 9-attr allowlist round-trip mismatch");
+                li->getTier() == 0u && !li->hasPodiumOutfit(),
+            "Canary GZIP strict 9-attr allowlist round-trip mismatch");
 
     FormatDetectionInput det_in;
     det_in.otbm_path = out;
     det_in.header = OtbmReader::readHeader(out);
     det_in.header.saw_canary_tile_zones = rd.saw_canary_tile_zones;
-    det_in.saw_attribute_map_128 = rd.saw_attribute_map;
-    det_in.has_attribute_map_scan = true;
     det_in.client_data_source = ItemDataSource::Protobuf;
     const auto det = MapFormatDetector::detect(det_in, codecs);
-    require(det.server_family == ServerFamily::Crystal && det.compress_gzip &&
-                !det.use_attribute_map &&
+    require(det.server_family == ServerFamily::Canary && det.compress_gzip &&
                 det.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
                 det.zone_system_id == ZoneSystems::kCanary,
-            "Crystal MapFormatDetector must detect Crystal + GZIP + use_attribute_map=false");
+            "GZIP Canary map must detect ServerFamily::Canary + compress_gzip=true");
   }
 }
 
@@ -560,7 +547,7 @@ int main() {
 
     testTfsPre800AndCrossFamilyClientGuard(tmp.path, tfs_store);
     testTfsFamilyMatrixEndToEnd(tmp.path, tfs_store);
-    testCanaryAndCrystalEndToEnd(tmp.path, canary_store);
+    testCanaryAndGzipEndToEnd(tmp.path, canary_store);
     testSrvV1EndToEnd(tmp.path, tfs_store);
     ServerParityMatrixExtra::testDeletedTileBoundMonstersCleanup(tmp.path, tfs_store);
     ServerParityMatrixExtra::testCrossFamilyConvertedCopyBidirectional(

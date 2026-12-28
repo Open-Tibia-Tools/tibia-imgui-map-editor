@@ -20,6 +20,11 @@ namespace MapEditor::Services {
 
 class ClientDataService;
 
+struct MaterialsLoadOptions {
+  bool skip_bundled_items = false;
+  bool skip_bundled_creatures = false;
+};
+
 /**
  * Service responsible for loading and managing tilesets and palettes.
  *
@@ -64,7 +69,8 @@ public:
    */
   [[nodiscard]] IO::MaterialsLoadReport loadMaterials(
       const std::filesystem::path &dataPath,
-      IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets = {});
+      IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets = {},
+      MaterialsLoadOptions options = {});
 
   /**
    * Resolve any pending PlaceholderBrush entries across loaded tilesets

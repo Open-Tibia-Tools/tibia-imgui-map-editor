@@ -144,9 +144,10 @@ template <typename IsSingleTileFn, typename IsBlockingMultiFn>
     ++thing_count;
     hooks.accumulate(type);
     if (out.tile_ground_is_flat && is_single_tile(type)) {
-      if (type->hasElevation()) {
+      if (type->elevationPixels() > 0u) {
         out.elevation = std::min(
-            kMaxElevation, out.elevation + static_cast<float>(type->elevation));
+            kMaxElevation,
+            out.elevation + static_cast<float>(type->elevationPixels()));
       }
     } else {
       bottom_items.push_back({item, type});

@@ -179,10 +179,7 @@ bool OutfitOverlay::renderLookItem(const OutfitRenderParams &params,
     return false;
   }
   const Domain::ItemType *item_type =
-      params.client_data->getItemTypeByServerId(look_item);
-  if (!item_type) {
-    item_type = params.client_data->getItemTypeByClientId(look_item);
-  }
+      params.client_data->resolveItemTypeByLookId(look_item);
   if (!item_type || item_type->sprite_ids.empty()) {
     return false;
   }

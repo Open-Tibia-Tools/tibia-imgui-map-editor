@@ -5,14 +5,58 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "Services/Map/MapCleanupService.h"
 #include <format>
-#include <limits>
-#include <variant>
 
 namespace MapEditor::Services::MapParityRules {
 namespace {
+
+// Exact Item::CreateItem rewrite rules per server family/version.
+[[nodiscard]] uint32_t resolveServerCreateItemRewrite(
+    uint32_t sid, const Domain::ItemType *type,
+    const Domain::EffectiveFormatRules &rules) noexcept {
+  if (rules.server_family == Domain::ServerFamily::Tfs) {
+    // 7 PvP magic fields / walls rewritten in Item::CreateItem(PropStream&)
+    switch (sid) {
+    case 1487u: return 1492u; // FIREFIELD_PVP_FULL -> PERSISTENT_FULL
+    case 1488u: return 1493u; // FIREFIELD_PVP_MEDIUM -> PERSISTENT_MEDIUM
+    case 1489u: return 1494u; // FIREFIELD_PVP_SMALL -> PERSISTENT_SMALL
+    case 1490u: return 1496u; // POISONFIELD_PVP -> PERSISTENT
+    case 1491u: return 1495u; // ENERGYFIELD_PVP -> PERSISTENT
+    case 1497u: return 1498u; // MAGICWALL -> PERSISTENT
+    case 1499u: return 2721u; // WILDGROWTH -> PERSISTENT
+    case 2640u: return 6132u; // soft boots -> worn
+    case 6301u: return 6300u; // death ring -> inactive
+    case 18528u: return rules.warns_on_deequip_transforms ? 18408u : 0u; // prismatic ring (10.97+)
+    default: break;
+    }
+    if (sid >= 2202u && sid <= 2206u) return sid - 37u; // magic rings
+    if (sid >= 2210u && sid <= 2212u) return sid - 3u;  // magic rings
+    if (sid == 2215u || sid == 2216u) return sid - 2u;  // magic rings
+    return 0u;
+  }
+
+  if (Domain::isProtobufServerFamily(rules.server_family)) {
+    // 7 PvP magic fields / walls rewritten in Canary/Crystal Item::CreateItem
+    switch (sid) {
+    case 2118u: return 2123u; // FIREFIELD_PVP_FULL -> PERSISTENT_FULL
+    case 2119u: return 2124u; // FIREFIELD_PVP_MEDIUM -> PERSISTENT_MEDIUM
+    case 2120u: return 2125u; // FIREFIELD_PVP_SMALL -> PERSISTENT_SMALL
+    case 105u:  return 2121u; // POISONFIELD_PVP -> PERSISTENT
+    case 2122u: return 2126u; // ENERGYFIELD_PVP -> PERSISTENT
+    case 2128u: return 2129u; // MAGICWALL -> PERSISTENT
+    case 2130u: return 3635u; // WILDGROWTH -> PERSISTENT
+    case 25757u: return 35901u; // ITEM_OLD_DIAMOND_ARROW -> ITEM_DIAMOND_ARROW
+    default: break;
+    }
+    if (rules.warns_on_deequip_transforms && type != nullptr &&
+        type->transform_de_equip_to != 0u && type->decayDuration > 0u &&
+        type->decayTo == type->transform_de_equip_to) {
+      return type->transform_de_equip_to;
+    }
+  }
+  return 0u;
+}
 
 void checkItemIdentityAndCatalog(const Domain::Item &item,
                                  const Domain::ItemType *type,
@@ -81,148 +125,34 @@ void checkItemIdentityAndCatalog(const Domain::Item &item,
     });
   }
 
-  // transformDeEquipTo & Canary strict clientId == 0
-  if (type != nullptr) {
-    if (rules.warns_on_deequip_transforms && type->transform_de_equip_to != 0u) {
-      out.push_back(ParityIssue{
-          .rule = ParityRuleId::DeEquipTransformItem,
-          .severity = ParitySeverity::Warning,
-          .position = pos,
-          .entity_id = sid,
-          .message = std::format(
-              "Item {} has transformDeEquipTo={} and is rewritten by server on load.",
-              sid, type->transform_de_equip_to),
-          .can_auto_fix = false,
-      });
-    }
-    if (rules.hides_zero_client_id_items && type->client_id == 0u) {
-      out.push_back(ParityIssue{
-          .rule = ParityRuleId::ZeroClientIdItem,
-          .severity = ParitySeverity::Warning,
-          .position = pos,
-          .entity_id = sid,
-          .message = std::format(
-              "Item {} has clientId=0 and is skipped on the network under Canary strict mode.",
-              sid),
-          .can_auto_fix = false,
-      });
-    }
-  }
-}
-
-bool isMirroredAttributeMapKey(std::string_view key) noexcept {
-  return key == "serverId" || key == "aid" || key == "uid" || key == "text" ||
-         key == "desc" || key == "tier" || key == "charges";
-}
-
-bool isCanaryStringAttributeMapKey(std::string_view key) noexcept {
-  return key == "name" || key == "article" || key == "plural" ||
-         key == "writer";
-}
-
-void checkCanaryAttributeMapSafety(const Domain::Item &item,
-                                   const Domain::Position &pos,
-                                   const Domain::EffectiveFormatRules &rules,
-                                   std::vector<ParityIssue> &out) {
-  const uint32_t sid = item.getServerId();
-
-  // Only flag aid/uid when OtbmItemAttrCodec::resolvePreservedInt32 will
-  // actually emit an out-of-range integer into AttributeMap (128).
-  if (const auto aid = IO::OtbmItemAttrCodec::resolvePreservedInt32(
-          item, "aid", item.getActionId(), 0xFFFF);
-      aid && (*aid < 0 || *aid > 0xFFFF)) {
+  // Item::CreateItem server rewrites (PvP fields, active rings, old diamond arrow) & Canary strict clientId == 0
+  if (const uint32_t rewrite_target =
+          resolveServerCreateItemRewrite(sid, type, rules);
+      rewrite_target != 0u) {
     out.push_back(ParityIssue{
-        .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-        .severity = ParitySeverity::Error,
+        .rule = ParityRuleId::DeEquipTransformItem,
+        .severity = ParitySeverity::Warning,
         .position = pos,
         .entity_id = sid,
         .message = std::format(
-            "Item {} AttributeMap 'aid' ({}) is out of 0..65535 range (aborts Canary load).",
-            sid, *aid),
+            "Item {} is rewritten to {} by {} Item::CreateItem on map load.",
+            sid, rewrite_target,
+            Domain::serverFamilyDisplayName(rules.server_family)),
         .can_auto_fix = false,
     });
   }
-  if (const auto uid = IO::OtbmItemAttrCodec::resolvePreservedInt32(
-          item, "uid", item.getUniqueId(), 0xFFFF);
-      uid && (*uid < 0 || *uid > 0xFFFF)) {
+  if (type != nullptr && rules.hides_zero_client_id_items &&
+      type->client_id == 0u) {
     out.push_back(ParityIssue{
-        .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-        .severity = ParitySeverity::Error,
+        .rule = ParityRuleId::ZeroClientIdItem,
+        .severity = ParitySeverity::Warning,
         .position = pos,
         .entity_id = sid,
         .message = std::format(
-            "Item {} AttributeMap 'uid' ({}) is out of 0..65535 range (aborts Canary load).",
-            sid, *uid),
+            "Item {} has clientId=0 and is skipped on the network under Canary strict mode.",
+            sid),
         .can_auto_fix = false,
     });
-  }
-
-  for (const auto &[key, val] : item.getGenericAttributes()) {
-    if (isMirroredAttributeMapKey(key) || hasCustomAttrRuleForKey(rules, key)) {
-      continue;
-    }
-
-    if (key.empty() || key.starts_with("__world.")) {
-      out.push_back(ParityIssue{
-          .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-          .severity = ParitySeverity::Error,
-          .position = pos,
-          .entity_id = sid,
-          .message = std::format(
-              "Item {} AttributeMap has reserved/empty custom key '{}' (aborts Canary load).",
-              sid, key.empty() ? "<empty>" : key),
-          .can_auto_fix = false,
-      });
-    } else if (isCanaryStringAttributeMapKey(key)) {
-      if (!std::holds_alternative<std::string>(val)) {
-        out.push_back(ParityIssue{
-            .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-            .severity = ParitySeverity::Error,
-            .position = pos,
-            .entity_id = sid,
-            .message = std::format(
-                "Item {} AttributeMap '{}' requires a string value (aborts Canary load).",
-                sid, key),
-            .can_auto_fix = false,
-        });
-      }
-    } else if (key == "date") {
-      const auto *v = std::get_if<int64_t>(&val);
-      if (!v || *v < std::numeric_limits<int32_t>::min() ||
-          *v > std::numeric_limits<int32_t>::max()) {
-        out.push_back(ParityIssue{
-            .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-            .severity = ParitySeverity::Error,
-            .position = pos,
-            .entity_id = sid,
-            .message = std::format(
-                "Item {} AttributeMap 'date' requires a 32-bit integer value (aborts Canary load).",
-                sid),
-            .can_auto_fix = false,
-        });
-      }
-    } else if (key == "subtype") {
-      const auto *v = std::get_if<int64_t>(&val);
-      if (!v || *v < 0 || *v > 0xFFFF) {
-        out.push_back(ParityIssue{
-            .rule = ParityRuleId::CanaryAttributeMapUnsafe,
-            .severity = ParitySeverity::Error,
-            .position = pos,
-            .entity_id = sid,
-            .message = std::format(
-                "Item {} AttributeMap 'subtype' is out of 0..65535 range (aborts Canary load).",
-                sid),
-            .can_auto_fix = false,
-        });
-      }
-    }
-
-    inspectStringConstraints(key, "Item custom attribute key", rules, pos, sid,
-                             out);
-    if (const auto *s = std::get_if<std::string>(&val)) {
-      inspectStringConstraints(*s, "Item custom attribute", rules, pos, sid,
-                               out);
-    }
   }
 }
 
@@ -232,17 +162,15 @@ void checkItemAttributeCompatibility(const Domain::Item &item,
                                      const Domain::EffectiveFormatRules &rules,
                                      std::vector<ParityIssue> &out) {
   const uint32_t sid = item.getServerId();
-  const bool allows_attr_map =
-      rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap);
 
-  if (sid > 0xFFFFu && !allows_attr_map) {
+  if (sid > 0xFFFFu) {
     out.push_back(ParityIssue{
         .rule = ParityRuleId::IncompatibleItemAttributes,
         .severity = ParitySeverity::Error,
         .position = pos,
         .entity_id = sid,
         .message = std::format(
-            "Item serverId {} exceeds 65535 and cannot be encoded without AttributeMap (128).",
+            "Item serverId {} exceeds 65535 (OTBM u16 wire limit).",
             sid),
         .can_auto_fix = false,
     });
@@ -255,14 +183,13 @@ void checkItemAttributeCompatibility(const Domain::Item &item,
         .position = pos,
         .entity_id = sid,
         .message = std::format(
-            "Item {} description is ignored/omitted under current format (enable AttributeMap 128 for Canary).",
+            "Item {} description is ignored/omitted under current target format.",
             sid),
         .can_auto_fix = false,
     });
   }
 
   if (item.hasPodiumOutfit()) {
-    const Domain::PodiumData *podium = item.getPodiumData();
     if (rules.podium_encoding == Domain::PodiumWireEncoding::None) {
       out.push_back(ParityIssue{
           .rule = ParityRuleId::IncompatibleItemAttributes,
@@ -274,34 +201,46 @@ void checkItemAttributeCompatibility(const Domain::Item &item,
               sid),
           .can_auto_fix = false,
       });
-    } else if (podium && podium->look_type_ex > 0u &&
-               !rules.podium_supports_look_type_ex) {
+    } else if (rules.server_family == Domain::ServerFamily::Tfs) {
+      // Stock TFS 1.4/ZONES skip attr 40; TFS 1.2 aborts map load.
       out.push_back(ParityIssue{
           .rule = ParityRuleId::IncompatibleItemAttributes,
           .severity = ParitySeverity::Warning,
           .position = pos,
           .entity_id = sid,
           .message = std::format(
-              "Podium item {} LookTypeEx ({}) is not supported by OTBM attr 40.",
-              sid, podium->look_type_ex),
+              "Podium item {} outfit (OTBM attr 40) is skipped by stock TFS 1.4/ZONES and aborts map load on TFS 1.2 unless patched.",
+              sid),
           .can_auto_fix = false,
       });
     }
   }
 
-  if (hasPreservedNonZeroTier(item) &&
-      !rules.allowsItemAttr(Domain::ItemAttrMask::Tier) &&
-      !(rules.encode_tier_in_attribute_map && allows_attr_map)) {
-    out.push_back(ParityIssue{
-        .rule = ParityRuleId::IncompatibleItemAttributes,
-        .severity = ParitySeverity::Warning,
-        .position = pos,
-        .entity_id = sid,
-        .message = std::format(
-            "Item {} classification tier will be omitted under current target format.",
-            sid),
-        .can_auto_fix = false,
-    });
+  if (item.getTier() > 0u) {
+    if (!rules.allowsItemAttr(Domain::ItemAttrMask::Tier)) {
+      out.push_back(ParityIssue{
+          .rule = ParityRuleId::IncompatibleItemAttributes,
+          .severity = ParitySeverity::Warning,
+          .position = pos,
+          .entity_id = sid,
+          .message = std::format(
+              "Item {} classification tier will be omitted under current target format.",
+              sid),
+          .can_auto_fix = false,
+      });
+    } else if (rules.server_family == Domain::ServerFamily::Tfs) {
+      // Stock TFS 1.4/ZONES skip attr 41; TFS 1.2 aborts map load.
+      out.push_back(ParityIssue{
+          .rule = ParityRuleId::IncompatibleItemAttributes,
+          .severity = ParitySeverity::Warning,
+          .position = pos,
+          .entity_id = sid,
+          .message = std::format(
+              "Item {} tier (OTBM attr 41) is skipped by stock TFS 1.4/ZONES and aborts map load on TFS 1.2 unless patched.",
+              sid),
+          .can_auto_fix = false,
+      });
+    }
   }
 
   if (item.getDuration() > 0u &&
@@ -319,34 +258,17 @@ void checkItemAttributeCompatibility(const Domain::Item &item,
     });
   }
 
-  if (item.hasExtendedAttributes()) {
-    if (hasLossyGenericAttrs(item, rules)) {
-      out.push_back(ParityIssue{
-          .rule = ParityRuleId::IncompatibleItemAttributes,
-          .severity = ParitySeverity::Warning,
-          .position = pos,
-          .entity_id = sid,
-          .message = std::format(
-              "Item {} custom generic attributes will be omitted without AttributeMap (128).",
-              sid),
-          .can_auto_fix = false,
-      });
-    } else if (allows_attr_map && !item.getGenericAttributes().empty()) {
-      checkCanaryAttributeMapSafety(item, pos, rules, out);
-    }
-
-    if (hasLossyOpaqueAttrs(item, rules)) {
-      out.push_back(ParityIssue{
-          .rule = ParityRuleId::IncompatibleItemAttributes,
-          .severity = ParitySeverity::Warning,
-          .position = pos,
-          .entity_id = sid,
-          .message = std::format(
-              "Item {} opaque OTBM attributes will be omitted under {}.",
-              sid, Domain::serverFamilyDisplayName(rules.server_family)),
-          .can_auto_fix = false,
-      });
-    }
+  if (item.hasExtendedAttributes() && hasLossyOpaqueAttrs(item, rules)) {
+    out.push_back(ParityIssue{
+        .rule = ParityRuleId::IncompatibleItemAttributes,
+        .severity = ParitySeverity::Warning,
+        .position = pos,
+        .entity_id = sid,
+        .message = std::format(
+            "Item {} opaque OTBM attributes will be omitted under {}.",
+            sid, Domain::serverFamilyDisplayName(rules.server_family)),
+        .can_auto_fix = false,
+    });
   }
 }
 
@@ -404,60 +326,12 @@ resolveItemType(const Domain::Item &item,
   return item.getType();
 }
 
-bool hasCustomAttrRuleForKey(const Domain::EffectiveFormatRules &rules,
-                             std::string_view key) noexcept {
-  if (key.empty()) {
-    return false;
-  }
-  for (const auto &rule : rules.custom_native_attrs) {
-    if (rule.generic_key == key) {
-      return true;
-    }
-  }
-  return false;
-}
-
 bool hasCustomAttrRuleForWireId(const Domain::EffectiveFormatRules &rules,
                                 uint8_t wire_id) noexcept {
   for (const auto &rule : rules.custom_native_attrs) {
     if (rule.wire_id == wire_id) {
       return true;
     }
-  }
-  return false;
-}
-
-bool hasPreservedNonZeroTier(const Domain::Item &item) noexcept {
-  if (item.getTier() > 0u) {
-    return true;
-  }
-  if (const auto *attr = item.getGenericAttribute("tier")) {
-    if (const auto *v = std::get_if<int64_t>(attr)) {
-      return *v != 0;
-    }
-  }
-  return false;
-}
-
-bool hasLossyGenericAttrs(const Domain::Item &item,
-                          const Domain::EffectiveFormatRules &rules) noexcept {
-  if (rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap) ||
-      !item.hasExtendedAttributes()) {
-    return false;
-  }
-  for (const auto &[key, val] : item.getGenericAttributes()) {
-    if (hasCustomAttrRuleForKey(rules, key) || key == "serverId" ||
-        key == "text" || key == "desc" || key == "tier") {
-      continue;
-    }
-    if (key == "aid" || key == "uid" || key == "charges") {
-      if (const auto *v = std::get_if<int64_t>(&val);
-          v && (*v < 0 || *v > 0xFFFF)) {
-        return true;
-      }
-      continue;
-    }
-    return true;
   }
   return false;
 }
@@ -482,14 +356,9 @@ bool isItemDescriptionLossy(
   if (item.getDescription().empty()) {
     return false;
   }
-  const bool canary_desc_discarded =
-      (Domain::isProtobufServerFamily(profile.server_family) &&
-       !rules.encode_desc_in_attribute_map);
-  const bool desc_disallowed =
-      !rules.allowsItemAttr(Domain::ItemAttrMask::Desc) &&
-      !(rules.encode_desc_in_attribute_map &&
-        rules.allowsItemAttr(Domain::ItemAttrMask::AttributeMap));
-  return canary_desc_discarded || desc_disallowed;
+  // Canary/Crystal consume OTBM_ATTR_DESC (7) without storing it on items.
+  return Domain::isProtobufServerFamily(profile.server_family) ||
+         !rules.allowsItemAttr(Domain::ItemAttrMask::Desc);
 }
 
 void inspectStringConstraints(std::string_view value, std::string_view label,
@@ -508,7 +377,7 @@ void inspectStringConstraints(std::string_view value, std::string_view label,
         .entity_id = entity_id,
         .message = std::format("{} exceeds 65535-byte OTBM wire limit ({} bytes).",
                                label, value.size()),
-        .can_auto_fix = false,
+        .can_auto_fix = true,
     });
   } else if (rules.max_string_bytes < 0xFFFFu &&
              value.size() >= rules.max_string_bytes) {
@@ -522,19 +391,19 @@ void inspectStringConstraints(std::string_view value, std::string_view label,
             label, value.size(),
             Domain::serverFamilyDisplayName(rules.server_family),
             rules.max_string_bytes),
-        .can_auto_fix = false,
+        .can_auto_fix = true,
     });
   }
   if (rules.warns_on_non_utf8_0xfd && hasRaw0xFdTo0xFf(value)) {
     out.push_back(ParityIssue{
         .rule = ParityRuleId::UnsafeStringBytes,
-        .severity = ParitySeverity::Warning,
+        .severity = ParitySeverity::Error,
         .position = pos,
         .entity_id = entity_id,
         .message = std::format(
             "{} contains raw 0xFD..0xFF byte(s) not unescaped by {} parser.",
             label, Domain::serverFamilyDisplayName(rules.server_family)),
-        .can_auto_fix = false,
+        .can_auto_fix = true,
     });
   }
 }
@@ -561,10 +430,10 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
     });
   }
 
-  // Tile visible thing cap (ground + items + creature)
+  // Tile visible thing cap (ground + items + creatures)
   const size_t visible_things =
       (tile.hasGround() ? 1u : 0u) + tile.getItemCount() +
-      (tile.hasCreature() ? 1u : 0u);
+      static_cast<size_t>(tile.getCreatureCount());
   if (visible_things > static_cast<size_t>(rules.max_tile_visible_things)) {
     out.push_back(ParityIssue{
         .rule = ParityRuleId::TileStackOverflow,
@@ -579,8 +448,8 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
   }
 
   // Spawn time below family minimum
-  if (const Domain::Creature *creature = tile.getCreature()) {
-    if (creature->spawn_time < rules.min_spawn_time_sec) {
+  tile.forEachCreature([&](const Domain::Creature &creature) {
+    if (creature.spawn_time < rules.min_spawn_time_sec) {
       out.push_back(ParityIssue{
           .rule = ParityRuleId::SpawnTimeBelowMinimum,
           .severity = ParitySeverity::Error,
@@ -588,13 +457,13 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
           .entity_id = 0u,
           .message = std::format(
               "Creature '{}' has spawntime {}s below {} minimum ({}s).",
-              creature->name, creature->spawn_time,
+              creature.name, creature.spawn_time,
               Domain::serverFamilyDisplayName(rules.server_family),
               rules.min_spawn_time_sec),
           .can_auto_fix = true,
       });
     }
-    for (const auto &alt : creature->alternatives) {
+    for (const auto &alt : creature.alternatives) {
       if (alt.spawn_time < rules.min_spawn_time_sec) {
         out.push_back(ParityIssue{
             .rule = ParityRuleId::SpawnTimeBelowMinimum,
@@ -610,7 +479,7 @@ void inspectTileParity(const Domain::Tile &tile, int16_t floor,
         });
       }
     }
-  }
+  });
 
   // Item checks on ground & stacked items (including nested containers)
   if (const Domain::Item *ground = tile.getGround()) {

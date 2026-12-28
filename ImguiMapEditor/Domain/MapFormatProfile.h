@@ -9,10 +9,9 @@
 namespace MapEditor::Domain {
 
 enum class ServerFamily : uint8_t {
-  Tfs = 0,     // TFS / OTB family (7.x - 10.98+, including TFS-ZONES)
-  Canary = 1,  // Canary / Protobuf family (uncompressed, AttributeMap 128)
-  Crystal = 2, // Crystal / Protobuf family (GZIP compressed, strict 9-attr)
-  Srv = 3,     // SRV / .sec family (items.srv + sector files)
+  Tfs = 0,    // TFS / OTB family (7.x - 10.98+, including TFS-ZONES)
+  Canary = 1, // Canary / Crystal Protobuf family (OTBM v2-v5, strict 9-attr, optional GZIP)
+  Srv = 2,    // SRV / .sec family (items.srv + sector files)
 };
 
 enum class FormatDetectionSource : uint8_t {
@@ -52,7 +51,6 @@ struct MapFormatProfile {
   MapContainerFormat container_format = MapContainerFormat::Otbm;
   OtbmVersion otbm_version = OtbmVersion::V3;
   bool compress_gzip = false;
-  bool use_attribute_map = false;
   SpawnStorageMode spawn_mode = SpawnStorageMode::Unified;
   std::string spawn_codec_id = std::string(SpawnCodecs::kTfsUnified);
   ZoneSystemId zone_system_id;
@@ -78,8 +76,8 @@ struct MapFormatProfile {
            zone_system_id == other.zone_system_id;
   }
 
-  // ADR-05: When opening a second map inside a locked workspace:
-  // - Locks only spawn_mode and zone_system_id (never compress_gzip or use_attribute_map).
+  // When opening a second map inside a locked workspace:
+  // - Locks only spawn_mode and zone_system_id (never compress_gzip).
   // - An unzoned map may open inside a zoned workspace (inheriting an empty
   //   store of the workspace's zone system), whereas mismatched zone systems
   //   or a zoned map inside an unzoned workspace are rejected.

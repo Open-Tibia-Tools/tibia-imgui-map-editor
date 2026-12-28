@@ -56,7 +56,9 @@ struct TileExtraData {
   Core::BrushId ground_brush_id = Core::InvalidBrushId;
   Core::BrushId optional_border_brush_id = Core::InvalidBrushId;
   Core::BrushId spawn_brush_id = Core::InvalidBrushId;
+  Core::BrushId npc_spawn_brush_id = Core::InvalidBrushId;
   Core::BrushId creature_brush_id = Core::InvalidBrushId;
+  Core::BrushId npc_brush_id = Core::InvalidBrushId;
   Core::BrushId house_brush_id = Core::InvalidBrushId;
   Core::BrushId house_exit_brush_id = Core::InvalidBrushId;
   std::vector<uint32_t> house_exit_ids;
@@ -68,7 +70,8 @@ struct TileExtraData {
   Core::BrushId refresh_brush_id = Core::InvalidBrushId;
 
   std::unique_ptr<Spawn> spawn;
-  std::unique_ptr<Creature> creature;
+  std::unique_ptr<Creature> monster;
+  std::unique_ptr<Creature> npc;
   std::unique_ptr<InvalidZoneState> opaque_data;
 
   TileExtraData();
@@ -124,6 +127,12 @@ public:
    * non-ground items delegate to `addStackedItem`.
    */
   void addItem(std::unique_ptr<Item> item);
+  /**
+   * Re-position a stacked item in-place if its ItemStackTier bucket changed
+   * (e.g., after rotating or editing server_id). Preserves instance_id and
+   * returns the item's resulting stack index.
+   */
+  size_t repositionItemIfTierChanged(size_t index);
   /**
    * Insert a non-ground item into `items_` without ever promoting it to
    * `ground_`. `isOnBottom()` items are sorted ascending by `alwaysOnTopOrder`
@@ -219,10 +228,23 @@ public:
   }
   void setSpawnBrushId(Core::BrushId brushId);
 
+  Core::BrushId getNpcSpawnBrushId() const {
+    return extra_ ? extra_->npc_spawn_brush_id : Core::InvalidBrushId;
+  }
+  void setNpcSpawnBrushId(Core::BrushId brushId);
+
   Core::BrushId getCreatureBrushId() const {
-    return extra_ ? extra_->creature_brush_id : Core::InvalidBrushId;
+    if (!extra_) return Core::InvalidBrushId;
+    if (extra_->monster) return extra_->creature_brush_id;
+    if (extra_->npc) return extra_->npc_brush_id;
+    return extra_->creature_brush_id;
+  }
+  Core::BrushId getCreatureBrushId(bool is_npc) const {
+    if (!extra_) return Core::InvalidBrushId;
+    return is_npc ? extra_->npc_brush_id : extra_->creature_brush_id;
   }
   void setCreatureBrushId(Core::BrushId brushId);
+  void setCreatureBrushId(bool is_npc, Core::BrushId brushId);
 
   Core::BrushId getHouseBrushId() const {
     return extra_ ? extra_->house_brush_id : Core::InvalidBrushId;
@@ -259,14 +281,91 @@ public:
   Spawn *getSpawn() { return extra_ ? extra_->spawn.get() : nullptr; }
   bool hasSpawn() const { return extra_ && extra_->spawn != nullptr; }
 
-  // Creature on this tile (per-tile storage like RME)
-  const Creature *getCreature() const {
-    return extra_ ? extra_->creature.get() : nullptr;
+  // Creatures on this tile: independent Monster and NPC slots so split-spawn
+  // maps (Canary/Crystal) can co-locate a Monster and an NPC on the same tile
+  // without data loss. Primary accessors (getCreature/hasCreature/setCreature)
+  // remain backward-compatible and route by Creature::is_npc.
+  [[nodiscard]] const Creature *getMonster() const noexcept {
+    return extra_ ? extra_->monster.get() : nullptr;
   }
-  Creature *getCreature() { return extra_ ? extra_->creature.get() : nullptr; }
+  [[nodiscard]] Creature *getMonster() noexcept {
+    return extra_ ? extra_->monster.get() : nullptr;
+  }
+  [[nodiscard]] const Creature *getNpc() const noexcept {
+    return extra_ ? extra_->npc.get() : nullptr;
+  }
+  [[nodiscard]] Creature *getNpc() noexcept {
+    return extra_ ? extra_->npc.get() : nullptr;
+  }
+  [[nodiscard]] bool hasMonster() const noexcept {
+    return extra_ && extra_->monster != nullptr;
+  }
+  [[nodiscard]] bool hasNpc() const noexcept {
+    return extra_ && extra_->npc != nullptr;
+  }
+  [[nodiscard]] uint8_t getCreatureCount() const noexcept {
+    return static_cast<uint8_t>((hasMonster() ? 1u : 0u) +
+                                (hasNpc() ? 1u : 0u));
+  }
+  [[nodiscard]] const Creature *getCreatureByKind(bool is_npc) const noexcept {
+    return is_npc ? getNpc() : getMonster();
+  }
+  [[nodiscard]] Creature *getCreatureByKind(bool is_npc) noexcept {
+    return is_npc ? getNpc() : getMonster();
+  }
+  [[nodiscard]] const Creature *
+  findCreatureByInstanceId(uint64_t instance_id) const noexcept {
+    if (instance_id == 0u || !extra_) return nullptr;
+    if (extra_->monster && extra_->monster->getInstanceId() == instance_id) {
+      return extra_->monster.get();
+    }
+    if (extra_->npc && extra_->npc->getInstanceId() == instance_id) {
+      return extra_->npc.get();
+    }
+    return nullptr;
+  }
+  [[nodiscard]] Creature *
+  findCreatureByInstanceId(uint64_t instance_id) noexcept {
+    if (instance_id == 0u || !extra_) return nullptr;
+    if (extra_->monster && extra_->monster->getInstanceId() == instance_id) {
+      return extra_->monster.get();
+    }
+    if (extra_->npc && extra_->npc->getInstanceId() == instance_id) {
+      return extra_->npc.get();
+    }
+    return nullptr;
+  }
+
+  template <typename Fn> void forEachCreature(Fn &&fn) const {
+    if (!extra_) return;
+    if (extra_->monster) fn(*extra_->monster);
+    if (extra_->npc) fn(*extra_->npc);
+  }
+  template <typename Fn> void forEachCreatureMutable(Fn &&fn) {
+    if (!extra_) return;
+    if (extra_->monster) fn(*extra_->monster);
+    if (extra_->npc) fn(*extra_->npc);
+  }
+
+  void setMonster(std::unique_ptr<Creature> monster);
+  void setNpc(std::unique_ptr<Creature> npc);
+  std::unique_ptr<Creature> removeMonster();
+  std::unique_ptr<Creature> removeNpc();
+  std::unique_ptr<Creature> removeCreatureByKind(bool is_npc);
+  std::unique_ptr<Creature> removeCreatureByInstanceId(uint64_t instance_id);
+  void clearCreatures();
+
+  const Creature *getCreature() const {
+    if (!extra_) return nullptr;
+    return extra_->monster ? extra_->monster.get() : extra_->npc.get();
+  }
+  Creature *getCreature() {
+    if (!extra_) return nullptr;
+    return extra_->monster ? extra_->monster.get() : extra_->npc.get();
+  }
   void setCreature(std::unique_ptr<Creature> creature);
   std::unique_ptr<Creature> removeCreature();
-  bool hasCreature() const { return extra_ && extra_->creature != nullptr; }
+  bool hasCreature() const { return hasMonster() || hasNpc(); }
 
   // Clone & comparison
   std::unique_ptr<Tile> clone() const;

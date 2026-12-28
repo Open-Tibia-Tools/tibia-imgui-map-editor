@@ -16,9 +16,6 @@
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/MapPropertyService.h"
-#include "Services/Properties/PropertyApplier.h"
-#include "Services/Properties/PropertyCapabilityResolver.h"
-#include "Services/Properties/PropertyPlanner.h"
 #include "Tests/PropertiesServiceTestFixture.h"
 
 #include <cstdint>
@@ -82,159 +79,6 @@ public:
     return ProbeConfidence::None;
   }
 };
-
-inline void testPropertyApplierErasesShadowedGenericOverflow(
-    const PropertyServiceCatalog &cat) {
-  ChunkedMap map;
-  map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
-  MapFormatProfile canary_prof{
-      .server_family = ServerFamily::Canary,
-      .otbm_version = OtbmVersion::V5,
-      .use_attribute_map = true,
-      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
-      .fluid_mapping = FluidMapping::Canary,
-  };
-  map.setFormatProfile(canary_prof);
-
-  ClientDataService cd;
-  cd.getMutableItemDefinitionStore().setItems(cat.store.getItemTypes());
-  MockDocumentSession doc(map, &cd);
-
-  const Position pos{12, 12, 7};
-  Tile *tile = map.getOrCreateTile(pos);
-  tile->setGround(cat.makeItem(100));
-
-  // Simulate AttributeMap (128) overflow values preserved in generic_attributes
-  // alongside narrow truncated typed fields on a weapon (tier-eligible).
-  auto sword = cat.makeItem(700);
-  sword->setActionId(static_cast<uint16_t>(70000)); // 4464
-  sword->setUniqueId(static_cast<uint16_t>(70001)); // 4465
-  sword->setTier(static_cast<uint8_t>(300));        // 44
-  sword->setGenericAttribute("aid", int64_t{70000});
-  sword->setGenericAttribute("uid", int64_t{70001});
-  sword->setGenericAttribute("tier", int64_t{300});
-  sword->setGenericAttribute("charges", int64_t{70002});
-  sword->setGenericAttribute("custom_tag", std::string("keep-me"));
-  tile->addItem(std::move(sword));
-
-  const Item *live = tile->getItem(0);
-  const PropertyTarget tgt{PropertyTargetKind::Item, pos, live->getInstanceId(), {}};
-  const auto caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *live, tile, &cat.store, map);
-  require(caps.supports_tier, "Canary AttributeMap sword must support tier");
-
-  // Edit typed fields -> must erase shadowed generic "aid"/"uid"/"charges"/"tier"
-  const auto plan = PropertyPlanner::planItemEdit(
-      map, tgt, caps,
-      {.action_id = 0, .unique_id = 1500, .tier = 3});
-  require(plan.has_changes &&
-              PropertyApplier::applyItemEdit(doc, doc, plan).applied,
-          "Typed edit on overflowed AttributeMap item must apply cleanly");
-
-  require(live->getActionId() == 0u && live->getUniqueId() == 1500u &&
-              live->getTier() == 3u &&
-              !live->hasGenericAttribute("aid") &&
-              !live->hasGenericAttribute("uid") &&
-              !live->hasGenericAttribute("charges") &&
-              !live->hasGenericAttribute("tier") &&
-              live->hasGenericAttribute("custom_tag"),
-          "PropertyApplier must erase shadowed generic aid/uid/charges/tier while keeping custom_tag");
-
-  // Undo restores original overflowed generic attributes; Redo clears them again
-  require(!doc.undo().empty() &&
-              tile->getItem(0)->hasGenericAttribute("aid") &&
-              tile->getItem(0)->hasGenericAttribute("uid") &&
-              tile->getItem(0)->hasGenericAttribute("tier") &&
-              tile->getItem(0)->hasGenericAttribute("charges"),
-          "Undo must restore shadowed generic overflow attributes");
-  require(!doc.redo().empty() &&
-              !tile->getItem(0)->hasGenericAttribute("aid") &&
-              !tile->getItem(0)->hasGenericAttribute("uid") &&
-              !tile->getItem(0)->hasGenericAttribute("tier") &&
-              !tile->getItem(0)->hasGenericAttribute("charges") &&
-              tile->getItem(0)->getUniqueId() == 1500u &&
-              tile->getItem(0)->getTier() == 3u,
-          "Redo must reapply typed edit and keep shadowed generic keys erased");
-
-  // Editing an unrelated field (text) on an item carrying overflowed aid=70000
-  // (narrowed action_id=4464) & uid=70001 (unique_id=4465) MUST preserve the
-  // untouched overflowed generic attributes, while explicitly changing action_id
-  // erases ONLY "aid" (and Undo restores 70000).
-  const Position book_pos{13, 12, 7};
-  Tile *book_tile = map.getOrCreateTile(book_pos);
-  book_tile->setGround(cat.makeItem(100));
-  auto book = cat.makeItem(400);
-  book->setActionId(static_cast<uint16_t>(70000)); // 4464
-  book->setUniqueId(static_cast<uint16_t>(70001)); // 4465
-  book->setGenericAttribute("aid", int64_t{70000});
-  book->setGenericAttribute("uid", int64_t{70001});
-  book->setGenericAttribute("custom_tag", std::string("keep-book"));
-  book_tile->addItem(std::move(book));
-
-  const Item *live_book = book_tile->getItem(0);
-  const PropertyTarget book_tgt{
-      PropertyTargetKind::Item, book_pos, live_book->getInstanceId(), {}};
-  const auto book_caps = PropertyCapabilityResolver::resolveItemCapabilities(
-      *live_book, book_tile, &cat.store, map);
-  require(book_caps.shows_text_section, "Book item must expose text section");
-
-  auto getGenericInt = [](const Item &it, std::string_view k) -> int64_t {
-    const auto *attr = it.getGenericAttribute(k);
-    if (!attr) return -1;
-    const auto *iv = std::get_if<int64_t>(attr);
-    return iv ? *iv : -1;
-  };
-
-  // Unchanged read-back must be a true no-op and preserve overflowed aid/uid.
-  const auto book_noop = PropertyPlanner::planItemEdit(
-      map, book_tgt, book_caps, PropertyPlanner::readItemProperties(*live_book));
-  require(!book_noop.has_changes,
-          "Unmodified edit on overflowed AttributeMap item must be a no-op");
-
-  // Edit ONLY text -> must preserve overflowed generic "aid"=70000 & "uid"=70001.
-  auto text_only_edit = PropertyPlanner::readItemProperties(*live_book);
-  text_only_edit.text = "Note";
-  const auto text_plan =
-      PropertyPlanner::planItemEdit(map, book_tgt, book_caps, text_only_edit);
-  require(text_plan.has_changes &&
-              PropertyApplier::applyItemEdit(doc, doc, text_plan).applied,
-          "Text-only edit on overflowed item must apply cleanly");
-  live_book = book_tile->getItem(0);
-  require(live_book->getText() == "Note" && live_book->getActionId() == 4464u &&
-              live_book->getUniqueId() == 4465u &&
-              getGenericInt(*live_book, "aid") == 70000 &&
-              getGenericInt(*live_book, "uid") == 70001 &&
-              live_book->hasGenericAttribute("custom_tag"),
-          "Editing unrelated text must preserve overflowed generic aid=70000 and uid=70001");
-
-  // Explicitly change action_id -> 0: erases "aid" only, keeps "uid"=70001.
-  auto clear_aid_edit = PropertyPlanner::readItemProperties(*live_book);
-  clear_aid_edit.action_id = 0;
-  const auto clear_aid_plan =
-      PropertyPlanner::planItemEdit(map, book_tgt, book_caps, clear_aid_edit);
-  require(clear_aid_plan.has_changes &&
-              PropertyApplier::applyItemEdit(doc, doc, clear_aid_plan).applied,
-          "Explicit action_id=0 edit must apply cleanly");
-  live_book = book_tile->getItem(0);
-  require(live_book->getActionId() == 0u &&
-              !live_book->hasGenericAttribute("aid") &&
-              getGenericInt(*live_book, "uid") == 70001 &&
-              live_book->getText() == "Note",
-          "Explicit action_id edit must erase generic aid while preserving untouched uid=70001");
-
-  // Undo restores action_id=4464 and generic aid=70000; Redo clears aid again.
-  require(!doc.undo().empty() &&
-              book_tile->getItem(0)->getActionId() == 4464u &&
-              getGenericInt(*book_tile->getItem(0), "aid") == 70000 &&
-              getGenericInt(*book_tile->getItem(0), "uid") == 70001 &&
-              book_tile->getItem(0)->getText() == "Note",
-          "Undo of action_id edit must restore overflowed generic aid=70000");
-  require(!doc.redo().empty() &&
-              book_tile->getItem(0)->getActionId() == 0u &&
-              !book_tile->getItem(0)->hasGenericAttribute("aid") &&
-              getGenericInt(*book_tile->getItem(0), "uid") == 70001,
-          "Redo of action_id edit must re-erase generic aid while preserving uid=70001");
-}
 
 inline void testMapPropertyServiceAtomicFluidRemapAndZoneFactory() {
   ItemDefinitionStore store;
@@ -369,15 +213,13 @@ inline void testMapPropertyService() {
   MockDocumentSession fmt_doc(fmt_map);
   Tile *attr_tile = fmt_map.getOrCreateTile({4, 4, 7});
   auto attr_item = std::make_unique<Item>(2376);
-  attr_item->setGenericAttribute("custom_tag", std::string("keep-me"));
   attr_item->addOpaqueAttribute(OpaqueTileAttribute{0x66u, {1u, 2u, 3u}});
   attr_tile->addItemDirect(std::move(attr_item));
 
   MapPropertyEdit fmt_edit = MapPropertyService::readMapProperties(fmt_map);
   fmt_edit.server_family = ServerFamily::Canary;
-  fmt_edit.otbm_version = OtbmVersion::V6;
+  fmt_edit.otbm_version = OtbmVersion::V5;
   fmt_edit.compress_gzip = true;
-  fmt_edit.use_attribute_map = true;
   fmt_edit.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
   fmt_edit.zone_system_id = std::string(ZoneSystems::kCanary);
   fmt_edit.fluid_mapping = FluidMapping::Canary;
@@ -392,34 +234,30 @@ inline void testMapPropertyService() {
   const auto meta = MapPropertyService::readMapMetadata(fmt_map);
   const auto reread = MapPropertyService::readMapProperties(fmt_map);
   require(fmt_map.isCompressed() && meta.server_family == ServerFamily::Canary &&
-              meta.otbm_version == OtbmVersion::V6 && meta.compress_gzip &&
-              meta.use_attribute_map && meta.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
+              meta.otbm_version == OtbmVersion::V5 && meta.compress_gzip &&
+              meta.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
               meta.spawn_codec_id == SpawnCodecs::kCanarySplit &&
               meta.zone_system_id == ZoneSystems::kCanary &&
               meta.fluid_mapping == FluidMapping::Canary &&
               meta.items_major == 4u && meta.items_minor == 4u &&
-              reread.compress_gzip && reread.use_attribute_map &&
+              reread.compress_gzip &&
               reread.server_family == ServerFamily::Canary,
           "readMapMetadata/readMapProperties must expose all 3-axis format fields");
 
   MapPropertyEdit toggle_back = reread;
   toggle_back.server_family = ServerFamily::Tfs;
-  toggle_back.use_attribute_map = false;
   require(MapPropertyService::applyMapProperties(
               fmt_doc, fmt_doc, MapPropertyService::planMapProperties(fmt_map, toggle_back)) &&
-              attr_tile->getItem(0)->hasGenericAttribute("custom_tag") &&
               attr_tile->getItem(0)->hasOpaqueAttributes(),
-          "format edits must never wipe generic_attributes or opaque_attributes in memory");
+          "format edits must never wipe opaque_attributes in memory");
 
   require(!fmt_doc.undo().empty() &&
               fmt_map.getFormatProfile().server_family == ServerFamily::Canary &&
-              fmt_map.getFormatProfile().use_attribute_map &&
               !fmt_doc.undo().empty() && !fmt_map.isCompressed() &&
               fmt_map.getFormatProfile().server_family == ServerFamily::Tfs &&
-              !fmt_map.getFormatProfile().use_attribute_map &&
               !fmt_doc.redo().empty() && fmt_map.isCompressed() &&
               fmt_map.getFormatProfile().server_family == ServerFamily::Canary &&
-              fmt_map.getFormatProfile().otbm_version == OtbmVersion::V6 &&
+              fmt_map.getFormatProfile().otbm_version == OtbmVersion::V5 &&
               fmt_map.getVersion().items_major_version == 4u,
           "3-axis MapPropertyService changes must round-trip Undo/Redo atomically");
 
@@ -433,9 +271,8 @@ inline void testMapPropertyService() {
           "SEC map rejected cleanly");
 }
 
-inline void runAll(const PropertyServiceCatalog &catalog) {
+inline void runAll(const PropertyServiceCatalog & /*catalog*/) {
   testMapPropertyService();
-  testPropertyApplierErasesShadowedGenericOverflow(catalog);
   testMapPropertyServiceAtomicFluidRemapAndZoneFactory();
 }
 

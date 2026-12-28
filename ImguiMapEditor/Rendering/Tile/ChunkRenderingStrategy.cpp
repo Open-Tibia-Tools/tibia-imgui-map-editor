@@ -199,8 +199,7 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
       (static_cast<uint64_t>(parity_flags.default_podium_direction & 0x3u) << 2) |
       (static_cast<uint64_t>(parity_flags.disallow_deprecated_items ? 1u : 0u) << 4) |
       (static_cast<uint64_t>(parity_flags.skip_zero_client_id ? 1u : 0u) << 5) |
-      (static_cast<uint64_t>(parity_flags.remap_tantugly_podium_ex ? 1u : 0u) << 6) |
-      (static_cast<uint64_t>(static_cast<uint8_t>(parity_flags.stack_quirks) & 0x1Fu) << 7) |
+      (static_cast<uint64_t>(static_cast<uint8_t>(parity_flags.stack_quirks) & 0x1Fu) << 6) |
       (static_cast<uint64_t>(clamped_visible_things) << 12);
   key |= (parity_bits << 16);
   key |= ((catalog_epoch & 0xFFFFFFFFULL) << 32);

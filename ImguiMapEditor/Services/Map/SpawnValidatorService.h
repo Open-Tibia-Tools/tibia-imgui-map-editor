@@ -28,11 +28,13 @@ enum class SpawnIssueType : uint8_t {
   BlockedTile,
   MissingTile,
   EmptyTile,
-  UnwalkableZone
+  UnwalkableZone,
+  InvalidWeight
 };
 
 struct SpawnValidationSettings {
   bool check_invalid_spawntime = true;
+  bool check_invalid_weight = true;
   bool check_unknown_creature = true;
   bool check_blocked_tiles = true;
   bool check_missing_or_empty_tiles = true;
