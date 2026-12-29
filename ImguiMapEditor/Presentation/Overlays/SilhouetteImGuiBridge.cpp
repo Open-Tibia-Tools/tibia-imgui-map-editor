@@ -66,7 +66,7 @@ bool SilhouetteMaskUploadTracker::syncAndUpload(
     Rendering::SilhouetteMaskTexture &mask_texture,
     const Services::Selection::UnifiedMaskData &mask,
     Rendering::GpuFrameContext *frame_ctx) {
-  if (!mask.isValid() || frame_ctx == nullptr) {
+  if (!mask.isValid()) {
     return false;
   }
   if (needsUpload(mask, mask_texture.hasMask())) {
@@ -78,6 +78,9 @@ bool SilhouetteMaskUploadTracker::syncAndUpload(
     last_w = mask.width;
     last_h = mask.height;
     last_ptr = mask.packed_r8.data();
+  }
+  if (frame_ctx == nullptr) {
+    return false;
   }
   return mask_texture.uploadMask(*frame_ctx, mask.width, mask.height,
                                  mask.packed_r8.data(), upload_seq);
