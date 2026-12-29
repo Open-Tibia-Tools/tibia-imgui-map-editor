@@ -1,5 +1,3 @@
-#include "Tests/SdlGlTestGuard.h"
-
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
@@ -10,16 +8,27 @@
 #include "IO/ZonesXmlReader.h"
 #include "PerformanceBenchmarkExtra.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/TileInstance.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuHandles.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Resources/AtlasManager.h"
+#include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/ChunkSpriteCache.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Utils/PathUtf8.h"
 
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
@@ -32,8 +41,11 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <numeric>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -56,6 +68,13 @@ using namespace MapEditor;
 
 double elapsedMs(Clock::time_point t0, Clock::time_point t1) {
   return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+std::string normalizeDriverArg(std::string_view arg) {
+  if (arg.empty() || arg == "auto") return {};
+  if (arg == "d3d12" || arg == "direct3d12") return "direct3d12";
+  if (arg == "vulkan") return "vulkan";
+  return std::string(arg);
 }
 
 std::pair<double, double> getWorkingSetMB() {
@@ -101,9 +120,93 @@ void printStats(const BenchScenarioResult &st) {
             << " draws=" << std::setprecision(1) << st.avg_draws << "\n";
 }
 
-struct GlContextGuard {
-  TestSupport::SdlGlTestGuard guard;
-  GlContextGuard() : guard("PerfBench", 64, 64) {}
+struct GpuBenchContext {
+  Rendering::GpuDevice device;
+  Rendering::GpuPipelineCache pipelines;
+  Rendering::GpuStagingRing staging;
+  std::string driver_name;
+  bool video_initialized_ = false, log_hook_installed_ = false;
+  SDL_LogOutputFunction prev_log_fn_ = nullptr;
+  void *prev_log_userdata_ = nullptr;
+  SDL_LogPriority prev_gpu_priority_ = SDL_LOG_PRIORITY_INFO;
+  mutable std::mutex log_mutex_;
+  std::vector<std::string> validation_messages_;
+
+  GpuBenchContext(bool debug_gpu, std::string driver_arg, const fs::path &shader_dir) {
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+      throw std::runtime_error(std::string("SDL_InitSubSystem(VIDEO) failed: ") + SDL_GetError());
+    video_initialized_ = true;
+    SDL_GetLogOutputFunction(&prev_log_fn_, &prev_log_userdata_);
+    prev_gpu_priority_ = SDL_GetLogPriority(SDL_LOG_CATEGORY_GPU);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_INFO);
+    SDL_SetLogOutputFunction(&GpuBenchContext::logHook, this);
+    log_hook_installed_ = true;
+    const Rendering::GpuDevice::Options opts{
+        .debug_mode = debug_gpu, .driver_name = std::move(driver_arg), .prefer_low_power = false};
+    if (!device.initialize(opts)) { shutdown(); throw std::runtime_error(std::string("GpuDevice::initialize failed: ") + SDL_GetError()); }
+    if (!pipelines.initialize(device.handle(), shader_dir)) { shutdown(); throw std::runtime_error("GpuPipelineCache::initialize failed"); }
+    if (!staging.initialize(device.handle())) { shutdown(); throw std::runtime_error("GpuStagingRing::initialize failed"); }
+    driver_name = std::string(device.getDriverName());
+  }
+  ~GpuBenchContext() { shutdown(); }
+  GpuBenchContext(const GpuBenchContext &) = delete;
+  GpuBenchContext &operator=(const GpuBenchContext &) = delete;
+
+  void shutdown() noexcept {
+    if (device.isValid()) (void)device.waitForIdle();
+    staging.shutdown(); pipelines.shutdown(); device.shutdown();
+    if (log_hook_installed_) {
+      SDL_SetLogOutputFunction(prev_log_fn_, prev_log_userdata_);
+      SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, prev_gpu_priority_);
+      log_hook_installed_ = false;
+    }
+    if (video_initialized_) { SDL_QuitSubSystem(SDL_INIT_VIDEO); video_initialized_ = false; }
+  }
+
+  void renderMapFrameAndWait(Rendering::MapRenderer &renderer, const Domain::ChunkedMap &map,
+                             Rendering::RenderState &state, int vw, int vh,
+                             const Rendering::AnimationTicks &ticks) {
+    staging.reset();
+    if (!staging.mapBatch(true)) throw std::runtime_error("GpuStagingRing::mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device.handle());
+    if (!cmd) { staging.unmapAll(); throw std::runtime_error(std::string("SDL_AcquireGPUCommandBuffer failed: ") + SDL_GetError()); }
+    Rendering::GpuFrameContext frame_ctx;
+    frame_ctx.beginFrame(device.handle(), cmd, &staging);
+    renderer.render(frame_ctx, map, state, vw, vh, ticks);
+    frame_ctx.endFrame();
+    staging.unmapAll();
+    Rendering::GpuFence fence(device.handle(), SDL_SubmitGPUCommandBufferAndAcquireFence(cmd));
+    SDL_GPUFence *raw = fence.get();
+    if (!raw || !SDL_WaitForGPUFences(device.handle(), true, &raw, 1u))
+      throw std::runtime_error(std::string("SDL_WaitForGPUFences failed: ") + SDL_GetError());
+  }
+
+  void assertNoValidationErrors() const {
+    std::lock_guard<std::mutex> lock(log_mutex_);
+    if (validation_messages_.empty()) return;
+    std::string joined = "SDL_GPU validation errors (" + std::to_string(validation_messages_.size()) + "):\n";
+    for (const auto &msg : validation_messages_) joined += "  " + msg + "\n";
+    throw std::runtime_error(joined);
+  }
+
+private:
+  static void SDLCALL logHook(void *userdata, int category, SDL_LogPriority priority, const char *msg) {
+    if (auto *self = static_cast<GpuBenchContext *>(userdata)) self->onLog(category, priority, msg);
+  }
+  void onLog(int category, SDL_LogPriority priority, const char *msg) noexcept {
+    if (prev_log_fn_) prev_log_fn_(prev_log_userdata_, category, priority, msg);
+    if (category != SDL_LOG_CATEGORY_GPU || !msg) return;
+    const std::string_view sv(msg);
+    bool issue = (priority >= SDL_LOG_PRIORITY_ERROR);
+    if (!issue && priority == SDL_LOG_PRIORITY_WARN && sv.find("WinPixEventRuntime.dll") == std::string_view::npos) {
+      issue = sv.find("validation") != std::string_view::npos || sv.find("Validation") != std::string_view::npos ||
+              sv.find("D3D12") != std::string_view::npos || sv.find("VUID-") != std::string_view::npos ||
+              sv.find("ERROR") != std::string_view::npos || sv.find("WARNING") != std::string_view::npos ||
+              sv.find("SDL_GPU") != std::string_view::npos || sv.find("GPU") != std::string_view::npos;
+    }
+    if (!issue) return;
+    try { std::lock_guard<std::mutex> lock(log_mutex_); validation_messages_.push_back(msg); } catch (...) {}
+  }
 };
 
 uint64_t hashBytes(const std::vector<uint8_t> &buf) {
@@ -115,15 +218,12 @@ uint64_t hashBytes(const std::vector<uint8_t> &buf) {
   return h;
 }
 
-void readTextureRgba(uint32_t tex_id, int w, int h, std::vector<uint8_t> &out) {
-  out.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  GLuint fbo = 0;
-  glGenFramebuffers(1, &fbo);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_id, 0);
-  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  glDeleteFramebuffers(1, &fbo);
+void readTextureRgba(Rendering::GpuDevice &device, SDL_GPUTexture *tex, int w, int h,
+                     std::vector<uint8_t> &out) {
+  if (!Rendering::GpuReadback::downloadTextureRgba(
+          device, tex, static_cast<uint32_t>(w), static_cast<uint32_t>(h), out)) {
+    throw std::runtime_error("GpuReadback::downloadTextureRgba failed");
+  }
 }
 
 void compareOrSaveGolden(const fs::path &path, const std::string &label,
@@ -161,18 +261,17 @@ void compareOrSaveGolden(const fs::path &path, const std::string &label,
             << max_delta << "\n";
 }
 
-void drainAsyncSprites(Services::SpriteManager &sm, Rendering::MapRenderer &renderer,
-                       const Domain::ChunkedMap &map, Rendering::RenderState &state,
-                       int vw, int vh, const Rendering::AnimationTicks &ticks) {
+void drainAsyncSprites(GpuBenchContext &gpu, Services::SpriteManager &sm,
+                       Rendering::MapRenderer &renderer, const Domain::ChunkedMap &map,
+                       Rendering::RenderState &state, int vw, int vh,
+                       const Rendering::AnimationTicks &ticks) {
   for (int iter = 0; iter < 500; ++iter) {
-    renderer.render(map, state, vw, vh, ticks);
-    glFinish();
+    gpu.renderMapFrameAndWait(renderer, map, state, vw, vh, ticks);
     const size_t uploaded = sm.processAsyncLoads();
     if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  renderer.render(map, state, vw, vh, ticks);
-  glFinish();
+  gpu.renderMapFrameAndWait(renderer, map, state, vw, vh, ticks);
 }
 
 Domain::Position findDenseHotspot(const Domain::ChunkedMap &map) {
@@ -224,21 +323,26 @@ fs::path resolveDefaultDataDir() {
 } // namespace
 
 int main(int argc, char **argv) {
+  try {
   spdlog::set_level(spdlog::level::warn);
   fs::path test_dir = resolveDefaultDataDir();
   bool save_golden = false, save_light_golden = false;
   fs::path golden_dir = fs::current_path() / "golden_ref";
   fs::path json_out_path;
-  std::string backend = "gl";
+  std::string backend = "sdl_gpu";
+  std::string driver_arg;
+  bool debug_gpu = false;
 
   for (int i = 1; i < argc; ++i) {
-    std::string arg = argv[i];
+    const std::string arg = argv[i];
     if (arg == "--save-golden") save_golden = true;
     else if (arg == "--save-light-golden") save_light_golden = true;
     else if (arg == "--dir" && i + 1 < argc) test_dir = Utils::toUtf8Path(argv[++i]);
     else if (arg == "--golden-dir" && i + 1 < argc) golden_dir = Utils::toUtf8Path(argv[++i]);
     else if (arg == "--json-out" && i + 1 < argc) json_out_path = Utils::toUtf8Path(argv[++i]);
     else if (arg == "--backend" && i + 1 < argc) backend = argv[++i];
+    else if (arg == "--driver" && i + 1 < argc) driver_arg = argv[++i];
+    else if (arg == "--debug-gpu" && i + 1 < argc) debug_gpu = (std::stoi(argv[++i]) != 0);
   }
 
   std::error_code ec;
@@ -248,14 +352,10 @@ int main(int argc, char **argv) {
   }
   fs::create_directories(golden_dir, ec);
 
-  GlContextGuard gl_guard;
-  const char *gl_vendor = reinterpret_cast<const char *>(glGetString(GL_VENDOR));
-  const char *gl_renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
-  const char *gl_version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+  GpuBenchContext gpu(debug_gpu, normalizeDriverArg(driver_arg), shader_dir);
   std::cout << "=== Tibia ImGui Map Editor Performance Benchmark (" << backend << ") ===\n";
-  std::cout << "OpenGL: " << (gl_version ? gl_version : "unknown")
-            << " | Vendor: " << (gl_vendor ? gl_vendor : "unknown")
-            << " | Renderer: " << (gl_renderer ? gl_renderer : "unknown") << "\n";
+  std::cout << "SDL_GPU driver: " << gpu.driver_name << " | Debug: " << (debug_gpu ? 1 : 0) << "\n";
   auto [ws0, pk0] = getWorkingSetMB();
   std::cout << "Dataset: " << Utils::fromUtf8Path(test_dir) << " | Initial WS: " << std::fixed
             << std::setprecision(1) << ws0 << " MB\n\n";
@@ -362,8 +462,9 @@ int main(int argc, char **argv) {
               << " ms (" << get_chunks_us << " us/query, avg " << (total_chunks / N) << " chunks)\n";
   }
 
-  // 4. Async Sprite Decode + PBO + LUT Benchmark
+  // 4. Async Sprite Decode + Staging + LUT Benchmark
   Services::SpriteManager sprite_manager(client_data.getSpriteSource(), true);
+  sprite_manager.setGpuDevice(&gpu.device);
   sprite_manager.initializeAsync(Config::Performance::SPRITE_LOADER_THREADS);
   std::vector<uint32_t> region_sprites;
   {
@@ -397,11 +498,11 @@ int main(int argc, char **argv) {
       std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
     uploaded += sprite_manager.processAsyncLoads();
-    glFinish();
+    (void)gpu.device.waitForIdle();
     t1 = Clock::now();
     double ms = elapsedMs(t0, t1);
     async_sprites_per_s = uploaded / (ms / 1000.0);
-    std::cout << "[4] Async Sprite Decode+PBO+LUT (" << region_sprites.size() << " sprites, " << hi
+    std::cout << "[4] Async Sprite Decode+Staging+LUT (" << region_sprites.size() << " sprites, " << hi
               << " ID>=100k): " << std::setprecision(2) << ms << " ms (" << std::setprecision(0)
               << async_sprites_per_s << " sprites/s)\n";
   }
@@ -420,12 +521,11 @@ int main(int argc, char **argv) {
               << " ms (" << atlas_get_region_ns << " ns/op) sink=" << (sink & 1) << "\n\n";
   }
 
-  // 5. Headless OpenGL Map Rendering Benchmarks (1920x1080)
+  // 5. Headless SDL_GPU Map Rendering Benchmarks (1920x1080)
   constexpr int VW = 1920, VH = 1080;
-  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
   Rendering::MapRenderer renderer(&client_data, &sprite_manager);
   renderer.setShaderDirectory(shader_dir);
-  if (!renderer.initialize()) return 1;
+  if (!renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) return 1;
   Services::ViewSettings settings;
   settings.show_all_floors = true; settings.show_shade = true;
   settings.show_creatures = true; settings.show_spawns = true;
@@ -446,7 +546,7 @@ int main(int argc, char **argv) {
 
   for (int fl : {7, 5, 8, 10}) {
     setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 0.10f, fl);
-    drainAsyncSprites(sprite_manager, renderer, map, state, VW, VH, ticks);
+    drainAsyncSprites(gpu, sprite_manager, renderer, map, state, VW, VH, ticks);
   }
   auto [ws3, pk3] = getWorkingSetMB();
   std::cout << "Atlas sprites: " << sprite_manager.getAtlasSpriteCount() << " | Layers: "
@@ -456,19 +556,17 @@ int main(int argc, char **argv) {
   std::vector<uint8_t> rgba;
   for (int fl : {7, 5, 8}) {
     setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 1.0f, fl);
-    renderer.render(map, state, VW, VH, ticks);
-    glFinish();
-    readTextureRgba(renderer.getTextureId(), VW, VH, rgba);
+    gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
+    readTextureRgba(gpu.device, renderer.getTexture(), VW, VH, rgba);
     compareOrSaveGolden(golden_dir / ("golden_100_f" + std::to_string(fl) + ".rgba"),
                         "100% floor=" + std::to_string(fl), rgba, save_golden);
   }
   setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 0.10f, 7);
-  renderer.render(map, state, VW, VH, ticks);
-  glFinish();
-  readTextureRgba(renderer.getTextureId(), VW, VH, rgba);
+  gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
+  readTextureRgba(gpu.device, renderer.getTexture(), VW, VH, rgba);
   compareOrSaveGolden(golden_dir / "golden_10_f7.rgba", "10% floor=7", rgba, save_golden);
 
-  std::cout << "\n--- Rendering Scenarios (1920x1080, glFinish per frame) ---\n";
+  std::cout << "\n--- Rendering Scenarios (1920x1080, SDL_GPU fence wait per frame) ---\n";
   std::vector<BenchScenarioResult> scenarios;
   auto runLoop = [&](const std::string &id, const std::string &name, int count, auto stepFn) {
     std::vector<double> times;
@@ -478,8 +576,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < count; ++i) {
       stepFn(i);
       auto s0 = Clock::now();
-      renderer.render(map, state, VW, VH, ticks);
-      glFinish();
+      gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
       times.push_back(elapsedMs(s0, Clock::now()));
       draws.push_back(renderer.getLastDrawCallCount());
     }
@@ -489,8 +586,7 @@ int main(int argc, char **argv) {
   };
 
   setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 1.0f, 7);
-  renderer.render(map, state, VW, VH, ticks);
-  glFinish();
+  gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
   runLoop("R1", "R1 Steady 100% zoom (f7, all floors)", 80, [&](int i) { ticks.global_ms = i * 16; });
 
   const std::vector<int> seq100 = {7, 6, 5, 4, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7};
@@ -507,8 +603,7 @@ int main(int argc, char **argv) {
   state.chunk_cache.clear();
   setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 0.10f, 7);
   t0 = Clock::now();
-  renderer.render(map, state, VW, VH, ticks);
-  glFinish();
+  gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
   const double r5a_ms = elapsedMs(t0, Clock::now());
   std::cout << std::left << std::setw(42) << "R5a Cold 10% zoom (1st frame build)"
             << " ms=" << std::fixed << std::setprecision(3) << r5a_ms
@@ -545,13 +640,26 @@ int main(int argc, char **argv) {
 
   const auto extra = runExtended10PercentBenchmarks(
       map, client_data, sprite_manager, renderer, state, settings, hotspot,
-      VW, VH, golden_dir, save_light_golden, gl_renderer);
+      VW, VH, golden_dir, save_light_golden, gpu.driver_name.c_str());
   scenarios.insert(scenarios.end(), extra.scenarios.begin(), extra.scenarios.end());
+
+  const uint64_t lut_bytes =
+      sprite_manager.getSpriteLUT().isValid()
+          ? static_cast<uint64_t>(Rendering::SpriteAtlasLUT::MAX_SPRITES) *
+                sizeof(Rendering::SpriteAtlasLUT::Entry)
+          : 0ull;
+  const uint64_t chunk_slab_bytes =
+      static_cast<uint64_t>(state.chunk_cache.getSlabCount()) *
+      Rendering::ChunkSpriteCache::SLAB_CAPACITY *
+      sizeof(Rendering::TileInstance);
 
   auto [wsf, pkf] = getWorkingSetMB();
   std::cout << "\nFinal WS: " << std::fixed << std::setprecision(1) << wsf
             << " MB | Peak WS: " << pkf << " MB | VRAM Local: "
-            << extra.memory.vram_local_mb << " MB\n";
+            << extra.memory.vram_local_mb << " MB | LUT: "
+            << (static_cast<double>(lut_bytes) / (1024.0 * 1024.0))
+            << " MB | Slabs: "
+            << (static_cast<double>(chunk_slab_bytes) / (1024.0 * 1024.0)) << " MB\n";
 
   if (!json_out_path.empty()) {
     if (json_out_path.has_parent_path()) {
@@ -559,25 +667,19 @@ int main(int argc, char **argv) {
     }
     nlohmann::json j;
     j["backend"] = backend;
+    j["driver"] = gpu.driver_name;
     j["adapter"] = extra.memory.adapter_name;
-    j["gl_vendor"] = gl_vendor ? gl_vendor : "";
-    j["gl_renderer"] = gl_renderer ? gl_renderer : "";
-    j["gl_version"] = gl_version ? gl_version : "";
+    j["debug_gpu"] = debug_gpu;
     j["dataset"] = Utils::fromUtf8Path(test_dir);
     j["viewport"] = {{"width", VW}, {"height", VH}};
     j["load"] = {
-        {"client_ms", client_ms},
-        {"otbm_ms", otbm_ms},
-        {"otbm_mb", otbm_mb},
-        {"sidecars_ms", sidecars_ms},
-        {"items", cd_res.item_count},
-        {"outfits", cd_res.outfit_count},
-        {"sprites", cd_res.sprite_count},
+        {"client_ms", client_ms}, {"otbm_ms", otbm_ms}, {"otbm_mb", otbm_mb},
+        {"sidecars_ms", sidecars_ms}, {"items", cd_res.item_count},
+        {"outfits", cd_res.outfit_count}, {"sprites", cd_res.sprite_count},
         {"tiles", otbm_res.tile_count},
     };
     j["microbenchmarks"] = {
-        {"item_lookup_ns", item_lookup_ns},
-        {"get_tile_ns", get_tile_ns},
+        {"item_lookup_ns", item_lookup_ns}, {"get_tile_ns", get_tile_ns},
         {"get_visible_chunks_us", get_chunks_us},
         {"async_sprites_per_s", async_sprites_per_s},
         {"atlas_get_region_ns", atlas_get_region_ns},
@@ -588,10 +690,8 @@ int main(int argc, char **argv) {
         {"zoom_10_f8_diff_pixels", extra.parity_10_f8_diff},
     };
     j["memory"] = {
-        {"adapter", extra.memory.adapter_name},
-        {"initial_ws_mb", ws0},
-        {"final_ws_mb", wsf},
-        {"peak_ws_mb", pkf},
+        {"adapter", extra.memory.adapter_name}, {"initial_ws_mb", ws0},
+        {"final_ws_mb", wsf}, {"peak_ws_mb", pkf},
         {"working_set_mb", extra.memory.working_set_mb},
         {"peak_working_set_mb", extra.memory.peak_working_set_mb},
         {"vram_local_mb", extra.memory.vram_local_mb},
@@ -601,20 +701,15 @@ int main(int argc, char **argv) {
         {"atlas_sprites", extra.memory.atlas_sprites},
         {"cached_chunks", extra.memory.cached_chunks},
         {"cached_instances", extra.memory.cached_instances},
+        {"lut_bytes", lut_bytes}, {"chunk_slab_bytes", chunk_slab_bytes},
     };
     nlohmann::json j_scenarios = nlohmann::json::object();
     for (const auto &s : scenarios) {
       j_scenarios[s.id] = {
-          {"name", s.name},
-          {"avg_ms", s.avg_ms},
-          {"p95_ms", s.p95_ms},
-          {"max_ms", s.max_ms},
-          {"fps", s.fps},
-          {"avg_draws", s.avg_draws},
-          {"total_ms", s.total_ms},
-          {"frames_over_33ms", s.frames_over_33ms},
-          {"atlas_layers", s.atlas_layers},
-          {"atlas_sprites", s.atlas_sprites},
+          {"name", s.name}, {"avg_ms", s.avg_ms}, {"p95_ms", s.p95_ms},
+          {"max_ms", s.max_ms}, {"fps", s.fps}, {"avg_draws", s.avg_draws},
+          {"total_ms", s.total_ms}, {"frames_over_33ms", s.frames_over_33ms},
+          {"atlas_layers", s.atlas_layers}, {"atlas_sprites", s.atlas_sprites},
       };
     }
     j["scenarios"] = std::move(j_scenarios);
@@ -627,5 +722,15 @@ int main(int argc, char **argv) {
     std::cout << "Wrote JSON report: " << Utils::fromUtf8Path(json_out_path) << "\n";
   }
 
+  state.releaseGpuResources();
+  renderer.releaseGpuResources();
+  sprite_manager.shutdownGpu();
+  if (debug_gpu) {
+    gpu.assertNoValidationErrors();
+  }
   return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "PerformanceBenchmark FAILED: " << e.what() << "\n";
+    return 1;
+  }
 }
