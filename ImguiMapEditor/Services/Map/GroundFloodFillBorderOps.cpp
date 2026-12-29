@@ -7,6 +7,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -119,7 +120,7 @@ std::vector<Domain::Position> collectBorderOnlyFillPositions(
     const GroundPatchMatcher &matcher, int32_t maxRadius, bool constrainToRoom,
     size_t maxTiles, bool &cappedOut) {
   std::vector<Domain::Position> positions;
-  std::unordered_set<Domain::Position, Fill::FillPosHash> visited;
+  std::unordered_set<Domain::Position> visited;
   std::queue<Domain::Position> queue;
 
   visited.insert(seed.seedPos);

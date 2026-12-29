@@ -4,6 +4,7 @@
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
+#include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
@@ -173,7 +174,7 @@ WallComponentResult collectConnectedWallComponent(
   }
   plan.componentPositions = std::move(componentPositions);
 
-  std::unordered_set<Domain::Position, Fill::FillPosHash> componentSet(
+  std::unordered_set<Domain::Position> componentSet(
       plan.componentPositions.begin(), plan.componentPositions.end());
 
   // Clone a 2-tile Chebyshev halo so border rebuilds see true outer neighbors.

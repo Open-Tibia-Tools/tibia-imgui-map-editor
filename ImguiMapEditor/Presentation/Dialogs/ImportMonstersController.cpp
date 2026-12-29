@@ -18,6 +18,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/Position.h"
 #include "Domain/Selection/SelectionFilter.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
@@ -36,13 +37,7 @@ namespace {
 using MergeMode = UI::ImportMonstersDialog::MergeMode;
 using ImportResult = ImportMonstersController::ImportResult;
 
-struct PositionHash {
-  size_t operator()(const Domain::Position &pos) const noexcept {
-    return std::hash<uint64_t>{}(pos.pack());
-  }
-};
-
-using PositionSet = std::unordered_set<Domain::Position, PositionHash>;
+using PositionSet = std::unordered_set<Domain::Position>;
 
 struct ImportApplyState {
   Domain::ChunkedMap &map;

@@ -6,6 +6,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -125,7 +126,7 @@ std::optional<Domain::Position> findReachableGroundAnchorForBorder(
     return startPos;
   }
 
-  std::unordered_set<Domain::Position, Fill::FillPosHash> visited;
+  std::unordered_set<Domain::Position> visited;
   std::queue<Domain::Position> queue;
   visited.insert(startPos);
   queue.push(startPos);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/FluidColorMap.h"
@@ -92,27 +93,6 @@ public:
       bool catalog_available) noexcept;
 
 private:
-  struct ChunkKey {
-    int32_t cx = 0;
-    int32_t cy = 0;
-    int16_t floor = 0;
-    bool operator==(const ChunkKey &) const noexcept = default;
-  };
-
-  struct ChunkKeyHash {
-    size_t operator()(const ChunkKey &k) const noexcept {
-      uint64_t h = 14695981039346656037ULL;
-      constexpr uint64_t kPrime = 1099511628211ULL;
-      h ^= static_cast<uint64_t>(static_cast<uint32_t>(k.cx));
-      h *= kPrime;
-      h ^= static_cast<uint64_t>(static_cast<uint32_t>(k.cy));
-      h *= kPrime;
-      h ^= static_cast<uint64_t>(static_cast<uint16_t>(k.floor));
-      h *= kPrime;
-      return static_cast<size_t>(h);
-    }
-  };
-
   struct ChunkParitySummary {
     uint32_t content_version = 0;
     uint64_t format_rules_hash = 0;
@@ -145,7 +125,8 @@ private:
   uint64_t scan_generation_ = 0;
   uint64_t next_report_revision_ = 1;
 
-  std::unordered_map<ChunkKey, ChunkParitySummary, ChunkKeyHash> chunk_cache_;
+  std::unordered_map<uint64_t, ChunkParitySummary, Core::SplitMix64Hash>
+      chunk_cache_;
 
   ParityScanReport last_report_;
 };

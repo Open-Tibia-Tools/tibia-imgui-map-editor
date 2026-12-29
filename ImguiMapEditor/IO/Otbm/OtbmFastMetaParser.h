@@ -2,6 +2,7 @@
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
+#include "Domain/Position.h"
 #include "IO/Otbm/OtbmFastReader.h"
 #include "IO/Otbm/OtbmReader.h"
 #include <cstddef>
@@ -76,15 +77,12 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
                             Domain::ChunkedMap *map = nullptr);
 
 struct MergedZoneEntries {
-  std::unordered_map<Domain::Position, std::vector<uint16_t>, OtbmPositionHash>
-      canary_tiles;
-  std::unordered_map<Domain::Position, std::vector<RawFlagZoneEntry>,
-                     OtbmPositionHash>
+  std::unordered_map<Domain::Position, std::vector<uint16_t>> canary_tiles;
+  std::unordered_map<Domain::Position, std::vector<RawFlagZoneEntry>>
       flag_tiles;
-  std::unordered_map<Domain::Position, std::vector<RawCustomZoneEntry>,
-                     OtbmPositionHash>
+  std::unordered_map<Domain::Position, std::vector<RawCustomZoneEntry>>
       custom_nodes;
-  std::unordered_set<Domain::Position, OtbmPositionHash> positions_with_zones;
+  std::unordered_set<Domain::Position> positions_with_zones;
 };
 
 void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,

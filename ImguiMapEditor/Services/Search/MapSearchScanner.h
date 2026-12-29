@@ -16,6 +16,7 @@
 #include "Domain/Position.h"
 #include "Domain/Search/SearchTypes.h"
 #include "Services/Search/MissingGroundClassifier.h"
+#include "Utils/TransparentStringHash.h"
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
@@ -181,16 +182,6 @@ private:
     }
   };
 
-  struct TransparentStringHash {
-    using is_transparent = void;
-    [[nodiscard]] size_t operator()(std::string_view sv) const noexcept {
-      return std::hash<std::string_view>{}(sv);
-    }
-    [[nodiscard]] size_t operator()(const std::string &s) const noexcept {
-      return std::hash<std::string_view>{}(s);
-    }
-  };
-
   [[nodiscard]] ScanSink mainSink() noexcept {
     return ScanSink{item_groups_, creature_groups_, missing_ground_hits_,
                     bfs_queue_, non_missing_matches_};
@@ -338,7 +329,8 @@ private:
   bool has_overflow_target_ids_ = false;
   std::vector<uint8_t> item_flags_;
   Core::FlatHashSet<uint32_t> target_item_id_set_;
-  std::unordered_set<std::string, TransparentStringHash, std::equal_to<>>
+  std::unordered_set<std::string, Utils::TransparentStringHash,
+                     Utils::TransparentStringEqual>
       target_creature_name_set_;
 
   std::vector<ChunkKey> chunk_keys_;

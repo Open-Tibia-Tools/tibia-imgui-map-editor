@@ -487,8 +487,8 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
 
   size_t batch_tiles = batch.tile_count;
   size_t batch_items = batch.item_count;
-  std::unordered_set<Domain::Position, OtbmPositionHash> dropped_positions;
-  std::unordered_set<Domain::Position, OtbmPositionHash> overwritten_positions;
+  std::unordered_set<Domain::Position> dropped_positions;
+  std::unordered_set<Domain::Position> overwritten_positions;
 
   for (int16_t z = Domain::ChunkedMap::FLOOR_MIN;
        z <= Domain::ChunkedMap::FLOOR_MAX; ++z) {

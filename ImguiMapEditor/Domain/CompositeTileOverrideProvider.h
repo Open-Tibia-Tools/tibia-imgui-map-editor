@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/FlatHashMap.h"
 #include "Domain/ITileOverrideProvider.h"
 #include <algorithm>
 #include <cstddef>
@@ -89,9 +90,10 @@ public:
   }
 
   [[nodiscard]] uint64_t getOverrideRevision() const noexcept override {
-    uint64_t h = mix64(generation_);
-    h = mix64(h ^ (primary_ ? primary_->getOverrideRevision() : 0u));
-    h = mix64(h ^ (secondary_ ? secondary_->getOverrideRevision() : 0u));
+    uint64_t h = Core::splitMix64(generation_);
+    h = Core::splitMix64(h ^ (primary_ ? primary_->getOverrideRevision() : 0u));
+    h = Core::splitMix64(h ^
+                         (secondary_ ? secondary_->getOverrideRevision() : 0u));
     return h == 0u ? 1u : h;
   }
 
@@ -117,13 +119,6 @@ public:
   }
 
 private:
-  [[nodiscard]] static constexpr uint64_t mix64(uint64_t x) noexcept {
-    x += 0x9E3779B97F4A7C15ULL;
-    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
-    return x ^ (x >> 31);
-  }
-
   const ITileOverrideProvider *primary_ = nullptr;
   const ITileOverrideProvider *secondary_ = nullptr;
   uint64_t generation_ = 1u;

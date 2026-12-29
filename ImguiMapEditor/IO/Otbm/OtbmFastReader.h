@@ -3,6 +3,7 @@
 #include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
+#include "Domain/Position.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include <array>
@@ -79,17 +80,6 @@ struct RawCustomZoneEntry {
   std::vector<uint8_t> payload;
 };
 
-struct OtbmPositionHash {
-  size_t operator()(const Domain::Position &p) const noexcept {
-    uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(p.x)) << 32) |
-                 static_cast<uint64_t>(static_cast<uint32_t>(p.y));
-    h ^= static_cast<uint64_t>(static_cast<uint16_t>(p.z)) *
-         0x9e3779b97f4a7c15ULL;
-    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    return static_cast<size_t>(h ^ (h >> 31));
-  }
-};
-
 struct OtbmWorkerBatch {
   OtbmWorkerBatch() = default;
   OtbmWorkerBatch(const OtbmWorkerBatch &) = delete;
@@ -101,17 +91,13 @@ struct OtbmWorkerBatch {
              Domain::ChunkedMap::FLOOR_COUNT>
       floor_chunks;
   std::vector<std::pair<uint32_t, Domain::Position>> house_tiles;
-  std::unordered_map<Domain::Position, size_t, OtbmPositionHash>
-      house_tile_index;
-  std::unordered_map<Domain::Position, std::vector<uint16_t>, OtbmPositionHash>
-      canary_zone_tiles;
-  std::unordered_map<Domain::Position, std::vector<RawFlagZoneEntry>,
-                     OtbmPositionHash>
+  std::unordered_map<Domain::Position, size_t> house_tile_index;
+  std::unordered_map<Domain::Position, std::vector<uint16_t>> canary_zone_tiles;
+  std::unordered_map<Domain::Position, std::vector<RawFlagZoneEntry>>
       flag_zone_tiles;
-  std::unordered_map<Domain::Position, std::vector<RawCustomZoneEntry>,
-                     OtbmPositionHash>
+  std::unordered_map<Domain::Position, std::vector<RawCustomZoneEntry>>
       custom_zone_nodes;
-  std::unordered_set<Domain::Position, OtbmPositionHash> positions_with_zones;
+  std::unordered_set<Domain::Position> positions_with_zones;
   std::vector<std::string> warnings;
   bool failed = false;
   std::string error;

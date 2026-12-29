@@ -13,6 +13,7 @@
 #include "Services/Map/MapParityRules.h"
 #include "Services/Map/MixedSpawnExtractor.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/HashUtils.h"
 #include <algorithm>
 #include <chrono>
 #include <format>
@@ -21,19 +22,6 @@
 
 namespace MapEditor::Services {
 namespace {
-
-constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
-constexpr uint64_t kFnvPrime = 1099511628211ULL;
-
-void hashMixU64(uint64_t &h, uint64_t value) noexcept {
-  h ^= value;
-  h *= kFnvPrime;
-}
-
-void hashMixString(uint64_t &h, std::string_view text) noexcept {
-  hashMixU64(h, text.size());
-  for (char c : text) hashMixU64(h, static_cast<uint8_t>(c));
-}
 
 [[nodiscard]] bool spawnHasAnyCreature(const Domain::ChunkedMap &map,
                                        const Domain::Position &spawn_pos,
@@ -249,7 +237,7 @@ uint64_t MapParityValidator::computeFormatRulesHash(
     const Domain::MapFormatProfile &profile,
     const Domain::EffectiveFormatRules &rules,
     bool catalog_available) noexcept {
-  uint64_t h = kFnvOffsetBasis;
+  uint64_t h = Utils::kFnv64OffsetBasis;
   const uint64_t flags =
       (profile.compress_gzip ? 1ULL << 0 : 0ULL) |
       (rules.warns_on_non_utf8_0xfd ? 1ULL << 1 : 0ULL) |
@@ -260,24 +248,25 @@ uint64_t MapParityValidator::computeFormatRulesHash(
       (rules.allow_tfs_zone_flag_0x0040 ? 1ULL << 6 : 0ULL) |
       (catalog_available ? 1ULL << 7 : 0ULL);
 
-  hashMixU64(h, flags);
-  hashMixU64(h, static_cast<uint64_t>(profile.server_family));
-  hashMixU64(h, static_cast<uint64_t>(profile.otbm_version));
-  hashMixU64(h, static_cast<uint64_t>(profile.spawn_mode));
-  hashMixString(h, profile.zone_system_id);
-  hashMixU64(h, static_cast<uint64_t>(profile.fluid_mapping));
-  hashMixU64(h, static_cast<uint64_t>(rules.allowed_item_attrs));
-  hashMixU64(h, static_cast<uint64_t>(rules.podium_encoding));
-  hashMixU64(h, rules.max_string_bytes);
-  hashMixU64(h, rules.max_tile_visible_things);
-  hashMixU64(h, static_cast<uint64_t>(static_cast<uint32_t>(rules.min_spawn_time_sec)));
-  hashMixU64(h, static_cast<uint64_t>(rules.house_policy));
-  hashMixU64(h, rules.expected_client_otb_major);
-  hashMixU64(h, rules.expected_client_otb_minor);
-  hashMixU64(h, rules.expected_client_version);
+  h = Utils::fnv1a64Mix(h, flags);
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(profile.server_family));
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(profile.otbm_version));
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(profile.spawn_mode));
+  Utils::fnv1a64MixString(h, profile.zone_system_id);
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(profile.fluid_mapping));
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(rules.allowed_item_attrs));
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(rules.podium_encoding));
+  h = Utils::fnv1a64Mix(h, rules.max_string_bytes);
+  h = Utils::fnv1a64Mix(h, rules.max_tile_visible_things);
+  h = Utils::fnv1a64Mix(
+      h, static_cast<uint64_t>(static_cast<uint32_t>(rules.min_spawn_time_sec)));
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(rules.house_policy));
+  h = Utils::fnv1a64Mix(h, rules.expected_client_otb_major);
+  h = Utils::fnv1a64Mix(h, rules.expected_client_otb_minor);
+  h = Utils::fnv1a64Mix(h, rules.expected_client_version);
   for (const auto &rule : rules.custom_native_attrs) {
-    hashMixU64(h, rule.wire_id);
-    hashMixU64(h, static_cast<uint64_t>(rule.format));
+    h = Utils::fnv1a64Mix(h, rule.wire_id);
+    h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(rule.format));
   }
   return h;
 }
@@ -412,7 +401,9 @@ const ParityScanReport &MapParityValidator::scanWithRules(
   map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
     if (!chunk || chunk->isEmpty()) return;
     stats.chunks_total++;
-    const ChunkKey key{.cx = chunk->world_x >> 5, .cy = chunk->world_y >> 5, .floor = z};
+    const uint64_t key = Domain::packChunkKey(
+        Domain::floorDivChunk(chunk->world_x),
+        Domain::floorDivChunk(chunk->world_y), z);
     const uint32_t version = chunk->getContentVersion();
     auto [it, inserted] = chunk_cache_.try_emplace(key);
     ChunkParitySummary &entry = it->second;
