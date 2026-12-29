@@ -11,6 +11,7 @@
 #include "Rendering/Passes/WallOutlineRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/LightingPolicy.h"
 #include <algorithm>
 #include <cmath>
 #include <spdlog/spdlog.h>
@@ -20,11 +21,49 @@ namespace MapEditor::Rendering {
 
 namespace {
 
+class LightingPassAdapter final : public IRenderPass {
+public:
+  void prepare(SDL_GPUCopyPass *copy_pass,
+               const RenderContext &context) override {
+    active_ = false;
+    lighting_.prepare(copy_pass, context);
+    if (copy_pass != nullptr && context.staging_ring != nullptr &&
+        context.view_settings && context.view_settings->map_lighting_enabled &&
+        context.state.light_manager &&
+        context.state.light_manager->isInitialized()) {
+      const Domain::WorldLight server_light{
+          static_cast<uint8_t>(std::clamp(
+              context.view_settings->map_server_light_intensity, 0, 255)),
+          static_cast<uint8_t>(std::clamp(
+              context.view_settings->map_server_light_color, 0, 215)),
+      };
+      active_ = Services::computeEffectiveAmbient(
+                    context.current_floor, server_light,
+                    context.view_settings->map_client_ambient_percent)
+                    .is_dark;
+    }
+  }
+
+  void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+              SDL_GPUTextureFormat target_format,
+              const RenderContext &context) override {
+    lighting_.record(cmd, render_pass, target_format, context);
+    if (active_ && context.sprite_batch != nullptr) {
+      context.sprite_batch->recordDrawStats(1u, 0u);
+    }
+  }
+
+  void render(const RenderContext & /*context*/) override {}
+
+private:
+  LightingPass lighting_;
+  bool active_ = false;
+};
+
 class WallOutlinePassAdapter final : public IRenderPass {
 public:
-  WallOutlinePassAdapter(Services::ClientDataService *client_data,
-                         std::filesystem::path shader_directory)
-      : wall_outline_(client_data, std::move(shader_directory)) {}
+  explicit WallOutlinePassAdapter(Services::ClientDataService *client_data)
+      : wall_outline_(client_data) {}
 
   [[nodiscard]] bool initialize(GpuDevice &device,
                                 GpuPipelineCache &pipelines) {
@@ -42,6 +81,9 @@ public:
               SDL_GPUTextureFormat target_format,
               const RenderContext &context) override {
     wall_outline_.record(cmd, render_pass, target_format, context.mvp_matrix);
+    if (wall_outline_.wasDrawnThisFrame() && context.sprite_batch != nullptr) {
+      context.sprite_batch->recordDrawStats(1u, 0u);
+    }
   }
 
   void render(const RenderContext & /*context*/) override {}
@@ -107,15 +149,14 @@ bool MapRenderer::initialize(GpuDevice &device, GpuPipelineCache &pipelines,
   render_pipeline_.addPass(std::move(terrain_pass));
 
   // 2. Lighting Pass (multiplies terrain and per-floor overlays, matching RME)
-  render_pipeline_.addPass(std::make_unique<LightingPass>());
+  render_pipeline_.addPass(std::make_unique<LightingPassAdapter>());
 
   // 3. Ghost Floor Pass (un-darkened)
   render_pipeline_.addPass(std::make_unique<GhostFloorRenderer>(
       *tile_renderer_, *sprite_batch_, chunk_visibility_, *sprite_manager_));
 
   // 4. Wall Outline Pass (un-darkened overlay)
-  auto wall_pass = std::make_unique<WallOutlinePassAdapter>(
-      client_data_, shader_directory_);
+  auto wall_pass = std::make_unique<WallOutlinePassAdapter>(client_data_);
   if (!wall_pass->initialize(device, pipelines)) {
     spdlog::warn(
         "Failed to initialize wall outline renderer - overlays disabled");
@@ -277,9 +318,12 @@ void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
     return;
   }
   render_pipeline_.prepare(copy_pass, context);
-  state.chunk_cache.flushSpriteIdPatches(copy_pass, *effective_staging);
-  sprite_batch_->prepareAllSegments(copy_pass);
-  effective_staging->unmapAll();
+  if (state.chunk_cache.getPendingPatchCount() > 0u) {
+    state.chunk_cache.flushSpriteIdPatches(copy_pass, *effective_staging);
+  }
+  if (sprite_batch_->getSegmentCount() > 0u) {
+    sprite_batch_->prepareAllSegments(copy_pass);
+  }
   SDL_EndGPUCopyPass(copy_pass);
 
   // Phase 2: Single RenderPass targeting offscreen R8G8B8A8_UNORM color target
@@ -299,6 +343,8 @@ void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
 
   last_draw_calls_ = sprite_batch_->getFrameDrawCallCount();
   last_sprite_count_ = sprite_batch_->getFrameSpriteCount();
+  last_chunk_count_ =
+      terrain_pass_ ? static_cast<int>(terrain_pass_->getLastChunkCount()) : 0;
 }
 
 void MapRenderer::setCameraPosition(float x, float y) {

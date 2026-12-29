@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -29,6 +30,9 @@ void GhostFloorRenderer::prepare(SDL_GPUCopyPass *copy_pass,
                                  const RenderContext &context) {
   ghost_floors_scratch_.clear();
   ghost_ranges_scratch_.clear();
+  if (chunk_strategy_) {
+    chunk_strategy_->getIndirectRenderer().clear();
+  }
 
   if (!context.view_settings) {
     return;
@@ -57,6 +61,46 @@ void GhostFloorRenderer::prepare(SDL_GPUCopyPass *copy_pass,
           context.current_floor, context.view_settings->ghost_lower_floors)) {
     prepareSingleFloor(copy_pass, context, *ghost_lower,
                        FloorIterator::GHOST_ALPHA, view_key);
+  }
+
+  if (chunk_strategy_ && !ghost_ranges_scratch_.empty()) {
+    auto &mdi = chunk_strategy_->getIndirectRenderer();
+    size_t write_idx = 0u;
+    for (GhostFloorBatch &gf : ghost_floors_scratch_) {
+      const size_t src_begin = gf.first_range;
+      const size_t src_end = src_begin + gf.range_count;
+      gf.first_range = write_idx;
+      size_t merged_count = 0u;
+
+      for (size_t i = src_begin; i < src_end; ++i) {
+        const TileDrawRange src = ghost_ranges_scratch_[i];
+        const uint32_t cmd_idx = static_cast<uint32_t>(mdi.getCommandCount());
+        mdi.addDrawRange(src.base_instance, src.instance_count);
+
+        if (merged_count > 0u &&
+            ghost_ranges_scratch_[write_idx - 1u].slab_index ==
+                src.slab_index) {
+          ++ghost_ranges_scratch_[write_idx - 1u].instance_count;
+        } else {
+          ghost_ranges_scratch_[write_idx++] = TileDrawRange{
+              .slab_index = src.slab_index,
+              .base_instance = cmd_idx,
+              .instance_count = 1u,
+          };
+          ++merged_count;
+        }
+      }
+      gf.range_count = merged_count;
+    }
+    ghost_ranges_scratch_.resize(write_idx);
+
+    if (mdi.getCommandCount() > 0u && copy_pass != nullptr &&
+        context.gpu_device != nullptr) {
+      if (!mdi.isInitialized()) {
+        (void)mdi.initialize(*context.gpu_device);
+      }
+      (void)mdi.prepareIndirectDraws(copy_pass, context.staging_ring);
+    }
   }
 }
 
@@ -121,13 +165,14 @@ void GhostFloorRenderer::record(SDL_GPUCommandBuffer *cmd,
                                 SDL_GPURenderPass *render_pass,
                                 SDL_GPUTextureFormat target_format,
                                 const RenderContext &context) {
-  if (ghost_floors_scratch_.empty() || cmd == nullptr ||
+  if (ghost_floors_scratch_.empty() || !chunk_strategy_ || cmd == nullptr ||
       render_pass == nullptr ||
       target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
     return;
   }
 
   const auto &cache = context.state.chunk_cache;
+  const auto &mdi = chunk_strategy_->getIndirectRenderer();
   for (const GhostFloorBatch &gf : ghost_floors_scratch_) {
     if (gf.range_count == 0u) {
       continue;
@@ -141,29 +186,21 @@ void GhostFloorRenderer::record(SDL_GPUCommandBuffer *cmd,
         cmd, render_pass, sprite_manager_.getAtlasManager(),
         sprite_manager_.getSpriteLUT(), target_format);
 
-    uint32_t bound_slab = ChunkSpriteCache::INVALID_SLOT;
-    uint32_t draw_calls = 0u;
-    uint32_t total_instances = 0u;
     for (size_t i = 0; i < gf.range_count; ++i) {
       const TileDrawRange &r = ghost_ranges_scratch_[gf.first_range + i];
       if (r.instance_count == 0u) {
         continue;
       }
-      if (r.slab_index != bound_slab) {
-        SDL_GPUBuffer *slab_buf = cache.getSlabBuffer(r.slab_index);
-        if (slab_buf == nullptr) {
-          continue;
-        }
-        const SDL_GPUBufferBinding inst_binding{slab_buf, 0u};
-        SDL_BindGPUVertexBuffers(render_pass, 1u, &inst_binding, 1u);
-        bound_slab = r.slab_index;
+      SDL_GPUBuffer *slab_buf = cache.getSlabBuffer(r.slab_index);
+      if (slab_buf == nullptr) {
+        continue;
       }
-      SDL_DrawGPUIndexedPrimitives(render_pass, 6u, r.instance_count, 0u, 0,
-                                   r.base_instance);
-      ++draw_calls;
-      total_instances += r.instance_count;
+      const uint32_t draw_calls = mdi.drawIndirect(
+          render_pass, slab_buf, r.base_instance, r.instance_count);
+      const uint32_t total_instances =
+          mdi.getTotalInstances(r.base_instance, r.instance_count);
+      sprite_batch_.recordDrawStats(draw_calls, total_instances);
     }
-    sprite_batch_.recordDrawStats(draw_calls, total_instances);
   }
 }
 

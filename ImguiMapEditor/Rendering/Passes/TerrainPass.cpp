@@ -4,6 +4,7 @@
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Chunk.h"
 #include "Domain/ITileOverrideProvider.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
@@ -58,9 +59,13 @@ void TerrainPass::closeActiveSpriteSegment(bool &segment_open) {
 
 void TerrainPass::prepare(SDL_GPUCopyPass *copy_pass,
                           const RenderContext &context) {
-  tile_ranges_scratch_.clear();
+  slab_runs_scratch_.clear();
   tile_batches_scratch_.clear();
   draw_ops_scratch_.clear();
+  last_chunk_count_ = 0u;
+  if (chunk_strategy_) {
+    chunk_strategy_->getIndirectRenderer().clear();
+  }
 
   if (!context.view_settings) {
     return;
@@ -115,6 +120,17 @@ void TerrainPass::prepare(SDL_GPUCopyPass *copy_pass,
   }
 
   closeActiveSpriteSegment(segment_open);
+
+  if (chunk_strategy_) {
+    auto &mdi = chunk_strategy_->getIndirectRenderer();
+    if (mdi.getCommandCount() > 0u && copy_pass != nullptr &&
+        context.gpu_device != nullptr) {
+      if (!mdi.isInitialized()) {
+        (void)mdi.initialize(*context.gpu_device);
+      }
+      (void)mdi.prepareIndirectDraws(copy_pass, context.staging_ring);
+    }
+  }
 }
 
 void TerrainPass::prepareMainFloor(SDL_GPUCopyPass *copy_pass,
@@ -229,7 +245,7 @@ void TerrainPass::prepareMainFloor(SDL_GPUCopyPass *copy_pass,
 
     auto flushTileRun = [&]() {
       if (batch_mode == ChunkBatchMode::Tile) {
-        if (tile_batches_scratch_[current_tile_batch].range_count > 0u) {
+        if (tile_batches_scratch_[current_tile_batch].slab_run_count > 0u) {
           draw_ops_scratch_.push_back(
               DrawOp{DrawOp::Kind::TileBatch,
                      static_cast<uint32_t>(current_tile_batch)});
@@ -269,6 +285,7 @@ void TerrainPass::prepareMainFloor(SDL_GPUCopyPass *copy_pass,
             slot.chunk_x, slot.chunk_y, floor, cx_screen, cy_screen, 1.0f,
             effective_virtual_ticks, context.missing_sprites_buffer,
             &context.state.overlay_collector, 1.0f);
+        ++last_chunk_count_;
         continue;
       }
 
@@ -299,6 +316,7 @@ void TerrainPass::prepareMainFloor(SDL_GPUCopyPass *copy_pass,
           segment_open = true;
         }
         chunk_strategy_->renderDynamic(*chunk, chunk_ctx);
+        ++last_chunk_count_;
       } else {
         if (batch_mode == ChunkBatchMode::Sprite) {
           closeActiveSpriteSegment(segment_open);
@@ -313,13 +331,24 @@ void TerrainPass::prepareMainFloor(SDL_GPUCopyPass *copy_pass,
           if (batch_mode != ChunkBatchMode::Tile) {
             current_tile_batch = tile_batches_scratch_.size();
             tile_batches_scratch_.push_back(TileBatchRun{
-                floor_offset_vec, tile_ranges_scratch_.size(), 0u});
+                floor_offset_vec, slab_runs_scratch_.size(), 0u});
             batch_mode = ChunkBatchMode::Tile;
           }
-          tile_ranges_scratch_.push_back(TileDrawRange{
-              cached->slab_index, cached->base_instance,
-              cached->instance_count});
-          ++tile_batches_scratch_[current_tile_batch].range_count;
+          auto &mdi = chunk_strategy_->getIndirectRenderer();
+          const uint32_t cmd_idx = static_cast<uint32_t>(mdi.getCommandCount());
+          mdi.addDrawRange(cached->base_instance, cached->instance_count);
+
+          TileBatchRun &run = tile_batches_scratch_[current_tile_batch];
+          if (run.slab_run_count > 0u &&
+              slab_runs_scratch_.back().slab_index == cached->slab_index) {
+            slab_runs_scratch_.back().cmd_count += 1u;
+            slab_runs_scratch_.back().total_instances += cached->instance_count;
+          } else {
+            slab_runs_scratch_.push_back(SlabDrawRun{
+                cached->slab_index, cmd_idx, 1u, cached->instance_count});
+            ++run.slab_run_count;
+          }
+          ++last_chunk_count_;
         }
 
         if (is_main_floor) {
@@ -450,7 +479,7 @@ void TerrainPass::record(SDL_GPUCommandBuffer *cmd,
     }
 
     const TileBatchRun &run = tile_batches_scratch_[op.index];
-    if (run.range_count == 0u) {
+    if (run.slab_run_count == 0u || !chunk_strategy_) {
       continue;
     }
 
@@ -458,29 +487,20 @@ void TerrainPass::record(SDL_GPUCommandBuffer *cmd,
                              AlphaBlendMode::PreserveDest);
     sprite_batch_.recordTileSetup(cmd, render_pass, atlas, lut, target_format);
 
-    uint32_t bound_slab = ChunkSpriteCache::INVALID_SLOT;
-    uint32_t draw_calls = 0u;
-    uint32_t total_instances = 0u;
-    for (size_t i = 0; i < run.range_count; ++i) {
-      const TileDrawRange &r = tile_ranges_scratch_[run.first_range + i];
-      if (r.instance_count == 0u) {
+    const auto &mdi = chunk_strategy_->getIndirectRenderer();
+    for (size_t i = 0; i < run.slab_run_count; ++i) {
+      const SlabDrawRun &sr = slab_runs_scratch_[run.first_slab_run + i];
+      if (sr.cmd_count == 0u) {
         continue;
       }
-      if (r.slab_index != bound_slab) {
-        SDL_GPUBuffer *slab_buf = cache.getSlabBuffer(r.slab_index);
-        if (slab_buf == nullptr) {
-          continue;
-        }
-        const SDL_GPUBufferBinding inst_binding{slab_buf, 0u};
-        SDL_BindGPUVertexBuffers(render_pass, 1u, &inst_binding, 1u);
-        bound_slab = r.slab_index;
+      SDL_GPUBuffer *slab_buf = cache.getSlabBuffer(sr.slab_index);
+      if (slab_buf == nullptr) {
+        continue;
       }
-      SDL_DrawGPUIndexedPrimitives(render_pass, 6u, r.instance_count, 0u, 0,
-                                   r.base_instance);
-      ++draw_calls;
-      total_instances += r.instance_count;
+      const uint32_t draw_calls =
+          mdi.drawIndirect(render_pass, slab_buf, sr.offset_cmds, sr.cmd_count);
+      sprite_batch_.recordDrawStats(draw_calls, sr.total_instances);
     }
-    sprite_batch_.recordDrawStats(draw_calls, total_instances);
   }
 }
 

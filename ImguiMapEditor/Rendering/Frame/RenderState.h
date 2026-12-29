@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace MapEditor {
 
@@ -87,6 +88,14 @@ public:
    * Invalidate render data touched by concrete tile positions.
    */
   void invalidateTiles(std::span<const Domain::Position> positions);
+
+private:
+  struct InvalidateChunkKey {
+    int32_t x = 0;
+    int32_t y = 0;
+    int8_t z = 0;
+  };
+  std::vector<InvalidateChunkKey> invalidate_chunks_scratch_;
 };
 
 } // namespace Rendering

@@ -75,6 +75,12 @@ public:
     return isGpuInitialized() ? &frame_context_ : nullptr;
   }
 
+  [[nodiscard]] bool beginSwapchainFrame(void *native_window_handle);
+  void flushPendingOverlayUploads();
+  [[nodiscard]] bool beginSwapchainRenderPass(float clear_r, float clear_g,
+                                              float clear_b, float clear_a);
+  void endSwapchainRenderPassAndSubmit();
+
   /**
    * Factory method to create a MapRenderer.
    * Ensures rendering components are created in the rendering layer.
@@ -116,6 +122,8 @@ public:
 
 private:
   SDL_Window *claimed_window_ = nullptr;
+  SDL_GPUCommandBuffer *active_cmd_ = nullptr;
+  SDL_GPURenderPass *active_swapchain_pass_ = nullptr;
   GpuDevice gpu_device_;
   GpuPipelineCache pipeline_cache_;
   GpuStagingRing staging_ring_;

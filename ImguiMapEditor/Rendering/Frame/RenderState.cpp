@@ -2,8 +2,9 @@
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
+#include <algorithm>
 #include <spdlog/spdlog.h>
-#include <unordered_set>
+#include <tuple>
 #include <utility>
 
 namespace MapEditor::Rendering {
@@ -17,30 +18,6 @@ int32_t floorDiv(int32_t value, int32_t divisor) {
     return -static_cast<int32_t>((-static_cast<int64_t>(value) + divisor - 1) /
                                  divisor);
 }
-
-struct ChunkKey {
-    int32_t x = 0;
-    int32_t y = 0;
-    int8_t z = 0;
-
-    bool operator==(const ChunkKey& other) const {
-        return x == other.x && y == other.y && z == other.z;
-    }
-};
-
-struct ChunkKeyHash {
-    size_t operator()(const ChunkKey& key) const {
-        size_t seed = 0;
-        auto mix = [&seed](auto value) {
-            seed ^= std::hash<decltype(value)>{}(value) + 0x9e3779b9 +
-                    (seed << 6) + (seed >> 2);
-        };
-        mix(key.x);
-        mix(key.y);
-        mix(key.z);
-        return seed;
-    }
-};
 
 } // namespace
 
@@ -94,19 +71,40 @@ void RenderState::invalidateLight(int32_t x, int32_t y) {
 }
 
 void RenderState::invalidateTiles(std::span<const Domain::Position> positions) {
-    std::unordered_set<ChunkKey, ChunkKeyHash> chunks;
-    chunks.reserve(positions.size());
-
-    for (const auto& position : positions) {
-        chunks.insert({.x = floorDiv(position.x, Domain::Chunk::SIZE),
-                       .y = floorDiv(position.y, Domain::Chunk::SIZE),
-                       .z = static_cast<int8_t>(position.z)});
+    if (positions.empty()) {
+        return;
     }
 
-    for (const auto& chunk : chunks) {
-        invalidateChunk(chunk.x, chunk.y, chunk.z);
+    invalidate_chunks_scratch_.clear();
+    if (invalidate_chunks_scratch_.capacity() < positions.size()) {
+        invalidate_chunks_scratch_.reserve(positions.size());
+    }
+
+    for (const auto& position : positions) {
+        invalidate_chunks_scratch_.push_back(InvalidateChunkKey{
+            .x = floorDiv(position.x, Domain::Chunk::SIZE),
+            .y = floorDiv(position.y, Domain::Chunk::SIZE),
+            .z = static_cast<int8_t>(position.z)});
+    }
+
+    auto keyLess = [](const InvalidateChunkKey& a,
+                      const InvalidateChunkKey& b) noexcept {
+        return std::tie(a.z, a.y, a.x) < std::tie(b.z, b.y, b.x);
+    };
+    auto keyEq = [](const InvalidateChunkKey& a,
+                    const InvalidateChunkKey& b) noexcept {
+        return a.x == b.x && a.y == b.y && a.z == b.z;
+    };
+
+    std::sort(invalidate_chunks_scratch_.begin(),
+              invalidate_chunks_scratch_.end(), keyLess);
+    const auto unique_end = std::unique(invalidate_chunks_scratch_.begin(),
+                                        invalidate_chunks_scratch_.end(), keyEq);
+
+    for (auto it = invalidate_chunks_scratch_.begin(); it != unique_end; ++it) {
+        invalidateChunk(it->x, it->y, it->z);
         if (light_manager) {
-            light_manager->invalidateChunk(chunk.x, chunk.y, chunk.z);
+            light_manager->invalidateChunk(it->x, it->y, it->z);
         }
     }
 }

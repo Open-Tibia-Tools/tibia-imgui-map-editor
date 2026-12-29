@@ -76,13 +76,16 @@ bool GpuStagingRing::ensureChunkMapped(Chunk &chunk, bool cycle) {
   if (chunk.mapped_ptr != nullptr) {
     return true;
   }
-  void *ptr = SDL_MapGPUTransferBuffer(device_, chunk.buffer.get(), cycle);
+  const bool effective_cycle = cycle && !chunk.cycled_in_batch;
+  void *ptr =
+      SDL_MapGPUTransferBuffer(device_, chunk.buffer.get(), effective_cycle);
   if (ptr == nullptr) {
     spdlog::error("GpuStagingRing: SDL_MapGPUTransferBuffer failed: {}",
                   SDL_GetError());
     return false;
   }
   chunk.mapped_ptr = ptr;
+  chunk.cycled_in_batch = true;
   return true;
 }
 
@@ -92,20 +95,16 @@ bool GpuStagingRing::mapBatch(bool cycle) {
   }
 
   batch_cycle_ = cycle;
+  batch_mapped_ = true;
   if (chunks_.empty()) {
-    if (!appendChunk(chunk_size_bytes_, true, cycle)) {
-      return false;
-    }
-    batch_mapped_ = true;
-    return true;
+    return appendChunk(chunk_size_bytes_, false, false);
   }
 
   for (Chunk &chunk : chunks_) {
-    if (!ensureChunkMapped(chunk, cycle)) {
-      return false;
+    if (chunk.mapped_ptr == nullptr) {
+      chunk.cycled_in_batch = false;
     }
   }
-  batch_mapped_ = true;
   return true;
 }
 
@@ -124,17 +123,20 @@ void GpuStagingRing::unmapAll() noexcept {
 
 void GpuStagingRing::reset() noexcept {
   unmapAll();
+  batch_cycle_ = true;
   if (chunks_.empty()) {
     return;
   }
   if (chunks_.size() > 1u) {
     chunks_.erase(chunks_.begin() + 1, chunks_.end());
   }
-  chunks_.front().used = 0u;
   if (chunks_.front().capacity > chunk_size_bytes_) {
     chunks_.clear();
     (void)appendChunk(chunk_size_bytes_, false, false);
+    return;
   }
+  chunks_.front().used = 0u;
+  chunks_.front().cycled_in_batch = false;
 }
 
 GpuStagingRing::Allocation GpuStagingRing::allocate(uint32_t size,
@@ -144,7 +146,7 @@ GpuStagingRing::Allocation GpuStagingRing::allocate(uint32_t size,
   }
 
   if (chunks_.empty()) {
-    if (!appendChunk(std::max(chunk_size_bytes_, size), true, batch_cycle_)) {
+    if (!appendChunk(std::max(chunk_size_bytes_, size), true, false)) {
       return {};
     }
     batch_mapped_ = true;
@@ -166,7 +168,7 @@ GpuStagingRing::Allocation GpuStagingRing::allocate(uint32_t size,
     }
   }
 
-  if (!appendChunk(size, true, batch_cycle_)) {
+  if (!appendChunk(size, true, false)) {
     return {};
   }
   Chunk &new_chunk = chunks_.back();

@@ -25,7 +25,8 @@ bool SilhouetteMaskTexture::uploadMask(GpuFrameContext &frame_ctx, int width,
                                        int height, const uint8_t *packed_r8,
                                        uint64_t revision) {
   if (width <= 0 || height <= 0 || packed_r8 == nullptr ||
-      frame_ctx.device() == nullptr || frame_ctx.stagingRing() == nullptr) {
+      frame_ctx.device() == nullptr || frame_ctx.commandBuffer() == nullptr ||
+      frame_ctx.stagingRing() == nullptr) {
     return false;
   }
   if (revision != 0u && revision == revision_ && width == width_ &&

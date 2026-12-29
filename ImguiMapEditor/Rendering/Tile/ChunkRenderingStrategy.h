@@ -3,6 +3,7 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Tile.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/TileInstance.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
@@ -101,8 +102,13 @@ public:
    */
   void renderDynamic(const Domain::Chunk &chunk, const Context &ctx);
 
-  void renderEdge(const Domain::Chunk &chunk, const Context &ctx,
-                  const VisibleBounds &bounds);
+  [[nodiscard]] MultiDrawIndirectRenderer &getIndirectRenderer() noexcept {
+    return mdi_;
+  }
+  [[nodiscard]] const MultiDrawIndirectRenderer &
+  getIndirectRenderer() const noexcept {
+    return mdi_;
+  }
 
 private:
   void generateCachedChunk(const Domain::Chunk &chunk, const Context &ctx,
@@ -120,6 +126,7 @@ private:
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
   std::vector<const Domain::Chunk *> prewarm_candidates_;
+  MultiDrawIndirectRenderer mdi_;
 
   struct ParallelBuildPool;
   std::unique_ptr<ParallelBuildPool> build_pool_;

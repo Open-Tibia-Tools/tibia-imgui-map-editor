@@ -43,6 +43,7 @@ public:
   [[nodiscard]] bool isInitialized() const noexcept {
     return device_ != nullptr;
   }
+  [[nodiscard]] bool isBatchMapped() const noexcept { return batch_mapped_; }
   [[nodiscard]] size_t chunkCount() const noexcept { return chunks_.size(); }
   [[nodiscard]] uint64_t totalCapacity() const noexcept;
   [[nodiscard]] uint64_t totalUsed() const noexcept;
@@ -53,6 +54,7 @@ private:
     uint32_t capacity = 0;
     uint32_t used = 0;
     void *mapped_ptr = nullptr;
+    bool cycled_in_batch = false;
   };
 
   [[nodiscard]] bool appendChunk(uint32_t min_capacity, bool map_now,
