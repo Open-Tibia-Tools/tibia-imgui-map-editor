@@ -86,7 +86,11 @@ inline void runAll() {
 
   AppLogic::MapTabManager tabManager;
   tabManager.setClientData(&cd);
-  tabManager.createNewMap(16, 16, 1098);
+  {
+    auto initMap = std::make_unique<Domain::ChunkedMap>();
+    initMap->createNew(16, 16, 1098);
+    tabManager.openMap(std::move(initMap));
+  }
   auto *session = tabManager.getActiveSession();
   auto *map = session->getMap();
   const Position chairPos{5, 5, 7};

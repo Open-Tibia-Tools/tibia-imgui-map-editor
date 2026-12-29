@@ -1,11 +1,13 @@
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Core/IFileDialogService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Platform/SdlFileDialogService.h"
 #include "Platform/SdlSystemLauncher.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
@@ -356,7 +358,12 @@ void testSequentialSaveAllModifiedAsync() {
         closed_save_called = true;
         closed_save_ok = ok;
     });
-    tabs.closeTab(2);
+    MapEditor::AppLogic::SessionLifecycleManager lifecycle;
+    MapEditor::Rendering::RenderingManager rendering_manager;
+    lifecycle.requestCloseTab(2);
+    require(lifecycle.extractDeferredSessions(tabs),
+            "Expected deferred extraction of tab 2");
+    lifecycle.destroyPendingSessions(rendering_manager);
     mock_dialogs.resolveNextSave(
         FileDialogResult{FileDialogOutcome::Selected, {tmp.path / "ghost.otbm"}, {}});
     require(closed_save_called && !closed_save_ok,

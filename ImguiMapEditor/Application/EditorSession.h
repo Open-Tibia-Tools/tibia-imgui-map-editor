@@ -7,7 +7,6 @@
 #include "Domain/MinimapViewState.h"
 #include "Domain/Search/SearchSessionState.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
-#include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Search/SearchResultLiveTracker.h"
@@ -100,14 +99,6 @@ public:
   const Services::Selection::SelectionService &
   getSelectionService() const override {
     return *selection_service_;
-  }
-
-  /**
-   * Get selection data provider for rendering layer.
-   * Returns adapter that implements ISelectionDataProvider interface.
-   */
-  const Rendering::ISelectionDataProvider *getSelectionProvider() const {
-    return &selection_adapter_;
   }
 
   // Selection operations
@@ -282,9 +273,6 @@ private:
 
   // BE-1: Incremental Unique ID index (lazy-built, updated per mutated tile)
   Services::Properties::PropertyUniquenessIndex uniqueness_index_;
-
-  // Selection adapter for rendering (wraps SelectionService to ISelectionDataProvider)
-  mutable Rendering::SelectionDataProviderAdapter selection_adapter_;
 };
 
 } // namespace AppLogic

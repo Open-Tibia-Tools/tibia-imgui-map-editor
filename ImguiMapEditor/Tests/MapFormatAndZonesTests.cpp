@@ -1,5 +1,4 @@
 #include "Application/ClientVersionManager.h"
-#include "Application/MapDefaultsResolver.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/CopyBuffer.h"
@@ -307,16 +306,6 @@ void testMapFormatDetectorPrecedence(const fs::path &root) {
 
 void testWorkspaceMappingIntentLifecycle() {
   ClientVersionManager vm;
-  ClientVersion proto_cv(1, 1525, "15.25", 4);
-  proto_cv.setDataSource(ItemDataSource::Protobuf);
-
-  // Unlocked defaults come from client
-  const auto unlocked =
-      AppLogic::MapDefaultsResolver::resolveNewMapDefaults(&vm, &proto_cv);
-  require(!unlocked.locked_by_workspace &&
-              unlocked.profile.usesSplitSpawns() &&
-              unlocked.profile.zone_system_id == ZoneSystems::kCanary,
-          "Unlocked Protobuf client default must be Split + Canary");
 
   // Lock intent to Split + TFS
   const MapFormatProfile intent{
@@ -324,10 +313,9 @@ void testWorkspaceMappingIntentLifecycle() {
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .zone_system_id = std::string(ZoneSystems::kTfs)};
   vm.setWorkspaceMappingIntent(intent);
-  const auto locked =
-      AppLogic::MapDefaultsResolver::resolveNewMapDefaults(&vm, nullptr);
-  require(locked.locked_by_workspace && locked.profile == intent,
-          "Locked workspace intent must override client defaults");
+  require(vm.hasWorkspaceMappingIntent() &&
+              *vm.getWorkspaceMappingIntent() == intent,
+          "Locked workspace intent must persist on ClientVersionManager");
 
   // Compatibility checks
   const MapFormatProfile same = intent;

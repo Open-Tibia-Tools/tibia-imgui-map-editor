@@ -323,8 +323,11 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   require(ops.createAndSaveNewMap(canaryCfg, canaryPath) && fs::exists(root / "empty_canary-zones.xml"),
           "Empty Canary createAndSaveNewMap must write -zones.xml");
   const auto canaryHdr = OtbmReader::readHeader(canaryPath);
-  std::vector<std::string> warnings;
-  const auto detected = MapFormatDetector::probeFileHeaderAndSidecars(canaryPath, canaryHdr, codecs, warnings);
+  const auto detected =
+      MapFormatDetector::detect(
+          FormatDetectionInput{.otbm_path = canaryPath, .header = canaryHdr},
+          codecs)
+          .toProfile();
   require(canaryHdr.success && canaryHdr.version.has_ext_zone_file &&
               detected.zone_system_id == ZoneSystems::kCanary, "Empty Canary self-description failed");
 

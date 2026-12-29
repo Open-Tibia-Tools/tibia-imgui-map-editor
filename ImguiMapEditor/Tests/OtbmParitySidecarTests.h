@@ -165,7 +165,7 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
-  const auto lr = loader.loadMapWithExistingClientData(fbOtbm, &cd, nullptr);
+  const auto lr = loader.loadMapWithExistingClientData(fbOtbm, &cd);
   require(lr.success && lr.map && lr.map->getWaypointByName("Legacy") != nullptr,
           "Plural -waypoints.xml fallback failed in MapLoadingService");
 }
@@ -226,7 +226,7 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
-  const auto mixRes = loader.loadMapWithExistingClientData(mixOtbm, &cd, nullptr);
+  const auto mixRes = loader.loadMapWithExistingClientData(mixOtbm, &cd);
   require(mixRes.success && mixRes.map &&
               mixRes.map->getTile(Position{20, 20, 7}) &&
               mixRes.map->getTile(Position{20, 20, 7})->hasCreature() &&

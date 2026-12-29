@@ -646,40 +646,21 @@ void Application::render() {
       .hotkey_controller = ui_.hotkey_controller.get(),
       .search_controller = ui_.search_controller.get(),
       .search_results_panel = ui_.search_results_panel.get(),
-      .on_find_item_result =
-          [search_ctx](UI::Dialogs::FindItemDialogResult &&result) {
-            SearchMediator::handleFindItemResult(search_ctx, std::move(result));
-          },
-      .on_search_results_action =
-          [search_ctx](const UI::Panels::SearchResultsPanelAction &action) {
-            SearchMediator::handleSearchResultsAction(search_ctx, action);
-          },
-      // Replace Tool hooks (Editor-only render gate + modal pass)
-      .on_sync_replace_preview =
-          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd) {
-            replace_mediator_.syncPreviewOverlay(s, cd);
-          },
-      .on_render_replace_window =
-          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd,
-                 Services::SpriteManager *sm) {
-            replace_mediator_.renderEditorWindow(s, cd, sm);
-          },
-      .on_render_replace_modals =
-          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd,
-                 Services::SpriteManager *sm) {
-            replace_mediator_.renderModals(s, cd, sm);
-          },
-      .on_replace_selected_tiles =
-          [this]() { replace_mediator_.openForActiveSelectedItems(); },
+      .search_context = &search_ctx,
+      // Replace Tool mediator (Editor-only render gate + modal pass)
+      .replace_mediator = &replace_mediator_,
       // Map operations (for compatibility popup)
       .map_operations = ui_.map_operations.get(),
-      // Callbacks
+      // Host callbacks (zero-allocation function pointers)
+      .host_context = this,
       .on_perform_version_switch =
-          [this]() { pending_version_switch_ = true; },
-      .on_open_client_config = [this]() { openClientConfiguration(); },
-      .on_request_close_tab = [this](int index) { requestCloseTab(index); },
-      .get_active_tab_index =
-          [this]() { return tab_manager_.getActiveTabIndex(); }};
+          [](void *self) {
+            static_cast<Application *>(self)->pending_version_switch_ = true;
+          },
+      .on_open_client_config =
+          [](void *self) {
+            static_cast<Application *>(self)->openClientConfiguration();
+          }};
 
   render_orchestrator_.render(ctx);
 }

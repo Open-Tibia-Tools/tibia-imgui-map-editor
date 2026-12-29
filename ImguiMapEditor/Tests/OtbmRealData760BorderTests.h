@@ -449,7 +449,7 @@ inline void testRealData760GroundBordersOptionA(const std::filesystem::path &dir
     AppLogic::MapLoadingService loader(versionReg, viewSettings, registry,
                                        tilesetService);
     const auto loadRes =
-        loader.loadMapWithExistingClientData(optPath, &clientData, nullptr);
+        loader.loadMapWithExistingClientData(optPath, &clientData);
     require(loadRes.success && loadRes.map,
             "MapLoadingService reload failed: " + loadRes.error);
     ChunkedMap &reloaded = *loadRes.map;

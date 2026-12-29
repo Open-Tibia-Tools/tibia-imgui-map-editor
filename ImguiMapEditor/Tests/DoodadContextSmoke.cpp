@@ -300,7 +300,7 @@ int main() {
       viewSettings.show_zones = false;
       MapEditor::UI::IngameBoxWindow ingameBox;
       MapEditor::AppLogic::MapTabManager tabManager;
-      tabManager.createNewMap(32, 32, 1098);
+      { auto m = std::make_unique<MapEditor::Domain::ChunkedMap>(); m->createNew(32, 32, 1098); tabManager.openMap(std::move(m)); }
       MapEditor::AppLogic::CanvasModeCoordinator modeCoord(controller);
       MapEditor::AppLogic::HotkeyController hkCtrl(hkRegistry, viewSettings, nullptr, ingameBox, tabManager);
       hkCtrl.setBrushController(&controller);

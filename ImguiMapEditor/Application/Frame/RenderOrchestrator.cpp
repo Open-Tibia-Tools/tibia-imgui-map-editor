@@ -5,6 +5,7 @@
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Application/PropertiesWiring.h"
+#include "Application/ReplaceMediator.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
 #include "Controllers/HotkeyController.h"
@@ -79,7 +80,12 @@ namespace {
       .clipboard = ctx.clipboard,
       .technical_items = ctx.technical_items,
       .anim_ticks = anim_ticks,
-      .on_replace_selected_tiles = ctx.on_replace_selected_tiles,
+      .on_replace_selected_tiles =
+          ctx.replace_mediator
+              ? std::function<void()>([rm = ctx.replace_mediator]() {
+                  rm->openForActiveSelectedItems();
+                })
+              : std::function<void()>{},
   };
 }
 
@@ -174,10 +180,10 @@ void RenderOrchestrator::render(Context &ctx) {
     }
 
     // Sync non-destructive Replace preview overlay before map canvas renders
-    if (ctx.on_sync_replace_preview) {
+    if (ctx.replace_mediator) {
       auto *cd =
           ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
-      ctx.on_sync_replace_preview(session, cd);
+      ctx.replace_mediator->syncPreviewOverlay(session, cd);
     }
 
     // Render main window (Editor only now) & dispatch any BE-7 context action
@@ -192,8 +198,8 @@ void RenderOrchestrator::render(Context &ctx) {
 
     renderEditorState(ctx, session, ui_elapsed_ms, &anim_ticks);
   } else {
-    if (ctx.on_sync_replace_preview) {
-      ctx.on_sync_replace_preview(nullptr, nullptr);
+    if (ctx.replace_mediator) {
+      ctx.replace_mediator->syncPreviewOverlay(nullptr, nullptr);
     }
     if (ctx.dialogs && ctx.dialogs->replace_dialog.isOpen()) {
       ctx.dialogs->replace_dialog.close();
@@ -298,8 +304,8 @@ void RenderOrchestrator::renderEditorState(
     ctx.minimap->render(&ctx.view_settings->show_minimap_window);
 
     // Browse tile window (orchestrated by BrowseTileController)
-    PropertiesWiring::processBrowseTileFrame(
-        makePropertiesContext(ctx, anim_ticks), session);
+    const auto browse_prop_ctx = makePropertiesContext(ctx, anim_ticks);
+    PropertiesWiring::processBrowseTileFrame(browse_prop_ctx, session);
 
     // Tileset/Palettes widget (brush selection)
     // New PaletteWindowManager - render all category and detached windows
@@ -333,8 +339,8 @@ void RenderOrchestrator::renderEditorState(
         session->dismissSearchCanvasPulse();
       }
       if (!std::holds_alternative<std::monostate>(action) &&
-          ctx.on_search_results_action) {
-        ctx.on_search_results_action(action);
+          ctx.search_context) {
+        SearchMediator::handleSearchResultsAction(*ctx.search_context, action);
       }
     }
 
@@ -362,8 +368,9 @@ void RenderOrchestrator::renderEditorState(
           (void)ctx.dialogs->entity_properties_controller.handleFindItemResult(
               result,
               PropertiesWiring::buildEntityProcessContext(prop_ctx, session));
-        } else if (ctx.on_find_item_result) {
-          ctx.on_find_item_result(std::move(result));
+        } else if (ctx.search_context) {
+          SearchMediator::handleFindItemResult(*ctx.search_context,
+                                               std::move(result));
         }
       }
     }
@@ -376,8 +383,9 @@ void RenderOrchestrator::renderEditorState(
   }
 
   // Strict Editor-only render gate for Advanced Replace Tool window
-  if (ctx.on_render_replace_window) {
-    ctx.on_render_replace_window(session, client_data, sprite_manager);
+  if (ctx.replace_mediator) {
+    ctx.replace_mediator->renderEditorWindow(session, client_data,
+                                             sprite_manager);
   }
 }
 
@@ -415,8 +423,8 @@ void RenderOrchestrator::renderDialogs(
   {
     auto *active =
         ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
-    PropertiesWiring::processDialogsFrame(makePropertiesContext(ctx, anim_ticks),
-                                          active);
+    const auto prop_ctx = makePropertiesContext(ctx, anim_ticks);
+    PropertiesWiring::processDialogsFrame(prop_ctx, active);
   }
   dialogs.set_outfit.render();
 
@@ -479,8 +487,8 @@ void RenderOrchestrator::renderDialogs(
           .on_jump_to_pos = [mp = ctx.map_panel](const Domain::Position &pos) {
             if (mp) mp->setCameraCenter(pos.x, pos.y, pos.z);
           },
-          .on_edit_spawn = [prop_ctx](Domain::Spawn *spawn,
-                                      const Domain::Position &pos) {
+          .on_edit_spawn = [&prop_ctx](Domain::Spawn *spawn,
+                                       const Domain::Position &pos) {
             if (!spawn) return;
             (void)PropertiesWiring::openEntityProperties(
                 prop_ctx,
@@ -490,9 +498,9 @@ void RenderOrchestrator::renderDialogs(
                     .instance_id = spawn->getInstanceId(),
                 });
           },
-          .on_edit_creature = [prop_ctx](Domain::Creature *creature,
-                                         const std::string & /*name*/,
-                                         const Domain::Position &pos) {
+          .on_edit_creature = [&prop_ctx](Domain::Creature *creature,
+                                          const std::string & /*name*/,
+                                          const Domain::Position &pos) {
             if (!creature) return;
             (void)PropertiesWiring::openEntityProperties(
                 prop_ctx,
@@ -534,10 +542,10 @@ void RenderOrchestrator::renderDialogs(
       case UI::MapCompatibilityPopup::Result::LoadWithNewClient:
         if (popup.isIntentMismatch() && ctx.on_perform_version_switch) {
           spdlog::info("Switching client / closing maps from MapCompatibilityPopup");
-          ctx.on_perform_version_switch();
+          ctx.on_perform_version_switch(ctx.host_context);
         } else if (ctx.on_open_client_config) {
           spdlog::info("Opening Client Configuration from MapCompatibilityPopup");
-          ctx.on_open_client_config();
+          ctx.on_open_client_config(ctx.host_context);
         }
         break;
       case UI::MapCompatibilityPopup::Result::Cancel:
@@ -548,14 +556,14 @@ void RenderOrchestrator::renderDialogs(
   }
 
   // Replace Tool modals (chance editor, rule name, confirm execute/delete/clear, unsaved rules)
-  if (ctx.on_render_replace_modals) {
+  if (ctx.replace_mediator) {
     auto *active =
         ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
     auto *cd =
         ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
     auto *sm =
         ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
-    ctx.on_render_replace_modals(active, cd, sm);
+    ctx.replace_mediator->renderModals(active, cd, sm);
   }
 
   // Map Diagnostics window (opened explicitly via Map -> Map Diagnostics...)

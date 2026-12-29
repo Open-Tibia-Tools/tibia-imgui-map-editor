@@ -2,6 +2,7 @@
 
 #include "Presentation/Overlays/OutfitOverlay.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
+#include "Services/ConfigService.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/TechnicalItemRegistry.h"
@@ -623,9 +624,11 @@ void testCreaturePreviewParityAndOcclusion(
     addMapItem(301); // OnTop -> ignored
     addMapItem(302); // Technical -> ignored when techReg supplied
 
+    Services::ConfigService techCfg;
+    techCfg.setArray("technical_items.invisible_walls.server_ids", toml::array{302});
+    techCfg.setArray("technical_items.invisible_walls.client_ids", toml::array{});
     Services::TechnicalItemRegistry techReg;
-    techReg.setCategoryIds(Core::TileIndicatorType::TechInvisibleWall, {302},
-                           {});
+    techReg.loadFromConfig(techCfg);
     require(Services::Preview::computeMapTileElevationPx(&map, pos, &cd,
                                                          &techReg) == 8.0f,
             "computeMapTileElevationPx must ignore OnTop and technical items");

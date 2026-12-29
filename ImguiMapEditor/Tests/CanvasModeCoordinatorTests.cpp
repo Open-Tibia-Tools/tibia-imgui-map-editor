@@ -232,7 +232,11 @@ void testLayeredEscapeCascadeAndTabSwitchAndRegistryClear() {
         "6th Esc with no overrides must return false");
 
   // Tab switch clears magicWandToggled_ and TownTemple without clearing destination selection.
-  h.tabs.createNewMap(16, 16, 1098);
+  {
+    auto mapB = std::make_unique<Domain::ChunkedMap>();
+    mapB->createNew(16, 16, 1098);
+    h.tabs.openMap(std::move(mapB));
+  }
   auto *tabB = h.tabs.getActiveSession();
   tabB->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
   tabB->getSelectionService().selectGround(tabB->getMap(), {2, 2, 7});

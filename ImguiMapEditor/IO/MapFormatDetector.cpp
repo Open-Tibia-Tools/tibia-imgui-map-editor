@@ -327,18 +327,6 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
   return out;
 }
 
-Domain::MapFormatProfile MapFormatDetector::probeFileHeaderAndSidecars(
-    const std::filesystem::path &otbm_path, const OtbmResult &header,
-    const ZoneCodecRegistry &registry, std::vector<std::string> &warnings) {
-  FormatDetectionInput input;
-  input.otbm_path = otbm_path;
-  input.header = header;
-  const FormatDetectionResult detected = detect(input, registry);
-  warnings.insert(warnings.end(), detected.warnings.begin(),
-                  detected.warnings.end());
-  return detected.toProfile();
-}
-
 bool MapFormatDetector::isHeaderProtobufMap(
     const std::filesystem::path &otbm_path, const OtbmResult &header) {
   if (!header.success) {

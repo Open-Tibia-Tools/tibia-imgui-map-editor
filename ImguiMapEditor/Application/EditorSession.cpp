@@ -164,9 +164,7 @@ EditorSession::EditorSession(std::unique_ptr<Domain::MapInstance> document,
     : document_(std::move(document)),
       selection_service_(
           std::make_unique<Services::Selection::SelectionService>()),
-      client_data_(client_data), session_id_(session_id) {
-  selection_adapter_.setService(selection_service_.get());
-}
+      client_data_(client_data), session_id_(session_id) {}
 
 EditorSession::~EditorSession() = default;
 

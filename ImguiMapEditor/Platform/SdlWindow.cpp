@@ -91,13 +91,6 @@ void SdlWindow::getSize(int& width, int& height) const {
     }
 }
 
-void SdlWindow::getFramebufferSize(int& width, int& height) const {
-    if (!window_ || !SDL_GetWindowSizeInPixels(window_, &width, &height)) {
-        width = 0;
-        height = 0;
-    }
-}
-
 float SdlWindow::getDisplayScale() const {
     if (!window_) {
         return 1.0f;

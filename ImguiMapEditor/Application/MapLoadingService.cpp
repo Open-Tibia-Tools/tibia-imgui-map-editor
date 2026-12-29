@@ -330,9 +330,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
 
 MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
     const std::filesystem::path &path,
-    Services::ClientDataService *existing_client_data,
-    Services::SpriteManager *existing_sprite_manager) {
-  (void)existing_sprite_manager;
+    Services::ClientDataService *existing_client_data) {
   MapLoadingResult result;
 
   if (!existing_client_data) {

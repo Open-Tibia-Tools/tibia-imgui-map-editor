@@ -81,12 +81,11 @@ void testTechnicalItemRegistryDefaults() {
           "OTB SID 460 -> TechInvisibleWalkable");
   require(reg.classify(1548, 0, true) == T::TechInvisibleWall,
           "OTB SID 1548 -> TechInvisibleWall");
+  require(reg.classify(459, 0, true) != T::TechInvisibleWall,
+          "459 must not be invisible wall");
   require(reg.classify(9999, 39092, true) == T::TechPrimalLight,
           "OTB CID 39092 -> TechPrimalLight fallback");
   require(reg.classify(100, 100, true) == T::None, "Non-tech OTB item -> None");
-
-  require(reg.isInvisibleWall(1548, 0, true), "1548 must be invisible wall");
-  require(!reg.isInvisibleWall(459, 0, true), "459 must not be invisible wall");
 
   // Protobuf mode (hasOtb = false): matches clientIds
   require(reg.classify(0, 469, false) == T::TechInvisibleStair,
@@ -97,8 +96,6 @@ void testTechnicalItemRegistryDefaults() {
   }
   require(reg.classify(0, 2187, false) == T::TechInvisibleWall,
           "Protobuf CID 2187 -> TechInvisibleWall");
-  require(reg.isInvisibleWall(0, 2187, false),
-          "Protobuf CID 2187 must be invisible wall");
   require(reg.classify(0, 39368, false) == T::TechPrimalLight,
           "Protobuf CID 39368 -> TechPrimalLight");
   require(reg.classify(459, 0, false) == T::TechInvisibleStair ||
@@ -116,10 +113,17 @@ void testTechnicalItemRegistryConfigRoundTrip() {
   std::error_code ec;
   std::filesystem::remove(tempPath, ec);
 
-  Services::TechnicalItemRegistry writer;
-  writer.setCategoryIds(T::TechInvisibleStair, {777, 778}, {888});
+  Services::ConfigService seedCfg;
+  seedCfg.setArray("technical_items.invisible_stairs.server_ids",
+                   toml::array{777, 778});
+  seedCfg.setArray("technical_items.invisible_stairs.client_ids",
+                   toml::array{888});
   // Explicit empty override must survive round-trip instead of reverting.
-  writer.setCategoryIds(T::TechPrimalLight, {}, {});
+  seedCfg.setArray("technical_items.primal_lights.server_ids", toml::array{});
+  seedCfg.setArray("technical_items.primal_lights.client_ids", toml::array{});
+
+  Services::TechnicalItemRegistry writer;
+  writer.loadFromConfig(seedCfg);
 
   {
     Services::ConfigService cfg;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Services/ConfigService.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -350,7 +351,14 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     techItem->width = 2;
     techItem->height = 2;
     TechnicalItemRegistry tech;
-    tech.setCategoryIds(Core::TileIndicatorType::TechInvisibleWall, {459}, {459});
+    {
+      ConfigService techCfg;
+      techCfg.setArray("technical_items.invisible_walls.server_ids",
+                       toml::array{459});
+      techCfg.setArray("technical_items.invisible_walls.client_ids",
+                       toml::array{459});
+      tech.loadFromConfig(techCfg);
+    }
     auto *occMapTile = map.getOrCreateTile({11, 11, 7});
     occMapTile->addItem(std::make_unique<Item>(1025));
     PreviewTileData pvTile(0, 0, 0);

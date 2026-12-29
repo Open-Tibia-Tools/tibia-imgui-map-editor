@@ -98,10 +98,6 @@ void ClientVersionManager::setWorkspaceMappingIntent(
       intent.zone_system_id.empty() ? "none" : intent.zone_system_id);
 }
 
-void ClientVersionManager::clearWorkspaceMappingIntent() {
-  workspace_mapping_intent_.reset();
-}
-
 void ClientVersionManager::update() {
   // Drive async sprite loading
   if (sprite_manager_) {

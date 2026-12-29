@@ -53,18 +53,6 @@ public:
               const std::filesystem::path &path = {});
 
   /**
-   * Create a new empty map as a new tab.
-   * @return Tab index of the new map
-   */
-  int createNewMap(uint16_t width, uint16_t height, uint32_t version);
-
-  /**
-   * Close a tab by index.
-   * @param index Tab index to close
-   */
-  void closeTab(int index);
-
-  /**
    * Extract all sessions from the manager without destroying them.
    * Used for deferred destruction to avoid GPU resource hazards.
    */

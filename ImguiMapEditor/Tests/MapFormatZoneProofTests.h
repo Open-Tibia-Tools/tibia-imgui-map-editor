@@ -135,8 +135,10 @@ void testThirdRectZoneSystemProof(const fs::path &root,
           "MockRect sidecar was not written");
   const auto hdr = OtbmReader::readHeader(map_path);
   std::vector<std::string> warnings;
-  const auto probed = MapFormatDetector::probeFileHeaderAndSidecars(
-      map_path, hdr, codecs, warnings);
+  const auto probed =
+      MapFormatDetector::detect(
+          FormatDetectionInput{.otbm_path = map_path, .header = hdr}, codecs)
+          .toProfile();
   require(probed.zone_system_id == kRectSystemId,
           "MapFormatDetector failed to auto-detect MockRect system");
 
@@ -195,14 +197,15 @@ void testConditionalRealMapsSmoke() {
     return;
   }
   const auto codecs = ZoneCodecRegistry::createDefault();
-  std::vector<std::string> warnings;
 
   const fs::path otbm5 = testy_dir / "tibia-client-15.25.0a00a0" / "world.otbm";
   if (fs::exists(otbm5)) {
     const auto hdr = OtbmReader::readHeader(otbm5);
     require(hdr.success, "Testy 15.25 readHeader failed");
     const auto profile =
-        MapFormatDetector::probeFileHeaderAndSidecars(otbm5, hdr, codecs, warnings);
+        MapFormatDetector::detect(
+            FormatDetectionInput{.otbm_path = otbm5, .header = hdr}, codecs)
+            .toProfile();
     require(profile.otbm_version == OtbmVersion::V5 &&
                 profile.usesSplitSpawns() &&
                 profile.zone_system_id == ZoneSystems::kCanary,
@@ -214,7 +217,9 @@ void testConditionalRealMapsSmoke() {
     const auto hdr = OtbmReader::readHeader(classic);
     require(hdr.success, "Testy 860test readHeader failed");
     const auto profile =
-        MapFormatDetector::probeFileHeaderAndSidecars(classic, hdr, codecs, warnings);
+        MapFormatDetector::detect(
+            FormatDetectionInput{.otbm_path = classic, .header = hdr}, codecs)
+            .toProfile();
     require(!profile.usesSplitSpawns() && profile.zone_system_id.empty(),
             "Testy 860test probe must detect Unified + none");
   }

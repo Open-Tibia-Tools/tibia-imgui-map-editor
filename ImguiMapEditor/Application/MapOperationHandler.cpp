@@ -30,9 +30,22 @@ std::string joinCommaSeparated(const std::vector<std::string> &items) {
   return out;
 }
 
-std::string formatMissingClientReason(const Domain::ClientVersion *cv,
-                                      uint32_t index,
-                                      const std::filesystem::path &data_root) {
+std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
+  std::error_code ec;
+  auto norm = std::filesystem::weakly_canonical(path, ec);
+  if (ec || norm.empty()) norm = path.lexically_normal();
+  std::string key = Utils::fromUtf8Path(norm);
+#ifdef _WIN32
+  key = Utils::toLowerAscii(key);
+#endif
+  return key;
+}
+
+} // namespace
+
+std::string MapOperationHandler::formatMissingClientReason(
+    const Domain::ClientVersion *cv, uint32_t index,
+    const std::filesystem::path &data_root) {
   std::error_code ec;
   if (!cv) return std::format("Client version {} not found.", index);
   if (!cv->isConfigured()) {
@@ -40,11 +53,13 @@ std::string formatMissingClientReason(const Domain::ClientVersion *cv,
   }
   if (!cv->getClientPath().empty() &&
       !std::filesystem::exists(cv->getClientPath(), ec)) {
-    return "Client path does not exist:\n" + Utils::fromUtf8Path(cv->getClientPath());
+    return "Client path does not exist:\n" +
+           Utils::fromUtf8Path(cv->getClientPath());
   }
 
   std::vector<std::string> missing_files;
-  const bool is_proto = (cv->getDataSource() == Domain::ItemDataSource::Protobuf);
+  const bool is_proto =
+      (cv->getDataSource() == Domain::ItemDataSource::Protobuf);
   if (is_proto) {
     const auto catalog = cv->getCatalogPath();
     const auto spr = cv->getSprPath();
@@ -63,7 +78,10 @@ std::string formatMissingClientReason(const Domain::ClientVersion *cv,
   } else {
     auto missingName = [&ec](const std::filesystem::path &p,
                              const char *fb) -> std::string {
-      if (!p.empty() && std::filesystem::exists(p, ec)) return {};
+      if (!p.empty() && std::filesystem::exists(p, ec) &&
+          !std::filesystem::is_directory(p, ec)) {
+        return {};
+      }
       return p.empty() ? std::string(fb) : Utils::fromUtf8Path(p.filename());
     };
     if (cv->getResolvedDatPath().empty()) {
@@ -82,16 +100,9 @@ std::string formatMissingClientReason(const Domain::ClientVersion *cv,
                            ? "items.srv"
                            : "items.otb";
       const auto meta = cv->getItemMetadataPath(std::nullopt, data_root);
-      auto db = missingName(meta, fb);
-      if (!db.empty()) {
-        const auto base = data_root.empty()
-                              ? (std::filesystem::current_path(ec) / "data")
-                              : data_root;
-        const auto fallback =
-            base / (meta.empty() ? std::filesystem::path(fb) : meta.filename());
-        if (std::filesystem::exists(fallback, ec)) db.clear();
+      if (auto db = missingName(meta, fb); !db.empty()) {
+        missing_files.push_back(std::move(db));
       }
-      if (!db.empty()) missing_files.push_back(std::move(db));
     }
   }
 
@@ -100,19 +111,6 @@ std::string formatMissingClientReason(const Domain::ClientVersion *cv,
       joinCommaSeparated(missing_files), Utils::fromUtf8Path(cv->getClientPath()),
       is_proto ? "Protobuf asset " : "");
 }
-
-std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
-  std::error_code ec;
-  auto norm = std::filesystem::weakly_canonical(path, ec);
-  if (ec || norm.empty()) norm = path.lexically_normal();
-  std::string key = Utils::fromUtf8Path(norm);
-#ifdef _WIN32
-  key = Utils::toLowerAscii(key);
-#endif
-  return key;
-}
-
-} // namespace
 
 MapOperationHandler::MapOperationHandler(
     Services::ConfigService &config, Services::ClientVersionRegistry &versions,
@@ -245,7 +243,6 @@ void MapOperationHandler::handleSaveMap() {
   auto *session = tab_manager_.getActiveSession();
   if (!session || !session->getMap()) {
     spdlog::warn("No active map to save");
-    if (on_map_saved_) on_map_saved_(false);
     return;
   }
   saveSessionAsync(session->getID(), nullptr);
@@ -255,14 +252,12 @@ bool MapOperationHandler::handleSaveSession(SessionID session_id) {
   auto *session = findSessionById(session_id);
   if (!session || !session->getMap()) {
     spdlog::warn("Target map session {} not found for save", session_id);
-    if (on_map_saved_) on_map_saved_(false);
     return false;
   }
 
   const std::filesystem::path save_path =
       Utils::toUtf8Path(session->getMap()->getFilename());
   if (save_path.empty()) {
-    if (on_map_saved_) on_map_saved_(false);
     return false;
   }
 
@@ -274,7 +269,6 @@ void MapOperationHandler::saveSessionAsync(SessionID session_id,
   auto *session = findSessionById(session_id);
   if (!session || !session->getMap()) {
     spdlog::warn("Target map session {} not found for save", session_id);
-    if (on_map_saved_) on_map_saved_(false);
     if (cb) cb(false);
     return;
   }
@@ -289,7 +283,6 @@ void MapOperationHandler::saveSessionAsync(SessionID session_id,
 
   if (!file_dialog_service_) {
     notify(NotificationType::Error, "File dialog service unavailable.");
-    if (on_map_saved_) on_map_saved_(false);
     if (cb) cb(false);
     return;
   }
@@ -302,7 +295,6 @@ void MapOperationHandler::saveSessionAsync(SessionID session_id,
       [this, session_id, cb = std::move(cb)](
           const Core::FileDialogResult &res) {
         if (!res.isSelected()) {
-          if (on_map_saved_) on_map_saved_(false);
           if (cb) cb(false);
           return;
         }
@@ -310,7 +302,6 @@ void MapOperationHandler::saveSessionAsync(SessionID session_id,
         if (!target || !target->getMap()) {
           spdlog::warn("Target map session {} closed before save completed",
                        session_id);
-          if (on_map_saved_) on_map_saved_(false);
           if (cb) cb(false);
           return;
         }
@@ -430,7 +421,6 @@ bool MapOperationHandler::performSave(EditorSession &session,
                         : "Map saved successfully!");
     }
 
-    if (on_map_saved_ && !is_save_as) on_map_saved_(true);
     return true;
   }
 
@@ -438,7 +428,6 @@ bool MapOperationHandler::performSave(EditorSession &session,
   session.setFilePath(prev_session_path);
   spdlog::error("Failed to save map: {}", save_result.error);
   notify(NotificationType::Error, "Failed to save map: " + save_result.error);
-  if (on_map_saved_ && !is_save_as) on_map_saved_(false);
   return false;
 }
 

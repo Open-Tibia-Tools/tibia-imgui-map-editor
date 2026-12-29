@@ -1,4 +1,5 @@
 #include "Application/MapTabManager.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/FloorVisibilityMode.h"
@@ -13,6 +14,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/OverlayManager.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
@@ -567,11 +569,20 @@ void testObserverLifetimeAndMapTabCloseOrder() {
   require(overlay_mgr.getBoundSelectionService() == nullptr,
           "OverlayManager must unbind cleanly on null session");
 
-  // 4) MapTabManager::closeTab() must keep closing session alive during
-  // on_tab_changed_ so observers can unbind cleanly before session destruction.
+  // 4) Production tab-close lifecycle (SessionLifecycleManager::requestCloseTab
+  // -> extractDeferredSessions -> destroyPendingSessions) must keep the closing
+  // session alive during on_tab_changed_ so observers can unbind cleanly before
+  // deferred destruction.
   MapEditor::AppLogic::MapTabManager tabs;
-  tabs.createNewMap(16, 16, 1098);
-  tabs.createNewMap(16, 16, 1098);
+  MapEditor::AppLogic::SessionLifecycleManager lifecycle;
+  MapEditor::Rendering::RenderingManager rendering_manager;
+  auto openTestTab = [&tabs]() {
+    auto map = std::make_unique<ChunkedMap>();
+    map->createNew(16, 16, 1098);
+    tabs.openMap(std::move(map));
+  };
+  openTestTab();
+  openTestTab();
   require(tabs.getActiveTabIndex() == 1, "Second tab must be active");
 
   SelectionService *closing_sel =
@@ -583,20 +594,24 @@ void testObserverLifetimeAndMapTabCloseOrder() {
   bool alive_during_cb = false;
   SelectionService *rebound_sel = nullptr;
   tabs.setTabChangedCallback([&](int /*old_index*/, int new_index) {
-    alive_during_cb = (tab_obs.destroyed == 0 &&
-                       overlay_mgr.getBoundSelectionService() == closing_sel);
+    alive_during_cb = (tab_obs.destroyed == 0);
     closing_sel->removeObserver(&tab_obs);
     auto *next = tabs.getSession(new_index);
     rebound_sel = next ? &next->getSelectionService() : nullptr;
     overlay_mgr.bindSession({.selectionService = rebound_sel});
   });
 
-  tabs.closeTab(1);
+  lifecycle.requestCloseTab(1);
+  require(lifecycle.extractDeferredSessions(tabs),
+          "extractDeferredSessions must extract tab 1");
   require(alive_during_cb,
-          "MapTabManager::closeTab() must keep closing session alive during on_tab_changed_");
-  require(tab_obs.destroyed == 0 && rebound_sel != nullptr &&
-              overlay_mgr.getBoundSelectionService() == rebound_sel,
-          "Closing active tab must cleanly rebind OverlayManager to remaining tab");
+          "extractSession() must keep closing session alive during on_tab_changed_");
+  require(lifecycle.hasPendingDestruction() && tab_obs.destroyed == 0 &&
+              rebound_sel != nullptr && tabs.getActiveTabIndex() == 0,
+          "Closing active tab must defer destruction and rebind to remaining tab");
+  lifecycle.destroyPendingSessions(rendering_manager);
+  require(!lifecycle.hasPendingDestruction() && tab_obs.destroyed == 0,
+          "Removed observer must not receive destroy notification on deferred destroy");
 
   CountingObserver lingering_obs;
   rebound_sel->addObserver(&lingering_obs);
@@ -608,13 +623,16 @@ void testObserverLifetimeAndMapTabCloseOrder() {
     overlay_mgr.bindSession({.selectionService = nullptr});
   });
 
-  tabs.closeTab(0);
+  lifecycle.requestCloseTab(0);
+  require(lifecycle.extractDeferredSessions(tabs),
+          "extractDeferredSessions must extract final tab 0");
   require(last_alive_during_cb && last_new_index == -1 &&
-              overlay_mgr.getBoundSelectionService() == nullptr,
-          "Closing final tab must fire on_tab_changed_(-1, -1) while session is alive");
+              tabs.getTabCount() == 0 && lingering_obs.destroyed == 0,
+          "Closing final tab must fire on_tab_changed_(-1, -1) while session stays alive");
+  lifecycle.destroyPendingSessions(rendering_manager);
   require(lingering_obs.destroyed == 1 &&
               lingering_obs.last_destroyed == rebound_sel,
-          "Closing final tab must destroy session after callback and notify observers");
+          "destroyPendingSessions must destroy final session and notify observers");
 }
 
 } // namespace

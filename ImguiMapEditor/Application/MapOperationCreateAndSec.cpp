@@ -239,7 +239,7 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
     // Use existing client data - items will get correct ItemType pointers
     spdlog::info("[MapOperationHandler] Loading map with existing client data");
     result = loading_service_->loadMapWithExistingClientData(
-        path, existing_client_data_, existing_sprite_manager_);
+        path, existing_client_data_);
   } else {
     // First map load - create new client data
     spdlog::info("[MapOperationHandler] Loading map with new client data");
@@ -339,7 +339,6 @@ void MapOperationHandler::notify(NotificationType type,
     spdlog::info("{}", message);
     break;
   case NotificationType::Error:
-    last_error_ = message;
     spdlog::error("{}", message);
     break;
   case NotificationType::Warning:

@@ -111,10 +111,16 @@ public:
   [[nodiscard]] static Core::TeleportPreviewProvider
   buildTeleportPreviewProvider(const Context &ctx,
                                AppLogic::EditorSession *active);
+  static Core::TeleportPreviewProvider
+  buildTeleportPreviewProvider(const Context &&,
+                               AppLogic::EditorSession *) = delete;
 
   [[nodiscard]] static Presentation::EntityPropertiesController::ProcessContext
   buildEntityProcessContext(const Context &ctx,
                             AppLogic::EditorSession *active);
+  static Presentation::EntityPropertiesController::ProcessContext
+  buildEntityProcessContext(const Context &&,
+                            AppLogic::EditorSession *) = delete;
 
   [[nodiscard]] static Presentation::MapContextActionDispatcher::Context
   buildContextMenuDispatchContext(const Context &ctx,

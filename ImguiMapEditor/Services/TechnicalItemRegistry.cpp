@@ -10,8 +10,6 @@
 namespace MapEditor::Services {
 namespace {
 
-constexpr size_t kInvalidIndex = 4;
-
 void appendIdVectorToToml(toml::array &arr, const std::vector<uint32_t> &ids) {
   for (uint32_t id : ids) {
     arr.push_back(static_cast<int64_t>(id));
@@ -145,48 +143,6 @@ TechnicalItemRegistry::classify(uint32_t serverId, uint32_t clientId,
     }
   }
   return Core::TileIndicatorType::None;
-}
-
-bool TechnicalItemRegistry::isInvisibleWall(uint32_t serverId,
-                                            uint32_t clientId,
-                                            bool hasOtb) const noexcept {
-  return classify(serverId, clientId, hasOtb) ==
-         Core::TileIndicatorType::TechInvisibleWall;
-}
-
-const TechnicalItemRegistry::CategoryIds *
-TechnicalItemRegistry::getCategory(Core::TileIndicatorType type) const noexcept {
-  const size_t idx = categoryIndex(type);
-  return (idx < kCategoryCount) ? &categories_[idx] : nullptr;
-}
-
-void TechnicalItemRegistry::setCategoryIds(Core::TileIndicatorType type,
-                                           std::vector<uint32_t> serverIds,
-                                           std::vector<uint32_t> clientIds) {
-  const size_t idx = categoryIndex(type);
-  if (idx >= kCategoryCount) {
-    return;
-  }
-  categories_[idx].serverIds = std::move(serverIds);
-  categories_[idx].clientIds = std::move(clientIds);
-  categories_[idx].rebuildSets();
-  ++version_;
-}
-
-size_t
-TechnicalItemRegistry::categoryIndex(Core::TileIndicatorType type) noexcept {
-  switch (type) {
-  case Core::TileIndicatorType::TechInvisibleStair:
-    return 0;
-  case Core::TileIndicatorType::TechInvisibleWalkable:
-    return 1;
-  case Core::TileIndicatorType::TechInvisibleWall:
-    return 2;
-  case Core::TileIndicatorType::TechPrimalLight:
-    return 3;
-  default:
-    return kInvalidIndex;
-  }
 }
 
 std::string_view

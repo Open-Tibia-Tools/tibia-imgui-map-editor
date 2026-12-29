@@ -109,7 +109,7 @@ void testOptionalBorderOtbmReconstruction(const fs::path &tempDir) {
   MapEditor::AppLogic::MapLoadingService loader(versions, viewSettings, reg,
                                                 tilesets);
   const auto loaded =
-      loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(otbmPath, &clientData);
   require(loaded.success && loaded.map != nullptr,
           "loadMapWithExistingClientData failed");
   auto *tile = loaded.map->getTile({5, 5, 7});

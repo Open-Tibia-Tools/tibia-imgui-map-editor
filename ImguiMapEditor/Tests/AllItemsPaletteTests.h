@@ -10,6 +10,7 @@
 #include "IO/ISpriteSource.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
+#include "Services/ConfigService.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Helpers/AllItemsModel.h"
@@ -428,10 +429,16 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   // TechnicalItemRegistry mutation bumps version and triggers source re-evaluation
   const uint64_t verBefore = techReg.getVersion();
   const uint64_t rebuildsBeforeTech = view.catalogCache().sourceRebuildCount();
-  techReg.setCategoryIds(Core::TileIndicatorType::TechInvisibleWalkable,
-                         {460u, 15653u}, {470u});
+  {
+    Services::ConfigService techCfg;
+    techCfg.setArray("technical_items.invisible_walkable.server_ids",
+                     toml::array{460, 15653});
+    techCfg.setArray("technical_items.invisible_walkable.client_ids",
+                     toml::array{470});
+    techReg.loadFromConfig(techCfg);
+  }
   requireCheck(techReg.getVersion() > verBefore,
-               "TechnicalItemRegistry::setCategoryIds must increment version");
+               "TechnicalItemRegistry::loadFromConfig must increment version");
   view.rebuildSourceIfNeeded(ctx);
   view.drainPendingSpriteChecks(&mockSprites, 1000.0);
   view.rebuildFiltered(settings);

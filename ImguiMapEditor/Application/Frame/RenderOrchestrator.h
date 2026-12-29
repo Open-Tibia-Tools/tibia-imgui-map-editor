@@ -1,9 +1,9 @@
 #pragma once
+#include "Application/SearchMediator.h"
 #include "Presentation/BackgroundRenderer.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Panels/SearchResultsPanel.h"
 #include <cstdint>
-#include <functional>
 #include <memory>
 
 // Forward declarations
@@ -84,6 +84,7 @@ class BrushSettingsPanel;
 
 class AppStateManager;
 class ClientVersionManager;
+class ReplaceMediator;
 struct DialogContainer;
 
 /**
@@ -142,31 +143,18 @@ public:
     AppLogic::HotkeyController *hotkey_controller = nullptr;
     Controllers::SearchController *search_controller = nullptr;
     UI::Panels::SearchResultsPanel *search_results_panel = nullptr;
-    std::function<void(UI::Dialogs::FindItemDialogResult &&)>
-        on_find_item_result;
-    std::function<void(const UI::Panels::SearchResultsPanelAction &)>
-        on_search_results_action;
+    const SearchMediator::Context *search_context = nullptr;
 
-    // Replace Tool hooks (Editor-only render gate + modal pass)
-    std::function<void(AppLogic::EditorSession *,
-                       Services::ClientDataService *)>
-        on_sync_replace_preview;
-    std::function<void(AppLogic::EditorSession *, Services::ClientDataService *,
-                       Services::SpriteManager *)>
-        on_render_replace_window;
-    std::function<void(AppLogic::EditorSession *, Services::ClientDataService *,
-                       Services::SpriteManager *)>
-        on_render_replace_modals;
-    std::function<void()> on_replace_selected_tiles;
+    // Replace Tool mediator (Editor-only render gate + modal pass)
+    ReplaceMediator *replace_mediator = nullptr;
 
     // Map operations (for compatibility popup)
     AppLogic::MapOperationHandler *map_operations = nullptr;
 
-    // Callbacks for actions that require Application state
-    std::function<void()> on_perform_version_switch;
-    std::function<void()> on_open_client_config;
-    std::function<void(int)> on_request_close_tab;
-    std::function<int()> get_active_tab_index;
+    // Host callbacks for actions that require Application state (zero-alloc)
+    void *host_context = nullptr;
+    void (*on_perform_version_switch)(void *) = nullptr;
+    void (*on_open_client_config)(void *) = nullptr;
   };
 
   /**

@@ -251,7 +251,11 @@ inline void runAll() {
   MapEditor::Services::TechnicalItemRegistry techItems;
   MapEditor::AppLogic::MapTabManager tabs;
   tabs.setClientData(&clientData);
-  tabs.createNewMap(32, 32, 1098);
+  {
+    auto initMap = std::make_unique<MapEditor::Domain::ChunkedMap>();
+    initMap->createNew(32, 32, 1098);
+    tabs.openMap(std::move(initMap));
+  }
   auto *session = tabs.getActiveSession();
   auto *sessionMap = session->getMap();
 

@@ -1,5 +1,6 @@
 #include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -18,6 +19,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/GpuShaderLoader.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Resources/ShaderMetadata.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/CreatureRenderer.h"
@@ -121,7 +123,7 @@ void testMultiTabLoadSidecarCreatureStamping() {
                                      tilesetSvc);
 
   const auto loaded =
-      loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(otbmPath, &clientData);
   require(loaded.success && loaded.map != nullptr,
           "loadMapWithExistingClientData failed: " + loaded.error);
 
@@ -200,7 +202,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
 </npcs>)");
 
   const auto resAuth =
-      loader.loadMapWithExistingClientData(hybridOtbm, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(hybridOtbm, &clientData);
   require(resAuth.success && resAuth.map != nullptr,
           "Hybrid load with authoritative -npc.xml failed: " + resAuth.error);
   const auto *dragon = resAuth.map->getTile({10, 10, 7})->getCreature();
@@ -230,7 +232,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
                 R"(<?xml version="1.0"?><npcs/>)");
 
   const auto resFallback =
-      loader.loadMapWithExistingClientData(fallbackOtbm, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(fallbackOtbm, &clientData);
   require(resFallback.success && resFallback.map != nullptr,
           "Hybrid load with empty -npc.xml stub failed: " + resFallback.error);
   const auto *fbDragon = resFallback.map->getTile({10, 10, 7})->getCreature();
@@ -399,11 +401,18 @@ void testPreviewProviderParityAndRevisions() {
 
 void testMapTabManagerBackgroundCloseGuard() {
   AppLogic::MapTabManager tabs;
+  AppLogic::SessionLifecycleManager lifecycle;
+  Rendering::RenderingManager renderingManager;
   int tabChangedCount = 0;
   tabs.setTabChangedCallback([&](int, int) { ++tabChangedCount; });
-  tabs.createNewMap(16, 16, 1098);
-  tabs.createNewMap(16, 16, 1098);
-  tabs.createNewMap(16, 16, 1098);
+  auto openTestTab = [&tabs]() {
+    auto map = std::make_unique<Domain::ChunkedMap>();
+    map->createNew(16, 16, 1098);
+    tabs.openMap(std::move(map));
+  };
+  openTestTab();
+  openTestTab();
+  openTestTab();
   require(tabs.getActiveTabIndex() == 2, "Third tab must be active");
 
   const int beforeExtract = tabChangedCount;
@@ -412,10 +421,16 @@ void testMapTabManagerBackgroundCloseGuard() {
               tabs.getActiveTabIndex() == 1,
           "Closing background tab via extractSession() must not fire on_tab_changed_");
 
-  const int beforeClose = tabChangedCount;
-  tabs.closeTab(0);
-  require(tabChangedCount == beforeClose && tabs.getActiveTabIndex() == 0,
-          "Closing background tab via closeTab() must not fire on_tab_changed_");
+  const int beforeDeferredClose = tabChangedCount;
+  lifecycle.requestCloseTab(0);
+  require(lifecycle.extractDeferredSessions(tabs) &&
+              tabChangedCount == beforeDeferredClose &&
+              tabs.getActiveTabIndex() == 0 &&
+              lifecycle.hasPendingDestruction(),
+          "Closing background tab via SessionLifecycleManager must not fire on_tab_changed_");
+  lifecycle.destroyPendingSessions(renderingManager);
+  require(!lifecycle.hasPendingDestruction() && tabs.getTabCount() == 1,
+          "destroyPendingSessions must finalize background tab teardown");
 }
 
 void testAsciiStringUtils() {

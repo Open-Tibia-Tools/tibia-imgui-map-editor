@@ -22,6 +22,10 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -238,9 +242,55 @@ void testClientVersionAndMapOpValidation(const fs::path& tmp, const fs::path& pr
     TilesetService tilesets(brushes);
     MapOperationHandler handler(cfg, reg, recent, view, tabs, brushes, tilesets);
 
-    handler.handleOpenRecentMap(tmp / "nonexistent.otbm", 2);
-    require(handler.getLastError().find("appearances-*.dat") != std::string::npos,
-            "MapOperationHandler should report missing appearances-*.dat");
+    {
+        std::ostringstream logStream;
+        auto sink = std::make_shared<spdlog::sinks::ostream_sink_st>(logStream);
+        auto logger = spdlog::default_logger();
+        logger->sinks().push_back(sink);
+        struct SinkGuard {
+            std::shared_ptr<spdlog::logger> log;
+            std::shared_ptr<spdlog::sinks::sink> s;
+            ~SinkGuard() {
+                auto& sinks = log->sinks();
+                sinks.erase(std::remove(sinks.begin(), sinks.end(), s), sinks.end());
+            }
+        } guard{logger, sink};
+
+        handler.handleOpenRecentMap(tmp / "nonexistent.otbm", 2);
+        require(logStream.str().find("appearances-*.dat") != std::string::npos,
+                "MapOperationHandler should report missing appearances-*.dat");
+    }
+    require(MapOperationHandler::formatMissingClientReason(&brokenProto, 2, {})
+                .find("appearances-*.dat") != std::string::npos,
+            "formatMissingClientReason should report missing appearances-*.dat");
+
+    // Locked product rule (C-193): explicit custom items.otb/items.srv paths must
+    // never be masked by a same-named file present in bundled data/.
+    const fs::path bundledDataRoot = tmp / "bundled_data_c193";
+    writeTextFile(bundledDataRoot / "items.otb", "bundled-otb");
+    writeTextFile(bundledDataRoot / "items.srv", "bundled-srv");
+
+    ClientVersion customOtbCv(4, 1098, "CustomOtb", 57);
+    customOtbCv.setDataSource(ItemDataSource::OTB);
+    customOtbCv.setClientPath(legacyDir);
+    customOtbCv.setMetadataFile("Tibia.dat");
+    customOtbCv.setSpritesFile("Tibia.spr");
+    customOtbCv.setCustomItemsDbPath(tmp / "missing_custom" / "items.otb");
+    const std::string otbReason =
+        MapOperationHandler::formatMissingClientReason(&customOtbCv, 4, bundledDataRoot);
+    require(otbReason.find("items.otb") != std::string::npos,
+            "Missing custom items.otb must be reported explicitly even when bundled data/items.otb exists");
+
+    ClientVersion customSrvCv(5, 770, "CustomSrv", 1);
+    customSrvCv.setDataSource(ItemDataSource::SRV);
+    customSrvCv.setClientPath(legacyDir);
+    customSrvCv.setMetadataFile("Tibia.dat");
+    customSrvCv.setSpritesFile("Tibia.spr");
+    customSrvCv.setCustomItemsDbPath(tmp / "missing_custom" / "items.srv");
+    const std::string srvReason =
+        MapOperationHandler::formatMissingClientReason(&customSrvCv, 5, bundledDataRoot);
+    require(srvReason.find("items.srv") != std::string::npos,
+            "Missing custom items.srv must be reported explicitly even when bundled data/items.srv exists");
 }
 
 void testClientAssetDetector(const fs::path& protoDir, const fs::path& legacyDir) {

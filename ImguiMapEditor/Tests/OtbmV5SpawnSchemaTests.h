@@ -266,10 +266,11 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
                 rd.map->getMonsterFile().empty() && rd.map->getNpcFile().empty(),
             "S3 OtbmReader::read must not alias spawn_file to monster_file on V5+Unified");
 
-    std::vector<std::string> detWarnings;
     const auto codecs = ZoneCodecRegistry::createDefault();
     const auto profile =
-        MapFormatDetector::probeFileHeaderAndSidecars(uniOtbm, hdr, codecs, detWarnings);
+        MapFormatDetector::detect(
+            FormatDetectionInput{.otbm_path = uniOtbm, .header = hdr}, codecs)
+            .toProfile();
     require(profile.spawn_mode == SpawnStorageMode::Unified,
             "S3 V5+Unified reload flipped to SplitMonsterNpc");
   }

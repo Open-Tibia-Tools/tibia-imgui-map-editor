@@ -76,7 +76,6 @@ class MapLoadingService {
 public:
   using ProgressCallback =
       std::function<void(int percent, const std::string &status)>;
-  using CameraCenterCallback = std::function<void(const Domain::Position &pos)>;
 
   MapLoadingService(Services::ClientVersionRegistry &version_registry,
                     Services::ViewSettings &view_settings,
@@ -113,13 +112,11 @@ public:
    * @param path Path to OTBM file
    * @param existing_client_data Existing client data to use for item type
    * lookup
-   * @param existing_sprite_manager Existing sprite manager to reuse
    * @return Load result with map only (client_data/sprite_manager are null)
    */
   MapLoadingResult loadMapWithExistingClientData(
       const std::filesystem::path &path,
-      Services::ClientDataService *existing_client_data,
-      Services::SpriteManager *existing_sprite_manager);
+      Services::ClientDataService *existing_client_data);
 
   /**
    * Load SEC format map using existing client data.

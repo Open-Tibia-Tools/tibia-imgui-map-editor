@@ -162,7 +162,11 @@ inline void testTabSwitchAndCtrlMagicWandEdgeCases() {
   // 5) onTabSwitched() clears BucketHold, TownTemplePick, and magicWandToggled_
   //    without clearing destination tab selection.
   {
-    h.tabs.createNewMap(16, 16, 1098);
+    {
+      auto destMap = std::make_unique<Domain::ChunkedMap>();
+      destMap->createNew(16, 16, 1098);
+      h.tabs.openMap(std::move(destMap));
+    }
     auto *tabDest = h.tabs.getActiveSession();
     tabDest->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
 

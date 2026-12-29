@@ -57,7 +57,6 @@ public:
       std::unique_ptr<Services::ClientDataService> client_data,
       std::unique_ptr<Services::SpriteManager> sprite_manager,
       const Domain::Position &camera_center)>;
-  using MapSavedCallback = std::function<void(bool success)>;
 
   using SessionID = EditorSession::SessionID;
 
@@ -129,12 +128,9 @@ public:
   void setMapLoadedCallback(MapLoadedCallback callback) {
     on_map_loaded_ = std::move(callback);
   }
-  void setMapSavedCallback(MapSavedCallback callback) {
-    on_map_saved_ = std::move(callback);
-  }
-  [[nodiscard]] const std::string &getLastError() const noexcept {
-    return last_error_;
-  }
+  [[nodiscard]] static std::string
+  formatMissingClientReason(const Domain::ClientVersion *cv, uint32_t index,
+                            const std::filesystem::path &data_root);
   [[nodiscard]] std::optional<Domain::FluidMapping>
   getDetectedFluidMapping() const noexcept;
 
@@ -242,8 +238,6 @@ private:
 
   // Callbacks
   MapLoadedCallback on_map_loaded_;
-  MapSavedCallback on_map_saved_;
-  std::string last_error_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
 };

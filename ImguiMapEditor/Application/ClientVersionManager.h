@@ -101,7 +101,6 @@ public:
   // Strict per-workspace mapping intent (locked on first opened/created map,
   // cleared on releaseAll() when all maps close or client switches).
   void setWorkspaceMappingIntent(const Domain::MapFormatProfile &intent);
-  void clearWorkspaceMappingIntent();
   [[nodiscard]] const std::optional<Domain::MapFormatProfile> &
   getWorkspaceMappingIntent() const noexcept {
     return workspace_mapping_intent_;
@@ -111,12 +110,6 @@ public:
   }
 
   // Pending target client index for two-phase switch/reload
-  void setPendingSwitchTargetIndex(uint32_t target_index) {
-    pending_switch_target_index_ = target_index;
-  }
-  [[nodiscard]] uint32_t getPendingSwitchTargetIndex() const {
-    return pending_switch_target_index_;
-  }
   void clearPendingSwitchTarget() { pending_switch_target_index_ = 0; }
 
   // Accessors (non-owning pointers for external use)
@@ -132,7 +125,6 @@ public:
 
   // Check if resources are loaded
   bool hasClientData() const { return client_data_ != nullptr; }
-  bool hasSpriteManager() const { return sprite_manager_ != nullptr; }
   bool hasSecondaryClient() const { return secondary_client_ != nullptr; }
 
   /**

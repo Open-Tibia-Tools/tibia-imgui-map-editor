@@ -488,7 +488,11 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   ViewSettings viewSettings;
   UI::IngameBoxWindow ingameBox;
   AppLogic::MapTabManager tabManager;
-  tabManager.createNewMap(16, 16, 1098);
+  {
+    auto initMap = std::make_unique<Domain::ChunkedMap>();
+    initMap->createNew(16, 16, 1098);
+    tabManager.openMap(std::move(initMap));
+  }
   auto *session = tabManager.getActiveSession();
   session->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
 
@@ -567,7 +571,11 @@ void testImGuiShortcutsAndEscapeLayering() {
   ViewSettings viewSettings;
   UI::IngameBoxWindow ingameBox;
   AppLogic::MapTabManager tabManager;
-  tabManager.createNewMap(16, 16, 1098);
+  {
+    auto initMap = std::make_unique<Domain::ChunkedMap>();
+    initMap->createNew(16, 16, 1098);
+    tabManager.openMap(std::move(initMap));
+  }
   auto *session = tabManager.getActiveSession();
   session->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
 
