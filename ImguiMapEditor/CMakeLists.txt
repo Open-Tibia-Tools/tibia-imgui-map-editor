@@ -561,11 +561,10 @@ set(UI_SOURCES
     UI/Windows/BrowseTile/BrowseTileFrameChrome.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
     UI/Windows/BrowseTile/TileEntityInspector.cpp
-    UI/Windows/IngameBoxToolbar.cpp
+    UI/Windows/IngameBoxToolbarView.cpp
     UI/Windows/IngameBoxWindow.cpp
     UI/Windows/IngamePreviewHud.cpp
     UI/Windows/MinimapWindow.cpp
-    UI/Windows/MinimapWindowToolbar.cpp
     UI/Windows/PaletteWindow.cpp
     UI/Windows/PaletteWindowRender.cpp
     UI/Windows/PaletteWindowManager.cpp
