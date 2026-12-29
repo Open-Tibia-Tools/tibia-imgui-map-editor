@@ -76,9 +76,6 @@ struct MagicWandTarget {
  * and evaluates tile matching / selection entry collection.
  */
 struct MagicWandTargetResolver {
-  [[nodiscard]] static bool namesEqualCI(std::string_view a,
-                                         std::string_view b) noexcept;
-
   [[nodiscard]] static std::string_view
   getItemName(const Domain::Item *item,
               const Services::ClientDataService *client_data) noexcept;

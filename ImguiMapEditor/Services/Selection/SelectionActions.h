@@ -24,6 +24,7 @@ class HistoryManager;
 } // namespace Domain
 
 namespace Services {
+class BrushSettingsService;
 class ClientDataService;
 namespace Autoborder {
 struct AutoborderExperimentalConfig;
@@ -70,7 +71,24 @@ public:
       BorderizeOptions options = {},
       const Autoborder::AutoborderExperimentalConfig *experimental_config =
           nullptr,
-      Domain::History::HistoryManager *history = nullptr);
+      Domain::History::HistoryManager *history = nullptr,
+      const BrushSettingsService *brush_settings = nullptr,
+      const ClientDataService *client_data = nullptr);
+
+  /**
+   * Reusable in-place ground randomization helper for a set of tile positions.
+   * Uses `registry.getRng()`, preserves ground-equivalent border items, and
+   * mutates server_id/type/client_id in place to preserve item attributes.
+   * When `history` is non-null, BEFORE snapshots are recorded for mutated tiles.
+   *
+   * @return Number of tiles whose ground item changed.
+   */
+  static size_t randomizeGroundTiles(
+      Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
+      std::span<const Domain::Position> positions,
+      const ClientDataService *client_data = nullptr,
+      Domain::History::HistoryManager *history = nullptr,
+      std::vector<Domain::Position> *out_mutated_tiles = nullptr);
 
   /**
    * Build the standard post-edit borderize callback used by Move, Paste, and

@@ -1,10 +1,8 @@
 #pragma once
 
-#include "Brushes/Enums/BrushEnums.h"
 #include "Domain/Position.h"
 #include "Services/Map/GroundFloodFill.h"
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,18 +40,6 @@ struct GroundFillSeed {
   bool matchEmpty = false;
 };
 
-[[nodiscard]] bool namesEqualCI(std::string_view a,
-                                std::string_view b) noexcept;
-
-[[nodiscard]] const Domain::ItemType *
-lookupFillItemType(const Domain::Item *item,
-                   const ClientDataService *clientData) noexcept;
-
-[[nodiscard]] bool
-isGroundBorderCandidate(const Domain::Item *item,
-                        const Brushes::BrushRegistry &registry,
-                        const ClientDataService *clientData);
-
 [[nodiscard]] const Brushes::GroundBrush *resolveGroundBrushForGroundItem(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const ClientDataService *clientData, const Domain::Tile &tile);
@@ -89,12 +75,6 @@ private:
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const ClientDataService *clientData, const Domain::Position &startPos,
     const Brushes::GroundBrush &activeBrush,
-    const GroundFloodFillOptions *options);
-
-[[nodiscard]] std::vector<Domain::Position> collectGroundFloodFillForSeed(
-    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const GroundFillSeed &seed, const Domain::Position &radiusOrigin,
-    size_t max_tiles, bool *outCapped,
     const GroundFloodFillOptions *options);
 
 [[nodiscard]] GroundFloodFillPlan planBorderOnlyFill(

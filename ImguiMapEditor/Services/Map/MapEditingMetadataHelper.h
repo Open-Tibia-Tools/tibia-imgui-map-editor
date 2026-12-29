@@ -47,31 +47,6 @@ inline void sortReverseDeltaOrder(std::vector<Domain::Position> &positions,
             });
 }
 
-inline void appendNeighbors(const Domain::ChunkedMap &map,
-                            const std::vector<Domain::Position> &centers,
-                            std::vector<Domain::Position> &out) {
-  std::unordered_set<Domain::Position> unique_positions(out.begin(), out.end());
-  for (const auto &center : centers) {
-    for (int32_t ny = -1; ny <= 1; ++ny) {
-      for (int32_t nx = -1; nx <= 1; ++nx) {
-        const int64_t px = static_cast<int64_t>(center.x) + nx;
-        const int64_t py = static_cast<int64_t>(center.y) + ny;
-        if (px < 0 || py < 0 ||
-            (map.getWidth() > 0 && px >= static_cast<int64_t>(map.getWidth())) ||
-            (map.getHeight() > 0 &&
-             py >= static_cast<int64_t>(map.getHeight()))) {
-          continue;
-        }
-        const Domain::Position p{static_cast<int32_t>(px),
-                                 static_cast<int32_t>(py), center.z};
-        if (unique_positions.insert(p).second) {
-          out.push_back(p);
-        }
-      }
-    }
-  }
-}
-
 [[nodiscard]] inline std::vector<Domain::Position> collectGroundMoveZoneSources(
     const Domain::ChunkedMap &map,
     const std::vector<Domain::Position> &ground_sources,

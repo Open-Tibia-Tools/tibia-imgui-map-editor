@@ -13,6 +13,8 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Services/Map/GroundBrushVisualMatcher.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 
 namespace MapEditor::AppLogic {
@@ -21,38 +23,20 @@ using namespace Domain::Selection;
 
 namespace {
 
-const Domain::ItemType *lookupItemType(
-    const Domain::Item *item, const Services::ClientDataService *client_data) noexcept {
-  if (!item) return nullptr;
-  if (const auto *cached = item->getType()) return cached;
-  return client_data ? client_data->getItemTypeByServerId(item->getServerId()) : nullptr;
-}
-
 bool nameMatchesTarget(const MagicWandTarget &target, std::string_view name) noexcept {
   if (name.empty()) return false;
-  return (!target.primary_name.empty() && MagicWandTargetResolver::namesEqualCI(name, target.primary_name)) ||
-         (!target.item_name.empty() && MagicWandTargetResolver::namesEqualCI(name, target.item_name));
+  return (!target.primary_name.empty() &&
+          Utils::equalsIgnoreCaseAscii(name, target.primary_name)) ||
+         (!target.item_name.empty() &&
+          Utils::equalsIgnoreCaseAscii(name, target.item_name));
 }
 
 bool isBorderCandidate(const Domain::Item *item, const Brushes::BrushRegistry *registry,
                        const Services::ClientDataService *client_data) {
   if (!item) return false;
-  if (const auto *def = lookupItemType(item, client_data); def && def->isBorder()) return true;
+  if (const auto *def = Services::Map::lookupItemType(item, client_data);
+      def && def->isBorder()) return true;
   return registry && registry->getBorderItemMetadata(item->getServerId()) != nullptr;
-}
-
-bool isOtherGroundBrushItem(const Brushes::BrushRegistry *registry, uint16_t sid,
-                            const Brushes::GroundBrush *target_gb) {
-  if (!registry) return false;
-  for (Brushes::IBrush *b : registry->getRegisteredBrushesForItem(sid)) {
-    if (b == target_gb) continue;
-    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
-    if (!gb) continue;
-    if (gb->isBorderItem(sid)) return true;
-    for (const auto &[gid, chance] : gb->getGroundItems())
-      if (gid == sid && chance > 0) return true;
-  }
-  return false;
 }
 
 template <typename BrushT>
@@ -137,74 +121,6 @@ bool visualMatchesDef(const Domain::ItemType *def, uint32_t client_id,
                  (first_sprite_id != 0 && def->getFirstSpriteId() == first_sprite_id));
 }
 
-bool groundBrushMatchesVisualOrName(
-    const Brushes::GroundBrush *gb, uint32_t client_id, uint32_t first_sprite_id,
-    std::string_view name, const Services::ClientDataService *client_data,
-    bool check_visual, bool check_name, bool allow_sprite_fallback = true) {
-  if (!gb || !client_data) return false;
-  bool has_drawable = false;
-  auto pass = [&](bool allow_zero) {
-    for (const auto &[id, chance] : gb->getGroundItems()) {
-      if (!allow_zero && chance == 0) continue;
-      if (chance > 0) has_drawable = true;
-      const auto *def = client_data->getItemTypeByServerId(id);
-      if (!def) continue;
-      if (check_visual && ((client_id != 0 && def->client_id == client_id) ||
-                           (allow_sprite_fallback && first_sprite_id != 0 &&
-                            def->getFirstSpriteId() == first_sprite_id))) return true;
-      if (check_name && !name.empty() && MagicWandTargetResolver::namesEqualCI(def->name, name)) return true;
-    }
-    return false;
-  };
-  return pass(false) || (!has_drawable && pass(true));
-}
-
-const Brushes::GroundBrush *findMatchingGroundBrush(
-    const Domain::ChunkedMap &map, const Domain::Tile &tile,
-    const MagicWandTarget &target, const Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *client_data, bool &matched_visual_only) {
-  matched_visual_only = false;
-  if (!registry || !client_data) return nullptr;
-  const bool has_visual = target.client_id != 0 || target.first_sprite_id != 0;
-  const bool has_name = !target.item_name.empty();
-  if (!has_visual && !has_name) return nullptr;
-
-  auto matchesBrush = [&](const Brushes::GroundBrush *gb, bool vis, bool nm) {
-    return groundBrushMatchesVisualOrName(
-        gb, target.client_id, target.first_sprite_id, target.item_name, client_data, vis, nm);
-  };
-  const Domain::Position &pos = tile.getPosition();
-  auto scanNeighbors = [&](bool vis, bool nm) -> const Brushes::GroundBrush * {
-    for (int32_t dy = -1; dy <= 1; ++dy) {
-      for (int32_t dx = -1; dx <= 1; ++dx) {
-        if (dx == 0 && dy == 0) continue;
-        const Domain::Tile *nb = map.getTile({pos.x + dx, pos.y + dy, pos.z});
-        if (!nb) continue;
-        if (const auto *gb = Brushes::GroundBrush::resolveGroundBrush(*registry, *nb);
-            matchesBrush(gb, vis, nm)) return gb;
-      }
-    }
-    return nullptr;
-  };
-  auto scanAll = [&](bool vis, bool nm) -> const Brushes::GroundBrush * {
-    for (Brushes::IBrush *brush : registry->getAllBrushes()) {
-      if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
-          matchesBrush(gb, vis, nm)) return gb;
-    }
-    return nullptr;
-  };
-  if (has_visual) {
-    const auto *gb = scanNeighbors(true, false);
-    if (!gb) gb = scanAll(true, false);
-    if (gb) { matched_visual_only = !matchesBrush(gb, false, true); return gb; }
-  }
-  if (has_name) {
-    if (const auto *gb = scanNeighbors(false, true)) return gb;
-    if (const auto *gb = scanAll(false, true)) return gb;
-  }
-  return nullptr;
-}
-
 MagicWandTarget resolveItemTarget(
     const Domain::ChunkedMap &map, const Domain::Tile &tile,
     const Domain::Item *item, const Brushes::BrushRegistry *registry,
@@ -212,7 +128,7 @@ MagicWandTarget resolveItemTarget(
     bool show_spawns) {
   MagicWandTarget target;
   if (!item) return target;
-  const auto *def = lookupItemType(item, client_data);
+  const auto *def = Services::Map::lookupItemType(item, client_data);
   target.origin = tile.getPosition();
   target.item_id = item->getServerId();
   target.client_id = def ? def->client_id : 0;
@@ -259,11 +175,18 @@ MagicWandTarget resolveItemTarget(
       target.kind = MagicWandTargetKind::GroundBrush; target.ground_brush = gb; adoptName(gb); return target;
     }
     if (target.clicked_ground_slot || (def && def->isGround())) {
-      bool visual_only = false;
-      if (const auto *gb = findMatchingGroundBrush(
-              map, tile, target, registry, client_data, visual_only)) {
-        target.kind = MagicWandTargetKind::GroundBrush; target.ground_brush = gb; adoptName(gb);
-        if (visual_only) target.item_name.clear();
+      const auto match = Services::Map::findMatchingGroundBrushByVisualOrName(
+          map, tile.getPosition(), registry, client_data,
+          {.clientId = target.client_id,
+           .firstSpriteId = target.first_sprite_id,
+           .itemName = target.item_name,
+           .allowNameMatch = !target.item_name.empty(),
+           .allowScanAll = true});
+      if (match.brush) {
+        target.kind = MagicWandTargetKind::GroundBrush;
+        target.ground_brush = match.brush;
+        adoptName(match.brush);
+        if (match.matchedVisualOnly) target.item_name.clear();
         return target;
       }
     }
@@ -299,23 +222,10 @@ std::string MagicWandTarget::displayLabel() const {
   return "Target";
 }
 
-bool MagicWandTargetResolver::namesEqualCI(std::string_view a,
-                                           std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
-    unsigned char la = static_cast<unsigned char>(a[i]);
-    unsigned char lb = static_cast<unsigned char>(b[i]);
-    if (la >= 'A' && la <= 'Z') la = static_cast<unsigned char>(la + ('a' - 'A'));
-    if (lb >= 'A' && lb <= 'Z') lb = static_cast<unsigned char>(lb + ('a' - 'A'));
-    if (la != lb) return false;
-  }
-  return true;
-}
-
 std::string_view MagicWandTargetResolver::getItemName(
     const Domain::Item *item,
     const Services::ClientDataService *client_data) noexcept {
-  const auto *def = lookupItemType(item, client_data);
+  const auto *def = Services::Map::lookupItemType(item, client_data);
   return def ? std::string_view(def->name) : std::string_view{};
 }
 
@@ -325,7 +235,7 @@ bool MagicWandTargetResolver::tileHasWallOrDoor(
   for (const auto &item_ptr : tile.getItems()) {
     const Domain::Item *item = item_ptr.get();
     if (!item) continue;
-    if (const auto *def = lookupItemType(item, client_data);
+    if (const auto *def = Services::Map::lookupItemType(item, client_data);
         def && (def->isWall() || def->isDoor())) {
       return true;
     }
@@ -372,7 +282,7 @@ MagicWandTarget MagicWandTargetResolver::resolve(
   const Domain::Item *best_item = nullptr;
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     if (!*it) continue;
-    const auto *def = lookupItemType(it->get(), client_data);
+    const auto *def = Services::Map::lookupItemType(it->get(), client_data);
     const int layer = (def && def->isOnTop()) ? 2 : ((def && def->isOnBottom()) ? 0 : 1);
     if (layer > best_layer) { best_layer = layer; best_item = it->get(); if (layer == 2) break; }
   }
@@ -392,13 +302,21 @@ bool MagicWandTargetResolver::groundBelongsToPatch(
   const Domain::Item *ground = tile.getGround();
   if (!ground) return false;
   if (target.ground_brush->ownsItem(ground)) return true;
-  const auto *def = lookupItemType(ground, client_data);
+  const auto *def = Services::Map::lookupItemType(ground, client_data);
   if (!tile_gb) {
     if (nameMatchesTarget(target, def ? std::string_view(def->name) : std::string_view{})) return true;
-    if (def && groundBrushMatchesVisualOrName(target.ground_brush, def->client_id, def->getFirstSpriteId(),
-                                              def->name, client_data, true, true)) return true;
-  } else if (def && groundBrushMatchesVisualOrName(target.ground_brush, def->client_id, 0u, {},
-                                                    client_data, true, false, false)) {
+    if (def && Services::Map::groundBrushMatchesVisualOrName(
+                   target.ground_brush, def->client_id, def->getFirstSpriteId(),
+                   def->name, client_data,
+                   {.checkVisual = true,
+                    .checkName = true,
+                    .allowSpriteFallback = true})) return true;
+  } else if (def && Services::Map::groundBrushMatchesVisualOrName(
+                        target.ground_brush, def->client_id, 0u, {},
+                        client_data,
+                        {.checkVisual = true,
+                         .checkName = false,
+                         .allowSpriteFallback = false})) {
     return true;
   }
   return visual_matcher && visual_matcher->isActive() && visual_matcher->matchesItem(ground, true);
@@ -424,7 +342,7 @@ bool MagicWandTargetResolver::collectGroundBorderMatches(
     const bool name_match =
         !direct_match && isBorderCandidate(item, registry, client_data) &&
         nameMatchesTarget(target, getItemName(item, client_data)) &&
-        !isOtherGroundBrushItem(registry, sid, target.ground_brush);
+        !Services::Map::isOwnedByOtherGroundBrush(registry, sid, target.ground_brush);
     if (direct_match || name_match ||
         (vis_wall && visual_matcher->matchesItem(item, false)) ||
         (vis_ground && visual_matcher->matchesGroundBorderItem(item))) {
@@ -475,9 +393,10 @@ bool MagicWandTargetResolver::collectTileMatches(
     auto matchesFamily = [&](const Domain::Item *item, bool is_ground) -> bool {
       if (!item) return false;
       if (item->getServerId() == target.item_id) return true;
-      const auto *def = lookupItemType(item, client_data);
+      const auto *def = Services::Map::lookupItemType(item, client_data);
       if (def && (visualMatchesDef(def, target.client_id, target.first_sprite_id) ||
-                  (target.match_by_name && namesEqualCI(def->name, target.item_name)))) return true;
+                  (target.match_by_name &&
+                   Utils::equalsIgnoreCaseAscii(def->name, target.item_name)))) return true;
       return vis && visual_matcher->matchesItem(item, is_ground);
     };
     if (select_ground_slot && ground && matchesFamily(ground, true)) {

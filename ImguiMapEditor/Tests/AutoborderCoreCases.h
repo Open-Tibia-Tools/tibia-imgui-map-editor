@@ -11,6 +11,7 @@
 #include "Domain/ItemType.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/Map/Fill/GroundFillStrategy.h"
 #include "Services/Map/GroundFloodFill.h"
 #include "Tests/TestBrushModeHelper.h"
 #include <algorithm>
@@ -223,7 +224,7 @@ inline void requireAutoborderCoreCases() {
     ruleBlock.setGroup(9);
     ruleBlock.addItem(EdgeType::N, 801, 1);
     SpecificCaseBlock sc;
-    sc.setMatchGroup(9, EdgeType::N);
+    sc.addMatchGroup(9, EdgeType::N);
     sc.setDeleteAll(true);
     ruleBlock.addSpecificCase(sc);
     ownerPtr->addBorderRule({.block = ruleBlock, .outer = false, .targetName = "mg_n"});
@@ -277,18 +278,52 @@ inline void requireAutoborderCoreCases() {
     settings.setAutoBorder(true);
     AutoborderEngine engine;
     DrawContext ctx{.brushSettings = &settings, .brushRegistry = &reg, .ownerBrushId = reg.getBrushId(g2)};
+    Services::Map::Fill::GroundFillStrategy fillStrategy;
+    auto runGroundFill = [&](ChunkedMap &targetMap,
+                             Domain::History::HistoryManager &targetHist,
+                             const GroundBrush &brush,
+                             const Position &startPos) {
+      Services::Map::Fill::FillContext fillCtx{
+          .map = &targetMap,
+          .registry = &reg,
+          .brushSettings = &settings,
+          .autoborderEngine = &engine,
+          .brush = &brush,
+          .autoBorder = settings.getAutoBorder(),
+      };
+      auto plan = fillStrategy.plan(fillCtx, startPos, {});
+      return fillStrategy.apply(targetMap, targetHist, fillCtx, std::move(plan));
+    };
 
-    const auto rawRes = Services::Map::applyGroundFloodFill(map, hist, engine, *g2, {10, 10, 7}, ctx);
-    require(rawRes.applied && rawRes.filled_tiles == 2 &&
+    const auto rawRes = runGroundFill(map, hist, *g2, {10, 10, 7});
+    require(rawRes.applied && rawRes.affectedTiles == 2 &&
                 map.getTile({10, 10, 7})->getGround()->getServerId() == 601 &&
                 map.getTile({11, 10, 7})->getGround()->getServerId() == 601 &&
                 map.getTile({12, 10, 7})->getGround()->getServerId() == 888,
-            "GroundFloodFill must fill contiguous identical RAW ground and stop at different RAW id");
-    const auto sameRes = Services::Map::applyGroundFloodFill(map, hist, engine, *g1, {1, 1, 7}, ctx);
-    require(!sameRes.applied, "GroundFloodFill must ignore same ground brush");
+            "GroundFillStrategy must fill contiguous identical RAW ground and stop at different RAW id");
+    const auto sameRes = runGroundFill(map, hist, *g1, {1, 1, 7});
+    require(!sameRes.applied, "GroundFillStrategy must ignore same ground brush");
 
-    const auto cappedRes = Services::Map::applyGroundFloodFill(map, hist, engine, *g2, {1, 1, 7}, ctx, 2);
-    require(cappedRes.applied && cappedRes.capped && cappedRes.filled_tiles == 2,
+    auto cappedRaw = Services::Map::planGroundFloodFill(
+        map, engine, *g2, {1, 1, 7}, ctx, 2);
+    Services::Map::Fill::FillPlan cappedPlan{
+        .valid = cappedRaw.valid,
+        .capped = cappedRaw.capped,
+        .affectedPositions = std::move(cappedRaw.affected_positions),
+        .diffs = std::move(cappedRaw.diffs),
+        .targetBrushName = g2->getName(),
+    };
+    const Services::Map::Fill::FillContext cappedCtx{
+        .map = &map,
+        .registry = &reg,
+        .brushSettings = &settings,
+        .autoborderEngine = &engine,
+        .brush = g2,
+        .autoBorder = settings.getAutoBorder(),
+    };
+    const auto cappedRes =
+        fillStrategy.apply(map, hist, cappedCtx, std::move(cappedPlan));
+    require(cappedRes.applied && cappedRes.capped && cappedRes.affectedTiles == 2,
             "GroundFloodFill must respect max_tiles cap and set capped=true");
     require(hist.canUndo(), "GroundFloodFill must record single undo op");
     hist.undo(&map, nullptr);
@@ -300,12 +335,12 @@ inline void requireAutoborderCoreCases() {
 
     // autoBorder == false fills directly without border items
     settings.setAutoBorder(false);
-    const auto noAutoRes = Services::Map::applyGroundFloodFill(map, hist, engine, *g2, {3, 1, 7}, ctx);
-    require(noAutoRes.applied && noAutoRes.filled_tiles == 2,
-            "GroundFloodFill with autoBorder=false must fill remaining connected tiles");
+    const auto noAutoRes = runGroundFill(map, hist, *g2, {3, 1, 7});
+    require(noAutoRes.applied && noAutoRes.affectedTiles == 2,
+            "GroundFillStrategy with autoBorder=false must fill remaining connected tiles");
     require(map.getTile({3, 1, 7})->getGround()->getServerId() == 601 &&
                 map.getTile({4, 1, 7})->getGround()->getServerId() == 601,
-            "GroundFloodFill with autoBorder=false did not update all target tiles");
+            "GroundFillStrategy with autoBorder=false did not update all target tiles");
 
     // Bug #2: Enclosed 80x50 (~3,200+ interior tiles) fills cleanly with default max_tiles (no 2048 diamond cutoff)
     ChunkedMap bigMap;
@@ -321,10 +356,9 @@ inline void requireAutoborderCoreCases() {
     }
     Domain::History::HistoryManager bigHist;
     settings.setAutoBorder(false);
-    const auto bigRes = Services::Map::applyGroundFloodFill(
-        bigMap, bigHist, engine, *g2, {60, 55, 7}, ctx);
-    require(bigRes.applied && !bigRes.capped && bigRes.filled_tiles == 78 * 48,
-            "GroundFloodFill must fill entire 78x48 interior without hitting 2048 diamond cutoff");
+    const auto bigRes = runGroundFill(bigMap, bigHist, *g2, {60, 55, 7});
+    require(bigRes.applied && !bigRes.capped && bigRes.affectedTiles == 78 * 48,
+            "GroundFillStrategy must fill entire 78x48 interior without hitting 2048 diamond cutoff");
     require(bigMap.getTile({xMin + 1, yMin + 1, 7})->getGround()->getServerId() == 601 &&
                 bigMap.getTile({xMax - 1, yMax - 1, 7})->getGround()->getServerId() == 601,
             "GroundFloodFill must reach far corners of enclosed region");

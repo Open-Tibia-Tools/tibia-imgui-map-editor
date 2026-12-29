@@ -10,15 +10,11 @@
 #include <vector>
 
 namespace MapEditor::Brushes {
-class BrushRegistry;
 class GroundBrush;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
 class ChunkedMap;
-namespace History {
-class HistoryManager;
-}
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
@@ -50,19 +46,6 @@ struct GroundFloodFillPlan {
   Autoborder::TileDiffList diffs;
 };
 
-struct GroundFloodFillResult {
-  bool applied = false;
-  bool capped = false;
-  size_t filled_tiles = 0;
-  std::vector<Domain::Position> changed_positions;
-};
-
-[[nodiscard]] std::vector<Domain::Position> collectGroundFloodFill(
-    const Domain::ChunkedMap &map, const ::MapEditor::Brushes::BrushRegistry &registry,
-    const Domain::Position &start_pos, const ::MapEditor::Brushes::GroundBrush &brush,
-    size_t max_tiles = 65536, bool *outCapped = nullptr,
-    const GroundFloodFillOptions *options = nullptr);
-
 [[nodiscard]] GroundFloodFillPlan planGroundFillForPositions(
     const Domain::ChunkedMap &map, const Autoborder::AutoborderEngine &engine,
     const ::MapEditor::Brushes::GroundBrush &brush,
@@ -78,14 +61,6 @@ struct GroundFloodFillResult {
     const ::MapEditor::Brushes::DrawContext &ctx, size_t max_tiles = 65536,
     const Autoborder::AutoborderExperimentalConfig *experimentalConfig = nullptr,
     std::optional<bool> autoBorderOverride = std::nullopt,
-    const GroundFloodFillOptions *options = nullptr);
-
-GroundFloodFillResult applyGroundFloodFill(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-    const Autoborder::AutoborderEngine &engine,
-    const ::MapEditor::Brushes::GroundBrush &brush, const Domain::Position &start_pos,
-    const ::MapEditor::Brushes::DrawContext &ctx, size_t max_tiles = 65536,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig = nullptr,
     const GroundFloodFillOptions *options = nullptr);
 
 } // namespace MapEditor::Services::Map

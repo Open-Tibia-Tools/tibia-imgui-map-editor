@@ -9,10 +9,13 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
+#include "Services/Map/GroundBrushVisualMatcher.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <queue>
 #include <unordered_set>
 
@@ -27,44 +30,11 @@ bool containsU32(const std::vector<uint32_t> &vec, uint32_t value) noexcept {
   return value != 0 && std::find(vec.begin(), vec.end(), value) != vec.end();
 }
 
-bool groundBrushMatchesVisualOrName(const Brushes::GroundBrush *gb,
-                                    uint32_t clientId, uint32_t firstSpriteId,
-                                    std::string_view name,
-                                    const ClientDataService *clientData,
-                                    bool checkVisual, bool checkName,
-                                    bool allowSpriteFallback = true) {
-  if (!gb || !clientData) return false;
-  bool hasDrawable = false;
-  auto pass = [&](bool allowZero) {
-    for (const auto &[id, chance] : gb->getGroundItems()) {
-      if (!allowZero && chance == 0) continue;
-      if (chance > 0) hasDrawable = true;
-      const auto *def = clientData->getItemTypeByServerId(id);
-      if (!def) continue;
-      if (checkVisual &&
-          ((clientId != 0 && def->client_id == clientId) ||
-           (allowSpriteFallback && firstSpriteId != 0 &&
-            def->getFirstSpriteId() == firstSpriteId))) return true;
-      if (checkName && !name.empty() && namesEqualCI(def->name, name)) return true;
-    }
-    return false;
-  };
-  return pass(false) || (!hasDrawable && pass(true));
-}
-
-bool isOwnedByOtherGroundBrush(const Brushes::BrushRegistry &registry,
-                               uint16_t sid,
-                               const Brushes::GroundBrush *targetGb) {
-  for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(sid)) {
-    if (b == targetGb) continue;
-    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
-    if (!gb) continue;
-    if (gb->isBorderItem(sid)) return true;
-    for (const auto &[gid, chance] : gb->getGroundItems()) {
-      if (gid == sid && chance > 0) return true;
-    }
-  }
-  return false;
+bool isGroundBorderCandidate(const Domain::Item *item,
+                             const Brushes::BrushRegistry &registry) {
+  return item != nullptr &&
+         registry.isRegisteredBorderItem(
+             static_cast<uint16_t>(item->getServerId()));
 }
 
 bool groundBrushHasGroundItemId(const Brushes::GroundBrush &gb,
@@ -73,57 +43,6 @@ bool groundBrushHasGroundItemId(const Brushes::GroundBrush &gb,
     if (id == itemId) return true;
   }
   return false;
-}
-
-const Brushes::GroundBrush *findMatchingGroundBrushVisualOrName(
-    const Domain::ChunkedMap &map, const Domain::Position &pos,
-    const Domain::ItemType &def, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData,
-    const Brushes::GroundBrush *excludeBrush, bool allowScanAll = true) {
-  if (!clientData) return nullptr;
-  const uint32_t clientId = def.client_id;
-  const uint32_t firstSpriteId = def.getFirstSpriteId();
-  const std::string_view itemName = def.name;
-  const bool hasVisual = clientId != 0 || firstSpriteId != 0;
-  const bool hasName = def.isGround() && !itemName.empty();
-  if (!hasVisual && !hasName) return nullptr;
-  auto matches = [&](const Brushes::GroundBrush *gb, bool vis, bool nm) {
-    return gb && gb != excludeBrush &&
-           groundBrushMatchesVisualOrName(gb, clientId, firstSpriteId, itemName,
-                                          clientData, vis, nm);
-  };
-  auto scanNeighbors = [&](bool vis, bool nm) -> const Brushes::GroundBrush * {
-    for (int32_t dy = -1; dy <= 1; ++dy) {
-      for (int32_t dx = -1; dx <= 1; ++dx) {
-        if (dx == 0 && dy == 0) continue;
-        const Domain::Tile *nb = map.getTile(pos.x + dx, pos.y + dy, pos.z);
-        if (!nb) continue;
-        if (const auto *gb = Brushes::GroundBrush::resolveGroundBrush(registry, *nb);
-            matches(gb, vis, nm)) return gb;
-      }
-    }
-    return nullptr;
-  };
-  auto scanAll = [&](bool vis, bool nm) -> const Brushes::GroundBrush * {
-    for (Brushes::IBrush *brush : registry.getAllBrushes()) {
-      if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
-          matches(gb, vis, nm)) return gb;
-    }
-    return nullptr;
-  };
-  if (hasVisual) {
-    if (const auto *gb = scanNeighbors(true, false)) return gb;
-    if (allowScanAll) {
-      if (const auto *gb = scanAll(true, false)) return gb;
-    }
-  }
-  if (hasName) {
-    if (const auto *gb = scanNeighbors(false, true)) return gb;
-    if (allowScanAll) {
-      if (const auto *gb = scanAll(false, true)) return gb;
-    }
-  }
-  return nullptr;
 }
 
 const Brushes::GroundBrush *resolveGroundBrushForTile(
@@ -135,9 +54,9 @@ const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const ClientDataService *clientData, const Domain::Position &tilePos,
     const Domain::Item &borderItem, const Brushes::GroundBrush &activeBrush) {
-  if (!isGroundBorderCandidate(&borderItem, registry, clientData)) return nullptr;
+  if (!isGroundBorderCandidate(&borderItem, registry)) return nullptr;
   const uint16_t sid = static_cast<uint16_t>(borderItem.getServerId());
-  const Domain::ItemType *def = lookupFillItemType(&borderItem, clientData);
+  const Domain::ItemType *def = lookupItemType(&borderItem, clientData);
 
   // 1. Prefer an 8-neighbor ground brush that owns this border item
   //    (cardinal + name match > cardinal > diagonal + name match > diagonal).
@@ -152,7 +71,9 @@ const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
       const auto *gb = resolveGroundBrushForTile(map, registry, clientData, *nb, false);
       if (!gb || gb == &activeBrush || !gb->isBorderItem(sid)) continue;
       const bool cardinal = (dx == 0 || dy == 0);
-      const bool nameMatch = def && !def->name.empty() && namesEqualCI(gb->getName(), def->name);
+      const bool nameMatch =
+          def && !def->name.empty() &&
+          Utils::equalsIgnoreCaseAscii(gb->getName(), def->name);
       if (cardinal && nameMatch) return gb;
       if (cardinal && !cardinalAny) cardinalAny = gb;
       else if (!cardinal && nameMatch && !diagName) diagName = gb;
@@ -176,7 +97,10 @@ const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
     if (b == &activeBrush) continue;
     const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb || !gb->isBorderItem(sid)) continue;
-    if (def && !def->name.empty() && namesEqualCI(gb->getName(), def->name)) return gb;
+    if (def && !def->name.empty() &&
+        Utils::equalsIgnoreCaseAscii(gb->getName(), def->name)) {
+      return gb;
+    }
     if (!firstCandidate) firstCandidate = gb;
   }
   return firstCandidate;
@@ -241,34 +165,6 @@ std::optional<Domain::Position> findReachableGroundAnchorForBorder(
 
 } // namespace
 
-bool namesEqualCI(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
-    unsigned char la = static_cast<unsigned char>(a[i]);
-    unsigned char lb = static_cast<unsigned char>(b[i]);
-    if (la >= 'A' && la <= 'Z') la = static_cast<unsigned char>(la + ('a' - 'A'));
-    if (lb >= 'A' && lb <= 'Z') lb = static_cast<unsigned char>(lb + ('a' - 'A'));
-    if (la != lb) return false;
-  }
-  return true;
-}
-
-const Domain::ItemType *
-lookupFillItemType(const Domain::Item *item,
-                   const ClientDataService *clientData) noexcept {
-  if (!item) return nullptr;
-  if (const auto *cached = item->getType()) return cached;
-  return clientData ? clientData->getItemTypeByServerId(item->getServerId()) : nullptr;
-}
-
-bool isGroundBorderCandidate(const Domain::Item *item,
-                             const Brushes::BrushRegistry &registry,
-                             const ClientDataService * /*clientData*/) {
-  return item != nullptr &&
-         registry.isRegisteredBorderItem(
-             static_cast<uint16_t>(item->getServerId()));
-}
-
 const Brushes::GroundBrush *resolveGroundBrushForGroundItem(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const ClientDataService *clientData, const Domain::Tile &tile) {
@@ -295,7 +191,7 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
   }
 
   // Pass 2: Border items placed directly in tile->ground without ground_equivalent.
-  const Domain::ItemType *def = lookupFillItemType(ground, clientData);
+  const Domain::ItemType *def = lookupItemType(ground, clientData);
   const Domain::Position &pos = tile.getPosition();
   const Brushes::GroundBrush *nameMatch = nullptr;
   const Brushes::GroundBrush *firstBorderMatch = nullptr;
@@ -309,7 +205,8 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
         if (nb && Brushes::GroundBrush::resolveGroundBrush(registry, *nb) == gb) return gb;
       }
     }
-    if (!nameMatch && def && !def->name.empty() && namesEqualCI(gb->getName(), def->name)) {
+    if (!nameMatch && def && !def->name.empty() &&
+        Utils::equalsIgnoreCaseAscii(gb->getName(), def->name)) {
       nameMatch = gb;
     }
     if (!firstBorderMatch) firstBorderMatch = gb;
@@ -317,10 +214,17 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
   if (nameMatch) return nameMatch;
   if (firstBorderMatch) return firstBorderMatch;
 
-  // Pass 3: Visual/name fallback matching MagicWandTargetResolver.
-  return def ? findMatchingGroundBrushVisualOrName(
-                   map, pos, *def, registry, clientData, nullptr, allowScanAll)
-             : nullptr;
+  // Pass 3: Shared visual/name fallback.
+  if (!def) return nullptr;
+  return findMatchingGroundBrushByVisualOrName(
+             map, pos, &registry, clientData,
+             {.clientId = def->client_id,
+              .firstSpriteId = def->getFirstSpriteId(),
+              .itemName = def->name,
+              .excludeBrush = nullptr,
+              .allowNameMatch = def->isGround() && !def->name.empty(),
+              .allowScanAll = allowScanAll})
+      .brush;
 }
 
 } // namespace
@@ -350,7 +254,7 @@ GroundPatchMatcher::GroundPatchMatcher(
 bool GroundPatchMatcher::matchesLowerName(std::string_view name) const noexcept {
   if (name.empty()) return false;
   for (const auto &candidate : lowerNames_) {
-    if (namesEqualCI(candidate, name)) return true;
+    if (Utils::equalsIgnoreCaseAscii(candidate, name)) return true;
   }
   return false;
 }
@@ -369,7 +273,7 @@ bool GroundPatchMatcher::matchesGround(const Domain::Tile *tile) const {
   if (targetBrush_ != nullptr) {
     const auto *tileGb = Brushes::GroundBrush::resolveGroundBrush(registry_, *tile);
     if (tileGb == targetBrush_ || targetBrush_->ownsItem(ground)) return true;
-    const auto *def = lookupFillItemType(ground, clientData_);
+    const auto *def = lookupItemType(ground, clientData_);
     if (!def) return false;
     return !tileGb ? (matchesLowerName(def->name) || matchesVisual(*def, true))
                    : matchesVisual(*def, false);
@@ -382,9 +286,9 @@ bool GroundPatchMatcher::itemBelongsToTargetBorder(const Domain::Item &item) con
   if (!targetBrush_) return false;
   const uint16_t sid = static_cast<uint16_t>(item.getServerId());
   if (targetBrush_->isBorderItem(sid)) return true;
-  if (!isGroundBorderCandidate(&item, registry_, clientData_) ||
-      isOwnedByOtherGroundBrush(registry_, sid, targetBrush_)) return false;
-  const auto *def = lookupFillItemType(&item, clientData_);
+  if (!isGroundBorderCandidate(&item, registry_) ||
+      isOwnedByOtherGroundBrush(&registry_, sid, targetBrush_)) return false;
+  const auto *def = lookupItemType(&item, clientData_);
   return def && matchesLowerName(def->name);
 }
 
@@ -436,7 +340,7 @@ GroundFillSeed resolveGroundFillSeed(const Domain::ChunkedMap &map,
     const auto &items = startTile->getItems();
     for (auto it = items.rbegin(); it != items.rend(); ++it) {
       if (*it && static_cast<uint16_t>((*it)->getServerId()) == hoveredItemId &&
-          isGroundBorderCandidate(it->get(), registry, clientData)) {
+          isGroundBorderCandidate(it->get(), registry)) {
         if (tryBorderItem(**it)) return out;
         break;
       }
@@ -465,7 +369,7 @@ GroundFillSeed resolveGroundFillSeed(const Domain::ChunkedMap &map,
   if (startTile) {
     const auto &items = startTile->getItems();
     for (auto it = items.rbegin(); it != items.rend(); ++it) {
-      if (*it && isGroundBorderCandidate(it->get(), registry, clientData) &&
+      if (*it && isGroundBorderCandidate(it->get(), registry) &&
           tryBorderItem(**it)) return out;
     }
     if (startTile->hasGround()) return out;

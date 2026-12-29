@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Services/ConfigService.h"
+#include "Services/Map/Fill/GroundFillStrategy.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -88,12 +89,19 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
     AutoborderEngine engine;
     History::HistoryManager hist;
-    DrawContext ctx{.brushSettings = &settings,
-                    .brushRegistry = &reg,
-                    .experimentalConfig = &exp};
-    const auto res =
-        applyGroundFloodFill(map, hist, engine, *fill, {10, 10, 7}, ctx, 100, &exp);
-    require(res.applied && res.filled_tiles == 25,
+    Fill::GroundFillStrategy fillStrategy;
+    Fill::FillContext fillCtx{
+        .map = &map,
+        .registry = &reg,
+        .brushSettings = &settings,
+        .autoborderEngine = &engine,
+        .brush = fill,
+        .autoBorder = autoBorder,
+        .experimentalConfig = &exp,
+    };
+    auto plan = fillStrategy.plan(fillCtx, {10, 10, 7}, {});
+    const auto res = fillStrategy.apply(map, hist, fillCtx, std::move(plan));
+    require(res.applied && res.affectedTiles == 25,
             "flood fill must fill all 25 contiguous tiles even with border_art=true");
     for (int32_t y = 8; y <= 12; ++y)
       for (int32_t x = 8; x <= 12; ++x)
@@ -105,9 +113,10 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     }
     exp.setEdgeFeatheringEnabled(true);
     exp.edge_feathering_strength = 1.0f;
-    const auto resF =
-        applyGroundFloodFill(map, hist, engine, *target, {10, 10, 7}, ctx, 100, &exp);
-    require(resF.applied && resF.filled_tiles == 25,
+    fillCtx.brush = target;
+    auto planF = fillStrategy.plan(fillCtx, {10, 10, 7}, {});
+    const auto resF = fillStrategy.apply(map, hist, fillCtx, std::move(planF));
+    require(resF.applied && resF.affectedTiles == 25,
             "flood fill must not erode region when Smart-Auto feathering is ON");
     for (int32_t y = 8; y <= 12; ++y)
       for (int32_t x = 8; x <= 12; ++x)

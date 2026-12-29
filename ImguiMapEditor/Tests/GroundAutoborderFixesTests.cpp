@@ -25,7 +25,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Brushes/BorderLookupService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/Map/GroundFloodFill.h"
+#include "Services/Map/Fill/GroundFillStrategy.h"
 #include "Services/Map/MapBorderizeService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
@@ -362,12 +362,18 @@ void testWorkflowAndServiceFixes() {
     for (int x = 10; x <= 12; ++x)
       map.getOrCreateTile({x, 10, 7})->setGround(std::make_unique<Item>(777));
     Autoborder::AutoborderEngine engine;
-    const auto ffRes = Map::applyGroundFloodFill(
-        map, hist, engine, *gb, {10, 10, 7},
-        {.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(gb)}, 16384);
-    require(ffRes.applied && ffRes.filled_tiles == 3 &&
+    Map::Fill::GroundFillStrategy fillStrategy;
+    Map::Fill::FillContext fillCtx{
+        .map = &map,
+        .registry = &reg,
+        .autoborderEngine = &engine,
+        .brush = gb,
+    };
+    auto ffPlan = fillStrategy.plan(fillCtx, {10, 10, 7}, {});
+    const auto ffRes = fillStrategy.apply(map, hist, fillCtx, std::move(ffPlan));
+    require(ffRes.applied && ffRes.affectedTiles == 3 &&
                 map.getTile({12, 10, 7})->getGround()->getServerId() == 100,
-            "applyGroundFloodFill must fill contiguous identical RAW ground tiles");
+            "GroundFillStrategy must fill contiguous identical RAW ground tiles");
   }
 
   { // (c) MapBorderizeService + SelectionActions (randomize=false & non-expanding selection)

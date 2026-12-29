@@ -7,6 +7,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
+#include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
@@ -413,14 +414,18 @@ void testSharedTemplateDisambiguationAndStartRadius() {
     for (int32_t x = 3; x <= 5; ++x) {
       map.getOrCreateTile({x, 2, 7})->emplaceGround(4526, nullptr);
     }
+    Autoborder::AutoborderEngine engine;
+    DrawContext ctx{.clientData = &fx.cd,
+                    .brushRegistry = &fx.reg,
+                    .ownerBrushId = fx.reg.getBrushId(fx.sand)};
     Map::GroundFloodFillOptions opts;
     opts.max_radius = 2;
     opts.client_data = &fx.cd;
     opts.hovered_item_id = 4542;
-    bool capped = false;
-    const auto pts = Map::collectGroundFloodFill(map, fx.reg, {2, 2, 7}, *fx.sand,
-                                                 64, &capped, &opts);
-    check(capped && pts.size() == 2 &&
+    const auto plan = Map::planGroundFloodFill(
+        map, engine, *fx.sand, {2, 2, 7}, ctx, 64, nullptr, false, &opts);
+    const auto &pts = plan.affected_positions;
+    check(plan.capped && pts.size() == 2 &&
               std::find(pts.begin(), pts.end(), Position(3, 2, 7)) != pts.end() &&
               std::find(pts.begin(), pts.end(), Position(4, 2, 7)) != pts.end() &&
               std::find(pts.begin(), pts.end(), Position(5, 2, 7)) == pts.end(),

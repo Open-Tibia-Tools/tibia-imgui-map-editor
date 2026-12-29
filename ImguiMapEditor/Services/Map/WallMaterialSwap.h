@@ -14,9 +14,6 @@ class WallBrush;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
-namespace History {
-class HistoryManager;
-}
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services::Map {
@@ -39,14 +36,6 @@ struct WallSwapPlan {
   size_t preservedUnmappedDoors = 0;
 };
 
-struct WallSwapApplyResult {
-  bool applied = false;
-  bool capped = false;
-  size_t swappedTiles = 0;
-  size_t swappedDoors = 0;
-  std::vector<Domain::Position> changedPositions;
-};
-
 [[nodiscard]] WallComponentResult collectConnectedWallComponent(
     const Domain::ChunkedMap &map,
     const ::MapEditor::Brushes::BrushRegistry &registry,
@@ -67,9 +56,5 @@ struct WallSwapApplyResult {
     std::span<const Domain::Position> positions,
     const ::MapEditor::Brushes::WallBrush &targetBrush, uint32_t seed = 0,
     bool autoBorder = true, size_t maxTiles = 4096);
-
-WallSwapApplyResult applyWallMaterialSwap(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-    const WallSwapPlan &plan);
 
 } // namespace MapEditor::Services::Map
