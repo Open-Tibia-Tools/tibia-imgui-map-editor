@@ -1,4 +1,5 @@
 #include "Application/PlatformManager.h"
+#include "Services/StoragePaths.h"
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
 
@@ -8,7 +9,17 @@ PlatformManager::PlatformManager() = default;
 
 PlatformManager::~PlatformManager() { shutdown(); }
 
+void PlatformManager::initializePaths() {
+  if (paths_registered_) {
+    return;
+  }
+  Services::StoragePaths::setPlatformPaths(&platform_paths_);
+  paths_registered_ = true;
+}
+
 bool PlatformManager::initialize(Services::ConfigService &config) {
+  initializePaths();
+
   if (!window_controller_.initialize(config))
     return false;
 
@@ -38,6 +49,10 @@ void PlatformManager::shutdown() {
   }
   imgui_backend_.shutdown();
   window_controller_.shutdown();
+  if (paths_registered_) {
+    Services::StoragePaths::setPlatformPaths(nullptr);
+    paths_registered_ = false;
+  }
 }
 
 bool PlatformManager::update() {

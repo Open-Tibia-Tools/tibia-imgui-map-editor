@@ -7,10 +7,11 @@
 #include "Application/PropertiesWiring.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
+#include "Controllers/HotkeyController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
-#include "Platform/GlfwWindow.h"
 #include "Platform/ImGuiBackend.h"
+#include "Platform/SdlWindow.h"
 #include "Core/Config.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Creature.h"
@@ -212,9 +213,18 @@ void RenderOrchestrator::render(Context &ctx) {
 }
 
 void RenderOrchestrator::beginFrame(Context &ctx) {
+  if (ctx.app_settings) {
+    ctx.imgui_backend->setTheme(ctx.app_settings->theme);
+  }
   ctx.imgui_backend->newFrame();
   if (ctx.app_settings) {
     UI::setActiveSlotStyle(ctx.app_settings->slotStyle);
+  }
+  if (ctx.hotkey_controller) {
+    const bool is_editor =
+        ctx.state_manager &&
+        ctx.state_manager->isInState(AppStateManager::State::Editor);
+    ctx.hotkey_controller->processImGuiInput(is_editor);
   }
 }
 

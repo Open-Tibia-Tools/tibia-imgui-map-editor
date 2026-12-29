@@ -1,18 +1,20 @@
-#include "ImGuiBackend.h"
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-#include <imgui.h>
-#include <imgui_internal.h>
-#include <imgui_impl_glfw.h>
-#include <imgui_impl_opengl3.h>
-#include <spdlog/spdlog.h>
+#include "Platform/ImGuiBackend.h"
+
 #include "Services/StoragePaths.h"
+#include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "Utils/PathUtf8.h"
+#include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <imgui.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_internal.h>
+#include <misc/freetype/imgui_freetype.h>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -21,8 +23,7 @@
 #  error "ImGuiBackend DPI scaling requires Dear ImGui 1.92.0 or newer."
 #endif
 
-namespace MapEditor {
-namespace Platform {
+namespace MapEditor::Platform {
 
 namespace {
 
@@ -34,12 +35,6 @@ constexpr float kReferenceFontSize = UI::Typography::DEFAULT_BASE_SIZE;
 // verdanab.ttf has (ascent - descent) / unitsPerEm = 2489 / 2048 = 1.21533, so
 // 11.1px EM == 13.5px in ImGui's ScaleForPixelHeight (Role::Small 13px * 1.0385).
 constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
-constexpr float kBoldHudRasterizerMultiply = 1.40f;
-
-[[nodiscard]] std::string pathToUtf8(const std::filesystem::path& path) {
-    const auto u8 = path.u8string();
-    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-}
 
 [[nodiscard]] std::filesystem::path findFirstRegularFile(
     const std::vector<std::filesystem::path>& candidates) {
@@ -107,7 +102,6 @@ constexpr float kBoldHudRasterizerMultiply = 1.40f;
     const auto cwd = safeCurrentPath();
     const auto bundled_data = Services::StoragePaths::getBundledDataDir();
 
-    // 1. Bundled: data/fonts/verdana.ttf (relative to exe dir, CWD, and bundled data dir)
     if (!exe_dir.empty()) {
         candidates.push_back(exe_dir / "data" / "fonts" / "verdana.ttf");
         candidates.push_back(exe_dir / "data" / "fonts" / "Verdana.ttf");
@@ -121,7 +115,6 @@ constexpr float kBoldHudRasterizerMultiply = 1.40f;
         candidates.push_back(bundled_data / "fonts" / "Verdana.ttf");
     }
 
-    // 2-4. OS standard Verdana locations
 #ifdef _WIN32
     candidates.emplace_back(R"(C:\Windows\Fonts\verdana.ttf)");
     if (const auto windir = getWinDirPath(); !windir.empty()) {
@@ -183,110 +176,21 @@ constexpr float kBoldHudRasterizerMultiply = 1.40f;
     return findFirstRegularFile(candidates);
 }
 
-[[nodiscard]] bool equalsMetric(float a, float b) {
-    return a == b;
-}
-
-[[nodiscard]] bool equalsMetric(const ImVec2& a, const ImVec2& b) {
-    return a.x == b.x && a.y == b.y;
-}
-
-// Visits every style metric scaled by ImGuiStyle::ScaleAllSizes() in Dear ImGui 1.93.1.
-template <typename Fn>
-void forEachScalableStyleMember(Fn&& fn) {
-    fn(&ImGuiStyle::WindowPadding);
-    fn(&ImGuiStyle::WindowRounding);
-    fn(&ImGuiStyle::WindowBorderSize);
-    fn(&ImGuiStyle::WindowMinSize);
-    fn(&ImGuiStyle::WindowBorderHoverPadding);
-    fn(&ImGuiStyle::ChildRounding);
-    fn(&ImGuiStyle::ChildBorderSize);
-    fn(&ImGuiStyle::PopupRounding);
-    fn(&ImGuiStyle::PopupBorderSize);
-    fn(&ImGuiStyle::FramePadding);
-    fn(&ImGuiStyle::FrameBorderSize);
-    fn(&ImGuiStyle::FrameRounding);
-    fn(&ImGuiStyle::ItemSpacing);
-    fn(&ImGuiStyle::ItemInnerSpacing);
-    fn(&ImGuiStyle::CellPadding);
-    fn(&ImGuiStyle::TouchExtraPadding);
-    fn(&ImGuiStyle::IndentSpacing);
-    fn(&ImGuiStyle::ColumnsMinSpacing);
-    fn(&ImGuiStyle::ScrollbarSize);
-    fn(&ImGuiStyle::ScrollbarRounding);
-    fn(&ImGuiStyle::ScrollbarPadding);
-    fn(&ImGuiStyle::GrabMinSize);
-    fn(&ImGuiStyle::GrabRounding);
-    fn(&ImGuiStyle::LogSliderDeadzone);
-    fn(&ImGuiStyle::ImageRounding);
-    fn(&ImGuiStyle::ImageBorderSize);
-    fn(&ImGuiStyle::TabRounding);
-    fn(&ImGuiStyle::TabBorderSize);
-    fn(&ImGuiStyle::TabMinWidthBase);
-    fn(&ImGuiStyle::TabMinWidthShrink);
-    fn(&ImGuiStyle::TabCloseButtonMinWidthSelected);
-    fn(&ImGuiStyle::TabCloseButtonMinWidthUnselected);
-    fn(&ImGuiStyle::TabBarBorderSize);
-    fn(&ImGuiStyle::TabBarOverlineSize);
-    fn(&ImGuiStyle::TreeLinesSize);
-    fn(&ImGuiStyle::TreeLinesRounding);
-    fn(&ImGuiStyle::MenuItemRounding);
-    fn(&ImGuiStyle::SelectableRounding);
-    fn(&ImGuiStyle::DragDropTargetRounding);
-    fn(&ImGuiStyle::DragDropTargetBorderSize);
-    fn(&ImGuiStyle::DragDropTargetPadding);
-    fn(&ImGuiStyle::ColorMarkerSize);
-    fn(&ImGuiStyle::InputTextCursorSize);
-    fn(&ImGuiStyle::SeparatorSize);
-    fn(&ImGuiStyle::SeparatorTextBorderSize);
-    fn(&ImGuiStyle::SeparatorTextPadding);
-    fn(&ImGuiStyle::DockingSeparatorSize);
-    fn(&ImGuiStyle::DisplayWindowPadding);
-    fn(&ImGuiStyle::DisplaySafeAreaPadding);
-    fn(&ImGuiStyle::MouseCursorScale);
-}
-
-[[nodiscard]] bool captureExternalStyleEdits(const ImGuiStyle& current,
-                                             const ImGuiStyle& last_scaled,
-                                             ImGuiStyle& base_style) {
-    bool changed = false;
-    forEachScalableStyleMember([&](auto member) {
-        if (!equalsMetric(current.*member, last_scaled.*member)) {
-            base_style.*member = current.*member;
-            changed = true;
-        }
-    });
-    return changed;
-}
-
-void restoreUnscaledMetrics(ImGuiStyle& target, const ImGuiStyle& base_style) {
-    forEachScalableStyleMember([&](auto member) {
-        target.*member = base_style.*member;
-    });
-    target._MainScale = 1.0f;
-}
-
-[[nodiscard]] float queryWindowDpiScale(GLFWwindow* window) {
+[[nodiscard]] float computeUiScale(const IWindow* window) {
     if (!window) {
         return 1.0f;
     }
-    // ImGui_ImplGlfw_GetContentScaleForWindow returns 1.0f on macOS/Wayland
-    // (where DisplayFramebufferScale handles HiDPI) and queries the window's
-    // active monitor content scale on Windows/X11, avoiding double-scaling.
-    const float raw_scale = ImGui_ImplGlfw_GetContentScaleForWindow(window);
-    if (!(raw_scale > 0.0f) || !std::isfinite(raw_scale)) {
-        return 1.0f;
+    const float display_scale = window->getDisplayScale();
+    const float pixel_density = window->getPixelDensity();
+    float raw_scale = 1.0f;
+    if (display_scale > 0.0f && pixel_density > 0.0f &&
+        std::isfinite(display_scale) && std::isfinite(pixel_density)) {
+        raw_scale = display_scale / pixel_density;
     }
     return std::clamp(raw_scale, kMinDpiScale, kMaxDpiScale);
 }
 
 } // namespace
-
-struct ImGuiBackend::DpiScaleState {
-    ImGuiStyle base_style{};
-    ImGuiStyle last_scaled_style{};
-    bool style_scaled_once = false;
-};
 
 ImGuiBackend::ImGuiBackend() = default;
 
@@ -299,6 +203,8 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         return true;
     }
 
+    window_ = &window;
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
@@ -310,35 +216,30 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    // Keep editor hotkeys usable while the docked map window is focused:
-    // io.WantCaptureKeyboard remains true whenever a widget is active or a
-    // modal dialog is open, while HotkeyController separately guards popups
-    // and visible keyboard-navigation cursor keys.
     io.ConfigNavCaptureKeyboard = false;
 
     // Single-owner host-managed DPI policy: ImGuiBackend exclusively owns
-    // style.FontScaleDpi and style.ScaleAllSizes() from the GLFW window's
-    // active monitor content scale. Keep Dear ImGui's experimental automatic
-    // DPI font/viewport scaling disabled so only one owner mutates FontScaleDpi.
+    // style.FontScaleDpi and style.ScaleAllSizes() from SDL3 display metrics.
     io.ConfigDpiScaleFonts = false;
     io.ConfigDpiScaleViewports = false;
 
-    // Set custom ini path if provided (must be stable pointer)
     if (ini_path && ini_path[0] != '\0') {
         io.IniFilename = ini_path;
     }
 
-    // Set dark theme baseline (Application applies user theme right after init)
     ImGui::StyleColorsDark();
 
-    // Setup platform/renderer backends first so ImGui_ImplGlfw_GetContentScaleForWindow
-    // can inspect backend platform data (e.g. Wayland detection).
-    GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window.getNativeHandle());
-    native_window_ = glfw_window;
-    ImGui_ImplGlfw_InitForOpenGL(glfw_window, true);
-    crosshair_cursor_ = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
+    auto* sdl_window = static_cast<SDL_Window*>(window.getNativeHandle());
+    void* gl_context = window.getGLContext();
+    if (!ImGui_ImplSDL3_InitForOpenGL(sdl_window, gl_context)) {
+        spdlog::error("Failed to initialize ImGui SDL3 OpenGL backend.");
+        ImGui::DestroyContext();
+        window_ = nullptr;
+        return false;
+    }
 
-    // Select appropriate GLSL version based on GL version
+    crosshair_cursor_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+
     const int gl_major = window.getGLVersionMajor();
     const int gl_minor = window.getGLVersionMinor();
 
@@ -349,27 +250,36 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         glsl_version = "#version 430";
     }
 
-    ImGui_ImplOpenGL3_Init(glsl_version);
+    if (!ImGui_ImplOpenGL3_Init(glsl_version)) {
+        spdlog::error("Failed to initialize ImGui OpenGL3 backend ({}).", glsl_version);
+        if (crosshair_cursor_) {
+            SDL_DestroyCursor(crosshair_cursor_);
+            crosshair_cursor_ = nullptr;
+        }
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        window_ = nullptr;
+        return false;
+    }
 
-    // Apply initial DPI and global base font size BEFORE loading fonts.
-    dpi_scale_ = queryWindowDpiScale(glfw_window);
-    dpi_state_ = std::make_unique<DpiScaleState>();
+    // FreeType light hinting matches ClearType-style vertical snapping while
+    // preserving horizontal glyph spacing across DPI scales.
+    io.Fonts->FontLoaderFlags |= ImGuiFreeTypeLoaderFlags_LightHinting;
+
+    dpi_scale_ = computeUiScale(window_);
     const float base_font_size = UI::Typography::getBaseSize();
     ImGuiStyle& style = ImGui::GetStyle();
     style.FontScaleDpi = dpi_scale_;
     style.FontSizeBase = base_font_size;
     style._NextFrameFontSizeBase = base_font_size;
 
-    // Single editor font family: Verdana (Dear ImGui 1.93.1 dynamically rasterizes
-    // all needed BMP glyphs including Latin & Polish/Central European on demand
-    // at any Small/Body/Title size and DPI scale).
     ImFont* primary_font = nullptr;
     const auto verdana_path = findVerdanaFontPath();
     if (!verdana_path.empty()) {
         ImFontConfig verdana_cfg{};
         verdana_cfg.SizePixels = kReferenceFontSize;
         verdana_cfg.Flags |= ImFontFlags_NoLoadError;
-        const std::string utf8_path = pathToUtf8(verdana_path);
+        const std::string utf8_path = Utils::fromUtf8Path(verdana_path);
         primary_font = io.Fonts->AddFontFromFileTTF(utf8_path.c_str(),
                                                     kReferenceFontSize,
                                                     &verdana_cfg);
@@ -396,8 +306,6 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
     }
     io.FontDefault = primary_font;
 
-    // Merge FontAwesome 6 icons into the SAME primary font so icons dynamically
-    // scale with Small/Body/Title roles and monitor DPI.
     const auto fa_path = findBundledFontPath("fa-solid-900.ttf");
     if (!fa_path.empty()) {
         ImFontConfig icon_cfg{};
@@ -406,10 +314,10 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         icon_cfg.SizePixels = kReferenceFontSize;
         icon_cfg.GlyphMinAdvanceX = kReferenceFontSize;
         icon_cfg.Flags |= ImFontFlags_NoLoadError;
-        static const ImWchar icon_ranges[] = { 0xe005, 0xf8ff, 0 }; // FontAwesome 6 range
+        static const ImWchar icon_ranges[] = { 0xe005, 0xf8ff, 0 };
         static const ImWchar icon_exclude_ranges[] = { 0x0001, 0xe004, 0xf900, 0xffff, 0 };
         icon_cfg.GlyphExcludeRanges = icon_exclude_ranges;
-        const std::string utf8_fa = pathToUtf8(fa_path);
+        const std::string utf8_fa = Utils::fromUtf8Path(fa_path);
         if (!io.Fonts->AddFontFromFileTTF(utf8_fa.c_str(), kReferenceFontSize,
                                           &icon_cfg, icon_ranges)) {
             spdlog::warn("Failed to merge FontAwesome icons from '{}'", utf8_fa);
@@ -418,9 +326,6 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         spdlog::warn("FontAwesome icon font (fa-solid-900.ttf) not found.");
     }
 
-    // Load crisp pixel-snapped Verdana Bold (same Verdana font family) for
-    // Tibia / OTClient-style map HUD overlays (creature names, spawn timers,
-    // In-Game Preview nameplate). Falls back cleanly to primary font when absent.
     ImFont* bold_font = nullptr;
     const auto verdana_bold_path = findVerdanaBoldFontPath();
     if (!verdana_bold_path.empty()) {
@@ -430,9 +335,8 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         bold_cfg.OversampleH = 1;
         bold_cfg.OversampleV = 1;
         bold_cfg.ExtraSizeScale = kBoldHudExtraSizeScale;
-        bold_cfg.RasterizerMultiply = kBoldHudRasterizerMultiply;
         bold_cfg.Flags |= ImFontFlags_NoLoadError;
-        const std::string utf8_bold_path = pathToUtf8(verdana_bold_path);
+        const std::string utf8_bold_path = Utils::fromUtf8Path(verdana_bold_path);
         bold_font = io.Fonts->AddFontFromFileTTF(utf8_bold_path.c_str(),
                                                  kReferenceFontSize,
                                                  &bold_cfg);
@@ -449,7 +353,7 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
     }
     UI::Typography::setBoldFont(bold_font);
 
-    spdlog::info("ImGui initialized with {} (DPI scale: {:.2f}x, base font: {:.0f} pt)",
+    spdlog::info("ImGui initialized with SDL3 + {} + FreeType (UI scale: {:.2f}x, base font: {:.0f} pt)",
                  glsl_version, dpi_scale_, base_font_size);
     initialized_ = true;
     return true;
@@ -462,20 +366,24 @@ void ImGuiBackend::shutdown() {
 
     UI::Typography::setBoldFont(nullptr);
     if (crosshair_cursor_) {
-        if (native_window_ && crosshair_override_active_) {
-            glfwSetCursor(static_cast<GLFWwindow*>(native_window_), nullptr);
+        if (crosshair_override_active_) {
+            if (SDL_Cursor* def = SDL_GetDefaultCursor()) {
+                SDL_SetCursor(def);
+            }
         }
-        glfwDestroyCursor(crosshair_cursor_);
+        SDL_DestroyCursor(crosshair_cursor_);
         crosshair_cursor_ = nullptr;
     }
     crosshair_override_active_ = false;
+
     ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 
-    dpi_state_.reset();
-    native_window_ = nullptr;
+    window_ = nullptr;
     dpi_scale_ = 1.0f;
+    style_initialized_ = false;
+    applied_theme_epoch_ = 0;
     initialized_ = false;
 }
 
@@ -483,64 +391,68 @@ void ImGuiBackend::newFrame() {
     syncDpiScale();
     syncBaseFontSize();
     ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 }
 
 void ImGuiBackend::renderDrawData() {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+        SDL_Window* backup_win = SDL_GL_GetCurrentWindow();
+        SDL_GLContext backup_ctx = SDL_GL_GetCurrentContext();
+        ImGui::UpdatePlatformWindows();
+        ImGui::RenderPlatformWindowsDefault();
+        SDL_GL_MakeCurrent(backup_win, backup_ctx);
+    }
+}
+
+void ImGuiBackend::setTheme(ThemeType theme) {
+    if (theme_ != theme) {
+        theme_ = theme;
+        ++theme_epoch_;
+    }
 }
 
 void ImGuiBackend::setCrosshairCursorOverride(bool active) {
-    if (!initialized_ || !native_window_) {
+    if (!initialized_ || !window_) {
         return;
     }
-    auto* glfw_window = static_cast<GLFWwindow*>(native_window_);
     ImGuiIO& io = ImGui::GetIO();
     if (active && crosshair_cursor_) {
         io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
         if (!crosshair_override_active_) {
-            glfwSetInputMode(glfw_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            glfwSetCursor(glfw_window, crosshair_cursor_);
+            SDL_SetCursor(crosshair_cursor_);
             crosshair_override_active_ = true;
         }
     } else if (crosshair_override_active_) {
         io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
-        glfwSetCursor(glfw_window, nullptr);
+        if (SDL_Cursor* def = SDL_GetDefaultCursor()) {
+            SDL_SetCursor(def);
+        }
         crosshair_override_active_ = false;
     }
 }
 
 void ImGuiBackend::syncDpiScale() {
-    if (!initialized_ || !dpi_state_) {
+    if (!initialized_) {
         return;
     }
 
-    auto* glfw_window = static_cast<GLFWwindow*>(native_window_);
-    const float current_scale = queryWindowDpiScale(glfw_window);
-    ImGuiStyle& style = ImGui::GetStyle();
+    const float ui_scale = computeUiScale(window_);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const bool scale_changed = std::abs(ui_scale - dpi_scale_) > kScaleEpsilon;
+    const bool theme_changed = (theme_epoch_ != applied_theme_epoch_);
+    const bool font_scale_drifted = std::abs(style.FontScaleDpi - ui_scale) > kScaleEpsilon;
 
-    if (!dpi_state_->style_scaled_once) {
-        // First frame after initialization (and after Application's initial
-        // ApplyTheme call): snapshot clean unscaled 1.0x theme metrics once.
-        dpi_state_->base_style = style;
-        dpi_state_->base_style._MainScale = 1.0f;
-        dpi_scale_ = current_scale;
-        applyDpiScale(dpi_scale_);
-        dpi_state_->style_scaled_once = true;
-        return;
-    }
-
-    const bool style_edited = captureExternalStyleEdits(
-        style, dpi_state_->last_scaled_style, dpi_state_->base_style);
-    const bool scale_changed = std::abs(current_scale - dpi_scale_) > kScaleEpsilon;
-    const bool font_scale_drifted = std::abs(style.FontScaleDpi - current_scale) > kScaleEpsilon;
-
-    if (style_edited || scale_changed || font_scale_drifted) {
-        dpi_scale_ = current_scale;
-        applyDpiScale(dpi_scale_);
+    if (!style_initialized_ || theme_changed || scale_changed || font_scale_drifted) {
+        dpi_scale_ = ui_scale;
+        applyStyleAndScale(ui_scale);
+        style_initialized_ = true;
+        applied_theme_epoch_ = theme_epoch_;
         if (scale_changed) {
-            spdlog::info("ImGui DPI scale updated to {:.2f}x", dpi_scale_);
+            spdlog::info("ImGui UI scale updated to {:.2f}x", dpi_scale_);
         }
     }
 }
@@ -557,15 +469,17 @@ void ImGuiBackend::syncBaseFontSize() {
     }
 }
 
-void ImGuiBackend::applyDpiScale(float scale) {
+void ImGuiBackend::applyStyleAndScale(float ui_scale) {
     ImGuiStyle& style = ImGui::GetStyle();
-    restoreUnscaledMetrics(style, dpi_state_->base_style);
-    if (std::abs(scale - 1.0f) > kScaleEpsilon) {
-        style.ScaleAllSizes(scale);
+    style = ImGuiStyle{};
+    ApplyTheme(theme_);
+    if (std::abs(ui_scale - 1.0f) > kScaleEpsilon) {
+        style.ScaleAllSizes(ui_scale);
     }
-    style.FontScaleDpi = scale;
-    dpi_state_->last_scaled_style = style;
+    const float base_font_size = UI::Typography::getBaseSize();
+    style.FontScaleDpi = ui_scale;
+    style.FontSizeBase = base_font_size;
+    style._NextFrameFontSizeBase = base_font_size;
 }
 
-} // namespace Platform
-} // namespace MapEditor
+} // namespace MapEditor::Platform

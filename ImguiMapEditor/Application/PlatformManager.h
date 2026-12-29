@@ -2,22 +2,21 @@
 
 #include "Controllers/WindowController.h"
 #include "Platform/ImGuiBackend.h"
-#include "Platform/PlatformCallbackRouter.h"
+#include "Platform/SdlPlatformPaths.h"
 #include "Services/ConfigService.h"
 
 namespace MapEditor {
 
 class PlatformManager {
 public:
-  /// Default constructor
   PlatformManager();
-
-  /// Destructor - ensures safe shutdown
   ~PlatformManager();
 
-  // No copy/move
   PlatformManager(const PlatformManager &) = delete;
   PlatformManager &operator=(const PlatformManager &) = delete;
+
+  /// Register SDL3 platform paths with StoragePaths (safe before SettingsRegistry::load)
+  void initializePaths();
 
   /// Initialize platform components (Window, ImGui, NFD)
   /// Must be called after SettingsRegistry is loaded
@@ -35,27 +34,17 @@ public:
   /// Save window state to config
   void saveWindowState(Services::ConfigService &config) const;
 
-  // Accessors
+  Platform::SdlWindow &getWindow() { return window_controller_.getWindow(); }
+  const Platform::SdlWindow &getWindow() const { return window_controller_.getWindow(); }
 
-  /// Get the main application window
-  Platform::GlfwWindow &getWindow() { return window_controller_.getWindow(); }
-  /// Get the main application window (const)
-  const Platform::GlfwWindow &getWindow() const { return window_controller_.getWindow(); }
-
-  /// Get the ImGui backend
   Platform::ImGuiBackend &getImGuiBackend() { return imgui_backend_; }
-  /// Get the ImGui backend (const)
   const Platform::ImGuiBackend &getImGuiBackend() const { return imgui_backend_; }
 
-  /// Get the platform callback router
-  Platform::PlatformCallbackRouter &getCallbackRouter() { return callback_router_; }
-  /// Get the platform callback router (const)
-  const Platform::PlatformCallbackRouter &getCallbackRouter() const { return callback_router_; }
-
 private:
+  Platform::SdlPlatformPaths platform_paths_;
   Core::WindowController window_controller_;
   Platform::ImGuiBackend imgui_backend_;
-  Platform::PlatformCallbackRouter callback_router_;
+  bool paths_registered_ = false;
   bool shutdown_ = false;
   bool nfd_initialized_ = false;
 };
