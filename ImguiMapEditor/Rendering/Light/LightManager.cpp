@@ -1,11 +1,15 @@
 #include "Rendering/Light/LightManager.h"
 
-#include "Core/Config.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
+#include "Rendering/Light/LightGatherer.h"
+#include "Rendering/Light/LightOverlay.h"
+#include "Rendering/Light/LightTexture.h"
+#include "Rendering/Light/LightUpdateScheduler.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 
@@ -13,11 +17,10 @@ namespace MapEditor::Rendering {
 
 namespace {
 
-constexpr int GROUND_LAYER = Config::Map::GROUND_LAYER;
 constexpr int MAX_LIGHT_TEX_DIM = 4096;
 constexpr int MAX_LIGHT_CHUNKS = MAX_LIGHT_TEX_DIM / 32;
 
-inline int32_t clampCenterWindow(int32_t &cmin, int32_t &cmax) {
+inline int32_t clampCenterWindow(int32_t &cmin, int32_t &cmax) noexcept {
   const int32_t span = cmax - cmin + 1;
   if (span <= MAX_LIGHT_CHUNKS) {
     return 0;
@@ -28,7 +31,28 @@ inline int32_t clampCenterWindow(int32_t &cmin, int32_t &cmax) {
   return 1;
 }
 
+void copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx, int32_t cy,
+                       int32_t base_cx, int32_t base_cy, int dst_width_tiles,
+                       std::vector<uint8_t> &dst) noexcept {
+  const int dst_x = (cx - base_cx) * 32;
+  const int dst_y = (cy - base_cy) * 32;
+  const uint8_t *src_bytes =
+      reinterpret_cast<const uint8_t *>(grid.pixels.data());
+  constexpr size_t kRowBytes = 32u * 4u;
+  for (int row = 0; row < 32; ++row) {
+    const size_t dst_off =
+        (static_cast<size_t>(dst_y + row) * dst_width_tiles + dst_x) * 4u;
+    std::memcpy(dst.data() + dst_off,
+                src_bytes + static_cast<size_t>(row) * kRowBytes, kRowBytes);
+  }
+}
+
 } // namespace
+
+LightManager::LightManager(Services::ClientDataService *client_data)
+    : client_data_(client_data) {}
+
+LightManager::~LightManager() = default;
 
 bool LightManager::initialize(GpuDevice &device, GpuPipelineCache &pipelines) {
   shutdown();
@@ -43,6 +67,7 @@ bool LightManager::initialize(GpuDevice &device, GpuPipelineCache &pipelines) {
   texture_ = std::make_unique<LightTexture>();
   overlay_ = std::make_unique<LightOverlay>();
   gatherer_ = std::make_unique<LightGatherer>();
+  scheduler_ = std::make_unique<LightUpdateScheduler>(client_data_);
 
   if (!texture_->initialize(device)) {
     spdlog::error("LightManager: Failed to initialize LightTexture");
@@ -61,13 +86,16 @@ bool LightManager::initialize(GpuDevice &device, GpuPipelineCache &pipelines) {
 }
 
 void LightManager::shutdown() noexcept {
-  resetWorkerPool();
+  if (scheduler_) {
+    scheduler_->reset();
+  }
   if (overlay_) {
     overlay_->shutdown();
   }
   if (texture_) {
     texture_->shutdown();
   }
+  scheduler_.reset();
   cache_.reset();
   gatherer_.reset();
   texture_.reset();
@@ -80,57 +108,25 @@ void LightManager::shutdown() noexcept {
   force_update_ = true;
   has_last_sig_ = false;
   last_config_ = {};
-  dirty_source_chunks_.clear();
-  expanded_dirty_sources_scratch_.clear();
-  dirty_source_jobs_scratch_.clear();
-  resetDirtyBox();
 }
 
 void LightManager::setConfig(bool show_all_floors) {
   show_all_floors_override_ = show_all_floors ? 1 : 0;
 }
 
-void LightManager::resetDirtyBox() {
-  has_dirty_chunks_ = false;
-  dirty_min_cx_ = 0;
-  dirty_max_cx_ = -1;
-  dirty_min_cy_ = 0;
-  dirty_max_cy_ = -1;
-}
-
-void LightManager::markDirtyChunkRect(int32_t min_cx, int32_t min_cy,
-                                      int32_t max_cx, int32_t max_cy) {
-  if (!has_dirty_chunks_) {
-    dirty_min_cx_ = min_cx;
-    dirty_max_cx_ = max_cx;
-    dirty_min_cy_ = min_cy;
-    dirty_max_cy_ = max_cy;
-    has_dirty_chunks_ = true;
-  } else {
-    dirty_min_cx_ = std::min(dirty_min_cx_, min_cx);
-    dirty_max_cx_ = std::max(dirty_max_cx_, max_cx);
-    dirty_min_cy_ = std::min(dirty_min_cy_, min_cy);
-    dirty_max_cy_ = std::max(dirty_max_cy_, max_cy);
-  }
-}
-
 void LightManager::invalidateChunk(int32_t cx, int32_t cy, int16_t floor) {
-  if (cache_ && gatherer_) {
-    // Avoid unbounded queue growth while lighting is disabled or across massive
-    // bulk edits (e.g. full-map replace); fall back cleanly to full rebuild.
-    if ((has_last_sig_ && !last_config_.enabled) ||
-        dirty_source_chunks_.size() >= 4096u) {
-      dirty_source_chunks_.clear();
-      gatherer_->clearSourceCache();
-      cache_->clear();
-      force_update_ = true;
-      return;
-    }
-    // Lazy source-delta gating: record only the mutated source chunk and defer
-    // LightCache eviction / LightTexture sub-rect upload until planLightUpdate()
-    // verifies whether light sources or active shade masks actually changed.
-    dirty_source_chunks_.push_back(DirtySourceKey{cx, cy, floor});
-  } else {
+  if (!cache_ || !gatherer_ || !scheduler_) {
+    force_update_ = true;
+    return;
+  }
+  // Avoid unbounded queue growth while lighting is disabled or across massive
+  // bulk edits (e.g. full-map replace); fall back cleanly to full rebuild.
+  // Otherwise defer LightCache eviction / LightTexture sub-rect upload until
+  // planLightUpdate() verifies whether light sources or shade masks changed.
+  const bool lighting_disabled = has_last_sig_ && !last_config_.enabled;
+  if (!scheduler_->queueDirtySource(cx, cy, floor, lighting_disabled)) {
+    gatherer_->clearSourceCache();
+    cache_->clear();
     force_update_ = true;
   }
 }
@@ -145,8 +141,9 @@ void LightManager::invalidateAll() {
   tex_clamped_y_ = false;
   force_update_ = true;
   has_last_sig_ = false;
-  dirty_source_chunks_.clear();
-  resetDirtyBox();
+  if (scheduler_) {
+    scheduler_->clearPending();
+  }
   if (cache_) {
     cache_->clear();
   }
@@ -155,22 +152,12 @@ void LightManager::invalidateAll() {
   }
 }
 
-LightManager::PlannedUpload LightManager::planLightUpdate(
-    const Domain::ChunkedMap &map, int viewport_width, int viewport_height,
-    float camera_x, float camera_y, float zoom, int current_floor,
-    int start_floor, int end_floor, const Domain::LightConfig &config) {
-  if (!config.enabled) {
-    last_config_.enabled = false;
-    return {};
-  }
-  if (!initialized_ || !cache_ || !texture_ || !overlay_ || !gatherer_) {
-    return {};
-  }
-  if (viewport_width <= 0 || viewport_height <= 0 || zoom <= 0.0f ||
-      !std::isfinite(zoom)) {
-    return {};
-  }
-
+std::optional<LightManager::ViewportRequest>
+LightManager::buildViewportRequest(int viewport_width, int viewport_height,
+                                   float camera_x, float camera_y, float zoom,
+                                   int current_floor, int start_floor,
+                                   int end_floor,
+                                   const Domain::LightConfig &config) const {
   const float tiles_x = viewport_width / (32.0f * zoom);
   const float tiles_y = viewport_height / (32.0f * zoom);
   const int req_start_x =
@@ -182,7 +169,7 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
   const int req_end_y =
       static_cast<int>(std::ceil(camera_y + tiles_y / 2)) + 2;
   if (req_end_x <= req_start_x || req_end_y <= req_start_y) {
-    return {};
+    return std::nullopt;
   }
 
   const bool effective_show_all = (show_all_floors_override_ >= 0)
@@ -196,10 +183,6 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
       .current_floor = static_cast<int16_t>(current_floor),
       .show_all_floors = effective_show_all,
   };
-
-  const bool floor_or_config_changed =
-      !has_last_sig_ || !(sig == last_sig_) ||
-      config.enabled != last_config_.enabled;
 
   const int32_t req_cmin_x = req_start_x >> 5;
   const int32_t req_cmax_x = (req_end_x - 1) >> 5;
@@ -228,92 +211,110 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
       need_clamp_y ? (tex_clamped_y_ && target_cmin_y == tex_chunk_start_y_)
                    : (req_start_y >= tex_start_y_ &&
                       req_end_y <= tex_start_y_ + tex_h_);
-  const bool fits_in_tex =
-      tex_valid_ && texture_->isValid() && fits_x && fits_y;
 
-  // Evaluate queued dirty source chunks before deciding Path 1 vs Path 2.
-  // If no light sources or active shade masks changed (e.g. non-luminous grass
-  // brush strokes), has_dirty_chunks_ stays false and Path 1 skips all
-  // LightCache recomputation and LightTexture sub-rect uploads.
-  if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
-      !dirty_source_chunks_.empty()) {
-    resolveDirtySourceChunks(map, current_floor, start_floor, end_floor);
-  }
+  return ViewportRequest{
+      .req_cmin_x = req_cmin_x,
+      .req_cmax_x = req_cmax_x,
+      .req_cmin_y = req_cmin_y,
+      .req_cmax_y = req_cmax_y,
+      .need_clamp_x = need_clamp_x,
+      .need_clamp_y = need_clamp_y,
+      .sig = sig,
+      .floor_or_config_changed =
+          !has_last_sig_ || !(sig == last_sig_) ||
+          config.enabled != last_config_.enabled,
+      .fits_in_tex = tex_valid_ && texture_->isValid() && fits_x && fits_y,
+  };
+}
 
-  // Path 1: Fast hit (steady, pan within overscan, zoom-in, or light-neutral edit)
-  if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
-      !has_dirty_chunks_) {
-    return {};
-  }
-
-  // Path 2: Dirty sub-rect update (brush edits / undo / redo with real light delta)
-  if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
-      has_dirty_chunks_) {
-    const int32_t sub_cmin_x = std::max(dirty_min_cx_, tex_chunk_start_x_);
-    const int32_t sub_cmax_x = std::min(dirty_max_cx_, tex_chunk_end_x_);
-    const int32_t sub_cmin_y = std::max(dirty_min_cy_, tex_chunk_start_y_);
-    const int32_t sub_cmax_y = std::min(dirty_max_cy_, tex_chunk_end_y_);
-    resetDirtyBox();
-
-    if (sub_cmin_x <= sub_cmax_x && sub_cmin_y <= sub_cmax_y) {
-      cold_coords_scratch_.clear();
-      for (int32_t cy = sub_cmin_y; cy <= sub_cmax_y; ++cy) {
-        for (int32_t cx = sub_cmin_x; cx <= sub_cmax_x; ++cx) {
-          if (!cache_->getGrid(cx, cy, static_cast<int16_t>(current_floor))) {
-            cold_coords_scratch_.emplace_back(cx, cy);
-          }
-        }
+void LightManager::computeAndBlitChunkRect(
+    const Domain::ChunkedMap &map, const LightChunkRect &rect,
+    int dst_width_tiles, int dst_height_tiles, int current_floor,
+    int start_floor, int end_floor, const Domain::LightConfig &config,
+    std::vector<uint8_t> &dst) {
+  cold_coords_scratch_.clear();
+  const int16_t cur_z = static_cast<int16_t>(current_floor);
+  for (int32_t cy = rect.min_cy; cy <= rect.max_cy; ++cy) {
+    for (int32_t cx = rect.min_cx; cx <= rect.max_cx; ++cx) {
+      if (!cache_->getGrid(cx, cy, cur_z)) {
+        cold_coords_scratch_.emplace_back(cx, cy);
       }
-      prepareSourcesAndComputeChunks(map, cold_coords_scratch_, current_floor,
-                                     start_floor, end_floor, config);
-
-      const int sub_w = (sub_cmax_x - sub_cmin_x + 1) * 32;
-      const int sub_h = (sub_cmax_y - sub_cmin_y + 1) * 32;
-      const size_t sub_bytes =
-          static_cast<size_t>(sub_w) * static_cast<size_t>(sub_h) * 4u;
-      if (subrect_scratch_.size() < sub_bytes) {
-        subrect_scratch_.resize(sub_bytes);
-      }
-
-      for (int32_t cy = sub_cmin_y; cy <= sub_cmax_y; ++cy) {
-        for (int32_t cx = sub_cmin_x; cx <= sub_cmax_x; ++cx) {
-          const CachedLightGrid *g =
-              cache_->getGrid(cx, cy, static_cast<int16_t>(current_floor));
-          if (!g) {
-            continue;
-          }
-          copyChunkToBuffer(*g, cx, cy, sub_cmin_x, sub_cmin_y, sub_w,
-                            subrect_scratch_);
-        }
-      }
-
-      return PlannedUpload{
-          .kind = UploadKind::SubRect,
-          .x = (sub_cmin_x - tex_chunk_start_x_) * 32,
-          .y = (sub_cmin_y - tex_chunk_start_y_) * 32,
-          .w = sub_w,
-          .h = sub_h,
-      };
     }
+  }
+
+  scheduler_->computeColdChunks(map, *gatherer_, *cache_, cold_coords_scratch_,
+                                current_floor, start_floor, end_floor, config);
+
+  const size_t required_bytes =
+      static_cast<size_t>(dst_width_tiles) *
+      static_cast<size_t>(dst_height_tiles) * 4u;
+  if (dst.size() < required_bytes) {
+    dst.resize(required_bytes);
+  }
+
+  for (int32_t cy = rect.min_cy; cy <= rect.max_cy; ++cy) {
+    for (int32_t cx = rect.min_cx; cx <= rect.max_cx; ++cx) {
+      if (const CachedLightGrid *g = cache_->getGrid(cx, cy, cur_z)) {
+        copyChunkToBuffer(*g, cx, cy, rect.min_cx, rect.min_cy,
+                          dst_width_tiles, dst);
+      }
+    }
+  }
+}
+
+LightManager::PlannedUpload LightManager::planDirtySubRectUpload(
+    const Domain::ChunkedMap &map, int current_floor, int start_floor,
+    int end_floor, const Domain::LightConfig &config) {
+  const std::optional<LightChunkRect> dirty =
+      scheduler_->consumeDirtyChunkRect();
+  if (!dirty.has_value()) {
     return {};
   }
 
-  // Path 3: Chunk-aligned overscan window rebuild
-  flushDirtySourcesBeforeFullRebuild(current_floor, start_floor, end_floor);
-  cache_->ensureConfig(sig);
+  const LightChunkRect sub_rect{
+      .min_cx = std::max(dirty->min_cx, tex_chunk_start_x_),
+      .min_cy = std::max(dirty->min_cy, tex_chunk_start_y_),
+      .max_cx = std::min(dirty->max_cx, tex_chunk_end_x_),
+      .max_cy = std::min(dirty->max_cy, tex_chunk_end_y_),
+  };
+  if (sub_rect.min_cx > sub_rect.max_cx || sub_rect.min_cy > sub_rect.max_cy) {
+    return {};
+  }
 
-  const int base_chunks_x = req_cmax_x - req_cmin_x + 1;
-  const int base_chunks_y = req_cmax_y - req_cmin_y + 1;
-  const int margin = (!need_clamp_x && !need_clamp_y &&
+  const int sub_w = (sub_rect.max_cx - sub_rect.min_cx + 1) * 32;
+  const int sub_h = (sub_rect.max_cy - sub_rect.min_cy + 1) * 32;
+  computeAndBlitChunkRect(map, sub_rect, sub_w, sub_h, current_floor,
+                          start_floor, end_floor, config, subrect_scratch_);
+
+  return PlannedUpload{
+      .kind = UploadKind::SubRect,
+      .x = (sub_rect.min_cx - tex_chunk_start_x_) * 32,
+      .y = (sub_rect.min_cy - tex_chunk_start_y_) * 32,
+      .w = sub_w,
+      .h = sub_h,
+  };
+}
+
+LightManager::PlannedUpload LightManager::planFullWindowRebuild(
+    const Domain::ChunkedMap &map, const ViewportRequest &req,
+    int current_floor, int start_floor, int end_floor,
+    const Domain::LightConfig &config) {
+  scheduler_->flushDirtySourcesBeforeFullRebuild(
+      *gatherer_, *cache_, current_floor, start_floor, end_floor);
+  cache_->ensureConfig(req.sig);
+
+  const int base_chunks_x = req.req_cmax_x - req.req_cmin_x + 1;
+  const int base_chunks_y = req.req_cmax_y - req.req_cmin_y + 1;
+  const int margin = (!req.need_clamp_x && !req.need_clamp_y &&
                       base_chunks_x + 2 <= MAX_LIGHT_CHUNKS &&
                       base_chunks_y + 2 <= MAX_LIGHT_CHUNKS)
                          ? 1
                          : 0;
 
-  int32_t cmin_x = req_cmin_x - margin;
-  int32_t cmax_x = req_cmax_x + margin;
-  int32_t cmin_y = req_cmin_y - margin;
-  int32_t cmax_y = req_cmax_y + margin;
+  int32_t cmin_x = req.req_cmin_x - margin;
+  int32_t cmax_x = req.req_cmax_x + margin;
+  int32_t cmin_y = req.req_cmin_y - margin;
+  int32_t cmax_y = req.req_cmax_y + margin;
   tex_clamped_x_ = (clampCenterWindow(cmin_x, cmax_x) != 0);
   tex_clamped_y_ = (clampCenterWindow(cmin_y, cmax_y) != 0);
 
@@ -328,39 +329,20 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
   tex_h_ = std::clamp((tex_chunk_end_y_ - tex_chunk_start_y_ + 1) * 32, 32,
                       MAX_LIGHT_TEX_DIM);
 
-  last_sig_ = sig;
+  last_sig_ = req.sig;
   has_last_sig_ = true;
   last_config_ = config;
   force_update_ = false;
-  resetDirtyBox();
+  scheduler_->clearDirtyChunkRect();
 
-  const size_t required_size =
-      static_cast<size_t>(tex_w_) * static_cast<size_t>(tex_h_) * 4u;
-  if (viewport_buffer_.size() < required_size) {
-    viewport_buffer_.resize(required_size);
-  }
-
-  cold_coords_scratch_.clear();
-  for (int32_t cy = tex_chunk_start_y_; cy <= tex_chunk_end_y_; ++cy) {
-    for (int32_t cx = tex_chunk_start_x_; cx <= tex_chunk_end_x_; ++cx) {
-      if (!cache_->getGrid(cx, cy, static_cast<int16_t>(current_floor))) {
-        cold_coords_scratch_.emplace_back(cx, cy);
-      }
-    }
-  }
-
-  prepareSourcesAndComputeChunks(map, cold_coords_scratch_, current_floor,
-                                 start_floor, end_floor, config);
-
-  for (int32_t cy = tex_chunk_start_y_; cy <= tex_chunk_end_y_; ++cy) {
-    for (int32_t cx = tex_chunk_start_x_; cx <= tex_chunk_end_x_; ++cx) {
-      if (const CachedLightGrid *g =
-              cache_->getGrid(cx, cy, static_cast<int16_t>(current_floor))) {
-        copyChunkToBuffer(*g, cx, cy, tex_chunk_start_x_, tex_chunk_start_y_,
-                          tex_w_, viewport_buffer_);
-      }
-    }
-  }
+  const LightChunkRect full_rect{
+      .min_cx = tex_chunk_start_x_,
+      .min_cy = tex_chunk_start_y_,
+      .max_cx = tex_chunk_end_x_,
+      .max_cy = tex_chunk_end_y_,
+  };
+  computeAndBlitChunkRect(map, full_rect, tex_w_, tex_h_, current_floor,
+                          start_floor, end_floor, config, viewport_buffer_);
 
   return PlannedUpload{
       .kind = UploadKind::Full,
@@ -369,6 +351,61 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
       .w = tex_w_,
       .h = tex_h_,
   };
+}
+
+LightManager::PlannedUpload LightManager::planLightUpdate(
+    const Domain::ChunkedMap &map, int viewport_width, int viewport_height,
+    float camera_x, float camera_y, float zoom, int current_floor,
+    int start_floor, int end_floor, const Domain::LightConfig &config) {
+  if (!config.enabled) {
+    last_config_.enabled = false;
+    return {};
+  }
+  if (!initialized_ || !cache_ || !texture_ || !overlay_ || !gatherer_ ||
+      !scheduler_) {
+    return {};
+  }
+  if (viewport_width <= 0 || viewport_height <= 0 || zoom <= 0.0f ||
+      !std::isfinite(zoom)) {
+    return {};
+  }
+
+  const std::optional<ViewportRequest> req =
+      buildViewportRequest(viewport_width, viewport_height, camera_x, camera_y,
+                           zoom, current_floor, start_floor, end_floor, config);
+  if (!req.has_value()) {
+    return {};
+  }
+
+  if (req->fits_in_tex && !req->floor_or_config_changed && !force_update_) {
+    // Evaluate queued dirty source chunks before deciding Path 1 vs Path 2.
+    // If no light sources or active shade masks changed (e.g. non-luminous
+    // brush strokes), dirty box stays empty and Path 1 skips recomputation.
+    if (scheduler_->hasPendingDirtySources()) {
+      const LightChunkRect tex_window{
+          .min_cx = tex_chunk_start_x_,
+          .min_cy = tex_chunk_start_y_,
+          .max_cx = tex_chunk_end_x_,
+          .max_cy = tex_chunk_end_y_,
+      };
+      scheduler_->resolveDirtySourceChunks(
+          map, *gatherer_, *cache_, tex_window, current_floor, start_floor,
+          end_floor);
+    }
+
+    // Path 1: Fast hit (steady, pan within overscan, zoom-in, or light-neutral)
+    if (!scheduler_->hasDirtyChunks()) {
+      return {};
+    }
+
+    // Path 2: Dirty sub-rect update (edits / undo / redo with real light delta)
+    return planDirtySubRectUpload(map, current_floor, start_floor, end_floor,
+                                  config);
+  }
+
+  // Path 3: Chunk-aligned overscan window rebuild
+  return planFullWindowRebuild(map, *req, current_floor, start_floor, end_floor,
+                               config);
 }
 
 void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,

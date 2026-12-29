@@ -160,7 +160,6 @@ set(RENDERING_SOURCES
     Rendering/Sprites/SpriteLoadQueue.cpp
     Rendering/Sprites/SpriteManager.cpp
     Rendering/Backend/SpriteBatch.cpp
-    Rendering/Backend/SpriteBatchTileOps.cpp
     Rendering/Backend/MultiDrawIndirectRenderer.cpp
     Rendering/Map/TileRenderer.cpp
     Rendering/Map/TileRendererDiagonal.cpp
@@ -186,8 +185,8 @@ set(RENDERING_SOURCES
     Rendering/Light/LightOverlay.cpp
     Rendering/Light/LightCache.cpp
     Rendering/Light/LightCompute.cpp
+    Rendering/Light/LightUpdateScheduler.cpp
     Rendering/Light/LightManager.cpp
-    Rendering/Light/LightManagerOps.cpp
     Rendering/Light/PreviewLightMap.cpp
     Rendering/Minimap/MinimapPageCache.cpp
     Rendering/Minimap/MinimapOverviewCache.cpp

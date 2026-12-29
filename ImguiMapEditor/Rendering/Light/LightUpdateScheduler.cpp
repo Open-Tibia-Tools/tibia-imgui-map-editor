@@ -1,20 +1,20 @@
+#include "Rendering/Light/LightUpdateScheduler.h"
+
 #include "Core/Config.h"
 #include "Rendering/Light/LightCompute.h"
-#include "Rendering/Light/LightManager.h"
-#include "Services/ClientDataService.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
-#include <cstring>
-#include <functional>
 #include <mutex>
 #include <thread>
 #include <tuple>
-#include <utility>
+#include <type_traits>
 
 namespace MapEditor::Rendering {
 
-struct LightManager::LightWorkerPool {
+struct LightUpdateScheduler::LightWorkerPool {
+  using JobCallback = void (*)(void *, size_t);
+
   std::vector<std::thread> workers;
   std::mutex mtx;
   std::condition_variable cv_start;
@@ -24,7 +24,8 @@ struct LightManager::LightWorkerPool {
   size_t active_workers = 0;
   uint64_t batch_id = 0;
   bool stop = false;
-  std::function<void(size_t)> job_fn;
+  JobCallback job_fn = nullptr;
+  void *job_ctx = nullptr;
 
   explicit LightWorkerPool(size_t count) {
     workers.reserve(count);
@@ -55,7 +56,7 @@ struct LightManager::LightWorkerPool {
       }
       const size_t end = std::min(begin + kGrain, total_jobs);
       for (size_t i = begin; i < end; ++i) {
-        job_fn(i);
+        job_fn(job_ctx, i);
       }
     }
   }
@@ -81,13 +82,22 @@ struct LightManager::LightWorkerPool {
     }
   }
 
-  void run(size_t count, std::function<void(size_t)> fn) {
+  template <typename Fn> void run(size_t count, Fn &&fn) {
     if (count == 0) {
       return;
     }
+    auto *fn_ptr = &fn;
+    auto trampoline = [](void *ctx, size_t idx) {
+      (*static_cast<std::remove_reference_t<Fn> *>(ctx))(idx);
+    };
+    runRaw(count, trampoline, fn_ptr);
+  }
+
+  void runRaw(size_t count, JobCallback fn, void *ctx) {
     {
       std::lock_guard<std::mutex> lk(mtx);
-      job_fn = std::move(fn);
+      job_fn = fn;
+      job_ctx = ctx;
       total_jobs = count;
       next_idx.store(0u, std::memory_order_relaxed);
       active_workers = workers.size();
@@ -98,27 +108,96 @@ struct LightManager::LightWorkerPool {
     std::unique_lock<std::mutex> lk(mtx);
     cv_done.wait(lk, [&]() { return active_workers == 0; });
     job_fn = nullptr;
+    job_ctx = nullptr;
   }
 };
 
-LightManager::LightManager(Services::ClientDataService *client_data)
+LightUpdateScheduler::LightUpdateScheduler(
+    Services::ClientDataService *client_data)
     : client_data_(client_data) {}
 
-LightManager::~LightManager() = default;
+LightUpdateScheduler::~LightUpdateScheduler() = default;
 
-void LightManager::ensureWorkerPool() {
+void LightUpdateScheduler::reset() noexcept {
+  worker_pool_.reset();
+  dirty_source_chunks_.clear();
+  expanded_dirty_sources_scratch_.clear();
+  dirty_source_jobs_scratch_.clear();
+  dirty_box_.reset();
+  last_chunk_pad_ = 1;
+}
+
+void LightUpdateScheduler::clearPending() noexcept {
+  dirty_source_chunks_.clear();
+  dirty_box_.reset();
+}
+
+bool LightUpdateScheduler::queueDirtySource(int32_t cx, int32_t cy,
+                                            int16_t floor,
+                                            bool lighting_disabled) {
+  if (lighting_disabled ||
+      dirty_source_chunks_.size() >= MAX_QUEUED_DIRTY_SOURCES) {
+    dirty_source_chunks_.clear();
+    return false;
+  }
+  dirty_source_chunks_.push_back(DirtySourceKey{cx, cy, floor});
+  return true;
+}
+
+std::optional<LightChunkRect>
+LightUpdateScheduler::consumeDirtyChunkRect() noexcept {
+  std::optional<LightChunkRect> result = dirty_box_;
+  dirty_box_.reset();
+  return result;
+}
+
+void LightUpdateScheduler::markDirtyChunkRect(int32_t min_cx, int32_t min_cy,
+                                              int32_t max_cx,
+                                              int32_t max_cy) noexcept {
+  if (!dirty_box_.has_value()) {
+    dirty_box_ = LightChunkRect{min_cx, min_cy, max_cx, max_cy};
+    return;
+  }
+  dirty_box_->min_cx = std::min(dirty_box_->min_cx, min_cx);
+  dirty_box_->max_cx = std::max(dirty_box_->max_cx, max_cx);
+  dirty_box_->min_cy = std::min(dirty_box_->min_cy, min_cy);
+  dirty_box_->max_cy = std::max(dirty_box_->max_cy, max_cy);
+}
+
+void LightUpdateScheduler::ensureWorkerPool() {
   if (!worker_pool_) {
-    const size_t hw = std::max<size_t>(2u, std::thread::hardware_concurrency());
+    const size_t hw =
+        std::max<size_t>(2u, std::thread::hardware_concurrency());
     worker_pool_ = std::make_unique<LightWorkerPool>(
         std::clamp<size_t>(hw / 2u, 2u, 7u));
   }
 }
 
-void LightManager::resetWorkerPool() noexcept { worker_pool_.reset(); }
+void LightUpdateScheduler::extractSourceJobs(
+    std::vector<LightGatherer::ColdSourceJob> &jobs) {
+  if (jobs.empty()) {
+    return;
+  }
+  static const Domain::Chunk kEmptyChunk;
+  auto runExtract = [&](LightGatherer::ColdSourceJob &job) {
+    const Domain::Chunk &src = job.chunk ? *job.chunk : kEmptyChunk;
+    LightGatherer::extractChunkData(src, client_data_, job.floor, job.sources,
+                                    job.shade_mask, job.has_any_shade,
+                                    job.max_radius, job.chunk_above);
+  };
+  if (jobs.size() >= 16u) {
+    ensureWorkerPool();
+    worker_pool_->run(jobs.size(), [&](size_t i) { runExtract(jobs[i]); });
+  } else {
+    for (auto &job : jobs) {
+      runExtract(job);
+    }
+  }
+}
 
-void LightManager::prepareSourcesAndComputeChunks(
-    const Domain::ChunkedMap &map,
-    const std::vector<std::pair<int32_t, int32_t>> &cold_coords,
+void LightUpdateScheduler::computeColdChunks(
+    const Domain::ChunkedMap &map, LightGatherer &gatherer, LightCache &cache,
+    std::span<const std::pair<int32_t, int32_t>> cold_coords,
     int current_floor, int start_floor, int end_floor,
     const Domain::LightConfig &config) {
   if (cold_coords.empty()) {
@@ -138,38 +217,21 @@ void LightManager::prepareSourcesAndComputeChunks(
 
   // 1. Scan each cold chunk (and dynamic neighbor pad) at most once via
   // source_cache_, collecting lights (items + creatures) and shade masks.
-  gatherer_->collectColdSourceJobs(
+  gatherer.collectColdSourceJobs(
       map, min_cx, min_cy, max_cx, max_cy, current_floor,
       static_cast<int16_t>(start_floor), static_cast<int16_t>(end_floor),
       source_jobs_scratch_);
 
   if (!source_jobs_scratch_.empty()) {
-    static const Domain::Chunk kEmptyChunk;
-    auto runExtract = [&](LightGatherer::ColdSourceJob &job) {
-      const Domain::Chunk &src = job.chunk ? *job.chunk : kEmptyChunk;
-      LightGatherer::extractChunkData(src, client_data_, job.floor,
-                                      job.sources, job.shade_mask,
-                                      job.has_any_shade, job.max_radius,
-                                      job.chunk_above);
-    };
-    if (source_jobs_scratch_.size() >= 16u) {
-      ensureWorkerPool();
-      worker_pool_->run(source_jobs_scratch_.size(), [&](size_t i) {
-        runExtract(source_jobs_scratch_[i]);
-      });
-    } else {
-      for (auto &job : source_jobs_scratch_) {
-        runExtract(job);
-      }
-    }
+    extractSourceJobs(source_jobs_scratch_);
     for (auto &job : source_jobs_scratch_) {
-      (void)gatherer_->commitSourceJobAndDiff(job);
+      (void)gatherer.commitSourceJobAndDiff(job);
     }
   }
 
-  last_chunk_pad_ = gatherer_->getChunkPad(
-      current_floor, static_cast<int16_t>(start_floor),
-      static_cast<int16_t>(end_floor));
+  last_chunk_pad_ = gatherer.getChunkPad(current_floor,
+                                         static_cast<int16_t>(start_floor),
+                                         static_cast<int16_t>(end_floor));
 
   // 2. Compute cold light grids (source_cache_ is strictly immutable here)
   const size_t n = cold_coords.size();
@@ -181,7 +243,7 @@ void LightManager::prepareSourcesAndComputeChunks(
 
   auto computeOne = [&](size_t i) {
     auto &job = grid_jobs_scratch_[i];
-    gatherer_->gatherLayersForChunkFromCache(
+    gatherer.gatherLayersForChunkFromCache(
         job.cx, job.cy, current_floor, static_cast<int16_t>(start_floor),
         static_cast<int16_t>(end_floor), job.layers);
     computeChunkLightLayers(job.grid, job.layers, config, job.cx, job.cy);
@@ -197,10 +259,10 @@ void LightManager::prepareSourcesAndComputeChunks(
   }
 
   // 3. Commit computed grids into LRU LightCache on main thread
+  const int16_t cur_z = static_cast<int16_t>(current_floor);
   for (size_t i = 0; i < n; ++i) {
-    auto &job = grid_jobs_scratch_[i];
-    CachedLightGrid *dst = cache_->getOrCreateGrid(
-        job.cx, job.cy, static_cast<int16_t>(current_floor));
+    const auto &job = grid_jobs_scratch_[i];
+    CachedLightGrid *dst = cache.getOrCreateGrid(job.cx, job.cy, cur_z);
     if (!dst) {
       continue;
     }
@@ -210,21 +272,10 @@ void LightManager::prepareSourcesAndComputeChunks(
   }
 }
 
-void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
-                                            int current_floor, int start_floor,
-                                            int end_floor) {
-  if (dirty_source_chunks_.empty() || !gatherer_ || !cache_) {
-    dirty_source_chunks_.clear();
-    return;
-  }
-
+void LightUpdateScheduler::expandAndDeduplicateDirtySources(
+    LightGatherer &gatherer, int start_floor, int end_floor) {
   constexpr int16_t kGroundLayer =
       static_cast<int16_t>(Config::Map::GROUND_LAYER);
-  const int32_t window_pad = std::max(1, last_chunk_pad_);
-  const int32_t win_min_cx = tex_chunk_start_x_ - window_pad;
-  const int32_t win_max_cx = tex_chunk_end_x_ + window_pad;
-  const int32_t win_min_cy = tex_chunk_start_y_ - window_pad;
-  const int32_t win_max_cy = tex_chunk_end_y_ + window_pad;
 
   expanded_dirty_sources_scratch_.clear();
   for (const DirtySourceKey &k : dirty_source_chunks_) {
@@ -240,7 +291,7 @@ void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
     if (in_range) {
       expanded_dirty_sources_scratch_.push_back(k);
     } else {
-      gatherer_->eraseCachedChunk(k.cx, k.cy, k.floor);
+      gatherer.eraseCachedChunk(k.cx, k.cy, k.floor);
     }
 
     // Floor 7 translucent tiles emit intensity-1 light onto floor 8
@@ -251,7 +302,7 @@ void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
         expanded_dirty_sources_scratch_.push_back(
             DirtySourceKey{k.cx, k.cy, below});
       } else {
-        gatherer_->eraseCachedChunk(k.cx, k.cy, below);
+        gatherer.eraseCachedChunk(k.cx, k.cy, below);
       }
     }
   }
@@ -274,15 +325,26 @@ void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
       std::unique(expanded_dirty_sources_scratch_.begin(),
                   expanded_dirty_sources_scratch_.end(), keyEq),
       expanded_dirty_sources_scratch_.end());
+}
+
+void LightUpdateScheduler::collectDirtySourceJobs(
+    const Domain::ChunkedMap &map, LightGatherer &gatherer, LightCache &cache,
+    const LightChunkRect &tex_window, int32_t window_pad, int current_floor) {
+  constexpr int16_t kGroundLayer =
+      static_cast<int16_t>(Config::Map::GROUND_LAYER);
+  const int32_t win_min_cx = tex_window.min_cx - window_pad;
+  const int32_t win_max_cx = tex_window.max_cx + window_pad;
+  const int32_t win_min_cy = tex_window.min_cy - window_pad;
+  const int32_t win_max_cy = tex_window.max_cy + window_pad;
+  const int16_t cur_z = static_cast<int16_t>(current_floor);
 
   dirty_source_jobs_scratch_.clear();
   for (const DirtySourceKey &k : expanded_dirty_sources_scratch_) {
     if (k.cx < win_min_cx || k.cx > win_max_cx || k.cy < win_min_cy ||
         k.cy > win_max_cy) {
-      gatherer_->eraseCachedChunk(k.cx, k.cy, k.floor);
-      cache_->invalidateRegion(k.cx - window_pad, k.cy - window_pad,
-                               k.cx + window_pad, k.cy + window_pad,
-                               static_cast<int16_t>(current_floor));
+      gatherer.eraseCachedChunk(k.cx, k.cy, k.floor);
+      cache.invalidateRegion(k.cx - window_pad, k.cy - window_pad,
+                             k.cx + window_pad, k.cy + window_pad, cur_z);
       continue;
     }
 
@@ -299,31 +361,16 @@ void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
         k.cx, k.cy, k.floor, eff_chunk, eff_above, above_ver, {}, {}, false,
         0});
   }
+}
 
-  if (dirty_source_jobs_scratch_.empty()) {
-    return;
-  }
-
-  static const Domain::Chunk kEmptyChunk;
-  auto runExtract = [&](LightGatherer::ColdSourceJob &job) {
-    const Domain::Chunk &src = job.chunk ? *job.chunk : kEmptyChunk;
-    LightGatherer::extractChunkData(src, client_data_, job.floor, job.sources,
-                                    job.shade_mask, job.has_any_shade,
-                                    job.max_radius, job.chunk_above);
-  };
-  if (dirty_source_jobs_scratch_.size() >= 16u) {
-    ensureWorkerPool();
-    worker_pool_->run(dirty_source_jobs_scratch_.size(),
-                      [&](size_t i) { runExtract(dirty_source_jobs_scratch_[i]); });
-  } else {
-    for (auto &job : dirty_source_jobs_scratch_) {
-      runExtract(job);
-    }
-  }
-
+void LightUpdateScheduler::commitDirtySourceDiffs(LightGatherer &gatherer,
+                                                  LightCache &cache,
+                                                  int current_floor,
+                                                  int start_floor) {
+  const int16_t cur_z = static_cast<int16_t>(current_floor);
   for (auto &job : dirty_source_jobs_scratch_) {
     const LightGatherer::SourceDiffResult diff =
-        gatherer_->commitSourceJobAndDiff(job);
+        gatherer.commitSourceJobAndDiff(job);
     // Shade masks only reset light accumulated from lower layers (layer_idx > 0,
     // i.e., job.floor < start_floor). Changes on the bottommost layer cannot
     // occlude anything below it.
@@ -342,63 +389,65 @@ void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
     const int32_t d_min_cy = (job.cy * 32 - floor_off - radius) >> 5;
     const int32_t d_max_cy = (job.cy * 32 + 31 - floor_off + radius) >> 5;
 
-    cache_->invalidateRegion(d_min_cx, d_min_cy, d_max_cx, d_max_cy,
-                             static_cast<int16_t>(current_floor));
+    cache.invalidateRegion(d_min_cx, d_min_cy, d_max_cx, d_max_cy, cur_z);
     markDirtyChunkRect(d_min_cx, d_min_cy, d_max_cx, d_max_cy);
   }
-
-  last_chunk_pad_ = gatherer_->getChunkPad(
-      current_floor, static_cast<int16_t>(start_floor),
-      static_cast<int16_t>(end_floor));
 }
 
-void LightManager::flushDirtySourcesBeforeFullRebuild(int current_floor,
-                                                      int start_floor,
-                                                      int end_floor) {
+void LightUpdateScheduler::resolveDirtySourceChunks(
+    const Domain::ChunkedMap &map, LightGatherer &gatherer, LightCache &cache,
+    const LightChunkRect &tex_window, int current_floor, int start_floor,
+    int end_floor) {
   if (dirty_source_chunks_.empty()) {
     return;
   }
-  if (gatherer_) {
-    constexpr int16_t kGroundLayer =
-        static_cast<int16_t>(Config::Map::GROUND_LAYER);
-    const int32_t pad = std::max(1, last_chunk_pad_);
-    const int16_t cur_z = static_cast<int16_t>(current_floor);
-    for (const DirtySourceKey &k : dirty_source_chunks_) {
-      if (k.floor < 0) {
-        for (int z = start_floor; z >= end_floor; --z) {
-          gatherer_->eraseCachedChunk(k.cx, k.cy, static_cast<int16_t>(z));
-        }
-      } else {
-        gatherer_->eraseCachedChunk(k.cx, k.cy, k.floor);
-        if (k.floor == kGroundLayer) {
-          gatherer_->eraseCachedChunk(k.cx, k.cy,
-                                      static_cast<int16_t>(kGroundLayer + 1));
-        }
-      }
-      if (cache_) {
-        cache_->invalidateRegion(k.cx - pad, k.cy - pad, k.cx + pad,
-                                 k.cy + pad, cur_z);
-      }
-    }
+
+  expandAndDeduplicateDirtySources(gatherer, start_floor, end_floor);
+  if (expanded_dirty_sources_scratch_.empty()) {
+    return;
   }
-  dirty_source_chunks_.clear();
+
+  const int32_t window_pad = std::max(1, last_chunk_pad_);
+  collectDirtySourceJobs(map, gatherer, cache, tex_window, window_pad,
+                         current_floor);
+  if (dirty_source_jobs_scratch_.empty()) {
+    return;
+  }
+
+  extractSourceJobs(dirty_source_jobs_scratch_);
+  commitDirtySourceDiffs(gatherer, cache, current_floor, start_floor);
+
+  last_chunk_pad_ = gatherer.getChunkPad(current_floor,
+                                         static_cast<int16_t>(start_floor),
+                                         static_cast<int16_t>(end_floor));
 }
 
-void LightManager::copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx,
-                                     int32_t cy, int32_t base_cx,
-                                     int32_t base_cy, int dst_width_tiles,
-                                     std::vector<uint8_t> &dst) const {
-  const int dst_x = (cx - base_cx) * 32;
-  const int dst_y = (cy - base_cy) * 32;
-  const uint8_t *src_bytes =
-      reinterpret_cast<const uint8_t *>(grid.pixels.data());
-  constexpr size_t kRowBytes = 32u * 4u;
-  for (int row = 0; row < 32; ++row) {
-    const size_t dst_off =
-        (static_cast<size_t>(dst_y + row) * dst_width_tiles + dst_x) * 4u;
-    std::memcpy(dst.data() + dst_off,
-                src_bytes + static_cast<size_t>(row) * kRowBytes, kRowBytes);
+void LightUpdateScheduler::flushDirtySourcesBeforeFullRebuild(
+    LightGatherer &gatherer, LightCache &cache, int current_floor,
+    int start_floor, int end_floor) {
+  if (dirty_source_chunks_.empty()) {
+    return;
   }
+  constexpr int16_t kGroundLayer =
+      static_cast<int16_t>(Config::Map::GROUND_LAYER);
+  const int32_t pad = std::max(1, last_chunk_pad_);
+  const int16_t cur_z = static_cast<int16_t>(current_floor);
+  for (const DirtySourceKey &k : dirty_source_chunks_) {
+    if (k.floor < 0) {
+      for (int z = start_floor; z >= end_floor; --z) {
+        gatherer.eraseCachedChunk(k.cx, k.cy, static_cast<int16_t>(z));
+      }
+    } else {
+      gatherer.eraseCachedChunk(k.cx, k.cy, k.floor);
+      if (k.floor == kGroundLayer) {
+        gatherer.eraseCachedChunk(k.cx, k.cy,
+                                  static_cast<int16_t>(kGroundLayer + 1));
+      }
+    }
+    cache.invalidateRegion(k.cx - pad, k.cy - pad, k.cx + pad, k.cy + pad,
+                           cur_z);
+  }
+  dirty_source_chunks_.clear();
 }
 
 } // namespace MapEditor::Rendering

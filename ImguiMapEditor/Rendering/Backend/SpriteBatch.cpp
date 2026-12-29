@@ -3,6 +3,7 @@
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
+#include "Rendering/Resources/SpriteAtlasLUT.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
 #include <array>
@@ -14,13 +15,7 @@ namespace MapEditor::Rendering {
 
 namespace {
 
-struct SpriteBatchVSUniforms {
-  glm::mat4 mvp{1.0f};
-};
-static_assert(sizeof(SpriteBatchVSUniforms) == 64);
-
-struct SpriteBatchFSUniforms {
-  glm::vec4 global_tint{1.0f};
+struct OverlayUniformFields {
   int32_t show_technical_items = 1;
   int32_t show_invalid_tiles = 1;
   int32_t show_invalid_zones = 1;
@@ -30,9 +25,52 @@ struct SpriteBatchFSUniforms {
   int32_t show_blocking = 0;
   int32_t ext_pathing_shader = 1;
   int32_t show_towns = 0;
-  int32_t _pad0[3] = {0, 0, 0};
+  std::array<int32_t, 3> _pad0{};
 };
+static_assert(sizeof(OverlayUniformFields) == 48);
+
+[[nodiscard]] constexpr OverlayUniformFields
+packOverlayUniformFields(const RenderOverlayUniforms &overlays) noexcept {
+  return OverlayUniformFields{
+      .show_technical_items = overlays.show_technical_items ? 1 : 0,
+      .show_invalid_tiles = overlays.show_invalid_tiles ? 1 : 0,
+      .show_invalid_zones = overlays.show_invalid_zones ? 1 : 0,
+      .show_houses = overlays.show_houses ? 1 : 0,
+      .ext_house_shader = overlays.ext_house_shader ? 1 : 0,
+      .current_house_id = overlays.current_house_id,
+      .show_blocking = overlays.show_blocking ? 1 : 0,
+      .ext_pathing_shader = overlays.ext_pathing_shader ? 1 : 0,
+      .show_towns = overlays.show_towns ? 1 : 0,
+      ._pad0 = {},
+  };
+}
+
+struct SpriteBatchVSUniforms {
+  glm::mat4 mvp{1.0f};
+};
+static_assert(sizeof(SpriteBatchVSUniforms) == 64);
+
+struct SpriteBatchFSUniforms {
+  glm::vec4 global_tint{1.0f};
+  OverlayUniformFields overlays{};
+};
+static_assert(sizeof(glm::vec4) == 16);
 static_assert(sizeof(SpriteBatchFSUniforms) == 64);
+
+struct TileBatchVSUniforms {
+  glm::mat4 mvp{1.0f};
+  glm::vec2 floor_offset{0.0f};
+  uint32_t max_sprites = SpriteAtlasLUT::MAX_SPRITES;
+  uint32_t _pad0 = 0u;
+};
+static_assert(sizeof(TileBatchVSUniforms) == 80);
+
+struct TileBatchFSUniforms {
+  glm::vec4 global_tint{1.0f};
+  glm::vec4 placeholder_color{0.0f};
+  OverlayUniformFields overlays{};
+};
+static_assert(sizeof(TileBatchFSUniforms) == 80);
 
 } // namespace
 
@@ -229,6 +267,18 @@ void SpriteBatch::begin(const glm::mat4 &projection,
   sprite_count_ = 0;
 }
 
+void SpriteBatch::beginTiles(const glm::mat4 &projection,
+                             const glm::vec2 &floor_offset,
+                             AlphaBlendMode alpha_mode) {
+  projection_ = projection;
+  floor_offset_ = floor_offset;
+  global_tint_ = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+  alpha_mode_ = alpha_mode;
+  mode_ = BatchMode::Tiles;
+  in_batch_ = true;
+  sprite_count_ = 0;
+}
+
 void SpriteBatch::resetFrameSegments() noexcept {
   segments_.clear();
   segment_sprites_.clear();
@@ -412,16 +462,7 @@ void SpriteBatch::recordSlice(
 
   const SpriteBatchFSUniforms fs_ubo{
       .global_tint = tint,
-      .show_technical_items = overlays.show_technical_items ? 1 : 0,
-      .show_invalid_tiles = overlays.show_invalid_tiles ? 1 : 0,
-      .show_invalid_zones = overlays.show_invalid_zones ? 1 : 0,
-      .show_houses = overlays.show_houses ? 1 : 0,
-      .ext_house_shader = overlays.ext_house_shader ? 1 : 0,
-      .current_house_id = overlays.current_house_id,
-      .show_blocking = overlays.show_blocking ? 1 : 0,
-      .ext_pathing_shader = overlays.ext_pathing_shader ? 1 : 0,
-      .show_towns = overlays.show_towns ? 1 : 0,
-      ._pad0 = {0, 0, 0},
+      .overlays = packOverlayUniformFields(overlays),
   };
   SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
 
@@ -477,6 +518,68 @@ void SpriteBatch::recordSegment(uint32_t seg_id, SDL_GPUCommandBuffer *cmd,
   recordSlice(cmd, render_pass, atlas, target_format, seg.projection,
               seg.global_tint, seg.overlay_uniforms, seg.alpha_mode,
               seg.first_instance, seg.instance_count);
+}
+
+void SpriteBatch::pushTileFragmentUniforms(
+    SDL_GPUCommandBuffer *cmd) const noexcept {
+  if (cmd == nullptr) {
+    return;
+  }
+  const TileBatchFSUniforms fs_ubo{
+      .global_tint = global_tint_,
+      .placeholder_color = glm::vec4(0.0f),
+      .overlays = packOverlayUniformFields(overlay_uniforms_),
+  };
+  SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
+}
+
+void SpriteBatch::recordTileSetup(SDL_GPUCommandBuffer *cmd,
+                                  SDL_GPURenderPass *render_pass,
+                                  const AtlasManager &atlas,
+                                  const SpriteAtlasLUT &lut,
+                                  SDL_GPUTextureFormat target_format) {
+  if (!isInitialized() || cmd == nullptr || render_pass == nullptr ||
+      atlas.getTexture() == nullptr || lut.getBuffer() == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+    return;
+  }
+
+  const PipelineId pso_id = (alpha_mode_ == AlphaBlendMode::Accumulate)
+                                ? PipelineId::TileBatchAccumulate
+                                : PipelineId::TileBatchPreserveDest;
+
+  SDL_GPUGraphicsPipeline *pso = pipelines_->getOrCreate(pso_id, target_format);
+  if (pso == nullptr) {
+    return;
+  }
+
+  SDL_BindGPUGraphicsPipeline(render_pass, pso);
+
+  SDL_GPUBuffer *lut_buf = lut.getBuffer();
+  SDL_BindGPUVertexStorageBuffers(render_pass, 0u, &lut_buf, 1u);
+
+  const TileBatchVSUniforms vs_ubo{
+      .mvp = projection_,
+      .floor_offset = floor_offset_,
+      .max_sprites = SpriteAtlasLUT::MAX_SPRITES,
+      ._pad0 = 0u,
+  };
+  SDL_PushGPUVertexUniformData(cmd, 0u, &vs_ubo, sizeof(vs_ubo));
+
+  pushTileFragmentUniforms(cmd);
+
+  const SDL_GPUTextureSamplerBinding tex_binding{
+      .texture = atlas.getTexture(),
+      .sampler = device_->nearestClamp(),
+  };
+  SDL_BindGPUFragmentSamplers(render_pass, 0u, &tex_binding, 1u);
+
+  const SDL_GPUBufferBinding quad_vb_binding{quad_vb_.get(), 0u};
+  SDL_BindGPUVertexBuffers(render_pass, 0u, &quad_vb_binding, 1u);
+
+  const SDL_GPUBufferBinding quad_ib_binding{quad_ib_.get(), 0u};
+  SDL_BindGPUIndexBuffer(render_pass, &quad_ib_binding,
+                         SDL_GPU_INDEXELEMENTSIZE_16BIT);
 }
 
 } // namespace MapEditor::Rendering
