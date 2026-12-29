@@ -1,15 +1,18 @@
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 
 #include "Core/Config.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/CreatureHudMetadata.h"
 #include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/LightingPolicy.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <glad/glad.h>
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 
@@ -18,7 +21,6 @@ namespace {
 
 constexpr float kTileSizeF = Config::Rendering::TILE_SIZE;
 constexpr int kSpriteOverflowPadTiles = 2;
-constexpr int64_t kDefaultFadeDurationMs = 500;
 
 } // namespace
 
@@ -40,19 +42,29 @@ Services::ViewSettings IngamePreviewRenderer::makeCleanPreviewSettings() noexcep
 }
 
 IngamePreviewRenderer::IngamePreviewRenderer(
+    GpuDevice &device, GpuPipelineCache &pipelines, GpuStagingRing &staging,
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
     Services::ClientDataService *client_data)
-    : sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
+    : device_(device), pipelines_(pipelines), staging_(staging),
+      sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
       floor_calculator_(client_data),
       tile_pass_(sprite_batch, sprite_manager, client_data, floor_calculator_,
                  makeCleanPreviewSettings()),
-      start_time_(std::chrono::steady_clock::now()) {}
+      owned_target_(device.handle()),
+      start_time_(std::chrono::steady_clock::now()) {
+  owned_target_.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                                  Config::Rendering::VIEWPORT_CLEAR.g,
+                                  Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
+}
 
-IngamePreviewRenderer::IngamePreviewRenderer(
-    TileRenderer &, SpriteBatch &sprite_batch,
-    Services::SpriteManager &sprite_manager,
-    Services::ClientDataService *client_data)
-    : IngamePreviewRenderer(sprite_batch, sprite_manager, client_data) {}
+IngamePreviewRenderer::~IngamePreviewRenderer() { releaseGpuResources(); }
+
+void IngamePreviewRenderer::releaseGpuResources() noexcept {
+  fade_compositor_.shutdown();
+  light_tex_.reset();
+  owned_target_.reset();
+  light_overlay_init_failed_ = false;
+}
 
 FramebufferCrop IngamePreviewRenderer::computeFramebufferCrop(
     const Domain::ViewportConfig &vp, float walk_offset_x,
@@ -93,8 +105,8 @@ FramebufferCrop IngamePreviewRenderer::computeFramebufferCrop(
   const float inv_h = (fbo_h > 0) ? (1.0f / static_cast<float>(fbo_h)) : 0.0f;
   crop.uv0_x = src_x * inv_w;
   crop.uv1_x = (src_x + src_visible_w) * inv_w;
-  crop.uv0_y = 1.0f - (src_y * inv_h);
-  crop.uv1_y = 1.0f - ((src_y + src_visible_h) * inv_h);
+  crop.uv0_y = src_y * inv_h;
+  crop.uv1_y = (src_y + src_visible_h) * inv_h;
   return crop;
 }
 
@@ -105,35 +117,40 @@ FramebufferCrop IngamePreviewRenderer::computeGeometry(
 }
 
 FramebufferCrop IngamePreviewRenderer::renderGamePreview(
+    GpuFrameContext &frame_ctx, GpuRenderTarget &target,
     const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
     const Services::ViewSettings &view_settings, int widget_w, int widget_h,
     const AnimationTicks &anim_ticks, bool show_player,
     std::optional<int64_t> now_ms_override) {
-  return renderInternal(map, state, view_settings, widget_w, widget_h,
-                        anim_ticks, show_player, 0, 0, false, now_ms_override);
+  return renderInternal(frame_ctx, target, map, state, view_settings, widget_w,
+                        widget_h, anim_ticks, show_player, 0, 0, false,
+                        now_ms_override);
 }
 
 FramebufferCrop IngamePreviewRenderer::renderGamePreviewToViewport(
+    GpuFrameContext &frame_ctx, GpuRenderTarget &target,
     const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
     const Services::ViewSettings &view_settings, int widget_w, int widget_h,
     const AnimationTicks &anim_ticks, bool show_player,
     std::optional<int64_t> now_ms_override) {
-  FramebufferCrop crop = renderInternal(map, state, view_settings, widget_w,
-                                        widget_h, anim_ticks, show_player,
-                                        widget_w, widget_h, true, now_ms_override);
+  FramebufferCrop crop =
+      renderInternal(frame_ctx, target, map, state, view_settings, widget_w,
+                     widget_h, anim_ticks, show_player, widget_w, widget_h,
+                     true, now_ms_override);
   crop.uv0_x = 0.0f;
-  crop.uv0_y = 1.0f;
+  crop.uv0_y = 0.0f;
   crop.uv1_x = 1.0f;
-  crop.uv1_y = 0.0f;
+  crop.uv1_y = 1.0f;
   return crop;
 }
 
 FramebufferCrop IngamePreviewRenderer::renderGamePreviewToOwnedTarget(
-    const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+    GpuFrameContext &frame_ctx, const Domain::ChunkedMap &map,
+    const Domain::GamePreviewState &state,
     const Services::ViewSettings &view_settings, int widget_w, int widget_h,
     const AnimationTicks &anim_ticks, bool show_player,
-    std::optional<int64_t> now_ms_override,
-    float fb_scale_x, float fb_scale_y) {
+    std::optional<int64_t> now_ms_override, float fb_scale_x,
+    float fb_scale_y) {
   if (widget_w < 1 || widget_h < 1) {
     return computeGeometry(state.viewport, widget_w, widget_h,
                            show_player ? state.player.walk_offset_x : 0.0f,
@@ -148,115 +165,166 @@ FramebufferCrop IngamePreviewRenderer::renderGamePreviewToOwnedTarget(
   const int phys_h = std::max(
       1, static_cast<int>(std::lround(static_cast<double>(widget_h) * sy)));
 
-  if (!owned_fbo_) {
-    owned_fbo_ = std::make_unique<Framebuffer>();
-  }
-  if (!owned_fbo_->resize(phys_w, phys_h) || !owned_fbo_->isValid()) {
+  if (!owned_target_.resize(device_.handle(), phys_w, phys_h) ||
+      !owned_target_.isValid()) {
     spdlog::error(
-        "IngamePreviewRenderer: Failed to resize owned framebuffer to {}x{}",
+        "IngamePreviewRenderer: Failed to resize owned GpuRenderTarget to {}x{}",
         phys_w, phys_h);
     return {};
   }
 
-  std::array<GLint, 4> prev_viewport = {0, 0, 0, 0};
-  glGetIntegerv(GL_VIEWPORT, prev_viewport.data());
-  owned_fbo_->bind();
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  const FramebufferCrop crop = renderGamePreviewToViewport(
-      map, state, view_settings, phys_w, phys_h, anim_ticks, show_player,
-      now_ms_override);
-  owned_fbo_->unbind();
-  glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2],
-             prev_viewport[3]);
-  return crop;
+  return renderGamePreviewToViewport(frame_ctx, owned_target_, map, state,
+                                     view_settings, phys_w, phys_h, anim_ticks,
+                                     show_player, now_ms_override);
 }
 
-void IngamePreviewRenderer::render(const Domain::ChunkedMap &map,
-                                   int viewport_width, int viewport_height,
-                                   float camera_x, float camera_y, int floor,
-                                   float zoom, Services::ViewSettings *view_settings) {
-  if (viewport_width < 1 || viewport_height < 1) return;
-
-  const float safe_zoom = std::max(0.1f, zoom);
-  const int vis_w = static_cast<int>(std::lround(viewport_width / (kTileSizeF * safe_zoom)));
-  const int vis_h = static_cast<int>(std::lround(viewport_height / (kTileSizeF * safe_zoom)));
-
-  Domain::GamePreviewState state;
-  state.locked_pos = Domain::Position{
-      static_cast<int32_t>(std::floor(camera_x)),
-      static_cast<int32_t>(std::floor(camera_y)),
-      static_cast<int16_t>(std::clamp(floor, 0, FloorConstants::MAX_Z))};
-  state.viewport = Domain::sanitizeViewportConfig({vis_w, vis_h});
-  state.floor_fade = {static_cast<int>(kDefaultFadeDurationMs), 50};
-  state.lighting_enabled = view_settings && view_settings->preview_lighting_enabled;
-  state.server_light = {
-      static_cast<uint8_t>(view_settings ? std::clamp(view_settings->preview_ambient_light, 0, 255) : 250),
-      215};
-  state.client_ambient_percent = 0;
-
-  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - start_time_).count();
-  const Services::ViewSettings &settings_ref =
-      view_settings ? *view_settings : tile_pass_.getCleanSettings();
-  const AnimationTicks anim_ticks = AnimationTicks::calculate(
-      settings_ref.animate_items ? now_ms : 0,
-      settings_ref.animate_creatures ? now_ms : 0);
-
-  (void)renderInternal(map, state, settings_ref, viewport_width, viewport_height,
-                       anim_ticks, false, viewport_width, viewport_height, true,
-                       std::nullopt);
-}
-
-void IngamePreviewRenderer::applyCurrentLightMap(const FrameRenderParams &fp) {
+void IngamePreviewRenderer::applyCurrentLightMap(GpuRenderTarget &dst_target,
+                                                  const FrameRenderParams &fp) {
   preview_light_map_.resolvePixels();
-  preview_light_map_.uploadAndRender(light_overlay_, fp.ortho_l, fp.ortho_t,
-                                     fp.ortho_r - fp.ortho_l,
-                                     fp.ortho_b - fp.ortho_t, fp.vp_w, fp.vp_h);
+  const int lw = preview_light_map_.getWidth();
+  const int lh = preview_light_map_.getHeight();
+  const std::vector<uint8_t> &pixels = preview_light_map_.getPixels();
+  if (lw <= 0 || lh <= 0 || pixels.empty() || fp.cmd == nullptr ||
+      fp.staging == nullptr || !dst_target.isValid()) {
+    return;
+  }
+
+  const uint32_t uw = static_cast<uint32_t>(lw);
+  const uint32_t uh = static_cast<uint32_t>(lh);
+  if (!light_tex_.isValid() || light_tex_.width() != uw ||
+      light_tex_.height() != uh) {
+    if (!light_tex_.create2D(device_.handle(), uw, uh,
+                             SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                             SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+      return;
+    }
+  }
+
+  const uint32_t byte_size = uw * uh * 4u;
+  const GpuStagingRing::Allocation alloc = fp.staging->allocate(byte_size, 512u);
+  if (!alloc.isValid()) {
+    return;
+  }
+  std::memcpy(alloc.cpu_ptr, pixels.data(), byte_size);
+  fp.staging->unmapAll();
+
+  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
+  if (copy_pass == nullptr) {
+    return;
+  }
+  const SDL_GPUTextureTransferInfo src{
+      .transfer_buffer = alloc.transfer_buffer,
+      .offset = alloc.offset,
+      .pixels_per_row = uw,
+      .rows_per_layer = uh,
+  };
+  const SDL_GPUTextureRegion dst{
+      .texture = light_tex_.handle(),
+      .mip_level = 0u,
+      .layer = 0u,
+      .x = 0u,
+      .y = 0u,
+      .z = 0u,
+      .w = uw,
+      .h = uh,
+      .d = 1u,
+  };
+  SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
+  SDL_EndGPUCopyPass(copy_pass);
+
+  const SDL_GPUColorTargetInfo load_ct = dst_target.makeLoadColorTargetInfo();
+  SDL_GPURenderPass *render_pass =
+      SDL_BeginGPURenderPass(fp.cmd, &load_ct, 1u, nullptr);
+  if (render_pass == nullptr) {
+    return;
+  }
+
+  const float total_w_px =
+      static_cast<float>(lw) * static_cast<float>(Config::Rendering::TILE_DIMENSION);
+  const float total_h_px =
+      static_cast<float>(lh) * static_cast<float>(Config::Rendering::TILE_DIMENSION);
+  const glm::mat4 light_mvp =
+      fp.mvp *
+      glm::scale(glm::mat4(1.0f), glm::vec3(total_w_px, total_h_px, 1.0f));
+  const glm::vec2 uv_scale(1.0f, 1.0f);
+  const glm::vec2 uv_min(0.5f / static_cast<float>(lw),
+                         0.5f / static_cast<float>(lh));
+  const glm::vec2 uv_max((static_cast<float>(lw) - 0.5f) / static_cast<float>(lw),
+                         (static_cast<float>(lh) - 0.5f) / static_cast<float>(lh));
+
+  light_overlay_.applyWithMvp(render_pass, light_mvp, light_tex_.handle(),
+                              dst_target.format(), uv_scale, uv_min, uv_max);
+  SDL_EndGPURenderPass(render_pass);
 }
 
-void IngamePreviewRenderer::drawUndergroundShadow(const FrameRenderParams &fp,
-                                                  int shadow_intensity_percent) {
-  if (shadow_intensity_percent <= 0) return;
+void IngamePreviewRenderer::drawUndergroundShadow(
+    GpuRenderTarget &dst_target, const FrameRenderParams &fp,
+    int shadow_intensity_percent) {
+  if (shadow_intensity_percent <= 0 || fp.cmd == nullptr ||
+      fp.staging == nullptr || !dst_target.isValid()) {
+    return;
+  }
   const AtlasRegion *white_pixel = sprite_manager_.getAtlasManager().getWhitePixel();
-  if (!white_pixel) return;
+  if (!white_pixel) {
+    return;
+  }
+
   const float shadow_a =
       static_cast<float>(std::clamp(shadow_intensity_percent, 0, 100)) / 100.0f;
-  sprite_batch_.begin(fp.mvp);
+  sprite_batch_.begin(fp.mvp, AlphaBlendMode::PreserveDest);
   sprite_batch_.draw(fp.ortho_l, fp.ortho_t, fp.ortho_r - fp.ortho_l,
                      fp.ortho_b - fp.ortho_t, *white_pixel, 0.0f, 0.0f, 0.0f,
                      shadow_a);
-  sprite_batch_.end(sprite_manager_.getAtlasManager());
+
+  fp.staging->unmapAll();
+  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
+  if (copy_pass == nullptr) {
+    return;
+  }
+  sprite_batch_.prepare(copy_pass);
+  SDL_EndGPUCopyPass(copy_pass);
+
+  const SDL_GPUColorTargetInfo load_ct = dst_target.makeLoadColorTargetInfo();
+  SDL_GPURenderPass *render_pass =
+      SDL_BeginGPURenderPass(fp.cmd, &load_ct, 1u, nullptr);
+  if (render_pass == nullptr) {
+    return;
+  }
+  sprite_batch_.record(render_pass, sprite_manager_.getAtlasManager(),
+                       dst_target.format());
+  SDL_EndGPURenderPass(render_pass);
 }
 
 void IngamePreviewRenderer::commitFloorLighting() {
-  for (const IngamePreviewTilePass::ShadeReset &sr : tile_pass_.getFloorShadeResets()) {
+  for (const IngamePreviewTilePass::ShadeReset &sr :
+       tile_pass_.getFloorShadeResets()) {
     preview_light_map_.resetShade(sr.gx, sr.gy);
   }
-  for (const IngamePreviewTilePass::QueuedLight &ql : tile_pass_.getFloorLights()) {
+  for (const IngamePreviewTilePass::QueuedLight &ql :
+       tile_pass_.getFloorLights()) {
     preview_light_map_.addLight(ql.px, ql.py, ql.intensity, ql.color);
   }
 }
 
 void IngamePreviewRenderer::renderFloorLayer(
-    int z, float floor_alpha, bool fading_out, const Domain::ChunkedMap &map,
-    const Domain::GamePreviewState &state, const FramebufferCrop &crop,
-    const FrameRenderParams &fp, const AnimationTicks &anim_ticks,
-    bool &base_lit_applied) {
-  // Underground floor shadow (OTClient v8 mapview.cpp:146-150 & Redux parity).
+    int z, float floor_alpha, bool fading_out, GpuRenderTarget &target,
+    const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+    const FramebufferCrop &crop, const FrameRenderParams &fp,
+    const AnimationTicks &anim_ticks, bool &base_lit_applied) {
   if (fp.cam_z >= FloorConstants::UNDERGROUND_FLOOR && z == fp.cam_z) {
-    drawUndergroundShadow(fp, state.floor_fade.shadow_floor_intensity);
+    drawUndergroundShadow(target, fp, state.floor_fade.shadow_floor_intensity);
   }
 
-  // Use the exact same threshold as IngameFloorFade::isFloorFadingOut so no
-  // [0.99, 1.0) gap can skip shading on high-refresh-rate frame 1.
-  const bool needs_fade_fbo =
+  const bool needs_fade_target =
       (floor_alpha < IngameFloorFade::OPAQUE_THRESHOLD) || base_lit_applied;
-  const bool use_fade_fbo =
-      needs_fade_fbo && fade_compositor_.beginLayer(fp.vp_w, fp.vp_h);
+  const bool use_fade_target =
+      needs_fade_target &&
+      (fade_compositor_.isInitialized() ||
+       fade_compositor_.initialize(device_, pipelines_)) &&
+      fade_compositor_.ensureLayerTarget(fp.vp_w, fp.vp_h);
 
-  sprite_batch_.begin(fp.mvp, use_fade_fbo ? AlphaBlendMode::Accumulate
-                                           : AlphaBlendMode::PreserveDest);
+  sprite_batch_.begin(fp.mvp, use_fade_target ? AlphaBlendMode::Accumulate
+                                              : AlphaBlendMode::PreserveDest);
   const IngamePreviewTilePass::FloorPassParams pass_params{
       .z = z,
       .cam_x = fp.cam_x,
@@ -268,7 +336,7 @@ void IngamePreviewRenderer::renderFloorLayer(
       .min_gy = fp.min_gy,
       .max_gx = fp.max_gx,
       .max_gy = fp.max_gy,
-      .draw_alpha = use_fade_fbo ? 1.0f : floor_alpha,
+      .draw_alpha = use_fade_target ? 1.0f : floor_alpha,
       .collect_lighting = fp.collect_lighting,
       .show_creatures = fp.show_creatures,
       .animate_creatures = fp.anim_creatures,
@@ -276,119 +344,121 @@ void IngamePreviewRenderer::renderFloorLayer(
       .walking_tile = fp.walking_tile,
   };
   tile_pass_.renderFloor(map, state, pass_params, anim_ticks);
-  sprite_batch_.end(sprite_manager_.getAtlasManager());
+
+  fp.staging->unmapAll();
+  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
+  if (copy_pass == nullptr) {
+    return;
+  }
+  sprite_batch_.prepare(copy_pass);
+  SDL_EndGPUCopyPass(copy_pass);
+
+  GpuRenderTarget &draw_target =
+      use_fade_target ? fade_compositor_.layerTarget() : target;
+  SDL_GPUColorTargetInfo target_load_ct{};
+  SDL_GPURenderPass *render_pass = nullptr;
+  if (use_fade_target) {
+    render_pass = fade_compositor_.beginLayerRenderPass(fp.cmd, fp.vp_w, fp.vp_h);
+  } else {
+    target_load_ct = target.makeLoadColorTargetInfo();
+    render_pass = SDL_BeginGPURenderPass(fp.cmd, &target_load_ct, 1u, nullptr);
+  }
+  if (render_pass == nullptr) {
+    return;
+  }
+  sprite_batch_.record(render_pass, sprite_manager_.getAtlasManager(),
+                       draw_target.format());
   const bool has_floor_sprites = (sprite_batch_.getSpriteCount() > 0);
+  SDL_EndGPURenderPass(render_pass);
 
   const bool has_light_changes =
-      !tile_pass_.getFloorShadeResets().empty() || !tile_pass_.getFloorLights().empty();
-  if (use_fade_fbo && !has_floor_sprites && !has_light_changes) {
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fp.caller_draw_fbo);
-    glViewport(0, 0, fp.vp_w, fp.vp_h);
+      !tile_pass_.getFloorShadeResets().empty() ||
+      !tile_pass_.getFloorLights().empty();
+  if (use_fade_target && !has_floor_sprites && !has_light_changes) {
     return;
   }
 
-  // Light the steady lower floors in caller_fbo before mutating preview_light_map_
-  // with this fading floor's shade resets or lights.
-  if (use_fade_fbo && fp.collect_lighting && !base_lit_applied) {
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fp.caller_draw_fbo);
-    glViewport(0, 0, fp.vp_w, fp.vp_h);
-    applyCurrentLightMap(fp);
+  // Light steady lower floors in target before mutating preview_light_map_ with
+  // this fading floor's shade resets or lights.
+  if (use_fade_target && fp.collect_lighting && !base_lit_applied) {
+    applyCurrentLightMap(target, fp);
     base_lit_applied = true;
-    if (has_floor_sprites) {
-      fade_compositor_.bindLayer();
-    }
   }
 
   const bool apply_floor_lighting =
-      fp.collect_lighting && (use_fade_fbo || !fading_out || floor_alpha >= 0.5f);
+      fp.collect_lighting &&
+      (use_fade_target || !fading_out || floor_alpha >= 0.5f);
   if (apply_floor_lighting) {
     commitFloorLighting();
   }
 
-  if (use_fade_fbo) {
+  if (use_fade_target) {
     if (fp.collect_lighting && has_floor_sprites) {
-      applyCurrentLightMap(fp);
+      applyCurrentLightMap(fade_compositor_.layerTarget(), fp);
     }
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fp.caller_draw_fbo);
-    glViewport(0, 0, fp.vp_w, fp.vp_h);
     if (has_floor_sprites) {
-      fade_compositor_.composite(floor_alpha);
+      fade_compositor_.compositeOntoCurrentTarget(fp.cmd, target, floor_alpha);
     }
   }
 }
 
 FramebufferCrop IngamePreviewRenderer::renderInternal(
+    GpuFrameContext &frame_ctx, GpuRenderTarget &target,
     const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
     const Services::ViewSettings &view_settings, int widget_w, int widget_h,
     const AnimationTicks &anim_ticks, bool show_player, int target_vp_w,
     int target_vp_h, bool crop_to_viewport,
     std::optional<int64_t> now_ms_override) {
-  const Domain::Position cam_pos = show_player ? state.player.pos : state.locked_pos;
+  const Domain::Position cam_pos =
+      show_player ? state.player.pos : state.locked_pos;
   const float walk_off_x = show_player ? state.player.walk_offset_x : 0.0f;
   const float walk_off_y = show_player ? state.player.walk_offset_y : 0.0f;
   const FramebufferCrop crop =
       computeGeometry(state.viewport, widget_w, widget_h, walk_off_x, walk_off_y);
-  if (crop.fbo_width_px < 1 || crop.fbo_height_px < 1) return crop;
+  if (crop.fbo_width_px < 1 || crop.fbo_height_px < 1) {
+    return crop;
+  }
 
   const int vp_w = crop_to_viewport ? target_vp_w : crop.fbo_width_px;
   const int vp_h = crop_to_viewport ? target_vp_h : crop.fbo_height_px;
-  if (vp_w < 1 || vp_h < 1) return crop;
+  if (vp_w < 1 || vp_h < 1 || frame_ctx.commandBuffer() == nullptr) {
+    return crop;
+  }
+  if (!target.resize(device_.handle(), vp_w, vp_h) || !target.isValid()) {
+    return crop;
+  }
 
-  struct GlPreviewStateGuard {
-    GLint draw_fbo = 0;
-    GLint read_fbo = 0;
-    std::array<GLint, 4> viewport = {0, 0, 0, 0};
-    GLboolean scissor_enabled = GL_FALSE;
-    GLboolean blend_enabled = GL_FALSE;
-    GLint src_rgb = GL_SRC_ALPHA;
-    GLint dst_rgb = GL_ONE_MINUS_SRC_ALPHA;
-    GLint src_alpha = GL_ONE;
-    GLint dst_alpha = GL_ZERO;
-    std::array<GLfloat, 4> clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
-    GlPreviewStateGuard() {
-      glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
-      glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
-      glGetIntegerv(GL_VIEWPORT, viewport.data());
-      scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
-      blend_enabled = glIsEnabled(GL_BLEND);
-      glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
-      glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
-      glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
-      glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
-      glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color.data());
+  SDL_GPUCommandBuffer *cmd = frame_ctx.commandBuffer();
+  GpuStagingRing *staging =
+      frame_ctx.stagingRing() ? frame_ctx.stagingRing() : &staging_;
+
+  {
+    const SDL_GPUColorTargetInfo clear_ct = target.makeClearColorTargetInfo(
+        Config::Rendering::VIEWPORT_CLEAR.r,
+        Config::Rendering::VIEWPORT_CLEAR.g,
+        Config::Rendering::VIEWPORT_CLEAR.b, 1.0f, true);
+    SDL_GPURenderPass *clear_pass =
+        SDL_BeginGPURenderPass(cmd, &clear_ct, 1u, nullptr);
+    if (clear_pass == nullptr) {
+      return crop;
     }
-    ~GlPreviewStateGuard() {
-      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw_fbo));
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(read_fbo));
-      glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-      if (scissor_enabled == GL_TRUE) glEnable(GL_SCISSOR_TEST);
-      else glDisable(GL_SCISSOR_TEST);
-      glBlendFuncSeparate(static_cast<GLenum>(src_rgb), static_cast<GLenum>(dst_rgb),
-                          static_cast<GLenum>(src_alpha), static_cast<GLenum>(dst_alpha));
-      if (blend_enabled == GL_TRUE) glEnable(GL_BLEND);
-      else glDisable(GL_BLEND);
-      glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-    }
-  } gl_guard;
+    SDL_EndGPURenderPass(clear_pass);
+  }
 
   SpriteBatch::ScopedOverlayUniforms overlay_guard(
       sprite_batch_, RenderOverlayUniforms::clean());
 
-  glViewport(0, 0, vp_w, vp_h);
-  glDisable(GL_SCISSOR_TEST);
-  glClearColor(Config::Rendering::VIEWPORT_CLEAR.r, Config::Rendering::VIEWPORT_CLEAR.g,
-               Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-
-  const int cam_x = cam_pos.x, cam_y = cam_pos.y;
-  const int cam_z = std::clamp(static_cast<int>(cam_pos.z), 0, FloorConstants::MAX_Z);
-  const auto *preview_overrides =
-      state.player.preview_overrides.empty() ? nullptr : &state.player.preview_overrides;
+  const int cam_x = cam_pos.x;
+  const int cam_y = cam_pos.y;
+  const int cam_z =
+      std::clamp(static_cast<int>(cam_pos.z), 0, FloorConstants::MAX_Z);
+  const auto *preview_overrides = state.player.preview_overrides.empty()
+                                      ? nullptr
+                                      : &state.player.preview_overrides;
   const int first_vis = floor_calculator_.calcFirstVisibleFloor(
       map, cam_x, cam_y, cam_z,
       FloorVisibilityOptions{.preview_overrides = preview_overrides});
   const int last_vis = floor_calculator_.calcLastVisibleFloor(cam_z);
-  // Match OTClient v8 (mapview.cpp:595): underground unclipped floor stays within range.
   const int unclipped_first =
       (cam_z > FloorConstants::SEA_FLOOR)
           ? std::max(cam_z - FloorConstants::AWARE_UNDERGROUND_FLOOR_RANGE,
@@ -397,15 +467,16 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
 
   const int64_t now_ms = now_ms_override.value_or(
       std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now() - start_time_).count());
+          std::chrono::steady_clock::now() - start_time_)
+          .count());
   const FloorFadeUpdate fade = floor_fade_.update(
       state.floor_fade.fade_duration_ms, first_vis, last_vis, cam_x, cam_y,
       cam_z, now_ms, unclipped_first);
 
   const Services::EffectiveAmbient effective = Services::computeEffectiveAmbient(
       cam_z, state.server_light, state.client_ambient_percent);
-  const bool collect_lighting =
-      state.lighting_enabled && effective.is_dark && ensureLightOverlayInitialized();
+  const bool collect_lighting = state.lighting_enabled && effective.is_dark &&
+                                  ensureFadeAndLightInitialized();
   if (collect_lighting) {
     preview_light_map_.beginFrame(crop.draw_w_tiles, crop.draw_h_tiles,
                                   Config::Rendering::TILE_DIMENSION,
@@ -414,10 +485,15 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
 
   const float ortho_l = crop_to_viewport ? crop.src_x_px : 0.0f;
   const float ortho_t = crop_to_viewport ? crop.src_y_px : 0.0f;
-  const float ortho_r = crop_to_viewport ? (crop.src_x_px + crop.src_w_px) : static_cast<float>(crop.fbo_width_px);
-  const float ortho_b = crop_to_viewport ? (crop.src_y_px + crop.src_h_px) : static_cast<float>(crop.fbo_height_px);
+  const float ortho_r = crop_to_viewport
+                            ? (crop.src_x_px + crop.src_w_px)
+                            : static_cast<float>(crop.fbo_width_px);
+  const float ortho_b = crop_to_viewport
+                            ? (crop.src_y_px + crop.src_h_px)
+                            : static_cast<float>(crop.fbo_height_px);
   const FrameRenderParams fp{
-      .caller_draw_fbo = static_cast<uint32_t>(gl_guard.draw_fbo),
+      .cmd = cmd,
+      .staging = staging,
       .vp_w = vp_w,
       .vp_h = vp_h,
       .ortho_l = ortho_l,
@@ -436,7 +512,9 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
       .show_creatures = view_settings.show_creatures,
       .show_player = show_player,
       .anim_creatures = view_settings.animate_creatures,
-      .walking_tile = show_player ? tile_pass_.computeWalkingTile(state.player) : Domain::Position{},
+      .walking_tile = show_player
+                          ? tile_pass_.computeWalkingTile(state.player)
+                          : Domain::Position{},
   };
 
   tile_pass_.beginFrame();
@@ -444,28 +522,29 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
   for (int z = fade.render_start_z; z >= fade.render_end_z; --z) {
     const float floor_alpha = floor_fade_.getFloorAlpha(z);
     if (floor_alpha <= 0.0f) {
-      if (z < fade.first_visible_floor) break;
+      if (z < fade.first_visible_floor) {
+        break;
+      }
       continue;
     }
-    renderFloorLayer(z, floor_alpha, floor_fade_.isFloorFadingOut(z), map, state,
-                     crop, fp, anim_ticks, base_lit_applied);
+    renderFloorLayer(z, floor_alpha, floor_fade_.isFloorFadingOut(z), target,
+                     map, state, crop, fp, anim_ticks, base_lit_applied);
   }
 
   if (!tile_pass_.getMissingSprites().empty()) {
     sprite_manager_.requestSpritesAsync(tile_pass_.getMissingSprites());
   }
   if (collect_lighting && !base_lit_applied) {
-    applyCurrentLightMap(fp);
+    applyCurrentLightMap(target, fp);
   }
   return crop;
 }
 
-bool IngamePreviewRenderer::ensureLightOverlayInitialized() {
-  if (light_overlay_init_failed_) return false;
-  if (!sprite_batch_.getShaderDirectory().empty()) {
-    light_overlay_.setShaderDirectory(sprite_batch_.getShaderDirectory());
+bool IngamePreviewRenderer::ensureFadeAndLightInitialized() {
+  if (light_overlay_init_failed_) {
+    return false;
   }
-  if (!light_overlay_.initialize()) {
+  if (!light_overlay_.initialize(device_, pipelines_)) {
     light_overlay_init_failed_ = true;
     spdlog::warn("IngamePreviewRenderer: Failed to initialize LightOverlay");
     return false;
@@ -479,8 +558,10 @@ Domain::Position IngamePreviewRenderer::screenToTile(
   const float fbo_x = crop.src_x_px + norm_u * crop.src_w_px;
   const float fbo_y = crop.src_y_px + norm_v * crop.src_h_px;
   return Domain::Position{
-      cam_pos.x + static_cast<int32_t>(std::floor(fbo_x / kTileSizeF)) - crop.virtual_center_x,
-      cam_pos.y + static_cast<int32_t>(std::floor(fbo_y / kTileSizeF)) - crop.virtual_center_y,
+      cam_pos.x + static_cast<int32_t>(std::floor(fbo_x / kTileSizeF)) -
+          crop.virtual_center_x,
+      cam_pos.y + static_cast<int32_t>(std::floor(fbo_y / kTileSizeF)) -
+          crop.virtual_center_y,
       cam_pos.z};
 }
 

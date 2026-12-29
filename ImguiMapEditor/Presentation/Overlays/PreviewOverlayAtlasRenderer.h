@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/TextureHandle.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
@@ -29,7 +30,10 @@ class TechnicalItemRegistry;
 
 namespace MapEditor::Rendering {
 struct AnimationTicks;
-class AtlasManager;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class OverlaySpriteCache;
 } // namespace MapEditor::Rendering
 
@@ -70,9 +74,15 @@ public:
     uint64_t previewRevision = 0;
     uint64_t providerId = 0;
     bool entriesRebuilt = false;
+    Rendering::GpuFrameContext *gpuFrameContext = nullptr;
   };
 
   PreviewOverlayAtlasRenderer() = default;
+
+  [[nodiscard]] bool initialize(Rendering::GpuDevice &device,
+                                Rendering::GpuPipelineCache &pipelines,
+                                Rendering::GpuStagingRing *staging_ring = nullptr);
+  void shutdown() noexcept;
 
   void setShaderDirectory(std::filesystem::path shader_directory);
   void invalidateCache() noexcept { atlas_cache_valid_ = false; }
@@ -106,7 +116,8 @@ private:
 
   struct CallbackPayload {
     Rendering::OverlayAtlasBatch *batch = nullptr;
-    const Rendering::AtlasManager *atlas = nullptr;
+    const Rendering::GpuFrameContext *frame_ctx = nullptr;
+    Core::TextureHandle atlas_texture{};
     glm::vec2 anchor_screen_px{0.0f};
     glm::vec2 vp_pos{0.0f};
     glm::vec2 vp_size{0.0f};
