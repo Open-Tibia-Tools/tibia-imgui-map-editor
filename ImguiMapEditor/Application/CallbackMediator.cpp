@@ -168,9 +168,12 @@ void CallbackMediator::requestCloseTabWithUnsavedCheck(const Context &ctx,
 
   if (session->isModified() && ctx.unsaved_modal && ctx.map_operations) {
     ctx.unsaved_modal->setSaveCallback([ctx, target_sid, perform_close]() {
-      if (ctx.map_operations->handleSaveSession(target_sid)) {
-        perform_close();
-      }
+      ctx.map_operations->saveSessionAsync(
+          target_sid, [perform_close](bool saved) {
+            if (saved) {
+              perform_close();
+            }
+          });
     });
     ctx.unsaved_modal->setDiscardCallback(perform_close);
     ctx.unsaved_modal->show(session->getDisplayName());

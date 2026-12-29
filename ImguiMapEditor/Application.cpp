@@ -58,6 +58,16 @@ bool Application::initialize() {
   wireCallbacks();
 
   // === Final Wiring ===
+  dialogs_.preferences.setFileDialogService(
+      &platform_manager_.getFileDialogService());
+  dialogs_.export_minimap.setFileDialogService(
+      &platform_manager_.getFileDialogService());
+  dialogs_.import_map.setFileDialogService(
+      &platform_manager_.getFileDialogService());
+  dialogs_.import_monsters.setFileDialogService(
+      &platform_manager_.getFileDialogService());
+  dialogs_.client_config.setFileDialogService(
+      &platform_manager_.getFileDialogService());
   dialogs_.preferences.setNotificationSink(notification_sink_.get());
   dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
   dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
@@ -87,8 +97,10 @@ bool Application::initialize() {
       },
       [this](uint32_t target_client_index) {
         bool preflight_ok = false;
-        pending_close_all_ = createVersionCoordinator().initiateSwitchToClient(
-            target_client_index, &preflight_ok);
+        if (createVersionCoordinator().initiateSwitchToClient(
+                target_client_index, &preflight_ok)) {
+          armPendingVersionSwitchModal();
+        }
         if (preflight_ok) {
           dialogs_.client_config_controller.close();
         }
@@ -217,7 +229,9 @@ void Application::initializeUIComponents() {
       .brush_registry = brush_system_->getRegistry(),
       .tileset_service = brush_system_->getTilesetService(),
       .technical_items = &settings_registry_->getTechnicalItems(),
-      .shader_directory = shader_directory_};
+      .shader_directory = shader_directory_,
+      .file_dialog_service = &platform_manager_.getFileDialogService(),
+      .system_launcher = &platform_manager_.getSystemLauncher()};
 
   ui_ = UIFactory::create(ctx);
 }
@@ -293,7 +307,9 @@ void Application::wireCallbacks() {
       .quit_callback = [this]() { quit(); },
       .change_version_callback =
           [this]() {
-            pending_close_all_ = createVersionCoordinator().initiateSwitch();
+            if (createVersionCoordinator().initiateSwitch()) {
+              armPendingVersionSwitchModal();
+            }
           },
       .open_client_config_callback = [this]() { openClientConfiguration(); },
       .request_close_tab = [this](int index) { requestCloseTab(index); },
@@ -457,6 +473,23 @@ Coordination::VersionSwitchCoordinator Application::createVersionCoordinator() {
   });
 }
 
+void Application::armPendingVersionSwitchModal() {
+  dialogs_.unsaved_changes.setSaveCallback([this]() {
+    if (ui_.map_operations) {
+      ui_.map_operations->saveAllModifiedAsync([this](bool saved) {
+        if (saved) {
+          pending_version_switch_ = true;
+        } else {
+          version_manager_.clearPendingSwitchTarget();
+        }
+      });
+    }
+  });
+  dialogs_.unsaved_changes.setDiscardCallback([this]() {
+    pending_version_switch_ = true;
+  });
+}
+
 void Application::openClientConfiguration() {
   if (state_manager_.isInState(AppStateManager::State::Editor) &&
       version_manager_.hasLoadedClientSnapshot()) {
@@ -584,6 +617,7 @@ ReplaceMediator::Context Application::buildReplaceMediatorContext() noexcept {
 }
 
 void Application::update() {
+  platform_manager_.getFileDialogService().drainMainThreadCallbacks();
   version_manager_.update();
   if (ui_.search_controller) {
     ui_.search_controller->processFrame();
@@ -670,9 +704,7 @@ void Application::render() {
       .on_open_client_config = [this]() { openClientConfiguration(); },
       .on_request_close_tab = [this](int index) { requestCloseTab(index); },
       .get_active_tab_index =
-          [this]() { return tab_manager_.getActiveTabIndex(); },
-      // Pending state
-      .pending_close_all = &pending_close_all_};
+          [this]() { return tab_manager_.getActiveTabIndex(); }};
 
   render_orchestrator_.render(ctx);
 }

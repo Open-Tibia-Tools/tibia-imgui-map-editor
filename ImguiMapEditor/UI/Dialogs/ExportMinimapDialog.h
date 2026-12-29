@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/IFileDialogService.h"
 #include "Services/Map/MinimapExportService.h"
 #include <cstdint>
 #include <string>
@@ -31,6 +32,9 @@ public:
     return options_;
   }
   void setStatus(const std::string &msg, bool is_error);
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
+  }
 
 private:
   void renderLeftColumn();
@@ -53,6 +57,8 @@ private:
 
   std::string status_msg_;
   bool status_is_error_ = false;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 };
 
 } // namespace MapEditor::UI

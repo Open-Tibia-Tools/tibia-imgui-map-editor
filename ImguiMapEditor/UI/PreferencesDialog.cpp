@@ -22,7 +22,6 @@
 #include <format>
 #include <imgui.h>
 #include <iterator>
-#include <nfd.hpp>
 
 namespace MapEditor {
 namespace UI {
@@ -245,12 +244,14 @@ PreferencesDialog::Result PreferencesDialog::render() {
         ImGui::GetCursorPosX() +
         std::max(0.0f, (ImGui::GetContentRegionAvail().x - button_width) * 0.5f));
     if (ImGui::Button(ICON_FA_CHECK " Close", ImVec2(button_width, 0))) {
+      file_dialog_owner_.cancelPending();
       result = Result::Closed;
       ImGui::CloseCurrentPopup();
       is_open_ = false;
     }
 
     if (opened_client_config) {
+      file_dialog_owner_.cancelPending();
       result = Result::Closed;
       ImGui::CloseCurrentPopup();
       is_open_ = false;
@@ -258,6 +259,7 @@ PreferencesDialog::Result PreferencesDialog::render() {
                !ImGui::IsAnyItemActive() &&
                !ImGui::IsPopupOpen(HotkeyEditorModal::kPopupTitle) &&
                ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      file_dialog_owner_.cancelPending();
       result = Result::Closed;
       ImGui::CloseCurrentPopup();
       is_open_ = false;
@@ -269,6 +271,7 @@ PreferencesDialog::Result PreferencesDialog::render() {
       on_open_client_config_();
     }
   } else if (is_open_) {
+    file_dialog_owner_.cancelPending();
     is_open_ = false;
     result = Result::Closed;
   }
@@ -558,13 +561,25 @@ void PreferencesDialog::renderSecondaryClientTab() {
     }
     ImGui::SameLine();
     if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseFolder",
-                      ImVec2(browse_w, 0))) {
-      NFD::UniquePath outPath;
-      if (NFD::PickFolder(outPath) == NFD_OKAY) {
-        ::MapEditor::Utils::copyTruncate(secondary_folder_path_, outPath.get());
-        selected_secondary_preset_ = -1;
-        secondary_error_.clear();
+                      ImVec2(browse_w, 0)) &&
+        file_dialog_service_) {
+      Core::OpenFolderDialogOptions opts;
+      if (secondary_folder_path_[0] != '\0') {
+        opts.default_directory =
+            ::MapEditor::Utils::toUtf8Path(secondary_folder_path_);
       }
+      file_dialog_service_->showOpenFolderDialog(
+          opts, file_dialog_owner_.token(),
+          [this](const Core::FileDialogResult &res) {
+            if (!res.isSelected() || !is_open_) {
+              return;
+            }
+            ::MapEditor::Utils::copyTruncate(
+                secondary_folder_path_,
+                ::MapEditor::Utils::fromUtf8Path(res.firstPath()));
+            selected_secondary_preset_ = -1;
+            secondary_error_.clear();
+          });
     }
     Utils::SetTooltipOnHover("Browse for custom client folder");
 

@@ -9,17 +9,9 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
-#include <nfd.hpp>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <system_error>
-
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-#else
-#include <unistd.h>
-#endif
 
 namespace MapEditor {
 namespace AppLogic {
@@ -173,71 +165,86 @@ void StartupController::handleAutoMatchClient() {
 
 void StartupController::handleBrowseMap() {
   spdlog::info("Opening file dialog for map selection");
-
-  NFD::UniquePath outPath;
-  nfdfilteritem_t filterItem[1] = {{"Map Files", "otbm,map"}};
-  nfdresult_t result = NFD::OpenDialog(outPath, filterItem, 1);
-
-  if (result == NFD_OKAY) {
-    std::filesystem::path path(outPath.get());
-
-    // Add to recent files
-    config_.addRecentFile(Utils::fromUtf8Path(path));
-    refreshRecentMapsCache();
-
-    // Select the map
-    handleMapSelection(path, 0);
-    recent_locations_.addRecentMap(path, matched_client_index_);
+  if (!file_dialog_service_) {
+    spdlog::warn("File dialog service not configured");
+    return;
   }
+
+  Core::OpenFileDialogOptions opts;
+  opts.filters = {{"Map Files", "otbm;map"}};
+  file_dialog_service_->showOpenFileDialog(
+      opts, file_dialog_owner_.token(),
+      [this](const Core::FileDialogResult &res) {
+        if (!res.isSelected() ||
+            !state_manager_.isInState(AppStateManager::State::Startup)) {
+          return;
+        }
+        const std::filesystem::path &path = res.firstPath();
+
+        // Add to recent files
+        config_.addRecentFile(Utils::fromUtf8Path(path));
+        refreshRecentMapsCache();
+
+        // Select the map
+        handleMapSelection(path, 0);
+        recent_locations_.addRecentMap(path, matched_client_index_);
+      });
 }
 
 void StartupController::handleBrowseSecMap() {
   spdlog::info("Opening folder dialog for .sec map selection");
-
-  NFD::UniquePath outPath;
-  nfdresult_t result = NFD::PickFolder(outPath);
-
-  if (result == NFD_OKAY) {
-    std::filesystem::path path(outPath.get());
-
-    // Validate .sec folder (should contain .sec files - case-insensitive)
-    bool has_sec_files = false;
-    std::error_code ec;
-    for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
-      if (Utils::equalsIgnoreCaseAscii(
-              Utils::fromUtf8Path(entry.path().extension()), ".sec")) {
-        has_sec_files = true;
-        break;
-      }
-    }
-
-    if (ec) {
-      spdlog::error("Failed to read SEC folder: {}", ec.message());
-
-      UI::SelectedMapInfo map_info;
-      map_info.name = Utils::fromUtf8Path(path.filename());
-      map_info.valid = false;
-      map_info.description = std::format("Folder unreadable: {}", ec.message());
-      dialog_.setSelectedMapInfo(map_info);
-    } else if (has_sec_files) {
-      // Add to recent files
-      config_.addRecentFile(Utils::fromUtf8Path(path));
-      refreshRecentMapsCache();
-
-      // Select and set SEC-specific info
-      selectSECMapFolder(path);
-      recent_locations_.addRecentMap(path, matched_client_index_);
-    } else {
-      spdlog::warn("Selected folder does not contain .sec files: {}",
-                   Utils::fromUtf8Path(path));
-
-      UI::SelectedMapInfo map_info;
-      map_info.name = Utils::fromUtf8Path(path.filename());
-      map_info.valid = false;
-      map_info.description = "No .sec files found in this folder.";
-      dialog_.setSelectedMapInfo(map_info);
-    }
+  if (!file_dialog_service_) {
+    spdlog::warn("File dialog service not configured");
+    return;
   }
+
+  file_dialog_service_->showOpenFolderDialog(
+      {}, file_dialog_owner_.token(),
+      [this](const Core::FileDialogResult &res) {
+        if (!res.isSelected() ||
+            !state_manager_.isInState(AppStateManager::State::Startup)) {
+          return;
+        }
+        const std::filesystem::path &path = res.firstPath();
+
+        // Validate .sec folder (should contain .sec files - case-insensitive)
+        bool has_sec_files = false;
+        std::error_code ec;
+        for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
+          if (Utils::equalsIgnoreCaseAscii(
+                  Utils::fromUtf8Path(entry.path().extension()), ".sec")) {
+            has_sec_files = true;
+            break;
+          }
+        }
+
+        if (ec) {
+          spdlog::error("Failed to read SEC folder: {}", ec.message());
+
+          UI::SelectedMapInfo map_info;
+          map_info.name = Utils::fromUtf8Path(path.filename());
+          map_info.valid = false;
+          map_info.description = std::format("Folder unreadable: {}", ec.message());
+          dialog_.setSelectedMapInfo(map_info);
+        } else if (has_sec_files) {
+          // Add to recent files
+          config_.addRecentFile(Utils::fromUtf8Path(path));
+          refreshRecentMapsCache();
+
+          // Select and set SEC-specific info
+          selectSECMapFolder(path);
+          recent_locations_.addRecentMap(path, matched_client_index_);
+        } else {
+          spdlog::warn("Selected folder does not contain .sec files: {}",
+                       Utils::fromUtf8Path(path));
+
+          UI::SelectedMapInfo map_info;
+          map_info.name = Utils::fromUtf8Path(path.filename());
+          map_info.valid = false;
+          map_info.description = "No .sec files found in this folder.";
+          dialog_.setSelectedMapInfo(map_info);
+        }
+      });
 }
 
 void StartupController::selectSECMapFolder(const std::filesystem::path &folder) {
@@ -291,27 +298,36 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
   map_config.format_profile->otbm_version =
       Domain::otbmVersionFromRaw(config.otbm_version);
 
-  // Open save dialog to pick file location
-  NFD::UniquePath outPath;
-  nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
+  // Open save dialog asynchronously to pick file location
+  if (!file_dialog_service_) {
+    spdlog::warn("File dialog service not configured");
+    return;
+  }
+
   std::string default_name = config.map_name;
   if (!Utils::endsWithInsensitive(default_name, ".otbm")) {
     default_name += ".otbm";
   }
-  nfdresult_t result =
-      NFD::SaveDialog(outPath, filters, 1, nullptr, default_name.c_str());
 
-  if (result != NFD_OKAY) {
-    return; // User cancelled save dialog
-  }
+  Core::SaveFileDialogOptions opts;
+  opts.filters = {{"OTBM Maps", "otbm"}};
+  opts.default_filename = std::move(default_name);
 
-  std::filesystem::path save_path = outPath.get();
-
-  // Create and save the map to disk
-  if (map_ops_.createAndSaveNewMap(map_config, save_path)) {
-    refreshRecentMapsCache();
-    handleMapSelection(save_path, config.selected_client_index);
-  }
+  file_dialog_service_->showSaveFileDialog(
+      opts, file_dialog_owner_.token(),
+      [this, map_config, selected_client_index = config.selected_client_index](
+          const Core::FileDialogResult &res) {
+        if (!res.isSelected() ||
+            !state_manager_.isInState(AppStateManager::State::Startup)) {
+          return;
+        }
+        const std::filesystem::path &save_path = res.firstPath();
+        if (map_ops_.createAndSaveNewMap(map_config, save_path)) {
+          refreshRecentMapsCache();
+          handleMapSelection(save_path,
+                             static_cast<int>(selected_client_index));
+        }
+      });
 }
 
 void StartupController::handleLoadMap() {
@@ -437,20 +453,11 @@ void StartupController::handleOpenRecentFolder(const std::filesystem::path &path
     spdlog::warn("Containing folder does not exist: {}", Utils::fromUtf8Path(dir));
     return;
   }
-#ifdef _WIN32
-  ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-#else
-  pid_t pid = fork();
-  if (pid == 0) {
-    const std::string dir_str = Utils::fromUtf8Path(dir);
-#ifdef __APPLE__
-    execlp("open", "open", dir_str.c_str(), nullptr);
-#else
-    execlp("xdg-open", "xdg-open", dir_str.c_str(), nullptr);
-#endif
-    _exit(127);
+  if (!system_launcher_) {
+    spdlog::warn("System launcher not configured");
+    return;
   }
-#endif
+  (void)system_launcher_->openDirectory(dir);
 }
 
 void StartupController::handlePreferences() {

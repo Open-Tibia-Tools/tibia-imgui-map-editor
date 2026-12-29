@@ -1,5 +1,8 @@
 #pragma once
+#include "Core/IFileDialogService.h"
+#include "Domain/MapFormatProfile.h"
 #include "IO/Otbm/OtbmIdConverter.h"
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -7,6 +10,11 @@ namespace MapEditor {
 
 namespace Domain {
     class ChunkedMap;
+    class ClientVersion;
+}
+
+namespace IO {
+    class ZoneCodecRegistry;
 }
 
 namespace Services {
@@ -35,9 +43,23 @@ public:
     
     void convertToServerId();
     void convertToClientId();
+    void saveConvertedCopy(const Domain::MapFormatProfile& target_profile,
+                           uint32_t items_major,
+                           uint32_t items_minor,
+                           bool remap_fluid_subtypes,
+                           const IO::ZoneCodecRegistry* zone_codecs,
+                           const Domain::ClientVersion* loaded_cv,
+                           bool* is_loading_flag);
     
     void setClientData(Services::ClientDataService* client_data) {
         client_data_ = client_data;
+        if (!client_data_) {
+            file_dialog_owner_.cancelPending();
+        }
+    }
+
+    void setFileDialogService(Core::IFileDialogService* service) noexcept {
+        file_dialog_service_ = service;
     }
 
 private:
@@ -49,6 +71,8 @@ private:
     MapTabManager& tab_manager_;
     Services::ClientDataService* client_data_;
     ConversionNotifyCallback notify_;
+    Core::IFileDialogService* file_dialog_service_ = nullptr;
+    Core::ScopedFileDialogOwner file_dialog_owner_;
 };
 
 } // namespace AppLogic

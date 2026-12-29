@@ -165,9 +165,6 @@ public:
     std::function<void()> on_open_client_config;
     std::function<void(int)> on_request_close_tab;
     std::function<int()> get_active_tab_index;
-
-    // Pending state (passed by reference from Application)
-    bool *pending_close_all = nullptr;
   };
 
   /**

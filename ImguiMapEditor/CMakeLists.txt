@@ -65,28 +65,6 @@ find_package(LibLZMA REQUIRED)
 find_package(Stb REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
 
-# nativefiledialog-extended: Try vcpkg first, fallback to local ext/ for Conan
-find_package(nfd CONFIG QUIET)
-if(NOT nfd_FOUND)
-    message(STATUS "nfd not found via package manager, using local ext/nativefiledialog-extended")
-    
-    # Set platform for nfd
-    if(WIN32)
-        set(nfd_PLATFORM PLATFORM_WIN32)
-        set(nfd_COMPILER COMPILER_MSVC)
-    elseif(APPLE)
-        set(nfd_PLATFORM PLATFORM_MACOS)
-        set(nfd_COMPILER COMPILER_GNU)
-    else()
-        set(nfd_PLATFORM PLATFORM_LINUX)
-        set(nfd_COMPILER COMPILER_GNU)
-    endif()
-    
-    # Add the local nfd subdirectory
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/ext/nativefiledialog-extended ext_nfd)
-    set(NFD_LOCAL TRUE)
-endif()
-
 # Fetch ImGui with docking support
 include(FetchContent)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
@@ -607,7 +585,9 @@ set(UI_SOURCES
 )
 
 set(PLATFORM_SOURCES
+    Platform/SdlFileDialogService.cpp
     Platform/SdlPlatformPaths.cpp
+    Platform/SdlSystemLauncher.cpp
     Platform/SdlWindow.cpp
     Platform/ImGuiBackend.cpp
 )
@@ -872,10 +852,6 @@ set_target_properties(TibiaMapEditorCore PROPERTIES
 )
 apply_tme_warnings(TibiaMapEditorCore)
 
-if(NFD_LOCAL AND TARGET nfd)
-    set_target_properties(nfd PROPERTIES FOLDER "Engine")
-endif()
-
 # Keep third-party ImGui translation units warning-free
 if(MSVC)
     set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/W0")
@@ -898,12 +874,6 @@ target_link_libraries(TibiaMapEditorCore PUBLIC
     SDL3::SDL3
     Freetype::Freetype
 )
-
-if(NFD_LOCAL)
-    target_link_libraries(TibiaMapEditorCore PUBLIC nfd)
-else()
-    target_link_libraries(TibiaMapEditorCore PUBLIC nfd::nfd)
-endif()
 
 # Main executable
 add_executable(${PROJECT_NAME} main.cpp)
@@ -961,6 +931,7 @@ endfunction()
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(BrushCoreTests Tests/BrushCoreTests.cpp SOURCE_DIR_MACRO BRUSH_CORE_TESTS_SOURCE_DIR LABELS brush)
 add_tme_test(KeyCodeAndHotkeyTomlTests Tests/KeyCodeAndHotkeyTomlTests.cpp SOURCE_DIR_MACRO KEYCODE_HOTKEY_TESTS_SOURCE_DIR LABELS core io services ui)
+add_tme_test(FileDialogServiceTests Tests/FileDialogServiceTests.cpp LABELS core platform)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)

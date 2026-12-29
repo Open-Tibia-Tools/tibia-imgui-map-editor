@@ -13,8 +13,8 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
-#include <nfd.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -391,29 +391,36 @@ void MinimapWindow::savePngSnapshot() {
     return;
   }
 
-  NFD::UniquePath out_path;
-  const nfdfilteritem_t filters[] = {{"PNG Image", "png"}};
-  const std::string default_name =
-      std::format("minimap_z{}.png", renderer_.getFloor());
-  if (NFD::SaveDialog(out_path, filters, 1, nullptr, default_name.c_str()) !=
-      NFD_OKAY) {
+  if (!file_dialog_service_) {
+    Core::notifyError(notification_sink_,
+                      "File dialog service is unavailable.");
     return;
   }
 
-  std::filesystem::path target = Utils::toUtf8Path(out_path.get());
-  if (target.extension().empty()) {
-    target.replace_extension(".png");
-  }
-  std::string err;
-  if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w, h,
-                                                   &err)) {
-    Core::notifySuccess(
-        notification_sink_,
-        std::format("Saved minimap snapshot: {}",
-                    Utils::fromUtf8Path(target.filename())));
-  } else {
-    Core::notifyError(notification_sink_, err);
-  }
+  Core::SaveFileDialogOptions opts;
+  opts.filters = {{"PNG Image", "png"}};
+  opts.default_filename = std::format("minimap_z{}.png", renderer_.getFloor());
+  file_dialog_service_->showSaveFileDialog(
+      opts, file_dialog_owner_.token(),
+      [this, rgba = std::move(rgba), w, h](const Core::FileDialogResult &res) {
+        if (!res.isSelected()) {
+          return;
+        }
+        std::filesystem::path target = res.firstPath();
+        if (target.extension().empty()) {
+          target.replace_extension(".png");
+        }
+        std::string err;
+        if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w,
+                                                         h, &err)) {
+          Core::notifySuccess(
+              notification_sink_,
+              std::format("Saved minimap snapshot: {}",
+                          Utils::fromUtf8Path(target.filename())));
+        } else {
+          Core::notifyError(notification_sink_, err);
+        }
+      });
 }
 
 } // namespace UI

@@ -25,7 +25,9 @@ class MapTabManager;
 } // namespace AppLogic
 namespace Core {
 class ICanvasModeService;
+class IFileDialogService;
 class INotificationSink;
+class ISystemLauncher;
 } // namespace Core
 namespace Brushes {
 class BrushController;
@@ -54,6 +56,8 @@ struct UIFactoryContext {
   Services::TilesetService &tileset_service; // For palette/tileset UI access
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   std::filesystem::path shader_directory;
+  Core::IFileDialogService *file_dialog_service = nullptr;
+  Core::ISystemLauncher *system_launcher = nullptr;
 };
 
 /**

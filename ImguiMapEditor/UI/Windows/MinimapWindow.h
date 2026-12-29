@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/IFileDialogService.h"
 #include "Domain/MinimapViewState.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
@@ -13,6 +14,7 @@
 namespace MapEditor {
 
 namespace Core {
+class IFileDialogService;
 class INotificationSink;
 } // namespace Core
 
@@ -64,6 +66,9 @@ public:
   void setNotificationSink(Core::INotificationSink *sink) {
     notification_sink_ = sink;
   }
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
+  }
 
   void syncWithCamera(float vis_center_x, float vis_center_y, int16_t cam_floor,
                       float vis_tiles_w, float vis_tiles_h);
@@ -91,6 +96,8 @@ private:
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::INotificationSink *notification_sink_ = nullptr;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 
   ViewportSyncCallback viewport_sync_callback_;
   std::function<void()> on_export_minimap_;

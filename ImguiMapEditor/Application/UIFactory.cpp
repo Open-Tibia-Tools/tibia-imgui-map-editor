@@ -68,6 +68,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       });
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
   components.minimap_window->setNotificationSink(&ctx.notification_sink);
+  components.minimap_window->setFileDialogService(ctx.file_dialog_service);
   if (!ctx.shader_directory.empty()) {
     components.minimap_window->setShaderDirectory(ctx.shader_directory);
   }
@@ -146,10 +147,13 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
       ctx.config, ctx.version_registry, ctx.recent_locations, ctx.view_settings,
       ctx.tab_manager, ctx.brush_registry, ctx.tileset_service);
   components.map_operations->setZoneCodecRegistry(components.zone_codecs.get());
+  components.map_operations->setFileDialogService(ctx.file_dialog_service);
 
   components.startup_controller = std::make_unique<AppLogic::StartupController>(
       *components.startup_dialog, *components.map_operations, ctx.config,
       ctx.version_registry, ctx.recent_locations, ctx.state_manager);
+  components.startup_controller->setFileDialogService(ctx.file_dialog_service);
+  components.startup_controller->setSystemLauncher(ctx.system_launcher);
 
   components.palette_window_manager =
       std::make_unique<UI::PaletteWindowManager>();

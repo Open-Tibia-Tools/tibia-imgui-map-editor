@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/IFileDialogService.h"
 #include "Services/SecondaryClientConstants.h"
 #include "UI/Core/Theme.h"
 #include <cstdint>
@@ -119,6 +120,10 @@ public:
     notification_sink_ = sink;
   }
 
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
+  }
+
   using ApplySettingsCallback = std::function<void()>;
   void setApplySettingsCallback(ApplySettingsCallback callback) {
     on_apply_settings_ = std::move(callback);
@@ -163,6 +168,8 @@ private:
   Domain::SelectionSettings *selection_settings_ = nullptr;
   ThemeType* theme_ptr_ = nullptr;
   Core::INotificationSink *notification_sink_ = nullptr;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 
   // Callbacks
   LoadSecondaryCallback on_load_secondary_;
