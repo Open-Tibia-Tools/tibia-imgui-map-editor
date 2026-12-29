@@ -43,23 +43,6 @@ bool sameTileState(const Domain::Tile *lhs, const Domain::Tile *rhs) {
   return lhs->hasSameState(rhs);
 }
 
-uint32_t makeIntentBaseSeed(const PlacementIntent &intent) noexcept {
-  uint32_t seed = Utils::kFnvOffsetBasis;
-  if (intent.brush) {
-    Utils::mixSeed(seed, intent.brush->getName());
-    Utils::mixSeed(seed, static_cast<uint32_t>(intent.brush->getType()));
-  }
-  Utils::mixSeed(seed, static_cast<uint32_t>(intent.mode));
-  Utils::mixSeed(seed, static_cast<uint32_t>(intent.context.variation));
-  Utils::mixSeed(seed, intent.context.modifiers);
-  Utils::mixSeed(seed, intent.context.specialAction ? 1u : 0u);
-  Utils::mixSeed(seed, intent.context.forcePlace ? 1u : 0u);
-  if (intent.seed != 0u) {
-    Utils::mixSeed(seed, intent.seed);
-  }
-  return seed;
-}
-
 Domain::Position
 computeCentroidAnchor(std::span<const Domain::Position> pts) noexcept {
   if (pts.empty()) return {};
@@ -243,7 +226,8 @@ public:
       }
     }
 
-    if (intent.mode == PlacementMode::Draw && intent.context.specialAction) {
+    if (intent.skipAutoborderRebuild ||
+        (intent.mode == PlacementMode::Draw && intent.context.specialAction)) {
       return;
     }
     for (const auto &pos : affected) {
@@ -274,21 +258,29 @@ public:
     }
     if (scratch.footprintMask.empty()) return true;
 
-    scratch.footprintMask.dilate3x3(scratch.affectedMask);
-    if (ctx.applyProtection) {
-      extractSortedPositions(scratch.affectedMask, scratch.affectedPositions);
-      scratch.affectedPositions = filterProtectedAffectedPositions(
-          map, localIntent.brush, ctx.anchor, scratch.affectedPositions,
-          localIntent.context, localIntent.context.protectWalls,
-          localIntent.context.protectMountains);
-      scratch.affectedMask.clear();
-      for (const auto &pos : scratch.affectedPositions) {
+    if (localIntent.skipAutoborderRebuild) {
+      for (const auto &pos : localIntent.positions) {
         (void)scratch.affectedMask.set(pos);
+        (void)scratch.readMask.set(pos);
       }
-    }
-    if (scratch.affectedMask.empty()) return true;
+      if (scratch.affectedMask.empty()) return true;
+    } else {
+      scratch.footprintMask.dilate3x3(scratch.affectedMask);
+      if (ctx.applyProtection) {
+        extractSortedPositions(scratch.affectedMask, scratch.affectedPositions);
+        scratch.affectedPositions = filterProtectedAffectedPositions(
+            map, localIntent.brush, ctx.anchor, scratch.affectedPositions,
+            localIntent.context, localIntent.context.protectWalls,
+            localIntent.context.protectMountains);
+        scratch.affectedMask.clear();
+        for (const auto &pos : scratch.affectedPositions) {
+          (void)scratch.affectedMask.set(pos);
+        }
+      }
+      if (scratch.affectedMask.empty()) return true;
 
-    scratch.affectedMask.dilate3x3(scratch.readMask);
+      scratch.affectedMask.dilate3x3(scratch.readMask);
+    }
     scratch.cloneReadMask(map);
     scratch.markTouchedMask(scratch.affectedMask);
 
@@ -301,13 +293,28 @@ public:
         totalWeight += static_cast<uint64_t>(chance);
       }
 
+      const bool useBrushRngDirectDraw =
+          localIntent.skipAutoborderRebuild &&
+          localIntent.context.brushSettings != nullptr &&
+          !localIntent.context.brushSettings->getAutoBorder();
+
       for (const auto &pos : localIntent.positions) {
         if (!groundBrush->canDraw(map, pos)) continue;
         const bool existedBefore = (scratch.scratchMap.getTile(pos) != nullptr);
         if (auto *tile = scratch.scratchMap.getOrCreateTile(pos)) {
-          if (placeGroundTileWorldSeeded(*tile, *groundBrush,
-                                         localIntent.context, totalWeight,
-                                         firstNonZeroId, ctx.baseSeed, pos)) {
+          bool placed = false;
+          if (useBrushRngDirectDraw) {
+            std::mt19937 tileRng(
+                AutoborderEngine::makeWorldTileSeed(ctx.baseSeed, pos));
+            Brushes::DrawContext tileCtx = localIntent.context;
+            tileCtx.rng = &tileRng;
+            placed = groundBrush->placeGroundTile(*tile, tileCtx);
+          } else {
+            placed = placeGroundTileWorldSeeded(
+                *tile, *groundBrush, localIntent.context, totalWeight,
+                firstNonZeroId, ctx.baseSeed, pos);
+          }
+          if (placed) {
             (void)scratch.appliedMask.set(pos);
             scratch.markTouched(pos);
           } else if (!existedBefore) {
@@ -316,27 +323,29 @@ public:
         }
       }
 
-      scratch.appliedMask.erode3x3(scratch.interiorMask);
-      const auto *registry = localIntent.context.brushRegistry;
+      if (!localIntent.skipAutoborderRebuild) {
+        scratch.appliedMask.erode3x3(scratch.interiorMask);
+        const auto *registry = localIntent.context.brushRegistry;
 
-      scratch.affectedMask.forEachPosition([&](const Domain::Position &pos) {
-        const Domain::Tile *scratchTile = scratch.scratchMap.getTile(pos);
-        const bool canSkipInteriorRebuild =
-            registry != nullptr && scratchTile != nullptr &&
-            scratchTile->hasGround() && scratch.interiorMask.contains(pos) &&
-            (scratchTile->getItems().empty() ||
-             !Brushes::GroundBorderUpdater::hasAnyBorderOrBorderBrushItem(
-                 *scratchTile, *registry)) &&
-            Brushes::GroundBrush::resolveBorderBaseGroundId(
-                *registry, scratchTile->getGround()) == 0u;
-        if (canSkipInteriorRebuild) return;
+        scratch.affectedMask.forEachPosition([&](const Domain::Position &pos) {
+          const Domain::Tile *scratchTile = scratch.scratchMap.getTile(pos);
+          const bool canSkipInteriorRebuild =
+              registry != nullptr && scratchTile != nullptr &&
+              scratchTile->hasGround() && scratch.interiorMask.contains(pos) &&
+              (scratchTile->getItems().empty() ||
+               !Brushes::GroundBorderUpdater::hasAnyBorderOrBorderBrushItem(
+                   *scratchTile, *registry)) &&
+              Brushes::GroundBrush::resolveBorderBaseGroundId(
+                  *registry, scratchTile->getGround()) == 0u;
+          if (canSkipInteriorRebuild) return;
 
-        std::mt19937 tileRng(
-            AutoborderEngine::makeWorldTileSeed(ctx.baseSeed, pos));
-        localIntent.context.rng = &tileRng;
-        rebuildGroundPreservingMetadata(scratch.scratchMap, map, pos,
-                                        *groundBrush, localIntent.context);
-      });
+          std::mt19937 tileRng(
+              AutoborderEngine::makeWorldTileSeed(ctx.baseSeed, pos));
+          localIntent.context.rng = &tileRng;
+          rebuildGroundPreservingMetadata(scratch.scratchMap, map, pos,
+                                          *groundBrush, localIntent.context);
+        });
+      }
     } else {
       for (const auto &pos : localIntent.positions) {
         if (auto *tile = getOrCloneTile(scratch.scratchMap, map, pos)) {
@@ -346,13 +355,15 @@ public:
           }
         }
       }
-      scratch.affectedMask.forEachPosition([&](const Domain::Position &pos) {
-        std::mt19937 tileRng(
-            AutoborderEngine::makeWorldTileSeed(ctx.baseSeed, pos));
-        localIntent.context.rng = &tileRng;
-        rebuildGroundPreservingMetadata(scratch.scratchMap, map, pos,
-                                        *groundBrush, localIntent.context);
-      });
+      if (!localIntent.skipAutoborderRebuild) {
+        scratch.affectedMask.forEachPosition([&](const Domain::Position &pos) {
+          std::mt19937 tileRng(
+              AutoborderEngine::makeWorldTileSeed(ctx.baseSeed, pos));
+          localIntent.context.rng = &tileRng;
+          rebuildGroundPreservingMetadata(scratch.scratchMap, map, pos,
+                                          *groundBrush, localIntent.context);
+        });
+      }
     }
 
     const bool keepApplied =
@@ -378,6 +389,24 @@ public:
 };
 
 } // namespace
+
+uint32_t
+AutoborderEngine::makeIntentBaseSeed(const PlacementIntent &intent) noexcept {
+  uint32_t seed = Utils::kFnvOffsetBasis;
+  if (intent.brush) {
+    Utils::mixSeed(seed, intent.brush->getName());
+    Utils::mixSeed(seed, static_cast<uint32_t>(intent.brush->getType()));
+  }
+  Utils::mixSeed(seed, static_cast<uint32_t>(intent.mode));
+  Utils::mixSeed(seed, static_cast<uint32_t>(intent.context.variation));
+  Utils::mixSeed(seed, intent.context.modifiers);
+  Utils::mixSeed(seed, intent.context.specialAction ? 1u : 0u);
+  Utils::mixSeed(seed, intent.context.forcePlace ? 1u : 0u);
+  if (intent.seed != 0u) {
+    Utils::mixSeed(seed, intent.seed);
+  }
+  return seed;
+}
 
 uint32_t
 AutoborderEngine::makeWorldTileSeed(uint32_t baseSeed,
@@ -460,18 +489,17 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
 
   const auto brushType = localIntent.brush ? localIntent.brush->getType()
                                            : Brushes::BrushType::Raw;
-  const bool supportsFeathering =
+  const bool supportsStructureProtection =
       localIntent.brush &&
-      (brushType == Brushes::BrushType::Ground ||
-       brushType == Brushes::BrushType::Carpet ||
-       brushType == Brushes::BrushType::Border);
-  const bool supportsStructureProtection = supportsFeathering;
+      localIntent.brush->getTraits().supportsStructureProtection;
+  const bool supportsFeathering = supportsStructureProtection;
   const bool isGround = (brushType == Brushes::BrushType::Ground);
   const bool isCarpet = (brushType == Brushes::BrushType::Carpet);
 
   const uint32_t featureSeed =
       computeWorldStableFeatureSeed(localIntent.brush, localIntent.seed);
   localIntent.context.autoApplyOptionalBorder =
+      !localIntent.skipAutoborderRebuild &&
       localIntent.mode == PlacementMode::Draw && isGround &&
       localIntent.context.brushSettings != nullptr &&
       localIntent.context.brushSettings->getAutoBorder() &&
@@ -488,18 +516,20 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
       (localIntent.context.protectWalls ||
        localIntent.context.protectMountains);
 
-  if (auto dualGrid = tryPlanDualGridBorderArt(
-          map, localIntent, effectiveExpCfg, featureSeed,
-          includeUnchangedFootprint)) {
-    outDiffs = std::move(*dualGrid);
-    return;
+  if (!localIntent.skipAutoborderRebuild) {
+    if (auto dualGrid = tryPlanDualGridBorderArt(
+            map, localIntent, effectiveExpCfg, featureSeed,
+            includeUnchangedFootprint)) {
+      outDiffs = std::move(*dualGrid);
+      return;
+    }
   }
 
   const Domain::Position anchor =
       localIntent.anchorPos.value_or(computeCentroidAnchor(localIntent.positions));
-  if (!localIntent.skipFeathering && localIntent.mode == PlacementMode::Draw &&
-      supportsFeathering && effectiveExpCfg != nullptr &&
-      effectiveExpCfg->enable_edge_feathering &&
+  if (!localIntent.skipAutoborderRebuild && !localIntent.skipFeathering &&
+      localIntent.mode == PlacementMode::Draw && supportsFeathering &&
+      effectiveExpCfg != nullptr && effectiveExpCfg->enable_edge_feathering &&
       effectiveExpCfg->edge_feathering_strength > 0.0f) {
     localIntent.positions = applyOrganicFeathering(
         localIntent.positions, featureSeed,
@@ -533,7 +563,10 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
   }
 
   const bool carpetStackMode = isCarpet && resolveCarpetStackMode(localIntent);
-  if (carpetStackMode) {
+  if (localIntent.skipAutoborderRebuild) {
+    scratch.affectedPositions =
+        Utils::dedupeAndSortPositions(localIntent.positions);
+  } else if (carpetStackMode) {
     scratch.affectedPositions =
         computeCarpetStackAffected(map, localIntent, anchor, applyProtection);
   } else {
@@ -549,7 +582,10 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
   if (scratch.affectedPositions.empty()) return;
 
   scratch.readPositions =
-      resolver->expandReadPositions(localIntent, scratch.affectedPositions);
+      localIntent.skipAutoborderRebuild
+          ? scratch.affectedPositions
+          : resolver->expandReadPositions(localIntent,
+                                          scratch.affectedPositions);
   scratch.cloneReadPositions(map, scratch.readPositions);
   scratch.markTouchedPositions(scratch.affectedPositions);
   scratch.markTouchedPositions(localIntent.positions);

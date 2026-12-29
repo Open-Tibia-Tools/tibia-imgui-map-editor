@@ -20,14 +20,13 @@
 namespace MapEditor::Presentation {
 
 /**
- * Reusable per-renderer scratch buffers for multi-cell sprite resolution and
- * per-tile item type lookup, avoiding per-frame heap allocations.
+ * Reusable per-renderer scratch buffers for multi-cell sprite resolution,
+ * avoiding per-frame heap allocations.
  */
 template <typename SlotT> struct PreviewMultiCellScratch {
   std::vector<SlotT> slots;
   std::vector<int> colWidths;
   std::vector<int> rowHeights;
-  std::vector<const Domain::ItemType *> tileItemTypes;
 };
 
 [[nodiscard]] inline Domain::FluidMapping resolvePreviewFluidMapping(
@@ -47,12 +46,19 @@ template <typename SlotT> struct PreviewMultiCellScratch {
   return Domain::FluidMapping::Tfs;
 }
 
+struct PreviewItemPatternOptions {
+  bool animateItems = false;
+  bool previewHookSouth = false;
+  bool previewHookEast = false;
+  bool replaceMapHooks = false;
+};
+
 [[nodiscard]] inline PreviewItemPatternLayout resolvePreviewItemPatternLayout(
     const Services::Preview::PreviewItemData &item,
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const Domain::ChunkedMap *map, Services::ClientDataService *clientData,
-    const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks) {
+    const Rendering::AnimationTicks *animTicks,
+    const PreviewItemPatternOptions &options = {}) {
   PreviewItemPatternLayout layout;
   layout.width = std::max(1, static_cast<int>(itemType.width));
   layout.height = std::max(1, static_cast<int>(itemType.height));
@@ -78,9 +84,9 @@ template <typename SlotT> struct PreviewMultiCellScratch {
 
   if (itemType.isHangable()) {
     Rendering::ResolvedTileHooks hooks;
-    hooks.hook_south = itemType.visualHookSouth() || previewHookSouth;
-    hooks.hook_east = itemType.visualHookEast() || previewHookEast;
-    if (!replaceMapHooks && map) {
+    hooks.hook_south = itemType.visualHookSouth() || options.previewHookSouth;
+    hooks.hook_east = itemType.visualHookEast() || options.previewHookEast;
+    if (!options.replaceMapHooks && map) {
       if (const auto *mapTile = map->getTile(worldPos)) {
         auto acc = [&](const Domain::Item *ti) {
           if (!ti) {
@@ -108,7 +114,7 @@ template <typename SlotT> struct PreviewMultiCellScratch {
 
   const auto pat = Utils::calculateMapPattern(itemType, pctx);
   const int frame =
-      (animateItems && animTicks && frames > 1)
+      (options.animateItems && animTicks && frames > 1)
           ? Rendering::ItemAnimation::getPhase(itemType, animTicks->global_ms,
                                                worldPos.x, worldPos.y,
                                                worldPos.z)

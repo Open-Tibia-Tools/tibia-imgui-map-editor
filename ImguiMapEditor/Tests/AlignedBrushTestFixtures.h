@@ -217,8 +217,9 @@ inline std::vector<Domain::Position> make3x3Positions(int32_t ox, int32_t oy,
 }
 
 inline std::map<Domain::Position, std::vector<uint32_t>> captureAbsPreview(
-    const Services::Preview::AutoborderBrushPreviewProvider &prov,
+    Services::Preview::AutoborderBrushPreviewProvider &prov,
     const Domain::Position &anchor) {
+  prov.prepare();
   std::map<Domain::Position, std::vector<uint32_t>> out;
   for (const auto &pt : prov.getTiles()) {
     const Domain::Position abs{

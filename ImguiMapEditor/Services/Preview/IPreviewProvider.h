@@ -76,9 +76,24 @@ public:
 
     /**
      * Push per-frame zoom, detail tier, and viewport tile bounds before
-     * querying getTiles() or getFootprintMask(). Default is no-op.
+     * calling prepare() / prepareFootprint(). Default is no-op.
      */
     virtual void updateFrameContext(const PreviewFrameContext & /*ctx*/) {}
+
+    /**
+     * Synchronize cached preview state (tiles, bounds, footprint mask,
+     * revisions) with current cursor, modifiers, map revision, and settings.
+     * Call before const read queries (getTiles(), getBounds(),
+     * getFootprintMask(), getContentRevision()) after state changes.
+     */
+    virtual void prepare() {}
+
+    /**
+     * Lightweight preparation of the spatial footprint mask only (without
+     * running full tile planning). Used by FootprintMaskLod and overlay
+     * passes that query getFootprintMask().
+     */
+    virtual void prepareFootprint() {}
 
     /**
      * Optional cached spatial footprint bitmask for FootprintMaskLod and

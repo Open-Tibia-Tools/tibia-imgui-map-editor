@@ -74,14 +74,29 @@ bool ZoneBrushPreviewProvider::checkSettingsChanged() const {
   return brushSettings_->getRevision() != cachedSettingsRevision_;
 }
 
-const std::vector<PreviewTileData> &ZoneBrushPreviewProvider::getTiles() const {
+void ZoneBrushPreviewProvider::prepareFootprint() {
+  if (singleTileOnly_) return;
+  if (resolveActiveColor() == 0u) return;
+  ensureRelativeMaskBuilt();
+  if (cachedRelativeMask_.empty()) return;
+  if (resolveValidityMode() == ValidityMode::PerTileGround) {
+    ensureOccupancySplitBuilt();
+  }
+}
+
+void ZoneBrushPreviewProvider::prepare() {
   if (checkSettingsChanged()) {
     needsRegen_ = true;
   }
 
   if (needsRegen_) {
     buildPreview();
+  } else {
+    prepareFootprint();
   }
+}
+
+const std::vector<PreviewTileData> &ZoneBrushPreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -137,8 +152,7 @@ size_t ZoneBrushPreviewProvider::getEstimatedChunkCount() const {
     return 1u;
   }
   if (!customPositions_.empty()) {
-    ensureRelativeMaskBuilt();
-    return std::max<size_t>(1u, cachedRelativeMask_.chunkCount());
+    return std::max<size_t>(1u, customChunkCount_);
   }
   return brushSettings_
              ? estimateFootprintChunkCount(brushSettings_->getBrushFootprint(),
@@ -146,7 +160,22 @@ size_t ZoneBrushPreviewProvider::getEstimatedChunkCount() const {
              : 1u;
 }
 
-void ZoneBrushPreviewProvider::ensureRelativeMaskBuilt() const {
+void ZoneBrushPreviewProvider::setCustomFootprintOverride(
+    std::vector<Domain::Position> positions) {
+  customPositions_ = std::move(positions);
+  customChunkCount_ = countFootprintChunks(customPositions_);
+  ++customPositionsRev_;
+  needsRegen_ = true;
+}
+
+void ZoneBrushPreviewProvider::clearCustomFootprintOverride() {
+  customPositions_.clear();
+  customChunkCount_ = 0u;
+  ++customPositionsRev_;
+  needsRegen_ = true;
+}
+
+void ZoneBrushPreviewProvider::ensureRelativeMaskBuilt() {
   const uint64_t settingsRev =
       brushSettings_ ? brushSettings_->getRevision() : 0u;
   const bool customValid =
@@ -212,7 +241,7 @@ ZoneBrushPreviewProvider::resolveValidityMode() const {
   return ValidityMode::PerTileBrush;
 }
 
-void ZoneBrushPreviewProvider::ensureOccupancySplitBuilt() const {
+void ZoneBrushPreviewProvider::ensureOccupancySplitBuilt() {
   const uint32_t mapRev = map_ ? map_->getRevision() : 0u;
   const uint64_t relGen = cachedRelativeMask_.getGeneration();
   if (occSplitValid_ && occSplitAnchor_ == anchor_ &&
@@ -277,12 +306,11 @@ ZoneBrushPreviewProvider::getFootprintMask() const {
   if (singleTileOnly_) return std::nullopt;
   const uint32_t activeColor = resolveActiveColor();
   if (activeColor == 0u) return std::nullopt;
-  ensureRelativeMaskBuilt();
-  if (cachedRelativeMask_.empty()) return std::nullopt;
+  if (!relativeMaskValid_ || cachedRelativeMask_.empty()) return std::nullopt;
 
   const ValidityMode mode = resolveValidityMode();
   if (mode == ValidityMode::PerTileGround) {
-    ensureOccupancySplitBuilt();
+    if (!occSplitValid_) return std::nullopt;
     return PreviewFootprintMaskView{
         .mask = !worldValidMask_.empty() ? &worldValidMask_ : nullptr,
         .invalid_mask =
@@ -308,7 +336,7 @@ ZoneBrushPreviewProvider::getFootprintMask() const {
 
 void ZoneBrushPreviewProvider::regenerate() { buildPreview(); }
 
-void ZoneBrushPreviewProvider::buildPreview() const {
+void ZoneBrushPreviewProvider::buildPreview() {
   tiles_.clear();
   bounds_ = PreviewBounds();
   needsRegen_ = false;
@@ -324,15 +352,14 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   if (activeColor == 0 && indicator_ == Core::TileIndicatorType::None) return;
 
   ensureRelativeMaskBuilt();
+  const ValidityMode mode = resolveValidityMode();
+  if (mode == ValidityMode::PerTileGround) {
+    ensureOccupancySplitBuilt();
+  }
   if (!singleTileOnly_ &&
       frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
     bounds_ = boundsFromTileMask(cachedRelativeMask_);
     return;
-  }
-
-  const ValidityMode mode = resolveValidityMode();
-  if (mode == ValidityMode::PerTileGround) {
-    ensureOccupancySplitBuilt();
   }
   const bool clipToViewport =
       !singleTileOnly_ &&

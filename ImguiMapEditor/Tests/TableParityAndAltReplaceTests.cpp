@@ -392,6 +392,7 @@ void testAltReplaceAutoBorderOnAndOffPreviewParity() {
     prev.updateModifiers(Modifiers::Alt);
 
     prev.updateCursorPosition({15, 10, 7});
+    prev.prepare();
     require(prev.getTiles().empty(),
             "AutoBorder=OFF Table Alt-Replace preview on empty tile must be empty");
 
@@ -412,6 +413,7 @@ void testAltReplaceAutoBorderOnAndOffPreviewParity() {
 
     // Re-applying Alt-Replace on already-matching tableB is a no-op in preview & commit
     map.markChanged();
+    prev.prepare();
     require(prev.getTiles().empty() &&
                 !ctrl.applyBrush({11, 10, 7}, Modifiers::Alt),
             "AutoBorder=OFF Table Alt-Replace on already-matching table must be no-op");

@@ -400,8 +400,8 @@ void testVisualElevationAndVisualHooks() {
   Services::Preview::PreviewItemData prevData{};
   prevData.itemId = 711;
   const auto layout = Presentation::resolvePreviewItemPatternLayout(
-      prevData, hangable, {10, 10, 7}, nullptr, nullptr, nullptr, false, false,
-      false, true);
+      prevData, hangable, {10, 10, 7}, nullptr, nullptr, nullptr,
+      Presentation::PreviewItemPatternOptions{.replaceMapHooks = true});
   require(layout.patternOffset == 1u,
           "P2-02: PreviewMultiCellLayout must select South hook pattern (1) from visualHookSouth()");
 

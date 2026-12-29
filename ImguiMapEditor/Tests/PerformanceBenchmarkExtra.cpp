@@ -604,6 +604,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       const auto s0 = Clock::now();
       if (preview_svc.hasPreview()) {
         preview_svc.updateCursor(cursor);
+        preview_svc.prepare();
         const auto &ptiles = preview_svc.getPreviewTiles();
         override_prov.rebuild(map, &client_data, ptiles, cursor, true,
                               preview_svc.getContentRevision(), 1u,

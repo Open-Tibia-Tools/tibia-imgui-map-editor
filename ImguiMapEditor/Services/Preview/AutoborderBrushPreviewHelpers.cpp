@@ -4,15 +4,8 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
-#include "Brushes/Types/BorderBrush.h"
-#include "Brushes/Types/BrushUtils.h"
-#include "Brushes/Types/CarpetBrush.h"
-#include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
-#include "Brushes/Types/TableBrush.h"
-#include "Brushes/Types/WallBrush.h"
-#include "Brushes/Types/WallDecorationBrush.h"
 #include "Core/BrushId.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
@@ -20,146 +13,13 @@
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/Autoborder/StructureBarrierFilter.h"
 #include "Services/BrushSettingsService.h"
-#include "Utils/HashUtils.h"
-#include <algorithm>
+#include "Services/ClientDataService.h"
 #include <array>
 #include <cstdint>
-#include <random>
-#include <set>
 #include <vector>
 
 namespace MapEditor::Services::Preview {
-
-namespace {
-
-void cloneTileIfMissing(Domain::ChunkedMap &scratchMap,
-                        const Domain::ChunkedMap &sourceMap,
-                        const Domain::Position &pos) {
-  if (!scratchMap.getTile(pos)) {
-    if (const auto *src = sourceMap.getTile(pos)) {
-      scratchMap.setTile(pos, src->clone());
-    }
-  }
-}
-
-void cloneNeighborhood3x3(Domain::ChunkedMap &scratchMap,
-                          const Domain::ChunkedMap &sourceMap,
-                          const Domain::Position &center) {
-  for (int32_t dy = -1; dy <= 1; ++dy) {
-    for (int32_t dx = -1; dx <= 1; ++dx) {
-      cloneTileIfMissing(scratchMap, sourceMap,
-                         {center.x + dx, center.y + dy, center.z});
-    }
-  }
-}
-
-void applyDirectDrawOnTile(const Brushes::IBrush &brush, Domain::Tile &tile,
-                           const Brushes::DrawContext &ctx) {
-  switch (brush.getType()) {
-  case Brushes::BrushType::Ground:
-    if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(&brush)) {
-      gb->placeGroundTile(tile, ctx);
-    }
-    break;
-  case Brushes::BrushType::Wall:
-    if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(&brush)) {
-      wb->placeWallTile(tile, ctx);
-    }
-    break;
-  case Brushes::BrushType::WallDecoration:
-    if (const auto *wd =
-            Brushes::asBrush<Brushes::WallDecorationBrush>(&brush)) {
-      wd->applyToTile(tile, ctx);
-    }
-    break;
-  case Brushes::BrushType::Carpet:
-    if (const auto *cb = Brushes::asBrush<Brushes::CarpetBrush>(&brush)) {
-      if (Brushes::CarpetBrush::isEffectiveStackMode(ctx)) {
-        cb->placeStackedTile(tile, ctx);
-      } else {
-        cb->placeCenterTile(tile, ctx);
-      }
-    }
-    break;
-  case Brushes::BrushType::Table:
-    if (const auto *tb = Brushes::asBrush<Brushes::TableBrush>(&brush)) {
-      tb->placeAloneTile(tile, ctx);
-    }
-    break;
-  case Brushes::BrushType::Border:
-    if (const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(&brush)) {
-      bb->placeTile(tile, ctx);
-    }
-    break;
-  case Brushes::BrushType::OptionalBorder:
-    if (const auto *ob =
-            Brushes::asBrush<Brushes::OptionalBorderBrush>(&brush)) {
-      ob->applyToTile(tile, ctx.ownerBrushId);
-    }
-    break;
-  case Brushes::BrushType::Eraser:
-    if (const auto *eb = Brushes::asBrush<Brushes::EraserBrush>(&brush)) {
-      eb->applyErase(tile, ctx, false);
-    }
-    break;
-  default:
-    break;
-  }
-}
-
-void applyDirectUndrawOnTile(const Brushes::IBrush &brush, Domain::Tile &tile,
-                             const Brushes::DrawContext &ctx) {
-  switch (brush.getType()) {
-  case Brushes::BrushType::Ground:
-    if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(&brush)) {
-      gb->eraseFromTile(tile);
-    }
-    break;
-  case Brushes::BrushType::Wall:
-    if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(&brush)) {
-      wb->eraseFromTile(tile);
-    }
-    break;
-  case Brushes::BrushType::WallDecoration:
-    if (const auto *wd =
-            Brushes::asBrush<Brushes::WallDecorationBrush>(&brush)) {
-      wd->removeFromTile(tile);
-    }
-    break;
-  case Brushes::BrushType::Carpet:
-    if (const auto *cb = Brushes::asBrush<Brushes::CarpetBrush>(&brush)) {
-      cb->eraseForContext(tile, ctx);
-    }
-    break;
-  case Brushes::BrushType::Table:
-    if (const auto *tb = Brushes::asBrush<Brushes::TableBrush>(&brush)) {
-      tb->eraseFromTile(tile);
-    }
-    break;
-  case Brushes::BrushType::Border:
-    if (const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(&brush)) {
-      bb->eraseFromTile(tile);
-    }
-    break;
-  case Brushes::BrushType::OptionalBorder:
-    if (const auto *ob =
-            Brushes::asBrush<Brushes::OptionalBorderBrush>(&brush)) {
-      ob->removeFromTile(tile);
-    }
-    break;
-  case Brushes::BrushType::Eraser:
-    if (const auto *eb = Brushes::asBrush<Brushes::EraserBrush>(&brush)) {
-      eb->applyErase(tile, ctx, true);
-    }
-    break;
-  default:
-    break;
-  }
-}
-
-} // namespace
 
 void AutoborderBrushPreviewProvider::appendTileItems(
     PreviewTileData &previewTile, const Domain::Tile &tile) {
@@ -299,8 +159,7 @@ void AutoborderBrushPreviewProvider::appendClassifiedTileItems(
   }
 }
 
-void AutoborderBrushPreviewProvider::applyNoOpFootprintFallbackIfUnchanged()
-    const {
+void AutoborderBrushPreviewProvider::applyNoOpFootprintFallbackIfUnchanged() {
   if (!brush_ || !map_ || tiles_.empty()) {
     return;
   }
@@ -411,52 +270,14 @@ void AutoborderBrushPreviewProvider::applyNoOpFootprintFallbackIfUnchanged()
 
 void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     const std::vector<Domain::Position> &positions,
-    const Autoborder::AutoborderExperimentalConfig *expCfg) const {
+    const Autoborder::AutoborderExperimentalConfig *expCfg) {
   if (!brush_ || !map_ || !brushSettings_ ||
       anchor_.z >= Config::Map::MAX_FLOOR) {
     return;
   }
-
-  const int32_t maxW = static_cast<int32_t>(map_->getWidth());
-  const int32_t maxH = static_cast<int32_t>(map_->getHeight());
-  auto inBounds = [maxW, maxH](const Domain::Position &p) noexcept -> bool {
-    return maxW > 0 && maxH > 0 && p.z >= Config::Map::MIN_FLOOR &&
-           p.z <= Config::Map::MAX_FLOOR && p.x >= 0 && p.y >= 0 &&
-           p.x < maxW && p.y < maxH;
-  };
-  const int ox = std::clamp(brushSettings_->getFloorBelowOffsetX(), -1, 1);
-  const int oy = std::clamp(brushSettings_->getFloorBelowOffsetY(), -1, 1);
-
-  std::vector<Domain::Position> currentPositions;
-  currentPositions.reserve(positions.size());
-  std::set<Domain::Position> belowSet;
-  for (const auto &pos : positions) {
-    if (!inBounds(pos) || pos.z >= Config::Map::MAX_FLOOR) continue;
-    const Domain::Position target{pos.x + ox, pos.y + oy,
-                                  static_cast<int16_t>(pos.z + 1)};
-    if (!inBounds(target)) continue;
-    currentPositions.push_back(pos);
-    belowSet.insert(target);
-  }
-  if (belowSet.empty()) return;
-  const std::vector<Domain::Position> belowPositions(belowSet.begin(),
-                                                     belowSet.end());
-
-  tiles_.reserve(currentPositions.size() + belowPositions.size());
-  for (const auto &pos : currentPositions) {
-    PreviewTileData punchTile(pos.x - anchor_.x, pos.y - anchor_.y, 0);
-    punchTile.is_floor_below_punch = true;
-    bounds_.expand(punchTile.relativePosition);
-    tiles_.push_back(std::move(punchTile));
-  }
   const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush_);
-  if (!gb) return;
-
-  Autoborder::AutoborderExperimentalConfig floorBelowExpCfg;
-  if (expCfg) {
-    floorBelowExpCfg = *expCfg;
-    floorBelowExpCfg.enable_edge_feathering = false;
-    floorBelowExpCfg.enable_border_art = false;
+  if (!gb) {
+    return;
   }
 
   ::MapEditor::Brushes::DrawContext localCtx;
@@ -465,60 +286,39 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
   localCtx.brushSettings = brushSettings_;
   localCtx.brushRegistry = registry_;
   localCtx.clientData = clientData_;
-  localCtx.experimentalConfig = expCfg ? &floorBelowExpCfg : nullptr;
+  localCtx.experimentalConfig = expCfg;
   localCtx.activeStrokeBrush = brush_;
   localCtx.ownerBrushId =
       registry_ ? registry_->getBrushId(brush_) : Core::InvalidBrushId;
-  std::mt19937 localRng(::MapEditor::Brushes::buildFloorBelowRngSeed(
-      *brush_, localCtx, belowPositions, currentSeedValue()));
-  localCtx.rng = &localRng;
 
-  const bool autoBorder =
-      brushSettings_->getAutoBorder() && brushSettings_->getPreviewBorder();
-  std::set<Domain::Position> belowTargets = belowSet;
-  Domain::ChunkedMap scratchMap;
-  if (autoBorder) {
-    for (const auto &p : belowPositions) {
-      for (int32_t dy = -1; dy <= 1; ++dy) {
-        for (int32_t dx = -1; dx <= 1; ++dx) {
-          if (const Domain::Position n{p.x + dx, p.y + dy, p.z}; inBounds(n)) {
-            belowTargets.insert(n);
-          }
-        }
-      }
-    }
-    for (const auto &p : belowTargets) {
-      cloneNeighborhood3x3(scratchMap, *map_, p);
-    }
-  } else {
-    for (const auto &p : belowPositions) {
-      cloneTileIfMissing(scratchMap, *map_, p);
-    }
-  }
-
-  for (const auto &bpos : belowPositions) {
-    Domain::Tile *tile = scratchMap.getOrCreateTile(bpos);
-    if (!tile) continue;
-    if (autoBorder && registry_) {
-      tile->removeItemsIf([this](const Domain::Item *item) {
-        return item && registry_->isRegisteredBorderItem(
-                           static_cast<uint16_t>(item->getServerId()));
+  const auto plan = Brushes::planGroundFloorBelow(
+      *map_, registry_, *gb, positions, localCtx,
+      Brushes::FloorBelowPlanOptions{
+          .offsetX = brushSettings_->getFloorBelowOffsetX(),
+          .offsetY = brushSettings_->getFloorBelowOffsetY(),
+          .autoBorder = brushSettings_->getAutoBorder() &&
+                        brushSettings_->getPreviewBorder(),
+          .seedNonce = currentSeedValue(),
       });
-    }
-    gb->placeGroundTile(*tile, localCtx);
-  }
-  if (autoBorder) {
-    localCtx.autoApplyOptionalBorder =
-        brushSettings_->getAlwaysApplyOptionalBorder();
-    for (const auto &p : belowTargets) gb->rebuildTile(scratchMap, p, localCtx);
+  if (!plan.has_value()) {
+    return;
   }
 
-  for (const auto &p : belowTargets) {
-    const Domain::Tile *after = scratchMap.getTile(p);
+  tiles_.reserve(plan->currentPositions.size() + plan->belowDiffs.size());
+  for (const auto &pos : plan->currentPositions) {
+    PreviewTileData punchTile(pos.x - anchor_.x, pos.y - anchor_.y, 0);
+    punchTile.is_floor_below_punch = true;
+    bounds_.expand(punchTile.relativePosition);
+    tiles_.push_back(std::move(punchTile));
+  }
+
+  for (const auto &diff : plan->belowDiffs) {
+    const auto &p = diff.position;
     const Domain::Tile *before = map_->getTile(p);
-    const bool inBelowFootprint = belowSet.contains(p);
-    if (!after) {
-      if (inBelowFootprint || !before) continue;
+    if (!diff.after) {
+      if (diff.inFootprint || !before) {
+        continue;
+      }
       PreviewTileData pt(p.x - anchor_.x, p.y - anchor_.y,
                          static_cast<int16_t>(p.z - anchor_.z));
       pt.is_primary_footprint = false;
@@ -530,11 +330,11 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
       }
       continue;
     }
-    if (!inBelowFootprint && before && before->hasSameState(after)) continue;
+
     PreviewTileData pt(p.x - anchor_.x, p.y - anchor_.y,
                        static_cast<int16_t>(p.z - anchor_.z));
-    pt.is_primary_footprint = inBelowFootprint;
-    appendClassifiedTileItems(pt, *after, before, inBelowFootprint, false);
+    pt.is_primary_footprint = diff.inFootprint;
+    appendClassifiedTileItems(pt, *diff.after, before, diff.inFootprint, false);
     pt.replace_map_hooks = true;
     if (!pt.empty()) {
       bounds_.expand(pt.relativePosition);
@@ -544,133 +344,8 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
   applyNoOpFootprintFallbackIfUnchanged();
 }
 
-void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
-    const Autoborder::PlacementIntent &intent, bool isCtrlErase) const {
-  const uint32_t currentSeed = currentSeedValue();
-  uint32_t seed = currentSeed != 0u ? currentSeed : Utils::kFnvOffsetBasis;
-  Utils::mixSeed(seed, brush_->getName());
-  Utils::mixSeed(seed, static_cast<uint32_t>(brush_->getType()));
-  Utils::mixSeed(seed, intent.context.modifiers);
-  for (const auto &pos : intent.positions) {
-    Utils::mixSeed(seed, static_cast<uint32_t>(pos.x));
-    Utils::mixSeed(seed, static_cast<uint32_t>(pos.y));
-    Utils::mixSeed(seed, static_cast<uint32_t>(pos.z));
-  }
-  std::mt19937 localRng(seed);
-  Autoborder::PlacementIntent localIntent = intent;
-  localIntent.context.rng = &localRng;
-  if (!isCtrlErase &&
-      (brush_->getType() == Brushes::BrushType::Ground ||
-       brush_->getType() == Brushes::BrushType::Carpet ||
-       brush_->getType() == Brushes::BrushType::Border) &&
-      (localIntent.context.protectWalls ||
-       localIntent.context.protectMountains)) {
-    localIntent.positions = Autoborder::filterProtectedPositions(
-        *map_, brush_, anchor_, localIntent.positions, localIntent.context,
-        localIntent.context.protectWalls, localIntent.context.protectMountains);
-    if (localIntent.positions.empty()) {
-      return;
-    }
-  }
-
-  Domain::ChunkedMap scratchMap;
-  for (const auto &pos : localIntent.positions) {
-    if (const auto *existingTile = map_->getTile(pos)) {
-      scratchMap.setTile(pos, existingTile->clone());
-    }
-  }
-
-  tiles_.reserve(localIntent.positions.size());
-  for (const auto &pos : localIntent.positions) {
-    if (isCtrlErase) {
-      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
-                                  pos.z - anchor_.z);
-      if (auto *tempTile = scratchMap.getTile(pos)) {
-        const auto *origTile = map_->getTile(pos);
-        applyDirectUndrawOnTile(*brush_, *tempTile, localIntent.context);
-        const auto *afterTile = scratchMap.getTile(pos);
-        const bool mutated =
-            !origTile || !afterTile || !origTile->hasSameState(afterTile);
-        if (mutated) {
-          previewTile.is_erase_preview = true;
-          previewTile.replace_map_hooks = true;
-          if (afterTile) {
-            appendClassifiedTileItems(previewTile, *afterTile, origTile, true,
-                                      true);
-          } else if (origTile) {
-            appendAllBeforeItemsAsRemoved(previewTile, *origTile);
-            if (brush_->getType() == Brushes::BrushType::Carpet) {
-              previewTile.use_closed_outer_silhouette = true;
-            }
-          }
-        }
-      }
-      previewTile.zone_color = kCtrlEraseFootprintColor;
-      previewTile.is_erase_footprint = true;
-      bounds_.expand(previewTile.relativePosition);
-      tiles_.push_back(std::move(previewTile));
-      continue;
-    }
-
-    if (localIntent.context.altReplace != nullptr &&
-        localIntent.context.altReplace->active) {
-      if (const auto *existing = scratchMap.getTile(pos)) {
-        if (Brushes::Types::shouldSkipAltGroundPlacement(
-                registry_, *existing, localIntent.context)) {
-          continue;
-        }
-      } else if (!localIntent.context.altReplace->emptyOnly) {
-        continue;
-      }
-    }
-
-    if (!brush_->canDraw(scratchMap, pos)) {
-      continue;
-    }
-    const bool existedBefore = (scratchMap.getTile(pos) != nullptr);
-    auto *tempTile = scratchMap.getOrCreateTile(pos);
-    if (!tempTile) {
-      continue;
-    }
-    if (brush_->getType() == Brushes::BrushType::WallDecoration) {
-      const auto *decoBrush =
-          Brushes::asBrush<Brushes::WallDecorationBrush>(brush_);
-      if (!decoBrush ||
-          !decoBrush->applyToTile(*tempTile, localIntent.context)) {
-        continue;
-      }
-    } else {
-      applyDirectDrawOnTile(*brush_, *tempTile, localIntent.context);
-    }
-
-    const auto *afterTile = scratchMap.getTile(pos);
-    if (!afterTile || (!existedBefore && afterTile->isEmpty())) {
-      continue;
-    }
-    const bool isTableAltReplace =
-        brush_->getType() == Brushes::BrushType::Table &&
-        (localIntent.context.modifiers & Brushes::Modifiers::Alt) != 0u;
-    if (isTableAltReplace) {
-      if (const auto *origTile = map_->getTile(pos);
-          origTile && origTile->hasSameState(afterTile)) {
-        continue;
-      }
-    }
-
-    PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
-                                pos.z - anchor_.z);
-    appendClassifiedTileItems(previewTile, *afterTile, map_->getTile(pos), true,
-                              false);
-    previewTile.replace_map_hooks = true;
-    if (!previewTile.empty()) {
-      bounds_.expand(previewTile.relativePosition);
-      tiles_.push_back(std::move(previewTile));
-    }
-  }
-}
-
 void AutoborderBrushPreviewProvider::appendFallbackFootprintPreview(
-    const std::vector<Domain::Position> &positions) const {
+    const std::vector<Domain::Position> &positions) {
   if (!brush_ || !map_) {
     return;
   }

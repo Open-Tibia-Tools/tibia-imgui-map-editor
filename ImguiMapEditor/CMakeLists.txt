@@ -351,7 +351,6 @@ set(SERVICES_SOURCES
     Services/Preview/SpawnPreviewProvider.cpp
     Services/Preview/ZoneBrushPreviewProvider.cpp
     Services/Preview/WallPushPullPreviewProvider.cpp
-    Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
     Services/Map/MapParityRules.cpp

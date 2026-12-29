@@ -256,6 +256,7 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   const uint32_t revEmptyBefore = map.getRevision();
   const MapEditor::Domain::Position emptyPos{5, 5, 7};
   provider->updateCursorPosition(emptyPos);
+  provider->prepare();
   const auto &emptyTiles = provider->getTiles();
   require(map.getRevision() == revEmptyBefore,
           "door preview on empty tile incremented map revision");
@@ -275,6 +276,7 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
 
   const uint32_t revValidBefore = map.getRevision();
   provider->updateCursorPosition(wallPos);
+  provider->prepare();
   const auto &validTiles = provider->getTiles();
   require(map.getRevision() == revValidBefore,
           "door preview on wall tile incremented map revision");

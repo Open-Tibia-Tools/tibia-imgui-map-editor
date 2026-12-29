@@ -317,6 +317,7 @@ void testPreviewProviderParityAndRevisions() {
   Preview::AutoborderBrushPreviewProvider fbPrev(gb, &settings, &map, &reg,
                                                  nullptr);
   fbPrev.updateCursorPosition(Position{5, 5, Config::Map::MAX_FLOOR});
+  fbPrev.prepare();
   require(fbPrev.getTiles().empty(),
           "draw_on_floor_below at z == MAX_FLOOR (15) must produce empty preview");
 
@@ -347,6 +348,7 @@ void testPreviewProviderParityAndRevisions() {
           "CreaturePreviewProvider getContentRevision must be non-zero");
 
   monPrev.updateCursorPosition(openPos);
+  monPrev.prepare();
   const auto &openTiles = monPrev.getTiles();
   const uint64_t rev1 = monPrev.getContentRevision();
   require(rev1 > rev0 && openTiles.size() == 1 && openTiles[0].has_spawn &&
@@ -356,6 +358,7 @@ void testPreviewProviderParityAndRevisions() {
   // On a Split map, an NPC-only spawn does NOT cover a Monster: auto-spawn previews
   // adding Monster spawn at occupiedSpawnPos (orange NPC spawn stays distinct).
   monPrev.updateCursorPosition(occupiedSpawnPos);
+  monPrev.prepare();
   const auto &occTiles = monPrev.getTiles();
   const uint64_t rev2 = monPrev.getContentRevision();
   require(rev2 > rev1 && occTiles.size() == 1 && occTiles[0].has_spawn &&
@@ -367,10 +370,12 @@ void testPreviewProviderParityAndRevisions() {
   Preview::CreaturePreviewProvider npcPrev("Sam", &settings, 2, &npcBrush,
                                            &map);
   npcPrev.updateCursorPosition(occupiedSpawnPos);
+  npcPrev.prepare();
   require(npcPrev.getTiles().size() == 1 && !npcPrev.getTiles()[0].has_spawn,
           "NPC preview on tile already covered by NPC spawn must not auto-spawn");
 
   npcPrev.updateCursorPosition(openPos);
+  npcPrev.prepare();
   require(npcPrev.getTiles().size() == 1 && npcPrev.getTiles()[0].creature_is_npc &&
               npcPrev.getTiles()[0].has_spawn && npcPrev.getTiles()[0].spawn_is_npc,
           "CreaturePreviewProvider must set creature_is_npc & spawn_is_npc=true for split-map NPC auto-spawn");
@@ -384,6 +389,7 @@ void testPreviewProviderParityAndRevisions() {
   require(zRev0 != 0u,
           "ZoneBrushPreviewProvider getContentRevision must be non-zero");
   zonePrev.updateCursorPosition(openPos);
+  zonePrev.prepare();
   (void)zonePrev.getTiles();
   const uint64_t zRev1 = zonePrev.getContentRevision();
   require(zRev1 > zRev0,
@@ -400,6 +406,7 @@ void testPreviewProviderParityAndRevisions() {
   Preview::RawBrushPreviewProvider rawPrev(101u, 1u, &settings, &map, &reg,
                                            nullptr, traits);
   rawPrev.updateCursorPosition(openPos);
+  rawPrev.prepare();
   const auto &rawTiles = rawPrev.getTiles();
   require(rawTiles.size() == 1 && rawTiles[0].is_erase_preview &&
               !rawTiles[0].items.empty() && rawTiles[0].items[0].itemId == 101u,

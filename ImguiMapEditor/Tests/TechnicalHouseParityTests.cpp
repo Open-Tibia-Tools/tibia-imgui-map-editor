@@ -208,6 +208,7 @@ void testHouseBrushParity(const Fixtures &fx) {
   auto prev = factory.createProvider(bc.getHouseBrush(), &settings, &map, &reg, nullptr);
   require(prev != nullptr, "HouseBrush preview provider missing");
   prev->updateCursorPosition({18, 10, 7});
+  prev->prepare();
   require(!prev->getTiles().empty() && prev->getTiles()[0].is_invalid,
           "HouseBrush preview must report is_invalid when houseId==0");
   // 5. Shift-drag 2x2 rect + repaint House 1 -> House 2 + undo/redo

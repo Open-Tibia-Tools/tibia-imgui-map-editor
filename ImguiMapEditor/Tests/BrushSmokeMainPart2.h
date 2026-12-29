@@ -23,6 +23,7 @@
     settings.setStandardSize(2);
     ::TestHarness::setTestBrush(controller, groundBrush);
     previewService.updateCursor({40, 40, 7});
+    previewService.prepare();
     require(previewService.hasPreview(), "ground brush preview is inactive");
     require(previewService.getPreviewTiles().size() ==
                 settings.getCachedOffsets().size(),
@@ -185,6 +186,7 @@
       require(optProvider != nullptr && optProvider->isActive(),
               "optional border preview provider missing");
       optProvider->updateCursorPosition(optionalVoidPos);
+      optProvider->prepare();
       require(!optProvider->getTiles().empty(),
               "optional border AutoborderBrushPreviewProvider must emit preview tiles");
     }
@@ -270,6 +272,7 @@
     require(doodadProvider != nullptr && doodadProvider->isActive(),
             "doodad preview provider was not created");
     doodadProvider->updateCursorPosition({50, 20, 7});
+    doodadProvider->prepare();
     const auto &doodadPreviewTiles = doodadProvider->getTiles();
     require(!doodadPreviewTiles.empty(), "doodad preview is empty");
     require(doodadPreviewTiles.size() > 1 ||

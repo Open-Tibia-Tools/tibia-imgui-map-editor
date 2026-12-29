@@ -97,6 +97,7 @@ inline void runAutoborderEdgeCases() {
     h.settings.setProtectMountains(true);
     ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({22, 20, 7});
+    h.preview.prepare();
     require(!checkHasItemAt(h.preview.getPreviewTiles(), {-2, 0, 0}) &&
                 !checkHasItemAt(h.preview.getPreviewTiles(), {1, 0, 0}),
             "direct-draw preview must block wall and mountain tiles");
@@ -185,6 +186,7 @@ inline void runAutoborderEdgeCases() {
     ::TestHarness::setTestBrush(h.ctrl, carpet);
     h.preview.rerollSeed();
     h.preview.updateCursor({22, 20, 7});
+    h.preview.prepare();
     std::map<Position, std::vector<uint32_t>> expectedCarpet;
     for (const auto &pt : h.preview.getPreviewTiles()) {
       const Position ap{22 + pt.relativePosition.x, 20 + pt.relativePosition.y,
@@ -235,11 +237,13 @@ inline void runAutoborderEdgeCases() {
       exp.border_art_auto_reroll = false;
     });
     h.preview.updateCursor({20, 20, 7});
+    h.preview.prepare();
     require(h.preview.getPreviewTiles().empty(),
             "even-sized 4x4 Raw-Shape anchored directly on wall must emit empty preview");
     require(!h.ctrl.applyBrush({20, 20, 7}),
             "even-sized 4x4 Raw-Shape anchored directly on wall must not mutate");
     h.preview.updateCursor({21, 20, 7});
+    h.preview.prepare();
     require(!h.preview.getPreviewTiles().empty(),
             "even-sized 4x4 Raw-Shape anchored on open tile next to wall must preview outdoor tiles");
     require(h.ctrl.applyBrush({21, 20, 7}),
@@ -268,12 +272,14 @@ inline void runAutoborderEdgeCases() {
 
     ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     const auto &t31 = h.preview.getPreviewTiles();
     require(t31.size() >= 961u && hasCenterSprite(t31),
             "31x31 preview must emit >=961 tiles including interior center sprite");
 
     h.settings.setStandardSize(25); // 51x51 = 2601
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     const auto &t51 = h.preview.getPreviewTiles();
     require(t51.size() >= 2601u && hasCenterSprite(t51),
             "51x51 preview must emit >=2601 tiles including interior center sprite");
@@ -281,6 +287,7 @@ inline void runAutoborderEdgeCases() {
     h.settings.setExactBrushSize(true);
     h.settings.setBrushSizeAxes(100, 100);
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     const auto &t100 = h.preview.getPreviewTiles();
     require(t100.size() >= 10000u && hasCenterSprite(t100),
             "100x100 GroundBrush preview must emit >=10000 tiles including center sprite");
@@ -289,6 +296,7 @@ inline void runAutoborderEdgeCases() {
     h.settings.setFloorBelowOffsetX(0);
     h.settings.setFloorBelowOffsetY(0);
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     size_t punchCount = 0;
     bool hasBelowSprite = false;
     for (const auto &pt : h.preview.getPreviewTiles()) {
@@ -301,6 +309,7 @@ inline void runAutoborderEdgeCases() {
 
     ::TestHarness::setTestBrush(h.ctrl, wall);
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     const auto &wTiles = h.preview.getPreviewTiles();
     require(wTiles.size() == 396u,
             "100x100 WallBrush perimeter must emit exactly 396 tiles in O(N)");

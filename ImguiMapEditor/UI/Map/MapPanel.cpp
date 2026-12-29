@@ -427,6 +427,7 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
           !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom)) {
         preview_tile_overrides_.clear();
       } else {
+        preview_service.prepare();
         const auto &preview_tiles = preview_service.getPreviewTiles();
         if (!preview_tiles.empty()) {
           const uint64_t combined_map_rev =

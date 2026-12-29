@@ -340,12 +340,15 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     settings.setBrushSizeAxes(64, 64);
     AutoborderBrushPreviewProvider prov(&eraser, &settings, &map, &reg);
     prov.updateCursorPosition({64, 64, 7});
+    prov.prepare();
     const auto &tiles = prov.getTiles();
     require(tiles.size() == 4096, "64x64 Eraser preview must emit 4096 unique tiles");
     const uint64_t rev1 = prov.getContentRevision();
+    prov.prepare();
     require(prov.getTiles().size() == 4096 && prov.getContentRevision() == rev1,
             "idle getTiles() must keep contentRevision stable");
     prov.updateCursorPosition({65, 64, 7});
+    prov.prepare();
     require(prov.getTiles().size() == 4096 && prov.getContentRevision() != rev1,
             "cursor move rebuild must bump contentRevision");
 

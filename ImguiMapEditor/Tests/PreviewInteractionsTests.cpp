@@ -352,7 +352,7 @@ void testReal1098OtbAndCanary1525ZeroNameHeuristics() {
     Domain::GamePreviewState win_state;
     win_state.player.pos = {10, 11, 7};
     win_state.player.spawned = true;
-    require(!PreviewPlayerSimulator::executeRmbActionNow(win_state, {10, 10, 7}, win_map, cd1525.get()),
+    require(!PreviewPlayerSimulator::requestRmbInteract(win_state, {10, 10, 7}, win_map, cd1525.get(), 1525),
             "RMB on static_door_ids item 5302 must be a no-op");
     require(!isTileWalkable(win_map, {10, 10, 7}, cd1525.get(), win_state.player.preview_overrides),
             "static_door_ids item 5302 must stay unpassable");
@@ -444,8 +444,18 @@ void testRuntimeInteractionsSimulator() {
     state.player.outfit.lookMount = 368;
     state.player.outfit.lookAddons = 3;
 
+    auto rmbInteract = [&](const Domain::Position& target) -> bool {
+        if (!PreviewPlayerSimulator::requestRmbInteract(state, target, map, &cd, 1098)) {
+            return false;
+        }
+        for (int i = 0; i < 40 && (state.player.walking || state.player.has_pending_rmb); ++i) {
+            PreviewPlayerSimulator::update(state, map, &cd, 1098, 200);
+        }
+        return !state.player.walking && !state.player.has_pending_rmb;
+    };
+
     // 1. Toggle wall lamp ON at (2,5) via RMB, then step onto switch (2,5) -> triggers ON ARRIVAL!
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {2, 5, 7}, map, &cd),
+    require(rmbInteract({2, 5, 7}),
             "RMB wall lamp toggle ON failed");
     const auto* ov2 = state.player.preview_overrides.findItem(packTilePos({2, 5, 7}), 2037);
     require(ov2 && ov2->target_server_id == 2038, "Wall lamp must override 2037 -> 2038");
@@ -462,7 +472,7 @@ void testRuntimeInteractionsSimulator() {
             "Stepping onto switch must preserve sibling wall lamp override");
 
     // Pull lever at (3,5), then step off switch onto (3,5) -> switch pops up on arrival!
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {3, 5, 7}, map, &cd),
+    require(rmbInteract({3, 5, 7}),
             "RMB lever pull failed");
     const auto* lev_ov = state.player.preview_overrides.findItem(packTilePos({3, 5, 7}), 1945);
     require(lev_ov && lev_ov->target_server_id == 1946, "Lever must toggle 1945 -> 1946");
@@ -477,7 +487,7 @@ void testRuntimeInteractionsSimulator() {
             "Stepping off switch must NOT extinguish sibling wall lamp");
 
     // Toggle wall lamp OFF again
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {2, 5, 7}, map, &cd),
+    require(rmbInteract({2, 5, 7}),
             "RMB wall lamp toggle OFF failed");
     require(!state.player.preview_overrides.hasItem(packTilePos({2, 5, 7}), 2037),
             "Second RMB must restore wall lamp to unlit");
@@ -527,32 +537,39 @@ void testRuntimeInteractionsSimulator() {
             "teleportTo() off pressure switch must release it");
 
     // 5. RMB draw well (7,5) descends to (7,5,8), and opening hole while standing on it drops player!
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {7, 5, 7}, map, &cd) &&
+    require(rmbInteract({7, 5, 7}) &&
                 state.player.pos == Domain::Position(7, 5, 8),
             "RMB draw well 1369 must descend to (7,5,8)");
     PreviewPlayerSimulator::teleportTo(state, {8, 5, 7}, &map, &cd);
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {8, 5, 7}, map, &cd) &&
+    require(rmbInteract({8, 5, 7}) &&
                 state.player.pos == Domain::Position(8, 5, 8),
             "Opening closed hole 468 while standing on it must immediately drop player to z+1");
 
     // 6. Window (22838 <-> 22812) toggles via RMB without becoming walkable
     PreviewPlayerSimulator::teleportTo(state, {9, 6, 7}, &map, &cd);
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {9, 5, 7}, map, &cd),
+    require(rmbInteract({9, 5, 7}),
             "RMB on window 22838 must toggle");
     const auto* w_ov = state.player.preview_overrides.findItem(packTilePos({9, 5, 7}), 22838);
     require(w_ov && w_ov->target_server_id == 22812 &&
                 !isTileWalkable(map, {9, 5, 7}, &cd, state.player.preview_overrides),
             "Opened window must map to 22812 and stay unpassable");
 
-    // 7. Rope spot (384) climbs up; clearing rope_spots in TOML disables it cleanly!
+    // 7. End-to-end non-adjacent auto-walk RMB: walk from (1,5,7) to (2,5,7) and toggle lever at (3,5,7) OFF
+    PreviewPlayerSimulator::teleportTo(state, {1, 5, 7}, &map, &cd);
+    require(rmbInteract({3, 5, 7}) &&
+                state.player.pos == Domain::Position(2, 5, 7) &&
+                !state.player.preview_overrides.hasItem(packTilePos({3, 5, 7}), 1945),
+            "Non-adjacent requestRmbInteract + update must auto-walk and toggle lever on arrival");
+
+    // 8. Rope spot (384) climbs up; clearing rope_spots in TOML disables it cleanly!
     PreviewPlayerSimulator::teleportTo(state, {10, 5, 8}, &map, &cd);
-    require(PreviewPlayerSimulator::executeRmbActionNow(state, {10, 5, 8}, map, &cd) &&
+    require(rmbInteract({10, 5, 8}) &&
                 state.player.pos.z == 7,
             "Rope spot 384 must ascend to z-1");
     auto no_rope_cfg = Domain::PreviewInteractionConfig::makeAttributeDefaults();
     cd.setPreviewInteractionConfig(no_rope_cfg);
     PreviewPlayerSimulator::teleportTo(state, {10, 5, 8}, &map, &cd);
-    require(!PreviewPlayerSimulator::executeRmbActionNow(state, {10, 5, 8}, map, &cd),
+    require(!rmbInteract({10, 5, 8}),
             "Empty rope_spots in config must disable ID-based rope spot RMB");
 
     std::cout << "[PASS] Runtime simulator: arrival timing, lights, levers, switches, snow, swim, holes, windows, ropes\n";

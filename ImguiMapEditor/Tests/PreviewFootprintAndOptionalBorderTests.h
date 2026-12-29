@@ -61,6 +61,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     for (int32_t i = 0; i < 30; ++i) {
       const Position cursor{16 + (i % 6), 16 + (i / 6), 7};
       h.preview.updateCursor(cursor);
+      h.preview.prepare();
       const auto &tiles = h.preview.getPreviewTiles();
       const auto expectedFp = applyOrganicFeathering(
           h.settings.getBrushPositions(cursor, false), seed, 1.0f, 4);
@@ -111,6 +112,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     AutoborderBrushPreviewProvider provider(lava, &h.settings, &h.map, &h.reg);
     provider.updateModifiers(Modifiers::Alt);
     provider.updateCursorPosition({16, 16, 7});
+    provider.prepare();
     const auto &singleMatchTiles = provider.getTiles();
     require(singleMatchTiles.size() == 1 &&
                 singleMatchTiles[0].relativePosition == Position{0, 0, 0} &&
@@ -122,6 +124,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
         .active = true, .emptyOnly = false, .replaceBrush = lava, .replaceRawGroundId = 0};
     provider.setLatchedAltReplace(latched);
     provider.updateCursorPosition({12, 12, 7}); // pure earth, 0 matches
+    provider.prepare();
     require(provider.getTiles().empty(),
             "Latched Alt-replace preview over non-matching earth must be empty (not raw 5x5 square)");
 
@@ -129,6 +132,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     h.settings.setAutoBorder(false);
     provider.setLatchedAltReplace(std::nullopt);
     provider.updateCursorPosition({16, 16, 7});
+    provider.prepare();
     const auto &directSingle = provider.getTiles();
     require(directSingle.size() == 1 &&
                 directSingle[0].relativePosition == Position{0, 0, 0} &&
@@ -137,12 +141,14 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
             "Direct-draw Alt-replace preview over 1x1 lava must show 1 tile (not 25 earth tiles)");
     provider.setLatchedAltReplace(latched);
     provider.updateCursorPosition({12, 12, 7});
+    provider.prepare();
     require(provider.getTiles().empty(),
             "Direct-draw latched Alt-replace over pure earth must be empty");
     DrawContext::AltGroundReplaceState emptyOnlyState{
         .active = true, .emptyOnly = true, .replaceBrush = nullptr, .replaceRawGroundId = 0};
     provider.setLatchedAltReplace(emptyOnlyState);
     provider.updateCursorPosition({12, 12, 7});
+    provider.prepare();
     require(provider.getTiles().empty(),
             "Direct-draw Alt-replace emptyOnly over solid earth must be empty");
     h.settings.setAutoBorder(true);
@@ -179,6 +185,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
 
     const Position cursor{20, 20, 7};
     h.preview.updateCursor(cursor);
+    h.preview.prepare();
     std::map<Position, std::vector<uint32_t>> beforeMap;
     for (const auto &pt : h.preview.getPreviewTiles()) {
       const Position absPos{cursor.x + pt.relativePosition.x,
@@ -192,6 +199,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
 
     h.preview.invalidate();
     h.preview.updateCursor(cursor);
+    h.preview.prepare();
     const auto &afterTiles = h.preview.getPreviewTiles();
     std::map<Position, std::vector<uint32_t>> afterMap;
     for (const auto &pt : afterTiles) {
@@ -305,6 +313,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     // Preview invalidation on toggle.
     ::TestHarness::setTestBrush(ctrl, mtn);
     preview.updateCursor({10, 10, 7});
+    preview.prepare();
     const auto hasOpt291 = [](const std::vector<PreviewTileData> &tiles, Position rel) {
       return anyTile(tiles, [rel](const PreviewTileData &t) {
         return t.relativePosition == rel &&
@@ -316,6 +325,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
             "With always_apply_optional_border=false, preview must not emit optional border 291");
 
     settings.setAlwaysApplyOptionalBorder(true);
+    preview.prepare();
     require(hasOpt291(preview.getPreviewTiles(), {0, 1, 0}),
             "Toggling always_apply_optional_border=true must invalidate preview and emit optional border 291");
 
@@ -339,6 +349,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     // Painting lava at (10,9) north of mountain (10,10) auto-applies optional border in preview & commit.
     ::TestHarness::setTestBrush(ctrl, lava);
     preview.updateCursor({10, 9, 7});
+    preview.prepare();
     require(anyTile(preview.getPreviewTiles(), [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 0} &&
                      std::any_of(t.items.begin(), t.items.end(),
@@ -400,6 +411,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     settings.setFloorBelowOffsetY(0);
     ::TestHarness::setTestBrush(ctrl, lava);
     preview.updateCursor({20, 21, 7});
+    preview.prepare();
     require(anyTile(preview.getPreviewTiles(), [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 1} &&
                      std::any_of(t.items.begin(), t.items.end(),

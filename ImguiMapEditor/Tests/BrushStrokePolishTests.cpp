@@ -275,6 +275,7 @@ void testGeometricDragShapesAndUndo() {
   bc.beginStroke(Brushes::Modifiers::Shift, false);
   bc.continueStroke({10, 10, 7});
   bc.continueStroke({12, 12, 7});
+  preview.prepare();
   require(preview.getPreviewTiles().size() == 9,
           "Live Shift-drag preview must show 9 square tiles");
   bc.endStroke(false);
@@ -305,11 +306,13 @@ void testGeometricDragShapesAndUndo() {
   bc.beginStroke(Brushes::Modifiers::Shift, false);
   bc.continueStroke({20, 20, 7});
   bc.continueStroke({22, 22, 7});
+  preview.prepare();
   require(preview.getPreviewTiles().size() == 9,
           "Deferred Shift-drag preview before cancel must show 9 tiles");
   bc.cancelStroke();
   require(!map.getTile(20, 20, 7) || !map.getTile(20, 20, 7)->hasGround(),
           "cancelStroke() must abort deferred Shift-drag without committing");
+  preview.prepare();
   require(preview.getPreviewTiles().size() != 9,
           "cancelStroke() must clear custom footprint override on preview");
 

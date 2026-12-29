@@ -149,6 +149,9 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       ctx.highlight_settings->mode == Core::HighlightMode::Modern &&
       stroke_tracker.isActive() && stroke_tracker.hasChanges() &&
       !stroke_tracker.isEraseStroke();
+  if (!modern_active_non_erase_stroke) {
+    preview_service.prepareFootprint();
+  }
   const auto footprint_mask =
       modern_active_non_erase_stroke
           ? std::optional<Services::Preview::PreviewFootprintMaskView>{}
@@ -157,6 +160,9 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       modern_active_non_erase_stroke ||
       (frame_ctx.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
        footprint_mask.has_value());
+  if (!skip_hover_tiles) {
+    preview_service.prepare();
+  }
   return PreviewOverlayRequest{
       .drawList = draw_list,
       .clientData = ctx.renderer ? ctx.renderer->getClientData() : nullptr,

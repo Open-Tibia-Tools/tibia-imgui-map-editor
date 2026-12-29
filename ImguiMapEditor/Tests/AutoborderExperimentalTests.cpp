@@ -126,6 +126,7 @@ struct TestHarness {
 
 void requirePreviewMatchesCommit(TestHarness &h, Position cursor, std::string_view label) {
   h.preview.updateCursor(cursor);
+  h.preview.prepare();
   std::map<Position, std::vector<uint32_t>> predicted;
   for (const auto &pt : h.preview.getPreviewTiles()) {
     const Position absPos{cursor.x + pt.relativePosition.x, cursor.y + pt.relativePosition.y,
@@ -431,6 +432,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
     require(seed1.has_value() && h.preview.canStepSeedBack() && h.ctrl.canStepPreviewSeedBack(),
             "step 1 must push seed and enable Z back");
     h.preview.updateCursor({20, 20, 7});
+    h.preview.prepare();
     std::map<Position, std::vector<uint32_t>> prev1;
     for (const auto &pt : h.preview.getPreviewTiles())
       for (const auto &it : pt.items) prev1[{20 + pt.relativePosition.x, 20 + pt.relativePosition.y, 7}].push_back(it.itemId);

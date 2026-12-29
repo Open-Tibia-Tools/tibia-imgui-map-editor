@@ -50,6 +50,7 @@ inline void runAutoborderFeatureCases() {
   auto checkPreviewMatchesCommit = [&](TestHarness &h, const Position &cursor,
                                        const char *label) {
     h.preview.updateCursor(cursor);
+    h.preview.prepare();
     const auto &tiles = h.preview.getPreviewTiles();
     std::map<Position, std::vector<uint32_t>> expected;
     for (const auto &pt : tiles) {
@@ -221,6 +222,7 @@ inline void runAutoborderFeatureCases() {
     h.preview.rerollSeed();
     auto relPreview = [&](Position c) {
       h.preview.updateCursor(c);
+      h.preview.prepare();
       std::vector<Position> out; for (const auto &pt : h.preview.getPreviewTiles()) out.push_back(pt.relativePosition);
       std::sort(out.begin(), out.end()); return out;
     };
@@ -375,6 +377,7 @@ inline void runAutoborderFeatureCases() {
 
     resetRoom();
     h.preview.updateCursor({20, 20, 7});
+    h.preview.prepare();
     require(h.preview.getPreviewTiles().empty(), "wall-anchored preview must be empty");
     require(!h.ctrl.applyBrush({20, 20, 7}), "wall-anchored commit must not mutate");
 
@@ -485,6 +488,7 @@ inline void runAutoborderFeatureCases() {
     auto *dirt = makeGroundBrush(h.reg, "w17_big_dirt", 101, 200, 3200, true, true);
     ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     auto hasRealSprite = [](const std::vector<PreviewTileData> &tiles) {
       return std::any_of(tiles.begin(), tiles.end(), [](const auto &t) { return !t.items.empty(); });
     };
@@ -492,12 +496,14 @@ inline void runAutoborderFeatureCases() {
             "31x31 preview must emit real sprite items (not empty outline box)");
     h.settings.setStandardSize(25); // 51x51 (2601 tiles)
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     require(hasRealSprite(h.preview.getPreviewTiles()),
             "51x51 preview must emit real sprite items");
     h.settings.setExactBrushSize(true);
     h.settings.setBrushSizeAxes(100, 100);
     h.settings.updateExperimentalAutoborder([](auto &exp) { exp.setBorderArtEnabled(true); });
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     require(hasRealSprite(h.preview.getPreviewTiles()),
             "100x100 Raw-Shape preview must emit real sprite items");
   }

@@ -34,8 +34,7 @@ void DoorBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
   }
 }
 
-const std::vector<PreviewTileData> &
-DoorBrushPreviewProvider::getTiles() const {
+void DoorBrushPreviewProvider::prepare() {
   const bool lockDoors = brushSettings_ && brushSettings_->getLockDoors();
   if (lockDoors != cachedLockDoors_) {
     cachedLockDoors_ = lockDoors;
@@ -49,6 +48,10 @@ DoorBrushPreviewProvider::getTiles() const {
   if (needsRegen_) {
     buildPreview();
   }
+}
+
+const std::vector<PreviewTileData> &
+DoorBrushPreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -56,7 +59,7 @@ PreviewStyle DoorBrushPreviewProvider::getStyle() const {
   return PreviewStyle::Outline;
 }
 
-void DoorBrushPreviewProvider::buildPreview() const {
+void DoorBrushPreviewProvider::buildPreview() {
   tiles_.clear();
   bounds_ = PreviewBounds();
   needsRegen_ = false;

@@ -288,10 +288,12 @@ void testHouseExitParity(const MapEditor::Domain::ItemType *groundType,
       controller.getHouseExitBrush(), nullptr, &map, &registry, nullptr);
   require(exitPreview != nullptr, "HouseExitBrush preview missing");
   exitPreview->updateCursorPosition(blockPos);
+  exitPreview->prepare();
   require(!exitPreview->getTiles().empty() &&
               exitPreview->getTiles()[0].is_invalid,
           "HouseExitBrush preview did not mark blocking tile invalid");
   exitPreview->updateCursorPosition(exitPos);
+  exitPreview->prepare();
   require(!exitPreview->getTiles().empty() &&
               !exitPreview->getTiles()[0].is_invalid,
           "HouseExitBrush preview falsely marked valid tile invalid");
@@ -724,6 +726,7 @@ void testCreaturePreviewParityAndOcclusion(
                                                         nullptr, &map);
     ctrlProv.updateCursorPosition(pos);
     ctrlProv.updateModifiers(Brushes::Modifiers::Ctrl);
+    ctrlProv.prepare();
     const auto &ctrlTiles = ctrlProv.getTiles();
     require(ctrlTiles.size() == 1u && !ctrlTiles[0].is_erase_preview &&
                 ctrlTiles[0].is_invalid &&

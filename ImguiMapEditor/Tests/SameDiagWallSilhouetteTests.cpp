@@ -561,6 +561,7 @@ void testPartialAndFullNoOpGroundBrushFallback() {
                                                          &reg, &cd);
     ab.setCustomFootprintOverride(make3x3(center));
     ab.updateCursorPosition(center);
+    ab.prepare();
     const auto &tiles = ab.getTiles();
 
     const PreviewTileData *unchangedDirtTile = nullptr;
@@ -603,6 +604,7 @@ void testPartialAndFullNoOpGroundBrushFallback() {
                                                          &reg, &cd);
     ab.setCustomFootprintOverride(make3x3(center));
     ab.updateCursorPosition(center);
+    ab.prepare();
     const auto &tiles = ab.getTiles();
 
     size_t promotedCount = 0;

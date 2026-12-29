@@ -121,6 +121,7 @@ struct ExtHarness {
 
 std::map<Position, Ids> captureAbsPreview(ExtHarness &h, Position cursor) {
   h.preview.updateCursor(cursor);
+  h.preview.prepare();
   std::map<Position, Ids> expected;
   for (const auto &pt : h.preview.getPreviewTiles()) {
     const Position absPos{cursor.x + pt.relativePosition.x, cursor.y + pt.relativePosition.y,

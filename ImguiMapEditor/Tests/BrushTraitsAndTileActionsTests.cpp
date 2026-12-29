@@ -491,6 +491,7 @@ void testRawBrushPreviewProviderReloadSafety() {
                                                 &reg, &cd);
   require(provider != nullptr, "BrushPreviewFactory must create RawBrushPreviewProvider");
   provider->updateCursorPosition(pos);
+  provider->prepare();
   const auto &beforeReload = provider->getTiles();
   require(beforeReload.size() == 1 && beforeReload[0].is_erase_preview,
           "Before reload, ground RAW preview over existing ground must set is_erase_preview");
@@ -532,6 +533,7 @@ void testRawBrushPreviewProviderReloadSafety() {
   } // temporaryGround destroyed here
   require(offlineProvider != nullptr, "Offline RawBrush preview creation failed");
   offlineProvider->updateCursorPosition(pos);
+  offlineProvider->prepare();
   const auto &offlineTiles = offlineProvider->getTiles();
   require(offlineTiles.size() == 1 && offlineTiles[0].is_erase_preview,
           "Offline RawBrushPreviewProvider must preserve value-copied traits after source ItemType destruction");

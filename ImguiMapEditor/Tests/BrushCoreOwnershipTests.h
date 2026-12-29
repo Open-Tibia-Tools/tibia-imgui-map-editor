@@ -154,6 +154,7 @@ inline void testRawOwnershipDoodadAndItemFactory() {
   // RawBrushPreviewProvider replacement ground emits Pass 0 erase mask.
   Preview::RawBrushPreviewProvider rawPrev(101u, 1u, &settings, &map, &reg, &cd);
   rawPrev.updateCursorPosition(pos);
+  rawPrev.prepare();
   const auto &prevTiles = rawPrev.getTiles();
   requireCheck(prevTiles.size() == 1 && prevTiles[0].is_erase_preview,
                "RawBrushPreviewProvider over existing ground must emit Pass 0 erase mask");

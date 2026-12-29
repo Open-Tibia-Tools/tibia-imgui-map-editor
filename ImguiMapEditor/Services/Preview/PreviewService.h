@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace MapEditor::Services {
 struct BrushFootprint;
@@ -18,6 +19,9 @@ namespace MapEditor::Services::Preview {
  */
 void stampBrushFootprintToMask(const BrushFootprint &fp,
                                Domain::ChunkTileMask &out);
+
+[[nodiscard]] size_t
+countFootprintChunks(std::span<const Domain::Position> positions);
 
 [[nodiscard]] size_t
 estimateFootprintChunkCount(const BrushFootprint &fp,
@@ -121,6 +125,16 @@ public:
      * the active provider (retained across provider swaps).
      */
     void updateFrameContext(const PreviewFrameContext& ctx);
+
+    /**
+     * Synchronize active provider caches before const preview read queries.
+     */
+    void prepare();
+
+    /**
+     * Lightweight preparation of only the active provider's footprint mask.
+     */
+    void prepareFootprint();
 
     [[nodiscard]] PreviewFrameContext getFrameContext() const noexcept {
         return frameContext_.value_or(PreviewFrameContext{});

@@ -36,6 +36,13 @@ public:
                 bool includeUnchangedFootprint = false) const;
 
   /**
+   * Deterministic base seed for a PlacementIntent, shared by planned
+   * autoborder resolution and direct-draw commits for preview/commit parity.
+   */
+  [[nodiscard]] static uint32_t
+  makeIntentBaseSeed(const PlacementIntent &intent) noexcept;
+
+  /**
    * World-space per-tile deterministic hash seed invariant across viewport
    * clipping, hover-to-click commit, and multi-frame drag batching.
    */

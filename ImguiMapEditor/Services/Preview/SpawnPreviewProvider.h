@@ -36,6 +36,7 @@ public:
   const std::vector<PreviewTileData> &getTiles() const override;
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
+  void prepare() override;
   PreviewStyle getStyle() const override { return PreviewStyle::Outline; }
 
   // Regeneration support
@@ -53,16 +54,16 @@ private:
   bool hasDragOverride_ = false;
   Domain::Position dragCenter_{0, 0, 0};
   int dragRadius_ = Config::Spawn::DEFAULT_RADIUS;
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = true;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = true;
 
   // Cached radius & validity for change detection
-  mutable int cachedRadius_ = Config::Spawn::DEFAULT_RADIUS;
-  mutable bool cachedInvalid_ = false;
+  int cachedRadius_ = Config::Spawn::DEFAULT_RADIUS;
+  bool cachedInvalid_ = false;
 
   [[nodiscard]] bool isInvalidAt(const Domain::Position &pos) const;
-  void buildSquarePreview() const;
+  void buildSquarePreview();
 };
 
 } // namespace MapEditor::Services::Preview

@@ -258,6 +258,7 @@ void requirePreviewMatchesControllerDraw(
       brush, &settings, &map, registry,
       registry ? registry->getClientDataService() : nullptr);
   provider.updateCursorPosition(pos);
+  provider.prepare();
 
   std::map<MapEditor::Domain::Position, std::vector<uint32_t>> previewItems;
   for (const auto &tile : provider.getTiles()) {

@@ -19,7 +19,6 @@
 #include "Services/Autoborder/StructureBarrierFilter.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/PreviewService.h"
-#include "Utils/HashUtils.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -180,22 +179,6 @@ DrawContext BrushTileExecutor::createDrawContext(uint32_t modifiers,
   return ctx;
 }
 
-uint32_t BrushTileExecutor::buildDirectDrawSeed(
-    const Services::Autoborder::PlacementIntent &intent) const noexcept {
-  uint32_t seed = intent.seed != 0u ? intent.seed : Utils::kFnvOffsetBasis;
-  if (const IBrush *brush = selection_.activeBrush()) {
-    Utils::mixSeed(seed, brush->getName());
-    Utils::mixSeed(seed, static_cast<uint32_t>(brush->getType()));
-  }
-  Utils::mixSeed(seed, intent.context.modifiers);
-  for (const auto &pos : intent.positions) {
-    Utils::mixSeed(seed, static_cast<uint32_t>(pos.x));
-    Utils::mixSeed(seed, static_cast<uint32_t>(pos.y));
-    Utils::mixSeed(seed, static_cast<uint32_t>(pos.z));
-  }
-  return seed;
-}
-
 void BrushTileExecutor::populateStrokeScope(
     Services::Autoborder::PlacementIntent &intent) const {
   if (!intent.brush ||
@@ -276,13 +259,17 @@ bool BrushTileExecutor::applyDirectDrawBatch(
   const bool autoBorderEnabled =
       !intent.context.brushSettings ||
       intent.context.brushSettings->getAutoBorder();
-  std::mt19937 localRng(buildDirectDrawSeed(intent));
-  intent.context.rng = &localRng;
+  const uint32_t baseSeed =
+      Services::Autoborder::AutoborderEngine::makeIntentBaseSeed(intent);
 
   history_->reserveTiles(intent.positions.size());
   std::vector<Domain::Position> appliedPositions;
   appliedPositions.reserve(intent.positions.size());
   for (const auto &pos : intent.positions) {
+    std::mt19937 tileRng(
+        Services::Autoborder::AutoborderEngine::makeWorldTileSeed(baseSeed,
+                                                                  pos));
+    intent.context.rng = &tileRng;
     if (isEraser) {
       if (auto *tile = map_->getTile(pos)) {
         history_->recordTileBefore(pos, tile);
@@ -512,11 +499,15 @@ void BrushTileExecutor::applyWallLikeBatch(std::vector<Domain::Position> batch,
     return;
   }
   if (stroke_.eraseMode) {
-    std::mt19937 localRng(buildDirectDrawSeed(intent));
-    intent.context.rng = &localRng;
+    const uint32_t baseSeed =
+        Services::Autoborder::AutoborderEngine::makeIntentBaseSeed(intent);
     std::vector<Domain::Position> mutated;
     mutated.reserve(intent.positions.size());
     for (const auto &p : intent.positions) {
+      std::mt19937 tileRng(
+          Services::Autoborder::AutoborderEngine::makeWorldTileSeed(baseSeed,
+                                                                    p));
+      intent.context.rng = &tileRng;
       applyDirectEraseTile(p, intent.context, mutated);
     }
     intent.context.rng = nullptr;

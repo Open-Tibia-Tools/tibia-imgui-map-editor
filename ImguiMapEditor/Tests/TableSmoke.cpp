@@ -218,6 +218,7 @@ void testPreviewCommitParityAndUndoRedo() {
   Services::Preview::AutoborderBrushPreviewProvider preview(
       table, &settings, &map, &registry, nullptr);
   preview.updateCursorPosition({11, 10, 7});
+  preview.prepare();
   const auto &previewTiles = preview.getTiles();
   require(!previewTiles.empty(), "Table preview must not be empty");
 

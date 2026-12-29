@@ -441,6 +441,7 @@ void testWorkflowAndServiceFixes() {
 
     const Position anchor{10, 10, 7};
     preview.updateCursor(anchor);
+    preview.prepare();
     const auto previewTiles = preview.getPreviewTiles();
     require(previewTiles.size() >= 5, "expected multi-tile preview for 3x3 brush");
     ctrl.applyBrush(anchor);

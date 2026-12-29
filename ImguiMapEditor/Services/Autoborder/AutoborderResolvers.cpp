@@ -312,7 +312,7 @@ public:
     }
 
     const auto *registry = intent.context.brushRegistry;
-    if (!registry) {
+    if (intent.skipAutoborderRebuild || !registry) {
       for (const auto &pos : affected) {
         if (auto *after = scratchMap.getTile(pos);
             after && Domain::canPruneEmptyTile(sourceMap, *after)) {

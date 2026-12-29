@@ -574,6 +574,7 @@ inline void testPreviewOverlayCreatureCtrlEraseNoOpaqueMask(
 
   auto renderCtrlQuads = [&](uint64_t rev, std::vector<uint8_t> &outPixels) {
     std::vector<EmittedImGuiQuad> out;
+    provider.prepare();
     const auto &tiles = provider.getTiles();
     outPixels = imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
       overlayMgr.setGpuContext(&gpu.device(), &gpu.pipelines, &gpu.staging,

@@ -135,6 +135,7 @@ struct BorderArtHarness {
 
 std::map<Position, Ids> captureRelativePreview(BorderArtHarness &h, Position cursor) {
   h.preview.updateCursor(cursor);
+  h.preview.prepare();
   std::map<Position, Ids> rel;
   for (const auto &pt : h.preview.getPreviewTiles())
     for (const auto &it : pt.items) rel[pt.relativePosition].push_back(it.itemId);
@@ -143,6 +144,7 @@ std::map<Position, Ids> captureRelativePreview(BorderArtHarness &h, Position cur
 
 std::map<Position, Ids> captureAbsolutePreview(BorderArtHarness &h, Position cursor) {
   h.preview.updateCursor(cursor);
+  h.preview.prepare();
   std::map<Position, Ids> predicted;
   for (const auto &pt : h.preview.getPreviewTiles()) {
     const Position absPos{cursor.x + pt.relativePosition.x, cursor.y + pt.relativePosition.y,
@@ -368,7 +370,7 @@ void testEraseBoundsSeedParityAndAltSolidCore() {
         h.settings.updateExperimentalAutoborder([style](auto &exp) {
           exp.border_art_edge_style = style; exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
         });
-        h.preview.rerollSeed(); h.preview.updateCursor(corner);
+        h.preview.rerollSeed(); h.preview.updateCursor(corner); h.preview.prepare();
         require(!h.preview.getPreviewTiles().empty() && h.ctrl.applyBrush(corner), "Border Art corner preview/apply failed");
         require(h.ctrl.eraseBrush(corner, Modifiers::Ctrl), "Border Art corner erase failed");
       }

@@ -72,6 +72,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   Services::Preview::AutoborderBrushPreviewProvider decoPrev(
       deco, &settings, &map, &reg, nullptr);
   decoPrev.updateCursorPosition(grassPos);
+  decoPrev.prepare();
   const auto &dtiles = decoPrev.getTiles();
   require(!dtiles.empty() && !dtiles.front().items.empty() &&
               dtiles.front().items.front().itemId == deco->getPreviewItemId(),
@@ -253,6 +254,7 @@ inline void testAll8DoorTypesMultiWallUndrawAndReal1098Data() {
     Services::Preview::DoorBrushPreviewProvider prev(
         dynamic_cast<const DoorBrush *>(ctrl.getCurrentBrush()), &settings, &map);
     prev.updateCursorPosition(p);
+    prev.prepare();
     require(!prev.getTiles().empty() && !prev.getTiles().front().is_invalid,
             "DoorBrushPreviewProvider must show valid preview on door tile");
     const uint16_t expectedRestored =

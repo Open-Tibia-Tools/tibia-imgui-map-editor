@@ -414,6 +414,7 @@ void testEraseNonInversionAndAnyBrushTopmostPeel(StackTestEnv &env) {
         env.red, &settings, &map, &env.reg, &env.cd);
     ePrev.updateCursorPosition(pEng);
     ePrev.updateModifiers(Modifiers::Ctrl | Modifiers::Alt);
+    ePrev.prepare();
     const auto *pt = findPreviewRel(ePrev.getTiles(), {0, 0, 0});
     require(pt && pt->is_erase_preview &&
                 captureAbsPreview(ePrev, pEng).at(pEng) == expPrev,

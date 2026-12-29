@@ -32,12 +32,14 @@ Domain::Position CreaturePreviewProvider::getAnchorPosition() const {
   return anchor_;
 }
 
-const std::vector<PreviewTileData> &CreaturePreviewProvider::getTiles() const {
-  // Check for changes in brush settings before returning
+void CreaturePreviewProvider::prepare() {
   if (needsRegen_ || checkSettingsChanged()) {
     buildPreview();
     needsRegen_ = false;
   }
+}
+
+const std::vector<PreviewTileData> &CreaturePreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -69,7 +71,7 @@ void CreaturePreviewProvider::invalidate() {
   needsRegen_ = true;
 }
 
-void CreaturePreviewProvider::buildPreview() const {
+void CreaturePreviewProvider::buildPreview() {
   tiles_.clear();
   bounds_ = PreviewBounds{};
   lastMapRevision_ = map_ ? map_->getRevision() : 0u;

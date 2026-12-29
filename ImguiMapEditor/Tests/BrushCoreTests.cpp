@@ -407,6 +407,7 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   const uint64_t revBeforeThickness = doodadPreview.getContentRevision();
   require(tilesBeforeThickness.size() == 1, "Omitted thickness 0.0f must place 1 tile");
   doodadA.setThickness(0.9f);
+  doodadPreview.prepare();
   const auto &tilesAfterThickness = doodadPreview.getTiles();
   require(doodadPreview.getContentRevision() > revBeforeThickness &&
               tilesAfterThickness.size() > tilesBeforeThickness.size(),
@@ -491,6 +492,7 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   settings.setAutoBorder(false);
   auto decoPreview = factory.createProvider(&wallDeco, &settings, &map);
   decoPreview->updateCursorPosition(Position{20, 20, 7});
+  decoPreview->prepare();
   const auto &decoTiles = decoPreview->getTiles();
   require(decoTiles.size() == 9,
           "WallDecoration 3x3 preview must cover all 9 tiles (not perimeter 8)");

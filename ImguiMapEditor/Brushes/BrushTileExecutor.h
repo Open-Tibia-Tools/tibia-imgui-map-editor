@@ -106,8 +106,6 @@ private:
   makePlacementIntent(Services::Autoborder::PlacementMode mode,
                       std::vector<Domain::Position> positions,
                       uint32_t modifiers, bool specialAction = false) const;
-  [[nodiscard]] uint32_t buildDirectDrawSeed(
-      const Services::Autoborder::PlacementIntent &intent) const noexcept;
   [[nodiscard]] bool applyStructureProtectionFilter(
       Services::Autoborder::PlacementIntent &intent) const;
   bool paintTileDirect(const Domain::Position &pos, uint32_t modifiers,

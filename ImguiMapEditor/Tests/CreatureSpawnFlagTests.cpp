@@ -596,17 +596,20 @@ void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
     Services::Preview::CreaturePreviewProvider preview(
         "Armenius", &settings, 2, armNpcPtr, &map);
     preview.updateCursorPosition(pos);
+    preview.prepare();
     const auto &normalTiles = preview.getTiles();
     require(normalTiles.size() == 1 && !normalTiles[0].is_erase_preview &&
                 normalTiles[0].is_invalid,
             "CreaturePreviewProvider must mark tile without spawn invalid when auto_create_spawn=false");
 
     settings.setAutoCreateSpawn(true);
+    preview.prepare();
     const auto &afterSettingsTiles = preview.getTiles();
     require(afterSettingsTiles.size() == 1 && !afterSettingsTiles[0].is_invalid,
             "CreaturePreviewProvider must invalidate on BrushSettingsService revision change");
 
     preview.updateModifiers(Brushes::Modifiers::Ctrl);
+    preview.prepare();
     const auto &eraseTiles = preview.getTiles();
     require(eraseTiles.size() == 1 && !eraseTiles[0].is_erase_preview &&
                 eraseTiles[0].is_invalid &&
@@ -620,6 +623,7 @@ void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
 
     tile->removeCreature();
     map.markChanged();
+    preview.prepare();
     const auto &eraseEmptyTiles = preview.getTiles();
     require(eraseEmptyTiles.size() == 1 &&
                 !eraseEmptyTiles[0].is_erase_preview &&
@@ -657,12 +661,7 @@ void testSpawnLabelOverlayFloorFiltering() {
 
   struct ImGuiGuard {
     ImGuiContext *ctx = nullptr;
-    ~ImGuiGuard() {
-      if (ctx) {
-        ImGui::EndFrame();
-        ImGui::DestroyContext(ctx);
-      }
-    }
+    ~ImGuiGuard() { if (ctx) { ImGui::EndFrame(); ImGui::DestroyContext(ctx); } }
   } guard{ImGui::CreateContext()};
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr;
@@ -681,30 +680,25 @@ void testSpawnLabelOverlayFloorFiltering() {
   cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(256.0f, 256.0f));
   cam.setZoom(1.0f);
   ImDrawList dl(ImGui::GetDrawListSharedData());
+  auto renderFloor = [&](int floor) {
+    cam.setCurrentFloor(floor);
+    dl._ResetForNewFrame();
+    dl.PushTexture(io.Fonts->TexRef);
+    dl.PushClipRectFullScreen();
+    overlay.renderFromCollector(&dl, cam, &collector, view, true);
+  };
 
   // Viewing Floor 14: Floor 15 spawn border and count badge MUST NOT render.
-  cam.setCurrentFloor(14);
-  dl._ResetForNewFrame();
-  dl.PushTexture(io.Fonts->TexRef);
-  dl.PushClipRectFullScreen();
-  overlay.renderFromCollector(&dl, cam, &collector, view, true);
+  renderFloor(14);
   const int f14Verts = dl.VtxBuffer.Size;
 
   // Viewing Floor 15: Floor 15 spawn border and count badge '1' MUST render.
-  cam.setCurrentFloor(15);
-  dl._ResetForNewFrame();
-  dl.PushTexture(io.Fonts->TexRef);
-  dl.PushClipRectFullScreen();
-  overlay.renderFromCollector(&dl, cam, &collector, view, true);
+  renderFloor(15);
   bool hasBorder = false;
   bool hasCountText = false;
   for (int i = 0; i < dl.VtxBuffer.Size; ++i) {
-    if (dl.VtxBuffer[i].col == Config::Colors::SPAWN_RADIUS_BORDER) {
-      hasBorder = true;
-    }
-    if (dl.VtxBuffer[i].col == Config::Colors::SPAWN_BADGE_TEXT) {
-      hasCountText = true;
-    }
+    hasBorder |= (dl.VtxBuffer[i].col == Config::Colors::SPAWN_RADIUS_BORDER);
+    hasCountText |= (dl.VtxBuffer[i].col == Config::Colors::SPAWN_BADGE_TEXT);
   }
 
   require(f14Verts == 0,

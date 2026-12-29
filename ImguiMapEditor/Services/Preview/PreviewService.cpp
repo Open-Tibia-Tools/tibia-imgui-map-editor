@@ -31,6 +31,17 @@ void stampBrushFootprintToMask(const BrushFootprint &fp,
   }
 }
 
+size_t countFootprintChunks(std::span<const Domain::Position> positions) {
+  if (positions.empty()) {
+    return 0u;
+  }
+  Domain::ChunkTileMask mask;
+  for (const auto &p : positions) {
+    (void)mask.set(p);
+  }
+  return mask.chunkCount();
+}
+
 size_t estimateFootprintChunkCount(const BrushFootprint &fp,
                                    const Domain::Position &anchor,
                                    int32_t borderPad) noexcept {
@@ -128,6 +139,18 @@ void PreviewService::updateFrameContext(const PreviewFrameContext& ctx) {
     frameContext_ = ctx;
     if (provider_) {
         provider_->updateFrameContext(ctx);
+    }
+}
+
+void PreviewService::prepare() {
+    if (provider_) {
+        provider_->prepare();
+    }
+}
+
+void PreviewService::prepareFootprint() {
+    if (provider_) {
+        provider_->prepareFootprint();
     }
 }
 

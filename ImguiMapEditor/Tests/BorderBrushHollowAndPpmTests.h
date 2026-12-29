@@ -254,6 +254,7 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
     Services::Preview::AutoborderBrushPreviewProvider preview(
         env.border1, &settings, &map, &reg, &env.cd);
     preview.updateCursorPosition(center);
+    preview.prepare();
     require(preview.getTiles().empty(),
             "1x1 BorderBrush hover over empty hollow center must NOT render phantom EdgeType::S");
 
@@ -261,6 +262,7 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
         env.cd, BorderTestEnv::kGrassBorder.s, reg.getBrushId(env.border1)));
     preview.invalidate();
     preview.updateCursorPosition(center);
+    preview.prepare();
     const auto &erasePreviewTiles = preview.getTiles();
     require(erasePreviewTiles.size() == 1 &&
                 erasePreviewTiles.front().replace_map_hooks,

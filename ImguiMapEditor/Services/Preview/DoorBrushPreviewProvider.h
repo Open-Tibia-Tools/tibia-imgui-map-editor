@@ -30,11 +30,12 @@ public:
   PreviewBounds getBounds() const override { return bounds_; }
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
+  void prepare() override;
   PreviewStyle getStyle() const override;
   void regenerate() override { needsRegen_ = true; }
 
 private:
-  void buildPreview() const;
+  void buildPreview();
 
   const ::MapEditor::Brushes::DoorBrush *brush_ = nullptr;
   const BrushSettingsService *brushSettings_ = nullptr;
@@ -42,11 +43,11 @@ private:
 
   Domain::Position anchor_{0, 0, 0};
   uint32_t modifiers_ = 0;
-  mutable bool cachedLockDoors_ = false;
-  mutable uint64_t cachedMapRevision_ = 0;
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = true;
+  bool cachedLockDoors_ = false;
+  uint64_t cachedMapRevision_ = 0;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = true;
 };
 
 } // namespace MapEditor::Services::Preview

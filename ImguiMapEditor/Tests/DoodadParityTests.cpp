@@ -292,20 +292,24 @@ void testPreviewDuplicateRevisionCtrlEraseAndBounds() {
   Services::Preview::DoodadBrushPreviewProvider provider(*dPtr, &settings, &map);
   const Domain::Position pos{5, 5, 7};
   provider.updateCursorPosition(pos);
+  provider.prepare();
   require(provider.getTiles().size() == 1 && !provider.getTiles()[0].is_invalid,
           "empty tile preview should be valid");
   const uint64_t rev0 = provider.getContentRevision();
 
   map.getOrCreateTile(pos)->addItem(makeItem(300, cd, reg.getBrushId(dPtr)));
   map.markChanged();
+  provider.prepare();
   const auto &t1 = provider.getTiles();
   require(provider.getContentRevision() > rev0 && t1.size() == 1 && t1[0].is_invalid,
           "preview must track map revision and mark on_duplicate invalid");
 
   provider.updateModifiers(Modifiers::Alt);
+  provider.prepare();
   require(!provider.getTiles()[0].is_invalid, "Alt must clear duplicate is_invalid");
 
   provider.updateModifiers(Modifiers::Ctrl);
+  provider.prepare();
   const auto &eraseTiles = provider.getTiles();
   require(!eraseTiles.empty() && eraseTiles[0].is_invalid &&
               eraseTiles[0].zone_color != 0 && !eraseTiles[0].items.empty(),
@@ -333,6 +337,7 @@ void testPreviewDuplicateRevisionCtrlEraseAndBounds() {
   map.getOrCreateTile({8, 8, 7})->addItem(makeItem(300, cd, reg.getBrushId(compPtr)));
   Services::Preview::DoodadBrushPreviewProvider compPrev(*compPtr, &settings, &map);
   compPrev.updateCursorPosition({8, 8, 7});
+  compPrev.prepare();
   const auto &compTiles = compPrev.getTiles();
   require(compTiles.size() == 2 && compTiles[0].is_invalid && compTiles[1].is_invalid,
           "composite preview must mark all sibling tiles invalid when one tile fails");

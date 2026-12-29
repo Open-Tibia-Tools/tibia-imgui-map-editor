@@ -176,17 +176,20 @@ void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
   ZoneBrushPreviewProvider preview(0x80FFFFFFu, &settings, false,
                                    Core::TileIndicatorType::None, bc.getZoneBrush(), map.get());
   preview.updateCursorPosition(p2);
+  preview.prepare();
   require(!preview.getTiles().empty() && !preview.getTiles().front().is_invalid, "Grounded tile invalid");
   const uint32_t colArena = preview.getTiles().front().zone_color;
 
   bc.getZoneBrush()->setZoneId(bossId, "Deleted");
   preview.updateCursorPosition(p2);
+  preview.prepare();
   require(!preview.getTiles().empty() && preview.getTiles().front().is_invalid &&
               preview.getTiles().front().zone_color != colArena,
           "Deleted Canary zone must update preview color dynamically and mark invalid");
 
   bc.getZoneBrush()->setZoneId(arenaId, "Colosseum");
   preview.updateCursorPosition(voidPos);
+  preview.prepare();
   require(!preview.getTiles().empty() && preview.getTiles().front().is_invalid, "Void tile must be invalid");
 }
 
@@ -427,8 +430,10 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
   // SpawnPreviewProvider marks occupied tile invalid and free tile valid.
   SpawnPreviewProvider preview(&settings, map.get());
   preview.updateCursorPosition({10, 10, 7});
+  preview.prepare();
   require(!preview.getTiles().empty() && preview.getTiles().front().is_invalid, "Occupied preview valid");
   preview.updateCursorPosition({12, 22, 7});
+  preview.prepare();
   require(!preview.getTiles().empty() && !preview.getTiles().front().is_invalid, "Free preview invalid");
 
   // Ctrl+Drag erase clears spawns along Bresenham line without skipping midpoint.
@@ -459,6 +464,7 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
           "P0-07/P0-10: Large radius-60 NPC spawn must cover NPCs at dx=55 and NOT Monsters");
   SpawnPreviewProvider npcPreview(&settings, splitMap.get(), true);
   npcPreview.updateCursorPosition({100, 100, 7});
+  npcPreview.prepare();
   require(!npcPreview.getTiles().empty() &&
               npcPreview.getTiles().front().spawn_is_npc &&
               npcPreview.getTiles().front().is_invalid,

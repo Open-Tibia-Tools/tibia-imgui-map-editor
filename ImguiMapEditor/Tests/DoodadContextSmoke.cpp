@@ -279,10 +279,12 @@ int main() {
       settings.setBrushSizeAxes(3, 3);
       ::TestHarness::setTestBrush(controller, ksBrush);
       previewService.updateCursor({15, 15, 7});
+      previewService.prepare();
       const auto ksSeed = previewService.getCurrentSeed();
       const auto ksTiles0 = previewService.getPreviewTiles();
       const std::vector<uint32_t> expectedIds{1442, 1478, 1477, 1476, 1443};
       for (size_t step = 0; step < expectedIds.size(); ++step) {
+        previewService.prepare();
         const auto &curTiles = previewService.getPreviewTiles();
         require(previewService.getCurrentSeed() == ksSeed && curTiles.size() == ksTiles0.size(),
                 "scatter Shift+X must preserve seed and tile count on multi-alt doodad");

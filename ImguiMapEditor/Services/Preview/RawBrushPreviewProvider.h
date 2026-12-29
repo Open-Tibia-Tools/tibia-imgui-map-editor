@@ -91,6 +91,8 @@ public:
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
   void updateFrameContext(const PreviewFrameContext &ctx) override;
+  void prepare() override;
+  void prepareFootprint() override;
   [[nodiscard]] std::optional<PreviewFootprintMaskView>
   getFootprintMask() const override;
   [[nodiscard]] size_t getEstimatedTileCount() const override;
@@ -105,16 +107,8 @@ public:
 
   // Regeneration support for brush size changes
   void regenerate() override;
-  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
-    customPositions_ = std::move(positions);
-    ++customPositionsRev_;
-    needsRegen_ = true;
-  }
-  void clearCustomFootprintOverride() override {
-    customPositions_.clear();
-    ++customPositionsRev_;
-    needsRegen_ = true;
-  }
+  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override;
+  void clearCustomFootprintOverride() override;
 
 private:
   uint32_t itemId_;
@@ -128,25 +122,26 @@ private:
   std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
       latchedAltReplace_;
   std::vector<Domain::Position> customPositions_;
+  size_t customChunkCount_ = 0;
   uint64_t customPositionsRev_ = 0;
   Domain::Position anchor_{0, 0, 0};
   PreviewFrameContext frameCtx_{};
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = false;
-  mutable uint64_t cachedSettingsRevision_ = 0;
-  mutable uint32_t cachedMapRevision_ = 0;
-  mutable uint64_t contentRevision_ = 1;
-  mutable size_t cachedOffsetCount_ = 0;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = false;
+  uint64_t cachedSettingsRevision_ = 0;
+  uint32_t cachedMapRevision_ = 0;
+  uint64_t contentRevision_ = 1;
+  size_t cachedOffsetCount_ = 0;
 
-  mutable Domain::ChunkTileMask cachedFootprintMask_;
-  mutable bool footprintMaskValid_ = false;
-  mutable uint64_t footprintSettingsRev_ = 0;
-  mutable uint64_t footprintCustomRev_ = 0;
-  mutable Domain::Position footprintCustomAnchor_{0, 0, 0};
+  Domain::ChunkTileMask cachedFootprintMask_;
+  bool footprintMaskValid_ = false;
+  uint64_t footprintSettingsRev_ = 0;
+  uint64_t footprintCustomRev_ = 0;
+  Domain::Position footprintCustomAnchor_{0, 0, 0};
 
-  void buildPreview() const;
-  void ensureFootprintMaskBuilt() const;
+  void buildPreview();
+  void ensureFootprintMaskBuilt();
   bool checkSettingsChanged() const;
   [[nodiscard]] std::optional<PlacedItemTraits>
   resolvePlacedItemTraits() const noexcept;

@@ -284,6 +284,7 @@ void testAutoborderDoomedGhostsAndAlignedMorphs() {
                                       &fx.client_data);
     if (mods != 0u) ab.updateModifiers(mods);
     ab.updateCursorPosition(pos);
+    ab.prepare();
     require(provider.rebuild(map, &fx.client_data, ab.getTiles(), pos,
                              translucent, rev, rev + 10u, map.getRevision()),
             err);
@@ -397,9 +398,11 @@ void testAutoborderDoomedGhostsAndAlignedMorphs() {
   bsettings.setPreviewBorder(true);
   AutoborderBrushPreviewProvider abPb(grass, &bsettings, &map, &reg, &fx.client_data);
   abPb.updateCursorPosition(pb_c);
+  abPb.prepare();
   require(abPb.getStyle() == PreviewStyle::Outline && abPb.getTiles().size() >= 2u,
           "(g) previewBorder=true must emit footprint + neighbor border (Outline)");
   bsettings.setPreviewBorder(false);
+  abPb.prepare();
   const auto &directTiles = abPb.getTiles();
   require(abPb.getStyle() == PreviewStyle::Outline && directTiles.size() == 1u &&
               directTiles[0].relativePosition == Position{0, 0, 0} &&
@@ -428,11 +431,13 @@ void testAutoborderDoomedGhostsAndAlignedMorphs() {
   require(dynamic_cast<AutoborderBrushPreviewProvider *>(erProv.get()) != nullptr,
           "(g) Eraser factory must create AutoborderBrushPreviewProvider when map!=null");
   erProv->updateCursorPosition(er_live);
+  erProv->prepare();
   const auto &erOff = erProv->getTiles();
   require(erOff.size() == 1u && erOff[0].items.empty() && erOff[0].removed_items.empty() &&
               erOff[0].is_erase_footprint && erOff[0].zone_color != 0u,
           "(g) Eraser previewBorder=false must render footprint-only");
   bsettings.setPreviewBorder(true);
+  erProv->prepare();
   const auto &erOn = erProv->getTiles();
   require(erOn.size() == 1u && erOn[0].items.size() == 1u && erOn[0].removed_items.size() == 1u,
           "(g) Toggling previewBorder->true on live Eraser provider must enable live erase");

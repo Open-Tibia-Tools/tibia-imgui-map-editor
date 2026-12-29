@@ -172,12 +172,14 @@ inline void requireWallBrushCoreCases() {
     const Position previewPos{12, 12, 7};
     map.getOrCreateTile(previewPos)->addItemDirect(makeOwnedItem(reg, *base, 300));
     preview.updateCursorPosition(previewPos);
+    preview.prepare();
     require(!preview.getTiles().empty(),
             "WallDecorationBrush preview provider must emit tiles via WallDecorationResolver");
 
     // Bug #1: WallDecorationBrush on empty tile (no base wall) emits fallback preview item
     const Position offWallPos{13, 12, 7};
     preview.updateCursorPosition(offWallPos);
+    preview.prepare();
     const auto &offWallTiles = preview.getTiles();
     require(!offWallTiles.empty() && !offWallTiles.front().items.empty() &&
                 offWallTiles.front().items.front().itemId == deco->getPreviewItemId(),
@@ -188,6 +190,7 @@ inline void requireWallBrushCoreCases() {
     map.getOrCreateTile(paintedWallPos)->addItemDirect(makeOwnedItem(reg, *base, 300));
     Services::Preview::AutoborderBrushPreviewProvider wallPreview(base, &settings, &map, &reg, nullptr);
     wallPreview.updateCursorPosition(paintedWallPos);
+    wallPreview.prepare();
     require(!wallPreview.getTiles().empty() && !wallPreview.getTiles().front().items.empty(),
             "WallBrush preview on already-painted tile must emit fallback footprint tiles");
 
@@ -200,6 +203,7 @@ inline void requireWallBrushCoreCases() {
                    {.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(fbGround)});
     Services::Preview::AutoborderBrushPreviewProvider groundPreview(fbGround, &settings, &map, &reg, nullptr);
     groundPreview.updateCursorPosition(paintedGroundPos);
+    groundPreview.prepare();
     require(!groundPreview.getTiles().empty() && !groundPreview.getTiles().front().items.empty() &&
                 groundPreview.getTiles().front().items.front().itemId == 500,
             "GroundBrush preview on already-painted tile must emit fallback footprint tiles");

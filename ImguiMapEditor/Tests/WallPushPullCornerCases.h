@@ -256,6 +256,7 @@ inline void testMidStrokeBucketAndAltEmptyTileGuards() {
                                                          &reg, nullptr);
     pv.updateModifiers(Modifiers::Alt);
     pv.updateCursorPosition({12, 12, 7});
+    pv.prepare();
     require(pv.getTiles().size() == 1 &&
                 pv.getTiles()[0].relativePosition == Position{0, 0, 0},
             "Wall Alt preview on empty tile must show 1 tile regardless of size");
