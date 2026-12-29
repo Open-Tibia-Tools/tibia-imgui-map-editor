@@ -11,6 +11,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -476,7 +477,9 @@ void testRebuildAroundGuardAndProtectWallsNoReroll(StackTestEnv &env) {
   intent.context = {.protectWalls = true, .brushSettings = &settings,
                     .clientData = &env.cd, .brushRegistry = &mReg,
                     .ownerBrushId = mReg.getBrushId(multi)};
-  auto diffs = engine.plan(map, intent);
+  Services::Autoborder::AutoborderScratch scratch;
+  Services::Autoborder::TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
   require(diffs.size() == 1u && diffs[0].position == p2,
           "stackMode+protectWalls must not emit diff for untouched earlier tile p0");
   Services::Autoborder::applyTileDiffs(map, std::move(diffs));

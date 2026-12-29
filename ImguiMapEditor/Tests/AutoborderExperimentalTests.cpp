@@ -12,6 +12,7 @@
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ConfigService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"

@@ -392,6 +392,7 @@ void PreviewTileOverrideProvider::clear() noexcept {
   const bool was_active = active_ || !entries_.empty();
   clearEntriesOnly();
   valid_ = cached_translucent_mode_ = false;
+  cached_wysiwyg_zoom_ok_ = true;
   cached_map_ptr_ = nullptr;
   cached_preview_revision_ = cached_provider_id_ = cached_map_revision_ = 0u;
   cached_tile_count_ = 0u;
@@ -401,8 +402,11 @@ void PreviewTileOverrideProvider::clear() noexcept {
 
 bool PreviewTileOverrideProvider::passesHybridCaps(
     const std::vector<PreviewTileData> &tiles, const Domain::Position &anchor,
-    size_t &out_payload_count) {
+    float zoom, size_t &out_payload_count) {
   out_payload_count = 0u;
+  if (!Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom)) {
+    return false;
+  }
   for (const auto &pt : tiles) {
     if (!hasSpriteOrErasePayload(pt)) continue;
     const int wz =
@@ -590,14 +594,17 @@ bool PreviewTileOverrideProvider::rebuild(
     const Domain::ChunkedMap &map, const ClientDataService *client_data,
     const std::vector<PreviewTileData> &tiles, const Domain::Position &anchor,
     bool translucent_mode, uint64_t preview_revision, uint64_t provider_id,
-    uint64_t map_revision) {
+    uint64_t map_revision, float zoom) {
+  const bool wysiwyg_zoom_ok =
+      Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom);
   const bool cache_hit =
       valid_ && preview_revision != 0u && cached_map_ptr_ == &map &&
       cached_preview_revision_ == preview_revision &&
       cached_provider_id_ == provider_id && cached_anchor_ == anchor &&
       cached_map_revision_ == map_revision &&
       cached_tile_count_ == tiles.size() &&
-      cached_translucent_mode_ == translucent_mode;
+      cached_translucent_mode_ == translucent_mode &&
+      cached_wysiwyg_zoom_ok_ == wysiwyg_zoom_ok;
   if (cache_hit) {
     return active_;
   }
@@ -618,9 +625,10 @@ bool PreviewTileOverrideProvider::rebuild(
   cached_map_revision_ = map_revision;
   cached_tile_count_ = tiles.size();
   cached_translucent_mode_ = translucent_mode;
+  cached_wysiwyg_zoom_ok_ = wysiwyg_zoom_ok;
 
   size_t payload_tile_count = 0u;
-  if (!passesHybridCaps(tiles, anchor, payload_tile_count)) {
+  if (!passesHybridCaps(tiles, anchor, zoom, payload_tile_count)) {
     return failInactive();
   }
   buildVirtualEntries(map, client_data, tiles, anchor, payload_tile_count);

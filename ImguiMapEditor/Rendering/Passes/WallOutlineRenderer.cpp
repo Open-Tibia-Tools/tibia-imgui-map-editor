@@ -1,6 +1,7 @@
 #include "Rendering/Passes/WallOutlineRenderer.h"
 
 #include "Core/Config.h"
+#include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
@@ -200,11 +201,10 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
 }
 
 void WallOutlineRenderer::prepare(SDL_GPUCopyPass *copy_pass,
-                                  GpuStagingRing &staging,
                                   const RenderContext &context) {
   visible_this_frame_ = false;
-  if (!initialized_ || !context.view_settings ||
-      !context.view_settings->show_wall_outline) {
+  if (!initialized_ || context.staging_ring == nullptr ||
+      !context.view_settings || !context.view_settings->show_wall_outline) {
     return;
   }
 
@@ -243,13 +243,14 @@ void WallOutlineRenderer::prepare(SDL_GPUCopyPass *copy_pass,
         vertex_count_ = 0;
         return;
       }
-      const GpuStagingRing::Allocation alloc = staging.allocate(byte_size, 16u);
+      const GpuStagingRing::Allocation alloc =
+          context.staging_ring->allocate(byte_size, 16u);
       if (!alloc.isValid()) {
         vertex_count_ = 0;
         return;
       }
       std::memcpy(alloc.cpu_ptr, quad_vertices_.data(), byte_size);
-      staging.unmapAll();
+      context.staging_ring->unmapAll();
 
       const SDL_GPUTransferBufferLocation src{
           .transfer_buffer = alloc.transfer_buffer,
@@ -278,7 +279,7 @@ void WallOutlineRenderer::prepare(SDL_GPUCopyPass *copy_pass,
 void WallOutlineRenderer::record(SDL_GPUCommandBuffer *cmd,
                                  SDL_GPURenderPass *render_pass,
                                  SDL_GPUTextureFormat target_format,
-                                 const glm::mat4 &mvp) const {
+                                 const RenderContext &context) {
   if (!initialized_ || cmd == nullptr || render_pass == nullptr ||
       target_format == SDL_GPU_TEXTUREFORMAT_INVALID || !visible_this_frame_ ||
       vertex_count_ == 0u || !quad_vbo_.isValid()) {
@@ -292,7 +293,8 @@ void WallOutlineRenderer::record(SDL_GPUCommandBuffer *cmd,
   }
 
   SDL_BindGPUGraphicsPipeline(render_pass, pso);
-  SDL_PushGPUVertexUniformData(cmd, 0u, &mvp, sizeof(mvp));
+  SDL_PushGPUVertexUniformData(cmd, 0u, &context.mvp_matrix,
+                               sizeof(context.mvp_matrix));
 
   const SDL_GPUBufferBinding vb_binding{
       .buffer = quad_vbo_.get(),
@@ -300,13 +302,9 @@ void WallOutlineRenderer::record(SDL_GPUCommandBuffer *cmd,
   };
   SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
   SDL_DrawGPUPrimitives(render_pass, vertex_count_, 1u, 0u, 0u);
-}
-
-void WallOutlineRenderer::record(SDL_GPURenderPass *render_pass,
-                                 SDL_GPUTextureFormat target_format,
-                                 const glm::mat4 &mvp,
-                                 SDL_GPUCommandBuffer *cmd) const {
-  record(cmd, render_pass, target_format, mvp);
+  if (context.sprite_batch != nullptr) {
+    context.sprite_batch->recordDrawStats(1u, 0u);
+  }
 }
 
 } // namespace MapEditor::Rendering

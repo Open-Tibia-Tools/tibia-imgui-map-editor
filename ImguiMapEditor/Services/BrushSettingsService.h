@@ -19,6 +19,15 @@ enum class BrushShape {
   Circle,
 };
 
+struct BrushRowSpan {
+  int dy = 0;
+  int min_dx = 0;
+  int max_dx = 0;
+
+  [[nodiscard]] constexpr bool
+  operator==(const BrushRowSpan &) const noexcept = default;
+};
+
 struct BrushFootprint {
   BrushShape shape = BrushShape::Square;
   int size_x = 1;
@@ -54,7 +63,7 @@ public:
   using OnSettingsChangedCallback = std::function<void()>;
   using ListenerId = uint64_t;
 
-  BrushSettingsService() = default;
+  BrushSettingsService();
   ~BrushSettingsService() = default;
   BrushSettingsService(const BrushSettingsService &) = delete;
   BrushSettingsService &operator=(const BrushSettingsService &) = delete;
@@ -92,9 +101,10 @@ public:
   [[nodiscard]] int getEffectiveAxisSpanY() const noexcept;
   [[nodiscard]] BrushFootprint getBrushFootprint(bool forceSquare = false) const;
   [[nodiscard]] BrushFootprint getSquareBrushFootprint() const;
-  [[nodiscard]] std::vector<std::pair<int, int>>
-  getBrushOffsets(bool forceSquare = false) const;
-  [[nodiscard]] std::vector<std::pair<int, int>> getSquareBrushOffsets() const;
+  [[nodiscard]] std::span<const BrushRowSpan>
+  getCachedRowSpans(bool forceSquare = false) const noexcept;
+  [[nodiscard]] std::span<const std::pair<int, int>>
+  getCachedOffsets(bool forceSquare = false) const noexcept;
   [[nodiscard]] std::vector<Domain::Position>
   getBrushPositions(const Domain::Position &center,
                     bool forceSquare = false) const;
@@ -278,12 +288,23 @@ private:
   mutable uint64_t revision_ = 1;
   mutable bool experimental_dirty_check_ = false;
 
+  // Cached shape row-spans & offsets rebuilt only when (shape, size, exact) change.
+  BrushShape cached_shape_ = BrushShape::Square;
+  int cached_size_x_ = -1;
+  int cached_size_y_ = -1;
+  bool cached_exact_ = true;
+  std::vector<BrushRowSpan> cached_row_spans_;
+  std::vector<BrushRowSpan> cached_square_row_spans_;
+  std::vector<std::pair<int, int>> cached_offsets_;
+  std::vector<std::pair<int, int>> cached_square_offsets_;
+
   std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
   ListenerId next_listener_id_ = 1;
 
   [[nodiscard]] int normalizeAxisValue(int value) const;
   [[nodiscard]] int nextLegacySize() const;
   [[nodiscard]] int previousLegacySize() const;
+  void rebuildShapeCacheIfNeeded();
   void syncExperimentalRevision() const noexcept;
   void notifyChanged();
 };

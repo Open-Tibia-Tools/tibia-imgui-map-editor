@@ -116,8 +116,7 @@ HighlightOverlayVisuals resolveHighlightVisuals(
 HighlightOverlayVisuals resolveHighlightVisuals(
     const Core::HighlightSettings *settings, Core::HighlightContext ctx,
     float zoom, bool is_xray, float elapsed_override_sec) noexcept {
-  const double now_sec = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
-  return resolveHighlightVisuals(settings, ctx, zoom, now_sec, is_xray,
+  return resolveHighlightVisuals(settings, ctx, zoom, ImGui::GetTime(), is_xray,
                                  elapsed_override_sec);
 }
 

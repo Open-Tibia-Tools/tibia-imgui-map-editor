@@ -74,12 +74,6 @@ public:
   [[nodiscard]] bool hadMissingSpritesOnLastGameRender() const noexcept {
     return last_had_missing_sprites_;
   }
-  [[nodiscard]] uint64_t getGameRenderCount() const noexcept {
-    return game_render_count_;
-  }
-  [[nodiscard]] uint64_t getMinimapRenderCount() const noexcept {
-    return minimap_render_count_;
-  }
 
 private:
   struct GameCacheKey {
@@ -136,12 +130,10 @@ private:
   Core::TeleportPreviewTexture cached_game_tex_{};
   bool game_cache_valid_ = false;
   bool last_had_missing_sprites_ = false;
-  uint64_t game_render_count_ = 0;
 
   MinimapCacheKey last_minimap_key_{};
   Core::TeleportPreviewTexture cached_minimap_tex_{};
   bool minimap_cache_valid_ = false;
-  uint64_t minimap_render_count_ = 0;
 };
 
 } // namespace Rendering

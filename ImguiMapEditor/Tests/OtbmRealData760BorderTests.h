@@ -30,6 +30,7 @@
 #include "IO/Otbm/OtbmWriter.h"
 #include "OtbmTilePlacementHelpers.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -274,8 +275,9 @@ inline void testRealData760GroundBordersOptionA(const std::filesystem::path &dir
                          const Autoborder::PlacementIntent &intent) {
     hist.beginOperation("Test border op", Domain::History::ActionType::Draw,
                         nullptr);
-    const auto res =
-        Autoborder::applyPlannedIntentWithHistory(engine, targetMap, hist, intent);
+    Autoborder::AutoborderScratch scratch;
+    const auto res = Autoborder::applyPlannedIntentWithHistory(
+        engine, targetMap, hist, intent, scratch);
     if (res == Autoborder::PlannedMutationResult::Applied) {
       hist.endOperation(&targetMap, nullptr);
     } else {

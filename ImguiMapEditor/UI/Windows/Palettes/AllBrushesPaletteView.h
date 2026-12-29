@@ -37,9 +37,17 @@ public:
   bool jumpToBrush(const HardcodedPaletteContext &ctx,
                    const Brushes::IBrush *brush) override;
 
-private:
-  friend struct AllBrushesPaletteViewTestAccess;
+  [[nodiscard]] bool isUnassignedOnly() const noexcept {
+    return unassignedOnly_;
+  }
+  void setUnassignedOnly(bool unassignedOnly) noexcept {
+    unassignedOnly_ = unassignedOnly;
+  }
+  [[nodiscard]] Brushes::BrushType getSelectedType() const noexcept {
+    return selectedType_;
+  }
 
+private:
   void syncGridWidgetContext(const HardcodedPaletteContext &ctx);
   void rebuildIfNeeded(const HardcodedPaletteContext &ctx);
   void selectBucket(size_t index);

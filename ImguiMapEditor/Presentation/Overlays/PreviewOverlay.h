@@ -2,19 +2,18 @@
 
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/PreviewFrameCache.h"
-#include "Presentation/Overlays/PreviewModernPerimeterCache.h"
 #include "Presentation/Overlays/PreviewOverlayAtlasRenderer.h"
 #include "Presentation/Overlays/PreviewOverlaySilhouetteRenderer.h"
 #include "Presentation/Overlays/PreviewOverlayTileRenderer.h"
 #include "Presentation/Overlays/PreviewOverlayTypes.h"
+#include "Presentation/Overlays/PreviewTileMaskRenderer.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
-#include "Rendering/Tile/SpriteGeometry.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewTypes.h"
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <optional>
@@ -42,6 +41,7 @@ class GpuFrameContext;
 class GpuPipelineCache;
 class GpuStagingRing;
 class SilhouetteOverlayRenderer;
+class TileMaskOverlayRenderer;
 }
 
 namespace MapEditor::Presentation {
@@ -72,25 +72,23 @@ struct PreviewRenderRequest {
   const Services::Preview::PreviewTileOverrideProvider *previewTileOverrides =
       nullptr;
   const Domain::ITileOverrideProvider *effectiveTileOverrides = nullptr;
-  const Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker =
-      nullptr;
+  Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker = nullptr;
   const Services::ViewSettings *viewSettings = nullptr;
   uint64_t mapMutationEpoch = 0;
   Rendering::GpuFrameContext *gpuFrameContext = nullptr;
+  Core::PreviewDetailTier detailTier = Core::PreviewDetailTier::FullWysiwyg;
+  std::optional<Services::Preview::PreviewFootprintMaskView> footprintMask;
 };
 
 /**
- * Unified ImGui preview renderer facade for all preview types.
- *
- * Coordinates cached frame geometry in PreviewFrameCache and delegates GPU
- * atlas-instanced rendering to PreviewOverlayAtlasRenderer and CPU/ImDrawList
- * rendering to PreviewOverlayTileRenderer.
+ * Unified preview renderer facade coordinating:
+ * - PreviewTileMaskRenderer (GPU bitmask LOD, zone/erase/outline masks, active-stroke LOD)
+ * - PreviewOverlayAtlasRenderer / PreviewOverlayTileRenderer (sprites, erase mask, special overlays)
+ * - PreviewOverlaySilhouetteRenderer (Modern pixel silhouettes for WYSIWYG/active-stroke/atlas)
  */
 class PreviewOverlay {
 public:
   PreviewOverlay() = default;
-
-  void setShaderDirectory(std::filesystem::path shader_directory);
 
   [[nodiscard]] bool initializeGpu(
       Rendering::GpuDevice &device, Rendering::GpuPipelineCache &pipelines,
@@ -99,6 +97,8 @@ public:
 
   void setSilhouettePipeline(Rendering::SilhouetteOverlayRenderer *pipeline,
                              SilhouetteSubmissionQueue *queue) noexcept;
+  void setTileMaskPipeline(Rendering::TileMaskOverlayRenderer *pipeline,
+                           TileMaskSubmissionQueue *queue) noexcept;
 
   void clearCache() noexcept;
 
@@ -118,9 +118,6 @@ public:
     floor_visibility_mode_ = mode;
   }
 
-  /**
-   * Render all preview tiles.
-   */
   void render(const PreviewRenderRequest &req);
 
 private:
@@ -139,42 +136,33 @@ private:
       const Domain::ChunkedMap *map);
   void rebuildSpecialOverlays(
       const std::vector<Services::Preview::PreviewTileData> &tiles);
-  void rebuildPass2Caches(
-      const std::vector<Services::Preview::PreviewTileData> &tiles,
-      bool drawOutlineBorder);
-  void ensureCpuResolvedParts(const PreviewRenderRequest &req, int viewFloor,
-                              bool cacheHit);
   [[nodiscard]] SpritePassOutput
   renderSpritePass(const PreviewRenderRequest &req, int viewFloor,
                    float tileSizePx, ImU32 tintColor, bool isModern,
-                   bool cacheHit);
+                   bool needResolvedParts, bool cacheHit);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderWysiwygSilhouettePass(const PreviewRenderRequest &req, int viewFloor);
   void renderActiveStrokePass(const PreviewRenderRequest &req, int viewFloor,
-                              float tileSizePx, ImU32 tintColor);
+                              ImU32 tintColor);
+  void renderFootprintMaskOverlay(const PreviewRenderRequest &req,
+                                  int viewFloor, ImU32 tintColor,
+                                  bool showAllFloors,
+                                  Core::FloorVisibilityMode visMode,
+                                  bool isPasteOrDrag, bool suppressWash,
+                                  bool subtleEraseCursor);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderSilhouettePass(const PreviewRenderRequest &req, int viewFloor,
                        bool isModern, bool skipSpritesForLod,
                        const SpritePassOutput &spriteOut);
-  void renderZoneAndPerimeterPass(
-      const PreviewRenderRequest &req, int viewFloor, float tileSizePx,
-      ImU32 tintColor, bool isModern, bool drawOutlineBorder,
-      bool skipSpritesForLod,
-      const PreviewSilhouetteRenderOutcome &silOutcome);
+  void renderSpecialOverlaysPass(const PreviewRenderRequest &req, int viewFloor,
+                                 float tileSizePx, bool silhouettePrimaryActive,
+                                 bool renderTileZoneWash = false);
 
   PreviewOverlayAtlasRenderer atlas_renderer_;
   PreviewOverlayTileRenderer tile_renderer_;
   PreviewOverlaySilhouetteRenderer silhouette_renderer_;
+  PreviewTileMaskRenderer tile_mask_renderer_;
   PreviewFrameCache frame_cache_;
-  PreviewModernPerimeterCache modern_perimeter_cache_{};
-
-  PreviewResolvedPartsSnapshot cpu_resolved_parts_;
-  std::vector<const Domain::ItemType *> cpu_type_scratch_;
-  std::vector<Rendering::SpritePartRect> cpu_part_scratch_;
-  uint64_t cpu_parts_revision_ = 0;
-  bool cpu_parts_valid_ = false;
-  int64_t cpu_parts_item_anim_bucket_ = -1;
-  int64_t cpu_parts_creature_anim_bucket_ = -1;
 
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   bool frame_cache_wysiwyg_only_ = false;

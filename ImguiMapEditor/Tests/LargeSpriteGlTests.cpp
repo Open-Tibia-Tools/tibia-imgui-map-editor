@@ -106,8 +106,7 @@ private:
 
 void testShadersAndBatchPipeline(TestSupport::GpuTestContext &ctx,
                                  Rendering::GpuPipelineCache &pipelines,
-                                 Rendering::GpuStagingRing &staging,
-                                 const fs::path &shader_dir) {
+                                 Rendering::GpuStagingRing &staging) {
   require(pipelines.getOrCreate(Rendering::PipelineId::TileBatchPreserveDest,
                                 Rendering::GpuRenderTarget::FORMAT) != nullptr,
           "tile_batch pipeline creation failed");
@@ -115,7 +114,7 @@ void testShadersAndBatchPipeline(TestSupport::GpuTestContext &ctx,
                                 Rendering::GpuRenderTarget::FORMAT) != nullptr,
           "sprite_batch pipeline creation failed");
 
-  Rendering::SpriteBatch batch(shader_dir);
+  Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),
           "SpriteBatch::initialize failed");
   batch.shutdown();
@@ -123,8 +122,7 @@ void testShadersAndBatchPipeline(TestSupport::GpuTestContext &ctx,
 
 void testStagerAtlasUnInsetUvsAndRender(TestSupport::GpuTestContext &ctx,
                                         Rendering::GpuPipelineCache &pipelines,
-                                        Rendering::GpuStagingRing &staging,
-                                        const fs::path &shader_dir) {
+                                        Rendering::GpuStagingRing &staging) {
   Rendering::AtlasManager atlas;
   require(atlas.initialize(ctx.device()), "AtlasManager::initialize failed");
 
@@ -217,7 +215,7 @@ void testStagerAtlasUnInsetUvsAndRender(TestSupport::GpuTestContext &ctx,
   }
   lut.flushDirty(ctx.device());
 
-  Rendering::SpriteBatch batch(shader_dir);
+  Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),
           "SpriteBatch::initialize failed");
 
@@ -266,6 +264,9 @@ void testStagerAtlasUnInsetUvsAndRender(TestSupport::GpuTestContext &ctx,
   tiles[1].sprite_id = 13;
 
   {
+    Rendering::MultiDrawIndirectRenderer mdi;
+    require(mdi.initialize(ctx.device()),
+            "MultiDrawIndirectRenderer::initialize failed");
     staging.reset();
     require(staging.mapBatch(true), "mapBatch cached failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
@@ -273,6 +274,9 @@ void testStagerAtlasUnInsetUvsAndRender(TestSupport::GpuTestContext &ctx,
     require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
     require(chunk_cache.uploadTiles(cached, tiles, cp, &staging),
             "ChunkSpriteCache::uploadTiles failed");
+    mdi.addDrawRange(cached->base_instance, cached->instance_count);
+    require(mdi.prepareIndirectDraws(cp, &staging),
+            "prepareIndirectDraws failed");
     SDL_EndGPUCopyPass(cp);
     staging.unmapAll();
 
@@ -282,9 +286,8 @@ void testStagerAtlasUnInsetUvsAndRender(TestSupport::GpuTestContext &ctx,
     require(rp != nullptr, "SDL_BeginGPURenderPass failed");
     batch.beginTiles(proj);
     batch.recordTileSetup(cmd, rp, atlas, lut, rt_cached.format());
-    Rendering::MultiDrawIndirectRenderer mdi;
-    mdi.addDrawRange(cached->base_instance, cached->instance_count);
-    mdi.drawQueued(rp, chunk_cache.getSlabBuffer(cached->slab_index));
+    mdi.drawIndirect(rp, chunk_cache.getSlabBuffer(cached->slab_index), 0u,
+                     static_cast<uint32_t>(mdi.getCommandCount()));
     SDL_EndGPURenderPass(rp);
     ctx.submitAndWait(cmd);
   }
@@ -379,8 +382,10 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
           "OverlaySpriteCache 64x64 dimensions mismatch");
 
   std::vector<uint8_t> ov2_rgba;
+  auto *ov2_tex = reinterpret_cast<SDL_GPUTexture *>(
+      static_cast<uintptr_t>(ov2.textureHandle().raw));
   require(Rendering::GpuReadback::downloadTextureRgba(
-              ctx.device(), ov2.gpuHandle(), 64u, 32u, ov2_rgba),
+              ctx.device(), ov2_tex, 64u, 32u, ov2_rgba),
           "GpuReadback failed on OverlaySpriteCache 64x32 texture");
   require(ov2_rgba[0] == 0u && ov2_rgba[1] == 255u && ov2_rgba[2] == 0u &&
               ov2_rgba[3] == 255u,
@@ -503,8 +508,8 @@ int main() {
     require(staging.initialize(ctx.device().handle()),
             "GpuStagingRing::initialize failed");
 
-    testShadersAndBatchPipeline(ctx, pipelines, staging, shader_dir);
-    testStagerAtlasUnInsetUvsAndRender(ctx, pipelines, staging, shader_dir);
+    testShadersAndBatchPipeline(ctx, pipelines, staging);
+    testStagerAtlasUnInsetUvsAndRender(ctx, pipelines, staging);
     testCompositorsAndOverlayCache(ctx);
     testConditionalTesty1525Gpu(ctx);
 

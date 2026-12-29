@@ -9,6 +9,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/History/TileSnapshot.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/TileDiff.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
@@ -116,7 +117,9 @@ void requireWallDragPlanIncludesNeighborResolve(
   dragIntent.positions.assign(strokePositions.begin(), strokePositions.end());
   dragIntent.context.isDragging = true;
 
-  auto dragDiffs = engine.plan(map, dragIntent);
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
+  MapEditor::Services::Autoborder::TileDiffList dragDiffs;
+  engine.planInto(map, dragIntent, scratch, dragDiffs, false);
   require(!dragDiffs.empty(),
           std::string(label).append(" active drag produced no diffs"));
 
@@ -153,7 +156,9 @@ void requireBatchedVsSequentialPlanParity(
   batchedIntent.positions.assign(positions.begin(), positions.end());
   require(engine.canPlan(batchedIntent),
           std::string(label).append(" batched plan not available"));
-  auto batchedDiffs = engine.plan(*before, batchedIntent);
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
+  MapEditor::Services::Autoborder::TileDiffList batchedDiffs;
+  engine.planInto(*before, batchedIntent, scratch, batchedDiffs, false);
   require(!batchedDiffs.empty(),
           std::string(label).append(" batched plan produced no diffs"));
   auto batchedResult = before->clone();
@@ -163,7 +168,8 @@ void requireBatchedVsSequentialPlanParity(
   for (const auto &pos : positions) {
     auto singleIntent = makeIntent(brush, registry, settings, pos,
                                    MapEditor::Services::Autoborder::PlacementMode::Draw);
-    auto singleDiffs = engine.plan(*sequentialResult, singleIntent);
+    MapEditor::Services::Autoborder::TileDiffList singleDiffs;
+    engine.planInto(*sequentialResult, singleIntent, scratch, singleDiffs, false);
     require(!singleDiffs.empty(),
             std::string(label).append(" single plan produced no diffs"));
     MapEditor::Services::Autoborder::applyTileDiffs(*sequentialResult,
@@ -396,7 +402,9 @@ int main() {
       planIntent.context.brushSettings = &rngSettings;
       planIntent.context.ownerBrushId = rngRegistry.getBrushId(multiPtr);
       planIntent.positions.push_back({10, 10, 7});
-      const auto planDiffs = engine.plan(rngMap, planIntent);
+      MapEditor::Services::Autoborder::AutoborderScratch scratch;
+      MapEditor::Services::Autoborder::TileDiffList planDiffs;
+      engine.planInto(rngMap, planIntent, scratch, planDiffs, false);
       require(!planDiffs.empty(), "pure RNG plan returned empty diff");
       require(rngRegistry.getRng() == rngSnapshot,
               "AutoborderEngine::plan() mutated registry.getRng() state");

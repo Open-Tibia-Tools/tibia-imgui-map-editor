@@ -9,7 +9,6 @@
  */
 
 #include "Controllers/ReplaceController.h"
-#include "Core/INotificationSink.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Tests/ReplaceTestFixtures.h"
@@ -27,7 +26,6 @@ namespace Detail {
 
 using ReplaceFixtures::FakeSession;
 using ReplaceFixtures::makeClientItemDef;
-using ReplaceFixtures::RecordingNotificationSink;
 using ReplaceFixtures::requireCheck;
 using ReplaceFixtures::setControllerRules;
 
@@ -53,7 +51,6 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
 
   FakeSession otb_session(64, 64);
   FakeSession proto_session(64, 64);
-  RecordingNotificationSink sink;
 
   Controllers::ReplaceController ctrl(
       [&](Controllers::SessionID id) -> Controllers::ReplaceSessionBinding {
@@ -65,7 +62,7 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
         }
         return {};
       },
-      &sink, rules_path, tmp.path / "cache", false);
+      rules_path, tmp.path / "cache", false);
 
   // 1. Open without selection (selection_only = false) -> Viewport scope
   ctrl.open(2u, /*selection_only=*/false);
@@ -92,15 +89,13 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
                "OtbPack persisted refs mismatch");
 
   // 3. Protobuf (no-OTB) loads OtbPack -> resolves CID 1783 -> 1783, CID 11498 -> 11498
-  sink.clear();
   requireCheck(ctrl.loadRuleSet(2u, "OtbPack"), "loadRuleSet OtbPack in proto failed");
   const auto &proto_rules = ctrl.findSessionState(2u)->rule_model.getRules();
   requireCheck(proto_rules.size() == 1u &&
                    proto_rules[0].sources == std::vector<uint16_t>{1783u} &&
                    proto_rules[0].targets ==
-                       std::vector<Domain::Replace::ReplacementTarget>{{11498u, 100}} &&
-                   sink.toasts.empty(),
-               "OTB -> Protobuf load must resolve active IDs cleanly with no warning");
+                       std::vector<Domain::Replace::ReplacementTarget>{{11498u, 100}},
+               "OTB -> Protobuf load must resolve active IDs cleanly");
 
   // 4. Protobuf saves ProtoPack -> server_id omitted; sibling OtbPack untouched!
   requireCheck(ctrl.saveRuleSetAs(2u, "ProtoPack").ok,
@@ -133,7 +128,7 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
                    std::vector<uint16_t>{1297u},
                "Reloading OtbPack under OTB must preserve disambiguated SID 1297");
 
-  // 7. Unresolved item triggers warning toast and skips missing item cleanly
+  // 7. Unresolved item skips missing item cleanly
   setControllerRules(ctrl, 1u,
                      {Domain::Replace::RuleGroup{
                          .sources = {1296u},
@@ -141,17 +136,14 @@ inline void testCrossClientPersistenceDisambiguationAndSiblings() {
                      }});
   requireCheck(ctrl.saveRuleSetAs(1u, "PartialPack").ok,
                "saveRuleSetAs PartialPack failed");
-  sink.clear();
   requireCheck(ctrl.loadRuleSet(2u, "PartialPack"),
                "loadRuleSet PartialPack in proto failed");
   const auto &partial = ctrl.findSessionState(2u)->rule_model.getRules();
   requireCheck(partial.size() == 1u &&
                    partial[0].sources == std::vector<uint16_t>{1783u} &&
                    partial[0].targets ==
-                       std::vector<Domain::Replace::ReplacementTarget>{{11498u, 60}} &&
-                   sink.has(Core::NotificationLevel::Warning,
-                            "Loaded 'PartialPack' (skipped 1 item(s) not found in current client)."),
-               "Unresolved item must skip cleanly with warning toast");
+                       std::vector<Domain::Replace::ReplacementTarget>{{11498u, 60}},
+               "Unresolved item must skip cleanly");
 
   std::cout << "[PASS] Cross-client client_id persistence, disambiguation, siblings & open(sid, false)\n";
 }
@@ -181,29 +173,24 @@ inline void testLegacyV1TomlLoadedThroughController() {
   proto_store.setItems({makeClientItemDef(1783, 1783), makeClientItemDef(11498, 11498)});
 
   FakeSession otb_s(64, 64), proto_s(64, 64);
-  RecordingNotificationSink sink;
   Controllers::ReplaceController ctrl(
       [&](Controllers::SessionID id) -> Controllers::ReplaceSessionBinding {
         return id == 1u ? otb_s.bind(&otb_store, nullptr, nullptr, true)
                         : proto_s.bind(&proto_store, nullptr, nullptr, false);
       },
-      &sink, rules_path, tmp.path / "cache", false);
+      rules_path, tmp.path / "cache", false);
 
   requireCheck(ctrl.loadRuleSet(1u, "OldV1"), "OTB load of legacy v1 failed");
   const auto &r_otb = ctrl.findSessionState(1u)->rule_model.getRules();
   requireCheck(r_otb.size() == 1u &&
                    r_otb[0].sources == std::vector<uint16_t>{1296u} &&
                    r_otb[0].targets ==
-                       std::vector<Domain::Replace::ReplacementTarget>{{12454u, 100}} &&
-                   sink.toasts.empty(),
+                       std::vector<Domain::Replace::ReplacementTarget>{{12454u, 100}},
                "OTB must load legacy v1 server_id rule cleanly");
 
-  sink.clear();
   requireCheck(ctrl.loadRuleSet(2u, "OldV1"), "Proto load of legacy v1 failed");
-  requireCheck(ctrl.findSessionState(2u)->rule_model.getRules().empty() &&
-                   sink.has(Core::NotificationLevel::Warning,
-                            "skipped 2 item(s) not found in current client"),
-               "Proto must skip unresolved legacy v1 SIDs and warn cleanly");
+  requireCheck(ctrl.findSessionState(2u)->rule_model.getRules().empty(),
+               "Proto must skip unresolved legacy v1 SIDs cleanly");
 
   std::cout << "[PASS] Legacy v1 TOML backward compatibility through ReplaceController\n";
 }

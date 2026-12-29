@@ -36,7 +36,6 @@ void GpuStagingRing::shutdown() noexcept {
   unmapAll();
   chunks_.clear();
   device_ = nullptr;
-  batch_mapped_ = false;
   batch_cycle_ = true;
 }
 
@@ -95,7 +94,6 @@ bool GpuStagingRing::mapBatch(bool cycle) {
   }
 
   batch_cycle_ = cycle;
-  batch_mapped_ = true;
   if (chunks_.empty()) {
     return appendChunk(chunk_size_bytes_, false, false);
   }
@@ -118,7 +116,6 @@ void GpuStagingRing::unmapAll() noexcept {
       chunk.mapped_ptr = nullptr;
     }
   }
-  batch_mapped_ = false;
 }
 
 void GpuStagingRing::reset() noexcept {
@@ -149,7 +146,6 @@ GpuStagingRing::Allocation GpuStagingRing::allocate(uint32_t size,
     if (!appendChunk(std::max(chunk_size_bytes_, size), true, false)) {
       return {};
     }
-    batch_mapped_ = true;
   }
 
   const uint32_t effective_align = std::max(1u, alignment);
@@ -178,22 +174,6 @@ GpuStagingRing::Allocation GpuStagingRing::allocate(uint32_t size,
       .offset = 0u,
       .cpu_ptr = new_chunk.mapped_ptr,
   };
-}
-
-uint64_t GpuStagingRing::totalCapacity() const noexcept {
-  uint64_t total = 0;
-  for (const Chunk &chunk : chunks_) {
-    total += chunk.capacity;
-  }
-  return total;
-}
-
-uint64_t GpuStagingRing::totalUsed() const noexcept {
-  uint64_t total = 0;
-  for (const Chunk &chunk : chunks_) {
-    total += chunk.used;
-  }
-  return total;
 }
 
 } // namespace MapEditor::Rendering

@@ -503,20 +503,6 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
   return out;
 }
 
-DetailedAssetDetection ClientAssetDetector::detectDetailed(
-    const std::filesystem::path &client_path, const std::string &metadata_file,
-    const std::string &sprites_file, const std::map<uint32_t, Domain::ClientVersion> *versions,
-    const std::filesystem::path &bundled_data_root) {
-  auto hints = (versions && !versions->empty()) ? buildHintSnapshot(*versions, {}) : std::vector<ClientVersionHint>{};
-  return detectDetailed(client_path, metadata_file, sprites_file, hints, bundled_data_root);
-}
-
-Domain::ClientAssetDetectionResult ClientAssetDetector::detect(
-    const std::filesystem::path &client_path, const std::string &metadata_file,
-    const std::string &sprites_file, const std::map<uint32_t, Domain::ClientVersion> *versions) {
-  return detectDetailed(client_path, metadata_file, sprites_file, versions).base;
-}
-
 uint32_t ClientAssetDetector::detectVersion(const std::filesystem::path &folder,
                                             const std::map<uint32_t, Domain::ClientVersion> &versions) {
   return ClientSignatureDetector::detectFromFolder(folder, versions);

@@ -554,8 +554,9 @@ bool MinimapRenderer::renderIntoTarget(SDL_GPUCommandBuffer *cmd,
   const int phys_w = std::max(1, static_cast<int>(std::lround(static_cast<double>(view_width) * fb_scale_x_)));
   const int phys_h = std::max(1, static_cast<int>(std::lround(static_cast<double>(view_height) * fb_scale_y_)));
 
+  target.setDevice(device_->handle());
   target.setClearColorHint(0.0f, 0.0f, 0.0f, 1.0f);
-  if (!target.resize(device_->handle(), phys_w, phys_h, static_cast<float>(view_width), static_cast<float>(view_height))) {
+  if (!target.resize(phys_w, phys_h, static_cast<float>(view_width), static_cast<float>(view_height))) {
     return false;
   }
 

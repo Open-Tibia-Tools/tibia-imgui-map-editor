@@ -355,6 +355,13 @@ float CanaryZonePanelView::footerHeight() const noexcept {
   return h + sp + 2.0f;
 }
 
+void CanaryZonePanelView::openAddZoneModal() noexcept {
+  nameModalIsRename_ = false;
+  renameZoneId_ = 0;
+  nameBuf_[0] = '\0';
+  shouldOpenNameModal_ = true;
+}
+
 void CanaryZonePanelView::renderFooter(const ZonePanelContext &ctx,
                                        uint16_t &activeZoneId) {
   auto *store = ctx.map ? ctx.map->getCanaryZoneStore() : nullptr;
@@ -369,10 +376,7 @@ void CanaryZonePanelView::renderFooter(const ZonePanelContext &ctx,
 
   ImGui::BeginDisabled(store == nullptr);
   if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Add", ImVec2(btnW, 0))) {
-    nameModalIsRename_ = false;
-    renameZoneId_ = 0;
-    nameBuf_[0] = '\0';
-    shouldOpenNameModal_ = true;
+    openAddZoneModal();
   }
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {

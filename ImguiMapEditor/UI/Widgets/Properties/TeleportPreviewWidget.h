@@ -30,7 +30,7 @@ enum class TeleportPreviewTab : uint8_t {
 
 /**
  * Per-window UI tab & zoom state for TeleportPreviewWidget's Game/Minimap tabs.
- * All GPU FBO caching lives in Rendering::TeleportPreviewRenderer.
+ * All GPU render-target caching lives in Rendering::TeleportPreviewRenderer.
  */
 struct TeleportPreviewState {
   static constexpr int kDefaultMinimapZoomIndex = 1; // zoom_step 12 (120x88)

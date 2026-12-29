@@ -34,9 +34,6 @@ public:
   [[nodiscard]] Core::TextureHandle textureHandle() const noexcept {
     return Core::TextureHandle::fromPtr(gpu_texture_.handle());
   }
-  [[nodiscard]] SDL_GPUTexture *gpuHandle() const noexcept {
-    return gpu_texture_.handle();
-  }
   [[nodiscard]] uint64_t id() const noexcept {
     return static_cast<uint64_t>(
         reinterpret_cast<uintptr_t>(gpu_texture_.handle()));

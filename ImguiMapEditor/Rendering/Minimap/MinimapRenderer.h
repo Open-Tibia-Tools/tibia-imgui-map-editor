@@ -79,12 +79,6 @@ public:
   void setDataSource(IMinimapDataSource *source);
   IMinimapDataSource *getDataSource() const noexcept { return data_source_; }
   void setFramebufferScale(float sx, float sy) noexcept;
-  [[nodiscard]] float getFramebufferScaleX() const noexcept {
-    return fb_scale_x_;
-  }
-  [[nodiscard]] float getFramebufferScaleY() const noexcept {
-    return fb_scale_y_;
-  }
 
   void setViewCenter(double x, double y);
   void panByPixels(double dx, double dy);
@@ -143,7 +137,6 @@ public:
   }
   [[nodiscard]] std::string getZoomLabel() const;
   [[nodiscard]] std::string getZoomRatioString() const;
-  [[nodiscard]] std::string getZoomString() const { return getZoomRatioString(); }
   [[nodiscard]] VisibleWorldRect getVisibleWorldRect() const noexcept;
 
   void screenToWorld(double sx, double sy, int32_t &world_x,

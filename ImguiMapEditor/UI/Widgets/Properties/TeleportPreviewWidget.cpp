@@ -138,7 +138,7 @@ void renderGameCanvas(const std::optional<Domain::Position> &dest, int cols,
       ImVec2 uv0(tex.uv0_x, tex.uv0_y);
       ImVec2 uv1(tex.uv1_x, tex.uv1_y);
       if (ctx.compact) {
-        // Exact center 5x5 tile sub-rect inside the 15x11 game FBO:
+        // Exact center 5x5 tile sub-rect inside the 15x11 game render target:
         // columns 5..9 of 15 and rows 3..7 of 11.
         uv0.x = std::lerp(tex.uv0_x, tex.uv1_x, 5.0f / 15.0f);
         uv1.x = std::lerp(tex.uv0_x, tex.uv1_x, 10.0f / 15.0f);

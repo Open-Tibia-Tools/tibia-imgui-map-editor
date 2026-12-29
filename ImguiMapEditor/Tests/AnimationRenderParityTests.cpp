@@ -144,6 +144,7 @@ std::vector<uint8_t> renderCachedAndCheckDynamic(
     Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp,
     std::vector<uint32_t> &missing, int &rendered, const std::string &label) {
   {
+    Rendering::MultiDrawIndirectRenderer mdi;
     staging.reset();
     require(staging.mapBatch(true), "renderCached: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
@@ -155,6 +156,16 @@ std::vector<uint8_t> renderCachedAndCheckDynamic(
     auto *cached = strat.renderCached(chunk, ctx_c, cp, &staging);
     require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
             "prepareSpriteIdPatches failed");
+    const bool has_draw =
+        cached && cached->instance_count > 0u &&
+        cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT;
+    if (has_draw) {
+      require(mdi.initialize(ctx.device()),
+              "MultiDrawIndirectRenderer::initialize failed");
+      mdi.addDrawRange(cached->base_instance, cached->instance_count);
+      require(mdi.prepareIndirectDraws(cp, &staging),
+              "prepareIndirectDraws failed");
+    }
     SDL_EndGPUCopyPass(cp);
     staging.unmapAll();
     state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
@@ -163,14 +174,12 @@ std::vector<uint8_t> renderCachedAndCheckDynamic(
         rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
     require(rp != nullptr, "SDL_BeginGPURenderPass failed");
-    if (cached && cached->instance_count > 0u &&
-        cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT) {
+    if (has_draw) {
       batch.beginTiles(mvp);
       batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
                             sprite_mgr.getSpriteLUT(), rt_cached.format());
-      Rendering::MultiDrawIndirectRenderer mdi;
-      mdi.addDrawRange(cached->base_instance, cached->instance_count);
-      mdi.drawQueued(rp, state.chunk_cache.getSlabBuffer(cached->slab_index));
+      mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
+                       0u, static_cast<uint32_t>(mdi.getCommandCount()));
     }
     SDL_EndGPURenderPass(rp);
     ctx.submitAndWait(cmd);

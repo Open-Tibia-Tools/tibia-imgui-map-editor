@@ -591,7 +591,6 @@ BenchExtraReport runExtended10PercentBenchmarks(
       }
     }
     Rendering::SilhouetteMaskTexture mask_tex;
-    (void)mask_tex.uploadMask(*gpu_device, 160, 160, mask_bytes.data(), 1u);
 
     std::vector<double> times;
     std::vector<int> draws;
@@ -614,6 +613,8 @@ BenchExtraReport runExtended10PercentBenchmarks(
       Rendering::GpuFrameContext frame_ctx;
       frame_ctx.beginFrame(gpu_device->handle(), cmd, staging);
       renderer.render(frame_ctx, map, state, vw, vh, ticks);
+      (void)mask_tex.uploadMask(frame_ctx, 160, 160, mask_bytes.data(), 1u);
+      (void)frame_ctx.flushPendingOverlayUploads();
       frame_ctx.endFrame();
 
       if (sil_renderer.isInitialized() && mask_tex.hasMask() &&
@@ -654,9 +655,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
     Services::SpriteManager cold_sm(client_data.getSpriteSource(), true);
     cold_sm.setGpuDevice(gpu_device);
     cold_sm.initializeAsync(Config::Performance::SPRITE_LOADER_THREADS);
-    const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
     Rendering::MapRenderer cold_renderer(&client_data, &cold_sm);
-    cold_renderer.setShaderDirectory(shader_dir);
     (void)cold_renderer.initialize(*gpu_device, *pipelines, *staging);
     Services::ViewSettings cold_vs = settings;
     cold_vs.map_lighting_enabled = false; cold_vs.show_wall_outline = false;
@@ -665,7 +664,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
     cold_renderer.setCameraPosition(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y));
     cold_renderer.setZoom(0.25f); cold_renderer.setFloor(7);
     cold_renderer.setLODMode(Rendering::LODPolicy::isLodActive(0.25f));
-    Rendering::RenderState cold_state(&client_data, shader_dir);
+    Rendering::RenderState cold_state(&client_data);
 
     std::vector<double> times;
     std::vector<int> draws;

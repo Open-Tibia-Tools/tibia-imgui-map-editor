@@ -40,12 +40,9 @@ void SpriteBatch::beginTiles(const glm::mat4 &projection,
   projection_ = projection;
   floor_offset_ = floor_offset;
   global_tint_ = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
-  placeholder_color_ = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
   alpha_mode_ = alpha_mode;
   mode_ = BatchMode::Tiles;
   in_batch_ = true;
-  tile_setup_recorded_ = false;
-  draw_call_count_ = 0;
   sprite_count_ = 0;
 }
 
@@ -56,7 +53,7 @@ void SpriteBatch::pushTileFragmentUniforms(
   }
   const TileBatchFSUniforms fs_ubo{
       .global_tint = global_tint_,
-      .placeholder_color = placeholder_color_,
+      .placeholder_color = glm::vec4(0.0f),
       .show_technical_items = overlay_uniforms_.show_technical_items ? 1 : 0,
       .show_invalid_tiles = overlay_uniforms_.show_invalid_tiles ? 1 : 0,
       .show_invalid_zones = overlay_uniforms_.show_invalid_zones ? 1 : 0,
@@ -71,13 +68,6 @@ void SpriteBatch::pushTileFragmentUniforms(
   SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
 }
 
-void SpriteBatch::recordTileSetup(SDL_GPURenderPass *render_pass,
-                                  const AtlasManager &atlas,
-                                  const SpriteAtlasLUT &lut,
-                                  SDL_GPUTextureFormat target_format) {
-  recordTileSetup(active_cmd_, render_pass, atlas, lut, target_format);
-}
-
 void SpriteBatch::recordTileSetup(SDL_GPUCommandBuffer *cmd,
                                   SDL_GPURenderPass *render_pass,
                                   const AtlasManager &atlas,
@@ -89,12 +79,9 @@ void SpriteBatch::recordTileSetup(SDL_GPUCommandBuffer *cmd,
     return;
   }
 
-  PipelineId pso_id = PipelineId::TileBatchPreserveDest;
-  if (alpha_mode_ == AlphaBlendMode::Accumulate) {
-    pso_id = PipelineId::TileBatchAccumulate;
-  } else if (alpha_mode_ == AlphaBlendMode::Opaque) {
-    pso_id = PipelineId::TileBatchOpaque;
-  }
+  const PipelineId pso_id = (alpha_mode_ == AlphaBlendMode::Accumulate)
+                                ? PipelineId::TileBatchAccumulate
+                                : PipelineId::TileBatchPreserveDest;
 
   SDL_GPUGraphicsPipeline *pso = pipelines_->getOrCreate(pso_id, target_format);
   if (pso == nullptr) {
@@ -128,9 +115,6 @@ void SpriteBatch::recordTileSetup(SDL_GPUCommandBuffer *cmd,
   const SDL_GPUBufferBinding quad_ib_binding{quad_ib_.get(), 0u};
   SDL_BindGPUIndexBuffer(render_pass, &quad_ib_binding,
                          SDL_GPU_INDEXELEMENTSIZE_16BIT);
-
-  active_cmd_ = cmd;
-  tile_setup_recorded_ = true;
 }
 
 } // namespace MapEditor::Rendering

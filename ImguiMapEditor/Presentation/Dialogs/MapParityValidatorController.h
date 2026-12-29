@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Core/INotificationSink.h"
 #include "Domain/Position.h"
 #include "Services/Map/MapParityTypes.h"
 #include "Services/Map/MapParityValidator.h"
@@ -36,8 +35,6 @@ class MapParityValidatorController {
 public:
   using SessionID = uint64_t;
   using JumpCallback = std::function<void(const Domain::Position &)>;
-  using NotifyCallback =
-      std::function<void(Core::NotificationLevel, std::string_view)>;
   using MapMutatedCallback =
       std::function<void(SessionID, std::span<const Domain::Position>, bool)>;
 
@@ -53,7 +50,6 @@ public:
 
   struct Callbacks {
     JumpCallback on_jump_to_pos;
-    NotifyCallback on_notify;
     MapMutatedCallback on_map_mutated;
   };
 
@@ -114,8 +110,6 @@ public:
 private:
   [[nodiscard]] LiveContext resolveLiveContext() const;
   const Services::ParityScanReport &rescanWith(const LiveContext &live);
-  void emitNotification(Core::NotificationLevel level,
-                        std::string_view message) const;
   void notifyFixApplied(const LiveContext &live,
                         const Services::ParityFixResult &result,
                         std::string_view success_message);

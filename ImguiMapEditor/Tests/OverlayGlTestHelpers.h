@@ -73,6 +73,23 @@ struct GpuHarness {
     ctx.submitAndWait(cmd);
   }
 
+  template <typename Fn>
+  void runSingleFrame(const MapEditor::Rendering::GpuRenderTarget &target,
+                      Fn &&fn) {
+    staging.reset();
+    requireCheck(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    MapEditor::Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging, target.texture(),
+                     static_cast<uint32_t>(target.getWidth()),
+                     static_cast<uint32_t>(target.getHeight()),
+                     target.format());
+    fn(frame, cmd);
+    frame.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+  }
+
   [[nodiscard]] std::vector<uint8_t>
   readRgba(const MapEditor::Rendering::GpuRenderTarget &target) {
     std::vector<uint8_t> out;
@@ -100,7 +117,7 @@ struct OffscreenTarget {
                   float clear_b = 0.0f, float clear_a = 1.0f)
       : device(&dev), target(dev.handle()), w(width), h(height) {
     target.setClearColorHint(clear_r, clear_g, clear_b, clear_a);
-    requireCheck(target.resize(dev.handle(), width, height),
+    requireCheck(target.resize(width, height),
                  "OffscreenTarget GpuRenderTarget::resize failed");
   }
 
@@ -111,7 +128,7 @@ struct OffscreenTarget {
              float a) {
     target.setClearColorHint(r, g, b, a);
     target.reset();
-    requireCheck(target.resize(device->handle(), w, h),
+    requireCheck(target.resize(w, h),
                  "OffscreenTarget GpuRenderTarget::resize failed on clear");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
     const SDL_GPUColorTargetInfo ct =

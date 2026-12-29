@@ -26,49 +26,6 @@
 #include <stdexcept>
 #include <string>
 
-namespace MapEditor::UI {
-
-struct PaletteModalDrainTestAccess {
-  static CanaryZonePanelView *resolveCanaryView(const ZonePaletteView &v,
-                                                const HardcodedPaletteContext &c) {
-    return dynamic_cast<CanaryZonePanelView *>(v.resolveView(c));
-  }
-  static TfsZonePanelView *resolveTfsView(const ZonePaletteView &v,
-                                          const HardcodedPaletteContext &c) {
-    return dynamic_cast<TfsZonePanelView *>(v.resolveView(c));
-  }
-  static IZonePanelView *resolveRawView(const ZonePaletteView &v,
-                                        const HardcodedPaletteContext &c) {
-    return v.resolveView(c);
-  }
-  static void openCanaryDeleteConfirm(CanaryZonePanelView &v,
-                                      const ZonePanelContext &c, uint16_t id) {
-    v.requestDeleteZone(c, id);
-  }
-  static void openTfsClearConfirm(TfsZonePanelView &v,
-                                  const ZonePanelContext &c, uint16_t id) {
-    v.requestClearZone(c, id);
-  }
-  static void openCanaryAddModal(CanaryZonePanelView &v) {
-    v.nameModalIsRename_ = false;
-    v.nameBuf_[0] = '\0';
-    v.shouldOpenNameModal_ = true;
-  }
-  static void openWaypointAddModal(WaypointPaletteView &v) {
-    v.nameModalIsRename_ = false;
-    v.nameBuf_[0] = '\0';
-    v.shouldOpenNameModal_ = true;
-  }
-  static EditTownDialog &townEditDialog(TownPaletteView &v) { return v.editDialog_; }
-  static void openTownIdWarning(EditTownDialog &d) { d.shouldOpenIdWarning_ = true; }
-  static void startTownPick(EditTownDialog &d, Brushes::BrushController *bc,
-                            Core::ICanvasModeService *mode = nullptr) {
-    d.startPickFromMap(bc, {}, mode);
-  }
-};
-
-} // namespace MapEditor::UI
-
 namespace PaletteModalDrainTestUtil {
 
 using namespace MapEditor;
@@ -149,8 +106,8 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
                                          .zonePanelRegistry = &sharedRegistry};
 
   UI::ZonePaletteView win1, win2;
-  auto *canary1 = UI::PaletteModalDrainTestAccess::resolveCanaryView(win1, canaryCtx);
-  auto *canary2 = UI::PaletteModalDrainTestAccess::resolveCanaryView(win2, canaryCtx);
+  auto *canary1 = dynamic_cast<UI::CanaryZonePanelView *>(win1.resolveView(canaryCtx));
+  auto *canary2 = dynamic_cast<UI::CanaryZonePanelView *>(win2.resolveView(canaryCtx));
   requireModal(canary1 != nullptr && canary2 != nullptr && canary1 != canary2,
                "Two ZonePaletteView windows must clone isolated CanaryZonePanelViews");
 
@@ -174,7 +131,7 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
   };
 
   UI::ZonePanelContext zCtx{.map = &canaryMap};
-  UI::PaletteModalDrainTestAccess::openCanaryDeleteConfirm(*canary1, zCtx, 7);
+  canary1->requestDeleteZone(zCtx, 7);
   bool delOpen = false, addOpen = false;
   renderBoth(canaryCtx, delOpen, addOpen);
   requireModal(delOpen, "Window #1 Delete Zone modal must open on frame 1");
@@ -190,7 +147,7 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
                  "No popup may remain stranded after Delete Zone drain");
   });
 
-  UI::PaletteModalDrainTestAccess::openCanaryAddModal(*canary1);
+  canary1->openAddZoneModal();
   renderBoth(canaryCtx, delOpen, addOpen);
   requireModal(addOpen, "Window #1 Add Zone modal must open on frame 1");
   renderBoth(canaryCtx, delOpen, addOpen);
@@ -235,7 +192,7 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
                                    .modeCoordinator = &mode};
 
   UI::TownPaletteView townView;
-  auto &editDlg = UI::PaletteModalDrainTestAccess::townEditDialog(townView);
+  auto &editDlg = townView.getEditDialog();
 
   // 1) Open EditTownDialog on Map A -> switch tab -> modal drains off ImGui stack.
   editDlg.openEdit(mapA, 1);
@@ -258,7 +215,7 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   bc.initialize(&mapA, &histA, nullptr);
   runFrame([&] { townView.renderModals(ctxA); });
   editDlg.openEdit(mapA, 1);
-  UI::PaletteModalDrainTestAccess::startTownPick(editDlg, &bc, &mode);
+  editDlg.startPickFromMap(&bc, &mode);
   requireModal(editDlg.isPicking() && bc.isCurrentBrush(bc.getTownTempleBrush()),
                "EditTownDialog pick mode must activate TownTempleBrush");
   townView.onMapSessionChanged();
@@ -276,7 +233,7 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   // 3) Stale cancel callback after reset(nullptr) blocked by pickGeneration_.
   bc.initialize(&mapA, &histA, nullptr);
   editDlg.openEdit(mapA, 1);
-  UI::PaletteModalDrainTestAccess::startTownPick(editDlg, &bc, &mode);
+  editDlg.startPickFromMap(&bc, &mode);
   editDlg.reset(nullptr);
   bc.initialize(&mapB, &histB, nullptr);
   mode.restoreMapScopedBrushState({}, &mapB);
@@ -297,26 +254,36 @@ inline void testRemainingModalsAndCustomZoneClone() {
   Domain::ChunkedMap map;
   map.createNew(64, 64, 1098, 2, 3, 57);
   map.addTown(1, "Thais", {10, 10, 7});
+  {
+    auto house = std::make_unique<Domain::House>(10);
+    house->name = "Thais Flat";
+    house->town_id = 1;
+    map.addHouse(std::move(house));
+  }
   Domain::History::HistoryManager hist;
   UI::EditTownDialog townDlg;
   townDlg.openEdit(map, 1);
-  UI::PaletteModalDrainTestAccess::openTownIdWarning(townDlg);
+  townDlg.setEditId(2);
+  runFrame([&] { (void)townDlg.render(&map, &hist, nullptr); });
+  ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+  runFrame([&] { (void)townDlg.render(&map, &hist, nullptr); });
+  ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
   runFrame([&] {
-    townDlg.render(&map, &hist, nullptr, {});
+    (void)townDlg.render(&map, &hist, nullptr);
     requireModal(ImGui::IsPopupOpen("Town ID Changed###TownIdWarnDialog"),
                  "TownIdWarnDialog must open on ImGui stack");
   });
   townDlg.reset(nullptr);
   townDlg.openEdit(map, 1);
   runFrame([&] {
-    townDlg.render(&map, &hist, nullptr, {});
+    (void)townDlg.render(&map, &hist, nullptr);
     requireModal(!ImGui::IsPopupOpen("Town ID Changed###TownIdWarnDialog") &&
                      ImGui::IsPopupOpen("Edit Town###EditTownDialog"),
                  "Immediate openEdit() after reset() must still drain ###TownIdWarnDialog");
   });
   townDlg.reset(nullptr);
   runFrame([&] {
-    townDlg.render(nullptr, nullptr, nullptr, {});
+    (void)townDlg.render(nullptr, nullptr, nullptr);
     requireModal(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
                  "EditTownDialog must drain cleanly");
   });
@@ -324,7 +291,7 @@ inline void testRemainingModalsAndCustomZoneClone() {
   // 2) WaypointPaletteView name modal open -> onMapSessionChanged -> drains ###WpNameModal.
   UI::WaypointPaletteView wpView;
   UI::HardcodedPaletteContext wpCtx{.map = &map, .history = &hist};
-  UI::PaletteModalDrainTestAccess::openWaypointAddModal(wpView);
+  wpView.openAddWaypointModal();
   runFrame([&] {
     wpView.renderModals(wpCtx);
     requireModal(ImGui::IsPopupOpen("Add Waypoint###WpNameModal"),
@@ -354,10 +321,10 @@ inline void testRemainingModalsAndCustomZoneClone() {
   UI::HardcodedPaletteContext tfsCtx{.map = &tfsMap, .zonePanelRegistry = &sharedReg};
   UI::HardcodedPaletteContext nonZoneCtx{.map = nullptr, .zonePanelRegistry = &sharedReg};
   UI::ZonePaletteView tfsWin;
-  auto *tfsView = UI::PaletteModalDrainTestAccess::resolveTfsView(tfsWin, tfsCtx);
+  auto *tfsView = dynamic_cast<UI::TfsZonePanelView *>(tfsWin.resolveView(tfsCtx));
   requireModal(tfsView != nullptr, "Expected TfsZonePanelView for TFS map");
   UI::ZonePanelContext zCtx{.map = &tfsMap};
-  UI::PaletteModalDrainTestAccess::openTfsClearConfirm(*tfsView, zCtx, 3);
+  tfsView->requestClearZone(zCtx, 3);
   runFrame([&] {
     tfsWin.renderModals(tfsCtx);
     requireModal(ImGui::IsPopupOpen("Clear TFS Zone"),
@@ -393,8 +360,8 @@ inline void testRemainingModalsAndCustomZoneClone() {
                                         .zonePanelRegistry = &customReg};
   UI::ZonePaletteView cw1, cw2;
   auto *orig = customReg.find("custom_test");
-  auto *v1 = UI::PaletteModalDrainTestAccess::resolveRawView(cw1, customCtx);
-  auto *v2 = UI::PaletteModalDrainTestAccess::resolveRawView(cw2, customCtx);
+  auto *v1 = cw1.resolveView(customCtx);
+  auto *v2 = cw2.resolveView(customCtx);
   requireModal(v1 != nullptr && v2 != nullptr && v1 != v2 &&
                    v1 != orig && v2 != orig &&
                    v1->systemId() == "custom_test" &&

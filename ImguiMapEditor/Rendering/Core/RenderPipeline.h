@@ -27,8 +27,6 @@ public:
   void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
               SDL_GPUTextureFormat target_format, const RenderContext &context);
 
-  void render(const RenderContext &context);
-
   void setLODMode(bool enabled);
   void clear();
   [[nodiscard]] size_t getPassCount() const;

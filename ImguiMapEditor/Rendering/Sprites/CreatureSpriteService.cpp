@@ -2,7 +2,6 @@
 #include "Core/Config.h"
 #include "Core/OutfitColors.h"
 #include "IO/ISpriteSource.h"
-#include "IO/SprReader.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Utils/ImageBlending.h"
 #include "Utils/SpriteUtils.h"
@@ -16,13 +15,6 @@ CreatureSpriteService::CreatureSpriteService(
     std::shared_ptr<IO::ISpriteSource> sprite_source,
     Rendering::AtlasManager &atlas_manager)
     : sprite_source_(std::move(sprite_source)), atlas_manager_(atlas_manager) {}
-
-CreatureSpriteService::CreatureSpriteService(
-    std::shared_ptr<IO::SprReader> spr_reader,
-    Rendering::AtlasManager &atlas_manager)
-    : CreatureSpriteService(
-          std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader)),
-          atlas_manager) {}
 
 void CreatureSpriteService::setGpuDevice(Rendering::GpuDevice *device) {
   if (device_ != device) {

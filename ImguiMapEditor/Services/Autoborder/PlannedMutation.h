@@ -13,6 +13,7 @@ class HistoryManager;
 
 namespace MapEditor::Services::Autoborder {
 
+struct AutoborderScratch;
 struct PlacementIntent;
 class AutoborderEngine;
 
@@ -25,6 +26,7 @@ enum class PlannedMutationResult {
 [[nodiscard]] PlannedMutationResult applyPlannedIntentWithHistory(
     const AutoborderEngine &engine, Domain::ChunkedMap &map,
     Domain::History::HistoryManager &history, const PlacementIntent &intent,
+    AutoborderScratch &scratch,
     std::vector<Domain::Position> *changedPositions = nullptr);
 
 } // namespace MapEditor::Services::Autoborder

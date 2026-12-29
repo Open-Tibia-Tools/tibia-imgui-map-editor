@@ -16,6 +16,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"

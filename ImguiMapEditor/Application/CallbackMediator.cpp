@@ -396,30 +396,6 @@ void CallbackMediator::wireAll(Context &ctx) {
                     mp->centerOnTile(pos);
                   }
                 },
-            .on_notify =
-                [notify = ctx.on_notification](Core::NotificationLevel level,
-                                               std::string_view message) {
-                  if (!notify) {
-                    return;
-                  }
-                  using NT = AppLogic::MapOperationHandler::NotificationType;
-                  NT nt = NT::Info;
-                  switch (level) {
-                  case Core::NotificationLevel::Success:
-                    nt = NT::Success;
-                    break;
-                  case Core::NotificationLevel::Error:
-                    nt = NT::Error;
-                    break;
-                  case Core::NotificationLevel::Warning:
-                    nt = NT::Warning;
-                    break;
-                  case Core::NotificationLevel::Info:
-                    nt = NT::Info;
-                    break;
-                  }
-                  notify(static_cast<int>(nt), std::string(message));
-                },
             .on_map_mutated =
                 [tab_mgr = ctx.tab_manager, rm = ctx.rendering_manager](
                     Presentation::MapParityValidatorController::SessionID sid,
@@ -524,7 +500,6 @@ void CallbackMediator::wireAll(Context &ctx) {
 void CallbackMediator::wireInputCallbacks(Context &ctx) {
   if (!ctx.input_controller) return;
   ctx.input_controller->setViewSettings(ctx.view_settings);
-  ctx.input_controller->setNotifyCallback(ctx.on_notification);
   if (ctx.version_manager) {
     ctx.input_controller->setSpriteManager(
         ctx.version_manager->getSpriteManager());

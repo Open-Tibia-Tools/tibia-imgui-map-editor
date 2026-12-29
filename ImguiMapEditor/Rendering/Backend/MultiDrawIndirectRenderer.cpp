@@ -234,13 +234,4 @@ uint32_t MultiDrawIndirectRenderer::drawBatches(
   return draw_calls;
 }
 
-uint32_t MultiDrawIndirectRenderer::drawQueued(
-    SDL_GPURenderPass *render_pass, SDL_GPUBuffer *slab_buffer,
-    uint32_t *out_instances) noexcept {
-  const uint32_t calls =
-      drawBatches(render_pass, slab_buffer, ranges_, out_instances);
-  clear();
-  return calls;
-}
-
 } // namespace MapEditor::Rendering

@@ -2,13 +2,13 @@
 
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
+#include "Core/RenderLodPolicy.h"
 #include "Core/TextureHandle.h"
 #include "Domain/Position.h"
 #include "Services/Preview/PreviewTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <optional>
@@ -149,10 +149,11 @@ struct PreviewOverlayRequest {
   const Services::Preview::PreviewTileOverrideProvider *previewTileOverrides =
       nullptr;
   const Domain::ITileOverrideProvider *effectiveTileOverrides = nullptr;
-  const Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker =
-      nullptr;
+  Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker = nullptr;
   bool isPasteOrDrag = false;
   bool anchorInvariantRigid = false;
+  Core::PreviewDetailTier detailTier = Core::PreviewDetailTier::FullWysiwyg;
+  std::optional<Services::Preview::PreviewFootprintMaskView> footprintMask;
 };
 
 struct CursorBadgeRequest {
@@ -192,7 +193,6 @@ public:
 
   virtual void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) = 0;
-  virtual void setShaderDirectory(std::filesystem::path shader_directory) = 0;
   virtual void setGpuContext(Rendering::GpuDevice *device,
                              Rendering::GpuPipelineCache *pipelines,
                              Rendering::GpuStagingRing *staging,

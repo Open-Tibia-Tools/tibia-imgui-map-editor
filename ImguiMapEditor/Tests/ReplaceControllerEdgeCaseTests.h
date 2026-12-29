@@ -41,7 +41,6 @@ inline void testTabSwitchCancelsAsyncAndPendingPlanWithSessionIsolation() {
   s2.map.getOrCreateTile(Domain::Position{5, 5, 7})
       ->setGround(makeItem(store, 100));
 
-  RecordingNotificationSink sink;
   std::optional<SessionID> confirmed_sid;
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
@@ -49,7 +48,7 @@ inline void testTabSwitchCancelsAsyncAndPendingPlanWithSessionIsolation() {
                         : (id == 2u ? s2.bind(&store)
                                     : ReplaceSessionBinding{});
       },
-      &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
+      tmp.path / "rules.toml", tmp.path / "cache", false);
   ctrl.setOnConfirmExecuteRequested(
       [&](SessionID sid, std::string, std::string) { confirmed_sid = sid; });
 
@@ -110,9 +109,8 @@ inline void testMidPlanRuleEditScopeChangeAndLoadRuleSetCancelPlan() {
   FakeSession s1(512, 512);
   populate16Chunks(s1.map, store);
 
-  RecordingNotificationSink sink;
   size_t confirm_count = 0u;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.setOnConfirmExecuteRequested(
       [&](SessionID, std::string, std::string) { ++confirm_count; });
 
@@ -212,14 +210,13 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
       ->setGround(makeItem(store, 100));
   s2.selection.selectGround(&s2.map, Domain::Position{10, 10, 7});
 
-  RecordingNotificationSink sink;
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
         return id == 1u ? s1.bind(&store, sprites)
                         : (id == 2u ? s2.bind(&store, sprites)
                                     : ReplaceSessionBinding{});
       },
-      &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
+      tmp.path / "rules.toml", tmp.path / "cache", false);
 
   ctrl.open(1u);
   waitUntilVisualReady(ctrl, 1u);
@@ -361,9 +358,8 @@ inline void testSelectionScopeOnSelectionChangedCancelsActiveAndPendingPlan() {
     s1.selection.selectGround(&s1.map, pos);
   }
 
-  RecordingNotificationSink sink;
   size_t confirm_count = 0u;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.setOnConfirmExecuteRequested(
       [&](SessionID, std::string, std::string) { ++confirm_count; });
 

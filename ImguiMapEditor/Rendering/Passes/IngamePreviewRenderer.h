@@ -109,20 +109,8 @@ public:
       std::optional<int64_t> now_ms_override = std::nullopt,
       float fb_scale_x = 1.0f, float fb_scale_y = 1.0f);
 
-  [[nodiscard]] SDL_GPUTexture *getOwnedTexture() const noexcept {
-    return owned_target_.texture();
-  }
   [[nodiscard]] Core::TextureHandle getOwnedTextureHandle() const noexcept {
     return Core::TextureHandle::fromPtr(owned_target_.texture());
-  }
-  [[nodiscard]] const GpuRenderTarget &getOwnedTarget() const noexcept {
-    return owned_target_;
-  }
-  [[nodiscard]] int getOwnedFramebufferWidth() const noexcept {
-    return owned_target_.getWidth();
-  }
-  [[nodiscard]] int getOwnedFramebufferHeight() const noexcept {
-    return owned_target_.getHeight();
   }
 
   void releaseGpuResources() noexcept;

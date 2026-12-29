@@ -1,6 +1,7 @@
 #include "Rendering/Passes/LightingPass.h"
 
 #include "Domain/LightingSettings.h"
+#include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Light/LightManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
@@ -96,6 +97,9 @@ void LightingPass::record(SDL_GPUCommandBuffer *cmd,
       cmd, render_pass, target_format, context.viewport_width,
       context.viewport_height, context.camera.getX(), context.camera.getY(),
       context.camera.getZoom());
+  if (context.sprite_batch != nullptr) {
+    context.sprite_batch->recordDrawStats(1u, 0u);
+  }
 }
 
 } // namespace MapEditor::Rendering

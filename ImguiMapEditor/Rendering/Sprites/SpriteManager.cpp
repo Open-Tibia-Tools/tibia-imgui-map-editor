@@ -25,12 +25,6 @@ SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
       std::make_unique<Rendering::OverlaySpriteCache>(sprite_source_);
 }
 
-SpriteManager::SpriteManager(std::shared_ptr<IO::SprReader> spr_reader,
-                             bool use_transparency)
-    : SpriteManager(
-          std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader)),
-          use_transparency) {}
-
 SpriteManager::~SpriteManager() {
   async_loader_.reset();
   shutdownGpu();

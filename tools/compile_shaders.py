@@ -37,6 +37,7 @@ SHADER_PROGRAMS: list[tuple[str, str]] = [
     ("sprite_batch", "SpriteBatch"),
     ("tile_batch", "TileBatch"),
     ("floor_fade", "FloorFade"),
+    ("tile_mask_overlay", "TileMaskOverlay"),
 ]
 
 # Ordered list matching MapEditor::Rendering::ComputeShaderId

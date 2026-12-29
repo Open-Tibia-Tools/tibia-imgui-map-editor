@@ -4,7 +4,6 @@
 #include "Rendering/Resources/ShaderMetadata.h"
 #include <SDL3/SDL_gpu.h>
 #include <filesystem>
-#include <string_view>
 
 namespace MapEditor::Rendering {
 
@@ -32,10 +31,6 @@ public:
 
   [[nodiscard]] static LoadedShaderProgram
   loadProgram(SDL_GPUDevice *device, ShaderId shader_id,
-              const std::filesystem::path &shader_directory = {});
-
-  [[nodiscard]] static LoadedShaderProgram
-  loadProgram(SDL_GPUDevice *device, std::string_view shader_name,
               const std::filesystem::path &shader_directory = {});
 
   [[nodiscard]] static GpuComputePipeline

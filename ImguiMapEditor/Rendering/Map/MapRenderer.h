@@ -19,7 +19,6 @@
 #include "Services/ViewSettings.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -58,7 +57,6 @@ public:
 
   [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines,
                                 GpuStagingRing &staging);
-  bool initialize();
   void releaseGpuResources() noexcept;
   [[nodiscard]] bool isInitialized() const noexcept {
     return gpu_device_ != nullptr && pipeline_cache_ != nullptr &&
@@ -85,7 +83,6 @@ public:
 
   // Display options
   void setGridVisible(bool visible) { show_grid_ = visible; }
-  bool isGridVisible() const { return show_grid_; }
   void setViewSettings(Services::ViewSettings *settings);
   void setLODMode(bool enabled);
 
@@ -111,15 +108,8 @@ public:
   getRenderParityFlags() const noexcept {
     return last_parity_flags_;
   }
-  void setShaderDirectory(std::filesystem::path shader_directory);
 
   void setFramebufferScale(float sx, float sy) noexcept;
-  [[nodiscard]] float getFramebufferScaleX() const noexcept {
-    return fb_scale_x_;
-  }
-  [[nodiscard]] float getFramebufferScaleY() const noexcept {
-    return fb_scale_y_;
-  }
 
   // Output & GPU resource accessors
   [[nodiscard]] Core::TextureHandle getTextureHandle() const noexcept {
@@ -145,8 +135,6 @@ public:
 
   // Stats
   int getLastDrawCallCount() const { return last_draw_calls_; }
-  int getLastSpriteCount() const { return last_sprite_count_; }
-  int getLastChunkCount() const { return last_chunk_count_; }
 
   // Services Access
   Services::ClientDataService *getClientData() const { return client_data_; }
@@ -171,7 +159,6 @@ private:
   const Domain::ClientVersion *client_version_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   uint32_t current_house_id_ = 0;
-  std::filesystem::path shader_directory_;
 
   GpuDevice *gpu_device_ = nullptr;
   GpuPipelineCache *pipeline_cache_ = nullptr;
@@ -192,8 +179,6 @@ private:
   Domain::RenderParityFlags last_parity_flags_{};
 
   int last_draw_calls_ = 0;
-  int last_sprite_count_ = 0;
-  int last_chunk_count_ = 0;
 
   FrameDataCollector frame_data_collector_;
   ChunkVisibilityManager chunk_visibility_;

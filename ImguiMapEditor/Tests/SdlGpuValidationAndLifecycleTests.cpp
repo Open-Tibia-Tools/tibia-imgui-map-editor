@@ -93,7 +93,7 @@ void testPipelineCacheCreation(TestSupport::GpuTestContext &ctx,
       PipelineId::SpriteBatchAccumulate,
       PipelineId::TileBatchPreserveDest,
       PipelineId::TileBatchAccumulate,
-      PipelineId::TileBatchOpaque,
+      PipelineId::TileMaskOverlay,
       PipelineId::FloorFade,
   };
 
@@ -106,9 +106,6 @@ void testPipelineCacheCreation(TestSupport::GpuTestContext &ctx,
         cache.getOrCreate(id, GpuRenderTarget::FORMAT);
     require(cached == pso, "GpuPipelineCache must return cached PSO pointer");
   }
-
-  require(cache.cachedPipelineCount() == kAllPipelines.size(),
-          "Cached PSO count mismatch");
 
   SDL_GPUComputePipeline *compute_pso =
       cache.getOrCreateCompute(ComputeShaderId::TilePatch);
@@ -243,8 +240,6 @@ void testStagingRingOverflowAndReset(TestSupport::GpuTestContext &ctx) {
   require(ring.initialize(ctx.device().handle()),
           "GpuStagingRing::initialize failed");
   require(ring.chunkCount() == 1u, "Initial chunk count must be 1");
-  require(ring.totalCapacity() == GpuStagingRing::DEFAULT_CHUNK_SIZE,
-          "Initial chunk capacity must be 8 MiB");
 
   require(ring.mapBatch(true), "mapBatch failed");
 
@@ -268,7 +263,11 @@ void testStagingRingOverflowAndReset(TestSupport::GpuTestContext &ctx) {
   ring.reset();
   require(ring.chunkCount() == 1u,
           "reset() must free overflow chunks back to 1 chunk");
-  require(ring.totalUsed() == 0u, "reset() must zero used bytes");
+  require(ring.mapBatch(true), "mapBatch after reset() failed");
+  const auto post_reset = ring.allocate(64u, 16u);
+  require(post_reset.isValid() && post_reset.offset == 0u,
+          "reset() must rewind staging offset back to 0");
+  ring.unmapAll();
 
   std::cout << "[PASS] GpuStagingRing >8 MiB overflow & reset()\n";
 }
@@ -303,11 +302,13 @@ void testFrameContextDeferredUpload(TestSupport::GpuTestContext &ctx) {
   SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(raw_dev);
   require(cmd != nullptr, "SDL_AcquireGPUCommandBuffer failed");
 
+  bool upload_ran = false;
   GpuFrameContext frame;
   frame.beginFrame(raw_dev, cmd, &staging);
   frame.enqueueOverlayUpload(
-      [&tex, alloc, kTexW, kTexH](SDL_GPUCopyPass *copy_pass,
-                                  GpuStagingRing &) {
+      [&tex, &upload_ran, alloc, kTexW, kTexH](SDL_GPUCopyPass *copy_pass,
+                                               GpuStagingRing &) {
+        upload_ran = true;
         SDL_GPUTextureTransferInfo src{};
         src.transfer_buffer = alloc.transfer_buffer;
         src.offset = alloc.offset;
@@ -321,12 +322,10 @@ void testFrameContextDeferredUpload(TestSupport::GpuTestContext &ctx) {
         dst.d = 1u;
         SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
       });
-  require(frame.pendingOverlayUploadCount() == 1u,
-          "Expected 1 pending overlay upload");
+  require(!upload_ran, "Overlay upload callback must remain deferred until flush");
   require(frame.flushPendingOverlayUploads(),
           "flushPendingOverlayUploads failed");
-  require(frame.pendingOverlayUploadCount() == 0u,
-          "Pending upload queue must be empty after flush");
+  require(upload_ran, "flushPendingOverlayUploads must execute queued upload");
   frame.endFrame();
 
   require(SDL_SubmitGPUCommandBuffer(cmd),

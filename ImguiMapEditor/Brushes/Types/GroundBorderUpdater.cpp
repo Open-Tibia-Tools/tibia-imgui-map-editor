@@ -1,4 +1,5 @@
 #include "GroundBrush.h"
+#include "Brushes/Types/GroundBorderUpdater.h"
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Enums/BrushEnums.h"
@@ -693,5 +694,23 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
   emitBorderClusterItems(registry_, tile, clusters, rng);
   applySpecificCases(tile, specificCases);
 }
+
+namespace GroundBorderUpdater {
+
+bool hasAnyBorderOrBorderBrushItem(const Domain::Tile &tile,
+                                   const BrushRegistry &registry) noexcept {
+  for (const auto &item : tile.getItems()) {
+    if (!item) {
+      continue;
+    }
+    if (Helpers::isItemGroundBorder(item.get(), registry) ||
+        Helpers::isItemBorderBrushOwned(item.get(), registry)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace GroundBorderUpdater
 
 } // namespace MapEditor::Brushes

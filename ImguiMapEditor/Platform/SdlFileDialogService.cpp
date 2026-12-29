@@ -1,6 +1,6 @@
 #include "Platform/SdlFileDialogService.h"
 
-#include "Platform/IWindow.h"
+#include "Platform/SdlWindow.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <SDL3/SDL_dialog.h>
@@ -33,8 +33,8 @@ namespace {
     return ch == '/' || ch == '\\';
 }
 
-[[nodiscard]] SDL_Window* resolveSdlWindow(const IWindow* window) noexcept {
-    return window ? static_cast<SDL_Window*>(window->getNativeHandle()) : nullptr;
+[[nodiscard]] SDL_Window* resolveSdlWindow(const SdlWindow* window) noexcept {
+    return window ? window->getNativeHandle() : nullptr;
 }
 
 } // namespace
@@ -109,14 +109,11 @@ std::string SdlFileDialogService::formatDefaultDirectoryLocation(
 
 std::string SdlFileDialogService::formatDefaultSaveLocation(
     const std::filesystem::path& default_directory,
-    std::string_view default_filename,
-    const std::filesystem::path& default_file_path) {
+    std::string_view default_filename) {
     std::filesystem::path target;
     bool is_directory_only = false;
 
-    if (!default_file_path.empty()) {
-        target = default_file_path;
-    } else if (!default_directory.empty() && !default_filename.empty()) {
+    if (!default_directory.empty() && !default_filename.empty()) {
         target = default_directory / Utils::toUtf8Path(default_filename);
     } else if (!default_filename.empty()) {
         target = Utils::toUtf8Path(default_filename);
@@ -194,20 +191,18 @@ SdlFileDialogService::buildRequestContext(
     return ctx;
 }
 
-void SdlFileDialogService::sdlDialogCallback(void* userdata,
-                                             const char* const* filelist,
-                                             int /*filter*/) {
-    std::unique_ptr<DialogRequestContext> req(static_cast<DialogRequestContext*>(userdata));
-    if (!req) {
-        return;
-    }
-
-    Core::FileDialogResult result = parseSdlCallbackResult(filelist, filelist ? nullptr : SDL_GetError());
+void SdlFileDialogService::deliverToQueue(
+    const std::weak_ptr<SharedQueue>& weak_queue,
+    Core::FileDialogOwnerToken owner,
+    Callback callback,
+    const char* const* filelist,
+    const char* sdl_error) {
+    Core::FileDialogResult result = parseSdlCallbackResult(filelist, sdl_error);
     if (result.outcome == Core::FileDialogOutcome::Error) {
         spdlog::error("SDL file dialog error: {}", result.error);
     }
 
-    const auto q = req->queue.lock();
+    const auto q = weak_queue.lock();
     if (!q) {
         return;
     }
@@ -217,10 +212,32 @@ void SdlFileDialogService::sdlDialogCallback(void* userdata,
         return;
     }
     q->completed.push_back(CompletedDialog{
-        std::move(req->owner),
-        std::move(req->callback),
+        std::move(owner),
+        std::move(callback),
         std::move(result),
     });
+}
+
+void SdlFileDialogService::sdlDialogCallback(void* userdata,
+                                             const char* const* filelist,
+                                             int /*filter*/) {
+    std::unique_ptr<DialogRequestContext> req(static_cast<DialogRequestContext*>(userdata));
+    if (!req) {
+        return;
+    }
+    deliverToQueue(req->queue,
+                   std::move(req->owner),
+                   std::move(req->callback),
+                   filelist,
+                   filelist ? nullptr : SDL_GetError());
+}
+
+void SdlFileDialogService::deliverDialogResult(
+    Core::FileDialogOwnerToken owner,
+    Callback callback,
+    const char* const* filelist,
+    const char* sdl_error) {
+    deliverToQueue(queue_, std::move(owner), std::move(callback), filelist, sdl_error);
 }
 
 void SdlFileDialogService::showOpenFileDialog(
@@ -249,7 +266,7 @@ void SdlFileDialogService::showOpenFileDialog(
                            filter_ptr,
                            filter_count,
                            default_loc,
-                           options.allow_many);
+                           false);
 }
 
 void SdlFileDialogService::showSaveFileDialog(
@@ -262,8 +279,7 @@ void SdlFileDialogService::showSaveFileDialog(
     auto req = buildRequestContext(
         options.filters,
         formatDefaultSaveLocation(options.default_directory,
-                                  options.default_filename,
-                                  options.default_file_path),
+                                  options.default_filename),
         std::move(owner),
         std::move(callback));
 
@@ -303,25 +319,7 @@ void SdlFileDialogService::showOpenFolderDialog(
                              req.release(),
                              sdl_win,
                              default_loc,
-                             options.allow_many);
-}
-
-void SdlFileDialogService::enqueueResultForTest(
-    Core::FileDialogOwnerToken owner,
-    Callback callback,
-    Core::FileDialogResult result) {
-    if (!queue_) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(queue_->mutex);
-    if (!queue_->alive) {
-        return;
-    }
-    queue_->completed.push_back(CompletedDialog{
-        std::move(owner),
-        std::move(callback),
-        std::move(result),
-    });
+                             false);
 }
 
 void SdlFileDialogService::drainMainThreadCallbacks() {

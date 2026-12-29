@@ -15,7 +15,6 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Core/Config.h"
-#include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/MapInstance.h"
@@ -214,7 +213,7 @@ struct GpuOffscreenContext {
   void initializeDevice() {
     if (device.isValid()) return;
     const Rendering::GpuDevice::Options opts{
-        .debug_mode = debug_mode_, .driver_name = requested_driver_, .prefer_low_power = false};
+        .debug_mode = debug_mode_, .driver_name = requested_driver_};
     if (!device.initialize(opts))
       throw std::runtime_error(std::string("GpuDevice::initialize failed: ") + SDL_GetError());
     if (!pipelines.initialize(device.handle(), shader_dir_)) {
@@ -356,7 +355,6 @@ struct ScopedImGuiSdl {
     ImGuiPlatformIO &platform_io = ImGui::GetPlatformIO();
     UI::SetSamplerCallbacks(UI::SamplerCallbacks{
         .set_nearest = platform_io.DrawCallback_SetSamplerNearest,
-        .set_linear = platform_io.DrawCallback_SetSamplerLinear,
         .reset_render_state = platform_io.DrawCallback_ResetRenderState,
     });
 
@@ -426,7 +424,8 @@ struct ScopedImGuiSdl {
   }
 
   void beginFrame(Rendering::GpuDevice &device, Rendering::GpuStagingRing &staging,
-                  Rendering::GpuFrameContext &frame_ctx) const {
+                  Rendering::GpuFrameContext &frame_ctx,
+                  const Rendering::GpuRenderTarget &target) const {
     staging.reset();
     if (!staging.mapBatch(true)) throw std::runtime_error("ScopedImGuiSdl: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device.handle());
@@ -434,7 +433,10 @@ struct ScopedImGuiSdl {
       staging.unmapAll();
       throw std::runtime_error(std::string("SDL_AcquireGPUCommandBuffer failed: ") + SDL_GetError());
     }
-    frame_ctx.beginFrame(device.handle(), cmd, &staging);
+    frame_ctx.beginFrame(device.handle(), cmd, &staging, target.texture(),
+                         static_cast<uint32_t>(target.getWidth()),
+                         static_cast<uint32_t>(target.getHeight()),
+                         target.format());
     ImGui_ImplSDLGPU3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGuiIO &io = ImGui::GetIO();
@@ -449,8 +451,6 @@ struct ScopedImGuiSdl {
                                          Rendering::GpuRenderTarget &target) const {
     ImGui::Render();
     SDL_GPUCommandBuffer *cmd = frame_ctx.commandBuffer();
-    frame_ctx.setSwapchainTarget(target.texture(), static_cast<uint32_t>(target.getWidth()),
-                                 static_cast<uint32_t>(target.getHeight()), target.format());
     if (!frame_ctx.flushPendingOverlayUploads()) {
       throw std::runtime_error("flushPendingOverlayUploads failed");
     }
@@ -555,8 +555,7 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
     rend_mgr.setTechnicalItemRegistry(&tech_items);
     if (!rend_mgr.initializeGpu(nullptr, Rendering::GpuDevice::Options{
             .debug_mode = gpu.debug_mode_,
-            .driver_name = gpu.requested_driver_,
-            .prefer_low_power = false})) {
+            .driver_name = gpu.requested_driver_})) {
       throw std::runtime_error("RenderingManager::initializeGpu failed in UI capture");
     }
     auto *gpu_device = rend_mgr.getGpuDevice();
@@ -585,14 +584,12 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
     rend_mgr.setRenderer(std::move(map_renderer), &sprite_mgr);
 
     AppLogic::MapTabManager tab_mgr;
-    Core::NullNotificationSink null_sink;
     tab_mgr.setClientData(&client_data);
     tab_mgr.setRenderingManager(&rend_mgr);
     const int tab_idx = tab_mgr.openMap(std::move(otbm_res.map), otbm_path);
     auto *session = tab_mgr.getSession(tab_idx);
 
     auto overlay_mgr = std::make_unique<Presentation::OverlayManager>();
-    overlay_mgr->setShaderDirectory(shader_dir);
     UI::MapPanel map_panel(std::move(overlay_mgr));
     map_panel.setViewSettings(vs);
     map_panel.setSelectionSettings(&sel_settings);
@@ -603,10 +600,8 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
     map_panel.setCameraCenter(center);
 
     UI::MinimapWindow minimap;
-    minimap.setShaderDirectory(shader_dir);
     minimap.setViewSettings(&vs);
     minimap.setMap(session->getMap(), &client_data);
-    minimap.setNotificationSink(&null_sink);
 
     UI::IngameBoxWindow ingame_box;
     UI::IconTextureCache icon_cache;
@@ -654,7 +649,7 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
     bool dock_built = false;
 
     auto renderOneUiFrame = [&]() {
-      imgui.beginFrame(*gpu_device, *staging, *frame_ctx);
+      imgui.beginFrame(*gpu_device, *staging, *frame_ctx, target);
       map_panel.setGpuContext(gpu_device, pipelines, staging, frame_ctx);
       minimap.setGpuContext(gpu_device, pipelines, staging, frame_ctx);
       UI::setActiveSlotStyle(app_settings.slotStyle);

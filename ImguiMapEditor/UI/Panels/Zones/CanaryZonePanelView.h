@@ -43,12 +43,12 @@ public:
   void renderModals(const ZonePanelContext &ctx,
                     uint16_t &activeZoneId) override;
 
-private:
-  friend struct PaletteModalDrainTestAccess;
+  void openAddZoneModal() noexcept;
+  void requestDeleteZone(const ZonePanelContext &ctx, uint16_t zoneId);
 
+private:
   void selectZone(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                   uint16_t zoneId, const std::string &name, bool activateBrush);
-  void requestDeleteZone(const ZonePanelContext &ctx, uint16_t zoneId);
   void renderNameModal(const ZonePanelContext &ctx, uint16_t &activeZoneId);
   void renderZoneRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                      uint16_t zid, const std::string &name, bool headerMatched,

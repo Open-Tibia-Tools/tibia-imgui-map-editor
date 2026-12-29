@@ -94,20 +94,7 @@ bool GpuRenderTarget::resize(int phys_width, int phys_height,
   logical_h_ = logical_height;
   projection_ =
       glm::ortho(0.0f, logical_w_, logical_h_, 0.0f, -1.0f, 1.0f);
-  view_ = glm::mat4(1.0f);
   return true;
-}
-
-bool GpuRenderTarget::resize(SDL_GPUDevice *device, int width, int height) {
-  setDevice(device);
-  return resize(width, height);
-}
-
-bool GpuRenderTarget::resize(SDL_GPUDevice *device, int phys_width,
-                             int phys_height, float logical_width,
-                             float logical_height) {
-  setDevice(device);
-  return resize(phys_width, phys_height, logical_width, logical_height);
 }
 
 SDL_GPUColorTargetInfo

@@ -36,8 +36,7 @@ static_assert(sizeof(SpriteBatchFSUniforms) == 64);
 
 } // namespace
 
-SpriteBatch::SpriteBatch(std::filesystem::path shader_directory)
-    : shader_directory_(std::move(shader_directory)) {
+SpriteBatch::SpriteBatch() {
   pending_sprites_.reserve(INITIAL_CPU_CAPACITY);
   segment_sprites_.reserve(INITIAL_CPU_CAPACITY);
   segments_.reserve(64u);
@@ -47,11 +46,9 @@ SpriteBatch::~SpriteBatch() { shutdown(); }
 
 SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
     : overlay_uniforms_(other.overlay_uniforms_),
-      shader_directory_(std::move(other.shader_directory_)),
       device_(std::exchange(other.device_, nullptr)),
       pipelines_(std::exchange(other.pipelines_, nullptr)),
       staging_(std::exchange(other.staging_, nullptr)),
-      active_cmd_(std::exchange(other.active_cmd_, nullptr)),
       quad_vb_(std::move(other.quad_vb_)),
       quad_ib_(std::move(other.quad_ib_)),
       instance_buffer_(std::move(other.instance_buffer_)),
@@ -65,12 +62,9 @@ SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
       segments_(std::move(other.segments_)),
       projection_(other.projection_), floor_offset_(other.floor_offset_),
       global_tint_(other.global_tint_),
-      placeholder_color_(other.placeholder_color_),
       alpha_mode_(other.alpha_mode_), mode_(other.mode_),
       in_batch_(std::exchange(other.in_batch_, false)),
       in_segment_(std::exchange(other.in_segment_, false)),
-      tile_setup_recorded_(std::exchange(other.tile_setup_recorded_, false)),
-      draw_call_count_(std::exchange(other.draw_call_count_, 0)),
       sprite_count_(std::exchange(other.sprite_count_, 0)),
       frame_draw_call_count_(std::exchange(other.frame_draw_call_count_, 0)),
       frame_sprite_count_(std::exchange(other.frame_sprite_count_, 0)) {}
@@ -79,11 +73,9 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
   if (this != &other) {
     shutdown();
     overlay_uniforms_ = other.overlay_uniforms_;
-    shader_directory_ = std::move(other.shader_directory_);
     device_ = std::exchange(other.device_, nullptr);
     pipelines_ = std::exchange(other.pipelines_, nullptr);
     staging_ = std::exchange(other.staging_, nullptr);
-    active_cmd_ = std::exchange(other.active_cmd_, nullptr);
     quad_vb_ = std::move(other.quad_vb_);
     quad_ib_ = std::move(other.quad_ib_);
     instance_buffer_ = std::move(other.instance_buffer_);
@@ -98,13 +90,10 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
     projection_ = other.projection_;
     floor_offset_ = other.floor_offset_;
     global_tint_ = other.global_tint_;
-    placeholder_color_ = other.placeholder_color_;
     alpha_mode_ = other.alpha_mode_;
     mode_ = other.mode_;
     in_batch_ = std::exchange(other.in_batch_, false);
     in_segment_ = std::exchange(other.in_segment_, false);
-    tile_setup_recorded_ = std::exchange(other.tile_setup_recorded_, false);
-    draw_call_count_ = std::exchange(other.draw_call_count_, 0);
     sprite_count_ = std::exchange(other.sprite_count_, 0);
     frame_draw_call_count_ = std::exchange(other.frame_draw_call_count_, 0);
     frame_sprite_count_ = std::exchange(other.frame_sprite_count_, 0);
@@ -194,10 +183,8 @@ void SpriteBatch::shutdown() noexcept {
   device_ = nullptr;
   pipelines_ = nullptr;
   staging_ = nullptr;
-  active_cmd_ = nullptr;
   in_batch_ = false;
   in_segment_ = false;
-  tile_setup_recorded_ = false;
 }
 
 bool SpriteBatch::ensureInstanceBufferCapacity(uint32_t needed_bytes) {
@@ -241,8 +228,6 @@ void SpriteBatch::begin(const glm::mat4 &projection,
   prepared_instance_count_ = 0u;
   in_batch_ = true;
   in_segment_ = false;
-  tile_setup_recorded_ = false;
-  draw_call_count_ = 0;
   sprite_count_ = 0;
 }
 
@@ -289,11 +274,6 @@ void SpriteBatch::setGlobalTint(float r, float g, float b, float a) {
   global_tint_ = glm::vec4(r, g, b, a);
   if (in_segment_ && !segments_.empty()) {
     segments_.back().global_tint = global_tint_;
-    return;
-  }
-  if (mode_ == BatchMode::Tiles && tile_setup_recorded_ &&
-      active_cmd_ != nullptr) {
-    pushTileFragmentUniforms(active_cmd_);
   }
 }
 
@@ -474,12 +454,6 @@ void SpriteBatch::recordSlice(
 
   SDL_DrawGPUIndexedPrimitives(render_pass, 6u, instance_count, 0u, 0, 0u);
   recordDrawStats(1u, instance_count);
-}
-
-void SpriteBatch::record(SDL_GPURenderPass *render_pass,
-                         const AtlasManager &atlas,
-                         SDL_GPUTextureFormat target_format) {
-  record(active_cmd_, render_pass, atlas, target_format);
 }
 
 void SpriteBatch::record(SDL_GPUCommandBuffer *cmd,

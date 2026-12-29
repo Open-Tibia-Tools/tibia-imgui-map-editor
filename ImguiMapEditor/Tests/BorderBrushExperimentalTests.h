@@ -96,7 +96,9 @@ inline void testExperimentalVisibilityAndSmartAutoFeathering() {
   intent.context.brushRegistry = &reg;
   intent.context.clientData = &env.cd;
 
-  const auto featheredDiffs = engine.plan(map, intent);
+  Services::Autoborder::AutoborderScratch scratch;
+  Services::Autoborder::TileDiffList featheredDiffs;
+  engine.planInto(map, intent, scratch, featheredDiffs, false);
   require(!featheredDiffs.empty() && featheredDiffs.size() < intent.positions.size(),
           "Smart-Auto organic feathering must carve BorderBrush footprint");
 }

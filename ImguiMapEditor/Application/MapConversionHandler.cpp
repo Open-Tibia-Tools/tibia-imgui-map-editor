@@ -19,11 +19,9 @@ namespace AppLogic {
 
 MapConversionHandler::MapConversionHandler(
     MapTabManager& tab_manager,
-    Services::ClientDataService* client_data,
-    ConversionNotifyCallback notify_callback)
+    Services::ClientDataService* client_data)
     : tab_manager_(tab_manager)
     , client_data_(client_data)
-    , notify_(std::move(notify_callback))
 {
 }
 
@@ -48,17 +46,17 @@ void MapConversionHandler::executeConversion(
 {
     auto* session = tab_manager_.getActiveSession();
     if (!session || !session->getMap()) {
-        notify_(ConversionNotificationType::Warning, "No active map to convert");
+        spdlog::warn("No active map to convert");
         return;
     }
     
     if (!client_data_) {
-        notify_(ConversionNotificationType::Error, "Client data not loaded");
+        spdlog::error("Client data not loaded");
         return;
     }
 
     if (client_data_->getDataSource() == Domain::ItemDataSource::Protobuf) {
-        notify_(ConversionNotificationType::Error,
+        spdlog::error(
                "Cannot convert Server ID <-> Client ID using a Protobuf "
                "(appearances.dat) client where Server ID == Client ID. "
                "Load an OTB client with items.otb to perform ID conversion.");
@@ -70,12 +68,12 @@ void MapConversionHandler::executeConversion(
         Utils::toUtf8Path(map->getFilename());
     
     if (input_path.empty()) {
-        notify_(ConversionNotificationType::Error, "Map must be saved before converting");
+        spdlog::error("Map must be saved before converting");
         return;
     }
     
     if (!file_dialog_service_) {
-        notify_(ConversionNotificationType::Error, "File dialog service unavailable");
+        spdlog::error("File dialog service unavailable");
         return;
     }
 
@@ -91,11 +89,11 @@ void MapConversionHandler::executeConversion(
         opts, file_dialog_owner_.token(),
         [this, direction, label, input_path](const Core::FileDialogResult& res) {
             if (!res.isSelected()) {
-                notify_(ConversionNotificationType::Info, "Conversion cancelled");
+                spdlog::info("Conversion cancelled");
                 return;
             }
             if (!client_data_) {
-                notify_(ConversionNotificationType::Error, "Client data not loaded");
+                spdlog::error("Client data not loaded");
                 return;
             }
 
@@ -123,14 +121,13 @@ void MapConversionHandler::executeConversion(
             );
 
             if (!result.success) {
-                notify_(ConversionNotificationType::Error, "Conversion failed: " + result.error);
+                spdlog::error("Conversion failed: {}", result.error);
                 return;
             }
 
-            notify_(ConversionNotificationType::Success,
-                   std::format("Converted to {}: {} items converted, {} skipped. Saved to {}",
-                               label, result.items_converted, result.items_skipped,
-                               Utils::fromUtf8Path(output_path.filename())));
+            spdlog::info("Converted to {}: {} items converted, {} skipped. Saved to {}",
+                         label, result.items_converted, result.items_skipped,
+                         Utils::fromUtf8Path(output_path.filename()));
         });
 }
 
@@ -145,7 +142,7 @@ void MapConversionHandler::saveConvertedCopy(
 {
     auto* session = tab_manager_.getActiveSession();
     if (!session || !session->getMap()) {
-        notify_(ConversionNotificationType::Warning, "No active map to convert.");
+        spdlog::warn("No active map to convert.");
         return;
     }
 
@@ -155,13 +152,12 @@ void MapConversionHandler::saveConvertedCopy(
         current_family, target_profile.server_family);
 
     if (conversion_mode != IO::OtbmConversionMode::None && !client_data_) {
-        notify_(ConversionNotificationType::Error,
-                "Client item catalog is required to save an ID-converted copy.");
+        spdlog::error("Client item catalog is required to save an ID-converted copy.");
         return;
     }
 
     if (!file_dialog_service_) {
-        notify_(ConversionNotificationType::Error, "File dialog service unavailable.");
+        spdlog::error("File dialog service unavailable.");
         return;
     }
 
@@ -208,8 +204,7 @@ void MapConversionHandler::saveConvertedCopy(
                 return;
             }
             if (conversion_mode != IO::OtbmConversionMode::None && !client_data_) {
-                notify_(ConversionNotificationType::Error,
-                        "Client item catalog is required to save an ID-converted copy.");
+                spdlog::error("Client item catalog is required to save an ID-converted copy.");
                 return;
             }
 
@@ -254,8 +249,6 @@ void MapConversionHandler::saveConvertedCopy(
 
             if (!save_result.success) {
                 spdlog::error("Failed to save converted copy: {}", save_result.error);
-                notify_(ConversionNotificationType::Error,
-                        "Failed to save converted copy: " + save_result.error);
                 return;
             }
 
@@ -285,9 +278,9 @@ void MapConversionHandler::saveConvertedCopy(
                     summary += std::format(" {} warning(s) logged.",
                                            save_result.warnings.size());
                 }
-                notify_(ConversionNotificationType::Warning, summary);
+                spdlog::warn("{}", summary);
             } else {
-                notify_(ConversionNotificationType::Success, summary);
+                spdlog::info("{}", summary);
             }
         });
 }

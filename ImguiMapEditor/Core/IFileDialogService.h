@@ -96,19 +96,16 @@ private:
 struct OpenFileDialogOptions {
     std::vector<FileFilter> filters;
     std::filesystem::path default_directory;
-    bool allow_many = false;
 };
 
 struct SaveFileDialogOptions {
     std::vector<FileFilter> filters;
     std::filesystem::path default_directory;
     std::string default_filename;
-    std::filesystem::path default_file_path;
 };
 
 struct OpenFolderDialogOptions {
     std::filesystem::path default_directory;
-    bool allow_many = false;
 };
 
 /**

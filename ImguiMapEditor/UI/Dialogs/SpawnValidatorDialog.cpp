@@ -13,6 +13,7 @@
 #include <cfloat>
 #include <format>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 #include <string_view>
 
 namespace MapEditor::UI {
@@ -195,9 +196,7 @@ void SpawnValidatorDialog::fixAllFilteredTimes(
     if (ctx.on_tiles_mutated && !affected.empty()) {
       ctx.on_tiles_mutated(affected);
     }
-    if (ctx.on_notify) {
-      ctx.on_notify(1, std::format("Fixed spawntime on {} creature(s).", fixed));
-    }
+    spdlog::info("Fixed spawntime on {} creature(s).", fixed);
     runScan(ctx);
   }
 }
@@ -309,9 +308,7 @@ void SpawnValidatorDialog::render(const Context &ctx) {
       if (ctx.on_tiles_mutated && !affected.empty()) {
         ctx.on_tiles_mutated(affected);
       }
-      if (ctx.on_notify) {
-        ctx.on_notify(1, std::format("Removed {} broken spawn entry(ies).", removed));
-      }
+      spdlog::info("Removed {} broken spawn entry(ies).", removed);
       runScan(ctx);
     }
   } else if (!confirm_remove_all_.isOpen() && !pending_remove_all_.empty()) {

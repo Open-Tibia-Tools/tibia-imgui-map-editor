@@ -518,17 +518,17 @@ void testEditTownDialogUint32Ids() {
   // type new name and confirm via Enter preserving exact uint32_t ID.
   bool town_modal_open = false;
   runImGuiFrame([&]() {
-    (void)dlg.render(&map, &history, nullptr, {});
+    (void)dlg.render(&map, &history, nullptr);
     town_modal_open = ImGui::IsPopupOpen("Edit Town###EditTownDialog");
   });
   require(dlg.isOpen() && town_modal_open,
           "EditTownDialog must open for large uint32_t town");
-  runImGuiFrame([&]() { (void)dlg.render(&map, &history, nullptr, {}); });
+  runImGuiFrame([&]() { (void)dlg.render(&map, &history, nullptr); });
   ImGui::GetIO().AddInputCharactersUTF8("MegaCityRenamed");
-  runImGuiFrame([&]() { (void)dlg.render(&map, &history, nullptr, {}); });
+  runImGuiFrame([&]() { (void)dlg.render(&map, &history, nullptr); });
   EditTownResult res{};
   sendKey(ImGuiKey_Enter, true);
-  runImGuiFrame([&]() { res = dlg.render(&map, &history, nullptr, {}); });
+  runImGuiFrame([&]() { res = dlg.render(&map, &history, nullptr); });
   sendKey(ImGuiKey_Enter, false);
   require(res.saved && res.townId == kLargeId && map.getTown(kLargeId) != nullptr &&
               map.getTown(kLargeId)->id == kLargeId &&
@@ -550,13 +550,13 @@ void testEditTownDialogUint32Ids() {
   create_modal.openCreate(create_map);
   require(create_modal.getEditId() == kLargeId + 1u,
           "openCreate must initialize next ID to 3000000001u");
-  runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr, {}); });
-  runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr, {}); });
+  runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr); });
+  runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr); });
   ImGui::GetIO().AddInputCharactersUTF8("NewMegaCity");
-  runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr, {}); });
+  runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr); });
   EditTownResult create_res{};
   sendKey(ImGuiKey_Enter, true);
-  runImGuiFrame([&]() { create_res = create_modal.render(&create_map, &history, nullptr, {}); });
+  runImGuiFrame([&]() { create_res = create_modal.render(&create_map, &history, nullptr); });
   sendKey(ImGuiKey_Enter, false);
   require(create_res.saved && create_res.townId == kLargeId + 1u &&
               create_map.getTown(kLargeId + 1u) != nullptr &&
@@ -582,7 +582,7 @@ void testCanaryZonePanelRejectsDefaultName() {
   uint16_t active_zone_id = 0u;
 
   for (const char *forbidden : {"default", "Default", "  DEFAULT  "}) {
-    PaletteModalDrainTestAccess::openCanaryAddModal(view);
+    view.openAddZoneModal();
     bool zone_modal_open = false;
     runImGuiFrame([&]() {
       view.renderModals(ctx, active_zone_id);
@@ -609,7 +609,7 @@ void testCanaryZonePanelRejectsDefaultName() {
   }
 
   // Valid name succeeds cleanly
-  PaletteModalDrainTestAccess::openCanaryAddModal(view);
+  view.openAddZoneModal();
   runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
   runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
   ImGui::GetIO().AddInputCharactersUTF8("BossRoom");

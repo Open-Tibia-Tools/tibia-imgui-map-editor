@@ -173,7 +173,7 @@ void testUShapedGroundStrokeMergedContourAnd25dOcclusion() {
     rig.controller.continueStroke(p);
   }
 
-  const auto &tracker = rig.preview_service.getActiveStrokeTracker();
+  auto &tracker = rig.preview_service.getActiveStrokeTracker();
   require(tracker.isActive() && tracker.hasChanges() &&
               tracker.hasAnyPrimary() && !tracker.hasAnyAlert(),
           "U-shaped Ground drag must populate ActiveStrokeDiffTracker Primary");
@@ -187,14 +187,13 @@ void testUShapedGroundStrokeMergedContourAnd25dOcclusion() {
       .view_settings = &vs,
       .active_floor = 7,
       .zoom = 1.0f,
-      .extract_cpu_segments = true,
   };
   ActiveStrokeSilhouetteResult out;
   ActiveStrokeSilhouetteBuilder::build(req, out);
 
   require(out.active && out.has_primary && !out.has_alert &&
               out.tier == ActiveStrokeSilhouetteTier::UnclippedSprite &&
-              out.primary.mask.step == 1 && !out.primary.contour_segments.empty(),
+              out.primary.mask.step == 1 && out.primary.mask.isValid(),
           "U-shaped stroke must emit crisp step=1 UnclippedSprite Gold mask");
 
   size_t vis = 0, occ = 0;
@@ -253,7 +252,7 @@ void testLargeViewportClippedStrokeSharedAlignmentAndLod() {
     rig.controller.continueStroke({x, 10, 7});
   }
 
-  const auto &tracker = rig.preview_service.getActiveStrokeTracker();
+  auto &tracker = rig.preview_service.getActiveStrokeTracker();
   require(tracker.isActive() && tracker.hasChanges() && tracker.hasAnyAlert(),
           "40-tile Ctrl+Erase must populate ActiveStrokeDiffTracker");
 
@@ -416,7 +415,7 @@ void testCacheStabilityAndCleanRevertAfterEndStroke() {
   rig.controller.continueStroke({10, 10, 7});
   rig.controller.continueStroke({11, 10, 7});
 
-  const auto &tracker = rig.preview_service.getActiveStrokeTracker();
+  auto &tracker = rig.preview_service.getActiveStrokeTracker();
   const uint64_t rev_after_paint = tracker.getRevision();
   ViewSettings vs;
   ActiveStrokeSilhouetteCache cache;
@@ -454,17 +453,16 @@ void testCacheStabilityAndCleanRevertAfterEndStroke() {
           "Steady revision + Tier 1 pan must hit cache with 0 rebuilds");
 
   // Headless PreviewOverlay::render smoke during active stroke with EMPTY
-  // hover tiles (verifies activeStrokeMode does NOT resetFrameCaches / exit).
+  // hover tiles (verifies activeStrokeMode runs safely without resetting
+  // tracker/cache; GPU silhouette rendering is validated by SilhouetteOverlayGlTests).
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
   PreviewOverlay overlay;
   const std::vector<PreviewTileData> empty_tiles;
   Core::HighlightSettings hs{};
   hs.mode = Core::HighlightMode::Modern;
   hs.modern_pulse = false;
-  int stroke_verts = 0;
   TestHarness::runImGuiFrame([&]() {
     ImDrawList *dl = ImGui::GetForegroundDrawList();
-    const int before = dl->VtxBuffer.Size;
     PreviewRenderRequest preq{};
     preq.drawList = dl;
     preq.clientData = &rig.cd;
@@ -480,13 +478,12 @@ void testCacheStabilityAndCleanRevertAfterEndStroke() {
     preq.viewSettings = &vs;
     preq.activeStrokeTracker = &tracker;
     overlay.render(preq);
-    stroke_verts = dl->VtxBuffer.Size - before;
   });
-  require(stroke_verts > 0,
-          "PreviewOverlay::render must draw active stroke even when hover tiles are empty");
+  require(f2.active && f2.has_primary && f2.primary.mask.isValid(),
+          "Active stroke R8 silhouette mask must stay valid across empty hover tiles");
 
   // endStroke() cleanly deactivates tracker, clears silhouette cache, and
-  // allows normal hover preview to resume on the next frame!
+  // allows normal hover WYSIWYG preview to resume on the next frame!
   rig.controller.endStroke();
   require(!tracker.isActive() && !tracker.hasChanges(),
           "endStroke must clear ActiveStrokeDiffTracker");
@@ -503,10 +500,25 @@ void testCacheStabilityAndCleanRevertAfterEndStroke() {
   require(hover_overrides.rebuild(rig.map, &rig.cd, hover_tiles, {12, 10, 7},
                                   false, 1u, 1u, rig.map.getRevision()),
           "post-stroke hover override rebuild failed");
-  int hover_verts = 0;
+  AppLogic::WysiwygPreviewSilhouetteResult hover_sil;
+  AppLogic::WysiwygPreviewSilhouetteBuilder::build(
+      AppLogic::WysiwygPreviewSilhouetteRequest{
+          .map = &rig.map,
+          .preview_overrides = &hover_overrides,
+          .client_data = &rig.cd,
+          .sprite_manager = rig.sm.get(),
+          .view_settings = &vs,
+          .active_floor = 7,
+          .zoom = 1.0f,
+      },
+      hover_sil);
+  size_t hover_vis = 0, hover_occ = 0;
+  countMaskBits(hover_sil.primary.mask, hover_vis, hover_occ);
+  require(hover_sil.active && hover_sil.has_primary && hover_vis == 1024u &&
+              hover_occ == 0u,
+          "Post-stroke hover WYSIWYG must produce crisp 1024px R8 silhouette mask");
   TestHarness::runImGuiFrame([&]() {
     ImDrawList *dl = ImGui::GetForegroundDrawList();
-    const int before = dl->VtxBuffer.Size;
     PreviewRenderRequest preq{};
     preq.drawList = dl;
     preq.clientData = &rig.cd;
@@ -526,10 +538,7 @@ void testCacheStabilityAndCleanRevertAfterEndStroke() {
     preq.previewTileOverrides = &hover_overrides;
     preq.activeStrokeTracker = &tracker;
     overlay.render(preq);
-    hover_verts = dl->VtxBuffer.Size - before;
   });
-  require(hover_verts > 0,
-          "PreviewOverlay::render must resume normal hover WYSIWYG after endStroke");
 }
 
 // 5) Dual Monster+NPC erase: StrokeAlertTileOverrideProvider preserves the

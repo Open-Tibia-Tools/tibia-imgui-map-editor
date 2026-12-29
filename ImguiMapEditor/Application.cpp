@@ -26,7 +26,6 @@
 
 // Services
 #include "Services/ClientDataService.h"
-#include "Services/LoggingNotificationSink.h"
 #include "Services/StoragePaths.h"
 
 // Presentation & UI Components (complete types needed for UIComponentContainer destruction)
@@ -64,7 +63,6 @@ bool Application::initialize() {
   dialogs_.import_map.setFileDialogService(&platform_manager_.getFileDialogService());
   dialogs_.import_monsters.setFileDialogService(&platform_manager_.getFileDialogService());
   dialogs_.client_config.setFileDialogService(&platform_manager_.getFileDialogService());
-  dialogs_.preferences.setNotificationSink(notification_sink_.get());
   dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
   dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
   dialogs_.preferences.setVersionRegistry(&settings_registry_->getVersionRegistry());
@@ -212,8 +210,6 @@ void Application::initializeUIComponents() {
               },
       });
 
-  notification_sink_ = std::make_unique<Services::LoggingNotificationSink>();
-
   UIFactoryContext ctx{
       .view_settings = settings_registry_->getViewSettings(),
       .selection_settings = settings_registry_->getSelectionSettings(),
@@ -224,14 +220,12 @@ void Application::initializeUIComponents() {
       .recent_locations = settings_registry_->getRecentLocations(),
       .tab_manager = tab_manager_,
       .mode_coordinator = *mode_coordinator_,
-      .notification_sink = *notification_sink_,
       .state_manager = state_manager_,
       .brush_system = *brush_system_,
       .brush_controller = brush_system_->getController(),
       .brush_registry = brush_system_->getRegistry(),
       .tileset_service = brush_system_->getTilesetService(),
       .technical_items = &settings_registry_->getTechnicalItems(),
-      .shader_directory = shader_directory_,
       .rendering_manager = &rendering_manager_,
       .file_dialog_service = &platform_manager_.getFileDialogService(),
       .system_launcher = &platform_manager_.getSystemLauncher()};
@@ -328,32 +322,6 @@ void Application::wireCallbacks() {
                  const auto &center) {
             onMapLoaded(std::move(map), std::move(client_data),
                         std::move(sprite_manager), center);
-          },
-      .on_notification =
-          [sink = notification_sink_.get()](int type,
-                                            const std::string &message) {
-            if (!sink) {
-              return;
-            }
-            using NT = AppLogic::MapOperationHandler::NotificationType;
-            auto level = Core::NotificationLevel::Info;
-            switch (static_cast<NT>(type)) {
-            case NT::Success:
-              level = Core::NotificationLevel::Success;
-              break;
-            case NT::Error:
-              level = Core::NotificationLevel::Error;
-              break;
-            case NT::Warning:
-              level = Core::NotificationLevel::Warning;
-              break;
-            case NT::Info:
-            default:
-              level = Core::NotificationLevel::Info;
-              break;
-            }
-            sink->notify(level, message,
-                         Core::INotificationSink::kDefaultInfoDurationMs);
           }};
 
   // Wire session-destroy callback to cancel active search, pending

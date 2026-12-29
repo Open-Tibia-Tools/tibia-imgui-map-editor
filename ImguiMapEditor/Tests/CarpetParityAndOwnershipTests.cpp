@@ -20,6 +20,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
@@ -159,8 +160,12 @@ void testEmptyCarpetAndFourDiagonalFallback(const std::filesystem::path &d1098) 
     Tile scratch(vp);
     Services::Autoborder::PlacementIntent intent;
     intent.brush = bad; intent.mode = Mode::Draw; intent.positions = {vp}; intent.context = ctx;
-    const auto res = Services::Autoborder::applyPlannedIntentWithHistory(engine, map, hist, intent);
-    require(!bad->placeCenterTile(scratch, ctx) && engine.plan(map, intent).empty() &&
+    Services::Autoborder::AutoborderScratch abScratch;
+    Services::Autoborder::TileDiffList emptyDiffs;
+    engine.planInto(map, intent, abScratch, emptyDiffs, false);
+    const auto res = Services::Autoborder::applyPlannedIntentWithHistory(
+        engine, map, hist, intent, abScratch);
+    require(!bad->placeCenterTile(scratch, ctx) && emptyDiffs.empty() &&
                 res == Services::Autoborder::PlannedMutationResult::NoChange &&
                 !hist.canUndo() && map.getTile(vp) == nullptr,
             "empty/zero-chance carpet must leave no void shell or undo");
@@ -388,7 +393,9 @@ void testUnderPropsDirtyMarkingAndAutoBorderOffDrag() {
   Services::Autoborder::PlacementIntent pi;
   pi.brush = carpet; pi.mode = Mode::Draw; pi.positions = {{11, 10, 7}};
   pi.context = {.clientData = &cd, .brushRegistry = &reg, .ownerBrushId = reg.getBrushId(carpet)};
-  const auto diffs = engine.plan(dMap, pi);
+  Services::Autoborder::AutoborderScratch abScratch;
+  Services::Autoborder::TileDiffList diffs;
+  engine.planInto(dMap, pi, abScratch, diffs, false);
   require(diffs.size() == 1 && diffs[0].position == Position{11, 10, 7},
           "Unchanged OTBM carpet neighbor must emit 0 phantom diffs");
 

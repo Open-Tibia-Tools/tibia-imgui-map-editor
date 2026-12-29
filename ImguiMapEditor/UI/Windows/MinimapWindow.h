@@ -5,7 +5,6 @@
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <imgui.h>
 #include <memory>
@@ -15,7 +14,6 @@ namespace MapEditor {
 
 namespace Core {
 class IFileDialogService;
-class INotificationSink;
 } // namespace Core
 
 namespace Domain {
@@ -65,15 +63,11 @@ public:
   void setViewSettings(Services::ViewSettings *settings) {
     view_settings_ = settings;
   }
-  void setShaderDirectory(std::filesystem::path /*shader_directory*/) {}
   void setViewportSyncCallback(ViewportSyncCallback callback) {
     viewport_sync_callback_ = std::move(callback);
   }
   void setExportMinimapCallback(std::function<void()> callback) {
     on_export_minimap_ = std::move(callback);
-  }
-  void setNotificationSink(Core::INotificationSink *sink) {
-    notification_sink_ = sink;
   }
   void setFileDialogService(Core::IFileDialogService *service) noexcept {
     file_dialog_service_ = service;
@@ -108,7 +102,6 @@ private:
   Domain::ChunkedMap *current_map_ = nullptr;
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
-  Core::INotificationSink *notification_sink_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
 

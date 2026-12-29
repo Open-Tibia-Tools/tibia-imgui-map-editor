@@ -127,19 +127,8 @@ MapOperationHandler::MapOperationHandler(
   loading_service_ = std::make_unique<MapLoadingService>(
       versions, view_settings_, brush_registry_, tileset_service_);
 
-  // Create conversion handler with notification callback
-  conversion_handler_ = std::make_unique<MapConversionHandler>(
-      tab_manager, nullptr,
-      [this](ConversionNotificationType type, const std::string &msg) {
-        NotificationType nt = NotificationType::Info;
-        switch (type) {
-        case ConversionNotificationType::Info:    nt = NotificationType::Info; break;
-        case ConversionNotificationType::Success: nt = NotificationType::Success; break;
-        case ConversionNotificationType::Warning: nt = NotificationType::Warning; break;
-        case ConversionNotificationType::Error:   nt = NotificationType::Error; break;
-        }
-        notify(nt, msg);
-      });
+  conversion_handler_ =
+      std::make_unique<MapConversionHandler>(tab_manager, nullptr);
 }
 
 // Destructor must be defined in .cpp where MapConversionHandler is complete

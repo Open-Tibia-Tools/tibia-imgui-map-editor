@@ -15,13 +15,8 @@ toImTextureId(Core::TextureHandle handle) noexcept {
   return static_cast<ImTextureID>(raw);
 }
 
-[[nodiscard]] inline ImTextureID toImTextureId(const void *ptr) noexcept {
-  return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(ptr));
-}
-
 struct SamplerCallbacks {
   ImDrawCallback set_nearest = nullptr;
-  ImDrawCallback set_linear = nullptr;
   ImDrawCallback reset_render_state = nullptr;
 };
 
@@ -36,20 +31,9 @@ inline void SetSamplerCallbacks(const SamplerCallbacks &callbacks) noexcept {
   detail::samplerCallbacksStorage() = callbacks;
 }
 
-[[nodiscard]] inline const SamplerCallbacks &GetSamplerCallbacks() noexcept {
-  return detail::samplerCallbacksStorage();
-}
-
 inline void DrawCallback_SetSamplerNearest(const ImDrawList *parent_list,
                                            const ImDrawCmd *cmd) {
   if (const auto cb = detail::samplerCallbacksStorage().set_nearest) {
-    cb(parent_list, cmd);
-  }
-}
-
-inline void DrawCallback_SetSamplerLinear(const ImDrawList *parent_list,
-                                          const ImDrawCmd *cmd) {
-  if (const auto cb = detail::samplerCallbacksStorage().set_linear) {
     cb(parent_list, cmd);
   }
 }

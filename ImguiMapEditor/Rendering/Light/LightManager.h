@@ -20,7 +20,6 @@ class ClientDataService;
 namespace Rendering {
 
 class GpuDevice;
-class GpuFrameContext;
 class GpuPipelineCache;
 class GpuStagingRing;
 
@@ -44,29 +43,7 @@ public:
                const Domain::LightConfig &config, SDL_GPUCopyPass *copy_pass,
                GpuStagingRing &staging);
 
-  void prepare(const Domain::ChunkedMap &map, int viewport_width,
-               int viewport_height, float camera_x, float camera_y, float zoom,
-               int start_floor, int end_floor, int current_floor,
-               uint8_t ambient_level, uint8_t ambient_color,
-               SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging);
-
-  void prepare(const Domain::ChunkedMap &map, int viewport_width,
-               int viewport_height, float camera_x, float camera_y, float zoom,
-               int current_floor, int start_floor, int end_floor,
-               const Domain::LightConfig &config, GpuDevice &device);
-
-  void prepare(const Domain::ChunkedMap &map, int viewport_width,
-               int viewport_height, float camera_x, float camera_y, float zoom,
-               int start_floor, int end_floor, int current_floor,
-               uint8_t ambient_level, uint8_t ambient_color,
-               GpuDevice &device);
-
   void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
-              SDL_GPUTextureFormat target_format, int viewport_width,
-              int viewport_height, float camera_x, float camera_y,
-              float zoom) const;
-
-  void record(const GpuFrameContext &frame_ctx, SDL_GPURenderPass *render_pass,
               SDL_GPUTextureFormat target_format, int viewport_width,
               int viewport_height, float camera_x, float camera_y,
               float zoom) const;
@@ -137,7 +114,6 @@ private:
                          int32_t base_cx, int32_t base_cy, int dst_width_tiles,
                          std::vector<uint8_t> &dst) const;
 
-  void markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad);
   void markDirtyChunkRect(int32_t min_cx, int32_t min_cy, int32_t max_cx,
                           int32_t max_cy);
   void resetDirtyBox();

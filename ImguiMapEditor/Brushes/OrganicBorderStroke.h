@@ -9,6 +9,7 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class ChunkTileMask;
 namespace History {
 class HistoryManager;
 }
@@ -18,6 +19,7 @@ namespace MapEditor::Services {
 class BrushSettingsService;
 namespace Autoborder {
 class AutoborderEngine;
+struct AutoborderScratch;
 struct PlacementIntent;
 } // namespace Autoborder
 namespace Preview {
@@ -28,6 +30,7 @@ class PreviewService;
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
+class StrokeFootprintRasterizer;
 
 /**
  * Owns Border-Art stamp state and coordinates experimental Border-Art,
@@ -42,13 +45,13 @@ public:
     const Services::BrushSettingsService *settings = nullptr;
     Services::Preview::PreviewService *previewService = nullptr;
     Services::Autoborder::AutoborderEngine *autoborderEngine = nullptr;
+    Services::Autoborder::AutoborderScratch *autoborderScratch = nullptr;
+    StrokeFootprintRasterizer *rasterizer = nullptr;
+    const Domain::ChunkTileMask *paintedMask = nullptr;
     IBrush *activeBrush = nullptr;
     uint32_t strokeModifiers = 0;
     DrawContext baseDrawContext{};
     DrawContext::AltGroundReplaceState *altReplaceState = nullptr;
-    std::function<std::vector<Domain::Position>(const Domain::Position &)>
-        getBrushPositionsForCenter;
-    std::function<bool(const Domain::Position &)> isAlreadyPainted;
     std::function<void(const Domain::Position &)> markPainted;
     std::function<void(Services::Autoborder::PlacementIntent &)>
         populateStrokeScope;

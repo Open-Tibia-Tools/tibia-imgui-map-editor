@@ -91,8 +91,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
         device_, pipelines_, staging_, sprite_batch_, sprite_manager_,
         client_data_);
   }
-  if (!game_target_.resize(device_.handle(), width_px, height_px) ||
-      !game_target_.isValid()) {
+  if (!game_target_.resize(width_px, height_px) || !game_target_.isValid()) {
     game_cache_valid_ = false;
     return {};
   }
@@ -113,7 +112,6 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
       frame_ctx, game_target_, map, state, view_settings, width_px, height_px,
       anim_ticks, /*show_player=*/false);
 
-  ++game_render_count_;
   last_had_missing_sprites_ = game_renderer_->hadMissingSprites();
   last_game_key_ = key;
   cached_game_tex_ = Core::TeleportPreviewTexture{
@@ -185,7 +183,6 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
     return {};
   }
 
-  ++minimap_render_count_;
   last_minimap_key_ = key;
   cached_minimap_tex_ = Core::TeleportPreviewTexture{
       .texture = Core::TextureHandle::fromPtr(minimap_target_.texture()),

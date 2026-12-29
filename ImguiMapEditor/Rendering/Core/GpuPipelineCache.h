@@ -20,8 +20,8 @@ enum class PipelineId : uint8_t {
   SpriteBatchAccumulate,
   TileBatchPreserveDest,
   TileBatchAccumulate,
-  TileBatchOpaque,
   FloorFade,
+  TileMaskOverlay,
   Count
 };
 
@@ -45,13 +45,8 @@ public:
   [[nodiscard]] SDL_GPUComputePipeline *
   getOrCreateCompute(ComputeShaderId id);
 
-  [[nodiscard]] bool prewarmAll(SDL_GPUTextureFormat color_format);
-
   [[nodiscard]] bool isInitialized() const noexcept {
     return device_ != nullptr;
-  }
-  [[nodiscard]] size_t cachedPipelineCount() const noexcept {
-    return pipelines_.size();
   }
 
 private:

@@ -8,7 +8,6 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Controllers/ReplaceController.h"
-#include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
@@ -43,30 +42,6 @@ inline void requireCheck(bool cond, const char *msg) {
     throw std::runtime_error(msg);
   }
 }
-
-class RecordingNotificationSink final : public Core::INotificationSink {
-public:
-  struct Toast {
-    Core::NotificationLevel level;
-    std::string message;
-  };
-
-  void notify(Core::NotificationLevel level, std::string_view message,
-              int) override {
-    toasts.push_back({level, std::string(message)});
-  }
-
-  void clear() noexcept { toasts.clear(); }
-
-  [[nodiscard]] bool has(Core::NotificationLevel level,
-                         std::string_view sub) const {
-    return std::any_of(toasts.begin(), toasts.end(), [&](const Toast &t) {
-      return t.level == level && t.message.find(sub) != std::string::npos;
-    });
-  }
-
-  std::vector<Toast> toasts;
-};
 
 [[nodiscard]] inline Domain::ItemType makeItemType(
     uint16_t id, Domain::ItemGroup group = Domain::ItemGroup::None,
@@ -164,7 +139,7 @@ struct FakeSession {
 
 [[nodiscard]] inline Controllers::ReplaceController makeSingleCtrl(
     FakeSession &session, const Domain::ItemDefinitionStore &store,
-    Core::INotificationSink &sink, const std::filesystem::path &dir,
+    const std::filesystem::path &dir,
     std::shared_ptr<IO::ISpriteSource> sprites = nullptr,
     Brushes::BrushRegistry *reg = nullptr, bool disk_cache = false) {
   return Controllers::ReplaceController(
@@ -173,7 +148,7 @@ struct FakeSession {
         return id == 1u ? session.bind(&store, sprites, reg)
                         : Controllers::ReplaceSessionBinding{};
       },
-      &sink, dir / "rules.toml", dir / "visual_cache", disk_cache);
+      dir / "rules.toml", dir / "visual_cache", disk_cache);
 }
 
 inline void populate16Chunks(Domain::ChunkedMap &map,

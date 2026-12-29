@@ -61,10 +61,8 @@ public:
 
   using SessionID = EditorSession::SessionID;
 
-  // Notification types
+  // Log severity levels for operation feedback
   enum class NotificationType { Success, Error, Info, Warning };
-  using NotificationCallback =
-      std::function<void(NotificationType type, const std::string &message)>;
 
   MapOperationHandler(Services::ConfigService &config,
                        Services::ClientVersionRegistry &versions,
@@ -134,8 +132,8 @@ public:
   void setMapSavedCallback(MapSavedCallback callback) {
     on_map_saved_ = std::move(callback);
   }
-  void setNotificationCallback(NotificationCallback callback) {
-    on_notification_ = std::move(callback);
+  [[nodiscard]] const std::string &getLastError() const noexcept {
+    return last_error_;
   }
   [[nodiscard]] std::optional<Domain::FluidMapping>
   getDetectedFluidMapping() const noexcept;
@@ -245,7 +243,7 @@ private:
   // Callbacks
   MapLoadedCallback on_map_loaded_;
   MapSavedCallback on_map_saved_;
-  NotificationCallback on_notification_;
+  std::string last_error_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
 };

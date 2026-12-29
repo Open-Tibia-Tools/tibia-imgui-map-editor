@@ -179,6 +179,8 @@ set(RENDERING_SOURCES
     Rendering/Overlays/OverlayAtlasBatch.cpp
     Rendering/Overlays/SilhouetteMaskTexture.cpp
     Rendering/Overlays/SilhouetteOverlayRenderer.cpp
+    Rendering/Overlays/TileMaskGpuBuffer.cpp
+    Rendering/Overlays/TileMaskOverlayRenderer.cpp
     # ItemPreviewRenderer.cpp removed - now using unified PreviewRenderer
     Rendering/Light/LightGatherer.cpp
     Rendering/Light/LightTexture.cpp
@@ -323,6 +325,7 @@ set(SERVICES_SOURCES
     Services/GamePreview/PreviewPathfinder.cpp
     Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
+    Services/Autoborder/AutoborderScratch.cpp
     Services/Autoborder/AutoborderFootprintOps.cpp
     Services/Autoborder/DualGridBorderPlanner.cpp
     Services/Autoborder/DualGridStampPatterns.cpp
@@ -673,7 +676,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/OutfitOverlay.cpp
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
-    Presentation/Overlays/PreviewModernPerimeterCache.cpp
+    Presentation/Overlays/PreviewTileMaskRenderer.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
     Presentation/Overlays/PreviewOverlaySilhouetteRenderer.cpp
     Presentation/Overlays/PreviewOverlayTileRenderer.cpp
@@ -725,6 +728,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushBucketController.cpp
     Brushes/BrushSelectionState.cpp
     Brushes/BrushStrokeSession.cpp
+    Brushes/StrokeFootprintRasterizer.cpp
     Brushes/BrushTileExecutor.cpp
     Brushes/BrushTileResolver.cpp
     Brushes/BuiltinBrushSet.cpp
@@ -1003,6 +1007,8 @@ add_tme_test(ActiveStrokeDiffTrackerTests Tests/ActiveStrokeDiffTrackerTests.cpp
 add_tme_test(ActiveStrokeSilhouetteTests Tests/ActiveStrokeSilhouetteTests.cpp LABELS core brush services selection)
 add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gpu)
 target_sources(SilhouetteOverlayGlTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(TileMaskOverlayTests Tests/TileMaskOverlayTests.cpp LABELS rendering gpu)
+target_sources(TileMaskOverlayTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
 add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)

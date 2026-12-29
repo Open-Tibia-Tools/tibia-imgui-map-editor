@@ -1,6 +1,7 @@
 #include "PlannedMutation.h"
 
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/TileDiff.h"
 
@@ -9,6 +10,7 @@ namespace MapEditor::Services::Autoborder {
 PlannedMutationResult applyPlannedIntentWithHistory(
     const AutoborderEngine &engine, Domain::ChunkedMap &map,
     Domain::History::HistoryManager &history, const PlacementIntent &intent,
+    AutoborderScratch &scratch,
     std::vector<Domain::Position> *changedPositions) {
   if (changedPositions) {
     changedPositions->clear();
@@ -18,7 +20,8 @@ PlannedMutationResult applyPlannedIntentWithHistory(
     return PlannedMutationResult::Unsupported;
   }
 
-  auto diffs = engine.plan(map, intent);
+  TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
   if (diffs.empty()) {
     return PlannedMutationResult::NoChange;
   }

@@ -44,10 +44,8 @@ public:
   RenderingManager &operator=(const RenderingManager &) = delete;
 
   // === SDL_GPU Lifecycle ===
-  [[nodiscard]] bool initializeGpu(void *native_window_handle);
-  [[nodiscard]] bool initializeGpu(SDL_Window *window);
   [[nodiscard]] bool initializeGpu(SDL_Window *window,
-                                   const GpuDevice::Options &opts);
+                                   const GpuDevice::Options &opts = {});
   void shutdownGpu() noexcept;
   [[nodiscard]] bool isGpuInitialized() const noexcept;
 
@@ -105,8 +103,6 @@ public:
   MapRenderer *getRenderer() const { return renderer_.get(); }
 
   [[nodiscard]] TeleportPreviewRenderer *getOrCreateTeleportPreview();
-
-  bool hasRenderer() const { return renderer_ != nullptr; }
 
   void invalidateCache();
   void release();

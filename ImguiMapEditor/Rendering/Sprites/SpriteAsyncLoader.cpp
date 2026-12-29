@@ -137,7 +137,7 @@ void SpriteAsyncLoader::setGpuDevice(Rendering::GpuDevice *device) {
   gpu_device_ = device;
   if (gpu_device_ != nullptr && gpu_device_->isValid()) {
     if (!stager_.initialize(gpu_device_->handle(),
-                            Config::Performance::PBO_SIZE)) {
+                            Rendering::SpriteUploadStager::DEFAULT_CHUNK_SIZE)) {
       spdlog::error("SpriteAsyncLoader: Failed to initialize "
                     "SpriteUploadStager");
     }
@@ -155,7 +155,7 @@ bool SpriteAsyncLoader::initialize(size_t worker_threads, DataLoader loader) {
   if (gpu_device_ != nullptr && gpu_device_->isValid() &&
       !stager_.isInitialized()) {
     if (!stager_.initialize(gpu_device_->handle(),
-                            Config::Performance::PBO_SIZE)) {
+                            Rendering::SpriteUploadStager::DEFAULT_CHUNK_SIZE)) {
       spdlog::error("SpriteAsyncLoader: Failed to initialize "
                     "SpriteUploadStager");
       load_queue_.reset();
@@ -192,7 +192,7 @@ size_t SpriteAsyncLoader::process(
   }
   if (!stager_.isInitialized() &&
       !stager_.initialize(gpu_device_->handle(),
-                          Config::Performance::PBO_SIZE)) {
+                          Rendering::SpriteUploadStager::DEFAULT_CHUNK_SIZE)) {
     return 0;
   }
 

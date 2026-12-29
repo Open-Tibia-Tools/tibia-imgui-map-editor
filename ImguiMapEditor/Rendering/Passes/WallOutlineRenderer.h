@@ -20,7 +20,6 @@ namespace Rendering {
 
 class GpuDevice;
 class GpuPipelineCache;
-class GpuStagingRing;
 
 /**
  * Renders wall outline overlays on the map viewport via PipelineId::ColorOverlay.
@@ -40,22 +39,16 @@ public:
   void shutdown() noexcept;
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
-  void prepare(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
-               const RenderContext &context);
+  void prepare(SDL_GPUCopyPass *copy_pass,
+               const RenderContext &context) override;
 
   void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
               SDL_GPUTextureFormat target_format,
-              const glm::mat4 &mvp) const;
-
-  void record(SDL_GPURenderPass *render_pass,
-              SDL_GPUTextureFormat target_format, const glm::mat4 &mvp,
-              SDL_GPUCommandBuffer *cmd = nullptr) const;
+              const RenderContext &context) override;
 
   [[nodiscard]] bool wasDrawnThisFrame() const noexcept {
     return visible_this_frame_ && vertex_count_ > 0u && quad_vbo_.isValid();
   }
-
-  void render(const RenderContext & /*context*/) override {}
 
 private:
   static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;

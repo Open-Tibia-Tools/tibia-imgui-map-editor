@@ -2,10 +2,10 @@
 
 #include "Presentation/Overlays/SilhouetteImGuiBridge.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
+#include "Rendering/Overlays/TileMaskOverlayRenderer.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -55,7 +55,6 @@ public:
   // UI::IMapOverlayHost
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) override;
-  void setShaderDirectory(std::filesystem::path shader_directory) override;
   void setGpuContext(Rendering::GpuDevice *device,
                      Rendering::GpuPipelineCache *pipelines,
                      Rendering::GpuStagingRing *staging,
@@ -95,6 +94,8 @@ private:
   Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Rendering::SilhouetteOverlayRenderer silhouette_pipeline_;
   SilhouetteSubmissionQueue silhouette_queue_;
+  Rendering::TileMaskOverlayRenderer tile_mask_pipeline_;
+  TileMaskSubmissionQueue tile_mask_queue_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 
   std::unique_ptr<Rendering::DoorIndicatorOverlay> door_indicator_overlay_;

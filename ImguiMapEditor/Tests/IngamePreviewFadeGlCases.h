@@ -146,13 +146,11 @@ void runFadeAlphaAndOverlayIsolation(
     staging.reset();
     require(staging.mapBatch(true), "Fade: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     preview.renderGamePreview(frame, target, fade_map, fstate, clean_vs, 480,
                               352, ticks, false, now_ms);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
   };
@@ -288,13 +286,11 @@ void runLitMultiFloorFadeParity(
     staging.reset();
     require(staging.mapBatch(true), "Lit fade: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     preview.renderGamePreview(frame, target, lit_map, st, clean_vs, 480, 352,
                               ticks, false, t_ms);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
     return sampleTopDown(readTarget(target), target.getWidth(),
@@ -445,13 +441,11 @@ void runLightToggleAndSwimmingGl(
     staging.reset();
     require(staging.mapBatch(true), "Swim/light: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     const auto crop = preview.renderGamePreview(frame, target, map, st, clean_vs,
                                                 480, 352, ticks, show_player);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
     return sampleTopDown(readTarget(target), target.getWidth(),

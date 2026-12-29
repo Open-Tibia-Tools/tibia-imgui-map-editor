@@ -266,33 +266,6 @@ void LightGatherer::collectColdSourceJobs(
   }
 }
 
-void LightGatherer::commitSourceJobs(std::vector<ColdSourceJob> &jobs) {
-  if (jobs.empty()) {
-    return;
-  }
-  if (source_cache_.size() + jobs.size() > MAX_SOURCE_CHUNKS) {
-    source_cache_.clear();
-    max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
-    source_cache_evicted_ = true;
-  }
-  for (auto &job : jobs) {
-    if (!job.chunk && !job.chunk_above) {
-      continue;
-    }
-    CachedChunkSources &entry =
-        source_cache_[chunkKey(job.cx, job.cy, job.floor)];
-    entry.content_version = job.chunk ? job.chunk->getContentVersion() : 0u;
-    entry.above_content_version = job.above_content_version;
-    entry.sources.swap(job.sources);
-    entry.shade_mask = job.shade_mask;
-    entry.has_any_shade = job.has_any_shade;
-    entry.max_radius = job.max_radius;
-    if (static_cast<int>(job.max_radius) > max_observed_radius_) {
-      max_observed_radius_ = static_cast<int>(job.max_radius);
-    }
-  }
-}
-
 LightGatherer::SourceDiffResult
 LightGatherer::commitSourceJobAndDiff(ColdSourceJob &job) {
   auto sourcesEqual = [](const std::vector<Domain::LightSource> &a,

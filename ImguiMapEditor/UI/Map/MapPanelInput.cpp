@@ -5,13 +5,13 @@
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
-#include "Core/INotificationSink.h"
 #include "Core/KeyCodes.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Core/ImGuiKeyMap.h"
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 #include <string_view>
 
 namespace MapEditor {
@@ -234,11 +234,10 @@ void MapPanelInput::handleBucketMode(
     const auto fillResult = brush_controller_->confirmBucketAt(
         target_pos, liveMods, {}, hoveredItemId);
     if (fillResult.applied && fillResult.capped) {
-      Core::notifyWarning(
-          notification_sink_,
-          fillResult.capWarning.empty()
-              ? std::string_view("Fill stopped at the safety limit.")
-              : std::string_view(fillResult.capWarning));
+      spdlog::warn("[MapPanelInput] {}",
+                   fillResult.capWarning.empty()
+                       ? std::string_view("Fill stopped at the safety limit.")
+                       : std::string_view(fillResult.capWarning));
     }
     swallow_left_release_ = true;
   }

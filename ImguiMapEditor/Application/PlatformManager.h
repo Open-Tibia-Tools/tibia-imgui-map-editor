@@ -63,9 +63,6 @@ public:
   Core::IFileDialogService &getFileDialogService() noexcept {
     return file_dialog_service_;
   }
-  Platform::SdlFileDialogService &getSdlFileDialogService() noexcept {
-    return file_dialog_service_;
-  }
   Core::ISystemLauncher &getSystemLauncher() noexcept {
     return system_launcher_;
   }

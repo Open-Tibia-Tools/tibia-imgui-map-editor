@@ -142,7 +142,6 @@ int main() {
     ImGuiPlatformIO &platform_io = ImGui::GetPlatformIO();
     UI::SetSamplerCallbacks(UI::SamplerCallbacks{
         .set_nearest = platform_io.DrawCallback_SetSamplerNearest,
-        .set_linear = platform_io.DrawCallback_SetSamplerLinear,
         .reset_render_state = platform_io.DrawCallback_ResetRenderState,
     });
 

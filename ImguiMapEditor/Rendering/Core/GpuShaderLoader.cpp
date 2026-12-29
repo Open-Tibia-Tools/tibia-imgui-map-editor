@@ -232,18 +232,6 @@ GpuShaderLoader::loadProgram(SDL_GPUDevice *device, ShaderId shader_id,
   return prog;
 }
 
-LoadedShaderProgram
-GpuShaderLoader::loadProgram(SDL_GPUDevice *device,
-                             std::string_view shader_name,
-                             const std::filesystem::path &shader_directory) {
-  const ShaderProgramMeta *meta = findShaderMetadata(shader_name);
-  if (meta == nullptr) {
-    spdlog::error("GpuShaderLoader: unknown shader '{}'", shader_name);
-    return {};
-  }
-  return loadProgram(device, meta->id, shader_directory);
-}
-
 GpuComputePipeline GpuShaderLoader::loadComputePipeline(
     SDL_GPUDevice *device, ComputeShaderId shader_id,
     const std::filesystem::path &shader_directory) {

@@ -25,7 +25,7 @@
     previewService.updateCursor({40, 40, 7});
     require(previewService.hasPreview(), "ground brush preview is inactive");
     require(previewService.getPreviewTiles().size() ==
-                settings.getBrushOffsets().size(),
+                settings.getCachedOffsets().size(),
             "ground preview does not expand with brush settings");
 
     settings.setStandardSize(0);

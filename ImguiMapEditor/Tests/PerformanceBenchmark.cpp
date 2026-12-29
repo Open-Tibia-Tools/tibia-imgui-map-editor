@@ -142,7 +142,7 @@ struct GpuBenchContext {
     SDL_SetLogOutputFunction(&GpuBenchContext::logHook, this);
     log_hook_installed_ = true;
     const Rendering::GpuDevice::Options opts{
-        .debug_mode = debug_gpu, .driver_name = std::move(driver_arg), .prefer_low_power = false};
+        .debug_mode = debug_gpu, .driver_name = std::move(driver_arg)};
     if (!device.initialize(opts)) { shutdown(); throw std::runtime_error(std::string("GpuDevice::initialize failed: ") + SDL_GetError()); }
     if (!pipelines.initialize(device.handle(), shader_dir)) { shutdown(); throw std::runtime_error("GpuPipelineCache::initialize failed"); }
     if (!staging.initialize(device.handle())) { shutdown(); throw std::runtime_error("GpuStagingRing::initialize failed"); }
@@ -524,7 +524,6 @@ int main(int argc, char **argv) {
   // 5. Headless SDL_GPU Map Rendering Benchmarks (1920x1080)
   constexpr int VW = 1920, VH = 1080;
   Rendering::MapRenderer renderer(&client_data, &sprite_manager);
-  renderer.setShaderDirectory(shader_dir);
   if (!renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) return 1;
   Services::ViewSettings settings;
   settings.show_all_floors = true; settings.show_shade = true;
@@ -533,7 +532,7 @@ int main(int argc, char **argv) {
   settings.show_wall_outline = false;
   renderer.setViewSettings(&settings);
 
-  Rendering::RenderState state(&client_data, shader_dir);
+  Rendering::RenderState state(&client_data);
   Rendering::AnimationTicks ticks{};
   auto setView = [&](float cx, float cy, float zoom, int floor) {
     settings.zoom = zoom;
@@ -650,7 +649,7 @@ int main(int argc, char **argv) {
           : 0ull;
   const uint64_t chunk_slab_bytes =
       static_cast<uint64_t>(state.chunk_cache.getSlabCount()) *
-      Rendering::ChunkSpriteCache::SLAB_CAPACITY *
+      Rendering::ChunkSpriteCache::MAX_SLAB_CAPACITY *
       sizeof(Rendering::TileInstance);
 
   auto [wsf, pkf] = getWorkingSetMB();

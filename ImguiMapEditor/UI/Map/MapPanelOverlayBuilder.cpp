@@ -3,6 +3,7 @@
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/RenderLodPolicy.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -141,13 +142,22 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
     const Domain::ChunkedMap *map, const Rendering::AnimationTicks *anim_ticks,
     const Services::Preview::PreviewTileOverrideProvider *preview_overrides,
     const Domain::ITileOverrideProvider *effective_overrides) {
-  const auto &preview_service = ctx.session->getPreviewService();
-  const auto &stroke_tracker = preview_service.getActiveStrokeTracker();
-  const bool skip_hover_tiles =
+  auto &preview_service = ctx.session->getPreviewService();
+  auto &stroke_tracker = preview_service.getActiveStrokeTracker();
+  const auto &frame_ctx = preview_service.getFrameContext();
+  const bool modern_active_non_erase_stroke =
       ctx.highlight_settings &&
       ctx.highlight_settings->mode == Core::HighlightMode::Modern &&
       stroke_tracker.isActive() && stroke_tracker.hasChanges() &&
       !stroke_tracker.isEraseStroke();
+  const auto footprint_mask =
+      modern_active_non_erase_stroke
+          ? std::optional<Services::Preview::PreviewFootprintMaskView>{}
+          : preview_service.getFootprintMask();
+  const bool skip_hover_tiles =
+      modern_active_non_erase_stroke ||
+      (frame_ctx.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
+       footprint_mask.has_value());
   return PreviewOverlayRequest{
       .drawList = draw_list,
       .clientData = ctx.renderer ? ctx.renderer->getClientData() : nullptr,
@@ -180,6 +190,8 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       .activeStrokeTracker = &preview_service.getActiveStrokeTracker(),
       .isPasteOrDrag = preview_service.isPasteOrDragPreview(),
       .anchorInvariantRigid = preview_service.isAnchorInvariantRigid(),
+      .detailTier = frame_ctx.detail_tier,
+      .footprintMask = footprint_mask,
   };
 }
 

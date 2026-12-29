@@ -66,13 +66,13 @@ public:
 
   /**
    * Extract all sessions from the manager without destroying them.
-   * Used for deferred destruction to avoid OpenGL crashes.
+   * Used for deferred destruction to avoid GPU resource hazards.
    */
   std::vector<std::unique_ptr<EditorSession>> extractAllSessions();
 
   /**
    * Extract a session from the manager without destroying it.
-   * Used for deferred destruction to avoid OpenGL crashes.
+   * Used for deferred destruction to avoid GPU resource hazards.
    * @param index Tab index to extract
    * @return Unique pointer to the extracted session, or nullptr if invalid
    * index

@@ -152,79 +152,6 @@ bool LightTexture::stageAndUploadRect(SDL_GPUCopyPass *copy_pass,
   return true;
 }
 
-bool LightTexture::immediateUploadRect(SDL_GPUDevice *device,
-                                       const uint8_t *rgba_data, int x, int y,
-                                       int w, int h) {
-  if (device == nullptr || !texture_.isValid() || rgba_data == nullptr ||
-      w <= 0 || h <= 0) {
-    return false;
-  }
-
-  uint32_t dst_row_bytes = 0u;
-  uint32_t total_bytes = 0u;
-  if (!copyRowsAligned256(nullptr, nullptr, static_cast<uint32_t>(w),
-                          static_cast<uint32_t>(h), dst_row_bytes,
-                          total_bytes)) {
-    return false;
-  }
-
-  SDL_GPUTransferBufferCreateInfo tb_info{};
-  tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-  tb_info.size = total_bytes;
-  GpuTransferBuffer staging(device,
-                            SDL_CreateGPUTransferBuffer(device, &tb_info));
-  if (!staging) {
-    spdlog::error("LightTexture: transfer buffer creation failed: {}",
-                  SDL_GetError());
-    return false;
-  }
-
-  void *mapped = SDL_MapGPUTransferBuffer(device, staging.get(), false);
-  if (mapped == nullptr) {
-    spdlog::error("LightTexture: SDL_MapGPUTransferBuffer failed: {}",
-                  SDL_GetError());
-    return false;
-  }
-  (void)copyRowsAligned256(static_cast<uint8_t *>(mapped), rgba_data,
-                           static_cast<uint32_t>(w), static_cast<uint32_t>(h),
-                           dst_row_bytes, total_bytes);
-  SDL_UnmapGPUTransferBuffer(device, staging.get());
-
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
-  if (cmd == nullptr) {
-    spdlog::error("LightTexture: SDL_AcquireGPUCommandBuffer failed: {}",
-                  SDL_GetError());
-    return false;
-  }
-
-  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd);
-  if (copy_pass == nullptr) {
-    SDL_CancelGPUCommandBuffer(cmd);
-    return false;
-  }
-
-  SDL_GPUTextureTransferInfo src{};
-  src.transfer_buffer = staging.get();
-  src.offset = 0u;
-  src.pixels_per_row = dst_row_bytes / 4u;
-  src.rows_per_layer = static_cast<Uint32>(h);
-
-  SDL_GPUTextureRegion dst{};
-  dst.texture = texture_.handle();
-  dst.mip_level = 0u;
-  dst.layer = 0u;
-  dst.x = static_cast<Uint32>(x);
-  dst.y = static_cast<Uint32>(y);
-  dst.z = 0u;
-  dst.w = static_cast<Uint32>(w);
-  dst.h = static_cast<Uint32>(h);
-  dst.d = 1u;
-
-  SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
-  SDL_EndGPUCopyPass(copy_pass);
-  return SDL_SubmitGPUCommandBuffer(cmd);
-}
-
 bool LightTexture::upload(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
                           const std::vector<uint8_t> &buffer, int width,
                           int height) {
@@ -256,40 +183,6 @@ bool LightTexture::upload(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
   return true;
 }
 
-bool LightTexture::upload(GpuDevice &device, const std::vector<uint8_t> &buffer,
-                          int width, int height) {
-  if (width <= 0 || height <= 0) {
-    return false;
-  }
-  const size_t required =
-      static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
-  if (buffer.size() < required) {
-    return false;
-  }
-  return upload(device, buffer.data(), width, height);
-}
-
-bool LightTexture::upload(GpuDevice &device, const uint8_t *rgba_data,
-                          int width, int height) {
-  if (!device.isValid() || rgba_data == nullptr || width <= 0 || height <= 0) {
-    return false;
-  }
-  if (!initialized_ || device_ != device.handle()) {
-    if (!initialize(device)) {
-      return false;
-    }
-  }
-  if (!ensureStorage(width, height)) {
-    return false;
-  }
-  if (!immediateUploadRect(device_, rgba_data, 0, 0, width, height)) {
-    return false;
-  }
-  width_ = width;
-  height_ = height;
-  return true;
-}
-
 bool LightTexture::uploadSubRect(SDL_GPUCopyPass *copy_pass,
                                  GpuStagingRing &staging,
                                  const uint8_t *rgba_data, int x, int y, int w,
@@ -302,18 +195,6 @@ bool LightTexture::uploadSubRect(SDL_GPUCopyPass *copy_pass,
     return false;
   }
   return stageAndUploadRect(copy_pass, staging, rgba_data, x, y, w, h);
-}
-
-bool LightTexture::uploadSubRect(GpuDevice &device, const uint8_t *rgba_data,
-                                 int x, int y, int w, int h) {
-  if (!initialized_ || !device.isValid() || device_ != device.handle() ||
-      !texture_.isValid() || rgba_data == nullptr || w <= 0 || h <= 0) {
-    return false;
-  }
-  if (x < 0 || y < 0 || x + w > width_ || y + h > height_) {
-    return false;
-  }
-  return immediateUploadRect(device_, rgba_data, x, y, w, h);
 }
 
 } // namespace MapEditor::Rendering

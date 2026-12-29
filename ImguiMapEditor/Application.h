@@ -38,10 +38,6 @@
 
 // Forward declarations to reduce compilation dependencies
 namespace MapEditor {
-namespace Core {
-class INotificationSink;
-} // namespace Core
-
 namespace Domain {
 class ChunkedMap;
 struct Position;
@@ -119,7 +115,6 @@ private:
   // Brush system & canvas mode authority (must outlive ui_ and dialogs_)
   std::unique_ptr<Brushes::BrushSystem> brush_system_;
   std::unique_ptr<AppLogic::CanvasModeCoordinator> mode_coordinator_;
-  std::unique_ptr<Core::INotificationSink> notification_sink_;
 
   // UI components & controllers
   UIComponentContainer ui_;
@@ -143,7 +138,7 @@ private:
 
   /**
    * Process deferred actions (session destruction) at end of frame.
-   * Called after render() to ensure OpenGL resources are destroyed safely.
+   * Called after render() to ensure GPU resources are destroyed safely.
    */
   void processDeferredActions();
 

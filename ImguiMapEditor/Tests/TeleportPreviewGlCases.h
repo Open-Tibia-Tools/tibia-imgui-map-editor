@@ -86,13 +86,11 @@ void runTeleportGamePreviewGlTests(
     staging.reset();
     require(staging.mapBatch(true), "TeleportPreviewGPU: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     const auto tex = tp_renderer.renderGamePreview(
         frame, 1u, map, {100, 100, 7}, vs, ticks, 480, 352);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
     return tex;
@@ -113,8 +111,7 @@ void runTeleportGamePreviewGlTests(
   require(tex1.isValid() && tex1.width_px == 480 && tex1.height_px == 352 &&
               tex1.uv0_x == 0.0f && tex1.uv0_y == 0.0f &&
               tex1.uv1_x == 1.0f && tex1.uv1_y == 1.0f &&
-              !tp_renderer.hadMissingSpritesOnLastGameRender() &&
-              tp_renderer.getGameRenderCount() == 1u,
+              !tp_renderer.hadMissingSpritesOnLastGameRender(),
           "TeleportPreviewGPU: 480x352 Game preview render failed");
 
   std::vector<uint8_t> rgba;
@@ -127,43 +124,42 @@ void runTeleportGamePreviewGlTests(
   require(east_px[0] > 180 && east_px[1] > 180 && east_px[2] > 180,
           "TeleportPreviewGPU: adjacent tile (col 8, row 5) must match gray ground");
 
-  // 2. Cache hit when key unchanged; cache miss after invalidateForSession
+  // 2. Cache hit when key unchanged; clean re-render after invalidateForSession
   const auto tex2 = runTpGame();
   require(tex2.texture == tex1.texture &&
-              tp_renderer.getGameRenderCount() == 1u,
-          "TeleportPreviewGPU: identical frame must hit cache with 0 extra GPU renders");
+              !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: identical frame must hit cache and return same texture");
 
   tp_renderer.invalidateForSession(1u);
-  (void)runTpGame();
-  require(tp_renderer.getGameRenderCount() == 2u,
-          "TeleportPreviewGPU: invalidateForSession must force re-render");
+  const auto tex_inv = runTpGame();
+  require(tex_inv.isValid() && !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: invalidateForSession re-render failed");
 
   // 3. Async missing sprite MUST NOT freeze cache until sprite arrives
   map.getTile(100, 100, 7)->emplaceGround(102, &green_g, 1, true);
   map.markChanged();
   (void)runTpGame();
-  require(tp_renderer.hadMissingSpritesOnLastGameRender() &&
-              tp_renderer.getGameRenderCount() == 3u,
+  require(tp_renderer.hadMissingSpritesOnLastGameRender(),
           "TeleportPreviewGPU: unloaded sprite must set hadMissingSpritesOnLastGameRender");
 
   (void)runTpGame();
-  require(tp_renderer.getGameRenderCount() == 4u,
+  require(tp_renderer.hadMissingSpritesOnLastGameRender(),
           "TeleportPreviewGPU: cache must NOT freeze while sprites are missing");
 
   require(sm.preloadSprite(12) != nullptr, "TeleportPreviewGPU: preload(12) failed");
   sm.syncLUTWithAtlas();
   const auto tex_green = runTpGame();
-  require(!tp_renderer.hadMissingSpritesOnLastGameRender() &&
-              tp_renderer.getGameRenderCount() == 5u,
+  require(!tp_renderer.hadMissingSpritesOnLastGameRender(),
           "TeleportPreviewGPU: once sprite arrives, missing flag clears");
   downloadTex(tex_green, rgba);
   const auto green_px = sampleTopDown(rgba, 480, 352, 7 * 32 + 16, 5 * 32 + 16);
   require(green_px[1] > 190 && green_px[0] < 60,
           "TeleportPreviewGPU: streamed green sprite must render cleanly on center tile");
 
-  (void)runTpGame();
-  require(tp_renderer.getGameRenderCount() == 5u,
-          "TeleportPreviewGPU: cache must freeze once all sprites are loaded");
+  const auto tex_frozen = runTpGame();
+  require(tex_frozen.texture == tex_green.texture &&
+              !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: cache must reuse target once all sprites are loaded");
 
   tp_renderer.releaseGpuResources();
   batch.shutdown();

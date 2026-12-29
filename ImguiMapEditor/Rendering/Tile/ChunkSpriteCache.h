@@ -37,7 +37,6 @@ public:
   static constexpr uint32_t INITIAL_SLAB_CAPACITY = 524288u;   // 16 MiB @ 32B
   static constexpr uint32_t MID_SLAB_CAPACITY = 2097152u;      // 64 MiB @ 32B
   static constexpr uint32_t MAX_SLAB_CAPACITY = 4194304u;      // 128 MiB @ 32B
-  static constexpr uint32_t SLAB_CAPACITY = MAX_SLAB_CAPACITY; // Max/slab alias
   static constexpr uint32_t MAX_SLABS = 4u;                    // <= 512 MiB VRAM
   static constexpr size_t MAX_CACHED_CHUNKS = 8192u;
   static constexpr uint32_t INVALID_SLOT = UINT32_MAX;
@@ -130,13 +129,6 @@ public:
     return !prepared_patch_runs_.empty();
   }
 
-  /**
-   * Flush all queued sprite_id patches into an active copy pass using direct
-   * buffer copies (fallback for small/headless tests without a pipeline cache).
-   */
-  void flushSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
-                            GpuStagingRing &staging);
-
   [[nodiscard]] size_t getPendingPatchCount() const noexcept {
     return pending_patches_.size();
   }
@@ -167,7 +159,6 @@ public:
     return total_cached_instances_;
   }
   [[nodiscard]] size_t getSlabCount() const noexcept { return slabs_.size(); }
-  [[nodiscard]] uint64_t getTotalSlabBytes() const noexcept;
 
 private:
   struct FreeBlock {

@@ -49,7 +49,7 @@ void StrokeAlertTileOverrideProvider::rebuild(
     const Domain::ChunkedMap &map,
     const Domain::ITileOverrideProvider *replace_overrides,
     const Services::ClientDataService *client_data,
-    const Services::Preview::ActiveStrokeDiffTracker &tracker,
+    Services::Preview::ActiveStrokeDiffTracker &tracker,
     std::span<const Domain::Position> alert_positions) {
   clear();
   if (alert_positions.empty()) return;

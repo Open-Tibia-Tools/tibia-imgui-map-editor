@@ -1,6 +1,5 @@
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
 
-#include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include <cstring>
@@ -68,31 +67,6 @@ bool SilhouetteMaskTexture::uploadMask(GpuFrameContext &frame_ctx, int width,
         dst.d = 1u;
         SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
       });
-
-  width_ = width;
-  height_ = height;
-  revision_ = revision;
-  return true;
-}
-
-bool SilhouetteMaskTexture::uploadMask(const GpuDevice &device, int width,
-                                       int height, const uint8_t *packed_r8,
-                                       uint64_t revision) {
-  if (width <= 0 || height <= 0 || packed_r8 == nullptr || !device.isValid()) {
-    return false;
-  }
-  if (revision != 0u && revision == revision_ && width == width_ &&
-      height == height_ && tex_.isValid()) {
-    return true;
-  }
-  if (!ensureTextureStorage(device.handle(), width, height)) {
-    return false;
-  }
-  if (!device.uploadTextureImmediate(tex_.handle(), packed_r8,
-                                     static_cast<uint32_t>(width),
-                                     static_cast<uint32_t>(height), 1u)) {
-    return false;
-  }
 
   width_ = width;
   height_ = height;

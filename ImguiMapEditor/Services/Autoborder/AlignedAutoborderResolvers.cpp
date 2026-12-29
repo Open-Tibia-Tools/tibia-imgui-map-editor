@@ -1,4 +1,5 @@
 #include "AutoborderResolvers.h"
+#include "AutoborderEngine.h"
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
@@ -14,6 +15,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
+#include <random>
 #include <vector>
 
 namespace MapEditor::Services::Autoborder {
@@ -91,7 +93,7 @@ public:
   void applyAndResolve(
       Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
       const PlacementIntent &intent,
-      const std::vector<Domain::Position> &affected,
+      const std::vector<Domain::Position> &affected, uint32_t baseSeed,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *carpetBrush =
         Brushes::asBrush<Brushes::CarpetBrush>(intent.brush);
@@ -122,9 +124,13 @@ public:
                 *tile, *registry, Brushes::BrushType::Carpet, carpetBrush,
                 tileForeign);
           }
+          std::mt19937 tileRng(
+              AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+          Brushes::DrawContext tileCtx = intent.context;
+          tileCtx.rng = &tileRng;
           const bool placed =
-              stackMode ? carpetBrush->placeStackedTile(*tile, intent.context)
-                        : carpetBrush->placeCenterTile(*tile, intent.context);
+              stackMode ? carpetBrush->placeStackedTile(*tile, tileCtx)
+                        : carpetBrush->placeCenterTile(*tile, tileCtx);
           if (placed) {
             mutatedAny = true;
             for (const auto *cb : tileForeign) {
@@ -180,8 +186,11 @@ public:
       const auto &scope =
           !intent.stackScope.empty() ? intent.stackScope : affected;
       for (const auto &pos : affected) {
-        carpetBrush->rebuildStackedTile(scratchMap, pos, scope,
-                                        intent.context.rng, &intent.context);
+        std::mt19937 tileRng(AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+        Brushes::DrawContext tileCtx = intent.context;
+        tileCtx.rng = &tileRng;
+        carpetBrush->rebuildStackedTile(scratchMap, pos, scope, &tileRng,
+                                        &tileCtx);
       }
       return;
     }
@@ -194,8 +203,11 @@ public:
     }
 
     for (const auto &pos : affected) {
+      std::mt19937 tileRng(AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+      Brushes::DrawContext tileCtx = intent.context;
+      tileCtx.rng = &tileRng;
       for (const auto *cb : carpets) {
-        cb->rebuildTile(scratchMap, pos, intent.context.rng, &intent.context);
+        cb->rebuildTile(scratchMap, pos, &tileRng, &tileCtx);
       }
     }
   }
@@ -216,7 +228,7 @@ public:
   void applyAndResolve(
       Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
       const PlacementIntent &intent,
-      const std::vector<Domain::Position> &affected,
+      const std::vector<Domain::Position> &affected, uint32_t baseSeed,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *tableBrush =
         Brushes::asBrush<Brushes::TableBrush>(intent.brush);
@@ -246,7 +258,11 @@ public:
                 *tile, *registry, Brushes::BrushType::Table, tableBrush,
                 tileForeign);
           }
-          if (tableBrush->placeAloneTile(*tile, intent.context)) {
+          std::mt19937 tileRng(
+              AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+          Brushes::DrawContext tileCtx = intent.context;
+          tileCtx.rng = &tileRng;
+          if (tableBrush->placeAloneTile(*tile, tileCtx)) {
             mutatedAny = true;
             for (const auto *tb : tileForeign) {
               appendUniquePtr(touchedForeignTables, tb);
@@ -284,8 +300,11 @@ public:
     }
 
     for (const auto &pos : affected) {
+      std::mt19937 tileRng(AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+      Brushes::DrawContext tileCtx = intent.context;
+      tileCtx.rng = &tileRng;
       for (const auto *tb : tables) {
-        tb->rebuildTile(scratchMap, pos, intent.context.rng, &intent.context);
+        tb->rebuildTile(scratchMap, pos, &tileRng, &tileCtx);
       }
     }
   }
@@ -326,7 +345,7 @@ public:
   void applyAndResolve(
       Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
       const PlacementIntent &intent,
-      const std::vector<Domain::Position> &affected,
+      const std::vector<Domain::Position> &affected, uint32_t baseSeed,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *borderBrush =
         Brushes::asBrush<Brushes::BorderBrush>(intent.brush);
@@ -381,7 +400,11 @@ public:
                 *tile, *registry, Brushes::BrushType::Border, borderBrush,
                 tileForeign);
           }
-          if (borderBrush->placeTile(*tile, intent.context)) {
+          std::mt19937 tileRng(
+              AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+          Brushes::DrawContext tileCtx = intent.context;
+          tileCtx.rng = &tileRng;
+          if (borderBrush->placeTile(*tile, tileCtx)) {
             mutatedAny = true;
             for (const auto *bb : tileForeign) {
               appendUniquePtr(touchedForeignBorders, bb);
@@ -411,12 +434,14 @@ public:
       return;
     }
 
-    borderBrush->rebuildTilesSimultaneous(scratchMap, affected,
-                                          intent.context.rng, &intent.context,
-                                          virtualPresence);
+    borderBrush->rebuildTilesSimultaneous(
+        scratchMap, affected, nullptr, &intent.context, virtualPresence,
+        &AutoborderEngine::makeWorldTileSeed, baseSeed);
     for (const auto *bb : touchedForeignBorders) {
-      bb->rebuildTilesSimultaneous(scratchMap, affected, intent.context.rng,
-                                   &intent.context, {});
+      bb->rebuildTilesSimultaneous(scratchMap, affected, nullptr,
+                                   &intent.context, {},
+                                   &AutoborderEngine::makeWorldTileSeed,
+                                   baseSeed);
     }
     for (const auto &pos : affected) {
       if (const auto *tile = scratchMap.getTile(pos);

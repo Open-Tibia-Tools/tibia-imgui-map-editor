@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Core/ThemeType.h"
-#include "Platform/IWindow.h"
 #include <cstdint>
 
 struct SDL_Cursor;
@@ -12,6 +11,8 @@ class GpuFrameContext;
 }
 
 namespace MapEditor::Platform {
+
+class SdlWindow;
 
 /**
  * ImGui backend initialization, single-owner DPI/theme scaling, and shutdown.
@@ -31,7 +32,7 @@ public:
      * @param ini_path Optional path to imgui.ini file (must be stable pointer)
      * @return true if successful
      */
-    bool initialize(IWindow& window, Rendering::GpuDevice& gpu_device,
+    bool initialize(SdlWindow& window, Rendering::GpuDevice& gpu_device,
                     const char* ini_path = nullptr);
 
     /**
@@ -56,11 +57,6 @@ public:
     void renderDrawData(Rendering::GpuFrameContext& frame_ctx);
 
     /**
-     * Update and render secondary platform viewports when enabled.
-     */
-    void renderPlatformWindows();
-
-    /**
      * Set active editor theme and bump theme epoch so style metrics/colors
      * are cleanly rebuilt and scaled on the next frame.
      */
@@ -73,14 +69,13 @@ public:
     void setCrosshairCursorOverride(bool active);
 
     [[nodiscard]] bool isInitialized() const { return initialized_; }
-    [[nodiscard]] float getDpiScale() const { return dpi_scale_; }
 
 private:
     void syncDpiScale();
     void syncBaseFontSize();
     void applyStyleAndScale(float ui_scale);
 
-    IWindow* window_ = nullptr;
+    SdlWindow* window_ = nullptr;
     SDL_Cursor* crosshair_cursor_ = nullptr;
     ThemeType theme_ = ThemeType::DocumentDark;
     uint64_t theme_epoch_ = 1;

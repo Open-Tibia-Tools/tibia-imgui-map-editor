@@ -19,6 +19,7 @@
 #include "Domain/Tile.h"
 #include "IO/BrushXmlReader.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapEditingService.h"
@@ -318,7 +319,10 @@ void testRedirectsHateFriendsAndAltClick() {
   intent.mode = Services::Autoborder::PlacementMode::Draw;
   intent.positions = {{29, 29, 7}};
   intent.context.brushRegistry = &reg;
-  require(engine.plan(map, intent).empty(),
+  Services::Autoborder::AutoborderScratch scratch;
+  Services::Autoborder::TileDiffList emptyWallDiffs;
+  engine.planInto(map, intent, scratch, emptyWallDiffs, false);
+  require(emptyWallDiffs.empty(),
           "P1-16: empty wall brush on void must produce zero diffs");
 }
 

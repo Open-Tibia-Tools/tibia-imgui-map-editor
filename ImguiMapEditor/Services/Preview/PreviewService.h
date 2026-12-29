@@ -1,10 +1,31 @@
 #pragma once
 #include "ActiveStrokeDiffTracker.h"
 #include "IPreviewProvider.h"
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
+namespace MapEditor::Services {
+struct BrushFootprint;
+} // namespace MapEditor::Services
+
 namespace MapEditor::Services::Preview {
+
+/**
+ * Shared DRY helpers for stamping BrushFootprint shapes into anchor-relative
+ * Domain::ChunkTileMask caches and computing O(1) chunk-count estimates.
+ */
+void stampBrushFootprintToMask(const BrushFootprint &fp,
+                               Domain::ChunkTileMask &out);
+
+[[nodiscard]] size_t
+estimateFootprintChunkCount(const BrushFootprint &fp,
+                            const Domain::Position &anchor,
+                            int32_t borderPad = 0) noexcept;
+
+[[nodiscard]] PreviewBounds
+boundsFromTileMask(const Domain::ChunkTileMask &mask) noexcept;
 
 /**
  * Central service managing the active preview.
@@ -94,6 +115,20 @@ public:
      * Update live keyboard modifier bitmask on active provider.
      */
     void updateModifiers(uint32_t modifiers);
+
+    /**
+     * Push per-frame zoom, resolved detail tier, and viewport tile bounds to
+     * the active provider (retained across provider swaps).
+     */
+    void updateFrameContext(const PreviewFrameContext& ctx);
+
+    [[nodiscard]] PreviewFrameContext getFrameContext() const noexcept {
+        return frameContext_.value_or(PreviewFrameContext{});
+    }
+
+    [[nodiscard]] std::optional<PreviewFootprintMaskView> getFootprintMask() const;
+    [[nodiscard]] size_t getEstimatedTileCount() const;
+    [[nodiscard]] size_t getEstimatedChunkCount() const;
     
     /**
      * Trigger regeneration on active provider.
@@ -161,6 +196,7 @@ public:
 private:
     std::unique_ptr<IPreviewProvider> provider_;
     ActiveStrokeDiffTracker activeStrokeTracker_;
+    std::optional<PreviewFrameContext> frameContext_;
     uint64_t providerGeneration_ = 1;
     
     // Empty tiles returned when no provider

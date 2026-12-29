@@ -307,30 +307,6 @@ void SpriteAtlasLUT::update(uint32_t sprite_id, const AtlasRegion &region,
   uploadSingleEntry(*device_, sprite_id, makeRegionEntry(region), copy_pass);
 }
 
-void SpriteAtlasLUT::updateBatch(
-    const std::vector<std::pair<uint32_t, const AtlasRegion *>> &entries,
-    SDL_GPUCopyPass *copy_pass, GpuStagingRing *staging) {
-  if (!isInitialized() || device_ == nullptr || entries.empty()) {
-    return;
-  }
-  for (const auto &[sprite_id, region] : entries) {
-    if (region != nullptr) {
-      stageUpdate(sprite_id, *region);
-    }
-  }
-  flushDirty(*device_, copy_pass, staging);
-}
-
-void SpriteAtlasLUT::markPlaceholder(uint32_t sprite_id,
-                                     SDL_GPUCopyPass *copy_pass) {
-  if (!isInitialized() || device_ == nullptr || sprite_id >= MAX_SPRITES) {
-    return;
-  }
-  Entry placeholder{};
-  placeholder.valid = 0.0f;
-  uploadSingleEntry(*device_, sprite_id, placeholder, copy_pass);
-}
-
 void SpriteAtlasLUT::clear(SDL_GPUCopyPass *copy_pass) {
   staged_entries_.clear();
   if (!isInitialized() || device_ == nullptr) {

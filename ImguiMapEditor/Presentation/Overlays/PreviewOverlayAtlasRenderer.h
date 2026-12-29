@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <span>
@@ -85,7 +84,6 @@ public:
                                 Rendering::GpuStagingRing *staging_ring = nullptr);
   void shutdown() noexcept;
 
-  void setShaderDirectory(std::filesystem::path shader_directory);
   void invalidateCache() noexcept { atlas_cache_valid_ = false; }
 
   [[nodiscard]] bool tryRender(const RenderContext &ctx);

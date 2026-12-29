@@ -48,8 +48,6 @@ public:
               SDL_GPUTextureFormat target_format,
               const RenderContext &context) override;
 
-  void render(const RenderContext & /*context*/) override {}
-
   void setLODMode(bool enabled) override;
 
   void setClassicSelectionShade(bool enabled) noexcept {

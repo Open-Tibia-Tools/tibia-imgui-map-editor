@@ -1,4 +1,5 @@
 #include "Core/KeyCodes.h"
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -136,10 +137,10 @@ void testBrushSettingsServiceSizeAndFootprints() {
   service.setExactBrushSize(false);
   service.setBrushShape(BrushShape::Square);
   service.setBrushSizeAxes(1, 1);
-  require(service.getBrushOffsets().size() == 9, "Square r=1 should be 9");
+  require(service.getCachedOffsets().size() == 9, "Square r=1 should be 9");
 
   service.setBrushShape(BrushShape::Circle);
-  require(service.getBrushOffsets().size() == 5, "Circle r=1 should be 5");
+  require(service.getCachedOffsets().size() == 5, "Circle r=1 should be 5");
 
   service.setStandardSize(2);
   service.increaseSize();
@@ -151,7 +152,7 @@ void testBrushSettingsServiceSizeAndFootprints() {
 
   service.setBrushShape(BrushShape::Circle);
   service.setBrushSizeAxes(1, 1);
-  require(service.getBrushOffsets(true).size() == 9,
+  require(service.getCachedOffsets(true).size() == 9,
           "Spawn forceSquare should be 9");
 }
 
@@ -192,9 +193,13 @@ void testHotkeysCollisionFreeAndFormatting() {
   const HotkeyRegistry defaults = HotkeyRegistry::createDefaults();
   assertNoExactDuplicates(defaults, "createDefaults");
 
-  for (int slot = 0; slot < 10; ++slot) {
+  constexpr std::array<KeyCode, 10> kDigitKeys = {
+      KeyCode::Num0, KeyCode::Num1, KeyCode::Num2, KeyCode::Num3, KeyCode::Num4,
+      KeyCode::Num5, KeyCode::Num6, KeyCode::Num7, KeyCode::Num8, KeyCode::Num9,
+  };
+  for (size_t slot = 0; slot < kDigitKeys.size(); ++slot) {
     const auto suffix = std::to_string(slot);
-    const auto digitKey = MapEditor::Core::keyCodeFromDigitOffset(slot);
+    const KeyCode digitKey = kDigitKeys[slot];
     require(defaults.findByAction("BRUSH_SLOT_" + suffix) == nullptr &&
                 defaults.findByAction("BRUSH_STORE_SLOT_" + suffix) == nullptr &&
                 defaults.findByKey(digitKey, KeyMod::None) == nullptr &&

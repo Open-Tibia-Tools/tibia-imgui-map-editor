@@ -26,15 +26,6 @@
 #include <stdexcept>
 #include <string>
 
-namespace MapEditor::UI {
-struct PaletteWindowManagerTestAccess {
-  static PaletteWindow *findWindowById(const PaletteWindowManager &mgr,
-                                       uint32_t id) {
-    return mgr.findWindowById(id);
-  }
-};
-} // namespace MapEditor::UI
-
 namespace PaletteHardcodedTestUtil {
 
 using namespace MapEditor;
@@ -110,8 +101,8 @@ inline void testMultiWindowSavePrecedence() {
 
   const uint32_t w1Id = pwm.createNewPaletteWindow("hardcoded:house");
   const uint32_t w2Id = pwm.createNewPaletteWindow("hardcoded:house");
-  auto *w1 = UI::PaletteWindowManagerTestAccess::findWindowById(pwm, w1Id);
-  auto *w2 = UI::PaletteWindowManagerTestAccess::findWindowById(pwm, w2Id);
+  auto *w1 = pwm.findWindowById(w1Id);
+  auto *w2 = pwm.findWindowById(w2Id);
   requireCheck(w1 != nullptr && w2 != nullptr &&
                    pwm.getActiveWindowId() == w2Id,
                "Expected two palette windows with w2 as MRU");

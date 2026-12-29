@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Core/FlatHashMap.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/ITileOverrideProvider.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
@@ -64,8 +65,10 @@ struct OverrideTileRoles {
  */
 class PreviewTileOverrideProvider final : public Domain::ITileOverrideProvider {
 public:
-  static constexpr size_t kMaxWysiwygTiles = 512u;
-  static constexpr size_t kMaxWysiwygChunks = 16u;
+  static constexpr size_t kMaxWysiwygTiles =
+      Core::RenderLodPolicy::kMaxWysiwygTiles;
+  static constexpr size_t kMaxWysiwygChunks =
+      Core::RenderLodPolicy::kMaxWysiwygChunks;
   static constexpr float kModernTranslucentAlpha = 0.78f;
 
   PreviewTileOverrideProvider() = default;
@@ -73,17 +76,19 @@ public:
   /**
    * Rebuilds virtual tiles from `tiles` anchored at `anchor` against `map`.
    * O(1) cache hit when (preview_revision != 0, provider_id, anchor,
-   * map_revision, translucent_mode, tiles.size(), &map) are unchanged.
+   * map_revision, translucent_mode, wysiwyg_zoom_ok, tiles.size(), &map) are
+   * unchanged.
    *
    * @return true when WYSIWYG overrides are active (isActive() == true);
-   *         false when empty, pure metadata-only, or exceeding hybrid caps.
+   *         false when below kWysiwygMinTilePx, empty, pure metadata-only, or
+   *         exceeding hybrid caps.
    */
   bool rebuild(const Domain::ChunkedMap &map,
                const ClientDataService *client_data,
                const std::vector<PreviewTileData> &tiles,
                const Domain::Position &anchor, bool translucent_mode,
                uint64_t preview_revision, uint64_t provider_id,
-               uint64_t map_revision);
+               uint64_t map_revision, float zoom = 1.0f);
 
   void clear() noexcept;
 
@@ -146,7 +151,7 @@ private:
   void bumpRevision() noexcept;
   [[nodiscard]] bool passesHybridCaps(const std::vector<PreviewTileData> &tiles,
                                       const Domain::Position &anchor,
-                                      size_t &out_payload_count);
+                                      float zoom, size_t &out_payload_count);
   void buildVirtualEntries(const Domain::ChunkedMap &map,
                            const ClientDataService *client_data,
                            const std::vector<PreviewTileData> &tiles,
@@ -181,6 +186,7 @@ private:
   uint64_t cached_map_revision_ = 0u;
   size_t cached_tile_count_ = 0u;
   bool cached_translucent_mode_ = false;
+  bool cached_wysiwyg_zoom_ok_ = true;
 };
 
 } // namespace MapEditor::Services::Preview

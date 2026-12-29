@@ -90,9 +90,6 @@ public:
   bool set(const Position &pos) { return set(pos.x, pos.y, pos.z); }
   bool set(int32_t x, int32_t y, int16_t z);
 
-  bool testAndSet(const Position &pos) { return set(pos.x, pos.y, pos.z); }
-  bool testAndSet(int32_t x, int32_t y, int16_t z) { return set(x, y, z); }
-
   bool clear(const Position &pos) { return clear(pos.x, pos.y, pos.z); }
   bool clear(int32_t x, int32_t y, int16_t z);
 
@@ -121,7 +118,6 @@ public:
   bool stampBitmaskAt(const ChunkTileMask &localMask, const Position &origin);
 
   bool unionWith(const ChunkTileMask &other);
-  bool subtractWith(const ChunkTileMask &other);
 
   /**
    * Clears `outPositions` and appends every tile set in `*this` that is NOT
@@ -205,8 +201,6 @@ public:
   // --- Lifecycle & metadata -------------------------------------------------
 
   void clear() noexcept;
-  void reset() noexcept { clear(); }
-  void resetAndRelease();
 
   [[nodiscard]] bool empty() const noexcept { return tile_count_ == 0u; }
   [[nodiscard]] size_t tileCount() const noexcept { return tile_count_; }

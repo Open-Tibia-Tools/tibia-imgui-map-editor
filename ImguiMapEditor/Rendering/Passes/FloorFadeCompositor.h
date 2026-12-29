@@ -33,10 +33,6 @@ public:
   [[nodiscard]] SDL_GPURenderPass *
   beginLayerRenderPass(SDL_GPUCommandBuffer *cmd, int width, int height);
 
-  // Begins a render pass targeting the existing offscreen layer with LOADOP_LOAD.
-  [[nodiscard]] SDL_GPURenderPass *
-  resumeLayerRenderPass(SDL_GPUCommandBuffer *cmd);
-
   // Composites the offscreen floor texture onto `dest_target` using
   // SDL_GPU_LOADOP_LOAD and PipelineId::FloorFade scaled by uniform `alpha`.
   void compositeOntoCurrentTarget(SDL_GPUCommandBuffer *cmd,

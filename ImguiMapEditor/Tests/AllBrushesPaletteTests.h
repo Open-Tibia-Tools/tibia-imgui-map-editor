@@ -29,24 +29,6 @@
 #include <string>
 #include <unordered_set>
 
-namespace MapEditor::UI {
-
-struct AllBrushesPaletteViewTestAccess {
-  static bool isUnassignedOnly(const AllBrushesPaletteView &view) noexcept {
-    return view.unassignedOnly_;
-  }
-  static void setUnassignedOnly(AllBrushesPaletteView &view,
-                                bool unassignedOnly) noexcept {
-    view.unassignedOnly_ = unassignedOnly;
-  }
-  static Brushes::BrushType
-  getSelectedType(const AllBrushesPaletteView &view) noexcept {
-    return view.selectedType_;
-  }
-};
-
-} // namespace MapEditor::UI
-
 namespace AllBrushesTestUtil {
 
 using namespace MapEditor;
@@ -373,39 +355,33 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   GroundBrush unregisteredGround("unregistered grass", 4528, reg);
   unregisteredGround.addGroundItem(4528, 100);
 
-  UI::AllBrushesPaletteViewTestAccess::setUnassignedOnly(view, true);
+  view.setUnassignedOnly(true);
   requireCheck(
-      !view.jumpToBrush(ctx, stubPtr) &&
-          UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+      !view.jumpToBrush(ctx, stubPtr) && view.isUnassignedOnly(),
       "Failed jumpToBrush on stub must preserve unassignedOnly=true");
   requireCheck(
-      !view.jumpToBrush(ctx, &unregisteredGround) &&
-          UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+      !view.jumpToBrush(ctx, &unregisteredGround) && view.isUnassignedOnly(),
       "Failed jumpToBrush on unregistered usable brush must restore unassignedOnly=true");
   requireCheck(
       view.jumpToBrush(ctx, orphanPtr) &&
-          UI::AllBrushesPaletteViewTestAccess::getSelectedType(view) ==
-              BrushType::Wall &&
-          UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+          view.getSelectedType() == BrushType::Wall &&
+          view.isUnassignedOnly(),
       "jumpToBrush to unassigned orphan wall must keep unassignedOnly and select Wall");
   requireCheck(
       view.jumpToBrush(ctx, assignedPtr) &&
-          UI::AllBrushesPaletteViewTestAccess::getSelectedType(view) ==
-              BrushType::Ground &&
-          !UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+          view.getSelectedType() == BrushType::Ground &&
+          !view.isUnassignedOnly(),
       "jumpToBrush to assigned brush while unassignedOnly=true must relax filter and select Ground");
   requireCheck(
       view.jumpToBrush(ctx, border7Ptr) &&
-          UI::AllBrushesPaletteViewTestAccess::getSelectedType(view) ==
-              BrushType::Border,
+          view.getSelectedType() == BrushType::Border,
       "jumpToBrush to BorderBrush must select Borders bucket in All brushes");
 
   // 6) PaletteWindow::jumpToBrush failure guard + unbindSession() + re-bind round-trip.
   pwm.jumpToBrush("", "", orphanPtr);
   requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
                "Expected window on hardcoded:all_brushes");
-  auto *activeWin =
-      UI::PaletteWindowManagerTestAccess::findWindowById(pwm, pwm.getActiveWindowId());
+  auto *activeWin = pwm.findWindowById(pwm.getActiveWindowId());
   requireCheck(activeWin != nullptr, "Expected active PaletteWindow");
 
   ::TestHarness::setTestBrush(bc, nullptr);
@@ -415,7 +391,6 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
 
   pwm.unbindSession();
   pwm.setAppSettings(&settings, {});
-  pwm.setNotifyCallback({});
   ::TestHarness::setTestBrush(bc, nullptr);
   activeWin->jumpToBrush("", orphanPtr);
   requireCheck(bc.getCurrentBrush() == nullptr,

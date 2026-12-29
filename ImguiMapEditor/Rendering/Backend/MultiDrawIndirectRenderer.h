@@ -62,18 +62,11 @@ public:
                        std::span<const DrawRange> batches,
                        uint32_t *out_instances = nullptr) const noexcept;
 
-  uint32_t drawQueued(SDL_GPURenderPass *render_pass,
-                      SDL_GPUBuffer *slab_buffer,
-                      uint32_t *out_instances = nullptr) noexcept;
-
   [[nodiscard]] uint32_t getTotalInstances(uint32_t offset_cmds,
                                            uint32_t cmd_count) const noexcept;
 
   [[nodiscard]] size_t getCommandCount() const noexcept {
     return ranges_.size();
-  }
-  [[nodiscard]] const std::vector<DrawRange> &getRanges() const noexcept {
-    return ranges_;
   }
 
 private:

@@ -70,7 +70,6 @@ GpuTestContext::GpuTestContext(bool debug_mode, std::string driver_name) {
   MapEditor::Rendering::GpuDevice::Options opts;
   opts.debug_mode = debug_mode;
   opts.driver_name = std::move(driver_name);
-  opts.prefer_low_power = false;
 
   if (!device_.initialize(opts)) {
     const std::string err = SDL_GetError();

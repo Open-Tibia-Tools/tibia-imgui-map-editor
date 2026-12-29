@@ -79,11 +79,6 @@ public:
                       const RenderContext & /*context*/) {}
 
   /**
-   * Legacy single-phase execution hook (no-op for two-phase SDL_GPU passes).
-   */
-  virtual void render(const RenderContext &context) = 0;
-
-  /**
    * Set LOD mode to enable/disable simplified rendering.
    * Default implementation does nothing.
    */

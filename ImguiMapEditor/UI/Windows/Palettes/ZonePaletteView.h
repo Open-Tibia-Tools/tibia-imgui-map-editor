@@ -40,13 +40,12 @@ public:
   void renderFooter(const HardcodedPaletteContext &ctx) override;
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
-private:
-  friend struct PaletteModalDrainTestAccess;
-
-  [[nodiscard]] ZonePanelRegistry &
-  ensureRegistry(const HardcodedPaletteContext &ctx) const;
   [[nodiscard]] IZonePanelView *
   resolveView(const HardcodedPaletteContext &ctx) const;
+
+private:
+  [[nodiscard]] ZonePanelRegistry &
+  ensureRegistry(const HardcodedPaletteContext &ctx) const;
   [[nodiscard]] static ZonePanelContext
   buildPanelContext(const HardcodedPaletteContext &ctx);
 

@@ -87,15 +87,6 @@ FloorFadeCompositor::beginLayerRenderPass(SDL_GPUCommandBuffer *cmd, int width,
   return SDL_BeginGPURenderPass(cmd, &clear_ct, 1u, nullptr);
 }
 
-SDL_GPURenderPass *
-FloorFadeCompositor::resumeLayerRenderPass(SDL_GPUCommandBuffer *cmd) {
-  if (!initialized_ || cmd == nullptr || !layer_target_.isValid()) {
-    return nullptr;
-  }
-  const SDL_GPUColorTargetInfo load_ct = layer_target_.makeLoadColorTargetInfo();
-  return SDL_BeginGPURenderPass(cmd, &load_ct, 1u, nullptr);
-}
-
 void FloorFadeCompositor::compositeOntoCurrentTarget(
     SDL_GPUCommandBuffer *cmd, GpuRenderTarget &dest_target, float alpha) {
   if (!initialized_ || cmd == nullptr || !layer_target_.isValid() ||

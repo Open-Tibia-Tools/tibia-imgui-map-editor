@@ -180,8 +180,7 @@ void testGpuRenderTargetHidpi(TestSupport::GpuTestContext &ctx) {
 
 void testMapRendererHidpi(TestSupport::GpuTestContext &ctx,
                           Rendering::GpuPipelineCache &pipelines,
-                          Rendering::GpuStagingRing &staging,
-                          const std::filesystem::path &shader_dir) {
+                          Rendering::GpuStagingRing &staging) {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->add(10, 40, 140, 220); // blue ground
   src->add(11, 230, 50, 50);  // red tile at (10,10)
@@ -210,7 +209,6 @@ void testMapRendererHidpi(TestSupport::GpuTestContext &ctx,
   map.getTile(12, 10, 7)->emplaceGround(102, &green_g, 1, true);
 
   Rendering::MapRenderer renderer(nullptr, &sm);
-  renderer.setShaderDirectory(shader_dir);
   require(renderer.initialize(ctx.device(), pipelines, staging),
           "MapRenderer::initialize failed");
 
@@ -229,7 +227,7 @@ void testMapRendererHidpi(TestSupport::GpuTestContext &ctx,
   renderer.setZoom(1.0f);
   renderer.setFloor(7);
 
-  Rendering::RenderState state(nullptr, shader_dir);
+  Rendering::RenderState state(nullptr);
   Rendering::AnimationTicks ticks{};
 
   constexpr int kLogW = 320;
@@ -379,8 +377,7 @@ void testMinimapRendererHidpi(TestSupport::GpuTestContext &ctx,
 
 void testIngameAndTeleportPreviewRendererHidpi(
     TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
-    Rendering::GpuStagingRing &staging,
-    const std::filesystem::path &shader_dir) {
+    Rendering::GpuStagingRing &staging) {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->add(10, 190, 190, 190); // gray ground
   src->add(11, 235, 40, 40);   // red center
@@ -411,7 +408,7 @@ void testIngameAndTeleportPreviewRendererHidpi(
   map.getTile(100, 100, 7)->emplaceGround(101, &red_g, 1, true);
   map.getTile(101, 100, 7)->emplaceGround(102, &green_g, 1, true);
 
-  Rendering::SpriteBatch batch(shader_dir);
+  Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),
           "SpriteBatch::initialize failed");
   Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
@@ -436,27 +433,25 @@ void testIngameAndTeleportPreviewRendererHidpi(
     staging.reset();
     require(staging.mapBatch(true), "IngamePreview HiDPI mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     const auto crop = preview.renderGamePreviewToOwnedTarget(
         frame, map, state, clean_vs, kWidgetW, kWidgetH, ticks, false,
         std::nullopt, scale, scale);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
 
     require(crop.uv0_x == 0.0f && crop.uv0_y == 0.0f &&
                 crop.uv1_x == 1.0f && crop.uv1_y == 1.0f,
             "IngamePreviewRenderer owned-target top-down UVs must stay [0..1]");
-    require(preview.getOwnedFramebufferWidth() == phys_w &&
-                preview.getOwnedFramebufferHeight() == phys_h,
-            "IngamePreviewRenderer owned target dimensions mismatch at scale " +
+    const Core::TextureHandle owned_handle = preview.getOwnedTextureHandle();
+    require(owned_handle.isValid(),
+            "IngamePreviewRenderer owned texture handle invalid at scale " +
                 std::to_string(scale));
-
-    const auto rgba =
-        readTextureTopDown(ctx, preview.getOwnedTexture(), phys_w, phys_h);
+    auto *owned_tex = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(owned_handle.raw));
+    const auto rgba = readTextureTopDown(ctx, owned_tex, phys_w, phys_h);
     const auto center_c = sampleRgb(
         rgba, phys_w, phys_h,
         static_cast<int>(std::lround((7.5 * 32.0) * scale)),
@@ -485,7 +480,6 @@ void testIngameAndTeleportPreviewRendererHidpi(
     staging.reset();
     require(staging.mapBatch(true), "TeleportPreview HiDPI mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     const auto gt = tp.renderGamePreview(frame, 1u, map, {100, 100, 7},
@@ -494,7 +488,6 @@ void testIngameAndTeleportPreviewRendererHidpi(
         frame, 1u, map, nullptr, mm, {100, 100, 7}, 12, false,
         Core::FloorVisibilityMode::ClientVisible, tp_w, tp_h);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
 
@@ -527,10 +520,9 @@ int main() {
             "GpuStagingRing::initialize failed");
 
     testGpuRenderTargetHidpi(ctx);
-    testMapRendererHidpi(ctx, pipelines, staging, shader_dir);
+    testMapRendererHidpi(ctx, pipelines, staging);
     testMinimapRendererHidpi(ctx, pipelines, staging);
-    testIngameAndTeleportPreviewRendererHidpi(ctx, pipelines, staging,
-                                              shader_dir);
+    testIngameAndTeleportPreviewRendererHidpi(ctx, pipelines, staging);
 
     staging.shutdown();
     pipelines.shutdown();

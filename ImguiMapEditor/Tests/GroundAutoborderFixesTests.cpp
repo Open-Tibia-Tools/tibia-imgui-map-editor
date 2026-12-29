@@ -18,6 +18,7 @@
 #include "IO/Otbm/OtbmWriter.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/StructureBarrierFilter.h"
@@ -289,7 +290,9 @@ void testOptionalBorderFixes() {
   intent.context.brushSettings = &settings;
   intent.context.ownerBrushId = reg.getBrushId(&opt);
   require(engine.canPlan(intent), "OptionalBorder must work when AutoBorder is OFF");
-  const auto diffs = engine.plan(map, intent);
+  Autoborder::AutoborderScratch scratch;
+  Autoborder::TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
   require(diffs.size() == 1 && diffs[0].position == Position{5, 5, 7} &&
               diffs[0].after && diffs[0].after->hasOptionalBorder(),
           "OptionalBorder must not over-expand to 3x3 neighbors");

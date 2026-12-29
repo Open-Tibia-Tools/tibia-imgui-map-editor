@@ -170,68 +170,6 @@ bool OverlayAtlasBatch::prepare(GpuFrameContext &frame_ctx,
   return true;
 }
 
-bool OverlayAtlasBatch::prepare(SDL_GPUCopyPass *copy_pass,
-                                GpuStagingRing &staging,
-                                std::span<const SpriteInstance> instances) {
-  instance_count_ = instances.size();
-  if (instance_count_ == 0u) {
-    return true;
-  }
-  if (!initialized_ || copy_pass == nullptr ||
-      !ensureInstanceCapacity(instance_count_)) {
-    instance_count_ = 0;
-    return false;
-  }
-  const uint64_t bytes64 = instance_count_ * sizeof(SpriteInstance);
-  if (bytes64 > UINT32_MAX) {
-    instance_count_ = 0;
-    return false;
-  }
-  const uint32_t bytes = static_cast<uint32_t>(bytes64);
-  const GpuStagingRing::Allocation alloc = staging.allocate(bytes, 16u);
-  if (!alloc.isValid()) {
-    instance_count_ = 0;
-    return false;
-  }
-  std::memcpy(alloc.cpu_ptr, instances.data(), bytes);
-  staging.unmapAll();
-
-  const SDL_GPUTransferBufferLocation src{
-      .transfer_buffer = alloc.transfer_buffer,
-      .offset = alloc.offset,
-  };
-  const SDL_GPUBufferRegion dst{
-      .buffer = instance_vbo_.get(),
-      .offset = 0u,
-      .size = bytes,
-  };
-  SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
-  return true;
-}
-
-bool OverlayAtlasBatch::uploadImmediate(
-    std::span<const SpriteInstance> instances) {
-  instance_count_ = instances.size();
-  if (instance_count_ == 0u) {
-    return true;
-  }
-  if (!initialized_ || !ensureInstanceCapacity(instance_count_)) {
-    instance_count_ = 0;
-    return false;
-  }
-  const uint64_t bytes64 = instance_count_ * sizeof(SpriteInstance);
-  if (bytes64 > UINT32_MAX) {
-    instance_count_ = 0;
-    return false;
-  }
-  if (!device_->uploadBufferImmediate(instance_vbo_.get(), instances.data(),
-                                      static_cast<uint32_t>(bytes64))) {
-    instance_count_ = 0;
-    return false;
-  }
-  return true;
-}
-
 void OverlayAtlasBatch::record(
     SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
     SDL_GPUTextureFormat target_format, SDL_GPUTexture *atlas_tex,

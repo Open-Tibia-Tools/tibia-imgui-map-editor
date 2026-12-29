@@ -20,18 +20,16 @@ constexpr int kClipBucketWorldPx = 128;
 
 [[nodiscard]] int floorClipBucket(int v) noexcept {
   const int r = v % kClipBucketWorldPx;
-  if (r == 0) {
-    return v;
-  }
-  return v - (r < 0 ? (r + kClipBucketWorldPx) : r);
+  return (r == 0) ? v : v - (r < 0 ? (r + kClipBucketWorldPx) : r);
 }
 
 [[nodiscard]] int ceilClipBucket(int v) noexcept {
   const int r = v % kClipBucketWorldPx;
-  if (r == 0) {
-    return v;
-  }
-  return v + (r > 0 ? (kClipBucketWorldPx - r) : -r);
+  return (r == 0) ? v : v + (r > 0 ? (kClipBucketWorldPx - r) : -r);
+}
+
+[[nodiscard]] double resolveNowSec(double now_sec) noexcept {
+  return (now_sec >= 0.0) ? now_sec : ImGui::GetTime();
 }
 
 [[nodiscard]] bool
@@ -57,11 +55,6 @@ computeClipBucketRect(const Domain::ICoordinateTransformer &camera,
   return out_min_x < out_max_x && out_min_y < out_max_y;
 }
 
-/**
- * True when a tile represents a live-erase aftermath cell on the primary
- * brush footprint (e.g., Eraser live preview, Ctrl+Ground, Ctrl+Raw) rather
- * than a normal draw replacing existing ground or a doomed-entity erase.
- */
 [[nodiscard]] bool isLiveEraseAftermathTile(
     const Services::Preview::PreviewTileData &tile) noexcept {
   if (!tile.is_erase_preview || !tile.is_primary_footprint) {
@@ -90,7 +83,8 @@ void populateEraseFootprintRects(
     return;
   }
   constexpr float kTs = Config::Rendering::TILE_SIZE;
-  constexpr uint16_t kDim = static_cast<uint16_t>(Config::Rendering::TILE_DIMENSION);
+  constexpr uint16_t kDim =
+      static_cast<uint16_t>(Config::Rendering::TILE_DIMENSION);
   const float view_floor_offset =
       Rendering::FloorIterator::getFloorOffset(view_floor, view_floor);
 
@@ -98,8 +92,8 @@ void populateEraseFootprintRects(
     if (!isLiveEraseAftermathTile(tile)) {
       continue;
     }
-    const int world_z =
-        static_cast<int>(anchor_world_pos.z) + static_cast<int>(tile.relativePosition.z);
+    const int world_z = static_cast<int>(anchor_world_pos.z) +
+                        static_cast<int>(tile.relativePosition.z);
     if (world_z < Config::Map::MIN_FLOOR || world_z > Config::Map::MAX_FLOOR) {
       continue;
     }
@@ -181,50 +175,24 @@ resolveAlertContext(AppLogic::PreviewAlertKind kind) noexcept {
   return Core::HighlightContext::InvalidPreview;
 }
 
-[[nodiscard]] bool submitSilhouetteLayer(
+[[nodiscard]] bool submitGpuSilhouetteLayer(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::UnifiedSilhouetteResult &layer,
-    const Domain::Position &fallback_origin, float zoom, bool gpu_ok,
+    const AppLogic::UnifiedSilhouetteResult &layer, float zoom, bool gpu_ok,
     Rendering::SilhouetteOverlayRenderer *pipeline,
     Rendering::SilhouetteMaskTexture &texture,
     SilhouetteMaskUploadTracker &tracker, SilhouetteSubmissionQueue *queue,
     const Core::HighlightSettings *highlight_settings,
     Core::HighlightContext context, double now_sec, bool allow_hatch) {
-  if (!layer.mask.isValid() && layer.contour_segments.empty()) {
+  if (!gpu_ok || !layer.mask.isValid() || !pipeline || !queue) {
     return false;
   }
   const HighlightOverlayVisuals visuals =
       resolveHighlightVisuals(highlight_settings, context, zoom, now_sec);
-  return submitOrDrawSilhouetteLayer(SilhouetteLayerRenderInput{
-      .draw_list = draw_list,
-      .camera = &camera,
-      .mask = &layer.mask,
-      .contour_segments = layer.contour_segments,
-      .hatch_segments = layer.hatch_segments,
-      .fallback_origin = fallback_origin,
-      .zoom = zoom,
-      .gpu_ok = gpu_ok,
-      .pipeline = pipeline,
-      .mask_texture = &texture,
-      .tracker = &tracker,
-      .queue = queue,
-      .style = makeSilhouetteOverlayStyle(visuals, allow_hatch),
-  });
+  return submitUnifiedSilhouetteMask(
+      draw_list, camera, layer.mask, *pipeline, texture, tracker, *queue,
+      makeSilhouetteOverlayStyle(visuals, allow_hatch));
 }
 
-/**
- * Resolves the parts revision passed to PreviewSilhouetteBuilder::updateCached.
- *
- * Contract: rigid Paste/Drag providers (`anchorInvariantRigid == true`) must
- * expose a non-zero monotonic `content_revision` (`IPreviewProvider::getContentRevision`)
- * that bumps whenever copied/dragged contents change (replace, rotate, flip).
- * While `!hasOccluders && !hasAnimatedPrimary`, anchor-relative geometry is
- * invariant across cursor moves even when PreviewOverlayAtlasRenderer rebuilds
- * instances, so we fold `(solidRects.size(), parts.size())` here (capturing
- * pending->loaded sprite transitions) and rely on `provider_id`,
- * `content_revision`, `sprite_cache_generation`, and `alpha_mask_count` for
- * invalidation, preserving the 0 ms rigid-body translation fast path.
- */
 [[nodiscard]] uint64_t resolveEffectivePartsRevision(
     const PreviewOverlaySilhouetteRenderer::RenderContext &ctx) noexcept {
   const bool has_animated_primary =
@@ -300,7 +268,7 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
 
   const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                       submission_queue_ != nullptr &&
-                      silhouette_pipeline_->ensureInitialized();
+                      silhouette_pipeline_->isInitialized();
 
   const AppLogic::ActiveStrokeSilhouetteRequest req{
       .map = ctx.map,
@@ -320,7 +288,7 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
       .anim_item_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
       .anim_creature_ms = ctx.animTicks ? ctx.animTicks->creature_ms : 0,
       .map_mutation_epoch = ctx.mapMutationEpoch,
-      .extract_cpu_segments = !gpu_ok,
+      .extract_cpu_segments = false,
   };
 
   const auto &res = AppLogic::ActiveStrokeSilhouetteBuilder::updateCached(
@@ -334,23 +302,17 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
     return outcome;
   }
 
-  const double now_sec =
-      (ctx.nowSec >= 0.0)
-          ? ctx.nowSec
-          : (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0);
-  const Domain::Position fallback_origin{
-      0, 0, static_cast<int16_t>(ctx.viewFloor)};
-
+  const double now_sec = resolveNowSec(ctx.nowSec);
   if (res.has_primary) {
-    outcome.rendered_primary = submitSilhouetteLayer(
-        ctx.drawList, camera, res.primary, fallback_origin, ctx.zoom, gpu_ok,
+    outcome.rendered_primary = submitGpuSilhouetteLayer(
+        ctx.drawList, camera, res.primary, ctx.zoom, gpu_ok,
         silhouette_pipeline_, primary_texture_, primary_upload_tracker_,
         submission_queue_, ctx.highlightSettings,
         Core::HighlightContext::BrushPreview, now_sec, false);
   }
   if (res.has_alert && res.alert_kind != AppLogic::PreviewAlertKind::None) {
-    outcome.rendered_alert = submitSilhouetteLayer(
-        ctx.drawList, camera, res.alert, fallback_origin, ctx.zoom, gpu_ok,
+    outcome.rendered_alert = submitGpuSilhouetteLayer(
+        ctx.drawList, camera, res.alert, ctx.zoom, gpu_ok,
         silhouette_pipeline_, alert_texture_, alert_upload_tracker_,
         submission_queue_, ctx.highlightSettings,
         resolveAlertContext(res.alert_kind), now_sec, false);
@@ -390,7 +352,7 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
 
   const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                       submission_queue_ != nullptr &&
-                      silhouette_pipeline_->ensureInitialized();
+                      silhouette_pipeline_->isInitialized();
 
   const AppLogic::WysiwygPreviewSilhouetteRequest req{
       .map = ctx.map,
@@ -409,7 +371,7 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
       .anim_item_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
       .anim_creature_ms = ctx.animTicks ? ctx.animTicks->creature_ms : 0,
       .map_mutation_epoch = ctx.mapMutationEpoch,
-      .extract_cpu_segments = !gpu_ok,
+      .extract_cpu_segments = false,
   };
 
   const auto &res = AppLogic::WysiwygPreviewSilhouetteBuilder::updateCached(
@@ -419,33 +381,23 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
     return outcome;
   }
 
-  const double now_sec =
-      (ctx.nowSec >= 0.0)
-          ? ctx.nowSec
-          : (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0);
-  const Domain::Position fallback_origin{
-      0, 0, static_cast<int16_t>(ctx.viewFloor)};
-
-  // Pure 2.5D 2-pass order: unified Primary Gold (Slot 3a: Primary +
-  // AutoBorderDelta) FIRST -> Alert Red (Slot 3c: Doomed / Erase / Invalid) LAST.
+  const double now_sec = resolveNowSec(ctx.nowSec);
   if (res.has_primary) {
     const Core::HighlightContext primary_ctx =
         ctx.isPasteOrDrag ? Core::HighlightContext::PasteDragPreview
                           : Core::HighlightContext::BrushPreview;
-    outcome.rendered_primary = submitSilhouetteLayer(
-        ctx.drawList, camera, res.primary, fallback_origin, ctx.zoom, gpu_ok,
+    outcome.rendered_primary = submitGpuSilhouetteLayer(
+        ctx.drawList, camera, res.primary, ctx.zoom, gpu_ok,
         silhouette_pipeline_, primary_texture_, primary_upload_tracker_,
         submission_queue_, ctx.highlightSettings, primary_ctx, now_sec, false);
   }
-
   if (res.has_alert && res.alert_kind != AppLogic::PreviewAlertKind::None) {
-    outcome.rendered_alert = submitSilhouetteLayer(
-        ctx.drawList, camera, res.alert, fallback_origin, ctx.zoom, gpu_ok,
+    outcome.rendered_alert = submitGpuSilhouetteLayer(
+        ctx.drawList, camera, res.alert, ctx.zoom, gpu_ok,
         silhouette_pipeline_, alert_texture_, alert_upload_tracker_,
         submission_queue_, ctx.highlightSettings,
         resolveAlertContext(res.alert_kind), now_sec, false);
   }
-
   return outcome;
 }
 
@@ -519,10 +471,7 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
 
   const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                       submission_queue_ != nullptr &&
-                      silhouette_pipeline_->ensureInitialized();
-
-  const size_t primary_tile_count =
-      ctx.resolvedParts ? ctx.resolvedParts->primaryTileCount : 0u;
+                      silhouette_pipeline_->isInitialized();
 
   const AppLogic::PreviewSilhouetteRequest req{
       .origin = origin,
@@ -533,7 +482,8 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       .alpha_cache_override = nullptr,
       .zoom = ctx.zoom,
       .view_floor = ctx.viewFloor,
-      .primary_tile_count = primary_tile_count,
+      .primary_tile_count =
+          ctx.resolvedParts ? ctx.resolvedParts->primaryTileCount : 0u,
       .provider_id = ctx.providerId,
       .content_revision = ctx.previewRevision,
       .parts_revision = resolveEffectivePartsRevision(ctx),
@@ -546,7 +496,7 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       .clip_min_y = clip_min_y,
       .clip_max_x = clip_max_x,
       .clip_max_y = clip_max_y,
-      .extract_cpu_segments = !gpu_ok,
+      .extract_cpu_segments = false,
       .build_hatch = false,
   };
 
@@ -562,31 +512,22 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
     return outcome;
   }
 
-  const double now_sec =
-      (ctx.nowSec >= 0.0)
-          ? ctx.nowSec
-          : (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0);
+  const double now_sec = resolveNowSec(ctx.nowSec);
+  const Core::HighlightContext primary_ctx =
+      ctx.isPasteOrDrag ? Core::HighlightContext::PasteDragPreview
+                        : Core::HighlightContext::BrushPreview;
+  outcome.rendered_primary = submitGpuSilhouetteLayer(
+      ctx.drawList, camera, res.primary, ctx.zoom, gpu_ok, silhouette_pipeline_,
+      primary_texture_, primary_upload_tracker_, submission_queue_,
+      ctx.highlightSettings, primary_ctx, now_sec, false);
 
-  // Layer 1 (Slot 3a): Primary Brush / Paste / Drag silhouette.
-  {
-    const Core::HighlightContext primary_ctx =
-        ctx.isPasteOrDrag ? Core::HighlightContext::PasteDragPreview
-                          : Core::HighlightContext::BrushPreview;
-    outcome.rendered_primary = submitSilhouetteLayer(
-        ctx.drawList, camera, res.primary, origin, ctx.zoom, gpu_ok,
-        silhouette_pipeline_, primary_texture_, primary_upload_tracker_,
-        submission_queue_, ctx.highlightSettings, primary_ctx, now_sec, false);
-  }
-
-  // Layer 2 (Slot 3c, lazy): Alert silhouette (Invalid / Doomed / Erase).
   if (res.alert_kind != AppLogic::PreviewAlertKind::None) {
-    outcome.rendered_alert = submitSilhouetteLayer(
-        ctx.drawList, camera, res.alert, origin, ctx.zoom, gpu_ok,
-        silhouette_pipeline_, alert_texture_, alert_upload_tracker_,
-        submission_queue_, ctx.highlightSettings,
-        resolveAlertContext(res.alert_kind), now_sec, res.alert_needs_hatch);
+    outcome.rendered_alert = submitGpuSilhouetteLayer(
+        ctx.drawList, camera, res.alert, ctx.zoom, gpu_ok, silhouette_pipeline_,
+        alert_texture_, alert_upload_tracker_, submission_queue_,
+        ctx.highlightSettings, resolveAlertContext(res.alert_kind), now_sec,
+        res.alert_needs_hatch);
   }
-
   return outcome;
 }
 

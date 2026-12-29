@@ -17,10 +17,6 @@
 namespace MapEditor {
 namespace IO {
 
-std::optional<Core::KeyCode> HotkeyTomlReader::parseKeyName(std::string_view name) {
-    return Core::parseTomlKeyName(name);
-}
-
 Core::KeyMod HotkeyTomlReader::parseModifier(std::string_view mod) {
     if (mod == "Ctrl") return Core::KeyMod::Control;
     if (mod == "Shift") return Core::KeyMod::Shift;
@@ -71,7 +67,7 @@ bool HotkeyTomlReader::load(const std::filesystem::path& path, Domain::HotkeyBin
                     binding.key = Core::KeyCode::None;
                 } else {
                     const std::string key_name = (*binding_tbl)["key"].value_or(std::string{});
-                    const auto parsed_key = parseKeyName(key_name);
+                    const auto parsed_key = Core::parseTomlKeyName(key_name);
                     if (!parsed_key.has_value()) {
                         spdlog::warn("[HotkeyTomlReader] Unknown key '{}' for action {}",
                                      key_name, binding.action_id);

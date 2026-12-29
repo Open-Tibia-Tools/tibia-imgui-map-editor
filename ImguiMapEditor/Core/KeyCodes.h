@@ -10,8 +10,7 @@ namespace MapEditor::Core {
 
 /**
  * Platform-agnostic keyboard key codes used across Core, Domain, IO, Services,
- * Controllers, and UI. Numeric values match standard ASCII / GLFW key codes so
- * legacy platform bridges can cast directly without translation tables.
+ * Controllers, and UI.
  */
 enum class KeyCode : int32_t {
   None = 0,
@@ -241,10 +240,6 @@ inline constexpr KeyMod kPrimaryMods =
   default:
     return false;
   }
-}
-
-[[nodiscard]] constexpr KeyCode keyCodeFromDigitOffset(int32_t offset) noexcept {
-  return static_cast<KeyCode>(static_cast<int32_t>(KeyCode::Num0) + offset);
 }
 
 } // namespace MapEditor::Core

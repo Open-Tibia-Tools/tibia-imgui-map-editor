@@ -68,13 +68,6 @@ public:
   void flushDirty(SDL_GPUCopyPass *copy_pass = nullptr,
                   GpuStagingRing *staging = nullptr);
 
-  void updateBatch(
-      const std::vector<std::pair<uint32_t, const AtlasRegion *>> &entries,
-      SDL_GPUCopyPass *copy_pass = nullptr, GpuStagingRing *staging = nullptr);
-
-  void markPlaceholder(uint32_t sprite_id,
-                       SDL_GPUCopyPass *copy_pass = nullptr);
-
   [[nodiscard]] SDL_GPUBuffer *getBuffer() const noexcept {
     return buffer_.get();
   }

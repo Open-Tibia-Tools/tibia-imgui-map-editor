@@ -1,9 +1,10 @@
 #include "OrganicBorderStroke.h"
 
 #include "Brushes/BrushFloorBelowOps.h"
+#include "Brushes/StrokeFootprintRasterizer.h"
 #include "Brushes/Types/BrushUtils.h"
-#include "Brushes/WallHollowStroke.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/AutoborderFootprintOps.h"
@@ -89,7 +90,8 @@ void OrganicBorderStroke::continueSmartAutoFeatherStroke(
     const FeatherContext &ctx, std::span<const Domain::Position> linePositions,
     const Domain::Position &pos) {
   if (!ctx.map || !ctx.history || !ctx.activeBrush || !ctx.settings ||
-      !ctx.autoborderEngine) {
+      !ctx.autoborderEngine || !ctx.autoborderScratch || !ctx.rasterizer ||
+      !ctx.paintedMask) {
     return;
   }
   if (ctx.activeBrush->getType() == BrushType::Ground &&
@@ -137,7 +139,7 @@ void OrganicBorderStroke::continueSmartAutoFeatherStroke(
     std::vector<Domain::Position> changedPositions;
     const auto result = Services::Autoborder::applyPlannedIntentWithHistory(
         *ctx.autoborderEngine, *ctx.map, *ctx.history, intent,
-        &changedPositions);
+        *ctx.autoborderScratch, &changedPositions);
     if (result == Services::Autoborder::PlannedMutationResult::Applied) {
       for (const auto &p : intent.positions) {
         if (ctx.markPainted) {
@@ -151,17 +153,30 @@ void OrganicBorderStroke::continueSmartAutoFeatherStroke(
   };
 
   if (protectWalls && linePositions.size() > 1) {
+    const Domain::ChunkTileMask &localMask =
+        ctx.rasterizer->getOrBuildFeatheredLocalMask(
+            *ctx.settings, featureSeed, exp.edge_feathering_strength,
+            exp.edge_feathering_scale);
+    std::vector<Domain::Position> localOffsets;
+    localOffsets.reserve(localMask.tileCount());
+    localMask.forEachPosition([&localOffsets](const Domain::Position &rel) {
+      localOffsets.push_back(rel);
+    });
+    std::vector<Domain::Position> translated;
+    translated.reserve(localOffsets.size());
     for (const auto &linePos : linePositions) {
-      auto feathered = Services::Autoborder::applyOrganicFeathering(
-          ctx.getBrushPositionsForCenter(linePos), featureSeed,
-          exp.edge_feathering_strength, exp.edge_feathering_scale);
-      feathered = Services::Autoborder::filterProtectedPositions(
-          *ctx.map, ctx.activeBrush, linePos, feathered, ctx.baseDrawContext,
+      translated.clear();
+      for (const auto &rel : localOffsets) {
+        translated.emplace_back(linePos.x + rel.x, linePos.y + rel.y,
+                                static_cast<int16_t>(linePos.z + rel.z));
+      }
+      auto feathered = Services::Autoborder::filterProtectedPositions(
+          *ctx.map, ctx.activeBrush, linePos, translated, ctx.baseDrawContext,
           protectWalls, protectMountains);
       std::vector<Domain::Position> fresh;
       fresh.reserve(feathered.size());
       for (const auto &p : feathered) {
-        if (!ctx.isAlreadyPainted(p)) {
+        if (!ctx.paintedMask->contains(p)) {
           fresh.push_back(p);
         }
       }
@@ -171,21 +186,13 @@ void OrganicBorderStroke::continueSmartAutoFeatherStroke(
   }
 
   std::vector<Domain::Position> uniqueFeathered;
-  WallHollowPosSet localSeen;
-  for (const auto &linePos : linePositions) {
-    auto feathered = Services::Autoborder::applyOrganicFeathering(
-        ctx.getBrushPositionsForCenter(linePos), featureSeed,
-        exp.edge_feathering_strength, exp.edge_feathering_scale);
-    if (protectWalls || protectMountains) {
-      feathered = Services::Autoborder::filterProtectedPositions(
-          *ctx.map, ctx.activeBrush, linePos, feathered, ctx.baseDrawContext,
-          protectWalls, protectMountains);
-    }
-    for (const auto &p : feathered) {
-      if (!ctx.isAlreadyPainted(p) && localSeen.insert(p).second) {
-        uniqueFeathered.push_back(p);
-      }
-    }
+  ctx.rasterizer->collectFreshFeatheredLine(
+      *ctx.settings, linePositions, featureSeed, exp.edge_feathering_strength,
+      exp.edge_feathering_scale, *ctx.paintedMask, uniqueFeathered);
+  if ((protectWalls || protectMountains) && !uniqueFeathered.empty()) {
+    uniqueFeathered = Services::Autoborder::filterProtectedPositions(
+        *ctx.map, ctx.activeBrush, pos, uniqueFeathered, ctx.baseDrawContext,
+        protectWalls, protectMountains);
   }
   applyBatch(std::move(uniqueFeathered), pos);
 }

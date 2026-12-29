@@ -13,7 +13,6 @@
 #include "Services/ViewSettings.h"
 #include "UI/Core/IUIComponent.h"
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -44,7 +43,6 @@ class BrushController;
 namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
-class INotificationSink;
 } // namespace Core
 namespace Services {
 class TechnicalItemRegistry;
@@ -133,7 +131,6 @@ public:
   }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
-  void setShaderDirectory(std::filesystem::path shader_directory);
   void setGpuContext(Rendering::GpuDevice *device,
                      Rendering::GpuPipelineCache *pipelines,
                      Rendering::GpuStagingRing *staging,
@@ -157,9 +154,6 @@ public:
   void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) {
     mode_coordinator_ = mode_coordinator;
     input_.setModeCoordinator(mode_coordinator);
-  }
-  void setNotificationSink(Core::INotificationSink *sink) {
-    input_.setNotificationSink(sink);
   }
 
   // Context menu state

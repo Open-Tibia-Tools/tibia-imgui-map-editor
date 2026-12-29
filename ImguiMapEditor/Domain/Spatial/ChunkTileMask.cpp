@@ -398,31 +398,6 @@ bool ChunkTileMask::unionWith(const ChunkTileMask &other) {
   return any_changed;
 }
 
-bool ChunkTileMask::subtractWith(const ChunkTileMask &other) {
-  if (other.empty() || empty()) return false;
-  if (&other == this) {
-    clear();
-    return true;
-  }
-  bool any_changed = false;
-  other.chunks_.forEach([&](uint64_t key, const ChunkBitmask32 &sub) {
-    if (sub.count == 0u) return;
-    const ChunkBitmask32 *existing = chunks_.find(key);
-    if (!existing) return;
-    Rows32 next_rows{};
-    bool changed = false;
-    for (size_t ly = 0; ly < 32u; ++ly) {
-      next_rows[ly] = existing->rows[ly] & ~sub.rows[ly];
-      changed |= (next_rows[ly] != existing->rows[ly]);
-    }
-    if (changed) {
-      const ChunkCoord c = unpackChunkKey(key);
-      any_changed |= setChunkMask(c.x, c.y, c.z, next_rows);
-    }
-  });
-  return any_changed;
-}
-
 void ChunkTileMask::extractFresh(const ChunkTileMask &painted,
                                  std::vector<Position> &outPositions) const {
   outPositions.clear();
@@ -697,12 +672,6 @@ void ChunkTileMask::clear() noexcept {
   max_tile_ = {0, 0, 0};
   if (++mask_id_ == 0u) mask_id_ = 1u;
   if (had_data) (void)bumpGeneration();
-}
-
-void ChunkTileMask::resetAndRelease() {
-  clear();
-  chunks_.resetAndRelease();
-  dirty_ring_.shrink_to_fit();
 }
 
 } // namespace MapEditor::Domain

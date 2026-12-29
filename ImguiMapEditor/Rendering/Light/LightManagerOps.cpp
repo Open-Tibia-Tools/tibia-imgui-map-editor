@@ -162,7 +162,9 @@ void LightManager::prepareSourcesAndComputeChunks(
         runExtract(job);
       }
     }
-    gatherer_->commitSourceJobs(source_jobs_scratch_);
+    for (auto &job : source_jobs_scratch_) {
+      (void)gatherer_->commitSourceJobAndDiff(job);
+    }
   }
 
   last_chunk_pad_ = gatherer_->getChunkPad(

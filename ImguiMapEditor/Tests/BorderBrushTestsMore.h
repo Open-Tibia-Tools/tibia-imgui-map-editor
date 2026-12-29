@@ -205,9 +205,10 @@ inline void applyPlannedWithHistory(
   intent.context.brushRegistry = &reg;
   intent.context.clientData = &cd;
   intent.context.modifiers = modifiers;
+  Services::Autoborder::AutoborderScratch scratch;
   history.beginOperation(std::string(label), actionType);
   const auto res = Services::Autoborder::applyPlannedIntentWithHistory(
-      engine, map, history, intent);
+      engine, map, history, intent, scratch);
   history.endOperation(&map);
   require(res == Services::Autoborder::PlannedMutationResult::Applied,
           std::string(label) + " must apply");

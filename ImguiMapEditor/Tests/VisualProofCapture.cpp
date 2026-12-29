@@ -154,8 +154,7 @@ void loadLegacyMaterialsAndXml(const fs::path &data_ver_dir,
 
 void captureSilhouetteAndPreviewShot(
     VisualProof::GpuOffscreenContext &gpu, const fs::path &out_path,
-    const fs::path &shader_dir, Domain::ChunkedMap &map,
-    Services::ClientDataService &client_data,
+    Domain::ChunkedMap &map, Services::ClientDataService &client_data,
     Services::SpriteManager &sprite_manager, Rendering::MapRenderer &renderer,
     Rendering::RenderState &state, Services::ViewSettings &settings,
     const Domain::Position &center, const Rendering::AnimationTicks &ticks) {
@@ -201,7 +200,6 @@ void captureSilhouetteAndPreviewShot(
   committed_overlay.setSilhouettePipeline(&sil_pipeline, &sil_queue);
 
   Presentation::PreviewOverlay preview_overlay;
-  preview_overlay.setShaderDirectory(shader_dir);
   (void)preview_overlay.initializeGpu(gpu.device, gpu.pipelines, &gpu.staging);
   preview_overlay.setSilhouettePipeline(&sil_pipeline, &sil_queue);
 
@@ -239,7 +237,7 @@ void captureSilhouetteAndPreviewShot(
   prev_tiles.push_back(std::move(pt_item));
 
   auto runPass = [&]() {
-    imgui.beginFrame(gpu.device, gpu.staging, frame_ctx);
+    imgui.beginFrame(gpu.device, gpu.staging, frame_ctx, target);
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     dl->AddImage(UI::toImTextureId(renderer.getTextureHandle()),
                  ImVec2(0.0f, 0.0f),
@@ -313,7 +311,7 @@ struct LegacyMapSpec {
 
 int captureLegacyMapShot(VisualProof::GpuOffscreenContext &gpu,
                          const fs::path &data_dir, const fs::path &bundled_root,
-                         const fs::path &shader_dir, const LegacyMapSpec &spec,
+                         const LegacyMapSpec &spec,
                          const Rendering::AnimationTicks &ticks,
                          std::vector<uint8_t> &out_rgba) {
   std::error_code ec;
@@ -363,14 +361,13 @@ int captureLegacyMapShot(VisualProof::GpuOffscreenContext &gpu,
   sm.syncLUTWithAtlas();
 
   Rendering::MapRenderer renderer(&cd, &sm);
-  renderer.setShaderDirectory(shader_dir);
   renderer.setClientVersion(&cv);
   if (!renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) {
     std::cerr << "Legacy MapRenderer::initialize failed for " << spec.otbm_name << "\n";
     return 1;
   }
 
-  Rendering::RenderState state(&cd, shader_dir);
+  Rendering::RenderState state(&cd);
   Services::ViewSettings settings;
   settings.show_all_floors = true;
   settings.show_shade = true;
@@ -506,11 +503,10 @@ int main(int argc, char **argv) {
     sm.syncLUTWithAtlas();
 
     Rendering::MapRenderer renderer(&cd1525, &sm);
-    renderer.setShaderDirectory(shader_dir);
     renderer.setClientVersion(&cv1525);
     if (!renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) return 1;
 
-    Rendering::RenderState state(&cd1525, shader_dir);
+    Rendering::RenderState state(&cd1525);
     Services::ViewSettings settings;
     settings.show_all_floors = true; settings.show_shade = true;
     settings.show_creatures = true; settings.show_spawns = true;
@@ -568,7 +564,7 @@ int main(int argc, char **argv) {
                   renderMapShot(gpu, renderer, map, state, ghost_vs, sm, 32704.0f, 31594.0f, 7, 1.0f, fixed_ticks));
 
     captureSilhouetteAndPreviewShot(
-        gpu, out_dir / "06_thais_silhouette_preview.png", shader_dir, map, cd1525,
+        gpu, out_dir / "06_thais_silhouette_preview.png", map, cd1525,
         sm, renderer, state, settings, {32369, 32241, 7}, fixed_ticks);
     manifest_images.push_back({"06_thais_silhouette_preview.png", kCaptureWidth, kCaptureHeight});
     std::cout << "[CAPTURED] 06_thais_silhouette_preview.png (" << kCaptureWidth << "x" << kCaptureHeight << ")\n";
@@ -624,11 +620,9 @@ int main(int argc, char **argv) {
         if (!gpu.staging.mapBatch(true)) throw std::runtime_error("IngamePreview mapBatch failed");
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device.handle());
         if (!cmd) throw std::runtime_error("IngamePreview SDL_AcquireGPUCommandBuffer failed");
-        renderer.getSpriteBatch()->setCommandBuffer(cmd);
         Rendering::GpuFrameContext fc; fc.beginFrame(gpu.device.handle(), cmd, &gpu.staging);
         (void)ingame.renderGamePreviewToViewport(fc, gp_target, map, gp_state, gp_vs, kCaptureWidth, kCaptureHeight, fixed_ticks, false, now_ms);
         fc.endFrame();
-        renderer.getSpriteBatch()->setCommandBuffer(nullptr);
         gpu.staging.unmapAll();
         gpu.submitAndWait(cmd);
       };
@@ -655,11 +649,9 @@ int main(int argc, char **argv) {
         if (!gpu.staging.mapBatch(true)) throw std::runtime_error("TeleportPreview mapBatch failed");
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device.handle());
         if (!cmd) throw std::runtime_error("TeleportPreview SDL_AcquireGPUCommandBuffer failed");
-        renderer.getSpriteBatch()->setCommandBuffer(cmd);
         Rendering::GpuFrameContext fc; fc.beginFrame(gpu.device.handle(), cmd, &gpu.staging);
         auto tex = tp_renderer.renderGamePreview(fc, 1u, map, {32369, 32241, 7}, tp_vs, fixed_ticks, kCaptureWidth, kCaptureHeight);
         fc.endFrame();
-        renderer.getSpriteBatch()->setCommandBuffer(nullptr);
         gpu.staging.unmapAll();
         gpu.submitAndWait(cmd);
         return tex;
@@ -703,7 +695,7 @@ int main(int argc, char **argv) {
   };
   for (const auto &spec : legacy_specs) {
     std::vector<uint8_t> rgba;
-    const int rc = captureLegacyMapShot(gpu, data_dir, bundled_root, shader_dir, spec, fixed_ticks, rgba);
+    const int rc = captureLegacyMapShot(gpu, data_dir, bundled_root, spec, fixed_ticks, rgba);
     if (rc != 0) return rc;
     saveAndRecord(spec.out_filename, rgba);
   }

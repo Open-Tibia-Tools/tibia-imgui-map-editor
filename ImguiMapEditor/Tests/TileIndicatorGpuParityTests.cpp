@@ -205,7 +205,7 @@ void runGpuParityTest() {
   const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
   require(chunk != nullptr, "Test chunk missing");
 
-  Rendering::SpriteBatch batch(shader_dir);
+  Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),
           "SpriteBatch::initialize failed");
 
@@ -214,7 +214,7 @@ void runGpuParityTest() {
                                         &settings);
   tile_renderer.setTechnicalItemRegistry(&tech_items);
   Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
-  Rendering::RenderState state(nullptr, shader_dir);
+  Rendering::RenderState state(nullptr);
   require(state.ensureGpuInitialized(ctx.device(), pipelines),
           "RenderState::ensureGpuInitialized failed");
   Rendering::AnimationTicks ticks{};
@@ -263,6 +263,10 @@ void runGpuParityTest() {
   uint32_t orig_slab = 0;
   uint32_t orig_base = 0;
 
+  Rendering::MultiDrawIndirectRenderer mdi;
+  require(mdi.initialize(ctx.device()),
+          "MultiDrawIndirectRenderer::initialize failed");
+
   for (size_t m = 0; m < 3; ++m) {
     batch.setOverlayUniforms(modes[m]);
 
@@ -276,9 +280,13 @@ void runGpuParityTest() {
       Rendering::ChunkRenderingStrategy::Context ctx_c(
           state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false);
       auto *cached = strategy.renderCached(*chunk, ctx_c, cp, &staging);
+      require(cached != nullptr && cached->valid, "Cached chunk missing");
+      mdi.clear();
+      mdi.addDrawRange(cached->base_instance, cached->instance_count);
+      require(mdi.prepareIndirectDraws(cp, &staging),
+              "prepareIndirectDraws failed");
       SDL_EndGPUCopyPass(cp);
       staging.unmapAll();
-      require(cached != nullptr && cached->valid, "Cached chunk missing");
       if (m == 0) {
         orig_slab = cached->slab_index;
         orig_base = cached->base_instance;
@@ -295,9 +303,8 @@ void runGpuParityTest() {
       batch.beginTiles(mvp);
       batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
                             sprite_mgr.getSpriteLUT(), rt_cached.format());
-      Rendering::MultiDrawIndirectRenderer mdi;
-      mdi.addDrawRange(cached->base_instance, cached->instance_count);
-      mdi.drawQueued(rp, state.chunk_cache.getSlabBuffer(cached->slab_index));
+      mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
+                       0u, static_cast<uint32_t>(mdi.getCommandCount()));
       SDL_EndGPURenderPass(rp);
       ctx.submitAndWait(cmd);
     }
@@ -345,7 +352,6 @@ void runGpuParityTest() {
   {
     Rendering::MapRenderer mr(&client_data, &sprite_mgr);
     mr.setTechnicalItemRegistry(&tech_items);
-    mr.setShaderDirectory(shader_dir);
     require(mr.initialize(ctx.device(), pipelines, staging),
             "MapRenderer::initialize failed");
     settings.show_all_floors = false;
@@ -361,7 +367,7 @@ void runGpuParityTest() {
     mr.setFloor(7);
     mr.setCurrentHouseId(1u);
 
-    Rendering::RenderState mr_state(&client_data, shader_dir);
+    Rendering::RenderState mr_state(&client_data);
     staging.reset();
     require(staging.mapBatch(true), "MapRenderer mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();

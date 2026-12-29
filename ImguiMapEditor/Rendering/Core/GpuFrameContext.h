@@ -29,10 +29,6 @@ public:
                   SDL_GPUTextureFormat swapchain_format =
                       SDL_GPU_TEXTUREFORMAT_INVALID) noexcept;
 
-  void setSwapchainTarget(SDL_GPUTexture *swapchain_texture,
-                          uint32_t swapchain_width, uint32_t swapchain_height,
-                          SDL_GPUTextureFormat swapchain_format) noexcept;
-
   void endFrame() noexcept;
 
   void enqueueOverlayUpload(OverlayUploadFn fn);
@@ -42,10 +38,6 @@ public:
       const SDL_GPUColorTargetInfo &color_target,
       const SDL_GPUDepthStencilTargetInfo *depth_stencil_target = nullptr);
   void endSwapchainRenderPass() noexcept;
-
-  void setActiveSwapchainRenderPass(SDL_GPURenderPass *pass) noexcept {
-    active_swapchain_pass_ = pass;
-  }
 
   [[nodiscard]] SDL_GPUDevice *device() const noexcept { return device_; }
   [[nodiscard]] SDL_GPUCommandBuffer *commandBuffer() const noexcept {
@@ -68,9 +60,6 @@ public:
   }
   [[nodiscard]] SDL_GPURenderPass *activeSwapchainRenderPass() const noexcept {
     return active_swapchain_pass_;
-  }
-  [[nodiscard]] size_t pendingOverlayUploadCount() const noexcept {
-    return pending_overlay_uploads_.size();
   }
 
 private:

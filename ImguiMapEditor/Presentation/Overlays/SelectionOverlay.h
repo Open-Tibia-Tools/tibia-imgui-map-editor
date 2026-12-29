@@ -148,9 +148,9 @@ public:
 
   bool isDirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
-  [[nodiscard]] bool isGpuSilhouetteAvailable() {
+  [[nodiscard]] bool isGpuSilhouetteAvailable() const noexcept {
     return silhouette_pipeline_ && silhouette_queue_ &&
-           silhouette_pipeline_->ensureInitialized();
+           silhouette_pipeline_->isInitialized();
   }
   [[nodiscard]] const SilhouetteMaskTexture &
   getHoverMaskTexture() const noexcept {

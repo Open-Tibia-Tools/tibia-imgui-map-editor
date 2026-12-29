@@ -194,8 +194,6 @@ public:
                        std::unique_ptr<Services::SpriteManager>,
                        const Domain::Position &)>
         on_map_loaded;
-
-    std::function<void(int, const std::string &)> on_notification;
   };
 
   /**

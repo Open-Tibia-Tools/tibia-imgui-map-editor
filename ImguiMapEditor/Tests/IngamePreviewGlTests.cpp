@@ -182,13 +182,11 @@ void testIsolationUndergroundLightingAndPresets(
     staging.reset();
     require(staging.mapBatch(true), "IngamePreview: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     const auto crop = r.renderGamePreview(frame, target, m, st, vs, 480, 352,
                                           ticks, show_player, now_ms);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
     return crop;
@@ -583,13 +581,11 @@ void testShowCreaturesSuppression(TestSupport::GpuTestContext &ctx,
     staging.reset();
     require(staging.mapBatch(true), "Creatures: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     const auto crop = preview.renderGamePreview(frame, target, map, state, vs,
                                                 480, 352, ticks, true);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
     return crop;

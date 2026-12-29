@@ -63,11 +63,6 @@ public:
                                    std::string_view exclude_action = "") const;
 
     /**
-     * Get all bindings in a category.
-     */
-    std::vector<const Domain::HotkeyBinding*> getBindingsByCategory(const std::string& category) const;
-
-    /**
      * Get all bindings.
      */
     const Domain::HotkeyBindingMap& getAllBindings() const { return bindings_; }

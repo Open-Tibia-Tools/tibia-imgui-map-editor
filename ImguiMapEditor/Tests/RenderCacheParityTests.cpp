@@ -128,13 +128,15 @@ struct ParityPixels {
 };
 
 std::vector<uint8_t> renderCachedOnly(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuStagingRing &staging,
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
     Rendering::ChunkRenderingStrategy &strategy, Rendering::SpriteBatch &batch,
     Services::SpriteManager &sprite_mgr, Rendering::RenderState &state,
     const Rendering::AnimationTicks &ticks, const Domain::Chunk &chunk,
     int floor_z, float floor_offset, uint64_t view_key,
     Rendering::GpuRenderTarget &rt_cached, const glm::mat4 &mvp,
     std::vector<uint32_t> &missing, int &rendered) {
+  Rendering::MultiDrawIndirectRenderer mdi;
   staging.reset();
   require(staging.mapBatch(true), "renderCachedOnly: mapBatch failed");
   SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
@@ -144,22 +146,32 @@ std::vector<uint8_t> renderCachedOnly(
       state, ticks, missing, rendered, floor_z, floor_offset, chunk, view_key,
       false, false);
   auto *cached = strategy.renderCached(chunk, ctx_c, cp, &staging);
-  state.chunk_cache.flushSpriteIdPatches(cp, staging);
+  require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+          "renderCachedOnly: prepareSpriteIdPatches failed");
+  const bool has_draw =
+      cached && cached->instance_count > 0u &&
+      cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT;
+  if (has_draw) {
+    require(mdi.initialize(ctx.device()),
+            "renderCachedOnly: MDI initialize failed");
+    mdi.addDrawRange(cached->base_instance, cached->instance_count);
+    require(mdi.prepareIndirectDraws(cp, &staging),
+            "renderCachedOnly: prepareIndirectDraws failed");
+  }
   SDL_EndGPUCopyPass(cp);
   staging.unmapAll();
+  state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
 
   const SDL_GPUColorTargetInfo ct =
       rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
   SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
   require(rp != nullptr, "renderCachedOnly: SDL_BeginGPURenderPass failed");
-  if (cached && cached->instance_count > 0u &&
-      cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT) {
+  if (has_draw) {
     batch.beginTiles(mvp, glm::vec2(floor_offset, floor_offset));
     batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
                           sprite_mgr.getSpriteLUT(), rt_cached.format());
-    Rendering::MultiDrawIndirectRenderer mdi;
-    mdi.addDrawRange(cached->base_instance, cached->instance_count);
-    mdi.drawQueued(rp, state.chunk_cache.getSlabBuffer(cached->slab_index));
+    mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
+                     0u, static_cast<uint32_t>(mdi.getCommandCount()));
   }
   SDL_EndGPURenderPass(rp);
   ctx.submitAndWait(cmd);
@@ -167,7 +179,8 @@ std::vector<uint8_t> renderCachedOnly(
 }
 
 ParityPixels renderCachedAndDynamic(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuStagingRing &staging,
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
     Rendering::ChunkRenderingStrategy &strategy, Rendering::SpriteBatch &batch,
     Services::SpriteManager &sprite_mgr, Rendering::RenderState &state,
     const Rendering::AnimationTicks &ticks, const Domain::Chunk &chunk,
@@ -175,9 +188,10 @@ ParityPixels renderCachedAndDynamic(
     Rendering::GpuRenderTarget &rt_cached,
     Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp,
     std::vector<uint32_t> &missing, int &rendered) {
-  auto px_c = renderCachedOnly(ctx, staging, strategy, batch, sprite_mgr, state,
-                               ticks, chunk, floor_z, floor_offset, view_key,
-                               rt_cached, mvp, missing, rendered);
+  auto px_c = renderCachedOnly(ctx, pipelines, staging, strategy, batch,
+                               sprite_mgr, state, ticks, chunk, floor_z,
+                               floor_offset, view_key, rt_cached, mvp, missing,
+                               rendered);
 
   staging.reset();
   require(staging.mapBatch(true), "renderDynamic: mapBatch failed");
@@ -417,8 +431,8 @@ void testCachedVsDynamicPaintersParityAndCacheLifecycle(
     require(chunk != nullptr, "Missing test chunk");
 
     const auto [px_c, px_d] = renderCachedAndDynamic(
-        ctx, staging, strategy, batch, sprite_mgr, state, ticks, *chunk, fl,
-        offset, 1u, rt_cached, rt_dynamic, mvp, missing, rendered);
+        ctx, pipelines, staging, strategy, batch, sprite_mgr, state, ticks,
+        *chunk, fl, offset, 1u, rt_cached, rt_dynamic, mvp, missing, rendered);
     size_t diffs = 0;
     size_t non_black = 0;
     for (size_t i = 0; i < px_c.size(); i += 4) {
@@ -453,18 +467,18 @@ void testCachedVsDynamicPaintersParityAndCacheLifecycle(
               state.chunk_cache.get(0, 0, 7)->base_instance == orig_base,
           "Unexpected cache mutation before re-render");
 
-  auto after_edit = renderCachedOnly(ctx, staging, strategy, batch, sprite_mgr,
-                                     state, ticks, *chunk7, 7, 0.0f, 1u,
-                                     rt_cached, mvp, missing, rendered);
+  auto after_edit = renderCachedOnly(ctx, pipelines, staging, strategy, batch,
+                                     sprite_mgr, state, ticks, *chunk7, 7, 0.0f,
+                                     1u, rt_cached, mvp, missing, rendered);
   require(after_edit != before_edit, "Edited chunk did not rebuild in cache");
 
   // Verify 3-frame deferred arena recycling without validation errors
   for (int f = 0; f < 6; ++f) {
     state.chunk_cache.advanceFrame();
     state.chunk_cache.invalidate(0, 0, 7);
-    (void)renderCachedOnly(ctx, staging, strategy, batch, sprite_mgr, state,
-                           ticks, *chunk7, 7, 0.0f, 1u, rt_cached, mvp, missing,
-                           rendered);
+    (void)renderCachedOnly(ctx, pipelines, staging, strategy, batch, sprite_mgr,
+                           state, ticks, *chunk7, 7, 0.0f, 1u, rt_cached, mvp,
+                           missing, rendered);
   }
 
   // Verify full MapRenderer::render path on the multi-floor map
@@ -595,8 +609,8 @@ void testDualFlagOnTopRendersOnceAboveCreature(
   const uint64_t vkey =
       Rendering::ChunkRenderingStrategy::computeViewKey(settings);
   const auto [px_c, px_d] = renderCachedAndDynamic(
-      ctx, staging, strategy, batch, sprite_mgr, state, ticks, *chunk, 7, 0.0f,
-      vkey, rt_cached, rt_dynamic, mvp, missing, rendered);
+      ctx, pipelines, staging, strategy, batch, sprite_mgr, state, ticks,
+      *chunk, 7, 0.0f, vkey, rt_cached, rt_dynamic, mvp, missing, rendered);
   require(px_c == px_d,
           "Dual-flag AlwaysOnBottom|OnTop cached vs dynamic parity failed");
 

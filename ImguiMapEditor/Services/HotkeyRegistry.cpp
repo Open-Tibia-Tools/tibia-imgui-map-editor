@@ -123,16 +123,6 @@ std::string HotkeyRegistry::findConflictAction(const Domain::HotkeyBinding& cand
     return {};
 }
 
-std::vector<const Domain::HotkeyBinding*> HotkeyRegistry::getBindingsByCategory(const std::string& category) const {
-    std::vector<const Domain::HotkeyBinding*> result;
-    for (const auto& [id, binding] : bindings_) {
-        if (binding.category == category) {
-            result.push_back(&binding);
-        }
-    }
-    return result;
-}
-
 std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding) {
     return Core::formatShortcut(binding.key, binding.mouse_button, binding.mods,
                                 binding.is_mouse);

@@ -20,8 +20,6 @@ public:
               SDL_GPUTextureFormat target_format,
               const RenderContext &context) override;
 
-  void render(const RenderContext & /*context*/) override {}
-
 private:
   bool lighting_active_this_frame_ = false;
 };

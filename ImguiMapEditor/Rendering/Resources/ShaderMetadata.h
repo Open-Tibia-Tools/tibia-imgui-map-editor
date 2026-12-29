@@ -17,6 +17,8 @@
 //   sha256:tile_batch.frag.hlsl=acb3d9464781431e5fc8606cee242062aa541e3331d559f16c7c9c06585e72da
 //   sha256:tile_batch.vert.hlsl=01eb4eb93df2bf9e32c1cca1fd86792554ba7e23b1a1066265efa19439db3b9e
 //   sha256:tile_indicators.hlsli=79e4281c22aebc56f79950fd5f0b604f9d5ae3ec5321ad74e69bc593bc204a45
+//   sha256:tile_mask_overlay.frag.hlsl=6c58278ac79d2bfc166f055f28a80e5d01626118c381b1e768d55c4da2504639
+//   sha256:tile_mask_overlay.vert.hlsl=75b7fe1890bf8d9a30f559138ecfb2e27275dcdfefb680829c2e6b6a5045d6bf
 //   sha256:tile_patch.comp.hlsl=6a2e9a83553ccfbb9a6ecf154edb6aecf7982789a060e2272b7d9384fddde29c
 
 #include <array>
@@ -34,6 +36,7 @@ enum class ShaderId : uint8_t {
   SpriteBatch = 4,
   TileBatch = 5,
   FloorFade = 6,
+  TileMaskOverlay = 7,
   Count
 };
 
@@ -99,6 +102,12 @@ inline constexpr std::array<ShaderProgramMeta,
             .name = "floor_fade",
             .vertex = {.name = "floor_fade.vert", .num_samplers = 0u, .num_storage_textures = 0u, .num_storage_buffers = 0u, .num_uniform_buffers = 0u, .ubo_size_bytes = 0u, .entry_point = "main", .msl_entry_point = "main0"},
             .fragment = {.name = "floor_fade.frag", .num_samplers = 1u, .num_storage_textures = 0u, .num_storage_buffers = 0u, .num_uniform_buffers = 1u, .ubo_size_bytes = 16u, .entry_point = "main", .msl_entry_point = "main0"},
+        },
+        ShaderProgramMeta{
+            .id = ShaderId::TileMaskOverlay,
+            .name = "tile_mask_overlay",
+            .vertex = {.name = "tile_mask_overlay.vert", .num_samplers = 0u, .num_storage_textures = 0u, .num_storage_buffers = 0u, .num_uniform_buffers = 1u, .ubo_size_bytes = 48u, .entry_point = "main", .msl_entry_point = "main0"},
+            .fragment = {.name = "tile_mask_overlay.frag", .num_samplers = 0u, .num_storage_textures = 0u, .num_storage_buffers = 2u, .num_uniform_buffers = 1u, .ubo_size_bytes = 160u, .entry_point = "main", .msl_entry_point = "main0"},
         }
     }};
 

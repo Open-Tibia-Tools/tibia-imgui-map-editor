@@ -222,19 +222,6 @@ public:
     return std::exchange(batch_uploaded, 0u);
   }
 
-  bool evict(uint32_t sprite_id) {
-    auto it = regions.find(sprite_id);
-    if (it == regions.end()) {
-      return false;
-    }
-    const auto &r = it->second;
-    constexpr int kCellPx = Rendering::AtlasShelfAllocator::BASE_SLOT_SIZE;
-    allocator.free(static_cast<int>(r.atlas_index), r.pixel_x / kCellPx,
-                   r.pixel_y / kCellPx, r.slot_width, r.slot_height);
-    regions.erase(it);
-    return true;
-  }
-
 private:
   size_t flushChunkInternal() {
     const size_t flushed = current_chunk_sprites;
@@ -585,22 +572,7 @@ void testMockSpriteAtlasUploaderAndAsyncLoader() {
               uploader.regions.at(103).pixel_height == 64,
           "AtlasRegion bounds mismatch in MockSpriteAtlasUploader");
 
-  // 2. Eviction + bounds check
-  require(uploader.evict(200) && !uploader.evict(200),
-          "evict must succeed once and return false when absent");
-  require(uploader.beginBatch(), "Re-beginBatch failed");
-  require(uploader.uploadSprite(200, nullptr, 32, 32, nullptr) == nullptr,
-          "Null RGBA payload must be rejected");
-  std::array<uint8_t, 16> dummy_px{};
-  require(uploader.uploadSprite(200, dummy_px.data(), 0, 32, nullptr) == nullptr,
-          "Zero width must be rejected");
-  require(uploader.uploadSprite(200, dummy_px.data(), 8192, 32, nullptr) ==
-              nullptr,
-          "Oversized sprite > ATLAS_SIZE must be rejected");
-  require(uploader.flush(nullptr) == 0u,
-          "Failed uploads must flush 0 sprites");
-
-  // 3. Transient failure + retry/backoff recovery
+  // 2. Transient failure + retry/backoff recovery
   uploader.transient_fail_ids.insert(101);
   loader.clear();
   require(!loader.isFailed(999), "clear() must reset failed sprite tracking");

@@ -70,9 +70,6 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       std::make_unique<Presentation::OverlayManager>());
   components.map_panel->setViewSettings(ctx.view_settings);
   components.map_panel->setTechnicalItemRegistry(ctx.technical_items);
-  if (!ctx.shader_directory.empty()) {
-    components.map_panel->setShaderDirectory(ctx.shader_directory);
-  }
   if (gpu_ready) {
     components.map_panel->setGpuContext(gpu_device, pipeline_cache,
                                         staging_ring, frame_ctx);
@@ -89,11 +86,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
                                                 staging_ring, frame_ctx);
   }
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
-  components.minimap_window->setNotificationSink(&ctx.notification_sink);
   components.minimap_window->setFileDialogService(ctx.file_dialog_service);
-  if (!ctx.shader_directory.empty()) {
-    components.minimap_window->setShaderDirectory(ctx.shader_directory);
-  }
   if (gpu_ready) {
     components.minimap_window->setGpuContext(gpu_device, pipeline_cache,
                                              staging_ring, frame_ctx);
@@ -146,7 +139,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       std::make_unique<Controllers::SearchController>();
   components.replace_controller =
       std::make_unique<Controllers::ReplaceController>(
-          Controllers::ReplaceSessionResolver{}, &ctx.notification_sink);
+          Controllers::ReplaceSessionResolver{});
   components.search_results_panel =
       std::make_unique<UI::Panels::SearchResultsPanel>();
 
@@ -155,7 +148,6 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.map_panel->setHighlightSettings(&ctx.app_settings.highlight);
   components.map_panel->setBrushController(&ctx.brush_controller);
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
-  components.map_panel->setNotificationSink(&ctx.notification_sink);
 
   components.clipboard_service = std::make_unique<Services::ClipboardService>(
       ctx.tab_manager.getCopyBuffer());

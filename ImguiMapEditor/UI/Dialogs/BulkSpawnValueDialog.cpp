@@ -65,7 +65,6 @@ void BulkSpawnValueDialog::open(Options options) {
     alternatives_checkbox_label_.clear();
   }
 
-  pending_test_result_ = Result::None;
   should_open_ = true;
   focus_input_on_open_ = true;
 }
@@ -77,7 +76,6 @@ void BulkSpawnValueDialog::reset() noexcept {
   should_open_ = false;
   is_open_ = false;
   focus_input_on_open_ = false;
-  pending_test_result_ = Result::None;
   options_ = {};
   value_ = Services::Selection::kMinSpawnSize;
   current_values_differ_ = false;
@@ -245,14 +243,18 @@ BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
       focus_input_on_open_ = false;
     }
 
-    ImGui::SetNextItemWidth(140.0f);
-    int input_val = static_cast<int>(value_);
-    ImGui::InputInt("##BulkSpawnValue", &input_val, 1, 5,
-                    ImGuiInputTextFlags_AutoSelectAll);
     const bool enter_key = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
                            ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+    const bool esc_key = ImGui::IsKeyPressed(ImGuiKey_Escape);
+
+    ImGui::SetNextItemWidth(140.0f);
+    int input_val = static_cast<int>(value_);
+    const bool input_submitted_or_stepped = ImGui::InputInt(
+        "##BulkSpawnValue", &input_val, 1, 5,
+        ImGuiInputTextFlags_AutoSelectAll |
+            ImGuiInputTextFlags_EnterReturnsTrue);
     const bool input_enter_submitted =
-        ImGui::IsItemDeactivated() && enter_key;
+        input_submitted_or_stepped && enter_key;
     value_ = std::clamp(static_cast<int32_t>(input_val), options_.min_value,
                         options_.max_value);
     if (!options_.input_tooltip.empty()) {
@@ -287,14 +289,15 @@ BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
     const bool enter_pressed =
         input_enter_submitted ||
         (focused && !combo_open && !ImGui::IsAnyItemActive() && enter_key);
-    const bool esc_pressed =
-        focused && !combo_open && ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool esc_pressed = focused && !combo_open && esc_key;
 
-    if (pending_test_result_ != Result::None) {
-      result = std::exchange(pending_test_result_, Result::None);
-    } else if (apply_clicked || enter_pressed) {
+    if (apply_clicked) {
       result = Result::Confirmed;
-    } else if (cancel_clicked || esc_pressed) {
+    } else if (cancel_clicked) {
+      result = Result::Cancelled;
+    } else if (enter_pressed) {
+      result = Result::Confirmed;
+    } else if (esc_pressed) {
       result = Result::Cancelled;
     }
 
@@ -306,7 +309,6 @@ BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
     ImGui::EndPopup();
   } else if (is_open_) {
     is_open_ = false;
-    pending_test_result_ = Result::None;
     result = Result::Cancelled;
   }
 

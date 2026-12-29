@@ -1,5 +1,6 @@
 #include "Platform/ImGuiBackend.h"
 
+#include "Platform/SdlWindow.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Services/StoragePaths.h"
@@ -179,7 +180,7 @@ constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
     return findFirstRegularFile(candidates);
 }
 
-[[nodiscard]] float computeUiScale(const IWindow* window) {
+[[nodiscard]] float computeUiScale(const SdlWindow* window) {
     if (!window) {
         return 1.0f;
     }
@@ -201,7 +202,7 @@ ImGuiBackend::~ImGuiBackend() {
     shutdown();
 }
 
-bool ImGuiBackend::initialize(IWindow& window, Rendering::GpuDevice& gpu_device,
+bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_device,
                               const char* ini_path) {
     if (initialized_) {
         return true;
@@ -211,7 +212,7 @@ bool ImGuiBackend::initialize(IWindow& window, Rendering::GpuDevice& gpu_device,
         return false;
     }
 
-    auto* sdl_window = static_cast<SDL_Window*>(window.getNativeHandle());
+    SDL_Window* sdl_window = window.getNativeHandle();
     if (!sdl_window) {
         spdlog::error("Cannot initialize ImGuiBackend without a valid SDL_Window.");
         return false;
@@ -289,7 +290,6 @@ bool ImGuiBackend::initialize(IWindow& window, Rendering::GpuDevice& gpu_device,
     ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
     UI::SetSamplerCallbacks(UI::SamplerCallbacks{
         .set_nearest = platform_io.DrawCallback_SetSamplerNearest,
-        .set_linear = platform_io.DrawCallback_SetSamplerLinear,
         .reset_render_state = platform_io.DrawCallback_ResetRenderState,
     });
 
@@ -445,17 +445,6 @@ void ImGuiBackend::renderDrawData(Rendering::GpuFrameContext& frame_ctx) {
     }
     if (ImDrawData* draw_data = ImGui::GetDrawData()) {
         ImGui_ImplSDLGPU3_RenderDrawData(draw_data, cmd, render_pass);
-    }
-}
-
-void ImGuiBackend::renderPlatformWindows() {
-    if (!initialized_) {
-        return;
-    }
-    const ImGuiIO& io = ImGui::GetIO();
-    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
-        ImGui::UpdatePlatformWindows();
-        ImGui::RenderPlatformWindowsDefault();
     }
 }
 

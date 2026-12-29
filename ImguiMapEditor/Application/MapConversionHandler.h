@@ -3,7 +3,6 @@
 #include "Domain/MapFormatProfile.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include <cstdint>
-#include <functional>
 #include <string>
 
 namespace MapEditor {
@@ -26,10 +25,6 @@ namespace AppLogic {
 // Forward declaration
 class MapTabManager;
 
-// Re-use notification types (should match MapOperationHandler)
-enum class ConversionNotificationType { Info, Success, Warning, Error };
-using ConversionNotifyCallback = std::function<void(ConversionNotificationType, const std::string&)>;
-
 /**
  * Handles map ID conversion operations (Server ID <-> Client ID).
  * Uses binary-level OTBM conversion - reads file, swaps IDs, writes back.
@@ -38,8 +33,7 @@ class MapConversionHandler {
 public:
     MapConversionHandler(
         MapTabManager& tab_manager,
-        Services::ClientDataService* client_data,
-        ConversionNotifyCallback notify_callback);
+        Services::ClientDataService* client_data);
     
     void convertToServerId();
     void convertToClientId();
@@ -70,7 +64,6 @@ private:
     
     MapTabManager& tab_manager_;
     Services::ClientDataService* client_data_;
-    ConversionNotifyCallback notify_;
     Core::IFileDialogService* file_dialog_service_ = nullptr;
     Core::ScopedFileDialogOwner file_dialog_owner_;
 };

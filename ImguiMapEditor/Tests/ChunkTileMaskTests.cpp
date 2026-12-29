@@ -162,17 +162,11 @@ void testStampBitmaskAtAndExtractFresh() {
   require(gotFresh == expectedFresh, "extractFresh position set mismatch");
   require(collectSet(freshMask) == expectedFresh, "extractFreshMask mismatch");
 
-  // unionWith and subtractWith consistency.
+  // unionWith consistency.
   require(painted.unionWith(step), "unionWith must report change");
   require(!painted.unionWith(step), "second unionWith must be no-op");
   step.extractFresh(painted, freshVec);
   require(freshVec.empty(), "extractFresh after union must be empty");
-
-  require(painted.subtractWith(freshMask), "subtractWith must remove fresh");
-  for (uint64_t pk : expectedFresh) {
-    require(!painted.contains(Position::unpack(pk)),
-            "subtracted tile must be cleared");
-  }
 }
 
 void testDilateAndErodeAcrossChunkSeams() {

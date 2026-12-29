@@ -2,7 +2,6 @@
 
 #include "Domain/Position.h"
 #include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
-#include "Presentation/Overlays/PreviewOverlayTypes.h"
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -62,12 +61,6 @@ void mergeAreaTileSpans(std::vector<AreaTileSpan> &spans);
  */
 void buildCoalescedAreaSpans(std::vector<Domain::Position> &positions,
                              std::vector<AreaTileSpan> &out_spans);
-
-/**
- * Sorts and merges collinear PreviewEdgeSegment edges with matching floor,
- * zone color, and validity flags.
- */
-void mergeCollinearEdges(std::vector<PreviewEdgeSegment> &edges);
 
 /**
  * Sorts and merges collinear OutsetPerimeterSegment edges sharing the same

@@ -43,9 +43,9 @@ public:
     return mask_texture_;
   }
 
-  [[nodiscard]] bool isGpuSilhouetteAvailable() const {
+  [[nodiscard]] bool isGpuSilhouetteAvailable() const noexcept {
     return silhouette_pipeline_ && silhouette_queue_ &&
-           silhouette_pipeline_->ensureInitialized();
+           silhouette_pipeline_->isInitialized();
   }
 
   void renderMagicWandPreview(

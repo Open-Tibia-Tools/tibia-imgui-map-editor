@@ -586,15 +586,39 @@ void testBulkSpawnDialogAndControllerLifecycle() {
                                .show_notifications = false});
     });
   };
+  auto pumpPopupReady = [&](uint64_t active_id) {
+    // 3 frames: open+focus request -> InputText activate -> shortcut route.
+    for (int i = 0; i < 3; ++i) {
+      pumpFrame(active_id);
+    }
+  };
+  auto pressKeyAndPump = [&](ImGuiKey key, uint64_t active_id) {
+    ImGui::GetIO().AddKeyEvent(key, true);
+    pumpFrame(active_id);
+    ImGui::GetIO().AddKeyEvent(key, false);
+  };
+  auto requestSize = [&](int32_t max_radius = 12) {
+    return controller.requestChangeSpawnSize({
+        .dialog = &dialog,
+        .map = &map,
+        .selection = &session.getSelectionService(),
+        .session_id = kSessionA,
+        .max_spawn_radius = max_radius,
+        .show_notifications = false,
+    });
+  };
+  auto requestTimer = [&]() {
+    return controller.requestChangeSpawnTimer({
+        .dialog = &dialog,
+        .map = &map,
+        .selection = &session.getSelectionService(),
+        .session_id = kSessionA,
+        .show_notifications = false,
+    });
+  };
 
   // Empty selection -> NothingSelected, dialog stays closed.
-  require(controller.requestChangeSpawnSize({
-              .dialog = &dialog,
-              .map = &map,
-              .selection = &session.getSelectionService(),
-              .session_id = kSessionA,
-              .show_notifications = false,
-          }) == BulkSpawnRequestStatus::NothingSelected &&
+  require(requestSize() == BulkSpawnRequestStatus::NothingSelected &&
               !dialog.isOpen() && !controller.hasPending(),
           "empty selection must not open modal");
 
@@ -604,14 +628,7 @@ void testBulkSpawnDialogAndControllerLifecycle() {
   session.getSelectionService().selectCreature(&map, p2);
 
   // 1. Change Spawn Size: ASCII-safe labels, target switching, clamping, confirm.
-  require(controller.requestChangeSpawnSize({
-              .dialog = &dialog,
-              .map = &map,
-              .selection = &session.getSelectionService(),
-              .session_id = kSessionA,
-              .max_spawn_radius = 12,
-              .show_notifications = false,
-          }) == BulkSpawnRequestStatus::OpenedDialog &&
+  require(requestSize(12) == BulkSpawnRequestStatus::OpenedDialog &&
               dialog.isOpen() && controller.hasPending(),
           "Change Spawn Size must open modal");
   require(isAsciiSafe(dialog.getOptions().title) &&
@@ -630,10 +647,9 @@ void testBulkSpawnDialogAndControllerLifecycle() {
   require(dialog.getValue() == 12, "setValue must clamp to max_spawn_radius");
   dialog.setValue(3);
 
-  pumpFrame(kSessionA);
+  pumpPopupReady(kSessionA);
   require(dialog.isOpen() && controller.hasPending(), "dialog stays open");
-  dialog.requestConfirmForTest();
-  pumpFrame(kSessionA);
+  pressKeyAndPump(ImGuiKey_Enter, kSessionA);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getSpawn()->radius == 2 &&
               map.getTile(p1)->getSpawn()->npc_radius == 3 &&
@@ -644,19 +660,12 @@ void testBulkSpawnDialogAndControllerLifecycle() {
           "confirming NpcOnly=3 must update p1 npc_radius and notify");
 
   // 2. Cancel path leaves monsters untouched.
-  require(controller.requestChangeSpawnTimer({
-              .dialog = &dialog,
-              .map = &map,
-              .selection = &session.getSelectionService(),
-              .session_id = kSessionA,
-              .show_notifications = false,
-          }) == BulkSpawnRequestStatus::OpenedDialog &&
+  require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog &&
               !dialog.includeAlternatives() && dialog.valuesDiffer(),
           "Change Spawn Timer must default include_alternatives=false");
   dialog.setValue(300);
-  pumpFrame(kSessionA);
-  dialog.requestCancelForTest();
-  pumpFrame(kSessionA);
+  pumpPopupReady(kSessionA);
+  pressKeyAndPump(ImGuiKey_Escape, kSessionA);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getCreature()->spawn_time == 60 &&
               map.getTile(p2)->getCreature()->spawn_time == 90 &&
@@ -664,19 +673,12 @@ void testBulkSpawnDialogAndControllerLifecycle() {
           "cancelling dialog must leave map untouched");
 
   // 3. SessionID mismatch guard prevents cross-tab mutation on confirm.
-  require(controller.requestChangeSpawnTimer({
-              .dialog = &dialog,
-              .map = &map,
-              .selection = &session.getSelectionService(),
-              .session_id = kSessionA,
-              .show_notifications = false,
-          }) == BulkSpawnRequestStatus::OpenedDialog,
+  require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog,
           "re-open timer dialog for SessionID mismatch");
   dialog.setValue(240);
   dialog.setIncludeAlternatives(true);
-  pumpFrame(kSessionA);
-  dialog.requestConfirmForTest();
-  pumpFrame(kSessionB);
+  pumpPopupReady(kSessionA);
+  pressKeyAndPump(ImGuiKey_Enter, kSessionB);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getCreature()->spawn_time == 60 &&
               map.getTile(p1)->getCreature()->alternatives[0].spawn_time == 120 &&
@@ -684,13 +686,7 @@ void testBulkSpawnDialogAndControllerLifecycle() {
           "SessionID mismatch must never mutate the active map");
 
   // 4. cancelIfSession ignores unrelated sessions and cancels owning session.
-  require(controller.requestChangeSpawnTimer({
-              .dialog = &dialog,
-              .map = &map,
-              .selection = &session.getSelectionService(),
-              .session_id = kSessionA,
-              .show_notifications = false,
-          }) == BulkSpawnRequestStatus::OpenedDialog,
+  require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog,
           "open timer dialog for cancelIfSession");
   pumpFrame(kSessionA);
   controller.cancelIfSession(kSessionB, &dialog);

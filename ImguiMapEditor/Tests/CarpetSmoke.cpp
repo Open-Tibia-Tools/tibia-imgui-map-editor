@@ -29,6 +29,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
@@ -71,7 +72,9 @@ void requireDragPaintsAllTiles(MapEditor::Domain::ChunkedMap &map,
   intent.context.ownerBrushId = registry.getBrushId(&brush);
   intent.context.brushSettings = nullptr;
   intent.positions.assign(painted.begin(), painted.end());
-  const auto diffs = engine.plan(map, intent);
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
+  MapEditor::Services::Autoborder::TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
   require(!diffs.empty(), "drag plan produced no diffs");
   for (const auto &pos : painted) {
     require(std::find_if(diffs.begin(), diffs.end(),
@@ -83,7 +86,7 @@ void requireDragPaintsAllTiles(MapEditor::Domain::ChunkedMap &map,
   // Apply via history so we can also exercise undo/redo.
   std::vector<MapEditor::Domain::Position> changed;
   using PMR = MapEditor::Services::Autoborder::PlannedMutationResult;
-  require(MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(engine, map, history, intent, &changed) == PMR::Applied, "drag paint did not apply");
+  require(MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(engine, map, history, intent, scratch, &changed) == PMR::Applied, "drag paint did not apply");
   require(!changed.empty(), "drag paint did not produce any changed positions");
 
   for (const auto &pos : painted) {
@@ -211,7 +214,9 @@ void requirePreviewMatchesCommit(MapEditor::Domain::ChunkedMap &map,
   intent.context.ownerBrushId = registry.getBrushId(&brush);
   intent.context.brushSettings = &settings;
   intent.positions = {cursor};
-  const auto diffs = engine.plan(map, intent);
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
+  MapEditor::Services::Autoborder::TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
 
   // Apply the diffs to the live map and verify each preview tile now
   // matches the live map's item ids.
@@ -278,7 +283,9 @@ void requireUndoRedoRoundTrip(
     for (int dy = -1; dy <= 1; ++dy) {
       for (int dx = -1; dx <= 1; ++dx) {
         const MapEditor::Domain::Position p{pos.x + dx, pos.y + dy, pos.z};
-        snap.emplace(p, TileSnapshot::capture(map.getTile(p), p).data());
+        std::vector<uint8_t> bytes;
+        TileSnapshot::captureInto(map.getTile(p), p, bytes);
+        snap.emplace(p, std::move(bytes));
       }
     }
     return snap;
@@ -288,13 +295,14 @@ void requireUndoRedoRoundTrip(
   history.clear();
 
   MapEditor::Services::Autoborder::AutoborderEngine engine;
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
   MapEditor::Services::Autoborder::PlacementIntent intent;
   intent.brush = &brush;
   intent.mode = MapEditor::Services::Autoborder::PlacementMode::Draw;
   intent.positions = {pos};
   history.beginOperation("carpet paint", MapEditor::Domain::History::ActionType::Draw);
   using PMR = MapEditor::Services::Autoborder::PlannedMutationResult;
-  require(MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(engine, map, history, intent, nullptr) == PMR::Applied, "carpet paint did not apply");
+  require(MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(engine, map, history, intent, scratch, nullptr) == PMR::Applied, "carpet paint did not apply");
   history.endOperation(&map);
   require(history.canUndo(), "carpet paint did not record an undo entry");
   require(!history.undo(&map).empty(), "carpet undo failed");
@@ -303,7 +311,8 @@ void requireUndoRedoRoundTrip(
     for (int dx = -1; dx <= 1; ++dx) {
       const MapEditor::Domain::Position p{pos.x + dx, pos.y + dy, pos.z};
       const auto &expected = before.at(p);
-      const auto actual = TileSnapshot::capture(map.getTile(p), p).data();
+      std::vector<uint8_t> actual;
+      TileSnapshot::captureInto(map.getTile(p), p, actual);
       require(expected == actual,
               "carpet undo did not restore 3x3 snapshot");
     }

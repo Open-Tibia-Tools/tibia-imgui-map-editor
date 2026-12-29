@@ -7,7 +7,6 @@ namespace MapEditor {
 
 namespace IO {
 class ISpriteSource;
-class SprReader;
 } // namespace IO
 
 namespace Rendering {
@@ -25,7 +24,6 @@ class UiSpriteFactory;
 class ItemCompositor {
 public:
   explicit ItemCompositor(std::shared_ptr<IO::ISpriteSource> sprite_source);
-  explicit ItemCompositor(std::shared_ptr<IO::SprReader> spr_reader);
   ~ItemCompositor();
 
   ItemCompositor(const ItemCompositor &) = delete;

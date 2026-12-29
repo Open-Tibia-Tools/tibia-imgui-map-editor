@@ -14,6 +14,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
@@ -88,10 +89,13 @@ void testAloneLessEmptyHorizontalLessAndStackedDuplicates() {
   emptyIntent.positions = {voidPos};
   emptyIntent.context = {.brushRegistry = &reg,
                          .ownerBrushId = reg.getBrushId(emptyTable)};
-  require(engine.plan(map, emptyIntent).empty(),
+  Services::Autoborder::AutoborderScratch scratch;
+  Services::Autoborder::TileDiffList emptyDiffs;
+  engine.planInto(map, emptyIntent, scratch, emptyDiffs, false);
+  require(emptyDiffs.empty(),
           "Completely empty table must emit 0 diffs");
   const auto res = Services::Autoborder::applyPlannedIntentWithHistory(
-      engine, map, hist, emptyIntent);
+      engine, map, hist, emptyIntent, scratch);
   require(res == Services::Autoborder::PlannedMutationResult::NoChange &&
               !hist.canUndo() && map.getTile(voidPos) == nullptr,
           "Empty table must leave no void tile shell and no undo");
@@ -341,7 +345,10 @@ void testAltReplaceAutoBorderOnAndOffPreviewParity() {
     altEmpty.context = {.modifiers = Modifiers::Alt, .brushSettings = &settings,
                         .clientData = &cd, .brushRegistry = &reg,
                         .ownerBrushId = reg.getBrushId(tB)};
-    require(engine.plan(map, altEmpty).empty() &&
+    Services::Autoborder::AutoborderScratch scratch;
+    Services::Autoborder::TileDiffList altEmptyDiffs;
+    engine.planInto(map, altEmpty, scratch, altEmptyDiffs, false);
+    require(altEmptyDiffs.empty() &&
                 map.getTile({15, 10, 7}) == nullptr,
             "Table Alt-Replace on empty tile must emit 0 diffs and leave no shell");
 
@@ -457,7 +464,9 @@ void testDirtyMarkingNoPhantomDiffUnownedRawClaimAndNoOp() {
   diagPaint.positions = {{11, 11, 7}};
   diagPaint.context = {.clientData = &cd, .brushRegistry = &reg,
                        .ownerBrushId = tableId};
-  const auto diffs = engine.plan(otbmMap, diagPaint);
+  Services::Autoborder::AutoborderScratch scratch;
+  Services::Autoborder::TileDiffList diffs;
+  engine.planInto(otbmMap, diagPaint, scratch, diffs, false);
   require(diffs.size() == 1u && diffs[0].position == Position{11, 11, 7},
           "Unchanged unowned OTBM diagonal table neighbor must emit 0 phantom diffs");
 

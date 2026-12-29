@@ -8,6 +8,7 @@
 #include "Domain/TilePrunePolicy.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
@@ -292,7 +293,8 @@ GroundFloodFillPlan planGroundFillForPositions(
       }
     }
   } else if (autoBorder && engine.canPlan(intent)) {
-    out.diffs = engine.plan(map, intent);
+    Services::Autoborder::AutoborderScratch scratch;
+    engine.planInto(map, intent, scratch, out.diffs, false);
   } else {
     out.diffs.reserve(validPositions.size());
     for (const auto &pos : validPositions) {

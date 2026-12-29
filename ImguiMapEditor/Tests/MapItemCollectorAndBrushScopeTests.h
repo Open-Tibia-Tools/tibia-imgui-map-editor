@@ -22,7 +22,6 @@
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Controllers/ReplaceController.h"
-#include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
@@ -244,7 +243,6 @@ inline void testMapItemCollectorSinglePassScopeResolution() {
   // invalidates on named brush epoch change and client unload.
   ::TestHarness::ScopedTempDir tmp("tme_replace_ctrl_brushes");
   Domain::History::HistoryManager history;
-  Core::NullNotificationSink sink;
   Controllers::ReplaceController ctrl(
       [&](Controllers::SessionID sid) -> Controllers::ReplaceSessionBinding {
         if (sid != 1u) return {};
@@ -253,7 +251,7 @@ inline void testMapItemCollectorSinglePassScopeResolution() {
                 .brush_epoch = reg.getNamedBrushEpoch(), .map_mutation_epoch = 1u,
                 .build_viewport_region = [vp]() { return vp; }};
       },
-      &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
+      tmp.path / "rules.toml", tmp.path / "cache", false);
 
   ctrl.open(1u);
   const auto *st = ctrl.findSessionState(1u);

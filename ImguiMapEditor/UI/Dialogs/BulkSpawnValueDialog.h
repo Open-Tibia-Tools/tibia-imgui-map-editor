@@ -86,18 +86,6 @@ public:
   }
   [[nodiscard]] const Options &getOptions() const noexcept { return options_; }
 
-  // Deterministic programmatic triggers for headless UI tests
-  void requestConfirmForTest() noexcept {
-    if (is_open_ || should_open_) {
-      pending_test_result_ = Result::Confirmed;
-    }
-  }
-  void requestCancelForTest() noexcept {
-    if (is_open_ || should_open_) {
-      pending_test_result_ = Result::Cancelled;
-    }
-  }
-
 private:
   void applyTargetDefaults(
       Services::Selection::BulkSpawnSizeTarget target) noexcept;
@@ -108,7 +96,6 @@ private:
   bool should_open_ = false;
   bool is_open_ = false;
   bool focus_input_on_open_ = false;
-  Result pending_test_result_ = Result::None;
   Options options_{};
   int32_t value_ = Services::Selection::kMinSpawnSize;
   bool current_values_differ_ = false;

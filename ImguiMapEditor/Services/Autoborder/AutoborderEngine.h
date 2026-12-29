@@ -2,14 +2,18 @@
 
 #include "Services/Autoborder/AutoborderResolver.h"
 #include "Services/Autoborder/TileDiff.h"
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+struct Position;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services::Autoborder {
+
+struct AutoborderScratch;
 
 class AutoborderEngine {
 public:
@@ -21,16 +25,28 @@ public:
 
   [[nodiscard]] bool canPlan(const PlacementIntent &intent) const;
 
-  [[nodiscard]] TileDiffList plan(const Domain::ChunkedMap &map,
-                                  const PlacementIntent &intent) const;
+  /**
+   * Reusable-scratch planning entry point used by both hover previews and
+   * brush stroke commits. Preserves pure plan-then-apply semantics while
+   * eliminating per-call ChunkedMap allocation, double tile cloning, and
+   * vector-sort neighbor expansion.
+   */
+  void planInto(const Domain::ChunkedMap &map, const PlacementIntent &intent,
+                AutoborderScratch &scratch, TileDiffList &outDiffs,
+                bool includeUnchangedFootprint = false) const;
 
-  [[nodiscard]] TileDiffList planPreview(const Domain::ChunkedMap &map,
-                                         const PlacementIntent &intent) const;
+  /**
+   * World-space per-tile deterministic hash seed invariant across viewport
+   * clipping, hover-to-click commit, and multi-frame drag batching.
+   */
+  [[nodiscard]] static uint32_t
+  makeWorldTileSeed(uint32_t baseSeed, const Domain::Position &pos) noexcept;
 
 private:
-  [[nodiscard]] TileDiffList planInternal(const Domain::ChunkedMap &map,
-                                          const PlacementIntent &intent,
-                                          bool includeUnchangedFootprint) const;
+  void planInternal(const Domain::ChunkedMap &map,
+                    const PlacementIntent &intent, AutoborderScratch &scratch,
+                    TileDiffList &outDiffs,
+                    bool includeUnchangedFootprint) const;
 
   [[nodiscard]] const AutoborderResolver *
   findResolver(const PlacementIntent &intent) const;

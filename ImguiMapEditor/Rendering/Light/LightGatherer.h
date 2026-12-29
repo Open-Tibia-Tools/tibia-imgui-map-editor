@@ -86,8 +86,6 @@ public:
                              int16_t end_floor,
                              std::vector<ColdSourceJob> &out_jobs);
 
-  void commitSourceJobs(std::vector<ColdSourceJob> &jobs);
-
   [[nodiscard]] SourceDiffResult commitSourceJobAndDiff(ColdSourceJob &job);
 
   void eraseCachedChunk(int32_t cx, int32_t cy, int16_t floor);

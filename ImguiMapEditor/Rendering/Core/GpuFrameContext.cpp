@@ -25,15 +25,6 @@ void GpuFrameContext::beginFrame(SDL_GPUDevice *device,
   pending_overlay_uploads_.clear();
 }
 
-void GpuFrameContext::setSwapchainTarget(
-    SDL_GPUTexture *swapchain_texture, uint32_t swapchain_width,
-    uint32_t swapchain_height, SDL_GPUTextureFormat swapchain_format) noexcept {
-  swapchain_texture_ = swapchain_texture;
-  swapchain_width_ = swapchain_width;
-  swapchain_height_ = swapchain_height;
-  swapchain_format_ = swapchain_format;
-}
-
 void GpuFrameContext::endFrame() noexcept {
   endSwapchainRenderPass();
   pending_overlay_uploads_.clear();

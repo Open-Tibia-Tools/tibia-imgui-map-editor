@@ -5,6 +5,7 @@
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Core/GpuFrameContext.h"
@@ -66,12 +67,6 @@ void MapPanel::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *tech_items) {
   if (overlay_host_) {
     overlay_host_->setTechnicalItemRegistry(tech_items);
-  }
-}
-
-void MapPanel::setShaderDirectory(std::filesystem::path shader_directory) {
-  if (overlay_host_) {
-    overlay_host_->setShaderDirectory(std::move(shader_directory));
   }
 }
 
@@ -404,6 +399,27 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
                                        world_pos.y - std::floor(world_pos.y));
     }
 
+    const glm::vec2 vp_pos = camera_.getViewportPos();
+    const glm::vec2 vp_size = camera_.getViewportSize();
+    const Domain::Position vp_tl = camera_.screenToTile(vp_pos);
+    const Domain::Position vp_br = camera_.screenToTile(vp_pos + vp_size);
+    const Domain::ViewportTileBounds vp_bounds{
+        .min_x = std::min(vp_tl.x, vp_br.x),
+        .min_y = std::min(vp_tl.y, vp_br.y),
+        .max_x = std::max(vp_tl.x, vp_br.x),
+        .max_y = std::max(vp_tl.y, vp_br.y),
+    };
+    const float zoom = camera_.getZoom();
+    const Core::PreviewDetailTier detail_tier =
+        Core::RenderLodPolicy::resolvePreviewTier(
+            zoom, preview_service.getEstimatedTileCount(),
+            preview_service.getEstimatedChunkCount());
+    preview_service.updateFrameContext(Services::Preview::PreviewFrameContext{
+        .viewport_bounds = vp_bounds,
+        .detail_tier = detail_tier,
+        .has_viewport = vp_size.x > 0.0f && vp_size.y > 0.0f,
+    });
+
     if (modern_active_stroke) {
       // Live-mutating brush stroke: ChunkedMap already holds the live tiles,
       // so TerrainPass receives ZERO stroke overrides (cached GPU chunk VBOs,
@@ -412,19 +428,24 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
       preview_tile_overrides_.clear();
     } else if (highlight_settings_ &&
                highlight_settings_->mode == Core::HighlightMode::Modern) {
-      const auto &preview_tiles = preview_service.getPreviewTiles();
-      if (!preview_tiles.empty()) {
-        const uint64_t combined_map_rev =
-            (static_cast<uint64_t>(map->getRevision()) << 32) |
-            static_cast<uint32_t>(session_->getMapMutationEpoch());
-        preview_tile_overrides_.rebuild(
-            *map, renderer ? renderer->getClientData() : nullptr, preview_tiles,
-            preview_service.getAnchorPosition(),
-            highlight_settings_->modern_preview_translucent,
-            preview_service.getContentRevision(),
-            preview_service.getProviderGeneration(), combined_map_rev);
-      } else {
+      if (detail_tier == Core::PreviewDetailTier::FootprintMaskLod ||
+          !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom)) {
         preview_tile_overrides_.clear();
+      } else {
+        const auto &preview_tiles = preview_service.getPreviewTiles();
+        if (!preview_tiles.empty()) {
+          const uint64_t combined_map_rev =
+              (static_cast<uint64_t>(map->getRevision()) << 32) |
+              static_cast<uint32_t>(session_->getMapMutationEpoch());
+          preview_tile_overrides_.rebuild(
+              *map, renderer ? renderer->getClientData() : nullptr,
+              preview_tiles, preview_service.getAnchorPosition(),
+              highlight_settings_->modern_preview_translucent,
+              preview_service.getContentRevision(),
+              preview_service.getProviderGeneration(), combined_map_rev, zoom);
+        } else {
+          preview_tile_overrides_.clear();
+        }
       }
     } else {
       preview_tile_overrides_.clear();

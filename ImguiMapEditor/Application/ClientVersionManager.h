@@ -49,8 +49,6 @@ struct VersionSwitchCallbacks {
       on_clear_map_operations; // MapOperationHandler::setExistingResources(nullptr,...)
   std::function<void()> on_transition_to_welcome; // StateManager transition
   std::function<void(uint32_t)> on_select_target_client; // Refresh Startup & select target
-  std::function<void()> on_notify_user;           // Toast notification
-  std::function<void(const std::string &)> on_notify_error; // Error toast notification
 };
 
 /**

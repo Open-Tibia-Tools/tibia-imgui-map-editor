@@ -165,8 +165,7 @@ FramebufferCrop IngamePreviewRenderer::renderGamePreviewToOwnedTarget(
   const int phys_h = std::max(
       1, static_cast<int>(std::lround(static_cast<double>(widget_h) * sy)));
 
-  if (!owned_target_.resize(device_.handle(), phys_w, phys_h) ||
-      !owned_target_.isValid()) {
+  if (!owned_target_.resize(phys_w, phys_h) || !owned_target_.isValid()) {
     spdlog::error(
         "IngamePreviewRenderer: Failed to resize owned GpuRenderTarget to {}x{}",
         phys_w, phys_h);
@@ -423,7 +422,8 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
   if (vp_w < 1 || vp_h < 1 || frame_ctx.commandBuffer() == nullptr) {
     return crop;
   }
-  if (!target.resize(device_.handle(), vp_w, vp_h) || !target.isValid()) {
+  target.setDevice(device_.handle());
+  if (!target.resize(vp_w, vp_h) || !target.isValid()) {
     return crop;
   }
 

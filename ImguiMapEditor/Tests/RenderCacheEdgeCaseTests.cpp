@@ -113,13 +113,15 @@ size_t countPixelDiffs(const std::vector<uint8_t> &a,
 }
 
 Rendering::ChunkSpriteCache::CachedChunk *renderCachedChunk(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuStagingRing &staging,
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
     Rendering::ChunkRenderingStrategy &strategy, Rendering::SpriteBatch &batch,
     Services::SpriteManager &sm, Rendering::RenderState &state,
     const Domain::Chunk &chunk, int floor_z, uint64_t vkey,
     const Rendering::AnimationTicks &ticks, bool anim_items,
     bool anim_creatures, Rendering::GpuRenderTarget &rt,
     const glm::mat4 &mvp, std::vector<uint32_t> &missing, int &rendered) {
+  Rendering::MultiDrawIndirectRenderer mdi;
   staging.reset();
   require(staging.mapBatch(true), "renderCachedChunk: mapBatch failed");
   SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
@@ -129,22 +131,32 @@ Rendering::ChunkSpriteCache::CachedChunk *renderCachedChunk(
       state, ticks, missing, rendered, floor_z, 0.0f, chunk, vkey, anim_items,
       anim_creatures);
   auto *cached = strategy.renderCached(chunk, ctx_c, cp, &staging);
-  state.chunk_cache.flushSpriteIdPatches(cp, staging);
+  require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+          "prepareSpriteIdPatches failed");
+  const bool has_draw =
+      cached && cached->instance_count > 0u &&
+      cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT;
+  if (has_draw) {
+    require(mdi.initialize(ctx.device()),
+            "MultiDrawIndirectRenderer::initialize failed");
+    mdi.addDrawRange(cached->base_instance, cached->instance_count);
+    require(mdi.prepareIndirectDraws(cp, &staging),
+            "prepareIndirectDraws failed");
+  }
   SDL_EndGPUCopyPass(cp);
   staging.unmapAll();
+  state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
 
   const SDL_GPUColorTargetInfo ct =
       rt.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
   SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
   require(rp != nullptr, "SDL_BeginGPURenderPass failed");
-  if (cached && cached->instance_count > 0u &&
-      cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT) {
+  if (has_draw) {
     batch.beginTiles(mvp);
     batch.recordTileSetup(cmd, rp, sm.getAtlasManager(), sm.getSpriteLUT(),
                           rt.format());
-    Rendering::MultiDrawIndirectRenderer mdi;
-    mdi.addDrawRange(cached->base_instance, cached->instance_count);
-    mdi.drawQueued(rp, state.chunk_cache.getSlabBuffer(cached->slab_index));
+    mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
+                     0u, static_cast<uint32_t>(mdi.getCommandCount()));
   }
   SDL_EndGPURenderPass(rp);
   ctx.submitAndWait(cmd);
@@ -264,9 +276,9 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
     Rendering::AnimationTicks ticks{};
     ticks.global_ms = ms;
 
-    auto *cached = renderCachedChunk(ctx, staging, strategy, batch, sm, state,
-                                     *chunk7, 7, vkey, ticks, true, false, rt_c,
-                                     mvp, missing, rendered);
+    auto *cached = renderCachedChunk(ctx, pipelines, staging, strategy, batch,
+                                     sm, state, *chunk7, 7, vkey, ticks, true,
+                                     false, rt_c, mvp, missing, rendered);
     require(cached && !cached->animated_patches.empty(),
             "Expected animated_patches");
     if (ms == 0) {
@@ -290,7 +302,7 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
   require(countPixelDiffs(phase_images[0], phase_images[1]) > 0 &&
               countPixelDiffs(phase_images[1], phase_images[2]) > 0,
           "Animated item pixels did not advance across animation phases");
-  std::cout << "[PASS] Animated item in-place flushSpriteIdPatches parity\n";
+  std::cout << "[PASS] Animated item in-place dispatchSpriteIdPatches parity\n";
 
   // 1b. Multi-chunk split + distinct slab switching across c_left and c_right
   Domain::ItemType ground_b;
@@ -344,6 +356,8 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
   Rendering::RenderState sub_state(nullptr);
   require(sub_state.ensureGpuInitialized(ctx.device(), pipelines),
           "sub_state init failed");
+  Rendering::MultiDrawIndirectRenderer split_mdi;
+  require(split_mdi.initialize(ctx.device()), "split_mdi init failed");
   for (int step = 0; step < 2; ++step) {
     const auto &tk = (step == 0) ? ticks0 : ticks1;
     staging.reset();
@@ -356,13 +370,20 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
         sub_state, tk, missing, rendered, 7, 0.0f, *c_right, vkey, true);
     (void)strategy.renderCached(*c_left, cl_ctx, cp, &staging);
     (void)strategy.renderCached(*c_right, cr_ctx, cp, &staging);
-    sub_state.chunk_cache.flushSpriteIdPatches(cp, staging);
-    SDL_EndGPUCopyPass(cp);
-    staging.unmapAll();
+    require(sub_state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+            "split prepareSpriteIdPatches failed");
     const auto *cl = sub_state.chunk_cache.get(0, 0, 7);
     const auto *cr = sub_state.chunk_cache.get(1, 0, 7);
-    require(cl && cr && cr->base_instance > 0,
-            "Expected multi-chunk cache allocation with base_instance > 0");
+    require(cl && cr && cr->base_instance > 0 && cl->slab_index == cr->slab_index,
+            "Expected multi-chunk cache allocation with base_instance > 0 in shared slab");
+    split_mdi.clear();
+    split_mdi.addDrawRange(cl->base_instance, cl->instance_count);
+    split_mdi.addDrawRange(cr->base_instance, cr->instance_count);
+    require(split_mdi.prepareIndirectDraws(cp, &staging),
+            "split prepareIndirectDraws failed");
+    SDL_EndGPUCopyPass(cp);
+    staging.unmapAll();
+    sub_state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
 
     const SDL_GPUColorTargetInfo ct =
         rt_c.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
@@ -370,10 +391,8 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
     batch.beginTiles(mvp_split);
     batch.recordTileSetup(cmd, rp, sm.getAtlasManager(), sm.getSpriteLUT(),
                           rt_c.format());
-    Rendering::MultiDrawIndirectRenderer mdi;
-    mdi.addDrawRange(cl->base_instance, cl->instance_count);
-    mdi.addDrawRange(cr->base_instance, cr->instance_count);
-    mdi.drawQueued(rp, sub_state.chunk_cache.getSlabBuffer(cl->slab_index));
+    split_mdi.drawIndirect(rp, sub_state.chunk_cache.getSlabBuffer(cl->slab_index),
+                           0u, static_cast<uint32_t>(split_mdi.getCommandCount()));
     SDL_EndGPURenderPass(rp);
     ctx.submitAndWait(cmd);
     const auto actual = readTarget(ctx, rt_c);
@@ -382,8 +401,9 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
             "Multi-chunk cached + animated patch parity failed at step=" +
                 std::to_string(step));
   }
+  split_mdi.shutdown();
   sub_state.releaseGpuResources();
-  std::cout << "[PASS] Multi-chunk ChunkSpriteCache + MDI + flushSpriteIdPatches parity\n";
+  std::cout << "[PASS] Multi-chunk ChunkSpriteCache + MDI + dispatchSpriteIdPatches parity\n";
 
   // 2. Tile flag / house / spawn dirty invalidation (no baked PZ tint)
   Domain::Tile *t7 = map.getTile(3, 2, 7);
@@ -404,9 +424,9 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
   require(chunk7->getContentVersion() > v0,
           "removeSpawn did not bump content_version");
 
-  (void)renderCachedChunk(ctx, staging, strategy, batch, sm, state, *chunk7, 7,
-                          vkey, ticks0, false, false, rt_c, mvp, missing,
-                          rendered);
+  (void)renderCachedChunk(ctx, pipelines, staging, strategy, batch, sm, state,
+                          *chunk7, 7, vkey, ticks0, false, false, rt_c, mvp,
+                          missing, rendered);
   require(countPixelDiffs(phase_images[0], readTarget(ctx, rt_c)) == 0,
           "Legacy PZ/house tint leaked into cached chunk pixels");
   std::cout << "[PASS] Tile flag / house / spawn dirty invalidation (no baked PZ tint)\n";
@@ -465,9 +485,9 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
   sm.clearCache();
   t7->addItem(std::make_unique<Domain::Item>(9999));
   state.chunk_cache.invalidateAll();
-  (void)renderCachedChunk(ctx, staging, strategy, batch, sm, state, *chunk7, 7,
-                          vkey, ticks0, false, false, rt_c, mvp, missing,
-                          rendered);
+  (void)renderCachedChunk(ctx, pipelines, staging, strategy, batch, sm, state,
+                          *chunk7, 7, vkey, ticks0, false, false, rt_c, mvp,
+                          missing, rendered);
   auto cleared_px = readTarget(ctx, rt_c);
   size_t non_black = 0;
   for (size_t i = 0; i < cleared_px.size(); i += 4) {
@@ -583,9 +603,9 @@ void testReal1525IdleAnimatedCreatureParity(
     ticks.global_ms = ms;
     ticks.creature_ms = ms;
 
-    auto *cached = renderCachedChunk(ctx, staging, strategy, batch, sm, state,
-                                     *chunk, 7, vkey, ticks, true, true, rt_c,
-                                     mvp, missing, rendered);
+    auto *cached = renderCachedChunk(ctx, pipelines, staging, strategy, batch,
+                                     sm, state, *chunk, 7, vkey, ticks, true,
+                                     true, rt_c, mvp, missing, rendered);
     require(cached && !cached->creature_animated_patches.empty(),
             "Expected creature_animated_patches for lookType=" +
                 std::to_string(anim_look));

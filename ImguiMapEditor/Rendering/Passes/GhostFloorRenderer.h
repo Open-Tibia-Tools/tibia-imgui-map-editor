@@ -38,8 +38,6 @@ public:
               SDL_GPUTextureFormat target_format,
               const RenderContext &context) override;
 
-  void render(const RenderContext & /*context*/) override {}
-
 private:
   struct TileDrawRange {
     uint32_t slab_index = 0;

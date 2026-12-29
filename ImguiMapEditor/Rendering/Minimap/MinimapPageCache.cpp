@@ -2,7 +2,6 @@
 
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
-#include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Services/Map/MinimapTileColor.h"
 #include <SDL3/SDL_error.h>
@@ -297,60 +296,6 @@ SDL_GPUTexture *MinimapPageCache::syncAndGetPage(
   }
   evictIfNeeded();
   return entry.texture.handle();
-}
-
-SDL_GPUTexture *MinimapPageCache::syncAndGetPage(
-    GpuDevice &device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
-    const Domain::ChunkedMap &map,
-    const Services::ClientDataService *client_data, uint64_t map_key,
-    int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh) {
-  return syncAndGetPage(device.handle(), copy_pass, staging, map, client_data,
-                        map_key, floor, page_x, page_y, allow_dirty_refresh);
-}
-
-SDL_GPUTexture *MinimapPageCache::syncAndGetPage(
-    GpuDevice &device, const Domain::ChunkedMap &map,
-    const Services::ClientDataService *client_data, uint64_t map_key,
-    int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh) {
-  SDL_GPUDevice *raw_dev = device.handle();
-  if (raw_dev == nullptr) {
-    return nullptr;
-  }
-  if (device_ == raw_dev && !allow_dirty_refresh) {
-    const PageKey key{map_key, floor, page_x, page_y};
-    if (auto it = entries_.find(key); it != entries_.end()) {
-      touchLru(it->second, key);
-      return it->second.texture.handle();
-    }
-  }
-
-  GpuStagingRing staging;
-  if (!staging.initialize(raw_dev, 512u * 1024u)) {
-    return nullptr;
-  }
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(raw_dev);
-  if (cmd == nullptr) {
-    spdlog::error("MinimapPageCache: SDL_AcquireGPUCommandBuffer failed: {}",
-                  SDL_GetError());
-    return nullptr;
-  }
-  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd);
-  if (copy_pass == nullptr) {
-    SDL_CancelGPUCommandBuffer(cmd);
-    return nullptr;
-  }
-
-  SDL_GPUTexture *result =
-      syncAndGetPage(raw_dev, copy_pass, staging, map, client_data, map_key,
-                     floor, page_x, page_y, allow_dirty_refresh);
-  SDL_EndGPUCopyPass(copy_pass);
-  staging.unmapAll();
-  if (!SDL_SubmitGPUCommandBuffer(cmd)) {
-    spdlog::error("MinimapPageCache: SDL_SubmitGPUCommandBuffer failed: {}",
-                  SDL_GetError());
-    return nullptr;
-  }
-  return result;
 }
 
 void MinimapPageCache::evictMap(uint64_t map_key) {

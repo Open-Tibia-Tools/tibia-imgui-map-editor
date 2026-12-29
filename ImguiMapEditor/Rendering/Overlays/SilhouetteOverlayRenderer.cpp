@@ -197,27 +197,11 @@ void SilhouetteOverlayRenderer::draw(SDL_GPUCommandBuffer *cmd,
   SDL_DrawGPUPrimitives(render_pass, 4u, 1u, 0u, 0u);
 }
 
-void SilhouetteOverlayRenderer::draw(SDL_GPURenderPass *render_pass,
-                                     SDL_GPUTextureFormat target_format,
-                                     const SilhouetteMaskTexture &mask_tex,
-                                     const SilhouetteDrawParams &params,
-                                     SDL_GPUCommandBuffer *cmd) const {
-  draw(cmd, render_pass, target_format, mask_tex, params);
-}
-
-void SilhouetteOverlayRenderer::drawFromImGuiCallback(
-    const SilhouetteMaskTexture &mask_tex, const SilhouetteDrawParams &params,
-    SDL_GPUTextureFormat target_format, SDL_GPURenderPass *render_pass,
-    SDL_GPUCommandBuffer *cmd) const {
-  draw(cmd, render_pass, target_format, mask_tex, params);
-}
-
 void SilhouetteOverlayRenderer::recordImGuiCallback(
     const GpuFrameContext &frame_ctx, const SilhouetteMaskTexture &mask_tex,
     const SilhouetteDrawParams &params) const {
-  drawFromImGuiCallback(mask_tex, params, frame_ctx.swapchainFormat(),
-                        frame_ctx.activeSwapchainRenderPass(),
-                        frame_ctx.commandBuffer());
+  draw(frame_ctx.commandBuffer(), frame_ctx.activeSwapchainRenderPass(),
+       frame_ctx.swapchainFormat(), mask_tex, params);
 }
 
 } // namespace MapEditor::Rendering

@@ -7,7 +7,6 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -78,7 +77,6 @@ enum class BatchMode {
 enum class AlphaBlendMode {
   PreserveDest,
   Accumulate,
-  Opaque,
 };
 
 /**
@@ -95,13 +93,8 @@ public:
       4u * 1024u * 1024u; // 4 MiB (65,536 sprites)
   static constexpr size_t MAX_ATLASES = Config::Performance::MAX_ATLASES;
 
-  explicit SpriteBatch(std::filesystem::path shader_directory = {});
+  SpriteBatch();
   ~SpriteBatch();
-
-  [[nodiscard]] const std::filesystem::path &
-  getShaderDirectory() const noexcept {
-    return shader_directory_;
-  }
 
   SpriteBatch(const SpriteBatch &) = delete;
   SpriteBatch &operator=(const SpriteBatch &) = delete;
@@ -115,10 +108,6 @@ public:
     return device_ != nullptr && pipelines_ != nullptr && staging_ != nullptr &&
            quad_vb_.isValid() && quad_ib_.isValid() &&
            instance_buffer_.isValid();
-  }
-
-  void setCommandBuffer(SDL_GPUCommandBuffer *cmd) noexcept {
-    active_cmd_ = cmd;
   }
 
   void begin(const glm::mat4 &projection,
@@ -148,14 +137,9 @@ public:
 
   void prepare(SDL_GPUCopyPass *copy_pass);
 
-  void record(SDL_GPURenderPass *render_pass, const AtlasManager &atlas,
-              SDL_GPUTextureFormat target_format);
   void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
               const AtlasManager &atlas, SDL_GPUTextureFormat target_format);
 
-  void recordTileSetup(SDL_GPURenderPass *render_pass,
-                       const AtlasManager &atlas, const SpriteAtlasLUT &lut,
-                       SDL_GPUTextureFormat target_format);
   void recordTileSetup(SDL_GPUCommandBuffer *cmd,
                        SDL_GPURenderPass *render_pass,
                        const AtlasManager &atlas, const SpriteAtlasLUT &lut,
@@ -187,9 +171,6 @@ public:
   }
 
   void setGlobalTint(float r, float g, float b, float a);
-  void setPlaceholderColor(float r, float g, float b, float a) noexcept {
-    placeholder_color_ = glm::vec4(r, g, b, a);
-  }
 
   void ensureCapacity(size_t capacity);
 
@@ -199,7 +180,6 @@ public:
   }
 
   void recordDrawStats(uint32_t draw_calls, uint32_t instances) noexcept {
-    draw_call_count_ += static_cast<int>(draw_calls);
     frame_draw_call_count_ += static_cast<int>(draw_calls);
     sprite_count_ += static_cast<int>(instances);
     frame_sprite_count_ += static_cast<int>(instances);
@@ -211,19 +191,7 @@ public:
   [[nodiscard]] int getFrameSpriteCount() const noexcept {
     return frame_sprite_count_;
   }
-  [[nodiscard]] int getDrawCallCount() const noexcept {
-    return draw_call_count_;
-  }
   [[nodiscard]] int getSpriteCount() const noexcept { return sprite_count_; }
-  [[nodiscard]] size_t getPendingSpriteCount() const noexcept {
-    return pending_sprites_.size();
-  }
-  [[nodiscard]] uint32_t getPreparedInstanceCount() const noexcept {
-    return prepared_instance_count_;
-  }
-  [[nodiscard]] uint32_t getInstanceBufferBytes() const noexcept {
-    return instance_buffer_bytes_;
-  }
 
 private:
   struct SpriteSegment {
@@ -248,12 +216,10 @@ private:
   void pushTileFragmentUniforms(SDL_GPUCommandBuffer *cmd) const noexcept;
 
   RenderOverlayUniforms overlay_uniforms_{};
-  std::filesystem::path shader_directory_;
 
   GpuDevice *device_ = nullptr;
   GpuPipelineCache *pipelines_ = nullptr;
   GpuStagingRing *staging_ = nullptr;
-  SDL_GPUCommandBuffer *active_cmd_ = nullptr;
 
   GpuBuffer quad_vb_;
   GpuBuffer quad_ib_;
@@ -269,15 +235,12 @@ private:
   glm::mat4 projection_{1.0f};
   glm::vec2 floor_offset_{0.0f, 0.0f};
   glm::vec4 global_tint_{1.0f, 1.0f, 1.0f, 1.0f};
-  glm::vec4 placeholder_color_{0.0f, 0.0f, 0.0f, 0.0f};
 
   AlphaBlendMode alpha_mode_ = AlphaBlendMode::PreserveDest;
   BatchMode mode_ = BatchMode::Sprites;
   bool in_batch_ = false;
   bool in_segment_ = false;
-  bool tile_setup_recorded_ = false;
 
-  int draw_call_count_ = 0;
   int sprite_count_ = 0;
   int frame_draw_call_count_ = 0;
   int frame_sprite_count_ = 0;

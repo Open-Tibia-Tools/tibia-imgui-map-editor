@@ -47,8 +47,6 @@ bool GpuDevice::initialize(const Options &options) {
   SDL_SetBooleanProperty(
       props, SDL_PROP_GPU_DEVICE_CREATE_D3D12_ALLOW_FEWER_RESOURCE_SLOTS_BOOLEAN,
       true);
-  SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN,
-                         options.prefer_low_power);
   SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN,
                          options.debug_mode);
   if (!options.driver_name.empty()) {

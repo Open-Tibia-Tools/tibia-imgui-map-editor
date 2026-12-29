@@ -14,7 +14,6 @@ namespace MapEditor::Rendering {
 namespace {
 
 enum class BlendPreset : uint8_t {
-  Opaque,
   PreserveDest,
   Accumulate,
   Multiply,
@@ -31,13 +30,6 @@ makeBlendState(BlendPreset preset) noexcept {
   bs.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
 
   switch (preset) {
-  case BlendPreset::Opaque:
-    bs.enable_blend = false;
-    bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-    bs.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    bs.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-    break;
   case BlendPreset::PreserveDest:
     bs.enable_blend = true;
     bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
@@ -244,12 +236,12 @@ constexpr std::array<SDL_GPUVertexAttribute, 7> kTileBatchAttrs = {{
   case PipelineId::TileBatchAccumulate:
     return {ShaderId::TileBatch, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
             BlendPreset::Accumulate, kTileBatchBuffers, kTileBatchAttrs};
-  case PipelineId::TileBatchOpaque:
-    return {ShaderId::TileBatch, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
-            BlendPreset::Opaque, kTileBatchBuffers, kTileBatchAttrs};
   case PipelineId::FloorFade:
     return {ShaderId::FloorFade, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
             BlendPreset::FloorFade, kPosUvQuadBuffers, kPosUvQuadAttrs};
+  case PipelineId::TileMaskOverlay:
+    return {ShaderId::TileMaskOverlay, SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP,
+            BlendPreset::Accumulate, kSilhouetteBuffers, kSilhouetteAttrs};
   case PipelineId::Count:
     break;
   }
@@ -402,18 +394,6 @@ GpuPipelineCache::getOrCreateCompute(ComputeShaderId id) {
         GpuShaderLoader::loadComputePipeline(device_, id, shader_directory_);
   }
   return compute_pipelines_[idx].get();
-}
-
-bool GpuPipelineCache::prewarmAll(SDL_GPUTextureFormat color_format) {
-  if (device_ == nullptr || color_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
-    return false;
-  }
-  for (uint8_t i = 0; i < static_cast<uint8_t>(PipelineId::Count); ++i) {
-    if (getOrCreate(static_cast<PipelineId>(i), color_format) == nullptr) {
-      return false;
-    }
-  }
-  return true;
 }
 
 } // namespace MapEditor::Rendering

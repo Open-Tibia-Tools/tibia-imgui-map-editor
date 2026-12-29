@@ -65,7 +65,6 @@ struct ScopedSdlGpuImGui {
     ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
     MapEditor::UI::SetSamplerCallbacks(MapEditor::UI::SamplerCallbacks{
         .set_nearest = pio.DrawCallback_SetSamplerNearest,
-        .set_linear = pio.DrawCallback_SetSamplerLinear,
         .reset_render_state = pio.DrawCallback_ResetRenderState,
     });
   }
@@ -84,30 +83,25 @@ struct ScopedSdlGpuImGui {
 
   template <typename Fn>
   std::vector<uint8_t> renderFrame(Fn &&fn) {
-    gpu.runSingleFrame([&](MapEditor::Rendering::GpuFrameContext &frame,
+    gpu.runSingleFrame(target.target,
+                       [&](MapEditor::Rendering::GpuFrameContext &frame,
                            SDL_GPUCommandBuffer *cmd) {
       ImGui_ImplSDLGPU3_NewFrame();
       ImGui::NewFrame();
       fn(frame);
       ImGui::Render();
 
-      frame.setSwapchainTarget(target.target.texture(),
-                               static_cast<uint32_t>(target.w),
-                               static_cast<uint32_t>(target.h),
-                               target.target.format());
       OverlayGlTests::requireCheck(frame.flushPendingOverlayUploads(),
                                    "flushPendingOverlayUploads failed");
       ImGui_ImplSDLGPU3_PrepareDrawData(ImGui::GetDrawData(), cmd);
 
       const SDL_GPUColorTargetInfo ct =
           target.target.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
-      SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+      SDL_GPURenderPass *rp = frame.beginSwapchainRenderPass(ct, nullptr);
       OverlayGlTests::requireCheck(rp != nullptr,
-                                   "SDL_BeginGPURenderPass failed");
-      frame.setActiveSwapchainRenderPass(rp);
+                                   "beginSwapchainRenderPass failed");
       ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd, rp);
-      frame.setActiveSwapchainRenderPass(nullptr);
-      SDL_EndGPURenderPass(rp);
+      frame.endSwapchainRenderPass();
     });
     return target.readRgba();
   }

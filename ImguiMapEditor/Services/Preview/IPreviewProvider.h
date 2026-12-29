@@ -1,6 +1,7 @@
 #pragma once
 #include "Brushes/Core/IBrush.h"
 #include "PreviewTypes.h"
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -72,6 +73,29 @@ public:
      * Default is no-op. Override to reflect live Alt/Shift preview behavior.
      */
     virtual void updateModifiers(uint32_t modifiers) {}
+
+    /**
+     * Push per-frame zoom, detail tier, and viewport tile bounds before
+     * querying getTiles() or getFootprintMask(). Default is no-op.
+     */
+    virtual void updateFrameContext(const PreviewFrameContext & /*ctx*/) {}
+
+    /**
+     * Optional cached spatial footprint bitmask for FootprintMaskLod and
+     * Modern perimeter rendering (0 B GPU upload on cursor move for rigid /
+     * feathered / Paste / Drag footprints).
+     */
+    [[nodiscard]] virtual std::optional<PreviewFootprintMaskView>
+    getFootprintMask() const {
+        return std::nullopt;
+    }
+
+    /**
+     * Fast O(1) estimates of preview footprint tiles and chunks so MapPanel can
+     * resolve Core::RenderLodPolicy::resolvePreviewTier() before getTiles().
+     */
+    [[nodiscard]] virtual size_t getEstimatedTileCount() const { return 1u; }
+    [[nodiscard]] virtual size_t getEstimatedChunkCount() const { return 1u; }
 
     /**
      * Get the preview style for rendering.

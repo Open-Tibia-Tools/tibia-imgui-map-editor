@@ -49,8 +49,25 @@ void DragPreviewProvider::updateCursorPosition(const Domain::Position &cursor) {
   currentPos_ = cursor;
 }
 
+std::optional<PreviewFootprintMaskView>
+DragPreviewProvider::getFootprintMask() const {
+  if (relativeMask_.empty()) {
+    return std::nullopt;
+  }
+  return PreviewFootprintMaskView{
+      .mask = &relativeMask_,
+      .origin = currentPos_,
+      .is_world_space = false,
+      .is_destructive = false,
+      .is_invalid = false,
+      .zone_color = 0u,
+      .use_map_bounds = true,
+  };
+}
+
 void DragPreviewProvider::buildPreview() {
   tiles_.clear();
+  relativeMask_.clear();
   bounds_ = PreviewBounds{};
 
   if (!selection_service_ || selection_service_->isEmpty() || !map_) {
@@ -146,6 +163,7 @@ void DragPreviewProvider::buildPreview() {
       } else {
         bounds_.expand(preview_tile.relativePosition);
       }
+      (void)relativeMask_.set(preview_tile.relativePosition);
       tiles_.push_back(std::move(preview_tile));
     }
   }

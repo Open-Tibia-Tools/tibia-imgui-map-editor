@@ -4,7 +4,6 @@
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 
 namespace MapEditor::Rendering {
@@ -53,25 +52,12 @@ public:
   [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines);
   void shutdown() noexcept;
 
-  void setShaderDirectory(std::filesystem::path /*shader_directory*/) {}
-  [[nodiscard]] bool ensureInitialized() const noexcept { return initialized_; }
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
   void draw(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
             SDL_GPUTextureFormat target_format,
             const SilhouetteMaskTexture &mask_tex,
             const SilhouetteDrawParams &params) const;
-
-  void draw(SDL_GPURenderPass *render_pass, SDL_GPUTextureFormat target_format,
-            const SilhouetteMaskTexture &mask_tex,
-            const SilhouetteDrawParams &params,
-            SDL_GPUCommandBuffer *cmd = nullptr) const;
-
-  void drawFromImGuiCallback(const SilhouetteMaskTexture &mask_tex,
-                             const SilhouetteDrawParams &params,
-                             SDL_GPUTextureFormat target_format,
-                             SDL_GPURenderPass *render_pass,
-                             SDL_GPUCommandBuffer *cmd) const;
 
   void recordImGuiCallback(const GpuFrameContext &frame_ctx,
                            const SilhouetteMaskTexture &mask_tex,

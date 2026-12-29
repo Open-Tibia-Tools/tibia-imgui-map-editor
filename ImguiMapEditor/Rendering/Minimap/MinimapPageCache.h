@@ -20,7 +20,6 @@ class ClientDataService;
 
 namespace Rendering {
 
-class GpuDevice;
 class GpuStagingRing;
 
 /**
@@ -56,17 +55,6 @@ public:
   [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
       SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass,
       GpuStagingRing &staging, const Domain::ChunkedMap &map,
-      const Services::ClientDataService *client_data, uint64_t map_key,
-      int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
-
-  [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
-      GpuDevice &device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
-      const Domain::ChunkedMap &map,
-      const Services::ClientDataService *client_data, uint64_t map_key,
-      int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
-
-  [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
-      GpuDevice &device, const Domain::ChunkedMap &map,
       const Services::ClientDataService *client_data, uint64_t map_key,
       int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
 

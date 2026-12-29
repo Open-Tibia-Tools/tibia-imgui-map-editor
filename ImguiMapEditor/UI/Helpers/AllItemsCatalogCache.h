@@ -92,6 +92,10 @@ public:
     return pendingSpriteChecks_.size() - pendingSpriteCheckCursor_;
   }
 
+  [[nodiscard]] size_t spriteVisibleCacheSize() const noexcept {
+    return spriteVisibleCache_.size();
+  }
+
   [[nodiscard]] bool hasPendingSpriteChecks() const noexcept {
     return pendingSpriteCheckCursor_ < pendingSpriteChecks_.size();
   }

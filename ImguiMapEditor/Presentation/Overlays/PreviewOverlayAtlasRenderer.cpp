@@ -32,11 +32,6 @@ void PreviewOverlayAtlasRenderer::shutdown() noexcept {
   atlas_batch_.shutdown();
 }
 
-void PreviewOverlayAtlasRenderer::setShaderDirectory(
-    std::filesystem::path shader_directory) {
-  atlas_batch_.setShaderDirectory(std::move(shader_directory));
-}
-
 void PreviewOverlayAtlasRenderer::atlasBatchCallback(const ImDrawList *,
                                                      const ImDrawCmd *cmd) {
   if (!cmd) {

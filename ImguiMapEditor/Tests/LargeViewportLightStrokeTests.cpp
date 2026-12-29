@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -91,7 +92,7 @@ void testLightTextureAndOverlaySubRect(TestSupport::GpuTestContext &ctx,
   constexpr int kTargetH = 128;
   Rendering::GpuRenderTarget target(ctx.device().handle());
   target.setClearColorHint(1.0f, 1.0f, 1.0f, 1.0f);
-  require(target.resize(ctx.device().handle(), kTargetW, kTargetH),
+  require(target.resize(kTargetW, kTargetH),
           "GpuRenderTarget::resize failed");
 
   staging.reset();
@@ -113,12 +114,9 @@ void testLightTextureAndOverlaySubRect(TestSupport::GpuTestContext &ctx,
       target.makeClearColorTargetInfo(1.0f, 1.0f, 1.0f, 1.0f, true);
   SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
   require(rp != nullptr, "SDL_BeginGPURenderPass failed");
-  overlay.apply(cmd, rp, tex.handle(), target.format(),
-                glm::vec4(0.0f, 0.0f, static_cast<float>(kTargetW),
-                          static_cast<float>(kTargetH)),
-                glm::vec2(static_cast<float>(kTargetW),
-                          static_cast<float>(kTargetH)),
-                tex.getUvScale(), tex.getUvMin(), tex.getUvMax());
+  overlay.applyWithMvp(cmd, rp, tex.handle(), target.format(),
+                       glm::ortho(0.0f, 1.0f, 1.0f, 0.0f, -1.0f, 1.0f),
+                       tex.getUvScale(), tex.getUvMin(), tex.getUvMax());
   SDL_EndGPURenderPass(rp);
   ctx.submitAndWait(cmd);
 
@@ -178,7 +176,7 @@ void testLighting10PercentAccuracySubRectZoomAndLru(
   constexpr int VH = 1080;
   Rendering::GpuRenderTarget target(ctx.device().handle());
   target.setClearColorHint(1.0f, 1.0f, 1.0f, 1.0f);
-  require(target.resize(ctx.device().handle(), VW, VH),
+  require(target.resize(VW, VH),
           "GpuRenderTarget::resize(1920x1080) failed");
 
   Services::ClientDataService cd;

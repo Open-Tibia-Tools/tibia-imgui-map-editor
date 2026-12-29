@@ -41,12 +41,11 @@ public:
   void renderModals(const ZonePanelContext &ctx,
                     uint16_t &activeZoneId) override;
 
-private:
-  friend struct PaletteModalDrainTestAccess;
+  void requestClearZone(const ZonePanelContext &ctx, uint16_t zoneId);
 
+private:
   void selectZoneId(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                     uint16_t zoneId, bool activateBrush);
-  void requestClearZone(const ZonePanelContext &ctx, uint16_t zoneId);
   void renderZoneRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                      uint16_t zid, bool headerMatched,
                      const std::vector<Domain::CachedZoneCluster> &clusters,

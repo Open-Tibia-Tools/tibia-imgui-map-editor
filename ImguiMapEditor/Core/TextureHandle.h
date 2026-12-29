@@ -25,10 +25,6 @@ struct TextureHandle {
     return TextureHandle{reinterpret_cast<uintptr_t>(p)};
   }
 
-  [[nodiscard]] constexpr uint32_t asUint32() const noexcept {
-    return static_cast<uint32_t>(raw);
-  }
-
   constexpr bool operator==(const TextureHandle &) const noexcept = default;
 };
 

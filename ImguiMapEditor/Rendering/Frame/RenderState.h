@@ -1,8 +1,10 @@
 #pragma once
+#include "Core/FlatHashMap.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Rendering/Light/LightManager.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
-#include <filesystem>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
@@ -35,8 +37,7 @@ class GpuPipelineCache;
  */
 class RenderState {
 public:
-  explicit RenderState(Services::ClientDataService *client_data = nullptr,
-                       std::filesystem::path shader_directory = {});
+  explicit RenderState(Services::ClientDataService *client_data = nullptr);
   ~RenderState();
 
   // Non-copyable, movable
@@ -97,12 +98,8 @@ public:
   void invalidateChunks(std::span<const Domain::ChunkCoord> chunks);
 
 private:
-  struct InvalidateChunkKey {
-    int32_t x = 0;
-    int32_t y = 0;
-    int8_t z = 0;
-  };
-  std::vector<InvalidateChunkKey> invalidate_chunks_scratch_;
+  Core::FlatHashSet<uint64_t> invalidate_chunk_keys_scratch_;
+  std::vector<Domain::ChunkCoord> invalidate_chunks_scratch_;
 };
 
 } // namespace Rendering

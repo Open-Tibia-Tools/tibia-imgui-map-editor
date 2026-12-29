@@ -1,5 +1,4 @@
 #include "MinimapWindow.h"
-#include "Core/INotificationSink.h"
 #include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Core/GpuDevice.h"
@@ -18,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -371,8 +371,7 @@ void MinimapWindow::renderContextMenu() {
     const std::string text =
         std::format("{}, {}, {}", rmb_world_x_, rmb_world_y_, rmb_floor_);
     ImGui::SetClipboardText(text.c_str());
-    Core::notifyInfo(notification_sink_,
-                     std::format("Copied position: {}", text), 1500);
+    spdlog::info("Copied position: {}", text);
   }
   ImGui::Separator();
   if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Center on Camera")) {
@@ -422,14 +421,12 @@ void MinimapWindow::savePngSnapshot() {
   int w = 0;
   int h = 0;
   if (!renderer_.captureCleanRgba(rgba, w, h)) {
-    Core::notifyError(notification_sink_,
-                      "Failed to capture clean minimap snapshot.");
+    spdlog::error("Failed to capture clean minimap snapshot.");
     return;
   }
 
   if (!file_dialog_service_) {
-    Core::notifyError(notification_sink_,
-                      "File dialog service is unavailable.");
+    spdlog::error("File dialog service is unavailable.");
     return;
   }
 
@@ -438,7 +435,7 @@ void MinimapWindow::savePngSnapshot() {
   opts.default_filename = std::format("minimap_z{}.png", renderer_.getFloor());
   file_dialog_service_->showSaveFileDialog(
       opts, file_dialog_owner_.token(),
-      [this, rgba = std::move(rgba), w, h](const Core::FileDialogResult &res) {
+      [rgba = std::move(rgba), w, h](const Core::FileDialogResult &res) {
         if (!res.isSelected()) {
           return;
         }
@@ -449,12 +446,10 @@ void MinimapWindow::savePngSnapshot() {
         std::string err;
         if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w,
                                                          h, &err)) {
-          Core::notifySuccess(
-              notification_sink_,
-              std::format("Saved minimap snapshot: {}",
-                          Utils::fromUtf8Path(target.filename())));
+          spdlog::info("Saved minimap snapshot: {}",
+                       Utils::fromUtf8Path(target.filename()));
         } else {
-          Core::notifyError(notification_sink_, err);
+          spdlog::error("{}", err);
         }
       });
 }

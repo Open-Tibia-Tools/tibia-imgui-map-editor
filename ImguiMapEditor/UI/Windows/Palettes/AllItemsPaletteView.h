@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -45,17 +46,33 @@ public:
   bool jumpToBrush(const HardcodedPaletteContext &ctx,
                    const Brushes::IBrush *brush) override;
 
-private:
-  friend struct AllItemsPaletteViewTestAccess;
-
   [[nodiscard]] bool
   effectiveHideEmpty(const Services::AppSettings &settings) const noexcept;
   [[nodiscard]] bool
   effectiveHideEmpty(const HardcodedPaletteContext &ctx) const noexcept;
+  [[nodiscard]] bool hasTransientShowEmptyOverride() const noexcept {
+    return transientShowEmptyOverride_;
+  }
+  [[nodiscard]] std::optional<uint16_t>
+  getPendingScrollServerId() const noexcept {
+    return pendingScrollServerId_;
+  }
+  [[nodiscard]] bool isTooltipShown() const noexcept {
+    return tooltipCard_.isShown();
+  }
+  [[nodiscard]] const AllItemsCatalogCache &catalogCache() const noexcept {
+    return *this;
+  }
+  [[nodiscard]] std::span<const size_t> filteredIndices() const noexcept {
+    return filteredIndices_;
+  }
+
   void rebuildSourceIfNeeded(const HardcodedPaletteContext &ctx);
   void drainPendingSpriteChecks(IO::ISpriteSource *spriteSource,
                                 double budgetMs = 2.0);
   void rebuildFiltered(const Services::AppSettings &settings);
+
+private:
   void consumePendingScroll(int columns, float rowStride);
   void activateRawItem(const HardcodedPaletteContext &ctx, uint16_t serverId);
   void renderListView(const HardcodedPaletteContext &ctx,

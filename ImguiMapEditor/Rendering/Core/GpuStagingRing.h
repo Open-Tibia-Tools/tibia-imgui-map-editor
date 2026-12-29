@@ -43,10 +43,7 @@ public:
   [[nodiscard]] bool isInitialized() const noexcept {
     return device_ != nullptr;
   }
-  [[nodiscard]] bool isBatchMapped() const noexcept { return batch_mapped_; }
   [[nodiscard]] size_t chunkCount() const noexcept { return chunks_.size(); }
-  [[nodiscard]] uint64_t totalCapacity() const noexcept;
-  [[nodiscard]] uint64_t totalUsed() const noexcept;
 
 private:
   struct Chunk {
@@ -63,7 +60,6 @@ private:
 
   SDL_GPUDevice *device_ = nullptr;
   uint32_t chunk_size_bytes_ = DEFAULT_CHUNK_SIZE;
-  bool batch_mapped_ = false;
   bool batch_cycle_ = true;
   std::vector<Chunk> chunks_;
 };

@@ -22,11 +22,6 @@ public:
               size_t selection_count, bool is_hovered,
               float framerate, size_t unique_tile_count = 0);
 
-  void clearBounds() noexcept {
-    has_last_bounds_ = false;
-    copied_feedback_until_ = {};
-  }
-
   [[nodiscard]] bool isPointOverOverlay(const glm::vec2 &screen_pos) const noexcept {
     return has_last_bounds_ && screen_pos.x >= last_min_.x &&
            screen_pos.x <= last_max_.x && screen_pos.y >= last_min_.y &&

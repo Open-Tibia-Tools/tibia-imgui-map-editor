@@ -507,9 +507,6 @@ void RenderOrchestrator::renderDialogs(
               active->notifyTilesMutated(positions);
             }
           },
-          .on_notify = [](int /*type*/, const std::string &msg) {
-            spdlog::info("{}", msg);
-          },
       };
       dialogs.spawn_validator_dialog.render(sv_ctx);
     }
@@ -584,9 +581,6 @@ void RenderOrchestrator::endFrame(Context &ctx) {
       }
     }
     ctx.rendering_manager->endSwapchainRenderPassAndSubmit();
-  }
-  if (ctx.imgui_backend) {
-    ctx.imgui_backend->renderPlatformWindows();
   }
 }
 

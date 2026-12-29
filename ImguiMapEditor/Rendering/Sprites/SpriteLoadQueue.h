@@ -10,8 +10,6 @@
 #include <optional>
 #include <queue>
 #include <thread>
-#include <type_traits>
-#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -67,30 +65,6 @@ public:
      * Must be called before requestSprite().
      */
     void setLoader(SpriteLoader loader);
-
-    /**
-     * Adapter overload for legacy 32x32 RGBA loaders returning vector<uint8_t>.
-     */
-    template <typename F>
-      requires std::invocable<F, uint32_t> &&
-               (!std::is_convertible_v<std::invoke_result_t<F, uint32_t>,
-                                       std::optional<IO::DecodedSprite>>) &&
-               std::is_convertible_v<std::invoke_result_t<F, uint32_t>,
-                                     std::vector<uint8_t>>
-    void setLoader(F&& legacy_loader) {
-        setLoader([fn = std::forward<F>(legacy_loader)](
-                      uint32_t id) -> std::optional<IO::DecodedSprite> {
-            auto rgba = fn(id);
-            if (rgba.empty()) {
-                return std::nullopt;
-            }
-            IO::DecodedSprite decoded;
-            decoded.width = 32;
-            decoded.height = 32;
-            decoded.rgba_data = std::move(rgba);
-            return decoded;
-        });
-    }
 
     /**
      * Request a sprite to be loaded asynchronously.

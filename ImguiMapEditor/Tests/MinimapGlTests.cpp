@@ -225,7 +225,7 @@ void testMinimapRendererAndParity() {
           "SpriteManager::initializeAsync failed");
   sprite_mgr.syncLUTWithAtlas();
 
-  Rendering::SpriteBatch batch(shadersDir);
+  Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),
           "SpriteBatch::initialize failed");
 
@@ -237,6 +237,8 @@ void testMinimapRendererAndParity() {
   Rendering::ChunkSpriteCache chunk_cache;
   chunk_cache.setGpuDevice(&ctx.device());
   Rendering::MultiDrawIndirectRenderer mdi;
+  require(mdi.initialize(ctx.device()),
+          "MultiDrawIndirectRenderer::initialize failed");
   Rendering::AnimationTicks ticks{};
 
   const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
@@ -246,8 +248,7 @@ void testMinimapRendererAndParity() {
   constexpr int FH = 768;
   Rendering::GpuRenderTarget rt_cached(ctx.device().handle());
   Rendering::GpuRenderTarget rt_dynamic(ctx.device().handle());
-  require(rt_cached.resize(ctx.device().handle(), FW, FH) &&
-              rt_dynamic.resize(ctx.device().handle(), FW, FH),
+  require(rt_cached.resize(FW, FH) && rt_dynamic.resize(FW, FH),
           "GpuRenderTarget::resize(768x768) failed");
 
   const glm::mat4 mvp = glm::ortho(0.0f, static_cast<float>(FW),
@@ -277,6 +278,10 @@ void testMinimapRendererAndParity() {
     require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
     require(chunk_cache.uploadTiles(cached_chunk, tiles_scratch, cp, &staging),
             "ChunkSpriteCache::uploadTiles failed");
+    mdi.clear();
+    mdi.addDrawRange(cached_chunk->base_instance, cached_chunk->instance_count);
+    require(mdi.prepareIndirectDraws(cp, &staging),
+            "MultiDrawIndirectRenderer::prepareIndirectDraws failed");
     SDL_EndGPUCopyPass(cp);
     staging.unmapAll();
 
@@ -287,9 +292,8 @@ void testMinimapRendererAndParity() {
     batch.beginTiles(mvp);
     batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
                           sprite_mgr.getSpriteLUT(), rt_cached.format());
-    mdi.clear();
-    mdi.addDrawRange(cached_chunk->base_instance, cached_chunk->instance_count);
-    mdi.drawQueued(rp, chunk_cache.getSlabBuffer(cached_chunk->slab_index));
+    mdi.drawIndirect(rp, chunk_cache.getSlabBuffer(cached_chunk->slab_index),
+                     0u, static_cast<uint32_t>(mdi.getCommandCount()));
     SDL_EndGPURenderPass(rp);
     ctx.submitAndWait(cmd);
   }
@@ -373,8 +377,7 @@ void testMinimapRendererAndParity() {
     const auto t1 = runMinimapTp(12);
     require(t1.isValid() && t1.width_px == 480 && t1.height_px == 352 &&
                 t1.uv0_x == 0.0f && t1.uv0_y == 0.0f && t1.uv1_x == 1.0f &&
-                t1.uv1_y == 1.0f &&
-                tp_renderer.getMinimapRenderCount() == 1u,
+                t1.uv1_y == 1.0f,
             "TeleportPreviewRenderer::renderMinimapPreview initial render failed");
 
     std::vector<uint8_t> tp_mm_rgba;
@@ -387,11 +390,18 @@ void testMinimapRendererAndParity() {
                   "TeleportPreviewRenderer minimap center tile alignment");
 
     const auto t2 = runMinimapTp(12);
-    require(t2.texture == t1.texture &&
-                tp_renderer.getMinimapRenderCount() == 1u,
+    require(t2.texture == t1.texture,
             "TeleportPreviewRenderer::renderMinimapPreview must hit cache on identical key");
-    (void)runMinimapTp(14);
-    require(tp_renderer.getMinimapRenderCount() == 2u,
+    const auto t3 = runMinimapTp(14);
+    require(t3.isValid() && t3.width_px == 480 && t3.height_px == 352,
+            "TeleportPreviewRenderer::renderMinimapPreview failed on zoom change");
+    std::vector<uint8_t> tp_mm_rgba_z14;
+    auto *tp_mm_tex_z14 = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(t3.texture.raw));
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), tp_mm_tex_z14, 480u, 352u, tp_mm_rgba_z14),
+            "GpuReadback failed on TeleportPreviewRenderer zoomed minimap");
+    require(tp_mm_rgba_z14 != tp_mm_rgba,
             "TeleportPreviewRenderer::renderMinimapPreview must re-render on zoom change");
 
     tp_renderer.releaseGpuResources();

@@ -1,5 +1,4 @@
 #include "PreferencesDialog.h"
-#include "Core/INotificationSink.h"
 #include "Services/HotkeyRegistry.h"
 #include "UI/Core/Theme.h"
 #include "UI/Widgets/HotkeyEditorModal.h"
@@ -7,6 +6,7 @@
 #include <algorithm>
 #include <imgui.h>
 #include <memory>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <vector>
 
@@ -62,7 +62,7 @@ void PreferencesDialog::renderHotkeysTab() {
     hotkey_editor_modal_->open(*hotkey_registry_);
   }
 
-  hotkey_editor_modal_->render(hotkey_registry_, notification_sink_);
+  hotkey_editor_modal_->render(hotkey_registry_);
 
   ImGui::Spacing();
 
@@ -111,11 +111,9 @@ void PreferencesDialog::renderHotkeysTab() {
 
     if (Services::HotkeyRegistry::saveToUserConfig(
             hotkey_registry_->getAllBindings())) {
-      Core::notifySuccess(notification_sink_, "Hotkeys reset to defaults",
-                          2000);
+      spdlog::info("Hotkeys reset to defaults");
     } else {
-      Core::notifyError(notification_sink_, "Failed to save hotkeys to file",
-                        3000);
+      spdlog::error("Failed to save hotkeys to file");
     }
   }
 }

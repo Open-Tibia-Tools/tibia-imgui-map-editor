@@ -16,14 +16,6 @@ RenderingManager::RenderingManager() = default;
 
 RenderingManager::~RenderingManager() { shutdownGpu(); }
 
-bool RenderingManager::initializeGpu(void *native_window_handle) {
-  return initializeGpu(static_cast<SDL_Window *>(native_window_handle));
-}
-
-bool RenderingManager::initializeGpu(SDL_Window *window) {
-  return initializeGpu(window, GpuDevice::Options{});
-}
-
 bool RenderingManager::initializeGpu(SDL_Window *window,
                                      const GpuDevice::Options &opts) {
   if (isGpuInitialized()) {
@@ -212,9 +204,6 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
   spdlog::info("  - sprite_manager: {}", sprite_manager ? "valid" : "null");
 
   auto renderer = std::make_unique<MapRenderer>(client_data, sprite_manager);
-  if (!shader_directory_.empty()) {
-    renderer->setShaderDirectory(shader_directory_);
-  }
   renderer->setTechnicalItemRegistry(technical_items_);
   renderer->setClientVersion(client_version_);
   renderer->setCurrentHouseId(current_house_id_);
@@ -223,8 +212,6 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
       sprite_manager->setGpuDevice(&gpu_device_);
     }
     (void)renderer->initialize(gpu_device_, pipeline_cache_, staging_ring_);
-  } else {
-    (void)renderer->initialize();
   }
   return renderer;
 }
@@ -271,9 +258,6 @@ void RenderingManager::setCurrentHouseId(uint32_t house_id) {
 void RenderingManager::setShaderDirectory(
     std::filesystem::path shader_directory) {
   shader_directory_ = std::move(shader_directory);
-  if (renderer_) {
-    renderer_->setShaderDirectory(shader_directory_);
-  }
 }
 
 TeleportPreviewRenderer *RenderingManager::getOrCreateTeleportPreview() {
@@ -322,7 +306,7 @@ RenderingManager::createRenderState(SessionID session_id,
                                     Services::ClientDataService *client_data) {
   spdlog::info("RenderingManager: Creating RenderState for session {}",
                session_id);
-  auto state = std::make_unique<RenderState>(client_data, shader_directory_);
+  auto state = std::make_unique<RenderState>(client_data);
   if (isGpuInitialized()) {
     (void)state->ensureGpuInitialized(gpu_device_, pipeline_cache_);
   }

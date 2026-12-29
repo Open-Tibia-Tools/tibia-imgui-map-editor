@@ -12,6 +12,7 @@ struct DrawContext;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class ChunkTileMask;
 class Tile;
 struct Position;
 } // namespace MapEditor::Domain
@@ -20,6 +21,9 @@ namespace MapEditor::Services::Autoborder {
 
 [[nodiscard]] std::vector<Domain::Position>
 expandByOne(std::span<const Domain::Position> centers);
+
+void extractSortedPositions(const Domain::ChunkTileMask &mask,
+                            std::vector<Domain::Position> &out);
 
 Domain::Tile *getOrCloneTile(Domain::ChunkedMap &scratchMap,
                              const Domain::ChunkedMap &sourceMap,

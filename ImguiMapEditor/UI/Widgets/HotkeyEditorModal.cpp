@@ -1,6 +1,5 @@
 #include "UI/Widgets/HotkeyEditorModal.h"
 
-#include "Core/INotificationSink.h"
 #include "Services/HotkeyRegistry.h"
 #include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Core/Theme.h"
@@ -11,6 +10,7 @@
 #include <cmath>
 #include <format>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 
 namespace MapEditor::UI {
 
@@ -150,19 +150,19 @@ void HotkeyEditorModal::open(const Services::HotkeyRegistry &registry) {
 void HotkeyEditorModal::syncFromRegistry(
     const Services::HotkeyRegistry &registry) {
   const std::string prev_action =
-      (selected_index_ >= 0 &&
-       static_cast<size_t>(selected_index_) < bindings_.size())
-          ? bindings_[static_cast<size_t>(selected_index_)].action_id
+      (draft_.selected_index >= 0 &&
+       static_cast<size_t>(draft_.selected_index) < draft_.bindings.size())
+          ? draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id
           : std::string{};
 
-  bindings_.clear();
+  draft_.bindings.clear();
   const auto &all = registry.getAllBindings();
-  bindings_.reserve(all.size());
+  draft_.bindings.reserve(all.size());
   for (const auto &[id, binding] : all) {
     (void)id;
-    bindings_.push_back(binding);
+    draft_.bindings.push_back(binding);
   }
-  std::sort(bindings_.begin(), bindings_.end(),
+  std::sort(draft_.bindings.begin(), draft_.bindings.end(),
             [](const Domain::HotkeyBinding &a, const Domain::HotkeyBinding &b) {
               if (a.category != b.category) {
                 return a.category < b.category;
@@ -170,16 +170,16 @@ void HotkeyEditorModal::syncFromRegistry(
               return a.action_id < b.action_id;
             });
 
-  if (bindings_.empty()) {
-    selected_index_ = -1;
+  if (draft_.bindings.empty()) {
+    draft_.selected_index = -1;
     clearPending();
     return;
   }
 
   int next_index = 0;
   if (!prev_action.empty()) {
-    for (size_t i = 0; i < bindings_.size(); ++i) {
-      if (bindings_[i].action_id == prev_action) {
+    for (size_t i = 0; i < draft_.bindings.size(); ++i) {
+      if (draft_.bindings[i].action_id == prev_action) {
         next_index = static_cast<int>(i);
         break;
       }
@@ -189,85 +189,66 @@ void HotkeyEditorModal::syncFromRegistry(
 }
 
 void HotkeyEditorModal::selectIndex(int index) noexcept {
-  if (index < 0 || static_cast<size_t>(index) >= bindings_.size()) {
-    selected_index_ = -1;
+  if (index < 0 || static_cast<size_t>(index) >= draft_.bindings.size()) {
+    draft_.selected_index = -1;
     clearPending();
     return;
   }
-  selected_index_ = index;
-  const auto &b = bindings_[static_cast<size_t>(index)];
-  pending_key_ = b.key;
-  pending_mouse_button_ = b.mouse_button;
-  pending_mods_ = b.mods;
-  pending_is_mouse_ = b.is_mouse;
+  draft_.selected_index = index;
+  const auto &b = draft_.bindings[static_cast<size_t>(index)];
+  draft_.pending_key = b.key;
+  draft_.pending_mouse_button = b.mouse_button;
+  draft_.pending_mods = b.mods;
+  draft_.pending_is_mouse = b.is_mouse;
 }
 
 void HotkeyEditorModal::clearPending() noexcept {
-  pending_key_ = Core::KeyCode::None;
-  pending_mouse_button_ = Core::MouseButton::Left;
-  pending_mods_ = Core::KeyMod::None;
-  pending_is_mouse_ = false;
-}
-
-void HotkeyEditorModal::setPendingKey(Core::KeyCode key,
-                                      Core::KeyMod mods) noexcept {
-  pending_key_ = key;
-  pending_mods_ = mods & Core::kPrimaryMods;
-  pending_is_mouse_ = false;
-}
-
-void HotkeyEditorModal::setPendingMouse(Core::MouseButton button,
-                                        Core::KeyMod mods) noexcept {
-  pending_mouse_button_ = button;
-  pending_mods_ = mods & Core::kPrimaryMods;
-  pending_key_ = Core::KeyCode::None;
-  pending_is_mouse_ = true;
+  draft_.pending_key = Core::KeyCode::None;
+  draft_.pending_mouse_button = Core::MouseButton::Left;
+  draft_.pending_mods = Core::KeyMod::None;
+  draft_.pending_is_mouse = false;
 }
 
 void HotkeyEditorModal::togglePendingMod(Core::KeyMod mod) noexcept {
-  pending_mods_ ^= (mod & Core::kPrimaryMods);
+  draft_.pending_mods ^= (mod & Core::kPrimaryMods);
 }
 
 std::string HotkeyEditorModal::formatPendingShortcut() const {
-  return Core::formatShortcut(pending_key_, pending_mouse_button_,
-                              pending_mods_, pending_is_mouse_);
+  return Core::formatShortcut(draft_.pending_key, draft_.pending_mouse_button,
+                              draft_.pending_mods, draft_.pending_is_mouse);
 }
 
 Domain::HotkeyBinding HotkeyEditorModal::buildPendingBinding() const {
   Domain::HotkeyBinding binding;
-  if (selected_index_ >= 0 &&
-      static_cast<size_t>(selected_index_) < bindings_.size()) {
-    binding = bindings_[static_cast<size_t>(selected_index_)];
+  if (draft_.selected_index >= 0 &&
+      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
+    binding = draft_.bindings[static_cast<size_t>(draft_.selected_index)];
   }
-  binding.key = pending_is_mouse_ ? Core::KeyCode::None : pending_key_;
-  binding.mouse_button = pending_mouse_button_;
-  binding.mods = pending_mods_ & Core::kPrimaryMods;
-  binding.is_mouse = pending_is_mouse_;
+  binding.key = draft_.pending_is_mouse ? Core::KeyCode::None : draft_.pending_key;
+  binding.mouse_button = draft_.pending_mouse_button;
+  binding.mods = draft_.pending_mods & Core::kPrimaryMods;
+  binding.is_mouse = draft_.pending_is_mouse;
   return binding;
 }
 
-bool HotkeyEditorModal::applyPending(Services::HotkeyRegistry &registry,
-                                     Core::INotificationSink *notification_sink) {
-  if (selected_index_ < 0 ||
-      static_cast<size_t>(selected_index_) >= bindings_.size()) {
+bool HotkeyEditorModal::applyPending(Services::HotkeyRegistry &registry) {
+  if (draft_.selected_index < 0 ||
+      static_cast<size_t>(draft_.selected_index) >= draft_.bindings.size()) {
     return false;
   }
-  if (!pending_is_mouse_ && pending_key_ == Core::KeyCode::None) {
+  if (!draft_.pending_is_mouse && draft_.pending_key == Core::KeyCode::None) {
     return false;
   }
 
   Domain::HotkeyBinding updated = buildPendingBinding();
-  bindings_[static_cast<size_t>(selected_index_)] = updated;
+  draft_.bindings[static_cast<size_t>(draft_.selected_index)] = updated;
   registry.registerBinding(updated);
 
   if (Services::HotkeyRegistry::saveToUserConfig(registry.getAllBindings())) {
     const std::string shortcut = Services::HotkeyRegistry::formatShortcut(updated);
-    Core::notifySuccess(
-        notification_sink,
-        std::format("Set {} to {}", updated.action_id, shortcut), 2000);
+    spdlog::info("Set {} to {}", updated.action_id, shortcut);
   } else {
-    Core::notifyError(notification_sink, "Failed to save hotkeys to file",
-                      3000);
+    spdlog::error("Failed to save hotkeys to file");
   }
   return true;
 }
@@ -289,19 +270,19 @@ void HotkeyEditorModal::capturePhysicalKeyInput() {
     switch (mapped) {
     case Core::KeyCode::LeftControl:
     case Core::KeyCode::RightControl:
-      pending_mods_ |= Core::KeyMod::Control;
+      draft_.pending_mods |= Core::KeyMod::Control;
       break;
     case Core::KeyCode::LeftShift:
     case Core::KeyCode::RightShift:
-      pending_mods_ |= Core::KeyMod::Shift;
+      draft_.pending_mods |= Core::KeyMod::Shift;
       break;
     case Core::KeyCode::LeftAlt:
     case Core::KeyCode::RightAlt:
-      pending_mods_ |= Core::KeyMod::Alt;
+      draft_.pending_mods |= Core::KeyMod::Alt;
       break;
     case Core::KeyCode::LeftSuper:
     case Core::KeyCode::RightSuper:
-      pending_mods_ |= Core::KeyMod::Super;
+      draft_.pending_mods |= Core::KeyMod::Super;
       break;
     default: {
       if (block_nav_capture &&
@@ -315,10 +296,10 @@ void HotkeyEditorModal::capturePhysicalKeyInput() {
       if (io.KeyAlt) held |= Core::KeyMod::Alt;
       if (io.KeySuper) held |= Core::KeyMod::Super;
       if (held != Core::KeyMod::None) {
-        pending_mods_ = held;
+        draft_.pending_mods = held;
       }
-      pending_key_ = mapped;
-      pending_is_mouse_ = false;
+      draft_.pending_key = mapped;
+      draft_.pending_is_mouse = false;
       break;
     }
     }
@@ -327,11 +308,11 @@ void HotkeyEditorModal::capturePhysicalKeyInput() {
 
 void HotkeyEditorModal::renderActionList(float height) {
   ImGui::BeginChild("##HotkeyList", ImVec2(list_width_, height), true);
-  for (size_t i = 0; i < bindings_.size(); ++i) {
-    const auto &b = bindings_[i];
+  for (size_t i = 0; i < draft_.bindings.size(); ++i) {
+    const auto &b = draft_.bindings[i];
     const std::string shortcut = Services::HotkeyRegistry::formatShortcut(b);
     ImGui::PushID(static_cast<int>(i));
-    if (ImGui::Selectable("##sel", selected_index_ == static_cast<int>(i), 0,
+    if (ImGui::Selectable("##sel", draft_.selected_index == static_cast<int>(i), 0,
                           ImVec2(0.0f, 34.0f))) {
       selectIndex(static_cast<int>(i));
     }
@@ -381,8 +362,8 @@ void HotkeyEditorModal::renderKeyboardPanel(
       }
 
       const bool is_selected =
-          key.is_mod ? Core::hasMod(pending_mods_, key.mod_flag)
-                     : (!pending_is_mouse_ && pending_key_ == key.code);
+          key.is_mod ? Core::hasMod(draft_.pending_mods, key.mod_flag)
+                     : (!draft_.pending_is_mouse && draft_.pending_key == key.code);
       const ImVec4 bg =
           is_selected ? active_col : (key.is_mod ? kModBg : kKeyBg);
 
@@ -393,8 +374,8 @@ void HotkeyEditorModal::renderKeyboardPanel(
         if (key.is_mod) {
           togglePendingMod(key.mod_flag);
         } else {
-          pending_key_ = key.code;
-          pending_is_mouse_ = false;
+          draft_.pending_key = key.code;
+          draft_.pending_is_mouse = false;
         }
       }
       ImGui::PopStyleColor(2);
@@ -413,14 +394,14 @@ void HotkeyEditorModal::renderKeyboardPanel(
     }
     const auto &mb = kMouseButtons[i];
     const bool is_selected =
-        pending_is_mouse_ && pending_mouse_button_ == mb.button;
+        draft_.pending_is_mouse && draft_.pending_mouse_button == mb.button;
     const ImVec4 bg = is_selected ? active_col : kMouseBg;
     ImGui::PushID(1000 + static_cast<int>(i));
     ImGui::PushStyleColor(ImGuiCol_Button, bg);
     ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(bg));
     if (ImGui::Button(mb.label, ImVec2(68.0f, 28.0f))) {
-      pending_mouse_button_ = mb.button;
-      pending_is_mouse_ = true;
+      draft_.pending_mouse_button = mb.button;
+      draft_.pending_is_mouse = true;
     }
     ImGui::PopStyleColor(2);
     ImGui::PopID();
@@ -428,11 +409,12 @@ void HotkeyEditorModal::renderKeyboardPanel(
 
   ImGui::EndChild();
 
-  if (registry && selected_index_ >= 0 &&
-      static_cast<size_t>(selected_index_) < bindings_.size()) {
+  if (registry && draft_.selected_index >= 0 &&
+      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
     const auto candidate = buildPendingBinding();
     const std::string conflict = registry->findConflictAction(
-        candidate, bindings_[static_cast<size_t>(selected_index_)].action_id);
+        candidate,
+        draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id);
     if (!conflict.empty()) {
       ImGui::Spacing();
       const std::string warn =
@@ -448,8 +430,7 @@ void HotkeyEditorModal::renderKeyboardPanel(
 }
 
 HotkeyEditorModal::EditResult
-HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
-                          Core::INotificationSink *notification_sink) {
+HotkeyEditorModal::render(Services::HotkeyRegistry *registry) {
   EditResult result = EditResult::None;
 
   if (should_open_) {
@@ -473,7 +454,7 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
     return result;
   }
 
-  if (bindings_.empty()) {
+  if (draft_.bindings.empty()) {
     ImGui::TextUnformatted("No hotkeys available.");
     ImGui::Separator();
     const float btn_w = Utils::computeClusterButtonWidth({"Close"}, 96.0f);
@@ -513,12 +494,12 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
   ImGui::Separator();
   ImGui::Spacing();
 
-  if (selected_index_ >= 0 &&
-      static_cast<size_t>(selected_index_) < bindings_.size()) {
+  if (draft_.selected_index >= 0 &&
+      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
     const std::string pending_str = formatPendingShortcut();
     const std::string preview_text = std::format(
         "Editing: {} -> {}",
-        bindings_[static_cast<size_t>(selected_index_)].action_id,
+        draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id,
         pending_str.empty() ? "(none)" : pending_str);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(preview_text.c_str());
@@ -536,12 +517,12 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
   Utils::alignRightCluster(3, btn_w);
 
   const bool can_apply =
-      registry != nullptr && selected_index_ >= 0 &&
-      static_cast<size_t>(selected_index_) < bindings_.size() &&
-      (pending_is_mouse_ || pending_key_ != Core::KeyCode::None);
+      registry != nullptr && draft_.selected_index >= 0 &&
+      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size() &&
+      (draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None);
 
   if (Utils::renderAccentButton(kApplyLabel, SC::INFO, btn_size, !can_apply)) {
-    if (registry && applyPending(*registry, notification_sink)) {
+    if (registry && applyPending(*registry)) {
       result = EditResult::Applied;
     }
   }
@@ -550,8 +531,8 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
 
   ImGui::SameLine();
   const bool can_clear =
-      pending_is_mouse_ || pending_key_ != Core::KeyCode::None ||
-      pending_mods_ != Core::KeyMod::None;
+      draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None ||
+      draft_.pending_mods != Core::KeyMod::None;
   if (Utils::renderNeutralButton(kClearLabel, btn_size, !can_clear)) {
     clearPending();
     result = EditResult::Cleared;

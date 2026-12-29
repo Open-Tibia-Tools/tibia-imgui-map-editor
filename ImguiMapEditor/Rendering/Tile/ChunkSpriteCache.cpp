@@ -59,24 +59,15 @@ GpuBuffer createSlabBuffer(GpuDevice &device, uint32_t capacity_instances,
   return buffer;
 }
 
-bool copyGpuBuffer(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
-                   SDL_GPUBuffer *src, SDL_GPUBuffer *dst, uint32_t bytes) {
-  const SDL_GPUBufferLocation src_loc{.buffer = src, .offset = 0u};
-  const SDL_GPUBufferLocation dst_loc{.buffer = dst, .offset = 0u};
-  if (copy_pass != nullptr) {
-    SDL_CopyGPUBufferToBuffer(copy_pass, &src_loc, &dst_loc, bytes, false);
-    return true;
-  }
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device.handle());
-  if (cmd == nullptr) return false;
-  SDL_GPUCopyPass *imm_pass = SDL_BeginGPUCopyPass(cmd);
-  if (imm_pass == nullptr) {
-    SDL_CancelGPUCommandBuffer(cmd);
+bool copyGpuBuffer(SDL_GPUCopyPass *copy_pass, SDL_GPUBuffer *src,
+                   SDL_GPUBuffer *dst, uint32_t bytes) noexcept {
+  if (copy_pass == nullptr || src == nullptr || dst == nullptr || bytes == 0u) {
     return false;
   }
-  SDL_CopyGPUBufferToBuffer(imm_pass, &src_loc, &dst_loc, bytes, false);
-  SDL_EndGPUCopyPass(imm_pass);
-  return SDL_SubmitGPUCommandBuffer(cmd);
+  const SDL_GPUBufferLocation src_loc{.buffer = src, .offset = 0u};
+  const SDL_GPUBufferLocation dst_loc{.buffer = dst, .offset = 0u};
+  SDL_CopyGPUBufferToBuffer(copy_pass, &src_loc, &dst_loc, bytes, false);
+  return true;
 }
 } // namespace
 
@@ -98,16 +89,6 @@ void ChunkSpriteCache::advanceFrame() {
   }
   bucket.clear();
   retired_buffers_[recycle_slot].clear();
-}
-
-uint64_t ChunkSpriteCache::getTotalSlabBytes() const noexcept {
-  uint64_t total = 0u;
-  for (const auto &slab : slabs_) {
-    if (slab.buffer.isValid()) {
-      total += static_cast<uint64_t>(slab.capacity) * sizeof(TileInstance);
-    }
-  }
-  return total;
 }
 
 void ChunkSpriteCache::unlinkLRU(uint32_t idx) {
@@ -317,7 +298,8 @@ bool ChunkSpriteCache::createNewSlab(uint32_t min_instances) {
 bool ChunkSpriteCache::growSlab(uint32_t slab_index,
                                 uint32_t min_total_capacity,
                                 SDL_GPUCopyPass *copy_pass) {
-  if (slab_index >= slabs_.size() || device_ == nullptr || !device_->isValid())
+  if (slab_index >= slabs_.size() || device_ == nullptr || !device_->isValid() ||
+      copy_pass == nullptr)
     return false;
   GpuSlab &slab = slabs_[slab_index];
   if (!slab.buffer.isValid() || slab.capacity >= MAX_SLAB_CAPACITY)
@@ -335,8 +317,7 @@ bool ChunkSpriteCache::growSlab(uint32_t slab_index,
   if (!new_buf) return false;
   const uint32_t old_bytes =
       static_cast<uint32_t>(old_cap * sizeof(TileInstance));
-  if (!copyGpuBuffer(*device_, copy_pass, slab.buffer.get(), new_buf.get(),
-                     old_bytes)) {
+  if (!copyGpuBuffer(copy_pass, slab.buffer.get(), new_buf.get(), old_bytes)) {
     return false;
   }
 
@@ -686,51 +667,6 @@ void ChunkSpriteCache::dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
     SDL_EndGPUComputePass(comp_pass);
   }
   prepared_patch_runs_.clear();
-}
-
-void ChunkSpriteCache::flushSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
-                                            GpuStagingRing &staging) {
-  if (pending_patches_.empty() || copy_pass == nullptr ||
-      !staging.isInitialized()) {
-    return;
-  }
-
-  const uint64_t total_bytes_64 =
-      static_cast<uint64_t>(pending_patches_.size()) * sizeof(uint32_t);
-  if (total_bytes_64 == 0u || total_bytes_64 > UINT32_MAX) {
-    pending_patches_.clear();
-    return;
-  }
-  const uint32_t total_bytes = static_cast<uint32_t>(total_bytes_64);
-
-  const auto alloc = staging.allocate(total_bytes, 4u);
-  if (!alloc.isValid()) {
-    spdlog::error("ChunkSpriteCache::flushSpriteIdPatches: staging alloc "
-                  "failed");
-    pending_patches_.clear();
-    return;
-  }
-
-  auto *dst_ids = static_cast<uint32_t *>(alloc.cpu_ptr);
-  for (size_t i = 0; i < pending_patches_.size(); ++i) {
-    dst_ids[i] = pending_patches_[i].new_sprite_id;
-  }
-  staging.unmapAll();
-
-  for (size_t i = 0; i < pending_patches_.size(); ++i) {
-    const PendingSpriteIdPatch &p = pending_patches_[i];
-    if (p.slab_index >= slabs_.size() || !slabs_[p.slab_index].buffer.isValid()) {
-      continue;
-    }
-    SDL_GPUTransferBufferLocation src{
-        alloc.transfer_buffer,
-        alloc.offset + static_cast<uint32_t>(i * sizeof(uint32_t))};
-    SDL_GPUBufferRegion dst{slabs_[p.slab_index].buffer.get(), p.byte_offset,
-                            sizeof(uint32_t)};
-    SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
-  }
-
-  pending_patches_.clear();
 }
 
 } // namespace MapEditor::Rendering

@@ -272,7 +272,6 @@ struct SpawnTestRig {
 
     renderer = std::make_unique<Rendering::MapRenderer>(&client_data,
                                                         sprite_mgr.get());
-    renderer->setShaderDirectory(shader_dir);
     require(renderer->initialize(ctx.device(), pipelines, staging),
             "MapRenderer::initialize failed");
 
@@ -329,7 +328,7 @@ struct SpawnTestRig {
     renderer->setSelectionProvider(nullptr);
     const auto cached_px = runRender(state);
 
-    Rendering::RenderState dyn_state(&client_data, shader_dir);
+    Rendering::RenderState dyn_state(&client_data);
     renderer->setSelectionProvider(&force_dynamic);
     const auto dyn_px = runRender(dyn_state);
     renderer->setSelectionProvider(nullptr);
@@ -357,7 +356,7 @@ Domain::ChunkedMap makeUndergroundMap(const SpawnTestRig &rig) {
 
 void testUndergroundFloor14SolidOcclusion(SpawnTestRig &rig) {
   Domain::ChunkedMap map = makeUndergroundMap(rig);
-  Rendering::RenderState state(&rig.client_data, rig.shader_dir);
+  Rendering::RenderState state(&rig.client_data);
   constexpr float kCam = 100.5f;
 
   const auto px = rig.renderWithParity(map, state, kCam, kCam, 14,
@@ -403,7 +402,7 @@ void testUndergroundFloor14HoleRevealsShadedFloor15(SpawnTestRig &rig) {
   Domain::ChunkedMap map = makeUndergroundMap(rig);
   map.getTile(101, 101, 14)->removeGround();
 
-  Rendering::RenderState state(&rig.client_data, rig.shader_dir);
+  Rendering::RenderState state(&rig.client_data);
   constexpr float kCam = 100.5f;
   const auto [hole_x, hole_y] = tileTopLeftPx(101, 101, kCam, kCam);
   const auto [solid_x, solid_y] = tileTopLeftPx(100, 100, kCam, kCam);
@@ -446,7 +445,7 @@ void testUndergroundFloor14HoleRevealsShadedFloor15(SpawnTestRig &rig) {
 
 void testFloor15FullSpawnAndToggles(SpawnTestRig &rig) {
   Domain::ChunkedMap map = makeUndergroundMap(rig);
-  Rendering::RenderState state(&rig.client_data, rig.shader_dir);
+  Rendering::RenderState state(&rig.client_data);
   constexpr float kCam = 100.5f;
 
   rig.view_settings.show_shade = true;
@@ -555,7 +554,7 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
       ->setSpawn(
           std::make_unique<Domain::Spawn>(Domain::Position(91, 91, 15), 2));
 
-  Rendering::RenderState state(&rig.client_data, rig.shader_dir);
+  Rendering::RenderState state(&rig.client_data);
   constexpr float kCam = 100.5f;
   const auto [roof_x, roof_y] = tileTopLeftPx(100, 100, kCam, kCam);
   const auto [open_x, open_y] = tileTopLeftPx(99, 100, kCam, kCam);

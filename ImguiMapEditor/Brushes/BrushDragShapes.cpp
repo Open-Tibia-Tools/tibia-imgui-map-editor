@@ -188,7 +188,7 @@ computeBrushFootprint(const IBrush *brush,
       return allPositions;
     }
     return computeOuterBoundary8FromOffsets(center,
-                                            settings->getBrushOffsets(false));
+                                            settings->getCachedOffsets(false));
   }
   case BrushActionFamily::GroundLike:
     return settings->getBrushPositions(center, false);

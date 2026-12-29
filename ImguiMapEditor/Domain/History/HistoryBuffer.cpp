@@ -13,8 +13,8 @@ void HistoryBuffer::push(std::unique_ptr<HistoryEntry> entry) {
         return;
     }
     
-    // Compress the entry
-    entry->compress(config_.enable_compression);
+    // Compress the entry into 256 KiB LZ4 blocks
+    entry->compress();
     
     // Clear any redo entries (entries after current position)
     while (entries_.size() > current_index_) {

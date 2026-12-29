@@ -24,12 +24,6 @@ void RenderPipeline::record(SDL_GPUCommandBuffer *cmd,
   }
 }
 
-void RenderPipeline::render(const RenderContext &context) {
-  for (const auto &pass : passes_) {
-    pass->render(context);
-  }
-}
-
 void RenderPipeline::setLODMode(bool enabled) {
   for (const auto &pass : passes_) {
     pass->setLODMode(enabled);

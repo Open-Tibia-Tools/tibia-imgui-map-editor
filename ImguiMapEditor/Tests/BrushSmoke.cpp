@@ -39,6 +39,7 @@
 #include "Services/Brushes/TableLookupService.h"
 #include "Services/Brushes/WallLookupService.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/TileDiff.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"

@@ -35,15 +35,8 @@ public:
   bool upload(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
               const uint8_t *rgba_data, int width, int height);
 
-  bool upload(GpuDevice &device, const std::vector<uint8_t> &buffer,
-              int width, int height);
-  bool upload(GpuDevice &device, const uint8_t *rgba_data, int width,
-              int height);
-
   bool uploadSubRect(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
                      const uint8_t *rgba_data, int x, int y, int w, int h);
-  bool uploadSubRect(GpuDevice &device, const uint8_t *rgba_data, int x, int y,
-                     int w, int h);
 
   [[nodiscard]] SDL_GPUTexture *handle() const noexcept {
     return texture_.handle();
@@ -90,9 +83,6 @@ private:
                                         GpuStagingRing &staging,
                                         const uint8_t *rgba_data, int x, int y,
                                         int w, int h);
-  [[nodiscard]] bool immediateUploadRect(SDL_GPUDevice *device,
-                                         const uint8_t *rgba_data, int x, int y,
-                                         int w, int h);
 
   SDL_GPUDevice *device_ = nullptr;
   GpuTexture texture_;

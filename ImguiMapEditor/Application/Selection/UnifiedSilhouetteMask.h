@@ -135,7 +135,7 @@ struct UnifiedSilhouetteResult {
 
 /**
  * Shared pure-CPU forward-painter 3-state silhouette rasterizer.
- * Zero OpenGL dependencies (100% headless CTest-able).
+ * Zero GPU dependencies (100% headless CTest-able).
  */
 struct UnifiedSilhouetteMask {
   static constexpr int kMaxMaskDim = 2560;

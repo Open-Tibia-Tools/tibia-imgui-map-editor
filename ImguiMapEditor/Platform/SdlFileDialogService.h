@@ -10,7 +10,7 @@
 
 namespace MapEditor::Platform {
 
-class IWindow;
+class SdlWindow;
 
 /**
  * SDL3-backed non-blocking implementation of Core::IFileDialogService.
@@ -25,7 +25,7 @@ public:
     SdlFileDialogService(const SdlFileDialogService&) = delete;
     SdlFileDialogService& operator=(const SdlFileDialogService&) = delete;
 
-    void setWindow(IWindow* window) noexcept { window_ = window; }
+    void setWindow(SdlWindow* window) noexcept { window_ = window; }
 
     void showOpenFileDialog(const Core::OpenFileDialogOptions& options,
                             Core::FileDialogOwnerToken owner,
@@ -41,18 +41,21 @@ public:
 
     void drainMainThreadCallbacks() override;
 
-    // Testable helpers & normalization utilities
-    void enqueueResultForTest(Core::FileDialogOwnerToken owner,
-                              Callback callback,
-                              Core::FileDialogResult result);
+    /**
+     * Parse and enqueue an SDL file dialog callback completion for main-thread
+     * dispatch via drainMainThreadCallbacks(). Shared by sdlDialogCallback().
+     */
+    void deliverDialogResult(Core::FileDialogOwnerToken owner,
+                             Callback callback,
+                             const char* const* filelist,
+                             const char* sdl_error = nullptr);
 
     [[nodiscard]] static std::string normalizeFilterPattern(std::string_view pattern);
     [[nodiscard]] static std::string formatDefaultDirectoryLocation(
         const std::filesystem::path& dir);
     [[nodiscard]] static std::string formatDefaultSaveLocation(
         const std::filesystem::path& default_directory,
-        std::string_view default_filename,
-        const std::filesystem::path& default_file_path);
+        std::string_view default_filename);
     [[nodiscard]] static Core::FileDialogResult parseSdlCallbackResult(
         const char* const* filelist,
         const char* sdl_error);
@@ -72,6 +75,12 @@ private:
 
     struct DialogRequestContext;
 
+    static void deliverToQueue(const std::weak_ptr<SharedQueue>& weak_queue,
+                               Core::FileDialogOwnerToken owner,
+                               Callback callback,
+                               const char* const* filelist,
+                               const char* sdl_error);
+
     static void sdlDialogCallback(void* userdata,
                                   const char* const* filelist,
                                   int filter);
@@ -82,7 +91,7 @@ private:
         Core::FileDialogOwnerToken owner,
         Callback callback) const;
 
-    IWindow* window_ = nullptr;
+    SdlWindow* window_ = nullptr;
     std::shared_ptr<SharedQueue> queue_;
 };
 

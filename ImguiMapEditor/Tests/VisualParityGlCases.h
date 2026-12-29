@@ -182,6 +182,7 @@ void runVisualParityGlTests(TestSupport::GpuTestContext &ctx,
     sb.setOverlayUniforms(ov);
 
     {
+      Rendering::MultiDrawIndirectRenderer mdi;
       staging.reset();
       require(staging.mapBatch(true), "VisualParityGl: mapBatch cached failed");
       SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
@@ -191,23 +192,33 @@ void runVisualParityGlTests(TestSupport::GpuTestContext &ctx,
           rstate, ticks, missing, rendered, 7, 0.0f, chunk, vkey, anim_items,
           false);
       auto *cached = strat.renderCached(chunk, ctx_c, cp, &staging);
-      rstate.chunk_cache.flushSpriteIdPatches(cp, staging);
+      require(rstate.chunk_cache.prepareSpriteIdPatches(cp, staging),
+              "VisualParityGl: prepareSpriteIdPatches failed");
+      const bool has_draw =
+          cached && cached->instance_count > 0u &&
+          cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT;
+      if (has_draw) {
+        require(mdi.initialize(ctx.device()),
+                "VisualParityGl: MDI initialize failed");
+        mdi.addDrawRange(cached->base_instance, cached->instance_count);
+        require(mdi.prepareIndirectDraws(cp, &staging),
+                "VisualParityGl: prepareIndirectDraws failed");
+      }
       SDL_EndGPUCopyPass(cp);
       staging.unmapAll();
+      rstate.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
 
       const SDL_GPUColorTargetInfo ct =
           rt_c.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
       SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
       require(rp != nullptr, "VisualParityGl: SDL_BeginGPURenderPass failed");
-      if (cached && cached->instance_count > 0u &&
-          cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT) {
+      if (has_draw) {
         sb.beginTiles(mvp);
         sb.recordTileSetup(cmd, rp, sm.getAtlasManager(), sm.getSpriteLUT(),
                            rt_c.format());
-        Rendering::MultiDrawIndirectRenderer mdi;
-        mdi.addDrawRange(cached->base_instance, cached->instance_count);
-        mdi.drawQueued(rp,
-                       rstate.chunk_cache.getSlabBuffer(cached->slab_index));
+        mdi.drawIndirect(rp,
+                         rstate.chunk_cache.getSlabBuffer(cached->slab_index),
+                         0u, static_cast<uint32_t>(mdi.getCommandCount()));
       }
       SDL_EndGPURenderPass(rp);
       ctx.submitAndWait(cmd);

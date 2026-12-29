@@ -25,7 +25,7 @@ struct TeleportPreviewTexture {
 
 /**
  * On-demand preview texture provider callbacks wired at the Application layer
- * so UI widgets stay free of OpenGL/FBO ownership and Rendering dependencies.
+ * so UI widgets stay free of GPU render-target ownership and Rendering dependencies.
  */
 struct TeleportPreviewProvider {
   std::function<TeleportPreviewTexture(const Domain::Position &dest,

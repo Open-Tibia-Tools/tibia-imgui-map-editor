@@ -164,49 +164,70 @@ void testRegistryLookupConflictAndShiftEqual() {
 
 void testHotkeyEditorModalAndImGuiDispatch() {
   HotkeyRegistry reg = HotkeyRegistry::createDefaults();
+  reg.registerBinding({"MOUSE_CUSTOM", KeyCode::None, KeyMod::Alt, "mouse",
+                       true, MouseButton::Button5});
   MapEditor::UI::HotkeyEditorModal modal;
 
   // Headless state checks without ImGui context.
   modal.syncFromRegistry(reg);
-  require(modal.getBindingCount() == reg.getAllBindings().size(),
+  require(modal.draft().bindings.size() == reg.getAllBindings().size(),
           "HotkeyEditorModal must load all bindings");
-  require(modal.getSelectedIndex() == 0,
+  require(modal.draft().selected_index == 0,
           "HotkeyEditorModal must select index 0 on sync");
 
-  modal.setPendingKey(KeyCode::K, KeyMod::Control | KeyMod::Shift);
-  require(modal.getPendingKey() == KeyCode::K &&
-              modal.getPendingMods() == (KeyMod::Control | KeyMod::Shift) &&
-              !modal.isPendingMouse() &&
-              modal.formatPendingShortcut() == "Ctrl+Shift+K",
-          "HotkeyEditorModal pending key formatting mismatch");
-
-  modal.setPendingMouse(MouseButton::Button5, KeyMod::Alt);
-  require(modal.isPendingMouse() &&
-              modal.getPendingMouseButton() == MouseButton::Button5 &&
+  int mouse_index = -1;
+  for (size_t i = 0; i < modal.draft().bindings.size(); ++i) {
+    if (modal.draft().bindings[i].action_id == "MOUSE_CUSTOM") {
+      mouse_index = static_cast<int>(i);
+      break;
+    }
+  }
+  require(mouse_index >= 0, "Expected MOUSE_CUSTOM in modal bindings");
+  modal.selectIndex(mouse_index);
+  require(modal.draft().pending_is_mouse &&
+              modal.draft().pending_mouse_button == MouseButton::Button5 &&
+              modal.draft().pending_mods == KeyMod::Alt &&
               modal.formatPendingShortcut() == "Alt+Mouse5",
           "HotkeyEditorModal pending mouse formatting mismatch");
 
   modal.clearPending();
-  require(modal.getPendingKey() == KeyCode::None &&
-              modal.getPendingMods() == KeyMod::None &&
-              !modal.isPendingMouse(),
+  require(modal.draft().pending_key == KeyCode::None &&
+              modal.draft().pending_mods == KeyMod::None &&
+              !modal.draft().pending_is_mouse,
           "HotkeyEditorModal::clearPending must reset pending state");
 
-  // Headless ImGui frame checks for modal render()
+  // Headless ImGui frame checks for modal render(), physical key capture & Escape close
   {
     TestHarness::ScopedHeadlessImGui imgui;
     modal.open(reg);
     ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
     ImGui::NewFrame();
-    (void)modal.render(&reg, nullptr);
+    (void)modal.render(&reg);
     ImGui::EndFrame();
     require(modal.isOpen(),
             "HotkeyEditorModal must remain open after initial render");
 
+    // Capture physical Ctrl+Shift+K inside live modal render()
+    ImGuiIO &modal_io = ImGui::GetIO();
+    modal_io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    modal_io.AddKeyEvent(ImGuiMod_Shift, true);
+    modal_io.AddKeyEvent(ImGuiKey_K, true);
+    ImGui::NewFrame();
+    (void)modal.render(&reg);
+    ImGui::EndFrame();
+    modal_io.AddKeyEvent(ImGuiKey_K, false);
+    modal_io.AddKeyEvent(ImGuiMod_Shift, false);
+    modal_io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    require(modal.draft().pending_key == KeyCode::K &&
+                modal.draft().pending_mods == (KeyMod::Control | KeyMod::Shift) &&
+                !modal.draft().pending_is_mouse &&
+                modal.formatPendingShortcut() == "Ctrl+Shift+K",
+            "HotkeyEditorModal physical key capture formatting mismatch");
+
     // Verify Escape closes the modal cleanly
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
     ImGui::NewFrame();
-    const auto res = modal.render(&reg, nullptr);
+    const auto res = modal.render(&reg);
     ImGui::EndFrame();
     require(!modal.isOpen() &&
                 res == MapEditor::UI::HotkeyEditorModal::EditResult::Closed,

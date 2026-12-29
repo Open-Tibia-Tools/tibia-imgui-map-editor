@@ -59,7 +59,6 @@ ZonePaletteView::buildPanelContext(const HardcodedPaletteContext &ctx) {
       .onNavigateToPosition = ctx.onNavigateToPosition,
       .onMapModified = ctx.onMapModified,
       .onActiveZoneChanged = ctx.onActiveZoneChanged,
-      .onNotify = ctx.onNotify,
   };
 }
 

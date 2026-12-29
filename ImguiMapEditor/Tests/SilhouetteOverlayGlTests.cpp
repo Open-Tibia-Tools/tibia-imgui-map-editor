@@ -59,15 +59,6 @@ void testSilhouetteOverlayRenderer(GpuHarness &gpu) {
           "SilhouetteOverlayRenderer::initialize failed");
 
   Rendering::SilhouetteMaskTexture maskTex;
-  require(maskTex.uploadMask(gpu.device(), 64, 64, mask.data(), 1u),
-          "SilhouetteMaskTexture::uploadMask failed");
-  require(maskTex.hasMask() && maskTex.width() == 64 && maskTex.height() == 64 &&
-              maskTex.revision() == 1u,
-          "SilhouetteMaskTexture metadata mismatch after upload");
-
-  // Re-uploading the same revision must be a clean no-op.
-  require(maskTex.uploadMask(gpu.device(), 64, 64, mask.data(), 1u),
-          "SilhouetteMaskTexture cached revision check failed");
 
   Rendering::SilhouetteDrawParams dp;
   dp.quad_screen_px = {0.0f, 0.0f, 64.0f, 64.0f};
@@ -85,7 +76,21 @@ void testSilhouetteOverlayRenderer(GpuHarness &gpu) {
   dp.halo_width_px = 3.0f;
   dp.core_width_px = 1.5f;
 
-  gpu.runSingleFrame([&](Rendering::GpuFrameContext &, SDL_GPUCommandBuffer *cmd) {
+  gpu.runSingleFrame([&](Rendering::GpuFrameContext &frame,
+                         SDL_GPUCommandBuffer *cmd) {
+    require(maskTex.uploadMask(frame, 64, 64, mask.data(), 1u),
+            "SilhouetteMaskTexture::uploadMask failed");
+    require(maskTex.hasMask() && maskTex.width() == 64 &&
+                maskTex.height() == 64 && maskTex.revision() == 1u,
+            "SilhouetteMaskTexture metadata mismatch after upload");
+
+    // Re-uploading the same revision must be a clean no-op.
+    require(maskTex.uploadMask(frame, 64, 64, mask.data(), 1u),
+            "SilhouetteMaskTexture cached revision check failed");
+    require(frame.flushPendingOverlayUploads(),
+            "flushPendingOverlayUploads failed");
+    gpu.staging.unmapAll();
+
     const SDL_GPUColorTargetInfo ct = target.target.makeLoadColorTargetInfo();
     SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
     require(rp != nullptr, "SDL_BeginGPURenderPass failed");

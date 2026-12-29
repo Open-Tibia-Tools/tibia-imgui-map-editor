@@ -5,7 +5,6 @@
 #include "Rendering/Core/GpuHandles.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <span>
 
@@ -33,16 +32,10 @@ public:
                                 GpuStagingRing *staging_ring = nullptr);
   void shutdown() noexcept;
 
-  void setShaderDirectory(std::filesystem::path /*shader_directory*/) {}
-  [[nodiscard]] bool ensureInitialized() const noexcept { return initialized_; }
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
   [[nodiscard]] bool prepare(GpuFrameContext &frame_ctx,
                              std::span<const SpriteInstance> instances);
-  [[nodiscard]] bool prepare(SDL_GPUCopyPass *copy_pass,
-                             GpuStagingRing &staging,
-                             std::span<const SpriteInstance> instances);
-  [[nodiscard]] bool uploadImmediate(std::span<const SpriteInstance> instances);
 
   void clear() noexcept { instance_count_ = 0; }
   [[nodiscard]] size_t getInstanceCount() const noexcept {

@@ -4,7 +4,6 @@
 #include "Domain/HotkeyDefinitions.h"
 
 #include <filesystem>
-#include <optional>
 #include <string_view>
 
 namespace MapEditor {
@@ -27,13 +26,6 @@ public:
      * @return true on success
      */
     static bool save(const std::filesystem::path& path, const Domain::HotkeyBindingMap& bindings);
-
-    /**
-     * Convert key name string to Core::KeyCode.
-     * @param name Key name like "A", "Space", "PageUp", "F1"
-     * @return Core::KeyCode, or std::nullopt if unknown
-     */
-    static std::optional<Core::KeyCode> parseKeyName(std::string_view name);
 
     /**
      * Convert modifier name to Core::KeyMod bit.

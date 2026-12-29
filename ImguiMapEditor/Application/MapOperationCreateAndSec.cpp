@@ -334,24 +334,20 @@ void MapOperationHandler::transferNewResources(
 
 void MapOperationHandler::notify(NotificationType type,
                                  const std::string &message) {
-  if (on_notification_) {
-    on_notification_(type, message);
-  } else {
-    // Fallback for tests or if callback not set: log to spdlog
-    switch (type) {
-    case NotificationType::Success:
-      spdlog::info("Notify: {}", message);
-      break;
-    case NotificationType::Error:
-      spdlog::error("Notify: {}", message);
-      break;
-    case NotificationType::Warning:
-      spdlog::warn("Notify: {}", message);
-      break;
-    case NotificationType::Info:
-      spdlog::info("Notify: {}", message);
-      break;
-    }
+  switch (type) {
+  case NotificationType::Success:
+    spdlog::info("{}", message);
+    break;
+  case NotificationType::Error:
+    last_error_ = message;
+    spdlog::error("{}", message);
+    break;
+  case NotificationType::Warning:
+    spdlog::warn("{}", message);
+    break;
+  case NotificationType::Info:
+    spdlog::info("{}", message);
+    break;
   }
 }
 

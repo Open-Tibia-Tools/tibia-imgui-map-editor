@@ -131,25 +131,24 @@ void testDefaultLocationFormatting() {
             "default_directory must end with a path separator");
 
     const std::string save_name_only =
-        SdlFileDialogService::formatDefaultSaveLocation({}, "untitled.otbm", {});
+        SdlFileDialogService::formatDefaultSaveLocation({}, "untitled.otbm");
     require(save_name_only == "untitled.otbm",
             "Save with filename only must not have trailing separator");
 
     const std::string save_dir_and_name =
         SdlFileDialogService::formatDefaultSaveLocation(
-            MapEditor::Utils::toUtf8Path("/tmp/maps"), "world.otbm", {});
+            MapEditor::Utils::toUtf8Path("/tmp/maps"), "world.otbm");
     require(!save_dir_and_name.empty() &&
                 save_dir_and_name.back() != '/' &&
                 save_dir_and_name.back() != '\\',
             "Save file location must not end with path separator");
 
-    const std::string save_explicit_trailing =
+    const std::string save_dir_only =
         SdlFileDialogService::formatDefaultSaveLocation(
-            {}, {}, MapEditor::Utils::toUtf8Path("/tmp/maps/world.otbm/"));
-    require(!save_explicit_trailing.empty() &&
-                save_explicit_trailing.back() != '/' &&
-                save_explicit_trailing.back() != '\\',
-            "Explicit save file path must strip trailing separator");
+            MapEditor::Utils::toUtf8Path("/tmp/maps"), "");
+    require(!save_dir_only.empty() &&
+                (save_dir_only.back() == '/' || save_dir_only.back() == '\\'),
+            "Save with directory only must end with path separator");
 }
 
 void testSdlCallbackParsing() {
@@ -189,10 +188,8 @@ void testWorkerEnqueueDrainAndCancellation() {
         fs::path received_path;
 
         std::thread worker([&]() {
-            FileDialogResult res;
-            res.outcome = FileDialogOutcome::Selected;
-            res.paths.push_back(MapEditor::Utils::toUtf8Path("/maps/test_utf8_\xC3\xA9.otbm"));
-            svc.enqueueResultForTest(
+            const char* const files[] = {"/maps/test_utf8_\xC3\xA9.otbm", nullptr};
+            svc.deliverDialogResult(
                 owner.token(),
                 [&](const FileDialogResult& r) {
                     callback_ran.store(true);
@@ -200,7 +197,7 @@ void testWorkerEnqueueDrainAndCancellation() {
                         received_path = r.firstPath();
                     }
                 },
-                std::move(res));
+                files);
         });
         worker.join();
 
@@ -219,13 +216,11 @@ void testWorkerEnqueueDrainAndCancellation() {
         bool destroyed_owner_callback_ran = false;
         {
             ScopedFileDialogOwner ephemeral_owner;
-            FileDialogResult res;
-            res.outcome = FileDialogOutcome::Selected;
-            res.paths.push_back(MapEditor::Utils::toUtf8Path("/maps/late.otbm"));
-            svc.enqueueResultForTest(
+            const char* const files[] = {"/maps/late.otbm", nullptr};
+            svc.deliverDialogResult(
                 ephemeral_owner.token(),
                 [&](const FileDialogResult&) { destroyed_owner_callback_ran = true; },
-                std::move(res));
+                files);
         }
         svc.drainMainThreadCallbacks();
         require(!destroyed_owner_callback_ran,
@@ -238,24 +233,21 @@ void testWorkerEnqueueDrainAndCancellation() {
         bool stale_ran = false;
         bool fresh_ran = false;
 
-        FileDialogResult r1;
-        r1.outcome = FileDialogOutcome::Selected;
-        r1.paths.push_back(MapEditor::Utils::toUtf8Path("/maps/stale.otbm"));
-        svc.enqueueResultForTest(
+        const char* const stale_files[] = {"/maps/stale.otbm", nullptr};
+        svc.deliverDialogResult(
             owner.token(),
             [&](const FileDialogResult&) { stale_ran = true; },
-            std::move(r1));
+            stale_files);
 
         owner.cancelPending();
 
-        FileDialogResult r2;
-        r2.outcome = FileDialogOutcome::Cancelled;
-        svc.enqueueResultForTest(
+        const char* const cancelled_files[] = {nullptr};
+        svc.deliverDialogResult(
             owner.token(),
             [&](const FileDialogResult& r) {
                 fresh_ran = (r.outcome == FileDialogOutcome::Cancelled);
             },
-            std::move(r2));
+            cancelled_files);
 
         svc.drainMainThreadCallbacks();
         require(!stale_ran, "cancelPending() must drop stale token callbacks");
@@ -432,7 +424,7 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
             "Formatted Polish default_directory must round-trip losslessly");
 
     const std::string formatted_save =
-        SdlFileDialogService::formatDefaultSaveLocation(disk_dir, polish_file_utf8, {});
+        SdlFileDialogService::formatDefaultSaveLocation(disk_dir, polish_file_utf8);
     require(!formatted_save.empty() &&
                 formatted_save.back() != '/' && formatted_save.back() != '\\',
             "Formatted Polish save location must not end with separator");
@@ -449,7 +441,7 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
                 MapEditor::Utils::fromUtf8Path(parsed.firstPath()) == disk_file_utf8,
             "parseSdlCallbackResult must preserve Polish UTF-8 path losslessly");
 
-    // Queue & null/empty parent safety without a bound IWindow
+    // Queue & null/empty parent safety without a bound SdlWindow
     SdlFileDialogService svc; // window_ == nullptr
     svc.drainMainThreadCallbacks(); // empty queue noop
 
@@ -459,17 +451,17 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
     svc.showOpenFolderDialog({}, FileDialogOwnerToken{}, {});
 
     bool expired_owner_called = false;
-    svc.enqueueResultForTest(
+    svc.deliverDialogResult(
         FileDialogOwnerToken{},
         [&](const FileDialogResult&) { expired_owner_called = true; },
-        parsed);
+        sdl_files);
 
     ScopedFileDialogOwner live_owner;
-    svc.enqueueResultForTest(live_owner.token(), {}, parsed); // null callback
+    svc.deliverDialogResult(live_owner.token(), {}, sdl_files); // null callback
 
     bool valid_called = false;
     fs::path drained_path;
-    svc.enqueueResultForTest(
+    svc.deliverDialogResult(
         live_owner.token(),
         [&](const FileDialogResult& r) {
             valid_called = r.isSelected();
@@ -477,7 +469,7 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
                 drained_path = r.firstPath();
             }
         },
-        parsed);
+        sdl_files);
 
     svc.drainMainThreadCallbacks();
     require(!expired_owner_called,

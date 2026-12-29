@@ -1,12 +1,10 @@
 #include "Rendering/Light/LightOverlay.h"
 
 #include "Rendering/Core/GpuDevice.h"
-#include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include <SDL3/SDL_error.h>
 #include <array>
 #include <cstdint>
-#include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Rendering {
@@ -94,61 +92,6 @@ bool LightOverlay::createQuad() {
   return true;
 }
 
-void LightOverlay::apply(SDL_GPUCommandBuffer *cmd,
-                         SDL_GPURenderPass *render_pass,
-                         SDL_GPUTexture *light_tex,
-                         SDL_GPUTextureFormat target_format,
-                         const glm::vec4 &dest_rect,
-                         const glm::vec2 &viewport_size,
-                         const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
-                         const glm::vec2 &uv_max) const {
-  if (viewport_size.x <= 0.0f || viewport_size.y <= 0.0f ||
-      dest_rect.z <= 0.0f || dest_rect.w <= 0.0f) {
-    return;
-  }
-
-  const glm::mat4 projection = glm::ortho(
-      0.0f, viewport_size.x, viewport_size.y, 0.0f, -1.0f, 1.0f);
-  glm::mat4 model(1.0f);
-  model = glm::translate(model, glm::vec3(dest_rect.x, dest_rect.y, 0.0f));
-  model = glm::scale(model, glm::vec3(dest_rect.z, dest_rect.w, 1.0f));
-  applyWithMvp(cmd, render_pass, light_tex, target_format, projection * model,
-               uv_scale, uv_min, uv_max);
-}
-
-void LightOverlay::apply(const GpuFrameContext &frame_ctx,
-                         SDL_GPURenderPass *render_pass,
-                         SDL_GPUTexture *light_tex,
-                         SDL_GPUTextureFormat target_format,
-                         const glm::vec4 &dest_rect,
-                         const glm::vec2 &viewport_size,
-                         const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
-                         const glm::vec2 &uv_max) const {
-  apply(frame_ctx.commandBuffer(), render_pass, light_tex, target_format,
-        dest_rect, viewport_size, uv_scale, uv_min, uv_max);
-}
-
-void LightOverlay::applyNdc(SDL_GPUCommandBuffer *cmd,
-                            SDL_GPURenderPass *render_pass,
-                            SDL_GPUTexture *light_tex,
-                            SDL_GPUTextureFormat target_format,
-                            const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
-                            const glm::vec2 &uv_max) const {
-  const glm::mat4 mvp = glm::ortho(0.0f, 1.0f, 1.0f, 0.0f, -1.0f, 1.0f);
-  applyWithMvp(cmd, render_pass, light_tex, target_format, mvp, uv_scale,
-               uv_min, uv_max);
-}
-
-void LightOverlay::applyNdc(const GpuFrameContext &frame_ctx,
-                            SDL_GPURenderPass *render_pass,
-                            SDL_GPUTexture *light_tex,
-                            SDL_GPUTextureFormat target_format,
-                            const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
-                            const glm::vec2 &uv_max) const {
-  applyNdc(frame_ctx.commandBuffer(), render_pass, light_tex, target_format,
-           uv_scale, uv_min, uv_max);
-}
-
 void LightOverlay::applyWithMvp(SDL_GPUCommandBuffer *cmd,
                                 SDL_GPURenderPass *render_pass,
                                 SDL_GPUTexture *light_tex,
@@ -189,18 +132,6 @@ void LightOverlay::applyWithMvp(SDL_GPUCommandBuffer *cmd,
   const SDL_GPUBufferBinding vb_binding{quad_buffer_.get(), 0u};
   SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
   SDL_DrawGPUPrimitives(render_pass, 6u, 1u, 0u, 0u);
-}
-
-void LightOverlay::applyWithMvp(const GpuFrameContext &frame_ctx,
-                                SDL_GPURenderPass *render_pass,
-                                SDL_GPUTexture *light_tex,
-                                SDL_GPUTextureFormat target_format,
-                                const glm::mat4 &mvp,
-                                const glm::vec2 &uv_scale,
-                                const glm::vec2 &uv_min,
-                                const glm::vec2 &uv_max) const {
-  applyWithMvp(frame_ctx.commandBuffer(), render_pass, light_tex, target_format,
-               mvp, uv_scale, uv_min, uv_max);
 }
 
 } // namespace MapEditor::Rendering

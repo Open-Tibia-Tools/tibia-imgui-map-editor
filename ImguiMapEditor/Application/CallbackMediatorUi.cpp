@@ -161,12 +161,6 @@ void wirePaletteWindowCallbacks(const CallbackMediator::Context &ctx) {
           rm->invalidateCache();
         }
       });
-  ctx.palette_window_manager->setNotifyCallback(
-      [cb = ctx.on_notification](int type, const std::string &msg) {
-        if (cb) {
-          cb(type, msg);
-        }
-      });
   if (ctx.hotkey) {
     ctx.hotkey->setOpenHardcodedPaletteCallback(
         [pwm = ctx.palette_window_manager](std::string_view id) {
@@ -193,13 +187,6 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
                         std::move(sprite_manager), center);
     }
   });
-
-  ctx.map_operations->setNotificationCallback(
-      [ctx](auto type, const std::string &message) {
-        if (ctx.on_notification) {
-          ctx.on_notification(static_cast<int>(type), message);
-        }
-      });
 }
 
 void CallbackMediator::wireMenuCallbacks(Context &ctx) {

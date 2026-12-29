@@ -8,6 +8,7 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Brushes/TableLookupService.h"
@@ -226,9 +227,10 @@ void testPreviewCommitParityAndUndoRedo() {
   intent.context = baseCtx;
   intent.positions = {{11, 10, 7}};
 
+  Services::Autoborder::AutoborderScratch scratch;
   history.beginOperation("Draw table", Domain::History::ActionType::Draw, nullptr);
   const auto res = Services::Autoborder::applyPlannedIntentWithHistory(
-      engine, map, history, intent);
+      engine, map, history, intent, scratch);
   history.endOperation(&map, nullptr);
   require(res == Services::Autoborder::PlannedMutationResult::Applied,
           "Planned table draw must apply");

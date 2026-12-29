@@ -3,7 +3,6 @@
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
-#include "IO/SprReader.h"
 #include "ItemCompositor.h"
 #include "UiSpriteFactory.h"
 // INTENTIONAL LAYER EXCEPTION: SpriteManager is the architectural bridge
@@ -35,9 +34,6 @@ namespace MapEditor::Services {
 class SpriteManager {
 public:
   explicit SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
-                         bool use_transparency = false);
-
-  explicit SpriteManager(std::shared_ptr<IO::SprReader> spr_reader,
                          bool use_transparency = false);
   ~SpriteManager();
 
@@ -72,10 +68,6 @@ public:
   using SpritesLoadedCallback = std::function<void()>;
   void setSpritesLoadedCallback(SpritesLoadedCallback cb) {
     on_sprites_loaded_ = std::move(cb);
-  }
-
-  [[nodiscard]] std::shared_ptr<IO::SprReader> getSprReader() const {
-    return std::dynamic_pointer_cast<IO::SprReader>(sprite_source_);
   }
 
   [[nodiscard]] std::shared_ptr<IO::ISpriteSource> getSpriteSource() const {
@@ -178,23 +170,9 @@ public:
     secondary_sprite_source_provider_ = std::move(provider);
   }
 
-  using SprReaderProvider = std::function<IO::SprReader *()>;
-  void setSecondarySpriteReaderProvider(SprReaderProvider provider) {
-    if (!provider) {
-      secondary_sprite_source_provider_ = nullptr;
-      return;
-    }
-    secondary_sprite_source_provider_ =
-        [p = std::move(provider)]() -> IO::ISpriteSource * { return p(); };
-  }
-
   [[nodiscard]] bool hasSecondarySpriteSource() const {
     return secondary_sprite_source_provider_ &&
            secondary_sprite_source_provider_() != nullptr;
-  }
-
-  [[nodiscard]] bool hasSecondarySpriteReader() const {
-    return hasSecondarySpriteSource();
   }
 
   [[nodiscard]] bool hasSprite(uint32_t sprite_id) const;

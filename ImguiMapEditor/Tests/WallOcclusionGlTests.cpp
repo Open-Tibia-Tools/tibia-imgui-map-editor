@@ -264,13 +264,11 @@ void runAllTests() {
     staging.reset();
     require(staging.mapBatch(true), "renderPreview: mapBatch failed");
     SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-    batch.setCommandBuffer(cmd);
     Rendering::GpuFrameContext frame;
     frame.beginFrame(ctx.device().handle(), cmd, &staging);
     preview.renderGamePreview(frame, target, m, st, clean_vs, 480, 352, ticks,
                               true);
     frame.endFrame();
-    batch.setCommandBuffer(nullptr);
     staging.unmapAll();
     ctx.submitAndWait(cmd);
     return std::pair{crop, readTarget(ctx, target)};

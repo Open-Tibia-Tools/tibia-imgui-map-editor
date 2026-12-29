@@ -13,7 +13,6 @@ public:
   struct Options {
     bool debug_mode = false;
     std::string driver_name;
-    bool prefer_low_power = false;
   };
 
   GpuDevice() noexcept = default;

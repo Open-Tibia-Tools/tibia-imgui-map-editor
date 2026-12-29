@@ -17,10 +17,6 @@
 
 namespace MapEditor {
 
-namespace IO {
-class SprReader;
-}
-
 namespace Rendering {
 class GpuDevice;
 }
@@ -43,12 +39,6 @@ public:
    * @param atlas_manager AtlasManager for adding colorized sprites to atlas
    */
   CreatureSpriteService(std::shared_ptr<IO::ISpriteSource> sprite_source,
-                        Rendering::AtlasManager &atlas_manager);
-
-  /**
-   * Backward-compatible constructor accepting SprReader.
-   */
-  CreatureSpriteService(std::shared_ptr<IO::SprReader> spr_reader,
                         Rendering::AtlasManager &atlas_manager);
   ~CreatureSpriteService() = default;
 

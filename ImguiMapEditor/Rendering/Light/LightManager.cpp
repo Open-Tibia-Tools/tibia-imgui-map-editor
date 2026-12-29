@@ -2,11 +2,11 @@
 
 #include "Core/Config.h"
 #include "Rendering/Core/GpuDevice.h"
-#include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include <algorithm>
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Rendering {
@@ -112,10 +112,6 @@ void LightManager::markDirtyChunkRect(int32_t min_cx, int32_t min_cy,
     dirty_min_cy_ = std::min(dirty_min_cy_, min_cy);
     dirty_max_cy_ = std::max(dirty_max_cy_, max_cy);
   }
-}
-
-void LightManager::markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad) {
-  markDirtyChunkRect(cx - pad, cy - pad, cx + pad, cy + pad);
 }
 
 void LightManager::invalidateChunk(int32_t cx, int32_t cy, int16_t floor) {
@@ -377,20 +373,6 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
 
 void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
                            int viewport_height, float camera_x, float camera_y,
-                           float zoom, int start_floor, int end_floor,
-                           int current_floor, uint8_t ambient_level,
-                           uint8_t ambient_color, SDL_GPUCopyPass *copy_pass,
-                           GpuStagingRing &staging) {
-  Domain::LightConfig config;
-  config.enabled = true;
-  config.ambient_level = ambient_level;
-  config.ambient_color = ambient_color;
-  prepare(map, viewport_width, viewport_height, camera_x, camera_y, zoom,
-          current_floor, start_floor, end_floor, config, copy_pass, staging);
-}
-
-void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
-                           int viewport_height, float camera_x, float camera_y,
                            float zoom, int current_floor, int start_floor,
                            int end_floor, const Domain::LightConfig &config,
                            SDL_GPUCopyPass *copy_pass,
@@ -414,51 +396,6 @@ void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
   case UploadKind::Full:
     if (texture_->upload(copy_pass, staging, viewport_buffer_, plan.w,
                          plan.h)) {
-      tex_valid_ = true;
-    } else {
-      tex_valid_ = false;
-      force_update_ = true;
-    }
-    break;
-  }
-}
-
-void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
-                           int viewport_height, float camera_x, float camera_y,
-                           float zoom, int start_floor, int end_floor,
-                           int current_floor, uint8_t ambient_level,
-                           uint8_t ambient_color, GpuDevice &device) {
-  Domain::LightConfig config;
-  config.enabled = true;
-  config.ambient_level = ambient_level;
-  config.ambient_color = ambient_color;
-  prepare(map, viewport_width, viewport_height, camera_x, camera_y, zoom,
-          current_floor, start_floor, end_floor, config, device);
-}
-
-void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
-                           int viewport_height, float camera_x, float camera_y,
-                           float zoom, int current_floor, int start_floor,
-                           int end_floor, const Domain::LightConfig &config,
-                           GpuDevice &device) {
-  if (!device.isValid()) {
-    return;
-  }
-  const PlannedUpload plan =
-      planLightUpdate(map, viewport_width, viewport_height, camera_x, camera_y,
-                      zoom, current_floor, start_floor, end_floor, config);
-  switch (plan.kind) {
-  case UploadKind::None:
-    break;
-  case UploadKind::SubRect:
-    if (!texture_->uploadSubRect(device, subrect_scratch_.data(), plan.x,
-                                 plan.y, plan.w, plan.h)) {
-      tex_valid_ = false;
-      force_update_ = true;
-    }
-    break;
-  case UploadKind::Full:
-    if (texture_->upload(device, viewport_buffer_, plan.w, plan.h)) {
       tex_valid_ = true;
     } else {
       tex_valid_ = false;
@@ -492,21 +429,20 @@ void LightManager::record(SDL_GPUCommandBuffer *cmd,
       (world_y - camera_y * 32.0f) * zoom + viewport_height / 2.0f;
   const float screen_w = static_cast<float>(tex_w_) * 32.0f * zoom;
   const float screen_h = static_cast<float>(tex_h_) * 32.0f * zoom;
+  if (screen_w <= 0.0f || screen_h <= 0.0f) {
+    return;
+  }
 
-  overlay_->apply(cmd, render_pass, texture_->handle(), target_format,
-                  glm::vec4(screen_x, screen_y, screen_w, screen_h),
-                  glm::vec2(viewport_width, viewport_height),
-                  texture_->getUvScale(), texture_->getUvMin(),
-                  texture_->getUvMax());
-}
+  const glm::mat4 projection = glm::ortho(
+      0.0f, static_cast<float>(viewport_width),
+      static_cast<float>(viewport_height), 0.0f, -1.0f, 1.0f);
+  glm::mat4 model(1.0f);
+  model = glm::translate(model, glm::vec3(screen_x, screen_y, 0.0f));
+  model = glm::scale(model, glm::vec3(screen_w, screen_h, 1.0f));
 
-void LightManager::record(const GpuFrameContext &frame_ctx,
-                          SDL_GPURenderPass *render_pass,
-                          SDL_GPUTextureFormat target_format,
-                          int viewport_width, int viewport_height,
-                          float camera_x, float camera_y, float zoom) const {
-  record(frame_ctx.commandBuffer(), render_pass, target_format, viewport_width,
-         viewport_height, camera_x, camera_y, zoom);
+  overlay_->applyWithMvp(cmd, render_pass, texture_->handle(), target_format,
+                         projection * model, texture_->getUvScale(),
+                         texture_->getUvMin(), texture_->getUvMax());
 }
 
 } // namespace MapEditor::Rendering

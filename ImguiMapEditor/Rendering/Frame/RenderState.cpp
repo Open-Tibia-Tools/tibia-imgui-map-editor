@@ -1,29 +1,13 @@
 #include "Rendering/Frame/RenderState.h"
-#include "Domain/ChunkedMap.h"
-#include "Domain/Spatial/ChunkTileMask.h"
+#include "Domain/Chunk.h"
+#include "Domain/Position.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
-#include <algorithm>
 #include <spdlog/spdlog.h>
-#include <tuple>
-#include <utility>
 
 namespace MapEditor::Rendering {
 
-namespace {
-
-int32_t floorDiv(int32_t value, int32_t divisor) {
-    if (value >= 0) {
-        return value / divisor;
-    }
-    return -static_cast<int32_t>((-static_cast<int64_t>(value) + divisor - 1) /
-                                 divisor);
-}
-
-} // namespace
-
-RenderState::RenderState(Services::ClientDataService* client_data,
-                         std::filesystem::path /*shader_directory*/) {
+RenderState::RenderState(Services::ClientDataService* client_data) {
     light_manager = std::make_unique<LightManager>(client_data);
 }
 
@@ -77,37 +61,25 @@ void RenderState::invalidateTiles(std::span<const Domain::Position> positions) {
     }
 
     invalidate_chunks_scratch_.clear();
-    if (invalidate_chunks_scratch_.capacity() < positions.size()) {
-        invalidate_chunks_scratch_.reserve(positions.size());
-    }
-
+    invalidate_chunk_keys_scratch_.clear();
+    uint64_t last_key = 0u;
+    bool has_last = false;
     for (const auto& position : positions) {
-        invalidate_chunks_scratch_.push_back(InvalidateChunkKey{
-            .x = floorDiv(position.x, Domain::Chunk::SIZE),
-            .y = floorDiv(position.y, Domain::Chunk::SIZE),
-            .z = static_cast<int8_t>(position.z)});
-    }
-
-    auto keyLess = [](const InvalidateChunkKey& a,
-                      const InvalidateChunkKey& b) noexcept {
-        return std::tie(a.z, a.y, a.x) < std::tie(b.z, b.y, b.x);
-    };
-    auto keyEq = [](const InvalidateChunkKey& a,
-                    const InvalidateChunkKey& b) noexcept {
-        return a.x == b.x && a.y == b.y && a.z == b.z;
-    };
-
-    std::sort(invalidate_chunks_scratch_.begin(),
-              invalidate_chunks_scratch_.end(), keyLess);
-    const auto unique_end = std::unique(invalidate_chunks_scratch_.begin(),
-                                        invalidate_chunks_scratch_.end(), keyEq);
-
-    for (auto it = invalidate_chunks_scratch_.begin(); it != unique_end; ++it) {
-        invalidateChunk(it->x, it->y, it->z);
-        if (light_manager) {
-            light_manager->invalidateChunk(it->x, it->y, it->z);
+        const int32_t cx = Domain::floorDivChunk(position.x);
+        const int32_t cy = Domain::floorDivChunk(position.y);
+        const uint64_t key = Domain::packChunkKey(cx, cy, position.z);
+        if (has_last && key == last_key) {
+            continue;
+        }
+        last_key = key;
+        has_last = true;
+        if (invalidate_chunk_keys_scratch_.insert(key)) {
+            invalidate_chunks_scratch_.push_back(
+                Domain::ChunkCoord{cx, cy, position.z});
         }
     }
+
+    invalidateChunks(invalidate_chunks_scratch_);
 }
 
 void RenderState::invalidateChunks(

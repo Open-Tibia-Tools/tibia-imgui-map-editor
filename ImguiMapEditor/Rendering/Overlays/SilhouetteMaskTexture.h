@@ -6,7 +6,6 @@
 
 namespace MapEditor::Rendering {
 
-class GpuDevice;
 class GpuFrameContext;
 
 /**
@@ -32,12 +31,6 @@ public:
   [[nodiscard]] bool uploadMask(GpuFrameContext &frame_ctx, int width,
                                 int height, const uint8_t *packed_r8,
                                 uint64_t revision);
-
-  /**
-   * Immediate packed R8 mask upload via `device` (useful in standalone tests).
-   */
-  [[nodiscard]] bool uploadMask(const GpuDevice &device, int width, int height,
-                                const uint8_t *packed_r8, uint64_t revision);
 
   void shutdown() noexcept;
   void reset() noexcept { shutdown(); }
