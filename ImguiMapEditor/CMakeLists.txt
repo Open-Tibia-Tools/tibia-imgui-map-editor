@@ -151,7 +151,6 @@ set(RENDERING_SOURCES
     Rendering/Resources/AtlasManager.cpp
     Rendering/Resources/SpriteAtlasLUT.cpp
     Rendering/Sprites/CreatureSpriteService.cpp
-    Rendering/Sprites/ItemCompositor.cpp
     Rendering/Sprites/SpriteFrameCache.cpp
     Rendering/Sprites/UiSpriteFactory.cpp
     Rendering/Sprites/UiOutfitSpriteCompositor.cpp
