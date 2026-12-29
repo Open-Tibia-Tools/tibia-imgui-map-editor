@@ -7,6 +7,7 @@
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <glad/glad.h>
@@ -181,7 +182,15 @@ bool MapRenderer::setupFrame(int viewport_width, int viewport_height) {
   camera_.setViewport(viewport_width, viewport_height);
   syncViewSettings();
 
-  if (!render_target_.resize(viewport_width, viewport_height)) {
+  const int phys_w = std::max(
+      1, static_cast<int>(
+             std::lround(static_cast<double>(viewport_width) * fb_scale_x_)));
+  const int phys_h = std::max(
+      1, static_cast<int>(
+             std::lround(static_cast<double>(viewport_height) * fb_scale_y_)));
+  if (!render_target_.resize(phys_w, phys_h,
+                             static_cast<float>(viewport_width),
+                             static_cast<float>(viewport_height))) {
     return false;
   }
 
@@ -236,6 +245,11 @@ void MapRenderer::setTechnicalItemRegistry(
 
 void MapRenderer::setShaderDirectory(std::filesystem::path shader_directory) {
   shader_directory_ = std::move(shader_directory);
+}
+
+void MapRenderer::setFramebufferScale(float sx, float sy) noexcept {
+  fb_scale_x_ = (sx > 0.0f && std::isfinite(sx)) ? sx : 1.0f;
+  fb_scale_y_ = (sy > 0.0f && std::isfinite(sy)) ? sy : 1.0f;
 }
 } // namespace Rendering
 } // namespace MapEditor

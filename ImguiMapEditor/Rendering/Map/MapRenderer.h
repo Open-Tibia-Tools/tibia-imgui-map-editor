@@ -118,6 +118,19 @@ public:
   }
   void setShaderDirectory(std::filesystem::path shader_directory);
 
+  /**
+   * Set physical-to-logical framebuffer scale (e.g. ImGui DisplayFramebufferScale).
+   * FBO pixel dimensions scale by (sx, sy) while logical ViewCamera and
+   * orthographic projection keep logical units so zoom and tile coverage stay unchanged.
+   */
+  void setFramebufferScale(float sx, float sy) noexcept;
+  [[nodiscard]] float getFramebufferScaleX() const noexcept {
+    return fb_scale_x_;
+  }
+  [[nodiscard]] float getFramebufferScaleY() const noexcept {
+    return fb_scale_y_;
+  }
+
   // Output
   uint32_t getTextureId() const;
 
@@ -183,6 +196,8 @@ private:
   // Camera component (handles position, zoom, matrix)
   ViewCamera camera_;
   bool show_grid_ = true;
+  float fb_scale_x_ = 1.0f;
+  float fb_scale_y_ = 1.0f;
   Domain::RenderParityFlags last_parity_flags_{};
 
   // Stats

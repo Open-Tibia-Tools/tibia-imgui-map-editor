@@ -216,10 +216,12 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         return;
     }
 
+    const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
     const int disp_wi = std::max(1, static_cast<int>(std::lround(disp_w)));
     const int disp_hi = std::max(1, static_cast<int>(std::lround(disp_h)));
     const Rendering::FramebufferCrop crop = renderer_->renderGamePreviewToOwnedTarget(
-        *map, state_, settings, disp_wi, disp_hi, effective_ticks, true);
+        *map, state_, settings, disp_wi, disp_hi, effective_ticks, true,
+        std::nullopt, fb_scale.x, fb_scale.y);
     const uint32_t tex_id = renderer_->getOwnedTextureId();
     if (tex_id != 0) {
         const ImVec2 canvas_origin = ImGui::GetCursorScreenPos();

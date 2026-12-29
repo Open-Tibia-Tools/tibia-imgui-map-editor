@@ -30,6 +30,17 @@ void MinimapRenderer::setShaderDirectory(
   shader_directory_ = std::move(shader_directory);
 }
 
+void MinimapRenderer::setFramebufferScale(float sx, float sy) noexcept {
+  const float next_x = (sx > 0.0f && std::isfinite(sx)) ? sx : 1.0f;
+  const float next_y = (sy > 0.0f && std::isfinite(sy)) ? sy : 1.0f;
+  if (std::abs(fb_scale_x_ - next_x) > 1e-4f ||
+      std::abs(fb_scale_y_ - next_y) > 1e-4f) {
+    fb_scale_x_ = next_x;
+    fb_scale_y_ = next_y;
+    view_dirty_ = true;
+  }
+}
+
 void MinimapRenderer::setViewCenter(double x, double y) {
   if (std::abs(center_x_ - x) > 1e-6 || std::abs(center_y_ - y) > 1e-6) {
     center_x_ = x;
@@ -330,8 +341,17 @@ bool MinimapRenderer::renderIntoTarget(RenderTarget &target, int view_width,
     return false;
   }
 
+  const int phys_w = std::max(
+      1, static_cast<int>(
+             std::lround(static_cast<double>(view_width) * fb_scale_x_)));
+  const int phys_h = std::max(
+      1, static_cast<int>(
+             std::lround(static_cast<double>(view_height) * fb_scale_y_)));
+
   MinimapGlStateGuard state;
-  if (!ensureGpuResources() || !target.resize(view_width, view_height)) {
+  if (!ensureGpuResources() ||
+      !target.resize(phys_w, phys_h, static_cast<float>(view_width),
+                     static_cast<float>(view_height))) {
     return false;
   }
 
@@ -455,8 +475,8 @@ bool MinimapRenderer::captureCleanRgba(std::vector<uint8_t> &out_rgba,
     return false;
   }
 
-  out_w = view_width_;
-  out_h = view_height_;
+  out_w = render_target_.getWidth();
+  out_h = render_target_.getHeight();
   out_rgba.resize(static_cast<size_t>(out_w) * out_h * 4u);
 
   GLint prev_fbo = 0;

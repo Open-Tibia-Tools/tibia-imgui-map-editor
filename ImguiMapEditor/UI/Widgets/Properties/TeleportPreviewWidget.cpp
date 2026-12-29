@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <imgui.h>
 #include <optional>
+#include <utility>
 
 namespace MapEditor::UI::Properties {
 
@@ -26,6 +27,20 @@ constexpr int kFullFboW = kFullCols * Config::Rendering::TILE_DIMENSION; // 480
 constexpr int kFullFboH = kFullRows * Config::Rendering::TILE_DIMENSION; // 352
 constexpr float kFullPreviewMaxW = static_cast<float>(kFullFboW);        // 480
 constexpr int kCompactGridTiles = 5;
+
+[[nodiscard]] std::pair<int, int> scaledPreviewDimensions() noexcept {
+  const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
+  const float sx =
+      (fb_scale.x > 0.0f && std::isfinite(fb_scale.x)) ? fb_scale.x : 1.0f;
+  const float sy =
+      (fb_scale.y > 0.0f && std::isfinite(fb_scale.y)) ? fb_scale.y : 1.0f;
+  return {
+      std::max(1, static_cast<int>(
+                      std::lround(static_cast<double>(kFullFboW) * sx))),
+      std::max(1, static_cast<int>(
+                      std::lround(static_cast<double>(kFullFboH) * sy))),
+  };
+}
 
 [[nodiscard]] ImVec4 centerAccentForStatus(TeleportDestStatus status) {
   switch (status) {
@@ -116,8 +131,9 @@ void renderGameCanvas(const std::optional<Domain::Position> &dest, int cols,
   if (dest.has_value() && ctx.map != nullptr &&
       status != TeleportDestStatus::OutOfBounds && ctx.provider &&
       ctx.provider->acquire_game_preview) {
+    const auto [req_w, req_h] = scaledPreviewDimensions();
     const Core::TeleportPreviewTexture tex =
-        ctx.provider->acquire_game_preview(*dest, kFullFboW, kFullFboH);
+        ctx.provider->acquire_game_preview(*dest, req_w, req_h);
     if (tex.isValid()) {
       ImVec2 uv0(tex.uv0_x, tex.uv0_y);
       ImVec2 uv1(tex.uv1_x, tex.uv1_y);
@@ -200,9 +216,9 @@ void renderMinimapCanvas(const std::optional<Domain::Position> &dest,
   if (dest.has_value() && ctx.map != nullptr &&
       status != TeleportDestStatus::OutOfBounds && ctx.provider &&
       ctx.provider->acquire_minimap_preview) {
+    const auto [req_w, req_h] = scaledPreviewDimensions();
     const Core::TeleportPreviewTexture tex =
-        ctx.provider->acquire_minimap_preview(*dest, zoom_step, kFullFboW,
-                                              kFullFboH);
+        ctx.provider->acquire_minimap_preview(*dest, zoom_step, req_w, req_h);
     if (tex.isValid()) {
       dl->PushClipRect(origin, preview_max, true);
       UI::addImageNearest(dl, tex.texture, origin, preview_max,

@@ -459,6 +459,8 @@ void MapPanel::renderCanvas(
     overlay_host_->setLODMode(is_lod_active);
   }
   {
+    const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
+    renderer->setFramebufferScale(fb_scale.x, fb_scale.y);
     ScopedRendererTileOverrides override_guard(renderer, tile_overrides);
     renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
                      static_cast<int>(camera_.getViewportSize().y),

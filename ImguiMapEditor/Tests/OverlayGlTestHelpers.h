@@ -1,8 +1,6 @@
 #pragma once
 
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "Tests/SdlGlTestGuard.h"
 
 #include "IO/ISpriteSource.h"
 #include <algorithm>
@@ -24,38 +22,9 @@ inline void requireCheck(bool cond, std::string_view msg) {
 }
 
 struct GlGuard {
-  GLFWwindow *win = nullptr;
-  explicit GlGuard(const char *windowTitle = "SilhouetteOverlayGlTests") {
-    if (!glfwInit()) {
-      throw std::runtime_error("glfwInit failed");
-    }
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    win = glfwCreateWindow(128, 128, windowTitle, nullptr, nullptr);
-    if (!win) {
-      glfwDefaultWindowHints();
-      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-      win = glfwCreateWindow(128, 128, windowTitle, nullptr, nullptr);
-    }
-    if (!win) {
-      glfwTerminate();
-      throw std::runtime_error("glfwCreateWindow failed");
-    }
-    glfwMakeContextCurrent(win);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(win);
-      glfwTerminate();
-      throw std::runtime_error("gladLoadGLLoader failed");
-    }
-  }
-  ~GlGuard() {
-    if (win) {
-      glfwDestroyWindow(win);
-    }
-    glfwTerminate();
-  }
+  TestSupport::SdlGlTestGuard guard;
+  explicit GlGuard(const char *windowTitle = "SilhouetteOverlayGlTests")
+      : guard(windowTitle, 128, 128) {}
   GlGuard(const GlGuard &) = delete;
   GlGuard &operator=(const GlGuard &) = delete;
 };

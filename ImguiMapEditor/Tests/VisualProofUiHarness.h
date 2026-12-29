@@ -1,11 +1,9 @@
 #pragma once
 
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "Tests/SdlGlTestGuard.h"
 
 #include <imgui.h>
-#include <imgui_impl_glfw.h>
+#include <imgui_impl_sdl3.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>
 #include <stb_image_write.h>
@@ -202,31 +200,14 @@ inline std::string queryDxgiAdapterName(const char *gl_renderer) {
 }
 
 struct GlOffscreenContext {
-  GLFWwindow *window = nullptr;
+  TestSupport::SdlGlTestGuard guard;
   std::string gl_vendor;
   std::string gl_renderer;
   std::string gl_version;
   std::string dxgi_adapter;
 
-  GlOffscreenContext() {
-    if (!glfwInit()) throw std::runtime_error("glfwInit failed");
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    window = glfwCreateWindow(kCaptureWidth, kCaptureHeight, "VisualProofCapture", nullptr, nullptr);
-    if (!window) {
-      glfwTerminate();
-      throw std::runtime_error("glfwCreateWindow (GL 4.5) failed");
-    }
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(0);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(window);
-      glfwTerminate();
-      throw std::runtime_error("gladLoadGLLoader failed");
-    }
+  GlOffscreenContext()
+      : guard("VisualProofCapture", kCaptureWidth, kCaptureHeight, 4, 5, false) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     if (const auto *v = reinterpret_cast<const char *>(glGetString(GL_VENDOR))) gl_vendor = v;
@@ -234,10 +215,8 @@ struct GlOffscreenContext {
     if (const auto *ver = reinterpret_cast<const char *>(glGetString(GL_VERSION))) gl_version = ver;
     dxgi_adapter = queryDxgiAdapterName(gl_renderer.c_str());
   }
-  ~GlOffscreenContext() {
-    if (window) glfwDestroyWindow(window);
-    glfwTerminate();
-  }
+  [[nodiscard]] SDL_Window *window() const noexcept { return guard.window(); }
+  [[nodiscard]] SDL_GLContext context() const noexcept { return guard.context(); }
   GlOffscreenContext(const GlOffscreenContext &) = delete;
   GlOffscreenContext &operator=(const GlOffscreenContext &) = delete;
 };
@@ -342,11 +321,11 @@ inline std::pair<size_t, int> compareRgbaPixels(const std::vector<uint8_t> &a,
   return {diff, max_delta};
 }
 
-struct ScopedImGuiGlfw {
+struct ScopedImGuiSdl {
   UI::ImGuiContextData ctx_data{};
   ImGuiStyle base_style{};
 
-  explicit ScopedImGuiGlfw(GLFWwindow *win) {
+  ScopedImGuiSdl(SDL_Window *win, SDL_GLContext gl_ctx) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     (void)UI::attachImGuiContextData(&ctx_data);
@@ -356,7 +335,7 @@ struct ScopedImGuiGlfw {
     io.ConfigDpiScaleFonts = false;
     io.ConfigDpiScaleViewports = false;
 
-    ImGui_ImplGlfw_InitForOpenGL(win, false);
+    ImGui_ImplSDL3_InitForOpenGL(win, gl_ctx);
     ImGui_ImplOpenGL3_Init("#version 450");
 
     constexpr float kBase = UI::Typography::DEFAULT_BASE_SIZE;
@@ -406,11 +385,11 @@ struct ScopedImGuiGlfw {
     base_style._MainScale = 1.0f;
   }
 
-  ~ScopedImGuiGlfw() {
+  ~ScopedImGuiSdl() {
     UI::Typography::setBoldFont(nullptr);
     (void)UI::detachImGuiContextData(&ctx_data);
     ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
   }
 
@@ -427,7 +406,7 @@ struct ScopedImGuiGlfw {
 
   void beginFrame() const {
     ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2(static_cast<float>(kCaptureWidth), static_cast<float>(kCaptureHeight));
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
@@ -443,7 +422,8 @@ struct ScopedImGuiGlfw {
   }
 };
 
-inline void captureFullUiAtDpiScales(GLFWwindow *win, const fs::path &data_1098_dir,
+inline void captureFullUiAtDpiScales(SDL_Window *win, SDL_GLContext gl_ctx,
+                                     const fs::path &data_1098_dir,
                                      const fs::path &out_dir, const fs::path &shader_dir) {
   const fs::path otbm_path = data_1098_dir / "thais.otbm";
   const fs::path bundled_root = findDataRoot();
@@ -519,7 +499,7 @@ inline void captureFullUiAtDpiScales(GLFWwindow *win, const fs::path &data_1098_
     center = otbm_res.map->getTowns().front().temple_position;
   }
 
-  ScopedImGuiGlfw imgui(win);
+  ScopedImGuiSdl imgui(win, gl_ctx);
   Services::ViewSettings vs;
   vs.show_minimap_window = true;
   vs.show_brush_settings = true;

@@ -34,6 +34,14 @@ public:
   bool resize(int width, int height);
 
   /**
+   * Resize the render target with separate physical pixel dimensions and
+   * logical orthographic projection bounds (for HiDPI framebuffer scaling).
+   * @return true if successful
+   */
+  bool resize(int phys_width, int phys_height, float logical_width,
+              float logical_height);
+
+  /**
    * Bind this render target for rendering.
    * Also sets the OpenGL viewport to match dimensions.
    */
@@ -64,6 +72,8 @@ public:
   GLuint getTextureId() const;
   int getWidth() const { return width_; }
   int getHeight() const { return height_; }
+  float getLogicalWidth() const noexcept { return logical_width_; }
+  float getLogicalHeight() const noexcept { return logical_height_; }
   bool isValid() const;
 
   /**
@@ -83,6 +93,8 @@ private:
   glm::mat4 view_{1.0f};
   int width_ = 0;
   int height_ = 0;
+  float logical_width_ = 0.0f;
+  float logical_height_ = 0.0f;
 };
 
 } // namespace Rendering

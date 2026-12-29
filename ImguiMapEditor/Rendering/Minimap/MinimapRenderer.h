@@ -66,6 +66,13 @@ public:
   void setDataSource(IMinimapDataSource *source);
   IMinimapDataSource *getDataSource() const noexcept { return data_source_; }
   void setShaderDirectory(std::filesystem::path shader_directory);
+  void setFramebufferScale(float sx, float sy) noexcept;
+  [[nodiscard]] float getFramebufferScaleX() const noexcept {
+    return fb_scale_x_;
+  }
+  [[nodiscard]] float getFramebufferScaleY() const noexcept {
+    return fb_scale_y_;
+  }
 
   void setViewCenter(double x, double y);
   void panByPixels(double dx, double dy);
@@ -156,6 +163,8 @@ private:
 
   int view_width_ = 0;
   int view_height_ = 0;
+  float fb_scale_x_ = 1.0f;
+  float fb_scale_y_ = 1.0f;
   bool view_dirty_ = true;
   std::chrono::steady_clock::time_point last_dirty_sync_{};
 

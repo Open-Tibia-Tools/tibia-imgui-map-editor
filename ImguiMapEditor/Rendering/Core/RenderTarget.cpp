@@ -5,27 +5,41 @@ namespace MapEditor {
 namespace Rendering {
 
 bool RenderTarget::resize(int width, int height) {
-  if (width <= 0 || height <= 0) {
+  return resize(width, height, static_cast<float>(width),
+                static_cast<float>(height));
+}
+
+bool RenderTarget::resize(int phys_width, int phys_height, float logical_width,
+                          float logical_height) {
+  if (phys_width <= 0 || phys_height <= 0 || logical_width <= 0.0f ||
+      logical_height <= 0.0f) {
     return false;
   }
 
-  // Skip if dimensions unchanged and already valid
-  if (width == width_ && height == height_ && framebuffer_.isValid()) {
+  // Skip if physical and logical dimensions are unchanged and already valid
+  if (phys_width == width_ && phys_height == height_ &&
+      logical_width == logical_width_ && logical_height == logical_height_ &&
+      framebuffer_.isValid()) {
     return true;
   }
 
-  // Resize framebuffer
-  if (!framebuffer_.resize(width, height)) {
-    return false;
+  // Resize framebuffer if physical dimensions changed or not yet created
+  if (phys_width != width_ || phys_height != height_ ||
+      !framebuffer_.isValid()) {
+    if (!framebuffer_.resize(phys_width, phys_height)) {
+      return false;
+    }
   }
 
-  // Update dimensions
-  width_ = width;
-  height_ = height;
+  // Update physical and logical dimensions
+  width_ = phys_width;
+  height_ = phys_height;
+  logical_width_ = logical_width;
+  logical_height_ = logical_height;
 
-  // Update projection matrix (orthographic, origin top-left)
-  projection_ = glm::ortho(0.0f, static_cast<float>(width),
-                           static_cast<float>(height), 0.0f, -1.0f, 1.0f);
+  // Update projection matrix (orthographic in logical units, origin top-left)
+  projection_ = glm::ortho(0.0f, logical_width, logical_height, 0.0f, -1.0f,
+                           1.0f);
 
   // View matrix stays identity for 2D
   view_ = glm::mat4(1.0f);
