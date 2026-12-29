@@ -605,7 +605,6 @@ set(APPLICATION_SOURCES
     Application/MapLoadingNewMap.cpp
     Application/MapLoadingSidecars.cpp
     Application/MapLoadingClientData.cpp
-    Application/MapDefaultsResolver.cpp
     Application/ZoneSystemSetup.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
