@@ -97,14 +97,14 @@ void resolvePreviewTileItemsAndHooks(
 Rendering::ResolvedTileHooks resolvePreviewHangableHooks(
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
-    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks) {
+    const PreviewHangableHookOptions &hookOpts) {
   Rendering::ResolvedTileHooks hooks;
   if (!itemType.isHangable()) {
     return hooks;
   }
-  hooks.hook_south = itemType.visualHookSouth() || previewHookSouth;
-  hooks.hook_east = itemType.visualHookEast() || previewHookEast;
-  if (!replaceMapHooks && map) {
+  hooks.hook_south = itemType.visualHookSouth() || hookOpts.previewHookSouth;
+  hooks.hook_east = itemType.visualHookEast() || hookOpts.previewHookEast;
+  if (!hookOpts.replaceMapHooks && map) {
     if (const auto *mapTile = map->getTile(worldPos)) {
       auto acc = [&](const Domain::Item *ti) {
         if (!ti) {
@@ -134,8 +134,8 @@ void computePreviewItemPartRects(
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const glm::vec2 &originPx, float elevationWorldPx, float scale, float zoom,
     const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
-    const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks,
+    const Rendering::AnimationTicks *animTicks,
+    const PreviewItemPartOptions &partOpts,
     const Rendering::SpriteDimensionsResolver &dims,
     std::vector<Rendering::SpritePartRect> &outParts) {
   outParts.clear();
@@ -148,8 +148,12 @@ void computePreviewItemPartRects(
           : (itemType.isFluidContainer() ? Domain::LIQUID_NONE
                                          : static_cast<uint16_t>(item.subtype));
   const auto hooks = resolvePreviewHangableHooks(
-      itemType, worldPos, map, clientData, previewHookSouth, previewHookEast,
-      replaceMapHooks);
+      itemType, worldPos, map, clientData,
+      PreviewHangableHookOptions{
+          .previewHookSouth = partOpts.previewHookSouth,
+          .previewHookEast = partOpts.previewHookEast,
+          .replaceMapHooks = partOpts.replaceMapHooks,
+      });
 
   Rendering::ItemPartGeometryParams params{};
   params.tile_x = worldPos.x;
@@ -161,7 +165,7 @@ void computePreviewItemPartRects(
   params.hook_south = hooks.hook_south;
   params.hook_east = hooks.hook_east;
   params.anim_global_ms = animTicks ? animTicks->global_ms : 0;
-  params.show_animations = animateItems && animTicks != nullptr;
+  params.show_animations = partOpts.animateItems && animTicks != nullptr;
   params.zoom = zoom;
   params.origin_x = originPx.x;
   params.origin_y = originPx.y;

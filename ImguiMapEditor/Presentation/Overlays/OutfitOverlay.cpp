@@ -35,16 +35,12 @@ bool shouldReverseAddons(const IO::DatItemFragment &data, int dir) noexcept {
 void emitEdgeSnappedTextureQuad(ImDrawList *draw_list, const Texture &tex,
                                 float cell_se_x, float cell_se_y, float zoom,
                                 ImU32 tint) {
-  const float w = static_cast<float>(tex.getWidth()) * zoom;
-  const float h = static_cast<float>(tex.getHeight()) * zoom;
-  const float draw_x = std::floor(cell_se_x - w);
-  const float draw_y = std::floor(cell_se_y - h);
-  const float snapped_w = std::max(1.0f, std::floor(cell_se_x) - draw_x);
-  const float snapped_h = std::max(1.0f, std::floor(cell_se_y) - draw_y);
-  UI::addImageNearest(
-      draw_list, Core::TextureHandle::fromUint(tex.id()),
-      ImVec2(draw_x, draw_y), ImVec2(draw_x + snapped_w, draw_y + snapped_h),
-      ImVec2(0, 0), ImVec2(1, 1), tint);
+  const SnappedScreenRect rect = computeEdgeSnappedCellRect(
+      cell_se_x, cell_se_y, static_cast<float>(tex.getWidth()),
+      static_cast<float>(tex.getHeight()), zoom);
+  UI::addImageNearest(draw_list, Core::TextureHandle::fromUint(tex.id()),
+                      ImVec2(rect.x0, rect.y0), ImVec2(rect.x1, rect.y1),
+                      ImVec2(0, 0), ImVec2(1, 1), tint);
 }
 
 } // namespace

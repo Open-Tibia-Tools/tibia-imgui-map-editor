@@ -288,7 +288,6 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
       .anim_item_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
       .anim_creature_ms = ctx.animTicks ? ctx.animTicks->creature_ms : 0,
       .map_mutation_epoch = ctx.mapMutationEpoch,
-      .extract_cpu_segments = false,
   };
 
   const auto &res = AppLogic::ActiveStrokeSilhouetteBuilder::updateCached(
@@ -371,7 +370,6 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
       .anim_item_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
       .anim_creature_ms = ctx.animTicks ? ctx.animTicks->creature_ms : 0,
       .map_mutation_epoch = ctx.mapMutationEpoch,
-      .extract_cpu_segments = false,
   };
 
   const auto &res = AppLogic::WysiwygPreviewSilhouetteBuilder::updateCached(
@@ -496,8 +494,6 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       .clip_min_y = clip_min_y,
       .clip_max_x = clip_max_x,
       .clip_max_y = clip_max_y,
-      .extract_cpu_segments = false,
-      .build_hatch = false,
   };
 
   const auto &res = AppLogic::PreviewSilhouetteBuilder::updateCached(req, cache_);

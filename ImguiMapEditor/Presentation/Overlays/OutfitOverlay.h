@@ -9,6 +9,8 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Utils/SpriteUtils.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -40,6 +42,29 @@ struct MountedDrawOrigins {
   glm::vec2 mount_origin{0.0f};
   glm::vec2 rider_origin{0.0f};
 };
+
+struct SnappedScreenRect {
+  float x0 = 0.0f;
+  float y0 = 0.0f;
+  float x1 = 0.0f;
+  float y1 = 0.0f;
+};
+
+/**
+ * Snap a SE-anchored multi-cell sprite quad to integer pixel edges so adjacent
+ * sub-tiles share exact boundaries with zero seams under fractional zoom.
+ */
+[[nodiscard]] inline SnappedScreenRect
+computeEdgeSnappedCellRect(float cell_se_x, float cell_se_y, float tex_width,
+                           float tex_height, float zoom) noexcept {
+  const float w = tex_width * zoom;
+  const float h = tex_height * zoom;
+  const float draw_x = std::floor(cell_se_x - w);
+  const float draw_y = std::floor(cell_se_y - h);
+  const float snapped_w = std::max(1.0f, std::floor(cell_se_x) - draw_x);
+  const float snapped_h = std::max(1.0f, std::floor(cell_se_y) - draw_y);
+  return {draw_x, draw_y, draw_x + snapped_w, draw_y + snapped_h};
+}
 
 /**
  * Compute mount and rider screen origins matching CreatureRenderer / OTClient:

@@ -469,39 +469,33 @@ void testCreaturePreviewParityAndOcclusion(
                 emitted[3].seY == 68.0f,
             "Repeated single-sprite 2x2 lookItem must emit all 4 cells");
 
-    // Edge-snapped fractional zoom (1.3333x): verify adjacent cells from
-    // layoutPreviewMultiCellItem share exact integer boundaries with zero gap.
-    struct SnappedRect {
-      float x0 = 0.0f;
-      float y0 = 0.0f;
-      float x1 = 0.0f;
-      float y1 = 0.0f;
-    };
-    std::vector<SnappedRect> snapped;
-    constexpr float kFracZoom = 1.3333f;
-    pool.clear();
-    Presentation::layoutPreviewMultiCellItem(
-        repeated, sparseLayout, 100.0f, 100.0f, kFracZoom, scratch,
-        [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
-          pool.push_back(FakeTex{sid, 32, 32});
-          outW = 32;
-          outH = 32;
-          return &pool.back();
-        },
-        [&](const FakeTex *tex, float cellSeX, float cellSeY) {
-          const float w = static_cast<float>(tex->w) * kFracZoom;
-          const float h = static_cast<float>(tex->h) * kFracZoom;
-          const float drawX = std::floor(cellSeX - w);
-          const float drawY = std::floor(cellSeY - h);
-          const float snappedW = std::max(1.0f, std::floor(cellSeX) - drawX);
-          const float snappedH = std::max(1.0f, std::floor(cellSeY) - drawY);
-          snapped.push_back({drawX, drawY, drawX + snappedW, drawY + snappedH});
-        });
-    require(snapped.size() == 4u && snapped[1].x1 == snapped[0].x0 &&
-                snapped[2].y1 == snapped[0].y0 &&
-                snapped[3].x1 == snapped[2].x0 &&
-                snapped[3].y1 == snapped[1].y0,
-            "Edge-snapped fractional zoom cells must share exact integer edges");
+    // Edge-snapped fractional zoom: verify adjacent cells from production
+    // layoutPreviewMultiCellItem + computeEdgeSnappedCellRect share exact
+    // integer boundaries with zero gap.
+    for (const float fracZoom : {1.3333f, 0.75f}) {
+      std::vector<Rendering::SnappedScreenRect> snapped;
+      pool.clear();
+      Presentation::layoutPreviewMultiCellItem(
+          repeated, sparseLayout, 100.0f, 100.0f, fracZoom, scratch,
+          [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
+            pool.push_back(FakeTex{sid, 32, 32});
+            outW = 32;
+            outH = 32;
+            return &pool.back();
+          },
+          [&](const FakeTex *tex, float cellSeX, float cellSeY) {
+            snapped.push_back(Rendering::computeEdgeSnappedCellRect(
+                cellSeX, cellSeY, static_cast<float>(tex->w),
+                static_cast<float>(tex->h), fracZoom));
+          });
+      require(snapped.size() == 4u && snapped[0].x1 > snapped[0].x0 &&
+                  snapped[0].y1 > snapped[0].y0 &&
+                  snapped[1].x1 == snapped[0].x0 &&
+                  snapped[2].y1 == snapped[0].y0 &&
+                  snapped[3].x1 == snapped[2].x0 &&
+                  snapped[3].y1 == snapped[1].y0,
+              "Edge-snapped fractional zoom cells must share exact integer edges");
+    }
 
     // Positional lookItem map pattern parity (has_subtype = false).
     Domain::ItemDefinition patItem{};
