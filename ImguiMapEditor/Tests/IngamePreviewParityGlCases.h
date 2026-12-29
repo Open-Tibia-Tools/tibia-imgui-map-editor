@@ -8,14 +8,19 @@
 #include "Domain/ItemType.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Core/Framebuffer.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Passes/IngamePreviewTilePass.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/FloorVisibilityCalculator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -28,9 +33,12 @@
 namespace IngamePreviewParityGlCases {
 
 template <typename SyntheticSpriteSourceT, typename RequireFn,
-          typename ReadFboFn, typename SampleFn>
-void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
-                             SampleFn &&sampleTopDown) {
+          typename ReadTargetFn, typename SampleFn>
+void runParityPreviewGlTests(
+    TestSupport::GpuTestContext &ctx,
+    MapEditor::Rendering::GpuPipelineCache &pipelines,
+    MapEditor::Rendering::GpuStagingRing &staging, RequireFn &&require,
+    ReadTargetFn &&readTarget, SampleFn &&sampleTopDown) {
   using namespace MapEditor;
 
   auto src = std::make_shared<SyntheticSpriteSourceT>();
@@ -43,6 +51,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
   src->add(25, 110, 80, 50);   // brown (bottom common items #1..#7)
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "ParityGl: SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 20u, 21u, 22u, 23u, 24u, 25u}) {
     require(sm.preloadSprite(id) != nullptr, "ParityGl: preloadSprite failed");
@@ -63,7 +72,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
   splash_t.server_id = 102; splash_t.client_id = 102;
   splash_t.group = Domain::ItemGroup::Splash;
   splash_t.pattern_x = 4; splash_t.pattern_y = 2;
-  splash_t.sprite_ids = {20, 21, 20, 20, 20, 20, 20, 20}; // slot 0 red, slot 1 blue water
+  splash_t.sprite_ids = {20, 21, 20, 20, 20, 20, 20, 20};
 
   Domain::ItemType wall_no_hook{};
   wall_no_hook.server_id = 103; wall_no_hook.client_id = 103;
@@ -75,7 +84,7 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
   hang_t.server_id = 104; hang_t.client_id = 104;
   hang_t.flags = Domain::ItemFlag::IsHangable;
   hang_t.pattern_x = 3;
-  hang_t.sprite_ids = {23, 24, 24}; // px=0 yellow (unhooked), px=1/2 magenta (hooked)
+  hang_t.sprite_ids = {23, 24, 24};
 
   Domain::ItemType common_elev{};
   common_elev.server_id = 105; common_elev.client_id = 105;
@@ -108,9 +117,14 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
   cd.rebuildItemIndexes();
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "ParityGl: SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, &cd);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "ParityGl: SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, &cd);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
   Services::ViewSettings clean_vs =
       Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
@@ -138,17 +152,27 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     st.lighting_enabled = false;
     st.locked_pos = {100, 100, 7};
     const auto crop = preview.computeGeometry(st.viewport, 480, 352);
-    require(fbo.resize(crop.fbo_width_px, crop.fbo_height_px), "ParityGl: FBO resize failed");
-    fbo.bind();
-    preview.renderGamePreview(m, st, clean_vs, 480, 352, ticks, false);
-    fbo.unbind();
-    const auto rgba = readFbo(fbo);
-    return sampleTopDown(rgba, fbo.getWidth(), fbo.getHeight(),
+    require(target.resize(crop.fbo_width_px, crop.fbo_height_px),
+            "ParityGl: target resize failed");
+    staging.reset();
+    require(staging.mapBatch(true), "ParityGl: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    preview.renderGamePreview(frame, target, m, st, clean_vs, 480, 352, ticks,
+                              false);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    const auto rgba = readTarget(target);
+    return sampleTopDown(rgba, target.getWidth(), target.getHeight(),
                          (crop.virtual_center_x + (tx - 100)) * 32 + 16,
                          (crop.virtual_center_y + (ty - 100)) * 32 + 16);
   };
 
-  // 1. P0-15 (TFS skips deprecated) + DAT-only hangable hooks (no hook -> yellow, HookSouth -> magenta)
+  // 1. P0-15 (TFS skips deprecated) + DAT-only hangable hooks
   {
     auto map = buildMap(Domain::ServerFamily::Tfs);
     auto dep = std::make_unique<Domain::Item>(101);
@@ -209,17 +233,19 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
     Domain::GamePreviewState st;
     st.viewport = {15, 11};
     const auto crop = preview.computeGeometry(st.viewport, 480, 352);
-    require(fbo.resize(crop.fbo_width_px, crop.fbo_height_px), "ParityGl: FBO resize failed");
+    Rendering::GpuRenderTarget fifo_target(ctx.device().handle());
+    fifo_target.setClearColorHint(0.0f, 0.0f, 0.0f, 1.0f);
+    require(fifo_target.resize(crop.fbo_width_px, crop.fbo_height_px),
+            "ParityGl: fifo_target resize failed");
 
     pass.setRenderParityFlags(Domain::RenderParityFlags{});
     pass.beginFrame();
     const glm::mat4 mvp = glm::ortho(
         0.0f, static_cast<float>(crop.fbo_width_px),
         static_cast<float>(crop.fbo_height_px), 0.0f, -1.0f, 1.0f);
-    fbo.bind();
-    glViewport(0, 0, crop.fbo_width_px, crop.fbo_height_px);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
+
+    staging.reset();
+    require(staging.mapBatch(true), "ParityGl: mapBatch failed (FIFO)");
     batch.begin(mvp);
     Rendering::IngamePreviewTilePass::FloorPassParams fp{
         .z = 7, .cam_x = 100, .cam_y = 100, .cam_z = 7,
@@ -229,11 +255,26 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
         .max_gx = crop.draw_w_tiles - 1, .max_gy = crop.draw_h_tiles - 1,
     };
     pass.renderFloor(map, st, fp, ticks);
-    batch.end(sm.getAtlasManager());
-    fbo.unbind();
+    staging.unmapAll();
+
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "ParityGl: SDL_BeginGPUCopyPass failed");
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+
+    const SDL_GPUColorTargetInfo ct =
+        fifo_target.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "ParityGl: SDL_BeginGPURenderPass failed");
+    batch.record(cmd, rp, sm.getAtlasManager(), fifo_target.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+
     const auto p_fifo = sampleTopDown(
-        readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
-        crop.virtual_center_x * 32 + 16, crop.virtual_center_y * 32 + 16);
+        readTarget(fifo_target), fifo_target.getWidth(),
+        fifo_target.getHeight(), crop.virtual_center_x * 32 + 16,
+        crop.virtual_center_y * 32 + 16);
     require(p_fifo[0] == 30 && p_fifo[1] == 120 && p_fifo[2] == 240,
             "Standard FIFO must draw wall_blue on top of wall_red");
 
@@ -253,7 +294,10 @@ void runParityPreviewGlTests(RequireFn &&require, ReadFboFn &&readFbo,
             "Production Canary IngamePreview must draw equal-order walls FIFO (wall_blue on top)");
   }
 
-  std::cout << "[PASS] IngamePreview GL parity rules (deprecated, FIFO stacking, empty splash, DAT hooks)\n";
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
+  std::cout << "[PASS] IngamePreview SDL_GPU parity rules (deprecated, FIFO stacking, empty splash, DAT hooks)\n";
 }
 
 } // namespace IngamePreviewParityGlCases

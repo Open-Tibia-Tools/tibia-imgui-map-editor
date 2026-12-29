@@ -7,18 +7,22 @@
 #include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Core/Framebuffer.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/PreviewPathfinder.h"
 #include "Services/GamePreview/PreviewPlayerSimulator.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <glad/glad.h>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -28,57 +32,44 @@
 namespace IngamePreviewFadeCases {
 
 template <typename RequireFn>
-void runFramebufferResizeGuards(RequireFn &&require) {
-  MapEditor::Rendering::Framebuffer draw_fbo;
-  MapEditor::Rendering::Framebuffer read_fbo;
-  MapEditor::Rendering::Framebuffer target_fbo;
-  require(draw_fbo.resize(64, 64) && read_fbo.resize(64, 64),
-          "Guard helper FBO resize failed");
+void runGpuRenderTargetResizeGuards(TestSupport::GpuTestContext &ctx,
+                                    RequireFn &&require) {
+  MapEditor::Rendering::GpuRenderTarget target(ctx.device().handle());
 
-  // Bind distinct draw and read framebuffers, then resize a third FBO.
-  draw_fbo.bind();
-  GLint expected_draw = 0;
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &expected_draw);
-  read_fbo.bind();
-  GLint expected_read = 0;
-  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &expected_read);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(expected_draw));
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(expected_read));
-  require(expected_draw != 0 && expected_read != 0 &&
-              expected_draw != expected_read,
-          "Expected distinct draw/read FBO bindings");
+  require(!target.resize(0, 0), "0x0 resize must fail cleanly");
+  require(!target.resize(0, 64), "0x64 resize must fail cleanly");
+  require(!target.resize(64, 0), "64x0 resize must fail cleanly");
+  require(!target.resize(64, 64, 0.0f, 64.0f),
+          "0 logical width resize must fail cleanly");
+  require(!target.isValid(), "Target must remain invalid after failed resizes");
 
-  require(target_fbo.resize(96, 96), "Target FBO initial resize failed");
-  GLint got_draw = -1, got_read = -1;
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &got_draw);
-  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &got_read);
-  require(got_draw == expected_draw && got_read == expected_read,
-          "Framebuffer::resize must preserve distinct draw & read bindings");
+  require(target.resize(96, 96), "Target initial resize(96, 96) failed");
+  require(target.isValid() && target.getWidth() == 96 && target.getHeight() == 96,
+          "Target dimensions mismatch after 96x96 resize");
 
-  // Failed resize (0x0) must also preserve bindings.
-  require(!target_fbo.resize(0, 0), "0x0 resize must fail cleanly");
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &got_draw);
-  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &got_read);
-  require(got_draw == expected_draw && got_read == expected_read,
-          "Failed Framebuffer::resize must preserve draw & read bindings");
+  const glm::vec4 tl = target.getProjection() * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+  const glm::vec4 br = target.getProjection() * glm::vec4(96.0f, 96.0f, 0.0f, 1.0f);
+  require(std::abs(tl.x + 1.0f) < 1e-5f && std::abs(tl.y - 1.0f) < 1e-5f &&
+              std::abs(br.x - 1.0f) < 1e-5f && std::abs(br.y + 1.0f) < 1e-5f,
+          "GpuRenderTarget top-down ortho projection mismatch");
 
-  // Self-resize while bound must never rebind a deleted FBO name.
-  target_fbo.bind();
-  require(target_fbo.resize(128, 128), "Self-resize must succeed");
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &got_draw);
-  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &got_read);
-  require(got_draw == 0 && got_read == 0,
-          "Self-resize of bound FBO must unbind to 0 instead of deleted handle");
-  require(glGetError() == GL_NO_ERROR,
-          "GL error during Framebuffer::resize guard checks");
-  std::cout << "[PASS] Framebuffer::resize preserves draw/read FBO & handles self-resize\n";
+  require(target.resize(128, 128), "Target resize(128, 128) failed");
+  require(target.isValid() && target.getWidth() == 128 && target.getHeight() == 128,
+          "Target dimensions mismatch after 128x128 resize");
+
+  target.reset();
+  require(!target.isValid(), "Target must be invalid after reset()");
+  std::cout << "[PASS] GpuRenderTarget resize guards, ortho projection & reset\n";
 }
 
-template <typename SpriteSourceT, typename RequireFn, typename ReadFboFn,
+template <typename SpriteSourceT, typename RequireFn, typename ReadTargetFn,
           typename SampleTopDownFn, typename CountDiffsFn>
-void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
-                                     SampleTopDownFn &&sampleTopDown,
-                                     CountDiffsFn &&countDiffs) {
+void runFadeAlphaAndOverlayIsolation(
+    TestSupport::GpuTestContext &ctx,
+    MapEditor::Rendering::GpuPipelineCache &pipelines,
+    MapEditor::Rendering::GpuStagingRing &staging, RequireFn &&require,
+    ReadTargetFn &&readTarget, SampleTopDownFn &&sampleTopDown,
+    CountDiffsFn &&countDiffs) {
   using namespace MapEditor;
 
   auto src = std::make_shared<SpriteSourceT>();
@@ -88,6 +79,7 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
   src->add(23, 40, 200, 40, 128);   // semi-transparent green (a ~= 0.5)
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {20u, 21u, 22u, 23u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -122,8 +114,6 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
       fade_map.getOrCreateTile(x, y, 5)->emplaceGround(141, &warm_roof);
     }
   }
-  // Stacked semi-transparent sprites on (99, 98, 6) over gray floor 7 at (98, 97, 7),
-  // with no floor-5 roof above at (100, 99, 5).
   auto *semi_tile = fade_map.getOrCreateTile(99, 98, 6);
   auto sr = std::make_unique<Domain::Item>(142); sr->setType(&semi_red);
   auto sg = std::make_unique<Domain::Item>(143); sg->setType(&semi_green);
@@ -131,9 +121,14 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
   semi_tile->addItem(std::move(sg));
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, nullptr);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, nullptr);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
   Services::ViewSettings clean_vs;
 
@@ -144,15 +139,29 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
   fstate.locked_pos = {96, 96, 7};
 
   const auto c_fade = preview.computeGeometry(fstate.viewport, 480, 352);
-  require(fbo.resize(c_fade.fbo_width_px, c_fade.fbo_height_px), "Fade FBO resize failed");
+  require(target.resize(c_fade.fbo_width_px, c_fade.fbo_height_px),
+          "Fade target resize failed");
+
+  auto renderFrame = [&](int64_t now_ms) {
+    staging.reset();
+    require(staging.mapBatch(true), "Fade: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    preview.renderGamePreview(frame, target, fade_map, fstate, clean_vs, 480,
+                              352, ticks, false, now_ms);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+  };
 
   // 1. Overlay isolation: dirty SpriteBatch overlay_uniforms must NOT tint pixels
   //    AND must be restored afterward.
   batch.setOverlayUniforms(Rendering::RenderOverlayUniforms::clean());
-  fbo.bind();
-  preview.renderGamePreview(fade_map, fstate, clean_vs, 480, 352, ticks, false, 0);
-  fbo.unbind();
-  const auto px_clean_ov = readFbo(fbo);
+  renderFrame(0);
+  const auto px_clean_ov = readTarget(target);
 
   Rendering::RenderOverlayUniforms dirty_ov;
   dirty_ov.show_houses = true;
@@ -161,10 +170,8 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
   dirty_ov.show_towns = true;
   dirty_ov.current_house_id = 7;
   batch.setOverlayUniforms(dirty_ov);
-  fbo.bind();
-  preview.renderGamePreview(fade_map, fstate, clean_vs, 480, 352, ticks, false, 0);
-  fbo.unbind();
-  const auto px_dirty_ov = readFbo(fbo);
+  renderFrame(0);
+  const auto px_dirty_ov = readTarget(target);
   require(countDiffs(px_clean_ov, px_dirty_ov) == 0,
           "Dirty SpriteBatch overlay_uniforms leaked into IngamePreviewRenderer pixels");
   require(batch.getOverlayUniforms().show_houses &&
@@ -175,23 +182,15 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
 
   // 2. Multi-floor opaque fade at alpha = 0.50: strict lerp, zero additive brightening.
   fstate.locked_pos = {97, 97, 7};
-  fbo.bind();
-  preview.renderGamePreview(fade_map, fstate, clean_vs, 480, 352, ticks, false, 50);
-  fbo.unbind();
+  renderFrame(50);
 
-  fstate.locked_pos = {99, 99, 7}; // triggers first_vis 0 -> 7
-  fbo.bind();
-  preview.renderGamePreview(fade_map, fstate, clean_vs, 480, 352, ticks, false, 100);
-  fbo.unbind();
+  fstate.locked_pos = {99, 99, 7};
+  renderFrame(100);
 
-  fbo.bind();
-  preview.renderGamePreview(fade_map, fstate, clean_vs, 480, 352, ticks, false, 350);
-  fbo.unbind();
-  const auto px_mid = readFbo(fbo);
-  // Tile (102, 102, 7) covered by (103, 103, 6) AND (104, 104, 5):
-  //   base=(140,140,140) -> over z=6(0.5)=(170,120,100) -> over z=5(0.5)=(185,110,80)
+  renderFrame(350);
+  const auto px_mid = readTarget(target);
   const auto p_mid = sampleTopDown(
-      px_mid, fbo.getWidth(), fbo.getHeight(),
+      px_mid, target.getWidth(), target.getHeight(),
       (c_fade.virtual_center_x + 3) * 32 + 16,
       (c_fade.virtual_center_y + 3) * 32 + 16);
   require(std::abs(int(p_mid[0]) - 185) <= 4 &&
@@ -201,14 +200,9 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
               std::to_string(p_mid[0]) + "," + std::to_string(p_mid[1]) + "," +
               std::to_string(p_mid[2]) + ")");
 
-  // 3. Semi-transparent stacked sprites inside floor_fade_fbo_ (Porter-Duff over):
-  //    On (99, 98, 6) -> screen offset from cam(99,99) is (-1, -2):
-  //    In floor_fade_fbo_: red(200,40,40, a=0.502) then green(40,200,40, a=0.502):
-  //      premul rgb ~= (70.1, 110.4, 30.1), a ~= 0.752
-  //    Composite with uAlpha=0.5 over gray(140,140,140):
-  //      out = 0.5*premul + (1 - 0.5*0.752)*140 ~= (122.4, 142.6, 102.4)
+  // 3. Semi-transparent stacked sprites inside floor fade layer target (Porter-Duff over)
   const auto p_semi = sampleTopDown(
-      px_mid, fbo.getWidth(), fbo.getHeight(),
+      px_mid, target.getWidth(), target.getHeight(),
       (c_fade.virtual_center_x - 1) * 32 + 16,
       (c_fade.virtual_center_y - 2) * 32 + 16);
   require(std::abs(int(p_semi[0]) - 122) <= 6 &&
@@ -217,14 +211,20 @@ void runFadeAlphaAndOverlayIsolation(RequireFn &&require, ReadFboFn &&readFbo,
           "Semi-transparent premultiplied fade accumulation mismatch, got (" +
               std::to_string(p_semi[0]) + "," + std::to_string(p_semi[1]) + "," +
               std::to_string(p_semi[2]) + ")");
-  require(glGetError() == GL_NO_ERROR, "GL error in fade alpha/overlay tests");
-  std::cout << "[PASS] Multi-floor fade FBO alpha compositing, semi-transparent stacking & overlay isolation\n";
+
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
+  std::cout << "[PASS] Multi-floor fade target alpha compositing, semi-transparent stacking & overlay isolation\n";
 }
 
-template <typename SpriteSourceT, typename RequireFn, typename ReadFboFn,
+template <typename SpriteSourceT, typename RequireFn, typename ReadTargetFn,
           typename SampleTopDownFn>
-void runLitMultiFloorFadeParity(RequireFn &&require, ReadFboFn &&readFbo,
-                                SampleTopDownFn &&sampleTopDown) {
+void runLitMultiFloorFadeParity(
+    TestSupport::GpuTestContext &ctx,
+    MapEditor::Rendering::GpuPipelineCache &pipelines,
+    MapEditor::Rendering::GpuStagingRing &staging, RequireFn &&require,
+    ReadTargetFn &&readTarget, SampleTopDownFn &&sampleTopDown) {
   using namespace MapEditor;
 
   auto src = std::make_shared<SpriteSourceT>();
@@ -232,6 +232,7 @@ void runLitMultiFloorFadeParity(RequireFn &&require, ReadFboFn &&readFbo,
   src->add(13, 255, 180, 40, 255);  // torch
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
   require(sm.preloadSprite(10) != nullptr && sm.preloadSprite(13) != nullptr,
           "preloadSprite failed");
@@ -243,7 +244,6 @@ void runLitMultiFloorFadeParity(RequireFn &&require, ReadFboFn &&readFbo,
   torch_t.server_id = 103; torch_t.client_id = 103; torch_t.light_level = 8;
   torch_t.light_color = 215; torch_t.sprite_ids = {13};
 
-  // 3-floor lit building: floor 7 torch-lit interior, dark opaque roofs on z=6 and z=5.
   Domain::ChunkedMap lit_map;
   for (int y = 90; y <= 112; ++y) {
     for (int x = 90; x <= 112; ++x) {
@@ -261,9 +261,14 @@ void runLitMultiFloorFadeParity(RequireFn &&require, ReadFboFn &&readFbo,
   lit_map.getTile(102, 102, 7)->addItem(std::move(indoor_torch));
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, nullptr);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, nullptr);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
   Services::ViewSettings clean_vs;
 
@@ -276,66 +281,74 @@ void runLitMultiFloorFadeParity(RequireFn &&require, ReadFboFn &&readFbo,
   st.locked_pos = {96, 96, 7};
 
   const auto crop = preview.computeGeometry(st.viewport, 480, 352);
-  require(fbo.resize(crop.fbo_width_px, crop.fbo_height_px), "Lit fade FBO resize failed");
+  require(target.resize(crop.fbo_width_px, crop.fbo_height_px),
+          "Lit fade target resize failed");
 
   auto renderAndSample = [&](int64_t t_ms, int off_x, int off_y) {
-    fbo.bind();
-    preview.renderGamePreview(lit_map, st, clean_vs, 480, 352, ticks, false, t_ms);
-    fbo.unbind();
-    return sampleTopDown(readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+    staging.reset();
+    require(staging.mapBatch(true), "Lit fade: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    preview.renderGamePreview(frame, target, lit_map, st, clean_vs, 480, 352,
+                              ticks, false, t_ms);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    return sampleTopDown(readTarget(target), target.getWidth(),
+                         target.getHeight(),
                          (crop.virtual_center_x + off_x) * 32 + 16,
                          (crop.virtual_center_y + off_y) * 32 + 16);
   };
 
-  // Steady outside: dark roof over torch at (102,102,7) -> offset (+6,+6).
   const auto p_steady = renderAndSample(0, 6, 6);
-  require(p_steady[0] < 15, "Steady dark roof must block indoor torch, got r=" + std::to_string(p_steady[0]));
+  require(p_steady[0] < 15,
+          "Steady dark roof must block indoor torch, got r=" +
+              std::to_string(p_steady[0]));
 
-  // Walk smoothly into coverage: (96,96) -> (97,97) -> (99,99) triggers z=6 & z=5 fade-out.
   st.locked_pos = {97, 97, 7};
   (void)renderAndSample(50, 5, 5);
   st.locked_pos = {99, 99, 7};
   (void)renderAndSample(100, 3, 3);
 
-  // High-refresh-rate frame 1: t=104 (4/500ms -> alpha=0.992 >= 0.99!).
-  // Must stay dark (no [0.99, 1.0) threshold flash!).
   const auto p_240hz = renderAndSample(104, 3, 3);
   require(p_240hz[0] < 20,
           "240Hz frame-1 fade-out (alpha=0.992) must not flash bright, got r=" +
               std::to_string(p_240hz[0]));
 
-  // Mid-fade: t=350 (alpha=0.50 on both z=6 and z=5):
-  //   lit z=7 (~220) -> over dark z=6(0.5) (~110) -> over dark z=5(0.5) (~55).
   const auto p_mid = renderAndSample(350, 3, 3);
   require(p_mid[0] >= 35 && p_mid[0] <= 80,
           "3-floor lit fade-out mid (alpha=0.50) must be smoothly shaded ~55, got r=" +
               std::to_string(p_mid[0]));
 
-  // Completed fade-out: t=700 (alpha=0.0): fully lit interior.
   const auto p_inside = renderAndSample(700, 3, 3);
   require(p_inside[0] > 180,
-          "Completed fade-out must reveal lit interior, got r=" + std::to_string(p_inside[0]));
+          "Completed fade-out must reveal lit interior, got r=" +
+              std::to_string(p_inside[0]));
 
-  // Step back out: (99,99) -> (97,97) at t=800 -> fade-in (0.0 -> 1.0).
   st.locked_pos = {97, 97, 7};
   (void)renderAndSample(800, 5, 5);
 
-  // Fade-in start: t=810 (alpha=0.02): must stay bright (no instant black snap!).
   const auto p_fadein_start = renderAndSample(810, 5, 5);
   require(p_fadein_start[0] > 165,
           "Fade-in start (alpha=0.02) must not snap interior to black, got r=" +
               std::to_string(p_fadein_start[0]));
 
-  require(glGetError() == GL_NO_ERROR, "GL error in 3-floor lit fade tests");
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
   std::cout << "[PASS] 3-floor lit fade (240Hz alpha=0.992, mid-fade, fade-in) smooth without flash/snap\n";
 }
 
-// Verifies that toggling a wall lamp via PreviewPlayerSimulator immediately updates
-// GPU dynamic lighting in PreviewLightMap, and swimming renders the swim lookType sprite.
-template <typename SpriteSourceT, typename RequireFn, typename ReadFboFn,
+template <typename SpriteSourceT, typename RequireFn, typename ReadTargetFn,
           typename SampleTopDownFn>
-void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
-                                 SampleTopDownFn &&sampleTopDown) {
+void runLightToggleAndSwimmingGl(
+    TestSupport::GpuTestContext &ctx,
+    MapEditor::Rendering::GpuPipelineCache &pipelines,
+    MapEditor::Rendering::GpuStagingRing &staging, RequireFn &&require,
+    ReadTargetFn &&readTarget, SampleTopDownFn &&sampleTopDown) {
   using namespace MapEditor;
 
   auto src = std::make_shared<SpriteSourceT>();
@@ -347,6 +360,7 @@ void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
   src->add(15, 40, 230, 210);  // swimming outfit 267 (cyan)
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 11u, 12u, 13u, 14u, 15u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -399,9 +413,14 @@ void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
   map.getTile(100, 101, 7)->emplaceGround(4820, cd.getItemTypeByServerId(4820));
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, &cd);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, &cd);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
   const Services::ViewSettings clean_vs =
       Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
@@ -410,7 +429,7 @@ void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
   st.viewport = {15, 11};
   st.floor_fade = {0, 50};
   st.lighting_enabled = true;
-  st.server_light = {0, 215}; // pitch black night
+  st.server_light = {0, 215};
   st.client_ambient_percent = 0;
   st.locked_pos = {100, 100, 7};
   st.player.pos = {100, 100, 7};
@@ -419,38 +438,48 @@ void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
   st.player.light.preset = Domain::PlayerLightConfig::Preset::Off;
 
   const auto geom = preview.computeGeometry(st.viewport, 480, 352);
-  require(fbo.resize(geom.fbo_width_px, geom.fbo_height_px), "FBO resize failed");
+  require(target.resize(geom.fbo_width_px, geom.fbo_height_px),
+          "Target resize failed");
 
   auto sampleAt = [&](int dx_tile, int dy_tile, bool show_player) {
-    fbo.bind();
-    const auto crop = preview.renderGamePreview(map, st, clean_vs, 480, 352, ticks, show_player);
-    fbo.unbind();
-    return sampleTopDown(readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+    staging.reset();
+    require(staging.mapBatch(true), "Swim/light: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    const auto crop = preview.renderGamePreview(frame, target, map, st, clean_vs,
+                                                480, 352, ticks, show_player);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    return sampleTopDown(readTarget(target), target.getWidth(),
+                         target.getHeight(),
                          (crop.virtual_center_x + dx_tile) * 32 + 16,
                          (crop.virtual_center_y + dy_tile) * 32 + 16);
   };
 
-  // 1) Lamp OFF in pitch black -> adjacent ground (102,100) is dark.
   const auto p_dark = sampleAt(2, 0, false);
-  require(p_dark[0] < 20, "Dark room with unlit lamp must stay dark, got r=" + std::to_string(p_dark[0]));
+  require(p_dark[0] < 20, "Dark room with unlit lamp must stay dark, got r=" +
+                              std::to_string(p_dark[0]));
 
-  // 2) RMB toggles lamp ON -> dynamic PreviewLightMap illuminates (102,100)!
   require(Services::GamePreview::PreviewPlayerSimulator::executeRmbActionNow(
               st, {101, 100, 7}, map, &cd),
           "RMB lamp toggle ON failed");
   const auto p_lit = sampleAt(2, 0, false);
-  require(p_lit[0] > 120, "Lit wall lamp must brighten adjacent tile via PreviewLightMap, got r=" +
-                              std::to_string(p_lit[0]));
+  require(p_lit[0] > 120,
+          "Lit wall lamp must brighten adjacent tile via PreviewLightMap, got r=" +
+              std::to_string(p_lit[0]));
 
-  // 3) RMB toggles lamp OFF again -> back to pitch black!
   require(Services::GamePreview::PreviewPlayerSimulator::executeRmbActionNow(
               st, {101, 100, 7}, map, &cd),
           "RMB lamp toggle OFF failed");
   const auto p_dark_again = sampleAt(2, 0, false);
   require(p_dark_again[0] < 20,
-          "Extinguished wall lamp must darken room again, got r=" + std::to_string(p_dark_again[0]));
+          "Extinguished wall lamp must darken room again, got r=" +
+              std::to_string(p_dark_again[0]));
 
-  // 4) Step South into shallow water (100,101) -> GPU renders cyan swimming sprite (267)!
   st.lighting_enabled = false;
   const auto p_dry = sampleAt(0, 0, true);
   require(p_dry[0] > 180 && p_dry[1] < 60 && p_dry[2] > 180,
@@ -458,12 +487,15 @@ void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
   require(Services::GamePreview::PreviewPlayerSimulator::requestStep(
               st, Services::GamePreview::DIR_SOUTH, map, &cd, 1098),
           "Step into shallow water failed");
-  Services::GamePreview::PreviewPlayerSimulator::update(st, map, &cd, 1098, 2000);
+  Services::GamePreview::PreviewPlayerSimulator::update(st, map, &cd, 1098,
+                                                        2000);
   const auto p_swim = sampleAt(0, 0, true);
   require(p_swim[0] < 60 && p_swim[1] > 190 && p_swim[2] > 180,
           "Swimming player must render cyan swimming outfit (267)");
 
-  require(glGetError() == GL_NO_ERROR, "GL error in light toggle & swimming test");
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
   std::cout << "[PASS] GPU light toggle (PreviewLightMap) & swimming outfit rendering\n";
 }
 

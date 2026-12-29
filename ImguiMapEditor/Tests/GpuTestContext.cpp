@@ -1,5 +1,6 @@
 #include "Tests/GpuTestContext.h"
 
+#include "Rendering/Core/GpuHandles.h"
 #include <SDL3/SDL.h>
 #include <stdexcept>
 #include <string_view>
@@ -157,6 +158,34 @@ void GpuTestContext::assertNoValidationErrors() const {
     joined += "  " + msg + "\n";
   }
   throw std::runtime_error(joined);
+}
+
+SDL_GPUCommandBuffer *GpuTestContext::acquireCommandBuffer() const {
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device_.handle());
+  if (cmd == nullptr) {
+    throw std::runtime_error(
+        std::string("SDL_AcquireGPUCommandBuffer failed: ") + SDL_GetError());
+  }
+  return cmd;
+}
+
+void GpuTestContext::submitAndWait(SDL_GPUCommandBuffer *cmd) const {
+  if (cmd == nullptr) {
+    throw std::runtime_error("submitAndWait called with null command buffer");
+  }
+  SDL_GPUDevice *raw = device_.handle();
+  MapEditor::Rendering::GpuFence fence(
+      raw, SDL_SubmitGPUCommandBufferAndAcquireFence(cmd));
+  if (!fence) {
+    throw std::runtime_error(
+        std::string("SDL_SubmitGPUCommandBufferAndAcquireFence failed: ") +
+        SDL_GetError());
+  }
+  SDL_GPUFence *raw_fence = fence.get();
+  if (!SDL_WaitForGPUFences(raw, true, &raw_fence, 1u)) {
+    throw std::runtime_error(std::string("SDL_WaitForGPUFences failed: ") +
+                             SDL_GetError());
+  }
 }
 
 } // namespace TestSupport
