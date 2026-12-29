@@ -58,21 +58,21 @@ public:
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
 };
 
-void drainSprites(Services::SpriteManager &sm, Rendering::MapRenderer &renderer,
+void drainSprites(VisualProof::GpuOffscreenContext &gpu,
+                  Services::SpriteManager &sm, Rendering::MapRenderer &renderer,
                   const Domain::ChunkedMap &map, Rendering::RenderState &state,
                   const Rendering::AnimationTicks &ticks) {
   for (int iter = 0; iter < 500; ++iter) {
-    renderer.render(map, state, kCaptureWidth, kCaptureHeight, ticks);
-    glFinish();
+    gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
     const size_t uploaded = sm.processAsyncLoads();
     if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  renderer.render(map, state, kCaptureWidth, kCaptureHeight, ticks);
-  glFinish();
+  gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
 }
 
 std::vector<uint8_t> renderMapShot(
+    VisualProof::GpuOffscreenContext &gpu,
     Rendering::MapRenderer &renderer, const Domain::ChunkedMap &map,
     Rendering::RenderState &state, Services::ViewSettings &settings,
     Services::SpriteManager &sm, float cx, float cy, int floor, float zoom,
@@ -84,9 +84,8 @@ std::vector<uint8_t> renderMapShot(
   renderer.setZoom(zoom);
   renderer.setFloor(floor);
   renderer.setLODMode(Rendering::LODPolicy::isLodActive(zoom));
-  drainSprites(sm, renderer, map, state, ticks);
-  return VisualProof::readTextureTopDown(renderer.getTextureId(),
-                                         kCaptureWidth, kCaptureHeight);
+  drainSprites(gpu, sm, renderer, map, state, ticks);
+  return gpu.readTextureTopDown(renderer.getTexture(), kCaptureWidth, kCaptureHeight);
 }
 
 Domain::Position findDenseHotspotZ7(const Domain::ChunkedMap &map) {
@@ -154,7 +153,7 @@ void loadLegacyMaterialsAndXml(const fs::path &data_ver_dir,
 }
 
 void captureSilhouetteAndPreviewShot(
-    SDL_Window *win, SDL_GLContext gl_ctx, const fs::path &out_path,
+    VisualProof::GpuOffscreenContext &gpu, const fs::path &out_path,
     const fs::path &shader_dir, Domain::ChunkedMap &map,
     Services::ClientDataService &client_data,
     Services::SpriteManager &sprite_manager, Rendering::MapRenderer &renderer,
@@ -181,16 +180,21 @@ void captureSilhouetteAndPreviewShot(
   }
   Rendering::SelectionDataProviderAdapter sel_adapter(&sel);
   renderer.setSelectionProvider(&sel_adapter);
-  renderer.render(map, state, kCaptureWidth, kCaptureHeight, ticks);
-  glFinish();
+  gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
 
-  VisualProof::ScopedImGuiSdl imgui(win, gl_ctx);
+  VisualProof::ScopedImGuiSdl imgui(gpu.window(), gpu.device);
   imgui.applyDpiScale(1.0f);
-  VisualProof::OffscreenRgbaFbo fbo(kCaptureWidth, kCaptureHeight);
+  Rendering::GpuRenderTarget target(gpu.device.handle());
+  target.setClearColorHint(0.08f, 0.08f, 0.09f, 1.0f);
+  if (!target.resize(kCaptureWidth, kCaptureHeight)) {
+    throw std::runtime_error("Silhouette target resize failed");
+  }
+  Rendering::GpuFrameContext frame_ctx;
 
   Rendering::SilhouetteOverlayRenderer sil_pipeline;
-  sil_pipeline.setShaderDirectory(shader_dir);
-  (void)sil_pipeline.ensureInitialized();
+  if (!sil_pipeline.initialize(gpu.device, gpu.pipelines)) {
+    throw std::runtime_error("SilhouetteOverlayRenderer::initialize failed");
+  }
   Presentation::SilhouetteSubmissionQueue sil_queue;
 
   Presentation::CommittedSelectionOverlay committed_overlay;
@@ -198,6 +202,7 @@ void captureSilhouetteAndPreviewShot(
 
   Presentation::PreviewOverlay preview_overlay;
   preview_overlay.setShaderDirectory(shader_dir);
+  (void)preview_overlay.initializeGpu(gpu.device, gpu.pipelines, &gpu.staging);
   preview_overlay.setSilhouettePipeline(&sil_pipeline, &sil_queue);
 
   UI::MapViewCamera camera;
@@ -234,14 +239,13 @@ void captureSilhouetteAndPreviewShot(
   prev_tiles.push_back(std::move(pt_item));
 
   auto runPass = [&]() {
-    imgui.beginFrame();
+    imgui.beginFrame(gpu.device, gpu.staging, frame_ctx);
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    dl->AddImage(UI::toImTextureId(
-                     Core::TextureHandle::fromUint(renderer.getTextureId())),
+    dl->AddImage(UI::toImTextureId(renderer.getTextureHandle()),
                  ImVec2(0.0f, 0.0f),
                  ImVec2(static_cast<float>(kCaptureWidth), static_cast<float>(kCaptureHeight)),
-                 ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
-    sil_queue.beginFrame();
+                 ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+    sil_queue.beginFrame(&frame_ctx);
     committed_overlay.render(Presentation::CommittedSelectionRenderContext{
         .draw_list = dl,
         .camera = &camera,
@@ -274,8 +278,9 @@ void captureSilhouetteAndPreviewShot(
         .providerId = 1u,
         .highlightSettings = &hl,
         .viewSettings = &settings,
+        .gpuFrameContext = &frame_ctx,
     });
-    return imgui.endAndReadTopDown(fbo);
+    return imgui.endAndReadTopDown(gpu.device, gpu.staging, frame_ctx, target);
   };
 
   (void)runPass();
@@ -285,6 +290,9 @@ void captureSilhouetteAndPreviewShot(
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   VisualProof::saveTopDownPng(out_path, runPass(), kCaptureWidth, kCaptureHeight);
+  committed_overlay.clearCache();
+  preview_overlay.shutdownGpu();
+  sil_pipeline.shutdown();
   renderer.setSelectionProvider(nullptr);
   renderer.setClassicSelectionShade(true);
 }
@@ -303,7 +311,8 @@ struct LegacyMapSpec {
   const char *out_filename;
 };
 
-int captureLegacyMapShot(const fs::path &data_dir, const fs::path &bundled_root,
+int captureLegacyMapShot(VisualProof::GpuOffscreenContext &gpu,
+                         const fs::path &data_dir, const fs::path &bundled_root,
                          const fs::path &shader_dir, const LegacyMapSpec &spec,
                          const Rendering::AnimationTicks &ticks,
                          std::vector<uint8_t> &out_rgba) {
@@ -347,6 +356,7 @@ int captureLegacyMapShot(const fs::path &data_dir, const fs::path &bundled_root,
     (void)IO::HouseXmlReader::read(client_dir / spec.house_xml, map);
 
   Services::SpriteManager sm(cd.getSpriteSource(), false);
+  sm.setGpuDevice(&gpu.device);
   sm.initializeAsync(Config::Performance::SPRITE_LOADER_THREADS);
   (void)sm.getAtlasManager().getWhitePixel();
   (void)sm.getInvalidItemPlaceholder();
@@ -355,7 +365,7 @@ int captureLegacyMapShot(const fs::path &data_dir, const fs::path &bundled_root,
   Rendering::MapRenderer renderer(&cd, &sm);
   renderer.setShaderDirectory(shader_dir);
   renderer.setClientVersion(&cv);
-  if (!renderer.initialize()) {
+  if (!renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) {
     std::cerr << "Legacy MapRenderer::initialize failed for " << spec.otbm_name << "\n";
     return 1;
   }
@@ -370,9 +380,12 @@ int captureLegacyMapShot(const fs::path &data_dir, const fs::path &bundled_root,
   const Domain::Position hotspot = findDenseHotspotZ7(map);
   std::cout << spec.subdir << "/" << spec.otbm_name
             << " hotspot: (" << hotspot.x << "," << hotspot.y << ",7)\n";
-  out_rgba = renderMapShot(renderer, map, state, settings, sm,
+  out_rgba = renderMapShot(gpu, renderer, map, state, settings, sm,
                            static_cast<float>(hotspot.x), static_cast<float>(hotspot.y),
                            7, 1.0f, ticks);
+  state.releaseGpuResources();
+  renderer.releaseGpuResources();
+  sm.shutdownGpu();
   return 0;
 }
 
@@ -402,19 +415,24 @@ struct CapturedImageRecord {
 } // namespace
 
 int main(int argc, char **argv) {
+  try {
   std::cout << std::unitbuf;
   spdlog::set_level(spdlog::level::warn);
   std::srand(42u);
 
   fs::path data_dir = resolveDefaultRootDir();
   fs::path out_dir = fs::current_path() / "visual_proof_out";
-  std::string backend = "gl";
+  std::string backend = "sdl_gpu";
+  std::string driver_arg;
+  bool debug_gpu = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--data-dir" && i + 1 < argc) data_dir = Utils::toUtf8Path(argv[++i]);
     else if (arg == "--out-dir" && i + 1 < argc) out_dir = Utils::toUtf8Path(argv[++i]);
     else if (arg == "--backend" && i + 1 < argc) backend = argv[++i];
+    else if (arg == "--driver" && i + 1 < argc) driver_arg = argv[++i];
+    else if (arg == "--debug-gpu" && i + 1 < argc) debug_gpu = (std::stoi(argv[++i]) != 0);
   }
 
   std::error_code ec;
@@ -424,14 +442,15 @@ int main(int argc, char **argv) {
   }
   fs::create_directories(out_dir, ec);
 
-  VisualProof::GlOffscreenContext gl_ctx;
-  std::cout << "=== VisualProofCapture (" << backend << ") ===\n";
-  std::cout << "GL_VENDOR:   " << gl_ctx.gl_vendor << "\n";
-  std::cout << "GL_RENDERER: " << gl_ctx.gl_renderer << "\n";
-  std::cout << "DXGI Adapter:" << gl_ctx.dxgi_adapter << "\n";
-
   const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
   const fs::path bundled_root = VisualProof::findDataRoot();
+  VisualProof::GpuOffscreenContext gpu(
+      debug_gpu, VisualProof::normalizeGpuDriverArg(driver_arg), shader_dir);
+  std::cout << "=== VisualProofCapture (" << backend << ") ===\n";
+  std::cout << "GPU_DRIVER:   " << gpu.driver_name << "\n";
+  std::cout << "DXGI_ADAPTER: " << gpu.dxgi_adapter << "\n";
+  std::cout << "DEBUG_GPU:    " << (debug_gpu ? 1 : 0) << "\n";
+
   const Rendering::AnimationTicks fixed_ticks = Rendering::AnimationTicks::calculate(5000, 5000);
 
   std::vector<CapturedImageRecord> manifest_images;
@@ -480,6 +499,7 @@ int main(int argc, char **argv) {
       (void)IO::ZonesXmlReader::read(dir_1525 / "world-zones.xml", map);
 
     Services::SpriteManager sm(cd1525.getSpriteSource(), true);
+    sm.setGpuDevice(&gpu.device);
     sm.initializeAsync(Config::Performance::SPRITE_LOADER_THREADS);
     (void)sm.getAtlasManager().getWhitePixel();
     (void)sm.getInvalidItemPlaceholder();
@@ -488,35 +508,31 @@ int main(int argc, char **argv) {
     Rendering::MapRenderer renderer(&cd1525, &sm);
     renderer.setShaderDirectory(shader_dir);
     renderer.setClientVersion(&cv1525);
-    if (!renderer.initialize()) return 1;
+    if (!renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) return 1;
 
     Rendering::RenderState state(&cd1525, shader_dir);
     Services::ViewSettings settings;
-    settings.show_all_floors = true;
-    settings.show_shade = true;
-    settings.show_creatures = true;
-    settings.show_spawns = true;
-    settings.show_tooltips = false;
-    settings.map_lighting_enabled = false;
+    settings.show_all_floors = true; settings.show_shade = true;
+    settings.show_creatures = true; settings.show_spawns = true;
+    settings.show_tooltips = false; settings.map_lighting_enabled = false;
     settings.show_wall_outline = false;
-    settings.animate_items = true;
-    settings.animate_creatures = true;
+    settings.animate_items = true; settings.animate_creatures = true;
 
     ForceDynamicSelectionProvider force_dyn;
 
     renderer.setSelectionProvider(nullptr);
-    const auto img_01a = renderMapShot(renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 1.0f, fixed_ticks);
+    const auto img_01a = renderMapShot(gpu, renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 1.0f, fixed_ticks);
     saveAndRecord("01a_thais_cached.png", img_01a);
 
     renderer.setSelectionProvider(&force_dyn);
-    const auto img_01b = renderMapShot(renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 1.0f, fixed_ticks);
+    const auto img_01b = renderMapShot(gpu, renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 1.0f, fixed_ticks);
     saveAndRecord("01b_thais_dynamic.png", img_01b);
     renderer.setSelectionProvider(nullptr);
     diff_01ab = VisualProof::compareRgbaPixels(img_01a, img_01b).first;
     std::cout << "[PARITY 01a vs 01b] diff_pixels=" << diff_01ab << "\n";
 
     saveAndRecord("02_alai_flats_z5.png",
-                  renderMapShot(renderer, map, state, settings, sm, 32378.0f, 32256.0f, 5, 1.0f, fixed_ticks));
+                  renderMapShot(gpu, renderer, map, state, settings, sm, 32378.0f, 32256.0f, 5, 1.0f, fixed_ticks));
 
     settings.map_lighting_enabled = true;
     settings.map_server_light_intensity = 96;
@@ -524,48 +540,44 @@ int main(int argc, char **argv) {
     settings.map_client_ambient_percent = 0;
     if (state.light_manager) state.light_manager->invalidateAll();
     saveAndRecord("03a_kazordoon_light_z11.png",
-                  renderMapShot(renderer, map, state, settings, sm, 32649.0f, 31925.0f, 11, 1.0f, fixed_ticks));
+                  renderMapShot(gpu, renderer, map, state, settings, sm, 32649.0f, 31925.0f, 11, 1.0f, fixed_ticks));
 
     if (state.light_manager) state.light_manager->invalidateAll();
     saveAndRecord("03b_sewers_light_z8.png",
-                  renderMapShot(renderer, map, state, settings, sm, 32372.0f, 32182.0f, 8, 1.0f, fixed_ticks));
+                  renderMapShot(gpu, renderer, map, state, settings, sm, 32372.0f, 32182.0f, 8, 1.0f, fixed_ticks));
 
     settings.map_lighting_enabled = false;
     renderer.setSelectionProvider(nullptr);
-    const auto img_04a = renderMapShot(renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 0.10f, fixed_ticks);
+    const auto img_04a = renderMapShot(gpu, renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 0.10f, fixed_ticks);
     saveAndRecord("04a_thais_lod_cached.png", img_04a);
 
     renderer.setSelectionProvider(&force_dyn);
-    const auto img_04b = renderMapShot(renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 0.10f, fixed_ticks);
+    const auto img_04b = renderMapShot(gpu, renderer, map, state, settings, sm, 32369.0f, 32241.0f, 7, 0.10f, fixed_ticks);
     saveAndRecord("04b_thais_lod_dynamic.png", img_04b);
     renderer.setSelectionProvider(nullptr);
     diff_04ab = VisualProof::compareRgbaPixels(img_04a, img_04b).first;
     std::cout << "[PARITY 04a vs 04b] diff_pixels=" << diff_04ab << "\n";
 
     Services::ViewSettings ghost_vs = settings;
-    ghost_vs.show_wall_outline = true;
-    ghost_vs.show_all_floors = true;
-    ghost_vs.ghost_items = true;
-    ghost_vs.ghost_higher_floors = true;
-    ghost_vs.ghost_lower_floors = true;
-    ghost_vs.show_blocking = true;
-    ghost_vs.show_technical_items = true;
-    ghost_vs.show_special_tiles = true;
-    ghost_vs.show_spawns = true;
-    ghost_vs.show_waypoints = true;
+    ghost_vs.show_wall_outline = true; ghost_vs.show_all_floors = true;
+    ghost_vs.ghost_items = true; ghost_vs.ghost_higher_floors = true;
+    ghost_vs.ghost_lower_floors = true; ghost_vs.show_blocking = true;
+    ghost_vs.show_technical_items = true; ghost_vs.show_special_tiles = true;
+    ghost_vs.show_spawns = true; ghost_vs.show_waypoints = true;
     saveAndRecord("05_abdendriel_walls_ghost.png",
-                  renderMapShot(renderer, map, state, ghost_vs, sm, 32704.0f, 31594.0f, 7, 1.0f, fixed_ticks));
+                  renderMapShot(gpu, renderer, map, state, ghost_vs, sm, 32704.0f, 31594.0f, 7, 1.0f, fixed_ticks));
 
     captureSilhouetteAndPreviewShot(
-        gl_ctx.window(), gl_ctx.context(),
-        out_dir / "06_thais_silhouette_preview.png", shader_dir, map, cd1525,
+        gpu, out_dir / "06_thais_silhouette_preview.png", shader_dir, map, cd1525,
         sm, renderer, state, settings, {32369, 32241, 7}, fixed_ticks);
     manifest_images.push_back({"06_thais_silhouette_preview.png", kCaptureWidth, kCaptureHeight});
     std::cout << "[CAPTURED] 06_thais_silhouette_preview.png (" << kCaptureWidth << "x" << kCaptureHeight << ")\n";
 
     Rendering::ChunkedMapMinimapSource mm_src(&map, &cd1525);
     Rendering::MinimapRenderer mm_renderer;
-    mm_renderer.setShaderDirectory(shader_dir);
+    if (!mm_renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) {
+      throw std::runtime_error("MinimapRenderer::initialize failed");
+    }
     mm_renderer.setDataSource(&mm_src);
     mm_renderer.setFloor(7);
     mm_renderer.setShowAllFloors(true);
@@ -585,69 +597,88 @@ int main(int argc, char **argv) {
       throw std::runtime_error("Minimap captureCleanRgba 1:16 failed");
     }
     saveAndRecord("07b_minimap_1to16.png", mm_rgba);
-    mm_renderer.releaseGpuResources();
+    mm_renderer.shutdown();
 
     {
-      Rendering::IngamePreviewRenderer ingame(*renderer.getSpriteBatch(), sm, &cd1525);
+      Rendering::IngamePreviewRenderer ingame(
+          gpu.device, gpu.pipelines, gpu.staging, *renderer.getSpriteBatch(), sm, &cd1525);
       ingame.setClientVersion(&cv1525);
       const auto [p_open, p_roof] = findFloorFadePair(map, ingame, {32369, 32241, 7});
       Domain::GamePreviewState gp_state;
-      gp_state.viewport = {33, 19};
-      gp_state.floor_fade = {500, 50};
-      gp_state.lighting_enabled = true;
-      gp_state.server_light = {96, 215};
+      gp_state.viewport = {33, 19}; gp_state.floor_fade = {500, 50};
+      gp_state.lighting_enabled = true; gp_state.server_light = {96, 215};
       gp_state.client_ambient_percent = 0;
       Services::ViewSettings gp_vs = Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
       gp_vs.preview_lighting_enabled = true;
       gp_vs.preview_server_light_intensity = 96;
       gp_vs.preview_server_light_color = 215;
 
-      VisualProof::OffscreenRgbaFbo gp_fbo(kCaptureWidth, kCaptureHeight);
+      Rendering::GpuRenderTarget gp_target(gpu.device.handle());
+      gp_target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                                  Config::Rendering::VIEWPORT_CLEAR.g,
+                                  Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
+      if (!gp_target.resize(kCaptureWidth, kCaptureHeight)) throw std::runtime_error("IngamePreview target resize failed");
       auto renderGp = [&](Domain::Position pos, int64_t now_ms) {
         gp_state.locked_pos = pos;
-        gp_fbo.bindAndClear(0.0f, 0.0f, 0.0f, 1.0f);
-        (void)ingame.renderGamePreviewToViewport(
-            map, gp_state, gp_vs, kCaptureWidth, kCaptureHeight, fixed_ticks, false, now_ms);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glFinish();
+        gpu.staging.reset();
+        if (!gpu.staging.mapBatch(true)) throw std::runtime_error("IngamePreview mapBatch failed");
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device.handle());
+        if (!cmd) throw std::runtime_error("IngamePreview SDL_AcquireGPUCommandBuffer failed");
+        renderer.getSpriteBatch()->setCommandBuffer(cmd);
+        Rendering::GpuFrameContext fc; fc.beginFrame(gpu.device.handle(), cmd, &gpu.staging);
+        (void)ingame.renderGamePreviewToViewport(fc, gp_target, map, gp_state, gp_vs, kCaptureWidth, kCaptureHeight, fixed_ticks, false, now_ms);
+        fc.endFrame();
+        renderer.getSpriteBatch()->setCommandBuffer(nullptr);
+        gpu.staging.unmapAll();
+        gpu.submitAndWait(cmd);
       };
       for (const auto pos : {p_open, p_roof}) {
         renderGp(pos, 0);
-        for (int i = 0; i < 64; ++i) {
-          (void)sm.processAsyncLoads();
-          renderGp(pos, 0);
-          if (sm.getPendingLoadCount() == 0) break;
+        for (int i = 0; i < 64 && sm.getPendingLoadCount() > 0; ++i) {
+          (void)sm.processAsyncLoads(); renderGp(pos, 0);
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
       }
       ingame.resetFloorFade();
-      renderGp(p_open, 0);
-      renderGp(p_roof, 10);
-      renderGp(p_roof, 260);
-      saveAndRecord("07c_ingame_preview.png",
-                    VisualProof::flipBottomUpToTopDown(gp_fbo.readBottomUp(), kCaptureWidth, kCaptureHeight));
+      renderGp(p_open, 0); renderGp(p_roof, 10); renderGp(p_roof, 260);
+      saveAndRecord("07c_ingame_preview.png", gpu.readTextureTopDown(gp_target.texture(), kCaptureWidth, kCaptureHeight));
+      ingame.releaseGpuResources();
     }
 
     {
-      Rendering::TeleportPreviewRenderer tp_renderer(*renderer.getSpriteBatch(), sm, &cd1525);
+      Rendering::TeleportPreviewRenderer tp_renderer(
+          gpu.device, gpu.pipelines, gpu.staging, *renderer.getSpriteBatch(), sm, &cd1525);
       Services::ViewSettings tp_vs = settings;
-      tp_vs.map_lighting_enabled = false;
-      tp_vs.show_creatures = true;
-      auto tp_tex = tp_renderer.renderGamePreview(
-          1u, map, {32369, 32241, 7}, tp_vs, fixed_ticks, kCaptureWidth, kCaptureHeight);
+      tp_vs.map_lighting_enabled = false; tp_vs.show_creatures = true;
+      auto renderTp = [&]() {
+        gpu.staging.reset();
+        if (!gpu.staging.mapBatch(true)) throw std::runtime_error("TeleportPreview mapBatch failed");
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device.handle());
+        if (!cmd) throw std::runtime_error("TeleportPreview SDL_AcquireGPUCommandBuffer failed");
+        renderer.getSpriteBatch()->setCommandBuffer(cmd);
+        Rendering::GpuFrameContext fc; fc.beginFrame(gpu.device.handle(), cmd, &gpu.staging);
+        auto tex = tp_renderer.renderGamePreview(fc, 1u, map, {32369, 32241, 7}, tp_vs, fixed_ticks, kCaptureWidth, kCaptureHeight);
+        fc.endFrame();
+        renderer.getSpriteBatch()->setCommandBuffer(nullptr);
+        gpu.staging.unmapAll();
+        gpu.submitAndWait(cmd);
+        return tex;
+      };
+      auto tp_tex = renderTp();
       for (int i = 0; i < 64 && tp_renderer.hadMissingSpritesOnLastGameRender(); ++i) {
-        (void)sm.processAsyncLoads();
-        tp_renderer.invalidate();
-        tp_tex = tp_renderer.renderGamePreview(
-            1u, map, {32369, 32241, 7}, tp_vs, fixed_ticks, kCaptureWidth, kCaptureHeight);
+        (void)sm.processAsyncLoads(); tp_renderer.invalidate(); tp_tex = renderTp();
         if (sm.getPendingLoadCount() == 0) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       if (!tp_tex.isValid()) throw std::runtime_error("TeleportPreviewRenderer failed");
-      saveAndRecord("07d_teleport_preview.png",
-                    VisualProof::readTextureTopDown(tp_tex.texture.asUint32(), kCaptureWidth, kCaptureHeight));
+      auto *tp_gpu_tex = reinterpret_cast<SDL_GPUTexture *>(static_cast<uintptr_t>(tp_tex.texture.raw));
+      saveAndRecord("07d_teleport_preview.png", gpu.readTextureTopDown(tp_gpu_tex, kCaptureWidth, kCaptureHeight));
       tp_renderer.releaseGpuResources();
     }
+
+    state.releaseGpuResources();
+    renderer.releaseGpuResources();
+    sm.shutdownGpu();
   }
 
   // Group 8: Tibia1098/thais.otbm full ImGui UI at 1.0x / 1.5x / 2.0x DPI
@@ -657,8 +688,7 @@ int main(int argc, char **argv) {
       std::cerr << "Missing Tibia1098/thais.otbm in " << Utils::fromUtf8Path(dir_1098) << "\n";
       return 77;
     }
-    VisualProof::captureFullUiAtDpiScales(gl_ctx.window(), gl_ctx.context(),
-                                          dir_1098, out_dir, shader_dir);
+    VisualProof::captureFullUiAtDpiScales(gpu, dir_1098, out_dir, shader_dir);
     manifest_images.push_back({"08a_ui_100.png", kCaptureWidth, kCaptureHeight});
     manifest_images.push_back({"08b_ui_150.png", kCaptureWidth, kCaptureHeight});
     manifest_images.push_back({"08c_ui_200.png", kCaptureWidth, kCaptureHeight});
@@ -673,17 +703,15 @@ int main(int argc, char **argv) {
   };
   for (const auto &spec : legacy_specs) {
     std::vector<uint8_t> rgba;
-    const int rc = captureLegacyMapShot(data_dir, bundled_root, shader_dir, spec, fixed_ticks, rgba);
+    const int rc = captureLegacyMapShot(gpu, data_dir, bundled_root, shader_dir, spec, fixed_ticks, rgba);
     if (rc != 0) return rc;
     saveAndRecord(spec.out_filename, rgba);
   }
 
   nlohmann::json manifest;
   manifest["backend"] = backend;
-  manifest["adapter"] = gl_ctx.dxgi_adapter;
-  manifest["gl_vendor"] = gl_ctx.gl_vendor;
-  manifest["gl_renderer"] = gl_ctx.gl_renderer;
-  manifest["gl_version"] = gl_ctx.gl_version;
+  manifest["driver"] = gpu.driver_name;
+  manifest["adapter"] = gpu.dxgi_adapter;
   manifest["01a_01b_diff_pixels"] = diff_01ab;
   manifest["04a_04b_diff_pixels"] = diff_04ab;
   nlohmann::json j_imgs = nlohmann::json::array();
@@ -696,6 +724,10 @@ int main(int argc, char **argv) {
   m_out << manifest.dump(2) << "\n";
   m_out.flush();
 
+  if (debug_gpu) {
+    gpu.assertNoValidationErrors();
+  }
+
   if (diff_01ab != 0 || diff_04ab != 0) {
     std::cerr << "FAILED: cached vs dynamic parity diff non-zero (01=" << diff_01ab
               << ", 04=" << diff_04ab << ")\n";
@@ -704,4 +736,8 @@ int main(int argc, char **argv) {
 
   std::cout << "VisualProofCapture PASSED: 18/18 PNGs captured, 01a==01b (0 diff), 04a==04b (0 diff)\n";
   return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "VisualProofCapture FAILED: " << e.what() << "\n";
+    return 1;
+  }
 }
