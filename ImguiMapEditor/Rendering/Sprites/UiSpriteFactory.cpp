@@ -1,5 +1,6 @@
 #include "UiSpriteFactory.h"
 #include "Rendering/Core/GpuDevice.h"
+#include "UiOutfitSpriteCompositor.h"
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
 #include "Utils/PatternCalculator.h"
@@ -478,6 +479,63 @@ Rendering::Texture *UiSpriteFactory::getItemTexture(
   const SpriteFrame &composed =
       getItemFrame(type, subtype, frame, eff_mapping);
   return getOrUploadTexture(key, composed, frame > 0);
+}
+
+uint64_t UiSpriteFactory::makeOutfitKey(uint32_t outfit_id,
+                                        const Domain::Outfit &outfit, int dir,
+                                        int body_frame, int mount_frame,
+                                        bool body_walking, bool mount_walking,
+                                        uint32_t mount_id) noexcept {
+  return UiOutfitSpriteCompositor::makeKey(outfit_id, outfit, dir, body_frame,
+                                           mount_frame, body_walking,
+                                           mount_walking, mount_id);
+}
+
+SpriteFrame UiSpriteFactory::composeOutfitFrame(
+    IO::ISpriteSource *src, const IO::DatItemFragment *outfit_data,
+    const Domain::Outfit &outfit, int dir, int body_frame, bool body_walking,
+    const IO::DatItemFragment *mount_data, int mount_frame,
+    bool mount_walking) {
+  return UiOutfitSpriteCompositor::composeFrame(
+      src, outfit_data, outfit, dir, body_frame, body_walking, mount_data,
+      mount_frame, mount_walking);
+}
+
+Rendering::Texture *UiSpriteFactory::getOutfitTexture(
+    const IO::DatItemFragment *outfit_data, const Domain::Outfit &outfit,
+    int dir, int body_frame, bool body_walking,
+    const IO::DatItemFragment *mount_data, int mount_frame,
+    bool mount_walking) {
+  if (!sprite_source_) {
+    return nullptr;
+  }
+  const bool mount_only = UiOutfitSpriteCompositor::isMountOnlyRequest(
+      outfit_data, outfit, mount_data);
+  if (!mount_only && !outfit_data) {
+    return nullptr;
+  }
+  const uint32_t outfit_id = (!mount_only && outfit_data) ? outfit_data->id : 0u;
+  const uint32_t mount_id = mount_data ? mount_data->id : 0u;
+  const int key_body_frame = mount_only ? 0 : body_frame;
+  const bool key_body_walk = !mount_only && body_walking;
+  const uint64_t key =
+      makeOutfitKey(outfit_id, outfit, dir, key_body_frame, mount_frame,
+                    key_body_walk, mount_walking, mount_id);
+  if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
+    tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
+                          it->second.lru_it);
+    return it->second.texture.get();
+  }
+  const SpriteFrame *cached = frame_cache_.find(key);
+  const SpriteFrame &composed =
+      cached ? *cached
+             : frame_cache_.insert(
+                   key, composeOutfitFrame(sprite_source_.get(), outfit_data,
+                                           outfit, dir, body_frame,
+                                           body_walking, mount_data,
+                                           mount_frame, mount_walking));
+  return getOrUploadTexture(key, composed,
+                            key_body_frame > 0 || mount_frame > 0);
 }
 
 void UiSpriteFactory::ensureGeneration(uint64_t generation) {

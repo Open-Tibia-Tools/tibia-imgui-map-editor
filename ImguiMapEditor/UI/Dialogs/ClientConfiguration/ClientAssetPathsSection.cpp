@@ -1,25 +1,20 @@
-#include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
+#include "UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.h"
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
 #include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
-#include "UI/Utils/UIUtils.h"
-#include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
-#include <array>
-#include <filesystem>
-#include <format>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <string>
+#include <unordered_map>
+#include <utility>
 
 namespace MapEditor {
 namespace UI {
 
 namespace {
 
-using Services::ClientConfig::ClientConfigBoolField;
-using Services::ClientConfig::ClientConfigIntField;
 using Services::ClientConfig::ClientConfigTextField;
 
 void openFileAndApplyPath(Core::IFileDialogService* file_dialog_service,
@@ -127,7 +122,7 @@ void renderAssetPathRow(const AssetPathRowSpec& s,
 
 } // namespace
 
-void ClientPropertyEditor::renderFilesSection(
+void ClientAssetPathsSection::render(
     Services::ClientConfig::IClientConfigEditorModel& model,
     const Services::ClientConfig::ClientConfigDraft& draft) {
     const uint32_t target_client_index = draft.client.getIndex();
@@ -137,18 +132,23 @@ void ClientPropertyEditor::renderFilesSection(
     }
     if (!ImGui::CollapsingHeader("Files & Paths", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
+    ImGui::Indent(6.0f);
+    renderClientFolderRow(model, draft, target_client_index);
+    renderCoreAssetRows(model, draft, target_client_index);
+    renderItemsAndDataRows(model, draft, target_client_index);
+    ImGui::Unindent(6.0f);
+}
+
+void ClientAssetPathsSection::renderClientFolderRow(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft,
+    uint32_t target_client_index) {
     const auto& cv = draft.client;
     const auto& r = draft.readiness;
     const auto& form = model.formState();
     const auto& states = draft.property_states;
-    const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
-    const bool no_items_db = (cv.getDataSource() == Domain::ItemDataSource::DAT || is_proto);
-
-    ImGui::Indent(6.0f);
-
     auto noReset = []() {};
 
-    // 1. Client Folder
     syncScratch(scratch_.client_path, form.client_path);
     renderAssetPathRow(
         AssetPathRowSpec{
@@ -191,8 +191,20 @@ void ClientPropertyEditor::renderFilesSection(
                            ICON_FA_WAND_MAGIC_SPARKLES
                            " Browse a Client Folder to auto-detect version, files, and flags.");
     }
+}
 
-    // 2. Metadata File
+void ClientAssetPathsSection::renderCoreAssetRows(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft,
+    uint32_t target_client_index) {
+    const auto& cv = draft.client;
+    const auto& r = draft.readiness;
+    const auto& form = model.formState();
+    const auto& states = draft.property_states;
+    const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
+    auto noReset = []() {};
+
+    // Metadata File
     syncScratch(scratch_.metadata_file, form.metadata_file);
     renderAssetPathRow(
         AssetPathRowSpec{
@@ -205,10 +217,14 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::MetadataFile, scratch_.metadata_file, false); },
         [&]() { model.setTextField(ClientConfigTextField::MetadataFile, scratch_.metadata_file, true); },
-        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::MetadataFile, "Metadata / Catalog", "dat;json"); },
+        [&]() {
+            openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model,
+                                 target_client_index, ClientConfigTextField::MetadataFile,
+                                 "Metadata / Catalog", "dat;json");
+        },
         noReset);
 
-    // 3. Sprites File
+    // Sprites File
     syncScratch(scratch_.sprites_file, form.sprites_file);
     renderAssetPathRow(
         AssetPathRowSpec{
@@ -221,10 +237,27 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::SpritesFile, scratch_.sprites_file, false); },
         [&]() { model.setTextField(ClientConfigTextField::SpritesFile, scratch_.sprites_file, true); },
-        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::SpritesFile, "Sprites / Catalog", "spr;json"); },
+        [&]() {
+            openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model,
+                                 target_client_index, ClientConfigTextField::SpritesFile,
+                                 "Sprites / Catalog", "spr;json");
+        },
         noReset);
+}
 
-    // 4. Items Database (OTB / SRV) - NEVER clears Client Folder
+void ClientAssetPathsSection::renderItemsAndDataRows(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft,
+    uint32_t target_client_index) {
+    const auto& cv = draft.client;
+    const auto& r = draft.readiness;
+    const auto& form = model.formState();
+    const auto& states = draft.property_states;
+    const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
+    const bool no_items_db = (cv.getDataSource() == Domain::ItemDataSource::DAT || is_proto);
+    auto noReset = []() {};
+
+    // Items Database (OTB / SRV) - NEVER clears Client Folder
     const bool items_db_override = (r.items_db_origin == Services::AssetSourceOrigin::UserOverride);
     syncScratch(scratch_.items_db, form.items_db);
     renderAssetPathRow(
@@ -239,10 +272,14 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, scratch_.items_db, false); },
         [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, scratch_.items_db, true); },
-        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::ItemsDbPath, "Items Database (OTB / SRV)", "otb;srv"); },
+        [&]() {
+            openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model,
+                                 target_client_index, ClientConfigTextField::ItemsDbPath,
+                                 "Items Database (OTB / SRV)", "otb;srv");
+        },
         [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, "", true); });
 
-    // 5. Items XML - Bundled from Data Directory unless explicitly overridden by user
+    // Items XML - Bundled from Data Directory unless explicitly overridden by user
     const bool items_xml_override = (r.items_xml_origin == Services::AssetSourceOrigin::UserOverride);
     syncScratch(scratch_.items_xml, form.items_xml);
     renderAssetPathRow(
@@ -256,10 +293,14 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, scratch_.items_xml, false); },
         [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, scratch_.items_xml, true); },
-        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::ItemsXmlPath, "Items XML", "xml"); },
+        [&]() {
+            openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model,
+                                 target_client_index, ClientConfigTextField::ItemsXmlPath,
+                                 "Items XML", "xml");
+        },
         [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, "", true); });
 
-    // 6. Data Directory
+    // Data Directory
     syncScratch(scratch_.data_dir, form.data_dir);
     renderAssetPathRow(
         AssetPathRowSpec{
@@ -291,206 +332,6 @@ void ClientPropertyEditor::renderFilesSection(
                 });
         },
         noReset);
-
-    ImGui::Unindent(6.0f);
-}
-
-void ClientPropertyEditor::renderCompatibilitySection(
-    Services::ClientConfig::IClientConfigEditorModel& model,
-    const Services::ClientConfig::ClientConfigDraft& draft) {
-    const auto& cv = draft.client;
-    const auto& form = model.formState();
-    const auto st = model.status();
-    const bool has_valid_template = (model.findMatchingTemplate(cv) != nullptr);
-    const bool sig_issue = (!st.dat_sig_valid || !st.spr_sig_valid);
-    const bool default_open = (!has_valid_template || cv.getVersion() == 0u || sig_issue);
-
-    ImGui::SetNextItemOpen(default_open, ImGuiCond_Once);
-    if (!ImGui::CollapsingHeader("Compatibility & Signatures")) return;
-
-    const auto& states = draft.property_states;
-    const float label_w = labelColumnWidth();
-
-    ImGui::Indent(6.0f);
-
-    // OTB ID & OTB Major via plain InputInt (no +/- step buttons)
-    const float int_w = std::max(64.0f, ImGui::GetFontSize() * 4.5f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("OTB ID:");
-    ImGui::SameLine(label_w);
-    ImGui::SetNextItemWidth(int_w);
-    {
-        ScopedPropertyColor sc("otbId", &states);
-        int otb_id = form.otb_id;
-        if (ImGui::InputInt("##otb_id", &otb_id, 0, 0)) {
-            model.setIntField(ClientConfigIntField::OtbVersion, otb_id);
-        }
-    }
-    Utils::SetTooltipOnHover("OTB minor/client ID (e.g. 20 for 8.60, 57 for 10.98)");
-
-    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Major:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(int_w);
-    {
-        ScopedPropertyColor sc("otbMajor", &states);
-        int otb_major = form.otb_major;
-        if (ImGui::InputInt("##otb_major", &otb_major, 0, 0)) {
-            model.setIntField(ClientConfigIntField::OtbMajor, otb_major);
-        }
-    }
-    Utils::SetTooltipOnHover("OTB major items format version (typically 3)");
-
-    // Supported OTBM 1..5 checkboxes
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("OTBM Versions:");
-    ImGui::SameLine(label_w);
-    for (size_t i = 0; i < form.otbm_flags.size(); ++i) {
-        if (i > 0) ImGui::SameLine();
-        ImGui::PushID(static_cast<int>(i));
-        const std::string cb_label = std::format("OTBM {}", i + 1);
-        bool otbm_flag = form.otbm_flags[i];
-        if (ImGui::Checkbox(cb_label.c_str(), &otbm_flag)) {
-            model.setOtbmFlag(i, otbm_flag);
-        }
-        ImGui::PopID();
-    }
-
-    // DAT & SPR Signatures (hex with validation)
-    const float sig_w = std::max(120.0f, ImGui::GetFontSize() * 8.5f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("DAT Signature:");
-    ImGui::SameLine(label_w);
-    ImGui::SetNextItemWidth(sig_w);
-    const bool dat_sig_invalid = !st.dat_sig_valid;
-    if (dat_sig_invalid) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg,
-                              SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
-    }
-    {
-        ScopedPropertyColor sc("datSignature", dat_sig_invalid ? nullptr : &states);
-        syncScratch(scratch_.dat_signature, form.dat_signature);
-        if (ImGui::InputText("##dat_sig", &scratch_.dat_signature,
-                             ImGuiInputTextFlags_CharsHexadecimal |
-                                 ImGuiInputTextFlags_CharsUppercase)) {
-            model.setTextField(ClientConfigTextField::DatSignature, scratch_.dat_signature, true);
-        }
-    }
-    if (dat_sig_invalid) {
-        ImGui::PopStyleColor(1);
-    }
-    if (!model.status().dat_sig_valid) {
-        ImGui::SameLine();
-        ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
-    }
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("SPR Signature:");
-    ImGui::SameLine(label_w);
-    ImGui::SetNextItemWidth(sig_w);
-    const bool spr_sig_invalid = !st.spr_sig_valid;
-    if (spr_sig_invalid) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg,
-                              SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
-    }
-    {
-        ScopedPropertyColor sc("sprSignature", spr_sig_invalid ? nullptr : &states);
-        syncScratch(scratch_.spr_signature, form.spr_signature);
-        if (ImGui::InputText("##spr_sig", &scratch_.spr_signature,
-                             ImGuiInputTextFlags_CharsHexadecimal |
-                                 ImGuiInputTextFlags_CharsUppercase)) {
-            model.setTextField(ClientConfigTextField::SprSignature, scratch_.spr_signature, true);
-        }
-    }
-    if (spr_sig_invalid) {
-        ImGui::PopStyleColor(1);
-    }
-    if (!model.status().spr_sig_valid) {
-        ImGui::SameLine();
-        ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
-    }
-
-    ImGui::Unindent(6.0f);
-}
-
-void ClientPropertyEditor::renderFeaturesSection(
-    Services::ClientConfig::IClientConfigEditorModel& model,
-    const Services::ClientConfig::ClientConfigDraft& draft) {
-    if (!ImGui::CollapsingHeader("Features", ImGuiTreeNodeFlags_DefaultOpen)) return;
-
-    const auto& form = model.formState();
-    const auto& states = draft.property_states;
-
-    ImGui::Indent(6.0f);
-
-    if (ImGui::BeginTable("##features_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        {
-            ScopedPropertyColor sc("transparency", &states);
-            bool transparent = form.transparent;
-            if (ImGui::Checkbox("Transparency", &transparent)) {
-                model.setBoolField(ClientConfigBoolField::Transparent, transparent);
-            }
-        }
-        Utils::SetTooltipOnHover("Enable 32-bit RGBA alpha transparency in SPR files");
-
-        ImGui::TableSetColumnIndex(1);
-        {
-            ScopedPropertyColor sc("extended", &states);
-            bool extended = form.extended;
-            if (ImGui::Checkbox("Extended (U32 Sprites)", &extended)) {
-                model.setBoolField(ClientConfigBoolField::Extended, extended);
-            }
-        }
-        Utils::SetTooltipOnHover("Use 32-bit sprite IDs (required for > 65,535 sprites)");
-
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        {
-            ScopedPropertyColor sc("frameDurations", &states);
-            bool frame_durations = form.frame_durations;
-            if (ImGui::Checkbox("Frame Durations", &frame_durations)) {
-                model.setBoolField(ClientConfigBoolField::FrameDurations, frame_durations);
-            }
-        }
-        Utils::SetTooltipOnHover("DAT stores per-frame animation durations (10.50+)");
-
-        ImGui::TableSetColumnIndex(1);
-        {
-            ScopedPropertyColor sc("frameGroups", &states);
-            bool frame_groups = form.frame_groups;
-            if (ImGui::Checkbox("Frame Groups", &frame_groups)) {
-                model.setBoolField(ClientConfigBoolField::FrameGroups, frame_groups);
-            }
-        }
-        Utils::SetTooltipOnHover("DAT stores separate idle/walking outfit frame groups (10.57+)");
-
-        ImGui::EndTable();
-    }
-
-    ImGui::Unindent(6.0f);
-}
-
-void ClientPropertyEditor::renderDefaultClientSection(
-    Services::ClientConfig::IClientConfigEditorModel& model,
-    const Services::ClientConfig::ClientConfigDraft& draft) {
-    if (!ImGui::CollapsingHeader("Default Client", ImGuiTreeNodeFlags_DefaultOpen)) return;
-
-    const auto& form = model.formState();
-    const auto& states = draft.property_states;
-
-    ImGui::Indent(6.0f);
-    {
-        ScopedPropertyColor sc("default", &states);
-        bool is_default = form.is_default;
-        if (ImGui::Checkbox("Set as Default Client", &is_default)) {
-            model.setBoolField(ClientConfigBoolField::IsDefault, is_default);
-        }
-    }
-    Utils::SetTooltipOnHover("Automatically pre-select this client on startup and when creating new maps");
-    ImGui::Unindent(6.0f);
 }
 
 } // namespace UI

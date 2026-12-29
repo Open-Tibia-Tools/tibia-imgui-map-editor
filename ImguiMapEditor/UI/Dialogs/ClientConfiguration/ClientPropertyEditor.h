@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Core/IFileDialogService.h"
-#include <cstdint>
+#include "UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.h"
 #include <string>
 
 namespace MapEditor {
@@ -20,10 +20,10 @@ class ClientPropertyEditor {
 public:
     void requestFocusInspector() { focus_inspector_once_ = true; }
     void setFileDialogService(Core::IFileDialogService* service) noexcept {
-        file_dialog_service_ = service;
+        asset_paths_section_.setFileDialogService(service);
     }
     void cancelPendingFileDialogs() noexcept {
-        file_dialog_owner_.cancelPending();
+        asset_paths_section_.cancelPendingFileDialogs();
     }
     void render(Services::ClientConfig::IClientConfigEditorModel& model,
                 PropertyEditorRequests& requests);
@@ -32,12 +32,6 @@ private:
     struct TextScratchBuffers {
         std::string name;
         std::string description;
-        std::string client_path;
-        std::string metadata_file;
-        std::string sprites_file;
-        std::string items_db;
-        std::string items_xml;
-        std::string data_dir;
         std::string dat_signature;
         std::string spr_signature;
     };
@@ -49,8 +43,6 @@ private:
     void renderVersionAndDatFormatRow(Services::ClientConfig::IClientConfigEditorModel& model,
                                       const Services::ClientConfig::ClientConfigDraft& draft,
                                       PropertyEditorRequests& requests);
-    void renderFilesSection(Services::ClientConfig::IClientConfigEditorModel& model,
-                            const Services::ClientConfig::ClientConfigDraft& draft);
     void renderCompatibilitySection(Services::ClientConfig::IClientConfigEditorModel& model,
                                     const Services::ClientConfig::ClientConfigDraft& draft);
     void renderFeaturesSection(Services::ClientConfig::IClientConfigEditorModel& model,
@@ -60,9 +52,7 @@ private:
 
     bool focus_inspector_once_ = false;
     TextScratchBuffers scratch_;
-    Core::IFileDialogService* file_dialog_service_ = nullptr;
-    Core::ScopedFileDialogOwner file_dialog_owner_;
-    uint32_t last_selected_client_index_ = 0;
+    ClientAssetPathsSection asset_paths_section_;
 };
 
 } // namespace UI

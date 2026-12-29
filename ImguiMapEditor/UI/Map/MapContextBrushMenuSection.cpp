@@ -1,4 +1,4 @@
-#include "UI/Map/MapContextMenu.h"
+#include "UI/Map/MapContextBrushMenuSection.h"
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
@@ -6,14 +6,12 @@
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
-#include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/EntityBrushResolver.h"
-#include "Services/Properties/TileActionService.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
 #include "UI/Map/MapContextMenuHelpers.h"
@@ -27,6 +25,7 @@
 #include <imgui.h>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace MapEditor::UI {
 
@@ -35,27 +34,31 @@ namespace {
 struct BrushOptionSpec {
   const char *label;
   const char *icon;
-  BrushPickMode mode;
+  Brushes::BrushPickMode mode;
 };
 
-constexpr std::array<BrushOptionSpec, MapContextMenu::kBrushOptionCount>
+constexpr std::array<BrushOptionSpec,
+                     MapContextBrushMenuSection::kBrushOptionCount>
     kBrushOptions{{
-        {"Select Creature", ICON_FA_DRAGON, BrushPickMode::Creature},
-        {"Select Spawn", ICON_FA_FIRE, BrushPickMode::Spawn},
-        {"Select RAW", ICON_FA_CUBE, BrushPickMode::Raw},
-        {"Select Wallbrush", ICON_FA_DUNGEON, BrushPickMode::Wall},
+        {"Select Creature", ICON_FA_DRAGON, Brushes::BrushPickMode::Creature},
+        {"Select Spawn", ICON_FA_FIRE, Brushes::BrushPickMode::Spawn},
+        {"Select RAW", ICON_FA_CUBE, Brushes::BrushPickMode::Raw},
+        {"Select Wallbrush", ICON_FA_DUNGEON, Brushes::BrushPickMode::Wall},
         {"Select Wall Decoration", ICON_FA_PAINT_ROLLER,
-         BrushPickMode::WallDecoration},
-        {"Select Carpetbrush", ICON_FA_RUG, BrushPickMode::Carpet},
-        {"Select Borderbrush", ICON_FA_BORDER_ALL, BrushPickMode::Border},
-        {"Select Tablebrush", ICON_FA_TABLE, BrushPickMode::Table},
-        {"Select Doodadbrush", ICON_FA_TREE, BrushPickMode::Doodad},
-        {"Select Doorbrush", ICON_FA_DOOR_CLOSED, BrushPickMode::Door},
-        {"Select Groundbrush", ICON_FA_LAYER_GROUP, BrushPickMode::Ground},
-        {"Select Collection", ICON_FA_BOXES_STACKED, BrushPickMode::Collection},
-        {"Select House", ICON_FA_HOUSE, BrushPickMode::House},
+         Brushes::BrushPickMode::WallDecoration},
+        {"Select Carpetbrush", ICON_FA_RUG, Brushes::BrushPickMode::Carpet},
+        {"Select Borderbrush", ICON_FA_BORDER_ALL,
+         Brushes::BrushPickMode::Border},
+        {"Select Tablebrush", ICON_FA_TABLE, Brushes::BrushPickMode::Table},
+        {"Select Doodadbrush", ICON_FA_TREE, Brushes::BrushPickMode::Doodad},
+        {"Select Doorbrush", ICON_FA_DOOR_CLOSED, Brushes::BrushPickMode::Door},
+        {"Select Groundbrush", ICON_FA_LAYER_GROUP,
+         Brushes::BrushPickMode::Ground},
+        {"Select Collection", ICON_FA_BOXES_STACKED,
+         Brushes::BrushPickMode::Collection},
+        {"Select House", ICON_FA_HOUSE, Brushes::BrushPickMode::House},
         {"Select House Exit", ICON_FA_RIGHT_FROM_BRACKET,
-         BrushPickMode::HouseExit},
+         Brushes::BrushPickMode::HouseExit},
     }};
 
 [[nodiscard]] Utils::MenuVisualIcon
@@ -95,16 +98,17 @@ makeTextureIcon(const Rendering::Texture *texture,
   return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
 }
 
-[[nodiscard]] MapContextMenu::BrushCandidateGroup
+[[nodiscard]] MapContextBrushMenuSection::BrushCandidateGroup
 resolveCandidateGroup(const Brushes::BrushController &brush_controller,
                       const Domain::Tile &tile,
                       const Services::ClientDataService *client_data,
-                      const Domain::Item *preferred_item, BrushPickMode mode) {
+                      const Domain::Item *preferred_item,
+                      Brushes::BrushPickMode mode) {
   const auto *registry = brush_controller.getBrushRegistry();
   auto resolved =
       Services::Properties::EntityBrushResolver::resolveTileBrushesForMode(
           tile, mode, preferred_item, registry, &brush_controller);
-  MapContextMenu::BrushCandidateGroup out;
+  MapContextBrushMenuSection::BrushCandidateGroup out;
   out.primaryIndex = resolved.primary_index;
   out.candidates.reserve(resolved.candidates.size());
   for (auto &sel : resolved.candidates) {
@@ -125,7 +129,7 @@ resolveCandidateGroup(const Brushes::BrushController &brush_controller,
     } else {
       display_name = sel.displayName;
     }
-    out.candidates.push_back(MapContextMenu::BrushCandidate{
+    out.candidates.push_back(MapContextBrushMenuSection::BrushCandidate{
         .selection = std::move(sel), .name = std::move(display_name)});
   }
   return out;
@@ -133,19 +137,33 @@ resolveCandidateGroup(const Brushes::BrushController &brush_controller,
 
 } // namespace
 
-Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
-    const BrushCandidate &candidate, BrushPickMode mode,
+void MapContextBrushMenuSection::invalidateCache() noexcept {
+  for (auto &group : cached_candidates_) {
+    group.clear();
+  }
+  candidates_cache_valid_ = false;
+  candidates_cache_map_ = nullptr;
+  candidates_cache_tile_ = nullptr;
+  candidates_cache_item_ = nullptr;
+  candidates_cache_sel_type_ = 0;
+  candidates_cache_map_rev_ = 0;
+  candidates_cache_map_epoch_ = 0;
+  candidates_cache_brush_epoch_ = 0;
+}
+
+Utils::MenuVisualIcon MapContextBrushMenuSection::resolveCandidateIcon(
+    const BrushCandidate &candidate, Brushes::BrushPickMode mode,
     const char *fallback_glyph, const BrushVisualIconContext &ctx) {
   const auto &sel = candidate.selection;
   auto *client_data = ctx.document ? ctx.document->getClientData() : nullptr;
 
-  if (mode == BrushPickMode::Raw || sel.rawItemId.has_value()) {
+  if (mode == Brushes::BrushPickMode::Raw || sel.rawItemId.has_value()) {
     const uint16_t sid = sel.rawItemId.value_or(sel.previewItemId.value_or(0u));
     return resolveItemVisualIcon(sid, client_data, ctx.sprite_manager,
                                  ctx.technical_items, fallback_glyph);
   }
 
-  if (mode == BrushPickMode::Spawn) {
+  if (mode == Brushes::BrushPickMode::Spawn) {
     const auto ind = sel.brush
                          ? Utils::resolveBrushIndicator(sel.brush, client_data,
                                                         ctx.technical_items)
@@ -156,7 +174,7 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
         fallback_glyph);
   }
 
-  if (mode == BrushPickMode::House) {
+  if (mode == Brushes::BrushPickMode::House) {
     bool is_guildhall = false;
     if (ctx.document && ctx.document->getMap() && sel.houseId.has_value()) {
       if (const auto *house = ctx.document->getMap()->getHouse(*sel.houseId)) {
@@ -169,7 +187,7 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
         fallback_glyph);
   }
 
-  if (mode == BrushPickMode::HouseExit) {
+  if (mode == Brushes::BrushPickMode::HouseExit) {
     return Utils::MenuVisualIcon::fromIndicator(
         Core::TileIndicatorType::HouseEntry, fallback_glyph);
   }
@@ -191,7 +209,7 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
     return std::nullopt;
   };
 
-  if (mode == BrushPickMode::Door) {
+  if (mode == Brushes::BrushPickMode::Door) {
     if (sel.previewItemId.has_value()) {
       if (auto item_icon = resolveItemVisualIcon(
               *sel.previewItemId, client_data, ctx.sprite_manager,
@@ -226,165 +244,8 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
   return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
 }
 
-void MapContextMenu::renderItemActions(
-    const RenderContext &ctx,
-    const Services::Properties::ContextMenuTargetInfo &target_info,
-    MapContextAction &out_action) {
-  if (!has_single_selection_context_ || !current_tile_ || !ctx.document ||
-      !ctx.document->getMap()) {
-    return;
-  }
-
-  const Domain::ChunkedMap &map = *ctx.document->getMap();
-  const auto *client_data = ctx.document->getClientData();
-  const auto *item_store =
-      client_data ? &client_data->getItemDefinitionStore() : nullptr;
-
-  const auto *active_item =
-      target_info.active_item
-          ? target_info.active_item
-          : getActiveItem(current_tile_,
-                          getTopSelectedItem(ctx.history, current_tile_,
-                                             position_));
-  const auto *selected_item = selected_item_ ? selected_item_ : active_item;
-  const auto *selected_type =
-      selected_item
-          ? (selected_item->getType()
-                 ? selected_item->getType()
-                 : (client_data ? client_data->getItemTypeByServerId(
-                                      selected_item->getServerId())
-                                : nullptr))
-          : nullptr;
-
-  const Services::Properties::PropertyTarget item_target{
-      .kind = Services::Properties::PropertyTargetKind::Item,
-      .pos = position_,
-      .instance_id = selected_item ? selected_item->getInstanceId() : 0u,
-  };
-
-  const bool can_rotate =
-      selected_item != nullptr &&
-      (Services::Properties::TileActionService::planItemRotate(map, item_target,
-                                                               item_store)
-           .has_changes ||
-       (ctx.brush_controller &&
-        ctx.brush_controller->canRotateItemAt(position_, selected_item)));
-
-  const auto *effective_registry =
-      brush_registry_
-          ? brush_registry_
-          : (ctx.brush_controller ? ctx.brush_controller->getBrushRegistry()
-                                  : nullptr);
-  const auto door_state =
-      selected_item
-          ? Services::Properties::EntityBrushResolver::queryItemDoorOpenState(
-                current_tile_, *selected_item, effective_registry,
-                ctx.brush_controller, position_)
-          : std::nullopt;
-  const bool can_switch_door =
-      selected_item != nullptr &&
-      Services::Properties::TileActionService::planDoorSwitch(
-          map, item_target, effective_registry, client_data)
-          .has_changes;
-
-  const bool has_name = selected_type && !selected_type->name.empty();
-  const auto *destination =
-      selected_item ? selected_item->getTeleportDestination() : nullptr;
-  const bool has_spawn = current_tile_->hasSpawn();
-  const bool has_creature = current_tile_->hasCreature();
-
-  if (!selected_item && !has_spawn && !has_creature) {
-    return;
-  }
-
-  if (selected_item &&
-      Utils::menuItemWithIcon("Copy Server ID",
-                              Utils::MenuVisualIcon::fromGlyph(ICON_FA_TAG))) {
-    out_action = ContextActions::CopyTextAction{
-        .text = std::to_string(selected_item->getServerId()),
-        .toast_message = "Item ID copied to clipboard!"};
-  }
-
-  if (selected_item &&
-      Utils::menuItemWithIcon(
-          "Copy Item Client ID",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_ID_CARD))) {
-    out_action = ContextActions::CopyTextAction{
-        .text = std::to_string(selected_item->getClientId()),
-        .toast_message = "Item client ID copied to clipboard!"};
-  }
-
-  if (selected_item && has_name &&
-      Utils::menuItemWithIcon(
-          "Copy Item Name",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILE_LINES))) {
-    out_action = ContextActions::CopyTextAction{
-        .text = selected_type->name,
-        .toast_message = "Item name copied to clipboard!"};
-  }
-
-  const auto search_target = resolveContextSearchTarget(
-      current_tile_, selected_item,
-      getSelectionContextType(ctx.history, position_));
-
-  if (ctx.allow_search && search_target.hasItem() &&
-      Utils::menuItemWithIcon(
-          "Find Item on Map",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS_LOCATION))) {
-    out_action = ContextActions::SearchItemOnMapAction{
-        .server_id = search_target.item_server_id};
-  }
-
-  if (ctx.allow_search && search_target.hasCreature() &&
-      Utils::menuItemWithIcon(
-          "Find Creature on Map",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS_LOCATION))) {
-    out_action = ContextActions::SearchCreatureOnMapAction{
-        .creature_name = std::string(search_target.creature_name)};
-  }
-
-  if (can_rotate &&
-      Utils::menuItemWithIcon(
-          "Rotate Item",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_ROTATE_RIGHT))) {
-    out_action = ContextActions::RotateItemAction{
-        .pos = position_, .instance_id = selected_item->getInstanceId()};
-  }
-
-  if (has_creature &&
-      Utils::menuItemWithIcon(
-          "Rotate Creature",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_ROTATE_RIGHT))) {
-    out_action = ContextActions::RotateCreatureAction{.pos = position_};
-  }
-
-  const char *door_action_label = "Switch Door";
-  const char *door_action_icon = ICON_FA_DOOR_OPEN;
-  if (door_state.has_value()) {
-    door_action_label = *door_state ? "Close Door" : "Open Door";
-    door_action_icon = *door_state ? ICON_FA_DOOR_CLOSED : ICON_FA_DOOR_OPEN;
-  }
-
-  if (Utils::menuItemWithIcon(
-          door_action_label,
-          Utils::MenuVisualIcon::fromGlyph(door_action_icon), nullptr, false,
-          can_switch_door) &&
-      selected_item) {
-    out_action = ContextActions::SwitchDoorAction{
-        .pos = position_, .instance_id = selected_item->getInstanceId()};
-  }
-
-  if (destination &&
-      Utils::menuItemWithIcon(
-          "Go To Destination",
-          Utils::MenuVisualIcon::fromGlyph(
-              ICON_FA_ARROW_UP_RIGHT_FROM_SQUARE))) {
-    out_action = ContextActions::GoToPositionAction{.destination = *destination};
-  }
-}
-
-void MapContextMenu::renderBrushCandidateSubmenu(
-    const char *label, const char *category_icon, BrushPickMode mode,
+void MapContextBrushMenuSection::renderCandidateSubmenu(
+    const char *label, const char *category_icon, Brushes::BrushPickMode mode,
     const BrushCandidateGroup &group, const Core::IMapDocumentView *document,
     MapContextAction &out_action) {
   if (group.empty()) {
@@ -395,8 +256,8 @@ void MapContextMenu::renderBrushCandidateSubmenu(
   const BrushVisualIconContext icon_ctx{.document = document,
                                         .sprite_manager = sprite_manager_,
                                         .technical_items = technical_items_};
-  const auto header_icon = resolveBrushCandidateIcon(
-      primary_cand, mode, category_icon, icon_ctx);
+  const auto header_icon =
+      resolveCandidateIcon(primary_cand, mode, category_icon, icon_ctx);
   const auto res = Utils::beginClickableMenuWithIcon(
       label, header_icon, pressed_submenu_header_id_);
 
@@ -417,8 +278,7 @@ void MapContextMenu::renderBrushCandidateSubmenu(
   for (size_t idx = 0; idx < group.candidates.size(); ++idx) {
     const auto &cand = group.candidates[idx];
     ImGui::PushID(static_cast<int>(idx));
-    const auto icon =
-        resolveBrushCandidateIcon(cand, mode, category_icon, icon_ctx);
+    const auto icon = resolveCandidateIcon(cand, mode, category_icon, icon_ctx);
     const char *row_label =
         cand.name.empty() ? "(unnamed)" : cand.name.c_str();
     const bool is_primary = (idx == primary_idx);
@@ -431,30 +291,32 @@ void MapContextMenu::renderBrushCandidateSubmenu(
   ImGui::EndMenu();
 }
 
-void MapContextMenu::renderBrushSelectionActions(const RenderContext &ctx,
-                                                 MapContextAction &out_action) {
-  if (!ctx.brush_controller || !current_tile_ ||
-      !has_single_selection_context_) {
+void MapContextBrushMenuSection::render(const RenderParams &params,
+                                        MapContextAction &out_action) {
+  if (!params.brush_controller || !params.current_tile ||
+      !params.has_single_selection_context) {
     return;
   }
 
-  const auto brush_context =
-      buildBrushMenuContext(ctx.document, ctx.history, current_tile_, position_);
-  const Domain::ChunkedMap *map = ctx.document ? ctx.document->getMap() : nullptr;
-  const auto *client_data = ctx.document ? ctx.document->getClientData() : nullptr;
+  const auto brush_context = buildBrushMenuContext(
+      params.document, params.history, params.current_tile, params.position);
+  const Domain::ChunkedMap *map =
+      params.document ? params.document->getMap() : nullptr;
+  const auto *client_data =
+      params.document ? params.document->getClientData() : nullptr;
   const uint32_t map_rev = map ? map->getRevision() : 0u;
   const uint64_t map_epoch =
-      ctx.document ? ctx.document->getMapMutationEpoch() : 0u;
+      params.document ? params.document->getMapMutationEpoch() : 0u;
   const auto *effective_registry =
       brush_registry_ ? brush_registry_
-                      : ctx.brush_controller->getBrushRegistry();
+                      : params.brush_controller->getBrushRegistry();
   const uint64_t brush_epoch =
       effective_registry ? effective_registry->getMutationEpoch() : 0u;
   const auto sel_type_key = static_cast<uint8_t>(brush_context.selection_type);
 
   if (!candidates_cache_valid_ || candidates_cache_map_ != map ||
-      candidates_cache_pos_ != position_ ||
-      candidates_cache_tile_ != current_tile_ ||
+      candidates_cache_pos_ != params.position ||
+      candidates_cache_tile_ != params.current_tile ||
       candidates_cache_item_ != brush_context.active_item ||
       candidates_cache_sel_type_ != sel_type_key ||
       candidates_cache_map_rev_ != map_rev ||
@@ -469,12 +331,12 @@ void MapContextMenu::renderBrushSelectionActions(const RenderContext &ctx,
       const auto *preferred_item =
           getPreferredBrushItem(option.mode, brush_context);
       cached_candidates_[i] = resolveCandidateGroup(
-          *ctx.brush_controller, *current_tile_, client_data, preferred_item,
-          option.mode);
+          *params.brush_controller, *params.current_tile, client_data,
+          preferred_item, option.mode);
     }
     candidates_cache_map_ = map;
-    candidates_cache_pos_ = position_;
-    candidates_cache_tile_ = current_tile_;
+    candidates_cache_pos_ = params.position;
+    candidates_cache_tile_ = params.current_tile;
     candidates_cache_item_ = brush_context.active_item;
     candidates_cache_sel_type_ = sel_type_key;
     candidates_cache_map_rev_ = map_rev;
@@ -492,9 +354,9 @@ void MapContextMenu::renderBrushSelectionActions(const RenderContext &ctx,
 
     if (group.size() == 1u) {
       const auto &only_cand = group.candidates.front();
-      const auto icon = resolveBrushCandidateIcon(
+      const auto icon = resolveCandidateIcon(
           only_cand, option.mode, option.icon,
-          {.document = ctx.document,
+          {.document = params.document,
            .sprite_manager = sprite_manager_,
            .technical_items = technical_items_});
       if (Utils::menuItemWithIcon(option.label, icon)) {
@@ -502,8 +364,8 @@ void MapContextMenu::renderBrushSelectionActions(const RenderContext &ctx,
             .selection = only_cand.selection};
       }
     } else {
-      renderBrushCandidateSubmenu(option.label, option.icon, option.mode, group,
-                                  ctx.document, out_action);
+      renderCandidateSubmenu(option.label, option.icon, option.mode, group,
+                             params.document, out_action);
     }
   }
 }

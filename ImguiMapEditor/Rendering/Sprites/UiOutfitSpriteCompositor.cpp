@@ -1,9 +1,12 @@
+#include "UiOutfitSpriteCompositor.h"
+#include "Core/OutfitColors.h"
 #include "UiSpriteFactory.h"
 #include "UiSpriteFactoryInternal.h"
-#include "Core/OutfitColors.h"
 #include "Utils/ImageBlending.h"
 #include "Utils/SpriteUtils.h"
 #include <algorithm>
+#include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Services {
@@ -174,22 +177,23 @@ SpriteFrame composeMountOnlyFrame(IO::ISpriteSource *src,
       UiSpriteFactory::computeOccupiedGridBounds(mount_cw, mount_rh, mount_occ));
 }
 
-bool isMountOnlyRequest(const IO::DatItemFragment *outfit_data,
-                        const Domain::Outfit &outfit,
-                        const IO::DatItemFragment *mount_data) noexcept {
+} // namespace
+
+bool UiOutfitSpriteCompositor::isMountOnlyRequest(
+    const IO::DatItemFragment *outfit_data, const Domain::Outfit &outfit,
+    const IO::DatItemFragment *mount_data) noexcept {
   if (outfit_data == nullptr) {
     return mount_data != nullptr;
   }
   return outfit.lookType == 0 && outfit.lookMount != 0 && mount_data != nullptr;
 }
 
-} // namespace
-
-uint64_t UiSpriteFactory::makeOutfitKey(uint32_t outfit_id,
-                                        const Domain::Outfit &outfit, int dir,
-                                        int body_frame, int mount_frame,
-                                        bool body_walking, bool mount_walking,
-                                        uint32_t mount_id) noexcept {
+uint64_t UiOutfitSpriteCompositor::makeKey(uint32_t outfit_id,
+                                           const Domain::Outfit &outfit,
+                                           int dir, int body_frame,
+                                           int mount_frame, bool body_walking,
+                                           bool mount_walking,
+                                           uint32_t mount_id) noexcept {
   uint64_t h = 14695981039346656037ULL;
   fnvMix(h, outfit_id);
   fnvMix(h, makeColorHash(static_cast<uint8_t>(outfit.lookHead),
@@ -210,7 +214,7 @@ uint64_t UiSpriteFactory::makeOutfitKey(uint32_t outfit_id,
   return (1ULL << 63) | (packed_frames << 48) | (h & 0x0000FFFFFFFFFFFFULL);
 }
 
-SpriteFrame UiSpriteFactory::composeOutfitFrame(
+SpriteFrame UiOutfitSpriteCompositor::composeFrame(
     IO::ISpriteSource *src, const IO::DatItemFragment *outfit_data,
     const Domain::Outfit &outfit, int dir, int body_frame, bool body_walking,
     const IO::DatItemFragment *mount_data, int mount_frame,
@@ -260,7 +264,7 @@ SpriteFrame UiSpriteFactory::composeOutfitFrame(
 
   std::vector<bool> body_occ(body_cw.size() * body_rh.size(), true);
   const auto body_bounds =
-      computeOccupiedGridBounds(body_cw, body_rh, body_occ);
+      UiSpriteFactory::computeOccupiedGridBounds(body_cw, body_rh, body_occ);
   SpriteFrame body_frame_img =
       compositeGridParts(body_parts, body_cw, body_rh, body_bounds);
   if (!has_mount) {
@@ -277,8 +281,10 @@ SpriteFrame UiSpriteFactory::composeOutfitFrame(
     return mount_img;
   }
 
-  const int mx = mount_data->has_offset ? static_cast<int>(mount_data->offset_x) : 0;
-  const int my = mount_data->has_offset ? static_cast<int>(mount_data->offset_y) : 0;
+  const int mx =
+      mount_data->has_offset ? static_cast<int>(mount_data->offset_x) : 0;
+  const int my =
+      mount_data->has_offset ? static_cast<int>(mount_data->offset_y) : 0;
   const int bw = body_frame_img.width;
   const int bh = body_frame_img.height;
   const int mw = mount_img.width;
@@ -303,42 +309,6 @@ SpriteFrame UiSpriteFactory::composeOutfitFrame(
       body_frame_img.rgba.data(), bw, bh, combined.rgba.data(), out_w,
       -bw - min_x, -bh - min_y, out_h);
   return combined;
-}
-
-Rendering::Texture *UiSpriteFactory::getOutfitTexture(
-    const IO::DatItemFragment *outfit_data, const Domain::Outfit &outfit,
-    int dir, int body_frame, bool body_walking,
-    const IO::DatItemFragment *mount_data, int mount_frame,
-    bool mount_walking) {
-  if (!sprite_source_) {
-    return nullptr;
-  }
-  const bool mount_only = isMountOnlyRequest(outfit_data, outfit, mount_data);
-  if (!mount_only && !outfit_data) {
-    return nullptr;
-  }
-  const uint32_t outfit_id = (!mount_only && outfit_data) ? outfit_data->id : 0u;
-  const uint32_t mount_id = mount_data ? mount_data->id : 0u;
-  const int key_body_frame = mount_only ? 0 : body_frame;
-  const bool key_body_walk = !mount_only && body_walking;
-  const uint64_t key =
-      makeOutfitKey(outfit_id, outfit, dir, key_body_frame, mount_frame,
-                    key_body_walk, mount_walking, mount_id);
-  if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
-    tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
-                          it->second.lru_it);
-    return it->second.texture.get();
-  }
-  const SpriteFrame *cached = frame_cache_.find(key);
-  const SpriteFrame &composed =
-      cached ? *cached
-             : frame_cache_.insert(
-                   key, composeOutfitFrame(sprite_source_.get(), outfit_data,
-                                           outfit, dir, body_frame,
-                                           body_walking, mount_data,
-                                           mount_frame, mount_walking));
-  return getOrUploadTexture(key, composed,
-                            key_body_frame > 0 || mount_frame > 0);
 }
 
 } // namespace MapEditor::Services

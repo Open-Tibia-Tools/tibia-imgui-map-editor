@@ -154,7 +154,7 @@ set(RENDERING_SOURCES
     Rendering/Sprites/ItemCompositor.cpp
     Rendering/Sprites/SpriteFrameCache.cpp
     Rendering/Sprites/UiSpriteFactory.cpp
-    Rendering/Sprites/UiSpriteFactoryOutfit.cpp
+    Rendering/Sprites/UiOutfitSpriteCompositor.cpp
     Rendering/Sprites/SpriteAlphaMaskCache.cpp
     Rendering/Sprites/SpriteVisualSignatureCache.cpp
     Rendering/Sprites/SpriteAsyncLoader.cpp
@@ -441,7 +441,7 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientListPanel.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
-    UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp
+    UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.cpp
     UI/Dialogs/BulkSpawnValueDialog.cpp
     UI/Dialogs/ConfirmationDialog.cpp
     UI/Dialogs/EditHouseDialog.cpp
@@ -460,7 +460,6 @@ set(UI_SOURCES
     UI/Dialogs/MapParityValidatorDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
-    UI/Dialogs/SpawnValidatorDialogPanels.cpp
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
@@ -480,7 +479,7 @@ set(UI_SOURCES
     UI/Dialogs/Replace/ReplaceDialog.cpp
     UI/Dialogs/Replace/RuleNameDialog.cpp
     UI/Map/MapContextMenu.cpp
-    UI/Map/MapContextMenuItems.cpp
+    UI/Map/MapContextBrushMenuSection.cpp
     UI/Map/MapPanel.cpp
     UI/Map/MapPanelInput.cpp
     UI/Map/MapPanelOverlayBuilder.cpp
@@ -497,7 +496,6 @@ set(UI_SOURCES
     UI/Panels/BrushSettingsExperimentalSection.cpp
     UI/Panels/Zones/ZonePanelRegistry.cpp
     UI/Panels/Zones/CanaryZonePanelView.cpp
-    UI/Panels/Zones/CanaryZonePanelModals.cpp
     UI/Panels/Zones/TfsZonePanelView.cpp
     UI/Panels/SearchResultsPanel.cpp
     UI/Utils/IconTextureCache.cpp
@@ -578,7 +576,6 @@ set(UI_SOURCES
     UI/Windows/Palettes/AllBrushesPaletteView.cpp
     UI/Windows/Palettes/ZonePaletteView.cpp
     UI/Windows/Palettes/HousePaletteView.cpp
-    UI/Windows/Palettes/HousePaletteViewFooter.cpp
     UI/Windows/Palettes/WaypointPaletteView.cpp
     UI/Windows/Palettes/TownPaletteView.cpp
     UI/Windows/Palettes/HardcodedPaletteFactory.cpp
@@ -754,7 +751,6 @@ set(BRUSHES_SOURCES
     Brushes/Types/DoodadBrush.cpp
     Brushes/Types/DoodadBrushApplyOps.cpp
     Brushes/Types/DoodadPlacementPlanner.cpp
-    Brushes/Types/DoodadPlacementPlannerEval.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
     Brushes/Types/WallBrushRebuild.cpp
