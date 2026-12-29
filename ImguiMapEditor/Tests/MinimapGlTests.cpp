@@ -1,27 +1,32 @@
-#include "Tests/SdlGlTestGuard.h"
-
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/MinimapColorTable.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Frame/RenderState.h"
+#include "Rendering/Backend/TileInstance.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Tile/ChunkRenderingStrategy.h"
+#include "Rendering/Tile/ChunkSpriteCache.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
+#include <SDL3/SDL_gpu.h>
 #include <cmath>
 #include <cstdint>
-#include <filesystem>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -39,12 +44,6 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-struct GlContextGuard {
-  TestSupport::SdlGlTestGuard guard;
-  explicit GlContextGuard(int major = 3, int minor = 3)
-      : guard("MinimapGlTests", 64, 64, major, minor, major != 3) {}
-};
-
 struct DummySpriteSource final : IO::ISpriteSource {
   uint32_t getSpriteCount() const override { return 1; }
   uint32_t getSignature() const override { return 1; }
@@ -57,40 +56,13 @@ struct DummySpriteSource final : IO::ISpriteSource {
   }
 };
 
-struct OffscreenFbo {
-  GLuint fbo = 0;
-  GLuint tex = 0;
-  int w = 0, h = 0;
-  OffscreenFbo(int width, int height) : w(width), h(height) {
-    glGenFramebuffers(1, &fbo);
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           tex, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  }
-  ~OffscreenFbo() {
-    glDeleteTextures(1, &tex);
-    glDeleteFramebuffers(1, &fbo);
-  }
-  std::vector<uint8_t> readPixels() const {
-    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    return out;
-  }
-};
-
 void checkPixelRgb(const std::vector<uint8_t> &rgba, int w, int x, int y,
                    uint8_t er, uint8_t eg, uint8_t eb, int tol,
                    const std::string &label) {
-  const size_t idx = (static_cast<size_t>(y) * w + x) * 4u;
+  const size_t idx =
+      (static_cast<size_t>(y) * static_cast<size_t>(w) +
+       static_cast<size_t>(x)) *
+      4u;
   const int dr = std::abs(static_cast<int>(rgba[idx + 0]) - er);
   const int dg = std::abs(static_cast<int>(rgba[idx + 1]) - eg);
   const int db = std::abs(static_cast<int>(rgba[idx + 2]) - eb);
@@ -103,19 +75,25 @@ void checkPixelRgb(const std::vector<uint8_t> &rgba, int w, int x, int y,
 }
 
 void testMinimapRendererAndParity() {
-  const auto shadersDir =
-      std::filesystem::path(MINIMAP_GL_SOURCE_DIR) / "shaders";
+  TestSupport::GpuTestContext ctx(true);
+  Rendering::GpuPipelineCache pipelines;
+  const auto shadersDir = Services::StoragePaths::findBundledShadersDir();
+  require(pipelines.initialize(ctx.device().handle(), shadersDir),
+          "GpuPipelineCache::initialize failed");
+  Rendering::GpuStagingRing staging;
+  require(staging.initialize(ctx.device().handle()),
+          "GpuStagingRing::initialize failed");
 
   Domain::ItemType c_red, c_green, c_blue;
   c_red.server_id = 100;
   c_red.group = Domain::ItemGroup::Ground;
-  c_red.minimap_color = 180; // bright red cube index
+  c_red.minimap_color = 180;
   c_green.server_id = 101;
   c_green.group = Domain::ItemGroup::Ground;
-  c_green.minimap_color = 30; // bright green cube index
+  c_green.minimap_color = 30;
   c_blue.server_id = 102;
   c_blue.group = Domain::ItemGroup::Ground;
-  c_blue.minimap_color = 5; // bright blue cube index
+  c_blue.minimap_color = 5;
 
   Domain::ChunkedMap map;
   map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &c_red);
@@ -123,18 +101,24 @@ void testMinimapRendererAndParity() {
   map.getOrCreateTile(12, 12, 6)->emplaceGround(102, &c_blue);
   map.getOrCreateTile(14, 14, 7)->emplaceGround(101, &c_green);
 
-  // Chunk far away for overview LOD test
   for (int dy = 0; dy < 16; ++dy) {
     for (int dx = 0; dx < 16; ++dx) {
-      map.getOrCreateTile(32000 + dx, 32000 + dy, 7)->emplaceGround(100, &c_red);
+      map.getOrCreateTile(32000 + dx, 32000 + dy, 7)
+          ->emplaceGround(100, &c_red);
     }
   }
 
+  uint8_t rr = 0, rg = 0, rb = 0, gr = 0, gg = 0, gb = 0, br = 0, bg = 0,
+          bb = 0;
+  Domain::MinimapColorTable::getRGB(180, rr, rg, rb);
+  Domain::MinimapColorTable::getRGB(30, gr, gg, gb);
+  Domain::MinimapColorTable::getRGB(5, br, bg, bb);
+
   {
-    GlContextGuard gl(3, 3);
     Rendering::ChunkedMapMinimapSource src(&map, nullptr);
     Rendering::MinimapRenderer renderer;
-    renderer.setShaderDirectory(shadersDir);
+    require(renderer.initialize(ctx.device(), pipelines, staging),
+            "MinimapRenderer::initialize failed");
     renderer.setDataSource(&src);
     renderer.setFloor(7);
     renderer.setShowAllFloors(false);
@@ -143,30 +127,29 @@ void testMinimapRendererAndParity() {
     renderer.update(64, 64);
 
     std::vector<uint8_t> rgba;
-    int w = 0, h = 0;
+    int w = 0;
+    int h = 0;
     require(renderer.captureCleanRgba(rgba, w, h) && w == 64 && h == 64,
             "captureCleanRgba failed");
 
-    uint8_t rr = 0, rg = 0, rb = 0, gr = 0, gg = 0, gb = 0, br = 0, bg = 0,
-            bb = 0;
-    Domain::MinimapColorTable::getRGB(180, rr, rg, rb);
-    Domain::MinimapColorTable::getRGB(30, gr, gg, gb);
-    Domain::MinimapColorTable::getRGB(5, br, bg, bb);
+    // 1. Top-down orientation (NW (10,10) -> (26,26), SE (20,20) -> (36,36))
+    checkPixelRgb(rgba, w, 26, 26, rr, rg, rb, 1,
+                  "NW tile orientation/color");
+    checkPixelRgb(rgba, w, 36, 36, gr, gg, gb, 1,
+                  "SE tile orientation/color");
 
-    // 1. Verify top-down orientation (NW (10,10) -> (26,26), SE (20,20) -> (36,36))
-    checkPixelRgb(rgba, w, 26, 26, rr, rg, rb, 1, "NW tile orientation/color");
-    checkPixelRgb(rgba, w, 36, 36, gr, gg, gb, 1, "SE tile orientation/color");
-
-    // 2. Verify incremental chunk version update without full rebuild
+    // 2. Incremental chunk version update without full rebuild
     map.getOrCreateTile(10, 10, 7)->emplaceGround(102, &c_blue, 1, true);
-    require(renderer.captureCleanRgba(rgba, w, h), "capture after edit failed");
-    checkPixelRgb(rgba, w, 26, 26, br, bg, bb, 1, "Dirty chunk update color");
+    require(renderer.captureCleanRgba(rgba, w, h),
+            "capture after edit failed");
+    checkPixelRgb(rgba, w, 26, 26, br, bg, bb, 1,
+                  "Dirty chunk update color");
 
-    // 3. Verify multi-floor shading (floor 6 viewing floor 7 dimmed by 0.45 black)
-    // and strict opaque alpha=255 so light-theme ImGui background never bleeds through.
+    // 3. Multi-floor shading (floor 6 viewing floor 7 dimmed by 0.45 black)
     renderer.setFloor(6);
     renderer.setShowAllFloors(true);
-    require(renderer.captureCleanRgba(rgba, w, h), "multi-floor capture failed");
+    require(renderer.captureCleanRgba(rgba, w, h),
+            "multi-floor capture failed");
     checkPixelRgb(rgba, w, 28, 28, br, bg, bb, 1,
                   "Floor 6 top tile full bright");
     checkPixelRgb(rgba, w, 30, 30,
@@ -176,10 +159,10 @@ void testMinimapRendererAndParity() {
                   "Floor 7 under floor 6 dimmed");
     checkPixelRgb(rgba, w, 0, 0, 0, 0, 0, 0, "Void background pure black");
     require(rgba[(static_cast<size_t>(30) * w + 30) * 4u + 3u] == 255,
-            "Shaded tile FBO alpha must remain 255");
-    require(rgba[3u] == 255, "Void background FBO alpha must remain 255");
+            "Shaded tile target alpha must remain 255");
+    require(rgba[3u] == 255, "Void background target alpha must remain 255");
 
-    // 4. Verify coarse Overview LOD at zoom step 0 (1:16)
+    // 4. Coarse Overview LOD at zoom step 0 (1:16)
     renderer.setFloor(7);
     renderer.setShowAllFloors(false);
     renderer.setZoomStep(0);
@@ -187,17 +170,18 @@ void testMinimapRendererAndParity() {
     require(renderer.captureCleanRgba(rgba, w, h), "overview capture failed");
     require(renderer.getCachedOverviewPageCount() >= 1,
             "Expected overview LOD page cached");
-    checkPixelRgb(rgba, w, 32, 32, rr, rg, rb, 1, "Overview LOD chunk color");
+    checkPixelRgb(rgba, w, 32, 32, rr, rg, rb, 1,
+                  "Overview LOD chunk color");
 
-    // 4b. Verify MinimapRenderer::renderViewTo reuses caches with ZERO camera/state mutation
+    // 4b. renderViewTo reuses caches with ZERO camera/state mutation
     const double saved_cx = renderer.getCenterX();
     const double saved_cy = renderer.getCenterY();
     const int16_t saved_floor = renderer.getFloor();
     const int saved_zoom = renderer.getZoomStep();
     const bool saved_all = renderer.isShowAllFloors();
-    const uint32_t saved_tex = renderer.getTextureId();
+    SDL_GPUTexture *saved_tex = renderer.getTexture();
 
-    Rendering::RenderTarget tp_target;
+    Rendering::GpuRenderTarget tp_target(ctx.device().handle());
     Rendering::ChunkedMapMinimapSource tp_src(&map, nullptr);
     require(renderer.renderViewTo(
                 tp_target, 480, 352,
@@ -206,94 +190,147 @@ void testMinimapRendererAndParity() {
                     .center_x = 20.5,
                     .center_y = 20.5,
                     .floor = 7,
-                    .zoom_step = 12, // 4 px/tile
+                    .zoom_step = 12,
                     .show_all_floors = false,
                     .floor_visibility_mode =
                         Core::FloorVisibilityMode::ClientVisible,
                     .allow_dirty_refresh = true,
                 }) &&
-                tp_target.isValid() && tp_target.getTextureId() != saved_tex,
-            "renderViewTo must render into external RenderTarget");
+                tp_target.isValid() && tp_target.texture() != saved_tex,
+            "renderViewTo must render into external GpuRenderTarget");
     require(renderer.getCenterX() == saved_cx &&
                 renderer.getCenterY() == saved_cy &&
                 renderer.getFloor() == saved_floor &&
                 renderer.getZoomStep() == saved_zoom &&
                 renderer.isShowAllFloors() == saved_all &&
-                renderer.getTextureId() == saved_tex,
+                renderer.getTexture() == saved_tex,
             "renderViewTo must NOT mutate MinimapRenderer camera, zoom, floor, or target");
 
-    std::vector<uint8_t> tp_rgba(480u * 352u * 4u);
-    glBindTexture(GL_TEXTURE_2D, tp_target.getTextureId());
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, tp_rgba.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
-    // Center tile (20,20,7) is green (index 30) and sits at exact screen center (240, 176)
+    std::vector<uint8_t> tp_rgba;
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), tp_target.texture(), 480u, 352u, tp_rgba),
+            "GpuReadback failed on renderViewTo target");
     checkPixelRgb(tp_rgba, 480, 240, 176, gr, gg, gb, 1,
                   "renderViewTo center tile (20.5, 20.5) exact alignment");
 
-    renderer.releaseGpuResources();
+    renderer.shutdown();
   }
-  std::cout << "[PASS] GL 3.3 MinimapRenderer orientation, dirty sync, shade, overview LOD & renderViewTo\n";
+  std::cout << "[PASS] SDL_GPU MinimapRenderer orientation, dirty sync, shade, overview LOD & renderViewTo\n";
 
-  // 5. Shift+E (show_as_minimap) bit-exact renderCached vs renderDynamic parity (GL 4.5 matching SpriteBatch/MDI)
-  GlContextGuard gl_parity(4, 5);
+  // 5. Shift+E (show_as_minimap) bit-exact cached (ChunkSpriteCache + MDI) vs dynamic (SpriteBatch) parity
   auto dummy_src = std::make_shared<DummySpriteSource>();
   Services::SpriteManager sprite_mgr(dummy_src, false);
+  sprite_mgr.setGpuDevice(&ctx.device());
   require(sprite_mgr.initializeAsync(1),
           "SpriteManager::initializeAsync failed");
   sprite_mgr.syncLUTWithAtlas();
 
   Rendering::SpriteBatch batch(shadersDir);
-  require(batch.initialize(), "SpriteBatch::initialize failed");
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
 
   Services::ViewSettings settings;
   settings.show_as_minimap = true;
   settings.show_all_floors = false;
 
   Rendering::TileRenderer tile_renderer(batch, sprite_mgr, nullptr, &settings);
-  Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
-  Rendering::RenderState state(nullptr, shadersDir);
+  Rendering::ChunkSpriteCache chunk_cache;
+  chunk_cache.setGpuDevice(&ctx.device());
+  Rendering::MultiDrawIndirectRenderer mdi;
   Rendering::AnimationTicks ticks{};
 
   const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
   require(chunk != nullptr, "Missing chunk for show_as_minimap parity test");
-  const uint64_t view_key =
-      Rendering::ChunkRenderingStrategy::computeViewKey(settings, false);
-  require((view_key & (1ULL << 12)) != 0,
-          "show_as_minimap bit 12 missing from computeViewKey");
 
-  constexpr int FW = 768, FH = 768;
-  OffscreenFbo fbo_cached(FW, FH);
-  OffscreenFbo fbo_dynamic(FW, FH);
+  constexpr int FW = 768;
+  constexpr int FH = 768;
+  Rendering::GpuRenderTarget rt_cached(ctx.device().handle());
+  Rendering::GpuRenderTarget rt_dynamic(ctx.device().handle());
+  require(rt_cached.resize(ctx.device().handle(), FW, FH) &&
+              rt_dynamic.resize(ctx.device().handle(), FW, FH),
+          "GpuRenderTarget::resize(768x768) failed");
+
   const glm::mat4 mvp = glm::ortho(0.0f, static_cast<float>(FW),
                                    static_cast<float>(FH), 0.0f, -1.0f, 1.0f);
   std::vector<uint32_t> missing;
-  int rendered = 0;
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
-  glViewport(0, 0, FW, FH);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  batch.beginTileBatch(mvp, sprite_mgr.getAtlasManager(),
-                       sprite_mgr.getSpriteLUT());
-  Rendering::ChunkRenderingStrategy::Context ctx_c(
-      state, ticks, missing, rendered, 7, 0.0f, *chunk, view_key, false);
-  strategy.renderCached(*chunk, ctx_c);
-  batch.endTileBatch();
-  glFinish();
+  // Cached path: TileInstance -> ChunkSpriteCache -> beginTiles + MultiDrawIndirectRenderer
+  auto *cached_chunk = chunk_cache.getOrCreate(0, 0, 7);
+  require(cached_chunk != nullptr, "ChunkSpriteCache::getOrCreate failed");
+  auto &tiles_scratch = chunk_cache.getBuildScratch();
+  tiles_scratch.clear();
+  chunk->forEachTileDiagonal([&](const Domain::Tile *tile, int lx, int ly) {
+    const int tx = chunk->world_x + lx;
+    const int ty = chunk->world_y + ly;
+    tile_renderer.queueTileToTileCache(
+        *tile, tx, ty, 7, static_cast<float>(tx) * 32.0f,
+        static_cast<float>(ty) * 32.0f, ticks, missing, tiles_scratch, 1.0f);
+  });
+  require(!tiles_scratch.empty(),
+          "Expected cached TileInstances for show_as_minimap");
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-  glViewport(0, 0, FW, FH);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  batch.begin(mvp);
-  Rendering::ChunkRenderingStrategy::Context ctx_d(
-      state, ticks, missing, rendered, 7, 0.0f, *chunk, view_key, false);
-  strategy.renderDynamic(*chunk, ctx_d);
-  batch.end(sprite_mgr.getAtlasManager());
-  glFinish();
+  {
+    staging.reset();
+    require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+    require(chunk_cache.uploadTiles(cached_chunk, tiles_scratch, cp, &staging),
+            "ChunkSpriteCache::uploadTiles failed");
+    SDL_EndGPUCopyPass(cp);
+    staging.unmapAll();
 
-  const auto px_c = fbo_cached.readPixels();
-  const auto px_d = fbo_dynamic.readPixels();
+    const SDL_GPUColorTargetInfo ct =
+        rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+    batch.beginTiles(mvp);
+    batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
+                          sprite_mgr.getSpriteLUT(), rt_cached.format());
+    mdi.clear();
+    mdi.addDrawRange(cached_chunk->base_instance, cached_chunk->instance_count);
+    mdi.drawQueued(rp, chunk_cache.getSlabBuffer(cached_chunk->slab_index));
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+  }
+
+  // Dynamic path: TileRenderer::queueTile -> SpriteBatch::begin/prepare/record
+  {
+    staging.reset();
+    require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+    batch.begin(mvp);
+    chunk->forEachTileDiagonal([&](const Domain::Tile *tile, int lx, int ly) {
+      const int tx = chunk->world_x + lx;
+      const int ty = chunk->world_y + ly;
+      tile_renderer.queueTile(*tile, tx, ty, 7, static_cast<float>(tx) * 32.0f,
+                              static_cast<float>(ty) * 32.0f, 1.0f, ticks,
+                              missing, nullptr, 1.0f);
+    });
+    staging.unmapAll();
+
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+
+    const SDL_GPUColorTargetInfo ct =
+        rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+    batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+  }
+
+  std::vector<uint8_t> px_c;
+  std::vector<uint8_t> px_d;
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), rt_cached.texture(), FW, FH, px_c) &&
+              Rendering::GpuReadback::downloadTextureRgba(
+                  ctx.device(), rt_dynamic.texture(), FW, FH, px_d),
+          "GpuReadback failed on show_as_minimap parity targets");
+
   size_t non_black = 0;
   size_t diffs = 0;
   for (size_t i = 0; i < px_c.size(); i += 4) {
@@ -306,39 +343,68 @@ void testMinimapRendererAndParity() {
     }
   }
   require(non_black > 500, "show_as_minimap rendered empty image");
-  require(diffs == 0,
-          "show_as_minimap cached vs dynamic parity failed, diffs=" +
-              std::to_string(diffs));
-  std::cout << "[PASS] show_as_minimap cached vs dynamic bit-exact parity\n";
+  require(diffs == 0, "show_as_minimap cached vs dynamic parity failed, diffs=" +
+                          std::to_string(diffs));
+  std::cout << "[PASS] show_as_minimap cached (ChunkSpriteCache+MDI) vs dynamic (SpriteBatch) bit-exact parity\n";
 
   // 6. TeleportPreviewRenderer::renderMinimapPreview caching + zoom step invalidation
   {
     Rendering::MinimapRenderer mm_renderer;
-    mm_renderer.setShaderDirectory(shadersDir);
-    Rendering::TeleportPreviewRenderer tp_renderer(batch, sprite_mgr, nullptr);
-    const auto t1 = tp_renderer.renderMinimapPreview(
-        7u, map, nullptr, mm_renderer, {20, 20, 7}, 12, false,
-        Core::FloorVisibilityMode::ClientVisible, 480, 352);
+    require(mm_renderer.initialize(ctx.device(), pipelines, staging),
+            "MinimapRenderer::initialize failed");
+    Rendering::TeleportPreviewRenderer tp_renderer(
+        ctx.device(), pipelines, staging, batch, sprite_mgr, nullptr);
+
+    auto runMinimapTp = [&](int zoom_step) {
+      staging.reset();
+      require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame_ctx;
+      frame_ctx.beginFrame(ctx.device().handle(), cmd, &staging);
+      const auto tex = tp_renderer.renderMinimapPreview(
+          frame_ctx, 7u, map, nullptr, mm_renderer, {20, 20, 7}, zoom_step,
+          false, Core::FloorVisibilityMode::ClientVisible, 480, 352);
+      frame_ctx.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+      return tex;
+    };
+
+    const auto t1 = runMinimapTp(12);
     require(t1.isValid() && t1.width_px == 480 && t1.height_px == 352 &&
-                t1.uv0_x == 0.0f && t1.uv0_y == 0.0f &&
-                t1.uv1_x == 1.0f && t1.uv1_y == 1.0f &&
+                t1.uv0_x == 0.0f && t1.uv0_y == 0.0f && t1.uv1_x == 1.0f &&
+                t1.uv1_y == 1.0f &&
                 tp_renderer.getMinimapRenderCount() == 1u,
             "TeleportPreviewRenderer::renderMinimapPreview initial render failed");
-    const auto t2 = tp_renderer.renderMinimapPreview(
-        7u, map, nullptr, mm_renderer, {20, 20, 7}, 12, false,
-        Core::FloorVisibilityMode::ClientVisible, 480, 352);
+
+    std::vector<uint8_t> tp_mm_rgba;
+    auto *tp_mm_tex = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(t1.texture.raw));
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), tp_mm_tex, 480u, 352u, tp_mm_rgba),
+            "GpuReadback failed on TeleportPreviewRenderer minimap");
+    checkPixelRgb(tp_mm_rgba, 480, 240, 176, gr, gg, gb, 1,
+                  "TeleportPreviewRenderer minimap center tile alignment");
+
+    const auto t2 = runMinimapTp(12);
     require(t2.texture == t1.texture &&
                 tp_renderer.getMinimapRenderCount() == 1u,
             "TeleportPreviewRenderer::renderMinimapPreview must hit cache on identical key");
-    (void)tp_renderer.renderMinimapPreview(
-        7u, map, nullptr, mm_renderer, {20, 20, 7}, 14, false,
-        Core::FloorVisibilityMode::ClientVisible, 480, 352);
+    (void)runMinimapTp(14);
     require(tp_renderer.getMinimapRenderCount() == 2u,
             "TeleportPreviewRenderer::renderMinimapPreview must re-render on zoom change");
+
     tp_renderer.releaseGpuResources();
-    mm_renderer.releaseGpuResources();
+    mm_renderer.shutdown();
   }
-  std::cout << "[PASS] TeleportPreviewRenderer Minimap FBO caching & zoom invalidation\n";
+  std::cout << "[PASS] TeleportPreviewRenderer Minimap target caching & zoom invalidation\n";
+
+  chunk_cache.clear();
+  batch.shutdown();
+  sprite_mgr.shutdownGpu();
+  staging.shutdown();
+  pipelines.shutdown();
+  ctx.assertZeroValidationErrors();
 }
 
 } // namespace

@@ -28,6 +28,10 @@ public:
   [[nodiscard]] size_t validationErrorCount() const;
   void clearValidationMessages();
   void assertNoValidationErrors() const;
+  void assertZeroValidationErrors() const { assertNoValidationErrors(); }
+
+  [[nodiscard]] SDL_GPUCommandBuffer *acquireCommandBuffer() const;
+  void submitAndWait(SDL_GPUCommandBuffer *cmd) const;
 
 private:
   static void SDLCALL logHook(void *userdata, int category,
