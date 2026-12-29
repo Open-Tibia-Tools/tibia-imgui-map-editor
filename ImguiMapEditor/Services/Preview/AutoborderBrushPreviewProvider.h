@@ -76,7 +76,8 @@ public:
 
 private:
   struct PreviewBuildMode {
-    Brushes::BrushType brushType = Brushes::BrushType::Raw;
+    ::MapEditor::Brushes::BrushType brushType =
+        ::MapEditor::Brushes::BrushType::Raw;
     const Autoborder::AutoborderExperimentalConfig *expCfg = nullptr;
     bool isEraser = false;
     bool isCtrl = false;

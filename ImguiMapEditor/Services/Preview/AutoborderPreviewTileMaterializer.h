@@ -55,10 +55,10 @@ public:
   };
 
   AutoborderPreviewTileMaterializer(
-      const Brushes::IBrush *brush,
+      const ::MapEditor::Brushes::IBrush *brush,
       const BrushSettingsService *brushSettings,
       const Domain::ChunkedMap *map,
-      const Brushes::BrushRegistry *registry,
+      const ::MapEditor::Brushes::BrushRegistry *registry,
       const ClientDataService *clientData) noexcept;
 
   void materializePlannedDiffs(
@@ -110,10 +110,10 @@ private:
                                const Domain::Position &anchor,
                                uint32_t modifiers, PreviewOutput out) const;
 
-  const Brushes::IBrush *brush_ = nullptr;
+  const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
   const BrushSettingsService *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
-  const Brushes::BrushRegistry *registry_ = nullptr;
+  const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
   const ClientDataService *clientData_ = nullptr;
   std::vector<uint8_t> emittedMaskScratch_;
 };

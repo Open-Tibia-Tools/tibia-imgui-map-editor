@@ -45,7 +45,7 @@ struct ResolvedPlacementPositions {
 
 class AutoborderPreviewFootprintCache {
 public:
-  AutoborderPreviewFootprintCache(const Brushes::IBrush *brush,
+  AutoborderPreviewFootprintCache(const ::MapEditor::Brushes::IBrush *brush,
                                   const BrushSettingsService *brushSettings,
                                   const Domain::ChunkedMap *map) noexcept;
 
@@ -73,7 +73,7 @@ public:
   [[nodiscard]] static std::vector<Domain::Position>
   buildSortedFootprintPositions(const Domain::ChunkedMap &map,
                                 std::span<const Domain::Position> positions,
-                                const Brushes::GroundBrush *groundBrush,
+                                const ::MapEditor::Brushes::GroundBrush *groundBrush,
                                 bool borderArtErase);
 
 private:
@@ -87,7 +87,7 @@ private:
   void populateFeatheredMask(
       uint32_t seed, const Autoborder::AutoborderExperimentalConfig &expCfg);
 
-  const Brushes::IBrush *brush_ = nullptr;
+  const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
   const BrushSettingsService *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
 

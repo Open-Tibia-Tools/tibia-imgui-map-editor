@@ -15,6 +15,7 @@
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
 #include "IO/ZonesXmlReader.h"
