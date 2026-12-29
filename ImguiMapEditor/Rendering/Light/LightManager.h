@@ -83,11 +83,6 @@ private:
     int h = 0;
   };
 
-  static void computeChunkLight(CachedLightGrid &grid,
-                                const std::vector<Domain::LightSource> &lights,
-                                const Domain::LightConfig &config,
-                                int32_t chunk_x, int32_t chunk_y);
-
   void ensureWorkerPool();
   void resetWorkerPool() noexcept;
 

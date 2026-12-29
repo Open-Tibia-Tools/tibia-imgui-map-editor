@@ -2,8 +2,11 @@
 #include "Domain/GamePreviewState.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/LightTypes.h"
 #include "Domain/LightingSettings.h"
+#include "Rendering/Light/LightCache.h"
 #include "Rendering/Light/LightColorPalette.h"
+#include "Rendering/Light/LightCompute.h"
 #include "Rendering/Light/LightGatherer.h"
 #include "Rendering/Light/PreviewLightMap.h"
 #include "Rendering/Passes/IngameFloorFade.h"
@@ -38,6 +41,21 @@ std::unique_ptr<Domain::Item> makeItem(const Domain::ItemType &type) {
   return item;
 }
 
+void readTexelRGB(const Rendering::PreviewLightMap &lmap, int x, int y,
+                  uint8_t &r, uint8_t &g, uint8_t &b) {
+  require(x >= 0 && y >= 0 && x < lmap.getWidth() && y < lmap.getHeight(),
+          "PreviewLightMap texel coordinates out of bounds");
+  const auto &pixels = lmap.getPixels();
+  const size_t idx =
+      (static_cast<size_t>(y) * static_cast<size_t>(lmap.getWidth()) +
+       static_cast<size_t>(x)) *
+      4u;
+  require(idx + 3u < pixels.size(), "PreviewLightMap pixel buffer truncated");
+  r = pixels[idx + 0];
+  g = pixels[idx + 1];
+  b = pixels[idx + 2];
+}
+
 void testPaletteAndPreviewLightMapFalloff() {
   uint8_t r = 0, g = 0, b = 0;
   Rendering::LightColorPalette::from8bit(0, r, g, b);
@@ -53,6 +71,14 @@ void testPaletteAndPreviewLightMapFalloff() {
   Rendering::LightColorPalette::from8bit(216, r, g, b);
   require(r == 0 && g == 0 && b == 0, "Palette index >=216 must clamp to black");
 
+  const auto &ftable = Rendering::LightColorPalette::floatTable();
+  require(ftable[180].r == 1.0f && ftable[180].g == 0.0f && ftable[180].b == 0.0f,
+          "floatTable[180] must be pure red");
+  require(ftable[215].r == 1.0f && ftable[215].g == 1.0f && ftable[215].b == 1.0f,
+          "floatTable[215] must be white");
+  require(ftable[216].r == 0.0f && ftable[216].g == 0.0f && ftable[216].b == 0.0f,
+          "floatTable[216] must clamp to black");
+
   // Euclidean falloff clamp((-d + r) * 0.2f, 0, 1) + per-channel max
   Rendering::PreviewLightMap lmap;
   lmap.beginFrame(16, 16, 32, 0, 215);
@@ -60,18 +86,18 @@ void testPaletteAndPreviewLightMapFalloff() {
   lmap.addLight(7.0f * 32.0f + 16.0f, 5.0f * 32.0f + 16.0f, 7, 30);  // green
   lmap.resolvePixels();
 
-  lmap.getTexelRGB(5, 5, r, g, b);
+  readTexelRGB(lmap, 5, 5, r, g, b);
   const uint8_t exp_g_d2 = static_cast<uint8_t>(std::clamp((-2.0f + 7.0f) * 0.2f, 0.0f, 1.0f) * 255.0f);
   require(r == 255 && std::abs(int(g) - int(exp_g_d2)) <= 1 && b == 0,
           "Per-channel max at red center (5,5) mismatch");
 
-  lmap.getTexelRGB(6, 5, r, g, b);
+  readTexelRGB(lmap, 6, 5, r, g, b);
   const uint8_t exp_d1 = static_cast<uint8_t>(std::clamp((-1.0f + 7.0f) * 0.2f, 0.0f, 1.0f) * 255.0f);
   require(std::abs(int(r) - int(exp_d1)) <= 1 &&
               std::abs(int(g) - int(exp_d1)) <= 1 && b == 0,
           "Midpoint (6,5) should max red and green equally");
 
-  lmap.getTexelRGB(5, 10, r, g, b);
+  readTexelRGB(lmap, 5, 10, r, g, b);
   const uint8_t exp_r_d5 = static_cast<uint8_t>(std::clamp((-5.0f + 7.0f) * 0.2f, 0.0f, 1.0f) * 255.0f);
   const float d_green = std::sqrt(4.0f + 25.0f);
   const uint8_t exp_g_d5 = static_cast<uint8_t>(std::clamp((-d_green + 7.0f) * 0.2f, 0.0f, 1.0f) * 255.0f);
@@ -79,9 +105,35 @@ void testPaletteAndPreviewLightMapFalloff() {
               std::abs(int(g) - int(exp_g_d5)) <= 1 && b == 0,
           "Euclidean falloff at (5,10) mismatch");
 
-  lmap.getTexelRGB(14, 14, r, g, b);
+  readTexelRGB(lmap, 14, 14, r, g, b);
   require(r == 0 && g == 0 && b == 0, "Far texel outside light radius must remain ambient");
-  std::cout << "[PASS] LightColorPalette corners & PreviewLightMap Euclidean falloff + max\n";
+
+  // Verify LightCompute::computeChunkLightLayers matches PreviewLightMap texel-for-texel.
+  Rendering::CachedLightGrid grid{};
+  Rendering::FloorLightLayer layer{};
+  layer.floor = 7;
+  layer.lights = {
+      Domain::LightSource{.x = 5, .y = 5, .color = 180, .intensity = 7},
+      Domain::LightSource{.x = 7, .y = 5, .color = 30, .intensity = 7},
+  };
+  Domain::LightConfig lcfg{};
+  lcfg.enabled = true;
+  lcfg.ambient_level = 0;
+  lcfg.ambient_color = 215;
+  Rendering::computeChunkLightLayers(grid, {layer}, lcfg, 0, 0);
+  for (int y = 0; y < 16; ++y) {
+    for (int x = 0; x < 16; ++x) {
+      readTexelRGB(lmap, x, y, r, g, b);
+      const uint32_t packed = grid.pixels[static_cast<size_t>(y) * 32u + static_cast<size_t>(x)];
+      const uint8_t cr = static_cast<uint8_t>(packed & 0xFFu);
+      const uint8_t cg = static_cast<uint8_t>((packed >> 8) & 0xFFu);
+      const uint8_t cb = static_cast<uint8_t>((packed >> 16) & 0xFFu);
+      require(cr == r && cg == g && cb == b,
+              "computeChunkLightLayers must match PreviewLightMap at (" +
+                  std::to_string(x) + "," + std::to_string(y) + ")");
+    }
+  }
+  std::cout << "[PASS] LightColorPalette corners, PreviewLightMap & LightCompute Euclidean falloff parity\n";
 }
 
 void testLightingPolicy() {
@@ -161,13 +213,13 @@ void testPreviewLightMapResetShadeAndBarrier() {
   lmap.addLight(3.0f * 32.0f + 16.0f, 3.0f * 32.0f + 16.0f, 6, 30);
   lmap.resolvePixels();
 
-  lmap.getTexelRGB(3, 3, r, g, b);
+  readTexelRGB(lmap, 3, 3, r, g, b);
   require(r == 0 && g == 255 && b == 0,
           "Covered roof texel (3,3) must block lower red light and keep upper green light");
-  lmap.getTexelRGB(4, 3, r, g, b);
+  readTexelRGB(lmap, 4, 3, r, g, b);
   require(r > 180 && g > 180,
           "Open texel (4,3) must receive both lower red and upper green light");
-  lmap.getTexelRGB(2, 3, r, g, b);
+  readTexelRGB(lmap, 2, 3, r, g, b);
   require(r > 180 && g > 180,
           "Texel (2,3) skipping resetShade (FADE_OUT roof) must retain lower red light");
   std::cout << "[PASS] PreviewLightMap resetShade occlusion, fade-out skip & addLight barrier\n";

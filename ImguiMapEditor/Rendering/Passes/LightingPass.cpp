@@ -65,7 +65,6 @@ void LightingPass::prepare(SDL_GPUCopyPass *copy_pass,
   }
   context.state.last_effective_ambient_level = effective.intensity;
   context.state.last_effective_ambient_color = effective.color;
-  context.state.last_ambient_light = effective.intensity;
   context.state.last_show_all_floors = show_all_flag;
   context.state.last_floor_visibility_mode = vis_mode_flag;
   context.state.last_lighting_floor = context.current_floor;
