@@ -1,11 +1,11 @@
 #include "OutfitOverlay.h"
 #include "Core/Config.h"
+#include "Domain/PatternCalculator.h"
 #include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Tile/SpriteGeometry.h"
 #include "UI/Utils/ImGuiTexture.h"
-#include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -180,24 +180,24 @@ bool OutfitOverlay::renderLookItem(const OutfitRenderParams &params,
   const int pat_z = std::max(1, static_cast<int>(item_type->pattern_z));
   const int frames = std::max(1, static_cast<int>(item_type->frames));
 
-  Utils::PatternCoord pat{};
+  Domain::PatternCoord pat{};
   int frame = 0;
   if (params.world_pos.has_value()) {
-    Utils::MapPatternContext pctx;
+    Domain::MapPatternContext pctx;
     pctx.tile_x = params.world_pos->x;
     pctx.tile_y = params.world_pos->y;
     pctx.tile_z = params.world_pos->z;
     pctx.has_subtype = false;
     pctx.fluid_mapping = params.fluid_mapping;
-    pat = Utils::calculateMapPattern(*item_type, pctx);
+    pat = Domain::calculateMapPattern(*item_type, pctx);
     if (params.animate_items && frames > 1) {
       frame = ItemAnimation::getPhase(*item_type, params.item_elapsed_ms,
                                       params.world_pos->x, params.world_pos->y,
                                       params.world_pos->z);
     }
   } else {
-    pat = Utils::calculateUiPattern(*item_type, std::nullopt,
-                                    params.fluid_mapping);
+    pat = Domain::calculateUiPattern(*item_type, std::nullopt,
+                                     params.fluid_mapping);
     if (params.animate_items && frames > 1) {
       frame = ItemAnimation::getPhase(*item_type, params.item_elapsed_ms, 0, 0,
                                       0);
@@ -305,9 +305,10 @@ bool OutfitOverlay::renderOutfitLayer(
     const int addon_y = y_order[yi];
     for (int h = 0; h < height; ++h) {
       for (int w = 0; w < width; ++w) {
-        const uint32_t base_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
-            outfit_data, use_walking_group, w, h, 0, dir, addon_y, z_pattern,
-            frame);
+        const uint32_t base_idx =
+            Services::Visual::SpriteUtils::getOutfitSpriteIndex(
+                outfit_data, use_walking_group, w, h, 0, dir, addon_y,
+                z_pattern, frame);
         if (base_idx >= sprites.size()) {
           continue;
         }
@@ -318,9 +319,10 @@ bool OutfitOverlay::renderOutfitLayer(
 
         Rendering::Texture *texture = nullptr;
         if (has_template && sprite_manager) {
-          const uint32_t tmpl_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
-              outfit_data, use_walking_group, w, h, 1, dir, addon_y, z_pattern,
-              frame);
+          const uint32_t tmpl_idx =
+              Services::Visual::SpriteUtils::getOutfitSpriteIndex(
+                  outfit_data, use_walking_group, w, h, 1, dir, addon_y,
+                  z_pattern, frame);
           const uint32_t tmpl_id =
               (tmpl_idx < sprites.size()) ? sprites[tmpl_idx] : 0u;
           texture =

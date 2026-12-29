@@ -1,12 +1,12 @@
 #pragma once
 
+#include "Domain/PatternCalculator.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
 #include "Services/ConfigService.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/TechnicalItemRegistry.h"
-#include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -223,9 +223,10 @@ void testFlagBrushClustersAndCleanup(
           "addMissingCreatureType failed or collided between monster and NPC");
 
   // TileFlagClusters PoI + overlapping flag collision offsets
-  Utils::TileFlagClusters finder;
-  std::vector<Utils::VisibleFlagTile> vis;
-  const uint8_t bothMask = Utils::kFlagMaskPz | Utils::kFlagMaskNoPvp;
+  Services::Zones::TileFlagClusters finder;
+  std::vector<Services::Zones::VisibleFlagTile> vis;
+  const uint8_t bothMask =
+      Services::Zones::kFlagMaskPz | Services::Zones::kFlagMaskNoPvp;
   for (int y = 0; y < 4; ++y) {
     for (int x = 0; x < 4; ++x) {
       vis.push_back({x, y, bothMask});
@@ -502,12 +503,12 @@ void testCreaturePreviewParityAndOcclusion(
     Domain::ItemDefinition patItem{};
     patItem.pattern_x = 2;
     patItem.pattern_y = 2;
-    Utils::MapPatternContext pctx{};
+    Domain::MapPatternContext pctx{};
     pctx.tile_x = 5;
     pctx.tile_y = 4;
     pctx.tile_z = 7;
     pctx.has_subtype = false;
-    const auto mapPat = Utils::calculateMapPattern(patItem, pctx);
+    const auto mapPat = Domain::calculateMapPattern(patItem, pctx);
     require(mapPat.x == 1u && mapPat.y == 0u && mapPat.z == 0u,
             "lookItem map pattern must use world (x%px, y%py, z%pz)");
   }

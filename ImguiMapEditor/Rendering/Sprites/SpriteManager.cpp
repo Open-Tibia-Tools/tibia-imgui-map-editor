@@ -1,6 +1,5 @@
 #include "SpriteManager.h"
 
-#include "Core/OutfitColors.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Services/SecondaryClientConstants.h"
 #include <spdlog/spdlog.h>

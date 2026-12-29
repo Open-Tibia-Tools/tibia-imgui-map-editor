@@ -1,8 +1,7 @@
-#include "SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <algorithm>
 
-namespace MapEditor {
-namespace Utils {
+namespace MapEditor::Services::Visual {
 
 uint32_t SpriteUtils::getSpriteIndex(int width, int height, int layers,
                                      int pattern_x_count, int pattern_y_count,
@@ -109,5 +108,4 @@ SpriteUtils::loadDecodedSprite(const std::shared_ptr<IO::SprReader> &spr_reader,
   return std::move(decoded->rgba_data);
 }
 
-} // namespace Utils
-} // namespace MapEditor
+} // namespace MapEditor::Services::Visual

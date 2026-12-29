@@ -9,7 +9,7 @@
 #include <optional>
 #include <vector>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Visual {
 
 struct RasterizedItemSprite {
     uint16_t width = 0;
@@ -32,7 +32,7 @@ struct ItemRasterizeOptions {
 
 /**
  * Pure-CPU composite rasterizer for an ItemType's representative UI sprite.
- * Produces top-down straight-alpha RGBA8 with zero OpenGL/ImGui dependencies.
+ * Produces top-down straight-alpha RGBA8 with zero GPU/ImGui dependencies.
  * Falls back to pattern (0, 0, 0) when the representative UI pattern produces
  * no visible pixels.
  */
@@ -41,4 +41,4 @@ rasterizeItemSprite(const Domain::ItemType& type,
                     IO::ISpriteSource& sprite_source,
                     const ItemRasterizeOptions& options = {});
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Visual

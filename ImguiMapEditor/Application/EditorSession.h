@@ -143,7 +143,15 @@ public:
   }
 
   // Precise tile invalidation + dirty state notification (avoids invalidateAll)
-  void notifyTilesMutated(std::span<const Domain::Position> positions) override;
+  void notifyTilesMutated(std::span<const Domain::Position> positions);
+
+protected:
+  void notifyTilesMutatedRange(const Domain::Position *positions,
+                               size_t count) override {
+    notifyTilesMutated(std::span<const Domain::Position>(positions, count));
+  }
+
+public:
 
   // Incrementally reconciles Search Results & active canvas pulse for mutated tiles
   void reconcileSearchResults(std::span<const Domain::Position> positions);

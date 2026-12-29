@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Domain/Tile.h"
-#include "Utils/TileFlagClusters.h"
+#include "Services/Zones/TileFlagClusters.h"
 #include <cstdint>
 #include <imgui.h>
 #include <vector>
@@ -28,9 +28,9 @@ public:
 
 private:
   std::vector<Domain::Chunk *> chunk_buffer_;
-  std::vector<Utils::VisibleFlagTile> visible_tiles_;
+  std::vector<Services::Zones::VisibleFlagTile> visible_tiles_;
   std::vector<uint8_t> mask_grid_;
-  Utils::TileFlagClusters cluster_finder_;
+  Services::Zones::TileFlagClusters cluster_finder_;
 };
 
 } // namespace MapEditor::Rendering

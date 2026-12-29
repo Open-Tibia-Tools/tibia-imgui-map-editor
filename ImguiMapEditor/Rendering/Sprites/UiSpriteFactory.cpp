@@ -1,10 +1,10 @@
 #include "UiSpriteFactory.h"
+#include "Domain/PatternCalculator.h"
 #include "Rendering/Core/GpuDevice.h"
+#include "Services/Visual/SpriteUtils.h"
 #include "UiOutfitSpriteCompositor.h"
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
-#include "Utils/PatternCalculator.h"
-#include "Utils/SpriteUtils.h"
 #include <algorithm>
 #include <numeric>
 
@@ -84,7 +84,7 @@ bool gatherItemParts(IO::ISpriteSource *src, const Domain::ItemType &type,
   for (int cy = 0; cy < h; ++cy) {
     for (int cx = 0; cx < w; ++cx) {
       for (int layer = 0; layer < layers; ++layer) {
-        const size_t idx = Utils::SpriteUtils::getSpriteIndex(
+        const size_t idx = Visual::SpriteUtils::getSpriteIndex(
             &type, cx, cy, layer, px, py, pz, frame);
         if (idx >= type.sprite_ids.size()) {
           continue;
@@ -93,7 +93,7 @@ bool gatherItemParts(IO::ISpriteSource *src, const Domain::ItemType &type,
         if (sid == 0) {
           continue;
         }
-        auto decoded = Utils::SpriteUtils::loadDecodedSprite(src, sid);
+        auto decoded = Visual::SpriteUtils::loadDecodedSprite(src, sid);
         if (!decoded || !decoded->valid() ||
             !UiSpriteFactory::hasVisiblePixels(*decoded)) {
           continue;
@@ -242,7 +242,7 @@ SpriteGridSpan UiSpriteFactory::queryItemSpriteGridSpan(
     int maxW = 32;
     int maxH = 32;
     for (int layer = 0; layer < layers; ++layer) {
-      const size_t idx = Utils::SpriteUtils::getSpriteIndex(
+      const size_t idx = Visual::SpriteUtils::getSpriteIndex(
           &item, 0, 0, layer, patX, 0, 0, 0);
       if (idx >= item.sprite_ids.size()) {
         continue;
@@ -273,7 +273,7 @@ SpriteGridSpan UiSpriteFactory::queryItemSpriteGridSpan(
           static_cast<size_t>(cy) * static_cast<size_t>(gridCols) +
           static_cast<size_t>(cx);
       for (int layer = 0; layer < layers; ++layer) {
-        const size_t idx = Utils::SpriteUtils::getSpriteIndex(
+        const size_t idx = Visual::SpriteUtils::getSpriteIndex(
             &item, cx, cy, layer, patX, 0, 0, 0);
         if (idx >= item.sprite_ids.size()) {
           continue;
@@ -282,7 +282,8 @@ SpriteGridSpan UiSpriteFactory::queryItemSpriteGridSpan(
         if (sid == 0) {
           continue;
         }
-        auto decoded = Utils::SpriteUtils::loadDecodedSprite(sprite_source, sid);
+        auto decoded =
+            Visual::SpriteUtils::loadDecodedSprite(sprite_source, sid);
         if (!decoded || !decoded->valid() || !hasVisiblePixels(*decoded)) {
           continue;
         }
@@ -341,7 +342,7 @@ SpriteFrame UiSpriteFactory::composeItemFrame(
   if (!src || !type || type->sprite_ids.empty()) {
     return {};
   }
-  const auto pat = Utils::calculateUiPattern(*type, subtype, fluid_mapping);
+  const auto pat = Domain::calculateUiPattern(*type, subtype, fluid_mapping);
   const int safe_frames = std::max<int>(1, type->frames);
   const int req_frame = ((frame % safe_frames) + safe_frames) % safe_frames;
 
@@ -414,7 +415,7 @@ const SpriteFrame &UiSpriteFactory::getItemFrame(
   }
   const Domain::FluidMapping eff_mapping =
       fluid_mapping.value_or(fluid_mapping_);
-  const auto pat = Utils::calculateUiPattern(*type, subtype, eff_mapping);
+  const auto pat = Domain::calculateUiPattern(*type, subtype, eff_mapping);
   const uint32_t key_id = (type->server_id != 0) ? type->server_id
                                                  : type->client_id;
   const uint64_t key = makeItemKey(key_id, pat.x, pat.y, pat.z, frame);
@@ -467,7 +468,7 @@ Rendering::Texture *UiSpriteFactory::getItemTexture(
   }
   const Domain::FluidMapping eff_mapping =
       fluid_mapping.value_or(fluid_mapping_);
-  const auto pat = Utils::calculateUiPattern(*type, subtype, eff_mapping);
+  const auto pat = Domain::calculateUiPattern(*type, subtype, eff_mapping);
   const uint32_t key_id = (type->server_id != 0) ? type->server_id
                                                  : type->client_id;
   const uint64_t key = makeItemKey(key_id, pat.x, pat.y, pat.z, frame);

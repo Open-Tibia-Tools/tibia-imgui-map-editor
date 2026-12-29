@@ -17,6 +17,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/MapPropertyService.h"
+#include "Services/Properties/PositionParser.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyCapabilityResolver.h"
 #include "Services/Properties/PropertyPlanner.h"
@@ -24,7 +25,6 @@
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/PropertiesServiceTestFixture.h"
-#include "Utils/PositionParser.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -49,7 +49,7 @@ static_assert(kMaxItemTier == 255u,
               "kMaxItemTier must match OTBM uint8_t tier ceiling");
 
 void testPositionParser() {
-  using Utils::parsePositionString;
+  using Services::Properties::parsePositionString;
   const Position expected{100, 200, 7};
 
   require(parsePositionString("{x = 100, y = 200, z = 7}") == expected, "Lua table");

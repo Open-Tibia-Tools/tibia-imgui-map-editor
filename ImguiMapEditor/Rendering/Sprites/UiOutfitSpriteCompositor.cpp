@@ -1,9 +1,9 @@
 #include "UiOutfitSpriteCompositor.h"
 #include "Core/OutfitColors.h"
+#include "Services/Visual/SpriteUtils.h"
 #include "UiSpriteFactory.h"
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
-#include "Utils/SpriteUtils.h"
 #include <algorithm>
 #include <cstddef>
 #include <utility>
@@ -100,23 +100,23 @@ void gatherOutfitDrawParts(IO::ISpriteSource *src,
   for (int yp : y_order) {
     for (int cy = 0; cy < h; ++cy) {
       for (int cx = 0; cx < w; ++cx) {
-        const uint32_t base_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+        const uint32_t base_idx = Visual::SpriteUtils::getOutfitSpriteIndex(
             &data, use_walking, cx, cy, 0, safe_dir, yp, z_pattern, frame);
         if (base_idx >= sprites.size() || sprites[base_idx] == 0) {
           continue;
         }
         auto base =
-            Utils::SpriteUtils::loadDecodedSprite(src, sprites[base_idx]);
+            Visual::SpriteUtils::loadDecodedSprite(src, sprites[base_idx]);
         if (!base || !base->valid()) {
           continue;
         }
         if (layers >= 2) {
-          const uint32_t tmpl_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+          const uint32_t tmpl_idx = Visual::SpriteUtils::getOutfitSpriteIndex(
               &data, use_walking, cx, cy, 1, safe_dir, yp, z_pattern, frame);
           if (tmpl_idx < sprites.size() && sprites[tmpl_idx] != 0 &&
               sprites[tmpl_idx] != sprites[base_idx]) {
             auto tmpl =
-                Utils::SpriteUtils::loadDecodedSprite(src, sprites[tmpl_idx]);
+                Visual::SpriteUtils::loadDecodedSprite(src, sprites[tmpl_idx]);
             const size_t px_count =
                 static_cast<size_t>(base->width) * base->height;
             if (tmpl && tmpl->valid() &&

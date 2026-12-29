@@ -4,9 +4,9 @@
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 #include "Services/Replace/SmartMetaTable.h"
+#include "Services/Visual/ItemSpriteRasterizer.h"
 #include "Services/Visual/SpriteVisualSignature.h"
 #include "Utils/HashUtils.h"
-#include "Utils/ItemSpriteRasterizer.h"
 
 #include <algorithm>
 #include <array>
@@ -228,9 +228,9 @@ extractItemFeatures(const Domain::ItemType& type,
         return std::nullopt;
     }
 
-    const auto raster = Utils::rasterizeItemSprite(
+    const auto raster = Services::Visual::rasterizeItemSprite(
         type, sprite_source,
-        Utils::ItemRasterizeOptions{
+        Services::Visual::ItemRasterizeOptions{
             .frame = 0u,
             .subtype = std::nullopt,
             .crop_empty_cells = false,

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Domain {
 
 struct PatternCoord {
   uint8_t x = 0;
@@ -23,7 +23,7 @@ struct MapPatternContext {
   bool has_subtype = false;
   bool hook_south = false;
   bool hook_east = false;
-  Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
+  FluidMapping fluid_mapping = FluidMapping::Tfs;
 };
 
 [[nodiscard]] inline uint8_t euclidModU8(int value, uint8_t modulus) noexcept {
@@ -36,7 +36,7 @@ struct MapPatternContext {
 }
 
 [[nodiscard]] inline PatternCoord
-calculateMapPattern(const Domain::ItemType &type,
+calculateMapPattern(const ItemType &type,
                     const MapPatternContext &ctx) noexcept {
   const uint8_t pat_x = std::max<uint8_t>(1, type.pattern_x);
   const uint8_t pat_y = std::max<uint8_t>(1, type.pattern_y);
@@ -51,18 +51,18 @@ calculateMapPattern(const Domain::ItemType &type,
   }
 
   if (type.isFluidContainer() || type.isSplash()) {
-    const uint16_t fluid = ctx.has_subtype ? ctx.subtype : Domain::LIQUID_NONE;
+    const uint16_t fluid = ctx.has_subtype ? ctx.subtype : LIQUID_NONE;
     const uint16_t slot_count = static_cast<uint16_t>(pat_x) * pat_y;
-    const uint8_t idx = Domain::serverFluidToSpritePatternForSlots(
+    const uint8_t idx = serverFluidToSpritePatternForSlots(
         fluid, slot_count, ctx.fluid_mapping);
-    const auto pxy = Domain::resolveSubtypePattern(idx, pat_x, pat_y);
+    const auto pxy = resolveSubtypePattern(idx, pat_x, pat_y);
     return PatternCoord{pxy.x, pxy.y, 0};
   }
 
   if (type.isStackable()) {
     const uint16_t count = ctx.has_subtype ? ctx.subtype : 1u;
-    const uint8_t idx = Domain::stackableCountToIndex(count);
-    const auto pxy = Domain::resolveSubtypePattern(idx, pat_x, pat_y);
+    const uint8_t idx = stackableCountToIndex(count);
+    const auto pxy = resolveSubtypePattern(idx, pat_x, pat_y);
     return PatternCoord{pxy.x, pxy.y, 0};
   }
 
@@ -74,9 +74,8 @@ calculateMapPattern(const Domain::ItemType &type,
 }
 
 [[nodiscard]] inline PatternCoord
-calculateUiPattern(const Domain::ItemType &type,
-                   std::optional<uint16_t> subtype,
-                   Domain::FluidMapping fluid_mapping) noexcept {
+calculateUiPattern(const ItemType &type, std::optional<uint16_t> subtype,
+                   FluidMapping fluid_mapping) noexcept {
   const uint8_t pat_x = std::max<uint8_t>(1, type.pattern_x);
   const uint8_t pat_y = std::max<uint8_t>(1, type.pattern_y);
 
@@ -85,23 +84,23 @@ calculateUiPattern(const Domain::ItemType &type,
   }
 
   if (type.isFluidContainer() || type.isSplash()) {
-    const uint16_t fluid = subtype.value_or(Domain::LIQUID_WATER);
+    const uint16_t fluid = subtype.value_or(LIQUID_WATER);
     const uint16_t slot_count = static_cast<uint16_t>(pat_x) * pat_y;
-    const uint8_t idx = Domain::serverFluidToSpritePatternForSlots(
+    const uint8_t idx = serverFluidToSpritePatternForSlots(
         fluid, slot_count, fluid_mapping);
-    const auto pxy = Domain::resolveSubtypePattern(idx, pat_x, pat_y);
+    const auto pxy = resolveSubtypePattern(idx, pat_x, pat_y);
     return PatternCoord{pxy.x, pxy.y, 0};
   }
 
   if (type.isStackable()) {
     const uint8_t idx = subtype.has_value()
-                            ? Domain::stackableCountToIndex(*subtype)
-                            : Domain::representativeStackIndex(pat_x);
-    const auto pxy = Domain::resolveSubtypePattern(idx, pat_x, pat_y);
+                            ? stackableCountToIndex(*subtype)
+                            : representativeStackIndex(pat_x);
+    const auto pxy = resolveSubtypePattern(idx, pat_x, pat_y);
     return PatternCoord{pxy.x, pxy.y, 0};
   }
 
   return PatternCoord{0, 0, 0};
 }
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Domain

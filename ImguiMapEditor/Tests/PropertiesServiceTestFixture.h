@@ -53,8 +53,9 @@ public:
     modified_ = m;
   }
   uint64_t getMapMutationEpoch() const noexcept override { return epoch_; }
-  void notifyTilesMutated(
-      std::span<const MapEditor::Domain::Position> positions) override {
+  void notifyTilesMutatedRange(const MapEditor::Domain::Position *data,
+                               size_t count) override {
+    const std::span<const MapEditor::Domain::Position> positions(data, count);
     ++notify_calls_;
     ++epoch_;
     last_mutated_.assign(positions.begin(), positions.end());

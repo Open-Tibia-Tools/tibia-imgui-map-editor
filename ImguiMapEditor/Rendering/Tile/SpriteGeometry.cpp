@@ -1,4 +1,5 @@
 #include "Rendering/Tile/SpriteGeometry.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/SubtypePattern.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Animation/CreatureAnimation.h"
@@ -7,8 +8,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
-#include "Utils/PatternCalculator.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -177,7 +177,7 @@ void appendOutfitGridParts(const IO::ClientItem &outfit_data,
       fillOutfitAddonOrder(outfit_data, pattern_y_count, addons, dir, y_order);
 
   auto fetchBaseId = [&](int cx, int cy, int yp) -> uint32_t {
-    const uint32_t idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+    const uint32_t idx = Services::Visual::SpriteUtils::getOutfitSpriteIndex(
         &outfit_data, use_walking_group, cx, cy, 0, dir, yp, z_pattern, frame);
     return (idx < sprites.size()) ? sprites[idx] : 0u;
   };
@@ -334,7 +334,7 @@ void computeItemPartRects(const Domain::ItemType &item_type,
       params.zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   const int64_t effective_ms = animate ? params.anim_global_ms : 0;
 
-  Utils::MapPatternContext pctx{
+  Domain::MapPatternContext pctx{
       .tile_x = params.tile_x,
       .tile_y = params.tile_y,
       .tile_z = params.tile_z,
@@ -355,7 +355,7 @@ void computeItemPartRects(const Domain::ItemType &item_type,
     } else if (!has_patterns && frames <= 1) {
       sprite_id = item_type.sprite_ids[0];
     } else {
-      const Utils::PatternCoord pat = Utils::calculateMapPattern(item_type, pctx);
+      const Domain::PatternCoord pat = Domain::calculateMapPattern(item_type, pctx);
       const int frame =
           (frames > 1)
               ? ItemAnimation::getPhase(item_type, effective_ms, params.tile_x,
@@ -383,7 +383,7 @@ void computeItemPartRects(const Domain::ItemType &item_type,
   }
 
   const int layers = std::max<int>(1, item_type.layers);
-  const Utils::PatternCoord pat = Utils::calculateMapPattern(item_type, pctx);
+  const Domain::PatternCoord pat = Domain::calculateMapPattern(item_type, pctx);
   const int frame =
       (frames > 1)
           ? ItemAnimation::getPhase(item_type, effective_ms, params.tile_x,

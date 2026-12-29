@@ -4,7 +4,7 @@
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <algorithm>
 
 namespace MapEditor::Rendering {
@@ -92,9 +92,10 @@ bool updateChunkAnimatedPatches(ChunkSpriteCache &cache,
         continue;
       }
 
-      const uint32_t base_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
-          cp.outfit_data, cp.use_walking_group, cp.cx, cp.cy, 0, cp.dir,
-          cp.y_pattern, cp.z_pattern, res.frame);
+      const uint32_t base_idx =
+          Services::Visual::SpriteUtils::getOutfitSpriteIndex(
+              cp.outfit_data, cp.use_walking_group, cp.cx, cp.cy, 0, cp.dir,
+              cp.y_pattern, cp.z_pattern, res.frame);
       if (base_idx >= cp.sprites->size()) {
         continue;
       }
@@ -113,9 +114,10 @@ bool updateChunkAnimatedPatches(ChunkSpriteCache &cache,
           cp.use_walking_group ? cp.outfit_data->walk_layers
                                : cp.outfit_data->layers;
       if (layers >= 2) {
-        const uint32_t t_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
-            cp.outfit_data, cp.use_walking_group, cp.cx, cp.cy, 1, cp.dir,
-            cp.y_pattern, cp.z_pattern, res.frame);
+        const uint32_t t_idx =
+            Services::Visual::SpriteUtils::getOutfitSpriteIndex(
+                cp.outfit_data, cp.use_walking_group, cp.cx, cp.cy, 1, cp.dir,
+                cp.y_pattern, cp.z_pattern, res.frame);
         if (t_idx < cp.sprites->size()) {
           template_id = (*cp.sprites)[t_idx];
         }

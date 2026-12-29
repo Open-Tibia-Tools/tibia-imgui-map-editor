@@ -1,5 +1,6 @@
 #include "Rendering/Tile/ItemRenderer.h"
 #include "Core/Config.h"
+#include "Domain/PatternCalculator.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/ColorFilter.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
@@ -8,7 +9,6 @@
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientConstants.h"
 #include "Services/SecondaryClientData.h"
-#include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -126,7 +126,7 @@ void ItemRenderer::queueWithColor(
     const bool has_patterns =
         (pat_x_count > 1 || pat_y_count > 1 || pat_z_count > 1);
 
-    Utils::MapPatternContext pctx;
+    Domain::MapPatternContext pctx;
     pctx.tile_x = tile_x;
     pctx.tile_y = tile_y;
     pctx.tile_z = tile_z;
@@ -164,8 +164,8 @@ void ItemRenderer::queueWithColor(
       } else if (!has_patterns && item_type->frames <= 1) {
         sprite_id = item_type->sprite_ids[0];
       } else {
-        const Utils::PatternCoord pat =
-            Utils::calculateMapPattern(*item_type, pctx);
+        const Domain::PatternCoord pat =
+            Domain::calculateMapPattern(*item_type, pctx);
         const int frames = std::max<int>(1, item_type->frames);
         const int frame =
             (frames > 1)
@@ -251,8 +251,8 @@ void ItemRenderer::queueWithColor(
       uint16_t base_pattern_slot = 0;
       if (item_type->frames > 1 && emitter_.hasTileCache()) {
         const int layers = std::max<int>(1, item_type->layers);
-        const Utils::PatternCoord pat =
-            Utils::calculateMapPattern(*item_type, pctx);
+        const Domain::PatternCoord pat =
+            Domain::calculateMapPattern(*item_type, pctx);
         base_pattern_slot = static_cast<uint16_t>(
             ((pat.z * pat_y_count + pat.y) * pat_x_count + pat.x) * layers);
       }

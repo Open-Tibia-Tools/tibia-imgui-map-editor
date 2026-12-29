@@ -8,7 +8,7 @@
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

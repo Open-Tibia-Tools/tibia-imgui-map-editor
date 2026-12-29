@@ -1,10 +1,9 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
-#include <vector>
-#include <unordered_map>
-#include <memory>
-#include "Domain/Outfit.h"
+
 namespace MapEditor {
 namespace Rendering {
 
@@ -12,7 +11,7 @@ namespace Rendering {
  * RME's pre-computed outfit color lookup table (133 colors).
  * Format: 0xRRGGBB
  */
-static constexpr uint32_t TemplateOutfitLookupTable[] = {
+inline constexpr std::array<uint32_t, 133> TemplateOutfitLookupTable = {{
     0xFFFFFF, 0xFFD4BF, 0xFFE9BF, 0xFFFFBF, 0xE9FFBF, 0xD4FFBF, 0xBFFFBF,
     0xBFFFD4, 0xBFFFE9, 0xBFFFFF, 0xBFE9FF, 0xBFD4FF, 0xBFBFFF, 0xD4BFFF,
     0xE9BFFF, 0xFFBFFF, 0xFFBFE9, 0xFFBFD4, 0xFFBFBF, 0xDADADA, 0xBF9F8F,
@@ -32,9 +31,9 @@ static constexpr uint32_t TemplateOutfitLookupTable[] = {
     0xBF003F, 0xBF0000, 0x242424, 0x7F2A00, 0x7F5500, 0x7F7F00, 0x557F00,
     0x2A7F00, 0x007F00, 0x007F2A, 0x007F55, 0x007F7F, 0x00547F, 0x002A7F,
     0x00007F, 0x2A007F, 0x54007F, 0x7F007F, 0x7F0055, 0x7F002A, 0x7F0000
-};
+}};
 
-constexpr size_t OUTFIT_COLOR_COUNT = sizeof(TemplateOutfitLookupTable) / sizeof(TemplateOutfitLookupTable[0]);
+inline constexpr size_t OUTFIT_COLOR_COUNT = TemplateOutfitLookupTable.size();
 
 /**
  * Get outfit color RGB from index (0-132).
@@ -68,7 +67,7 @@ inline int getTemplatePartFromColor(uint8_t r, uint8_t g, uint8_t b) {
     // Template mask uses pure colors:
     // Yellow (R+G, no B) = head
     // Red (R only) = body
-    // Green (G only) = legs  
+    // Green (G only) = legs
     // Blue (B only) = feet
     if (r && g && !b) return 0;      // Yellow => head
     if (r && !g && !b) return 1;     // Red => body
@@ -84,33 +83,25 @@ inline int getTemplatePartFromColor(uint8_t r, uint8_t g, uint8_t b) {
 class OutfitColorizer {
 public:
     /**
-     * Apply outfit colors to RGBA pixel data.
-     * @param basePixels Base sprite RGBA data (will be modified in-place)
-     * @param templatePixels Template mask RGBA data (template layer)
-     * @param pixelCount Number of pixels (width * height)
-     * @param outfit Outfit with head/body/legs/feet color indices
+     * Apply outfit color indices to RGBA pixel data.
      */
-    static void colorize(uint8_t* basePixels, const uint8_t* templatePixels, 
-                         size_t pixelCount, const Domain::Outfit& outfit) {
+    static void colorize(uint8_t* basePixels, const uint8_t* templatePixels,
+                         size_t pixelCount, uint8_t lookHead, uint8_t lookBody,
+                         uint8_t lookLegs, uint8_t lookFeet) {
         if (!basePixels || !templatePixels) return;
-        
-        uint8_t lookHead = static_cast<uint8_t>(outfit.lookHead);
-        uint8_t lookBody = static_cast<uint8_t>(outfit.lookBody);
-        uint8_t lookLegs = static_cast<uint8_t>(outfit.lookLegs);
-        uint8_t lookFeet = static_cast<uint8_t>(outfit.lookFeet);
-        
+
         for (size_t i = 0; i < pixelCount; ++i) {
             size_t idx = i * 4;  // RGBA
             uint8_t& r = basePixels[idx + 0];
             uint8_t& g = basePixels[idx + 1];
             uint8_t& b = basePixels[idx + 2];
             // alpha at idx + 3
-            
+
             // Template is also RGBA
             uint8_t tr = templatePixels[idx + 0];
             uint8_t tg = templatePixels[idx + 1];
             uint8_t tb = templatePixels[idx + 2];
-            
+
             int part = getTemplatePartFromColor(tr, tg, tb);
             switch (part) {
                 case 0: colorizePixel(lookHead, r, g, b); break;
@@ -120,6 +111,25 @@ public:
                 default: break;  // Not a template pixel, keep original
             }
         }
+    }
+
+    /**
+     * Apply outfit colors from any outfit-like struct exposing lookHead/Body/Legs/Feet.
+     */
+    template <typename OutfitT>
+        requires requires(const OutfitT& o) {
+            o.lookHead;
+            o.lookBody;
+            o.lookLegs;
+            o.lookFeet;
+        }
+    static void colorize(uint8_t* basePixels, const uint8_t* templatePixels,
+                         size_t pixelCount, const OutfitT& outfit) {
+        colorize(basePixels, templatePixels, pixelCount,
+                 static_cast<uint8_t>(outfit.lookHead),
+                 static_cast<uint8_t>(outfit.lookBody),
+                 static_cast<uint8_t>(outfit.lookLegs),
+                 static_cast<uint8_t>(outfit.lookFeet));
     }
 };
 

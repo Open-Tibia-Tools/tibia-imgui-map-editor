@@ -5,7 +5,7 @@
 #include <optional>
 #include <string_view>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Properties {
 
 struct PositionParseOptions {
   uint32_t max_width = 0;  // 0 = unbounded (still enforces [0, 65535])
@@ -29,4 +29,4 @@ struct PositionParseOptions {
 parsePositionString(std::string_view input,
                     PositionParseOptions options = {}) noexcept;
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Properties

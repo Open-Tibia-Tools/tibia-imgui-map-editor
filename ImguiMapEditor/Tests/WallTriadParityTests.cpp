@@ -16,6 +16,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/MapInstance.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
 #include "IO/BrushXmlReader.h"
 #include "Services/Autoborder/AutoborderEngine.h"
@@ -28,7 +29,6 @@
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Rendering/Tile/TileHookUtils.h"
-#include "Utils/PatternCalculator.h"
 
 #include <algorithm>
 #include <iostream>

@@ -2,7 +2,7 @@
 #include "Core/OutfitColors.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Core/GpuDevice.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <utility>
 
 namespace MapEditor {
@@ -40,8 +40,8 @@ std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
     return std::nullopt;
   }
 
-  auto base_sprite =
-      Utils::SpriteUtils::loadDecodedSprite(sprite_source_.get(), base_sprite_id);
+  auto base_sprite = Visual::SpriteUtils::loadDecodedSprite(
+      sprite_source_.get(), base_sprite_id);
   if (!base_sprite || !base_sprite->valid()) {
     return std::nullopt;
   }
@@ -56,7 +56,7 @@ std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
 
   // Load and apply template if present
   if (template_sprite_id != 0 && template_sprite_id != base_sprite_id) {
-    auto template_sprite = Utils::SpriteUtils::loadDecodedSprite(
+    auto template_sprite = Visual::SpriteUtils::loadDecodedSprite(
         sprite_source_.get(), template_sprite_id);
     const size_t pixel_count = static_cast<size_t>(base_sprite->width) *
                                static_cast<size_t>(base_sprite->height);

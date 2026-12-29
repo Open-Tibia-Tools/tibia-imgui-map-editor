@@ -285,10 +285,9 @@ set(IO_SOURCES
 set(SERVICES_SOURCES
     Utils/ImageFileLoader.cpp
     Utils/HighlightPalette.cpp
-    Utils/ItemSpriteRasterizer.cpp
-    Utils/SpriteUtils.cpp
-    Utils/TileFlagClusters.cpp
     Services/StoragePaths.cpp
+    Services/Visual/ItemSpriteRasterizer.cpp
+    Services/Visual/SpriteUtils.cpp
     Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
     Services/BrushFootprintCalculator.cpp
@@ -392,6 +391,7 @@ set(SERVICES_SOURCES
     Services/Brushes/WallLookupService.cpp
     Services/Brushes/TableLookupService.cpp
     Services/Brushes/CarpetLookupService.cpp
+    Services/Zones/TileFlagClusters.cpp
     Services/Zones/ZoneToolRegistry.cpp
     Services/Search/MissingGroundClassifier.cpp
     Services/Search/MapSearchScanner.cpp
@@ -399,7 +399,7 @@ set(SERVICES_SOURCES
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
     # Properties System Rework
-    Utils/PositionParser.cpp
+    Services/Properties/PositionParser.cpp
     Services/Properties/PropertyUniquenessIndex.cpp
     Services/Properties/PropertyTargetResolver.cpp
     Services/Properties/PropertyCapabilityResolver.cpp

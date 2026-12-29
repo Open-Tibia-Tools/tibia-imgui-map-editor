@@ -17,8 +17,8 @@
 #include "RawBrushPreviewProvider.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Services/Zones/TileFlagColors.h"
 #include "SpawnPreviewProvider.h"
-#include "Utils/TileFlagColors.h"
 #include "ZoneBrushPreviewProvider.h"
 #include <spdlog/spdlog.h>
 
@@ -34,7 +34,7 @@ constexpr uint32_t packPreviewArgb(const MapEditor::Core::TileIndicatorVisual &v
 }
 
 uint32_t flagBrushPreviewColor(MapEditor::Domain::TileFlag flag) noexcept {
-  const auto c = MapEditor::Utils::getTileFlagColor(flag);
+  const auto c = MapEditor::Services::Zones::getTileFlagColor(flag);
   return (0x80u << 24) | (static_cast<uint32_t>(c.r) << 16) |
          (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
 }

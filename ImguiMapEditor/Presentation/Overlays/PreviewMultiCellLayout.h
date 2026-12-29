@@ -5,13 +5,13 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/PreviewOverlayTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Services/ClientDataService.h"
-#include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -68,7 +68,7 @@ struct PreviewItemPatternOptions {
   const int patZ = std::max(1, static_cast<int>(itemType.pattern_z));
   const int frames = std::max(1, static_cast<int>(itemType.frames));
 
-  Utils::MapPatternContext pctx;
+  Domain::MapPatternContext pctx;
   pctx.tile_x = worldPos.x;
   pctx.tile_y = worldPos.y;
   pctx.tile_z = worldPos.z;
@@ -112,7 +112,7 @@ struct PreviewItemPatternOptions {
     pctx.hook_east = hooks.hook_east;
   }
 
-  const auto pat = Utils::calculateMapPattern(itemType, pctx);
+  const auto pat = Domain::calculateMapPattern(itemType, pctx);
   const int frame =
       (options.animateItems && animTicks && frames > 1)
           ? Rendering::ItemAnimation::getPhase(itemType, animTicks->global_ms,

@@ -2,6 +2,7 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
 #include "Application/Selection/TilePartCollector.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
@@ -10,7 +11,6 @@
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
 #include "Services/ClientDataService.h"
-#include "Utils/PatternCalculator.h"
 
 #include <iostream>
 #include <memory>
@@ -135,14 +135,14 @@ void testResolvedTileHooksDatOnly() {
   Domain::ItemType hangable{};
   hangable.flags = Domain::ItemFlag::IsHangable;
   hangable.pattern_x = 3;
-  Utils::MapPatternContext pctx{};
-  require(Utils::calculateMapPattern(hangable, pctx).x == 0u,
+  Domain::MapPatternContext pctx{};
+  require(Domain::calculateMapPattern(hangable, pctx).x == 0u,
           "Hangable without DAT hooks must select unhooked pattern 0");
   pctx.hook_east = true;
-  require(Utils::calculateMapPattern(hangable, pctx).x == 2u,
+  require(Domain::calculateMapPattern(hangable, pctx).x == 2u,
           "Hangable with DAT HookEast must select pattern 2");
   pctx.hook_south = true;
-  require(Utils::calculateMapPattern(hangable, pctx).x == 1u,
+  require(Domain::calculateMapPattern(hangable, pctx).x == 1u,
           "Hangable with both DAT HookSouth and HookEast must prefer South (pattern 1)");
 
   std::cout << "[PASS] ResolvedTileHooks explicit DAT HookSouth/HookEast only\n";

@@ -154,14 +154,14 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   ItemType hangType;
   hangType.flags = ItemFlag::IsHangable;
   hangType.pattern_x = 3;
-  Utils::MapPatternContext pctx;
-  require(Utils::calculateMapPattern(hangType, pctx).x == 0,
+  Domain::MapPatternContext pctx;
+  require(Domain::calculateMapPattern(hangType, pctx).x == 0,
           "Hangable without DAT hooks must select unhooked pattern 0");
   pctx.hook_east = true;
-  require(Utils::calculateMapPattern(hangType, pctx).x == 2,
+  require(Domain::calculateMapPattern(hangType, pctx).x == 2,
           "Hangable with hook_east must select East pattern 2");
   pctx.hook_south = true;
-  require(Utils::calculateMapPattern(hangType, pctx).x == 1,
+  require(Domain::calculateMapPattern(hangType, pctx).x == 1,
           "Hangable hook_south must take priority over hook_east");
 
   // Unknown <wall type> skipped & bogus door hate="true" does not leak.

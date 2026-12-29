@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Zones {
 
 struct FlagRgba {
   uint8_t r = 0;
@@ -75,4 +75,4 @@ findFlagVisualByMaskBit(uint8_t maskBit) noexcept {
   return {255, 255, 0, 128};
 }
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Zones

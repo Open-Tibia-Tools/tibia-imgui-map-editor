@@ -6,7 +6,7 @@
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Tile/SpriteGeometry.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,7 +26,7 @@ bool hasAnyNonZeroOutfitFrame(const IO::ClientItem *data,
     return false;
   }
   for (int f = 0; f < frame_count; ++f) {
-    const uint32_t idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+    const uint32_t idx = Services::Visual::SpriteUtils::getOutfitSpriteIndex(
         data, use_walking_group, cx, cy, 0, dir, y_pattern, z_pattern, f);
     if (idx < sprites->size() && (*sprites)[idx] != 0) {
       return true;
@@ -132,7 +132,7 @@ fetchOutfitPartRegion(const OutfitGridContext &ctx, int cx, int cy,
                       uint32_t &out_template_id) {
   out_base_id = 0;
   out_template_id = 0;
-  const uint32_t base_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+  const uint32_t base_idx = Services::Visual::SpriteUtils::getOutfitSpriteIndex(
       ctx.outfit_data, ctx.use_walking_group, cx, cy, 0, ctx.dir, y_pattern,
       ctx.z_pattern, ctx.frame);
   if (base_idx >= ctx.sprites->size()) {
@@ -143,7 +143,7 @@ fetchOutfitPartRegion(const OutfitGridContext &ctx, int cx, int cy,
     return {nullptr, 0};
   }
   if (ctx.layers >= 2) {
-    const uint32_t t_idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+    const uint32_t t_idx = Services::Visual::SpriteUtils::getOutfitSpriteIndex(
         ctx.outfit_data, ctx.use_walking_group, cx, cy, 1, ctx.dir, y_pattern,
         ctx.z_pattern, ctx.frame);
     if (t_idx < ctx.sprites->size()) {

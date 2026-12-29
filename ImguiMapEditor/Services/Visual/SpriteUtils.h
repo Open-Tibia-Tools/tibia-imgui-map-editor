@@ -1,19 +1,18 @@
 #pragma once
+
+#include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "IO/SprReader.h"
-#include "Domain/ItemType.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
 
-namespace MapEditor {
-namespace Utils {
+namespace MapEditor::Services::Visual {
 
 /**
- * Sprite utility functions shared across rendering and services.
- * Provides common sprite index calculation and data loading.
+ * Sprite indexing and decoding helpers shared across visual services and rendering.
  */
 class SpriteUtils {
 public:
@@ -64,5 +63,4 @@ public:
                     uint32_t sprite_id);
 };
 
-} // namespace Utils
-} // namespace MapEditor
+} // namespace MapEditor::Services::Visual

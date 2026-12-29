@@ -77,7 +77,8 @@ public:
 
   void setModified(bool modified) override { modified_ = modified; }
   uint64_t getMapMutationEpoch() const noexcept override { return epoch_; }
-  void notifyTilesMutated(std::span<const Position> positions) override {
+  void notifyTilesMutatedRange(const Position *data, size_t count) override {
+    const std::span<const Position> positions(data, count);
     ++notify_calls_;
     ++epoch_;
     last_mutated_.assign(positions.begin(), positions.end());

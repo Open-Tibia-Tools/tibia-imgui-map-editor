@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Zones {
 
 struct VisibleFlagTile {
   int32_t x = 0;
@@ -63,4 +63,4 @@ private:
   std::vector<FlagClusterBadge> badges_;
 };
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Zones

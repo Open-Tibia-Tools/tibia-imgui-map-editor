@@ -1,9 +1,9 @@
-#include "Utils/TileFlagClusters.h"
-#include "Utils/TileFlagColors.h"
+#include "Services/Zones/TileFlagClusters.h"
+#include "Services/Zones/TileFlagColors.h"
 #include <algorithm>
 #include <array>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Zones {
 namespace {
 
 inline constexpr std::array<std::pair<int32_t, int32_t>, 4> kDirs = {
@@ -318,4 +318,4 @@ TileFlagClusters::findClusters(int16_t z, const FlagClusterBounds &bounds,
   return badges_;
 }
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Zones

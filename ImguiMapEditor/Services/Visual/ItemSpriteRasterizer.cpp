@@ -1,8 +1,8 @@
-#include "Utils/ItemSpriteRasterizer.h"
+#include "Services/Visual/ItemSpriteRasterizer.h"
 
+#include "Domain/PatternCalculator.h"
+#include "Services/Visual/SpriteUtils.h"
 #include "Utils/ImageBlending.h"
-#include "Utils/PatternCalculator.h"
-#include "Utils/SpriteUtils.h"
 
 #include <algorithm>
 #include <limits>
@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Visual {
 namespace {
 
 struct RasterPart {
@@ -96,7 +96,7 @@ rasterizeItemSprite(const Domain::ItemType& type,
     }
 
     const auto pat =
-        calculateUiPattern(type, options.subtype, options.fluid_mapping);
+        Domain::calculateUiPattern(type, options.subtype, options.fluid_mapping);
     const uint32_t safe_frames = std::max<uint32_t>(1u, type.frames);
     const int use_frame = static_cast<int>(options.frame % safe_frames);
 
@@ -204,7 +204,7 @@ rasterizeItemSprite(const Domain::ItemType& type,
                           (row_heights[static_cast<size_t>(part.cy)] -
                            static_cast<int>(part.sprite.height)) -
                           origin_y;
-        ImageBlending::blendSpriteTile(
+        Utils::ImageBlending::blendSpriteTile(
             part.sprite.rgba_data.data(),
             static_cast<int>(part.sprite.width),
             static_cast<int>(part.sprite.height),
@@ -214,4 +214,4 @@ rasterizeItemSprite(const Domain::ItemType& type,
     return out;
 }
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Visual

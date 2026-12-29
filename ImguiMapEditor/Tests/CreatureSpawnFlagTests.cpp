@@ -34,12 +34,12 @@
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/ViewSettings.h"
+#include "Services/Zones/TileFlagClusters.h"
+#include "Services/Zones/TileFlagColors.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapViewCamera.h"
-#include "Utils/TileFlagClusters.h"
-#include "Utils/TileFlagColors.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>

@@ -1,4 +1,4 @@
-#include "Utils/PositionParser.h"
+#include "Services/Properties/PositionParser.h"
 
 #include "Core/Config.h"
 #include "Utils/AsciiStringUtils.h"
@@ -10,7 +10,7 @@
 #include <optional>
 #include <string_view>
 
-namespace MapEditor::Utils {
+namespace MapEditor::Services::Properties {
 
 namespace {
 
@@ -31,7 +31,7 @@ constexpr size_t kMaxInputBytes = 4096u;
 
 [[nodiscard]] std::optional<int64_t>
 parseSignedIntAt(std::string_view text, size_t &pos) noexcept {
-  while (pos < text.size() && isAsciiSpace(text[pos])) {
+  while (pos < text.size() && Utils::isAsciiSpace(text[pos])) {
     ++pos;
   }
   if (pos >= text.size()) {
@@ -65,7 +65,8 @@ validatePosition(int64_t x, int64_t y, int64_t z,
       y > Config::Map::MAX_SIZE) {
     return std::nullopt;
   }
-  if (!isWithinMapBounds(options.max_width, options.max_height, x, y, z)) {
+  if (!Utils::isWithinMapBounds(options.max_width, options.max_height, x, y,
+                                z)) {
     return std::nullopt;
   }
   return Domain::Position{static_cast<int32_t>(x), static_cast<int32_t>(y),
@@ -108,7 +109,7 @@ tryParseKeyed(std::string_view text,
       break;
     }
 
-    const char lower = toLowerAsciiChar(text[key_pos]);
+    const char lower = Utils::toLowerAsciiChar(text[key_pos]);
     if (lower != 'x' && lower != 'y' && lower != 'z') {
       ++i;
       continue;
@@ -126,7 +127,7 @@ tryParseKeyed(std::string_view text,
       continue;
     }
 
-    while (cursor < text.size() && isAsciiSpace(text[cursor])) {
+    while (cursor < text.size() && Utils::isAsciiSpace(text[cursor])) {
       ++cursor;
     }
     if (cursor >= text.size() || (text[cursor] != '=' && text[cursor] != ':')) {
@@ -160,7 +161,7 @@ tryParseKeyed(std::string_view text,
 }
 
 [[nodiscard]] bool isRangeBoundary(std::string_view rest) noexcept {
-  rest = trimAsciiWhitespace(rest);
+  rest = Utils::trimAsciiWhitespace(rest);
   if (rest.empty()) {
     return true;
   }
@@ -170,7 +171,7 @@ tryParseKeyed(std::string_view text,
   if (rest.starts_with("..") || rest.starts_with("->")) {
     return true;
   }
-  if (startsWithInsensitive(rest, "to") &&
+  if (Utils::startsWithInsensitive(rest, "to") &&
       (rest.size() == 2 || !isIdentChar(rest[2]))) {
     return true;
   }
@@ -180,7 +181,7 @@ tryParseKeyed(std::string_view text,
 [[nodiscard]] std::optional<Domain::Position>
 tryParseThreeNumbers(std::string_view text, const PositionParseOptions &options,
                      bool allow_range_tail) noexcept {
-  text = trimAsciiWhitespace(text);
+  text = Utils::trimAsciiWhitespace(text);
   if (text.empty()) {
     return std::nullopt;
   }
@@ -196,7 +197,7 @@ tryParseThreeNumbers(std::string_view text, const PositionParseOptions &options,
 
     if (idx < 2) {
       const size_t before_sep = pos;
-      while (pos < text.size() && isAsciiSpace(text[pos])) {
+      while (pos < text.size() && Utils::isAsciiSpace(text[pos])) {
         ++pos;
       }
       bool consumed_sep = (pos > before_sep);
@@ -210,7 +211,7 @@ tryParseThreeNumbers(std::string_view text, const PositionParseOptions &options,
     }
   }
 
-  const std::string_view tail = trimAsciiWhitespace(text.substr(pos));
+  const std::string_view tail = Utils::trimAsciiWhitespace(text.substr(pos));
   if (!tail.empty()) {
     if (!allow_range_tail || !isRangeBoundary(tail)) {
       return std::nullopt;
@@ -266,7 +267,7 @@ tryParseBracketedTuple(std::string_view text,
 std::optional<Domain::Position>
 parsePositionString(std::string_view input,
                     PositionParseOptions options) noexcept {
-  input = trimAsciiWhitespace(input);
+  input = Utils::trimAsciiWhitespace(input);
   if (input.empty() || input.size() > kMaxInputBytes) {
     return std::nullopt;
   }
@@ -286,4 +287,4 @@ parsePositionString(std::string_view input,
   return tryParseThreeNumbers(input, options, true);
 }
 
-} // namespace MapEditor::Utils
+} // namespace MapEditor::Services::Properties
