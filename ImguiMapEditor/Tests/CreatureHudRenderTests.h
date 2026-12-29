@@ -10,6 +10,7 @@
 #include "IO/SpawnXmlReader.h"
 #include "Presentation/Overlays/CreatureHudOverlay.h"
 #include "Services/ViewSettings.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 
 #include <algorithm>
@@ -326,14 +327,19 @@ inline void testEndToEndMonsterTimerAndNameHudRender() {
   require(lizzie && lizzie->is_npc && lizzie->spawn_time == 60, "Lizzie is NPC with 60s spawn_time");
 
   struct ImGuiGuard {
+    UI::ImGuiContextData ctx_data{};
     ImGuiContext *ctx = nullptr;
+    ImGuiGuard() : ctx(ImGui::CreateContext()) {
+      (void)UI::attachImGuiContextData(&ctx_data);
+    }
     ~ImGuiGuard() {
       UI::Typography::setBoldFont(nullptr);
       if (ctx) {
+        (void)UI::detachImGuiContextData(&ctx_data);
         ImGui::DestroyContext(ctx);
       }
     }
-  } guard{ImGui::CreateContext()};
+  } guard;
 
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr;

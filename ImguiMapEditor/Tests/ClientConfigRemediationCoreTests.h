@@ -8,7 +8,9 @@
 #include "Services/ConfigService.h"
 #include "Services/StoragePaths.h"
 #include "Tests/ClientConfigRemediationFixtures.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -308,35 +310,168 @@ inline void testAppSettingsAndTypography(const fs::path& tmp) {
         require(loaded.getUiFontSize() == 20.0f, "Loaded app.uiFontSize > 20 must clamp to 20");
     }
 
-    // Typography role math (Small = Base - 2, Body = Base, Title = Base + 2) & clamping
-    const float prevBase = Typo::getBaseSize();
+    // Typography role math (Small = Base - 2, Body = Base, Title = Base + 2),
+    // clamping, headless no-context fallback, and per-ImGuiContext isolation
+    namespace Ui = MapEditor::UI;
     require(Typo::clampBaseSize(5.0f) == 12.0f && Typo::clampBaseSize(99.0f) == 20.0f &&
                 Typo::clampBaseSize(std::numeric_limits<float>::quiet_NaN()) == 15.0f,
             "Typography::clampBaseSize bounds mismatch");
 
-    Typo::setBaseSize(16.0f);
-    require(Typo::getBaseSize() == 16.0f && Typo::getSize(Typo::Role::Small) == 14.0f &&
-                Typo::getSize(Typo::Role::Body) == 16.0f && Typo::getSize(Typo::Role::Title) == 18.0f,
-            "Typography role math mismatch at base 16");
+    // Distinct non-identical bodies prevent linker /OPT:ICF from folding callback addresses.
+    const ImDrawCallback dummyNearestA = [](const ImDrawList*, const ImDrawCmd* cmd) {
+        if (cmd && cmd->UserCallbackData) *static_cast<int*>(cmd->UserCallbackData) = 1;
+    };
+    const ImDrawCallback dummyResetA = [](const ImDrawList*, const ImDrawCmd* cmd) {
+        if (cmd && cmd->UserCallbackData) *static_cast<int*>(cmd->UserCallbackData) = 2;
+    };
+    const ImDrawCallback dummyNearestB = [](const ImDrawList*, const ImDrawCmd* cmd) {
+        if (cmd && cmd->UserCallbackData) *static_cast<int*>(cmd->UserCallbackData) = 3;
+    };
+    const ImDrawCallback dummyResetB = [](const ImDrawList*, const ImDrawCmd* cmd) {
+        if (cmd && cmd->UserCallbackData) *static_cast<int*>(cmd->UserCallbackData) = 4;
+    };
+    require(dummyNearestA != dummyResetA && dummyNearestA != dummyNearestB &&
+                dummyResetA != dummyResetB,
+            "Distinct test sampler callbacks must have distinct addresses");
 
-    Typo::setBaseSize(4.0f);
-    require(Typo::getBaseSize() == 12.0f && Typo::getSize(Typo::Role::Small) == 10.0f &&
-                Typo::getSize(Typo::Role::Body) == 12.0f && Typo::getSize(Typo::Role::Title) == 14.0f,
-            "Typography min-clamped role math mismatch");
+    // Without an active ImGui context, setters are safe no-ops and getters return defaults
+    require(ImGui::GetCurrentContext() == nullptr, "Expected no active ImGuiContext");
+    Typo::setBaseSize(18.0f);
+    require(Typo::getBaseSize() == Typo::DEFAULT_BASE_SIZE &&
+                Typo::getSize(Typo::Role::Small) == 13.0f &&
+                Typo::getSize(Typo::Role::Body) == 15.0f &&
+                Typo::getSize(Typo::Role::Title) == 17.0f &&
+                Typo::getBoldFont() == nullptr,
+            "Typography without ImGuiContext must safely fall back to defaults");
+    Ui::SetSamplerCallbacks({.set_nearest = dummyNearestA, .reset_render_state = dummyResetA});
+    require(Ui::GetSamplerCallbacks().set_nearest == nullptr &&
+                Ui::GetSamplerCallbacks().reset_render_state == nullptr,
+            "SetSamplerCallbacks without ImGuiContext must be a safe no-op");
 
-    Typo::setBaseSize(30.0f);
-    require(Typo::getBaseSize() == 20.0f && Typo::getSize(Typo::Role::Small) == 18.0f &&
-                Typo::getSize(Typo::Role::Body) == 20.0f && Typo::getSize(Typo::Role::Title) == 22.0f,
-            "Typography max-clamped role math mismatch");
+    struct ScopedTestImGuiCtx {
+        Ui::ImGuiContextData data{};
+        ImGuiContext* prev = nullptr;
+        ImGuiContext* ctx = nullptr;
+        bool attached = false;
+        explicit ScopedTestImGuiCtx(bool attach_data) {
+            prev = ImGui::GetCurrentContext();
+            ctx = ImGui::CreateContext();
+            ImGui::SetCurrentContext(ctx);
+            if (attach_data) {
+                attached = Ui::attachImGuiContextData(&data);
+            }
+        }
+        ~ScopedTestImGuiCtx() {
+            if (ctx) {
+                ImGui::SetCurrentContext(ctx);
+                if (attached) {
+                    (void)Ui::detachImGuiContextData(&data);
+                }
+                ImGui::DestroyContext(ctx);
+            }
+            ImGui::SetCurrentContext(prev);
+        }
+    };
 
-    ImGuiContext* ctx = ImGui::CreateContext();
-    Typo::setBaseSize(17.0f);
-    require(ImGui::GetStyle().FontSizeBase == 17.0f &&
-                ImGui::GetStyle()._NextFrameFontSizeBase == 17.0f,
-            "Typography::setBaseSize must sync ImGuiStyle FontSizeBase and _NextFrameFontSizeBase");
-    ImGui::DestroyContext(ctx);
+    {
+        ScopedTestImGuiCtx outer(true);
+        require(outer.attached, "attachImGuiContextData failed on outer context");
+        ImGuiIO& ioA = ImGui::GetIO();
+        ioA.IniFilename = nullptr;
+        ioA.DisplaySize = ImVec2(640.0f, 480.0f);
+        ioA.DeltaTime = 1.0f / 60.0f;
+        ImFont* regFontA = ioA.Fonts->AddFontDefault();
+        ImFont* boldFontA = ioA.Fonts->AddFontDefault();
+        ioA.FontDefault = regFontA;
+        unsigned char* pixels = nullptr;
+        int w = 0, h = 0;
+        ioA.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
 
-    Typo::setBaseSize(prevBase);
+        Typo::setBaseSize(16.0f);
+        require(Typo::getBaseSize() == 16.0f && Typo::getSize(Typo::Role::Small) == 14.0f &&
+                    Typo::getSize(Typo::Role::Body) == 16.0f && Typo::getSize(Typo::Role::Title) == 18.0f,
+                "Typography role math mismatch at base 16");
+
+        Typo::setBaseSize(4.0f);
+        require(Typo::getBaseSize() == 12.0f && Typo::getSize(Typo::Role::Small) == 10.0f &&
+                    Typo::getSize(Typo::Role::Body) == 12.0f && Typo::getSize(Typo::Role::Title) == 14.0f,
+                "Typography min-clamped role math mismatch");
+
+        Typo::setBaseSize(30.0f);
+        require(Typo::getBaseSize() == 20.0f && Typo::getSize(Typo::Role::Small) == 18.0f &&
+                    Typo::getSize(Typo::Role::Body) == 20.0f && Typo::getSize(Typo::Role::Title) == 22.0f,
+                "Typography max-clamped role math mismatch");
+
+        Typo::setBaseSize(17.0f);
+        require(ImGui::GetStyle().FontSizeBase == 17.0f &&
+                    ImGui::GetStyle()._NextFrameFontSizeBase == 17.0f,
+                "Typography::setBaseSize must sync ImGuiStyle FontSizeBase and _NextFrameFontSizeBase");
+
+        Typo::setBoldFont(boldFontA);
+        require(Typo::getBoldFont() == boldFontA, "Typography::setBoldFont mismatch on outer context");
+
+        Ui::SetSamplerCallbacks({.set_nearest = dummyNearestA, .reset_render_state = dummyResetA});
+        require(Ui::GetSamplerCallbacks().set_nearest == dummyNearestA &&
+                    Ui::GetSamplerCallbacks().reset_render_state == dummyResetA,
+                "SetSamplerCallbacks mismatch on outer context");
+
+        // Second ImGui context must have completely isolated Typography & SamplerCallbacks
+        {
+            ScopedTestImGuiCtx inner(true);
+            require(inner.attached, "attachImGuiContextData failed on inner context");
+            require(Typo::getBaseSize() == Typo::DEFAULT_BASE_SIZE &&
+                        Typo::getBoldFont() == nullptr &&
+                        Ui::GetSamplerCallbacks().set_nearest == nullptr &&
+                        Ui::GetSamplerCallbacks().reset_render_state == nullptr,
+                    "Inner ImGuiContext must not inherit outer Typography or SamplerCallbacks");
+
+            ImFont* boldFontB = ImGui::GetIO().Fonts->AddFontDefault();
+            Typo::setBaseSize(13.0f);
+            Typo::setBoldFont(boldFontB);
+            Ui::SetSamplerCallbacks({.set_nearest = dummyNearestB, .reset_render_state = dummyResetB});
+            require(Typo::getBaseSize() == 13.0f && Typo::getBoldFont() == boldFontB &&
+                        Ui::GetSamplerCallbacks().set_nearest == dummyNearestB,
+                    "Inner ImGuiContext state mutation failed");
+        }
+
+        require(Typo::getBaseSize() == 17.0f && Typo::getBoldFont() == boldFontA &&
+                    Ui::GetSamplerCallbacks().set_nearest == dummyNearestA &&
+                    Ui::GetSamplerCallbacks().reset_render_state == dummyResetA,
+                "Inner ImGuiContext mutations must not leak into outer context");
+
+        // addImageNearest emits per-context set_nearest and reset_render_state callbacks
+        ImGui::NewFrame();
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.PushTexture(ioA.Fonts->TexRef);
+        dl.PushClipRectFullScreen();
+        Ui::addImageNearest(&dl, MapEditor::Core::TextureHandle::fromUint(42u),
+                            ImVec2(0.0f, 0.0f), ImVec2(32.0f, 32.0f));
+        bool sawNearest = false;
+        bool sawReset = false;
+        for (int i = 0; i < dl.CmdBuffer.Size; ++i) {
+            if (dl.CmdBuffer[i].UserCallback == dummyNearestA) sawNearest = true;
+            if (dl.CmdBuffer[i].UserCallback == dummyResetA) sawReset = true;
+        }
+        ImGui::EndFrame();
+        require(sawNearest && sawReset,
+                "addImageNearest must emit active context SamplerCallbacks onto ImDrawList");
+    }
+
+    // Raw ImGuiContext without ImGuiContextData: setBaseSize still syncs ImGuiStyle safely
+    {
+        ScopedTestImGuiCtx raw(false);
+        Typo::setBaseSize(18.0f);
+        require(ImGui::GetStyle().FontSizeBase == 18.0f &&
+                    ImGui::GetStyle()._NextFrameFontSizeBase == 18.0f &&
+                    Typo::getBaseSize() == Typo::DEFAULT_BASE_SIZE,
+                "Unattached ImGuiContext must sync style and fall back to DEFAULT_BASE_SIZE");
+    }
+
+    require(Typo::getBaseSize() == Typo::DEFAULT_BASE_SIZE &&
+                Typo::getBoldFont() == nullptr &&
+                Ui::GetSamplerCallbacks().set_nearest == nullptr,
+            "State must cleanly reset to defaults after all ImGui contexts are destroyed");
 }
 
 } // namespace RemediationCoreTests

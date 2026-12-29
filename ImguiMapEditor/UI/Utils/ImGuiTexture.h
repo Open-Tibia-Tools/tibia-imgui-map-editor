@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/TextureHandle.h"
+#include "UI/Core/ImGuiContextData.h"
 #include <cstdint>
 #include <imgui.h>
 
@@ -15,32 +16,30 @@ toImTextureId(Core::TextureHandle handle) noexcept {
   return static_cast<ImTextureID>(raw);
 }
 
-struct SamplerCallbacks {
-  ImDrawCallback set_nearest = nullptr;
-  ImDrawCallback reset_render_state = nullptr;
-};
-
-namespace detail {
-[[nodiscard]] inline SamplerCallbacks &samplerCallbacksStorage() noexcept {
-  static SamplerCallbacks callbacks{};
-  return callbacks;
+[[nodiscard]] inline SamplerCallbacks GetSamplerCallbacks() noexcept {
+  if (const auto *ctx = tryGetImGuiContextData()) {
+    return ctx->sampler_callbacks;
+  }
+  return {};
 }
-} // namespace detail
 
 inline void SetSamplerCallbacks(const SamplerCallbacks &callbacks) noexcept {
-  detail::samplerCallbacksStorage() = callbacks;
+  if (auto *ctx = tryGetImGuiContextData()) {
+    ctx->sampler_callbacks = callbacks;
+  }
 }
 
 inline void DrawCallback_SetSamplerNearest(const ImDrawList *parent_list,
                                            const ImDrawCmd *cmd) {
-  if (const auto cb = detail::samplerCallbacksStorage().set_nearest) {
+  if (const auto cb = GetSamplerCallbacks().set_nearest) {
     cb(parent_list, cmd);
   }
 }
 
 inline void DrawCallback_ResetRenderState(const ImDrawList *parent_list,
                                           const ImDrawCmd *cmd) {
-  if (const auto cb = detail::samplerCallbacksStorage().reset_render_state) {
+  const auto cb = GetSamplerCallbacks().reset_render_state;
+  if (cb != nullptr && cb != ImDrawCallback_ResetRenderState) {
     cb(parent_list, cmd);
   }
 }
@@ -53,13 +52,13 @@ inline void addImageNearest(ImDrawList *dl, Core::TextureHandle handle,
   if (!dl || !handle.isValid()) {
     return;
   }
-  const auto &cbs = detail::samplerCallbacksStorage();
+  const SamplerCallbacks cbs = GetSamplerCallbacks();
   if (cbs.set_nearest != nullptr) {
-    dl->AddCallback(DrawCallback_SetSamplerNearest, nullptr);
+    dl->AddCallback(cbs.set_nearest, nullptr);
   }
   dl->AddImage(toImTextureId(handle), p_min, p_max, uv_min, uv_max, col);
   if (cbs.set_nearest != nullptr) {
-    dl->AddCallback(cbs.reset_render_state ? DrawCallback_ResetRenderState
+    dl->AddCallback(cbs.reset_render_state ? cbs.reset_render_state
                                            : ImDrawCallback_ResetRenderState,
                     nullptr);
   }
@@ -71,15 +70,15 @@ inline void imageNearest(Core::TextureHandle handle, const ImVec2 &size,
   if (!handle.isValid()) {
     return;
   }
-  const auto &cbs = detail::samplerCallbacksStorage();
+  const SamplerCallbacks cbs = GetSamplerCallbacks();
   ImDrawList *dl =
       (cbs.set_nearest != nullptr) ? ImGui::GetWindowDrawList() : nullptr;
   if (dl != nullptr) {
-    dl->AddCallback(DrawCallback_SetSamplerNearest, nullptr);
+    dl->AddCallback(cbs.set_nearest, nullptr);
   }
   ImGui::Image(toImTextureId(handle), size, uv0, uv1);
   if (dl != nullptr) {
-    dl->AddCallback(cbs.reset_render_state ? DrawCallback_ResetRenderState
+    dl->AddCallback(cbs.reset_render_state ? cbs.reset_render_state
                                            : ImDrawCallback_ResetRenderState,
                     nullptr);
   }

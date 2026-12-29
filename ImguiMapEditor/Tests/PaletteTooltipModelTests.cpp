@@ -13,6 +13,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/BrushTooltipCollector.h"
 #include "UI/Helpers/BrushTooltipLayout.h"
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <imgui.h>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -356,24 +358,55 @@ void testLayoutEngineInvariants() {
   require(layFooter.footerDividerY.has_value() && layFooter.footerLines.size() == 2 &&
               layFooter.footerLines[0].y > *layFooter.footerDividerY && layFooter.height > lay2.height,
           "Search footer divider and lines layout mismatch");
-  const float prevBase = Typography::getBaseSize();
-  Typography::setBaseSize(12.0f);
-  const auto mMin = queryTooltipTextMetricsImGui();
-  Typography::setBaseSize(15.0f);
-  const auto mDef = queryTooltipTextMetricsImGui();
-  Typography::setBaseSize(20.0f);
-  const auto mMax = queryTooltipTextMetricsImGui();
-  Typography::setBaseSize(4.0f);
-  const auto mClampLow = queryTooltipTextMetricsImGui();
-  Typography::setBaseSize(40.0f);
-  const auto mClampHigh = queryTooltipTextMetricsImGui();
-  Typography::setBaseSize(prevBase);
-  require(mMin.titleLineHeight == 12.0f && mMin.smallLineHeight == 10.0f &&
-          mDef.titleLineHeight == 15.0f && mDef.smallLineHeight == 13.0f &&
-          mMax.titleLineHeight == 20.0f && mMax.smallLineHeight == 18.0f &&
-          mClampLow.titleLineHeight == 12.0f && mClampLow.smallLineHeight == 10.0f &&
-          mClampHigh.titleLineHeight == 20.0f && mClampHigh.smallLineHeight == 18.0f,
-          "queryTooltipTextMetricsImGui must follow 3-size Verdana roles (Body=Base, Small=Base-2)");
+  const auto mNoCtx = queryTooltipTextMetricsImGui();
+  require(mNoCtx.titleLineHeight == Typography::DEFAULT_BASE_SIZE &&
+              mNoCtx.smallLineHeight == Typography::DEFAULT_BASE_SIZE - Typography::ROLE_DELTA,
+          "queryTooltipTextMetricsImGui without ImGui context must fall back to default typography roles");
+
+  TooltipTextMetrics mDef{};
+  {
+    struct ScopedTooltipImGui {
+      UI::ImGuiContextData ctx_data{};
+      ImGuiContext *ctx = nullptr;
+      ScopedTooltipImGui() {
+        ctx = ImGui::CreateContext();
+        (void)UI::attachImGuiContextData(&ctx_data);
+        ImGuiIO &io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(640.0f, 480.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.FontDefault = io.Fonts->AddFontDefault();
+        unsigned char *pixels = nullptr;
+        int w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        ImGui::NewFrame();
+      }
+      ~ScopedTooltipImGui() {
+        if (ctx) {
+          ImGui::EndFrame();
+          (void)UI::detachImGuiContextData(&ctx_data);
+          ImGui::DestroyContext(ctx);
+        }
+      }
+    } imguiGuard;
+
+    Typography::setBaseSize(12.0f);
+    const auto mMin = queryTooltipTextMetricsImGui();
+    Typography::setBaseSize(15.0f);
+    mDef = queryTooltipTextMetricsImGui();
+    Typography::setBaseSize(20.0f);
+    const auto mMax = queryTooltipTextMetricsImGui();
+    Typography::setBaseSize(4.0f);
+    const auto mClampLow = queryTooltipTextMetricsImGui();
+    Typography::setBaseSize(40.0f);
+    const auto mClampHigh = queryTooltipTextMetricsImGui();
+    require(mMin.titleLineHeight == 12.0f && mMin.smallLineHeight == 10.0f &&
+            mDef.titleLineHeight == 15.0f && mDef.smallLineHeight == 13.0f &&
+            mMax.titleLineHeight == 20.0f && mMax.smallLineHeight == 18.0f &&
+            mClampLow.titleLineHeight == 12.0f && mClampLow.smallLineHeight == 10.0f &&
+            mClampHigh.titleLineHeight == 20.0f && mClampHigh.smallLineHeight == 18.0f,
+            "queryTooltipTextMetricsImGui must follow 3-size Verdana roles (Body=Base, Small=Base-2)");
+  }
   const auto lay64 = computeTooltipCardLayout(gCard, fixedMeasure, 1.0f, {64.0f, mDef});
   require(lay64.scale.tileScale > lay2.scale.tileScale &&
           lay64.headerSlot.w > lay2.headerSlot.w &&

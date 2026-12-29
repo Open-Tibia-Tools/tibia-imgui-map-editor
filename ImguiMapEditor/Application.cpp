@@ -40,6 +40,7 @@
 #include "UI/Panels/SearchResultsPanel.h"
 #include "UI/Ribbon/RibbonController.h"
 #include "UI/Utils/IconTextureCache.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Windows/MinimapWindow.h"
 namespace MapEditor {
 
@@ -131,7 +132,6 @@ bool Application::initializePlatform() {
                 "AppSettings UI font size bounds must match UI::Typography.");
 
   if (!settings_registry_->load()) return false;
-  UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
 
   if (const auto shaders_dir = Services::StoragePaths::findBundledShadersDir();
       !shaders_dir.empty()) {
@@ -148,21 +148,49 @@ bool Application::initializePlatform() {
     return false;
   }
   auto *gpu_device = rendering_manager_.getGpuDevice();
-  if (!gpu_device || !platform_manager_.initializeImGui(*gpu_device, settings_registry_->getConfig())) {
+  const auto &app_settings = settings_registry_->getAppSettings();
+  imgui_context_data_.slot_style = app_settings.slotStyle;
+  imgui_context_data_.typography_base_size =
+      UI::Typography::clampBaseSize(app_settings.getUiFontSize());
+
+  Platform::ImGuiBackendConfig imgui_config{
+      .reference_font_size = UI::Typography::DEFAULT_BASE_SIZE,
+      .on_context_created =
+          [this]() {
+            if (!UI::attachImGuiContextData(&imgui_context_data_)) {
+              spdlog::warn(
+                  "Failed to attach ImGuiContextData (foreign ImGuiIO::UserData active)");
+            }
+          },
+      .on_context_destroying =
+          [this]() { (void)UI::detachImGuiContextData(&imgui_context_data_); },
+      .apply_theme = [](ThemeType t) { ApplyTheme(t); },
+      .get_base_font_size = []() { return UI::Typography::getBaseSize(); },
+      .set_bold_font = [](ImFont *font) { UI::Typography::setBoldFont(font); },
+      .set_sampler_callbacks =
+          [](Platform::ImGuiDrawCallback set_nearest,
+             Platform::ImGuiDrawCallback reset_render_state) {
+            UI::SetSamplerCallbacks(UI::SamplerCallbacks{
+                .set_nearest = set_nearest,
+                .reset_render_state = reset_render_state,
+            });
+          },
+  };
+
+  if (!gpu_device ||
+      !platform_manager_.initializeImGui(
+          *gpu_device, settings_registry_->getConfig(),
+          std::move(imgui_config))) {
     rendering_manager_.shutdownGpu();
     platform_manager_.shutdownWindow();
     return false;
   }
 
-  // Apply theme, slot style, and typography AFTER ImGui context exists.
-  const ThemeType theme = settings_registry_->getAppSettings().theme;
+  // Apply theme and typography AFTER ImGui context exists.
+  const ThemeType theme = app_settings.theme;
   ApplyTheme(theme);
   platform_manager_.getImGuiBackend().setTheme(theme);
-  UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
-  imgui_context_data_.slot_style = settings_registry_->getAppSettings().slotStyle;
-  if (!UI::attachImGuiContextData(&imgui_context_data_)) {
-    spdlog::warn("Failed to attach ImGuiContextData (foreign ImGuiIO::UserData active)");
-  }
+  UI::Typography::setBaseSize(app_settings.getUiFontSize());
 
   return true;
 }
@@ -421,7 +449,6 @@ void Application::shutdown() {
   session_lifecycle_.reset();
   (void)tab_manager_.extractAllSessions();
 
-  UI::detachImGuiContextData(&imgui_context_data_);
   platform_manager_.shutdownImGui();
   rendering_manager_.shutdownGpu();
   platform_manager_.shutdownWindow();

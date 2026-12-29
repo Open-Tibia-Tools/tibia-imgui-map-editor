@@ -19,6 +19,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapViewCamera.h"
 
@@ -51,9 +52,11 @@ void require(bool cond, const std::string &msg) {
 }
 
 struct ImGuiContextGuard {
+  UI::ImGuiContextData ctx_data{};
   ImGuiContext *ctx = nullptr;
   ImGuiContextGuard() {
     ctx = ImGui::CreateContext();
+    (void)UI::attachImGuiContextData(&ctx_data);
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(static_cast<float>(kViewportSize),
@@ -69,6 +72,7 @@ struct ImGuiContextGuard {
   ~ImGuiContextGuard() {
     if (ctx) {
       ImGui::EndFrame();
+      (void)UI::detachImGuiContextData(&ctx_data);
       ImGui::DestroyContext(ctx);
     }
   }

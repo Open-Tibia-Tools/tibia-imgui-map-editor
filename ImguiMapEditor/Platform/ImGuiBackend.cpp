@@ -3,13 +3,10 @@
 #include "Platform/SdlWindow.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
-#include "Services/StoragePaths.h"
-#include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
-#include "UI/Utils/ImGuiTexture.h"
 #include "Utils/PathUtf8.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -21,6 +18,8 @@
 #include <spdlog/spdlog.h>
 #include <string>
 #include <system_error>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #if !defined(IMGUI_VERSION_NUM) || IMGUI_VERSION_NUM < 19200
@@ -29,12 +28,15 @@
 
 namespace MapEditor::Platform {
 
+static_assert(std::is_same_v<ImGuiDrawCallback, ImDrawCallback>,
+              "ImGuiDrawCallback must match Dear ImGui's ImDrawCallback typedef");
+
 namespace {
 
 constexpr float kMinDpiScale = 0.75f;
 constexpr float kMaxDpiScale = 4.0f;
 constexpr float kScaleEpsilon = 1e-3f;
-constexpr float kReferenceFontSize = UI::Typography::DEFAULT_BASE_SIZE;
+constexpr float kDefaultReferenceFontSize = 15.0f;
 // Matches Tibia / OTClientV8 verdana-11px-rounded & REDUX-WX 11px EM Verdana Bold:
 // verdanab.ttf has (ascent - descent) / unitsPerEm = 2489 / 2048 = 1.21533, so
 // 11.1px EM == 13.5px in ImGui's ScaleForPixelHeight (Role::Small 13px * 1.0385).
@@ -53,12 +55,6 @@ constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
         ec.clear();
     }
     return {};
-}
-
-[[nodiscard]] std::filesystem::path safeCurrentPath() {
-    std::error_code ec;
-    auto cwd = std::filesystem::current_path(ec);
-    return ec ? std::filesystem::path{} : cwd;
 }
 
 #ifdef _WIN32
@@ -82,41 +78,28 @@ constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
 }
 #endif
 
-[[nodiscard]] std::filesystem::path findBundledFontPath(const char* filename) {
+[[nodiscard]] std::filesystem::path findBundledFontPath(
+    const char* filename,
+    const std::vector<std::filesystem::path>& font_search_dirs) {
     std::vector<std::filesystem::path> candidates;
-    const auto exe_dir = Services::StoragePaths::getExecutableDir();
-    const auto cwd = safeCurrentPath();
-    const auto bundled_data = Services::StoragePaths::getBundledDataDir();
-
-    if (!exe_dir.empty()) {
-        candidates.push_back(exe_dir / "data" / "fonts" / filename);
-    }
-    if (!cwd.empty()) {
-        candidates.push_back(cwd / "data" / "fonts" / filename);
-    }
-    if (!bundled_data.empty()) {
-        candidates.push_back(bundled_data / "fonts" / filename);
+    candidates.reserve(font_search_dirs.size());
+    for (const auto& dir : font_search_dirs) {
+        if (!dir.empty()) {
+            candidates.push_back(dir / filename);
+        }
     }
     return findFirstRegularFile(candidates);
 }
 
-[[nodiscard]] std::filesystem::path findVerdanaFontPath() {
+[[nodiscard]] std::filesystem::path findVerdanaFontPath(
+    const std::vector<std::filesystem::path>& font_search_dirs) {
     std::vector<std::filesystem::path> candidates;
-    const auto exe_dir = Services::StoragePaths::getExecutableDir();
-    const auto cwd = safeCurrentPath();
-    const auto bundled_data = Services::StoragePaths::getBundledDataDir();
-
-    if (!exe_dir.empty()) {
-        candidates.push_back(exe_dir / "data" / "fonts" / "verdana.ttf");
-        candidates.push_back(exe_dir / "data" / "fonts" / "Verdana.ttf");
-    }
-    if (!cwd.empty()) {
-        candidates.push_back(cwd / "data" / "fonts" / "verdana.ttf");
-        candidates.push_back(cwd / "data" / "fonts" / "Verdana.ttf");
-    }
-    if (!bundled_data.empty()) {
-        candidates.push_back(bundled_data / "fonts" / "verdana.ttf");
-        candidates.push_back(bundled_data / "fonts" / "Verdana.ttf");
+    candidates.reserve(font_search_dirs.size() * 2 + 4);
+    for (const auto& dir : font_search_dirs) {
+        if (!dir.empty()) {
+            candidates.push_back(dir / "verdana.ttf");
+            candidates.push_back(dir / "Verdana.ttf");
+        }
     }
 
 #ifdef _WIN32
@@ -137,29 +120,16 @@ constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
     return findFirstRegularFile(candidates);
 }
 
-[[nodiscard]] std::filesystem::path findVerdanaBoldFontPath() {
+[[nodiscard]] std::filesystem::path findVerdanaBoldFontPath(
+    const std::vector<std::filesystem::path>& font_search_dirs) {
     std::vector<std::filesystem::path> candidates;
-    const auto exe_dir = Services::StoragePaths::getExecutableDir();
-    const auto cwd = safeCurrentPath();
-    const auto bundled_data = Services::StoragePaths::getBundledDataDir();
-
-    auto appendBundled = [&candidates](const std::filesystem::path& base) {
-        if (base.empty()) {
-            return;
+    candidates.reserve(font_search_dirs.size() * 3 + 4);
+    for (const auto& dir : font_search_dirs) {
+        if (!dir.empty()) {
+            candidates.push_back(dir / "verdanab.ttf");
+            candidates.push_back(dir / "Verdana_Bold.ttf");
+            candidates.push_back(dir / "Verdana Bold.ttf");
         }
-        candidates.push_back(base / "verdanab.ttf");
-        candidates.push_back(base / "Verdana_Bold.ttf");
-        candidates.push_back(base / "Verdana Bold.ttf");
-    };
-
-    if (!exe_dir.empty()) {
-        appendBundled(exe_dir / "data" / "fonts");
-    }
-    if (!cwd.empty()) {
-        appendBundled(cwd / "data" / "fonts");
-    }
-    if (!bundled_data.empty()) {
-        appendBundled(bundled_data / "fonts");
     }
 
 #ifdef _WIN32
@@ -178,6 +148,96 @@ constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
 #endif
 
     return findFirstRegularFile(candidates);
+}
+
+[[nodiscard]] ImFont* loadEditorFonts(
+    ImGuiIO& io, float reference_font_size,
+    const std::vector<std::filesystem::path>& font_search_dirs) {
+    // FreeType light hinting matches ClearType-style vertical snapping while
+    // preserving horizontal glyph spacing across DPI scales.
+    io.Fonts->FontLoaderFlags |= ImGuiFreeTypeLoaderFlags_LightHinting;
+
+    ImFont* primary_font = nullptr;
+    const auto verdana_path = findVerdanaFontPath(font_search_dirs);
+    if (!verdana_path.empty()) {
+        ImFontConfig verdana_cfg{};
+        verdana_cfg.SizePixels = reference_font_size;
+        verdana_cfg.Flags |= ImFontFlags_NoLoadError;
+        const std::string utf8_path = Utils::fromUtf8Path(verdana_path);
+        primary_font = io.Fonts->AddFontFromFileTTF(utf8_path.c_str(),
+                                                    reference_font_size,
+                                                    &verdana_cfg);
+        if (primary_font) {
+            spdlog::info("Loaded primary UI font: Verdana ({})", utf8_path);
+        } else {
+            spdlog::warn(
+                "Found Verdana at '{}' but failed to load; falling back to ImGui default font.",
+                utf8_path);
+        }
+    }
+
+    if (!primary_font) {
+        if (verdana_path.empty()) {
+            spdlog::warn(
+                "Verdana font (verdana.ttf) not found; falling back to ImGui default font.");
+        }
+        ImFontConfig fallback_cfg{};
+        fallback_cfg.SizePixels = reference_font_size;
+        primary_font = io.Fonts->AddFontDefaultVector(&fallback_cfg);
+        if (!primary_font) {
+            primary_font = io.Fonts->AddFontDefault(&fallback_cfg);
+        }
+    }
+    io.FontDefault = primary_font;
+
+    const auto fa_path = findBundledFontPath("fa-solid-900.ttf", font_search_dirs);
+    if (!fa_path.empty()) {
+        ImFontConfig icon_cfg{};
+        icon_cfg.MergeMode = true;
+        icon_cfg.PixelSnapH = true;
+        icon_cfg.SizePixels = reference_font_size;
+        icon_cfg.GlyphMinAdvanceX = reference_font_size;
+        icon_cfg.Flags |= ImFontFlags_NoLoadError;
+        static constexpr std::array<ImWchar, 3> kIconRanges{ 0xe005, 0xf8ff, 0 };
+        static constexpr std::array<ImWchar, 5> kIconExcludeRanges{
+            0x0001, 0xe004, 0xf900, 0xffff, 0
+        };
+        icon_cfg.GlyphExcludeRanges = kIconExcludeRanges.data();
+        const std::string utf8_fa = Utils::fromUtf8Path(fa_path);
+        if (!io.Fonts->AddFontFromFileTTF(utf8_fa.c_str(), reference_font_size,
+                                          &icon_cfg, kIconRanges.data())) {
+            spdlog::warn("Failed to merge FontAwesome icons from '{}'", utf8_fa);
+        }
+    } else {
+        spdlog::warn("FontAwesome icon font (fa-solid-900.ttf) not found.");
+    }
+
+    ImFont* bold_font = nullptr;
+    const auto verdana_bold_path = findVerdanaBoldFontPath(font_search_dirs);
+    if (!verdana_bold_path.empty()) {
+        ImFontConfig bold_cfg{};
+        bold_cfg.SizePixels = reference_font_size;
+        bold_cfg.PixelSnapH = true;
+        bold_cfg.OversampleH = 1;
+        bold_cfg.OversampleV = 1;
+        bold_cfg.ExtraSizeScale = kBoldHudExtraSizeScale;
+        bold_cfg.Flags |= ImFontFlags_NoLoadError;
+        const std::string utf8_bold_path = Utils::fromUtf8Path(verdana_bold_path);
+        bold_font = io.Fonts->AddFontFromFileTTF(utf8_bold_path.c_str(),
+                                                 reference_font_size,
+                                                 &bold_cfg);
+        if (bold_font) {
+            spdlog::info("Loaded bold Verdana font: {}", utf8_bold_path);
+        } else {
+            spdlog::warn(
+                "Found Verdana Bold at '{}' but failed to load; falling back to primary Verdana.",
+                utf8_bold_path);
+        }
+    } else {
+        spdlog::debug(
+            "Verdana Bold (verdanab.ttf) not found; HUD overlays will fall back to primary Verdana.");
+    }
+    return bold_font;
 }
 
 [[nodiscard]] float computeUiScale(const SdlWindow* window) {
@@ -203,7 +263,7 @@ ImGuiBackend::~ImGuiBackend() {
 }
 
 bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_device,
-                              const char* ini_path) {
+                              ImGuiBackendConfig config) {
     if (initialized_) {
         return true;
     }
@@ -219,6 +279,33 @@ bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_devic
     }
 
     window_ = &window;
+    ini_path_ = std::move(config.ini_path);
+    reference_font_size_ =
+        (std::isfinite(config.reference_font_size) && config.reference_font_size > 0.0f)
+            ? config.reference_font_size
+            : kDefaultReferenceFontSize;
+    hooks_.on_context_destroying = std::move(config.on_context_destroying);
+    hooks_.apply_theme = std::move(config.apply_theme);
+    hooks_.get_base_font_size = std::move(config.get_base_font_size);
+    hooks_.set_bold_font = std::move(config.set_bold_font);
+    hooks_.set_sampler_callbacks = std::move(config.set_sampler_callbacks);
+
+    auto rollbackInit = [this](bool sdl3_inited) {
+        if (crosshair_cursor_) {
+            SDL_DestroyCursor(crosshair_cursor_);
+            crosshair_cursor_ = nullptr;
+        }
+        if (sdl3_inited) {
+            ImGui_ImplSDL3_Shutdown();
+        }
+        if (hooks_.on_context_destroying) {
+            hooks_.on_context_destroying();
+        }
+        ImGui::DestroyContext();
+        hooks_ = {};
+        ini_path_.clear();
+        window_ = nullptr;
+    };
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -226,6 +313,9 @@ bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_devic
         // Disable Ctrl+Tab window switcher so Ctrl+Tab Magic Wand stays clean.
         ctx->ConfigNavWindowingKeyNext = ImGuiKey_None;
         ctx->ConfigNavWindowingKeyPrev = ImGuiKey_None;
+    }
+    if (config.on_context_created) {
+        config.on_context_created();
     }
 
     ImGuiIO& io = ImGui::GetIO();
@@ -238,16 +328,15 @@ bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_devic
     io.ConfigDpiScaleFonts = false;
     io.ConfigDpiScaleViewports = false;
 
-    if (ini_path && ini_path[0] != '\0') {
-        io.IniFilename = ini_path;
+    if (!ini_path_.empty()) {
+        io.IniFilename = ini_path_.c_str();
     }
 
     ImGui::StyleColorsDark();
 
     if (!ImGui_ImplSDL3_InitForSDLGPU(sdl_window)) {
         spdlog::error("Failed to initialize ImGui SDL3 GPU backend.");
-        ImGui::DestroyContext();
-        window_ = nullptr;
+        rollbackInit(false);
         return false;
     }
 
@@ -258,13 +347,7 @@ bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_devic
     if (swapchain_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
         spdlog::error("Failed to query SDL_GPU swapchain format: {}",
                       SDL_GetError());
-        if (crosshair_cursor_) {
-            SDL_DestroyCursor(crosshair_cursor_);
-            crosshair_cursor_ = nullptr;
-        }
-        ImGui_ImplSDL3_Shutdown();
-        ImGui::DestroyContext();
-        window_ = nullptr;
+        rollbackInit(true);
         return false;
     }
 
@@ -277,112 +360,28 @@ bool ImGuiBackend::initialize(SdlWindow& window, Rendering::GpuDevice& gpu_devic
 
     if (!ImGui_ImplSDLGPU3_Init(&init_info)) {
         spdlog::error("Failed to initialize ImGui SDL_GPU3 backend.");
-        if (crosshair_cursor_) {
-            SDL_DestroyCursor(crosshair_cursor_);
-            crosshair_cursor_ = nullptr;
-        }
-        ImGui_ImplSDL3_Shutdown();
-        ImGui::DestroyContext();
-        window_ = nullptr;
+        rollbackInit(true);
         return false;
     }
 
-    ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
-    UI::SetSamplerCallbacks(UI::SamplerCallbacks{
-        .set_nearest = platform_io.DrawCallback_SetSamplerNearest,
-        .reset_render_state = platform_io.DrawCallback_ResetRenderState,
-    });
-
-    // FreeType light hinting matches ClearType-style vertical snapping while
-    // preserving horizontal glyph spacing across DPI scales.
-    io.Fonts->FontLoaderFlags |= ImGuiFreeTypeLoaderFlags_LightHinting;
+    if (hooks_.set_sampler_callbacks) {
+        ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+        hooks_.set_sampler_callbacks(platform_io.DrawCallback_SetSamplerNearest,
+                                     platform_io.DrawCallback_ResetRenderState);
+    }
 
     dpi_scale_ = computeUiScale(window_);
-    const float base_font_size = UI::Typography::getBaseSize();
+    const float base_font_size = resolveBaseFontSize();
     ImGuiStyle& style = ImGui::GetStyle();
     style.FontScaleDpi = dpi_scale_;
     style.FontSizeBase = base_font_size;
     style._NextFrameFontSizeBase = base_font_size;
 
-    ImFont* primary_font = nullptr;
-    const auto verdana_path = findVerdanaFontPath();
-    if (!verdana_path.empty()) {
-        ImFontConfig verdana_cfg{};
-        verdana_cfg.SizePixels = kReferenceFontSize;
-        verdana_cfg.Flags |= ImFontFlags_NoLoadError;
-        const std::string utf8_path = Utils::fromUtf8Path(verdana_path);
-        primary_font = io.Fonts->AddFontFromFileTTF(utf8_path.c_str(),
-                                                    kReferenceFontSize,
-                                                    &verdana_cfg);
-        if (primary_font) {
-            spdlog::info("Loaded primary UI font: Verdana ({})", utf8_path);
-        } else {
-            spdlog::warn(
-                "Found Verdana at '{}' but failed to load; falling back to ImGui default font.",
-                utf8_path);
-        }
+    ImFont* bold_font =
+        loadEditorFonts(io, reference_font_size_, config.font_search_dirs);
+    if (hooks_.set_bold_font) {
+        hooks_.set_bold_font(bold_font);
     }
-
-    if (!primary_font) {
-        if (verdana_path.empty()) {
-            spdlog::warn(
-                "Verdana font (verdana.ttf) not found; falling back to ImGui default font.");
-        }
-        ImFontConfig fallback_cfg{};
-        fallback_cfg.SizePixels = kReferenceFontSize;
-        primary_font = io.Fonts->AddFontDefaultVector(&fallback_cfg);
-        if (!primary_font) {
-            primary_font = io.Fonts->AddFontDefault(&fallback_cfg);
-        }
-    }
-    io.FontDefault = primary_font;
-
-    const auto fa_path = findBundledFontPath("fa-solid-900.ttf");
-    if (!fa_path.empty()) {
-        ImFontConfig icon_cfg{};
-        icon_cfg.MergeMode = true;
-        icon_cfg.PixelSnapH = true;
-        icon_cfg.SizePixels = kReferenceFontSize;
-        icon_cfg.GlyphMinAdvanceX = kReferenceFontSize;
-        icon_cfg.Flags |= ImFontFlags_NoLoadError;
-        static const ImWchar icon_ranges[] = { 0xe005, 0xf8ff, 0 };
-        static const ImWchar icon_exclude_ranges[] = { 0x0001, 0xe004, 0xf900, 0xffff, 0 };
-        icon_cfg.GlyphExcludeRanges = icon_exclude_ranges;
-        const std::string utf8_fa = Utils::fromUtf8Path(fa_path);
-        if (!io.Fonts->AddFontFromFileTTF(utf8_fa.c_str(), kReferenceFontSize,
-                                          &icon_cfg, icon_ranges)) {
-            spdlog::warn("Failed to merge FontAwesome icons from '{}'", utf8_fa);
-        }
-    } else {
-        spdlog::warn("FontAwesome icon font (fa-solid-900.ttf) not found.");
-    }
-
-    ImFont* bold_font = nullptr;
-    const auto verdana_bold_path = findVerdanaBoldFontPath();
-    if (!verdana_bold_path.empty()) {
-        ImFontConfig bold_cfg{};
-        bold_cfg.SizePixels = kReferenceFontSize;
-        bold_cfg.PixelSnapH = true;
-        bold_cfg.OversampleH = 1;
-        bold_cfg.OversampleV = 1;
-        bold_cfg.ExtraSizeScale = kBoldHudExtraSizeScale;
-        bold_cfg.Flags |= ImFontFlags_NoLoadError;
-        const std::string utf8_bold_path = Utils::fromUtf8Path(verdana_bold_path);
-        bold_font = io.Fonts->AddFontFromFileTTF(utf8_bold_path.c_str(),
-                                                 kReferenceFontSize,
-                                                 &bold_cfg);
-        if (bold_font) {
-            spdlog::info("Loaded bold Verdana font: {}", utf8_bold_path);
-        } else {
-            spdlog::warn(
-                "Found Verdana Bold at '{}' but failed to load; falling back to primary Verdana.",
-                utf8_bold_path);
-        }
-    } else {
-        spdlog::debug(
-            "Verdana Bold (verdanab.ttf) not found; HUD overlays will fall back to primary Verdana.");
-    }
-    UI::Typography::setBoldFont(bold_font);
 
     spdlog::info("ImGui initialized with SDL3 + SDL_GPU3 ({}) + FreeType (UI scale: {:.2f}x, base font: {:.0f} pt)",
                  gpu_device.getDriverName(), dpi_scale_, base_font_size);
@@ -395,8 +394,12 @@ void ImGuiBackend::shutdown() {
         return;
     }
 
-    UI::SetSamplerCallbacks({});
-    UI::Typography::setBoldFont(nullptr);
+    if (hooks_.set_sampler_callbacks) {
+        hooks_.set_sampler_callbacks(nullptr, nullptr);
+    }
+    if (hooks_.set_bold_font) {
+        hooks_.set_bold_font(nullptr);
+    }
     if (crosshair_cursor_) {
         if (crosshair_override_active_) {
             if (SDL_Cursor* def = SDL_GetDefaultCursor()) {
@@ -410,9 +413,15 @@ void ImGuiBackend::shutdown() {
 
     ImGui_ImplSDLGPU3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
+    if (hooks_.on_context_destroying) {
+        hooks_.on_context_destroying();
+    }
     ImGui::DestroyContext();
 
+    hooks_ = {};
+    ini_path_.clear();
     window_ = nullptr;
+    reference_font_size_ = kDefaultReferenceFontSize;
     dpi_scale_ = 1.0f;
     style_initialized_ = false;
     applied_theme_epoch_ = 0;
@@ -475,6 +484,16 @@ void ImGuiBackend::setCrosshairCursorOverride(bool active) {
     }
 }
 
+float ImGuiBackend::resolveBaseFontSize() const {
+    if (hooks_.get_base_font_size) {
+        const float size = hooks_.get_base_font_size();
+        if (std::isfinite(size) && size > 0.0f) {
+            return size;
+        }
+    }
+    return reference_font_size_;
+}
+
 void ImGuiBackend::syncDpiScale() {
     if (!initialized_) {
         return;
@@ -502,7 +521,7 @@ void ImGuiBackend::syncBaseFontSize() {
         return;
     }
     ImGuiStyle& style = ImGui::GetStyle();
-    const float target_size = UI::Typography::getBaseSize();
+    const float target_size = resolveBaseFontSize();
     if (std::abs(style.FontSizeBase - target_size) > kScaleEpsilon) {
         style.FontSizeBase = target_size;
         style._NextFrameFontSizeBase = target_size;
@@ -512,11 +531,15 @@ void ImGuiBackend::syncBaseFontSize() {
 void ImGuiBackend::applyStyleAndScale(float ui_scale) {
     ImGuiStyle& style = ImGui::GetStyle();
     style = ImGuiStyle{};
-    ApplyTheme(theme_);
+    if (hooks_.apply_theme) {
+        hooks_.apply_theme(theme_);
+    } else {
+        ImGui::StyleColorsDark();
+    }
     if (std::abs(ui_scale - 1.0f) > kScaleEpsilon) {
         style.ScaleAllSizes(ui_scale);
     }
-    const float base_font_size = UI::Typography::getBaseSize();
+    const float base_font_size = resolveBaseFontSize();
     style.FontScaleDpi = ui_scale;
     style.FontSizeBase = base_font_size;
     style._NextFrameFontSizeBase = base_font_size;

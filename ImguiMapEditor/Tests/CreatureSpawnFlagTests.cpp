@@ -35,6 +35,7 @@
 #include "Services/Preview/PreviewService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapViewCamera.h"
 #include "Utils/TileFlagClusters.h"
@@ -660,9 +661,11 @@ void testSpawnLabelOverlayFloorFiltering() {
           "Only Floor 15 spawn should be collected with creature_count == 1");
 
   struct ImGuiGuard {
+    UI::ImGuiContextData ctx_data{};
     ImGuiContext *ctx = nullptr;
-    ~ImGuiGuard() { if (ctx) { ImGui::EndFrame(); ImGui::DestroyContext(ctx); } }
-  } guard{ImGui::CreateContext()};
+    ImGuiGuard() : ctx(ImGui::CreateContext()) { (void)UI::attachImGuiContextData(&ctx_data); }
+    ~ImGuiGuard() { if (ctx) { ImGui::EndFrame(); (void)UI::detachImGuiContextData(&ctx_data); ImGui::DestroyContext(ctx); } }
+  } guard;
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr;
   io.DisplaySize = ImVec2(256.0f, 256.0f);

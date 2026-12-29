@@ -4,6 +4,7 @@
 #include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/GpuTexture.h"
 #include "Tests/GpuTestContext.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Utils/ImGuiTexture.h"
 
 #include <SDL3/SDL.h>
@@ -125,6 +126,9 @@ int main() {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    UI::ImGuiContextData ctx_data{};
+    require(UI::attachImGuiContextData(&ctx_data),
+            "attachImGuiContextData failed");
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(static_cast<float>(kTargetSize),
@@ -144,6 +148,9 @@ int main() {
         .set_nearest = platform_io.DrawCallback_SetSamplerNearest,
         .reset_render_state = platform_io.DrawCallback_ResetRenderState,
     });
+    require(UI::GetSamplerCallbacks().set_nearest ==
+                platform_io.DrawCallback_SetSamplerNearest,
+            "GetSamplerCallbacks must return per-context nearest callback");
 
     const Core::TextureHandle tex_handle =
         Core::TextureHandle::fromPtr(tex.handle());
@@ -219,6 +226,7 @@ int main() {
 
     UI::SetSamplerCallbacks({});
     ImGui_ImplSDLGPU3_Shutdown();
+    (void)UI::detachImGuiContextData(&ctx_data);
     ImGui::DestroyContext();
     target.reset();
     tex.reset();

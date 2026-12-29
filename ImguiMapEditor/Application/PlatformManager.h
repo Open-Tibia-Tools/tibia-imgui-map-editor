@@ -30,7 +30,8 @@ public:
 
   /// Initialize ImGui SDL3 + SDL_GPU3 backend after GpuDevice creation.
   bool initializeImGui(Rendering::GpuDevice &gpu_device,
-                       Services::ConfigService &config);
+                       Services::ConfigService &config,
+                       Platform::ImGuiBackendConfig backend_config = {});
 
   /// Shutdown ImGui backend (must run BEFORE RenderingManager::shutdownGpu()).
   void shutdownImGui();

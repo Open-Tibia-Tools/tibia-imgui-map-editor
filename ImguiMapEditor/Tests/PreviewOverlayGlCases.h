@@ -70,8 +70,8 @@ struct ScopedSdlGpuImGui {
   }
 
   ~ScopedSdlGpuImGui() {
-    MapEditor::UI::SetSamplerCallbacks({});
     ImGui::SetCurrentContext(ctx);
+    MapEditor::UI::SetSamplerCallbacks({});
     ImGui_ImplSDLGPU3_Shutdown();
     (void)MapEditor::UI::detachImGuiContextData(&imgui_context_data);
     ImGui::DestroyContext(ctx);

@@ -1,6 +1,9 @@
 #include "Application/PlatformManager.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Services/StoragePaths.h"
+#include <filesystem>
+#include <system_error>
+#include <utility>
 
 namespace MapEditor {
 
@@ -31,13 +34,32 @@ bool PlatformManager::initializeWindow(Services::ConfigService &config) {
   return true;
 }
 
-bool PlatformManager::initializeImGui(Rendering::GpuDevice &gpu_device,
-                                      Services::ConfigService &config) {
+bool PlatformManager::initializeImGui(
+    Rendering::GpuDevice &gpu_device, Services::ConfigService &config,
+    Platform::ImGuiBackendConfig backend_config) {
   if (!window_initialized_) {
     return false;
   }
+  if (backend_config.ini_path.empty()) {
+    backend_config.ini_path = config.getImGuiIniPath();
+  }
+  if (backend_config.font_search_dirs.empty()) {
+    if (const auto exe_dir = Services::StoragePaths::getExecutableDir();
+        !exe_dir.empty()) {
+      backend_config.font_search_dirs.push_back(exe_dir / "data" / "fonts");
+    }
+    std::error_code ec;
+    if (const auto cwd = std::filesystem::current_path(ec);
+        !ec && !cwd.empty()) {
+      backend_config.font_search_dirs.push_back(cwd / "data" / "fonts");
+    }
+    if (const auto bundled_data = Services::StoragePaths::getBundledDataDir();
+        !bundled_data.empty()) {
+      backend_config.font_search_dirs.push_back(bundled_data / "fonts");
+    }
+  }
   return imgui_backend_.initialize(window_controller_.getWindow(), gpu_device,
-                                   config.getImGuiIniPath().c_str());
+                                   std::move(backend_config));
 }
 
 void PlatformManager::shutdownImGui() { imgui_backend_.shutdown(); }
