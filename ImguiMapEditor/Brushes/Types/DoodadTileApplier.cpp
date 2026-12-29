@@ -1,13 +1,12 @@
-#include "DoodadBrush.h"
+#include "DoodadTileApplier.h"
 
-#include "BrushUtils.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
+#include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/DoodadPlacementPlanner.h"
 #include "Brushes/Types/DoodadRedoBorderPlanner.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
-#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -16,8 +15,12 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/TileMetadataTransfer.h"
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -88,69 +91,6 @@ void addWallBrushesForItem(const BrushRegistry &registry,
   }
 }
 
-// Snapshot-safe two-phase rebuild: never holds a Tile* or iterates tile->items_
-// across GroundBrush/WallBrush rebuilds that may reallocate items_ or remove tile.
-void rebuildBrushesAtPosition(Domain::ChunkedMap &map, BrushRegistry &registry,
-                              const Domain::Position &position,
-                              std::mt19937 *rng) {
-  if (!isDoodadPositionInBounds(position, &map)) {
-    return;
-  }
-
-  std::unordered_set<const IBrush *> seenGround;
-  std::vector<GroundBrush *> groundBrushes;
-  bool tileHasGround = false;
-
-  if (const auto *tile = map.getTile(position)) {
-    tileHasGround = tile->hasGround();
-    if (tileHasGround) {
-      addGroundBrushesForItem(registry, tile->getGround(), seenGround,
-                              groundBrushes);
-    }
-    for (const auto &item : tile->getItems()) {
-      addGroundBrushesForItem(registry, item.get(), seenGround, groundBrushes);
-    }
-  }
-
-  // On void or groundless tiles, collect surrounding ground brushes so outer
-  // borders toward void are generated and stale borders are cleaned up.
-  if (!tileHasGround) {
-    for (int32_t dy = -1; dy <= 1; ++dy) {
-      for (int32_t dx = -1; dx <= 1; ++dx) {
-        if (dx == 0 && dy == 0) {
-          continue;
-        }
-        const Domain::Position neighborPos{position.x + dx, position.y + dy,
-                                           position.z};
-        if (!isDoodadPositionInBounds(neighborPos, &map)) {
-          continue;
-        }
-        if (const auto *neighbor = map.getTile(neighborPos);
-            neighbor && neighbor->hasGround()) {
-          addGroundBrushesForItem(registry, neighbor->getGround(), seenGround,
-                                  groundBrushes);
-        }
-      }
-    }
-  }
-
-  for (auto *gb : groundBrushes) {
-    gb->rebuildTile(map, position, rng);
-  }
-
-  std::unordered_set<const IBrush *> seenWalls;
-  std::vector<WallBrush *> wallBrushes;
-  if (const auto *tile = map.getTile(position)) {
-    for (const auto &item : tile->getItems()) {
-      addWallBrushesForItem(registry, item.get(), seenWalls, wallBrushes);
-    }
-  }
-
-  for (auto *wb : wallBrushes) {
-    wb->rebuildTile(map, position, rng);
-  }
-}
-
 void recordRedoBorderTouch(
     const BrushRegistry &registry,
     std::vector<DoodadRedoBorderTouch> &touches,
@@ -170,8 +110,13 @@ void recordRedoBorderTouch(
   }
 }
 
-bool itemOwnerNeedsRedoBorders(const BrushRegistry &registry,
-                               const Domain::Item *item) {
+} // namespace
+
+DoodadTileApplier::DoodadTileApplier(BrushRegistry &registry) noexcept
+    : registry_(registry) {}
+
+bool DoodadTileApplier::itemOwnerNeedsRedoBorders(const BrushRegistry &registry,
+                                                  const Domain::Item *item) {
   if (!item) {
     return false;
   }
@@ -191,37 +136,114 @@ bool itemOwnerNeedsRedoBorders(const BrushRegistry &registry,
   return false;
 }
 
-} // namespace
+bool DoodadTileApplier::shouldEraseDoodadItem(
+    const DoodadBrush &brush, const Domain::Item *item,
+    DoodadBrush::EraseOptions options) const {
+  if (!item) {
+    return false;
+  }
+  if (options.preserveComplexItems && item->hasSpecialAttributes()) {
+    return false;
+  }
+  if (options.matchingBrushOnly) {
+    return brush.ownsItem(item);
+  }
 
-bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  return undraw(map, tile, EraseOptions{}, true);
+  if (const auto ownerBrushId = item->getOwnerBrushId();
+      ownerBrushId != InvalidBrushId) {
+    if (const auto *ownerBrush = registry_.getBrushById(ownerBrushId)) {
+      return ownerBrush->getType() == BrushType::Doodad;
+    }
+  }
+
+  for (auto *candidate :
+       registry_.getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
+    if (candidate && candidate->getType() == BrushType::Doodad) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
-bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
-                         const DrawContext &ctx) {
-  const EraseOptions options{
-      .matchingBrushOnly =
-          ctx.brushSettings && ctx.brushSettings->getDoodadBrushEraseLike(),
-      .preserveComplexItems =
-          !ctx.brushSettings || ctx.brushSettings->getEraserLeaveUniqueItems(),
-  };
-  const bool autoBorder =
-      !ctx.brushSettings || ctx.brushSettings->getAutoBorder();
-  return undraw(map, tile, options, autoBorder);
+// Snapshot-safe two-phase rebuild: never holds a Tile* or iterates tile->items_
+// across GroundBrush/WallBrush rebuilds that may reallocate items_ or remove tile.
+void DoodadTileApplier::rebuildBrushesAtPosition(
+    Domain::ChunkedMap &map, const Domain::Position &position,
+    std::mt19937 *rng) const {
+  if (!isDoodadPositionInBounds(position, &map)) {
+    return;
+  }
+
+  std::unordered_set<const IBrush *> seenGround;
+  std::vector<GroundBrush *> groundBrushes;
+  bool tileHasGround = false;
+
+  if (const auto *tile = map.getTile(position)) {
+    tileHasGround = tile->hasGround();
+    if (tileHasGround) {
+      addGroundBrushesForItem(registry_, tile->getGround(), seenGround,
+                              groundBrushes);
+    }
+    for (const auto &item : tile->getItems()) {
+      addGroundBrushesForItem(registry_, item.get(), seenGround, groundBrushes);
+    }
+  }
+
+  // On void or groundless tiles, collect surrounding ground brushes so outer
+  // borders toward void are generated and stale borders are cleaned up.
+  if (!tileHasGround) {
+    for (int32_t dy = -1; dy <= 1; ++dy) {
+      for (int32_t dx = -1; dx <= 1; ++dx) {
+        if (dx == 0 && dy == 0) {
+          continue;
+        }
+        const Domain::Position neighborPos{position.x + dx, position.y + dy,
+                                           position.z};
+        if (!isDoodadPositionInBounds(neighborPos, &map)) {
+          continue;
+        }
+        if (const auto *neighbor = map.getTile(neighborPos);
+            neighbor && neighbor->hasGround()) {
+          addGroundBrushesForItem(registry_, neighbor->getGround(), seenGround,
+                                  groundBrushes);
+        }
+      }
+    }
+  }
+
+  for (auto *gb : groundBrushes) {
+    gb->rebuildTile(map, position, rng);
+  }
+
+  std::unordered_set<const IBrush *> seenWalls;
+  std::vector<WallBrush *> wallBrushes;
+  if (const auto *tile = map.getTile(position)) {
+    for (const auto &item : tile->getItems()) {
+      addWallBrushesForItem(registry_, item.get(), seenWalls, wallBrushes);
+    }
+  }
+
+  for (auto *wb : wallBrushes) {
+    wb->rebuildTile(map, position, rng);
+  }
 }
 
-bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
-                         EraseOptions options, bool autoBorder) {
+bool DoodadTileApplier::undrawTile(const DoodadBrush &brush,
+                                   Domain::ChunkedMap &map, Domain::Tile *tile,
+                                   DoodadBrush::EraseOptions options,
+                                   bool autoBorder) const {
   if (!tile) {
     return false;
   }
 
   const Domain::Position pos = tile->getPosition();
   bool removedAny = false;
-  bool needsRedo = redoBorders_;
+  bool needsRedo = brush.needsBorderUpdate();
   DoodadRedoBorderTouch redoTouch{.position = pos};
 
-  if (tile->getGround() && shouldEraseDoodadItem(tile->getGround(), options)) {
+  if (tile->getGround() &&
+      shouldEraseDoodadItem(brush, tile->getGround(), options)) {
     redoTouch.placedGround = true;
     if (!needsRedo && itemOwnerNeedsRedoBorders(registry_, tile->getGround())) {
       needsRedo = true;
@@ -233,8 +255,9 @@ bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
 
   removedAny =
       tile->removeItemsIf(
-          [this, &redoTouch, &needsRedo, options](const Domain::Item *item) {
-            if (!shouldEraseDoodadItem(item, options)) {
+          [this, &brush, &redoTouch, &needsRedo,
+           options](const Domain::Item *item) {
+            if (!shouldEraseDoodadItem(brush, item, options)) {
               return false;
             }
             if (isNonDecoWallBrushItem(
@@ -264,13 +287,16 @@ bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   const auto redoPositions = buildDoodadRedoBorderPositions(
       std::span<const DoodadRedoBorderTouch>(&redoTouch, 1), &map);
   for (const auto &position : redoPositions) {
-    rebuildBrushesAtPosition(map, registry_, position, nullptr);
+    rebuildBrushesAtPosition(map, position, nullptr);
   }
   return true;
 }
 
-bool DoodadBrush::applyErasePlan(Domain::ChunkedMap &map, const ErasePlan &plan,
-                                 EraseOptions options, bool autoBorder) const {
+bool DoodadTileApplier::applyErasePlan(const DoodadBrush &brush,
+                                       Domain::ChunkedMap &map,
+                                       const DoodadBrush::ErasePlan &plan,
+                                       DoodadBrush::EraseOptions options,
+                                       bool autoBorder) const {
   bool removedAny = false;
 
   for (const auto &position : plan.positions) {
@@ -284,14 +310,14 @@ bool DoodadBrush::applyErasePlan(Domain::ChunkedMap &map, const ErasePlan &plan,
 
     bool tileModified = false;
     if (tile->getGround() &&
-        shouldEraseDoodadItem(tile->getGround(), options)) {
+        shouldEraseDoodadItem(brush, tile->getGround(), options)) {
       tile->removeGround();
       Services::TileMetadata::clearGroundMetadata(*tile);
       tileModified = true;
     }
 
-    if (tile->removeItemsIf([this, options](const Domain::Item *item) {
-          return shouldEraseDoodadItem(item, options);
+    if (tile->removeItemsIf([this, &brush, options](const Domain::Item *item) {
+          return shouldEraseDoodadItem(brush, item, options);
         }) > 0) {
       tileModified = true;
     }
@@ -313,50 +339,23 @@ bool DoodadBrush::applyErasePlan(Domain::ChunkedMap &map, const ErasePlan &plan,
   if (autoBorder && !plan.redoTouches.empty()) {
     for (const auto &position :
          buildDoodadRedoBorderPositions(plan.redoTouches, &map)) {
-      rebuildBrushesAtPosition(map, registry_, position, nullptr);
+      rebuildBrushesAtPosition(map, position, nullptr);
     }
   }
 
   return true;
 }
 
-bool DoodadBrush::shouldEraseDoodadItem(const Domain::Item *item,
-                                        EraseOptions options) const {
-  if (!item) {
-    return false;
-  }
-  if (options.preserveComplexItems && item->hasSpecialAttributes()) {
-    return false;
-  }
-  if (options.matchingBrushOnly) {
-    return ownsItem(item);
-  }
-
-  if (const auto ownerBrushId = item->getOwnerBrushId();
-      ownerBrushId != InvalidBrushId) {
-    if (const auto *ownerBrush = registry_.getBrushById(ownerBrushId)) {
-      return ownerBrush->getType() == BrushType::Doodad;
-    }
-  }
-
-  for (auto *brush :
-       registry_.getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
-    if (brush && brush->getType() == BrushType::Doodad) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
-                                     const Domain::Position &center,
-                                     const PlacementPlan &plan,
-                                     const DrawContext &ctx) const {
+bool DoodadTileApplier::applyPlacementPlan(
+    const DoodadBrush &brush, Domain::ChunkedMap &map,
+    const Domain::Position &center, const DoodadBrush::PlacementPlan &plan,
+    const DrawContext &ctx) const {
+  const bool redoBorders = brush.needsBorderUpdate();
+  const bool removeOptionalBorder = brush.removesOptionalBorder();
   const bool doAutoBorder =
       !ctx.brushSettings || ctx.brushSettings->getAutoBorder();
   std::vector<DoodadRedoBorderTouch> redoTouches;
-  if (redoBorders_ && doAutoBorder) {
+  if (redoBorders && doAutoBorder) {
     redoTouches = plan.redoTouches;
   }
   const bool hasPlannedRedoTouches = !redoTouches.empty();
@@ -377,7 +376,7 @@ bool DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
       continue;
     }
 
-    if (redoBorders_ && removeOptionalBorder_ &&
+    if (redoBorders && removeOptionalBorder &&
         targetTile->hasOptionalBorder()) {
       targetTile->setOptionalBorder(false);
       targetTile->setOptionalBorderBrushId(InvalidBrushId);
@@ -398,7 +397,7 @@ bool DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
       }
 
       const auto *itemType = item->getType();
-      if (redoBorders_ && doAutoBorder && !hasPlannedRedoTouches) {
+      if (redoBorders && doAutoBorder && !hasPlannedRedoTouches) {
         recordRedoBorderTouch(registry_, redoTouches, fallbackRedoTouchIndexes,
                               absolutePosition, serverId, itemType);
       }
@@ -436,13 +435,13 @@ bool DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
     map.markChanged();
   }
 
-  if (!redoBorders_ || !doAutoBorder) {
+  if (!redoBorders || !doAutoBorder) {
     return placedAny;
   }
 
   for (const auto &position :
        buildDoodadRedoBorderPositions(redoTouches, &map)) {
-    rebuildBrushesAtPosition(map, registry_, position, ctx.rng);
+    rebuildBrushesAtPosition(map, position, ctx.rng);
   }
   return placedAny;
 }

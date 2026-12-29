@@ -1,18 +1,47 @@
 #include "BrushSettingsService.h"
 
+#include "Services/ConfigService.h"
 #include <algorithm>
-#include <cmath>
-#include <limits>
+#include <string>
 
 namespace MapEditor::Services {
 
 namespace {
 
-constexpr double kEllipseEpsilon = 0.005;
-
-[[nodiscard]] int computeSpan(int value, bool exact) noexcept {
-  return exact ? std::max(1, value) : std::max(0, value) * 2 + 1;
-}
+constexpr const char *kBrushShapeKey = "brush.shape";
+constexpr const char *kBrushSizeXKey = "brush.size_x";
+constexpr const char *kBrushSizeYKey = "brush.size_y";
+constexpr const char *kBrushExactKey = "brush.exact_size";
+constexpr const char *kBrushAspectLockedKey = "brush.aspect_locked";
+constexpr const char *kPreviewBorderKey = "brush.preview_border";
+constexpr const char *kAutoBorderKey = "brush.autoborder";
+constexpr const char *kAlwaysApplyOptionalBorderKey =
+    "brush.always_apply_optional_border";
+constexpr const char *kProtectWallsKey = "brush.protect_walls";
+constexpr const char *kProtectMountainsKey = "brush.protect_mountains";
+constexpr const char *kLockDoorsKey = "brush.lock_doors";
+constexpr const char *kAutoAssignDoorIdKey = "brush.auto_assign_door_id";
+constexpr const char *kHouseBrushRemoveItemsKey =
+    "brush.house_brush_remove_items";
+constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
+constexpr const char *kDoodadEraseLikeKey = "brush.doodad_erase_like";
+constexpr const char *kCarpetEraseLikeKey = "brush.carpet_erase_like";
+constexpr const char *kCarpetStackModeKey = "brush.carpet_stack_mode";
+constexpr const char *kBorderBrushInvertEdgesKey =
+    "brush.border_brush_invert_edges";
+constexpr const char *kBorderBrushMergeWithGroundKey =
+    "brush.border_brush_merge_with_ground";
+constexpr const char *kEraserLeaveUniqueItemsKey =
+    "brush.eraser_leave_unique_items";
+constexpr const char *kRawLikeSimoneKey = "brush.raw_like_simone";
+constexpr const char *kAutoCreateSpawnKey = "brush.auto_create_spawn";
+constexpr const char *kDefaultSpawnRadiusKey = "brush.default_spawn_radius";
+constexpr const char *kDefaultSpawnTimeKey = "brush.default_spawn_time";
+constexpr const char *kDefaultCreatureWeightKey =
+    "brush.default_creature_weight";
+constexpr const char *kDrawOnFloorBelowKey = "brush.draw_on_floor_below";
+constexpr const char *kFloorBelowOffsetXKey = "brush.floor_below_offset_x";
+constexpr const char *kFloorBelowOffsetYKey = "brush.floor_below_offset_y";
 
 [[nodiscard]] int normalizeAxisValue(int value, bool exact) {
   const int minValue = exact ? BrushSettingsService::MIN_EXACT_AXIS_SIZE
@@ -39,13 +68,6 @@ constexpr double kEllipseEpsilon = 0.005;
   return BrushSettingsService::LEGACY_SIZE_PROGRESSION.front();
 }
 
-[[nodiscard]] double safeNormalize(double delta, double radius) {
-  if (radius <= 0.0) {
-    return delta == 0.0 ? 0.0 : std::numeric_limits<double>::infinity();
-  }
-  return delta / radius;
-}
-
 [[nodiscard]] bool experimentalConfigsEqual(
     const Autoborder::AutoborderExperimentalConfig &a,
     const Autoborder::AutoborderExperimentalConfig &b) noexcept {
@@ -66,45 +88,10 @@ constexpr double kEllipseEpsilon = 0.005;
 
 } // namespace
 
-bool BrushFootprint::containsOffset(int dx, int dy) const {
-  if (dx < min_offset_x || dx > max_offset_x || dy < min_offset_y ||
-      dy > max_offset_y) {
-    return false;
-  }
-
-  if (shape == BrushShape::Square) {
-    return true;
-  }
-
-  if (!exact) {
-    const double nx =
-        safeNormalize(static_cast<double>(dx), static_cast<double>(size_x));
-    const double ny =
-        safeNormalize(static_cast<double>(dy), static_cast<double>(size_y));
-    return nx * nx + ny * ny < 1.0 + kEllipseEpsilon;
-  }
-
-  const double centerX =
-      (static_cast<double>(min_offset_x) + static_cast<double>(max_offset_x)) /
-      2.0;
-  const double centerY =
-      (static_cast<double>(min_offset_y) + static_cast<double>(max_offset_y)) /
-      2.0;
-  const double radiusX = static_cast<double>(span_x) / 2.0;
-  const double radiusY = static_cast<double>(span_y) / 2.0;
-  const double nx = safeNormalize(static_cast<double>(dx) - centerX, radiusX);
-  const double ny = safeNormalize(static_cast<double>(dy) - centerY, radiusY);
-  return nx * nx + ny * ny <= 1.0 + kEllipseEpsilon;
+BrushSettingsService::BrushSettingsService() {
+  footprint_calculator_.rebuildIfNeeded(shape_, normalizeAxisValue(size_x_),
+                                        normalizeAxisValue(size_y_), exact_);
 }
-
-int BrushFootprint::legacySize() const {
-  if (exact && size_x == 1 && size_y == 1) {
-    return 0;
-  }
-  return std::max(size_x, size_y);
-}
-
-BrushSettingsService::BrushSettingsService() { rebuildShapeCacheIfNeeded(); }
 
 void BrushSettingsService::setBrushShape(BrushShape shape) {
   if (shape_ == shape) {
@@ -220,71 +207,33 @@ int BrushSettingsService::getEffectiveHeight() const noexcept {
 }
 
 int BrushSettingsService::getEffectiveAxisSpanX() const noexcept {
-  return computeSpan(size_x_, exact_);
+  return BrushFootprintCalculator::computeSpan(size_x_, exact_);
 }
 
 int BrushSettingsService::getEffectiveAxisSpanY() const noexcept {
-  return computeSpan(size_y_, exact_);
+  return BrushFootprintCalculator::computeSpan(size_y_, exact_);
 }
 
 BrushFootprint BrushSettingsService::getBrushFootprint(bool forceSquare) const {
-  BrushFootprint footprint;
-  footprint.shape = forceSquare ? BrushShape::Square : shape_;
-  footprint.size_x = normalizeAxisValue(size_x_);
-  footprint.size_y = normalizeAxisValue(size_y_);
-  footprint.exact = exact_;
-  footprint.span_x = computeSpan(footprint.size_x, exact_);
-  footprint.span_y = computeSpan(footprint.size_y, exact_);
-
-  if (!exact_) {
-    footprint.min_offset_x = -footprint.size_x;
-    footprint.max_offset_x = footprint.size_x;
-    footprint.min_offset_y = -footprint.size_y;
-    footprint.max_offset_y = footprint.size_y;
-    return footprint;
-  }
-
-  const auto assignAxis = [](int span, int &minOffset, int &maxOffset) {
-    if (span % 2 == 1) {
-      minOffset = -(span / 2);
-      maxOffset = span / 2;
-      return;
-    }
-
-    minOffset = -(span / 2);
-    maxOffset = (span / 2) - 1;
-  };
-
-  assignAxis(footprint.span_x, footprint.min_offset_x,
-             footprint.max_offset_x);
-  assignAxis(footprint.span_y, footprint.min_offset_y,
-             footprint.max_offset_y);
-  return footprint;
+  return BrushFootprintCalculator::computeFootprint(
+      shape_, normalizeAxisValue(size_x_), normalizeAxisValue(size_y_), exact_,
+      forceSquare);
 }
 
 std::span<const BrushRowSpan>
 BrushSettingsService::getCachedRowSpans(bool forceSquare) const noexcept {
-  return forceSquare ? std::span<const BrushRowSpan>(cached_square_row_spans_)
-                     : std::span<const BrushRowSpan>(cached_row_spans_);
+  return footprint_calculator_.getCachedRowSpans(forceSquare);
 }
 
 std::span<const std::pair<int, int>>
 BrushSettingsService::getCachedOffsets(bool forceSquare) const noexcept {
-  return forceSquare
-             ? std::span<const std::pair<int, int>>(cached_square_offsets_)
-             : std::span<const std::pair<int, int>>(cached_offsets_);
+  return footprint_calculator_.getCachedOffsets(forceSquare);
 }
 
 std::vector<Domain::Position>
 BrushSettingsService::getBrushPositions(const Domain::Position &center,
                                         bool forceSquare) const {
-  std::vector<Domain::Position> positions;
-  const auto offsets = getCachedOffsets(forceSquare);
-  positions.reserve(offsets.size());
-  for (const auto &[dx, dy] : offsets) {
-    positions.emplace_back(center.x + dx, center.y + dy, center.z);
-  }
-  return positions;
+  return footprint_calculator_.getPositions(center, forceSquare);
 }
 
 void BrushSettingsService::setPreviewBorder(bool enabled) {
@@ -505,65 +454,95 @@ void BrushSettingsService::removeSettingsChangedListener(ListenerId id) {
                 [id](const auto &entry) { return entry.first == id; });
 }
 
-void BrushSettingsService::rebuildShapeCacheIfNeeded() {
-  if (cached_shape_ == shape_ && cached_size_x_ == size_x_ &&
-      cached_size_y_ == size_y_ && cached_exact_ == exact_ &&
-      !cached_row_spans_.empty()) {
-    return;
-  }
+void BrushSettingsService::loadFromConfig(const ConfigService &config) {
+  const auto shapeName = config.get<std::string>(kBrushShapeKey, "square");
+  shape_ = shapeName == "circle" ? BrushShape::Circle : BrushShape::Square;
+  exact_ = config.get<bool>(kBrushExactKey, true);
+  aspect_locked_ = config.get<bool>(kBrushAspectLockedKey, true);
+  size_x_ = normalizeAxisValue(config.get<int>(kBrushSizeXKey, 1));
+  size_y_ = aspect_locked_
+                ? size_x_
+                : normalizeAxisValue(config.get<int>(kBrushSizeYKey, 1));
+  preview_border_ = config.get<bool>(kPreviewBorderKey, true);
+  auto_border_ = config.get<bool>(kAutoBorderKey, true);
+  always_apply_optional_border_ =
+      config.get<bool>(kAlwaysApplyOptionalBorderKey, false);
+  protect_walls_ = config.get<bool>(kProtectWallsKey, false);
+  protect_mountains_ = config.get<bool>(kProtectMountainsKey, false);
+  lock_doors_ = config.get<bool>(kLockDoorsKey, false);
+  auto_assign_door_id_ = config.get<bool>(kAutoAssignDoorIdKey, true);
+  house_brush_remove_items_ =
+      config.get<bool>(kHouseBrushRemoveItemsKey, false);
+  randomize_doodads_ = config.get<bool>(kRandomizeDoodadsKey, false);
+  // Custom thickness override is intentionally session-only (not persisted).
+  use_custom_thickness_ = false;
+  custom_thickness_mod_ = 1.0f;
+  doodad_brush_erase_like_ = config.get<bool>(kDoodadEraseLikeKey, true);
+  carpet_brush_erase_like_ = config.get<bool>(kCarpetEraseLikeKey, true);
+  carpet_stack_mode_ = config.get<bool>(kCarpetStackModeKey, true);
+  border_brush_invert_edges_ =
+      config.get<bool>(kBorderBrushInvertEdgesKey, false);
+  border_brush_merge_with_ground_ =
+      config.get<bool>(kBorderBrushMergeWithGroundKey, true);
+  eraser_leave_unique_items_ =
+      config.get<bool>(kEraserLeaveUniqueItemsKey, true);
+  raw_like_simone_ = config.get<bool>(kRawLikeSimoneKey, true);
+  auto_create_spawn_ = config.get<bool>(kAutoCreateSpawnKey, false);
+  default_spawn_radius_ =
+      std::clamp(config.get<int>(kDefaultSpawnRadiusKey,
+                                 Config::Spawn::DEFAULT_RADIUS),
+                 MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
+  default_spawn_time_ =
+      std::clamp(config.get<int>(kDefaultSpawnTimeKey,
+                                 Config::Spawn::DEFAULT_SPAWN_TIME),
+                 Config::Spawn::MIN_SPAWN_TIME, Config::Spawn::MAX_SPAWN_TIME);
+  default_creature_weight_ =
+      std::clamp(config.get<int>(kDefaultCreatureWeightKey,
+                                 Config::Spawn::DEFAULT_CREATURE_WEIGHT),
+                 Config::Spawn::MIN_CREATURE_WEIGHT,
+                 Config::Spawn::MAX_CREATURE_WEIGHT);
+  draw_on_floor_below_ = config.get<bool>(kDrawOnFloorBelowKey, false);
+  floor_below_offset_x_ =
+      std::clamp(config.get<int>(kFloorBelowOffsetXKey, -1), -1, 1);
+  floor_below_offset_y_ =
+      std::clamp(config.get<int>(kFloorBelowOffsetYKey, -1), -1, 1);
+  notifyChanged();
+}
 
-  auto buildFor = [](const BrushFootprint &fp,
-                     std::vector<BrushRowSpan> &outSpans,
-                     std::vector<std::pair<int, int>> &outOffsets) {
-    outSpans.clear();
-    outOffsets.clear();
-    outSpans.reserve(static_cast<size_t>(fp.span_y));
-    outOffsets.reserve(static_cast<size_t>(fp.span_x * fp.span_y));
-    for (int dy = fp.min_offset_y; dy <= fp.max_offset_y; ++dy) {
-      if (fp.shape == BrushShape::Square) {
-        outSpans.push_back(
-            BrushRowSpan{dy, fp.min_offset_x, fp.max_offset_x});
-        for (int dx = fp.min_offset_x; dx <= fp.max_offset_x; ++dx) {
-          outOffsets.emplace_back(dx, dy);
-        }
-        continue;
-      }
-      int min_dx = fp.max_offset_x + 1;
-      int max_dx = fp.min_offset_x - 1;
-      for (int dx = fp.min_offset_x; dx <= fp.max_offset_x; ++dx) {
-        if (fp.containsOffset(dx, dy)) {
-          if (min_dx > fp.max_offset_x) min_dx = dx;
-          max_dx = dx;
-          outOffsets.emplace_back(dx, dy);
-        }
-      }
-      if (min_dx <= max_dx) {
-        outSpans.push_back(BrushRowSpan{dy, min_dx, max_dx});
-      }
-    }
-    if (outSpans.empty()) {
-      outSpans.push_back(BrushRowSpan{0, 0, 0});
-      outOffsets.emplace_back(0, 0);
-    }
-  };
-
-  const auto sqFp = getBrushFootprint(true);
-  buildFor(sqFp, cached_square_row_spans_, cached_square_offsets_);
-  if (shape_ == BrushShape::Square) {
-    cached_row_spans_ = cached_square_row_spans_;
-    cached_offsets_ = cached_square_offsets_;
-  } else {
-    buildFor(getBrushFootprint(false), cached_row_spans_, cached_offsets_);
-  }
-
-  cached_shape_ = shape_;
-  cached_size_x_ = size_x_;
-  cached_size_y_ = size_y_;
-  cached_exact_ = exact_;
+void BrushSettingsService::saveToConfig(ConfigService &config) const {
+  config.set(kBrushShapeKey, shape_ == BrushShape::Circle ? "circle" : "square");
+  config.set(kBrushSizeXKey, size_x_);
+  config.set(kBrushSizeYKey, size_y_);
+  config.set(kBrushExactKey, exact_);
+  config.set(kBrushAspectLockedKey, aspect_locked_);
+  config.set(kPreviewBorderKey, preview_border_);
+  config.set(kAutoBorderKey, auto_border_);
+  config.set(kAlwaysApplyOptionalBorderKey, always_apply_optional_border_);
+  config.set(kProtectWallsKey, protect_walls_);
+  config.set(kProtectMountainsKey, protect_mountains_);
+  config.set(kLockDoorsKey, lock_doors_);
+  config.set(kAutoAssignDoorIdKey, auto_assign_door_id_);
+  config.set(kHouseBrushRemoveItemsKey, house_brush_remove_items_);
+  config.set(kRandomizeDoodadsKey, randomize_doodads_);
+  config.set(kDoodadEraseLikeKey, doodad_brush_erase_like_);
+  config.set(kCarpetEraseLikeKey, carpet_brush_erase_like_);
+  config.set(kCarpetStackModeKey, carpet_stack_mode_);
+  config.set(kBorderBrushInvertEdgesKey, border_brush_invert_edges_);
+  config.set(kBorderBrushMergeWithGroundKey, border_brush_merge_with_ground_);
+  config.set(kEraserLeaveUniqueItemsKey, eraser_leave_unique_items_);
+  config.set(kRawLikeSimoneKey, raw_like_simone_);
+  config.set(kAutoCreateSpawnKey, auto_create_spawn_);
+  config.set(kDefaultSpawnRadiusKey, default_spawn_radius_);
+  config.set(kDefaultSpawnTimeKey, default_spawn_time_);
+  config.set(kDefaultCreatureWeightKey, default_creature_weight_);
+  config.set(kDrawOnFloorBelowKey, draw_on_floor_below_);
+  config.set(kFloorBelowOffsetXKey, floor_below_offset_x_);
+  config.set(kFloorBelowOffsetYKey, floor_below_offset_y_);
 }
 
 void BrushSettingsService::notifyChanged() {
-  rebuildShapeCacheIfNeeded();
+  footprint_calculator_.rebuildIfNeeded(shape_, normalizeAxisValue(size_x_),
+                                        normalizeAxisValue(size_y_), exact_);
   if (++revision_ == 0) {
     revision_ = 1;
   }

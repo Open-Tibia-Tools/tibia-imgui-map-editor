@@ -3,6 +3,7 @@
 #include "Core/Config.h"
 #include "Domain/Position.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Services/BrushFootprintCalculator.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -13,36 +14,6 @@
 namespace MapEditor::Services {
 
 class ConfigService;
-
-enum class BrushShape {
-  Square,
-  Circle,
-};
-
-struct BrushRowSpan {
-  int dy = 0;
-  int min_dx = 0;
-  int max_dx = 0;
-
-  [[nodiscard]] constexpr bool
-  operator==(const BrushRowSpan &) const noexcept = default;
-};
-
-struct BrushFootprint {
-  BrushShape shape = BrushShape::Square;
-  int size_x = 1;
-  int size_y = 1;
-  bool exact = true;
-  int span_x = 1;
-  int span_y = 1;
-  int min_offset_x = 0;
-  int max_offset_x = 0;
-  int min_offset_y = 0;
-  int max_offset_y = 0;
-
-  [[nodiscard]] bool containsOffset(int dx, int dy) const;
-  [[nodiscard]] int legacySize() const;
-};
 
 class BrushSettingsService {
 public:
@@ -282,15 +253,7 @@ private:
   Autoborder::AutoborderExperimentalConfig experimental_autoborder_;
   uint64_t revision_ = 1;
 
-  // Cached shape row-spans & offsets rebuilt only when (shape, size, exact) change.
-  BrushShape cached_shape_ = BrushShape::Square;
-  int cached_size_x_ = -1;
-  int cached_size_y_ = -1;
-  bool cached_exact_ = true;
-  std::vector<BrushRowSpan> cached_row_spans_;
-  std::vector<BrushRowSpan> cached_square_row_spans_;
-  std::vector<std::pair<int, int>> cached_offsets_;
-  std::vector<std::pair<int, int>> cached_square_offsets_;
+  BrushFootprintCalculator footprint_calculator_;
 
   std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
   ListenerId next_listener_id_ = 1;
@@ -298,7 +261,6 @@ private:
   [[nodiscard]] int normalizeAxisValue(int value) const;
   [[nodiscard]] int nextLegacySize() const;
   [[nodiscard]] int previousLegacySize() const;
-  void rebuildShapeCacheIfNeeded();
   void notifyChanged();
 };
 

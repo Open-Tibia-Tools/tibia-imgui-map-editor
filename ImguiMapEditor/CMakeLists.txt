@@ -292,8 +292,8 @@ set(SERVICES_SOURCES
     Services/StoragePaths.cpp
     Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
+    Services/BrushFootprintCalculator.cpp
     Services/BrushSettingsService.cpp
-    Services/BrushSettingsPersistence.cpp
     Services/ClientVersionRegistry.cpp
     Services/ClientVersionPersistence.cpp
     Services/ClientConfig/ClientReadinessEvaluator.cpp
@@ -744,7 +744,7 @@ set(BRUSHES_SOURCES
     Brushes/Types/GroundBorderEnhancements.cpp
     Brushes/Types/GroundSpecificCaseMatcher.cpp
     Brushes/Types/DoodadBrush.cpp
-    Brushes/Types/DoodadBrushApplyOps.cpp
+    Brushes/Types/DoodadTileApplier.cpp
     Brushes/Types/DoodadPlacementPlanner.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
@@ -753,9 +753,7 @@ set(BRUSHES_SOURCES
     Brushes/Types/WallDecorationBrush.cpp
     Brushes/Types/TableBrush.cpp
     Brushes/Types/CarpetBrush.cpp
-    Brushes/Types/CarpetAlignmentOps.cpp
     Brushes/Types/BorderBrush.cpp
-    Brushes/Types/BorderAlignmentOps.cpp
     Brushes/Types/DoorBrush.cpp
     Brushes/Types/CreatureBrush.cpp
     Brushes/Types/SpawnBrush.cpp
