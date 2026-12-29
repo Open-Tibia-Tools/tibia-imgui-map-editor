@@ -1,9 +1,9 @@
-#include "UI/Widgets/TilesetGridWidget.h"
+#include "UI/Widgets/TilesetGridCellRenderer.h"
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Core/IBrush.h"
+#include "Core/UiAnimationMode.h"
 #include "Domain/Tileset/Tileset.h"
-#include "Services/AppSettings.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -25,42 +25,106 @@ struct TilesetDragPayload {
   size_t sourceIndex = 0;
 };
 
-} // namespace
-
-void TilesetGridWidget::resolvePendingSelection() {
-  if (!pendingSelectBrush_ && pendingSelectBrushName_.empty()) {
-    return;
-  }
-
-  selectedIndices_.clear();
-  int flatIdx = 0;
-  bool found = false;
-  for (const auto &run : model_.getRuns()) {
-    for (const auto &entry : run.entries) {
-      const bool pointerMatch =
-          pendingSelectBrush_ != nullptr && entry.brush == pendingSelectBrush_;
-      const bool nameMatch = pendingSelectBrush_ == nullptr &&
-                             entry.brush != nullptr &&
-                             entry.brush->getName() == pendingSelectBrushName_;
-      if (entry.brush && (pointerMatch || nameMatch)) {
-        selectedIndices_.insert(flatIdx);
-        selectedBrush_ = entry.brush;
-        found = true;
-        break;
-      }
-      ++flatIdx;
-    }
-    if (found) {
-      break;
-    }
-  }
-
-  pendingSelectBrush_ = nullptr;
-  pendingSelectBrushName_.clear();
+[[nodiscard]] bool isEntrySelected(const TilesetGridRenderContext &ctx,
+                                   const Brushes::IBrush *brush, int flatIdx) {
+  return (!ctx.model->isFilterAll() && ctx.selectedIndices &&
+          ctx.selectedIndices->count(flatIdx) > 0) ||
+         ctx.selectedBrush == brush ||
+         (ctx.brushController && ctx.brushController->getCurrentBrush() == brush);
 }
 
-void TilesetGridWidget::handleScrollToTarget(const PaletteDisplayRun &run,
-                                             int columns, float rowStride) {
+} // namespace
+
+void TilesetGridCellRenderer::resetTooltip() noexcept { tooltipCard_.reset(); }
+
+void TilesetGridCellRenderer::resetHoverAndTooltip() noexcept {
+  tooltipCard_.reset();
+  lastHoveredBrush_ = nullptr;
+}
+
+void TilesetGridCellRenderer::onListRebuilt() noexcept {
+  tooltipCard_.onListRebuilt();
+}
+
+void TilesetGridCellRenderer::clearSessionPointers() noexcept {
+  scrollToBrush_ = nullptr;
+  scrollToBrushName_.clear();
+  pulseBrush_ = nullptr;
+  pulseBrushName_.clear();
+  pulseStartTime_ = -1.0f;
+  lastHoveredBrush_ = nullptr;
+  tooltipCard_.reset();
+}
+
+void TilesetGridCellRenderer::requestScrollTo(const std::string &brushName) {
+  scrollToBrushName_ = brushName;
+  scrollToBrush_ = nullptr;
+}
+
+void TilesetGridCellRenderer::requestScrollTo(const Brushes::IBrush *brush) {
+  scrollToBrush_ = brush;
+  scrollToBrushName_ = brush ? brush->getName() : std::string{};
+}
+
+void TilesetGridCellRenderer::requestPulse(const std::string &brushName) {
+  pulseBrushName_ = brushName;
+  pulseBrush_ = nullptr;
+  pulseStartTime_ = -1.0f;
+}
+
+void TilesetGridCellRenderer::requestPulse(const Brushes::IBrush *brush) {
+  pulseBrush_ = brush;
+  pulseBrushName_ = brush ? brush->getName() : std::string{};
+  pulseStartTime_ = -1.0f;
+}
+
+Utils::ResolvedBrushPreview TilesetGridCellRenderer::getBrushPreview(
+    const TilesetGridRenderContext &ctx, const Brushes::IBrush *brush,
+    bool isHovered) const {
+  bool animate = false;
+  switch (ctx.settings->uiAnimationMode) {
+  case UiAnimationMode::Off:
+    animate = false;
+    break;
+  case UiAnimationMode::OnHover:
+    animate = isHovered;
+    break;
+  case UiAnimationMode::Always:
+    animate = true;
+    break;
+  }
+  return Utils::ResolveBrushPreview(brush, ctx.clientData, ctx.spriteManager,
+                                    animate, animate ? uiAnimElapsedMs_ : 0);
+}
+
+std::pair<bool, float>
+TilesetGridCellRenderer::computePulseState(const Brushes::IBrush *brush) {
+  bool isPulsing = (pulseBrush_ != nullptr && brush == pulseBrush_);
+  if (!isPulsing && !pulseBrushName_.empty() && brush != nullptr) {
+    isPulsing = (brush->getName() == pulseBrushName_);
+  }
+  if (!isPulsing) {
+    return {false, 0.0f};
+  }
+
+  const float currentTime = static_cast<float>(ImGui::GetTime());
+  if (pulseStartTime_ < 0.0f) {
+    pulseStartTime_ = currentTime;
+  }
+  const float elapsed = currentTime - pulseStartTime_;
+  if (elapsed >= PULSE_DURATION) {
+    pulseBrush_ = nullptr;
+    pulseBrushName_.clear();
+    pulseStartTime_ = -1.0f;
+    return {false, 0.0f};
+  }
+  const float wave = 0.5f + 0.5f * std::sin(elapsed * 8.0f);
+  return {true, 0.25f + 0.75f * wave};
+}
+
+void TilesetGridCellRenderer::handleScrollToTarget(const PaletteDisplayRun &run,
+                                                   int columns,
+                                                   float rowStride) {
   if (!scrollToBrush_ && scrollToBrushName_.empty()) {
     return;
   }
@@ -85,17 +149,37 @@ void TilesetGridWidget::handleScrollToTarget(const PaletteDisplayRun &run,
   }
 }
 
-void TilesetGridWidget::handleEntryInteractions(
-    const PaletteDisplayEntry &entry, int flatIndex, bool allowDragDrop,
-    bool isSelected, bool isHovered, bool isClicked) {
+bool TilesetGridCellRenderer::shouldAutoExpandSection(
+    const PaletteDisplayRun &run) const noexcept {
+  if (!scrollToBrush_ && scrollToBrushName_.empty()) {
+    return false;
+  }
+  const auto it = collapsedSections_.find(run.separatorEntryIndex);
+  if (it == collapsedSections_.end() || !it->second) {
+    return false;
+  }
+  for (const auto &entry : run.entries) {
+    if ((scrollToBrush_ && entry.brush == scrollToBrush_) ||
+        (!scrollToBrush_ && entry.brush &&
+         entry.brush->getName() == scrollToBrushName_)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void TilesetGridCellRenderer::handleEntryInteractions(
+    const TilesetGridRenderContext &ctx, const PaletteDisplayEntry &entry,
+    int flatIndex, bool isSelected, bool isHovered, bool isClicked,
+    TilesetGridInteraction &interactionOut) {
   if (!entry.brush) {
     return;
   }
 
-  if (allowDragDrop && currentTileset_) {
+  if (ctx.allowDragDrop && ctx.currentTileset) {
     if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
       const TilesetDragPayload dragData{
-          .tileset = currentTileset_,
+          .tileset = ctx.currentTileset,
           .sourceIndex = entry.originalTilesetIndex,
       };
       ImGui::SetDragDropPayload("TILESET_ENTRY", &dragData, sizeof(dragData));
@@ -109,15 +193,12 @@ void TilesetGridWidget::handleEntryInteractions(
           payload->DataSize == static_cast<int>(sizeof(TilesetDragPayload))) {
         const auto *data =
             static_cast<const TilesetDragPayload *>(payload->Data);
-        if (data->tileset == currentTileset_ &&
+        if (data->tileset == ctx.currentTileset &&
             data->sourceIndex != entry.originalTilesetIndex) {
-          currentTileset_->moveEntry(data->sourceIndex,
-                                     entry.originalTilesetIndex);
-          ++tilesetRevision_;
-          model_.markDirty();
-          if (onTilesetModified_) {
-            onTilesetModified_(*currentTileset_);
-          }
+          interactionOut.reorderMove = TilesetGridReorderMove{
+              .sourceIndex = data->sourceIndex,
+              .targetIndex = entry.originalTilesetIndex,
+          };
         }
       }
       ImGui::EndDragDropTarget();
@@ -125,9 +206,9 @@ void TilesetGridWidget::handleEntryInteractions(
   }
 
   if (isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-      (model_.isFiltering() || model_.isFilterAll())) {
+      (ctx.model->isFiltering() || ctx.model->isFilterAll())) {
     tooltipCard_.onClick(entry.brush);
-    jumpToEntry(entry);
+    interactionOut.doubleClickedEntry = &entry;
     return;
   }
 
@@ -136,37 +217,24 @@ void TilesetGridWidget::handleEntryInteractions(
   }
   tooltipCard_.onClick(entry.brush);
 
-  const bool allowMultiSelect = !model_.isFilterAll();
-  const bool ctrlHeld = allowMultiSelect && ImGui::GetIO().KeyCtrl;
-  const bool shiftHeld = allowMultiSelect && ImGui::GetIO().KeyShift;
-  if (ctrlHeld) {
-    if (isSelected) {
-      selectedIndices_.erase(flatIndex);
-    } else {
-      selectedIndices_.insert(flatIndex);
-    }
-  } else if (shiftHeld && lastClickedIndex_ >= 0) {
-    const int lo = std::min(lastClickedIndex_, flatIndex);
-    const int hi = std::max(lastClickedIndex_, flatIndex);
-    for (int k = lo; k <= hi; ++k) {
-      selectedIndices_.insert(k);
-    }
-  } else {
-    selectedIndices_.clear();
-    selectedIndices_.insert(flatIndex);
-    activateBrush(entry.brush);
-  }
-  lastClickedIndex_ = flatIndex;
+  const bool allowMultiSelect = !ctx.model->isFilterAll();
+  interactionOut.clickedEntry = &entry;
+  interactionOut.clickedFlatIndex = flatIndex;
+  interactionOut.clickedWasSelected = isSelected;
+  interactionOut.ctrlHeld = allowMultiSelect && ImGui::GetIO().KeyCtrl;
+  interactionOut.shiftHeld = allowMultiSelect && ImGui::GetIO().KeyShift;
 }
 
-void TilesetGridWidget::renderGridRun(
-    const PaletteDisplayRun &run, size_t runIdx, size_t flatOffset,
-    const PaletteSlotColors &slotColors, const Services::AppSettings &settings,
-    const PaletteDisplayEntry *&hoveredEntryOut) {
+void TilesetGridCellRenderer::renderGridRun(
+    const TilesetGridRenderContext &ctx, const PaletteDisplayRun &run,
+    size_t runIdx, size_t flatOffset, const PaletteSlotColors &slotColors,
+    const PaletteDisplayEntry *&hoveredEntryOut,
+    TilesetGridInteraction &interactionOut) {
   if (run.entries.empty()) {
     return;
   }
 
+  const Services::AppSettings &settings = *ctx.settings;
   const float iconSize =
       std::clamp(settings.paletteIconSize,
                  Services::AppSettings::MIN_PALETTE_ICON_SIZE,
@@ -185,7 +253,6 @@ void TilesetGridWidget::renderGridRun(
 
   handleScrollToTarget(run, columns, rowStride);
 
-  const bool allowDragDrop = !readOnly_ && model_.canDragReorder();
   const int totalItems = static_cast<int>(run.entries.size());
   const int totalRows = (totalItems + columns - 1) / columns;
   const float runStartX = ImGui::GetCursorPosX();
@@ -220,7 +287,7 @@ void TilesetGridWidget::renderGridRun(
         const ImVec2 cellMax(cellMin.x + cellW, cellMin.y + cellH);
 
         const bool wasHovered = (brush == lastHoveredBrush_);
-        const auto preview = getBrushPreview(brush, wasHovered);
+        const auto preview = getBrushPreview(ctx, brush, wasHovered);
 
         ImGui::InvisibleButton("##slot", ImVec2(cellW, cellH));
         const bool isHovered = ImGui::IsItemHovered();
@@ -229,12 +296,9 @@ void TilesetGridWidget::renderGridRun(
           hoveredEntryOut = &entry;
         }
 
-        const int flatIdx = static_cast<int>(flatOffset + static_cast<size_t>(i));
-        const bool isSelected =
-            (!model_.isFilterAll() && selectedIndices_.count(flatIdx) > 0) ||
-            selectedBrush_ == brush ||
-            (brushController_ && brushController_->getCurrentBrush() == brush);
-
+        const int flatIdx =
+            static_cast<int>(flatOffset + static_cast<size_t>(i));
+        const bool isSelected = isEntrySelected(ctx, brush, flatIdx);
         const auto [isPulsing, pulseAlpha] = computePulseState(brush);
         const PaletteGridSlotRenderSpec spec{
             .cellMin = cellMin,
@@ -243,18 +307,20 @@ void TilesetGridWidget::renderGridRun(
             .preview = &preview,
             .label = entry.meta.displayName,
             .dogEarCategory = entry.meta.dogEarCategory,
-            .indicator = Utils::resolveBrushIndicator(brush, clientData_, technicalItems_),
+            .indicator = Utils::resolveBrushIndicator(brush, ctx.clientData,
+                                                      ctx.technicalItems),
             .showLabels = showLabels,
             .showDogEar = settings.paletteShowDogEar,
-            .showDecayBadge = settings.paletteShowDecayMarkers && entry.hasDecay,
+            .showDecayBadge =
+                settings.paletteShowDecayMarkers && entry.hasDecay,
             .selected = isSelected,
             .hovered = isHovered,
             .pulseAlpha = isPulsing ? pulseAlpha : 0.0f,
         };
         renderGridSlot(dl, spec, slotColors);
 
-        handleEntryInteractions(entry, flatIdx, allowDragDrop, isSelected,
-                                isHovered, isClicked);
+        handleEntryInteractions(ctx, entry, flatIdx, isSelected, isHovered,
+                                isClicked, interactionOut);
         ImGui::PopID();
       }
     }
@@ -264,14 +330,16 @@ void TilesetGridWidget::renderGridRun(
   ImGui::PopID();
 }
 
-void TilesetGridWidget::renderListRun(
-    const PaletteDisplayRun &run, size_t runIdx, size_t flatOffset,
-    const PaletteSlotColors &slotColors, const Services::AppSettings &settings,
-    const PaletteDisplayEntry *&hoveredEntryOut) {
+void TilesetGridCellRenderer::renderListRun(
+    const TilesetGridRenderContext &ctx, const PaletteDisplayRun &run,
+    size_t runIdx, size_t flatOffset, const PaletteSlotColors &slotColors,
+    const PaletteDisplayEntry *&hoveredEntryOut,
+    TilesetGridInteraction &interactionOut) {
   if (run.entries.empty()) {
     return;
   }
 
+  const Services::AppSettings &settings = *ctx.settings;
   const float rowH = paletteListRowHeight();
   const float rowStride = rowH + kListRowGap;
   const float marginX = static_cast<float>(
@@ -281,7 +349,6 @@ void TilesetGridWidget::renderListRun(
 
   handleScrollToTarget(run, 1, rowStride);
 
-  const bool allowDragDrop = !readOnly_ && model_.canDragReorder();
   const int totalItems = static_cast<int>(run.entries.size());
   const float runStartX = ImGui::GetCursorPosX();
   ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -306,7 +373,7 @@ void TilesetGridWidget::renderListRun(
       const ImVec2 rowMin = ImGui::GetCursorScreenPos();
       const ImVec2 rowMax(rowMin.x + rowW, rowMin.y + rowH);
       const bool wasHovered = (brush == lastHoveredBrush_);
-      const auto preview = getBrushPreview(brush, wasHovered);
+      const auto preview = getBrushPreview(ctx, brush, wasHovered);
 
       ImGui::InvisibleButton("##row", ImVec2(rowW, rowH));
       const bool isHovered = ImGui::IsItemHovered();
@@ -315,12 +382,9 @@ void TilesetGridWidget::renderListRun(
         hoveredEntryOut = &entry;
       }
 
-      const int flatIdx = static_cast<int>(flatOffset + static_cast<size_t>(i));
-      const bool isSelected =
-          (!model_.isFilterAll() && selectedIndices_.count(flatIdx) > 0) ||
-          selectedBrush_ == brush ||
-          (brushController_ && brushController_->getCurrentBrush() == brush);
-
+      const int flatIdx =
+          static_cast<int>(flatOffset + static_cast<size_t>(i));
+      const bool isSelected = isEntrySelected(ctx, brush, flatIdx);
       const auto [isPulsing, pulseAlpha] = computePulseState(brush);
       const PaletteListRowRenderSpec spec{
           .rowMin = rowMin,
@@ -329,7 +393,8 @@ void TilesetGridWidget::renderListRun(
           .displayName = entry.meta.displayName,
           .serverId = entry.meta.serverId,
           .dogEarCategory = entry.meta.dogEarCategory,
-          .indicator = Utils::resolveBrushIndicator(brush, clientData_, technicalItems_),
+          .indicator = Utils::resolveBrushIndicator(brush, ctx.clientData,
+                                                    ctx.technicalItems),
           .showDogEar = settings.paletteShowDogEar,
           .showDecayBadge = settings.paletteShowDecayMarkers && entry.hasDecay,
           .selected = isSelected,
@@ -338,8 +403,8 @@ void TilesetGridWidget::renderListRun(
       };
       renderListRow(dl, spec, slotColors);
 
-      handleEntryInteractions(entry, flatIdx, allowDragDrop, isSelected,
-                              isHovered, isClicked);
+      handleEntryInteractions(ctx, entry, flatIdx, isSelected, isHovered,
+                              isClicked, interactionOut);
       ImGui::PopID();
     }
   }
@@ -348,29 +413,64 @@ void TilesetGridWidget::renderListRun(
   ImGui::PopID();
 }
 
-void TilesetGridWidget::renderBrushGrid() {
-  const bool globalSearch = isGlobalFilterActive();
-  if (!globalSearch && !currentTileset_) {
+void TilesetGridCellRenderer::renderTooltipIfVisible(
+    const TilesetGridRenderContext &ctx, const PaletteSlotColors &slotColors,
+    const PaletteDisplayEntry *hoveredEntry, bool wheelScrolled) {
+  const Brushes::IBrush *hoveredBrush =
+      (!wheelScrolled && hoveredEntry) ? hoveredEntry->brush : nullptr;
+  lastHoveredBrush_ = hoveredBrush;
+
+  const Services::AppSettings &settings = *ctx.settings;
+  if (!settings.paletteTooltipEnabled) {
     tooltipCard_.reset();
-    lastHoveredBrush_ = nullptr;
-    ImGui::TextDisabled(ICON_FA_TRIANGLE_EXCLAMATION " Tileset not found");
     return;
   }
 
-  syncActiveBrushSelection();
+  const double nowSeconds = ImGui::GetTime();
+  if (!tooltipCard_.updateHoverTarget(hoveredBrush, 0, nowSeconds,
+                                      settings.paletteTooltipDelayMs) ||
+      hoveredEntry == nullptr) {
+    return;
+  }
+
+  const bool showSourceContext =
+      ctx.model->isFiltering() || ctx.model->isFilterAll();
+  const PaletteTooltipRenderParams tipParams{
+      .brush = hoveredEntry->brush,
+      .brushRegistry = ctx.brushRegistry,
+      .clientData = ctx.clientData,
+      .technicalItems = ctx.technicalItems,
+      .spriteManager = ctx.spriteManager,
+      .uiAnimationMode = settings.uiAnimationMode,
+      .tileSize = settings.paletteTooltipTileSize,
+      .elapsedMs = uiAnimElapsedMs_,
+      .nowSeconds = nowSeconds,
+      .isLightTheme = slotColors.isLightTheme,
+      .sourcePalette = showSourceContext
+                           ? std::string_view(hoveredEntry->sourcePalette)
+                           : std::string_view{},
+      .sourceTileset = showSourceContext
+                           ? std::string_view(hoveredEntry->sourceTileset)
+                           : std::string_view{},
+      .showJumpHint = showSourceContext,
+  };
+  tooltipCard_.renderTooltip(tipParams);
+}
+
+TilesetGridInteraction
+TilesetGridCellRenderer::render(const TilesetGridRenderContext &ctx) {
+  TilesetGridInteraction interaction{};
+  if (!ctx.model || !ctx.settings) {
+    return interaction;
+  }
+
   uiAnimElapsedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now().time_since_epoch())
                          .count();
 
-  const Services::AppSettings &settings = effectiveSettings();
+  const Services::AppSettings &settings = *ctx.settings;
   const int spacing =
       Services::normalizePaletteGridSpacing(settings.paletteGridSpacing);
-
-  if (model_.sync(buildModelInputs())) {
-    tooltipCard_.onListRebuilt();
-  }
-  resolvePendingSelection();
-
   const PaletteSlotColors slotColors = resolvePaletteSlotColors();
   const PaletteDisplayEntry *hoveredEntryThisFrame = nullptr;
   bool wheelScrolled = false;
@@ -384,10 +484,10 @@ void TilesetGridWidget::renderBrushGrid() {
       tooltipCard_.onWheel();
       wheelScrolled = true;
     }
-    if (model_.isEmpty()) {
+    if (ctx.model->isEmpty()) {
       ImGui::Indent(8.0f);
       ImGui::Spacing();
-      if (model_.isFiltering()) {
+      if (ctx.model->isFiltering()) {
         ImGui::TextDisabled(ICON_FA_FILTER_CIRCLE_XMARK
                             " No brushes match filter");
       } else {
@@ -397,7 +497,7 @@ void TilesetGridWidget::renderBrushGrid() {
     } else {
       const bool isListMode =
           (settings.paletteViewMode == Services::PaletteViewMode::List);
-      const auto &runs = model_.getRuns();
+      const auto &runs = ctx.model->getRuns();
 
       size_t flatOffset = 0;
       for (size_t runIdx = 0; runIdx < runs.size(); ++runIdx) {
@@ -406,17 +506,8 @@ void TilesetGridWidget::renderBrushGrid() {
         flatOffset += run.entries.size();
         bool sectionOpen = true;
         if (run.hasSeparator) {
-          // Auto-expand collapsed section if a jump target lives inside it.
-          if ((scrollToBrush_ || !scrollToBrushName_.empty()) &&
-              collapsedSections_[run.separatorEntryIndex]) {
-            for (const auto &entry : run.entries) {
-              if ((scrollToBrush_ && entry.brush == scrollToBrush_) ||
-                  (!scrollToBrush_ && entry.brush &&
-                   entry.brush->getName() == scrollToBrushName_)) {
-                ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-                break;
-              }
-            }
+          if (shouldAutoExpandSection(run)) {
+            ImGui::SetNextItemOpen(true, ImGuiCond_Always);
           }
 
           ImGui::PushID(static_cast<int>(run.separatorEntryIndex + 100000u));
@@ -433,11 +524,11 @@ void TilesetGridWidget::renderBrushGrid() {
         }
 
         if (isListMode) {
-          renderListRun(run, runIdx, currentRunOffset, slotColors, settings,
-                        hoveredEntryThisFrame);
+          renderListRun(ctx, run, runIdx, currentRunOffset, slotColors,
+                        hoveredEntryThisFrame, interaction);
         } else {
-          renderGridRun(run, runIdx, currentRunOffset, slotColors, settings,
-                        hoveredEntryThisFrame);
+          renderGridRun(ctx, run, runIdx, currentRunOffset, slotColors,
+                        hoveredEntryThisFrame, interaction);
         }
       }
     }
@@ -445,44 +536,8 @@ void TilesetGridWidget::renderBrushGrid() {
   ImGui::EndChild();
   ImGui::PopStyleVar();
 
-  const Brushes::IBrush *hoveredBrush =
-      (!wheelScrolled && hoveredEntryThisFrame) ? hoveredEntryThisFrame->brush
-                                                : nullptr;
-  lastHoveredBrush_ = hoveredBrush;
-
-  if (settings.paletteTooltipEnabled) {
-    const double nowSeconds = ImGui::GetTime();
-    if (tooltipCard_.updateHoverTarget(hoveredBrush, 0, nowSeconds,
-                                       settings.paletteTooltipDelayMs) &&
-        hoveredEntryThisFrame != nullptr) {
-      const bool showSourceContext =
-          model_.isFiltering() || model_.isFilterAll();
-      const PaletteTooltipRenderParams tipParams{
-          .brush = hoveredEntryThisFrame->brush,
-          .brushRegistry = brushRegistry_,
-          .clientData = clientData_,
-          .technicalItems = technicalItems_,
-          .spriteManager = spriteManager_,
-          .uiAnimationMode = settings.uiAnimationMode,
-          .tileSize = settings.paletteTooltipTileSize,
-          .elapsedMs = uiAnimElapsedMs_,
-          .nowSeconds = nowSeconds,
-          .isLightTheme = slotColors.isLightTheme,
-          .sourcePalette = showSourceContext
-                               ? std::string_view(
-                                     hoveredEntryThisFrame->sourcePalette)
-                               : std::string_view{},
-          .sourceTileset = showSourceContext
-                               ? std::string_view(
-                                     hoveredEntryThisFrame->sourceTileset)
-                               : std::string_view{},
-          .showJumpHint = showSourceContext,
-      };
-      tooltipCard_.renderTooltip(tipParams);
-    }
-  } else {
-    tooltipCard_.reset();
-  }
+  renderTooltipIfVisible(ctx, slotColors, hoveredEntryThisFrame, wheelScrolled);
+  return interaction;
 }
 
 } // namespace MapEditor::UI

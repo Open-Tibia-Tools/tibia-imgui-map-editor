@@ -504,7 +504,7 @@ set(UI_SOURCES
     UI/Helpers/AllItemsModel.cpp
     UI/Helpers/AllItemsCatalogCache.cpp
     UI/Helpers/PaletteGridModel.cpp
-    UI/Helpers/PaletteGridFilter.cpp
+    UI/Helpers/PaletteGridFilterRunner.cpp
     UI/Core/SlotChrome.cpp
     UI/Core/ThemeDark.cpp
     UI/Core/ThemeDocument.cpp
@@ -553,7 +553,7 @@ set(UI_SOURCES
     UI/Widgets/PaletteTooltipPainter.cpp
     UI/Widgets/TileIndicatorPainter.cpp
     UI/Widgets/TilesetGridWidget.cpp
-    UI/Widgets/TilesetGridRender.cpp
+    UI/Widgets/TilesetGridCellRenderer.cpp
     UI/Widgets/Search/SearchSlotBadges.cpp
     UI/Widgets/Search/SearchResultCardRenderer.cpp
     UI/Widgets/Search/FindItemResultsView.cpp
@@ -566,7 +566,7 @@ set(UI_SOURCES
     UI/Windows/IngamePreviewHud.cpp
     UI/Windows/MinimapWindow.cpp
     UI/Windows/PaletteWindow.cpp
-    UI/Windows/PaletteWindowRender.cpp
+    UI/Windows/PaletteWindowRenderer.cpp
     UI/Windows/PaletteWindowManager.cpp
     UI/Windows/Palettes/AllItemsPaletteView.cpp
     UI/Windows/Palettes/AllBrushesPaletteView.cpp

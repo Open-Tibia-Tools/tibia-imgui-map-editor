@@ -4,6 +4,7 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/TilesetGridWidget.h"
+#include "UI/Windows/PaletteWindowRenderer.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
 #include <cstdint>
@@ -96,11 +97,7 @@ public:
   const std::string &getPaletteName() const { return activeDynamicName_; }
 
 private:
-  void renderPaletteSwitcher();
-  void renderDynamicBody(bool useHorizontalLayout, float controlsPanelWidth);
-  void renderHardcodedBody(IHardcodedPalette &hp, bool useHorizontalLayout,
-                           float controlsPanelWidth);
-  void renderHardcodedModals();
+  void applyRenderAction(const PaletteWindowRenderAction &action);
   void ensureValidSelection();
   void refreshTilesetList();
   void selectTileset(size_t index);
@@ -108,9 +105,7 @@ private:
                            const std::string &brushName);
   void syncActiveBrushSelection();
   [[nodiscard]] IHardcodedPalette *findHardcoded(std::string_view id) const;
-  [[nodiscard]] std::string currentWindowTitle() const;
   [[nodiscard]] Domain::Tileset::Tileset *getTilesetAt(size_t index) const;
-  [[nodiscard]] std::string getTilesetDisplayLabel(size_t index) const;
   [[nodiscard]] std::optional<size_t>
   findTilesetIndexForBrush(const Brushes::IBrush *brush) const;
 
@@ -129,6 +124,7 @@ private:
   int selectedTilesetIndex_ = 0;
 
   TilesetGridWidget gridWidget_;
+  PaletteWindowRenderer renderer_;
   std::vector<std::unique_ptr<IHardcodedPalette>> hardcodedPalettes_;
   HardcodedPaletteContext hardcodedCtx_{};
 

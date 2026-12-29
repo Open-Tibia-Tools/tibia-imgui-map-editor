@@ -2,7 +2,7 @@
 
 #include "Brushes/Core/IBrush.h"
 #include "Services/AppSettings.h"
-#include "UI/Helpers/RawItemFormatting.h"
+#include "UI/Helpers/PaletteGridFilterRunner.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -52,57 +52,6 @@ computeJustifiedGridColumns(int viewportWidth, int cellWidth,
                                    int col) noexcept;
 
 /**
- * 9-category dog-ear brush indicator classification.
- */
-enum class PaletteDogEarCategory : uint8_t {
-  Ground = 0,
-  WallDecoration = 1,
-  Wall = 2,
-  Door = 3,
-  Doodad = 4,
-  Table = 5,
-  Carpet = 6,
-  DefaultRaw = 7,
-  Border = 8,
-};
-
-[[nodiscard]] PaletteDogEarCategory
-classifyBrushDogEarCategory(Brushes::BrushType type) noexcept;
-
-[[nodiscard]] float dogEarTriangleSize(float iconWidth) noexcept;
-
-[[nodiscard]] const char *
-brushCategoryLabel(Brushes::BrushType type) noexcept;
-
-/**
- * Precomputed presentation, sorting, and search metadata for a single brush.
- */
-struct BrushDisplayMeta {
-  std::string displayName;
-  std::string labelLine1;
-  std::string labelLine2;
-  std::string searchBlobLower;
-  const char *typeLabel = "Brush";
-  uint32_t sortId = 0;
-  uint16_t serverId = 0;
-  uint16_t clientId = 0;
-  Brushes::BrushType type = Brushes::BrushType::Placeholder;
-  PaletteDogEarCategory dogEarCategory = PaletteDogEarCategory::DefaultRaw;
-  bool isRaw = false;
-};
-
-[[nodiscard]] BrushDisplayMeta
-resolveBrushDisplayMeta(const Brushes::IBrush *brush,
-                        const Brushes::BrushRegistry *registry = nullptr,
-                        const Services::ClientDataService *clientData = nullptr);
-
-/**
- * Evaluates tokenized AND wildcard search against BrushDisplayMeta.
- */
-[[nodiscard]] bool matchesPaletteFilter(const BrushDisplayMeta &meta,
-                                        std::string_view query);
-
-/**
  * Caches whether any item owned by a brush has ItemFlag::Decays.
  * Reuses internal scratch buffers and auto-invalidates when ClientDataService
  * changes.
@@ -129,18 +78,6 @@ struct PaletteCrossBrushEntry {
   Brushes::IBrush *brush = nullptr;
   std::string paletteName;
   std::string tilesetName;
-};
-
-/**
- * Single resolved entry ready for grid or list rendering.
- */
-struct PaletteDisplayEntry {
-  Brushes::IBrush *brush = nullptr;
-  size_t originalTilesetIndex = 0;
-  std::string sourcePalette;
-  std::string sourceTileset;
-  BrushDisplayMeta meta;
-  bool hasDecay = false;
 };
 
 /**
@@ -215,10 +152,6 @@ private:
                          std::string_view trimmedQuery);
   void rebuildCrossPaletteMode(const PaletteGridInputs &inputs,
                                std::string_view trimmedQuery);
-  void applyFilterAndSort(std::vector<PaletteDisplayEntry> &entries,
-                          std::string_view trimmedQuery,
-                          Services::PaletteSortKey sortKey,
-                          Services::PaletteSortDirection sortDir) const;
 
   bool dirty_ = true;
   bool isFiltering_ = false;
@@ -243,6 +176,7 @@ private:
   std::vector<PaletteDisplayRun> runs_;
   size_t totalBrushCount_ = 0;
   BrushDecayIndex decayIndex_;
+  PaletteGridFilterRunner filterRunner_;
 };
 
 } // namespace MapEditor::UI
