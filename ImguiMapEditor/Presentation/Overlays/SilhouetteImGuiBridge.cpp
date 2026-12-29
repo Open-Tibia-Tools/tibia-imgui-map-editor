@@ -82,36 +82,6 @@ glm::vec4 imCol32ToVec4(ImU32 col) noexcept {
           static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f};
 }
 
-void drawCpuSilhouetteSegments(
-    ImDrawList *draw_list, const glm::vec2 &origin, float zoom,
-    std::span<const Services::Selection::ContourSegment> segments, ImU32 color,
-    float thickness, bool snap_round, const glm::vec2 &vp_pos,
-    const glm::vec2 &vp_size) {
-  if (!draw_list || segments.empty() || color == 0u || !(thickness > 0.0f) ||
-      !(zoom > 0.0f)) {
-    return;
-  }
-  const bool cull = (vp_size.x > 0.0f && vp_size.y > 0.0f);
-  const float vp_x0 = vp_pos.x;
-  const float vp_y0 = vp_pos.y;
-  const float vp_x1 = vp_pos.x + vp_size.x;
-  const float vp_y1 = vp_pos.y + vp_size.y;
-  for (const auto &seg : segments) {
-    const float x0 = origin.x + seg.x0 * zoom;
-    const float y0 = origin.y + seg.y0 * zoom;
-    const float x1 = origin.x + seg.x1 * zoom;
-    const float y1 = origin.y + seg.y1 * zoom;
-    if (cull && (std::max(x0, x1) < vp_x0 || std::min(x0, x1) > vp_x1 ||
-                 std::max(y0, y1) < vp_y0 || std::min(y0, y1) > vp_y1)) {
-      continue;
-    }
-    draw_list->AddLine(
-        snap_round ? ImVec2(std::round(x0), std::round(y0)) : ImVec2(x0, y0),
-        snap_round ? ImVec2(std::round(x1), std::round(y1)) : ImVec2(x1, y1),
-        color, thickness);
-  }
-}
-
 void silhouetteOverlayCallback(const ImDrawList * /*parent*/,
                                const ImDrawCmd *cmd) {
   if (!cmd) {

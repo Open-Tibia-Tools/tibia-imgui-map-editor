@@ -81,8 +81,6 @@ struct PreviewSilhouetteRequest {
   int clip_min_y = 0;
   int clip_max_x = 0;
   int clip_max_y = 0;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
 };
 
 struct PreviewSilhouetteResult {
@@ -133,14 +131,11 @@ struct PreviewSilhouetteCache {
   size_t primary_tile_count = 0;
   size_t erase_rect_count = 0;
   int mask_step = 1;
-  int zoom_q = 100;
   bool has_viewport_clip_px = false;
   int clip_min_x = 0;
   int clip_min_y = 0;
   int clip_max_x = 0;
   int clip_max_y = 0;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
   bool anchor_invariant_rigid = false;
   bool has_occluders = false;
   bool force_perimeter_lod = false;

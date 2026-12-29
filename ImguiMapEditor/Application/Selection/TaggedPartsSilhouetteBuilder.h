@@ -34,9 +34,6 @@ struct TaggedPartsMaskInput {
   int max_mask_dim = 1536;
   size_t max_mask_pixels = 1'500'000u;
   int min_step = 1;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
-  int hatch_period_px = 4;
 };
 
 /**

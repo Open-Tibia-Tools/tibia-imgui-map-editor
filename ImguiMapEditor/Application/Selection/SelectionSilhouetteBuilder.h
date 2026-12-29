@@ -57,8 +57,6 @@ struct SelectionSilhouetteRequest {
   int64_t anim_item_ms = 0;
   int64_t anim_creature_ms = 0;
   uint64_t map_mutation_epoch = 0;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
 };
 
 /**
@@ -81,8 +79,6 @@ struct SelectionSilhouetteResult {
   size_t visible_pixel_count = 0;
   size_t unoccluded_pixel_count = 0;
   UnifiedMaskData mask;
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
 
   void reset() noexcept {
     resolution = Resolution::None;
@@ -95,8 +91,6 @@ struct SelectionSilhouetteResult {
     visible_pixel_count = 0;
     unoccluded_pixel_count = 0;
     mask.reset();
-    contour_segments.clear();
-    hatch_segments.clear();
   }
 };
 
@@ -129,8 +123,6 @@ struct SelectionSilhouetteCache {
     bool item_anim_zoom_active = true;
     bool creature_anim_zoom_active = true;
     int mask_step = 1;
-    bool extract_cpu_segments = false;
-    bool build_hatch = false;
 
     bool operator==(const EnvKey &) const noexcept = default;
   };
@@ -141,7 +133,6 @@ struct SelectionSilhouetteCache {
   bool has_animated_targets = false;
   int64_t anim_item_bucket = 0;
   int64_t anim_creature_bucket = 0;
-  int zoom_q = 100;
   bool was_coarse_motion = false;
   SelectionSilhouetteTier tier = SelectionSilhouetteTier::None;
   bool has_cached_clip_bounds = false;
@@ -189,9 +180,6 @@ struct SelectionSilhouetteBuilder {
   static void build(const SelectionSilhouetteRequest &req,
                     SelectionSilhouetteResult &out,
                     SelectionSilhouetteCache *scratch_cache = nullptr);
-
-  [[nodiscard]] static SelectionSilhouetteResult
-  build(const SelectionSilhouetteRequest &req);
 
   static const SelectionSilhouetteResult &
   updateCached(const SelectionSilhouetteRequest &req,

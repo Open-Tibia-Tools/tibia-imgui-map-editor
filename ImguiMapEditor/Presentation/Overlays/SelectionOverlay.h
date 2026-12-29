@@ -105,9 +105,8 @@ public:
                          Core::TextureHandle swatch_tex = {});
 
   /**
-   * Render a hover target outline in Selection Mode (GPU Slot 2 using
-   * hover_mask when provided or hover_target.mask when valid and GPU pipeline
-   * is initialized; crisp CPU segments fallback otherwise).
+   * Render a hover target silhouette in Selection Mode via GPU Slot 2 using
+   * hover_mask when provided or hover_target.mask when valid.
    */
   void renderHoverTarget(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
@@ -126,18 +125,6 @@ public:
       const Services::Selection::BucketPreviewData &preview,
       const Core::HighlightSettings *highlight_settings = nullptr);
 
-  void renderBucketPreview(
-      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const Services::Selection::BucketPreviewData &preview,
-      const Presentation::SilhouetteOverlayStyle &style,
-      bool draw_outline = true);
-
-  void renderBucketPreview(
-      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const Services::Selection::BucketPreviewData &preview,
-      ImU32 outline_color, ImU32 hatch_color, ImU32 wash_color,
-      bool draw_outline = true);
-
   // === ISelectionObserver interface ===
 
   void onSelectionChanged(
@@ -148,18 +135,6 @@ public:
 
   bool isDirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
-  [[nodiscard]] bool isGpuSilhouetteAvailable() const noexcept {
-    return silhouette_pipeline_ && silhouette_queue_ &&
-           silhouette_pipeline_->isInitialized();
-  }
-  [[nodiscard]] const SilhouetteMaskTexture &
-  getHoverMaskTexture() const noexcept {
-    return hover_mask_texture_;
-  }
-  [[nodiscard]] const SilhouetteMaskTexture &
-  getPreviewMaskTexture() const noexcept {
-    return magic_wand_bucket_overlay_.getMaskTexture();
-  }
 
 private:
   void renderSelectionIterative(ImDrawList *draw_list,

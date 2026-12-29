@@ -112,8 +112,6 @@ void CommittedSelectionOverlay::render(
         .anim_item_ms = ctx.anim_ticks ? ctx.anim_ticks->global_ms : 0,
         .anim_creature_ms = ctx.anim_ticks ? ctx.anim_ticks->creature_ms : 0,
         .map_mutation_epoch = ctx.map_mutation_epoch,
-        .extract_cpu_segments = false,
-        .build_hatch = false,
     };
 
     const auto &sil =

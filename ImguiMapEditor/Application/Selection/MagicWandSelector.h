@@ -38,7 +38,6 @@ namespace AppLogic {
 
 struct MagicWandPreviewCache;
 
-using Services::Selection::MagicWandEntitySilhouette;
 using Services::Selection::MagicWandPreview;
 
 /**
@@ -146,10 +145,7 @@ struct MagicWandPreviewCache {
   bool constrain_to_room = false;
   bool visual_similarity = false;
   int visual_similarity_threshold = 75;
-  bool build_hatch = false;
-  int hatch_period_px = 4;
   int mask_step = 1;
-  bool extract_cpu_segments = true;
   MagicWandSelector::ViewportTileBounds bounds;
   MagicWandPreview preview;
   Core::FlatHashSet<Domain::Selection::EntityId, Domain::Selection::EntityIdHash>
@@ -173,10 +169,7 @@ struct MagicWandPreviewCache {
     animate_creatures = true;
     visual_similarity = false;
     visual_similarity_threshold = 75;
-    build_hatch = false;
-    hatch_period_px = 4;
     mask_step = 1;
-    extract_cpu_segments = true;
     cached_entry_ids.clear();
     preview = {};
   }

@@ -398,101 +398,11 @@ void rasterizePartsRole(std::span<const Rendering::SpritePartRect> parts,
   }
 }
 
-void extractContourSegmentsFromPackedMask(
-    const UnifiedMaskData &mask, std::vector<ContourSegment> &out_segments,
-    UnifiedSilhouetteScratch *scratch) {
-  out_segments.clear();
-  if (!mask.isValid()) {
-    return;
-  }
-  const int out_w = mask.width;
-  const int out_h = mask.height;
-  const int step = mask.step;
-  auto wx = [&](int cx) noexcept {
-    return static_cast<float>(mask.min_x + cx * step);
-  };
-  auto wy = [&](int cy) noexcept {
-    return static_cast<float>(mask.min_y + cy * step);
-  };
-
-  int vis_min_x = out_w, vis_min_y = out_h, vis_max_x = -1, vis_max_y = -1;
-  for (int y = 0; y < out_h; ++y) {
-    const uint8_t *row =
-        mask.packed_r8.data() + static_cast<size_t>(y) * out_w;
-    int top_s = -1, bot_s = -1;
-    for (int x = 0; x < out_w; ++x) {
-      const uint8_t bits = row[x];
-      const bool vis = (bits & UnifiedMaskData::kBitVisible) != 0u;
-      const bool nt = vis && (bits & UnifiedMaskData::kBitEdgeTop) != 0u;
-      const bool nb = vis && (bits & UnifiedMaskData::kBitEdgeBot) != 0u;
-      if (vis) {
-        vis_min_x = std::min(vis_min_x, x);
-        vis_min_y = std::min(vis_min_y, y);
-        vis_max_x = std::max(vis_max_x, x);
-        vis_max_y = std::max(vis_max_y, y);
-      }
-      if (nt && top_s < 0) {
-        top_s = x;
-      } else if (!nt && top_s >= 0) {
-        out_segments.push_back({wx(top_s), wy(y), wx(x), wy(y)});
-        top_s = -1;
-      }
-      if (nb && bot_s < 0) {
-        bot_s = x;
-      } else if (!nb && bot_s >= 0) {
-        out_segments.push_back({wx(bot_s), wy(y + 1), wx(x), wy(y + 1)});
-        bot_s = -1;
-      }
-    }
-    if (top_s >= 0) {
-      out_segments.push_back({wx(top_s), wy(y), wx(out_w), wy(y)});
-    }
-    if (bot_s >= 0) {
-      out_segments.push_back({wx(bot_s), wy(y + 1), wx(out_w), wy(y + 1)});
-    }
-  }
-  if (vis_max_x < vis_min_x || vis_max_y < vis_min_y) {
-    return;
-  }
-
-  const size_t vw = static_cast<size_t>(vis_max_x - vis_min_x + 1);
-  std::vector<int> local_left;
-  std::vector<int> local_right;
-  auto &left_start = scratch ? scratch->vertical_left_start : local_left;
-  auto &right_start = scratch ? scratch->vertical_right_start : local_right;
-  left_start.assign(vw, -1);
-  right_start.assign(vw, -1);
-  for (int y = vis_min_y; y <= vis_max_y + 1; ++y) {
-    for (int x = vis_min_x; x <= vis_max_x; ++x) {
-      const size_t ci = static_cast<size_t>(x - vis_min_x);
-      const uint8_t bits = (y <= vis_max_y) ? mask.at(x, y) : 0u;
-      const bool nl = (bits & UnifiedMaskData::kBitEdgeLeft) != 0u;
-      const bool nr = (bits & UnifiedMaskData::kBitEdgeRight) != 0u;
-      if (nl && left_start[ci] < 0) {
-        left_start[ci] = y;
-      } else if (!nl && left_start[ci] >= 0) {
-        out_segments.push_back({wx(x), wy(left_start[ci]), wx(x), wy(y)});
-        left_start[ci] = -1;
-      }
-      if (nr && right_start[ci] < 0) {
-        right_start[ci] = y;
-      } else if (!nr && right_start[ci] >= 0) {
-        out_segments.push_back(
-            {wx(x + 1), wy(right_start[ci]), wx(x + 1), wy(y)});
-        right_start[ci] = -1;
-      }
-    }
-  }
-}
-
-void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
-                            int full_h, int out_x0, int out_y0, int out_w,
-                            int out_h, int out_min_x, int out_min_y, int step,
-                            bool extract_cpu_segments, bool build_hatch,
-                            int hatch_period_px, UnifiedSilhouetteResult &out,
-                            UnifiedSilhouetteScratch *scratch,
-                            const uint8_t *group_ids,
-                            std::vector<uint8_t> *out_packed_groups) {
+void buildPackedMask(const std::vector<uint8_t> &mask, int full_w, int full_h,
+                     int out_x0, int out_y0, int out_w, int out_h,
+                     int out_min_x, int out_min_y, int step,
+                     UnifiedSilhouetteResult &out, const uint8_t *group_ids,
+                     std::vector<uint8_t> *out_packed_groups) {
   out.mask.min_x = out_min_x;
   out.mask.min_y = out_min_y;
   out.mask.width = out_w;
@@ -556,37 +466,6 @@ void buildPackedAndSegments(const std::vector<uint8_t> &mask, int full_w,
   }
   out.mask.min_local_px = {wx(vis_min_x), wy(vis_min_y)};
   out.mask.max_local_px = {wx(vis_max_x + 1), wy(vis_max_y + 1)};
-  if (!extract_cpu_segments) {
-    return;
-  }
-
-  extractContourSegmentsFromPackedMask(out.mask, out.contour_segments, scratch);
-  if (!build_hatch) {
-    return;
-  }
-  const int period_cells = std::max(1, (hatch_period_px + step / 2) / step);
-  const int phase = ((out_min_x + out_min_y) / step) % period_cells;
-  for (int s = vis_min_x + vis_min_y; s <= vis_max_x + vis_max_y; ++s) {
-    if ((((s + phase) % period_cells) + period_cells) % period_cells != 0) {
-      continue;
-    }
-    const int x_lo = std::max(vis_min_x, s - vis_max_y);
-    const int x_hi = std::min(vis_max_x, s - vis_min_y);
-    int run_s = -1;
-    for (int x = x_lo; x <= x_hi + 1; ++x) {
-      const bool vis =
-          (x <= x_hi) &&
-          ((s - x) >= vis_min_y && (s - x) <= vis_max_y &&
-           (out.mask.at(x, s - x) & UnifiedMaskData::kBitVisible) != 0u);
-      if (vis && run_s < 0) {
-        run_s = x;
-      } else if (!vis && run_s >= 0) {
-        out.hatch_segments.push_back(
-            {wx(run_s), wy(s - run_s + 1), wx(x), wy(s - (x - 1))});
-        run_s = -1;
-      }
-    }
-  }
 }
 
 } // namespace MapEditor::AppLogic::SilhouetteRaster

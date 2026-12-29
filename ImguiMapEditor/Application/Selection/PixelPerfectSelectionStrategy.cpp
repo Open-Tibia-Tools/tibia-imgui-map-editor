@@ -2,7 +2,6 @@
 #include "Application/Selection/HoverContourOcclusion.h"
 #include "Application/Selection/PixelPerfectHitTester.h"
 #include "Application/Selection/SmartSelectionStrategy.h"
-#include "Application/Selection/SpriteContourBuilder.h"
 #include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
@@ -51,13 +50,6 @@ HoverTargetInfo PixelPerfectSelectionStrategy::pickHoverTarget(
       hit.rect_min_local_px = {0.0f, 0.0f};
       hit.rect_max_local_px = {Config::Rendering::TILE_SIZE,
                                Config::Rendering::TILE_SIZE};
-      SpriteContourBuilder::appendRectPerimeter(
-          hit.rect_min_local_px, hit.rect_max_local_px, hit.contour_segments);
-      if (hover_ctx.build_hover_hatch) {
-        SpriteContourBuilder::appendRectHatch(
-            hit.rect_min_local_px, hit.rect_max_local_px, hit.hatch_segments,
-            SpriteContourBuilder::computeHatchPeriodPx(hover_ctx.zoom));
-      }
       HoverContourOcclusion::buildRectMask(hit, hover_ctx.zoom);
     }
   }

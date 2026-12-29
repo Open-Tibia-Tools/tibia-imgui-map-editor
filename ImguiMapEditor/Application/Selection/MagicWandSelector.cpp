@@ -2,7 +2,6 @@
 #include "Application/Selection/MagicWandMatcher.h"
 #include "Application/Selection/MagicWandPreviewContour.h"
 #include "Application/Selection/MagicWandTargetResolver.h"
-#include "Application/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
@@ -154,9 +153,6 @@ void populatePreviewCache(
                            ->magic_wand_visual_similarity_threshold,
                        50, 95)
           : 75;
-  const bool build_hatch = pick_ctx.build_hover_hatch;
-  const int hatch_period_px =
-      SpriteContourBuilder::computeHatchPeriodPx(pick_ctx.zoom);
   const int mask_step = MagicWandPreviewContour::computeMaskStep(pick_ctx.zoom);
 
   const uint64_t sprite_cache_generation =
@@ -193,10 +189,6 @@ void populatePreviewCache(
       cache.constrain_to_room == constrain_to_room &&
       cache.visual_similarity == visual_similarity &&
       cache.visual_similarity_threshold == visual_similarity_threshold &&
-      cache.extract_cpu_segments == pick_ctx.extract_cpu_segments &&
-      (!pick_ctx.extract_cpu_segments ||
-       (cache.build_hatch == build_hatch &&
-        cache.hatch_period_px == hatch_period_px)) &&
       cache.mask_step == mask_step && cache.bounds == clamped;
 
   if (env_match &&
@@ -230,10 +222,7 @@ void populatePreviewCache(
   cache.constrain_to_room = constrain_to_room;
   cache.visual_similarity = visual_similarity;
   cache.visual_similarity_threshold = visual_similarity_threshold;
-  cache.build_hatch = build_hatch;
-  cache.hatch_period_px = hatch_period_px;
   cache.mask_step = mask_step;
-  cache.extract_cpu_segments = pick_ctx.extract_cpu_segments;
   cache.bounds = clamped;
 
   cache.cached_entry_ids.clear();

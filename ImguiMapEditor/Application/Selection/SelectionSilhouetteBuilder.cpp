@@ -273,13 +273,9 @@ void collectViewportSelectedTiles(
   }
 }
 
-void transferResult(UnifiedSilhouetteResult &src, bool extract_cpu_segments,
+void transferResult(UnifiedSilhouetteResult &src,
                     SelectionSilhouetteResult &out) noexcept {
   out.mask = std::move(src.mask);
-  if (extract_cpu_segments) {
-    out.contour_segments = std::move(src.contour_segments);
-    out.hatch_segments = std::move(src.hatch_segments);
-  }
 }
 
 [[nodiscard]] bool
@@ -321,8 +317,6 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
       .creature_anim_zoom_active =
           item_anim_zoom && !Rendering::LODPolicy::isLodActive(safe_zoom),
       .mask_step = MagicWandPreviewContour::computeMaskStep(safe_zoom),
-      .extract_cpu_segments = req.extract_cpu_segments,
-      .build_hatch = req.build_hatch,
   };
 }
 
@@ -425,8 +419,7 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
   return true;
 }
 
-void runOccludedOrXrayPasses(const SelectionSilhouetteRequest &req,
-                             const BuildPlan &plan, UnifiedSilhouetteInput &in,
+void runOccludedOrXrayPasses(const BuildPlan &plan, UnifiedSilhouetteInput &in,
                              SelectionSilhouetteCache &sc,
                              SelectionSilhouetteResult &out) {
   const bool pass1_ok =
@@ -447,14 +440,13 @@ void runOccludedOrXrayPasses(const SelectionSilhouetteRequest &req,
     out.resolution = Resolution::SpriteSilhouette;
     out.visible_pixel_count = p1_vis;
     out.unoccluded_pixel_count = p1_total;
-    transferResult(sc.scratch_pass1, req.extract_cpu_segments, out);
+    transferResult(sc.scratch_pass1, out);
     return;
   }
 
   in.front_z = plan.min_vis_z;
   in.back_z = plan.back_z;
   in.search_range = 4;
-  in.build_hatch = req.build_hatch || req.extract_cpu_segments;
   in.classify_fn = &classifyUnoccludedSelection;
 
   const bool pass2_ok =
@@ -469,7 +461,7 @@ void runOccludedOrXrayPasses(const SelectionSilhouetteRequest &req,
   out.is_xray_fallback = true;
   out.visible_pixel_count = pass1_ok ? p1_vis : 0u;
   out.unoccluded_pixel_count = p2_vis;
-  transferResult(sc.scratch_pass2, req.extract_cpu_segments, out);
+  transferResult(sc.scratch_pass2, out);
 }
 
 } // namespace
@@ -481,7 +473,6 @@ void SelectionSilhouetteCache::clear() noexcept {
   has_animated_targets = false;
   anim_item_bucket = 0;
   anim_creature_bucket = 0;
-  zoom_q = 100;
   was_coarse_motion = false;
   tier = SelectionSilhouetteTier::None;
   has_cached_clip_bounds = false;
@@ -524,8 +515,6 @@ void SelectionSilhouetteBuilder::build(
   pick_ctx.anim_creature_ms = req.anim_creature_ms;
   pick_ctx.allow_lazy_decode = false;
   pick_ctx.map_mutation_epoch = req.map_mutation_epoch;
-  pick_ctx.extract_cpu_segments = req.extract_cpu_segments;
-  pick_ctx.build_hover_hatch = req.build_hatch;
   pick_ctx.fluid_mapping = req.map->getFormatProfile().fluid_mapping;
 
   bool has_animated = false;
@@ -548,8 +537,6 @@ void SelectionSilhouetteBuilder::build(
   in.front_z = plan.front_z;
   in.back_z = plan.back_z;
   in.search_range = plan.search_range;
-  in.extract_cpu_segments = req.extract_cpu_segments;
-  in.build_hatch = req.build_hatch;
   in.synthetic_solid_tiles = sc.scratch_synthetic_tiles;
   in.classify_fn = &classifyOccludedSelection;
   in.chunk_has_target_fn = &selectionChunkHasTarget;
@@ -591,14 +578,7 @@ void SelectionSilhouetteBuilder::build(
     in.seed_tiles = sc.scratch_seed_tiles;
   }
 
-  runOccludedOrXrayPasses(req, plan, in, sc, out);
-}
-
-SelectionSilhouetteResult
-SelectionSilhouetteBuilder::build(const SelectionSilhouetteRequest &req) {
-  SelectionSilhouetteResult res;
-  build(req, res, nullptr);
-  return res;
+  runOccludedOrXrayPasses(plan, in, sc, out);
 }
 
 const SelectionSilhouetteResult &
@@ -614,16 +594,12 @@ SelectionSilhouetteBuilder::updateCached(const SelectionSilhouetteRequest &req,
   const SelectionSilhouetteCache::EnvKey next_key = makeEnvKey(req, safe_zoom);
   const size_t pre_mask_count =
       req.sprite_manager ? req.sprite_manager->getAlphaMaskCache().size() : 0u;
-  const int zoom_q = static_cast<int>(std::lround(safe_zoom * 100.0f));
   const int64_t anim_item_bucket = req.anim_item_ms / kAnimatedBucketMs;
   const int64_t anim_creature_bucket = req.anim_creature_ms / kAnimatedBucketMs;
-  const bool cpu_hatch_zoom_sensitive =
-      req.extract_cpu_segments && (req.build_hatch || cache.result.is_xray_fallback);
 
   const bool env_match =
       cache.has_key && cache.env_key == next_key &&
       (!cache.result.had_missing_masks || cache.alpha_mask_count == pre_mask_count) &&
-      (!cpu_hatch_zoom_sensitive || cache.zoom_q == zoom_q) &&
       (!cache.has_animated_targets ||
        (cache.anim_item_bucket == anim_item_bucket &&
         cache.anim_creature_bucket == anim_creature_bucket));
@@ -664,7 +640,6 @@ SelectionSilhouetteBuilder::updateCached(const SelectionSilhouetteRequest &req,
   cache.has_animated_targets = cache.result.has_animated_targets;
   cache.anim_item_bucket = anim_item_bucket;
   cache.anim_creature_bucket = anim_creature_bucket;
-  cache.zoom_q = zoom_q;
   cache.was_coarse_motion = cache.result.is_coarse_motion;
   cache.tier = cache.result.tier;
   cache.last_viewport_tiles = req.viewport_tiles;

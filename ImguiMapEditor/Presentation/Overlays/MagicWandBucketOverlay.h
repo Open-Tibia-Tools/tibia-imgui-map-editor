@@ -38,16 +38,6 @@ public:
     mask_texture_.reset();
   }
 
-  [[nodiscard]] const Rendering::SilhouetteMaskTexture &
-  getMaskTexture() const noexcept {
-    return mask_texture_;
-  }
-
-  [[nodiscard]] bool isGpuSilhouetteAvailable() const noexcept {
-    return silhouette_pipeline_ && silhouette_queue_ &&
-           silhouette_pipeline_->isInitialized();
-  }
-
   void renderMagicWandPreview(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
       const Services::Selection::MagicWandPreview &preview,
@@ -59,17 +49,6 @@ public:
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
       const Services::Selection::BucketPreviewData &preview,
       const Core::HighlightSettings *highlight_settings);
-
-  void renderBucketPreview(
-      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const Services::Selection::BucketPreviewData &preview,
-      const SilhouetteOverlayStyle &style, bool draw_outline = true);
-
-  void renderBucketPreview(
-      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const Services::Selection::BucketPreviewData &preview,
-      ImU32 outline_color, ImU32 hatch_color, ImU32 wash_color,
-      bool draw_outline = true);
 
 private:
   struct PreviewTileEdge {

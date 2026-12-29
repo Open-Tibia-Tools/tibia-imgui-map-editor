@@ -1,5 +1,4 @@
 #include "HoverContourOcclusion.h"
-#include "Application/Selection/SpriteContourBuilder.h"
 #include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
@@ -43,8 +42,6 @@ void HoverContourOcclusion::buildRectMask(HoverTargetInfo &hit, float zoom) {
   in.min_step = 1;
   in.max_mask_dim = 512;
   in.max_mask_pixels = 262'144u;
-  in.extract_cpu_segments = false;
-  in.build_hatch = false;
   UnifiedSilhouetteResult res;
   if (SilhouetteRaster::buildFromTaggedParts(in, res) && res.mask.isValid()) {
     res.mask.revision = 1u;
@@ -64,17 +61,7 @@ void HoverContourOcclusion::buildOccludedContour(
   if (!hit.isValid()) {
     return;
   }
-  const int hatch_period = SpriteContourBuilder::computeHatchPeriodPx(ctx.zoom);
-  auto emitRectFallback = [&]() {
-    SpriteContourBuilder::appendRectPerimeter(
-        hit.rect_min_local_px, hit.rect_max_local_px, hit.contour_segments);
-    if (ctx.build_hover_hatch) {
-      SpriteContourBuilder::appendRectHatch(
-          hit.rect_min_local_px, hit.rect_max_local_px, hit.hatch_segments,
-          hatch_period);
-    }
-    buildRectMask(hit, ctx.zoom);
-  };
+  auto emitRectFallback = [&]() { buildRectMask(hit, ctx.zoom); };
   if (hit.entry.getType() == EntityType::Spawn) {
     emitRectFallback();
     return;
@@ -200,15 +187,7 @@ void HoverContourOcclusion::buildOccludedContour(
     }
   }
 
-  // Step D: build occluded outer silhouette contour (and optional hatch) for
-  // CPU fallback & tests, plus packed GL_R8 UnifiedMaskData for GPU Slot 2.
-  SpriteContourBuilder::build(hit_parts, alpha_cache, hit.rect_min_local_px,
-                              hit.rect_max_local_px, hit.contour_segments,
-                              occluders,
-                              ctx.build_hover_hatch ? &hit.hatch_segments
-                                                    : nullptr,
-                              hatch_period);
-
+  // Step D: build occluded packed R8 UnifiedMaskData for GPU Slot 2.
   std::vector<SilhouetteRaster::TaggedSpritePart> tagged;
   tagged.reserve(hit_parts.size() + occluders.size());
   for (const auto &p : hit_parts) {
@@ -225,14 +204,14 @@ void HoverContourOcclusion::buildOccludedContour(
   mask_in.min_step = 1;
   mask_in.max_mask_dim = 512;
   mask_in.max_mask_pixels = 262'144u;
-  mask_in.extract_cpu_segments = false;
-  mask_in.build_hatch = false;
   UnifiedSilhouetteResult mask_res;
   if (SilhouetteRaster::buildFromTaggedParts(mask_in, mask_res) &&
       mask_res.mask.isValid()) {
+    hit.rect_min_local_px = mask_res.mask.min_local_px;
+    hit.rect_max_local_px = mask_res.mask.max_local_px;
     mask_res.mask.revision = 1u;
     hit.mask = std::move(mask_res.mask);
-  } else if (mask_res.had_missing_masks && !hit.contour_segments.empty()) {
+  } else if (mask_res.had_missing_masks && !hit_parts.empty()) {
     // Sprite alpha masks were not decoded yet -> match rect fallback on GPU.
     buildRectMask(hit, ctx.zoom);
   } else {

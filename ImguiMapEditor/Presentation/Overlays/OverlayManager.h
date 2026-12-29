@@ -66,7 +66,6 @@ public:
 
   [[nodiscard]] bool
   isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept override;
-  [[nodiscard]] bool isGpuSilhouetteAvailable() override;
 
   void renderSelectionOverlays(
       const UI::SelectionOverlayRequest &req) override;
@@ -77,14 +76,8 @@ public:
       const UI::TeleportPickOverlayRequest &req) override;
   void renderStatusOverlay(const UI::StatusOverlayRequest &req) override;
 
-  [[nodiscard]] const Services::Selection::SelectionService *
-  getBoundSelectionService() const noexcept {
-    return selection_observer_.getService();
-  }
-
 private:
   void bindSelectionService(Services::Selection::SelectionService *service);
-  void setSelectionProvider(const Rendering::ISelectionDataProvider *provider);
 
   // Shared GPU silhouette shader/VAO pipeline and deferred submission queue.
   // Declared before overlays so overlays destroy before the shared pipeline.

@@ -49,8 +49,6 @@ struct UnifiedSilhouetteInput {
   int16_t back_z = 7;
   int search_range = 4;
   bool disallow_downsample = false;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
   bool cutout_same_diag_ne_occluders = false;
   int close_target_holes_radius_px = 0;
   bool has_viewport_clip_px = false;
@@ -97,8 +95,6 @@ struct UnifiedSilhouetteScratch {
   std::vector<Domain::Chunk *> chunks;
   std::vector<std::pair<int32_t, int32_t>> override_chunks;
   std::vector<ChunkVisit> chunk_visits;
-  std::vector<int> vertical_left_start;
-  std::vector<int> vertical_right_start;
   std::vector<uint8_t> group_ids;
   std::vector<uint32_t> depth_keys;
   SilhouetteMorphologyScratch morphology_scratch;
@@ -109,8 +105,6 @@ struct UnifiedSilhouetteScratch {
     chunks.clear();
     override_chunks.clear();
     chunk_visits.clear();
-    vertical_left_start.clear();
-    vertical_right_start.clear();
     group_ids.clear();
     depth_keys.clear();
     morphology_scratch.clear();
@@ -119,15 +113,11 @@ struct UnifiedSilhouetteScratch {
 
 struct UnifiedSilhouetteResult {
   UnifiedMaskData mask;
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
   std::vector<uint8_t> scratch_raw_mask;
   bool had_missing_masks = false;
 
   void resetForBuild() noexcept {
     mask.reset();
-    contour_segments.clear();
-    hatch_segments.clear();
     scratch_raw_mask.clear();
     had_missing_masks = false;
   }

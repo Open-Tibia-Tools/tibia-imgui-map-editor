@@ -42,9 +42,7 @@ namespace Presentation {
  * opaque sprite (synthetic empty/spawn MissingGround tiles or invisible items).
  *
  * Uses the shared SilhouetteOverlayRenderer pipeline + SilhouetteSubmissionQueue
- * injected by OverlayManager alongside a dedicated Slot-4 SilhouetteMaskTexture
- * (and falls back cleanly to CPU contour segments when no GPU pipeline is bound
- * or in headless tests).
+ * injected by OverlayManager alongside a dedicated Slot-4 SilhouetteMaskTexture.
  */
 class SearchTargetPulseOverlay {
 public:
@@ -56,13 +54,6 @@ public:
 
   SearchTargetPulseOverlay(const SearchTargetPulseOverlay &) = delete;
   SearchTargetPulseOverlay &operator=(const SearchTargetPulseOverlay &) = delete;
-
-  /**
-   * Computes normalized pulse intensity in [0, 1] from seconds elapsed since
-   * the current highlight epoch began: active pulse for kActivePulseDurationSec,
-   * cosine ease-out over kSettleDurationSec, then steady 0.0f thereafter.
-   */
-  [[nodiscard]] static float computePulseIntensity(float elapsed_sec) noexcept;
 
   /**
    * Binds the shared GPU silhouette pipeline and per-frame submission queue

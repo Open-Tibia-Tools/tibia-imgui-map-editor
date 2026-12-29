@@ -357,8 +357,6 @@ bool rebuildBucketSilhouette(const BucketPreviewRequest &req,
   pick_ctx.anim_creature_ms = req.anim_creature_ms;
   pick_ctx.allow_lazy_decode = false;
   pick_ctx.map_mutation_epoch = req.map_mutation_epoch;
-  pick_ctx.build_hover_hatch = req.build_hatch;
-  pick_ctx.extract_cpu_segments = req.extract_cpu_segments;
   if (req.map) {
     pick_ctx.fluid_mapping = req.map->getFormatProfile().fluid_mapping;
   }
@@ -401,8 +399,6 @@ bool rebuildBucketSilhouette(const BucketPreviewRequest &req,
       !cache.region.is_ground_like &&
       cache.region.target_entities.size() <=
           MagicWandPreviewContour::kMaxPerEntitySilhouettes;
-  sil_in.extract_cpu_segments = req.extract_cpu_segments;
-  sil_in.build_hatch = req.build_hatch;
   sil_in.has_viewport_clip_px =
       (clamped.min_x <= clamped.max_x && clamped.min_y <= clamped.max_y);
   if (sil_in.has_viewport_clip_px) {
@@ -426,12 +422,6 @@ bool rebuildBucketSilhouette(const BucketPreviewRequest &req,
   }
   cache.silhouette_result.mask.revision = cache.preview.revision;
   cache.preview.unified_mask = std::move(cache.silhouette_result.mask);
-  if (req.extract_cpu_segments) {
-    cache.preview.contour_segments =
-        std::move(cache.silhouette_result.contour_segments);
-    cache.preview.hatch_segments =
-        std::move(cache.silhouette_result.hatch_segments);
-  }
   cache.preview.use_sprite_silhouettes = true;
   return true;
 }
@@ -465,10 +455,7 @@ void BucketRegionPreviewCache::clear() noexcept {
   ignore_room_walls = false;
   erase_mode = false;
   hovered_item_id = 0;
-  build_hatch = true;
-  extract_cpu_segments = false;
   mask_step = 1;
-  zoom_q = 100;
   cursor_pos = {};
   bounds = {};
   region.reset();
@@ -522,7 +509,6 @@ bool BucketRegionPreview::update(const BucketPreviewRequest &req,
   const size_t mask_count =
       req.sprite_manager ? req.sprite_manager->getAlphaMaskCache().size() : 0u;
   const int mask_step = MagicWandPreviewContour::computeMaskStep(req.zoom);
-  const int zoom_q = static_cast<int>(std::lround(req.zoom * 100.0f));
   const bool sel_masked = !req.selection_mask.empty();
   const BrushKeyParams bp = extractBrushKeyParams(req);
 
@@ -546,11 +532,7 @@ bool BucketRegionPreview::update(const BucketPreviewRequest &req,
       cache.animate_creatures == anim_creatures &&
       cache.ignore_room_walls == req.ignore_room_walls &&
       cache.erase_mode == req.erase_mode &&
-      cache.build_hatch == req.build_hatch &&
-      cache.extract_cpu_segments == req.extract_cpu_segments &&
       cache.mask_step == mask_step &&
-      (!req.extract_cpu_segments || !req.build_hatch ||
-       cache.zoom_q == zoom_q) &&
       cache.bounds == clamped;
 
   if (env_match) {
@@ -604,10 +586,7 @@ bool BucketRegionPreview::update(const BucketPreviewRequest &req,
   cache.ignore_room_walls = req.ignore_room_walls;
   cache.erase_mode = req.erase_mode;
   cache.hovered_item_id = req.hovered_item_id;
-  cache.build_hatch = req.build_hatch;
-  cache.extract_cpu_segments = req.extract_cpu_segments;
   cache.mask_step = mask_step;
-  cache.zoom_q = zoom_q;
   cache.cursor_pos = req.cursor_pos;
   cache.bounds = clamped;
 

@@ -43,7 +43,6 @@ struct WysiwygPreviewSilhouetteRequest {
   int64_t anim_item_ms = 0;
   int64_t anim_creature_ms = 0;
   uint64_t map_mutation_epoch = 0;
-  bool extract_cpu_segments = false;
 };
 
 struct WysiwygPreviewSilhouetteResult {
@@ -94,8 +93,6 @@ struct WysiwygPreviewSilhouetteCache {
     bool zoom_allows_anim = true;
     bool lod_active = false;
     int mask_step = 1;
-    int zoom_q = 0;
-    bool extract_cpu_segments = false;
     int64_t anim_item_bucket = 0;
     int64_t anim_creature_bucket = 0;
 

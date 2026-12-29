@@ -62,7 +62,6 @@ struct MapPanelOverlayBuildContext {
   Brushes::BrushController *brush_controller = nullptr;
   const Controllers::MapInputController *input_controller = nullptr;
   const Rendering::ISelectionDataProvider *selection_provider = nullptr;
-  bool show_grid = true;
   uint32_t active_house_id = 0u;
 };
 

@@ -1,7 +1,6 @@
 #include "Application/Selection/SilhouetteTargetUtils.h"
 
 #include "Application/Selection/TilePartCollector.h"
-#include "Application/Selection/UnifiedSilhouetteRaster.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -222,8 +221,7 @@ void predecodeTileTargets(TilePartCollector &collector,
 void suppressGroundDoomedBorderSeam(
     UnifiedSilhouetteResult &primary,
     const std::vector<uint8_t> &primary_groups, UnifiedSilhouetteResult &alert,
-    const std::vector<uint8_t> &alert_groups, bool extract_cpu_segments,
-    UnifiedSilhouetteScratch *scratch) {
+    const std::vector<uint8_t> &alert_groups) {
   auto &p = primary.mask;
   auto &a = alert.mask;
   if (!p.isValid() || !a.isValid() || p.step <= 0 || p.step != a.step ||
@@ -260,7 +258,6 @@ void suppressGroundDoomedBorderSeam(
   constexpr uint8_t kGroupGround = 1u;
   constexpr uint8_t kGroupBorder = 2u;
 
-  bool any_cleared = false;
   for (int ay = 0; ay < a.height; ++ay) {
     const size_t a_row = static_cast<size_t>(ay) * a.width;
     for (int ax = 0; ax < a.width; ++ax) {
@@ -293,17 +290,9 @@ void suppressGroundDoomedBorderSeam(
             primary_groups[p_idx] == kGroupGround) {
           ab = static_cast<uint8_t>(ab & ~d.alert_bit);
           pb = static_cast<uint8_t>(pb & ~d.primary_bit);
-          any_cleared = true;
         }
       }
     }
-  }
-
-  if (extract_cpu_segments && any_cleared) {
-    SilhouetteRaster::extractContourSegmentsFromPackedMask(
-        p, primary.contour_segments, scratch);
-    SilhouetteRaster::extractContourSegmentsFromPackedMask(
-        a, alert.contour_segments, scratch);
   }
 }
 

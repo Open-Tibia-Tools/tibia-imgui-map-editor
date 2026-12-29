@@ -81,11 +81,6 @@ bool MagicWandUnifiedMask::build(
   in.front_z = front_z;
   in.back_z = max_vis_matched_z;
   in.search_range = search_range;
-  in.disallow_downsample =
-      !is_ground &&
-      preview.entries.size() <= MagicWandPreviewContour::kMaxPerEntitySilhouettes;
-  in.extract_cpu_segments = contour_ctx.extract_cpu_segments;
-  in.build_hatch = contour_ctx.build_hover_hatch;
   in.seed_tiles = preview.tiles;
   in.classify_fn = &classifyWandEntity;
   in.user_data = &user_data;
@@ -97,15 +92,6 @@ bool MagicWandUnifiedMask::build(
 
   res.mask.revision = preview.revision;
   preview.unified_mask = std::move(res.mask);
-  if (contour_ctx.extract_cpu_segments) {
-    MagicWandEntitySilhouette sil;
-    sil.pos = in.base_origin;
-    sil.min_local_px = preview.unified_mask.min_local_px;
-    sil.max_local_px = preview.unified_mask.max_local_px;
-    sil.contour_segments = std::move(res.contour_segments);
-    sil.hatch_segments = std::move(res.hatch_segments);
-    preview.silhouettes.push_back(std::move(sil));
-  }
   preview.use_sprite_silhouettes = true;
   return true;
 }

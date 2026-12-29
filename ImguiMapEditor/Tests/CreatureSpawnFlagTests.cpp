@@ -36,6 +36,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Core/Typography.h"
+#include "UI/Map/MapViewCamera.h"
 #include "Utils/TileFlagClusters.h"
 #include "Utils/TileFlagColors.h"
 #include <cstdlib>
@@ -675,24 +676,26 @@ void testSpawnLabelOverlayFloorFiltering() {
   ImGui::NewFrame();
 
   Rendering::SpawnLabelOverlay overlay;
+  UI::MapViewCamera cam;
+  cam.setCameraPosition(100.5f, 100.5f);
+  cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(256.0f, 256.0f));
+  cam.setZoom(1.0f);
   ImDrawList dl(ImGui::GetDrawListSharedData());
 
   // Viewing Floor 14: Floor 15 spawn border and count badge MUST NOT render.
+  cam.setCurrentFloor(14);
   dl._ResetForNewFrame();
   dl.PushTexture(io.Fonts->TexRef);
   dl.PushClipRectFullScreen();
-  overlay.renderFromCollector(&dl, &collector, &map, view, true,
-                              glm::vec2(100.5f, 100.5f), glm::vec2(0.0f, 0.0f),
-                              glm::vec2(256.0f, 256.0f), 14, 1.0f);
+  overlay.renderFromCollector(&dl, cam, &collector, view, true);
   const int f14Verts = dl.VtxBuffer.Size;
 
   // Viewing Floor 15: Floor 15 spawn border and count badge '1' MUST render.
+  cam.setCurrentFloor(15);
   dl._ResetForNewFrame();
   dl.PushTexture(io.Fonts->TexRef);
   dl.PushClipRectFullScreen();
-  overlay.renderFromCollector(&dl, &collector, &map, view, true,
-                              glm::vec2(100.5f, 100.5f), glm::vec2(0.0f, 0.0f),
-                              glm::vec2(256.0f, 256.0f), 15, 1.0f);
+  overlay.renderFromCollector(&dl, cam, &collector, view, true);
   bool hasBorder = false;
   bool hasCountText = false;
   for (int i = 0; i < dl.VtxBuffer.Size; ++i) {

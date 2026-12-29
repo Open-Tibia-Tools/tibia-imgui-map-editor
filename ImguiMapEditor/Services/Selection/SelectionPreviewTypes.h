@@ -13,17 +13,6 @@
 namespace MapEditor::Services::Selection {
 
 /**
- * Single axis-aligned silhouette contour edge segment in tile-local unscaled
- * world pixel coordinates relative to its tile origin.
- */
-struct ContourSegment {
-  float x0 = 0.0f;
-  float y0 = 0.0f;
-  float x1 = 0.0f;
-  float y1 = 0.0f;
-};
-
-/**
  * Packed GL_R8 silhouette mask shared by Hover, Magic Wand, and Bucket Fill
  * previews.
  * Bit layout per texel:
@@ -88,8 +77,6 @@ struct HoverTargetInfo {
   Domain::Selection::SelectionEntry entry;
   glm::vec2 rect_min_local_px{0.0f, 0.0f};
   glm::vec2 rect_max_local_px{32.0f, 32.0f};
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
   UnifiedMaskData mask;
 
   [[nodiscard]] bool isValid() const noexcept { return entry.isValid(); }
@@ -97,8 +84,6 @@ struct HoverTargetInfo {
     entry = Domain::Selection::SelectionEntry::invalid();
     rect_min_local_px = {0.0f, 0.0f};
     rect_max_local_px = {32.0f, 32.0f};
-    contour_segments.clear();
-    hatch_segments.clear();
     mask.clear();
   }
   [[nodiscard]] static HoverTargetInfo invalid() noexcept {
@@ -123,20 +108,7 @@ struct BucketPreviewData {
   size_t total_matched_count = 0;
   bool viewport_clipped = false;
   UnifiedMaskData unified_mask;
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
   std::vector<Domain::Position> fallback_tiles;
-};
-
-/**
- * Per-entity silhouette entry for Magic Wand previews.
- */
-struct MagicWandEntitySilhouette {
-  Domain::Position pos;
-  glm::vec2 min_local_px{0.0f, 0.0f};
-  glm::vec2 max_local_px{32.0f, 32.0f};
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
 };
 
 /**
@@ -153,7 +125,6 @@ struct MagicWandPreview {
   std::string target_label;
   std::vector<Domain::Selection::SelectionEntry> entries;
   std::vector<Domain::Position> tiles;
-  std::vector<MagicWandEntitySilhouette> silhouettes;
   UnifiedMaskData unified_mask;
 };
 

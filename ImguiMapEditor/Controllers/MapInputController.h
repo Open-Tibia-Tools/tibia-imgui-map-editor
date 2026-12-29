@@ -241,9 +241,6 @@ public:
     last_item_anim_ms_ = item_ms;
     last_creature_anim_ms_ = creature_ms;
   }
-  void setGpuSilhouetteEnabled(bool enabled) noexcept {
-    gpu_silhouette_enabled_ = enabled;
-  }
 
   [[nodiscard]] Domain::SelectionSettings &getSelectionSettings() noexcept {
     return settings_;
@@ -302,7 +299,6 @@ private:
     int zoom_q = 0;
     int64_t anim_bucket = 0;
     bool pixel_perfect = false;
-    bool hatch = false;
     bool show_all_floors = true;
     bool show_creatures = true;
     bool show_spawns = true;
@@ -326,7 +322,6 @@ private:
     bool constrain_to_room = false;
     bool visual_similarity = false;
     int visual_similarity_threshold = 75;
-    bool extract_cpu = true;
     int32_t vp_min_x = 0;
     int32_t vp_min_y = 0;
     int32_t vp_max_x = 0;
@@ -334,7 +329,6 @@ private:
 
     bool operator==(const WandCallCacheKey &) const noexcept = default;
   } wand_call_cache_key_{};
-  bool gpu_silhouette_enabled_ = false;
   std::unique_ptr<AppLogic::MagicWandPreviewCache> magic_wand_preview_cache_;
   std::unique_ptr<AppLogic::BucketRegionPreviewCache> bucket_preview_cache_;
   uint64_t bucket_sel_cache_rev_ = 0;

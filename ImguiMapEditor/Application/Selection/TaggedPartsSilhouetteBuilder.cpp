@@ -172,10 +172,8 @@ bool buildFromTaggedParts(const TaggedPartsMaskInput &in,
   }
 
   out.mask.origin = in.origin;
-  buildPackedAndSegments(mask, full_w, full_h, guard, guard, out_w, out_h,
-                         min_x, min_y, step, in.extract_cpu_segments,
-                         in.build_hatch, std::max(1, in.hatch_period_px), out,
-                         scratch);
+  buildPackedMask(mask, full_w, full_h, guard, guard, out_w, out_h, min_x,
+                  min_y, step, out);
   return out.mask.isValid();
 }
 

@@ -339,7 +339,8 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   req.active_floor = 6;
   req.zoom = 1.0f;
 
-  const auto r_occ = SelectionSilhouetteBuilder::build(req);
+  SelectionSilhouetteCache occ_cache;
+  const auto &r_occ = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_occ.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               !r_occ.is_xray_fallback && r_occ.visible_pixel_count == 512u &&
               r_occ.unoccluded_pixel_count == 1024u,
@@ -348,14 +349,14 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   // Selection strictly on floor 5 (above active floor 6) must be skipped.
   sel.clear();
   sel.selectGround(&map, {11, 11, 5});
-  const auto r_above = SelectionSilhouetteBuilder::build(req);
+  const auto &r_above = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_above.resolution == SelectionSilhouetteResult::Resolution::None,
           "selection above active_floor must not render");
 
   // Floor 6 selection must NOT be occluded by floor 5 above it.
   sel.clear();
   sel.selectGround(&map, {10, 10, 6});
-  const auto r_f6 = SelectionSilhouetteBuilder::build(req);
+  const auto &r_f6 = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_f6.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               !r_f6.is_xray_fallback && r_f6.visible_pixel_count == 512u,
           "floor 5 above active floor 6 must not occlude floor-6 selection");
@@ -367,7 +368,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   sel.clear();
   sel.selectItem(&map, {20, 20, 7}, 0u);
   req.active_floor = 7;
-  const auto r_xray = SelectionSilhouetteBuilder::build(req);
+  const auto &r_xray = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_xray.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               r_xray.is_xray_fallback && r_xray.visible_pixel_count == 0u &&
               r_xray.unoccluded_pixel_count == 256u,
@@ -498,7 +499,9 @@ void testFilteredRegionWholeTileGate() {
   req.zoom = 1.0f;
 
   // Item-only selection on groundless tile silhouettes ONLY the 8x8 prop (64 px).
-  const auto item_only_res = SelectionSilhouetteBuilder::build(req);
+  SelectionSilhouetteCache gate_cache;
+  const auto &item_only_res =
+      SelectionSilhouetteBuilder::updateCached(req, gate_cache);
   require(item_only_res.resolution ==
                   SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               item_only_res.visible_pixel_count == 64u,
@@ -512,7 +515,8 @@ void testFilteredRegionWholeTileGate() {
   require(sel.isWholeTileSelected(groundless_a) &&
               adapter.isAreaTileSelected(groundless_a),
           "SelectionFilter::all selectRegion must mark whole_tile");
-  const auto whole_tile_res = SelectionSilhouetteBuilder::build(req);
+  const auto &whole_tile_res =
+      SelectionSilhouetteBuilder::updateCached(req, gate_cache);
   require(whole_tile_res.resolution ==
                   SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               whole_tile_res.visible_pixel_count == 2u * 32u * 32u,
@@ -544,35 +548,31 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
   require(tracker.needsUpload(mask, /*texture_has_mask=*/true),
           "bumping mask.revision must trigger texture upload");
 
-  // 2) Distinct Hover vs Preview GPU slots + per-frame DeferredOverlayQueue lifecycle.
+  // 2) Per-frame DeferredOverlayQueue lifecycle & headless ImGui v1.93.1 smoke test.
   Rendering::SelectionOverlay overlay;
   Rendering::SilhouetteOverlayRenderer pipeline;
   Presentation::SilhouetteSubmissionQueue queue;
   overlay.setSilhouettePipeline(&pipeline, &queue);
-  require(&overlay.getHoverMaskTexture() != &overlay.getPreviewMaskTexture(),
-          "Hover and Wand/Bucket previews must own distinct SilhouetteMaskTexture slots");
 
+  Rendering::SilhouetteMaskTexture dummy_tex_a;
+  Rendering::SilhouetteMaskTexture dummy_tex_b;
   const Rendering::SilhouetteDrawParams dp{};
 
-  // 3) Headless Dear ImGui v1.93.1 draw-list & frame-auto-reset smoke test.
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
   ImGui::NewFrame();
   queue.beginFrame();
-  const auto &p_hover = queue.enqueue(Presentation::SilhouetteCbPayload{
-      &pipeline, &overlay.getHoverMaskTexture(), nullptr, dp});
-  const auto &p_prev = queue.enqueue(Presentation::SilhouetteCbPayload{
-      &pipeline, &overlay.getPreviewMaskTexture(), nullptr, dp});
-  require(queue.size() == 2u &&
-              p_hover.mask_texture == &overlay.getHoverMaskTexture() &&
-              p_prev.mask_texture == &overlay.getPreviewMaskTexture() &&
-              p_hover.mask_texture != p_prev.mask_texture,
-          "same-frame Hover + Preview submissions must preserve distinct texture pointers");
+  (void)queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &dummy_tex_a, nullptr, dp});
+  (void)queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &dummy_tex_b, nullptr, dp});
+  require(queue.size() == 2u,
+          "same-frame submissions must accumulate in DeferredOverlayQueue");
   ImGui::EndFrame();
 
   // Next ImGui frame auto-clears prior-frame payloads on enqueue().
   ImGui::NewFrame();
   (void)queue.enqueue(Presentation::SilhouetteCbPayload{
-      &pipeline, &overlay.getHoverMaskTexture(), nullptr, dp});
+      &pipeline, &dummy_tex_a, nullptr, dp});
   require(queue.size() == 1u,
           "DeferredOverlayQueue must auto-clear previous frame payloads on new ImGui frame");
 
@@ -624,21 +624,6 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
                             0xFFFFC444u, nullptr,
                             Core::TextureHandle::fromUint(1));
   assertBoundedVertices(v_badge, "renderCursorBadge");
-
-  const std::vector<Services::Selection::ContourSegment> vis_segs = {
-      {0.0f, 0.0f, 32.0f, 0.0f}};
-  const int v_cpu_vis = dl->VtxBuffer.Size;
-  Presentation::drawCpuSilhouetteSegments(dl, {100.0f, 100.0f}, 1.0f, vis_segs,
-                                          IM_COL32(255, 255, 255, 255), 2.0f,
-                                          true, {0.0f, 0.0f}, {800.0f, 600.0f});
-  assertBoundedVertices(v_cpu_vis, "drawCpuSilhouetteSegments visible");
-
-  const int v_cpu_culled = dl->VtxBuffer.Size;
-  Presentation::drawCpuSilhouetteSegments(
-      dl, {2000.0f, 2000.0f}, 1.0f, vis_segs, IM_COL32(255, 255, 255, 255),
-      2.0f, true, {0.0f, 0.0f}, {800.0f, 600.0f});
-  require(dl->VtxBuffer.Size == v_cpu_culled,
-          "drawCpuSilhouetteSegments must cull off-viewport segments");
 
   ImGui::End();
   ImGui::EndFrame();

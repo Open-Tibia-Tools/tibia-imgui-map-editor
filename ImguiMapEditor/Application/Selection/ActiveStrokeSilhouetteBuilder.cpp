@@ -251,10 +251,6 @@ makeEnvKey(const ActiveStrokeSilhouetteRequest &req, float safe_zoom,
       .lod_active = Rendering::LODPolicy::isLodActive(safe_zoom),
       .far_zoom_lod = !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(safe_zoom),
       .mask_step = MagicWandPreviewContour::computeMaskStep(safe_zoom),
-      .zoom_q = req.extract_cpu_segments
-                    ? static_cast<int>(std::lround(safe_zoom * 100.0f))
-                    : 0,
-      .extract_cpu_segments = req.extract_cpu_segments,
       .has_clip_key = clip_key,
       .clip_min_x = clip_key ? req.vp_clip_min_x : 0,
       .clip_min_y = clip_key ? req.vp_clip_min_y : 0,
@@ -546,7 +542,7 @@ void ActiveStrokeSilhouetteBuilder::build(
     in.map = req.map; in.tile_override = eff_ov; in.client_data = req.client_data;
     in.pick_ctx = &pick_ctx; in.base_origin = plan.base_origin;
     in.active_floor = req.active_floor; in.front_z = plan.front_z; in.back_z = plan.back_z;
-    in.search_range = search_range; in.extract_cpu_segments = req.extract_cpu_segments;
+    in.search_range = search_range;
     in.has_viewport_clip_px = plan.use_viewport_clip;
     in.clip_min_x = plan.clip_min_x; in.clip_min_y = plan.clip_min_y;
     in.clip_max_x = plan.clip_max_x; in.clip_max_y = plan.clip_max_y;
@@ -600,8 +596,7 @@ void ActiveStrokeSilhouetteBuilder::build(
   if (out.has_primary && out.has_alert &&
       out.alert_kind == PreviewAlertKind::DoomedEntities) {
     suppressGroundDoomedBorderSeam(out.primary, sc.primary_groups, out.alert,
-                                   sc.alert_groups, req.extract_cpu_segments,
-                                   &sc.silhouette_scratch);
+                                   sc.alert_groups);
   }
 
   out.had_missing_masks |= summary.predecode_exceeded_cap;

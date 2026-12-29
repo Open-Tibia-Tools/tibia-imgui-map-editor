@@ -117,14 +117,12 @@ void predecodeTileTargets(TilePartCollector &collector,
  * Symmetrically suppresses straight tile-boundary seams between Pass 1 Ground
  * (`group_id == 1u`) and adjacent cross-tile Pass 2 Doomed Borders
  * (`group_id == 2u`), keeping outer curved Doomed arcs, Border-vs-Border edges,
- * and Upright (`group_id == 3u`) outlines crisp. Re-extracts CPU contour
- * segments when `extract_cpu_segments` is true and any edge bit was cleared.
+ * and Upright (`group_id == 3u`) outlines crisp.
  */
 void suppressGroundDoomedBorderSeam(
     UnifiedSilhouetteResult &primary,
     const std::vector<uint8_t> &primary_groups, UnifiedSilhouetteResult &alert,
-    const std::vector<uint8_t> &alert_groups, bool extract_cpu_segments,
-    UnifiedSilhouetteScratch *scratch = nullptr);
+    const std::vector<uint8_t> &alert_groups);
 
 } // namespace AppLogic
 } // namespace MapEditor

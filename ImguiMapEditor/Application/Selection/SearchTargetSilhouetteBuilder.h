@@ -55,8 +55,6 @@ struct SearchTargetSilhouetteRequest {
   int64_t anim_item_ms = 0;
   int64_t anim_creature_ms = 0;
   uint64_t map_mutation_epoch = 0;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
 };
 
 /**
@@ -85,8 +83,6 @@ struct SearchTargetSilhouetteResult {
   size_t visible_pixel_count = 0;
   size_t unoccluded_pixel_count = 0;
   UnifiedMaskData mask;
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
 
   void reset() noexcept {
     resolution = Resolution::None;
@@ -96,18 +92,7 @@ struct SearchTargetSilhouetteResult {
     resolved_entity = {};
     visible_pixel_count = 0;
     unoccluded_pixel_count = 0;
-    mask.origin = {};
-    mask.min_x = 0;
-    mask.min_y = 0;
-    mask.width = 0;
-    mask.height = 0;
-    mask.step = 1;
-    mask.min_local_px = {0.0f, 0.0f};
-    mask.max_local_px = {0.0f, 0.0f};
-    mask.revision = 0;
-    mask.packed_r8.clear();
-    contour_segments.clear();
-    hatch_segments.clear();
+    mask.reset();
   }
 };
 
@@ -140,9 +125,6 @@ struct SearchTargetSilhouetteCache {
   int64_t anim_item_bucket = 0;
   int64_t anim_creature_bucket = 0;
   int mask_step = 1;
-  int zoom_q = 100;
-  bool extract_cpu_segments = false;
-  bool build_hatch = false;
   uint64_t next_revision = 1;
 
   TilePartCollector::SearchRangeCache search_range_cache;
@@ -188,12 +170,6 @@ struct SearchTargetSilhouetteBuilder {
         TilePartCollector::SearchRangeCache *range_cache = nullptr,
         UnifiedSilhouetteResult *scratch_pass1 = nullptr,
         UnifiedSilhouetteResult *scratch_pass2 = nullptr);
-
-  /**
-   * Convenience single-shot overload returning result by value.
-   */
-  [[nodiscard]] static SearchTargetSilhouetteResult
-  build(const SearchTargetSilhouetteRequest &req);
 
   /**
    * Cached update for 60 FPS pulsing overlays. Rebuilds only when the target,

@@ -141,7 +141,6 @@ void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
     overlay_host_->bindSession(OverlaySessionBinding{
         .selectionService =
             session ? &session->getSelectionService() : nullptr,
-        .selectionProvider = session ? &selection_adapter_ : nullptr,
         .clearCaches = session_changed,
     });
   }
@@ -277,16 +276,12 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
       (frame.mouse_pos - camera_.tileToScreen(tile_pos)) / camera_.getZoom();
   if (out_tab_preview_active) {
     input_controller_->clearBucketPreview();
-    input_controller_->setGpuSilhouetteEnabled(
-        overlay_host_ && overlay_host_->isGpuSilhouetteAvailable());
     input_controller_->updateMagicWandPreview(
         camera_, tile_pos, pixel_offset, io.KeyCtrl, session_, anim_item_ms);
     input_controller_->clearHoverTarget();
   } else if (bucket_preview_active) {
     input_controller_->clearMagicWandPreview();
     input_controller_->clearHoverTarget();
-    input_controller_->setGpuSilhouetteEnabled(
-        overlay_host_ && overlay_host_->isGpuSilhouetteAvailable());
     const uint32_t eff_mods =
         brush_controller_->resolveEffectiveBucketModifiers(
             MapPanelInput::readBrushModifiers(io));
@@ -584,7 +579,6 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
       .brush_controller = brush_controller_,
       .input_controller = input_controller_,
       .selection_provider = selection_provider,
-      .show_grid = show_grid_,
       .active_house_id = active_house_id,
   };
 

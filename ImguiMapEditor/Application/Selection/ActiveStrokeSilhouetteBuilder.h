@@ -59,7 +59,6 @@ struct ActiveStrokeSilhouetteRequest {
   int64_t anim_item_ms = 0;
   int64_t anim_creature_ms = 0;
   uint64_t map_mutation_epoch = 0;
-  bool extract_cpu_segments = false;
 };
 
 struct ActiveStrokeSilhouetteResult {
@@ -113,8 +112,6 @@ struct ActiveStrokeSilhouetteCache {
     bool lod_active = false;
     bool far_zoom_lod = false;
     int mask_step = 1;
-    int zoom_q = 0;
-    bool extract_cpu_segments = false;
     bool has_clip_key = false;
     int32_t clip_min_x = 0;
     int32_t clip_min_y = 0;

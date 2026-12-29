@@ -1,12 +1,45 @@
 #include "StatusOverlay.h"
-#include <algorithm>
-#include <cstdio>
 #include "Core/Config.h"
+#include "Utils/StackFormat.h"
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <format>
 #include <spdlog/spdlog.h>
-#include <string>
+#include <string_view>
+#include <utility>
 
 namespace MapEditor::Presentation {
+
+namespace {
+
+template <size_t N, typename... Args>
+void appendToStack(std::array<char, N> &buf, size_t &len,
+                   std::format_string<Args...> fmt, Args &&...args) {
+  if (len + 1u >= N) {
+    return;
+  }
+  const auto res = std::format_to_n(
+      buf.data() + len, static_cast<std::ptrdiff_t>(N - 1u - len), fmt,
+      std::forward<Args>(args)...);
+  len = static_cast<size_t>(res.out - buf.data());
+  buf[len] = '\0';
+}
+
+constexpr const char *kStatusTooltipNoSel =
+    ICON_FA_ARROW_POINTER " Cursor Position (X, Y, Z)\n"
+    ICON_FA_LOCATION_CROSSHAIRS " Camera Center (X, Y)\n"
+    ICON_FA_MAGNIFYING_GLASS " Zoom Level\n"
+    ICON_FA_GAUGE " Frames Per Second";
+
+constexpr const char *kStatusTooltipWithSel =
+    ICON_FA_SQUARE_CHECK " Selected Tiles and Items Count\n"
+    ICON_FA_ARROW_POINTER " Cursor Position (X, Y, Z)\n"
+    ICON_FA_LOCATION_CROSSHAIRS " Camera Center (X, Y)\n"
+    ICON_FA_MAGNIFYING_GLASS " Zoom Level\n"
+    ICON_FA_GAUGE " Frames Per Second";
+
+} // namespace
 
 void StatusOverlay::render(ImDrawList *draw_list,
                            const Domain::ICoordinateTransformer &camera,
@@ -18,12 +51,12 @@ void StatusOverlay::render(ImDrawList *draw_list,
   }
 
   // Calculate cursor tile position
-  ImGuiIO &io = ImGui::GetIO();
-  glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
+  const ImGuiIO &io = ImGui::GetIO();
+  const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
 
   // Check if mouse is within viewport bounds
   // Note: we accept the passed in 'is_hovered' state from the panel
-  bool mouse_in_viewport = is_hovered;
+  const bool mouse_in_viewport = is_hovered;
 
   Domain::Position cursor_tile;
   if (mouse_in_viewport) {
@@ -31,42 +64,55 @@ void StatusOverlay::render(ImDrawList *draw_list,
   }
 
   // Format FPS with color warning
-  const char* fps_icon = ICON_FA_GAUGE;
-  if (framerate < Config::UI::FPS_WARNING_THRESHOLD) fps_icon = ICON_FA_TRIANGLE_EXCLAMATION; // Warning icon for low FPS
-  else if (framerate > Config::UI::FPS_HIGH_PERF_THRESHOLD) fps_icon = ICON_FA_GAUGE_HIGH; // High performance icon
+  const char *fps_icon = ICON_FA_GAUGE;
+  if (framerate < Config::UI::FPS_WARNING_THRESHOLD) {
+    fps_icon = ICON_FA_TRIANGLE_EXCLAMATION;
+  } else if (framerate > Config::UI::FPS_HIGH_PERF_THRESHOLD) {
+    fps_icon = ICON_FA_GAUGE_HIGH;
+  }
 
-  // Build status text using std::format
-  std::string status_str;
+  // Build status text into a fixed stack buffer (zero heap allocations/frame)
+  std::array<char, 256> status_buf{};
+  size_t status_len = 0;
 
   if (selection_count > 0) {
-      const size_t tile_count =
-          (unique_tile_count > 0) ? unique_tile_count : selection_count;
-      status_str += std::format(
-          "{} Selected: {} {} ({} {})   ", ICON_FA_SQUARE_CHECK, tile_count,
-          tile_count == 1 ? "tile" : "tiles", selection_count,
-          selection_count == 1 ? "item" : "items");
+    const size_t tile_count =
+        (unique_tile_count > 0) ? unique_tile_count : selection_count;
+    appendToStack(status_buf, status_len, "{} Selected: {} {} ({} {})   ",
+                  ICON_FA_SQUARE_CHECK, tile_count,
+                  tile_count == 1 ? "tile" : "tiles", selection_count,
+                  selection_count == 1 ? "item" : "items");
   }
 
+  const glm::vec2 cam_pos = camera.getCameraPosition();
   if (mouse_in_viewport) {
-      status_str += std::format("{} {}, {}, {}   ", ICON_FA_ARROW_POINTER, cursor_tile.x, cursor_tile.y, cursor_tile.z);
-      status_str += std::format("{} Cam: {:.0f}, {:.0f}   ", ICON_FA_LOCATION_CROSSHAIRS, camera.getCameraPosition().x, camera.getCameraPosition().y);
+    appendToStack(status_buf, status_len, "{} {}, {}, {}   ",
+                  ICON_FA_ARROW_POINTER, cursor_tile.x, cursor_tile.y,
+                  cursor_tile.z);
+    appendToStack(status_buf, status_len, "{} Cam: {:.0f}, {:.0f}   ",
+                  ICON_FA_LOCATION_CROSSHAIRS, cam_pos.x, cam_pos.y);
   } else {
-      status_str += std::format("{} Cam: {:.0f}, {:.0f}, {}   ", ICON_FA_LOCATION_CROSSHAIRS, camera.getCameraPosition().x, camera.getCameraPosition().y, camera.getCurrentFloor());
+    appendToStack(status_buf, status_len, "{} Cam: {:.0f}, {:.0f}, {}   ",
+                  ICON_FA_LOCATION_CROSSHAIRS, cam_pos.x, cam_pos.y,
+                  camera.getCurrentFloor());
   }
 
-  status_str += std::format("{} {:.0f}%   {} {:.1f} FPS", ICON_FA_MAGNIFYING_GLASS, camera.getZoom() * 100.0f, fps_icon, framerate);
+  appendToStack(status_buf, status_len, "{} {:.0f}%   {} {:.1f} FPS",
+                ICON_FA_MAGNIFYING_GLASS, camera.getZoom() * 100.0f, fps_icon,
+                framerate);
 
-  const char* pos_text = status_str.c_str();
-  glm::vec2 vp_pos = camera.getViewportPos();
-  glm::vec2 vp_size = camera.getViewportSize();
-  ImVec2 text_pos(vp_pos.x + 10, vp_pos.y + vp_size.y - 25);
+  const char *pos_begin = status_buf.data();
+  const char *pos_end = pos_begin + status_len;
+  const glm::vec2 vp_pos = camera.getViewportPos();
+  const glm::vec2 vp_size = camera.getViewportSize();
+  const ImVec2 text_pos(vp_pos.x + 10, vp_pos.y + vp_size.y - 25);
 
-  ImVec2 text_size = ImGui::CalcTextSize(pos_text);
+  const ImVec2 text_size = ImGui::CalcTextSize(pos_begin, pos_end);
   const ImVec2 pill_min(text_pos.x - 5.0f, text_pos.y - 2.0f);
   const ImVec2 pill_max(text_pos.x + text_size.x + 5.0f,
                         text_pos.y + text_size.y + 2.0f);
   draw_list->AddRectFilled(pill_min, pill_max, Config::Colors::INFO_TEXT_BG);
-  draw_list->AddText(text_pos, Config::Colors::INFO_TEXT, pos_text);
+  draw_list->AddText(text_pos, Config::Colors::INFO_TEXT, pos_begin, pos_end);
 
   has_last_bounds_ = true;
   last_min_ = pill_min;
@@ -80,8 +126,10 @@ void StatusOverlay::render(ImDrawList *draw_list,
   ImGui::SetCursorScreenPos(ImVec2(feedback_x, text_pos.y));
   if (mouse_in_viewport) {
     if (ImGui::SmallButton(ICON_FA_COPY "##CopyPos")) {
-      std::string clip_text = std::format("{}, {}, {}", cursor_tile.x, cursor_tile.y, cursor_tile.z);
-      ImGui::SetClipboardText(clip_text.c_str());
+      std::array<char, 48> clip_buf{};
+      const std::string_view clip_text = MapEditor::Utils::formatToStack(
+          clip_buf, "{}, {}, {}", cursor_tile.x, cursor_tile.y, cursor_tile.z);
+      ImGui::SetClipboardText(clip_buf.data());
       copied_feedback_until_ = now + std::chrono::milliseconds(1500);
       spdlog::debug("Position copied to clipboard: {}", clip_text);
     }
@@ -116,16 +164,8 @@ void StatusOverlay::render(ImDrawList *draw_list,
   ImGui::InvisibleButton("##StatusOverlay",
                          ImVec2(text_size.x + 10, text_size.y + 4));
   if (ImGui::IsItemHovered()) {
-    std::string tooltip_text;
-    if (selection_count > 0) {
-      tooltip_text += ICON_FA_SQUARE_CHECK " Selected Tiles and Items Count\n";
-    }
-    tooltip_text += ICON_FA_ARROW_POINTER
-        " Cursor Position (X, Y, Z)\n" ICON_FA_LOCATION_CROSSHAIRS
-        " Camera Center (X, Y)\n" ICON_FA_MAGNIFYING_GLASS
-        " Zoom Level\n" ICON_FA_GAUGE " Frames Per Second";
-
-    ImGui::SetTooltip("%s", tooltip_text.c_str());
+    ImGui::SetTooltip("%s", selection_count > 0 ? kStatusTooltipWithSel
+                                                : kStatusTooltipNoSel);
   }
 }
 

@@ -23,15 +23,13 @@ using Services::Selection::MagicWandPreview;
 struct MagicWandTarget;
 
 /**
- * Builds cached, depth-occluded sprite silhouettes (and optional 45-degree
- * diagonal hatch segments) for Magic Wand previews at ALL zoom levels.
+ * Builds cached, depth-occluded GPU UnifiedMaskData silhouettes for Magic Wand
+ * previews at ALL zoom levels.
  *
  * Uses a single unified forward-painter mask with adaptive integer downsampling
  * so GroundBrushes with overhanging borders, walls, multi-floor selections, and
  * far-zoom views render as one seamless silhouette occluded by unselected
- * foreground sprites and higher visible floors. Scattered non-ground selections
- * up to kMaxPerEntitySilhouettes exceeding full-res bounds fall back to exact
- * per-entity silhouettes.
+ * foreground sprites and higher visible floors.
  */
 struct MagicWandPreviewContour {
   static constexpr size_t kMaxPerEntitySilhouettes = 512u;

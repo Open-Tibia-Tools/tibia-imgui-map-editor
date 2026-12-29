@@ -4,7 +4,6 @@
 #include "Application/Selection/SilhouetteMorphology.h"
 #include "Application/Selection/SilhouetteTargetUtils.h"
 #include "Application/Selection/SilhouetteTypes.h"
-#include "Application/Selection/SpriteContourBuilder.h"
 #include "Application/Selection/TilePartCollector.h"
 #include "Application/Selection/UnifiedSilhouetteRaster.h"
 #include "Core/Config.h"
@@ -28,7 +27,7 @@
 namespace MapEditor::AppLogic {
 
 using Domain::Selection::EntityId;
-using SilhouetteRaster::buildPackedAndSegments;
+using SilhouetteRaster::buildPackedMask;
 using SilhouetteRaster::isSimpleUnit32Ground;
 using SilhouetteRaster::packTileDepthKey;
 using SilhouetteRaster::RasterPixelMeta;
@@ -715,12 +714,10 @@ bool UnifiedSilhouetteMask::build(const UnifiedSilhouetteInput &in,
   out.had_missing_masks = had_missing_masks;
   if (t_max_x < t_min_x || t_max_y < t_min_y) return false;
   out.mask.origin = base_pos;
-  buildPackedAndSegments(
-      mask, layout.full_w, layout.full_h, layout.guard, layout.guard,
-      layout.out_w, layout.out_h, layout.out_min_x, layout.out_min_y, layout.step,
-      in.extract_cpu_segments, in.build_hatch,
-      SpriteContourBuilder::computeHatchPeriodPx(in.pick_ctx->zoom), out,
-      &sc, group_ids_ptr, in.out_packed_groups);
+  buildPackedMask(mask, layout.full_w, layout.full_h, layout.guard,
+                  layout.guard, layout.out_w, layout.out_h, layout.out_min_x,
+                  layout.out_min_y, layout.step, out, group_ids_ptr,
+                  in.out_packed_groups);
   return out.mask.isValid();
 }
 

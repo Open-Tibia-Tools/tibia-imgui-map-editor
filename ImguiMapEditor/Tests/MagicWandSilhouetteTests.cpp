@@ -21,6 +21,7 @@
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -57,11 +58,31 @@ using IO::DecodedSprite;
 using IO::ISpriteSource;
 using Services::ClientDataService;
 using Services::Selection::SelectionService;
+using Services::Selection::UnifiedMaskData;
 using Services::SpriteManager;
 using Services::ViewSettings;
 
 void require(bool cond, const char *msg) {
   if (!cond) throw std::runtime_error(msg);
+}
+
+[[nodiscard]] uint8_t sampleMaskAtWorldPx(const UnifiedMaskData &m, int wx,
+                                          int wy) noexcept {
+  if (!m.isValid() || m.step <= 0) return 0u;
+  const int dx = wx - m.min_x;
+  const int dy = wy - m.min_y;
+  if (dx < 0 || dy < 0) return 0u;
+  return m.at(dx / m.step, dy / m.step);
+}
+
+void countMaskCells(const UnifiedMaskData &m, size_t &vis,
+                    size_t &occ) noexcept {
+  vis = 0;
+  occ = 0;
+  for (const uint8_t b : m.packed_r8) {
+    if ((b & UnifiedMaskData::kBitVisible) != 0u) ++vis;
+    if ((b & UnifiedMaskData::kBitOccluded) != 0u) ++occ;
+  }
 }
 
 class SyntheticSpriteSource final : public ISpriteSource {
@@ -157,7 +178,6 @@ void testHangableWallCandleOffsetAndSilhouettes() {
   SelectionPickContext ctx{};
   ctx.sprite_manager = &sm; ctx.selection_settings = &sel_settings; ctx.view_settings = &vs;
   ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.allow_lazy_decode = false;
-  ctx.build_hover_hatch = true;
 
   PixelPerfectSelectionStrategy pp(&cd);
   // Frame 0 candle opaque rect is [2..10, -4..8] in tile-local coords.
@@ -190,30 +210,44 @@ void testHangableWallCandleOffsetAndSilhouettes() {
               fallback_target.item_id == 3944,
           "MagicWandTargetResolver fallback must prefer Common candle over OnBottom wall");
 
-  // Preview must build tight shifted silhouette + hatch matching draw_offset (8, 8).
+  // Preview must build tight shifted GPU UnifiedMaskData matching draw_offset (8, 8).
   MagicWandPreviewCache cache;
   const MagicWandSelector::ViewportTileBounds vp{0, 0, 20, 20};
   MagicWandSelector::computePreview(&map, pp, pos, {5.0f, 0.5f}, ctx,
                                     MagicWandMode::Viewport, vp, false,
                                     &registry, &cd, false, cache);
-  require(cache.preview.valid && cache.preview.use_sprite_silhouettes,
-          "Candle Magic Wand preview must use sprite silhouettes");
-  require(cache.preview.silhouettes.size() == 1u,
-          "Expected exactly one candle silhouette");
-  const auto &sil = cache.preview.silhouettes[0];
-  require(!sil.contour_segments.empty() && !sil.hatch_segments.empty(),
-          "Candle silhouette must have contour and hatch segments");
-  bool saw_negative_y = false;
-  for (const auto &seg : sil.contour_segments) {
-    require(seg.x0 >= 1.9f && seg.x1 <= 10.1f && seg.y0 >= -4.1f &&
-                seg.y1 <= 8.1f,
-            "Candle silhouette must match shifted opaque bounds [2..10, -4..8]");
-    if (seg.y0 < 0.0f || seg.y1 < 0.0f) saw_negative_y = true;
-  }
-  require(saw_negative_y, "Candle silhouette must reflect negative Y draw_offset");
+  require(cache.preview.valid && cache.preview.use_sprite_silhouettes &&
+              cache.preview.unified_mask.isValid(),
+          "Candle Magic Wand preview must build GPU UnifiedMaskData");
+  const auto &m = cache.preview.unified_mask;
+  size_t vis = 0;
+  size_t occ = 0;
+  countMaskCells(m, vis, occ);
+  require(m.origin == pos && m.step == 1,
+          "Candle UnifiedMaskData must anchor at tile origin with step 1");
+  require(m.min_local_px == glm::vec2(2.0f, -4.0f) &&
+              m.max_local_px == glm::vec2(10.0f, 8.0f),
+          "Candle UnifiedMaskData must match shifted opaque bounds [2..10, -4..8]");
+  require(vis == 96u && occ == 0u,
+          "Candle 8x12 opaque rect must rasterize 96 visible / 0 occluded texels");
+  require((sampleMaskAtWorldPx(m, 2, -4) &
+           (UnifiedMaskData::kBitVisible | UnifiedMaskData::kBitEdgeTop |
+            UnifiedMaskData::kBitEdgeLeft)) ==
+              (UnifiedMaskData::kBitVisible | UnifiedMaskData::kBitEdgeTop |
+               UnifiedMaskData::kBitEdgeLeft),
+          "Candle top-left negative-Y corner must emit visible + top + left edge bits");
+  require((sampleMaskAtWorldPx(m, 9, 7) &
+           (UnifiedMaskData::kBitVisible | UnifiedMaskData::kBitEdgeBot |
+            UnifiedMaskData::kBitEdgeRight)) ==
+              (UnifiedMaskData::kBitVisible | UnifiedMaskData::kBitEdgeBot |
+               UnifiedMaskData::kBitEdgeRight),
+          "Candle bottom-right corner must emit visible + bot + right edge bits");
+  require((sampleMaskAtWorldPx(m, 5, 2) & UnifiedMaskData::kEdgeMask) == 0u &&
+              (sampleMaskAtWorldPx(m, 5, 2) & UnifiedMaskData::kBitVisible) != 0u,
+          "Candle interior texel must be visible with zero edge bits");
 }
 
-void testAdjacentBushesOccludedSilhouettesAndHatchToggle() {
+void testAdjacentBushesOccludedSilhouettesAndStepInvalidation() {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->addRect(6001, 32, 32, 6, 6, 26, 26);
   SpriteManager sm(src);
@@ -235,7 +269,7 @@ void testAdjacentBushesOccludedSilhouettesAndHatchToggle() {
 
   SelectionSettings sel_settings;
   SelectionPickContext ctx{}; ctx.sprite_manager = &sm; ctx.selection_settings = &sel_settings;
-  ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.build_hover_hatch = false;
+  ctx.current_floor = 7; ctx.zoom = 1.0f;
 
   SmartSelectionStrategy smart(&cd);
   MagicWandPreviewCache cache;
@@ -244,25 +278,37 @@ void testAdjacentBushesOccludedSilhouettesAndHatchToggle() {
                                     ctx, MagicWandMode::Neighbour, vp, false,
                                     &registry, &cd, false, cache);
   require(cache.preview.use_sprite_silhouettes &&
-              cache.preview.silhouettes.size() == 1u,
-          "Adjacent bushes must merge into 1 unified silhouette");
-  const uint64_t rev_no_hatch = cache.preview.revision;
-  const auto &bush_sil = cache.preview.silhouettes[0];
-  require(!bush_sil.contour_segments.empty() && bush_sil.hatch_segments.empty(),
-          "Hatch off must clear hatch segments");
-  require(bush_sil.min_local_px.x >= 6.0f && bush_sil.max_local_px.x <= 26.0f &&
-              bush_sil.min_local_px.y >= 6.0f && bush_sil.max_local_px.y <= 58.0f,
-          "Unified bushes silhouette bounds must be tight inside [6..26, 6..58]");
+              cache.preview.unified_mask.isValid(),
+          "Adjacent bushes must merge into 1 unified GPU mask");
+  const uint64_t rev_step1 = cache.preview.revision;
+  const auto &bush_m = cache.preview.unified_mask;
+  size_t bush_vis = 0;
+  size_t bush_occ = 0;
+  countMaskCells(bush_m, bush_vis, bush_occ);
+  require(bush_vis == 800u && bush_occ == 0u,
+          "Two 20x20 bushes must rasterize 800 visible / 0 occluded texels");
+  require(bush_m.min_local_px.x == 6.0f && bush_m.max_local_px.x == 26.0f &&
+              bush_m.min_local_px.y == 6.0f && bush_m.max_local_px.y == 58.0f,
+          "Unified bushes mask bounds must be tight [6..26, 6..58]");
+  require(sampleMaskAtWorldPx(bush_m, 15, 30) == 0u,
+          "Transparent gap between adjacent bushes must remain 0 in packed_r8");
 
-  ctx.build_hover_hatch = true;
+  // Zooming within step==1 range must reuse cache; crossing step threshold must invalidate.
+  ctx.zoom = 0.75f;
   MagicWandSelector::computePreview(&map, smart, {10, 10, 7}, {16.0f, 16.0f},
                                     ctx, MagicWandMode::Neighbour, vp, false,
                                     &registry, &cd, false, cache);
-  require(cache.preview.revision != rev_no_hatch,
-          "Toggling hatch must invalidate MagicWandPreviewCache");
-  require(cache.preview.silhouettes.size() == 1u &&
-              !cache.preview.silhouettes[0].hatch_segments.empty(),
-          "Hatch on must populate unified silhouette hatch segments");
+  require(cache.preview.revision == rev_step1,
+          "Zoom change keeping mask_step==1 must hit MagicWandPreviewCache");
+
+  ctx.zoom = 0.25f;
+  MagicWandSelector::computePreview(&map, smart, {10, 10, 7}, {16.0f, 16.0f},
+                                    ctx, MagicWandMode::Neighbour, vp, false,
+                                    &registry, &cd, false, cache);
+  require(cache.preview.revision != rev_step1 &&
+              cache.preview.unified_mask.isValid() &&
+              cache.preview.unified_mask.step == 2,
+          "Crossing downsample zoom threshold must rebuild GPU mask at step 2");
 }
 
 void testMountainGroundBrushUnifiedSilhouetteAndOcclusion() {
@@ -324,7 +370,6 @@ void testMountainGroundBrushUnifiedSilhouetteAndOcclusion() {
   SelectionSettings sel_settings;
   SelectionPickContext ctx{}; ctx.sprite_manager = &sm; ctx.selection_settings = &sel_settings;
   ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.allow_lazy_decode = false;
-  ctx.build_hover_hatch = true;
 
   PixelPerfectSelectionStrategy pp(&cd);
   MagicWandPreviewCache cache;
@@ -332,28 +377,28 @@ void testMountainGroundBrushUnifiedSilhouetteAndOcclusion() {
                                     MagicWandMode::Viewport, {0, 0, 20, 20},
                                     false, &registry, &cd, false, cache);
   require(cache.preview.valid && cache.preview.use_sprite_silhouettes &&
-              cache.preview.silhouettes.size() == 1u,
-          "Mountain GroundBrush must build one unified silhouette");
-  const auto &sil = cache.preview.silhouettes[0];
-  require(sil.pos == Position(10, 10, 7), "Unified silhouette must anchor at origin");
-  bool saw_left_overhang = false;
-  for (const auto &seg : sil.contour_segments) {
-    if (seg.x0 < -32.0f || seg.x1 < -32.0f) saw_left_overhang = true;
-    require(!(seg.x0 == 32.0f && seg.x1 == 32.0f && seg.y0 < 32.0f && seg.y1 > 0.0f),
-            "Unified mountain silhouette must not contain internal seam at x=32");
-    require(!(seg.y0 == 20.0f && seg.y1 == 20.0f && seg.x0 > 4.0f && seg.x1 < 28.0f),
-            "Occlusion seam at y=20 must stay open per user choice");
-    const bool in_gap =
-        (std::max(seg.x0, seg.x1) > -23.9f && std::min(seg.x0, seg.x1) < -8.1f &&
-         std::max(seg.y0, seg.y1) > 0.1f && std::min(seg.y0, seg.y1) < 31.9f);
-    require(!in_gap, "Transparent right half of border tile must have no contour");
-  }
-  require(saw_left_overhang, "Unified mountain silhouette must include left overhang");
-  for (const auto &h : sil.hatch_segments) {
-    const float mx = (h.x0 + h.x1) * 0.5f;
-    const float my = (h.y0 + h.y1) * 0.5f;
-    require(!(mx > 5.0f && mx < 27.0f && my > 21.0f && my < 31.0f),
-            "Foreground bush must occlude mountain hatch pixels");
+              cache.preview.unified_mask.isValid(),
+          "Mountain GroundBrush must build one unified GPU mask");
+  const auto &m = cache.preview.unified_mask;
+  require(m.origin == Position(10, 10, 7), "Unified mask must anchor at origin");
+  require(m.min_local_px.x < -32.0f,
+          "Unified mountain mask must include left border overhang (x < -32)");
+  require((sampleMaskAtWorldPx(m, 31, 10) & UnifiedMaskData::kBitVisible) != 0u &&
+              (sampleMaskAtWorldPx(m, 32, 10) & UnifiedMaskData::kBitVisible) != 0u &&
+              (sampleMaskAtWorldPx(m, 31, 10) & UnifiedMaskData::kBitEdgeRight) == 0u &&
+              (sampleMaskAtWorldPx(m, 32, 10) & UnifiedMaskData::kBitEdgeLeft) == 0u,
+          "Unified mountain mask must not emit internal seam edge bits at x=32");
+  require((sampleMaskAtWorldPx(m, 16, 25) & UnifiedMaskData::kBitOccluded) != 0u &&
+              (sampleMaskAtWorldPx(m, 16, 25) & UnifiedMaskData::kBitVisible) == 0u,
+          "Foreground bush must mark overlapped mountain pixels kBitOccluded");
+  require((sampleMaskAtWorldPx(m, 16, 19) & UnifiedMaskData::kBitVisible) != 0u &&
+              (sampleMaskAtWorldPx(m, 16, 19) & UnifiedMaskData::kBitEdgeBot) == 0u,
+          "Occlusion seam at y=20 must stay open (no kBitEdgeBot against kBitOccluded)");
+  for (int y = 1; y < 31; ++y) {
+    for (int x = -23; x <= -9; ++x) {
+      require(sampleMaskAtWorldPx(m, x, y) == 0u,
+              "Transparent right half of border tile must be 0 in packed_r8");
+    }
   }
 }
 
@@ -397,32 +442,40 @@ void testLodScatteredAndLargeCaps() {
   map.getOrCreateTile({60, 10, 7})->addItem(makeTyped(2768, cd.getItemTypeByServerId(2768)));
 
   SelectionPickContext ctx{}; ctx.sprite_manager = &sm;
-  ctx.current_floor = 7; ctx.zoom = 1.0f; ctx.build_hover_hatch = true;
+  ctx.current_floor = 7; ctx.zoom = 1.0f;
   SmartSelectionStrategy smart(&cd);
   MagicWandPreviewCache cache;
   const MagicWandSelector::ViewportTileBounds vp{0, 0, 70, 50};
   auto checkUnified = [&](const char *msg) {
+    size_t vis = 0;
+    size_t occ = 0;
+    countMaskCells(cache.preview.unified_mask, vis, occ);
     require(cache.preview.use_sprite_silhouettes &&
-                cache.preview.silhouettes.size() == 1u &&
-                !cache.preview.silhouettes[0].contour_segments.empty() &&
-                !cache.preview.silhouettes[0].hatch_segments.empty(), msg);
+                cache.preview.unified_mask.isValid() && vis > 0u,
+            msg);
   };
   MagicWandSelector::computePreview(&map, smart, {2, 2, 7}, {16, 16}, ctx,
       MagicWandMode::Viewport, vp, false, &registry, &cd, false, cache);
-  checkUnified("GroundBrush > 1600px must build downsampled unified silhouette");
+  checkUnified("GroundBrush > 1600px must build downsampled unified GPU mask");
   for (float far_zoom : {0.2f, 0.05f}) {
     SelectionPickContext zctx = ctx; zctx.zoom = far_zoom;
     MagicWandSelector::computePreview(&map, smart, {0, 10, 7}, {16, 16}, zctx,
         MagicWandMode::Viewport, {0, 10, 0, 10}, false, &registry, &cd, false, cache);
-    checkUnified("Far zoom single doodad preview must keep sprite silhouette");
+    checkUnified("Far zoom single doodad preview must keep GPU silhouette mask");
+    require(cache.preview.unified_mask.step ==
+                MagicWandPreviewContour::computeMaskStep(far_zoom),
+            "Far zoom single doodad mask step must match computeMaskStep");
     MagicWandSelector::computePreview(&map, smart, {2, 2, 7}, {16, 16}, zctx,
         MagicWandMode::Viewport, vp, false, &registry, &cd, false, cache);
-    checkUnified("Far zoom wide GroundBrush preview must keep unified silhouette");
+    checkUnified("Far zoom wide GroundBrush preview must keep unified GPU mask");
   }
   MagicWandSelector::computePreview(&map, smart, {0, 10, 7}, {16, 16}, ctx,
       MagicWandMode::Viewport, vp, false, &registry, &cd, false, cache);
-  require(cache.preview.use_sprite_silhouettes && cache.preview.silhouettes.size() == 2u,
-          "Scattered doodads > 1600px must fall back to per-entity silhouettes");
+  checkUnified("Scattered doodads > 1600px must build unified GPU mask");
+  require(cache.preview.unified_mask.max_local_px.x -
+                  cache.preview.unified_mask.min_local_px.x >
+              1900.0f,
+          "Scattered doodads unified GPU mask must span both distant shrubs");
   int placed = 2;
   for (int y = 12; y < 32 && placed < 514; ++y)
     for (int x = 0; x < 30 && placed < 514; ++x, ++placed)
@@ -432,7 +485,7 @@ void testLodScatteredAndLargeCaps() {
       MagicWandMode::Viewport, vp, false, &registry, &cd, false, cache);
   require(cache.preview.entries.size() > MagicWandPreviewContour::kMaxPerEntitySilhouettes,
           "Expected > 512 scattered entries");
-  checkUnified("More than 512 scattered entries must build unified silhouette");
+  checkUnified("More than 512 scattered entries must build unified GPU mask");
 }
 
 void testWallDecorationBrushTargetResolution() {
@@ -474,7 +527,7 @@ void testWallDecorationBrushTargetResolution() {
 int main() {
   try {
     testHangableWallCandleOffsetAndSilhouettes();
-    testAdjacentBushesOccludedSilhouettesAndHatchToggle();
+    testAdjacentBushesOccludedSilhouettesAndStepInvalidation();
     testMountainGroundBrushUnifiedSilhouetteAndOcclusion();
     testLodScatteredAndLargeCaps();
     testWallDecorationBrushTargetResolution();

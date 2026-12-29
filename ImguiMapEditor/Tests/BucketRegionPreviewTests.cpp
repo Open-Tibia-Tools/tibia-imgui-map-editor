@@ -128,55 +128,15 @@ void testOverlaySpriteCacheAndHeadlessRender() {
   ImGui::NewFrame();
   ImGui::Begin("bpv_test");
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  const int v0 = dl->VtxBuffer.Size;
-  selOverlay.renderBucketPreview(dl, cam, pv, IM_COL32(74, 232, 216, 245),
-                                 IM_COL32(74, 232, 216, 64),
-                                 IM_COL32(74, 232, 216, 32), true);
-  check(dl->VtxBuffer.Size > v0, "renderBucketPreview must emit vertices");
-  bool sawWash = false;
-  bool sawHatch = false;
-  bool sawOutline = false;
-  for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
-    const uint32_t a = (dl->VtxBuffer[i].col >> IM_COL32_A_SHIFT) & 0xFFu;
-    if (a == 32u) {
-      sawWash = true;
-    } else if (a == 64u) {
-      sawHatch = true;
-    } else if (a == 245u) {
-      sawOutline = true;
-    }
-  }
-  check(sawWash && sawHatch && sawOutline,
-        "renderBucketPreview must emit wash, hatch, and outline layers");
-  const int vNone = dl->VtxBuffer.Size;
-  selOverlay.renderBucketPreview(dl, cam, pv, IM_COL32(74, 232, 216, 245), 0u,
-                                 0u, false);
-  check(dl->VtxBuffer.Size == vNone,
-        "renderBucketPreview must emit nothing when all layers are OFF");
 
-  AppLogic::BucketPreviewData silPv;
-  silPv.valid = true;
-  silPv.use_sprite_silhouettes = true;
-  silPv.revision = 2u;
-  silPv.origin = {4, 4, 7};
-  silPv.unified_mask.origin = {4, 4, 7};
-  silPv.unified_mask.width = 4;
-  silPv.unified_mask.height = 4;
-  silPv.unified_mask.step = 8;
-  silPv.unified_mask.packed_r8.assign(16,
-                                      AppLogic::UnifiedMaskData::kBitVisible);
-  const int vSil0 = dl->VtxBuffer.Size;
-  selOverlay.renderBucketPreview(dl, cam, silPv, IM_COL32(74, 232, 216, 245),
-                                 0u, IM_COL32(74, 232, 216, 48), false);
-  bool sawSilWash = false;
-  for (int i = vSil0; i < dl->VtxBuffer.Size; ++i) {
-    if (((dl->VtxBuffer[i].col >> IM_COL32_A_SHIFT) & 0xFFu) == 48u) {
-      sawSilWash = true;
-    }
-  }
-  check(sawSilWash, "CPU silhouette fallback must render wash_color spans");
+  // Production HighlightSettings overload drives Classic, Modern, and EraseFill.
+  Core::HighlightSettings classicSettings;
+  classicSettings.mode = Core::HighlightMode::Classic;
+  const int vClassic0 = dl->VtxBuffer.Size;
+  selOverlay.renderBucketPreview(dl, cam, pv, &classicSettings);
+  check(dl->VtxBuffer.Size > vClassic0,
+        "HighlightSettings overload must emit Classic bucket preview vertices");
 
-  // HighlightSettings overload drives Classic/Modern & EraseFill cleanly.
   Core::HighlightSettings modernSettings;
   modernSettings.mode = Core::HighlightMode::Modern;
   modernSettings.modern_color = Core::kModernHighlightPresets[1].rgb;

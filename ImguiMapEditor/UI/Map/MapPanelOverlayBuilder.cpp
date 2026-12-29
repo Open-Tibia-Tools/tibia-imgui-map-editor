@@ -46,7 +46,7 @@ SelectionOverlayRequest MapPanelOverlayBuilder::buildSelectionOverlayRequest(
       .drawList = draw_list,
       .camera = ctx.camera,
       .showGrid =
-          ctx.view_settings ? ctx.view_settings->show_grid : ctx.show_grid,
+          ctx.view_settings ? ctx.view_settings->show_grid : true,
       .showAllFloors =
           ctx.view_settings ? ctx.view_settings->show_all_floors : true,
       .floorVisibilityMode =
@@ -120,7 +120,6 @@ WorldOverlayRequest MapPanelOverlayBuilder::buildWorldOverlayRequest(
           ctx.renderer ? ctx.renderer->getOverlaySpriteCache() : nullptr,
       .viewSettings = ctx.view_settings,
       .overlayCollector = &state.overlay_collector,
-      .selectionProvider = ctx.selection_provider,
       .brushRegistry = ctx.brush_controller
                            ? ctx.brush_controller->getBrushRegistry()
                            : nullptr,

@@ -428,7 +428,6 @@ MapInputController::PickCacheBaseKey MapInputController::buildPickCacheBaseKey(
   key.zoom_q = static_cast<int>(std::lround(zoom * 100.0f));
   key.anim_bucket = anim_time_ms / 100;
   key.pixel_perfect = settings_.use_pixel_perfect;
-  key.hatch = pick_ctx.build_hover_hatch;
   key.show_all_floors = vs ? vs->show_all_floors : true;
   key.show_creatures = vs ? vs->show_creatures : true;
   key.show_spawns = vs ? vs->show_spawns : true;
@@ -447,11 +446,8 @@ void MapInputController::updateMagicWandPreview(
     return;
   }
   ensureCorrectStrategy(session);
-  auto pick_ctx = buildPickContext(pos, camera.getZoom(), anim_time_ms, false, session);
-  pick_ctx.build_hover_hatch =
-      !app_settings_ ||
-      app_settings_->highlight.mode == Core::HighlightMode::Modern;
-  pick_ctx.extract_cpu_segments = !gpu_silhouette_enabled_;
+  const auto pick_ctx =
+      buildPickContext(pos, camera.getZoom(), anim_time_ms, false, session);
   const auto mode = (settings_.magic_wand_mode == static_cast<int>(Domain::MagicWandMode::Neighbour))
                         ? Domain::MagicWandMode::Neighbour : Domain::MagicWandMode::Viewport;
   const auto vp_bounds = MagicWandSelector::computeViewportBounds(camera, pos.z);
@@ -470,7 +466,6 @@ void MapInputController::updateMagicWandPreview(
   key.constrain_to_room = settings_.magic_wand_constrain_to_room;
   key.visual_similarity = settings_.magic_wand_visual_similarity;
   key.visual_similarity_threshold = settings_.magic_wand_visual_similarity_threshold;
-  key.extract_cpu = pick_ctx.extract_cpu_segments;
   key.vp_min_x = vp_bounds.min_x;
   key.vp_min_y = vp_bounds.min_y;
   key.vp_max_x = vp_bounds.max_x;

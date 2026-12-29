@@ -61,8 +61,6 @@ struct BucketPreviewRequest {
   bool ignore_room_walls = false;
   bool erase_mode = false;
   uint16_t hovered_item_id = 0;
-  bool build_hatch = true;
-  bool extract_cpu_segments = false;
   uint64_t selection_revision = 0;
   std::span<const Domain::Position> selection_mask;
 };
@@ -94,10 +92,7 @@ struct BucketRegionPreviewCache {
   bool ignore_room_walls = false;
   bool erase_mode = false;
   uint16_t hovered_item_id = 0;
-  bool build_hatch = true;
-  bool extract_cpu_segments = false;
   int mask_step = 1;
-  int zoom_q = 100;
   Domain::Position cursor_pos{};
   Domain::ViewportTileBounds bounds{};
   BucketRegionResult region;

@@ -1,7 +1,6 @@
 #include "Application/Selection/PreviewSilhouetteBuilder.h"
 
 #include "Application/Selection/MagicWandPreviewContour.h"
-#include "Application/Selection/SpriteContourBuilder.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include <algorithm>
@@ -147,14 +146,11 @@ void PreviewSilhouetteCache::clear() noexcept {
   primary_tile_count = 0;
   erase_rect_count = 0;
   mask_step = 1;
-  zoom_q = 100;
   has_viewport_clip_px = false;
   clip_min_x = 0;
   clip_min_y = 0;
   clip_max_x = 0;
   clip_max_y = 0;
-  extract_cpu_segments = false;
-  build_hatch = false;
   anchor_invariant_rigid = false;
   has_occluders = false;
   force_perimeter_lod = false;
@@ -318,8 +314,6 @@ void PreviewSilhouetteBuilder::build(const PreviewSilhouetteRequest &req,
   const bool use_coarse_motion =
       anchor_moved && effective_tiles > kFullResMaxPrimaryTiles;
   const int min_step = use_coarse_motion ? std::max(base_step, 2) : base_step;
-  const int hatch_period_px =
-      SpriteContourBuilder::computeHatchPeriodPx(safe_zoom);
 
   const bool can_rigid_unclipped =
       req.anchor_invariant_rigid && !req.has_occluders &&
@@ -346,9 +340,6 @@ void PreviewSilhouetteBuilder::build(const PreviewSilhouetteRequest &req,
     p_in.max_mask_dim = kMaxPreviewMaskDim;
     p_in.max_mask_pixels = kMaxPreviewMaskPixels;
     p_in.min_step = min_step;
-    p_in.extract_cpu_segments = req.extract_cpu_segments;
-    p_in.build_hatch = req.build_hatch;
-    p_in.hatch_period_px = hatch_period_px;
 
     if (SilhouetteRaster::buildFromTaggedParts(p_in, out.primary, scratch)) {
       built_any = true;
@@ -380,13 +371,6 @@ void PreviewSilhouetteBuilder::build(const PreviewSilhouetteRequest &req,
     a_in.max_mask_dim = kMaxPreviewMaskDim;
     a_in.max_mask_pixels = kMaxPreviewMaskPixels;
     a_in.min_step = min_step;
-    a_in.extract_cpu_segments = req.extract_cpu_segments;
-    a_in.build_hatch =
-        req.build_hatch || (req.extract_cpu_segments && needs_hatch);
-    a_in.hatch_period_px =
-        (alert_kind == PreviewAlertKind::LiveEraseAftermath)
-            ? (hatch_period_px * 2)
-            : hatch_period_px;
 
     if (SilhouetteRaster::buildFromTaggedParts(a_in, out.alert, scratch)) {
       built_any = true;
@@ -408,7 +392,6 @@ PreviewSilhouetteBuilder::updateCached(const PreviewSilhouetteRequest &req,
                                        PreviewSilhouetteCache &cache) {
   const float safe_zoom = (req.zoom > 0.0f) ? req.zoom : 1.0f;
   const int mask_step = MagicWandPreviewContour::computeMaskStep(safe_zoom);
-  const int zoom_q = static_cast<int>(std::lround(safe_zoom * 100.0f));
   const uint64_t spr_gen =
       req.sprite_manager ? req.sprite_manager->getCacheGeneration() : 0u;
   const Rendering::SpriteAlphaMaskCache *alpha_cache = resolveAlphaCache(req);
@@ -416,9 +399,6 @@ PreviewSilhouetteBuilder::updateCached(const PreviewSilhouetteRequest &req,
 
   const bool anchor_moved =
       cache.has_last_anchor && (req.origin != cache.last_anchor);
-  const bool cpu_hatch_zoom_sensitive =
-      req.extract_cpu_segments &&
-      (req.build_hatch || cache.result.alert_needs_hatch);
 
   const bool base_env_match =
       cache.has_key && cache.view_floor == req.view_floor &&
@@ -431,9 +411,6 @@ PreviewSilhouetteBuilder::updateCached(const PreviewSilhouetteRequest &req,
       cache.primary_tile_count == req.primary_tile_count &&
       cache.erase_rect_count == req.erase_footprint_rects.size() &&
       cache.mask_step == mask_step &&
-      (!cpu_hatch_zoom_sensitive || cache.zoom_q == zoom_q) &&
-      cache.extract_cpu_segments == req.extract_cpu_segments &&
-      cache.build_hatch == req.build_hatch &&
       cache.anchor_invariant_rigid == req.anchor_invariant_rigid &&
       cache.has_occluders == req.has_occluders &&
       cache.force_perimeter_lod == req.force_perimeter_lod;
@@ -500,14 +477,11 @@ PreviewSilhouetteBuilder::updateCached(const PreviewSilhouetteRequest &req,
   cache.primary_tile_count = req.primary_tile_count;
   cache.erase_rect_count = req.erase_footprint_rects.size();
   cache.mask_step = mask_step;
-  cache.zoom_q = zoom_q;
   cache.has_viewport_clip_px = req.has_viewport_clip_px;
   cache.clip_min_x = req.clip_min_x;
   cache.clip_min_y = req.clip_min_y;
   cache.clip_max_x = req.clip_max_x;
   cache.clip_max_y = req.clip_max_y;
-  cache.extract_cpu_segments = req.extract_cpu_segments;
-  cache.build_hatch = req.build_hatch;
   cache.anchor_invariant_rigid = req.anchor_invariant_rigid;
   cache.has_occluders = req.has_occluders;
   cache.force_perimeter_lod = req.force_perimeter_lod;

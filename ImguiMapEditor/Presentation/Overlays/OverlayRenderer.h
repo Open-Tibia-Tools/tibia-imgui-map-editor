@@ -1,75 +1,41 @@
 #pragma once
 #include "Domain/ChunkedMap.h"
-#include "IOverlayRenderer.h"
-#include "Rendering/Overlays/OverlayCollector.h"
-#include "Rendering/Overlays/OverlaySpriteCache.h"
-#include "Services/ClientDataService.h"
-#include "Rendering/Sprites/SpriteManager.h"
-#include "Services/ViewSettings.h"
-#include "SpawnLabelOverlay.h"
+#include "Domain/ICoordinateTransformer.h"
+#include "Presentation/Overlays/SpawnLabelOverlay.h"
 #include "Presentation/Overlays/TooltipOverlay.h"
-
-// ItemPreviewRenderer.h removed - now using unified PreviewRenderer
-#include "Core/Config.h"
-#include <glm/glm.hpp>
+#include "Rendering/Overlays/OverlayCollector.h"
+#include "Services/ViewSettings.h"
 #include <imgui.h>
-#include <memory>
 
 namespace MapEditor {
-namespace Domain {
-}
 namespace Rendering {
 
-class ISelectionDataProvider;
-
 /**
- * Coordinator for all map overlay rendering.
- * Delegates to specialized sub-renderers for each overlay type.
- * Implements IOverlayRenderer interface.
- *
- * Single responsibility: coordinate overlay rendering.
+ * Coordinator for collected map overlay rendering (spawn radius borders and
+ * tile attribute speech bubbles).
  */
-class OverlayRenderer : public IOverlayRenderer {
+class OverlayRenderer {
 public:
-  OverlayRenderer();
-  ~OverlayRenderer() override = default;
+  OverlayRenderer() = default;
+  ~OverlayRenderer() = default;
 
   /**
-   * Render all enabled overlays.
+   * Render all enabled collected overlays.
    */
-  void render(Domain::ChunkedMap *map, Services::ClientDataService *client_data,
-              Services::SpriteManager *sprite_manager,
-              OverlaySpriteCache *overlay_cache,
-              const Services::ViewSettings &settings,
-              const glm::vec2 &viewport_pos, const glm::vec2 &viewport_size,
-              const glm::vec2 &camera_pos, float zoom, int current_floor,
-              const OverlayCollector *collector = nullptr) override;
+  void render(ImDrawList *draw_list,
+              const Domain::ICoordinateTransformer &camera,
+              Domain::ChunkedMap *map, const Services::ViewSettings &settings,
+              const OverlayCollector *collector = nullptr);
 
   /**
    * Set LOD mode to enable/disable simplified rendering.
    * Propagates to sub-renderers.
    */
-  void setLODMode(bool enabled);
-
-  void setSelectionProvider(const ISelectionDataProvider *provider);
-  void setClassicSelectionShade(bool enabled) noexcept;
-
-  // NOTE: renderDraggedItems, renderPastePreview and renderBrushPreview removed
-  // Now handled by unified PreviewService/PreviewRenderer
+  void setLODMode(bool enabled) noexcept;
 
 private:
-  // Sub-renderers
   SpawnLabelOverlay spawn_renderer_;
   Presentation::TooltipOverlay tooltip_renderer_;
-  // ItemPreviewRenderer removed - now using unified PreviewRenderer
-
-  // Cached state for coordinate transforms
-  glm::vec2 viewport_pos_;
-  glm::vec2 viewport_size_;
-  glm::vec2 camera_pos_;
-  float zoom_;
-
-  static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;
 };
 
 } // namespace Rendering

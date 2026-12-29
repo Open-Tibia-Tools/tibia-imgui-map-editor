@@ -302,9 +302,8 @@ void testMultiFloorMagicWandAndOcclusion() {
   // 6) Multi-floor occlusion: unselected roof at (22,22,5) hides lower wall (20,20,7).
   map.getOrCreateTile({22, 22, 5})->setGround(
       makeTyped(900, cd.getItemTypeByServerId(900)));
-  ctx.build_hover_hatch = true;
   cache.clear();
-  // Select floor 7 wall at (20,20,7) via Viewport while viewing floor 5 (roof covers it).
+  // Select floor 7 wall at (20,20,7) via Neighbour while viewing floor 7.
   PixelPerfectSelectionStrategy pp(&cd);
   MagicWandSelector::computePreview(&map, pp, {20, 20, 7}, {16, 16},
                                     [&]() {
@@ -315,26 +314,37 @@ void testMultiFloorMagicWandAndOcclusion() {
                                     MagicWandMode::Neighbour, vp, false,
                                     &registry, &cd, false, cache);
   require(cache.preview.use_sprite_silhouettes &&
-              !cache.preview.silhouettes.empty(),
-          "Lower wall preview from floor 7 must build silhouette");
+              cache.preview.unified_mask.isValid(),
+          "Lower wall preview from floor 7 must build GPU UnifiedMaskData");
 
   // Now preview from floor 5 with seed on (10,10,5): check floor 7 wall at (20,20,7)
-  // is occluded by roof at (22,22,5) (zero hatch inside the roof footprint [384..416)).
+  // is occluded by roof at (22,22,5) in UnifiedMaskData::packed_r8 ([384..416)).
   cache.clear();
   MagicWandSelector::computePreview(&map, smart, {10, 10, 5}, {16, 16}, ctx,
                                     MagicWandMode::Viewport, vp, false,
                                     &registry, &cd, false, cache);
   require(cache.preview.use_sprite_silhouettes &&
-              cache.preview.silhouettes.size() == 1u,
-          "Multi-floor Viewport preview must build unified silhouette");
-  const auto &sil = cache.preview.silhouettes[0];
-  for (const auto &h : sil.hatch_segments) {
-    const float mx = (h.x0 + h.x1) * 0.5f;
-    const float my = (h.y0 + h.y1) * 0.5f;
-    // sil.pos is (10,10,5); (22,22,5) is at local offset (+12*32, +12*32) = [384..416).
-    require(!(mx > 385.0f && mx < 415.0f && my > 385.0f && my < 415.0f),
-            "Unselected floor-5 roof must occlude lower selected floor-7 wall");
+              cache.preview.unified_mask.isValid(),
+          "Multi-floor Viewport preview must build unified GPU mask");
+  const auto &m = cache.preview.unified_mask;
+  using Services::Selection::UnifiedMaskData;
+  require(m.origin == Position(10, 10, 5) && m.step == 1,
+          "Multi-floor mask must anchor at (10,10,5) with step 1");
+  require((m.at(16 - m.min_x, 16 - m.min_y) & UnifiedMaskData::kBitVisible) != 0u,
+          "Unoccluded floor-5 wall at (10,10,5) must be kBitVisible");
+  size_t occluded_under_roof = 0;
+  for (int wy = 384; wy < 416; ++wy) {
+    for (int wx = 384; wx < 416; ++wx) {
+      const uint8_t b = m.at(wx - m.min_x, wy - m.min_y);
+      require((b & UnifiedMaskData::kBitVisible) == 0u,
+              "Unselected floor-5 roof must occlude lower selected floor-7 wall");
+      if ((b & UnifiedMaskData::kBitOccluded) != 0u) {
+        ++occluded_under_roof;
+      }
+    }
   }
+  require(occluded_under_roof == 1024u,
+          "Floor-7 wall beneath floor-5 roof must mark all 1024 texels kBitOccluded");
 }
 
 void testFarZoomHatchAndStepScaling() {

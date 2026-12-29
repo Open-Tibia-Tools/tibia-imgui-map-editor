@@ -22,7 +22,6 @@ struct ViewSettings;
 
 namespace AppLogic {
 
-using Services::Selection::ContourSegment;
 using Services::Selection::HoverTargetInfo;
 
 /**
@@ -38,8 +37,6 @@ struct SelectionPickContext {
   int64_t anim_creature_ms = 0;
   bool allow_lazy_decode = true;
   bool build_hover_contour = false;
-  bool build_hover_hatch = false;
-  bool extract_cpu_segments = true;
   int search_range_override = 0;
   uint64_t map_mutation_epoch = 0;
   std::optional<Domain::FluidMapping> fluid_mapping;

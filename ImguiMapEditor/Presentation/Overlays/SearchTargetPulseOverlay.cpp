@@ -7,7 +7,6 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/ViewSettings.h"
-#include "Utils/HighlightPalette.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -110,13 +109,6 @@ void drawFallbackTileBorder(ImDrawList *draw_list,
 
 } // namespace
 
-float SearchTargetPulseOverlay::computePulseIntensity(
-    float elapsed_sec) noexcept {
-  return MapEditor::Utils::computeHighlightPulseIntensity(
-      Core::HighlightMode::Classic, Core::HighlightContext::SearchTarget, true,
-      elapsed_sec);
-}
-
 void SearchTargetPulseOverlay::setSilhouettePipeline(
     Rendering::SilhouetteOverlayRenderer *pipeline,
     SilhouetteSubmissionQueue *queue) noexcept {
@@ -191,8 +183,6 @@ void SearchTargetPulseOverlay::render(
       .anim_item_ms = anim_ticks ? anim_ticks->global_ms : 0,
       .anim_creature_ms = anim_ticks ? anim_ticks->creature_ms : 0,
       .map_mutation_epoch = map_mutation_epoch,
-      .extract_cpu_segments = false,
-      .build_hatch = false,
   };
 
   const auto &sil =

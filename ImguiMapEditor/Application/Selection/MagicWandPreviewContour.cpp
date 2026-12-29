@@ -1,5 +1,4 @@
 #include "MagicWandPreviewContour.h"
-#include "Application/Selection/HoverContourOcclusion.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/MagicWandTargetResolver.h"
 #include "Application/Selection/MagicWandUnifiedMask.h"
@@ -10,7 +9,6 @@
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cmath>
-#include <utility>
 
 namespace MapEditor::AppLogic {
 
@@ -33,7 +31,6 @@ void MagicWandPreviewContour::build(
     MagicWandPreview &preview, const Services::ClientDataService *client_data,
     const SelectionPickContext &pick_ctx,
     const Brushes::BrushRegistry *registry) {
-  preview.silhouettes.clear();
   preview.unified_mask = {};
   preview.use_sprite_silhouettes = false;
   if (!shouldUseSilhouettes(target, preview.entries.size(), pick_ctx)) {
@@ -55,7 +52,6 @@ void MagicWandPreviewContour::build(
   SelectionPickContext contour_ctx = pick_ctx;
   contour_ctx.allow_lazy_decode = false;
   contour_ctx.build_hover_contour = true;
-  contour_ctx.build_hover_hatch = pick_ctx.build_hover_hatch;
 
   const bool is_ground =
       (target.kind == MagicWandTargetKind::GroundBrush) ||
@@ -68,38 +64,10 @@ void MagicWandPreviewContour::build(
           : TilePartCollector::computeSearchRange(client_data,
                                                   pick_ctx.sprite_manager, 8);
 
-  // Path A: unified multi-floor forward-painter mask with adaptive downsampling.
-  if (MagicWandUnifiedMask::build(map, preview, client_data, contour_ctx,
-                                  active_floor, front_z, back_z, is_ground,
-                                  search_range, registry)) {
-    return;
-  }
-
-  // Path B: per-entity silhouettes for scattered non-ground selections.
-  if (is_ground || preview.entries.size() > kMaxPerEntitySilhouettes) {
-    return;
-  }
-
-  preview.silhouettes.reserve(preview.entries.size());
-
-  for (const auto &entry : preview.entries) {
-    const int16_t ez = entry.getPosition().z;
-    if (ez < front_z || ez > back_z) {
-      continue;
-    }
-    HoverTargetInfo hit{
-        entry,
-        {0.0f, 0.0f},
-        {Config::Rendering::TILE_SIZE, Config::Rendering::TILE_SIZE}};
-    HoverContourOcclusion::buildOccludedContour(
-        map, hit, client_data, pick_ctx.sprite_manager, nullptr, contour_ctx,
-        active_floor, front_z, search_range);
-    preview.silhouettes.push_back(MagicWandEntitySilhouette{
-        entry.getPosition(), hit.rect_min_local_px, hit.rect_max_local_px,
-        std::move(hit.contour_segments), std::move(hit.hatch_segments)});
-  }
-
-  preview.use_sprite_silhouettes = !preview.silhouettes.empty();
+  // Unified multi-floor forward-painter GPU mask with adaptive downsampling.
+  (void)MagicWandUnifiedMask::build(map, preview, client_data, contour_ctx,
+                                    active_floor, front_z, back_z, is_ground,
+                                    search_range, registry);
 }
 
 } // namespace MapEditor::AppLogic

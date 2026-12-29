@@ -551,23 +551,24 @@ void testSearchTargetSilhouetteBuilder() {
   ChunkedMap map;
   map.createNew(64, 64, 1098);
 
+  SearchTargetSilhouetteCache target_cache;
   const auto buildTarget = [&](const Position &pos, uint64_t eid, uint32_t iid,
-                               bool is_creature, uint64_t epoch,
-                               bool cpu_segs = false) {
-    return SearchTargetSilhouetteBuilder::build({
-        .map = &map,
-        .client_data = &cd,
-        .sprite_manager = &sm,
-        .view_settings = &vs,
-        .target = {.position = pos,
-                   .entity_instance_id = eid,
-                   .item_id = iid,
-                   .is_creature = is_creature,
-                   .epoch = epoch},
-        .active_floor = 7,
-        .zoom = 1.0f,
-        .extract_cpu_segments = cpu_segs,
-    });
+                               bool is_creature, uint64_t epoch) {
+    return SearchTargetSilhouetteBuilder::updateCached(
+        {
+            .map = &map,
+            .client_data = &cd,
+            .sprite_manager = &sm,
+            .view_settings = &vs,
+            .target = {.position = pos,
+                       .entity_instance_id = eid,
+                       .item_id = iid,
+                       .is_creature = is_creature,
+                       .epoch = epoch},
+            .active_floor = 7,
+            .zoom = 1.0f,
+        },
+        target_cache);
   };
   using Res = SearchTargetSilhouetteResult::Resolution;
 
@@ -628,13 +629,23 @@ void testSearchTargetSilhouetteBuilder() {
   require(sm.ensureAlphaMaskLoaded(kSprSolidCover),
           "preload cover mask so Pass 1 sees foreground occlusion");
   {
-    const auto res =
-        buildTarget(p_buried, buried_coin->getInstanceId(), kSilCoin, false, 4, true);
+    const auto &res =
+        buildTarget(p_buried, buried_coin->getInstanceId(), kSilCoin, false, 4);
+    size_t xray_vis = 0;
+    size_t xray_occ = 0;
+    for (const uint8_t b : res.mask.packed_r8) {
+      if ((b & MapEditor::AppLogic::UnifiedMaskData::kBitVisible) != 0u) {
+        ++xray_vis;
+      }
+      if ((b & MapEditor::AppLogic::UnifiedMaskData::kBitOccluded) != 0u) {
+        ++xray_occ;
+      }
+    }
     require(res.resolution == Res::ItemOrCreatureOutline &&
                 res.is_xray_fallback && res.visible_pixel_count == 0u &&
                 res.unoccluded_pixel_count == 64u && res.mask.isValid() &&
-                !res.contour_segments.empty() && !res.hatch_segments.empty(),
-            "buried item must fall back to unoccluded X-ray silhouette with hatch");
+                xray_vis == 64u && xray_occ == 0u,
+            "buried item must fall back to unoccluded 64px X-ray GPU mask");
   }
 
   // 5. FallbackTileOutline (synthetic/spawn/invisible live) vs Resolution::None (stale ID)

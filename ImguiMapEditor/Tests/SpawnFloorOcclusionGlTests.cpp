@@ -20,6 +20,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
 #include "UI/Core/Typography.h"
+#include "UI/Map/MapViewCamera.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -384,13 +385,17 @@ void testUndergroundFloor14SolidOcclusion(SpawnTestRig &rig) {
   dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
   dl.PushClipRectFullScreen();
   Rendering::SpawnLabelOverlay label_overlay;
-  label_overlay.renderFromCollector(
-      &dl, &state.overlay_collector, &map, rig.view_settings,
-      rig.view_settings.show_spawns, glm::vec2(kCam, kCam),
+  UI::MapViewCamera label_cam;
+  label_cam.setCameraPosition(kCam, kCam);
+  label_cam.setViewport(
       glm::vec2(0.0f, 0.0f),
       glm::vec2(static_cast<float>(kViewportSize),
-                static_cast<float>(kViewportSize)),
-      14, 1.0f);
+                static_cast<float>(kViewportSize)));
+  label_cam.setZoom(1.0f);
+  label_cam.setCurrentFloor(14);
+  label_overlay.renderFromCollector(&dl, label_cam, &state.overlay_collector,
+                                    rig.view_settings,
+                                    rig.view_settings.show_spawns);
   require(dl.VtxBuffer.Size == 0,
           "SpawnLabelOverlay must emit zero vertices on Floor 14");
 
@@ -490,13 +495,17 @@ void testFloor15FullSpawnAndToggles(SpawnTestRig &rig) {
   dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
   dl.PushClipRectFullScreen();
   Rendering::SpawnLabelOverlay label_overlay;
-  label_overlay.renderFromCollector(
-      &dl, &state.overlay_collector, &map, rig.view_settings,
-      rig.view_settings.show_spawns, glm::vec2(kCam, kCam),
+  UI::MapViewCamera label_cam;
+  label_cam.setCameraPosition(kCam, kCam);
+  label_cam.setViewport(
       glm::vec2(0.0f, 0.0f),
       glm::vec2(static_cast<float>(kViewportSize),
-                static_cast<float>(kViewportSize)),
-      15, 1.0f);
+                static_cast<float>(kViewportSize)));
+  label_cam.setZoom(1.0f);
+  label_cam.setCurrentFloor(15);
+  label_overlay.renderFromCollector(&dl, label_cam, &state.overlay_collector,
+                                    rig.view_settings,
+                                    rig.view_settings.show_spawns);
   bool has_border = false;
   bool has_count = false;
   for (int i = 0; i < dl.VtxBuffer.Size; ++i) {

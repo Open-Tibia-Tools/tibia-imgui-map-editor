@@ -223,13 +223,8 @@ isTargetEntityAnimated(const Domain::Tile &tile,
 }
 
 void transferSilhouetteToResult(UnifiedSilhouetteResult &src,
-                                bool extract_cpu_segments,
                                 SearchTargetSilhouetteResult &out) noexcept {
   out.mask = std::move(src.mask);
-  if (extract_cpu_segments) {
-    out.contour_segments = std::move(src.contour_segments);
-    out.hatch_segments = std::move(src.hatch_segments);
-  }
 }
 
 } // namespace
@@ -257,9 +252,6 @@ void SearchTargetSilhouetteCache::clear() noexcept {
   anim_item_bucket = 0;
   anim_creature_bucket = 0;
   mask_step = 1;
-  zoom_q = 100;
-  extract_cpu_segments = false;
-  build_hatch = false;
   scratch_pass1.resetForBuild();
   scratch_pass2.resetForBuild();
   result.reset();
@@ -371,8 +363,6 @@ void SearchTargetSilhouetteBuilder::build(
   pick_ctx.anim_creature_ms = req.anim_creature_ms;
   pick_ctx.allow_lazy_decode = false;
   pick_ctx.map_mutation_epoch = req.map_mutation_epoch;
-  pick_ctx.extract_cpu_segments = req.extract_cpu_segments;
-  pick_ctx.build_hover_hatch = req.build_hatch;
   if (req.map) {
     pick_ctx.fluid_mapping = req.map->getFormatProfile().fluid_mapping;
   }
@@ -405,8 +395,6 @@ void SearchTargetSilhouetteBuilder::build(
   in.search_range = TilePartCollector::computeSearchRange(
       req.client_data, req.sprite_manager, 8, range_cache);
   in.disallow_downsample = false;
-  in.extract_cpu_segments = req.extract_cpu_segments;
-  in.build_hatch = req.build_hatch;
   in.seed_tiles = std::span<const Domain::Position>(&seed_tile, 1u);
   in.classify_fn = &classifyOccludedTarget;
   in.user_data = &classify_data;
@@ -431,7 +419,7 @@ void SearchTargetSilhouetteBuilder::build(
     out.had_missing_masks = pass1.had_missing_masks;
     out.visible_pixel_count = pass1_visible;
     out.unoccluded_pixel_count = pass1_total;
-    transferSilhouetteToResult(pass1, req.extract_cpu_segments, out);
+    transferSilhouetteToResult(pass1, out);
     return;
   }
 
@@ -439,7 +427,6 @@ void SearchTargetSilhouetteBuilder::build(
   in.front_z = pos.z;
   in.back_z = pos.z;
   in.search_range = 4;
-  in.build_hatch = req.build_hatch || req.extract_cpu_segments;
   in.classify_fn = &classifyUnoccludedTarget;
 
   const bool pass2_ok = UnifiedSilhouetteMask::build(in, pass2);
@@ -459,14 +446,7 @@ void SearchTargetSilhouetteBuilder::build(
   out.had_missing_masks = pass1.had_missing_masks || pass2.had_missing_masks;
   out.visible_pixel_count = pass1_ok ? pass1_visible : 0u;
   out.unoccluded_pixel_count = pass2_visible;
-  transferSilhouetteToResult(pass2, req.extract_cpu_segments, out);
-}
-
-SearchTargetSilhouetteResult
-SearchTargetSilhouetteBuilder::build(const SearchTargetSilhouetteRequest &req) {
-  SearchTargetSilhouetteResult result;
-  build(req, result);
-  return result;
+  transferSilhouetteToResult(pass2, out);
 }
 
 const SearchTargetSilhouetteResult &
@@ -497,13 +477,9 @@ SearchTargetSilhouetteBuilder::updateCached(
   const size_t pre_mask_count =
       req.sprite_manager ? req.sprite_manager->getAlphaMaskCache().size() : 0u;
   const int mask_step = MagicWandPreviewContour::computeMaskStep(safe_zoom);
-  const int zoom_q = static_cast<int>(std::lround(safe_zoom * 100.0f));
   const int64_t anim_item_bucket = req.anim_item_ms / 50;
   const int64_t anim_creature_bucket = req.anim_creature_ms / 50;
 
-  const bool cpu_hatch_zoom_sensitive =
-      req.extract_cpu_segments &&
-      (req.build_hatch || cache.result.is_xray_fallback);
   const bool cache_hit =
       cache.has_key && cache.map == req.map &&
       cache.client_data == req.client_data &&
@@ -527,9 +503,7 @@ SearchTargetSilhouetteBuilder::updateCached(
       cache.animate_creatures == animate_creatures &&
       cache.item_anim_zoom_active == item_anim_zoom &&
       cache.creature_anim_zoom_active == creature_anim_zoom &&
-      cache.extract_cpu_segments == req.extract_cpu_segments &&
-      cache.build_hatch == req.build_hatch && cache.mask_step == mask_step &&
-      (!cpu_hatch_zoom_sensitive || cache.zoom_q == zoom_q) &&
+      cache.mask_step == mask_step &&
       (!cache.target_is_animated ||
        (cache.anim_item_bucket == anim_item_bucket &&
         cache.anim_creature_bucket == anim_creature_bucket));
@@ -578,9 +552,6 @@ SearchTargetSilhouetteBuilder::updateCached(
   cache.anim_item_bucket = anim_item_bucket;
   cache.anim_creature_bucket = anim_creature_bucket;
   cache.mask_step = mask_step;
-  cache.zoom_q = zoom_q;
-  cache.extract_cpu_segments = req.extract_cpu_segments;
-  cache.build_hatch = req.build_hatch;
   return cache.result;
 }
 

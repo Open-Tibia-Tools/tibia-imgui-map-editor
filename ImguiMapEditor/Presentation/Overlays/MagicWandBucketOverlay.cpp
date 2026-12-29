@@ -20,50 +20,6 @@ namespace {
          static_cast<uint64_t>(static_cast<uint32_t>(y) & 0xFFFFFFu);
 }
 
-void renderSilhouettePreview(
-    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const Services::Selection::MagicWandPreview &preview, float zoom,
-    const glm::vec2 &vp_pos, const glm::vec2 &vp_size,
-    const SilhouetteOverlayStyle &style, bool snap_round) {
-  const float vp_max_x = vp_pos.x + vp_size.x;
-  const float vp_max_y = vp_pos.y + vp_size.y;
-  auto isVisible = [&](const Services::Selection::MagicWandEntitySilhouette &sil,
-                       const glm::vec2 &origin) noexcept {
-    const float sx0 = origin.x + sil.min_local_px.x * zoom;
-    const float sy0 = origin.y + sil.min_local_px.y * zoom;
-    const float sx1 = origin.x + sil.max_local_px.x * zoom;
-    const float sy1 = origin.y + sil.max_local_px.y * zoom;
-    return sx1 >= vp_pos.x && sx0 <= vp_max_x && sy1 >= vp_pos.y &&
-           sy0 <= vp_max_y;
-  };
-  if (style.hatch_color != 0u) {
-    for (const auto &sil : preview.silhouettes) {
-      if (sil.hatch_segments.empty()) continue;
-      const glm::vec2 origin = camera.tileToScreen(sil.pos);
-      if (!isVisible(sil, origin)) continue;
-      drawCpuSilhouetteSegments(draw_list, origin, zoom, sil.hatch_segments,
-                                style.hatch_color, style.hatch_width_px, false,
-                                vp_pos, vp_size);
-    }
-  }
-  for (const auto &sil : preview.silhouettes) {
-    if (sil.contour_segments.empty()) continue;
-    const glm::vec2 origin = camera.tileToScreen(sil.pos);
-    if (!isVisible(sil, origin)) continue;
-    drawCpuSilhouetteSegments(draw_list, origin, zoom, sil.contour_segments,
-                              style.halo_color, style.halo_width_px, snap_round,
-                              vp_pos, vp_size);
-  }
-  for (const auto &sil : preview.silhouettes) {
-    if (sil.contour_segments.empty()) continue;
-    const glm::vec2 origin = camera.tileToScreen(sil.pos);
-    if (!isVisible(sil, origin)) continue;
-    drawCpuSilhouetteSegments(draw_list, origin, zoom, sil.contour_segments,
-                              style.outline_color, style.core_width_px,
-                              snap_round, vp_pos, vp_size);
-  }
-}
-
 [[nodiscard]] Core::HighlightContext
 bucketContextForKind(Services::Map::Fill::BucketVisualKind kind) noexcept {
   switch (kind) {
@@ -233,17 +189,10 @@ void MagicWandBucketOverlay::renderMagicWandPreview(
       highlight_settings, Core::HighlightContext::MagicWandPreview, zoom);
   const auto style = makeSilhouetteOverlayStyle(vis);
   const bool snap_round = (zoom >= 0.75f);
-  const glm::vec2 vp_pos = camera.getViewportPos();
-  const glm::vec2 vp_size = camera.getViewportSize();
 
-  if (preview.use_sprite_silhouettes) {
-    if (preview.unified_mask.isValid() && isGpuSilhouetteAvailable()) {
-      (void)emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
-                               style);
-    } else {
-      renderSilhouettePreview(draw_list, camera, preview, zoom, vp_pos, vp_size,
-                              style, snap_round);
-    }
+  if (preview.use_sprite_silhouettes && preview.unified_mask.isValid()) {
+    (void)emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
+                             style);
   } else {
     SilhouetteOverlayStyle fallback_style = style;
     if (style.hatch_color != 0u && style.hatch_period_world_px * zoom >= 2.0f) {
@@ -288,124 +237,20 @@ void MagicWandBucketOverlay::renderBucketPreview(
 
   const auto vis = resolveHighlightVisuals(
       highlight_settings, bucketContextForKind(preview.visual_kind), zoom);
-  renderBucketPreview(draw_list, camera, preview,
-                      makeSilhouetteOverlayStyle(vis), vis.outline_color != 0u);
-}
-
-void MagicWandBucketOverlay::renderBucketPreview(
-    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const Services::Selection::BucketPreviewData &preview, ImU32 outline_color,
-    ImU32 hatch_color, ImU32 wash_color, bool draw_outline) {
-  const SilhouetteOverlayStyle style{
-      .outline_color = outline_color,
-      .halo_color = 0u,
-      .hatch_color = hatch_color,
-      .wash_color = wash_color,
-      .halo_width_px = 0.0f,
-      .core_width_px = 0.0f,
-      .hatch_width_px = 0.0f,
-      .hatch_period_world_px = 0.0f,
-      .max_search_radius = 4,
-  };
-  renderBucketPreview(draw_list, camera, preview, style, draw_outline);
-}
-
-void MagicWandBucketOverlay::renderBucketPreview(
-    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const Services::Selection::BucketPreviewData &preview,
-    const SilhouetteOverlayStyle &style, bool draw_outline) {
-  if (!draw_list || !preview.valid) return;
-  const float zoom = camera.getZoom();
-  if (Config::Rendering::TILE_SIZE * zoom <= 0.0f) return;
-
-  SilhouetteOverlayStyle eff = style;
-  if (!draw_outline) {
-    eff.outline_color = 0u;
-  }
+  const SilhouetteOverlayStyle eff = makeSilhouetteOverlayStyle(vis);
   if (eff.outline_color == 0u && eff.hatch_color == 0u &&
       eff.wash_color == 0u) {
     return;
   }
 
-  if (!(eff.halo_width_px > 0.0f)) {
-    eff.halo_width_px = std::clamp(1.2f + zoom * 1.8f, 1.8f, 4.5f);
-  }
-  if (!(eff.core_width_px > 0.0f)) {
-    eff.core_width_px = std::clamp(0.75f + zoom * 0.85f, 1.0f, 2.5f);
-  }
-  if (!(eff.hatch_width_px > 0.0f)) {
-    eff.hatch_width_px = std::clamp(zoom * 1.0f, 1.0f, 3.0f);
-  }
-  if (eff.outline_color == 0u) {
-    eff.halo_color = 0u;
-  } else if (eff.halo_color == 0u) {
-    const uint8_t core_a =
-        static_cast<uint8_t>((eff.outline_color >> IM_COL32_A_SHIFT) & 0xFFu);
-    eff.halo_color =
-        IM_COL32(0, 0, 0, static_cast<uint8_t>((core_a * 185u) / 255u));
-  }
-  const bool snap_round = (zoom >= 0.75f);
-
   if (preview.use_sprite_silhouettes && preview.unified_mask.isValid()) {
-    if (isGpuSilhouetteAvailable()) {
-      (void)emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
-                               eff);
-      return;
-    }
-    const glm::vec2 vp_pos = camera.getViewportPos();
-    const glm::vec2 vp_size = camera.getViewportSize();
-    const float vp_max_x = vp_pos.x + vp_size.x;
-    const float vp_max_y = vp_pos.y + vp_size.y;
-    const glm::vec2 origin = camera.tileToScreen(preview.origin);
-    if (eff.wash_color != 0u) {
-      const auto &m = preview.unified_mask;
-      const float step_px = static_cast<float>(m.step) * zoom;
-      const float base_x = origin.x + static_cast<float>(m.min_x) * zoom;
-      const float base_y = origin.y + static_cast<float>(m.min_y) * zoom;
-      for (int y = 0; y < m.height; ++y) {
-        const float sy0 = base_y + static_cast<float>(y) * step_px;
-        const float sy1 = sy0 + step_px;
-        if (sy1 <= vp_pos.y || sy0 >= vp_max_y) continue;
-        int run_x = -1;
-        for (int x = 0; x <= m.width; ++x) {
-          const bool vis =
-              (x < m.width) &&
-              ((m.at(x, y) & Services::Selection::UnifiedMaskData::kBitVisible) !=
-               0u);
-          if (vis && run_x < 0) {
-            run_x = x;
-          } else if (!vis && run_x >= 0) {
-            const float sx0 =
-                std::max(vp_pos.x, base_x + static_cast<float>(run_x) * step_px);
-            const float sx1 =
-                std::min(vp_max_x, base_x + static_cast<float>(x) * step_px);
-            if (sx1 > sx0) {
-              draw_list->AddRectFilled(
-                  ImVec2(sx0, std::max(vp_pos.y, sy0)),
-                  ImVec2(sx1, std::min(vp_max_y, sy1)), eff.wash_color);
-            }
-            run_x = -1;
-          }
-        }
-      }
-    }
-    if (eff.hatch_color != 0u && !preview.hatch_segments.empty()) {
-      drawCpuSilhouetteSegments(draw_list, origin, zoom, preview.hatch_segments,
-                                eff.hatch_color, eff.hatch_width_px, false,
-                                vp_pos, vp_size);
-    }
-    if (eff.outline_color != 0u && !preview.contour_segments.empty()) {
-      drawCpuSilhouetteSegments(draw_list, origin, zoom,
-                                preview.contour_segments, eff.halo_color,
-                                eff.halo_width_px, snap_round, vp_pos, vp_size);
-      drawCpuSilhouetteSegments(draw_list, origin, zoom,
-                                preview.contour_segments, eff.outline_color,
-                                eff.core_width_px, snap_round, vp_pos, vp_size);
-    }
+    (void)emitUnifiedMaskGpu(draw_list, camera, preview.unified_mask, zoom,
+                             eff);
     return;
   }
 
   if (!preview.fallback_tiles.empty()) {
+    const bool snap_round = (zoom >= 0.75f);
     drawTileSpanFallback(draw_list, camera, preview.fallback_tiles,
                          preview.revision, preview.origin, zoom, snap_round,
                          eff);

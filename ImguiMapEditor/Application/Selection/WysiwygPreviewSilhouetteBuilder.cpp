@@ -325,10 +325,6 @@ makeEnvKey(const WysiwygPreviewSilhouetteRequest &req, float safe_zoom,
   key.zoom_allows_anim = safe_zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   key.lod_active = Rendering::LODPolicy::isLodActive(safe_zoom);
   key.mask_step = MagicWandPreviewContour::computeMaskStep(safe_zoom);
-  key.zoom_q =
-      req.extract_cpu_segments ? static_cast<int>(std::lround(safe_zoom * 100.0f))
-                               : 0;
-  key.extract_cpu_segments = req.extract_cpu_segments;
   key.anim_item_bucket = has_animated_targets ? (req.anim_item_ms / 100) : 0;
   key.anim_creature_bucket =
       has_animated_targets ? (req.anim_creature_ms / 100) : 0;
@@ -448,8 +444,6 @@ void WysiwygPreviewSilhouetteBuilder::build(
     in.front_z = front_z;
     in.back_z = back_z;
     in.search_range = search_range;
-    in.extract_cpu_segments = req.extract_cpu_segments;
-    in.build_hatch = false;
     in.max_mask_dim_override = kMaxMaskDim;
     in.max_mask_pixels_override = kMaxMaskPixels;
     in.seed_tiles = seeds;
@@ -496,8 +490,7 @@ void WysiwygPreviewSilhouetteBuilder::build(
   if (out.has_primary && out.has_alert &&
       out.alert_kind == PreviewAlertKind::DoomedEntities) {
     suppressGroundDoomedBorderSeam(out.primary, primary_groups, out.alert,
-                                   alert_groups, req.extract_cpu_segments,
-                                   scratch);
+                                   alert_groups);
   }
 
   out.had_missing_masks |= summary.predecode_exceeded_cap;
