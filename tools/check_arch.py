@@ -66,6 +66,16 @@ NARROW_PATH_STRING_RE = re.compile(
     r"(?<!\.)(?:\.|->)\s*(generic_)?string\s*(?:<[^>]*>)?\s*\(\s*\)"
 )
 
+FORBIDDEN_LEGACY_INCLUDE_SUFFIXES = (
+    "glad/glad.h",
+    "GLFW/glfw3.h",
+    "nfd.h",
+    "nfd.hpp",
+    "ImGuiNotify.hpp",
+)
+SDL_GPU_ALLOWED_LAYERS = {"Rendering", "Platform", "Tests"}
+LEGACY_GL_SYMBOL_RE = re.compile(r"\b(GLuint|SDL_WINDOW_OPENGL|SDL_GL_[A-Za-z0-9_]*)\b")
+
 FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
     "IO": {"Services", "Rendering", "UI", "Presentation", "Controllers", "Application"},
@@ -202,10 +212,10 @@ def _check_layer_references(
                 forbidden_includes.append(f"{rel} -> Controllers::{member_name}")
 
 
-def scan_repo(check_codegen: bool) -> dict[str, object]:
+def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, object]:
     forbidden_includes: list[str] = []
     rendering_imgui: list[str] = []
-    glad_order: list[str] = []
+    legacy_gl_symbols: list[str] = []
     large_files: dict[str, int] = {}
     missing_cmake: list[str] = []
     hpp_files: list[str] = []
@@ -237,7 +247,14 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
             if TODO_RE.search(raw_line):
                 untracked_todos.append(f"{rel}:{idx} (use TODO(#issue): or resolve it)")
 
-        code_only = strip_comments_and_strings(raw) if layer != "Tests" else ""
+        stripped_code = strip_comments_and_strings(raw)
+        for match in LEGACY_GL_SYMBOL_RE.finditer(stripped_code):
+            line_no = stripped_code.count("\n", 0, match.start()) + 1
+            legacy_gl_symbols.append(
+                f"{rel}:{line_no} (forbidden legacy GL/SDL_GL symbol '{match.group(1)}')"
+            )
+
+        code_only = stripped_code if layer != "Tests" else ""
         if layer != "Tests":
             for match in NARROW_PATH_STRING_RE.finditer(code_only):
                 line_no = code_only.count("\n", 0, match.start()) + 1
@@ -257,9 +274,7 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
                 if rel not in cmake_text:
                     missing_cmake.append(rel)
 
-        glad_line: int | None = None
-        glfw_line: int | None = None
-        for idx, line in enumerate(strip_comments(raw), start=1):
+        for line in strip_comments(raw):
             m = INCLUDE_RE.match(line)
             if not m:
                 continue
@@ -278,10 +293,22 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
                 resolved = inc
             inc_layer = resolved.split("/", 1)[0] if "/" in resolved else ""
 
-            if inc == "glad/glad.h" and glad_line is None:
-                glad_line = idx
-            if inc == "GLFW/glfw3.h" and glfw_line is None:
-                glfw_line = idx
+            if (
+                any(
+                    inc == suffix or inc.endswith("/" + suffix)
+                    for suffix in FORBIDDEN_LEGACY_INCLUDE_SUFFIXES
+                )
+                or "ImGuiNotify" in inc
+            ):
+                forbidden_includes.append(f"{rel} -> {inc} (removed legacy dependency)")
+                continue
+
+            if inc == "SDL_gpu.h" or inc.endswith("/SDL_gpu.h"):
+                if layer not in SDL_GPU_ALLOWED_LAYERS:
+                    forbidden_includes.append(
+                        f"{rel} -> {inc} (SDL_gpu.h only allowed in Rendering/, Platform/, Tests/)"
+                    )
+                    continue
 
             if layer == "Rendering" and (inc == "imgui.h" or inc.endswith("/imgui.h")):
                 rendering_imgui.append(rel)
@@ -305,9 +332,6 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
                 if Path(resolved).stem not in allowed_stems:
                     forbidden_includes.append(f"{rel} -> {resolved}")
 
-        if glad_line is not None and glfw_line is not None and glfw_line < glad_line:
-            glad_order.append(f"{rel} (GLFW line {glfw_line} before GLAD line {glad_line})")
-
     for name in ("AGENTS.md", "GEMINI.md"):
         for path in sorted(ROOT.rglob(name)):
             if any(part in IGNORED_RULE_DIRS for part in path.relative_to(ROOT).parts):
@@ -324,10 +348,17 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
             msg = (res.stderr or res.stdout).strip()
             codegen_errors.append(msg or "generate_lookup_tables.py --check failed")
 
+        if check_shaders:
+            shaders = ROOT / "tools" / "compile_shaders.py"
+            res = subprocess.run([sys.executable, str(shaders), "--check"], capture_output=True, text=True)
+            if res.returncode != 0:
+                msg = (res.stderr or res.stdout).strip()
+                codegen_errors.append(msg or "compile_shaders.py --check failed")
+
     return {
         "forbidden_includes": sorted(set(forbidden_includes)),
         "rendering_imgui": sorted(set(rendering_imgui)),
-        "glad_order": sorted(set(glad_order)),
+        "legacy_gl_symbols": sorted(set(legacy_gl_symbols)),
         "large_files": dict(sorted(large_files.items())),
         "missing_cmake": sorted(set(missing_cmake)),
         "hpp_files": sorted(set(hpp_files)),
@@ -340,10 +371,11 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check architecture & repository invariants.")
-    parser.add_argument("--no-codegen", action="store_true", help="Skip lookup table regeneration check.")
+    parser.add_argument("--no-codegen", action="store_true", help="Skip lookup table and shader regeneration checks.")
+    parser.add_argument("--skip-shaders", action="store_true", help="Skip compile_shaders.py --check.")
     args = parser.parse_args()
 
-    found = scan_repo(check_codegen=not args.no_codegen)
+    found = scan_repo(check_codegen=not args.no_codegen, check_shaders=not args.skip_shaders)
     errors: list[str] = []
 
     for key in (
@@ -351,7 +383,7 @@ def main() -> int:
         "codegen_errors",
         "forbidden_includes",
         "rendering_imgui",
-        "glad_order",
+        "legacy_gl_symbols",
         "missing_cmake",
         "hpp_files",
         "untracked_todos",

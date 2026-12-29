@@ -1,6 +1,6 @@
 # AGENTS.md — Tibia ImGui Map Editor
 
-C++20 / OpenGL / Dear ImGui (docking `v1.93.1`) Tibia map editor with **RME (Remere's Map Editor) parity** as the behavioral baseline.
+C++20 / SDL3 / `SDL_GPU` (Vulkan, D3D12, Metal) / HLSL / Dear ImGui (docking `v1.93.1`) Tibia map editor with **RME (Remere's Map Editor) parity** as the behavioral baseline.
 
 ---
 
@@ -24,25 +24,25 @@ C++20 / OpenGL / Dear ImGui (docking `v1.93.1`) Tibia map editor with **RME (Rem
 All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor/CMakeLists.txt` lists `.cpp` files **explicitly** (no `file(GLOB)`) — always add new `.cpp` files to the matching `*_SOURCES` list.
 
 - **Windows (default local build)**: run `build_ninja.bat` (x64 Release, Ninja, vcpkg). Outputs to `build-ninja/TibiaMapEditor.exe`, updates root `compile_commands.json`, and logs to `build_ninja.log`.
-- **Fast incremental build**: `TibiaMapEditorCore` (static lib) compiles the engine once; `TibiaMapEditor` and all 15 test binaries link against it. On Windows, use `.\tools\build.ps1` (loads `vcvarsall.bat` automatically and skips CMake reconfigure / running-exe conflicts):
+- **Fast incremental build**: `TibiaMapEditorEngine` (ImGui-free: `Domain`, `IO`, `Services`, `Brushes`, `Rendering`) and `TibiaMapEditorCore` (UI/Platform/App + ImGui) compile once; `TibiaMapEditor` and CTest targets link `TibiaMapEditorCore`. On Windows, use `.\tools\build.ps1` (loads `vcvarsall.bat`, skips CMake reconfigure / running-exe conflicts):
   ```powershell
   .\tools\build.ps1 TibiaMapEditorCore
   .\tools\build.ps1 BrushSmoke -Test
-  .\tools\build.ps1 -AllTests -Test
+  .\tools\build.ps1 -AllTests -Headless -Test
   .\tools\build.ps1 -App
   ```
-- **CMake presets / Linux / Conan**: see `ImguiMapEditor/CMakePresets.json` (`x64-Debug`, `x64-Release`, `x64-Release-Fast`) and `ImguiMapEditor/BUILD.md`.
+- **CMake presets / Linux (vcpkg-only)**: see `ImguiMapEditor/CMakePresets.json` (`x64-Debug`, `x64-Release`, `x64-Release-Fast`) and `ImguiMapEditor/BUILD.md`.
 - **Tests**: standalone executables in `ImguiMapEditor/Tests/` using throw-on-failure `require(...)` (no GTest/Catch2), registered with **CTest** via `add_tme_test(...)`:
   ```powershell
-  ctest --test-dir build-ninja --output-on-failure        # all tests
-  ctest --test-dir build-ninja -LE gl --output-on-failure # headless only (skips BrushSettingsTests)
+  ctest --test-dir build-ninja --output-on-failure         # all tests (gpu tests need Vulkan/D3D12/Metal)
+  ctest --test-dir build-ninja -LE gpu --output-on-failure # headless only (skips gpu-labeled tests)
   ```
-  - Targets: `BrushSmoke`, `BrushSettingsTests` (`gl`), `AutoborderSmoke`, `CarpetSmoke`, `WallBrushSmoke`, `DoodadPreviewSmoke`, `DoodadXmlSmoke`, `DoodadPlanningSmoke`, `DoodadBorderSmoke`, `DoodadContextSmoke`, `ItemDatabaseResolverTest`, `ChunkedMapTests`, `HistoryManagerTests`, `OtbmRoundTripTests`, `SelectionServiceTests`.
+  - GPU-labeled tests (`gpu`, via `Tests/GpuTestContext.cpp`) require a Vulkan/D3D12/Metal adapter and are skipped by `-LE gpu` (e.g., `BrushSettingsTests`, `SdlGpuValidationAndLifecycleTests`, `HidpiFramebufferSizingTests`, `ImGuiNearestSamplerTests`, `RenderCacheParityTests`).
 - **Portability & build quirks**:
-  - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py`, then builds and runs `ctest` on Linux (`ubuntu-24.04`, Ninja, `xvfb-run`) and Windows (`windows-2025`, VS 2022, `-LE gl`).
+  - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py` and `python3 tools/compile_shaders.py --check`, then builds and runs `ctest -LE gpu` on Linux (`ubuntu-24.04`, Ninja) and Windows (`windows-2025`, VS 2022).
   - Compiler warnings are enabled (`/W3 /we4715 /external:anglebrackets /external:W0` on MSVC, `-Wall -Wextra -Werror=return-type` on GCC/Clang; `ext/` and `IMGUI_SOURCES` marked `SYSTEM` / suppressed).
-  - `Pch.h` is attached to `TibiaMapEditorCore` (`PRIVATE`) — still keep every file self-contained with its own `#include`s.
-  - `TME_UNITY_BUILD` is `OFF` by default; `POST_BUILD` copies `clients_templates.toml`, `shaders/`, FontAwesome, and `../data/` into `<output>/data/`.
+  - `PchEngine.h` (`TibiaMapEditorEngine`) and `PchUi.h` (`TibiaMapEditorCore`) are attached `PRIVATE` — still keep every file self-contained with its own `#include`s.
+  - `TME_UNITY_BUILD` is `OFF` by default; `TibiaMapEditorAssets` syncs `clients_templates.toml`, `shaders/`, FontAwesome, `../assets/`, and `../data/` into `<output>/`.
 
 ---
 
@@ -51,35 +51,35 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 | Directory (`ImguiMapEditor/`) | Responsibility |
 | --- | --- |
 | `Core/`, `Utils/` | Centralized constants (`Core/Config.h`, `BrushId.h`, `ThemeType.h`), pure stateless helpers (`Utils/`). |
-| `Platform/`, `Input/` | GLFW window, ImGui backend, callback router, low-level input. |
+| `Platform/`, `Input/` | `SdlWindow`, `ImGuiBackend` (`imgui_impl_sdl3` + `imgui_impl_sdlgpu3`), `SdlFileDialogService`, `SdlPlatformPaths`, `SdlSystemLauncher`, low-level input. |
 | `Domain/` | Pure data models (`ChunkedMap`, `Chunk`, `Tile`, `Item`, `Position`, `ItemDefinitionStore`, `MapInstance`, `OpaqueTileData`, `ICoordinateTransformer`, `History/`, `Selection/`, `Search/`, `Tileset/`, `Palette/`). |
 | `IO/` | Readers/writers: OTBM (`Otbm/`), OTB, SRV, SPR, versioned DAT (`Readers/DatReaderV*`), SEC sector maps (`Sec/`), XML/JSON, `Loader/SourceFragments.h`. |
 | `Services/` | Business logic: `ClientDataService`, `ItemDefinitionResolver`, `SettingsRegistry`, `Autoborder/`, `Brushes/` lookups, `Preview/`, `Map/`, `Selection/`, `MapMergeService` (at root). |
 | `Brushes/` | `BrushSystem`, `BrushRegistry`, `BrushController`, `Core/IBrush`, `Types/`, `Behaviors/`, `Data/`. |
-| `Rendering/` | OpenGL pipeline (100% ImGui-free): `Core/` (RAII), `Backend/` (`SpriteBatch`, `RingBuffer`, `MultiDrawIndirectRenderer`), `Sprites/` (`SpriteManager`, `SpriteAsyncLoader`, `CreatureSpriteService`, `ItemCompositor`), `Frame/`, `Camera/`, `Map/`, `Tile/`, `Passes/`, `Light/`, `Minimap/`, `Overlays/` (data/cache only: `OverlayCollector`, `OverlaySpriteCache`), `Resources/`, `Visibility/`. |
+| `Rendering/` | Native `SDL_GPU` + HLSL pipeline (100% ImGui-free): `Core/` (`GpuDevice`, `GpuHandles`, `GpuStagingRing`, `GpuFrameContext`, `GpuShaderLoader`, `GpuPipelineCache`, `GpuRenderTarget`, `GpuReadback`, `GpuTexture`, `SpriteUploadStager`, `RenderPipeline`), `Backend/`, `Sprites/` (`SpriteManager`, `SpriteAsyncLoader`, `CreatureSpriteService`, `ItemCompositor`), `Frame/`, `Camera/`, `Map/`, `Tile/`, `Passes/`, `Light/`, `Minimap/`, `Overlays/` (data/cache only), `Resources/` (`ShaderMetadata.h`), `Visibility/`. |
 | `Controllers/` | Input & UI-to-service coordination (`MapInput`, `Hotkey`, `Search`, `Simulation`, `Startup`, `Window`, `Workspace`). |
 | `Application/` | Lifecycle & wiring: `EditorSession`, `MapTabManager`, `MapLoadingService`, `SessionWiringService`, `SessionLifecycleManager`, `UIFactory`, `CallbackMediator`, `DialogContainer`, `AppStateManager`, `ClientVersionManager`, `Coordination/`, `Frame/RenderOrchestrator`, `Selection/`. |
-| `Presentation/` | Top-level `MainWindow`, `MenuBar`, `BackgroundRenderer`, `Overlays/` (ImGui `ImDrawList` overlays + `OverlayManager`), `NotificationHelper`, and `Dialogs/*Controller`. |
-| `UI/` | ImGui views only: `Map/`, `Panels/`, `Ribbon/`, `Widgets/`, `Windows/`, `Dialogs/`, `DTOs/`, `Helpers/`, `Utils/`, `Core/Theme.h`, `Core/Typography.h`. |
+| `Presentation/` | Top-level `MainWindow`, `MenuBar`, `BackgroundRenderer`, `Overlays/` (ImGui `ImDrawList` overlays + `OverlayManager`), and `Dialogs/*Controller`. (No toast popup system — use `Services/LoggingNotificationSink` via `Core::INotificationSink` or inline dialog status.) |
+| `UI/` | ImGui views only: `Map/`, `Panels/`, `Ribbon/`, `Widgets/` (incl. `HotkeyEditorModal`), `Windows/`, `Dialogs/`, `DTOs/`, `Helpers/`, `Utils/`, `Core/Theme.h`, `Core/Typography.h`. |
 
-**Forbidden dependencies (zero exceptions)**: `Rendering → UI/Presentation` (or `<imgui.h>`), `Services → UI`, `Services → Rendering`, `I/O → Services`, `Controllers → Controllers`, `Domain → outer layers`, `UI → Application` (depend on narrow `Core/`/`Services/` interfaces, never concrete `Application/` types), or any layer → `Application.h`/`.cpp`.
+**Forbidden dependencies (zero exceptions)**: `Rendering → UI/Presentation` (or `<imgui.h>`), `Services → UI`, `Services → Rendering`, `I/O → Services`, `Controllers → Controllers`, `Domain → outer layers`, `UI → Application` (depend on narrow `Core/`/`Services/` interfaces, never concrete `Application/` types), `<SDL3/SDL_gpu.h>` outside `Rendering/`/`Platform/`/`Tests/`, or any layer → `Application.h`/`.cpp`.
 
-- Run `python tools/check_arch.py` after edits (also enforced by `.agents/hooks.json` and CI). It blocks any forbidden `#include` (including relative `../`), any `<imgui.h>` in `Rendering/`, any file > 750 lines, any `.cpp` missing from `CMakeLists.txt`, `GLFW` before `GLAD`, `AGENTS.md` > 22 KB, and stale `*LookupTable.inc` files.
+- Run `python tools/check_arch.py` after edits (also in `.agents/hooks.json` and CI). Blocks forbidden `#include`s (incl. `../`, `<glad/glad.h>`, `<GLFW/glfw3.h>`, `<nfd.h>`, `<nfd.hpp>`, `ImGuiNotify`), `<SDL3/SDL_gpu.h>` outside `Rendering/`/`Platform/`/`Tests/`, raw `GLuint`/`SDL_WINDOW_OPENGL`/`SDL_GL_`, `<imgui.h>` in `Rendering/`, files > 750 lines, `.cpp` missing from `CMakeLists.txt`, `AGENTS.md` > 22 KB, stale `*LookupTable.inc`, and stale shaders (`tools/compile_shaders.py --check`).
 
 ---
 
 ## 4. Ownership, Lifecycle & Wiring
 
 - **App-scoped vs Session-scoped**:
-  - `Application` owns app-scoped state: `SettingsRegistry` (loaded in `initializePlatform()` — `initializeServices()` is unused), `ClientVersionManager`, `RenderingManager`, `MapTabManager`, `BrushSystem`, `UIComponentContainer`, `DialogContainer`, `SessionLifecycleManager`, `SessionWiringService`.
+  - `Application` owns app-scoped state: `SettingsRegistry` (loaded in `initializePlatform()`), `ClientVersionManager`, `RenderingManager` (`GpuDevice`, `GpuPipelineCache`, `GpuStagingRing`, `GpuFrameContext`), `MapTabManager`, `BrushSystem`, `UIComponentContainer`, `DialogContainer`, `SessionLifecycleManager`, `SessionWiringService`.
   - `EditorSession` (one per open tab) owns `Domain::MapInstance` (`ChunkedMap`, `HistoryManager`, path/dirty state), `SelectionService`, plus per-tab `ViewState`, `MinimapState`, `IngamePreviewState`, `BrowseTileState`, and `PreviewService`.
   - **GPU state is decoupled from `EditorSession`**: `RenderState` lives in `RenderingManager` keyed by `SessionID`. `MapRenderer` is shared across tabs.
-- **Smart pointers & RAII**: `std::unique_ptr` for sole ownership, `std::shared_ptr` only when truly shared, raw pointers/refs strictly non-owning. Never manage raw `GLuint` manually — reuse `Rendering/Core/GLHandle.h`, `SyncHandle.h`, `Texture`, `Shader`, `VertexArray`, `Framebuffer`, `PixelBufferObject`.
+- **Smart pointers & RAII**: `std::unique_ptr` for sole ownership, `std::shared_ptr` only when truly shared, raw pointers/refs strictly non-owning. Never manage raw `SDL_GPU*` handles manually — reuse `Rendering/Core/GpuHandles.h` RAII handles, `GpuDevice`, `GpuRenderTarget`, `GpuTexture`, `GpuStagingRing`, `SpriteUploadStager`.
 - **Main loop (`Application::run()`)**:
-  1. `platform_manager_.update()` — polls events; skips frame if display is unavailable.
-  2. `update()` — `version_manager_.update()` (drains `SpriteAsyncLoader::process()`), `search_controller->processAsyncSearch()`, `state_manager_.update()`.
-  3. `render()` — `RenderOrchestrator::render(ctx)` (ImGui frame, `MainWindow::renderEditor()` → `MapPanel` → `MapRenderer` + `OverlayManager`, dialogs, notifications, swap).
-  4. `processDeferredActions()` & `map_operations->processPendingMapLoad()` — **never** destroy a tab/session or reload a map directly inside the render loop; defer to post-render.
+  1. `platform_manager_.update()` — polls SDL events via `SdlWindow`; skips frame if display is unavailable.
+  2. `update()` — drains `SdlFileDialogService`, `version_manager_.update()` (`SpriteAsyncLoader::process()`), `search_controller->processFrame()`, `replace_controller->processFrame()`, `state_manager_.update()`.
+  3. `render()` — `RenderOrchestrator::render(ctx)` (acquires `SDL_GPUCommandBuffer`, ImGui frame, `MainWindow::renderEditor()` → `MapPanel` → `MapRenderer` + `OverlayManager`, dialogs, swapchain pass + `ImGuiBackend::prepareDrawData`/`renderDrawData`, submit).
+  4. `processDeferredActions()` & `map_operations->processPendingMapLoad()` — **never** destroy a tab/session or reload a map mid-render; defer to post-render (`Application::shutdown()` calls `GpuDevice::waitForIdle()` then shuts down ImGui → GPU → Window).
 - **Wiring patterns**:
   - `UIFactory::create(UIFactoryContext)` constructs controllers/views and returns `UIComponentContainer`.
   - `CallbackMediator::wireAll(ctx)` is **not** a runtime event bus — it runs once at startup to connect bespoke `std::function` callbacks.
@@ -112,12 +112,12 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 
 ## 6. Rendering & Threading Contracts
 
-- **Main thread only**: ALL OpenGL calls, ALL ImGui calls, ALL `ChunkedMap` writes, ALL GPU uploads. Never pass `GLuint` handles to worker threads.
-- **Background threads**: file I/O and sprite decompression (`SpriteLoadQueue` → `SpriteAsyncLoader::process()` → double-buffered `PixelBufferObject` + `SyncHandle` fence → `TextureAtlas`). Map-wide searches in `SearchController` run as **time-sliced main-thread scans** (chunk-by-chunk, 4 ms frame budget) in `processAsyncSearch()`, avoiding background data races on `ChunkedMap`.
+- **Main thread only**: ALL `SDL_GPU` calls, ALL ImGui calls, ALL `ChunkedMap` writes, ALL GPU uploads. Never pass `SDL_GPU*` handles or command buffers to worker threads.
+- **Background threads**: file I/O and sprite decompression (`SpriteLoadQueue` → `SpriteAsyncLoader::process()` → `SpriteUploadStager` → `TextureAtlas`). Map-wide searches in `SearchController` run as **time-sliced main-thread scans** (`processFrame()`, 28 ms first-frame / 12 ms continuation budget, with bounded fork-join worker batches inside `MapSearchScanner::step()`).
   - Any new async system must expose a main-thread `process()` drain called every frame from `Application::update()`. Do not read `ChunkedMap` from worker threads without locking or snapshotting.
-- **Golden rendering rule**: `ChunkRenderingStrategy::renderCached()` (VBO / `tile_batch`) and `renderDynamic()` (`sprite_batch`) **must stay pixel-identical**. When changing tile/item rendering, update both paths.
-- **Render loop = no-allocation zone**: reuse pre-allocated vectors, `FrameDataCollector`, and `OverlayCollector`; batch sprites by atlas page via `SpriteBatch` / `SpriteEmitter`; avoid redundant GL state changes or per-frame GL object creation.
-- **Shaders** (`ImguiMapEditor/shaders/`): `tile_batch`, `sprite_batch`, `static_mesh`, `color_overlay`, `light_overlay`, `minimap`, `silhouette_overlay`. Compilation/link failures are fatal.
+- **Golden rendering rule**: `ChunkRenderingStrategy::renderCached()` (vertex buffer / `tile_batch`) and `renderDynamic()` (`sprite_batch`) **must stay pixel-identical**. When changing tile/item rendering, update both paths.
+- **Render loop = no-allocation zone**: reuse pre-allocated vectors, `GpuStagingRing`, `FrameDataCollector`, and `OverlayCollector`; batch sprites by atlas page via `SpriteBatch` / `SpriteEmitter`; avoid redundant pipeline binds or per-frame GPU resource creation.
+- **Shaders** (`ImguiMapEditor/shaders/src/*.hlsl` → compiled to `shaders/compiled/{spv,dxil,msl}/` + `Rendering/Resources/ShaderMetadata.h` via `tools/compile_shaders.py`): `tile_batch`, `sprite_batch`, `color_overlay`, `light_overlay`, `minimap`, `silhouette_overlay`, `floor_fade`. Missing shaders or pipeline failures are fatal.
 - **Overlays**: `OverlayManager` directly owns overlay instances (`std::unique_ptr`) and renders them sequentially. Add new overlays there, not ad hoc in `MapPanel`.
 
 ---
@@ -126,10 +126,10 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 
 - **Namespaces**: `MapEditor::<Layer>` (`Application/` uses `MapEditor::` and `MapEditor::AppLogic::`).
 - **Naming**: `PascalCase` types/files/enums, `camelCase` functions, `snake_case_` member variables, `UPPER_SNAKE_CASE` constants.
-- **Headers & includes**: `#pragma once`, `.h`/`.cpp` (no `.hpp` outside `ext/`). Order: corresponding header → std → third-party → project. Always include `<glad/glad.h>` before `<GLFW/glfw3.h>` (with `#define GLFW_INCLUDE_NONE`).
+- **Headers & includes**: `#pragma once`, `.h`/`.cpp` (no `.hpp` outside `ext/`). Order: corresponding header → std → third-party → project. Keep `<SDL3/SDL_gpu.h>` strictly in `Rendering/`, `Platform/`, and `Tests/`.
 - **Modern C++20–C++26 (zero legacy C-style)**: use modern C++20 (and C++23/26 features as supported by the toolchain) to keep code **simpler, safer, and clearer** — never clever template gymnastics. Prefer `std::array`/`std::span`/`std::string_view`, `std::optional`/`std::variant`/`std::visit`, `enum class`, strong types/handles, designated-initializer `Context`/option structs (avoid adjacent `bool` parameter footguns and magic sentinels `-1`/`0xFFFF`), `std::format`/`fmt`, `std::from_chars`, `std::ranges`, `constexpr` tables, `requires` over SFINAE, explicit integer widths (`int32_t`, `uint16_t`, `size_t`), `nullptr`, `[[nodiscard]]`, strict `const`-correctness (avoid `mutable` state-machine workarounds and `const_cast`), RAII, and UTF-8 `u8string()` + `std::error_code` for `std::filesystem` (never narrow `path.string()` on Windows). Reject raw owning `new`/`delete`, C arrays, C-style casts, `printf`/`sprintf`/`atoi`, locale-dependent `std::tolower(char)`, and string-prefix mangling hacks.
 - **Errors & logging**: use `spdlog`; fail loudly at startup; return descriptive errors from I/O; avoid bare `catch(...)` and exceptions for control flow.
-- **ImGui**: always wrap loops in `ImGui::PushID`/`PopID`; use `const char*` literals or `std::format`/`fmt` with `ImGui::TextUnformatted`; reuse `UI/Utils/UIUtils.h`, `PreviewUtils.h`, `UI/Core/Theme.h`, `UI/Core/Typography.h`, and `Presentation/NotificationHelper.h`.
+- **ImGui**: always wrap loops in `ImGui::PushID`/`PopID`; use `const char*` literals or `std::format`/`fmt` with `ImGui::TextUnformatted`; reuse `UI/Utils/UIUtils.h`, `PreviewUtils.h`, `UI/Core/Theme.h`, and `UI/Core/Typography.h`. User feedback has no toast popup system — use `Services/LoggingNotificationSink` (`Core::INotificationSink`) or inline dialog status.
   - **Context-aware CTA button ordering & uniform sizing**:
     - **Pattern A (grouped dialog/modal cluster)**: right-aligned tight groups place progressive positive actions left-to-right and `Cancel`/`Close`/`Dismiss` last on the right (`[Apply] [Save] [Close/Cancel]`, `[Save] [Save & Close] [Close/Cancel]`, `[OK] [Cancel]`, `[Create] [Cancel]`, `[Delete] [Cancel]`, `[Apply] [Defaults] [Close]`), with identical width (`max(calcW...)`) and height for cluster siblings. Never put `Cancel`/`Close` immediately left of `Save`/`OK` inside a tight cluster.
     - **Pattern B (full-window split footer)**: Startup/Welcome dashboards and split wizard footers separated by a wide status bar/spacer anchor `[Exit]`/`[Back]` on the **far left**, status/progress in the **center**, and modifiers/secondary actions leading into the **primary CTA on the far right** (e.g. `[Auto-Match] [ ] Force Load [Load Map]`, `[Next]`, `[Finish]`).
@@ -149,5 +149,6 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 | New dialog | `UI/Dialogs/` (+ optional `Presentation/Dialogs/*Controller`), add **value** member to `DialogContainer`, render in `RenderOrchestrator`, wire open trigger in `CallbackMediator`. |
 | New brush / preview | `Brushes/Types/`, register in `BrushRegistry`, map preview in `Services/Preview/BrushPreviewFactory`, add tests in `Tests/`. |
 | New lookup table entry | Edit `tools/generate_lookup_tables.py` and regenerate `Services/Brushes/*.inc`. |
+| New / edited HLSL shader | Edit `ImguiMapEditor/shaders/src/*.hlsl` and run `python tools/compile_shaders.py` (`shaders/compiled/` + `ShaderMetadata.h`). |
 | New hotkey | `Domain/HotkeyDefinitions.h` → `Services/HotkeyRegistry` → `Controllers/HotkeyController`. |
 | New overlay | `Presentation/Overlays/`, own & render in `OverlayManager`, gate visibility via `Services/ViewSettings`. |

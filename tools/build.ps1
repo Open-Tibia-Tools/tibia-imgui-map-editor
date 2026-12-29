@@ -73,7 +73,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Test) {
     $ctestArgs = @("--test-dir", $BuildDir, "--output-on-failure")
-    if ($Headless) { $ctestArgs += @("-LE", "gl") }
+    if ($Headless) { $ctestArgs += @("-LE", "gpu") }
     if ($TestFilter) {
         $ctestArgs += @("-R", $TestFilter)
     } elseif (-not $AllTests) {
