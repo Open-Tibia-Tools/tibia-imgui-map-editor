@@ -1,5 +1,6 @@
 #include "Presentation/MenuBarIcons.h"
 
+#include <array>
 #include <string_view>
 
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -12,7 +13,7 @@ struct IconEntry {
     std::string_view glyph;
 };
 
-constexpr IconEntry kIconTable[] = {
+constexpr auto kIconTable = std::to_array<IconEntry>({
     {"anchor", ICON_FA_ANCHOR},
     {"arrow-down", ICON_FA_ARROW_DOWN},
     {"arrow-left", ICON_FA_ARROW_LEFT},
@@ -104,7 +105,7 @@ constexpr IconEntry kIconTable[] = {
     {"window-maximize", ICON_FA_WINDOW_MAXIMIZE},
     {"wrench", ICON_FA_WRENCH},
     {"xmark", ICON_FA_XMARK},
-};
+});
 
 } // namespace
 

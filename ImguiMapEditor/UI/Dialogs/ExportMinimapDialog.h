@@ -2,6 +2,7 @@
 
 #include "Core/IFileDialogService.h"
 #include "Services/Map/MinimapExportService.h"
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -46,8 +47,8 @@ private:
   bool should_close_ = false;
 
   int image_size_idx_ = 1; // 0=512, 1=1024, ..., 5=16384
-  char output_dir_buf_[512] = "";
-  char base_name_buf_[128] = "minimap";
+  std::array<char, 512> output_dir_buf_{};
+  std::array<char, 128> base_name_buf_{'m', 'i', 'n', 'i', 'm', 'a', 'p', '\0'};
 
   std::string last_checked_dir_;
   bool output_dir_exists_ = false;

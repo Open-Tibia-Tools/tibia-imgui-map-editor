@@ -1,4 +1,5 @@
 #include "AppStateManager.h"
+#include <array>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -8,10 +9,11 @@ void AppStateManager::transition(State new_state) {
         return;
     }
 
-    const char* state_names[] = { "Startup", "Editor" };
-    spdlog::info("AppStateManager: {} -> {}", 
-                 state_names[static_cast<int>(current_state_)],
-                 state_names[static_cast<int>(new_state)]);
+    static constexpr std::array<const char*, 2> state_names = {
+        "Startup", "Editor"};
+    spdlog::info("AppStateManager: {} -> {}",
+                 state_names[static_cast<size_t>(current_state_)],
+                 state_names[static_cast<size_t>(new_state)]);
 
     current_state_ = new_state;
 }

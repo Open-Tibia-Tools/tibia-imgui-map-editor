@@ -3,6 +3,7 @@
 #include "Domain/Position.h"
 #include "Services/Map/SpawnValidatorService.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -91,7 +92,7 @@ private:
   uint32_t selected_issue_id_ = 0;
 
   int kind_filter_ = 0; // 0 = All, 1 = Monsters, 2 = NPCs
-  char search_buf_[128] = {};
+  std::array<char, 128> search_buf_{};
   int sort_column_ = 0;
   bool sort_ascending_ = true;
 

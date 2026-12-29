@@ -6,6 +6,7 @@
 #include "UI/Widgets/TileIndicatorPainter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -196,9 +197,9 @@ void drawPaletteEntityCard(ImDrawList *dl, const PaletteEntityCardSpec &spec,
   dl->PushClipRect({cursorX, y0 + 1.0f}, {rightX, y1 - 1.0f}, true);
   if (hasTitle) {
     Typography::ScopedFont bodyFont(Typography::Role::Body);
-    char titleBuf[256];
+    std::array<char, 256> titleBuf{};
     const std::string_view fittedTitle =
-        clipText(spec.title, textMaxW, titleBuf, sizeof(titleBuf));
+        clipText(spec.title, textMaxW, titleBuf.data(), titleBuf.size());
     if (!fittedTitle.empty()) {
       dl->AddText({std::floor(cursorX), topY}, colors.textPrimary,
                   fittedTitle.data(), fittedTitle.data() + fittedTitle.size());
@@ -215,9 +216,9 @@ void drawPaletteEntityCard(ImDrawList *dl, const PaletteEntityCardSpec &spec,
                                 : colors.textMuted;
 
     if (!spec.subtitle.empty() && spec.subtitleSecond.empty()) {
-      char subBuf[256];
+      std::array<char, 256> subBuf{};
       const std::string_view fitted =
-          clipText(spec.subtitle, textMaxW, subBuf, sizeof(subBuf));
+          clipText(spec.subtitle, textMaxW, subBuf.data(), subBuf.size());
       if (!fitted.empty()) {
         dl->AddText({subX, subY}, firstCol, fitted.data(),
                     fitted.data() + fitted.size());
@@ -235,9 +236,9 @@ void drawPaletteEntityCard(ImDrawList *dl, const PaletteEntityCardSpec &spec,
         subX += textWidth(kSubSep);
       }
       if (!spec.subtitleSecond.empty() && subX < rightX) {
-        char subBuf[256];
+        std::array<char, 256> subBuf{};
         const std::string_view fitted2 = clipText(
-            spec.subtitleSecond, rightX - subX, subBuf, sizeof(subBuf));
+            spec.subtitleSecond, rightX - subX, subBuf.data(), subBuf.size());
         if (!fitted2.empty()) {
           dl->AddText({subX, subY}, secondCol, fitted2.data(),
                       fitted2.data() + fitted2.size());

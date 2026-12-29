@@ -58,7 +58,7 @@ RecentMapsPanel::formatParentSubtitle(const RecentMapEntry &entry) {
 
 void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
   const ImGuiStyle &style = ImGui::GetStyle();
-  const auto filtered = filterIndices(entries, filter_buf_);
+  const auto filtered = filterIndices(entries, filter_buf_.data());
   const bool has_filter = (filter_buf_[0] != '\0');
   const bool has_missing = (countMissing(entries) > 0);
 
@@ -194,7 +194,7 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
   ImGui::SetNextItemWidth(input_w);
   ImGui::InputTextWithHint("##RecentFilter",
                            ICON_FA_MAGNIFYING_GLASS " Filter recent maps...",
-                           filter_buf_, sizeof(filter_buf_));
+                           filter_buf_.data(), filter_buf_.size());
   if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape) &&
       filter_buf_[0] != '\0') {
     filter_buf_[0] = '\0';

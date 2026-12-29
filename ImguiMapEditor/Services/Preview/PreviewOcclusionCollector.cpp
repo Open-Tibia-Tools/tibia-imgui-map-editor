@@ -12,6 +12,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace MapEditor::Services::Preview {
@@ -524,11 +525,11 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
       int layer = 2;
       float elevOffset = 0.0f;
     };
-    ResolvedItem stackBuf[32];
+    std::array<ResolvedItem, 32> stackBuf{};
     std::vector<ResolvedItem> heapBuf;
     size_t rCount = 0;
-    ResolvedItem *resolved = stackBuf;
-    if (tile.items.size() > 32) {
+    ResolvedItem *resolved = stackBuf.data();
+    if (tile.items.size() > stackBuf.size()) {
       heapBuf.resize(tile.items.size());
       resolved = heapBuf.data();
     }

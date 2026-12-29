@@ -125,8 +125,8 @@ void OutfitCatalogBrowser::renderSearchBar(const char *id_scope) {
   const float sp = ImGui::GetStyle().ItemSpacing.x;
   ImGui::SetNextItemWidth(
       std::max(60.0f, ImGui::GetContentRegionAvail().x - frame_h - sp));
-  ImGui::InputTextWithHint("##Search", "Search ID or name...", search_buf_,
-                           sizeof(search_buf_));
+  ImGui::InputTextWithHint("##Search", "Search ID or name...",
+                           search_buf_.data(), search_buf_.size());
   ImGui::SameLine(0.0f, sp);
   if (Utils::RenderSquareIconButton("Clear", ICON_FA_XMARK,
                                     "Clear search filter", false,
@@ -138,7 +138,8 @@ void OutfitCatalogBrowser::renderSearchBar(const char *id_scope) {
 
 void OutfitCatalogBrowser::rebuildFilter(bool is_mount) {
   const int filter_kind = is_mount ? 1 : 0;
-  const std::string filter_lower = ::MapEditor::Utils::toLowerAscii(search_buf_);
+  const std::string filter_lower =
+      ::MapEditor::Utils::toLowerAscii(search_buf_.data());
   if (last_filter_kind_ == filter_kind && last_filter_key_ == filter_lower) {
     return;
   }

@@ -5,6 +5,8 @@
 #include "Rendering/Tile/TileColor.h"
 #include "Services/ViewSettings.h"
 
+#include <array>
+
 
 namespace MapEditor {
 namespace Rendering {
@@ -78,7 +80,7 @@ public:
     }
 
     // RME factor array: more items = darker
-    static constexpr float factor[5] = {0.75f, 0.6f, 0.48f, 0.40f, 0.33f};
+    static constexpr std::array<float, 5> factor = {0.75f, 0.6f, 0.48f, 0.40f, 0.33f};
     size_t idx = (item_count < 5 ? item_count : 5) - 1;
 
     color.r *= factor[idx];

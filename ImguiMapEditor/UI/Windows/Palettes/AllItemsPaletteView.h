@@ -6,6 +6,7 @@
 #include "UI/Widgets/PaletteTooltipCard.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -77,7 +78,7 @@ private:
                           const PaletteSlotColors &slotColors,
                           uint16_t hoveredServerId);
 
-  char filterBuffer_[128] = {};
+  std::array<char, 128> filterBuffer_{};
   bool filterDirty_ = true;
   bool transientShowEmptyOverride_ = false;
   bool lastEffectiveHideEmpty_ = true;

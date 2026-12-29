@@ -9,6 +9,7 @@
 #include "Core/FloorIterator.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -23,7 +24,7 @@ constexpr float kMinimapShadeAlpha = 0.45f;
 struct alignas(16) MinimapFragUniforms {
   glm::vec4 solid_color{0.0f};
   int32_t mode = 0;
-  int32_t pad[3]{0, 0, 0};
+  std::array<int32_t, 3> pad{};
 };
 static_assert(sizeof(MinimapFragUniforms) == 32);
 
@@ -452,7 +453,8 @@ void MinimapRenderer::record(SDL_GPUCommandBuffer *cmd,
   SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
 
   for (const DrawCommand &dc : draws_scratch_) {
-    const MinimapFragUniforms frag{dc.solid_color, dc.mode, {0, 0, 0}};
+    const MinimapFragUniforms frag{.solid_color = dc.solid_color,
+                                   .mode = dc.mode};
     SDL_PushGPUFragmentUniformData(cmd, 0u, &frag, sizeof(frag));
 
     SDL_GPUTexture *idx_tex = (dc.mode == 0 && dc.index_texture != nullptr)

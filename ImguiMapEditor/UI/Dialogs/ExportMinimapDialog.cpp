@@ -59,7 +59,7 @@ void ExportMinimapDialog::setStatus(const std::string &msg, bool is_error) {
 }
 
 void ExportMinimapDialog::updateValidation() {
-  const std::string dir_str(output_dir_buf_);
+  const std::string dir_str(output_dir_buf_.data());
   if (dir_str != last_checked_dir_) {
     last_checked_dir_ = dir_str;
     if (dir_str.empty()) {
@@ -81,7 +81,7 @@ void ExportMinimapDialog::updateValidation() {
     validation_error_ = "Type a name for the file.";
     return;
   }
-  const std::string name_str(base_name_buf_);
+  const std::string name_str(base_name_buf_.data());
   if (name_str.find_first_of("<>:\"/\\|?*") != std::string::npos) {
     validation_error_ = "File name contains invalid characters.";
     return;
@@ -111,8 +111,8 @@ void ExportMinimapDialog::renderLeftColumn() {
     ImGui::TextUnformatted("Output Folder");
     ImGui::SetNextItemWidth(std::max(
         80.0f, ImGui::GetContentRegionAvail().x - frame_h - style.ItemSpacing.x));
-    if (ImGui::InputText("##OutputDir", output_dir_buf_,
-                         sizeof(output_dir_buf_))) {
+    if (ImGui::InputText("##OutputDir", output_dir_buf_.data(),
+                         output_dir_buf_.size())) {
       status_msg_.clear();
     }
     ImGui::SameLine();
@@ -121,7 +121,8 @@ void ExportMinimapDialog::renderLeftColumn() {
         file_dialog_service_) {
       Core::OpenFolderDialogOptions opts;
       if (output_dir_buf_[0] != '\0') {
-        opts.default_directory = MapEditor::Utils::toUtf8Path(output_dir_buf_);
+        opts.default_directory =
+            MapEditor::Utils::toUtf8Path(output_dir_buf_.data());
       }
       file_dialog_service_->showOpenFolderDialog(
           opts, file_dialog_owner_.token(),
@@ -150,8 +151,8 @@ void ExportMinimapDialog::renderLeftColumn() {
                             ImGuiChildFlags_AutoResizeY)) {
     ImGui::TextUnformatted("File Name");
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputText("##BaseName", base_name_buf_,
-                         sizeof(base_name_buf_))) {
+    if (ImGui::InputText("##BaseName", base_name_buf_.data(),
+                         base_name_buf_.size())) {
       status_msg_.clear();
     }
   }
@@ -349,8 +350,8 @@ ExportMinimapDialog::render(const Domain::ChunkedMap *map) {
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
     ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
     if (ImGui::Button(export_lbl, ImVec2(btn_w, frame_h))) {
-      options_.output_dir = output_dir_buf_;
-      options_.base_name = base_name_buf_;
+      options_.output_dir = output_dir_buf_.data();
+      options_.base_name = base_name_buf_.data();
       options_.chunk_size = kImageSizes[image_size_idx_];
       result = Result::Export;
     }

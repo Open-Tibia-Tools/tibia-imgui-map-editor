@@ -136,7 +136,7 @@ TilesetGridWidget::effectiveSettings() const noexcept {
 }
 
 bool TilesetGridWidget::hasActiveFilter() const noexcept {
-  return !MapEditor::Utils::trimAsciiWhitespace(filterBuffer_).empty();
+  return !MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data()).empty();
 }
 
 bool TilesetGridWidget::isGlobalFilterActive() const noexcept {
@@ -179,7 +179,7 @@ void TilesetGridWidget::selectBrush(const Brushes::IBrush *brush, bool scrollTo,
 
 PaletteGridInputs TilesetGridWidget::buildModelInputs() const noexcept {
   const auto &settings = effectiveSettings();
-  const std::string_view filterView(filterBuffer_);
+  const std::string_view filterView(filterBuffer_.data());
   const bool filterAll =
       localFilterAll_ ? *localFilterAll_ : settings.paletteFilterAll;
   const bool globalSearch =
@@ -251,7 +251,7 @@ void TilesetGridWidget::syncActiveBrushSelection() {
         currentTileset_->containsBrushId(activeBrushId)) {
       const auto meta =
           resolveBrushDisplayMeta(activeBrush, brushRegistry_, clientData_);
-      if (!matchesPaletteFilter(meta, filterBuffer_)) {
+      if (!matchesPaletteFilter(meta, filterBuffer_.data())) {
         clearFilter();
       }
     }
@@ -384,7 +384,7 @@ PaletteToolbarResult TilesetGridWidget::renderControlsWithOptions(
     const PaletteToolbarOptions &options, const char *idScope) {
   Services::AppSettings &settings = effectiveSettings();
   const PaletteToolbarResult res = toolbar_.render(
-      settings, filterBuffer_, sizeof(filterBuffer_), idScope, options);
+      settings, filterBuffer_.data(), filterBuffer_.size(), idScope, options);
 
   if (res.filterChanged || res.filterCleared) {
     cellRenderer_.resetTooltip();

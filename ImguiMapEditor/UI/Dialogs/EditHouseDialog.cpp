@@ -71,7 +71,7 @@ void EditHouseDialog::renderFormFields(const Domain::ChunkedMap &map) {
   if (ImGui::IsWindowAppearing()) {
     ImGui::SetKeyboardFocusHere();
   }
-  ImGui::InputText("##house_name", nameBuf_, sizeof(nameBuf_));
+  ImGui::InputText("##house_name", nameBuf_.data(), nameBuf_.size());
 
   ImGui::TableNextRow();
   ImGui::TableNextColumn();
@@ -164,7 +164,7 @@ bool EditHouseDialog::renderValidationStatus(const Domain::ChunkedMap &map,
   outNewId = static_cast<uint32_t>(std::max(1, editId_));
   outIdChanged = (outNewId != originalId_);
   const bool idTaken = outIdChanged && (map.getHouse(outNewId) != nullptr);
-  const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_);
+  const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data());
   const bool nameEmpty = trimmedName.empty();
 
   bool duplicateName = false;
@@ -206,7 +206,7 @@ void EditHouseDialog::commitSave(Domain::ChunkedMap *map,
                                  Domain::History::HistoryManager *history,
                                  uint32_t newId, bool idChanged,
                                  EditHouseResult &result) {
-  const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
+  const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data()));
   if (history) {
     history->beginOperation("Edit house",
                             Domain::History::ActionType::Properties);

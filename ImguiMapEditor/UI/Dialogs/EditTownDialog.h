@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -79,8 +80,8 @@ private:
   bool idWarningOpen_ = false;
 
   uint32_t originalId_ = 0;
-  char nameBuf_[128] = {};
-  char idBuf_[32] = {};
+  std::array<char, 128> nameBuf_{};
+  std::array<char, 32> idBuf_{};
   uint32_t editId_ = 1;
   int editX_ = 0;
   int editY_ = 0;

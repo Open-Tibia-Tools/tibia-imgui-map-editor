@@ -40,7 +40,8 @@ void PreferencesSecondaryClientTab::refreshPresets() {
                                      cv->getVersion(), badge)
                        : std::format("{} [{}]", cv->getName(), badge);
     if (folder_path_[0] != '\0' &&
-        preset.folder_path == ::MapEditor::Utils::toUtf8Path(folder_path_)) {
+        preset.folder_path ==
+            ::MapEditor::Utils::toUtf8Path(folder_path_.data())) {
       selected_preset_ = static_cast<int>(presets_.size());
     }
     presets_.push_back(std::move(preset));
@@ -184,7 +185,8 @@ void PreferencesSecondaryClientTab::renderFolderInput() {
   ImGui::SetNextItemWidth(std::max(
       120.0f, ImGui::GetContentRegionAvail().x - browse_w -
                   ImGui::GetStyle().ItemSpacing.x));
-  if (ImGui::InputText("##FolderPath", folder_path_, sizeof(folder_path_))) {
+  if (ImGui::InputText("##FolderPath", folder_path_.data(),
+                       folder_path_.size())) {
     selected_preset_ = -1;
   }
   ImGui::SameLine();
@@ -193,7 +195,8 @@ void PreferencesSecondaryClientTab::renderFolderInput() {
       file_dialog_service_) {
     Core::OpenFolderDialogOptions opts;
     if (folder_path_[0] != '\0') {
-      opts.default_directory = ::MapEditor::Utils::toUtf8Path(folder_path_);
+      opts.default_directory =
+          ::MapEditor::Utils::toUtf8Path(folder_path_.data());
     }
     file_dialog_service_->showOpenFolderDialog(
         opts, file_dialog_owner_.token(),
@@ -234,7 +237,7 @@ void PreferencesSecondaryClientTab::renderLoadAction() {
     if (on_load_) {
       error_message_.clear();
       const bool success =
-          on_load_(::MapEditor::Utils::toUtf8Path(folder_path_));
+          on_load_(::MapEditor::Utils::toUtf8Path(folder_path_.data()));
       if (!success) {
         error_message_ =
             "Failed to load secondary client. Verify the folder contains valid "

@@ -7,6 +7,7 @@
 #include "Services/Zones/TileFlagColors.h"
 #include "UI/Core/Typography.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace MapEditor::Rendering {
@@ -17,10 +18,10 @@ inline ImU32 toImU32(const Services::Zones::FlagRgba &c) noexcept {
 }
 
 void drawMaskWash(ImDrawList *dl, ImVec2 tl, ImVec2 br, uint8_t mask) {
-  ImU32 cols[4];
-  int count = 0;
+  std::array<ImU32, 4> cols{};
+  size_t count = 0;
   for (const auto &def : Services::Zones::kPlayableFlagVisuals) {
-    if ((mask & def.maskBit) != 0) {
+    if ((mask & def.maskBit) != 0 && count < cols.size()) {
       cols[count++] = toImU32(def.wash);
     }
   }

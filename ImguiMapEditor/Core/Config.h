@@ -2,6 +2,7 @@
 // Single source of truth for all magic numbers and configuration values
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -137,8 +138,9 @@ inline constexpr float NEW_MAP_DIALOG_H = 330.0f;
 inline constexpr float MODAL_BUTTON_W = 120.0f;
 
 // Size presets for New Map dialog (powers of 2 + max)
-inline constexpr uint16_t SIZE_PRESETS[] = {256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65000};
-inline constexpr int SIZE_PRESET_COUNT = sizeof(SIZE_PRESETS) / sizeof(SIZE_PRESETS[0]);
+inline constexpr std::array<uint16_t, 9> SIZE_PRESETS = {
+    256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65000};
+inline constexpr int SIZE_PRESET_COUNT = static_cast<int>(SIZE_PRESETS.size());
 
 // Performance thresholds
 inline constexpr float FPS_WARNING_THRESHOLD = 30.0f;

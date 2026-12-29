@@ -93,12 +93,16 @@ void drawIndicatorBadgeImpl(ImDrawList *dl, uint8_t r, uint8_t g, uint8_t b,
   dl->PushClipRect({x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f}, true);
   const ImU32 shadowCol = IM_COL32(10, 10, 15, outerA);
   const ImU32 textCol = IM_COL32(255, 255, 255, outerA);
-  static constexpr float kOffsets[8][2] = {
+  struct ShadowOffset {
+    float dx;
+    float dy;
+  };
+  static constexpr std::array<ShadowOffset, 8> kOffsets = {{
       {-1.0f, -1.0f}, {0.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 0.0f},
       {1.0f, 0.0f},   {-1.0f, 1.0f}, {0.0f, 1.0f},  {1.0f, 1.0f},
-  };
+  }};
   for (const auto &off : kOffsets) {
-    dl->AddText({tx + off[0], ty + off[1]}, shadowCol, text.data(),
+    dl->AddText({tx + off.dx, ty + off.dy}, shadowCol, text.data(),
                 text.data() + text.size());
   }
   dl->AddText({tx, ty}, textCol, text.data(), text.data() + text.size());

@@ -219,8 +219,8 @@ void HousePaletteView::renderControls(const HardcodedPaletteContext &ctx,
     }
   }
 
-  renderEntityListToolbar("##house_tb", sortMode_, filterBuffer_,
-                          sizeof(filterBuffer_));
+  renderEntityListToolbar("##house_tb", sortMode_, filterBuffer_.data(),
+                          filterBuffer_.size());
 }
 
 void HousePaletteView::renderHouseTooltip(
@@ -361,7 +361,7 @@ void HousePaletteView::renderBody(const HardcodedPaletteContext &ctx,
     return;
   }
 
-  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data());
   std::vector<const Domain::House *> filtered;
   const auto &houses = ctx.map->getHouses();
   filtered.reserve(houses.size());

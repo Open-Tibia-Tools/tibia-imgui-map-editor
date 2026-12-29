@@ -134,11 +134,17 @@ RoomRegion buildRoomRegion(const Domain::ChunkedMap &map, const MagicWandTarget 
   region.interior.insert(seed);
   interior_positions.push_back(seed);
   frontier.push(seed);
-  static constexpr int32_t kDirs4[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  struct DirOffset {
+    int32_t dx;
+    int32_t dy;
+  };
+  static constexpr std::array<DirOffset, 4> kDirs4 = {{
+      {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+  }};
   while (!frontier.empty()) {
     const Domain::Position cur = frontier.front(); frontier.pop();
     for (const auto &d : kDirs4) {
-      const Domain::Position next{cur.x + d[0], cur.y + d[1], cur.z};
+      const Domain::Position next{cur.x + d.dx, cur.y + d.dy, cur.z};
       if (!inBounds(bounds, next.x, next.y) || region.interior.contains(next)) continue;
       const Domain::Tile *t = map.getTile(next);
       if (t && t->hasGround() && !MagicWandTargetResolver::tileHasWallOrDoor(*t, registry, client_data)) {

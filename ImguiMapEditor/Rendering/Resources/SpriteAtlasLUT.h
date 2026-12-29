@@ -2,6 +2,7 @@
 
 #include "Rendering/Core/GpuHandles.h"
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -28,7 +29,7 @@ public:
     float v_max = 0.0f;
     float layer = 0.0f;
     float valid = 0.0f;
-    float _pad[2] = {0.0f, 0.0f};
+    std::array<float, 2> _pad{};
   };
   static_assert(sizeof(Entry) == 32,
                 "Entry must be 32 bytes for GPU alignment");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -48,7 +49,7 @@ private:
   bool shouldOpen_ = false;
   bool isOpen_ = false;
   uint32_t originalId_ = 0;
-  char nameBuf_[128] = {};
+  std::array<char, 128> nameBuf_{};
   int editId_ = 1;
   int editRent_ = 0;
   int editTownId_ = 0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <ranges>
 #include <imgui.h>
@@ -283,7 +284,7 @@ struct ThemeInfo {
     ImVec4 preview_color;
 };
 
-constexpr ThemeInfo AVAILABLE_THEMES[] = {
+inline constexpr auto AVAILABLE_THEMES = std::to_array<ThemeInfo>({
     { ThemeType::DocumentLight, "Document Light", "Warm parchment and ink", {0.96f, 0.94f, 0.89f, 1.0f} },
     { ThemeType::DocumentDark, "Document Dark", "Inkwell and candlelight", {0.11f, 0.10f, 0.08f, 1.0f} },
     { ThemeType::DocumentMidnight, "Document Midnight", "Warm charcoal and power-tool orange", {0.08f, 0.07f, 0.04f, 1.0f} },
@@ -300,7 +301,7 @@ constexpr ThemeInfo AVAILABLE_THEMES[] = {
     { ThemeType::MicrosoftStyle, "Microsoft", "Microsoft Fluent inspired", {0.95f, 0.95f, 0.95f, 1.0f} },
     { ThemeType::WhiteIsWhite, "White Is White", "High contrast white", {1.0f, 1.0f, 1.0f, 1.0f} },
     { ThemeType::BlackIsBlack, "Black Is Black", "True black with blue accents", {0.0f, 0.0f, 0.0f, 1.0f} },
-};
+});
 
 inline const char* GetThemeName(ThemeType type) {
     const auto it = std::ranges::find(AVAILABLE_THEMES, type, &ThemeInfo::type);

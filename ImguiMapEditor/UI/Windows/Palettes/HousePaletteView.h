@@ -5,6 +5,7 @@
 #include "UI/Widgets/EntityListToolbar.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -68,7 +69,7 @@ private:
   [[nodiscard]] size_t getCachedSqm(const Domain::ChunkedMap &map,
                                     const Domain::House &house) const;
 
-  char filterBuffer_[128] = {};
+  std::array<char, 128> filterBuffer_{};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   int32_t selectedTownFilter_ = -1; // -1 = All Towns, 0 = No Town, >0 = Town ID
   uint32_t selectedHouseId_ = 0;

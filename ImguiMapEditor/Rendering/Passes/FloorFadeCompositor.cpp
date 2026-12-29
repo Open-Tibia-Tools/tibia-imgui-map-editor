@@ -12,7 +12,7 @@ namespace {
 
 struct alignas(16) FloorFadeUniforms {
   float alpha = 1.0f;
-  float pad0[3] = {0.0f, 0.0f, 0.0f};
+  std::array<float, 3> pad0{};
 };
 static_assert(sizeof(FloorFadeUniforms) == 16,
               "FloorFadeUniforms must match 16B FS cbuffer");

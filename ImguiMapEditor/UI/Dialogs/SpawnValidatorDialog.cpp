@@ -133,7 +133,7 @@ std::vector<const Services::SpawnIssue *>
 SpawnValidatorDialog::collectFilteredIssues() const {
   std::vector<const Services::SpawnIssue *> filtered;
   filtered.reserve(issues_.size());
-  const std::string_view needle(search_buf_);
+  const std::string_view needle(search_buf_.data());
   for (const auto &issue : issues_) {
     if ((kind_filter_ == 1 && issue.is_npc) ||
         (kind_filter_ == 2 && !issue.is_npc)) {
@@ -280,7 +280,7 @@ void SpawnValidatorDialog::renderLeftColumn(
           ? std::max(80.0f, ImGui::GetContentRegionAvail().x - frame_h - 4.0f)
           : -1.0f);
   ImGui::InputTextWithHint("##sv_search", "Filter name, issue, coords...",
-                           search_buf_, sizeof(search_buf_));
+                           search_buf_.data(), search_buf_.size());
   if (has_search) {
     ImGui::SameLine(0.0f, 4.0f);
     if (ImGui::Button(ICON_FA_XMARK "##clr_search", ImVec2(frame_h, frame_h))) {

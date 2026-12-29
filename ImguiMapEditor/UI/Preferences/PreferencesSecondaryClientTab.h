@@ -2,6 +2,7 @@
 
 #include "Core/IFileDialogService.h"
 #include "Services/SecondaryClientConstants.h"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -79,7 +80,7 @@ private:
   Services::ClientVersionRegistry *version_registry_ = nullptr;
   std::vector<Preset> presets_;
   int selected_preset_ = -1; // -1 = Custom Folder...
-  char folder_path_[512] = "";
+  std::array<char, 512> folder_path_{};
   std::string error_message_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;

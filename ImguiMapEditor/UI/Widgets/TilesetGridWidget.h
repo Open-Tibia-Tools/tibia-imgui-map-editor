@@ -7,6 +7,7 @@
 #include "UI/Widgets/PaletteToolbar.h"
 #include "UI/Widgets/TilesetGridCellRenderer.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <imgui.h>
@@ -149,7 +150,7 @@ private:
 
   std::string currentPaletteName_;
   std::string tilesetName_;
-  char filterBuffer_[128] = "";
+  std::array<char, 128> filterBuffer_{};
   uint64_t tilesetRevision_ = 0;
   bool readOnly_ = false;
   const bool *localFilterAll_ = nullptr;

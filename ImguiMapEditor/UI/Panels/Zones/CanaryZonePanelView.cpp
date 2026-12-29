@@ -82,7 +82,7 @@ void CanaryZonePanelView::selectZone(const ZonePanelContext &ctx,
 void CanaryZonePanelView::renderControls(const ZonePanelContext & /*ctx*/,
                                          uint16_t & /*activeZoneId*/) {
   const auto tb = renderEntityListToolbar(
-      "##canary_zone_tb", sortMode_, filterBuffer_, sizeof(filterBuffer_),
+      "##canary_zone_tb", sortMode_, filterBuffer_.data(), filterBuffer_.size(),
       EntityListToolbarConfig{.showExpandCollapse = true});
   if (tb.expandAllClicked) {
     expandAllPending_ = true;
@@ -281,7 +281,7 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
     std::string name;
     bool headerMatched = true;
   };
-  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data());
   std::vector<FilteredZone> filtered;
   filtered.reserve(store->getZones().size());
   for (const auto &[zid, name] : store->getZones()) {
@@ -457,9 +457,9 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
       if (ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
       }
-      ImGui::InputText("##canary_zone_name", nameBuf_, sizeof(nameBuf_));
+      ImGui::InputText("##canary_zone_name", nameBuf_.data(), nameBuf_.size());
 
-      const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
+      const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data()));
       const bool reservedDefault =
           MapEditor::Utils::equalsIgnoreCaseAscii(trimmed, "default");
       uint16_t conflictId =

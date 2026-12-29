@@ -5,6 +5,7 @@
 #include "UI/Widgets/EntityListToolbar.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
+#include <array>
 #include <cstdint>
 
 namespace MapEditor::UI {
@@ -49,7 +50,7 @@ private:
   void requestDeleteTown(const HardcodedPaletteContext &ctx, uint32_t townId);
   void activateSetTemple(const HardcodedPaletteContext &ctx, uint32_t townId);
 
-  char filterBuffer_[128] = {};
+  std::array<char, 128> filterBuffer_{};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   uint32_t selectedTownId_ = 0;
   uint32_t pendingDeleteTownId_ = 0;
