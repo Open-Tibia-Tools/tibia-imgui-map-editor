@@ -68,6 +68,8 @@ using GpuTransferBuffer =
 using GpuShader = GpuResourceHandle<SDL_GPUShader, SDL_ReleaseGPUShader>;
 using GpuGraphicsPipeline =
     GpuResourceHandle<SDL_GPUGraphicsPipeline, SDL_ReleaseGPUGraphicsPipeline>;
+using GpuComputePipeline =
+    GpuResourceHandle<SDL_GPUComputePipeline, SDL_ReleaseGPUComputePipeline>;
 using GpuSampler = GpuResourceHandle<SDL_GPUSampler, SDL_ReleaseGPUSampler>;
 using GpuFence = GpuResourceHandle<SDL_GPUFence, SDL_ReleaseGPUFence>;
 

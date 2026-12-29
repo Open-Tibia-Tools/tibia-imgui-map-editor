@@ -39,6 +39,11 @@ SHADER_PROGRAMS: list[tuple[str, str]] = [
     ("floor_fade", "FloorFade"),
 ]
 
+# Ordered list matching MapEditor::Rendering::ComputeShaderId
+COMPUTE_SHADERS: list[tuple[str, str]] = [
+    ("tile_patch", "TilePatch"),
+]
+
 TARGETS: list[tuple[str, str, str]] = [
     ("SPIRV", "spv", "spv"),
     ("DXIL", "dxil", "dxil"),
@@ -78,6 +83,23 @@ class StageReflection:
     num_storage_textures: int
     num_storage_buffers: int
     num_uniform_buffers: int
+    ubo_size_bytes: int
+    entry_point: str
+    msl_entry_point: str
+
+
+@dataclass
+class ComputeReflection:
+    name: str
+    num_samplers: int
+    num_readonly_storage_textures: int
+    num_readonly_storage_buffers: int
+    num_readwrite_storage_textures: int
+    num_readwrite_storage_buffers: int
+    num_uniform_buffers: int
+    threadcount_x: int
+    threadcount_y: int
+    threadcount_z: int
     ubo_size_bytes: int
     entry_point: str
     msl_entry_point: str
@@ -253,8 +275,76 @@ def compile_stage(
     )
 
 
+def compile_compute_stage(
+    shadercross: Path,
+    shader_name: str,
+    out_root: Path,
+    json_tmp_dir: Path,
+) -> ComputeReflection:
+    src_path = SHADER_SRC_DIR / f"{shader_name}.comp.hlsl"
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Missing HLSL compute source: {src_path}")
+
+    hlsl_text = src_path.read_text(encoding="utf-8")
+    ubo_size = compute_cbuffer_size(hlsl_text)
+    if ubo_size % 16 != 0:
+        raise ValueError(f"{src_path.name}: cbuffer size {ubo_size} is not 16-byte aligned")
+
+    for dest_fmt, subdir, out_ext in TARGETS:
+        out_path = out_root / subdir / f"{shader_name}.comp.{out_ext}"
+        run_shadercross(shadercross, src_path, dest_fmt, "compute", out_path)
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise RuntimeError(f"Empty compiled compute output: {out_path}")
+        if dest_fmt == "MSL":
+            msl_text = out_path.read_text(encoding="utf-8", errors="replace")
+            if "main0(" not in msl_text:
+                raise RuntimeError(
+                    f"MSL output for {src_path.name} does not contain expected entrypoint 'main0('"
+                )
+
+    json_path = json_tmp_dir / f"{shader_name}.comp.json"
+    run_shadercross(shadercross, src_path, "JSON", "compute", json_path)
+    meta = json.loads(json_path.read_text(encoding="utf-8"))
+
+    num_samplers = int(meta.get("samplers", 0))
+    ro_tex = int(meta.get("readonly_storage_textures", 0))
+    ro_buf = int(meta.get("readonly_storage_buffers", 0))
+    rw_tex = int(meta.get("readwrite_storage_textures", 0))
+    rw_buf = int(meta.get("readwrite_storage_buffers", 0))
+    num_ubo = int(meta.get("uniform_buffers", 0))
+    tx = int(meta.get("threadcount_x", 1))
+    ty = int(meta.get("threadcount_y", 1))
+    tz = int(meta.get("threadcount_z", 1))
+
+    if ro_tex != 0 or rw_tex != 0:
+        raise RuntimeError(
+            f"{src_path.name}: storage textures must be 0, got ro={ro_tex}, rw={rw_tex}"
+        )
+    if num_ubo > 0 and ubo_size == 0:
+        raise RuntimeError(
+            f"{src_path.name}: reflection reports {num_ubo} UBO(s) but parsed ubo_size_bytes == 0"
+        )
+
+    return ComputeReflection(
+        name=f"{shader_name}.comp",
+        num_samplers=num_samplers,
+        num_readonly_storage_textures=ro_tex,
+        num_readonly_storage_buffers=ro_buf,
+        num_readwrite_storage_textures=rw_tex,
+        num_readwrite_storage_buffers=rw_buf,
+        num_uniform_buffers=num_ubo,
+        threadcount_x=tx,
+        threadcount_y=ty,
+        threadcount_z=tz,
+        ubo_size_bytes=ubo_size,
+        entry_point="main",
+        msl_entry_point="main0",
+    )
+
+
 def render_metadata_header(
     programs: list[tuple[str, str, StageReflection, StageReflection]],
+    computes: list[tuple[str, str, ComputeReflection]],
     source_hashes: dict[str, str],
 ) -> str:
     lines: list[str] = [
@@ -344,6 +434,61 @@ def render_metadata_header(
         "  return nullptr;",
         "}",
         "",
+        "enum class ComputeShaderId : uint8_t {",
+    ])
+    for idx, (_name, enum_name, _cs) in enumerate(computes):
+        lines.append(f"  {enum_name} = {idx},")
+    lines.extend([
+        "  Count",
+        "};",
+        "",
+        "struct ComputeShaderMeta {",
+        "  ComputeShaderId id;",
+        "  std::string_view name;",
+        "  uint32_t num_samplers = 0;",
+        "  uint32_t num_readonly_storage_textures = 0;",
+        "  uint32_t num_readonly_storage_buffers = 0;",
+        "  uint32_t num_readwrite_storage_textures = 0;",
+        "  uint32_t num_readwrite_storage_buffers = 0;",
+        "  uint32_t num_uniform_buffers = 0;",
+        "  uint32_t threadcount_x = 1;",
+        "  uint32_t threadcount_y = 1;",
+        "  uint32_t threadcount_z = 1;",
+        "  uint32_t ubo_size_bytes = 0;",
+        '  std::string_view entry_point = "main";',
+        '  std::string_view msl_entry_point = "main0";',
+        "};",
+        "",
+        "inline constexpr std::array<ComputeShaderMeta,",
+        "                          static_cast<size_t>(ComputeShaderId::Count)>",
+        "    kComputeShaderMetadata = {{",
+    ])
+    for idx, (_name, enum_name, cs) in enumerate(computes):
+        comma = "," if idx + 1 < len(computes) else ""
+        lines.append(
+            f"        ComputeShaderMeta{{.id = ComputeShaderId::{enum_name}, "
+            f'.name = "{cs.name}", '
+            f".num_samplers = {cs.num_samplers}u, "
+            f".num_readonly_storage_textures = {cs.num_readonly_storage_textures}u, "
+            f".num_readonly_storage_buffers = {cs.num_readonly_storage_buffers}u, "
+            f".num_readwrite_storage_textures = {cs.num_readwrite_storage_textures}u, "
+            f".num_readwrite_storage_buffers = {cs.num_readwrite_storage_buffers}u, "
+            f".num_uniform_buffers = {cs.num_uniform_buffers}u, "
+            f".threadcount_x = {cs.threadcount_x}u, "
+            f".threadcount_y = {cs.threadcount_y}u, "
+            f".threadcount_z = {cs.threadcount_z}u, "
+            f".ubo_size_bytes = {cs.ubo_size_bytes}u, "
+            f'.entry_point = "{cs.entry_point}", '
+            f'.msl_entry_point = "{cs.msl_entry_point}"}}{comma}'
+        )
+    lines.extend([
+        "    }};",
+        "",
+        "[[nodiscard]] constexpr const ComputeShaderMeta &",
+        "getComputeShaderMetadata(ComputeShaderId id) noexcept {",
+        "  return kComputeShaderMetadata[static_cast<size_t>(id)];",
+        "}",
+        "",
         "} // namespace MapEditor::Rendering",
         "",
     ])
@@ -353,16 +498,24 @@ def render_metadata_header(
 def compile_all(
     shadercross: Path,
     out_root: Path,
-) -> tuple[list[tuple[str, str, StageReflection, StageReflection]], str]:
+) -> tuple[
+    list[tuple[str, str, StageReflection, StageReflection]],
+    list[tuple[str, str, ComputeReflection]],
+    str,
+]:
     programs: list[tuple[str, str, StageReflection, StageReflection]] = []
+    computes: list[tuple[str, str, ComputeReflection]] = []
     with tempfile.TemporaryDirectory() as tmp_dir:
         json_tmp_dir = Path(tmp_dir)
         for shader_name, enum_name in SHADER_PROGRAMS:
             vs = compile_stage(shadercross, shader_name, "vertex", out_root, json_tmp_dir)
             fs = compile_stage(shadercross, shader_name, "fragment", out_root, json_tmp_dir)
             programs.append((shader_name, enum_name, vs, fs))
-    header_text = render_metadata_header(programs, compute_source_hashes())
-    return programs, header_text
+        for shader_name, enum_name in COMPUTE_SHADERS:
+            cs = compile_compute_stage(shadercross, shader_name, out_root, json_tmp_dir)
+            computes.append((shader_name, enum_name, cs))
+    header_text = render_metadata_header(programs, computes, compute_source_hashes())
+    return programs, computes, header_text
 
 
 def check_only(shadercross: Path | None) -> int:
@@ -383,6 +536,18 @@ def check_only(shadercross: Path | None) -> int:
                     msl_text = compiled.read_text(encoding="utf-8", errors="replace")
                     if "main0(" not in msl_text:
                         errors.append(f"MSL missing main0 entrypoint: {compiled}")
+    for shader_name, _ in COMPUTE_SHADERS:
+        src = SHADER_SRC_DIR / f"{shader_name}.comp.hlsl"
+        if not src.is_file():
+            errors.append(f"Missing HLSL compute source: {src}")
+        for _fmt, subdir, out_ext in TARGETS:
+            compiled = SHADER_OUT_DIR / subdir / f"{shader_name}.comp.{out_ext}"
+            if not compiled.is_file() or compiled.stat().st_size == 0:
+                errors.append(f"Missing or empty compiled compute shader: {compiled}")
+            elif out_ext == "msl":
+                msl_text = compiled.read_text(encoding="utf-8", errors="replace")
+                if "main0(" not in msl_text:
+                    errors.append(f"MSL missing main0 entrypoint: {compiled}")
 
     if errors:
         for e in errors:
@@ -392,7 +557,7 @@ def check_only(shadercross: Path | None) -> int:
     if shadercross is not None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_out = Path(tmp_dir) / "compiled"
-            _programs, expected_header = compile_all(shadercross, tmp_out)
+            _programs, _computes, expected_header = compile_all(shadercross, tmp_out)
 
             actual_header = METADATA_PATH.read_text(encoding="utf-8")
             if actual_header != expected_header:
@@ -406,6 +571,13 @@ def check_only(shadercross: Path | None) -> int:
                         expected_bytes = (tmp_out / rel).read_bytes()
                         if actual_bytes != expected_bytes:
                             errors.append(f"Out-of-date compiled shader: {SHADER_OUT_DIR / rel}")
+            for shader_name, _ in COMPUTE_SHADERS:
+                for _fmt, subdir, out_ext in TARGETS:
+                    rel = Path(subdir) / f"{shader_name}.comp.{out_ext}"
+                    actual_bytes = (SHADER_OUT_DIR / rel).read_bytes()
+                    expected_bytes = (tmp_out / rel).read_bytes()
+                    if actual_bytes != expected_bytes:
+                        errors.append(f"Out-of-date compiled compute shader: {SHADER_OUT_DIR / rel}")
     else:
         header_text = METADATA_PATH.read_text(encoding="utf-8")
         recorded_hashes: dict[str, str] = {}
@@ -422,8 +594,9 @@ def check_only(shadercross: Path | None) -> int:
             print(f"ERROR: {e}", file=sys.stderr)
         return 1
 
+    total_stages = len(SHADER_PROGRAMS) * 2 + len(COMPUTE_SHADERS)
     mode_note = "full recompile comparison" if shadercross is not None else "hash & artifact check (shadercross not found)"
-    print(f"OK: All 14 shaders and ShaderMetadata.h are up to date ({mode_note}).")
+    print(f"OK: All {total_stages} shaders and ShaderMetadata.h are up to date ({mode_note}).")
     return 0
 
 
@@ -454,14 +627,14 @@ def main() -> int:
         return 1
 
     try:
-        programs, header_text = compile_all(shadercross, SHADER_OUT_DIR)
+        programs, computes, header_text = compile_all(shadercross, SHADER_OUT_DIR)
         METADATA_PATH.parent.mkdir(parents=True, exist_ok=True)
         METADATA_PATH.write_text(header_text, encoding="utf-8", newline="\n")
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Compiled {len(programs) * 2} HLSL stages to SPV, DXIL, and MSL using {shadercross}")
+    print(f"Compiled {len(programs) * 2 + len(computes)} HLSL stages to SPV, DXIL, and MSL using {shadercross}")
     print(f"Generated {METADATA_PATH}")
     print("Reflection summary:")
     for _name, _enum_name, vs, fs in programs:
@@ -473,6 +646,14 @@ def main() -> int:
                 f"uniform_buffers={s.num_uniform_buffers} "
                 f"ubo_bytes={s.ubo_size_bytes}"
             )
+    for _name, _enum_name, cs in computes:
+        print(
+            f"  {cs.name:<24} samplers={cs.num_samplers} "
+            f"ro_buf={cs.num_readonly_storage_buffers} "
+            f"rw_buf={cs.num_readwrite_storage_buffers} "
+            f"ubo={cs.num_uniform_buffers} "
+            f"threads=({cs.threadcount_x},{cs.threadcount_y},{cs.threadcount_z})"
+        )
     return 0
 
 

@@ -37,6 +37,10 @@ public:
   [[nodiscard]] static LoadedShaderProgram
   loadProgram(SDL_GPUDevice *device, std::string_view shader_name,
               const std::filesystem::path &shader_directory = {});
+
+  [[nodiscard]] static GpuComputePipeline
+  loadComputePipeline(SDL_GPUDevice *device, ComputeShaderId shader_id,
+                      const std::filesystem::path &shader_directory = {});
 };
 
 } // namespace MapEditor::Rendering

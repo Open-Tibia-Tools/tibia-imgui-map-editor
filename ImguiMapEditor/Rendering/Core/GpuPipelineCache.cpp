@@ -273,6 +273,9 @@ bool GpuPipelineCache::initialize(SDL_GPUDevice *device,
 
 void GpuPipelineCache::shutdown() noexcept {
   pipelines_.clear();
+  for (auto &cp : compute_pipelines_) {
+    cp.reset();
+  }
   for (auto &prog : shaders_) {
     prog.vertex.reset();
     prog.fragment.reset();
@@ -386,6 +389,19 @@ GpuPipelineCache::getOrCreate(PipelineId id,
   SDL_GPUGraphicsPipeline *raw = created.get();
   pipelines_.emplace(key, std::move(created));
   return raw;
+}
+
+SDL_GPUComputePipeline *
+GpuPipelineCache::getOrCreateCompute(ComputeShaderId id) {
+  const size_t idx = static_cast<size_t>(id);
+  if (device_ == nullptr || idx >= compute_pipelines_.size()) {
+    return nullptr;
+  }
+  if (!compute_pipelines_[idx].isValid()) {
+    compute_pipelines_[idx] =
+        GpuShaderLoader::loadComputePipeline(device_, id, shader_directory_);
+  }
+  return compute_pipelines_[idx].get();
 }
 
 bool GpuPipelineCache::prewarmAll(SDL_GPUTextureFormat color_format) {

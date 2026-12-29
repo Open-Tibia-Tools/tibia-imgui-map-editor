@@ -18,6 +18,7 @@ class Tile;
 namespace Rendering {
 
 class GpuDevice;
+class GpuPipelineCache;
 class GpuStagingRing;
 
 /**
@@ -104,16 +105,30 @@ public:
                           uint32_t local_instance_idx, uint32_t new_sprite_id);
 
   /**
-   * Flush all queued sprite_id patches into an active copy pass using the
-   * staging ring.
+   * Stage and upload all queued sprite_id patches into a single contiguous
+   * GPU patch buffer during an active copy pass. Follow with
+   * dispatchSpriteIdPatches() after ending the copy pass.
+   */
+  bool prepareSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
+                              GpuStagingRing &staging);
+
+  /**
+   * Scatter prepared sprite_id patches into slab vertex buffers via compute
+   * shader (1 compute pass per touched slab instead of per-patch copy barriers).
+   */
+  void dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
+                               GpuPipelineCache &pipelines);
+
+  [[nodiscard]] bool hasPreparedSpriteIdPatches() const noexcept {
+    return !prepared_patch_runs_.empty();
+  }
+
+  /**
+   * Flush all queued sprite_id patches into an active copy pass using direct
+   * buffer copies (fallback for small/headless tests without a pipeline cache).
    */
   void flushSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
                             GpuStagingRing &staging);
-
-  /**
-   * Flush all queued sprite_id patches using a standalone command buffer.
-   */
-  void flushSpriteIdPatches(GpuDevice &device);
 
   [[nodiscard]] size_t getPendingPatchCount() const noexcept {
     return pending_patches_.size();
@@ -164,6 +179,12 @@ private:
     uint32_t new_sprite_id = 0;
   };
 
+  struct PreparedPatchRun {
+    uint32_t slab_index = 0;
+    uint32_t first_patch = 0;
+    uint32_t count = 0;
+  };
+
   struct GpuSlab {
     GpuBuffer buffer;
     uint32_t capacity = 0;
@@ -189,12 +210,16 @@ private:
                        uint32_t &out_slab, uint32_t &out_offset,
                        uint32_t &out_capacity);
   bool createNewSlab();
+  bool ensurePatchBufferCapacity(uint32_t required_bytes);
   void returnBlockToSlab(uint32_t slab_index, uint32_t offset, uint32_t size);
 
   GpuDevice *device_ = nullptr;
   std::vector<GpuSlab> slabs_;
   std::array<std::vector<DeferredFree>, 3> deferred_frees_;
   std::vector<PendingSpriteIdPatch> pending_patches_;
+  std::vector<PreparedPatchRun> prepared_patch_runs_;
+  GpuBuffer patch_buffer_;
+  uint32_t patch_buffer_bytes_ = 0;
   uint64_t frame_counter_ = 0;
 
   std::vector<CachedChunk> pool_;

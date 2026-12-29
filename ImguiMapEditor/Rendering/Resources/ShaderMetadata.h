@@ -17,6 +17,7 @@
 //   sha256:tile_batch.frag.hlsl=acb3d9464781431e5fc8606cee242062aa541e3331d559f16c7c9c06585e72da
 //   sha256:tile_batch.vert.hlsl=44f2af8e6145da964bb309a41a19bd98a08f9a435185015b3885f253d78b38f2
 //   sha256:tile_indicators.hlsli=79e4281c22aebc56f79950fd5f0b604f9d5ae3ec5321ad74e69bc593bc204a45
+//   sha256:tile_patch.comp.hlsl=6a2e9a83553ccfbb9a6ecf154edb6aecf7982789a060e2272b7d9384fddde29c
 
 #include <array>
 #include <cstddef>
@@ -114,6 +115,39 @@ findShaderMetadata(std::string_view name) noexcept {
     }
   }
   return nullptr;
+}
+
+enum class ComputeShaderId : uint8_t {
+  TilePatch = 0,
+  Count
+};
+
+struct ComputeShaderMeta {
+  ComputeShaderId id;
+  std::string_view name;
+  uint32_t num_samplers = 0;
+  uint32_t num_readonly_storage_textures = 0;
+  uint32_t num_readonly_storage_buffers = 0;
+  uint32_t num_readwrite_storage_textures = 0;
+  uint32_t num_readwrite_storage_buffers = 0;
+  uint32_t num_uniform_buffers = 0;
+  uint32_t threadcount_x = 1;
+  uint32_t threadcount_y = 1;
+  uint32_t threadcount_z = 1;
+  uint32_t ubo_size_bytes = 0;
+  std::string_view entry_point = "main";
+  std::string_view msl_entry_point = "main0";
+};
+
+inline constexpr std::array<ComputeShaderMeta,
+                          static_cast<size_t>(ComputeShaderId::Count)>
+    kComputeShaderMetadata = {{
+        ComputeShaderMeta{.id = ComputeShaderId::TilePatch, .name = "tile_patch.comp", .num_samplers = 0u, .num_readonly_storage_textures = 0u, .num_readonly_storage_buffers = 1u, .num_readwrite_storage_textures = 0u, .num_readwrite_storage_buffers = 1u, .num_uniform_buffers = 1u, .threadcount_x = 64u, .threadcount_y = 1u, .threadcount_z = 1u, .ubo_size_bytes = 16u, .entry_point = "main", .msl_entry_point = "main0"}
+    }};
+
+[[nodiscard]] constexpr const ComputeShaderMeta &
+getComputeShaderMetadata(ComputeShaderId id) noexcept {
+  return kComputeShaderMetadata[static_cast<size_t>(id)];
 }
 
 } // namespace MapEditor::Rendering

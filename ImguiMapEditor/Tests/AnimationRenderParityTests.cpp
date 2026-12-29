@@ -134,7 +134,8 @@ constexpr int kFboW = 256;
 constexpr int kFboH = 256;
 
 std::vector<uint8_t> renderCachedAndCheckDynamic(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuStagingRing &staging,
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
     Rendering::ChunkRenderingStrategy &strat, Rendering::SpriteBatch &batch,
     Services::SpriteManager &sprite_mgr, Rendering::RenderState &state,
     const Domain::Chunk &chunk, uint64_t vkey,
@@ -152,9 +153,11 @@ std::vector<uint8_t> renderCachedAndCheckDynamic(
         state, ticks, missing, rendered, 7, 0.0f, chunk, vkey, anim_items,
         anim_creatures);
     auto *cached = strat.renderCached(chunk, ctx_c, cp, &staging);
-    state.chunk_cache.flushSpriteIdPatches(cp, staging);
+    require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+            "prepareSpriteIdPatches failed");
     SDL_EndGPUCopyPass(cp);
     staging.unmapAll();
+    state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
 
     const SDL_GPUColorTargetInfo ct =
         rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
@@ -205,7 +208,8 @@ std::vector<uint8_t> renderCachedAndCheckDynamic(
 }
 
 void testAnimatedItemsAndElevationParity(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuStagingRing &staging,
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
     Services::SpriteManager &sprite_mgr, Rendering::SpriteBatch &batch,
     Rendering::GpuRenderTarget &rt_cached,
     Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp,
@@ -282,8 +286,8 @@ void testAnimatedItemsAndElevationParity(
     Rendering::AnimationTicks ticks =
         Rendering::AnimationTicks::calculate(ms, ms);
     return renderCachedAndCheckDynamic(
-        ctx, staging, strategy, batch, sprite_mgr, state, *chunk, vk_on, ticks,
-        true, true, rt_cached, rt_dynamic, mvp, missing, rendered,
+        ctx, pipelines, staging, strategy, batch, sprite_mgr, state, *chunk,
+        vk_on, ticks, true, true, rt_cached, rt_dynamic, mvp, missing, rendered,
         "Cached vs Dynamic mismatch at t=" + std::to_string(ms) + "ms");
   };
 
@@ -453,8 +457,8 @@ void testMountedOutfitOffsetAndWalkParity(
   const auto ticks = Rendering::AnimationTicks::calculate(0, 0);
 
   const auto tile_cached = renderCachedAndCheckDynamic(
-      ctx, staging, strat, batch, sprite_mgr, rstate, *chunk, vkey, ticks,
-      false, false, rt_cached, rt_dynamic, mvp, missing, rendered,
+      ctx, pipelines, staging, strat, batch, sprite_mgr, rstate, *chunk, vkey,
+      ticks, false, false, rt_cached, rt_dynamic, mvp, missing, rendered,
       "Mounted creature cached vs dynamic mismatch");
   const auto tile_m_px = pixelAt(tile_cached, kFboW, kFboH, 50, 50);
   const auto tile_r_px = pixelAt(tile_cached, kFboW, kFboH, 70, 70);
@@ -571,8 +575,8 @@ void testCreatureKindStrictLookupParity(
   const auto ticks = Rendering::AnimationTicks::calculate(0, 0);
 
   const auto px_c = renderCachedAndCheckDynamic(
-      ctx, staging, strat, batch, sprite_mgr, rstate, *chunk, vkey, ticks,
-      false, false, rt_cached, rt_dynamic, mvp, missing, rendered,
+      ctx, pipelines, staging, strat, batch, sprite_mgr, rstate, *chunk, vkey,
+      ticks, false, false, rt_cached, rt_dynamic, mvp, missing, rendered,
       "Kind-strict creature cached vs dynamic mismatch");
 
   const auto mon_px = pixelAt(px_c, kFboW, kFboH, 80, 80);
@@ -633,7 +637,7 @@ void runParityTests() {
   require(state.ensureGpuInitialized(ctx.device(), pipelines),
           "RenderState::ensureGpuInitialized failed");
 
-  testAnimatedItemsAndElevationParity(ctx, staging, sprite_mgr, batch,
+  testAnimatedItemsAndElevationParity(ctx, pipelines, staging, sprite_mgr, batch,
                                       rt_cached, rt_dynamic, mvp, state);
   testCreaturePatchBlankFrame(sprite_mgr, state);
   testMountedOutfitOffsetAndWalkParity(ctx, pipelines, staging, *source,

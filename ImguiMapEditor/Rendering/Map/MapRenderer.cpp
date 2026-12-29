@@ -163,6 +163,13 @@ bool MapRenderer::initialize(GpuDevice &device, GpuPipelineCache &pipelines,
   }
   render_pipeline_.addPass(std::move(wall_pass));
 
+  // Pre-warm the animated tile_patch compute pipeline so the first animated
+  // frame avoids a cold shader compilation hitch.
+  if (pipelines.getOrCreateCompute(ComputeShaderId::TilePatch) == nullptr) {
+    spdlog::warn(
+        "MapRenderer: failed to pre-warm TilePatch compute pipeline");
+  }
+
   spdlog::debug("MapRenderer initialized with {} passes",
                 render_pipeline_.getPassCount());
   return true;
@@ -325,12 +332,18 @@ void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
     render_pipeline_.prepare(copy_pass, context);
   }
   if (state.chunk_cache.getPendingPatchCount() > 0u) {
-    state.chunk_cache.flushSpriteIdPatches(copy_pass, *effective_staging);
+    (void)state.chunk_cache.prepareSpriteIdPatches(copy_pass,
+                                                   *effective_staging);
   }
   if (sprite_batch_->getSegmentCount() > 0u) {
     sprite_batch_->prepareAllSegments(copy_pass);
   }
   SDL_EndGPUCopyPass(copy_pass);
+
+  // Phase 1b: Single batched compute scatter for animated tile sprite_id patches
+  if (state.chunk_cache.hasPreparedSpriteIdPatches()) {
+    state.chunk_cache.dispatchSpriteIdPatches(cmd, *pipeline_cache_);
+  }
 
   // Phase 2: Single RenderPass targeting offscreen R8G8B8A8_UNORM color target
   const SDL_GPUColorTargetInfo color_target = target.makeClearColorTargetInfo(

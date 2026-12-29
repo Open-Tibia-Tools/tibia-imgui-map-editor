@@ -30,10 +30,11 @@ void MinimapPageCache::evictIfNeeded() {
   }
 }
 
-bool MinimapPageCache::allocatePageTexture(SDL_GPUDevice *device,
-                                           SDL_GPUCopyPass *copy_pass,
-                                           GpuStagingRing &staging,
-                                           PageEntry &entry) {
+bool MinimapPageCache::buildAndUploadNewPage(
+    SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+    PageEntry &entry, const std::vector<Domain::Chunk *> &chunks,
+    int32_t page_wx0, int32_t page_wy0,
+    const Services::ClientDataService *client_data) {
   if (device == nullptr || copy_pass == nullptr) {
     return false;
   }
@@ -44,18 +45,49 @@ bool MinimapPageCache::allocatePageTexture(SDL_GPUDevice *device,
     return false;
   }
 
-  if (zeros_page_.empty()) {
-    zeros_page_.assign(static_cast<size_t>(PAGE_SIZE) * PAGE_SIZE, 0u);
-  }
-
   constexpr uint32_t kPageBytes =
       static_cast<uint32_t>(PAGE_SIZE) * static_cast<uint32_t>(PAGE_SIZE);
+  page_buf_.assign(kPageBytes, 0u);
+
+  for (const Domain::Chunk *chunk : chunks) {
+    if (!chunk) {
+      continue;
+    }
+    const int32_t local_cx = (chunk->world_x - page_wx0) / CHUNK_SIZE;
+    const int32_t local_cy = (chunk->world_y - page_wy0) / CHUNK_SIZE;
+    if (local_cx < 0 || local_cx >= CHUNKS_PER_PAGE_SIDE || local_cy < 0 ||
+        local_cy >= CHUNKS_PER_PAGE_SIDE) {
+      continue;
+    }
+
+    const int slot = local_cy * CHUNKS_PER_PAGE_SIDE + local_cx;
+    const uint32_t ver = chunk->getContentVersion();
+    const bool has_tiles = chunk->getNonEmptyCount() > 0;
+    entry.chunk_versions[slot] = ver;
+    entry.chunk_nonempty[slot] = static_cast<uint8_t>(has_tiles);
+    if (!has_tiles) {
+      continue;
+    }
+
+    const size_t base_x = static_cast<size_t>(local_cx) * CHUNK_SIZE;
+    const size_t base_y = static_cast<size_t>(local_cy) * CHUNK_SIZE;
+    chunk->forEachTileWithCoords(
+        [&](const Domain::Tile *tile, int lx, int ly) {
+          if (!tile) {
+            return;
+          }
+          page_buf_[(base_y + static_cast<size_t>(ly)) * PAGE_SIZE + base_x +
+                    static_cast<size_t>(lx)] =
+              Services::resolveTileMinimapColor(*tile, client_data);
+        });
+  }
+
   const GpuStagingRing::Allocation alloc = staging.allocate(kPageBytes, 512u);
   if (!alloc.isValid()) {
     entry.texture.reset();
     return false;
   }
-  std::memcpy(alloc.cpu_ptr, zeros_page_.data(), kPageBytes);
+  std::memcpy(alloc.cpu_ptr, page_buf_.data(), kPageBytes);
   staging.unmapAll();
 
   SDL_GPUTextureTransferInfo src{};
@@ -257,13 +289,12 @@ SDL_GPUTexture *MinimapPageCache::syncAndGetPage(
   entry.chunk_nonempty.fill(0);
   entry.lru_it = lru_order_.begin();
 
-  if (!allocatePageTexture(device, copy_pass, staging, entry)) {
+  if (!buildAndUploadNewPage(device, copy_pass, staging, entry, scratch_chunks_,
+                             page_wx0, page_wy0, client_data)) {
     lru_order_.erase(entry.lru_it);
     entries_.erase(ins_it);
     return nullptr;
   }
-  syncChunkUploads(copy_pass, staging, entry, scratch_chunks_, page_wx0,
-                   page_wy0, client_data);
   evictIfNeeded();
   return entry.texture.handle();
 }

@@ -42,6 +42,9 @@ public:
   [[nodiscard]] SDL_GPUGraphicsPipeline *
   getOrCreate(PipelineId id, SDL_GPUTextureFormat color_format);
 
+  [[nodiscard]] SDL_GPUComputePipeline *
+  getOrCreateCompute(ComputeShaderId id);
+
   [[nodiscard]] bool prewarmAll(SDL_GPUTextureFormat color_format);
 
   [[nodiscard]] bool isInitialized() const noexcept {
@@ -75,6 +78,8 @@ private:
   std::filesystem::path shader_directory_;
   std::array<LoadedShaderProgram, static_cast<size_t>(ShaderId::Count)>
       shaders_{};
+  std::array<GpuComputePipeline, static_cast<size_t>(ComputeShaderId::Count)>
+      compute_pipelines_{};
   std::unordered_map<PipelineKey, GpuGraphicsPipeline, PipelineKeyHash>
       pipelines_;
 };

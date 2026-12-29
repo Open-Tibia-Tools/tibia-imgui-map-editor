@@ -110,8 +110,15 @@ void testPipelineCacheCreation(TestSupport::GpuTestContext &ctx,
   require(cache.cachedPipelineCount() == kAllPipelines.size(),
           "Cached PSO count mismatch");
 
+  SDL_GPUComputePipeline *compute_pso =
+      cache.getOrCreateCompute(ComputeShaderId::TilePatch);
+  require(compute_pso != nullptr,
+          "Failed to create ComputeShaderId::TilePatch PSO");
+  require(cache.getOrCreateCompute(ComputeShaderId::TilePatch) == compute_pso,
+          "GpuPipelineCache must return cached compute PSO pointer");
+
   std::cout << "[PASS] GpuPipelineCache created all " << kAllPipelines.size()
-            << " PSOs cleanly\n";
+            << " graphics PSOs + TilePatch compute PSO cleanly\n";
 }
 
 void testRenderTargetDrawAndReadback(TestSupport::GpuTestContext &ctx,

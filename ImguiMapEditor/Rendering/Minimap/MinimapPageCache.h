@@ -108,10 +108,11 @@ private:
 
   void touchLru(PageEntry &entry, const PageKey &key);
   void evictIfNeeded();
-  [[nodiscard]] bool allocatePageTexture(SDL_GPUDevice *device,
-                                         SDL_GPUCopyPass *copy_pass,
-                                         GpuStagingRing &staging,
-                                         PageEntry &entry);
+  [[nodiscard]] bool buildAndUploadNewPage(
+      SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass,
+      GpuStagingRing &staging, PageEntry &entry,
+      const std::vector<Domain::Chunk *> &chunks, int32_t page_wx0,
+      int32_t page_wy0, const Services::ClientDataService *client_data);
   [[nodiscard]] bool uploadChunkRect(SDL_GPUCopyPass *copy_pass,
                                      GpuStagingRing &staging,
                                      SDL_GPUTexture *texture, int32_t dst_x,
@@ -130,7 +131,7 @@ private:
   std::array<uint8_t, CHUNK_SIZE * CHUNK_SIZE> chunk_buf_{};
   std::array<uint8_t, CHUNK_SIZE * CHUNK_SIZE> zeros_chunk_{};
   std::array<uint8_t, CHUNKS_PER_PAGE> seen_slot_{};
-  std::vector<uint8_t> zeros_page_;
+  std::vector<uint8_t> page_buf_;
 };
 
 } // namespace Rendering

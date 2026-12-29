@@ -1,9 +1,11 @@
 #include "Rendering/Tile/ChunkSpriteCache.h"
 
 #include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <spdlog/spdlog.h>
@@ -12,6 +14,21 @@ namespace MapEditor::Rendering {
 
 namespace {
 constexpr uint32_t kAllocGranularity = 64u;
+constexpr uint32_t kInitialPatchBufferBytes = 64u * 1024u;
+
+struct GpuSpriteIdPatchEntry {
+  uint32_t byte_offset = 0;
+  uint32_t sprite_id = 0;
+};
+static_assert(sizeof(GpuSpriteIdPatchEntry) == 8);
+
+struct alignas(16) TilePatchComputeUniforms {
+  uint32_t patch_offset = 0;
+  uint32_t patch_count = 0;
+  uint32_t max_slab_bytes = 0;
+  uint32_t _pad0 = 0;
+};
+static_assert(sizeof(TilePatchComputeUniforms) == 16);
 
 uint32_t alignUp(uint32_t count) {
   return (count + kAllocGranularity - 1u) & ~(kAllocGranularity - 1u);
@@ -126,6 +143,7 @@ void ChunkSpriteCache::invalidate(int32_t chunk_x, int32_t chunk_y,
 void ChunkSpriteCache::invalidateAll() {
   global_generation_++;
   pending_patches_.clear();
+  prepared_patch_runs_.clear();
   for (auto &entry : pool_) {
     if (entry.active) {
       entry.valid = false;
@@ -135,6 +153,9 @@ void ChunkSpriteCache::invalidateAll() {
 
 void ChunkSpriteCache::clear() {
   pending_patches_.clear();
+  prepared_patch_runs_.clear();
+  patch_buffer_.reset();
+  patch_buffer_bytes_ = 0;
   for (auto &slab : slabs_) {
     slab.buffer.reset();
     slab.free_blocks.clear();
@@ -250,7 +271,8 @@ bool ChunkSpriteCache::createNewSlab() {
       static_cast<uint32_t>(SLAB_CAPACITY * sizeof(TileInstance));
 
   SDL_GPUBufferCreateInfo info{};
-  info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+  info.usage = SDL_GPU_BUFFERUSAGE_VERTEX |
+               SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
   info.size = kSlabBytes;
 
   GpuBuffer buffer(device_->handle(),
@@ -267,6 +289,36 @@ bool ChunkSpriteCache::createNewSlab() {
   slab.used = 0;
   slab.free_blocks.push_back(FreeBlock{0u, SLAB_CAPACITY});
   slabs_.push_back(std::move(slab));
+  return true;
+}
+
+bool ChunkSpriteCache::ensurePatchBufferCapacity(uint32_t required_bytes) {
+  if (device_ == nullptr || !device_->isValid() || required_bytes == 0u) {
+    return false;
+  }
+  if (patch_buffer_.isValid() && required_bytes <= patch_buffer_bytes_) {
+    return true;
+  }
+
+  const uint32_t alloc_bytes = std::max(
+      required_bytes,
+      std::max(kInitialPatchBufferBytes, patch_buffer_bytes_ * 2u));
+
+  SDL_GPUBufferCreateInfo info{};
+  info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+  info.size = alloc_bytes;
+
+  GpuBuffer created(device_->handle(),
+                    SDL_CreateGPUBuffer(device_->handle(), &info));
+  if (!created) {
+    spdlog::error("ChunkSpriteCache: SDL_CreateGPUBuffer(patch_buffer, {}) "
+                  "failed: {}",
+                  alloc_bytes, SDL_GetError());
+    return false;
+  }
+
+  patch_buffer_ = std::move(created);
+  patch_buffer_bytes_ = alloc_bytes;
   return true;
 }
 
@@ -466,6 +518,140 @@ void ChunkSpriteCache::queueSpriteIdPatch(const CachedChunk *chunk,
   });
 }
 
+bool ChunkSpriteCache::prepareSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
+                                              GpuStagingRing &staging) {
+  prepared_patch_runs_.clear();
+  if (pending_patches_.empty()) {
+    return true;
+  }
+  if (copy_pass == nullptr || device_ == nullptr || !device_->isValid() ||
+      !staging.isInitialized()) {
+    pending_patches_.clear();
+    return false;
+  }
+
+  std::array<uint32_t, MAX_SLABS> slab_counts{};
+  const size_t slab_limit = std::min<size_t>(slabs_.size(), MAX_SLABS);
+  uint32_t total_valid = 0u;
+  for (const PendingSpriteIdPatch &p : pending_patches_) {
+    if (p.slab_index < slab_limit && slabs_[p.slab_index].buffer.isValid()) {
+      ++slab_counts[p.slab_index];
+      ++total_valid;
+    }
+  }
+  if (total_valid == 0u) {
+    pending_patches_.clear();
+    return true;
+  }
+
+  const uint64_t total_bytes_64 =
+      static_cast<uint64_t>(total_valid) * sizeof(GpuSpriteIdPatchEntry);
+  if (total_bytes_64 == 0u || total_bytes_64 > UINT32_MAX) {
+    pending_patches_.clear();
+    return false;
+  }
+  const uint32_t total_bytes = static_cast<uint32_t>(total_bytes_64);
+  if (!ensurePatchBufferCapacity(total_bytes)) {
+    pending_patches_.clear();
+    return false;
+  }
+
+  const auto alloc = staging.allocate(total_bytes, 16u);
+  if (!alloc.isValid()) {
+    spdlog::error("ChunkSpriteCache::prepareSpriteIdPatches: staging alloc "
+                  "failed");
+    pending_patches_.clear();
+    return false;
+  }
+
+  std::array<uint32_t, MAX_SLABS> slab_cursors{};
+  uint32_t running_offset = 0u;
+  for (uint32_t s = 0u; s < static_cast<uint32_t>(slab_limit); ++s) {
+    if (slab_counts[s] > 0u) {
+      slab_cursors[s] = running_offset;
+      prepared_patch_runs_.push_back(
+          PreparedPatchRun{s, running_offset, slab_counts[s]});
+      running_offset += slab_counts[s];
+    }
+  }
+
+  auto *dst_entries = static_cast<GpuSpriteIdPatchEntry *>(alloc.cpu_ptr);
+  for (const PendingSpriteIdPatch &p : pending_patches_) {
+    if (p.slab_index < slab_limit && slabs_[p.slab_index].buffer.isValid()) {
+      const uint32_t idx = slab_cursors[p.slab_index]++;
+      dst_entries[idx] = GpuSpriteIdPatchEntry{p.byte_offset, p.new_sprite_id};
+    }
+  }
+  staging.unmapAll();
+
+  const SDL_GPUTransferBufferLocation src{alloc.transfer_buffer, alloc.offset};
+  const SDL_GPUBufferRegion dst{patch_buffer_.get(), 0u, total_bytes};
+  SDL_UploadToGPUBuffer(copy_pass, &src, &dst, true);
+
+  pending_patches_.clear();
+  return true;
+}
+
+void ChunkSpriteCache::dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
+                                               GpuPipelineCache &pipelines) {
+  if (prepared_patch_runs_.empty()) {
+    return;
+  }
+  if (cmd == nullptr || !patch_buffer_.isValid()) {
+    prepared_patch_runs_.clear();
+    return;
+  }
+
+  SDL_GPUComputePipeline *pso =
+      pipelines.getOrCreateCompute(ComputeShaderId::TilePatch);
+  if (pso == nullptr) {
+    spdlog::error("ChunkSpriteCache::dispatchSpriteIdPatches: missing "
+                  "TilePatch compute pipeline");
+    prepared_patch_runs_.clear();
+    return;
+  }
+
+  SDL_GPUBuffer *ro_patch_buf = patch_buffer_.get();
+  for (const PreparedPatchRun &run : prepared_patch_runs_) {
+    if (run.count == 0u || run.slab_index >= slabs_.size() ||
+        !slabs_[run.slab_index].buffer.isValid()) {
+      continue;
+    }
+
+    const SDL_GPUStorageBufferReadWriteBinding rw_binding{
+        .buffer = slabs_[run.slab_index].buffer.get(),
+        .cycle = false,
+    };
+    SDL_GPUComputePass *comp_pass =
+        SDL_BeginGPUComputePass(cmd, nullptr, 0u, &rw_binding, 1u);
+    if (comp_pass == nullptr) {
+      spdlog::error("ChunkSpriteCache::dispatchSpriteIdPatches: "
+                    "SDL_BeginGPUComputePass failed: {}",
+                    SDL_GetError());
+      continue;
+    }
+
+    SDL_BindGPUComputePipeline(comp_pass, pso);
+    SDL_BindGPUComputeStorageBuffers(comp_pass, 0u, &ro_patch_buf, 1u);
+
+    const TilePatchComputeUniforms ubo{
+        .patch_offset = run.first_patch,
+        .patch_count = run.count,
+        .max_slab_bytes =
+            slabs_[run.slab_index].capacity *
+            static_cast<uint32_t>(sizeof(TileInstance)),
+        ._pad0 = 0u,
+    };
+    SDL_PushGPUComputeUniformData(cmd, 0u, &ubo, sizeof(ubo));
+
+    const uint32_t group_count = (run.count + 63u) / 64u;
+    SDL_DispatchGPUCompute(comp_pass, group_count, 1u, 1u);
+    SDL_EndGPUComputePass(comp_pass);
+  }
+
+  prepared_patch_runs_.clear();
+}
+
 void ChunkSpriteCache::flushSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
                                             GpuStagingRing &staging) {
   if (pending_patches_.empty() || copy_pass == nullptr ||
@@ -508,71 +694,6 @@ void ChunkSpriteCache::flushSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
     SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
   }
 
-  pending_patches_.clear();
-}
-
-void ChunkSpriteCache::flushSpriteIdPatches(GpuDevice &device) {
-  if (pending_patches_.empty() || !device.isValid()) {
-    pending_patches_.clear();
-    return;
-  }
-
-  const uint64_t total_bytes_64 =
-      static_cast<uint64_t>(pending_patches_.size()) * sizeof(uint32_t);
-  if (total_bytes_64 == 0u || total_bytes_64 > UINT32_MAX) {
-    pending_patches_.clear();
-    return;
-  }
-  const uint32_t total_bytes = static_cast<uint32_t>(total_bytes_64);
-
-  SDL_GPUTransferBufferCreateInfo tb_info{};
-  tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-  tb_info.size = total_bytes;
-  GpuTransferBuffer staging(
-      device.handle(),
-      SDL_CreateGPUTransferBuffer(device.handle(), &tb_info));
-  if (!staging) {
-    pending_patches_.clear();
-    return;
-  }
-
-  void *mapped = SDL_MapGPUTransferBuffer(device.handle(), staging.get(), false);
-  if (mapped == nullptr) {
-    pending_patches_.clear();
-    return;
-  }
-  auto *dst_ids = static_cast<uint32_t *>(mapped);
-  for (size_t i = 0; i < pending_patches_.size(); ++i) {
-    dst_ids[i] = pending_patches_[i].new_sprite_id;
-  }
-  SDL_UnmapGPUTransferBuffer(device.handle(), staging.get());
-
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device.handle());
-  if (cmd == nullptr) {
-    pending_patches_.clear();
-    return;
-  }
-  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd);
-  if (copy_pass == nullptr) {
-    SDL_CancelGPUCommandBuffer(cmd);
-    pending_patches_.clear();
-    return;
-  }
-
-  for (size_t i = 0; i < pending_patches_.size(); ++i) {
-    const PendingSpriteIdPatch &p = pending_patches_[i];
-    if (p.slab_index >= slabs_.size() || !slabs_[p.slab_index].buffer.isValid()) {
-      continue;
-    }
-    SDL_GPUTransferBufferLocation src{
-        staging.get(), static_cast<uint32_t>(i * sizeof(uint32_t))};
-    SDL_GPUBufferRegion dst{slabs_[p.slab_index].buffer.get(), p.byte_offset,
-                            sizeof(uint32_t)};
-    SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
-  }
-
-  SDL_EndGPUCopyPass(copy_pass);
-  (void)SDL_SubmitGPUCommandBuffer(cmd);
   pending_patches_.clear();
 }
 

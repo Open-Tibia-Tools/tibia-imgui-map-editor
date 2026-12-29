@@ -244,4 +244,66 @@ GpuShaderLoader::loadProgram(SDL_GPUDevice *device,
   return loadProgram(device, meta->id, shader_directory);
 }
 
+GpuComputePipeline GpuShaderLoader::loadComputePipeline(
+    SDL_GPUDevice *device, ComputeShaderId shader_id,
+    const std::filesystem::path &shader_directory) {
+  if (device == nullptr || shader_id >= ComputeShaderId::Count) {
+    return {};
+  }
+
+  const ComputeShaderMeta &meta = getComputeShaderMetadata(shader_id);
+  const SDL_GPUShaderFormat format = selectPreferredFormat(device);
+  const FormatInfo fmt_info = getFormatInfo(format);
+  if (fmt_info.format == SDL_GPU_SHADERFORMAT_INVALID) {
+    spdlog::error("GpuShaderLoader: no supported compute shader format");
+    return {};
+  }
+
+  const std::filesystem::path root =
+      resolveCompiledShadersRoot(shader_directory);
+  if (root.empty()) {
+    spdlog::error("GpuShaderLoader: could not locate compiled shaders root");
+    return {};
+  }
+
+  std::string filename(meta.name);
+  filename.append(fmt_info.ext);
+  const std::filesystem::path shader_path = root / fmt_info.subdir / filename;
+
+  std::vector<uint8_t> bytecode;
+  if (!readBinaryFile(shader_path, bytecode)) {
+    spdlog::error("GpuShaderLoader: failed to read compute shader '{}'",
+                  Utils::fromUtf8Path(shader_path));
+    return {};
+  }
+
+  const std::string entrypoint(fmt_info.use_msl_entrypoint
+                                   ? meta.msl_entry_point
+                                   : meta.entry_point);
+
+  SDL_GPUComputePipelineCreateInfo info{};
+  info.code_size = bytecode.size();
+  info.code = bytecode.data();
+  info.entrypoint = entrypoint.c_str();
+  info.format = fmt_info.format;
+  info.num_samplers = meta.num_samplers;
+  info.num_readonly_storage_textures = meta.num_readonly_storage_textures;
+  info.num_readonly_storage_buffers = meta.num_readonly_storage_buffers;
+  info.num_readwrite_storage_textures = meta.num_readwrite_storage_textures;
+  info.num_readwrite_storage_buffers = meta.num_readwrite_storage_buffers;
+  info.num_uniform_buffers = meta.num_uniform_buffers;
+  info.threadcount_x = meta.threadcount_x;
+  info.threadcount_y = meta.threadcount_y;
+  info.threadcount_z = meta.threadcount_z;
+
+  GpuComputePipeline pipeline(device,
+                              SDL_CreateGPUComputePipeline(device, &info));
+  if (!pipeline) {
+    spdlog::error("GpuShaderLoader: SDL_CreateGPUComputePipeline failed for "
+                  "'{}': {}",
+                  Utils::fromUtf8Path(shader_path), SDL_GetError());
+  }
+  return pipeline;
+}
+
 } // namespace MapEditor::Rendering
