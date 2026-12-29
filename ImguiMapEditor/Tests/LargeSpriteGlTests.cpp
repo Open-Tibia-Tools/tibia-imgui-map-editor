@@ -1,5 +1,4 @@
-#include <glad/glad.h>
-#include <GLFW/glfw3.h>
+#include "Tests/SdlGlTestGuard.h"
 
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
@@ -53,30 +52,8 @@ void requireNear(float actual, float expected, const std::string &msg) {
 }
 
 struct GlContextGuard {
-  GLFWwindow *window = nullptr;
-  GlContextGuard() {
-    if (!glfwInit()) {
-      throw std::runtime_error("Failed to initialize GLFW");
-    }
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    window = glfwCreateWindow(128, 128, "LargeSpriteGlTests", nullptr, nullptr);
-    if (!window) {
-      glfwTerminate();
-      throw std::runtime_error("Failed to create headless GLFW window");
-    }
-    glfwMakeContextCurrent(window);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(window);
-      glfwTerminate();
-      throw std::runtime_error("Failed to initialize GLAD");
-    }
-  }
-  ~GlContextGuard() {
-    if (window) {
-      glfwDestroyWindow(window);
-    }
-    glfwTerminate();
-  }
+  TestSupport::SdlGlTestGuard guard;
+  GlContextGuard() : guard("LargeSpriteGlTests", 128, 128) {}
 };
 
 class SyntheticSpriteSource final : public IO::ISpriteSource {

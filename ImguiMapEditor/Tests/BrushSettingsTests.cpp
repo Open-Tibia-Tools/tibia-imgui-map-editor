@@ -1,5 +1,4 @@
-#include <glad/glad.h>
-#include <GLFW/glfw3.h>
+#include "Tests/SdlGlTestGuard.h"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -59,59 +58,34 @@ void testRelativeLoadFromNestedWorkingDir() {
 }
 
 void testPNGIconCacheLoading() {
-  if (!glfwInit()) {
-    throw std::runtime_error("Failed to initialize GLFW");
-  }
+  TestSupport::SdlGlTestGuard gl_guard("Headless Test Context", 100, 100);
 
-  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-  GLFWwindow *window =
-      glfwCreateWindow(100, 100, "Headless Test Context", nullptr, nullptr);
-  if (!window) {
-    glfwTerminate();
-    throw std::runtime_error("Failed to create headless GLFW window");
-  }
+  MapEditor::UI::IconTextureCache cache;
+  fs::path projectRoot = BRUSH_SETTINGS_TESTS_SOURCE_DIR;
+  fs::path assetsDir = projectRoot.parent_path() / "assets" / "png";
 
-  glfwMakeContextCurrent(window);
-  if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    throw std::runtime_error("Failed to initialize GLAD loader");
-  }
+  std::cout << "[Test] Loading assets from resolved dir: "
+            << assetsDir.string() << std::endl;
+  cache.loadAll(assetsDir.string());
 
-  try {
-    MapEditor::UI::IconTextureCache cache;
-    fs::path projectRoot = BRUSH_SETTINGS_TESTS_SOURCE_DIR;
-    fs::path assetsDir = projectRoot.parent_path() / "assets" / "png";
+  auto eraserInfo = cache.getIcon("eraser");
+  require(eraserInfo.texture.isValid(),
+          "Eraser icon texture should be loaded");
+  require(eraserInfo.width > 0 && eraserInfo.height > 0,
+          "Eraser icon dimensions should be > 0");
 
-    std::cout << "[Test] Loading assets from resolved dir: "
-              << assetsDir.string() << std::endl;
-    cache.loadAll(assetsDir.string());
+  auto pzInfo = cache.getIcon("protection_zone");
+  require(pzInfo.texture.isValid(),
+          "PZ icon texture should be loaded");
 
-    auto eraserInfo = cache.getIcon("eraser");
-    require(eraserInfo.texture.isValid(),
-            "Eraser icon texture should be loaded");
-    require(eraserInfo.width > 0 && eraserInfo.height > 0,
-            "Eraser icon dimensions should be > 0");
+  auto npcSpawnInfo = cache.getIcon("place_npc_spawn");
+  require(npcSpawnInfo.texture.isValid() &&
+              npcSpawnInfo.width == 32 && npcSpawnInfo.height == 32,
+          "place_npc_spawn 32x32 icon texture should be loaded");
 
-    auto pzInfo = cache.getIcon("protection_zone");
-    require(pzInfo.texture.isValid(),
-            "PZ icon texture should be loaded");
+  testRelativeLoadFromNestedWorkingDir();
 
-    auto npcSpawnInfo = cache.getIcon("place_npc_spawn");
-    require(npcSpawnInfo.texture.isValid() &&
-                npcSpawnInfo.width == 32 && npcSpawnInfo.height == 32,
-            "place_npc_spawn 32x32 icon texture should be loaded");
-
-    testRelativeLoadFromNestedWorkingDir();
-
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    std::cout << "PNG Icon Cache tests OK" << std::endl;
-  } catch (const std::exception &) {
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    throw;
-  }
+  std::cout << "PNG Icon Cache tests OK" << std::endl;
 }
 
 } // namespace

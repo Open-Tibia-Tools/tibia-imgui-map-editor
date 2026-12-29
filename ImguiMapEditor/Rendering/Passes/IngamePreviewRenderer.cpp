@@ -132,19 +132,29 @@ FramebufferCrop IngamePreviewRenderer::renderGamePreviewToOwnedTarget(
     const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
     const Services::ViewSettings &view_settings, int widget_w, int widget_h,
     const AnimationTicks &anim_ticks, bool show_player,
-    std::optional<int64_t> now_ms_override) {
+    std::optional<int64_t> now_ms_override,
+    float fb_scale_x, float fb_scale_y) {
   if (widget_w < 1 || widget_h < 1) {
     return computeGeometry(state.viewport, widget_w, widget_h,
                            show_player ? state.player.walk_offset_x : 0.0f,
                            show_player ? state.player.walk_offset_y : 0.0f);
   }
+  const float sx =
+      (fb_scale_x > 0.0f && std::isfinite(fb_scale_x)) ? fb_scale_x : 1.0f;
+  const float sy =
+      (fb_scale_y > 0.0f && std::isfinite(fb_scale_y)) ? fb_scale_y : 1.0f;
+  const int phys_w = std::max(
+      1, static_cast<int>(std::lround(static_cast<double>(widget_w) * sx)));
+  const int phys_h = std::max(
+      1, static_cast<int>(std::lround(static_cast<double>(widget_h) * sy)));
+
   if (!owned_fbo_) {
     owned_fbo_ = std::make_unique<Framebuffer>();
   }
-  if (!owned_fbo_->resize(widget_w, widget_h) || !owned_fbo_->isValid()) {
+  if (!owned_fbo_->resize(phys_w, phys_h) || !owned_fbo_->isValid()) {
     spdlog::error(
         "IngamePreviewRenderer: Failed to resize owned framebuffer to {}x{}",
-        widget_w, widget_h);
+        phys_w, phys_h);
     return {};
   }
 
@@ -154,7 +164,7 @@ FramebufferCrop IngamePreviewRenderer::renderGamePreviewToOwnedTarget(
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
   const FramebufferCrop crop = renderGamePreviewToViewport(
-      map, state, view_settings, widget_w, widget_h, anim_ticks, show_player,
+      map, state, view_settings, phys_w, phys_h, anim_ticks, show_player,
       now_ms_override);
   owned_fbo_->unbind();
   glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2],

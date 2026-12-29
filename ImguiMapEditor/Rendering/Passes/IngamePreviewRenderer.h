@@ -95,15 +95,23 @@ public:
       std::optional<int64_t> now_ms_override = std::nullopt);
 
   // Renders directly into an internally owned display-resolution FBO
-  // (widget_w x widget_h), preserving caller FBO/viewport state.
+  // (lround(widget_w * fb_scale_x) x lround(widget_h * fb_scale_y)), preserving
+  // caller FBO/viewport state.
   FramebufferCrop renderGamePreviewToOwnedTarget(
       const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
       const Services::ViewSettings &view_settings, int widget_w, int widget_h,
       const AnimationTicks &anim_ticks, bool show_player,
-      std::optional<int64_t> now_ms_override = std::nullopt);
+      std::optional<int64_t> now_ms_override = std::nullopt,
+      float fb_scale_x = 1.0f, float fb_scale_y = 1.0f);
 
   [[nodiscard]] uint32_t getOwnedTextureId() const noexcept {
     return owned_fbo_ ? owned_fbo_->getTextureId() : 0u;
+  }
+  [[nodiscard]] int getOwnedFramebufferWidth() const noexcept {
+    return owned_fbo_ ? owned_fbo_->getWidth() : 0;
+  }
+  [[nodiscard]] int getOwnedFramebufferHeight() const noexcept {
+    return owned_fbo_ ? owned_fbo_->getHeight() : 0;
   }
 
   // Legacy overload kept for backwards compatibility.

@@ -154,8 +154,9 @@ void loadLegacyMaterialsAndXml(const fs::path &data_ver_dir,
 }
 
 void captureSilhouetteAndPreviewShot(
-    GLFWwindow *win, const fs::path &out_path, const fs::path &shader_dir,
-    Domain::ChunkedMap &map, Services::ClientDataService &client_data,
+    SDL_Window *win, SDL_GLContext gl_ctx, const fs::path &out_path,
+    const fs::path &shader_dir, Domain::ChunkedMap &map,
+    Services::ClientDataService &client_data,
     Services::SpriteManager &sprite_manager, Rendering::MapRenderer &renderer,
     Rendering::RenderState &state, Services::ViewSettings &settings,
     const Domain::Position &center, const Rendering::AnimationTicks &ticks) {
@@ -183,7 +184,7 @@ void captureSilhouetteAndPreviewShot(
   renderer.render(map, state, kCaptureWidth, kCaptureHeight, ticks);
   glFinish();
 
-  VisualProof::ScopedImGuiGlfw imgui(win);
+  VisualProof::ScopedImGuiSdl imgui(win, gl_ctx);
   imgui.applyDpiScale(1.0f);
   VisualProof::OffscreenRgbaFbo fbo(kCaptureWidth, kCaptureHeight);
 
@@ -556,8 +557,9 @@ int main(int argc, char **argv) {
                   renderMapShot(renderer, map, state, ghost_vs, sm, 32704.0f, 31594.0f, 7, 1.0f, fixed_ticks));
 
     captureSilhouetteAndPreviewShot(
-        gl_ctx.window, out_dir / "06_thais_silhouette_preview.png", shader_dir,
-        map, cd1525, sm, renderer, state, settings, {32369, 32241, 7}, fixed_ticks);
+        gl_ctx.window(), gl_ctx.context(),
+        out_dir / "06_thais_silhouette_preview.png", shader_dir, map, cd1525,
+        sm, renderer, state, settings, {32369, 32241, 7}, fixed_ticks);
     manifest_images.push_back({"06_thais_silhouette_preview.png", kCaptureWidth, kCaptureHeight});
     std::cout << "[CAPTURED] 06_thais_silhouette_preview.png (" << kCaptureWidth << "x" << kCaptureHeight << ")\n";
 
@@ -655,7 +657,8 @@ int main(int argc, char **argv) {
       std::cerr << "Missing Tibia1098/thais.otbm in " << Utils::fromUtf8Path(dir_1098) << "\n";
       return 77;
     }
-    VisualProof::captureFullUiAtDpiScales(gl_ctx.window, dir_1098, out_dir, shader_dir);
+    VisualProof::captureFullUiAtDpiScales(gl_ctx.window(), gl_ctx.context(),
+                                          dir_1098, out_dir, shader_dir);
     manifest_images.push_back({"08a_ui_100.png", kCaptureWidth, kCaptureHeight});
     manifest_images.push_back({"08b_ui_150.png", kCaptureWidth, kCaptureHeight});
     manifest_images.push_back({"08c_ui_200.png", kCaptureWidth, kCaptureHeight});

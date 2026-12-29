@@ -1,6 +1,4 @@
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "Tests/SdlGlTestGuard.h"
 
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
@@ -42,33 +40,9 @@ void require(bool cond, const std::string &msg) {
 }
 
 struct GlContextGuard {
-  GLFWwindow *window = nullptr;
-  explicit GlContextGuard(int major = 3, int minor = 3) {
-    if (!glfwInit()) {
-      throw std::runtime_error("glfwInit failed");
-    }
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, minor);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    window = glfwCreateWindow(64, 64, "MinimapGlTests", nullptr, nullptr);
-    if (!window) {
-      glfwTerminate();
-      throw std::runtime_error("glfwCreateWindow failed");
-    }
-    glfwMakeContextCurrent(window);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(window);
-      glfwTerminate();
-      throw std::runtime_error("gladLoadGLLoader failed");
-    }
-  }
-  ~GlContextGuard() {
-    if (window) {
-      glfwDestroyWindow(window);
-    }
-    glfwTerminate();
-  }
+  TestSupport::SdlGlTestGuard guard;
+  explicit GlContextGuard(int major = 3, int minor = 3)
+      : guard("MinimapGlTests", 64, 64, major, minor, major != 3) {}
 };
 
 struct DummySpriteSource final : IO::ISpriteSource {

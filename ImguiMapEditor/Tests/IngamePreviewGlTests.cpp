@@ -1,6 +1,4 @@
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "Tests/SdlGlTestGuard.h"
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -46,34 +44,8 @@ void require(bool cond, const std::string &msg) {
 }
 
 struct GlContextGuard {
-  GLFWwindow *window = nullptr;
-  GlContextGuard() {
-    if (!glfwInit()) throw std::runtime_error("glfwInit failed");
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    window = glfwCreateWindow(64, 64, "IngamePreviewGlTests", nullptr, nullptr);
-    if (!window) {
-      glfwDefaultWindowHints();
-      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-      window = glfwCreateWindow(64, 64, "IngamePreviewGlTests", nullptr, nullptr);
-    }
-    if (!window) {
-      glfwTerminate();
-      throw std::runtime_error("glfwCreateWindow failed");
-    }
-    glfwMakeContextCurrent(window);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(window);
-      glfwTerminate();
-      throw std::runtime_error("gladLoadGLLoader failed");
-    }
-  }
-  ~GlContextGuard() {
-    if (window) glfwDestroyWindow(window);
-    glfwTerminate();
-  }
+  TestSupport::SdlGlTestGuard guard;
+  GlContextGuard() : guard("IngamePreviewGlTests", 64, 64) {}
 };
 
 class SyntheticSpriteSource final : public IO::ISpriteSource {
