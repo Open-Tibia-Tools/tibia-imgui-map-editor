@@ -170,7 +170,7 @@ struct CanvasTestHarness {
 
     tabs.setClientData(&cd);
     {
-      auto initMap = std::make_unique<Domain::ChunkedMap>();
+      auto initMap = std::make_unique<MapEditor::Domain::ChunkedMap>();
       initMap->createNew(16, 16, 1098);
       tabs.openMap(std::move(initMap));
     }
