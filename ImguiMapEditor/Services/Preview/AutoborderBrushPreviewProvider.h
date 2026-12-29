@@ -13,19 +13,13 @@
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
+class IBrushSettings;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-} // namespace Autoborder
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Preview {
 
@@ -33,9 +27,10 @@ class AutoborderBrushPreviewProvider final : public IPreviewProvider {
 public:
   AutoborderBrushPreviewProvider(
       const ::MapEditor::Brushes::IBrush *brush,
-      const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
+      const Domain::ChunkedMap *map,
       const ::MapEditor::Brushes::BrushRegistry *registry = nullptr,
-      const ClientDataService *clientData = nullptr);
+      const Domain::IClientDataProvider *clientData = nullptr);
 
   bool isActive() const override;
   Domain::Position getAnchorPosition() const override { return anchor_; }
@@ -78,7 +73,7 @@ private:
   struct PreviewBuildMode {
     ::MapEditor::Brushes::BrushType brushType =
         ::MapEditor::Brushes::BrushType::Raw;
-    const Autoborder::AutoborderExperimentalConfig *expCfg = nullptr;
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *expCfg = nullptr;
     bool isEraser = false;
     bool isCtrl = false;
     bool isAlt = false;
@@ -108,10 +103,10 @@ private:
   static constexpr size_t kMaxSeedHistory = 64;
 
   const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
-  const ClientDataService *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   Autoborder::AutoborderEngine engine_;
   Autoborder::AutoborderScratch scratch_;
   Autoborder::TileDiffList diffsScratch_;

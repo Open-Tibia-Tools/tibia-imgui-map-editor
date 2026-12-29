@@ -69,20 +69,20 @@ void BuiltinBrushSet::bindRegistry(BrushRegistry *previousRegistry,
 }
 
 void BuiltinBrushSet::setBrushSettingsService(
-    Services::BrushSettingsService *service) {
+    IBrushSettings *service) {
   spawnBrush_.setSettingsService(service);
   npcSpawnBrush_.setSettingsService(service);
   eraserBrush_.setSettingsService(service);
 }
 
 void BuiltinBrushSet::setZoneToolRegistry(
-    Services::ZoneToolRegistry *registry) {
+    Domain::ZoneToolRegistry *registry) {
   zoneBrush_.setZoneToolRegistry(registry);
 }
 
 void BuiltinBrushSet::syncEraserContext(
     const BrushRegistry *registry,
-    const Services::BrushSettingsService *settings) {
+    const IBrushSettings *settings) {
   eraserBrush_.setBrushRegistry(registry);
   eraserBrush_.setSettingsService(settings);
 }

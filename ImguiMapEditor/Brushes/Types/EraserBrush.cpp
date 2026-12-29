@@ -5,7 +5,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {

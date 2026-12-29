@@ -11,7 +11,7 @@
 #include "Domain/Zones/IZoneClipboardPayload.h"
 #include "Services/Selection/PostBorderizeSelectionTracker.h"
 #include "Services/Selection/SelectionService.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Domain/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 #include <string>
 #include <unordered_map>
@@ -99,7 +99,7 @@ void applyCopiedTileToMap(
     }
   }
 
-  Services::TileMetadata::applyGroundMetadataOnPaste(
+  Domain::TileMetadata::applyGroundMetadataOnPaste(
       map, *ct.tile, target_tile, options.replace_mode, ground_pasted);
   if (options.replace_mode || ground_pasted) {
     zone_clear_positions.push_back(world_pos);

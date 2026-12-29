@@ -3,15 +3,12 @@
 
 namespace MapEditor::Brushes {
 class CreatureBrush;
+class IBrushSettings;
 }
 
 namespace MapEditor::Domain {
 class ChunkedMap;
 }
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Preview {
 
@@ -32,9 +29,9 @@ public:
    */
   explicit CreaturePreviewProvider(
       const std::string &creatureName,
-      const BrushSettingsService *brushSettings = nullptr,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr,
       uint8_t direction = 2,
-      const Brushes::CreatureBrush *brush = nullptr,
+      const ::MapEditor::Brushes::CreatureBrush *brush = nullptr,
       const Domain::ChunkedMap *map = nullptr);
 
   // IPreviewProvider interface
@@ -55,7 +52,7 @@ public:
 
 private:
   std::string creatureName_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Brushes::CreatureBrush *brush_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   uint8_t direction_ = 2;

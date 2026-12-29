@@ -9,9 +9,6 @@ class ChunkedMap;
 namespace History {
 class HistoryManager;
 }
-} // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
 
 class IZoneToolBehavior {
 public:
@@ -28,4 +25,4 @@ public:
                       Domain::History::HistoryManager *history = nullptr) = 0;
 };
 
-} // namespace MapEditor::Services
+} // namespace MapEditor::Domain

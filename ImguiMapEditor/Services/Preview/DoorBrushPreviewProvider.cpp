@@ -3,12 +3,13 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/DoorBrush.h"
 #include "Domain/ChunkedMap.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 
 namespace MapEditor::Services::Preview {
 
 DoorBrushPreviewProvider::DoorBrushPreviewProvider(
-    const Brushes::DoorBrush *brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::DoorBrush *brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map)
     : brush_(brush), brushSettings_(brushSettings), map_(map) {
   cachedLockDoors_ = brushSettings_ && brushSettings_->getLockDoors();

@@ -16,20 +16,18 @@ class HistoryManager;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class BrushSettingsService;
 namespace Autoborder {
 class AutoborderEngine;
 struct AutoborderScratch;
 struct PlacementIntent;
 } // namespace Autoborder
-namespace Preview {
-class PreviewService;
-}
 } // namespace MapEditor::Services
 
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
+class IBrushSettings;
+class IPreviewSession;
 class StrokeFootprintRasterizer;
 
 /**
@@ -42,8 +40,8 @@ public:
     Domain::ChunkedMap *map = nullptr;
     Domain::History::HistoryManager *history = nullptr;
     const BrushRegistry *registry = nullptr;
-    const Services::BrushSettingsService *settings = nullptr;
-    Services::Preview::PreviewService *previewService = nullptr;
+    const IBrushSettings *settings = nullptr;
+    IPreviewSession *previewService = nullptr;
     Services::Autoborder::AutoborderEngine *autoborderEngine = nullptr;
     Services::Autoborder::AutoborderScratch *autoborderScratch = nullptr;
     StrokeFootprintRasterizer *rasterizer = nullptr;
@@ -71,28 +69,28 @@ public:
 
   [[nodiscard]] static bool
   isBorderArtActive(const IBrush *activeBrush,
-                    const Services::BrushSettingsService *settings,
+                    const IBrushSettings *settings,
                     uint32_t modifiers,
                     const BorderArtOptions &opts) noexcept;
 
   [[nodiscard]] static bool
   isSmartAutoFeatherActive(const Domain::ChunkedMap *map,
                            const IBrush *activeBrush,
-                           const Services::BrushSettingsService *settings,
+                           const IBrushSettings *settings,
                            uint32_t modifiers, bool eraseMode,
                            bool geometricDragActive) noexcept;
 
   void paintBorderArtClick(
       const Domain::Position &center, uint32_t modifiers,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService,
+      const IBrushSettings *settings,
+      IPreviewSession *previewService,
       const std::function<bool(const Domain::Position &, uint32_t)>
           &paintFootprint);
 
   void continueBorderArtStroke(
       const Domain::Position &pos, uint32_t modifiers,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService,
+      const IBrushSettings *settings,
+      IPreviewSession *previewService,
       const std::function<bool(const Domain::Position &, uint32_t)>
           &paintFootprint);
 
@@ -103,23 +101,23 @@ public:
 
   [[nodiscard]] static bool
   isSeedSteppingActive(const IBrush *activeBrush,
-                       const Services::Preview::PreviewService *previewService,
-                       const Services::BrushSettingsService *settings) noexcept;
+                       const IPreviewSession *previewService,
+                       const IBrushSettings *settings) noexcept;
 
   [[nodiscard]] static bool
   canStepPreviewSeedBack(const IBrush *activeBrush,
-                         const Services::Preview::PreviewService *previewService,
-                         const Services::BrushSettingsService *settings) noexcept;
+                         const IPreviewSession *previewService,
+                         const IBrushSettings *settings) noexcept;
 
   static bool stepPreviewSeed(const IBrush *activeBrush,
-                              Services::Preview::PreviewService *previewService,
-                              const Services::BrushSettingsService *settings,
+                              IPreviewSession *previewService,
+                              const IBrushSettings *settings,
                               int delta);
 
   static void
   maybeRerollFeatheringSeed(const IBrush *activeBrush,
-                            Services::Preview::PreviewService *previewService,
-                            const Services::BrushSettingsService *settings,
+                            IPreviewSession *previewService,
+                            const IBrushSettings *settings,
                             bool eraseMode, uint32_t modifiers);
 
 private:

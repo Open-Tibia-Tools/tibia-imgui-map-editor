@@ -13,7 +13,7 @@
 #include "Domain/Tile.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyCapabilityResolver.h"

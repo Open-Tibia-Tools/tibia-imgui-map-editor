@@ -2,7 +2,7 @@
 
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ItemType.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -52,7 +52,7 @@ constexpr TileNeighbor kCardinalMask =
 }
 
 [[nodiscard]] bool isSolidOrBlockingBorder(
-    const Services::ClientDataService *clientData,
+    const Domain::IClientDataProvider *clientData,
     const GroundBrush *ownerBrush, const BorderBlock &block) noexcept {
   if (!clientData) {
     return false;
@@ -88,7 +88,7 @@ constexpr TileNeighbor kCardinalMask =
 bool tryResolveCurvedNarrowEdges(
     const BorderBlock &block, TileNeighbor alignment,
     std::array<EdgeType, 4> &outEdges, uint8_t &outCount,
-    const Services::ClientDataService *clientData,
+    const Domain::IClientDataProvider *clientData,
     const GroundBrush *ownerBrush,
     std::span<const GroundBorderClusterSource> extraSources) noexcept {
   if (isSolidOrBlockingBorder(clientData, ownerBrush, block)) {

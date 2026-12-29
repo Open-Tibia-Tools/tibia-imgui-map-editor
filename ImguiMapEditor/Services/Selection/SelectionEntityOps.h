@@ -7,6 +7,7 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Item;
 class Tile;
 namespace Selection {
@@ -54,6 +55,9 @@ public:
   [[nodiscard]] static bool
   isBorderLayerItem(const Domain::Item *item,
                     const ClientDataService *client_data = nullptr) noexcept;
+  [[nodiscard]] static bool
+  isBorderLayerItem(const Domain::Item *item,
+                    const Domain::IClientDataProvider *client_data) noexcept;
 
   [[nodiscard]] MutationResult
   addGroundAndBorders(const Domain::Tile &tile,

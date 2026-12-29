@@ -15,6 +15,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Core/FloorIterator.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/Map/Fill/BucketRegionInternal.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/Fill/ScatterEraseFillStrategies.h"

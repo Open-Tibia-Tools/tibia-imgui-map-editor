@@ -14,10 +14,10 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Services/Brushes/BorderLookupService.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -50,13 +50,13 @@ using BorderBrushBitList = std::vector<std::pair<uint32_t, TileNeighbor>>;
 
 int effectiveZOrder(
     const GroundBrush *brush,
-    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const AutoborderExperimentalConfig *expCfg,
     const DrawContext *ctx) noexcept {
   if (!brush) {
     return 0;
   }
   if (expCfg && ctx && ctx->activeStrokeBrush == brush) {
-    using Mode = Services::Autoborder::ZOrderOverrideMode;
+    using Mode = ZOrderOverrideMode;
     if (expCfg->z_order_mode == Mode::ForceActiveBrushOnTop) {
       return kForceOnTopZOrder;
     }
@@ -69,7 +69,7 @@ int effectiveZOrder(
 
 bool neighborBeatsCenterZ(
     const GroundBrush *centerBrush, const GroundBrush *neighborBrush,
-    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const AutoborderExperimentalConfig *expCfg,
     const DrawContext *ctx) noexcept {
   return effectiveZOrder(centerBrush, expCfg, ctx) <
          effectiveZOrder(neighborBrush, expCfg, ctx);
@@ -77,7 +77,7 @@ bool neighborBeatsCenterZ(
 
 std::optional<ResolvedBorderRule> resolveRuleTo(
     const GroundBrush *centerBrush, const GroundBrush *neighborBrush,
-    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const AutoborderExperimentalConfig *expCfg,
     const DrawContext *ctx) {
   if (!centerBrush) {
     if (neighborBrush && neighborBrush->getRules().hasZilchBorderRule(true)) {
@@ -301,7 +301,7 @@ void fuseBorderBrushIntoClusters(Domain::Tile &tile,
 std::vector<GroundBorderCluster> collectNeighborBorderClusters(
     const BrushRegistry &registry, const Domain::ChunkedMap &map,
     Domain::Tile &tile, const GroundBrush *borderBrush, bool unbrushedGround,
-    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const AutoborderExperimentalConfig *expCfg,
     const DrawContext *ctx) {
   const auto pos = tile.getPosition();
   const auto &kOffsets = Helpers::kAlignedNeighborOffsets;
@@ -392,9 +392,9 @@ std::vector<GroundBorderCluster> collectNeighborBorderClusters(
 
 void sortBorderClusters(
     const BrushRegistry &registry, std::vector<GroundBorderCluster> &clusters,
-    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const AutoborderExperimentalConfig *expCfg,
     const DrawContext *ctx) {
-  using ZMode = Services::Autoborder::ZOrderOverrideMode;
+  using ZMode = ZOrderOverrideMode;
   const IBrush *activeBrush =
       (expCfg && expCfg->z_order_mode == ZMode::ForceActiveBrushOnTop && ctx)
           ? ctx->activeStrokeBrush

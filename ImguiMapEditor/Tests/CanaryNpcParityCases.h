@@ -11,7 +11,7 @@
 #include "IO/OtCreatureXmlReader.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Protobuf/ProtobufSpriteStore.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
@@ -217,7 +217,7 @@ void runP1XmlSearchAllBrushesAndRenderingTests(const fs::path &root,
         "  <npc name=\"Shadow\"/>\n"
         "  <monster name=\"Shadow\"/>\n"
         "</tileset>\n");
-    TilesetXmlReader reader(reg, ts_reg, nullptr);
+    MapEditor::Brushes::Xml::TilesetXmlReader reader(reg, ts_reg, nullptr);
     require(reader.loadTilesetFile(ts_xml), "TilesetXmlReader failed");
     const auto *ts = ts_reg.getTileset("Town NPCs");
     require(ts && ts->size() == 3u,

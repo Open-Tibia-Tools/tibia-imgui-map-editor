@@ -18,14 +18,11 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 namespace History {
 class HistoryManager;
 }
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class ClientDataService;
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Preview {
 
@@ -82,7 +79,7 @@ public:
   void beginStroke(::MapEditor::Brushes::BrushType brushType, bool isEraseStroke,
                    const Domain::ChunkedMap *map,
                    const Domain::History::HistoryManager *history,
-                   const ClientDataService *clientData);
+                   const Domain::IClientDataProvider *clientData);
 
   void markPaintedPosition(const Domain::Position &pos);
   void setPaintedPositions(std::span<const Domain::Position> painted);
@@ -163,7 +160,7 @@ private:
 
   const Domain::ChunkedMap *map_ = nullptr;
   const Domain::History::HistoryManager *history_ = nullptr;
-  const ClientDataService *client_data_ = nullptr;
+  const Domain::IClientDataProvider *client_data_ = nullptr;
 
   uint64_t stroke_diff_revision_ = 1u;
   Domain::Position first_touched_tile_{0, 0, 0};

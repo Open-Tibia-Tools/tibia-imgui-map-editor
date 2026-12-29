@@ -1,12 +1,12 @@
 #include "AutoborderEngine.h"
-#include "AutoborderExperimentalConfig.h"
-#include "AutoborderFootprintOps.h"
 #include "AutoborderResolvers.h"
 #include "AutoborderScratch.h"
 #include "DualGridBorderPlanner.h"
 #include "StructureBarrierFilter.h"
 
+#include "Brushes/AutoborderFootprintOps.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/BrushUtils.h"
@@ -58,7 +58,7 @@ computeCentroidAnchor(std::span<const Domain::Position> pts) noexcept {
           static_cast<int32_t>(minY + (maxY - minY) / 2), pts.front().z};
 }
 
-const AutoborderExperimentalConfig *
+const ::MapEditor::Brushes::AutoborderExperimentalConfig *
 resolveEffectiveExpCfg(const PlacementIntent &intent) noexcept {
   if (intent.experimentalConfig) return intent.experimentalConfig;
   if (intent.context.experimentalConfig) return intent.context.experimentalConfig;
@@ -140,7 +140,7 @@ void buildTileDiffsMoveOut(
 
 std::optional<TileDiffList> tryPlanDualGridBorderArt(
     const Domain::ChunkedMap &map, const PlacementIntent &intent,
-    const AutoborderExperimentalConfig *cfg, uint32_t featureSeed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *cfg, uint32_t featureSeed,
     bool includeUnchanged) {
   if (!cfg || !cfg->enable_border_art) return std::nullopt;
   const bool isDraw = (intent.mode == PlacementMode::Draw);
@@ -440,7 +440,7 @@ bool AutoborderEngine::canPlan(const PlacementIntent &intent) const {
   const bool isOptionalBorder =
       intent.brush &&
       intent.brush->getType() == Brushes::BrushType::OptionalBorder;
-  const AutoborderExperimentalConfig *effectiveExpCfg =
+  const ::MapEditor::Brushes::AutoborderExperimentalConfig *effectiveExpCfg =
       resolveEffectiveExpCfg(intent);
   const bool isDualGridBorderArt =
       effectiveExpCfg != nullptr && effectiveExpCfg->enable_border_art &&
@@ -479,7 +479,7 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
   if (!resolver) return;
 
   PlacementIntent localIntent = intent;
-  const AutoborderExperimentalConfig *effectiveExpCfg =
+  const ::MapEditor::Brushes::AutoborderExperimentalConfig *effectiveExpCfg =
       resolveEffectiveExpCfg(intent);
   localIntent.experimentalConfig = effectiveExpCfg;
   localIntent.context.experimentalConfig = effectiveExpCfg;
@@ -497,7 +497,8 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
   const bool isCarpet = (brushType == Brushes::BrushType::Carpet);
 
   const uint32_t featureSeed =
-      computeWorldStableFeatureSeed(localIntent.brush, localIntent.seed);
+      ::MapEditor::Brushes::computeWorldStableFeatureSeed(localIntent.brush,
+                                                          localIntent.seed);
   localIntent.context.autoApplyOptionalBorder =
       !localIntent.skipAutoborderRebuild &&
       localIntent.mode == PlacementMode::Draw && isGround &&
@@ -531,7 +532,7 @@ void AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
       localIntent.mode == PlacementMode::Draw && supportsFeathering &&
       effectiveExpCfg != nullptr && effectiveExpCfg->enable_edge_feathering &&
       effectiveExpCfg->edge_feathering_strength > 0.0f) {
-    localIntent.positions = applyOrganicFeathering(
+    localIntent.positions = ::MapEditor::Brushes::applyOrganicFeathering(
         localIntent.positions, featureSeed,
         effectiveExpCfg->edge_feathering_strength,
         effectiveExpCfg->edge_feathering_scale);

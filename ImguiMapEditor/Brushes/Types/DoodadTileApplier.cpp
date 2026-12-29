@@ -12,8 +12,8 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/TileMetadataTransfer.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -249,7 +249,7 @@ bool DoodadTileApplier::undrawTile(const DoodadBrush &brush,
       needsRedo = true;
     }
     tile->removeGround();
-    Services::TileMetadata::clearGroundMetadata(*tile);
+    Domain::TileMetadata::clearGroundMetadata(*tile);
     removedAny = true;
   }
 
@@ -312,7 +312,7 @@ bool DoodadTileApplier::applyErasePlan(const DoodadBrush &brush,
     if (tile->getGround() &&
         shouldEraseDoodadItem(brush, tile->getGround(), options)) {
       tile->removeGround();
-      Services::TileMetadata::clearGroundMetadata(*tile);
+      Domain::TileMetadata::clearGroundMetadata(*tile);
       tileModified = true;
     }
 

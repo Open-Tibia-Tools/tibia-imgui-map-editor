@@ -33,7 +33,7 @@
 #include "Services/Preview/ZoneBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 
 #include <chrono>
 #include <filesystem>

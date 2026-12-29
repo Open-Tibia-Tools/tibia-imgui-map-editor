@@ -12,18 +12,13 @@
 namespace MapEditor::Brushes {
 class GroundBrush;
 class IBrush;
+class IBrushSettings;
+struct AutoborderExperimentalConfig;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
 class ChunkedMap;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-} // namespace Autoborder
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Preview {
 
@@ -45,9 +40,10 @@ struct ResolvedPlacementPositions {
 
 class AutoborderPreviewFootprintCache {
 public:
-  AutoborderPreviewFootprintCache(const ::MapEditor::Brushes::IBrush *brush,
-                                  const BrushSettingsService *brushSettings,
-                                  const Domain::ChunkedMap *map) noexcept;
+  AutoborderPreviewFootprintCache(
+      const ::MapEditor::Brushes::IBrush *brush,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
+      const Domain::ChunkedMap *map) noexcept;
 
   void setCustomPositions(std::vector<Domain::Position> positions);
   void clearCustomPositions();
@@ -82,13 +78,14 @@ private:
   [[nodiscard]] std::vector<Domain::Position> buildLocalBasePositions() const;
   void populateBorderArtMask(
       bool isEraseMode, uint32_t seed,
-      const Autoborder::AutoborderExperimentalConfig &expCfg);
+      const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg);
   void populateWallMask();
   void populateFeatheredMask(
-      uint32_t seed, const Autoborder::AutoborderExperimentalConfig &expCfg);
+      uint32_t seed,
+      const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg);
 
   const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
 
   std::vector<Domain::Position> customPositions_;

@@ -33,7 +33,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 #include "Tests/BrushDrawContractTests.h"
 #include "Tests/TestBrushModeHelper.h"
 #include <iostream>
@@ -226,7 +226,7 @@ void testExtendedBrushBoolDrawUndraw() {
   WaypointBrush waypoint;
   waypoint.setWaypointName("MarketSquare");
 
-  auto zoneTools = Services::ZoneToolRegistry::createDefault();
+  auto zoneTools = Domain::ZoneToolRegistry::createDefault();
   ZoneBrush zone;
   zone.setZoneToolRegistry(&zoneTools);
   zone.setZoneId(1u, "HuntZone");

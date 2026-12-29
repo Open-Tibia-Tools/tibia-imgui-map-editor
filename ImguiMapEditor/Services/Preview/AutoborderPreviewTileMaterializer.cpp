@@ -14,8 +14,8 @@
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
 #include "Services/Autoborder/PlacementIntent.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -91,9 +91,10 @@ bool hasAnyPreviewDelta(std::span<const PreviewTileData> tiles) noexcept {
 } // namespace
 
 AutoborderPreviewTileMaterializer::AutoborderPreviewTileMaterializer(
-    const Brushes::IBrush *brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::IBrush *brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
-    const ClientDataService *clientData) noexcept
+    const Domain::IClientDataProvider *clientData) noexcept
     : brush_(brush), brushSettings_(brushSettings), map_(map),
       registry_(registry), clientData_(clientData) {}
 

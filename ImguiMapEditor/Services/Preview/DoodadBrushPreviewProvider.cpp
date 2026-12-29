@@ -8,7 +8,7 @@
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
 #include "PreviewService.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
 #include <array>
@@ -30,7 +30,8 @@ uint32_t randomUint32() {
 } // namespace
 
 DoodadBrushPreviewProvider::DoodadBrushPreviewProvider(
-    const Brushes::DoodadBrush &brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::DoodadBrush &brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map)
     : brush_(brush), brushSettings_(brushSettings), map_(map),
       previewNonce_(1337u) {
@@ -351,8 +352,15 @@ void DoodadBrushPreviewProvider::buildPreview() {
     tiles_.clear();
     tiles_.reserve(eval.rawStamp.size());
     for (size_t i = 0; i < eval.rawStamp.size(); ++i) {
-      auto previewTile = eval.rawStamp[i];
+      const auto &src = eval.rawStamp[i];
+      PreviewTileData previewTile(src.relativePosition);
+      previewTile.composite_group_id = src.composite_group_id;
       previewTile.is_invalid = eval.tileSkips[i].has_value();
+      previewTile.items.reserve(src.items.size());
+      for (const auto &item : src.items) {
+        previewTile.addItem(item.itemId, item.subtype, 0.0f,
+                            item.explicit_subtype);
+      }
       tiles_.push_back(std::move(previewTile));
     }
   }

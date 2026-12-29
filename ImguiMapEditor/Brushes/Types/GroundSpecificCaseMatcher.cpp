@@ -8,7 +8,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <cstdint>
 #include <memory>

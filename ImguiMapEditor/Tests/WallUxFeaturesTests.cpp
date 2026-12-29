@@ -12,7 +12,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/Fill/WallFillStrategy.h"
 #include "Services/Map/WallMaterialSwap.h"
@@ -250,7 +250,7 @@ void testWallMaterialSwap() {
       std::filesystem::path(WALL_UX_SOURCE_DIR).parent_path() / "data" /
       "1098" / "brushes" / "brushes.xml";
   BrushRegistry r1098;
-  IO::BrushXmlReader rd1098({.brushRegistry = &r1098});
+  Brushes::Xml::BrushXmlReader rd1098({.brushRegistry = &r1098});
   require(rd1098.loadFile(xml1098), "Failed to load 1098 brushes.xml");
   auto *stone = dynamic_cast<WallBrush *>(r1098.getBrush("stone wall"));
   auto *brick = dynamic_cast<WallBrush *>(r1098.getBrush("brick wall"));

@@ -14,22 +14,18 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 namespace History {
 class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
 namespace Autoborder {
 class AutoborderEngine;
 }
 namespace Map::Fill {
 class FillStrategyRegistry;
-}
-namespace Preview {
-class PreviewService;
 }
 namespace Selection {
 class SelectionService;
@@ -42,6 +38,8 @@ class BrushRegistry;
 class BrushSelectionState;
 class BuiltinBrushSet;
 class IBrush;
+class IBrushSettings;
+class IPreviewSession;
 
 struct BucketFillResult {
   bool applied = false;
@@ -67,10 +65,10 @@ public:
     Domain::ChunkedMap *map = nullptr;
     Domain::History::HistoryManager *history = nullptr;
     BrushRegistry *registry = nullptr;
-    const Services::BrushSettingsService *settings = nullptr;
-    const Services::ClientDataService *clientData = nullptr;
+    const IBrushSettings *settings = nullptr;
+    const Domain::IClientDataProvider *clientData = nullptr;
     Services::Autoborder::AutoborderEngine *autoborderEngine = nullptr;
-    const Services::Preview::PreviewService *previewService = nullptr;
+    const IPreviewSession *previewService = nullptr;
     const NotifyCallback *onTilesMutated = nullptr;
   };
 

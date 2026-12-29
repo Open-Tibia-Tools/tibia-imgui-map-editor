@@ -8,7 +8,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <cmath>
@@ -116,9 +116,9 @@ DoodadBrush::buildVariantLayout(size_t variantIndex, int anchorX,
         }
         if (single) {
           if (single->itemId != 0) {
-            Services::Preview::PreviewTileData tile(anchorX, anchorY, 0);
+            DoodadTileData tile(anchorX, anchorY, 0);
             tile.composite_group_id = 0;
-            tile.addItem(single->itemId, single->subtype.value_or(0), 0.0f,
+            tile.addItem(single->itemId, single->subtype.value_or(0),
                          single->subtype);
             layout.push_back(std::move(tile));
           }
@@ -126,19 +126,19 @@ DoodadBrush::buildVariantLayout(size_t variantIndex, int anchorX,
         }
         if (comp) {
           for (const auto &offset : comp->tiles) {
-            Services::Preview::PreviewTileData tile(
-                anchorX + offset.dx, anchorY + offset.dy, offset.dz);
+            DoodadTileData tile(anchorX + offset.dx, anchorY + offset.dy,
+                                offset.dz);
             tile.composite_group_id = 1;
             for (const auto &item : offset.items) {
               if (item.itemId != 0) {
-                tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f,
+                tile.addItem(item.itemId, item.subtype.value_or(0),
                              item.subtype);
               }
             }
             if (!tile.items.empty()) {
               auto existing = std::find_if(
                   layout.begin(), layout.end(),
-                  [&tile](const Services::Preview::PreviewTileData &c) {
+                  [&tile](const DoodadTileData &c) {
                     return c.relativePosition == tile.relativePosition;
                   });
               if (existing == layout.end()) {
@@ -342,7 +342,7 @@ uint16_t DoodadBrush::getPreviewItemId() const {
 
 DoodadBrush::DoodadLayout
 DoodadBrush::buildPlacementLayout(const Domain::Position &center,
-                                  const Services::BrushSettingsService *brushSettings,
+                                  const IBrushSettings *brushSettings,
                                   size_t preferredVariation,
                                   const Domain::ChunkedMap *map,
                                   bool forcePlace,
@@ -354,7 +354,7 @@ DoodadBrush::buildPlacementLayout(const Domain::Position &center,
 
 DoodadBrush::PlacementPlan
 DoodadBrush::buildPlacementPlan(const Domain::Position &center,
-                                const Services::BrushSettingsService *brushSettings,
+                                const IBrushSettings *brushSettings,
                                 size_t preferredVariation,
                                 const Domain::ChunkedMap *map,
                                 bool forcePlace,
@@ -371,7 +371,7 @@ DoodadBrush::buildPlacementPlan(const Domain::Position &center,
 
 std::vector<Domain::Position>
 DoodadBrush::getPlacementPositions(const Domain::Position &center,
-                                   const Services::BrushSettingsService *brushSettings,
+                                   const IBrushSettings *brushSettings,
                                    size_t preferredVariation,
                                    const Domain::ChunkedMap *map,
                                    bool forcePlace,
@@ -397,7 +397,7 @@ DoodadBrush::getPlacementPositions(const Domain::Position &center,
 
 DoodadBrush::ErasePlan
 DoodadBrush::buildErasePlan(const Domain::Position &center,
-                            const Services::BrushSettingsService *brushSettings,
+                            const IBrushSettings *brushSettings,
                             size_t preferredVariation,
                             const Domain::ChunkedMap *map,
                             bool /*forcePlace*/,

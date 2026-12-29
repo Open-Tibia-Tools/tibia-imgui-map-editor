@@ -7,14 +7,14 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 
 namespace MapEditor::Services::Preview {
 
 SpawnPreviewProvider::SpawnPreviewProvider(
-    const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map,
-    bool isNpcSpawn)
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
+    const Domain::ChunkedMap *map, bool isNpcSpawn)
     : brushSettings_(brushSettings), map_(map), isNpcSpawn_(isNpcSpawn) {
   buildSquarePreview();
 }

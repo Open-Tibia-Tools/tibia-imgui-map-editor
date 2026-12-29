@@ -2,7 +2,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
-#include "IO/BrushXmlCommon.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <cstdint>
@@ -11,7 +11,7 @@
 #include <optional>
 #include <spdlog/spdlog.h>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 namespace {
 
@@ -256,4 +256,4 @@ bool parseDoodadBrush(const pugi::xml_node &node, const std::string &name,
   return true;
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

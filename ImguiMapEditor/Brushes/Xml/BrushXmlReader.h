@@ -16,7 +16,7 @@ namespace MapEditor::Brushes {
 class BrushRegistry;
 }
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 /**
  * Reads brush definitions from RME-format XML files.
@@ -89,4 +89,4 @@ private:
   size_t lastLoadCount_ = 0;
 };
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

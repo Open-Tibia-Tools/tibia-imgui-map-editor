@@ -15,15 +15,11 @@ class GroundBrush;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class ClientDataService;
-}
 
 namespace MapEditor::Services::Autoborder {
 class AutoborderEngine;
-struct AutoborderExperimentalConfig;
 }
 
 namespace MapEditor::Services::Map {
@@ -34,7 +30,7 @@ struct GroundFloodFillOptions {
   bool constrain_to_room = false;
   bool include_wall_boundary_ground = true;
   uint16_t hovered_item_id = 0;
-  const ClientDataService *client_data = nullptr;
+  const Domain::IClientDataProvider *client_data = nullptr;
 };
 
 struct GroundFloodFillPlan {
@@ -51,7 +47,8 @@ struct GroundFloodFillPlan {
     const ::MapEditor::Brushes::GroundBrush &brush,
     std::span<const Domain::Position> positions,
     const ::MapEditor::Brushes::DrawContext &ctx,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig = nullptr,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *experimentalConfig =
+        nullptr,
     bool capped = false, std::optional<bool> autoBorderOverride = std::nullopt);
 
 [[nodiscard]] GroundFloodFillPlan planGroundFloodFill(
@@ -59,7 +56,8 @@ struct GroundFloodFillPlan {
     const ::MapEditor::Brushes::GroundBrush &brush,
     const Domain::Position &start_pos,
     const ::MapEditor::Brushes::DrawContext &ctx, size_t max_tiles = 65536,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig = nullptr,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *experimentalConfig =
+        nullptr,
     std::optional<bool> autoBorderOverride = std::nullopt,
     const GroundFloodFillOptions *options = nullptr);
 

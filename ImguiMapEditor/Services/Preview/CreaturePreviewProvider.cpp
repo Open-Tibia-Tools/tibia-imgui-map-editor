@@ -5,14 +5,15 @@
 #include "Domain/SpawnQueries.h"
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Services::Preview {
 
 CreaturePreviewProvider::CreaturePreviewProvider(
-    const std::string &creatureName, const BrushSettingsService *brushSettings,
+    const std::string &creatureName,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     uint8_t direction, const Brushes::CreatureBrush *brush,
     const Domain::ChunkedMap *map)
     : creatureName_(creatureName), brushSettings_(brushSettings),

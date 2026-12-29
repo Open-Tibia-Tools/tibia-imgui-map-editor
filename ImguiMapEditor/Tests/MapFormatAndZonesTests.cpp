@@ -22,7 +22,7 @@
 #include "Services/ClipboardService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/Selection/SelectionService.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>

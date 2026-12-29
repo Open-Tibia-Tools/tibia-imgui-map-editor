@@ -17,14 +17,11 @@ class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-}
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class GroundBrush;
+class IBrushSettings;
 
 struct FloorBelowTileDiff {
   Domain::Position position;
@@ -47,7 +44,7 @@ struct FloorBelowPlan {
 };
 
 [[nodiscard]] bool shouldDrawOnFloorBelow(
-    const IBrush *brush, const Services::BrushSettingsService *settings,
+    const IBrush *brush, const IBrushSettings *settings,
     uint32_t modifiers, bool eraseMode) noexcept;
 
 [[nodiscard]] uint32_t buildFloorBelowRngSeed(

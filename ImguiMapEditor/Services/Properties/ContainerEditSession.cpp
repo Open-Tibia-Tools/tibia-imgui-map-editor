@@ -3,7 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include <algorithm>
 #include <cstddef>
@@ -330,7 +330,7 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
 
   const Domain::ItemType *child_type =
       store ? store->getItemTypeByServerId(server_id) : nullptr;
-  auto child = ItemFactory::create(server_id, child_type);
+  auto child = Domain::ItemFactory::create(server_id, child_type);
   if (!child) return false;
   child->setInstanceId(0u);
 

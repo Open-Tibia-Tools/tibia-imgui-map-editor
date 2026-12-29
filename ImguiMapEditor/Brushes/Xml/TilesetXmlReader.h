@@ -24,7 +24,7 @@ class Tileset;
 class TilesetRegistry;
 } // namespace MapEditor::Domain::Tileset
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 /**
  * Reads tileset definitions from XML files.
@@ -118,4 +118,4 @@ private:
   std::vector<PendingPlaceholder> pending_placeholders_;
 };
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

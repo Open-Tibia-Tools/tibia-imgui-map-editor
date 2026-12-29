@@ -8,8 +8,8 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/CreatureXmlReader.h"
 #include "IO/ItemXmlReader.h"
-#include "IO/PaletteXmlReader.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/PaletteXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "Services/ClientDataService.h"
 #include "Tests/XmlClientDataFixture.h"
 #include <algorithm>
@@ -60,7 +60,7 @@ inline void runAll(const fs::path &tmp) {
 
     BrushRegistry reg;
     Tileset::TilesetRegistry tsReg;
-    MapEditor::IO::TilesetXmlReader reader(reg, tsReg, &store);
+    MapEditor::Brushes::Xml::TilesetXmlReader reader(reg, tsReg, &store);
     const fs::path tsPath = tmp / "w4_tileset_ranges.xml";
     writeExtraFile(
         tsPath,
@@ -191,9 +191,9 @@ inline void runAll(const fs::path &tmp) {
     BrushRegistry reg;
     Tileset::TilesetRegistry tsReg;
     Palette::PaletteRegistry palReg;
-    MapEditor::IO::TilesetXmlReader tsReader(reg, tsReg);
+    MapEditor::Brushes::Xml::TilesetXmlReader tsReader(reg, tsReg);
     requireExtra(tsReader.loadTilesetFile(tsPath), "Unicode tileset load failed");
-    MapEditor::IO::PaletteXmlReader palReader(tsReg, palReg, &reg);
+    MapEditor::Brushes::Xml::PaletteXmlReader palReader(tsReg, palReg, &reg);
     requireExtra(palReader.load(palPath), "Unicode PaletteXmlReader load failed");
     const auto *pal = palReg.getPalette("UniPal");
     requireExtra(pal != nullptr && pal->getTilesetCount() == 1,
@@ -251,7 +251,7 @@ inline void runAll(const fs::path &tmp) {
                    "  <brush name=\"shared_brush\"/>"
                    "</tileset>");
 
-    MapEditor::IO::TilesetXmlReader tReader(reg, tsReg);
+    MapEditor::Brushes::Xml::TilesetXmlReader tReader(reg, tsReg);
     requireExtra(tReader.loadTilesetFile(colPath), "A6Col load failed");
     requireExtra(tReader.loadTilesetFile(normPath), "A6Norm load failed");
 
@@ -269,7 +269,7 @@ inline void runAll(const fs::path &tmp) {
     requireExtra(pending.size() == 4u,
                  "Expected 4 pending placeholders across A6Col and A6Norm");
     const size_t resolved =
-        MapEditor::IO::TilesetXmlReader::resolvePendingPlaceholders(
+        MapEditor::Brushes::Xml::TilesetXmlReader::resolvePendingPlaceholders(
             pending, tsReg, reg);
     requireExtra(resolved == 4u && pending.empty(),
                  "resolvePendingPlaceholders must resolve all 4 placeholders");

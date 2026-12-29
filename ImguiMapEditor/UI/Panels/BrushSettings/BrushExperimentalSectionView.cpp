@@ -2,7 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "IconsFontAwesome6.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/BrushSettingsService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -17,9 +17,9 @@ namespace MapEditor::UI::Panels {
 
 namespace {
 
-using Services::Autoborder::BorderArtEdgeStyle;
-using Services::Autoborder::BorderArtStampPattern;
-using Services::Autoborder::ZOrderOverrideMode;
+using Brushes::BorderArtEdgeStyle;
+using Brushes::BorderArtStampPattern;
+using Brushes::ZOrderOverrideMode;
 
 constexpr float kGap = 4.0f;
 
@@ -170,7 +170,7 @@ void BrushExperimentalSectionView::render(
 }
 
 bool BrushExperimentalSectionView::renderZOrderRow(
-    Services::Autoborder::AutoborderExperimentalConfig &cfg,
+    Brushes::AutoborderExperimentalConfig &cfg,
     bool anyActive) const {
   bool changed = false;
   const float frameH = ImGui::GetFrameHeight();
@@ -228,7 +228,7 @@ bool BrushExperimentalSectionView::renderZOrderRow(
 }
 
 bool BrushExperimentalSectionView::renderModeSelectorRow(
-    Services::Autoborder::AutoborderExperimentalConfig &cfg,
+    Brushes::AutoborderExperimentalConfig &cfg,
     const ModeSelectorCapabilities &caps) const {
   bool changed = false;
   const float frameH = ImGui::GetFrameHeight();
@@ -291,7 +291,7 @@ bool BrushExperimentalSectionView::renderModeSelectorRow(
 }
 
 bool BrushExperimentalSectionView::renderFeatheringControls(
-    Services::Autoborder::AutoborderExperimentalConfig &cfg,
+    Brushes::AutoborderExperimentalConfig &cfg,
     Brushes::BrushController &controller) const {
   bool changed = false;
 
@@ -331,7 +331,7 @@ bool BrushExperimentalSectionView::renderFeatheringControls(
 }
 
 bool BrushExperimentalSectionView::renderBorderArtControls(
-    Services::Autoborder::AutoborderExperimentalConfig &cfg,
+    Brushes::AutoborderExperimentalConfig &cfg,
     Brushes::BrushController &controller) const {
   bool changed = false;
 

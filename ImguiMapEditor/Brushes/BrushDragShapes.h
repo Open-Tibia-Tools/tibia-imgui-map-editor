@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Domain/Position.h"
-#include "Services/BrushSettingsService.h"
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -31,24 +31,24 @@ struct DragShapeTiles {
 [[nodiscard]] bool supportsGeometricDrag(const IBrush *brush) noexcept;
 
 [[nodiscard]] DragShapeTiles
-computeGeometricDragTiles(const IBrush &brush, Services::BrushShape shape,
+computeGeometricDragTiles(const IBrush &brush, BrushShape shape,
                           Domain::Position start, Domain::Position end);
 
 [[nodiscard]] GeometricDragMetrics
-computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
+computeGeometricDragMetrics(const IBrush &brush, BrushShape shape,
                             Domain::Position start, Domain::Position end);
 
 [[nodiscard]] std::pair<Domain::Position, int>
 computeSpawnDragRect(const Domain::Position &start,
                      const Domain::Position &current,
-                     const Services::BrushSettingsService *settings);
+                     const IBrushSettings *settings);
 
 [[nodiscard]] std::vector<Domain::Position>
 computeBresenhamLine(const Domain::Position &from, const Domain::Position &to);
 
 [[nodiscard]] std::vector<Domain::Position>
 computeBrushFootprint(const IBrush *brush,
-                      const Services::BrushSettingsService *settings,
+                      const IBrushSettings *settings,
                       const Domain::Position &center,
                       bool geometricDragActive = false,
                       bool spawnRectActive = false);

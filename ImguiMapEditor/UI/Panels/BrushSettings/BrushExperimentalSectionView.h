@@ -3,12 +3,10 @@
 namespace MapEditor {
 namespace Brushes {
 class BrushController;
+struct AutoborderExperimentalConfig;
 }
 namespace Services {
 class BrushSettingsService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-}
 } // namespace Services
 } // namespace MapEditor
 
@@ -33,16 +31,16 @@ private:
   };
 
   [[nodiscard]] bool
-  renderZOrderRow(Services::Autoborder::AutoborderExperimentalConfig &cfg,
+  renderZOrderRow(Brushes::AutoborderExperimentalConfig &cfg,
                   bool anyActive) const;
   [[nodiscard]] bool renderModeSelectorRow(
-      Services::Autoborder::AutoborderExperimentalConfig &cfg,
+      Brushes::AutoborderExperimentalConfig &cfg,
       const ModeSelectorCapabilities &caps) const;
   [[nodiscard]] bool renderFeatheringControls(
-      Services::Autoborder::AutoborderExperimentalConfig &cfg,
+      Brushes::AutoborderExperimentalConfig &cfg,
       Brushes::BrushController &controller) const;
   [[nodiscard]] bool renderBorderArtControls(
-      Services::Autoborder::AutoborderExperimentalConfig &cfg,
+      Brushes::AutoborderExperimentalConfig &cfg,
       Brushes::BrushController &controller) const;
 };
 

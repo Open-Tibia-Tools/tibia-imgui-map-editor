@@ -16,7 +16,7 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemRotationUtils.h"
+#include "Domain/ItemRotationUtils.h"
 #include "Services/Selection/SelectionService.h"
 #include <cstdint>
 #include <unordered_set>
@@ -53,7 +53,7 @@ bool resolveItemRotate(const ClientDataService *client_data,
   if (!type) {
     return false;
   }
-  const uint16_t rot_id = Services::resolveRotateTarget(
+  const uint16_t rot_id = Domain::resolveRotateTarget(
       client_data, *type, static_cast<uint16_t>(item->getServerId()),
       backwards);
   if (rot_id == 0) {
@@ -241,8 +241,9 @@ size_t SelectionTransformActions::randomizeGroundTiles(
     return 0;
   }
 
-  const ClientDataService *resolved_client_data =
-      client_data ? client_data : registry.getClientDataService();
+  const Domain::IClientDataProvider *resolved_client_data =
+      client_data ? static_cast<const Domain::IClientDataProvider *>(client_data)
+                  : registry.getClientDataService();
 
   size_t mutated_count = 0;
   std::vector<uint32_t> weights;

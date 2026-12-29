@@ -8,7 +8,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Selection/SelectionService.h"
 #include <cstdint>
@@ -240,7 +240,7 @@ struct PropertyServiceCatalog {
   }
 
   std::unique_ptr<MapEditor::Domain::Item> makeItem(uint16_t sid) const {
-    return MapEditor::Services::ItemFactory::create(
+    return MapEditor::Domain::ItemFactory::create(
         sid, store.getItemTypeByServerId(sid));
   }
 };

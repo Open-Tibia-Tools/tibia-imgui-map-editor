@@ -3,8 +3,8 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Tile.h"
-#include "Services/Zones/IZoneToolBehavior.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/IZoneToolBehavior.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 
 namespace MapEditor::Brushes {
 

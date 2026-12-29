@@ -8,7 +8,7 @@
 #include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ConfigService.h"

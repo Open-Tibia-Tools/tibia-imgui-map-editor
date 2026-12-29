@@ -105,6 +105,7 @@ set_source_files_properties(
 # Collect source files
 set(DOMAIN_SOURCES
     Domain/Item.cpp
+    Domain/ItemFactory.cpp
     Domain/Tile.cpp
     Domain/TileItemStack.cpp
     Domain/TileExtraData.cpp
@@ -119,6 +120,7 @@ set(DOMAIN_SOURCES
     Domain/Zones/TileZoneStoreBase.cpp
     Domain/Zones/CanaryZoneStore.cpp
     Domain/Zones/TfsZoneStore.cpp
+    Domain/Zones/ZoneToolRegistry.cpp
     Domain/CopyBuffer.cpp
     Domain/ItemDefinitionStore.cpp
     Domain/Spatial/ChunkTileMask.cpp
@@ -256,10 +258,6 @@ set(IO_SOURCES
     IO/OtCreatureXmlReader.cpp
     IO/MountXmlReader.cpp
     IO/ItemXmlReader.cpp
-    IO/TilesetXmlReader.cpp
-    IO/TilesetXmlWriter.cpp
-    IO/MaterialsXmlReader.cpp
-    IO/PaletteXmlReader.cpp
     IO/SpawnXmlReader.cpp
     IO/SpawnXmlWriter.cpp
     IO/Spawns/SpawnCodecRegistry.cpp
@@ -301,9 +299,6 @@ set(IO_SOURCES
     IO/SecReader.cpp
     IO/Sec/SecTileParser.cpp
     IO/Sec/SecItemParser.cpp
-    # Phase 0: Brush XML Parser
-    IO/BrushXmlReader.cpp
-    IO/DoodadXmlHelper.cpp
 )
 
 set(SERVICES_SOURCES
@@ -330,7 +325,6 @@ set(SERVICES_SOURCES
     Services/CreatureImportService.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemXmlOverrideApplier.cpp
-    Services/ItemFactory.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
@@ -342,7 +336,6 @@ set(SERVICES_SOURCES
     Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
     Services/Autoborder/AutoborderScratch.cpp
-    Services/Autoborder/AutoborderFootprintOps.cpp
     Services/Autoborder/DualGridBorderPlanner.cpp
     Services/Autoborder/DualGridStampPatterns.cpp
     Services/Autoborder/AutoborderResolvers.cpp
@@ -416,7 +409,6 @@ set(SERVICES_SOURCES
     Services/Brushes/TableLookupService.cpp
     Services/Brushes/CarpetLookupService.cpp
     Services/Zones/TileFlagClusters.cpp
-    Services/Zones/ZoneToolRegistry.cpp
     Services/Search/MissingGroundClassifier.cpp
     Services/Search/MapSearchScanner.cpp
     Services/Search/ItemCatalogService.cpp
@@ -723,6 +715,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushSelectionState.cpp
     Brushes/BrushStrokeSession.cpp
     Brushes/StrokeFootprintRasterizer.cpp
+    Brushes/AutoborderFootprintOps.cpp
     Brushes/BrushTileExecutor.cpp
     Brushes/BrushTileResolver.cpp
     Brushes/BuiltinBrushSet.cpp
@@ -774,6 +767,13 @@ set(BRUSHES_SOURCES
     Brushes/Data/BorderBlock.cpp
     Brushes/Data/WallNode.cpp
     Brushes/Data/DoodadAlternative.cpp
+    # Brush / Material / Palette / Tileset XML Loaders & Writers
+    Brushes/Xml/BrushXmlReader.cpp
+    Brushes/Xml/DoodadXmlHelper.cpp
+    Brushes/Xml/MaterialsXmlReader.cpp
+    Brushes/Xml/PaletteXmlReader.cpp
+    Brushes/Xml/TilesetXmlReader.cpp
+    Brushes/Xml/TilesetXmlWriter.cpp
 )
 
 set(ENGINE_SOURCES

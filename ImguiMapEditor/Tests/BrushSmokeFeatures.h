@@ -522,7 +522,7 @@ void requireSandDuneGroundEquivalentDoesNotOuterBorder(const fs::path &tempDir) 
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "sand dune fixture brush XML failed");
 
   auto *sandBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(

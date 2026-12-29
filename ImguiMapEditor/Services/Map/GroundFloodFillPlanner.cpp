@@ -5,7 +5,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -22,7 +22,7 @@ GroundFloodFillPlan planGroundFillForPositions(
     const Brushes::GroundBrush &brush,
     std::span<const Domain::Position> positions,
     const Brushes::DrawContext &ctx,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *experimentalConfig,
     bool capped, std::optional<bool> autoBorderOverride) {
   GroundFloodFillPlan out;
   out.capped = capped;
@@ -46,8 +46,8 @@ GroundFloodFillPlan planGroundFillForPositions(
       std::unique(validPositions.begin(), validPositions.end()),
       validPositions.end());
 
-  Autoborder::AutoborderExperimentalConfig floodExpCfg;
-  if (const Autoborder::AutoborderExperimentalConfig *effectiveExperimental =
+  ::MapEditor::Brushes::AutoborderExperimentalConfig floodExpCfg;
+  if (const ::MapEditor::Brushes::AutoborderExperimentalConfig *effectiveExperimental =
           experimentalConfig ? experimentalConfig : ctx.experimentalConfig) {
     floodExpCfg.z_order_mode = effectiveExperimental->z_order_mode;
   }

@@ -7,7 +7,7 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Brushes/Types/WallBrush.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <unordered_set>
 
 namespace MapEditor::Brushes {

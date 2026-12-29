@@ -10,8 +10,8 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 #include "Utils/HashUtils.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
@@ -65,10 +65,10 @@ Domain::Position absolutePosition(const Domain::Position &center,
 }
 
 void appendLayoutTile(DoodadBrush::DoodadLayout &layout,
-                      Services::Preview::PreviewTileData tile) {
+                      DoodadTileData tile) {
   const auto existing = std::find_if(
       layout.begin(), layout.end(),
-      [&tile](const Services::Preview::PreviewTileData &candidate) {
+      [&tile](const DoodadTileData &candidate) {
         return candidate.relativePosition == tile.relativePosition;
       });
 
@@ -86,7 +86,7 @@ void appendLayoutTile(DoodadBrush::DoodadLayout &layout,
 
 std::span<const std::pair<int, int>>
 getAnchors(bool oneSize,
-           const Services::BrushSettingsService *brushSettings) {
+           const IBrushSettings *brushSettings) {
   static constexpr std::pair<int, int> kCenterOffset{0, 0};
   if (oneSize || !brushSettings) {
     return {&kCenterOffset, 1u};
@@ -105,9 +105,9 @@ buildSingleCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
     return candidate;
   }
 
-  Services::Preview::PreviewTileData tile(anchorX, anchorY, 0);
+  DoodadTileData tile(anchorX, anchorY, 0);
   tile.composite_group_id = 0;
-  tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
+  tile.addItem(item.itemId, item.subtype.value_or(0), item.subtype);
   candidate.push_back(std::move(tile));
   return candidate;
 }
@@ -122,12 +122,11 @@ buildCompositeCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
   }
 
   for (const auto &offset : composite->tiles) {
-    Services::Preview::PreviewTileData tile(anchorX + offset.dx,
-                                            anchorY + offset.dy, offset.dz);
+    DoodadTileData tile(anchorX + offset.dx, anchorY + offset.dy, offset.dz);
     tile.composite_group_id = groupId;
     for (const auto &item : offset.items) {
       if (item.itemId != 0) {
-        tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
+        tile.addItem(item.itemId, item.subtype.value_or(0), item.subtype);
       }
     }
     if (!tile.items.empty()) {
@@ -159,20 +158,19 @@ buildRandomCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
       const auto &item = alternative.getSingleItems()[pick];
       if (item.itemId == 0) return {};
       DoodadBrush::DoodadLayout candidate;
-      Services::Preview::PreviewTileData tile(anchorX, anchorY, 0);
-      tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
+      DoodadTileData tile(anchorX, anchorY, 0);
+      tile.addItem(item.itemId, item.subtype.value_or(0), item.subtype);
       candidate.push_back(std::move(tile));
       return candidate;
     }
     usedComposite = true;
     DoodadBrush::DoodadLayout candidate;
     for (const auto &offset : alternative.getComposites()[pick - singleCount].tiles) {
-      Services::Preview::PreviewTileData tile(anchorX + offset.dx,
-                                              anchorY + offset.dy, offset.dz);
+      DoodadTileData tile(anchorX + offset.dx, anchorY + offset.dy, offset.dz);
       tile.composite_group_id = nextGroupId;
       for (const auto &item : offset.items) {
         if (item.itemId != 0) {
-          tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
+          tile.addItem(item.itemId, item.subtype.value_or(0), item.subtype);
         }
       }
       if (!tile.items.empty()) {
@@ -192,7 +190,7 @@ buildRandomCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
 }
 
 int calculateObjectCount(size_t area, const DoodadBrush &brush,
-                         const Services::BrushSettingsService *brushSettings,
+                         const IBrushSettings *brushSettings,
                          std::mt19937 &rng) {
   const size_t safeArea = std::max<size_t>(1, area);
   uint32_t objectRange = 0;
@@ -376,7 +374,7 @@ DoodadBrush::PlacementPlan DoodadPlacementPlanner::buildPlan(
 DoodadBrush::DoodadLayout
 DoodadPlacementPlanner::generateRawStamp(
     const DoodadBrush &brush,
-    const Services::BrushSettingsService *brushSettings,
+    const IBrushSettings *brushSettings,
     size_t preferredVariation,
     std::optional<uint32_t> seed) {
   std::mt19937 rng;
@@ -478,7 +476,7 @@ DoodadPlacementPlanner::build(const Request &request) {
 
 uint32_t DoodadPlacementPlanner::buildSeed(
     const DoodadBrush &brush, const Domain::Position &center,
-    const Services::BrushSettingsService *brushSettings,
+    const IBrushSettings *brushSettings,
     size_t preferredVariation, bool forcePlace) {
   uint32_t seed = Utils::kFnvOffsetBasis;
   Utils::mixSeed(seed, brush.getName());

@@ -10,8 +10,8 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 
 namespace MapEditor::Brushes {
 

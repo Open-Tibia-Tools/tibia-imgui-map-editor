@@ -7,8 +7,8 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/IClientDataProvider.h"
+#include "Domain/ItemFactory.h"
 
 namespace MapEditor::Brushes::Types {
 
@@ -28,12 +28,12 @@ std::unique_ptr<Domain::Item> createTypedItem(const DrawContext &ctx,
 
   const auto *type =
       ctx.clientData ? ctx.clientData->getItemTypeByServerId(itemId) : nullptr;
-  return applyOwnership(Services::ItemFactory::create(
-      itemId, type, Services::ItemInitParams{.subtype = subtype}));
+  return applyOwnership(Domain::ItemFactory::create(
+      itemId, type, Domain::ItemInitParams{.subtype = subtype}));
 }
 
 void updateItemVisuals(Domain::Item &item,
-                       Services::ClientDataService *clientData,
+                       const Domain::IClientDataProvider *clientData,
                        uint16_t itemId, BrushId ownerBrushId) {
   item.setServerId(itemId);
   item.setOwnerBrushId(ownerBrushId);
@@ -158,7 +158,7 @@ bool tileHasBlockingContents(const Domain::Tile *tile) {
 }
 
 bool isGroundOrRawGroundBrush(const IBrush *brush,
-                              const Services::ClientDataService *clientData) {
+                              const Domain::IClientDataProvider *clientData) {
   if (!brush) {
     return false;
   }

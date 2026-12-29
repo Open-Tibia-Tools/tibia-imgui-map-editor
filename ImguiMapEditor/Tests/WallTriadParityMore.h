@@ -181,7 +181,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
       </brushes>
     )";
   }
-  IO::BrushXmlReader reader({.brushRegistry = &xmlReg});
+  Brushes::Xml::BrushXmlReader reader({.brushRegistry = &xmlReg});
   const bool loaded = reader.loadFile(tmpXml);
   std::filesystem::remove(tmpXml);
   require(loaded, "XML loadFile failed");
@@ -288,7 +288,7 @@ inline void testAll8DoorTypesMultiWallUndrawAndReal1098Data() {
       std::filesystem::path(WALL_TRIAD_SOURCE_DIR).parent_path() /
       "data" / "1098" / "brushes" / "brushes.xml";
   BrushRegistry r1098;
-  IO::BrushXmlReader rd1098({.brushRegistry = &r1098});
+  Brushes::Xml::BrushXmlReader rd1098({.brushRegistry = &r1098});
   require(rd1098.loadFile(xml1098), "Failed to load data/1098/brushes/brushes.xml");
 
   auto *stone = dynamic_cast<WallBrush *>(r1098.getBrush("stone wall"));

@@ -16,7 +16,7 @@ createTypedItem(const DrawContext &ctx, uint16_t itemId,
                 std::optional<uint16_t> subtype = std::nullopt);
 
 void updateItemVisuals(Domain::Item &item,
-                       Services::ClientDataService *clientData,
+                       const Domain::IClientDataProvider *clientData,
                        uint16_t itemId, BrushId ownerBrushId);
 
 void updateItemVisuals(Domain::Item &item, const BrushRegistry &registry,
@@ -35,6 +35,6 @@ captureAltGroundReplaceState(const BrushRegistry *registry,
 
 [[nodiscard]] bool
 isGroundOrRawGroundBrush(const IBrush *brush,
-                         const Services::ClientDataService *clientData);
+                         const Domain::IClientDataProvider *clientData);
 
 } // namespace MapEditor::Brushes::Types

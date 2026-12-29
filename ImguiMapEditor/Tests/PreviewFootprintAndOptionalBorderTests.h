@@ -8,7 +8,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"

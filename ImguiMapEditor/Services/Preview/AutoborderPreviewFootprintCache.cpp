@@ -9,10 +9,10 @@
 #include "Domain/ChunkedMap.h"
 #include "PreviewInternalHelpers.h"
 #include "PreviewService.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -94,7 +94,8 @@ void stampBorderArtEraseLocalMask(
 } // namespace
 
 AutoborderPreviewFootprintCache::AutoborderPreviewFootprintCache(
-    const Brushes::IBrush *brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::IBrush *brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map) noexcept
     : brush_(brush), brushSettings_(brushSettings), map_(map) {}
 
@@ -168,7 +169,7 @@ AutoborderPreviewFootprintCache::buildLocalBasePositions() const {
 
 void AutoborderPreviewFootprintCache::populateBorderArtMask(
     bool isEraseMode, uint32_t seed,
-    const Autoborder::AutoborderExperimentalConfig &expCfg) {
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg) {
   const auto baseRel = buildLocalBasePositions();
   if (isEraseMode) {
     const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush_);
@@ -178,7 +179,7 @@ void AutoborderPreviewFootprintCache::populateBorderArtMask(
     return;
   }
   const uint32_t featureSeed =
-      Autoborder::computeWorldStableFeatureSeed(brush_, seed);
+      ::MapEditor::Brushes::computeWorldStableFeatureSeed(brush_, seed);
   for (const auto &v : Autoborder::generateBorderArtStampVertices(
            {0, 0, 0}, baseRel, featureSeed, expCfg.border_art_stamp_pattern)) {
     (void)cachedFootprintMask_.stampRowSpan(v.y - 1, v.x - 1, v.x, 0);
@@ -199,10 +200,11 @@ void AutoborderPreviewFootprintCache::populateWallMask() {
 }
 
 void AutoborderPreviewFootprintCache::populateFeatheredMask(
-    uint32_t seed, const Autoborder::AutoborderExperimentalConfig &expCfg) {
+    uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg) {
   const uint32_t featureSeed =
-      Autoborder::computeWorldStableFeatureSeed(brush_, seed);
-  cachedFeatheredOffsets_ = Autoborder::applyOrganicFeathering(
+      ::MapEditor::Brushes::computeWorldStableFeatureSeed(brush_, seed);
+  cachedFeatheredOffsets_ = ::MapEditor::Brushes::applyOrganicFeathering(
       buildLocalBasePositions(), featureSeed, expCfg.edge_feathering_strength,
       expCfg.edge_feathering_scale);
   for (const auto &p : cachedFeatheredOffsets_) {

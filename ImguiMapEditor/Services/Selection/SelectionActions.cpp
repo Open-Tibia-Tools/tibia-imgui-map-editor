@@ -17,7 +17,7 @@
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
 #include "SelectionTransformActions.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/PostBorderizeSelectionTracker.h"
@@ -277,10 +277,10 @@ bool finalizeBorderizedTile(
 size_t borderizeTilesImpl(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     const Services::BrushSettingsService *brush_settings,
-    const Services::ClientDataService *client_data,
+    const Domain::IClientDataProvider *client_data,
     std::span<const Domain::Position> positions,
     std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
-    const Services::Autoborder::AutoborderExperimentalConfig
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig
         *experimental_config,
     Domain::History::HistoryManager *history) {
   if (positions.empty() ||
@@ -294,7 +294,7 @@ size_t borderizeTilesImpl(
     return 0;
   }
 
-  const Services::Autoborder::AutoborderExperimentalConfig *effective_exp_cfg =
+  const ::MapEditor::Brushes::AutoborderExperimentalConfig *effective_exp_cfg =
       experimental_config
           ? experimental_config
           : (brush_settings ? &brush_settings->getExperimentalAutoborder()
@@ -401,11 +401,11 @@ size_t SelectionActions::borderizeTiles(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     std::span<const Domain::Position> positions,
     std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
-    const Services::Autoborder::AutoborderExperimentalConfig
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig
         *experimental_config,
     Domain::History::HistoryManager *history,
     const BrushSettingsService *brush_settings,
-    const ClientDataService *client_data) {
+    const Domain::IClientDataProvider *client_data) {
   return borderizeTilesImpl(map, registry, brush_settings, client_data,
                             positions, out_mutated_tiles, options,
                             experimental_config, history);
@@ -443,7 +443,7 @@ SelectionActions::makeBorderizeCallback(
 
 bool SelectionActions::selectionHasGround(
     const Domain::ChunkedMap &map, const SelectionService &selection,
-    const ClientDataService *client_data) {
+    const Domain::IClientDataProvider *client_data) {
   for (const auto &entry : selection.getAllEntries()) {
     if (entry.getType() == EntityType::Ground) {
       return true;

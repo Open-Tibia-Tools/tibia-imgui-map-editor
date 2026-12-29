@@ -11,14 +11,12 @@
 namespace MapEditor {
 namespace Brushes {
 class BrushRegistry;
+class IBrushSettings;
 }
 namespace Domain {
 class ChunkedMap;
+class IClientDataProvider;
 }
-namespace Services {
-class BrushSettingsService;
-class ClientDataService;
-} // namespace Services
 } // namespace MapEditor
 
 namespace MapEditor {
@@ -77,10 +75,10 @@ public:
    */
   explicit RawBrushPreviewProvider(
       uint32_t itemId, uint16_t subtype = 0,
-      const BrushSettingsService *brushSettings = nullptr,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr,
       const Domain::ChunkedMap *map = nullptr,
       const ::MapEditor::Brushes::BrushRegistry *registry = nullptr,
-      const ClientDataService *clientData = nullptr,
+      const Domain::IClientDataProvider *clientData = nullptr,
       std::optional<PlacedItemTraits> fallbackTraits = std::nullopt);
 
   // IPreviewProvider interface
@@ -113,10 +111,10 @@ public:
 private:
   uint32_t itemId_;
   uint16_t subtype_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
-  const ClientDataService *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   std::optional<PlacedItemTraits> fallbackTraits_;
   uint32_t modifiers_ = 0;
   std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>

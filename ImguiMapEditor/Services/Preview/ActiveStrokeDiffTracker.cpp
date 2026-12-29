@@ -5,7 +5,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/History/TileSnapshot.h"
 #include "Domain/ItemType.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <array>
 #include <bit>
 #include <utility>
@@ -21,7 +21,7 @@ namespace {
          a.outfit.lookItem == b.outfit.lookItem;
 }
 
-void resolveItemType(Domain::Item &item, const ClientDataService *clientData) {
+void resolveItemType(Domain::Item &item, const Domain::IClientDataProvider *clientData) {
   if (!clientData) return;
   if (const auto *type = clientData->getItemTypeByServerId(item.getServerId())) {
     item.setType(type);
@@ -30,7 +30,7 @@ void resolveItemType(Domain::Item &item, const ClientDataService *clientData) {
 }
 
 void resolveCreatureOutfit(Domain::Creature &creature,
-                           const ClientDataService *clientData) {
+                           const Domain::IClientDataProvider *clientData) {
   if (!clientData) return;
   if (const auto *outfit = clientData->resolveCreatureDisplayOutfitPtr(
           &creature.outfit, creature.name, creature.is_npc)) {
@@ -79,7 +79,7 @@ void ActiveStrokeDiffTracker::beginStroke(
     ::MapEditor::Brushes::BrushType brushType, bool isEraseStroke,
     const Domain::ChunkedMap *map,
     const Domain::History::HistoryManager *history,
-    const ClientDataService *clientData) {
+    const Domain::IClientDataProvider *clientData) {
   const bool hadTiles = !touched_mask_.empty();
   touched_mask_.clear();
   painted_mask_.clear();

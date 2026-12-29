@@ -18,7 +18,7 @@ void requireGroundBorderMissingAlignDefaultsOuter(const fs::path &tempDir) {
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "missing-align ground brush XML failed");
 
   auto *lowBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(
@@ -72,7 +72,7 @@ void requireGroundBorderZOrderMatchesRme(const fs::path &tempDir) {
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "z-order ground brush XML failed");
 
   auto *lowBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(
@@ -177,7 +177,7 @@ void requireGroundFriendEnemySemanticsMatchRme(const fs::path &tempDir) {
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "friend/enemy ground brush XML failed");
 
   auto getGround = [&](std::string_view name) -> MapEditor::Brushes::GroundBrush * {
@@ -259,7 +259,7 @@ void requireGroundInlineOptionalBorderXml(const fs::path &tempDir) {
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "inline optional ground brush XML failed");
 
   auto *ownerBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(
@@ -312,7 +312,7 @@ void requireGroundOuterZilchMaterializesEmptyTile(const fs::path &tempDir) {
   borderBlock.addItem(EdgeType::N, 64510, 1);
   localRegistry.registerBorderTemplate(6451, std::move(borderBlock));
 
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath),
           "outer-zilch ground brush XML failed");
 
@@ -367,7 +367,7 @@ void requireGroundClearBordersMatchesRme(const fs::path &tempDir) {
   MapEditor::Brushes::BrushRegistry localRegistry;
   registerTemplate(localRegistry, 6461, 64610, EdgeType::N);
   registerTemplate(localRegistry, 6462, 64620, EdgeType::E);
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "clear_borders ground brush XML failed");
 
   auto *ownerBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(

@@ -4,12 +4,12 @@
 #include "Brushes/BrushSelectionState.h"
 #include "Brushes/BuiltinBrushSet.h"
 #include "Brushes/Types/BrushUtils.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/IClientDataProvider.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
-#include "Services/Preview/PreviewService.h"
 #include <array>
 #include <spdlog/spdlog.h>
 
@@ -36,7 +36,7 @@ BrushStrokeSession::BrushStrokeSession(
 
 void BrushStrokeSession::bindContext(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
-    Services::ClientDataService *clientData) noexcept {
+    Domain::IClientDataProvider *clientData) noexcept {
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
@@ -288,13 +288,11 @@ void BrushStrokeSession::beginStroke(uint32_t modifiers, bool eraseMode) {
     const bool isSpawnRect =
         (brush->getType() == BrushType::Spawn) &&
         (eraseMode || ((modifiers & Modifiers::Shift) != 0));
-    if (!enableGeometric && !wallPushPull_.isActive() && !isSpawnRect &&
-        Services::Preview::ActiveStrokeDiffTracker::supportsBrushType(
-            brush->getType())) {
-      ps->getActiveStrokeTracker().beginStroke(
-          brush->getType(), eraseMode, map_, historyManager_, clientData_);
+    if (!enableGeometric && !wallPushPull_.isActive() && !isSpawnRect) {
+      ps->beginActiveStroke(brush->getType(), eraseMode, map_, historyManager_,
+                            clientData_);
     } else {
-      ps->getActiveStrokeTracker().endStroke();
+      ps->endActiveStroke();
     }
   }
   spdlog::debug("[BrushStrokeSession] Started {} stroke",
@@ -379,11 +377,11 @@ bool BrushStrokeSession::tryContinueOrganicStroke(
       .altReplaceState = &altReplaceState_,
       .markPainted = [this, ps](const auto &p) {
         (void)paintedMask_.set(p);
-        if (ps) ps->getActiveStrokeTracker().markPaintedPosition(p);
+        if (ps) ps->markActiveStrokePaintedPosition(p);
       },
       .populateStrokeScope = [this](auto &i) { executor_.populateStrokeScope(i); },
       .onTilesMutated = [this, ps](const auto &tiles) {
-        if (ps) ps->getActiveStrokeTracker().onTilesMutated(tiles);
+        if (ps) ps->notifyActiveStrokeTilesMutated(tiles);
         notifyTilesMutated(tiles);
       }};
   organicBorder_.continueSmartAutoFeatherStroke(ctx, outLine, pos);
@@ -445,15 +443,15 @@ void BrushStrokeSession::continueWallLikeStroke(const Domain::Position &pos) {
         .drawContext = executor_.createDrawContext(strokeFlags_.modifiers, false),
         .onTilesMutated = [this, ps, &placedBoundary](const auto &tiles) {
           if (ps) {
-            ps->getActiveStrokeTracker().setPaintedPositions(placedBoundary);
-            ps->getActiveStrokeTracker().onTilesMutated(tiles);
+            ps->setActiveStrokePaintedPositions(placedBoundary);
+            ps->notifyActiveStrokeTilesMutated(tiles);
           }
           notifyTilesMutated(tiles);
         },
         .onTilesReverted = [this, ps, &placedBoundary](const auto &reverted) {
           if (ps) {
-            ps->getActiveStrokeTracker().setPaintedPositions(placedBoundary);
-            ps->getActiveStrokeTracker().clearTouchedPositions(reverted);
+            ps->setActiveStrokePaintedPositions(placedBoundary);
+            ps->clearActiveStrokeTouchedPositions(reverted);
           }
           notifyTilesMutated(reverted);
         }};
@@ -541,7 +539,7 @@ void BrushStrokeSession::continueDoodadLikeStroke(const Domain::Position &pos) {
 void BrushStrokeSession::resetStrokeState() {
   if (auto *ps = selection_.getPreviewService()) {
     ps->setLatchedAltReplace(std::nullopt);
-    ps->getActiveStrokeTracker().endStroke();
+    ps->endActiveStroke();
   }
   geometricDrag_.reset(selection_.getPreviewService());
   organicBorder_.reset();

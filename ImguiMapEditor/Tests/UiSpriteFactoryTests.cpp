@@ -13,7 +13,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/StoragePaths.h"
 #include "Services/Visual/ItemSpriteRasterizer.h"
 #include "Tests/TestTempDir.h"
@@ -199,24 +199,24 @@ void testFluidAndPatterns() {
 void testItemFactoryAndBlending() {
   Domain::ItemType stack;
   stack.flags = Domain::ItemFlag::Stackable;
-  auto s_item = Services::ItemFactory::create(2148, &stack);
+  auto s_item = Domain::ItemFactory::create(2148, &stack);
   require(s_item && s_item->getCount() == 1, "Stackable default count==1");
 
   Domain::ItemType fluid;
   fluid.group = Domain::ItemGroup::Fluid;
-  auto f_item = Services::ItemFactory::create(2006, &fluid);
+  auto f_item = Domain::ItemFactory::create(2006, &fluid);
   require(f_item && f_item->getSubtype() == 0, "Fluid default subtype==0");
 
-  auto c_item = Services::ItemFactory::create(2160, &stack, {.subtype = uint16_t{65535}});
+  auto c_item = Domain::ItemFactory::create(2160, &stack, {.subtype = uint16_t{65535}});
   require(c_item && c_item->getSubtype() == 65535,
           "ItemFactory must preserve uint16_t subtype up to 65535");
 
   Domain::ItemType charged;
   charged.charges = 5;
-  auto zero_charges = Services::ItemFactory::create(2200, &charged, {.charges = uint16_t{0}});
+  auto zero_charges = Domain::ItemFactory::create(2200, &charged, {.charges = uint16_t{0}});
   require(zero_charges && zero_charges->getCharges() == 0,
           "ItemFactory must preserve explicit 0 charges on chargeable item");
-  auto explicit_charges = Services::ItemFactory::create(2200, &charged, {.charges = uint16_t{12}});
+  auto explicit_charges = Domain::ItemFactory::create(2200, &charged, {.charges = uint16_t{12}});
   require(explicit_charges && explicit_charges->getCharges() == 12,
           "ItemFactory must apply explicit non-zero charges on chargeable item");
 

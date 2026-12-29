@@ -15,10 +15,9 @@
 #include "Domain/House.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
-#include "Services/Autoborder/PlannedMutation.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include "Services/Autoborder/StructureBarrierFilter.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/PreviewService.h"
 #include <algorithm>
 #include <array>
 #include <random>
@@ -80,7 +79,7 @@ BrushTileExecutor::BrushTileExecutor(
 
 void BrushTileExecutor::bindContext(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
-    Services::ClientDataService *clientData) noexcept {
+    Domain::IClientDataProvider *clientData) noexcept {
   if (map_ != map) {
     autoborderScratch_.clearScratchMap();
   }
@@ -94,7 +93,7 @@ void BrushTileExecutor::notifyMutated(
     std::span<const Domain::Position> newlyPainted) const {
   if (stroke_.active && !positions.empty()) {
     if (auto *ps = selection_.getPreviewService()) {
-      ps->getActiveStrokeTracker().onTilesMutated(positions, newlyPainted);
+      ps->notifyActiveStrokeTilesMutated(positions, newlyPainted);
     }
   }
   if (onTilesMutated_ && !positions.empty()) onTilesMutated_(positions);

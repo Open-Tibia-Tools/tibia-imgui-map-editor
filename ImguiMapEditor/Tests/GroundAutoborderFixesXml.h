@@ -12,7 +12,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
@@ -117,7 +117,7 @@ inline void testXmlParserAndSpecificCaseFixes(const fs::path &tempDir) {
           "duplicate border template id must keep existing template");
   reg.registerBorderTemplate(12, makeUniformBlock(1200));
 
-  IO::BrushXmlReader reader({&reg});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&reg});
   require(reader.loadFile(xmlPath), "ground_xml_fixes.xml failed to load");
   auto *fwd = dynamic_cast<GroundBrush *>(reg.getBrush("fwd"));
   require(fwd && fwd->getLookId() == 888 && !fwd->isReRandomizable() &&
@@ -172,7 +172,7 @@ inline void testXmlParserAndSpecificCaseFixes(const fs::path &tempDir) {
   </brush>
   <brush name="center" type="ground" z-order="1"><item id="300" /></brush>
 </brushes>)xml");
-  IO::BrushXmlReader scReader({&scReg});
+  MapEditor::Brushes::Xml::BrushXmlReader scReader({&scReg});
   require(scReader.loadFile(scPath), "specific_cases.xml failed to load");
   auto *n1 = dynamic_cast<GroundBrush *>(scReg.getBrush("n1"));
   auto *n3 = dynamic_cast<GroundBrush *>(scReg.getBrush("n3"));

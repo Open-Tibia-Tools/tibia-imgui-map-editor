@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace MapEditor::Services::Autoborder {
+namespace MapEditor::Brushes {
 
 enum class ZOrderOverrideMode : uint8_t {
   StrictRmeParity = 0,
@@ -59,4 +59,4 @@ struct AutoborderExperimentalConfig {
   }
 };
 
-} // namespace MapEditor::Services::Autoborder
+} // namespace MapEditor::Brushes

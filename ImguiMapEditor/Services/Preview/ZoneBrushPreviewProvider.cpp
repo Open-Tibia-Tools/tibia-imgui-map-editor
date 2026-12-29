@@ -9,7 +9,7 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TileZoneStoreBase.h"
 #include "PreviewService.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 #include <array>
 
@@ -20,7 +20,8 @@ constexpr uint32_t kClearZoneColor = 0x80FF4444u;
 } // namespace
 
 ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
-    uint32_t color, const BrushSettingsService *brushSettings,
+    uint32_t color,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     bool singleTileOnly, Core::TileIndicatorType indicator,
     const Brushes::IBrush *brush, const Domain::ChunkedMap *map)
     : color_(color), brushSettings_(brushSettings),

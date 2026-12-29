@@ -13,7 +13,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "PreviewTypes.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <cstdint>
 #include <optional>
 
@@ -77,7 +77,7 @@ inline void copyCreatureToPreview(
 
 [[nodiscard]] inline const Domain::ItemType *
 resolveItemType(const Domain::Item *item,
-                const ClientDataService *clientData) {
+                const Domain::IClientDataProvider *clientData) {
   if (!item) {
     return nullptr;
   }

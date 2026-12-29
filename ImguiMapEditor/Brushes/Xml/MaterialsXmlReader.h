@@ -1,6 +1,6 @@
 #pragma once
 
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -29,7 +29,7 @@ namespace MapEditor::Domain::Palette {
 class PaletteRegistry;
 }
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 /**
  * Structured report returned by MaterialsXmlReader::load() and
@@ -127,4 +127,4 @@ private:
   std::vector<TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
 };
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

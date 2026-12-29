@@ -18,7 +18,7 @@
 #include "Domain/MapInstance.h"
 #include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"

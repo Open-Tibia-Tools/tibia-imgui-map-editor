@@ -12,7 +12,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/TileDiff.h"
@@ -110,8 +110,8 @@ inline void testExperimentalRawShapeParityAndXorInvert() {
   auto &settings = env.bs.getSettingsService();
 
   // 1) SharpJagged & Clean45 preview/commit parity, Ctrl erase, AutoBorder=false
-  for (auto style : {Services::Autoborder::BorderArtEdgeStyle::SharpJagged,
-                     Services::Autoborder::BorderArtEdgeStyle::Clean45}) {
+  for (auto style : {Brushes::BorderArtEdgeStyle::SharpJagged,
+                     Brushes::BorderArtEdgeStyle::Clean45}) {
     ChunkedMap map = makeGroundMap(&env.cd, BorderTestEnv::kDirt);
     const Position anchor{15, 15, 7};
     map.getTile(anchor)->addItemDirect(makeTyped(
@@ -178,7 +178,7 @@ inline void testExperimentalRawShapeParityAndXorInvert() {
     settings.updateExperimentalAutoborder([artInvert](auto &exp) {
       exp.resetToStrictRmeParity();
       exp.setBorderArtEnabled(true);
-      exp.border_art_edge_style = Services::Autoborder::BorderArtEdgeStyle::Clean45;
+      exp.border_art_edge_style = Brushes::BorderArtEdgeStyle::Clean45;
       exp.border_art_invert_inner_outer = artInvert;
       exp.border_art_allow_ground_core = true;
     });
@@ -241,7 +241,7 @@ inline void testExperimentalRawShapeFusionAndAltReplace() {
 
   settings.updateExperimentalAutoborder([](auto &exp) {
     exp.setBorderArtEnabled(true);
-    exp.border_art_edge_style = Services::Autoborder::BorderArtEdgeStyle::Clean45;
+    exp.border_art_edge_style = Brushes::BorderArtEdgeStyle::Clean45;
   });
   const auto &exp = settings.getExperimentalAutoborder();
   DrawContext ctx{.modifiers = Modifiers::Alt,

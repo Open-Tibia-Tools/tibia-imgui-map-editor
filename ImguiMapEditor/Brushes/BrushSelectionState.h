@@ -9,23 +9,18 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 struct MapBrushSessionState;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
-namespace Preview {
-class BrushPreviewFactory;
-class PreviewService;
-} // namespace Preview
-} // namespace MapEditor::Services
 
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class BuiltinBrushSet;
 class IBrush;
+class IBrushPreviewFactory;
+class IBrushSettings;
+class IPreviewSession;
 
 /**
  * Owns active brush selection, base tool state, TownTemple return stack,
@@ -60,20 +55,17 @@ public:
   BrushSelectionState &operator=(const BrushSelectionState &) = delete;
 
   void bindContext(Domain::ChunkedMap *map,
-                   Services::ClientDataService *clientData) noexcept;
+                   Domain::IClientDataProvider *clientData) noexcept;
   void setBrushRegistry(BrushRegistry *registry);
-  void setPreviewService(
-      Services::Preview::PreviewService *previewService) noexcept;
-  void setPreviewFactory(
-      Services::Preview::BrushPreviewFactory *factory) noexcept;
-  void setBrushSettingsService(Services::BrushSettingsService *service) noexcept;
+  void setPreviewService(IPreviewSession *previewService) noexcept;
+  void setPreviewFactory(IBrushPreviewFactory *factory) noexcept;
+  void setBrushSettingsService(IBrushSettings *service) noexcept;
 
   [[nodiscard]] BrushRegistry *getRegistry() const noexcept { return registry_; }
-  [[nodiscard]] Services::Preview::PreviewService *
-  getPreviewService() const noexcept {
+  [[nodiscard]] IPreviewSession *getPreviewService() const noexcept {
     return previewService_;
   }
-  [[nodiscard]] Services::BrushSettingsService *
+  [[nodiscard]] IBrushSettings *
   getBrushSettingsService() const noexcept {
     return brushSettingsService_;
   }
@@ -168,11 +160,11 @@ private:
   BuiltinBrushSet &builtins_;
   Hooks hooks_;
   Domain::ChunkedMap *map_ = nullptr;
-  Services::ClientDataService *clientData_ = nullptr;
+  Domain::IClientDataProvider *clientData_ = nullptr;
   BrushRegistry *registry_ = nullptr;
-  Services::Preview::PreviewService *previewService_ = nullptr;
-  Services::Preview::BrushPreviewFactory *previewFactory_ = nullptr;
-  Services::BrushSettingsService *brushSettingsService_ = nullptr;
+  IPreviewSession *previewService_ = nullptr;
+  IBrushPreviewFactory *previewFactory_ = nullptr;
+  IBrushSettings *brushSettingsService_ = nullptr;
 
   IBrush *selectedBrush_ = nullptr;
   Core::CanvasBaseTool activeTool_ = Core::CanvasBaseTool::Select;

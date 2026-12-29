@@ -5,8 +5,8 @@
 #include <random>
 #include <vector>
 
-namespace MapEditor::Services {
-class ClientDataService;
+namespace MapEditor::Domain {
+class IClientDataProvider;
 }
 
 namespace MapEditor::Brushes {
@@ -20,12 +20,12 @@ public:
   struct Request {
     const DoodadBrush &brush;
     Domain::Position center;
-    const Services::BrushSettingsService *brushSettings = nullptr;
+    const IBrushSettings *brushSettings = nullptr;
     size_t preferredVariation = 0;
     const Domain::ChunkedMap *map = nullptr;
     bool forcePlace = false;
     std::optional<uint32_t> seed;
-    const Services::ClientDataService *clientData = nullptr;
+    const Domain::IClientDataProvider *clientData = nullptr;
   };
 
   struct RawStampEvaluation {
@@ -45,7 +45,7 @@ public:
 
   static DoodadBrush::DoodadLayout generateRawStamp(
       const DoodadBrush &brush,
-      const Services::BrushSettingsService *brushSettings,
+      const IBrushSettings *brushSettings,
       size_t preferredVariation,
       std::optional<uint32_t> seed);
 
@@ -57,7 +57,7 @@ public:
   static DoodadBrush::PlacementPlan buildPlan(const Request &request);
   static uint32_t
   buildSeed(const DoodadBrush &brush, const Domain::Position &center,
-            const Services::BrushSettingsService *brushSettings,
+            const IBrushSettings *brushSettings,
             size_t preferredVariation, bool forcePlace);
 
 private:

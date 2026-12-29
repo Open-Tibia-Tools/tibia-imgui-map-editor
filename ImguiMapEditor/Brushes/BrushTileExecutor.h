@@ -14,13 +14,13 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 namespace History {
 class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class ClientDataService;
 namespace Autoborder {
 struct PlacementIntent;
 }
@@ -55,7 +55,7 @@ public:
 
   void bindContext(Domain::ChunkedMap *map,
                    Domain::History::HistoryManager *history,
-                   Services::ClientDataService *clientData) noexcept;
+                   Domain::IClientDataProvider *clientData) noexcept;
 
   [[nodiscard]] Services::Autoborder::AutoborderEngine &
   getAutoborderEngine() noexcept {
@@ -123,7 +123,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *history_ = nullptr;
-  Services::ClientDataService *clientData_ = nullptr;
+  Domain::IClientDataProvider *clientData_ = nullptr;
 
   Services::Autoborder::AutoborderEngine autoborderEngine_;
   Services::Autoborder::AutoborderScratch autoborderScratch_;

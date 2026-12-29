@@ -2,15 +2,37 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/PreviewService.h"
-#include "Services/Preview/WallPushPullPreviewProvider.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include <cstdlib>
 #include <format>
-#include <memory>
 #include <utility>
+#include <vector>
 
 namespace MapEditor::Brushes {
+
+namespace {
+
+bool pushWallPushPullPreview(IPreviewSession &previewService,
+                             const Services::Map::WallPushPullPlan &plan,
+                             bool installIfAbsent) {
+  std::vector<WallPushPullPreviewTile> tiles;
+  tiles.reserve(plan.diffs.size());
+  for (const auto &diff : plan.diffs) {
+    tiles.push_back({.position = diff.position, .after = diff.after.get()});
+  }
+  return previewService.updateWallPushPullPreview(
+      {
+          .valid = plan.valid,
+          .origin = plan.origin,
+          .placedPositions = plan.placedPositions,
+          .removedPositions = plan.removedPositions,
+          .tiles = tiles,
+      },
+      installIfAbsent);
+}
+
+} // namespace
 
 void WallPushPullStroke::clearState() noexcept {
   armed_ = false;
@@ -83,15 +105,9 @@ bool WallPushPullStroke::continueAt(const Context &ctx,
       autoBorder, seed_, spanX, spanY);
   updateCachedBadge();
 
-  if (ctx.previewService) {
-    auto *provider = ctx.previewService->getProvider();
-    if (!provider || !provider->applyWallPushPullPlan(plan_)) {
-      auto newProvider =
-          std::make_unique<Services::Preview::WallPushPullPreviewProvider>();
-      newProvider->setPlan(plan_);
-      ctx.previewService->setProvider(std::move(newProvider));
-      previewInstalled_ = true;
-    }
+  if (ctx.previewService &&
+      pushWallPushPullPreview(*ctx.previewService, plan_, true)) {
+    previewInstalled_ = true;
   }
   return true;
 }
@@ -154,9 +170,7 @@ void WallPushPullStroke::refreshPreview(const Context &ctx) {
       Services::Map::WallPushAxis::None, autoBorder, seed_, spanX, spanY);
   updateCachedBadge();
   if (ctx.previewService) {
-    if (auto *provider = ctx.previewService->getProvider()) {
-      provider->applyWallPushPullPlan(plan_);
-    }
+    (void)pushWallPushPullPreview(*ctx.previewService, plan_, false);
   }
 }
 

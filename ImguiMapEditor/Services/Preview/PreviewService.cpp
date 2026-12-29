@@ -1,12 +1,13 @@
 #include "PreviewService.h"
+#include "BrushPreviewFactory.h"
 #include "Domain/Chunk.h"
 #include "Domain/Spatial/ChunkTileMask.h"
-#include "Services/BrushSettingsService.h"
+#include "WallPushPullPreviewProvider.h"
 namespace MapEditor::Services::Preview {
 
-void stampBrushFootprintToMask(const BrushFootprint &fp,
+void stampBrushFootprintToMask(const ::MapEditor::Brushes::BrushFootprint &fp,
                                Domain::ChunkTileMask &out) {
-  if (fp.shape == BrushShape::Square) {
+  if (fp.shape == ::MapEditor::Brushes::BrushShape::Square) {
     for (int dy = fp.min_offset_y; dy <= fp.max_offset_y; ++dy) {
       (void)out.stampRowSpan(dy, fp.min_offset_x, fp.max_offset_x, 0);
     }
@@ -42,9 +43,9 @@ size_t countFootprintChunks(std::span<const Domain::Position> positions) {
   return mask.chunkCount();
 }
 
-size_t estimateFootprintChunkCount(const BrushFootprint &fp,
-                                   const Domain::Position &anchor,
-                                   int32_t borderPad) noexcept {
+size_t estimateFootprintChunkCount(
+    const ::MapEditor::Brushes::BrushFootprint &fp,
+    const Domain::Position &anchor, int32_t borderPad) noexcept {
   const int32_t minCx =
       Domain::floorDivChunk(anchor.x + fp.min_offset_x - borderPad);
   const int32_t maxCx =
@@ -195,6 +196,10 @@ bool PreviewService::canStepSeedBack() const noexcept {
     return provider_ && provider_->canStepSeedBack();
 }
 
+bool PreviewService::applySeedState(uint32_t nonce, size_t variation) {
+    return provider_ && provider_->applySeedState(nonce, variation);
+}
+
 void PreviewService::setLatchedAltReplace(
     std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> state) {
     if (provider_) {
@@ -212,6 +217,90 @@ void PreviewService::clearCustomFootprintOverride() {
     if (provider_) {
         provider_->clearCustomFootprintOverride();
     }
+}
+
+void PreviewService::setSpawnDragOverride(const Domain::Position &center,
+                                          int radius) {
+    if (provider_) {
+        provider_->setSpawnDragOverride(center, radius);
+    }
+}
+
+void PreviewService::clearSpawnDragOverride() {
+    if (provider_) {
+        provider_->clearSpawnDragOverride();
+    }
+}
+
+bool PreviewService::installBrushPreview(
+    const ::MapEditor::Brushes::BrushPreviewRequest &request) {
+    BrushPreviewFactory factory;
+    auto provider = factory.createProvider(
+        request.brush, request.settings, request.map, request.registry,
+        request.clientData);
+    if (!provider) {
+        clearPreview();
+        return false;
+    }
+    if (request.doodadSeedState.has_value()) {
+        provider->applySeedState(request.doodadSeedState->first,
+                                 request.doodadSeedState->second);
+    }
+    setProvider(std::move(provider));
+    return true;
+}
+
+bool PreviewService::updateWallPushPullPreview(
+    const ::MapEditor::Brushes::WallPushPullPreviewSnapshot &snapshot,
+    bool installIfAbsent) {
+    if (provider_ && provider_->applyWallPushPullSnapshot(snapshot)) {
+        return false;
+    }
+    if (!installIfAbsent) {
+        return false;
+    }
+    auto newProvider = std::make_unique<WallPushPullPreviewProvider>();
+    newProvider->setSnapshot(snapshot);
+    setProvider(std::move(newProvider));
+    return true;
+}
+
+void PreviewService::beginActiveStroke(
+    ::MapEditor::Brushes::BrushType brushType, bool eraseMode,
+    const Domain::ChunkedMap *map,
+    const Domain::History::HistoryManager *history,
+    const Domain::IClientDataProvider *clientData) {
+    if (ActiveStrokeDiffTracker::supportsBrushType(brushType)) {
+        activeStrokeTracker_.beginStroke(brushType, eraseMode, map, history,
+                                         clientData);
+    } else {
+        activeStrokeTracker_.endStroke();
+    }
+}
+
+void PreviewService::endActiveStroke() {
+    activeStrokeTracker_.endStroke();
+}
+
+void PreviewService::markActiveStrokePaintedPosition(
+    const Domain::Position &pos) {
+    activeStrokeTracker_.markPaintedPosition(pos);
+}
+
+void PreviewService::setActiveStrokePaintedPositions(
+    std::span<const Domain::Position> painted) {
+    activeStrokeTracker_.setPaintedPositions(painted);
+}
+
+void PreviewService::notifyActiveStrokeTilesMutated(
+    std::span<const Domain::Position> changedPositions,
+    std::span<const Domain::Position> newlyPainted) {
+    activeStrokeTracker_.onTilesMutated(changedPositions, newlyPainted);
+}
+
+void PreviewService::clearActiveStrokeTouchedPositions(
+    std::span<const Domain::Position> positions) {
+    activeStrokeTracker_.clearTouchedPositions(positions);
 }
 
 std::optional<uint32_t> PreviewService::getCurrentSeed() const {

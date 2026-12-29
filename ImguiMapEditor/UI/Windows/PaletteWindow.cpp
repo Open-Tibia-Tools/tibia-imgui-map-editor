@@ -5,7 +5,7 @@
 #include "Core/ICanvasModeService.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
-#include "IO/TilesetXmlWriter.h"
+#include "Brushes/Xml/TilesetXmlWriter.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
 
 #include <algorithm>
@@ -79,8 +79,8 @@ void PaletteWindow::initialize(
         if (!resolved || resolved->getSourceFile().empty()) {
           return;
         }
-        if (IO::TilesetXmlWriter::write(resolved->getSourceFile(), *resolved,
-                                        brushRegistry_)) {
+        if (Brushes::Xml::TilesetXmlWriter::write(resolved->getSourceFile(),
+                                                  *resolved, brushRegistry_)) {
           resolved->clearDirty();
         } else {
           spdlog::error("[PaletteWindow] Failed to save tileset '{}'",

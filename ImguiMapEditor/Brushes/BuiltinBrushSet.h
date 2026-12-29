@@ -17,6 +17,7 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class ZoneToolRegistry;
 struct MapBrushSessionState;
 struct Position;
 namespace History {
@@ -24,15 +25,11 @@ class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-class ZoneToolRegistry;
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
 
 /**
  * Owns the built-in non-registry tool brushes (Spawn, Flags, Eraser, House,
@@ -53,10 +50,10 @@ public:
   void resetDoorBrushes() noexcept;
   void onRegistryDestroyed() noexcept;
 
-  void setBrushSettingsService(Services::BrushSettingsService *service);
-  void setZoneToolRegistry(Services::ZoneToolRegistry *registry);
+  void setBrushSettingsService(IBrushSettings *service);
+  void setZoneToolRegistry(Domain::ZoneToolRegistry *registry);
   void syncEraserContext(const BrushRegistry *registry,
-                         const Services::BrushSettingsService *settings);
+                         const IBrushSettings *settings);
 
   [[nodiscard]] bool owns(const IBrush *brush) const noexcept;
   [[nodiscard]] IBrush *findMutable(const IBrush *brush) noexcept;

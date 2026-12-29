@@ -27,7 +27,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ItemDefinitionResolver.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Map/MapParityFixer.h"
 #include "Services/Map/MapParityValidator.h"
 #include "Services/Map/MapSavingService.h"

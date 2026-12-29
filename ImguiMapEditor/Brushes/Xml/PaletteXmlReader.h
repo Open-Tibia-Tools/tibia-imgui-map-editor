@@ -21,7 +21,7 @@ namespace MapEditor::Domain::Palette {
 class PaletteRegistry;
 }
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 /**
  * Reads palette definitions from palettes.xml.
@@ -81,4 +81,4 @@ private:
   Brushes::BrushRegistry *brush_registry_ = nullptr;
 };
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

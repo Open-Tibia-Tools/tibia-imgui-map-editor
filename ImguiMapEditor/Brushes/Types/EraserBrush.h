@@ -1,10 +1,6 @@
 #pragma once
 #include "Brushes/Core/IBrush.h"
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-}
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
@@ -27,7 +23,7 @@ public:
   ~EraserBrush() override = default;
 
   void setBrushRegistry(const BrushRegistry *registry) { registry_ = registry; }
-  void setSettingsService(const Services::BrushSettingsService *settings) {
+  void setSettingsService(const IBrushSettings *settings) {
     settings_ = settings;
   }
 
@@ -55,7 +51,7 @@ public:
 private:
   std::string name_ = "Eraser";
   const BrushRegistry *registry_ = nullptr;
-  const Services::BrushSettingsService *settings_ = nullptr;
+  const IBrushSettings *settings_ = nullptr;
 };
 
 } // namespace MapEditor::Brushes

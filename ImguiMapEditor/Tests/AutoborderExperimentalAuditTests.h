@@ -3,8 +3,8 @@
 #include "Brushes/Types/GroundBorderEnhancements.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ItemType.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include <algorithm>

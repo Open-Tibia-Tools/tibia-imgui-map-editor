@@ -18,7 +18,7 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"

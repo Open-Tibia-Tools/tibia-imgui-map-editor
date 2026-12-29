@@ -8,7 +8,7 @@
 #include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 using namespace Domain::Tileset;
 
@@ -82,4 +82,4 @@ void TilesetXmlWriter::writeEntry(pugi::xml_node &parent,
   }
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

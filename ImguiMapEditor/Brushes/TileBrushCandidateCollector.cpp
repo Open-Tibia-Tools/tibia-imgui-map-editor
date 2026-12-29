@@ -14,7 +14,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <format>
@@ -79,7 +79,7 @@ using namespace TileBrushMatchers;
 
 [[nodiscard]] const Domain::ItemType *
 resolveItemType(const Domain::Item *item,
-                const Services::ClientDataService *clientData) noexcept {
+                const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
   }

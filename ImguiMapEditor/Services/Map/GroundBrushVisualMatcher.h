@@ -8,7 +8,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include "Utils/AsciiStringUtils.h"
 #include <cstdint>
 #include <string_view>
@@ -37,7 +37,7 @@ struct GroundBrushVisualLookupResult {
 
 [[nodiscard]] inline const Domain::ItemType *
 lookupItemType(const Domain::Item *item,
-               const ClientDataService *clientData) noexcept {
+               const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
   }
@@ -50,7 +50,7 @@ lookupItemType(const Domain::Item *item,
 
 [[nodiscard]] inline bool groundBrushMatchesVisualOrName(
     const Brushes::GroundBrush *gb, uint32_t clientId, uint32_t firstSpriteId,
-    std::string_view name, const ClientDataService *clientData,
+    std::string_view name, const Domain::IClientDataProvider *clientData,
     GroundVisualMatchOptions options = {}) {
   if (!gb || !clientData) {
     return false;
@@ -113,7 +113,7 @@ isOwnedByOtherGroundBrush(const Brushes::BrushRegistry *registry, uint16_t sid,
 [[nodiscard]] inline GroundBrushVisualLookupResult
 findMatchingGroundBrushByVisualOrName(
     const Domain::ChunkedMap &map, const Domain::Position &pos,
-    const Brushes::BrushRegistry *registry, const ClientDataService *clientData,
+    const Brushes::BrushRegistry *registry, const Domain::IClientDataProvider *clientData,
     const GroundBrushVisualLookupQuery &query) {
   if (!registry || !clientData) {
     return {};

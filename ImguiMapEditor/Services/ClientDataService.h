@@ -5,6 +5,7 @@
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/CreatureType.h"
 #include "Domain/FluidColorMap.h"
+#include "Domain/IClientDataProvider.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/MountDefinition.h"
@@ -64,10 +65,10 @@ using LoadProgressCallback = std::function<void(int percent, const std::string& 
  * Manages the item type database with server ID -> client ID mapping and
  * delegates creature/mount/outfit storage to ClientCreatureRegistry.
  */
-class ClientDataService {
+class ClientDataService : public Domain::IClientDataProvider {
 public:
     ClientDataService() = default;
-    ~ClientDataService() = default;
+    ~ClientDataService() override = default;
 
     // Non-copyable
     ClientDataService(const ClientDataService&) = delete;
@@ -132,10 +133,10 @@ public:
     }
     [[nodiscard]] uint64_t getCatalogEpoch() const noexcept { return catalog_epoch_; }
 
-    const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
+    const Domain::ItemDefinitionStore& getItemDefinitionStore() const override { return item_store_; }
     Domain::ItemDefinitionStore& getMutableItemDefinitionStore() { return item_store_; }
 
-    const Domain::ItemType* getItemTypeByServerId(uint32_t server_id) const {
+    const Domain::ItemType* getItemTypeByServerId(uint32_t server_id) const override {
         return item_store_.getItemTypeByServerId(server_id);
     }
 
@@ -190,7 +191,7 @@ public:
     [[nodiscard]] const Domain::Outfit* resolveCreatureDisplayOutfitPtr(
         const Domain::Outfit* instanceOutfit,
         std::string_view name,
-        bool isNpc) const {
+        bool isNpc) const override {
         return creature_registry_.resolveCreatureDisplayOutfitPtr(
             instanceOutfit, name, isNpc, loaded_);
     }

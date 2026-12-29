@@ -5,6 +5,8 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Tile.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Utils/PositionUtils.h"
 #include <cstdint>

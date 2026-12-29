@@ -4,14 +4,14 @@
 #include <cstdint>
 #include <string>
 
-namespace MapEditor::Services {
+namespace MapEditor::Domain {
 class ZoneToolRegistry;
 }
 
 namespace MapEditor::Brushes {
 
 /**
- * Brush delegating draw/undraw to Services::ZoneToolRegistry for the active
+ * Brush delegating draw/undraw to Domain::ZoneToolRegistry for the active
  * map's pluggable zone system (Canary / TFS / custom).
  */
 class ZoneBrush : public IBrush {
@@ -47,14 +47,14 @@ public:
                    const DrawContext &ctx) const;
   bool eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile) const;
 
-  void setZoneToolRegistry(Services::ZoneToolRegistry *registry) noexcept {
+  void setZoneToolRegistry(Domain::ZoneToolRegistry *registry) noexcept {
     toolRegistry_ = registry;
   }
   void setZoneId(uint16_t zoneId, std::string label = {});
   [[nodiscard]] uint16_t getZoneId() const noexcept { return activeZoneId_; }
 
 private:
-  Services::ZoneToolRegistry *toolRegistry_ = nullptr;
+  Domain::ZoneToolRegistry *toolRegistry_ = nullptr;
   uint16_t activeZoneId_ = 0;
   std::string name_ = "Zone";
 };

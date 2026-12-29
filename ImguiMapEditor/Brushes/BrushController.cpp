@@ -3,7 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushTileResolver.h"
 #include "Brushes/TileActionOps.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
@@ -41,7 +41,7 @@ BrushController::~BrushController() noexcept {
 
 void BrushController::initialize(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
-    Services::ClientDataService *clientData) {
+    Domain::IClientDataProvider *clientData) {
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
@@ -64,7 +64,7 @@ void BrushController::setBrushRegistry(BrushRegistry *registry) {
 }
 
 void BrushController::setBrushSettingsService(
-    Services::BrushSettingsService *service) {
+    IBrushSettings *service) {
   if (auto *oldSettings = selection_.getBrushSettingsService();
       oldSettings && settingsListenerId_ != 0) {
     oldSettings->removeSettingsChangedListener(settingsListenerId_);

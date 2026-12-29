@@ -20,6 +20,7 @@ namespace MapEditor {
 namespace Brushes {
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
 } // namespace Brushes
 
 namespace Domain {
@@ -47,7 +48,7 @@ struct BucketPreviewRequest {
   const Domain::ChunkedMap *map = nullptr;
   uint64_t map_mutation_epoch = 0;
   const Brushes::BrushRegistry *registry = nullptr;
-  const Services::BrushSettingsService *brush_settings = nullptr;
+  const Brushes::IBrushSettings *brush_settings = nullptr;
   const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::ViewSettings *view_settings = nullptr;

@@ -8,15 +8,6 @@ namespace MapEditor::Services {
 
 namespace {
 
-constexpr double kEllipseEpsilon = 0.005;
-
-[[nodiscard]] double safeNormalize(double delta, double radius) {
-  if (radius <= 0.0) {
-    return delta == 0.0 ? 0.0 : std::numeric_limits<double>::infinity();
-  }
-  return delta / radius;
-}
-
 void buildFootprintCache(const BrushFootprint &fp,
                          std::vector<BrushRowSpan> &outSpans,
                          std::vector<std::pair<int, int>> &outOffsets) {
@@ -57,44 +48,6 @@ void buildFootprintCache(const BrushFootprint &fp,
 }
 
 } // namespace
-
-bool BrushFootprint::containsOffset(int dx, int dy) const {
-  if (dx < min_offset_x || dx > max_offset_x || dy < min_offset_y ||
-      dy > max_offset_y) {
-    return false;
-  }
-
-  if (shape == BrushShape::Square) {
-    return true;
-  }
-
-  if (!exact) {
-    const double nx =
-        safeNormalize(static_cast<double>(dx), static_cast<double>(size_x));
-    const double ny =
-        safeNormalize(static_cast<double>(dy), static_cast<double>(size_y));
-    return nx * nx + ny * ny < 1.0 + kEllipseEpsilon;
-  }
-
-  const double centerX =
-      (static_cast<double>(min_offset_x) + static_cast<double>(max_offset_x)) /
-      2.0;
-  const double centerY =
-      (static_cast<double>(min_offset_y) + static_cast<double>(max_offset_y)) /
-      2.0;
-  const double radiusX = static_cast<double>(span_x) / 2.0;
-  const double radiusY = static_cast<double>(span_y) / 2.0;
-  const double nx = safeNormalize(static_cast<double>(dx) - centerX, radiusX);
-  const double ny = safeNormalize(static_cast<double>(dy) - centerY, radiusY);
-  return nx * nx + ny * ny <= 1.0 + kEllipseEpsilon;
-}
-
-int BrushFootprint::legacySize() const {
-  if (exact && size_x == 1 && size_y == 1) {
-    return 0;
-  }
-  return std::max(size_x, size_y);
-}
 
 int BrushFootprintCalculator::computeSpan(int value, bool exact) noexcept {
   return exact ? std::max(1, value) : std::max(0, value) * 2 + 1;

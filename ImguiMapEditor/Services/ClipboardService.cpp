@@ -17,7 +17,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Domain/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <span>
@@ -63,7 +63,7 @@ std::unordered_map<Domain::Position, TileEntityGroup> groupSelectionByTile(
 }
 
 bool isGroundTypedItem(const Domain::Item *item,
-                       const Services::ClientDataService *client) noexcept {
+                       const Domain::IClientDataProvider *client) noexcept {
   if (!item) {
     return false;
   }
@@ -148,7 +148,7 @@ size_t ClipboardService::copy(
     if (group.has_ground && src_tile->hasGround()) {
       if (const Domain::Item *ground = src_tile->getGround()) {
         partial_tile->setGround(ground->clone());
-        Services::TileMetadata::copyGroundMetadataToClipboard(*src_tile,
+        Domain::TileMetadata::copyGroundMetadataToClipboard(*src_tile,
                                                               *partial_tile);
         copied_ground_positions.push_back(pos);
         copied_ground_metadata = true;
@@ -172,7 +172,7 @@ size_t ClipboardService::copy(
           if (type && type->isGround() && !partial_tile->hasGround()) {
             partial_tile->setGround(item->clone());
             if (!copied_ground_metadata) {
-              Services::TileMetadata::copyGroundMetadataToClipboard(
+              Domain::TileMetadata::copyGroundMetadataToClipboard(
                   *src_tile, *partial_tile);
               copied_ground_positions.push_back(pos);
               copied_ground_metadata = true;
@@ -241,9 +241,11 @@ size_t ClipboardService::cut(
   if (map && bs && bs->getSettingsService().getAutoBorder()) {
     opts.borderize_cut = true;
     opts.brush_registry = &bs->getRegistry();
-    const auto *client = document.getClientData()
-                             ? document.getClientData()
-                             : bs->getRegistry().getClientDataService();
+    const Domain::IClientDataProvider *client =
+        document.getClientData()
+            ? static_cast<const Domain::IClientDataProvider *>(
+                  document.getClientData())
+            : bs->getRegistry().getClientDataService();
     const bool selection_has_ground =
         Selection::SelectionActions::selectionHasGround(*map, selection,
                                                         client);
@@ -338,7 +340,7 @@ size_t ClipboardService::cutImpl(
 
     if (group.has_ground && tile->hasGround()) {
       tile->removeGround();
-      Services::TileMetadata::clearGroundMetadata(*map, *tile);
+      Domain::TileMetadata::clearGroundMetadata(*map, *tile);
       cleared_zones.push_back(pos);
       tile_modified = true;
     }

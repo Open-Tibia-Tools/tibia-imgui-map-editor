@@ -14,7 +14,7 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/CreatureXmlReader.h"
 #include "IO/ItemXmlReader.h"
-#include "IO/MaterialsXmlReader.h"
+#include "Brushes/Xml/MaterialsXmlReader.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionPersistence.h"
 #include "UI/Utils/BrushPreviewResolver.h"
@@ -59,10 +59,10 @@ LoadedPackSummary loadPack(const fs::path &versionDir,
                            MapEditor::Domain::Tileset::TilesetRegistry &tilesets,
                            MapEditor::Domain::Palette::PaletteRegistry &palettes) {
   LoadedPackSummary summary;
-  MapEditor::IO::MaterialsXmlReader::DataHooks hooks;
+  MapEditor::Brushes::Xml::MaterialsXmlReader::DataHooks hooks;
   hooks.load_creatures =
       [&](const fs::path &file,
-          const MapEditor::IO::MaterialsXmlReader::DataHooks::CreatureVisitor &visit) {
+          const MapEditor::Brushes::Xml::MaterialsXmlReader::DataHooks::CreatureVisitor &visit) {
         const auto res = MapEditor::IO::CreatureXmlReader::read(file);
         if (!res.success) {
           return false;
@@ -88,7 +88,7 @@ LoadedPackSummary loadPack(const fs::path &versionDir,
     summary.metaitemIds.push_back(id);
   };
 
-  MapEditor::IO::MaterialsXmlReader reader(brushes, tilesets, palettes, std::move(hooks));
+  MapEditor::Brushes::Xml::MaterialsXmlReader reader(brushes, tilesets, palettes, std::move(hooks));
   summary.ok = reader.load(versionDir / "materials.xml").ok;
   summary.brushCount = brushes.getAllBrushes().size();
   summary.tilesetCount = tilesets.size();

@@ -54,7 +54,7 @@ bool hasPreviewTiles(MapEditor::Services::Preview::BrushPreviewFactory &factory,
   return !provider->getTiles().empty();
 }
 
-MapEditor::Brushes::DoodadBrush::DoodadLayout
+std::vector<MapEditor::Services::Preview::PreviewTileData>
 buildProviderPreviewTiles(
     MapEditor::Services::Preview::BrushPreviewFactory &factory,
     const MapEditor::Brushes::IBrush *brush,
@@ -69,8 +69,9 @@ buildProviderPreviewTiles(
   return provider->getTiles();
 }
 
-bool layoutsEqual(const MapEditor::Brushes::DoodadBrush::DoodadLayout &lhs,
-                  const MapEditor::Brushes::DoodadBrush::DoodadLayout &rhs) {
+template <typename TileT>
+bool layoutsEqual(const std::vector<TileT> &lhs,
+                  const std::vector<TileT> &rhs) {
   if (lhs.size() != rhs.size()) {
     return false;
   }
@@ -94,8 +95,8 @@ bool layoutsEqual(const MapEditor::Brushes::DoodadBrush::DoodadLayout &lhs,
   return true;
 }
 
-size_t countLayoutTiles(
-    const MapEditor::Brushes::DoodadBrush::DoodadLayout &layout) {
+template <typename TileT>
+size_t countLayoutTiles(const std::vector<TileT> &layout) {
   size_t count = 0;
   for (const auto &tile : layout) {
     if (!tile.items.empty()) {

@@ -3,10 +3,6 @@
 #include "Domain/Outfit.h"
 #include <string>
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
   class CreatureBrush : public IBrush {
@@ -41,7 +37,7 @@ namespace MapEditor::Brushes {
     [[nodiscard]] bool
     canDrawWithSettings(const Domain::ChunkedMap& map,
                         const Domain::Position& pos,
-                        const Services::BrushSettingsService* settings) const;
+                        const IBrushSettings* settings) const;
 
     bool draw(Domain::ChunkedMap& map, Domain::Tile* tile, const DrawContext& ctx) override;
     bool undraw(Domain::ChunkedMap& map, Domain::Tile* tile) override;
@@ -52,7 +48,7 @@ namespace MapEditor::Brushes {
     [[nodiscard]] bool isNpc() const noexcept { return isNpc_; }
     [[nodiscard]] const Domain::Outfit& getOutfit() const noexcept { return outfit_; }
     void setOutfit(const Domain::Outfit& outfit) noexcept { outfit_ = outfit; }
-    void setSettingsService(Services::BrushSettingsService* settings) noexcept {
+    void setSettingsService(IBrushSettings* settings) noexcept {
       settings_ = settings;
     }
 
@@ -62,7 +58,7 @@ namespace MapEditor::Brushes {
     uint8_t direction_ = 2; // 0=North, 1=East, 2=South, 3=West (default South)
     bool isNpc_ = false;
     bool hasCollection_ = false;
-    Services::BrushSettingsService* settings_ = nullptr;
+    IBrushSettings* settings_ = nullptr;
   };
 
 } // namespace MapEditor::Brushes

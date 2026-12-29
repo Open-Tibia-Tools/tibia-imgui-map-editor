@@ -279,7 +279,7 @@ void MapClientDataSynchronizer::loadMaterialsAndOverrides(
     const std::filesystem::path &client_path,
     const std::filesystem::path &version_data_path,
     const std::filesystem::path &data_root) const {
-  IO::MaterialsLoadReport materials_report;
+  Brushes::Xml::MaterialsLoadReport materials_report;
   bool items_override_attempted = false;
   bool custom_items_loaded = false;
   const auto custom_items_xml_path = version_info.getCustomItemsXmlPath();
@@ -318,7 +318,7 @@ void MapClientDataSynchronizer::loadMaterialsAndOverrides(
     };
     materials_report = tileset_service_.loadMaterials(
         version_data_path,
-        [&](const IO::MaterialsLoadReport &partial_report) {
+        [&](const Brushes::Xml::MaterialsLoadReport &partial_report) {
           applyItemsBeforeTilesets(partial_report.loaded_items);
         },
         materials_options);

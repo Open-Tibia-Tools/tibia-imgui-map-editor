@@ -7,7 +7,7 @@
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
 #include "GroundBrush.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 
 namespace MapEditor::Brushes {
 
@@ -35,7 +35,7 @@ const GroundBrush *findOptionalNeighborBrush(const Domain::ChunkedMap &map,
 }
 
 bool optionalBorderHasBlockingItem(
-    const GroundBrush &brush, const Services::ClientDataService *clientData) {
+    const GroundBrush &brush, const Domain::IClientDataProvider *clientData) {
   if (!clientData) {
     return false;
   }

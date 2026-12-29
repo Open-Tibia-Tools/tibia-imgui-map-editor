@@ -19,14 +19,11 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Item;
 class ItemDefinitionStore;
 struct Outfit;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class ClientDataService;
-}
 
 namespace MapEditor::Brushes {
 
@@ -69,8 +66,8 @@ public:
   IBrush *getOrCreateRAWBrush(uint16_t itemId);
   IBrush *getOrCreatePlaceholderBrush(const std::string &name);
 
-  void setClientDataService(Services::ClientDataService *clientData);
-  Services::ClientDataService *getClientDataService() const {
+  void setClientDataService(Domain::IClientDataProvider *clientData);
+  Domain::IClientDataProvider *getClientDataService() const {
     return clientData_;
   }
 
@@ -197,7 +194,7 @@ private:
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;
   uint64_t named_brush_epoch_ = 1;
-  Services::ClientDataService *clientData_ = nullptr;
+  Domain::IClientDataProvider *clientData_ = nullptr;
   std::mt19937 rng_;
 };
 

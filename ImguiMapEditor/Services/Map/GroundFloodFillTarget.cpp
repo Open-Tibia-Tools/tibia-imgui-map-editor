@@ -8,7 +8,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/GroundBrushVisualMatcher.h"
 #include "Utils/AsciiStringUtils.h"
@@ -48,12 +48,12 @@ bool groundBrushHasGroundItemId(const Brushes::GroundBrush &gb,
 
 const Brushes::GroundBrush *resolveGroundBrushForTile(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData, const Domain::Tile &tile,
+    const Domain::IClientDataProvider *clientData, const Domain::Tile &tile,
     bool allowScanAll);
 
 const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData, const Domain::Position &tilePos,
+    const Domain::IClientDataProvider *clientData, const Domain::Position &tilePos,
     const Domain::Item &borderItem, const Brushes::GroundBrush &activeBrush) {
   if (!isGroundBorderCandidate(&borderItem, registry)) return nullptr;
   const uint16_t sid = static_cast<uint16_t>(borderItem.getServerId());
@@ -109,7 +109,7 @@ const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
 
 std::optional<Domain::Position> findReachableGroundAnchorForBorder(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData, const Domain::Position &startPos,
+    const Domain::IClientDataProvider *clientData, const Domain::Position &startPos,
     const Brushes::GroundBrush &borderBrush, bool constrainToRoom,
     int32_t maxRadius) {
   const GroundPatchMatcher matcher(registry, clientData, &borderBrush, 0, false);
@@ -168,7 +168,7 @@ std::optional<Domain::Position> findReachableGroundAnchorForBorder(
 
 const Brushes::GroundBrush *resolveGroundBrushForGroundItem(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData, const Domain::Tile &tile) {
+    const Domain::IClientDataProvider *clientData, const Domain::Tile &tile) {
   return resolveGroundBrushForTile(map, registry, clientData, tile, true);
 }
 
@@ -176,7 +176,7 @@ namespace {
 
 const Brushes::GroundBrush *resolveGroundBrushForTile(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData, const Domain::Tile &tile,
+    const Domain::IClientDataProvider *clientData, const Domain::Tile &tile,
     bool allowScanAll) {
   if (const auto *resolved = Brushes::GroundBrush::resolveGroundBrush(registry, tile)) {
     return resolved;
@@ -231,7 +231,7 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
 } // namespace
 
 GroundPatchMatcher::GroundPatchMatcher(
-    const Brushes::BrushRegistry &registry, const ClientDataService *clientData,
+    const Brushes::BrushRegistry &registry, const Domain::IClientDataProvider *clientData,
     const Brushes::GroundBrush *targetBrush, uint16_t rawGroundId,
     bool matchEmpty)
     : registry_(registry), clientData_(clientData), targetBrush_(targetBrush),
@@ -303,7 +303,7 @@ bool GroundPatchMatcher::tileHasTargetBorder(const Domain::Tile &tile) const {
 
 GroundFillSeed resolveGroundFillSeed(const Domain::ChunkedMap &map,
                                      const Brushes::BrushRegistry &registry,
-                                     const ClientDataService *clientData,
+                                     const Domain::IClientDataProvider *clientData,
                                      const Domain::Position &startPos,
                                      const Brushes::GroundBrush &activeBrush,
                                      const GroundFloodFillOptions *options) {

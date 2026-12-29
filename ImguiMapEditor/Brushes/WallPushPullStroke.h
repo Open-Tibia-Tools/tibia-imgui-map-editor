@@ -16,17 +16,12 @@ class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-namespace Preview {
-class PreviewService;
-}
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
+class IPreviewSession;
 
 /**
  * Owns Alt-drag Wall Push/Pull rubber-band stroke state, preview updates,
@@ -38,8 +33,8 @@ public:
     Domain::ChunkedMap *map = nullptr;
     Domain::History::HistoryManager *history = nullptr;
     BrushRegistry *registry = nullptr;
-    const Services::BrushSettingsService *settings = nullptr;
-    Services::Preview::PreviewService *previewService = nullptr;
+    const IBrushSettings *settings = nullptr;
+    IPreviewSession *previewService = nullptr;
     std::function<void()> onRestorePreview;
   };
 

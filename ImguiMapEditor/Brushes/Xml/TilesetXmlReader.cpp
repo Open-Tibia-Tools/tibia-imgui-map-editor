@@ -5,7 +5,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Outfit.h"
 #include "Domain/Tileset/TilesetRegistry.h"
-#include "IO/BrushXmlCommon.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
 #include "IO/OutfitXmlParser.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
@@ -17,11 +17,10 @@
 #include <unordered_set>
 #include <utility>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 namespace fs = std::filesystem;
 using namespace Domain::Tileset;
-using namespace Brushes;
 
 namespace {
 
@@ -193,7 +192,7 @@ bool TilesetXmlReader::loadTilesetFile(const fs::path &path) {
   pugi::xml_document doc;
   std::string error;
 
-  pugi::xml_node root = XmlUtils::loadXmlFile(path, "tileset", doc, error);
+  pugi::xml_node root = IO::XmlUtils::loadXmlFile(path, "tileset", doc, error);
   if (!root) {
     spdlog::error("[TilesetXmlReader] {}", error);
     return false;
@@ -359,7 +358,7 @@ void TilesetXmlReader::parseCreatureEntry(const pugi::xml_node &child,
   std::vector<std::string> outfitWarnings;
   const Domain::Outfit outfit = IO::parseOutfitXml(
       child,
-      OutfitXmlParseOptions{
+      IO::OutfitXmlParseOptions{
           .context_name = creatureName,
           .parse_child_look_node = true,
       },
@@ -528,4 +527,4 @@ size_t TilesetXmlReader::resolvePendingPlaceholders(
   return resolvedCount;
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

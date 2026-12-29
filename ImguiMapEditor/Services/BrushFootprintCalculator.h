@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Brushes/Core/BrushFootprintTypes.h"
 #include "Domain/Position.h"
 #include <span>
 #include <utility>
@@ -7,35 +8,9 @@
 
 namespace MapEditor::Services {
 
-enum class BrushShape {
-  Square,
-  Circle,
-};
-
-struct BrushRowSpan {
-  int dy = 0;
-  int min_dx = 0;
-  int max_dx = 0;
-
-  [[nodiscard]] constexpr bool
-  operator==(const BrushRowSpan &) const noexcept = default;
-};
-
-struct BrushFootprint {
-  BrushShape shape = BrushShape::Square;
-  int size_x = 1;
-  int size_y = 1;
-  bool exact = true;
-  int span_x = 1;
-  int span_y = 1;
-  int min_offset_x = 0;
-  int max_offset_x = 0;
-  int min_offset_y = 0;
-  int max_offset_y = 0;
-
-  [[nodiscard]] bool containsOffset(int dx, int dy) const;
-  [[nodiscard]] int legacySize() const;
-};
+using ::MapEditor::Brushes::BrushFootprint;
+using ::MapEditor::Brushes::BrushRowSpan;
+using ::MapEditor::Brushes::BrushShape;
 
 /**
  * Computes brush footprint bounds/containment and caches rasterized row-spans

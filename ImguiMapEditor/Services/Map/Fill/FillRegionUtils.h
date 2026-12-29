@@ -10,7 +10,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/IZoneStore.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -109,7 +109,7 @@ clampViewportBounds(const Domain::ChunkedMap &map,
 
 [[nodiscard]] inline const Domain::ItemType *
 resolveFillItemType(const Domain::Item &item,
-                    const ClientDataService *clientData) noexcept {
+                    const Domain::IClientDataProvider *clientData) noexcept {
   if (const auto *type = item.getType()) {
     return type;
   }
@@ -147,7 +147,7 @@ isBaseWallItem(const Domain::Item &item,
 [[nodiscard]] inline bool
 isWallOrDoorTile(const Domain::Tile &tile,
                  const ::MapEditor::Brushes::BrushRegistry *registry,
-                 const ClientDataService *clientData) {
+                 const Domain::IClientDataProvider *clientData) {
   for (const auto &item : tile.getItems()) {
     if (!item) {
       continue;
@@ -290,7 +290,7 @@ collectBoundedCardinalRegion(const Domain::ChunkedMap &map,
 [[nodiscard]] inline std::vector<Domain::Position>
 collectRoomFloorRegion(const Domain::ChunkedMap &map,
                        const ::MapEditor::Brushes::BrushRegistry *registry,
-                       const ClientDataService *clientData,
+                       const Domain::IClientDataProvider *clientData,
                        const Domain::Position &startPos, size_t maxTiles,
                        int32_t maxRadius, bool matchSameGround,
                        bool *outCapped = nullptr) {

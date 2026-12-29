@@ -6,6 +6,10 @@
 #include <optional>
 #include <vector>
 
+namespace MapEditor::Brushes {
+struct WallPushPullPreviewSnapshot;
+} // namespace MapEditor::Brushes
+
 namespace MapEditor::Services::Map {
 struct WallPushPullPlan;
 } // namespace MapEditor::Services::Map
@@ -180,6 +184,11 @@ public:
      * @return true if this provider accepted and applied the plan.
      */
     virtual bool applyWallPushPullPlan(const Map::WallPushPullPlan & /*plan*/) {
+        return false;
+    }
+
+    virtual bool applyWallPushPullSnapshot(
+        const ::MapEditor::Brushes::WallPushPullPreviewSnapshot & /*snapshot*/) {
         return false;
     }
 

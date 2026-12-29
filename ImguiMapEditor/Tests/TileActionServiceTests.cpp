@@ -13,7 +13,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTypes.h"

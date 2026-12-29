@@ -2,8 +2,8 @@
 
 #include "Domain/Item.h"
 #include "Domain/Outfit.h"
-#include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/IClientDataProvider.h"
+#include "Domain/ItemFactory.h"
 #include "Types/BorderBrush.h"
 #include "Types/CreatureBrush.h"
 #include "Types/PlaceholderBrush.h"
@@ -285,7 +285,7 @@ IBrush *BrushRegistry::getOrCreatePlaceholderBrush(const std::string &name) {
 }
 
 void BrushRegistry::setClientDataService(
-    Services::ClientDataService *clientData) {
+    Domain::IClientDataProvider *clientData) {
   clientData_ = clientData;
   for (auto &[itemId, brush] : raw_brushes_) {
     if (brush && brush->getType() == BrushType::Raw) {
@@ -479,8 +479,8 @@ BrushRegistry::createItem(uint16_t itemId,
                           std::optional<uint16_t> subtype) const {
   const auto *itemType =
       clientData_ ? clientData_->getItemTypeByServerId(itemId) : nullptr;
-  return Services::ItemFactory::create(
-      itemId, itemType, Services::ItemInitParams{.subtype = subtype});
+  return Domain::ItemFactory::create(
+      itemId, itemType, Domain::ItemInitParams{.subtype = subtype});
 }
 
 void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {

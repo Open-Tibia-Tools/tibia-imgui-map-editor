@@ -4,10 +4,10 @@
 #include "Brushes/BrushSelectionState.h"
 #include "Brushes/BuiltinBrushSet.h"
 #include "Brushes/Core/IBrush.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/Fill/FillStrategyRegistry.h"
-#include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
 #include <format>
 #include <utility>

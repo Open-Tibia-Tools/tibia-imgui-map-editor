@@ -507,7 +507,7 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
   Services::TilesetService tileset_svc(brush_reg);
   tileset_svc.setClientDataService(&client_data);
   if (fs::is_directory(ver_data)) {
-    (void)tileset_svc.loadMaterials(ver_data, [&](const IO::MaterialsLoadReport &rep) {
+    (void)tileset_svc.loadMaterials(ver_data, [&](const MapEditor::Brushes::Xml::MaterialsLoadReport &rep) {
       if (!rep.loaded_items && fs::exists(ver_data / "items.xml")) {
         (void)client_data.loadItemData(ver_data / "items.xml");
       }

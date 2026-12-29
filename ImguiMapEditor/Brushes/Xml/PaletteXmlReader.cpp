@@ -4,7 +4,7 @@
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
-#include "IO/BrushXmlCommon.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -12,7 +12,7 @@
 #include <spdlog/spdlog.h>
 #include <system_error>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 namespace fs = std::filesystem;
 using namespace Domain::Palette;
@@ -35,7 +35,7 @@ bool PaletteXmlReader::load(const fs::path &path) {
 
   pugi::xml_document doc;
   std::string error;
-  pugi::xml_node root = XmlUtils::loadXmlFile(path, "palettes", doc, error);
+  pugi::xml_node root = IO::XmlUtils::loadXmlFile(path, "palettes", doc, error);
 
   if (!root) {
     spdlog::error("[PaletteXmlReader] {}", error);
@@ -155,7 +155,7 @@ PaletteXmlReader::processTilesetIncludes(const pugi::xml_node &tilesetNode,
       std::error_code ec;
       if (fs::exists(folderPath, ec) && !ec &&
           fs::is_directory(folderPath, ec) && !ec) {
-        auto files = XmlUtils::collectXmlFiles(folderPath, recursive);
+        auto files = IO::XmlUtils::collectXmlFiles(folderPath, recursive);
         for (const auto &xmlFile : files) {
           if (auto *tileset = tileset_registry_.getTilesetBySourceFile(
                   Utils::safeAbsolutePath(xmlFile))) {
@@ -201,4 +201,4 @@ std::string PaletteXmlReader::getTilesetNameFromFile(const fs::path &file) {
   return "";
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

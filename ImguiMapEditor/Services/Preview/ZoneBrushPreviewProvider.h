@@ -8,13 +8,11 @@
 namespace MapEditor {
 namespace Brushes {
 class IBrush;
+class IBrushSettings;
 }
 namespace Domain {
 class ChunkedMap;
 }
-namespace Services {
-class BrushSettingsService;
-} // namespace Services
 } // namespace MapEditor
 
 namespace MapEditor::Services::Preview {
@@ -26,7 +24,8 @@ namespace MapEditor::Services::Preview {
 class ZoneBrushPreviewProvider : public IPreviewProvider {
 public:
   explicit ZoneBrushPreviewProvider(
-      uint32_t color, const BrushSettingsService *brushSettings,
+      uint32_t color,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
       bool singleTileOnly = false,
       Core::TileIndicatorType indicator = Core::TileIndicatorType::None,
       const Brushes::IBrush *brush = nullptr,
@@ -55,7 +54,7 @@ public:
 
 private:
   uint32_t color_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   bool singleTileOnly_ = false;
   Core::TileIndicatorType indicator_ = Core::TileIndicatorType::None;
   const Brushes::IBrush *brush_ = nullptr;

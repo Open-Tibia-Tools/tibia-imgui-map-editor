@@ -399,7 +399,7 @@
       // and rejects id > 65535
       MapEditor::Brushes::BrushRegistry badReg;
       MapEditor::Domain::Tileset::TilesetRegistry badTs;
-      MapEditor::IO::TilesetXmlReader badReader(badReg, badTs);
+      MapEditor::Brushes::Xml::TilesetXmlReader badReader(badReg, badTs);
       const fs::path badPath = tempDir / "bad_ranges.xml";
       writeTextFile(badPath,
                     "<tileset name=\"BadRanges\">"

@@ -3,9 +3,9 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/DoodadBrush.h"
-#include "IO/MaterialsXmlReader.h"
-#include "IO/PaletteXmlReader.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/MaterialsXmlReader.h"
+#include "Brushes/Xml/PaletteXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "IO/XmlUtils.h"
 #include "Services/ClientDataService.h"
 #include "Utils/AsciiStringUtils.h"
@@ -117,7 +117,7 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath) {
   }
 
   // Pass owned tilesetRegistry_ to reader
-  IO::TilesetXmlReader reader(
+  ::MapEditor::Brushes::Xml::TilesetXmlReader reader(
       brushRegistry_, tilesetRegistry_,
       clientData_ ? &clientData_->getItemDefinitionStore() : nullptr);
   int loadedCount = 0;
@@ -155,8 +155,8 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
   }
 
   // Pass owned registries to reader
-  IO::PaletteXmlReader reader(tilesetRegistry_, paletteRegistry_,
-                              &brushRegistry_);
+  ::MapEditor::Brushes::Xml::PaletteXmlReader reader(
+      tilesetRegistry_, paletteRegistry_, &brushRegistry_);
   if (!reader.load(palettesPath)) {
     spdlog::error("[TilesetService] Failed to load palettes.xml");
     return false;
@@ -169,9 +169,10 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
   return true;
 }
 
-IO::MaterialsLoadReport TilesetService::loadMaterials(
+::MapEditor::Brushes::Xml::MaterialsLoadReport TilesetService::loadMaterials(
     const std::filesystem::path &dataPath,
-    IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets,
+    ::MapEditor::Brushes::Xml::MaterialsXmlReader::BeforeTilesetsCallback
+        beforeTilesets,
     MaterialsLoadOptions options) {
   const auto materialsPath = dataPath / "materials.xml";
   std::error_code ec;
@@ -187,11 +188,12 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
   brushRegistry_.clearMaterials();
   brushRegistry_.setClientDataService(clientData_);
 
-  IO::MaterialsXmlReader::DataHooks hooks{
+  ::MapEditor::Brushes::Xml::MaterialsXmlReader::DataHooks hooks{
       .load_creatures =
           [cd = clientData_, skip = options.skip_bundled_creatures](
               const std::filesystem::path &file,
-              const IO::MaterialsXmlReader::DataHooks::CreatureVisitor &visit) {
+              const ::MapEditor::Brushes::Xml::MaterialsXmlReader::DataHooks::
+                  CreatureVisitor &visit) {
             if (skip || !cd) {
               return false;
             }
@@ -225,8 +227,8 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
           clientData_ ? &clientData_->getItemDefinitionStore() : nullptr,
   };
 
-  IO::MaterialsXmlReader reader(brushRegistry_, tilesetRegistry_,
-                                paletteRegistry_, std::move(hooks));
+  ::MapEditor::Brushes::Xml::MaterialsXmlReader reader(
+      brushRegistry_, tilesetRegistry_, paletteRegistry_, std::move(hooks));
   const auto report = reader.load(materialsPath);
   pendingPlaceholders_ = reader.takePendingPlaceholders();
   loaded_ = report.ok;
@@ -264,9 +266,10 @@ size_t TilesetService::resolveAllPlaceholders() {
     return false;
   };
 
-  const size_t resolved = IO::TilesetXmlReader::resolvePendingPlaceholders(
-      pendingPlaceholders_, tilesetRegistry_, brushRegistry_,
-      isInCollectionPalette);
+  const size_t resolved =
+      ::MapEditor::Brushes::Xml::TilesetXmlReader::resolvePendingPlaceholders(
+          pendingPlaceholders_, tilesetRegistry_, brushRegistry_,
+          isInCollectionPalette);
   if (resolved > 0) {
     ++catalogRevision_;
     spdlog::info(

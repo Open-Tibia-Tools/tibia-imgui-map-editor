@@ -69,8 +69,8 @@ constexpr const char *kFloorBelowOffsetYKey = "brush.floor_below_offset_y";
 }
 
 [[nodiscard]] bool experimentalConfigsEqual(
-    const Autoborder::AutoborderExperimentalConfig &a,
-    const Autoborder::AutoborderExperimentalConfig &b) noexcept {
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &a,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &b) noexcept {
   return a.z_order_mode == b.z_order_mode &&
          a.enable_edge_feathering == b.enable_edge_feathering &&
          a.edge_feathering_strength == b.edge_feathering_strength &&
@@ -409,7 +409,7 @@ void BrushSettingsService::setFloorBelowOffsetY(int offset) {
 }
 
 void BrushSettingsService::setExperimentalAutoborder(
-    const Autoborder::AutoborderExperimentalConfig &config) {
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &config) {
   if (experimentalConfigsEqual(experimental_autoborder_, config)) {
     return;
   }

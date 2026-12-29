@@ -28,13 +28,13 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tileset/TilesetEntry.h"
 #include "IO/HouseXmlReader.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "IO/HouseXmlWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "Services/Brushes/BorderLookupService.h"
 #include "Services/Brushes/CarpetLookupService.h"
 #include "Services/Brushes/TableLookupService.h"
@@ -264,7 +264,7 @@ int main() {
     {
       MapEditor::Brushes::BrushRegistry placeholderRegistry;
       MapEditor::Domain::Tileset::TilesetRegistry placeholderTilesets;
-      MapEditor::IO::TilesetXmlReader placeholderReader(placeholderRegistry,
+      MapEditor::Brushes::Xml::TilesetXmlReader placeholderReader(placeholderRegistry,
                                                         placeholderTilesets);
       const fs::path placeholderTilesetPath = tempDir / "placeholder_tileset.xml";
       const fs::path resolveTriggerPath = tempDir / "resolve_trigger.xml";

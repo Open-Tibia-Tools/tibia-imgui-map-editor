@@ -10,7 +10,7 @@
 #include <queue>
 #include <utility>
 
-namespace MapEditor::Services::Autoborder {
+namespace MapEditor::Brushes {
 namespace {
 
 constexpr float kTwoPi = 6.28318530717958647692f;
@@ -329,7 +329,7 @@ void applyAnchorGridFeathering(FlatMask &active, const FlatMask &input, const Do
 
 } // namespace
 
-uint32_t computeWorldStableFeatureSeed(const Brushes::IBrush *brush, uint32_t intentSeed) noexcept {
+uint32_t computeWorldStableFeatureSeed(const IBrush *brush, uint32_t intentSeed) noexcept {
   if (intentSeed != 0u) return intentSeed;
   uint32_t seed = Utils::kFnvOffsetBasis;
   if (brush) { Utils::mixSeed(seed, brush->getName()); Utils::mixSeed(seed, static_cast<uint32_t>(brush->getType())); }
@@ -451,4 +451,4 @@ applyOrganicFeathering(std::span<const Domain::Position> positions, uint32_t see
   return result;
 }
 
-} // namespace MapEditor::Services::Autoborder
+} // namespace MapEditor::Brushes

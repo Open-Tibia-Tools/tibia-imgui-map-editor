@@ -1,12 +1,70 @@
 #pragma once
 
+#include "Utils/AsciiStringUtils.h"
+#include <charconv>
 #include <filesystem>
 #include <initializer_list>
+#include <optional>
 #include <pugixml.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor::IO {
+
+[[nodiscard]] inline bool
+hasChildIgnoreCase(const pugi::xml_node &node,
+                   std::string_view childName) noexcept {
+  for (const auto child : node.children()) {
+    if (Utils::equalsIgnoreCaseAscii(child.name(), childName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+template <typename T>
+[[nodiscard]] inline std::optional<T>
+parseInteger(std::string_view text) noexcept {
+  text = Utils::trimAsciiWhitespace(text);
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  if (text.front() == '+') {
+    text.remove_prefix(1);
+    if (text.empty() || text.front() == '-' || text.front() == '+') {
+      return std::nullopt;
+    }
+  }
+  T value{};
+  const auto *begin = text.data();
+  const auto *end = begin + text.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, value);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+[[nodiscard]] inline bool readBoolAttribute(const pugi::xml_node &node,
+                                            const char *name,
+                                            bool defaultValue = false) {
+  const auto attribute = node.attribute(name);
+  return attribute ? attribute.as_bool(defaultValue) : defaultValue;
+}
+
+[[nodiscard]] inline bool readBoolAttributeAlias(const pugi::xml_node &node,
+                                                 const char *primary,
+                                                 const char *alias,
+                                                 bool defaultValue = false) {
+  if (const auto primaryAttribute = node.attribute(primary)) {
+    return primaryAttribute.as_bool(defaultValue);
+  }
+  if (const auto aliasAttribute = node.attribute(alias)) {
+    return aliasAttribute.as_bool(defaultValue);
+  }
+  return defaultValue;
+}
 
 class XmlUtils {
 public:

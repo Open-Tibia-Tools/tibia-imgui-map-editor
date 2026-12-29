@@ -5,7 +5,7 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
-#include "IO/BrushXmlCommon.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 template <typename TBrush, typename... Args>
 inline std::pair<TBrush *, bool>
@@ -337,4 +337,4 @@ inline bool parseWallLikeBrush(const pugi::xml_node &node,
   return true;
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

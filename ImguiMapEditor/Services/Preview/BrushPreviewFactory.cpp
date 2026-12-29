@@ -12,11 +12,11 @@
 #include "DoodadBrushPreviewProvider.h"
 #include "DoorBrushPreviewProvider.h"
 #include "Domain/FluidColorMap.h"
+#include "Domain/IClientDataProvider.h"
 #include "IPreviewProvider.h"
 #include "PreviewTypes.h"
 #include "RawBrushPreviewProvider.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Services/Zones/TileFlagColors.h"
 #include "SpawnPreviewProvider.h"
 #include "ZoneBrushPreviewProvider.h"
@@ -43,11 +43,18 @@ uint32_t flagBrushPreviewColor(MapEditor::Domain::TileFlag flag) noexcept {
 
 namespace MapEditor::Services::Preview {
 
+bool BrushPreviewFactory::installPreview(
+    ::MapEditor::Brushes::IPreviewSession &session,
+    const ::MapEditor::Brushes::BrushPreviewRequest &request) {
+  return session.installBrushPreview(request);
+}
+
 std::unique_ptr<IPreviewProvider>
 BrushPreviewFactory::createProvider(
-    const Brushes::IBrush *brush, const BrushSettingsService *settings,
+    const ::MapEditor::Brushes::IBrush *brush,
+    const ::MapEditor::Brushes::IBrushSettings *settings,
     const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
-    const ClientDataService *clientData) {
+    const Domain::IClientDataProvider *clientData) {
   if (!brush) {
     return nullptr;
   }

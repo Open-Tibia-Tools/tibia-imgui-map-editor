@@ -15,16 +15,13 @@ namespace Brushes {
 class BrushRegistry;
 class GroundBrush;
 class IBrush;
+class IBrushSettings;
 } // namespace Brushes
 
 namespace Domain {
 class ChunkedMap;
+class IClientDataProvider;
 }
-
-namespace Services {
-class BrushSettingsService;
-class ClientDataService;
-} // namespace Services
 
 namespace Services::Map::Fill {
 
@@ -83,8 +80,8 @@ private:
 struct BucketRegionInput {
   const Domain::ChunkedMap *map = nullptr;
   const Brushes::BrushRegistry *registry = nullptr;
-  const Services::BrushSettingsService *brush_settings = nullptr;
-  const Services::ClientDataService *client_data = nullptr;
+  const Brushes::IBrushSettings *brush_settings = nullptr;
+  const Domain::IClientDataProvider *client_data = nullptr;
   const Brushes::IBrush *brush = nullptr;
   Domain::Position cursor_pos{};
   Domain::ViewportTileBounds viewport_bounds{};

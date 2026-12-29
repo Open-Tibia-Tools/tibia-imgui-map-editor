@@ -113,6 +113,13 @@ SelectionEntry SelectionEntityOps::makeSpawnEntry(const Domain::Position &pos) {
 
 bool SelectionEntityOps::isBorderLayerItem(
     const Domain::Item *item, const ClientDataService *client_data) noexcept {
+  return isBorderLayerItem(
+      item, static_cast<const Domain::IClientDataProvider *>(client_data));
+}
+
+bool SelectionEntityOps::isBorderLayerItem(
+    const Domain::Item *item,
+    const Domain::IClientDataProvider *client_data) noexcept {
   if (!item) {
     return false;
   }

@@ -15,16 +15,11 @@ class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-namespace Preview {
-class PreviewService;
-}
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
 class IBrush;
+class IBrushSettings;
+class IPreviewSession;
 class SpawnBrush;
 
 /**
@@ -34,7 +29,7 @@ class SpawnBrush;
 class GeometricDragStroke {
 public:
   void begin(bool enableGeometricDrag) noexcept;
-  void reset(Services::Preview::PreviewService *previewService) noexcept;
+  void reset(IPreviewSession *previewService) noexcept;
 
   [[nodiscard]] bool isGeometricActive() const noexcept {
     return geometricActive_;
@@ -42,14 +37,14 @@ public:
 
   void continueGeometric(
       const IBrush *activeBrush, const Domain::Position &pos, bool eraseMode,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService,
+      const IBrushSettings *settings,
+      IPreviewSession *previewService,
       const std::function<void(const Domain::Position &)> &onFirstAnchor);
 
   bool finishGeometric(
       const IBrush *activeBrush, bool eraseMode,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService,
+      const IBrushSettings *settings,
+      IPreviewSession *previewService,
       const std::function<void(const Domain::Position &)> &onLatchAlt,
       const std::function<bool(std::span<const Domain::Position>,
                                const Domain::Position &)> &onApplyTiles);
@@ -57,16 +52,16 @@ public:
   void continueSpawnRect(
       const Domain::Position &pos, uint32_t strokeModifiers, bool eraseMode,
       const std::optional<Domain::Position> &lastStrokePos,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService,
+      const IBrushSettings *settings,
+      IPreviewSession *previewService,
       const std::function<void(const Domain::Position &)> &onPaintSingle,
       const std::function<void(const Domain::Position &)> &onEraseSingle);
 
   bool finishSpawnRect(
       uint32_t strokeModifiers, Domain::ChunkedMap *map,
       Domain::History::HistoryManager *history, SpawnBrush *spawnBrush,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService,
+      const IBrushSettings *settings,
+      IPreviewSession *previewService,
       const DrawContext &drawCtx,
       const std::function<void(const Domain::Position &)> &onPlaced,
       bool hasPriorPainted);

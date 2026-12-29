@@ -10,18 +10,18 @@
 namespace MapEditor::Brushes {
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
+struct AutoborderExperimentalConfig;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Tile;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
 namespace Autoborder {
-struct AutoborderExperimentalConfig;
 struct PlacementIntent;
 } // namespace Autoborder
 } // namespace MapEditor::Services
@@ -51,15 +51,15 @@ public:
     Domain::Position anchor{0, 0, 0};
     uint32_t modifiers = 0;
     uint32_t seed = 0;
-    const Autoborder::AutoborderExperimentalConfig *expCfg = nullptr;
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *expCfg = nullptr;
   };
 
   AutoborderPreviewTileMaterializer(
       const ::MapEditor::Brushes::IBrush *brush,
-      const BrushSettingsService *brushSettings,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
       const Domain::ChunkedMap *map,
       const ::MapEditor::Brushes::BrushRegistry *registry,
-      const ClientDataService *clientData) noexcept;
+      const Domain::IClientDataProvider *clientData) noexcept;
 
   void materializePlannedDiffs(
       const Autoborder::TileDiffList &diffs,
@@ -111,10 +111,10 @@ private:
                                uint32_t modifiers, PreviewOutput out) const;
 
   const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
-  const ClientDataService *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   std::vector<uint8_t> emittedMaskScratch_;
 };
 

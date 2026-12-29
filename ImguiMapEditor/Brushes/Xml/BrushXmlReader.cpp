@@ -21,14 +21,14 @@
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
-#include "IO/BrushXmlCommon.h"
-#include "IO/BrushXmlReaderHelpers.h"
-#include "IO/DoodadXmlHelper.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
+#include "Brushes/Xml/BrushXmlReaderHelpers.h"
+#include "Brushes/Xml/DoodadXmlHelper.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 namespace fs = std::filesystem;
 
@@ -127,7 +127,7 @@ bool BrushXmlReader::loadFile(const fs::path &path) {
   pugi::xml_document doc;
   std::string error;
   pugi::xml_node root =
-      XmlUtils::loadXmlDocument(path, {"brushes", "materials"}, doc, error);
+      IO::XmlUtils::loadXmlDocument(path, {"brushes", "materials"}, doc, error);
   if (!root) {
     spdlog::error("[BrushXmlReader] {}", error);
     return false;
@@ -337,8 +337,8 @@ void BrushXmlReader::parseWallDecorationBrush(const pugi::xml_node &node,
 void BrushXmlReader::parseDoodadBrush(const pugi::xml_node &node,
                                       const std::string &name, uint32_t lookId,
                                       const fs::path &sourceFile) {
-  if (IO::parseDoodadBrush(node, name, lookId, sourceFile,
-                           *deps_.brushRegistry)) {
+  if (Xml::parseDoodadBrush(node, name, lookId, sourceFile,
+                            *deps_.brushRegistry)) {
     ++lastLoadCount_;
   }
 }
@@ -371,4 +371,4 @@ void BrushXmlReader::parseCarpetBrush(const pugi::xml_node &node,
       lastLoadCount_);
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

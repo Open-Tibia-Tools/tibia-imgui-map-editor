@@ -6,23 +6,21 @@
 
 namespace MapEditor::Brushes {
 class DoorBrush;
+class IBrushSettings;
 }
 
 namespace MapEditor::Domain {
 class ChunkedMap;
 }
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-}
-
 namespace MapEditor::Services::Preview {
 
 class DoorBrushPreviewProvider final : public IPreviewProvider {
 public:
-  DoorBrushPreviewProvider(const ::MapEditor::Brushes::DoorBrush *brush,
-                           const BrushSettingsService *brushSettings,
-                           const Domain::ChunkedMap *map);
+  DoorBrushPreviewProvider(
+      const ::MapEditor::Brushes::DoorBrush *brush,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
+      const Domain::ChunkedMap *map);
 
   bool isActive() const override;
   Domain::Position getAnchorPosition() const override { return anchor_; }
@@ -38,7 +36,7 @@ private:
   void buildPreview();
 
   const ::MapEditor::Brushes::DoorBrush *brush_ = nullptr;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
 
   Domain::Position anchor_{0, 0, 0};

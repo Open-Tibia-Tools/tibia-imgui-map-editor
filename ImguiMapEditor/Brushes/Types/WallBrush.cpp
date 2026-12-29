@@ -8,7 +8,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <unordered_set>

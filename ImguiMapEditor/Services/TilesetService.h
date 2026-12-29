@@ -3,8 +3,8 @@
 #include "Domain/CreatureType.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
-#include "IO/MaterialsXmlReader.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/MaterialsXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -67,9 +67,10 @@ public:
    * palettes in reference order, invoking optional beforeTilesets right before
    * tilesets filter against ItemDefinitionStore.
    */
-  [[nodiscard]] IO::MaterialsLoadReport loadMaterials(
+  [[nodiscard]] ::MapEditor::Brushes::Xml::MaterialsLoadReport loadMaterials(
       const std::filesystem::path &dataPath,
-      IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets = {},
+      ::MapEditor::Brushes::Xml::MaterialsXmlReader::BeforeTilesetsCallback
+          beforeTilesets = {},
       MaterialsLoadOptions options = {});
 
   /**
@@ -131,7 +132,8 @@ private:
   MapEditor::Brushes::BrushRegistry &brushRegistry_;
   Domain::Tileset::TilesetRegistry tilesetRegistry_;
   Domain::Palette::PaletteRegistry paletteRegistry_;
-  std::vector<IO::TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
+  std::vector<::MapEditor::Brushes::Xml::TilesetXmlReader::PendingPlaceholder>
+      pendingPlaceholders_;
   ClientDataService *clientData_ = nullptr;
   uint64_t catalogRevision_ = 0;
   bool loaded_ = false;

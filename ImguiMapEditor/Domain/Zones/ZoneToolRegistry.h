@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 
-namespace MapEditor::Services {
+namespace MapEditor::Domain {
 
 class ZoneToolRegistry {
 public:
@@ -23,4 +23,4 @@ private:
   std::vector<std::unique_ptr<IZoneToolBehavior>> behaviors_;
 };
 
-} // namespace MapEditor::Services
+} // namespace MapEditor::Domain

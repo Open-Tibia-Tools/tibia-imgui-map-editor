@@ -2,7 +2,7 @@
 #include "Domain/FluidColorMap.h"
 #include <algorithm>
 
-namespace MapEditor::Services {
+namespace MapEditor::Domain {
 
 std::unique_ptr<Domain::Item>
 ItemFactory::create(uint16_t server_id, const Domain::ItemType *type,
@@ -60,4 +60,4 @@ ItemFactory::create(uint16_t server_id, const Domain::ItemType *type,
   return item;
 }
 
-} // namespace MapEditor::Services
+} // namespace MapEditor::Domain

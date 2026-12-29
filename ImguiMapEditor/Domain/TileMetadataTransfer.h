@@ -6,7 +6,7 @@
 #include "Domain/Tile.h"
 #include <array>
 
-namespace MapEditor::Services::TileMetadata {
+namespace MapEditor::Domain::TileMetadata {
 
 inline constexpr std::array<Domain::TileFlag, 5> kZoneBrushFlags{{
     Domain::TileFlag::ProtectionZone,
@@ -148,4 +148,4 @@ inline void applyGroundMetadataOnPaste(Domain::ChunkedMap &map,
   }
 }
 
-} // namespace MapEditor::Services::TileMetadata
+} // namespace MapEditor::Domain::TileMetadata

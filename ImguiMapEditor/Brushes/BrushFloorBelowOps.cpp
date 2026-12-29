@@ -8,9 +8,9 @@
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
 #include "Domain/Zones/IZoneStore.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/TileMetadataTransfer.h"
 #include "Types/GroundBrush.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
@@ -75,7 +75,7 @@ void cloneNeighborhood3x3(Domain::ChunkedMap &scratchMap,
 } // namespace
 
 bool shouldDrawOnFloorBelow(const IBrush *brush,
-                            const Services::BrushSettingsService *settings,
+                            const IBrushSettings *settings,
                             uint32_t modifiers, bool eraseMode) noexcept {
   return !eraseMode && (modifiers & Modifiers::Alt) == 0 && brush != nullptr &&
          brush->getType() == BrushType::Ground && settings != nullptr &&
@@ -133,7 +133,7 @@ std::optional<FloorBelowPlan> planGroundFloorBelow(
   plan.currentPositions.assign(currentSet.begin(), currentSet.end());
   plan.belowPositions.assign(belowSet.begin(), belowSet.end());
 
-  Services::Autoborder::AutoborderExperimentalConfig floorBelowExpCfg;
+  AutoborderExperimentalConfig floorBelowExpCfg;
   DrawContext localCtx = ctx;
   if (ctx.experimentalConfig) {
     floorBelowExpCfg = *ctx.experimentalConfig;
@@ -272,7 +272,7 @@ bool applyGroundFloorBelow(Domain::ChunkedMap &map,
       continue;
     }
     removeRegisteredBorders(*tile, registry);
-    Services::TileMetadata::clearGroundMetadata(map, *tile);
+    Domain::TileMetadata::clearGroundMetadata(map, *tile);
     tile->removeGround();
     tile->setGroundBrushId(InvalidBrushId);
     tile->setOptionalBorder(false);
@@ -296,7 +296,7 @@ bool applyGroundFloorBelow(Domain::ChunkedMap &map,
 
   // 3. Re-borderize affected area on current floor (z) continuing post-z+1 RNG.
   if (autoBorder) {
-    Services::Autoborder::AutoborderExperimentalConfig floorBelowExpCfg;
+    AutoborderExperimentalConfig floorBelowExpCfg;
     DrawContext currentCtx = ctx;
     if (ctx.experimentalConfig) {
       floorBelowExpCfg = *ctx.experimentalConfig;

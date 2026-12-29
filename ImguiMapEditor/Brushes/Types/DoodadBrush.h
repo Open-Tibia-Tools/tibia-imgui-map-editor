@@ -3,17 +3,48 @@
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Data/DoodadAlternative.h"
 #include "Brushes/Types/DoodadRedoBorderPlanner.h"
-#include "Services/Preview/PreviewTypes.h"
+#include "Domain/Position.h"
 #include "Utils/PositionUtils.h"
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class DoodadPlacementPlanner;
+
+struct DoodadItemData {
+  uint32_t itemId = 0;
+  uint16_t subtype = 0;
+  std::optional<uint16_t> explicit_subtype;
+
+  DoodadItemData() = default;
+  DoodadItemData(uint32_t id, uint16_t sub = 0,
+                 std::optional<uint16_t> explicitSub = std::nullopt) noexcept
+      : itemId(id), subtype(sub), explicit_subtype(explicitSub) {}
+};
+
+struct DoodadTileData {
+  Domain::Position relativePosition{0, 0, 0};
+  std::vector<DoodadItemData> items;
+  uint16_t composite_group_id = 0;
+
+  DoodadTileData() = default;
+  explicit DoodadTileData(const Domain::Position &pos) noexcept
+      : relativePosition(pos) {}
+  DoodadTileData(int x, int y, int z = 0) noexcept
+      : relativePosition(x, y, static_cast<int16_t>(z)) {}
+
+  [[nodiscard]] bool empty() const noexcept { return items.empty(); }
+
+  void addItem(uint32_t itemId, uint16_t subtype = 0,
+               std::optional<uint16_t> explicitSubtype = std::nullopt) {
+    items.emplace_back(itemId, subtype, explicitSubtype);
+  }
+};
 
 class DoodadBrush : public BrushBase {
 public:
@@ -22,7 +53,7 @@ public:
     bool preserveComplexItems = true;
   };
 
-  using DoodadLayout = std::vector<Services::Preview::PreviewTileData>;
+  using DoodadLayout = std::vector<DoodadTileData>;
   enum class PlacementSkipReason {
     OccupiedInPlan,
     BlockingTile,
@@ -127,19 +158,19 @@ public:
 
   uint16_t getPreviewItemId() const override;
   DoodadLayout buildPlacementLayout(const Domain::Position &center,
-                                    const Services::BrushSettingsService *brushSettings,
+                                    const IBrushSettings *brushSettings,
                                     size_t preferredVariation,
                                     const Domain::ChunkedMap *map = nullptr,
                                     bool forcePlace = false,
                                     std::optional<uint32_t> seed = std::nullopt) const;
   PlacementPlan buildPlacementPlan(const Domain::Position &center,
-                                   const Services::BrushSettingsService *brushSettings,
+                                   const IBrushSettings *brushSettings,
                                    size_t preferredVariation,
                                    const Domain::ChunkedMap *map = nullptr,
                                    bool forcePlace = false,
                                    std::optional<uint32_t> seed = std::nullopt) const;
   ErasePlan buildErasePlan(const Domain::Position &center,
-                           const Services::BrushSettingsService *brushSettings,
+                           const IBrushSettings *brushSettings,
                            size_t preferredVariation,
                            const Domain::ChunkedMap *map,
                            bool forcePlace,
@@ -147,7 +178,7 @@ public:
                            EraseOptions options) const;
   std::vector<Domain::Position>
   getPlacementPositions(const Domain::Position &center,
-                       const Services::BrushSettingsService *brushSettings,
+                       const IBrushSettings *brushSettings,
                        size_t preferredVariation,
                        const Domain::ChunkedMap *map = nullptr,
                        bool forcePlace = false,

@@ -137,7 +137,7 @@ void requireGroundMultiTileBatchedPlacement(const fs::path &tempDir) {
   zilchBlock.addItem(EdgeType::W, 64074, 1);
   localRegistry.registerBorderTemplate(1, std::move(zilchBlock));
 
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "batch multitile ground brush XML failed");
 
   auto *grassBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(
@@ -209,7 +209,7 @@ void requireGroundSequentialVsBatchedParity(const fs::path &tempDir) {
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "parity ground brush XML failed");
 
   auto *grassBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(

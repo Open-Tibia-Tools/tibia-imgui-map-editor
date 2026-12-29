@@ -10,13 +10,13 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "IO/CreatureXmlReader.h"
-#include "IO/DoodadXmlHelper.h"
+#include "Brushes/Xml/DoodadXmlHelper.h"
 #include "IO/ItemXmlReader.h"
-#include "IO/MaterialsXmlReader.h"
-#include "IO/PaletteXmlReader.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/MaterialsXmlReader.h"
+#include "Brushes/Xml/PaletteXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Tests/TestTempDir.h"
@@ -55,7 +55,7 @@ void writeFile(const fs::path &path, std::string_view content) {
 void testReservedAndDuplicateBrushes(const fs::path &tmp) {
   using namespace MapEditor::Brushes;
   BrushRegistry registry;
-  MapEditor::IO::BrushXmlReader reader({&registry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&registry});
 
   const fs::path p = tmp / "dup_and_reserved.xml";
   writeFile(p,
@@ -87,7 +87,7 @@ void testReservedAndDuplicateBrushes(const fs::path &tmp) {
 void testWindowDoorFriendIdAndCarpetGuard(const fs::path &tmp) {
   using namespace MapEditor::Brushes;
   BrushRegistry registry;
-  MapEditor::IO::BrushXmlReader reader({&registry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&registry});
 
   const fs::path p = tmp / "wall_carpet.xml";
   writeFile(p,
@@ -144,7 +144,7 @@ void testDoodadAlternatesAndCompositeSubtype() {
               "  </alternate>"
               "</brush>"),
           "doodad XML parse failed");
-  MapEditor::IO::parseDoodadBrush(doc.child("brush"), "nested_doodad", 100,
+  MapEditor::Brushes::Xml::parseDoodadBrush(doc.child("brush"), "nested_doodad", 100,
                                   "test.xml", registry);
   auto *db = dynamic_cast<DoodadBrush *>(registry.getBrush("nested_doodad"));
   require(db != nullptr, "nested_doodad missing");
@@ -239,7 +239,7 @@ void testMaterialsMetaItemAndOptionalBorder(const fs::path &tmp) {
             "  <borders><include file=\"borders.xml\"/></borders>"
             "</materials>");
 
-  MapEditor::IO::MaterialsXmlReader reader(
+  MapEditor::Brushes::Xml::MaterialsXmlReader reader(
       brushes, tilesets, palettes,
       {.on_metaitem = [&store](uint16_t id) { store.ensureMetaItem(id); }});
   require(reader.load(tmp / "materials.xml").ok, "MaterialsXmlReader load failed");
@@ -278,7 +278,7 @@ void testTilesetCreaturePlaceholderAndCollection(const fs::path &tmp) {
             "  </palette>"
             "</palettes>");
 
-  MapEditor::IO::TilesetXmlReader tReader(brushes, tilesets);
+  MapEditor::Brushes::Xml::TilesetXmlReader tReader(brushes, tilesets);
   require(tReader.loadTilesetFile(colFile), "collection tileset load failed");
   require(tReader.loadTilesetFile(inlineFile), "inline creature tileset load failed");
 
@@ -297,7 +297,7 @@ void testTilesetCreaturePlaceholderAndCollection(const fs::path &tmp) {
               merchant->getPreviewDescriptor().outfit.lookItem == 2148,
           "inline creature must preserve isNpc, lookitem, and creature binding");
 
-  MapEditor::IO::PaletteXmlReader pReader(tilesets, palettes, &brushes);
+  MapEditor::Brushes::Xml::PaletteXmlReader pReader(tilesets, palettes, &brushes);
   require(pReader.load(palFile), "palette load failed");
   require(merchant->hasCollection(),
           "Collection palette must mark contained brushes with setCollection()");
@@ -312,7 +312,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
   //    parseItemId negative/overflow/non-int rejection, chance malformed/negative.
   {
     BrushRegistry reg;
-    MapEditor::IO::BrushXmlReader reader({&reg});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&reg});
     const fs::path p = tmp / "carpet_table_hardening.xml";
     writeFile(
         p,
@@ -400,7 +400,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
   // 2. lastLoadCount_ accurate when brushes are skipped (reserved/mismatch/unknown)
   {
     BrushRegistry reg;
-    MapEditor::IO::BrushXmlReader reader({&reg});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&reg});
     const fs::path p = tmp / "load_count_guard.xml";
     writeFile(
         p,
@@ -439,7 +439,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
     });
 
     BrushRegistry reg;
-    MapEditor::IO::BrushXmlReader reader({&reg});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&reg});
     const fs::path p = tmp / "preview_lookid.xml";
     writeFile(
         p,

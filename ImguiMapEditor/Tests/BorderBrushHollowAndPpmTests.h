@@ -16,7 +16,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/TileDiff.h"
@@ -429,7 +429,7 @@ inline void testSimultaneousBorderBrushHollowRebuild() {
     settings.updateExperimentalAutoborder([](auto &exp) {
       exp.resetToStrictRmeParity();
       exp.setBorderArtEnabled(true);
-      exp.border_art_edge_style = Services::Autoborder::BorderArtEdgeStyle::Clean45;
+      exp.border_art_edge_style = Brushes::BorderArtEdgeStyle::Clean45;
     });
     const auto &exp = settings.getExperimentalAutoborder();
     DrawContext ctx;

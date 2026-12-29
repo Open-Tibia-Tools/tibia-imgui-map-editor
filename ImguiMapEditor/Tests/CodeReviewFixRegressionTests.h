@@ -312,7 +312,8 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     tpl91.addItem(EdgeType::N, 9101, 1);
     tpl91.addItem(EdgeType::E, 9102, 1);
     reg.registerBorderTemplate(91, tpl91);
-    IO::BrushXmlReader reader(IO::BrushXmlReader::Dependencies{.brushRegistry = &reg});
+    MapEditor::Brushes::Xml::BrushXmlReader reader(
+        MapEditor::Brushes::Xml::BrushXmlReader::Dependencies{.brushRegistry = &reg});
     require(reader.loadFile(xmlPath), "XML load failed");
     auto *ally = dynamic_cast<GroundBrush *>(reg.getBrush("xml_ally"));
     auto *testB = dynamic_cast<GroundBrush *>(reg.getBrush("xml_test"));

@@ -84,7 +84,7 @@ void stripAllBorderItems(Domain::Tile &tile, const Brushes::GroundBrush &brush, 
   });
 }
 [[nodiscard]] std::vector<Domain::Position> resolveInputVertices(
-    std::span<const Domain::Position> positions, const AutoborderExperimentalConfig &expCfg, uint32_t seed) {
+    std::span<const Domain::Position> positions, const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, uint32_t seed) {
   if (positions.empty()) return {};
   int64_t minX = positions.front().x, maxX = minX, minY = positions.front().y, maxY = minY;
   for (const auto &p : positions) {
@@ -97,7 +97,7 @@ void stripAllBorderItems(Domain::Tile &tile, const Brushes::GroundBrush &brush, 
 }
 [[nodiscard]] Brushes::DrawContext makeLocalCtx(
     const Brushes::DrawContext &base, std::mt19937 &rng, const Brushes::IBrush *brush,
-    const AutoborderExperimentalConfig *expCfg = nullptr, bool clearAlt = false) noexcept {
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *expCfg = nullptr, bool clearAlt = false) noexcept {
   Brushes::DrawContext c = base; c.rng = &rng;
   if (clearAlt) { c.modifiers &= ~Brushes::Modifiers::Alt; c.altReplace = nullptr; }
   if (expCfg) { c.experimentalConfig = expCfg; c.activeStrokeBrush = brush; }
@@ -353,7 +353,7 @@ void emitUniquePlanEdges(const TileArtPlan &plan, PickFn &&pickId, AddFn &&addIt
 
 TileDiffList plan25DCliffBorderArt(
     const Domain::ChunkedMap &baseMap, const Brushes::GroundBrush &brush, std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos = std::nullopt) {
   const int16_t z = vertices.front().z;
   const int64_t refX = vertices.front().x, refY = vertices.front().y;
@@ -523,14 +523,14 @@ bool supportsDualGridBrush(const Brushes::IBrush *brush) noexcept {
 
 TileDiffList planDualGridBorderArtFromVertices(
     const Domain::ChunkedMap &baseMap, const Brushes::GroundBrush &brush, std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
   if (vertices.empty()) return {};
   if (is25DCliffGroundBrush(brush)) return plan25DCliffBorderArt(baseMap, brush, vertices, expCfg, ctx, seed, includeUnchangedPlanned, anchorPos);
   const auto resolved = resolveDualGridBorderBlockEx(brush);
   if (!resolved.block) return {};
   const auto *block = resolved.block;
-  const bool isSharp = (expCfg.border_art_edge_style == BorderArtEdgeStyle::SharpJagged);
+  const bool isSharp = (expCfg.border_art_edge_style == ::MapEditor::Brushes::BorderArtEdgeStyle::SharpJagged);
   const bool effectiveInner = (resolved.isInner != expCfg.border_art_invert_inner_outer);
   const bool placeGroundUnderRim = (resolved.isInner && effectiveInner);
   return executeDualGridPlan(
@@ -575,7 +575,7 @@ TileDiffList planDualGridBorderArtFromVertices(
 
 TileDiffList planDualGridBorderArt(
     const Domain::ChunkedMap &baseMap, const Brushes::GroundBrush &brush, std::span<const Domain::Position> positions,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
   const auto verts = resolveInputVertices(positions, expCfg, seed);
   return verts.empty() ? TileDiffList{} : planDualGridBorderArtFromVertices(baseMap, brush, verts, expCfg, ctx, seed, includeUnchangedPlanned, anchorPos);
@@ -583,12 +583,12 @@ TileDiffList planDualGridBorderArt(
 
 TileDiffList planDualGridCarpetArtFromVertices(
     const Domain::ChunkedMap &baseMap, const Brushes::CarpetBrush &brush, std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
   if (vertices.empty() || !supportsDualGridCarpet(brush)) return {};
   return executeDualGridPlan(
       baseMap, brush, vertices, seed, ctx,
-      expCfg.border_art_edge_style == BorderArtEdgeStyle::SharpJagged, expCfg.border_art_no_stacked_diagonals,
+      expCfg.border_art_edge_style == ::MapEditor::Brushes::BorderArtEdgeStyle::SharpJagged, expCfg.border_art_no_stacked_diagonals,
       expCfg.border_art_invert_inner_outer, false, expCfg.border_art_allow_ground_core, includeUnchangedPlanned,
       [&brush](EdgeType e) noexcept { return !brush.getItemsForEdge(e).empty(); },
       [&brush](const Domain::Tile &t, bool sj) noexcept { return decodeTileCarpetMask(t, brush, sj); },
@@ -615,7 +615,7 @@ TileDiffList planDualGridCarpetArtFromVertices(
 
 TileDiffList planDualGridCarpetArt(
     const Domain::ChunkedMap &baseMap, const Brushes::CarpetBrush &brush, std::span<const Domain::Position> positions,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
   if (!supportsDualGridCarpet(brush)) return {};
   const auto verts = resolveInputVertices(positions, expCfg, seed);
@@ -624,7 +624,7 @@ TileDiffList planDualGridCarpetArt(
 
 TileDiffList planDualGridBorderBrushArtFromVertices(
     const Domain::ChunkedMap &baseMap, const Brushes::BorderBrush &brush, std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
   if (vertices.empty() || !supportsDualGridBorder(brush)) return {};
   const bool effectiveInner =
@@ -633,7 +633,7 @@ TileDiffList planDualGridBorderBrushArtFromVertices(
   std::vector<const Brushes::BorderBrush *> strippedForeignBorders;
   auto diffs = executeDualGridPlan(
       baseMap, brush, vertices, seed, ctx,
-      expCfg.border_art_edge_style == BorderArtEdgeStyle::SharpJagged, expCfg.border_art_no_stacked_diagonals,
+      expCfg.border_art_edge_style == ::MapEditor::Brushes::BorderArtEdgeStyle::SharpJagged, expCfg.border_art_no_stacked_diagonals,
       effectiveInner, false, false, includeUnchangedPlanned,
       [&brush](EdgeType e) noexcept {
         const auto idx = static_cast<size_t>(e);
@@ -692,7 +692,7 @@ TileDiffList planDualGridBorderBrushArtFromVertices(
 
 TileDiffList planDualGridBorderBrushArt(
     const Domain::ChunkedMap &baseMap, const Brushes::BorderBrush &brush, std::span<const Domain::Position> positions,
-    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
   if (!supportsDualGridBorder(brush)) return {};
   const auto verts = resolveInputVertices(positions, expCfg, seed);

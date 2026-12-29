@@ -10,8 +10,8 @@
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
 #include "PreviewService.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -101,7 +101,7 @@ PreviewTileData buildSimulatedDrawTile(
     int dx, int dy, const Domain::Tile *existing, uint32_t itemId,
     uint16_t subtype,
     const std::optional<RawBrushPreviewProvider::PlacedItemTraits> &traits,
-    bool applyRawLikeSimone, const ClientDataService *clientData,
+    bool applyRawLikeSimone, const Domain::IClientDataProvider *clientData,
     std::vector<KeptItem> &keptItems) {
   const auto placedSub = placedExplicitSubtype(traits, subtype);
   if (!existing || !traits) {
@@ -232,10 +232,11 @@ RawBrushPreviewProvider::PlacedItemTraits::fromItemType(
 }
 
 RawBrushPreviewProvider::RawBrushPreviewProvider(
-    uint32_t itemId, uint16_t subtype, const BrushSettingsService *brushSettings,
+    uint32_t itemId, uint16_t subtype,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map,
     const ::MapEditor::Brushes::BrushRegistry *registry,
-    const ClientDataService *clientData,
+    const Domain::IClientDataProvider *clientData,
     std::optional<PlacedItemTraits> fallbackTraits)
     : itemId_(itemId), subtype_(subtype), brushSettings_(brushSettings),
       map_(map), registry_(registry), clientData_(clientData),

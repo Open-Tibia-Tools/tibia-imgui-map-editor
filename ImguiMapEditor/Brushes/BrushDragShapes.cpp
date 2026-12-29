@@ -30,7 +30,7 @@ bool supportsGeometricDrag(const IBrush *brush) noexcept {
 }
 
 DragShapeTiles computeGeometricDragTiles(const IBrush &brush,
-                                         Services::BrushShape shape,
+                                         BrushShape shape,
                                          Domain::Position start,
                                          Domain::Position end) {
   DragShapeTiles result;
@@ -53,7 +53,7 @@ DragShapeTiles computeGeometricDragTiles(const IBrush &brush,
     return result;
   }
 
-  if (shape == Services::BrushShape::Square) {
+  if (shape == BrushShape::Square) {
     const int32_t minX = std::min(start.x, end.x);
     const int32_t maxX = std::max(start.x, end.x);
     const int32_t minY = std::min(start.y, end.y);
@@ -90,7 +90,7 @@ DragShapeTiles computeGeometricDragTiles(const IBrush &brush,
 }
 
 GeometricDragMetrics
-computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
+computeGeometricDragMetrics(const IBrush &brush, BrushShape shape,
                             Domain::Position start, Domain::Position end) {
   const Domain::Position clampedEnd = clampDragEnd(start, end);
   GeometricDragMetrics metrics;
@@ -98,7 +98,7 @@ computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
   metrics.end = clampedEnd;
   metrics.width = std::abs(clampedEnd.x - start.x) + 1;
   metrics.height = std::abs(clampedEnd.y - start.y) + 1;
-  if (shape == Services::BrushShape::Circle &&
+  if (shape == BrushShape::Circle &&
       brush.getType() != BrushType::Wall) {
     const int32_t diameter = std::max(metrics.width, metrics.height);
     metrics.width = diameter;
@@ -112,7 +112,7 @@ computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
 std::pair<Domain::Position, int>
 computeSpawnDragRect(const Domain::Position &start,
                      const Domain::Position &current,
-                     const Services::BrushSettingsService *settings) {
+                     const IBrushSettings *settings) {
   if (current.x == start.x && current.y == start.y) {
     const int defRadius = settings ? settings->getDefaultSpawnRadius()
                                    : Config::Spawn::DEFAULT_RADIUS;
@@ -171,7 +171,7 @@ computeBresenhamLine(const Domain::Position &from, const Domain::Position &to) {
 
 std::vector<Domain::Position>
 computeBrushFootprint(const IBrush *brush,
-                      const Services::BrushSettingsService *settings,
+                      const IBrushSettings *settings,
                       const Domain::Position &center, bool geometricDragActive,
                       bool spawnRectActive) {
   if (!brush || !settings || geometricDragActive || spawnRectActive) {

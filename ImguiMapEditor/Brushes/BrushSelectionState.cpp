@@ -6,9 +6,8 @@
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapBrushSessionState.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/BrushPreviewFactory.h"
-#include "Services/Preview/PreviewService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
 #include <utility>
@@ -28,23 +27,23 @@ BrushSelectionState::~BrushSelectionState() noexcept {
 }
 
 void BrushSelectionState::bindContext(
-    Domain::ChunkedMap *map, Services::ClientDataService *clientData) noexcept {
+    Domain::ChunkedMap *map, Domain::IClientDataProvider *clientData) noexcept {
   map_ = map;
   clientData_ = clientData;
 }
 
 void BrushSelectionState::setPreviewService(
-    Services::Preview::PreviewService *previewService) noexcept {
+    IPreviewSession *previewService) noexcept {
   previewService_ = previewService;
 }
 
 void BrushSelectionState::setPreviewFactory(
-    Services::Preview::BrushPreviewFactory *factory) noexcept {
+    IBrushPreviewFactory *factory) noexcept {
   previewFactory_ = factory;
 }
 
 void BrushSelectionState::setBrushSettingsService(
-    Services::BrushSettingsService *service) noexcept {
+    IBrushSettings *service) noexcept {
   brushSettingsService_ = service;
   if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
     static_cast<CreatureBrush *>(selectedBrush_)->setSettingsService(service);
@@ -535,12 +534,15 @@ void BrushSelectionState::refreshPreviewProvider() {
     spdlog::warn("[BrushSelectionState] No preview factory available");
     return;
   }
-  auto provider = previewFactory_->createProvider(
-      selectedBrush_, brushSettingsService_, map_, registry_, clientData_);
-  if (provider) {
-    variations_.syncPreviewProvider(selectedBrush_, provider.get());
-    previewService_->setProvider(std::move(provider));
-  } else {
+  const BrushPreviewRequest request{
+      .brush = selectedBrush_,
+      .settings = brushSettingsService_,
+      .map = map_,
+      .registry = registry_,
+      .clientData = clientData_,
+      .doodadSeedState = variations_.prepareSeedState(selectedBrush_),
+  };
+  if (!previewFactory_->installPreview(*previewService_, request)) {
     previewService_->clearPreview();
   }
 }

@@ -14,10 +14,12 @@ namespace MapEditor {
 namespace Brushes {
 class BrushRegistry;
 class BrushSystem;
+struct AutoborderExperimentalConfig;
 } // namespace Brushes
 
 namespace Domain {
 class ChunkedMap;
+class IClientDataProvider;
 namespace History {
 class HistoryManager;
 }
@@ -26,9 +28,6 @@ class HistoryManager;
 namespace Services {
 class BrushSettingsService;
 class ClientDataService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-}
 
 namespace Selection {
 
@@ -69,11 +68,11 @@ public:
       std::span<const Domain::Position> positions,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr,
       BorderizeOptions options = {},
-      const Autoborder::AutoborderExperimentalConfig *experimental_config =
-          nullptr,
+      const ::MapEditor::Brushes::AutoborderExperimentalConfig
+          *experimental_config = nullptr,
       Domain::History::HistoryManager *history = nullptr,
       const BrushSettingsService *brush_settings = nullptr,
-      const ClientDataService *client_data = nullptr);
+      const Domain::IClientDataProvider *client_data = nullptr);
 
   /**
    * Reusable in-place ground randomization helper for a set of tile positions.
@@ -107,7 +106,7 @@ public:
    */
   [[nodiscard]] static bool selectionHasGround(
       const Domain::ChunkedMap &map, const SelectionService &selection,
-      const ClientDataService *client_data = nullptr);
+      const Domain::IClientDataProvider *client_data = nullptr);
 
   /**
    * Re-borderize all selected ground tiles (without mutating unselected

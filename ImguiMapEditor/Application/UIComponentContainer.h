@@ -1,7 +1,7 @@
 #pragma once
 
 #include "IO/Zones/ZoneCodecRegistry.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 #include "UI/Panels/Zones/ZonePanelRegistry.h"
 #include <memory>
 
@@ -76,7 +76,7 @@ struct UIComponentContainer {
   std::unique_ptr<UI::Panels::SearchResultsPanel> search_results_panel;
   std::unique_ptr<UI::IconTextureCache> icon_texture_cache;
   std::unique_ptr<IO::ZoneCodecRegistry> zone_codecs;
-  std::unique_ptr<Services::ZoneToolRegistry> zone_tools;
+  std::unique_ptr<Domain::ZoneToolRegistry> zone_tools;
   std::unique_ptr<UI::ZonePanelRegistry> zone_panels;
 
   // Side pointers (non-owning) for wiring

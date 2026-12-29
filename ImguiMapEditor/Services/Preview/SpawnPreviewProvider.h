@@ -2,13 +2,13 @@
 #include "Core/Config.h"
 #include "IPreviewProvider.h"
 
+namespace MapEditor::Brushes {
+class IBrushSettings;
+} // namespace MapEditor::Brushes
+
 namespace MapEditor::Domain {
 class ChunkedMap;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Preview {
 
@@ -27,7 +27,7 @@ public:
    * @param map Optional map for live invalid-tile detection (occupied spawn)
    */
   explicit SpawnPreviewProvider(
-      const BrushSettingsService *brushSettings = nullptr,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr,
       const Domain::ChunkedMap *map = nullptr, bool isNpcSpawn = false);
 
   // IPreviewProvider interface
@@ -47,7 +47,7 @@ public:
   void clearSpawnDragOverride() override;
 
 private:
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   bool isNpcSpawn_ = false;
   Domain::Position anchor_{0, 0, 0};

@@ -129,7 +129,7 @@ std::vector<Domain::Position> collectGroundFloodFillForSeed(
   const bool constrainToRoom = options ? options->constrain_to_room : false;
   const bool includeWallBoundary =
       options ? options->include_wall_boundary_ground : true;
-  const ClientDataService *clientData =
+  const Domain::IClientDataProvider *clientData =
       options ? options->client_data : nullptr;
 
   const size_t effectiveMaxTiles =
@@ -315,7 +315,7 @@ GroundFloodFillPlan planGroundFloodFill(
     const Domain::ChunkedMap &map, const Autoborder::AutoborderEngine &engine,
     const Brushes::GroundBrush &brush, const Domain::Position &start_pos,
     const Brushes::DrawContext &ctx, size_t max_tiles,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *experimentalConfig,
     std::optional<bool> autoBorderOverride,
     const GroundFloodFillOptions *options) {
   if (!ctx.brushRegistry) {
@@ -325,7 +325,7 @@ GroundFloodFillPlan planGroundFloodFill(
       !Fill::withinMapBounds(map, start_pos.x, start_pos.y, start_pos.z)) {
     return {};
   }
-  const ClientDataService *clientData =
+  const Domain::IClientDataProvider *clientData =
       options ? options->client_data : ctx.clientData;
   const GroundFillSeed seed = resolveGroundFillSeed(
       map, *ctx.brushRegistry, clientData, start_pos, brush, options);

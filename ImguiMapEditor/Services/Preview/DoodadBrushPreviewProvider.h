@@ -8,21 +8,22 @@
 #include <optional>
 #include <vector>
 
-namespace MapEditor::Domain {
-class ChunkedMap;
+namespace MapEditor::Brushes {
+class IBrushSettings;
 }
 
-namespace MapEditor::Services {
-class BrushSettingsService;
+namespace MapEditor::Domain {
+class ChunkedMap;
 }
 
 namespace MapEditor::Services::Preview {
 
 class DoodadBrushPreviewProvider : public IPreviewProvider {
 public:
-  DoodadBrushPreviewProvider(const Brushes::DoodadBrush &brush,
-                             const BrushSettingsService *brushSettings = nullptr,
-                             const Domain::ChunkedMap *map = nullptr);
+  DoodadBrushPreviewProvider(
+      const ::MapEditor::Brushes::DoodadBrush &brush,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr,
+      const Domain::ChunkedMap *map = nullptr);
 
   bool isActive() const override;
   Domain::Position getAnchorPosition() const override;
@@ -75,7 +76,7 @@ private:
   uint32_t buildStableSeed() const;
 
   const Brushes::DoodadBrush &brush_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   Domain::Position anchor_{0, 0, 0};
   PreviewFrameContext frameCtx_{};

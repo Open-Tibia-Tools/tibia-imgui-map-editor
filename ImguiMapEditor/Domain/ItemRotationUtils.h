@@ -1,13 +1,13 @@
 #pragma once
 
+#include "Domain/IClientDataProvider.h"
 #include "Domain/ItemType.h"
-#include "Services/ClientDataService.h"
 #include <cstdint>
 
-namespace MapEditor::Services {
+namespace MapEditor::Domain {
 
 [[nodiscard]] inline uint16_t resolveRotateTarget(
-    const ClientDataService *clientData, const Domain::ItemType &type,
+    const IClientDataProvider *clientData, const ItemType &type,
     uint16_t currentServerId, bool backwards) {
   if (type.rotateTo == 0 || type.rotateTo == currentServerId) {
     return 0;
@@ -33,4 +33,4 @@ namespace MapEditor::Services {
              : type.rotateTo;
 }
 
-} // namespace MapEditor::Services
+} // namespace MapEditor::Domain

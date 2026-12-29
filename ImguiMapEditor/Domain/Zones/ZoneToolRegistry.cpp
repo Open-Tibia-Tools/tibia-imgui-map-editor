@@ -6,7 +6,7 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
 
-namespace MapEditor::Services {
+namespace MapEditor::Domain {
 
 namespace {
 
@@ -164,4 +164,4 @@ ZoneToolRegistry ZoneToolRegistry::createDefault() {
   return reg;
 }
 
-} // namespace MapEditor::Services
+} // namespace MapEditor::Domain

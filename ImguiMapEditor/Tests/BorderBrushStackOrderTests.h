@@ -18,7 +18,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/TileDiff.h"
 #include "Services/BrushSettingsService.h"
@@ -288,7 +288,7 @@ inline void testDualGridBorderAndCarpetStackOrder() {
   t->addItem(makeTyped(cd, 4464));
   t->addItem(makeTyped(cd, 9999));
 
-  Autoborder::AutoborderExperimentalConfig expCfg;
+  Brushes::AutoborderExperimentalConfig expCfg;
   expCfg.enable_border_art = true;
   DrawContext ctx{.brushSettings = &settings,
                   .clientData = &cd,

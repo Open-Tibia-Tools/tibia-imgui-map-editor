@@ -12,7 +12,7 @@ namespace MapEditor::Domain::Tileset {
 class Tileset;
 }
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 /**
  * Writes tileset data to XML files.
@@ -44,4 +44,4 @@ private:
                          const Brushes::BrushRegistry *brushRegistry);
 };
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

@@ -7,16 +7,13 @@
 
 namespace MapEditor::Brushes {
 class IBrush;
-} // namespace MapEditor::Brushes
-
-namespace MapEditor::Services::Autoborder {
 
 /**
  * Computes a deterministic seed from `(brush, intentSeed)` so preview and commit
  * share the exact same feathering silhouette across steps.
  */
 [[nodiscard]] uint32_t
-computeWorldStableFeatureSeed(const Brushes::IBrush *brush,
+computeWorldStableFeatureSeed(const IBrush *brush,
                               uint32_t intentSeed) noexcept;
 
 /**
@@ -36,4 +33,4 @@ computeWorldStableFeatureSeed(const Brushes::IBrush *brush,
 applyOrganicFeathering(std::span<const Domain::Position> positions,
                        uint32_t seed, float strength, int scale);
 
-} // namespace MapEditor::Services::Autoborder
+} // namespace MapEditor::Brushes

@@ -14,13 +14,13 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlCommon.h"
-#include "IO/DoodadXmlHelper.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
+#include "Brushes/Xml/DoodadXmlHelper.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
@@ -409,10 +409,10 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   const auto r7 = DoodadPlacementPlanner::generateRawStamp(*sPtr, &settings, 0, 123u).size();
   require(r7 >= 7 && r7 <= 14, "7/100 on 100 tiles must not truncate objectRange to 6");
 
-  const auto r150 = IO::parseThicknessRatio("150/100");
-  const auto rNeg = IO::parseThicknessRatio("-5");
-  const auto rFloat = IO::parseThicknessRatio("0.5");
-  require(r150 && r150->ratio == 1.0f && !IO::parseThicknessRatio("50/0").has_value() &&
+  const auto r150 = Brushes::Xml::parseThicknessRatio("150/100");
+  const auto rNeg = Brushes::Xml::parseThicknessRatio("-5");
+  const auto rFloat = Brushes::Xml::parseThicknessRatio("0.5");
+  require(r150 && r150->ratio == 1.0f && !Brushes::Xml::parseThicknessRatio("50/0").has_value() &&
               rNeg && rNeg->ratio == 0.0f && rFloat && std::abs(rFloat->ratio - 0.5f) < 1e-4f,
           "parseThicknessRatio edge cases failed");
 
@@ -435,16 +435,16 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
               "</brushes>"),
           "xml parse failed");
   for (const auto n : doc.child("brushes").children("brush")) {
-    IO::parseDoodadBrush(n, n.attribute("name").as_string(), 2005, "t.xml", reg);
+    Brushes::Xml::parseDoodadBrush(n, n.attribute("name").as_string(), 2005, "t.xml", reg);
   }
   auto *v1 = dynamic_cast<DoodadBrush *>(reg.getBrush("vial_dup"));
   auto *v2 = dynamic_cast<DoodadBrush *>(reg.getBrush("vial_dup 2"));
   require(v1 && v2 && v1->isDraggable() && !v2->isDraggable(),
           "duplicate doodad must register separately as 'vial_dup 2'");
   const auto &items = v1->getAlternative(0)->getSingleItems();
-  auto emptyFluid = Services::ItemFactory::create(
+  auto emptyFluid = Domain::ItemFactory::create(
       2005, cd.getItemTypeByServerId(2005), {.subtype = items[0].subtype});
-  auto splash0 = Services::ItemFactory::create(
+  auto splash0 = Domain::ItemFactory::create(
       2016, cd.getItemTypeByServerId(2016), {.subtype = items[1].subtype});
   require(items.size() == 3 && !items[0].subtype.has_value() &&
               items[1].subtype == std::optional<uint16_t>(0) &&

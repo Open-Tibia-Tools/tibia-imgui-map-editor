@@ -10,17 +10,18 @@
 #include "Core/RenderLodPolicy.h"
 #include "Domain/ChunkedMap.h"
 #include "PreviewInternalHelpers.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <utility>
 
 namespace MapEditor::Services::Preview {
 
 AutoborderBrushPreviewProvider::AutoborderBrushPreviewProvider(
-    const Brushes::IBrush *brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::IBrush *brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
-    const ClientDataService *clientData)
+    const Domain::IClientDataProvider *clientData)
     : brush_(brush), brushSettings_(brushSettings), map_(map),
       registry_(registry), clientData_(clientData),
       footprintCache_(brush, brushSettings, map),

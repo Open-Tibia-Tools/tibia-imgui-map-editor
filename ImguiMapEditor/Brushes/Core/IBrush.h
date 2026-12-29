@@ -11,23 +11,18 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Tile;
 class Item;
 struct Position;
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-} // namespace Autoborder
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
+struct AutoborderExperimentalConfig;
 
 // ============================================================================
 // Brush Type Enumeration
@@ -172,8 +167,8 @@ struct DrawContext {
   bool autoApplyOptionalBorder = false; // GroundBrush Draw only when enabled
   bool protectWalls = false;
   bool protectMountains = false;
-  const Services::BrushSettingsService *brushSettings = nullptr;
-  const Services::ClientDataService *clientData = nullptr;
+  const IBrushSettings *brushSettings = nullptr;
+  const Domain::IClientDataProvider *clientData = nullptr;
   const BrushRegistry *brushRegistry = nullptr;
   std::mt19937 *rng = nullptr;
   BrushId ownerBrushId = InvalidBrushId;
@@ -184,8 +179,7 @@ struct DrawContext {
     uint16_t replaceRawGroundId = 0;
   };
   AltGroundReplaceState *altReplace = nullptr;
-  const Services::Autoborder::AutoborderExperimentalConfig *experimentalConfig =
-      nullptr;
+  const AutoborderExperimentalConfig *experimentalConfig = nullptr;
   const IBrush *activeStrokeBrush = nullptr;
 };
 

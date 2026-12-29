@@ -9,7 +9,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -25,7 +25,7 @@ constexpr std::array<std::pair<int32_t, int32_t>, 4> kCardinal4{
 
 [[nodiscard]] const Domain::ItemType *lookupItemType(
     const Domain::Item *item,
-    const Services::ClientDataService *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
   }
@@ -46,7 +46,7 @@ constexpr std::array<std::pair<int32_t, int32_t>, 4> kCardinal4{
 
 bool isWallOrDoorBarrierTile(
     const Domain::Tile &tile, const Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   for (const auto &itemPtr : tile.getItems()) {
     const Domain::Item *item = itemPtr.get();
     if (!item) {
@@ -78,7 +78,7 @@ bool isWallOrDoorBarrierTile(
 
 bool isBlockingMountainGround(
     const Domain::Item *ground, const Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   if (!ground) {
     return false;
   }
@@ -107,7 +107,7 @@ bool isBlockingMountainGround(
 
 bool isActiveBrushMountainOrEarth(
     const Brushes::IBrush *activeBrush, const Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(activeBrush);
   if (!gb) {
     return false;
@@ -115,7 +115,7 @@ bool isActiveBrushMountainOrEarth(
   if (is25DCliffGroundBrush(*gb)) {
     return true;
   }
-  const Services::ClientDataService *cd =
+  const Domain::IClientDataProvider *cd =
       clientData ? clientData
                  : (registry ? registry->getClientDataService() : nullptr);
   if (!cd) {
@@ -136,7 +136,7 @@ namespace {
 
 bool isMountainStructureTileUnchecked(
     const Domain::Tile &tile, const Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   if (isBlockingMountainGround(tile.getGround(), registry, clientData)) {
     return true;
   }
@@ -161,7 +161,7 @@ bool isMountainStructureTileUnchecked(
 bool isMountainStructureTile(
     const Domain::Tile &tile, const Brushes::IBrush *activeBrush,
     const Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   if (isActiveBrushMountainOrEarth(activeBrush, registry, clientData)) {
     return false;
   }
@@ -177,7 +177,7 @@ std::vector<Domain::Position> filterProtectedPositions(
   }
 
   const auto *registry = ctx.brushRegistry;
-  const Services::ClientDataService *clientData =
+  const Domain::IClientDataProvider *clientData =
       ctx.clientData ? ctx.clientData
                      : (registry ? registry->getClientDataService() : nullptr);
   const bool checkMountains =

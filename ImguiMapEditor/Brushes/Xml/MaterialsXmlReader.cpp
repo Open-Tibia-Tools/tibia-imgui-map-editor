@@ -4,10 +4,10 @@
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Domain/CreatureType.h"
-#include "IO/BrushXmlCommon.h"
-#include "IO/BrushXmlReader.h"
-#include "IO/PaletteXmlReader.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
+#include "Brushes/Xml/BrushXmlReader.h"
+#include "Brushes/Xml/PaletteXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -20,7 +20,7 @@
 #include <string_view>
 #include <system_error>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
 namespace fs = std::filesystem;
 
@@ -67,7 +67,7 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
 
   pugi::xml_document doc;
   std::string error;
-  pugi::xml_node root = XmlUtils::loadXmlFile(path, "materials", doc, error);
+  pugi::xml_node root = IO::XmlUtils::loadXmlFile(path, "materials", doc, error);
 
   if (!root) {
     spdlog::error("[MaterialsXmlReader] {}", error);
@@ -140,7 +140,7 @@ void MaterialsXmlReader::processBordersNode(const pugi::xml_node &node,
   processIncludes(node, basePath, [this](const fs::path &file) {
     pugi::xml_document doc;
     std::string error;
-    const auto root = XmlUtils::loadXmlFile(file, "materials", doc, error);
+    const auto root = IO::XmlUtils::loadXmlFile(file, "materials", doc, error);
     if (!root) {
       spdlog::warn("[MaterialsXmlReader] {}", error);
       return;
@@ -322,7 +322,7 @@ void MaterialsXmlReader::processIncludes(
       std::error_code ec;
       if (fs::exists(folderPath, ec) && !ec &&
           fs::is_directory(folderPath, ec) && !ec) {
-        auto files = XmlUtils::collectXmlFiles(folderPath, recursive);
+        auto files = IO::XmlUtils::collectXmlFiles(folderPath, recursive);
         spdlog::debug("[MaterialsXmlReader] Found {} XML files in {}",
                       files.size(), Utils::toGenericUtf8Path(folderPath));
 
@@ -341,4 +341,4 @@ void MaterialsXmlReader::processIncludes(
   }
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml

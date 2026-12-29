@@ -6,7 +6,7 @@
 #include <memory>
 #include <optional>
 
-namespace MapEditor::Services {
+namespace MapEditor::Domain {
 
 struct ItemInitParams {
   std::optional<uint16_t> subtype{};
@@ -20,4 +20,4 @@ public:
          ItemInitParams params = {});
 };
 
-} // namespace MapEditor::Services
+} // namespace MapEditor::Domain

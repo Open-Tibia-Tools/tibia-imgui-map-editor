@@ -5,7 +5,6 @@
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -16,46 +15,15 @@
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
-#include <system_error>
 
-namespace MapEditor::IO {
+namespace MapEditor::Brushes::Xml {
 
+using IO::hasChildIgnoreCase;
+using IO::parseInteger;
+using IO::readBoolAttribute;
+using IO::readBoolAttributeAlias;
 using Utils::equalsIgnoreCaseAscii;
 using Utils::trimAsciiWhitespace;
-
-[[nodiscard]] inline bool
-hasChildIgnoreCase(const pugi::xml_node &node,
-                   std::string_view childName) noexcept {
-  for (const auto child : node.children()) {
-    if (equalsIgnoreCaseAscii(child.name(), childName)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-template <typename T>
-[[nodiscard]] inline std::optional<T>
-parseInteger(std::string_view text) noexcept {
-  text = trimAsciiWhitespace(text);
-  if (text.empty()) {
-    return std::nullopt;
-  }
-  if (text.front() == '+') {
-    text.remove_prefix(1);
-    if (text.empty() || text.front() == '-' || text.front() == '+') {
-      return std::nullopt;
-    }
-  }
-  T value{};
-  const auto *begin = text.data();
-  const auto *end = begin + text.size();
-  const auto [ptr, ec] = std::from_chars(begin, end, value);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return value;
-}
 
 inline uint32_t parseChance(const pugi::xml_node &node) {
   const pugi::xml_attribute attr = node.attribute("chance");
@@ -192,24 +160,6 @@ parseThicknessRatio(std::string_view rawThickness) {
   };
 }
 
-inline bool readBoolAttribute(const pugi::xml_node &node, const char *name,
-                              bool defaultValue = false) {
-  const auto attribute = node.attribute(name);
-  return attribute ? attribute.as_bool(defaultValue) : defaultValue;
-}
-
-inline bool readBoolAttributeAlias(const pugi::xml_node &node,
-                                   const char *primary, const char *alias,
-                                   bool defaultValue = false) {
-  if (const auto primaryAttribute = node.attribute(primary)) {
-    return primaryAttribute.as_bool(defaultValue);
-  }
-  if (const auto aliasAttribute = node.attribute(alias)) {
-    return aliasAttribute.as_bool(defaultValue);
-  }
-  return defaultValue;
-}
-
 inline Brushes::BrushPreviewDescriptor
 parsePreviewDescriptor(const pugi::xml_node &node) {
   if (const auto attr = node.attribute("server_lookid")) {
@@ -254,4 +204,4 @@ inline std::string readFriendOrEnemyRef(const pugi::xml_node &node) {
   return value;
 }
 
-} // namespace MapEditor::IO
+} // namespace MapEditor::Brushes::Xml
