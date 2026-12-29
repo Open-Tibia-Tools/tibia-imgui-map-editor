@@ -525,7 +525,8 @@ void Tile::setCreature(std::unique_ptr<Creature> creature) {
     clearCreatures();
     return;
   }
-  setCreatureSlot(creature->is_npc, std::move(creature));
+  const bool is_npc = creature->is_npc;
+  setCreatureSlot(is_npc, std::move(creature));
 }
 
 std::unique_ptr<Creature> Tile::removeCreature() {
