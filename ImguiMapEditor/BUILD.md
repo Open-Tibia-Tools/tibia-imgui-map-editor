@@ -1,142 +1,140 @@
 # Build Instructions
 
-This project supports two package managers: **vcpkg** (default) and **Conan**.
+This project uses **vcpkg** (manifest mode via `ImguiMapEditor/vcpkg.json`) as its sole package manager and targets native **SDL3** + **`SDL_GPU`** (Vulkan / D3D12 / Metal) with precompiled **HLSL** shaders.
 
 ## Prerequisites
 
 - CMake 3.25+
 - C++20 compatible compiler (MSVC 2022, GCC 11+, Clang 14+)
-- Git
+- Git & Python 3 (for `tools/check_arch.py` and `tools/compile_shaders.py`)
+- vcpkg (`VCPKG_ROOT` set or installed in a standard path such as `C:/vcpkg`)
 
 ---
 
-## Option 1: Build with vcpkg (Default)
+## Building with vcpkg
 
-vcpkg is automatically integrated via CMake's manifest mode.
+vcpkg is automatically integrated via CMake's manifest mode (`ImguiMapEditor/vcpkg.json`).
 
-### Windows (Visual Studio)
+### Windows (Ninja + Incremental Wrapper — Recommended)
+
+From the repository root:
+
+```powershell
+# Full x64 Release configure + build (outputs to build-ninja/TibiaMapEditor.exe)
+.\build_ninja.bat
+
+# Fast incremental builds & CTest runs (loads vcvarsall.bat automatically)
+.\tools\build.ps1 TibiaMapEditorCore
+.\tools\build.ps1 -App
+.\tools\build.ps1 -AllTests -Headless -Test   # headless only (-LE gpu)
+.\tools\build.ps1 -AllTests -Test             # all tests (requires Vulkan/D3D12/Metal adapter)
+```
+
+### Windows (CMake Presets / Visual Studio)
 
 CMake auto-detects vcpkg via `VCPKG_ROOT` or common install locations (`C:/vcpkg`, `C:/src/vcpkg`, `%USERPROFILE%/vcpkg`, `%USERPROFILE%/source/repos/vcpkg`) when `CMAKE_TOOLCHAIN_FILE` is unset.
-
-Generate the Visual Studio solution with the helper script (editor-only by default, with `TibiaMapEditor` as the startup project):
-
-```powershell
-# Editor-only solution (TibiaMapEditor + TibiaMapEditorCore)
-vcproj\generate_vcproj.bat
-
-# Optional: include unit tests and benchmarks (excluded from default Build Solution)
-vcproj\generate_vcproj.bat --with-tests
-
-# Build RelWithDebInfo from the command line
-cmake --build vcproj --config RelWithDebInfo --parallel
-```
-
-Pass `--no-pause` for non-interactive/scripted runs.
-
-You can also configure directly with CMake:
-
-```powershell
-# Clone the repository
-git clone https://github.com/your-repo/Imgui-MapEditor.git
-cd Imgui-MapEditor/ImguiMapEditor
-
-# Configure (vcpkg will auto-install dependencies)
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-
-# Build
-cmake --build build --config Release
-```
-
-For a faster local optimized build on Windows, prefer the preset:
-
-```powershell
-cmake --preset x64-Release-Fast
-cmake --build --preset build-release-fast
-```
-
-### Linux/macOS
-
-```bash
-# Ensure vcpkg is installed and VCPKG_ROOT is set
-export VCPKG_ROOT=/path/to/vcpkg
-
-cmake -S . -B build \
-    -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
-    -DCMAKE_BUILD_TYPE=Release
-
-cmake --build build
-```
-
-For a faster local optimized build, enable the fast preset or pass the equivalent cache variables:
-
-```bash
-cmake -S . -B build \
-    -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DTME_ENABLE_ARCH_OPTIMIZATIONS=ON
-
-cmake --build build
-```
-
-`TME_UNITY_BUILD` remains available as an opt-in compile-time experiment, but it is not enabled by the fast presets because some existing translation units are not unity-safe yet.
-
----
-
-## Option 2: Build with Conan
-
-### Install Conan
-
-```bash
-pip install conan
-conan profile detect  # First time only
-```
-
-### Build
 
 ```powershell
 cd ImguiMapEditor
 
-# Install dependencies (generates conan_toolchain.cmake)
-conan install . --output-folder=build --build=missing -s build_type=Release
+# Configure & build via Ninja presets
+cmake --preset x64-Release-Fast
+cmake --build --preset build-release-fast
 
-# Configure with Conan toolchain
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release
-
-# Build
-cmake --build build --config Release
+# Or generate/build directly
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
 ```
 
-### Conan Profiles (Optional)
+### Linux
 
-For Debug builds:
+Install SDL3 system development packages (Wayland, X11, Vulkan, DBus):
+
 ```bash
-conan install . --output-folder=build --build=missing -s build_type=Debug
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Debug
+sudo apt-get update && sudo apt-get install -y \
+  build-essential cmake ninja-build pkg-config \
+  libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev \
+  libvulkan-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev \
+  libxinerama-dev libxcursor-dev libxi-dev libxmu-dev
 ```
+
+Then configure and build with vcpkg:
+
+```bash
+export VCPKG_ROOT=/path/to/vcpkg
+
+cmake -S ImguiMapEditor -B ImguiMapEditor/build -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
+  -DCMAKE_BUILD_TYPE=Release
+
+cmake --build ImguiMapEditor/build --parallel
+```
+
+Pass `-DTME_ENABLE_ARCH_OPTIMIZATIONS=ON` for local host-tuned optimized builds. `TME_UNITY_BUILD` remains an opt-in experiment (`OFF` by default).
+
+---
+
+## Offline HLSL Shader Workflow (`sdl3-shadercross`)
+
+Runtime graphics use native `SDL_GPU` pipelines backed by precompiled shaders:
+
+- **HLSL sources**: `ImguiMapEditor/shaders/src/*.hlsl` (and `tile_indicators.hlsli`)
+- **Compiled outputs**: `ImguiMapEditor/shaders/compiled/{spv,dxil,msl}/`
+- **Reflection metadata**: `ImguiMapEditor/Rendering/Resources/ShaderMetadata.h`
+
+`vcpkg.json` builds `sdl3-shadercross` as a host tool (`shadercross` / `shadercross.exe`). After editing any `.hlsl` / `.hlsli` file, regenerate the compiled shaders and metadata header:
+
+```powershell
+python tools/compile_shaders.py
+```
+
+Verify shader artifacts and source hashes are up to date (also run by `python tools/check_arch.py`):
+
+```powershell
+python tools/compile_shaders.py --check
+```
+
+---
+
+## Running Tests
+
+Tests are registered with CTest:
+
+- **Headless tests (`-LE gpu`)**: run anywhere without a GPU adapter:
+  ```powershell
+  .\tools\build.ps1 -AllTests -Headless -Test
+  # or directly:
+  ctest --test-dir build-ninja -LE gpu --output-on-failure
+  ```
+- **All tests (including `gpu`-labeled tests)**: require a working Vulkan, D3D12, or Metal GPU adapter:
+  ```powershell
+  .\tools\build.ps1 -AllTests -Test
+  # or directly:
+  ctest --test-dir build-ninja --output-on-failure
+  ```
 
 ---
 
 ## Dependencies
 
-| Library | Purpose |
-|---------|---------|
-| GLFW | Window/input handling |
-| GLAD | OpenGL loader |
+| Library / Tool | Purpose |
+|----------------|---------|
+| SDL3 | Windowing, input, native file dialogs, and `SDL_GPU` (Vulkan / D3D12 / Metal) |
+| sdl3-shadercross | Host tool for offline HLSL -> SPIR-V / DXIL / MSL shader compilation |
+| Dear ImGui (`v1.93.1-docking`) | UI via `imgui_impl_sdl3` + `imgui_impl_sdlgpu3` |
+| FreeType | Font rasterization for Dear ImGui |
 | GLM | Math library |
 | spdlog | Logging |
-| nlohmann_json | JSON parsing |
-| pugixml | XML parsing |
-| nativefiledialog-extended | Native file dialogs |
-| LZ4 | Fast compression |
-| Boost (iostreams, filesystem) | I/O utilities |
+| nlohmann_json / tomlplusplus / pugixml | JSON, TOML, and XML parsing |
+| LZ4 / ZLIB / LibLZMA | Compression |
+| Boost | Header-only utilities (`iostreams`, `filesystem`, `circular_buffer`) |
 | stb | Image loading |
-| fmt | String formatting |
+| magic_enum / fmt | Enum reflection and string formatting |
 
 ---
 
 ## Output
 
-The executable is created at:
-- **Windows (VS helper)**: `vcproj/RelWithDebInfo/TibiaMapEditor.exe` (or `Release`/`Debug`)
-- **Windows (CMake)**: `build/Release/TibiaMapEditor.exe`
-- **Linux/macOS**: `build/TibiaMapEditor`
+- **Windows (`build_ninja.bat`)**: `build-ninja/TibiaMapEditor.exe`
+- **Windows (CMake / VS)**: `ImguiMapEditor/build/Release/TibiaMapEditor.exe`
+- **Linux**: `ImguiMapEditor/build/TibiaMapEditor`
