@@ -11,6 +11,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
@@ -197,8 +198,8 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
               cache.preview.origin == ancUncap,
           "Uncapped region reuse must keep origin and revision stable");
 
-    sel.selectGround(&map, {2, 140, 7});
-    sel.selectGround(&map, {3, 140, 7});
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({2, 140, 7}, 102u));
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({3, 140, 7}, 102u));
     const auto mask = sel.getPositions();
     req.selection_mask = mask;
     req.selection_revision = sel.getRevision();

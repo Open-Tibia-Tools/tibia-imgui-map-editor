@@ -531,14 +531,14 @@ void testObserverLifetimeAndMapTabCloseOrder() {
     SelectionService first;
     first_ptr = &first;
     scoped.reset(&first);
-    require(scoped.isBound() && scoped.getService() == &first,
+    require(scoped.getService() == &first,
             "ScopedSelectionObserver must track bound service");
     first.addEntity(SelectionEntry::forGround({1, 1, 7}, 100));
     require(target.changed == 1,
             "ScopedSelectionObserver must forward onSelectionChanged");
   }
-  require(!scoped.isBound() && scoped.getService() == nullptr &&
-              target.destroyed == 1 && target.last_destroyed == first_ptr,
+  require(scoped.getService() == nullptr && target.destroyed == 1 &&
+              target.last_destroyed == first_ptr,
           "ScopedSelectionObserver must auto-detach when SelectionService dies");
 
   SelectionService second;
@@ -548,7 +548,10 @@ void testObserverLifetimeAndMapTabCloseOrder() {
           "ScopedSelectionObserver must rebind cleanly after prior service died");
   scoped.reset(nullptr);
   second.clear();
-  require(target.cleared == 0 && !scoped.isBound(),
+  second.addEntity(SelectionEntry::forGround({2, 2, 7}, 100));
+  second.clear();
+  require(target.cleared == 0 && target.changed == 2 &&
+              scoped.getService() == nullptr,
           "ScopedSelectionObserver::reset(nullptr) must detach cleanly");
 
   // 3) OverlayManager auto-detaches safely if its bound SelectionService is

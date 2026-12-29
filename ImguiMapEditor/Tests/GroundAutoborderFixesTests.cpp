@@ -13,6 +13,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/BrushXmlReader.h"
 #include "IO/Otbm/OtbmReader.h"
@@ -399,7 +400,7 @@ void testWorkflowAndServiceFixes() {
         std::make_unique<MapInstance>(std::move(mapPtr)), 1);
     auto *map = session.getMap();
     auto &sel = session.getSelectionService();
-    sel.selectGround(map, {5, 5, 7});
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({5, 5, 7}, 200u));
     Services::Selection::SelectionActions::borderizeSelection(session, &sys);
     require(tileHasItem(map->getTile({5, 5, 7}), 6002) &&
                 !tileHasItem(map->getTile({7, 5, 7}), 6004),

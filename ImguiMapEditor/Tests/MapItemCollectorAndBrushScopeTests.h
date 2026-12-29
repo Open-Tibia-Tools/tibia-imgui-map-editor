@@ -28,6 +28,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/Replace/MapItemCollector.h"
 #include "Services/Selection/SelectionService.h"
@@ -223,7 +224,7 @@ inline void testMapItemCollectorSinglePassScopeResolution() {
 
   // Selection scope: select ONLY the (tiny) carpet item on (10,10,7) -> resolves ONLY tiny_carpet!
   SelectionService sel;
-  sel.selectItem(&map, Position{10, 10, 7}, 1);
+  sel.addEntity(Domain::Selection::SelectionEntry::forItem(Position{10, 10, 7}, 1u, 501u));
   const auto sel_entity = MapItemCollector::collectSelectionScope(
       map, sel, &reg, SelectionTargetMode::SelectedEntities);
   Detail::requireCheck(sel_entity.item_ids == std::vector<uint16_t>({501u}) &&

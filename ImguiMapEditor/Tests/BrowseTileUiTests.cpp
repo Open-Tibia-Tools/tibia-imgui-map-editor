@@ -5,6 +5,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/BrowseTileController.h"
@@ -36,6 +37,7 @@ namespace {
 using namespace MapEditor;
 using namespace MapEditor::Core;
 using namespace MapEditor::Domain;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
@@ -258,7 +260,7 @@ void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
   const ImVec2 kNarrow{330.0f, 620.0f}, kWide{620.0f, 520.0f},
       kBottomDock{680.0f, 300.0f}, kWideShort{500.0f, 300.0f},
       kHyst{530.0f, 520.0f};
-  doc.getSelectionService().selectItem(&map, pos, 2u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(pos, 2u, 1387u));
 
   auto isRenderedWide = [&]() {
     ImGuiWindow *st = findWindowByLeaf("##BrowseTileStackPane");
@@ -309,18 +311,19 @@ void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
   auto checkCta = [&]() { renderAt(kWide); };
   doc.getSelectionService().clear();
   checkCta();
-  doc.getSelectionService().selectGround(&map, pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forGround(pos, 100u));
   checkCta();
   for (size_t i = 0u; i < 7u; ++i) {
     doc.getSelectionService().clear();
-    doc.getSelectionService().selectItem(&map, pos, static_cast<uint32_t>(i));
+    doc.getSelectionService().addEntity(SelectionEntry::forItem(
+        pos, static_cast<uint32_t>(i), tile->getItem(i)->getServerId()));
     checkCta();
   }
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectCreature(&map, pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forCreature(pos));
   checkCta();
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectSpawn(&map, pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forSpawn(pos));
   checkCta();
 
   ImGuiWindow *in_pane = findWindowByLeaf("##BrowseTileInspectorPane");
@@ -466,7 +469,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
   };
 
   // Unrelated-tile mutation preserves in-progress edit & validation
-  doc.getSelectionService().selectItem(&map, pos_a, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(pos_a, 0u, 2376u));
   step();
   require(bt.getSelectedTarget().instance_id == sword_a_id, "selected sword_a");
   ImGuiWindow *props_sc = findWindowByLeaf("##BrowseTilePropsScroll");
@@ -556,7 +559,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
   // Same-frame tile deletion survival between stack pane and inspector pane
   map.getOrCreateTile(del_pos)->setGround(fx.makeItem(100));
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectGround(&map, del_pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forGround(del_pos, 100u));
   step();
   require(bt.getCurrentPosition() == del_pos, "inspecting del_pos");
 

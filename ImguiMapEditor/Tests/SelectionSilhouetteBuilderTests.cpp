@@ -5,6 +5,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Selection/SelectionSnapshot.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
@@ -85,8 +86,8 @@ void testWholeTileAndAreaPredicateUndoRedo() {
   SelectionDataProviderAdapter adapter(&sel);
 
   // 1) Grass selected + single Ctrl+Click chair on groundless tile -> chair MUST NOT be area tile.
-  sel.selectGround(&map, grass_pos);
-  sel.selectItem(&map, chair_groundless, 0u);
+  sel.addEntity(SelectionEntry::forGround(grass_pos, 100u));
+  sel.addEntity(SelectionEntry::forItem(chair_groundless, 0u, 200u));
   require(adapter.isAreaTileSelected(grass_pos),
           "selected ground must be an area tile");
   require(!sel.isWholeTileSelected(chair_groundless),
@@ -104,7 +105,7 @@ void testWholeTileAndAreaPredicateUndoRedo() {
           "Shift+Click on groundless roof must be an area tile");
 
   // 3) Spawn selection -> area tile.
-  sel.selectSpawn(&map, spawn_pos);
+  sel.addEntity(SelectionEntry::forSpawn(spawn_pos));
   require(adapter.isAreaTileSelected(spawn_pos),
           "selected spawn must be an area tile");
 
@@ -327,7 +328,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   vs.floor_visibility_mode = Core::FloorVisibilityMode::ClientVisible;
 
   SelectionService sel;
-  sel.selectGround(&map, {9, 9, 7});
+  sel.addEntity(SelectionEntry::forGround({9, 9, 7}, 100u));
   SelectionDataProviderAdapter prov(&sel);
 
   SelectionSilhouetteRequest req;
@@ -348,14 +349,14 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
 
   // Selection strictly on floor 5 (above active floor 6) must be skipped.
   sel.clear();
-  sel.selectGround(&map, {11, 11, 5});
+  sel.addEntity(SelectionEntry::forGround({11, 11, 5}, 100u));
   const auto &r_above = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_above.resolution == SelectionSilhouetteResult::Resolution::None,
           "selection above active_floor must not render");
 
   // Floor 6 selection must NOT be occluded by floor 5 above it.
   sel.clear();
-  sel.selectGround(&map, {10, 10, 6});
+  sel.addEntity(SelectionEntry::forGround({10, 10, 6}, 101u));
   const auto &r_f6 = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_f6.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               !r_f6.is_xray_fallback && r_f6.visible_pixel_count == 512u,
@@ -366,7 +367,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   buried_tile->addItem(makeTypedItem(200, bt));
   buried_tile->addItem(makeTypedItem(201, wt));
   sel.clear();
-  sel.selectItem(&map, {20, 20, 7}, 0u);
+  sel.addEntity(SelectionEntry::forItem({20, 20, 7}, 0u, 200u));
   req.active_floor = 7;
   const auto &r_xray = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_xray.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
@@ -378,7 +379,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   auto *anim_tile = map.getOrCreateTile({25, 25, 7});
   anim_tile->addItem(makeTypedItem(202, at));
   sel.clear();
-  sel.selectItem(&map, {25, 25, 7}, 0u);
+  sel.addEntity(SelectionEntry::forItem({25, 25, 7}, 0u, 202u));
   SelectionSilhouetteCache anim_cache;
   req.anim_item_ms = 0;
   const auto &a0 = SelectionSilhouetteBuilder::updateCached(req, anim_cache);
@@ -396,7 +397,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
 
   // Static item never rebuilds when anim_item_ms advances.
   sel.clear();
-  sel.selectGround(&map, {9, 9, 7});
+  sel.addEntity(SelectionEntry::forGround({9, 9, 7}, 100u));
   anim_cache.clear();
   req.anim_item_ms = 0;
   const uint64_t s0_rev =
@@ -612,7 +613,7 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
   const Position sp{5, 5, 7};
   spawn_map.getOrCreateTile(sp)->setSpawn(std::make_unique<Domain::Spawn>(sp, 2));
   SelectionService spawn_sel;
-  spawn_sel.selectSpawn(&spawn_map, sp);
+  spawn_sel.addEntity(SelectionEntry::forSpawn(sp));
   SelectionDataProviderAdapter spawn_adapter(&spawn_sel);
   const int v_spawn = dl->VtxBuffer.Size;
   overlay.render(dl, cam, &spawn_adapter, true,

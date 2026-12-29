@@ -9,6 +9,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/Replace/MapItemCollector.h"
 #include "Services/Replace/ReplaceApplyService.h"
@@ -30,6 +31,7 @@ using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
 using namespace MapEditor::Domain::Replace;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services::Replace;
 using MapEditor::Services::Selection::SelectionService;
 
@@ -304,13 +306,13 @@ void testGroundStackMigrationSortingSelectionAndUndoRedo() {
   tile_a->setGround(makeItem(store, 100));
   tile_a->addItem(makeItem(store, 202));
   tile_a->addItem(makeItem(store, 200));
-  selection.selectGround(&map, pos_a);
-  selection.selectItem(&map, pos_a, 1);
+  selection.addEntity(SelectionEntry::forGround(pos_a, 100u));
+  selection.addEntity(SelectionEntry::forItem(pos_a, 1u, 200u));
 
   const Position pos_b{16, 15, 7};
   Tile *tile_b = map.getOrCreateTile(pos_b);
   tile_b->addItem(makeItem(store, 201));
-  selection.selectItem(&map, pos_b, 0);
+  selection.addEntity(SelectionEntry::forItem(pos_b, 0u, 201u));
 
   ReplacePlanService planner;
   const ReplacePlan plan = planner.planAll({
@@ -379,8 +381,8 @@ void testMultiStackToGroundPromotionAndUndoRedo() {
   t1->addItem(makeItem(store, 200));
   t1->addItem(makeItem(store, 202));
   t1->addItem(makeItem(store, 201));
-  selection.selectItem(&map, pos1, 0);
-  selection.selectItem(&map, pos1, 2);
+  selection.addEntity(SelectionEntry::forItem(pos1, 0u, 200u));
+  selection.addEntity(SelectionEntry::forItem(pos1, 2u, 201u));
 
   // Tile 2: ground (100 -> bottom stack 210) AND two stack items (200 -> 101, 201 -> 102).
   const Position pos2{21, 20, 7};
@@ -477,7 +479,7 @@ void testScopesCollectorAndP04PositionHashParity() {
           "collectViewportScope item_ids mismatch");
 
   SelectionService sel;
-  sel.selectItem(&map, Position{40, 40, 7}, 0);
+  sel.addEntity(SelectionEntry::forItem(Position{40, 40, 7}, 0u, 300u));
   require(MapItemCollector::collectSelectionScope(map, sel).item_ids ==
               std::vector<uint16_t>({300}),
           "collectSelectionScope must only return selected top-level entities");

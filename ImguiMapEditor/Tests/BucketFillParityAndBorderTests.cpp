@@ -11,6 +11,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderScratch.h"
@@ -162,7 +163,7 @@ void testGroundFloodFillParityRadiusAndExplicitMask() {
     settings.setAutoBorder(false);
     Preview::PreviewService preview;
     Services::Selection::SelectionService sel;
-    sel.selectGround(&map, {5, 5, 7});
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({5, 5, 7}, 100u));
     BrushController ctrl;
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);

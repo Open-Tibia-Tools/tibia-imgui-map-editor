@@ -9,6 +9,7 @@
 #include "Domain/Item.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
@@ -31,6 +32,7 @@ namespace {
 using namespace MapEditor;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Properties;
 using PropertiesServiceTestSupport::MockDocumentSession;
@@ -142,8 +144,8 @@ void testBorderClassificationAndStackReorder(
           "moves crossing common/border/on-top boundaries must be blocked");
 
   // Moving scroll (idx 5) within common span [2..5] to idx 2 syncs SelectionService + Undo/Redo
-  doc.getSelectionService().selectItem(&map, mpos, 4u);
-  doc.getSelectionService().selectItem(&map, mpos, 5u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(mpos, 4u, 34082u));
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(mpos, 5u, 401u));
   const size_t notifies_before = doc.notifyCalls();
   const auto common_plan =
       TileActionService::planTileStackMove(map, mpos, scroll_id, 2u);
@@ -282,7 +284,7 @@ void testRotateDoorSwitchFlagsDeleteAndSurvivingTarget(
           "deleting spawn must skip spawn and select topmost item");
 
   // Delete Ground clears SelectionService + undo restores ground
-  doc.getSelectionService().selectGround(&map, pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forGround(pos, 100u));
   require(TileActionService::applyTileEntityDelete(
               doc, doc,
               TileActionService::planTileEntityDelete(
@@ -563,7 +565,7 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
     t_keep->setGround(cat.makeItem(100));
     t_keep->setCreature(std::make_unique<Creature>("Cyclops", 75, 1, false));
 
-    wa_doc.getSelectionService().selectCreature(&wa_map, cr_del_pos);
+    wa_doc.getSelectionService().addEntity(SelectionEntry::forCreature(cr_del_pos));
     const PropertyTarget sb_tgt{PropertyTargetKind::Spawn, sb_pos,
                                 sb_tile->getSpawn()->getInstanceId(), {}};
     SpawnPropertyEdit del_edit =

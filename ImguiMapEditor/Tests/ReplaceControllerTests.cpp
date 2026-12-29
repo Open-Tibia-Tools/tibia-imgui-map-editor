@@ -11,6 +11,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "IO/ISpriteSource.h"
 #include "Services/AppSettings.h"
@@ -47,6 +48,7 @@ using namespace MapEditor::Core;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
 using namespace MapEditor::Domain::Replace;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Replace;
 using namespace MapEditor::Services::Selection;
@@ -75,8 +77,8 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
   Tile *t1 = s1.map.getOrCreateTile(Position{10, 10, 7});
   t1->setGround(makeItem(store, 100));
   t1->addItem(makeItem(store, 200));
-  s1.selection.selectGround(&s1.map, Position{10, 10, 7});
-  s1.selection.selectItem(&s1.map, Position{10, 10, 7}, 0);
+  s1.selection.addEntity(SelectionEntry::forGround(Position{10, 10, 7}, 100u));
+  s1.selection.addEntity(SelectionEntry::forItem(Position{10, 10, 7}, 0u, 200u));
   s2.map.getOrCreateTile(Position{20, 20, 7})->setGround(makeItem(store, 102));
 
   ReplaceController ctrl(
@@ -130,7 +132,7 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
 
   // Live Selection tab refresh while dialog remains open.
   s1.map.getOrCreateTile(Position{11, 10, 7})->setGround(makeItem(store, 102));
-  s1.selection.clear(); s1.selection.selectGround(&s1.map, Position{11, 10, 7});
+  s1.selection.clear(); s1.selection.addEntity(SelectionEntry::forGround(Position{11, 10, 7}, 102u));
   ctrl.onSelectionChanged(1u); ctrl.processFrame();
   require(st1->selection_items == std::vector<uint16_t>{102u} && !st1->selection_items_dirty,
           "processFrame must refresh selection_items after onSelectionChanged while open");

@@ -17,6 +17,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ConfigService.h"
@@ -40,6 +41,7 @@ namespace {
 using namespace BucketFillTestHelpers;
 using namespace MapEditor;
 using namespace MapEditor::Core;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::UI::Tools;
 
 void testToolStateAndMagicWandCoexistence() {
@@ -80,7 +82,7 @@ void testToolStateAndMagicWandCoexistence() {
         "setBrush from Select must transition to Paint");
 
   // Selection survives brush changes (no forced clear).
-  selection.selectGround(map.get(), {1, 2, 7});
+  selection.addEntity(SelectionEntry::forGround({1, 2, 7}, 100u));
   ::TestHarness::setTestBrush(ctrl, g2);
   check(!selection.isEmpty() && selection.isGroundSelected({1, 2, 7}),
         "Changing brush must preserve SelectionService");
@@ -192,9 +194,9 @@ void testStyleASelectionMaskAndContextMenuFill() {
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&mode);
 
-  selection.selectGround(&map, {2, 5, 7});
-  selection.selectGround(&map, {3, 5, 7});
-  selection.selectGround(&map, {3, 5, 6});
+  selection.addEntity(SelectionEntry::forGround({2, 5, 7}, 200u));
+  selection.addEntity(SelectionEntry::forGround({3, 5, 7}, 200u));
+  selection.addEntity(SelectionEntry::forGround({3, 5, 6}, 200u));
 
   ::TestHarness::setTestBrush(ctrl, dst);
   check(mode.toggleBucketMode(), "Enter Bucket with active mask");
@@ -324,7 +326,7 @@ void testTownTempleRegistryAndRightClickPreservation() {
     map.createNew(8, 8, 1098);
     map.getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
     Services::Selection::SelectionService sel;
-    sel.selectGround(&map, {2, 2, 7});
+    sel.addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
     const auto snap = sel.createSnapshot();
     sel.clear();
     const uint64_t revBefore = sel.getRevision();
@@ -360,7 +362,7 @@ void testTownTempleRegistryAndRightClickPreservation() {
   inputCtrl.setModeCoordinator(&mode);
 
   ::TestHarness::setTestBrush(ctrl, g1p);
-  session.getSelectionService().selectGround(session.getMap(), {2, 2, 7});
+  session.getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   check(mode.toggleBucketMode(), "Enter Bucket");
   inputCtrl.onRightClick({5, 5, 7}, 0, {1.0f, 1.0f}, &session, 1.0f, 0);
   check(ctrl.isBucketMode() &&
@@ -547,7 +549,7 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   hkPanel.setSelectionSettings(&selSettings);
   selSettings.tool_shortcuts_press_to_hold = false;
   modeCoord.toggleBucketMode(true);
-  session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
+  session->getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   check(ctrl.isBucketMode() && !session->getSelectionService().isEmpty(),
         "Precondition: Bucket active and tile selected");
   check(!modeCoord.isMagicWandToggled() && !modeCoord.cancelMagicWandToggle(),
@@ -645,7 +647,7 @@ void testImGuiShortcutsAndEscapeLayering() {
   pump(true, false, false, false, true, true);
   pump(false, false, false, false, true, true);
   check(modeCoord.isMagicWandToggled(), "Tab inside Bucket toggles Magic Wand ON");
-  session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
+  session->getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(!modeCoord.isMagicWandToggled() &&
             !session->getSelectionService().isEmpty() &&

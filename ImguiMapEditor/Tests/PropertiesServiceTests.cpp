@@ -127,7 +127,7 @@ void testTargetResolver(const PropertyServiceCatalog &cat) {
           "fallback picks OnTop item");
 
   // Explicit single-entity selection beats visible Spawn/Creature
-  sel.selectItem(&map, p1, 1);
+  sel.addEntity(SelectionEntry::forItem(p1, 1u, 200u));
   const auto exp_tgt = PropertyTargetResolver::resolveForTileOpen(
       map, &sel, p1,
       {.show_spawns = true,
@@ -178,7 +178,7 @@ void testTargetResolver(const PropertyServiceCatalog &cat) {
           "right-click Properties must be enabled on BORDER_IS_GROUND tile");
 
   // Multi-tile selection: right-click disables Properties; double-click preserves multi-selection
-  sel.selectGround(&map, p1);
+  sel.addEntity(SelectionEntry::forGround(p1, 100u));
   require(sel.getUniqueTileCount() == 2u &&
               !PropertyTargetResolver::resolveContextMenuCapability(
                    map, &sel, p2, {.item_store = &cat.store})

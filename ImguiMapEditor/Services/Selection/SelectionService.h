@@ -122,14 +122,6 @@ public:
                               const Domain::Position &pos,
                               const ClientDataService *client_data = nullptr);
 
-  // === Typed Single-Entity Helpers ===
-
-  void selectGround(Domain::ChunkedMap *map, const Domain::Position &pos);
-  void selectItem(Domain::ChunkedMap *map, const Domain::Position &pos,
-                  uint32_t stack_index);
-  void selectCreature(Domain::ChunkedMap *map, const Domain::Position &pos);
-  void selectSpawn(Domain::ChunkedMap *map, const Domain::Position &pos);
-
   // === Direct Entity Operations ===
 
   void addEntity(const Domain::Selection::SelectionEntry &entry);
@@ -319,7 +311,6 @@ public:
   [[nodiscard]] SelectionService *getService() const noexcept {
     return service_;
   }
-  [[nodiscard]] bool isBound() const noexcept { return service_ != nullptr; }
 
   void onSelectionChanged(
       const std::vector<Domain::Selection::SelectionEntry> &added,

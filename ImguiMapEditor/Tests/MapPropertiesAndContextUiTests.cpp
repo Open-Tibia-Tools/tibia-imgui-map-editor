@@ -10,6 +10,7 @@
 #include "Domain/MapFormatProfile.h"
 #include "Domain/MapInstance.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
@@ -304,7 +305,8 @@ void testMapContextActionDispatcher() {
   bf_ctrl.cancel(&bf_dlg);
 
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectGround(&map, pos_chair);
+  doc.getSelectionService().addEntity(
+      Domain::Selection::SelectionEntry::forGround(pos_chair, 100u));
   require(MapContextActionDispatcher::dispatch(
               UI::ContextActions::TilePropertiesAction{
                   .pos = pos_chair, .initial_entity_instance_id = chair_id},

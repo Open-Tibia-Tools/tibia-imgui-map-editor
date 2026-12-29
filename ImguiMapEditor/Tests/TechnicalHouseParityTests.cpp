@@ -16,6 +16,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/HouseXmlReader.h"
@@ -47,6 +48,7 @@ using namespace MapEditor::AppLogic;
 using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Preview;
 using namespace MapEditor::Services::Selection;
@@ -374,7 +376,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
                 otherSession.getMap()->getTile({5, 5, 7})->getHouseId() == 0,
             "Cross-tab paste must not leak orphan house_id");
     sel.clear();
-    sel.selectItem(&map, pSrc, 0);
+    sel.addEntity(SelectionEntry::forItem(pSrc, 0u, 200u));
     require(clip.copy(session) == 1 && clip.paste(session) == 1,
             "Replace copy/paste start failed");
     session.confirmPaste(pDst, true);
@@ -382,14 +384,14 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
                 map.getTile(pDst)->getHouseId() == 0 &&
                 !hasPos(map.getHouse(1)->tiles, pDst),
             "Replace paste must detach destination from House::tiles");
-    sel.clear(); sel.selectGround(&map, pSrc);
+    sel.clear(); sel.addEntity(SelectionEntry::forGround(pSrc, 100u));
     require(clip.cut(&map, sel, &hist) == 1 && st->getHouseId() == 0 &&
                 !hasPos(map.getHouse(1)->tiles, pSrc) &&
                 !hist.undo(&map, &fx.store, &sel).empty() && st->getHouseId() == 1 &&
                 hasPos(map.getHouse(1)->tiles, pSrc),
             "Ground cut + undo did not sync House::tiles");
     MapEditingService editor;
-    sel.clear(); sel.selectGround(&map, pSrc);
+    sel.clear(); sel.addEntity(SelectionEntry::forGround(pSrc, 100u));
     require(editor.moveItems(&map, sel, hist, 2, 0, 0) && st->getHouseId() == 0 &&
                 !hasPos(map.getHouse(1)->tiles, pSrc) &&
                 map.getTile({12, 10, 7})->getHouseId() == 1 &&
@@ -400,7 +402,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     addItem(*sTile, 100, fx.ground);
     sTile->setHouseId(1); sTile->addFlag(TileFlag::ProtectionZone);
     map.addHouseTile(1, pS); zs->addZoneId(pS, zid);
-    sel.clear(); sel.selectItem(&map, pS, 0);
+    sel.clear(); sel.addEntity(SelectionEntry::forItem(pS, 0u, 100u));
     require(editor.moveItems(&map, sel, hist, 2, 0, 0) &&
                 map.getTile(pD)->getHouseId() == 1 && hasPos(map.getHouse(1)->tiles, pD) &&
                 !hasPos(map.getHouse(1)->tiles, pS) &&
@@ -411,7 +413,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     Tile *keepTile = putHouseTile(map, fx, pKeep, 1, TileFlag::NoLogout);
     addItem(*keepTile, 100, fx.ground);
     zs->addZoneId(pKeep, zid);
-    sel.clear(); sel.selectItem(&map, pKeep, 0);
+    sel.clear(); sel.addEntity(SelectionEntry::forItem(pKeep, 0u, 100u));
     require(editor.moveItems(&map, sel, hist, 2, 0, 0) &&
                 keepTile->hasGround() && keepTile->getHouseId() == 1 &&
                 keepTile->hasFlag(TileFlag::ProtectionZone) &&

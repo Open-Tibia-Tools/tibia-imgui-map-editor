@@ -212,56 +212,6 @@ void SelectionService::toggleGroundAndBorders(
   }
 }
 
-// === Typed Single-Entity Helpers ===
-
-void SelectionService::selectGround(Domain::ChunkedMap *map,
-                                    const Domain::Position &pos) {
-  if (!map) {
-    return;
-  }
-  const Domain::Tile *tile = map->getTile(pos);
-  if (tile && tile->hasGround()) {
-    addEntity(SelectionEntityOps::makeGroundEntry(pos, tile->getGround()));
-  }
-}
-
-void SelectionService::selectItem(Domain::ChunkedMap *map,
-                                  const Domain::Position &pos,
-                                  uint32_t stack_index) {
-  if (!map) {
-    return;
-  }
-  const Domain::Tile *tile = map->getTile(pos);
-  if (!tile) {
-    return;
-  }
-  if (const Domain::Item *item = tile->getItem(stack_index)) {
-    addEntity(SelectionEntityOps::makeItemEntry(pos, stack_index, item));
-  }
-}
-
-void SelectionService::selectCreature(Domain::ChunkedMap *map,
-                                      const Domain::Position &pos) {
-  if (!map) {
-    return;
-  }
-  const Domain::Tile *tile = map->getTile(pos);
-  if (tile && tile->hasCreature()) {
-    addEntity(SelectionEntityOps::makeCreatureEntry(pos));
-  }
-}
-
-void SelectionService::selectSpawn(Domain::ChunkedMap *map,
-                                   const Domain::Position &pos) {
-  if (!map) {
-    return;
-  }
-  const Domain::Tile *tile = map->getTile(pos);
-  if (tile && tile->hasSpawn()) {
-    addEntity(SelectionEntityOps::makeSpawnEntry(pos));
-  }
-}
-
 // === Direct Entity Operations ===
 
 void SelectionService::addEntity(const SelectionEntry &entry) {

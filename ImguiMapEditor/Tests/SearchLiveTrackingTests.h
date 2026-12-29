@@ -21,6 +21,7 @@
 #include "Domain/Position.h"
 #include "Domain/Search/SearchSessionState.h"
 #include "Domain/Search/SearchTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/SearchTargetPulseOverlay.h"
@@ -47,6 +48,7 @@ using MapEditor::Domain::History::HistoryManager;
 using MapEditor::Domain::ICoordinateTransformer;
 using MapEditor::Domain::Search::MissingGroundReason;
 using MapEditor::Domain::Search::SearchCanvasPulseTarget;
+using MapEditor::Domain::Selection::SelectionEntry;
 using MapEditor::Presentation::SearchTargetPulseOverlay;
 using MapEditor::Services::ClipboardService;
 using MapEditor::Services::MapEditingService;
@@ -160,7 +162,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
   const uint64_t initial_pulse_epoch = state.canvasPulse().epoch;
 
   // 1. Move Spike Sword A -> B via MapEditingService::moveItems
-  selection.selectItem(&map, p_sword_a, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_sword_a, 0u, kPickupItemId));
   std::vector<Position> affected;
   MapEditingService::MoveOptions opts{};
   opts.out_affected_tiles = &affected;
@@ -205,7 +207,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
 
   // 4. Move container with nested item -> BOTH container and nested child follow!
   selection.clear();
-  selection.selectItem(&map, p_bag_a, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_bag_a, 0u, kBackpackId));
   affected.clear();
   require(editor.moveItems(&map, selection, history, 1, 0, 0, opts),
           "moveItems must move backpack with nested child");
@@ -221,7 +223,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
 
   // 5. Move creature -> preserves instance_id & updates entry position
   selection.clear();
-  selection.selectCreature(&map, p_cr_a);
+  selection.addEntity(SelectionEntry::forCreature(p_cr_a));
   affected.clear();
   require(editor.moveItems(&map, selection, history, 3, 0, 0, opts),
           "moveItems must move creature");
@@ -381,7 +383,7 @@ inline void testMissingGroundLiveTracking() {
   // Move m1 from p_multi -> p_grounded while second item remains ungrounded on p_multi
   SelectionService selection;
   MapEditingService editor;
-  selection.selectItem(&map, p_multi, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_multi, 0u, kPickupItemId));
   std::vector<Position> moved_pos;
   MapEditingService::MoveOptions opts{};
   opts.out_affected_tiles = &moved_pos;
@@ -396,7 +398,7 @@ inline void testMissingGroundLiveTracking() {
 
   // Move solo item off p_solo -> p_grounded: p_solo is now empty -> resolved at p_solo
   selection.clear();
-  selection.selectItem(&map, p_solo, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_solo, 0u, kPickupItemId));
   moved_pos.clear();
   require(editor.moveItems(&map, selection, history, 2, 0, 0, opts),
           "moveItems must move solo item from p_solo to p_grounded");

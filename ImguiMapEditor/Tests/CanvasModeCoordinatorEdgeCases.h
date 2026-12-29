@@ -4,6 +4,7 @@
 #include "Domain/CopyBuffer.h"
 #include "Domain/House.h"
 #include "Domain/MapBrushSessionState.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapPanelInput.h"
 #include "UI/Map/MapViewCamera.h"
@@ -96,7 +97,8 @@ inline void testResolveStateAndRightClickEdgeCases() {
   // 2) activateBrush(nullptr, ...): enters Select, clears Magic Wand toggle, returns false.
   {
     h.coord.activateBrush(h.grass, BrushActivationReason::UserPick);
-    h.sel().selectGround(h.map(), {3, 3, 7});
+    h.sel().addEntity(
+        Domain::Selection::SelectionEntry::forGround({3, 3, 7}, 100u));
     h.coord.toggleMagicWand();
     check(h.coord.isMagicWandToggled() && h.ctrl.isPaintMode(),
           "Precondition for activateBrush(nullptr)");
@@ -171,7 +173,8 @@ inline void testTabSwitchAndCtrlMagicWandEdgeCases() {
     tabDest->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
 
     h.coord.activateBrush(h.grass, BrushActivationReason::UserPick);
-    tabDest->getSelectionService().selectGround(tabDest->getMap(), {2, 2, 7});
+    tabDest->getSelectionService().addEntity(
+        Domain::Selection::SelectionEntry::forGround({2, 2, 7}, 100u));
     check(h.coord.beginBucketHold() && h.ctrl.isBucketHoldActive(),
           "Precondition: BucketHold active");
     h.coord.toggleMagicWand();
@@ -217,7 +220,8 @@ inline void testTabSwitchAndCtrlMagicWandEdgeCases() {
     panelInput.setModeCoordinator(&mh.coord);
 
     mh.coord.activateBrush(mh.grass, BrushActivationReason::UserPick);
-    mh.sel().selectGround(mh.map(), {3, 3, 7});
+    mh.sel().addEntity(
+        Domain::Selection::SelectionEntry::forGround({3, 3, 7}, 100u));
     mh.coord.toggleMagicWand();
     check(mh.ctrl.isPaintMode() && mh.coord.isMagicWandToggled() &&
               mh.sel().isGroundSelected({3, 3, 7}),

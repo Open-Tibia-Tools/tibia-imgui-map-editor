@@ -12,6 +12,7 @@
 #include "Core/KeyCodes.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
@@ -208,7 +209,8 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
       ->setGround(makeItem(store, 100));
   s2.map.getOrCreateTile(Domain::Position{10, 10, 7})
       ->setGround(makeItem(store, 100));
-  s2.selection.selectGround(&s2.map, Domain::Position{10, 10, 7});
+  s2.selection.addEntity(Domain::Selection::SelectionEntry::forGround(
+      Domain::Position{10, 10, 7}, 100u));
 
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
@@ -288,7 +290,7 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
                "Hotkey test precondition: undoable ground + chair item on tile");
 
   // Select chair item (index 0) and toggle Magic Wand so Delete & Esc have real targets.
-  h.sel().selectItem(map, pos, 0u);
+  h.sel().addEntity(Domain::Selection::SelectionEntry::forItem(pos, 0u, 1650u));
   h.coord.toggleMagicWand();
   bool save_called = false;
   h.hotkeys.setSaveCallback([&]() { save_called = true; });
@@ -327,7 +329,7 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
   requireCheck(h.sel().isEmpty(),
                "Unblocked Esc (2nd press) must clear selection");
 
-  h.sel().selectItem(map, pos, 0u);
+  h.sel().addEntity(Domain::Selection::SelectionEntry::forItem(pos, 0u, 1650u));
   h.hotkeys.processKey(KeyCode::Delete, KeyMod::None, true, false);
   requireCheck(map->getTile(pos)->getItemCount() == 0u,
                "Unblocked Delete must delete selected item");
@@ -352,7 +354,8 @@ inline void testSelectionScopeOnSelectionChangedCancelsActiveAndPendingPlan() {
   for (int32_t x = 1; x <= 16; ++x) {
     const Domain::Position pos{x, 5, 7};
     s1.map.getOrCreateTile(pos)->setGround(makeItem(store, 100));
-    s1.selection.selectGround(&s1.map, pos);
+    s1.selection.addEntity(
+        Domain::Selection::SelectionEntry::forGround(pos, 100u));
   }
 
   size_t confirm_count = 0u;

@@ -5,6 +5,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Selection/SelectionBucket.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/SpawnXmlReader.h"
@@ -188,12 +189,12 @@ void testSummarizeSelectedSpawnsAndCreatures() {
   setGround(map, p_npc);
   map.getTile(p_npc)->setCreature(std::make_unique<Creature>("The Oracle", 30, 2, true));
 
-  sel.selectSpawn(&map, p_hi);
-  sel.selectCreature(&map, p_hi);
-  sel.selectSpawn(&map, p_lo);
-  sel.selectCreature(&map, p_lo);
-  sel.selectCreature(&map, p_npc);
-  sel.selectGround(&map, p_unsel); // ground only -> spawn/monster ignored
+  sel.addEntity(SelectionEntry::forSpawn(p_hi));
+  sel.addEntity(SelectionEntry::forCreature(p_hi));
+  sel.addEntity(SelectionEntry::forSpawn(p_lo));
+  sel.addEntity(SelectionEntry::forCreature(p_lo));
+  sel.addEntity(SelectionEntry::forCreature(p_npc));
+  sel.addEntity(SelectionEntry::forGround(p_unsel, 100u)); // ground only -> spawn/monster ignored
 
   require(BulkOps::hasSelectedSpawn(map, sel) &&
               BulkOps::hasSelectedMonster(map, sel),
@@ -210,7 +211,7 @@ void testSummarizeSelectedSpawnsAndCreatures() {
 
   // NPC-only selection must report hasSelectedMonster == false.
   sel.clear();
-  sel.selectCreature(&map, p_npc);
+  sel.addEntity(SelectionEntry::forCreature(p_npc));
   require(!BulkOps::hasSelectedMonster(map, sel) &&
               !BulkOps::hasSelectedSpawn(map, sel),
           "NPC-only selection must not qualify for monster timer or spawn size");
@@ -237,8 +238,8 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
   map.getTile(p2)->setSpawn(std::make_unique<Spawn>(p2, 2));
   map.getTile(p3)->setSpawn(std::make_unique<Spawn>(p3, 8)); // unselected
 
-  sel.selectSpawn(&map, p1);
-  sel.selectSpawn(&map, p2);
+  sel.addEntity(SelectionEntry::forSpawn(p1));
+  sel.addEntity(SelectionEntry::forSpawn(p2));
 
   // Applying size 2: p2 skipped, p1 shrinks 5 -> 2 and clears stale npc_radius.
   const auto res = BulkOps::applyBulkSpawnSize(
@@ -328,9 +329,9 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
   map.getTile(p_shared)->setSpawn(std::make_unique<Spawn>(
       p_shared, 2, SpawnKind::Monster | SpawnKind::Npc, 5));
 
-  sel.selectSpawn(&map, p_mon);
-  sel.selectSpawn(&map, p_npc);
-  sel.selectSpawn(&map, p_shared);
+  sel.addEntity(SelectionEntry::forSpawn(p_mon));
+  sel.addEntity(SelectionEntry::forSpawn(p_npc));
+  sel.addEntity(SelectionEntry::forSpawn(p_shared));
 
   const auto summary = BulkOps::summarizeSelectedSpawnsAndCreatures(map, sel);
   require(summary.spawn_count == 3u && summary.monster_spawn_count == 2u &&
@@ -405,7 +406,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
         std::make_unique<Creature>("Sam", 60, 2, true));
     mixed_map.getTile(p_sym)->setSpawn(std::make_unique<Spawn>(
         p_sym, 0, SpawnKind::Monster | SpawnKind::Npc, 5));
-    mixed_sel.selectSpawn(&mixed_map, p_mix);
+    mixed_sel.addEntity(SelectionEntry::forSpawn(p_mix));
     auto applySize = [&](int32_t sz, BulkSpawnSizeTarget tgt) {
       return BulkOps::applyBulkSpawnSize(mixed_map, mixed_sel, &mixed_hist, sz,
                                          30, tgt, &mixed_sel);
@@ -444,7 +445,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
                 mixed_map.getTile(p_mix)->getSpawn()->npc_radius == 0,
             "undo must restore original (5, 0) mixed split spawn");
     mixed_sel.clear();
-    mixed_sel.selectSpawn(&mixed_map, p_sym);
+    mixed_sel.addEntity(SelectionEntry::forSpawn(p_sym));
     const auto shrink_npc = applySize(2, BulkSpawnSizeTarget::NpcOnly);
     const Spawn *after_sym = mixed_map.getTile(p_sym)->getSpawn();
     require(shrink_npc.updated_count == 1u && after_sym->radius == 5 &&
@@ -500,9 +501,9 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
   map.getTile(p_npc)->setCreature(std::make_unique<Creature>("Sam", 45, 2, true));
   map.getTile(p_unsel)->setCreature(std::make_unique<Creature>("Orc", 50, 2, false));
 
-  sel.selectCreature(&map, p_m1);
-  sel.selectCreature(&map, p_m2);
-  sel.selectCreature(&map, p_npc);
+  sel.addEntity(SelectionEntry::forCreature(p_m1));
+  sel.addEntity(SelectionEntry::forCreature(p_m2));
+  sel.addEntity(SelectionEntry::forCreature(p_npc));
 
   // Default REDUX-WX parity: include_alternatives == false.
   const auto r1 = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 180, false, &sel);
@@ -623,10 +624,10 @@ void testBulkSpawnDialogAndControllerLifecycle() {
               !dialog.isOpen() && !controller.hasPending(),
           "empty selection must not open modal");
 
-  session.getSelectionService().selectSpawn(&map, p1);
-  session.getSelectionService().selectSpawn(&map, p2);
-  session.getSelectionService().selectCreature(&map, p1);
-  session.getSelectionService().selectCreature(&map, p2);
+  session.getSelectionService().addEntity(SelectionEntry::forSpawn(p1));
+  session.getSelectionService().addEntity(SelectionEntry::forSpawn(p2));
+  session.getSelectionService().addEntity(SelectionEntry::forCreature(p1));
+  session.getSelectionService().addEntity(SelectionEntry::forCreature(p2));
 
   // 1. Change Spawn Size: ASCII-safe labels, target switching, clamping, confirm.
   require(requestSize(12) == BulkSpawnRequestStatus::OpenedDialog &&
