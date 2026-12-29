@@ -106,7 +106,8 @@ set_source_files_properties(
 set(DOMAIN_SOURCES
     Domain/Item.cpp
     Domain/Tile.cpp
-    Domain/TileOps.cpp
+    Domain/TileItemStack.cpp
+    Domain/TileExtraData.cpp
     Domain/FormatRules.cpp
     Domain/ClientVersion.cpp
     Domain/MapInstance.cpp
@@ -116,7 +117,6 @@ set(DOMAIN_SOURCES
     Domain/MapZoneFacade.cpp
     Domain/HouseMetrics.cpp
     Domain/Zones/TileZoneStoreBase.cpp
-    Domain/Zones/TileZoneStoreClusters.cpp
     Domain/Zones/CanaryZoneStore.cpp
     Domain/Zones/TfsZoneStore.cpp
     Domain/CopyBuffer.cpp

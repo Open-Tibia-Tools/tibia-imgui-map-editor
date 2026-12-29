@@ -5,6 +5,8 @@
 #include "Item.h"
 #include "Position.h"
 #include "Spawn.h"
+#include "TileExtraData.h"
+#include "TileItemStack.h"
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -48,43 +50,9 @@ resolveExclusivePvpFlag(TileFlag flags) noexcept {
 }
 
 /**
- * Lazily allocated metadata for rare per-tile editor properties (brush owner
- * IDs, spawns, creatures, opaque OTBM payloads).
- * Keeps hot Tile instances compact for huge maps.
- */
-struct TileExtraData {
-  Core::BrushId ground_brush_id = Core::InvalidBrushId;
-  Core::BrushId optional_border_brush_id = Core::InvalidBrushId;
-  Core::BrushId spawn_brush_id = Core::InvalidBrushId;
-  Core::BrushId npc_spawn_brush_id = Core::InvalidBrushId;
-  Core::BrushId creature_brush_id = Core::InvalidBrushId;
-  Core::BrushId npc_brush_id = Core::InvalidBrushId;
-  Core::BrushId house_brush_id = Core::InvalidBrushId;
-  Core::BrushId house_exit_brush_id = Core::InvalidBrushId;
-  std::vector<uint32_t> house_exit_ids;
-  Core::BrushId waypoint_brush_id = Core::InvalidBrushId;
-  Core::BrushId protection_zone_brush_id = Core::InvalidBrushId;
-  Core::BrushId no_pvp_brush_id = Core::InvalidBrushId;
-  Core::BrushId no_logout_brush_id = Core::InvalidBrushId;
-  Core::BrushId pvp_zone_brush_id = Core::InvalidBrushId;
-  Core::BrushId refresh_brush_id = Core::InvalidBrushId;
-
-  std::unique_ptr<Spawn> spawn;
-  std::unique_ptr<Creature> monster;
-  std::unique_ptr<Creature> npc;
-  std::unique_ptr<InvalidZoneState> opaque_data;
-
-  TileExtraData();
-  ~TileExtraData();
-  TileExtraData(TileExtraData &&) noexcept;
-  TileExtraData &operator=(TileExtraData &&) noexcept;
-  TileExtraData(const TileExtraData &) = delete;
-  TileExtraData &operator=(const TileExtraData &) = delete;
-};
-
-/**
- * Represents a single tile in the map
- * Contains ground and stacked items
+ * Represents a single tile in the map.
+ * Contains inline ground item, ordered item stack, flags, house metadata, and
+ * lazily allocated rare editor metadata (`TileExtraData`).
  */
 class Tile {
 public:
@@ -117,11 +85,13 @@ public:
   std::unique_ptr<Item> removeGround();
   bool hasGround() const { return has_ground_; }
 
-  // Stacked items
-  const std::vector<std::unique_ptr<Item>> &getItems() const { return items_; }
-  size_t getItemCount() const { return items_.size(); }
-  const Item *getItem(size_t index) const;
-  Item *getItem(size_t index);
+  // Stacked items (delegated to TileItemStack for RME stack-ordering parity)
+  const std::vector<std::unique_ptr<Item>> &getItems() const {
+    return stack_.items();
+  }
+  size_t getItemCount() const { return stack_.size(); }
+  const Item *getItem(size_t index) const { return stack_.get(index); }
+  Item *getItem(size_t index) { return stack_.get(index); }
   /**
    * Insert an item on this tile: ground-typed items replace `ground_`; all
    * non-ground items delegate to `addStackedItem`.
@@ -134,16 +104,17 @@ public:
    */
   size_t repositionItemIfTierChanged(size_t index);
   /**
-   * Insert a non-ground item into `items_` without ever promoting it to
+   * Insert a non-ground item into the item stack without promoting it to
    * `ground_`. `isOnBottom()` items are sorted ascending by `alwaysOnTopOrder`
    * (FIFO within each order bucket); common and `isOnTop()` items are appended.
    */
   void addStackedItem(std::unique_ptr<Item> item);
   /**
-   * Insert a border item into `items_`: `isOnTop()` borders are prepended to
-   * the start of the `OnTop` bucket so descending zOrder loops yield [low, high];
-   * `isOnBottom()` borders are prepended to the start of their `alwaysOnTopOrder`
-   * bucket; non-bottom, non-top borders are inserted after the `isOnBottom()` prefix.
+   * Insert a border item into the item stack: `isOnTop()` borders are prepended
+   * to the start of the `OnTop` bucket so descending zOrder loops yield
+   * [low, high]; `isOnBottom()` borders are prepended to the start of their
+   * `alwaysOnTopOrder` bucket; non-bottom, non-top borders are inserted after
+   * the `isOnBottom()` prefix.
    */
   void addBorderItem(std::unique_ptr<Item> item);
   /**
@@ -160,23 +131,14 @@ public:
   void clearItems();
 
   template <typename Predicate> size_t removeItemsIf(Predicate predicate) {
-    size_t removed = 0;
-    auto it = items_.begin();
-    while (it != items_.end()) {
-      if (predicate(it->get())) {
-        it = items_.erase(it);
-        ++removed;
-      } else {
-        ++it;
-      }
-    }
+    const size_t removed = stack_.removeIf(predicate);
     if (removed > 0) {
       markDirty();
     }
     return removed;
   }
 
-  bool isEmpty() const { return !has_ground_ && items_.empty(); }
+  bool isEmpty() const { return !has_ground_ && stack_.empty(); }
   [[nodiscard]] bool hasOtbmContent() const noexcept;
   [[nodiscard]] bool hasSerializableContent() const noexcept;
   [[nodiscard]] bool isBlocking() const noexcept;
@@ -184,7 +146,10 @@ public:
   // Flags
   TileFlag getFlags() const { return flags_; }
   void setFlags(TileFlag flags) {
-    if (flags_ != flags) { flags_ = flags; markDirty(); }
+    if (flags_ != flags) {
+      flags_ = flags;
+      markDirty();
+    }
   }
   void setFlags(uint32_t flags) { setFlags(static_cast<TileFlag>(flags)); }
   void orMapFlags(uint32_t raw_flags);
@@ -205,7 +170,10 @@ public:
   // House association
   uint32_t getHouseId() const { return house_id_; }
   void setHouseId(uint32_t id) {
-    if (house_id_ != id) { house_id_ = id; markDirty(); }
+    if (house_id_ != id) {
+      house_id_ = id;
+      markDirty();
+    }
   }
   bool isHouseTile() const { return house_id_ != 0; }
 
@@ -255,21 +223,31 @@ public:
   }
   void setHouseExitBrushId(Core::BrushId brushId);
 
-  [[nodiscard]] bool isHouseExit() const noexcept;
-  [[nodiscard]] bool hasHouseExit(uint32_t houseId) const noexcept;
-  [[nodiscard]] const std::vector<uint32_t> &getHouseExitIds() const noexcept;
+  [[nodiscard]] bool isHouseExit() const noexcept {
+    return extra_ && extra_->isHouseExit();
+  }
+  [[nodiscard]] bool hasHouseExit(uint32_t houseId) const noexcept {
+    return extra_ && extra_->hasHouseExit(houseId);
+  }
+  [[nodiscard]] const std::vector<uint32_t> &getHouseExitIds() const noexcept {
+    return extra_ ? extra_->house_exit_ids : TileExtraData::emptyHouseExitIds();
+  }
   bool addHouseExitId(uint32_t houseId);
   bool removeHouseExitId(uint32_t houseId);
   void clearHouseExitIds();
 
-  uint32_t getHouseExitHouseId() const noexcept;
+  uint32_t getHouseExitHouseId() const noexcept {
+    return extra_ ? extra_->primaryHouseExitId() : 0u;
+  }
 
   Core::BrushId getWaypointBrushId() const {
     return extra_ ? extra_->waypoint_brush_id : Core::InvalidBrushId;
   }
   void setWaypointBrushId(Core::BrushId brushId);
 
-  Core::BrushId getZoneBrushId(TileFlag flag) const;
+  Core::BrushId getZoneBrushId(TileFlag flag) const {
+    return extra_ ? extra_->getZoneBrushId(flag) : Core::InvalidBrushId;
+  }
   void setZoneBrushId(TileFlag flag, Core::BrushId brushId);
 
   // Spawn association
@@ -302,8 +280,7 @@ public:
     return extra_ && extra_->npc != nullptr;
   }
   [[nodiscard]] uint8_t getCreatureCount() const noexcept {
-    return static_cast<uint8_t>((hasMonster() ? 1u : 0u) +
-                                (hasNpc() ? 1u : 0u));
+    return extra_ ? extra_->getCreatureCount() : 0u;
   }
   [[nodiscard]] const Creature *getCreatureByKind(bool is_npc) const noexcept {
     return is_npc ? getNpc() : getMonster();
@@ -313,25 +290,11 @@ public:
   }
   [[nodiscard]] const Creature *
   findCreatureByInstanceId(uint64_t instance_id) const noexcept {
-    if (instance_id == 0u || !extra_) return nullptr;
-    if (extra_->monster && extra_->monster->getInstanceId() == instance_id) {
-      return extra_->monster.get();
-    }
-    if (extra_->npc && extra_->npc->getInstanceId() == instance_id) {
-      return extra_->npc.get();
-    }
-    return nullptr;
+    return extra_ ? extra_->findCreatureByInstanceId(instance_id) : nullptr;
   }
   [[nodiscard]] Creature *
   findCreatureByInstanceId(uint64_t instance_id) noexcept {
-    if (instance_id == 0u || !extra_) return nullptr;
-    if (extra_->monster && extra_->monster->getInstanceId() == instance_id) {
-      return extra_->monster.get();
-    }
-    if (extra_->npc && extra_->npc->getInstanceId() == instance_id) {
-      return extra_->npc.get();
-    }
-    return nullptr;
+    return extra_ ? extra_->findCreatureByInstanceId(instance_id) : nullptr;
   }
 
   template <typename Fn> void forEachCreature(Fn &&fn) const {
@@ -389,6 +352,10 @@ public:
 
 private:
   TileExtraData &ensureExtra();
+  void setExtraBrushId(Core::BrushId TileExtraData::*field,
+                       Core::BrushId brush_id);
+  void setCreatureSlot(bool is_npc, std::unique_ptr<Creature> creature);
+
   [[nodiscard]] uint64_t allocateEntityInstanceId() noexcept {
     return next_entity_token_++;
   }
@@ -408,7 +375,7 @@ private:
   bool has_ground_ = false;
   uint64_t next_entity_token_ = 1;
   Item ground_;
-  std::vector<std::unique_ptr<Item>> items_;
+  TileItemStack stack_;
   std::unique_ptr<TileExtraData> extra_;
   Chunk *parent_chunk_ = nullptr;
 };
