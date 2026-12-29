@@ -7,7 +7,7 @@
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/SelectionSettings.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -51,15 +51,15 @@ SelectionEntry pickMagicWandSeed(const Domain::ChunkedMap *map,
   const Core::FloorVisibilityMode vis_mode =
       pick_ctx.view_settings ? pick_ctx.view_settings->floor_visibility_mode
                              : Core::FloorVisibilityMode::ClientVisible;
-  const auto vis_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis_range = Core::FloorIterator::calculateRangeWithToggle(
       active_floor, true, vis_mode);
   const float base_off =
-      Rendering::FloorIterator::getFloorOffset(active_floor, active_floor);
+      Core::FloorIterator::getFloorOffset(active_floor, active_floor);
 
   for (int16_t z = static_cast<int16_t>(active_floor + 1);
        z <= static_cast<int16_t>(vis_range.start_z); ++z) {
     const float delta_px =
-        Rendering::FloorIterator::getFloorOffset(active_floor, z) - base_off;
+        Core::FloorIterator::getFloorOffset(active_floor, z) - base_off;
     const float wx =
         static_cast<float>(click_pos.x) * Config::Rendering::TILE_SIZE +
         pixel_offset.x + delta_px;
@@ -288,9 +288,9 @@ MagicWandSelector::computeViewportBounds(
   const int cur_floor = camera.getCurrentFloor();
   if (tgt_floor != cur_floor) {
     const float cur_off =
-        Rendering::FloorIterator::getFloorOffset(cur_floor, cur_floor);
+        Core::FloorIterator::getFloorOffset(cur_floor, cur_floor);
     const float tgt_off =
-        Rendering::FloorIterator::getFloorOffset(cur_floor, tgt_floor);
+        Core::FloorIterator::getFloorOffset(cur_floor, tgt_floor);
     const int32_t shift_tiles =
         static_cast<int32_t>((tgt_off - cur_off) / Config::Rendering::TILE_SIZE);
     bounds.min_x += shift_tiles;

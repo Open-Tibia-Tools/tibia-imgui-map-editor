@@ -1,5 +1,5 @@
 #pragma once
-#include "../../Core/Config.h"
+#include "Core/Config.h"
 #include "Rendering/Utils/MathUtils.h"
 #include "Rendering/Visibility/VisibleBounds.h"
 #include <cmath>

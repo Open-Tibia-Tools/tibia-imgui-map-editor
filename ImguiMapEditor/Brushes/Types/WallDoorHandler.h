@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include "Brushes/Data/WallNode.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include <cstdint>

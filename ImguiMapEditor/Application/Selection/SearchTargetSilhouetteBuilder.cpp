@@ -12,7 +12,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
@@ -314,7 +314,7 @@ void SearchTargetSilhouetteBuilder::build(
   const bool show_creatures =
       req.view_settings ? req.view_settings->show_creatures : true;
 
-  const auto vis_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis_range = Core::FloorIterator::calculateRangeWithToggle(
       req.active_floor, show_all_floors, vis_mode);
   const Domain::Position &pos = req.target.position;
   if (pos.z < vis_range.end_z || pos.z > vis_range.start_z) {

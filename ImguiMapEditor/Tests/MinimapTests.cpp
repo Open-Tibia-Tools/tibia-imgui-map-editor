@@ -6,7 +6,7 @@
 #include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
@@ -127,7 +127,7 @@ void testZoomTransformsAndParallax() {
           "worldToScreen center round-trip failed");
 
   // Parallax round-trip check (floor 5 -> offset 2 tiles)
-  const float off = Rendering::FloorIterator::getFloorOffset(5, 5) /
+  const float off = Core::FloorIterator::getFloorOffset(5, 5) /
                     Config::Rendering::TILE_SIZE;
   require(std::abs(off - 2.0f) < 0.001f, "Expected floor 5 offset = 2 tiles");
   const float target_x = 100.0f, target_y = 200.0f;

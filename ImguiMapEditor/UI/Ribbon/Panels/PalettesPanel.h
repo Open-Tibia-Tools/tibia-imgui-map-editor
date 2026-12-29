@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../../Domain/Palette/Palette.h"
-#include "../Interfaces/IRibbonPanel.h"
+#include "Domain/Palette/Palette.h"
+#include "UI/Ribbon/Interfaces/IRibbonPanel.h"
 #include <string>
 #include <vector>
 

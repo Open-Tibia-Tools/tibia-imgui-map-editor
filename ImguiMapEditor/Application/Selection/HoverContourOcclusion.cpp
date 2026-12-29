@@ -6,7 +6,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cmath>
@@ -147,10 +147,10 @@ void HoverContourOcclusion::buildOccludedContour(
 
   // Step C: higher visible floors (oz < hit_pos.z) with parallax shift.
   const float hit_floor_off =
-      Rendering::FloorIterator::getFloorOffset(active_floor, hit_pos.z);
+      Core::FloorIterator::getFloorOffset(active_floor, hit_pos.z);
   for (int16_t oz = front_z; oz < hit_pos.z; ++oz) {
     const float delta_px =
-        Rendering::FloorIterator::getFloorOffset(active_floor, oz) -
+        Core::FloorIterator::getFloorOffset(active_floor, oz) -
         hit_floor_off;
     const int32_t min_fx =
         hit_pos.x +

@@ -10,7 +10,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/DragPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
@@ -374,7 +374,7 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
 
     if (!modern_active_stroke || stroke_tracker.isEraseStroke()) {
       const float offset_tiles =
-          Rendering::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
+          Core::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
                                                    camera_.getCurrentFloor()) /
           Config::Rendering::TILE_SIZE;
       const glm::vec2 local =

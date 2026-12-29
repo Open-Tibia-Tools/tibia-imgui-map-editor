@@ -13,7 +13,7 @@
  */
 
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Item.h"
 #include <cstdint>

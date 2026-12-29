@@ -8,7 +8,6 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>

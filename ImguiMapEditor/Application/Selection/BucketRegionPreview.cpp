@@ -13,7 +13,7 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/Fill/BucketRegionInternal.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -361,7 +361,7 @@ bool rebuildBucketSilhouette(const BucketPreviewRequest &req,
     pick_ctx.fluid_mapping = req.map->getFormatProfile().fluid_mapping;
   }
 
-  const auto fr = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto fr = Core::FloorIterator::calculateRangeWithToggle(
       req.active_floor, show_all, vis_mode);
   const int16_t target_z = cache.region.tiles.front().z;
   const int16_t front_z =

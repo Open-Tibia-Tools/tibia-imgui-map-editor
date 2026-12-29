@@ -11,7 +11,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
@@ -367,7 +367,7 @@ void WysiwygPreviewSilhouetteBuilder::build(
   const bool animate_items = vs ? vs->animate_items : true;
   const bool animate_creatures = vs ? vs->animate_creatures : true;
 
-  const auto vis_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis_range = Core::FloorIterator::calculateRangeWithToggle(
       req.active_floor, show_all_floors, vis_mode);
   const int16_t front_z = static_cast<int16_t>(vis_range.end_z);
   const int16_t vis_back_z = static_cast<int16_t>(vis_range.start_z);

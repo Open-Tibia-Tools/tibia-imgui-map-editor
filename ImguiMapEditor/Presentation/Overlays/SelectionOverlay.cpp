@@ -5,7 +5,7 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -70,7 +70,7 @@ void SelectionOverlay::render(
   const bool use_viewport_scan =
       provider->getSelectionCount() > visible_tiles_count;
 
-  const FloorRange range = FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange range = Core::FloorIterator::calculateRangeWithToggle(
       current_floor, show_all_floors, floor_visibility_mode);
   const Domain::Position min_bound = provider->getMinBound();
   const Domain::Position max_bound = provider->getMaxBound();
@@ -235,8 +235,8 @@ void SelectionOverlay::renderSelectionViewport(
 
   const int current_floor = camera.getCurrentFloor();
   const float cur_off =
-      FloorIterator::getFloorOffset(current_floor, current_floor);
-  const float floor_off = FloorIterator::getFloorOffset(current_floor, floor);
+      Core::FloorIterator::getFloorOffset(current_floor, current_floor);
+  const float floor_off = Core::FloorIterator::getFloorOffset(current_floor, floor);
   const int32_t shift_tiles = static_cast<int32_t>(
       std::lround((floor_off - cur_off) / Config::Rendering::TILE_SIZE));
 

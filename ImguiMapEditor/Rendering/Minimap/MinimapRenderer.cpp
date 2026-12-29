@@ -6,7 +6,7 @@
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuReadback.h"
 #include "Rendering/Core/GpuStagingRing.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
 #include <cmath>
@@ -390,7 +390,7 @@ void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
   const double tpp = kZoomFactors[static_cast<size_t>(clamped_zoom)];
   const VisibleWorldRect vis = computeVisibleWorldRect(
       params.center_x, params.center_y, view_width, view_height, tpp);
-  const FloorRange range = FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange range = Core::FloorIterator::calculateRangeWithToggle(
       clamped_floor, params.show_all_floors, params.floor_visibility_mode);
   const bool use_overview = tpp >= OVERVIEW_THRESHOLD_TPP;
 

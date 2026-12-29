@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../Item.h"
-#include "../OpaqueTileData.h"
+#include "Domain/Item.h"
+#include "Domain/OpaqueTileData.h"
 #include <cstdint>
 #include <cstring>
 #include <memory>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Brushes/BorderMetadataStore.h"
-#include "Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
 #include <cstddef>

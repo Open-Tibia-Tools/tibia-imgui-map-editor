@@ -1,5 +1,5 @@
 #pragma once
-#include "../ScriptReader.h"
+#include "IO/ScriptReader.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include <string>

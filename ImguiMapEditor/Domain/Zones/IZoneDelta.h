@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Position.h"
+#include "Domain/Position.h"
 #include <cstddef>
 #include <string_view>
 #include <vector>

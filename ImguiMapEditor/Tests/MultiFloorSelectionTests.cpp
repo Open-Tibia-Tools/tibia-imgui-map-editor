@@ -15,7 +15,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
 #include "IO/ISpriteSource.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/Selection/FloorScopeHelper.h"
@@ -55,7 +55,7 @@ using Domain::MagicWandMode;
 using Domain::Position;
 using Domain::SelectionFloorScope;
 using Domain::SelectionSettings;
-using Rendering::FloorIterator;
+using Core::FloorIterator;
 using Services::ClientDataService;
 using Services::ConfigService;
 using Services::SpriteManager;

@@ -13,7 +13,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/ActiveStrokeDiffTracker.h"
@@ -152,7 +152,7 @@ using Tier = ActiveStrokeSilhouetteTier;
   plan = {};
   const auto *tracker = req.tracker;
   if (!tracker || !tracker->isActive() || !tracker->hasChanges()) return false;
-  const auto vis = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis = Core::FloorIterator::calculateRangeWithToggle(
       req.active_floor, show_all_floors, vis_mode);
   plan.front_z = static_cast<int16_t>(vis.end_z);
   plan.vis_back_z = static_cast<int16_t>(vis.start_z);
@@ -169,11 +169,11 @@ using Tier = ActiveStrokeSilhouetteTier;
   const int16_t min_vis_z = std::max(plan.front_z, min_t.z);
   plan.back_z = std::min(plan.vis_back_z, max_t.z);
   const float off_a =
-      Rendering::FloorIterator::getFloorOffset(req.active_floor, req.active_floor);
+      Core::FloorIterator::getFloorOffset(req.active_floor, req.active_floor);
   const float d0 =
-      Rendering::FloorIterator::getFloorOffset(req.active_floor, min_vis_z) - off_a;
+      Core::FloorIterator::getFloorOffset(req.active_floor, min_vis_z) - off_a;
   const float d1 =
-      Rendering::FloorIterator::getFloorOffset(req.active_floor, plan.back_z) - off_a;
+      Core::FloorIterator::getFloorOffset(req.active_floor, plan.back_z) - off_a;
   const int64_t p_span = static_cast<int64_t>(std::lround(std::abs(d1 - d0)));
   const int64_t span_w =
       (static_cast<int64_t>(max_t.x) - min_t.x + 1) * 32 + p_span + 64;
@@ -287,7 +287,7 @@ void collectSeedsAndInspect(
   auto *tracker = req.tracker;
   const auto &touched_mask = tracker->getTouchedMask();
   const float active_off =
-      Rendering::FloorIterator::getFloorOffset(req.active_floor, req.active_floor);
+      Core::FloorIterator::getFloorOffset(req.active_floor, req.active_floor);
   const bool zoom_allows_anim =
       safe_zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
@@ -298,7 +298,7 @@ void collectSeedsAndInspect(
     size_t visible_stroke_tiles = 0u;
     for (int16_t z = z_lo; z <= z_hi; ++z) {
       const int32_t dpx = static_cast<int32_t>(std::lround(
-          Rendering::FloorIterator::getFloorOffset(req.active_floor, z) -
+          Core::FloorIterator::getFloorOffset(req.active_floor, z) -
           active_off));
       const int32_t vis_min_x = floorDivTilePx(req.vp_clip_min_x + dpx);
       const int32_t vis_max_x = floorDivTilePx(req.vp_clip_max_x + dpx - 1);
@@ -316,7 +316,7 @@ void collectSeedsAndInspect(
     // Only materialize & inspect tiles inside the overhang-expanded clip rect.
     for (int16_t z = z_lo; z <= z_hi; ++z) {
       const int32_t dpx = static_cast<int32_t>(std::lround(
-          Rendering::FloorIterator::getFloorOffset(req.active_floor, z) -
+          Core::FloorIterator::getFloorOffset(req.active_floor, z) -
           active_off));
       const int32_t pad_min_x = floorDivTilePx(req.vp_clip_min_x + dpx);
       const int32_t pad_max_x =

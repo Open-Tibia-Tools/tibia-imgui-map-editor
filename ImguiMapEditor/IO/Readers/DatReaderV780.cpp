@@ -1,5 +1,5 @@
 #include "DatReaderV780.h"
-#include "../Flags/CanonicalFlags.h"
+#include "IO/Flags/CanonicalFlags.h"
 
 namespace MapEditor {
 namespace IO {

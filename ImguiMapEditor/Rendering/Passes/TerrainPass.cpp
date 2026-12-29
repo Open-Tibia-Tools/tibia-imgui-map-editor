@@ -14,7 +14,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -83,7 +83,7 @@ void TerrainPass::prepare(SDL_GPUCopyPass *copy_pass,
   context.state.chunk_cache.advanceFrame();
 
   const bool show_all_floors = context.view_settings->show_all_floors;
-  const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange floor_range = Core::FloorIterator::calculateRangeWithToggle(
       context.current_floor, show_all_floors,
       context.view_settings->floor_visibility_mode);
 
@@ -108,14 +108,14 @@ void TerrainPass::prepare(SDL_GPUCopyPass *copy_pass,
        map_z--) {
     const bool show_shade = context.view_settings->show_shade;
     if (white_pixel && shade_renderer_ &&
-        FloorIterator::shouldDrawShade(map_z, floor_range, show_shade)) {
+        Core::FloorIterator::shouldDrawShade(map_z, floor_range, show_shade)) {
       ensureSpriteSegmentOpen(context, segment_open);
       shade_renderer_->render(*context.sprite_batch, context.camera,
                               context.viewport_width, context.viewport_height,
                               *white_pixel);
     }
 
-    if (FloorIterator::shouldRenderFloor(map_z, floor_range)) {
+    if (Core::FloorIterator::shouldRenderFloor(map_z, floor_range)) {
       prepareMainFloor(copy_pass, context, map_z, segment_open);
     }
   }
@@ -138,7 +138,7 @@ TerrainPass::FloorPrepareState
 TerrainPass::buildFloorPrepareState(const RenderContext &context,
                                     int floor) const {
   const float floor_offset =
-      FloorIterator::getFloorOffset(context.current_floor, floor);
+      Core::FloorIterator::getFloorOffset(context.current_floor, floor);
   const int floor_diff_val = std::abs(static_cast<int>(
       std::lround(floor_offset / Config::Rendering::TILE_SIZE)));
   const VisibleBounds floor_bounds =

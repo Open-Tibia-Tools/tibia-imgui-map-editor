@@ -29,7 +29,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
@@ -294,7 +294,7 @@ void RenderOrchestrator::renderEditorState(
     const float zoom = std::max(0.01f, ctx.map_panel->getZoom());
     const int16_t cam_floor = ctx.map_panel->getCurrentFloor();
     const float offset_tiles =
-        Rendering::FloorIterator::getFloorOffset(cam_floor, cam_floor) /
+        Core::FloorIterator::getFloorOffset(cam_floor, cam_floor) /
         Config::Rendering::TILE_SIZE;
     ctx.minimap->syncWithCamera(
         cam_pos.x + offset_tiles, cam_pos.y + offset_tiles, cam_floor,

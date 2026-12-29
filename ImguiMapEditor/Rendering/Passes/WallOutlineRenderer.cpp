@@ -5,7 +5,7 @@
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <SDL3/SDL_error.h>
@@ -208,7 +208,7 @@ void WallOutlineRenderer::prepare(SDL_GPUCopyPass *copy_pass,
     return;
   }
 
-  const float floor_offset = FloorIterator::getFloorOffset(
+  const float floor_offset = Core::FloorIterator::getFloorOffset(
       context.current_floor, context.current_floor);
   const auto &map = context.map;
   const int start_x = context.visible_bounds.start_x;

@@ -8,7 +8,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/TileHookUtils.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
@@ -389,11 +389,11 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(
   bool pending = false;
   constexpr float kTs = Config::Rendering::TILE_SIZE;
   const float viewFloorOffset =
-      Rendering::FloorIterator::getFloorOffset(ctx.viewFloor, ctx.viewFloor);
+      Core::FloorIterator::getFloorOffset(ctx.viewFloor, ctx.viewFloor);
 
   for (const auto &entry : ctx.renderEntries) {
     const float floorShift =
-        Rendering::FloorIterator::getFloorOffset(ctx.viewFloor,
+        Core::FloorIterator::getFloorOffset(ctx.viewFloor,
                                                  entry.worldPos.z) -
         viewFloorOffset;
     const glm::vec2 tileBasePx(

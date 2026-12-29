@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/CarpetBrush.h"

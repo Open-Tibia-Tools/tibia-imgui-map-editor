@@ -1,5 +1,5 @@
 #pragma once
-#include "../BinaryReader.h"
+#include "IO/BinaryReader.h"
 #include "IO/Loader/SourceFragments.h"
 #include <filesystem>
 #include <memory>

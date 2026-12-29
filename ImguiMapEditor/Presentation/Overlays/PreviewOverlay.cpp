@@ -3,7 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/GridSpanEdgeUtils.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/Preview/ActiveStrokeDiffTracker.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
@@ -23,10 +23,10 @@ namespace {
                                         const Domain::Position &worldPos,
                                         int viewFloor, int startZ) noexcept {
   const float tileOffset =
-      Rendering::FloorIterator::getFloorOffset(viewFloor, worldPos.z);
+      Core::FloorIterator::getFloorOffset(viewFloor, worldPos.z);
   for (int lz = worldPos.z + 1; lz <= startZ; ++lz) {
     const float lowerOffset =
-        Rendering::FloorIterator::getFloorOffset(viewFloor, lz);
+        Core::FloorIterator::getFloorOffset(viewFloor, lz);
     const int32_t shift = static_cast<int32_t>(
         std::lround((lowerOffset - tileOffset) / Config::Rendering::TILE_SIZE));
     const Domain::Tile *below = map.getTile(
@@ -112,8 +112,8 @@ void PreviewOverlay::rebuildEraseMaskSpans(
   frame_cache_.eraseSpanScratch.clear();
   frame_cache_.eraseTileCount = 0;
 
-  const Rendering::FloorRange floorRange =
-      Rendering::FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange floorRange =
+      Core::FloorIterator::calculateRangeWithToggle(
           viewFloor, show_all_floors_, floor_visibility_mode_);
   for (const auto &tile : tiles) {
     if (!tile.is_erase_preview) continue;

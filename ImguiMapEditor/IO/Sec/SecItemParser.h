@@ -1,5 +1,5 @@
 #pragma once
-#include "../ScriptReader.h"
+#include "IO/ScriptReader.h"
 #include "Domain/Item.h"
 #include <memory>
 #include <vector>

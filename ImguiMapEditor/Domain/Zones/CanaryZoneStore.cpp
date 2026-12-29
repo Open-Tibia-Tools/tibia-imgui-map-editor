@@ -1,6 +1,6 @@
 #include "CanaryZoneStore.h"
-#include "../ChunkedMap.h"
-#include "../Tile.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Tile.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <format>

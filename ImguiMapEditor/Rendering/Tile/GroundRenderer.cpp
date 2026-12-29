@@ -1,9 +1,9 @@
 #include "GroundRenderer.h"
-#include "../../Core/Config.h"
+#include "Core/Config.h"
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientConstants.h"
 #include "Services/SecondaryClientData.h"
-#include "../ColorFilter.h"
+#include "Rendering/ColorFilter.h"
 #include "ItemRenderer.h"
 namespace MapEditor {
 namespace Rendering {

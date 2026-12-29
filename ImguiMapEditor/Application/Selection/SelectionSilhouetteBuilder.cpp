@@ -14,7 +14,7 @@
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
@@ -219,11 +219,11 @@ void collectViewportSelectedTiles(
   out_padded_tiles.clear();
   out_visible_count = 0;
   out_exceeded_cap = false;
-  const float active_off = Rendering::FloorIterator::getFloorOffset(front_z, front_z);
+  const float active_off = Core::FloorIterator::getFloorOffset(front_z, front_z);
 
   for (int16_t z = min_vis_z; z <= back_z; ++z) {
     const float delta_px =
-        Rendering::FloorIterator::getFloorOffset(front_z, z) - active_off;
+        Core::FloorIterator::getFloorOffset(front_z, z) - active_off;
     const int32_t shift = static_cast<int32_t>(std::lround(delta_px / kTileSize));
     const int32_t vp_fx0 = vp_tiles.min_x + shift;
     const int32_t vp_fx1 = vp_tiles.max_x + shift;
@@ -325,7 +325,7 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
     SelectionSilhouetteCache &sc, SelectionSilhouetteResult &out,
     BuildPlan &plan) {
   const auto *vs = req.view_settings;
-  const auto vis_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis_range = Core::FloorIterator::calculateRangeWithToggle(
       req.active_floor, vs ? vs->show_all_floors : true,
       vs ? vs->floor_visibility_mode : Core::FloorVisibilityMode::ClientVisible);
   plan.front_z = static_cast<int16_t>(vis_range.end_z);
@@ -352,11 +352,11 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
   }
 
   const float active_off =
-      Rendering::FloorIterator::getFloorOffset(plan.front_z, plan.front_z);
+      Core::FloorIterator::getFloorOffset(plan.front_z, plan.front_z);
   const float d0 =
-      Rendering::FloorIterator::getFloorOffset(plan.front_z, plan.min_vis_z) - active_off;
+      Core::FloorIterator::getFloorOffset(plan.front_z, plan.min_vis_z) - active_off;
   const float d1 =
-      Rendering::FloorIterator::getFloorOffset(plan.front_z, plan.back_z) - active_off;
+      Core::FloorIterator::getFloorOffset(plan.front_z, plan.back_z) - active_off;
   plan.delta_lo = std::min(d0, d1);
   plan.delta_hi = std::max(d0, d1);
 

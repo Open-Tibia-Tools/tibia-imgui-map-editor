@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BrushId.h"
+#include "Core/BrushId.h"
 #include "Core/KeyCodes.h"
 #include "Domain/Outfit.h"
 #include <cstdint>

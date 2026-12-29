@@ -120,7 +120,12 @@ def iter_source_files() -> list[Path]:
         if not path.is_file() or path.suffix not in CPP_EXTS:
             continue
         rel_parts = path.relative_to(SRC).parts
-        if "ext" in rel_parts or "out" in rel_parts or "vcpkg_installed" in rel_parts:
+        if (
+            "ext" in rel_parts
+            or "imgui" in rel_parts
+            or "out" in rel_parts
+            or "vcpkg_installed" in rel_parts
+        ):
             continue
         files.append(path)
     return files
@@ -285,12 +290,18 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                 if rel not in cmake_text:
                     missing_cmake.append(rel)
 
-        for line in strip_comments(raw):
+        for line_no, line in enumerate(strip_comments(raw), start=1):
             m = INCLUDE_RE.match(line)
             if not m:
                 continue
             inc = m.group(1).replace("\\", "/")
-            if inc.startswith("."):
+            inc_parts = inc.split("/")
+            has_parent_rel = ".." in inc_parts
+            if has_parent_rel:
+                forbidden_includes.append(
+                    f"{rel}:{line_no} -> {inc} (forbidden relative parent include)"
+                )
+            if inc.startswith(".") or has_parent_rel:
                 try:
                     resolved = (path.parent / inc).resolve().relative_to(SRC.resolve()).as_posix()
                 except ValueError:

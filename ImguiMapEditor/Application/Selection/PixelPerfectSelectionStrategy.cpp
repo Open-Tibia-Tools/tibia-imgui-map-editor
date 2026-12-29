@@ -7,7 +7,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/SelectionSettings.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -76,13 +76,13 @@ HoverTargetInfo PixelPerfectSelectionStrategy::pickInternal(
 
   const int search_range = computeSearchRange(resolved_ctx);
   const float base_floor_offset_px =
-      Rendering::FloorIterator::getFloorOffset(active_floor, active_floor);
+      Core::FloorIterator::getFloorOffset(active_floor, active_floor);
   const PixelPerfectHitTester tester(client_data_, resolved_ctx.sprite_manager,
                                      &fallback_mask_cache_, resolved_ctx);
 
   for (int16_t z = front_z; z <= back_z; ++z) {
     const float target_floor_offset_px =
-        Rendering::FloorIterator::getFloorOffset(active_floor, z);
+        Core::FloorIterator::getFloorOffset(active_floor, z);
     const float delta_px = target_floor_offset_px - base_floor_offset_px;
 
     const float floor_world_x =

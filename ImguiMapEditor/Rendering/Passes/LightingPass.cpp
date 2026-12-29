@@ -4,7 +4,7 @@
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Light/LightManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/LightingPolicy.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -41,7 +41,7 @@ void LightingPass::prepare(SDL_GPUCopyPass *copy_pass,
   const bool show_all_floors = context.view_settings->show_all_floors;
   const Core::FloorVisibilityMode vis_mode =
       context.view_settings->floor_visibility_mode;
-  const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange floor_range = Core::FloorIterator::calculateRangeWithToggle(
       context.current_floor, show_all_floors, vis_mode);
 
   const int8_t show_all_flag = show_all_floors ? 1 : 0;

@@ -15,7 +15,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -150,7 +150,7 @@ bool computeTargetBounds(const UnifiedSilhouetteInput &in,
   for (const Domain::Position &pos : in.seed_tiles) {
     if (pos.z < in.front_z || pos.z > vis_bottom_z) continue;
     const float delta_px =
-        Rendering::FloorIterator::getFloorOffset(in.active_floor, pos.z) - active_off;
+        Core::FloorIterator::getFloorOffset(in.active_floor, pos.z) - active_off;
     const float sx = static_cast<float>(pos.x - base_pos.x) * kTileSize - delta_px;
     const float sy = static_cast<float>(pos.y - base_pos.y) * kTileSize - delta_px;
     if (in.has_viewport_clip_px &&
@@ -200,7 +200,7 @@ bool computeTargetBounds(const UnifiedSilhouetteInput &in,
   for (const Domain::Position &pos : in.synthetic_solid_tiles) {
     if (pos.z < in.front_z || pos.z > vis_bottom_z) continue;
     const float delta_px =
-        Rendering::FloorIterator::getFloorOffset(in.active_floor, pos.z) - active_off;
+        Core::FloorIterator::getFloorOffset(in.active_floor, pos.z) - active_off;
     const int l = static_cast<int>(std::lround(
         static_cast<float>(pos.x - base_pos.x) * kTileSize - delta_px));
     const int t = static_cast<int>(std::lround(
@@ -533,7 +533,7 @@ void rasterizeFloorRange(FloorRasterizer &rz, int16_t from_z, int16_t to_z,
   const auto &layout = rz.layout;
   for (int16_t z = from_z; z >= to_z; --z) {
     const float delta_px =
-        Rendering::FloorIterator::getFloorOffset(in.active_floor, z) - active_off;
+        Core::FloorIterator::getFloorOffset(in.active_floor, z) - active_off;
     if (stage != RasterStage::NonTargetsOnly) {
       for (const Domain::Position &pos : in.synthetic_solid_tiles) {
         if (pos.z != z) continue;
@@ -617,7 +617,7 @@ void rasterizeFloors(FloorRasterizer &rz, int16_t vis_bottom_z,
   // [close_z..front_z].
   const int16_t close_z = std::clamp(rz.max_target_z, in.front_z, vis_bottom_z);
   const float target_delta_px =
-      Rendering::FloorIterator::getFloorOffset(in.active_floor, close_z) -
+      Core::FloorIterator::getFloorOffset(in.active_floor, close_z) -
       active_off;
   closeTargetMask(CloseTargetMaskParams{
       .mask = &rz.mask,
@@ -670,7 +670,7 @@ bool UnifiedSilhouetteMask::build(const UnifiedSilhouetteInput &in,
 
   const Domain::Position base_pos{in.base_origin.x, in.base_origin.y, in.active_floor};
   const float active_off =
-      Rendering::FloorIterator::getFloorOffset(in.active_floor, in.active_floor);
+      Core::FloorIterator::getFloorOffset(in.active_floor, in.active_floor);
   PixelBounds bounds;
   if (!computeTargetBounds(in, base_pos, vis_bottom_z, active_off, dims,
                            collector, bounds)) {

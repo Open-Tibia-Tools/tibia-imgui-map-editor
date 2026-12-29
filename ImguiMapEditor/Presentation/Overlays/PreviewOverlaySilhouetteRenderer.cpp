@@ -4,7 +4,7 @@
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/Preview/ActiveStrokeDiffTracker.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include <algorithm>
@@ -86,7 +86,7 @@ void populateEraseFootprintRects(
   constexpr uint16_t kDim =
       static_cast<uint16_t>(Config::Rendering::TILE_DIMENSION);
   const float view_floor_offset =
-      Rendering::FloorIterator::getFloorOffset(view_floor, view_floor);
+      Core::FloorIterator::getFloorOffset(view_floor, view_floor);
 
   for (const auto &tile : tiles) {
     if (!isLiveEraseAftermathTile(tile)) {
@@ -98,7 +98,7 @@ void populateEraseFootprintRects(
       continue;
     }
     const float floor_shift =
-        Rendering::FloorIterator::getFloorOffset(view_floor, world_z) -
+        Core::FloorIterator::getFloorOffset(view_floor, world_z) -
         view_floor_offset;
     out.push_back(Rendering::SpritePartRect{
         .spriteId = 0u,

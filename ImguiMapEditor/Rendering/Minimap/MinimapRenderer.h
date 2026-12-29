@@ -5,7 +5,7 @@
 #include "Rendering/Core/GpuHandles.h"
 #include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/GpuTexture.h"
-#include "Rendering/Minimap/MinimapColorTable.h"
+#include "Domain/MinimapColorTable.h"
 #include "Rendering/Minimap/MinimapOverviewCache.h"
 #include "Rendering/Minimap/MinimapPageCache.h"
 #include <SDL3/SDL_gpu.h>

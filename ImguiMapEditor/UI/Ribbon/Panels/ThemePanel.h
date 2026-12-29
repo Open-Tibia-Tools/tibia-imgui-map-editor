@@ -1,5 +1,5 @@
 #pragma once
-#include "../Interfaces/IRibbonPanel.h"
+#include "UI/Ribbon/Interfaces/IRibbonPanel.h"
 #include "UI/Core/Theme.h"
 
 namespace MapEditor {

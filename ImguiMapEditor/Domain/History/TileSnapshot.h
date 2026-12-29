@@ -1,6 +1,6 @@
 #pragma once
-#include "../Position.h"
-#include "../Tile.h"
+#include "Domain/Position.h"
+#include "Domain/Tile.h"
 #include <cstdint>
 #include <memory>
 #include <span>

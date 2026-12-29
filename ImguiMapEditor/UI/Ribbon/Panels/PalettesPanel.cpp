@@ -5,8 +5,8 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
-#include "../../../Domain/Palette/Palette.h"
-#include "../../../Services/AppSettings.h"
+#include "Domain/Palette/Palette.h"
+#include "Services/AppSettings.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"

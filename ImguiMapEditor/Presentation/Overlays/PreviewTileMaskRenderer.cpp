@@ -4,7 +4,7 @@
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Presentation/Overlays/PreviewOverlayTypes.h"
 #include "Rendering/Overlays/TileMaskOverlayRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/Preview/ActiveStrokeDiffTracker.h"
 #include <algorithm>
 #include <cmath>
@@ -138,7 +138,7 @@ bool PreviewTileMaskRenderer::renderFootprintMask(
   const PreviewCameraAdapter camera(ctx.viewFloor, ctx.cameraPos,
                                     ctx.viewportPos, ctx.viewportSize,
                                     ctx.zoom);
-  const auto floor_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto floor_range = Core::FloorIterator::calculateRangeWithToggle(
       ctx.viewFloor, ctx.showAllFloors, ctx.floorVisibilityMode);
   TileMaskOverlaySubmitInput in{
       .draw_list = ctx.drawList,
@@ -178,7 +178,7 @@ bool PreviewTileMaskRenderer::renderActiveStrokeTileMask(
   const PreviewCameraAdapter camera(ctx.viewFloor, ctx.cameraPos,
                                     ctx.viewportPos, ctx.viewportSize,
                                     ctx.zoom);
-  const auto floor_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto floor_range = Core::FloorIterator::calculateRangeWithToggle(
       ctx.viewFloor, ctx.showAllFloors, ctx.floorVisibilityMode);
   const bool destructive =
       ctx.strokeTracker->isEraseStroke() ||

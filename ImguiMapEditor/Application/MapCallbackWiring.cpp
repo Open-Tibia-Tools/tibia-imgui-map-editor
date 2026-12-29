@@ -22,7 +22,7 @@
 #include "Presentation/MainWindow.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Frame/RenderingManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
@@ -290,7 +290,7 @@ void wireMinimapCallbacks(const MapCallbackWiring::Context &ctx) {
         if (!map_panel) {
           return;
         }
-        const float off = Rendering::FloorIterator::getFloorOffset(z, z) /
+        const float off = Core::FloorIterator::getFloorOffset(z, z) /
                           Config::Rendering::TILE_SIZE;
         map_panel->setCurrentFloor(z);
         map_panel->setCameraPosition(static_cast<float>(x) + 0.5f - off,

@@ -3,11 +3,11 @@
 #include "MapMetadataDeltas.h"
 #include "TileSnapshot.h"
 #include "TileSnapshotCodec.h"
-#include "../ChunkedMap.h"
-#include "../Position.h"
-#include "../Selection/ISelectionSnapshotProvider.h"
-#include "../Selection/SelectionSnapshot.h"
-#include "../Zones/IZoneDelta.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Position.h"
+#include "Domain/Selection/ISelectionSnapshotProvider.h"
+#include "Domain/Selection/SelectionSnapshot.h"
+#include "Domain/Zones/IZoneDelta.h"
 #include <cstdint>
 #include <memory>
 #include <optional>

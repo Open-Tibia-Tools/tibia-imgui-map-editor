@@ -5,10 +5,10 @@
 #include "HistoryConfig.h"
 #include "HistoryEntry.h"
 #include "TileSnapshot.h"
-#include "../ChunkedMap.h"
-#include "../Position.h"
-#include "../Selection/ISelectionSnapshotProvider.h"
-#include "../Selection/SelectionSnapshot.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Position.h"
+#include "Domain/Selection/ISelectionSnapshotProvider.h"
+#include "Domain/Selection/SelectionSnapshot.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>

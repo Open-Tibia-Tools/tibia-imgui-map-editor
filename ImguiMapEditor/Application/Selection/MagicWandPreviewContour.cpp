@@ -5,7 +5,7 @@
 #include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cmath>
@@ -44,7 +44,7 @@ void MagicWandPreviewContour::build(
   const Core::FloorVisibilityMode vis_mode =
       pick_ctx.view_settings ? pick_ctx.view_settings->floor_visibility_mode
                              : Core::FloorVisibilityMode::ClientVisible;
-  const auto vis_range = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis_range = Core::FloorIterator::calculateRangeWithToggle(
       active_floor, show_all_floors, vis_mode);
   const int16_t front_z = static_cast<int16_t>(vis_range.end_z);
   const int16_t back_z = static_cast<int16_t>(vis_range.start_z);
