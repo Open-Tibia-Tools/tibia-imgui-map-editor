@@ -411,11 +411,13 @@ void testSpawnBrushDragCountAndXml() {
   wt->setCreature(std::make_unique<Domain::Creature>("Rat", 60, 2, false));
   const auto outMonPath = writeTempFile(tmp.path, "out_mon.xml", "");
   const auto outNpcPath = writeTempFile(tmp.path, "out_npc.xml", "");
-  require(IO::SpawnXmlWriter::write(outMonPath, writeMap,
-                                    IO::SpawnKindFilter::MonstersOnly),
+  require(IO::SpawnXmlWriter::write(
+              outMonPath, writeMap,
+              IO::SpawnWriteOptions{.filter = IO::SpawnKindFilter::MonstersOnly}).success,
           "SpawnXmlWriter monsters failed");
-  require(IO::SpawnXmlWriter::write(outNpcPath, writeMap,
-                                    IO::SpawnKindFilter::NpcsOnly),
+  require(IO::SpawnXmlWriter::write(
+              outNpcPath, writeMap,
+              IO::SpawnWriteOptions{.filter = IO::SpawnKindFilter::NpcsOnly}).success,
           "SpawnXmlWriter npcs failed");
   Domain::ChunkedMap roundTrip;
   roundTrip.getOrCreateTile(truePos);

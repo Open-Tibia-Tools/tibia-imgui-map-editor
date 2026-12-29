@@ -29,6 +29,13 @@ struct NodeFileWriteHandle::GzipState {
     z_stream zs{};
     std::array<uint8_t, kGzipOutChunkBytes> out_buf{};
     bool initialized = false;
+
+    ~GzipState() {
+        if (initialized) {
+            deflateEnd(&zs);
+            initialized = false;
+        }
+    }
 };
 
 NodeFileWriteHandle::NodeFileWriteHandle(
@@ -36,22 +43,24 @@ NodeFileWriteHandle::NodeFileWriteHandle(
     const std::string& identifier,
     bool gzip_compress
 ) {
+    std::FILE* raw_file = nullptr;
 #ifdef _WIN32
-    const errno_t open_err = _wfopen_s(&file_, path.c_str(), L"wb");
-    if (open_err != 0 || !file_) {
+    const errno_t open_err = _wfopen_s(&raw_file, path.c_str(), L"wb");
+    if (open_err != 0 || !raw_file) {
         setError("Failed to open '" + fromUtf8Path(path) + "' for writing: " +
                  formatErrno(open_err));
         return;
     }
 #else
-    file_ = std::fopen(path.c_str(), "wb");
-    if (!file_) {
+    raw_file = std::fopen(path.c_str(), "wb");
+    if (!raw_file) {
         const int err = errno;
         setError("Failed to open '" + fromUtf8Path(path) + "' for writing: " +
                  formatErrno(err));
         return;
     }
 #endif
+    file_.reset(raw_file);
 
     buffer_.reserve(BUFFER_SIZE);
 
@@ -62,34 +71,30 @@ NodeFileWriteHandle::NodeFileWriteHandle(
             16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
         if (init_ret != Z_OK) {
             setError("zlib deflateInit2 failed (code " + std::to_string(init_ret) + ")");
-            std::fclose(file_);
-            file_ = nullptr;
+            file_.reset();
             return;
         }
         gzip_state_->initialized = true;
     }
 
     // Write 4-byte identifier (not escaped)
-    char id[4] = {0};
-    const size_t copy_len = std::min<size_t>(identifier.size(), 4);
+    std::array<char, 4> id{};
+    const size_t copy_len = std::min<size_t>(identifier.size(), id.size());
     if (copy_len > 0) {
-        std::memcpy(id, identifier.data(), copy_len);
+        std::memcpy(id.data(), identifier.data(), copy_len);
     }
 
     if (gzip_state_) {
-        if (!deflateBytes(reinterpret_cast<const uint8_t*>(id), 4, Z_NO_FLUSH)) {
-            deflateEnd(&gzip_state_->zs);
-            gzip_state_->initialized = false;
-            std::fclose(file_);
-            file_ = nullptr;
+        if (!deflateBytes(reinterpret_cast<const uint8_t*>(id.data()), id.size(), Z_NO_FLUSH)) {
+            gzip_state_.reset();
+            file_.reset();
             return;
         }
-    } else if (std::fwrite(id, 1, 4, file_) != 4) {
+    } else if (std::fwrite(id.data(), 1, id.size(), file_.get()) != id.size()) {
         const int err = errno;
         setError("Failed to write header to '" + fromUtf8Path(path) + "': " +
                  formatErrno(err));
-        std::fclose(file_);
-        file_ = nullptr;
+        file_.reset();
         return;
     }
 }
@@ -97,13 +102,13 @@ NodeFileWriteHandle::NodeFileWriteHandle(
 NodeFileWriteHandle::NodeFileWriteHandle(const std::string& identifier)
     : buffered_(true) {
     buffer_.reserve(BUFFER_SIZE);
-    char id[4] = {0};
-    const size_t copy_len = std::min<size_t>(identifier.size(), 4);
+    std::array<char, 4> id{};
+    const size_t copy_len = std::min<size_t>(identifier.size(), id.size());
     if (copy_len > 0) {
-        std::memcpy(id, identifier.data(), copy_len);
+        std::memcpy(id.data(), identifier.data(), copy_len);
     }
-    buffer_.insert(buffer_.end(), reinterpret_cast<const uint8_t*>(id),
-                   reinterpret_cast<const uint8_t*>(id) + 4);
+    const auto* id_bytes = reinterpret_cast<const uint8_t*>(id.data());
+    buffer_.insert(buffer_.end(), id_bytes, id_bytes + id.size());
 }
 
 NodeFileWriteHandle::~NodeFileWriteHandle() {
@@ -143,20 +148,10 @@ bool NodeFileWriteHandle::writeU32(uint32_t value) {
     return std::ranges::all_of(bytes, [this](uint8_t b) { return writeEscaped(b); });
 }
 
-bool NodeFileWriteHandle::writeU64(uint64_t value) {
-    auto bytes = std::bit_cast<std::array<uint8_t, 8>>(value);
-    return std::ranges::all_of(bytes, [this](uint8_t b) { return writeEscaped(b); });
-}
-
 bool NodeFileWriteHandle::writeString(const std::string& str) {
     if (str.size() > 0xFFFF) return false;
     
     if (!writeU16(static_cast<uint16_t>(str.size()))) return false;
-    return writeRAW(reinterpret_cast<const uint8_t*>(str.data()), str.size());
-}
-
-bool NodeFileWriteHandle::writeLongString(const std::string& str) {
-    if (!writeU32(static_cast<uint32_t>(str.size()))) return false;
     return writeRAW(reinterpret_cast<const uint8_t*>(str.data()), str.size());
 }
 
@@ -234,7 +229,7 @@ bool NodeFileWriteHandle::deflateBytes(const uint8_t* data, size_t size, int flu
             const size_t produced = out_buf.size() - zs.avail_out;
             if (produced > 0) {
                 errno = 0;
-                if (std::fwrite(out_buf.data(), 1, produced, file_) != produced) {
+                if (std::fwrite(out_buf.data(), 1, produced, file_.get()) != produced) {
                     const int err = errno;
                     setError("Failed writing compressed GZIP data: " + formatErrno(err));
                     return false;
@@ -278,7 +273,7 @@ bool NodeFileWriteHandle::flush() {
         }
     } else {
         errno = 0;
-        const size_t written = std::fwrite(buffer_.data(), 1, buffer_.size(), file_);
+        const size_t written = std::fwrite(buffer_.data(), 1, buffer_.size(), file_.get());
         if (written != buffer_.size()) {
             const int err = errno;
             setError("Failed writing node file data: " + formatErrno(err));
@@ -299,10 +294,7 @@ void NodeFileWriteHandle::close() {
     }
 
     if (!file_) {
-        if (gzip_state_ && gzip_state_->initialized) {
-            deflateEnd(&gzip_state_->zs);
-            gzip_state_->initialized = false;
-        }
+        gzip_state_.reset();
         return;
     }
 
@@ -325,7 +317,7 @@ void NodeFileWriteHandle::close() {
 
     if (ok) {
         errno = 0;
-        if (std::fflush(file_) != 0) {
+        if (std::fflush(file_.get()) != 0) {
             const int err = errno;
             setError("Failed flushing output file: " + formatErrno(err));
             ok = false;
@@ -333,8 +325,7 @@ void NodeFileWriteHandle::close() {
     }
 
     errno = 0;
-    const int close_ret = std::fclose(file_);
-    file_ = nullptr;
+    const int close_ret = std::fclose(file_.release());
     if (close_ret != 0) {
         const int err = errno;
         setError("Failed closing output file: " + formatErrno(err));
@@ -347,13 +338,6 @@ void NodeFileWriteHandle::close() {
         error_ = true;
         closed_successfully_ = false;
     }
-}
-
-std::vector<uint8_t> NodeFileWriteHandle::takeBuffer() {
-    if (buffered_ && !error_) {
-        closed_successfully_ = true;
-    }
-    return std::move(buffer_);
 }
 
 } // namespace MapEditor::IO

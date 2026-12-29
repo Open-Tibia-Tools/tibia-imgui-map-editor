@@ -1,6 +1,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/Creature.h"
+#include "Domain/FormatRules.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
@@ -10,6 +11,7 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/Compression/GzipCodec.h"
 #include "IO/HouseXmlReader.h"
+#include "IO/HouseXmlWriter.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
@@ -227,11 +229,24 @@ void testOtbm5UncompressedAndGzip(const fs::path& rootDir, const ItemDefinitionS
     const auto wRes = OtbmWriter::write(directMap, *gzMap, OtbmVersion::V5, &store);
     require(wRes.success, "OtbmWriter V5 GZIP failed: " + wRes.error);
     require(ZonesXmlWriter::write(directDir / "world-zones.xml", *gzMap), "ZonesXmlWriter failed");
-    require(SpawnXmlWriter::write(directDir / "world-monster.xml", *gzMap, SpawnKindFilter::MonstersOnly),
+    const auto gzRules = resolveFormatRules(
+        gzMap->getFormatProfile(), nullptr,
+        gzMap->getVersion().items_major_version,
+        gzMap->getVersion().items_minor_version);
+    require(SpawnXmlWriter::write(
+                directDir / "world-monster.xml", *gzMap,
+                SpawnWriteOptions{.filter = SpawnKindFilter::MonstersOnly,
+                                  .rules = gzRules})
+                .success,
             "SpawnXmlWriter MonstersOnly failed");
-    require(SpawnXmlWriter::write(directDir / "world-npc.xml", *gzMap, SpawnKindFilter::NpcsOnly),
+    require(SpawnXmlWriter::write(
+                directDir / "world-npc.xml", *gzMap,
+                SpawnWriteOptions{.filter = SpawnKindFilter::NpcsOnly,
+                                  .rules = gzRules})
+                .success,
             "SpawnXmlWriter NpcsOnly failed");
-    require(OtbmWriter::writeHouses(directDir / "world-house.xml", *gzMap), "OtbmWriter::writeHouses failed");
+    require(HouseXmlWriter::write(directDir / "world-house.xml", *gzMap),
+            "HouseXmlWriter failed");
     verifyLoadedOtbm5(directMap, store, true);
 }
 

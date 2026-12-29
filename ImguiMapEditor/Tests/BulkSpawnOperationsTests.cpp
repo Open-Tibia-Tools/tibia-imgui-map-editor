@@ -421,11 +421,11 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
                 after_mon->effectiveRadius(true) == 5,
             "MonsterOnly shrink on npc_radius==0 mixed spawn must preserve NPC radius 5");
     TestHarness::ScopedTempDir tmp("ws4_mixed_split_xml");
-    std::string err;
     const auto mon_xml = tmp.path / "world-monster.xml";
     const auto npc_xml = tmp.path / "world-npc.xml";
-    require(IO::SpawnXmlWriter::write(mon_xml, mixed_map, IO::SpawnKindFilter::MonstersOnly, &err) &&
-                IO::SpawnXmlWriter::write(npc_xml, mixed_map, IO::SpawnKindFilter::NpcsOnly, &err),
+    const auto mix_rules = Domain::resolveFormatRules(mixed_map.getFormatProfile());
+    require(IO::SpawnXmlWriter::write(mon_xml, mixed_map, {IO::SpawnKindFilter::MonstersOnly, mix_rules}).success &&
+                IO::SpawnXmlWriter::write(npc_xml, mixed_map, {IO::SpawnKindFilter::NpcsOnly, mix_rules}).success,
             "mixed split SpawnXmlWriter must succeed");
     auto readAll = [](const std::filesystem::path &p) {
       std::ifstream ifs(p);

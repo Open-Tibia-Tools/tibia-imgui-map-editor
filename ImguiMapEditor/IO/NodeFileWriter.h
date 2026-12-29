@@ -53,9 +53,7 @@ public:
     bool writeU8(uint8_t value);
     bool writeU16(uint16_t value);
     bool writeU32(uint32_t value);
-    bool writeU64(uint64_t value);
     bool writeString(const std::string& str);
-    bool writeLongString(const std::string& str);
     bool writeRAW(const uint8_t* data, size_t size);
     bool writeRAW(const std::string& data);
     
@@ -64,10 +62,6 @@ public:
      */
     void close();
 
-    /**
-     * Extract the internal buffer in buffered (in-memory) mode.
-     */
-    std::vector<uint8_t> takeBuffer();
     const std::vector<uint8_t>& getBuffer() const { return buffer_; }
     
 private:
@@ -77,9 +71,16 @@ private:
     void setError(std::string message);
     bool flush();
 
+    struct FileCloser {
+        void operator()(std::FILE* f) const noexcept {
+            if (f) {
+                std::fclose(f);
+            }
+        }
+    };
     struct GzipState;
 
-    FILE* file_ = nullptr;
+    std::unique_ptr<std::FILE, FileCloser> file_;
     std::unique_ptr<GzipState> gzip_state_;
     bool buffered_ = false;
     bool error_ = false;

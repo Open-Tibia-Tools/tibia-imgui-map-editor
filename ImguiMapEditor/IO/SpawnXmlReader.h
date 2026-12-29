@@ -51,10 +51,6 @@ public:
                                bool npcSplitContext) noexcept;
 
   [[nodiscard]] static bool
-  hasCreatureVariant(const Domain::Creature &existing,
-                     const Domain::CreatureAlternative &candidate) noexcept;
-
-  [[nodiscard]] static bool
   appendUniqueCreatureAlternative(Domain::Creature &target,
                                   const Domain::CreatureAlternative &candidate);
 

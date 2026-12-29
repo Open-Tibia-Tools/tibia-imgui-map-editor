@@ -2,18 +2,13 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
-#include "IO/Compression/GzipCodec.h"
 #include "IO/Otbm/OtbmFastMetaParser.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
-#include "IO/SidecarPathUtils.h"
 #include <algorithm>
-#include <cstdio>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -30,94 +25,11 @@ struct AreaSlice {
   const uint8_t *end = nullptr;
 };
 
-struct FileCloser {
-  void operator()(std::FILE *f) const noexcept {
-    if (f) {
-      std::fclose(f);
-    }
-  }
-};
-using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
-
 OtbmReadResult failRead(OtbmReadResult &result, std::string error) {
   result.success = false;
   result.error = std::move(error);
   result.map.reset();
   return std::move(result);
-}
-
-bool readFileToVector(const std::filesystem::path &path,
-                      std::vector<uint8_t> &out, std::string &error) {
-  std::error_code ec;
-  const uintmax_t fsize = std::filesystem::file_size(path, ec);
-  if (ec) {
-    error = "Failed to stat file: " + ec.message();
-    return false;
-  }
-  if (fsize < 4u) {
-    error = "File too small to be a valid OTBM map";
-    return false;
-  }
-  if (fsize > static_cast<uintmax_t>(std::numeric_limits<size_t>::max()) ||
-      static_cast<size_t>(fsize) > out.max_size()) {
-    error = "OTBM file size exceeds addressable memory limit";
-    return false;
-  }
-
-  std::FILE *raw_file = nullptr;
-#ifdef _WIN32
-  if (_wfopen_s(&raw_file, path.c_str(), L"rb") != 0) {
-    raw_file = nullptr;
-  }
-#else
-  raw_file = std::fopen(path.c_str(), "rb");
-#endif
-  ScopedFile file(raw_file);
-  if (!file) {
-    error = "Failed to open file: " + fromUtf8Path(path);
-    return false;
-  }
-
-  out.resize(static_cast<size_t>(fsize));
-  const size_t got = std::fread(out.data(), 1, out.size(), file.get());
-  if (got != out.size()) {
-    error = "Failed to read complete OTBM file";
-    return false;
-  }
-  return true;
-}
-
-bool loadRawOtbmBytes(const std::filesystem::path &path, OtbmReadResult &result,
-                      const OtbmProgressCallback &progress,
-                      std::vector<uint8_t> &raw_bytes, std::string &error) {
-  if (GzipCodec::isGzipFile(path)) {
-    result.is_compressed = true;
-    result.version.is_compressed = true;
-    if (progress) {
-      progress(2, "Decompressing GZIP OTBM...");
-    }
-    if (!GzipCodec::decompressFile(path, raw_bytes, error)) {
-      return false;
-    }
-  } else if (!readFileToVector(path, raw_bytes, error)) {
-    return false;
-  }
-
-  if (raw_bytes.size() < 6u) {
-    error = "File too small to be a valid OTBM map";
-    return false;
-  }
-
-  const uint8_t *data = raw_bytes.data();
-  const bool is_wildcard =
-      (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0);
-  const bool is_otbm =
-      (data[0] == 'O' && data[1] == 'T' && data[2] == 'B' && data[3] == 'M');
-  if (!is_wildcard && !is_otbm) {
-    error = "Invalid OTBM file magic identifier";
-    return false;
-  }
-  return true;
 }
 
 uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
@@ -128,78 +40,6 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
     return cur[1];
   }
   return *cur;
-}
-
-bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
-                               std::vector<uint8_t> &scratch,
-                               Domain::ChunkedMap &map, OtbmReadResult &result,
-                               Domain::ChunkedMap::MapVersion &out_map_version,
-                               const OtbmProgressCallback &progress,
-                               std::string &error) {
-  if (cur >= end || *cur != kNodeStart) {
-    error = "Failed to read root node";
-    return false;
-  }
-  ++cur;
-
-  if (progress) {
-    progress(5, "Parsing header...");
-  }
-
-  FastPayload root = OtbmFastDetail::readNodePayload(cur, end, scratch);
-  uint8_t root_type = 0;
-  uint32_t raw_version = 0;
-  uint16_t width = 0, height = 0;
-  uint32_t otb_major = 0, otb_minor = 0;
-  if (!root.readU8(root_type) || !isOtbmRootNodeType(root_type) ||
-      !root.readU32(raw_version) || !root.readU16(width) ||
-      !root.readU16(height) || !root.readU32(otb_major) ||
-      !root.readU32(otb_minor)) {
-    error = "Failed to parse OTBM root header";
-    return false;
-  }
-
-  result.version.raw_version = raw_version;
-  result.version.otbm_version = raw_version;
-  if (raw_version > Domain::kOtbmVersionMax) {
-    OtbmFastDetail::appendOtbmWarning(
-        result.warnings, "Unsupported OTBM version " +
-                             std::to_string(raw_version) +
-                             ", attempting to load anyway");
-  }
-  result.version.width = width;
-  result.version.height = height;
-  result.version.client_version_major = otb_major;
-  result.version.client_version_minor = otb_minor;
-  result.version.client_version = otb_minor;
-  map.setSize(width, height);
-
-  out_map_version.otbm_version = raw_version;
-  out_map_version.items_major_version = otb_major;
-  out_map_version.items_minor_version = otb_minor;
-  out_map_version.client_version = 0u;
-  map.setVersion(out_map_version);
-
-  if (cur >= end || *cur != kNodeStart) {
-    error = "No map data node found";
-    return false;
-  }
-  ++cur;
-
-  FastPayload map_data = OtbmFastDetail::readNodePayload(cur, end, scratch);
-  uint8_t md_type = 0;
-  if (!map_data.readU8(md_type) ||
-      md_type != static_cast<uint8_t>(OtbmNode::MapData)) {
-    error = "Expected MapData node";
-    return false;
-  }
-
-  if (!OtbmFastDetail::parseMapDataAttributes(map_data, raw_version, map,
-                                              result)) {
-    error = result.error;
-    return false;
-  }
-  return true;
 }
 
 bool indexMapDataChildren(const uint8_t *&cur, const uint8_t *end,
@@ -510,36 +350,33 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
 
   std::vector<uint8_t> raw_bytes;
   std::string err;
-  if (!loadRawOtbmBytes(path, result, progress, raw_bytes, err)) {
+  bool is_compressed = false;
+  if (!OtbmFastDetail::loadRawOtbmBytes(path, raw_bytes, is_compressed, err,
+                                        progress)) {
     return failRead(result, std::move(err));
   }
+  result.is_compressed = is_compressed;
+  result.version.is_compressed = is_compressed;
 
   const uint8_t *cur = raw_bytes.data() + 4;
   const uint8_t *end = raw_bytes.data() + raw_bytes.size();
   std::vector<uint8_t> scratch;
   scratch.reserve(512);
 
-  Domain::ChunkedMap::MapVersion map_version;
-  if (!parseOtbmHeaderAndMapData(cur, end, scratch, map, result, map_version,
-                                 progress, err)) {
-    return failRead(result, std::move(err));
+  OtbmFastDetail::OtbmHeaderParseOut header_out{
+      result.version,  result.spawn_file,   result.monster_file,
+      result.npc_file, result.house_file,   result.zone_file,
+      result.warnings, result.error,
+  };
+  if (!OtbmFastDetail::parseOtbmHeaderAndMapData(
+          cur, end, scratch, header_out, &map, nullptr, progress)) {
+    return failRead(result, std::move(result.error));
   }
+  const Domain::ChunkedMap::MapVersion map_version = map.getVersion();
 
-  Domain::EffectiveFormatRules effective_rules =
-      options.rules.has_value()
-          ? *options.rules
-          : Domain::resolveFormatRules(
-                Domain::inferHeaderFormatProfile(buildHeaderFacts(result)),
-                nullptr, result.version.client_version_major,
-                result.version.client_version_minor);
-  // When caller did not specify rules and the header has no hard Canary wire
-  // markers (GZIP, attr 23, attr 24), allow 0x0040 trailing zone IDs so
-  // rules-free reads of V5 TFS-ZONES files remain lossless.
-  if (!options.rules.has_value() && !result.is_compressed &&
-      !result.version.has_ext_spawn_npc_file &&
-      !result.version.has_ext_zone_file) {
-    effective_rules.allow_tfs_zone_flag_0x0040 = true;
-  }
+  const Domain::EffectiveFormatRules effective_rules =
+      OtbmFastDetail::resolveInputFormatRules(buildHeaderFacts(result),
+                                              options.rules);
 
   if (progress) {
     progress(12, "Indexing tile areas...");

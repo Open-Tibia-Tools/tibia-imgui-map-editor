@@ -1,12 +1,9 @@
 #include "OtbmWriterInternal.h"
 #include "OtbmWriter.h"
 #include "OtbmItemAttrCodec.h"
-#include "../HouseXmlWriter.h"
-#include "../NodeFileWriter.h"
-#include "../SidecarPathUtils.h"
-#include "../SpawnXmlWriter.h"
-#include "../WaypointXmlWriter.h"
-#include "../Zones/ZoneCodecRegistry.h"
+#include "IO/NodeFileWriter.h"
+#include "IO/SidecarPathUtils.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Tile.h"
 #include <algorithm>
@@ -608,27 +605,6 @@ OtbmWriteResult OtbmWriter::write(
         progress(100, "Complete");
     }
     return result;
-}
-
-bool OtbmWriter::writeHouses(
-    const std::filesystem::path& path,
-    const Domain::ChunkedMap& map
-) {
-    return HouseXmlWriter::write(path, map);
-}
-
-bool OtbmWriter::writeSpawns(
-    const std::filesystem::path& path,
-    const Domain::ChunkedMap& map
-) {
-    return SpawnXmlWriter::write(path, map);
-}
-
-bool OtbmWriter::writeWaypoints(
-    const std::filesystem::path& path,
-    const Domain::ChunkedMap& map
-) {
-    return WaypointXmlWriter::write(path, map);
 }
 
 } // namespace MapEditor::IO

@@ -245,9 +245,19 @@ void testSpawnXmlWriterUnifiedGuard(const fs::path &root) {
 
   const fs::path uni = root / "uni-spawn.xml";
   const fs::path split = root / "split-monster.xml";
-  require(SpawnXmlWriter::write(uni, map, SpawnKindFilter::All),
+  const auto rules = resolveFormatRules(map.getFormatProfile(), nullptr,
+                                        map.getVersion().items_major_version,
+                                        map.getVersion().items_minor_version);
+  require(SpawnXmlWriter::write(uni, map,
+                                SpawnWriteOptions{.filter = SpawnKindFilter::All,
+                                                  .rules = rules})
+              .success,
           "Unified SpawnXmlWriter failed");
-  require(SpawnXmlWriter::write(split, map, SpawnKindFilter::MonstersOnly),
+  require(SpawnXmlWriter::write(
+              split, map,
+              SpawnWriteOptions{.filter = SpawnKindFilter::MonstersOnly,
+                                .rules = rules})
+              .success,
           "Split SpawnXmlWriter failed");
 
   const std::string uni_xml = readFileText(uni);

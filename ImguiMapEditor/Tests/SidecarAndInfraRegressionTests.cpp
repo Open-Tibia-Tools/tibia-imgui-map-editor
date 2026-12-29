@@ -111,8 +111,15 @@ void testMultiTabLoadSidecarCreatureStamping() {
   const fs::path otbmPath = tmp.path / "tab2.otbm";
   const auto wOtbm = IO::OtbmWriter::write(otbmPath, srcMap);
   require(wOtbm.success, "Failed writing synthetic tab2.otbm: " + wOtbm.error);
-  require(IO::SpawnXmlWriter::write(tmp.path / "tab2-spawn.xml", srcMap,
-                                    IO::SpawnKindFilter::All),
+  require(IO::SpawnXmlWriter::write(
+              tmp.path / "tab2-spawn.xml", srcMap,
+              IO::SpawnWriteOptions{
+                  .filter = IO::SpawnKindFilter::All,
+                  .rules = Domain::resolveFormatRules(
+                      srcMap.getFormatProfile(), nullptr,
+                      srcMap.getVersion().items_major_version,
+                      srcMap.getVersion().items_minor_version)})
+              .success,
           "Failed writing synthetic tab2-spawn.xml");
 
   Services::ClientVersionRegistry versionReg;

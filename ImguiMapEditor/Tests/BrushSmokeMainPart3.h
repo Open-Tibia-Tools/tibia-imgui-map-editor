@@ -422,7 +422,9 @@
             "house entry position was not preserved");
 
     const fs::path spawnsXml = tempDir / "spawns.xml";
-    require(MapEditor::IO::SpawnXmlWriter::write(spawnsXml, map),
+    require(MapEditor::IO::SpawnXmlWriter::write(
+                spawnsXml, map, MapEditor::IO::SpawnWriteOptions{})
+                .success,
             "spawns.xml write failed");
     MapEditor::Domain::ChunkedMap spawnRoundTrip;
     const auto spawnRead = MapEditor::IO::SpawnXmlReader::read(spawnsXml, spawnRoundTrip);

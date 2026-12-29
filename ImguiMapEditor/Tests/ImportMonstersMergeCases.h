@@ -12,6 +12,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/SpawnXmlReader.h"
+#include "IO/Spawns/SpawnXmlModelUtils.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Services/ClientDataService.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
@@ -398,11 +399,11 @@ inline void testSpawnXmlReaderAlternativeDeduplication(
     const Domain::CreatureAlternative dup_primary{"Bug", 50u, 60, 2};
     const Domain::CreatureAlternative alt_a{"Rat", 30u, 45, 1};
     const Domain::CreatureAlternative alt_weight{"Rat", 20u, 45, 1};
-    require(IO::SpawnXmlReader::hasCreatureVariant(target, dup_primary) &&
+    require(IO::SpawnDetail::hasCreatureVariant(target, dup_primary) &&
                 !IO::SpawnXmlReader::appendUniqueCreatureAlternative(
                     target, dup_primary),
             "Primary creature variant must be rejected as duplicate");
-    require(!IO::SpawnXmlReader::hasCreatureVariant(target, alt_a) &&
+    require(!IO::SpawnDetail::hasCreatureVariant(target, alt_a) &&
                 IO::SpawnXmlReader::appendUniqueCreatureAlternative(target,
                                                                     alt_a) &&
                 !IO::SpawnXmlReader::appendUniqueCreatureAlternative(target,

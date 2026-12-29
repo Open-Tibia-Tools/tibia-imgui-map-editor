@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -53,34 +54,9 @@ struct FastPayload {
   bool readU32(uint32_t &v) noexcept { return read(v); }
   bool readU64(uint64_t &v) noexcept { return read(v); }
 
-  bool readRaw(uint8_t *dst, size_t n) noexcept {
-    if (n > remaining()) {
-      pos = size;
-      return false;
-    }
-    if (n > 0) {
-      std::memcpy(dst, data + pos, n);
-    }
-    pos += n;
-    return true;
-  }
-
   bool readString(std::string &out) {
     uint16_t len = 0;
     if (!readU16(len))
-      return false;
-    if (len > remaining()) {
-      pos = size;
-      return false;
-    }
-    out.assign(reinterpret_cast<const char *>(data + pos), len);
-    pos += len;
-    return true;
-  }
-
-  bool readLongString(std::string &out) {
-    uint32_t len = 0;
-    if (!readU32(len))
       return false;
     if (len > remaining()) {
       pos = size;
@@ -190,6 +166,25 @@ FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
  * closing 0xFF). Assumes cur points to either 0xFE (child) or 0xFF (end).
  */
 bool skipRestOfNode(const uint8_t *&cur, const uint8_t *end);
+
+struct DecodedTileFlagCodec {
+  const IZoneCodec *codec = nullptr;
+  uint32_t mask = 0;
+  std::vector<uint16_t> zone_ids;
+  std::span<const uint8_t> raw_trailing;
+};
+
+/**
+ * Decode trailing bytes for every registered tile-flag zone codec allowed by
+ * `rules` whose handledTileFlagMask() intersects `flags`, in ascending LSB
+ * mask order. Advances `tp.pos` over all consumed trailing bytes.
+ */
+bool decodeTileFlagCodecTrailings(
+    uint32_t flags, FastPayload &tp, const Domain::Position &pos,
+    const ZoneCodecRegistry *zone_codecs,
+    const Domain::EffectiveFormatRules &rules, uint32_t &out_handled_mask,
+    std::vector<DecodedTileFlagCodec> &out_decoded,
+    std::vector<std::string> &warnings);
 
 /**
  * Parse a complete OTBM_TILE_AREA node slice [start, end) starting at its

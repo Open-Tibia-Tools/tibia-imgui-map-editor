@@ -1,13 +1,17 @@
 #include "OtbmFastMetaParser.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "IO/Compression/GzipCodec.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/SidecarPathUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <limits>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <unordered_set>
 
 namespace MapEditor::IO::OtbmFastDetail {
@@ -18,7 +22,235 @@ constexpr uint8_t kNodeEnd = 0xFF;
 constexpr uint8_t kMaxFloor =
     static_cast<uint8_t>(Domain::ChunkedMap::FLOOR_MAX);
 
+struct FileCloser {
+  void operator()(std::FILE *f) const noexcept {
+    if (f) {
+      std::fclose(f);
+    }
+  }
+};
+using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
+
+bool readFileToVector(const std::filesystem::path &path,
+                      std::vector<uint8_t> &out, std::string &error) {
+  std::error_code ec;
+  const uintmax_t fsize = std::filesystem::file_size(path, ec);
+  if (ec) {
+    error = "Failed to stat file: " + ec.message();
+    return false;
+  }
+  if (fsize < 4u) {
+    error = "File too small to be a valid OTBM map";
+    return false;
+  }
+  if (fsize > static_cast<uintmax_t>(std::numeric_limits<size_t>::max()) ||
+      static_cast<size_t>(fsize) > out.max_size()) {
+    error = "OTBM file size exceeds addressable memory limit";
+    return false;
+  }
+
+  std::FILE *raw_file = nullptr;
+#ifdef _WIN32
+  if (_wfopen_s(&raw_file, path.c_str(), L"rb") != 0) {
+    raw_file = nullptr;
+  }
+#else
+  raw_file = std::fopen(path.c_str(), "rb");
+#endif
+  ScopedFile file(raw_file);
+  if (!file) {
+    error = "Failed to open file: " + fromUtf8Path(path);
+    return false;
+  }
+
+  out.resize(static_cast<size_t>(fsize));
+  const size_t got = std::fread(out.data(), 1, out.size(), file.get());
+  if (got != out.size()) {
+    error = "Failed to read complete OTBM file";
+    return false;
+  }
+  return true;
+}
+
 } // namespace
+
+bool isValidOtbmMagicBytes(const uint8_t *data, size_t size) noexcept {
+  if (!data || size < 4u) {
+    return false;
+  }
+  const bool is_wildcard =
+      (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0);
+  const bool is_otbm =
+      (data[0] == 'O' && data[1] == 'T' && data[2] == 'B' && data[3] == 'M');
+  return is_wildcard || is_otbm;
+}
+
+bool loadRawOtbmBytes(const std::filesystem::path &path,
+                      std::vector<uint8_t> &raw_bytes, bool &out_is_compressed,
+                      std::string &error,
+                      const OtbmProgressCallback &progress) {
+  out_is_compressed = false;
+  if (GzipCodec::isGzipFile(path)) {
+    out_is_compressed = true;
+    if (progress) {
+      progress(2, "Decompressing GZIP OTBM...");
+    }
+    if (!GzipCodec::decompressFile(path, raw_bytes, error)) {
+      return false;
+    }
+  } else if (!readFileToVector(path, raw_bytes, error)) {
+    return false;
+  }
+
+  if (raw_bytes.size() < 6u) {
+    error = "File too small to be a valid OTBM map";
+    return false;
+  }
+
+  if (!isValidOtbmMagicBytes(raw_bytes.data(), raw_bytes.size())) {
+    error = "Invalid OTBM file magic identifier";
+    return false;
+  }
+  return true;
+}
+
+Domain::EffectiveFormatRules resolveInputFormatRules(
+    const Domain::OtbmHeaderFacts &facts,
+    const std::optional<Domain::EffectiveFormatRules> &explicit_rules) noexcept {
+  if (explicit_rules.has_value()) {
+    return *explicit_rules;
+  }
+  Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      Domain::inferHeaderFormatProfile(facts), nullptr, facts.items_major,
+      facts.items_minor);
+  // When caller did not specify rules and the header has no hard Canary wire
+  // markers (GZIP, attr 23, attr 24), allow 0x0040 trailing zone IDs so
+  // rules-free reads of V5 TFS-ZONES files remain lossless.
+  if (!facts.is_compressed && !facts.has_ext_spawn_npc_file &&
+      !facts.has_ext_zone_file) {
+    rules.allow_tfs_zone_flag_0x0040 = true;
+  }
+  return rules;
+}
+
+bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
+                               std::vector<uint8_t> &scratch,
+                               OtbmHeaderParseOut &out,
+                               Domain::ChunkedMap *map, bool *out_truncated,
+                               const OtbmProgressCallback &progress) {
+  if (out_truncated) {
+    *out_truncated = false;
+  }
+  if (cur >= end) {
+    out.error = "Failed to read root node";
+    if (out_truncated) {
+      *out_truncated = true;
+    }
+    return false;
+  }
+  if (*cur != kNodeStart) {
+    out.error = "Failed to read root node";
+    return false;
+  }
+  ++cur;
+
+  if (progress) {
+    progress(5, "Parsing header...");
+  }
+
+  FastPayload root = readNodePayload(cur, end, scratch);
+  const bool root_delimited = (cur < end);
+
+  uint8_t root_type = 0;
+  if (!root.readU8(root_type)) {
+    out.error = "Failed to read root node type byte";
+    if (out_truncated) {
+      *out_truncated = !root_delimited;
+    }
+    return false;
+  }
+  if (!isOtbmRootNodeType(root_type)) {
+    out.error = "Invalid root node type: " + std::to_string(root_type) +
+                " (expected 0 or 1)";
+    return false;
+  }
+
+  uint32_t raw_version = 0;
+  uint16_t width = 0, height = 0;
+  uint32_t otb_major = 0, otb_minor = 0;
+  if (!root.readU32(raw_version) || !root.readU16(width) ||
+      !root.readU16(height) || !root.readU32(otb_major) ||
+      !root.readU32(otb_minor)) {
+    out.error = "Failed to parse OTBM root header";
+    if (out_truncated) {
+      *out_truncated = !root_delimited;
+    }
+    return false;
+  }
+
+  if (!root_delimited) {
+    out.error = "Truncated OTBM root header";
+    if (out_truncated) {
+      *out_truncated = true;
+    }
+    return false;
+  }
+
+  out.version.raw_version = raw_version;
+  out.version.otbm_version = raw_version;
+  if (raw_version > Domain::kOtbmVersionMax) {
+    appendOtbmWarning(out.warnings, "Unsupported OTBM version " +
+                                        std::to_string(raw_version) +
+                                        ", attempting to load anyway");
+  }
+  out.version.width = width;
+  out.version.height = height;
+  out.version.client_version_major = otb_major;
+  out.version.client_version_minor = otb_minor;
+  out.version.client_version = otb_minor;
+
+  if (map) {
+    map->setSize(width, height);
+    Domain::ChunkedMap::MapVersion map_ver;
+    map_ver.otbm_version = raw_version;
+    map_ver.items_major_version = otb_major;
+    map_ver.items_minor_version = otb_minor;
+    map_ver.client_version = 0u;
+    map->setVersion(map_ver);
+  }
+
+  if (*cur != kNodeStart) {
+    out.error = "No map data node found";
+    return false;
+  }
+  ++cur;
+
+  FastPayload map_data = readNodePayload(cur, end, scratch);
+  const bool map_data_delimited = (cur < end);
+
+  uint8_t md_type = 0;
+  if (!map_data.readU8(md_type)) {
+    out.error = "Failed to read map data node type";
+    if (out_truncated) {
+      *out_truncated = !map_data_delimited;
+    }
+    return false;
+  }
+  if (md_type != static_cast<uint8_t>(OtbmNode::MapData)) {
+    out.error = "Expected MapData node, got: " + std::to_string(md_type);
+    return false;
+  }
+
+  if (!map_data_delimited) {
+    out.error = "Truncated map data header";
+    if (out_truncated) {
+      *out_truncated = true;
+    }
+    return false;
+  }
+
+  return parseMapDataAttributes(map_data, raw_version, out, map);
+}
 
 bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
                     Domain::ChunkedMap &map, OtbmReadResult &result,
@@ -117,7 +349,7 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
 }
 
 bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
-                            Domain::ChunkedMap &map, OtbmReadResult &result) {
+                            OtbmHeaderParseOut &out, Domain::ChunkedMap *map) {
   auto readSidecar = [&](const char *label, std::string &res_field,
                          std::string &ver_field, auto &&map_setter,
                          bool *out_accepted = nullptr) -> bool {
@@ -126,15 +358,17 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
     }
     std::string value;
     if (!map_data.readString(value)) {
-      result.error = std::string("Truncated ") + label + " attribute string";
+      out.error = std::string("Truncated ") + label + " attribute string";
       return false;
     }
     if (!isSafeSidecarPath(value)) {
-      appendOtbmWarning(result.warnings, std::string("Ignoring unsafe ") +
-                                             label + " path '" + value + "'");
+      appendOtbmWarning(out.warnings, std::string("Ignoring unsafe ") + label +
+                                          " path '" + value + "'");
       return true;
     }
-    map_setter(value);
+    if (map) {
+      map_setter(*map, value);
+    }
     res_field = value;
     ver_field = value;
     if (out_accepted) {
@@ -150,70 +384,78 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
     case OtbmAttribute::Description: {
       std::string desc;
       if (!map_data.readString(desc)) {
-        result.error = "Truncated OTBM_ATTR_DESCRIPTION string";
+        out.error = "Truncated OTBM_ATTR_DESCRIPTION string";
         return false;
       }
       // Drop empty "" description consistently across header and fast reader.
       if (!desc.empty()) {
-        map.addDescription(desc);
-        result.version.descriptions.push_back(desc);
-        result.version.description = std::move(desc);
+        if (map) {
+          map->addDescription(desc);
+        }
+        out.version.descriptions.push_back(desc);
+        out.version.description = std::move(desc);
       }
       break;
     }
     case OtbmAttribute::ExtFile: {
       std::string ext_file;
       if (!map_data.readString(ext_file)) {
-        result.error = "Truncated OTBM_ATTR_EXT_FILE string";
+        out.error = "Truncated OTBM_ATTR_EXT_FILE string";
         return false;
       }
-      appendOtbmWarning(result.warnings,
-                        "Ignoring legacy OTBM_ATTR_EXT_FILE '" + ext_file + "'");
+      appendOtbmWarning(out.warnings,
+                        "Ignoring legacy OTBM_ATTR_EXT_FILE '" + ext_file +
+                            "'");
       break;
     }
     case OtbmAttribute::ExtSpawnFile: {
-      if (!readSidecar("spawn file", result.spawn_file,
-                       result.version.spawn_file,
-                       [&](const std::string &v) { map.setSpawnFile(v); })) {
+      if (!readSidecar("spawn file", out.spawn_file, out.version.spawn_file,
+                       [](Domain::ChunkedMap &m, const std::string &v) {
+                         m.setSpawnFile(v);
+                       })) {
         return false;
       }
       break;
     }
     case OtbmAttribute::ExtHouseFile: {
-      if (!readSidecar("house file", result.house_file,
-                       result.version.house_file,
-                       [&](const std::string &v) { map.setHouseFile(v); })) {
+      if (!readSidecar("house file", out.house_file, out.version.house_file,
+                       [](Domain::ChunkedMap &m, const std::string &v) {
+                         m.setHouseFile(v);
+                       })) {
         return false;
       }
       break;
     }
     case OtbmAttribute::ExtSpawnNpcFile: {
       bool accepted = false;
-      if (!readSidecar("NPC spawn file", result.npc_file,
-                       result.version.npc_file,
-                       [&](const std::string &v) { map.setNpcFile(v); },
+      if (!readSidecar("NPC spawn file", out.npc_file, out.version.npc_file,
+                       [](Domain::ChunkedMap &m, const std::string &v) {
+                         m.setNpcFile(v);
+                       },
                        &accepted)) {
         return false;
       }
       if (accepted) {
-        result.version.has_ext_spawn_npc_file = true;
+        out.version.has_ext_spawn_npc_file = true;
       }
       break;
     }
     case OtbmAttribute::ExtZoneFile: {
       bool accepted = false;
-      if (!readSidecar("zone file", result.zone_file, result.version.zone_file,
-                       [&](const std::string &v) { map.setZoneFile(v); },
+      if (!readSidecar("zone file", out.zone_file, out.version.zone_file,
+                       [](Domain::ChunkedMap &m, const std::string &v) {
+                         m.setZoneFile(v);
+                       },
                        &accepted)) {
         return false;
       }
       if (accepted) {
-        result.version.has_ext_zone_file = true;
+        out.version.has_ext_zone_file = true;
       }
       break;
     }
     default:
-      appendOtbmWarning(result.warnings,
+      appendOtbmWarning(out.warnings,
                         "Unknown MapData attribute " + std::to_string(attr) +
                             "; stopping MapData attribute parsing");
       done_attrs = true;
@@ -223,14 +465,16 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
   const bool is_v5_plus =
       (version >= static_cast<uint32_t>(OtbmVersion::V5));
   const bool monster_named_spawn =
-      Utils::endsWithInsensitive(result.spawn_file, "-monster.xml") ||
-      Utils::endsWithInsensitive(result.spawn_file, "-monsters.xml");
-  if (result.monster_file.empty() && !result.spawn_file.empty() &&
-      (result.version.has_ext_spawn_npc_file ||
+      Utils::endsWithInsensitive(out.spawn_file, "-monster.xml") ||
+      Utils::endsWithInsensitive(out.spawn_file, "-monsters.xml");
+  if (out.monster_file.empty() && !out.spawn_file.empty() &&
+      (out.version.has_ext_spawn_npc_file ||
        (is_v5_plus && monster_named_spawn))) {
-    map.setMonsterFile(result.spawn_file);
-    result.monster_file = result.spawn_file;
-    result.version.monster_file = result.spawn_file;
+    if (map) {
+      map->setMonsterFile(out.spawn_file);
+    }
+    out.monster_file = out.spawn_file;
+    out.version.monster_file = out.spawn_file;
   }
   return true;
 }

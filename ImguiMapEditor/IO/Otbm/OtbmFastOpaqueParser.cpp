@@ -12,20 +12,6 @@ constexpr uint8_t kNodeStart = 0xFE;
 constexpr uint8_t kNodeEnd = 0xFF;
 constexpr uint8_t kNodeEscape = 0xFD;
 
-bool captureRawBytes(FastPayload &p, size_t byte_count,
-                     std::vector<uint8_t> &out) {
-  if (byte_count > p.remaining()) {
-    p.pos = p.size;
-    return false;
-  }
-  out.resize(byte_count);
-  if (byte_count > 0) {
-    std::memcpy(out.data(), p.data + p.pos, byte_count);
-    p.pos += byte_count;
-  }
-  return true;
-}
-
 } // namespace
 
 FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
@@ -190,47 +176,6 @@ size_t countItemsOnTile(const Domain::Tile &tile) noexcept {
     }
   }
   return count;
-}
-
-bool readKnownOpaqueItemAttr(FastPayload &p, uint8_t attr, Domain::Item &item) {
-  Domain::OpaqueTileAttribute oa;
-  oa.attributeId = attr;
-
-  switch (static_cast<OtbmAttribute>(attr)) {
-  case OtbmAttribute::WrittenDate:
-  case OtbmAttribute::SleeperGuid:
-  case OtbmAttribute::SleepStart:
-    if (!captureRawBytes(p, sizeof(uint32_t), oa.rawBytes)) {
-      return false;
-    }
-    item.addOpaqueAttribute(std::move(oa));
-    return true;
-
-  case OtbmAttribute::DecayingState:
-    if (!captureRawBytes(p, sizeof(uint8_t), oa.rawBytes)) {
-      return false;
-    }
-    item.addOpaqueAttribute(std::move(oa));
-    return true;
-
-  case OtbmAttribute::WrittenBy: {
-    const size_t start = p.pos;
-    uint16_t len = 0;
-    if (!p.readU16(len) || len > p.remaining()) {
-      p.pos = p.size;
-      return false;
-    }
-    const size_t total = sizeof(uint16_t) + static_cast<size_t>(len);
-    oa.rawBytes.resize(total);
-    std::memcpy(oa.rawBytes.data(), p.data + start, total);
-    p.pos = start + total;
-    item.addOpaqueAttribute(std::move(oa));
-    return true;
-  }
-
-  default:
-    return false;
-  }
 }
 
 bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
