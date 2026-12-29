@@ -66,9 +66,8 @@ void TileFlagOverlay::drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl,
 void TileFlagOverlay::render(ImDrawList *draw_list,
                              const Domain::ICoordinateTransformer &camera,
                              const Domain::ChunkedMap *map, int16_t floor,
-                             bool show_special_tiles, bool show_zone_borders,
-                             bool always_show_zones) {
-  if (!draw_list || !show_special_tiles || !map) {
+                             const TileFlagRenderOptions &opts) {
+  if (!draw_list || !opts.show_special_tiles || !map) {
     return;
   }
   const float zoom = camera.getZoom();
@@ -114,7 +113,7 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
       const size_t row_off = static_cast<size_t>(wy - start_y) * grid_w;
       for (int32_t wx = cx0; wx <= cx1; ++wx) {
         const Domain::Tile *tile = chunk->getTile(wx - chunk->world_x, ly);
-        if (!tile || (!always_show_zones && !tile->hasGround())) {
+        if (!tile || (!opts.always_show_zones && !tile->hasGround())) {
           continue;
         }
         const uint8_t mask =
@@ -143,7 +142,7 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
   }
 
   // Pass 2: connected outer 2px dark + 1px inner white borders.
-  if (show_zone_borders && tile_px >= 6.0f) {
+  if (opts.show_zone_borders && tile_px >= 6.0f) {
     auto hasSameMaskAt = [&](int32_t wx, int32_t wy, uint8_t mask) -> bool {
       if (wx < start_x || wx > end_x || wy < start_y || wy > end_y) {
         return false;

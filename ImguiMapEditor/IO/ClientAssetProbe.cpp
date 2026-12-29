@@ -78,7 +78,10 @@ struct ProbePatternSink {
         return {0u, Domain::DatFormat::Unknown};
     }
     return {gen, Domain::datFormatForGenerationFlags(
-                     gen, hint.extended, hint.frame_durations, hint.frame_groups)};
+                     gen,
+                     {.extended = hint.extended,
+                      .frame_durations = hint.frame_durations,
+                      .frame_groups = hint.frame_groups})};
 }
 
 [[nodiscard]] bool skipThingFlags(DatWire::SpanByteSource& src,
@@ -388,7 +391,11 @@ DatProbeSummary probeDatConsensus(const std::filesystem::path& dat_path,
             const bool dur = otfi_hint.frame_durations.value_or(false);
             const bool grp = otfi_hint.frame_groups.value_or(false);
             for (uint8_t gen = 1u; gen <= 6u; ++gen) {
-                const auto fmt = Domain::datFormatForGenerationFlags(gen, ext, dur, grp);
+                const auto fmt = Domain::datFormatForGenerationFlags(
+                    gen,
+                    {.extended = ext,
+                     .frame_durations = dur,
+                     .frame_groups = grp});
                 if (auto c = tryProbeDatInMemory(bytes, hdr, gen, fmt, ext, dur, grp, allow_empty)) {
                     add(*c);
                 }
@@ -399,7 +406,11 @@ DatProbeSummary probeDatConsensus(const std::filesystem::path& dat_path,
             return;
         }
         for (const auto& s : kCanonical) {
-            const auto fmt = Domain::datFormatForGenerationFlags(s.gen, s.ext, s.dur, s.grp);
+            const auto fmt = Domain::datFormatForGenerationFlags(
+                s.gen,
+                {.extended = s.ext,
+                 .frame_durations = s.dur,
+                 .frame_groups = s.grp});
             if (auto c = tryProbeDatInMemory(bytes, hdr, s.gen, fmt, s.ext, s.dur, s.grp, allow_empty)) {
                 add(*c);
             }
@@ -409,7 +420,11 @@ DatProbeSummary probeDatConsensus(const std::filesystem::path& dat_path,
                 for (bool ext : {false, true}) {
                     for (bool dur : {false, true}) {
                         for (bool grp : {false, true}) {
-                            const auto fmt = Domain::datFormatForGenerationFlags(gen, ext, dur, grp);
+                            const auto fmt = Domain::datFormatForGenerationFlags(
+                                gen,
+                                {.extended = ext,
+                                 .frame_durations = dur,
+                                 .frame_groups = grp});
                             if (auto c = tryProbeDatInMemory(bytes, hdr, gen, fmt, ext, dur, grp, allow_empty)) {
                                 add(*c);
                             }

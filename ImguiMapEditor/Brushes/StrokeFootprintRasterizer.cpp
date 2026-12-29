@@ -77,15 +77,15 @@ void StrokeFootprintRasterizer::collectFreshLineFootprint(
     const IBrush *brush, const Services::BrushSettingsService *settings,
     std::span<const Domain::Position> linePositions,
     const Domain::ChunkTileMask &paintedMask,
-    std::vector<Domain::Position> &outFresh, bool geometricDragActive,
-    bool spawnRectActive, bool collapseToSingleTile) {
+    std::vector<Domain::Position> &outFresh,
+    const LineFootprintOptions &opts) {
   outFresh.clear();
   if (linePositions.empty()) return;
 
   step_mask_.clear();
   const bool singleTileOnly =
-      collapseToSingleTile || !brush || !settings || geometricDragActive ||
-      spawnRectActive ||
+      opts.collapseToSingleTile || !brush || !settings ||
+      opts.geometricDragActive || opts.spawnRectActive ||
       brush->getTraits().actionFamily == BrushActionFamily::DoorLike ||
       brush->getTraits().actionFamily == BrushActionFamily::PointLike ||
       brush->getTraits().actionFamily == BrushActionFamily::DoodadLike;

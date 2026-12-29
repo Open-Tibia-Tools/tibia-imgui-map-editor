@@ -272,9 +272,13 @@ void ItemRenderer::queueResolvedItem(
         item_type->isBlocking() ||
         (params.tile_meta && !params.tile_meta->has_ground &&
          params.tile_meta->is_tile_blocking);
-    const uint32_t render_flags = buildSpriteRenderFlags(
-        false, is_border, is_blocking,
-        params.tile_meta && params.tile_meta->is_house_tile, is_sel);
+    const uint32_t render_flags = buildSpriteRenderFlags({
+        .is_ground = false,
+        .is_border = is_border,
+        .is_blocking = is_blocking,
+        .is_house_tile = params.tile_meta && params.tile_meta->is_house_tile,
+        .is_selected = is_sel,
+    });
     const uint32_t house_id = params.tile_meta ? params.tile_meta->house_id : 0u;
 
     queueWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,

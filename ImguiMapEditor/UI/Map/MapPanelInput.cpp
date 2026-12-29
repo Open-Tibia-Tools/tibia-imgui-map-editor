@@ -51,16 +51,16 @@ uint32_t MapPanelInput::readBrushModifiers(const ImGuiIO &io) noexcept {
 
 void MapPanelInput::syncToolShortcuts(
     const Core::ISessionPasteView *paste_view,
-    const Domain::SelectionSettings *selection_settings, bool is_hovered,
-    bool is_focused, bool any_popup_open) {
+    const Domain::SelectionSettings *selection_settings,
+    const ToolShortcutFrameState &frame_state) {
   tool_shortcuts_.sync(ToolShortcutSyncContext{
       .paste_view = paste_view,
       .selection_settings = selection_settings,
       .brush_controller = brush_controller_,
       .mode_coordinator = mode_coordinator_,
-      .is_hovered = is_hovered,
-      .is_focused = is_focused,
-      .any_popup_open = any_popup_open,
+      .is_hovered = frame_state.is_hovered,
+      .is_focused = frame_state.is_focused,
+      .any_popup_open = frame_state.any_popup_open,
       .is_panning = is_panning_,
       .is_drag_selecting = selection_gestures_.isDragSelecting(),
       .is_lasso_active = selection_gestures_.isLassoActive(),

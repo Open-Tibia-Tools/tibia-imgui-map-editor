@@ -68,16 +68,23 @@ tileHasNonTechBlocking(const Domain::Tile &tile,
   return false;
 }
 
+struct SpriteRenderFlagOptions {
+  bool is_ground = false;
+  bool is_border = false;
+  bool is_blocking = false;
+  bool is_house_tile = false;
+  bool is_selected = false;
+};
+
 [[nodiscard]] inline uint32_t
-buildSpriteRenderFlags(bool is_ground, bool is_border, bool is_blocking,
-                       bool is_house_tile, bool is_selected) noexcept {
+buildSpriteRenderFlags(const SpriteRenderFlagOptions &opts) noexcept {
   using namespace Core::TileRenderFlags;
   uint32_t flags = 0u;
-  if (is_ground) flags |= IS_GROUND;
-  if (is_border) flags |= IS_BORDER;
-  if (is_blocking) flags |= IS_BLOCKING;
-  if (is_house_tile) flags |= IS_HOUSE_TILE;
-  if (is_selected) flags |= IS_SELECTED;
+  if (opts.is_ground) flags |= IS_GROUND;
+  if (opts.is_border) flags |= IS_BORDER;
+  if (opts.is_blocking) flags |= IS_BLOCKING;
+  if (opts.is_house_tile) flags |= IS_HOUSE_TILE;
+  if (opts.is_selected) flags |= IS_SELECTED;
   return flags;
 }
 

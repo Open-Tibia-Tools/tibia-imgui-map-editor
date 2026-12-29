@@ -388,9 +388,16 @@ void collectSeedsAndInspect(
     }
   };
   auto checkItem = [&](const Domain::Item *it, bool &synth) {
-    inspectTargetItem(it, TilePartCollector::lookupItemType(it, req.client_data),
-                      req.client_data, req.technical_items, animate_items,
-                      zoom_allows_anim, synth, summary.has_animated_targets);
+    const TargetItemInspection inspected = inspectTargetItem(
+        it, TilePartCollector::lookupItemType(it, req.client_data),
+        req.client_data, req.technical_items,
+        {.animate_items = animate_items, .zoom_allows_anim = zoom_allows_anim});
+    if (inspected.is_synthetic) {
+      synth = true;
+    }
+    if (inspected.is_animated) {
+      summary.has_animated_targets = true;
+    }
   };
   auto predecode = [&](const Domain::Tile &tile, const Domain::Position &pos,
                        SilhouetteTargetPredicateFn pred, const void *ctx) {

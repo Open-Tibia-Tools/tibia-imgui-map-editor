@@ -10,6 +10,12 @@
 
 namespace MapEditor::Brushes {
 
+struct LineFootprintOptions {
+  bool geometricDragActive = false;
+  bool spawnRectActive = false;
+  bool collapseToSingleTile = false;
+};
+
 /**
  * Sweeps convex (Square/Circle), hollow-wall, and cached organic-feathered
  * brush footprints across Bresenham drag lines using Domain::ChunkTileMask
@@ -37,8 +43,8 @@ public:
       const IBrush *brush, const Services::BrushSettingsService *settings,
       std::span<const Domain::Position> linePositions,
       const Domain::ChunkTileMask &paintedMask,
-      std::vector<Domain::Position> &outFresh, bool geometricDragActive = false,
-      bool spawnRectActive = false, bool collapseToSingleTile = false);
+      std::vector<Domain::Position> &outFresh,
+      const LineFootprintOptions &opts = {});
 
   /**
    * Returns (and caches per shape/size/seed/strength/scale) the cursor-relative

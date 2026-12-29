@@ -90,14 +90,26 @@ private:
   bool renderPodiumCompactLayout(Domain::PodiumData &podium,
                                  const OutfitPickerContext &ctx,
                                  const PodiumOutfitPickerOptions &opts);
-  bool renderPodiumIdRow(const char *label, uint16_t &id_value, bool is_mount,
-                         const OutfitPickerContext &ctx, bool compact,
-                         bool show_browse_btn, bool &open_popup);
+  struct PodiumIdRowOptions {
+    bool is_mount = false;
+    bool compact = false;
+    bool show_browse_btn = false;
+  };
+
+  struct PodiumPopupRequests {
+    bool open_outfit = false;
+    bool open_mount = false;
+  };
+
+  bool renderPodiumIdRow(const char *label, uint16_t &id_value,
+                         const OutfitPickerContext &ctx,
+                         const PodiumIdRowOptions &row_opts,
+                         bool *open_popup_out = nullptr);
   bool renderPodiumControls(Domain::PodiumData &podium,
                             const OutfitPickerContext &ctx,
                             const PodiumOutfitPickerOptions &opts,
-                            bool compact, bool &open_outfit_popup,
-                            bool &open_mount_popup);
+                            bool compact,
+                            PodiumPopupRequests &popup_requests_out);
   bool renderPodiumPickerPopup(Domain::PodiumData &podium,
                                const OutfitPickerContext &ctx);
 

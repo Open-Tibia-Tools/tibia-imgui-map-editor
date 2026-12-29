@@ -78,19 +78,17 @@ bool isItemSyntheticIndicator(
          Core::TileIndicatorType::None;
 }
 
-void inspectTargetItem(const Domain::Item *item, const Domain::ItemType *type,
-                       const Services::ClientDataService *client_data,
-                       const Services::TechnicalItemRegistry *tech_items,
-                       bool animate_items, bool zoom_allows_anim,
-                       bool &out_synth, bool &out_animated) noexcept {
-  if (item &&
-      isItemSyntheticIndicator(item, type, client_data, tech_items)) {
-    out_synth = true;
-  }
-  if (!out_animated && animate_items && zoom_allows_anim && type &&
-      type->frames > 1) {
-    out_animated = true;
-  }
+TargetItemInspection inspectTargetItem(
+    const Domain::Item *item, const Domain::ItemType *type,
+    const Services::ClientDataService *client_data,
+    const Services::TechnicalItemRegistry *tech_items,
+    const TargetItemInspectOptions &opts) noexcept {
+  return TargetItemInspection{
+      .is_synthetic = item != nullptr &&
+                      isItemSyntheticIndicator(item, type, client_data, tech_items),
+      .is_animated = opts.animate_items && opts.zoom_allows_anim &&
+                     type != nullptr && type->frames > 1,
+  };
 }
 
 bool isCreatureMissingAppearance(

@@ -150,8 +150,11 @@ void BrushExperimentalSectionView::render(
   if (groundOnly) {
     changed = renderZOrderRow(cfg, anyActive) || changed;
   }
-  changed = renderModeSelectorRow(cfg, groundOnly, canFeather, canBorderArt,
-                                  anyActive) ||
+  changed = renderModeSelectorRow(cfg,
+                                  {.groundOnly = groundOnly,
+                                   .canFeather = canFeather,
+                                   .canBorderArt = canBorderArt,
+                                   .anyActive = anyActive}) ||
             changed;
 
   if (canFeather && cfg.enable_edge_feathering) {
@@ -225,13 +228,13 @@ bool BrushExperimentalSectionView::renderZOrderRow(
 }
 
 bool BrushExperimentalSectionView::renderModeSelectorRow(
-    Services::Autoborder::AutoborderExperimentalConfig &cfg, bool groundOnly,
-    bool canFeather, bool canBorderArt, bool anyActive) const {
+    Services::Autoborder::AutoborderExperimentalConfig &cfg,
+    const ModeSelectorCapabilities &caps) const {
   bool changed = false;
   const float frameH = ImGui::GetFrameHeight();
   const float availW = ImGui::GetContentRegionAvail().x;
   const float segAvail =
-      groundOnly ? availW : std::max(0.0f, availW - frameH - kGap);
+      caps.groundOnly ? availW : std::max(0.0f, availW - frameH - kGap);
   const float segW = std::max(1.0f, (segAvail - kGap * 2.0f) / 3.0f);
   const bool offActive = !cfg.enable_edge_feathering && !cfg.enable_border_art;
 
@@ -246,13 +249,13 @@ bool BrushExperimentalSectionView::renderModeSelectorRow(
   }
   ImGui::SameLine(0.0f, kGap);
   const char *featherTooltip =
-      canFeather
+      caps.canFeather
           ? "Smart-Auto: angular cursor-relative organic edges for Ground, "
             "Carpet, and Border brushes."
           : "Smart-Auto is available for Ground, Carpet, and Border brushes.";
   if (renderStyledButton("Smart-Auto##ExpModeFeather", ImVec2(segW, frameH),
-                         cfg.enable_edge_feathering && canFeather, !canFeather,
-                         featherTooltip)) {
+                         cfg.enable_edge_feathering && caps.canFeather,
+                         !caps.canFeather, featherTooltip)) {
     if (!cfg.enable_edge_feathering) {
       cfg.setEdgeFeatheringEnabled(true);
       changed = true;
@@ -260,7 +263,7 @@ bool BrushExperimentalSectionView::renderModeSelectorRow(
   }
   ImGui::SameLine(0.0f, kGap);
   const char *borderArtTooltip =
-      canBorderArt
+      caps.canBorderArt
           ? "Raw-Shape: diagonal dual-grid stamps for Ground, diagonal Carpet, "
             "and diagonal Border brushes. Fusion follows AutoBorder (A)."
           : (cfg.enable_border_art
@@ -269,16 +272,16 @@ bool BrushExperimentalSectionView::renderModeSelectorRow(
                  : "Raw-Shape is available for Ground and diagonal "
                    "Carpet/Border brushes only.");
   if (renderStyledButton("Raw-Shape##ExpModeBorderArt", ImVec2(segW, frameH),
-                         cfg.enable_border_art && canBorderArt, !canBorderArt,
-                         borderArtTooltip)) {
+                         cfg.enable_border_art && caps.canBorderArt,
+                         !caps.canBorderArt, borderArtTooltip)) {
     if (!cfg.enable_border_art) {
       cfg.setBorderArtEnabled(true);
       changed = true;
     }
   }
-  if (!groundOnly) {
+  if (!caps.groundOnly) {
     ImGui::SameLine(0.0f, kGap);
-    if (renderResetButton(anyActive)) {
+    if (renderResetButton(caps.anyActive)) {
       cfg.resetToStrictRmeParity();
       changed = true;
     }

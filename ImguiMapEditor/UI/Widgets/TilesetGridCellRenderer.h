@@ -97,9 +97,15 @@ private:
                      size_t flatOffset, const PaletteSlotColors &slotColors,
                      const PaletteDisplayEntry *&hoveredEntryOut,
                      TilesetGridInteraction &interactionOut);
+  struct EntryInteractionState {
+    bool isSelected = false;
+    bool isHovered = false;
+    bool isClicked = false;
+  };
+
   void handleEntryInteractions(const TilesetGridRenderContext &ctx,
                                const PaletteDisplayEntry &entry, int flatIndex,
-                               bool isSelected, bool isHovered, bool isClicked,
+                               const EntryInteractionState &state,
                                TilesetGridInteraction &interactionOut);
   void handleScrollToTarget(const PaletteDisplayRun &run, int columns,
                             float rowStride);

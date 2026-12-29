@@ -419,12 +419,15 @@ void ReplaceItemGridWidget::renderHoverTooltip(
 
 void ReplaceItemGridWidget::renderEntriesGrid(
     const char *child_id, const ReplaceDialogRenderContext &ctx,
-    const ReplaceGridToolbarState &toolbar, bool is_brush_mode,
-    bool show_score_chips, bool allow_drag, std::string_view empty_message,
-    uint16_t *clicked_item_out, Core::BrushId *selected_brush_id_in_out,
-    ReplaceActionList *actions_out, const GridActionContext &action_ctx,
+    const ReplaceGridToolbarState &toolbar, const EntriesGridOptions &opts,
+    std::string_view empty_message, uint16_t *clicked_item_out,
+    Core::BrushId *selected_brush_id_in_out, ReplaceActionList *actions_out,
+    const GridActionContext &action_ctx,
     std::span<const uint16_t> drag_scope_filter_sorted,
     bool *reset_filter_clicked_out, const char *reset_filter_label) {
+  const bool is_brush_mode = opts.is_brush_mode;
+  const bool show_score_chips = opts.show_score_chips;
+  const bool allow_drag = opts.allow_drag;
   const int spacing =
       Services::normalizePaletteGridSpacing(toolbar.grid_spacing);
   const float icon_sz =
@@ -661,7 +664,10 @@ void ReplaceItemGridWidget::renderItems(const char *child_id,
                                         GridActionContext action_ctx,
                                         uint64_t source_epoch) {
   syncItemEntries(ctx, toolbar, item_ids, source_epoch);
-  renderEntriesGrid(child_id, ctx, toolbar, false, false, allow_drag,
+  renderEntriesGrid(child_id, ctx, toolbar,
+                    {.is_brush_mode = false,
+                     .show_score_chips = false,
+                     .allow_drag = allow_drag},
                     empty_message, clicked_item_out, nullptr, actions_out,
                     action_ctx, {}, nullptr, nullptr);
 }
@@ -674,7 +680,10 @@ void ReplaceItemGridWidget::renderMatches(
     uint16_t *clicked_item_out, ReplaceActionList *actions_out,
     GridActionContext action_ctx) {
   syncMatchEntries(ctx, toolbar, matches);
-  renderEntriesGrid(child_id, ctx, toolbar, false, show_score_chips, allow_drag,
+  renderEntriesGrid(child_id, ctx, toolbar,
+                    {.is_brush_mode = false,
+                     .show_score_chips = show_score_chips,
+                     .allow_drag = allow_drag},
                     empty_message, clicked_item_out, nullptr, actions_out,
                     action_ctx, {}, nullptr, nullptr);
 }
@@ -687,8 +696,11 @@ void ReplaceItemGridWidget::renderBrushes(
     std::span<const uint16_t> drag_scope_filter_sorted,
     bool *reset_filter_clicked_out, const char *reset_filter_label) {
   syncBrushEntries(ctx, toolbar, brush_ids);
-  renderEntriesGrid(child_id, ctx, toolbar, true, false, true, empty_message,
-                    nullptr, selected_brush_id_in_out, nullptr,
+  renderEntriesGrid(child_id, ctx, toolbar,
+                    {.is_brush_mode = true,
+                     .show_score_chips = false,
+                     .allow_drag = true},
+                    empty_message, nullptr, selected_brush_id_in_out, nullptr,
                     GridActionContext::librarySources(),
                     drag_scope_filter_sorted, reset_filter_clicked_out,
                     reset_filter_label);

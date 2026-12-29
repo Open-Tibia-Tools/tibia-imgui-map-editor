@@ -74,6 +74,13 @@ struct PreviewCacheKey {
   [[nodiscard]] bool operator==(const PreviewCacheKey &) const = default;
 };
 
+struct ReplaceCacheInvalidation {
+  bool clear_suggestions = false;
+  bool reset_diag = false;
+  bool dirty_items = false;
+  bool clear_scope = false;
+};
+
 /**
  * Per-tab replace state and scope/cache invalidation helpers.
  * Owned by ReplaceController keyed by SessionID.
@@ -121,8 +128,7 @@ struct ReplaceSessionState {
   TelemetryCacheKey pending_telemetry_key{};
   PreviewCacheKey preview_cache_key{};
 
-  void invalidateCaches(bool clear_suggestions, bool reset_diag,
-                        bool dirty_items, bool clear_scope = false);
+  void invalidateCaches(const ReplaceCacheInvalidation &opts = {});
   void resetForClientChange();
 
   void initializeScopeForOpen(bool selection_only, bool has_selection) noexcept;

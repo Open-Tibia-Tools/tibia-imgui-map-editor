@@ -154,15 +154,14 @@ bool PixelPerfectHitTester::hitTestParts(
 bool PixelPerfectHitTester::hitTestItem(
     const Domain::Item *item, const Domain::ItemType *item_type,
     const Domain::Position &tile_pos, const glm::vec2 &local_px,
-    float elevation, bool hook_south, bool hook_east,
-    bool allow_placeholder_fallback, glm::vec2 &out_min_px,
+    const ItemHitTestOptions &opts, glm::vec2 &out_min_px,
     glm::vec2 &out_max_px) const {
   if (!item) {
     return false;
   }
 
   const float clamped_elev =
-      std::clamp(elevation, 0.0f, Config::Rendering::MAX_TILE_ELEVATION);
+      std::clamp(opts.elevation, 0.0f, Config::Rendering::MAX_TILE_ELEVATION);
 
   // Conservative bbox rejection reusing TilePartCollector::mayItemOverlapAabb.
   if (item_type && !item_type->sprite_ids.empty() &&
@@ -174,7 +173,7 @@ bool PixelPerfectHitTester::hitTestItem(
 
   if (!item_type || item_type->sprite_ids.empty()) {
     scratch_parts_.clear();
-    if (!allow_placeholder_fallback) {
+    if (!opts.allow_placeholder_fallback) {
       return false;
     }
     const float min_x = -clamped_elev;
@@ -197,8 +196,8 @@ bool PixelPerfectHitTester::hitTestItem(
   params.elevation = clamped_elev;
   params.has_subtype = true;
   params.subtype = item->getSubtype();
-  params.hook_south = hook_south;
-  params.hook_east = hook_east;
+  params.hook_south = opts.hook_south;
+  params.hook_east = opts.hook_east;
   params.anim_global_ms = ctx_.anim_time_ms;
   params.show_animations =
       ctx_.view_settings ? ctx_.view_settings->animate_items : true;
@@ -307,9 +306,12 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       [&](std::span<const TilePartCollector::ItemSlot> item_slots)
       -> HoverTargetInfo {
     for (auto it = item_slots.rbegin(); it != item_slots.rend(); ++it) {
-      if (hitTestItem(it->item, it->type, pos, local_px, it->elevation_before,
-                      slots.hook_south, slots.hook_east, is_origin_tile, min_px,
-                      max_px)) {
+      if (hitTestItem(it->item, it->type, pos, local_px,
+                      {.elevation = it->elevation_before,
+                       .hook_south = slots.hook_south,
+                       .hook_east = slots.hook_east,
+                       .allow_placeholder_fallback = is_origin_tile},
+                      min_px, max_px)) {
         HoverTargetInfo hit;
         hit.entry = it->is_ground
                         ? SelectionEntry::forGround(pos, it->item->getServerId())
@@ -358,9 +360,12 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
         {Config::Rendering::TILE_SIZE, Config::Rendering::TILE_SIZE}};
   }
   if (slots.ground && !slots.ground_in_stage_d &&
-      hitTestItem(slots.ground, slots.ground_type, pos, local_px, 0.0f,
-                  slots.hook_south, slots.hook_east, is_origin_tile, min_px,
-                  max_px)) {
+      hitTestItem(slots.ground, slots.ground_type, pos, local_px,
+                  {.elevation = 0.0f,
+                   .hook_south = slots.hook_south,
+                   .hook_east = slots.hook_east,
+                   .allow_placeholder_fallback = is_origin_tile},
+                  min_px, max_px)) {
     return HoverTargetInfo{
         SelectionEntry::forGround(pos, slots.ground->getServerId()), min_px,
         max_px};

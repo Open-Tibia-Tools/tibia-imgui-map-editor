@@ -431,7 +431,9 @@ void testBucketHoldAndMagicWandParity() {
     io.AddKeyEvent(ImGuiKey_D, dKey);
     io.AddKeyEvent(ImGuiKey_Tab, tab);
     ImGui::NewFrame();
-    panelInput.syncToolShortcuts(h.session(), &h.selSettings, true, true, false);
+    panelInput.syncToolShortcuts(
+        h.session(), &h.selSettings,
+        {.is_hovered = true, .is_focused = true, .any_popup_open = false});
     const auto st = h.coord.resolveState(CanvasFrameInput{
         .isHovered = true,
         .magicWandInputActive = panelInput.isMagicWandInputActive(&h.selSettings)});

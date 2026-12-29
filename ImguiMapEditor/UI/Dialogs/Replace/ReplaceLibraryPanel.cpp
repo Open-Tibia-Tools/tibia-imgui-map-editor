@@ -503,7 +503,10 @@ void ReplaceLibraryPanel::render(const ReplaceDialogRenderContext &ctx,
   }
 
   bool prefs_changed = false;
-  renderReplaceGridToolbar("lib_toolbar", toolbar_, false, &prefs_changed);
+  renderReplaceGridToolbar("lib_toolbar", toolbar_,
+                           {.show_score_toggle = false,
+                            .show_sort_buttons = true},
+                           &prefs_changed);
   if (prefs_changed) {
     syncSettingsFromToolbar(settings);
     if (settings_dirty_out) {

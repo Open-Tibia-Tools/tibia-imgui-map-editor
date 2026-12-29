@@ -309,11 +309,12 @@ bool OutfitPickerWidget::renderPodiumFullThreeColumn(
     changed |= drawAddonCheckboxes(podium.look_addon, true);
     ImGui::Separator();
 
-    bool unused_popup = false;
-    changed |= renderPodiumIdRow("LookType", podium.look_type, false, ctx, true,
-                                 false, unused_popup);
-    changed |= renderPodiumIdRow("LookMount", podium.look_mount, true, ctx, true,
-                                 false, unused_popup);
+    changed |= renderPodiumIdRow(
+        "LookType", podium.look_type, ctx,
+        {.is_mount = false, .compact = true, .show_browse_btn = false});
+    changed |= renderPodiumIdRow(
+        "LookMount", podium.look_mount, ctx,
+        {.is_mount = true, .compact = true, .show_browse_btn = false});
   }
   ImGui::EndChild();
 
@@ -396,8 +397,7 @@ bool OutfitPickerWidget::renderPodiumCompactLayout(
   const char *empty_lbl =
       (!podium.show_outfit && !podium.show_mount) ? "Hidden" : "No Preview";
 
-  bool open_outfit_popup = false;
-  bool open_mount_popup = false;
+  PodiumPopupRequests popup_requests{};
 
   if (ImGui::BeginTable("##PodiumHeaderTbl", 2, ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthFixed,
@@ -424,16 +424,14 @@ bool OutfitPickerWidget::renderPodiumCompactLayout(
       changed |= OutfitWidgets::drawDirectionRotator(
           podium.direction, ImGui::GetContentRegionAvail().x, "PodDirCmp");
     } else {
-      changed |= renderPodiumControls(podium, ctx, opts, false,
-                                      open_outfit_popup, open_mount_popup);
+      changed |= renderPodiumControls(podium, ctx, opts, false, popup_requests);
     }
     ImGui::EndTable();
   }
 
   if (compact) {
     ImGui::Spacing();
-    changed |= renderPodiumControls(podium, ctx, opts, true, open_outfit_popup,
-                                    open_mount_popup);
+    changed |= renderPodiumControls(podium, ctx, opts, true, popup_requests);
   }
 
   ImGui::Spacing();
@@ -466,8 +464,8 @@ bool OutfitPickerWidget::renderPodiumCompactLayout(
     ImGui::EndTabBar();
   }
 
-  if (open_outfit_popup || open_mount_popup) {
-    picker_popup_is_mount_ = open_mount_popup;
+  if (popup_requests.open_outfit || popup_requests.open_mount) {
+    picker_popup_is_mount_ = popup_requests.open_mount;
     browser_.clearSearch();
     ImGui::OpenPopup(kPodiumPickerPopupId);
   }
@@ -476,15 +474,15 @@ bool OutfitPickerWidget::renderPodiumCompactLayout(
 }
 
 bool OutfitPickerWidget::renderPodiumIdRow(const char *label,
-                                           uint16_t &id_value, bool is_mount,
+                                           uint16_t &id_value,
                                            const OutfitPickerContext &ctx,
-                                           bool compact, bool show_browse_btn,
-                                           bool &open_popup) {
+                                           const PodiumIdRowOptions &row_opts,
+                                           bool *open_popup_out) {
   bool changed = false;
-  ImGui::PushID(is_mount ? "MountRow" : "OutfitRow");
+  ImGui::PushID(row_opts.is_mount ? "MountRow" : "OutfitRow");
   const float frame_h = ImGui::GetFrameHeight();
   const float sp = ImGui::GetStyle().ItemSpacing.x;
-  const float label_w = compact ? 66.0f : 78.0f;
+  const float label_w = row_opts.compact ? 66.0f : 78.0f;
   const float row_start_x = ImGui::GetCursorPosX();
 
   ImGui::AlignTextToFramePadding();
@@ -492,12 +490,12 @@ bool OutfitPickerWidget::renderPodiumIdRow(const char *label,
   ImGui::SameLine();
   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_start_x + label_w));
 
-  const float btns_w = show_browse_btn ? (frame_h * 2.0f + sp * 2.0f)
-                                       : (frame_h + sp);
+  const float btns_w = row_opts.show_browse_btn ? (frame_h * 2.0f + sp * 2.0f)
+                                                : (frame_h + sp);
   const float input_w = std::max(58.0f, ImGui::GetContentRegionAvail().x - btns_w);
   int val = static_cast<int>(id_value);
   ImGui::SetNextItemWidth(input_w);
-  const int step = show_browse_btn ? 1 : 0;
+  const int step = row_opts.show_browse_btn ? 1 : 0;
   const bool edited = ImGui::InputInt("##IdInput", &val, step, step * 10);
   if (edited && !Properties::isMouseWheelGuardedOnLastItem()) {
     const auto clamped = static_cast<uint16_t>(
@@ -507,28 +505,32 @@ bool OutfitPickerWidget::renderPodiumIdRow(const char *label,
       changed = true;
     }
   }
-  if (show_browse_btn) {
+  if (row_opts.show_browse_btn) {
     ImGui::SameLine(0.0f, sp);
     const bool can_browse =
         ctx.client_data != nullptr &&
-        (is_mount ? browser_.hasMounts() : browser_.hasOutfits());
+        (row_opts.is_mount ? browser_.hasMounts() : browser_.hasOutfits());
     if (Utils::RenderSquareIconButton(
             "Browse", ICON_FA_MAGNIFYING_GLASS,
-            is_mount ? "Browse mounts..." : "Browse outfits...", false,
+            row_opts.is_mount ? "Browse mounts..." : "Browse outfits...", false,
             !can_browse)) {
-      open_popup = true;
+      if (open_popup_out) {
+        *open_popup_out = true;
+      }
     }
   }
   ImGui::SameLine(0.0f, sp);
   if (Utils::RenderSquareIconButton(
           "Clear", ICON_FA_XMARK,
-          is_mount ? "Clear mount (set to 0)" : "Clear outfit (set to 0)",
+          row_opts.is_mount ? "Clear mount (set to 0)"
+                            : "Clear outfit (set to 0)",
           false, id_value == 0)) {
     id_value = 0;
     changed = true;
   }
 
-  const std::string_view entry_name = browser_.lookupName(id_value, is_mount);
+  const std::string_view entry_name =
+      browser_.lookupName(id_value, row_opts.is_mount);
   if (!entry_name.empty()) {
     Typography::ScopedFont small_font(Typography::Role::Small);
     ImGui::SetCursorPosX(row_start_x + label_w);
@@ -544,7 +546,7 @@ bool OutfitPickerWidget::renderPodiumIdRow(const char *label,
 bool OutfitPickerWidget::renderPodiumControls(
     Domain::PodiumData &podium, const OutfitPickerContext &ctx,
     const PodiumOutfitPickerOptions &opts, bool compact,
-    bool &open_outfit_popup, bool &open_mount_popup) {
+    PodiumPopupRequests &popup_requests_out) {
   bool changed = false;
   const float label_w = compact ? 66.0f : 78.0f;
   const float row_start_x = ImGui::GetCursorPosX();
@@ -577,8 +579,10 @@ bool OutfitPickerWidget::renderPodiumControls(
     }
   }
 
-  changed |= renderPodiumIdRow("LookType", podium.look_type, false, ctx, compact,
-                               true, open_outfit_popup);
+  changed |= renderPodiumIdRow(
+      "LookType", podium.look_type, ctx,
+      {.is_mount = false, .compact = compact, .show_browse_btn = true},
+      &popup_requests_out.open_outfit);
 
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("Addons");
@@ -586,8 +590,10 @@ bool OutfitPickerWidget::renderPodiumControls(
   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_start_x + label_w));
   changed |= drawAddonCheckboxes(podium.look_addon, true);
 
-  changed |= renderPodiumIdRow("LookMount", podium.look_mount, true, ctx, compact,
-                               true, open_mount_popup);
+  changed |= renderPodiumIdRow(
+      "LookMount", podium.look_mount, ctx,
+      {.is_mount = true, .compact = compact, .show_browse_btn = true},
+      &popup_requests_out.open_mount);
   return changed;
 }
 

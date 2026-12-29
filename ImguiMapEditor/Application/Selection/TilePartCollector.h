@@ -125,9 +125,14 @@ public:
                        slot.elevation_before, dims_)) {
         return;
       }
-      computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                       slot.elevation_before, slots.hook_south, slots.hook_east,
-                       fallback_frame0, tmp_parts_);
+      computeItemParts(slot.item, slot.type, pos,
+                       {.shift_x = shift_x,
+                        .shift_y = shift_y,
+                        .elevation = slot.elevation_before,
+                        .hook_south = slots.hook_south,
+                        .hook_east = slots.hook_east,
+                        .fallback_frame0 = fallback_frame0},
+                       tmp_parts_);
       visit(id, role, slot.type, slot.item, tmp_parts_);
     };
 
@@ -168,10 +173,18 @@ public:
       float hit_min_x, float hit_min_y, float hit_max_x, float hit_max_y);
 
 private:
+  struct ItemPartOptions {
+    float shift_x = 0.0f;
+    float shift_y = 0.0f;
+    float elevation = 0.0f;
+    bool hook_south = false;
+    bool hook_east = false;
+    bool fallback_frame0 = false;
+  };
+
   void computeItemParts(const Domain::Item *item, const Domain::ItemType *type,
-                        const Domain::Position &pos, float sx, float sy,
-                        float elev, bool hook_south, bool hook_east,
-                        bool fallback_frame0,
+                        const Domain::Position &pos,
+                        const ItemPartOptions &opts,
                         std::vector<Rendering::SpritePartRect> &out);
 
   void computeCreatureParts(const Domain::Creature &creature,

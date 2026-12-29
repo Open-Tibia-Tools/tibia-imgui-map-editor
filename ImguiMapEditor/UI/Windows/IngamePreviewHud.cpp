@@ -77,8 +77,10 @@ void IngamePreviewHud::renderMapCreatures(
   // isolated from editor show_as_minimap while respecting show_creatures and
   // show_creature_names.
   if (!Core::CreatureHud::shouldRenderCreatureHud(
-          view_settings.show_creatures, view_settings.show_creature_names,
-          /*show_creature_timers=*/false, /*show_as_minimap=*/false,
+          {.show_creatures = view_settings.show_creatures,
+           .show_creature_names = view_settings.show_creature_names,
+           .show_creature_timers = false,
+           .show_as_minimap = false},
           min_scale)) {
     return;
   }

@@ -46,16 +46,24 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
   const bool is_border_item =
       item_type && (item_type->isBorder() || item_type->isRegisteredBorder());
 
-  const OtbmTileItemAction action = DecideOtbmTileItemPlacement(
-      slot, has_ground, tile.getItemCount() > 0,
-      has_ground && ground->isComplex(), ground_invalid,
-      has_ground ? ground->getServerId() : 0u,
-      (has_ground && !ground_invalid && ground_type)
-          ? ground_type->border_base_ground_id
-          : 0u,
-      item_type && item_type->isGround(), is_border_item,
-      item_type ? item_type->border_base_ground_id : 0u,
-      last_ground_wins_always, tile.getHouseId() > 0u);
+  const OtbmTileItemAction action = DecideOtbmTileItemPlacement({
+      .slot = slot,
+      .tile_has_ground = has_ground,
+      .tile_has_items = tile.getItemCount() > 0,
+      .tile_ground_is_complex = has_ground && ground->isComplex(),
+      .tile_ground_is_invalid = ground_invalid,
+      .tile_ground_id = has_ground ? ground->getServerId() : 0u,
+      .tile_ground_base_id =
+          (has_ground && !ground_invalid && ground_type)
+              ? ground_type->border_base_ground_id
+              : uint16_t{0u},
+      .is_ground_tile = item_type && item_type->isGround(),
+      .is_border = is_border_item,
+      .border_base_ground_id =
+          item_type ? item_type->border_base_ground_id : uint16_t{0u},
+      .last_ground_wins_always = last_ground_wins_always,
+      .is_house_tile = tile.getHouseId() > 0u,
+  });
 
   switch (action) {
   case OtbmTileItemAction::PlaceAsGround:

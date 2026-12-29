@@ -119,8 +119,7 @@ public:
   [[nodiscard]] bool hasActiveInteraction() const noexcept {
     return input_.hasActiveInteraction();
   }
-  void syncToolShortcuts(bool is_hovered, bool is_focused,
-                         bool any_popup_open);
+  void syncToolShortcuts(const ToolShortcutFrameState &frame_state);
   void setInputController(Controllers::MapInputController *controller) {
     input_controller_ = controller;
   }

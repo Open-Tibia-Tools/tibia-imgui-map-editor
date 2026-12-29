@@ -604,14 +604,47 @@ void testHotkeysViewSettingsAndMultiTabReset() {
   ViewSettings vs; vs.show_zones = false; vs.always_show_zones = true;
   require(!vs.show_zones && vs.always_show_zones, "show_zones must stay decoupled");
   using MapEditor::Rendering::ZoneOverlay;
-  require(!ZoneOverlay::shouldRender(false, true, true, false, 1.0f), "No-zone map must hide ZoneOverlay");
-  require(ZoneOverlay::shouldRender(true, true, false, false, 1.0f), "show_zones=true must render");
-  require(!ZoneOverlay::shouldRender(true, vs.show_zones, false, false, 1.0f),
+  require(!ZoneOverlay::shouldRender({.map_has_zones = false,
+                                      .show_zones = true,
+                                      .is_zone_brush_active = true,
+                                      .show_as_minimap = false},
+                                     1.0f),
+          "No-zone map must hide ZoneOverlay");
+  require(ZoneOverlay::shouldRender({.map_has_zones = true,
+                                     .show_zones = true,
+                                     .is_zone_brush_active = false,
+                                     .show_as_minimap = false},
+                                    1.0f),
+          "show_zones=true must render");
+  require(!ZoneOverlay::shouldRender({.map_has_zones = true,
+                                      .show_zones = vs.show_zones,
+                                      .is_zone_brush_active = false,
+                                      .show_as_minimap = false},
+                                     1.0f),
           "always_show_zones=true must not force ZoneOverlay when show_zones=false");
-  require(ZoneOverlay::shouldRender(true, false, true, false, 1.0f), "Active ZoneBrush must render");
-  require(!ZoneOverlay::shouldRender(true, true, true, true, 1.0f), "Minimap mode must hide ZoneOverlay");
-  require(!ZoneOverlay::shouldRender(true, true, true, false, 0.05f) &&
-              ZoneOverlay::shouldRender(true, true, false, false, 0.1f), "Zoom < 0.1f LOD cutoff failed");
+  require(ZoneOverlay::shouldRender({.map_has_zones = true,
+                                     .show_zones = false,
+                                     .is_zone_brush_active = true,
+                                     .show_as_minimap = false},
+                                    1.0f),
+          "Active ZoneBrush must render");
+  require(!ZoneOverlay::shouldRender({.map_has_zones = true,
+                                      .show_zones = true,
+                                      .is_zone_brush_active = true,
+                                      .show_as_minimap = true},
+                                     1.0f),
+          "Minimap mode must hide ZoneOverlay");
+  require(!ZoneOverlay::shouldRender({.map_has_zones = true,
+                                      .show_zones = true,
+                                      .is_zone_brush_active = true,
+                                      .show_as_minimap = false},
+                                     0.05f) &&
+              ZoneOverlay::shouldRender({.map_has_zones = true,
+                                         .show_zones = true,
+                                         .is_zone_brush_active = false,
+                                         .show_as_minimap = false},
+                                        0.1f),
+          "Zoom < 0.1f LOD cutoff failed");
 
   BrushController bc;
   bc.getHouseBrush()->setHouseId(42);

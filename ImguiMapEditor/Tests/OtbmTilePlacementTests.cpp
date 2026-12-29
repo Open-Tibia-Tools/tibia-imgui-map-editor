@@ -34,35 +34,35 @@ using OtbmPlacementTest::writeMinimalHeader;
 // Port of all 15 checks from E:\Github\REDUX-WX\tests\test_otbm_tile_item_placement.cpp
 void testPurePlacementTable() {
   // 5 TileAttribute checks
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, true, false, 0) == OtbmTileItemAction::PlaceAsGround, "TileAttr ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "TileAttr equiv border w/ base");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::PlaceAsGround, "TileAttr ground border base=0");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, false, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on empty");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, true, false, false, false, 101, 0, false, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on ground");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::TileAttribute, .is_ground_tile = true}) == OtbmTileItemAction::PlaceAsGround, "TileAttr ground");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::TileAttribute, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::PlaceAsGround, "TileAttr equiv border w/ base");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::TileAttribute, .is_ground_tile = true, .is_border = true}) == OtbmTileItemAction::PlaceAsGround, "TileAttr ground border base=0");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::TileAttribute}) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on empty");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::TileAttribute, .tile_has_ground = true, .tile_ground_id = 101}) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on ground");
 
   // ChildNode checks (P1-04 & P2-06: first ground always placed in ground_ except void border;
   // 2nd ground NEVER inserted into tile.items_ — DropDuplicateGround on TFS complex/invalid/house/after-items,
   // ReplaceGround on Canary or TFS consecutive plain grounds).
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 101+364");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 357, 101, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 357+359");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive ground replaces complex ground (P1-13)");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101, true) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary last-ground-wins on complex ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 357, 101, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive ground replaces complex border ground (P1-13)");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, true, 101, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect invalid ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive plain ground replaces");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS ground after items dropped");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101, false, true) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS house duplicate ground dropped");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 0) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground never enters items_");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 231, 0, false, true, 231) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on ground");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, false, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on empty");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode standalone ground border placed as ground (P1-13)");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode standalone ground border w/ items placed as ground (P1-13)");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode sole equiv border");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode P2-06 first ground after item");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, false, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode complex ground on empty");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, false, 0) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground replaces on plain tile");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 101, 0, true, false, 0, false, false) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS 2nd ground after item dropped");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, true, false, false, 101, 0, true, false, 0, true, true) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary 2nd ground always replaces");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 101, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 101+364");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 357, .tile_ground_base_id = 101, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 357+359");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_is_complex = true, .tile_ground_id = 101, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive ground replaces complex ground (P1-13)");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_is_complex = true, .tile_ground_id = 101, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101, .last_ground_wins_always = true}) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary last-ground-wins on complex ground");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_is_complex = true, .tile_ground_id = 357, .tile_ground_base_id = 101, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive ground replaces complex border ground (P1-13)");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_is_invalid = true, .tile_ground_id = 101, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS protect invalid ground");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 4526, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::ReplaceGround, "ChildNode TFS consecutive plain ground replaces");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_has_items = true, .tile_ground_id = 4526, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS ground after items dropped");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 4526, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101, .last_ground_wins_always = false, .is_house_tile = true}) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS house duplicate ground dropped");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 101, .is_ground_tile = true, .is_border = true}) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground never enters items_");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 231, .is_ground_tile = false, .is_border = true, .border_base_ground_id = 231}) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on ground");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .is_ground_tile = false, .is_border = true}) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on empty");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .is_ground_tile = true, .is_border = true}) == OtbmTileItemAction::PlaceAsGround, "ChildNode standalone ground border placed as ground (P1-13)");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_items = true, .is_ground_tile = true, .is_border = true}) == OtbmTileItemAction::PlaceAsGround, "ChildNode standalone ground border w/ items placed as ground (P1-13)");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::PlaceAsGround, "ChildNode sole equiv border");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_items = true, .is_ground_tile = true, .is_border = true, .border_base_ground_id = 101}) == OtbmTileItemAction::PlaceAsGround, "ChildNode P2-06 first ground after item");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .is_ground_tile = true}) == OtbmTileItemAction::PlaceAsGround, "ChildNode complex ground on empty");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_ground_id = 101, .is_ground_tile = true}) == OtbmTileItemAction::ReplaceGround, "ChildNode consecutive ground replaces on plain tile");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_has_items = true, .tile_ground_id = 101, .is_ground_tile = true, .last_ground_wins_always = false, .is_house_tile = false}) == OtbmTileItemAction::DropDuplicateGround, "ChildNode TFS 2nd ground after item dropped");
+  require(DecideOtbmTileItemPlacement({.slot = OtbmItemSlot::ChildNode, .tile_has_ground = true, .tile_has_items = true, .tile_ground_id = 101, .is_ground_tile = true, .last_ground_wins_always = true, .is_house_tile = true}) == OtbmTileItemAction::ReplaceGround, "ChildNode Canary 2nd ground always replaces");
 }
 
 void testGroundlessRailingsVoidAndHealing(const fs::path &dir,

@@ -278,10 +278,10 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
   if (tile_flag_overlay_) {
     tile_flag_overlay_->render(
         req.drawList, *req.camera, req.map, floor_i16,
-        req.viewSettings->show_special_tiles &&
-            !req.viewSettings->show_as_minimap,
-        req.viewSettings->show_zone_borders,
-        req.viewSettings->always_show_zones);
+        {.show_special_tiles = req.viewSettings->show_special_tiles &&
+                               !req.viewSettings->show_as_minimap,
+         .show_zone_borders = req.viewSettings->show_zone_borders,
+         .always_show_zones = req.viewSettings->always_show_zones});
   }
 
   if (house_overlay_) {
@@ -301,8 +301,10 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
   if (zone_overlay_) {
     zone_overlay_->setActiveZoneId(req.activeZoneId);
     const bool draw_zones = Rendering::ZoneOverlay::shouldRender(
-        req.map->getFormatProfile().hasZones(), req.viewSettings->show_zones,
-        req.isZoneBrushActive, req.viewSettings->show_as_minimap,
+        {.map_has_zones = req.map->getFormatProfile().hasZones(),
+         .show_zones = req.viewSettings->show_zones,
+         .is_zone_brush_active = req.isZoneBrushActive,
+         .show_as_minimap = req.viewSettings->show_as_minimap},
         req.camera->getZoom());
     zone_overlay_->render(req.drawList, *req.camera, req.map, floor_i16,
                           draw_zones, req.viewSettings->show_zone_borders);

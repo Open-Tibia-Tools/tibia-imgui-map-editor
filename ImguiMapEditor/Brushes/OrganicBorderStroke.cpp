@@ -19,10 +19,9 @@ namespace MapEditor::Brushes {
 
 bool OrganicBorderStroke::isBorderArtActive(
     const IBrush *activeBrush, const Services::BrushSettingsService *settings,
-    uint32_t modifiers, bool eraseMode, bool geometricDragActive,
-    bool ignoreGeometricDrag) noexcept {
-  if (!activeBrush || !settings || eraseMode ||
-      (!ignoreGeometricDrag && geometricDragActive)) {
+    uint32_t modifiers, const BorderArtOptions &opts) noexcept {
+  if (!activeBrush || !settings || opts.eraseMode ||
+      (!opts.ignoreGeometricDrag && opts.geometricDragActive)) {
     return false;
   }
   const auto &exp = settings->getExperimentalAutoborder();
@@ -30,7 +29,8 @@ bool OrganicBorderStroke::isBorderArtActive(
     return false;
   }
   if (activeBrush->getType() == BrushType::Ground) {
-    return !shouldDrawOnFloorBelow(activeBrush, settings, modifiers, eraseMode);
+    return !shouldDrawOnFloorBelow(activeBrush, settings, modifiers,
+                                   opts.eraseMode);
   }
   return Services::Autoborder::supportsDualGridBrush(activeBrush);
 }

@@ -416,7 +416,9 @@ bool BrushTileExecutor::paintRecordedPositions(
   intent.anchorPos = anchorPos;
 
   if (!OrganicBorderStroke::isBorderArtActive(
-          brush, settings, modifiers, false, stroke_.geometricDragActive) &&
+          brush, settings, modifiers,
+          {.eraseMode = false,
+           .geometricDragActive = stroke_.geometricDragActive}) &&
       !OrganicBorderStroke::isSmartAutoFeatherActive(
           map_, brush, settings, modifiers, false,
           stroke_.geometricDragActive) &&

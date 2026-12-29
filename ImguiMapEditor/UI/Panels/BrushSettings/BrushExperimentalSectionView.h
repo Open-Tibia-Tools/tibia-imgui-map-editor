@@ -25,12 +25,19 @@ public:
               Brushes::BrushController &controller) const;
 
 private:
+  struct ModeSelectorCapabilities {
+    bool groundOnly = false;
+    bool canFeather = false;
+    bool canBorderArt = false;
+    bool anyActive = false;
+  };
+
   [[nodiscard]] bool
   renderZOrderRow(Services::Autoborder::AutoborderExperimentalConfig &cfg,
                   bool anyActive) const;
   [[nodiscard]] bool renderModeSelectorRow(
-      Services::Autoborder::AutoborderExperimentalConfig &cfg, bool groundOnly,
-      bool canFeather, bool canBorderArt, bool anyActive) const;
+      Services::Autoborder::AutoborderExperimentalConfig &cfg,
+      const ModeSelectorCapabilities &caps) const;
   [[nodiscard]] bool renderFeatheringControls(
       Services::Autoborder::AutoborderExperimentalConfig &cfg,
       Brushes::BrushController &controller) const;

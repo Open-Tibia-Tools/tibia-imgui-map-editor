@@ -190,9 +190,9 @@ void ClientConfigurationController::applyTemplate(const Domain::ClientTemplate& 
         *draft,
         tpl,
         draft_store_,
-        autofill_identity,
-        true,
-        isClientLockedActive(selected_client_index_));
+        {.allow_autofill_identity = autofill_identity,
+         .apply_default_files = true,
+         .locked_active = isClientLockedActive(selected_client_index_)});
     ClientReadinessEvaluator::refreshDraftReadiness(*draft);
     syncFormFromSelected();
     draft_store_.rebuildFilteredVersions();

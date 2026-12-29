@@ -16,10 +16,15 @@ struct Spawn;
 
 namespace MapEditor::UI::Properties::TileStackContextMenu {
 
+struct ItemRowContextMenuOptions {
+  bool is_ground = false;
+  bool can_move_up = false;
+  bool can_move_down = false;
+};
+
 void renderItemRowContextMenu(const Domain::Item &item,
                               const Domain::ItemType *type, size_t stack_index,
-                              bool is_ground, bool can_move_up,
-                              bool can_move_down,
+                              const ItemRowContextMenuOptions &opts,
                               const TileStackRenderContext &ctx,
                               ImGuiID &pressed_submenu_header_id,
                               TileStackAction &action);

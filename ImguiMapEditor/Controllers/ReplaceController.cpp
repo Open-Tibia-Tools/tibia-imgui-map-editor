@@ -284,7 +284,7 @@ ReplaceApplyResult ReplaceController::confirmPendingExecute() {
     if (b.notify_tiles_mutated && !res.mutated_positions.empty()) {
       b.notify_tiles_mutated(res.mutated_positions);
     }
-    s.invalidateCaches(false, false, true);
+    s.invalidateCaches({.dirty_items = true});
   }
 
   const ApplyNotice notice = ReplacePlanCoordinator::formatApplyNotice(res);
@@ -331,7 +331,7 @@ void ReplaceController::setScope(SessionID session_id, ReplaceScope scope) {
   }
   s.scope = scope;
   plan_coordinator_.cancelForSession(session_id);
-  s.invalidateCaches(false, false, false);
+  s.invalidateCaches({});
   for (RuleRowTelemetry &row : s.row_telemetry) {
     row.hits_known = false;
   }
@@ -558,7 +558,7 @@ void ReplaceController::markRulesChangedInternal(SessionID session_id,
   plan_coordinator_.cancelForSession(session_id);
   plan_coordinator_.syncStaticDiagnostics(s, toPlanTargetBinding(b),
                                           /*force=*/true);
-  s.invalidateCaches(false, false, false);
+  s.invalidateCaches({});
 }
 
 } // namespace MapEditor::Controllers

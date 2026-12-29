@@ -116,8 +116,9 @@ void BrushStrokeSession::collectFreshLineFootprint(
   footprintRasterizer_.collectFreshLineFootprint(
       selection_.activeBrush(), selection_.getBrushSettingsService(),
       linePositions, paintedMask_, outFresh,
-      geometricDrag_.isGeometricActive(),
-      getDispatchMode() == StrokeDispatchMode::SpawnRect, collapseToSingleTile);
+      {.geometricDragActive = geometricDrag_.isGeometricActive(),
+       .spawnRectActive = getDispatchMode() == StrokeDispatchMode::SpawnRect,
+       .collapseToSingleTile = collapseToSingleTile});
 }
 
 bool BrushStrokeSession::finishSingleClick(const IBrush *brush, bool eraseMode,
@@ -165,8 +166,9 @@ void BrushStrokeSession::paintExpandedCenter(const Domain::Position &center,
     return;
   }
   if (map_ && OrganicBorderStroke::isBorderArtActive(
-                  brush, settings, modifiers, false,
-                  geometricDrag_.isGeometricActive())) {
+                  brush, settings, modifiers,
+                  {.eraseMode = false,
+                   .geometricDragActive = geometricDrag_.isGeometricActive()})) {
     organicBorder_.paintBorderArtClick(
         center, modifiers, settings, selection_.getPreviewService(),
         [this](const Domain::Position &c, uint32_t mods) {
@@ -269,8 +271,11 @@ void BrushStrokeSession::beginStroke(uint32_t modifiers, bool eraseMode) {
   auto *settings = selection_.getBrushSettingsService();
   const bool enableGeometric =
       ((modifiers & Modifiers::Shift) != 0) && supportsGeometricDrag(brush) &&
-      !OrganicBorderStroke::isBorderArtActive(brush, settings, modifiers,
-                                              eraseMode, false, true) &&
+      !OrganicBorderStroke::isBorderArtActive(
+          brush, settings, modifiers,
+          {.eraseMode = eraseMode,
+           .geometricDragActive = false,
+           .ignoreGeometricDrag = true}) &&
       !shouldDrawOnFloorBelow(brush, settings, modifiers, eraseMode);
   strokeFlags_ = {.active = true,
                   .eraseMode = eraseMode,
@@ -346,7 +351,8 @@ bool BrushStrokeSession::tryContinueOrganicStroke(
   auto *ps = selection_.getPreviewService();
   if (map_ && OrganicBorderStroke::isBorderArtActive(
                   brush, settings, strokeFlags_.modifiers,
-                  strokeFlags_.eraseMode, geometricDrag_.isGeometricActive())) {
+                  {.eraseMode = strokeFlags_.eraseMode,
+                   .geometricDragActive = geometricDrag_.isGeometricActive()})) {
     organicBorder_.continueBorderArtStroke(
         pos, strokeFlags_.modifiers, settings, ps,
         [this](const auto &c, uint32_t mods) {

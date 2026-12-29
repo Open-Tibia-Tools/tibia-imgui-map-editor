@@ -619,7 +619,8 @@ void testImGuiShortcutsAndEscapeLayering() {
     io.AddKeyEvent(ImGuiKey_Tab, tabDown);
     ImGui::NewFrame();
     io.WantTextInput = wantText;
-    panel.syncToolShortcuts(hovered, focused, popup);
+    panel.syncToolShortcuts(
+        {.is_hovered = hovered, .is_focused = focused, .any_popup_open = popup});
     ImGui::EndFrame();
   };
 

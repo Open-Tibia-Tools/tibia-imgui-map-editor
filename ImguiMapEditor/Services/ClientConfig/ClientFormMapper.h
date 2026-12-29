@@ -57,13 +57,17 @@ public:
     void applyOtbmFlag(ClientConfigDraft& draft, size_t otbm_raw_index, bool enabled);
     void applyClientFolder(ClientConfigDraft& draft, const std::filesystem::path& folder);
 
+    struct TemplateApplyOptions {
+        bool allow_autofill_identity = false;
+        bool apply_default_files = false;
+        bool locked_active = false;
+    };
+
     // === Template & Detection Application ===
     void applyTemplateToDraft(ClientConfigDraft& draft,
                               const Domain::ClientTemplate& tpl,
                               const ClientDraftStore& store,
-                              bool allow_autofill_identity,
-                              bool apply_default_files,
-                              bool locked_active);
+                              const TemplateApplyOptions& opts);
 
     void applyDetailedDetectionToDraft(ClientConfigDraft& draft,
                                        const DetailedAssetDetection& detailed,

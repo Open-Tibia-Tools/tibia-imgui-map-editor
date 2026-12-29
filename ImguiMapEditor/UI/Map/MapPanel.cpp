@@ -116,10 +116,8 @@ void MapPanel::resetInputState() {
   input_.reset(input_controller_, session_);
 }
 
-void MapPanel::syncToolShortcuts(bool is_hovered, bool is_focused,
-                                 bool any_popup_open) {
-  input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
-                           is_focused, any_popup_open);
+void MapPanel::syncToolShortcuts(const ToolShortcutFrameState &frame_state) {
+  input_.syncToolShortcuts(session_, selection_settings_, frame_state);
 }
 
 void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
@@ -219,8 +217,10 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
     input_controller_->setAnimationTime(anim_item_ms, anim_creature_ms);
   }
 
-  input_.syncToolShortcuts(session_, selection_settings_, is_hovered_,
-                           is_focused_, frame.any_popup_open);
+  input_.syncToolShortcuts(session_, selection_settings_,
+                           {.is_hovered = is_hovered_,
+                            .is_focused = is_focused_,
+                            .any_popup_open = frame.any_popup_open});
 
   const bool active_gesture =
       input_.isPanning() || input_.isDragSelecting() || input_.isLassoActive();
@@ -606,8 +606,11 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
       }
       wants_crosshair_cursor_ = MapPanelOverlayBuilder::presentCanvasCursor(
           overlay_ctx, draw_list, map, overlay_host_.get(), tool_state,
-          frame.mouse_pos, is_hovered_, frame.any_popup_open,
-          preview_sync.teleport_picking, preview_sync.brush_stroke_active);
+          frame.mouse_pos,
+          {.is_hovered = is_hovered_,
+           .any_popup_open = frame.any_popup_open,
+           .teleport_picking = preview_sync.teleport_picking,
+           .brush_stroke_active = preview_sync.brush_stroke_active});
     }
   }
   draw_list->PopClipRect();

@@ -250,12 +250,15 @@ void renderBrushGroupsSection(const Domain::Item &item, size_t stack_index,
 
 void renderItemRowContextMenu(const Domain::Item &item,
                               const Domain::ItemType *type, size_t stack_index,
-                              bool is_ground, bool can_move_up,
-                              bool can_move_down,
+                              const ItemRowContextMenuOptions &opts,
                               const TileStackRenderContext &ctx,
                               ImGuiID &pressed_submenu_header_id,
                               TileStackAction &action) {
   if (!ImGui::BeginPopupContextItem("##RowCtx")) return;
+
+  const bool is_ground = opts.is_ground;
+  const bool can_move_up = opts.can_move_up;
+  const bool can_move_down = opts.can_move_down;
 
   const uint16_t sid = safeServerId(item);
   const uint32_t cid =

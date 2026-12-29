@@ -313,19 +313,17 @@ void ClientFormMapper::applyClientFolder(ClientConfigDraft& draft,
 void ClientFormMapper::applyTemplateToDraft(ClientConfigDraft& draft,
                                             const Domain::ClientTemplate& tpl,
                                             const ClientDraftStore& store,
-                                            bool allow_autofill_identity,
-                                            bool apply_default_files,
-                                            bool locked_active) {
+                                            const TemplateApplyOptions& opts) {
     auto& cv = draft.client;
     const bool was_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
     const bool now_proto = (tpl.data_source == Domain::ItemDataSource::Protobuf);
     const bool source_family_changed = (was_proto != now_proto);
 
-    if (allow_autofill_identity) {
+    if (opts.allow_autofill_identity) {
         const bool can_fill_name =
             (ClientReadinessEvaluator::isPlaceholderClientName(cv.getName()) ||
              (draft.is_new && !draft.user_edited_name)) &&
-            !locked_active;
+            !opts.locked_active;
         if (can_fill_name) {
             cv.setName(store.makeUniqueName(
                 ClientReadinessEvaluator::formatDefaultNameFromTemplate(tpl), cv.getIndex()));
@@ -362,7 +360,7 @@ void ClientFormMapper::applyTemplateToDraft(ClientConfigDraft& draft,
     cv.setDataDirectory(tpl_data_dir);
     draft.data_dir_origin = AssetSourceOrigin::BundledData;
 
-    if (apply_default_files) {
+    if (opts.apply_default_files) {
         if (now_proto) {
             if (cv.getMetadataFile().empty() || source_family_changed) {
                 cv.setMetadataFile(tpl.metadata_file.empty()
@@ -419,7 +417,10 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
               detailed, cv.getClientPath(), templates)
         : nullptr;
     if (matched_tpl != nullptr) {
-        applyTemplateToDraft(draft, *matched_tpl, store, true, false, locked_active);
+        applyTemplateToDraft(draft, *matched_tpl, store,
+                             {.allow_autofill_identity = true,
+                              .apply_default_files = false,
+                              .locked_active = locked_active});
         st["dataSource"] = Domain::PropertyVisualState::Pending;
     } else if (fill_empty_template_fields &&
                (ClientReadinessEvaluator::isPlaceholderClientName(cv.getName()) ||

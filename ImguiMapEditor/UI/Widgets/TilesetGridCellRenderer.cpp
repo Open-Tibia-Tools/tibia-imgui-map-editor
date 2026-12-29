@@ -170,7 +170,7 @@ bool TilesetGridCellRenderer::shouldAutoExpandSection(
 
 void TilesetGridCellRenderer::handleEntryInteractions(
     const TilesetGridRenderContext &ctx, const PaletteDisplayEntry &entry,
-    int flatIndex, bool isSelected, bool isHovered, bool isClicked,
+    int flatIndex, const EntryInteractionState &state,
     TilesetGridInteraction &interactionOut) {
   if (!entry.brush) {
     return;
@@ -205,14 +205,14 @@ void TilesetGridCellRenderer::handleEntryInteractions(
     }
   }
 
-  if (isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+  if (state.isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
       (ctx.model->isFiltering() || ctx.model->isFilterAll())) {
     tooltipCard_.onClick(entry.brush);
     interactionOut.doubleClickedEntry = &entry;
     return;
   }
 
-  if (!isClicked) {
+  if (!state.isClicked) {
     return;
   }
   tooltipCard_.onClick(entry.brush);
@@ -220,7 +220,7 @@ void TilesetGridCellRenderer::handleEntryInteractions(
   const bool allowMultiSelect = !ctx.model->isFilterAll();
   interactionOut.clickedEntry = &entry;
   interactionOut.clickedFlatIndex = flatIndex;
-  interactionOut.clickedWasSelected = isSelected;
+  interactionOut.clickedWasSelected = state.isSelected;
   interactionOut.ctrlHeld = allowMultiSelect && ImGui::GetIO().KeyCtrl;
   interactionOut.shiftHeld = allowMultiSelect && ImGui::GetIO().KeyShift;
 }
@@ -319,8 +319,11 @@ void TilesetGridCellRenderer::renderGridRun(
         };
         renderGridSlot(dl, spec, slotColors);
 
-        handleEntryInteractions(ctx, entry, flatIdx, isSelected, isHovered,
-                                isClicked, interactionOut);
+        handleEntryInteractions(ctx, entry, flatIdx,
+                                {.isSelected = isSelected,
+                                 .isHovered = isHovered,
+                                 .isClicked = isClicked},
+                                interactionOut);
         ImGui::PopID();
       }
     }
@@ -403,8 +406,11 @@ void TilesetGridCellRenderer::renderListRun(
       };
       renderListRow(dl, spec, slotColors);
 
-      handleEntryInteractions(ctx, entry, flatIdx, isSelected, isHovered,
-                              isClicked, interactionOut);
+      handleEntryInteractions(ctx, entry, flatIdx,
+                              {.isSelected = isSelected,
+                               .isHovered = isHovered,
+                               .isClicked = isClicked},
+                              interactionOut);
       ImGui::PopID();
     }
   }

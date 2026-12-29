@@ -248,8 +248,10 @@ void SmartSuggestionsPanel::render(const ReplaceDialogRenderContext &ctx,
   renderSourceHeaderChip(ctx);
 
   bool prefs_changed = false;
-  renderReplaceGridToolbar("sugg_toolbar", toolbar_, true, &prefs_changed,
-                           false);
+  renderReplaceGridToolbar("sugg_toolbar", toolbar_,
+                           {.show_score_toggle = true,
+                            .show_sort_buttons = false},
+                           &prefs_changed);
   toolbar_.sort_key = Services::PaletteSortKey::Default;
   if (prefs_changed) {
     syncSettingsFromToolbar(settings);

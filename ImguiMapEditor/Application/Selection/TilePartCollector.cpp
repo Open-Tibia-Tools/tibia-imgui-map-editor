@@ -223,8 +223,7 @@ bool TilePartCollector::mayItemOverlapAabb(
 
 void TilePartCollector::computeItemParts(
     const Domain::Item *item, const Domain::ItemType *type,
-    const Domain::Position &pos, float sx, float sy, float elev,
-    bool hook_south, bool hook_east, bool fallback_frame0,
+    const Domain::Position &pos, const ItemPartOptions &opts,
     std::vector<Rendering::SpritePartRect> &out) {
   out.clear();
   if (!item || !type || type->sprite_ids.empty() || !ctx_ptr_) return;
@@ -233,21 +232,21 @@ void TilePartCollector::computeItemParts(
       pos.x,
       pos.y,
       pos.z,
-      std::clamp(elev, 0.0f, kMaxElev),
+      std::clamp(opts.elevation, 0.0f, kMaxElev),
       true,
       item->getSubtype(),
-      hook_south,
-      hook_east,
+      opts.hook_south,
+      opts.hook_east,
       ctx.anim_time_ms,
       ctx.view_settings ? ctx.view_settings->animate_items : true,
       (ctx.zoom > 0.0f) ? ctx.zoom : 1.0f,
       0u,
-      sx,
-      sy,
+      opts.shift_x,
+      opts.shift_y,
       1.0f,
       ctx.fluid_mapping.value_or(Domain::FluidMapping::Tfs)};
   Rendering::computeItemPartRects(*type, params, dims_, out);
-  if (fallback_frame0 && alpha_cache_ && type->frames > 1 &&
+  if (opts.fallback_frame0 && alpha_cache_ && type->frames > 1 &&
       params.show_animations) {
     const bool missing = std::any_of(
         out.begin(), out.end(), [this](const Rendering::SpritePartRect &p) {
@@ -406,9 +405,14 @@ void TilePartCollector::collectTileWithHit(
          (!slot.is_ground && match_hit_id->type == EntityType::Item &&
           match_hit_id->stack_index == slot.stack_index));
     if (is_hit && out_hit_parts) {
-      computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                       slot.elevation_before, slots.hook_south, slots.hook_east,
-                       fallback_frame0, *out_hit_parts);
+      computeItemParts(slot.item, slot.type, pos,
+                       {.shift_x = shift_x,
+                        .shift_y = shift_y,
+                        .elevation = slot.elevation_before,
+                        .hook_south = slots.hook_south,
+                        .hook_east = slots.hook_east,
+                        .fallback_frame0 = fallback_frame0},
+                       *out_hit_parts);
       seen_hit = true;
       return;
     }
@@ -418,9 +422,14 @@ void TilePartCollector::collectTileWithHit(
                             hit_min_x, hit_min_y, hit_max_x, hit_max_y, &dims_)) {
       return;
     }
-    computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                     slot.elevation_before, slots.hook_south, slots.hook_east,
-                     fallback_frame0, tmp_parts_);
+    computeItemParts(slot.item, slot.type, pos,
+                     {.shift_x = shift_x,
+                      .shift_y = shift_y,
+                      .elevation = slot.elevation_before,
+                      .hook_south = slots.hook_south,
+                      .hook_east = slots.hook_east,
+                      .fallback_frame0 = fallback_frame0},
+                     tmp_parts_);
     flushTmp();
   };
 

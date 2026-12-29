@@ -24,10 +24,9 @@ namedBrushEpochOf(const Brushes::BrushRegistry *registry) noexcept {
 
 } // namespace
 
-void ReplaceSessionState::invalidateCaches(bool clear_suggestions,
-                                           bool reset_diag, bool dirty_items,
-                                           bool clear_scope) {
-  if (clear_suggestions) {
+void ReplaceSessionState::invalidateCaches(
+    const ReplaceCacheInvalidation &opts) {
+  if (opts.clear_suggestions) {
     suggestions.clear();
   }
   preview_snapshot = {};
@@ -36,15 +35,15 @@ void ReplaceSessionState::invalidateCaches(bool clear_suggestions,
   pending_telemetry_key.valid = false;
   dry_run_dirty = true;
   dry_run_dirty_since = std::chrono::steady_clock::now();
-  if (reset_diag) {
+  if (opts.reset_diag) {
     diag_item_store = nullptr;
     diag_catalog_epoch = 0ULL;
   }
-  if (dirty_items) {
+  if (opts.dirty_items) {
     viewport_items_loaded = false;
     selection_items_dirty = true;
   }
-  if (clear_scope) {
+  if (opts.clear_scope) {
     viewport_items.clear();
     viewport_brushes.clear();
     viewport_brush_epoch = 0ULL;
@@ -59,7 +58,10 @@ void ReplaceSessionState::invalidateCaches(bool clear_suggestions,
 void ReplaceSessionState::resetForClientChange() {
   row_telemetry.clear();
   selected_suggestion_item_id = 0u;
-  invalidateCaches(true, true, true, true);
+  invalidateCaches({.clear_suggestions = true,
+                    .reset_diag = true,
+                    .dirty_items = true,
+                    .clear_scope = true});
 }
 
 void ReplaceSessionState::initializeScopeForOpen(bool selection_only,
@@ -273,7 +275,7 @@ void ReplaceSessionState::onSelectionChanged() noexcept {
   ++selection_epoch;
   selection_items_dirty = true;
   if (scope == ReplaceScope::Selection) {
-    invalidateCaches(false, false, false);
+    invalidateCaches({});
   }
 }
 

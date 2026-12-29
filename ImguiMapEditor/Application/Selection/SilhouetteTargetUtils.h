@@ -65,11 +65,21 @@ resolveEffectiveLiveTile(const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data,
     const Services::TechnicalItemRegistry *tech_items) noexcept;
 
-void inspectTargetItem(const Domain::Item *item, const Domain::ItemType *type,
-                       const Services::ClientDataService *client_data,
-                       const Services::TechnicalItemRegistry *tech_items,
-                       bool animate_items, bool zoom_allows_anim,
-                       bool &out_synth, bool &out_animated) noexcept;
+struct TargetItemInspectOptions {
+  bool animate_items = false;
+  bool zoom_allows_anim = false;
+};
+
+struct TargetItemInspection {
+  bool is_synthetic = false;
+  bool is_animated = false;
+};
+
+[[nodiscard]] TargetItemInspection inspectTargetItem(
+    const Domain::Item *item, const Domain::ItemType *type,
+    const Services::ClientDataService *client_data,
+    const Services::TechnicalItemRegistry *tech_items,
+    const TargetItemInspectOptions &opts) noexcept;
 
 [[nodiscard]] bool isCreatureMissingAppearance(
     const Domain::Creature &creature,

@@ -97,8 +97,13 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
         item_type->isBlocking() || (tile_meta && tile_meta->is_tile_blocking);
     const bool is_house = tile_meta && tile_meta->is_house_tile;
     const uint32_t house_id = tile_meta ? tile_meta->house_id : 0u;
-    const uint32_t render_flags =
-        buildSpriteRenderFlags(true, false, is_blocking, is_house, is_selected);
+    const uint32_t render_flags = buildSpriteRenderFlags({
+        .is_ground = true,
+        .is_border = false,
+        .is_blocking = is_blocking,
+        .is_house_tile = is_house,
+        .is_selected = is_selected,
+    });
 
     // Delegate to ItemRenderer for actual sprite queueing
     item_renderer_.queueWithColor(

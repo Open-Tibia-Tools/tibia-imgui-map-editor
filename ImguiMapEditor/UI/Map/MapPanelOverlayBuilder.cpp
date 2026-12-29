@@ -224,10 +224,10 @@ bool MapPanelOverlayBuilder::presentCanvasCursor(
     const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,
     Domain::ChunkedMap *map, IMapOverlayHost *overlay_host,
     const Core::ActiveCanvasToolState &tool_state, const glm::vec2 &mouse_pos,
-    bool is_hovered, bool any_popup_open, bool teleport_picking,
-    bool brush_stroke_active) {
-  if (teleport_picking) {
-    const bool hovering_canvas = is_hovered && !any_popup_open;
+    const CanvasCursorState &cursor_state) {
+  if (cursor_state.teleport_picking) {
+    const bool hovering_canvas =
+        cursor_state.is_hovered && !cursor_state.any_popup_open;
     const bool panning = ctx.input && ctx.input->isPanning();
     if (panning) {
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
@@ -244,7 +244,8 @@ bool MapPanelOverlayBuilder::presentCanvasCursor(
   }
 
   const auto cursor_spec = Tools::resolveCursorSpec(
-      tool_state, ctx.brush_controller, is_hovered, brush_stroke_active);
+      tool_state, ctx.brush_controller, cursor_state.is_hovered,
+      cursor_state.brush_stroke_active);
   const uint16_t swatch_id =
       (cursor_spec.has_value() &&
        cursor_spec->kind == Core::CanvasCursorKind::Bucket &&
@@ -254,8 +255,9 @@ bool MapPanelOverlayBuilder::presentCanvasCursor(
           ? ctx.brush_controller->getCurrentBrush()->getPreviewItemId()
           : uint16_t{0};
   const bool show_cursor_chip =
-      !any_popup_open && (is_hovered || brush_stroke_active ||
-                          tool_state.isPanning || tool_state.isLassoActive);
+      !cursor_state.any_popup_open &&
+      (cursor_state.is_hovered || cursor_state.brush_stroke_active ||
+       tool_state.isPanning || tool_state.isLassoActive);
   Tools::applyCanvasCursor(
       draw_list, mouse_pos, *ctx.camera, overlay_host, cursor_spec,
       show_cursor_chip, ctx.renderer ? ctx.renderer->getClientData() : nullptr,

@@ -99,10 +99,14 @@ constexpr uint8_t datGenerationForFormat(DatFormat fmt) noexcept {
   }
 }
 
-constexpr DatFormat datFormatForGenerationFlags(uint8_t generation,
-                                                bool extended,
-                                                bool frame_durations,
-                                                bool frame_groups) noexcept {
+struct DatGenerationFlags {
+  bool extended = false;
+  bool frame_durations = false;
+  bool frame_groups = false;
+};
+
+constexpr DatFormat datFormatForGenerationFlags(
+    uint8_t generation, const DatGenerationFlags &flags) noexcept {
   switch (generation) {
   case 1u:
     return DatFormat::Format710;
@@ -113,11 +117,12 @@ constexpr DatFormat datFormatForGenerationFlags(uint8_t generation,
   case 4u:
     return DatFormat::Format78;
   case 5u:
-    return extended ? DatFormat::Format96 : DatFormat::Format86;
+    return flags.extended ? DatFormat::Format96 : DatFormat::Format86;
   case 6u:
-    return frame_groups
+    return flags.frame_groups
                ? DatFormat::Format1057
-               : (frame_durations ? DatFormat::Format1050 : DatFormat::Format1010);
+               : (flags.frame_durations ? DatFormat::Format1050
+                                        : DatFormat::Format1010);
   default:
     return DatFormat::Unknown;
   }

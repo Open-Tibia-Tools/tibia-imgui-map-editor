@@ -57,12 +57,18 @@ private:
                                   glm::vec2 &out_min_px,
                                   glm::vec2 &out_max_px) const;
 
+  struct ItemHitTestOptions {
+    float elevation = 0.0f;
+    bool hook_south = false;
+    bool hook_east = false;
+    bool allow_placeholder_fallback = false;
+  };
+
   [[nodiscard]] bool hitTestItem(const Domain::Item *item,
                                  const Domain::ItemType *item_type,
                                  const Domain::Position &tile_pos,
-                                 const glm::vec2 &local_px, float elevation,
-                                 bool hook_south, bool hook_east,
-                                 bool allow_placeholder_fallback,
+                                 const glm::vec2 &local_px,
+                                 const ItemHitTestOptions &opts,
                                  glm::vec2 &out_min_px,
                                  glm::vec2 &out_max_px) const;
 

@@ -193,11 +193,14 @@ void classifyOverrideTiles(
       const bool is_a = classifyPassEntity(*roles, id, PassKind::Alert) ==
                         SilhouetteMaskRole::Target;
       if (!is_p && !is_a) return;
-      bool synth = false;
-      inspectTargetItem(item, type, req.client_data, req.technical_items,
-                        animate_items, zoom_allows_anim, synth,
-                        summary.has_animated_targets);
-      if (synth) {
+      const TargetItemInspection inspected = inspectTargetItem(
+          item, type, req.client_data, req.technical_items,
+          {.animate_items = animate_items,
+           .zoom_allows_anim = zoom_allows_anim});
+      if (inspected.is_animated) {
+        summary.has_animated_targets = true;
+      }
+      if (inspected.is_synthetic) {
         tile_primary_synth |= is_p;
         tile_alert_synth |= is_a;
       }

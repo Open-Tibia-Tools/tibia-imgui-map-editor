@@ -30,6 +30,12 @@ struct SelectionSettings;
 
 namespace UI {
 
+struct ToolShortcutFrameState {
+  bool is_hovered = false;
+  bool is_focused = false;
+  bool any_popup_open = false;
+};
+
 /**
  * Handles top-level user input routing for the map panel (camera navigation,
  * mode intercepts, context-menu trigger) and delegates selection gestures and
@@ -54,7 +60,7 @@ public:
    */
   void syncToolShortcuts(const Core::ISessionPasteView *paste_view,
                          const Domain::SelectionSettings *selection_settings,
-                         bool is_hovered, bool is_focused, bool any_popup_open);
+                         const ToolShortcutFrameState &frame_state);
 
   [[nodiscard]] bool isMagicWandInputActive(
       const Domain::SelectionSettings *selection_settings) const noexcept;

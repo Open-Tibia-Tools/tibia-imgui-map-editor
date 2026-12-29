@@ -63,12 +63,17 @@ public:
     return stampCommitted_;
   }
 
+  struct BorderArtOptions {
+    bool eraseMode = false;
+    bool geometricDragActive = false;
+    bool ignoreGeometricDrag = false;
+  };
+
   [[nodiscard]] static bool
   isBorderArtActive(const IBrush *activeBrush,
                     const Services::BrushSettingsService *settings,
-                    uint32_t modifiers, bool eraseMode,
-                    bool geometricDragActive,
-                    bool ignoreGeometricDrag = false) noexcept;
+                    uint32_t modifiers,
+                    const BorderArtOptions &opts) noexcept;
 
   [[nodiscard]] static bool
   isSmartAutoFeatherActive(const Domain::ChunkedMap *map,

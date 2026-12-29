@@ -65,6 +65,13 @@ struct MapPanelOverlayBuildContext {
   uint32_t active_house_id = 0u;
 };
 
+struct CanvasCursorState {
+  bool is_hovered = false;
+  bool any_popup_open = false;
+  bool teleport_picking = false;
+  bool brush_stroke_active = false;
+};
+
 /**
  * Stateless helper assembling Selection / World / Preview / Status overlay
  * requests and canvas cursor presentation for MapPanel.
@@ -105,8 +112,7 @@ public:
       const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,
       Domain::ChunkedMap *map, IMapOverlayHost *overlay_host,
       const Core::ActiveCanvasToolState &tool_state, const glm::vec2 &mouse_pos,
-      bool is_hovered, bool any_popup_open, bool teleport_picking,
-      bool brush_stroke_active);
+      const CanvasCursorState &cursor_state);
 };
 
 } // namespace UI
