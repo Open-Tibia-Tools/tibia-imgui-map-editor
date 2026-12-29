@@ -10,26 +10,6 @@
 namespace MapEditor::UI {
 namespace {
 
-class ScopedBadgeFont {
-  bool pushed_ = false;
-
-public:
-  explicit ScopedBadgeFont(float sizePx) noexcept {
-    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetFont() != nullptr &&
-        sizePx > 0.0f) {
-      ImGui::PushFont(nullptr, sizePx);
-      pushed_ = true;
-    }
-  }
-  ~ScopedBadgeFont() noexcept {
-    if (pushed_ && ImGui::GetCurrentContext() != nullptr) {
-      ImGui::PopFont();
-    }
-  }
-  ScopedBadgeFont(const ScopedBadgeFont &) = delete;
-  ScopedBadgeFont &operator=(const ScopedBadgeFont &) = delete;
-};
-
 [[nodiscard]] ImU32 scaleChannelColor(uint8_t r, uint8_t g, uint8_t b,
                                       float mul, float add, uint8_t a) noexcept {
   auto ch = [mul, add](uint8_t c) noexcept -> int {
@@ -52,8 +32,7 @@ void drawBevel1px(ImDrawList *dl, float x0, float y0, float x1, float y1,
 
 void drawIndicatorBadgeImpl(ImDrawList *dl, uint8_t r, uint8_t g, uint8_t b,
                             std::string_view fullSv, std::string_view shortSv,
-                            ImVec2 minPos, ImVec2 maxPos, float alpha,
-                            float fontSize) {
+                            ImVec2 minPos, ImVec2 maxPos, float alpha) {
   if (!dl) {
     return;
   }
@@ -91,20 +70,11 @@ void drawIndicatorBadgeImpl(ImDrawList *dl, uint8_t r, uint8_t g, uint8_t b,
     return;
   }
 
-  float chosenFontSize = fontSize;
-  if (chosenFontSize <= 0.0f) {
-    if (w >= 80.0f) {
-      chosenFontSize = Typography::getSize(Typography::Role::Title);
-    } else if (w >= 44.0f) {
-      chosenFontSize = Typography::getSize(Typography::Role::Body);
-    } else if (w >= 26.0f) {
-      chosenFontSize = std::clamp(
-          w * 0.30f, 8.0f, Typography::getSize(Typography::Role::Small));
-    } else {
-      chosenFontSize = Typography::getSize(Typography::Role::Small);
-    }
-  }
-  ScopedBadgeFont badgeFont(chosenFontSize);
+  const Typography::Role badgeRole =
+      (w >= 80.0f) ? Typography::Role::Title
+                   : ((w >= 44.0f) ? Typography::Role::Body
+                                   : Typography::Role::Small);
+  Typography::ScopedFont badgeFont(badgeRole);
   const ImVec2 fullSz =
       ImGui::CalcTextSize(fullSv.data(), fullSv.data() + fullSv.size());
   const bool useShort =
@@ -371,23 +341,21 @@ indicatorToTooltipBadge(Core::TileIndicatorType type) noexcept {
 }
 
 void drawTileIndicator(ImDrawList *dl, Core::TileIndicatorType type,
-                       ImVec2 minPos, ImVec2 maxPos, float alpha,
-                       float fontSize) {
+                       ImVec2 minPos, ImVec2 maxPos, float alpha) {
   if (!dl || type == Core::TileIndicatorType::None) {
     return;
   }
   const auto visual = Core::getTileIndicatorVisual(type);
   drawIndicatorBadgeImpl(dl, visual.r, visual.g, visual.b, visual.fullLabel,
-                         visual.shortLabel, minPos, maxPos, alpha, fontSize);
+                         visual.shortLabel, minPos, maxPos, alpha);
 }
 
 void drawCustomTileIndicator(ImDrawList *dl, ImVec2 minPos, ImVec2 maxPos,
                              uint8_t r, uint8_t g, uint8_t b,
                              std::string_view fullLabel,
-                             std::string_view shortLabel, float alpha,
-                             float fontSize) {
+                             std::string_view shortLabel, float alpha) {
   drawIndicatorBadgeImpl(dl, r, g, b, fullLabel, shortLabel, minPos, maxPos,
-                         alpha, fontSize);
+                         alpha);
 }
 
 void drawMapTileIndicator(ImDrawList *dl, Core::TileIndicatorType type,

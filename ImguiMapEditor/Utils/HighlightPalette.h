@@ -20,15 +20,6 @@ struct RgbaColor {
     const uint32_t ab = Core::highlightFloatToByte(a);
     return (ab << 24u) | (bb << 16u) | (gb << 8u) | rb;
   }
-
-  // Packed 0xAARRGGBB (matches cursor badge / zone accent layout).
-  [[nodiscard]] uint32_t toArgb32() const noexcept {
-    const uint32_t rb = Core::highlightFloatToByte(r);
-    const uint32_t gb = Core::highlightFloatToByte(g);
-    const uint32_t bb = Core::highlightFloatToByte(b);
-    const uint32_t ab = Core::highlightFloatToByte(a);
-    return (ab << 24u) | (rb << 16u) | (gb << 8u) | bb;
-  }
 };
 
 struct DerivedHighlightPalette {

@@ -97,10 +97,6 @@ oklabToLinearRgb(OklabColor lab) noexcept {
   return {lab.L, c, h};
 }
 
-[[nodiscard]] inline OklabColor oklchToOklab(OklchColor lch) noexcept {
-  return {lch.L, lch.C * std::cos(lch.h), lch.C * std::sin(lch.h)};
-}
-
 [[nodiscard]] inline bool
 isLinearRgbInGamut(const std::array<float, 3> &lin) noexcept {
   constexpr float kEps = 1e-5f;

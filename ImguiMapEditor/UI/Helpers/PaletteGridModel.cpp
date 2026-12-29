@@ -186,13 +186,6 @@ void BrushDecayIndex::clear() noexcept {
   lastItemCount_ = 0;
 }
 
-void BrushDecayIndex::setGeneration(uint64_t generation) noexcept {
-  if (generation != generation_) {
-    generation_ = generation;
-    clear();
-  }
-}
-
 void PaletteGridModel::invalidateDecayCache() noexcept {
   decayIndex_.clear();
   dirty_ = true;
@@ -418,21 +411,6 @@ PaletteGridModel::findEntry(const Brushes::IBrush *brush) const noexcept {
   for (const auto &run : runs_) {
     for (const auto &entry : run.entries) {
       if (entry.brush == brush) {
-        return &entry;
-      }
-    }
-  }
-  return nullptr;
-}
-
-const PaletteDisplayEntry *
-PaletteGridModel::findEntryByName(std::string_view brushName) const noexcept {
-  if (brushName.empty()) {
-    return nullptr;
-  }
-  for (const auto &run : runs_) {
-    for (const auto &entry : run.entries) {
-      if (entry.brush && entry.brush->getName() == brushName) {
         return &entry;
       }
     }

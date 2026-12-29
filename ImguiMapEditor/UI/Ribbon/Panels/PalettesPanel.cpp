@@ -124,7 +124,7 @@ void PalettesPanel::renderPaletteButton(const std::string &paletteName) {
   Utils::RenderToggleButton(
       icon, isActive, tooltip.c_str(),
       [this, &paletteName]() {
-        windowManager_->togglePaletteWindow(paletteName);
+        windowManager_->showOrFocusPalette(paletteName);
       },
       label.c_str());
 }

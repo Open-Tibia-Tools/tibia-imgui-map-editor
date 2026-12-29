@@ -4,6 +4,7 @@
 #include <array>
 #include <format>
 #include <limits>
+#include <span>
 #include <unordered_set>
 #include <utility>
 
@@ -364,30 +365,6 @@ TooltipCardData buildBrushTooltipCardData(const TooltipBrushFacts &input) {
   appendVisualAndDecayFields(input.visual, input.decay, decaying, totalItems,
                              card.leftFields);
   TooltipDetail::populateBrushVisualGrids(input, card);
-  return card;
-}
-
-TooltipCardData buildItemTooltipCardData(const TooltipItemFacts &input) {
-  TooltipCardData card;
-  card.title = input.name.empty() ? std::format("Item {}", input.serverId)
-                                  : input.name;
-  card.subtitle =
-      formatTypeSubtitle(input.kind, input.serverId, input.clientId);
-  card.headerItemId = input.serverId;
-
-  std::vector<std::string_view> flags = describeTooltipFlags(input.flags);
-  if (flags.size() > kMaxFlags) {
-    flags.resize(kMaxFlags);
-  }
-  if (!flags.empty()) {
-    card.attributeGroups.push_back(TooltipAttributeGroup{
-        .title = "Attributes",
-        .items = makeAttributeItems(flags),
-    });
-  }
-  appendVisualAndDecayFields(input.visual, input.decay,
-                             input.flags.decays ? 1u : 0u, 1u, card.leftFields);
-  TooltipDetail::appendItemVisualGrids(input.rotateToIds, input.decay, card);
   return card;
 }
 

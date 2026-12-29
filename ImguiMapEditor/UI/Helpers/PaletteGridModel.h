@@ -105,7 +105,7 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
 /**
  * Caches whether any item owned by a brush has ItemFlag::Decays.
  * Reuses internal scratch buffers and auto-invalidates when ClientDataService
- * changes or when generation is bumped.
+ * changes.
  */
 class BrushDecayIndex {
 public:
@@ -114,11 +114,8 @@ public:
                 const Services::ClientDataService *clientData);
 
   void clear() noexcept;
-  void setGeneration(uint64_t generation) noexcept;
-  [[nodiscard]] uint64_t getGeneration() const noexcept { return generation_; }
 
 private:
-  uint64_t generation_ = 0;
   const Services::ClientDataService *lastClientData_ = nullptr;
   size_t lastItemCount_ = 0;
   std::unordered_map<const Brushes::IBrush *, bool> cache_;
@@ -195,15 +192,9 @@ public:
   [[nodiscard]] const std::vector<PaletteDisplayRun> &getRuns() const noexcept {
     return runs_;
   }
-  [[nodiscard]] size_t getTotalBrushCount() const noexcept {
-    return totalBrushCount_;
-  }
   [[nodiscard]] bool isEmpty() const noexcept { return totalBrushCount_ == 0; }
   [[nodiscard]] bool isFiltering() const noexcept { return isFiltering_; }
   [[nodiscard]] bool isFilterAll() const noexcept { return filterAll_; }
-  [[nodiscard]] bool isSorted() const noexcept {
-    return sortKey_ != Services::PaletteSortKey::Default;
-  }
   [[nodiscard]] bool canDragReorder() const noexcept {
     return !isFiltering_ && !filterAll_ &&
            sortKey_ == Services::PaletteSortKey::Default;
@@ -212,8 +203,6 @@ public:
   [[nodiscard]] const PaletteDisplayEntry *firstEntry() const noexcept;
   [[nodiscard]] const PaletteDisplayEntry *
   findEntry(const Brushes::IBrush *brush) const noexcept;
-  [[nodiscard]] const PaletteDisplayEntry *
-  findEntryByName(std::string_view brushName) const noexcept;
 
   [[nodiscard]] BrushDecayIndex &decayIndex() noexcept { return decayIndex_; }
   [[nodiscard]] const BrushDecayIndex &decayIndex() const noexcept {

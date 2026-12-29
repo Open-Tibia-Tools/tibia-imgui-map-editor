@@ -60,8 +60,6 @@ public:
                               const char *idScope = "PaletteToolbar",
                               const PaletteToolbarOptions &options = {});
 
-  void requestFocusSearch() noexcept { focusSearchRequested_ = true; }
-
 private:
   void renderActionButtonsRow(Services::AppSettings &settings,
                               PaletteToolbarResult &result,
@@ -69,8 +67,6 @@ private:
   void renderSearchRow(Services::AppSettings &settings, char *searchBuf,
                        size_t searchBufSize, PaletteToolbarResult &result,
                        const PaletteToolbarOptions &options);
-
-  bool focusSearchRequested_ = false;
 };
 
 } // namespace MapEditor::UI

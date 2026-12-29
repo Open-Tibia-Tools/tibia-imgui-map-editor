@@ -230,11 +230,6 @@ ImU32 getDogEarColor(PaletteDogEarCategory category, bool isLightTheme) noexcept
   }
 }
 
-ImVec4 getDogEarColorVec4(PaletteDogEarCategory category,
-                          bool isLightTheme) noexcept {
-  return ImGui::ColorConvertU32ToFloat4(getDogEarColor(category, isLightTheme));
-}
-
 float paletteGridLabelHeight() {
   if (ImGui::GetCurrentContext() == nullptr) return kPaletteSlotLabelHeight;
   Typography::ScopedFont smallFont(Typography::Role::Small);

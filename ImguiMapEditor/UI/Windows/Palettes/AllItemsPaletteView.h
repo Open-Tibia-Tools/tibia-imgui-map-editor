@@ -50,19 +50,6 @@ public:
   effectiveHideEmpty(const Services::AppSettings &settings) const noexcept;
   [[nodiscard]] bool
   effectiveHideEmpty(const HardcodedPaletteContext &ctx) const noexcept;
-  [[nodiscard]] bool hasTransientShowEmptyOverride() const noexcept {
-    return transientShowEmptyOverride_;
-  }
-  [[nodiscard]] std::optional<uint16_t>
-  getPendingScrollServerId() const noexcept {
-    return pendingScrollServerId_;
-  }
-  [[nodiscard]] bool isTooltipShown() const noexcept {
-    return tooltipCard_.isShown();
-  }
-  [[nodiscard]] const AllItemsCatalogCache &catalogCache() const noexcept {
-    return *this;
-  }
   [[nodiscard]] std::span<const size_t> filteredIndices() const noexcept {
     return filteredIndices_;
   }

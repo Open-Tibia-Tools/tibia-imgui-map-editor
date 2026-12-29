@@ -308,15 +308,15 @@ void testFilterSortSeparatorsAndDragLock() {
   crossIn.clientData = &clientData;
   model.sync(crossIn);
   require(!model.canDragReorder(), "filterAll must lock drag reorder");
-  require(model.getTotalBrushCount() == 2 && model.firstEntry() &&
-              model.firstEntry()->sourcePalette == "RAW",
+  require(model.getRuns().size() == 1 && model.getRuns()[0].entries.size() == 2 &&
+              model.firstEntry() && model.firstEntry()->sourcePalette == "RAW",
           "Cross-palette deduplication/source attribution mismatch");
 
   // Regression: non-empty -> empty crossPaletteBrushes with filterAll=true must rebuild.
   crossIn.crossPaletteBrushes = {};
   require(model.sync(crossIn),
           "filterAll non-empty -> empty crossPaletteBrushes must trigger rebuild");
-  require(model.getTotalBrushCount() == 4 && model.getRuns().size() == 1 &&
+  require(model.getRuns().size() == 1 && model.getRuns()[0].entries.size() == 4 &&
               !model.getRuns()[0].hasSeparator,
           "Fallback to normal mode after clearing crossPaletteBrushes mismatch");
 }

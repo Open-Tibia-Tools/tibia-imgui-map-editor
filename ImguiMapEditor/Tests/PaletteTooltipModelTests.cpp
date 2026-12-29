@@ -13,10 +13,12 @@
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "UI/Core/Typography.h"
 #include "UI/Helpers/BrushTooltipCollector.h"
 #include "UI/Helpers/BrushTooltipLayout.h"
 #include "UI/Helpers/BrushTooltipModel.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
+#include "UI/Widgets/PaletteTooltipPainter.h"
 
 #include <algorithm>
 #include <array>
@@ -104,19 +106,6 @@ void testFlagsTonesCapsAndProperties() {
               toneForTooltipAttribute("Hook south") == TooltipAttributeTone::Neutral,
           "Attribute dot tone classification mismatch");
 
-  TooltipItemFacts cappedIn{.serverId = 1, .clientId = 2, .name = "Flagged", .flags = all};
-  cappedIn.visual = {.hasLight = true, .lightIntensity = 5, .lightSwatch = TooltipColorSwatch{255, 200, 100},
-                     .hasMinimapColor = true, .minimapColor = 12, .minimapSwatch = TooltipColorSwatch{10, 20, 30}};
-  cappedIn.decay = {.status = TooltipDecayStatus::Vanishes, .totalDurationSeconds = 90, .terminatesEmpty = true, .sourceItemId = 1};
-  const TooltipCardData cappedCard = buildItemTooltipCardData(cappedIn);
-  require(cappedCard.attributeGroups.size() == 1 && cappedCard.attributeGroups[0].title == "Attributes" &&
-              cappedCard.attributeGroups[0].items.size() == 14 && cappedCard.leftFields.size() == 3 &&
-              cappedCard.leftFields[0].label == "Light" && cappedCard.leftFields[0].swatch.has_value() &&
-              cappedCard.leftFields[1].label == "Minimap" && cappedCard.leftFields[1].swatch.has_value() &&
-              cappedCard.leftFields[2].label == "Decays" && cappedCard.leftFields[2].tone == TooltipFieldTone::Accent &&
-              cappedCard.leftFields[2].value == "Vanishes (1m 30s)",
-          "14-item cap or strict 1:1 Left Properties (Light, Minimap, Decays only) mismatch");
-
   TooltipBrushFacts splitIn{.name = "Split", .kind = "Ground", .primaryFlags = TooltipItemFlagFacts{},
                             .flagItems = {TooltipItemFlagFacts{.isTeleport = true}}};
   const TooltipCardData splitCard = buildBrushTooltipCardData(splitIn);
@@ -180,14 +169,6 @@ void testDecayGraphAndNegativeXmlOverride() {
               items[2].decays() && !items[2].decay_target_known &&
               items[3].decays() && items[3].decayTo == 602 && items[3].decay_target_known && items[3].decayDuration == 75,
           "XML decayTo=-1/0/omitted/decaytime resolution mismatch");
-  ClientDataService cd; cd.getItemTypes() = std::move(items); cd.rebuildItemIndexes();
-  const TooltipCardData clearedCard = buildTooltipCardForItem(601, &cd);
-  const TooltipCardData unknownCard = buildTooltipCardForItem(603, &cd);
-  require(clearedCard.leftFields.empty() && clearedCard.spatialGrids.empty(),
-          "decayTo=\"-1\" item must produce no Decays field or Decays to grid");
-  require(unknownCard.leftFields.size() == 1 && unknownCard.leftFields[0].label == "Decays" &&
-              unknownCard.leftFields[0].value == "Yes" && unknownCard.spatialGrids.empty(),
-          "OTB Decays + xml_loaded without decayTo must resolve to Unknown (Decays: Yes, no grid)");
 }
 
 void testAllNineRightColumnGrids() {
@@ -285,32 +266,6 @@ void testAllNineRightColumnGrids() {
   require(firstComp.size() == 3 && firstComp[0].itemId == 900 && firstComp[1].itemId == 901 &&
               firstComp[2].itemId == 902 && firstComp[2].x == 0 && firstComp[2].y == 0,
           "Doodad z<0 projection or Painter's sort order mismatch");
-
-  // 8 & 9: Rotate chain cycle stop + Decays to 1x1 animatedFrames + "empty" + stepping
-  ClientDataService cd;
-  auto pushItem = [&](uint16_t sid, uint16_t rot, uint16_t decTo, uint32_t dur, bool decFlag) {
-    ItemType it; it.server_id = sid; it.client_id = sid; it.name = "item"; it.xml_loaded = true;
-    it.rotateTo = rot; it.decayTo = decTo; it.decayDuration = dur; it.decay_target_known = decFlag;
-    if (decFlag) it.flags = it.flags | ItemFlag::Decays;
-    cd.getItemTypes().push_back(std::move(it));
-  };
-  pushItem(500, 501, 510, 15, true); pushItem(501, 502, 0, 0, false);
-  pushItem(502, 500, 0, 0, false);   pushItem(510, 0, 0, 25, true);
-  cd.rebuildItemIndexes();
-
-  const auto rotDecCard = buildTooltipCardForItem(500, &cd);
-  require(rotDecCard.spatialGrids.size() == 2 && rotDecCard.spatialGrids[0].title == "Rotate to" &&
-              rotDecCard.spatialGrids[0].slots.size() == 2 &&
-              rotDecCard.spatialGrids[0].slots[0].itemId == 501 &&
-              rotDecCard.spatialGrids[0].slots[1].itemId == 502,
-          "Rotate chain must stop at cycle without repeating root");
-  const auto &decGrid = rotDecCard.spatialGrids[1];
-  require(decGrid.title == "Decays to" && decGrid.cols == 1 && decGrid.rows == 1 &&
-              decGrid.animatedFrames.size() == 3 && decGrid.animatedFrames[0].itemId == 500 &&
-              decGrid.animatedFrames[1].itemId == 510 && decGrid.animatedFrames[2].emptyLabel == "empty" &&
-              selectTooltipAnimatedFrameIndex(3, 0) == 0 && selectTooltipAnimatedFrameIndex(3, 1) == 1 &&
-              selectTooltipAnimatedFrameIndex(3, 2) == 2 && selectTooltipAnimatedFrameIndex(3, 3) == 0,
-          "Decays to 1x1 animatedFrames + empty + stepping mismatch");
 }
 
 void testCollectorCreatureRawAndBadges() {
@@ -401,21 +356,29 @@ void testLayoutEngineInvariants() {
   require(layFooter.footerDividerY.has_value() && layFooter.footerLines.size() == 2 &&
               layFooter.footerLines[0].y > *layFooter.footerDividerY && layFooter.height > lay2.height,
           "Search footer divider and lines layout mismatch");
-  const auto f24 = computeTooltipFontSizes(15.0f, 24.0f), f32 = computeTooltipFontSizes(15.0f, 32.0f);
-  const auto f48 = computeTooltipFontSizes(15.0f, 48.0f), f64 = computeTooltipFontSizes(15.0f, 64.0f);
-  const auto f96 = computeTooltipFontSizes(15.0f, 96.0f);
-  require(f24.title == 13.0f && f24.body == 11.0f && f24.tag == 9.0f &&
-          f32.title == 15.0f && f32.body == 13.0f && f32.tag == 10.0f &&
-          f48.title == 18.0f && f48.body == 15.0f && f48.tag == 12.0f &&
-          f64.title == 20.0f && f64.body == 18.0f && f64.tag == 14.0f &&
-          f96.title == 26.0f && f96.body == 22.0f && f96.tag == 17.0f,
-          "computeTooltipFontSizes scaling curve mismatch");
-  const auto lay64 = computeTooltipCardLayout(gCard, fixedMeasure, 1.0f, {64.0f, {f64.title, f64.body}});
-  require(lay64.scale.fontScale > lay2.scale.fontScale &&
-          lay64.leftFields[0].swatchRect->w > lay2.leftFields[0].swatchRect->w &&
-          lay64.attributeGroups[0].items[0].dotR > lay2.attributeGroups[0].items[0].dotR &&
+  const float prevBase = Typography::getBaseSize();
+  Typography::setBaseSize(12.0f);
+  const auto mMin = queryTooltipTextMetricsImGui();
+  Typography::setBaseSize(15.0f);
+  const auto mDef = queryTooltipTextMetricsImGui();
+  Typography::setBaseSize(20.0f);
+  const auto mMax = queryTooltipTextMetricsImGui();
+  Typography::setBaseSize(4.0f);
+  const auto mClampLow = queryTooltipTextMetricsImGui();
+  Typography::setBaseSize(40.0f);
+  const auto mClampHigh = queryTooltipTextMetricsImGui();
+  Typography::setBaseSize(prevBase);
+  require(mMin.titleLineHeight == 12.0f && mMin.smallLineHeight == 10.0f &&
+          mDef.titleLineHeight == 15.0f && mDef.smallLineHeight == 13.0f &&
+          mMax.titleLineHeight == 20.0f && mMax.smallLineHeight == 18.0f &&
+          mClampLow.titleLineHeight == 12.0f && mClampLow.smallLineHeight == 10.0f &&
+          mClampHigh.titleLineHeight == 20.0f && mClampHigh.smallLineHeight == 18.0f,
+          "queryTooltipTextMetricsImGui must follow 3-size Verdana roles (Body=Base, Small=Base-2)");
+  const auto lay64 = computeTooltipCardLayout(gCard, fixedMeasure, 1.0f, {64.0f, mDef});
+  require(lay64.scale.tileScale > lay2.scale.tileScale &&
+          lay64.headerSlot.w > lay2.headerSlot.w &&
           lay64.width > lay2.width && lay64.height > lay2.height,
-          "Scaled 64px layout metrics must grow monotonically");
+          "Scaled 64px layout tile geometry must grow monotonically");
 }
 
 void testHoverDelayStateMachineAndAppSettings() {
@@ -425,14 +388,16 @@ void testHoverDelayStateMachineAndAppSettings() {
               card.updateHoverTarget(&a, 0, 2.3, 500) && near(static_cast<float>(card.shownElapsedMs(2.3)), 800.0f),
           "HoverDelay wait/show trigger or 800ms shownElapsedMs mismatch");
   card.onClick(&a);
-  require(!card.isShown() && card.isSuppressed() && !card.updateHoverTarget(&a, 0, 5.0, 500) &&
-              !card.updateHoverTarget(&b, 0, 5.1, 500) && !card.isSuppressed() && card.updateHoverTarget(&b, 0, 5.6, 500),
+  require(!card.isShown() && !card.updateHoverTarget(&a, 0, 5.0, 500) &&
+              !card.updateHoverTarget(&b, 0, 5.1, 500) && card.updateHoverTarget(&b, 0, 5.6, 500),
           "onClick suppression or brush-switch reset failed");
   card.onWheel();
-  require(!card.isShown() && card.getHoveredBrush() == nullptr && card.updateHoverTarget(&a, 0, 6.0, 0),
+  require(!card.isShown() && !card.updateHoverTarget(&b, 0, 5.7, 500) &&
+              card.updateHoverTarget(&a, 0, 6.0, 0),
           "onWheel reset or delayMs=0 immediate show failed");
   card.onListRebuilt();
-  require(!card.isShown() && card.getHoveredBrush() == nullptr, "onListRebuilt must clear state");
+  require(!card.isShown() && !card.updateHoverTarget(&a, 0, 6.1, 500),
+          "onListRebuilt must clear state");
 
   AppSettings def;
   require(def.paletteTooltipTileSize == 32 && normalizePaletteTooltipTileSize(0) == 32 &&

@@ -285,11 +285,6 @@ void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,
                            ? std::max(16.0f, availW - clearBtnSize - kClearGap)
                            : std::max(16.0f, availW);
 
-  if (focusSearchRequested_) {
-    ImGui::SetKeyboardFocusHere();
-    focusSearchRequested_ = false;
-  }
-
   ImGui::SetNextItemWidth(inputW);
   const char *hint = options.searchHint
                          ? options.searchHint

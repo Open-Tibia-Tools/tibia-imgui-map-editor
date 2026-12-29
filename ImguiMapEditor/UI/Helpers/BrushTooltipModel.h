@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -263,17 +262,6 @@ struct TooltipBrushFacts {
   std::string searchHintLine;
 };
 
-struct TooltipItemFacts {
-  uint32_t serverId = 0;
-  uint32_t clientId = 0;
-  std::string name;
-  std::string kind = "Item";
-  TooltipItemFlagFacts flags{};
-  TooltipItemVisualFacts visual{};
-  std::vector<uint32_t> rotateToIds;
-  TooltipDecaySummary decay{};
-};
-
 struct TooltipCardData {
   std::string title;
   std::string subtitle;
@@ -321,17 +309,10 @@ resolveTooltipDecaySummary(uint32_t rootItemId,
 [[nodiscard]] TooltipCardData
 buildBrushTooltipCardData(const TooltipBrushFacts &input);
 
-[[nodiscard]] TooltipCardData
-buildItemTooltipCardData(const TooltipItemFacts &input);
-
 namespace TooltipDetail {
 
 void populateBrushVisualGrids(const TooltipBrushFacts &input,
                               TooltipCardData &card);
-
-void appendItemVisualGrids(std::span<const uint32_t> rotateToIds,
-                           const TooltipDecaySummary &decay,
-                           TooltipCardData &card);
 
 } // namespace TooltipDetail
 

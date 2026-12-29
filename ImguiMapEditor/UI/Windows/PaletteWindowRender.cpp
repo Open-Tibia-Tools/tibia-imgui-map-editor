@@ -113,6 +113,7 @@ void PaletteWindow::renderDynamicBody(bool useHorizontalLayout,
         bool hoveredDisabled = false;
         ImGui::BeginDisabled(disableLocalSelector);
         for (size_t i = 0; i < tilesetNames_.size(); ++i) {
+          ImGui::PushID(static_cast<int>(i));
           const bool isSel = (selectedTilesetIndex_ == static_cast<int>(i));
           const auto label = getTilesetDisplayLabel(i);
           if (isSel) {
@@ -129,6 +130,7 @@ void PaletteWindow::renderDynamicBody(bool useHorizontalLayout,
               ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             hoveredDisabled = true;
           }
+          ImGui::PopID();
         }
         ImGui::EndDisabled();
         if (hoveredDisabled) {
@@ -163,6 +165,7 @@ void PaletteWindow::renderDynamicBody(bool useHorizontalLayout,
   if (!tilesetNames_.empty() &&
       ImGui::BeginCombo("##TilesetCombo", previewLabel.c_str())) {
     for (size_t i = 0; i < tilesetNames_.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
       const bool isSel = (selectedTilesetIndex_ == static_cast<int>(i));
       const auto label = getTilesetDisplayLabel(i);
       if (ImGui::Selectable(label.c_str(), isSel)) {
@@ -171,6 +174,7 @@ void PaletteWindow::renderDynamicBody(bool useHorizontalLayout,
       if (isSel) {
         ImGui::SetItemDefaultFocus();
       }
+      ImGui::PopID();
     }
     ImGui::EndCombo();
   }

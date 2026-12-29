@@ -42,9 +42,6 @@ struct ResolvedBrushPreview;
 
 namespace UI {
 
-using BrushSelectedCallback =
-    std::function<void(uint32_t itemId, const std::string &brushName)>;
-
 using BrushDoubleClickCallback = std::function<void(
     const std::string &tilesetName, const std::string &brushName)>;
 
@@ -104,9 +101,6 @@ public:
   void setOnJumpToBrush(BrushJumpCallback callback) {
     onJumpToBrush_ = std::move(callback);
   }
-  void setOnBrushSelected(BrushSelectedCallback callback) {
-    onBrushSelected_ = std::move(callback);
-  }
   void setOnBrushDoubleClicked(BrushDoubleClickCallback callback) {
     onBrushDoubleClicked_ = std::move(callback);
   }
@@ -124,7 +118,6 @@ public:
                             const char *idScope = "PaletteToolbar");
   void renderGridOnly();
 
-  [[nodiscard]] float getIconSize() const;
   [[nodiscard]] const std::string &getTilesetName() const {
     return tilesetName_;
   }
@@ -132,7 +125,6 @@ public:
   [[nodiscard]] bool isGlobalFilterActive() const noexcept;
 
   void clearFilter();
-  void focusSearch() noexcept { toolbar_.requestFocusSearch(); }
 
   void selectBrush(const std::string &brushName, bool scrollTo = true,
                    bool pulse = false);
@@ -216,13 +208,12 @@ private:
   // Callbacks
   std::function<void()> onSettingsChanged_;
   BrushJumpCallback onJumpToBrush_;
-  BrushSelectedCallback onBrushSelected_;
   BrushDoubleClickCallback onBrushDoubleClicked_;
   TilesetModifiedCallback onTilesetModified_;
 
   const Brushes::IBrush *syncedActiveBrush_ = nullptr;
-  mutable const Brushes::IBrush *lastHoveredBrush_ = nullptr;
-  mutable int64_t uiAnimElapsedMs_ = 0;
+  const Brushes::IBrush *lastHoveredBrush_ = nullptr;
+  int64_t uiAnimElapsedMs_ = 0;
 };
 
 } // namespace UI

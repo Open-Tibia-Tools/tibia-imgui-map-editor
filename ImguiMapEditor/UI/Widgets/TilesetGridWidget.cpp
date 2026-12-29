@@ -2,9 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
-#include "Brushes/Types/RawBrush.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Tileset/Tileset.h"
@@ -146,10 +144,6 @@ TilesetGridWidget::effectiveSettings() const noexcept {
   return appSettings_ ? *appSettings_ : fallbackSettings_;
 }
 
-float TilesetGridWidget::getIconSize() const {
-  return effectiveSettings().paletteIconSize;
-}
-
 bool TilesetGridWidget::hasActiveFilter() const noexcept {
   return !MapEditor::Utils::trimAsciiWhitespace(filterBuffer_).empty();
 }
@@ -276,10 +270,6 @@ void TilesetGridWidget::activateBrush(const Brushes::IBrush *brush) {
   if (modeCoordinator_) {
     modeCoordinator_->activateBrush(brush,
                                     Core::BrushActivationReason::UserPick);
-  }
-  if (onBrushSelected_) {
-    const auto *rawBrush = Brushes::asBrush<Brushes::RawBrush>(brush);
-    onBrushSelected_(rawBrush ? rawBrush->getItemId() : 0u, brush->getName());
   }
 }
 

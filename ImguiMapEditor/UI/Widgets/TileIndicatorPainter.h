@@ -51,8 +51,7 @@ indicatorToTooltipBadge(Core::TileIndicatorType type) noexcept;
 // [minPos, maxPos]. Uses full label when wide enough, else shortLabel,
 // with 8-way dark outline for legibility across all 16 themes.
 void drawTileIndicator(ImDrawList *dl, Core::TileIndicatorType type,
-                       ImVec2 minPos, ImVec2 maxPos, float alpha = 1.0f,
-                       float fontSize = 0.0f);
+                       ImVec2 minPos, ImVec2 maxPos, float alpha = 1.0f);
 
 // Draws a custom RGB "kitchen tile" bevel indicator badge (e.g. dynamic zone
 // colors) with 8-way dark outline matching Redux DrawNanoVGCustomIndicatorBadge.
@@ -60,7 +59,7 @@ void drawCustomTileIndicator(ImDrawList *dl, ImVec2 minPos, ImVec2 maxPos,
                              uint8_t r, uint8_t g, uint8_t b,
                              std::string_view fullLabel,
                              std::string_view shortLabel = "",
-                             float alpha = 1.0f, float fontSize = 0.0f);
+                             float alpha = 1.0f);
 
 // Draws a 1:1 map-preview replica of evaluateTileIndicator() from
 // shaders/tile_batch.frag & sprite_batch.frag: non-overlapping outer dark

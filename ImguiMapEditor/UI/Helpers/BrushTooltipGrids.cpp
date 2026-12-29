@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 #include <utility>
 
 namespace MapEditor::UI {
@@ -428,14 +429,6 @@ void populateBrushVisualGrids(const TooltipBrushFacts &input,
   if (auto g = buildDecayToGrid(input.decay)) card.spatialGrids.push_back(std::move(*g));
   card.twoColumn = !card.variantSlots.empty() || card.wallLayoutComposite.has_value() ||
                    !card.spatialGrids.empty() || !card.composites.empty();
-}
-
-void appendItemVisualGrids(std::span<const uint32_t> rotateToIds,
-                           const TooltipDecaySummary &decay,
-                           TooltipCardData &card) {
-  if (auto g = buildRotateToGrid(rotateToIds)) card.spatialGrids.push_back(std::move(*g));
-  if (auto g = buildDecayToGrid(decay)) card.spatialGrids.push_back(std::move(*g));
-  card.twoColumn = !card.spatialGrids.empty();
 }
 
 } // namespace TooltipDetail

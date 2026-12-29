@@ -92,18 +92,9 @@ public:
   void showOrFocusPalette(std::string_view paletteNameOrId);
   void toggleShowPalettes();
   [[nodiscard]] bool arePalettesVisible() const;
-  [[nodiscard]] size_t getWindowCount() const noexcept {
-    return windows_.size();
-  }
-  [[nodiscard]] uint32_t getActiveWindowId() const noexcept {
-    return activeWindowId_;
-  }
   [[nodiscard]] PaletteWindow *findWindowById(uint32_t id) const;
   [[nodiscard]] bool
   isHardcodedPaletteAvailable(std::string_view hardcodedId) const noexcept;
-
-  // Backward-compatible helpers
-  void togglePaletteWindow(const std::string &paletteName);
   [[nodiscard]] bool
   isPaletteWindowVisible(const std::string &paletteName) const;
 

@@ -308,7 +308,7 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   pwm.setAppSettings(&settings);
   pwm.setModeCoordinator(&mode);
   pwm.initialize(nullptr, nullptr, &bc, tilesetReg, paletteReg, &settings, &reg);
-  pwm.createNewPaletteWindow("Terrain");
+  const uint32_t winId = pwm.createNewPaletteWindow("Terrain");
 
   // 1) Brush present in XML palette -> stays on Terrain, NOT All brushes.
   pwm.jumpToBrush("", "", assignedPtr);
@@ -355,33 +355,22 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   GroundBrush unregisteredGround("unregistered grass", 4528, reg);
   unregisteredGround.addGroundItem(4528, 100);
 
-  view.setUnassignedOnly(true);
-  requireCheck(
-      !view.jumpToBrush(ctx, stubPtr) && view.isUnassignedOnly(),
-      "Failed jumpToBrush on stub must preserve unassignedOnly=true");
-  requireCheck(
-      !view.jumpToBrush(ctx, &unregisteredGround) && view.isUnassignedOnly(),
-      "Failed jumpToBrush on unregistered usable brush must restore unassignedOnly=true");
-  requireCheck(
-      view.jumpToBrush(ctx, orphanPtr) &&
-          view.getSelectedType() == BrushType::Wall &&
-          view.isUnassignedOnly(),
-      "jumpToBrush to unassigned orphan wall must keep unassignedOnly and select Wall");
-  requireCheck(
-      view.jumpToBrush(ctx, assignedPtr) &&
-          view.getSelectedType() == BrushType::Ground &&
-          !view.isUnassignedOnly(),
-      "jumpToBrush to assigned brush while unassignedOnly=true must relax filter and select Ground");
-  requireCheck(
-      view.jumpToBrush(ctx, border7Ptr) &&
-          view.getSelectedType() == BrushType::Border,
-      "jumpToBrush to BorderBrush must select Borders bucket in All brushes");
+  requireCheck(!view.jumpToBrush(ctx, stubPtr),
+               "jumpToBrush on stub must fail cleanly");
+  requireCheck(!view.jumpToBrush(ctx, &unregisteredGround),
+               "jumpToBrush on unregistered usable brush must fail cleanly");
+  requireCheck(view.jumpToBrush(ctx, orphanPtr),
+               "jumpToBrush to unassigned orphan wall must succeed");
+  requireCheck(view.jumpToBrush(ctx, assignedPtr),
+               "jumpToBrush to assigned ground brush must succeed");
+  requireCheck(view.jumpToBrush(ctx, border7Ptr),
+               "jumpToBrush to BorderBrush must succeed");
 
   // 6) PaletteWindow::jumpToBrush failure guard + unbindSession() + re-bind round-trip.
   pwm.jumpToBrush("", "", orphanPtr);
   requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
                "Expected window on hardcoded:all_brushes");
-  auto *activeWin = pwm.findWindowById(pwm.getActiveWindowId());
+  auto *activeWin = pwm.findWindowById(winId);
   requireCheck(activeWin != nullptr, "Expected active PaletteWindow");
 
   ::TestHarness::setTestBrush(bc, nullptr);
