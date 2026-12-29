@@ -224,7 +224,6 @@ set(IO_SOURCES
     IO/Otbm/OtbmFastItemParser.cpp
     IO/Otbm/OtbmFastOpaqueParser.cpp
     IO/Otbm/OtbmFastMetaParser.cpp
-    IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterItems.cpp
     IO/Otbm/OtbmItemAttrCodec.cpp
@@ -263,7 +262,6 @@ set(IO_SOURCES
     IO/OtfiReader.cpp
     IO/ClientAssetProbe.cpp
     IO/Readers/DatReaderBase.cpp
-    IO/Readers/DatReaderBaseOps.cpp
     IO/Readers/DatReaderV710.cpp
     IO/Readers/DatReaderV740.cpp
     IO/Readers/DatReaderV755.cpp
@@ -282,7 +280,6 @@ set(IO_SOURCES
     IO/Sec/SecItemParser.cpp
     # Phase 0: Brush XML Parser
     IO/BrushXmlReader.cpp
-    IO/BrushXmlReaderTypes.cpp
     IO/DoodadXmlHelper.cpp
 )
 
