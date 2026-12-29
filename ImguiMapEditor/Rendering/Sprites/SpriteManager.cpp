@@ -1,74 +1,120 @@
 #include "SpriteManager.h"
+
 #include "Core/OutfitColors.h"
+#include "Rendering/Core/GpuDevice.h"
 #include "Services/SecondaryClientConstants.h"
-#include <glad/glad.h>
 #include <spdlog/spdlog.h>
 
-namespace MapEditor {
-namespace Services {
+namespace MapEditor::Services {
 
 SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
                              bool use_transparency)
     : sprite_source_(std::move(sprite_source)),
       use_transparency_(use_transparency) {
-  // Create unified UiSpriteFactory and attach ItemCompositor facade
   ui_sprite_factory_ = std::make_unique<UiSpriteFactory>(sprite_source_);
   ui_sprite_factory_->ensureGeneration(generation_);
   item_compositor_ = std::make_unique<ItemCompositor>(sprite_source_);
   item_compositor_->setUiSpriteFactory(ui_sprite_factory_.get());
-  // Create CreatureSpriteService
+
   creature_sprite_service_ =
       std::make_unique<CreatureSpriteService>(sprite_source_, atlas_manager_);
   creature_sprite_service_->setSpriteLUT(&sprite_lut_);
   creature_sprite_service_->setAlphaMaskCache(&alpha_mask_cache_);
-  // Create OverlaySpriteCache for ImGui rendering
+
   overlay_sprite_cache_ =
       std::make_unique<Rendering::OverlaySpriteCache>(sprite_source_);
 }
 
 SpriteManager::SpriteManager(std::shared_ptr<IO::SprReader> spr_reader,
                              bool use_transparency)
-    : SpriteManager(std::static_pointer_cast<IO::ISpriteSource>(
-                        std::move(spr_reader)),
-                    use_transparency) {}
+    : SpriteManager(
+          std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader)),
+          use_transparency) {}
 
 SpriteManager::~SpriteManager() {
-  // Load queue will shutdown its threads in its destructor
+  async_loader_.reset();
+  shutdownGpu();
 }
 
-// ========== ASYNC LOADING API ==========
+void SpriteManager::setGpuDevice(Rendering::GpuDevice *device) {
+  if (device == nullptr) {
+    shutdownGpu();
+    return;
+  }
+  if (gpu_device_ != nullptr && gpu_device_ != device) {
+    shutdownGpu();
+  }
+  gpu_device_ = device;
+  if (async_loader_) {
+    async_loader_->setGpuDevice(gpu_device_);
+  }
+  if (gpu_device_->isValid()) {
+    ensureGpuResourcesInitialized();
+  }
+}
+
+void SpriteManager::shutdownGpu() noexcept {
+  if (async_loader_) {
+    async_loader_->setGpuDevice(nullptr);
+  }
+  sprite_lut_.shutdown();
+  atlas_manager_.shutdown();
+  gpu_device_ = nullptr;
+}
+
+void SpriteManager::ensureGpuResourcesInitialized() {
+  if (gpu_device_ == nullptr || !gpu_device_->isValid()) {
+    return;
+  }
+  if (!atlas_manager_.isInitialized() &&
+      !atlas_manager_.initialize(*gpu_device_)) {
+    spdlog::warn("SpriteManager: Failed to initialize AtlasManager");
+  }
+  if (!sprite_lut_.isInitialized()) {
+    if (!sprite_lut_.initialize(*gpu_device_)) {
+      spdlog::warn("SpriteManager: Failed to initialize SpriteAtlasLUT");
+    } else {
+      uploadSentinelLutEntries(nullptr);
+    }
+  }
+}
+
+void SpriteManager::uploadSentinelLutEntries(SDL_GPUCopyPass *copy_pass) {
+  if (!sprite_lut_.isInitialized() || !atlas_manager_.isInitialized()) {
+    return;
+  }
+  if (const auto *white = atlas_manager_.getWhitePixel(copy_pass)) {
+    sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, *white,
+                       copy_pass);
+  }
+  if (const auto *invalid =
+          atlas_manager_.getInvalidItemPlaceholder(copy_pass)) {
+    sprite_lut_.update(Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID,
+                       *invalid, copy_pass);
+  }
+}
 
 bool SpriteManager::initializeAsync(size_t worker_threads) {
   if (async_loader_ && async_loader_->isInitialized()) {
-    return true; // Already initialized
+    return true;
   }
 
-  // Create async loader
   async_loader_ = std::make_unique<SpriteAsyncLoader>();
+  if (gpu_device_ != nullptr) {
+    async_loader_->setGpuDevice(gpu_device_);
+  }
 
-  // Set up loader callback (runs on worker threads)
   auto loader =
       [this](uint32_t sprite_id) -> std::optional<IO::DecodedSprite> {
     return loadSpriteData(sprite_id);
   };
 
   if (!async_loader_->initialize(worker_threads, std::move(loader))) {
+    async_loader_.reset();
     return false;
   }
 
-  // Initialize sprite atlas LUT for GPU-side ID->UV lookup
-  if (!sprite_lut_.initialize()) {
-    spdlog::warn("SpriteManager: Failed to initialize SpriteAtlasLUT, GPU "
-                 "lookup disabled");
-  } else {
-    if (const auto *white = atlas_manager_.getWhitePixel()) {
-      sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, *white);
-    }
-    if (const auto *invalid = atlas_manager_.getInvalidItemPlaceholder()) {
-      sprite_lut_.update(Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID,
-                         *invalid);
-    }
-  }
+  ensureGpuResourcesInitialized();
 
   spdlog::info("SpriteManager: Async loading enabled with {} threads",
                worker_threads);
@@ -77,8 +123,6 @@ bool SpriteManager::initializeAsync(size_t worker_threads) {
 
 std::optional<IO::DecodedSprite>
 SpriteManager::loadSpriteData(uint32_t sprite_id) {
-  // This runs on worker threads - must be thread-safe!
-
   IO::ISpriteSource *source = nullptr;
   uint32_t base_id = sprite_id;
   bool is_secondary = false;
@@ -87,8 +131,8 @@ SpriteManager::loadSpriteData(uint32_t sprite_id) {
     source = secondary_sprite_source_provider_
                  ? secondary_sprite_source_provider_()
                  : nullptr;
-    if (!source) {
-      return std::nullopt; // No secondary client loaded
+    if (source == nullptr) {
+      return std::nullopt;
     }
     base_id = sprite_id - SECONDARY_SPRITE_OFFSET;
     is_secondary = true;
@@ -99,7 +143,6 @@ SpriteManager::loadSpriteData(uint32_t sprite_id) {
     source = sprite_source_.get();
   }
 
-  // Preserve explicit use_transparency_ override for primary legacy .spr
   auto decoded =
       is_secondary
           ? source->loadDecodedSprite(base_id)
@@ -111,56 +154,50 @@ SpriteManager::loadSpriteData(uint32_t sprite_id) {
   return decoded;
 }
 
-size_t SpriteManager::processAsyncLoads() {
+size_t SpriteManager::processAsyncLoads(SDL_GPUCopyPass *copy_pass) {
   if (!async_loader_ || !async_loader_->isInitialized()) {
     return 0;
   }
 
-  // Delegate processing to loader
-  // We pass the LUT and alpha mask cache so both update during upload
-  size_t uploaded =
-      async_loader_->process(atlas_manager_, &sprite_lut_, &alpha_mask_cache_);
+  const size_t uploaded = async_loader_->process(
+      atlas_manager_, &sprite_lut_, &alpha_mask_cache_, copy_pass);
 
-  // Notify listeners that sprites have been loaded (for cache invalidation)
-  // Only fire when sprites were uploaded AND no more pending - prevents
-  // constant invalidation during bulk loading. Chunks will be regenerated
-  // once all initially visible sprites have finished loading.
-  if (uploaded > 0 && async_loader_->getPendingCount() == 0 && on_sprites_loaded_) {
+  if (uploaded > 0 && async_loader_->getPendingCount() == 0 &&
+      on_sprites_loaded_) {
     on_sprites_loaded_();
   }
 
   return uploaded;
 }
 
-void SpriteManager::syncLUTWithAtlas() {
-  if (!async_loader_ || !async_loader_->isInitialized() || !sprite_lut_.isInitialized()) {
+void SpriteManager::syncLUTWithAtlas(SDL_GPUCopyPass *copy_pass) {
+  if (!sprite_lut_.isInitialized() || gpu_device_ == nullptr ||
+      !gpu_device_->isValid()) {
     return;
   }
 
   size_t count = 0;
   atlas_manager_.forEachSprite(
-      [this, &count](uint32_t sprite_id, const Rendering::AtlasRegion &region) {
+      [this, &count, copy_pass](uint32_t sprite_id,
+                                const Rendering::AtlasRegion &region) {
         if (sprite_id == Rendering::AtlasManager::WHITE_PIXEL_ID) {
           sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID,
-                             region);
+                             region, copy_pass);
           return;
         }
         if (sprite_id == Rendering::AtlasManager::INVALID_PLACEHOLDER_ID) {
           sprite_lut_.update(
-              Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID, region);
+              Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID, region,
+              copy_pass);
           return;
         }
         if (sprite_id >= Rendering::SpriteAtlasLUT::MAX_SPRITES) {
           return;
         }
-        if (sprite_id >= Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE) {
-          sprite_lut_.update(sprite_id, region);
-        } else {
-          sprite_lut_.stageUpdate(sprite_id, region);
-        }
-        count++;
+        sprite_lut_.stageUpdate(sprite_id, region);
+        ++count;
       });
-  sprite_lut_.flushDirty();
+  sprite_lut_.flushDirty(*gpu_device_, copy_pass);
 
   spdlog::info("SpriteManager: Synchronized {} existing sprites to LUT", count);
 }
@@ -175,13 +212,9 @@ void SpriteManager::requestSpritesAsync(
   to_request.reserve(sprite_ids.size());
 
   for (uint32_t id : sprite_ids) {
-    // Skip if already in atlas or pending
-    if (id == 0)
+    if (id == 0 || atlas_manager_.hasSprite(id)) {
       continue;
-    if (atlas_manager_.hasSprite(id))
-      continue;
-
-    // We don't check pending here because async_loader_ does it efficiently
+    }
     to_request.push_back(id);
   }
 
@@ -229,37 +262,31 @@ size_t SpriteManager::getPendingLoadCount() const {
   return async_loader_ ? async_loader_->getPendingCount() : 0;
 }
 
-// ========== BATCHED RENDERING API ==========
-
 const Rendering::AtlasRegion *
-SpriteManager::getSpriteRegion(uint32_t sprite_id) {
+SpriteManager::getSpriteRegion(uint32_t sprite_id, SDL_GPUCopyPass *copy_pass) {
   if (sprite_id == 0) {
     return nullptr;
   }
 
-  // Check if already in atlas
-  const auto *region = atlas_manager_.getRegion(sprite_id);
-  if (region) {
+  if (const auto *region = atlas_manager_.getRegion(sprite_id)) {
     return region;
   }
 
   if (async_loader_ && async_loader_->isInitialized()) {
-    // Async mode: queue load if not pending, return nullptr
     async_loader_->request(sprite_id);
-    return nullptr; // Caller should use placeholder
-  } else {
-    // Sync mode: load immediately (may stall!)
-    return loadSpriteToAtlas(sprite_id);
+    return nullptr;
   }
+  return loadSpriteToAtlas(sprite_id, copy_pass);
 }
 
 const Rendering::AtlasRegion *
-SpriteManager::preloadSprite(uint32_t sprite_id) {
-  return loadSpriteToAtlas(sprite_id);
+SpriteManager::preloadSprite(uint32_t sprite_id, SDL_GPUCopyPass *copy_pass) {
+  return loadSpriteToAtlas(sprite_id, copy_pass);
 }
 
 const Rendering::AtlasRegion *
-SpriteManager::loadSpriteToAtlas(uint32_t sprite_id) {
+SpriteManager::loadSpriteToAtlas(uint32_t sprite_id,
+                                 SDL_GPUCopyPass *copy_pass) {
   auto decoded = loadSpriteData(sprite_id);
   if (!decoded || !decoded->valid()) {
     spdlog::trace("Failed to load sprite {} for atlas", sprite_id);
@@ -269,13 +296,12 @@ SpriteManager::loadSpriteToAtlas(uint32_t sprite_id) {
   alpha_mask_cache_.storeFromRgba(sprite_id, decoded->width, decoded->height,
                                   decoded->rgba_data);
 
-  // Add to atlas
-  const auto *region = atlas_manager_.addSprite(
-      sprite_id, decoded->rgba_data.data(), decoded->width, decoded->height);
+  const auto *region =
+      atlas_manager_.addSprite(sprite_id, decoded->rgba_data.data(),
+                               decoded->width, decoded->height, copy_pass);
 
-  // Update LUT for GPU lookup
-  if (region && sprite_lut_.isInitialized()) {
-    sprite_lut_.update(sprite_id, *region);
+  if (region != nullptr && sprite_lut_.isInitialized()) {
+    sprite_lut_.update(sprite_id, *region, copy_pass);
   }
 
   return region;
@@ -335,18 +361,11 @@ void SpriteManager::clearCache() {
   visual_signature_cache_.clear();
   if (sprite_lut_.isInitialized()) {
     sprite_lut_.clear();
-    if (const auto *white = atlas_manager_.getWhitePixel()) {
-      sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, *white);
-    }
-    if (const auto *invalid = atlas_manager_.getInvalidItemPlaceholder()) {
-      sprite_lut_.update(Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID,
-                         *invalid);
-    }
+    uploadSentinelLutEntries(nullptr);
   }
   if (async_loader_) {
     async_loader_->clear();
   }
-  // Delegate to sub-services and bump cache generation
   ++generation_;
   ++cache_generation_;
   if (ui_sprite_factory_) {
@@ -364,8 +383,9 @@ void SpriteManager::clearCache() {
   spdlog::debug("Sprite cache cleared");
 }
 
-const Rendering::AtlasRegion *SpriteManager::getInvalidItemPlaceholder() {
-  return atlas_manager_.getInvalidItemPlaceholder();
+const Rendering::AtlasRegion *
+SpriteManager::getInvalidItemPlaceholder(SDL_GPUCopyPass *copy_pass) {
+  return atlas_manager_.getInvalidItemPlaceholder(copy_pass);
 }
 
 size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
@@ -379,16 +399,16 @@ size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
         item_type.layers == 1 && item_type.pattern_x == 1 &&
         item_type.pattern_y == 1 && item_type.pattern_z == 1 &&
         item_type.frames == 1 && !item_type.sprite_ids.empty()) {
-      simple_items++;
+      ++simple_items;
       const uint32_t sprite_id = item_type.sprite_ids[0];
       if (sprite_id == 0) {
         continue;
       }
       const Rendering::AtlasRegion *region = preload_sprites
-          ? preloadSprite(sprite_id)
-          : getSpriteRegion(sprite_id);
-      if (region) {
-        cached_count++;
+                                                 ? preloadSprite(sprite_id)
+                                                 : getSpriteRegion(sprite_id);
+      if (region != nullptr) {
+        ++cached_count;
       }
     }
   }
@@ -400,5 +420,4 @@ size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
   return cached_count;
 }
 
-} // namespace Services
-} // namespace MapEditor
+} // namespace MapEditor::Services

@@ -1,14 +1,17 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Core/TextureHandle.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuTexture.h"
 #include "Rendering/Resources/AtlasShelfAllocator.h"
+#include <SDL3/SDL_gpu.h>
 #include <cstdint>
-#include <glad/glad.h>
 #include <optional>
 
+namespace MapEditor::Rendering {
 
-namespace MapEditor {
-namespace Rendering {
+class SpriteUploadStager;
 
 /**
  * Represents a region within a texture atlas array where a sprite is stored.
@@ -24,19 +27,16 @@ struct AtlasRegion {
   int32_t pixel_height = 32;
   int32_t slot_width = 1;
   int32_t slot_height = 1;
-  float u_min = 0.0f;       // UV left
-  float v_min = 0.0f;       // UV top
-  float u_max = 1.0f;       // UV right
-  float v_max = 1.0f;       // UV bottom
+  float u_min = 0.0f; // UV left
+  float v_min = 0.0f; // UV top
+  float u_max = 1.0f; // UV right
+  float v_max = 1.0f; // UV bottom
 };
 
 /**
- * RAII wrapper for a GL_TEXTURE_2D_ARRAY.
- * Manages multiple 4096x4096 layers in a single texture array using
- * AtlasShelfAllocator (Uniform1x1 for 32x32 and MultiCellShelf for >32x32 up
- * to 384x384).
- *
- * This enables single-draw-call rendering by sampling layer via atlas_layer.
+ * RAII wrapper for a 2D array texture atlas backed by SDL_GPU.
+ * Starts at INITIAL_LAYERS (2 layers = 128 MiB) and expands lazily
+ * (2 -> 4 -> 8 -> ... up to MAX_LAYERS) using GPU texture-to-texture copies.
  */
 class TextureAtlas {
 public:
@@ -45,118 +45,103 @@ public:
   static constexpr int SPRITES_PER_ROW = Config::Rendering::SPRITES_PER_ROW;
   static constexpr int SPRITES_PER_LAYER = Config::Rendering::SPRITES_PER_LAYER;
   static constexpr int MAX_LAYERS = Config::Rendering::MAX_ATLAS_LAYERS;
+  static constexpr int INITIAL_LAYERS = 2;
 
-  TextureAtlas();
+  TextureAtlas() = default;
   ~TextureAtlas();
 
-  // Non-copyable (GPU resource)
   TextureAtlas(const TextureAtlas &) = delete;
   TextureAtlas &operator=(const TextureAtlas &) = delete;
 
-  // Moveable
   TextureAtlas(TextureAtlas &&other) noexcept;
   TextureAtlas &operator=(TextureAtlas &&other) noexcept;
 
   /**
-   * Initialize the texture array on the GPU.
-   * Must be called before addSprite().
-   * @param initial_layers Number of layers to pre-allocate (default: 1)
+   * Initialize the 2D array texture on the GPU.
+   * @param device Valid GpuDevice (non-owning)
+   * @param initial_layers Number of layers to pre-allocate (default: 2)
    * @return true if successful
    */
-  bool initialize(int initial_layers = 1);
+  [[nodiscard]] bool initialize(GpuDevice &device,
+                                int initial_layers = INITIAL_LAYERS);
 
   /**
-   * Add a variable-size sprite to the atlas array.
-   * Automatically activates/expands layers as needed.
-   * @param rgba_data Pointer to pixel_width*pixel_height*4 bytes of RGBA data
-   * @param pixel_width Sprite width in pixels (32..384, multiple of 32)
-   * @param pixel_height Sprite height in pixels (32..384, multiple of 32)
-   * @return AtlasRegion with layer and UV coordinates, or nullopt on failure
+   * Release GPU texture and reset allocator state.
+   */
+  void shutdown() noexcept;
+
+  /**
+   * Add a variable-size sprite to the atlas array and upload immediately
+   * (into copy_pass if provided, or via standalone command buffer).
    */
   std::optional<AtlasRegion> addSprite(const uint8_t *rgba_data,
                                        int pixel_width = SPRITE_SIZE,
-                                       int pixel_height = SPRITE_SIZE);
+                                       int pixel_height = SPRITE_SIZE,
+                                       SDL_GPUCopyPass *copy_pass = nullptr);
 
   /**
-   * Add a variable-size sprite from a bound PBO (Pixel Buffer Object).
-   * GL_PIXEL_UNPACK_BUFFER must be bound before calling.
-   * @param pbo_offset Offset into the PBO (cast as pointer)
-   * @param pixel_width Sprite width in pixels (32..384, multiple of 32)
-   * @param pixel_height Sprite height in pixels (32..384, multiple of 32)
-   * @return AtlasRegion with layer and UV coordinates, or nullopt on failure
+   * Allocate an atlas slot and stage pixel upload via SpriteUploadStager.
+   * Flushes stager safely prior to texture array expansion if needed.
    */
-  std::optional<AtlasRegion> addSpriteFromPBO(const uint8_t *pbo_offset,
-                                              int pixel_width = SPRITE_SIZE,
-                                              int pixel_height = SPRITE_SIZE);
-
-  /**
-   * Bind/unbind texture array once around a batch of addSpriteFromPBO calls to
-   * eliminate redundant glBindTexture/glBindTexture(0) driver calls.
-   */
-  void beginBatchUpload();
-  void endBatchUpload();
+  std::optional<AtlasRegion>
+  addSpriteFromStager(SpriteUploadStager &stager, const uint8_t *rgba_data,
+                      int pixel_width = SPRITE_SIZE,
+                      int pixel_height = SPRITE_SIZE,
+                      SDL_GPUCopyPass *copy_pass = nullptr);
 
   /**
    * Free a previously allocated sprite slot in the shelf allocator.
    */
   void freeSlot(const AtlasRegion &region);
 
-  /**
-   * Bind the texture array to a texture slot.
-   * @param slot Texture unit (0-15)
-   */
-  void bind(uint32_t slot = 0) const;
+  [[nodiscard]] int getLayerCount() const noexcept {
+    return shelf_allocator_.layerCount();
+  }
 
-  /**
-   * Unbind texture from current slot.
-   */
-  void unbind() const;
+  [[nodiscard]] int getAllocatedLayerCount() const noexcept {
+    return allocated_layers_;
+  }
 
-  /**
-   * Get number of active layers in use by the shelf allocator.
-   */
-  int getLayerCount() const { return shelf_allocator_.layerCount(); }
+  [[nodiscard]] int getTotalSpriteCount() const noexcept {
+    return shelf_allocator_.activeSprites();
+  }
 
-  /**
-   * Get number of GPU layers currently allocated in storage.
-   */
-  int getAllocatedLayerCount() const { return allocated_layers_; }
+  [[nodiscard]] SDL_GPUTexture *handle() const noexcept {
+    return texture_.handle();
+  }
 
-  /**
-   * Get total number of sprites across all layers.
-   */
-  int getTotalSpriteCount() const { return shelf_allocator_.activeSprites(); }
+  [[nodiscard]] Core::TextureHandle textureHandle() const noexcept {
+    return Core::TextureHandle::fromPtr(texture_.handle());
+  }
 
-  /**
-   * Get OpenGL texture ID.
-   */
-  GLuint id() const { return texture_id_; }
+  [[nodiscard]] bool isValid() const noexcept {
+    return device_ != nullptr && device_->isValid() && texture_.isValid();
+  }
 
-  /**
-   * Check if atlas is valid (initialized).
-   */
-  bool isValid() const { return texture_id_ != 0; }
-
-  /**
-   * Get version number. Incremented when texture object changes (e.g., during
-   * expansion). Used by SpriteBatch to detect stale texture bindings.
-   */
-  uint64_t getVersion() const { return version_; }
+  [[nodiscard]] uint64_t getVersion() const noexcept { return version_; }
 
 private:
-  int addLayer(AtlasShelfAllocator::LayerRole role);
-  std::optional<AtlasRegion> allocateAndUploadRegion(int pixel_width,
-                                                     int pixel_height,
-                                                     const uint8_t *data_ptr);
-  void release();
+  [[nodiscard]] std::optional<AtlasShelfAllocator::Placement>
+  allocateSlot(int pixel_width, int pixel_height, SDL_GPUCopyPass *copy_pass,
+               SpriteUploadStager *stager);
+  int addLayer(AtlasShelfAllocator::LayerRole role,
+               SDL_GPUCopyPass *copy_pass);
+  [[nodiscard]] bool expandTextureStorage(int new_allocated,
+                                          SDL_GPUCopyPass *copy_pass);
+  [[nodiscard]] bool uploadRegion(int pixel_x, int pixel_y, int layer,
+                                  int pixel_width, int pixel_height,
+                                  const uint8_t *rgba_data,
+                                  SDL_GPUCopyPass *copy_pass);
+  [[nodiscard]] static AtlasRegion
+  makeAtlasRegion(const AtlasShelfAllocator::Placement &placement,
+                  int pixel_width, int pixel_height) noexcept;
 
-  GLuint texture_id_ = 0;
-  int allocated_layers_ = 0; // Number of layers in GPU memory
+  GpuDevice *device_ = nullptr;
+  GpuTexture texture_;
+  int allocated_layers_ = 0;
   int max_layers_ = MAX_LAYERS;
-  uint64_t version_ = 0; // Incremented on texture object change
-  bool batch_upload_bound_ = false;
+  uint64_t version_ = 0;
   AtlasShelfAllocator shelf_allocator_;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

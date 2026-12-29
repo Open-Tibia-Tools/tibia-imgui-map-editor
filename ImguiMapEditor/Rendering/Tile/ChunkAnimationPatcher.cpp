@@ -54,8 +54,8 @@ bool updateChunkAnimatedPatches(ChunkSpriteCache &cache,
 
       if (new_id == 0) {
         if (patch.current_sprite_id != 0) {
-          cache.patchSpriteId(cached, patch.local_instance_index,
-                              SpriteAtlasLUT::TRANSPARENT_LUT_ID);
+          cache.queueSpriteIdPatch(cached, patch.local_instance_index,
+                                   SpriteAtlasLUT::TRANSPARENT_LUT_ID);
           patch.current_sprite_id = 0;
         }
         continue;
@@ -68,7 +68,7 @@ bool updateChunkAnimatedPatches(ChunkSpriteCache &cache,
               static_cast<uint16_t>(reg->pixel_height) != patch.last_pixel_h) {
             needs_rebake = true;
           }
-          cache.patchSpriteId(cached, patch.local_instance_index, new_id);
+          cache.queueSpriteIdPatch(cached, patch.local_instance_index, new_id);
           patch.current_sprite_id = new_id;
           patch.last_pixel_w = static_cast<uint16_t>(reg->pixel_width);
           patch.last_pixel_h = static_cast<uint16_t>(reg->pixel_height);
@@ -101,8 +101,8 @@ bool updateChunkAnimatedPatches(ChunkSpriteCache &cache,
       const uint32_t base_id = (*cp.sprites)[base_idx];
       if (base_id == 0) {
         if (cp.current_lut_id != SpriteAtlasLUT::TRANSPARENT_LUT_ID) {
-          cache.patchSpriteId(cached, cp.local_instance_index,
-                              SpriteAtlasLUT::TRANSPARENT_LUT_ID);
+          cache.queueSpriteIdPatch(cached, cp.local_instance_index,
+                                   SpriteAtlasLUT::TRANSPARENT_LUT_ID);
           cp.current_lut_id = SpriteAtlasLUT::TRANSPARENT_LUT_ID;
         }
         continue;
@@ -131,7 +131,7 @@ bool updateChunkAnimatedPatches(ChunkSpriteCache &cache,
           needs_rebake = true;
         }
         if (lut_id != cp.current_lut_id) {
-          cache.patchSpriteId(cached, cp.local_instance_index, lut_id);
+          cache.queueSpriteIdPatch(cached, cp.local_instance_index, lut_id);
           cp.current_lut_id = lut_id;
           cp.last_pixel_w = static_cast<uint16_t>(region->pixel_width);
           cp.last_pixel_h = static_cast<uint16_t>(region->pixel_height);
