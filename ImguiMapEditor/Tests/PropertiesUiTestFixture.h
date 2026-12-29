@@ -383,7 +383,8 @@ inline void setInputTextValue(ImGuiWindow *win, ImGuiID id, const char *text,
   require(win != nullptr, "setInputTextValue: target window must exist");
   ImGui::FocusWindow(win);
   ImGui::ActivateItemByID(id);
-  step();
+  step(); // Activates InputText (ActiveIdIsJustActivated = true)
+  step(); // Warm-up frame so InputText registers Ctrl+A shortcut routing
   ImGuiIO &io = ImGui::GetIO();
   io.AddKeyEvent(ImGuiMod_Ctrl, true);
   io.AddKeyEvent(ImGuiKey_A, true);

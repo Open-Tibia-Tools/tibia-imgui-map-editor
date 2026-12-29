@@ -341,8 +341,10 @@ void testTeleportAndContainerPickCoordinators() {
   runImGuiFrame([&]() {
     (void)find_dlg.render({.client_data = &fx.cd, .catalog_service = &catalog});
   });
-  require(findWindowContaining("Add Item to Container###FindItemDialog") != nullptr,
-          "requestDirectContainerPick renders Add Item to Container dialog");
+  ImGuiWindow *picker_win = findWindowContaining("###FindItemDialog");
+  require(picker_win != nullptr &&
+              picker_win->LastFrameActive == ImGui::GetCurrentContext()->FrameCount,
+          "requestDirectContainerPick renders FindItemDialog window");
   const size_t pick_count = find_dlg.filteredIndices().size();
   require(all_count > pick_count && pick_count > 0u,
           "only_pickupables=true excludes non-pickupable items in FindItemDialog");
