@@ -183,6 +183,8 @@ void MinimapWindow::renderCanvasAndOverlays() {
       renderer_.syncZoomToViewport(main_vis_tiles_w_, main_vis_tiles_h_,
                                    canvas_w, canvas_h);
     }
+    renderer_.setFramebufferScale(io.DisplayFramebufferScale.x,
+                                  io.DisplayFramebufferScale.y);
     renderer_.update(canvas_w, canvas_h);
     const uint32_t tex_id = renderer_.getTextureId();
     if (tex_id != 0) {

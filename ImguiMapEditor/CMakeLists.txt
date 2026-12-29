@@ -51,7 +51,6 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 find_package(glad CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(Freetype REQUIRED)
-find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -904,7 +903,7 @@ function(add_tme_test target_name source_file)
         add_executable(${target_name} ${source_file})
     endif()
     apply_tme_warnings(${target_name})
-    target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore glfw)
+    target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
     set_target_properties(${target_name} PROPERTIES
         FOLDER "Tests"
         RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
@@ -932,6 +931,7 @@ add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE
 add_tme_test(BrushCoreTests Tests/BrushCoreTests.cpp SOURCE_DIR_MACRO BRUSH_CORE_TESTS_SOURCE_DIR LABELS brush)
 add_tme_test(KeyCodeAndHotkeyTomlTests Tests/KeyCodeAndHotkeyTomlTests.cpp SOURCE_DIR_MACRO KEYCODE_HOTKEY_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(FileDialogServiceTests Tests/FileDialogServiceTests.cpp LABELS core platform)
+add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp LABELS rendering gl)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
@@ -1077,28 +1077,17 @@ endif()
 
 if(TME_BUILD_BENCHMARKS)
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
-set(_tme_legacy_glfw_imgui_backend "${IMGUI_DIR}/backends/imgui_impl_glfw.cpp")
-set_source_files_properties(${_tme_legacy_glfw_imgui_backend} PROPERTIES
-    SKIP_PRECOMPILE_HEADERS ON
-    SKIP_UNITY_BUILD_INCLUSION ON
-)
-if(MSVC)
-    set_property(SOURCE ${_tme_legacy_glfw_imgui_backend} APPEND PROPERTY COMPILE_OPTIONS "/W0")
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set_property(SOURCE ${_tme_legacy_glfw_imgui_backend} APPEND PROPERTY COMPILE_OPTIONS "-w")
-endif()
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     add_executable(PerformanceBenchmark EXCLUDE_FROM_ALL Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
-    add_executable(VisualProofCapture EXCLUDE_FROM_ALL Tests/VisualProofCapture.cpp ${_tme_legacy_glfw_imgui_backend})
+    add_executable(VisualProofCapture EXCLUDE_FROM_ALL Tests/VisualProofCapture.cpp)
 else()
     add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
-    add_executable(VisualProofCapture Tests/VisualProofCapture.cpp ${_tme_legacy_glfw_imgui_backend})
+    add_executable(VisualProofCapture Tests/VisualProofCapture.cpp)
 endif()
-unset(_tme_legacy_glfw_imgui_backend)
 apply_tme_warnings(PerformanceBenchmark)
 apply_tme_warnings(VisualProofCapture)
-target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore glfw)
-target_link_libraries(VisualProofCapture PRIVATE TibiaMapEditorCore glfw)
+target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
+target_link_libraries(VisualProofCapture PRIVATE TibiaMapEditorCore)
 set_target_properties(PerformanceBenchmark PROPERTIES
     FOLDER "Benchmarks"
     RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
