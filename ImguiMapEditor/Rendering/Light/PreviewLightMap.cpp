@@ -1,11 +1,8 @@
 #include "Rendering/Light/PreviewLightMap.h"
 #include "Rendering/Light/LightColorPalette.h"
-#include "Rendering/Light/LightOverlay.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <glm/vec2.hpp>
-#include <glm/vec4.hpp>
 
 namespace MapEditor::Rendering {
 
@@ -47,7 +44,6 @@ void PreviewLightMap::beginFrame(int grid_w, int grid_h, int tile_size_px,
   tile_light_start_.assign(area, 0u);
   pixels_.resize(area * 4u);
   pixels_dirty_ = true;
-  texture_dirty_ = true;
 }
 
 void PreviewLightMap::resetShade(int grid_x, int grid_y) {
@@ -150,48 +146,6 @@ void PreviewLightMap::resolvePixels() {
     }
   }
   pixels_dirty_ = false;
-  texture_dirty_ = true;
-}
-
-void PreviewLightMap::uploadAndRender(LightOverlay &overlay,
-                                      float src_x_px, float src_y_px,
-                                      float src_w_px, float src_h_px,
-                                      int viewport_w, int viewport_h) {
-  if (grid_w_ <= 0 || grid_h_ <= 0 || pixels_.empty() ||
-      src_w_px <= 0.0f || src_h_px <= 0.0f ||
-      viewport_w <= 0 || viewport_h <= 0) {
-    return;
-  }
-
-  if (!texture_.initialize()) {
-    return;
-  }
-  if (texture_dirty_) {
-    texture_.upload(pixels_, grid_w_, grid_h_);
-    texture_dirty_ = false;
-  }
-
-  // Align texel centers with tile centers in the top-down ortho FBO used by
-  // IngamePreviewRenderer, supporting arbitrary sub-rect cropping via dest_rect
-  // while keeping LightTexture's half-texel UV clamp intact.
-  const float total_w_px =
-      static_cast<float>(grid_w_) * static_cast<float>(tile_size_px_);
-  const float total_h_px =
-      static_cast<float>(grid_h_) * static_cast<float>(tile_size_px_);
-  const float scale_x = static_cast<float>(viewport_w) / src_w_px;
-  const float scale_y = static_cast<float>(viewport_h) / src_h_px;
-
-  const glm::vec4 dest_rect(
-      -src_x_px * scale_x,
-      -src_y_px * scale_y,
-      total_w_px * scale_x,
-      total_h_px * scale_y);
-
-  overlay.apply(texture_.getTextureId(), dest_rect,
-                glm::vec2(static_cast<float>(viewport_w),
-                          static_cast<float>(viewport_h)),
-                texture_.getUvScale(), texture_.getUvMin(),
-                texture_.getUvMax());
 }
 
 void PreviewLightMap::getTexelRGB(int x, int y, uint8_t &r, uint8_t &g,

@@ -82,7 +82,7 @@ set(IMGUI_SOURCES
     ${IMGUI_DIR}/imgui_tables.cpp
     ${IMGUI_DIR}/imgui_widgets.cpp
     ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_sdlgpu3.cpp
     ${IMGUI_DIR}/misc/freetype/imgui_freetype.cpp
     ${IMGUI_DIR}/misc/cpp/imgui_stdlib.cpp
 )
@@ -134,7 +134,6 @@ set(RENDERING_SOURCES
     Rendering/Animation/CreatureAnimation.cpp
     Rendering/Animation/ItemAnimation.cpp
     Rendering/Core/Texture.cpp
-    Rendering/Core/Shader.cpp
     Rendering/Core/GpuDevice.cpp
     Rendering/Core/GpuStagingRing.cpp
     Rendering/Core/GpuFrameContext.cpp
@@ -147,7 +146,6 @@ set(RENDERING_SOURCES
     Rendering/Camera/ViewCamera.cpp
     Rendering/Map/MapRenderer.cpp
     Rendering/Core/RenderPipeline.cpp
-    Rendering/Core/Framebuffer.cpp
     Rendering/Resources/AtlasShelfAllocator.cpp
     Rendering/Resources/TextureAtlas.cpp
     Rendering/Resources/AtlasManager.cpp
@@ -164,10 +162,7 @@ set(RENDERING_SOURCES
     Rendering/Sprites/SpriteManager.cpp
     Rendering/Backend/SpriteBatch.cpp
     Rendering/Backend/SpriteBatchTileOps.cpp
-    Rendering/Backend/RingBuffer.cpp
-    Rendering/Core/PixelBufferObject.cpp
     Rendering/Backend/MultiDrawIndirectRenderer.cpp
-    Rendering/Resources/ShaderLoader.cpp
     Rendering/Map/TileRenderer.cpp
     Rendering/Map/TileRendererDiagonal.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
@@ -197,7 +192,6 @@ set(RENDERING_SOURCES
     Rendering/Minimap/MinimapOverviewCache.cpp
     Rendering/Minimap/MinimapRenderer.cpp
     Rendering/Minimap/ChunkedMapMinimapSource.cpp
-    Rendering/Core/RenderTarget.cpp
     Rendering/Visibility/ChunkVisibilityManager.cpp
     Rendering/Tile/SpriteGeometry.cpp
     Rendering/Tile/ItemRenderer.cpp
@@ -944,6 +938,8 @@ add_tme_test(FileDialogServiceTests Tests/FileDialogServiceTests.cpp LABELS core
 add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp LABELS rendering gl)
 add_tme_test(SdlGpuValidationAndLifecycleTests Tests/SdlGpuValidationAndLifecycleTests.cpp LABELS rendering gpu)
 target_sources(SdlGpuValidationAndLifecycleTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(ImGuiNearestSamplerTests Tests/ImGuiNearestSamplerTests.cpp LABELS rendering ui gpu)
+target_sources(ImGuiNearestSamplerTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
@@ -1004,14 +1000,16 @@ add_tme_test(CarpetSilhouetteMorphologyTests Tests/CarpetSilhouetteMorphologyTes
 add_tme_test(ModernErasePreviewTests Tests/ModernErasePreviewTests.cpp LABELS core brush services rendering ui)
 add_tme_test(ActiveStrokeDiffTrackerTests Tests/ActiveStrokeDiffTrackerTests.cpp LABELS core brush services)
 add_tme_test(ActiveStrokeSilhouetteTests Tests/ActiveStrokeSilhouetteTests.cpp LABELS core brush services selection)
-add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gpu)
+target_sources(SilhouetteOverlayGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
 add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
 add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
 add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
 add_tme_test(AtlasShelfAllocatorTests Tests/AtlasShelfAllocatorTests.cpp LABELS core rendering)
-add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering)
+add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering gpu)
+target_sources(LargeSpriteRenderTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gl)
 add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
 add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
@@ -1022,13 +1020,16 @@ add_tme_test(AnimationParityTests Tests/AnimationParityTests.cpp LABELS core io 
 add_tme_test(UiSpriteFactoryTests Tests/UiSpriteFactoryTests.cpp LABELS core io services rendering)
 add_tme_test(AnimationRenderParityTests Tests/AnimationRenderParityTests.cpp LABELS rendering gl)
 add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gl)
-add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gl)
+add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gpu)
+target_sources(LargeViewportLightStrokeTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MinimapTests Tests/MinimapTests.cpp LABELS core io services rendering)
-add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gpu)
+target_sources(MinimapGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(LightingParityTests Tests/LightingParityTests.cpp LABELS core services rendering)
 add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LABELS core io services rendering)
 add_tme_test(PreviewInteractionsTests Tests/PreviewInteractionsTests.cpp SOURCE_DIR_MACRO PREVIEW_INTERACTIONS_SOURCE_DIR LABELS core io services)
-add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gl)
+add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gpu)
+target_sources(IngamePreviewGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)

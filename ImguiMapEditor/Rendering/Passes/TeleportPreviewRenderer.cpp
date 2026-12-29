@@ -29,7 +29,12 @@ TeleportPreviewRenderer::TeleportPreviewRenderer(
     : device_(device), pipelines_(pipelines), staging_(staging),
       sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
       client_data_(client_data), game_target_(device.handle()),
-      minimap_target_(device.handle()) {}
+      minimap_target_(device.handle()) {
+  game_target_.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                                 Config::Rendering::VIEWPORT_CLEAR.g,
+                                 Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
+  minimap_target_.setClearColorHint(0.0f, 0.0f, 0.0f, 1.0f);
+}
 
 TeleportPreviewRenderer::~TeleportPreviewRenderer() = default;
 

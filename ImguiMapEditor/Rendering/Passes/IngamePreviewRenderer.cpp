@@ -291,7 +291,7 @@ void IngamePreviewRenderer::drawUndergroundShadow(
   if (render_pass == nullptr) {
     return;
   }
-  sprite_batch_.record(render_pass, sprite_manager_.getAtlasManager(),
+  sprite_batch_.record(fp.cmd, render_pass, sprite_manager_.getAtlasManager(),
                        dst_target.format());
   SDL_EndGPURenderPass(render_pass);
 }
@@ -367,7 +367,7 @@ void IngamePreviewRenderer::renderFloorLayer(
   if (render_pass == nullptr) {
     return;
   }
-  sprite_batch_.record(render_pass, sprite_manager_.getAtlasManager(),
+  sprite_batch_.record(fp.cmd, render_pass, sprite_manager_.getAtlasManager(),
                        draw_target.format());
   const bool has_floor_sprites = (sprite_batch_.getSpriteCount() > 0);
   SDL_EndGPURenderPass(render_pass);

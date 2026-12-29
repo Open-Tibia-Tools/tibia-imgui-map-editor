@@ -1,13 +1,10 @@
 #pragma once
 
-#include "Rendering/Light/LightTexture.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace MapEditor::Rendering {
-
-class LightOverlay;
 
 /**
  * Per-frame OTClient-style LightView lightmap for the Ingame Preview viewport.
@@ -29,10 +26,6 @@ public:
   void resetShade(int grid_x, int grid_y);
   void addLight(float pixel_x, float pixel_y, uint8_t intensity, uint8_t color);
   void resolvePixels();
-  void uploadAndRender(LightOverlay &overlay,
-                       float src_x_px, float src_y_px,
-                       float src_w_px, float src_h_px,
-                       int viewport_w, int viewport_h);
 
   // Read-only test/diagnostic helpers:
   int getWidth() const noexcept { return grid_w_; }
@@ -59,9 +52,6 @@ private:
   std::vector<uint8_t> pixels_;
   size_t last_reset_light_count_ = 0;
   bool pixels_dirty_ = true;
-  bool texture_dirty_ = true;
-
-  LightTexture texture_;
 };
 
 } // namespace MapEditor::Rendering
