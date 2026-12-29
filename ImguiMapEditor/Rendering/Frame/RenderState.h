@@ -1,14 +1,18 @@
 #pragma once
+#include "Core/FlatHashMap.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Rendering/Light/LightManager.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
-#include <filesystem>
+#include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace MapEditor {
 
 namespace Domain {
+struct ChunkCoord;
 struct Position;
 }
 
@@ -17,6 +21,9 @@ class ClientDataService;
 }
 
 namespace Rendering {
+
+class GpuDevice;
+class GpuPipelineCache;
 
 /**
  * Per-session rendering state.
@@ -30,8 +37,7 @@ namespace Rendering {
  */
 class RenderState {
 public:
-  explicit RenderState(Services::ClientDataService *client_data = nullptr,
-                       std::filesystem::path shader_directory = {});
+  explicit RenderState(Services::ClientDataService *client_data = nullptr);
   ~RenderState();
 
   // Non-copyable, movable
@@ -39,6 +45,9 @@ public:
   RenderState &operator=(const RenderState &) = delete;
   RenderState(RenderState &&) = default;
   RenderState &operator=(RenderState &&) = default;
+
+  bool ensureGpuInitialized(GpuDevice &device, GpuPipelineCache &pipelines);
+  void releaseGpuResources() noexcept;
 
   // === Per-session chunk cache ===
   ChunkSpriteCache chunk_cache;
@@ -81,6 +90,16 @@ public:
    * Invalidate render data touched by concrete tile positions.
    */
   void invalidateTiles(std::span<const Domain::Position> positions);
+
+  /**
+   * Invalidate render and lighting caches directly by chunk coordinates
+   * without sorting per-tile positions.
+   */
+  void invalidateChunks(std::span<const Domain::ChunkCoord> chunks);
+
+private:
+  Core::FlatHashSet<uint64_t> invalidate_chunk_keys_scratch_;
+  std::vector<Domain::ChunkCoord> invalidate_chunks_scratch_;
 };
 
 } // namespace Rendering

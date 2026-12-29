@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <format>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -98,10 +99,9 @@ void TownPaletteView::activateSetTemple(const HardcodedPaletteContext &ctx,
     tb->setTownId(town->id, town->name);
     ctx.modeCoordinator->activateBrush(
         tb, Core::BrushActivationReason::TownTemplePick);
-    if (ctx.onNotify) {
-      ctx.onNotify(0, std::format("Click a ground tile to set temple for '{}' (Esc/Right-click to cancel).",
-                                  town->name));
-    }
+    spdlog::info(
+        "Click a ground tile to set temple for '{}' (Esc/Right-click to cancel).",
+        town->name);
   }
 }
 
@@ -350,9 +350,8 @@ void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
   if (ctx.modeCoordinator) {
     lastModeCoordinator_ = ctx.modeCoordinator;
   }
-  const auto editRes =
-      editDialog_.render(ctx.map, ctx.history, ctx.brushController, ctx.onNotify,
-                         ctx.modeCoordinator);
+  const auto editRes = editDialog_.render(
+      ctx.map, ctx.history, ctx.brushController, ctx.modeCoordinator);
   if (editRes.saved) {
     selectedTownId_ = editRes.townId;
     if (ctx.onMapModified) {

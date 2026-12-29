@@ -23,8 +23,10 @@ findBrush(MapEditor::Brushes::BrushRegistry &registry, std::string_view name,
 std::vector<uint8_t>
 snapshotTileData(const MapEditor::Domain::ChunkedMap &map,
                  const MapEditor::Domain::Position &pos) {
-  return MapEditor::Domain::History::TileSnapshot::capture(map.getTile(pos), pos)
-      .data();
+  std::vector<uint8_t> bytes;
+  MapEditor::Domain::History::TileSnapshot::captureInto(map.getTile(pos), pos,
+                                                        bytes);
+  return bytes;
 }
 
 void requireMapsMatchInRegion(const MapEditor::Domain::ChunkedMap &expected,
@@ -145,9 +147,11 @@ void requirePlannedDrawMatchesController(
       MapEditor::Services::Autoborder::PlacementMode::Draw);
 
   MapEditor::Services::Autoborder::AutoborderEngine engine;
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
   require(engine.canPlan(intent),
           std::string(label).append(" planner unavailable"));
-  auto diffs = engine.plan(*before, intent);
+  MapEditor::Services::Autoborder::TileDiffList diffs;
+  engine.planInto(*before, intent, scratch, diffs, false);
   require(!diffs.empty(), std::string(label).append(" produced no diffs"));
 
   auto expected = before->clone();
@@ -181,9 +185,11 @@ void requirePlannedEraseMatchesController(
       MapEditor::Services::Autoborder::PlacementMode::Erase);
 
   MapEditor::Services::Autoborder::AutoborderEngine engine;
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
   require(engine.canPlan(intent),
           std::string(label).append(" planner unavailable"));
-  auto diffs = engine.plan(*before, intent);
+  MapEditor::Services::Autoborder::TileDiffList diffs;
+  engine.planInto(*before, intent, scratch, diffs, false);
   require(!diffs.empty(), std::string(label).append(" produced no erase diffs"));
 
   auto expected = before->clone();

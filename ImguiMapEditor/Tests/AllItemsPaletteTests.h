@@ -26,89 +26,40 @@
 #include <unordered_set>
 #include <vector>
 
-namespace MapEditor::UI {
-
-struct AllItemsPaletteViewTestAccess {
-  static bool isHideEmptyItems(const AllItemsPaletteView &view,
-                               const HardcodedPaletteContext &ctx) noexcept {
-    return view.effectiveHideEmpty(ctx);
-  }
-  static bool isHideEmptyItems(const AllItemsPaletteView &view,
-                               const Services::AppSettings &settings) noexcept {
-    return view.effectiveHideEmpty(settings);
-  }
-  static bool
-  hasTransientShowEmptyOverride(const AllItemsPaletteView &view) noexcept {
-    return view.transientShowEmptyOverride_;
-  }
-  static std::optional<uint16_t>
-  pendingScrollServerId(const AllItemsPaletteView &view) noexcept {
-    return view.pendingScrollServerId_;
-  }
-  static bool isTooltipShown(const AllItemsPaletteView &view) noexcept {
-    return view.tooltipCard_.isShown();
-  }
-  static std::string listDisplayNameFor(const AllItemsPaletteView &view,
-                                        uint16_t serverId) {
-    for (const auto &entry : view.allItems_) {
-      if (entry.serverId == serverId) {
-        return entry.listDisplayName;
-      }
-    }
-    return {};
-  }
-  static void rebuildSource(AllItemsPaletteView &view,
-                            const HardcodedPaletteContext &ctx) {
-    view.rebuildSourceIfNeeded(ctx);
-  }
-  static void drainPendingSpriteChecks(AllItemsPaletteView &view,
-                                       IO::ISpriteSource *spriteSource,
-                                       double budgetMs = 1000.0) {
-    view.drainPendingSpriteChecks(spriteSource, budgetMs);
-  }
-  static void rebuildFiltered(AllItemsPaletteView &view,
-                              const Services::AppSettings &settings) {
-    view.rebuildFiltered(settings);
-  }
-  static size_t allCount(const AllItemsPaletteView &view) noexcept {
-    return view.allItems_.size();
-  }
-  static size_t emptyCount(const AllItemsPaletteView &view) noexcept {
-    return view.emptyPlaceholderCount_;
-  }
-  static size_t pendingSpriteCheckCount(const AllItemsPaletteView &view) noexcept {
-    return view.pendingSpriteChecks_.size() - view.pendingSpriteCheckCursor_;
-  }
-  static size_t spriteVisibleCacheSize(const AllItemsPaletteView &view) noexcept {
-    return view.spriteVisibleCache_.size();
-  }
-  static uint64_t sourceRebuildCount(const AllItemsPaletteView &view) noexcept {
-    return view.sourceRebuildCount_;
-  }
-  static std::vector<uint16_t>
-  filteredServerIds(const AllItemsPaletteView &view) {
-    std::vector<uint16_t> ids;
-    ids.reserve(view.filteredIndices_.size());
-    for (const size_t idx : view.filteredIndices_) {
-      ids.push_back(view.allItems_[idx].serverId);
-    }
-    return ids;
-  }
-  static std::vector<uint16_t> allServerIds(const AllItemsPaletteView &view) {
-    std::vector<uint16_t> ids;
-    ids.reserve(view.allItems_.size());
-    for (const auto &entry : view.allItems_) {
-      ids.push_back(entry.serverId);
-    }
-    return ids;
-  }
-};
-
-} // namespace MapEditor::UI
-
 namespace AllItemsTestUtil {
 
 using namespace MapEditor;
+
+[[nodiscard]] inline std::vector<uint16_t>
+collectAllServerIds(const UI::AllItemsPaletteView &view) {
+  std::vector<uint16_t> ids;
+  const auto entries = view.catalogCache().entries();
+  ids.reserve(entries.size());
+  for (const auto &entry : entries) {
+    ids.push_back(entry.serverId);
+  }
+  return ids;
+}
+
+[[nodiscard]] inline std::vector<uint16_t>
+collectFilteredServerIds(const UI::AllItemsPaletteView &view) {
+  std::vector<uint16_t> ids;
+  const auto entries = view.catalogCache().entries();
+  const auto filtered = view.filteredIndices();
+  ids.reserve(filtered.size());
+  for (const size_t idx : filtered) {
+    ids.push_back(entries[idx].serverId);
+  }
+  return ids;
+}
+
+[[nodiscard]] inline std::string
+findListDisplayName(const UI::AllItemsPaletteView &view, uint16_t serverId) {
+  if (const auto *entry = view.catalogCache().findByServerId(serverId)) {
+    return entry->listDisplayName;
+  }
+  return {};
+}
 
 inline void requireCheck(bool cond, const std::string &msg) {
   if (!cond) {
@@ -361,7 +312,7 @@ inline void testAllItemsHardFilterAndPlaceholderClassification() {
 inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   UI::AllItemsPaletteView view;
   UI::HardcodedPaletteContext defaultCtx;
-  requireCheck(UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, defaultCtx),
+  requireCheck(view.effectiveHideEmpty(defaultCtx),
                "AllItemsPaletteView Hide empty items toggle must be ON by default");
 
   Services::ClientDataService clientData;
@@ -409,54 +360,53 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   ctx.assignedTilesetBrushes = &assignedWithBlank;
   ctx.assignedTilesetBrushesVersion = 1;
 
-  UI::AllItemsPaletteViewTestAccess::rebuildSource(view, ctx);
-  UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
-  const uint64_t rebuildsAfterInit =
-      UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view);
+  view.rebuildSourceIfNeeded(ctx);
+  view.rebuildFiltered(settings);
+  const uint64_t rebuildsAfterInit = view.catalogCache().sourceRebuildCount();
   requireCheck(rebuildsAfterInit == 1u, "Expected exactly 1 initial source rebuild");
 
   // Hard-excluded items must NEVER enter allItems_; ItemGroup::Charges (202) IS valid.
-  const auto allIds = UI::AllItemsPaletteViewTestAccess::allServerIds(view);
+  const auto allIds = collectAllServerIds(view);
   requireCheck(allIds == std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u, 15655u}),
                "Hard filter mismatch in AllItemsPaletteView::allItems_");
   // Before sprite drain: 15653 and 15654 are immediately empty; 1000 and 15655 are pending sprite check
-  requireCheck(UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 2u &&
-                   UI::AllItemsPaletteViewTestAccess::pendingSpriteCheckCount(view) == 2u,
+  requireCheck(view.catalogCache().hiddenEmptyCount() == 2u &&
+                   view.catalogCache().pendingSpriteCheckCount() == 2u,
                "Expected 2 immediate empties and 2 pending sprite checks");
 
   // Time-sliced sprite drain: budgetMs=0.0 yields after 1 item (cursor advances, cache retained),
   // then second slice finishes queue, frees spriteVisibleCache_, marks 15655 empty, and keeps 1000.
-  UI::AllItemsPaletteViewTestAccess::drainPendingSpriteChecks(view, &mockSprites, 0.0);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::pendingSpriteCheckCount(view) == 1u &&
-                   UI::AllItemsPaletteViewTestAccess::spriteVisibleCacheSize(view) == 1u,
+  view.drainPendingSpriteChecks(&mockSprites, 0.0);
+  requireCheck(view.catalogCache().pendingSpriteCheckCount() == 1u &&
+                   view.catalogCache().spriteVisibleCacheSize() == 1u,
                "Zero-budget slice must yield after first item while keeping sprite cache alive");
-  UI::AllItemsPaletteViewTestAccess::drainPendingSpriteChecks(view, &mockSprites, 1000.0);
-  UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::pendingSpriteCheckCount(view) == 0u &&
-                   UI::AllItemsPaletteViewTestAccess::spriteVisibleCacheSize(view) == 0u &&
-                   UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 3u,
+  view.drainPendingSpriteChecks(&mockSprites, 1000.0);
+  view.rebuildFiltered(settings);
+  requireCheck(view.catalogCache().pendingSpriteCheckCount() == 0u &&
+                   view.catalogCache().spriteVisibleCacheSize() == 0u &&
+                   view.catalogCache().hiddenEmptyCount() == 3u,
                "Completing sprite drain must classify 15655 (transparent sprite 20) as empty and free cache");
-  requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+  requireCheck(collectFilteredServerIds(view) ==
                    std::vector<uint16_t>({202u, 460u, 1000u}),
                "Default ON toggle must hide 15653/15654/15655 (even when in Blank.xml) and keep 202/460/1000");
 
   // Hover-creating a RawBrush (bumps mutationEpoch, NOT namedBrushEpoch) must NOT trigger source rebuild!
   (void)brushReg.getOrCreateRAWBrush(15654u);
-  UI::AllItemsPaletteViewTestAccess::rebuildSource(view, ctx);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view) == rebuildsAfterInit,
+  view.rebuildSourceIfNeeded(ctx);
+  requireCheck(view.catalogCache().sourceRebuildCount() == rebuildsAfterInit,
                "getOrCreateRAWBrush must not invalidate AllItemsPaletteView source cache");
 
   // Toggle OFF reveals placeholders (still never showing < 100 / deprecated / cid=0)
   settings.paletteAllItemsHideEmpty = false;
-  UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+  view.rebuildFiltered(settings);
+  requireCheck(collectFilteredServerIds(view) ==
                    std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u, 15655u}),
                "Toggling Hide empty OFF must reveal empty placeholders only");
 
   // Toggle ON hides them again
   settings.paletteAllItemsHideEmpty = true;
-  UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+  view.rebuildFiltered(settings);
+  requireCheck(collectFilteredServerIds(view) ==
                    std::vector<uint16_t>({202u, 460u, 1000u}),
                "Toggling Hide empty back ON must hide placeholders again");
 
@@ -467,28 +417,27 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     brushReg.registerItemBinding(15654u, gb.get());
     brushReg.addBrush(std::move(gb));
   }
-  UI::AllItemsPaletteViewTestAccess::rebuildSource(view, ctx);
-  UI::AllItemsPaletteViewTestAccess::drainPendingSpriteChecks(view, &mockSprites, 1000.0);
-  UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view) == rebuildsAfterInit + 1u &&
-                   UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+  view.rebuildSourceIfNeeded(ctx);
+  view.drainPendingSpriteChecks(&mockSprites, 1000.0);
+  view.rebuildFiltered(settings);
+  requireCheck(view.catalogCache().sourceRebuildCount() == rebuildsAfterInit + 1u &&
+                   collectFilteredServerIds(view) ==
                        std::vector<uint16_t>({202u, 460u, 1000u, 15654u}),
                "addBrush() must invalidate cache via namedBrushEpoch and reveal bound item 15654");
 
   // TechnicalItemRegistry mutation bumps version and triggers source re-evaluation
   const uint64_t verBefore = techReg.getVersion();
-  const uint64_t rebuildsBeforeTech =
-      UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view);
+  const uint64_t rebuildsBeforeTech = view.catalogCache().sourceRebuildCount();
   techReg.setCategoryIds(Core::TileIndicatorType::TechInvisibleWalkable,
                          {460u, 15653u}, {470u});
   requireCheck(techReg.getVersion() > verBefore,
                "TechnicalItemRegistry::setCategoryIds must increment version");
-  UI::AllItemsPaletteViewTestAccess::rebuildSource(view, ctx);
-  UI::AllItemsPaletteViewTestAccess::drainPendingSpriteChecks(view, &mockSprites, 1000.0);
-  UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
-  requireCheck(UI::AllItemsPaletteViewTestAccess::sourceRebuildCount(view) == rebuildsBeforeTech + 1u &&
-                   UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 1u &&
-                   UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+  view.rebuildSourceIfNeeded(ctx);
+  view.drainPendingSpriteChecks(&mockSprites, 1000.0);
+  view.rebuildFiltered(settings);
+  requireCheck(view.catalogCache().sourceRebuildCount() == rebuildsBeforeTech + 1u &&
+                   view.catalogCache().hiddenEmptyCount() == 1u &&
+                   collectFilteredServerIds(view) ==
                        std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u}),
                "Newly classified technical item 15653 must become visible when Hide empty is ON");
 
@@ -503,10 +452,10 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
                  "jumpToBrush on empty placeholder 15655 must succeed");
     requireCheck(settings.paletteAllItemsHideEmpty && settingsChangedCalls == 0,
                  "jumpToBrush must not mutate persisted paletteAllItemsHideEmpty or save settings");
-    requireCheck(UI::AllItemsPaletteViewTestAccess::hasTransientShowEmptyOverride(view) &&
-                     !UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, settings) &&
-                     UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(view) == 15655u &&
-                     UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+    requireCheck(view.hasTransientShowEmptyOverride() &&
+                     !view.effectiveHideEmpty(settings) &&
+                     view.getPendingScrollServerId() == 15655u &&
+                     collectFilteredServerIds(view) ==
                          std::vector<uint16_t>({202u, 460u, 1000u, 15653u, 15654u, 15655u}),
                  "jumpToBrush must activate transient empty override, reveal 15655, and queue scroll");
     ctx.onSettingsChanged = nullptr;
@@ -516,12 +465,12 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   // while preserving persisted AppSettings toggle state.
   settings.paletteAllItemsHideEmpty = false;
   view.onSessionUnbound();
-  requireCheck(UI::AllItemsPaletteViewTestAccess::allCount(view) == 0u &&
-                   UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 0u &&
-                   UI::AllItemsPaletteViewTestAccess::pendingSpriteCheckCount(view) == 0u &&
-                   !UI::AllItemsPaletteViewTestAccess::hasTransientShowEmptyOverride(view) &&
-                   !UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(view).has_value() &&
-                   !UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, settings) &&
+  requireCheck(view.catalogCache().entries().empty() &&
+                   view.catalogCache().hiddenEmptyCount() == 0u &&
+                   view.catalogCache().pendingSpriteCheckCount() == 0u &&
+                   !view.hasTransientShowEmptyOverride() &&
+                   !view.getPendingScrollServerId().has_value() &&
+                   !view.effectiveHideEmpty(settings) &&
                    !settings.paletteAllItemsHideEmpty,
                "onSessionUnbound must clear cached items/counts/queue/pending scroll/override while keeping toggle choice");
 
@@ -552,18 +501,18 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     sortCtx.clientData = &sortClient;
     sortCtx.appSettings = &sortSettings;
 
-    UI::AllItemsPaletteViewTestAccess::rebuildSource(sortView, sortCtx);
-    UI::AllItemsPaletteViewTestAccess::rebuildFiltered(sortView, sortSettings);
-    requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(sortView) ==
+    sortView.rebuildSourceIfNeeded(sortCtx);
+    sortView.rebuildFiltered(sortSettings);
+    requireCheck(collectFilteredServerIds(sortView) ==
                      std::vector<uint16_t>({2000u, 100u, 450u, 150u, 300u}),
                  "ByName ascending must sort by unprefixed name (apple, grass, sand) then unnamed by serverId");
-    requireCheck(UI::AllItemsPaletteViewTestAccess::listDisplayNameFor(sortView, 100u) == "grass" &&
-                     UI::AllItemsPaletteViewTestAccess::listDisplayNameFor(sortView, 150u) == "(unnamed)",
+    requireCheck(findListDisplayName(sortView, 100u) == "grass" &&
+                     findListDisplayName(sortView, 150u) == "(unnamed)",
                  "List view display names must be unprefixed without duplicate server ID");
 
     sortSettings.paletteSortDir = Services::PaletteSortDirection::Descending;
-    UI::AllItemsPaletteViewTestAccess::rebuildFiltered(sortView, sortSettings);
-    requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(sortView) ==
+    sortView.rebuildFiltered(sortSettings);
+    requireCheck(collectFilteredServerIds(sortView) ==
                      std::vector<uint16_t>({450u, 100u, 2000u, 300u, 150u}),
                  "ByName descending must sort by unprefixed name descending then unnamed descending");
   }
@@ -594,7 +543,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
 
     const auto *jumpRaw = brushReg.getOrCreateRAWBrush(1000u);
     requireCheck(hoverView.jumpToBrush(hoverCtx, jumpRaw) &&
-                     UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(hoverView) == 1000u,
+                     hoverView.getPendingScrollServerId() == 1000u,
                  "jumpToBrush must queue pendingScrollServerId_ before renderBody()");
 
     const uint64_t epochBefore = brushReg.getMutationEpoch();
@@ -614,16 +563,16 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
 
     // Frame 1 lays out the window & child region and consumes pendingScrollServerId_.
     renderHoverFrame(ImVec2(80.0f, 24.0f));
-    requireCheck(!UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(hoverView).has_value(),
+    requireCheck(!hoverView.getPendingScrollServerId().has_value(),
                  "AllItemsPaletteView::renderBody() must consume pendingScrollServerId_ inside BeginChild");
     // Frame 2 hovers the first rendered List row with real ImGui hit-testing.
     renderHoverFrame(ImVec2(80.0f, 24.0f));
-    requireCheck(UI::AllItemsPaletteViewTestAccess::isTooltipShown(hoverView) &&
+    requireCheck(hoverView.isTooltipShown() &&
                      brushReg.getMutationEpoch() == epochBefore,
                  "Real AllItemsPaletteView::renderBody() hover must show tooltip without mutating BrushRegistry");
     // Frame 3 moves mouse outside window -> tooltip dismisses cleanly.
     renderHoverFrame(ImVec2(500.0f, 400.0f));
-    requireCheck(!UI::AllItemsPaletteViewTestAccess::isTooltipShown(hoverView) &&
+    requireCheck(!hoverView.isTooltipShown() &&
                      brushReg.getMutationEpoch() == epochBefore,
                  "Moving mouse away from AllItemsPaletteView must dismiss tooltip with zero BrushRegistry mutation");
 

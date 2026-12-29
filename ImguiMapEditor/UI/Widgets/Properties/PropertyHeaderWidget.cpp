@@ -10,6 +10,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
@@ -51,8 +52,8 @@ void drawFittedHeaderTexture(ImDrawList *dl, const Rendering::Texture *tex,
       ImVec2(box_max.x - kHeaderIconPad, box_max.y - kHeaderIconPad),
       static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
       static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-  dl->AddImage(
-      static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+  UI::addImageNearest(
+      dl, Core::TextureHandle::fromUint(tex->id()),
       ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
       ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
 }
@@ -126,8 +127,8 @@ void renderItemSlotIcon(ImDrawList *dl, const Domain::ItemType *type,
           (alpha >= 0.999f)
               ? IM_COL32_WHITE
               : ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, alpha));
-      dl->AddImage(
-          static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+      UI::addImageNearest(
+          dl, Core::TextureHandle::fromUint(tex->id()),
           ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
           ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
       return;

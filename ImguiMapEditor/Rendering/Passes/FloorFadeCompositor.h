@@ -1,47 +1,60 @@
 #pragma once
 
-#include "Rendering/Core/Framebuffer.h"
-#include "Rendering/Core/GLHandle.h"
-#include "Rendering/Core/Shader.h"
-#include <memory>
+#include "Rendering/Core/GpuHandles.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include <SDL3/SDL_gpu.h>
 
 namespace MapEditor::Rendering {
 
+class GpuDevice;
+class GpuPipelineCache;
+
 /**
- * Owns the offscreen FBO, premultiplied fade shader, and full-screen quad
- * used for uniform per-floor alpha compositing in In-Game Preview.
- *
- * GL state contract: beginLayer()/bindLayer() bind GL_FRAMEBUFFER (draw + read)
- * and composite() enables GL_BLEND with premultiplied Porter-Duff blend funcs.
- * Callers must guard/restore GL state at frame boundaries.
+ * Owns the offscreen GpuRenderTarget and full-screen quad used for uniform
+ * per-floor alpha compositing in In-Game Preview via PipelineId::FloorFade.
  */
 class FloorFadeCompositor {
 public:
   FloorFadeCompositor() = default;
-  ~FloorFadeCompositor() = default;
+  ~FloorFadeCompositor() { shutdown(); }
+
   FloorFadeCompositor(const FloorFadeCompositor &) = delete;
   FloorFadeCompositor &operator=(const FloorFadeCompositor &) = delete;
 
-  // Lazily initializes GPU resources, resizes the offscreen FBO to (width, height),
-  // binds it as draw target, and clears to transparent black (0, 0, 0, 0).
-  // Returns false without leaving the offscreen FBO bound on failure.
-  [[nodiscard]] bool beginLayer(int width, int height);
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines);
+  void shutdown() noexcept;
 
-  // Re-binds the offscreen FBO as the active draw target.
-  void bindLayer();
+  [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
-  // Composites the offscreen floor texture onto the currently bound draw FBO
-  // using premultiplied Porter-Duff over blending scaled by uniform `alpha`.
-  void composite(float alpha);
+  [[nodiscard]] bool ensureLayerTarget(int width, int height);
+
+  // Resizes the offscreen GpuRenderTarget to (width, height) and begins a
+  // render pass cleared to transparent black (0, 0, 0, 0).
+  [[nodiscard]] SDL_GPURenderPass *
+  beginLayerRenderPass(SDL_GPUCommandBuffer *cmd, int width, int height);
+
+  // Composites the offscreen floor texture onto `dest_target` using
+  // SDL_GPU_LOADOP_LOAD and PipelineId::FloorFade scaled by uniform `alpha`.
+  void compositeOntoCurrentTarget(SDL_GPUCommandBuffer *cmd,
+                                  GpuRenderTarget &dest_target, float alpha);
+
+  void recordComposite(SDL_GPUCommandBuffer *cmd,
+                       SDL_GPURenderPass *render_pass,
+                       SDL_GPUTextureFormat target_format, float alpha) const;
+
+  [[nodiscard]] GpuRenderTarget &layerTarget() noexcept {
+    return layer_target_;
+  }
+  [[nodiscard]] const GpuRenderTarget &layerTarget() const noexcept {
+    return layer_target_;
+  }
 
 private:
-  [[nodiscard]] bool ensureInitialized();
-
-  Framebuffer fbo_;
-  std::unique_ptr<Shader> shader_;
-  DeferredVAOHandle vao_;
-  DeferredVBOHandle vbo_;
-  bool init_failed_ = false;
+  GpuDevice *device_ = nullptr;
+  GpuPipelineCache *pipelines_ = nullptr;
+  GpuRenderTarget layer_target_;
+  GpuBuffer quad_vbo_;
+  bool initialized_ = false;
 };
 
 } // namespace MapEditor::Rendering

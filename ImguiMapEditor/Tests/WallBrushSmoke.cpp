@@ -14,6 +14,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
@@ -355,7 +356,9 @@ void requireSegmentedVsSingleDragParity(ChunkedMap &map, BrushRegistry &registry
   intent.context.isDragging = true;
   intent.positions.assign(path.begin(), path.end());
 
-  auto diffs = engine.plan(map, intent);
+  MapEditor::Services::Autoborder::AutoborderScratch scratch;
+  MapEditor::Services::Autoborder::TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
   for (const auto &diff : diffs) {
     if (diff.after) {
       map.setTile(diff.position, diff.after->clone());

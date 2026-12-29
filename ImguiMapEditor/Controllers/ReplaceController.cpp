@@ -35,12 +35,11 @@ toPlanTargetBinding(const ReplaceSessionBinding &b) noexcept {
 } // namespace
 
 ReplaceController::ReplaceController(
-    SessionResolver session_resolver, Core::INotificationSink *notification_sink,
+    SessionResolver session_resolver,
     std::optional<std::filesystem::path> rules_toml_path,
     std::optional<std::filesystem::path> visual_cache_dir,
     bool enable_visual_disk_cache)
     : session_resolver_(std::move(session_resolver)),
-      notification_sink_(notification_sink),
       rules_store_(rules_toml_path
                        ? std::move(*rules_toml_path)
                        : Services::StoragePaths::getReplaceRulesTomlPath()),
@@ -190,8 +189,7 @@ void ReplaceController::stepActivePlan(std::chrono::microseconds budget) {
       });
 
   if (outcome.kind == PlanStepOutcome::Kind::NoMatches) {
-    Core::notifyInfo(
-        notification_sink_,
+    spdlog::info(
         "No items matching the rules were found in the selected scope.");
   } else if (outcome.kind == PlanStepOutcome::Kind::ReadyForConfirm &&
              on_confirm_execute_requested_) {
@@ -241,17 +239,16 @@ bool ReplaceController::requestExecute(SessionID session_id) {
   SessionState &s = getOrCreateSession(session_id);
 
   if (s.rule_model.getRuleCount() == 0u) {
-    Core::notifyInfo(notification_sink_, "No replacement rules defined.");
+    spdlog::info("No replacement rules defined.");
     return false;
   }
   if (!s.hasCompleteRule()) {
-    Core::notifyWarning(notification_sink_,
-                        "All replacement rules are incomplete.");
+    spdlog::warn("All replacement rules are incomplete.");
     return false;
   }
   if (s.scope == ReplaceScope::Selection &&
       (!b.selection || b.selection->isEmpty())) {
-    Core::notifyInfo(notification_sink_, "No items are selected on the map.");
+    spdlog::info("No items are selected on the map.");
     return false;
   }
 
@@ -273,8 +270,7 @@ ReplaceApplyResult ReplaceController::confirmPendingExecute() {
   const ReplaceSessionBinding b = resolveBinding(*pending_sid);
   if (!b.isValid()) {
     plan_coordinator_.dismissPendingExecute();
-    Core::notifyWarning(
-        notification_sink_,
+    spdlog::warn(
         "Cannot apply replacement: active map session is no longer available.");
     return {.status = ReplaceApplyStatus::InvalidContext,
             .error = "Invalid session binding."};
@@ -292,21 +288,17 @@ ReplaceApplyResult ReplaceController::confirmPendingExecute() {
   }
 
   const ApplyNotice notice = ReplacePlanCoordinator::formatApplyNotice(res);
-  if (notification_sink_) {
-    switch (notice.level) {
-    case Core::NotificationLevel::Info:
-      notification_sink_->notifyInfo(notice.message);
-      break;
-    case Core::NotificationLevel::Success:
-      notification_sink_->notifySuccess(notice.message);
-      break;
-    case Core::NotificationLevel::Warning:
-      notification_sink_->notifyWarning(notice.message);
-      break;
-    case Core::NotificationLevel::Error:
-      notification_sink_->notifyError(notice.message);
-      break;
-    }
+  switch (notice.level) {
+  case ApplyNoticeLevel::Info:
+  case ApplyNoticeLevel::Success:
+    spdlog::info("{}", notice.message);
+    break;
+  case ApplyNoticeLevel::Warning:
+    spdlog::warn("{}", notice.message);
+    break;
+  case ApplyNoticeLevel::Error:
+    spdlog::error("{}", notice.message);
+    break;
   }
   return res;
 }
@@ -323,8 +315,7 @@ bool ReplaceController::applyBrushWeights(SessionID session_id, size_t row) {
   const auto weights =
       s.extractBrushWeightsForRow(row, b.item_store, b.brush_registry);
   if (!weights) {
-    Core::notifyInfo(notification_sink_,
-                     "Targets do not share a single weighted brush bucket.");
+    spdlog::info("Targets do not share a single weighted brush bucket.");
     return false;
   }
   return setTargetProbabilities(session_id, row, *weights);
@@ -426,8 +417,7 @@ AutoMatchReport ReplaceController::runAutoMatch(
   }
   const Brushes::IBrush *brush = b.brush_registry->getBrushById(target_brush_id);
   if (!brush) {
-    Core::notifyWarning(notification_sink_,
-                        "Selected brush is no longer available.");
+    spdlog::warn("Selected brush is no longer available.");
     return {};
   }
   return runAutoMatch(session_id, *brush, options_override);
@@ -449,7 +439,7 @@ IO::AtomicWriteResult ReplaceController::saveRuleSetAs(SessionID session_id,
       name, ReplaceRuleIdResolver::encodeForPersistence(
                 s.rule_model.getRules(), b.item_store, b.has_otb));
   if (!res.ok) {
-    Core::notifyError(notification_sink_, res.error);
+    spdlog::error("{}", res.error);
     return res;
   }
   s.markSavedRuleSet(name);
@@ -469,11 +459,9 @@ bool ReplaceController::loadRuleSet(SessionID session_id,
   s.applyLoadedRuleSet(rs->name, std::move(resolved.rules));
   markRulesChangedInternal(session_id, s, b, false);
   if (resolved.unresolved_items > 0u) {
-    Core::notifyWarning(
-        notification_sink_,
-        std::format(
-            "Loaded '{}' (skipped {} item(s) not found in current client).",
-            rs->name, resolved.unresolved_items));
+    spdlog::warn(
+        "Loaded '{}' (skipped {} item(s) not found in current client).",
+        rs->name, resolved.unresolved_items);
   }
   return true;
 }
@@ -483,7 +471,7 @@ ReplaceController::renameRuleSet(std::string_view old_name,
                                  std::string_view new_name) {
   const auto res = rules_store_.renameRuleSet(old_name, new_name);
   if (!res.ok) {
-    Core::notifyError(notification_sink_, res.error);
+    spdlog::error("{}", res.error);
     return res;
   }
   for (auto &[_, s] : sessions_) {
@@ -496,7 +484,7 @@ IO::AtomicWriteResult
 ReplaceController::deleteRuleSet(std::string_view name) {
   const auto res = rules_store_.deleteRuleSet(name);
   if (!res.ok) {
-    Core::notifyError(notification_sink_, res.error);
+    spdlog::error("{}", res.error);
     return res;
   }
   for (auto &[_, s] : sessions_) {

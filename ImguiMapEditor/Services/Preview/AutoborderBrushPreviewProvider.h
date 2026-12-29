@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "IPreviewProvider.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include <cstdint>
 #include <optional>
@@ -43,6 +45,11 @@ public:
   PreviewBounds getBounds() const override { return bounds_; }
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
+  void updateFrameContext(const PreviewFrameContext &ctx) override;
+  [[nodiscard]] std::optional<PreviewFootprintMaskView>
+  getFootprintMask() const override;
+  [[nodiscard]] size_t getEstimatedTileCount() const override;
+  [[nodiscard]] size_t getEstimatedChunkCount() const override;
   PreviewStyle getStyle() const override;
 
   void regenerate() override { needsRegen_ = true; }
@@ -103,10 +110,12 @@ public:
   void
   setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
     customPositions_ = std::move(positions);
+    ++customPositionsRev_;
     needsRegen_ = true;
   }
   void clearCustomFootprintOverride() override {
     customPositions_.clear();
+    ++customPositionsRev_;
     needsRegen_ = true;
   }
 
@@ -122,6 +131,7 @@ private:
   };
 
   void buildPreview() const;
+  void ensureFootprintCacheBuilt() const;
   std::vector<Domain::Position> getPlacementPositions() const;
   Autoborder::PlacementIntent buildPlacementIntent(
       std::vector<Domain::Position> positions, bool isEraseMode,
@@ -166,21 +176,35 @@ private:
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
   const ClientDataService *clientData_ = nullptr;
   Autoborder::AutoborderEngine engine_;
+  mutable Autoborder::AutoborderScratch scratch_;
+  mutable Autoborder::TileDiffList diffsScratch_;
 
   Domain::Position anchor_{0, 0, 0};
   uint32_t modifiers_ = 0;
+  PreviewFrameContext frameCtx_{};
   std::vector<uint32_t> seedHistory_{0u};
   size_t seedHistoryIndex_ = 0;
   uint32_t nextSeedCounter_ = 1;
   std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
       latchedAltReplace_;
   std::vector<Domain::Position> customPositions_;
+  uint64_t customPositionsRev_ = 0;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;
   mutable uint64_t cachedSettingsRevision_ = 0;
   mutable uint32_t cachedMapRevision_ = 0;
   mutable uint64_t contentRevision_ = 1;
+
+  mutable Domain::ChunkTileMask cachedFootprintMask_;
+  mutable std::vector<Domain::Position> cachedFeatheredOffsets_;
+  mutable bool footprintCacheValid_ = false;
+  mutable bool cachedHasFeathering_ = false;
+  mutable uint64_t fpSettingsRev_ = 0;
+  mutable uint32_t fpSeed_ = 0;
+  mutable uint32_t fpShapeMods_ = 0;
+  mutable uint64_t fpCustomRev_ = 0;
+  mutable Domain::Position fpCustomAnchor_{0, 0, 0};
 };
 
 } // namespace MapEditor::Services::Preview

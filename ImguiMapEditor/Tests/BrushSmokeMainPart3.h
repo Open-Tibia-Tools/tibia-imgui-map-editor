@@ -316,7 +316,9 @@
       eraseIntent.positions = {wB};
       eraseIntent.context.brushRegistry = &registry;
       eraseIntent.context.brushSettings = &settings;
-      auto diffs = eraserEngine.plan(map, eraseIntent);
+      MapEditor::Services::Autoborder::AutoborderScratch scratch;
+      MapEditor::Services::Autoborder::TileDiffList diffs;
+      eraserEngine.planInto(map, eraseIntent, scratch, diffs, false);
       require(!diffs.empty(), "EraserResolver plan must emit diffs");
       MapEditor::Services::Autoborder::applyTileDiffs(map, std::move(diffs));
       const auto *afterWall = map.getTile(wA);

@@ -1,189 +1,285 @@
-#include "OverlayAtlasBatch.h"
-#include "Rendering/Core/GLOffset.h"
-#include "Rendering/Overlays/OverlayGLHelpers.h"
-#include "Rendering/Resources/AtlasManager.h"
-#include "Rendering/Resources/ShaderLoader.h"
+#include "Rendering/Overlays/OverlayAtlasBatch.h"
+
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
+#include <SDL3/SDL_error.h>
 #include <algorithm>
-#include <cstddef>
-#include <glad/glad.h>
-#include <glm/gtc/type_ptr.hpp>
+#include <array>
+#include <cmath>
+#include <cstring>
 #include <spdlog/spdlog.h>
-#include <utility>
 
 namespace MapEditor::Rendering {
 
-void OverlayAtlasBatch::setShaderDirectory(
-    std::filesystem::path shader_directory) {
-  shader_directory_ = std::move(shader_directory);
-  if (!initialized_) {
-    init_attempted_ = false;
-  }
-}
+namespace {
 
-bool OverlayAtlasBatch::ensureInitialized() {
-  if (initialized_) {
-    return true;
-  }
-  if (init_attempted_) {
+struct alignas(16) SpriteBatchFragmentUniforms {
+  glm::vec4 global_tint{1.0f};
+  int32_t show_technical_items = 0;
+  int32_t show_invalid_tiles = 0;
+  int32_t show_invalid_zones = 0;
+  int32_t show_houses = 0;
+  int32_t ext_house_shader = 0;
+  uint32_t current_house_id = 0u;
+  int32_t show_blocking = 0;
+  int32_t ext_pathing_shader = 0;
+  int32_t show_towns = 0;
+  int32_t pad0[3] = {0, 0, 0};
+};
+static_assert(sizeof(SpriteBatchFragmentUniforms) == 64,
+              "SpriteBatchFragmentUniforms must match 64B FS cbuffer");
+
+} // namespace
+
+bool OverlayAtlasBatch::initialize(GpuDevice &device,
+                                   GpuPipelineCache &pipelines,
+                                   GpuStagingRing *staging_ring) {
+  shutdown();
+  if (!device.isValid() || !pipelines.isInitialized()) {
     return false;
   }
-  if (glGenVertexArrays == nullptr || glGenBuffers == nullptr ||
-      glCreateProgram == nullptr || glBindSampler == nullptr ||
-      glDrawElementsInstanced == nullptr) {
-    return false;
-  }
-  init_attempted_ = true;
 
-  shader_ = ShaderLoader::load("sprite_batch", shader_directory_);
-  if (!shader_ || !shader_->isValid()) {
-    spdlog::warn("OverlayAtlasBatch: sprite_batch shader load failed, using fallback");
-    shader_.reset();
-    return false;
-  }
-
-  static constexpr float kQuadVerts[16] = {
+  static constexpr std::array<float, 16> kQuadVerts = {
       0.0f, 0.0f, 0.0f, 0.0f,
       1.0f, 0.0f, 1.0f, 0.0f,
       1.0f, 1.0f, 1.0f, 1.0f,
       0.0f, 1.0f, 0.0f, 1.0f,
   };
-  static constexpr uint32_t kIndices[6] = {0u, 1u, 2u, 2u, 3u, 0u};
+  static constexpr std::array<uint32_t, 6> kIndices = {0u, 1u, 2u, 2u, 3u, 0u};
 
-  vao_.create();
-  quad_vbo_.create();
-  ebo_.create();
-  instance_vbo_.create();
+  SDL_GPUBufferCreateInfo vb_info{};
+  vb_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+  vb_info.size = static_cast<Uint32>(sizeof(kQuadVerts));
+  GpuBuffer qvb(device.handle(),
+                SDL_CreateGPUBuffer(device.handle(), &vb_info));
+  if (!qvb ||
+      !device.uploadBufferImmediate(qvb.get(), kQuadVerts.data(),
+                                    static_cast<uint32_t>(sizeof(kQuadVerts)))) {
+    return false;
+  }
 
-  glBindVertexArray(vao_.get());
+  SDL_GPUBufferCreateInfo ib_info{};
+  ib_info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+  ib_info.size = static_cast<Uint32>(sizeof(kIndices));
+  GpuBuffer ebo(device.handle(),
+                SDL_CreateGPUBuffer(device.handle(), &ib_info));
+  if (!ebo ||
+      !device.uploadBufferImmediate(ebo.get(), kIndices.data(),
+                                    static_cast<uint32_t>(sizeof(kIndices)))) {
+    return false;
+  }
 
-  glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
-  glBufferData(GL_ARRAY_BUFFER, sizeof(kQuadVerts), kQuadVerts, GL_STATIC_DRAW);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-  glEnableVertexAttribArray(1);
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        glByteOffset(2 * sizeof(float)));
-
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo_.get());
-  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kIndices), kIndices,
-               GL_STATIC_DRAW);
-
-  glBindBuffer(GL_ARRAY_BUFFER, instance_vbo_.get());
-  bindInstanceAttribs(0u);
-
-  glBindVertexArray(0);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-  const GLuint prog = shader_->id();
-  u_mvp_ = glGetUniformLocation(prog, "uMVP");
-  u_tex_ = glGetUniformLocation(prog, "uTextureArray");
-  u_global_tint_ = glGetUniformLocation(prog, "uGlobalTint");
-
-  // These sprite_batch filter uniforms remain constant (disabled) for overlays.
-  shader_->use();
-  glUniform1i(u_tex_, 0);
-  glUniform1i(glGetUniformLocation(prog, "uShowTechnicalItems"), 0);
-  glUniform1i(glGetUniformLocation(prog, "uShowInvalidTiles"), 0);
-  glUniform1i(glGetUniformLocation(prog, "uShowInvalidZones"), 0);
-  glUniform1i(glGetUniformLocation(prog, "uShowHouses"), 0);
-  glUniform1i(glGetUniformLocation(prog, "uExtHouseShader"), 0);
-  glUniform1ui(glGetUniformLocation(prog, "uCurrentHouseId"), 0u);
-  glUniform1i(glGetUniformLocation(prog, "uShowBlocking"), 0);
-  glUniform1i(glGetUniformLocation(prog, "uExtPathingShader"), 0);
-  glUniform1i(glGetUniformLocation(prog, "uShowTowns"), 0);
-
+  device_ = &device;
+  pipelines_ = &pipelines;
+  staging_ring_ = staging_ring;
+  quad_vbo_ = std::move(qvb);
+  ebo_ = std::move(ebo);
   initialized_ = true;
   return true;
 }
 
-void OverlayAtlasBatch::uploadInstances(
-    std::span<const SpriteInstance> instances) {
+void OverlayAtlasBatch::shutdown() noexcept {
+  instance_vbo_.reset();
+  ebo_.reset();
+  quad_vbo_.reset();
+  gpu_capacity_ = 0;
+  instance_count_ = 0;
+  staging_ring_ = nullptr;
+  pipelines_ = nullptr;
+  device_ = nullptr;
+  initialized_ = false;
+}
+
+bool OverlayAtlasBatch::ensureInstanceCapacity(size_t required_instances) {
+  if (device_ == nullptr || !device_->isValid()) {
+    return false;
+  }
+  if (required_instances <= gpu_capacity_ && instance_vbo_.isValid()) {
+    return true;
+  }
+  const size_t new_capacity = std::max<size_t>(
+      required_instances, std::max<size_t>(256u, gpu_capacity_ * 2u));
+  const uint64_t bytes64 =
+      static_cast<uint64_t>(new_capacity) * sizeof(SpriteInstance);
+  if (bytes64 == 0u || bytes64 > UINT32_MAX) {
+    return false;
+  }
+
+  SDL_GPUBufferCreateInfo buf_info{};
+  buf_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+  buf_info.size = static_cast<Uint32>(bytes64);
+  GpuBuffer created(device_->handle(),
+                    SDL_CreateGPUBuffer(device_->handle(), &buf_info));
+  if (!created) {
+    spdlog::error("OverlayAtlasBatch: SDL_CreateGPUBuffer failed: {}",
+                  SDL_GetError());
+    return false;
+  }
+  instance_vbo_ = std::move(created);
+  gpu_capacity_ = new_capacity;
+  return true;
+}
+
+bool OverlayAtlasBatch::prepare(GpuFrameContext &frame_ctx,
+                                std::span<const SpriteInstance> instances) {
   instance_count_ = instances.size();
-  if (instance_count_ == 0u || (!initialized_ && !ensureInitialized())) {
-    return;
+  if (instance_count_ == 0u) {
+    return true;
   }
-  glBindBuffer(GL_ARRAY_BUFFER, instance_vbo_.get());
-  const size_t bytes = instance_count_ * sizeof(SpriteInstance);
-  if (instance_count_ > gpu_capacity_) {
-    gpu_capacity_ = std::max<size_t>(instance_count_, std::max<size_t>(256u, gpu_capacity_ * 2u));
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(gpu_capacity_ * sizeof(SpriteInstance)),
-                 nullptr, GL_DYNAMIC_DRAW);
+  if (!initialized_ || !ensureInstanceCapacity(instance_count_)) {
+    instance_count_ = 0;
+    return false;
   }
-  glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(bytes),
-                  instances.data());
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+  GpuStagingRing *ring =
+      frame_ctx.stagingRing() ? frame_ctx.stagingRing() : staging_ring_;
+  if (ring == nullptr) {
+    instance_count_ = 0;
+    return false;
+  }
+
+  const uint64_t bytes64 = instance_count_ * sizeof(SpriteInstance);
+  if (bytes64 > UINT32_MAX) {
+    instance_count_ = 0;
+    return false;
+  }
+  const uint32_t bytes = static_cast<uint32_t>(bytes64);
+  const GpuStagingRing::Allocation alloc = ring->allocate(bytes, 16u);
+  if (!alloc.isValid()) {
+    instance_count_ = 0;
+    return false;
+  }
+  std::memcpy(alloc.cpu_ptr, instances.data(), bytes);
+
+  SDL_GPUBuffer *dst_buf = instance_vbo_.get();
+  frame_ctx.enqueueOverlayUpload(
+      [dst_buf, alloc, bytes](SDL_GPUCopyPass *copy_pass, GpuStagingRing &) {
+        const SDL_GPUTransferBufferLocation src{
+            .transfer_buffer = alloc.transfer_buffer,
+            .offset = alloc.offset,
+        };
+        const SDL_GPUBufferRegion dst{
+            .buffer = dst_buf,
+            .offset = 0u,
+            .size = bytes,
+        };
+        SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
+      });
+  return true;
 }
 
-void OverlayAtlasBatch::bindInstanceAttribs(size_t base_bytes) const {
-  const GLsizei stride = static_cast<GLsizei>(sizeof(SpriteInstance));
-  auto ptr = [base_bytes](size_t off) noexcept {
-    return glByteOffset(base_bytes + off);
-  };
-  glEnableVertexAttribArray(2);
-  glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, ptr(offsetof(SpriteInstance, x)));
-  glVertexAttribDivisor(2, 1);
-  glEnableVertexAttribArray(3);
-  glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, ptr(offsetof(SpriteInstance, u_min)));
-  glVertexAttribDivisor(3, 1);
-  glEnableVertexAttribArray(4);
-  glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, ptr(offsetof(SpriteInstance, r)));
-  glVertexAttribDivisor(4, 1);
-  glEnableVertexAttribArray(5);
-  glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, stride, ptr(offsetof(SpriteInstance, atlas_layer)));
-  glVertexAttribDivisor(5, 1);
-  glEnableVertexAttribArray(6);
-  glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, stride, ptr(offsetof(SpriteInstance, flags)));
-  glVertexAttribDivisor(6, 1);
-  glEnableVertexAttribArray(7);
-  glVertexAttribIPointer(7, 1, GL_UNSIGNED_INT, stride, ptr(offsetof(SpriteInstance, house_id)));
-  glVertexAttribDivisor(7, 1);
-}
-
-void OverlayAtlasBatch::drawRange(const AtlasManager &atlas, const glm::mat4 &mvp,
-                                  const glm::ivec4 &scissor_screen_px,
-                                  const glm::vec2 &display_pos_px,
-                                  const glm::vec2 &fb_scale,
-                                  const glm::ivec2 &fb_size_px,
-                                  size_t first_instance, size_t count,
-                                  const glm::vec4 &global_tint) const {
-  if (!initialized_ || first_instance >= instance_count_ || count == 0u ||
-      atlas.getTextureId() == 0u) {
+void OverlayAtlasBatch::record(
+    SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+    SDL_GPUTextureFormat target_format, SDL_GPUTexture *atlas_tex,
+    const glm::mat4 &mvp, const glm::ivec4 &scissor_screen_px,
+    const glm::vec2 &display_pos_px, const glm::vec2 &fb_scale,
+    const glm::ivec2 &fb_size_px, size_t first_instance, size_t count,
+    const glm::vec4 &global_tint, bool accumulate_alpha) const {
+  if (!initialized_ || cmd == nullptr || render_pass == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID || atlas_tex == nullptr ||
+      first_instance >= instance_count_ || count == 0u ||
+      fb_size_px.x <= 0 || fb_size_px.y <= 0 || !instance_vbo_.isValid()) {
     return;
   }
+
+  const int sx0 = std::clamp(
+      static_cast<int>(std::floor(
+          (scissor_screen_px.x - display_pos_px.x) * fb_scale.x)),
+      0, fb_size_px.x);
+  const int sy0 = std::clamp(
+      static_cast<int>(std::floor(
+          (scissor_screen_px.y - display_pos_px.y) * fb_scale.y)),
+      0, fb_size_px.y);
+  const int sx1 = std::clamp(
+      static_cast<int>(std::ceil(
+          (scissor_screen_px.z - display_pos_px.x) * fb_scale.x)),
+      0, fb_size_px.x);
+  const int sy1 = std::clamp(
+      static_cast<int>(std::ceil(
+          (scissor_screen_px.w - display_pos_px.y) * fb_scale.y)),
+      0, fb_size_px.y);
+  if (sx1 <= sx0 || sy1 <= sy0) {
+    return;
+  }
+
+  const PipelineId pso_id = accumulate_alpha
+                                ? PipelineId::SpriteBatchAccumulate
+                                : PipelineId::SpriteBatchPreserveDest;
+  SDL_GPUGraphicsPipeline *pso = pipelines_->getOrCreate(pso_id, target_format);
+  if (pso == nullptr) {
+    return;
+  }
+
   const size_t clamped = std::min(count, instance_count_ - first_instance);
-  glm::ivec4 gl_scissor{};
-  if (!OverlayGL::computeFramebufferScissor(scissor_screen_px, display_pos_px,
-                                            fb_scale, fb_size_px,
-                                            gl_scissor)) {
-    return;
-  }
 
-  OverlayGL::applyOverlay2DGlState(fb_size_px, gl_scissor);
+  SDL_BindGPUGraphicsPipeline(render_pass, pso);
 
-  // Critical for Dear ImGui v1.93.1: clear ImGui's GL sampler object on unit 0.
-  glActiveTexture(GL_TEXTURE0);
-  glBindSampler(0, 0);
-  atlas.bind(0);
+  const SDL_GPUViewport viewport{
+      .x = 0.0f,
+      .y = 0.0f,
+      .w = static_cast<float>(fb_size_px.x),
+      .h = static_cast<float>(fb_size_px.y),
+      .min_depth = 0.0f,
+      .max_depth = 1.0f,
+  };
+  SDL_SetGPUViewport(render_pass, &viewport);
 
-  shader_->use();
-  glUniformMatrix4fv(u_mvp_, 1, GL_FALSE, glm::value_ptr(mvp));
-  glUniform4f(u_global_tint_, global_tint.r, global_tint.g, global_tint.b,
-              global_tint.a);
+  const SDL_Rect scissor{sx0, sy0, sx1 - sx0, sy1 - sy0};
+  SDL_SetGPUScissor(render_pass, &scissor);
 
-  glBindVertexArray(vao_.get());
-  if (first_instance > 0u) {
-    glBindBuffer(GL_ARRAY_BUFFER, instance_vbo_.get());
-    bindInstanceAttribs(first_instance * sizeof(SpriteInstance));
-  }
-  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr,
-                          static_cast<GLsizei>(clamped));
-  if (first_instance > 0u) {
-    bindInstanceAttribs(0u);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-  }
-  glBindVertexArray(0);
-  glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+  SDL_PushGPUVertexUniformData(cmd, 0u, &mvp, sizeof(mvp));
+
+  const SpriteBatchFragmentUniforms fs_ubo{.global_tint = global_tint};
+  SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
+
+  const SDL_GPUTextureSamplerBinding sampler_binding{
+      .texture = atlas_tex,
+      .sampler = device_->nearestClamp(),
+  };
+  SDL_BindGPUFragmentSamplers(render_pass, 0u, &sampler_binding, 1u);
+
+  const std::array<SDL_GPUBufferBinding, 2> vb_bindings = {{
+      {.buffer = quad_vbo_.get(), .offset = 0u},
+      {.buffer = instance_vbo_.get(),
+       .offset = static_cast<Uint32>(first_instance * sizeof(SpriteInstance))},
+  }};
+  SDL_BindGPUVertexBuffers(render_pass, 0u, vb_bindings.data(),
+                           static_cast<Uint32>(vb_bindings.size()));
+
+  const SDL_GPUBufferBinding ib_binding{.buffer = ebo_.get(), .offset = 0u};
+  SDL_BindGPUIndexBuffer(render_pass, &ib_binding,
+                         SDL_GPU_INDEXELEMENTSIZE_32BIT);
+
+  SDL_DrawGPUIndexedPrimitives(render_pass, 6u, static_cast<Uint32>(clamped),
+                               0u, 0, 0u);
+}
+
+void OverlayAtlasBatch::record(
+    SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+    SDL_GPUTextureFormat target_format, Core::TextureHandle atlas_tex,
+    const glm::mat4 &mvp, const glm::ivec4 &scissor_screen_px,
+    const glm::vec2 &display_pos_px, const glm::vec2 &fb_scale,
+    const glm::ivec2 &fb_size_px, size_t first_instance, size_t count,
+    const glm::vec4 &global_tint, bool accumulate_alpha) const {
+  auto *raw_tex =
+      reinterpret_cast<SDL_GPUTexture *>(static_cast<uintptr_t>(atlas_tex.raw));
+  record(cmd, render_pass, target_format, raw_tex, mvp, scissor_screen_px,
+         display_pos_px, fb_scale, fb_size_px, first_instance, count,
+         global_tint, accumulate_alpha);
+}
+
+void OverlayAtlasBatch::recordImGuiCallback(
+    const GpuFrameContext &frame_ctx, Core::TextureHandle atlas_tex,
+    const glm::mat4 &mvp, const glm::ivec4 &scissor_screen_px,
+    const glm::vec2 &display_pos_px, const glm::vec2 &fb_scale,
+    const glm::ivec2 &fb_size_px, size_t first_instance, size_t count,
+    const glm::vec4 &global_tint, bool accumulate_alpha) const {
+  record(frame_ctx.commandBuffer(), frame_ctx.activeSwapchainRenderPass(),
+         frame_ctx.swapchainFormat(), atlas_tex, mvp, scissor_screen_px,
+         display_pos_px, fb_scale, fb_size_px, first_instance, count,
+         global_tint, accumulate_alpha);
 }
 
 } // namespace MapEditor::Rendering

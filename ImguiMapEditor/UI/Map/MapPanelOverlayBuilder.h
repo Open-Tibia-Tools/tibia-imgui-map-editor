@@ -54,7 +54,7 @@ class MapViewCamera;
 struct MapPanelOverlayBuildContext {
   const MapViewCamera *camera = nullptr;
   const MapPanelInput *input = nullptr;
-  const Core::IEditorSessionView *session = nullptr;
+  Core::IEditorSessionView *session = nullptr;
   Rendering::MapRenderer *renderer = nullptr;
   const Services::ViewSettings *view_settings = nullptr;
   const Domain::SelectionSettings *selection_settings = nullptr;

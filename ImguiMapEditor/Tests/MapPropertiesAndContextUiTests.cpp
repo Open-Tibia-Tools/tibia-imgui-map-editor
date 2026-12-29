@@ -88,7 +88,8 @@ void testTeleportPreviewWidgetAndOverlay() {
           [&](const Position &d, int w, int h) -> Core::TeleportPreviewTexture {
         ++game_calls;
         last_game_dest = d;
-        return {.texture_id = 101u, .width_px = w, .height_px = h,
+        return {.texture = Core::TextureHandle::fromUint(101u),
+                .width_px = w, .height_px = h,
                 .uv0_x = 0.0f, .uv0_y = 1.0f, .uv1_x = 1.0f, .uv1_y = 0.0f};
       },
       .acquire_minimap_preview =
@@ -97,7 +98,8 @@ void testTeleportPreviewWidgetAndOverlay() {
         ++minimap_calls;
         last_mm_dest = d;
         last_mm_zoom = zoom_step;
-        return {.texture_id = 202u, .width_px = w, .height_px = h,
+        return {.texture = Core::TextureHandle::fromUint(202u),
+                .width_px = w, .height_px = h,
                 .uv0_x = 0.0f, .uv0_y = 0.0f, .uv1_x = 1.0f, .uv1_y = 1.0f};
       },
   };

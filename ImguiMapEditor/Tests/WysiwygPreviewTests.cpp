@@ -15,6 +15,7 @@
 #include "Presentation/Overlays/MissingGroundOverlay.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
@@ -412,8 +413,11 @@ void testAutoborderDoomedGhostsAndAlignedMorphs() {
   commitIntent.context.brushRegistry = &reg;
   commitIntent.context.clientData = &fx.client_data;
   commitIntent.context.activeStrokeBrush = grass;
-  require(commitEngine.plan(map, commitIntent).size() >= 2u,
-          "(g) commit plan() must still apply neighbor borders when previewBorder=false");
+  Services::Autoborder::AutoborderScratch commitScratch;
+  Services::Autoborder::TileDiffList commitDiffs;
+  commitEngine.planInto(map, commitIntent, commitScratch, commitDiffs, false);
+  require(commitDiffs.size() >= 2u,
+          "(g) commit planInto() must still apply neighbor borders when previewBorder=false");
 
   auto *erTile = map.getOrCreateTile(er_live);
   erTile->setGround(fx.makeItem(100));

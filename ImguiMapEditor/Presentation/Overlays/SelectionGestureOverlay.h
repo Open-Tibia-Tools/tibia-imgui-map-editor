@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/HighlightSettings.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include <cstdint>
@@ -48,7 +49,7 @@ public:
                          const Domain::ICoordinateTransformer &camera,
                          std::string_view text, uint32_t accent_color_argb,
                          const char *icon_glyph = nullptr,
-                         ImTextureID swatch_tex = 0) const;
+                         Core::TextureHandle swatch_tex = {}) const;
 
   [[nodiscard]] static ImVec2
   clampBadgePos(const glm::vec2 &vp_pos, const glm::vec2 &vp_size,

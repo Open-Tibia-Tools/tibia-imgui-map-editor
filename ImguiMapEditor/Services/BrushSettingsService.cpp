@@ -104,6 +104,8 @@ int BrushFootprint::legacySize() const {
   return std::max(size_x, size_y);
 }
 
+BrushSettingsService::BrushSettingsService() { rebuildShapeCacheIfNeeded(); }
+
 void BrushSettingsService::setBrushShape(BrushShape shape) {
   if (shape_ == shape) {
     return;
@@ -265,36 +267,24 @@ BrushFootprint BrushSettingsService::getSquareBrushFootprint() const {
   return getBrushFootprint(true);
 }
 
-std::vector<std::pair<int, int>>
-BrushSettingsService::getBrushOffsets(bool forceSquare) const {
-  const auto footprint = getBrushFootprint(forceSquare);
-  std::vector<std::pair<int, int>> offsets;
-  offsets.reserve(static_cast<size_t>(footprint.span_x * footprint.span_y));
-
-  for (int dy = footprint.min_offset_y; dy <= footprint.max_offset_y; ++dy) {
-    for (int dx = footprint.min_offset_x; dx <= footprint.max_offset_x; ++dx) {
-      if (footprint.containsOffset(dx, dy)) {
-        offsets.emplace_back(dx, dy);
-      }
-    }
-  }
-
-  if (offsets.empty()) {
-    offsets.emplace_back(0, 0);
-  }
-  return offsets;
+std::span<const BrushRowSpan>
+BrushSettingsService::getCachedRowSpans(bool forceSquare) const noexcept {
+  return forceSquare ? std::span<const BrushRowSpan>(cached_square_row_spans_)
+                     : std::span<const BrushRowSpan>(cached_row_spans_);
 }
 
-std::vector<std::pair<int, int>>
-BrushSettingsService::getSquareBrushOffsets() const {
-  return getBrushOffsets(true);
+std::span<const std::pair<int, int>>
+BrushSettingsService::getCachedOffsets(bool forceSquare) const noexcept {
+  return forceSquare
+             ? std::span<const std::pair<int, int>>(cached_square_offsets_)
+             : std::span<const std::pair<int, int>>(cached_offsets_);
 }
 
 std::vector<Domain::Position>
 BrushSettingsService::getBrushPositions(const Domain::Position &center,
                                         bool forceSquare) const {
   std::vector<Domain::Position> positions;
-  const auto offsets = getBrushOffsets(forceSquare);
+  const auto offsets = getCachedOffsets(forceSquare);
   positions.reserve(offsets.size());
   for (const auto &[dx, dy] : offsets) {
     positions.emplace_back(center.x + dx, center.y + dy, center.z);
@@ -519,7 +509,65 @@ void BrushSettingsService::syncExperimentalRevision() const noexcept {
   }
 }
 
+void BrushSettingsService::rebuildShapeCacheIfNeeded() {
+  if (cached_shape_ == shape_ && cached_size_x_ == size_x_ &&
+      cached_size_y_ == size_y_ && cached_exact_ == exact_ &&
+      !cached_row_spans_.empty()) {
+    return;
+  }
+
+  auto buildFor = [](const BrushFootprint &fp,
+                     std::vector<BrushRowSpan> &outSpans,
+                     std::vector<std::pair<int, int>> &outOffsets) {
+    outSpans.clear();
+    outOffsets.clear();
+    outSpans.reserve(static_cast<size_t>(fp.span_y));
+    outOffsets.reserve(static_cast<size_t>(fp.span_x * fp.span_y));
+    for (int dy = fp.min_offset_y; dy <= fp.max_offset_y; ++dy) {
+      if (fp.shape == BrushShape::Square) {
+        outSpans.push_back(
+            BrushRowSpan{dy, fp.min_offset_x, fp.max_offset_x});
+        for (int dx = fp.min_offset_x; dx <= fp.max_offset_x; ++dx) {
+          outOffsets.emplace_back(dx, dy);
+        }
+        continue;
+      }
+      int min_dx = fp.max_offset_x + 1;
+      int max_dx = fp.min_offset_x - 1;
+      for (int dx = fp.min_offset_x; dx <= fp.max_offset_x; ++dx) {
+        if (fp.containsOffset(dx, dy)) {
+          if (min_dx > fp.max_offset_x) min_dx = dx;
+          max_dx = dx;
+          outOffsets.emplace_back(dx, dy);
+        }
+      }
+      if (min_dx <= max_dx) {
+        outSpans.push_back(BrushRowSpan{dy, min_dx, max_dx});
+      }
+    }
+    if (outSpans.empty()) {
+      outSpans.push_back(BrushRowSpan{0, 0, 0});
+      outOffsets.emplace_back(0, 0);
+    }
+  };
+
+  const auto sqFp = getBrushFootprint(true);
+  buildFor(sqFp, cached_square_row_spans_, cached_square_offsets_);
+  if (shape_ == BrushShape::Square) {
+    cached_row_spans_ = cached_square_row_spans_;
+    cached_offsets_ = cached_square_offsets_;
+  } else {
+    buildFor(getBrushFootprint(false), cached_row_spans_, cached_offsets_);
+  }
+
+  cached_shape_ = shape_;
+  cached_size_x_ = size_x_;
+  cached_size_y_ = size_y_;
+  cached_exact_ = exact_;
+}
+
 void BrushSettingsService::notifyChanged() {
+  rebuildShapeCacheIfNeeded();
   if (++revision_ == 0) {
     revision_ = 1;
   }

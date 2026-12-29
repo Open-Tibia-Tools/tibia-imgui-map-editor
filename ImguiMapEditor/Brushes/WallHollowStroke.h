@@ -1,13 +1,13 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
+#include "Core/FlatHashMap.h"
 #include "Domain/Position.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <span>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -29,9 +29,8 @@ class PreviewService;
 namespace MapEditor::Brushes {
 
 /**
- * Pure 8-neighbor outer boundary extraction for a set of tiles on one floor.
- * A tile P in the filled union belongs to the boundary iff at least one of its
- * 8 neighbors (cardinal or diagonal) is outside the union.
+ * Pure 8-neighbor outer boundary extraction for a set of tiles on one or more
+ * floors (`filled \ erode3x3(filled)` via Domain::ChunkTileMask).
  */
 [[nodiscard]] std::vector<Domain::Position>
 computeOuterBoundary8(std::span<const Domain::Position> filledPositions);
@@ -43,30 +42,18 @@ computeOuterBoundary8(std::span<const Domain::Position> filledPositions);
     const Domain::Position &center,
     std::span<const std::pair<int, int>> offsets);
 
-struct WallHollowPositionHash {
-  size_t operator()(const Domain::Position &p) const noexcept {
-    const uint64_t x = static_cast<uint64_t>(p.x) & 0xFFFFFu;
-    const uint64_t y = static_cast<uint64_t>(p.y) & 0xFFFFFu;
-    const uint64_t z = static_cast<uint64_t>(p.z) & 0xFFFFu;
-    return std::hash<uint64_t>{}(x | (y << 20) | (z << 40));
-  }
-};
-
-using WallHollowPosSet =
-    std::unordered_set<Domain::Position, WallHollowPositionHash>;
-
 struct WallHollowBoundaryDiff {
   std::vector<Domain::Position> removed;
   std::vector<Domain::Position> added;
 };
 
 [[nodiscard]] WallHollowBoundaryDiff
-diffWallHollowBoundary(const WallHollowPosSet &activeBoundary,
-                       std::span<const Domain::Position> newBoundary);
+diffWallHollowBoundary(const Domain::ChunkTileMask &activeBoundary,
+                       const Domain::ChunkTileMask &newBoundary);
 
 /**
  * Owns multi-tile hollow-union wall drag stroke state, dynamically carving
- * interior walls as the drag footprint expands.
+ * interior walls as the drag footprint expands using Domain::ChunkTileMask.
  */
 class WallHollowUnionStroke {
 public:
@@ -79,6 +66,7 @@ public:
     uint32_t strokeModifiers = 0;
     DrawContext drawContext{};
     std::function<void(const std::vector<Domain::Position> &)> onTilesMutated;
+    std::function<void(const std::vector<Domain::Position> &)> onTilesReverted;
   };
 
   void reset() noexcept;
@@ -88,12 +76,12 @@ public:
                       std::vector<Domain::Position> &outPlacedBoundary);
 
 private:
-  WallHollowPosSet filledUnion_;
-  WallHollowPosSet activeBoundary_;
-  WallHollowPosSet placedBoundary_;
-  std::unordered_map<Domain::Position, std::unique_ptr<Domain::Tile>,
-                     WallHollowPositionHash>
-      preStrokeTiles_;
+  Domain::ChunkTileMask filledUnion_;
+  Domain::ChunkTileMask activeBoundary_;
+  Domain::ChunkTileMask placedBoundary_;
+  Domain::ChunkTileMask interiorScratch_;
+  Domain::ChunkTileMask newBoundaryScratch_;
+  Core::FlatHashMap<uint64_t, std::unique_ptr<Domain::Tile>> preStrokeTiles_;
 };
 
 } // namespace MapEditor::Brushes

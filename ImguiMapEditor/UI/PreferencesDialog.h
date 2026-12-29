@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/IFileDialogService.h"
 #include "Services/SecondaryClientConstants.h"
 #include "UI/Core/Theme.h"
 #include <cstdint>
@@ -10,10 +11,6 @@
 #include <vector>
 
 namespace MapEditor {
-
-namespace Core {
-class INotificationSink;
-} // namespace Core
 
 namespace Domain {
 struct SelectionSettings;
@@ -29,6 +26,8 @@ struct ViewSettings;
 } // namespace Services
 
 namespace UI {
+
+class HotkeyEditorModal;
 
 /**
  * Preferences dialog with settings tabs.
@@ -113,8 +112,8 @@ public:
     theme_ptr_ = theme_ptr;
   }
 
-  void setNotificationSink(Core::INotificationSink *sink) {
-    notification_sink_ = sink;
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
   }
 
   using ApplySettingsCallback = std::function<void()>;
@@ -149,10 +148,8 @@ private:
   std::string secondary_error_;
 
   // Hotkey editing state
-  struct HotkeyEditorState;
   Services::HotkeyRegistry *hotkey_registry_ = nullptr;
-  bool hotkeys_dirty_ = false;
-  std::unique_ptr<HotkeyEditorState> hotkey_editor_state_;
+  std::unique_ptr<HotkeyEditorModal> hotkey_editor_modal_;
 
   // Brush settings
   Services::BrushSettingsService *brush_settings_ = nullptr;
@@ -162,7 +159,8 @@ private:
   Services::ViewSettings *view_settings_ = nullptr;
   Domain::SelectionSettings *selection_settings_ = nullptr;
   ThemeType* theme_ptr_ = nullptr;
-  Core::INotificationSink *notification_sink_ = nullptr;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 
   // Callbacks
   LoadSecondaryCallback on_load_secondary_;

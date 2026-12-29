@@ -4,6 +4,7 @@
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/EraserBrush.h"
+#include "Brushes/Types/FlagBrush.h"
 #include "Core/HighlightSettings.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -32,7 +33,6 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <iostream>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -75,58 +75,15 @@ using TestSupport::makeSimpleDef;
 using TestSupport::MockSpriteSource;
 using TestSupport::require;
 
-struct DrawListStats {
-  int washRectCount = 0;          // Filled rects with min(w, h) >= 24px
-  int unified3x3StrokeCount = 0;  // Thin lines spanning ~96px (3 tiles)
-  int smallTileEdgeStrokeCount = 0; // Thin lines spanning ~32px (1 tile)
-};
-
-// Inspects quads emitted into an ImDrawList (each AddRectFilled / AddLine
-// writes 2 triangles = 6 indices; bounding box distinguishes filled washes from
-// perimeter line strokes).
-DrawListStats inspectDrawList(const ImDrawList &dl, int startIdx = 0) {
-  DrawListStats s{};
-  const int idxCount = dl.IdxBuffer.Size;
-  for (int i = startIdx; i + 5 < idxCount; i += 6) {
-    float minX = std::numeric_limits<float>::max();
-    float minY = std::numeric_limits<float>::max();
-    float maxX = std::numeric_limits<float>::lowest();
-    float maxY = std::numeric_limits<float>::lowest();
-    for (int k = 0; k < 6; ++k) {
-      const ImVec2 p = dl.VtxBuffer[dl.IdxBuffer[i + k]].pos;
-      minX = std::min(minX, p.x);
-      minY = std::min(minY, p.y);
-      maxX = std::max(maxX, p.x);
-      maxY = std::max(maxY, p.y);
-    }
-    const float w = maxX - minX;
-    const float h = maxY - minY;
-    const float shortSide = std::min(w, h);
-    const float longSide = std::max(w, h);
-    if (shortSide >= 24.0f) {
-      ++s.washRectCount;
-    } else if (longSide >= 88.0f && longSide <= 104.0f) {
-      ++s.unified3x3StrokeCount;
-    } else if (longSide >= 24.0f && longSide <= 40.0f) {
-      ++s.smallTileEdgeStrokeCount;
-    }
-  }
-  return s;
-}
-
-DrawListStats renderOverlayAndInspect(
-    const std::vector<PreviewTileData> &tiles, const Position &anchor,
-    ClientDataService &cd, const ChunkedMap &map,
-    const PreviewTileOverrideProvider *overrides, HighlightMode mode,
-    Rendering::OverlaySpriteCache *spriteCache) {
+void smokeRenderOverlay(const std::vector<PreviewTileData> &tiles,
+                        const Position &anchor, ClientDataService &cd,
+                        const ChunkedMap &map,
+                        const PreviewTileOverrideProvider *overrides,
+                        HighlightMode mode,
+                        Rendering::OverlaySpriteCache *spriteCache) {
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
-  DrawListStats stats{};
   TestHarness::runImGuiFrame([&]() {
     ImDrawList *dl = ImGui::GetForegroundDrawList();
-    dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines |
-                   ImDrawListFlags_AntiAliasedLinesUseTex |
-                   ImDrawListFlags_AntiAliasedFill);
-    const int baseIdx = dl->IdxBuffer.Size;
     HighlightSettings hs{};
     hs.mode = mode;
     hs.modern_pulse = false;
@@ -150,9 +107,7 @@ DrawListStats renderOverlayAndInspect(
     req.highlightSettings = &hs;
     req.previewTileOverrides = overrides;
     overlay.render(req);
-    stats = inspectDrawList(*dl, baseIdx);
   });
-  return stats;
 }
 
 // Test 1: Doodad + Ctrl mixed 3x3 (1 matching bush + 1 unmatched pebble + 7 empty).
@@ -246,28 +201,24 @@ void testDoodadCtrlMixed3x3EraseFootprint() {
               aVis == 256u && aOcc == 0u,
           "Doodad + Ctrl bush must produce 256px outline-only Doomed silhouette");
 
-  // PreviewOverlay::render in Modern mode (Pass 2 only: spriteManager=nullptr):
-  // 0 wash rects, 0 internal 32px Swiss-cheese boxes, 1 unified 3x3 outer frame (8 strokes: 4 halo + 4 core).
-  const auto modernStats = renderOverlayAndInspect(
-      tiles, anchor, cd, map, &overrides, HighlightMode::Modern, nullptr);
-  require(modernStats.washRectCount == 0 && modernStats.smallTileEdgeStrokeCount == 0 &&
-              modernStats.unified3x3StrokeCount == 8,
-          "Modern Doodad + Ctrl must emit 0 washes, 0 Swiss-cheese boxes, and 1 unified 3x3 frame (wash=" +
-              std::to_string(modernStats.washRectCount) + ", small=" +
-              std::to_string(modernStats.smallTileEdgeStrokeCount) + ", big=" +
-              std::to_string(modernStats.unified3x3StrokeCount) + ")");
+  // GPU footprint mask for Doodad + Ctrl must emit one unified destructive 3x3
+  // mask (0 Swiss-cheese gaps) routed through PreviewTileMaskRenderer.
+  const auto fpMask = preview.getFootprintMask();
+  require(fpMask.has_value() && fpMask->mask != nullptr &&
+              !fpMask->is_world_space && fpMask->is_destructive &&
+              fpMask->origin == anchor && fpMask->mask->tileCount() == 9u &&
+              fpMask->mask->getMinTile() == Position{-1, -1, 0} &&
+              fpMask->mask->getMaxTile() == Position{1, 1, 0},
+          "Doodad + Ctrl footprintMask must cover unified 3x3 destructive brush footprint");
 
-  // Classic mode still draws its washes and edges untouched (strip sprite items
-  // on the headless copy so Pass 1 does not invoke OpenGL texture uploads).
+  // Smoke PreviewOverlay::render in Modern and Classic modes without GPU.
+  smokeRenderOverlay(tiles, anchor, cd, map, &overrides, HighlightMode::Modern,
+                     nullptr);
   std::vector<PreviewTileData> classicTiles = tiles;
   for (auto &t : classicTiles) t.items.clear();
   Rendering::OverlaySpriteCache dummyCache(std::shared_ptr<IO::ISpriteSource>{});
-  const auto classicStats = renderOverlayAndInspect(
-      classicTiles, anchor, cd, map, nullptr, HighlightMode::Classic, &dummyCache);
-  require(classicStats.washRectCount > 0 &&
-              (classicStats.smallTileEdgeStrokeCount > 0 ||
-               classicStats.unified3x3StrokeCount > 0),
-          "Classic Doodad + Ctrl must preserve wash rects and edge borders");
+  smokeRenderOverlay(classicTiles, anchor, cd, map, nullptr,
+                     HighlightMode::Classic, &dummyCache);
 }
 
 // Test 2: Raw + Ctrl populates removed_items (items strictly surviving), sets
@@ -394,7 +345,8 @@ void testCreatureEraserAndSemanticZoneSeparation() {
     require(t.is_erase_footprint, "Eraser (autoborder on) must set is_erase_footprint");
   }
 
-  // 3c) Semantic ZoneBrush keeps is_erase_footprint == false and preserves Modern wash.
+  // 3c) Semantic ZoneBrush keeps is_erase_footprint == false and exposes a
+  //     semantic GPU footprint mask; FlagBrush splits valid/invalid ground 1:1.
   ZoneBrushPreviewProvider zonePrev(0x8038D9FFu, &bsettings, false,
                                     Core::TileIndicatorType::None, nullptr, &map);
   zonePrev.updateCursorPosition(anchor);
@@ -404,11 +356,36 @@ void testCreatureEraserAndSemanticZoneSeparation() {
     require(!t.is_erase_footprint && t.zone_color != 0u,
             "ZoneBrush tiles must keep is_erase_footprint == false");
   }
+  const auto zoneMask = zonePrev.getFootprintMask();
+  require(zoneMask.has_value() && zoneMask->mask != nullptr &&
+              !zoneMask->is_invalid && zoneMask->zone_color == 0x8038D9FFu &&
+              zoneMask->mask->tileCount() == 9u,
+          "ZoneBrush footprintMask must expose semantic 3x3 mask with zone_color");
+
+  Brushes::FlagBrush pzBrush(Domain::TileFlag::ProtectionZone, "PZ");
+  ZoneBrushPreviewProvider flagPrev(0x8000FF00u, &bsettings, false,
+                                    Core::TileIndicatorType::None, &pzBrush, &map);
+  flagPrev.updateCursorPosition(anchor);
+  const auto flagMask = flagPrev.getFootprintMask();
+  require(flagMask.has_value() && flagMask->is_world_space &&
+              flagMask->mask != nullptr && flagMask->mask->tileCount() == 1u &&
+              flagMask->mask->contains(anchor) &&
+              flagMask->invalid_mask != nullptr &&
+              flagMask->invalid_mask->tileCount() == 8u,
+          "FlagBrush footprintMask must split 1 grounded valid tile vs 8 void invalid tiles");
+  const auto &flagTiles = flagPrev.getTiles();
+  require(flagTiles.size() == 9u, "FlagBrush 3x3 must emit 9 preview tiles");
+  size_t validCount = 0, invalidCount = 0;
+  for (const auto &t : flagTiles) {
+    if (t.is_invalid) ++invalidCount;
+    else ++validCount;
+  }
+  require(validCount == 1u && invalidCount == 8u,
+          "FlagBrush getTiles() validity must match footprintMask split 1:1");
+
   Rendering::OverlaySpriteCache dummyCache(std::shared_ptr<IO::ISpriteSource>{});
-  const auto zoneStats = renderOverlayAndInspect(
-      zoneTiles, anchor, cd, map, nullptr, HighlightMode::Modern, &dummyCache);
-  require(zoneStats.washRectCount > 0 && zoneStats.unified3x3StrokeCount == 8,
-          "Modern semantic ZoneBrush must preserve its wash fill and outer perimeter");
+  smokeRenderOverlay(zoneTiles, anchor, cd, map, nullptr, HighlightMode::Modern,
+                     &dummyCache);
 }
 
 } // namespace

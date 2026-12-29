@@ -41,9 +41,9 @@ public:
   void renderFooter(const HardcodedPaletteContext &ctx) override;
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
-private:
-  friend struct PaletteModalDrainTestAccess;
+  void openAddWaypointModal() noexcept;
 
+private:
   void selectWaypoint(const HardcodedPaletteContext &ctx,
                       const std::string &name, bool activateBrush);
   void requestDeleteWaypoint(const HardcodedPaletteContext &ctx,

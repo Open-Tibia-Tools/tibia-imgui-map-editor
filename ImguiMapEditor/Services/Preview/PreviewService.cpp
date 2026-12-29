@@ -1,11 +1,66 @@
 #include "PreviewService.h"
+#include "Domain/Chunk.h"
+#include "Domain/Spatial/ChunkTileMask.h"
+#include "Services/BrushSettingsService.h"
 namespace MapEditor::Services::Preview {
+
+void stampBrushFootprintToMask(const BrushFootprint &fp,
+                               Domain::ChunkTileMask &out) {
+  if (fp.shape == BrushShape::Square) {
+    for (int dy = fp.min_offset_y; dy <= fp.max_offset_y; ++dy) {
+      (void)out.stampRowSpan(dy, fp.min_offset_x, fp.max_offset_x, 0);
+    }
+    return;
+  }
+  for (int dy = fp.min_offset_y; dy <= fp.max_offset_y; ++dy) {
+    int runStart = fp.min_offset_x;
+    bool inRun = false;
+    for (int dx = fp.min_offset_x; dx <= fp.max_offset_x; ++dx) {
+      const bool inside = fp.containsOffset(dx, dy);
+      if (inside && !inRun) {
+        runStart = dx;
+        inRun = true;
+      } else if (!inside && inRun) {
+        (void)out.stampRowSpan(dy, runStart, dx - 1, 0);
+        inRun = false;
+      }
+    }
+    if (inRun) {
+      (void)out.stampRowSpan(dy, runStart, fp.max_offset_x, 0);
+    }
+  }
+}
+
+size_t estimateFootprintChunkCount(const BrushFootprint &fp,
+                                   const Domain::Position &anchor,
+                                   int32_t borderPad) noexcept {
+  const int32_t minCx =
+      Domain::floorDivChunk(anchor.x + fp.min_offset_x - borderPad);
+  const int32_t maxCx =
+      Domain::floorDivChunk(anchor.x + fp.max_offset_x + borderPad);
+  const int32_t minCy =
+      Domain::floorDivChunk(anchor.y + fp.min_offset_y - borderPad);
+  const int32_t maxCy =
+      Domain::floorDivChunk(anchor.y + fp.max_offset_y + borderPad);
+  return static_cast<size_t>(maxCx - minCx + 1) *
+         static_cast<size_t>(maxCy - minCy + 1);
+}
+
+PreviewBounds boundsFromTileMask(const Domain::ChunkTileMask &mask) noexcept {
+  if (mask.empty()) {
+    return PreviewBounds{};
+  }
+  return PreviewBounds::fromRange(mask.getMinTile(), mask.getMaxTile());
+}
 
 // Static empty tiles for null provider case
 const std::vector<PreviewTileData> PreviewService::EMPTY_TILES;
 
 void PreviewService::setProvider(std::unique_ptr<IPreviewProvider> provider) {
     provider_ = std::move(provider);
+    if (provider_ && frameContext_.has_value()) {
+        provider_->updateFrameContext(*frameContext_);
+    }
     if (++providerGeneration_ == 0) {
         providerGeneration_ = 1;
     }
@@ -67,6 +122,28 @@ void PreviewService::updateModifiers(uint32_t modifiers) {
     if (provider_) {
         provider_->updateModifiers(modifiers);
     }
+}
+
+void PreviewService::updateFrameContext(const PreviewFrameContext& ctx) {
+    frameContext_ = ctx;
+    if (provider_) {
+        provider_->updateFrameContext(ctx);
+    }
+}
+
+std::optional<PreviewFootprintMaskView> PreviewService::getFootprintMask() const {
+    if (provider_) {
+        return provider_->getFootprintMask();
+    }
+    return std::nullopt;
+}
+
+size_t PreviewService::getEstimatedTileCount() const {
+    return provider_ ? provider_->getEstimatedTileCount() : 0u;
+}
+
+size_t PreviewService::getEstimatedChunkCount() const {
+    return provider_ ? provider_->getEstimatedChunkCount() : 0u;
 }
 
 void PreviewService::regenerate() {

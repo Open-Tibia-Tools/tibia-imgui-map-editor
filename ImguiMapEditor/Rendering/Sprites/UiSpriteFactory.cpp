@@ -1,4 +1,5 @@
 #include "UiSpriteFactory.h"
+#include "Rendering/Core/GpuDevice.h"
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
 #include "Utils/PatternCalculator.h"
@@ -115,6 +116,15 @@ bool gatherItemParts(IO::ISpriteSource *src, const Domain::ItemType &type,
 UiSpriteFactory::UiSpriteFactory(
     std::shared_ptr<IO::ISpriteSource> sprite_source)
     : sprite_source_(std::move(sprite_source)) {}
+
+void UiSpriteFactory::setGpuDevice(Rendering::GpuDevice *device) {
+  if (device_ != device) {
+    texture_cache_.clear();
+    tex_lru_order_.clear();
+    active_tex_limit_ = kBaseTextureCacheLimit;
+    device_ = device;
+  }
+}
 
 bool UiSpriteFactory::hasVisiblePixels(const IO::DecodedSprite &spr) noexcept {
   for (size_t i = 3; i < spr.rgba_data.size(); i += 4) {
@@ -417,6 +427,9 @@ const SpriteFrame &UiSpriteFactory::getItemFrame(
 
 Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
     uint64_t key, const SpriteFrame &frame, bool is_animated_frame) {
+  if (device_ == nullptr || !device_->isValid()) {
+    return nullptr;
+  }
   if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
     tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
                           it->second.lru_it);
@@ -428,8 +441,10 @@ Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
   if (is_animated_frame && active_tex_limit_ < kMaxTextureCacheLimit) {
     active_tex_limit_ = kMaxTextureCacheLimit;
   }
-  auto tex = std::make_unique<Rendering::Texture>(frame.width, frame.height,
-                                                  frame.rgba.data());
+  auto tex = std::make_unique<Rendering::Texture>();
+  if (!tex->create(*device_, frame.width, frame.height, frame.rgba.data())) {
+    return nullptr;
+  }
   Rendering::Texture *ptr = tex.get();
   tex_lru_order_.push_front(key);
   texture_cache_.emplace(key,
@@ -445,7 +460,8 @@ Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
 Rendering::Texture *UiSpriteFactory::getItemTexture(
     const Domain::ItemType *type, std::optional<uint16_t> subtype, int frame,
     std::optional<Domain::FluidMapping> fluid_mapping) {
-  if (!sprite_source_ || !type || type->sprite_ids.empty()) {
+  if (device_ == nullptr || !device_->isValid() || !sprite_source_ || !type ||
+      type->sprite_ids.empty()) {
     return nullptr;
   }
   const Domain::FluidMapping eff_mapping =

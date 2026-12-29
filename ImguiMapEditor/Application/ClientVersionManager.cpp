@@ -2,7 +2,6 @@
 #include "Application/AppStateManager.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-#include "ImGuiNotify.hpp"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -57,16 +56,6 @@ buildVersionSwitchCallbacks(const VersionSwitchDependencies &deps) {
                 if (target_index != 0) {
                   sc->selectClientForSwitch(target_index);
                 }
-              },
-          .on_notify_user =
-              []() {
-                ImGui::InsertNotification(
-                    {ImGuiToastType::Info, 2500, "Ready to open map with selected client"});
-              },
-          .on_notify_error =
-              [](const std::string &error_message) {
-                ImGui::InsertNotification(
-                    {ImGuiToastType::Error, 4500, "%s", error_message.c_str()});
               }};
 }
 
@@ -196,13 +185,10 @@ bool ClientVersionManager::initiateSwitchToClient(
   // Phase 1 (Preflight): validate target BEFORE prompting or closing any session
   std::string error;
   if (!preflightTargetClient(registry, target_client_index, &error)) {
-    spdlog::warn("ClientVersionManager: Preflight failed for client #{}: {}",
-                 target_client_index, error);
+    spdlog::error("ClientVersionManager: Preflight failed for client #{}: {}",
+                  target_client_index, error);
     if (out_preflight_ok) {
       *out_preflight_ok = false;
-    }
-    if (callbacks.on_notify_error) {
-      callbacks.on_notify_error(error);
     }
     return false;
   }
@@ -290,10 +276,6 @@ void ClientVersionManager::performVersionSwitch(
   }
 
   spdlog::info("Client version resources unloaded, ready for new version");
-
-  if (callbacks.on_notify_user) {
-    callbacks.on_notify_user();
-  }
 }
 
 } // namespace MapEditor

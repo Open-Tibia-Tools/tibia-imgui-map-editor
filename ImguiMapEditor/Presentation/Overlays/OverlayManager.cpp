@@ -18,6 +18,8 @@
 #include "Presentation/Overlays/TeleportPickOverlay.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include "Services/Selection/SelectionService.h"
@@ -33,7 +35,7 @@ OverlayManager::OverlayManager()
     : door_indicator_overlay_(std::make_unique<Rendering::DoorIndicatorOverlay>()),
       grid_overlay_(std::make_unique<Rendering::GridOverlay>()),
       house_overlay_(std::make_unique<Rendering::HouseOverlay>()),
-      status_overlay_(std::make_unique<Rendering::StatusOverlay>()),
+      status_overlay_(std::make_unique<StatusOverlay>()),
       committed_selection_overlay_(std::make_unique<CommittedSelectionOverlay>()),
       selection_overlay_(std::make_unique<Rendering::SelectionOverlay>()),
       preview_overlay_(std::make_unique<PreviewOverlay>()),
@@ -56,6 +58,8 @@ OverlayManager::OverlayManager()
   if (preview_overlay_) {
     preview_overlay_->setSilhouettePipeline(&silhouette_pipeline_,
                                             &silhouette_queue_);
+    preview_overlay_->setTileMaskPipeline(&tile_mask_pipeline_,
+                                          &tile_mask_queue_);
   }
   if (search_target_pulse_overlay_) {
     search_target_pulse_overlay_->setSilhouettePipeline(&silhouette_pipeline_,
@@ -63,7 +67,69 @@ OverlayManager::OverlayManager()
   }
 }
 
-OverlayManager::~OverlayManager() { selection_observer_.reset(); }
+OverlayManager::~OverlayManager() {
+  selection_observer_.reset();
+  releaseGpuResources();
+}
+
+void OverlayManager::setGpuContext(Rendering::GpuDevice *device,
+                                   Rendering::GpuPipelineCache *pipelines,
+                                   Rendering::GpuStagingRing *staging,
+                                   Rendering::GpuFrameContext *frame_ctx) {
+  const bool context_changed =
+      (gpu_device_ != device || pipeline_cache_ != pipelines ||
+       staging_ring_ != staging);
+  gpu_device_ = device;
+  pipeline_cache_ = pipelines;
+  staging_ring_ = staging;
+  frame_ctx_ = frame_ctx;
+
+  if (device != nullptr && device->isValid() && pipelines != nullptr &&
+      pipelines->isInitialized()) {
+    if (context_changed || !silhouette_pipeline_.isInitialized() ||
+        !tile_mask_pipeline_.isInitialized()) {
+      if (context_changed || !silhouette_pipeline_.isInitialized()) {
+        (void)silhouette_pipeline_.initialize(*device, *pipelines);
+      }
+      if (context_changed || !tile_mask_pipeline_.isInitialized()) {
+        (void)tile_mask_pipeline_.initialize(*device, *pipelines);
+      }
+      if (preview_overlay_) {
+        (void)preview_overlay_->initializeGpu(*device, *pipelines, staging);
+      }
+    }
+  } else if (context_changed) {
+    if (preview_overlay_) {
+      preview_overlay_->shutdownGpu();
+    }
+    tile_mask_queue_.clear();
+    tile_mask_pipeline_.shutdown();
+    silhouette_pipeline_.shutdown();
+  }
+}
+
+void OverlayManager::releaseGpuResources() {
+  if (preview_overlay_) {
+    preview_overlay_->shutdownGpu();
+  }
+  if (committed_selection_overlay_) {
+    committed_selection_overlay_->clearCache();
+  }
+  if (selection_overlay_) {
+    selection_overlay_->clearSilhouetteCache();
+  }
+  if (search_target_pulse_overlay_) {
+    search_target_pulse_overlay_->clearCache();
+  }
+  tile_mask_queue_.clear();
+  tile_mask_pipeline_.shutdown();
+  silhouette_queue_.clear();
+  silhouette_pipeline_.shutdown();
+  gpu_device_ = nullptr;
+  pipeline_cache_ = nullptr;
+  staging_ring_ = nullptr;
+  frame_ctx_ = nullptr;
+}
 
 void OverlayManager::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *tech_items) {
@@ -73,14 +139,6 @@ void OverlayManager::setTechnicalItemRegistry(
   }
   if (committed_selection_overlay_) {
     committed_selection_overlay_->setTechnicalItemRegistry(tech_items);
-  }
-}
-
-void OverlayManager::setShaderDirectory(
-    std::filesystem::path shader_directory) {
-  silhouette_pipeline_.setShaderDirectory(shader_directory);
-  if (preview_overlay_) {
-    preview_overlay_->setShaderDirectory(std::move(shader_directory));
   }
 }
 
@@ -117,11 +175,6 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
       search_target_pulse_overlay_->clearCache();
     }
   }
-  if (!binding.selectionService) {
-    if (status_overlay_) {
-      status_overlay_->clearBounds();
-    }
-  }
   bindSelectionService(binding.selectionService);
   setSelectionProvider(binding.selectionProvider);
 }
@@ -132,12 +185,13 @@ bool OverlayManager::isPointOverStatusOverlay(
 }
 
 bool OverlayManager::isGpuSilhouetteAvailable() {
-  return silhouette_pipeline_.ensureInitialized();
+  return silhouette_pipeline_.isInitialized();
 }
 
 void OverlayManager::renderSelectionOverlays(
     const UI::SelectionOverlayRequest &req) {
-  silhouette_queue_.beginFrame();
+  silhouette_queue_.beginFrame(frame_ctx_);
+  tile_mask_queue_.beginFrame(frame_ctx_);
   if (!req.drawList || !req.camera) {
     return;
   }
@@ -324,6 +378,9 @@ void OverlayManager::renderPreviewOverlay(
       .activeStrokeTracker = req.activeStrokeTracker,
       .viewSettings = req.viewSettings,
       .mapMutationEpoch = req.mapMutationEpoch,
+      .gpuFrameContext = frame_ctx_,
+      .detailTier = req.detailTier,
+      .footprintMask = req.footprintMask,
   });
 }
 

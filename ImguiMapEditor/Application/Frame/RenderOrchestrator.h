@@ -11,7 +11,7 @@ namespace MapEditor {
 
 namespace Platform {
 class ImGuiBackend;
-class GlfwWindow;
+class SdlWindow;
 } // namespace Platform
 
 namespace Domain {
@@ -43,6 +43,7 @@ class MapTabManager;
 class EditorSession;
 class StartupController;
 class MapOperationHandler;
+class HotkeyController;
 } // namespace AppLogic
 
 namespace Rendering {
@@ -54,6 +55,7 @@ class RenderingManager;
 namespace UI {
 class MapPanel;
 class MinimapWindow;
+class IngameBoxWindow;
 class BrowseTileWindow;
 class StartupDialog;
 class PaletteWindowManager;
@@ -97,7 +99,7 @@ public:
   struct Context {
     // Platform
     Platform::ImGuiBackend *imgui_backend = nullptr;
-    Platform::GlfwWindow *window = nullptr;
+    Platform::SdlWindow *window = nullptr;
 
     // State
     AppStateManager *state_manager = nullptr;
@@ -119,6 +121,7 @@ public:
     // UI Components
     UI::MapPanel *map_panel = nullptr;
     UI::MinimapWindow *minimap = nullptr;
+    UI::IngameBoxWindow *ingame_box = nullptr;
     UI::BrowseTileWindow *browse_tile = nullptr;
     UI::Ribbon::RibbonController *ribbon = nullptr;
     UI::Ribbon::FilePanel *file_panel = nullptr;
@@ -136,6 +139,7 @@ public:
     UI::Panels::BrushSettingsPanel *brush_settings_panel = nullptr;
 
     // Search components (Editor-only render gate)
+    AppLogic::HotkeyController *hotkey_controller = nullptr;
     Controllers::SearchController *search_controller = nullptr;
     UI::Panels::SearchResultsPanel *search_results_panel = nullptr;
     std::function<void(UI::Dialogs::FindItemDialogResult &&)>
@@ -163,9 +167,6 @@ public:
     std::function<void()> on_open_client_config;
     std::function<void(int)> on_request_close_tab;
     std::function<int()> get_active_tab_index;
-
-    // Pending state (passed by reference from Application)
-    bool *pending_close_all = nullptr;
   };
 
   /**
@@ -173,14 +174,18 @@ public:
    */
   void render(Context &ctx);
 
+  /**
+   * Release owned GPU resources (e.g. startup background texture).
+   */
+  void shutdown() noexcept;
+
 private:
-  void beginFrame(Context &ctx);
+  [[nodiscard]] bool beginFrame(Context &ctx);
   void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
                          int64_t ui_elapsed_ms,
                          const Rendering::AnimationTicks *anim_ticks);
   void renderDialogs(Context &ctx,
                      const Rendering::AnimationTicks *anim_ticks);
-  void renderNotifications();
   void endFrame(Context &ctx);
 
   // Startup background image renderer

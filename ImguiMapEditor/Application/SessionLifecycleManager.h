@@ -20,8 +20,8 @@ namespace MapEditor::AppLogic {
 
 /**
  * Manages the lifecycle of EditorSessions, specifically deferred destruction.
- * This is required to ensure OpenGL resources are destroyed on the main thread
- * after the rendering loop, preventing crashes and context issues.
+ * This is required to ensure GPU resources are destroyed on the main thread
+ * after the rendering loop, preventing crashes and lifecycle issues.
  */
 class SessionLifecycleManager {
 public:

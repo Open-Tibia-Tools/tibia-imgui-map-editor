@@ -3,7 +3,6 @@
 #include "Core/HighlightSettings.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
-#include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
 #include "Presentation/Overlays/PreviewOverlayTypes.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Tile/SpriteGeometry.h"
@@ -36,19 +35,11 @@ namespace MapEditor::Presentation {
 
 struct HighlightOverlayVisuals;
 
-struct PreviewModernZonePerimeterGroup {
-  uint32_t zoneColor = 0;
-  bool isInvalid = false;
-  std::vector<OutsetPerimeterSegment> segments;
-};
-
 /**
- * CPU/ImDrawList preview renderer collaborating with PreviewOverlay.
+ * ImDrawList preview renderer collaborating with PreviewOverlay.
  *
- * Handles Pass 0 erase masks, Pass 1 CPU fallback sprites & SE occluders, and
- * Pass 2 zone washes, special tile indicators, and perimeter edge outlines,
- * reusing preallocated SpriteGeometry scratch buffers with zero per-frame
- * allocs.
+ * Handles Pass 0 erase masks, Pass 1 fallback sprites & SE occluders, and
+ * Pass 2 special tile overlays (spawns, indicators, flags, floor-below punch).
  */
 class PreviewOverlayTileRenderer {
 public:
@@ -78,10 +69,7 @@ public:
   struct ZoneOverlayContext {
     ImDrawList *drawList = nullptr;
     std::span<const Services::Preview::PreviewTileData> tiles;
-    std::span<const PreviewZoneSpan> zoneSpans;
     std::span<const size_t> specialOverlayIndices;
-    std::span<const PreviewEdgeSegment> zoneEdges;
-    std::span<const PreviewEdgeSegment> outlineEdges;
     Domain::Position anchorWorldPos{};
     int viewFloor = 7;
     glm::vec2 cameraPos{0.0f};
@@ -89,20 +77,10 @@ public:
     glm::vec2 viewportSize{0.0f};
     float zoom = 1.0f;
     float tileSizePx = 32.0f;
-    ImU32 tintColor = IM_COL32_WHITE;
     bool showSpecialTiles = true;
-    bool skipSpritesForLod = false;
     const Core::HighlightSettings *highlightSettings = nullptr;
-    bool silhouetteAlertActive = false;
     bool silhouettePrimaryActive = false;
-    bool modernDestructiveAlert = false;
-    bool modernPerimeterLod = false;
-    std::span<const PreviewModernZonePerimeterGroup> modernZoneGroups;
-    std::span<const OutsetPerimeterSegment> modernEraseFootprint;
-    std::span<const OutsetPerimeterSegment> modernValidOutline;
-    std::span<const OutsetPerimeterSegment> modernInvalidOutline;
-    std::span<const OutsetPerimeterSegment> modernLodPerimeter;
-    std::span<const AreaTileSpan> modernLodSpans;
+    bool renderTileZoneWash = false;
   };
 
   PreviewOverlayTileRenderer() = default;
@@ -155,15 +133,6 @@ private:
       const HighlightOverlayVisuals *modernVisuals,
       const HighlightOverlayVisuals *invalidVisuals,
       bool silhouettePrimaryActive) const;
-
-  void drawEdgeSegments(ImDrawList *drawList,
-                        std::span<const PreviewEdgeSegment> edges,
-                        const Domain::Position &anchorWorldPos, int viewFloor,
-                        const glm::vec2 &cameraPos,
-                        const glm::vec2 &viewportPos,
-                        const glm::vec2 &viewportSize, float zoom,
-                        bool useZoneColor, ImU32 fallbackColor,
-                        float thickness) const;
 
   Rendering::OutfitOverlay outfit_renderer_;
   std::vector<const Domain::ItemType *> tile_item_types_scratch_;

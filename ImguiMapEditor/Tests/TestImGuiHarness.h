@@ -19,6 +19,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/ImGuiContextData.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include <imgui.h>
 #include <memory>
@@ -59,7 +60,7 @@ struct ScopedHeadlessImGui {
     int w = 0;
     int h = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
-    io.Fonts->SetTexID(static_cast<ImTextureID>(0xFFFF0001ULL));
+    io.Fonts->SetTexID(MapEditor::UI::toImTextureId(0xFFFF0001ULL));
   }
 
   ~ScopedHeadlessImGui() {

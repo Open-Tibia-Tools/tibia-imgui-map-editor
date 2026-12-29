@@ -1,10 +1,15 @@
 #include "MinimapWindow.h"
-#include "Core/INotificationSink.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Services/Map/MinimapExportService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -12,8 +17,9 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
-#include <nfd.hpp>
+#include <spdlog/spdlog.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -54,7 +60,27 @@ void MinimapWindow::forgetMap(const Domain::ChunkedMap *map) {
   }
 }
 
-void MinimapWindow::releaseGpuResources() { renderer_.releaseGpuResources(); }
+void MinimapWindow::setGpuContext(Rendering::GpuDevice *device,
+                                  Rendering::GpuPipelineCache *pipelines,
+                                  Rendering::GpuStagingRing *staging,
+                                  Rendering::GpuFrameContext *frame_ctx) {
+  if (gpu_device_ != device || pipeline_cache_ != pipelines ||
+      staging_ring_ != staging) {
+    renderer_.shutdown();
+  }
+  gpu_device_ = device;
+  pipeline_cache_ = pipelines;
+  staging_ring_ = staging;
+  frame_ctx_ = frame_ctx;
+}
+
+void MinimapWindow::releaseGpuResources() {
+  renderer_.shutdown();
+  gpu_device_ = nullptr;
+  pipeline_cache_ = nullptr;
+  staging_ring_ = nullptr;
+  frame_ctx_ = nullptr;
+}
 
 void MinimapWindow::centerOnCamera() {
   renderer_.setViewCenter(main_vis_center_x_, main_vis_center_y_);
@@ -172,7 +198,7 @@ void MinimapWindow::renderCanvasAndOverlays() {
   const bool hovered = ImGui::IsItemHovered();
   ImGuiIO &io = ImGui::GetIO();
 
-  // Render minimap image into canvas rect (Y-up FBO uses default UV 0..1).
+  // Render minimap image into canvas rect (SDL_GPU top-down UV 0..1).
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(canvas_pos, canvas_max, true);
 
@@ -182,12 +208,22 @@ void MinimapWindow::renderCanvasAndOverlays() {
       renderer_.syncZoomToViewport(main_vis_tiles_w_, main_vis_tiles_h_,
                                    canvas_w, canvas_h);
     }
-    renderer_.update(canvas_w, canvas_h);
-    const uint32_t tex_id = renderer_.getTextureId();
-    if (tex_id != 0) {
-      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex_id)),
-                   canvas_pos, canvas_max, ImVec2(0.0f, 0.0f),
-                   ImVec2(1.0f, 1.0f));
+    renderer_.setFramebufferScale(io.DisplayFramebufferScale.x,
+                                  io.DisplayFramebufferScale.y);
+    if (!renderer_.isInitialized() && gpu_device_ != nullptr &&
+        gpu_device_->isValid() && pipeline_cache_ != nullptr &&
+        pipeline_cache_->isInitialized() && staging_ring_ != nullptr &&
+        staging_ring_->isInitialized()) {
+      (void)renderer_.initialize(*gpu_device_, *pipeline_cache_, *staging_ring_);
+    }
+    if (renderer_.isInitialized() && frame_ctx_ != nullptr &&
+        frame_ctx_->commandBuffer() != nullptr) {
+      renderer_.update(*frame_ctx_, canvas_w, canvas_h);
+    }
+    const Core::TextureHandle tex_handle = renderer_.getTextureHandle();
+    if (tex_handle.isValid()) {
+      UI::addImageNearest(dl, tex_handle, canvas_pos, canvas_max,
+                          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
     }
 
     // 1. Subtle gray map bounds border [0..W, 0..H]
@@ -335,8 +371,7 @@ void MinimapWindow::renderContextMenu() {
     const std::string text =
         std::format("{}, {}, {}", rmb_world_x_, rmb_world_y_, rmb_floor_);
     ImGui::SetClipboardText(text.c_str());
-    Core::notifyInfo(notification_sink_,
-                     std::format("Copied position: {}", text), 1500);
+    spdlog::info("Copied position: {}", text);
   }
   ImGui::Separator();
   if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Center on Camera")) {
@@ -386,34 +421,37 @@ void MinimapWindow::savePngSnapshot() {
   int w = 0;
   int h = 0;
   if (!renderer_.captureCleanRgba(rgba, w, h)) {
-    Core::notifyError(notification_sink_,
-                      "Failed to capture clean minimap snapshot.");
+    spdlog::error("Failed to capture clean minimap snapshot.");
     return;
   }
 
-  NFD::UniquePath out_path;
-  const nfdfilteritem_t filters[] = {{"PNG Image", "png"}};
-  const std::string default_name =
-      std::format("minimap_z{}.png", renderer_.getFloor());
-  if (NFD::SaveDialog(out_path, filters, 1, nullptr, default_name.c_str()) !=
-      NFD_OKAY) {
+  if (!file_dialog_service_) {
+    spdlog::error("File dialog service is unavailable.");
     return;
   }
 
-  std::filesystem::path target = Utils::toUtf8Path(out_path.get());
-  if (target.extension().empty()) {
-    target.replace_extension(".png");
-  }
-  std::string err;
-  if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w, h,
-                                                   &err)) {
-    Core::notifySuccess(
-        notification_sink_,
-        std::format("Saved minimap snapshot: {}",
-                    Utils::fromUtf8Path(target.filename())));
-  } else {
-    Core::notifyError(notification_sink_, err);
-  }
+  Core::SaveFileDialogOptions opts;
+  opts.filters = {{"PNG Image", "png"}};
+  opts.default_filename = std::format("minimap_z{}.png", renderer_.getFloor());
+  file_dialog_service_->showSaveFileDialog(
+      opts, file_dialog_owner_.token(),
+      [rgba = std::move(rgba), w, h](const Core::FileDialogResult &res) {
+        if (!res.isSelected()) {
+          return;
+        }
+        std::filesystem::path target = res.firstPath();
+        if (target.extension().empty()) {
+          target.replace_extension(".png");
+        }
+        std::string err;
+        if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w,
+                                                         h, &err)) {
+          spdlog::info("Saved minimap snapshot: {}",
+                       Utils::fromUtf8Path(target.filename()));
+        } else {
+          spdlog::error("{}", err);
+        }
+      });
 }
 
 } // namespace UI

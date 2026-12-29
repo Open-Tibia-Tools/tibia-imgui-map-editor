@@ -2,16 +2,21 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
+#include "PreviewService.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace MapEditor {
@@ -20,7 +25,7 @@ namespace Preview {
 
 namespace {
 
-constexpr size_t kMaxSimulatedTiles = 512u;
+constexpr size_t kMaxSimulatedTiles = Core::RenderLodPolicy::kMaxWysiwygTiles;
 
 struct KeptItem {
   const Domain::Item *item = nullptr;
@@ -313,7 +318,12 @@ void RawBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
   if (cursor != anchor_) {
     anchor_ = cursor;
-    if (isCursorDependent()) {
+    if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
+        customPositions_.empty()) {
+      return;
+    }
+    if (frameCtx_.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod ||
+        isCursorDependent()) {
       needsRegen_ = true;
     }
   }
@@ -324,6 +334,92 @@ void RawBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
     modifiers_ = modifiers;
     needsRegen_ = true;
   }
+}
+
+void RawBrushPreviewProvider::updateFrameContext(
+    const PreviewFrameContext &ctx) {
+  const bool tierChanged = (ctx.detail_tier != frameCtx_.detail_tier);
+  const bool vpChanged =
+      ctx.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod &&
+      (ctx.has_viewport != frameCtx_.has_viewport ||
+       ctx.viewport_bounds != frameCtx_.viewport_bounds);
+  frameCtx_ = ctx;
+  if (tierChanged || vpChanged) {
+    needsRegen_ = true;
+  }
+}
+
+size_t RawBrushPreviewProvider::getEstimatedTileCount() const {
+  if (!customPositions_.empty()) {
+    return customPositions_.size();
+  }
+  if (!brushSettings_) {
+    return 1u;
+  }
+  const auto fp = brushSettings_->getBrushFootprint();
+  return static_cast<size_t>(std::max(1, fp.span_x)) *
+         static_cast<size_t>(std::max(1, fp.span_y));
+}
+
+size_t RawBrushPreviewProvider::getEstimatedChunkCount() const {
+  if (!customPositions_.empty()) {
+    ensureFootprintMaskBuilt();
+    return std::max<size_t>(1u, cachedFootprintMask_.chunkCount());
+  }
+  return brushSettings_
+             ? estimateFootprintChunkCount(brushSettings_->getBrushFootprint(),
+                                           anchor_)
+             : 1u;
+}
+
+void RawBrushPreviewProvider::ensureFootprintMaskBuilt() const {
+  const uint64_t settingsRev =
+      brushSettings_ ? brushSettings_->getRevision() : 0u;
+  const bool customValid =
+      customPositions_.empty() || (footprintCustomAnchor_ == anchor_);
+  if (footprintMaskValid_ && footprintSettingsRev_ == settingsRev &&
+      footprintCustomRev_ == customPositionsRev_ && customValid) {
+    return;
+  }
+
+  cachedFootprintMask_.clear();
+  if (!customPositions_.empty()) {
+    for (const auto &p : customPositions_) {
+      (void)cachedFootprintMask_.set(p.x - anchor_.x, p.y - anchor_.y,
+                                     static_cast<int16_t>(p.z - anchor_.z));
+    }
+    footprintCustomAnchor_ = anchor_;
+  } else if (brushSettings_) {
+    stampBrushFootprintToMask(brushSettings_->getBrushFootprint(),
+                              cachedFootprintMask_);
+  } else {
+    (void)cachedFootprintMask_.set(0, 0, 0);
+  }
+
+  footprintMaskValid_ = true;
+  footprintSettingsRev_ = settingsRev;
+  footprintCustomRev_ = customPositionsRev_;
+}
+
+std::optional<PreviewFootprintMaskView>
+RawBrushPreviewProvider::getFootprintMask() const {
+  if (itemId_ == 0u) {
+    return std::nullopt;
+  }
+  ensureFootprintMaskBuilt();
+  if (cachedFootprintMask_.empty()) {
+    return std::nullopt;
+  }
+  const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0u;
+  return PreviewFootprintMaskView{
+      .mask = &cachedFootprintMask_,
+      .origin = anchor_,
+      .is_world_space = false,
+      .is_destructive = isCtrlErase,
+      .is_invalid = false,
+      .zone_color = isCtrlErase ? kCtrlEraseFootprintColor : 0u,
+      .use_map_bounds = true,
+  };
 }
 
 void RawBrushPreviewProvider::setLatchedAltReplace(
@@ -352,17 +448,35 @@ void RawBrushPreviewProvider::buildPreview() const {
     return;
   }
 
-  auto offsets = brushSettings_ ? brushSettings_->getBrushOffsets()
-                                : std::vector<std::pair<int, int>>{{0, 0}};
+  if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
+    ensureFootprintMaskBuilt();
+    cachedOffsetCount_ = cachedFootprintMask_.tileCount();
+    bounds_ = boundsFromTileMask(cachedFootprintMask_);
+    return;
+  }
+
+  static constexpr std::array<std::pair<int, int>, 1> kSingleOffset{{{0, 0}}};
+  std::vector<std::pair<int, int>> customOffsets;
+  std::span<const std::pair<int, int>> offsets =
+      brushSettings_ ? brushSettings_->getCachedOffsets()
+                     : std::span<const std::pair<int, int>>(kSingleOffset);
   if (!customPositions_.empty()) {
-    offsets.clear();
-    offsets.reserve(customPositions_.size());
+    customOffsets.reserve(customPositions_.size());
     for (const auto &p : customPositions_) {
-      offsets.emplace_back(p.x - anchor_.x, p.y - anchor_.y);
+      customOffsets.emplace_back(p.x - anchor_.x, p.y - anchor_.y);
     }
+    offsets = customOffsets;
   }
 
   cachedOffsetCount_ = offsets.size();
+
+  const bool clipToViewport =
+      frameCtx_.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod &&
+      frameCtx_.has_viewport;
+  const int32_t clipMinX = frameCtx_.viewport_bounds.min_x - 1;
+  const int32_t clipMaxX = frameCtx_.viewport_bounds.max_x + 1;
+  const int32_t clipMinY = frameCtx_.viewport_bounds.min_y - 1;
+  const int32_t clipMaxY = frameCtx_.viewport_bounds.max_y + 1;
 
   const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
   const bool altActive = (modifiers_ & Brushes::Modifiers::Alt) != 0;
@@ -402,6 +516,10 @@ void RawBrushPreviewProvider::buildPreview() const {
 
   for (const auto &[dx, dy] : offsets) {
     const Domain::Position pos{anchor_.x + dx, anchor_.y + dy, anchor_.z};
+    if (clipToViewport && (pos.x < clipMinX || pos.x > clipMaxX ||
+                           pos.y < clipMinY || pos.y > clipMaxY)) {
+      continue;
+    }
     const Domain::Tile *existing =
         (map_ != nullptr && (filterAltGround || withinSimulationCap))
             ? map_->getTile(pos)

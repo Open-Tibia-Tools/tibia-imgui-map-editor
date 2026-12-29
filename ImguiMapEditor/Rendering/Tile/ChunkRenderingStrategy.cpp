@@ -209,7 +209,8 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
 void ChunkRenderingStrategy::prewarmColdChunks(
     const std::vector<VisibleChunk> &visible_chunks, RenderState &state,
     const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
-    int floor_z, uint64_t view_key, bool animate_items) {
+    int floor_z, uint64_t view_key, bool animate_items,
+    SDL_GPUCopyPass *copy_pass, GpuStagingRing *staging) {
   const AnimationTicks effective_ticks =
       animate_items ? anim_ticks : AnimationTicks{};
   if (visible_chunks.size() < 16u || !tile_renderer_.canParallelPrewarm() ||
@@ -269,7 +270,8 @@ void ChunkRenderingStrategy::prewarmColdChunks(
     auto *cached = cache.getOrCreate(c->world_x >> 5, c->world_y >> 5,
                                      static_cast<int8_t>(floor_z));
     if (!cached) continue;
-    const bool uploaded = cache.uploadTiles(cached, job.tiles);
+    const bool uploaded =
+        cache.uploadTiles(cached, job.tiles, copy_pass, staging);
     cached->animated_patches.swap(job.patches);
     cached->creature_animated_patches.clear();
     cached->tooltip_tiles.swap(job.tooltips);
@@ -296,17 +298,16 @@ void ChunkRenderingStrategy::renderFromCache(
       cached->slab_index == ChunkSpriteCache::INVALID_SLOT) {
     return;
   }
-  const GLuint slab_vbo = cache.getSlabVBO(cached->slab_index);
-  if (slab_vbo != 0) {
+  if (cache.getSlabBuffer(cached->slab_index) != nullptr) {
     cached->last_drawn_frame = cache.getFrameCounter();
-    sprite_batch_.queueArenaChunk(slab_vbo, cached->base_instance,
-                                  cached->instance_count);
   }
 }
 
 ChunkSpriteCache::CachedChunk *
 ChunkRenderingStrategy::renderCached(const Domain::Chunk &chunk,
-                                     const Context &ctx) {
+                                     const Context &ctx,
+                                     SDL_GPUCopyPass *copy_pass,
+                                     GpuStagingRing *staging) {
   const int32_t chunk_x = chunk.world_x >> 5;
   const int32_t chunk_y = chunk.world_y >> 5;
 
@@ -330,7 +331,7 @@ ChunkRenderingStrategy::renderCached(const Domain::Chunk &chunk,
        cached->atlas_sprite_count == current_atlas_count);
 
   if (!cache_valid) {
-    generateCachedChunk(chunk, ctx, cached);
+    generateCachedChunk(chunk, ctx, cached, copy_pass, staging);
   } else {
     ctx.tiles_rendered += chunk.getNonEmptyCount();
     const bool pending_anim_retry =
@@ -345,7 +346,7 @@ ChunkRenderingStrategy::renderCached(const Domain::Chunk &chunk,
          pending_anim_retry);
     if (need_item_patch || need_creature_patch) {
       updateAnimatedPatches(cached, ctx, need_item_patch, need_creature_patch,
-                            chunk);
+                            chunk, copy_pass, staging);
     }
   }
 
@@ -355,7 +356,8 @@ ChunkRenderingStrategy::renderCached(const Domain::Chunk &chunk,
 
 void ChunkRenderingStrategy::generateCachedChunk(
     const Domain::Chunk &chunk, const Context &ctx,
-    ChunkSpriteCache::CachedChunk *cached) {
+    ChunkSpriteCache::CachedChunk *cached, SDL_GPUCopyPass *copy_pass,
+    GpuStagingRing *staging) {
   auto &cache = ctx.state.chunk_cache;
   auto &scratch = cache.getBuildScratch();
   scratch.clear();
@@ -391,7 +393,7 @@ void ChunkRenderingStrategy::generateCachedChunk(
   }
   ctx.tiles_rendered += chunk.getNonEmptyCount();
 
-  const bool uploaded = cache.uploadTiles(cached, scratch);
+  const bool uploaded = cache.uploadTiles(cached, scratch, copy_pass, staging);
 
   cached->has_pending_sprites = (ctx.missing_sprites.size() > missing_before);
   cached->has_pending_anim_sprites = false;
@@ -407,11 +409,12 @@ void ChunkRenderingStrategy::generateCachedChunk(
 
 void ChunkRenderingStrategy::updateAnimatedPatches(
     ChunkSpriteCache::CachedChunk *cached, const Context &ctx, bool patch_items,
-    bool patch_creatures, const Domain::Chunk &chunk) {
+    bool patch_creatures, const Domain::Chunk &chunk,
+    SDL_GPUCopyPass *copy_pass, GpuStagingRing *staging) {
   if (!updateChunkAnimatedPatches(ctx.state.chunk_cache, cached, sprite_manager_,
                                   ctx.anim_ticks, patch_items, patch_creatures,
                                   ctx.missing_sprites)) {
-    generateCachedChunk(chunk, ctx, cached);
+    generateCachedChunk(chunk, ctx, cached, copy_pass, staging);
   }
 }
 
@@ -426,10 +429,6 @@ void ChunkRenderingStrategy::renderDynamic(const Domain::Chunk &chunk,
                             1.0f);
   ctx.tiles_rendered += chunk.getNonEmptyCount();
 }
-
-void ChunkRenderingStrategy::renderEdge(const Domain::Chunk & /*chunk*/,
-                                        const Context & /*ctx*/,
-                                        const VisibleBounds & /*bounds*/) {}
 
 } // namespace Rendering
 } // namespace MapEditor

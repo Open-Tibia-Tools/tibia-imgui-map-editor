@@ -37,6 +37,12 @@ public:
   static constexpr size_t MAX_SOURCE_CHUNKS = 32768u;
   static constexpr int DEFAULT_MAX_RADIUS_GUESS = 31;
 
+  struct SourceDiffResult {
+    bool sources_changed = false;
+    bool shade_changed = false;
+    uint8_t affected_radius = 0;
+  };
+
   struct ColdSourceJob {
     int32_t cx = 0;
     int32_t cy = 0;
@@ -80,7 +86,9 @@ public:
                              int16_t end_floor,
                              std::vector<ColdSourceJob> &out_jobs);
 
-  void commitSourceJobs(std::vector<ColdSourceJob> &jobs);
+  [[nodiscard]] SourceDiffResult commitSourceJobAndDiff(ColdSourceJob &job);
+
+  void eraseCachedChunk(int32_t cx, int32_t cy, int16_t floor);
 
   void gatherForChunkFromCache(
       int32_t cx, int32_t cy, int16_t start_floor, int16_t end_floor,
@@ -103,6 +111,7 @@ public:
   void clearSourceCache() {
     source_cache_.clear();
     max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
+    source_cache_evicted_ = false;
   }
 
   void clear();
@@ -127,6 +136,7 @@ private:
     std::vector<Domain::LightSource> sources;
     std::array<uint32_t, 32> shade_mask{};
     bool has_any_shade = false;
+    uint8_t max_radius = 0;
   };
 
   static uint64_t chunkKey(int32_t x, int32_t y, int16_t z) {
@@ -145,6 +155,7 @@ private:
   Core::FlatHashMap<uint64_t, CachedChunkSources> source_cache_;
   std::vector<Domain::LightSource> lights_;
   int max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
+  bool source_cache_evicted_ = false;
 };
 
 } // namespace Rendering

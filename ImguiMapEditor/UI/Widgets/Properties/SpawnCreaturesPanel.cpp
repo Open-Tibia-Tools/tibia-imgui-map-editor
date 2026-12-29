@@ -16,6 +16,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/ToolbarButtons.h"
@@ -41,8 +42,7 @@ namespace {
         sel->brush, ctx.client_data, ctx.sprite_manager, false, 0);
     if (preview.texture && preview.texture->isValid()) {
       return Utils::MenuVisualIcon::fromTexture(
-          static_cast<ImTextureID>(
-              static_cast<uintptr_t>(preview.texture->id())),
+          Core::TextureHandle::fromUint(preview.texture->id()),
           static_cast<float>(std::max<uint32_t>(1u, preview.texture->getWidth())),
           static_cast<float>(
               std::max<uint32_t>(1u, preview.texture->getHeight())),
@@ -206,8 +206,8 @@ void drawCreatureRowThumbnail(
           ImVec2(icon_max.x - 1.0f, icon_max.y - 1.0f),
           static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
           static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-      dl->AddImage(
-          static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+      UI::addImageNearest(
+          dl, Core::TextureHandle::fromUint(tex->id()),
           ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
           ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
       drew_sprite = true;

@@ -39,6 +39,7 @@
 #include "Services/Brushes/TableLookupService.h"
 #include "Services/Brushes/WallLookupService.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/TileDiff.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -49,8 +50,8 @@
 #include "Services/Preview/RawBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
+#include "Core/KeyCodes.h"
 #include "UI/Utils/BrushPreviewResolver.h"
-#include <GLFW/glfw3.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -89,7 +90,8 @@ int main() {
     require(hotkeys.findByAction("BRUSH_TOGGLE_SELECTION_TOOL") != nullptr,
             "brush selection-toggle hotkey binding is missing");
     require(hotkeys.findByAction("BRUSH_RESTORE_LAST") == nullptr &&
-                hotkeys.findByKey(GLFW_KEY_Q, 0) == nullptr,
+                hotkeys.findByKey(MapEditor::Core::KeyCode::Q,
+                                  MapEditor::Core::KeyMod::None) == nullptr,
             "BRUSH_RESTORE_LAST (Q) hotkey binding should be removed");
     require(hotkeys.findByAction("BRUSH_VARIATION_PREV") != nullptr,
             "brush variation-prev hotkey binding is missing");
@@ -100,14 +102,19 @@ int main() {
             "retired brush slot hotkeys should be removed");
     require(hotkeys.findByAction("ROTATE_ITEM") == nullptr,
             "redundant ROTATE_ITEM action should be removed");
-    require(hotkeys.findByKey(GLFW_KEY_R, 0) == nullptr,
+    require(hotkeys.findByKey(MapEditor::Core::KeyCode::R,
+                              MapEditor::Core::KeyMod::None) == nullptr,
             "R hotkey should no longer be bound to ROTATE_ITEM");
-    require(hotkeys.findByKey(GLFW_KEY_Z, 0) != nullptr &&
-                hotkeys.findByKey(GLFW_KEY_Z, 0)->action_id ==
+    require(hotkeys.findByKey(MapEditor::Core::KeyCode::Z,
+                              MapEditor::Core::KeyMod::None) != nullptr &&
+                hotkeys.findByKey(MapEditor::Core::KeyCode::Z,
+                                  MapEditor::Core::KeyMod::None)->action_id ==
                     "BRUSH_VARIATION_PREV",
             "Z hotkey must bind to BRUSH_VARIATION_PREV");
-    require(hotkeys.findByKey(GLFW_KEY_X, 0) != nullptr &&
-                hotkeys.findByKey(GLFW_KEY_X, 0)->action_id ==
+    require(hotkeys.findByKey(MapEditor::Core::KeyCode::X,
+                              MapEditor::Core::KeyMod::None) != nullptr &&
+                hotkeys.findByKey(MapEditor::Core::KeyCode::X,
+                                  MapEditor::Core::KeyMod::None)->action_id ==
                     "BRUSH_VARIATION_NEXT",
             "X hotkey must bind to BRUSH_VARIATION_NEXT");
     requireRotateItemAtForwardBackwardAndTopDown();

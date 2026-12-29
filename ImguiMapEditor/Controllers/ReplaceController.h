@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Core/BrushId.h"
-#include "Core/INotificationSink.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "IO/AtomicFile.h"
@@ -105,7 +104,6 @@ public:
 
   explicit ReplaceController(
       SessionResolver session_resolver,
-      Core::INotificationSink *notification_sink = nullptr,
       std::optional<std::filesystem::path> rules_toml_path = std::nullopt,
       std::optional<std::filesystem::path> visual_cache_dir = std::nullopt,
       bool enable_visual_disk_cache = true);
@@ -119,9 +117,6 @@ public:
 
   void setSessionResolver(SessionResolver resolver) {
     session_resolver_ = std::move(resolver);
-  }
-  void setNotificationSink(Core::INotificationSink *sink) noexcept {
-    notification_sink_ = sink;
   }
   void setOnConfirmExecuteRequested(ConfirmExecuteCallback cb) {
     on_confirm_execute_requested_ = std::move(cb);
@@ -456,7 +451,6 @@ private:
   void processActiveSessionFrame(SessionID session_id, SessionState &state);
 
   SessionResolver session_resolver_;
-  Core::INotificationSink *notification_sink_ = nullptr;
   ConfirmExecuteCallback on_confirm_execute_requested_;
   AutoMatchFeedbackCallback on_auto_match_feedback_;
 

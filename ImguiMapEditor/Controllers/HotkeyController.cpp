@@ -1,21 +1,20 @@
 #include "HotkeyController.h"
-// glad must be included before GLFW
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/KeyCodes.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/SelectionSettings.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
+#include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include <array>
 #include <imgui.h>
+#include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 #include <string_view>
 
@@ -24,25 +23,25 @@ namespace AppLogic {
 
 namespace {
 
-bool isImGuiNavControlKey(int key, int mods) {
-    if ((mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT)) != 0) {
+bool isImGuiNavControlKey(Core::KeyCode key, Core::KeyMod mods) {
+    if (Core::hasAnyMod(mods, Core::KeyMod::Control | Core::KeyMod::Alt)) {
         return false;
     }
 
     switch (key) {
-    case GLFW_KEY_SPACE:
-    case GLFW_KEY_ENTER:
-    case GLFW_KEY_KP_ENTER:
-    case GLFW_KEY_ESCAPE:
-    case GLFW_KEY_TAB:
-    case GLFW_KEY_UP:
-    case GLFW_KEY_DOWN:
-    case GLFW_KEY_LEFT:
-    case GLFW_KEY_RIGHT:
-    case GLFW_KEY_PAGE_UP:
-    case GLFW_KEY_PAGE_DOWN:
-    case GLFW_KEY_HOME:
-    case GLFW_KEY_END:
+    case Core::KeyCode::Space:
+    case Core::KeyCode::Enter:
+    case Core::KeyCode::KPEnter:
+    case Core::KeyCode::Escape:
+    case Core::KeyCode::Tab:
+    case Core::KeyCode::Up:
+    case Core::KeyCode::Down:
+    case Core::KeyCode::Left:
+    case Core::KeyCode::Right:
+    case Core::KeyCode::PageUp:
+    case Core::KeyCode::PageDown:
+    case Core::KeyCode::Home:
+    case Core::KeyCode::End:
         return true;
     default:
         return false;
@@ -148,15 +147,50 @@ HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
 {
 }
 
-void HotkeyController::processKey(int key, int mods, bool editor_active, bool is_repeat) {
-    // Only process in editor mode, and never while a non-modal tool UI
-    // (such as the Replace Tool or OKLab Tuning dialog) owns keyboard focus.
-    if (!editor_active || canvas_hotkeys_blocked_) {
+void HotkeyController::processImGuiInput(bool editor_active) {
+    if (!editor_active || canvas_hotkeys_blocked_ ||
+        ImGui::GetCurrentContext() == nullptr) {
         return;
     }
 
-    constexpr int kPrimaryMods = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
-    const int primary_mods = mods & kPrimaryMods;
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool picking_teleport =
+        teleport_pick_hooks_.is_picking && teleport_pick_hooks_.is_picking();
+
+    if (io.WantTextInput ||
+        (io.WantCaptureKeyboard && !picking_teleport) ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                        ImGuiPopupFlags_AnyPopupLevel)) {
+        return;
+    }
+
+    const Core::KeyMod mods = UI::readImGuiMods(io);
+    for (const Core::KeyCode key : magic_enum::enum_values<Core::KeyCode>()) {
+        if (key == Core::KeyCode::None || Core::isModifierKey(key)) {
+            continue;
+        }
+        const ImGuiKey im_key = UI::toImGuiKey(key);
+        if (im_key == ImGuiKey_None) {
+            continue;
+        }
+        const bool initial_press = ImGui::IsKeyPressed(im_key, false);
+        const bool any_press = initial_press || ImGui::IsKeyPressed(im_key, true);
+        if (!any_press) {
+            continue;
+        }
+        processKey(key, mods, editor_active, !initial_press);
+    }
+}
+
+void HotkeyController::processKey(Core::KeyCode key, Core::KeyMod mods,
+                                  bool editor_active, bool is_repeat) {
+    // Only process in editor mode, and never while a non-modal tool UI
+    // (such as the Replace Tool or OKLab Tuning dialog) owns keyboard focus.
+    if (!editor_active || canvas_hotkeys_blocked_ || key == Core::KeyCode::None) {
+        return;
+    }
+
+    const Core::KeyMod primary_mods = mods & Core::kPrimaryMods;
 
     const bool picking_teleport =
         teleport_pick_hooks_.is_picking && teleport_pick_hooks_.is_picking();
@@ -166,8 +200,8 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
 
         const bool teleport_nav_key =
             picking_teleport &&
-            (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_PAGE_UP ||
-             key == GLFW_KEY_PAGE_DOWN);
+            (key == Core::KeyCode::Escape || key == Core::KeyCode::PageUp ||
+             key == Core::KeyCode::PageDown);
 
         // Block all editor hotkeys while typing in text inputs, interacting with
         // an active widget, or when any modal dialog / popup / menu is open.
@@ -186,23 +220,25 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
             active_session && active_session->getSearchPulseTarget().active;
         const bool cancel_special_mode =
             teleport_nav_key ||
-            ((key == GLFW_KEY_ESCAPE) &&
+            ((key == Core::KeyCode::Escape) &&
              ((mode_coordinator_ && mode_coordinator_->hasCancelableOverride()) ||
               has_search_pulse)) ||
-            (key == GLFW_KEY_SPACE && primary_mods == 0 && mode_coordinator_ &&
-             mode_coordinator_->isMagicWandToggled());
+            (key == Core::KeyCode::Space && primary_mods == Core::KeyMod::None &&
+             mode_coordinator_ && mode_coordinator_->isMagicWandToggled());
         if (io.NavVisible && isImGuiNavControlKey(key, mods) && !cancel_special_mode) {
             return;
         }
     }
 
-    if ((key == GLFW_KEY_Z || key == GLFW_KEY_X) && primary_mods == GLFW_MOD_SHIFT &&
+    if ((key == Core::KeyCode::Z || key == Core::KeyCode::X) &&
+        primary_mods == Core::KeyMod::Shift &&
         brush_controller_ && brush_controller_->isPaintMode() &&
         brush_controller_->getActivePaintBrush()->getType() == Brushes::BrushType::Doodad) {
-        brush_controller_->cycleDoodadVariantInPlace(key == GLFW_KEY_Z ? -1 : 1);
+        brush_controller_->cycleDoodadVariantInPlace(key == Core::KeyCode::Z ? -1 : 1);
         return;
     }
-    if (key == GLFW_KEY_SPACE && (primary_mods & GLFW_MOD_CONTROL) != 0) {
+    if (key == Core::KeyCode::Space &&
+        Core::hasMod(primary_mods, Core::KeyMod::Control)) {
         return;
     }
 
@@ -212,7 +248,9 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
         return;  // No binding for this key
     }
 
-    spdlog::debug("[HOTKEY] Action: {}, Key: {}, Mods: {}", binding->action_id, key, mods);
+    spdlog::debug("[HOTKEY] Action: {}, Key: {}, Mods: {}",
+                  binding->action_id, static_cast<int32_t>(key),
+                  Core::toMask(mods));
     if (is_repeat && (binding->action_id == Domain::Actions::DESELECT ||
                       binding->action_id == Domain::Actions::FLOOD_FILL_GROUND ||
                       binding->action_id == Domain::Actions::FIND_ITEM ||
@@ -256,7 +294,7 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
             const bool toggled = mode_coordinator_->toggleBucketMode(true);
             if (!wasBucket && !toggled &&
                 brush_controller_->getSelectedBrush() == nullptr) {
-                Presentation::showInfo("Select a brush first to use Bucket Fill.");
+                spdlog::info("Select a brush first to use Bucket Fill.");
             }
         }
         return true;

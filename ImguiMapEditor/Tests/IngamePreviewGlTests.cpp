@@ -1,28 +1,31 @@
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/GamePreviewState.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/LightTypes.h"
 #include "IO/ISpriteSource.h"
 #include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Core/Framebuffer.h"
-#include "Rendering/Frame/RenderState.h"
-#include "Rendering/Map/MapRenderer.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
+#include "Rendering/Light/LightManager.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/TileTraversalRules.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 #include "Tests/IngamePreviewFadeGlCases.h"
 #include "Tests/IngamePreviewParityGlCases.h"
 #include "Tests/TeleportPreviewGlCases.h"
 
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -45,37 +48,6 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-struct GlContextGuard {
-  GLFWwindow *window = nullptr;
-  GlContextGuard() {
-    if (!glfwInit()) throw std::runtime_error("glfwInit failed");
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    window = glfwCreateWindow(64, 64, "IngamePreviewGlTests", nullptr, nullptr);
-    if (!window) {
-      glfwDefaultWindowHints();
-      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-      window = glfwCreateWindow(64, 64, "IngamePreviewGlTests", nullptr, nullptr);
-    }
-    if (!window) {
-      glfwTerminate();
-      throw std::runtime_error("glfwCreateWindow failed");
-    }
-    glfwMakeContextCurrent(window);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(window);
-      glfwTerminate();
-      throw std::runtime_error("gladLoadGLLoader failed");
-    }
-  }
-  ~GlContextGuard() {
-    if (window) glfwDestroyWindow(window);
-    glfwTerminate();
-  }
-};
-
 class SyntheticSpriteSource final : public IO::ISpriteSource {
 public:
   struct Entry {
@@ -93,7 +65,9 @@ public:
   }
   std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
     auto it = entries_.find(id);
-    if (it == entries_.end()) return std::nullopt;
+    if (it == entries_.end()) {
+      return std::nullopt;
+    }
     IO::DecodedSprite s;
     s.width = 32;
     s.height = 32;
@@ -112,25 +86,32 @@ private:
   uint32_t max_id_ = 0;
 };
 
-std::vector<uint8_t> readFbo(Rendering::Framebuffer &fbo) {
-  std::vector<uint8_t> out(static_cast<size_t>(fbo.getWidth()) *
-                           fbo.getHeight() * 4u);
-  fbo.bind();
-  glReadPixels(0, 0, fbo.getWidth(), fbo.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE,
-               out.data());
-  fbo.unbind();
+std::vector<uint8_t> readTarget(TestSupport::GpuTestContext &ctx,
+                                const Rendering::GpuRenderTarget &target) {
+  std::vector<uint8_t> out;
+  require(target.isValid(), "Cannot read invalid GpuRenderTarget");
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), target.texture(),
+              static_cast<uint32_t>(target.getWidth()),
+              static_cast<uint32_t>(target.getHeight()), out),
+          "GpuReadback::downloadTextureRgba failed");
   return out;
 }
 
 std::array<uint8_t, 3> sampleTopDown(const std::vector<uint8_t> &rgba, int w,
                                      int h, int px, int py) {
-  const int gl_y = h - 1 - py;
-  const size_t idx = (static_cast<size_t>(gl_y) * w + px) * 4u;
+  require(px >= 0 && px < w && py >= 0 && py < h,
+          "sampleTopDown coordinates out of bounds");
+  const size_t idx =
+      (static_cast<size_t>(py) * static_cast<size_t>(w) +
+       static_cast<size_t>(px)) *
+      4u;
   return {rgba[idx + 0], rgba[idx + 1], rgba[idx + 2]};
 }
 
-size_t countDiffs(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-  require(a.size() == b.size(), "FBO size mismatch");
+size_t countDiffs(const std::vector<uint8_t> &a,
+                  const std::vector<uint8_t> &b) {
+  require(a.size() == b.size(), "Render target size mismatch");
   size_t diffs = 0;
   for (size_t i = 0; i < a.size(); i += 4) {
     if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] ||
@@ -141,7 +122,9 @@ size_t countDiffs(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) 
   return diffs;
 }
 
-void testIsolationUndergroundLightingAndPresets() {
+void testIsolationUndergroundLightingAndPresets(
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging) {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->add(10, 220, 220, 220); // white ground
   src->add(11, 255, 40, 40);   // red marker
@@ -149,6 +132,7 @@ void testIsolationUndergroundLightingAndPresets() {
   src->add(13, 255, 180, 40);  // torch sprite
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 11u, 12u, 13u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -171,7 +155,6 @@ void testIsolationUndergroundLightingAndPresets() {
       t8->emplaceGround(100, &white_g);
     }
   }
-  // Editor-overlay triggers on (100,100,7)
   auto *t_ov = map.getTile(100, 100, 7);
   t_ov->setHouseId(42);
   auto blk = std::make_unique<Domain::Item>(104);
@@ -181,12 +164,35 @@ void testIsolationUndergroundLightingAndPresets() {
   map.getTile(102, 100, 8)->emplaceGround(102, &green_g, 1, true);
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, nullptr);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, nullptr);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
 
-  // 1. Viewport bounds [15..33] x [11..33] odd snapping & Classic geometry (draw = visible + (3,3))
+  auto runPreview = [&](Rendering::IngamePreviewRenderer &r,
+                        const Domain::ChunkedMap &m,
+                        const Domain::GamePreviewState &st,
+                        const Services::ViewSettings &vs, bool show_player,
+                        std::optional<int64_t> now_ms = std::nullopt) {
+    staging.reset();
+    require(staging.mapBatch(true), "IngamePreview: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    const auto crop = r.renderGamePreview(frame, target, m, st, vs, 480, 352,
+                                          ticks, show_player, now_ms);
+    frame.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    return crop;
+  };
+
+  // 1. Viewport bounds [15..33] x [11..33] odd snapping & Classic geometry
   const auto vp_min = Domain::sanitizeViewportConfig({3, 3});
   require(vp_min.visible_width == 15 && vp_min.visible_height == 11,
           "Viewport min must clamp to 15x11");
@@ -196,8 +202,8 @@ void testIsolationUndergroundLightingAndPresets() {
   const auto vp_max = Domain::sanitizeViewportConfig({50, 50});
   require(vp_max.visible_width == 33 && vp_max.visible_height == 33,
           "Viewport max must clamp to 33x33");
-  for (const auto &cfg : std::vector<Domain::ViewportConfig>{
-           {15, 11}, {19, 15}, {33, 33}}) {
+  for (const auto &cfg :
+       std::vector<Domain::ViewportConfig>{{15, 11}, {19, 15}, {33, 33}}) {
     const auto crop = preview.computeGeometry(cfg, 800, 450);
     require(crop.visible_w_tiles == cfg.visible_width &&
                 crop.visible_h_tiles == cfg.visible_height,
@@ -209,7 +215,7 @@ void testIsolationUndergroundLightingAndPresets() {
             "Viewport draw dims must equal visible + (3,3)");
     require(crop.fbo_width_px == crop.draw_w_tiles * 32 &&
                 crop.fbo_height_px == crop.draw_h_tiles * 32,
-            "Viewport FBO pixel dimensions mismatch");
+            "Viewport target pixel dimensions mismatch");
   }
   require(Domain::GamePreviewState{}.player.light.preset ==
               Domain::PlayerLightConfig::Preset::Torch,
@@ -224,13 +230,12 @@ void testIsolationUndergroundLightingAndPresets() {
   pstate.locked_pos = {100, 100, 7};
 
   const auto c_iso = preview.computeGeometry(pstate.viewport, 480, 352);
-  require(fbo.resize(c_iso.fbo_width_px, c_iso.fbo_height_px), "FBO resize failed");
+  require(target.resize(c_iso.fbo_width_px, c_iso.fbo_height_px),
+          "Target resize failed");
 
   Services::ViewSettings clean_vs;
-  fbo.bind();
-  preview.renderGamePreview(map, pstate, clean_vs, 480, 352, ticks, false);
-  fbo.unbind();
-  const auto px_clean = readFbo(fbo);
+  (void)runPreview(preview, map, pstate, clean_vs, false);
+  const auto px_clean = readTarget(ctx, target);
 
   Services::ViewSettings dirty_vs;
   dirty_vs.show_blocking = true;
@@ -238,36 +243,30 @@ void testIsolationUndergroundLightingAndPresets() {
   dirty_vs.ghost_items = true;
   dirty_vs.show_houses = true;
   dirty_vs.highlight_items = true;
-  fbo.bind();
-  preview.renderGamePreview(map, pstate, dirty_vs, 480, 352, ticks, false);
-  fbo.unbind();
-  const auto px_dirty = readFbo(fbo);
+  (void)runPreview(preview, map, pstate, dirty_vs, false);
+  const auto px_dirty = readTarget(ctx, target);
   require(countDiffs(px_clean, px_dirty) == 0,
           "IngamePreviewRenderer leaked editor ViewSettings flags!");
   std::cout << "[PASS] IngamePreviewRenderer isolates editor ViewSettings\n";
 
   // 3. Underground z=8 has NO cam_x % 2 jump between x=100 and x=101
   pstate.locked_pos = {100, 100, 8};
-  fbo.bind();
-  const auto c_u100 = preview.renderGamePreview(map, pstate, clean_vs, 480, 352, ticks, false);
-  fbo.unbind();
-  const auto px_u100 = readFbo(fbo);
+  const auto c_u100 = runPreview(preview, map, pstate, clean_vs, false);
+  const auto px_u100 = readTarget(ctx, target);
   const auto col_red_at_100 = sampleTopDown(
-      px_u100, fbo.getWidth(), fbo.getHeight(),
+      px_u100, target.getWidth(), target.getHeight(),
       (c_u100.virtual_center_x + 1) * 32 + 16,
       c_u100.virtual_center_y * 32 + 16);
 
   pstate.locked_pos = {101, 100, 8};
-  fbo.bind();
-  const auto c_u101 = preview.renderGamePreview(map, pstate, clean_vs, 480, 352, ticks, false);
-  fbo.unbind();
-  const auto px_u101 = readFbo(fbo);
+  const auto c_u101 = runPreview(preview, map, pstate, clean_vs, false);
+  const auto px_u101 = readTarget(ctx, target);
   const auto col_red_at_101 = sampleTopDown(
-      px_u101, fbo.getWidth(), fbo.getHeight(),
+      px_u101, target.getWidth(), target.getHeight(),
       c_u101.virtual_center_x * 32 + 16,
       c_u101.virtual_center_y * 32 + 16);
   const auto col_green_at_101 = sampleTopDown(
-      px_u101, fbo.getWidth(), fbo.getHeight(),
+      px_u101, target.getWidth(), target.getHeight(),
       (c_u101.virtual_center_x + 1) * 32 + 16,
       c_u101.virtual_center_y * 32 + 16);
   require(col_red_at_100[0] > 200 && col_red_at_100[1] < 80,
@@ -303,23 +302,17 @@ void testIsolationUndergroundLightingAndPresets() {
   lstate.player.light.preset = Domain::PlayerLightConfig::Preset::Off;
   preview.resetFloorFade();
 
-  fbo.bind();
-  const auto c_dark = preview.renderGamePreview(light_map, lstate, clean_vs, 480, 352, ticks, true);
-  fbo.unbind();
-  const auto px_dark = readFbo(fbo);
+  const auto c_dark = runPreview(preview, light_map, lstate, clean_vs, true);
+  const auto px_dark = readTarget(ctx, target);
   const auto p_player_dark = sampleTopDown(
-      px_dark, fbo.getWidth(), fbo.getHeight(),
+      px_dark, target.getWidth(), target.getHeight(),
       c_dark.virtual_center_x * 32 + 16, c_dark.virtual_center_y * 32 + 16);
-  // Roof tile (99,98,6) covers floor-7 torch (98,98,7)? Wait: in z_shift = cam_z - z:
-  // cam_z=6 -> torch at z=7 has z_shift = -1 -> screen (98 - 1 - 100 + cx, ...) = (cx - 3, cy - 3).
-  // Floor 6 tile (97,97,6) has z_shift = 0 -> screen (cx - 3, cy - 3) (OPENING -> lit!).
-  // Floor 6 tile (98,97,6) has z_shift = 0 -> screen (cx - 2, cy - 3) (COVERED -> dark!).
   const auto p_hole = sampleTopDown(
-      px_dark, fbo.getWidth(), fbo.getHeight(),
+      px_dark, target.getWidth(), target.getHeight(),
       (c_dark.virtual_center_x - 3) * 32 + 16,
       (c_dark.virtual_center_y - 3) * 32 + 16);
   const auto p_covered_roof = sampleTopDown(
-      px_dark, fbo.getWidth(), fbo.getHeight(),
+      px_dark, target.getWidth(), target.getHeight(),
       (c_dark.virtual_center_x - 2) * 32 + 16,
       (c_dark.virtual_center_y - 3) * 32 + 16);
   require(p_hole[0] > 150,
@@ -328,65 +321,69 @@ void testIsolationUndergroundLightingAndPresets() {
               " b=" + std::to_string(p_hole[2]));
   require(p_covered_roof[0] < 30,
           "Covered roof (98,97,6) must block lower torch via resetShade, got r=" +
-              std::to_string(p_covered_roof[0]) + " g=" + std::to_string(p_covered_roof[1]) +
+              std::to_string(p_covered_roof[0]) +
+              " g=" + std::to_string(p_covered_roof[1]) +
               " b=" + std::to_string(p_covered_roof[2]) +
               " (hole r=" + std::to_string(p_hole[0]) +
               ", player_dark r=" + std::to_string(p_player_dark[0]) + ")");
 
   lstate.player.light.preset = Domain::PlayerLightConfig::Preset::UtevoLux;
-  fbo.bind();
-  preview.renderGamePreview(light_map, lstate, clean_vs, 480, 352, ticks, true);
-  fbo.unbind();
-  const auto px_lux = readFbo(fbo);
+  (void)runPreview(preview, light_map, lstate, clean_vs, true);
+  const auto px_lux = readTarget(ctx, target);
   const auto p_player_lux = sampleTopDown(
-      px_lux, fbo.getWidth(), fbo.getHeight(),
+      px_lux, target.getWidth(), target.getHeight(),
       c_dark.virtual_center_x * 32 + 16, c_dark.virtual_center_y * 32 + 16);
   require(p_player_lux[0] > p_player_dark[0] + 100,
           "Player utevo lux must brighten pixels around player");
   std::cout << "[PASS] PreviewLightMap utevo lux & inter-floor resetShade occlusion\n";
 
-  // 5. Main-map LightingPass does not bleed upper-floor lights (super_end_z -> end_z fix)
-  Domain::ChunkedMap bleed_map;
-  for (int y = 0; y < 32; ++y) {
-    for (int x = 0; x < 32; ++x) {
-      bleed_map.getOrCreateTile(x, y, 7)->emplaceGround(100, &white_g);
+  // 5. LightManager does not bleed upper-floor lights (end_z=7 excludes z=6)
+  {
+    Domain::ChunkedMap bleed_map;
+    for (int y = 0; y < 32; ++y) {
+      for (int x = 0; x < 32; ++x) {
+        bleed_map.getOrCreateTile(x, y, 7)->emplaceGround(100, &white_g);
+      }
     }
+    auto upper_torch = std::make_unique<Domain::Item>(103);
+    upper_torch->setType(&torch_t);
+    bleed_map.getOrCreateTile(16, 16, 6)->addItem(std::move(upper_torch));
+
+    Services::ClientDataService bleed_cd;
+    Rendering::LightManager lm(&bleed_cd);
+    require(lm.initialize(ctx.device(), pipelines),
+            "LightManager::initialize failed");
+    lm.setConfig(true);
+    Domain::LightConfig lcfg{true, 0, 215};
+
+    Rendering::GpuRenderTarget lt_target(ctx.device().handle());
+    lt_target.setClearColorHint(1.0f, 1.0f, 1.0f, 1.0f);
+    require(lt_target.resize(256, 256), "Light bleed target resize failed");
+    staging.reset();
+    require(staging.mapBatch(true), "Light bleed mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+    lm.prepare(bleed_map, 256, 256, 16.0f, 16.0f, 1.0f, 7, 7, 7, lcfg, cp,
+               staging);
+    SDL_EndGPUCopyPass(cp);
+    staging.unmapAll();
+
+    const SDL_GPUColorTargetInfo ct =
+        lt_target.makeClearColorTargetInfo(1.0f, 1.0f, 1.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+    lm.record(cmd, rp, lt_target.format(), 256, 256, 16.0f, 16.0f, 1.0f);
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+
+    const auto map_rgba = readTarget(ctx, lt_target);
+    const auto p_bleed = sampleTopDown(map_rgba, 256, 256, 128 - 16, 128 - 16);
+    require(p_bleed[0] < 10 && p_bleed[1] < 10 && p_bleed[2] < 10,
+            "Upper-floor torch on z=6 bled onto active floor z=7!");
+    lm.shutdown();
   }
-  auto upper_torch = std::make_unique<Domain::Item>(103);
-  upper_torch->setType(&torch_t);
-  bleed_map.getOrCreateTile(16, 16, 6)->addItem(std::move(upper_torch));
-
-  Rendering::MapRenderer map_renderer(nullptr, &sm);
-  require(map_renderer.initialize(), "MapRenderer::initialize failed");
-  Services::ViewSettings map_vs;
-  map_vs.show_all_floors = true;
-  map_vs.map_lighting_enabled = true;
-  map_vs.map_server_light_intensity = 0;
-  map_vs.map_server_light_color = 215;
-  map_vs.map_client_ambient_percent = 0;
-  map_vs.show_shade = false;
-  map_vs.show_wall_outline = false;
-  map_vs.show_spawns = false;
-  map_vs.show_creatures = false;
-  map_vs.show_tooltips = false;
-  map_renderer.setViewSettings(&map_vs);
-  map_renderer.setCameraPosition(16.0f, 16.0f);
-  map_renderer.setZoom(1.0f);
-  map_renderer.setFloor(7);
-
-  Rendering::RenderState rstate(nullptr);
-  map_renderer.render(bleed_map, rstate, 256, 256, ticks);
-  glFinish();
-  std::vector<uint8_t> map_rgba(256u * 256u * 4u);
-  glBindTexture(GL_TEXTURE_2D, map_renderer.getTextureId());
-  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, map_rgba.data());
-  // Check floor-7 tile (15,15,7) which corresponds to upper-floor torch (16,16,6)
-  // shifted by floor_offset=1; with end_z=7 (not super_end_z=0), floor 6 must NOT bleed.
-  const auto p_bleed = sampleTopDown(map_rgba, 256, 256, 128 - 16, 128 - 16);
-  require(p_bleed[0] < 10 && p_bleed[1] < 10 && p_bleed[2] < 10,
-          "Upper-floor torch on z=6 bled onto active floor z=7!");
-  require(glGetError() == GL_NO_ERROR, "GL error during IngamePreviewGlTests");
-  std::cout << "[PASS] Main-map LightingPass does not bleed upper-floor lights\n";
+  std::cout << "[PASS] LightManager does not bleed upper-floor lights (end_z=7)\n";
 
   // 6-8: 2-pass walk-north visibility, real open-door swap, underground shadow quad.
   src->add(14, 255, 0, 255);
@@ -416,7 +413,8 @@ void testIsolationUndergroundLightingAndPresets() {
   d_item->setType(p_cd.getItemTypeByServerId(1209));
   walk_map.getTile(102, 100, 7)->addItem(std::move(d_item));
 
-  Rendering::IngamePreviewRenderer preview_cd(batch, sm, &p_cd);
+  Rendering::IngamePreviewRenderer preview_cd(ctx.device(), pipelines, staging,
+                                            batch, sm, &p_cd);
   Domain::GamePreviewState wstate;
   wstate.viewport = {15, 11};
   wstate.floor_fade = {0, 50};
@@ -425,79 +423,91 @@ void testIsolationUndergroundLightingAndPresets() {
   wstate.player.walking = true; wstate.player.walk_offset_y = 24.0f;
   wstate.player.outfit.lookType = 0; wstate.player.outfit.lookItem = 105;
 
-  const auto c_walk = preview_cd.computeGeometry(wstate.viewport, 480, 352, 0.0f, 24.0f);
-  require(fbo.resize(c_walk.fbo_width_px, c_walk.fbo_height_px), "FBO resize failed");
-  fbo.bind();
-  preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, true);
-  fbo.unbind();
+  const auto c_walk = runPreview(preview_cd, walk_map, wstate, clean_vs, true);
   const auto p_on_south_ground = sampleTopDown(
-      readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
-      c_walk.virtual_center_x * 32 + 16, (c_walk.virtual_center_y + 1) * 32 + 12);
-  require(p_on_south_ground[0] > 200 && p_on_south_ground[1] < 40 && p_on_south_ground[2] > 200,
+      readTarget(ctx, target), target.getWidth(), target.getHeight(),
+      c_walk.virtual_center_x * 32 + 16,
+      (c_walk.virtual_center_y + 1) * 32 + 12);
+  require(p_on_south_ground[0] > 200 && p_on_south_ground[1] < 40 &&
+              p_on_south_ground[2] > 200,
           "Player walking North covered by (100,100) ground");
   std::cout << "[PASS] Ground-first 2-pass keeps player walking North visible\n";
 
-  wstate.player.walking = false; wstate.player.walk_offset_y = 0.0f; wstate.player.pos = {100, 100, 7};
+  wstate.player.walking = false;
+  wstate.player.walk_offset_y = 0.0f;
+  wstate.player.pos = {100, 100, 7};
   wstate.locked_pos = {100, 100, 7};
   wstate.player.preview_overrides.toggleItem(
       Services::GamePreview::packTilePos({102, 100, 7}), 1209, 1211);
-  fbo.bind();
-  const auto c_door = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
-  fbo.unbind();
+  const auto c_door = runPreview(preview_cd, walk_map, wstate, clean_vs, false);
   const auto p_door = sampleTopDown(
-      readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
-      (c_door.virtual_center_x + 2) * 32 + 16, c_door.virtual_center_y * 32 + 16);
-  require(p_door[1] > 180 && p_door[0] < 80, "Opened door did not render opaque open-door sprite");
+      readTarget(ctx, target), target.getWidth(), target.getHeight(),
+      (c_door.virtual_center_x + 2) * 32 + 16,
+      c_door.virtual_center_y * 32 + 16);
+  require(p_door[1] > 180 && p_door[0] < 80,
+          "Opened door did not render opaque open-door sprite");
   std::cout << "[PASS] Opened door renders real opaque open-door sprite\n";
 
   walk_map.removeTile(102, 100, 8);
   wstate.locked_pos = {100, 100, 8};
   preview_cd.resetFloorFade();
-  fbo.bind();
-  const auto c_ug50 = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
-  fbo.unbind();
-  const auto px_ug50 = readFbo(fbo);
-  const auto p_lower_shaded = sampleTopDown(px_ug50, fbo.getWidth(), fbo.getHeight(),
-                                            (c_ug50.virtual_center_x + 2) * 32 + 16, c_ug50.virtual_center_y * 32 + 16);
-  const auto p_cur_floor = sampleTopDown(px_ug50, fbo.getWidth(), fbo.getHeight(),
-                                         c_ug50.virtual_center_x * 32 + 16, c_ug50.virtual_center_y * 32 + 16);
+  const auto c_ug50 = runPreview(preview_cd, walk_map, wstate, clean_vs, false);
+  const auto px_ug50 = readTarget(ctx, target);
+  const auto p_lower_shaded = sampleTopDown(
+      px_ug50, target.getWidth(), target.getHeight(),
+      (c_ug50.virtual_center_x + 2) * 32 + 16,
+      c_ug50.virtual_center_y * 32 + 16);
+  const auto p_cur_floor = sampleTopDown(
+      px_ug50, target.getWidth(), target.getHeight(),
+      c_ug50.virtual_center_x * 32 + 16, c_ug50.virtual_center_y * 32 + 16);
   require(p_lower_shaded[0] < 140 && p_cur_floor[0] > 190,
           "Underground z=8 must darken z=9 while keeping z=8 bright");
 
   // 9. 64x64 mountain ground south of wall must cover the wall (Pass 2 diagonal order).
-  src->add(15, 130, 90, 40); src->add(16, 230, 200, 40);
-  require(sm.preloadSprite(15) && sm.preloadSprite(16), "preloadSprite(15/16) failed");
+  src->add(15, 130, 90, 40);
+  src->add(16, 230, 200, 40);
+  require(sm.preloadSprite(15) && sm.preloadSprite(16),
+          "preloadSprite(15/16) failed");
   sm.syncLUTWithAtlas();
   Domain::ItemType mtn_t, wall_t;
   mtn_t.server_id = 919; mtn_t.client_id = 919; mtn_t.group = Domain::ItemGroup::Ground;
   mtn_t.width = 2; mtn_t.height = 2; mtn_t.sprite_ids = {15, 15, 15, 15};
   wall_t.server_id = 1050; wall_t.client_id = 1050; wall_t.flags = Domain::ItemFlag::AlwaysOnBottom;
   wall_t.sprite_ids = {16};
-  p_cd.getItemTypes().push_back(mtn_t); p_cd.getItemTypes().push_back(wall_t);
+  p_cd.getItemTypes().push_back(mtn_t);
+  p_cd.getItemTypes().push_back(wall_t);
   p_cd.rebuildItemIndexes();
-  auto w_item = std::make_unique<Domain::Item>(1050); w_item->setType(p_cd.getItemTypeByServerId(1050));
+  auto w_item = std::make_unique<Domain::Item>(1050);
+  w_item->setType(p_cd.getItemTypeByServerId(1050));
   walk_map.getTile(100, 100, 7)->addItem(std::move(w_item));
   walk_map.getTile(100, 101, 7)->emplaceGround(919, p_cd.getItemTypeByServerId(919));
   wstate.locked_pos = {100, 100, 7};
-  fbo.bind();
-  const auto c_mtn = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
-  fbo.unbind();
-  const auto p_mtn_over_wall = sampleTopDown(readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
-                                             c_mtn.virtual_center_x * 32 + 16, c_mtn.virtual_center_y * 32 + 16);
-  require(p_mtn_over_wall[0] == 130 && p_mtn_over_wall[1] == 90 && p_mtn_over_wall[2] == 40,
+  const auto c_mtn = runPreview(preview_cd, walk_map, wstate, clean_vs, false);
+  const auto p_mtn_over_wall = sampleTopDown(
+      readTarget(ctx, target), target.getWidth(), target.getHeight(),
+      c_mtn.virtual_center_x * 32 + 16, c_mtn.virtual_center_y * 32 + 16);
+  require(p_mtn_over_wall[0] == 130 && p_mtn_over_wall[1] == 90 &&
+              p_mtn_over_wall[2] == 40,
           "64x64 mountain ground south of wall must occlude north wall in Pass 2");
-  require(glGetError() == GL_NO_ERROR, "GL error during new IngamePreviewGlTests");
   std::cout << "[PASS] Underground z=8 shadow & 64x64 mountain-over-wall draw order\n";
+
+  preview_cd.releaseGpuResources();
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
 }
 
-void testShowCreaturesSuppression() {
+void testShowCreaturesSuppression(TestSupport::GpuTestContext &ctx,
+                                  Rendering::GpuPipelineCache &pipelines,
+                                  Rendering::GpuStagingRing &staging) {
   auto src = std::make_shared<SyntheticSpriteSource>();
-  src->add(10, 220, 220, 220); // white ground
-  src->add(14, 255, 0, 255);   // magenta local player disguise
-  src->add(16, 230, 200, 40);  // yellow blocking 2x2 common item
-  src->add(17, 20, 210, 230);  // cyan map creature outfit
+  src->add(10, 220, 220, 220);
+  src->add(14, 255, 0, 255);
+  src->add(16, 230, 200, 40);
+  src->add(17, 20, 210, 230);
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 14u, 16u, 17u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -506,23 +516,19 @@ void testShowCreaturesSuppression() {
 
   Services::ClientDataService cd;
   Domain::ItemType white_g{};
-  white_g.server_id = 100;
-  white_g.client_id = 100;
+  white_g.server_id = 100; white_g.client_id = 100;
   white_g.group = Domain::ItemGroup::Ground;
   white_g.flags = Domain::ItemFlag::FullTile;
   white_g.sprite_ids = {10};
 
   Domain::ItemType disguise_t{};
-  disguise_t.server_id = 105;
-  disguise_t.client_id = 105;
+  disguise_t.server_id = 105; disguise_t.client_id = 105;
   disguise_t.sprite_ids = {14};
 
   Domain::ItemType railing_t{};
-  railing_t.server_id = 1571;
-  railing_t.client_id = 1571;
+  railing_t.server_id = 1571; railing_t.client_id = 1571;
   railing_t.flags = Domain::ItemFlag::Unpassable;
-  railing_t.width = 2;
-  railing_t.height = 2;
+  railing_t.width = 2; railing_t.height = 2;
   railing_t.sprite_ids = {16, 16, 16, 16};
 
   cd.getItemTypes() = {white_g, disguise_t, railing_t};
@@ -548,9 +554,14 @@ void testShowCreaturesSuppression() {
   }
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, &cd);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, &cd);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
 
   Domain::GamePreviewState state;
@@ -563,22 +574,33 @@ void testShowCreaturesSuppression() {
   state.player.outfit.lookItem = 105;
 
   const auto c_init = preview.computeGeometry(state.viewport, 480, 352);
-  require(fbo.resize(c_init.fbo_width_px, c_init.fbo_height_px),
-          "FBO resize failed");
+  require(target.resize(c_init.fbo_width_px, c_init.fbo_height_px),
+          "Target resize failed");
 
-  // 1. show_creatures=true draws map creature + player; show_creatures=false
-  //    suppresses map creature sprite while keeping local player visible.
-  Services::ViewSettings vs = Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
+  auto runFrame = [&](const Services::ViewSettings &vs) {
+    staging.reset();
+    require(staging.mapBatch(true), "Creatures: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    const auto crop = preview.renderGamePreview(frame, target, map, state, vs,
+                                                480, 352, ticks, true);
+    frame.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    return crop;
+  };
+
+  Services::ViewSettings vs =
+      Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
   vs.show_creatures = true;
-  fbo.bind();
-  const auto c_on = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
-  fbo.unbind();
-  const auto px_on = readFbo(fbo);
+  const auto c_on = runFrame(vs);
+  const auto px_on = readTarget(ctx, target);
   const auto orc_on = sampleTopDown(
-      px_on, fbo.getWidth(), fbo.getHeight(),
+      px_on, target.getWidth(), target.getHeight(),
       (c_on.virtual_center_x + 1) * 32 + 16, c_on.virtual_center_y * 32 + 16);
   const auto player_on = sampleTopDown(
-      px_on, fbo.getWidth(), fbo.getHeight(),
+      px_on, target.getWidth(), target.getHeight(),
       c_on.virtual_center_x * 32 + 16, c_on.virtual_center_y * 32 + 16);
   require(orc_on[0] == 20 && orc_on[1] == 210 && orc_on[2] == 230,
           "show_creatures=true must render map creature sprite");
@@ -586,23 +608,20 @@ void testShowCreaturesSuppression() {
           "show_creatures=true must render local player sprite");
 
   vs.show_creatures = false;
-  fbo.bind();
-  const auto c_off = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
-  fbo.unbind();
-  const auto px_off = readFbo(fbo);
+  const auto c_off = runFrame(vs);
+  const auto px_off = readTarget(ctx, target);
   const auto orc_off = sampleTopDown(
-      px_off, fbo.getWidth(), fbo.getHeight(),
-      (c_off.virtual_center_x + 1) * 32 + 16, c_off.virtual_center_y * 32 + 16);
+      px_off, target.getWidth(), target.getHeight(),
+      (c_off.virtual_center_x + 1) * 32 + 16,
+      c_off.virtual_center_y * 32 + 16);
   const auto player_off = sampleTopDown(
-      px_off, fbo.getWidth(), fbo.getHeight(),
+      px_off, target.getWidth(), target.getHeight(),
       c_off.virtual_center_x * 32 + 16, c_off.virtual_center_y * 32 + 16);
   require(orc_off[0] == 220 && orc_off[1] == 220 && orc_off[2] == 220,
           "show_creatures=false must suppress map creature sprite to ground");
   require(player_off[0] == 255 && player_off[1] == 0 && player_off[2] == 255,
           "show_creatures=false must NOT suppress local player sprite");
 
-  // 2. Blocking 2x2 common item sharing a tile with a map creature defers after
-  //    same-diagonal creatures only when show_creatures=false (IngamePreviewTilePass::collectDiagonalSlots).
   auto railing = std::make_unique<Domain::Item>(1571);
   railing->setType(cd.getItemTypeByServerId(1571));
   map.getTile(101, 100, 7)->addItem(std::move(railing));
@@ -611,33 +630,35 @@ void testShowCreaturesSuppression() {
   state.player.walk_offset_y = -16.0f;
 
   vs.show_creatures = true;
-  fbo.bind();
-  const auto c_blk_on = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
-  fbo.unbind();
-  const auto px_blk_on = readFbo(fbo);
+  const auto c_blk_on = runFrame(vs);
+  const auto px_blk_on = readTarget(ctx, target);
   const auto overlap_on = sampleTopDown(
-      px_blk_on, fbo.getWidth(), fbo.getHeight(),
+      px_blk_on, target.getWidth(), target.getHeight(),
       c_blk_on.virtual_center_x * 32 + 16, c_blk_on.virtual_center_y * 32 - 8);
   require(overlap_on[0] == 255 && overlap_on[1] == 0 && overlap_on[2] == 255,
           "With visible map creature on blocking tile, common item draws before Stage 2c");
 
   vs.show_creatures = false;
-  fbo.bind();
-  const auto c_blk_off = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
-  fbo.unbind();
-  const auto px_blk_off = readFbo(fbo);
+  const auto c_blk_off = runFrame(vs);
+  const auto px_blk_off = readTarget(ctx, target);
   const auto tile_blk_off = sampleTopDown(
-      px_blk_off, fbo.getWidth(), fbo.getHeight(),
+      px_blk_off, target.getWidth(), target.getHeight(),
       (c_blk_off.virtual_center_x + 1) * 32 + 16,
       (c_blk_off.virtual_center_y - 1) * 32 + 16);
   const auto overlap_off = sampleTopDown(
-      px_blk_off, fbo.getWidth(), fbo.getHeight(),
-      c_blk_off.virtual_center_x * 32 + 16, c_blk_off.virtual_center_y * 32 - 8);
-  require(tile_blk_off[0] == 230 && tile_blk_off[1] == 200 && tile_blk_off[2] == 40,
+      px_blk_off, target.getWidth(), target.getHeight(),
+      c_blk_off.virtual_center_x * 32 + 16,
+      c_blk_off.virtual_center_y * 32 - 8);
+  require(tile_blk_off[0] == 230 && tile_blk_off[1] == 200 &&
+              tile_blk_off[2] == 40,
           "show_creatures=false must leave blocking item visible without map creature");
-  require(overlap_off[0] == 230 && overlap_off[1] == 200 && overlap_off[2] == 40,
+  require(overlap_off[0] == 230 && overlap_off[1] == 200 &&
+              overlap_off[2] == 40,
           "With show_creatures=false, blocking 2x2 common item defers to Stage 2d over player");
-  require(glGetError() == GL_NO_ERROR, "GL error during testShowCreaturesSuppression");
+
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
   std::cout << "[PASS] show_creatures=false suppresses map creature sprites & updates occlusion deferral\n";
 }
 
@@ -645,20 +666,37 @@ void testShowCreaturesSuppression() {
 
 int main() {
   try {
-    GlContextGuard gl;
-    testIsolationUndergroundLightingAndPresets();
-    testShowCreaturesSuppression();
-    IngamePreviewFadeCases::runFramebufferResizeGuards(require);
-    IngamePreviewFadeCases::runFadeAlphaAndOverlayIsolation<SyntheticSpriteSource>(
-        require, readFbo, sampleTopDown, countDiffs);
+    TestSupport::GpuTestContext ctx(true);
+    Rendering::GpuPipelineCache pipelines;
+    const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+    require(pipelines.initialize(ctx.device().handle(), shader_dir),
+            "GpuPipelineCache::initialize failed");
+    Rendering::GpuStagingRing staging;
+    require(staging.initialize(ctx.device().handle()),
+            "GpuStagingRing::initialize failed");
+
+    auto readFn = [&](const Rendering::GpuRenderTarget &t) {
+      return readTarget(ctx, t);
+    };
+
+    testIsolationUndergroundLightingAndPresets(ctx, pipelines, staging);
+    testShowCreaturesSuppression(ctx, pipelines, staging);
+    IngamePreviewFadeCases::runGpuRenderTargetResizeGuards(ctx, require);
+    IngamePreviewFadeCases::runFadeAlphaAndOverlayIsolation<
+        SyntheticSpriteSource>(ctx, pipelines, staging, require, readFn,
+                               sampleTopDown, countDiffs);
     IngamePreviewFadeCases::runLitMultiFloorFadeParity<SyntheticSpriteSource>(
-        require, readFbo, sampleTopDown);
+        ctx, pipelines, staging, require, readFn, sampleTopDown);
     IngamePreviewFadeCases::runLightToggleAndSwimmingGl<SyntheticSpriteSource>(
-        require, readFbo, sampleTopDown);
-    TeleportPreviewGlCases::runTeleportGamePreviewGlTests<SyntheticSpriteSource>(
-        require, sampleTopDown);
+        ctx, pipelines, staging, require, readFn, sampleTopDown);
+    TeleportPreviewGlCases::runTeleportGamePreviewGlTests<
+        SyntheticSpriteSource>(ctx, pipelines, staging, require, sampleTopDown);
     IngamePreviewParityGlCases::runParityPreviewGlTests<SyntheticSpriteSource>(
-        require, readFbo, sampleTopDown);
+        ctx, pipelines, staging, require, readFn, sampleTopDown);
+
+    staging.shutdown();
+    pipelines.shutdown();
+    ctx.assertZeroValidationErrors();
     std::cout << "All IngamePreviewGlTests passed.\n";
     return 0;
   } catch (const std::exception &e) {

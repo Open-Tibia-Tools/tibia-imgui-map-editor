@@ -1,0 +1,1392 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+// Implementation of the GLSL findLSB() function
+template<typename T>
+inline T spvFindLSB(T x)
+{
+    return select(ctz(x), T(-1), x == T(0));
+}
+
+// Implementation of the unsigned GLSL findMSB() function
+template<typename T>
+inline T spvFindUMSB(T x)
+{
+    return select(clz(T(0)) - (clz(x) + T(1)), T(-1), x == T(0));
+}
+
+struct type_StructuredBuffer_uint
+{
+    uint _m0[1];
+};
+
+struct type_Uniforms
+{
+    float4 uWashColor;
+    float4 uHatchColor;
+    float4 uHaloColor;
+    float4 uCoreColor;
+    int4 uMapBoundsTiles;
+    int2 uPageGridSize;
+    int2 uPageMinChunk;
+    int2 uMaskOriginTile;
+    uint uPageTableOffset;
+    uint uPoolSlotCount;
+    float uTileScreenPx;
+    float uZoom;
+    float uHatchPeriodWorldPx;
+    float uHatchWidthPx;
+    float uHatchPhaseWorldPx;
+    float uHaloWidthPx;
+    float uCoreWidthPx;
+    float uOutsetPx;
+    int uSearchRadius;
+    int _pad0;
+    int _pad1;
+    int _pad2;
+};
+
+struct main0_out
+{
+    float4 out_var_SV_Target0 [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 in_var_TEXCOORD0 [[user(locn0)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], constant type_Uniforms& Uniforms [[buffer(0)]], const device type_StructuredBuffer_uint& uChunkPool [[buffer(1)]], const device type_StructuredBuffer_uint& uPageTable [[buffer(2)]])
+{
+    main0_out out = {};
+    float4 _1380;
+    do
+    {
+        int2 _80 = int2(floor(in.in_var_TEXCOORD0));
+        float2 _82 = in.in_var_TEXCOORD0 - float2(_80);
+        int _83 = _80.x;
+        int _92;
+        if (_83 >= 0)
+        {
+            _92 = _83 >> 5;
+        }
+        else
+        {
+            _92 = -((31 - _83) >> 5);
+        }
+        int _93 = _80.y;
+        bool _94 = _93 >= 0;
+        int _102;
+        if (_94)
+        {
+            _102 = _93 >> 5;
+        }
+        else
+        {
+            _102 = -((31 - _93) >> 5);
+        }
+        int _104 = _83 - (_92 * 32);
+        int _106 = _93 - (_102 * 32);
+        int _109 = clamp(Uniforms.uSearchRadius, 1, 8);
+        int _111 = (2 * _109) + 1;
+        uint _115 = (1u << (uint(_111) & 31u)) - 1u;
+        bool _128;
+        if (Uniforms.uMapBoundsTiles.z > Uniforms.uMapBoundsTiles.x)
+        {
+            _128 = Uniforms.uMapBoundsTiles.w > Uniforms.uMapBoundsTiles.y;
+        }
+        else
+        {
+            _128 = false;
+        }
+        int2 _135 = (_80 + (Uniforms.uPageMinChunk * int2(32))) + Uniforms.uMaskOriginTile;
+        bool _141;
+        if (_104 >= _109)
+        {
+            _141 = _104 < (32 - _109);
+        }
+        else
+        {
+            _141 = false;
+        }
+        bool _145;
+        if (_141)
+        {
+            _145 = _106 >= _109;
+        }
+        else
+        {
+            _145 = false;
+        }
+        bool _150;
+        if (_145)
+        {
+            _150 = _106 < (32 - _109);
+        }
+        else
+        {
+            _150 = false;
+        }
+        if (_150)
+        {
+            uint _186;
+            do
+            {
+                bool _159;
+                if (_92 >= 0)
+                {
+                    _159 = _102 < 0;
+                }
+                else
+                {
+                    _159 = true;
+                }
+                bool _166;
+                if (!_159)
+                {
+                    _166 = _92 >= Uniforms.uPageGridSize.x;
+                }
+                else
+                {
+                    _166 = true;
+                }
+                bool _173;
+                if (!_166)
+                {
+                    _173 = _102 >= Uniforms.uPageGridSize.y;
+                }
+                else
+                {
+                    _173 = true;
+                }
+                if (_173)
+                {
+                    _186 = 0u;
+                    break;
+                }
+                _186 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_102 * Uniforms.uPageGridSize.x) + _92)];
+                break;
+            } while(false);
+            if (_186 == 0u)
+            {
+                discard_fragment();
+            }
+            bool _216;
+            if (_128)
+            {
+                int _192 = _135.x;
+                bool _199;
+                if ((_192 - _109) >= Uniforms.uMapBoundsTiles.x)
+                {
+                    _199 = (_192 + _109) < Uniforms.uMapBoundsTiles.z;
+                }
+                else
+                {
+                    _199 = false;
+                }
+                bool _207;
+                if (_199)
+                {
+                    _207 = (_135.y - _109) >= Uniforms.uMapBoundsTiles.y;
+                }
+                else
+                {
+                    _207 = false;
+                }
+                bool _215;
+                if (_207)
+                {
+                    _215 = (_135.y + _109) < Uniforms.uMapBoundsTiles.w;
+                }
+                else
+                {
+                    _215 = false;
+                }
+                _216 = _215;
+            }
+            else
+            {
+                _216 = true;
+            }
+            if ((_186 == 4294967295u) ? _216 : false)
+            {
+                float4 _243;
+                if (Uniforms.uWashColor.w > 0.0)
+                {
+                    float4 _242;
+                    do
+                    {
+                        if (Uniforms.uWashColor.w <= 9.9999997473787516355514526367188e-06)
+                        {
+                            _242 = float4(0.0);
+                            break;
+                        }
+                        _242 = float4((Uniforms.uWashColor.xyz * Uniforms.uWashColor.w) / float3(Uniforms.uWashColor.w), Uniforms.uWashColor.w);
+                        break;
+                    } while(false);
+                    _243 = _242;
+                }
+                else
+                {
+                    _243 = float4(0.0);
+                }
+                float _248 = Uniforms.uHatchPeriodWorldPx * Uniforms.uZoom;
+                bool _255;
+                if (Uniforms.uHatchColor.w > 0.0)
+                {
+                    _255 = _248 >= 2.0;
+                }
+                else
+                {
+                    _255 = false;
+                }
+                float4 _321;
+                if (_255)
+                {
+                    float _267 = (Uniforms.uHatchPhaseWorldPx + ((in.in_var_TEXCOORD0.x + in.in_var_TEXCOORD0.y) * 32.0)) * Uniforms.uZoom;
+                    float _271 = _267 - (_248 * floor(_267 / _248));
+                    float _276;
+                    if (_271 < 0.0)
+                    {
+                        _276 = _271 + _248;
+                    }
+                    else
+                    {
+                        _276 = _271;
+                    }
+                    float _282 = Uniforms.uHatchWidthPx * 0.5;
+                    float _287 = 1.0 - smoothstep(precise::max(0.0, _282 - 0.75), _282 + 0.75, precise::min(_276, _248 - _276) * 0.707106769084930419921875);
+                    float4 _320;
+                    if (_287 > 0.001000000047497451305389404296875)
+                    {
+                        float _293 = Uniforms.uHatchColor.w * _287;
+                        float4 _319;
+                        do
+                        {
+                            float _301 = 1.0 - _293;
+                            float _303 = _293 + (_243.w * _301);
+                            if (_303 <= 9.9999997473787516355514526367188e-06)
+                            {
+                                _319 = float4(0.0);
+                                break;
+                            }
+                            _319 = float4(((float4(Uniforms.uHatchColor.xyz, _293).xyz * _293) + ((_243.xyz * _243.w) * _301)) / float3(_303), _303);
+                            break;
+                        } while(false);
+                        _320 = _319;
+                    }
+                    else
+                    {
+                        _320 = _243;
+                    }
+                    _321 = _320;
+                }
+                else
+                {
+                    _321 = _243;
+                }
+                if (_321.w <= 0.00200000009499490261077880859375)
+                {
+                    discard_fragment();
+                }
+                _1380 = _321;
+                break;
+            }
+        }
+        int _331;
+        int _334;
+        int _326 = _135.x;
+        uint _692;
+        do
+        {
+            _331 = Uniforms.uPageMinChunk.y * 32;
+            _334 = Uniforms.uMaskOriginTile.y;
+            int _335 = (_93 + _331) + _334;
+            bool _347;
+            if (_128)
+            {
+                bool _346;
+                if (_335 >= Uniforms.uMapBoundsTiles.y)
+                {
+                    _346 = _335 >= Uniforms.uMapBoundsTiles.w;
+                }
+                else
+                {
+                    _346 = true;
+                }
+                _347 = _346;
+            }
+            else
+            {
+                _347 = false;
+            }
+            if (_347)
+            {
+                _692 = 0u;
+                break;
+            }
+            int _357;
+            if (_94)
+            {
+                _357 = _93 >> 5;
+            }
+            else
+            {
+                _357 = -((31 - _93) >> 5);
+            }
+            int _359 = _93 - (_357 * 32);
+            int _360 = _104 - _109;
+            bool _366;
+            if (_360 >= 0)
+            {
+                _366 = (_360 + _111) <= 32;
+            }
+            else
+            {
+                _366 = false;
+            }
+            uint _670;
+            if (_366)
+            {
+                uint _423;
+                do
+                {
+                    uint _405;
+                    do
+                    {
+                        bool _378;
+                        if (_92 >= 0)
+                        {
+                            _378 = _357 < 0;
+                        }
+                        else
+                        {
+                            _378 = true;
+                        }
+                        bool _385;
+                        if (!_378)
+                        {
+                            _385 = _92 >= Uniforms.uPageGridSize.x;
+                        }
+                        else
+                        {
+                            _385 = true;
+                        }
+                        bool _392;
+                        if (!_385)
+                        {
+                            _392 = _357 >= Uniforms.uPageGridSize.y;
+                        }
+                        else
+                        {
+                            _392 = true;
+                        }
+                        if (_392)
+                        {
+                            _405 = 0u;
+                            break;
+                        }
+                        _405 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_357 * Uniforms.uPageGridSize.x) + _92)];
+                        break;
+                    } while(false);
+                    if (_405 == 0u)
+                    {
+                        _423 = 0u;
+                        break;
+                    }
+                    if (_405 == 4294967295u)
+                    {
+                        _423 = 4294967295u;
+                        break;
+                    }
+                    uint _412 = _405 - 1u;
+                    if (_412 >= Uniforms.uPoolSlotCount)
+                    {
+                        _423 = 0u;
+                        break;
+                    }
+                    _423 = uChunkPool._m0[(_412 * 32u) + uint(_359)];
+                    break;
+                } while(false);
+                uint _431;
+                if (_360 == 0)
+                {
+                    _431 = _423;
+                }
+                else
+                {
+                    _431 = _423 >> (uint(_360) & 31u);
+                }
+                _670 = _431;
+            }
+            else
+            {
+                uint _669;
+                if (_360 < 0)
+                {
+                    uint _437 = uint(-_360);
+                    int _438 = _92 - 1;
+                    uint _492;
+                    do
+                    {
+                        uint _474;
+                        do
+                        {
+                            bool _447;
+                            if (_438 >= 0)
+                            {
+                                _447 = _357 < 0;
+                            }
+                            else
+                            {
+                                _447 = true;
+                            }
+                            bool _454;
+                            if (!_447)
+                            {
+                                _454 = _438 >= Uniforms.uPageGridSize.x;
+                            }
+                            else
+                            {
+                                _454 = true;
+                            }
+                            bool _461;
+                            if (!_454)
+                            {
+                                _461 = _357 >= Uniforms.uPageGridSize.y;
+                            }
+                            else
+                            {
+                                _461 = true;
+                            }
+                            if (_461)
+                            {
+                                _474 = 0u;
+                                break;
+                            }
+                            _474 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_357 * Uniforms.uPageGridSize.x) + _438)];
+                            break;
+                        } while(false);
+                        if (_474 == 0u)
+                        {
+                            _492 = 0u;
+                            break;
+                        }
+                        if (_474 == 4294967295u)
+                        {
+                            _492 = 4294967295u;
+                            break;
+                        }
+                        uint _481 = _474 - 1u;
+                        if (_481 >= Uniforms.uPoolSlotCount)
+                        {
+                            _492 = 0u;
+                            break;
+                        }
+                        _492 = uChunkPool._m0[(_481 * 32u) + uint(_359)];
+                        break;
+                    } while(false);
+                    uint _546;
+                    do
+                    {
+                        uint _528;
+                        do
+                        {
+                            bool _501;
+                            if (_92 >= 0)
+                            {
+                                _501 = _357 < 0;
+                            }
+                            else
+                            {
+                                _501 = true;
+                            }
+                            bool _508;
+                            if (!_501)
+                            {
+                                _508 = _92 >= Uniforms.uPageGridSize.x;
+                            }
+                            else
+                            {
+                                _508 = true;
+                            }
+                            bool _515;
+                            if (!_508)
+                            {
+                                _515 = _357 >= Uniforms.uPageGridSize.y;
+                            }
+                            else
+                            {
+                                _515 = true;
+                            }
+                            if (_515)
+                            {
+                                _528 = 0u;
+                                break;
+                            }
+                            _528 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_357 * Uniforms.uPageGridSize.x) + _92)];
+                            break;
+                        } while(false);
+                        if (_528 == 0u)
+                        {
+                            _546 = 0u;
+                            break;
+                        }
+                        if (_528 == 4294967295u)
+                        {
+                            _546 = 4294967295u;
+                            break;
+                        }
+                        uint _535 = _528 - 1u;
+                        if (_535 >= Uniforms.uPoolSlotCount)
+                        {
+                            _546 = 0u;
+                            break;
+                        }
+                        _546 = uChunkPool._m0[(_535 * 32u) + uint(_359)];
+                        break;
+                    } while(false);
+                    _669 = (_492 >> ((32u - _437) & 31u)) | (_546 << (_437 & 31u));
+                }
+                else
+                {
+                    uint _553 = uint(_360);
+                    uint _607;
+                    do
+                    {
+                        uint _589;
+                        do
+                        {
+                            bool _562;
+                            if (_92 >= 0)
+                            {
+                                _562 = _357 < 0;
+                            }
+                            else
+                            {
+                                _562 = true;
+                            }
+                            bool _569;
+                            if (!_562)
+                            {
+                                _569 = _92 >= Uniforms.uPageGridSize.x;
+                            }
+                            else
+                            {
+                                _569 = true;
+                            }
+                            bool _576;
+                            if (!_569)
+                            {
+                                _576 = _357 >= Uniforms.uPageGridSize.y;
+                            }
+                            else
+                            {
+                                _576 = true;
+                            }
+                            if (_576)
+                            {
+                                _589 = 0u;
+                                break;
+                            }
+                            _589 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_357 * Uniforms.uPageGridSize.x) + _92)];
+                            break;
+                        } while(false);
+                        if (_589 == 0u)
+                        {
+                            _607 = 0u;
+                            break;
+                        }
+                        if (_589 == 4294967295u)
+                        {
+                            _607 = 4294967295u;
+                            break;
+                        }
+                        uint _596 = _589 - 1u;
+                        if (_596 >= Uniforms.uPoolSlotCount)
+                        {
+                            _607 = 0u;
+                            break;
+                        }
+                        _607 = uChunkPool._m0[(_596 * 32u) + uint(_359)];
+                        break;
+                    } while(false);
+                    int _608 = _92 + 1;
+                    uint _662;
+                    do
+                    {
+                        uint _644;
+                        do
+                        {
+                            bool _617;
+                            if (_608 >= 0)
+                            {
+                                _617 = _357 < 0;
+                            }
+                            else
+                            {
+                                _617 = true;
+                            }
+                            bool _624;
+                            if (!_617)
+                            {
+                                _624 = _608 >= Uniforms.uPageGridSize.x;
+                            }
+                            else
+                            {
+                                _624 = true;
+                            }
+                            bool _631;
+                            if (!_624)
+                            {
+                                _631 = _357 >= Uniforms.uPageGridSize.y;
+                            }
+                            else
+                            {
+                                _631 = true;
+                            }
+                            if (_631)
+                            {
+                                _644 = 0u;
+                                break;
+                            }
+                            _644 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_357 * Uniforms.uPageGridSize.x) + _608)];
+                            break;
+                        } while(false);
+                        if (_644 == 0u)
+                        {
+                            _662 = 0u;
+                            break;
+                        }
+                        if (_644 == 4294967295u)
+                        {
+                            _662 = 4294967295u;
+                            break;
+                        }
+                        uint _651 = _644 - 1u;
+                        if (_651 >= Uniforms.uPoolSlotCount)
+                        {
+                            _662 = 0u;
+                            break;
+                        }
+                        _662 = uChunkPool._m0[(_651 * 32u) + uint(_359)];
+                        break;
+                    } while(false);
+                    _669 = (_607 >> (_553 & 31u)) | (_662 << ((32u - _553) & 31u));
+                }
+                _670 = _669;
+            }
+            uint _671 = _670 & _115;
+            uint _691;
+            if (_128)
+            {
+                int _674 = _326 - _109;
+                int _676 = clamp(Uniforms.uMapBoundsTiles.x - _674, 0, _111);
+                int _678 = clamp(Uniforms.uMapBoundsTiles.z - _674, 0, _111);
+                if (_678 <= _676)
+                {
+                    _692 = 0u;
+                    break;
+                }
+                _691 = _671 & (((1u << (uint(_678 - _676) & 31u)) - 1u) << (uint(_676) & 31u));
+            }
+            else
+            {
+                _691 = _671;
+            }
+            _692 = _691;
+            break;
+        } while(false);
+        uint _694 = uint(_109) & 31u;
+        bool _697 = ((_692 >> _694) & 1u) != 0u;
+        uint _698 = 1u << _694;
+        uint _699 = _698 - 1u;
+        uint _706 = _115 & (~((1u << (uint(_109 + 1) & 31u)) - 1u));
+        int _707 = -_109;
+        float _709;
+        uint _712;
+        uint _714;
+        _709 = 999999995904.0;
+        _712 = _115;
+        _714 = 0u;
+        uint _713;
+        uint _715;
+        float _710;
+        for (int _716 = _707; _716 <= _109; _709 = _710, _712 = _713, _714 = _715, _716++)
+        {
+            uint _1088;
+            if (_716 == 0)
+            {
+                _1088 = _692;
+            }
+            else
+            {
+                int _725 = _93 + _716;
+                uint _1087;
+                do
+                {
+                    int _729 = (_725 + _331) + _334;
+                    bool _741;
+                    if (_128)
+                    {
+                        bool _740;
+                        if (_729 >= Uniforms.uMapBoundsTiles.y)
+                        {
+                            _740 = _729 >= Uniforms.uMapBoundsTiles.w;
+                        }
+                        else
+                        {
+                            _740 = true;
+                        }
+                        _741 = _740;
+                    }
+                    else
+                    {
+                        _741 = false;
+                    }
+                    if (_741)
+                    {
+                        _1087 = 0u;
+                        break;
+                    }
+                    int _752;
+                    if (_725 >= 0)
+                    {
+                        _752 = _725 >> 5;
+                    }
+                    else
+                    {
+                        _752 = -((31 - _725) >> 5);
+                    }
+                    int _754 = _725 - (_752 * 32);
+                    int _755 = _104 - _109;
+                    bool _761;
+                    if (_755 >= 0)
+                    {
+                        _761 = (_755 + _111) <= 32;
+                    }
+                    else
+                    {
+                        _761 = false;
+                    }
+                    uint _1065;
+                    if (_761)
+                    {
+                        uint _818;
+                        do
+                        {
+                            uint _800;
+                            do
+                            {
+                                bool _773;
+                                if (_92 >= 0)
+                                {
+                                    _773 = _752 < 0;
+                                }
+                                else
+                                {
+                                    _773 = true;
+                                }
+                                bool _780;
+                                if (!_773)
+                                {
+                                    _780 = _92 >= Uniforms.uPageGridSize.x;
+                                }
+                                else
+                                {
+                                    _780 = true;
+                                }
+                                bool _787;
+                                if (!_780)
+                                {
+                                    _787 = _752 >= Uniforms.uPageGridSize.y;
+                                }
+                                else
+                                {
+                                    _787 = true;
+                                }
+                                if (_787)
+                                {
+                                    _800 = 0u;
+                                    break;
+                                }
+                                _800 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_752 * Uniforms.uPageGridSize.x) + _92)];
+                                break;
+                            } while(false);
+                            if (_800 == 0u)
+                            {
+                                _818 = 0u;
+                                break;
+                            }
+                            if (_800 == 4294967295u)
+                            {
+                                _818 = 4294967295u;
+                                break;
+                            }
+                            uint _807 = _800 - 1u;
+                            if (_807 >= Uniforms.uPoolSlotCount)
+                            {
+                                _818 = 0u;
+                                break;
+                            }
+                            _818 = uChunkPool._m0[(_807 * 32u) + uint(_754)];
+                            break;
+                        } while(false);
+                        uint _826;
+                        if (_755 == 0)
+                        {
+                            _826 = _818;
+                        }
+                        else
+                        {
+                            _826 = _818 >> (uint(_755) & 31u);
+                        }
+                        _1065 = _826;
+                    }
+                    else
+                    {
+                        uint _1064;
+                        if (_755 < 0)
+                        {
+                            uint _832 = uint(-_755);
+                            int _833 = _92 - 1;
+                            uint _887;
+                            do
+                            {
+                                uint _869;
+                                do
+                                {
+                                    bool _842;
+                                    if (_833 >= 0)
+                                    {
+                                        _842 = _752 < 0;
+                                    }
+                                    else
+                                    {
+                                        _842 = true;
+                                    }
+                                    bool _849;
+                                    if (!_842)
+                                    {
+                                        _849 = _833 >= Uniforms.uPageGridSize.x;
+                                    }
+                                    else
+                                    {
+                                        _849 = true;
+                                    }
+                                    bool _856;
+                                    if (!_849)
+                                    {
+                                        _856 = _752 >= Uniforms.uPageGridSize.y;
+                                    }
+                                    else
+                                    {
+                                        _856 = true;
+                                    }
+                                    if (_856)
+                                    {
+                                        _869 = 0u;
+                                        break;
+                                    }
+                                    _869 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_752 * Uniforms.uPageGridSize.x) + _833)];
+                                    break;
+                                } while(false);
+                                if (_869 == 0u)
+                                {
+                                    _887 = 0u;
+                                    break;
+                                }
+                                if (_869 == 4294967295u)
+                                {
+                                    _887 = 4294967295u;
+                                    break;
+                                }
+                                uint _876 = _869 - 1u;
+                                if (_876 >= Uniforms.uPoolSlotCount)
+                                {
+                                    _887 = 0u;
+                                    break;
+                                }
+                                _887 = uChunkPool._m0[(_876 * 32u) + uint(_754)];
+                                break;
+                            } while(false);
+                            uint _941;
+                            do
+                            {
+                                uint _923;
+                                do
+                                {
+                                    bool _896;
+                                    if (_92 >= 0)
+                                    {
+                                        _896 = _752 < 0;
+                                    }
+                                    else
+                                    {
+                                        _896 = true;
+                                    }
+                                    bool _903;
+                                    if (!_896)
+                                    {
+                                        _903 = _92 >= Uniforms.uPageGridSize.x;
+                                    }
+                                    else
+                                    {
+                                        _903 = true;
+                                    }
+                                    bool _910;
+                                    if (!_903)
+                                    {
+                                        _910 = _752 >= Uniforms.uPageGridSize.y;
+                                    }
+                                    else
+                                    {
+                                        _910 = true;
+                                    }
+                                    if (_910)
+                                    {
+                                        _923 = 0u;
+                                        break;
+                                    }
+                                    _923 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_752 * Uniforms.uPageGridSize.x) + _92)];
+                                    break;
+                                } while(false);
+                                if (_923 == 0u)
+                                {
+                                    _941 = 0u;
+                                    break;
+                                }
+                                if (_923 == 4294967295u)
+                                {
+                                    _941 = 4294967295u;
+                                    break;
+                                }
+                                uint _930 = _923 - 1u;
+                                if (_930 >= Uniforms.uPoolSlotCount)
+                                {
+                                    _941 = 0u;
+                                    break;
+                                }
+                                _941 = uChunkPool._m0[(_930 * 32u) + uint(_754)];
+                                break;
+                            } while(false);
+                            _1064 = (_887 >> ((32u - _832) & 31u)) | (_941 << (_832 & 31u));
+                        }
+                        else
+                        {
+                            uint _948 = uint(_755);
+                            uint _1002;
+                            do
+                            {
+                                uint _984;
+                                do
+                                {
+                                    bool _957;
+                                    if (_92 >= 0)
+                                    {
+                                        _957 = _752 < 0;
+                                    }
+                                    else
+                                    {
+                                        _957 = true;
+                                    }
+                                    bool _964;
+                                    if (!_957)
+                                    {
+                                        _964 = _92 >= Uniforms.uPageGridSize.x;
+                                    }
+                                    else
+                                    {
+                                        _964 = true;
+                                    }
+                                    bool _971;
+                                    if (!_964)
+                                    {
+                                        _971 = _752 >= Uniforms.uPageGridSize.y;
+                                    }
+                                    else
+                                    {
+                                        _971 = true;
+                                    }
+                                    if (_971)
+                                    {
+                                        _984 = 0u;
+                                        break;
+                                    }
+                                    _984 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_752 * Uniforms.uPageGridSize.x) + _92)];
+                                    break;
+                                } while(false);
+                                if (_984 == 0u)
+                                {
+                                    _1002 = 0u;
+                                    break;
+                                }
+                                if (_984 == 4294967295u)
+                                {
+                                    _1002 = 4294967295u;
+                                    break;
+                                }
+                                uint _991 = _984 - 1u;
+                                if (_991 >= Uniforms.uPoolSlotCount)
+                                {
+                                    _1002 = 0u;
+                                    break;
+                                }
+                                _1002 = uChunkPool._m0[(_991 * 32u) + uint(_754)];
+                                break;
+                            } while(false);
+                            int _1003 = _92 + 1;
+                            uint _1057;
+                            do
+                            {
+                                uint _1039;
+                                do
+                                {
+                                    bool _1012;
+                                    if (_1003 >= 0)
+                                    {
+                                        _1012 = _752 < 0;
+                                    }
+                                    else
+                                    {
+                                        _1012 = true;
+                                    }
+                                    bool _1019;
+                                    if (!_1012)
+                                    {
+                                        _1019 = _1003 >= Uniforms.uPageGridSize.x;
+                                    }
+                                    else
+                                    {
+                                        _1019 = true;
+                                    }
+                                    bool _1026;
+                                    if (!_1019)
+                                    {
+                                        _1026 = _752 >= Uniforms.uPageGridSize.y;
+                                    }
+                                    else
+                                    {
+                                        _1026 = true;
+                                    }
+                                    if (_1026)
+                                    {
+                                        _1039 = 0u;
+                                        break;
+                                    }
+                                    _1039 = uPageTable._m0[Uniforms.uPageTableOffset + uint((_752 * Uniforms.uPageGridSize.x) + _1003)];
+                                    break;
+                                } while(false);
+                                if (_1039 == 0u)
+                                {
+                                    _1057 = 0u;
+                                    break;
+                                }
+                                if (_1039 == 4294967295u)
+                                {
+                                    _1057 = 4294967295u;
+                                    break;
+                                }
+                                uint _1046 = _1039 - 1u;
+                                if (_1046 >= Uniforms.uPoolSlotCount)
+                                {
+                                    _1057 = 0u;
+                                    break;
+                                }
+                                _1057 = uChunkPool._m0[(_1046 * 32u) + uint(_754)];
+                                break;
+                            } while(false);
+                            _1064 = (_1002 >> (_948 & 31u)) | (_1057 << ((32u - _948) & 31u));
+                        }
+                        _1065 = _1064;
+                    }
+                    uint _1066 = _1065 & _115;
+                    uint _1086;
+                    if (_128)
+                    {
+                        int _1069 = _326 - _109;
+                        int _1071 = clamp(Uniforms.uMapBoundsTiles.x - _1069, 0, _111);
+                        int _1073 = clamp(Uniforms.uMapBoundsTiles.z - _1069, 0, _111);
+                        if (_1073 <= _1071)
+                        {
+                            _1087 = 0u;
+                            break;
+                        }
+                        _1086 = _1066 & (((1u << (uint(_1073 - _1071) & 31u)) - 1u) << (uint(_1071) & 31u));
+                    }
+                    else
+                    {
+                        _1086 = _1066;
+                    }
+                    _1087 = _1086;
+                    break;
+                } while(false);
+                _1088 = _1087;
+            }
+            _715 = _714 | _1088;
+            _713 = _712 & _1088;
+            uint _1094;
+            if (_697)
+            {
+                _1094 = (~_1088) & _115;
+            }
+            else
+            {
+                _1094 = _1088;
+            }
+            if (_1094 == 0u)
+            {
+                _710 = _709;
+                continue;
+            }
+            float _1099 = _82.y;
+            float _1105 = precise::max(precise::max(float(_716) - _1099, _1099 - float(_716 + 1)), 0.0);
+            float _1136;
+            if ((_1094 & _698) != 0u)
+            {
+                _1136 = 0.0;
+            }
+            else
+            {
+                uint _1111 = _1094 & _699;
+                float _1123;
+                if (_1111 != 0u)
+                {
+                    _1123 = precise::min(1000000.0, _82.x - float((int(spvFindUMSB(_1111)) - _109) + 1));
+                }
+                else
+                {
+                    _1123 = 1000000.0;
+                }
+                uint _1124 = _1094 & _706;
+                float _1135;
+                if (_1124 != 0u)
+                {
+                    _1135 = precise::min(_1123, float(int(spvFindLSB(_1124)) - _109) - _82.x);
+                }
+                else
+                {
+                    _1135 = _1123;
+                }
+                _1136 = _1135;
+            }
+            _710 = precise::min(_709, (_1136 * _1136) + (_1105 * _1105));
+        }
+        if (_714 == 0u)
+        {
+            discard_fragment();
+        }
+        float4 _1248;
+        if (_697)
+        {
+            float4 _1169;
+            if (Uniforms.uWashColor.w > 0.0)
+            {
+                float4 _1168;
+                do
+                {
+                    if (Uniforms.uWashColor.w <= 9.9999997473787516355514526367188e-06)
+                    {
+                        _1168 = float4(0.0);
+                        break;
+                    }
+                    _1168 = float4((Uniforms.uWashColor.xyz * Uniforms.uWashColor.w) / float3(Uniforms.uWashColor.w), Uniforms.uWashColor.w);
+                    break;
+                } while(false);
+                _1169 = _1168;
+            }
+            else
+            {
+                _1169 = float4(0.0);
+            }
+            float _1174 = Uniforms.uHatchPeriodWorldPx * Uniforms.uZoom;
+            bool _1181;
+            if (Uniforms.uHatchColor.w > 0.0)
+            {
+                _1181 = _1174 >= 2.0;
+            }
+            else
+            {
+                _1181 = false;
+            }
+            float4 _1247;
+            if (_1181)
+            {
+                float _1193 = (Uniforms.uHatchPhaseWorldPx + ((in.in_var_TEXCOORD0.x + in.in_var_TEXCOORD0.y) * 32.0)) * Uniforms.uZoom;
+                float _1197 = _1193 - (_1174 * floor(_1193 / _1174));
+                float _1202;
+                if (_1197 < 0.0)
+                {
+                    _1202 = _1197 + _1174;
+                }
+                else
+                {
+                    _1202 = _1197;
+                }
+                float _1208 = Uniforms.uHatchWidthPx * 0.5;
+                float _1213 = 1.0 - smoothstep(precise::max(0.0, _1208 - 0.75), _1208 + 0.75, precise::min(_1202, _1174 - _1202) * 0.707106769084930419921875);
+                float4 _1246;
+                if (_1213 > 0.001000000047497451305389404296875)
+                {
+                    float _1219 = Uniforms.uHatchColor.w * _1213;
+                    float4 _1245;
+                    do
+                    {
+                        float _1227 = 1.0 - _1219;
+                        float _1229 = _1219 + (_1169.w * _1227);
+                        if (_1229 <= 9.9999997473787516355514526367188e-06)
+                        {
+                            _1245 = float4(0.0);
+                            break;
+                        }
+                        _1245 = float4(((float4(Uniforms.uHatchColor.xyz, _1219).xyz * _1219) + ((_1169.xyz * _1169.w) * _1227)) / float3(_1229), _1229);
+                        break;
+                    } while(false);
+                    _1246 = _1245;
+                }
+                else
+                {
+                    _1246 = _1169;
+                }
+                _1247 = _1246;
+            }
+            else
+            {
+                _1247 = _1169;
+            }
+            _1248 = _1247;
+        }
+        else
+        {
+            _1248 = float4(0.0);
+        }
+        bool _1253;
+        if (_712 != _115)
+        {
+            _1253 = _709 < 99999997952.0;
+        }
+        else
+        {
+            _1253 = false;
+        }
+        float4 _1375;
+        if (_1253)
+        {
+            float _1256 = sqrt(_709);
+            float _1261;
+            if (_697)
+            {
+                _1261 = -_1256;
+            }
+            else
+            {
+                _1261 = _1256;
+            }
+            float _1268 = abs((_1261 * Uniforms.uTileScreenPx) - Uniforms.uOutsetPx);
+            float _1271 = Uniforms.uHaloWidthPx * 0.5;
+            float _1274 = Uniforms.uCoreWidthPx * 0.5;
+            bool _1281;
+            if (Uniforms.uHaloWidthPx > 0.0)
+            {
+                _1281 = Uniforms.uHaloColor.w > 0.0;
+            }
+            else
+            {
+                _1281 = false;
+            }
+            float4 _1324;
+            if (_1281)
+            {
+                float _1288 = 1.0 - smoothstep(precise::max(0.0, _1271 - 0.5), _1271 + 0.5, _1268);
+                float4 _1323;
+                if (_1288 > 0.001000000047497451305389404296875)
+                {
+                    float _1296 = Uniforms.uHaloColor.w * _1288;
+                    float4 _1322;
+                    do
+                    {
+                        float _1304 = 1.0 - _1296;
+                        float _1306 = _1296 + (_1248.w * _1304);
+                        if (_1306 <= 9.9999997473787516355514526367188e-06)
+                        {
+                            _1322 = float4(0.0);
+                            break;
+                        }
+                        _1322 = float4(((float4(Uniforms.uHaloColor.xyz, _1296).xyz * _1296) + ((_1248.xyz * _1248.w) * _1304)) / float3(_1306), _1306);
+                        break;
+                    } while(false);
+                    _1323 = _1322;
+                }
+                else
+                {
+                    _1323 = _1248;
+                }
+                _1324 = _1323;
+            }
+            else
+            {
+                _1324 = _1248;
+            }
+            bool _1331;
+            if (Uniforms.uCoreWidthPx > 0.0)
+            {
+                _1331 = Uniforms.uCoreColor.w > 0.0;
+            }
+            else
+            {
+                _1331 = false;
+            }
+            float4 _1374;
+            if (_1331)
+            {
+                float _1338 = 1.0 - smoothstep(precise::max(0.0, _1274 - 0.5), _1274 + 0.5, _1268);
+                float4 _1373;
+                if (_1338 > 0.001000000047497451305389404296875)
+                {
+                    float _1346 = Uniforms.uCoreColor.w * _1338;
+                    float4 _1372;
+                    do
+                    {
+                        float _1354 = 1.0 - _1346;
+                        float _1356 = _1346 + (_1324.w * _1354);
+                        if (_1356 <= 9.9999997473787516355514526367188e-06)
+                        {
+                            _1372 = float4(0.0);
+                            break;
+                        }
+                        _1372 = float4(((float4(Uniforms.uCoreColor.xyz, _1346).xyz * _1346) + ((_1324.xyz * _1324.w) * _1354)) / float3(_1356), _1356);
+                        break;
+                    } while(false);
+                    _1373 = _1372;
+                }
+                else
+                {
+                    _1373 = _1324;
+                }
+                _1374 = _1373;
+            }
+            else
+            {
+                _1374 = _1324;
+            }
+            _1375 = _1374;
+        }
+        else
+        {
+            _1375 = _1248;
+        }
+        if (_1375.w <= 0.00200000009499490261077880859375)
+        {
+            discard_fragment();
+        }
+        _1380 = _1375;
+        break;
+    } while(false);
+    out.out_var_SV_Target0 = _1380;
+    return out;
+}
+

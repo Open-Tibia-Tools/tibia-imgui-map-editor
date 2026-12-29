@@ -1,6 +1,10 @@
 #pragma once
 #include "Rendering/Core/Texture.h"
 
+namespace MapEditor::Rendering {
+class GpuDevice;
+}
+
 namespace MapEditor::Presentation {
 
 /**
@@ -20,10 +24,11 @@ public:
 
   /**
    * Attempt to load the bundled background.jpg image via StoragePaths.
-   * Safe to call multiple times - only loads once.
+   * Safe to call multiple times - only loads once once a valid device is
+   * provided.
    * @return true if image was loaded, false if missing or failed
    */
-  bool tryLoad();
+  bool tryLoad(Rendering::GpuDevice *device = nullptr);
 
   /**
    * Render the tiled background to fill the viewport.
@@ -31,6 +36,11 @@ public:
    * No-op if image not loaded.
    */
   void render();
+
+  /**
+   * Release GPU texture and reset load state.
+   */
+  void shutdown() noexcept;
 
   /**
    * Check if background image is loaded and ready.

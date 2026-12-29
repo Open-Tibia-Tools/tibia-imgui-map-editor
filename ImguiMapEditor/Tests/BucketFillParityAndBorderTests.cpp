@@ -13,6 +13,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
@@ -81,7 +82,9 @@ void testGroundFloodFillParityRadiusAndExplicitMask() {
     intent.context.activeStrokeBrush = g2p;
     intent.skipFeathering = true;
     intent.positions = region;
-    auto refDiffs = engine.plan(map, intent);
+    Autoborder::AutoborderScratch scratch;
+    Autoborder::TileDiffList refDiffs;
+    engine.planInto(map, intent, scratch, refDiffs, false);
     auto &fastDiffs = fastPlan.diffs;
     auto byPos = [](const auto &a, const auto &b) {
       return a.position < b.position;

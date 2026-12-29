@@ -1,32 +1,38 @@
 #pragma once
 
 #include "Core/FloorVisibilityMode.h"
-#include "IMinimapDataSource.h"
-#include "MinimapColorTable.h"
-#include "MinimapOverviewCache.h"
-#include "MinimapPageCache.h"
-#include "Rendering/Core/GLHandle.h"
-#include "Rendering/Core/RenderTarget.h"
-#include "Rendering/Core/Shader.h"
+#include "Core/TextureHandle.h"
+#include "Rendering/Core/GpuHandles.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuTexture.h"
+#include "Rendering/Minimap/IMinimapDataSource.h"
+#include "Rendering/Minimap/MinimapColorTable.h"
+#include "Rendering/Minimap/MinimapOverviewCache.h"
+#include "Rendering/Minimap/MinimapPageCache.h"
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
-#include <memory>
+#include <glm/glm.hpp>
 #include <string>
 #include <vector>
 
 namespace MapEditor {
 namespace Rendering {
 
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
+
 /**
- * GPU-paged minimap renderer (OpenGL 3.3 Core).
- * - Sparse 512x512 GL_R8UI pages (16x16 chunks) with Chunk::getContentVersion() sync
+ * GPU-paged minimap renderer (SDL_GPU).
+ * - Sparse 512x512 R8_UNORM pages (16x16 chunks) with Chunk::getContentVersion() sync
  * - Coarse 1:8 overview LOD layer for zoomed-out / Fit Map views on massive maps
  * - Exact 16 RME Redux zoom steps (16.0 .. 0.0625 tiles/pixel)
  * - Continuous double camera coordinates + cursor-anchored zoom
  * - Multi-floor compositing with 0.45 lower-floor dimming shade
- * - Y-up FBO orientation so ImGui::Image (0,0)->(1,1) and glReadPixels are both top-down
+ * - Top-down ortho projection matching SDL_GPU render target & GpuReadback orientation
  */
 class MinimapRenderer {
 public:
@@ -58,14 +64,21 @@ public:
   };
 
   MinimapRenderer() = default;
-  ~MinimapRenderer() = default;
+  ~MinimapRenderer();
 
   MinimapRenderer(const MinimapRenderer &) = delete;
   MinimapRenderer &operator=(const MinimapRenderer &) = delete;
 
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines,
+                                GpuStagingRing &staging);
+  void shutdown() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept {
+    return device_ != nullptr && pipelines_ != nullptr && staging_ != nullptr;
+  }
+
   void setDataSource(IMinimapDataSource *source);
   IMinimapDataSource *getDataSource() const noexcept { return data_source_; }
-  void setShaderDirectory(std::filesystem::path shader_directory);
+  void setFramebufferScale(float sx, float sy) noexcept;
 
   void setViewCenter(double x, double y);
   void panByPixels(double dx, double dy);
@@ -78,23 +91,40 @@ public:
   void zoomOut();
   void setZoomStep(int step);
   void zoomAtScreenPoint(int delta_steps, double local_x, double local_y);
-  // Adapter for legacy callers (-1 -> closer than 1:1).
-  void setZoomLevel(int legacy_level);
 
   void syncZoomToViewport(double vis_tiles_w, double vis_tiles_h,
                           int view_width, int view_height);
   void forceRefresh() noexcept { view_dirty_ = true; }
 
+  void update(GpuFrameContext &frame_ctx, int view_width, int view_height);
   void update(int view_width, int view_height);
-  [[nodiscard]] bool renderViewTo(RenderTarget &target, int view_width,
+
+  [[nodiscard]] bool renderViewTo(GpuFrameContext &frame_ctx,
+                                  GpuRenderTarget &target, int view_width,
                                   int view_height,
                                   const RenderViewParams &params);
+  [[nodiscard]] bool renderViewTo(GpuRenderTarget &target, int view_width,
+                                  int view_height,
+                                  const RenderViewParams &params);
+
+  void prepare(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+               int view_width, int view_height,
+               const RenderViewParams &params);
+  void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+              const GpuRenderTarget &target) const;
+
   bool captureCleanRgba(std::vector<uint8_t> &out_rgba, int &out_w, int &out_h);
 
   void forgetMap(uint64_t map_key);
   void releaseGpuResources();
 
-  [[nodiscard]] uint32_t getTextureId() const;
+  [[nodiscard]] Core::TextureHandle getTextureHandle() const noexcept;
+  [[nodiscard]] SDL_GPUTexture *getTexture() const noexcept {
+    return render_target_.isValid() ? render_target_.texture() : nullptr;
+  }
+  [[nodiscard]] const GpuRenderTarget &getRenderTarget() const noexcept {
+    return render_target_;
+  }
   [[nodiscard]] double getCenterX() const noexcept { return center_x_; }
   [[nodiscard]] double getCenterY() const noexcept { return center_y_; }
   [[nodiscard]] int16_t getFloor() const noexcept { return floor_; }
@@ -107,7 +137,6 @@ public:
   }
   [[nodiscard]] std::string getZoomLabel() const;
   [[nodiscard]] std::string getZoomRatioString() const;
-  [[nodiscard]] std::string getZoomString() const { return getZoomRatioString(); }
   [[nodiscard]] VisibleWorldRect getVisibleWorldRect() const noexcept;
 
   void screenToWorld(double sx, double sy, int32_t &world_x,
@@ -124,25 +153,61 @@ public:
   }
 
 private:
+  struct MinimapVertex {
+    float x = 0.0f;
+    float y = 0.0f;
+    float u = 0.0f;
+    float v = 0.0f;
+  };
+  static_assert(sizeof(MinimapVertex) == 16);
+
+  struct DrawCommand {
+    uint32_t first_vertex = 0u;
+    uint32_t vertex_count = 6u;
+    SDL_GPUTexture *index_texture = nullptr;
+    int32_t mode = 0; // 0 = indexed palette, 1 = solid shade
+    glm::vec4 solid_color{0.0f};
+  };
+
   [[nodiscard]] static VisibleWorldRect
   computeVisibleWorldRect(double center_x, double center_y, int view_width,
                           int view_height, double tpp) noexcept;
-  bool ensureGpuResources();
-  bool renderIntoTarget(RenderTarget &target, int view_width, int view_height,
-                        const RenderViewParams &params);
-  void renderFrame(bool allow_dirty_refresh);
-  void renderFloorChunked(const Domain::ChunkedMap &map,
-                          const Services::ClientDataService *client_data,
-                          uint64_t map_key, int16_t floor,
-                          const VisibleWorldRect &vis, double tpp,
-                          bool use_overview, bool allow_dirty_refresh);
-  void renderFloorFallback(IMinimapDataSource &source, int view_width,
-                           int view_height, int16_t floor,
-                           const VisibleWorldRect &vis, double tpp);
-  void drawQuad(float x0, float y0, float x1, float y1, float u0, float v0,
-                float u1, float v1);
-  void drawShadeOverlay(int view_width, int view_height);
 
+  [[nodiscard]] bool ensurePaletteTexture(SDL_GPUCopyPass *copy_pass,
+                                          GpuStagingRing &staging);
+  [[nodiscard]] bool ensureVertexBuffer(uint32_t required_bytes);
+
+  [[nodiscard]] bool renderIntoTarget(SDL_GPUCommandBuffer *cmd,
+                                      GpuStagingRing &staging,
+                                      GpuRenderTarget &target, int view_width,
+                                      int view_height,
+                                      const RenderViewParams &params);
+  [[nodiscard]] bool renderIntoTargetStandalone(GpuRenderTarget &target,
+                                                int view_width,
+                                                int view_height,
+                                                const RenderViewParams &params);
+  [[nodiscard]] RenderViewParams
+  makeDefaultParams(bool allow_dirty_refresh) const noexcept;
+  [[nodiscard]] bool evaluateUpdateSchedule(int view_width, int view_height,
+                                            bool &out_dirty_tick);
+
+  void appendQuad(float x0, float y0, float x1, float y1, float u0, float v0,
+                  float u1, float v1, SDL_GPUTexture *index_texture,
+                  int32_t mode, const glm::vec4 &solid_color);
+  void prepareFloorChunked(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+                           const Domain::ChunkedMap &map,
+                           const Services::ClientDataService *client_data,
+                           uint64_t map_key, int16_t floor,
+                           const VisibleWorldRect &vis, double tpp,
+                           bool use_overview, bool allow_dirty_refresh);
+  void prepareFloorFallback(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+                            IMinimapDataSource &source, int view_width,
+                            int view_height, int16_t floor,
+                            const VisibleWorldRect &vis, double tpp);
+
+  GpuDevice *device_ = nullptr;
+  GpuPipelineCache *pipelines_ = nullptr;
+  GpuStagingRing *staging_ = nullptr;
   IMinimapDataSource *data_source_ = nullptr;
 
   double center_x_ = 0.0;
@@ -156,26 +221,22 @@ private:
 
   int view_width_ = 0;
   int view_height_ = 0;
+  float fb_scale_x_ = 1.0f;
+  float fb_scale_y_ = 1.0f;
   bool view_dirty_ = true;
   std::chrono::steady_clock::time_point last_dirty_sync_{};
 
-  RenderTarget render_target_;
-  std::filesystem::path shader_directory_;
-  std::unique_ptr<Shader> shader_;
-  DeferredTextureHandle palette_tex_;
-  DeferredTextureHandle fallback_tex_;
-  DeferredVAOHandle quad_vao_;
-  DeferredVBOHandle quad_vbo_;
-
-  GLint loc_proj_ = -1;
-  GLint loc_index_tex_ = -1;
-  GLint loc_palette_tex_ = -1;
-  GLint loc_mode_ = -1;
-  GLint loc_solid_color_ = -1;
+  GpuRenderTarget render_target_;
+  GpuTexture palette_tex_;
+  std::array<GpuTexture, 16> fallback_textures_;
+  GpuBuffer vertex_buffer_;
+  uint32_t vertex_buffer_capacity_ = 0u;
 
   MinimapPageCache page_cache_;
   MinimapOverviewCache overview_cache_;
   std::vector<uint8_t> fallback_buf_;
+  std::vector<MinimapVertex> vertices_scratch_;
+  std::vector<DrawCommand> draws_scratch_;
 };
 
 } // namespace Rendering

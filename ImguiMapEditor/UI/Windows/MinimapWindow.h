@@ -1,10 +1,10 @@
 #pragma once
 
+#include "Core/IFileDialogService.h"
 #include "Domain/MinimapViewState.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <imgui.h>
 #include <memory>
@@ -13,12 +13,19 @@
 namespace MapEditor {
 
 namespace Core {
-class INotificationSink;
+class IFileDialogService;
 } // namespace Core
 
 namespace Domain {
 class ChunkedMap;
 }
+
+namespace Rendering {
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
+} // namespace Rendering
 
 namespace Services {
 class ClientDataService;
@@ -47,13 +54,14 @@ public:
 
   void setMap(Domain::ChunkedMap *map, Services::ClientDataService *client_data);
   void forgetMap(const Domain::ChunkedMap *map);
+  void setGpuContext(Rendering::GpuDevice *device,
+                     Rendering::GpuPipelineCache *pipelines,
+                     Rendering::GpuStagingRing *staging,
+                     Rendering::GpuFrameContext *frame_ctx);
   void releaseGpuResources();
 
   void setViewSettings(Services::ViewSettings *settings) {
     view_settings_ = settings;
-  }
-  void setShaderDirectory(std::filesystem::path shader_directory) {
-    renderer_.setShaderDirectory(std::move(shader_directory));
   }
   void setViewportSyncCallback(ViewportSyncCallback callback) {
     viewport_sync_callback_ = std::move(callback);
@@ -61,8 +69,8 @@ public:
   void setExportMinimapCallback(std::function<void()> callback) {
     on_export_minimap_ = std::move(callback);
   }
-  void setNotificationSink(Core::INotificationSink *sink) {
-    notification_sink_ = sink;
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
   }
 
   void syncWithCamera(float vis_center_x, float vis_center_y, int16_t cam_floor,
@@ -87,10 +95,15 @@ private:
 
   Rendering::MinimapRenderer renderer_;
   std::unique_ptr<Rendering::ChunkedMapMinimapSource> data_source_;
+  Rendering::GpuDevice *gpu_device_ = nullptr;
+  Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
+  Rendering::GpuStagingRing *staging_ring_ = nullptr;
+  Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Domain::ChunkedMap *current_map_ = nullptr;
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
-  Core::INotificationSink *notification_sink_ = nullptr;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 
   ViewportSyncCallback viewport_sync_callback_;
   std::function<void()> on_export_minimap_;

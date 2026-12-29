@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <unordered_set>
 
 namespace MapEditor::Brushes {
@@ -384,12 +385,13 @@ DoodadBrush::buildErasePlan(const Domain::Position &center,
     return plan;
   }
 
-  std::vector<std::pair<int, int>> offsets;
+  static constexpr std::pair<int, int> kCenterOffset{0, 0};
+  std::span<const std::pair<int, int>> offsets{&kCenterOffset, 1u};
   if (!oneSize_ && brushSettings) {
-    offsets = brushSettings->getBrushOffsets();
-  }
-  if (offsets.empty()) {
-    offsets.emplace_back(0, 0);
+    const auto cached = brushSettings->getCachedOffsets();
+    if (!cached.empty()) {
+      offsets = cached;
+    }
   }
 
   std::vector<Domain::Position> positions;

@@ -328,13 +328,13 @@ ApplyNotice ReplacePlanCoordinator::formatApplyNotice(
     const ReplaceApplyResult &result) {
   if (result.status == ReplaceApplyStatus::StalePlan) {
     return {
-        Core::NotificationLevel::Warning,
+        ApplyNoticeLevel::Warning,
         "Map changed while confirmation was open. Please run Execute again.",
     };
   }
   if (result.status == ReplaceApplyStatus::InvalidContext) {
     return {
-        Core::NotificationLevel::Error,
+        ApplyNoticeLevel::Error,
         result.error.empty() ? "Failed to apply replacement plan."
                              : result.error,
     };
@@ -342,12 +342,12 @@ ApplyNotice ReplacePlanCoordinator::formatApplyNotice(
   if (result.status == ReplaceApplyStatus::EmptyPlan ||
       result.replaced_count + result.added_count + result.removed_count == 0u) {
     return {
-        Core::NotificationLevel::Info,
+        ApplyNoticeLevel::Info,
         "0 items changed (probability rolls missed).",
     };
   }
   return {
-      Core::NotificationLevel::Success,
+      ApplyNoticeLevel::Success,
       formatApplySuccessToast(result),
   };
 }

@@ -4,12 +4,18 @@
 #include "Domain/ItemType.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
+
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
-#include <glad/glad.h>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -18,8 +24,11 @@
 namespace TeleportPreviewGlCases {
 
 template <typename SyntheticSourceT, typename RequireFn, typename SampleFn>
-void runTeleportGamePreviewGlTests(RequireFn &&require,
-                                   SampleFn &&sampleTopDown) {
+void runTeleportGamePreviewGlTests(
+    TestSupport::GpuTestContext &ctx,
+    MapEditor::Rendering::GpuPipelineCache &pipelines,
+    MapEditor::Rendering::GpuStagingRing &staging, RequireFn &&require,
+    SampleFn &&sampleTopDown) {
   using namespace MapEditor;
 
   auto src = std::make_shared<SyntheticSourceT>();
@@ -28,9 +37,10 @@ void runTeleportGamePreviewGlTests(RequireFn &&require,
   src->add(12, 35, 220, 45);   // bright green streamed sprite (not preloaded initially)
 
   Services::SpriteManager sm(src, true);
-  require(sm.initializeAsync(1), "TeleportPreviewGL: initializeAsync failed");
-  require(sm.preloadSprite(10) != nullptr, "TeleportPreviewGL: preload(10) failed");
-  require(sm.preloadSprite(11) != nullptr, "TeleportPreviewGL: preload(11) failed");
+  sm.setGpuDevice(&ctx.device());
+  require(sm.initializeAsync(1), "TeleportPreviewGPU: initializeAsync failed");
+  require(sm.preloadSprite(10) != nullptr, "TeleportPreviewGPU: preload(10) failed");
+  require(sm.preloadSprite(11) != nullptr, "TeleportPreviewGPU: preload(11) failed");
   sm.syncLUTWithAtlas();
 
   Domain::ItemType gray_g{}, red_g{}, green_g{};
@@ -61,8 +71,10 @@ void runTeleportGamePreviewGlTests(RequireFn &&require,
   map.getTile(100, 100, 7)->emplaceGround(101, &red_g, 1, true);
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "TeleportPreviewGL: SpriteBatch init failed");
-  Rendering::TeleportPreviewRenderer tp_renderer(batch, sm, nullptr);
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "TeleportPreviewGPU: SpriteBatch init failed");
+  Rendering::TeleportPreviewRenderer tp_renderer(ctx.device(), pipelines,
+                                                 staging, batch, sm, nullptr);
 
   Services::ViewSettings vs{};
   vs.animate_items = false;
@@ -70,73 +82,89 @@ void runTeleportGamePreviewGlTests(RequireFn &&require,
   vs.map_lighting_enabled = false;
   const Rendering::AnimationTicks ticks{};
 
-  // 1. Exact 480x352 15x11 render + exact center col=7, row=5 alignment
-  const auto tex1 = tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs,
-                                                  ticks, 480, 352);
-  require(tex1.isValid() && tex1.width_px == 480 && tex1.height_px == 352 &&
-              tex1.uv0_x == 0.0f && tex1.uv0_y == 1.0f &&
-              tex1.uv1_x == 1.0f && tex1.uv1_y == 0.0f &&
-              !tp_renderer.hadMissingSpritesOnLastGameRender() &&
-              tp_renderer.getGameRenderCount() == 1u,
-          "TeleportPreviewGL: 480x352 Game preview render failed");
+  auto runTpGame = [&]() {
+    staging.reset();
+    require(staging.mapBatch(true), "TeleportPreviewGPU: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    const auto tex = tp_renderer.renderGamePreview(
+        frame, 1u, map, {100, 100, 7}, vs, ticks, 480, 352);
+    frame.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    return tex;
+  };
 
-  std::vector<uint8_t> rgba(480u * 352u * 4u);
-  glBindTexture(GL_TEXTURE_2D, tex1.texture_id);
-  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-  glBindTexture(GL_TEXTURE_2D, 0);
+  auto downloadTex = [&](const Core::TeleportPreviewTexture &tex,
+                         std::vector<uint8_t> &rgba) {
+    auto *raw_tex = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(tex.texture.raw));
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), raw_tex, static_cast<uint32_t>(tex.width_px),
+                static_cast<uint32_t>(tex.height_px), rgba),
+            "TeleportPreviewGPU: GpuReadback failed");
+  };
+
+  // 1. Exact 480x352 15x11 render + exact center col=7, row=5 alignment
+  const auto tex1 = runTpGame();
+  require(tex1.isValid() && tex1.width_px == 480 && tex1.height_px == 352 &&
+              tex1.uv0_x == 0.0f && tex1.uv0_y == 0.0f &&
+              tex1.uv1_x == 1.0f && tex1.uv1_y == 1.0f &&
+              !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: 480x352 Game preview render failed");
+
+  std::vector<uint8_t> rgba;
+  downloadTex(tex1, rgba);
 
   const auto center_px = sampleTopDown(rgba, 480, 352, 7 * 32 + 16, 5 * 32 + 16);
   const auto east_px = sampleTopDown(rgba, 480, 352, 8 * 32 + 16, 5 * 32 + 16);
   require(center_px[0] > 210 && center_px[1] < 60 && center_px[2] < 60,
-          "TeleportPreviewGL: center tile (col 7, row 5) must match red destination tile");
+          "TeleportPreviewGPU: center tile (col 7, row 5) must match red destination tile");
   require(east_px[0] > 180 && east_px[1] > 180 && east_px[2] > 180,
-          "TeleportPreviewGL: adjacent tile (col 8, row 5) must match gray ground");
+          "TeleportPreviewGPU: adjacent tile (col 8, row 5) must match gray ground");
 
-  // 2. Cache hit when key unchanged; cache miss after invalidateForSession
-  const auto tex2 = tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs,
-                                                  ticks, 480, 352);
-  require(tex2.texture_id == tex1.texture_id &&
-              tp_renderer.getGameRenderCount() == 1u,
-          "TeleportPreviewGL: identical frame must hit cache with 0 extra GPU renders");
+  // 2. Cache hit when key unchanged; clean re-render after invalidateForSession
+  const auto tex2 = runTpGame();
+  require(tex2.texture == tex1.texture &&
+              !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: identical frame must hit cache and return same texture");
 
   tp_renderer.invalidateForSession(1u);
-  (void)tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs, ticks, 480, 352);
-  require(tp_renderer.getGameRenderCount() == 2u,
-          "TeleportPreviewGL: invalidateForSession must force re-render");
+  const auto tex_inv = runTpGame();
+  require(tex_inv.isValid() && !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: invalidateForSession re-render failed");
 
   // 3. Async missing sprite MUST NOT freeze cache until sprite arrives
   map.getTile(100, 100, 7)->emplaceGround(102, &green_g, 1, true);
   map.markChanged();
-  (void)tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs, ticks, 480, 352);
-  require(tp_renderer.hadMissingSpritesOnLastGameRender() &&
-              tp_renderer.getGameRenderCount() == 3u,
-          "TeleportPreviewGL: unloaded sprite must set hadMissingSpritesOnLastGameRender");
+  (void)runTpGame();
+  require(tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: unloaded sprite must set hadMissingSpritesOnLastGameRender");
 
-  (void)tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs, ticks, 480, 352);
-  require(tp_renderer.getGameRenderCount() == 4u,
-          "TeleportPreviewGL: cache must NOT freeze while sprites are missing");
+  (void)runTpGame();
+  require(tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: cache must NOT freeze while sprites are missing");
 
-  require(sm.preloadSprite(12) != nullptr, "TeleportPreviewGL: preload(12) failed");
+  require(sm.preloadSprite(12) != nullptr, "TeleportPreviewGPU: preload(12) failed");
   sm.syncLUTWithAtlas();
-  const auto tex_green =
-      tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs, ticks, 480, 352);
-  require(!tp_renderer.hadMissingSpritesOnLastGameRender() &&
-              tp_renderer.getGameRenderCount() == 5u,
-          "TeleportPreviewGL: once sprite arrives, missing flag clears");
-  glBindTexture(GL_TEXTURE_2D, tex_green.texture_id);
-  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-  glBindTexture(GL_TEXTURE_2D, 0);
+  const auto tex_green = runTpGame();
+  require(!tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: once sprite arrives, missing flag clears");
+  downloadTex(tex_green, rgba);
   const auto green_px = sampleTopDown(rgba, 480, 352, 7 * 32 + 16, 5 * 32 + 16);
   require(green_px[1] > 190 && green_px[0] < 60,
-          "TeleportPreviewGL: streamed green sprite must render cleanly on center tile");
+          "TeleportPreviewGPU: streamed green sprite must render cleanly on center tile");
 
-  (void)tp_renderer.renderGamePreview(1u, map, {100, 100, 7}, vs, ticks, 480, 352);
-  require(tp_renderer.getGameRenderCount() == 5u,
-          "TeleportPreviewGL: cache must freeze once all sprites are loaded");
+  const auto tex_frozen = runTpGame();
+  require(tex_frozen.texture == tex_green.texture &&
+              !tp_renderer.hadMissingSpritesOnLastGameRender(),
+          "TeleportPreviewGPU: cache must reuse target once all sprites are loaded");
 
   tp_renderer.releaseGpuResources();
-  require(glGetError() == GL_NO_ERROR, "TeleportPreviewGL: GL error");
-  std::cout << "[PASS] TeleportPreviewRenderer 15x11 Game FBO, center alignment, caching & async retry\n";
+  batch.shutdown();
+  sm.shutdownGpu();
+  std::cout << "[PASS] TeleportPreviewRenderer 15x11 Game target, center alignment, caching & async retry\n";
 }
 
 } // namespace TeleportPreviewGlCases

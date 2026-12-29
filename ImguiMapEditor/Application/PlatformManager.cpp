@@ -1,6 +1,6 @@
 #include "Application/PlatformManager.h"
-#include <nfd.hpp>
-#include <spdlog/spdlog.h>
+#include "Rendering/Core/GpuDevice.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor {
 
@@ -8,41 +8,58 @@ PlatformManager::PlatformManager() = default;
 
 PlatformManager::~PlatformManager() { shutdown(); }
 
-bool PlatformManager::initialize(Services::ConfigService &config) {
-  if (!window_controller_.initialize(config))
-    return false;
+void PlatformManager::initializePaths() {
+  if (paths_registered_) {
+    return;
+  }
+  Services::StoragePaths::setPlatformPaths(&platform_paths_);
+  paths_registered_ = true;
+}
 
-  // Pass ImGui ini path to store layout in same folder as config.toml
-  if (!imgui_backend_.initialize(window_controller_.getWindow(),
-                                 config.getImGuiIniPath().c_str()))
-    return false;
+bool PlatformManager::initializeWindow(Services::ConfigService &config) {
+  initializePaths();
+  if (window_initialized_) {
+    return true;
+  }
 
-  if (NFD::Init() != NFD_OKAY) {
-    spdlog::error("Failed to initialize Native File Dialog.");
+  if (!window_controller_.initialize(config)) {
     return false;
   }
-  nfd_initialized_ = true;
 
+  file_dialog_service_.setWindow(&window_controller_.getWindow());
+  window_initialized_ = true;
   return true;
 }
 
+bool PlatformManager::initializeImGui(Rendering::GpuDevice &gpu_device,
+                                      Services::ConfigService &config) {
+  if (!window_initialized_) {
+    return false;
+  }
+  return imgui_backend_.initialize(window_controller_.getWindow(), gpu_device,
+                                   config.getImGuiIniPath().c_str());
+}
+
+void PlatformManager::shutdownImGui() { imgui_backend_.shutdown(); }
+
+void PlatformManager::shutdownWindow() {
+  if (window_initialized_) {
+    file_dialog_service_.setWindow(nullptr);
+    window_controller_.shutdown();
+    window_initialized_ = false;
+  }
+  if (paths_registered_) {
+    Services::StoragePaths::setPlatformPaths(nullptr);
+    paths_registered_ = false;
+  }
+}
+
 void PlatformManager::shutdown() {
-  if (shutdown_) {
-    return;
-  }
-  shutdown_ = true;
-
-  if (nfd_initialized_) {
-    NFD::Quit();
-    nfd_initialized_ = false;
-  }
-  imgui_backend_.shutdown();
-  window_controller_.shutdown();
+  shutdownImGui();
+  shutdownWindow();
 }
 
-bool PlatformManager::update() {
-  return window_controller_.update();
-}
+bool PlatformManager::update() { return window_controller_.update(); }
 
 bool PlatformManager::shouldClose() const {
   return window_controller_.shouldClose();

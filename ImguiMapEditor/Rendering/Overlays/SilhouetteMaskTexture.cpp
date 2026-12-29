@@ -1,72 +1,83 @@
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
 
-#include <algorithm>
-#include <glad/glad.h>
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuStagingRing.h"
+#include <cstring>
 
 namespace MapEditor::Rendering {
 
-bool SilhouetteMaskTexture::uploadMask(int width, int height,
-                                       const uint8_t *packed_r8,
-                                       uint64_t revision) {
-  if (width <= 0 || height <= 0 || !packed_r8) {
+bool SilhouetteMaskTexture::ensureTextureStorage(SDL_GPUDevice *device,
+                                                 int width, int height) {
+  if (device == nullptr || width <= 0 || height <= 0) {
     return false;
   }
-  if (glGenTextures == nullptr || glBindTexture == nullptr ||
-      glTexImage2D == nullptr || glTexSubImage2D == nullptr ||
-      glTexParameteri == nullptr || glPixelStorei == nullptr ||
-      glGetIntegerv == nullptr || glActiveTexture == nullptr) {
+  const uint32_t uw = static_cast<uint32_t>(width);
+  const uint32_t uh = static_cast<uint32_t>(height);
+  if (tex_.isValid() && tex_.width() == uw && tex_.height() == uh) {
+    return true;
+  }
+  return tex_.create2D(device, uw, uh, SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+                       SDL_GPU_TEXTUREUSAGE_SAMPLER);
+}
+
+bool SilhouetteMaskTexture::uploadMask(GpuFrameContext &frame_ctx, int width,
+                                       int height, const uint8_t *packed_r8,
+                                       uint64_t revision) {
+  if (width <= 0 || height <= 0 || packed_r8 == nullptr ||
+      frame_ctx.device() == nullptr || frame_ctx.commandBuffer() == nullptr ||
+      frame_ctx.stagingRing() == nullptr) {
     return false;
   }
   if (revision != 0u && revision == revision_ && width == width_ &&
       height == height_ && tex_.isValid()) {
     return true;
   }
-
-  const bool created_tex = !tex_.isValid();
-  if (created_tex) {
-    tex_.create();
-    if (!tex_.isValid()) {
-      return false;
-    }
+  if (!ensureTextureStorage(frame_ctx.device(), width, height)) {
+    return false;
   }
 
-  GLint prev_unpack_align = 4;
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_unpack_align);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, tex_.get());
-  if (created_tex) {
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  const uint64_t byte_size_64 =
+      static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+  if (byte_size_64 == 0u || byte_size_64 > UINT32_MAX) {
+    return false;
   }
-
-  if (width > alloc_width_ || height > alloc_height_) {
-    alloc_width_ = (std::max(width, alloc_width_) + 255) & ~255;
-    alloc_height_ = (std::max(height, alloc_height_) + 255) & ~255;
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, alloc_width_, alloc_height_, 0,
-                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
+  const uint32_t byte_size = static_cast<uint32_t>(byte_size_64);
+  const GpuStagingRing::Allocation alloc =
+      frame_ctx.stagingRing()->allocate(byte_size, 512u);
+  if (!alloc.isValid()) {
+    return false;
   }
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RED,
-                  GL_UNSIGNED_BYTE, packed_r8);
+  std::memcpy(alloc.cpu_ptr, packed_r8, byte_size);
+
+  SDL_GPUTexture *dst_tex = tex_.handle();
+  const uint32_t uw = static_cast<uint32_t>(width);
+  const uint32_t uh = static_cast<uint32_t>(height);
+  frame_ctx.enqueueOverlayUpload(
+      [dst_tex, alloc, uw, uh](SDL_GPUCopyPass *copy_pass, GpuStagingRing &) {
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer = alloc.transfer_buffer;
+        src.offset = alloc.offset;
+        src.pixels_per_row = uw;
+        src.rows_per_layer = uh;
+
+        SDL_GPUTextureRegion dst{};
+        dst.texture = dst_tex;
+        dst.w = uw;
+        dst.h = uh;
+        dst.d = 1u;
+        SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
+      });
 
   width_ = width;
   height_ = height;
   revision_ = revision;
-
-  glBindTexture(GL_TEXTURE_2D, 0);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, prev_unpack_align);
   return true;
 }
 
-void SilhouetteMaskTexture::reset() noexcept {
+void SilhouetteMaskTexture::shutdown() noexcept {
   tex_.reset();
   width_ = 0;
   height_ = 0;
-  alloc_width_ = 0;
-  alloc_height_ = 0;
   revision_ = 0;
 }
 

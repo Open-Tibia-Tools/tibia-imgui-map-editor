@@ -1,4 +1,5 @@
 #include "AutoborderResolvers.h"
+#include "AutoborderEngine.h"
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
@@ -14,10 +15,13 @@
 #include "Core/BrushId.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
 #include "Services/BrushSettingsService.h"
 #include "Utils/PositionUtils.h"
+#include <algorithm>
+#include <random>
 #include <span>
 
 namespace MapEditor::Services::Autoborder {
@@ -114,7 +118,7 @@ public:
   void applyAndResolve(
       Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
       const PlacementIntent &intent,
-      const std::vector<Domain::Position> & /*affected*/,
+      const std::vector<Domain::Position> & /*affected*/, uint32_t baseSeed,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *decoBrush =
         Brushes::asBrush<Brushes::WallDecorationBrush>(intent.brush);
@@ -128,7 +132,10 @@ public:
         continue;
       }
       if (intent.mode == PlacementMode::Draw) {
-        if (decoBrush->applyToTile(*tile, intent.context) && appliedOut) {
+        std::mt19937 tileRng(AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+        Brushes::DrawContext tileCtx = intent.context;
+        tileCtx.rng = &tileRng;
+        if (decoBrush->applyToTile(*tile, tileCtx) && appliedOut) {
           appliedOut->push_back(pos);
         }
       } else {
@@ -154,7 +161,7 @@ public:
   void applyAndResolve(
       Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
       const PlacementIntent &intent,
-      const std::vector<Domain::Position> & /*affected*/,
+      const std::vector<Domain::Position> & /*affected*/, uint32_t baseSeed,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *optBrush =
         Brushes::asBrush<Brushes::OptionalBorderBrush>(intent.brush);
@@ -226,8 +233,11 @@ public:
         gb = findNeighborGroundBrush(scratchMap, *registry, pos, false);
       }
       if (gb) {
+        std::mt19937 tileRng(AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+        Brushes::DrawContext tileCtx = intent.context;
+        tileCtx.rng = &tileRng;
         rebuildGroundPreservingMetadata(scratchMap, sourceMap, pos, *gb,
-                                        intent.context);
+                                        tileCtx);
       } else if (auto *mutTile = scratchMap.getTile(pos)) {
         if (removeOptionalBorderItems(*mutTile, registry) ||
             mutTile->hasOptionalBorder()) {
@@ -278,7 +288,7 @@ public:
   void applyAndResolve(
       Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
       const PlacementIntent &intent,
-      const std::vector<Domain::Position> &affected,
+      const std::vector<Domain::Position> &affected, uint32_t baseSeed,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     (void)appliedOut;
     const auto *eraserBrush =
@@ -323,8 +333,10 @@ public:
       }
     }
     for (const auto *bb : borders) {
-      bb->rebuildTilesSimultaneous(scratchMap, affected, intent.context.rng,
-                                   &intent.context);
+      bb->rebuildTilesSimultaneous(scratchMap, affected, nullptr,
+                                   &intent.context, {},
+                                   &AutoborderEngine::makeWorldTileSeed,
+                                   baseSeed);
     }
 
     std::vector<const Brushes::WallBrush *> walls;
@@ -348,14 +360,18 @@ public:
         }
       }
 
+      std::mt19937 tileRng(AutoborderEngine::makeWorldTileSeed(baseSeed, pos));
+      Brushes::DrawContext tileCtx = intent.context;
+      tileCtx.rng = &tileRng;
+
       for (const auto *wb : walls) {
-        wb->rebuildTile(scratchMap, pos, intent.context.rng);
+        wb->rebuildTile(scratchMap, pos, &tileRng);
       }
       for (const auto *tb : tables) {
-        tb->rebuildTile(scratchMap, pos, intent.context.rng, &intent.context);
+        tb->rebuildTile(scratchMap, pos, &tileRng, &tileCtx);
       }
       for (const auto *cb : carpets) {
-        cb->rebuildTile(scratchMap, pos, intent.context.rng, &intent.context);
+        cb->rebuildTile(scratchMap, pos, &tileRng, &tileCtx);
       }
 
       const auto *afterStructures = scratchMap.getTile(pos);
@@ -367,7 +383,7 @@ public:
               : findNeighborGroundBrush(scratchMap, *registry, pos, false);
       if (gb) {
         rebuildGroundPreservingMetadata(scratchMap, sourceMap, pos, *gb,
-                                        intent.context);
+                                        tileCtx);
       } else if (auto *mutTile = scratchMap.getTile(pos);
                  mutTile &&
                  Brushes::GroundBrush::isStandaloneGroundBorder(
@@ -397,18 +413,33 @@ std::vector<Domain::Position> AutoborderResolver::expandReadPositions(
   return expandByOne(affected);
 }
 
+void extractSortedPositions(const Domain::ChunkTileMask &mask,
+                            std::vector<Domain::Position> &out) {
+  out.clear();
+  if (mask.empty()) {
+    return;
+  }
+  out.reserve(mask.tileCount());
+  mask.forEachPosition([&out](const Domain::Position &pos) {
+    out.push_back(pos);
+  });
+  std::sort(out.begin(), out.end());
+}
+
 std::vector<Domain::Position>
 expandByOne(std::span<const Domain::Position> centers) {
-  std::vector<Domain::Position> positions;
-  positions.reserve(centers.size() * 9);
-  for (const auto &center : centers) {
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dx = -1; dx <= 1; ++dx) {
-        positions.emplace_back(center.x + dx, center.y + dy, center.z);
-      }
-    }
+  if (centers.empty()) {
+    return {};
   }
-  return Utils::dedupeAndSortPositions(std::move(positions));
+  Domain::ChunkTileMask inputMask;
+  for (const auto &center : centers) {
+    (void)inputMask.set(center);
+  }
+  Domain::ChunkTileMask dilated;
+  inputMask.dilate3x3(dilated);
+  std::vector<Domain::Position> positions;
+  extractSortedPositions(dilated, positions);
+  return positions;
 }
 
 Domain::Tile *getOrCloneTile(Domain::ChunkedMap &scratchMap,

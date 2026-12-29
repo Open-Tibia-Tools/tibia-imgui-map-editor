@@ -237,8 +237,6 @@ public:
   void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) noexcept {
     mode_coordinator_ = mode_coordinator;
   }
-  using NotifyCallback = std::function<void(int, const std::string &)>;
-  void setNotifyCallback(NotifyCallback cb) { notify_callback_ = std::move(cb); }
   void setAnimationTime(int64_t item_ms, int64_t creature_ms) noexcept {
     last_item_anim_ms_ = item_ms;
     last_creature_anim_ms_ = creature_ms;
@@ -270,7 +268,6 @@ private:
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Brushes::BrushSystem *brush_system_ = nullptr;
-  NotifyCallback notify_callback_;
 
   std::unique_ptr<AppLogic::ISelectionStrategy> current_strategy_;
   bool strategy_is_pixel_perfect_ = false;

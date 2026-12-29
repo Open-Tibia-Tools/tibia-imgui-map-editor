@@ -1,6 +1,3 @@
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -11,6 +8,7 @@
 #include <vector>
 
 #include "Controllers/SearchController.h"
+#include "Core/KeyCodes.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/Search/FindItemFilter.h"
 #include "Domain/Search/MissingGroundRules.h"
@@ -691,12 +689,14 @@ void testSearchControllerLifecycleAndHotkeys() {
               !controller.getActiveSession().has_value() && !state_a.progress.active,
           "onClientDataUnloaded must cancel all scans and invalidate catalog");
 
-  // HotkeyRegistry defaults & legacy migration
+  // HotkeyRegistry search defaults
   const HotkeyRegistry defs = HotkeyRegistry::createDefaults();
   const auto *fb = defs.findByAction(MapEditor::Domain::Actions::FIND_ITEM);
   const auto *jb = defs.findByAction(MapEditor::Domain::Actions::JUMP_TO_ITEM);
   const auto *rb = defs.findByAction(MapEditor::Domain::Actions::REPLACE_ITEMS);
-  const auto *csf = defs.findByKey(GLFW_KEY_F, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+  const auto *csf = defs.findByKey(
+      MapEditor::Core::KeyCode::F,
+      MapEditor::Core::KeyMod::Control | MapEditor::Core::KeyMod::Shift);
   require(fb != nullptr && HotkeyRegistry::formatShortcut(*fb) == "Ctrl+F" &&
               jb != nullptr && HotkeyRegistry::formatShortcut(*jb) == "Ctrl+J" &&
               rb != nullptr && HotkeyRegistry::formatShortcut(*rb) == "Ctrl+Shift+F" &&
@@ -704,26 +704,6 @@ void testSearchControllerLifecycleAndHotkeys() {
               defs.findByAction("QUICK_SEARCH") == nullptr &&
               csf != nullptr && csf->action_id == MapEditor::Domain::Actions::REPLACE_ITEMS,
           "HotkeyRegistry search defaults mismatch");
-
-  HotkeyBindingMap legacy;
-  legacy["QUICK_SEARCH"] = HotkeyBinding{"QUICK_SEARCH", GLFW_KEY_K, GLFW_MOD_CONTROL, ""};
-  legacy["ADVANCED_SEARCH"] = HotkeyBinding{
-      "ADVANCED_SEARCH", GLFW_KEY_F, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "search"};
-  HotkeyRegistry::migrateLegacyBindings(legacy);
-  require(!legacy.contains("QUICK_SEARCH") && !legacy.contains("ADVANCED_SEARCH") &&
-              legacy.contains(MapEditor::Domain::Actions::FIND_ITEM) &&
-              legacy[MapEditor::Domain::Actions::FIND_ITEM].key == GLFW_KEY_K &&
-              legacy[MapEditor::Domain::Actions::FIND_ITEM].category == "search",
-          "Legacy migration must move QUICK_SEARCH->FIND_ITEM and drop ADVANCED_SEARCH");
-
-  HotkeyBindingMap both;
-  both["QUICK_SEARCH"] = HotkeyBinding{"QUICK_SEARCH", GLFW_KEY_K, GLFW_MOD_CONTROL, "search"};
-  both[MapEditor::Domain::Actions::FIND_ITEM] =
-      HotkeyBinding{MapEditor::Domain::Actions::FIND_ITEM, GLFW_KEY_F, GLFW_MOD_CONTROL, "search"};
-  HotkeyRegistry::migrateLegacyBindings(both);
-  require(!both.contains("QUICK_SEARCH") &&
-              both[MapEditor::Domain::Actions::FIND_ITEM].key == GLFW_KEY_F,
-          "Existing FIND_ITEM must not be overwritten by legacy QUICK_SEARCH");
 }
 
 } // namespace

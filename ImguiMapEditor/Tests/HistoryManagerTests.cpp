@@ -1,8 +1,11 @@
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/History/TileSnapshot.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Selection/ISelectionSnapshotProvider.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Domain/Tile.h"
 #include <iostream>
 #include <memory>
@@ -221,6 +224,162 @@ void testMetadataDeltasAndHouseTileSync() {
           "redo create house must restore house, tile, and House::tiles");
 }
 
+void testMultiBlockLz4AndBatchChunkRecording() {
+  ChunkedMap map;
+  map.createNew(256, 256, 1098);
+
+  ItemDefinitionStore store;
+  ItemType grass;
+  grass.server_id = 100;
+  grass.name = "grass";
+  ItemType dirt;
+  dirt.server_id = 200;
+  dirt.name = "dirt";
+  ItemType stone;
+  stone.server_id = 300;
+  stone.name = "stone";
+  store.setItems({grass, dirt, stone});
+
+  // 64x64 = 4,096 tiles (~500 KiB uncompressed -> spans >=2 256 KiB LZ4 blocks).
+  MapEditor::Domain::ChunkTileMask mask;
+  for (int32_t y = 16; y < 80; ++y) {
+    mask.stampRowSpan(y, 16, 79, 7);
+    for (int32_t x = 16; x < 80; ++x) {
+      auto *t = map.getOrCreateTile(Position{x, y, 7});
+      t->setGround(std::make_unique<Item>(100));
+      t->addItemDirect(std::make_unique<Item>(300, static_cast<uint16_t>((x + y) % 5 + 1)));
+    }
+  }
+
+  HistoryManager history;
+  history.beginOperation("Large multi-block stroke", ActionType::Draw);
+  history.recordTilesBefore(map, mask);
+
+  // Modify all 4,096 tiles.
+  mask.forEachPosition([&](const Position &p) {
+    auto *t = map.getTile(p);
+    t->setGround(std::make_unique<Item>(200));
+    t->clearItems();
+  });
+  history.endOperation(&map);
+
+  require(history.canUndo() && history.memoryUsage() > 0u,
+          "multi-block history entry must commit with non-zero memory");
+
+  std::vector<Position> affected;
+  require(!history.undo(&map, &store, nullptr, &affected).empty(),
+          "multi-block undo failed");
+  require(affected.size() == 4096u, "multi-block undo affected count mismatch");
+  for (int32_t y = 16; y < 80; ++y) {
+    for (int32_t x = 16; x < 80; ++x) {
+      const auto *t = map.getTile(Position{x, y, 7});
+      require(t && t->getGround() && t->getGround()->getServerId() == 100u &&
+                  t->getGround()->getType() != nullptr &&
+                  t->getItemCount() == 1u &&
+                  t->getItem(0)->getServerId() == 300u &&
+                  t->getItem(0)->getSubtype() == static_cast<uint16_t>((x + y) % 5 + 1),
+              "multi-block undo tile state mismatch");
+    }
+  }
+
+  require(!history.redo(&map, &store).empty(), "multi-block redo failed");
+  for (const Position sample : {Position{16, 16, 7}, Position{47, 48, 7}, Position{79, 79, 7}}) {
+    const auto *t = map.getTile(sample);
+    require(t && t->getGround() && t->getGround()->getServerId() == 200u &&
+                t->getItemCount() == 0u,
+            "multi-block redo tile state mismatch");
+  }
+}
+
+void testDirectRollbackAndZeroDomDiffSummary() {
+  ChunkedMap map;
+  map.createNew(64, 64, 1098);
+
+  const Position occupied{10, 10, 7};
+  const Position emptyPos{11, 10, 7};
+  const Position unrecorded{12, 10, 7};
+
+  auto *t = map.getOrCreateTile(occupied);
+  t->setGround(std::make_unique<Item>(100, 1));
+  auto stackItem = std::make_unique<Item>(400, 7);
+  stackItem->setText("hello");
+  stackItem->setDescription("desc");
+  t->addItemDirect(std::move(stackItem));
+  auto bag = std::make_unique<Item>(500, 1);
+  bag->addContainerItem(std::make_unique<Item>(501, 3));
+  t->addItemDirect(std::move(bag));
+  auto mon = std::make_unique<MapEditor::Domain::Creature>("Rat", 60, 2, false);
+  mon->setPosition(occupied);
+  t->setMonster(std::move(mon));
+  auto npc = std::make_unique<MapEditor::Domain::Creature>("Sam", 60, 1, true);
+  npc->setPosition(occupied);
+  t->setNpc(std::move(npc));
+
+  HistoryManager history;
+  history.beginOperation("Rollback test", ActionType::Draw);
+  history.recordTileBefore(occupied, map.getTile(occupied));
+  history.recordTileBefore(emptyPos, map.getTile(emptyPos));
+  history.recordWaypointBefore(&map, "TempWP");
+
+  // Pending byte lookups: unrecorded -> nullopt, empty -> empty span, occupied -> bytes.
+  require(!history.findPendingBeforeBytes(unrecorded).has_value(),
+          "unrecorded pos must return nullopt");
+  const auto emptyBytes = history.findPendingBeforeBytes(emptyPos);
+  require(emptyBytes.has_value() && emptyBytes->empty(),
+          "void tile must return present empty span");
+  const auto occBytes = history.findPendingBeforeBytes(occupied);
+  require(occBytes.has_value() && !occBytes->empty(),
+          "occupied tile must return serialized bytes");
+
+  // restoreFromBytes + computeVisualContentHash must match exact serialized tile state.
+  const auto decoded =
+      MapEditor::Domain::History::TileSnapshot::restoreFromBytes(*occBytes);
+  require(decoded != nullptr && decoded->getGround() != nullptr &&
+              decoded->getGround()->getServerId() == 100u &&
+              decoded->getItemCount() == 2u &&
+              decoded->getItem(0)->getServerId() == 400u &&
+              decoded->getItem(0)->getSubtype() == 7u &&
+              decoded->getItem(1)->getServerId() == 500u &&
+              decoded->getMonster() != nullptr &&
+              decoded->getMonster()->name == "Rat" &&
+              decoded->getNpc() != nullptr &&
+              decoded->getNpc()->name == "Sam",
+          "restoreFromBytes occupied tile mismatch");
+  require(MapEditor::Domain::History::TileSnapshot::restoreFromBytes(
+              *emptyBytes) == nullptr,
+          "restoreFromBytes empty span must return nullptr");
+  const auto pendingHash = history.findPendingBeforeVisualHash(occupied);
+  require(pendingHash.has_value() &&
+              *pendingHash ==
+                  MapEditor::Domain::History::TileSnapshot::
+                      computeVisualContentHash(decoded.get()),
+          "pending visual content hash must match restored tile");
+  require(history.findPendingBeforeVisualHash(emptyPos) ==
+              MapEditor::Domain::History::TileSnapshot::
+                  computeVisualContentHash(nullptr),
+          "empty pending visual content hash must match nullptr");
+
+  // Mutate map and waypoint, then verify direct rollback restores everything cleanly.
+  map.removeTile(occupied);
+  map.getOrCreateTile(emptyPos)->setGround(std::make_unique<Item>(200));
+  map.upsertWaypoint("TempWP", occupied);
+
+  std::vector<Position> restored;
+  history.rollbackOperation(&map, nullptr, &restored);
+  require(!history.isOperationActive() && !history.canUndo(),
+          "rollbackOperation must clear active op without pushing history");
+  require(restored.size() == 2u, "rollbackOperation restored count mismatch");
+  require(map.getTile(emptyPos) == nullptr, "rollback must prune newly created tile");
+  require(map.getWaypointByName("TempWP") == nullptr, "rollback must undo waypoint");
+  const auto *restoredTile = map.getTile(occupied);
+  require(restoredTile && restoredTile->getGround() &&
+              restoredTile->getGround()->getServerId() == 100u &&
+              restoredTile->getItemCount() == 2u &&
+              restoredTile->getMonster() && restoredTile->getMonster()->name == "Rat" &&
+              restoredTile->getNpc() && restoredTile->getNpc()->name == "Sam",
+          "rollback must restore full occupied tile");
+}
+
 } // namespace
 
 int main() {
@@ -228,6 +387,8 @@ int main() {
     testUndoRedoDeduplicationAndItemStore();
     testCancelNoOpNeighborsAndSelection();
     testMetadataDeltasAndHouseTileSync();
+    testMultiBlockLz4AndBatchChunkRecording();
+    testDirectRollbackAndZeroDomDiffSummary();
     std::cout << "HistoryManagerTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

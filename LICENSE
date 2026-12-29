@@ -659,3 +659,10 @@ specific requirements.
 if any, to sign a "copyright disclaimer" for the program, if necessary.
 For more information on this, and how to apply and follow the GNU AGPL, see
 <https://www.gnu.org/licenses/>.
+
+# Third-Party Notices
+
+## FreeType
+Portions of this software are copyright (C) 1996-2026 The FreeType Project
+(https://www.freetype.org). All rights reserved.
+FreeType is used under the terms of the FreeType Project License (FTL).

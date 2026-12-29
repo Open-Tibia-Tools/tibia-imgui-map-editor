@@ -1,8 +1,11 @@
 #include "Rendering/Passes/TerrainPass.h"
+
 #include "Core/Config.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Chunk.h"
 #include "Domain/ITileOverrideProvider.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
+#include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Passes/ShadeRenderer.h"
@@ -19,8 +22,7 @@
 #include <cstdlib>
 #include <optional>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 TerrainPass::TerrainPass(TileRenderer &tile_renderer,
                          ChunkVisibilityManager &visibility, SpriteBatch &batch,
@@ -44,9 +46,30 @@ void TerrainPass::setLODMode(bool enabled) {
   tile_renderer_.setLODMode(enabled);
 }
 
-void TerrainPass::render(const RenderContext &context) {
-  if (!context.view_settings)
+void TerrainPass::closeActiveSpriteSegment(bool &segment_open) {
+  if (!segment_open) {
     return;
+  }
+  const uint32_t seg_id = sprite_batch_.endSegment();
+  segment_open = false;
+  if (seg_id != UINT32_MAX) {
+    draw_ops_scratch_.push_back(DrawOp{DrawOp::Kind::SpriteSegment, seg_id});
+  }
+}
+
+void TerrainPass::prepare(SDL_GPUCopyPass *copy_pass,
+                          const RenderContext &context) {
+  slab_runs_scratch_.clear();
+  tile_batches_scratch_.clear();
+  draw_ops_scratch_.clear();
+  last_chunk_count_ = 0u;
+  if (chunk_strategy_) {
+    chunk_strategy_->getIndirectRenderer().clear();
+  }
+
+  if (!context.view_settings) {
+    return;
+  }
 
   // Advance chunk arena frame ring for safe deferred block recycling
   context.state.chunk_cache.advanceFrame();
@@ -60,7 +83,7 @@ void TerrainPass::render(const RenderContext &context) {
   was_show_all_floors_ = show_all_floors;
 
   const AtlasRegion *white_pixel =
-      sprite_manager_.getAtlasManager().getWhitePixel();
+      sprite_manager_.getAtlasManager().getWhitePixel(copy_pass);
 
   // In Classic mode, keep cached TileRenderer selection bounds synchronized.
   // In Modern mode, suppress selection darkening across both cached and dynamic
@@ -73,7 +96,7 @@ void TerrainPass::render(const RenderContext &context) {
     tile_renderer_.refreshSelectionBounds();
   }
 
-  sprite_batch_.begin(context.mvp_matrix);
+  bool segment_open = false;
 
   // RME-style multi-floor rendering: back to front (strict Painter's Algorithm)
   for (int map_z = floor_range.start_z; map_z >= floor_range.super_end_z;
@@ -81,26 +104,44 @@ void TerrainPass::render(const RenderContext &context) {
     const bool show_shade = context.view_settings->show_shade;
     if (white_pixel && shade_renderer_ &&
         FloorIterator::shouldDrawShade(map_z, floor_range, show_shade)) {
+      if (!segment_open) {
+        sprite_batch_.beginSegment(context.mvp_matrix,
+                                   AlphaBlendMode::PreserveDest);
+        segment_open = true;
+      }
       shade_renderer_->render(*context.sprite_batch, context.camera,
                               context.viewport_width, context.viewport_height,
                               *white_pixel);
     }
 
     if (FloorIterator::shouldRenderFloor(map_z, floor_range)) {
-      renderMainFloor(context, map_z);
+      prepareMainFloor(copy_pass, context, map_z, segment_open);
     }
   }
 
-  sprite_batch_.end(sprite_manager_.getAtlasManager());
+  closeActiveSpriteSegment(segment_open);
+
+  if (chunk_strategy_) {
+    auto &mdi = chunk_strategy_->getIndirectRenderer();
+    if (mdi.getCommandCount() > 0u && copy_pass != nullptr &&
+        context.gpu_device != nullptr) {
+      if (!mdi.isInitialized()) {
+        (void)mdi.initialize(*context.gpu_device);
+      }
+      (void)mdi.prepareIndirectDraws(copy_pass, context.staging_ring);
+    }
+  }
 }
 
-void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
+void TerrainPass::prepareMainFloor(SDL_GPUCopyPass *copy_pass,
+                                   const RenderContext &context, int floor,
+                                   bool &segment_open) {
   was_lod_active_ = is_lod_active_;
 
   const float floor_offset =
       FloorIterator::getFloorOffset(context.current_floor, floor);
-  const int floor_diff_val = std::abs(
-      static_cast<int>(std::lround(floor_offset / Config::Rendering::TILE_SIZE)));
+  const int floor_diff_val = std::abs(static_cast<int>(
+      std::lround(floor_offset / Config::Rendering::TILE_SIZE)));
 
   const VisibleBounds floor_bounds =
       context.visible_bounds.withFloorOffset(floor_diff_val);
@@ -137,10 +178,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   const bool collect_tooltips =
       is_main_floor && !is_lod_active_ && context.view_settings->show_tooltips;
 
-  // Apply floor_offset via uFloorOffset uniform before uMVP so cached chunk
-  // geometry is independent of current_floor AND matches dynamic CPU float math.
   const glm::vec2 floor_offset_vec(floor_offset, floor_offset);
-
   int tiles_rendered = 0;
 
   const Domain::ITileOverrideProvider *tile_overrides =
@@ -162,7 +200,8 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
     if (!visible_chunks.empty()) {
       chunk_strategy_->prewarmColdChunks(
           visible_chunks, context.state, context.anim_ticks,
-          context.missing_sprites_buffer, floor, view_key, animate_items);
+          context.missing_sprites_buffer, floor, view_key, animate_items,
+          copy_pass, context.staging_ring);
     }
 
     render_chunks_scratch_.clear();
@@ -199,12 +238,21 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
                 });
     }
 
-    // Flush any pending shade/overlay sprites before entering chunk loop.
-    // Switch lazily between TileBatch and SpriteBatch only when the next chunk
-    // requires a different mode to collapse consecutive runs and skip trailing binds.
-    sprite_batch_.end(sprite_manager_.getAtlasManager());
     enum class ChunkBatchMode { None, Tile, Sprite };
-    ChunkBatchMode batch_mode = ChunkBatchMode::None;
+    ChunkBatchMode batch_mode =
+        segment_open ? ChunkBatchMode::Sprite : ChunkBatchMode::None;
+    size_t current_tile_batch = 0u;
+
+    auto flushTileRun = [&]() {
+      if (batch_mode == ChunkBatchMode::Tile) {
+        if (tile_batches_scratch_[current_tile_batch].slab_run_count > 0u) {
+          draw_ops_scratch_.push_back(
+              DrawOp{DrawOp::Kind::TileBatch,
+                     static_cast<uint32_t>(current_tile_batch)});
+        }
+        batch_mode = ChunkBatchMode::None;
+      }
+    };
 
     const ISelectionDataProvider *selection_provider =
         tile_renderer_.getSelectionProvider();
@@ -218,12 +266,12 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
 
     for (const RenderChunkSlot &slot : render_chunks_scratch_) {
       if (!slot.chunk) {
-        if (batch_mode == ChunkBatchMode::Tile) {
-          sprite_batch_.endTileBatch();
-        }
+        flushTileRun();
         if (batch_mode != ChunkBatchMode::Sprite) {
-          sprite_batch_.begin(context.mvp_matrix);
+          sprite_batch_.beginSegment(context.mvp_matrix,
+                                     AlphaBlendMode::PreserveDest);
           batch_mode = ChunkBatchMode::Sprite;
+          segment_open = true;
         }
         const float cx_screen =
             static_cast<float>(slot.chunk_x * Domain::Chunk::SIZE) *
@@ -237,6 +285,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
             slot.chunk_x, slot.chunk_y, floor, cx_screen, cy_screen, 1.0f,
             effective_virtual_ticks, context.missing_sprites_buffer,
             &context.state.overlay_collector, 1.0f);
+        ++last_chunk_count_;
         continue;
       }
 
@@ -249,40 +298,59 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
       const bool chunk_has_override =
           tile_overrides &&
           tile_overrides->hasOverridesInChunk(chunk_x, chunk_y, floor_i16);
-      // Only revision-0 selection providers (e.g. ForceDynamic parity mocks)
-      // or chunks with active virtual tile overrides bypass GPU MDI caching.
       const bool needs_dynamic =
           (chunk_has_sel && (sel_rev == 0u)) || chunk_has_override;
 
       ChunkRenderingStrategy::Context chunk_ctx(
           context.state, context.anim_ticks, context.missing_sprites_buffer,
-          tiles_rendered, floor, floor_offset, *chunk, view_key,
-          animate_items, animate_creatures);
+          tiles_rendered, floor, floor_offset, *chunk, view_key, animate_items,
+          animate_creatures);
       chunk_ctx.selection_revision = chunk_has_sel ? sel_rev : 0u;
 
       if (needs_dynamic) {
-        if (batch_mode == ChunkBatchMode::Tile) {
-          sprite_batch_.endTileBatch();
-        }
+        flushTileRun();
         if (batch_mode != ChunkBatchMode::Sprite) {
-          sprite_batch_.begin(context.mvp_matrix);
+          sprite_batch_.beginSegment(context.mvp_matrix,
+                                     AlphaBlendMode::PreserveDest);
           batch_mode = ChunkBatchMode::Sprite;
+          segment_open = true;
         }
         chunk_strategy_->renderDynamic(*chunk, chunk_ctx);
+        ++last_chunk_count_;
       } else {
         if (batch_mode == ChunkBatchMode::Sprite) {
-          sprite_batch_.end(sprite_manager_.getAtlasManager());
+          closeActiveSpriteSegment(segment_open);
+          batch_mode = ChunkBatchMode::None;
         }
-        if (batch_mode != ChunkBatchMode::Tile) {
-          sprite_batch_.beginTileBatch(context.mvp_matrix,
-                                       sprite_manager_.getAtlasManager(),
-                                       sprite_manager_.getSpriteLUT(),
-                                       floor_offset_vec);
-          batch_mode = ChunkBatchMode::Tile;
-        }
-        auto *cached = chunk_strategy_->renderCached(*chunk, chunk_ctx);
+        auto *cached = chunk_strategy_->renderCached(
+            *chunk, chunk_ctx, copy_pass, context.staging_ring);
+        if (cached && cached->instance_count > 0u &&
+            cached->slab_index != ChunkSpriteCache::INVALID_SLOT &&
+            context.state.chunk_cache.getSlabBuffer(cached->slab_index) !=
+                nullptr) {
+          if (batch_mode != ChunkBatchMode::Tile) {
+            current_tile_batch = tile_batches_scratch_.size();
+            tile_batches_scratch_.push_back(TileBatchRun{
+                floor_offset_vec, slab_runs_scratch_.size(), 0u});
+            batch_mode = ChunkBatchMode::Tile;
+          }
+          auto &mdi = chunk_strategy_->getIndirectRenderer();
+          const uint32_t cmd_idx = static_cast<uint32_t>(mdi.getCommandCount());
+          mdi.addDrawRange(cached->base_instance, cached->instance_count);
 
-        // Lightweight O(spawns + tooltips) overlay collection for current floor
+          TileBatchRun &run = tile_batches_scratch_[current_tile_batch];
+          if (run.slab_run_count > 0u &&
+              slab_runs_scratch_.back().slab_index == cached->slab_index) {
+            slab_runs_scratch_.back().cmd_count += 1u;
+            slab_runs_scratch_.back().total_instances += cached->instance_count;
+          } else {
+            slab_runs_scratch_.push_back(SlabDrawRun{
+                cached->slab_index, cmd_idx, 1u, cached->instance_count});
+            ++run.slab_run_count;
+          }
+          ++last_chunk_count_;
+        }
+
         if (is_main_floor) {
           if (chunk->hasSpawns()) {
             for (const Domain::Tile *st : chunk->getSpawnTiles()) {
@@ -312,22 +380,27 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
       }
     }
 
-    if (batch_mode == ChunkBatchMode::Tile) {
-      sprite_batch_.endTileBatch();
-    }
-    if (batch_mode != ChunkBatchMode::Sprite) {
-      sprite_batch_.begin(context.mvp_matrix);
-    }
+    flushTileRun();
   }
 
-  if (show_spawn_overlays && spawn_tint_pass_) {
+  auto ensureOverlaySegment = [&]() {
+    if (!segment_open) {
+      sprite_batch_.beginSegment(context.mvp_matrix,
+                                 AlphaBlendMode::PreserveDest);
+      segment_open = true;
+    }
+  };
+
+  if (show_spawn_overlays && spawn_tint_pass_ &&
+      !context.state.overlay_collector.spawn_radii.empty()) {
+    ensureOverlaySegment();
     spawn_tint_pass_->renderFromCollector(
         context.state.overlay_collector, floor, floor_offset, 1.0f,
-        context.view_settings->show_spawn_radius);
+        context.view_settings->show_spawn_radius, copy_pass);
   }
 
   if (!context.view_settings->show_as_minimap &&
-      context.view_settings->show_towns) {
+      context.view_settings->show_towns && !context.map.getTowns().empty()) {
     const AtlasRegion dummy{};
     const uint32_t town_flag =
         static_cast<uint32_t>(Core::TileIndicatorType::TownTemple);
@@ -338,6 +411,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
           tp.y < floor_bounds.start_y || tp.y > floor_bounds.end_y) {
         continue;
       }
+      ensureOverlaySegment();
       const float sx =
           std::round(static_cast<float>(tp.x) * Config::Rendering::TILE_SIZE -
                      floor_offset);
@@ -351,7 +425,8 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   }
 
   if (!context.view_settings->show_as_minimap &&
-      context.view_settings->show_waypoints) {
+      context.view_settings->show_waypoints &&
+      !context.map.getWaypoints().empty()) {
     const AtlasRegion dummy{};
     const uint32_t wp_flag =
         static_cast<uint32_t>(Core::TileIndicatorType::Waypoint);
@@ -362,6 +437,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
           pos.y < floor_bounds.start_y || pos.y > floor_bounds.end_y) {
         continue;
       }
+      ensureOverlaySegment();
       const float sx =
           std::round(static_cast<float>(pos.x) * Config::Rendering::TILE_SIZE -
                      floor_offset);
@@ -382,5 +458,50 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   }
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+void TerrainPass::record(SDL_GPUCommandBuffer *cmd,
+                         SDL_GPURenderPass *render_pass,
+                         SDL_GPUTextureFormat target_format,
+                         const RenderContext &context) {
+  if (cmd == nullptr || render_pass == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+    return;
+  }
+
+  const auto &cache = context.state.chunk_cache;
+  const auto &atlas = sprite_manager_.getAtlasManager();
+  const auto &lut = sprite_manager_.getSpriteLUT();
+
+  for (const DrawOp &op : draw_ops_scratch_) {
+    if (op.kind == DrawOp::Kind::SpriteSegment) {
+      sprite_batch_.recordSegment(op.index, cmd, render_pass, atlas,
+                                  target_format);
+      continue;
+    }
+
+    const TileBatchRun &run = tile_batches_scratch_[op.index];
+    if (run.slab_run_count == 0u || !chunk_strategy_) {
+      continue;
+    }
+
+    sprite_batch_.beginTiles(context.mvp_matrix, run.floor_offset,
+                             AlphaBlendMode::PreserveDest);
+    sprite_batch_.recordTileSetup(cmd, render_pass, atlas, lut, target_format);
+
+    const auto &mdi = chunk_strategy_->getIndirectRenderer();
+    for (size_t i = 0; i < run.slab_run_count; ++i) {
+      const SlabDrawRun &sr = slab_runs_scratch_[run.first_slab_run + i];
+      if (sr.cmd_count == 0u) {
+        continue;
+      }
+      SDL_GPUBuffer *slab_buf = cache.getSlabBuffer(sr.slab_index);
+      if (slab_buf == nullptr) {
+        continue;
+      }
+      const uint32_t draw_calls =
+          mdi.drawIndirect(render_pass, slab_buf, sr.offset_cmds, sr.cmd_count);
+      sprite_batch_.recordDrawStats(draw_calls, sr.total_instances);
+    }
+  }
+}
+
+} // namespace MapEditor::Rendering

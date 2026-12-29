@@ -1,6 +1,5 @@
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include "Application/Coordination/CanvasModeCoordinator.h"
+#include "Core/KeyCodes.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Tests/ContextMenuBrushCandidatesTests.h"
@@ -308,17 +307,19 @@ int main() {
       hkCtrl.setModeCoordinator(&modeCoord);
 
       // Doodad active + empty selection: Shift+X / Shift+Z cycle in place without toggling SHOW_ZONES
-      hkCtrl.processKey(GLFW_KEY_X, GLFW_MOD_SHIFT, true);
+      using MapEditor::Core::KeyCode;
+      using MapEditor::Core::KeyMod;
+      hkCtrl.processKey(KeyCode::X, KeyMod::Shift, true);
       require(controller.getBrushVariation() == 1 && !viewSettings.show_zones &&
                   previewService.getCurrentSeed() == ksSeed,
               "processKey(Shift+X) on doodad must cycle in place without toggling SHOW_ZONES");
-      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true);
       require(controller.getBrushVariation() == 0 && !viewSettings.show_zones &&
                   previewService.getCurrentSeed() == ksSeed,
               "processKey(Shift+Z) on doodad must cycle back without toggling SHOW_ZONES");
 
       // Ctrl+Space must not fall through to plain Space (toggleSelectionTool)
-      hkCtrl.processKey(GLFW_KEY_SPACE, GLFW_MOD_CONTROL, true);
+      hkCtrl.processKey(KeyCode::Space, KeyMod::Control, true);
       require(controller.getCurrentBrush() == ksBrush,
               "processKey(Ctrl+Space) must NOT fall through to Space / clear active brush");
 
@@ -326,20 +327,20 @@ int main() {
       auto *session = tabManager.getActiveSession();
       session->getMap()->getOrCreateTile({2, 2, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(100));
       session->getSelectionService().selectTile(session->getMap(), {2, 2, 7});
-      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true);
       require(controller.getBrushVariation() == 4 && !viewSettings.show_zones &&
                   previewService.getCurrentSeed() == ksSeed,
               "processKey(Shift+Z) on active doodad with selection must cycle in place without toggling SHOW_ZONES");
 
       // Select mode + active selection: Shift+Z toggles SHOW_ZONES
       modeCoord.setBaseTool(MapEditor::Core::CanvasBaseTool::Select);
-      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true);
       require(viewSettings.show_zones,
               "processKey(Shift+Z) in Select mode with active selection must toggle SHOW_ZONES");
 
       // Select mode + empty selection: Shift+Z toggles SHOW_ZONES
       session->getSelectionService().clear();
-      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true);
       require(!viewSettings.show_zones,
               "processKey(Shift+Z) without doodad brush must toggle SHOW_ZONES");
     }

@@ -1,19 +1,23 @@
 #pragma once
+
+#include "Rendering/Core/GpuHandles.h"
+#include <SDL3/SDL_gpu.h>
 #include <cstdint>
-#include <glad/glad.h>
 #include <utility>
 #include <vector>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 struct AtlasRegion;
+class GpuDevice;
+class GpuStagingRing;
 
 /**
  * GPU Lookup Table for sprite ID -> UV/layer resolution.
  *
- * Uses persistently-mapped coherent SSBO (GL 4.4+) for zero-GL-call updates,
- * with automatic fallback to batched glBufferSubData (GL 4.3 SSBO / GL 3.3 TBO).
+ * Backed by a single 64 MiB vertex-shader storage buffer
+ * (SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) with sparse dirty staging and
+ * zero 64 MiB CPU mirror.
  */
 class SpriteAtlasLUT {
 public:
@@ -24,12 +28,12 @@ public:
     float v_max = 0.0f;
     float layer = 0.0f;
     float valid = 0.0f;
-    float _pad[2] = {0, 0};
+    float _pad[2] = {0.0f, 0.0f};
   };
   static_assert(sizeof(Entry) == 32,
                 "Entry must be 32 bytes for GPU alignment");
 
-  // 2,097,152 entries (64 MB):
+  // 2,097,152 entries (64 MiB):
   //   [0 .. 1,000,000)       : Primary client sprites
   //   [1,000,000 .. 1,500,000): Secondary client sprites (mapped via offset)
   //   [1,500,000 .. 2,097,140): Colorized outfit atlas slots
@@ -43,7 +47,7 @@ public:
   static constexpr uint32_t WHITE_PIXEL_LUT_ID = MAX_SPRITES - 2u;
   static constexpr uint32_t INVALID_PLACEHOLDER_LUT_ID = MAX_SPRITES - 1u;
 
-  SpriteAtlasLUT();
+  SpriteAtlasLUT() = default;
   ~SpriteAtlasLUT();
 
   SpriteAtlasLUT(const SpriteAtlasLUT &) = delete;
@@ -51,59 +55,42 @@ public:
   SpriteAtlasLUT(SpriteAtlasLUT &&other) noexcept;
   SpriteAtlasLUT &operator=(SpriteAtlasLUT &&other) noexcept;
 
-  bool initialize();
-  void setForceTBO(bool enabled) { force_tbo_ = enabled; }
+  [[nodiscard]] bool initialize(GpuDevice &device);
+  void shutdown() noexcept;
 
-  /**
-   * Update a single sprite entry immediately (zero GL calls when persistently
-   * mapped; uploads immediately on fallback path).
-   */
-  void update(uint32_t sprite_id, const AtlasRegion &region);
+  void update(uint32_t sprite_id, const AtlasRegion &region,
+              SDL_GPUCopyPass *copy_pass = nullptr);
 
-  /**
-   * Stage an update without issuing an immediate GL call on fallback paths.
-   * Call flushDirty() once at the end of a PBO upload batch.
-   * When persistently mapped, writes directly into GPU-coherent memory.
-   */
   void stageUpdate(uint32_t sprite_id, const AtlasRegion &region);
 
-  /**
-   * Flush all staged dirty entries to the GPU (no-op when persistently mapped).
-   */
-  void flushDirty();
+  void flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass = nullptr,
+                  GpuStagingRing *staging = nullptr);
+  void flushDirty(SDL_GPUCopyPass *copy_pass = nullptr,
+                  GpuStagingRing *staging = nullptr);
 
-  void updateBatch(
-      const std::vector<std::pair<uint32_t, const AtlasRegion *>> &entries);
+  [[nodiscard]] SDL_GPUBuffer *getBuffer() const noexcept {
+    return buffer_.get();
+  }
+  [[nodiscard]] bool isValid() const noexcept { return buffer_.isValid(); }
+  [[nodiscard]] bool isInitialized() const noexcept {
+    return initialized_ && buffer_.isValid();
+  }
+  [[nodiscard]] size_t pendingDirtyCount() const noexcept {
+    return staged_entries_.size();
+  }
 
-  void markPlaceholder(uint32_t sprite_id);
-
-  void bind(uint32_t binding_point = 0) const;
-
-  GLuint getBufferId() const { return buffer_id_; }
-  GLuint getTextureId() const { return texture_id_; }
-  bool usesSSBO() const { return use_ssbo_; }
-  bool isPersistentlyMapped() const { return mapped_entries_ != nullptr; }
-  bool isValid() const { return buffer_id_ != 0; }
-  bool isInitialized() const { return initialized_; }
-
-  void clear();
+  void clear(SDL_GPUCopyPass *copy_pass = nullptr);
 
 private:
-  void uploadEntry(uint32_t sprite_id);
-  void uploadRange(uint32_t start_id, uint32_t count);
-  void releaseResources();
+  [[nodiscard]] static Entry makeRegionEntry(const AtlasRegion &region) noexcept;
+  void uploadSingleEntry(GpuDevice &device, uint32_t sprite_id,
+                         const Entry &entry, SDL_GPUCopyPass *copy_pass);
+  void uploadTransparentSentinel(GpuDevice &device, SDL_GPUCopyPass *copy_pass);
 
-  GLuint buffer_id_ = 0;
-  GLuint texture_id_ = 0;
-  std::vector<Entry> cpu_data_;
-  Entry *mapped_entries_ = nullptr;
-  bool use_ssbo_ = false;
-  bool force_tbo_ = false;
+  GpuDevice *device_ = nullptr;
+  GpuBuffer buffer_;
   bool initialized_ = false;
-
-  uint32_t dirty_start_ = UINT32_MAX;
-  uint32_t dirty_end_ = 0;
+  std::vector<std::pair<uint32_t, Entry>> staged_entries_;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

@@ -1,106 +1,83 @@
 #pragma once
 
-#include <glad/glad.h>
-#include <vector>
-#include <cstdint>
 #include "Core/Config.h"
+#include "Rendering/Core/GpuHandles.h"
+#include <SDL3/SDL_gpu.h>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
+
+class GpuDevice;
+class GpuStagingRing;
 
 /**
- * GPU command buffer for glMultiDrawElementsIndirect (GL 4.3+).
- * 
- * Reduces 2-5 draw calls (one per atlas) to ONE draw call total.
- * GPU executes command buffer directly, eliminating CPU→GPU sync per draw.
- * 
- * USAGE:
- *   MultiDrawIndirectRenderer mdi;
- *   mdi.initialize();
- *   
- *   // Each frame:
- *   mdi.clear();
- *   mdi.addDrawCommand(6, sprite_count, base_vertex, base_instance);
- *   mdi.upload();
- *   mdi.execute();
+ * Pure SDL_GPU instanced slab drawer.
+ *
+ * Binds a chunk arena slab buffer to vertex slot 1 and issues indexed
+ * instanced draw calls (either via SDL_DrawGPUIndexedPrimitivesIndirect when
+ * prepared with a GPU indirect buffer, or direct DrawRange fallback).
  */
 class MultiDrawIndirectRenderer {
 public:
-    /**
-     * OpenGL indirect draw command structure (must match spec exactly).
-     */
-    struct DrawElementsIndirectCommand {
-        GLuint count;          // Number of indices per instance (6 for quad)
-        GLuint instanceCount;  // Number of instances (sprites in this batch)
-        GLuint firstIndex;     // Offset into EBO
-        GLuint baseVertex;     // Offset into VBO
-        GLuint baseInstance;   // Offset into instance buffer
-    };
+  struct DrawRange {
+    uint32_t base_instance = 0;
+    uint32_t instance_count = 0;
+  };
 
-    static constexpr int MAX_COMMANDS = Config::Performance::MAX_DRAW_COMMANDS;  // Max atlases
+  static constexpr size_t MAX_COMMANDS =
+      static_cast<size_t>(Config::Performance::MAX_DRAW_COMMANDS);
 
-    MultiDrawIndirectRenderer();
-    ~MultiDrawIndirectRenderer();
+  MultiDrawIndirectRenderer();
+  ~MultiDrawIndirectRenderer();
 
-    // Non-copyable, but movable
-    MultiDrawIndirectRenderer(const MultiDrawIndirectRenderer&) = delete;
-    MultiDrawIndirectRenderer& operator=(const MultiDrawIndirectRenderer&) = delete;
-    MultiDrawIndirectRenderer(MultiDrawIndirectRenderer&& other) noexcept;
-    MultiDrawIndirectRenderer& operator=(MultiDrawIndirectRenderer&& other) noexcept;
+  MultiDrawIndirectRenderer(const MultiDrawIndirectRenderer &) = delete;
+  MultiDrawIndirectRenderer &
+  operator=(const MultiDrawIndirectRenderer &) = delete;
+  MultiDrawIndirectRenderer(MultiDrawIndirectRenderer &&) noexcept = default;
+  MultiDrawIndirectRenderer &
+  operator=(MultiDrawIndirectRenderer &&) noexcept = default;
 
-    /**
-     * Initialize GPU buffer for indirect commands.
-     * @return true if successful (requires GL 4.3+)
-     */
-    bool initialize();
+  [[nodiscard]] bool initialize(GpuDevice &device);
+  void shutdown() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept {
+    return device_ != nullptr && indirect_buffer_.isValid();
+  }
 
-    /**
-     * Cleanup GPU resources.
-     */
-    void cleanup();
+  void clear() noexcept;
 
-    /**
-     * Clear command buffer for new frame.
-     */
-    void clear();
+  void addDrawRange(uint32_t base_instance, uint32_t instance_count);
 
-    /**
-     * Add a draw command to the buffer.
-     * @param count Indices per instance (usually 6 for quad)
-     * @param instanceCount Number of sprites in this batch
-     * @param firstIndex Offset into index buffer
-     * @param baseVertex Offset into vertex buffer  
-     * @param baseInstance Offset into instance data
-     */
-    void addDrawCommand(GLuint count, GLuint instanceCount, 
-                        GLuint firstIndex = 0, GLuint baseVertex = 0, 
-                        GLuint baseInstance = 0);
+  [[nodiscard]] bool prepareIndirectDraws(SDL_GPUCopyPass *copy_pass,
+                                          GpuStagingRing *staging);
 
-    /**
-     * Upload command buffer to GPU.
-     */
-    void upload();
+  uint32_t drawIndirect(SDL_GPURenderPass *render_pass,
+                        SDL_GPUBuffer *slab_buffer, uint32_t offset_cmds,
+                        uint32_t cmd_count) const noexcept;
 
-    /**
-     * Execute all draw commands with single glMultiDrawElementsIndirect call.
-     * VAO and shader must already be bound.
-     */
-    void execute();
+  uint32_t drawBatches(SDL_GPURenderPass *render_pass,
+                       SDL_GPUBuffer *slab_buffer,
+                       std::span<const DrawRange> batches,
+                       uint32_t *out_instances = nullptr) const noexcept;
 
-    size_t getCommandCount() const { return commands_.size(); }
-    const std::vector<DrawElementsIndirectCommand>& getCommands() const { return commands_; }
-    bool isAvailable() const { return available_; }
+  [[nodiscard]] uint32_t getTotalInstances(uint32_t offset_cmds,
+                                           uint32_t cmd_count) const noexcept;
+
+  [[nodiscard]] size_t getCommandCount() const noexcept {
+    return ranges_.size();
+  }
 
 private:
-    std::vector<DrawElementsIndirectCommand> commands_;
-    GLuint command_buffer_ = 0;
-    DrawElementsIndirectCommand* mapped_ptr_ = nullptr;
-    size_t gpu_capacity_ = 0;
-    size_t ring_cursor_ = 0;
-    size_t last_draw_offset_ = 0;
-    bool available_ = false;
-    bool initialized_ = false;
+  [[nodiscard]] bool ensureIndirectBufferCapacity(uint32_t needed_bytes);
+
+  GpuDevice *device_ = nullptr;
+  GpuBuffer indirect_buffer_;
+  uint32_t indirect_buffer_bytes_ = 0u;
+  bool indirect_prepared_ = false;
+  std::vector<DrawRange> ranges_;
+  std::vector<SDL_GPUIndexedIndirectDrawCommand> indirect_cmds_scratch_;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

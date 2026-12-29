@@ -1,6 +1,8 @@
 #pragma once
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "IPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
+#include <cstddef>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -32,6 +34,14 @@ public:
   const std::vector<PreviewTileData> &getTiles() const override;
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
+  [[nodiscard]] std::optional<PreviewFootprintMaskView>
+  getFootprintMask() const override;
+  [[nodiscard]] size_t getEstimatedTileCount() const override {
+    return tiles_.size();
+  }
+  [[nodiscard]] size_t getEstimatedChunkCount() const override {
+    return relativeMask_.chunkCount();
+  }
   uint64_t getContentRevision() const noexcept override { return 1u; }
   bool isPasteOrDragPreview() const noexcept override { return true; }
   bool isAnchorInvariantRigid() const noexcept override { return true; }
@@ -43,6 +53,7 @@ private:
   Domain::Position currentPos_{0, 0, 0};
 
   std::vector<PreviewTileData> tiles_;
+  Domain::ChunkTileMask relativeMask_;
   PreviewBounds bounds_;
 
   void buildPreview();

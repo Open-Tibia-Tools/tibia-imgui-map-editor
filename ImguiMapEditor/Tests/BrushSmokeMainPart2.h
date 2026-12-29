@@ -25,7 +25,7 @@
     previewService.updateCursor({40, 40, 7});
     require(previewService.hasPreview(), "ground brush preview is inactive");
     require(previewService.getPreviewTiles().size() ==
-                settings.getBrushOffsets().size(),
+                settings.getCachedOffsets().size(),
             "ground preview does not expand with brush settings");
 
     settings.setStandardSize(0);
@@ -328,7 +328,7 @@
     const auto expectedSpecialClickItem =
         doorWallTyped->findNextWallVariant(specialClickItemBefore);
     ::TestHarness::setTestBrush(controller, doorWallBrush);
-    require(controller.applyBrush(wallCenterPos, GLFW_MOD_ALT),
+    require(controller.applyBrush(wallCenterPos, MapEditor::Brushes::Modifiers::Alt),
             "single-tile wall special click failed");
     wallTile = map.getTile(wallCenterPos);
     require(wallTile != nullptr, "wall tile missing after special click");

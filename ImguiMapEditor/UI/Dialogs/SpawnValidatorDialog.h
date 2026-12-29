@@ -40,7 +40,6 @@ public:
                        const Domain::Position &)>
         on_edit_creature;
     std::function<void(std::span<const Domain::Position>)> on_tiles_mutated;
-    std::function<void(int, const std::string &)> on_notify;
   };
 
   SpawnValidatorDialog() = default;

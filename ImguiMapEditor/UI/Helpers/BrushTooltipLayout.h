@@ -12,7 +12,7 @@
 namespace MapEditor::UI {
 
 // Pure ImGui-free geometry calculator for brush & item tooltip cards
-// (1:1 REDUX-WX ComputeCardLayout parity). Zero ImGui or OpenGL dependencies
+// (1:1 REDUX-WX ComputeCardLayout parity). Zero ImGui or GPU dependencies
 // so headless CTest targets can verify layout invariants directly.
 
 enum class TooltipTextRole : uint8_t {

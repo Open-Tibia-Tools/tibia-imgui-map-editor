@@ -83,26 +83,6 @@ struct PreviewEraseSpan {
   int32_t x1 = 0;
 };
 
-struct PreviewZoneSpan {
-  int32_t z = 0;
-  int32_t y = 0;
-  int32_t x0 = 0;
-  int32_t x1 = 0;
-  uint32_t zone_color = 0;
-  bool is_invalid = false;
-  bool is_erase_footprint = false;
-};
-
-struct PreviewEdgeSegment {
-  int32_t z = 0;
-  int32_t x0 = 0;
-  int32_t y0 = 0;
-  int32_t x1 = 0;
-  int32_t y1 = 0;
-  uint32_t zone_color = 0;
-  bool is_invalid = false;
-};
-
 [[nodiscard]] inline constexpr bool isPreviewHighlightTargetRole(
     Services::Preview::PreviewItemRole role) noexcept {
   return role == Services::Preview::PreviewItemRole::Primary ||

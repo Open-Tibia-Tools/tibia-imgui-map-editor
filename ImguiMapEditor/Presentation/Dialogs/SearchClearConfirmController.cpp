@@ -5,9 +5,9 @@
 #include <string_view>
 #include <utility>
 
-#include "Presentation/NotificationHelper.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <spdlog/spdlog.h>
 
 namespace MapEditor::Presentation {
 namespace {
@@ -182,19 +182,15 @@ void SearchClearConfirmController::processFrame(const ProcessContext &ctx) {
     }
     if (ctx.show_notifications) {
       if (req.is_single_item) {
-        showInfo("Cleared item properties", 2000);
+        spdlog::info("Cleared item properties");
       } else {
-        showInfo(std::format("Cleared properties on {} {}",
-                             clear_result.items_cleared,
-                             pluralize(clear_result.items_cleared, "item",
-                                       "items")),
-                 2000);
+        spdlog::info("Cleared properties on {} {}", clear_result.items_cleared,
+                     pluralize(clear_result.items_cleared, "item", "items"));
       }
     }
   } else if (ctx.show_notifications) {
-    showWarning("Targets no longer have clearable properties - refresh search "
-                "results",
-                2500);
+    spdlog::warn(
+        "Targets no longer have clearable properties - refresh search results");
   }
 }
 

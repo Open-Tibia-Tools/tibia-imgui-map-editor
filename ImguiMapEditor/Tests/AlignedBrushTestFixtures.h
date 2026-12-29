@@ -14,6 +14,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -279,7 +280,10 @@ inline void applyPlanned(
       .brushRegistry = &reg,
       .ownerBrushId = reg.getBrushId(brush),
   };
-  Services::Autoborder::applyTileDiffs(map, engine.plan(map, intent));
+  Services::Autoborder::AutoborderScratch scratch;
+  Services::Autoborder::TileDiffList diffs;
+  engine.planInto(map, intent, scratch, diffs, false);
+  Services::Autoborder::applyTileDiffs(map, std::move(diffs));
 }
 
 } // namespace MapEditor::Tests::AlignedFixtures

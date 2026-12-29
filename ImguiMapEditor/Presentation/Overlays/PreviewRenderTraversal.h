@@ -101,24 +101,6 @@ void computePreviewItemPartRects(
     std::vector<Rendering::SpritePartRect> &outParts, bool &outIsAnimated);
 
 /**
- * Pure-CPU painter-ordered preview part collector usable both on CPU fallback
- * paths (when PreviewOverlayAtlasRenderer is unavailable) and headless tests.
- */
-void collectPreviewResolvedParts(
-    std::span<const Services::Preview::PreviewTileData> tiles,
-    std::span<const PreviewRenderEntry> renderEntries,
-    const Services::Preview::PreviewOcclusionScratch *occlusionScratch,
-    const Domain::Position &anchorWorldPos, int viewFloor, float zoom,
-    const Domain::ChunkedMap *map,
-    const Services::ClientDataService *clientData,
-    const Services::TechnicalItemRegistry *technicalItems,
-    const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool animateCreatures, const Rendering::SpriteDimensionsResolver &dims,
-    std::vector<const Domain::ItemType *> &typeScratch,
-    std::vector<Rendering::SpritePartRect> &partScratch,
-    PreviewResolvedPartsSnapshot &out);
-
-/**
  * Shared covered-cell clip epsilon in screen pixels for the CPU ImDrawList
  * preview renderer.
  */

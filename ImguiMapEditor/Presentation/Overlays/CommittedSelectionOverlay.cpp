@@ -72,7 +72,7 @@ void CommittedSelectionOverlay::render(
   const bool show_as_minimap =
       ctx.view_settings && ctx.view_settings->show_as_minimap;
 
-  const double now = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
+  const double now = ImGui::GetTime();
   bool is_lod_mode = show_as_minimap;
 
   const bool can_build_sil = ctx.map != nullptr && ctx.client_data != nullptr &&
@@ -93,7 +93,7 @@ void CommittedSelectionOverlay::render(
 
     const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                         submission_queue_ != nullptr &&
-                        silhouette_pipeline_->ensureInitialized();
+                        silhouette_pipeline_->isInitialized();
 
     const AppLogic::SelectionSilhouetteRequest req{
         .map = ctx.map,
@@ -112,8 +112,8 @@ void CommittedSelectionOverlay::render(
         .anim_item_ms = ctx.anim_ticks ? ctx.anim_ticks->global_ms : 0,
         .anim_creature_ms = ctx.anim_ticks ? ctx.anim_ticks->creature_ms : 0,
         .map_mutation_epoch = ctx.map_mutation_epoch,
-        .extract_cpu_segments = !gpu_ok,
-        .build_hatch = !gpu_ok,
+        .extract_cpu_segments = false,
+        .build_hatch = false,
     };
 
     const auto &sil =
@@ -123,25 +123,15 @@ void CommittedSelectionOverlay::render(
 
     if (sil.resolution == Resolution::PerimeterAndWashLod) {
       is_lod_mode = true;
-    } else if (sil.resolution == Resolution::SpriteSilhouette) {
+    } else if (sil.resolution == Resolution::SpriteSilhouette && gpu_ok &&
+               sil.mask.isValid()) {
       const HighlightOverlayVisuals visuals = resolveHighlightVisuals(
           ctx.highlight_settings, Core::HighlightContext::CommittedSelection,
           zoom, now, sil.is_xray_fallback);
-      (void)submitOrDrawSilhouetteLayer(SilhouetteLayerRenderInput{
-          .draw_list = ctx.draw_list,
-          .camera = ctx.camera,
-          .mask = &sil.mask,
-          .contour_segments = sil.contour_segments,
-          .hatch_segments = sil.hatch_segments,
-          .fallback_origin = sil.mask.origin,
-          .zoom = zoom,
-          .gpu_ok = gpu_ok,
-          .pipeline = silhouette_pipeline_,
-          .mask_texture = &mask_texture_,
-          .tracker = &upload_tracker_,
-          .queue = submission_queue_,
-          .style = makeSilhouetteOverlayStyle(visuals, sil.is_xray_fallback),
-      });
+      (void)submitUnifiedSilhouetteMask(
+          ctx.draw_list, *ctx.camera, sil.mask, *silhouette_pipeline_,
+          mask_texture_, upload_tracker_, *submission_queue_,
+          makeSilhouetteOverlayStyle(visuals, sil.is_xray_fallback));
     }
   } else {
     is_lod_mode = true;

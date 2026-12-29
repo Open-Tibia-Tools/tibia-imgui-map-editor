@@ -199,8 +199,8 @@ void testLightGathererOffsetsAndLayers() {
   for (auto &job : jobs) {
     LightGatherer::extractChunkData(*job.chunk, &dummy_cd, job.floor, job.sources,
                                     job.shade_mask, job.has_any_shade, job.max_radius);
+    (void)gatherer.commitSourceJobAndDiff(job);
   }
-  gatherer.commitSourceJobs(jobs);
 
   std::vector<Rendering::FloorLightLayer> layers;
   gatherer.gatherLayersForChunkFromCache(1, 1, 5, 7, 5, layers);

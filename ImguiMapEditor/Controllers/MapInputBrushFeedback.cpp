@@ -1,5 +1,4 @@
 #include "MapInputController.h"
-#include "Application/MapOperationHandler.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Brushes/BrushController.h"
@@ -7,6 +6,7 @@
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/HouseExitBrush.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/KeyCodes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
 #include "Domain/ICoordinateTransformer.h"
@@ -18,11 +18,10 @@
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <format>
 #include <optional>
 #include <span>
+#include <spdlog/spdlog.h>
 #include <vector>
 
 namespace MapEditor::Controllers {
@@ -30,7 +29,6 @@ namespace MapEditor::Controllers {
 using AppLogic::BucketPreviewRequest;
 using AppLogic::BucketRegionPreview;
 using AppLogic::MagicWandSelector;
-using AppLogic::MapOperationHandler;
 using Services::Selection::BucketPreviewData;
 using Services::Selection::HoverTargetInfo;
 using Services::Selection::MagicWandPreview;
@@ -47,40 +45,34 @@ bool brushOwnsDirtyNotification(const Brushes::BrushController *brush_ctrl) {
 bool MapInputController::applySingleBrushClick(
     const Domain::Position &pos, int mods, Core::IMapDocumentView *document) {
   const auto modifiers = static_cast<uint32_t>(mods);
-  const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
+  const bool erase_mode = Core::hasMod(mods, Core::KeyMod::Control);
   const auto *brush = brush_controller_->getCurrentBrush();
   const bool applied = erase_mode
                            ? brush_controller_->eraseBrush(pos, modifiers)
                            : brush_controller_->applyBrush(pos, modifiers);
 
-  if (!erase_mode && brush && notify_callback_) {
+  if (!erase_mode && brush) {
     if (brush->getType() == Brushes::BrushType::HouseExit) {
       const auto *hb = static_cast<const Brushes::HouseExitBrush *>(brush);
       const Domain::ChunkedMap *map = document ? document->getMap() : nullptr;
       if (applied) {
         const uint32_t hid = hb->getHouseId();
         const auto *house = map ? map->getHouse(hid) : nullptr;
-        const std::string msg =
-            (house && !house->name.empty())
-                ? std::format("Set house #{} ({}) exit to ({}, {}, {}).", hid,
-                              house->name, pos.x, pos.y, pos.z)
-                : std::format("Set house #{} exit to ({}, {}, {}).", hid,
-                              pos.x, pos.y, pos.z);
-        notify_callback_(
-            static_cast<int>(MapOperationHandler::NotificationType::Success),
-            msg);
+        if (house && !house->name.empty()) {
+          spdlog::info("Set house #{} ({}) exit to ({}, {}, {}).", hid,
+                       house->name, pos.x, pos.y, pos.z);
+        } else {
+          spdlog::info("Set house #{} exit to ({}, {}, {}).", hid, pos.x,
+                       pos.y, pos.z);
+        }
       } else if (map) {
         const auto reason = hb->diagnoseDraw(*map, pos);
         if (reason != Brushes::HouseExitRejectReason::None) {
-          notify_callback_(
-              static_cast<int>(MapOperationHandler::NotificationType::Warning),
-              Brushes::HouseExitBrush::rejectReasonMessage(reason));
+          spdlog::warn("{}", Brushes::HouseExitBrush::rejectReasonMessage(reason));
         }
       }
     } else if (brush->getType() == Brushes::BrushType::TownTemple && !applied) {
-      notify_callback_(
-          static_cast<int>(MapOperationHandler::NotificationType::Warning),
-          "Cannot set temple position here: tile must have ground.");
+      spdlog::warn("Cannot set temple position here: tile must have ground.");
     }
   }
 
@@ -106,7 +98,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
   if (brush_controller_ && brush_controller_->hasBrush()) {
     const auto *brush = brush_controller_->getCurrentBrush();
     const auto modifiers = static_cast<uint32_t>(mods);
-    const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
+    const bool erase_mode = Core::hasMod(mods, Core::KeyMod::Control);
     const bool allow_non_draggable_erase =
         erase_mode && brush &&
         brush->getType() != Brushes::BrushType::TownTemple;
@@ -146,7 +138,7 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
       const bool was_erase = brush_controller_->isStrokeEraseMode();
       const bool release_erase =
           release_mods.has_value()
-              ? ((*release_mods & GLFW_MOD_CONTROL) != 0)
+              ? Core::hasMod(*release_mods, Core::KeyMod::Control)
               : was_erase;
       const bool committed = release_mods.has_value()
                                  ? brush_controller_->endStroke(release_erase)

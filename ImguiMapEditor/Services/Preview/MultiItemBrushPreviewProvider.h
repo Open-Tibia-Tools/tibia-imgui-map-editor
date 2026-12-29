@@ -37,7 +37,7 @@ private:
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;
-  mutable std::vector<std::pair<int, int>> cachedOffsets_;
+  mutable uint64_t cachedSettingsRevision_ = 0;
 };
 
 } // namespace MapEditor::Services::Preview

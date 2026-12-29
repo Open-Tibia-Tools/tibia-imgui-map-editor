@@ -13,7 +13,6 @@ void requireUndoNeighborRebuildRestoration(const fs::path &dataPath) {
   MapEditor::Domain::ChunkedMap map;
   map.createNew(32, 32, 1098);
   MapEditor::Domain::History::HistoryConfig config;
-  config.enable_compression = false;
   MapEditor::Domain::History::HistoryManager history(config);
 
   MapEditor::Brushes::BrushController controller;
@@ -81,7 +80,6 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
   MapEditor::Domain::ChunkedMap map;
   map.createNew(32, 32, 1098);
   MapEditor::Domain::History::HistoryConfig config;
-  config.enable_compression = false;
   MapEditor::Domain::History::HistoryManager history(config);
 
   MapEditor::Brushes::BrushController controller;

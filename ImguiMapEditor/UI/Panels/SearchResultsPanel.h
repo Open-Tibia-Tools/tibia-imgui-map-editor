@@ -60,8 +60,7 @@ struct SelectMultipleTilesAction {
 };
 
 /**
- * Emitted after copying "x, y, z" to the clipboard so callers may display toast
- * feedback.
+ * Emitted after copying "x, y, z" to the clipboard so callers may log feedback.
  */
 struct CopyPositionAction {
   Domain::Position position{};

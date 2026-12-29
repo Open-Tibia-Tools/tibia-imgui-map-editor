@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Core/INotificationSink.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/ReplacePlanService.h"
@@ -65,8 +64,15 @@ struct PlanStepOutcome {
   std::string confirm_message;
 };
 
+enum class ApplyNoticeLevel : uint8_t {
+  Info,
+  Success,
+  Warning,
+  Error,
+};
+
 struct ApplyNotice {
-  Core::NotificationLevel level = Core::NotificationLevel::Info;
+  ApplyNoticeLevel level = ApplyNoticeLevel::Info;
   std::string message;
 };
 

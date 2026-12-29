@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,32 +43,28 @@ public:
   [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
   [[nodiscard]] bool isPicking() const noexcept { return isPicking_; }
   [[nodiscard]] uint32_t getEditId() const noexcept { return editId_; }
+  void setEditId(uint32_t id) noexcept;
   [[nodiscard]] static std::optional<uint32_t>
   parseTownId(std::string_view text) noexcept;
+
+  void startPickFromMap(Brushes::BrushController *brushController,
+                        Core::ICanvasModeService *modeCoordinator = nullptr);
 
   EditTownResult render(Domain::ChunkedMap *map,
                         Domain::History::HistoryManager *history,
                         Brushes::BrushController *brushController,
-                        const std::function<void(int, const std::string &)> &onNotify,
                         Core::ICanvasModeService *modeCoordinator = nullptr);
 
 private:
-  friend struct PaletteModalDrainTestAccess;
-
-  void startPickFromMap(
-      Brushes::BrushController *brushController,
-      const std::function<void(int, const std::string &)> &onNotify,
-      Core::ICanvasModeService *modeCoordinator = nullptr);
   void commitSave(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *history,
                   bool updateHouses, EditTownResult &result);
   void renderIdChangeWarning(Domain::ChunkedMap *map,
                              Domain::History::HistoryManager *history,
                              EditTownResult &result);
-  void renderFormFields(
-      const Domain::ChunkedMap &map, Brushes::BrushController *brushController,
-      const std::function<void(int, const std::string &)> &onNotify,
-      Core::ICanvasModeService *modeCoordinator);
+  void renderFormFields(const Domain::ChunkedMap &map,
+                        Brushes::BrushController *brushController,
+                        Core::ICanvasModeService *modeCoordinator);
   [[nodiscard]] bool renderValidationStatus(const Domain::ChunkedMap &map,
                                             bool &outIdChanged) const;
   void renderFooterButtons(Domain::ChunkedMap *map,

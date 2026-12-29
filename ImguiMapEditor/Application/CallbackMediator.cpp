@@ -14,11 +14,8 @@
 #include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
-#include "Platform/GlfwWindow.h"
-#include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"
@@ -171,9 +168,12 @@ void CallbackMediator::requestCloseTabWithUnsavedCheck(const Context &ctx,
 
   if (session->isModified() && ctx.unsaved_modal && ctx.map_operations) {
     ctx.unsaved_modal->setSaveCallback([ctx, target_sid, perform_close]() {
-      if (ctx.map_operations->handleSaveSession(target_sid)) {
-        perform_close();
-      }
+      ctx.map_operations->saveSessionAsync(
+          target_sid, [perform_close](bool saved) {
+            if (saved) {
+              perform_close();
+            }
+          });
     });
     ctx.unsaved_modal->setDiscardCallback(perform_close);
     ctx.unsaved_modal->show(session->getDisplayName());
@@ -373,7 +373,6 @@ void CallbackMediator::wireAll(Context &ctx) {
                 on_apply) { d->open(cur, cd, sm, std::move(on_apply)); });
   }
 
-  wirePlatformCallbacks(ctx);
   wireTabCallbacks(ctx);
   wireMapOperationCallbacks(ctx);
   wireMenuCallbacks(ctx);
@@ -396,30 +395,6 @@ void CallbackMediator::wireAll(Context &ctx) {
                   if (mp) {
                     mp->centerOnTile(pos);
                   }
-                },
-            .on_notify =
-                [notify = ctx.on_notification](Core::NotificationLevel level,
-                                               std::string_view message) {
-                  if (!notify) {
-                    return;
-                  }
-                  using NT = AppLogic::MapOperationHandler::NotificationType;
-                  NT nt = NT::Info;
-                  switch (level) {
-                  case Core::NotificationLevel::Success:
-                    nt = NT::Success;
-                    break;
-                  case Core::NotificationLevel::Error:
-                    nt = NT::Error;
-                    break;
-                  case Core::NotificationLevel::Warning:
-                    nt = NT::Warning;
-                    break;
-                  case Core::NotificationLevel::Info:
-                    nt = NT::Info;
-                    break;
-                  }
-                  notify(static_cast<int>(nt), std::string(message));
                 },
             .on_map_mutated =
                 [tab_mgr = ctx.tab_manager, rm = ctx.rendering_manager](
@@ -525,7 +500,6 @@ void CallbackMediator::wireAll(Context &ctx) {
 void CallbackMediator::wireInputCallbacks(Context &ctx) {
   if (!ctx.input_controller) return;
   ctx.input_controller->setViewSettings(ctx.view_settings);
-  ctx.input_controller->setNotifyCallback(ctx.on_notification);
   if (ctx.version_manager) {
     ctx.input_controller->setSpriteManager(
         ctx.version_manager->getSpriteManager());
@@ -562,13 +536,6 @@ void CallbackMediator::wireMinimapCallbacks(Context &ctx) {
       });
   ctx.minimap->setExportMinimapCallback(
       [ctx]() { openExportMinimapDialog(ctx); });
-}
-
-void CallbackMediator::wirePlatformCallbacks(Context &ctx) {
-  GLFWwindow *native = static_cast<GLFWwindow *>(ctx.window->getNativeHandle());
-  ctx.callback_router->initialize(native, ctx.hotkey, [ctx]() {
-    return ctx.state_manager->isInState(AppStateManager::State::Editor);
-  });
 }
 
 void CallbackMediator::wireTabCallbacks(Context &ctx) {

@@ -9,16 +9,13 @@
 
 #include "Controllers/HotkeyController.h"
 #include "Controllers/ReplaceController.h"
+#include "Core/KeyCodes.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
-
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 
 #include <array>
 #include <chrono>
@@ -44,7 +41,6 @@ inline void testTabSwitchCancelsAsyncAndPendingPlanWithSessionIsolation() {
   s2.map.getOrCreateTile(Domain::Position{5, 5, 7})
       ->setGround(makeItem(store, 100));
 
-  RecordingNotificationSink sink;
   std::optional<SessionID> confirmed_sid;
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
@@ -52,7 +48,7 @@ inline void testTabSwitchCancelsAsyncAndPendingPlanWithSessionIsolation() {
                         : (id == 2u ? s2.bind(&store)
                                     : ReplaceSessionBinding{});
       },
-      &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
+      tmp.path / "rules.toml", tmp.path / "cache", false);
   ctrl.setOnConfirmExecuteRequested(
       [&](SessionID sid, std::string, std::string) { confirmed_sid = sid; });
 
@@ -113,9 +109,8 @@ inline void testMidPlanRuleEditScopeChangeAndLoadRuleSetCancelPlan() {
   FakeSession s1(512, 512);
   populate16Chunks(s1.map, store);
 
-  RecordingNotificationSink sink;
   size_t confirm_count = 0u;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.setOnConfirmExecuteRequested(
       [&](SessionID, std::string, std::string) { ++confirm_count; });
 
@@ -215,14 +210,13 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
       ->setGround(makeItem(store, 100));
   s2.selection.selectGround(&s2.map, Domain::Position{10, 10, 7});
 
-  RecordingNotificationSink sink;
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
         return id == 1u ? s1.bind(&store, sprites)
                         : (id == 2u ? s2.bind(&store, sprites)
                                     : ReplaceSessionBinding{});
       },
-      &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
+      tmp.path / "rules.toml", tmp.path / "cache", false);
 
   ctrl.open(1u);
   waitUntilVisualReady(ctrl, 1u);
@@ -303,10 +297,12 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
                "areCanvasHotkeysBlocked must return true after setting");
 
   // Delete, Ctrl+Z, Ctrl+S, and Esc must all be completely blocked!
-  h.hotkeys.processKey(GLFW_KEY_DELETE, 0, true, false);
-  h.hotkeys.processKey(GLFW_KEY_Z, GLFW_MOD_CONTROL, true, false);
-  h.hotkeys.processKey(GLFW_KEY_S, GLFW_MOD_CONTROL, true, false);
-  h.hotkeys.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  using Core::KeyCode;
+  using Core::KeyMod;
+  h.hotkeys.processKey(KeyCode::Delete, KeyMod::None, true, false);
+  h.hotkeys.processKey(KeyCode::Z, KeyMod::Control, true, false);
+  h.hotkeys.processKey(KeyCode::S, KeyMod::Control, true, false);
+  h.hotkeys.processKey(KeyCode::Escape, KeyMod::None, true, false);
 
   requireCheck(map->getTile(pos)->getItemCount() == 1u &&
                    map->getTile(pos)->getItem(0)->getServerId() == 1650u,
@@ -324,22 +320,22 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
   requireCheck(!h.hotkeys.areCanvasHotkeysBlocked(),
                "areCanvasHotkeysBlocked must return false after clearing");
 
-  h.hotkeys.processKey(GLFW_KEY_S, GLFW_MOD_CONTROL, true, false);
+  h.hotkeys.processKey(KeyCode::S, KeyMod::Control, true, false);
   requireCheck(save_called, "Unblocked Ctrl+S must invoke save callback");
 
-  h.hotkeys.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  h.hotkeys.processKey(KeyCode::Escape, KeyMod::None, true, false);
   requireCheck(!h.coord.isMagicWandToggled(),
                "Unblocked Esc (1st press) must unwind Magic Wand toggle");
-  h.hotkeys.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  h.hotkeys.processKey(KeyCode::Escape, KeyMod::None, true, false);
   requireCheck(h.sel().isEmpty(),
                "Unblocked Esc (2nd press) must clear selection");
 
   h.sel().selectItem(map, pos, 0u);
-  h.hotkeys.processKey(GLFW_KEY_DELETE, 0, true, false);
+  h.hotkeys.processKey(KeyCode::Delete, KeyMod::None, true, false);
   requireCheck(map->getTile(pos)->getItemCount() == 0u,
                "Unblocked Delete must delete selected item");
 
-  h.hotkeys.processKey(GLFW_KEY_Z, GLFW_MOD_CONTROL, true, false);
+  h.hotkeys.processKey(KeyCode::Z, KeyMod::Control, true, false);
   requireCheck(map->getTile(pos)->getItemCount() == 1u &&
                    map->getTile(pos)->getItem(0)->getServerId() == 1650u,
                "Unblocked Ctrl+Z must undo deletion");
@@ -362,9 +358,8 @@ inline void testSelectionScopeOnSelectionChangedCancelsActiveAndPendingPlan() {
     s1.selection.selectGround(&s1.map, pos);
   }
 
-  RecordingNotificationSink sink;
   size_t confirm_count = 0u;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.setOnConfirmExecuteRequested(
       [&](SessionID, std::string, std::string) { ++confirm_count; });
 

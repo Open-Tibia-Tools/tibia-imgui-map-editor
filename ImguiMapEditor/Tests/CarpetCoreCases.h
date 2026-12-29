@@ -96,7 +96,9 @@ inline void requireCarpetCoreCases() {
     intent.positions = {{5, 6, 7}};
     intent.context.brushRegistry = &reg;
     intent.context.ownerBrushId = reg.getBrushId(carpetA);
-    auto diffs = engine.plan(map, intent);
+    Services::Autoborder::AutoborderScratch scratch;
+    Services::Autoborder::TileDiffList diffs;
+    engine.planInto(map, intent, scratch, diffs, false);
     require(!diffs.empty(), "cross-brush carpet replace plan must emit diffs");
     Services::Autoborder::applyTileDiffs(map, std::move(diffs));
 

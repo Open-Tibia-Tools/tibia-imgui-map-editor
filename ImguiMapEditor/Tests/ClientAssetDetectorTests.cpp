@@ -238,17 +238,13 @@ void testClientVersionAndMapOpValidation(const fs::path& tmp, const fs::path& pr
     TilesetService tilesets(brushes);
     MapOperationHandler handler(cfg, reg, recent, view, tabs, brushes, tilesets);
 
-    std::vector<std::string> errors;
-    handler.setNotificationCallback([&](MapOperationHandler::NotificationType type, const std::string& msg) {
-        if (type == MapOperationHandler::NotificationType::Error) errors.push_back(msg);
-    });
     handler.handleOpenRecentMap(tmp / "nonexistent.otbm", 2);
-    require(!errors.empty() && errors.back().find("appearances-*.dat") != std::string::npos,
+    require(handler.getLastError().find("appearances-*.dat") != std::string::npos,
             "MapOperationHandler should report missing appearances-*.dat");
 }
 
 void testClientAssetDetector(const fs::path& protoDir, const fs::path& legacyDir) {
-    const auto lDet = ClientAssetDetector::detectDetailed(legacyDir);
+    const auto lDet = ClientAssetDetector::detectDetailed(legacyDir, "", "", {});
     require(lDet.detected_source == ItemDataSource::DAT && !lDet.is_encrypted_enc3 && lDet.fatal_error.empty(),
             "Legacy detector source/fatal mismatch");
     require(lDet.base.dat_signature == 0x66667777u && lDet.base.spr_signature == 0x88889999u, "Sig mismatch");
@@ -257,9 +253,8 @@ void testClientAssetDetector(const fs::path& protoDir, const fs::path& legacyDir
                 lDet.base.transparency == true, "Legacy Gen6 flags/transparency mismatch");
     require(lDet.sprite_count == 2u && lDet.object_count == 1u && lDet.outfit_count == 1u,
             "Legacy sprite/object/outfit counts mismatch");
-    require(ClientAssetDetector::detect(legacyDir, "", "").dat_format == DatFormat::Format1057, "detect() mismatch");
 
-    const auto pDet = ClientAssetDetector::detectDetailed(protoDir);
+    const auto pDet = ClientAssetDetector::detectDetailed(protoDir, "", "", {});
     require(pDet.detected_source == ItemDataSource::Protobuf && !pDet.is_encrypted_enc3 && pDet.fatal_error.empty(),
             "Protobuf detected_source/fatal mismatch");
     require(pDet.sprite_sheet_count == 2 && pDet.object_count == 2 && pDet.outfit_count == 1 &&
@@ -415,7 +410,7 @@ void testConditionalTesty() {
 
     const fs::path dir1525 = testyDir / "tibia-client-15.25.0a00a0";
     if (fs::exists(dir1525 / "assets" / "catalog-content.json")) {
-        const auto det = ClientAssetDetector::detectDetailed(dir1525);
+        const auto det = ClientAssetDetector::detectDetailed(dir1525, "", "", {});
         require(det.detected_source == ItemDataSource::Protobuf && det.sprite_sheet_count == 4927 &&
                 det.object_count == 42107 && det.outfit_count == 1443,
                 "Testy 15.25 ClientAssetDetector counts mismatch");
@@ -456,7 +451,8 @@ void testConditionalTesty() {
         cv.setExtended(lc.ext); cv.setFrameDurations(lc.dur); cv.setFrameGroups(lc.grp);
 
         std::map<uint32_t, ClientVersion> vers{{lc.ver, cv}};
-        const auto det = ClientAssetDetector::detectDetailed(dir, "Tibia.dat", "Tibia.spr", &vers);
+        const auto hints = ClientAssetDetector::buildHintSnapshot(vers, {});
+        const auto det = ClientAssetDetector::detectDetailed(dir, "Tibia.dat", "Tibia.spr", hints);
         require(det.detected_source == ItemDataSource::DAT && det.base.dat_signature == datSig,
                 std::string(lc.folder) + " ClientAssetDetector failed");
         const auto* best = ClientSignatureDetector::detectBestProfile(dir, vers);

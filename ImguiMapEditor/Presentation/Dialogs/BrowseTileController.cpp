@@ -6,7 +6,6 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/ContainerSessionActions.h"
 #include "Presentation/Dialogs/TileStackActionDispatcher.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyApplier.h"
@@ -15,6 +14,7 @@
 #include "Services/Properties/PropertyValidator.h"
 #include "Services/Properties/TileActionService.h"
 #include "Services/Selection/SelectionService.h"
+#include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 
@@ -446,9 +446,7 @@ void BrowseTileController::processConfirmationDialog(
                         pending->baseline_live_edit);
       if (item_stale) {
         if (ctx.show_notifications) {
-          showWarning(
-              "Item changed externally; pending property edit cancelled.",
-              2500);
+          spdlog::warn("Item changed externally; pending property edit cancelled.");
         }
         if (ctx.window && tile &&
             ctx.window->getSelectedTarget() == pending->target) {

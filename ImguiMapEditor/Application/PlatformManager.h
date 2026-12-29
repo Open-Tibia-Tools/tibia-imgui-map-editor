@@ -2,28 +2,43 @@
 
 #include "Controllers/WindowController.h"
 #include "Platform/ImGuiBackend.h"
-#include "Platform/PlatformCallbackRouter.h"
+#include "Platform/SdlFileDialogService.h"
+#include "Platform/SdlPlatformPaths.h"
+#include "Platform/SdlSystemLauncher.h"
 #include "Services/ConfigService.h"
 
 namespace MapEditor {
 
+namespace Rendering {
+class GpuDevice;
+}
+
 class PlatformManager {
 public:
-  /// Default constructor
   PlatformManager();
-
-  /// Destructor - ensures safe shutdown
   ~PlatformManager();
 
-  // No copy/move
   PlatformManager(const PlatformManager &) = delete;
   PlatformManager &operator=(const PlatformManager &) = delete;
 
-  /// Initialize platform components (Window, ImGui, NFD)
-  /// Must be called after SettingsRegistry is loaded
-  bool initialize(Services::ConfigService &config);
+  /// Register SDL3 platform paths with StoragePaths (safe before SettingsRegistry::load)
+  void initializePaths();
 
-  /// Shutdown platform components
+  /// Initialize SDL3 window and file dialog service.
+  /// Must be called after SettingsRegistry is loaded and before GpuDevice init.
+  bool initializeWindow(Services::ConfigService &config);
+
+  /// Initialize ImGui SDL3 + SDL_GPU3 backend after GpuDevice creation.
+  bool initializeImGui(Rendering::GpuDevice &gpu_device,
+                       Services::ConfigService &config);
+
+  /// Shutdown ImGui backend (must run BEFORE RenderingManager::shutdownGpu()).
+  void shutdownImGui();
+
+  /// Shutdown SDL3 window and platform paths (must run AFTER shutdownGpu()).
+  void shutdownWindow();
+
+  /// Shutdown all platform components (ImGui then Window).
   void shutdown();
 
   /// Update window state. Returns false if frame should be skipped.
@@ -35,29 +50,31 @@ public:
   /// Save window state to config
   void saveWindowState(Services::ConfigService &config) const;
 
-  // Accessors
+  Platform::SdlWindow &getWindow() { return window_controller_.getWindow(); }
+  const Platform::SdlWindow &getWindow() const {
+    return window_controller_.getWindow();
+  }
 
-  /// Get the main application window
-  Platform::GlfwWindow &getWindow() { return window_controller_.getWindow(); }
-  /// Get the main application window (const)
-  const Platform::GlfwWindow &getWindow() const { return window_controller_.getWindow(); }
-
-  /// Get the ImGui backend
   Platform::ImGuiBackend &getImGuiBackend() { return imgui_backend_; }
-  /// Get the ImGui backend (const)
-  const Platform::ImGuiBackend &getImGuiBackend() const { return imgui_backend_; }
+  const Platform::ImGuiBackend &getImGuiBackend() const {
+    return imgui_backend_;
+  }
 
-  /// Get the platform callback router
-  Platform::PlatformCallbackRouter &getCallbackRouter() { return callback_router_; }
-  /// Get the platform callback router (const)
-  const Platform::PlatformCallbackRouter &getCallbackRouter() const { return callback_router_; }
+  Core::IFileDialogService &getFileDialogService() noexcept {
+    return file_dialog_service_;
+  }
+  Core::ISystemLauncher &getSystemLauncher() noexcept {
+    return system_launcher_;
+  }
 
 private:
+  Platform::SdlPlatformPaths platform_paths_;
   Core::WindowController window_controller_;
   Platform::ImGuiBackend imgui_backend_;
-  Platform::PlatformCallbackRouter callback_router_;
-  bool shutdown_ = false;
-  bool nfd_initialized_ = false;
+  Platform::SdlFileDialogService file_dialog_service_;
+  Platform::SdlSystemLauncher system_launcher_;
+  bool paths_registered_ = false;
+  bool window_initialized_ = false;
 };
 
 } // namespace MapEditor

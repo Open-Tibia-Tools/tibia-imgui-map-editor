@@ -1,34 +1,39 @@
 #pragma once
 
-#include "IWindow.h"
-#include <memory>
+#include "Core/ThemeType.h"
+#include <cstdint>
 
-struct GLFWcursor;
+struct SDL_Cursor;
 
-namespace MapEditor {
-namespace Platform {
+namespace MapEditor::Rendering {
+class GpuDevice;
+class GpuFrameContext;
+}
+
+namespace MapEditor::Platform {
+
+class SdlWindow;
 
 /**
- * ImGui backend initialization, single-owner DPI scaling, and shutdown.
- *
- * Separates ImGui platform/renderer backend setup from Application.
+ * ImGui backend initialization, single-owner DPI/theme scaling, and shutdown.
  */
 class ImGuiBackend {
 public:
     ImGuiBackend();
     ~ImGuiBackend();
 
-    // Non-copyable
     ImGuiBackend(const ImGuiBackend&) = delete;
     ImGuiBackend& operator=(const ImGuiBackend&) = delete;
 
     /**
-     * Initialize ImGui with GLFW and OpenGL3 backends.
+     * Initialize ImGui with SDL3 and SDL_GPU3 backends.
      * @param window The platform window to attach to
+     * @param gpu_device Initialized SDL_GPU device
      * @param ini_path Optional path to imgui.ini file (must be stable pointer)
      * @return true if successful
      */
-    bool initialize(IWindow& window, const char* ini_path = nullptr);
+    bool initialize(SdlWindow& window, Rendering::GpuDevice& gpu_device,
+                    const char* ini_path = nullptr);
 
     /**
      * Shutdown ImGui backends.
@@ -36,39 +41,49 @@ public:
     void shutdown();
 
     /**
-     * Begin a new ImGui frame (syncs monitor DPI scaling before ImGui::NewFrame).
+     * Begin a new ImGui frame (syncs DPI/theme scaling before ImGui::NewFrame).
      */
     void newFrame();
 
     /**
-     * Render ImGui draw data.
+     * Upload ImGui vertex/index buffers and pending font/texture updates
+     * before beginning the swapchain render pass.
      */
-    void renderDrawData();
+    void prepareDrawData(Rendering::GpuFrameContext& frame_ctx);
+
+    /**
+     * Record ImGui draw commands into an active swapchain render pass.
+     */
+    void renderDrawData(Rendering::GpuFrameContext& frame_ctx);
+
+    /**
+     * Set active editor theme and bump theme epoch so style metrics/colors
+     * are cleanly rebuilt and scaled on the next frame.
+     */
+    void setTheme(ThemeType theme);
 
     /**
      * Temporarily override the OS mouse cursor with a native crosshair
-     * (e.g. during map-canvas Teleport "Pick from map" mode) without fighting
-     * ImGui's own cursor management.
+     * without fighting ImGui's own cursor management.
      */
     void setCrosshairCursorOverride(bool active);
 
     [[nodiscard]] bool isInitialized() const { return initialized_; }
-    [[nodiscard]] float getDpiScale() const { return dpi_scale_; }
 
 private:
-    struct DpiScaleState;
-
     void syncDpiScale();
     void syncBaseFontSize();
-    void applyDpiScale(float scale);
+    void applyStyleAndScale(float ui_scale);
 
-    void* native_window_ = nullptr;
-    GLFWcursor* crosshair_cursor_ = nullptr;
+    SdlWindow* window_ = nullptr;
+    SDL_Cursor* crosshair_cursor_ = nullptr;
+    ThemeType theme_ = ThemeType::DocumentDark;
+    uint64_t theme_epoch_ = 1;
+    uint64_t applied_theme_epoch_ = 0;
     float dpi_scale_ = 1.0f;
-    std::unique_ptr<DpiScaleState> dpi_state_;
     bool initialized_ = false;
+    bool style_initialized_ = false;
     bool crosshair_override_active_ = false;
 };
 
-} // namespace Platform
-} // namespace MapEditor
+} // namespace MapEditor::Platform

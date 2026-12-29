@@ -1,11 +1,15 @@
 #include "Rendering/Light/LightManager.h"
+
 #include "Core/Config.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include <algorithm>
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 namespace {
 
@@ -26,21 +30,60 @@ inline int32_t clampCenterWindow(int32_t &cmin, int32_t &cmax) {
 
 } // namespace
 
-bool LightManager::initialize() {
+bool LightManager::initialize(GpuDevice &device, GpuPipelineCache &pipelines) {
+  shutdown();
+
+  if (!device.isValid() || !pipelines.isInitialized()) {
+    spdlog::error("LightManager::initialize: invalid GpuDevice or "
+                  "GpuPipelineCache");
+    return false;
+  }
+
   cache_ = std::make_unique<LightCache>();
   texture_ = std::make_unique<LightTexture>();
-  overlay_ = std::make_unique<LightOverlay>(shader_directory_);
+  overlay_ = std::make_unique<LightOverlay>();
   gatherer_ = std::make_unique<LightGatherer>();
 
-  if (!texture_->initialize()) {
-    spdlog::error("LightManager: Failed to initialize texture");
+  if (!texture_->initialize(device)) {
+    spdlog::error("LightManager: Failed to initialize LightTexture");
+    shutdown();
     return false;
   }
-  if (!overlay_->initialize()) {
-    spdlog::error("LightManager: Failed to initialize overlay");
+  if (!overlay_->initialize(device, pipelines)) {
+    spdlog::error("LightManager: Failed to initialize LightOverlay");
+    shutdown();
     return false;
   }
+
+  device_ = &device;
+  initialized_ = true;
   return true;
+}
+
+void LightManager::shutdown() noexcept {
+  resetWorkerPool();
+  if (overlay_) {
+    overlay_->shutdown();
+  }
+  if (texture_) {
+    texture_->shutdown();
+  }
+  cache_.reset();
+  gatherer_.reset();
+  texture_.reset();
+  overlay_.reset();
+  device_ = nullptr;
+  initialized_ = false;
+  tex_valid_ = false;
+  tex_clamped_x_ = false;
+  tex_clamped_y_ = false;
+  force_update_ = true;
+  has_last_sig_ = false;
+  last_config_ = {};
+  dirty_source_chunks_.clear();
+  expanded_dirty_sources_scratch_.clear();
+  dirty_source_jobs_scratch_.clear();
+  resetDirtyBox();
 }
 
 void LightManager::setConfig(bool show_all_floors) {
@@ -55,11 +98,8 @@ void LightManager::resetDirtyBox() {
   dirty_max_cy_ = -1;
 }
 
-void LightManager::markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad) {
-  const int32_t min_cx = cx - pad;
-  const int32_t max_cx = cx + pad;
-  const int32_t min_cy = cy - pad;
-  const int32_t max_cy = cy + pad;
+void LightManager::markDirtyChunkRect(int32_t min_cx, int32_t min_cy,
+                                      int32_t max_cx, int32_t max_cy) {
   if (!has_dirty_chunks_) {
     dirty_min_cx_ = min_cx;
     dirty_max_cx_ = max_cx;
@@ -75,26 +115,21 @@ void LightManager::markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad) {
 }
 
 void LightManager::invalidateChunk(int32_t cx, int32_t cy, int16_t floor) {
-  if (cache_) {
-    int16_t z_min = 0;
-    int16_t z_max = 15;
-    if (floor >= 0) {
-      if (floor <= GROUND_LAYER) {
-        z_min = 0;
-        z_max = GROUND_LAYER;
-      } else {
-        z_min = static_cast<int16_t>(std::max(8, floor - 2));
-        z_max = static_cast<int16_t>(std::min(15, floor + 2));
-      }
+  if (cache_ && gatherer_) {
+    // Avoid unbounded queue growth while lighting is disabled or across massive
+    // bulk edits (e.g. full-map replace); fall back cleanly to full rebuild.
+    if ((has_last_sig_ && !last_config_.enabled) ||
+        dirty_source_chunks_.size() >= 4096u) {
+      dirty_source_chunks_.clear();
+      gatherer_->clearSourceCache();
+      cache_->clear();
+      force_update_ = true;
+      return;
     }
-    const int32_t pad = std::max(1, last_chunk_pad_);
-    for (int16_t z = z_min; z <= z_max; ++z) {
-      cache_->invalidateRegion(cx - pad, cy - pad, cx + pad, cy + pad, z);
-    }
-    if (!has_last_sig_ ||
-        (last_sig_.current_floor >= z_min && last_sig_.current_floor <= z_max)) {
-      markDirtyChunkBox(cx, cy, pad);
-    }
+    // Lazy source-delta gating: record only the mutated source chunk and defer
+    // LightCache eviction / LightTexture sub-rect upload until planLightUpdate()
+    // verifies whether light sources or active shade masks actually changed.
+    dirty_source_chunks_.push_back(DirtySourceKey{cx, cy, floor});
   } else {
     force_update_ = true;
   }
@@ -110,45 +145,44 @@ void LightManager::invalidateAll() {
   tex_clamped_y_ = false;
   force_update_ = true;
   has_last_sig_ = false;
+  dirty_source_chunks_.clear();
   resetDirtyBox();
   if (cache_) {
     cache_->clear();
   }
+  if (gatherer_) {
+    gatherer_->clearSourceCache();
+  }
 }
 
-void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
-                          int viewport_height, float camera_x, float camera_y,
-                          float zoom, int start_floor, int end_floor,
-                          int current_floor, uint8_t ambient_level,
-                          uint8_t ambient_color) {
-  Domain::LightConfig config;
-  config.enabled = true;
-  config.ambient_level = ambient_level;
-  config.ambient_color = ambient_color;
-  render(map, viewport_width, viewport_height, camera_x, camera_y, zoom,
-         current_floor, start_floor, end_floor, config);
-}
-
-void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
-                          int viewport_height, float camera_x, float camera_y,
-                          float zoom, int current_floor, int start_floor,
-                          int end_floor, const Domain::LightConfig &config) {
-  if (!config.enabled || !cache_ || !texture_ || !overlay_ || !gatherer_) {
-    return;
+LightManager::PlannedUpload LightManager::planLightUpdate(
+    const Domain::ChunkedMap &map, int viewport_width, int viewport_height,
+    float camera_x, float camera_y, float zoom, int current_floor,
+    int start_floor, int end_floor, const Domain::LightConfig &config) {
+  if (!config.enabled) {
+    last_config_.enabled = false;
+    return {};
+  }
+  if (!initialized_ || !cache_ || !texture_ || !overlay_ || !gatherer_) {
+    return {};
   }
   if (viewport_width <= 0 || viewport_height <= 0 || zoom <= 0.0f ||
       !std::isfinite(zoom)) {
-    return;
+    return {};
   }
 
   const float tiles_x = viewport_width / (32.0f * zoom);
   const float tiles_y = viewport_height / (32.0f * zoom);
-  const int req_start_x = static_cast<int>(std::floor(camera_x - tiles_x / 2)) - 1;
-  const int req_end_x = static_cast<int>(std::ceil(camera_x + tiles_x / 2)) + 2;
-  const int req_start_y = static_cast<int>(std::floor(camera_y - tiles_y / 2)) - 1;
-  const int req_end_y = static_cast<int>(std::ceil(camera_y + tiles_y / 2)) + 2;
+  const int req_start_x =
+      static_cast<int>(std::floor(camera_x - tiles_x / 2)) - 1;
+  const int req_end_x =
+      static_cast<int>(std::ceil(camera_x + tiles_x / 2)) + 2;
+  const int req_start_y =
+      static_cast<int>(std::floor(camera_y - tiles_y / 2)) - 1;
+  const int req_end_y =
+      static_cast<int>(std::ceil(camera_y + tiles_y / 2)) + 2;
   if (req_end_x <= req_start_x || req_end_y <= req_start_y) {
-    return;
+    return {};
   }
 
   const bool effective_show_all = (show_all_floors_override_ >= 0)
@@ -194,16 +228,25 @@ void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
       need_clamp_y ? (tex_clamped_y_ && target_cmin_y == tex_chunk_start_y_)
                    : (req_start_y >= tex_start_y_ &&
                       req_end_y <= tex_start_y_ + tex_h_);
-  const bool fits_in_tex = tex_valid_ && fits_x && fits_y;
+  const bool fits_in_tex =
+      tex_valid_ && texture_->isValid() && fits_x && fits_y;
 
-  // Path 1: Fast hit (steady, pan within overscan, or zoom-in)
+  // Evaluate queued dirty source chunks before deciding Path 1 vs Path 2.
+  // If no light sources or active shade masks changed (e.g. non-luminous grass
+  // brush strokes), has_dirty_chunks_ stays false and Path 1 skips all
+  // LightCache recomputation and LightTexture sub-rect uploads.
   if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
-      !has_dirty_chunks_) {
-    applyOverlay(viewport_width, viewport_height, camera_x, camera_y, zoom);
-    return;
+      !dirty_source_chunks_.empty()) {
+    resolveDirtySourceChunks(map, current_floor, start_floor, end_floor);
   }
 
-  // Path 2: Dirty sub-rect update (brush edits / undo / redo)
+  // Path 1: Fast hit (steady, pan within overscan, zoom-in, or light-neutral edit)
+  if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
+      !has_dirty_chunks_) {
+    return {};
+  }
+
+  // Path 2: Dirty sub-rect update (brush edits / undo / redo with real light delta)
   if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
       has_dirty_chunks_) {
     const int32_t sub_cmin_x = std::max(dirty_min_cx_, tex_chunk_start_x_);
@@ -239,24 +282,24 @@ void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
           if (!g) {
             continue;
           }
-          copyChunkToBuffer(*g, cx, cy, tex_chunk_start_x_, tex_chunk_start_y_,
-                            tex_w_, viewport_buffer_);
           copyChunkToBuffer(*g, cx, cy, sub_cmin_x, sub_cmin_y, sub_w,
                             subrect_scratch_);
         }
       }
 
-      texture_->uploadSubRect(subrect_scratch_.data(),
-                              (sub_cmin_x - tex_chunk_start_x_) * 32,
-                              (sub_cmin_y - tex_chunk_start_y_) * 32, sub_w,
-                              sub_h);
+      return PlannedUpload{
+          .kind = UploadKind::SubRect,
+          .x = (sub_cmin_x - tex_chunk_start_x_) * 32,
+          .y = (sub_cmin_y - tex_chunk_start_y_) * 32,
+          .w = sub_w,
+          .h = sub_h,
+      };
     }
-
-    applyOverlay(viewport_width, viewport_height, camera_x, camera_y, zoom);
-    return;
+    return {};
   }
 
   // Path 3: Chunk-aligned overscan window rebuild
+  flushDirtySourcesBeforeFullRebuild(current_floor, start_floor, end_floor);
   cache_->ensureConfig(sig);
 
   const int base_chunks_x = req_cmax_x - req_cmin_x + 1;
@@ -319,10 +362,87 @@ void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
     }
   }
 
-  texture_->upload(viewport_buffer_, tex_w_, tex_h_);
-  tex_valid_ = true;
-  applyOverlay(viewport_width, viewport_height, camera_x, camera_y, zoom);
+  return PlannedUpload{
+      .kind = UploadKind::Full,
+      .x = 0,
+      .y = 0,
+      .w = tex_w_,
+      .h = tex_h_,
+  };
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
+                           int viewport_height, float camera_x, float camera_y,
+                           float zoom, int current_floor, int start_floor,
+                           int end_floor, const Domain::LightConfig &config,
+                           SDL_GPUCopyPass *copy_pass,
+                           GpuStagingRing &staging) {
+  if (copy_pass == nullptr) {
+    return;
+  }
+  const PlannedUpload plan =
+      planLightUpdate(map, viewport_width, viewport_height, camera_x, camera_y,
+                      zoom, current_floor, start_floor, end_floor, config);
+  switch (plan.kind) {
+  case UploadKind::None:
+    break;
+  case UploadKind::SubRect:
+    if (!texture_->uploadSubRect(copy_pass, staging, subrect_scratch_.data(),
+                                 plan.x, plan.y, plan.w, plan.h)) {
+      tex_valid_ = false;
+      force_update_ = true;
+    }
+    break;
+  case UploadKind::Full:
+    if (texture_->upload(copy_pass, staging, viewport_buffer_, plan.w,
+                         plan.h)) {
+      tex_valid_ = true;
+    } else {
+      tex_valid_ = false;
+      force_update_ = true;
+    }
+    break;
+  }
+}
+
+void LightManager::record(SDL_GPUCommandBuffer *cmd,
+                          SDL_GPURenderPass *render_pass,
+                          SDL_GPUTextureFormat target_format,
+                          int viewport_width, int viewport_height,
+                          float camera_x, float camera_y, float zoom) const {
+  if (!initialized_ || !tex_valid_ || !texture_ || !texture_->isValid() ||
+      !overlay_ || !last_config_.enabled || cmd == nullptr ||
+      render_pass == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+    return;
+  }
+  if (viewport_width <= 0 || viewport_height <= 0 || zoom <= 0.0f ||
+      !std::isfinite(zoom)) {
+    return;
+  }
+
+  const float world_x = static_cast<float>(tex_start_x_) * 32.0f;
+  const float world_y = static_cast<float>(tex_start_y_) * 32.0f;
+  const float screen_x =
+      (world_x - camera_x * 32.0f) * zoom + viewport_width / 2.0f;
+  const float screen_y =
+      (world_y - camera_y * 32.0f) * zoom + viewport_height / 2.0f;
+  const float screen_w = static_cast<float>(tex_w_) * 32.0f * zoom;
+  const float screen_h = static_cast<float>(tex_h_) * 32.0f * zoom;
+  if (screen_w <= 0.0f || screen_h <= 0.0f) {
+    return;
+  }
+
+  const glm::mat4 projection = glm::ortho(
+      0.0f, static_cast<float>(viewport_width),
+      static_cast<float>(viewport_height), 0.0f, -1.0f, 1.0f);
+  glm::mat4 model(1.0f);
+  model = glm::translate(model, glm::vec3(screen_x, screen_y, 0.0f));
+  model = glm::scale(model, glm::vec3(screen_w, screen_h, 1.0f));
+
+  overlay_->applyWithMvp(cmd, render_pass, texture_->handle(), target_format,
+                         projection * model, texture_->getUvScale(),
+                         texture_->getUvMin(), texture_->getUvMax());
+}
+
+} // namespace MapEditor::Rendering

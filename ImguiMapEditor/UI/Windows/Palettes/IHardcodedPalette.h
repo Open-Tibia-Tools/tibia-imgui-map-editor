@@ -58,7 +58,6 @@ struct HardcodedPaletteContext {
   std::function<void(uint16_t)> onActiveZoneChanged;
   std::function<void()> onMapModified;
   std::function<void()> onInvalidateMapRender;
-  std::function<void(int, const std::string &)> onNotify;
 };
 
 class IHardcodedPalette {

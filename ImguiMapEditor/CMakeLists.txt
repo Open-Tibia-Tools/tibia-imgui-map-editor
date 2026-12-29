@@ -48,8 +48,8 @@ option(TME_EXCLUDE_TESTS_FROM_ALL "Exclude unit tests and benchmarks from defaul
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 # Find packages (works with both vcpkg and Conan)
-find_package(glad CONFIG REQUIRED)
-find_package(glfw3 CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -61,28 +61,7 @@ find_package(fmt REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(LibLZMA REQUIRED)
 find_package(Stb REQUIRED)
-
-# nativefiledialog-extended: Try vcpkg first, fallback to local ext/ for Conan
-find_package(nfd CONFIG QUIET)
-if(NOT nfd_FOUND)
-    message(STATUS "nfd not found via package manager, using local ext/nativefiledialog-extended")
-    
-    # Set platform for nfd
-    if(WIN32)
-        set(nfd_PLATFORM PLATFORM_WIN32)
-        set(nfd_COMPILER COMPILER_MSVC)
-    elseif(APPLE)
-        set(nfd_PLATFORM PLATFORM_MACOS)
-        set(nfd_COMPILER COMPILER_GNU)
-    else()
-        set(nfd_PLATFORM PLATFORM_LINUX)
-        set(nfd_COMPILER COMPILER_GNU)
-    endif()
-    
-    # Add the local nfd subdirectory
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/ext/nativefiledialog-extended ext_nfd)
-    set(NFD_LOCAL TRUE)
-endif()
+find_package(magic_enum CONFIG REQUIRED)
 
 # Fetch ImGui with docking support
 include(FetchContent)
@@ -101,8 +80,9 @@ set(IMGUI_SOURCES
     ${IMGUI_DIR}/imgui_draw.cpp
     ${IMGUI_DIR}/imgui_tables.cpp
     ${IMGUI_DIR}/imgui_widgets.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_sdlgpu3.cpp
+    ${IMGUI_DIR}/misc/freetype/imgui_freetype.cpp
     ${IMGUI_DIR}/misc/cpp/imgui_stdlib.cpp
 )
 
@@ -141,6 +121,7 @@ set(DOMAIN_SOURCES
     Domain/Zones/TfsZoneStore.cpp
     Domain/CopyBuffer.cpp
     Domain/ItemDefinitionStore.cpp
+    Domain/Spatial/ChunkTileMask.cpp
     Domain/Selection/SelectionBucket.cpp
     Domain/History/TileSnapshot.cpp
     Domain/History/TileSnapshotCodec.cpp
@@ -153,12 +134,18 @@ set(RENDERING_SOURCES
     Rendering/Animation/CreatureAnimation.cpp
     Rendering/Animation/ItemAnimation.cpp
     Rendering/Core/Texture.cpp
-    Rendering/Core/Shader.cpp
-    Rendering/Core/VertexArray.cpp
+    Rendering/Core/GpuDevice.cpp
+    Rendering/Core/GpuStagingRing.cpp
+    Rendering/Core/GpuFrameContext.cpp
+    Rendering/Core/GpuShaderLoader.cpp
+    Rendering/Core/GpuPipelineCache.cpp
+    Rendering/Core/GpuRenderTarget.cpp
+    Rendering/Core/GpuReadback.cpp
+    Rendering/Core/GpuTexture.cpp
+    Rendering/Core/SpriteUploadStager.cpp
     Rendering/Camera/ViewCamera.cpp
     Rendering/Map/MapRenderer.cpp
     Rendering/Core/RenderPipeline.cpp
-    Rendering/Core/Framebuffer.cpp
     Rendering/Resources/AtlasShelfAllocator.cpp
     Rendering/Resources/TextureAtlas.cpp
     Rendering/Resources/AtlasManager.cpp
@@ -175,10 +162,7 @@ set(RENDERING_SOURCES
     Rendering/Sprites/SpriteManager.cpp
     Rendering/Backend/SpriteBatch.cpp
     Rendering/Backend/SpriteBatchTileOps.cpp
-    Rendering/Backend/RingBuffer.cpp
-    Rendering/Core/PixelBufferObject.cpp
     Rendering/Backend/MultiDrawIndirectRenderer.cpp
-    Rendering/Resources/ShaderLoader.cpp
     Rendering/Map/TileRenderer.cpp
     Rendering/Map/TileRendererDiagonal.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
@@ -195,6 +179,8 @@ set(RENDERING_SOURCES
     Rendering/Overlays/OverlayAtlasBatch.cpp
     Rendering/Overlays/SilhouetteMaskTexture.cpp
     Rendering/Overlays/SilhouetteOverlayRenderer.cpp
+    Rendering/Overlays/TileMaskGpuBuffer.cpp
+    Rendering/Overlays/TileMaskOverlayRenderer.cpp
     # ItemPreviewRenderer.cpp removed - now using unified PreviewRenderer
     Rendering/Light/LightGatherer.cpp
     Rendering/Light/LightTexture.cpp
@@ -208,7 +194,6 @@ set(RENDERING_SOURCES
     Rendering/Minimap/MinimapOverviewCache.cpp
     Rendering/Minimap/MinimapRenderer.cpp
     Rendering/Minimap/ChunkedMapMinimapSource.cpp
-    Rendering/Core/RenderTarget.cpp
     Rendering/Visibility/ChunkVisibilityManager.cpp
     Rendering/Tile/SpriteGeometry.cpp
     Rendering/Tile/ItemRenderer.cpp
@@ -221,7 +206,6 @@ set(RENDERING_SOURCES
     Rendering/Overlays/OverlayCollector.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
     Rendering/Tile/CreatureSpriteHelper.cpp
-    Application/Frame/RenderOrchestrator.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
     Rendering/Passes/TerrainPass.cpp
@@ -341,6 +325,7 @@ set(SERVICES_SOURCES
     Services/GamePreview/PreviewPathfinder.cpp
     Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
+    Services/Autoborder/AutoborderScratch.cpp
     Services/Autoborder/AutoborderFootprintOps.cpp
     Services/Autoborder/DualGridBorderPlanner.cpp
     Services/Autoborder/DualGridStampPatterns.cpp
@@ -565,6 +550,7 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/MapFormatOptionsWidget.cpp
     UI/Widgets/HighlightPreferencesSection.cpp
+    UI/Widgets/HotkeyEditorModal.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -604,9 +590,11 @@ set(UI_SOURCES
 )
 
 set(PLATFORM_SOURCES
-    Platform/GlfwWindow.cpp
+    Platform/SdlFileDialogService.cpp
+    Platform/SdlPlatformPaths.cpp
+    Platform/SdlSystemLauncher.cpp
+    Platform/SdlWindow.cpp
     Platform/ImGuiBackend.cpp
-    Platform/PlatformCallbackRouter.cpp
 )
 
 set(APPLICATION_SOURCES
@@ -660,6 +648,7 @@ set(APPLICATION_SOURCES
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp
+    Application/Frame/RenderOrchestrator.cpp
 )
 
 set(CONTROLLER_SOURCES
@@ -687,7 +676,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/OutfitOverlay.cpp
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
-    Presentation/Overlays/PreviewModernPerimeterCache.cpp
+    Presentation/Overlays/PreviewTileMaskRenderer.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
     Presentation/Overlays/PreviewOverlaySilhouetteRenderer.cpp
     Presentation/Overlays/PreviewOverlayTileRenderer.cpp
@@ -739,6 +728,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushBucketController.cpp
     Brushes/BrushSelectionState.cpp
     Brushes/BrushStrokeSession.cpp
+    Brushes/StrokeFootprintRasterizer.cpp
     Brushes/BrushTileExecutor.cpp
     Brushes/BrushTileResolver.cpp
     Brushes/BuiltinBrushSet.cpp
@@ -795,17 +785,20 @@ set(BRUSHES_SOURCES
     Brushes/Data/DoodadAlternative.cpp
 )
 
-set(CORE_SOURCES
+set(ENGINE_SOURCES
     ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
     ${IO_SOURCES}
     ${SERVICES_SOURCES}
-    ${UI_SOURCES}
+    ${BRUSHES_SOURCES}
+    ${RENDERING_SOURCES}
+)
+
+set(CORE_SOURCES
     ${PLATFORM_SOURCES}
     ${APPLICATION_SOURCES}
     ${CONTROLLER_SOURCES}
     ${PRESENTATION_SOURCES}
-    ${BRUSHES_SOURCES}
+    ${UI_SOURCES}
     Application.cpp
     ${IMGUI_SOURCES}
 )
@@ -818,41 +811,24 @@ function(apply_tme_warnings target_name)
     endif()
 endfunction()
 
-# Shared static library so TibiaMapEditor and all tests compile the engine once
-add_library(TibiaMapEditorCore STATIC ${CORE_SOURCES})
-set_target_properties(TibiaMapEditorCore PROPERTIES
+# Pure engine static library (ImGui-free: Domain, IO, Services, Brushes, Rendering)
+add_library(TibiaMapEditorEngine STATIC ${ENGINE_SOURCES})
+set_target_properties(TibiaMapEditorEngine PROPERTIES
     UNITY_BUILD ${TME_UNITY_BUILD}
     FOLDER "Engine"
 )
-apply_tme_warnings(TibiaMapEditorCore)
+apply_tme_warnings(TibiaMapEditorEngine)
 
-if(NFD_LOCAL AND TARGET nfd)
-    set_target_properties(nfd PROPERTIES FOLDER "Engine")
-endif()
-
-# Keep third-party ImGui translation units warning-free
-if(MSVC)
-    set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/W0")
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-w")
-endif()
-
-target_include_directories(TibiaMapEditorCore PUBLIC
+target_include_directories(TibiaMapEditorEngine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
-target_include_directories(TibiaMapEditorCore SYSTEM PUBLIC
-    ${IMGUI_DIR}
-    ${IMGUI_DIR}/backends
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/imguinotify
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/stb
+target_include_directories(TibiaMapEditorEngine SYSTEM PUBLIC
     ${Stb_INCLUDE_DIR}
 )
 
-target_link_libraries(TibiaMapEditorCore PUBLIC
-    glad::glad
-    glfw
+target_link_libraries(TibiaMapEditorEngine PUBLIC
+    SDL3::SDL3
     glm::glm
     spdlog::spdlog
     nlohmann_json::nlohmann_json
@@ -863,20 +839,46 @@ target_link_libraries(TibiaMapEditorCore PUBLIC
     fmt::fmt
     ZLIB::ZLIB
     LibLZMA::LibLZMA
+    magic_enum::magic_enum
 )
 
-if(NFD_LOCAL)
-    target_link_libraries(TibiaMapEditorCore PUBLIC nfd)
-else()
-    target_link_libraries(TibiaMapEditorCore PUBLIC nfd::nfd)
-endif()
-
 if(WIN32)
-    target_compile_definitions(TibiaMapEditorCore PUBLIC
+    target_compile_definitions(TibiaMapEditorEngine PUBLIC
         NOMINMAX
         WIN32_LEAN_AND_MEAN
     )
 endif()
+
+# Shared UI/Application static library (Platform, Application, Controllers, Presentation, UI, ImGui)
+add_library(TibiaMapEditorCore STATIC ${CORE_SOURCES})
+set_target_properties(TibiaMapEditorCore PROPERTIES
+    UNITY_BUILD ${TME_UNITY_BUILD}
+    FOLDER "Engine"
+)
+apply_tme_warnings(TibiaMapEditorCore)
+
+# Keep third-party ImGui translation units warning-free
+if(MSVC)
+    set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/W0")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-w")
+endif()
+
+target_include_directories(TibiaMapEditorCore SYSTEM PUBLIC
+    ${IMGUI_DIR}
+    ${IMGUI_DIR}/backends
+    ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6
+)
+
+target_compile_definitions(TibiaMapEditorCore PUBLIC
+    IMGUI_ENABLE_FREETYPE
+)
+
+target_link_libraries(TibiaMapEditorCore PUBLIC
+    TibiaMapEditorEngine
+    SDL3::SDL3
+    Freetype::Freetype
+)
 
 # Main executable
 add_executable(${PROJECT_NAME} main.cpp)
@@ -933,8 +935,17 @@ endfunction()
 
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(BrushCoreTests Tests/BrushCoreTests.cpp SOURCE_DIR_MACRO BRUSH_CORE_TESTS_SOURCE_DIR LABELS brush)
+add_tme_test(KeyCodeAndHotkeyTomlTests Tests/KeyCodeAndHotkeyTomlTests.cpp SOURCE_DIR_MACRO KEYCODE_HOTKEY_TESTS_SOURCE_DIR LABELS core io services ui)
+add_tme_test(FileDialogServiceTests Tests/FileDialogServiceTests.cpp LABELS core platform)
+add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp LABELS rendering gpu)
+target_sources(HidpiFramebufferSizingTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(SdlGpuValidationAndLifecycleTests Tests/SdlGpuValidationAndLifecycleTests.cpp LABELS rendering gpu)
+target_sources(SdlGpuValidationAndLifecycleTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(ImGuiNearestSamplerTests Tests/ImGuiNearestSamplerTests.cpp LABELS rendering ui gpu)
+target_sources(ImGuiNearestSamplerTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
-add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
+add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gpu)
+target_sources(BrushSettingsTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
 add_tme_test(DoodadPreviewSmoke Tests/DoodadPreviewSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(DoodadXmlSmoke Tests/DoodadXmlSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
@@ -964,6 +975,7 @@ add_tme_test(BucketRegionCollectorTests Tests/BucketRegionCollectorTests.cpp LAB
 add_tme_test(BucketRegionPreviewTests Tests/BucketRegionPreviewTests.cpp LABELS brush selection)
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
+add_tme_test(ChunkTileMaskTests Tests/ChunkTileMaskTests.cpp LABELS core)
 add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
 add_tme_test(ServerParityMatrixTests Tests/ServerParityMatrixTests.cpp LABELS core io services ui)
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
@@ -993,32 +1005,44 @@ add_tme_test(CarpetSilhouetteMorphologyTests Tests/CarpetSilhouetteMorphologyTes
 add_tme_test(ModernErasePreviewTests Tests/ModernErasePreviewTests.cpp LABELS core brush services rendering ui)
 add_tme_test(ActiveStrokeDiffTrackerTests Tests/ActiveStrokeDiffTrackerTests.cpp LABELS core brush services)
 add_tme_test(ActiveStrokeSilhouetteTests Tests/ActiveStrokeSilhouetteTests.cpp LABELS core brush services selection)
-add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gpu)
+target_sources(SilhouetteOverlayGlTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(TileMaskOverlayTests Tests/TileMaskOverlayTests.cpp LABELS rendering gpu)
+target_sources(TileMaskOverlayTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
 add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
 add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
 add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
 add_tme_test(AtlasShelfAllocatorTests Tests/AtlasShelfAllocatorTests.cpp LABELS core rendering)
-add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering)
-add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering gpu)
+target_sources(LargeSpriteRenderTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gpu)
+target_sources(LargeSpriteGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
 add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
 add_tme_test(ClientIoAndStartupTests Tests/ClientIoAndStartupTests.cpp SOURCE_DIR_MACRO CLIENT_IO_STARTUP_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(ClientConfigRemediationTests Tests/ClientConfigRemediationTests.cpp SOURCE_DIR_MACRO REMEDIATION_TESTS_SOURCE_DIR LABELS core io services ui)
-add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp LABELS rendering gl)
+add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp LABELS rendering gpu)
+target_sources(RenderCacheParityTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(AnimationParityTests Tests/AnimationParityTests.cpp LABELS core io rendering)
 add_tme_test(UiSpriteFactoryTests Tests/UiSpriteFactoryTests.cpp LABELS core io services rendering)
-add_tme_test(AnimationRenderParityTests Tests/AnimationRenderParityTests.cpp LABELS rendering gl)
-add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gl)
-add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gl)
+add_tme_test(AnimationRenderParityTests Tests/AnimationRenderParityTests.cpp LABELS rendering gpu)
+target_sources(AnimationRenderParityTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gpu)
+target_sources(RenderCacheEdgeCaseTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gpu)
+target_sources(LargeViewportLightStrokeTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MinimapTests Tests/MinimapTests.cpp LABELS core io services rendering)
-add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gpu)
+target_sources(MinimapGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(LightingParityTests Tests/LightingParityTests.cpp LABELS core services rendering)
 add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LABELS core io services rendering)
 add_tme_test(PreviewInteractionsTests Tests/PreviewInteractionsTests.cpp SOURCE_DIR_MACRO PREVIEW_INTERACTIONS_SOURCE_DIR LABELS core io services)
-add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gl)
-add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
+add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gpu)
+target_sources(IngamePreviewGlTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gpu)
+target_sources(WallOcclusionGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
 add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
@@ -1033,8 +1057,10 @@ add_tme_test(NpcSpawnAndSplitParityTests Tests/NpcSpawnAndSplitParityTests.cpp L
 add_tme_test(ServerParityWavesRegressionTests Tests/ServerParityWavesRegressionTests.cpp LABELS core brush io services)
 add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(BrushStrokePolishTests Tests/BrushStrokePolishTests.cpp SOURCE_DIR_MACRO BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR LABELS core brush services ui)
-add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
-add_tme_test(SpawnFloorOcclusionGlTests Tests/SpawnFloorOcclusionGlTests.cpp SOURCE_DIR_MACRO SPAWN_FLOOR_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gpu)
+target_sources(TileIndicatorGpuParityTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(SpawnFloorOcclusionGlTests Tests/SpawnFloorOcclusionGlTests.cpp SOURCE_DIR_MACRO SPAWN_FLOOR_GL_SOURCE_DIR LABELS rendering gpu)
+target_sources(SpawnFloorOcclusionGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(TechnicalEraserNavTests Tests/TechnicalEraserNavTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalHouseParityTests Tests/TechnicalHouseParityTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalZoneSpawnTests Tests/TechnicalZoneSpawnTests.cpp LABELS core brush io services ui)
@@ -1080,27 +1106,41 @@ if(TME_BUILD_BENCHMARKS)
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     add_executable(PerformanceBenchmark EXCLUDE_FROM_ALL Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+    add_executable(VisualProofCapture EXCLUDE_FROM_ALL Tests/VisualProofCapture.cpp)
 else()
     add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+    add_executable(VisualProofCapture Tests/VisualProofCapture.cpp)
 endif()
 apply_tme_warnings(PerformanceBenchmark)
+apply_tme_warnings(VisualProofCapture)
 target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
+target_link_libraries(VisualProofCapture PRIVATE TibiaMapEditorCore)
 set_target_properties(PerformanceBenchmark PROPERTIES
+    FOLDER "Benchmarks"
+    RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+)
+set_target_properties(VisualProofCapture PROPERTIES
     FOLDER "Benchmarks"
     RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
 )
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     set_target_properties(PerformanceBenchmark PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+    set_target_properties(VisualProofCapture PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
 endif()
 if(WIN32)
-    target_link_libraries(PerformanceBenchmark PRIVATE psapi)
+    target_link_libraries(PerformanceBenchmark PRIVATE psapi dxgi)
+    target_link_libraries(VisualProofCapture PRIVATE psapi dxgi)
 endif()
 endif()
 
 if(TME_ENABLE_PCH)
+    target_precompile_headers(TibiaMapEditorEngine PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/PchEngine.h"
+    )
     target_precompile_headers(TibiaMapEditorCore PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/Pch.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/PchUi.h"
     )
 endif()
 
@@ -1120,11 +1160,19 @@ endif()
 
 if(TME_ENABLE_ARCH_OPTIMIZATIONS)
     if(MSVC)
+        target_compile_options(TibiaMapEditorEngine PRIVATE
+            "$<$<CONFIG:Release>:/arch:AVX2>"
+            "$<$<CONFIG:RelWithDebInfo>:/arch:AVX2>"
+        )
         target_compile_options(TibiaMapEditorCore PRIVATE
             "$<$<CONFIG:Release>:/arch:AVX2>"
             "$<$<CONFIG:RelWithDebInfo>:/arch:AVX2>"
         )
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(TibiaMapEditorEngine PRIVATE
+            "$<$<CONFIG:Release>:-march=native>"
+            "$<$<CONFIG:RelWithDebInfo>:-march=native>"
+        )
         target_compile_options(TibiaMapEditorCore PRIVATE
             "$<$<CONFIG:Release>:-march=native>"
             "$<$<CONFIG:RelWithDebInfo>:-march=native>"
@@ -1138,6 +1186,7 @@ endif()
 # so authoritative ImguiMapEditor assets (clients_templates.toml, shaders, fonts)
 # copied below are never overwritten by stale copies in ../data.
 # Never copy or overwrite user-writable clients_saved.* or legacy JSON config files.
+set(_tme_asset_commands)
 set(TME_DATA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../data")
 if(EXISTS "${TME_DATA_SOURCE}")
     set(TME_COPY_DATA_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/copy_bundled_data.cmake")
@@ -1150,50 +1199,55 @@ file(COPY "${SRC}/"
     PATTERN "hotkeys.json" EXCLUDE
 )
 ]=])
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    list(APPEND _tme_asset_commands
         COMMAND ${CMAKE_COMMAND}
             "-DSRC=${TME_DATA_SOURCE}"
             "-DDST=$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
             -P "${TME_COPY_DATA_SCRIPT}"
-        COMMENT "Copying version data folders..."
     )
 else()
     message(WARNING "Data directory not found at ${TME_DATA_SOURCE} — version-specific data will not be copied to build output")
 endif()
 
 # Copy authoritative data files (clients_templates.toml, shaders, fonts)
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+list(APPEND _tme_asset_commands
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts"
-    # Copy clients_templates.toml
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/clients_templates.toml"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/clients_templates.toml"
-    # Copy shaders
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
-    # Copy fonts
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6/fa-solid-900.ttf"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts/fa-solid-900.ttf"
-    COMMENT "Copying data files..."
 )
 
 # Copy bundled UI icon assets (assets/png, assets/Minimap)
 set(TME_ASSETS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
 if(EXISTS "${TME_ASSETS_SOURCE}")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    list(APPEND _tme_asset_commands
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${TME_ASSETS_SOURCE}"
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
-        COMMENT "Copying bundled UI icon assets..."
     )
 else()
     message(WARNING "Assets directory not found at ${TME_ASSETS_SOURCE} - UI icon assets will not be copied to build output")
 endif()
+
+add_custom_target(TibiaMapEditorAssets
+    ${_tme_asset_commands}
+    COMMENT "Syncing runtime data, shaders, fonts, and UI icon assets..."
+)
+set_target_properties(TibiaMapEditorAssets PROPERTIES FOLDER "Engine")
+unset(_tme_asset_commands)
+
+add_dependencies(TibiaMapEditorEngine TibiaMapEditorAssets)
+add_dependencies(TibiaMapEditorCore TibiaMapEditorAssets)
+add_dependencies(${PROJECT_NAME} TibiaMapEditorAssets)
 
 # Installation
 install(TARGETS ${PROJECT_NAME}

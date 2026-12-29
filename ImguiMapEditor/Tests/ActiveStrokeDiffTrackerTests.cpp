@@ -1,5 +1,7 @@
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/StrokeFootprintRasterizer.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Data/DoodadAlternative.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -209,7 +211,7 @@ void testUShapedGroundDragOverGrass() {
     fx.ctrl.continueStroke(p);
   }
 
-  const auto &tracker = fx.preview.getActiveStrokeTracker();
+  auto &tracker = fx.preview.getActiveStrokeTracker();
   require(tracker.isActive() && tracker.hasChanges() && !tracker.isEraseStroke(),
           "U-shaped Ground drag must activate tracker with accumulated changes");
   require(!tracker.hasAnyAlert(),
@@ -298,7 +300,7 @@ void testWallHollowUnionInteriorRestoration() {
   fx.ctrl.beginStroke(0u, false);
   fx.ctrl.continueStroke({20, 20, 7});
 
-  const auto &tracker = fx.preview.getActiveStrokeTracker();
+  auto &tracker = fx.preview.getActiveStrokeTracker();
   require(tracker.isActive() && tracker.useSameDiagWallCutout() &&
               !tracker.useClosedOuterSilhouette(),
           "Wall stroke must set useSameDiagWallCutout()");
@@ -331,7 +333,7 @@ void testCarpetFlagsAndDeferredMetadataExclusion() {
   fx.ctrl.beginStroke(0u, false);
   fx.ctrl.continueStroke({25, 25, 7});
   fx.ctrl.continueStroke({26, 25, 7});
-  const auto &tracker = fx.preview.getActiveStrokeTracker();
+  auto &tracker = fx.preview.getActiveStrokeTracker();
   require(tracker.isActive() && tracker.hasChanges() &&
               tracker.useClosedOuterSilhouette() &&
               !tracker.useSameDiagWallCutout() && tracker.tileCount() >= 2u,
@@ -364,7 +366,7 @@ void testCarpetFlagsAndDeferredMetadataExclusion() {
 // 4. Ctrl+Erase & Eraser drag accumulation (removed_items, deleted_to_void, neighbor AutoBorderDelta).
 void testCtrlEraseAndEraserDragAccumulation() {
   StrokeTestFixture fx;
-  const auto &tracker = fx.preview.getActiveStrokeTracker();
+  auto &tracker = fx.preview.getActiveStrokeTracker();
 
   // (4a) Ground Ctrl+Erase -> deleted-to-void + resolved removed_ground
   addItemToTile(fx.map, fx.cd, {30, 20, 7}, 100, true);
@@ -448,7 +450,7 @@ void testNoOpGroundDragHasNoChanges() {
   fx.ctrl.beginStroke(0u, false);
   fx.ctrl.continueStroke({45, 20, 7});
   fx.ctrl.continueStroke({46, 20, 7});
-  const auto &tracker = fx.preview.getActiveStrokeTracker();
+  auto &tracker = fx.preview.getActiveStrokeTracker();
   require(tracker.isActive() && !tracker.hasChanges() &&
               tracker.tileCount() == 0u,
           "100% no-op drag over identical Dirt must report hasChanges() == false");
@@ -465,7 +467,7 @@ void testNoOpGroundDragHasNoChanges() {
 // 6. Raw & Doodad multi-step drag accumulation.
 void testRawAndDoodadMultiStepDragAccumulation() {
   StrokeTestFixture fx;
-  const auto &tracker = fx.preview.getActiveStrokeTracker();
+  auto &tracker = fx.preview.getActiveStrokeTracker();
 
   // (6a) RawBrush multi-step drag across 3 tiles
   for (int x = 50; x <= 52; ++x)
@@ -603,6 +605,61 @@ void testDualMonsterNpcIndependentTracking() {
   fx.history.endOperation(&fx.map, nullptr);
 }
 
+// 8. Tier-0 lazy ChunkTileMask + SweptFootprintRasterizer parity + AB=OFF history isolation.
+void testTier0MaskSweptRasterizerAndAbOffHistory() {
+  StrokeTestFixture fx;
+
+  // (8a) Verify stampConvexLine matches naive per-center union across Square & Circle.
+  for (const auto shape : {Services::BrushShape::Square, Services::BrushShape::Circle}) {
+    fx.settings.setBrushShape(shape);
+    fx.settings.setExactBrushSize(true);
+    fx.settings.setBrushSizeAxes(15, 11);
+    const auto line = Brushes::computeBresenhamLine({20, 20, 7}, {52, 37, 7});
+    Domain::ChunkTileMask swept;
+    require(Brushes::StrokeFootprintRasterizer::stampConvexLine(
+                fx.settings.getCachedRowSpans(false), line, swept),
+            "stampConvexLine must populate tiles");
+    Domain::ChunkTileMask naive;
+    for (const auto &c : line) {
+      for (const auto &p : fx.settings.getBrushPositions(c, false)) {
+        (void)naive.set(p);
+      }
+    }
+    require(swept.tileCount() == naive.tileCount(),
+            "Swept convex line count must equal naive per-center union");
+    naive.forEachPosition([&](const Position &p) {
+      require(swept.contains(p), "Swept convex line missing tile from naive union");
+    });
+  }
+
+  // (8b) AB=OFF Ground drag must NOT record untouched halo neighbors in HistoryManager.
+  fx.settings.setBrushShape(Services::BrushShape::Square);
+  fx.settings.setStandardSize(0); // 1x1
+  fx.settings.setAutoBorder(false);
+  addItemToTile(fx.map, fx.cd, {40, 40, 7}, 101, true);
+  addItemToTile(fx.map, fx.cd, {41, 40, 7}, 101, true);
+  TestHarness::setTestBrush(fx.ctrl, fx.dirt);
+  fx.ctrl.beginStroke(0u, false);
+  fx.ctrl.continueStroke({40, 40, 7});
+
+  require(fx.history.findPendingBeforeBytes({40, 40, 7}).has_value(),
+          "AB=OFF painted tile must be recorded in HistoryManager");
+  require(!fx.history.findPendingBeforeBytes({41, 40, 7}).has_value(),
+          "AB=OFF must NOT record untouched neighbor tile in HistoryManager");
+
+  // (8c) Tier-0 getTouchedMask() + lazy on-demand materialization via findTile().
+  auto &tracker = fx.preview.getActiveStrokeTracker();
+  require(tracker.getTouchedMask().contains({40, 40, 7}) &&
+              tracker.findCachedTile({40, 40, 7}) == nullptr,
+          "Tier-0 touched mask must track painted tile without eager Tier-1 decode");
+  const auto *st = tracker.findTile({40, 40, 7});
+  require(st != nullptr && st->has_primary &&
+              st->ground_role == PreviewItemRole::Primary &&
+              tracker.findCachedTile({40, 40, 7}) == st,
+          "Lazy findTile() must materialize AB=OFF tile into Primary ground diff");
+  fx.ctrl.endStroke();
+}
+
 } // namespace
 
 int main() {
@@ -614,6 +671,7 @@ int main() {
     testNoOpGroundDragHasNoChanges();
     testRawAndDoodadMultiStepDragAccumulation();
     testDualMonsterNpcIndependentTracking();
+    testTier0MaskSweptRasterizerAndAbOffHistory();
     std::cout << "ActiveStrokeDiffTrackerTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

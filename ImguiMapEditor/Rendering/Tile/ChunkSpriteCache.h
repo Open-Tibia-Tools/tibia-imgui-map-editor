@@ -1,8 +1,10 @@
 #pragma once
+
 #include "Core/FlatHashMap.h"
 #include "Rendering/Backend/TileInstance.h"
-#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/GpuHandles.h"
 #include "Rendering/Tile/AnimatedPatch.h"
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -15,29 +17,34 @@ class Tile;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuPipelineCache;
+class GpuStagingRing;
+
 /**
  * GPU Mega-Buffer Arena + O(1) LRU Chunk Cache.
  *
- * ARCHITECTURE:
- * - Allocates fixed-size GPU slabs (24 MB = 524,288 TileInstances each) with
- *   a coalescing free-list allocator and 3-frame deferred block recycling.
- * - Eliminates per-chunk VBO creation/destruction and per-chunk GL state
- *   changes; all visible chunks in a slab render in ONE glMultiDrawElementsIndirect
- *   draw call while preserving strict Painter's Algorithm chunk order.
+ * - Allocates geometrically growable GPU slabs (16 -> 64 -> 128 MiB at 32B
+ *   TileInstance; up to 4 slabs = 512 MiB) via GPU-side copy-on-grow with
+ *   spatial row-band slab affinity, coalescing free lists, and 3-frame
+ *   deferred block/buffer recycling (zero mid-frame waitForIdle stalls).
  * - Stores ZERO CPU TileInstance copies after upload (uses one shared scratch
- *   buffer during generation), cutting RAM footprint from gigabytes to ~2 MB.
- * - Keeps recently visited floors warm via LRU instead of destructive floor
- *   pruning, eliminating floor-switch stutter.
+ *   buffer during generation).
+ * - Batches animated sprite_id patches into a single copy-pass + compute flush.
  */
 class ChunkSpriteCache {
 public:
-  static constexpr uint32_t SLAB_CAPACITY = 524288u;  // 512k instances = 24 MB/slab
-  static constexpr uint32_t MAX_SLABS = 12u;          // ~288 MB VRAM budget
+  static constexpr uint32_t INITIAL_SLAB_CAPACITY = 524288u;   // 16 MiB @ 32B
+  static constexpr uint32_t MID_SLAB_CAPACITY = 2097152u;      // 64 MiB @ 32B
+  static constexpr uint32_t MAX_SLAB_CAPACITY = 4194304u;      // 128 MiB @ 32B
+  static constexpr uint32_t MAX_SLABS = 4u;                    // <= 512 MiB VRAM
   static constexpr size_t MAX_CACHED_CHUNKS = 8192u;
   static constexpr uint32_t INVALID_SLOT = UINT32_MAX;
 
   struct CachedChunk {
     uint64_t key = 0;
+    int32_t chunk_x = 0;
+    int32_t chunk_y = 0;
     uint32_t slab_index = INVALID_SLOT;
     uint32_t base_instance = 0;
     uint32_t instance_count = 0;
@@ -60,7 +67,6 @@ public:
     std::vector<CreatureAnimatedPatch> creature_animated_patches;
     std::vector<const Domain::Tile *> tooltip_tiles;
 
-    // Intrusive doubly-linked LRU pointers (indices into pool_)
     uint32_t lru_prev = INVALID_SLOT;
     uint32_t lru_next = INVALID_SLOT;
     uint32_t pool_index = INVALID_SLOT;
@@ -75,9 +81,11 @@ public:
   ChunkSpriteCache(ChunkSpriteCache &&) noexcept = default;
   ChunkSpriteCache &operator=(ChunkSpriteCache &&) noexcept = default;
 
+  void setGpuDevice(GpuDevice *device);
+  [[nodiscard]] GpuDevice *getGpuDevice() const noexcept { return device_; }
+
   /**
    * Advance frame counter and recycle GPU blocks freed 3 frames ago.
-   * Call once per frame before rendering chunks.
    */
   void advanceFrame();
 
@@ -89,52 +97,68 @@ public:
   void clear();
 
   /**
-   * Retained for API compatibility. Eviction is now driven smoothly by the
-   * O(1) LRU budget so rapid floor switching keeps recently visited floors hot.
-   */
-  void prune(int8_t min_z, int8_t max_z);
-
-  /**
    * Upload generated TileInstances from caller/scratch buffer into the GPU
-   * mega-buffer arena. Frees CPU scratch automatically (none retained per chunk).
-   * @return true if empty or uploaded successfully; false if arena allocation failed.
+   * mega-buffer arena.
    */
-  bool uploadTiles(CachedChunk *chunk, const std::vector<TileInstance> &tiles);
+  bool uploadTiles(CachedChunk *chunk, const std::vector<TileInstance> &tiles,
+                   SDL_GPUCopyPass *copy_pass = nullptr,
+                   GpuStagingRing *staging = nullptr);
 
   /**
-   * Patch a single sprite_id field inside a cached chunk's GPU allocation
-   * (4-byte targeted glBufferSubData for animated items).
+   * Queue a 4-byte sprite_id patch for animated items/creatures.
    */
-  void patchSpriteId(const CachedChunk *chunk, uint32_t local_instance_index,
-                     uint32_t new_sprite_id);
+  void queueSpriteIdPatch(const CachedChunk *chunk,
+                          uint32_t local_instance_idx, uint32_t new_sprite_id);
 
   /**
-   * Get OpenGL VBO handle for a chunk's backing arena slab (0 if empty/invalid).
+   * Stage and upload all queued sprite_id patches into a single contiguous
+   * GPU patch buffer during an active copy pass. Follow with
+   * dispatchSpriteIdPatches() after ending the copy pass.
    */
-  GLuint getSlabVBO(uint32_t slab_index) const {
-    return (slab_index < slabs_.size() && slabs_[slab_index].vbo.isValid())
-               ? slabs_[slab_index].vbo.get()
-               : 0u;
+  bool prepareSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
+                              GpuStagingRing &staging);
+
+  /**
+   * Scatter prepared sprite_id patches into slab vertex buffers via compute
+   * shader (1 compute pass per touched slab instead of per-patch copy barriers).
+   */
+  void dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
+                               GpuPipelineCache &pipelines);
+
+  [[nodiscard]] bool hasPreparedSpriteIdPatches() const noexcept {
+    return !prepared_patch_runs_.empty();
+  }
+
+  [[nodiscard]] size_t getPendingPatchCount() const noexcept {
+    return pending_patches_.size();
   }
 
   /**
-   * Reusable scratch vector for building a chunk's TileInstances with zero
-   * per-chunk heap allocations.
+   * Get SDL_GPUBuffer handle for a chunk's backing arena slab (nullptr if
+   * empty/invalid).
    */
+  [[nodiscard]] SDL_GPUBuffer *
+  getSlabBuffer(uint32_t slab_index) const noexcept {
+    return (slab_index < slabs_.size() && slabs_[slab_index].buffer.isValid())
+               ? slabs_[slab_index].buffer.get()
+               : nullptr;
+  }
+
   std::vector<TileInstance> &getBuildScratch() { return build_scratch_; }
 
-  void setUsePersistentMapping(bool enabled) {
-    use_persistent_mapping_ = enabled;
+  [[nodiscard]] uint64_t getGlobalGeneration() const noexcept {
+    return global_generation_;
   }
-
-  bool isSlabPersistentlyMapped(uint32_t slab_index) const {
-    return slab_index < slabs_.size() && slabs_[slab_index].mapped_ptr != nullptr;
+  [[nodiscard]] uint64_t getFrameCounter() const noexcept {
+    return frame_counter_;
   }
-
-  uint64_t getGlobalGeneration() const { return global_generation_; }
-  uint64_t getFrameCounter() const { return frame_counter_; }
-  size_t getCacheSize() const { return index_map_.size(); }
-  size_t getTotalSprites() const { return total_cached_instances_; }
+  [[nodiscard]] size_t getCacheSize() const noexcept {
+    return index_map_.size();
+  }
+  [[nodiscard]] size_t getTotalSprites() const noexcept {
+    return total_cached_instances_;
+  }
+  [[nodiscard]] size_t getSlabCount() const noexcept { return slabs_.size(); }
 
 private:
   struct FreeBlock {
@@ -148,9 +172,20 @@ private:
     uint32_t size = 0;
   };
 
+  struct PendingSpriteIdPatch {
+    uint32_t slab_index = 0;
+    uint32_t byte_offset = 0;
+    uint32_t new_sprite_id = 0;
+  };
+
+  struct PreparedPatchRun {
+    uint32_t slab_index = 0;
+    uint32_t first_patch = 0;
+    uint32_t count = 0;
+  };
+
   struct GpuSlab {
-    DeferredVBOHandle vbo;
-    TileInstance *mapped_ptr = nullptr;
+    GpuBuffer buffer;
     uint32_t capacity = 0;
     uint32_t used = 0;
     std::vector<FreeBlock> free_blocks;
@@ -167,30 +202,39 @@ private:
   void touchLRU(uint32_t idx);
   void unlinkLRU(uint32_t idx);
   void evictLRUIfNeeded(uint32_t protect_idx);
-  void evictSlot(uint32_t idx);
+  void evictSlot(uint32_t idx, bool defer_free = true);
 
-  void releaseChunkAllocation(CachedChunk *chunk);
+  void releaseChunkAllocation(CachedChunk *chunk, bool defer_free = true);
   bool allocateInArena(uint32_t required_count, uint32_t protect_idx,
+                       int32_t chunk_y, SDL_GPUCopyPass *copy_pass,
                        uint32_t &out_slab, uint32_t &out_offset,
                        uint32_t &out_capacity);
-  bool createNewSlab();
+  bool createNewSlab(uint32_t min_instances);
+  bool growSlab(uint32_t slab_index, uint32_t min_total_capacity,
+                SDL_GPUCopyPass *copy_pass);
+  bool ensurePatchBufferCapacity(uint32_t required_bytes);
   void returnBlockToSlab(uint32_t slab_index, uint32_t offset, uint32_t size);
 
+  GpuDevice *device_ = nullptr;
   std::vector<GpuSlab> slabs_;
   std::array<std::vector<DeferredFree>, 3> deferred_frees_;
+  std::array<std::vector<GpuBuffer>, 3> retired_buffers_;
+  std::vector<PendingSpriteIdPatch> pending_patches_;
+  std::vector<PreparedPatchRun> prepared_patch_runs_;
+  GpuBuffer patch_buffer_;
+  uint32_t patch_buffer_bytes_ = 0;
   uint64_t frame_counter_ = 0;
 
   std::vector<CachedChunk> pool_;
   std::vector<uint32_t> free_pool_indices_;
   Core::FlatHashMap<uint64_t, uint32_t> index_map_;
 
-  uint32_t lru_head_ = INVALID_SLOT; // Most recently used
-  uint32_t lru_tail_ = INVALID_SLOT; // Least recently used
+  uint32_t lru_head_ = INVALID_SLOT;
+  uint32_t lru_tail_ = INVALID_SLOT;
 
   std::vector<TileInstance> build_scratch_;
   uint64_t global_generation_ = 0;
   size_t total_cached_instances_ = 0;
-  bool use_persistent_mapping_ = true;
 };
 
 } // namespace Rendering

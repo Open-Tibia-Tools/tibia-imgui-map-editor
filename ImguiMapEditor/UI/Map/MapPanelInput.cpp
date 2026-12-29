@@ -5,13 +5,13 @@
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
-#include "Core/INotificationSink.h"
+#include "Core/KeyCodes.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionService.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "UI/Core/ImGuiKeyMap.h"
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 #include <string_view>
 
 namespace MapEditor {
@@ -19,12 +19,10 @@ namespace UI {
 
 namespace {
 
-int readGlfwModifiers(const ImGuiIO &io) noexcept {
-  int mods = 0;
-  if (io.KeyCtrl) mods |= GLFW_MOD_CONTROL;
-  if (io.KeyShift) mods |= GLFW_MOD_SHIFT;
-  if (io.KeyAlt) mods |= GLFW_MOD_ALT;
-  return mods;
+int readModifierMask(const ImGuiIO &io) noexcept {
+  constexpr Core::KeyMod kInputMods =
+      Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
+  return static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
 }
 
 size_t dispatchMagicWandClick(const MapViewCamera &camera,
@@ -188,7 +186,7 @@ void MapPanelInput::handleBucketMode(
   }
   const ImGuiIO &io = ImGui::GetIO();
   const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
-  const int mods = readGlfwModifiers(io);
+  const int mods = readModifierMask(io);
 
   if (swallow_left_release_) {
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
@@ -236,11 +234,10 @@ void MapPanelInput::handleBucketMode(
     const auto fillResult = brush_controller_->confirmBucketAt(
         target_pos, liveMods, {}, hoveredItemId);
     if (fillResult.applied && fillResult.capped) {
-      Core::notifyWarning(
-          notification_sink_,
-          fillResult.capWarning.empty()
-              ? std::string_view("Fill stopped at the safety limit.")
-              : std::string_view(fillResult.capWarning));
+      spdlog::warn("[MapPanelInput] {}",
+                   fillResult.capWarning.empty()
+                       ? std::string_view("Fill stopped at the safety limit.")
+                       : std::string_view(fillResult.capWarning));
     }
     swallow_left_release_ = true;
   }
@@ -383,7 +380,7 @@ void MapPanelInput::handleTileSelection(
   ImGuiIO &io = ImGui::GetIO();
   glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
 
-  const int mods = readGlfwModifiers(io);
+  const int mods = readModifierMask(io);
 
   current_mouse_pos_ = mouse_pos;
 

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/Texture.h"
 #include "Services/StoragePaths.h"
 #include "Utils/ImageFileLoader.h"
@@ -139,7 +140,11 @@ std::filesystem::path resolveAssetsDirectory(
 
 IconTextureCache::~IconTextureCache() = default;
 
-void IconTextureCache::loadAll(const std::string &assetsDir) {
+void IconTextureCache::clear() noexcept { textures_.clear(); }
+
+void IconTextureCache::loadAll(const std::string &assetsDir,
+                               Rendering::GpuDevice *device) {
+  textures_.clear();
   constexpr std::array<std::string_view, 17> requiredIcons = {
       "optional_border",
       "eraser",
@@ -172,6 +177,13 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
       resolveAssetsDirectory(requestedDir, fallbackDirs);
   const std::string resolvedDirUtf8 = Utils::fromUtf8Path(resolvedDir);
   spdlog::info("[IconTextureCache] Loading assets from: {}", resolvedDirUtf8);
+
+  if (!device || !device->isValid()) {
+    spdlog::warn("[IconTextureCache] GpuDevice not initialized; skipping GPU "
+                 "texture upload for '{}'",
+                 resolvedDirUtf8);
+    return;
+  }
 
   auto loadIcon = [&](std::string_view iconName, bool required) {
     const std::string filename = std::format("{}.png", iconName);
@@ -221,7 +233,7 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
                               loaded.image.height);
 
     auto texture = std::make_unique<Rendering::Texture>(
-        static_cast<uint32_t>(loaded.image.width),
+        *device, static_cast<uint32_t>(loaded.image.width),
         static_cast<uint32_t>(loaded.image.height), loaded.image.data());
 
     if (!texture->isValid()) {
@@ -258,9 +270,7 @@ IconTextureCache::IconInfo IconTextureCache::getIcon(const std::string &name) co
   }
 
   const auto &tex = it->second;
-  return IconInfo{
-      static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-      tex->getWidth(), tex->getHeight()};
+  return IconInfo{tex->textureHandle(), tex->getWidth(), tex->getHeight()};
 }
 
 } // namespace MapEditor::UI

@@ -1,9 +1,10 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
-#include "Brushes/WallHollowStroke.h"
 #include "Domain/Position.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include <cstdint>
 #include <functional>
@@ -47,7 +48,7 @@ public:
   };
 
   BrushTileExecutor(BuiltinBrushSet &builtins, BrushSelectionState &selection,
-                    WallHollowPosSet &paintedPositions,
+                    Domain::ChunkTileMask &paintedMask,
                     DrawContext::AltGroundReplaceState &altReplaceState,
                     const NotifyCallback &onTilesMutated,
                     const StrokeFlags &strokeFlags) noexcept;
@@ -60,6 +61,10 @@ public:
   getAutoborderEngine() noexcept {
     return autoborderEngine_;
   }
+  [[nodiscard]] Services::Autoborder::AutoborderScratch &
+  getAutoborderScratch() noexcept {
+    return autoborderScratch_;
+  }
 
   [[nodiscard]] DrawContext createDrawContext(uint32_t modifiers,
                                               bool specialAction = false) const;
@@ -71,9 +76,11 @@ public:
   bool paintRecordedPositions(
       std::span<const Domain::Position> positions, uint32_t modifiers,
       bool specialAction = false,
-      std::optional<Domain::Position> anchorPos = std::nullopt);
+      std::optional<Domain::Position> anchorPos = std::nullopt,
+      bool positionsAlreadyFresh = false);
   void eraseRecordedPosition(const Domain::Position &pos);
-  bool eraseRecordedPositions(std::span<const Domain::Position> positions);
+  bool eraseRecordedPositions(std::span<const Domain::Position> positions,
+                              bool positionsAlreadyFresh = false);
   void applyWallLikeBatch(std::vector<Domain::Position> batch,
                           const Domain::Position &anchor, bool protectWalls,
                           bool protectMountains, uint32_t previewSeed);
@@ -111,7 +118,7 @@ private:
 
   BuiltinBrushSet &builtins_;
   BrushSelectionState &selection_;
-  WallHollowPosSet &paintedPositions_;
+  Domain::ChunkTileMask &paintedMask_;
   DrawContext::AltGroundReplaceState &altReplaceState_;
   const NotifyCallback &onTilesMutated_;
   const StrokeFlags &stroke_;
@@ -121,6 +128,7 @@ private:
   Services::ClientDataService *clientData_ = nullptr;
 
   Services::Autoborder::AutoborderEngine autoborderEngine_;
+  Services::Autoborder::AutoborderScratch autoborderScratch_;
 };
 
 } // namespace MapEditor::Brushes

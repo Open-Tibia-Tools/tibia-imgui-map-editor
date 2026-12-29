@@ -256,7 +256,9 @@ void requireGroundSequentialVsBatchedParity(const fs::path &tempDir) {
     intent.context.variation = 0;
     intent.context.modifiers = 0;
     intent.positions.assign(positions.begin(), positions.end());
-    auto diffs = engine.plan(map, intent);
+    MapEditor::Services::Autoborder::AutoborderScratch scratch;
+    MapEditor::Services::Autoborder::TileDiffList diffs;
+    engine.planInto(map, intent, scratch, diffs, false);
     require(!diffs.empty(), "batched parity plan produced no diffs");
     MapEditor::Services::Autoborder::applyTileDiffs(map, std::move(diffs));
   };

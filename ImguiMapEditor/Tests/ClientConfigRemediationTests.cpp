@@ -80,7 +80,7 @@ void testOtfiAndAssetDetector(const fs::path& tmp) {
     writeMinimalOtb(customDir / "items.otb", 3u, 57u);
     writeTextFile(customDir / "items.xml", "<items><item id=\"100\" name=\"grass\"/></items>");
 
-    const auto detCustom = ClientAssetDetector::detectDetailed(customDir);
+    const auto detCustom = ClientAssetDetector::detectDetailed(customDir, "", "", {});
     require(detCustom.detected_source == ItemDataSource::DAT && !detCustom.is_encrypted_enc3 &&
                 detCustom.fatal_error.empty(),
             "Custom OTFI + arbitrary *.dat/*.spr detection failed");
@@ -101,7 +101,7 @@ void testOtfiAndAssetDetector(const fs::path& tmp) {
     const fs::path alphaDir = tmp / "alpha_64_dir";
     writeGen6Dat(alphaDir / "MyGame.dat", 0x11223345u, 1u, false);
     writeMultiSpriteSpr(alphaDir / "MyGame.spr", 0x55667789u, 64u, true, true);
-    const auto detAlpha = ClientAssetDetector::detectDetailed(alphaDir);
+    const auto detAlpha = ClientAssetDetector::detectDetailed(alphaDir, "", "", {});
     require(detAlpha.base.transparency == true && detAlpha.sprite_count == 64u,
             "48-sample alpha SPR probe must detect transparency=true");
 
@@ -112,12 +112,12 @@ void testOtfiAndAssetDetector(const fs::path& tmp) {
     enc3.u32(0u);
     enc3.writeFile(enc3Dir / "Tibia.dat");
     enc3.writeFile(enc3Dir / "Tibia.spr");
-    const auto detEnc3 = ClientAssetDetector::detectDetailed(enc3Dir);
+    const auto detEnc3 = ClientAssetDetector::detectDetailed(enc3Dir, "", "", {});
     require(detEnc3.is_encrypted_enc3 && !detEnc3.fatal_error.empty(),
             "ENC3 magic must set is_encrypted_enc3 and fatal_error");
 
     // 4. catalog_cand .json-only fix: passing .dat/.spr must stay Legacy DAT
-    const auto detNotJson = ClientAssetDetector::detectDetailed(alphaDir, "MyGame.dat", "MyGame.spr");
+    const auto detNotJson = ClientAssetDetector::detectDetailed(alphaDir, "MyGame.dat", "MyGame.spr", {});
     require(detNotJson.detected_source == ItemDataSource::DAT,
             "Non-.json sprites/metadata must stay Legacy DAT");
 

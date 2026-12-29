@@ -20,6 +20,7 @@
 #include <imgui.h>
 #include <limits>
 #include <span>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 
@@ -74,12 +75,16 @@ EditTownDialog::parseTownId(std::string_view text) noexcept {
   return value;
 }
 
+void EditTownDialog::setEditId(uint32_t id) noexcept {
+  editId_ = id;
+  formatTownIdBuffer(idBuf_, editId_);
+}
+
 void EditTownDialog::openCreate(const Domain::ChunkedMap &map) {
   isCreateMode_ = true;
   originalId_ = 0;
   nameBuf_[0] = '\0';
-  editId_ = resolveInitialNewTownId(map);
-  formatTownIdBuffer(idBuf_, editId_);
+  setEditId(resolveInitialNewTownId(map));
   const int maxX = map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
   const int maxY = map.getHeight() > 0 ? static_cast<int>(map.getHeight()) : 65535;
   editX_ = std::clamp(std::max(1, static_cast<int>(map.getWidth()) / 2), 1, maxX);
@@ -99,8 +104,7 @@ void EditTownDialog::openEdit(const Domain::ChunkedMap &map, uint32_t townId) {
   isCreateMode_ = false;
   originalId_ = town->id;
   MapEditor::Utils::copyTruncate(nameBuf_, town->name);
-  editId_ = town->id;
-  formatTownIdBuffer(idBuf_, editId_);
+  setEditId(town->id);
   editX_ = town->temple_position.x;
   editY_ = town->temple_position.y;
   editZ_ = town->temple_position.z;
@@ -112,7 +116,6 @@ void EditTownDialog::openEdit(const Domain::ChunkedMap &map, uint32_t townId) {
 
 void EditTownDialog::startPickFromMap(
     Brushes::BrushController *brushController,
-    const std::function<void(int, const std::string &)> &onNotify,
     Core::ICanvasModeService *modeCoordinator) {
   if (!brushController || !modeCoordinator) {
     return;
@@ -142,9 +145,8 @@ void EditTownDialog::startPickFromMap(
         });
     modeCoordinator->activateBrush(tb,
                                    Core::BrushActivationReason::TownTemplePick);
-    if (onNotify) {
-      onNotify(0, "Click a ground tile on the map to pick temple position (Esc/Right-click to cancel).");
-    }
+    spdlog::info(
+        "Click a ground tile on the map to pick temple position (Esc/Right-click to cancel).");
   }
 }
 
@@ -312,7 +314,6 @@ void EditTownDialog::renderIdChangeWarning(
 
 void EditTownDialog::renderFormFields(
     const Domain::ChunkedMap &map, Brushes::BrushController *brushController,
-    const std::function<void(int, const std::string &)> &onNotify,
     Core::ICanvasModeService *modeCoordinator) {
   constexpr float kFieldWidth = 240.0f;
   if (!ImGui::BeginTable("##edit_town_tbl", 2,
@@ -381,7 +382,7 @@ void EditTownDialog::renderFormFields(
   if (ImGui::Button(ICON_FA_CROSSHAIRS " Pick from Map",
                     ImVec2(kFieldWidth, 0))) {
     ImGui::CloseCurrentPopup();
-    startPickFromMap(brushController, onNotify, modeCoordinator);
+    startPickFromMap(brushController, modeCoordinator);
   }
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -478,7 +479,6 @@ void EditTownDialog::renderFooterButtons(
 EditTownResult EditTownDialog::render(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
     Brushes::BrushController *brushController,
-    const std::function<void(int, const std::string &)> &onNotify,
     Core::ICanvasModeService *modeCoordinator) {
   EditTownResult result;
   Utils::drainPendingPopupModalClose(pendingCloseIdWarningTitle_);
@@ -514,7 +514,7 @@ EditTownResult EditTownDialog::render(
 
     {
       Typography::ScopedFont body_font(Typography::Role::Body);
-      renderFormFields(*map, brushController, onNotify, modeCoordinator);
+      renderFormFields(*map, brushController, modeCoordinator);
       bool idChanged = false;
       const bool canSave = renderValidationStatus(*map, idChanged);
       renderFooterButtons(map, history, canSave, idChanged, result);

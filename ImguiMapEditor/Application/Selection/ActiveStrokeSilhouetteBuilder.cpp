@@ -2,11 +2,14 @@
 
 #include "Application/Selection/MagicWandPreviewContour.h"
 #include "Application/Selection/SilhouetteTargetUtils.h"
+#include "Core/RenderLodPolicy.h"
+#include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/CompositeTileOverrideProvider.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -17,6 +20,7 @@
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -70,7 +74,7 @@ classifyStrokePrimary(const EntityId &id, const Domain::ItemType *,
                       const Domain::Item *, const void *raw_user) {
   const auto *ctx = static_cast<const StrokePassContext *>(raw_user);
   if (!ctx || !ctx->tracker) return SilhouetteMaskRole::Occluder;
-  const ActiveStrokeTile *st = ctx->tracker->findTile(id.position);
+  const ActiveStrokeTile *st = ctx->tracker->findCachedTile(id.position);
   if (!st || !st->has_primary) return SilhouetteMaskRole::Occluder;
   return isPrimaryStrokeRole(resolveLiveEntityRole(*st, id))
              ? SilhouetteMaskRole::Target
@@ -157,7 +161,7 @@ using Tier = ActiveStrokeSilhouetteTier;
   if (max_t.z < plan.front_z || min_t.z > plan.vis_back_z) return false;
 
   if (show_as_minimap || !req.sprite_manager ||
-      (kTileSize * safe_zoom) < B::kMinSpriteTilePx) {
+      !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(safe_zoom)) {
     plan.tier = Tier::PerimeterAndWashLod;
     return false;
   }
@@ -245,7 +249,7 @@ makeEnvKey(const ActiveStrokeSilhouetteRequest &req, float safe_zoom,
       .animate_creatures = vs ? vs->animate_creatures : true,
       .zoom_allows_anim = safe_zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD,
       .lod_active = Rendering::LODPolicy::isLodActive(safe_zoom),
-      .far_zoom_lod = (kTileSize * safe_zoom) < B::kMinSpriteTilePx,
+      .far_zoom_lod = !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(safe_zoom),
       .mask_step = MagicWandPreviewContour::computeMaskStep(safe_zoom),
       .zoom_q = req.extract_cpu_segments
                     ? static_cast<int>(std::lround(safe_zoom * 100.0f))
@@ -284,34 +288,85 @@ void collectSeedsAndInspect(
   sc.alert_overrides.clear();
   summary = {};
 
-  const auto *tracker = req.tracker;
+  auto *tracker = req.tracker;
+  const auto &touched_mask = tracker->getTouchedMask();
   const float active_off =
       Rendering::FloorIterator::getFloorOffset(req.active_floor, req.active_floor);
   const bool zoom_allows_anim =
       safe_zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
-  size_t visible_stroke_tiles = 0u;
-  for (const ActiveStrokeTile &st : tracker->getTiles()) {
-    const Domain::Position pos = st.pos;
-    if (pos.z < plan.front_z || pos.z > plan.vis_back_z) continue;
-    if (plan.use_viewport_clip) {
+  const int16_t z_lo = std::max(plan.front_z, touched_mask.getMinTile().z);
+  const int16_t z_hi = std::min(plan.vis_back_z, touched_mask.getMaxTile().z);
+
+  if (plan.use_viewport_clip) {
+    size_t visible_stroke_tiles = 0u;
+    for (int16_t z = z_lo; z <= z_hi; ++z) {
       const int32_t dpx = static_cast<int32_t>(std::lround(
-          Rendering::FloorIterator::getFloorOffset(req.active_floor, pos.z) -
+          Rendering::FloorIterator::getFloorOffset(req.active_floor, z) -
           active_off));
-      const int32_t wx = pos.x * 32 - dpx, wy = pos.y * 32 - dpx;
-      if (wx + 32 > req.vp_clip_min_x && wx < req.vp_clip_max_x &&
-          wy + 32 > req.vp_clip_min_y && wy < req.vp_clip_max_y &&
-          ++visible_stroke_tiles > B::kViewportMaxVisibleTiles) {
+      const int32_t vis_min_x = floorDivTilePx(req.vp_clip_min_x + dpx);
+      const int32_t vis_max_x = floorDivTilePx(req.vp_clip_max_x + dpx - 1);
+      const int32_t vis_min_y = floorDivTilePx(req.vp_clip_min_y + dpx);
+      const int32_t vis_max_y = floorDivTilePx(req.vp_clip_max_y + dpx - 1);
+      visible_stroke_tiles += touched_mask.popcountInBounds(
+          vis_min_x, vis_min_y, vis_max_x, vis_max_y, z,
+          B::kViewportMaxVisibleTiles + 1u - visible_stroke_tiles);
+      if (visible_stroke_tiles > B::kViewportMaxVisibleTiles) {
         summary.exceeded_visible_cap = true;
         return;
       }
-      if (wx + 32 <= req.vp_clip_min_x || wx - kMaxSpriteOverhangPx >= req.vp_clip_max_x ||
-          wy + 32 <= req.vp_clip_min_y || wy - kMaxSpriteOverhangPx >= req.vp_clip_max_y) {
-        continue;
+    }
+
+    // Only materialize & inspect tiles inside the overhang-expanded clip rect.
+    for (int16_t z = z_lo; z <= z_hi; ++z) {
+      const int32_t dpx = static_cast<int32_t>(std::lround(
+          Rendering::FloorIterator::getFloorOffset(req.active_floor, z) -
+          active_off));
+      const int32_t pad_min_x = floorDivTilePx(req.vp_clip_min_x + dpx);
+      const int32_t pad_max_x =
+          floorDivTilePx(req.vp_clip_max_x + dpx + kMaxSpriteOverhangPx - 1);
+      const int32_t pad_min_y = floorDivTilePx(req.vp_clip_min_y + dpx);
+      const int32_t pad_max_y =
+          floorDivTilePx(req.vp_clip_max_y + dpx + kMaxSpriteOverhangPx - 1);
+      if (pad_min_x > pad_max_x || pad_min_y > pad_max_y) continue;
+
+      const int32_t cx0 = Domain::floorDivChunk(pad_min_x);
+      const int32_t cx1 = Domain::floorDivChunk(pad_max_x);
+      const int32_t cy0 = Domain::floorDivChunk(pad_min_y);
+      const int32_t cy1 = Domain::floorDivChunk(pad_max_y);
+      for (int32_t cy = cy0; cy <= cy1; ++cy) {
+        for (int32_t cx = cx0; cx <= cx1; ++cx) {
+          const auto *ch = touched_mask.findChunk(cx, cy, z);
+          if (!ch || ch->count == 0u) continue;
+          const int32_t bx = cx * Domain::Chunk::SIZE;
+          const int32_t by = cy * Domain::Chunk::SIZE;
+          const int ly0 = std::max(0, pad_min_y - by);
+          const int ly1 = std::min(31, pad_max_y - by);
+          for (int ly = ly0; ly <= ly1; ++ly) {
+            uint32_t word = ch->rows[static_cast<size_t>(ly)];
+            while (word != 0u) {
+              const int lx = std::countr_zero(word);
+              word &= (word - 1u);
+              const int32_t wx = bx + lx;
+              if (wx < pad_min_x || wx > pad_max_x) continue;
+              const Domain::Position pos{wx, by + ly, z};
+              const ActiveStrokeTile *st = tracker->findTile(pos);
+              if (!st) continue;
+              if (st->has_primary) sc.primary_seeds.push_back(pos);
+              if (st->has_alert) sc.alert_seeds.push_back(pos);
+            }
+          }
+        }
       }
     }
-    if (st.has_primary) sc.primary_seeds.push_back(pos);
-    if (st.has_alert) sc.alert_seeds.push_back(pos);
+  } else {
+    touched_mask.forEachPosition([&](const Domain::Position &pos) {
+      if (pos.z < plan.front_z || pos.z > plan.vis_back_z) return;
+      const ActiveStrokeTile *st = tracker->findTile(pos);
+      if (!st) return;
+      if (st->has_primary) sc.primary_seeds.push_back(pos);
+      if (st->has_alert) sc.alert_seeds.push_back(pos);
+    });
   }
 
   if (!sc.alert_seeds.empty()) {
@@ -351,7 +406,7 @@ void collectSeedsAndInspect(
   };
 
   for (const Domain::Position &pos : sc.primary_seeds) {
-    const ActiveStrokeTile *st = tracker->findTile(pos);
+    const ActiveStrokeTile *st = tracker->findCachedTile(pos);
     const Domain::Tile *tile =
         resolveEffectiveLiveTile(*req.map, req.replace_overrides, pos);
     if (!st || !tile) continue;
@@ -376,7 +431,7 @@ void collectSeedsAndInspect(
   }
 
   for (const Domain::Position &pos : sc.alert_seeds) {
-    const ActiveStrokeTile *st = tracker->findTile(pos);
+    const ActiveStrokeTile *st = tracker->findCachedTile(pos);
     if (!st) continue;
     bool synth = false, has_removed = false;
     if (st->removed_ground) { has_removed = true; checkItem(&*st->removed_ground, synth); }
@@ -510,10 +565,10 @@ void ActiveStrokeSilhouetteBuilder::build(
     return ok && dst.mask.isValid();
   };
 
-  if (req.tracker->hasAnyPrimary()) {
+  if (!sc.primary_seeds.empty() || !sc.primary_synthetic.empty()) {
     out.has_primary = runPass(false, plan.shared_step, out.primary);
   }
-  if (req.tracker->hasAnyAlert()) {
+  if (!sc.alert_seeds.empty() || !sc.alert_synthetic.empty()) {
     const PreviewAlertKind kind =
         summary.has_doomed
             ? PreviewAlertKind::DoomedEntities

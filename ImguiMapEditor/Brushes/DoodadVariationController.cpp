@@ -27,7 +27,7 @@ uint32_t rollFreshNonce(std::mt19937 &rng, uint32_t previousNonce) {
 bool isDoodadScatterMode(const DoodadBrush &brush,
                          const Services::BrushSettingsService *settings) {
   return !brush.isOneSize() && settings &&
-         settings->getBrushOffsets().size() > 1;
+         settings->getCachedOffsets().size() > 1;
 }
 
 void syncDoodadProviderSeed(Services::Preview::PreviewService *previewService,

@@ -1,10 +1,11 @@
 #pragma once
+#include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
+#include "Core/IFileDialogService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
-#include "Application/MapLoadingService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/ViewSettings.h"
@@ -60,10 +61,8 @@ public:
 
   using SessionID = EditorSession::SessionID;
 
-  // Notification types
+  // Log severity levels for operation feedback
   enum class NotificationType { Success, Error, Info, Warning };
-  using NotificationCallback =
-      std::function<void(NotificationType type, const std::string &message)>;
 
   MapOperationHandler(Services::ConfigService &config,
                        Services::ClientVersionRegistry &versions,
@@ -81,8 +80,10 @@ public:
   void handleOpenMap();     // Opens file browser
   void handleSaveMap();     // Saves active map
   bool handleSaveSession(SessionID session_id);
+  void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
   void handleSaveAsMap();   // Save as dialog
   void handleSaveAllMaps();
+  void saveAllModifiedAsync(std::function<void(bool)> cb);
   void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
                                uint32_t items_major, uint32_t items_minor,
                                bool remap_fluid_subtypes = false);
@@ -117,6 +118,7 @@ public:
    * Handles folder picking and client auto-matching, then delegates to
    * handleOpenSecMapDirect.
    */
+  void handleOpenSecMapBrowse();
   void handleOpenSecMapFromMenu(const std::filesystem::path &folder);
 
   // ID conversion operations
@@ -130,8 +132,8 @@ public:
   void setMapSavedCallback(MapSavedCallback callback) {
     on_map_saved_ = std::move(callback);
   }
-  void setNotificationCallback(NotificationCallback callback) {
-    on_notification_ = std::move(callback);
+  [[nodiscard]] const std::string &getLastError() const noexcept {
+    return last_error_;
   }
   [[nodiscard]] std::optional<Domain::FluidMapping>
   getDetectedFluidMapping() const noexcept;
@@ -151,6 +153,7 @@ public:
   void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs);
   [[nodiscard]] const IO::ZoneCodecRegistry *
   getZoneCodecRegistry() const noexcept;
+  void setFileDialogService(Core::IFileDialogService *service) noexcept;
 
   // Second map loading with compatibility check
   void handleSecondMapOpen(const std::filesystem::path &path);
@@ -180,6 +183,9 @@ private:
   [[nodiscard]] bool performSave(EditorSession &session,
                                  const std::filesystem::path &save_path,
                                  bool is_save_as);
+  void saveModifiedQueueStep(std::vector<SessionID> modified_ids,
+                             size_t index,
+                             std::function<void(bool)> cb);
   void notify(NotificationType type, const std::string &message);
   void recordPendingCreatedProfile(const std::filesystem::path &path,
                                    const Domain::MapFormatProfile &profile);
@@ -237,7 +243,9 @@ private:
   // Callbacks
   MapLoadedCallback on_map_loaded_;
   MapSavedCallback on_map_saved_;
-  NotificationCallback on_notification_;
+  std::string last_error_;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 };
 
 } // namespace AppLogic

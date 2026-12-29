@@ -49,7 +49,7 @@ namespace {
 
 [[nodiscard]] bool isSafeRelative(std::string_view raw) {
   if (raw.empty()) return false;
-  std::filesystem::path p(raw);
+  std::filesystem::path p = Utils::toUtf8Path(raw);
   if (p.is_absolute()) return false;
   for (const auto &part : p) if (part == "..") return false;
   return true;
@@ -61,7 +61,7 @@ namespace {
 
 [[nodiscard]] std::filesystem::path resolveSinglePath(const std::filesystem::path &base_dir, std::string_view cand) {
   if (cand.empty()) return {};
-  std::filesystem::path p(cand);
+  std::filesystem::path p = Utils::toUtf8Path(cand);
   std::filesystem::path full = p.is_absolute()
       ? p.lexically_normal()
       : (isSafeRelative(cand) ? (base_dir / p).lexically_normal() : std::filesystem::path{});
@@ -158,7 +158,9 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
                                                        const std::filesystem::path &client_path,
                                                        const IO::CatalogContentDocument &doc) {
   if (auto app = doc.appearancesFile()) {
-    for (const auto &c : {catalog_dir / *app, client_path / *app, client_path / "assets" / *app})
+    const std::filesystem::path app_rel = Utils::toUtf8Path(*app);
+    for (const auto &c : {catalog_dir / app_rel, client_path / app_rel,
+                          client_path / "assets" / app_rel})
       if (isRegularFile(c)) return c;
   }
   std::error_code ec;
@@ -183,7 +185,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   if (dir_name.empty()) return {};
   std::error_code ec;
   const auto root = bundled_data_root.empty() ? (std::filesystem::current_path(ec) / "data") : bundled_data_root;
-  const auto cand = root / dir_name;
+  const auto cand = root / Utils::toUtf8Path(dir_name);
   return std::filesystem::is_directory(cand, ec) ? cand : std::filesystem::path{};
 }
 
@@ -499,20 +501,6 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
   const auto bundled_dir = resolveBundledVersionDir(bundled_data_root, out.matched_data_directory, out.matched_version);
   detectCompanionItemFiles(client_path, bundled_dir, false, out.matched_source == Domain::ItemDataSource::SRV, out);
   return out;
-}
-
-DetailedAssetDetection ClientAssetDetector::detectDetailed(
-    const std::filesystem::path &client_path, const std::string &metadata_file,
-    const std::string &sprites_file, const std::map<uint32_t, Domain::ClientVersion> *versions,
-    const std::filesystem::path &bundled_data_root) {
-  auto hints = (versions && !versions->empty()) ? buildHintSnapshot(*versions, {}) : std::vector<ClientVersionHint>{};
-  return detectDetailed(client_path, metadata_file, sprites_file, hints, bundled_data_root);
-}
-
-Domain::ClientAssetDetectionResult ClientAssetDetector::detect(
-    const std::filesystem::path &client_path, const std::string &metadata_file,
-    const std::string &sprites_file, const std::map<uint32_t, Domain::ClientVersion> *versions) {
-  return detectDetailed(client_path, metadata_file, sprites_file, versions).base;
 }
 
 uint32_t ClientAssetDetector::detectVersion(const std::filesystem::path &folder,

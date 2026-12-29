@@ -7,7 +7,6 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
 #include "Presentation/Overlays/PreviewOverlayTileRenderer.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -620,10 +619,6 @@ void testTileRendererModernHaloRectsSmoke() {
   tiles[4].is_floor_below_punch = true;
 
   const std::vector<size_t> specialIndices = {0u, 1u, 2u, 3u, 4u};
-  std::vector<Presentation::OutsetPerimeterSegment> outlineSegs;
-  const std::array<Domain::Position, 2> outlineTiles = {
-      Domain::Position{10, 10, 7}, Domain::Position{11, 10, 7}};
-  Presentation::extractTileSetOutsetPerimeter(outlineTiles, outlineSegs);
 
   Core::HighlightSettings modernSettings{};
   modernSettings.mode = Core::HighlightMode::Modern;
@@ -641,10 +636,8 @@ void testTileRendererModernHaloRectsSmoke() {
       .viewportSize = {800.0f, 600.0f},
       .zoom = 1.0f,
       .tileSizePx = 32.0f,
-      .tintColor = IM_COL32(180, 200, 255, 180),
       .showSpecialTiles = true,
       .highlightSettings = &modernSettings,
-      .modernValidOutline = outlineSegs,
   };
   const auto assertBoundedVertices = [dl](int fromIdx, const char *label) {
     require(dl->VtxBuffer.Size > fromIdx, label);
@@ -658,7 +651,6 @@ void testTileRendererModernHaloRectsSmoke() {
   renderer.renderZoneAndOverlayPasses(ctx);
   assertBoundedVertices(vModern0, "Modern pass must emit halo/core vertices");
   ctx.highlightSettings = nullptr;
-  ctx.modernValidOutline = {};
   const int vClassic0 = dl->VtxBuffer.Size;
   renderer.renderZoneAndOverlayPasses(ctx);
   assertBoundedVertices(vClassic0, "Classic pass must emit border vertices");

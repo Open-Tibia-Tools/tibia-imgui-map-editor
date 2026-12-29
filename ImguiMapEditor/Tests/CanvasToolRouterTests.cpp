@@ -13,6 +13,7 @@
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/CanvasToolTypes.h"
+#include "Core/KeyCodes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapInstance.h"
@@ -29,8 +30,6 @@
 #include "UI/Map/MapPanel.h"
 #include "UI/Map/Tools/CanvasToolRouter.h"
 #include "UI/Windows/IngameBoxWindow.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -513,22 +512,22 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   hkCtrl.setModeCoordinator(&modeCoord);
   hkCtrl.setSelectionSettings(&selSettings);
 
-  hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, false);
+  hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, false);
   check(ctrl.isBucketMode() && !ctrl.isBucketHoldActive(),
         "Toggle mode Ctrl+D must activate persistent Bucket mode");
   check(ctrl.isIgnoringBucketCtrlUntilReleased(),
         "Toggle mode Ctrl+D must suppress initial held Ctrl erase flash");
 
-  hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, true);
+  hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, true);
   check(ctrl.isBucketMode(),
         "Repeated Ctrl+D key event must not flicker Bucket mode off");
 
-  hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, false);
+  hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, false);
   check(!ctrl.isBucketMode(),
         "Second Ctrl+D press in Toggle mode must exit Bucket mode");
 
   selSettings.tool_shortcuts_press_to_hold = true;
-  hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, false);
+  hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, false);
   check(!ctrl.isBucketMode(),
         "Press & Hold mode must not toggle persistent Bucket via HotkeyController");
 
@@ -547,10 +546,10 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
         "Precondition: Bucket active and tile selected");
   check(!modeCoord.isMagicWandToggled() && !modeCoord.cancelMagicWandToggle(),
         "CanvasModeCoordinator Magic Wand toggle must start OFF");
-  hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(session->getSelectionService().isEmpty() && ctrl.isBucketMode(),
         "1st Esc (no Magic Wand toggle) must clear selection while keeping Bucket");
-  hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(!ctrl.isBucketMode(), "2nd Esc must exit Bucket mode");
 }
 
@@ -637,15 +636,15 @@ void testImGuiShortcutsAndEscapeLayering() {
   pump(false, false, false, false, true, true);
   check(modeCoord.isMagicWandToggled(), "Tab inside Bucket toggles Magic Wand ON");
   session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
-  hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(!modeCoord.isMagicWandToggled() &&
             !session->getSelectionService().isEmpty() &&
             ctrl.isBucketMode(),
         "1st Esc must cancel ON Magic Wand toggle, keeping selection & Bucket");
-  hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(session->getSelectionService().isEmpty() && ctrl.isBucketMode(),
         "2nd Esc must clear selection while keeping Bucket");
-  hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
+  hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(!ctrl.isBucketMode(), "3rd Esc must exit Bucket");
 
   pump(true, false, false, false, true, true);

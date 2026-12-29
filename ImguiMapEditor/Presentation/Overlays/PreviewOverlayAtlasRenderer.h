@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/TextureHandle.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
@@ -11,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <span>
@@ -30,6 +30,10 @@ class TechnicalItemRegistry;
 namespace MapEditor::Rendering {
 struct AnimationTicks;
 class AtlasManager;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class OverlaySpriteCache;
 } // namespace MapEditor::Rendering
 
@@ -70,11 +74,16 @@ public:
     uint64_t previewRevision = 0;
     uint64_t providerId = 0;
     bool entriesRebuilt = false;
+    Rendering::GpuFrameContext *gpuFrameContext = nullptr;
   };
 
   PreviewOverlayAtlasRenderer() = default;
 
-  void setShaderDirectory(std::filesystem::path shader_directory);
+  [[nodiscard]] bool initialize(Rendering::GpuDevice &device,
+                                Rendering::GpuPipelineCache &pipelines,
+                                Rendering::GpuStagingRing *staging_ring = nullptr);
+  void shutdown() noexcept;
+
   void invalidateCache() noexcept { atlas_cache_valid_ = false; }
 
   [[nodiscard]] bool tryRender(const RenderContext &ctx);
@@ -106,7 +115,8 @@ private:
 
   struct CallbackPayload {
     Rendering::OverlayAtlasBatch *batch = nullptr;
-    const Rendering::AtlasManager *atlas = nullptr;
+    const Rendering::GpuFrameContext *frame_ctx = nullptr;
+    const Rendering::AtlasManager *atlas_manager = nullptr;
     glm::vec2 anchor_screen_px{0.0f};
     glm::vec2 vp_pos{0.0f};
     glm::vec2 vp_size{0.0f};

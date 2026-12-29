@@ -1,9 +1,10 @@
 #pragma once
 
+#include "Core/KeyCodes.h"
 #include "Domain/HotkeyDefinitions.h"
 
 #include <filesystem>
-#include <string>
+#include <string_view>
 
 namespace MapEditor {
 namespace IO {
@@ -27,16 +28,9 @@ public:
     static bool save(const std::filesystem::path& path, const Domain::HotkeyBindingMap& bindings);
 
     /**
-     * Convert key name string to GLFW key code.
-     * @param name Key name like "A", "Space", "PageUp", "F1"
-     * @return GLFW key code, or -1 if unknown
+     * Convert modifier name to Core::KeyMod bit.
      */
-    static int parseKeyName(const std::string& name);
-
-    /**
-     * Convert modifier name to GLFW modifier bit.
-     */
-    static int parseModifier(const std::string& mod);
+    static Core::KeyMod parseModifier(std::string_view mod);
 };
 
 } // namespace IO

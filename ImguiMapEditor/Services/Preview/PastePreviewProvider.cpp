@@ -29,8 +29,25 @@ void PastePreviewProvider::updateCursorPosition(
   anchor_ = cursor;
 }
 
+std::optional<PreviewFootprintMaskView>
+PastePreviewProvider::getFootprintMask() const {
+  if (relativeMask_.empty()) {
+    return std::nullopt;
+  }
+  return PreviewFootprintMaskView{
+      .mask = &relativeMask_,
+      .origin = anchor_,
+      .is_world_space = false,
+      .is_destructive = false,
+      .is_invalid = false,
+      .zone_color = 0u,
+      .use_map_bounds = true,
+  };
+}
+
 void PastePreviewProvider::buildPreview() {
   tiles_.clear();
+  relativeMask_.clear();
   bounds_ = PreviewBounds{};
 
   if (!copiedTiles_ || copiedTiles_->empty()) {
@@ -92,6 +109,7 @@ void PastePreviewProvider::buildPreview() {
         bounds_.expand(ct.relative_pos);
       }
 
+      (void)relativeMask_.set(previewTile.relativePosition);
       tiles_.push_back(std::move(previewTile));
     }
   }

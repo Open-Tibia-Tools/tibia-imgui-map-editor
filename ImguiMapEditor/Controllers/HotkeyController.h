@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/KeyCodes.h"
 #include "Services/ViewSettings.h"
 #include <functional>
 #include <string>
@@ -46,12 +47,16 @@ public:
                      MapTabManager& tab_manager);
     
     /**
-     * Process a key press event.
-     * @param key GLFW key code
-     * @param mods GLFW modifier bits
-     * @param editor_active Whether the editor is in active state
+     * Process a key press event using platform-agnostic key codes.
      */
-    void processKey(int key, int mods, bool editor_active, bool is_repeat = false);
+    void processKey(Core::KeyCode key, Core::KeyMod mods, bool editor_active,
+                    bool is_repeat = false);
+
+    /**
+     * Poll Dear ImGui key state after ImGui::NewFrame() and dispatch pressed
+     * shortcuts through processKey().
+     */
+    void processImGuiInput(bool editor_active);
 
     /**
      * Block or unblock canvas/editor hotkeys while a non-modal tool UI

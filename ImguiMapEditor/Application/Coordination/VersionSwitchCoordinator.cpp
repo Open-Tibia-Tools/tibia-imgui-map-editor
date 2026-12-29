@@ -5,11 +5,11 @@
 #include "Application/SessionLifecycleManager.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-#include "ImGuiNotify.hpp"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientVersionRegistry.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/PreferencesDialog.h"
+#include <spdlog/spdlog.h>
 
 namespace MapEditor::Coordination {
 
@@ -30,10 +30,7 @@ bool VersionSwitchCoordinator::initiateSwitchToClient(
     if (out_preflight_ok) {
       *out_preflight_ok = false;
     }
-    if (callbacks.on_notify_error) {
-      callbacks.on_notify_error(
-          "Client registry unavailable; cannot switch client.");
-    }
+    spdlog::error("Client registry unavailable; cannot switch client.");
     return false;
   }
 

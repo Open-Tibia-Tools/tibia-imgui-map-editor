@@ -146,8 +146,10 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
             "Direct-draw Alt-replace emptyOnly over solid earth must be empty");
     h.settings.setAutoBorder(true);
 
-    // (d) AutoborderEngine::plan() must still suppress unchanged tiles on commit.
+    // (d) AutoborderEngine::planInto(..., false) suppresses unchanged commit tiles,
+    // while planInto(..., true) preserves unchanged footprint tiles for preview.
     AutoborderEngine engine;
+    AutoborderScratch scratch;
     PlacementIntent noopIntent;
     noopIntent.brush = lava;
     noopIntent.mode = PlacementMode::Draw;
@@ -155,9 +157,12 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     noopIntent.context.brushRegistry = &h.reg;
     noopIntent.context.brushSettings = &h.settings;
     noopIntent.context.ownerBrushId = h.reg.getBrushId(lava);
-    require(engine.plan(h.map, noopIntent).empty() &&
-                engine.planPreview(h.map, noopIntent).size() == 1,
-            "plan() must suppress unchanged commit tiles while planPreview() preserves them");
+    TileDiffList commitDiffs;
+    TileDiffList previewDiffs;
+    engine.planInto(h.map, noopIntent, scratch, commitDiffs, false);
+    engine.planInto(h.map, noopIntent, scratch, previewDiffs, true);
+    require(commitDiffs.empty() && previewDiffs.size() == 1,
+            "planInto(..., false) must suppress unchanged commit tiles while planInto(..., true) preserves them");
   }
 
   // 3. 45-Deg Border Art over already-placed identical stamp (auto_reroll = false).

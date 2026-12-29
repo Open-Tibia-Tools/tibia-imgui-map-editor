@@ -56,46 +56,6 @@ void buildCoalescedAreaSpans(std::vector<Domain::Position> &positions,
   }
 }
 
-void mergeCollinearEdges(std::vector<PreviewEdgeSegment> &edges) {
-  if (edges.size() <= 1u) {
-    return;
-  }
-  std::sort(edges.begin(), edges.end(),
-            [](const PreviewEdgeSegment &a,
-               const PreviewEdgeSegment &b) noexcept {
-              const bool ah = (a.y0 == a.y1);
-              const bool bh = (b.y0 == b.y1);
-              if (ah != bh) return ah > bh;
-              const auto aOrd =
-                  ah ? std::tie(a.y0, a.x0) : std::tie(a.x0, a.y0);
-              const auto bOrd =
-                  bh ? std::tie(b.y0, b.x0) : std::tie(b.x0, b.y0);
-              return std::tie(a.z, a.zone_color, a.is_invalid, aOrd) <
-                     std::tie(b.z, b.zone_color, b.is_invalid, bOrd);
-            });
-  size_t w = 0u;
-  for (const auto &cur : edges) {
-    if (w > 0u) {
-      auto &prev = edges[w - 1u];
-      const bool ph = (prev.y0 == prev.y1);
-      const bool ch = (cur.y0 == cur.y1);
-      if (ph == ch && prev.z == cur.z && prev.zone_color == cur.zone_color &&
-          prev.is_invalid == cur.is_invalid) {
-        if (ph && prev.y0 == cur.y0 && prev.x1 == cur.x0) {
-          prev.x1 = cur.x1;
-          continue;
-        }
-        if (!ph && prev.x0 == cur.x0 && prev.y1 == cur.y0) {
-          prev.y1 = cur.y1;
-          continue;
-        }
-      }
-    }
-    edges[w++] = cur;
-  }
-  edges.resize(w);
-}
-
 void mergeCollinearOutsetSegments(std::vector<OutsetPerimeterSegment> &edges) {
   if (edges.size() <= 1u) {
     return;

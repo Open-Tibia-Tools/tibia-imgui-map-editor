@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/GpuTexture.h"
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
 #include <list>
@@ -19,9 +20,11 @@ class ClientDataService;
 
 namespace Rendering {
 
+class GpuStagingRing;
+
 /**
  * Coarse LOD overview cache for zoomed-out minimap rendering (tiles_per_pixel >= 6).
- * Each page is a 512x512 GL_R8UI texture covering 4096x4096 world tiles (128x128 chunks).
+ * Each page is a 512x512 R8_UNORM texture covering 4096x4096 world tiles (128x128 chunks).
  * Each 32x32 chunk maps to 4x4 texels (8x8 tiles per texel, dominant non-zero color).
  */
 class MinimapOverviewCache {
@@ -44,10 +47,11 @@ public:
   MinimapOverviewCache(const MinimapOverviewCache &) = delete;
   MinimapOverviewCache &operator=(const MinimapOverviewCache &) = delete;
 
-  GLuint syncAndGetPage(const Domain::ChunkedMap &map,
-                        const Services::ClientDataService *client_data,
-                        uint64_t map_key, int16_t floor, int32_t page_x,
-                        int32_t page_y, bool allow_dirty_refresh);
+  [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
+      SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass,
+      GpuStagingRing &staging, const Domain::ChunkedMap &map,
+      const Services::ClientDataService *client_data, uint64_t map_key,
+      int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
 
   void evictMap(uint64_t map_key);
   void clear();
@@ -63,10 +67,7 @@ private:
     int32_t page_x = 0;
     int32_t page_y = 0;
 
-    bool operator==(const PageKey &o) const noexcept {
-      return map_key == o.map_key && floor == o.floor && page_x == o.page_x &&
-             page_y == o.page_y;
-    }
+    bool operator==(const PageKey &o) const noexcept = default;
   };
 
   struct PageKeyHash {
@@ -82,7 +83,7 @@ private:
   };
 
   struct PageEntry {
-    DeferredTextureHandle texture;
+    GpuTexture texture;
     std::vector<uint32_t> chunk_versions; // CHUNKS_PER_PAGE
     std::vector<uint8_t> chunk_nonempty;  // CHUNKS_PER_PAGE
     std::list<PageKey>::iterator lru_it;
@@ -90,8 +91,18 @@ private:
 
   void touchLru(PageEntry &entry, const PageKey &key);
   void evictIfNeeded();
-  void allocatePageTexture(PageEntry &entry);
-  void syncChunkUploads(PageEntry &entry,
+  [[nodiscard]] bool buildAndUploadNewPage(
+      SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass,
+      GpuStagingRing &staging, PageEntry &entry,
+      const std::vector<Domain::Chunk *> &chunks, int32_t page_wx0,
+      int32_t page_wy0, const Services::ClientDataService *client_data);
+  [[nodiscard]] bool uploadOverviewRect(SDL_GPUCopyPass *copy_pass,
+                                        GpuStagingRing &staging,
+                                        SDL_GPUTexture *texture, int32_t dst_x,
+                                        int32_t dst_y,
+                                        const uint8_t *data) const;
+  void syncChunkUploads(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+                        PageEntry &entry,
                         const std::vector<Domain::Chunk *> &chunks,
                         int32_t page_wx0, int32_t page_wy0,
                         const Services::ClientDataService *client_data);
@@ -99,6 +110,7 @@ private:
                           const Services::ClientDataService *client_data,
                           std::array<uint8_t, 16> &out_texels);
 
+  SDL_GPUDevice *device_ = nullptr;
   std::unordered_map<PageKey, PageEntry, PageKeyHash> entries_;
   std::list<PageKey> lru_order_;
 
@@ -106,7 +118,7 @@ private:
   std::array<uint8_t, CHUNK_SIZE * CHUNK_SIZE> tile_colors_{};
   std::array<uint8_t, 16> zeros_chunk_{};
   std::vector<uint8_t> seen_slot_;
-  std::vector<uint8_t> zeros_page_;
+  std::vector<uint8_t> page_buf_;
 };
 
 } // namespace Rendering

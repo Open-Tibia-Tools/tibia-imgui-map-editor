@@ -2,12 +2,13 @@
 
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
+#include "Core/RenderLodPolicy.h"
+#include "Core/TextureHandle.h"
 #include "Domain/Position.h"
 #include "Services/Preview/PreviewTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <optional>
@@ -29,6 +30,10 @@ struct SearchCanvasPulseTarget;
 } // namespace Domain
 namespace Rendering {
 struct AnimationTicks;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class ISelectionDataProvider;
 struct OverlayCollector;
 class OverlaySpriteCache;
@@ -144,10 +149,11 @@ struct PreviewOverlayRequest {
   const Services::Preview::PreviewTileOverrideProvider *previewTileOverrides =
       nullptr;
   const Domain::ITileOverrideProvider *effectiveTileOverrides = nullptr;
-  const Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker =
-      nullptr;
+  Services::Preview::ActiveStrokeDiffTracker *activeStrokeTracker = nullptr;
   bool isPasteOrDrag = false;
   bool anchorInvariantRigid = false;
+  Core::PreviewDetailTier detailTier = Core::PreviewDetailTier::FullWysiwyg;
+  std::optional<Services::Preview::PreviewFootprintMaskView> footprintMask;
 };
 
 struct CursorBadgeRequest {
@@ -157,7 +163,7 @@ struct CursorBadgeRequest {
   std::string_view text;
   uint32_t accentColorArgb = 0;
   const char *iconGlyph = nullptr;
-  ImTextureID swatchTex = 0;
+  Core::TextureHandle swatchTex{};
 };
 
 struct StatusOverlayRequest {
@@ -187,7 +193,11 @@ public:
 
   virtual void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) = 0;
-  virtual void setShaderDirectory(std::filesystem::path shader_directory) = 0;
+  virtual void setGpuContext(Rendering::GpuDevice *device,
+                             Rendering::GpuPipelineCache *pipelines,
+                             Rendering::GpuStagingRing *staging,
+                             Rendering::GpuFrameContext *frame_ctx) = 0;
+  virtual void releaseGpuResources() = 0;
   virtual void setActiveZoneId(uint16_t zone_id) noexcept = 0;
   virtual void setLODMode(bool enabled) = 0;
   virtual void bindSession(const OverlaySessionBinding &binding) = 0;

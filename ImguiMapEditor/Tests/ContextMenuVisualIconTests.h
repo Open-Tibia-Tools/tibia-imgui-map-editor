@@ -126,7 +126,7 @@ inline void verifyDoorPreviewAndPrecedence(
   const auto doorIcon = MapContextMenu::resolveBrushCandidateIcon(
       doorCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
   requireIcon(doorIcon.indicator == TileIndicatorType::None &&
-                  doorIcon.textureId == ImTextureID{} &&
+                  !doorIcon.texture.isValid() &&
                   !doorIcon.hasCustomVisual() && doorIcon.faGlyph != nullptr &&
                   std::string_view(doorIcon.faGlyph) == ICON_FA_DOOR_CLOSED,
               "Select Doorbrush without loaded sprites must fall back to ICON_FA_DOOR_CLOSED, never a toolbar PNG");
@@ -194,7 +194,7 @@ inline void verifyDoorPreviewAndPrecedence(
       doorTechPreviewCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
   requireIcon(doorTechPreviewIcon.indicator ==
                   TileIndicatorType::TechInvisibleStair &&
-                  doorTechPreviewIcon.textureId == ImTextureID{} &&
+                  !doorTechPreviewIcon.texture.isValid() &&
                   doorTechPreviewIcon.faGlyph != nullptr &&
                   std::string_view(doorTechPreviewIcon.faGlyph) ==
                       ICON_FA_DOOR_CLOSED,
@@ -289,7 +289,7 @@ inline void runAll() {
   const auto spawnVis =
       MapEditor::Core::getTileIndicatorVisual(spawnIcon.indicator);
   requireIcon(spawnIcon.indicator == TileIndicatorType::Spawn &&
-                  spawnIcon.textureId == ImTextureID{} &&
+                  !spawnIcon.texture.isValid() &&
                   spawnIcon.hasCustomVisual() && spawnVis.r == 255 &&
                   spawnVis.g == 0 && spawnVis.b == 255 &&
                   std::string_view(spawnVis.fullLabel) == "spawn",
@@ -301,13 +301,13 @@ inline void runAll() {
   const auto nullBrushSpawnIcon = MapContextMenu::resolveBrushCandidateIcon(
       nullBrushSpawnCand, BrushPickMode::Spawn, ICON_FA_FIRE, iconCtx);
   requireIcon(nullBrushSpawnIcon.indicator == TileIndicatorType::Spawn &&
-                  nullBrushSpawnIcon.textureId == ImTextureID{},
+                  !nullBrushSpawnIcon.texture.isValid(),
               "Select Spawn must resolve to TileIndicatorType::Spawn even when brush is null");
 
   const auto smartSpawnIcon = MapContextMenu::resolveBrushCandidateIcon(
       spawnCand, BrushPickMode::Smart, ICON_FA_FIRE, iconCtx);
   requireIcon(smartSpawnIcon.indicator == TileIndicatorType::Spawn &&
-                  smartSpawnIcon.textureId == ImTextureID{},
+                  !smartSpawnIcon.texture.isValid(),
               "SpawnBrush under Smart mode must also resolve to TileIndicatorType::Spawn");
 
   // House / GuildHall / HouseExit / Technical RAW / Door without sprites.
@@ -319,7 +319,7 @@ inline void runAll() {
   const auto houseIcon = MapContextMenu::resolveBrushCandidateIcon(
       houseCand, BrushPickMode::House, ICON_FA_HOUSE, iconCtx);
   requireIcon(houseIcon.indicator == TileIndicatorType::House &&
-                  houseIcon.textureId == ImTextureID{},
+                  !houseIcon.texture.isValid(),
               "Select House must resolve to TileIndicatorType::House");
 
   const MapContextMenu::BrushCandidate guildCand{
@@ -330,7 +330,7 @@ inline void runAll() {
   const auto guildIcon = MapContextMenu::resolveBrushCandidateIcon(
       guildCand, BrushPickMode::House, ICON_FA_HOUSE, iconCtx);
   requireIcon(guildIcon.indicator == TileIndicatorType::GuildHall &&
-                  guildIcon.textureId == ImTextureID{},
+                  !guildIcon.texture.isValid(),
               "Select House on guildhall must resolve to TileIndicatorType::GuildHall");
 
   const MapContextMenu::BrushCandidate exitCand{
@@ -341,7 +341,7 @@ inline void runAll() {
   const auto exitIcon = MapContextMenu::resolveBrushCandidateIcon(
       exitCand, BrushPickMode::HouseExit, ICON_FA_RIGHT_FROM_BRACKET, iconCtx);
   requireIcon(exitIcon.indicator == TileIndicatorType::HouseEntry &&
-                  exitIcon.textureId == ImTextureID{},
+                  !exitIcon.texture.isValid(),
               "Select House Exit must resolve to TileIndicatorType::HouseEntry");
 
   const MapContextMenu::BrushCandidate techRawCand{
@@ -350,7 +350,7 @@ inline void runAll() {
   const auto techRawIcon = MapContextMenu::resolveBrushCandidateIcon(
       techRawCand, BrushPickMode::Raw, ICON_FA_CUBE, iconCtx);
   requireIcon(techRawIcon.indicator == TileIndicatorType::TechInvisibleStair &&
-                  techRawIcon.textureId == ImTextureID{},
+                  !techRawIcon.texture.isValid(),
               "Select RAW on technical item 459 must resolve to TechInvisibleStair badge");
 
   verifyDoorPreviewAndPrecedence(controller, registry, clientData, iconCtx);

@@ -7,10 +7,11 @@
 #include "Application/PropertiesWiring.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
+#include "Controllers/HotkeyController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
-#include "Platform/GlfwWindow.h"
 #include "Platform/ImGuiBackend.h"
+#include "Platform/SdlWindow.h"
 #include "Core/Config.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Creature.h"
@@ -24,7 +25,6 @@
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/MapContextActionDispatcher.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -41,20 +41,19 @@
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Ribbon/RibbonController.h"
+#include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
 #include <filesystem>
-#include <glad/glad.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <span>
+#include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 #include <vector>
 
-// ImGuiToast integration
-#include "ImGuiNotify.hpp"
 namespace MapEditor {
 
 namespace {
@@ -87,13 +86,19 @@ namespace {
 } // namespace
 
 void RenderOrchestrator::render(Context &ctx) {
-  beginFrame(ctx);
+  if (!beginFrame(ctx)) {
+    return;
+  }
 
   auto *session = ctx.tab_manager->getActiveSession();
 
   // Render tiled background for Startup state only
   if (ctx.state_manager->isInState(AppStateManager::State::Startup)) {
-    background_renderer_.tryLoad(); // Lazy load on first use
+    auto *gpu_device =
+        (ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized())
+            ? ctx.rendering_manager->getGpuDevice()
+            : nullptr;
+    background_renderer_.tryLoad(gpu_device); // Lazy load on first use
     background_renderer_.render();
   }
 
@@ -210,15 +215,56 @@ void RenderOrchestrator::render(Context &ctx) {
     ctx.imgui_backend->setCrosshairCursorOverride(want_crosshair);
   }
 
-  renderNotifications();
   endFrame(ctx);
 }
 
-void RenderOrchestrator::beginFrame(Context &ctx) {
-  ctx.imgui_backend->newFrame();
+void RenderOrchestrator::shutdown() noexcept {
+  background_renderer_.shutdown();
+}
+
+bool RenderOrchestrator::beginFrame(Context &ctx) {
+  if (ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized()) {
+    void *native_window =
+        ctx.window ? ctx.window->getNativeHandle() : nullptr;
+    if (!ctx.rendering_manager->beginSwapchainFrame(native_window)) {
+      return false;
+    }
+
+    auto *gpu_device = ctx.rendering_manager->getGpuDevice();
+    auto *pipeline_cache = ctx.rendering_manager->getPipelineCache();
+    auto *staging_ring = ctx.rendering_manager->getStagingRing();
+    auto *frame_ctx = ctx.rendering_manager->getFrameContext();
+
+    if (ctx.map_panel) {
+      ctx.map_panel->setGpuContext(gpu_device, pipeline_cache, staging_ring,
+                                   frame_ctx);
+    }
+    if (ctx.minimap) {
+      ctx.minimap->setGpuContext(gpu_device, pipeline_cache, staging_ring,
+                                 frame_ctx);
+    }
+    if (ctx.ingame_box) {
+      ctx.ingame_box->setGpuContext(gpu_device, pipeline_cache, staging_ring,
+                                    frame_ctx);
+    }
+  }
+
+  if (ctx.imgui_backend) {
+    if (ctx.app_settings) {
+      ctx.imgui_backend->setTheme(ctx.app_settings->theme);
+    }
+    ctx.imgui_backend->newFrame();
+  }
   if (ctx.app_settings) {
     UI::setActiveSlotStyle(ctx.app_settings->slotStyle);
   }
+  if (ctx.hotkey_controller) {
+    const bool is_editor =
+        ctx.state_manager &&
+        ctx.state_manager->isInState(AppStateManager::State::Editor);
+    ctx.hotkey_controller->processImGuiInput(is_editor);
+  }
+  return true;
 }
 
 void RenderOrchestrator::renderEditorState(
@@ -339,38 +385,11 @@ void RenderOrchestrator::renderDialogs(
     Context &ctx, const Rendering::AnimationTicks *anim_ticks) {
   auto &dialogs = *ctx.dialogs;
 
-  // Unsaved changes modal
-  auto modal_result = dialogs.unsaved_changes.render();
-  switch (modal_result) {
-  case UI::UnsavedChangesModal::Result::Save: {
-    if (*ctx.pending_close_all) {
-      *ctx.pending_close_all = false;
-      if (!ctx.tab_manager->hasUnsavedChanges()) {
-        if (ctx.on_perform_version_switch) {
-          ctx.on_perform_version_switch();
-        }
-      } else if (ctx.version_manager) {
-        ctx.version_manager->clearPendingSwitchTarget();
-      }
-    }
-    break;
-  }
-  case UI::UnsavedChangesModal::Result::Discard:
-    if (*ctx.pending_close_all) {
-      *ctx.pending_close_all = false;
-      if (ctx.on_perform_version_switch) {
-        ctx.on_perform_version_switch();
-      }
-    }
-    break;
-  case UI::UnsavedChangesModal::Result::Cancel:
-    *ctx.pending_close_all = false;
-    if (ctx.version_manager) {
-      ctx.version_manager->clearPendingSwitchTarget();
-    }
-    break;
-  case UI::UnsavedChangesModal::Result::None:
-    break;
+  // Unsaved changes modal (async save/discard callbacks drive completion)
+  if (dialogs.unsaved_changes.render() ==
+          UI::UnsavedChangesModal::Result::Cancel &&
+      ctx.version_manager) {
+    ctx.version_manager->clearPendingSwitchTarget();
   }
 
   // Import map dialog
@@ -488,9 +507,6 @@ void RenderOrchestrator::renderDialogs(
               active->notifyTilesMutated(positions);
             }
           },
-          .on_notify = [](int type, const std::string &msg) {
-            Presentation::showNotification(type, msg);
-          },
       };
       dialogs.spawn_validator_dialog.render(sv_ctx);
     }
@@ -549,23 +565,23 @@ void RenderOrchestrator::renderDialogs(
   dialogs.client_config.render(dialogs.client_config_controller);
 }
 
-void RenderOrchestrator::renderNotifications() {
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f);
-  ImGui::RenderNotifications();
-  ImGui::PopStyleVar(1);
-}
-
 void RenderOrchestrator::endFrame(Context &ctx) {
   ImGui::Render();
-
-  int w, h;
-  ctx.window->getFramebufferSize(w, h);
-  glViewport(0, 0, w, h);
-  glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-
-  ctx.imgui_backend->renderDrawData();
-  ctx.window->swapBuffers();
+  if (ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized()) {
+    ctx.rendering_manager->flushPendingOverlayUploads();
+    if (ctx.imgui_backend && ctx.rendering_manager->getFrameContext()) {
+      ctx.imgui_backend->prepareDrawData(
+          *ctx.rendering_manager->getFrameContext());
+    }
+    if (ctx.rendering_manager->beginSwapchainRenderPass(0.08f, 0.08f, 0.10f,
+                                                        1.0f)) {
+      if (ctx.imgui_backend && ctx.rendering_manager->getFrameContext()) {
+        ctx.imgui_backend->renderDrawData(
+            *ctx.rendering_manager->getFrameContext());
+      }
+    }
+    ctx.rendering_manager->endSwapchainRenderPassAndSubmit();
+  }
 }
 
 } // namespace MapEditor

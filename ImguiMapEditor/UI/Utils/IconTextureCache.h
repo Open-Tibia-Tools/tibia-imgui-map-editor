@@ -3,9 +3,13 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <imgui.h>
 
+#include "Core/TextureHandle.h"
 #include "Rendering/Core/Texture.h"
+
+namespace MapEditor::Rendering {
+class GpuDevice;
+}
 
 namespace MapEditor::UI {
 
@@ -30,10 +34,16 @@ public:
    * Load all required tool PNG assets from the specified folder.
    * Throws std::runtime_error on failure.
    */
-  void loadAll(const std::string &assetsDir);
+  void loadAll(const std::string &assetsDir,
+               Rendering::GpuDevice *device = nullptr);
+
+  /**
+   * Release all cached GPU icon textures.
+   */
+  void clear() noexcept;
 
   struct IconInfo {
-    ImTextureID textureId = {};
+    Core::TextureHandle texture{};
     uint32_t width = 0;
     uint32_t height = 0;
   };

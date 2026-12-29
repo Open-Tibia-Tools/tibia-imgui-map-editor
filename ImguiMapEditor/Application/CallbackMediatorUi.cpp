@@ -8,7 +8,6 @@
 #include "MapTabManager.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MenuBar.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/SecondaryClientData.h"
@@ -23,7 +22,6 @@
 #include <filesystem>
 #include <format>
 #include <memory>
-#include <nfd.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
@@ -43,10 +41,8 @@ void wireFileAndImportMenuCallbacks(const CallbackMediator::Context &ctx) {
   ctx.menu_bar->setOpenMapCallback(
       [ctx]() { ctx.map_operations->handleOpenMap(); });
   ctx.menu_bar->setOpenSecMapCallback([ctx]() {
-    NFD::UniquePath outPath;
-    if (NFD::PickFolder(outPath) == NFD_OKAY) {
-      ctx.map_operations->handleOpenSecMapFromMenu(
-          Utils::toUtf8Path(outPath.get()));
+    if (ctx.map_operations) {
+      ctx.map_operations->handleOpenSecMapBrowse();
     }
   });
   ctx.menu_bar->setSaveMapCallback(
@@ -165,12 +161,6 @@ void wirePaletteWindowCallbacks(const CallbackMediator::Context &ctx) {
           rm->invalidateCache();
         }
       });
-  ctx.palette_window_manager->setNotifyCallback(
-      [cb = ctx.on_notification](int type, const std::string &msg) {
-        if (cb) {
-          cb(type, msg);
-        }
-      });
   if (ctx.hotkey) {
     ctx.hotkey->setOpenHardcodedPaletteCallback(
         [pwm = ctx.palette_window_manager](std::string_view id) {
@@ -197,13 +187,6 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
                         std::move(sprite_manager), center);
     }
   });
-
-  ctx.map_operations->setNotificationCallback(
-      [ctx](auto type, const std::string &message) {
-        if (ctx.on_notification) {
-          ctx.on_notification(static_cast<int>(type), message);
-        }
-      });
 }
 
 void CallbackMediator::wireMenuCallbacks(Context &ctx) {
@@ -254,10 +237,6 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
 
         spdlog::info("Secondary client v{} loaded: {} items",
                      result.client_version, result.item_count);
-        Presentation::showSuccess(
-            std::format("Secondary client v{}.{:02d} loaded ({} items)",
-                        result.client_version / 100,
-                        result.client_version % 100, result.item_count));
         return true;
       });
 
@@ -278,7 +257,6 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
       }
 
       spdlog::info("Secondary client unloaded");
-      Presentation::showInfo("Secondary client unloaded", 2000);
     }
   });
 

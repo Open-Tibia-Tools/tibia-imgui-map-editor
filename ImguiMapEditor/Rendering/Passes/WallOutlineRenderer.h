@@ -1,11 +1,12 @@
 #pragma once
+
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/GpuHandles.h"
 #include "Rendering/Core/IRenderPass.h"
-#include "Rendering/Core/Shader.h"
-#include <filesystem>
+#include <SDL3/SDL_gpu.h>
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -17,106 +18,70 @@ class ClientDataService;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuPipelineCache;
+
 /**
- * Renders wall outline overlays on the map viewport.
+ * Renders wall outline overlays on the map viewport via PipelineId::ColorOverlay.
  *
- * Two types of overlays:
- * 1. Orange semi-transparent boxes on "blocking ground" tiles
- *    (Unpassable + BlockMissiles + !Moveable + top_order==0)
- * 2. Yellow lines connecting adjacent "wall" tiles
- *    (Unpassable + BlockMissiles + !Moveable + top_order!=0)
- *
- * Rendered as an overlay after sprite batch, with blending enabled.
+ * Yellow lines connecting adjacent "wall" tiles
+ * (Unpassable + BlockMissiles + !Moveable + top_order!=0).
  */
 class WallOutlineRenderer : public IRenderPass {
 public:
-  explicit WallOutlineRenderer(Services::ClientDataService *client_data,
-                               std::filesystem::path shader_directory = {});
-  ~WallOutlineRenderer();
+  explicit WallOutlineRenderer(Services::ClientDataService *client_data);
+  ~WallOutlineRenderer() override { shutdown(); }
 
-  // Non-copyable
   WallOutlineRenderer(const WallOutlineRenderer &) = delete;
   WallOutlineRenderer &operator=(const WallOutlineRenderer &) = delete;
 
-  /**
-   * Initialize GPU resources (shader, VAO, VBOs).
-   * @return true if successful
-   */
-  bool initialize();
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines);
+  void shutdown() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
-  /**
-   * Render wall outlines for visible tiles (yellow lines only).
-   * Call AFTER sprite batch rendering.
-   */
-  void render(const RenderContext &context) override;
+  void prepare(SDL_GPUCopyPass *copy_pass,
+               const RenderContext &context) override;
+
+  void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+              SDL_GPUTextureFormat target_format,
+              const RenderContext &context) override;
+
+  [[nodiscard]] bool wasDrawnThisFrame() const noexcept {
+    return visible_this_frame_ && vertex_count_ > 0u && quad_vbo_.isValid();
+  }
 
 private:
   static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;
-
-  // Colors (RGBA)
-  static constexpr float ORANGE_R = Config::Rendering::WALL_HOOK_COLOR_R;
-  static constexpr float ORANGE_G = Config::Rendering::WALL_HOOK_COLOR_G;
-  static constexpr float ORANGE_B = Config::Rendering::WALL_HOOK_COLOR_B;
-  static constexpr float ORANGE_A = Config::Rendering::WALL_HOOK_COLOR_A;
 
   static constexpr float YELLOW_R = Config::Rendering::WALL_CONN_COLOR_R;
   static constexpr float YELLOW_G = Config::Rendering::WALL_CONN_COLOR_G;
   static constexpr float YELLOW_B = Config::Rendering::WALL_CONN_COLOR_B;
   static constexpr float YELLOW_A = Config::Rendering::WALL_CONN_COLOR_A;
 
-  /**
-   * Check if an item type qualifies as "blocking ground" (orange overlay).
-   */
-  bool isBlockingGround(const Domain::ItemType &type) const;
-
-  /**
-   * Check if an item type qualifies as "wall" (yellow lines).
-   */
   bool isWallItem(const Domain::ItemType &type) const;
-
-  /**
-   * Check if a tile at (x, y, z) contains a wall item.
-   */
   bool tileHasWall(const Domain::ChunkedMap &map, int x, int y, int z) const;
 
-  /**
-   * Collect overlay data by scanning visible tiles.
-   */
   void collectData(const Domain::ChunkedMap &map, int start_x, int start_y,
                    int end_x, int end_y, int floor_z, float floor_offset);
 
-  /**
-   * Add a quad (2 triangles) to the vertex buffer.
-   */
-  void addQuad(float x, float y, float w, float h, float r, float g, float b,
-               float a);
+  void addLineQuad(float x1, float y1, float x2, float y2, float thickness,
+                   float r, float g, float b, float a);
 
-  /**
-   * Add a line segment to the line vertex buffer.
-   */
-  void addLine(float x1, float y1, float x2, float y2, float r, float g,
-               float b, float a);
+  [[nodiscard]] bool ensureBufferCapacity(uint32_t byte_size);
 
-  // Services (not owned)
   Services::ClientDataService *client_data_ = nullptr;
 
-  // Shader
-  std::filesystem::path shader_directory_;
-  std::unique_ptr<Shader> shader_;
+  GpuDevice *device_ = nullptr;
+  GpuPipelineCache *pipelines_ = nullptr;
+  GpuBuffer quad_vbo_;
+  uint32_t gpu_capacity_bytes_ = 0;
 
-  // GPU resources
-  DeferredVAOHandle quad_vao_;
-  DeferredVBOHandle quad_vbo_;
-  DeferredVAOHandle line_vao_;
-  DeferredVBOHandle line_vbo_;
-
-  // Per-frame vertex data
+  std::vector<Domain::Chunk *> visible_chunks_scratch_;
   std::vector<float> quad_vertices_; // x, y, r, g, b, a per vertex
-  std::vector<float> line_vertices_; // x, y, r, g, b, a per vertex
-
+  uint32_t vertex_count_ = 0;
+  bool visible_this_frame_ = false;
   bool initialized_ = false;
 
-  // Cache tracking
   uint32_t last_revision_ = 0;
   int last_floor_ = -128;
   int last_start_x_ = -1;

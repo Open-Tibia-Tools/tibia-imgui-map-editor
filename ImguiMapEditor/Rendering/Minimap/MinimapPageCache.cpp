@@ -1,16 +1,19 @@
-#include "MinimapPageCache.h"
+#include "Rendering/Minimap/MinimapPageCache.h"
+
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Services/Map/MinimapTileColor.h"
-#include <algorithm>
+#include <SDL3/SDL_error.h>
+#include <cstring>
 #include <limits>
+#include <spdlog/spdlog.h>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 namespace {
 constexpr uint32_t kUnseenVersion = std::numeric_limits<uint32_t>::max();
-}
+} // namespace
 
 void MinimapPageCache::touchLru(PageEntry &entry, const PageKey &key) {
   lru_order_.erase(entry.lru_it);
@@ -26,43 +29,143 @@ void MinimapPageCache::evictIfNeeded() {
   }
 }
 
-void MinimapPageCache::allocatePageTexture(PageEntry &entry) {
-  if (zeros_page_.empty()) {
-    zeros_page_.assign(static_cast<size_t>(PAGE_SIZE) * PAGE_SIZE, 0);
-  }
-  entry.texture.create();
-  glBindTexture(GL_TEXTURE_2D, entry.texture.get());
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-
-  GLint prev_align = 4;
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, PAGE_SIZE, PAGE_SIZE, 0,
-               GL_RED_INTEGER, GL_UNSIGNED_BYTE, zeros_page_.data());
-  glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align);
-}
-
-void MinimapPageCache::syncChunkUploads(
+bool MinimapPageCache::buildAndUploadNewPage(
+    SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
     PageEntry &entry, const std::vector<Domain::Chunk *> &chunks,
     int32_t page_wx0, int32_t page_wy0,
     const Services::ClientDataService *client_data) {
-  seen_slot_.fill(0);
+  if (device == nullptr || copy_pass == nullptr) {
+    return false;
+  }
+  if (!entry.texture.create2D(device, static_cast<uint32_t>(PAGE_SIZE),
+                              static_cast<uint32_t>(PAGE_SIZE),
+                              SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+                              SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+    return false;
+  }
 
-  GLint prev_align = 4;
-  bool bound = false;
-  auto ensureBound = [&]() {
-    if (!bound) {
-      glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-      glBindTexture(GL_TEXTURE_2D, entry.texture.get());
-      bound = true;
+  constexpr uint32_t kPageBytes =
+      static_cast<uint32_t>(PAGE_SIZE) * static_cast<uint32_t>(PAGE_SIZE);
+  page_buf_.assign(kPageBytes, 0u);
+
+  for (const Domain::Chunk *chunk : chunks) {
+    if (!chunk) {
+      continue;
     }
-  };
+    const int32_t local_cx = (chunk->world_x - page_wx0) / CHUNK_SIZE;
+    const int32_t local_cy = (chunk->world_y - page_wy0) / CHUNK_SIZE;
+    if (local_cx < 0 || local_cx >= CHUNKS_PER_PAGE_SIDE || local_cy < 0 ||
+        local_cy >= CHUNKS_PER_PAGE_SIDE) {
+      continue;
+    }
+
+    const int slot = local_cy * CHUNKS_PER_PAGE_SIDE + local_cx;
+    const uint32_t ver = chunk->getContentVersion();
+    const bool has_tiles = chunk->getNonEmptyCount() > 0;
+    entry.chunk_versions[slot] = ver;
+    entry.chunk_nonempty[slot] = static_cast<uint8_t>(has_tiles);
+    if (!has_tiles) {
+      continue;
+    }
+
+    const size_t base_x = static_cast<size_t>(local_cx) * CHUNK_SIZE;
+    const size_t base_y = static_cast<size_t>(local_cy) * CHUNK_SIZE;
+    chunk->forEachTileWithCoords(
+        [&](const Domain::Tile *tile, int lx, int ly) {
+          if (!tile) {
+            return;
+          }
+          page_buf_[(base_y + static_cast<size_t>(ly)) * PAGE_SIZE + base_x +
+                    static_cast<size_t>(lx)] =
+              Services::resolveTileMinimapColor(*tile, client_data);
+        });
+  }
+
+  const GpuStagingRing::Allocation alloc = staging.allocate(kPageBytes, 512u);
+  if (!alloc.isValid()) {
+    entry.texture.reset();
+    return false;
+  }
+  std::memcpy(alloc.cpu_ptr, page_buf_.data(), kPageBytes);
+  staging.unmapAll();
+
+  SDL_GPUTextureTransferInfo src{};
+  src.transfer_buffer = alloc.transfer_buffer;
+  src.offset = alloc.offset;
+  src.pixels_per_row = static_cast<Uint32>(PAGE_SIZE);
+  src.rows_per_layer = static_cast<Uint32>(PAGE_SIZE);
+
+  SDL_GPUTextureRegion dst{};
+  dst.texture = entry.texture.handle();
+  dst.mip_level = 0u;
+  dst.layer = 0u;
+  dst.x = 0u;
+  dst.y = 0u;
+  dst.z = 0u;
+  dst.w = static_cast<Uint32>(PAGE_SIZE);
+  dst.h = static_cast<Uint32>(PAGE_SIZE);
+  dst.d = 1u;
+
+  SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
+  return true;
+}
+
+bool MinimapPageCache::uploadChunkRect(SDL_GPUCopyPass *copy_pass,
+                                       GpuStagingRing &staging,
+                                       SDL_GPUTexture *texture, int32_t dst_x,
+                                       int32_t dst_y,
+                                       const uint8_t *data) const {
+  if (copy_pass == nullptr || texture == nullptr || data == nullptr) {
+    return false;
+  }
+
+  constexpr uint32_t kSrcRowBytes = static_cast<uint32_t>(CHUNK_SIZE);
+  constexpr uint32_t kDstRowBytes = 256u; // D3D12 texture row pitch alignment
+  constexpr uint32_t kTotalBytes =
+      kDstRowBytes * static_cast<uint32_t>(CHUNK_SIZE);
+
+  const GpuStagingRing::Allocation alloc = staging.allocate(kTotalBytes, 512u);
+  if (!alloc.isValid()) {
+    return false;
+  }
+
+  auto *dst_ptr = static_cast<uint8_t *>(alloc.cpu_ptr);
+  for (uint32_t row = 0u; row < static_cast<uint32_t>(CHUNK_SIZE); ++row) {
+    std::memcpy(dst_ptr + static_cast<size_t>(row) * kDstRowBytes,
+                data + static_cast<size_t>(row) * kSrcRowBytes, kSrcRowBytes);
+  }
+  staging.unmapAll();
+
+  SDL_GPUTextureTransferInfo src{};
+  src.transfer_buffer = alloc.transfer_buffer;
+  src.offset = alloc.offset;
+  src.pixels_per_row = kDstRowBytes;
+  src.rows_per_layer = static_cast<Uint32>(CHUNK_SIZE);
+
+  SDL_GPUTextureRegion dst{};
+  dst.texture = texture;
+  dst.mip_level = 0u;
+  dst.layer = 0u;
+  dst.x = static_cast<Uint32>(dst_x);
+  dst.y = static_cast<Uint32>(dst_y);
+  dst.z = 0u;
+  dst.w = static_cast<Uint32>(CHUNK_SIZE);
+  dst.h = static_cast<Uint32>(CHUNK_SIZE);
+  dst.d = 1u;
+
+  SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
+  return true;
+}
+
+void MinimapPageCache::syncChunkUploads(
+    SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging, PageEntry &entry,
+    const std::vector<Domain::Chunk *> &chunks, int32_t page_wx0,
+    int32_t page_wy0, const Services::ClientDataService *client_data) {
+  seen_slot_.fill(0);
+  SDL_GPUTexture *tex = entry.texture.handle();
+  if (tex == nullptr || copy_pass == nullptr) {
+    return;
+  }
 
   for (const Domain::Chunk *chunk : chunks) {
     if (!chunk) {
@@ -85,13 +188,12 @@ void MinimapPageCache::syncChunkUploads(
       continue;
     }
 
-    ensureBound();
     if (!has_tiles) {
-      glTexSubImage2D(GL_TEXTURE_2D, 0, local_cx * CHUNK_SIZE,
-                      local_cy * CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE,
-                      GL_RED_INTEGER, GL_UNSIGNED_BYTE, zeros_chunk_.data());
-      entry.chunk_versions[slot] = ver;
-      entry.chunk_nonempty[slot] = 0;
+      if (uploadChunkRect(copy_pass, staging, tex, local_cx * CHUNK_SIZE,
+                          local_cy * CHUNK_SIZE, zeros_chunk_.data())) {
+        entry.chunk_versions[slot] = ver;
+        entry.chunk_nonempty[slot] = 0;
+      }
       continue;
     }
 
@@ -105,11 +207,11 @@ void MinimapPageCache::syncChunkUploads(
               Services::resolveTileMinimapColor(*tile, client_data);
         });
 
-    glTexSubImage2D(GL_TEXTURE_2D, 0, local_cx * CHUNK_SIZE,
-                    local_cy * CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE,
-                    GL_RED_INTEGER, GL_UNSIGNED_BYTE, chunk_buf_.data());
-    entry.chunk_versions[slot] = ver;
-    entry.chunk_nonempty[slot] = 1;
+    if (uploadChunkRect(copy_pass, staging, tex, local_cx * CHUNK_SIZE,
+                        local_cy * CHUNK_SIZE, chunk_buf_.data())) {
+      entry.chunk_versions[slot] = ver;
+      entry.chunk_nonempty[slot] = 1;
+    }
   }
 
   // Clear previously non-empty slots whose chunks were removed.
@@ -117,40 +219,48 @@ void MinimapPageCache::syncChunkUploads(
     if (seen_slot_[slot] || entry.chunk_nonempty[slot] == 0) {
       continue;
     }
-    ensureBound();
     const int local_cx = slot % CHUNKS_PER_PAGE_SIDE;
     const int local_cy = slot / CHUNKS_PER_PAGE_SIDE;
-    glTexSubImage2D(GL_TEXTURE_2D, 0, local_cx * CHUNK_SIZE,
-                    local_cy * CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE,
-                    GL_RED_INTEGER, GL_UNSIGNED_BYTE, zeros_chunk_.data());
-    entry.chunk_versions[slot] = kUnseenVersion;
-    entry.chunk_nonempty[slot] = 0;
-  }
-
-  if (bound) {
-    glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align);
+    if (uploadChunkRect(copy_pass, staging, tex, local_cx * CHUNK_SIZE,
+                        local_cy * CHUNK_SIZE, zeros_chunk_.data())) {
+      entry.chunk_versions[slot] = kUnseenVersion;
+      entry.chunk_nonempty[slot] = 0;
+    }
   }
 }
 
-GLuint MinimapPageCache::syncAndGetPage(
+SDL_GPUTexture *MinimapPageCache::syncAndGetPage(
+    SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
     const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data, uint64_t map_key,
     int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh) {
+  if (device == nullptr) {
+    return nullptr;
+  }
+  if (device_ != device) {
+    clear();
+    device_ = device;
+  }
+
   const PageKey key{map_key, floor, page_x, page_y};
   auto it = entries_.find(key);
   if (it != entries_.end()) {
     touchLru(it->second, key);
-    if (!allow_dirty_refresh) {
-      return it->second.texture.get();
+    if (!allow_dirty_refresh || copy_pass == nullptr) {
+      return it->second.texture.handle();
     }
     const int32_t page_wx0 = page_x * PAGE_SIZE;
     const int32_t page_wy0 = page_y * PAGE_SIZE;
     scratch_chunks_.clear();
     map.getVisibleChunks(page_wx0, page_wy0, page_wx0 + PAGE_SIZE - 1,
                          page_wy0 + PAGE_SIZE - 1, floor, scratch_chunks_);
-    syncChunkUploads(it->second, scratch_chunks_, page_wx0, page_wy0,
-                     client_data);
-    return it->second.texture.get();
+    syncChunkUploads(copy_pass, staging, it->second, scratch_chunks_, page_wx0,
+                     page_wy0, client_data);
+    return it->second.texture.handle();
+  }
+
+  if (copy_pass == nullptr) {
+    return nullptr;
   }
 
   const int32_t page_wx0 = page_x * PAGE_SIZE;
@@ -167,7 +277,7 @@ GLuint MinimapPageCache::syncAndGetPage(
     }
   }
   if (!any_nonempty) {
-    return 0;
+    return nullptr;
   }
 
   lru_order_.push_front(key);
@@ -178,10 +288,14 @@ GLuint MinimapPageCache::syncAndGetPage(
   entry.chunk_nonempty.fill(0);
   entry.lru_it = lru_order_.begin();
 
-  allocatePageTexture(entry);
-  syncChunkUploads(entry, scratch_chunks_, page_wx0, page_wy0, client_data);
+  if (!buildAndUploadNewPage(device, copy_pass, staging, entry, scratch_chunks_,
+                             page_wx0, page_wy0, client_data)) {
+    lru_order_.erase(entry.lru_it);
+    entries_.erase(ins_it);
+    return nullptr;
+  }
   evictIfNeeded();
-  return entry.texture.get();
+  return entry.texture.handle();
 }
 
 void MinimapPageCache::evictMap(uint64_t map_key) {
@@ -198,7 +312,7 @@ void MinimapPageCache::evictMap(uint64_t map_key) {
 void MinimapPageCache::clear() {
   entries_.clear();
   lru_order_.clear();
+  device_ = nullptr;
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

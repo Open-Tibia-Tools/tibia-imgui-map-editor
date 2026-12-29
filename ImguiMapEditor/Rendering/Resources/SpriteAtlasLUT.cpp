@@ -1,305 +1,318 @@
 #include "Rendering/Resources/SpriteAtlasLUT.h"
+
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Resources/TextureAtlas.h"
+#include <SDL3/SDL_error.h>
 #include <algorithm>
+#include <cstring>
 #include <spdlog/spdlog.h>
+#include <utility>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
-SpriteAtlasLUT::SpriteAtlasLUT() = default;
-
-SpriteAtlasLUT::~SpriteAtlasLUT() { releaseResources(); }
-
-void SpriteAtlasLUT::releaseResources() {
-  if (mapped_entries_ && buffer_id_ != 0) {
-    GLenum target = use_ssbo_ ? GL_SHADER_STORAGE_BUFFER : GL_TEXTURE_BUFFER;
-    glBindBuffer(target, buffer_id_);
-    glUnmapBuffer(target);
-    glBindBuffer(target, 0);
-    mapped_entries_ = nullptr;
-  }
-  if (texture_id_ != 0) {
-    glDeleteTextures(1, &texture_id_);
-    texture_id_ = 0;
-  }
-  if (buffer_id_ != 0) {
-    glDeleteBuffers(1, &buffer_id_);
-    buffer_id_ = 0;
-  }
-  initialized_ = false;
-}
+SpriteAtlasLUT::~SpriteAtlasLUT() { shutdown(); }
 
 SpriteAtlasLUT::SpriteAtlasLUT(SpriteAtlasLUT &&other) noexcept
-    : buffer_id_(other.buffer_id_), texture_id_(other.texture_id_),
-      cpu_data_(std::move(other.cpu_data_)),
-      mapped_entries_(other.mapped_entries_), use_ssbo_(other.use_ssbo_),
-      force_tbo_(other.force_tbo_), initialized_(other.initialized_),
-      dirty_start_(other.dirty_start_), dirty_end_(other.dirty_end_) {
-  other.buffer_id_ = 0;
-  other.texture_id_ = 0;
-  other.mapped_entries_ = nullptr;
-  other.initialized_ = false;
-}
+    : device_(std::exchange(other.device_, nullptr)),
+      buffer_(std::move(other.buffer_)),
+      initialized_(std::exchange(other.initialized_, false)),
+      staged_entries_(std::move(other.staged_entries_)) {}
 
 SpriteAtlasLUT &SpriteAtlasLUT::operator=(SpriteAtlasLUT &&other) noexcept {
   if (this != &other) {
-    releaseResources();
-    buffer_id_ = other.buffer_id_;
-    texture_id_ = other.texture_id_;
-    cpu_data_ = std::move(other.cpu_data_);
-    mapped_entries_ = other.mapped_entries_;
-    use_ssbo_ = other.use_ssbo_;
-    force_tbo_ = other.force_tbo_;
-    initialized_ = other.initialized_;
-    dirty_start_ = other.dirty_start_;
-    dirty_end_ = other.dirty_end_;
-
-    other.buffer_id_ = 0;
-    other.texture_id_ = 0;
-    other.mapped_entries_ = nullptr;
-    other.initialized_ = false;
+    shutdown();
+    device_ = std::exchange(other.device_, nullptr);
+    buffer_ = std::move(other.buffer_);
+    initialized_ = std::exchange(other.initialized_, false);
+    staged_entries_ = std::move(other.staged_entries_);
   }
   return *this;
 }
 
-bool SpriteAtlasLUT::initialize() {
-  if (initialized_) {
+bool SpriteAtlasLUT::initialize(GpuDevice &device) {
+  if (isInitialized() && device_ == &device) {
     return true;
   }
+  shutdown();
 
-  GLint major = 0, minor = 0;
-  glGetIntegerv(GL_MAJOR_VERSION, &major);
-  glGetIntegerv(GL_MINOR_VERSION, &minor);
-  use_ssbo_ = !force_tbo_ && ((major > 4) || (major == 4 && minor >= 3));
-  const bool can_persistent_map =
-      use_ssbo_ && ((major > 4) || (major == 4 && minor >= 4)) &&
-      (glBufferStorage != nullptr) && (glMapBufferRange != nullptr);
-
-  glGenBuffers(1, &buffer_id_);
-  if (buffer_id_ == 0) {
-    spdlog::error("SpriteAtlasLUT: Failed to create buffer");
+  if (!device.isValid()) {
+    spdlog::error("SpriteAtlasLUT::initialize: invalid GpuDevice");
     return false;
   }
 
-  const GLenum target =
-      use_ssbo_ ? GL_SHADER_STORAGE_BUFFER : GL_TEXTURE_BUFFER;
-  const size_t buffer_size = static_cast<size_t>(MAX_SPRITES) * sizeof(Entry);
-  glBindBuffer(target, buffer_id_);
+  constexpr uint32_t kBufferBytes =
+      static_cast<uint32_t>(MAX_SPRITES * sizeof(Entry));
+  SDL_GPUBufferCreateInfo info{};
+  info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+  info.size = kBufferBytes;
 
-  if (can_persistent_map) {
-    const GLbitfield flags =
-        GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-    glBufferStorage(target, static_cast<GLsizeiptr>(buffer_size), nullptr,
-                    flags);
-    if (glGetError() == GL_NO_ERROR) {
-      mapped_entries_ = static_cast<Entry *>(
-          glMapBufferRange(target, 0, static_cast<GLsizeiptr>(buffer_size),
-                           flags));
-      if (mapped_entries_) {
-        std::fill_n(mapped_entries_, MAX_SPRITES, Entry{});
-      }
-    }
-    if (!mapped_entries_) {
-      // Drain any error from glMapBufferRange before recreating mutable buffer
-      // (glBufferData on an immutable glBufferStorage buffer is GL_INVALID_OPERATION).
-      while (glGetError() != GL_NO_ERROR) {
-      }
-      glBindBuffer(target, 0);
-      glDeleteBuffers(1, &buffer_id_);
-      glGenBuffers(1, &buffer_id_);
-      if (buffer_id_ == 0) {
-        spdlog::error("SpriteAtlasLUT: Failed to recreate fallback buffer");
-        return false;
-      }
-      glBindBuffer(target, buffer_id_);
-    }
+  GpuBuffer created(device.handle(),
+                    SDL_CreateGPUBuffer(device.handle(), &info));
+  if (!created) {
+    spdlog::error("SpriteAtlasLUT: SDL_CreateGPUBuffer ({} MiB) failed: {}",
+                  kBufferBytes / (1024u * 1024u), SDL_GetError());
+    return false;
   }
 
-  if (!mapped_entries_) {
-    cpu_data_.assign(MAX_SPRITES, Entry{});
-    glBufferData(target, static_cast<GLsizeiptr>(buffer_size), cpu_data_.data(),
-                 GL_DYNAMIC_DRAW);
-    GLenum err = glGetError();
-    if (err != GL_NO_ERROR) {
-      spdlog::error("SpriteAtlasLUT: Buffer allocation failed ({})", err);
-      glBindBuffer(target, 0);
-      glDeleteBuffers(1, &buffer_id_);
-      buffer_id_ = 0;
-      return false;
-    }
-  }
-
-  if (!use_ssbo_) {
-    glGenTextures(1, &texture_id_);
-    if (texture_id_ == 0) {
-      spdlog::error("SpriteAtlasLUT: Failed to create TBO texture");
-      glBindBuffer(target, 0);
-      glDeleteBuffers(1, &buffer_id_);
-      buffer_id_ = 0;
-      return false;
-    }
-    glBindTexture(GL_TEXTURE_BUFFER, texture_id_);
-    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, buffer_id_);
-  }
-
-  glBindBuffer(target, 0);
+  device_ = &device;
+  buffer_ = std::move(created);
   initialized_ = true;
 
-  // Mark transparent sentinel slot (valid = -1.0 -> shader discards cleanly)
+  uploadTransparentSentinel(device, nullptr);
+
+  spdlog::info("SpriteAtlasLUT: initialized 64 MiB VS storage buffer "
+               "(max_sprites={})",
+               MAX_SPRITES);
+  return true;
+}
+
+void SpriteAtlasLUT::shutdown() noexcept {
+  staged_entries_.clear();
+  buffer_.reset();
+  device_ = nullptr;
+  initialized_ = false;
+}
+
+SpriteAtlasLUT::Entry
+SpriteAtlasLUT::makeRegionEntry(const AtlasRegion &region) noexcept {
+  Entry e;
+  e.u_min = region.u_min;
+  e.v_min = region.v_min;
+  e.u_max = region.u_max;
+  e.v_max = region.v_max;
+  e.layer = static_cast<float>(region.atlas_index);
+  e.valid = 1.0f;
+  return e;
+}
+
+void SpriteAtlasLUT::uploadTransparentSentinel(GpuDevice &device,
+                                               SDL_GPUCopyPass *copy_pass) {
   Entry transparent_entry{};
   transparent_entry.valid = -1.0f;
-  if (mapped_entries_) {
-    mapped_entries_[TRANSPARENT_LUT_ID] = transparent_entry;
-  } else {
-    cpu_data_[TRANSPARENT_LUT_ID] = transparent_entry;
-    uploadEntry(TRANSPARENT_LUT_ID);
+  uploadSingleEntry(device, TRANSPARENT_LUT_ID, transparent_entry, copy_pass);
+}
+
+void SpriteAtlasLUT::uploadSingleEntry(GpuDevice &device, uint32_t sprite_id,
+                                       const Entry &entry,
+                                       SDL_GPUCopyPass *copy_pass) {
+  if (!isInitialized() || !device.isValid() || sprite_id >= MAX_SPRITES) {
+    return;
+  }
+  const uint32_t dst_offset =
+      static_cast<uint32_t>(sprite_id * sizeof(Entry));
+  if (copy_pass == nullptr) {
+    (void)device.uploadBufferImmediate(buffer_.get(), &entry, sizeof(Entry),
+                                       dst_offset);
+    return;
   }
 
-  spdlog::info("SpriteAtlasLUT: GL {}.{}, mode={} ({} MB)", major, minor,
-               mapped_entries_ ? "persistent-SSBO"
-                               : (use_ssbo_ ? "SSBO" : "TBO"),
-               buffer_size / (1024 * 1024));
-  return true;
+  SDL_GPUTransferBufferCreateInfo tb_info{};
+  tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+  tb_info.size = sizeof(Entry);
+  GpuTransferBuffer staging(
+      device.handle(),
+      SDL_CreateGPUTransferBuffer(device.handle(), &tb_info));
+  if (!staging) {
+    spdlog::error("SpriteAtlasLUT::uploadSingleEntry: transfer buffer failed: "
+                  "{}",
+                  SDL_GetError());
+    return;
+  }
+  void *mapped =
+      SDL_MapGPUTransferBuffer(device.handle(), staging.get(), false);
+  if (mapped == nullptr) {
+    spdlog::error("SpriteAtlasLUT::uploadSingleEntry: map failed: {}",
+                  SDL_GetError());
+    return;
+  }
+  std::memcpy(mapped, &entry, sizeof(Entry));
+  SDL_UnmapGPUTransferBuffer(device.handle(), staging.get());
+
+  SDL_GPUTransferBufferLocation src{staging.get(), 0u};
+  SDL_GPUBufferRegion dst{buffer_.get(), dst_offset, sizeof(Entry)};
+  SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
 }
 
 void SpriteAtlasLUT::stageUpdate(uint32_t sprite_id,
                                  const AtlasRegion &region) {
-  if (!initialized_ || sprite_id >= MAX_SPRITES) {
+  if (!isInitialized() || sprite_id >= MAX_SPRITES) {
     return;
   }
-
-  Entry e;
-  e.u_min = region.u_min;
-  e.v_min = region.v_min;
-  e.u_max = region.u_max;
-  e.v_max = region.v_max;
-  e.layer = static_cast<float>(region.atlas_index);
-  e.valid = 1.0f;
-
-  if (mapped_entries_) {
-    mapped_entries_[sprite_id] = e;
-    return;
-  }
-
-  cpu_data_[sprite_id] = e;
-  dirty_start_ = std::min(dirty_start_, sprite_id);
-  dirty_end_ = std::max(dirty_end_, sprite_id + 1u);
+  staged_entries_.emplace_back(sprite_id, makeRegionEntry(region));
 }
 
-void SpriteAtlasLUT::flushDirty() {
-  if (!initialized_ || mapped_entries_ || dirty_start_ >= dirty_end_) {
-    return;
+void SpriteAtlasLUT::flushDirty(SDL_GPUCopyPass *copy_pass,
+                                GpuStagingRing *staging) {
+  if (device_ != nullptr) {
+    flushDirty(*device_, copy_pass, staging);
   }
-  uploadRange(dirty_start_, dirty_end_ - dirty_start_);
-  dirty_start_ = UINT32_MAX;
-  dirty_end_ = 0;
 }
 
-void SpriteAtlasLUT::update(uint32_t sprite_id, const AtlasRegion &region) {
-  if (!initialized_ || sprite_id >= MAX_SPRITES) {
+void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
+                                GpuStagingRing *staging) {
+  if (!isInitialized() || !device.isValid() || staged_entries_.empty()) {
+    staged_entries_.clear();
     return;
   }
-  Entry e;
-  e.u_min = region.u_min;
-  e.v_min = region.v_min;
-  e.u_max = region.u_max;
-  e.v_max = region.v_max;
-  e.layer = static_cast<float>(region.atlas_index);
-  e.valid = 1.0f;
 
-  if (mapped_entries_) {
-    mapped_entries_[sprite_id] = e;
-    return;
-  }
-  // Do NOT expand dirty_start_/dirty_end_ for immediate single-entry uploads
-  // (sentinel/outfit IDs near 2M would otherwise force a 64 MB flushDirty()).
-  cpu_data_[sprite_id] = e;
-  uploadEntry(sprite_id);
-}
+  // Sort stably by sprite_id so later updates for the same sprite_id win.
+  std::stable_sort(staged_entries_.begin(), staged_entries_.end(),
+                   [](const auto &a, const auto &b) noexcept {
+                     return a.first < b.first;
+                   });
 
-void SpriteAtlasLUT::updateBatch(
-    const std::vector<std::pair<uint32_t, const AtlasRegion *>> &entries) {
-  if (!initialized_ || entries.empty()) {
-    return;
-  }
-  for (const auto &[sprite_id, region] : entries) {
-    if (region) {
-      stageUpdate(sprite_id, *region);
+  size_t unique_count = 0;
+  for (size_t i = 0; i < staged_entries_.size(); ++i) {
+    if (unique_count > 0 &&
+        staged_entries_[unique_count - 1].first == staged_entries_[i].first) {
+      staged_entries_[unique_count - 1].second = staged_entries_[i].second;
+    } else {
+      staged_entries_[unique_count++] = staged_entries_[i];
     }
   }
-  flushDirty();
-}
+  staged_entries_.resize(unique_count);
 
-void SpriteAtlasLUT::markPlaceholder(uint32_t sprite_id) {
-  if (!initialized_ || sprite_id >= MAX_SPRITES) {
-    return;
-  }
-  if (mapped_entries_) {
-    mapped_entries_[sprite_id].valid = 0.0f;
-    return;
-  }
-  cpu_data_[sprite_id].valid = 0.0f;
-  uploadEntry(sprite_id);
-}
+  struct UploadRun {
+    uint32_t start_id = 0;
+    uint32_t count = 0;
+    uint32_t src_byte_offset = 0;
+  };
+  std::vector<UploadRun> runs;
+  runs.reserve(unique_count);
 
-void SpriteAtlasLUT::bind(uint32_t binding_point) const {
-  if (!initialized_) {
+  uint32_t total_entries = 0;
+  for (size_t i = 0; i < staged_entries_.size();) {
+    const uint32_t start_id = staged_entries_[i].first;
+    uint32_t count = 1u;
+    while (i + count < staged_entries_.size() &&
+           staged_entries_[i + count].first == start_id + count) {
+      ++count;
+    }
+    runs.push_back(UploadRun{
+        .start_id = start_id,
+        .count = count,
+        .src_byte_offset = total_entries * static_cast<uint32_t>(sizeof(Entry)),
+    });
+    total_entries += count;
+    i += count;
+  }
+
+  const uint64_t total_bytes_64 =
+      static_cast<uint64_t>(total_entries) * sizeof(Entry);
+  if (total_bytes_64 == 0u || total_bytes_64 > UINT32_MAX) {
+    staged_entries_.clear();
     return;
   }
-  if (use_ssbo_) {
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, binding_point, buffer_id_);
+  const uint32_t total_bytes = static_cast<uint32_t>(total_bytes_64);
+
+  auto writeRunsToPtr = [&](uint8_t *dst_base) {
+    size_t entry_idx = 0;
+    for (const UploadRun &run : runs) {
+      auto *dst = reinterpret_cast<Entry *>(dst_base + run.src_byte_offset);
+      for (uint32_t k = 0; k < run.count; ++k) {
+        dst[k] = staged_entries_[entry_idx + k].second;
+      }
+      entry_idx += run.count;
+    }
+  };
+
+  SDL_GPUTransferBuffer *transfer_buf = nullptr;
+  uint32_t transfer_base_offset = 0u;
+  GpuTransferBuffer owned_transfer;
+
+  if (copy_pass != nullptr && staging != nullptr && staging->isInitialized()) {
+    const auto alloc = staging->allocate(total_bytes, 16u);
+    if (!alloc.isValid()) {
+      spdlog::error("SpriteAtlasLUT::flushDirty: GpuStagingRing::allocate({}) "
+                    "failed",
+                    total_bytes);
+      staged_entries_.clear();
+      return;
+    }
+    writeRunsToPtr(static_cast<uint8_t *>(alloc.cpu_ptr));
+    staging->unmapAll();
+    transfer_buf = alloc.transfer_buffer;
+    transfer_base_offset = alloc.offset;
   } else {
-    glActiveTexture(GL_TEXTURE0 + binding_point);
-    glBindTexture(GL_TEXTURE_BUFFER, texture_id_);
+    SDL_GPUTransferBufferCreateInfo tb_info{};
+    tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tb_info.size = total_bytes;
+    owned_transfer.reset(device.handle(),
+                         SDL_CreateGPUTransferBuffer(device.handle(), &tb_info));
+    if (!owned_transfer) {
+      spdlog::error("SpriteAtlasLUT::flushDirty: transfer buffer failed: {}",
+                    SDL_GetError());
+      staged_entries_.clear();
+      return;
+    }
+    void *mapped = SDL_MapGPUTransferBuffer(device.handle(),
+                                            owned_transfer.get(), false);
+    if (mapped == nullptr) {
+      spdlog::error("SpriteAtlasLUT::flushDirty: map failed: {}",
+                    SDL_GetError());
+      staged_entries_.clear();
+      return;
+    }
+    writeRunsToPtr(static_cast<uint8_t *>(mapped));
+    SDL_UnmapGPUTransferBuffer(device.handle(), owned_transfer.get());
+    transfer_buf = owned_transfer.get();
   }
+
+  SDL_GPUCommandBuffer *standalone_cmd = nullptr;
+  SDL_GPUCopyPass *active_pass = copy_pass;
+  if (active_pass == nullptr) {
+    standalone_cmd = SDL_AcquireGPUCommandBuffer(device.handle());
+    if (standalone_cmd == nullptr) {
+      spdlog::error("SpriteAtlasLUT::flushDirty: AcquireGPUCommandBuffer "
+                    "failed: {}",
+                    SDL_GetError());
+      staged_entries_.clear();
+      return;
+    }
+    active_pass = SDL_BeginGPUCopyPass(standalone_cmd);
+    if (active_pass == nullptr) {
+      SDL_CancelGPUCommandBuffer(standalone_cmd);
+      staged_entries_.clear();
+      return;
+    }
+  }
+
+  for (const UploadRun &run : runs) {
+    SDL_GPUTransferBufferLocation src{};
+    src.transfer_buffer = transfer_buf;
+    src.offset = transfer_base_offset + run.src_byte_offset;
+
+    SDL_GPUBufferRegion dst{};
+    dst.buffer = buffer_.get();
+    dst.offset = run.start_id * static_cast<uint32_t>(sizeof(Entry));
+    dst.size = run.count * static_cast<uint32_t>(sizeof(Entry));
+
+    SDL_UploadToGPUBuffer(active_pass, &src, &dst, false);
+  }
+
+  if (standalone_cmd != nullptr) {
+    SDL_EndGPUCopyPass(active_pass);
+    (void)SDL_SubmitGPUCommandBuffer(standalone_cmd);
+  }
+
+  staged_entries_.clear();
 }
 
-void SpriteAtlasLUT::clear() {
-  if (!initialized_) {
+void SpriteAtlasLUT::update(uint32_t sprite_id, const AtlasRegion &region,
+                            SDL_GPUCopyPass *copy_pass) {
+  if (!isInitialized() || device_ == nullptr || sprite_id >= MAX_SPRITES) {
     return;
   }
-  const size_t buffer_size = static_cast<size_t>(MAX_SPRITES) * sizeof(Entry);
-  Entry transparent_entry{};
-  transparent_entry.valid = -1.0f;
-  if (mapped_entries_) {
-    std::fill_n(mapped_entries_, MAX_SPRITES, Entry{});
-    mapped_entries_[TRANSPARENT_LUT_ID] = transparent_entry;
-    return;
-  }
-  std::fill(cpu_data_.begin(), cpu_data_.end(), Entry{});
-  cpu_data_[TRANSPARENT_LUT_ID] = transparent_entry;
-  GLenum target = use_ssbo_ ? GL_SHADER_STORAGE_BUFFER : GL_TEXTURE_BUFFER;
-  glBindBuffer(target, buffer_id_);
-  glBufferSubData(target, 0, static_cast<GLsizeiptr>(buffer_size),
-                  cpu_data_.data());
-  glBindBuffer(target, 0);
-  dirty_start_ = UINT32_MAX;
-  dirty_end_ = 0;
+  uploadSingleEntry(*device_, sprite_id, makeRegionEntry(region), copy_pass);
 }
 
-void SpriteAtlasLUT::uploadEntry(uint32_t sprite_id) {
-  if (!initialized_ || mapped_entries_ || sprite_id >= MAX_SPRITES) {
+void SpriteAtlasLUT::clear(SDL_GPUCopyPass *copy_pass) {
+  staged_entries_.clear();
+  if (!isInitialized() || device_ == nullptr) {
     return;
   }
-  GLenum target = use_ssbo_ ? GL_SHADER_STORAGE_BUFFER : GL_TEXTURE_BUFFER;
-  glBindBuffer(target, buffer_id_);
-  glBufferSubData(target, static_cast<GLintptr>(sprite_id * sizeof(Entry)),
-                  sizeof(Entry), &cpu_data_[sprite_id]);
-  glBindBuffer(target, 0);
+  uploadTransparentSentinel(*device_, copy_pass);
 }
 
-void SpriteAtlasLUT::uploadRange(uint32_t start_id, uint32_t count) {
-  if (!initialized_ || mapped_entries_ || start_id >= MAX_SPRITES) {
-    return;
-  }
-  count = std::min(count, MAX_SPRITES - start_id);
-  GLenum target = use_ssbo_ ? GL_SHADER_STORAGE_BUFFER : GL_TEXTURE_BUFFER;
-  glBindBuffer(target, buffer_id_);
-  glBufferSubData(target, static_cast<GLintptr>(start_id * sizeof(Entry)),
-                  static_cast<GLsizeiptr>(count * sizeof(Entry)),
-                  &cpu_data_[start_id]);
-  glBindBuffer(target, 0);
-}
-
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

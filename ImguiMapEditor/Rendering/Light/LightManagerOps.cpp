@@ -1,3 +1,4 @@
+#include "Core/Config.h"
 #include "Rendering/Light/LightCompute.h"
 #include "Rendering/Light/LightManager.h"
 #include "Services/ClientDataService.h"
@@ -6,14 +7,12 @@
 #include <condition_variable>
 #include <cstring>
 #include <functional>
-#include <glm/vec2.hpp>
-#include <glm/vec4.hpp>
 #include <mutex>
 #include <thread>
+#include <tuple>
 #include <utility>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 struct LightManager::LightWorkerPool {
   std::vector<std::thread> workers;
@@ -102,10 +101,8 @@ struct LightManager::LightWorkerPool {
   }
 };
 
-LightManager::LightManager(Services::ClientDataService *client_data,
-                           std::filesystem::path shader_directory)
-    : client_data_(client_data),
-      shader_directory_(std::move(shader_directory)) {}
+LightManager::LightManager(Services::ClientDataService *client_data)
+    : client_data_(client_data) {}
 
 LightManager::~LightManager() = default;
 
@@ -116,6 +113,8 @@ void LightManager::ensureWorkerPool() {
         std::clamp<size_t>(hw / 2u, 2u, 7u));
   }
 }
+
+void LightManager::resetWorkerPool() noexcept { worker_pool_.reset(); }
 
 void LightManager::prepareSourcesAndComputeChunks(
     const Domain::ChunkedMap &map,
@@ -163,7 +162,9 @@ void LightManager::prepareSourcesAndComputeChunks(
         runExtract(job);
       }
     }
-    gatherer_->commitSourceJobs(source_jobs_scratch_);
+    for (auto &job : source_jobs_scratch_) {
+      (void)gatherer_->commitSourceJobAndDiff(job);
+    }
   }
 
   last_chunk_pad_ = gatherer_->getChunkPad(
@@ -209,6 +210,180 @@ void LightManager::prepareSourcesAndComputeChunks(
   }
 }
 
+void LightManager::resolveDirtySourceChunks(const Domain::ChunkedMap &map,
+                                            int current_floor, int start_floor,
+                                            int end_floor) {
+  if (dirty_source_chunks_.empty() || !gatherer_ || !cache_) {
+    dirty_source_chunks_.clear();
+    return;
+  }
+
+  constexpr int16_t kGroundLayer =
+      static_cast<int16_t>(Config::Map::GROUND_LAYER);
+  const int32_t window_pad = std::max(1, last_chunk_pad_);
+  const int32_t win_min_cx = tex_chunk_start_x_ - window_pad;
+  const int32_t win_max_cx = tex_chunk_end_x_ + window_pad;
+  const int32_t win_min_cy = tex_chunk_start_y_ - window_pad;
+  const int32_t win_max_cy = tex_chunk_end_y_ + window_pad;
+
+  expanded_dirty_sources_scratch_.clear();
+  for (const DirtySourceKey &k : dirty_source_chunks_) {
+    if (k.floor < 0) {
+      for (int z = start_floor; z >= end_floor; --z) {
+        expanded_dirty_sources_scratch_.push_back(
+            DirtySourceKey{k.cx, k.cy, static_cast<int16_t>(z)});
+      }
+      continue;
+    }
+
+    const bool in_range = (k.floor >= end_floor && k.floor <= start_floor);
+    if (in_range) {
+      expanded_dirty_sources_scratch_.push_back(k);
+    } else {
+      gatherer_->eraseCachedChunk(k.cx, k.cy, k.floor);
+    }
+
+    // Floor 7 translucent tiles emit intensity-1 light onto floor 8
+    // (GROUND_LAYER + 1), tracked via above_content_version in LightGatherer.
+    if (k.floor == kGroundLayer) {
+      const int16_t below = static_cast<int16_t>(kGroundLayer + 1);
+      if (below >= end_floor && below <= start_floor) {
+        expanded_dirty_sources_scratch_.push_back(
+            DirtySourceKey{k.cx, k.cy, below});
+      } else {
+        gatherer_->eraseCachedChunk(k.cx, k.cy, below);
+      }
+    }
+  }
+  dirty_source_chunks_.clear();
+
+  if (expanded_dirty_sources_scratch_.empty()) {
+    return;
+  }
+
+  auto keyLess = [](const DirtySourceKey &a,
+                    const DirtySourceKey &b) noexcept {
+    return std::tie(a.floor, a.cy, a.cx) < std::tie(b.floor, b.cy, b.cx);
+  };
+  auto keyEq = [](const DirtySourceKey &a, const DirtySourceKey &b) noexcept {
+    return a.cx == b.cx && a.cy == b.cy && a.floor == b.floor;
+  };
+  std::sort(expanded_dirty_sources_scratch_.begin(),
+            expanded_dirty_sources_scratch_.end(), keyLess);
+  expanded_dirty_sources_scratch_.erase(
+      std::unique(expanded_dirty_sources_scratch_.begin(),
+                  expanded_dirty_sources_scratch_.end(), keyEq),
+      expanded_dirty_sources_scratch_.end());
+
+  dirty_source_jobs_scratch_.clear();
+  for (const DirtySourceKey &k : expanded_dirty_sources_scratch_) {
+    if (k.cx < win_min_cx || k.cx > win_max_cx || k.cy < win_min_cy ||
+        k.cy > win_max_cy) {
+      gatherer_->eraseCachedChunk(k.cx, k.cy, k.floor);
+      cache_->invalidateRegion(k.cx - window_pad, k.cy - window_pad,
+                               k.cx + window_pad, k.cy + window_pad,
+                               static_cast<int16_t>(current_floor));
+      continue;
+    }
+
+    const Domain::Chunk *chunk = map.getChunk(k.cx, k.cy, k.floor);
+    const Domain::Chunk *chunk_above =
+        (k.floor == kGroundLayer + 1) ? map.getChunk(k.cx, k.cy, kGroundLayer)
+                                      : nullptr;
+    const Domain::Chunk *eff_chunk =
+        (chunk && !chunk->isEmpty()) ? chunk : nullptr;
+    const Domain::Chunk *eff_above =
+        (chunk_above && !chunk_above->isEmpty()) ? chunk_above : nullptr;
+    const uint32_t above_ver = eff_above ? eff_above->getContentVersion() : 0u;
+    dirty_source_jobs_scratch_.push_back(LightGatherer::ColdSourceJob{
+        k.cx, k.cy, k.floor, eff_chunk, eff_above, above_ver, {}, {}, false,
+        0});
+  }
+
+  if (dirty_source_jobs_scratch_.empty()) {
+    return;
+  }
+
+  static const Domain::Chunk kEmptyChunk;
+  auto runExtract = [&](LightGatherer::ColdSourceJob &job) {
+    const Domain::Chunk &src = job.chunk ? *job.chunk : kEmptyChunk;
+    LightGatherer::extractChunkData(src, client_data_, job.floor, job.sources,
+                                    job.shade_mask, job.has_any_shade,
+                                    job.max_radius, job.chunk_above);
+  };
+  if (dirty_source_jobs_scratch_.size() >= 16u) {
+    ensureWorkerPool();
+    worker_pool_->run(dirty_source_jobs_scratch_.size(),
+                      [&](size_t i) { runExtract(dirty_source_jobs_scratch_[i]); });
+  } else {
+    for (auto &job : dirty_source_jobs_scratch_) {
+      runExtract(job);
+    }
+  }
+
+  for (auto &job : dirty_source_jobs_scratch_) {
+    const LightGatherer::SourceDiffResult diff =
+        gatherer_->commitSourceJobAndDiff(job);
+    // Shade masks only reset light accumulated from lower layers (layer_idx > 0,
+    // i.e., job.floor < start_floor). Changes on the bottommost layer cannot
+    // occlude anything below it.
+    const bool shade_affects_output =
+        diff.shade_changed && (job.floor < start_floor);
+    if (!diff.sources_changed && !shade_affects_output) {
+      continue;
+    }
+
+    const int32_t floor_off =
+        LightGatherer::floorOffsetTiles(current_floor, job.floor);
+    const int32_t radius =
+        diff.sources_changed ? static_cast<int32_t>(diff.affected_radius) : 0;
+    const int32_t d_min_cx = (job.cx * 32 - floor_off - radius) >> 5;
+    const int32_t d_max_cx = (job.cx * 32 + 31 - floor_off + radius) >> 5;
+    const int32_t d_min_cy = (job.cy * 32 - floor_off - radius) >> 5;
+    const int32_t d_max_cy = (job.cy * 32 + 31 - floor_off + radius) >> 5;
+
+    cache_->invalidateRegion(d_min_cx, d_min_cy, d_max_cx, d_max_cy,
+                             static_cast<int16_t>(current_floor));
+    markDirtyChunkRect(d_min_cx, d_min_cy, d_max_cx, d_max_cy);
+  }
+
+  last_chunk_pad_ = gatherer_->getChunkPad(
+      current_floor, static_cast<int16_t>(start_floor),
+      static_cast<int16_t>(end_floor));
+}
+
+void LightManager::flushDirtySourcesBeforeFullRebuild(int current_floor,
+                                                      int start_floor,
+                                                      int end_floor) {
+  if (dirty_source_chunks_.empty()) {
+    return;
+  }
+  if (gatherer_) {
+    constexpr int16_t kGroundLayer =
+        static_cast<int16_t>(Config::Map::GROUND_LAYER);
+    const int32_t pad = std::max(1, last_chunk_pad_);
+    const int16_t cur_z = static_cast<int16_t>(current_floor);
+    for (const DirtySourceKey &k : dirty_source_chunks_) {
+      if (k.floor < 0) {
+        for (int z = start_floor; z >= end_floor; --z) {
+          gatherer_->eraseCachedChunk(k.cx, k.cy, static_cast<int16_t>(z));
+        }
+      } else {
+        gatherer_->eraseCachedChunk(k.cx, k.cy, k.floor);
+        if (k.floor == kGroundLayer) {
+          gatherer_->eraseCachedChunk(k.cx, k.cy,
+                                      static_cast<int16_t>(kGroundLayer + 1));
+        }
+      }
+      if (cache_) {
+        cache_->invalidateRegion(k.cx - pad, k.cy - pad, k.cx + pad,
+                                 k.cy + pad, cur_z);
+      }
+    }
+  }
+  dirty_source_chunks_.clear();
+}
+
 void LightManager::copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx,
                                      int32_t cy, int32_t base_cx,
                                      int32_t base_cy, int dst_width_tiles,
@@ -226,23 +401,4 @@ void LightManager::copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx,
   }
 }
 
-void LightManager::applyOverlay(int viewport_width, int viewport_height,
-                                float camera_x, float camera_y, float zoom) {
-  const float world_x = static_cast<float>(tex_start_x_) * 32.0f;
-  const float world_y = static_cast<float>(tex_start_y_) * 32.0f;
-  const float screen_x =
-      (world_x - camera_x * 32.0f) * zoom + viewport_width / 2.0f;
-  const float screen_y =
-      (world_y - camera_y * 32.0f) * zoom + viewport_height / 2.0f;
-  const float screen_w = static_cast<float>(tex_w_) * 32.0f * zoom;
-  const float screen_h = static_cast<float>(tex_h_) * 32.0f * zoom;
-
-  overlay_->apply(texture_->getTextureId(),
-                  glm::vec4(screen_x, screen_y, screen_w, screen_h),
-                  glm::vec2(viewport_width, viewport_height),
-                  texture_->getUvScale(), texture_->getUvMin(),
-                  texture_->getUvMax());
-}
-
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

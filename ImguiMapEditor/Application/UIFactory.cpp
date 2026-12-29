@@ -15,6 +15,7 @@
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/Overlays/OverlayManager.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ClipboardService.h"
@@ -52,12 +53,26 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.startup_dialog = std::make_unique<UI::StartupDialog>();
   components.startup_dialog->initialize(&ctx.version_registry, &ctx.config);
 
+  auto *gpu_device =
+      ctx.rendering_manager ? ctx.rendering_manager->getGpuDevice() : nullptr;
+  auto *pipeline_cache = ctx.rendering_manager
+                             ? ctx.rendering_manager->getPipelineCache()
+                             : nullptr;
+  auto *staging_ring =
+      ctx.rendering_manager ? ctx.rendering_manager->getStagingRing() : nullptr;
+  auto *frame_ctx = ctx.rendering_manager
+                        ? ctx.rendering_manager->getFrameContext()
+                        : nullptr;
+  const bool gpu_ready =
+      ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized();
+
   components.map_panel = std::make_unique<UI::MapPanel>(
       std::make_unique<Presentation::OverlayManager>());
   components.map_panel->setViewSettings(ctx.view_settings);
   components.map_panel->setTechnicalItemRegistry(ctx.technical_items);
-  if (!ctx.shader_directory.empty()) {
-    components.map_panel->setShaderDirectory(ctx.shader_directory);
+  if (gpu_ready) {
+    components.map_panel->setGpuContext(gpu_device, pipeline_cache,
+                                        staging_ring, frame_ctx);
   }
 
   components.ingame_box_window = std::make_unique<UI::IngameBoxWindow>();
@@ -66,10 +81,15 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
         app->saveToConfig(*cfg);
         cfg->save();
       });
+  if (gpu_ready) {
+    components.ingame_box_window->setGpuContext(gpu_device, pipeline_cache,
+                                                staging_ring, frame_ctx);
+  }
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
-  components.minimap_window->setNotificationSink(&ctx.notification_sink);
-  if (!ctx.shader_directory.empty()) {
-    components.minimap_window->setShaderDirectory(ctx.shader_directory);
+  components.minimap_window->setFileDialogService(ctx.file_dialog_service);
+  if (gpu_ready) {
+    components.minimap_window->setGpuContext(gpu_device, pipeline_cache,
+                                             staging_ring, frame_ctx);
   }
   components.browse_tile_window = std::make_unique<UI::BrowseTileWindow>();
 
@@ -85,7 +105,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       });
 
   components.icon_texture_cache = std::make_unique<UI::IconTextureCache>();
-  components.icon_texture_cache->loadAll("assets/png");
+  components.icon_texture_cache->loadAll("assets/png", gpu_device);
   components.brush_settings_panel =
       std::make_unique<UI::Panels::BrushSettingsPanel>(
           &ctx.brush_system.getSettingsService(), &ctx.brush_controller,
@@ -119,7 +139,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       std::make_unique<Controllers::SearchController>();
   components.replace_controller =
       std::make_unique<Controllers::ReplaceController>(
-          Controllers::ReplaceSessionResolver{}, &ctx.notification_sink);
+          Controllers::ReplaceSessionResolver{});
   components.search_results_panel =
       std::make_unique<UI::Panels::SearchResultsPanel>();
 
@@ -128,7 +148,6 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.map_panel->setHighlightSettings(&ctx.app_settings.highlight);
   components.map_panel->setBrushController(&ctx.brush_controller);
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
-  components.map_panel->setNotificationSink(&ctx.notification_sink);
 
   components.clipboard_service = std::make_unique<Services::ClipboardService>(
       ctx.tab_manager.getCopyBuffer());
@@ -146,10 +165,13 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
       ctx.config, ctx.version_registry, ctx.recent_locations, ctx.view_settings,
       ctx.tab_manager, ctx.brush_registry, ctx.tileset_service);
   components.map_operations->setZoneCodecRegistry(components.zone_codecs.get());
+  components.map_operations->setFileDialogService(ctx.file_dialog_service);
 
   components.startup_controller = std::make_unique<AppLogic::StartupController>(
       *components.startup_dialog, *components.map_operations, ctx.config,
       ctx.version_registry, ctx.recent_locations, ctx.state_manager);
+  components.startup_controller->setFileDialogService(ctx.file_dialog_service);
+  components.startup_controller->setSystemLauncher(ctx.system_launcher);
 
   components.palette_window_manager =
       std::make_unique<UI::PaletteWindowManager>();

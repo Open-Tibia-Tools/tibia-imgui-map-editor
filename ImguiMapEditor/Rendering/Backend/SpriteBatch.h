@@ -1,51 +1,43 @@
 #pragma once
+
 #include "Core/Config.h"
-#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
-#include "Rendering/Backend/RingBuffer.h"
 #include "Rendering/Backend/TileInstance.h"
-#include "Rendering/Core/GLHandle.h"
-#include "Rendering/Core/Shader.h"
+#include "Rendering/Core/GpuHandles.h"
 #include "Rendering/Resources/AtlasManager.h"
-#include <algorithm>
-#include <filesystem>
+#include <SDL3/SDL_gpu.h>
+#include <cstddef>
+#include <cstdint>
 #include <glm/glm.hpp>
-#include <memory>
 #include <vector>
 
-namespace MapEditor {
+namespace MapEditor::Rendering {
 
-namespace Services {
-class SpriteManager; // Forward declaration for CPU fallback
-}
-
-namespace Rendering {
-
-// Forward declaration for ID-based rendering
+class GpuDevice;
+class GpuPipelineCache;
+class GpuStagingRing;
 class SpriteAtlasLUT;
 
 /**
  * Per-sprite instance data for instanced rendering.
- * Each sprite needs position, size, UV coordinates, color tint, and atlas
- * layer.
  *
- * Layout matches vertex attributes:
+ * Layout matches vertex attributes in sprite_batch.vert.hlsl:
  *   location 2: aRect (x, y, w, h)
  *   location 3: aUV (u_min, v_min, u_max, v_max)
  *   location 4: aTint (r, g, b, a)
- *   location 5: aLayer (atlas_layer as float for compatibility)
+ *   location 5: aLayer (atlas_layer)
  *   location 6: aFlags (uint32, matches TileInstance flags)
  *   location 7: aHouseId (uint32, matches TileInstance house_id)
  */
 struct SpriteInstance {
-  float x, y;         // Screen position (top-left)
-  float w, h;         // Size in pixels
-  float u_min, v_min; // UV top-left in atlas
-  float u_max, v_max; // UV bottom-right in atlas
-  float r, g, b, a;   // Color tint/alpha (1,1,1,1 = no tint)
-  float atlas_layer;  // Which layer in the texture array
-  uint32_t flags = 0;    // offset 52: Core::TileRenderFlags
-  uint32_t house_id = 0; // offset 56: house ID for GPU house shader
-  uint32_t _pad3 = 0;    // offset 60: preserves 64-byte alignment
+  float x, y;
+  float w, h;
+  float u_min, v_min;
+  float u_max, v_max;
+  float r, g, b, a;
+  float atlas_layer;
+  uint32_t flags = 0;
+  uint32_t house_id = 0;
+  uint32_t _pad3 = 0;
 };
 
 static_assert(sizeof(SpriteInstance) == 64,
@@ -78,116 +70,86 @@ struct RenderOverlayUniforms {
 };
 
 enum class BatchMode {
-  Sprites, // Default mode: Dynamic sprites (UV-based)
-  Tiles    // Cached mode: Static tiles (ID-based, VBOs)
+  Sprites,
+  Tiles,
 };
 
 enum class AlphaBlendMode {
-  PreserveDest, // Keep destination FBO alpha untouched (opaque viewports)
-  Accumulate    // Porter-Duff over alpha accumulation (transparent layer FBOs)
+  PreserveDest,
+  Accumulate,
 };
 
 /**
- * High-performance batched sprite renderer using instanced drawing.
+ * Two-phase SDL_GPU batched sprite and tile renderer.
  *
- * OPTIMIZATIONS OVER NAIVE APPROACH:
- * 1. Triple-buffered persistent-mapped buffer (no CPU-GPU sync stalls)
- * 2. Flat vector (cache-friendly)
- * 3. Single draw call per atlas texture
- * 4. Fence synchronization for async GPU pipeline
- * 5. DIRECT DATA WRITING: Removed intermediate "PendingSprite" wrapper and
- * sorting since texture arrays handle atlas selection in shader.
- *
- * Usage:
- *   batch.begin(projection);
- *   for each visible tile:
- *       for each sprite in tile:
- *           batch.draw(x, y, w, h, atlasRegion);
- *   batch.end(atlasManager);  // Issues draw calls
- *
- * Performance:
- *   140+ FPS with persistent mapping and direct vector writing.
+ * Starts with 1 MiB CPU staging vector + 4 MiB dynamic GPU instance buffer,
+ * growing dynamically if a frame exceeds capacity.
  */
 class SpriteBatch {
 public:
-  // 64MB buffer = ~1.4M sprites (48 bytes each with tint) - enough for extreme
-  // zoomed-out views
-  static constexpr size_t MAX_SPRITES_PER_BATCH =
-      Config::Performance::MAX_SPRITES_PER_BATCH;
+  static constexpr size_t INITIAL_CPU_CAPACITY =
+      (1u * 1024u * 1024u) / sizeof(SpriteInstance); // 1 MiB (16,384 sprites)
+  static constexpr uint32_t INITIAL_INSTANCE_BUFFER_BYTES =
+      4u * 1024u * 1024u; // 4 MiB (65,536 sprites)
   static constexpr size_t MAX_ATLASES = Config::Performance::MAX_ATLASES;
 
-  explicit SpriteBatch(std::filesystem::path shader_directory = {});
+  SpriteBatch();
   ~SpriteBatch();
 
-  [[nodiscard]] const std::filesystem::path &
-  getShaderDirectory() const noexcept {
-    return shader_directory_;
-  }
-
-  // Non-copyable, but movable
   SpriteBatch(const SpriteBatch &) = delete;
   SpriteBatch &operator=(const SpriteBatch &) = delete;
   SpriteBatch(SpriteBatch &&other) noexcept;
   SpriteBatch &operator=(SpriteBatch &&other) noexcept;
 
-  /**
-   * Initialize GPU resources (shader, VAO, VBOs, RingBuffer).
-   * Must be called once before use.
-   * @return true if successful
-   */
-  bool initialize();
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines,
+                                GpuStagingRing &staging);
+  void shutdown() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept {
+    return device_ != nullptr && pipelines_ != nullptr && staging_ != nullptr &&
+           quad_vb_.isValid() && quad_ib_.isValid() &&
+           instance_buffer_.isValid();
+  }
 
-  /**
-   * Begin a new sprite batch (Dynamic/UV mode). Clears any pending sprites.
-   * @param projection The orthographic projection matrix
-   * @param alpha_mode Controls how destination FBO alpha is updated
-   */
   void begin(const glm::mat4 &projection,
              AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
 
-  /**
-   * Begin a new tile batch (Cached/ID mode).
-   * Sets up the tile shader and binds shared resources (Atlas, LUT) once.
-   * Subsequent calls to drawTileInstances() will assume this state.
-   *
-   * @param projection The orthographic projection matrix
-   * @param atlas_manager Atlas manager to bind to texture units
-   * @param lut Sprite lookup table for ID → UV resolution
-   */
-  void beginTileBatch(const glm::mat4 &projection,
-                      const AtlasManager &atlas_manager, SpriteAtlasLUT &lut,
-                      const glm::vec2 &floor_offset = {0.0f, 0.0f});
+  void resetFrameSegments() noexcept;
+  void beginSegment(const glm::mat4 &projection,
+                    AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
+  [[nodiscard]] uint32_t endSegment();
+  void prepareAllSegments(SDL_GPUCopyPass *copy_pass);
+  void recordSegment(uint32_t seg_id, SDL_GPUCommandBuffer *cmd,
+                     SDL_GPURenderPass *render_pass, const AtlasManager &atlas,
+                     SDL_GPUTextureFormat target_format);
+  [[nodiscard]] size_t getSegmentCount() const noexcept {
+    return segments_.size();
+  }
 
-  /**
-   * Queue a sprite for rendering with default white tint.
-   * @param x Screen X position (top-left)
-   * @param y Screen Y position (top-left)
-   * @param w Width in pixels
-   * @param h Height in pixels
-   * @param region Atlas region containing UV coordinates
-   */
+  void beginTiles(const glm::mat4 &projection,
+                  const glm::vec2 &floor_offset = {0.0f, 0.0f},
+                  AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
+
   void draw(float x, float y, float w, float h, const AtlasRegion &region);
 
-  /**
-   * Queue a sprite with color tint for ghost/overlay effects.
-   * @param x Screen X position (top-left)
-   * @param y Screen Y position (top-left)
-   * @param w Width in pixels
-   * @param h Height in pixels
-   * @param region Atlas region containing UV coordinates
-   * @param r Red tint (0.0-1.0)
-   * @param g Green tint (0.0-1.0)
-   * @param b Blue tint (0.0-1.0)
-   * @param a Alpha (0.0-1.0, 1.0 = opaque)
-   */
   void draw(float x, float y, float w, float h, const AtlasRegion &region,
             float r, float g, float b, float a, uint32_t flags = 0,
             uint32_t house_id = 0);
 
+  void prepare(SDL_GPUCopyPass *copy_pass);
+
+  void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+              const AtlasManager &atlas, SDL_GPUTextureFormat target_format);
+
+  void recordTileSetup(SDL_GPUCommandBuffer *cmd,
+                       SDL_GPURenderPass *render_pass,
+                       const AtlasManager &atlas, const SpriteAtlasLUT &lut,
+                       SDL_GPUTextureFormat target_format);
+
   class ScopedOverlayUniforms {
   public:
-    ScopedOverlayUniforms(SpriteBatch &batch,
-                          const RenderOverlayUniforms &override_uniforms) noexcept
+    ScopedOverlayUniforms(
+        SpriteBatch &batch,
+        const RenderOverlayUniforms &override_uniforms) noexcept
         : batch_(batch), saved_(batch.getOverlayUniforms()) {
       batch_.setOverlayUniforms(override_uniforms);
     }
@@ -203,140 +165,85 @@ public:
   void setOverlayUniforms(const RenderOverlayUniforms &uniforms) noexcept {
     overlay_uniforms_ = uniforms;
   }
-  const RenderOverlayUniforms &getOverlayUniforms() const noexcept {
+  [[nodiscard]] const RenderOverlayUniforms &
+  getOverlayUniforms() const noexcept {
     return overlay_uniforms_;
   }
 
-  /**
-   * Render a VBO containing TileInstance data (ID-based format).
-   * Uses tile_batch shader with GPU-side sprite ID resolution.
-   *
-   * @param vbo The VBO containing TileInstance data
-   * @param count Number of instances to draw
-   * @param atlas_manager Atlas manager for texture binding
-   * @param lut Sprite lookup table for ID → UV resolution
-   */
-  void drawTileInstances(GLuint vbo, size_t count,
-                         const AtlasManager &atlas_manager,
-                         SpriteAtlasLUT &lut);
+  void setGlobalTint(float r, float g, float b, float a);
 
-  /**
-   * Queue a cached chunk residing inside a GPU mega-buffer slab for
-   * Multi-Draw Indirect execution. Must be called between beginTileBatch()
-   * and endTileBatch(). Preserves strict submission order across slab switches.
-   */
-  void queueArenaChunk(GLuint slab_vbo, uint32_t base_instance,
-                       uint32_t instance_count);
+  void ensureCapacity(size_t capacity);
 
-  /**
-   * Flush all queued arena chunk draw commands for the currently bound slab.
-   */
-  void flushArenaDraws();
-
-  void setUseMDI(bool enabled) { use_mdi_ = enabled; }
-  void setUseBaseInstance(bool enabled) { use_base_instance_ = enabled; }
-
-  void resetFrameStats() {
+  void resetFrameStats() noexcept {
     frame_draw_call_count_ = 0;
     frame_sprite_count_ = 0;
   }
 
-  int getFrameDrawCallCount() const { return frame_draw_call_count_; }
-  int getFrameSpriteCount() const { return frame_sprite_count_; }
+  void recordDrawStats(uint32_t draw_calls, uint32_t instances) noexcept {
+    frame_draw_call_count_ += static_cast<int>(draw_calls);
+    sprite_count_ += static_cast<int>(instances);
+    frame_sprite_count_ += static_cast<int>(instances);
+  }
 
-  /**
-   * Render all queued sprites.
-   * Uploads to persistent-mapped buffer, issues draw calls.
-   *
-   * @param atlas_manager The atlas manager to bind textures from
-   */
-  void end(const AtlasManager &atlas_manager);
-
-  /**
-   * End the current tile batch.
-   * Restores default state (unbinds tile shader/VAO).
-   */
-  void endTileBatch();
-
-  /**
-   * Set global tint color for all subsequent draws in this batch.
-   * Useful for applying global alpha or color overlays (e.g. ghost floors).
-   * Resets to (1,1,1,1) in begin().
-   */
-  void setGlobalTint(float r, float g, float b, float a);
-
-  /**
-   * Pre-allocate capacity for the pending sprites vector.
-   * Use this if you know the approximate number of sprites to be drawn
-   * to avoid dynamic reallocation overhead during the frame.
-   * @param capacity Number of sprites to reserve space for
-   */
-  void ensureCapacity(size_t capacity);
-
-  /**
-   * Get number of draw calls issued in last end() call.
-   */
-  int getDrawCallCount() const { return draw_call_count_; }
-
-  /**
-   * Get number of sprites rendered in last end() call.
-   */
-  int getSpriteCount() const { return sprite_count_; }
+  [[nodiscard]] int getFrameDrawCallCount() const noexcept {
+    return frame_draw_call_count_;
+  }
+  [[nodiscard]] int getFrameSpriteCount() const noexcept {
+    return frame_sprite_count_;
+  }
+  [[nodiscard]] int getSpriteCount() const noexcept { return sprite_count_; }
 
 private:
-  void flush(const AtlasManager &atlas_manager);
+  struct SpriteSegment {
+    glm::mat4 projection{1.0f};
+    glm::vec4 global_tint{1.0f, 1.0f, 1.0f, 1.0f};
+    RenderOverlayUniforms overlay_uniforms{};
+    AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest;
+    uint32_t first_instance = 0;
+    uint32_t instance_count = 0;
+  };
 
-  /**
-   * Lazy initialization of tile shader and VAO.
-   * Called by both beginTileBatch() and drawTileInstances().
-   * @return true if initialization succeeded
-   */
-  bool ensureTileShaderInitialized();
-  void uploadOverlayUniforms(Shader &shader) const;
+  [[nodiscard]] bool ensureInstanceBufferCapacity(uint32_t needed_bytes);
+  [[nodiscard]] uint32_t
+  uploadInstances(SDL_GPUCopyPass *copy_pass,
+                  const std::vector<SpriteInstance> &instances);
+  void recordSlice(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+                   const AtlasManager &atlas, SDL_GPUTextureFormat target_format,
+                   const glm::mat4 &projection, const glm::vec4 &tint,
+                   const RenderOverlayUniforms &overlays,
+                   AlphaBlendMode alpha_mode, uint32_t first_instance,
+                   uint32_t instance_count);
+  void pushTileFragmentUniforms(SDL_GPUCommandBuffer *cmd) const noexcept;
 
   RenderOverlayUniforms overlay_uniforms_{};
 
-  std::filesystem::path shader_directory_;
-  std::unique_ptr<Shader> shader_;      // Legacy UV-based shader
-  std::unique_ptr<Shader> tile_shader_; // New ID-based shader
+  GpuDevice *device_ = nullptr;
+  GpuPipelineCache *pipelines_ = nullptr;
+  GpuStagingRing *staging_ = nullptr;
 
-  // OpenGL resources (RAII managed)
-  DeferredVAOHandle vao_;
-  DeferredVBOHandle quad_vbo_; // Unit quad vertices (static)
-  DeferredVBOHandle quad_ebo_; // Unit quad indices (static)
+  GpuBuffer quad_vb_;
+  GpuBuffer quad_ib_;
+  GpuBuffer instance_buffer_;
+  uint32_t instance_buffer_bytes_ = 0;
+  uint32_t prepared_instance_count_ = 0;
+  uint32_t prepared_segment_total_instances_ = 0;
 
-  // Triple-buffered persistent-mapped instance buffer
-  RingBuffer ring_buffer_;
-
-  // Flat vector of sprites (cache-friendly!)
-  // Optimized: Stores SpriteInstance directly, avoiding intermediate copy
   std::vector<SpriteInstance> pending_sprites_;
+  std::vector<SpriteInstance> segment_sprites_;
+  std::vector<SpriteSegment> segments_;
 
   glm::mat4 projection_{1.0f};
-  bool in_batch_ = false;
+  glm::vec2 floor_offset_{0.0f, 0.0f};
+  glm::vec4 global_tint_{1.0f, 1.0f, 1.0f, 1.0f};
+
+  AlphaBlendMode alpha_mode_ = AlphaBlendMode::PreserveDest;
   BatchMode mode_ = BatchMode::Sprites;
+  bool in_batch_ = false;
+  bool in_segment_ = false;
 
-  // Multi-draw indirect renderer (GL 4.3+)
-  MultiDrawIndirectRenderer mdi_renderer_;
-  bool use_mdi_ = false;           // Set to true if GL 4.3+ available
-  bool use_base_instance_ = true;  // False forces GL 3.3 attrib-offset fallback
-
-  // State caching to avoid redundant GL calls
-  GLuint last_bound_vao_ = 0;
-  GLuint current_arena_vbo_ = 0;
-  uint32_t queued_arena_instances_ = 0;
-  const AtlasManager *active_tile_atlas_ = nullptr;
-
-  // VAO for TileInstance rendering (different vertex layout)
-  DeferredVAOHandle tile_vao_;
-  bool tile_shader_initialized_ = false;
-
-  // Stats
-  int draw_call_count_ = 0;
   int sprite_count_ = 0;
   int frame_draw_call_count_ = 0;
   int frame_sprite_count_ = 0;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

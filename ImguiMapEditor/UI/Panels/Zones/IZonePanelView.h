@@ -33,7 +33,6 @@ struct ZonePanelContext {
   std::function<void(const Domain::Position &)> onNavigateToPosition;
   std::function<void()> onMapModified;
   std::function<void(uint16_t)> onActiveZoneChanged;
-  std::function<void(int, const std::string &)> onNotify;
 };
 
 class IZonePanelView {

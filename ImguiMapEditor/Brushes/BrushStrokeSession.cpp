@@ -31,7 +31,7 @@ BrushStrokeSession::BrushStrokeSession(
     std::function<void()> cancelBucketMode) noexcept
     : builtins_(builtins), selection_(selection),
       cancelBucketMode_(std::move(cancelBucketMode)),
-      executor_(builtins_, selection_, paintedPositions_, altReplaceState_,
+      executor_(builtins_, selection_, paintedMask_, altReplaceState_,
                 onTilesMutated_, strokeFlags_) {}
 
 void BrushStrokeSession::bindContext(
@@ -50,8 +50,9 @@ void BrushStrokeSession::notifyTilesMutated(
 
 void BrushStrokeSession::clearStrokeScratch() noexcept {
   altReplaceState_ = {};
-  paintedPositions_.clear();
+  paintedMask_.clear();
   visitedStrokeCenters_.clear();
+  freshFootprintScratch_.clear();
   lastStrokePos_.reset();
 }
 
@@ -64,7 +65,11 @@ WallPushPullStroke::Context BrushStrokeSession::makeWallPushPullContext() {
           .onRestorePreview = [this]() { selection_.refreshPreviewProvider(); }};
 }
 
-void BrushStrokeSession::resetTransientModes() { organicBorder_.reset(); cancelWallPushPull(); }
+void BrushStrokeSession::resetTransientModes() {
+  organicBorder_.reset();
+  footprintRasterizer_.reset();
+  cancelWallPushPull();
+}
 void BrushStrokeSession::cancelWallPushPull() { wallPushPull_.cancel([this]() { selection_.refreshPreviewProvider(); }); }
 void BrushStrokeSession::refreshActiveWallPushPullPreview() { wallPushPull_.refreshPreview(makeWallPushPullContext()); }
 bool BrushStrokeSession::isSeedSteppingActive() const noexcept {
@@ -105,29 +110,19 @@ std::vector<Domain::Position> BrushStrokeSession::getBrushPositionsForCenter(
       getDispatchMode() == StrokeDispatchMode::SpawnRect);
 }
 
-std::vector<Domain::Position> BrushStrokeSession::collectFreshLineFootprint(
+void BrushStrokeSession::collectFreshLineFootprint(
     std::span<const Domain::Position> linePositions,
-    bool collapseToSingleTile) const {
-  std::vector<Domain::Position> uniquePositions;
-  WallHollowPosSet localSeen;
-  auto pushIfFresh = [&](const Domain::Position &p) {
-    if (!paintedPositions_.contains(p) && localSeen.insert(p).second) {
-      uniquePositions.push_back(p);
-    }
-  };
-  for (const auto &linePos : linePositions) {
-    if (collapseToSingleTile) {
-      pushIfFresh(linePos);
-    } else {
-      for (const auto &p : getBrushPositionsForCenter(linePos)) pushIfFresh(p);
-    }
-  }
-  return uniquePositions;
+    std::vector<Domain::Position> &outFresh, bool collapseToSingleTile) {
+  footprintRasterizer_.collectFreshLineFootprint(
+      selection_.activeBrush(), selection_.getBrushSettingsService(),
+      linePositions, paintedMask_, outFresh,
+      geometricDrag_.isGeometricActive(),
+      getDispatchMode() == StrokeDispatchMode::SpawnRect, collapseToSingleTile);
 }
 
 bool BrushStrokeSession::finishSingleClick(const IBrush *brush, bool eraseMode,
                                            uint32_t modifiers) {
-  const bool changed = !paintedPositions_.empty();
+  const bool changed = !paintedMask_.empty();
   if (changed) {
     historyManager_->endOperation(map_, nullptr);
     if (!eraseMode) {
@@ -371,13 +366,13 @@ bool BrushStrokeSession::tryContinueOrganicStroke(
       .map = map_, .history = historyManager_,
       .registry = selection_.getRegistry(), .settings = settings,
       .previewService = ps, .autoborderEngine = &executor_.getAutoborderEngine(),
+      .autoborderScratch = &executor_.getAutoborderScratch(),
+      .rasterizer = &footprintRasterizer_, .paintedMask = &paintedMask_,
       .activeBrush = brush, .strokeModifiers = strokeFlags_.modifiers,
       .baseDrawContext = executor_.createDrawContext(strokeFlags_.modifiers, false),
       .altReplaceState = &altReplaceState_,
-      .getBrushPositionsForCenter = [this](const auto &c) { return getBrushPositionsForCenter(c); },
-      .isAlreadyPainted = [this](const auto &p) { return paintedPositions_.contains(p); },
       .markPainted = [this, ps](const auto &p) {
-        paintedPositions_.insert(p);
+        (void)paintedMask_.set(p);
         if (ps) ps->getActiveStrokeTracker().markPaintedPosition(p);
       },
       .populateStrokeScope = [this](auto &i) { executor_.populateStrokeScope(i); },
@@ -395,26 +390,30 @@ void BrushStrokeSession::continueGroundLikeStroke(const Domain::Position &pos) {
   if (tryContinueOrganicStroke(pos, linePositions)) return;
   if (!strokeFlags_.eraseMode) latchAltGroundReplaceIfNeeded(pos, strokeFlags_.modifiers);
 
-  const auto uniquePositions = collectFreshLineFootprint(linePositions);
+  collectFreshLineFootprint(linePositions, freshFootprintScratch_);
   IBrush *brush = selection_.activeBrush();
   auto *settings = selection_.getBrushSettingsService();
-  if (!uniquePositions.empty()) {
+  if (!freshFootprintScratch_.empty()) {
     if (strokeFlags_.eraseMode) {
-      executor_.eraseRecordedPositions(uniquePositions);
+      executor_.eraseRecordedPositions(freshFootprintScratch_, true);
     } else if (map_ && historyManager_ &&
                shouldDrawOnFloorBelow(brush, settings, strokeFlags_.modifiers, false)) {
-      (void)executor_.applyFloorBelowBatch(uniquePositions, strokeFlags_.modifiers);
+      (void)executor_.applyFloorBelowBatch(freshFootprintScratch_, strokeFlags_.modifiers);
     } else if (settings && settings->getProtectWalls() &&
                linePositions.size() > 1 &&
                brush->getTraits().supportsStructureProtection) {
+      std::vector<Domain::Position> singleFresh;
       for (const auto &linePos : linePositions) {
         const std::array single{linePos};
-        if (const auto fresh = collectFreshLineFootprint(single); !fresh.empty()) {
-          executor_.paintRecordedPositions(fresh, strokeFlags_.modifiers, false, linePos);
+        collectFreshLineFootprint(single, singleFresh);
+        if (!singleFresh.empty()) {
+          executor_.paintRecordedPositions(singleFresh, strokeFlags_.modifiers,
+                                           false, linePos, true);
         }
       }
     } else {
-      executor_.paintRecordedPositions(uniquePositions, strokeFlags_.modifiers, false, pos);
+      executor_.paintRecordedPositions(freshFootprintScratch_,
+                                       strokeFlags_.modifiers, false, pos, true);
     }
   }
   lastStrokePos_ = pos;
@@ -431,7 +430,7 @@ void BrushStrokeSession::continueWallLikeStroke(const Domain::Position &pos) {
 
   if (!strokeFlags_.eraseMode && !altPressed && brush &&
       brush->getType() == BrushType::Wall && settings &&
-      settings->getBrushPositions(pos, false).size() > 1) {
+      settings->getCachedOffsets(false).size() > 1u) {
     std::vector<Domain::Position> placedBoundary;
     WallHollowUnionStroke::Context hollowCtx{
         .map = map_, .history = historyManager_, .settings = settings,
@@ -444,11 +443,18 @@ void BrushStrokeSession::continueWallLikeStroke(const Domain::Position &pos) {
             ps->getActiveStrokeTracker().onTilesMutated(tiles);
           }
           notifyTilesMutated(tiles);
+        },
+        .onTilesReverted = [this, ps, &placedBoundary](const auto &reverted) {
+          if (ps) {
+            ps->getActiveStrokeTracker().setPaintedPositions(placedBoundary);
+            ps->getActiveStrokeTracker().clearTouchedPositions(reverted);
+          }
+          notifyTilesMutated(reverted);
         }};
     if (wallHollow_.continueStroke(hollowCtx, linePositions, placedBoundary)) {
       if (!placedBoundary.empty()) {
-        paintedPositions_.clear();
-        for (const auto &p : placedBoundary) paintedPositions_.insert(p);
+        paintedMask_.clear();
+        for (const auto &p : placedBoundary) (void)paintedMask_.set(p);
       }
       lastStrokePos_ = pos;
       return;
@@ -462,9 +468,9 @@ void BrushStrokeSession::continueWallLikeStroke(const Domain::Position &pos) {
   const bool collapseWallFootprint =
       !strokeFlags_.eraseMode && altPressed &&
       brush->getType() == BrushType::WallDecoration;
-  auto uniqueNewPositions =
-      collectFreshLineFootprint(linePositions, collapseWallFootprint);
-  if (uniqueNewPositions.empty()) {
+  collectFreshLineFootprint(linePositions, freshFootprintScratch_,
+                            collapseWallFootprint);
+  if (freshFootprintScratch_.empty()) {
     lastStrokePos_ = pos;
     return;
   }
@@ -478,14 +484,20 @@ void BrushStrokeSession::continueWallLikeStroke(const Domain::Position &pos) {
   const uint32_t previewSeed =
       (ps && ps->getCurrentSeed().has_value()) ? *ps->getCurrentSeed() : 0u;
   if (protectWalls && linePositions.size() > 1) {
+    std::vector<Domain::Position> singleFresh;
     for (const auto &linePos : linePositions) {
       const std::array single{linePos};
-      executor_.applyWallLikeBatch(collectFreshLineFootprint(single), linePos,
-                                   protectWalls, protectMountains, previewSeed);
+      collectFreshLineFootprint(single, singleFresh, collapseWallFootprint);
+      if (!singleFresh.empty()) {
+        executor_.applyWallLikeBatch(singleFresh, linePos, protectWalls,
+                                     protectMountains, previewSeed);
+      }
     }
   } else {
-    executor_.applyWallLikeBatch(std::move(uniqueNewPositions), pos,
-                                 protectWalls, protectMountains, previewSeed);
+    std::vector<Domain::Position> batch(freshFootprintScratch_.begin(),
+                                        freshFootprintScratch_.end());
+    executor_.applyWallLikeBatch(std::move(batch), pos, protectWalls,
+                                 protectMountains, previewSeed);
   }
   lastStrokePos_ = pos;
 }
@@ -510,7 +522,7 @@ void BrushStrokeSession::continueDoodadLikeStroke(const Domain::Position &pos) {
   }
   for (const auto &linePos : strokeLineFrom(lastStrokePos_, pos)) {
     if (lastStrokePos_ && linePos == *lastStrokePos_) continue;
-    if (!visitedStrokeCenters_.insert(linePos).second) continue;
+    if (!visitedStrokeCenters_.set(linePos)) continue;
     if (strokeFlags_.eraseMode) {
       executor_.eraseDoodadRecordedPosition(linePos, strokeFlags_.modifiers);
     } else {
@@ -555,7 +567,7 @@ bool BrushStrokeSession::endStroke(std::optional<bool> releaseEraseMode) {
     if (res.fallbackToAltClick) {
       executor_.paintRecordedPosition(res.origin, strokeFlags_.modifiers, true);
     } else if (res.applied) {
-      for (const auto &p : res.changedPositions) paintedPositions_.insert(p);
+      for (const auto &p : res.changedPositions) (void)paintedMask_.set(p);
       notifyTilesMutated(res.changedPositions);
     }
   } else if (geometricDrag_.isGeometricActive()) {
@@ -580,12 +592,15 @@ bool BrushStrokeSession::endStroke(std::optional<bool> releaseEraseMode) {
           static_cast<SpawnBrush *>(brush),
           selection_.getBrushSettingsService(), selection_.getPreviewService(),
           executor_.createDrawContext(strokeFlags_.modifiers, false),
-          [this](const auto &center) { paintedPositions_.insert(center); notifyTilesMutated({center}); },
-          !paintedPositions_.empty());
+          [this](const auto &center) {
+            (void)paintedMask_.set(center);
+            notifyTilesMutated({center});
+          },
+          !paintedMask_.empty());
     }
   }
 
-  const bool committed = !paintedPositions_.empty();
+  const bool committed = !paintedMask_.empty();
   if (committed) {
     historyManager_->endOperation(map_, nullptr);
     OrganicBorderStroke::maybeRerollFeatheringSeed(

@@ -256,6 +256,13 @@ float WaypointPaletteView::footerHeight(
   return h + sp + 2.0f;
 }
 
+void WaypointPaletteView::openAddWaypointModal() noexcept {
+  nameModalIsRename_ = false;
+  renameSourceName_.clear();
+  nameBuf_[0] = '\0';
+  shouldOpenNameModal_ = true;
+}
+
 void WaypointPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
   if (ctx.brushController) {
     lastBrushController_ = ctx.brushController;
@@ -275,10 +282,7 @@ void WaypointPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
 
   ImGui::BeginDisabled(!hasMap);
   if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Add", ImVec2(btnW, 0))) {
-    nameModalIsRename_ = false;
-    renameSourceName_.clear();
-    nameBuf_[0] = '\0';
-    shouldOpenNameModal_ = true;
+    openAddWaypointModal();
   }
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {

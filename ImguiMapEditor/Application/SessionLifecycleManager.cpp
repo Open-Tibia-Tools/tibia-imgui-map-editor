@@ -78,7 +78,7 @@ void SessionLifecycleManager::destroyPendingSessions(
     }
 
     // Clear the vector, destroying the sessions
-    // This happens AFTER render() so OpenGL resources are destroyed safely
+    // This happens AFTER render() so GPU resources are destroyed safely
     pending_sessions_to_destroy_.clear();
 
     spdlog::info("SessionLifecycle: Sessions destroyed successfully");

@@ -7,6 +7,7 @@
 #include "Domain/MapFormatProfile.h"
 
 #include <format>
+#include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -23,13 +24,6 @@ void MapParityValidatorController::setLiveContextProvider(
 
 void MapParityValidatorController::setCallbacks(Callbacks callbacks) {
   callbacks_ = std::move(callbacks);
-}
-
-void MapParityValidatorController::emitNotification(
-    Core::NotificationLevel level, std::string_view message) const {
-  if (callbacks_.on_notify) {
-    callbacks_.on_notify(level, message);
-  }
 }
 
 void MapParityValidatorController::onSessionChanged(
@@ -108,7 +102,7 @@ void MapParityValidatorController::notifyFixApplied(
                               result.map_properties_changed);
   }
   (void)rescan();
-  emitNotification(Core::NotificationLevel::Success, success_message);
+  spdlog::info("{}", success_message);
 }
 
 Services::ParityFixResult
@@ -149,8 +143,7 @@ MapParityValidatorController::fixIssue(uint32_t issue_id) {
         std::format("Fixed parity issue: {} (Ctrl+Z to undo).",
                     Services::parityRuleLabel(target_copy.rule)));
   } else {
-    emitNotification(Core::NotificationLevel::Info,
-                     "No changes were needed for this parity issue.");
+    spdlog::info("No changes were needed for this parity issue.");
   }
   return res;
 }
@@ -180,8 +173,7 @@ Services::ParityFixResult MapParityValidatorController::fixAllSafe() {
         std::format("Fixed {} parity issue(s) (Ctrl+Z to undo).",
                     res.issues_fixed));
   } else {
-    emitNotification(Core::NotificationLevel::Info,
-                     "No auto-fixable parity issues found.");
+    spdlog::info("No auto-fixable parity issues found.");
   }
   return res;
 }

@@ -7,6 +7,7 @@
 #include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Core/Config.h"
 #include "Core/FloorVisibilityMode.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/Position.h"
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +42,7 @@ enum class ActiveStrokeSilhouetteTier : uint8_t {
 
 struct ActiveStrokeSilhouetteRequest {
   const Domain::ChunkedMap *map = nullptr;
-  const Services::Preview::ActiveStrokeDiffTracker *tracker = nullptr;
+  Services::Preview::ActiveStrokeDiffTracker *tracker = nullptr;
   const Domain::ITileOverrideProvider *replace_overrides = nullptr;
   const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
@@ -162,8 +163,6 @@ struct ActiveStrokeSilhouetteBuilder {
   static constexpr size_t kViewportMaxVisibleTiles = 1024u;
   static constexpr int kViewportMaxMaskDim = 1536;
   static constexpr size_t kViewportMaxMaskPixels = 1'200'000u;
-  static constexpr float kMinSpriteTilePx =
-      PreviewSilhouetteBuilder::kMinSpriteTilePx;
   static constexpr size_t kMaxSyncPredecodeSprites =
       PreviewSilhouetteBuilder::kMaxSyncPredecodeSprites;
   static constexpr int kCarpetHoleCloseRadiusPx =

@@ -1,13 +1,16 @@
 #pragma once
 
-#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/GpuTexture.h"
+#include <SDL3/SDL_gpu.h>
 #include <cstdint>
 
 namespace MapEditor::Rendering {
 
+class GpuFrameContext;
+
 /**
- * Lightweight RAII GPU texture slot for a packed GL_R8 silhouette mask.
- * Pure OpenGL (100% ImGui-free). Owned per overlay layer so multiple
+ * Lightweight RAII GPU texture slot for a packed R8_UNORM silhouette mask.
+ * Pure SDL_GPU (100% ImGui-free). Owned per overlay layer so multiple
  * concurrent silhouettes render through a single shared SilhouetteOverlayRenderer
  * without texture collisions or redundant uploads during 60 FPS pulsing.
  */
@@ -22,14 +25,15 @@ public:
   SilhouetteMaskTexture &operator=(SilhouetteMaskTexture &&) noexcept = default;
 
   /**
-   * Upload a packed R8 mask. Skips GPU upload when revision != 0 matches the
-   * currently uploaded revision and dimensions. Safe no-op (returns false) in
-   * headless environments without an OpenGL context.
+   * Queue a deferred packed R8 mask upload onto `frame_ctx`. Skips upload when
+   * `revision != 0` matches the currently uploaded revision and dimensions.
    */
-  bool uploadMask(int width, int height, const uint8_t *packed_r8,
-                  uint64_t revision);
+  [[nodiscard]] bool uploadMask(GpuFrameContext &frame_ctx, int width,
+                                int height, const uint8_t *packed_r8,
+                                uint64_t revision);
 
-  void reset() noexcept;
+  void shutdown() noexcept;
+  void reset() noexcept { shutdown(); }
 
   [[nodiscard]] bool hasMask() const noexcept {
     return tex_.isValid() && width_ > 0 && height_ > 0;
@@ -37,14 +41,17 @@ public:
   [[nodiscard]] int width() const noexcept { return width_; }
   [[nodiscard]] int height() const noexcept { return height_; }
   [[nodiscard]] uint64_t revision() const noexcept { return revision_; }
-  [[nodiscard]] GLuint handle() const noexcept { return tex_.get(); }
+  [[nodiscard]] SDL_GPUTexture *handle() const noexcept {
+    return tex_.handle();
+  }
 
 private:
-  DeferredTextureHandle tex_;
+  [[nodiscard]] bool ensureTextureStorage(SDL_GPUDevice *device, int width,
+                                          int height);
+
+  GpuTexture tex_;
   int width_ = 0;
   int height_ = 0;
-  int alloc_width_ = 0;
-  int alloc_height_ = 0;
   uint64_t revision_ = 0;
 };
 

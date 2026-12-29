@@ -193,7 +193,8 @@ void BorderBrush::rebuildTile(Domain::ChunkedMap &map,
 void BorderBrush::rebuildTilesSimultaneous(
     Domain::ChunkedMap &map, std::span<const Domain::Position> positions,
     std::mt19937 *rng, const DrawContext *ctx,
-    std::span<const Domain::Position> sortedVirtualPresence) const {
+    std::span<const Domain::Position> sortedVirtualPresence,
+    WorldTileSeedFn tileSeedFn, uint32_t worldSeedBase) const {
   assert(std::is_sorted(sortedVirtualPresence.begin(),
                         sortedVirtualPresence.end()));
   std::vector<std::pair<Domain::Position, std::vector<PlannedItem>>> planned;
@@ -203,8 +204,14 @@ void BorderBrush::rebuildTilesSimultaneous(
     if (!tile || !tileHasBrush(tile)) {
       continue;
     }
-    planned.emplace_back(
-        pos, planTile(map, pos, rng, ctx, sortedVirtualPresence));
+    if (tileSeedFn) {
+      std::mt19937 tileRng(tileSeedFn(worldSeedBase, pos));
+      planned.emplace_back(
+          pos, planTile(map, pos, &tileRng, ctx, sortedVirtualPresence));
+    } else {
+      planned.emplace_back(
+          pos, planTile(map, pos, rng, ctx, sortedVirtualPresence));
+    }
   }
   for (const auto &[pos, plan] : planned) {
     if (auto *tile = map.getTile(pos)) {

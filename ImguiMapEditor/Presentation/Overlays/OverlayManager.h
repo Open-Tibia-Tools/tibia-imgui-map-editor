@@ -2,10 +2,10 @@
 
 #include "Presentation/Overlays/SilhouetteImGuiBridge.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
+#include "Rendering/Overlays/TileMaskOverlayRenderer.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -15,13 +15,16 @@ class TechnicalItemRegistry;
 } // namespace Services
 namespace Rendering {
 class DoorIndicatorOverlay;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class GridOverlay;
 class HouseOverlay;
 class ISelectionDataProvider;
 class MissingGroundOverlay;
 class OverlayRenderer;
 class SelectionOverlay;
-class StatusOverlay;
 class TileFlagOverlay;
 class ZoneOverlay;
 } // namespace Rendering
@@ -33,6 +36,7 @@ class CommittedSelectionOverlay;
 class CreatureHudOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
+class StatusOverlay;
 class TeleportPickOverlay;
 
 /**
@@ -51,7 +55,11 @@ public:
   // UI::IMapOverlayHost
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) override;
-  void setShaderDirectory(std::filesystem::path shader_directory) override;
+  void setGpuContext(Rendering::GpuDevice *device,
+                     Rendering::GpuPipelineCache *pipelines,
+                     Rendering::GpuStagingRing *staging,
+                     Rendering::GpuFrameContext *frame_ctx) override;
+  void releaseGpuResources() override;
   void setActiveZoneId(uint16_t zone_id) noexcept override;
   void setLODMode(bool enabled) override;
   void bindSession(const UI::OverlaySessionBinding &binding) override;
@@ -80,14 +88,20 @@ private:
 
   // Shared GPU silhouette shader/VAO pipeline and deferred submission queue.
   // Declared before overlays so overlays destroy before the shared pipeline.
+  Rendering::GpuDevice *gpu_device_ = nullptr;
+  Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
+  Rendering::GpuStagingRing *staging_ring_ = nullptr;
+  Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Rendering::SilhouetteOverlayRenderer silhouette_pipeline_;
   SilhouetteSubmissionQueue silhouette_queue_;
+  Rendering::TileMaskOverlayRenderer tile_mask_pipeline_;
+  TileMaskSubmissionQueue tile_mask_queue_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 
   std::unique_ptr<Rendering::DoorIndicatorOverlay> door_indicator_overlay_;
   std::unique_ptr<Rendering::GridOverlay> grid_overlay_;
   std::unique_ptr<Rendering::HouseOverlay> house_overlay_;
-  std::unique_ptr<Rendering::StatusOverlay> status_overlay_;
+  std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<CommittedSelectionOverlay> committed_selection_overlay_;
   std::unique_ptr<Rendering::SelectionOverlay> selection_overlay_;
   std::unique_ptr<PreviewOverlay> preview_overlay_;

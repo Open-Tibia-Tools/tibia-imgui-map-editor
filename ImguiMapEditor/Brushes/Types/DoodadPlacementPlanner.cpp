@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numeric>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -68,18 +69,16 @@ void appendLayoutTile(DoodadBrush::DoodadLayout &layout,
   }
 }
 
-std::vector<std::pair<int, int>>
+std::span<const std::pair<int, int>>
 getAnchors(bool oneSize,
            const Services::BrushSettingsService *brushSettings) {
+  static constexpr std::pair<int, int> kCenterOffset{0, 0};
   if (oneSize || !brushSettings) {
-    return {{0, 0}};
+    return {&kCenterOffset, 1u};
   }
-
-  auto anchors = brushSettings->getBrushOffsets();
-  if (anchors.empty()) {
-    anchors.emplace_back(0, 0);
-  }
-  return anchors;
+  const auto anchors = brushSettings->getCachedOffsets();
+  return anchors.empty() ? std::span<const std::pair<int, int>>{&kCenterOffset, 1u}
+                         : anchors;
 }
 
 DoodadBrush::DoodadLayout
@@ -432,14 +431,16 @@ DoodadPlacementPlanner::generateRawStamp(
   if (scatterMode) {
     const int objectCount =
         calculateObjectCount(anchors.size(), brush, brushSettings, rng);
+    std::vector<std::pair<int, int>> shuffledAnchors(anchors.begin(),
+                                                     anchors.end());
     // Portable Fisher-Yates shuffle guarantees O(N) full-density scatter.
-    for (size_t i = anchors.size(); i > 1; --i) {
+    for (size_t i = shuffledAnchors.size(); i > 1; --i) {
       const auto j = WeightedSelection::randomRange(
           rng, 0, static_cast<uint32_t>(i - 1));
-      std::swap(anchors[i - 1], anchors[j]);
+      std::swap(shuffledAnchors[i - 1], shuffledAnchors[j]);
     }
     int placedCount = 0;
-    for (const auto &[anchorX, anchorY] : anchors) {
+    for (const auto &[anchorX, anchorY] : shuffledAnchors) {
       if (placedCount >= objectCount) {
         break;
       }

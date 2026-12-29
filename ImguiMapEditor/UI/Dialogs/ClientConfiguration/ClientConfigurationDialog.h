@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/IFileDialogService.h"
 #include "UI/Dialogs/ClientConfiguration/ClientListPanel.h"
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
 #include <cstdint>
@@ -20,6 +21,10 @@ public:
 
     // Public contract with RenderOrchestrator / DialogContainer
     void render(Services::ClientConfig::IClientConfigEditorModel& model);
+    void setFileDialogService(Core::IFileDialogService* service) noexcept {
+        file_dialog_service_ = service;
+        property_editor_.setFileDialogService(service);
+    }
 
 private:
     void renderReloadBanner(Services::ClientConfig::IClientConfigEditorModel& model);
@@ -54,6 +59,9 @@ private:
     // Transient feedback message shown in footer
     std::string status_notice_;
     bool status_notice_is_error_ = false;
+
+    Core::IFileDialogService* file_dialog_service_ = nullptr;
+    Core::ScopedFileDialogOwner file_dialog_owner_;
 };
 
 } // namespace UI

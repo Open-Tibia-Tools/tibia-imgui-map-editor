@@ -94,10 +94,12 @@ public:
    * `sortedVirtualPresence` MUST be sorted in ascending `Domain::Position`
    * order (deduplicated) for binary search.
    */
+  using WorldTileSeedFn = uint32_t (*)(uint32_t, const Domain::Position &) noexcept;
   void rebuildTilesSimultaneous(
       Domain::ChunkedMap &map, std::span<const Domain::Position> positions,
       std::mt19937 *rng = nullptr, const DrawContext *ctx = nullptr,
-      std::span<const Domain::Position> sortedVirtualPresence = {}) const;
+      std::span<const Domain::Position> sortedVirtualPresence = {},
+      WorldTileSeedFn tileSeedFn = nullptr, uint32_t worldSeedBase = 0u) const;
 
   [[nodiscard]] const std::array<std::vector<std::pair<uint16_t, uint32_t>>,
                                  kEdgeTypeCount> &

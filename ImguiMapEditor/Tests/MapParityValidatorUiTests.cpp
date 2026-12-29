@@ -1,4 +1,3 @@
-#include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/FormatRules.h"
@@ -186,7 +185,6 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
   int mutated_calls = 0;
   uint64_t last_mutated_sid = 0u;
   bool last_props_changed = false;
-  std::vector<Core::NotificationLevel> notify_levels;
 
   ctrl.setLiveContextProvider([&]() {
     return MapParityValidatorController::LiveContext{
@@ -200,9 +198,6 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
     };
   });
   ctrl.setCallbacks({
-      .on_notify = [&](Core::NotificationLevel lvl, std::string_view) {
-        notify_levels.push_back(lvl);
-      },
       .on_map_mutated = [&](uint64_t sid, std::span<const Position>,
                             bool props_changed) {
         ++mutated_calls;
@@ -233,10 +228,8 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
   const ParityFixResult single_res = ctrl.fixIssue(deprecated_issue_id);
   require(single_res.anyChanged() && mutated_calls == 1 &&
               last_mutated_sid == 42u && !last_props_changed &&
-              ctrl.getLastReport().fixable_count == 1u && hist.canUndo() &&
-              !notify_levels.empty() &&
-              notify_levels.back() == Core::NotificationLevel::Success,
-          "fixIssue must apply single fix, notify mutation, rescan, and emit Success");
+              ctrl.getLastReport().fixable_count == 1u && hist.canUndo(),
+          "fixIssue must apply single fix, notify mutation, and rescan");
 
   const ParityFixResult all_res = ctrl.fixAllSafe();
   require(all_res.anyChanged() && all_res.houses_removed == 1u &&

@@ -5,9 +5,11 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/GeometricDragStroke.h"
 #include "Brushes/OrganicBorderStroke.h"
+#include "Brushes/StrokeFootprintRasterizer.h"
 #include "Brushes/WallHollowStroke.h"
 #include "Brushes/WallPushPullStroke.h"
 #include "Domain/Position.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -115,9 +117,10 @@ private:
   [[nodiscard]] WallPushPullStroke::Context makeWallPushPullContext();
   [[nodiscard]] std::vector<Domain::Position>
   getBrushPositionsForCenter(const Domain::Position &center) const;
-  [[nodiscard]] std::vector<Domain::Position> collectFreshLineFootprint(
+  void collectFreshLineFootprint(
       std::span<const Domain::Position> linePositions,
-      bool collapseToSingleTile = false) const;
+      std::vector<Domain::Position> &outFresh,
+      bool collapseToSingleTile = false);
   bool finishSingleClick(const IBrush *brush, bool eraseMode,
                          uint32_t modifiers);
 
@@ -144,8 +147,10 @@ private:
   NotifyCallback onTilesMutated_;
 
   BrushTileExecutor::StrokeFlags strokeFlags_{};
-  WallHollowPosSet paintedPositions_;
-  WallHollowPosSet visitedStrokeCenters_;
+  Domain::ChunkTileMask paintedMask_;
+  Domain::ChunkTileMask visitedStrokeCenters_;
+  StrokeFootprintRasterizer footprintRasterizer_;
+  std::vector<Domain::Position> freshFootprintScratch_;
   std::optional<Domain::Position> lastStrokePos_;
   DrawContext::AltGroundReplaceState altReplaceState_{};
 

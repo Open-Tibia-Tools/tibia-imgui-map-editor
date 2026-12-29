@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/RenderLodPolicy.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/Outfit.h"
 #include "Domain/Position.h"
@@ -8,7 +9,41 @@
 #include <string>
 #include <vector>
 
+namespace MapEditor::Domain {
+class ChunkTileMask;
+} // namespace MapEditor::Domain
+
 namespace MapEditor::Services::Preview {
+
+/**
+ * Per-frame zoom/LOD and viewport context pushed upstream from MapPanel into
+ * PreviewService and active IPreviewProvider instances before getTiles() /
+ * getFootprintMask().
+ */
+struct PreviewFrameContext {
+  Domain::ViewportTileBounds viewport_bounds{};
+  Core::PreviewDetailTier detail_tier = Core::PreviewDetailTier::FullWysiwyg;
+  bool has_viewport = false;
+
+  [[nodiscard]] constexpr bool
+  operator==(const PreviewFrameContext &) const noexcept = default;
+};
+
+/**
+ * Lightweight non-owning view over a provider's cached Domain::ChunkTileMask
+ * for GPU TileMaskOverlayRenderer rendering (0 B upload per cursor move for
+ * anchor-relative rigid/feathered/Paste/Drag masks).
+ */
+struct PreviewFootprintMaskView {
+  const Domain::ChunkTileMask *mask = nullptr;
+  const Domain::ChunkTileMask *invalid_mask = nullptr;
+  Domain::Position origin{};
+  bool is_world_space = false;
+  bool is_destructive = false;
+  bool is_invalid = false;
+  uint32_t zone_color = 0;
+  bool use_map_bounds = true;
+};
 
 /**
  * Style for rendering preview items.
@@ -171,6 +206,18 @@ struct PreviewBounds {
 
   static PreviewBounds fromSingle() noexcept {
     return PreviewBounds(); // Default constructor gives all zeros
+  }
+
+  static PreviewBounds fromRange(const Domain::Position &minPos,
+                                 const Domain::Position &maxPos) noexcept {
+    PreviewBounds b;
+    b.minX = minPos.x;
+    b.maxX = maxPos.x;
+    b.minY = minPos.y;
+    b.maxY = maxPos.y;
+    b.minZ = minPos.z;
+    b.maxZ = maxPos.z;
+    return b;
   }
 };
 

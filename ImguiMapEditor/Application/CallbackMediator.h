@@ -13,11 +13,6 @@ class ClientVersionManager;
 struct DialogContainer;
 class ReplaceMediator;
 
-namespace Platform {
-class GlfwWindow;
-class PlatformCallbackRouter;
-} // namespace Platform
-
 namespace AppLogic {
 class MapTabManager;
 class MapOperationHandler;
@@ -115,10 +110,6 @@ public:
    * Uses raw pointers for non-owning references.
    */
   struct Context {
-    // Platform
-    Platform::GlfwWindow *window = nullptr;
-    Platform::PlatformCallbackRouter *callback_router = nullptr;
-
     // Core managers
     AppStateManager *state_manager = nullptr;
     ClientVersionManager *version_manager = nullptr;
@@ -203,8 +194,6 @@ public:
                        std::unique_ptr<Services::SpriteManager>,
                        const Domain::Position &)>
         on_map_loaded;
-
-    std::function<void(int, const std::string &)> on_notification;
   };
 
   /**
@@ -215,7 +204,6 @@ public:
   static void requestCloseTabWithUnsavedCheck(const Context &ctx, int index);
 
 private:
-  void wirePlatformCallbacks(Context &ctx);
   void wireTabCallbacks(Context &ctx);
   void wireMapOperationCallbacks(Context &ctx);
   void wireMenuCallbacks(Context &ctx);

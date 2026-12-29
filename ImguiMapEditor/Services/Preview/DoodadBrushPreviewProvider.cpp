@@ -2,13 +2,18 @@
 
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/DoodadPlacementPlanner.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
+#include "PreviewService.h"
 #include "Services/BrushSettingsService.h"
 #include "Utils/HashUtils.h"
+#include <algorithm>
+#include <array>
 #include <random>
+#include <span>
 
 namespace MapEditor::Services::Preview {
 
@@ -38,36 +43,34 @@ Domain::Position DoodadBrushPreviewProvider::getAnchorPosition() const {
   return anchor_;
 }
 
+DoodadBrushPreviewProvider::StampKey
+DoodadBrushPreviewProvider::makeCurrentStampKey() const {
+  return StampKey{
+      .seed = buildStableSeed(),
+      .variation = brush_.getVariation(),
+      .thickness = brush_.getThickness(),
+      .thicknessNum = brush_.getThicknessNumerator(),
+      .thicknessDen = brush_.getThicknessDenominator(),
+      .useCustomThickness =
+          brushSettings_ && brushSettings_->getUseCustomThickness(),
+      .customThicknessMod =
+          brushSettings_ ? brushSettings_->getCustomThicknessMod() : 1.0f,
+      .settingsRev = brushSettings_ ? brushSettings_->getRevision() : 0u,
+      .ctrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0,
+  };
+}
+
 bool DoodadBrushPreviewProvider::checkSettingsChanged() const {
-  const bool useCustom =
-      brushSettings_ && brushSettings_->getUseCustomThickness();
-  const float customMod =
-      brushSettings_ ? brushSettings_->getCustomThicknessMod() : 1.0f;
+  const StampKey key = makeCurrentStampKey();
   const bool forcePlace = Brushes::Modifiers::isForcePlace(modifiers_);
-  const bool ctrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
   const bool eraseLike =
       brushSettings_ && brushSettings_->getDoodadBrushEraseLike();
   const bool leaveUnique =
       !brushSettings_ || brushSettings_->getEraserLeaveUniqueItems();
   const uint32_t mapRev = map_ ? map_->getRevision() : 0u;
-  if (brush_.getVariation() != lastVariation_ ||
-      brush_.getThickness() != lastThickness_ ||
-      brush_.getThicknessNumerator() != lastThicknessNum_ ||
-      brush_.getThicknessDenominator() != lastThicknessDen_ ||
-      useCustom != lastUseCustomThickness_ ||
-      customMod != lastCustomThicknessMod_ ||
-      forcePlace != lastForcePlace_ ||
-      ctrlErase != lastCtrlErase_ ||
-      eraseLike != lastEraseLike_ ||
-      leaveUnique != lastLeaveUnique_ ||
-      mapRev != lastMapRevision_) {
-    return true;
-  }
-  if (!brushSettings_) {
-    return false;
-  }
-
-  return brushSettings_->getRevision() != cachedSettingsRevision_;
+  return key != lastPreviewKey_ || forcePlace != lastForcePlace_ ||
+         eraseLike != lastEraseLike_ || leaveUnique != lastLeaveUnique_ ||
+         mapRev != lastMapRevision_;
 }
 
 const std::vector<PreviewTileData> &DoodadBrushPreviewProvider::getTiles() const {
@@ -94,7 +97,9 @@ void DoodadBrushPreviewProvider::updateCursorPosition(
     return;
   }
   anchor_ = cursor;
-  needsRegen_ = true;
+  if (frameCtx_.detail_tier != Core::PreviewDetailTier::FootprintMaskLod) {
+    needsRegen_ = true;
+  }
 }
 
 void DoodadBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
@@ -108,10 +113,91 @@ void DoodadBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
   }
 }
 
+void DoodadBrushPreviewProvider::updateFrameContext(
+    const PreviewFrameContext &ctx) {
+  const bool tierChanged = (ctx.detail_tier != frameCtx_.detail_tier);
+  const bool vpChanged =
+      ctx.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod &&
+      (ctx.has_viewport != frameCtx_.has_viewport ||
+       ctx.viewport_bounds != frameCtx_.viewport_bounds);
+  frameCtx_ = ctx;
+  if (tierChanged || vpChanged) {
+    needsRegen_ = true;
+  }
+}
+
+size_t DoodadBrushPreviewProvider::getEstimatedTileCount() const {
+  if (stampCacheValid_) {
+    return cachedFootprintMask_.tileCount();
+  }
+  if (brush_.isOneSize() || !brushSettings_) {
+    return 1u;
+  }
+  const auto fp = brushSettings_->getBrushFootprint();
+  return static_cast<size_t>(std::max(1, fp.span_x)) *
+         static_cast<size_t>(std::max(1, fp.span_y));
+}
+
+size_t DoodadBrushPreviewProvider::getEstimatedChunkCount() const {
+  if (stampCacheValid_) {
+    return std::max<size_t>(1u, cachedFootprintMask_.chunkCount());
+  }
+  if (brush_.isOneSize() || !brushSettings_) {
+    return 1u;
+  }
+  return estimateFootprintChunkCount(brushSettings_->getBrushFootprint(),
+                                     anchor_);
+}
+
+void DoodadBrushPreviewProvider::ensureStampAndMaskCached() const {
+  const StampKey key = makeCurrentStampKey();
+  if (stampCacheValid_ && cachedStampKey_ == key) {
+    return;
+  }
+
+  cachedFootprintMask_.clear();
+  if (key.ctrlErase) {
+    cachedRawStamp_.clear();
+    if (!brush_.isOneSize() && brushSettings_) {
+      stampBrushFootprintToMask(brushSettings_->getBrushFootprint(),
+                                cachedFootprintMask_);
+    } else {
+      (void)cachedFootprintMask_.set(0, 0, 0);
+    }
+  } else {
+    cachedRawStamp_ = Brushes::DoodadPlacementPlanner::generateRawStamp(
+        brush_, brushSettings_, key.variation, key.seed);
+    for (const auto &pt : cachedRawStamp_) {
+      (void)cachedFootprintMask_.set(pt.relativePosition);
+    }
+  }
+
+  stampCacheValid_ = true;
+  cachedStampKey_ = key;
+}
+
+std::optional<PreviewFootprintMaskView>
+DoodadBrushPreviewProvider::getFootprintMask() const {
+  ensureStampAndMaskCached();
+  if (cachedFootprintMask_.empty()) {
+    return std::nullopt;
+  }
+  const bool ctrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
+  return PreviewFootprintMaskView{
+      .mask = &cachedFootprintMask_,
+      .origin = anchor_,
+      .is_world_space = false,
+      .is_destructive = ctrlErase,
+      .is_invalid = false,
+      .zone_color = ctrlErase ? kCtrlEraseFootprintColor : 0u,
+      .use_map_bounds = true,
+  };
+}
+
 void DoodadBrushPreviewProvider::setSeedState(uint32_t nonce,
                                               size_t variation) {
   previewNonce_ = nonce;
-  lastVariation_ = variation;
+  lastPreviewKey_.variation = variation;
   currentSeed_ = buildStableSeed();
   needsRegen_ = true;
 }
@@ -147,17 +233,17 @@ void DoodadBrushPreviewProvider::buildErasePreview() const {
   std::vector<Domain::Position> positions;
   if (map_) {
     const auto plan = brush_.buildErasePlan(
-        anchor_, brushSettings_, lastVariation_, map_, false, currentSeed_,
-        eraseOptions);
+        anchor_, brushSettings_, lastPreviewKey_.variation, map_, false,
+        currentSeed_, eraseOptions);
     positions = plan.positions;
   } else {
-    auto offsets =
-        (!brush_.isOneSize() && brushSettings_)
-            ? brushSettings_->getBrushOffsets()
-            : std::vector<std::pair<int, int>>{{0, 0}};
-    if (offsets.empty()) {
-      offsets.emplace_back(0, 0);
-    }
+    static constexpr std::array<std::pair<int, int>, 1> kSingleOffset{{{0, 0}}};
+    const std::span<const std::pair<int, int>> offsets =
+        (!brush_.isOneSize() && brushSettings_ &&
+         !brushSettings_->getCachedOffsets().empty())
+            ? brushSettings_->getCachedOffsets()
+            : std::span<const std::pair<int, int>>(kSingleOffset);
+    positions.reserve(offsets.size());
     for (const auto &[dx, dy] : offsets) {
       positions.emplace_back(anchor_.x + dx, anchor_.y + dy, anchor_.z);
     }
@@ -204,36 +290,56 @@ void DoodadBrushPreviewProvider::buildErasePreview() const {
 }
 
 void DoodadBrushPreviewProvider::buildPreview() const {
-  currentSeed_ = buildStableSeed();
-  lastVariation_ = brush_.getVariation();
-  lastThickness_ = brush_.getThickness();
-  lastThicknessNum_ = brush_.getThicknessNumerator();
-  lastThicknessDen_ = brush_.getThicknessDenominator();
-  lastUseCustomThickness_ =
-      brushSettings_ && brushSettings_->getUseCustomThickness();
-  lastCustomThicknessMod_ =
-      brushSettings_ ? brushSettings_->getCustomThicknessMod() : 1.0f;
+  lastPreviewKey_ = makeCurrentStampKey();
+  currentSeed_ = lastPreviewKey_.seed;
   lastForcePlace_ = Brushes::Modifiers::isForcePlace(modifiers_);
-  lastCtrlErase_ = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
   lastEraseLike_ = brushSettings_ && brushSettings_->getDoodadBrushEraseLike();
   lastLeaveUnique_ =
       !brushSettings_ || brushSettings_->getEraserLeaveUniqueItems();
   lastMapRevision_ = map_ ? map_->getRevision() : 0u;
 
-  if (lastCtrlErase_) {
+  ensureStampAndMaskCached();
+
+  if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
+    tiles_.clear();
+    bounds_ = boundsFromTileMask(cachedFootprintMask_);
+    needsRegen_ = false;
+    if (++contentRevision_ == 0) {
+      contentRevision_ = 1;
+    }
+    return;
+  }
+
+  if (lastPreviewKey_.ctrlErase) {
     buildErasePreview();
   } else {
-    const auto rawStamp = Brushes::DoodadPlacementPlanner::generateRawStamp(
-        brush_, brushSettings_, lastVariation_, currentSeed_);
+    Brushes::DoodadBrush::DoodadLayout clippedStamp;
+    const Brushes::DoodadBrush::DoodadLayout *stampToEval = &cachedRawStamp_;
+    if (frameCtx_.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod &&
+        frameCtx_.has_viewport) {
+      const int32_t minX = frameCtx_.viewport_bounds.min_x - 2;
+      const int32_t maxX = frameCtx_.viewport_bounds.max_x + 2;
+      const int32_t minY = frameCtx_.viewport_bounds.min_y - 2;
+      const int32_t maxY = frameCtx_.viewport_bounds.max_y + 2;
+      clippedStamp.reserve(cachedRawStamp_.size());
+      for (const auto &pt : cachedRawStamp_) {
+        const int32_t wx = anchor_.x + pt.relativePosition.x;
+        const int32_t wy = anchor_.y + pt.relativePosition.y;
+        if (wx >= minX && wx <= maxX && wy >= minY && wy <= maxY) {
+          clippedStamp.push_back(pt);
+        }
+      }
+      stampToEval = &clippedStamp;
+    }
     const auto eval = Brushes::DoodadPlacementPlanner::evaluateRawStamp(
         {.brush = brush_,
          .center = anchor_,
          .brushSettings = brushSettings_,
-         .preferredVariation = lastVariation_,
+         .preferredVariation = lastPreviewKey_.variation,
          .map = map_,
          .forcePlace = lastForcePlace_,
          .seed = currentSeed_},
-        rawStamp);
+        *stampToEval);
 
     tiles_.clear();
     tiles_.reserve(eval.rawStamp.size());
@@ -246,7 +352,6 @@ void DoodadBrushPreviewProvider::buildPreview() const {
 
   bounds_ = PreviewBounds();
   needsRegen_ = false;
-  cachedSettingsRevision_ = brushSettings_ ? brushSettings_->getRevision() : 0u;
   for (const auto &tile : tiles_) {
     bounds_.expand(tile.relativePosition);
   }

@@ -5,9 +5,13 @@
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/Position.h"
+#include "Domain/Spatial/ChunkTileMask.h"
+#include "Domain/Tile.h"
 #include "Services/Preview/PreviewTypes.h"
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -44,7 +48,6 @@ struct ActiveStrokeTile {
   std::optional<Domain::Creature> removed_monster;
   std::optional<Domain::Creature> removed_npc;
 
-  uint64_t live_content_hash = 0u;
   bool is_primary_footprint = false;
   bool is_deleted_to_void = false;
   bool has_primary = false;    // any Primary or AutoBorderDelta on live tile
@@ -58,22 +61,23 @@ struct ActiveStrokeTile {
   removedCreature(bool is_npc) const noexcept {
     return is_npc ? removed_npc : removed_monster;
   }
-  [[nodiscard]] bool equalsForDiff(const ActiveStrokeTile &other) const noexcept;
 };
 
 /**
- * Session-scoped incremental diff tracker for active live-mutating brush
- * strokes (Ground, Border, Wall, WallDecoration, Table, Carpet, OptionalBorder,
- * Raw, Doodad, Door, Creature, Eraser).
+ * Two-tier session-scoped tracker for active live-mutating brush strokes:
  *
- * Lazily deserializes each touched tile's immutable t=0 TileSnapshot from
- * HistoryManager at most once per stroke, then incrementally re-diffs only
- * newly mutated tiles against live ChunkedMap so Modern silhouettes stay
- * seamlessly merged from mouse-down to mouse-up with zero per-step O(N) scans.
+ * - Tier 0 (O(newly-touched), zero TileSnapshot deserialization): maintains
+ *   Domain::ChunkTileMask bitsets (`touched_mask_`, `painted_mask_`) filtered
+ *   by HistoryManager's O(1) pre-stroke visual content hashes, enabling fast
+ *   GPU tile-mask LOD overlays at low zoom or >1024 visible tiles.
+ * - Tier 1 (lazy on-demand materialization via non-const findTile()): decodes
+ *   t=0 Tile snapshots via TileSnapshot::restoreFromBytes() ONLY for visible
+ *   tiles queried at close-up zoom (>= 25%, <= 1024 visible tiles).
  */
 class ActiveStrokeDiffTracker {
 public:
-  [[nodiscard]] static bool supportsBrushType(::MapEditor::Brushes::BrushType type) noexcept;
+  [[nodiscard]] static bool
+  supportsBrushType(::MapEditor::Brushes::BrushType type) noexcept;
 
   void beginStroke(::MapEditor::Brushes::BrushType brushType, bool isEraseStroke,
                    const Domain::ChunkedMap *map,
@@ -84,18 +88,22 @@ public:
   void setPaintedPositions(std::span<const Domain::Position> painted);
   void onTilesMutated(std::span<const Domain::Position> changedPositions,
                       std::span<const Domain::Position> newlyPainted = {});
+  void clearTouchedPositions(std::span<const Domain::Position> positions);
 
   void endStroke() noexcept;
   void clear() noexcept { endStroke(); }
 
+  // Tier-0 spatial bitmask (O(1), always up to date, zero deserialization).
+  [[nodiscard]] const Domain::ChunkTileMask &getTouchedMask() const noexcept {
+    return touched_mask_;
+  }
+
   [[nodiscard]] bool isActive() const noexcept { return active_; }
-  [[nodiscard]] bool hasChanges() const noexcept { return !tiles_.empty(); }
-  [[nodiscard]] bool hasAnyPrimary() const noexcept {
-    return primary_tile_count_ > 0u;
+  [[nodiscard]] bool hasChanges() const noexcept {
+    return active_ && !touched_mask_.empty();
   }
-  [[nodiscard]] bool hasAnyAlert() const noexcept {
-    return alert_tile_count_ > 0u;
-  }
+  [[nodiscard]] bool hasAnyPrimary() const noexcept;
+  [[nodiscard]] bool hasAnyAlert() const noexcept;
   [[nodiscard]] bool isEraseStroke() const noexcept { return is_erase_stroke_; }
   [[nodiscard]] ::MapEditor::Brushes::BrushType getBrushType() const noexcept {
     return brush_type_;
@@ -109,73 +117,67 @@ public:
   [[nodiscard]] uint64_t getRevision() const noexcept {
     return stroke_diff_revision_;
   }
-  [[nodiscard]] size_t tileCount() const noexcept { return tiles_.size(); }
-  [[nodiscard]] std::span<const ActiveStrokeTile> getTiles() const noexcept {
-    return tiles_;
+  [[nodiscard]] size_t tileCount() const noexcept {
+    return touched_mask_.tileCount();
   }
+
+  // Lazy Tier-1 lookup: materializes `pos` on demand into pointer-stable storage.
+  [[nodiscard]] const ActiveStrokeTile *findTile(const Domain::Position &pos);
+
+  // Pure const lookup of an already-materialized tile (never mutates cache).
   [[nodiscard]] const ActiveStrokeTile *
-  findTile(const Domain::Position &pos) const noexcept;
+  findCachedTile(const Domain::Position &pos) const noexcept;
+
   [[nodiscard]] bool hasTargetsInChunk(int32_t cx, int32_t cy,
                                        int16_t z) const noexcept;
-  [[nodiscard]] bool hasWorldBounds() const noexcept { return !tiles_.empty(); }
+  [[nodiscard]] bool hasWorldBounds() const noexcept {
+    return !touched_mask_.empty();
+  }
   [[nodiscard]] Domain::Position getWorldMinTile() const noexcept {
-    return world_min_tile_;
+    return touched_mask_.getMinTile();
   }
   [[nodiscard]] Domain::Position getWorldMaxTile() const noexcept {
-    return world_max_tile_;
+    return touched_mask_.getMaxTile();
   }
   [[nodiscard]] Domain::Position getFirstTouchedTile() const noexcept {
     return first_touched_tile_;
   }
 
 private:
-  struct ItemKey {
-    uint32_t server_id = 0;
-    uint16_t subtype = 0;
-    [[nodiscard]] bool operator==(const ItemKey &) const noexcept = default;
-  };
-
-  struct BeforeTileState {
-    bool had_content = false;
-    std::optional<ItemKey> ground_key;
-    std::vector<ItemKey> item_keys;
-    // Full resolved copies populated only on Erase strokes for alert rasterization.
-    std::optional<Domain::Item> ground_item;
-    std::vector<Domain::Item> items;
-    std::optional<Domain::Creature> monster;
-    std::optional<Domain::Creature> npc;
-  };
-
-  [[nodiscard]] const BeforeTileState *
-  getOrLoadBeforeState(const Domain::Position &pos);
+  [[nodiscard]] std::optional<const Domain::Tile *>
+  getOrLoadBeforeTile(const Domain::Position &pos);
   [[nodiscard]] bool buildTileDiff(const Domain::Position &pos,
-                                   const BeforeTileState &before,
+                                   const Domain::Tile *before,
                                    ActiveStrokeTile &out) const;
-  bool upsertTile(ActiveStrokeTile &&tile);
-  bool eraseTile(const Domain::Position &pos);
-  void recomputeBounds() noexcept;
+  void materializeTile(const Domain::Position &pos);
+  void upsertCachedTile(ActiveStrokeTile &&tile);
+  bool eraseCachedTile(const Domain::Position &pos);
+  void refreshFirstTouchedTile() noexcept;
   void bumpRevision() noexcept;
 
   bool active_ = false;
   bool is_erase_stroke_ = false;
-  ::MapEditor::Brushes::BrushType brush_type_ = ::MapEditor::Brushes::BrushType::Placeholder;
+  bool has_first_touched_ = false;
+  ::MapEditor::Brushes::BrushType brush_type_ =
+      ::MapEditor::Brushes::BrushType::Placeholder;
 
   const Domain::ChunkedMap *map_ = nullptr;
   const Domain::History::HistoryManager *history_ = nullptr;
   const ClientDataService *client_data_ = nullptr;
 
   uint64_t stroke_diff_revision_ = 1u;
+  Domain::Position first_touched_tile_{0, 0, 0};
+
+  Domain::ChunkTileMask touched_mask_;
+  Domain::ChunkTileMask painted_mask_;
+  Domain::ChunkTileMask dirty_mask_;
+
+  // Pointer-stable Tier-1 materialized cache (never reallocates existing slots).
+  std::deque<ActiveStrokeTile> tiles_;
+  Core::FlatHashMap<uint64_t, size_t> pos_to_slot_;
+  Core::FlatHashMap<uint64_t, std::unique_ptr<Domain::Tile>> before_tiles_;
   size_t primary_tile_count_ = 0u;
   size_t alert_tile_count_ = 0u;
-  Domain::Position first_touched_tile_{0, 0, 0};
-  Domain::Position world_min_tile_{0, 0, 0};
-  Domain::Position world_max_tile_{0, 0, 0};
-
-  std::vector<ActiveStrokeTile> tiles_;
-  Core::FlatHashMap<uint64_t, size_t> pos_to_index_;
-  Core::FlatHashMap<uint64_t, uint32_t> touched_chunks_;
-  Core::FlatHashSet<uint64_t> painted_positions_;
-  Core::FlatHashMap<uint64_t, BeforeTileState> before_cache_;
 };
 
 } // namespace MapEditor::Services::Preview

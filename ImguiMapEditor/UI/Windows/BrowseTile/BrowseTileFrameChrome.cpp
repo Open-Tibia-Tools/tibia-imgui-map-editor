@@ -9,6 +9,7 @@
 #include "Services/Properties/PropertyPlanner.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
@@ -308,9 +309,10 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
             icon_min, icon_max,
             static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
             static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
-                     ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-                     ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+        UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex->id()),
+                            ImVec2(fit.min_x, fit.min_y),
+                            ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
+                            ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
         drew = true;
       }
     }

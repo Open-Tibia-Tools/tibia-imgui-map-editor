@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/MagicWandBucketOverlay.h"
@@ -101,7 +102,7 @@ public:
                          const Domain::ICoordinateTransformer &camera,
                          std::string_view text, uint32_t accent_color_argb,
                          const char *icon_glyph = nullptr,
-                         ImTextureID swatch_tex = 0);
+                         Core::TextureHandle swatch_tex = {});
 
   /**
    * Render a hover target outline in Selection Mode (GPU Slot 2 using
@@ -147,9 +148,9 @@ public:
 
   bool isDirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
-  [[nodiscard]] bool isGpuSilhouetteAvailable() {
+  [[nodiscard]] bool isGpuSilhouetteAvailable() const noexcept {
     return silhouette_pipeline_ && silhouette_queue_ &&
-           silhouette_pipeline_->ensureInitialized();
+           silhouette_pipeline_->isInitialized();
   }
   [[nodiscard]] const SilhouetteMaskTexture &
   getHoverMaskTexture() const noexcept {

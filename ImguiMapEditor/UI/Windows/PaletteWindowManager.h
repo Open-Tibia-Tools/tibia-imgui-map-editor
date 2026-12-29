@@ -84,7 +84,6 @@ public:
   void setActiveZoneChangedCallback(std::function<void(uint16_t)> cb);
   void setMapModifiedCallback(std::function<void()> cb);
   void setInvalidateMapRenderCallback(std::function<void()> cb);
-  void setNotifyCallback(std::function<void(int, const std::string &)> cb);
   void persistSettings() const;
   void refreshAfterCatalogMutation();
   void unbindSession();
@@ -99,6 +98,7 @@ public:
   [[nodiscard]] uint32_t getActiveWindowId() const noexcept {
     return activeWindowId_;
   }
+  [[nodiscard]] PaletteWindow *findWindowById(uint32_t id) const;
   [[nodiscard]] bool
   isHardcodedPaletteAvailable(std::string_view hardcodedId) const noexcept;
 
@@ -117,8 +117,6 @@ public:
   void restoreState();
 
 private:
-  friend struct PaletteWindowManagerTestAccess;
-
   struct PendingJump {
     std::string paletteName;
     std::string tilesetName;
@@ -126,7 +124,6 @@ private:
   };
 
   PaletteWindow *createWindowInternal(std::string_view initialPalette);
-  PaletteWindow *findWindowById(uint32_t id) const;
   PaletteWindow *findVisibleShowing(std::string_view paletteNameOrId) const;
   HardcodedPaletteContext buildHardcodedContext() const;
   void configureWindow(PaletteWindow &window);
@@ -152,7 +149,6 @@ private:
   std::function<void(uint16_t)> onActiveZoneChanged_;
   std::function<void()> onMapModified_;
   std::function<void()> onInvalidateMapRender_;
-  std::function<void(int, const std::string &)> onNotify_;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Palette::PaletteRegistry *paletteRegistry_ = nullptr;
 

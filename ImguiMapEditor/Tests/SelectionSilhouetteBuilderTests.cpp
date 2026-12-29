@@ -1,6 +1,7 @@
 #include "Application/Selection/SelectionSilhouetteBuilder.h"
 #include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Core/HighlightSettings.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -543,7 +544,7 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
   require(tracker.needsUpload(mask, /*texture_has_mask=*/true),
           "bumping mask.revision must trigger texture upload");
 
-  // 2) Distinct Hover vs Preview GPU slots + headless SilhouetteSubmissionQueue cap.
+  // 2) Distinct Hover vs Preview GPU slots + per-frame DeferredOverlayQueue lifecycle.
   Rendering::SelectionOverlay overlay;
   Rendering::SilhouetteOverlayRenderer pipeline;
   Presentation::SilhouetteSubmissionQueue queue;
@@ -552,25 +553,28 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
           "Hover and Wand/Bucket previews must own distinct SilhouetteMaskTexture slots");
 
   const Rendering::SilhouetteDrawParams dp{};
-  for (int i = 0; i < 5; ++i) {
-    (void)queue.enqueue(pipeline, overlay.getHoverMaskTexture(), dp);
-  }
-  require(queue.size() == 1u,
-          "headless SilhouetteSubmissionQueue without ImGui context must never grow unboundedly");
 
-  // 3) Headless Dear ImGui v1.93.1 draw-list smoke test.
+  // 3) Headless Dear ImGui v1.93.1 draw-list & frame-auto-reset smoke test.
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
   ImGui::NewFrame();
   queue.beginFrame();
-  const auto &p_hover =
-      queue.enqueue(pipeline, overlay.getHoverMaskTexture(), dp);
-  const auto &p_prev =
-      queue.enqueue(pipeline, overlay.getPreviewMaskTexture(), dp);
+  const auto &p_hover = queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &overlay.getHoverMaskTexture(), nullptr, dp});
+  const auto &p_prev = queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &overlay.getPreviewMaskTexture(), nullptr, dp});
   require(queue.size() == 2u &&
               p_hover.mask_texture == &overlay.getHoverMaskTexture() &&
               p_prev.mask_texture == &overlay.getPreviewMaskTexture() &&
               p_hover.mask_texture != p_prev.mask_texture,
           "same-frame Hover + Preview submissions must preserve distinct texture pointers");
+  ImGui::EndFrame();
+
+  // Next ImGui frame auto-clears prior-frame payloads on enqueue().
+  ImGui::NewFrame();
+  (void)queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &overlay.getHoverMaskTexture(), nullptr, dp});
+  require(queue.size() == 1u,
+          "DeferredOverlayQueue must auto-clear previous frame payloads on new ImGui frame");
 
   ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
   ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f));
@@ -617,7 +621,8 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
 
   const int v_badge = dl->VtxBuffer.Size;
   overlay.renderCursorBadge(dl, {250.0f, 250.0f}, cam, "Test Badge",
-                            0xFFFFC444u, nullptr, 1);
+                            0xFFFFC444u, nullptr,
+                            Core::TextureHandle::fromUint(1));
   assertBoundedVertices(v_badge, "renderCursorBadge");
 
   const std::vector<Services::Selection::ContourSegment> vis_segs = {

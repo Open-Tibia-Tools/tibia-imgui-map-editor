@@ -1,65 +1,46 @@
 #pragma once
 #include "../Position.h"
 #include "../Tile.h"
-#include <vector>
-#include <memory>
 #include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
 
 namespace MapEditor::Domain::History {
 
 /**
- * Serialized snapshot of a tile's complete state.
- * Used for undo/redo - stores tile state before and after changes.
+ * Stateless binary serializer/deserializer for undo/redo tile deltas.
+ * Serializes directly into HistoryManager/HistoryEntry contiguous arenas
+ * without per-tile heap allocations.
  */
 class TileSnapshot {
 public:
-    TileSnapshot() = default;
-    
-    /**
-     * Capture current tile state into snapshot.
-     * @param tile The tile to capture (can be nullptr for empty tile)
-     * @param pos Position of the tile
-     */
-    static TileSnapshot capture(const Tile* tile, const Position& pos);
-    
-    /**
-     * Restore tile from snapshot.
-     * @return New tile with restored state, or nullptr if snapshot was empty
-     */
-    std::unique_ptr<Tile> restore() const;
-    
-    /**
-     * Get position of this snapshot.
-     */
-    const Position& getPosition() const { return position_; }
-    
-    /**
-     * Check if snapshot is empty (no tile data).
-     */
-    bool isEmpty() const { return data_.empty(); }
-    
-    /**
-     * Get raw data size (uncompressed).
-     */
-    size_t dataSize() const { return data_.size(); }
-    
-    /**
-     * Get memory footprint.
-     */
-    size_t memsize() const;
-    
-    // Direct access for compression
-    std::vector<uint8_t>& data() { return data_; }
-    const std::vector<uint8_t>& data() const { return data_; }
-    void setData(std::vector<uint8_t> data) { data_ = std::move(data); }
-    
-private:
-    Position position_;
-    std::vector<uint8_t> data_;  // Serialized tile data
-    
-    // Serialization helpers
-    void serializeTile(const Tile* tile);
-    std::unique_ptr<Tile> deserializeTile() const;
+  /**
+   * Append serialized tile bytes directly into `out` (appends 0 bytes when
+   * `tile == nullptr`).
+   */
+  static void captureInto(const Tile *tile, const Position &pos,
+                          std::vector<uint8_t> &out);
+
+  /**
+   * Clear `out` (retaining capacity) and serialize `tile` directly into it.
+   */
+  static void captureRaw(const Tile *tile, const Position &pos,
+                         std::vector<uint8_t> &out);
+
+  /**
+   * Restore tile directly from a serialized byte span (empty span -> nullptr).
+   */
+  [[nodiscard]] static std::unique_ptr<Tile>
+  restoreFromBytes(std::span<const uint8_t> bytes);
+
+  /**
+   * Fast O(tile items) order-independent 64-bit hash of visually diffable tile
+   * content (ground server_id/subtype, multiset of item server_id/subtype, and
+   * monster/npc identity+outfit). Empty tiles and nullptr produce the same hash.
+   */
+  [[nodiscard]] static uint64_t
+  computeVisualContentHash(const Tile *tile) noexcept;
 };
 
 } // namespace MapEditor::Domain::History

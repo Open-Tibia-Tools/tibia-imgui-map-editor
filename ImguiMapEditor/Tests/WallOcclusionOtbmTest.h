@@ -4,7 +4,7 @@
 #include "Domain/GamePreviewState.h"
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmReader.h"
-#include "Rendering/Core/Framebuffer.h"
+#include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Services/ClientDataService.h"
 #include <array>
@@ -41,8 +41,7 @@ inline bool nearColorPx(const std::vector<uint8_t> &rgba, int w, int h, int px,
   if (px < 0 || py < 0 || px >= w || py >= h) {
     return false;
   }
-  const int gl_y = h - 1 - py;
-  const size_t idx = (static_cast<size_t>(gl_y) * w + px) * 4u;
+  const size_t idx = (static_cast<size_t>(py) * w + px) * 4u;
   return std::abs(int(rgba[idx + 0]) - int(r)) <= tol &&
          std::abs(int(rgba[idx + 1]) - int(g)) <= tol &&
          std::abs(int(rgba[idx + 2]) - int(b)) <= tol;
@@ -50,15 +49,12 @@ inline bool nearColorPx(const std::vector<uint8_t> &rgba, int w, int h, int px,
 
 template <typename RenderFn, typename RequireFn>
 inline void runGroundlessRailingsOtbmTest(const Services::ClientDataService &cd,
-                                          Rendering::Framebuffer &fbo,
+                                          Rendering::GpuRenderTarget &target,
                                           RenderFn &&renderPreview,
                                           RequireFn &&require) {
   TempDirGuard tmp("tme-wall-occlusion-otbm");
   const fs::path otbmPath = tmp.path / "groundless_railings.otbm";
 
-  // Build real OTBM V2 with two scenes:
-  // Scene A around (100,100): ground everywhere except groundless 1571 at (99..101, 101)
-  // Scene B around (130,100): ground everywhere except groundless 1573 at (131, 99..100)
   auto isGroundless1571 = [](int x, int y) {
     return y == 101 && x >= 99 && x <= 101;
   };
@@ -150,8 +146,8 @@ inline void runGroundlessRailingsOtbmTest(const Services::ClientDataService &cd,
                            uint8_t occB, const std::string &label) {
     int occ = 0;
     int clip = 0;
-    const int w = fbo.getWidth();
-    const int h = fbo.getHeight();
+    const int w = target.getWidth();
+    const int h = target.getHeight();
     for (int y = y0; y <= y1; ++y) {
       for (int x = x0; x <= x1; ++x) {
         if (nearColorPx(px, w, h, x, y, occR, occG, occB)) {
@@ -167,9 +163,6 @@ inline void runGroundlessRailingsOtbmTest(const Services::ClientDataService &cd,
                 " clip_px=" + std::to_string(clip));
   };
 
-  // Note: readFbo() returns the UNCROPPED FBO where (cx, cy) is player.pos's top-left corner,
-  // mount (offset 0,0) spans [cx-32+ox, cx+32+ox) x [cy-32, cy+32), and tiles draw at fixed grid offsets.
-  // Horizontal groundless 1571 at (99..101, 101) covers [cx-64, cx+64) x [cy, cy+64) for pos=(100,100).
   for (float ox : {-21.0f, -6.0f, 14.0f, 9.5f}) {
     auto [crop, rgba] = renderPreview(map, makeState(100, 100, ox));
     const int cx = crop.virtual_center_x * 32;
@@ -180,8 +173,6 @@ inline void runGroundlessRailingsOtbmTest(const Services::ClientDataService &cd,
                   "OTBM groundless 1571 ox=" + std::to_string(ox));
   }
 
-  // Vertical groundless 1573 at (131, 99..100): player walks along x=130 next to it.
-  // WalkE (-21, -6): pos=(130,100), walking_tile=(130,100); 1573 spans [cx, cx+64) x [cy-64, cy+32).
   for (float ox : {-21.0f, -6.0f}) {
     auto [crop, rgba] = renderPreview(map, makeState(130, 100, ox));
     const int cx = crop.virtual_center_x * 32;
@@ -190,8 +181,7 @@ inline void runGroundlessRailingsOtbmTest(const Services::ClientDataService &cd,
     checkZeroClip(rgba, cx + 1, cy - 30, x1, cy + 30, 40, 220, 60,
                   "OTBM groundless 1573 WalkE ox=" + std::to_string(ox));
   }
-  // WalkW (+14, +9.5): moving (130,100)->(129,100), pos=(129,100), walking_tile=(130,100);
-  // 1573 spans [cx+32, cx+96) x [cy-64, cy+32), overlapping mount up to cx+32+floor(ox)-1.
+
   for (float ox : {14.0f, 9.5f}) {
     auto [crop, rgba] = renderPreview(map, makeState(129, 100, ox));
     const int cx = crop.virtual_center_x * 32;

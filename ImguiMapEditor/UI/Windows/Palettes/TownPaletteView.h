@@ -40,9 +40,12 @@ public:
   void renderFooter(const HardcodedPaletteContext &ctx) override;
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
-private:
-  friend struct PaletteModalDrainTestAccess;
+  [[nodiscard]] EditTownDialog &getEditDialog() noexcept { return editDialog_; }
+  [[nodiscard]] const EditTownDialog &getEditDialog() const noexcept {
+    return editDialog_;
+  }
 
+private:
   void requestDeleteTown(const HardcodedPaletteContext &ctx, uint32_t townId);
   void activateSetTemple(const HardcodedPaletteContext &ctx, uint32_t townId);
 

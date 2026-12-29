@@ -13,7 +13,7 @@
 namespace MapEditor::UI {
 
 // Pure ImGui-free brush & item tooltip card data model (1:1 REDUX-WX parity).
-// Zero ImGui, OpenGL, Brush*, or ItemDefinitionStore dependencies so headless
+// Zero ImGui, GPU, Brush*, or ItemDefinitionStore dependencies so headless
 // CTest binaries link and run standalone.
 
 enum class TooltipCardAccent : uint8_t {

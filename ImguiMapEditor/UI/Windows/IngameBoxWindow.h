@@ -3,7 +3,6 @@
 #include "Domain/GamePreviewState.h"
 #include "Domain/LightingSettings.h"
 #include "Domain/Position.h"
-#include "Rendering/Core/Framebuffer.h"
 #include "UI/Windows/IngamePreviewHud.h"
 #include <array>
 #include <chrono>
@@ -21,6 +20,10 @@ class ChunkedMap;
 namespace Rendering {
 struct AnimationTicks;
 struct FramebufferCrop;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class IngamePreviewRenderer;
 class MapRenderer;
 } // namespace Rendering
@@ -71,6 +74,11 @@ public:
 
     void setAppSettings(Services::AppSettings* app_settings,
                         std::function<void()> on_persist = nullptr);
+    void setGpuContext(Rendering::GpuDevice* device,
+                       Rendering::GpuPipelineCache* pipelines,
+                       Rendering::GpuStagingRing* staging,
+                       Rendering::GpuFrameContext* frame_ctx);
+    void releaseGpuResources();
 
     Domain::GamePreviewState& getState() { return state_; }
     const Domain::GamePreviewState& getState() const { return state_; }
@@ -83,7 +91,7 @@ private:
     void syncLightingFromSettings(Services::ViewSettings& settings) noexcept;
     void applyPersistedProfile();
     void saveProfileToAppSettings(bool persist_now);
-    bool ensureRendererAndFbo(Rendering::MapRenderer* renderer, int fbo_w, int fbo_h);
+    bool ensureRenderer(Rendering::MapRenderer* renderer);
 
     // Implemented in IngameBoxToolbar.cpp
     void renderToolbar(Services::ViewSettings& settings,
@@ -117,9 +125,15 @@ private:
 
     Domain::GamePreviewState state_;
 
-    std::unique_ptr<Rendering::Framebuffer> fbo_;
     std::unique_ptr<Rendering::IngamePreviewRenderer> renderer_;
     Rendering::MapRenderer* current_map_renderer_ = nullptr;
+    Rendering::GpuDevice* gpu_device_ = nullptr;
+    Rendering::GpuPipelineCache* pipeline_cache_ = nullptr;
+    Rendering::GpuStagingRing* staging_ring_ = nullptr;
+    Rendering::GpuFrameContext* frame_ctx_ = nullptr;
+    Rendering::GpuDevice* current_gpu_device_ = nullptr;
+    Rendering::GpuPipelineCache* current_pipeline_cache_ = nullptr;
+    Rendering::GpuStagingRing* current_staging_ring_ = nullptr;
     IngamePreviewHud hud_;
 
     std::chrono::steady_clock::time_point start_time_;

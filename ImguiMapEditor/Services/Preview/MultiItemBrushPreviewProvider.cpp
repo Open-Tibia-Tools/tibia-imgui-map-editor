@@ -32,7 +32,7 @@ bool MultiItemBrushPreviewProvider::checkSettingsChanged() const {
   if (!repeatByBrushShape_ || !brushSettings_) {
     return false;
   }
-  return cachedOffsets_ != brushSettings_->getBrushOffsets();
+  return cachedSettingsRevision_ != brushSettings_->getRevision();
 }
 
 void MultiItemBrushPreviewProvider::buildPreview() const {
@@ -41,7 +41,6 @@ void MultiItemBrushPreviewProvider::buildPreview() const {
   needsRegen_ = false;
 
   if (prototypeTiles_.empty()) {
-    cachedOffsets_.clear();
     return;
   }
 
@@ -53,8 +52,8 @@ void MultiItemBrushPreviewProvider::buildPreview() const {
     return;
   }
 
-  cachedOffsets_ = brushSettings_->getBrushOffsets();
-  for (const auto &[dx, dy] : cachedOffsets_) {
+  cachedSettingsRevision_ = brushSettings_->getRevision();
+  for (const auto &[dx, dy] : brushSettings_->getCachedOffsets()) {
     for (const auto &prototype : prototypeTiles_) {
       auto tile = prototype;
       tile.relativePosition.x += dx;

@@ -37,7 +37,6 @@ HardcodedPaletteContext PaletteWindowManager::buildHardcodedContext() const {
       .onActiveZoneChanged = onActiveZoneChanged_,
       .onMapModified = onMapModified_,
       .onInvalidateMapRender = onInvalidateMapRender_,
-      .onNotify = onNotify_,
   };
 }
 
@@ -184,12 +183,6 @@ void PaletteWindowManager::setMapModifiedCallback(std::function<void()> cb) {
 void PaletteWindowManager::setInvalidateMapRenderCallback(
     std::function<void()> cb) {
   onInvalidateMapRender_ = std::move(cb);
-  pushContextToWindows();
-}
-
-void PaletteWindowManager::setNotifyCallback(
-    std::function<void(int, const std::string &)> cb) {
-  onNotify_ = std::move(cb);
   pushContextToWindows();
 }
 

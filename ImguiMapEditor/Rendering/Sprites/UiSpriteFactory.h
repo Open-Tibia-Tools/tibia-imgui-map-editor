@@ -14,6 +14,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace MapEditor::Rendering {
+class GpuDevice;
+}
+
 namespace MapEditor::Services {
 
 struct OccupiedGridBounds {
@@ -43,6 +47,11 @@ public:
   static constexpr size_t kMaxTextureCacheLimit = 4096u;
 
   explicit UiSpriteFactory(std::shared_ptr<IO::ISpriteSource> sprite_source);
+
+  void setGpuDevice(Rendering::GpuDevice *device);
+  [[nodiscard]] Rendering::GpuDevice *getGpuDevice() const noexcept {
+    return device_;
+  }
 
   [[nodiscard]] static bool
   hasVisiblePixels(const IO::DecodedSprite &spr) noexcept;
@@ -124,6 +133,7 @@ private:
                                          bool is_animated_frame);
 
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
+  Rendering::GpuDevice *device_ = nullptr;
   Domain::FluidMapping fluid_mapping_ = Domain::FluidMapping::Tfs;
   SpriteFrameCache frame_cache_;
 

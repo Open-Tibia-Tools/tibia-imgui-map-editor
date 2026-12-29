@@ -1,7 +1,6 @@
 #include "Rendering/Core/RenderPipeline.h"
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 void RenderPipeline::addPass(std::unique_ptr<IRenderPass> pass) {
   if (pass) {
@@ -9,9 +8,19 @@ void RenderPipeline::addPass(std::unique_ptr<IRenderPass> pass) {
   }
 }
 
-void RenderPipeline::render(const RenderContext &context) {
+void RenderPipeline::prepare(SDL_GPUCopyPass *copy_pass,
+                             const RenderContext &context) {
   for (const auto &pass : passes_) {
-    pass->render(context);
+    pass->prepare(copy_pass, context);
+  }
+}
+
+void RenderPipeline::record(SDL_GPUCommandBuffer *cmd,
+                            SDL_GPURenderPass *render_pass,
+                            SDL_GPUTextureFormat target_format,
+                            const RenderContext &context) {
+  for (const auto &pass : passes_) {
+    pass->record(cmd, render_pass, target_format, context);
   }
 }
 
@@ -21,13 +30,8 @@ void RenderPipeline::setLODMode(bool enabled) {
   }
 }
 
-void RenderPipeline::clear() {
-  passes_.clear();
-}
+void RenderPipeline::clear() { passes_.clear(); }
 
-size_t RenderPipeline::getPassCount() const {
-  return passes_.size();
-}
+size_t RenderPipeline::getPassCount() const { return passes_.size(); }
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

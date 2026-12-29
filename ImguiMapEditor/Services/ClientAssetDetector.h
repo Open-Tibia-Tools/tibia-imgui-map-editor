@@ -92,22 +92,6 @@ public:
                  const std::vector<ClientVersionHint> &hints,
                  const std::filesystem::path &bundled_data_root = {});
 
-  /**
-   * Backward-compatible overload accepting a saved versions map pointer.
-   */
-  [[nodiscard]] static DetailedAssetDetection
-  detectDetailed(const std::filesystem::path &client_path,
-                 const std::string &metadata_file = {},
-                 const std::string &sprites_file = {},
-                 const std::map<uint32_t, Domain::ClientVersion> *versions = nullptr,
-                 const std::filesystem::path &bundled_data_root = {});
-
-  [[nodiscard]] static Domain::ClientAssetDetectionResult
-  detect(const std::filesystem::path &client_path,
-         const std::string &metadata_file,
-         const std::string &sprites_file,
-         const std::map<uint32_t, Domain::ClientVersion> *versions = nullptr);
-
   [[nodiscard]] static uint32_t
   detectVersion(const std::filesystem::path &folder,
                 const std::map<uint32_t, Domain::ClientVersion> &versions);

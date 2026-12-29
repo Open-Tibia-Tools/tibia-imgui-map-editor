@@ -1,7 +1,3 @@
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -10,8 +6,15 @@
 #include "IO/ISpriteSource.h"
 #include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
+#include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -19,16 +22,18 @@
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Tile/CreatureRenderer.h"
 #include "Services/ClientDataService.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 #include "Tests/TestTempDir.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -46,43 +51,6 @@ void require(bool cond, const std::string &msg) {
     throw std::runtime_error(msg);
   }
 }
-
-struct GlContextGuard {
-  GLFWwindow *window = nullptr;
-  GlContextGuard() {
-    if (!glfwInit()) {
-      throw std::runtime_error("glfwInit failed");
-    }
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    window = glfwCreateWindow(64, 64, "AnimationRenderParityTests", nullptr,
-                              nullptr);
-    if (!window) {
-      glfwDefaultWindowHints();
-      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-      window = glfwCreateWindow(64, 64, "AnimationRenderParityTests", nullptr,
-                                nullptr);
-    }
-    if (!window) {
-      glfwTerminate();
-      throw std::runtime_error("glfwCreateWindow failed");
-    }
-    glfwMakeContextCurrent(window);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-      glfwDestroyWindow(window);
-      glfwTerminate();
-      throw std::runtime_error("gladLoadGLLoader failed");
-    }
-  }
-  ~GlContextGuard() {
-    if (window) {
-      glfwDestroyWindow(window);
-    }
-    glfwTerminate();
-  }
-};
 
 class SyntheticSpriteSource final : public IO::ISpriteSource {
 public:
@@ -132,44 +100,16 @@ private:
   uint32_t max_id_ = 0;
 };
 
-struct OffscreenFbo {
-  GLuint fbo = 0;
-  GLuint tex = 0;
-  int w = 0;
-  int h = 0;
-
-  OffscreenFbo(int width, int height) : w(width), h(height) {
-    glGenFramebuffers(1, &fbo);
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           tex, 0);
-    require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
-            "OffscreenFbo incomplete");
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  }
-  ~OffscreenFbo() {
-    if (tex) {
-      glDeleteTextures(1, &tex);
-    }
-    if (fbo) {
-      glDeleteFramebuffers(1, &fbo);
-    }
-  }
-
-  std::vector<uint8_t> readPixels() const {
-    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    return out;
-  }
-};
+std::vector<uint8_t> readTarget(TestSupport::GpuTestContext &ctx,
+                                const Rendering::GpuRenderTarget &t) {
+  std::vector<uint8_t> out;
+  require(t.isValid(), "Invalid GpuRenderTarget");
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), t.texture(), static_cast<uint32_t>(t.getWidth()),
+              static_cast<uint32_t>(t.getHeight()), out),
+          "GpuReadback failed");
+  return out;
+}
 
 size_t diffCount(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
   require(a.size() == b.size(), "Pixel buffer size mismatch");
@@ -185,54 +125,124 @@ size_t diffCount(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
 
 std::array<uint8_t, 4> pixelAt(const std::vector<uint8_t> &px, int w, int h,
                                int x, int y) {
-  // OpenGL framebuffer origin is bottom-left; ortho top=0 flips y.
-  const int gl_y = h - 1 - y;
-  const size_t idx = (static_cast<size_t>(gl_y) * w + x) * 4u;
+  require(x >= 0 && x < w && y >= 0 && y < h, "pixelAt out of bounds");
+  const size_t idx = (static_cast<size_t>(y) * w + x) * 4u;
   return {px[idx], px[idx + 1], px[idx + 2], px[idx + 3]};
 }
 
 constexpr int kFboW = 256;
 constexpr int kFboH = 256;
 
-void testAnimatedItemsAndElevationParity(Services::SpriteManager &sprite_mgr,
-                                         Rendering::SpriteBatch &batch,
-                                         const OffscreenFbo &fbo_cached,
-                                         const OffscreenFbo &fbo_dynamic,
-                                         const glm::mat4 &mvp,
-                                         Rendering::RenderState &state) {
-  // 1. Animated item blinking between sprite 20 and 0 (transparent sentinel)
+std::vector<uint8_t> renderCachedAndCheckDynamic(
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
+    Rendering::ChunkRenderingStrategy &strat, Rendering::SpriteBatch &batch,
+    Services::SpriteManager &sprite_mgr, Rendering::RenderState &state,
+    const Domain::Chunk &chunk, uint64_t vkey,
+    const Rendering::AnimationTicks &ticks, bool anim_items,
+    bool anim_creatures, Rendering::GpuRenderTarget &rt_cached,
+    Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp,
+    std::vector<uint32_t> &missing, int &rendered, const std::string &label) {
+  {
+    Rendering::MultiDrawIndirectRenderer mdi;
+    staging.reset();
+    require(staging.mapBatch(true), "renderCached: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+    Rendering::ChunkRenderingStrategy::Context ctx_c(
+        state, ticks, missing, rendered, 7, 0.0f, chunk, vkey, anim_items,
+        anim_creatures);
+    auto *cached = strat.renderCached(chunk, ctx_c, cp, &staging);
+    require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+            "prepareSpriteIdPatches failed");
+    const bool has_draw =
+        cached && cached->instance_count > 0u &&
+        cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT;
+    if (has_draw) {
+      require(mdi.initialize(ctx.device()),
+              "MultiDrawIndirectRenderer::initialize failed");
+      mdi.addDrawRange(cached->base_instance, cached->instance_count);
+      require(mdi.prepareIndirectDraws(cp, &staging),
+              "prepareIndirectDraws failed");
+    }
+    SDL_EndGPUCopyPass(cp);
+    staging.unmapAll();
+    state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
+
+    const SDL_GPUColorTargetInfo ct =
+        rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+    if (has_draw) {
+      batch.beginTiles(mvp);
+      batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
+                            sprite_mgr.getSpriteLUT(), rt_cached.format());
+      mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
+                       0u, static_cast<uint32_t>(mdi.getCommandCount()));
+    }
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+  }
+
+  {
+    staging.reset();
+    require(staging.mapBatch(true), "renderDynamic: mapBatch failed");
+    batch.begin(mvp);
+    Rendering::ChunkRenderingStrategy::Context ctx_d(
+        state, ticks, missing, rendered, 7, 0.0f, chunk, vkey, anim_items,
+        anim_creatures);
+    strat.renderDynamic(chunk, ctx_d);
+    staging.unmapAll();
+
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass dyn failed");
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+
+    const SDL_GPUColorTargetInfo ct =
+        rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass dyn failed");
+    batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+  }
+
+  auto px_c = readTarget(ctx, rt_cached);
+  auto px_d = readTarget(ctx, rt_dynamic);
+  require(diffCount(px_c, px_d) == 0, label);
+  return px_c;
+}
+
+void testAnimatedItemsAndElevationParity(
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
+    Services::SpriteManager &sprite_mgr, Rendering::SpriteBatch &batch,
+    Rendering::GpuRenderTarget &rt_cached,
+    Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp,
+    Rendering::RenderState &state) {
   Domain::ItemType ground_t, blink_t, stack_t, table_t, cup_t;
-  ground_t.server_id = 100;
-  ground_t.client_id = 100;
+  ground_t.server_id = 100; ground_t.client_id = 100;
   ground_t.group = Domain::ItemGroup::Ground;
   ground_t.sprite_ids = {10};
 
-  blink_t.server_id = 200;
-  blink_t.client_id = 200;
-  blink_t.frames = 2;
-  blink_t.sprite_ids = {20, 0}; // frame 0 visible red, frame 1 blank transparent
+  blink_t.server_id = 200; blink_t.client_id = 200; blink_t.frames = 2;
+  blink_t.sprite_ids = {20, 0};
 
-  // 2. Animated stackable item (pattern_x=4, pattern_y=2, frames=2)
-  stack_t.server_id = 201;
-  stack_t.client_id = 201;
+  stack_t.server_id = 201; stack_t.client_id = 201;
   stack_t.flags = Domain::ItemFlag::Stackable;
-  stack_t.pattern_x = 4;
-  stack_t.pattern_y = 2;
-  stack_t.frames = 2;
+  stack_t.pattern_x = 4; stack_t.pattern_y = 2; stack_t.frames = 2;
   stack_t.sprite_ids.assign(16, 0);
-  stack_t.sprite_ids[4] = 30;     // frame 0, idx 4 (subtype=5) -> cyan
-  stack_t.sprite_ids[8 + 4] = 31; // frame 1, idx 4 (subtype=5) -> yellow
+  stack_t.sprite_ids[4] = 30;
+  stack_t.sprite_ids[8 + 4] = 31;
 
-  // 3. Elevation clamp (>24px stacked tables)
-  table_t.server_id = 202;
-  table_t.client_id = 202;
+  table_t.server_id = 202; table_t.client_id = 202;
   table_t.flags = Domain::ItemFlag::HasElevation;
-  table_t.elevation = 10;
-  table_t.sprite_ids = {40};
+  table_t.elevation = 10; table_t.sprite_ids = {40};
 
-  cup_t.server_id = 203;
-  cup_t.client_id = 203;
-  cup_t.sprite_ids = {41};
+  cup_t.server_id = 203; cup_t.client_id = 203; cup_t.sprite_ids = {41};
 
   Domain::ChunkedMap map;
   auto *t_blink = map.getOrCreateTile(2, 2, 7);
@@ -261,12 +271,15 @@ void testAnimatedItemsAndElevationParity(Services::SpriteManager &sprite_mgr,
   Services::ViewSettings settings;
   settings.animate_items = true;
   settings.animate_creatures = true;
-  const uint64_t vk_on = Rendering::ChunkRenderingStrategy::computeViewKey(settings);
+  const uint64_t vk_on =
+      Rendering::ChunkRenderingStrategy::computeViewKey(settings);
   settings.animate_creatures = false;
-  const uint64_t vk_c_off = Rendering::ChunkRenderingStrategy::computeViewKey(settings);
+  const uint64_t vk_c_off =
+      Rendering::ChunkRenderingStrategy::computeViewKey(settings);
   require(vk_on != vk_c_off, "computeViewKey must include animate_creatures");
   settings.animate_items = false;
-  const uint64_t vk_both_off = Rendering::ChunkRenderingStrategy::computeViewKey(settings);
+  const uint64_t vk_both_off =
+      Rendering::ChunkRenderingStrategy::computeViewKey(settings);
   require(vk_c_off != vk_both_off, "computeViewKey must include animate_items");
   settings.animate_items = true;
   settings.animate_creatures = true;
@@ -279,35 +292,12 @@ void testAnimatedItemsAndElevationParity(Services::SpriteManager &sprite_mgr,
   std::vector<uint32_t> missing;
   int rendered = 0;
   auto renderAt = [&](int64_t ms) {
-    Rendering::AnimationTicks ticks = Rendering::AnimationTicks::calculate(ms, ms);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
-    glViewport(0, 0, kFboW, kFboH);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    batch.beginTileBatch(mvp, sprite_mgr.getAtlasManager(),
-                         sprite_mgr.getSpriteLUT());
-    Rendering::ChunkRenderingStrategy::Context ctx_c(
-        state, ticks, missing, rendered, 7, 0.0f, *chunk, vk_on, true, true);
-    strategy.renderCached(*chunk, ctx_c);
-    batch.endTileBatch();
-    glFinish();
-
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-    glViewport(0, 0, kFboW, kFboH);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    batch.begin(mvp);
-    Rendering::ChunkRenderingStrategy::Context ctx_d(
-        state, ticks, missing, rendered, 7, 0.0f, *chunk, vk_on, true, true);
-    strategy.renderDynamic(*chunk, ctx_d);
-    batch.end(sprite_mgr.getAtlasManager());
-    glFinish();
-
-    auto px_c = fbo_cached.readPixels();
-    auto px_d = fbo_dynamic.readPixels();
-    require(diffCount(px_c, px_d) == 0,
-            "Cached vs Dynamic mismatch at t=" + std::to_string(ms) + "ms");
-    return px_c;
+    Rendering::AnimationTicks ticks =
+        Rendering::AnimationTicks::calculate(ms, ms);
+    return renderCachedAndCheckDynamic(
+        ctx, pipelines, staging, strategy, batch, sprite_mgr, state, *chunk,
+        vk_on, ticks, true, true, rt_cached, rt_dynamic, mvp, missing, rendered,
+        "Cached vs Dynamic mismatch at t=" + std::to_string(ms) + "ms");
   };
 
   const auto f0 = renderAt(0);
@@ -332,7 +322,8 @@ void testAnimatedItemsAndElevationParity(Services::SpriteManager &sprite_mgr,
   const auto cup_unclamped = pixelAt(f0, kFboW, kFboH, 58, 122);
   require(cup_clamped[0] == 30 && cup_clamped[1] == 220 && cup_clamped[2] == 60,
           "Elevated cup must render at 24px clamped offset");
-  require(cup_unclamped[0] == 0 && cup_unclamped[1] == 0 && cup_unclamped[2] == 0,
+  require(cup_unclamped[0] == 0 && cup_unclamped[1] == 0 &&
+              cup_unclamped[2] == 0,
           "Elevated cup must NOT bleed to unclamped 40px offset");
 }
 
@@ -368,7 +359,8 @@ void testCreaturePatchBlankFrame(Services::SpriteManager &sprite_mgr,
               Rendering::AnimationTicks::calculate(0, 80), false, true, cmis),
           "Creature patch t=80ms should succeed in-place");
   const uint32_t lut_f1 = cached->creature_animated_patches[0].current_lut_id;
-  require(lut_f1 != 50 && lut_f1 != Rendering::SpriteAtlasLUT::TRANSPARENT_LUT_ID,
+  require(lut_f1 != 50 &&
+              lut_f1 != Rendering::SpriteAtlasLUT::TRANSPARENT_LUT_ID,
           "Creature patch t=80ms should advance to frame 1");
 
   require(Rendering::updateChunkAnimatedPatches(
@@ -389,9 +381,11 @@ void testCreaturePatchBlankFrame(Services::SpriteManager &sprite_mgr,
 }
 
 void testMountedOutfitOffsetAndWalkParity(
-    SyntheticSpriteSource &source, Services::SpriteManager &sprite_mgr,
-    Rendering::SpriteBatch &batch, const OffscreenFbo &fbo_cached,
-    const OffscreenFbo &fbo_dynamic, const glm::mat4 &mvp) {
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging, SyntheticSpriteSource &source,
+    Services::SpriteManager &sprite_mgr, Rendering::SpriteBatch &batch,
+    Rendering::GpuRenderTarget &rt_cached,
+    Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp) {
   source.add(60, 32, 32, 20, 220, 20, 255);  // mount idle green
   source.add(61, 32, 32, 220, 20, 20, 255);  // mount walk red
   source.add(62, 32, 32, 255, 0, 255, 255);  // rider magenta
@@ -415,20 +409,30 @@ void testMountedOutfitOffsetAndWalkParity(
   Rendering::CreatureRenderer m_renderer(m_emitter, sprite_mgr, &m_cd, nullptr);
   Domain::Outfit m_outfit{.lookType = 128, .lookMount = 370};
   std::vector<uint32_t> missing;
-  auto drawMountTest = [&](bool walking, int64_t step_ms, int64_t walk_ms, int64_t g_ms) {
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-    glViewport(0, 0, kFboW, kFboH);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
+  auto drawMountTest = [&](bool walking, int64_t step_ms, int64_t walk_ms,
+                           int64_t g_ms) {
+    staging.reset();
+    require(staging.mapBatch(true), "drawMountTest: mapBatch failed");
     batch.begin(mvp);
     m_renderer.queueOutfit(m_outfit, 2, {false, 0, 1}, 64.0f, 64.0f, 32.0f,
                            Rendering::TileColor(1.0f, 1.0f, 1.0f), 1.0f, 0.0f,
-                           Rendering::AnimationTicks::calculate(0, g_ms), walking,
-                           1098, step_ms, walk_ms, missing, false);
-    batch.end(sprite_mgr.getAtlasManager());
-    glFinish();
-    return fbo_dynamic.readPixels();
+                           Rendering::AnimationTicks::calculate(0, g_ms),
+                           walking, 1098, step_ms, walk_ms, missing, false);
+    staging.unmapAll();
+
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+    const SDL_GPUColorTargetInfo ct =
+        rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+    return readTarget(ctx, rt_dynamic);
   };
+
   const auto px_idle = drawMountTest(false, 0, 0, 500);
   const auto m_idle_px = pixelAt(px_idle, kFboW, kFboH, 50, 50);
   const auto r_idle_px = pixelAt(px_idle, kFboW, kFboH, 70, 70);
@@ -441,7 +445,6 @@ void testMountedOutfitOffsetAndWalkParity(
   require(m_walk_px[0] == 220 && m_walk_px[1] == 20 && m_walk_px[2] == 20,
           "Walking mount must switch to walking frame");
 
-  // Also verify cached vs dynamic pixel-exact parity for a mounted creature tile.
   Domain::ChunkedMap mount_map;
   auto *tile = mount_map.getOrCreateTile(2, 2, 7);
   auto rider = std::make_unique<Domain::Creature>("MountedHero", 60, 2, false);
@@ -455,48 +458,58 @@ void testMountedOutfitOffsetAndWalkParity(
   Rendering::TileRenderer tr(batch, sprite_mgr, &m_cd, &vs);
   Rendering::ChunkRenderingStrategy strat(tr, batch, sprite_mgr);
   Rendering::RenderState rstate(&m_cd);
+  require(rstate.ensureGpuInitialized(ctx.device(), pipelines),
+          "rstate init failed");
   const Domain::Chunk *chunk = mount_map.getChunk(0, 0, 7);
   require(chunk != nullptr, "Mounted creature chunk missing");
   int rendered = 0;
   const auto ticks = Rendering::AnimationTicks::calculate(0, 0);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
-  glViewport(0, 0, kFboW, kFboH);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  batch.beginTileBatch(mvp, sprite_mgr.getAtlasManager(), sprite_mgr.getSpriteLUT());
-  Rendering::ChunkRenderingStrategy::Context ctx_c(
-      rstate, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, false, false);
-  strat.renderCached(*chunk, ctx_c);
-  batch.endTileBatch();
-  glFinish();
-
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-  glViewport(0, 0, kFboW, kFboH);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  batch.begin(mvp);
-  Rendering::ChunkRenderingStrategy::Context ctx_d(
-      rstate, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, false, false);
-  strat.renderDynamic(*chunk, ctx_d);
-  batch.end(sprite_mgr.getAtlasManager());
-  glFinish();
-
-  const auto tile_cached = fbo_cached.readPixels();
-  const auto tile_dynamic = fbo_dynamic.readPixels();
-  require(diffCount(tile_cached, tile_dynamic) == 0,
-          "Mounted creature cached vs dynamic mismatch");
+  const auto tile_cached = renderCachedAndCheckDynamic(
+      ctx, pipelines, staging, strat, batch, sprite_mgr, rstate, *chunk, vkey,
+      ticks, false, false, rt_cached, rt_dynamic, mvp, missing, rendered,
+      "Mounted creature cached vs dynamic mismatch");
   const auto tile_m_px = pixelAt(tile_cached, kFboW, kFboH, 50, 50);
   const auto tile_r_px = pixelAt(tile_cached, kFboW, kFboH, 70, 70);
   require(tile_m_px[0] == 20 && tile_m_px[1] == 220 && tile_m_px[2] == 20 &&
               tile_r_px[0] == 255 && tile_r_px[1] == 0 && tile_r_px[2] == 255,
           "Mounted creature tile must keep (+8,+8) rider shift in cached and dynamic paths");
+
+  // Also verify MapRenderer::render on the mounted creature map
+  Rendering::MapRenderer mr(&m_cd, &sprite_mgr);
+  require(mr.initialize(ctx.device(), pipelines, staging),
+          "MapRenderer::initialize failed");
+  vs.show_all_floors = false;
+  vs.current_floor = 7;
+  vs.zoom = 1.0f;
+  mr.setViewSettings(&vs);
+  mr.setCameraPosition(2.0f, 2.0f);
+  mr.setZoom(1.0f);
+  mr.setFloor(7);
+  Rendering::RenderState mr_state(&m_cd);
+  staging.reset();
+  require(staging.mapBatch(true), "MapRenderer mapBatch failed");
+  SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+  Rendering::GpuFrameContext frame;
+  frame.beginFrame(ctx.device().handle(), cmd, &staging);
+  mr.render(frame, mount_map, mr_state, kFboW, kFboH, ticks);
+  frame.endFrame();
+  staging.unmapAll();
+  ctx.submitAndWait(cmd);
+  const auto mr_px = readTarget(ctx, mr.getRenderTarget());
+  require(!mr_px.empty(), "MapRenderer mounted readback failed");
+
+  mr_state.releaseGpuResources();
+  mr.releaseGpuResources();
+  rstate.releaseGpuResources();
 }
 
 void testCreatureKindStrictLookupParity(
-    SyntheticSpriteSource &source, Services::SpriteManager &sprite_mgr,
-    Rendering::SpriteBatch &batch, const OffscreenFbo &fbo_cached,
-    const OffscreenFbo &fbo_dynamic, const glm::mat4 &mvp) {
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging, SyntheticSpriteSource &source,
+    Services::SpriteManager &sprite_mgr, Rendering::SpriteBatch &batch,
+    Rendering::GpuRenderTarget &rt_cached,
+    Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp) {
   source.add(70, 32, 32, 220, 40, 40, 255); // Monster lookType=151 (red)
   source.add(71, 32, 32, 40, 90, 230, 255); // NPC lookType=130 (blue)
   source.add(72, 32, 32, 40, 210, 80, 255); // Fallback citizen lookType=128 (green)
@@ -540,8 +553,6 @@ void testCreatureKindStrictLookupParity(
   ground_t.group = Domain::ItemGroup::Ground;
   ground_t.sprite_ids = {10};
 
-  // All 3 creatures have empty per-instance outfits so CreatureRenderer::queue
-  // must resolve via client_data_->getCreatureType(creature->name, creature->is_npc).
   Domain::ChunkedMap map;
   auto *t_mon = map.getOrCreateTile(2, 2, 7);
   t_mon->emplaceGround(100, &ground_t);
@@ -563,6 +574,8 @@ void testCreatureKindStrictLookupParity(
   Rendering::TileRenderer tr(batch, sprite_mgr, &cd, &vs);
   Rendering::ChunkRenderingStrategy strat(tr, batch, sprite_mgr);
   Rendering::RenderState rstate(&cd);
+  require(rstate.ensureGpuInitialized(ctx.device(), pipelines),
+          "rstate init failed");
   const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
   require(chunk != nullptr, "Kind-strict creature chunk missing");
 
@@ -570,52 +583,35 @@ void testCreatureKindStrictLookupParity(
   int rendered = 0;
   const auto ticks = Rendering::AnimationTicks::calculate(0, 0);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
-  glViewport(0, 0, kFboW, kFboH);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  batch.beginTileBatch(mvp, sprite_mgr.getAtlasManager(), sprite_mgr.getSpriteLUT());
-  Rendering::ChunkRenderingStrategy::Context ctx_c(
-      rstate, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, false, false);
-  strat.renderCached(*chunk, ctx_c);
-  batch.endTileBatch();
-  glFinish();
+  const auto px_c = renderCachedAndCheckDynamic(
+      ctx, pipelines, staging, strat, batch, sprite_mgr, rstate, *chunk, vkey,
+      ticks, false, false, rt_cached, rt_dynamic, mvp, missing, rendered,
+      "Kind-strict creature cached vs dynamic mismatch");
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-  glViewport(0, 0, kFboW, kFboH);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  batch.begin(mvp);
-  Rendering::ChunkRenderingStrategy::Context ctx_d(
-      rstate, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, false, false);
-  strat.renderDynamic(*chunk, ctx_d);
-  batch.end(sprite_mgr.getAtlasManager());
-  glFinish();
-
-  const auto px_c = fbo_cached.readPixels();
-  const auto px_d = fbo_dynamic.readPixels();
-  require(diffCount(px_c, px_d) == 0,
-          "Kind-strict creature cached vs dynamic mismatch");
-
-  // Tile (2,2) -> [64..95, 64..95] Monster Armenius -> red (220, 40, 40)
   const auto mon_px = pixelAt(px_c, kFboW, kFboH, 80, 80);
   require(mon_px[0] == 220 && mon_px[1] == 40 && mon_px[2] == 40,
           "Monster 'Armenius' (is_npc=false) must resolve Monster outfit (red)");
 
-  // Tile (4,2) -> [128..159, 64..95] NPC Armenius -> blue (40, 90, 230)
   const auto npc_px = pixelAt(px_c, kFboW, kFboH, 144, 80);
   require(npc_px[0] == 40 && npc_px[1] == 90 && npc_px[2] == 230,
           "NPC 'Armenius' (is_npc=true) must resolve NPC outfit (blue), not Monster outfit");
 
-  // Tile (6,2) -> [192..223, 64..95] OnlyMonster with is_npc=true ->
-  // default unknown citizen outfit 128 (green), never Monster outfit (red)
   const auto miss_px = pixelAt(px_c, kFboW, kFboH, 208, 80);
   require(miss_px[0] == 40 && miss_px[1] == 210 && miss_px[2] == 80,
           "NPC lookup for Monster-only creature must render fallback citizen outfit 128 (green), not Monster outfit");
+
+  rstate.releaseGpuResources();
 }
 
 void runParityTests() {
-  GlContextGuard gl;
+  TestSupport::GpuTestContext ctx(true);
+  Rendering::GpuPipelineCache pipelines;
+  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  require(pipelines.initialize(ctx.device().handle(), shader_dir),
+          "GpuPipelineCache::initialize failed");
+  Rendering::GpuStagingRing staging;
+  require(staging.initialize(ctx.device().handle()),
+          "GpuStagingRing::initialize failed");
 
   auto source = std::make_shared<SyntheticSpriteSource>();
   source->add(10, 32, 32, 40, 80, 40);    // ground
@@ -628,6 +624,7 @@ void runParityTests() {
   source->add(51, 32, 32, 80, 160, 250);  // creature walk frame 1
 
   Services::SpriteManager sprite_mgr(source, true);
+  sprite_mgr.setGpuDevice(&ctx.device());
   require(sprite_mgr.initializeAsync(2), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 20u, 30u, 31u, 40u, 41u, 50u, 51u}) {
     require(sprite_mgr.preloadSprite(id) != nullptr,
@@ -636,24 +633,35 @@ void runParityTests() {
   sprite_mgr.syncLUTWithAtlas();
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
 
-  OffscreenFbo fbo_cached(kFboW, kFboH);
-  OffscreenFbo fbo_dynamic(kFboW, kFboH);
+  Rendering::GpuRenderTarget rt_cached(ctx.device().handle());
+  Rendering::GpuRenderTarget rt_dynamic(ctx.device().handle());
+  require(rt_cached.resize(kFboW, kFboH) && rt_dynamic.resize(kFboW, kFboH),
+          "GpuRenderTarget::resize failed");
   const glm::mat4 mvp = glm::ortho(0.0f, static_cast<float>(kFboW),
                                    static_cast<float>(kFboH), 0.0f, -1.0f, 1.0f);
   Rendering::RenderState state(nullptr);
+  require(state.ensureGpuInitialized(ctx.device(), pipelines),
+          "RenderState::ensureGpuInitialized failed");
 
-  testAnimatedItemsAndElevationParity(sprite_mgr, batch, fbo_cached, fbo_dynamic,
-                                      mvp, state);
+  testAnimatedItemsAndElevationParity(ctx, pipelines, staging, sprite_mgr, batch,
+                                      rt_cached, rt_dynamic, mvp, state);
   testCreaturePatchBlankFrame(sprite_mgr, state);
-  testMountedOutfitOffsetAndWalkParity(*source, sprite_mgr, batch, fbo_cached,
-                                       fbo_dynamic, mvp);
-  testCreatureKindStrictLookupParity(*source, sprite_mgr, batch, fbo_cached,
-                                     fbo_dynamic, mvp);
+  testMountedOutfitOffsetAndWalkParity(ctx, pipelines, staging, *source,
+                                       sprite_mgr, batch, rt_cached, rt_dynamic,
+                                       mvp);
+  testCreatureKindStrictLookupParity(ctx, pipelines, staging, *source,
+                                     sprite_mgr, batch, rt_cached, rt_dynamic,
+                                     mvp);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  require(glGetError() == GL_NO_ERROR, "Unexpected OpenGL error");
+  state.releaseGpuResources();
+  batch.shutdown();
+  sprite_mgr.shutdownGpu();
+  staging.shutdown();
+  pipelines.shutdown();
+  ctx.assertZeroValidationErrors();
   std::cout << "[PASS] AnimationRenderParityTests\n";
 }
 

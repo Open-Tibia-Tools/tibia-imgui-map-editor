@@ -13,7 +13,6 @@
 #include "Services/ViewSettings.h"
 #include "UI/Core/IUIComponent.h"
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -26,6 +25,10 @@ struct ReplacePreviewSnapshot;
 } // namespace Replace
 } // namespace Domain
 namespace Rendering {
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class MapRenderer;
 class RenderState;
 struct AnimationTicks;
@@ -40,7 +43,6 @@ class BrushController;
 namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
-class INotificationSink;
 } // namespace Core
 namespace Services {
 class TechnicalItemRegistry;
@@ -129,7 +131,11 @@ public:
   }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
-  void setShaderDirectory(std::filesystem::path shader_directory);
+  void setGpuContext(Rendering::GpuDevice *device,
+                     Rendering::GpuPipelineCache *pipelines,
+                     Rendering::GpuStagingRing *staging,
+                     Rendering::GpuFrameContext *frame_ctx);
+  void releaseGpuResources();
   void setActiveZoneId(uint16_t zone_id) noexcept;
   void setReplacePreview(
       const Domain::Replace::ReplacePreviewSnapshot *snapshot,
@@ -148,9 +154,6 @@ public:
   void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) {
     mode_coordinator_ = mode_coordinator;
     input_.setModeCoordinator(mode_coordinator);
-  }
-  void setNotificationSink(Core::INotificationSink *sink) {
-    input_.setNotificationSink(sink);
   }
 
   // Context menu state
@@ -214,6 +217,10 @@ private:
   bool show_grid_ = true;
 
   // Dependencies (non-owning)
+  Rendering::GpuDevice *gpu_device_ = nullptr;
+  Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
+  Rendering::GpuStagingRing *staging_ring_ = nullptr;
+  Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::IEditorSessionView *session_ = nullptr;
   Controllers::MapInputController *input_controller_ = nullptr;

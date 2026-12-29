@@ -573,9 +573,10 @@ void testTileSnapshotAndMapPropertiesUndoRedo() {
     cr->alternatives.push_back(CreatureAlternative{"Frost Dragon", 35u, 120, 3});
     src.setCreature(std::move(cr));
 
-    const TileSnapshot snap = TileSnapshot::capture(&src, pos);
-    const auto restored = snap.restore();
-    require(restored != nullptr, "TileSnapshot::restore returned null");
+    std::vector<uint8_t> snapBytes;
+    TileSnapshot::captureInto(&src, pos, snapBytes);
+    const auto restored = TileSnapshot::restoreFromBytes(snapBytes);
+    require(restored != nullptr, "TileSnapshot::restoreFromBytes returned null");
     require(restored->getFlags() == highFlag,
             "TileSnapshot lost upper uint32_t TileFlag bits");
     require(restored->getItemCount() == 1u &&

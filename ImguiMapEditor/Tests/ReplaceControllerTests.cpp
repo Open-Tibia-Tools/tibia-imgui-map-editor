@@ -5,7 +5,6 @@
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Controllers/ReplaceController.h"
-#include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
@@ -55,7 +54,6 @@ using MapEditor::Tests::ReplaceFixtures::makeItem;
 using MapEditor::Tests::ReplaceFixtures::makeItemType;
 using MapEditor::Tests::ReplaceFixtures::makeSingleCtrl;
 using MapEditor::Tests::ReplaceFixtures::populate16Chunks;
-using MapEditor::Tests::ReplaceFixtures::RecordingNotificationSink;
 using MapEditor::Tests::ReplaceFixtures::setControllerRules;
 using MapEditor::Tests::ReplaceFixtures::snapshotPreviewRegion;
 using MapEditor::Tests::ReplaceFixtures::snapshotRegion;
@@ -79,13 +77,12 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
   s1.selection.selectItem(&s1.map, Position{10, 10, 7}, 0);
   s2.map.getOrCreateTile(Position{20, 20, 7})->setGround(makeItem(store, 102));
 
-  NullNotificationSink sink;
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
         return id == 1u ? s1.bind(&store)
                         : (id == 2u ? s2.bind(&store) : ReplaceSessionBinding{});
       },
-      &sink, tmp.path / "replace_rules.toml", tmp.path / "cache", false);
+      tmp.path / "replace_rules.toml", tmp.path / "cache", false);
 
   ctrl.open(1u, /*selection_only=*/true);
   const uint64_t epoch1 = ctrl.getFocusRequestEpoch();
@@ -145,11 +142,10 @@ void testSessionDestroyedDuringMultiStepPlan() {
   auto s1 = std::make_unique<FakeSession>(512, 512);
   populate16Chunks(s1->map, store);
 
-  NullNotificationSink sink;
   bool confirm_called = false;
   ReplaceController ctrl(
       [&](SessionID id) { return (id == 1u && s1) ? s1->bind(&store) : ReplaceSessionBinding{}; },
-      &sink, tmp.path / "rules.toml", tmp.path / "cache", false);
+      tmp.path / "rules.toml", tmp.path / "cache", false);
   ctrl.setOnConfirmExecuteRequested([&](SessionID, std::string, std::string) { confirm_called = true; });
   ctrl.open(1u);
   ctrl.setScope(1u, ReplaceScope::AllMap);
@@ -169,8 +165,8 @@ void testStalePlanDetectionOnMapMutation() {
   const ItemDefinitionStore store = makeBaseStore();
   FakeSession s1;
   s1.map.getOrCreateTile(Position{10, 10, 7})->setGround(makeItem(store, 100));
-  RecordingNotificationSink sink; std::string confirm_msg; SessionID confirm_sid = 0u;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  std::string confirm_msg; SessionID confirm_sid = 0u;
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.setOnConfirmExecuteRequested([&](SessionID sid, std::string, std::string msg) {
     confirm_sid = sid; confirm_msg = std::move(msg);
   });
@@ -184,17 +180,23 @@ void testStalePlanDetectionOnMapMutation() {
               confirm_msg.find("Rule 1: 1 hit(s)") != std::string::npos,
           "Redux confirmation summary mismatch");
   ++s1.map_mutation_epoch;
-  require(ctrl.confirmPendingExecute().status == ReplaceApplyStatus::StalePlan &&
+  const auto stale_res1 = ctrl.confirmPendingExecute();
+  const auto stale_notice1 = ReplacePlanCoordinator::formatApplyNotice(stale_res1);
+  require(stale_res1.status == ReplaceApplyStatus::StalePlan &&
               !ctrl.hasPendingConfirmation() &&
               s1.map.getTile(Position{10, 10, 7})->getGround()->getServerId() == 100u &&
-              !s1.history.canUndo() && sink.has(NotificationLevel::Warning, "Map changed"),
-          "epoch bump must trigger StalePlan + Warning toast");
-  sink.clear();
+              !s1.history.canUndo() &&
+              stale_notice1.level == ApplyNoticeLevel::Warning &&
+              stale_notice1.message.find("Map changed") != std::string::npos,
+          "epoch bump must trigger StalePlan + Warning notice");
   require(ctrl.requestExecute(1u), "second requestExecute failed");
   ctrl.processFrame(); s1.map.markChanged();
-  require(ctrl.confirmPendingExecute().status == ReplaceApplyStatus::StalePlan &&
+  const auto stale_res2 = ctrl.confirmPendingExecute();
+  const auto stale_notice2 = ReplacePlanCoordinator::formatApplyNotice(stale_res2);
+  require(stale_res2.status == ReplaceApplyStatus::StalePlan &&
               s1.map.getTile(Position{10, 10, 7})->getGround()->getServerId() == 100u &&
-              sink.has(NotificationLevel::Warning, "Map changed"),
+              stale_notice2.level == ApplyNoticeLevel::Warning &&
+              stale_notice2.message.find("Map changed") != std::string::npos,
           "ChunkedMap revision change must trigger StalePlan");
   std::cout << "[PASS] StalePlan detection on map mutation\n";
 }
@@ -213,8 +215,7 @@ void testP04NonDestructiveLivePreviewAndBitExactCommit() {
   const uint32_t rev_before = s1.map.getRevision();
   const auto tiles_before = snapshotRegion(s1.map, 10, 10, 17, 17, 7);
 
-  RecordingNotificationSink sink;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.open(1u); ctrl.setScope(1u, ReplaceScope::AllMap);
   setControllerRules(ctrl, 1u, {
       RuleGroup{.sources = {100}, .targets = {{101, 33}, {102, 34}, {103, 33}}},
@@ -262,8 +263,7 @@ void testP01TelemetryAndPostExecuteToasts() {
   s1.map.getOrCreateTile(Position{11, 10, 7})->setGround(makeItem(store, 100));
   s1.map.getOrCreateTile(Position{30, 30, 7})->setGround(makeItem(store, 100));
 
-  RecordingNotificationSink sink;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path);
   ctrl.setDryRunDebounce(std::chrono::milliseconds(0));
   ctrl.open(1u);
   ctrl.setScope(1u, ReplaceScope::Viewport);
@@ -297,21 +297,20 @@ void testP01TelemetryAndPostExecuteToasts() {
               ctrl.findSessionState(1u)->row_telemetry[1].potential_hits == 3u,
           "P01 manual dry-run must count all 3 AllMap hits");
 
-  sink.clear();
   require(ctrl.requestExecute(1u), "execute failed");
   ctrl.processFrame();
-  require(ctrl.confirmPendingExecute().status == ReplaceApplyStatus::Ok &&
-              sink.has(NotificationLevel::Success, "Ctrl+Z to undo"),
-          "P01 Success toast missing");
+  const auto ok_res = ctrl.confirmPendingExecute();
+  const auto ok_notice = ReplacePlanCoordinator::formatApplyNotice(ok_res);
+  require(ok_res.status == ReplaceApplyStatus::Ok &&
+              ok_notice.level == ApplyNoticeLevel::Success &&
+              ok_notice.message.find("Ctrl+Z to undo") != std::string::npos,
+          "P01 Success notice missing");
 
-  sink.clear();
   require(ctrl.requestExecute(1u), "0-hit execute failed");
   ctrl.processFrame();
-  require(!ctrl.hasPendingConfirmation() &&
-              sink.has(NotificationLevel::Info, "No items matching"),
-          "P01 0-hit Info toast missing");
+  require(!ctrl.hasPendingConfirmation(),
+          "P01 0-hit execute must not open confirmation");
 
-  sink.clear();
   ctrl.setLivePreviewEnabled(1u, true);
   const uint64_t seed = ctrl.findSessionState(1u)->preview_seed;
   Position miss_pos{50, 50, 7};
@@ -323,10 +322,13 @@ void testP01TelemetryAndPostExecuteToasts() {
   setControllerRules(ctrl, 1u, {RuleGroup{.sources = {103}, .targets = {{102, 1}}}});
   require(ctrl.requestExecute(1u), "missed-roll execute failed");
   ctrl.processFrame();
-  require(ctrl.hasPendingConfirmation() &&
-              ctrl.confirmPendingExecute().status == ReplaceApplyStatus::EmptyPlan &&
-              sink.has(NotificationLevel::Info, "0 items changed"),
-          "P01 missed-roll Info toast missing");
+  const bool had_pending = ctrl.hasPendingConfirmation();
+  const auto miss_res = ctrl.confirmPendingExecute();
+  const auto miss_notice = ReplacePlanCoordinator::formatApplyNotice(miss_res);
+  require(had_pending && miss_res.status == ReplaceApplyStatus::EmptyPlan &&
+              miss_notice.level == ApplyNoticeLevel::Info &&
+              miss_notice.message.find("0 items changed") != std::string::npos,
+          "P01 missed-roll Info notice missing");
   std::cout << "[PASS] P01 Live diagnostics, debounced dry-run & toasts\n";
 }
 void testP08OklabHybridUnifiedSmartSuggestions() {
@@ -354,8 +356,8 @@ void testP08OklabHybridUnifiedSmartSuggestions() {
                   mk(305, ItemGroup::None, 5u, ItemFlag::Pickupable, "ice sword"), mk(306, ItemGroup::None, 6u, ItemFlag::Pickupable, "ruby vial"),
                   mk(307, ItemGroup::None, 4u, ItemFlag::Unpassable, "red rock")});
 
-  FakeSession s1; NullNotificationSink sink;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites);
+  FakeSession s1;
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path, sprites);
   ctrl.open(1u); ctrl.selectSuggestionSourceItem(1u, 301u); waitUntilVisualReady(ctrl, 1u);
   const auto *st = ctrl.findSessionState(1u); const auto &sug = st->suggestions;
   auto findMatch = [](const std::vector<SimilarItemMatch> &v, uint16_t id) -> const SimilarItemMatch * {
@@ -434,8 +436,7 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
   FakeSession s1(512, 512);
   populate16Chunks(s1.map, store);
 
-  NullNotificationSink sink;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites, nullptr, true);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path, sprites, nullptr, true);
   ctrl.open(1u); ctrl.setScope(1u, ReplaceScope::AllMap);
   setControllerRules(ctrl, 1u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
   require(ctrl.requestExecute(1u), "requestExecute failed");
@@ -448,7 +449,7 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
   waitUntilVisualReady(ctrl, 1u);
 
   sprites->state().uncached_calls.store(0u);
-  auto warm_ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites, nullptr, true);
+  auto warm_ctrl = makeSingleCtrl(s1, store, tmp.path, sprites, nullptr, true);
   warm_ctrl.open(1u); waitUntilVisualReady(warm_ctrl, 1u);
   require(warm_ctrl.isVisualIndexReady(1u) &&
               warm_ctrl.getVisualIndexingProgress().loaded_from_cache &&
@@ -457,7 +458,7 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
 
   sprites->state().decode_delay = std::chrono::milliseconds(3);
   sprites->state().fingerprint = 0x1122334455667788ULL;
-  auto unload_ctrl = makeSingleCtrl(s1, store, sink, tmp.path, sprites, nullptr, false);
+  auto unload_ctrl = makeSingleCtrl(s1, store, tmp.path, sprites, nullptr, false);
   unload_ctrl.open(1u); unload_ctrl.processFrame(); unload_ctrl.onClientUnloaded();
   require(!unload_ctrl.isVisualBackgroundIndexing() && !unload_ctrl.isVisualIndexReady(1u),
           "P09 onClientUnloaded must stop background indexing cleanly");
@@ -504,9 +505,8 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
       s1.map.getOrCreateTile(Position{x, y, 7})->setGround(std::move(g));
     }
 
-  RecordingNotificationSink sink;
   bool feedback_called = false, feedback_warn = false;
-  auto ctrl = makeSingleCtrl(s1, store, sink, tmp.path, nullptr, &registry);
+  auto ctrl = makeSingleCtrl(s1, store, tmp.path, nullptr, &registry);
   ctrl.setOnAutoMatchFeedback([&](std::string, std::string, bool w) {
     feedback_called = true; feedback_warn = w;
   });
@@ -524,13 +524,15 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
   require(ctrl.runAutoMatch(1u, *br.dirt).matched_rules == 1u &&
               ctrl.findSessionState(1u)->rule_model.getRule(0)->targets[0].id == 101u,
           "P10 runAutoMatch grass->dirt failed");
-  ctrl.setScope(1u, ReplaceScope::Viewport); ctrl.setPostBorderize(1u, true); sink.clear();
+  ctrl.setScope(1u, ReplaceScope::Viewport); ctrl.setPostBorderize(1u, true);
   require(ctrl.requestExecute(1u), "post_borderize execute failed");
   ctrl.processFrame();
   const auto res = ctrl.confirmPendingExecute();
+  const auto res_notice = ReplacePlanCoordinator::formatApplyNotice(res);
   require(res.status == ReplaceApplyStatus::Ok && res.post_borderize_applied &&
               s1.history.entryCount() == 1u && s1.last_notified_positions.size() >= 5u &&
-              sink.has(NotificationLevel::Success, "borders re-aligned"),
+              res_notice.level == ApplyNoticeLevel::Success &&
+              res_notice.message.find("borders re-aligned") != std::string::npos,
           "P10 post_borderize single-undo apply failed");
 
   auto countBorders = [&]() {

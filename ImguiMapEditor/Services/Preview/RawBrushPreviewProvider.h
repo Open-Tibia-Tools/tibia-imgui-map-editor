@@ -1,6 +1,7 @@
 #pragma once
 #include "Brushes/Core/IBrush.h"
 #include "Domain/ItemType.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "IPreviewProvider.h"
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +90,11 @@ public:
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
+  void updateFrameContext(const PreviewFrameContext &ctx) override;
+  [[nodiscard]] std::optional<PreviewFootprintMaskView>
+  getFootprintMask() const override;
+  [[nodiscard]] size_t getEstimatedTileCount() const override;
+  [[nodiscard]] size_t getEstimatedChunkCount() const override;
   PreviewStyle getStyle() const override;
   void setLatchedAltReplace(
       std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
@@ -101,10 +107,12 @@ public:
   void regenerate() override;
   void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
     customPositions_ = std::move(positions);
+    ++customPositionsRev_;
     needsRegen_ = true;
   }
   void clearCustomFootprintOverride() override {
     customPositions_.clear();
+    ++customPositionsRev_;
     needsRegen_ = true;
   }
 
@@ -120,7 +128,9 @@ private:
   std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
       latchedAltReplace_;
   std::vector<Domain::Position> customPositions_;
+  uint64_t customPositionsRev_ = 0;
   Domain::Position anchor_{0, 0, 0};
+  PreviewFrameContext frameCtx_{};
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = false;
@@ -129,7 +139,14 @@ private:
   mutable uint64_t contentRevision_ = 1;
   mutable size_t cachedOffsetCount_ = 0;
 
+  mutable Domain::ChunkTileMask cachedFootprintMask_;
+  mutable bool footprintMaskValid_ = false;
+  mutable uint64_t footprintSettingsRev_ = 0;
+  mutable uint64_t footprintCustomRev_ = 0;
+  mutable Domain::Position footprintCustomAnchor_{0, 0, 0};
+
   void buildPreview() const;
+  void ensureFootprintMaskBuilt() const;
   bool checkSettingsChanged() const;
   [[nodiscard]] std::optional<PlacedItemTraits>
   resolvePlacedItemTraits() const noexcept;

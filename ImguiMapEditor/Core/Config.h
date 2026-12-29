@@ -110,16 +110,10 @@ inline constexpr int DEFAULT_CREATURE_WEIGHT = 0;
 // ============================================================================
 namespace Performance {
 // Sprite batching
-inline constexpr size_t MAX_SPRITES_PER_BATCH = 1400000;
 inline constexpr int MAX_ATLASES = 64;
 
-// PBO upload
+// Batched sprite upload
 inline constexpr int MAX_SPRITES_PER_UPLOAD = 1024;
-inline constexpr size_t PBO_SIZE = 4 * 1024 * 1024; // 4 MB
-inline constexpr int PBO_COUNT = 3;
-
-// Ring buffer
-inline constexpr size_t RING_BUFFER_COUNT = 3;
 
 // Multi-draw indirect
 inline constexpr int MAX_DRAW_COMMANDS = 8192;

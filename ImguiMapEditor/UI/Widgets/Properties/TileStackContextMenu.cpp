@@ -69,7 +69,7 @@ makeTextureIcon(const Rendering::Texture *tex,
     return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
   }
   return Utils::MenuVisualIcon::fromTexture(
-      static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+      Core::TextureHandle::fromUint(tex->id()),
       static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
       static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())),
       fallback_glyph);
