@@ -193,7 +193,6 @@ set(RENDERING_SOURCES
     Rendering/Minimap/MinimapPageCache.cpp
     Rendering/Minimap/MinimapOverviewCache.cpp
     Rendering/Minimap/MinimapRenderer.cpp
-    Rendering/Minimap/ChunkedMapMinimapSource.cpp
     Rendering/Visibility/ChunkVisibilityManager.cpp
     Rendering/Tile/SpriteGeometry.cpp
     Rendering/Tile/ItemRenderer.cpp
