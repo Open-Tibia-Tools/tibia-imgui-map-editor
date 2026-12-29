@@ -10,6 +10,7 @@
 namespace MapEditor {
 
 namespace Domain {
+struct ChunkCoord;
 struct Position;
 }
 
@@ -88,6 +89,12 @@ public:
    * Invalidate render data touched by concrete tile positions.
    */
   void invalidateTiles(std::span<const Domain::Position> positions);
+
+  /**
+   * Invalidate render and lighting caches directly by chunk coordinates
+   * without sorting per-tile positions.
+   */
+  void invalidateChunks(std::span<const Domain::ChunkCoord> chunks);
 
 private:
   struct InvalidateChunkKey {

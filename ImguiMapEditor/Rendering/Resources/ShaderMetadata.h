@@ -15,7 +15,7 @@
 //   sha256:sprite_batch.frag.hlsl=0b2d3c6674ee66f11faa2a54daeedc28c5bad39675ab85ee00576bdc77f49787
 //   sha256:sprite_batch.vert.hlsl=b6594502d9cc197a6e94492224dc4353bc1cbf52e5f91428304b93c463a8f7f4
 //   sha256:tile_batch.frag.hlsl=acb3d9464781431e5fc8606cee242062aa541e3331d559f16c7c9c06585e72da
-//   sha256:tile_batch.vert.hlsl=44f2af8e6145da964bb309a41a19bd98a08f9a435185015b3885f253d78b38f2
+//   sha256:tile_batch.vert.hlsl=01eb4eb93df2bf9e32c1cca1fd86792554ba7e23b1a1066265efa19439db3b9e
 //   sha256:tile_indicators.hlsli=79e4281c22aebc56f79950fd5f0b604f9d5ae3ec5321ad74e69bc593bc204a45
 //   sha256:tile_patch.comp.hlsl=6a2e9a83553ccfbb9a6ecf154edb6aecf7982789a060e2272b7d9384fddde29c
 

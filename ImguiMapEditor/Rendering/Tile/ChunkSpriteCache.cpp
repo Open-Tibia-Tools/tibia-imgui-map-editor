@@ -30,8 +30,53 @@ struct alignas(16) TilePatchComputeUniforms {
 };
 static_assert(sizeof(TilePatchComputeUniforms) == 16);
 
-uint32_t alignUp(uint32_t count) {
+uint32_t alignUp(uint32_t count) noexcept {
   return (count + kAllocGranularity - 1u) & ~(kAllocGranularity - 1u);
+}
+
+uint32_t chooseSlabTierCapacity(uint32_t min_instances) noexcept {
+  if (min_instances <= ChunkSpriteCache::INITIAL_SLAB_CAPACITY)
+    return ChunkSpriteCache::INITIAL_SLAB_CAPACITY;
+  if (min_instances <= ChunkSpriteCache::MID_SLAB_CAPACITY)
+    return ChunkSpriteCache::MID_SLAB_CAPACITY;
+  return ChunkSpriteCache::MAX_SLAB_CAPACITY;
+}
+
+GpuBuffer createSlabBuffer(GpuDevice &device, uint32_t capacity_instances,
+                           const char *context_label) {
+  const uint32_t slab_bytes =
+      static_cast<uint32_t>(capacity_instances * sizeof(TileInstance));
+  SDL_GPUBufferCreateInfo info{};
+  info.usage = SDL_GPU_BUFFERUSAGE_VERTEX |
+               SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+  info.size = slab_bytes;
+  GpuBuffer buffer(device.handle(),
+                   SDL_CreateGPUBuffer(device.handle(), &info));
+  if (!buffer) {
+    spdlog::error("ChunkSpriteCache: {} ({} MiB) failed: {}", context_label,
+                  slab_bytes / (1024u * 1024u), SDL_GetError());
+  }
+  return buffer;
+}
+
+bool copyGpuBuffer(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
+                   SDL_GPUBuffer *src, SDL_GPUBuffer *dst, uint32_t bytes) {
+  const SDL_GPUBufferLocation src_loc{.buffer = src, .offset = 0u};
+  const SDL_GPUBufferLocation dst_loc{.buffer = dst, .offset = 0u};
+  if (copy_pass != nullptr) {
+    SDL_CopyGPUBufferToBuffer(copy_pass, &src_loc, &dst_loc, bytes, false);
+    return true;
+  }
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device.handle());
+  if (cmd == nullptr) return false;
+  SDL_GPUCopyPass *imm_pass = SDL_BeginGPUCopyPass(cmd);
+  if (imm_pass == nullptr) {
+    SDL_CancelGPUCommandBuffer(cmd);
+    return false;
+  }
+  SDL_CopyGPUBufferToBuffer(imm_pass, &src_loc, &dst_loc, bytes, false);
+  SDL_EndGPUCopyPass(imm_pass);
+  return SDL_SubmitGPUCommandBuffer(cmd);
 }
 } // namespace
 
@@ -52,37 +97,37 @@ void ChunkSpriteCache::advanceFrame() {
     returnBlockToSlab(df.slab_index, df.offset, df.size);
   }
   bucket.clear();
+  retired_buffers_[recycle_slot].clear();
+}
+
+uint64_t ChunkSpriteCache::getTotalSlabBytes() const noexcept {
+  uint64_t total = 0u;
+  for (const auto &slab : slabs_) {
+    if (slab.buffer.isValid()) {
+      total += static_cast<uint64_t>(slab.capacity) * sizeof(TileInstance);
+    }
+  }
+  return total;
 }
 
 void ChunkSpriteCache::unlinkLRU(uint32_t idx) {
   CachedChunk &c = pool_[idx];
-  if (c.lru_prev != INVALID_SLOT) {
-    pool_[c.lru_prev].lru_next = c.lru_next;
-  } else if (lru_head_ == idx) {
-    lru_head_ = c.lru_next;
-  }
-  if (c.lru_next != INVALID_SLOT) {
-    pool_[c.lru_next].lru_prev = c.lru_prev;
-  } else if (lru_tail_ == idx) {
-    lru_tail_ = c.lru_prev;
-  }
+  if (c.lru_prev != INVALID_SLOT) pool_[c.lru_prev].lru_next = c.lru_next;
+  else if (lru_head_ == idx) lru_head_ = c.lru_next;
+  if (c.lru_next != INVALID_SLOT) pool_[c.lru_next].lru_prev = c.lru_prev;
+  else if (lru_tail_ == idx) lru_tail_ = c.lru_prev;
   c.lru_prev = INVALID_SLOT;
   c.lru_next = INVALID_SLOT;
 }
 
 void ChunkSpriteCache::touchLRU(uint32_t idx) {
-  if (lru_head_ == idx) {
-    return;
-  }
+  if (lru_head_ == idx) return;
   unlinkLRU(idx);
   CachedChunk &c = pool_[idx];
   c.lru_prev = INVALID_SLOT;
   c.lru_next = lru_head_;
-  if (lru_head_ != INVALID_SLOT) {
-    pool_[lru_head_].lru_prev = idx;
-  } else {
-    lru_tail_ = idx;
-  }
+  if (lru_head_ != INVALID_SLOT) pool_[lru_head_].lru_prev = idx;
+  else lru_tail_ = idx;
   lru_head_ = idx;
 }
 
@@ -90,9 +135,8 @@ ChunkSpriteCache::CachedChunk *
 ChunkSpriteCache::getOrCreate(int32_t chunk_x, int32_t chunk_y, int8_t floor) {
   const uint64_t key = makeKey(chunk_x, chunk_y, floor);
   if (uint32_t *existing = index_map_.find(key)) {
-    const uint32_t idx = *existing;
-    touchLRU(idx);
-    return &pool_[idx];
+    touchLRU(*existing);
+    return &pool_[*existing];
   }
 
   uint32_t idx = INVALID_SLOT;
@@ -107,36 +151,31 @@ ChunkSpriteCache::getOrCreate(int32_t chunk_x, int32_t chunk_y, int8_t floor) {
   CachedChunk &entry = pool_[idx];
   entry = CachedChunk{};
   entry.key = key;
+  entry.chunk_x = chunk_x;
+  entry.chunk_y = chunk_y;
   entry.z = floor;
   entry.pool_index = idx;
   entry.active = true;
 
   index_map_[key] = idx;
   touchLRU(idx);
-
-  if (index_map_.size() > MAX_CACHED_CHUNKS) {
-    evictLRUIfNeeded(idx);
-  }
+  if (index_map_.size() > MAX_CACHED_CHUNKS) evictLRUIfNeeded(idx);
   return &pool_[idx];
 }
 
 const ChunkSpriteCache::CachedChunk *
 ChunkSpriteCache::get(int32_t chunk_x, int32_t chunk_y, int8_t floor) const {
-  const uint64_t key = makeKey(chunk_x, chunk_y, floor);
-  if (const uint32_t *idx = index_map_.find(key)) {
-    const CachedChunk &entry = pool_[*idx];
-    return entry.valid ? &entry : nullptr;
+  if (const uint32_t *idx = index_map_.find(makeKey(chunk_x, chunk_y, floor))) {
+    return pool_[*idx].valid ? &pool_[*idx] : nullptr;
   }
   return nullptr;
 }
 
 void ChunkSpriteCache::invalidate(int32_t chunk_x, int32_t chunk_y,
                                   int8_t floor) {
-  const uint64_t key = makeKey(chunk_x, chunk_y, floor);
-  if (uint32_t *idx = index_map_.find(key)) {
-    CachedChunk &entry = pool_[*idx];
-    entry.valid = false;
-    entry.generation++;
+  if (uint32_t *idx = index_map_.find(makeKey(chunk_x, chunk_y, floor))) {
+    pool_[*idx].valid = false;
+    pool_[*idx].generation++;
   }
 }
 
@@ -145,9 +184,7 @@ void ChunkSpriteCache::invalidateAll() {
   pending_patches_.clear();
   prepared_patch_runs_.clear();
   for (auto &entry : pool_) {
-    if (entry.active) {
-      entry.valid = false;
-    }
+    if (entry.active) entry.valid = false;
   }
 }
 
@@ -161,9 +198,8 @@ void ChunkSpriteCache::clear() {
     slab.free_blocks.clear();
   }
   slabs_.clear();
-  for (auto &df : deferred_frees_) {
-    df.clear();
-  }
+  for (auto &df : deferred_frees_) df.clear();
+  for (auto &rb : retired_buffers_) rb.clear();
   pool_.clear();
   free_pool_indices_.clear();
   index_map_.clear();
@@ -173,13 +209,11 @@ void ChunkSpriteCache::clear() {
   global_generation_++;
 }
 
-void ChunkSpriteCache::evictSlot(uint32_t idx) {
+void ChunkSpriteCache::evictSlot(uint32_t idx, bool defer_free) {
   CachedChunk &entry = pool_[idx];
-  if (!entry.active) {
-    return;
-  }
+  if (!entry.active) return;
   unlinkLRU(idx);
-  releaseChunkAllocation(&entry);
+  releaseChunkAllocation(&entry, defer_free);
   index_map_.erase(entry.key);
   entry.animated_patches.clear();
   entry.creature_animated_patches.clear();
@@ -194,15 +228,14 @@ void ChunkSpriteCache::evictLRUIfNeeded(uint32_t protect_idx) {
     uint32_t victim = lru_tail_;
     if (victim == protect_idx) {
       victim = pool_[victim].lru_prev;
-      if (victim == INVALID_SLOT) {
-        break;
-      }
+      if (victim == INVALID_SLOT) break;
     }
-    evictSlot(victim);
+    evictSlot(victim, true);
   }
 }
 
-void ChunkSpriteCache::releaseChunkAllocation(CachedChunk *chunk) {
+void ChunkSpriteCache::releaseChunkAllocation(CachedChunk *chunk,
+                                              bool defer_free) {
   if (!chunk || chunk->slab_index == INVALID_SLOT) {
     return;
   }
@@ -227,9 +260,14 @@ void ChunkSpriteCache::releaseChunkAllocation(CachedChunk *chunk) {
   }
 
   if (chunk->allocated_capacity > 0 && chunk->slab_index < slabs_.size()) {
-    const size_t defer_slot = static_cast<size_t>(frame_counter_ % 3u);
-    deferred_frees_[defer_slot].push_back(DeferredFree{
-        chunk->slab_index, chunk->base_instance, chunk->allocated_capacity});
+    if (defer_free) {
+      const size_t defer_slot = static_cast<size_t>(frame_counter_ % 3u);
+      deferred_frees_[defer_slot].push_back(DeferredFree{
+          chunk->slab_index, chunk->base_instance, chunk->allocated_capacity});
+    } else {
+      returnBlockToSlab(chunk->slab_index, chunk->base_instance,
+                        chunk->allocated_capacity);
+    }
   }
 
   chunk->slab_index = INVALID_SLOT;
@@ -262,33 +300,59 @@ void ChunkSpriteCache::returnBlockToSlab(uint32_t slab_index, uint32_t offset,
   }
 }
 
-bool ChunkSpriteCache::createNewSlab() {
-  if (slabs_.size() >= MAX_SLABS || device_ == nullptr || !device_->isValid()) {
+bool ChunkSpriteCache::createNewSlab(uint32_t min_instances) {
+  if (slabs_.size() >= MAX_SLABS || device_ == nullptr || !device_->isValid())
     return false;
-  }
-
-  constexpr uint32_t kSlabBytes =
-      static_cast<uint32_t>(SLAB_CAPACITY * sizeof(TileInstance));
-
-  SDL_GPUBufferCreateInfo info{};
-  info.usage = SDL_GPU_BUFFERUSAGE_VERTEX |
-               SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-  info.size = kSlabBytes;
-
-  GpuBuffer buffer(device_->handle(),
-                   SDL_CreateGPUBuffer(device_->handle(), &info));
-  if (!buffer) {
-    spdlog::error("ChunkSpriteCache: SDL_CreateGPUBuffer ({} MiB) failed: {}",
-                  kSlabBytes / (1024u * 1024u), SDL_GetError());
-    return false;
-  }
-
+  const uint32_t capacity = chooseSlabTierCapacity(min_instances);
+  GpuBuffer buffer = createSlabBuffer(*device_, capacity, "createNewSlab");
+  if (!buffer) return false;
   GpuSlab slab;
   slab.buffer = std::move(buffer);
-  slab.capacity = SLAB_CAPACITY;
-  slab.used = 0;
-  slab.free_blocks.push_back(FreeBlock{0u, SLAB_CAPACITY});
+  slab.capacity = capacity;
+  slab.free_blocks.push_back(FreeBlock{0u, capacity});
   slabs_.push_back(std::move(slab));
+  return true;
+}
+
+bool ChunkSpriteCache::growSlab(uint32_t slab_index,
+                                uint32_t min_total_capacity,
+                                SDL_GPUCopyPass *copy_pass) {
+  if (slab_index >= slabs_.size() || device_ == nullptr || !device_->isValid())
+    return false;
+  GpuSlab &slab = slabs_[slab_index];
+  if (!slab.buffer.isValid() || slab.capacity >= MAX_SLAB_CAPACITY)
+    return false;
+
+  const uint32_t old_cap = slab.capacity;
+  const uint32_t target_min = std::max(min_total_capacity, old_cap + 1u);
+  const uint32_t new_cap =
+      (old_cap < MID_SLAB_CAPACITY && target_min <= MID_SLAB_CAPACITY)
+          ? MID_SLAB_CAPACITY
+          : MAX_SLAB_CAPACITY;
+  if (new_cap <= old_cap) return false;
+
+  GpuBuffer new_buf = createSlabBuffer(*device_, new_cap, "growSlab");
+  if (!new_buf) return false;
+  const uint32_t old_bytes =
+      static_cast<uint32_t>(old_cap * sizeof(TileInstance));
+  if (!copyGpuBuffer(*device_, copy_pass, slab.buffer.get(), new_buf.get(),
+                     old_bytes)) {
+    return false;
+  }
+
+  // Retire old buffer into 3-frame ring so in-flight GPU frames stay valid,
+  // and swap slab.buffer immediately before Phase 1b compute / Phase 2 draw.
+  retired_buffers_[static_cast<size_t>(frame_counter_ % 3u)].push_back(
+      std::move(slab.buffer));
+  slab.buffer = std::move(new_buf);
+  const uint32_t added = new_cap - old_cap;
+  slab.capacity = new_cap;
+  if (!slab.free_blocks.empty() &&
+      slab.free_blocks.back().offset + slab.free_blocks.back().size == old_cap) {
+    slab.free_blocks.back().size += added;
+  } else {
+    slab.free_blocks.push_back(FreeBlock{old_cap, added});
+  }
   return true;
 }
 
@@ -323,106 +387,98 @@ bool ChunkSpriteCache::ensurePatchBufferCapacity(uint32_t required_bytes) {
 }
 
 bool ChunkSpriteCache::allocateInArena(uint32_t required_count,
-                                       uint32_t protect_idx, uint32_t &out_slab,
-                                       uint32_t &out_offset,
+                                       uint32_t protect_idx, int32_t chunk_y,
+                                       SDL_GPUCopyPass *copy_pass,
+                                       uint32_t &out_slab, uint32_t &out_offset,
                                        uint32_t &out_capacity) {
   const uint32_t aligned = alignUp(required_count);
-  if (aligned > SLAB_CAPACITY) {
-    return false;
-  }
+  if (aligned > MAX_SLAB_CAPACITY) return false;
 
-  auto tryFind = [&]() -> bool {
-    for (uint32_t s = 0; s < slabs_.size(); ++s) {
-      auto &slab = slabs_[s];
-      for (auto it = slab.free_blocks.begin(); it != slab.free_blocks.end();
-           ++it) {
-        if (it->size >= aligned) {
-          out_slab = s;
-          out_offset = it->offset;
-          out_capacity = aligned;
-          if (it->size == aligned) {
-            slab.free_blocks.erase(it);
-          } else {
-            it->offset += aligned;
-            it->size -= aligned;
-          }
-          slab.used += aligned;
-          return true;
-        }
+  auto trySlab = [&](uint32_t s) -> bool {
+    auto &slab = slabs_[s];
+    for (auto it = slab.free_blocks.begin(); it != slab.free_blocks.end(); ++it) {
+      if (it->size < aligned) continue;
+      out_slab = s;
+      out_offset = it->offset;
+      out_capacity = aligned;
+      if (it->size == aligned) {
+        slab.free_blocks.erase(it);
+      } else {
+        it->offset += aligned;
+        it->size -= aligned;
       }
+      slab.used += aligned;
+      return true;
     }
     return false;
   };
 
-  if (tryFind()) {
-    return true;
-  }
-
-  if (createNewSlab() && tryFind()) {
-    return true;
-  }
-
-  bool gpu_synced = false;
-  auto drainDeferredSafe = [&]() {
-    if (!gpu_synced && device_ != nullptr && device_->isValid()) {
-      (void)device_->waitForIdle();
-      gpu_synced = true;
+  auto tryAllFrom = [&](uint32_t preferred) -> bool {
+    const uint32_t n = static_cast<uint32_t>(slabs_.size());
+    for (uint32_t step = 0u; step < n; ++step) {
+      if (trySlab((preferred + step) % n)) return true;
     }
-    for (auto &df_bucket : deferred_frees_) {
-      for (const auto &df : df_bucket) {
-        returnBlockToSlab(df.slab_index, df.offset, df.size);
-      }
-      df_bucket.clear();
-    }
+    return false;
   };
 
-  drainDeferredSafe();
-  if (tryFind()) {
+  if (slabs_.empty()) return createNewSlab(aligned) && trySlab(0u);
+
+  // Spatial row-band affinity keeps adjacent painter-order chunk rows in the
+  // same slab so TerrainPass MDI batches stay contiguous (1-4 draws/floor).
+  const uint32_t slab_count = static_cast<uint32_t>(slabs_.size());
+  const uint32_t pref = static_cast<uint32_t>(chunk_y >> 4) % slab_count;
+
+  if (trySlab(pref)) return true;
+  if (slabs_[pref].capacity < MAX_SLAB_CAPACITY &&
+      growSlab(pref, slabs_[pref].capacity + aligned, copy_pass) &&
+      trySlab(pref)) {
+    return true;
+  }
+  if (tryAllFrom(pref)) return true;
+  for (uint32_t step = 1u; step < slab_count; ++step) {
+    const uint32_t s = (pref + step) % slab_count;
+    if (slabs_[s].capacity < MAX_SLAB_CAPACITY &&
+        growSlab(s, slabs_[s].capacity + aligned, copy_pass) && trySlab(s)) {
+      return true;
+    }
+  }
+  if (createNewSlab(aligned) &&
+      trySlab(static_cast<uint32_t>(slabs_.size() - 1u))) {
     return true;
   }
 
+  // Safe LRU eviction: only evict chunks untouched for >= 3 frames so freed
+  // ranges return immediately with ZERO mid-frame device_->waitForIdle() stall.
   int evicted = 0;
-  while (lru_tail_ != INVALID_SLOT && evicted < 256) {
-    uint32_t victim = lru_tail_;
-    if (victim == protect_idx) {
-      victim = pool_[victim].lru_prev;
-      if (victim == INVALID_SLOT) {
-        break;
-      }
+  uint32_t cursor = lru_tail_;
+  while (cursor != INVALID_SLOT && evicted < 512) {
+    const uint32_t prev = pool_[cursor].lru_prev;
+    const CachedChunk &cand = pool_[cursor];
+    if (cursor != protect_idx && cand.slab_index != INVALID_SLOT &&
+        cand.last_drawn_frame + 2u < frame_counter_) {
+      evictSlot(cursor, /*defer_free=*/false);
+      if ((++evicted & 7) == 0 && tryAllFrom(pref)) return true;
     }
-    evictSlot(victim);
-    ++evicted;
-    if ((evicted & 15) == 0) {
-      drainDeferredSafe();
-      if (tryFind()) {
-        return true;
-      }
-    }
+    cursor = prev;
   }
-  drainDeferredSafe();
-  return tryFind();
+  return tryAllFrom(pref);
 }
 
 bool ChunkSpriteCache::uploadTiles(CachedChunk *chunk,
                                    const std::vector<TileInstance> &tiles,
                                    SDL_GPUCopyPass *copy_pass,
                                    GpuStagingRing *staging) {
-  if (!chunk) {
-    return false;
-  }
-
+  if (!chunk) return false;
   const uint32_t count = static_cast<uint32_t>(tiles.size());
   if (count == 0) {
     releaseChunkAllocation(chunk);
     return true;
   }
-  if (device_ == nullptr || !device_->isValid()) {
-    return false;
-  }
+  if (device_ == nullptr || !device_->isValid()) return false;
 
   // Avoid overwriting a slice drawn within the last 2 frames while GPU
   // command buffers may still reference it.
-  bool can_reuse =
+  const bool can_reuse =
       chunk->slab_index != INVALID_SLOT && count <= chunk->allocated_capacity &&
       chunk->allocated_capacity <= std::max<uint32_t>(count * 2u, 256u) &&
       chunk->last_drawn_frame + 2u < frame_counter_;
@@ -434,8 +490,8 @@ bool ChunkSpriteCache::uploadTiles(CachedChunk *chunk,
   } else {
     releaseChunkAllocation(chunk);
     uint32_t slab_idx = 0, base_inst = 0, alloc_cap = 0;
-    if (!allocateInArena(count, chunk->pool_index, slab_idx, base_inst,
-                         alloc_cap)) {
+    if (!allocateInArena(count, chunk->pool_index, chunk->chunk_y, copy_pass,
+                         slab_idx, base_inst, alloc_cap)) {
       spdlog::warn("ChunkSpriteCache: Arena allocation failed for {} instances",
                    count);
       return false;
@@ -450,9 +506,7 @@ bool ChunkSpriteCache::uploadTiles(CachedChunk *chunk,
   GpuSlab &slab = slabs_[chunk->slab_index];
   const uint32_t byte_offset =
       chunk->base_instance * static_cast<uint32_t>(sizeof(TileInstance));
-  const uint32_t byte_size =
-      count * static_cast<uint32_t>(sizeof(TileInstance));
-
+  const uint32_t byte_size = count * static_cast<uint32_t>(sizeof(TileInstance));
   if (copy_pass == nullptr) {
     return device_->uploadBufferImmediate(slab.buffer.get(), tiles.data(),
                                           byte_size, byte_offset);
@@ -461,12 +515,9 @@ bool ChunkSpriteCache::uploadTiles(CachedChunk *chunk,
   SDL_GPUTransferBuffer *transfer_buf = nullptr;
   uint32_t transfer_offset = 0u;
   GpuTransferBuffer owned_transfer;
-
   if (staging != nullptr && staging->isInitialized()) {
     const auto alloc = staging->allocate(byte_size, 16u);
-    if (!alloc.isValid()) {
-      return false;
-    }
+    if (!alloc.isValid()) return false;
     std::memcpy(alloc.cpu_ptr, tiles.data(), byte_size);
     staging->unmapAll();
     transfer_buf = alloc.transfer_buffer;
@@ -478,21 +529,17 @@ bool ChunkSpriteCache::uploadTiles(CachedChunk *chunk,
     owned_transfer.reset(
         device_->handle(),
         SDL_CreateGPUTransferBuffer(device_->handle(), &tb_info));
-    if (!owned_transfer) {
-      return false;
-    }
+    if (!owned_transfer) return false;
     void *mapped =
         SDL_MapGPUTransferBuffer(device_->handle(), owned_transfer.get(), false);
-    if (mapped == nullptr) {
-      return false;
-    }
+    if (mapped == nullptr) return false;
     std::memcpy(mapped, tiles.data(), byte_size);
     SDL_UnmapGPUTransferBuffer(device_->handle(), owned_transfer.get());
     transfer_buf = owned_transfer.get();
   }
 
-  SDL_GPUTransferBufferLocation src{transfer_buf, transfer_offset};
-  SDL_GPUBufferRegion dst{slab.buffer.get(), byte_offset, byte_size};
+  const SDL_GPUTransferBufferLocation src{transfer_buf, transfer_offset};
+  const SDL_GPUBufferRegion dst{slab.buffer.get(), byte_offset, byte_size};
   SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
   return true;
 }
@@ -594,14 +641,11 @@ bool ChunkSpriteCache::prepareSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
 
 void ChunkSpriteCache::dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
                                                GpuPipelineCache &pipelines) {
-  if (prepared_patch_runs_.empty()) {
-    return;
-  }
+  if (prepared_patch_runs_.empty()) return;
   if (cmd == nullptr || !patch_buffer_.isValid()) {
     prepared_patch_runs_.clear();
     return;
   }
-
   SDL_GPUComputePipeline *pso =
       pipelines.getOrCreateCompute(ComputeShaderId::TilePatch);
   if (pso == nullptr) {
@@ -617,11 +661,8 @@ void ChunkSpriteCache::dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
         !slabs_[run.slab_index].buffer.isValid()) {
       continue;
     }
-
     const SDL_GPUStorageBufferReadWriteBinding rw_binding{
-        .buffer = slabs_[run.slab_index].buffer.get(),
-        .cycle = false,
-    };
+        .buffer = slabs_[run.slab_index].buffer.get(), .cycle = false};
     SDL_GPUComputePass *comp_pass =
         SDL_BeginGPUComputePass(cmd, nullptr, 0u, &rw_binding, 1u);
     if (comp_pass == nullptr) {
@@ -630,10 +671,8 @@ void ChunkSpriteCache::dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
                     SDL_GetError());
       continue;
     }
-
     SDL_BindGPUComputePipeline(comp_pass, pso);
     SDL_BindGPUComputeStorageBuffers(comp_pass, 0u, &ro_patch_buf, 1u);
-
     const TilePatchComputeUniforms ubo{
         .patch_offset = run.first_patch,
         .patch_count = run.count,
@@ -643,12 +682,9 @@ void ChunkSpriteCache::dispatchSpriteIdPatches(SDL_GPUCommandBuffer *cmd,
         ._pad0 = 0u,
     };
     SDL_PushGPUComputeUniformData(cmd, 0u, &ubo, sizeof(ubo));
-
-    const uint32_t group_count = (run.count + 63u) / 64u;
-    SDL_DispatchGPUCompute(comp_pass, group_count, 1u, 1u);
+    SDL_DispatchGPUCompute(comp_pass, (run.count + 63u) / 64u, 1u, 1u);
     SDL_EndGPUComputePass(comp_pass);
   }
-
   prepared_patch_runs_.clear();
 }
 

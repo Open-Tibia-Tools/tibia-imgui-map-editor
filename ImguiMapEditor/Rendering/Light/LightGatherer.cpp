@@ -273,6 +273,7 @@ void LightGatherer::commitSourceJobs(std::vector<ColdSourceJob> &jobs) {
   if (source_cache_.size() + jobs.size() > MAX_SOURCE_CHUNKS) {
     source_cache_.clear();
     max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
+    source_cache_evicted_ = true;
   }
   for (auto &job : jobs) {
     if (!job.chunk && !job.chunk_above) {
@@ -285,10 +286,79 @@ void LightGatherer::commitSourceJobs(std::vector<ColdSourceJob> &jobs) {
     entry.sources.swap(job.sources);
     entry.shade_mask = job.shade_mask;
     entry.has_any_shade = job.has_any_shade;
+    entry.max_radius = job.max_radius;
     if (static_cast<int>(job.max_radius) > max_observed_radius_) {
       max_observed_radius_ = static_cast<int>(job.max_radius);
     }
   }
+}
+
+LightGatherer::SourceDiffResult
+LightGatherer::commitSourceJobAndDiff(ColdSourceJob &job) {
+  auto sourcesEqual = [](const std::vector<Domain::LightSource> &a,
+                         const std::vector<Domain::LightSource> &b) noexcept {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+      if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].color != b[i].color ||
+          a[i].intensity != b[i].intensity) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const uint64_t key = chunkKey(job.cx, job.cy, job.floor);
+  if (static_cast<int>(job.max_radius) > max_observed_radius_) {
+    max_observed_radius_ = static_cast<int>(job.max_radius);
+  }
+
+  if (CachedChunkSources *existing = source_cache_.find(key)) {
+    const bool sources_changed = !sourcesEqual(existing->sources, job.sources);
+    const bool shade_changed =
+        (existing->has_any_shade != job.has_any_shade) ||
+        (job.has_any_shade && existing->shade_mask != job.shade_mask);
+    const uint8_t affected_radius =
+        std::max(existing->max_radius, job.max_radius);
+
+    existing->content_version = job.chunk ? job.chunk->getContentVersion() : 0u;
+    existing->above_content_version = job.above_content_version;
+    existing->sources.swap(job.sources);
+    existing->shade_mask = job.shade_mask;
+    existing->has_any_shade = job.has_any_shade;
+    existing->max_radius = job.max_radius;
+    return SourceDiffResult{sources_changed, shade_changed, affected_radius};
+  }
+
+  const bool sources_changed = source_cache_evicted_ || !job.sources.empty();
+  const bool shade_changed = source_cache_evicted_ || job.has_any_shade;
+  const uint8_t affected_radius =
+      source_cache_evicted_
+          ? static_cast<uint8_t>(std::max<int>(job.max_radius,
+                                               std::min(max_observed_radius_, 255)))
+          : job.max_radius;
+
+  if (job.chunk || job.chunk_above) {
+    if (source_cache_.size() + 1u > MAX_SOURCE_CHUNKS) {
+      source_cache_.clear();
+      max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
+      source_cache_evicted_ = true;
+    }
+    CachedChunkSources &entry = source_cache_[key];
+    entry.content_version = job.chunk ? job.chunk->getContentVersion() : 0u;
+    entry.above_content_version = job.above_content_version;
+    entry.sources.swap(job.sources);
+    entry.shade_mask = job.shade_mask;
+    entry.has_any_shade = job.has_any_shade;
+    entry.max_radius = job.max_radius;
+  }
+
+  return SourceDiffResult{sources_changed, shade_changed, affected_radius};
+}
+
+void LightGatherer::eraseCachedChunk(int32_t cx, int32_t cy, int16_t floor) {
+  source_cache_.erase(chunkKey(cx, cy, floor));
 }
 
 void LightGatherer::gatherForChunkFromCache(

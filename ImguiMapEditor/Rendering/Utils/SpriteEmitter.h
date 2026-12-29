@@ -40,10 +40,16 @@ public:
   }
 
   // Emit sprite using UV coordinates (AtlasRegion)
-  // Used for immediate rendering or legacy caching
+  // Used for immediate rendering or legacy caching. Quantizes tint channels
+  // identically to TileInstance::packRgba8 (UBYTE4_NORM) so renderDynamic
+  // stays bit-identical to renderCached across fractional alphas (e.g. 0.7f).
   inline void emit(float x, float y, float w, float h, const AtlasRegion &region,
                    float r, float g, float b, float a, uint32_t flags = 0,
                    uint32_t house_id = 0) {
+    const float qr = TileInstance::quantizeUnorm8(r);
+    const float qg = TileInstance::quantizeUnorm8(g);
+    const float qb = TileInstance::quantizeUnorm8(b);
+    const float qa = TileInstance::quantizeUnorm8(a);
     if (cache_) {
       cache_->push_back({.x = x,
                          .y = y,
@@ -53,15 +59,15 @@ public:
                          .v_min = region.v_min,
                          .u_max = region.u_max,
                          .v_max = region.v_max,
-                         .r = r,
-                         .g = g,
-                         .b = b,
-                         .a = a,
+                         .r = qr,
+                         .g = qg,
+                         .b = qb,
+                         .a = qa,
                          .atlas_layer = static_cast<float>(region.atlas_index),
                          .flags = flags,
                          .house_id = house_id});
     } else {
-      batch_.draw(x, y, w, h, region, r, g, b, a, flags, house_id);
+      batch_.draw(x, y, w, h, region, qr, qg, qb, qa, flags, house_id);
     }
   }
 
@@ -75,10 +81,7 @@ public:
                               .h = h,
                               .sprite_id = sprite_id,
                               .flags = flags,
-                              .r = r,
-                              .g = g,
-                              .b = b,
-                              .a = a,
+                              .rgba8 = TileInstance::packRgba8(r, g, b, a),
                               .house_id = house_id});
     }
   }

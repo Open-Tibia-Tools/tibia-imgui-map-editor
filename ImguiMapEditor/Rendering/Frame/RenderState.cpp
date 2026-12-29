@@ -1,5 +1,6 @@
 #include "Rendering/Frame/RenderState.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Spatial/ChunkTileMask.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include <algorithm>
@@ -105,6 +106,21 @@ void RenderState::invalidateTiles(std::span<const Domain::Position> positions) {
         invalidateChunk(it->x, it->y, it->z);
         if (light_manager) {
             light_manager->invalidateChunk(it->x, it->y, it->z);
+        }
+    }
+}
+
+void RenderState::invalidateChunks(
+    std::span<const Domain::ChunkCoord> chunks) {
+    if (chunks.empty()) {
+        return;
+    }
+
+    for (const auto& coord : chunks) {
+        const auto floor = static_cast<int8_t>(coord.z);
+        invalidateChunk(coord.x, coord.y, floor);
+        if (light_manager) {
+            light_manager->invalidateChunk(coord.x, coord.y, floor);
         }
     }
 }

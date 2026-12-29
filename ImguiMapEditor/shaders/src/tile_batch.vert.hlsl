@@ -17,7 +17,7 @@ struct VSInput {
     float2 aPos : TEXCOORD0;
     float2 aTexCoord : TEXCOORD1;
 
-    // Per-instance attributes (TileInstance format, 48B)
+    // Per-instance attributes (TileInstance format, 32B; aTint unpacked from UBYTE4_NORM)
     float4 aRect : TEXCOORD2;
     uint aSpriteId : TEXCOORD3;
     float4 aTint : TEXCOORD4;

@@ -80,6 +80,9 @@ void LightManager::shutdown() noexcept {
   force_update_ = true;
   has_last_sig_ = false;
   last_config_ = {};
+  dirty_source_chunks_.clear();
+  expanded_dirty_sources_scratch_.clear();
+  dirty_source_jobs_scratch_.clear();
   resetDirtyBox();
 }
 
@@ -95,11 +98,8 @@ void LightManager::resetDirtyBox() {
   dirty_max_cy_ = -1;
 }
 
-void LightManager::markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad) {
-  const int32_t min_cx = cx - pad;
-  const int32_t max_cx = cx + pad;
-  const int32_t min_cy = cy - pad;
-  const int32_t max_cy = cy + pad;
+void LightManager::markDirtyChunkRect(int32_t min_cx, int32_t min_cy,
+                                      int32_t max_cx, int32_t max_cy) {
   if (!has_dirty_chunks_) {
     dirty_min_cx_ = min_cx;
     dirty_max_cx_ = max_cx;
@@ -114,27 +114,26 @@ void LightManager::markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad) {
   }
 }
 
+void LightManager::markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad) {
+  markDirtyChunkRect(cx - pad, cy - pad, cx + pad, cy + pad);
+}
+
 void LightManager::invalidateChunk(int32_t cx, int32_t cy, int16_t floor) {
-  if (cache_) {
-    int16_t z_min = 0;
-    int16_t z_max = 15;
-    if (floor >= 0) {
-      if (floor <= GROUND_LAYER) {
-        z_min = 0;
-        z_max = GROUND_LAYER;
-      } else {
-        z_min = static_cast<int16_t>(std::max(8, floor - 2));
-        z_max = static_cast<int16_t>(std::min(15, floor + 2));
-      }
+  if (cache_ && gatherer_) {
+    // Avoid unbounded queue growth while lighting is disabled or across massive
+    // bulk edits (e.g. full-map replace); fall back cleanly to full rebuild.
+    if ((has_last_sig_ && !last_config_.enabled) ||
+        dirty_source_chunks_.size() >= 4096u) {
+      dirty_source_chunks_.clear();
+      gatherer_->clearSourceCache();
+      cache_->clear();
+      force_update_ = true;
+      return;
     }
-    const int32_t pad = std::max(1, last_chunk_pad_);
-    for (int16_t z = z_min; z <= z_max; ++z) {
-      cache_->invalidateRegion(cx - pad, cy - pad, cx + pad, cy + pad, z);
-    }
-    if (!has_last_sig_ ||
-        (last_sig_.current_floor >= z_min && last_sig_.current_floor <= z_max)) {
-      markDirtyChunkBox(cx, cy, pad);
-    }
+    // Lazy source-delta gating: record only the mutated source chunk and defer
+    // LightCache eviction / LightTexture sub-rect upload until planLightUpdate()
+    // verifies whether light sources or active shade masks actually changed.
+    dirty_source_chunks_.push_back(DirtySourceKey{cx, cy, floor});
   } else {
     force_update_ = true;
   }
@@ -150,9 +149,13 @@ void LightManager::invalidateAll() {
   tex_clamped_y_ = false;
   force_update_ = true;
   has_last_sig_ = false;
+  dirty_source_chunks_.clear();
   resetDirtyBox();
   if (cache_) {
     cache_->clear();
+  }
+  if (gatherer_) {
+    gatherer_->clearSourceCache();
   }
 }
 
@@ -232,13 +235,22 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
   const bool fits_in_tex =
       tex_valid_ && texture_->isValid() && fits_x && fits_y;
 
-  // Path 1: Fast hit (steady, pan within overscan, or zoom-in)
+  // Evaluate queued dirty source chunks before deciding Path 1 vs Path 2.
+  // If no light sources or active shade masks changed (e.g. non-luminous grass
+  // brush strokes), has_dirty_chunks_ stays false and Path 1 skips all
+  // LightCache recomputation and LightTexture sub-rect uploads.
+  if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
+      !dirty_source_chunks_.empty()) {
+    resolveDirtySourceChunks(map, current_floor, start_floor, end_floor);
+  }
+
+  // Path 1: Fast hit (steady, pan within overscan, zoom-in, or light-neutral edit)
   if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
       !has_dirty_chunks_) {
     return {};
   }
 
-  // Path 2: Dirty sub-rect update (brush edits / undo / redo)
+  // Path 2: Dirty sub-rect update (brush edits / undo / redo with real light delta)
   if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
       has_dirty_chunks_) {
     const int32_t sub_cmin_x = std::max(dirty_min_cx_, tex_chunk_start_x_);
@@ -274,8 +286,6 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
           if (!g) {
             continue;
           }
-          copyChunkToBuffer(*g, cx, cy, tex_chunk_start_x_, tex_chunk_start_y_,
-                            tex_w_, viewport_buffer_);
           copyChunkToBuffer(*g, cx, cy, sub_cmin_x, sub_cmin_y, sub_w,
                             subrect_scratch_);
         }
@@ -293,6 +303,7 @@ LightManager::PlannedUpload LightManager::planLightUpdate(
   }
 
   // Path 3: Chunk-aligned overscan window rebuild
+  flushDirtySourcesBeforeFullRebuild(current_floor, start_floor, end_floor);
   cache_->ensureConfig(sig);
 
   const int base_chunks_x = req_cmax_x - req_cmin_x + 1;

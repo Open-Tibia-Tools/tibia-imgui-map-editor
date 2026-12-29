@@ -121,6 +121,7 @@ set(DOMAIN_SOURCES
     Domain/Zones/TfsZoneStore.cpp
     Domain/CopyBuffer.cpp
     Domain/ItemDefinitionStore.cpp
+    Domain/Spatial/ChunkTileMask.cpp
     Domain/Selection/SelectionBucket.cpp
     Domain/History/TileSnapshot.cpp
     Domain/History/TileSnapshotCodec.cpp
@@ -970,6 +971,7 @@ add_tme_test(BucketRegionCollectorTests Tests/BucketRegionCollectorTests.cpp LAB
 add_tme_test(BucketRegionPreviewTests Tests/BucketRegionPreviewTests.cpp LABELS brush selection)
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
+add_tme_test(ChunkTileMaskTests Tests/ChunkTileMaskTests.cpp LABELS core)
 add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
 add_tme_test(ServerParityMatrixTests Tests/ServerParityMatrixTests.cpp LABELS core io services ui)
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)

@@ -24,21 +24,28 @@ class GpuStagingRing;
 /**
  * GPU Mega-Buffer Arena + O(1) LRU Chunk Cache.
  *
- * - Allocates fixed-size GPU slabs (24 MiB = 524,288 TileInstances each) with
- *   a coalescing free-list allocator and 3-frame deferred block recycling.
+ * - Allocates geometrically growable GPU slabs (16 -> 64 -> 128 MiB at 32B
+ *   TileInstance; up to 4 slabs = 512 MiB) via GPU-side copy-on-grow with
+ *   spatial row-band slab affinity, coalescing free lists, and 3-frame
+ *   deferred block/buffer recycling (zero mid-frame waitForIdle stalls).
  * - Stores ZERO CPU TileInstance copies after upload (uses one shared scratch
  *   buffer during generation).
- * - Batches animated sprite_id patches into a single copy-pass flush.
+ * - Batches animated sprite_id patches into a single copy-pass + compute flush.
  */
 class ChunkSpriteCache {
 public:
-  static constexpr uint32_t SLAB_CAPACITY = 524288u; // 512k instances = 24 MiB/slab
-  static constexpr uint32_t MAX_SLABS = 12u;         // ~288 MiB VRAM budget
+  static constexpr uint32_t INITIAL_SLAB_CAPACITY = 524288u;   // 16 MiB @ 32B
+  static constexpr uint32_t MID_SLAB_CAPACITY = 2097152u;      // 64 MiB @ 32B
+  static constexpr uint32_t MAX_SLAB_CAPACITY = 4194304u;      // 128 MiB @ 32B
+  static constexpr uint32_t SLAB_CAPACITY = MAX_SLAB_CAPACITY; // Max/slab alias
+  static constexpr uint32_t MAX_SLABS = 4u;                    // <= 512 MiB VRAM
   static constexpr size_t MAX_CACHED_CHUNKS = 8192u;
   static constexpr uint32_t INVALID_SLOT = UINT32_MAX;
 
   struct CachedChunk {
     uint64_t key = 0;
+    int32_t chunk_x = 0;
+    int32_t chunk_y = 0;
     uint32_t slab_index = INVALID_SLOT;
     uint32_t base_instance = 0;
     uint32_t instance_count = 0;
@@ -160,6 +167,7 @@ public:
     return total_cached_instances_;
   }
   [[nodiscard]] size_t getSlabCount() const noexcept { return slabs_.size(); }
+  [[nodiscard]] uint64_t getTotalSlabBytes() const noexcept;
 
 private:
   struct FreeBlock {
@@ -203,19 +211,23 @@ private:
   void touchLRU(uint32_t idx);
   void unlinkLRU(uint32_t idx);
   void evictLRUIfNeeded(uint32_t protect_idx);
-  void evictSlot(uint32_t idx);
+  void evictSlot(uint32_t idx, bool defer_free = true);
 
-  void releaseChunkAllocation(CachedChunk *chunk);
+  void releaseChunkAllocation(CachedChunk *chunk, bool defer_free = true);
   bool allocateInArena(uint32_t required_count, uint32_t protect_idx,
+                       int32_t chunk_y, SDL_GPUCopyPass *copy_pass,
                        uint32_t &out_slab, uint32_t &out_offset,
                        uint32_t &out_capacity);
-  bool createNewSlab();
+  bool createNewSlab(uint32_t min_instances);
+  bool growSlab(uint32_t slab_index, uint32_t min_total_capacity,
+                SDL_GPUCopyPass *copy_pass);
   bool ensurePatchBufferCapacity(uint32_t required_bytes);
   void returnBlockToSlab(uint32_t slab_index, uint32_t offset, uint32_t size);
 
   GpuDevice *device_ = nullptr;
   std::vector<GpuSlab> slabs_;
   std::array<std::vector<DeferredFree>, 3> deferred_frees_;
+  std::array<std::vector<GpuBuffer>, 3> retired_buffers_;
   std::vector<PendingSpriteIdPatch> pending_patches_;
   std::vector<PreparedPatchRun> prepared_patch_runs_;
   GpuBuffer patch_buffer_;

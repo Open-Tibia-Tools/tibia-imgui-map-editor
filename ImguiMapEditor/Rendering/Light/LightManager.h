@@ -92,6 +92,12 @@ private:
     Full,
   };
 
+  struct DirtySourceKey {
+    int32_t cx = 0;
+    int32_t cy = 0;
+    int16_t floor = -1;
+  };
+
   struct PlannedUpload {
     UploadKind kind = UploadKind::None;
     int x = 0;
@@ -120,11 +126,20 @@ private:
       int current_floor, int start_floor, int end_floor,
       const Domain::LightConfig &config);
 
+  void resolveDirtySourceChunks(const Domain::ChunkedMap &map,
+                                int current_floor, int start_floor,
+                                int end_floor);
+
+  void flushDirtySourcesBeforeFullRebuild(int current_floor, int start_floor,
+                                          int end_floor);
+
   void copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx, int32_t cy,
                          int32_t base_cx, int32_t base_cy, int dst_width_tiles,
                          std::vector<uint8_t> &dst) const;
 
   void markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad);
+  void markDirtyChunkRect(int32_t min_cx, int32_t min_cy, int32_t max_cx,
+                          int32_t max_cy);
   void resetDirtyBox();
 
   Services::ClientDataService *client_data_ = nullptr;
@@ -142,6 +157,9 @@ private:
   std::vector<std::pair<int32_t, int32_t>> cold_coords_scratch_;
   std::vector<LightGatherer::ColdSourceJob> source_jobs_scratch_;
   std::vector<ColdGridJob> grid_jobs_scratch_;
+  std::vector<DirtySourceKey> dirty_source_chunks_;
+  std::vector<DirtySourceKey> expanded_dirty_sources_scratch_;
+  std::vector<LightGatherer::ColdSourceJob> dirty_source_jobs_scratch_;
 
   int32_t tex_chunk_start_x_ = 0;
   int32_t tex_chunk_end_x_ = -1;
