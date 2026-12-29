@@ -1,6 +1,9 @@
-#include "MapLoadingService.h"
+#include "NewMapFactory.h"
+#include "Application/MapClientDataSynchronizer.h"
+#include "Domain/ClientVersion.h"
 #include "Domain/FormatRules.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/ClientVersionRegistry.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -8,11 +11,28 @@ namespace AppLogic {
 
 namespace {
 
-void applyNewMapFormatAndVersion(
-    Domain::ChunkedMap &map, const NewMapConfig &config,
+[[nodiscard]] Domain::Position defaultCameraCenter(
+    const NewMapConfig &config) noexcept {
+  return Domain::Position(static_cast<int32_t>(config.map_width / 2),
+                          static_cast<int32_t>(config.map_height / 2), 7);
+}
+
+} // namespace
+
+NewMapFactory::NewMapFactory(Services::ClientVersionRegistry &version_registry,
+                             const IO::ZoneCodecRegistry *zone_codecs)
+    : version_registry_(version_registry), zone_codecs_(zone_codecs) {}
+
+void NewMapFactory::setZoneCodecRegistry(
+    const IO::ZoneCodecRegistry *zone_codecs) noexcept {
+  zone_codecs_ = zone_codecs;
+}
+
+void NewMapFactory::applyFormatAndVersion(
+    Domain::ChunkedMap &map,
+    const NewMapConfig &config,
     const Domain::ClientVersion *client_version,
-    const Services::ClientDataService *client_data,
-    const IO::ZoneCodecRegistry &zone_codecs) {
+    const Services::ClientDataService *client_data) const {
   Domain::MapFormatProfile profile;
   const bool explicit_profile = config.format_profile.has_value();
   if (explicit_profile) {
@@ -54,8 +74,8 @@ void applyNewMapFormatAndVersion(
 
   map.setVersion(map_version);
   map.setFormatProfile(profile);
-  if (profile.hasZones()) {
-    map.setZoneStore(zone_codecs.createEmptyStore(profile.zone_system_id));
+  if (profile.hasZones() && zone_codecs_) {
+    map.setZoneStore(zone_codecs_->createEmptyStore(profile.zone_system_id));
   } else {
     map.setZoneStore(nullptr);
   }
@@ -71,67 +91,57 @@ void applyNewMapFormatAndVersion(
       profile.zone_system_id.empty() ? "none" : profile.zone_system_id);
 }
 
-} // namespace
+std::unique_ptr<Domain::ChunkedMap> NewMapFactory::buildConfiguredMap(
+    const NewMapConfig &config,
+    uint32_t client_ver,
+    const Domain::ClientVersion *client_version,
+    const Services::ClientDataService *client_data) const {
+  auto map = std::make_unique<Domain::ChunkedMap>();
+  map->createNew(config.map_width, config.map_height, client_ver,
+                 config.otbm_version, config.items_major, config.items_minor,
+                 config.description);
+  map->setName(config.map_name);
+  applyFormatAndVersion(*map, config, client_version, client_data);
+  return map;
+}
 
-MapLoadingResult MapLoadingService::createNewMap(const NewMapConfig &config,
-                                                 uint32_t current_client_index) {
+MapLoadingResult NewMapFactory::createForClientIndex(
+    const NewMapConfig &config,
+    uint32_t client_index,
+    std::unique_ptr<Services::ClientDataService> client_data,
+    std::unique_ptr<Services::SpriteManager> sprite_manager) const {
   MapLoadingResult result;
 
-  spdlog::info("Creating new map: {} ({}x{})", config.map_name,
-               config.map_width, config.map_height);
-
-  // Load client data first
-  if (!loadClientData(current_client_index, {})) {
-    result.error = "Failed to load client data";
-    return result;
-  }
-
-  auto *version_info = version_registry_.getVersion(current_client_index);
+  const auto *version_info = version_registry_.getVersion(client_index);
   const uint32_t client_ver =
       version_info ? version_info->getVersion()
-                   : (client_data_service_
-                          ? client_data_service_->getClientVersion()
-                          : 0u);
+                   : (client_data ? client_data->getClientVersion() : 0u);
 
-  current_map_ = std::make_unique<Domain::ChunkedMap>();
-  current_map_->createNew(config.map_width, config.map_height, client_ver,
-                          config.otbm_version, config.items_major,
-                          config.items_minor, config.description);
-  current_map_->setName(config.map_name);
-  applyNewMapFormatAndVersion(*current_map_, config, version_info,
-                              client_data_service_.get(), zoneCodecs());
-
-  // Cache sprites for performance
-  if (client_data_service_ && sprite_manager_) {
-    size_t cached = sprite_manager_->optimizeItemSprites(
-        client_data_service_->getItemTypes(), true);
-    spdlog::info("Sprite caching: {} item types now use direct lookup", cached);
-  }
+  auto map =
+      buildConfiguredMap(config, client_ver, version_info, client_data.get());
+  MapClientDataSynchronizer::optimizeItemSprites(client_data.get(),
+                                                 sprite_manager.get(), true);
 
   // Transfer ownership of resources to result
   // NOTE: Renderer is NOT transferred - caller uses
   // RenderingManager::createRenderer()
-  result.map = std::move(current_map_);
-  result.client_data = std::move(client_data_service_);
-  result.sprite_manager = std::move(sprite_manager_);
-
+  result.map = std::move(map);
+  result.client_data = std::move(client_data);
+  result.sprite_manager = std::move(sprite_manager);
   result.success = true;
-  result.camera_center =
-      Domain::Position(static_cast<int32_t>(config.map_width / 2),
-                       static_cast<int32_t>(config.map_height / 2), 7);
+  result.camera_center = defaultCameraCenter(config);
   return result;
 }
 
-MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
+MapLoadingResult NewMapFactory::createWithExistingClientData(
     const NewMapConfig &config,
     Services::ClientDataService *existing_client_data,
-    Services::SpriteManager *existing_sprite_manager) {
+    Services::SpriteManager *existing_sprite_manager) const {
   MapLoadingResult result;
 
   spdlog::info("Creating new map with existing client data: {} ({}x{})",
                config.map_name, config.map_width, config.map_height);
 
-  current_map_ = std::make_unique<Domain::ChunkedMap>();
   const uint32_t client_ver =
       existing_client_data ? existing_client_data->getClientVersion() : 0u;
   const Domain::ClientVersion *version_info =
@@ -139,24 +149,14 @@ MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
           ? version_registry_.getVersion(config.client_index)
           : version_registry_.findBestByVersion(client_ver);
 
-  current_map_->createNew(config.map_width, config.map_height, client_ver,
-                          config.otbm_version, config.items_major,
-                          config.items_minor, config.description);
-  current_map_->setName(config.map_name);
-  applyNewMapFormatAndVersion(*current_map_, config, version_info,
-                              existing_client_data, zoneCodecs());
+  auto map = buildConfiguredMap(config, client_ver, version_info,
+                                existing_client_data);
+  MapClientDataSynchronizer::optimizeItemSprites(
+      existing_client_data, existing_sprite_manager, false);
 
-  // Cache sprites for performance using existing sprite manager
-  if (existing_client_data && existing_sprite_manager) {
-    existing_sprite_manager->optimizeItemSprites(
-        existing_client_data->getItemTypes(), true);
-  }
-
-  result.map = std::move(current_map_);
+  result.map = std::move(map);
   result.success = true;
-  result.camera_center =
-      Domain::Position(static_cast<int32_t>(config.map_width / 2),
-                       static_cast<int32_t>(config.map_height / 2), 7);
+  result.camera_center = defaultCameraCenter(config);
   return result;
 }
 

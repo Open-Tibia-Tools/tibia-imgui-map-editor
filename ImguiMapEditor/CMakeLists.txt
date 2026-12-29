@@ -596,10 +596,10 @@ set(APPLICATION_SOURCES
     Application/DialogCallbackWiring.cpp
     Application/EditorSession.cpp
     Application/MapCallbackWiring.cpp
+    Application/MapClientDataSynchronizer.cpp
     Application/MapLoadingService.cpp
-    Application/MapLoadingNewMap.cpp
-    Application/MapLoadingSidecars.cpp
-    Application/MapLoadingClientData.cpp
+    Application/MapSidecarLoader.cpp
+    Application/NewMapFactory.cpp
     Application/ZoneSystemSetup.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp

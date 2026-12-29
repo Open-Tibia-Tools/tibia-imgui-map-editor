@@ -1,22 +1,21 @@
-#include "MapLoadingService.h"
+#include "MapSidecarLoader.h"
+#include "Application/MapClientDataSynchronizer.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Outfit.h"
 #include "Domain/Tile.h"
 #include "IO/HouseXmlReader.h"
-#include "IO/MapFormatDetector.h"
 #include "IO/SidecarPathUtils.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/ClientDataService.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <format>
 #include <initializer_list>
 #include <spdlog/spdlog.h>
-#include <string>
 #include <system_error>
-#include <unordered_set>
-#include <vector>
 
 namespace MapEditor {
 namespace AppLogic {
@@ -25,7 +24,7 @@ namespace {
 
 bool fileExists(const std::filesystem::path &p) {
   std::error_code ec;
-  return !p.empty() && std::filesystem::is_regular_file(p, ec);
+  return !p.empty() && std::filesystem::is_regular_file(p, ec) && !ec;
 }
 
 struct ResolvedSidecar {
@@ -138,8 +137,9 @@ int loadSplitSpawnSidecars(const std::filesystem::path &dir,
     const auto res =
         IO::SpawnXmlReader::read(npc_res.path, map, IO::SpawnKindFilter::NpcsOnly);
     if (!res.success) {
-      const std::string msg = std::format("Failed to load NPC XML '{}': {}",
-                                          Utils::fromUtf8Path(npc_res.path), res.error);
+      const std::string msg =
+          std::format("Failed to load NPC XML '{}': {}",
+                      Utils::fromUtf8Path(npc_res.path), res.error);
       spdlog::warn("{}", msg);
       warnings.push_back(msg);
     } else {
@@ -185,16 +185,27 @@ int loadSplitSpawnSidecars(const std::filesystem::path &dir,
 
 } // namespace
 
-int MapLoadingService::loadSpawnSidecars(const std::filesystem::path &dir,
-                                         const std::string &stem,
-                                         Domain::ChunkedMap &map,
-                                         Domain::SpawnStorageMode spawn_mode,
-                                         std::vector<std::string> &warnings) {
+MapSidecarLoader::MapSidecarLoader(
+    const MapClientDataSynchronizer &client_data_sync,
+    const IO::ZoneCodecRegistry *zone_codecs)
+    : client_data_sync_(client_data_sync), zone_codecs_(zone_codecs) {}
+
+void MapSidecarLoader::setZoneCodecRegistry(
+    const IO::ZoneCodecRegistry *zone_codecs) noexcept {
+  zone_codecs_ = zone_codecs;
+}
+
+int MapSidecarLoader::loadSpawnSidecars(const std::filesystem::path &dir,
+                                        const std::string &stem,
+                                        Domain::ChunkedMap &map,
+                                        Domain::SpawnStorageMode spawn_mode,
+                                        std::vector<std::string> &warnings) const {
   if (spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc) {
     return loadSplitSpawnSidecars(dir, stem, map, warnings);
   }
 
-  // Unified spawn storage: load combined spawn XML only and ignore stale npc_file.
+  // Unified spawn storage: load combined spawn XML only and ignore stale
+  // npc_file.
   const auto spawn_res = resolveSidecar(
       dir, map.getSpawnFile(), {stem + "-spawn.xml", stem + "-spawns.xml"},
       warnings, "spawn");
@@ -217,10 +228,10 @@ int MapLoadingService::loadSpawnSidecars(const std::filesystem::path &dir,
   return res.creatures_loaded;
 }
 
-void MapLoadingService::loadHouseSidecar(const std::filesystem::path &dir,
-                                         const std::string &stem,
-                                         Domain::ChunkedMap &map,
-                                         std::vector<std::string> &warnings) {
+void MapSidecarLoader::loadHouseSidecar(const std::filesystem::path &dir,
+                                        const std::string &stem,
+                                        Domain::ChunkedMap &map,
+                                        std::vector<std::string> &warnings) const {
   const auto house_res =
       resolveSidecar(dir, map.getHouseFile(),
                      {stem + "-house.xml", stem + "-houses.xml"},
@@ -233,26 +244,29 @@ void MapLoadingService::loadHouseSidecar(const std::filesystem::path &dir,
   }
   const auto res = IO::HouseXmlReader::read(house_res.path, map);
   if (!res.success) {
-    const std::string msg = std::format("Failed to load house XML '{}': {}",
-                                        Utils::fromUtf8Path(house_res.path), res.error);
+    const std::string msg =
+        std::format("Failed to load house XML '{}': {}",
+                    Utils::fromUtf8Path(house_res.path), res.error);
     spdlog::warn("{}", msg);
     warnings.push_back(msg);
   }
 }
 
-void MapLoadingService::loadZoneSidecars(
+void MapSidecarLoader::loadZoneSidecars(
     const std::filesystem::path &dir,
     const std::string &stem,
     Domain::ChunkedMap &map,
     const Domain::ZoneSystemId &zone_system_id,
-    std::vector<std::string> &warnings) {
-  const IO::ZoneCodecRegistry &codecs = zoneCodecs();
+    std::vector<std::string> &warnings) const {
   if (!zone_system_id.empty()) {
+    if (!zone_codecs_) {
+      return;
+    }
     if (!map.getZoneStore() ||
         map.getZoneStore()->systemId() != zone_system_id) {
-      map.setZoneStore(codecs.createEmptyStore(zone_system_id));
+      map.setZoneStore(zone_codecs_->createEmptyStore(zone_system_id));
     }
-    if (const auto *codec = codecs.find(zone_system_id);
+    if (const auto *codec = zone_codecs_->find(zone_system_id);
         codec && map.getZoneStore()) {
       codec->readSidecar(dir, stem, map, *map.getZoneStore(), warnings);
     }
@@ -261,120 +275,9 @@ void MapLoadingService::loadZoneSidecars(
   }
 }
 
-void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
+void MapSidecarLoader::loadWaypoints(const std::filesystem::path &otbm_path,
                                      Domain::ChunkedMap &map,
-                                     Services::ClientDataService *client_data,
-                                     std::vector<std::string> &warnings) {
-  const std::filesystem::path dir = otbm_path.parent_path();
-  const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
-  const Domain::MapFormatProfile profile = map.getFormatProfile();
-
-  const int loaded_creatures =
-      loadSpawnSidecars(dir, stem, map, profile.spawn_mode, warnings);
-  if (client_data && loaded_creatures > 0) {
-    if (stampSidecarCreatureOutfits(map, *client_data)) {
-      syncCreatureBrushesAndTilesets(*client_data);
-    }
-  }
-
-  loadHouseSidecar(dir, stem, map, warnings);
-  loadZoneSidecars(dir, stem, map, profile.zone_system_id, warnings);
-  loadWaypoints(otbm_path, map, warnings);
-}
-
-bool MapLoadingService::tryLoadCreatures(
-    Services::ClientDataService &client_data,
-    const std::filesystem::path &map_dir,
-    const std::filesystem::path &client_path,
-    const std::filesystem::path &version_data_path) {
-  std::unordered_set<std::string> loaded_paths;
-  bool loaded_any = false;
-
-  auto tryFile = [&](const std::filesystem::path &candidate,
-                     const char *source_label, bool standard) {
-    if (!fileExists(candidate)) {
-      return;
-    }
-    const std::string key = Utils::toLowerAscii(
-        Utils::toGenericUtf8Path(Utils::safeAbsolutePath(candidate)));
-    if (!loaded_paths.insert(key).second) {
-      return;
-    }
-    if (client_data.loadCreatureData(candidate, nullptr, standard)) {
-      spdlog::info("Loaded {} from {}",
-                   Utils::fromUtf8Path(candidate.filename()), source_label);
-      loaded_any = true;
-    }
-  };
-
-  auto scanDir = [&](const std::filesystem::path &base_dir,
-                     const char *source_label, bool standard) {
-    if (base_dir.empty()) {
-      return;
-    }
-    // Load all present creature/monster/NPC definition XMLs without short-circuiting
-    // so monster-only creatures.xml never blocks creatures/npcs.xml or root npcs.xml.
-    tryFile(base_dir / "creatures.xml", source_label, standard);
-    tryFile(base_dir / "creatures" / "creatures.xml", source_label, standard);
-    tryFile(base_dir / "monsters.xml", source_label, standard);
-    tryFile(base_dir / "npcs.xml", source_label, standard);
-    tryFile(base_dir / "creatures" / "monsters.xml", source_label, standard);
-    tryFile(base_dir / "creatures" / "npcs.xml", source_label, standard);
-  };
-
-  // Precedence: bundled version data < client directory < map directory
-  scanDir(version_data_path, "version data folder", true);
-  scanDir(client_path, "client directory", false);
-  scanDir(map_dir, "map directory", false);
-  return loaded_any;
-}
-
-bool MapLoadingService::tryLoadItems(
-    const std::filesystem::path &map_dir,
-    const std::filesystem::path &client_path,
-    const std::filesystem::path &version_data_path,
-    const std::filesystem::path &custom_items_xml_path) {
-  const auto load = [this](const std::filesystem::path &path) {
-    return client_data_service_->loadItemData(path);
-  };
-
-  if (!custom_items_xml_path.empty()) {
-    if (fileExists(custom_items_xml_path) && load(custom_items_xml_path)) {
-      spdlog::info("Loaded custom items.xml from: {}",
-                   Utils::fromUtf8Path(custom_items_xml_path));
-      return true;
-    }
-    spdlog::error(
-        "Configured custom items.xml '{}' could not be loaded "
-        "(refusing to fall back to bundled defaults).",
-        Utils::fromUtf8Path(custom_items_xml_path));
-    return false;
-  }
-  if (tryLoadResource("items.xml", map_dir, client_path, load)) {
-    return true;
-  }
-  if (tryLoadResource(std::filesystem::path("items") / "items.xml", map_dir,
-                      client_path, load)) {
-    return true;
-  }
-  if (!version_data_path.empty()) {
-    const auto version_items_file = version_data_path / "items" / "items.xml";
-    if (fileExists(version_items_file) && load(version_items_file)) {
-      spdlog::info("Loaded items.xml from version data folder");
-      return true;
-    }
-    const auto version_root_file = version_data_path / "items.xml";
-    if (fileExists(version_root_file) && load(version_root_file)) {
-      spdlog::info("Loaded items.xml from version data root");
-      return true;
-    }
-  }
-  return false;
-}
-
-void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
-                                      Domain::ChunkedMap &map,
-                                      std::vector<std::string> &warnings) {
+                                     std::vector<std::string> &warnings) const {
   const std::filesystem::path dir = otbm_path.parent_path();
   const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
   // Redux default singular -waypoint.xml first, plural -waypoints.xml fallback.
@@ -396,6 +299,27 @@ void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
       warnings.push_back(msg);
     }
   }
+}
+
+void MapSidecarLoader::loadAll(const std::filesystem::path &otbm_path,
+                               Domain::ChunkedMap &map,
+                               Services::ClientDataService *client_data,
+                               std::vector<std::string> &warnings) const {
+  const std::filesystem::path dir = otbm_path.parent_path();
+  const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
+  const Domain::MapFormatProfile profile = map.getFormatProfile();
+
+  const int loaded_creatures =
+      loadSpawnSidecars(dir, stem, map, profile.spawn_mode, warnings);
+  if (client_data && loaded_creatures > 0) {
+    if (stampSidecarCreatureOutfits(map, *client_data)) {
+      client_data_sync_.syncCreatureBrushesAndTilesets(*client_data);
+    }
+  }
+
+  loadHouseSidecar(dir, stem, map, warnings);
+  loadZoneSidecars(dir, stem, map, profile.zone_system_id, warnings);
+  loadWaypoints(otbm_path, map, warnings);
 }
 
 } // namespace AppLogic
