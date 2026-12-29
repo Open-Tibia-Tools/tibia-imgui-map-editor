@@ -5,6 +5,12 @@
 #include <cstdint>
 
 struct SDL_Cursor;
+struct SDL_GPUCommandBuffer;
+struct SDL_GPURenderPass;
+
+namespace MapEditor::Rendering {
+class GpuDevice;
+}
 
 namespace MapEditor::Platform {
 
@@ -20,12 +26,14 @@ public:
     ImGuiBackend& operator=(const ImGuiBackend&) = delete;
 
     /**
-     * Initialize ImGui with SDL3 and OpenGL3 backends.
+     * Initialize ImGui with SDL3 and SDL_GPU3 backends.
      * @param window The platform window to attach to
+     * @param gpu_device Initialized SDL_GPU device
      * @param ini_path Optional path to imgui.ini file (must be stable pointer)
      * @return true if successful
      */
-    bool initialize(IWindow& window, const char* ini_path = nullptr);
+    bool initialize(IWindow& window, Rendering::GpuDevice& gpu_device,
+                    const char* ini_path = nullptr);
 
     /**
      * Shutdown ImGui backends.
@@ -38,9 +46,20 @@ public:
     void newFrame();
 
     /**
-     * Render ImGui draw data (and secondary platform viewports when enabled).
+     * Upload ImGui vertex/index buffers and pending font/texture updates
+     * before beginning the swapchain render pass.
      */
-    void renderDrawData();
+    void prepareDrawData(SDL_GPUCommandBuffer* cmd);
+
+    /**
+     * Record ImGui draw commands into an active swapchain render pass.
+     */
+    void renderDrawData(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* render_pass);
+
+    /**
+     * Update and render secondary platform viewports when enabled.
+     */
+    void renderPlatformWindows();
 
     /**
      * Set active editor theme and bump theme epoch so style metrics/colors

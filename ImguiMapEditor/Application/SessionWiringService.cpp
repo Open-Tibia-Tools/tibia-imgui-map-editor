@@ -62,6 +62,10 @@ AppLogic::EditorSession *SessionWiringService::wireResources(
     spdlog::info("[SessionWiringService] Step 3: Transferring sprite_manager "
                  "to ClientVersionManager");
     ctx_.version_manager->setSpriteManager(std::move(sprite_manager));
+    if (auto *sm = ctx_.version_manager->getSpriteManager();
+        sm && ctx_.rendering_manager) {
+      sm->setGpuDevice(ctx_.rendering_manager->getGpuDevice());
+    }
 
     // Create renderer using factory pattern - this is the key DI fix!
     spdlog::info("[SessionWiringService] Step 4: Creating renderer via "

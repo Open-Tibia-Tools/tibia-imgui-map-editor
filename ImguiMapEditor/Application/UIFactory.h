@@ -34,6 +34,9 @@ class BrushController;
 class BrushRegistry;
 class BrushSystem;
 } // namespace Brushes
+namespace Rendering {
+class RenderingManager;
+} // namespace Rendering
 } // namespace MapEditor
 
 namespace MapEditor {
@@ -56,6 +59,7 @@ struct UIFactoryContext {
   Services::TilesetService &tileset_service; // For palette/tileset UI access
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   std::filesystem::path shader_directory;
+  Rendering::RenderingManager *rendering_manager = nullptr;
   Core::IFileDialogService *file_dialog_service = nullptr;
   Core::ISystemLauncher *system_launcher = nullptr;
 };

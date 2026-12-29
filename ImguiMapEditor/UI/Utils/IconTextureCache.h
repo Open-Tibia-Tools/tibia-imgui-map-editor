@@ -7,6 +7,10 @@
 #include "Core/TextureHandle.h"
 #include "Rendering/Core/Texture.h"
 
+namespace MapEditor::Rendering {
+class GpuDevice;
+}
+
 namespace MapEditor::UI {
 
 /**
@@ -30,7 +34,13 @@ public:
    * Load all required tool PNG assets from the specified folder.
    * Throws std::runtime_error on failure.
    */
-  void loadAll(const std::string &assetsDir);
+  void loadAll(const std::string &assetsDir,
+               Rendering::GpuDevice *device = nullptr);
+
+  /**
+   * Release all cached GPU icon textures.
+   */
+  void clear() noexcept;
 
   struct IconInfo {
     Core::TextureHandle texture{};

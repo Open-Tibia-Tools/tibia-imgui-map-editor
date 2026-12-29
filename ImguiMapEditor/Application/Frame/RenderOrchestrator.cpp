@@ -26,6 +26,9 @@
 #include "Presentation/MainWindow.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
@@ -41,11 +44,12 @@
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Ribbon/RibbonController.h"
+#include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
+#include <SDL3/SDL.h>
 #include <filesystem>
-#include <glad/glad.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <span>
@@ -92,7 +96,11 @@ void RenderOrchestrator::render(Context &ctx) {
 
   // Render tiled background for Startup state only
   if (ctx.state_manager->isInState(AppStateManager::State::Startup)) {
-    background_renderer_.tryLoad(); // Lazy load on first use
+    auto *gpu_device =
+        (ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized())
+            ? ctx.rendering_manager->getGpuDevice()
+            : nullptr;
+    background_renderer_.tryLoad(gpu_device); // Lazy load on first use
     background_renderer_.render();
   }
 
@@ -212,7 +220,51 @@ void RenderOrchestrator::render(Context &ctx) {
   endFrame(ctx);
 }
 
+void RenderOrchestrator::shutdown() noexcept {
+  background_renderer_.shutdown();
+  active_cmd_ = nullptr;
+}
+
 void RenderOrchestrator::beginFrame(Context &ctx) {
+  active_cmd_ = nullptr;
+  if (ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized()) {
+    auto *gpu_device = ctx.rendering_manager->getGpuDevice();
+    auto *pipeline_cache = ctx.rendering_manager->getPipelineCache();
+    auto *staging_ring = ctx.rendering_manager->getStagingRing();
+    auto *frame_ctx = ctx.rendering_manager->getFrameContext();
+
+    SDL_GPUCommandBuffer *cmd =
+        (gpu_device && gpu_device->isValid())
+            ? SDL_AcquireGPUCommandBuffer(gpu_device->handle())
+            : nullptr;
+    if (!cmd) {
+      spdlog::error(
+          "RenderOrchestrator::beginFrame: SDL_AcquireGPUCommandBuffer failed: {}",
+          SDL_GetError());
+    } else {
+      active_cmd_ = cmd;
+      if (staging_ring) {
+        (void)staging_ring->mapBatch(true);
+      }
+      if (frame_ctx) {
+        frame_ctx->beginFrame(gpu_device->handle(), cmd, staging_ring);
+      }
+    }
+
+    if (ctx.map_panel) {
+      ctx.map_panel->setGpuContext(gpu_device, pipeline_cache, staging_ring,
+                                   frame_ctx);
+    }
+    if (ctx.minimap) {
+      ctx.minimap->setGpuContext(gpu_device, pipeline_cache, staging_ring,
+                                 frame_ctx);
+    }
+    if (ctx.ingame_box) {
+      ctx.ingame_box->setGpuContext(gpu_device, pipeline_cache, staging_ring,
+                                    frame_ctx);
+    }
+  }
+
   if (ctx.app_settings) {
     ctx.imgui_backend->setTheme(ctx.app_settings->theme);
   }
@@ -532,14 +584,73 @@ void RenderOrchestrator::renderDialogs(
 void RenderOrchestrator::endFrame(Context &ctx) {
   ImGui::Render();
 
-  int w, h;
-  ctx.window->getFramebufferSize(w, h);
-  glViewport(0, 0, w, h);
-  glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
+  SDL_GPUCommandBuffer *cmd = active_cmd_;
+  active_cmd_ = nullptr;
+  if (!ctx.rendering_manager || !ctx.rendering_manager->isGpuInitialized() ||
+      !cmd) {
+    return;
+  }
 
-  ctx.imgui_backend->renderDrawData();
-  ctx.window->swapBuffers();
+  auto *gpu_device = ctx.rendering_manager->getGpuDevice();
+  auto *staging_ring = ctx.rendering_manager->getStagingRing();
+  auto *frame_ctx = ctx.rendering_manager->getFrameContext();
+  auto *sdl_window =
+      ctx.window ? static_cast<SDL_Window *>(ctx.window->getNativeHandle())
+                 : nullptr;
+
+  if (gpu_device && gpu_device->isValid() && sdl_window && frame_ctx) {
+    SDL_GPUTexture *swap_tex = nullptr;
+    Uint32 sw = 0;
+    Uint32 sh = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, sdl_window, &swap_tex, &sw,
+                                               &sh)) {
+      spdlog::warn("SDL_WaitAndAcquireGPUSwapchainTexture failed: {}",
+                   SDL_GetError());
+    }
+
+    if (swap_tex != nullptr && sw > 0 && sh > 0) {
+      const SDL_GPUTextureFormat swap_fmt =
+          SDL_GetGPUSwapchainTextureFormat(gpu_device->handle(), sdl_window);
+      frame_ctx->setSwapchainTarget(swap_tex, sw, sh, swap_fmt);
+      (void)frame_ctx->flushPendingOverlayUploads();
+      if (ctx.imgui_backend) {
+        ctx.imgui_backend->prepareDrawData(cmd);
+      }
+
+      SDL_GPUColorTargetInfo color_target{};
+      color_target.texture = swap_tex;
+      color_target.clear_color = SDL_FColor{0.08f, 0.08f, 0.10f, 1.0f};
+      color_target.load_op = SDL_GPU_LOADOP_CLEAR;
+      color_target.store_op = SDL_GPU_STOREOP_STORE;
+      color_target.cycle = false;
+
+      if (SDL_GPURenderPass *pass =
+              SDL_BeginGPURenderPass(cmd, &color_target, 1u, nullptr)) {
+        frame_ctx->setActiveSwapchainRenderPass(pass);
+        if (ctx.imgui_backend) {
+          ctx.imgui_backend->renderDrawData(cmd, pass);
+        }
+        frame_ctx->setActiveSwapchainRenderPass(nullptr);
+        SDL_EndGPURenderPass(pass);
+      }
+    }
+  }
+
+  if (staging_ring) {
+    staging_ring->unmapAll();
+  }
+  if (!SDL_SubmitGPUCommandBuffer(cmd)) {
+    spdlog::error("SDL_SubmitGPUCommandBuffer failed: {}", SDL_GetError());
+  }
+  if (frame_ctx) {
+    frame_ctx->endFrame();
+  }
+  if (staging_ring) {
+    staging_ring->reset();
+  }
+  if (ctx.imgui_backend) {
+    ctx.imgui_backend->renderPlatformWindows();
+  }
 }
 
 } // namespace MapEditor

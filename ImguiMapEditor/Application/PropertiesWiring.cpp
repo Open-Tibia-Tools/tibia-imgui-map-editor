@@ -14,6 +14,7 @@
 #include "Core/ICanvasModeService.h"
 #include "Domain/Search/SearchTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Services/AppSettings.h"
@@ -217,9 +218,10 @@ Core::TeleportPreviewProvider PropertiesWiring::buildTeleportPreviewProvider(
           int h) -> Core::TeleportPreviewTexture {
     if (!rm || !map) return {};
     auto *tp = rm->getOrCreateTeleportPreview();
-    if (!tp) return {};
+    auto *frame_ctx = rm->getFrameContext();
+    if (!tp || !frame_ctx) return {};
     const Services::ViewSettings fallback_vs{};
-    return tp->renderGamePreview(session_id, *map, dest,
+    return tp->renderGamePreview(*frame_ctx, session_id, *map, dest,
                                  view_settings ? *view_settings : fallback_vs,
                                  ticks, w, h);
   };
@@ -231,13 +233,14 @@ Core::TeleportPreviewProvider PropertiesWiring::buildTeleportPreviewProvider(
             int h) -> Core::TeleportPreviewTexture {
       if (!rm || !minimap || !map) return {};
       auto *tp = rm->getOrCreateTeleportPreview();
-      if (!tp) return {};
+      auto *frame_ctx = rm->getFrameContext();
+      if (!tp || !frame_ctx) return {};
       const bool show_all =
           view_settings ? view_settings->show_all_floors : true;
       const auto vis_mode = view_settings
                                 ? view_settings->floor_visibility_mode
                                 : Core::FloorVisibilityMode::ClientVisible;
-      return tp->renderMinimapPreview(session_id, *map, client_data,
+      return tp->renderMinimapPreview(*frame_ctx, session_id, *map, client_data,
                                       minimap->getRenderer(), dest, zoom_step,
                                       show_all, vis_mode, w, h);
     };

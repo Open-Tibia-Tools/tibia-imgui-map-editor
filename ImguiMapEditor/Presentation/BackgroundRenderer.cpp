@@ -1,5 +1,6 @@
 #include "Presentation/BackgroundRenderer.h"
 
+#include "Rendering/Core/GpuDevice.h"
 #include "Services/StoragePaths.h"
 #include "UI/Utils/ImGuiTexture.h"
 #include "Utils/ImageFileLoader.h"
@@ -11,9 +12,12 @@
 
 namespace MapEditor::Presentation {
 
-bool BackgroundRenderer::tryLoad() {
+bool BackgroundRenderer::tryLoad(Rendering::GpuDevice *device) {
   if (load_attempted_) {
     return texture_.isValid();
+  }
+  if (!device || !device->isValid()) {
+    return false;
   }
   load_attempted_ = true;
 
@@ -34,7 +38,7 @@ bool BackgroundRenderer::tryLoad() {
   }
 
   // Create texture from loaded data
-  texture_ = Rendering::Texture(static_cast<uint32_t>(loaded.image.width),
+  texture_ = Rendering::Texture(*device, static_cast<uint32_t>(loaded.image.width),
                                 static_cast<uint32_t>(loaded.image.height),
                                 loaded.image.data());
 
@@ -56,11 +60,15 @@ void BackgroundRenderer::render() {
   ImDrawList *draw_list = ImGui::GetBackgroundDrawList();
 
   // Stretch image to fill entire viewport
-  const ImTextureID tex_id =
-      UI::toImTextureId(Core::TextureHandle::fromUint(texture_.id()));
+  const ImTextureID tex_id = UI::toImTextureId(texture_.textureHandle());
   ImVec2 p_min(0.0f, 0.0f);
   ImVec2 p_max(viewport_size.x, viewport_size.y);
   draw_list->AddImage(tex_id, p_min, p_max);
+}
+
+void BackgroundRenderer::shutdown() noexcept {
+  texture_.reset();
+  load_attempted_ = false;
 }
 
 } // namespace MapEditor::Presentation

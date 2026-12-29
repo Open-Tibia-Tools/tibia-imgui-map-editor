@@ -1,6 +1,6 @@
 #include "Application/PlatformManager.h"
+#include "Rendering/Core/GpuDevice.h"
 #include "Services/StoragePaths.h"
-#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 
@@ -16,40 +16,50 @@ void PlatformManager::initializePaths() {
   paths_registered_ = true;
 }
 
-bool PlatformManager::initialize(Services::ConfigService &config) {
+bool PlatformManager::initializeWindow(Services::ConfigService &config) {
   initializePaths();
+  if (window_initialized_) {
+    return true;
+  }
 
-  if (!window_controller_.initialize(config))
+  if (!window_controller_.initialize(config)) {
     return false;
-
-  // Pass ImGui ini path to store layout in same folder as config.toml
-  if (!imgui_backend_.initialize(window_controller_.getWindow(),
-                                 config.getImGuiIniPath().c_str()))
-    return false;
+  }
 
   file_dialog_service_.setWindow(&window_controller_.getWindow());
-
+  window_initialized_ = true;
   return true;
 }
 
-void PlatformManager::shutdown() {
-  if (shutdown_) {
-    return;
+bool PlatformManager::initializeImGui(Rendering::GpuDevice &gpu_device,
+                                      Services::ConfigService &config) {
+  if (!window_initialized_) {
+    return false;
   }
-  shutdown_ = true;
+  return imgui_backend_.initialize(window_controller_.getWindow(), gpu_device,
+                                   config.getImGuiIniPath().c_str());
+}
 
-  file_dialog_service_.setWindow(nullptr);
-  imgui_backend_.shutdown();
-  window_controller_.shutdown();
+void PlatformManager::shutdownImGui() { imgui_backend_.shutdown(); }
+
+void PlatformManager::shutdownWindow() {
+  if (window_initialized_) {
+    file_dialog_service_.setWindow(nullptr);
+    window_controller_.shutdown();
+    window_initialized_ = false;
+  }
   if (paths_registered_) {
     Services::StoragePaths::setPlatformPaths(nullptr);
     paths_registered_ = false;
   }
 }
 
-bool PlatformManager::update() {
-  return window_controller_.update();
+void PlatformManager::shutdown() {
+  shutdownImGui();
+  shutdownWindow();
 }
+
+bool PlatformManager::update() { return window_controller_.update(); }
 
 bool PlatformManager::shouldClose() const {
   return window_controller_.shouldClose();

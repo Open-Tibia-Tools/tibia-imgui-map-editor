@@ -4,6 +4,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 
@@ -269,7 +270,7 @@ void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
         static_cast<float>(std::max<uint32_t>(1u, preview.texture->getWidth())),
         static_cast<float>(std::max<uint32_t>(1u, preview.texture->getHeight())));
     dl->AddImage(
-        reinterpret_cast<void *>(static_cast<uintptr_t>(preview.texture->id())),
+        UI::toImTextureId(preview.texture->textureHandle()),
         ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
         ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
     return;
