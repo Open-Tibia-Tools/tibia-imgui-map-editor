@@ -58,6 +58,9 @@ public:
   [[nodiscard]] bool isClassicSelectionShadeEnabled() const noexcept {
     return classic_selection_shade_;
   }
+  [[nodiscard]] uint32_t getLastChunkCount() const noexcept {
+    return last_chunk_count_;
+  }
 
 private:
   bool is_lod_active_ = false;
@@ -66,6 +69,7 @@ private:
   bool was_lod_active_ = false;
   int last_floor_ = -100;
   bool was_show_all_floors_ = false;
+  uint32_t last_chunk_count_ = 0;
 
   TileRenderer &tile_renderer_;
   ChunkVisibilityManager &chunk_visibility_;
@@ -82,15 +86,16 @@ private:
     int32_t chunk_x = 0;
     int32_t chunk_y = 0;
   };
-  struct TileDrawRange {
+  struct SlabDrawRun {
     uint32_t slab_index = 0;
-    uint32_t base_instance = 0;
-    uint32_t instance_count = 0;
+    uint32_t offset_cmds = 0;
+    uint32_t cmd_count = 0;
+    uint32_t total_instances = 0;
   };
   struct TileBatchRun {
     glm::vec2 floor_offset{0.0f, 0.0f};
-    size_t first_range = 0;
-    size_t range_count = 0;
+    size_t first_slab_run = 0;
+    size_t slab_run_count = 0;
   };
   struct DrawOp {
     enum class Kind : uint8_t { SpriteSegment, TileBatch };
@@ -100,7 +105,7 @@ private:
 
   std::vector<std::pair<int32_t, int32_t>> virtual_override_chunks_scratch_;
   std::vector<RenderChunkSlot> render_chunks_scratch_;
-  std::vector<TileDrawRange> tile_ranges_scratch_;
+  std::vector<SlabDrawRun> slab_runs_scratch_;
   std::vector<TileBatchRun> tile_batches_scratch_;
   std::vector<DrawOp> draw_ops_scratch_;
 

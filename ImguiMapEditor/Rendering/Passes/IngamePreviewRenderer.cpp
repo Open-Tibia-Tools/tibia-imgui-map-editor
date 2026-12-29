@@ -206,7 +206,6 @@ void IngamePreviewRenderer::applyCurrentLightMap(GpuRenderTarget &dst_target,
     return;
   }
   std::memcpy(alloc.cpu_ptr, pixels.data(), byte_size);
-  fp.staging->unmapAll();
 
   SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
   if (copy_pass == nullptr) {
@@ -277,7 +276,6 @@ void IngamePreviewRenderer::drawUndergroundShadow(
                      fp.ortho_b - fp.ortho_t, *white_pixel, 0.0f, 0.0f, 0.0f,
                      shadow_a);
 
-  fp.staging->unmapAll();
   SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
   if (copy_pass == nullptr) {
     return;
@@ -346,7 +344,6 @@ void IngamePreviewRenderer::renderFloorLayer(
   };
   tile_pass_.renderFloor(map, state, pass_params, anim_ticks);
 
-  fp.staging->unmapAll();
   SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
   if (copy_pass == nullptr) {
     return;

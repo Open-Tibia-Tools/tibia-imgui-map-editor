@@ -7,7 +7,6 @@
 #include "Rendering/Core/IRenderPass.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -26,16 +25,12 @@ class GpuStagingRing;
 /**
  * Renders wall outline overlays on the map viewport via PipelineId::ColorOverlay.
  *
- * Two types of overlays:
- * 1. Orange semi-transparent boxes on "blocking ground" tiles
- *    (Unpassable + BlockMissiles + !Moveable + top_order==0)
- * 2. Yellow lines connecting adjacent "wall" tiles
- *    (Unpassable + BlockMissiles + !Moveable + top_order!=0)
+ * Yellow lines connecting adjacent "wall" tiles
+ * (Unpassable + BlockMissiles + !Moveable + top_order!=0).
  */
 class WallOutlineRenderer : public IRenderPass {
 public:
-  explicit WallOutlineRenderer(Services::ClientDataService *client_data,
-                               std::filesystem::path shader_directory = {});
+  explicit WallOutlineRenderer(Services::ClientDataService *client_data);
   ~WallOutlineRenderer() override { shutdown(); }
 
   WallOutlineRenderer(const WallOutlineRenderer &) = delete;
@@ -56,30 +51,25 @@ public:
               SDL_GPUTextureFormat target_format, const glm::mat4 &mvp,
               SDL_GPUCommandBuffer *cmd = nullptr) const;
 
+  [[nodiscard]] bool wasDrawnThisFrame() const noexcept {
+    return visible_this_frame_ && vertex_count_ > 0u && quad_vbo_.isValid();
+  }
+
   void render(const RenderContext & /*context*/) override {}
 
 private:
   static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;
-
-  static constexpr float ORANGE_R = Config::Rendering::WALL_HOOK_COLOR_R;
-  static constexpr float ORANGE_G = Config::Rendering::WALL_HOOK_COLOR_G;
-  static constexpr float ORANGE_B = Config::Rendering::WALL_HOOK_COLOR_B;
-  static constexpr float ORANGE_A = Config::Rendering::WALL_HOOK_COLOR_A;
 
   static constexpr float YELLOW_R = Config::Rendering::WALL_CONN_COLOR_R;
   static constexpr float YELLOW_G = Config::Rendering::WALL_CONN_COLOR_G;
   static constexpr float YELLOW_B = Config::Rendering::WALL_CONN_COLOR_B;
   static constexpr float YELLOW_A = Config::Rendering::WALL_CONN_COLOR_A;
 
-  bool isBlockingGround(const Domain::ItemType &type) const;
   bool isWallItem(const Domain::ItemType &type) const;
   bool tileHasWall(const Domain::ChunkedMap &map, int x, int y, int z) const;
 
   void collectData(const Domain::ChunkedMap &map, int start_x, int start_y,
                    int end_x, int end_y, int floor_z, float floor_offset);
-
-  void addQuad(float x, float y, float w, float h, float r, float g, float b,
-               float a);
 
   void addLineQuad(float x1, float y1, float x2, float y2, float thickness,
                    float r, float g, float b, float a);
@@ -87,13 +77,13 @@ private:
   [[nodiscard]] bool ensureBufferCapacity(uint32_t byte_size);
 
   Services::ClientDataService *client_data_ = nullptr;
-  std::filesystem::path shader_directory_;
 
   GpuDevice *device_ = nullptr;
   GpuPipelineCache *pipelines_ = nullptr;
   GpuBuffer quad_vbo_;
   uint32_t gpu_capacity_bytes_ = 0;
 
+  std::vector<Domain::Chunk *> visible_chunks_scratch_;
   std::vector<float> quad_vertices_; // x, y, r, g, b, a per vertex
   uint32_t vertex_count_ = 0;
   bool visible_this_frame_ = false;

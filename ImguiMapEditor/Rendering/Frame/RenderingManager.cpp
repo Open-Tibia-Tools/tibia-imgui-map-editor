@@ -5,6 +5,7 @@
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include <SDL3/SDL_error.h>
+#include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <spdlog/spdlog.h>
 #include <utility>
@@ -67,6 +68,15 @@ bool RenderingManager::initializeGpu(SDL_Window *window,
 }
 
 void RenderingManager::shutdownGpu() noexcept {
+  if (active_swapchain_pass_ != nullptr) {
+    frame_context_.endSwapchainRenderPass();
+    active_swapchain_pass_ = nullptr;
+  }
+  staging_ring_.unmapAll();
+  if (active_cmd_ != nullptr) {
+    SDL_CancelGPUCommandBuffer(active_cmd_);
+    active_cmd_ = nullptr;
+  }
   if (gpu_device_.isValid()) {
     (void)gpu_device_.waitForIdle();
   }
@@ -96,6 +106,98 @@ void RenderingManager::shutdownGpu() noexcept {
 bool RenderingManager::isGpuInitialized() const noexcept {
   return gpu_device_.isValid() && pipeline_cache_.isInitialized() &&
          staging_ring_.isInitialized();
+}
+
+bool RenderingManager::beginSwapchainFrame(void *native_window_handle) {
+  if (!isGpuInitialized() || native_window_handle == nullptr) {
+    return false;
+  }
+  if (active_cmd_ != nullptr) {
+    endSwapchainRenderPassAndSubmit();
+  }
+
+  auto *sdl_window = static_cast<SDL_Window *>(native_window_handle);
+  if ((SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_MINIMIZED) != 0u) {
+    SDL_Delay(10u);
+    return false;
+  }
+
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu_device_.handle());
+  if (cmd == nullptr) {
+    spdlog::error("RenderingManager::beginSwapchainFrame: "
+                  "SDL_AcquireGPUCommandBuffer failed: {}",
+                  SDL_GetError());
+    SDL_Delay(10u);
+    return false;
+  }
+
+  SDL_GPUTexture *swap_tex = nullptr;
+  Uint32 sw = 0u;
+  Uint32 sh = 0u;
+  if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, sdl_window, &swap_tex, &sw,
+                                             &sh)) {
+    spdlog::warn("RenderingManager::beginSwapchainFrame: "
+                 "SDL_WaitAndAcquireGPUSwapchainTexture failed: {}",
+                 SDL_GetError());
+  }
+
+  if (swap_tex == nullptr || sw == 0u || sh == 0u) {
+    (void)SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_Delay(10u);
+    return false;
+  }
+
+  const SDL_GPUTextureFormat swap_fmt =
+      SDL_GetGPUSwapchainTextureFormat(gpu_device_.handle(), sdl_window);
+  active_cmd_ = cmd;
+  active_swapchain_pass_ = nullptr;
+  (void)staging_ring_.mapBatch(true);
+  frame_context_.beginFrame(gpu_device_.handle(), cmd, &staging_ring_, swap_tex,
+                            sw, sh, swap_fmt);
+  return true;
+}
+
+void RenderingManager::flushPendingOverlayUploads() {
+  if (active_cmd_ == nullptr || active_swapchain_pass_ != nullptr) {
+    return;
+  }
+  (void)frame_context_.flushPendingOverlayUploads();
+}
+
+bool RenderingManager::beginSwapchainRenderPass(float clear_r, float clear_g,
+                                                float clear_b, float clear_a) {
+  if (active_cmd_ == nullptr || active_swapchain_pass_ != nullptr ||
+      frame_context_.swapchainTexture() == nullptr) {
+    return false;
+  }
+  SDL_GPUColorTargetInfo color_target{};
+  color_target.texture = frame_context_.swapchainTexture();
+  color_target.clear_color = SDL_FColor{clear_r, clear_g, clear_b, clear_a};
+  color_target.load_op = SDL_GPU_LOADOP_CLEAR;
+  color_target.store_op = SDL_GPU_STOREOP_STORE;
+  color_target.cycle = false;
+
+  active_swapchain_pass_ =
+      frame_context_.beginSwapchainRenderPass(color_target, nullptr);
+  return active_swapchain_pass_ != nullptr;
+}
+
+void RenderingManager::endSwapchainRenderPassAndSubmit() {
+  if (active_swapchain_pass_ != nullptr) {
+    frame_context_.endSwapchainRenderPass();
+    active_swapchain_pass_ = nullptr;
+  }
+  staging_ring_.unmapAll();
+  if (active_cmd_ != nullptr) {
+    if (!SDL_SubmitGPUCommandBuffer(active_cmd_)) {
+      spdlog::error("RenderingManager::endSwapchainRenderPassAndSubmit: "
+                    "SDL_SubmitGPUCommandBuffer failed: {}",
+                    SDL_GetError());
+    }
+    active_cmd_ = nullptr;
+  }
+  frame_context_.endFrame();
+  staging_ring_.reset();
 }
 
 std::unique_ptr<MapRenderer>

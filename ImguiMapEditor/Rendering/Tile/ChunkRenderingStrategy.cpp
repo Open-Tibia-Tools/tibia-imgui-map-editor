@@ -430,9 +430,5 @@ void ChunkRenderingStrategy::renderDynamic(const Domain::Chunk &chunk,
   ctx.tiles_rendered += chunk.getNonEmptyCount();
 }
 
-void ChunkRenderingStrategy::renderEdge(const Domain::Chunk & /*chunk*/,
-                                        const Context & /*ctx*/,
-                                        const VisibleBounds & /*bounds*/) {}
-
 } // namespace Rendering
 } // namespace MapEditor

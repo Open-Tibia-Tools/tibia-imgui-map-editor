@@ -221,7 +221,8 @@ void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
   uint32_t transfer_base_offset = 0u;
   GpuTransferBuffer owned_transfer;
 
-  if (staging != nullptr && staging->isInitialized()) {
+  if (copy_pass != nullptr && staging != nullptr && staging->isInitialized()) {
+    const bool was_batch_mapped = staging->isBatchMapped();
     const auto alloc = staging->allocate(total_bytes, 16u);
     if (!alloc.isValid()) {
       spdlog::error("SpriteAtlasLUT::flushDirty: GpuStagingRing::allocate({}) "
@@ -231,7 +232,9 @@ void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
       return;
     }
     writeRunsToPtr(static_cast<uint8_t *>(alloc.cpu_ptr));
-    staging->unmapAll();
+    if (!was_batch_mapped) {
+      staging->unmapAll();
+    }
     transfer_buf = alloc.transfer_buffer;
     transfer_base_offset = alloc.offset;
   } else {

@@ -17,10 +17,8 @@
 namespace MapEditor::Rendering {
 
 WallOutlineRenderer::WallOutlineRenderer(
-    Services::ClientDataService *client_data,
-    std::filesystem::path shader_directory)
-    : client_data_(client_data),
-      shader_directory_(std::move(shader_directory)) {}
+    Services::ClientDataService *client_data)
+    : client_data_(client_data) {}
 
 bool WallOutlineRenderer::initialize(GpuDevice &device,
                                      GpuPipelineCache &pipelines) {
@@ -71,10 +69,6 @@ bool WallOutlineRenderer::ensureBufferCapacity(uint32_t byte_size) {
   return true;
 }
 
-bool WallOutlineRenderer::isBlockingGround(const Domain::ItemType &type) const {
-  return type.isBlockingGround();
-}
-
 bool WallOutlineRenderer::isWallItem(const Domain::ItemType &type) const {
   return type.isWall();
 }
@@ -96,18 +90,6 @@ bool WallOutlineRenderer::tileHasWall(const Domain::ChunkedMap &map, int x,
     }
   }
   return false;
-}
-
-void WallOutlineRenderer::addQuad(float x, float y, float w, float h, float r,
-                                  float g, float b, float a) {
-  quad_vertices_.insert(quad_vertices_.end(), {
-                                                  x, y, r, g, b, a,
-                                                  x + w, y, r, g, b, a,
-                                                  x + w, y + h, r, g, b, a,
-                                                  x, y, r, g, b, a,
-                                                  x + w, y + h, r, g, b, a,
-                                                  x, y + h, r, g, b, a,
-                                              });
 }
 
 void WallOutlineRenderer::addLineQuad(float x1, float y1, float x2, float y2,
@@ -155,9 +137,9 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
 
   quad_vertices_.reserve(Config::Performance::WALL_VERTICES_RESERVE);
 
-  std::vector<Domain::Chunk *> visible_chunks;
+  visible_chunks_scratch_.clear();
   map.getVisibleChunks(start_x, start_y, end_x - 1, end_y - 1,
-                       static_cast<int16_t>(floor_z), visible_chunks);
+                       static_cast<int16_t>(floor_z), visible_chunks_scratch_);
 
   auto checkWall = [&](const Domain::Tile *tile) -> bool {
     if (!tile) {
@@ -175,7 +157,7 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
     return false;
   };
 
-  for (const Domain::Chunk *chunk : visible_chunks) {
+  for (const Domain::Chunk *chunk : visible_chunks_scratch_) {
     const int min_lx = std::max(0, start_x - chunk->world_x);
     const int max_lx = std::min(Domain::Chunk::SIZE, end_x - chunk->world_x);
     const int min_ly = std::max(0, start_y - chunk->world_y);
