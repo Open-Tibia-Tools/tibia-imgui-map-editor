@@ -637,9 +637,11 @@ set(APPLICATION_SOURCES
     Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
+    Application/StartupDashboardService.cpp
     Application/UiCallbackWiring.cpp
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
+    Application/Coordination/MapBrushFeedbackCoordinator.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp
     Application/Frame/RenderOrchestrator.cpp
 )
@@ -647,11 +649,9 @@ set(APPLICATION_SOURCES
 set(CONTROLLER_SOURCES
     Controllers/HotkeyController.cpp
     Controllers/MapInputController.cpp
-    Controllers/MapInputBrushFeedback.cpp
     Controllers/ReplaceController.cpp
     Controllers/SearchController.cpp
     Controllers/StartupController.cpp
-    Controllers/StartupControllerActions.cpp
     Controllers/WindowController.cpp
     Controllers/WorkspaceController.cpp
 )

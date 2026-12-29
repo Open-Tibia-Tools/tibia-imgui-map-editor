@@ -1,4 +1,5 @@
 #pragma once
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/Selection/ISelectionStrategy.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
@@ -38,7 +39,6 @@ class ISessionUiState;
 } // namespace Core
 
 namespace AppLogic {
-struct BucketRegionPreviewCache;
 struct MagicWandPreviewCache;
 } // namespace AppLogic
 
@@ -177,10 +177,10 @@ public:
   }
 
   [[nodiscard]] bool isDraggingSelection() const noexcept {
-    return is_dragging_;
+    return brush_feedback_.isDraggingSelection();
   }
   [[nodiscard]] bool isBrushDragging() const noexcept {
-    return is_brush_dragging_;
+    return brush_feedback_.isBrushDragging();
   }
 
   // === Property Target & FE-3 Teleport Eyedropper Hooks ===
@@ -256,8 +256,8 @@ private:
   buildPickContext(const Domain::Position &pos, float zoom,
                    int64_t anim_time_ms, bool allow_lazy_decode,
                    const Core::IMapDocumentView *document = nullptr) const;
-  bool applySingleBrushClick(const Domain::Position &pos, int mods,
-                             Core::IMapDocumentView *document);
+  [[nodiscard]] AppLogic::MapBrushFeedbackCoordinator::Context
+  buildBrushFeedbackContext() const noexcept;
 
   Domain::SelectionSettings &settings_;
   const Services::AppSettings *app_settings_ = nullptr;
@@ -269,14 +269,6 @@ private:
   std::unique_ptr<AppLogic::ISelectionStrategy> current_strategy_;
   bool strategy_is_pixel_perfect_ = false;
   Services::ClientDataService *strategy_client_data_ = nullptr;
-
-  // Drag state
-  bool is_dragging_ = false;
-  Domain::Position drag_start_pos_;
-
-  // Brush drag state
-  bool is_brush_dragging_ = false;
-  Domain::Position last_brush_pos_;
 
   // Context menu state
   bool show_context_menu_ = false;
@@ -330,10 +322,7 @@ private:
     bool operator==(const WandCallCacheKey &) const noexcept = default;
   } wand_call_cache_key_{};
   std::unique_ptr<AppLogic::MagicWandPreviewCache> magic_wand_preview_cache_;
-  std::unique_ptr<AppLogic::BucketRegionPreviewCache> bucket_preview_cache_;
-  uint64_t bucket_sel_cache_rev_ = 0;
-  bool bucket_sel_cache_valid_ = false;
-  std::vector<Domain::Position> bucket_sel_cache_positions_;
+  AppLogic::MapBrushFeedbackCoordinator brush_feedback_;
   int64_t last_item_anim_ms_ = 0;
   int64_t last_creature_anim_ms_ = 0;
 

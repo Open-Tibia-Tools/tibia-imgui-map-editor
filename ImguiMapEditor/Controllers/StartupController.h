@@ -1,4 +1,7 @@
 #pragma once
+#include "Application/AppStateManager.h"
+#include "Application/MapOperationHandler.h"
+#include "Application/StartupDashboardService.h"
 #include "Core/IFileDialogService.h"
 #include "Core/ISystemLauncher.h"
 #include "Domain/FluidColorMap.h"
@@ -6,8 +9,6 @@
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
-#include "Application/AppStateManager.h"
-#include "Application/MapOperationHandler.h"
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -18,10 +19,10 @@ namespace IO { struct OtbmResult; }
 namespace AppLogic {
 
 /**
- * Controller for StartupDialog - handles business logic using reactive pattern.
+ * Controller for StartupDialog - handles reactive UI flow and dialog actions.
  *
- * Maintains cached client rows and recent-map entries so StartupDialog renders
- * with zero per-frame filesystem I/O.
+ * Delegates catalog caching, map probing, client auto-matching, and
+ * compatibility evaluation to StartupDashboardService.
  */
 class StartupController {
 public:
@@ -43,7 +44,7 @@ public:
    * Cached recent maps list (zero per-frame filesystem I/O).
    */
   const std::vector<UI::RecentMapEntry> &getRecentMaps() const {
-    return cached_recent_maps_;
+    return dashboard_service_.getRecentMaps();
   }
 
   uint32_t getMatchedClientIndex() const { return matched_client_index_; }
@@ -100,6 +101,10 @@ private:
   void refreshClientRowsCache();
   void refreshRecentMapsCache();
 
+  // === Dialog projection helpers ===
+  void applyCompatibility(const StartupClientCompatibility &compat);
+  void clearSelectionState();
+
   // === Flow handlers ===
   void handleMapSelection(const std::filesystem::path &path, int index);
   void handleClientAutoMatch(const std::filesystem::path &map_path);
@@ -110,7 +115,7 @@ private:
   void handleBrowseSecMap();
   void selectSECMapFolder(const std::filesystem::path &folder);
   void handleNewMapFlow();
-  void handleNewMapConfirmed(const UI::NewMapPanel::State& config);
+  void handleNewMapConfirmed(const UI::NewMapPanel::State &config);
   void handleLoadMap();
   void handleClientConfiguration();
   void handleRemoveRecentMap(const std::filesystem::path &path);
@@ -125,12 +130,10 @@ private:
   Services::ClientVersionRegistry &registry_;
   Services::RecentLocationsService &recent_locations_;
   AppStateManager &state_manager_;
+  StartupDashboardService dashboard_service_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ISystemLauncher *system_launcher_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
-
-  // === Cached view data (zero per-frame FS I/O) ===
-  std::vector<UI::RecentMapEntry> cached_recent_maps_;
 
   // === State ===
   std::filesystem::path selected_map_path_;

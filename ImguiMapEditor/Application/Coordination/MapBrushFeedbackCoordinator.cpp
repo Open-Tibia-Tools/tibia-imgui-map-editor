@@ -1,13 +1,15 @@
-#include "MapInputController.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/HouseExitBrush.h"
+#include "Core/CanvasToolTypes.h"
 #include "Core/IEditorSessionView.h"
 #include "Core/KeyCodes.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Item.h"
@@ -15,23 +17,16 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/MapEditingService.h"
+#include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
-#include <format>
-#include <optional>
-#include <span>
 #include <spdlog/spdlog.h>
-#include <vector>
+#include <span>
 
-namespace MapEditor::Controllers {
+namespace MapEditor::AppLogic {
 
-using AppLogic::BucketPreviewRequest;
-using AppLogic::BucketRegionPreview;
-using AppLogic::MagicWandSelector;
 using Services::Selection::BucketPreviewData;
-using Services::Selection::HoverTargetInfo;
-using Services::Selection::MagicWandPreview;
 using Services::Selection::SelectionActions;
 
 namespace {
@@ -42,14 +37,24 @@ bool brushOwnsDirtyNotification(const Brushes::BrushController *brush_ctrl) {
 
 } // namespace
 
-bool MapInputController::applySingleBrushClick(
-    const Domain::Position &pos, int mods, Core::IMapDocumentView *document) {
+MapBrushFeedbackCoordinator::MapBrushFeedbackCoordinator()
+    : bucket_preview_cache_(std::make_unique<BucketRegionPreviewCache>()) {}
+
+MapBrushFeedbackCoordinator::~MapBrushFeedbackCoordinator() = default;
+
+bool MapBrushFeedbackCoordinator::applySingleBrushClick(
+    const Context &ctx, const Domain::Position &pos, int mods,
+    Core::IMapDocumentView *document) {
+  if (!ctx.brush_controller) {
+    return false;
+  }
+
   const auto modifiers = static_cast<uint32_t>(mods);
   const bool erase_mode = Core::hasMod(mods, Core::KeyMod::Control);
-  const auto *brush = brush_controller_->getCurrentBrush();
+  const auto *brush = ctx.brush_controller->getCurrentBrush();
   const bool applied = erase_mode
-                           ? brush_controller_->eraseBrush(pos, modifiers)
-                           : brush_controller_->applyBrush(pos, modifiers);
+                           ? ctx.brush_controller->eraseBrush(pos, modifiers)
+                           : ctx.brush_controller->applyBrush(pos, modifiers);
 
   if (!erase_mode && brush) {
     if (brush->getType() == Brushes::BrushType::HouseExit) {
@@ -78,10 +83,10 @@ bool MapInputController::applySingleBrushClick(
 
   if (applied) {
     if (!erase_mode && brush &&
-        brush->getType() == Brushes::BrushType::Spawn && view_settings_) {
-      view_settings_->show_spawns = true;
+        brush->getType() == Brushes::BrushType::Spawn && ctx.view_settings) {
+      ctx.view_settings->show_spawns = true;
     }
-    if (!brushOwnsDirtyNotification(brush_controller_) && document) {
+    if (!brushOwnsDirtyNotification(ctx.brush_controller) && document) {
       document->setModified(true);
     }
     return true;
@@ -89,67 +94,92 @@ bool MapInputController::applySingleBrushClick(
   return false;
 }
 
-void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
-                                         Core::IMapDocumentView *document) {
-  if (isTeleportPicking() || !document) {
-    return;
+MapBrushFeedbackCoordinator::DragStartKind
+MapBrushFeedbackCoordinator::beginDrag(const Context &ctx,
+                                       const Domain::Position &pos, int mods,
+                                       Core::IMapDocumentView *document) {
+  if (!document) {
+    return DragStartKind::None;
   }
 
-  if (brush_controller_ && brush_controller_->hasBrush()) {
-    const auto *brush = brush_controller_->getCurrentBrush();
+  if (ctx.brush_controller && ctx.brush_controller->hasBrush()) {
+    const auto *brush = ctx.brush_controller->getCurrentBrush();
     const auto modifiers = static_cast<uint32_t>(mods);
     const bool erase_mode = Core::hasMod(mods, Core::KeyMod::Control);
     const bool allow_non_draggable_erase =
         erase_mode && brush &&
         brush->getType() != Brushes::BrushType::TownTemple;
     if (brush && !brush->isDraggable() && !allow_non_draggable_erase) {
-      applySingleBrushClick(pos, mods, document);
-      return;
+      applySingleBrushClick(ctx, pos, mods, document);
+      return DragStartKind::BrushClick;
     }
     is_brush_dragging_ = true;
     last_brush_pos_ = pos;
-    brush_controller_->beginStroke(modifiers, erase_mode);
-    brush_controller_->continueStroke(pos);
-    if (!brushOwnsDirtyNotification(brush_controller_)) {
+    ctx.brush_controller->beginStroke(modifiers, erase_mode);
+    ctx.brush_controller->continueStroke(pos);
+    if (!brushOwnsDirtyNotification(ctx.brush_controller)) {
       document->setModified(true);
     }
-    return;
+    return DragStartKind::BrushStroke;
   }
 
   is_dragging_ = true;
   drag_start_pos_ = pos;
-  hover_target_ = HoverTargetInfo::invalid();
+  return DragStartKind::SelectionDrag;
 }
 
-void MapInputController::onLeftDragEnd(const Domain::Position &pos,
-                                       Core::IEditorSessionView *session,
-                                       std::optional<int> release_mods) {
+void MapBrushFeedbackCoordinator::continueBrushDrag(
+    const Context &ctx, const Domain::Position &pos,
+    Core::IMapDocumentView *document, std::optional<int> live_mods) {
+  if (!is_brush_dragging_ || !ctx.brush_controller || !document) {
+    return;
+  }
+  if (live_mods.has_value()) {
+    ctx.brush_controller->updateStrokeModifiers(
+        static_cast<uint32_t>(*live_mods));
+  }
+  if (pos == last_brush_pos_) {
+    return;
+  }
+  last_brush_pos_ = pos;
+  ctx.brush_controller->continueStroke(pos);
+  if (!brushOwnsDirtyNotification(ctx.brush_controller)) {
+    document->setModified(true);
+  }
+}
+
+void MapBrushFeedbackCoordinator::endDrag(const Context &ctx,
+                                          const Domain::Position &pos,
+                                          Core::IEditorSessionView *session,
+                                          std::optional<int> release_mods) {
   if (is_brush_dragging_) {
     is_brush_dragging_ = false;
-    if (brush_controller_) {
+    if (ctx.brush_controller) {
       if (pos != last_brush_pos_) {
         last_brush_pos_ = pos;
-        brush_controller_->continueStroke(pos);
+        ctx.brush_controller->continueStroke(pos);
       }
       const bool is_spawn_brush =
-          brush_controller_->getCurrentBrush() &&
-          brush_controller_->getCurrentBrush()->getType() ==
+          ctx.brush_controller->getCurrentBrush() &&
+          ctx.brush_controller->getCurrentBrush()->getType() ==
               Brushes::BrushType::Spawn;
-      const bool was_erase = brush_controller_->isStrokeEraseMode();
+      const bool was_erase = ctx.brush_controller->isStrokeEraseMode();
       const bool release_erase =
           release_mods.has_value()
               ? Core::hasMod(*release_mods, Core::KeyMod::Control)
               : was_erase;
-      const bool committed = release_mods.has_value()
-                                 ? brush_controller_->endStroke(release_erase)
-                                 : brush_controller_->endStroke();
+      const bool committed =
+          release_mods.has_value()
+              ? ctx.brush_controller->endStroke(release_erase)
+              : ctx.brush_controller->endStroke();
       if (committed && is_spawn_brush && !was_erase && !release_erase &&
-          view_settings_) {
-        view_settings_->show_spawns = true;
+          ctx.view_settings) {
+        ctx.view_settings->show_spawns = true;
       }
     }
     return;
   }
+
   if (!session || !is_dragging_) {
     return;
   }
@@ -168,18 +198,23 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
     return;
   }
 
+  const Domain::SelectionSettings default_settings{};
+  const auto &settings =
+      ctx.selection_settings ? *ctx.selection_settings : default_settings;
+
   Brushes::BrushSystem *bs =
-      brush_system_ ? brush_system_ : session->getBrushSystem();
+      ctx.brush_system ? ctx.brush_system : session->getBrushSystem();
   std::vector<Domain::Position> affected_tiles;
   Services::MapEditingService::MoveOptions opts{};
-  opts.merge_move = settings_.merge_move;
+  opts.merge_move = settings.merge_move;
   opts.brush_registry = bs ? &bs->getRegistry() : nullptr;
   const bool auto_border_enabled =
       bs != nullptr && bs->getSettingsService().getAutoBorder();
-  opts.borderize_drag = settings_.borderize_drag && auto_border_enabled;
-  opts.borderize_drag_threshold = settings_.borderize_drag_threshold;
+  opts.borderize_drag = settings.borderize_drag && auto_border_enabled;
+  opts.borderize_drag_threshold = settings.borderize_drag_threshold;
   if (opts.borderize_drag) {
-    const auto *client = client_data_ ? client_data_ : session->getClientData();
+    const auto *client =
+        ctx.client_data ? ctx.client_data : session->getClientData();
     const bool selection_has_ground =
         SelectionActions::selectionHasGround(*map, selection, client);
     opts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
@@ -199,58 +234,43 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
   }
 }
 
-void MapInputController::onMouseMove(const Domain::Position &pos,
-                                     Core::IMapDocumentView *document,
-                                     std::optional<int> live_mods) {
-  if (!is_brush_dragging_ || !brush_controller_ || !document) {
-    return;
+void MapBrushFeedbackCoordinator::cancelActiveDrag(
+    Brushes::BrushController *brush_controller,
+    Core::ISessionUiState *ui_state) {
+  if (is_brush_dragging_) {
+    is_brush_dragging_ = false;
+    if (brush_controller) {
+      brush_controller->cancelStroke();
+    }
   }
-  if (live_mods.has_value()) {
-    brush_controller_->updateStrokeModifiers(
-        static_cast<uint32_t>(*live_mods));
-  }
-  if (pos == last_brush_pos_) {
-    return;
-  }
-  last_brush_pos_ = pos;
-  brush_controller_->continueStroke(pos);
-  if (!brushOwnsDirtyNotification(brush_controller_)) {
-    document->setModified(true);
+  if (is_dragging_) {
+    is_dragging_ = false;
+    if (ui_state) {
+      ui_state->getPreviewService().clearPreview();
+    }
   }
 }
 
-void MapInputController::clearMagicWandPreview() noexcept {
-  wand_call_cache_key_.valid = false;
-  if (magic_wand_preview_cache_) {
-    magic_wand_preview_cache_->clear();
-  }
-}
-
-const MagicWandPreview *
-MapInputController::getMagicWandPreview() const noexcept {
-  return magic_wand_preview_cache_ ? &magic_wand_preview_cache_->preview
-                                   : nullptr;
-}
-
-void MapInputController::updateBucketPreview(
-    const Domain::ICoordinateTransformer &camera, const Domain::Position &pos,
-    bool ignore_room_walls, bool erase_mode, Core::IEditorSessionView *session,
-    int64_t anim_item_ms, int64_t anim_creature_ms,
-    std::optional<glm::vec2> pixel_offset) {
+void MapBrushFeedbackCoordinator::updateBucketPreview(
+    const Context &ctx, const Domain::ICoordinateTransformer &camera,
+    const Domain::Position &pos, bool ignore_room_walls, bool erase_mode,
+    Core::IEditorSessionView *session, int64_t anim_item_ms,
+    int64_t anim_creature_ms, std::optional<glm::vec2> pixel_offset,
+    HoveredItemPicker hovered_item_picker) {
   if (!session || !session->getMap() || !bucket_preview_cache_ ||
-      !brush_controller_ || !brush_controller_->isBucketMode() ||
-      !brush_controller_->getCurrentBrush() ||
-      !brush_controller_->canUseBucketForCurrentBrush()) {
-    clearBucketPreview();
+      !ctx.brush_controller || !ctx.brush_controller->isBucketMode() ||
+      !ctx.brush_controller->getCurrentBrush() ||
+      !ctx.brush_controller->canUseBucketForCurrentBrush()) {
+    clearBucketPreview(ctx.brush_controller);
     return;
   }
 
   Brushes::BrushSystem *bs =
-      brush_system_ ? brush_system_ : session->getBrushSystem();
+      ctx.brush_system ? ctx.brush_system : session->getBrushSystem();
   const Brushes::BrushRegistry *reg =
-      bs ? &bs->getRegistry() : brush_controller_->getBrushRegistry();
+      bs ? &bs->getRegistry() : ctx.brush_controller->getBrushRegistry();
   if (!reg) {
-    clearBucketPreview();
+    clearBucketPreview(ctx.brush_controller);
     return;
   }
 
@@ -278,23 +298,27 @@ void MapInputController::updateBucketPreview(
   req.map = session->getMap();
   req.map_mutation_epoch = session->getMapMutationEpoch();
   req.registry = reg;
-  req.brush_settings = brush_controller_->getBrushSettingsService();
-  req.client_data = client_data_ ? client_data_ : session->getClientData();
-  req.sprite_manager = sprite_manager_;
-  req.view_settings = view_settings_ ? view_settings_ : session->getViewSettings();
-  req.brush = brush_controller_->getCurrentBrush();
+  req.brush_settings = ctx.brush_controller->getBrushSettingsService();
+  req.client_data =
+      ctx.client_data ? ctx.client_data : session->getClientData();
+  req.sprite_manager = ctx.sprite_manager;
+  req.view_settings =
+      ctx.view_settings ? ctx.view_settings : session->getViewSettings();
+  req.brush = ctx.brush_controller->getCurrentBrush();
   req.cursor_pos = pos;
   req.viewport_bounds = MagicWandSelector::computeViewportBounds(camera, pos.z);
   req.active_floor = pos.z;
   req.zoom = camera.getZoom();
-  req.anim_item_ms = (anim_item_ms != 0) ? anim_item_ms : last_item_anim_ms_;
+  req.anim_item_ms = (anim_item_ms != 0) ? anim_item_ms : ctx.last_item_anim_ms;
   req.anim_creature_ms =
-      (anim_creature_ms != 0) ? anim_creature_ms : last_creature_anim_ms_;
+      (anim_creature_ms != 0) ? anim_creature_ms : ctx.last_creature_anim_ms;
   req.ignore_room_walls = ignore_room_walls;
   req.erase_mode = erase_mode;
+
   uint16_t hovered_border_id = 0;
-  if (pixel_offset.has_value() && sel_mask.empty() &&
-      settings_.use_pixel_perfect &&
+  const bool use_pixel_perfect =
+      ctx.selection_settings && ctx.selection_settings->use_pixel_perfect;
+  if (pixel_offset.has_value() && sel_mask.empty() && use_pixel_perfect &&
       req.brush->getType() == Brushes::BrushType::Ground && req.zoom > 0.0f) {
     const auto *tile = req.map->getTile(pos);
     bool has_reg_border = false;
@@ -308,7 +332,7 @@ void MapInputController::updateBucketPreview(
       }
     }
     if (has_reg_border) {
-      const uint16_t picked = pickPixelPerfectHoveredItemId(
+      const uint16_t picked = hovered_item_picker(
           pos, *pixel_offset, session, req.zoom, req.anim_item_ms);
       if (picked != 0 && reg->isRegisteredBorderItem(picked)) {
         hovered_border_id = picked;
@@ -322,30 +346,31 @@ void MapInputController::updateBucketPreview(
   BucketRegionPreview::update(req, *bucket_preview_cache_);
   const auto &pv = bucket_preview_cache_->preview;
   if (!pv.badge_text.empty()) {
-    brush_controller_->setBucketCursorHint(Core::CanvasCursorSpec{
+    ctx.brush_controller->setBucketCursorHint(Core::CanvasCursorSpec{
         .kind = pv.outside_selection_mask ? Core::CanvasCursorKind::NotAllowed
                                           : Core::CanvasCursorKind::Bucket,
         .badgeText = pv.badge_text,
         .badgeAccentArgb = pv.badge_accent_argb});
   } else {
-    brush_controller_->clearBucketCursorHint();
+    ctx.brush_controller->clearBucketCursorHint();
   }
 }
 
-void MapInputController::clearBucketPreview() noexcept {
+void MapBrushFeedbackCoordinator::clearBucketPreview(
+    Brushes::BrushController *brush_controller) noexcept {
   bucket_sel_cache_valid_ = false;
   bucket_sel_cache_positions_.clear();
   if (bucket_preview_cache_) {
     bucket_preview_cache_->clear();
   }
-  if (brush_controller_) {
-    brush_controller_->clearBucketCursorHint();
+  if (brush_controller) {
+    brush_controller->clearBucketCursorHint();
   }
 }
 
 const BucketPreviewData *
-MapInputController::getBucketPreview() const noexcept {
+MapBrushFeedbackCoordinator::getBucketPreview() const noexcept {
   return bucket_preview_cache_ ? &bucket_preview_cache_->preview : nullptr;
 }
 
-} // namespace MapEditor::Controllers
+} // namespace MapEditor::AppLogic

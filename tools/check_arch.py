@@ -48,10 +48,6 @@ QUALIFIED_CONTROLLER_RE = re.compile(
 FWD_NAMESPACE_LAYER_MAP: dict[str, str] = {
     "AppLogic": "Application",
 }
-SAME_CONTROLLER_HEADER_MAP: dict[str, set[str]] = {
-    "MapInputBrushFeedback": {"MapInputController"},
-    "StartupControllerActions": {"StartupController"},
-}
 LINE_COMMENT_RE = re.compile(r"//.*$")
 BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 TODO_RE = re.compile(r"\b(TODO|FIXME)\b(?!\s*\(#\d+\))")
@@ -182,7 +178,7 @@ def _check_layer_references(
                     forbidden_includes.append(f"{rel} -> {kind} {raw_ns}")
 
     if layer == "Controllers":
-        allowed_stems = {stem} | SAME_CONTROLLER_HEADER_MAP.get(stem, set())
+        allowed_stems = {stem}
         other_controllers = controller_header_stems - allowed_stems
 
         for fwd_match in FWD_TYPE_DECL_RE.finditer(code_only):
@@ -350,8 +346,7 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                 continue
 
             if layer == "Controllers" and inc_layer == "Controllers":
-                allowed_stems = {path.stem} | SAME_CONTROLLER_HEADER_MAP.get(path.stem, set())
-                if Path(resolved).stem not in allowed_stems:
+                if Path(resolved).stem != path.stem:
                     forbidden_includes.append(f"{rel} -> {resolved}")
 
     for name in ("AGENTS.md", "GEMINI.md"):
