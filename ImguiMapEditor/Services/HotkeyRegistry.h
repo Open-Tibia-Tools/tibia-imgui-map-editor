@@ -2,9 +2,11 @@
 
 #include "Core/KeyCodes.h"
 #include "Domain/HotkeyDefinitions.h"
+#include "Services/StoragePaths.h"
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace MapEditor {
 namespace Services {
@@ -58,15 +60,28 @@ public:
     void clear() { bindings_.clear(); }
 
     /**
+     * Replace bindings with built-in defaults while preserving user_config_path_.
+     */
+    void resetToDefaults();
+
+    void setUserConfigPath(std::filesystem::path path) {
+        user_config_path_ = std::move(path);
+    }
+    [[nodiscard]] const std::filesystem::path& getUserConfigPath() const noexcept {
+        return user_config_path_;
+    }
+
+    /**
      * Create registry with default bindings (matching data/hotkeys.toml).
      */
     static HotkeyRegistry createDefaults();
 
     /**
-     * Load registry from user hotkeys.toml or bundled data/hotkeys.toml,
-     * falling back to built-in defaults (saved to user config if missing).
+     * Load registry from user hotkeys.toml or bundled data/hotkeys.toml using
+     * the injected StoragePaths, falling back to built-in defaults (saved to
+     * user config if missing).
      */
-    static HotkeyRegistry loadOrCreateDefaults();
+    static HotkeyRegistry loadOrCreateDefaults(const StoragePaths& storage_paths);
 
     /**
      * Load registry from user_path (preferred) or bundled_path (fallback),
@@ -77,9 +92,17 @@ public:
         const std::filesystem::path& bundled_path = {});
 
     /**
-     * Persist hotkey bindings atomically to the user hotkeys.toml path.
+     * Persist this registry's bindings atomically to its configured user_config_path_.
      */
-    static bool saveToUserConfig(const Domain::HotkeyBindingMap& bindings);
+    [[nodiscard]] bool saveToUserConfig() const;
+
+    /**
+     * Persist hotkey bindings atomically to the user hotkeys.toml path resolved
+     * via the injected StoragePaths.
+     */
+    [[nodiscard]] static bool saveToUserConfig(
+        const Domain::HotkeyBindingMap& bindings,
+        const StoragePaths& storage_paths);
 
     /**
      * Format a binding as display string (e.g., "Ctrl+S").
@@ -88,6 +111,7 @@ public:
 
 private:
     Domain::HotkeyBindingMap bindings_;
+    std::filesystem::path user_config_path_;
 };
 
 } // namespace Services

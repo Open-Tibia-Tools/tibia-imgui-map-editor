@@ -64,7 +64,7 @@ void NewMapPanel::reset() {
 void NewMapPanel::refreshCachedClients() {
   cached_clients_.clear();
   if (!registry_) return;
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = registry_->getStoragePaths().getBundledDataDir();
   const uint32_t default_index = registry_->getDefaultVersion();
   for (const auto *cv : registry_->getAllVersions()) {
     if (!cv || !cv->isConfigured()) continue;

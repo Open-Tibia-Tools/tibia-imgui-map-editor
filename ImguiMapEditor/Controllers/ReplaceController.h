@@ -10,6 +10,7 @@
 #include "Services/Replace/ReplaceSessionState.h"
 #include "Services/Replace/RuleModel.h"
 #include "Services/Replace/VisualSimilarityService.h"
+#include "Services/StoragePaths.h"
 
 #include <chrono>
 #include <cstddef>
@@ -106,7 +107,8 @@ public:
       SessionResolver session_resolver,
       std::optional<std::filesystem::path> rules_toml_path = std::nullopt,
       std::optional<std::filesystem::path> visual_cache_dir = std::nullopt,
-      bool enable_visual_disk_cache = true);
+      bool enable_visual_disk_cache = true,
+      Services::StoragePaths storage_paths = Services::StoragePaths{});
 
   ~ReplaceController();
 

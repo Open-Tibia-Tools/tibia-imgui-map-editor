@@ -15,7 +15,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
-#include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/ClientConfigRemediationCoreTests.h"
@@ -567,7 +566,7 @@ int main() {
     try {
         TempDirGuard tmp("tme-client-config-remediation-tests");
         RemediationCoreTests::testAtomicFileWrites(tmp.path);
-        RemediationCoreTests::testStoragePaths();
+        RemediationCoreTests::testStoragePaths(tmp.path);
         RemediationCoreTests::testConfigServiceTomlRoundTrip(tmp.path);
         RemediationCoreTests::testAppSettingsAndTypography(tmp.path);
         RemediationCoreTests::testClientVersionPersistenceToml(tmp.path);

@@ -26,7 +26,8 @@ bool isDirectory(const std::filesystem::path &p) {
 }
 
 std::filesystem::path resolveDirInRoot(const std::filesystem::path &data_root,
-                                       std::string_view dir_name) {
+                                       std::string_view dir_name,
+                                       const StoragePaths &storage_paths) {
   if (dir_name.empty()) {
     return {};
   }
@@ -41,12 +42,13 @@ std::filesystem::path resolveDirInRoot(const std::filesystem::path &data_root,
     }
     return {};
   }
-  return StoragePaths::resolveVersionDataDir(dir_name);
+  return storage_paths.resolveVersionDataDir(dir_name);
 }
 
 bool hasPackMaterials(const std::filesystem::path &data_root,
-                      std::string_view dir_name) {
-  const auto dir = resolveDirInRoot(data_root, dir_name);
+                      std::string_view dir_name,
+                      const StoragePaths &storage_paths) {
+  const auto dir = resolveDirInRoot(data_root, dir_name, storage_paths);
   return !dir.empty() && isRegularFile(dir / "materials.xml");
 }
 
@@ -78,8 +80,10 @@ bool ClientVersionRegistry::migrateDataDirectories(
     return {};
   };
 
-  const bool has_crystal_pack = hasPackMaterials(data_root, "1525-CrystalServer");
-  const bool has_1330_pack = !resolveDirInRoot(data_root, "1330").empty();
+  const bool has_crystal_pack =
+      hasPackMaterials(data_root, "1525-CrystalServer", storage_paths_);
+  const bool has_1330_pack =
+      !resolveDirInRoot(data_root, "1330", storage_paths_).empty();
   bool migrated_any = false;
 
   for (auto &[index, cv] : versions_) {
@@ -102,7 +106,8 @@ bool ClientVersionRegistry::migrateDataDirectories(
       } else {
         const std::string tpl_dir =
             findTemplateDataDir(cv.getVersion(), cv.getDataSource());
-        if (!tpl_dir.empty() && !resolveDirInRoot(data_root, tpl_dir).empty()) {
+        if (!tpl_dir.empty() &&
+            !resolveDirInRoot(data_root, tpl_dir, storage_paths_).empty()) {
           target = tpl_dir;
         } else if (has_1330_pack) {
           target = "1330";
@@ -122,9 +127,10 @@ bool ClientVersionRegistry::migrateDataDirectories(
     if (current.empty() && cv.getVersion() != 0u) {
       std::string target =
           findTemplateDataDir(cv.getVersion(), cv.getDataSource());
-      if (target.empty() || resolveDirInRoot(data_root, target).empty()) {
+      if (target.empty() ||
+          resolveDirInRoot(data_root, target, storage_paths_).empty()) {
         const std::string ver_str = std::to_string(cv.getVersion());
-        if (!resolveDirInRoot(data_root, ver_str).empty()) {
+        if (!resolveDirInRoot(data_root, ver_str, storage_paths_).empty()) {
           target = ver_str;
         } else {
           target.clear();
@@ -147,7 +153,7 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
   std::error_code ec;
 
   // 1. Load built-in templates from bundled clients_templates.toml
-  const auto templates_path = StoragePaths::findBundledTemplatesToml();
+  const auto templates_path = storage_paths_.findBundledTemplatesToml();
   if (!templates_path.empty() && std::filesystem::exists(templates_path, ec) && !ec) {
     templates_ = ClientVersionPersistence::loadTemplatesFromToml(templates_path);
     spdlog::info("Loaded {} client templates from: {}",
@@ -158,7 +164,7 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
 
   // 2. Resolve saved clients file (respects pre-set clients_file_path_ for tests)
   if (clients_file_path_.empty()) {
-    clients_file_path_ = StoragePaths::getClientsSavedTomlPath();
+    clients_file_path_ = storage_paths_.getClientsSavedTomlPath();
   }
 
   ec.clear();
@@ -212,7 +218,7 @@ ClientVersionRegistry::getVersion(uint32_t index) const {
 
 const Domain::ClientVersion *
 ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) const {
-  const auto data_root = StoragePaths::getBundledDataDir();
+  const auto data_root = storage_paths_.getBundledDataDir();
   const Domain::ClientVersion *best = nullptr;
   auto score = [&data_root](const Domain::ClientVersion &cv) {
     return std::tuple<bool, bool, bool>(cv.validateFiles(data_root), cv.hasValidPaths(), cv.isDefault());
@@ -244,7 +250,7 @@ ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) c
 
 const Domain::ClientVersion *
 ClientVersionRegistry::findBestByVersion(uint32_t version) const {
-  const auto data_root = StoragePaths::getBundledDataDir();
+  const auto data_root = storage_paths_.getBundledDataDir();
   const Domain::ClientVersion *best = nullptr;
   auto score = [&data_root](const Domain::ClientVersion &cv) {
     return std::tuple<bool, bool, bool>(cv.validateFiles(data_root), cv.hasValidPaths(), cv.isDefault());

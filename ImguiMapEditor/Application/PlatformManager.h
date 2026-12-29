@@ -6,6 +6,7 @@
 #include "Platform/SdlPlatformPaths.h"
 #include "Platform/SdlSystemLauncher.h"
 #include "Services/ConfigService.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor {
 
@@ -20,9 +21,6 @@ public:
 
   PlatformManager(const PlatformManager &) = delete;
   PlatformManager &operator=(const PlatformManager &) = delete;
-
-  /// Register SDL3 platform paths with StoragePaths (safe before SettingsRegistry::load)
-  void initializePaths();
 
   /// Initialize SDL3 window and file dialog service.
   /// Must be called after SettingsRegistry is loaded and before GpuDevice init.
@@ -67,6 +65,12 @@ public:
   Core::ISystemLauncher &getSystemLauncher() noexcept {
     return system_launcher_;
   }
+  const Core::IPlatformPaths &getPlatformPaths() const noexcept {
+    return platform_paths_;
+  }
+  Services::StoragePaths getStoragePaths() const noexcept {
+    return Services::StoragePaths(&platform_paths_);
+  }
 
 private:
   Platform::SdlPlatformPaths platform_paths_;
@@ -74,7 +78,6 @@ private:
   Platform::ImGuiBackend imgui_backend_;
   Platform::SdlFileDialogService file_dialog_service_;
   Platform::SdlSystemLauncher system_launcher_;
-  bool paths_registered_ = false;
   bool window_initialized_ = false;
 };
 

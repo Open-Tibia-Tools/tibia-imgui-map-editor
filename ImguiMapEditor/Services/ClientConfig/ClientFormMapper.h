@@ -9,6 +9,7 @@
 #include "Domain/ClientVersionTypes.h"
 #include "Services/ClientAssetDetector.h"
 #include "Services/ClientConfig/ClientConfigDraft.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor::Services::ClientConfig {
 
@@ -25,7 +26,13 @@ public:
         bool needs_list_refresh = false;
     };
 
-    ClientFormMapper() = default;
+    ClientFormMapper() noexcept = default;
+    explicit ClientFormMapper(StoragePaths storage_paths) noexcept
+        : storage_paths_(storage_paths) {}
+
+    void setStoragePaths(StoragePaths storage_paths) noexcept {
+        storage_paths_ = storage_paths;
+    }
 
     // === Form State Access & Synchronization ===
     [[nodiscard]] const ClientConfigFormState& formState() const { return form_state_; }
@@ -102,6 +109,7 @@ private:
     void setDatSignatureHex(ClientConfigDraft& draft, std::string_view hex);
     void setSprSignatureHex(ClientConfigDraft& draft, std::string_view hex);
 
+    StoragePaths storage_paths_;
     ClientConfigFormState form_state_;
 };
 

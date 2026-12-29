@@ -76,7 +76,7 @@ void checkPixelRgb(const std::vector<uint8_t> &rgba, int w, int x, int y,
 void testMinimapRendererAndParity() {
   TestSupport::GpuTestContext ctx(true);
   Rendering::GpuPipelineCache pipelines;
-  const auto shadersDir = Services::StoragePaths::findBundledShadersDir();
+  const auto shadersDir = Services::StoragePaths{}.findBundledShadersDir();
   require(pipelines.initialize(ctx.device().handle(), shadersDir),
           "GpuPipelineCache::initialize failed");
   Rendering::GpuStagingRing staging;

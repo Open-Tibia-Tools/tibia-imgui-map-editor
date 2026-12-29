@@ -11,16 +11,7 @@ PlatformManager::PlatformManager() = default;
 
 PlatformManager::~PlatformManager() { shutdown(); }
 
-void PlatformManager::initializePaths() {
-  if (paths_registered_) {
-    return;
-  }
-  Services::StoragePaths::setPlatformPaths(&platform_paths_);
-  paths_registered_ = true;
-}
-
 bool PlatformManager::initializeWindow(Services::ConfigService &config) {
-  initializePaths();
   if (window_initialized_) {
     return true;
   }
@@ -44,7 +35,8 @@ bool PlatformManager::initializeImGui(
     backend_config.ini_path = config.getImGuiIniPath();
   }
   if (backend_config.font_search_dirs.empty()) {
-    if (const auto exe_dir = Services::StoragePaths::getExecutableDir();
+    const auto storage_paths = getStoragePaths();
+    if (const auto exe_dir = storage_paths.getExecutableDir();
         !exe_dir.empty()) {
       backend_config.font_search_dirs.push_back(exe_dir / "data" / "fonts");
     }
@@ -53,7 +45,7 @@ bool PlatformManager::initializeImGui(
         !ec && !cwd.empty()) {
       backend_config.font_search_dirs.push_back(cwd / "data" / "fonts");
     }
-    if (const auto bundled_data = Services::StoragePaths::getBundledDataDir();
+    if (const auto bundled_data = storage_paths.getBundledDataDir();
         !bundled_data.empty()) {
       backend_config.font_search_dirs.push_back(bundled_data / "fonts");
     }
@@ -69,10 +61,6 @@ void PlatformManager::shutdownWindow() {
     file_dialog_service_.setWindow(nullptr);
     window_controller_.shutdown();
     window_initialized_ = false;
-  }
-  if (paths_registered_) {
-    Services::StoragePaths::setPlatformPaths(nullptr);
-    paths_registered_ = false;
   }
 }
 

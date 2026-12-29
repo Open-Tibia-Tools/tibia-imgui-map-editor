@@ -74,8 +74,8 @@ MenuBar::MenuBar(Services::ViewSettings& view_settings,
       }) {
 }
 
-bool MenuBar::loadBundledMenuBar() {
-    const auto path = Services::StoragePaths::findBundledMenuBarToml();
+bool MenuBar::loadBundledMenuBar(const Services::StoragePaths& storage_paths) {
+    const auto path = storage_paths.findBundledMenuBarToml();
     if (path.empty()) {
         spdlog::error("[MenuBar] Bundled data/menubar.toml not found; using fallback menu.");
         return false;

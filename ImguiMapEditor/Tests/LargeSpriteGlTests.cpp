@@ -409,7 +409,7 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
 int main() {
   try {
     TestSupport::GpuTestContext ctx(true);
-    const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+    const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();
     Rendering::GpuPipelineCache pipelines;
     require(pipelines.initialize(ctx.device().handle(), shader_dir),
             "GpuPipelineCache::initialize failed");

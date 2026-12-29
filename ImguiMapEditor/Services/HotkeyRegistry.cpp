@@ -186,9 +186,13 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     return registry;
 }
 
-HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
-    return loadOrCreateDefaults(StoragePaths::getHotkeysTomlPath(),
-                                StoragePaths::findBundledHotkeysToml());
+void HotkeyRegistry::resetToDefaults() {
+    bindings_ = createDefaults().bindings_;
+}
+
+HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const StoragePaths& storage_paths) {
+    return loadOrCreateDefaults(storage_paths.getHotkeysTomlPath(),
+                                storage_paths.findBundledHotkeysToml());
 }
 
 HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(
@@ -199,6 +203,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(
     // 1. User-writable hotkeys.toml takes precedence
     if (!user_path.empty() && std::filesystem::exists(user_path, ec) && !ec) {
         HotkeyRegistry registry;
+        registry.user_config_path_ = user_path;
         if (IO::HotkeyTomlReader::load(user_path, registry.bindings_)) {
             mergeMissingBindings(registry, createDefaults());
             return registry;
@@ -209,6 +214,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(
     ec.clear();
     if (!bundled_path.empty() && std::filesystem::exists(bundled_path, ec) && !ec) {
         HotkeyRegistry registry;
+        registry.user_config_path_ = user_path;
         if (IO::HotkeyTomlReader::load(bundled_path, registry.bindings_)) {
             mergeMissingBindings(registry, createDefaults());
             return registry;
@@ -218,14 +224,24 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(
     // 3. Fallback to built-in defaults and persist to user config
     spdlog::info("[HotkeyRegistry] No valid hotkeys.toml found, generating defaults");
     HotkeyRegistry defaults = createDefaults();
+    defaults.user_config_path_ = user_path;
     if (!user_path.empty()) {
         IO::HotkeyTomlReader::save(user_path, defaults.bindings_);
     }
     return defaults;
 }
 
-bool HotkeyRegistry::saveToUserConfig(const Domain::HotkeyBindingMap& bindings) {
-    const auto user_path = StoragePaths::getHotkeysTomlPath();
+bool HotkeyRegistry::saveToUserConfig() const {
+    if (user_config_path_.empty()) {
+        spdlog::error("[HotkeyRegistry] User hotkeys path is empty");
+        return false;
+    }
+    return IO::HotkeyTomlReader::save(user_config_path_, bindings_);
+}
+
+bool HotkeyRegistry::saveToUserConfig(const Domain::HotkeyBindingMap& bindings,
+                                      const StoragePaths& storage_paths) {
+    const auto user_path = storage_paths.getHotkeysTomlPath();
     if (user_path.empty()) {
         spdlog::error("[HotkeyRegistry] User hotkeys path is empty");
         return false;

@@ -1,11 +1,16 @@
 #pragma once
 
+#include "Core/IPlatformPaths.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "IO/AtomicFile.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientVersionPersistence.h"
+#include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
+#include "Services/HotkeyRegistry.h"
+#include "Services/Replace/ReplaceRulesStore.h"
+#include "Services/SettingsRegistry.h"
 #include "Services/StoragePaths.h"
 #include "Tests/ClientConfigRemediationFixtures.h"
 #include "UI/Core/ImGuiContextData.h"
@@ -17,6 +22,7 @@
 #include <limits>
 #include <string>
 #include <toml++/toml.hpp>
+#include <utility>
 #include <vector>
 
 namespace RemediationCoreTests {
@@ -53,35 +59,144 @@ inline void testAtomicFileWrites(const fs::path& tmp) {
     require(!rFailEmpty.ok && !rFailEmpty.error.empty(), "Writing to empty path must fail cleanly");
 }
 
-inline void testStoragePaths() {
-    const fs::path exeDir = StoragePaths::getExecutableDir();
+inline void testStoragePaths(const fs::path& tmp) {
+    const StoragePaths defaults;
+    const fs::path exeDir = defaults.getExecutableDir();
     require(!exeDir.empty() && fs::is_directory(exeDir), "getExecutableDir must return valid directory");
 
     const bool expectedPortable =
         fs::exists(exeDir / "portable.flag") || fs::exists(exeDir / "clients_saved.toml");
-    require(StoragePaths::isPortableMode() == expectedPortable, "isPortableMode contract mismatch");
+    require(defaults.isPortableMode() == expectedPortable, "isPortableMode contract mismatch");
 
-    const fs::path userDir = StoragePaths::getUserConfigDir();
+    const fs::path userDir = defaults.getUserConfigDir();
     require(!userDir.empty(), "getUserConfigDir must be non-empty");
     if (expectedPortable) {
         require(userDir == exeDir, "Portable mode must resolve userConfigDir to executable dir");
     }
-    require(StoragePaths::getConfigTomlPath().filename() == "config.toml", "config.toml filename mismatch");
-    require(StoragePaths::getClientsSavedTomlPath().filename() == "clients_saved.toml",
+    require(defaults.getConfigTomlPath().filename() == "config.toml", "config.toml filename mismatch");
+    require(defaults.getClientsSavedTomlPath().filename() == "clients_saved.toml",
             "clients_saved.toml filename mismatch");
-    require(StoragePaths::getHotkeysTomlPath().filename() == "hotkeys.toml", "hotkeys.toml filename mismatch");
-    require(StoragePaths::getImGuiIniPath().filename() == "imgui.ini", "imgui.ini filename mismatch");
-    require(!StoragePaths::getBundledDataDir().empty(), "getBundledDataDir must be non-empty");
-    require(fs::is_regular_file(StoragePaths::findBundledTemplatesToml()),
+    require(defaults.getHotkeysTomlPath().filename() == "hotkeys.toml", "hotkeys.toml filename mismatch");
+    require(defaults.getImGuiIniPath().filename() == "imgui.ini", "imgui.ini filename mismatch");
+    require(!defaults.getBundledDataDir().empty(), "getBundledDataDir must be non-empty");
+    require(fs::is_regular_file(defaults.findBundledTemplatesToml()),
             "findBundledTemplatesToml failed to locate clients_templates.toml");
-    require(fs::is_regular_file(StoragePaths::findBundledHotkeysToml()),
+    require(fs::is_regular_file(defaults.findBundledHotkeysToml()),
             "findBundledHotkeysToml failed to locate hotkeys.toml");
-    require(fs::is_directory(StoragePaths::resolveVersionDataDir("1098")),
+    require(fs::is_directory(defaults.resolveVersionDataDir("1098")),
             "resolveVersionDataDir(\"1098\") failed");
-    require(fs::is_directory(StoragePaths::resolveVersionDataDir("data/1098")),
+    require(fs::is_directory(defaults.resolveVersionDataDir("data/1098")),
             "resolveVersionDataDir(\"data/1098\") failed");
-    require(StoragePaths::resolveVersionDataDir("nonexistent_version_99999").empty(),
+    require(defaults.resolveVersionDataDir("nonexistent_version_99999").empty(),
             "Unknown version data dir must return empty path");
+
+    // Injected IPlatformPaths DI contract: zero process-global state, full test isolation
+    struct FakePlatformPaths final : MapEditor::Core::IPlatformPaths {
+        fs::path base_dir;
+        fs::path pref_dir;
+        FakePlatformPaths(fs::path base, fs::path pref)
+            : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
+        fs::path getBaseDir() const override { return base_dir; }
+        fs::path getPrefDir() const override { return pref_dir; }
+    };
+
+    const fs::path rootA = tmp / "storage_di_a";
+    const fs::path rootB = tmp / "storage_di_b";
+    fs::create_directories(rootA / "bin");
+    fs::create_directories(rootA / "pref");
+    fs::create_directories(rootB / "bin");
+    fs::create_directories(rootB / "pref");
+
+    FakePlatformPaths fakeA{rootA / "bin", rootA / "pref"};
+    FakePlatformPaths fakeB{rootB / "bin", rootB / "pref"};
+    const StoragePaths pathsA(&fakeA);
+    const StoragePaths pathsB(&fakeB);
+
+    require(!pathsA.isPortableMode() && !pathsB.isPortableMode(),
+            "Fresh injected base dirs must not be in portable mode");
+    require(pathsA.getExecutableDir() == (rootA / "bin").lexically_normal() &&
+                pathsB.getExecutableDir() == (rootB / "bin").lexically_normal(),
+            "Simultaneous StoragePaths instances must resolve independent base dirs");
+    require(pathsA.getUserConfigDir() == (rootA / "pref").lexically_normal() &&
+                pathsB.getUserConfigDir() == (rootB / "pref").lexically_normal(),
+            "Non-portable StoragePaths must resolve userConfigDir to injected prefDir");
+    require(pathsA.getConfigTomlPath() == (rootA / "pref" / "config.toml").lexically_normal() &&
+                pathsA.getClientsSavedTomlPath() == (rootA / "pref" / "clients_saved.toml").lexically_normal() &&
+                pathsA.getHotkeysTomlPath() == (rootA / "pref" / "hotkeys.toml").lexically_normal() &&
+                pathsA.getPreviewItemsTomlPath() == (rootA / "pref" / "preview_items.toml").lexically_normal() &&
+                pathsA.getReplaceRulesTomlPath() == (rootA / "pref" / "replace_rules.toml").lexically_normal() &&
+                pathsA.getImGuiIniPath() == (rootA / "pref" / "imgui.ini").lexically_normal() &&
+                pathsA.getVisualSimilarityCacheDir() ==
+                    (rootA / "bin" / "data" / "visual_similarity_cache").lexically_normal(),
+            "Injected StoragePaths derived file paths mismatch");
+
+    // Portable flag in A affects ONLY pathsA, never pathsB
+    writeTextFile(rootA / "bin" / "portable.flag", "");
+    require(pathsA.isPortableMode() &&
+                pathsA.getUserConfigDir() == (rootA / "bin").lexically_normal(),
+            "portable.flag must enable portable mode on pathsA");
+    require(!pathsB.isPortableMode() &&
+                pathsB.getUserConfigDir() == (rootB / "pref").lexically_normal(),
+            "pathsA portable.flag must never leak into pathsB");
+    std::error_code ec;
+    fs::remove(rootA / "bin" / "portable.flag", ec);
+
+    // clients_saved.toml in base dir also enables portable mode
+    writeTextFile(rootA / "bin" / "clients_saved.toml", "");
+    require(pathsA.isPortableMode() &&
+                pathsA.getUserConfigDir() == (rootA / "bin").lexically_normal(),
+            "clients_saved.toml in base dir must enable portable mode");
+    fs::remove(rootA / "bin" / "clients_saved.toml", ec);
+
+    // Default-constructed ConfigService is in-memory only and never touches disk on destruction
+    {
+        ConfigService memOnly;
+        require(memOnly.getConfigPath().empty(), "Default ConfigService must be in-memory only");
+        memOnly.set("test.ephemeral", true);
+    }
+
+    // SettingsRegistry + HotkeyRegistry + ReplaceRulesStore strictly honor injected StoragePaths
+    {
+        SettingsRegistry settings(pathsB);
+        require(settings.load(), "SettingsRegistry(pathsB)::load failed");
+        require(settings.getConfig().getConfigPath() == pathsB.getConfigTomlPath(),
+                "SettingsRegistry must bind ConfigService to injected StoragePaths");
+        require(settings.getVersionRegistry().getClientsFilePath() == pathsB.getClientsSavedTomlPath(),
+                "SettingsRegistry must bind ClientVersionRegistry to injected StoragePaths");
+        require(settings.getHotkeyRegistry().getUserConfigPath() == pathsB.getHotkeysTomlPath(),
+                "SettingsRegistry must bind HotkeyRegistry to injected StoragePaths");
+        settings.getConfig().set("test.isolated", true);
+        settings.save();
+        require(fs::exists(pathsB.getConfigTomlPath()),
+                "SettingsRegistry::save must write config.toml inside injected pref dir");
+
+        settings.getHotkeyRegistry().resetToDefaults();
+        require(settings.getHotkeyRegistry().getUserConfigPath() == pathsB.getHotkeysTomlPath(),
+                "HotkeyRegistry::resetToDefaults must preserve injected user config path");
+        require(settings.getHotkeyRegistry().saveToUserConfig() &&
+                    fs::exists(pathsB.getHotkeysTomlPath()),
+                "HotkeyRegistry::saveToUserConfig must write inside injected pref dir");
+        require(!fs::exists(pathsA.getConfigTomlPath()) && !fs::exists(pathsA.getHotkeysTomlPath()),
+                "Writes through pathsB must never touch pathsA");
+    }
+
+    // ClientVersionRegistry preserves explicit temp-path override over injected StoragePaths
+    {
+        const fs::path overrideClients = tmp / "explicit_override_clients.toml";
+        ClientVersionRegistry overrideReg(pathsB);
+        overrideReg.setClientsFilePath(overrideClients);
+        ConfigService dummyCfg;
+        require(overrideReg.loadDefaults(dummyCfg), "ClientVersionRegistry::loadDefaults failed");
+        require(overrideReg.getClientsFilePath() == overrideClients,
+                "ClientVersionRegistry::loadDefaults must preserve pre-set clients_file_path_");
+    }
+
+    // ReplaceRulesStore constructed from StoragePaths targets injected pref dir
+    {
+        const MapEditor::Services::Replace::ReplaceRulesStore store(pathsB);
+        require(store.getStoragePath() == pathsB.getReplaceRulesTomlPath(),
+                "ReplaceRulesStore(StoragePaths) must resolve replace_rules.toml in injected pref dir");
+    }
 }
 
 inline void testConfigServiceTomlRoundTrip(const fs::path& tmp) {

@@ -150,7 +150,7 @@ bool ClientVersionManager::preflightTargetClient(
     return false;
   }
 
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = registry.getStoragePaths().getBundledDataDir();
   if (!target->isConfigured() || !target->validateFiles(data_root)) {
     const std::string display_name =
         target->getName().empty()

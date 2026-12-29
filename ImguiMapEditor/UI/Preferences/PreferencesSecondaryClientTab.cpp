@@ -25,7 +25,7 @@ void PreferencesSecondaryClientTab::refreshPresets() {
     return;
   }
 
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = version_registry_->getStoragePaths().getBundledDataDir();
   for (const auto *cv : version_registry_->getAllVersions()) {
     if (!cv || cv->getClientPath().empty()) {
       continue;

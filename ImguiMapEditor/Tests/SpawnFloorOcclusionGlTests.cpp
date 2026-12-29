@@ -235,7 +235,7 @@ struct SpawnTestRig {
                Rendering::GpuPipelineCache &gpu_pipelines,
                Rendering::GpuStagingRing &gpu_staging)
       : ctx(gpu_ctx), pipelines(gpu_pipelines), staging(gpu_staging),
-        shader_dir(Services::StoragePaths::findBundledShadersDir()),
+        shader_dir(Services::StoragePaths{}.findBundledShadersDir()),
         sprite_source(std::make_shared<SyntheticSpriteSource>()) {
     sprite_source->add(10, 120, 120, 120); // Floor 15 / Floor 7 gray ground
     sprite_source->add(11, 40, 180, 60);   // Floor 14 solid green cave ground
@@ -633,7 +633,7 @@ int main() {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;
-    const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+    const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
     require(pipelines.initialize(ctx.device().handle(), shader_dir),
             "GpuPipelineCache::initialize failed");
     Rendering::GpuStagingRing staging;

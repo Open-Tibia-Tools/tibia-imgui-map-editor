@@ -270,7 +270,7 @@ void testShaderLoaderResolveShaderPaths() {
               sprite_meta.fragment.num_samplers == 1u,
           "ShaderMetadata must define sprite_batch metadata");
 
-  const auto bundled = Services::StoragePaths::findBundledShadersDir();
+  const auto bundled = Services::StoragePaths{}.findBundledShadersDir();
   require(!bundled.empty(),
           "StoragePaths::findBundledShadersDir() must locate shaders directory");
   const auto compiled_root =

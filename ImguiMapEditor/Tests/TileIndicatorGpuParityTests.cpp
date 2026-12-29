@@ -110,7 +110,7 @@ size_t countDiffPixels(const std::vector<uint8_t> &a,
 
 void runGpuParityTest() {
   TestSupport::GpuTestContext ctx(true);
-  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   Rendering::GpuPipelineCache pipelines;
   require(pipelines.initialize(ctx.device().handle(), shader_dir),
           "GpuPipelineCache::initialize failed");

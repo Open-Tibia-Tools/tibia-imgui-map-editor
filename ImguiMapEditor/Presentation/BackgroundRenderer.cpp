@@ -12,7 +12,8 @@
 
 namespace MapEditor::Presentation {
 
-bool BackgroundRenderer::tryLoad(Rendering::GpuDevice *device) {
+bool BackgroundRenderer::tryLoad(Rendering::GpuDevice *device,
+                                 const Services::StoragePaths &storage_paths) {
   if (load_attempted_) {
     return texture_.isValid();
   }
@@ -24,7 +25,7 @@ bool BackgroundRenderer::tryLoad(Rendering::GpuDevice *device) {
   // Resolve bundled background.jpg via StoragePaths so launching from an
   // arbitrary working directory still finds the asset.
   const std::filesystem::path bg_path =
-      Services::StoragePaths::findBundledFile("background.jpg");
+      storage_paths.findBundledFile("background.jpg");
   if (bg_path.empty()) {
     spdlog::debug("Background image not found: data/background.jpg");
     return false;

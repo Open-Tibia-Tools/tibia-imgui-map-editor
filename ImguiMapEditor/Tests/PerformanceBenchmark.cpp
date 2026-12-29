@@ -346,7 +346,7 @@ int main(int argc, char **argv) {
   }
   fs::create_directories(golden_dir, ec);
 
-  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   GpuBenchContext gpu(debug_gpu, normalizeDriverArg(driver_arg), shader_dir);
   std::cout << "=== Tibia ImGui Map Editor Performance Benchmark (" << backend << ") ===\n";
   std::cout << "SDL_GPU driver: " << gpu.driver_name << " | Debug: " << (debug_gpu ? 1 : 0) << "\n";

@@ -224,7 +224,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
     return;
   }
 
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = versions_.getStoragePaths().getBundledDataDir();
   if (index == 0) {
     index = current_client_index_;
   }
@@ -330,7 +330,7 @@ void MapOperationHandler::handleOpenSecMapDirect(
         sec_folder, existing_client_data_, existing_sprite_manager_);
   } else {
     current_client_index_ = index;
-    const auto data_root = Services::StoragePaths::getBundledDataDir();
+    const auto data_root = versions_.getStoragePaths().getBundledDataDir();
     const auto *cv = versions_.getVersion(current_client_index_);
     if (current_client_index_ == 0 || !cv ||
         cv->getDataSource() != Domain::ItemDataSource::SRV ||
@@ -352,7 +352,7 @@ void MapOperationHandler::handleOpenSecMapDirect(
 
 void MapOperationHandler::handleOpenSecMapFromMenu(
     const std::filesystem::path &folder) {
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = versions_.getStoragePaths().getBundledDataDir();
   const uint32_t index =
       compatibility_->findFirstValidSrvClientIndex(data_root);
   if (index > 0) {

@@ -244,7 +244,7 @@ bool HotkeyEditorModal::applyPending(Services::HotkeyRegistry &registry) {
   draft_.bindings[static_cast<size_t>(draft_.selected_index)] = updated;
   registry.registerBinding(updated);
 
-  if (Services::HotkeyRegistry::saveToUserConfig(registry.getAllBindings())) {
+  if (registry.saveToUserConfig()) {
     const std::string shortcut = Services::HotkeyRegistry::formatShortcut(updated);
     spdlog::info("Set {} to {}", updated.action_id, shortcut);
   } else {

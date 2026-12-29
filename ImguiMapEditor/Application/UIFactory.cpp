@@ -42,6 +42,7 @@
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace MapEditor {
@@ -105,7 +106,8 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       });
 
   components.icon_texture_cache = std::make_unique<UI::IconTextureCache>();
-  components.icon_texture_cache->loadAll("assets/png", gpu_device);
+  components.icon_texture_cache->loadAll("assets/png", gpu_device,
+                                         ctx.storage_paths);
   components.brush_settings_panel =
       std::make_unique<UI::Panels::BrushSettingsPanel>(
           &ctx.brush_system.getSettingsService(), &ctx.brush_controller,
@@ -139,7 +141,8 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
       std::make_unique<Controllers::SearchController>();
   components.replace_controller =
       std::make_unique<Controllers::ReplaceController>(
-          Controllers::ReplaceSessionResolver{});
+          Controllers::ReplaceSessionResolver{}, std::nullopt, std::nullopt,
+          true, ctx.storage_paths);
   components.search_results_panel =
       std::make_unique<UI::Panels::SearchResultsPanel>();
 
@@ -189,7 +192,7 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
   components.menu_bar->setPaletteDependencies(
       components.palette_window_manager.get(),
       &ctx.tileset_service.getPaletteRegistry());
-  components.menu_bar->loadBundledMenuBar();
+  components.menu_bar->loadBundledMenuBar(ctx.storage_paths);
 
   components.ribbon_controller =
       std::make_unique<UI::Ribbon::RibbonController>();

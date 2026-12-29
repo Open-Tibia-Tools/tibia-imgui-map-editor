@@ -106,9 +106,10 @@ inline std::string normalizeGpuDriverArg(std::string_view arg) {
 
 inline fs::path findDataRoot() {
   std::error_code ec;
-  const auto bundled = Services::StoragePaths::getBundledDataDir();
+  const Services::StoragePaths storage_paths;
+  const auto bundled = storage_paths.getBundledDataDir();
   if (fs::is_directory(bundled / "1098", ec)) return bundled;
-  const auto exe = Services::StoragePaths::getExecutableDir();
+  const auto exe = storage_paths.getExecutableDir();
   const auto cwd = fs::current_path(ec);
   for (const auto &cand : {cwd / "data", exe / ".." / ".." / "data",
                            exe / ".." / "data", cwd / ".." / "data"}) {
@@ -120,7 +121,7 @@ inline fs::path findDataRoot() {
 
 inline fs::path findAssetsPngDir() {
   std::error_code ec;
-  const auto exe = Services::StoragePaths::getExecutableDir();
+  const auto exe = Services::StoragePaths{}.getExecutableDir();
   const auto cwd = fs::current_path(ec);
   for (const auto &cand : {cwd / "assets" / "png", exe / "assets" / "png",
                            exe / ".." / "assets" / "png", exe / ".." / ".." / "assets" / "png"}) {
@@ -132,7 +133,7 @@ inline fs::path findAssetsPngDir() {
 
 inline fs::path findFontFile(const char *name) {
   std::error_code ec;
-  const auto exe = Services::StoragePaths::getExecutableDir();
+  const auto exe = Services::StoragePaths{}.getExecutableDir();
   const auto cwd = fs::current_path(ec);
   const auto data_root = findDataRoot();
   for (const auto &cand : {data_root / "fonts" / name, cwd / "data" / "fonts" / name,
@@ -622,8 +623,9 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
     menu_bar.setBrushSettingsService(&brush_system.getSettingsService());
     menu_bar.setHotkeyRegistry(&hotkey_reg);
     menu_bar.setPaletteDependencies(&palette_mgr, &tileset_svc.getPaletteRegistry());
-    if (const auto mb_toml = Services::StoragePaths::findBundledMenuBarToml(); !mb_toml.empty()) {
-      (void)menu_bar.loadBundledMenuBar();
+    const Services::StoragePaths storage_paths;
+    if (const auto mb_toml = storage_paths.findBundledMenuBarToml(); !mb_toml.empty()) {
+      (void)menu_bar.loadBundledMenuBar(storage_paths);
     }
 
     UI::Ribbon::RibbonController ribbon;

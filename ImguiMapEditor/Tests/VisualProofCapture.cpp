@@ -432,7 +432,7 @@ int main(int argc, char **argv) {
   }
   fs::create_directories(out_dir, ec);
 
-  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   const fs::path bundled_root = VisualProof::findDataRoot();
   VisualProof::GpuOffscreenContext gpu(
       debug_gpu, VisualProof::normalizeGpuDriverArg(driver_arg), shader_dir);

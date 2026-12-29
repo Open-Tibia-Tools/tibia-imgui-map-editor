@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/ClientVersion.h"
+#include "Services/StoragePaths.h"
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -12,14 +13,20 @@ class ConfigService;
 
 class ClientVersionRegistry {
 public:
-  ClientVersionRegistry() = default;
+  ClientVersionRegistry() noexcept = default;
+  explicit ClientVersionRegistry(StoragePaths storage_paths) noexcept
+      : storage_paths_(storage_paths) {}
   ~ClientVersionRegistry() = default;
+
+  [[nodiscard]] const StoragePaths &getStoragePaths() const noexcept {
+    return storage_paths_;
+  }
 
   bool loadDefaults(const ConfigService &config);
 
   /**
    * Heal missing or stale Protobuf/saved data directories against `data_root`
-   * (defaults to StoragePaths::getBundledDataDir() when empty).
+   * (defaults to the injected StoragePaths::getBundledDataDir() when empty).
    * @return true if any profile's dataDirectory was updated.
    */
   bool migrateDataDirectories(const std::filesystem::path &data_root = {});
@@ -56,6 +63,7 @@ public:
   void setClientsFilePath(const std::filesystem::path &p) { clients_file_path_ = p; }
 
 private:
+  StoragePaths storage_paths_;
   std::map<uint32_t, Domain::ClientVersion> versions_;
   uint32_t default_index_ = 0;
   uint32_t next_index_ = 0;

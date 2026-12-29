@@ -104,7 +104,7 @@ void RenderOrchestrator::render(Context &ctx) {
         (ctx.rendering_manager && ctx.rendering_manager->isGpuInitialized())
             ? ctx.rendering_manager->getGpuDevice()
             : nullptr;
-    background_renderer_.tryLoad(gpu_device); // Lazy load on first use
+    background_renderer_.tryLoad(gpu_device, ctx.storage_paths); // Lazy load on first use
     background_renderer_.render();
   }
 

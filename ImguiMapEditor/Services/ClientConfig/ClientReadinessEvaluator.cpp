@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "IO/Protobuf/CatalogContentCodec.h"
-#include "Services/StoragePaths.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 
@@ -180,10 +179,6 @@ void evaluateItemsXmlReadiness(const Domain::ClientVersion& cv,
 
 } // namespace
 
-void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft) {
-    initDraftOrigins(draft, StoragePaths::getBundledDataDir());
-}
-
 void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft,
                                                 const std::filesystem::path& data_root) {
     const auto& cv = draft.client;
@@ -223,10 +218,6 @@ void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft,
             ? AssetSourceOrigin::BundledData
             : AssetSourceOrigin::UserOverride;
     }
-}
-
-void ClientReadinessEvaluator::refreshDraftReadiness(ClientConfigDraft& draft) {
-    refreshDraftReadiness(draft, StoragePaths::getBundledDataDir());
 }
 
 void ClientReadinessEvaluator::refreshDraftReadiness(ClientConfigDraft& draft,

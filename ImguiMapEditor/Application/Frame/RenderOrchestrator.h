@@ -1,6 +1,7 @@
 #pragma once
 #include "Application/SearchMediator.h"
 #include "Presentation/BackgroundRenderer.h"
+#include "Services/StoragePaths.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Panels/SearchResultsPanel.h"
 #include <cstdint>
@@ -101,6 +102,7 @@ public:
     // Platform
     Platform::ImGuiBackend *imgui_backend = nullptr;
     Platform::SdlWindow *window = nullptr;
+    Services::StoragePaths storage_paths{};
 
     // State
     AppStateManager *state_manager = nullptr;

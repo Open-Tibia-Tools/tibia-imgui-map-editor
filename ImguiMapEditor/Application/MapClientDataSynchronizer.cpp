@@ -98,6 +98,7 @@ template <typename LoaderFunc>
 bool tryLoadResource(const std::filesystem::path &filename,
                      const std::filesystem::path &map_dir,
                      const std::filesystem::path &client_path,
+                     const std::filesystem::path &bundled_root,
                      LoaderFunc loader) {
   struct SearchLocation {
     std::filesystem::path path;
@@ -113,7 +114,6 @@ bool tryLoadResource(const std::filesystem::path &filename,
     search_locations.push_back(
         {client_path / filename, "Loaded {} from client directory"});
   }
-  const auto bundled_root = Services::StoragePaths::getBundledDataDir();
   if (!bundled_root.empty()) {
     search_locations.push_back(
         {bundled_root / filename, "Loaded bundled {}"});
@@ -378,10 +378,10 @@ void MapClientDataSynchronizer::syncBrushAndCreatureBindings(
     });
   }
 
-  const auto user_preview_toml =
-      Services::StoragePaths::getPreviewItemsTomlPath();
+  const auto &storage_paths = version_registry_.getStoragePaths();
+  const auto user_preview_toml = storage_paths.getPreviewItemsTomlPath();
   const auto bundled_preview_toml =
-      Services::StoragePaths::findBundledPreviewItemsToml();
+      storage_paths.findBundledPreviewItemsToml();
   bool loaded_base_toml = false;
   if (isFilePresent(bundled_preview_toml)) {
     loaded_base_toml = client_data.loadPreviewItemsToml(bundled_preview_toml);
@@ -494,11 +494,12 @@ bool MapClientDataSynchronizer::tryLoadItems(
         Utils::fromUtf8Path(custom_items_xml_path));
     return false;
   }
-  if (tryLoadResource("items.xml", map_dir, client_path, load)) {
+  const auto bundled_root = version_registry_.getStoragePaths().getBundledDataDir();
+  if (tryLoadResource("items.xml", map_dir, client_path, bundled_root, load)) {
     return true;
   }
   if (tryLoadResource(std::filesystem::path("items") / "items.xml", map_dir,
-                      client_path, load)) {
+                      client_path, bundled_root, load)) {
     return true;
   }
   if (!version_data_path.empty()) {
@@ -532,7 +533,7 @@ bool MapClientDataSynchronizer::resolveClientIndexForOtbm(
   const Domain::ClientVersion *version = nullptr;
   const bool is_protobuf_map =
       IO::MapFormatDetector::isHeaderProtobufMap(path, header);
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = version_registry_.getStoragePaths().getBundledDataDir();
 
   if (is_protobuf_map) {
     for (const auto *cv : version_registry_.getAllVersions()) {
@@ -593,7 +594,7 @@ ClientDataLoadOutput MapClientDataSynchronizer::load(
   const auto client_path = version_info->getClientPath();
   const auto effective_source =
       source_override.value_or(version_info->getDataSource());
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = version_registry_.getStoragePaths().getBundledDataDir();
 
   std::filesystem::path final_metadata_path;
   if (!validateClientFiles(client_index, *version_info, effective_source,
@@ -620,9 +621,10 @@ ClientDataLoadOutput MapClientDataSynchronizer::load(
                                  ? pending_path
                                  : pending_path.parent_path();
 
+  const auto &storage_paths = version_registry_.getStoragePaths();
   std::filesystem::path version_data_path;
   if (!version_info->getDataDirectory().empty()) {
-    version_data_path = Services::StoragePaths::resolveVersionDataDir(
+    version_data_path = storage_paths.resolveVersionDataDir(
         version_info->getDataDirectory());
   }
   if (version_data_path.empty()) {

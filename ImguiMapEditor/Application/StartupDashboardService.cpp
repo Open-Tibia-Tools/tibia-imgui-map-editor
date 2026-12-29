@@ -142,7 +142,7 @@ std::vector<UI::ClientRowCache>
 StartupDashboardService::buildClientRows() const {
   const auto all_versions = registry_.getAllVersions();
   const uint32_t default_index = registry_.getDefaultVersion();
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = registry_.getStoragePaths().getBundledDataDir();
 
   std::vector<UI::ClientRowCache> rows;
   rows.reserve(all_versions.size());
@@ -228,7 +228,7 @@ UI::SelectedMapInfo StartupDashboardService::buildSelectedMapInfo(
   map_info.height = ver.height;
 
   const uint32_t client_version_id = ver.client_version_minor;
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = registry.getStoragePaths().getBundledDataDir();
   const bool is_proto_map =
       IO::MapFormatDetector::isHeaderProtobufMap(path, otbm_result) ||
       isOtbmV5OrV6ProtobufItems(ver.otbm_version, ver.client_version_major,
@@ -301,7 +301,7 @@ const Domain::ClientVersion *StartupDashboardService::autoMatchClient(
   const Domain::ClientVersion *matched_version = nullptr;
   std::error_code ec;
   const bool is_sec = std::filesystem::is_directory(map_path, ec);
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = registry_.getStoragePaths().getBundledDataDir();
 
   const bool is_proto_map =
       map_info.valid && !is_sec &&
@@ -356,7 +356,8 @@ const Domain::ClientVersion *StartupDashboardService::autoMatchClient(
 }
 
 StartupClientCompatibility StartupDashboardService::evaluateCompatibility(
-    const Domain::ClientVersion *client, const UI::SelectedMapInfo &map_info) {
+    const Domain::ClientVersion *client, const UI::SelectedMapInfo &map_info,
+    const std::filesystem::path &data_root) {
   StartupClientCompatibility result;
 
   if (!client) {
@@ -396,9 +397,11 @@ StartupClientCompatibility StartupDashboardService::evaluateCompatibility(
   result.client_info.data_directory = client->getDataDirectory();
   result.client_info.description = client->getDescription();
 
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto resolved_root =
+      data_root.empty() ? Services::StoragePaths{}.getBundledDataDir()
+                        : data_root;
   const bool configured =
-      client->isConfigured() && client->validateFiles(data_root);
+      client->isConfigured() && client->validateFiles(resolved_root);
   result.client_not_configured = !configured;
 
   if (!map_info.valid) {

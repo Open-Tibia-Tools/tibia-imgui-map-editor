@@ -120,7 +120,7 @@ ClientRowCache AvailableClientsPanel::buildRowCache(
   cache.name = client.getName();
   cache.configured = client.isConfigured();
   const auto resolved_root = data_root.empty()
-                                 ? Services::StoragePaths::getBundledDataDir()
+                                 ? Services::StoragePaths{}.getBundledDataDir()
                                  : data_root;
   cache.files_valid = cache.configured && client.validateFiles(resolved_root);
   cache.is_default =

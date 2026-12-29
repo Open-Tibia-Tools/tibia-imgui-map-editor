@@ -221,7 +221,8 @@ void StartupController::handleClientAutoMatch(
 void StartupController::evaluateClientCompatibility(
     const Domain::ClientVersion *client) {
   applyCompatibility(StartupDashboardService::evaluateCompatibility(
-      client, dialog_.getSelectedMapInfo()));
+      client, dialog_.getSelectedMapInfo(),
+      registry_.getStoragePaths().getBundledDataDir()));
 }
 
 void StartupController::handleClientSelection(uint32_t index) {

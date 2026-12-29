@@ -38,15 +38,16 @@ ReplaceController::ReplaceController(
     SessionResolver session_resolver,
     std::optional<std::filesystem::path> rules_toml_path,
     std::optional<std::filesystem::path> visual_cache_dir,
-    bool enable_visual_disk_cache)
+    bool enable_visual_disk_cache,
+    Services::StoragePaths storage_paths)
     : session_resolver_(std::move(session_resolver)),
       rules_store_(rules_toml_path
                        ? std::move(*rules_toml_path)
-                       : Services::StoragePaths::getReplaceRulesTomlPath()),
+                       : storage_paths.getReplaceRulesTomlPath()),
       visual_cache_dir_(
           visual_cache_dir
               ? std::move(*visual_cache_dir)
-              : Services::StoragePaths::getVisualSimilarityCacheDir()),
+              : storage_paths.getVisualSimilarityCacheDir()),
       enable_visual_disk_cache_(enable_visual_disk_cache) {
   if (const auto res = rules_store_.load(); !res.ok) {
     spdlog::warn("[ReplaceController] Failed to load replace rules: {}",

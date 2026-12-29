@@ -123,8 +123,10 @@ bool Application::initialize() {
 }
 
 bool Application::initializePlatform() {
-  platform_manager_.initializePaths();
-  settings_registry_ = std::make_unique<Services::SettingsRegistry>();
+  const Services::StoragePaths storage_paths =
+      platform_manager_.getStoragePaths();
+  settings_registry_ =
+      std::make_unique<Services::SettingsRegistry>(storage_paths);
 
   static_assert(Services::AppSettings::DEFAULT_UI_FONT_SIZE == UI::Typography::DEFAULT_BASE_SIZE &&
                 Services::AppSettings::MIN_UI_FONT_SIZE == UI::Typography::MIN_BASE_SIZE &&
@@ -133,7 +135,7 @@ bool Application::initializePlatform() {
 
   if (!settings_registry_->load()) return false;
 
-  if (const auto shaders_dir = Services::StoragePaths::findBundledShadersDir();
+  if (const auto shaders_dir = storage_paths.findBundledShadersDir();
       !shaders_dir.empty()) {
     shader_directory_ = shaders_dir;
     rendering_manager_.setShaderDirectory(shaders_dir);
@@ -256,7 +258,8 @@ void Application::initializeUIComponents() {
       .technical_items = &settings_registry_->getTechnicalItems(),
       .rendering_manager = &rendering_manager_,
       .file_dialog_service = &platform_manager_.getFileDialogService(),
-      .system_launcher = &platform_manager_.getSystemLauncher()};
+      .system_launcher = &platform_manager_.getSystemLauncher(),
+      .storage_paths = platform_manager_.getStoragePaths()};
 
   ui_ = UIFactory::create(ctx);
 }
@@ -638,6 +641,7 @@ void Application::render() {
       // Platform
       .imgui_backend = &platform_manager_.getImGuiBackend(),
       .window = &platform_manager_.getWindow(),
+      .storage_paths = platform_manager_.getStoragePaths(),
       // State
       .state_manager = &state_manager_,
       .tab_manager = &tab_manager_,

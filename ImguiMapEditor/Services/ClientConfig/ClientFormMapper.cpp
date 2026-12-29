@@ -218,7 +218,8 @@ ClientFormMapper::EditOutcome ClientFormMapper::applyIntField(ClientConfigDraft&
             draft.client.setDatFormat(Domain::datFormatForVersion(clamped));
         }
         markDirty(draft, "version");
-        ClientReadinessEvaluator::refreshDraftReadiness(draft);
+        ClientReadinessEvaluator::refreshDraftReadiness(
+            draft, storage_paths_.getBundledDataDir());
         syncFromDraft(&draft, default_index);
         outcome.needs_list_refresh = true;
         break;
@@ -274,7 +275,8 @@ void ClientFormMapper::applyDataSource(ClientConfigDraft& draft,
         draft.client.setDatFormat(Domain::DatFormat::Format1057);
     }
     markDirty(draft, "dataSource");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
     syncFromDraft(&draft, default_index);
 }
 
@@ -401,7 +403,8 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
     bool locked_active) {
     draft.last_detection = detailed;
     if (!detailed.fatal_error.empty()) {
-        ClientReadinessEvaluator::refreshDraftReadiness(draft);
+        ClientReadinessEvaluator::refreshDraftReadiness(
+            draft, storage_paths_.getBundledDataDir());
         return;
     }
 
@@ -478,7 +481,7 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
         const std::string cur_dir = cv.getDataDirectory();
         const bool cur_dir_exists =
             !cur_dir.empty() &&
-            !StoragePaths::resolveVersionDataDir(cur_dir).empty();
+            !storage_paths_.resolveVersionDataDir(cur_dir).empty();
         cv.setDataSource(Domain::ItemDataSource::Protobuf);
         if (cv.getDatFormat() == Domain::DatFormat::Unknown) {
             cv.setDatFormat(Domain::DatFormat::Format1057);
@@ -510,14 +513,14 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
         if (draft.data_dir_origin != AssetSourceOrigin::UserOverride && stale_proto_dir) {
             std::string healed;
             if (proto_tpl && !proto_tpl->data_directory.empty() &&
-                !StoragePaths::resolveVersionDataDir(proto_tpl->data_directory).empty()) {
+                !storage_paths_.resolveVersionDataDir(proto_tpl->data_directory).empty()) {
                 healed = proto_tpl->data_directory;
             } else if (detailed.matched_data_directory &&
                        !detailed.matched_data_directory->empty()) {
                 healed = *detailed.matched_data_directory;
-            } else if (!StoragePaths::resolveVersionDataDir("1525-CrystalServer").empty()) {
+            } else if (!storage_paths_.resolveVersionDataDir("1525-CrystalServer").empty()) {
                 healed = "1525-CrystalServer";
-            } else if (!StoragePaths::resolveVersionDataDir("1330").empty()) {
+            } else if (!storage_paths_.resolveVersionDataDir("1330").empty()) {
                 healed = "1330";
             }
             if (!healed.empty() && healed != cur_dir) {
@@ -578,7 +581,8 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
     }
 
     draft.is_dirty = true;
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
 }
 
 void ClientFormMapper::setClientPath(ClientConfigDraft& draft,
@@ -586,19 +590,21 @@ void ClientFormMapper::setClientPath(ClientConfigDraft& draft,
                                      bool sync_form) {
     draft.client.setClientPath(path);
     markDirty(draft, "clientPath");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
     copyResolvedPathsToForm(draft, sync_form ? std::string_view{} : std::string_view{"clientPath"});
 }
 
 void ClientFormMapper::setDataDirectory(ClientConfigDraft& draft,
                                         std::string_view dir,
                                         bool sync_form) {
+    const auto data_root = storage_paths_.getBundledDataDir();
     auto [stored, origin] = ClientReadinessEvaluator::normalizeDataDirectory(
-        dir, StoragePaths::getBundledDataDir());
+        dir, data_root);
     draft.client.setDataDirectory(stored);
     draft.data_dir_origin = origin;
     markDirty(draft, "dataDir");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
     copyResolvedPathsToForm(draft, sync_form ? std::string_view{} : std::string_view{"dataDir"});
 }
 
@@ -611,7 +617,8 @@ void ClientFormMapper::setMetadataFile(ClientConfigDraft& draft,
     draft.client.setMetadataFile(stored);
     draft.metadata_origin = resolved_origin;
     markDirty(draft, "metadataFile");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
     if (sync_form) copyResolvedPathsToForm(draft, {});
 }
 
@@ -624,7 +631,8 @@ void ClientFormMapper::setSpritesFile(ClientConfigDraft& draft,
     draft.client.setSpritesFile(stored);
     draft.sprites_origin = resolved_origin;
     markDirty(draft, "spritesFile");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
     if (sync_form) copyResolvedPathsToForm(draft, {});
 }
 
@@ -632,12 +640,13 @@ void ClientFormMapper::setItemsDbPath(ClientConfigDraft& draft,
                                       const std::filesystem::path& path,
                                       AssetSourceOrigin origin,
                                       bool sync_form) {
+    const auto data_root = storage_paths_.getBundledDataDir();
     auto [stored, resolved_origin] = ClientReadinessEvaluator::normalizeItemsDbPath(
-        draft.client, path, origin, StoragePaths::getBundledDataDir());
+        draft.client, path, origin, data_root);
     draft.client.setCustomItemsDbPath(stored);
     draft.items_db_origin = resolved_origin;
     markDirty(draft, "itemsDb");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
     if (sync_form) copyResolvedPathsToForm(draft, {});
 }
 
@@ -645,12 +654,13 @@ void ClientFormMapper::setItemsXmlPath(ClientConfigDraft& draft,
                                        const std::filesystem::path& path,
                                        AssetSourceOrigin origin,
                                        bool sync_form) {
+    const auto data_root = storage_paths_.getBundledDataDir();
     auto [stored, resolved_origin] = ClientReadinessEvaluator::normalizeItemsXmlPath(
-        draft.client, path, origin, StoragePaths::getBundledDataDir());
+        draft.client, path, origin, data_root);
     draft.client.setCustomItemsXmlPath(stored);
     draft.items_xml_origin = resolved_origin;
     markDirty(draft, "itemsXml");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
     if (sync_form) copyResolvedPathsToForm(draft, {});
 }
 
@@ -662,7 +672,8 @@ void ClientFormMapper::resetItemsDbOverride(ClientConfigDraft& draft, uint32_t d
         ? AssetSourceOrigin::None
         : AssetSourceOrigin::ClientFolder;
     markDirty(draft, "itemsDb");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
     syncFromDraft(&draft, default_index);
 }
 
@@ -670,7 +681,8 @@ void ClientFormMapper::resetItemsXmlOverride(ClientConfigDraft& draft, uint32_t 
     draft.client.setCustomItemsXmlPath({});
     draft.items_xml_origin = AssetSourceOrigin::None;
     markDirty(draft, "itemsXml");
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        draft, storage_paths_.getBundledDataDir());
     syncFromDraft(&draft, default_index);
 }
 

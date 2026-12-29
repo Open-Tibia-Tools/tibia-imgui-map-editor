@@ -27,7 +27,6 @@
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
-#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestBrushModeHelper.h"
 

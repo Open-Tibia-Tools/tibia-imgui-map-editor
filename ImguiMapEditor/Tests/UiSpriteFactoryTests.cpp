@@ -601,9 +601,10 @@ void testRasterizerSprSeamsAndStoragePaths() {
           "SprReader content fingerprint must reflect transparency change");
 
   // 3) StoragePaths + ReplaceTypes contract smoke check
-  require(Services::StoragePaths::getReplaceRulesTomlPath().filename() == "replace_rules.toml",
+  const Services::StoragePaths storage_paths;
+  require(storage_paths.getReplaceRulesTomlPath().filename() == "replace_rules.toml",
           "getReplaceRulesTomlPath filename mismatch");
-  const auto cache_dir = Services::StoragePaths::getVisualSimilarityCacheDir();
+  const auto cache_dir = storage_paths.getVisualSimilarityCacheDir();
   require(cache_dir.filename() == "visual_similarity_cache" &&
               cache_dir.parent_path().filename() == "data",
           "getVisualSimilarityCacheDir must resolve to <exe_dir>/data/visual_similarity_cache");

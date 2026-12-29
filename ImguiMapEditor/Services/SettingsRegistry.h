@@ -6,6 +6,7 @@
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/RecentLocationsService.h"
+#include "Services/StoragePaths.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
 #include "Domain/SelectionSettings.h"
@@ -15,12 +16,16 @@ namespace MapEditor::Services {
 class SettingsRegistry {
 public:
   SettingsRegistry();
+  explicit SettingsRegistry(StoragePaths storage_paths);
   ~SettingsRegistry();
 
   bool load();
   void save();
 
   // Accessors
+  [[nodiscard]] const StoragePaths &getStoragePaths() const noexcept {
+    return storage_paths_;
+  }
   ConfigService &getConfig();
   const ConfigService &getConfig() const;
 
@@ -51,6 +56,7 @@ public:
   const TechnicalItemRegistry &getTechnicalItems() const;
 
 private:
+  StoragePaths storage_paths_;
   std::unique_ptr<ConfigService> config_service_;
   std::unique_ptr<ClientVersionRegistry> version_registry_;
   std::unique_ptr<RecentLocationsService> recent_locations_;

@@ -75,7 +75,8 @@ public:
 
   [[nodiscard]] static StartupClientCompatibility
   evaluateCompatibility(const Domain::ClientVersion *client,
-                        const UI::SelectedMapInfo &map_info);
+                        const UI::SelectedMapInfo &map_info,
+                        const std::filesystem::path &data_root = {});
 
   [[nodiscard]] bool
   removeRecentMap(const std::filesystem::path &path,

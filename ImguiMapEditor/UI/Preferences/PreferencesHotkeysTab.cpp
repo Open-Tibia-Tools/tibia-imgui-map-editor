@@ -123,11 +123,10 @@ void PreferencesHotkeysTab::render() {
 void PreferencesHotkeysTab::renderResetButton() {
   if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset All to Defaults",
                     ImVec2(-1.0f, 30.0f))) {
-    *hotkey_registry_ = Services::HotkeyRegistry::createDefaults();
+    hotkey_registry_->resetToDefaults();
     hotkey_editor_modal_->syncFromRegistry(*hotkey_registry_);
 
-    if (Services::HotkeyRegistry::saveToUserConfig(
-            hotkey_registry_->getAllBindings())) {
+    if (hotkey_registry_->saveToUserConfig()) {
       spdlog::info("Hotkeys reset to defaults");
     } else {
       spdlog::error("Failed to save hotkeys to file");

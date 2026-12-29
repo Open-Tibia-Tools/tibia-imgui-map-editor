@@ -3,6 +3,7 @@
 #include "Domain/MenuBarDefinition.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/MenuBarActionRegistrar.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
 
@@ -56,7 +57,8 @@ public:
     MenuBar& operator=(MenuBar&&) = delete;
 
     /** Load and activate the single bundled data/menubar.toml layout. */
-    bool loadBundledMenuBar();
+    bool loadBundledMenuBar(
+        const Services::StoragePaths& storage_paths = Services::StoragePaths{});
 
     /** Install a parsed menu bar definition and rebuild the display cache. */
     void setDefinition(Domain::MenuBarDefinition definition);

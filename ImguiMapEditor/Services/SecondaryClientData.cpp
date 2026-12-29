@@ -126,7 +126,8 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
 
     if (!pathExists(otb_path) && profile) {
         const auto fallback_otb = profile->getItemMetadataPath(
-            Domain::ItemDataSource::OTB, StoragePaths::getBundledDataDir());
+            Domain::ItemDataSource::OTB,
+            registry.getStoragePaths().getBundledDataDir());
         if (!fallback_otb.empty() && pathExists(fallback_otb)) {
             otb_path = fallback_otb;
         }

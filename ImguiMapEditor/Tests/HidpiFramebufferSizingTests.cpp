@@ -535,7 +535,7 @@ int main() {
   try {
     TestSupport::GpuTestContext ctx(true);
     const std::filesystem::path shader_dir =
-        Services::StoragePaths::findBundledShadersDir();
+        Services::StoragePaths{}.findBundledShadersDir();
     Rendering::GpuPipelineCache pipelines;
     require(pipelines.initialize(ctx.device().handle(), shader_dir),
             "GpuPipelineCache::initialize failed");

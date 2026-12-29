@@ -78,7 +78,8 @@ struct FormatInfo {
 } // namespace
 
 std::filesystem::path GpuShaderLoader::resolveCompiledShadersRoot(
-    const std::filesystem::path &shader_directory) {
+    const std::filesystem::path &shader_directory,
+    const Services::StoragePaths &storage_paths) {
   std::vector<std::filesystem::path> candidates;
 
   if (!shader_directory.empty()) {
@@ -86,13 +87,13 @@ std::filesystem::path GpuShaderLoader::resolveCompiledShadersRoot(
     candidates.push_back(shader_directory);
   }
 
-  if (const auto bundled = Services::StoragePaths::findBundledShadersDir();
+  if (const auto bundled = storage_paths.findBundledShadersDir();
       !bundled.empty()) {
     candidates.push_back(bundled / "compiled");
     candidates.push_back(bundled);
   }
 
-  const auto exe_dir = Services::StoragePaths::getExecutableDir();
+  const auto exe_dir = storage_paths.getExecutableDir();
   if (!exe_dir.empty()) {
     candidates.push_back(exe_dir / "data" / "shaders" / "compiled");
     candidates.push_back(exe_dir / "shaders" / "compiled");
@@ -159,7 +160,8 @@ GpuShader
 GpuShaderLoader::loadStage(SDL_GPUDevice *device,
                            const ShaderStageMeta &stage_meta,
                            SDL_GPUShaderStage stage,
-                           const std::filesystem::path &shader_directory) {
+                           const std::filesystem::path &shader_directory,
+                           const Services::StoragePaths &storage_paths) {
   if (device == nullptr || stage_meta.name.empty()) {
     return {};
   }
@@ -172,7 +174,7 @@ GpuShaderLoader::loadStage(SDL_GPUDevice *device,
   }
 
   const std::filesystem::path root =
-      resolveCompiledShadersRoot(shader_directory);
+      resolveCompiledShadersRoot(shader_directory, storage_paths);
   if (root.empty()) {
     spdlog::error("GpuShaderLoader: could not locate compiled shaders root");
     return {};
@@ -215,16 +217,17 @@ GpuShaderLoader::loadStage(SDL_GPUDevice *device,
 
 LoadedShaderProgram
 GpuShaderLoader::loadProgram(SDL_GPUDevice *device, ShaderId shader_id,
-                             const std::filesystem::path &shader_directory) {
+                             const std::filesystem::path &shader_directory,
+                             const Services::StoragePaths &storage_paths) {
   const ShaderProgramMeta &meta = getShaderMetadata(shader_id);
   LoadedShaderProgram prog;
   prog.vertex = loadStage(device, meta.vertex, SDL_GPU_SHADERSTAGE_VERTEX,
-                          shader_directory);
+                          shader_directory, storage_paths);
   if (!prog.vertex) {
     return {};
   }
   prog.fragment = loadStage(device, meta.fragment, SDL_GPU_SHADERSTAGE_FRAGMENT,
-                            shader_directory);
+                            shader_directory, storage_paths);
   if (!prog.fragment) {
     prog.vertex.reset();
     return {};
@@ -234,7 +237,8 @@ GpuShaderLoader::loadProgram(SDL_GPUDevice *device, ShaderId shader_id,
 
 GpuComputePipeline GpuShaderLoader::loadComputePipeline(
     SDL_GPUDevice *device, ComputeShaderId shader_id,
-    const std::filesystem::path &shader_directory) {
+    const std::filesystem::path &shader_directory,
+    const Services::StoragePaths &storage_paths) {
   if (device == nullptr || shader_id >= ComputeShaderId::Count) {
     return {};
   }
@@ -248,7 +252,7 @@ GpuComputePipeline GpuShaderLoader::loadComputePipeline(
   }
 
   const std::filesystem::path root =
-      resolveCompiledShadersRoot(shader_directory);
+      resolveCompiledShadersRoot(shader_directory, storage_paths);
   if (root.empty()) {
     spdlog::error("GpuShaderLoader: could not locate compiled shaders root");
     return {};

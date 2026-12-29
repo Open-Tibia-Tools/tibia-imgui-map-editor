@@ -79,7 +79,7 @@ void testDevicePropertiesAndSamplers(TestSupport::GpuTestContext &ctx) {
 
 void testPipelineCacheCreation(TestSupport::GpuTestContext &ctx,
                                GpuPipelineCache &cache) {
-  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   require(cache.initialize(ctx.device().handle(), shader_dir),
           "GpuPipelineCache::initialize failed");
 

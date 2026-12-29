@@ -94,11 +94,15 @@ toml::table* walkParentConstOrMutable(toml::table& root,
 
 } // namespace
 
-ConfigService::ConfigService()
-    : config_path_(StoragePaths::getConfigTomlPath()) {}
+ConfigService::ConfigService(std::filesystem::path config_path)
+    : config_path_(std::move(config_path)) {}
+
+ConfigService::ConfigService(const StoragePaths& storage_paths)
+    : storage_paths_(storage_paths),
+      config_path_(storage_paths.getConfigTomlPath()) {}
 
 ConfigService::~ConfigService() {
-    if (dirty_) {
+    if (dirty_ && !config_path_.empty()) {
         save();
     }
 }
@@ -331,7 +335,7 @@ const std::string& ConfigService::getImGuiIniPath() {
         if (!config_path_.empty()) {
             imgui_ini_path_ = Utils::fromUtf8Path(config_path_.parent_path() / "imgui.ini");
         } else {
-            imgui_ini_path_ = Utils::fromUtf8Path(StoragePaths::getImGuiIniPath());
+            imgui_ini_path_ = Utils::fromUtf8Path(storage_paths_.getImGuiIniPath());
         }
     }
     return imgui_ini_path_;

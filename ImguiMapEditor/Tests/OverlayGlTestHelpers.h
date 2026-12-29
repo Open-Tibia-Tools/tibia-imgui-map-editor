@@ -40,7 +40,7 @@ struct GpuHarness {
   explicit GpuHarness(const std::filesystem::path &shader_dir = {}) {
     const std::filesystem::path resolved_dir =
         shader_dir.empty()
-            ? MapEditor::Services::StoragePaths::findBundledShadersDir()
+            ? MapEditor::Services::StoragePaths{}.findBundledShadersDir()
             : shader_dir;
     requireCheck(pipelines.initialize(ctx.device().handle(), resolved_dir),
                  "GpuPipelineCache::initialize failed");

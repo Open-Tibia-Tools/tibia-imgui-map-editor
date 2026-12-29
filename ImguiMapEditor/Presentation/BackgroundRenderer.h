@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Core/Texture.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor::Rendering {
 class GpuDevice;
@@ -28,7 +29,9 @@ public:
    * provided.
    * @return true if image was loaded, false if missing or failed
    */
-  bool tryLoad(Rendering::GpuDevice *device = nullptr);
+  bool tryLoad(
+      Rendering::GpuDevice *device = nullptr,
+      const Services::StoragePaths &storage_paths = Services::StoragePaths{});
 
   /**
    * Render the tiled background to fill the viewport.
