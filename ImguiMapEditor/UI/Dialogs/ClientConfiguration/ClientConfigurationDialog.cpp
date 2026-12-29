@@ -29,7 +29,7 @@ std::string sanitizeFilename(const std::string& raw) {
     std::string out;
     out.reserve(raw.size());
     for (const char ch : raw) {
-        if (Utils::isAsciiAlnum(ch) || ch == '-' || ch == '_' || ch == '.') out.push_back(ch);
+        if (MapEditor::Utils::isAsciiAlnum(ch) || ch == '-' || ch == '_' || ch == '.') out.push_back(ch);
         else if (ch == ' ') out.push_back('_');
     }
     return out.empty() ? "client_profile" : out;
