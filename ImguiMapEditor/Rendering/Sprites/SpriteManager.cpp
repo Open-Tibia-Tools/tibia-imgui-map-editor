@@ -317,12 +317,16 @@ SpriteManager::getSpriteRegion(uint32_t sprite_id, SDL_GPUCopyPass *copy_pass) {
     async_loader_->request(sprite_id);
     return nullptr;
   }
-  return loadSpriteToAtlas(sprite_id, copy_pass);
+  SDL_GPUCopyPass *effective_pass =
+      (copy_pass != nullptr) ? copy_pass : active_copy_pass_;
+  return loadSpriteToAtlas(sprite_id, effective_pass);
 }
 
 const Rendering::AtlasRegion *
 SpriteManager::preloadSprite(uint32_t sprite_id, SDL_GPUCopyPass *copy_pass) {
-  return loadSpriteToAtlas(sprite_id, copy_pass);
+  SDL_GPUCopyPass *effective_pass =
+      (copy_pass != nullptr) ? copy_pass : active_copy_pass_;
+  return loadSpriteToAtlas(sprite_id, effective_pass);
 }
 
 const Rendering::AtlasRegion *
@@ -337,12 +341,14 @@ SpriteManager::loadSpriteToAtlas(uint32_t sprite_id,
   alpha_mask_cache_.storeFromRgba(sprite_id, decoded->width, decoded->height,
                                   decoded->rgba_data);
 
+  SDL_GPUCopyPass *effective_pass =
+      (copy_pass != nullptr) ? copy_pass : active_copy_pass_;
   const auto *region =
       atlas_manager_.addSprite(sprite_id, decoded->rgba_data.data(),
-                               decoded->width, decoded->height, copy_pass);
+                               decoded->width, decoded->height, effective_pass);
 
   if (region != nullptr && sprite_lut_.isInitialized()) {
-    sprite_lut_.update(sprite_id, *region, copy_pass);
+    sprite_lut_.update(sprite_id, *region, effective_pass);
   }
 
   return region;

@@ -325,7 +325,7 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                     )
                     continue
 
-            if layer and layer not in SDL_GPU_ALLOWED_LAYERS:
+            if layer not in SDL_GPU_ALLOWED_LAYERS:
                 if inc == "SDL.h" or inc == "SDL3/SDL.h" or inc.startswith("SDL3/"):
                     forbidden_includes.append(
                         f"{rel} -> {inc} (SDL3 headers only allowed in Rendering/, Platform/, Tests/)"

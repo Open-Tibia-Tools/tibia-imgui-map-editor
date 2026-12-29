@@ -131,6 +131,7 @@ bool MultiDrawIndirectRenderer::prepareIndirectDraws(SDL_GPUCopyPass *copy_pass,
       return false;
     }
     std::memcpy(alloc.cpu_ptr, indirect_cmds_scratch_.data(), needed_bytes);
+    staging->unmapAll();
     transfer_buf = alloc.transfer_buffer;
     transfer_offset = alloc.offset;
   } else {

@@ -23,7 +23,6 @@
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include <SDL3/SDL.h>
 
 // Services
 #include "Services/ClientDataService.h"
@@ -145,8 +144,8 @@ bool Application::initializePlatform() {
   }
 
   if (!platform_manager_.initializeWindow(settings_registry_->getConfig())) return false;
-  auto *sdl_window = static_cast<SDL_Window *>(platform_manager_.getWindow().getNativeHandle());
-  if (!rendering_manager_.initializeGpu(sdl_window)) {
+  if (!rendering_manager_.initializeGpu(
+          platform_manager_.getWindow().getNativeHandle())) {
     platform_manager_.shutdownWindow();
     return false;
   }

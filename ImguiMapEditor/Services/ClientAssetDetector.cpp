@@ -183,7 +183,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   if (dir_name.empty()) return {};
   std::error_code ec;
   const auto root = bundled_data_root.empty() ? (std::filesystem::current_path(ec) / "data") : bundled_data_root;
-  const auto cand = root / dir_name;
+  const auto cand = root / Utils::toUtf8Path(dir_name);
   return std::filesystem::is_directory(cand, ec) ? cand : std::filesystem::path{};
 }
 

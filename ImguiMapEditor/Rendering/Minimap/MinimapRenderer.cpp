@@ -267,6 +267,7 @@ bool MinimapRenderer::ensurePaletteTexture(SDL_GPUCopyPass *copy_pass,
   }
   std::memcpy(alloc.cpu_ptr, Domain::MinimapColorTable::getPalette().data(),
               kPaletteBytes);
+  staging.unmapAll();
 
   SDL_GPUTextureTransferInfo src{alloc.transfer_buffer, alloc.offset, 256u, 1u};
   SDL_GPUTextureRegion dst{palette_tex_.handle(), 0u, 0u, 0u, 0u, 0u, 256u, 1u,
@@ -417,6 +418,7 @@ void MinimapRenderer::prepareFloorFallback(SDL_GPUCopyPass *copy_pass,
                   src_row_bytes);
     }
   }
+  staging.unmapAll();
 
   SDL_GPUTextureTransferInfo src{alloc.transfer_buffer, alloc.offset,
                                  dst_row_bytes,
@@ -492,6 +494,7 @@ void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
     return;
   }
   std::memcpy(alloc.cpu_ptr, vertices_scratch_.data(), vb_bytes);
+  staging.unmapAll();
 
   SDL_GPUTransferBufferLocation src{alloc.transfer_buffer, alloc.offset};
   SDL_GPUBufferRegion dst{vertex_buffer_.get(), 0u, vb_bytes};

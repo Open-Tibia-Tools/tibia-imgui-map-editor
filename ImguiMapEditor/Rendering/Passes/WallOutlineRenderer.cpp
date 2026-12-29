@@ -249,6 +249,7 @@ void WallOutlineRenderer::prepare(SDL_GPUCopyPass *copy_pass,
         return;
       }
       std::memcpy(alloc.cpu_ptr, quad_vertices_.data(), byte_size);
+      staging.unmapAll();
 
       const SDL_GPUTransferBufferLocation src{
           .transfer_buffer = alloc.transfer_buffer,

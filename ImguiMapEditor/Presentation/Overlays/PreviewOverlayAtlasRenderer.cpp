@@ -44,7 +44,11 @@ void PreviewOverlayAtlasRenderer::atlasBatchCallback(const ImDrawList *,
   }
   const auto *p =
       static_cast<const CallbackPayload *>(cmd->UserCallbackData);
-  if (!p || !p->batch || !p->frame_ctx || !p->atlas_texture.isValid()) {
+  if (!p || !p->batch || !p->frame_ctx || !p->atlas_manager) {
+    return;
+  }
+  const Core::TextureHandle atlas_tex = p->atlas_manager->getTextureHandle();
+  if (!atlas_tex.isValid()) {
     return;
   }
   ImDrawData *dd = ImGui::GetDrawData();
@@ -72,7 +76,7 @@ void PreviewOverlayAtlasRenderer::atlasBatchCallback(const ImDrawList *,
   mvp = glm::translate(
       mvp, glm::vec3(p->anchor_screen_px.x, p->anchor_screen_px.y, 0.0f));
   mvp = glm::scale(mvp, glm::vec3(p->zoom, p->zoom, 1.0f));
-  p->batch->recordImGuiCallback(*p->frame_ctx, p->atlas_texture, mvp, scissor,
+  p->batch->recordImGuiCallback(*p->frame_ctx, atlas_tex, mvp, scissor,
                                 disp_pos, fb_scale, fb_size, p->first_instance,
                                 p->instance_count);
 }
@@ -452,19 +456,20 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
     cb_payload_frame_ = currentFrame;
   }
 
-  const Core::TextureHandle atlasTex =
-      ctx.spriteManager->getAtlasManager().getTextureHandle();
+  const Rendering::AtlasManager *atlasMgr =
+      &ctx.spriteManager->getAtlasManager();
   const ImDrawCallback resetCb =
       ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
   const ImDrawCallback effectiveResetCb =
       (resetCb != nullptr) ? resetCb : ImDrawCallback_ResetRenderState;
 
   auto emitSlice = [&](size_t first, size_t count) {
-    if (count == 0u || !ctx.gpuFrameContext || !atlasTex.isValid()) {
+    if (count == 0u || !ctx.gpuFrameContext || !atlasMgr ||
+        !atlasMgr->getTextureHandle().isValid()) {
       return;
     }
     auto &slot = cb_payloads_.emplace_back(CallbackPayload{
-        &atlas_batch_, ctx.gpuFrameContext, atlasTex, anchorScreenPx,
+        &atlas_batch_, ctx.gpuFrameContext, atlasMgr, anchorScreenPx,
         ctx.viewportPos, ctx.viewportSize, ctx.zoom, first, count});
     ctx.drawList->AddCallback(&PreviewOverlayAtlasRenderer::atlasBatchCallback,
                               &slot);

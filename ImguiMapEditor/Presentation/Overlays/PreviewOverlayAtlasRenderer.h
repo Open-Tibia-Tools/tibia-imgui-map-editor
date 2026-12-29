@@ -30,6 +30,7 @@ class TechnicalItemRegistry;
 
 namespace MapEditor::Rendering {
 struct AnimationTicks;
+class AtlasManager;
 class GpuDevice;
 class GpuFrameContext;
 class GpuPipelineCache;
@@ -117,7 +118,7 @@ private:
   struct CallbackPayload {
     Rendering::OverlayAtlasBatch *batch = nullptr;
     const Rendering::GpuFrameContext *frame_ctx = nullptr;
-    Core::TextureHandle atlas_texture{};
+    const Rendering::AtlasManager *atlas_manager = nullptr;
     glm::vec2 anchor_screen_px{0.0f};
     glm::vec2 vp_pos{0.0f};
     glm::vec2 vp_size{0.0f};

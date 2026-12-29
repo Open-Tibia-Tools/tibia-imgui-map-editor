@@ -206,6 +206,7 @@ void IngamePreviewRenderer::applyCurrentLightMap(GpuRenderTarget &dst_target,
     return;
   }
   std::memcpy(alloc.cpu_ptr, pixels.data(), byte_size);
+  fp.staging->unmapAll();
 
   SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(fp.cmd);
   if (copy_pass == nullptr) {

@@ -194,6 +194,7 @@ bool OverlayAtlasBatch::prepare(SDL_GPUCopyPass *copy_pass,
     return false;
   }
   std::memcpy(alloc.cpu_ptr, instances.data(), bytes);
+  staging.unmapAll();
 
   const SDL_GPUTransferBufferLocation src{
       .transfer_buffer = alloc.transfer_buffer,

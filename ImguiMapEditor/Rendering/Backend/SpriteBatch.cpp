@@ -355,7 +355,6 @@ uint32_t SpriteBatch::uploadInstances(
     return 0u;
   }
 
-  const bool was_batch_mapped = staging_->isBatchMapped();
   const auto alloc = staging_->allocate(needed_bytes, 16u);
   if (!alloc.isValid()) {
     spdlog::error("SpriteBatch::uploadInstances: allocate({}) failed",
@@ -363,9 +362,7 @@ uint32_t SpriteBatch::uploadInstances(
     return 0u;
   }
   std::memcpy(alloc.cpu_ptr, instances.data(), needed_bytes);
-  if (copy_pass == nullptr || !was_batch_mapped) {
-    staging_->unmapAll();
-  }
+  staging_->unmapAll();
 
   SDL_GPUCommandBuffer *standalone_cmd = nullptr;
   SDL_GPUCopyPass *active_pass = copy_pass;

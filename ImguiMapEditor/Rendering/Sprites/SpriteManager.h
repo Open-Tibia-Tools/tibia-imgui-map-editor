@@ -82,6 +82,21 @@ public:
     return sprite_source_;
   }
 
+  class ScopedCopyPass {
+  public:
+    ScopedCopyPass(SpriteManager &mgr, SDL_GPUCopyPass *copy_pass) noexcept
+        : mgr_(mgr), prev_(mgr.active_copy_pass_) {
+      mgr_.active_copy_pass_ = copy_pass;
+    }
+    ~ScopedCopyPass() { mgr_.active_copy_pass_ = prev_; }
+    ScopedCopyPass(const ScopedCopyPass &) = delete;
+    ScopedCopyPass &operator=(const ScopedCopyPass &) = delete;
+
+  private:
+    SpriteManager &mgr_;
+    SDL_GPUCopyPass *prev_ = nullptr;
+  };
+
   // ========== BATCHED RENDERING API ==========
 
   const Rendering::AtlasRegion *
@@ -201,6 +216,7 @@ private:
   SpriteSourceProvider secondary_sprite_source_provider_;
 
   Rendering::GpuDevice *gpu_device_ = nullptr;
+  SDL_GPUCopyPass *active_copy_pass_ = nullptr;
   Rendering::AtlasManager atlas_manager_;
 
   std::unique_ptr<UiSpriteFactory> ui_sprite_factory_;

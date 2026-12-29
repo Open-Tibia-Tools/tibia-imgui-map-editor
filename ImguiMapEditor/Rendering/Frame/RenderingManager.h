@@ -44,6 +44,7 @@ public:
   RenderingManager &operator=(const RenderingManager &) = delete;
 
   // === SDL_GPU Lifecycle ===
+  [[nodiscard]] bool initializeGpu(void *native_window_handle);
   [[nodiscard]] bool initializeGpu(SDL_Window *window);
   [[nodiscard]] bool initializeGpu(SDL_Window *window,
                                    const GpuDevice::Options &opts);

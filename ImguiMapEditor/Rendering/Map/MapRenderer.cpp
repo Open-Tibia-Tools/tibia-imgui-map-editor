@@ -317,7 +317,13 @@ void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
   if (copy_pass == nullptr) {
     return;
   }
-  render_pipeline_.prepare(copy_pass, context);
+  {
+    std::optional<Services::SpriteManager::ScopedCopyPass> copy_pass_guard;
+    if (sprite_manager_ != nullptr) {
+      copy_pass_guard.emplace(*sprite_manager_, copy_pass);
+    }
+    render_pipeline_.prepare(copy_pass, context);
+  }
   if (state.chunk_cache.getPendingPatchCount() > 0u) {
     state.chunk_cache.flushSpriteIdPatches(copy_pass, *effective_staging);
   }

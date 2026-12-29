@@ -416,6 +416,7 @@ bool ChunkSpriteCache::uploadTiles(CachedChunk *chunk,
       return false;
     }
     std::memcpy(alloc.cpu_ptr, tiles.data(), byte_size);
+    staging->unmapAll();
     transfer_buf = alloc.transfer_buffer;
     transfer_offset = alloc.offset;
   } else {
@@ -492,6 +493,7 @@ void ChunkSpriteCache::flushSpriteIdPatches(SDL_GPUCopyPass *copy_pass,
   for (size_t i = 0; i < pending_patches_.size(); ++i) {
     dst_ids[i] = pending_patches_[i].new_sprite_id;
   }
+  staging.unmapAll();
 
   for (size_t i = 0; i < pending_patches_.size(); ++i) {
     const PendingSpriteIdPatch &p = pending_patches_[i];

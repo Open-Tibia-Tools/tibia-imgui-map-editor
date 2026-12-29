@@ -129,6 +129,7 @@ bool LightTexture::stageAndUploadRect(SDL_GPUCopyPass *copy_pass,
   (void)copyRowsAligned256(static_cast<uint8_t *>(alloc.cpu_ptr), rgba_data,
                            static_cast<uint32_t>(w), static_cast<uint32_t>(h),
                            dst_row_bytes, total_bytes);
+  staging.unmapAll();
 
   SDL_GPUTextureTransferInfo src{};
   src.transfer_buffer = alloc.transfer_buffer;

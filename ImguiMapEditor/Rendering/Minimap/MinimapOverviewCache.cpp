@@ -58,6 +58,7 @@ bool MinimapOverviewCache::allocatePageTexture(SDL_GPUDevice *device,
     return false;
   }
   std::memcpy(alloc.cpu_ptr, zeros_page_.data(), kTexBytes);
+  staging.unmapAll();
 
   SDL_GPUTextureTransferInfo src{};
   src.transfer_buffer = alloc.transfer_buffer;
@@ -105,6 +106,7 @@ bool MinimapOverviewCache::uploadOverviewRect(SDL_GPUCopyPass *copy_pass,
     std::memcpy(dst_ptr + static_cast<size_t>(row) * kDstRowBytes,
                 data + static_cast<size_t>(row) * kSrcRowBytes, kSrcRowBytes);
   }
+  staging.unmapAll();
 
   SDL_GPUTextureTransferInfo src{};
   src.transfer_buffer = alloc.transfer_buffer;

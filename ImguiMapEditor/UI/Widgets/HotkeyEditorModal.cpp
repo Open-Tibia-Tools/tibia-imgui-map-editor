@@ -273,6 +273,9 @@ bool HotkeyEditorModal::applyPending(Services::HotkeyRegistry &registry,
 }
 
 void HotkeyEditorModal::capturePhysicalKeyInput() {
+  const ImGuiIO &io = ImGui::GetIO();
+  const bool block_nav_capture = ImGui::IsAnyItemActive() || ImGui::IsAnyItemFocused();
+
   for (int raw = static_cast<int>(ImGuiKey_NamedKey_BEGIN);
        raw < static_cast<int>(ImGuiKey_NamedKey_END); ++raw) {
     const auto im_key = static_cast<ImGuiKey>(raw);
@@ -286,24 +289,38 @@ void HotkeyEditorModal::capturePhysicalKeyInput() {
     switch (mapped) {
     case Core::KeyCode::LeftControl:
     case Core::KeyCode::RightControl:
-      togglePendingMod(Core::KeyMod::Control);
+      pending_mods_ |= Core::KeyMod::Control;
       break;
     case Core::KeyCode::LeftShift:
     case Core::KeyCode::RightShift:
-      togglePendingMod(Core::KeyMod::Shift);
+      pending_mods_ |= Core::KeyMod::Shift;
       break;
     case Core::KeyCode::LeftAlt:
     case Core::KeyCode::RightAlt:
-      togglePendingMod(Core::KeyMod::Alt);
+      pending_mods_ |= Core::KeyMod::Alt;
       break;
     case Core::KeyCode::LeftSuper:
     case Core::KeyCode::RightSuper:
-      togglePendingMod(Core::KeyMod::Super);
+      pending_mods_ |= Core::KeyMod::Super;
       break;
-    default:
+    default: {
+      if (block_nav_capture &&
+          (mapped == Core::KeyCode::Tab || mapped == Core::KeyCode::Enter ||
+           mapped == Core::KeyCode::Space)) {
+        break;
+      }
+      Core::KeyMod held = Core::KeyMod::None;
+      if (io.KeyCtrl) held |= Core::KeyMod::Control;
+      if (io.KeyShift) held |= Core::KeyMod::Shift;
+      if (io.KeyAlt) held |= Core::KeyMod::Alt;
+      if (io.KeySuper) held |= Core::KeyMod::Super;
+      if (held != Core::KeyMod::None) {
+        pending_mods_ = held;
+      }
       pending_key_ = mapped;
       pending_is_mouse_ = false;
       break;
+    }
     }
   }
 }

@@ -16,6 +16,10 @@ RenderingManager::RenderingManager() = default;
 
 RenderingManager::~RenderingManager() { shutdownGpu(); }
 
+bool RenderingManager::initializeGpu(void *native_window_handle) {
+  return initializeGpu(static_cast<SDL_Window *>(native_window_handle));
+}
+
 bool RenderingManager::initializeGpu(SDL_Window *window) {
   return initializeGpu(window, GpuDevice::Options{});
 }
