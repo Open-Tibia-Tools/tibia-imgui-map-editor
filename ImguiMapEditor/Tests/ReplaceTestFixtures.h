@@ -163,15 +163,18 @@ inline void populate16Chunks(Domain::ChunkedMap &map,
 
 inline void waitUntilVisualReady(Controllers::ReplaceController &ctrl,
                                  Controllers::SessionID sid) {
+  requireCheck(ctrl.isWindowOpen(sid),
+               "visual indexing requires an open replace window");
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (!ctrl.isVisualIndexReady(sid) &&
+  while (!ctrl.getVisualIndexingProgress().finished &&
          std::chrono::steady_clock::now() < deadline) {
     ctrl.processFrame();
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   ctrl.processFrame();
-  requireCheck(ctrl.isVisualIndexReady(sid),
+  requireCheck(ctrl.getVisualIndexingProgress().finished &&
+                   !ctrl.getVisualSimilarityService().isBackgroundIndexing(),
                "visual index did not finish in time");
 }
 

@@ -29,7 +29,7 @@ inline constexpr double kDefaultOklabMinScore = 0.15;
 inline constexpr size_t kVisualIndexSparseOklabBins = 24;
 inline constexpr size_t kCanonicalMaskWords = 16;
 inline constexpr size_t kTightMask16Words = 4u;
-inline constexpr uint32_t kVisualIndexCacheSchemaVersion = 2u;
+inline constexpr uint32_t kVisualIndexCacheSchemaVersion = 3u;
 inline constexpr size_t kDefaultMaxPostBorderizeTiles = 25000;
 
 // ============================================================================
@@ -434,7 +434,6 @@ struct VisualIndexEntrySnapshot {
     uint64_t d_hash = 0;
     uint32_t true_pixels = 0;
     float fill_ratio = 0.0f;
-    std::vector<uint64_t> packed_mask;
     std::array<uint64_t, kCanonicalMaskWords> canonical_mask_32x32{};
     std::array<uint64_t, kTightMask16Words> tight_mask_16x16{};
     VisualShapeDescriptors shape_desc{};

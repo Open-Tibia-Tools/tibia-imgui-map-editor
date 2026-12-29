@@ -1,5 +1,8 @@
 #include "Services/Replace/VisualShapeDescriptors.h"
 
+#include "Services/Visual/SpriteVisualSignature.h"
+#include "Utils/OklabColor.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,43 +14,10 @@
 namespace MapEditor::Services::Replace {
 namespace {
 
-constexpr uint8_t kAlphaOpaqueThreshold = 10u;
+using Visual::SpriteOklabPixel;
+
 constexpr size_t kStackPixelLimit = 4096u; // Up to 64x64 zero-heap
 constexpr double kPi = 3.14159265358979323846;
-
-struct PixelLab {
-    float L = 0.0f;
-    float A = 0.0f;
-    float B = 0.0f;
-    uint8_t opaque = 0u;
-    uint8_t contour = 0u;
-    uint8_t dark_ink = 0u;
-};
-
-const std::array<float, 256>& srgbToLinearLut() noexcept {
-    static const std::array<float, 256> kLut = []() {
-        std::array<float, 256> t{};
-        for (size_t i = 0u; i < 256u; ++i) {
-            const float c = static_cast<float>(i) / 255.0f;
-            t[i] = (c <= 0.04045f) ? (c / 12.92f)
-                                   : std::pow((c + 0.055f) / 1.055f, 2.4f);
-        }
-        return t;
-    }();
-    return kLut;
-}
-
-inline void rgbToOklabFast(uint8_t r8, uint8_t g8, uint8_t b8,
-                           const std::array<float, 256>& lut,
-                           float& out_L, float& out_A, float& out_B) noexcept {
-    const float r = lut[r8], g = lut[g8], b = lut[b8];
-    const float l = std::cbrtf(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b);
-    const float m = std::cbrtf(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b);
-    const float s = std::cbrtf(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
-    out_L = 0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s;
-    out_A = 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s;
-    out_B = 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s;
-}
 
 inline void unpackRows32(
     const std::array<uint64_t, Domain::Replace::kCanonicalMaskWords>& mask,
@@ -97,7 +67,7 @@ inline void unpackRows32(
 }
 
 void buildTightMaskBoxCoverage(
-    const PixelLab* px, int w, int h, int min_x, int min_y, int bw, int bh,
+    const SpriteOklabPixel* px, int w, int h, int min_x, int min_y, int bw, int bh,
     std::array<uint64_t, Domain::Replace::kTightMask16Words>& out_tight) noexcept {
     out_tight.fill(0u);
     const int side_i = std::max(bw, bh);
@@ -140,7 +110,7 @@ void buildTightMaskBoxCoverage(
     }
 }
 
-[[nodiscard]] int8_t computeInteriorSymmetry(const PixelLab* px, int w, int h,
+[[nodiscard]] int8_t computeInteriorSymmetry(const SpriteOklabPixel* px, int w, int h,
                                              int min_x, int max_x,
                                              int min_y, int max_y) noexcept {
     const auto vGradL = [&](int x, int y) noexcept -> float {
@@ -160,8 +130,8 @@ void buildTightMaskBoxCoverage(
         for (int x = min_x; x <= max_x; ++x) {
             const int mx = min_x + max_x - x;
             if (x >= mx) break;
-            const PixelLab& p1 = px[row + static_cast<size_t>(x)];
-            const PixelLab& p2 = px[row + static_cast<size_t>(mx)];
+            const SpriteOklabPixel& p1 = px[row + static_cast<size_t>(x)];
+            const SpriteOklabPixel& p2 = px[row + static_cast<size_t>(mx)];
             if (!p1.opaque || !p2.opaque) continue;
             const double a1 = p1.A, b1 = p1.B, g1 = vGradL(x, y);
             const double a2 = p2.A, b2 = p2.B, g2 = vGradL(mx, y);
@@ -194,15 +164,19 @@ void extractTightMaskAndShapeDescriptors(
     const size_t pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
     if (rgba.size() < pixel_count * 4u) return;
 
-    std::array<PixelLab, kStackPixelLimit> stack_buf{};
-    std::vector<PixelLab> heap_buf;
-    PixelLab* px = stack_buf.data();
+    const auto alpha_thresh_opt =
+        Visual::resolveSpriteAlphaThreshold(rgba.subspan(0u, pixel_count * 4u));
+    if (!alpha_thresh_opt) return;
+    const uint8_t alpha_thresh = *alpha_thresh_opt;
+
+    std::array<SpriteOklabPixel, kStackPixelLimit> stack_buf{};
+    std::vector<SpriteOklabPixel> heap_buf;
+    SpriteOklabPixel* px = stack_buf.data();
     if (pixel_count > kStackPixelLimit) {
         heap_buf.resize(pixel_count);
         px = heap_buf.data();
     }
 
-    const auto& lut = srgbToLinearLut();
     int min_x = width, min_y = height, max_x = -1, max_y = -1;
     uint32_t fg_area = 0u;
     double sum_x = 0.0, sum_y = 0.0;
@@ -212,12 +186,14 @@ void extractTightMaskAndShapeDescriptors(
         for (int x = 0; x < width; ++x) {
             const size_t idx = row + static_cast<size_t>(x);
             const size_t off = idx * 4u;
-            if (rgba[off + 3u] <= kAlphaOpaqueThreshold) { px[idx] = PixelLab{}; continue; }
-            px[idx].opaque = 1u;
-            px[idx].contour = 0u;
-            px[idx].dark_ink = 0u;
-            rgbToOklabFast(rgba[off], rgba[off + 1u], rgba[off + 2u],
-                           lut, px[idx].L, px[idx].A, px[idx].B);
+            if (rgba[off + 3u] <= alpha_thresh) { px[idx] = SpriteOklabPixel{}; continue; }
+            const auto lab = Utils::srgb8ToOklab(rgba[off], rgba[off + 1u], rgba[off + 2u]);
+            px[idx] = SpriteOklabPixel{
+                .L = lab.L,
+                .A = lab.a,
+                .B = lab.b,
+                .opaque = 1u,
+            };
             min_x = std::min(min_x, x); max_x = std::max(max_x, x);
             min_y = std::min(min_y, y); max_y = std::max(max_y, y);
             sum_x += static_cast<double>(x); sum_y += static_cast<double>(y);
@@ -266,62 +242,13 @@ void extractTightMaskAndShapeDescriptors(
     out_desc.interior_sym =
         computeInteriorSymmetry(px, width, height, min_x, max_x, min_y, max_y);
 
-    float interior_L_sum = 0.0f, all_L_sum = 0.0f;
-    uint32_t interior_count = 0u, contour_count = 0u;
-    for (int y = 0; y < height; ++y) {
-        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(width);
-        for (int x = 0; x < width; ++x) {
-            const size_t idx = row + static_cast<size_t>(x);
-            if (!px[idx].opaque) continue;
-            all_L_sum += px[idx].L;
-            const bool is_contour = (x == 0 || x == width - 1 || y == 0 || y == height - 1) ||
-                                    !px[idx - 1u].opaque || !px[idx + 1u].opaque ||
-                                    !px[idx - static_cast<size_t>(width)].opaque ||
-                                    !px[idx + static_cast<size_t>(width)].opaque;
-            if (is_contour) { px[idx].contour = 1u; ++contour_count; }
-            else { interior_L_sum += px[idx].L; ++interior_count; }
-        }
-    }
+    const Visual::SpriteDarkInkAnalysis ink =
+        Visual::detectDarkInkContour({px, pixel_count}, width, height);
 
-    const float mean_int_L = interior_count > 0u
-        ? (interior_L_sum / static_cast<float>(interior_count))
-        : (all_L_sum / static_cast<float>(fg_area));
-
-    uint32_t dark_ink_count = 0u;
-    for (int y = 0; y < height; ++y) {
-        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(width);
-        for (int x = 0; x < width; ++x) {
-            const size_t idx = row + static_cast<size_t>(x);
-            if (!px[idx].contour || px[idx].L >= 0.28f) continue;
-            float max_int_L = -1.0f;
-            bool has_int_nbr = false;
-            for (int dy = -1; dy <= 1; ++dy) {
-                const int ny = y + dy;
-                if (ny < 0 || ny >= height) continue;
-                const size_t nrow = static_cast<size_t>(ny) * static_cast<size_t>(width);
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if (dx == 0 && dy == 0) continue;
-                    const int nx = x + dx;
-                    if (nx < 0 || nx >= width) continue;
-                    const PixelLab& nbr = px[nrow + static_cast<size_t>(nx)];
-                    if (nbr.opaque && !nbr.contour) {
-                        has_int_nbr = true;
-                        max_int_L = std::max(max_int_L, nbr.L);
-                    }
-                }
-            }
-            if ((has_int_nbr && (px[idx].L + 0.08f < max_int_L)) ||
-                (px[idx].L < 0.15f && mean_int_L > 0.30f)) {
-                px[idx].dark_ink = 1u;
-                ++dark_ink_count;
-            }
-        }
-    }
-
-    out_desc.dark_outline_ratio = contour_count > 0u
+    out_desc.dark_outline_ratio = ink.contour_count > 0u
         ? static_cast<uint8_t>(std::clamp(
-              std::lround((255.0 * static_cast<double>(dark_ink_count)) /
-                          static_cast<double>(contour_count)), 0L, 255L))
+              std::lround((255.0 * static_cast<double>(ink.dark_ink_count)) /
+                          static_cast<double>(ink.contour_count)), 0L, 255L))
         : uint8_t{0u};
 
     uint32_t seam_n = 0u, seam_s = 0u, seam_e = 0u, seam_w = 0u;
@@ -371,10 +298,21 @@ void extractTightMaskAndShapeDescriptors(
 
 uint64_t calculateTightForegroundDHash(std::span<const uint8_t> rgba,
                                        int width, int height) noexcept {
-    if (width <= 0 || height <= 0 ||
-        rgba.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4u) {
+    if (width <= 0 || height <= 0) {
         return 0u;
     }
+    const size_t pixel_count =
+        static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (rgba.size() < pixel_count * 4u) {
+        return 0u;
+    }
+    const auto alpha_thresh_opt =
+        Visual::resolveSpriteAlphaThreshold(rgba.subspan(0u, pixel_count * 4u));
+    if (!alpha_thresh_opt) {
+        return 0u;
+    }
+    const uint8_t alpha_thresh = *alpha_thresh_opt;
+
     int min_x = width, min_y = height, max_x = -1, max_y = -1;
     double global_sum = 0.0;
     uint32_t global_cnt = 0u;
@@ -382,7 +320,7 @@ uint64_t calculateTightForegroundDHash(std::span<const uint8_t> rgba,
         const size_t row = static_cast<size_t>(y) * static_cast<size_t>(width);
         for (int x = 0; x < width; ++x) {
             const size_t off = (row + static_cast<size_t>(x)) * 4u;
-            if (rgba[off + 3u] <= kAlphaOpaqueThreshold) continue;
+            if (rgba[off + 3u] <= alpha_thresh) continue;
             min_x = std::min(min_x, x); max_x = std::max(max_x, x);
             min_y = std::min(min_y, y); max_y = std::max(max_y, y);
             global_sum += 0.299 * rgba[off] + 0.587 * rgba[off + 1u] + 0.114 * rgba[off + 2u];
@@ -414,7 +352,7 @@ uint64_t calculateTightForegroundDHash(std::span<const uint8_t> rgba,
                 const size_t row = static_cast<size_t>(py) * static_cast<size_t>(width);
                 for (int px_i = sx0; px_i < sx1; ++px_i) {
                     const size_t off = (row + static_cast<size_t>(px_i)) * 4u;
-                    if (rgba[off + 3u] <= kAlphaOpaqueThreshold) continue;
+                    if (rgba[off + 3u] <= alpha_thresh) continue;
                     sum += 0.299 * rgba[off] + 0.587 * rgba[off + 1u] + 0.114 * rgba[off + 2u];
                     ++cnt;
                 }

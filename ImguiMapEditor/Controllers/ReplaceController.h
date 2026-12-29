@@ -124,9 +124,6 @@ public:
   void setOnAutoMatchFeedback(AutoMatchFeedbackCallback cb) {
     on_auto_match_feedback_ = std::move(cb);
   }
-  void setDryRunDebounce(std::chrono::milliseconds debounce) noexcept {
-    dry_run_debounce_ = debounce;
-  }
   void setDefaultPreferences(
       Domain::Replace::OklabSortMode oklab_sort_mode,
       Domain::Replace::SuggestionFilterMode oklab_hard_filter,
@@ -275,7 +272,6 @@ public:
 
   void setScope(SessionID session_id, Domain::Replace::ReplaceScope scope);
   void refreshViewportItems(SessionID session_id);
-  void refreshSelectionItems(SessionID session_id);
   void selectSuggestionSourceItem(SessionID session_id, uint16_t item_id);
   void setOklabTuningParams(SessionID session_id,
                             const Domain::Replace::OklabTuningParams &params);
@@ -297,10 +293,6 @@ public:
   void setAutoMatchOptions(SessionID session_id,
                            const Domain::Replace::AutoMatchOptions &options) {
     getOrCreateSession(session_id).auto_match_options = options;
-  }
-  void setStrictDoorMatching(SessionID session_id, bool strict) {
-    getOrCreateSession(session_id).auto_match_options.strict_door_matching =
-        strict;
   }
   Domain::Replace::AutoMatchReport runAutoMatch(
       SessionID session_id, const Brushes::IBrush &target_brush,
@@ -359,10 +351,6 @@ public:
     const SessionState *state = findSessionState(session_id);
     return state != nullptr && state->window_open;
   }
-  [[nodiscard]] bool isActiveWindowOpen() const noexcept {
-    const SessionState *state = getActiveSessionState();
-    return state != nullptr && state->window_open;
-  }
   [[nodiscard]] uint64_t getFocusRequestEpoch() const noexcept {
     return focus_request_epoch_;
   }
@@ -388,10 +376,6 @@ public:
   getVisualIndexingProgress() const noexcept {
     return visual_similarity_.getIndexingProgress();
   }
-  [[nodiscard]] bool isVisualBackgroundIndexing() const noexcept {
-    return visual_similarity_.isBackgroundIndexing();
-  }
-  [[nodiscard]] bool isVisualIndexReady(SessionID session_id) const;
   [[nodiscard]] const Domain::Replace::ReplacePreviewSnapshot *
   getActivePreviewSnapshot() const noexcept {
     const SessionState *s = getActiveSessionState();
@@ -460,7 +444,6 @@ private:
   std::filesystem::path visual_cache_dir_;
   bool enable_visual_disk_cache_ = true;
 
-  std::chrono::milliseconds dry_run_debounce_ = kDefaultDryRunDebounce;
   Domain::Replace::OklabTuningParams default_oklab_tuning_{};
   bool default_strict_door_matching_ = false;
 

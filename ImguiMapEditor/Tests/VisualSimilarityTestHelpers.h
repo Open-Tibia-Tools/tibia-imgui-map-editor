@@ -3,6 +3,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "IO/ISpriteSource.h"
+#include "Services/Replace/VisualSimilarityService.h"
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,28 @@ inline void require(bool cond, const std::string& msg) {
     if (!cond) {
         throw std::runtime_error(msg);
     }
+}
+
+inline void indexViaBackground(
+    Services::Replace::VisualSimilarityService& svc,
+    const Services::Replace::VisualSimilarityContext& ctx) {
+    if (!svc.startBackgroundIndexing(ctx)) {
+        require(svc.isIndexed(ctx),
+                "startBackgroundIndexing returned false without completing index");
+        return;
+    }
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    bool done = false;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (svc.pollBackgroundIndexing()) {
+            done = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(done && svc.isIndexed(ctx),
+            "Background visual indexing did not complete in time");
 }
 
 class MockSpriteSource final : public IO::ISpriteSource {

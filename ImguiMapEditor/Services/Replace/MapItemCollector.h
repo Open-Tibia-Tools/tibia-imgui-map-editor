@@ -43,16 +43,6 @@ public:
       const Brushes::BrushRegistry *brush_registry = nullptr,
       Domain::Replace::SelectionTargetMode mode =
           Domain::Replace::SelectionTargetMode::SelectedEntities);
-
-  [[nodiscard]] static std::vector<uint16_t>
-  collectViewportItemIds(const Domain::ChunkedMap &map,
-                         const Domain::Replace::ViewportRegion &viewport);
-
-  [[nodiscard]] static std::vector<uint16_t> collectSelectionItemIds(
-      const Domain::ChunkedMap &map,
-      const Services::Selection::SelectionService &selection,
-      Domain::Replace::SelectionTargetMode mode =
-          Domain::Replace::SelectionTargetMode::SelectedEntities);
 };
 
 using CollectedMapScopeData = MapItemCollector::CollectedMapScopeData;

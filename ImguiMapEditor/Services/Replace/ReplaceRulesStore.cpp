@@ -31,11 +31,6 @@ ReplaceRulesStore::ReplaceRulesStore()
 ReplaceRulesStore::ReplaceRulesStore(std::filesystem::path storage_path)
     : storage_path_(std::move(storage_path)) {}
 
-void ReplaceRulesStore::setStoragePath(std::filesystem::path path) {
-  storage_path_ = std::move(path);
-  loaded_ = false;
-}
-
 RuleSetNameValidation ReplaceRulesStore::validateRuleSetName(
     std::string_view name,
     std::optional<std::string_view> ignore_existing) const {

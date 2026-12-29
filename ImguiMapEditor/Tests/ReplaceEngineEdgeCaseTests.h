@@ -162,7 +162,7 @@ inline void testStackableToFluidSubtypeResetAndZeroIdSafety() {
       RuleGroup{.sources = {200}, .targets = {{101, 100}}},
       RuleGroup{.sources = {202}, .remove = true},
   };
-  const auto preview_zero = ReplacePlanService::buildPreviewSnapshot({
+  const auto preview_zero = planner.buildPreviewSnapshotWithPool({
       .map = &map,
       .item_store = &store,
       .seed = 77ULL,

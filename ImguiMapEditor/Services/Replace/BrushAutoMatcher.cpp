@@ -528,15 +528,6 @@ std::vector<ReplacementTarget> BrushAutoMatcher::normalizeWeightsToPercent(
   return targets;
 }
 
-std::vector<ReplacementTarget> BrushAutoMatcher::matchItemToBrush(
-    uint16_t source_id, const IBrush &target_brush,
-    const BrushAutoMatchContext &ctx, const AutoMatchOptions &options,
-    std::vector<AutoMatchDiagnostic> *diagnostics, size_t row_index) {
-  return matchItemInternal(source_id, target_brush, ctx, options, diagnostics,
-                           row_index)
-      .targets;
-}
-
 AutoMatchReport BrushAutoMatcher::autoMatchUnmatchedRules(
     RuleModel &model, const IBrush &target_brush,
     const BrushAutoMatchContext &ctx, const AutoMatchOptions &options) {

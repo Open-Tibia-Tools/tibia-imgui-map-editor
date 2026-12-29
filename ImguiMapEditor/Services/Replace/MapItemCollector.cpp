@@ -276,17 +276,4 @@ MapItemCollector::CollectedMapScopeData MapItemCollector::collectSelectionScope(
   return std::move(state.data);
 }
 
-std::vector<uint16_t> MapItemCollector::collectViewportItemIds(
-    const Domain::ChunkedMap &map,
-    const Domain::Replace::ViewportRegion &viewport) {
-  return collectViewportScope(map, viewport, nullptr).item_ids;
-}
-
-std::vector<uint16_t> MapItemCollector::collectSelectionItemIds(
-    const Domain::ChunkedMap &map,
-    const Services::Selection::SelectionService &selection,
-    Domain::Replace::SelectionTargetMode mode) {
-  return collectSelectionScope(map, selection, nullptr, mode).item_ids;
-}
-
 } // namespace MapEditor::Services::Replace

@@ -20,7 +20,7 @@ namespace MapEditor::Services::Replace {
 
 struct SmartMetaEntry;
 
-// Bit 0: aHash + packed alpha mask (retained for cache v2 binary compatibility).
+// Bit 0: aHash (solid opaque tile texture matching).
 // Bit 1: Hybrid OKLab Top-24 + canonical 32x32 mask + dHash + fill_ratio.
 // Bit 2: Visual V2 tight_mask_16x16 + VisualShapeDescriptors + outline-stripped OKLab + tight dHash.
 inline constexpr uint32_t kVisualIndexScorerFlags = 0x0000'0007u;

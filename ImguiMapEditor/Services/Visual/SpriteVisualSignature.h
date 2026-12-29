@@ -4,10 +4,47 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 
 namespace MapEditor::Services::Visual {
+
+struct SpriteOklabPixel {
+    float L = 0.0f;
+    float A = 0.0f;
+    float B = 0.0f;
+    uint8_t opaque = 0u;
+    uint8_t contour = 0u;
+    uint8_t dark_ink = 0u;
+};
+
+struct SpriteDarkInkAnalysis {
+    uint32_t opaque_count = 0u;
+    uint32_t contour_count = 0u;
+    uint32_t dark_ink_count = 0u;
+};
+
+inline constexpr uint8_t kSpriteOpaqueAlphaThreshold = 32u;
+inline constexpr uint8_t kSpriteTranslucentAlphaThreshold = 2u;
+
+/**
+ * Returns the adaptive foreground alpha threshold (`32` for opaque sprites,
+ * `2` for purely translucent sprites), or `std::nullopt` when all pixels have
+ * alpha <= `2`.
+ */
+[[nodiscard]] std::optional<uint8_t>
+resolveSpriteAlphaThreshold(std::span<const uint8_t> rgba) noexcept;
+
+/**
+ * Marks 4-connected `contour` and contrast-gated `dark_ink` flags in-place
+ * across a `width x height` `SpriteOklabPixel` buffer whose `opaque` and `L`
+ * fields have already been populated.
+ */
+[[nodiscard]] SpriteDarkInkAnalysis
+detectDarkInkContour(std::span<SpriteOklabPixel> pixels,
+                     int width,
+                     int height) noexcept;
 
 /**
  * Compact quantized Top-24 sparse representation of an OKLab color histogram.

@@ -10,17 +10,7 @@
 namespace MapEditor::Services::Visual {
 namespace {
 
-constexpr uint8_t kAlphaThreshold = 32;
-constexpr uint8_t kTranslucentAlphaThreshold = 2;
 constexpr size_t kStackPixelLimit = 4096u; // Covers up to 64x64 with zero heap allocations
-
-struct OklabPixel {
-    float L = 0.0f;
-    float A = 0.0f;
-    float B = 0.0f;
-    uint8_t opaque = 0u;
-    uint8_t contour = 0u;
-};
 
 inline size_t colorBinIndex(size_t li, size_t ai, size_t bi) noexcept {
     return (li * SpriteVisualSignature::kABins + ai) *
@@ -81,6 +71,121 @@ inline void splatOklabPixel(std::array<float, SpriteVisualSignature::kColorBins>
 
 } // namespace
 
+std::optional<uint8_t>
+resolveSpriteAlphaThreshold(std::span<const uint8_t> rgba) noexcept {
+    const size_t pixel_count = rgba.size() / 4u;
+    uint8_t max_alpha = 0u;
+    for (size_t i = 0u; i < pixel_count; ++i) {
+        const uint8_t a = rgba[i * 4u + 3u];
+        if (a > max_alpha) {
+            max_alpha = a;
+            if (max_alpha > kSpriteOpaqueAlphaThreshold) {
+                return kSpriteOpaqueAlphaThreshold;
+            }
+        }
+    }
+    if (max_alpha <= kSpriteTranslucentAlphaThreshold) {
+        return std::nullopt;
+    }
+    return kSpriteTranslucentAlphaThreshold;
+}
+
+SpriteDarkInkAnalysis
+detectDarkInkContour(std::span<SpriteOklabPixel> pixels,
+                     int width,
+                     int height) noexcept {
+    SpriteDarkInkAnalysis out;
+    if (width <= 0 || height <= 0) {
+        return out;
+    }
+    const size_t w = static_cast<size_t>(width);
+    const size_t pixel_count = w * static_cast<size_t>(height);
+    if (pixels.size() < pixel_count) {
+        return out;
+    }
+
+    float interior_L_sum = 0.0f;
+    uint32_t interior_count = 0u;
+    float all_L_sum = 0.0f;
+
+    for (int y = 0; y < height; ++y) {
+        const size_t row = static_cast<size_t>(y) * w;
+        for (int x = 0; x < width; ++x) {
+            const size_t idx = row + static_cast<size_t>(x);
+            SpriteOklabPixel& cur = pixels[idx];
+            cur.contour = 0u;
+            cur.dark_ink = 0u;
+            if (!cur.opaque) {
+                continue;
+            }
+            all_L_sum += cur.L;
+            ++out.opaque_count;
+            const bool on_edge =
+                (x == 0 || x == width - 1 || y == 0 || y == height - 1);
+            const bool has_trans_nbr =
+                on_edge ||
+                !pixels[idx - 1u].opaque ||
+                !pixels[idx + 1u].opaque ||
+                !pixels[idx - w].opaque ||
+                !pixels[idx + w].opaque;
+            if (has_trans_nbr) {
+                cur.contour = 1u;
+                ++out.contour_count;
+            } else {
+                interior_L_sum += cur.L;
+                ++interior_count;
+            }
+        }
+    }
+
+    if (out.opaque_count == 0u) {
+        return out;
+    }
+
+    const float mean_interior_L =
+        interior_count > 0u
+            ? (interior_L_sum / static_cast<float>(interior_count))
+            : (all_L_sum / static_cast<float>(out.opaque_count));
+
+    for (int y = 0; y < height; ++y) {
+        const size_t row = static_cast<size_t>(y) * w;
+        for (int x = 0; x < width; ++x) {
+            const size_t idx = row + static_cast<size_t>(x);
+            SpriteOklabPixel& cur = pixels[idx];
+            if (!cur.contour || cur.L >= 0.28f) {
+                continue;
+            }
+            float max_int_L = -1.0f;
+            bool has_int_nbr = false;
+            for (int dy = -1; dy <= 1; ++dy) {
+                const int ny = y + dy;
+                if (ny < 0 || ny >= height) continue;
+                const size_t nrow = static_cast<size_t>(ny) * w;
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0) continue;
+                    const int nx = x + dx;
+                    if (nx < 0 || nx >= width) continue;
+                    const SpriteOklabPixel& nbr =
+                        pixels[nrow + static_cast<size_t>(nx)];
+                    if (nbr.opaque && !nbr.contour) {
+                        has_int_nbr = true;
+                        if (nbr.L > max_int_L) {
+                            max_int_L = nbr.L;
+                        }
+                    }
+                }
+            }
+            if ((has_int_nbr && (cur.L + 0.08f < max_int_L)) ||
+                (cur.L < 0.15f && mean_interior_L > 0.30f)) {
+                cur.dark_ink = 1u;
+                ++out.dark_ink_count;
+            }
+        }
+    }
+
+    return out;
+}
+
 SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
     uint16_t width, uint16_t height, std::span<const uint8_t> rgba) {
     return computeFromRgba(width, height, rgba, VisualSignatureOptions{});
@@ -98,22 +203,12 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
         return sig;
     }
 
-    uint8_t max_alpha = 0;
-    for (size_t i = 0; i < pixel_count; ++i) {
-        const uint8_t a = rgba[i * 4u + 3u];
-        if (a > max_alpha) {
-            max_alpha = a;
-            if (max_alpha > kAlphaThreshold) {
-                break;
-            }
-        }
-    }
-    if (max_alpha <= kTranslucentAlphaThreshold) {
+    const auto alpha_thresh_opt =
+        resolveSpriteAlphaThreshold(rgba.subspan(0u, pixel_count * 4u));
+    if (!alpha_thresh_opt) {
         return sig;
     }
-    const uint8_t alpha_thresh =
-        (max_alpha > kAlphaThreshold) ? kAlphaThreshold
-                                      : kTranslucentAlphaThreshold;
+    const uint8_t alpha_thresh = *alpha_thresh_opt;
 
     const float chroma_range =
         (std::isfinite(opts.chroma_range) && opts.chroma_range > 1e-4f)
@@ -155,9 +250,9 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
                             chroma_range, inv_two_chroma);
         }
     } else {
-        std::array<OklabPixel, kStackPixelLimit> stack_buf{};
-        std::vector<OklabPixel> heap_buf;
-        OklabPixel* px = stack_buf.data();
+        std::array<SpriteOklabPixel, kStackPixelLimit> stack_buf{};
+        std::vector<SpriteOklabPixel> heap_buf;
+        SpriteOklabPixel* px = stack_buf.data();
         if (pixel_count > kStackPixelLimit) {
             heap_buf.resize(pixel_count);
             px = heap_buf.data();
@@ -168,11 +263,10 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
         for (size_t i = 0; i < pixel_count; ++i) {
             const size_t off = i * 4u;
             if (rgba[off + 3u] <= alpha_thresh) {
-                px[i] = OklabPixel{};
+                px[i] = SpriteOklabPixel{};
                 continue;
             }
             px[i].opaque = 1u;
-            px[i].contour = 0u;
             const auto lab = MapEditor::Utils::srgb8ToOklab(
                 rgba[off + 0u], rgba[off + 1u], rgba[off + 2u]);
             px[i].L = lab.L;
@@ -180,94 +274,27 @@ SpriteVisualSignature SpriteVisualSignature::computeFromRgba(
             px[i].B = lab.b;
         }
 
-        float interior_L_sum = 0.0f;
-        uint32_t interior_count = 0u;
-        float all_L_sum = 0.0f;
-        uint32_t all_count = 0u;
+        const SpriteDarkInkAnalysis ink =
+            detectDarkInkContour({px, pixel_count}, w, h);
 
-        for (int y = 0; y < h; ++y) {
-            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                const size_t idx = row + static_cast<size_t>(x);
-                if (!px[idx].opaque) {
-                    continue;
-                }
-                all_L_sum += px[idx].L;
-                ++all_count;
-                const bool on_edge = (x == 0 || x == w - 1 || y == 0 || y == h - 1);
-                const bool has_trans_nbr =
-                    on_edge ||
-                    !px[idx - 1u].opaque ||
-                    !px[idx + 1u].opaque ||
-                    !px[idx - static_cast<size_t>(w)].opaque ||
-                    !px[idx + static_cast<size_t>(w)].opaque;
-                if (has_trans_nbr) {
-                    px[idx].contour = 1u;
-                } else {
-                    interior_L_sum += px[idx].L;
-                    ++interior_count;
-                }
+        for (size_t i = 0u; i < pixel_count; ++i) {
+            const SpriteOklabPixel& cur = px[i];
+            if (!cur.opaque || cur.dark_ink) {
+                continue;
             }
-        }
 
-        const float mean_interior_L =
-            interior_count > 0u
-                ? (interior_L_sum / static_cast<float>(interior_count))
-                : (all_count > 0u ? (all_L_sum / static_cast<float>(all_count)) : 0.0f);
-
-        for (int y = 0; y < h; ++y) {
-            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                const size_t idx = row + static_cast<size_t>(x);
-                const OklabPixel& cur = px[idx];
-                if (!cur.opaque) {
-                    continue;
-                }
-
-                bool is_dark_ink = false;
-                if (cur.contour && cur.L < 0.28f) {
-                    float max_int_L = -1.0f;
-                    bool has_int_nbr = false;
-                    for (int dy = -1; dy <= 1; ++dy) {
-                        const int ny = y + dy;
-                        if (ny < 0 || ny >= h) continue;
-                        const size_t nrow =
-                            static_cast<size_t>(ny) * static_cast<size_t>(w);
-                        for (int dx = -1; dx <= 1; ++dx) {
-                            if (dx == 0 && dy == 0) continue;
-                            const int nx = x + dx;
-                            if (nx < 0 || nx >= w) continue;
-                            const OklabPixel& nbr = px[nrow + static_cast<size_t>(nx)];
-                            if (nbr.opaque && !nbr.contour) {
-                                has_int_nbr = true;
-                                if (nbr.L > max_int_L) {
-                                    max_int_L = nbr.L;
-                                }
-                            }
-                        }
-                    }
-                    is_dark_ink =
-                        (has_int_nbr && (cur.L + 0.08f < max_int_L)) ||
-                        (cur.L < 0.15f && mean_interior_L > 0.30f);
-                }
-
-                if (is_dark_ink) {
-                    continue;
-                }
-
-                const float w_px =
-                    computeShadowWeight(cur.L, dark_ramp_end, dark_min_weight);
-                if (w_px <= 0.0f) {
-                    continue;
-                }
-                total_color_w += w_px;
-                splatOklabPixel(sig.color_hist, cur.L, cur.A, cur.B, w_px,
-                                chroma_range, inv_two_chroma);
+            const float w_px =
+                computeShadowWeight(cur.L, dark_ramp_end, dark_min_weight);
+            if (w_px <= 0.0f) {
+                continue;
             }
+            total_color_w += w_px;
+            splatOklabPixel(sig.color_hist, cur.L, cur.A, cur.B, w_px,
+                            chroma_range, inv_two_chroma);
         }
 
         // Guard against pure pitch-black contour-only sprites producing empty histograms.
-        if (total_color_w <= 1e-6f && all_count > 0u) {
+        if (total_color_w <= 1e-6f && ink.opaque_count > 0u) {
             sig.color_hist.fill(0.0f);
             total_color_w = 0.0f;
             for (size_t i = 0; i < pixel_count; ++i) {

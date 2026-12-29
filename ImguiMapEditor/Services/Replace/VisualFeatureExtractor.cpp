@@ -15,7 +15,6 @@
 #include <cstddef>
 #include <span>
 #include <utility>
-#include <vector>
 
 namespace MapEditor::Services::Replace {
 namespace {
@@ -24,28 +23,19 @@ using Domain::Replace::ItemArchetype;
 using Domain::Replace::OklabTuningParams;
 using Domain::Replace::VisualIndexEntrySnapshot;
 
-constexpr uint8_t kAlphaOpaqueThreshold = 10u;
 constexpr float kFullOpaqueFillThreshold = 0.98f;
 constexpr double kNameBonusWeight = 0.04;
 
-[[nodiscard]] constexpr size_t expectedMaskWords(uint16_t width,
-                                                 uint16_t height) noexcept {
-    const uint64_t pixels =
-        static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-    return static_cast<size_t>((pixels + 63u) / 64u);
-}
-
 [[nodiscard]] bool isFullyOpaqueRgba(std::span<const uint8_t> rgba) noexcept {
     for (size_t i = 3u; i < rgba.size(); i += 4u) {
-        if (rgba[i] <= kAlphaOpaqueThreshold) {
+        if (rgba[i] <= Services::Visual::kSpriteOpaqueAlphaThreshold) {
             return false;
         }
     }
     return true;
 }
 
-// 8x8 perceptual average hash used for solid opaque tile texture matching
-// and Visual Index cache schema v2 compatibility.
+// 8x8 perceptual average hash used for solid opaque tile texture matching.
 [[nodiscard]] uint64_t calculateAHashRgba(std::span<const uint8_t> rgba,
                                           int w,
                                           int h) noexcept {
@@ -92,55 +82,38 @@ constexpr double kNameBonusWeight = 0.04;
     return hash;
 }
 
-[[nodiscard]] std::vector<uint64_t> extractPackedMaskRgba(
+[[nodiscard]] uint32_t countOpaquePixelsRgba(
     std::span<const uint8_t> rgba,
-    uint32_t& out_true_pixels) {
-    const size_t pixel_count = rgba.size() / 4u;
-    std::vector<uint64_t> mask((pixel_count + 63u) / 64u, 0u);
+    uint8_t alpha_thresh) noexcept {
     uint32_t true_pixels = 0u;
-    for (size_t i = 0u; i < pixel_count; ++i) {
-        if (rgba[i * 4u + 3u] > kAlphaOpaqueThreshold) {
-            mask[i >> 6u] |= (uint64_t{1} << (i & 63u));
+    for (size_t i = 3u; i < rgba.size(); i += 4u) {
+        if (rgba[i] > alpha_thresh) {
             ++true_pixels;
         }
     }
-    out_true_pixels = true_pixels;
-    return mask;
-}
-
-[[nodiscard]] inline bool maskBit(const std::vector<uint64_t>& mask,
-                                  int x,
-                                  int y,
-                                  int width) noexcept {
-    const size_t index =
-        static_cast<size_t>(y) * static_cast<size_t>(width) +
-        static_cast<size_t>(x);
-    return ((mask[index >> 6u] >> (index & 63u)) & uint64_t{1}) != 0u;
+    return true_pixels;
 }
 
 [[nodiscard]] std::array<uint64_t, Domain::Replace::kCanonicalMaskWords>
-buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
-                        int src_w,
-                        int src_h) noexcept {
+buildCanonicalMask32x32Rgba(std::span<const uint8_t> rgba,
+                            int src_w,
+                            int src_h,
+                            uint8_t alpha_thresh) noexcept {
     std::array<uint64_t, Domain::Replace::kCanonicalMaskWords> dst{};
-    if (src_w <= 0 || src_h <= 0) {
-        return dst;
-    }
-    if (src_w == 32 && src_h == 32 &&
-        src_mask.size() == Domain::Replace::kCanonicalMaskWords) {
-        std::copy(src_mask.begin(), src_mask.end(), dst.begin());
-        return dst;
-    }
-    if (src_mask.size() * 64u <
-        static_cast<size_t>(src_w) * static_cast<size_t>(src_h)) {
+    if (src_w <= 0 || src_h <= 0 ||
+        rgba.size() <
+            static_cast<size_t>(src_w) * static_cast<size_t>(src_h) * 4u) {
         return dst;
     }
 
     for (int y = 0; y < 32; ++y) {
         const int sy = std::clamp((y * src_h) / 32, 0, src_h - 1);
+        const size_t row_off =
+            static_cast<size_t>(sy) * static_cast<size_t>(src_w);
         for (int x = 0; x < 32; ++x) {
             const int sx = std::clamp((x * src_w) / 32, 0, src_w - 1);
-            if (maskBit(src_mask, sx, sy, src_w)) {
+            if (rgba[(row_off + static_cast<size_t>(sx)) * 4u + 3u] >
+                alpha_thresh) {
                 const size_t idx =
                     static_cast<size_t>(y) * 32u + static_cast<size_t>(x);
                 dst[idx >> 6u] |= (uint64_t{1} << (idx & 63u));
@@ -285,7 +258,12 @@ extractItemFeatures(const Domain::ItemType& type,
         std::clamp<int>(static_cast<int>(raster->height) / 32, 1, 255));
     entry.a_hash = calculateAHashRgba(pixels, raster->width, raster->height);
     entry.d_hash = calculateTightForegroundDHash(pixels, raster->width, raster->height);
-    entry.packed_mask = extractPackedMaskRgba(pixels, entry.true_pixels);
+    if (const auto alpha_thresh =
+            Services::Visual::resolveSpriteAlphaThreshold(pixels)) {
+        entry.true_pixels = countOpaquePixelsRgba(pixels, *alpha_thresh);
+        entry.canonical_mask_32x32 = buildCanonicalMask32x32Rgba(
+            pixels, raster->width, raster->height, *alpha_thresh);
+    }
 
     const uint64_t total_pixels =
         static_cast<uint64_t>(raster->width) * static_cast<uint64_t>(raster->height);
@@ -295,8 +273,6 @@ extractItemFeatures(const Domain::ItemType& type,
                              static_cast<float>(total_pixels),
                          0.0f, 1.0f)
             : 0.0f;
-    entry.canonical_mask_32x32 =
-        buildCanonicalMask32x32(entry.packed_mask, raster->width, raster->height);
 
     extractTightMaskAndShapeDescriptors(
         pixels, raster->width, raster->height,
@@ -319,8 +295,10 @@ extractItemFeatures(const Domain::ItemType& type,
 }
 
 bool isValidVisualEntry(const VisualIndexEntrySnapshot& entry) noexcept {
+    const uint64_t total_pixels =
+        static_cast<uint64_t>(entry.width) * static_cast<uint64_t>(entry.height);
     return entry.item_id != 0u && entry.width > 0u && entry.height > 0u &&
-           entry.packed_mask.size() == expectedMaskWords(entry.width, entry.height) &&
+           static_cast<uint64_t>(entry.true_pixels) <= total_pixels &&
            entry.oklab_bin_count <= Domain::Replace::kVisualIndexSparseOklabBins;
 }
 

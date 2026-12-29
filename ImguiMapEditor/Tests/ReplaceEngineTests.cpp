@@ -472,15 +472,15 @@ void testScopesCollectorAndP04PositionHashParity() {
                               ViewportFloorSlice{.z = 7, .bounds = {10, 10, 20, 20}},
                               ViewportFloorSlice{.z = 6, .bounds = {10, 10, 20, 20}},
                           }};
-  require(MapItemCollector::collectViewportItemIds(map, vp) ==
+  require(MapItemCollector::collectViewportScope(map, vp).item_ids ==
               std::vector<uint16_t>({100, 103, 200}),
-          "collectViewportItemIds mismatch");
+          "collectViewportScope item_ids mismatch");
 
   SelectionService sel;
   sel.selectItem(&map, Position{40, 40, 7}, 0);
-  require(MapItemCollector::collectSelectionItemIds(map, sel) ==
+  require(MapItemCollector::collectSelectionScope(map, sel).item_ids ==
               std::vector<uint16_t>({300}),
-          "collectSelectionItemIds must only return selected top-level entities");
+          "collectSelectionScope must only return selected top-level entities");
 
   ReplacePlanService planner;
   const ReplacePlan sel_plan = planner.planAll({
@@ -504,7 +504,7 @@ void testScopesCollectorAndP04PositionHashParity() {
   };
   constexpr uint64_t kSeed = 0xDEADBEEF12345678ULL;
 
-  const auto preview = ReplacePlanService::buildPreviewSnapshot({
+  const auto preview = planner.buildPreviewSnapshotWithPool({
       .map = &map,
       .item_store = &store,
       .seed = kSeed,
@@ -683,7 +683,8 @@ void testLivePreviewTileOverridesParityAndReadOnly() {
       {.sources = {201}, .targets = {{212, 100}}, .action = RuleAction::Add},
       {.sources = {202}, .remove = true},
   };
-  const auto snap = ReplacePlanService::buildPreviewSnapshot({
+  ReplacePlanService planner;
+  const auto snap = planner.buildPreviewSnapshotWithPool({
       .map = &map, .item_store = &store, .seed = 0x55AA1234ULL,
       .scope = ReplaceScope::Viewport, .active_viewport = vp, .groups = rules,
   });
@@ -707,9 +708,8 @@ void testLivePreviewTileOverridesParityAndReadOnly() {
               t_rep->getItemCount() == 2u && t_rep->getItem(0)->getServerId() == 201u &&
               t_rep->getItem(1)->getServerId() == 200u && t_rem->getItemCount() == 1u &&
               t_rem->getItem(0)->getServerId() == 202u && t_empty->getItemCount() == 1u,
-          "buildPreviewSnapshot must NOT mutate ChunkedMap");
+          "buildPreviewSnapshotWithPool must NOT mutate ChunkedMap");
 
-  ReplacePlanService planner;
   const ReplacePlan plan = planner.planAll({
       .map = &map, .item_store = &store,
       .request = {.groups = rules, .scope = ReplaceScope::Viewport,

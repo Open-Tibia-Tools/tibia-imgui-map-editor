@@ -45,9 +45,4 @@ rerankStage1CandidatesWithStats(std::span<const Stage1RichCandidate> pool,
                                 const Domain::Replace::OklabTuningParams& tuning,
                                 size_t max_results);
 
-[[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
-rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
-                       const Domain::Replace::OklabTuningParams& tuning,
-                       size_t max_results);
-
 } // namespace MapEditor::Services::Replace

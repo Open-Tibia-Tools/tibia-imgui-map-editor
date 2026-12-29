@@ -80,9 +80,12 @@ void testMappingsAndExpandRuleGroups() {
 void testSourceUniquenessDropsAndMoveCell() {
   RuleModel model;
   require(!model.addRuleWithSource(0).has_value(), "zero source must be ignored");
-  require(model.addRuleIfNewSource(100) == 0u, "addRuleIfNewSource 100 failed");
-  require(!model.addRuleIfNewSource(100).has_value(),
-          "duplicate source must be rejected by addRuleIfNewSource");
+  const std::array<uint16_t, 1> single_100{100};
+  require(model.addRulesWithSources(single_100) == 1u &&
+              model.findSourceRow(100) == 0u,
+          "addRulesWithSources 100 failed");
+  require(model.addRulesWithSources(single_100) == 0u,
+          "duplicate source must be rejected by addRulesWithSources");
 
   const std::array<uint16_t, 4> batch{100, 101, 101, 102};
   require(model.addRulesWithSources(batch) == 2u,
@@ -212,15 +215,19 @@ void testP02ScrubCoalescingAndRebalanceWithLocks() {
           "single undo must revert entire scrub gesture");
 
   // Rebalance without locks: [50, 30, 20] -> edit idx 0 to 70 -> [70, 18, 12].
-  require(model.rebalanceWithLocks(0, 0, 70, 0ULL), "rebalance failed");
+  const std::array<int32_t, 3> initial_probs{50, 30, 20};
+  const auto rebalanced = RuleModel::rebalanceWithLocks(initial_probs, 0u, 70);
+  require(model.setTargetProbabilities(0, rebalanced), "rebalance failed");
   require(model.getRule(0)->targets[0].probability == 70 &&
               model.getRule(0)->targets[1].probability == 18 &&
               model.getRule(0)->targets[2].probability == 12,
           "proportional rebalance mismatch");
 
   // Rebalance with idx 1 locked (18): edit idx 0 to 90 -> clamped to 82, idx 2 -> 0.
-  const uint64_t lock_idx1 = 1ULL << 1u;
-  require(model.rebalanceWithLocks(0, 0, 90, lock_idx1),
+  const std::array<uint8_t, 3> lock_idx1{0u, 1u, 0u};
+  const auto locked_rebalanced =
+      RuleModel::rebalanceWithLocks(rebalanced, 0u, 90, lock_idx1);
+  require(model.setTargetProbabilities(0, locked_rebalanced),
           "locked rebalance failed");
   require(model.getRule(0)->targets[0].probability == 82 &&
               model.getRule(0)->targets[1].probability == 18 &&

@@ -12,7 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <exception>
-#include <limits>
+#include <optional>
 #include <stop_token>
 #include <thread>
 #include <utility>
@@ -325,13 +325,7 @@ void VisualSimilarityService::reset() {
     semantic_flags_.clear();
     smart_meta_.clear();
     stage1_pool_cache_.clear();
-    stage1_compute_count_ = 0u;
     last_rerank_gate_count_ = 0u;
-    sync_work_ids_.clear();
-    sync_cursor_ = 0u;
-    sync_initialized_ = false;
-    sync_indexed_count_ = 0u;
-    sync_total_count_ = 0u;
     has_epoch_ = false;
     indexed_item_store_ = nullptr;
     indexed_sprite_source_ = nullptr;
@@ -339,6 +333,7 @@ void VisualSimilarityService::reset() {
     indexed_brush_epoch_ = 0u;
     indexed_ = false;
     loaded_from_cache_ = false;
+    completed_item_count_ = 0u;
 }
 
 void VisualSimilarityService::onClientUnloaded() { reset(); }
@@ -360,8 +355,8 @@ VisualSimilarityService::getIndexingProgress() const noexcept {
                 .finished = false,
                 .loaded_from_cache = false};
     }
-    return {.indexed = sync_indexed_count_,
-            .total = sync_total_count_,
+    return {.indexed = indexed_ ? completed_item_count_ : 0u,
+            .total = indexed_ ? completed_item_count_ : 0u,
             .finished = indexed_,
             .loaded_from_cache = loaded_from_cache_};
 }
@@ -384,103 +379,6 @@ void VisualSimilarityService::commitNormalizedEntries(
     stage1_pool_cache_.clear();
     indexed_ = true;
     loaded_from_cache_ = from_cache;
-}
-
-void VisualSimilarityService::finalizeEntries(
-    std::vector<VisualIndexEntrySnapshot>&& items, bool from_cache) {
-    commitNormalizedEntries(normalizeAndDeduplicateEntries(std::move(items)), from_cache);
-}
-
-void VisualSimilarityService::ensureEpochAndSyncPlan(const VisualSimilarityContext& ctx) {
-    if (has_epoch_ && !epochsMatch(ctx)) {
-        reset();
-    }
-    if (bg_job_) {
-        stopBackgroundIndexing();
-    }
-    if (!has_epoch_) {
-        has_epoch_ = true;
-        indexed_item_store_ = ctx.item_store;
-        indexed_sprite_source_ = ctx.sprite_source.get();
-        indexed_catalog_epoch_ = ctx.catalog_epoch;
-        indexed_brush_epoch_ = ctx.brush_epoch;
-    }
-    semantic_flags_.ensureBuilt(ctx.item_store, ctx.brush_registry,
-                                ctx.catalog_epoch, ctx.brush_epoch);
-    smart_meta_.ensureBuilt(ctx.item_store, semantic_flags_, ctx.brush_registry,
-                            ctx.catalog_epoch, ctx.brush_epoch);
-    if (!sync_initialized_ && !indexed_) {
-        sync_work_ids_ = collectIndexableItemIds(*ctx.item_store);
-        sync_cursor_ = 0u;
-        sync_indexed_count_ = 0u;
-        sync_total_count_ = static_cast<uint32_t>(sync_work_ids_.size());
-        entries_.clear();
-        entries_.reserve(sync_work_ids_.size());
-        id_to_entry_index_.clear();
-        stage1_pool_cache_.clear();
-        sync_initialized_ = true;
-    }
-}
-
-bool VisualSimilarityService::stepSyncIndexing(
-    const VisualSimilarityContext& ctx,
-    size_t max_items,
-    std::optional<std::chrono::microseconds> budget) {
-    if (!ctx.item_store || !ctx.sprite_source) {
-        reset();
-        return false;
-    }
-    ensureEpochAndSyncPlan(ctx);
-    if (indexed_) {
-        return false;
-    }
-
-    const auto start_time = std::chrono::steady_clock::now();
-    size_t processed = 0u;
-    while (processed < max_items && sync_cursor_ < sync_work_ids_.size()) {
-        const uint16_t item_id = sync_work_ids_[sync_cursor_++];
-        if (const Domain::ItemType* def = ctx.item_store->getItemTypeByServerId(item_id)) {
-            if (auto extracted = extractItemFeatures(*def, *ctx.sprite_source)) {
-                entries_.push_back(std::move(*extracted));
-            }
-        }
-        ++sync_indexed_count_;
-        ++processed;
-        if (budget.has_value()) {
-            if (*budget <= std::chrono::microseconds::zero()) {
-                break;
-            }
-            if ((processed & 7u) == 0u &&
-                (std::chrono::steady_clock::now() - start_time) >= *budget) {
-                break;
-            }
-        }
-    }
-
-    if (sync_cursor_ >= sync_work_ids_.size()) {
-        finalizeEntries(std::move(entries_), /*from_cache=*/false);
-        sync_work_ids_.clear();
-        sync_work_ids_.shrink_to_fit();
-        return false;
-    }
-    return true;
-}
-
-bool VisualSimilarityService::stepIndexingCount(const VisualSimilarityContext& ctx, size_t count) {
-    return stepSyncIndexing(ctx, std::max<size_t>(1u, count), std::nullopt);
-}
-
-bool VisualSimilarityService::stepIndexing(const VisualSimilarityContext& ctx,
-                                           std::chrono::microseconds budget) {
-    return stepSyncIndexing(ctx, std::numeric_limits<size_t>::max(), budget);
-}
-
-void VisualSimilarityService::indexAll(const VisualSimilarityContext& ctx) {
-    if (!ctx.item_store || !ctx.sprite_source) {
-        reset();
-        return;
-    }
-    while (stepIndexingCount(ctx, 512u)) {}
 }
 
 bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityContext& ctx) {
@@ -510,9 +408,8 @@ bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityCont
 
     const auto ids = collectIndexableItemIds(*ctx.item_store);
     if (ids.empty()) {
-        finalizeEntries({}, /*from_cache=*/false);
-        sync_total_count_ = 0u;
-        sync_indexed_count_ = 0u;
+        commitNormalizedEntries({}, /*from_cache=*/false);
+        completed_item_count_ = 0u;
         return false;
     }
 
@@ -537,10 +434,7 @@ bool VisualSimilarityService::startBackgroundIndexing(const VisualSimilarityCont
         job_ptr->run(stop_token);
     });
 
-    sync_work_ids_.clear();
-    sync_initialized_ = false;
-    sync_indexed_count_ = 0u;
-    sync_total_count_ = job->total_count;
+    completed_item_count_ = 0u;
     bg_job_ = std::move(job);
     return true;
 }
@@ -565,9 +459,8 @@ bool VisualSimilarityService::pollBackgroundIndexing() {
     bg_job_.reset();
 
     commitNormalizedEntries(std::move(ready), from_cache);
-    sync_total_count_ =
+    completed_item_count_ =
         from_cache ? static_cast<uint32_t>(entries_.size()) : total_items;
-    sync_indexed_count_ = sync_total_count_;
     return true;
 }
 
@@ -587,14 +480,6 @@ VisualSimilarityService::findEntry(uint16_t item_id) const noexcept {
     if (item_id >= id_to_entry_index_.size()) return nullptr;
     const uint32_t idx = id_to_entry_index_[item_id];
     return (idx == kInvalidEntryIndex || idx >= entries_.size()) ? nullptr : &entries_[idx];
-}
-
-std::optional<VisualIndexEntrySnapshot>
-VisualSimilarityService::calculateItemData(const VisualSimilarityContext& ctx,
-                                           uint16_t item_id) const {
-    if (!ctx.item_store || !ctx.sprite_source) return std::nullopt;
-    const Domain::ItemType* def = ctx.item_store->getItemTypeByServerId(item_id);
-    return def ? extractItemFeatures(*def, *ctx.sprite_source) : std::nullopt;
 }
 
 std::vector<SimilarItemMatch>
@@ -641,7 +526,6 @@ VisualSimilarityService::findSimilarOklabV2(
     }
 
     // Stage-1 catalog retrieval scan.
-    ++stage1_compute_count_;
     const SmartMetaEntry* src_meta = smart_meta_.find(query.item_id);
     const PreparedVisualQuery prepared =
         prepareOklabQuery(source_entry, src_meta, effective_tuning);

@@ -2,7 +2,6 @@
 
 #include "Domain/Replace/ReplaceTypes.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -38,18 +37,6 @@ public:
   [[nodiscard]] static std::vector<Domain::Replace::ReplacementTarget>
   normalizeWeightsToPercent(
       std::span<const std::pair<uint16_t, uint32_t>> weighted_items);
-
-  /**
-   * Match a single source item ID against a target brush, returning normalized
-   * replacement targets (or empty when incompatible / missing equivalent).
-   */
-  [[nodiscard]] static std::vector<Domain::Replace::ReplacementTarget>
-  matchItemToBrush(
-      uint16_t source_id, const Brushes::IBrush &target_brush,
-      const BrushAutoMatchContext &ctx,
-      const Domain::Replace::AutoMatchOptions &options = {},
-      std::vector<Domain::Replace::AutoMatchDiagnostic> *diagnostics = nullptr,
-      size_t row_index = 0);
 
   /**
    * Fill all unmatched, non-removed rules in `model` that are compatible with

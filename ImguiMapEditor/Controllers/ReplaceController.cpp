@@ -226,7 +226,7 @@ void ReplaceController::processActiveSessionFrame(SessionID session_id,
       b.build_viewport_region) {
     vp = b.build_viewport_region();
   }
-  plan_coordinator_.updateLiveArtifacts(s, target, vp, dry_run_debounce_);
+  plan_coordinator_.updateLiveArtifacts(s, target, vp, kDefaultDryRunDebounce);
 }
 
 // === Plan / Execute / Cancel ===
@@ -341,12 +341,6 @@ void ReplaceController::refreshViewportItems(SessionID session_id) {
   const ReplaceSessionBinding b = resolveBinding(session_id);
   getOrCreateSession(session_id)
       .collectViewport(b.map, b.build_viewport_region, b.brush_registry);
-}
-
-void ReplaceController::refreshSelectionItems(SessionID session_id) {
-  const ReplaceSessionBinding b = resolveBinding(session_id);
-  getOrCreateSession(session_id)
-      .collectSelection(b.map, b.selection, b.brush_registry);
 }
 
 void ReplaceController::selectSuggestionSourceItem(SessionID session_id,
@@ -548,11 +542,6 @@ void ReplaceController::onSelectionChanged(SessionID session_id) {
       plan_coordinator_.cancelForSession(session_id);
     }
   }
-}
-
-bool ReplaceController::isVisualIndexReady(SessionID session_id) const {
-  const ReplaceSessionBinding b = resolveBinding(session_id);
-  return b.isValid() && visual_similarity_.isIndexed(buildVisualContext(b));
 }
 
 // === Private Helpers ===

@@ -81,13 +81,6 @@ makeReplaceItemDragPayload(std::span<const uint16_t> ids) noexcept {
 // View Preferences (decoupled value view synced with AppSettings by Mediator)
 // ============================================================================
 
-enum class ReplaceLibraryTab : uint8_t {
-  Items = 0,
-  Brushes = 1,
-  Viewport = 2,
-  Selection = 3,
-};
-
 using ReplaceDialogViewSettings = Services::ReplaceToolSettings;
 
 [[nodiscard]] constexpr int normalizeReplaceTileSize(int tile_size) noexcept {

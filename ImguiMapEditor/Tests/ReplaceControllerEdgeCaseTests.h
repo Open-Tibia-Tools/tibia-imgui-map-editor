@@ -220,27 +220,28 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
 
   ctrl.open(1u);
   waitUntilVisualReady(ctrl, 1u);
-  requireCheck(ctrl.isVisualIndexReady(1u) &&
-                   !ctrl.getVisualSimilarityService().getIndexedEntries().empty(),
+  requireCheck(ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) != nullptr,
                "visual index must be ready before onAllSessionsClosed");
 
   // onAllSessionsClosed() drops sessions but keeps visual index warm!
   ctrl.onAllSessionsClosed();
   requireCheck(ctrl.findSessionState(1u) == nullptr &&
                    !ctrl.getActiveSessionId().has_value() &&
-                   !ctrl.getVisualSimilarityService().getIndexedEntries().empty(),
+                   ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) != nullptr,
                "onAllSessionsClosed must clear sessions while keeping visual index warm");
 
   // Reopening a new session (2u) on the same loaded client reuses warm index with 0 decodes!
   sprites->state().uncached_calls.store(0u);
   ctrl.open(2u);
-  ctrl.setDryRunDebounce(std::chrono::milliseconds(0));
   setControllerRules(
       ctrl, 2u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
   ctrl.selectSuggestionSourceItem(2u, 100u);
   ctrl.processFrame();
   const auto *st2 = ctrl.findSessionState(2u);
-  requireCheck(ctrl.isVisualIndexReady(2u) &&
+  requireCheck(ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) != nullptr &&
                    sprites->state().uncached_calls.load() == 0u &&
                    st2 != nullptr && !st2->row_telemetry.empty() &&
                    st2->selected_suggestion_item_id == 100u &&
@@ -250,8 +251,8 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
 
   // onClientUnloaded() clears visual index AND wipes session telemetry/selection/suggestions!
   ctrl.onClientUnloaded();
-  requireCheck(!ctrl.isVisualIndexReady(2u) &&
-                   ctrl.getVisualSimilarityService().getIndexedEntries().empty() &&
+  requireCheck(!ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) == nullptr &&
                    st2->row_telemetry.empty() &&
                    st2->selected_suggestion_item_id == 0u &&
                    !st2->suggestions.populated &&

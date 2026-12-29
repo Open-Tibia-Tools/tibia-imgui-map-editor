@@ -129,11 +129,4 @@ rerankStage1CandidatesWithStats(std::span<const Stage1RichCandidate> pool,
     };
 }
 
-std::vector<SimilarItemMatch>
-rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
-                       const OklabTuningParams& tuning,
-                       size_t max_results) {
-    return rerankStage1CandidatesWithStats(pool, tuning, max_results).matches;
-}
-
 } // namespace MapEditor::Services::Replace

@@ -3,7 +3,6 @@
 #include "Utils/HashUtils.h"
 #include "Utils/PathUtf8.h"
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -25,7 +24,6 @@ namespace {
 constexpr std::array<uint8_t, 4> kMagic{'T', 'M', 'E', 'V'};
 constexpr size_t kHeaderBytes = 32u;
 constexpr uint32_t kMaxItemCount = 262144u;
-constexpr uint32_t kMaxPackedMaskWords = 65536u;
 constexpr uintmax_t kMaxCacheFileBytes = 256ull * 1024ull * 1024ull;
 
 constexpr uint8_t kFlagOpaque = 1u << 0u;
@@ -57,13 +55,6 @@ constexpr std::string_view kCacheReadmeContent =
     uint64_t hash = Utils::kFnv64OffsetBasis;
     Utils::fnv1a64MixBytes(hash, bytes);
     return hash;
-}
-
-[[nodiscard]] constexpr size_t expectedPackedMaskWords(uint16_t width,
-                                                       uint16_t height) noexcept {
-    const uint64_t pixels =
-        static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-    return static_cast<size_t>((pixels + 63u) / 64u);
 }
 
 void appendU8(std::vector<uint8_t>& out, uint8_t v) {
@@ -161,9 +152,9 @@ bool serializeEntry(const Domain::Replace::VisualIndexEntrySnapshot& entry,
         entry.tile_width == 0u || entry.tile_height == 0u) {
         return false;
     }
-    const size_t mask_words = expectedPackedMaskWords(entry.width, entry.height);
-    if (entry.packed_mask.size() != mask_words ||
-        mask_words > kMaxPackedMaskWords) {
+    const uint64_t total_pixels =
+        static_cast<uint64_t>(entry.width) * static_cast<uint64_t>(entry.height);
+    if (static_cast<uint64_t>(entry.true_pixels) > total_pixels) {
         return false;
     }
     if (entry.oklab_bin_count > Domain::Replace::kVisualIndexSparseOklabBins) {
@@ -216,22 +207,6 @@ bool serializeEntry(const Domain::Replace::VisualIndexEntrySnapshot& entry,
         appendU8(out, b);
     }
 
-    // Schema v2 32x32 mask deduplication: omit packed_mask when bit-identical
-    // to canonical_mask_32x32 (reconstructed seamlessly on load).
-    const bool dedup_32x32 =
-        entry.width == 32u && entry.height == 32u &&
-        entry.packed_mask.size() == Domain::Replace::kCanonicalMaskWords &&
-        std::equal(entry.packed_mask.begin(), entry.packed_mask.end(),
-                   entry.canonical_mask_32x32.begin());
-    if (dedup_32x32) {
-        appendU32(out, 0u);
-    } else {
-        appendU32(out, static_cast<uint32_t>(mask_words));
-        for (const uint64_t word : entry.packed_mask) {
-            appendU64(out, word);
-        }
-    }
-
     for (size_t i = 0u; i < entry.oklab_bin_count; ++i) {
         appendU16(out, entry.oklab_bins[i].first);
         appendU16(out, entry.oklab_bins[i].second);
@@ -244,7 +219,6 @@ bool deserializeEntry(ByteReader& reader,
                       Domain::Replace::VisualIndexEntrySnapshot& entry) {
     uint8_t bit_flags = 0u;
     uint32_t fill_bits = 0u;
-    uint32_t mask_words = 0u;
 
     if (!reader.readU16(entry.item_id) ||
         !reader.readU16(entry.width) ||
@@ -318,27 +292,6 @@ bool deserializeEntry(ByteReader& reader,
         if (sd.bbox_x0 > 32u || sd.bbox_y0 > 32u ||
             sd.bbox_w > 32u || sd.bbox_h > 32u) {
             return false;
-        }
-    }
-
-    if (!reader.readU32(mask_words)) {
-        return false;
-    }
-    const size_t expected_words =
-        expectedPackedMaskWords(entry.width, entry.height);
-    if (mask_words == 0u && entry.width == 32u && entry.height == 32u) {
-        entry.packed_mask.assign(entry.canonical_mask_32x32.begin(),
-                                 entry.canonical_mask_32x32.end());
-    } else {
-        if (mask_words != expected_words || mask_words > kMaxPackedMaskWords ||
-            reader.remaining() < static_cast<size_t>(mask_words) * 8u) {
-            return false;
-        }
-        entry.packed_mask.resize(mask_words);
-        for (uint64_t& word : entry.packed_mask) {
-            if (!reader.readU64(word)) {
-                return false;
-            }
         }
     }
 

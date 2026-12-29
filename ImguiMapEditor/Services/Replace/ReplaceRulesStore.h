@@ -29,7 +29,6 @@ public:
   [[nodiscard]] const std::filesystem::path &getStoragePath() const noexcept {
     return storage_path_;
   }
-  void setStoragePath(std::filesystem::path path);
 
   [[nodiscard]] bool isLoaded() const noexcept { return loaded_; }
   [[nodiscard]] const Domain::Replace::ReplaceRulesDocument &
