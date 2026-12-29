@@ -20,6 +20,9 @@
 namespace MapEditor::Services::Preview {
 
 inline constexpr uint32_t kCtrlEraseFootprintColor = 0x55FF4444u;
+inline constexpr uint32_t kEraserFootprintColor = 0x60FF4444u;
+inline constexpr uint32_t kEraserSuperFootprintColor = 0x80FF2222u;
+inline constexpr uint32_t kOptionalBorderColor = 0x80D7C45Au;
 
 inline void appendAllBeforeItemsAsRemoved(PreviewTileData &previewTile,
                                           const Domain::Tile &beforeTile) {

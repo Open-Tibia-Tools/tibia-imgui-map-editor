@@ -337,7 +337,8 @@ set(SERVICES_SOURCES
     Services/Preview/DragPreviewProvider.cpp
     Services/Preview/BrushPreviewFactory.cpp
     Services/Preview/AutoborderBrushPreviewProvider.cpp
-    Services/Preview/AutoborderBrushPreviewHelpers.cpp
+    Services/Preview/AutoborderPreviewFootprintCache.cpp
+    Services/Preview/AutoborderPreviewTileMaterializer.cpp
     Services/Preview/ActiveStrokeDiffTracker.cpp
     Services/Preview/PreviewOcclusionCollector.cpp
     Services/Preview/PreviewTileOverrideProvider.cpp
