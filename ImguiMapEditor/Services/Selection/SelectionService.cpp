@@ -244,66 +244,6 @@ void SelectionService::deselectAt(const Domain::Position &pos,
   }
 }
 
-void SelectionService::toggleAt(Domain::ChunkedMap *map,
-                                const Domain::Position &pos,
-                                const SelectionFilter &filter) {
-  if (!map) {
-    return;
-  }
-
-  if (filter.specific_entity.has_value()) {
-    const EntityId &id = filter.specific_entity.value();
-    if (const SelectionEntry *existing = bucket_.find(id)) {
-      const SelectionEntry removed = *existing;
-      bucket_.remove(id);
-      notifyChanged({}, {removed});
-      return;
-    }
-
-    const Domain::Position target_pos = id.position.isValid() ? id.position : pos;
-    const Domain::Tile *tile = map->getTile(target_pos);
-    if (!tile) {
-      return;
-    }
-
-    SelectionEntry entry;
-    switch (id.type) {
-    case EntityType::Ground:
-      if (const Domain::Item *ground = tile->getGround()) {
-        entry = createGroundEntry(target_pos, ground);
-      }
-      break;
-    case EntityType::Item:
-      if (const Domain::Item *item = tile->getItem(id.stack_index)) {
-        entry = createItemEntry(target_pos, id.stack_index, item);
-      }
-      break;
-    case EntityType::Creature:
-      if (tile->hasCreature()) {
-        entry = createCreatureEntry(target_pos);
-      }
-      break;
-    case EntityType::Spawn:
-      if (tile->hasSpawn()) {
-        entry = createSpawnEntry(target_pos);
-      }
-      break;
-    }
-
-    if (entry.isValid() && entry.id == id) {
-      bucket_.add(entry);
-      notifyChanged({entry}, {});
-    }
-    return;
-  }
-
-  if (bucket_.hasEntriesAt(pos)) {
-    deselectAt(pos, filter);
-  } else {
-    selectAt(map, pos, filter, false);
-  }
-}
-
 void SelectionService::clear() {
   if (bucket_.empty()) {
     return;

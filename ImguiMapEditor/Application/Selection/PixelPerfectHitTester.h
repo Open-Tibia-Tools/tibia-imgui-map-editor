@@ -1,5 +1,6 @@
 #pragma once
 #include "Application/Selection/ISelectionStrategy.h"
+#include "Application/Selection/TilePartCollector.h"
 #include "Domain/Position.h"
 #include "Rendering/Tile/SpriteGeometry.h"
 #include <cstdint>
@@ -47,12 +48,6 @@ public:
                 const glm::vec2 &local_px, bool is_origin_tile) const;
 
 private:
-  [[nodiscard]] const Domain::ItemType *
-  resolveItemType(const Domain::Item *item) const;
-
-  [[nodiscard]] bool
-  isBlockingMultiTileCommon(const Domain::ItemType *type) const;
-
   [[nodiscard]] bool isSpritePixelOpaque(uint32_t sprite_id, int px, int py,
                                          int chebyshev_radius) const;
 
@@ -84,24 +79,8 @@ private:
   Rendering::SpriteAlphaMaskCache *fallback_cache_ = nullptr;
   const SelectionPickContext &ctx_;
   Rendering::SpriteDimensionsResolver dims_{};
-  struct ItemSlot {
-    const Domain::Item *item = nullptr;
-    const Domain::ItemType *type = nullptr;
-    uint32_t stack_index = 0;
-    float elevation_before = 0.0f;
-    bool is_ground = false;
-  };
-  struct RawItem {
-    const Domain::Item *item = nullptr;
-    const Domain::ItemType *type = nullptr;
-    uint32_t stack_index = 0;
-  };
+  mutable TilePartCollector collector_;
   mutable std::vector<Rendering::SpritePartRect> scratch_parts_;
-  mutable std::vector<ItemSlot> on_bottom_;
-  mutable std::vector<ItemSlot> common_items_;
-  mutable std::vector<ItemSlot> on_top_;
-  mutable std::vector<RawItem> raw_bottom_;
-  mutable std::vector<RawItem> raw_common_;
 };
 
 } // namespace AppLogic

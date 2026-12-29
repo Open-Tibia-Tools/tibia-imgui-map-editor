@@ -122,8 +122,6 @@ public:
   // === Queries ===
 
   [[nodiscard]] bool canPaste() const;
-  [[nodiscard]] int32_t getClipboardWidth() const;
-  [[nodiscard]] int32_t getClipboardHeight() const;
   [[nodiscard]] size_t getItemCount() const { return buffer_.size(); }
   [[nodiscard]] const Domain::CopyBuffer &getBuffer() const { return buffer_; }
 

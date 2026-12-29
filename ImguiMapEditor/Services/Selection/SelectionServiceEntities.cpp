@@ -152,57 +152,6 @@ void SelectionService::onTileItemRemoved(const Domain::Position &pos,
   notifyChanged(added, removed);
 }
 
-void SelectionService::onTileItemSwapped(const Domain::Position &pos,
-                                         uint32_t index_a, uint32_t index_b) {
-  if (index_a == index_b || !bucket_.hasSelectionAt(pos)) {
-    return;
-  }
-
-  const EntityId id_a{pos, EntityType::Item, index_a};
-  const EntityId id_b{pos, EntityType::Item, index_b};
-  const SelectionEntry *ptr_a = bucket_.find(id_a);
-  const SelectionEntry *ptr_b = bucket_.find(id_b);
-
-  if (!ptr_a && !ptr_b) {
-    return;
-  }
-
-  std::optional<SelectionEntry> entry_a =
-      ptr_a ? std::optional<SelectionEntry>(*ptr_a) : std::nullopt;
-  std::optional<SelectionEntry> entry_b =
-      ptr_b ? std::optional<SelectionEntry>(*ptr_b) : std::nullopt;
-  const bool was_whole_tile = bucket_.isWholeTileSelected(pos);
-
-  std::vector<SelectionEntry> removed;
-  std::vector<SelectionEntry> added;
-
-  if (entry_a) {
-    bucket_.remove(id_a);
-    removed.push_back(*entry_a);
-  }
-  if (entry_b) {
-    bucket_.remove(id_b);
-    removed.push_back(*entry_b);
-  }
-
-  if (entry_a) {
-    SelectionEntry moved = SelectionEntry::forItem(pos, index_b, entry_a->item_id);
-    bucket_.add(moved);
-    added.push_back(moved);
-  }
-  if (entry_b) {
-    SelectionEntry moved = SelectionEntry::forItem(pos, index_a, entry_b->item_id);
-    bucket_.add(moved);
-    added.push_back(moved);
-  }
-
-  if (was_whole_tile && bucket_.hasSelectionAt(pos)) {
-    bucket_.setWholeTile(pos, true);
-  }
-
-  notifyChanged(added, removed);
-}
-
 void SelectionService::onTileItemMoved(const Domain::Position &pos,
                                        uint32_t from_index, uint32_t to_index) {
   if (from_index == to_index || !bucket_.hasSelectionAt(pos)) {

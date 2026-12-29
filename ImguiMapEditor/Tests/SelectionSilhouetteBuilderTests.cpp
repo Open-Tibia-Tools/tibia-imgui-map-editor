@@ -121,9 +121,9 @@ void testWholeTileAndAreaPredicateUndoRedo() {
           "SelectionSnapshot restore must not fabricate whole_tile on lone chair");
 
   // 5) Stack index edits preserve whole_tile while tile remains non-empty.
-  sel.onTileItemSwapped(roof_groundless, 0u, 1u);
+  sel.onTileItemMoved(roof_groundless, 0u, 1u);
   require(sel.isWholeTileSelected(roof_groundless),
-          "onTileItemSwapped must preserve whole_tile");
+          "onTileItemMoved must preserve whole_tile");
   sel.onTileItemRemoved(roof_groundless, 0u);
   require(sel.isWholeTileSelected(roof_groundless),
           "onTileItemRemoved with remaining item must preserve whole_tile");

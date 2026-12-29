@@ -548,7 +548,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
                 tGroundless->getZoneBrushId(TileFlag::Refresh) == InvalidBrushId,
             "cleanInvalidZones must strip Refresh on groundless tiles");
 
-    // clearDeprecatedItems & cleanInvalidItems (including nested container) + cleanHouseItems Canary
+    // cleanInvalidItems (deprecated + unknown, including nested container) + cleanHouseItems Canary
     addItem(*tFlag, 200, mvT);
     addItem(*tFlag, 201, fixT);
     addItem(*tFlag, 202, bedT);
@@ -559,12 +559,9 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     cItem->addContainerItem(std::move(nestedDep));
     addItem(*tFlag, 9999, nullptr); // unknown ID
 
-    const auto depRes = MapCleanupService::clearDeprecatedItems(map, cd);
-    require(depRes.items_removed == 2u && cItem->getContainerItems().empty(),
-            "clearDeprecatedItems must remove top-level and nested deprecated items only");
     const auto invRes = MapCleanupService::cleanInvalidItems(map, cd);
-    require(invRes.items_removed == 1u,
-            "cleanInvalidItems must remove remaining unknown item");
+    require(invRes.items_removed == 3u && cItem->getContainerItems().empty(),
+            "cleanInvalidItems must remove top-level and nested deprecated items plus unknown item");
 
     map.setFormatProfile(MapFormatProfile{.server_family = ServerFamily::Canary});
     const auto houseRes = MapCleanupService::cleanHouseItems(map, cd);

@@ -6,6 +6,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Tile/SpriteGeometry.h"
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace MapEditor {
@@ -28,7 +29,8 @@ namespace AppLogic {
 
 /**
  * Reusable, zero-per-tile-allocation 4-stage Tibia painter's-order collector
- * shared by HoverContourOcclusion and MagicWandUnifiedMask.
+ * shared by HoverContourOcclusion, MagicWandUnifiedMask, and
+ * PixelPerfectHitTester.
  */
 class TilePartCollector {
 public:
@@ -44,6 +46,19 @@ public:
     const Domain::Item *item = nullptr;
     const Domain::ItemType *type = nullptr;
     uint32_t stack_index = 0;
+  };
+
+  struct BuiltTileSlots {
+    const Domain::Item *ground = nullptr;
+    const Domain::ItemType *ground_type = nullptr;
+    bool ground_in_stage_d = false;
+    bool defer_common = false;
+    bool hook_south = false;
+    bool hook_east = false;
+    float creature_elevation = 0.0f;
+    std::span<const ItemSlot> on_bottom;
+    std::span<const ItemSlot> common_items;
+    std::span<const ItemSlot> on_top;
   };
 
   struct SearchRangeCache {
@@ -90,19 +105,15 @@ public:
       const Rendering::SpriteDimensionsResolver *dims = nullptr,
       float extra_pad = 0.0f) noexcept;
 
+  [[nodiscard]] BuiltTileSlots buildSlots(const Domain::Tile &tile);
+
   template <typename ClassifyFn, typename AabbFilterFn, typename VisitFn>
   void visitTileClassified(const Domain::Tile &tile,
                            const Domain::Position &pos, float shift_x,
                            float shift_y, bool fallback_frame0,
                            ClassifyFn &&classify, AabbFilterFn &&passes_aabb,
                            VisitFn &&visit) {
-    const Domain::Item *ground = nullptr;
-    const Domain::ItemType *ground_type = nullptr;
-    bool ground_in_stage_d = false, defer_common = false;
-    bool hook_south = false, hook_east = false;
-    float creature_elev = 0.0f;
-    buildSlots(tile, ground, ground_type, ground_in_stage_d, defer_common,
-               hook_south, hook_east, creature_elev);
+    const BuiltTileSlots slots = buildSlots(tile);
 
     auto emitItem = [&](const ItemSlot &slot) {
       const Domain::Selection::EntityId id =
@@ -115,17 +126,17 @@ public:
         return;
       }
       computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                       slot.elevation_before, hook_south, hook_east,
+                       slot.elevation_before, slots.hook_south, slots.hook_east,
                        fallback_frame0, tmp_parts_);
       visit(id, role, slot.type, slot.item, tmp_parts_);
     };
 
-    if (ground && !ground_in_stage_d) {
-      emitItem({ground, ground_type, 0u, 0.0f, true});
+    if (slots.ground && !slots.ground_in_stage_d) {
+      emitItem({slots.ground, slots.ground_type, 0u, 0.0f, true});
     }
-    for (const auto &s : on_bottom_) emitItem(s);
-    if (!defer_common) {
-      for (const auto &s : common_items_) emitItem(s);
+    for (const auto &s : slots.on_bottom) emitItem(s);
+    if (!slots.defer_common) {
+      for (const auto &s : slots.common_items) emitItem(s);
     }
     if (show_creatures_) {
       auto emitCreature = [&](const Domain::Creature *creature, uint32_t slot) {
@@ -133,20 +144,20 @@ public:
         const Domain::Selection::EntityId cid{
             pos, Domain::Selection::EntityType::Creature, slot};
         const auto role = classify(cid, nullptr, nullptr);
-        if (passes_aabb(cid, role, nullptr, shift_x, shift_y, creature_elev,
-                        dims_)) {
-          computeCreatureParts(*creature, pos, shift_x, shift_y, creature_elev,
-                               tmp_parts_);
+        if (passes_aabb(cid, role, nullptr, shift_x, shift_y,
+                        slots.creature_elevation, dims_)) {
+          computeCreatureParts(*creature, pos, shift_x, shift_y,
+                               slots.creature_elevation, tmp_parts_);
           visit(cid, role, nullptr, nullptr, tmp_parts_);
         }
       };
       emitCreature(tile.getMonster(), 0u);
       emitCreature(tile.getNpc(), 1u);
     }
-    if (defer_common) {
-      for (const auto &s : common_items_) emitItem(s);
+    if (slots.defer_common) {
+      for (const auto &s : slots.common_items) emitItem(s);
     }
-    for (const auto &s : on_top_) emitItem(s);
+    for (const auto &s : slots.on_top) emitItem(s);
   }
 
   void collectTileWithHit(
@@ -167,12 +178,6 @@ private:
                             const Domain::Position &pos, float sx, float sy,
                             float elev,
                             std::vector<Rendering::SpritePartRect> &out);
-
-  void buildSlots(const Domain::Tile &tile, const Domain::Item *&out_ground,
-                  const Domain::ItemType *&out_ground_type,
-                  bool &out_ground_in_stage_d, bool &out_defer_common,
-                  bool &out_hook_south, bool &out_hook_east,
-                  float &out_creature_elev);
 
   const Services::ClientDataService *client_data_ = nullptr;
   const Rendering::SpriteAlphaMaskCache *alpha_cache_ = nullptr;

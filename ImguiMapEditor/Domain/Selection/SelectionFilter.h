@@ -10,7 +10,6 @@ namespace MapEditor::Domain::Selection {
  *
  * Usage:
  * - SelectionFilter::all() - affects all entity types
- * - SelectionFilter::singleEntity(id) - affects only specific entity
  * - SelectionFilter::itemsOnly() - affects only items (no ground/creatures)
  */
 struct SelectionFilter {
@@ -60,37 +59,10 @@ struct SelectionFilter {
   }
 
   /**
-   * Create a filter for a single specific entity.
-   */
-  static SelectionFilter singleEntity(const EntityId &id) {
-    SelectionFilter filter;
-    filter.include_ground = false;
-    filter.include_items = false;
-    filter.include_creatures = false;
-    filter.include_spawns = false;
-    filter.specific_entity = id;
-    return filter;
-  }
-
-  /**
    * Create a filter that includes only items (no ground, creatures, spawns).
    */
   static SelectionFilter itemsOnly() {
     return SelectionFilter{false, true, false, false, std::nullopt};
-  }
-
-  /**
-   * Create a filter that includes items and ground (common for copy).
-   */
-  static SelectionFilter itemsAndGround() {
-    return SelectionFilter{true, true, false, false, std::nullopt};
-  }
-
-  /**
-   * Create an empty filter that matches nothing.
-   */
-  static SelectionFilter none() {
-    return SelectionFilter{false, false, false, false, std::nullopt};
   }
 };
 

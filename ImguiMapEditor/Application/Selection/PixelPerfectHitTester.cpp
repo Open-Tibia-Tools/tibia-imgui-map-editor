@@ -8,12 +8,12 @@
 #include "IO/ISpriteSource.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Tile/TileHookUtils.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 
 namespace MapEditor::AppLogic {
 
@@ -56,32 +56,13 @@ PixelPerfectHitTester::PixelPerfectHitTester(
     : client_data_(client_data), sprite_manager_(sprite_manager),
       fallback_cache_(fallback_cache), ctx_(ctx),
       dims_(TilePartCollector::makeDimsResolver(client_data, sprite_manager,
-                                                fallback_cache)) {
+                                                fallback_cache)),
+      collector_(client_data,
+                 sprite_manager ? &sprite_manager->getAlphaMaskCache()
+                                : fallback_cache,
+                 ctx, dims_,
+                 ctx.view_settings ? ctx.view_settings->show_creatures : true) {
   scratch_parts_.reserve(16);
-  on_bottom_.reserve(16);
-  common_items_.reserve(16);
-  on_top_.reserve(8);
-  raw_bottom_.reserve(16);
-  raw_common_.reserve(16);
-}
-
-const Domain::ItemType *
-PixelPerfectHitTester::resolveItemType(const Domain::Item *item) const {
-  if (!item) {
-    return nullptr;
-  }
-  if (const auto *cached = item->getType()) {
-    return cached;
-  }
-  if (!client_data_) {
-    return nullptr;
-  }
-  return client_data_->resolveItemTypeByLookId(item->getServerId());
-}
-
-bool PixelPerfectHitTester::isBlockingMultiTileCommon(
-    const Domain::ItemType *type) const {
-  return TilePartCollector::isBlockingMultiTileCommon(type, dims_);
 }
 
 bool PixelPerfectHitTester::isSpritePixelOpaque(uint32_t sprite_id, int px,
@@ -313,107 +294,22 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     return HoverTargetInfo::invalid();
   }
 
-  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
   const bool show_creatures =
       ctx_.view_settings ? ctx_.view_settings->show_creatures : true;
   const bool show_spawns =
       ctx_.view_settings ? ctx_.view_settings->show_spawns : true;
 
-  bool hook_south = false;
-  bool hook_east = false;
-  bool has_blocking_multi = false;
-
-  on_bottom_.clear();
-  common_items_.clear();
-  on_top_.clear();
-  raw_bottom_.clear();
-  raw_common_.clear();
-
-  const auto &items = tile->getItems();
-
-  Rendering::ResolvedTileHooks hooks;
-  const Domain::Item *ground = tile->hasGround() ? tile->getGround() : nullptr;
-  const Domain::ItemType *ground_type = resolveItemType(ground);
-  bool ground_in_stage_d = false;
-  if (ground) {
-    hooks.accumulate(ground_type);
-  }
-  if (ground_type) {
-    if (isBlockingMultiTileCommon(ground_type)) {
-      ground_in_stage_d = true;
-    }
-  }
-
-  for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
-    const Domain::Item *item = items[idx].get();
-    if (!item) {
-      continue;
-    }
-    const Domain::ItemType *type = resolveItemType(item);
-    hooks.accumulate(type);
-    if (type && type->isOnTop()) {
-      on_top_.push_back({item, type, idx, 0.0f, false});
-    } else if (type && type->isOnBottom()) {
-      raw_bottom_.push_back({item, type, idx});
-    } else {
-      raw_common_.push_back({item, type, idx});
-    }
-  }
-  hook_south = hooks.hook_south;
-  hook_east = hooks.hook_east;
-
-  // Pass 2: compute forward cumulative elevation (Ground -> OnBottom -> Common -> Creature).
-  float accumulated_elevation = 0.0f;
-  if (ground && !ground_in_stage_d && ground_type &&
-      ground_type->elevationPixels() > 0u) {
-    accumulated_elevation = std::min(
-        kMaxElev,
-        accumulated_elevation + static_cast<float>(ground_type->elevationPixels()));
-  }
-
-  for (const auto &rb : raw_bottom_) {
-    const float elev = std::min(accumulated_elevation, kMaxElev);
-    on_bottom_.push_back({rb.item, rb.type, rb.stack_index, elev, false});
-    if (rb.type && rb.type->elevationPixels() > 0u) {
-      accumulated_elevation = std::min(
-          kMaxElev,
-          accumulated_elevation + static_cast<float>(rb.type->elevationPixels()));
-    }
-  }
-
-  if (ground && ground_in_stage_d) {
-    const float elev = std::min(accumulated_elevation, kMaxElev);
-    common_items_.push_back({ground, ground_type, 0u, elev, true});
-    has_blocking_multi = true;
-    if (ground_type && ground_type->elevationPixels() > 0u) {
-      accumulated_elevation = std::min(
-          kMaxElev,
-          accumulated_elevation + static_cast<float>(ground_type->elevationPixels()));
-    }
-  }
-
-  for (const auto &rc : raw_common_) {
-    const float elev = std::min(accumulated_elevation, kMaxElev);
-    common_items_.push_back({rc.item, rc.type, rc.stack_index, elev, false});
-    if (isBlockingMultiTileCommon(rc.type)) {
-      has_blocking_multi = true;
-    }
-    if (rc.type && rc.type->elevationPixels() > 0u) {
-      accumulated_elevation = std::min(
-          kMaxElev,
-          accumulated_elevation + static_cast<float>(rc.type->elevationPixels()));
-    }
-  }
-
-  const bool defer_common = has_blocking_multi && !tile->hasCreature();
-  const float creature_elevation = std::min(accumulated_elevation, kMaxElev);
+  const TilePartCollector::BuiltTileSlots slots = collector_.buildSlots(*tile);
   glm::vec2 min_px{0.0f, 0.0f};
   glm::vec2 max_px{Config::Rendering::TILE_SIZE, Config::Rendering::TILE_SIZE};
 
-  auto testItemListReverse = [&](const std::vector<ItemSlot> &slots) -> HoverTargetInfo {
-    for (auto it = slots.rbegin(); it != slots.rend(); ++it) {
+  auto testItemListReverse =
+      [&](std::span<const TilePartCollector::ItemSlot> item_slots)
+      -> HoverTargetInfo {
+    for (auto it = item_slots.rbegin(); it != item_slots.rend(); ++it) {
       if (hitTestItem(it->item, it->type, pos, local_px, it->elevation_before,
-                      hook_south, hook_east, is_origin_tile, min_px, max_px)) {
+                      slots.hook_south, slots.hook_east, is_origin_tile, min_px,
+                      max_px)) {
         HoverTargetInfo hit;
         hit.entry = it->is_ground
                         ? SelectionEntry::forGround(pos, it->item->getServerId())
@@ -427,19 +323,32 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     return HoverTargetInfo::invalid();
   };
 
-  if (auto hit = testItemListReverse(on_top_); hit.isValid()) return hit;
-  if (defer_common) {
-    if (auto hit = testItemListReverse(common_items_); hit.isValid()) return hit;
+  if (auto hit = testItemListReverse(slots.on_top); hit.isValid()) return hit;
+  if (slots.defer_common) {
+    if (auto hit = testItemListReverse(slots.common_items); hit.isValid()) {
+      return hit;
+    }
   }
-  if (show_creatures && tile->hasCreature() &&
-      hitTestCreature(tile->getCreature(), pos, local_px, creature_elevation,
-                      is_origin_tile, min_px, max_px)) {
-    return HoverTargetInfo{SelectionEntry::forCreature(pos), min_px, max_px};
+  if (show_creatures) {
+    // Reverse painter's order: NPC is rendered after Monster, so test NPC first.
+    for (const Domain::Creature *creature :
+         {tile->getNpc(), tile->getMonster()}) {
+      if (creature &&
+          hitTestCreature(creature, pos, local_px, slots.creature_elevation,
+                          is_origin_tile, min_px, max_px)) {
+        return HoverTargetInfo{SelectionEntry::forCreature(pos), min_px,
+                               max_px};
+      }
+    }
   }
-  if (!defer_common) {
-    if (auto hit = testItemListReverse(common_items_); hit.isValid()) return hit;
+  if (!slots.defer_common) {
+    if (auto hit = testItemListReverse(slots.common_items); hit.isValid()) {
+      return hit;
+    }
   }
-  if (auto hit = testItemListReverse(on_bottom_); hit.isValid()) return hit;
+  if (auto hit = testItemListReverse(slots.on_bottom); hit.isValid()) {
+    return hit;
+  }
   if (show_spawns && is_origin_tile && tile->hasSpawn() &&
       local_px.x >= 0.0f && local_px.x < Config::Rendering::TILE_SIZE &&
       local_px.y >= 0.0f && local_px.y < Config::Rendering::TILE_SIZE) {
@@ -448,11 +357,13 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
         {0.0f, 0.0f},
         {Config::Rendering::TILE_SIZE, Config::Rendering::TILE_SIZE}};
   }
-  if (ground && !ground_in_stage_d &&
-      hitTestItem(ground, ground_type, pos, local_px, 0.0f, hook_south,
-                  hook_east, is_origin_tile, min_px, max_px)) {
-    return HoverTargetInfo{SelectionEntry::forGround(pos, ground->getServerId()),
-                           min_px, max_px};
+  if (slots.ground && !slots.ground_in_stage_d &&
+      hitTestItem(slots.ground, slots.ground_type, pos, local_px, 0.0f,
+                  slots.hook_south, slots.hook_east, is_origin_tile, min_px,
+                  max_px)) {
+    return HoverTargetInfo{
+        SelectionEntry::forGround(pos, slots.ground->getServerId()), min_px,
+        max_px};
   }
 
   return HoverTargetInfo::invalid();

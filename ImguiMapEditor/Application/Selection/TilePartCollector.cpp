@@ -286,23 +286,19 @@ void TilePartCollector::computeCreatureParts(
                                             dims_, out);
 }
 
-void TilePartCollector::buildSlots(const Domain::Tile &tile,
-                                   const Domain::Item *&out_ground,
-                                   const Domain::ItemType *&out_ground_type,
-                                   bool &out_ground_in_stage_d,
-                                   bool &out_defer_common,
-                                   bool &out_hook_south, bool &out_hook_east,
-                                   float &out_creature_elev) {
+TilePartCollector::BuiltTileSlots
+TilePartCollector::buildSlots(const Domain::Tile &tile) {
+  BuiltTileSlots slots{};
   Rendering::ResolvedTileHooks hooks;
-  out_ground = tile.hasGround() ? tile.getGround() : nullptr;
-  out_ground_type = lookupItemType(out_ground, client_data_);
-  out_ground_in_stage_d = false;
+  slots.ground = tile.hasGround() ? tile.getGround() : nullptr;
+  slots.ground_type = lookupItemType(slots.ground, client_data_);
   bool has_blocking_multi = false;
-  if (out_ground) {
-    hooks.accumulate(out_ground_type);
+  if (slots.ground) {
+    hooks.accumulate(slots.ground_type);
   }
-  if (out_ground_type) {
-    out_ground_in_stage_d = isBlockingMultiTileCommon(out_ground_type, dims_);
+  if (slots.ground_type) {
+    slots.ground_in_stage_d =
+        isBlockingMultiTileCommon(slots.ground_type, dims_);
   }
 
   raw_bottom_.clear();
@@ -325,14 +321,15 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
       raw_common_.push_back({item, type, idx});
     }
   }
-  out_hook_south = hooks.hook_south;
-  out_hook_east = hooks.hook_east;
+  slots.hook_south = hooks.hook_south;
+  slots.hook_east = hooks.hook_east;
 
   float accum = 0.0f;
-  if (out_ground && !out_ground_in_stage_d && out_ground_type &&
-      out_ground_type->elevationPixels() > 0u) {
+  if (slots.ground && !slots.ground_in_stage_d && slots.ground_type &&
+      slots.ground_type->elevationPixels() > 0u) {
     accum = std::min(
-        kMaxElev, accum + static_cast<float>(out_ground_type->elevationPixels()));
+        kMaxElev,
+        accum + static_cast<float>(slots.ground_type->elevationPixels()));
   }
   // Zero-allocation 2-pass order 1 before != 1 matching ItemRenderer / TileRendererDiagonal.
   for (const auto &rb : raw_bottom_) {
@@ -355,14 +352,14 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
       }
     }
   }
-  if (out_ground && out_ground_in_stage_d) {
-    common_items_.push_back({out_ground, out_ground_type, 0u,
+  if (slots.ground && slots.ground_in_stage_d) {
+    common_items_.push_back({slots.ground, slots.ground_type, 0u,
                              std::min(accum, kMaxElev), true});
     has_blocking_multi = true;
-    if (out_ground_type && out_ground_type->elevationPixels() > 0u) {
+    if (slots.ground_type && slots.ground_type->elevationPixels() > 0u) {
       accum = std::min(
           kMaxElev,
-          accum + static_cast<float>(out_ground_type->elevationPixels()));
+          accum + static_cast<float>(slots.ground_type->elevationPixels()));
     }
   }
   for (const auto &rc : raw_common_) {
@@ -376,8 +373,12 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
           kMaxElev, accum + static_cast<float>(rc.type->elevationPixels()));
     }
   }
-  out_defer_common = has_blocking_multi && !tile.hasCreature();
-  out_creature_elev = std::min(accum, kMaxElev);
+  slots.defer_common = has_blocking_multi && !tile.hasCreature();
+  slots.creature_elevation = std::min(accum, kMaxElev);
+  slots.on_bottom = on_bottom_;
+  slots.common_items = common_items_;
+  slots.on_top = on_top_;
+  return slots;
 }
 
 void TilePartCollector::collectTileWithHit(
@@ -386,13 +387,7 @@ void TilePartCollector::collectTileWithHit(
     std::vector<Rendering::SpritePartRect> *out_hit_parts,
     std::vector<Rendering::SpritePartRect> &out_occluders, bool filter_aabb,
     float hit_min_x, float hit_min_y, float hit_max_x, float hit_max_y) {
-  const Domain::Item *ground = nullptr;
-  const Domain::ItemType *ground_type = nullptr;
-  bool ground_in_stage_d = false, defer_common = false;
-  bool hook_south = false, hook_east = false;
-  float creature_elev = 0.0f;
-  buildSlots(tile, ground, ground_type, ground_in_stage_d, defer_common,
-             hook_south, hook_east, creature_elev);
+  const BuiltTileSlots slots = buildSlots(tile);
 
   const bool fallback_frame0 = ctx_ptr_ ? !ctx_ptr_->allow_lazy_decode : true;
   bool seen_hit = (match_hit_id == nullptr);
@@ -412,7 +407,7 @@ void TilePartCollector::collectTileWithHit(
           match_hit_id->stack_index == slot.stack_index));
     if (is_hit && out_hit_parts) {
       computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                       slot.elevation_before, hook_south, hook_east,
+                       slot.elevation_before, slots.hook_south, slots.hook_east,
                        fallback_frame0, *out_hit_parts);
       seen_hit = true;
       return;
@@ -424,17 +419,17 @@ void TilePartCollector::collectTileWithHit(
       return;
     }
     computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                     slot.elevation_before, hook_south, hook_east,
+                     slot.elevation_before, slots.hook_south, slots.hook_east,
                      fallback_frame0, tmp_parts_);
     flushTmp();
   };
 
-  if (ground && !ground_in_stage_d) {
-    visitItem({ground, ground_type, 0u, 0.0f, true});
+  if (slots.ground && !slots.ground_in_stage_d) {
+    visitItem({slots.ground, slots.ground_type, 0u, 0.0f, true});
   }
-  for (const auto &s : on_bottom_) visitItem(s);
-  if (!defer_common) {
-    for (const auto &s : common_items_) visitItem(s);
+  for (const auto &s : slots.on_bottom) visitItem(s);
+  if (!slots.defer_common) {
+    for (const auto &s : slots.common_items) visitItem(s);
   }
   if (show_creatures_) {
     auto visitCreature = [&](const Domain::Creature *creature, uint32_t slot) {
@@ -445,22 +440,22 @@ void TilePartCollector::collectTileWithHit(
            (!tile.hasMonster() && slot == 1u &&
             match_hit_id->stack_index == 0u));
       if (is_hit && out_hit_parts) {
-        computeCreatureParts(*creature, pos, shift_x, shift_y, creature_elev,
-                             *out_hit_parts);
+        computeCreatureParts(*creature, pos, shift_x, shift_y,
+                             slots.creature_elevation, *out_hit_parts);
         seen_hit = true;
       } else if (seen_hit) {
-        computeCreatureParts(*creature, pos, shift_x, shift_y, creature_elev,
-                             tmp_parts_);
+        computeCreatureParts(*creature, pos, shift_x, shift_y,
+                             slots.creature_elevation, tmp_parts_);
         flushTmp();
       }
     };
     visitCreature(tile.getMonster(), 0u);
     visitCreature(tile.getNpc(), 1u);
   }
-  if (defer_common) {
-    for (const auto &s : common_items_) visitItem(s);
+  if (slots.defer_common) {
+    for (const auto &s : slots.common_items) visitItem(s);
   }
-  for (const auto &s : on_top_) visitItem(s);
+  for (const auto &s : slots.on_top) visitItem(s);
 }
 
 } // namespace MapEditor::AppLogic

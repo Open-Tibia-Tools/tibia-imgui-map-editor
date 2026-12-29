@@ -140,15 +140,6 @@ struct EntityIdHash {
 };
 
 /**
- * Hash functor for SelectionEntry in unordered / flat hash containers.
- */
-struct SelectionEntryHash {
-  size_t operator()(const SelectionEntry &entry) const noexcept {
-    return static_cast<size_t>(entry.id.hash());
-  }
-};
-
-/**
  * Convert EntityType to string for debugging.
  */
 inline const char *entityTypeToString(EntityType type) noexcept {

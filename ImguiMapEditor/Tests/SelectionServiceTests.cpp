@@ -164,7 +164,7 @@ void testPointerFreeEntityIdAndStackIntegrity() {
   require(SelectionEntry::forSpawn(p).getType() == EntityType::Spawn,
           "forSpawn type mismatch");
 
-  // Stack integrity: onTileItemRemoved / onTileItemSwapped / onTileItemsCleared
+  // Stack integrity: onTileItemRemoved / onTileItemMoved / onTileItemsCleared
   SelectionService sel;
   sel.addEntity(SelectionEntry::forGround(p, 100));
   sel.addEntity(SelectionEntry::forItem(p, 0, 201));
@@ -186,19 +186,21 @@ void testPointerFreeEntityIdAndStackIntegrity() {
   require(sel.isItemSelected(p, 69) && !sel.isItemSelected(p, 70),
           "overflow item 70 should shift down to 69");
 
-  // Swap selected index 3 with unselected index 1
-  sel.onTileItemSwapped(p, 3, 1);
+  // Move selected index 3 down to unselected index 1
+  sel.onTileItemMoved(p, 3, 1);
   require(sel.isItemSelected(p, 1) && !sel.isItemSelected(p, 3),
-          "onTileItemSwapped failed for selected/unselected pair");
+          "onTileItemMoved failed for selected->unselected move");
 
-  // Swap two selected indices (0 and 69)
-  sel.onTileItemSwapped(p, 0, 69);
-  require(sel.isItemSelected(p, 0) && sel.isItemSelected(p, 69),
-          "onTileItemSwapped failed for selected/selected pair");
+  // Move selected index 0 across overflow boundary to index 69
+  // {0, 1, 69} -> {0 (was 1), 68 (was 69), 69 (was 0)}
+  sel.onTileItemMoved(p, 0, 69);
+  require(sel.isItemSelected(p, 0) && !sel.isItemSelected(p, 1) &&
+              sel.isItemSelected(p, 68) && sel.isItemSelected(p, 69),
+          "onTileItemMoved failed across overflow boundary");
 
   // Clear all items at pos while preserving Ground/Creature/Spawn
   sel.onTileItemsCleared(p);
-  require(!sel.isItemSelected(p, 0) && !sel.isItemSelected(p, 1) &&
+  require(!sel.isItemSelected(p, 0) && !sel.isItemSelected(p, 68) &&
               !sel.isItemSelected(p, 69),
           "onTileItemsCleared did not remove all item selections");
   require(sel.isGroundSelected(p) && sel.isCreatureSelected(p) &&
@@ -426,12 +428,14 @@ void testBoundary64BatchDeltasAndRegistryEpoch() {
   sel.onTileItemRemoved(p, 0);
   require(sel.isItemSelected(p, 62) && sel.isItemSelected(p, 63) && !sel.isItemSelected(p, 64),
           "onTileItemRemoved 64->63 boundary failed");
-  sel.onTileItemSwapped(p, 63, 64);
-  require(sel.isItemSelected(p, 64) && !sel.isItemSelected(p, 63),
-          "onTileItemSwapped 63<->64 boundary failed");
-  sel.onTileItemSwapped(p, 62, 64);
-  require(sel.isItemSelected(p, 62) && sel.isItemSelected(p, 64),
-          "onTileItemSwapped selected 62<->64 failed");
+  sel.onTileItemMoved(p, 63, 64);
+  require(sel.isItemSelected(p, 62) && !sel.isItemSelected(p, 63) &&
+              sel.isItemSelected(p, 64),
+          "onTileItemMoved 63->64 boundary failed");
+  sel.onTileItemMoved(p, 64, 62);
+  require(sel.isItemSelected(p, 62) && sel.isItemSelected(p, 63) &&
+              !sel.isItemSelected(p, 64),
+          "onTileItemMoved 64->62 boundary failed");
   sel.clear();
   sel.addEntity(SelectionEntry{EntityId{p, EntityType::Ground, 7}, 100});
   require(sel.isGroundSelected(p) && sel.isSelected(EntityId{p, EntityType::Ground, 0}) && sel.size() == 1,

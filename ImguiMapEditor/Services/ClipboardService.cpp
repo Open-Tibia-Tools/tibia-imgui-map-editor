@@ -187,14 +187,12 @@ size_t ClipboardService::copy(
     if (group.has_creature && src_tile->hasCreature()) {
       if (const Domain::Creature *monster = src_tile->getMonster()) {
         auto copy_m = std::make_unique<Domain::Creature>(*monster);
-        copy_m->deselect();
         partial_tile->setMonster(std::move(copy_m));
         partial_tile->setCreatureBrushId(false,
                                          src_tile->getCreatureBrushId(false));
       }
       if (const Domain::Creature *npc = src_tile->getNpc()) {
         auto copy_n = std::make_unique<Domain::Creature>(*npc);
-        copy_n->deselect();
         partial_tile->setNpc(std::move(copy_n));
         partial_tile->setCreatureBrushId(true,
                                          src_tile->getCreatureBrushId(true));
@@ -204,7 +202,6 @@ size_t ClipboardService::copy(
     if (group.has_spawn && src_tile->hasSpawn()) {
       if (const Domain::Spawn *spawn = src_tile->getSpawn()) {
         auto copy_s = std::make_unique<Domain::Spawn>(*spawn);
-        copy_s->deselect();
         partial_tile->setSpawn(std::move(copy_s));
         partial_tile->setSpawnBrushId(src_tile->getSpawnBrushId());
         partial_tile->setNpcSpawnBrushId(src_tile->getNpcSpawnBrushId());
@@ -436,13 +433,5 @@ size_t ClipboardService::pasteAt(
 }
 
 bool ClipboardService::canPaste() const { return !buffer_.empty(); }
-
-int32_t ClipboardService::getClipboardWidth() const {
-  return buffer_.getWidth();
-}
-
-int32_t ClipboardService::getClipboardHeight() const {
-  return buffer_.getHeight();
-}
 
 } // namespace MapEditor::Services

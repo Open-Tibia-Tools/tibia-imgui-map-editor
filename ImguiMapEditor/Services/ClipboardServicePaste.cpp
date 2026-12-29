@@ -111,7 +111,6 @@ void applyCopiedTileToMap(
     if (ct.tile->hasMonster() &&
         (!effective_merge || !target_tile.hasMonster())) {
       auto monster = std::make_unique<Domain::Creature>(*ct.tile->getMonster());
-      monster->deselect();
       monster->setPosition(world_pos);
       target_tile.setMonster(std::move(monster));
       target_tile.setCreatureBrushId(false, ct.tile->getCreatureBrushId(false));
@@ -119,7 +118,6 @@ void applyCopiedTileToMap(
     }
     if (ct.tile->hasNpc() && (!effective_merge || !target_tile.hasNpc())) {
       auto npc = std::make_unique<Domain::Creature>(*ct.tile->getNpc());
-      npc->deselect();
       npc->setPosition(world_pos);
       target_tile.setNpc(std::move(npc));
       target_tile.setCreatureBrushId(true, ct.tile->getCreatureBrushId(true));
@@ -132,7 +130,6 @@ void applyCopiedTileToMap(
 
   if (ct.tile->hasSpawn() && (!effective_merge || !target_tile.hasSpawn())) {
     auto spawn = std::make_unique<Domain::Spawn>(*ct.tile->getSpawn());
-    spawn->deselect();
     spawn->position = world_pos;
     target_tile.setSpawn(std::move(spawn));
     target_tile.setSpawnBrushId(ct.tile->getSpawnBrushId());
