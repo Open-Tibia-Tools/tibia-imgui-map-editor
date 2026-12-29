@@ -250,42 +250,6 @@ ValidationResult validateItemEdit(const Domain::ChunkedMap &map,
   return result;
 }
 
-ValidationResult validatePodiumRaw(const PodiumRawValues &values) {
-  ValidationResult result{};
-
-  if (values.direction < 0 || values.direction > kMaxDirection) {
-    addError(result, "podium.direction", "Invalid Podium Direction",
-             "Podium direction must be between 0 and 3.");
-  }
-
-  if (values.look_type < 0 || values.look_type > kMaxOutfitLook ||
-      values.look_mount < 0 || values.look_mount > kMaxOutfitLook) {
-    addError(result, "podium.look", "Invalid Podium Look",
-             "LookType and Mount must be between 0 and 65535.");
-  }
-
-  const std::array<int32_t, 8> colors = {
-      values.look_head,  values.look_body,  values.look_legs,
-      values.look_feet,  values.mount_head, values.mount_body,
-      values.mount_legs, values.mount_feet,
-  };
-  const bool any_bad_color = std::any_of(
-      colors.begin(), colors.end(),
-      [](int32_t c) noexcept { return c < 0 || c > kMaxOutfitColor; });
-  if (any_bad_color) {
-    addError(result, "podium.colors", "Invalid Podium Colors",
-             std::format("Outfit and mount colors must be between 0 and {}.",
-                         kMaxOutfitColor));
-  }
-
-  if (values.look_addon < 0 || values.look_addon > kMaxOutfitAddon) {
-    addError(result, "podium.addon", "Invalid Podium Addons",
-             "Addons value must be between 0 and 3.");
-  }
-
-  return result;
-}
-
 ValidationResult validateCreatureEdit(const CreaturePropertyEdit &edit) {
   ValidationResult result{};
   if (edit.spawn_time < Config::Spawn::MIN_SPAWN_TIME ||

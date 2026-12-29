@@ -127,19 +127,5 @@ readMapMetadata(const Domain::ChunkedMap &map,
     Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
     const MapPropertyPlan &plan, const MapPropertyApplyOptions &options);
 
-/**
- * Convenience Apply (pure map + optional HistoryManager, no fluid remap).
- */
-[[nodiscard]] bool applyMapProperties(Domain::ChunkedMap &map,
-                                      Domain::History::HistoryManager *history,
-                                      const MapPropertyPlan &plan);
-
-/**
- * Convenience Apply (session views, no fluid remap).
- */
-[[nodiscard]] bool applyMapProperties(Core::IMapDocumentView &document,
-                                      Core::ISessionHistoryView &history_view,
-                                      const MapPropertyPlan &plan);
-
 } // namespace MapPropertyService
 } // namespace MapEditor::Services::Properties

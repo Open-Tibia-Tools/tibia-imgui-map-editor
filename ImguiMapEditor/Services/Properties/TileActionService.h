@@ -33,18 +33,6 @@ class SelectionService;
 
 namespace MapEditor::Services::Properties {
 
-struct TileStackSwapPlan {
-  Domain::Position pos{};
-  size_t index_a = 0;
-  size_t index_b = 0;
-  uint64_t instance_id_a = 0;
-  uint64_t instance_id_b = 0;
-  bool target_missing = false;
-  bool blocked_by_stack_tier = false;
-  std::string block_reason;
-  bool has_changes = false;
-};
-
 struct TileStackMovePlan {
   Domain::Position pos{};
   uint64_t item_instance_id = 0;
@@ -127,10 +115,6 @@ namespace TileActionService {
 
 // === Pure Decide ===
 
-[[nodiscard]] TileStackSwapPlan
-planTileStackSwap(const Domain::ChunkedMap &map, const Domain::Position &pos,
-                  size_t index_a, size_t index_b);
-
 [[nodiscard]] TileStackMovePlan planTileStackMove(
     const Domain::ChunkedMap &map, const Domain::Position &pos,
     uint64_t item_instance_id, size_t target_index);
@@ -155,11 +139,6 @@ planDoorSwitch(const Domain::ChunkedMap &map, const PropertyTarget &target,
                bool prefer_locked = false);
 
 // === Atomic Apply (Map-Level) ===
-
-[[nodiscard]] PropertyApplyResult applyTileStackSwap(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
-    Services::Selection::SelectionService *selection,
-    const TileStackSwapPlan &plan);
 
 [[nodiscard]] PropertyApplyResult applyTileStackMove(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
@@ -188,11 +167,6 @@ planDoorSwitch(const Domain::ChunkedMap &map, const PropertyTarget &target,
     const Domain::ItemDefinitionStore *item_store = nullptr);
 
 // === Atomic Apply (Session-View Overloads) ===
-
-[[nodiscard]] PropertyApplyResult
-applyTileStackSwap(Core::IMapDocumentView &document,
-                   Core::ISessionHistoryView &history_view,
-                   const TileStackSwapPlan &plan);
 
 [[nodiscard]] PropertyApplyResult
 applyTileStackMove(Core::IMapDocumentView &document,

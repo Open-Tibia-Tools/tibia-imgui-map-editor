@@ -382,7 +382,12 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   tapPopupButton(step, 0); // Save Anyway
   require(!confirm.isOpen() && !ctrl.isOpen() &&
               tile_b->getItem(0)->getUniqueId() == 5555 &&
-              uid_index.countOccurrences(5555) == 2u,
+              uid_index.findConflict(5555, pos_b,
+                                     tile_b->getItem(0)->getInstanceId()) ==
+                  pos_a &&
+              uid_index.findConflict(5555, pos_a,
+                                     tile_a->getItem(0)->getInstanceId()) ==
+                  pos_b,
           "Save Anyway commits duplicate UID and updates index");
 
   // DuplicateDoorId warning offers Go To Conflict

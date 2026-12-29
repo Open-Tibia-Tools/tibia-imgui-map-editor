@@ -327,11 +327,21 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
           "clicking [+] on empty Container emits on_open_container_add");
   {
     UI::Dialogs::FindItemDialog find_dlg;
+    Services::Search::ItemCatalogService catalog;
     EntityPropertiesController ep_ctrl;
     ep_ctrl.requestDirectContainerItemPick(
         {.session_id = 42, .pos = bag_pos, .container_instance_id = empty_bag_id},
         &find_dlg, &app_settings);
-    require(find_dlg.isOpen() && find_dlg.openOptions().only_pickupables,
+    runImGuiFrame([&]() {
+      (void)find_dlg.render({.client_data = &fx.cd, .brush_registry = &reg,
+                             .catalog_service = &catalog});
+    });
+    require(find_dlg.isOpen() && !find_dlg.filteredIndices().empty() &&
+                std::ranges::all_of(find_dlg.filteredIndices(), [&](size_t i) {
+                  const auto &e = catalog.entries()[i];
+                  const ItemType *it = fx.cd.getItemTypeByServerId(e.server_id);
+                  return !e.is_creature && it && it->isPickupable();
+                }),
             "direct container quick-add sets only_pickupables=true");
     find_dlg.close();
     require(ep_ctrl.handleFindItemResult(

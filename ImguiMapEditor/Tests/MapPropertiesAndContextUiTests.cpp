@@ -352,8 +352,11 @@ void testEditorSessionUidIndexAndMapInputHooks() {
 
   auto inst = std::make_unique<MapInstance>(std::move(map));
   AppLogic::EditorSession session(std::move(inst), 1, &fx.cd);
-  session.getUniquenessIndex().ensureBuilt(*session.getMap());
-  require(session.getUniquenessIndex().countOccurrences(5000) == 1u,
+  auto &uid_idx = session.getUniquenessIndex();
+  uid_idx.ensureBuilt(*session.getMap());
+  auto idAt = [&](Position p) { return session.getMap()->getTile(p)->getItem(0)->getInstanceId(); };
+  require(uid_idx.findConflict(5000, p2, idAt(p2)) == p1 &&
+              !uid_idx.findConflict(5000, p1, idAt(p1)).has_value(),
           "EditorSession UID index indexes initial UID");
 
   auto &hist = session.getHistoryManager();
@@ -363,11 +366,10 @@ void testEditorSessionUidIndexAndMapInputHooks() {
   hist.endOperation(session.getMap());
   const std::array<Position, 1> mut_p2{p2};
   session.notifyTilesMutated(mut_p2);
-  require(session.getUniquenessIndex().countOccurrences(5000) == 2u &&
-              !session.undo().empty() &&
-              session.getUniquenessIndex().countOccurrences(5000) == 1u &&
-              !session.redo().empty() &&
-              session.getUniquenessIndex().countOccurrences(5000) == 2u,
+  require(uid_idx.findConflict(5000, p1, idAt(p1)) == p2 && !session.undo().empty() &&
+              !uid_idx.findConflict(5000, p1, idAt(p1)).has_value() &&
+              uid_idx.findConflict(5000, p2, idAt(p2)) == p1 && !session.redo().empty() &&
+              uid_idx.findConflict(5000, p1, idAt(p1)) == p2,
           "EditorSession UID index tracks notifyTilesMutated/undo/redo");
   session.invalidateUniquenessIndex();
   require(!session.getUniquenessIndex().isBuilt(),

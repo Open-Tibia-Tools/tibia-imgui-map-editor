@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Domain/Position.h"
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -54,13 +53,6 @@ public:
   findConflict(uint16_t uid, const Domain::Position &exclude_pos,
                uint64_t exclude_instance_id = 0,
                std::span<const uint64_t> excluded_instance_ids = {}) const noexcept;
-
-  [[nodiscard]] size_t countOccurrences(uint16_t uid) const noexcept;
-  [[nodiscard]] size_t trackedUniqueIdCount() const noexcept {
-    return uid_occurrences_.size();
-  }
-  [[nodiscard]] std::vector<Domain::Position>
-  getPositionsForUid(uint16_t uid) const;
 
 private:
   void indexTile(const Domain::Tile &tile);

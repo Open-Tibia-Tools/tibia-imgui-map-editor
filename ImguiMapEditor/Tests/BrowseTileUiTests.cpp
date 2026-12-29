@@ -529,7 +529,11 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
   tapPopupButton(step, 0); // Save Anyway
   require(!bt_confirm.isOpen() && t_a->getItem(0)->getUniqueId() == 6000u &&
               t_a->getItem(0)->getActionId() == 777u &&
-              uid_index.countOccurrences(6000) == 2u,
+              uid_index.findConflict(6000, pos_a,
+                                     t_a->getItem(0)->getInstanceId()) ==
+                  pos_b &&
+              uid_index.findConflict(6000, pos_b,
+                                     t_b->getItem(0)->getInstanceId()) == pos_a,
           "Save Anyway commits UID after unrelated-tile edit and updates index");
 
   // Same-frame tile deletion survival between stack pane and inspector pane

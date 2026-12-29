@@ -77,8 +77,6 @@ public:
   [[nodiscard]] const Domain::Item *getActiveItem() const noexcept {
     return getItemAt(active_item_path_);
   }
-  [[nodiscard]] uint64_t
-  getOriginalInstanceId(const ContainerPath &path) const noexcept;
   // Returns all non-zero original instance IDs captured from the opened
   // container snapshot (including any original children later moved/removed).
   [[nodiscard]] std::span<const uint64_t>
@@ -133,10 +131,6 @@ public:
       const std::optional<Domain::Position> &dest);
 
   [[nodiscard]] bool hasChanges(const Domain::ChunkedMap &map) const;
-  // True when the live root container subtree on `map` has diverged from the
-  // snapshot captured when this session was opened.
-  [[nodiscard]] bool
-  hasExternalSubtreeDiverged(const Domain::ChunkedMap &map) const;
   // Records the current live root container subtree on `map` as the baseline
   // for further external-change detection ("Keep & Overwrite").
   void acknowledgeExternalState(const Domain::ChunkedMap &map);

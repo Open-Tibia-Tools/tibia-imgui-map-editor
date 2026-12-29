@@ -101,29 +101,6 @@ void testBorderClassificationAndStackReorder(
   const uint64_t scroll_id = mtile->getItem(5)->getInstanceId();
   const uint64_t top_id = mtile->getItem(6)->getInstanceId();
 
-  // Same-bucket swap records ActionType::Reorder; cross-tier swap is blocked (P1-03)
-  require(TileActionService::applyTileStackSwap(
-              doc, doc, TileActionService::planTileStackSwap(map, mpos, 3u, 4u))
-                  .applied &&
-              mtile->getItem(3)->getInstanceId() == sword_id &&
-              doc.getHistoryManager().getUndoActionType() == ActionType::Reorder &&
-              !doc.undo().empty() &&
-              mtile->getItem(3)->getInstanceId() == chair_id,
-          "same-tier applyTileStackSwap must record ActionType::Reorder and undo cleanly");
-
-  const auto bad_swap = TileActionService::planTileStackSwap(map, mpos, 0u, 3u);
-  require(!bad_swap.has_changes && bad_swap.blocked_by_stack_tier &&
-              !bad_swap.block_reason.empty() &&
-              !TileActionService::applyTileStackSwap(doc, doc, bad_swap).applied,
-          "cross-tier swap (border vs common) must be blocked with reason");
-  TileStackSwapPlan bypass_swap = bad_swap;
-  bypass_swap.blocked_by_stack_tier = false;
-  bypass_swap.has_changes = true;
-  bypass_swap.instance_id_a = b0_id;
-  bypass_swap.instance_id_b = chair_id;
-  require(!TileActionService::applyTileStackSwap(doc, doc, bypass_swap).applied,
-          "applyTileStackSwap must re-check stack tier invariant");
-
   // Ground stays rejected; cross-tier moves blocked; same-tier moves succeed (P1-03)
   const auto gnd_plan =
       TileActionService::planTileStackMove(map, mpos, gnd_id, 2u);

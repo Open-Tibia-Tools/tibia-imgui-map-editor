@@ -297,19 +297,4 @@ MapPropertyApplyResult applyMapProperties(
   return result;
 }
 
-bool applyMapProperties(Domain::ChunkedMap &map,
-                        Domain::History::HistoryManager *history,
-                        const MapPropertyPlan &plan) {
-  return applyMapProperties(map, history, plan, MapPropertyApplyOptions{})
-      .properties_applied;
-}
-
-bool applyMapProperties(Core::IMapDocumentView &document,
-                        Core::ISessionHistoryView &history_view,
-                        const MapPropertyPlan &plan) {
-  return applyMapProperties(document, history_view, plan,
-                            MapPropertyApplyOptions{})
-      .properties_applied;
-}
-
 } // namespace MapEditor::Services::Properties::MapPropertyService

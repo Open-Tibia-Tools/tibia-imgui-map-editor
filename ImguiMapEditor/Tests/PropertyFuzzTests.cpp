@@ -143,18 +143,33 @@ void verifyInvariants(const ChunkedMap &map, const PropertyUniquenessIndex &uid_
 
   PropertyUniquenessIndex fresh;
   fresh.rebuild(map);
-  requireStep(uid_index.isBuilt() &&
-                  uid_index.trackedUniqueIdCount() == fresh.trackedUniqueIdCount(),
-              step, "PropertyUniquenessIndex tracked UID count mismatch vs fresh rebuild");
+  requireStep(uid_index.isBuilt(), step,
+              "PropertyUniquenessIndex must remain built");
+  auto ownersForUid = [&](uint16_t target_uid) {
+    std::vector<uint64_t> owners;
+    for (const auto &[item_uid, pos, id] : uid_items) {
+      if (item_uid == target_uid) {
+        owners.push_back(id);
+      }
+    }
+    return owners;
+  };
   for (const uint16_t uid : kCollidingUidPool) {
-    requireStep(uid_index.countOccurrences(uid) == fresh.countOccurrences(uid) &&
-                    uid_index.getPositionsForUid(uid) == fresh.getPositionsForUid(uid),
+    const auto owners = ownersForUid(uid);
+    requireStep(uid_index.findConflict(uid, Position{}, 0u) ==
+                        fresh.findConflict(uid, Position{}, 0u) &&
+                    uid_index.findConflict(uid, Position{}, 0u, owners) ==
+                        fresh.findConflict(uid, Position{}, 0u, owners),
                 step, "PropertyUniquenessIndex probe mismatch vs fresh rebuild");
   }
   for (const auto &[uid, pos, id] : uid_items) {
-    requireStep(uid_index.countOccurrences(uid) == fresh.countOccurrences(uid) &&
-                    uid_index.getPositionsForUid(uid) == fresh.getPositionsForUid(uid) &&
-                    uid_index.findConflict(uid, pos, id) == fresh.findConflict(uid, pos, id),
+    const auto owners = ownersForUid(uid);
+    requireStep(uid_index.findConflict(uid, pos, id) ==
+                        fresh.findConflict(uid, pos, id) &&
+                    uid_index.findConflict(uid, Position{}, 0u) ==
+                        fresh.findConflict(uid, Position{}, 0u) &&
+                    uid_index.findConflict(uid, Position{}, 0u, owners) ==
+                        fresh.findConflict(uid, Position{}, 0u, owners),
                 step, "PropertyUniquenessIndex live-item conflict mismatch vs fresh rebuild");
   }
 }

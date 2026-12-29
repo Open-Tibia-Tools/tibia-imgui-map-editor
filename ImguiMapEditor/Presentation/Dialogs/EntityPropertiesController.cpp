@@ -222,19 +222,6 @@ void EntityPropertiesController::handleWindowAction(
 
 bool EntityPropertiesController::handleFindItemResult(
     const UI::Dialogs::FindItemDialogResult &result,
-    const Services::ClientDataService *cd, const Domain::ChunkedMap *map,
-    const Brushes::BrushRegistry *brushes, bool show_notifications) {
-  const auto outcome = container_pick_.handleResult(
-      result, open_, {&model_.mutableContainerSession(), cd, show_notifications},
-      {});
-  if (outcome.added_to_session) {
-    model_.refreshAfterContainerPick(map, cd, brushes);
-  }
-  return outcome.consumed;
-}
-
-bool EntityPropertiesController::handleFindItemResult(
-    const UI::Dialogs::FindItemDialogResult &result,
     const ProcessContext &ctx) {
   const auto outcome = container_pick_.handleResult(
       result, open_,

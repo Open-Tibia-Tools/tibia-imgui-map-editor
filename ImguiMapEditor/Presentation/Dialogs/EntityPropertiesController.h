@@ -111,13 +111,6 @@ public:
   void handleWindowAction(const UI::EntityPropertiesWindow::WindowAction &action,
                           const ProcessContext &ctx);
 
-  [[nodiscard]] bool handleFindItemResult(
-      const UI::Dialogs::FindItemDialogResult &result,
-      const Services::ClientDataService *client_data = nullptr,
-      const Domain::ChunkedMap *map = nullptr,
-      const Brushes::BrushRegistry *brushes = nullptr,
-      bool show_notifications = true);
-
   [[nodiscard]] bool
   handleFindItemResult(const UI::Dialogs::FindItemDialogResult &result,
                        const ProcessContext &ctx);
@@ -195,9 +188,6 @@ public:
   }
   [[nodiscard]] bool hasPendingSwitchConfirmation() const noexcept {
     return pending_switch_target_.has_value();
-  }
-  [[nodiscard]] bool hasPendingExternalConflict() const noexcept {
-    return pending_external_conflict_;
   }
 
 private:
