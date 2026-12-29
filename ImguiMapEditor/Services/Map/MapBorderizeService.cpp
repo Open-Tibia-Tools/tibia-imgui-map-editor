@@ -29,7 +29,7 @@ size_t MapBorderizeService::borderizeMap(
 
     if (const auto *gb =
             Brushes::GroundBrush::resolveGroundBrush(registry, *tile);
-        gb && gb->hasOuterZilchBorderRule()) {
+        gb && gb->getRules().hasOuterZilchBorderRule()) {
       for (int32_t dy = -1; dy <= 1; ++dy) {
         for (int32_t dx = -1; dx <= 1; ++dx) {
           if (dx == 0 && dy == 0) {
