@@ -746,17 +746,17 @@ set(BRUSHES_SOURCES
     Brushes/Types/RawBrush.cpp
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp
-    Brushes/Types/GroundBrushRules.cpp
+    Brushes/Types/GroundRuleStore.cpp
     Brushes/Types/GroundBorderUpdater.cpp
     Brushes/Types/GroundBorderEnhancements.cpp
-    Brushes/Types/GroundSpecificCases.cpp
+    Brushes/Types/GroundSpecificCaseMatcher.cpp
     Brushes/Types/DoodadBrush.cpp
     Brushes/Types/DoodadBrushApplyOps.cpp
     Brushes/Types/DoodadPlacementPlanner.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
-    Brushes/Types/WallBrushRebuild.cpp
-    Brushes/Types/WallBrushDoor.cpp
+    Brushes/Types/WallConnectivityRebuilder.cpp
+    Brushes/Types/WallDoorHandler.cpp
     Brushes/Types/WallDecorationBrush.cpp
     Brushes/Types/TableBrush.cpp
     Brushes/Types/CarpetBrush.cpp

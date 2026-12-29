@@ -1,13 +1,16 @@
-#include "GroundBrush.h"
+#include "GroundSpecificCaseMatcher.h"
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
+#include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/BrushUtils.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -159,6 +162,22 @@ bool isSpecificCaseActionTarget(const BrushRegistry &registry,
   return matchesAnyGroupCondition(registry, item, sc);
 }
 
+std::optional<size_t> findUnusedReplaceAction(
+    const SpecificCaseBlock &sc, const std::vector<uint8_t> &actionConsumed,
+    uint16_t sid) {
+  if (sc.isDeleteAll()) {
+    return std::nullopt;
+  }
+  const auto &replaceActions = sc.getReplaceActions();
+  for (size_t i = 0; i < replaceActions.size(); ++i) {
+    if (!actionConsumed[i] && replaceActions[i].withId != 0 &&
+        containsId(replaceActions[i].toReplaceIds, sid)) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
+
 void insertPendingOverlayBorders(
     const BrushRegistry &registry, Domain::Tile &tile,
     const GroundBrush *ownerBrush,
@@ -207,50 +226,30 @@ void insertPendingOverlayBorders(
   }
 }
 
-void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
-                              const SpecificCaseBlock &sc,
-                              const GroundBrush *ownerBrush) {
-  const auto &replaceActions = sc.getReplaceActions();
-  std::vector<uint8_t> actionConsumed(replaceActions.size(), 0);
-  auto findUnusedReplaceAction = [&](uint16_t sid) -> std::optional<size_t> {
-    if (sc.isDeleteAll()) {
-      return std::nullopt;
-    }
-    for (size_t i = 0; i < replaceActions.size(); ++i) {
-      if (!actionConsumed[i] && replaceActions[i].withId != 0 &&
-          containsId(replaceActions[i].toReplaceIds, sid)) {
-        return i;
-      }
-    }
-    return std::nullopt;
-  };
+void applyMatchedToGround(const BrushRegistry &registry, Domain::Tile &tile,
+                          const SpecificCaseBlock &sc,
+                          std::vector<uint8_t> &actionConsumed,
+                          std::vector<uint16_t> &pendingOverlayBorders) {
+  auto *ground = tile.getGround();
+  if (!ground || ground->isInvalidOtbmItem() ||
+      !isBorderLikeItem(registry, ground) ||
+      !isSpecificCaseActionTarget(registry, ground, sc)) {
+    return;
+  }
 
-  std::vector<uint16_t> pendingOverlayBorders;
-  if (auto *ground = tile.getGround();
-      ground && !ground->isInvalidOtbmItem() &&
-      isBorderLikeItem(registry, ground) &&
-      isSpecificCaseActionTarget(registry, ground, sc)) {
-    const uint16_t groundBaseId =
-        GroundBrush::resolveBorderBaseGroundId(registry, ground);
-    const uint16_t groundSid = static_cast<uint16_t>(ground->getServerId());
-    if (const auto actionIdx = findUnusedReplaceAction(groundSid)) {
-      const auto withId =
-          static_cast<uint16_t>(replaceActions[*actionIdx].withId);
-      const auto *withType = resolveTypeById(registry, withId);
-      if (withType && withType->isGround()) {
-        setItemIdPreservingOwner(registry, tile, ground, withId);
-      } else {
-        if (groundBaseId != 0) {
-          setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
-        } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
-          tile.removeGround();
-          tile.setGroundBrushId(InvalidBrushId);
-          tile.markDirty();
-        }
-        pendingOverlayBorders.push_back(withId);
-      }
-      actionConsumed[*actionIdx] = 1;
-    } else if (sc.isDeleteAll() || !sc.keepBorder()) {
+  const auto &replaceActions = sc.getReplaceActions();
+  const uint16_t groundBaseId =
+      GroundBrush::resolveBorderBaseGroundId(registry, ground);
+  const uint16_t groundSid = static_cast<uint16_t>(ground->getServerId());
+
+  if (const auto actionIdx =
+          findUnusedReplaceAction(sc, actionConsumed, groundSid)) {
+    const auto withId =
+        static_cast<uint16_t>(replaceActions[*actionIdx].withId);
+    const auto *withType = resolveTypeById(registry, withId);
+    if (withType && withType->isGround()) {
+      setItemIdPreservingOwner(registry, tile, ground, withId);
+    } else {
       if (groundBaseId != 0) {
         setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
       } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
@@ -258,11 +257,32 @@ void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
         tile.setGroundBrushId(InvalidBrushId);
         tile.markDirty();
       }
+      pendingOverlayBorders.push_back(withId);
     }
+    actionConsumed[*actionIdx] = 1;
+    return;
   }
 
+  if (sc.isDeleteAll() || !sc.keepBorder()) {
+    if (groundBaseId != 0) {
+      setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
+    } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
+      tile.removeGround();
+      tile.setGroundBrushId(InvalidBrushId);
+      tile.markDirty();
+    }
+  }
+}
+
+void applyMatchedToStackedItems(const BrushRegistry &registry,
+                                Domain::Tile &tile,
+                                const SpecificCaseBlock &sc,
+                                const GroundBrush *ownerBrush,
+                                std::vector<uint8_t> &actionConsumed) {
+  const auto &replaceActions = sc.getReplaceActions();
   const BrushId ownerBrushId = registry.getBrushId(ownerBrush);
   std::vector<std::unique_ptr<Domain::Item>> deferredResorts;
+
   size_t index = 0;
   while (index < tile.getItemCount()) {
     auto *item = tile.getItem(index);
@@ -272,7 +292,8 @@ void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
       continue;
     }
     const uint16_t sid = static_cast<uint16_t>(item->getServerId());
-    if (const auto actionIdx = findUnusedReplaceAction(sid)) {
+    if (const auto actionIdx =
+            findUnusedReplaceAction(sc, actionConsumed, sid)) {
       const auto oldTier = Domain::getItemStackTier(item->getType());
       setItemIdPreservingOwner(
           registry, tile, item,
@@ -298,6 +319,17 @@ void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
   for (auto &moved : deferredResorts) {
     tile.addStackedItem(std::move(moved));
   }
+}
+
+void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
+                              const SpecificCaseBlock &sc,
+                              const GroundBrush *ownerBrush) {
+  std::vector<uint8_t> actionConsumed(sc.getReplaceActions().size(), 0);
+  std::vector<uint16_t> pendingOverlayBorders;
+
+  applyMatchedToGround(registry, tile, sc, actionConsumed,
+                       pendingOverlayBorders);
+  applyMatchedToStackedItems(registry, tile, sc, ownerBrush, actionConsumed);
 
   if (!pendingOverlayBorders.empty()) {
     insertPendingOverlayBorders(registry, tile, ownerBrush,
@@ -307,9 +339,12 @@ void applyMatchedSpecificCase(const BrushRegistry &registry, Domain::Tile &tile,
 
 } // namespace
 
-void GroundBrush::applySpecificCases(
-    Domain::Tile &tile,
-    const std::vector<SpecificCaseWorkItem> &specificCases) const {
+GroundSpecificCaseMatcher::GroundSpecificCaseMatcher(
+    const BrushRegistry &registry) noexcept
+    : registry_(registry) {}
+
+void GroundSpecificCaseMatcher::apply(
+    Domain::Tile &tile, std::span<const WorkItem> specificCases) const {
   std::vector<const Domain::Item *> candidates;
   candidates.reserve(8);
 

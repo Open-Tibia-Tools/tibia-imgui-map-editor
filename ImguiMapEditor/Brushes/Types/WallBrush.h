@@ -3,7 +3,6 @@
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Data/WallNode.h"
 #include "Brushes/Enums/BrushEnums.h"
-#include "Services/Preview/PreviewTypes.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -58,7 +57,8 @@ public:
   void addWallHateMeItem(uint16_t itemId);
 
   uint16_t getPreviewItemId() const override;
-  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center) const;
+  void rebuildAround(Domain::ChunkedMap &map,
+                     const Domain::Position &center) const;
   void rebuildTiles(Domain::ChunkedMap &map,
                     std::span<const Domain::Position> positions,
                     std::mt19937 *rng = nullptr) const;
@@ -81,8 +81,7 @@ public:
   bool removeDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
                   const Domain::Item *preferredItem = nullptr) const;
   bool switchDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
-                  const Domain::Item *preferredItem,
-                  bool preferLocked) const;
+                  const Domain::Item *preferredItem, bool preferLocked) const;
   std::optional<WallAlign> getAlignmentForItem(uint16_t itemId) const;
   uint16_t getWallItemForAlign(WallAlign align,
                                std::mt19937 *rng = nullptr) const;
@@ -91,62 +90,11 @@ public:
                                               bool open,
                                               bool preferLocked) const;
   std::optional<DoorNode> findDoorForItem(uint16_t itemId) const;
-  template <typename Fn>
-  void forEachDoorTogglePair(Fn &&fn) const {
-    auto emitPass = [&](bool lockedPass) {
-      for (size_t align_idx = 0; align_idx < kWallAlignCount; ++align_idx) {
-        const auto align = static_cast<WallAlign>(align_idx);
-        for (const auto &door : doorNodes_[align_idx]) {
-          if (door.isLocked != lockedPass) {
-            continue;
-          }
-          const bool preferLocked = lockedPass;
-          const auto target =
-              selectDoorItem(align, door.type, !door.isOpen, preferLocked);
-          if (!target || target->getItem() == 0 ||
-              target->isOpen == door.isOpen) {
-            continue;
-          }
-          const uint16_t target_id = static_cast<uint16_t>(target->getItem());
-          for (const uint32_t item_id : door.items) {
-            if (item_id > 0 && item_id <= 0xFFFFu && item_id != target_id) {
-              std::invoke(fn, static_cast<uint16_t>(item_id), target_id);
-            }
-          }
-        }
-      }
-    };
-    // Pass 1: unlocked & open doors first so open -> unlocked closed wins.
-    emitPass(false);
-    // Pass 2: locked closed doors map one-way locked -> open.
-    emitPass(true);
-  }
-  const std::vector<const WallBrush *> &getRedirectBrushes() const;
-  BrushRegistry &getBrushRegistry() const { return registry_; }
-  static const WallBrush *resolveWallBrushForItem(const Domain::Item &item,
-                                                   const BrushRegistry &registry);
-  static void updateWallItemVisualsKeepingOrder(Domain::Tile &tile,
-                                                Domain::Item *wallItem,
-                                                const BrushRegistry &registry,
-                                                uint16_t newId,
-                                                BrushId ownerBrushId);
-  bool connectsTo(const IBrush *brush) const;
-  [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const;
-  const std::unordered_set<uint16_t> &getWallHateMeItems() const {
-    return wallHateMeItems_;
-  }
-  [[nodiscard]] const std::array<WallNode, kWallAlignCount> &
-  getWallNodes() const noexcept {
-    return wallNodes_;
-  }
-  [[nodiscard]] const std::array<std::vector<DoorNode>, kWallAlignCount> &
-  getDoorNodes() const noexcept {
-    return doorNodes_;
-  }
+  [[nodiscard]] std::optional<DoorNode>
+  findOwnDoorForItem(uint16_t itemId) const;
 
-private:
   template <typename Fn>
-  bool visitWallRedirectChain(Fn &&fn) const {
+  bool visitRedirectChain(Fn &&fn) const {
     std::vector<const WallBrush *> pending{this};
     std::unordered_set<const WallBrush *> visited;
 
@@ -171,23 +119,61 @@ private:
     return false;
   }
 
-  bool updateConsecutiveDecorations(
-      Domain::Tile &tile, Domain::Item *baseItem,
-      const std::function<std::optional<uint16_t>(const WallBrush &,
-                                                  const Domain::Item &)>
-          &resolveItemId) const;
+  template <typename Fn>
+  void forEachDoorTogglePair(Fn &&fn) const {
+    auto emitPass = [&](bool lockedPass) {
+      for (size_t align_idx = 0; align_idx < kWallAlignCount; ++align_idx) {
+        const auto align = static_cast<WallAlign>(align_idx);
+        for (const auto &door : doorNodes_[align_idx]) {
+          if (door.isLocked != lockedPass) {
+            continue;
+          }
+          const bool preferLocked = lockedPass;
+          const auto target =
+              getDoorItemForAlign(align, door.type, !door.isOpen, preferLocked);
+          if (!target || target->getItem() == 0 ||
+              target->isOpen == door.isOpen) {
+            continue;
+          }
+          const uint16_t target_id = static_cast<uint16_t>(target->getItem());
+          for (const uint32_t item_id : door.items) {
+            if (item_id > 0 && item_id <= 0xFFFFu && item_id != target_id) {
+              std::invoke(fn, static_cast<uint16_t>(item_id), target_id);
+            }
+          }
+        }
+      }
+    };
+    // Pass 1: unlocked & open doors first so open -> unlocked closed wins.
+    emitPass(false);
+    // Pass 2: locked closed doors map one-way locked -> open.
+    emitPass(true);
+  }
 
-  bool isWallGroupItem(uint16_t itemId) const;
-  bool isHateItemForGroup(uint16_t itemId) const;
-  std::optional<WallAlign> findAlignmentForItem(uint16_t itemId) const;
-  uint16_t selectWallItem(WallAlign align, std::mt19937 *rng = nullptr) const;
-  std::optional<DoorNode> selectDoorItem(WallAlign align, DoorType type,
-                                         bool open, bool preferLocked) const;
-  std::optional<DoorNode> selectArchwayDoor(WallAlign align,
-                                            const Domain::Position &pos,
-                                            const Domain::ChunkedMap *map) const;
-  bool tileHasWallGroup(const Domain::Tile *tile) const;
+  const std::vector<const WallBrush *> &getRedirectBrushes() const;
+  BrushRegistry &getBrushRegistry() const { return registry_; }
+  static const WallBrush *resolveWallBrushForItem(const Domain::Item &item,
+                                                   const BrushRegistry &registry);
+  static void updateWallItemVisualsKeepingOrder(Domain::Tile &tile,
+                                                Domain::Item *wallItem,
+                                                const BrushRegistry &registry,
+                                                uint16_t newId,
+                                                BrushId ownerBrushId);
+  bool connectsTo(const IBrush *brush) const;
+  [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const;
+  const std::unordered_set<uint16_t> &getWallHateMeItems() const {
+    return wallHateMeItems_;
+  }
+  [[nodiscard]] const std::array<WallNode, kWallAlignCount> &
+  getWallNodes() const noexcept {
+    return wallNodes_;
+  }
+  [[nodiscard]] const std::array<std::vector<DoorNode>, kWallAlignCount> &
+  getDoorNodes() const noexcept {
+    return doorNodes_;
+  }
 
+private:
   BrushRegistry &registry_;
   std::array<WallNode, kWallAlignCount> wallNodes_{};
   std::array<std::vector<DoorNode>, kWallAlignCount> doorNodes_{};
