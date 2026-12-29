@@ -68,7 +68,9 @@ bool Application::initialize() {
   dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
   dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
   dialogs_.preferences.setApplySettingsCallback([this]() {
-    UI::setActiveSlotStyle(settings_registry_->getAppSettings().slotStyle);
+    const auto &app_settings = settings_registry_->getAppSettings();
+    platform_manager_.getImGuiBackend().setTheme(app_settings.theme);
+    UI::setActiveSlotStyle(app_settings.slotStyle);
     if (brush_system_) brush_system_->saveSettings();
     if (version_manager_.hasSecondaryClient()) {
       version_manager_.getSecondaryClient()->saveSettingsToConfig(
@@ -114,6 +116,7 @@ bool Application::initialize() {
 }
 
 bool Application::initializePlatform() {
+  platform_manager_.initializePaths();
   settings_registry_ = std::make_unique<Services::SettingsRegistry>();
 
   static_assert(Services::AppSettings::DEFAULT_UI_FONT_SIZE == UI::Typography::DEFAULT_BASE_SIZE &&
@@ -131,7 +134,9 @@ bool Application::initializePlatform() {
     return false;
 
   // Apply theme, slot style, and typography AFTER ImGui context exists.
-  ApplyTheme(settings_registry_->getAppSettings().theme);
+  const ThemeType theme = settings_registry_->getAppSettings().theme;
+  ApplyTheme(theme);
+  platform_manager_.getImGuiBackend().setTheme(theme);
   UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
   imgui_context_data_.slot_style = settings_registry_->getAppSettings().slotStyle;
   if (!UI::attachImGuiContextData(&imgui_context_data_)) {
@@ -229,9 +234,6 @@ void Application::wireCallbacks() {
 
   // Build context and wire all callbacks via mediator
   CallbackMediator::Context ctx{
-      // Platform
-      .window = &platform_manager_.getWindow(),
-      .callback_router = &platform_manager_.getCallbackRouter(),
       // Core managers
       .state_manager = &state_manager_,
       .version_manager = &version_manager_,
@@ -632,6 +634,7 @@ void Application::render() {
       .brush_controller = &brush_system_->getController(),
       .brush_settings_panel = ui_.brush_settings_panel.get(),
       // Search components (Editor-only render gate)
+      .hotkey_controller = ui_.hotkey_controller.get(),
       .search_controller = ui_.search_controller.get(),
       .search_results_panel = ui_.search_results_panel.get(),
       .on_find_item_result =

@@ -14,8 +14,6 @@
 #include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
-#include "Platform/GlfwWindow.h"
-#include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -372,7 +370,6 @@ void CallbackMediator::wireAll(Context &ctx) {
                 on_apply) { d->open(cur, cd, sm, std::move(on_apply)); });
   }
 
-  wirePlatformCallbacks(ctx);
   wireTabCallbacks(ctx);
   wireMapOperationCallbacks(ctx);
   wireMenuCallbacks(ctx);
@@ -561,13 +558,6 @@ void CallbackMediator::wireMinimapCallbacks(Context &ctx) {
       });
   ctx.minimap->setExportMinimapCallback(
       [ctx]() { openExportMinimapDialog(ctx); });
-}
-
-void CallbackMediator::wirePlatformCallbacks(Context &ctx) {
-  GLFWwindow *native = static_cast<GLFWwindow *>(ctx.window->getNativeHandle());
-  ctx.callback_router->initialize(native, ctx.hotkey, [ctx]() {
-    return ctx.state_manager->isInState(AppStateManager::State::Editor);
-  });
 }
 
 void CallbackMediator::wireTabCallbacks(Context &ctx) {

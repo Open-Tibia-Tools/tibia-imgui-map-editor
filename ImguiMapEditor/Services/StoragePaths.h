@@ -3,10 +3,15 @@
 #include <filesystem>
 #include <string_view>
 
+namespace MapEditor::Core {
+class IPlatformPaths;
+} // namespace MapEditor::Core
+
 namespace MapEditor::Services {
 
 class StoragePaths {
 public:
+    static void setPlatformPaths(const Core::IPlatformPaths* platform_paths) noexcept;
     static std::filesystem::path getExecutableDir();
     static bool isPortableMode();
     static std::filesystem::path getUserConfigDir();

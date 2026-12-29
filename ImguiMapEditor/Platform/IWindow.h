@@ -56,11 +56,26 @@ public:
      * Get framebuffer size in pixels (may differ from window size on HiDPI).
      */
     virtual void getFramebufferSize(int& width, int& height) const = 0;
-    
+
+    /**
+     * Get display content scale factor for the window.
+     */
+    virtual float getDisplayScale() const = 0;
+
+    /**
+     * Get pixel density ratio (framebuffer pixels per window coordinate unit).
+     */
+    virtual float getPixelDensity() const = 0;
+
     /**
      * Get native window handle for ImGui/other libraries.
      */
     virtual void* getNativeHandle() const = 0;
+
+    /**
+     * Get graphics context handle (e.g., SDL_GLContext during OpenGL bridge).
+     */
+    virtual void* getGLContext() const = 0;
     
     /**
      * Get OpenGL major version.

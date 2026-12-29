@@ -1,19 +1,18 @@
 #pragma once
-#include "Platform/GlfwWindow.h"
+
+#include "Platform/SdlWindow.h"
 #include "Services/ConfigService.h"
-namespace MapEditor {
-namespace Core {
+
+namespace MapEditor::Core {
 
 /**
  * Controller for the main application window.
- * Handles window initialization, configuration persistence, event polling,
- * and display error recovery.
+ * Handles window initialization, configuration persistence, and event polling.
  */
 class WindowController {
 public:
     WindowController() = default;
 
-    // Non-copyable/movable (holds GlfwWindow)
     WindowController(const WindowController&) = delete;
     WindowController& operator=(const WindowController&) = delete;
 
@@ -34,16 +33,16 @@ public:
     void shutdown();
 
     /**
-     * Process events and handle display recovery.
-     * @return false if the frame should be skipped (e.g. display error/recovery), true to continue.
+     * Process window/input events.
+     * @return true to continue rendering the frame.
      */
     bool update();
 
     /**
-     * Get the underlying GLFW window wrapper.
+     * Get the underlying SDL window wrapper.
      */
-    Platform::GlfwWindow& getWindow() { return window_; }
-    const Platform::GlfwWindow& getWindow() const { return window_; }
+    Platform::SdlWindow& getWindow() { return window_; }
+    const Platform::SdlWindow& getWindow() const { return window_; }
 
     /**
      * Check if the window should close (user requested).
@@ -51,8 +50,7 @@ public:
     bool shouldClose() const { return window_.shouldClose(); }
 
 private:
-    Platform::GlfwWindow window_;
+    Platform::SdlWindow window_;
 };
 
-} // namespace Core
-} // namespace MapEditor
+} // namespace MapEditor::Core

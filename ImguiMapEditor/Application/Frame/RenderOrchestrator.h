@@ -11,7 +11,7 @@ namespace MapEditor {
 
 namespace Platform {
 class ImGuiBackend;
-class GlfwWindow;
+class SdlWindow;
 } // namespace Platform
 
 namespace Domain {
@@ -43,6 +43,7 @@ class MapTabManager;
 class EditorSession;
 class StartupController;
 class MapOperationHandler;
+class HotkeyController;
 } // namespace AppLogic
 
 namespace Rendering {
@@ -97,7 +98,7 @@ public:
   struct Context {
     // Platform
     Platform::ImGuiBackend *imgui_backend = nullptr;
-    Platform::GlfwWindow *window = nullptr;
+    Platform::SdlWindow *window = nullptr;
 
     // State
     AppStateManager *state_manager = nullptr;
@@ -136,6 +137,7 @@ public:
     UI::Panels::BrushSettingsPanel *brush_settings_panel = nullptr;
 
     // Search components (Editor-only render gate)
+    AppLogic::HotkeyController *hotkey_controller = nullptr;
     Controllers::SearchController *search_controller = nullptr;
     UI::Panels::SearchResultsPanel *search_results_panel = nullptr;
     std::function<void(UI::Dialogs::FindItemDialogResult &&)>

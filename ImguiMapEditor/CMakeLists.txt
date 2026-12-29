@@ -49,6 +49,8 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 # Find packages (works with both vcpkg and Conan)
 find_package(glad CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
@@ -102,8 +104,9 @@ set(IMGUI_SOURCES
     ${IMGUI_DIR}/imgui_draw.cpp
     ${IMGUI_DIR}/imgui_tables.cpp
     ${IMGUI_DIR}/imgui_widgets.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
     ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+    ${IMGUI_DIR}/misc/freetype/imgui_freetype.cpp
     ${IMGUI_DIR}/misc/cpp/imgui_stdlib.cpp
 )
 
@@ -604,9 +607,9 @@ set(UI_SOURCES
 )
 
 set(PLATFORM_SOURCES
-    Platform/GlfwWindow.cpp
+    Platform/SdlPlatformPaths.cpp
+    Platform/SdlWindow.cpp
     Platform/ImGuiBackend.cpp
-    Platform/PlatformCallbackRouter.cpp
 )
 
 set(APPLICATION_SOURCES
@@ -886,9 +889,14 @@ target_include_directories(TibiaMapEditorCore SYSTEM PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6
 )
 
+target_compile_definitions(TibiaMapEditorCore PUBLIC
+    IMGUI_ENABLE_FREETYPE
+)
+
 target_link_libraries(TibiaMapEditorCore PUBLIC
     TibiaMapEditorEngine
-    glfw
+    SDL3::SDL3
+    Freetype::Freetype
 )
 
 if(NFD_LOCAL)
@@ -926,7 +934,7 @@ function(add_tme_test target_name source_file)
         add_executable(${target_name} ${source_file})
     endif()
     apply_tme_warnings(${target_name})
-    target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
+    target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore glfw)
     set_target_properties(${target_name} PROPERTIES
         FOLDER "Tests"
         RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
@@ -1098,17 +1106,28 @@ endif()
 
 if(TME_BUILD_BENCHMARKS)
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
+set(_tme_legacy_glfw_imgui_backend "${IMGUI_DIR}/backends/imgui_impl_glfw.cpp")
+set_source_files_properties(${_tme_legacy_glfw_imgui_backend} PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON
+    SKIP_UNITY_BUILD_INCLUSION ON
+)
+if(MSVC)
+    set_property(SOURCE ${_tme_legacy_glfw_imgui_backend} APPEND PROPERTY COMPILE_OPTIONS "/W0")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE ${_tme_legacy_glfw_imgui_backend} APPEND PROPERTY COMPILE_OPTIONS "-w")
+endif()
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     add_executable(PerformanceBenchmark EXCLUDE_FROM_ALL Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
-    add_executable(VisualProofCapture EXCLUDE_FROM_ALL Tests/VisualProofCapture.cpp)
+    add_executable(VisualProofCapture EXCLUDE_FROM_ALL Tests/VisualProofCapture.cpp ${_tme_legacy_glfw_imgui_backend})
 else()
     add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
-    add_executable(VisualProofCapture Tests/VisualProofCapture.cpp)
+    add_executable(VisualProofCapture Tests/VisualProofCapture.cpp ${_tme_legacy_glfw_imgui_backend})
 endif()
+unset(_tme_legacy_glfw_imgui_backend)
 apply_tme_warnings(PerformanceBenchmark)
 apply_tme_warnings(VisualProofCapture)
-target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
-target_link_libraries(VisualProofCapture PRIVATE TibiaMapEditorCore)
+target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore glfw)
+target_link_libraries(VisualProofCapture PRIVATE TibiaMapEditorCore glfw)
 set_target_properties(PerformanceBenchmark PROPERTIES
     FOLDER "Benchmarks"
     RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"

@@ -1,65 +1,28 @@
 #include "Services/StoragePaths.h"
 
+#include "Core/IPlatformPaths.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
-#include <cstdint>
-#include <cstdlib>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
-
 namespace MapEditor::Services {
 
 namespace {
 
-#ifdef _WIN32
-std::optional<std::filesystem::path> getEnvPath(const wchar_t* name) {
-    if (!name || name[0] == L'\0') {
-        return std::nullopt;
-    }
-    wchar_t* raw = nullptr;
-    size_t len = 0;
-    if (_wdupenv_s(&raw, &len, name) != 0 || !raw) {
-        return std::nullopt;
-    }
-    std::filesystem::path result(raw);
-    std::free(raw);
-    if (result.empty()) {
-        return std::nullopt;
-    }
-    return result;
-}
-#else
-std::optional<std::filesystem::path> getEnvPath(const char* name) {
-    if (!name || name[0] == '\0') {
-        return std::nullopt;
-    }
-    const char* raw = std::getenv(name);
-    if (!raw || raw[0] == '\0') {
-        return std::nullopt;
-    }
-    return std::filesystem::path(raw);
-}
-#endif
+const Core::IPlatformPaths* g_platform_paths = nullptr;
 
 std::filesystem::path safeCurrentPath() {
     std::error_code ec;
     auto cwd = std::filesystem::current_path(ec);
     return ec ? std::filesystem::path{} : cwd;
+}
+
+const std::filesystem::path& initialFallbackDir() {
+    static const std::filesystem::path dir = safeCurrentPath();
+    return dir;
 }
 
 std::vector<std::filesystem::path> bundledDataRoots() {
@@ -168,44 +131,17 @@ std::filesystem::path stripLeadingDataSegment(const std::filesystem::path& path)
 
 } // namespace
 
+void StoragePaths::setPlatformPaths(const Core::IPlatformPaths* platform_paths) noexcept {
+    g_platform_paths = platform_paths;
+}
+
 std::filesystem::path StoragePaths::getExecutableDir() {
-#ifdef _WIN32
-    std::vector<wchar_t> buffer(512, L'\0');
-    while (buffer.size() <= 32768) {
-        const DWORD len = GetModuleFileNameW(
-            nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-        if (len == 0) {
-            break;
-        }
-        if (len < buffer.size()) {
-            return std::filesystem::path(buffer.data(), buffer.data() + len)
-                .parent_path()
-                .lexically_normal();
-        }
-        buffer.resize(buffer.size() * 2, L'\0');
-    }
-#elif defined(__APPLE__)
-    uint32_t size = 0;
-    _NSGetExecutablePath(nullptr, &size);
-    if (size > 0) {
-        std::vector<char> buffer(size + 1, '\0');
-        if (_NSGetExecutablePath(buffer.data(), &size) == 0) {
-            std::error_code ec;
-            auto canonical = std::filesystem::weakly_canonical(buffer.data(), ec);
-            if (!ec && !canonical.empty()) {
-                return canonical.parent_path().lexically_normal();
-            }
-            return std::filesystem::path(buffer.data()).parent_path().lexically_normal();
+    if (g_platform_paths) {
+        if (auto base = g_platform_paths->getBaseDir(); !base.empty()) {
+            return base.lexically_normal();
         }
     }
-#else
-    std::error_code ec;
-    const auto exe_path = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec && !exe_path.empty()) {
-        return exe_path.parent_path().lexically_normal();
-    }
-#endif
-    return safeCurrentPath();
+    return initialFallbackDir();
 }
 
 bool StoragePaths::isPortableMode() {
@@ -229,21 +165,11 @@ std::filesystem::path StoragePaths::getUserConfigDir() {
         return getExecutableDir();
     }
 
-#ifdef _WIN32
-    if (auto appdata = getEnvPath(L"APPDATA")) {
-        return (*appdata / "TibiaMapEditor").lexically_normal();
+    if (g_platform_paths) {
+        if (auto pref = g_platform_paths->getPrefDir(); !pref.empty()) {
+            return pref.lexically_normal();
+        }
     }
-    if (auto profile = getEnvPath(L"USERPROFILE")) {
-        return (*profile / "AppData" / "Roaming" / "TibiaMapEditor").lexically_normal();
-    }
-#else
-    if (auto xdg = getEnvPath("XDG_CONFIG_HOME")) {
-        return (*xdg / "TibiaMapEditor").lexically_normal();
-    }
-    if (auto home = getEnvPath("HOME")) {
-        return (*home / ".config" / "TibiaMapEditor").lexically_normal();
-    }
-#endif
 
     return getExecutableDir();
 }
