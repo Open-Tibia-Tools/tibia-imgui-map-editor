@@ -229,30 +229,6 @@ bool Tile::hasSameState(const Tile *other) const {
   return true;
 }
 
-bool Tile::hasHookSouth() const {
-  if (has_ground_) {
-    const ItemType *type = ground_.getType();
-    if (type && type->visualHookSouth()) return true;
-  }
-  for (const auto &item : items_) {
-    const ItemType *type = item->getType();
-    if (type && type->visualHookSouth()) return true;
-  }
-  return false;
-}
-
-bool Tile::hasHookEast() const {
-  if (has_ground_) {
-    const ItemType *type = ground_.getType();
-    if (type && type->visualHookEast()) return true;
-  }
-  for (const auto &item : items_) {
-    const ItemType *type = item->getType();
-    if (type && type->visualHookEast()) return true;
-  }
-  return false;
-}
-
 void Tile::setSpawn(std::unique_ptr<Spawn> spawn) {
   const bool had_spawn = hasSpawn();
   const bool has_spawn = (spawn != nullptr);

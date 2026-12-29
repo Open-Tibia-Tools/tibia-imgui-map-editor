@@ -96,11 +96,4 @@ const std::unordered_map<uint16_t, std::string> &ChunkedMap::getZones() const {
   return canary ? canary->getZones() : kEmpty;
 }
 
-void ChunkedMap::clearZones() {
-  if (auto *canary = getCanaryZoneStore(); canary && !canary->empty()) {
-    canary->clear();
-    markChanged();
-  }
-}
-
 } // namespace MapEditor::Domain

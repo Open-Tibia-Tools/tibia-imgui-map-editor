@@ -31,10 +31,6 @@ struct Spawn {
   SpawnKind kinds = SpawnKind::Monster | SpawnKind::Npc;
   int32_t npc_radius = 0;
 
-  // Selection state for visual feedback during rendering
-  // mutable because selection doesn't affect logical constness
-  mutable bool selected = false;
-
   Spawn(Position pos = Position(), int32_t r = 0,
         SpawnKind k = SpawnKind::Monster | SpawnKind::Npc, int32_t nr = 0)
       : position(pos), radius(r), kinds(k), npc_radius(nr) {}
@@ -89,12 +85,6 @@ struct Spawn {
     }
     return radius != 0 ? radius : npc_radius;
   }
-
-  // Selection accessors (like RME's Spawn class)
-  // const because selection is visual-only state
-  bool isSelected() const { return selected; }
-  void select() const { selected = true; }
-  void deselect() const { selected = false; }
 
 private:
   EntityInstanceToken instance_id_;

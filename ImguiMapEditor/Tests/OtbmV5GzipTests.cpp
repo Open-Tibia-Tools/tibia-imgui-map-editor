@@ -88,7 +88,11 @@ std::unique_ptr<ChunkedMap> buildOtbm5Map(const ItemDefinitionStore& store, bool
     auto map = std::make_unique<ChunkedMap>();
     map->createNew(256, 256, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0,
                    "OTBM 5 synthetic test");
-    map->setCompressed(compressed);
+    {
+        auto prof = map->getFormatProfile();
+        prof.compress_gzip = compressed;
+        map->setFormatProfile(prof);
+    }
     map->setSpawnFile("world-monster.xml");
     map->setNpcFile("world-npc.xml");
     map->setHouseFile("world-house.xml");

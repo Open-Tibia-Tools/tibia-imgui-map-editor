@@ -98,7 +98,8 @@ void testCancelNoOpNeighborsAndSelection() {
   history.beginOperation("Cancelled", ActionType::Other);
   history.recordTileBefore(center, map.getTile(center));
   history.cancelOperation();
-  require(!history.isOperationActive() && !history.canUndo(), "cancel should not push");
+  require(!history.findPendingBeforeBytes(center).has_value() && !history.canUndo(),
+          "cancel should not push");
 
   // Selection snapshot + neighbors recording
   history.beginOperation("Fill with selection", ActionType::Draw, &sel);
@@ -253,7 +254,9 @@ void testMultiBlockLz4AndBatchChunkRecording() {
 
   HistoryManager history;
   history.beginOperation("Large multi-block stroke", ActionType::Draw);
-  history.recordTilesBefore(map, mask);
+  mask.forEachPosition([&](const Position &p) {
+    history.recordTileBefore(p, map.getTile(p));
+  });
 
   // Modify all 4,096 tiles.
   mask.forEachPosition([&](const Position &p) {
@@ -263,8 +266,9 @@ void testMultiBlockLz4AndBatchChunkRecording() {
   });
   history.endOperation(&map);
 
-  require(history.canUndo() && history.memoryUsage() > 0u,
-          "multi-block history entry must commit with non-zero memory");
+  require(history.canUndo() &&
+              history.getUndoDescription() == "Large multi-block stroke",
+          "multi-block history entry must commit cleanly");
 
   std::vector<Position> affected;
   require(!history.undo(&map, &store, nullptr, &affected).empty(),
@@ -366,7 +370,7 @@ void testDirectRollbackAndZeroDomDiffSummary() {
 
   std::vector<Position> restored;
   history.rollbackOperation(&map, nullptr, &restored);
-  require(!history.isOperationActive() && !history.canUndo(),
+  require(!history.findPendingBeforeBytes(occupied).has_value() && !history.canUndo(),
           "rollbackOperation must clear active op without pushing history");
   require(restored.size() == 2u, "rollbackOperation restored count mismatch");
   require(map.getTile(emptyPos) == nullptr, "rollback must prune newly created tile");

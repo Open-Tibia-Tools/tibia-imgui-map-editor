@@ -32,11 +32,6 @@ toDisplayOtbmVersion(OtbmVersion version) noexcept {
   return toRawOtbmVersion(version) + 1u;
 }
 
-[[nodiscard]] constexpr bool
-isValidRawOtbmVersion(uint32_t raw_version) noexcept {
-  return raw_version >= kOtbmVersionMin && raw_version <= kOtbmVersionMax;
-}
-
 [[nodiscard]] constexpr OtbmVersion
 otbmVersionFromRaw(uint32_t raw_version) noexcept {
   return raw_version > kOtbmVersionMax
@@ -47,11 +42,6 @@ otbmVersionFromRaw(uint32_t raw_version) noexcept {
 [[nodiscard]] constexpr uint16_t otbmVersionBit(OtbmVersion version) noexcept {
   const uint32_t raw = toRawOtbmVersion(version);
   return raw < 16u ? static_cast<uint16_t>(1u << raw) : uint16_t{0};
-}
-
-[[nodiscard]] constexpr bool isOtbmVersion(uint32_t raw_version,
-                                           OtbmVersion version) noexcept {
-  return raw_version == toRawOtbmVersion(version);
 }
 
 [[nodiscard]] constexpr bool

@@ -168,20 +168,6 @@ void Chunk::mergeFrom(Chunk &src) {
   setDirty(true);
 }
 
-std::vector<Tile *> Chunk::getNonEmptyTiles() const {
-  std::vector<Tile *> result;
-  result.reserve(non_empty_count_);
-  for (int w = 0; w < MASK_WORDS; ++w) {
-    uint64_t mask = occupancy_mask_[w];
-    while (mask != 0) {
-      const int bit = std::countr_zero(mask);
-      mask &= (mask - 1);
-      result.push_back(getTileBySlot(tile_indices_[(w << 6) | bit]));
-    }
-  }
-  return result;
-}
-
 void Chunk::invalidateSpawns() {
   spawns_dirty_ = true;
   if (parent_floor_) {

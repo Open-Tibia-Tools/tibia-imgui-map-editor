@@ -351,11 +351,11 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
             "unified map stale npc_radius=2 with radius=3 must normalize to 0");
 
     const uint32_t rev0 = uni_map.getRevision();
-    const size_t hist0 = uni_doc.getHistoryManager().entryCount();
+    uni_doc.getHistoryManager().clear();
     const auto noop = PropertyPlanner::planSpawnEdit(uni_map, sp_tgt, {.radius = 3});
     require(!noop.has_changes &&
                 !PropertyApplier::applySpawnEdit(uni_doc, uni_doc, noop).applied &&
-                uni_doc.getHistoryManager().entryCount() == hist0 &&
+                !uni_doc.getHistoryManager().canUndo() &&
                 uni_map.getRevision() == rev0,
             "unchanged unified spawn edit with npc_radius==0 must be a strict no-op");
 
@@ -599,16 +599,17 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
                 del_plan.creature_changes[0].pos == cr_keep_pos,
             "planSpawnEdit must route marked_for_delete to creature_deletes only");
 
-    const size_t hist_before = wa_doc.getHistoryManager().entryCount();
+    wa_doc.getHistoryManager().clear();
     require(PropertyApplier::applySpawnEdit(wa_doc, wa_doc, del_plan).applied &&
-                wa_doc.getHistoryManager().entryCount() == hist_before + 1u &&
+                wa_doc.getHistoryManager().canUndo() &&
                 sb_tile->getSpawn()->radius == 6 &&
                 sb_tile->getSpawn()->npc_radius == 0 && !t_del->hasCreature() &&
                 !wa_doc.getSelectionService().isCreatureSelected(cr_del_pos) &&
                 t_keep->getCreature()->spawn_time == 150,
             "applySpawnEdit must commit radius + timer + delete in 1 atomic entry");
 
-    require(!wa_doc.undo().empty() && sb_tile->getSpawn()->radius == 5 &&
+    require(!wa_doc.undo().empty() && !wa_doc.getHistoryManager().canUndo() &&
+                sb_tile->getSpawn()->radius == 5 &&
                 sb_tile->getSpawn()->npc_radius == 2 && t_del->hasCreature() &&
                 t_del->getCreature()->name == "Amazon" &&
                 wa_doc.getSelectionService().isCreatureSelected(cr_del_pos) &&

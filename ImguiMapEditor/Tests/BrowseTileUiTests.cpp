@@ -148,7 +148,7 @@ void testLifecycleDeferredSelectionAndCommitOnDeactivate() {
     ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(ch));
     renderBt();
     require(tile_a->getItem(0)->getActionId() == 0u &&
-                doc.getHistoryManager().entryCount() == 0u,
+                !doc.getHistoryManager().canUndo(),
             "multi-char typing must NOT commit mid-typing");
   }
   sendKey(ImGuiKey_Enter, true);
@@ -156,11 +156,12 @@ void testLifecycleDeferredSelectionAndCommitOnDeactivate() {
   sendKey(ImGuiKey_Enter, false);
   renderBt();
   require(tile_a->getItem(0)->getActionId() == 1234u &&
-              doc.getHistoryManager().entryCount() == 1u,
+              doc.getHistoryManager().canUndo(),
           "Enter commits Action ID in 1 undo step");
 
   // External undo/redo synchronizes edit buffers
-  require(!doc.undo().empty() && tile_a->getItem(0)->getActionId() == 0u,
+  require(!doc.undo().empty() && !doc.getHistoryManager().canUndo() &&
+              tile_a->getItem(0)->getActionId() == 0u,
           "undo reverts Action ID");
   renderBt();
   require(bt.getItemEdit().action_id == 0, "edit buffer refreshed after undo");

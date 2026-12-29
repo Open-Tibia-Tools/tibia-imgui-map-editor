@@ -111,13 +111,6 @@ uint32_t ChunkedMap::getNextTownId() const {
          1;
 }
 
-bool ChunkedMap::hasTownWithHouses(uint32_t town_id) const {
-  return std::ranges::any_of(houses_ | std::views::values,
-                             [town_id](const auto &house) {
-                               return house && house->town_id == town_id;
-                             });
-}
-
 // ========== Waypoints ==========
 
 void ChunkedMap::rebuildWaypointLookup() {

@@ -278,7 +278,6 @@ void ItemXmlOverrideApplier::apply(Domain::ItemType &item,
   if (marksLockedDoor(item)) {
     item.locked_door = true;
   }
-  item.xml_loaded = true;
 }
 
 } // namespace MapEditor::Services

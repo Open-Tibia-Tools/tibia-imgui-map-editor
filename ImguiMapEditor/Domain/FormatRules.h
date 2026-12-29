@@ -212,13 +212,6 @@ resolveDefaultProfileForFamily(ServerFamily family) noexcept;
     const MapFormatProfile &profile,
     const MapSummaryOptions &options = {});
 
-[[nodiscard]] std::string formatMapSummaryLine(
-    const MapFormatProfile &profile,
-    uint32_t client_version_number,
-    uint32_t items_major,
-    uint32_t items_minor,
-    std::string_view zone_display_name = {});
-
 [[nodiscard]] std::string formatMapConciseSummary(
     const MapFormatProfile &profile,
     bool is_sec = false,

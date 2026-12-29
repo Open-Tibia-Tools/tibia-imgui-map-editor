@@ -75,7 +75,7 @@ void testContainerSessionStackAndAtomicCommit(
             "working copy edit");
     cancelled.close();
     require(live_root->getContainerItems().size() == 2u &&
-                doc.getHistoryManager().entryCount() == 0u &&
+                !doc.getHistoryManager().canUndo() &&
                 doc.notifyCalls() == 0u,
             "rollback must not touch map or history");
   }
@@ -126,7 +126,7 @@ void testContainerSessionStackAndAtomicCommit(
 
   // Atomic commit: 1 undo entry, surviving original_instance_ids preserved, pasted stamped fresh
   require(PropertyApplier::applyContainerSessionCommit(doc, doc, s).applied &&
-              doc.getHistoryManager().entryCount() == 1u &&
+              doc.getHistoryManager().canUndo() &&
               doc.notifyCalls() == 1u,
           "atomic commit pushes 1 undo entry");
   const Item *c_root = tile->getItem(0);
@@ -150,7 +150,7 @@ void testContainerSessionStackAndAtomicCommit(
           "pasted items receive fresh unique ABA tokens");
 
   // Single undo restores pre-session tree; recursive direct item edit + dockable immediate ops
-  require(!doc.undo().empty() &&
+  require(!doc.undo().empty() && !doc.getHistoryManager().canUndo() &&
               tile->getItem(0)->getContainerItems().size() == 2u &&
               tile->getItem(0)->getContainerItems()[0]->getContainerItems()[0]
                       ->getActionId() == 0u,
@@ -256,13 +256,12 @@ void testPickupableEnforcementAndLegacyPreservation(
   const uint64_t p_bp_id = ptile->getItem(0)->getInstanceId();
 
   // Direct PropertyApplier::addContainerItem rejects non-pickupable items cleanly
-  const size_t h_before = doc.getHistoryManager().entryCount();
   const size_t n_before = doc.notifyCalls();
   const auto bad_direct =
       PropertyApplier::addContainerItem(doc, doc, ppos, p_bp_id, 102u);
   require(!bad_direct.applied && bad_direct.rejected_not_pickupable &&
               !bad_direct.target_missing &&
-              doc.getHistoryManager().entryCount() == h_before &&
+              !doc.getHistoryManager().canUndo() &&
               doc.notifyCalls() == n_before &&
               ptile->getItem(0)->getContainerItems().size() == 2u,
           "PropertyApplier::addContainerItem must reject non-pickupable item");

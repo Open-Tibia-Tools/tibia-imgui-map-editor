@@ -322,8 +322,7 @@ void testSingleAndNestedItemPropertyClear() {
 
   const auto r1 = clearSingleItemProperties(map, &history, p1, rich_id);
   require(r1.items_cleared == 1 && r1.mutated_positions.size() == 1 &&
-              r1.mutated_positions[0] == p1 && history.canUndo() &&
-              history.entryCount() == 1,
+              r1.mutated_positions[0] == p1 && history.canUndo(),
           "single clear must clear 1 item and push 1 history entry");
 
   const auto verifyClearedRich = [](const Item *item) {
@@ -342,7 +341,8 @@ void testSingleAndNestedItemPropertyClear() {
   require(rich->getInstanceId() == rich_id, "instance_id must be preserved");
   verifyClearedRich(rich);
 
-  require(!history.undo(&map, &data.getItemDefinitionStore()).empty(),
+  require(!history.undo(&map, &data.getItemDefinitionStore()).empty() &&
+              !history.canUndo(),
           "undo single clear must succeed");
   {
     const Item *restored = map.getTile(p1)->getItem(0);
@@ -452,7 +452,7 @@ void testBatchAndNoOpItemPropertyClear() {
   };
   const auto r3 = clearBatchItemProperties(map, &history, batch_targets);
   require(r3.items_cleared == 3 && r3.mutated_positions.size() == 2 &&
-              history.entryCount() == 1,
+              history.canUndo(),
           "batch clear must clear parent+sibling+p4 in 1 atomic history op");
   require(map.getTile(p3)->getItem(0)->getActionId() == 0 &&
               map.getTile(p3)->getItem(0)->getContainerItems().empty() &&
@@ -461,7 +461,8 @@ void testBatchAndNoOpItemPropertyClear() {
               map.getTile(p4)->getItem(0)->getDescription().empty(),
           "batch clear must clear all targeted tiles");
 
-  require(!history.undo(&map, &data.getItemDefinitionStore()).empty(),
+  require(!history.undo(&map, &data.getItemDefinitionStore()).empty() &&
+              !history.canUndo(),
           "single undo must revert entire batch clear");
   {
     const Item *bp3 = map.getTile(p3)->getItem(0);
@@ -488,7 +489,7 @@ void testBatchAndNoOpItemPropertyClear() {
   Item *clean = addTileItem(map, data, p5, kPlainItemId, 3);
   clean->setCharges(2);
   const uint64_t clean_id = clean->getInstanceId();
-  const size_t entries_before = history.entryCount();
+  history.clear();
 
   const auto n1 = clearSingleItemProperties(map, &history, p5, clean_id);
   const auto n2 = clearSingleItemProperties(map, &history, p5, 0);
@@ -502,8 +503,8 @@ void testBatchAndNoOpItemPropertyClear() {
               n2.items_cleared == 0 && n3.items_cleared == 0 &&
               n4.items_cleared == 0 && n5.items_cleared == 0 &&
               n5.mutated_positions.empty() &&
-              history.entryCount() == entries_before &&
-              !history.isOperationActive(),
+              !history.canUndo() &&
+              !history.findPendingBeforeBytes(p5).has_value(),
           "clean and stale/missing clears must create zero bogus undo entries");
 }
 

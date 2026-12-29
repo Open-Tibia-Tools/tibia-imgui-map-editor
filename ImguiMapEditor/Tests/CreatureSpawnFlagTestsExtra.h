@@ -103,29 +103,27 @@ void testSpawnTintNpcRadiusAndAllFlags(
       Brushes::DrawContext ctx;
       ctx.ownerBrushId = registry.getBrushId(brush);
       auto *tile = map.getTile(gndPos);
-      map.clearChanges();
+      const uint32_t revBeforeDraw = map.getRevision();
       brush->draw(map, tile, ctx);
-      require(tile->hasFlag(fc.flag) && map.hasChanges(),
+      require(tile->hasFlag(fc.flag) && map.getRevision() != revBeforeDraw,
               "FlagBrush::draw failed to set flag or mark map changed");
 
       // F2: no-op draw with same flag & ownerBrushId must NOT bump modified state
-      map.clearChanges();
       const uint32_t revAfterDraw = map.getRevision();
       brush->draw(map, tile, ctx);
-      require(!map.hasChanges() && map.getRevision() == revAfterDraw,
+      require(map.getRevision() == revAfterDraw,
               "F2: FlagBrush::draw no-op mutated map modified state");
 
       // Undraw removes flag and marks changed
-      map.clearChanges();
+      const uint32_t revBeforeUndraw = map.getRevision();
       brush->undraw(map, tile);
-      require(!tile->hasFlag(fc.flag) && map.hasChanges(),
+      require(!tile->hasFlag(fc.flag) && map.getRevision() != revBeforeUndraw,
               "FlagBrush::undraw failed to remove flag or mark changed");
 
       // F2: no-op undraw on unflagged tile must NOT bump modified state
-      map.clearChanges();
       const uint32_t revAfterUndraw = map.getRevision();
       brush->undraw(map, tile);
-      require(!map.hasChanges() && map.getRevision() == revAfterUndraw,
+      require(map.getRevision() == revAfterUndraw,
               "F2: FlagBrush::undraw no-op mutated map modified state");
     }
   }

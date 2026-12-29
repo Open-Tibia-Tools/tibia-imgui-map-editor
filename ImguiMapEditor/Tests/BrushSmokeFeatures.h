@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Rendering/Tile/TileHookUtils.h"
+
 namespace {
 void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &registry) {
   MapEditor::Services::BrushSettingsService brushSettings;
@@ -78,7 +80,12 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
 
   // Test 4: Hook South/East item placement registers hooks on tile
   ::TestHarness::setTestBrush(controller, hookRaw);
-  require(controller.applyBrush(pos) && tile->hasHookSouth() && tile->hasHookEast(),
+  require(controller.applyBrush(pos), "hook raw apply failed");
+  MapEditor::Rendering::ResolvedTileHooks tileHooks;
+  for (const auto &it : tile->getItems()) {
+    tileHooks.accumulate(it->getType());
+  }
+  require(tileHooks.hook_south && tileHooks.hook_east,
           "hook raw apply failed");
 
   // Test 5: SimOne Replace vs Alt Stacking (top_order == 2)

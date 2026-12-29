@@ -248,7 +248,7 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
               map.getTile(p1)->getSpawn()->radius == 2 &&
               map.getTile(p1)->getSpawn()->npc_radius == 0 &&
               map.getTile(p3)->getSpawn()->radius == 8 &&
-              history.entryCount() == 1u,
+              history.canUndo(),
           "unified shrink must update p1 only and clear stale npc_radius=0");
 
   // Verify SpawnXmlWriter emits radius="2" (proves std::max(radius, npc_radius) == 2).
@@ -273,7 +273,8 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
       map, sel, &history, 2, kDefaultMaxSpawnSize, BulkSpawnSizeTarget::Both,
       &sel);
   require(noop.updated_count == 0u && noop.mutated_positions.empty() &&
-              history.entryCount() == 1u,
+              !history.undo(&map, nullptr, &sel).empty() && !history.canUndo() &&
+              !history.redo(&map, nullptr, &sel).empty(),
           "no-op bulk spawn size must not push history");
 
   // Clamping: 0 -> 1, 999 with max_radius=10 -> 10.
@@ -410,7 +411,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
     require(applySize(5, BulkSpawnSizeTarget::NpcOnly).updated_count == 0u &&
                 applySize(5, BulkSpawnSizeTarget::MonsterOnly).updated_count == 0u &&
                 applySize(5, BulkSpawnSizeTarget::Both).updated_count == 0u &&
-                mixed_hist.entryCount() == 0u,
+                !mixed_hist.canUndo(),
             "mixed npc_radius==0 spawn at existing effective radius must be no-op");
 
     const auto shrink_mon = applySize(2, BulkSpawnSizeTarget::MonsterOnly);
@@ -513,14 +514,20 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
 
   // No-op repeat pushes zero history entries.
   const auto noop = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 180, false, &sel);
-  require(noop.updated_count == 0u && history.entryCount() == 1u,
+  require(noop.updated_count == 0u &&
+              !history.undo(&map, nullptr, &sel).empty() && !history.canUndo() &&
+              !history.redo(&map, nullptr, &sel).empty(),
           "no-op bulk timer must not push history");
 
   // include_alternatives=true updates alternative even when primary matches.
   const auto r_alt = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 180, true, &sel);
   require(r_alt.updated_count == 1u &&
               map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 180 &&
-              history.entryCount() == 2u,
+              !history.undo(&map, nullptr, &sel).empty() &&
+              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 90 &&
+              history.canUndo() &&
+              !history.redo(&map, nullptr, &sel).empty() &&
+              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 180,
           "include_alternatives=true must update differing alternative timers");
 
   // Clamping: 0 -> 10 (P1-10 global MIN_SPAWN_TIME), 999999 -> 86400.

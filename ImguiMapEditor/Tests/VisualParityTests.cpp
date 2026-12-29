@@ -370,7 +370,7 @@ void testVisualElevationAndVisualHooks() {
             "P1-11: collectPreviewTileStack must yield 0 elevation when elevationPixels()==0");
   }
 
-  // P2-02: Tile::hasHookSouth/East & PreviewMultiCellLayout use visualHookSouth/East (DAT)
+  // P2-02: ResolvedTileHooks & PreviewMultiCellLayout use visualHookSouth/East (DAT)
   // even when gameplay HookSouth/HookEast flags are absent (TFS OTB+DAT).
   Domain::ItemType datHookWall{};
   datHookWall.server_id = 710;
@@ -383,8 +383,12 @@ void testVisualElevationAndVisualHooks() {
   auto wallItem = std::make_unique<Domain::Item>(710);
   wallItem->setType(&datHookWall);
   hookTile.addItemDirect(std::move(wallItem));
-  require(hookTile.hasHookSouth() && hookTile.hasHookEast(),
-          "P2-02: Tile::hasHookSouth/East must respect DAT visualHookSouth/East");
+  Rendering::ResolvedTileHooks resolvedHooks;
+  for (const auto &it : hookTile.getItems()) {
+    resolvedHooks.accumulate(it->getType());
+  }
+  require(resolvedHooks.hook_south && resolvedHooks.hook_east,
+          "P2-02: ResolvedTileHooks must respect DAT visualHookSouth/East");
 
   Domain::ItemType hangable{};
   hangable.server_id = 711;

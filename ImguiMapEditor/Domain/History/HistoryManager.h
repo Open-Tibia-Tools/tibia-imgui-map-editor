@@ -41,7 +41,6 @@ public:
   void reserveTiles(size_t count);
 
   void recordTileBefore(const Position &pos, const Tile *tile);
-  void recordTilesBefore(const ChunkedMap &map, const ChunkTileMask &mask);
   void recordTileAndNeighborsBefore(ChunkedMap *map, const Position &pos);
 
   void recordWaypointBefore(ChunkedMap *map, const std::string &name);
@@ -67,10 +66,6 @@ public:
   void rollbackOperation(ChunkedMap *map,
                          const ItemDefinitionStore *itemStore = nullptr,
                          std::vector<Position> *restoredPositions = nullptr);
-
-  [[nodiscard]] bool isOperationActive() const noexcept {
-    return operation_active_;
-  }
 
   /**
    * Read-only lookup of the serialized pre-operation BEFORE bytes for `pos` in
@@ -108,8 +103,6 @@ public:
   }
   std::string getRedoDescription() const { return buffer_.getRedoDescription(); }
 
-  size_t memoryUsage() const { return buffer_.totalMemory(); }
-  size_t entryCount() const { return buffer_.size(); }
   void clear() { buffer_.clear(); }
 
 private:

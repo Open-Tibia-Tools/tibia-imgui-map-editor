@@ -235,7 +235,7 @@
     require(controller.applyBrush(erasePos), "eraser test house paint failed");
     auto *eraseTile = map.getTile(erasePos);
     require(eraseTile != nullptr, "eraser test tile missing");
-    eraseTile->setHouseExitHouseId(99);
+    eraseTile->addHouseExitId(99);
     eraseTile->setCreature(std::make_unique<MapEditor::Domain::Creature>("Rat"));
 
     map.setZoneStore(std::make_unique<MapEditor::Domain::CanaryZoneStore>());
@@ -390,9 +390,10 @@
               "occupied outer tile was not erased when center was empty");
 
       // No-op undraw does not mark map changed
-      rawMap.clearChanges();
+      const uint32_t rawRevBefore = rawMap.getRevision();
       rawPlain->undraw(rawMap, rawMap.getTile(rPos));
-      require(!rawMap.hasChanges(), "RawBrush::undraw no-op must not mark map changed");
+      require(rawMap.getRevision() == rawRevBefore,
+              "RawBrush::undraw no-op must not mark map changed");
 
       // TilesetXmlReader swaps inverted fromid > toid (Redux parity), deduplicates,
       // and rejects id > 65535

@@ -108,16 +108,6 @@ public:
     dirty_ = true;
   }
 
-  void insertSeparatorAt(size_t index, const std::string &name) {
-    if (index >= entries_.size()) {
-      entries_.emplace_back(TilesetSeparator(name));
-    } else {
-      entries_.insert(entries_.begin() + static_cast<ptrdiff_t>(index),
-                      TilesetSeparator(name));
-    }
-    dirty_ = true;
-  }
-
   /**
    * Move an entry from one index to another.
    */
@@ -136,49 +126,6 @@ public:
 
     entries_.insert(entries_.begin() + static_cast<ptrdiff_t>(toIndex),
                     std::move(entry));
-    dirty_ = true;
-  }
-
-  /**
-   * Swap two entries.
-   */
-  void swapEntries(size_t indexA, size_t indexB) {
-    if (indexA >= entries_.size() || indexB >= entries_.size() ||
-        indexA == indexB) {
-      return;
-    }
-    std::swap(entries_[indexA], entries_[indexB]);
-    dirty_ = true;
-  }
-
-  /**
-   * Remove an entry at the given index.
-   */
-  void removeEntry(size_t index) {
-    if (index < entries_.size()) {
-      entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(index));
-      dirty_ = true;
-    }
-  }
-
-  /**
-   * Update the name of a separator at the given index.
-   */
-  void setSeparatorName(size_t index, const std::string &name) {
-    if (index < entries_.size() && isSeparator(entries_[index])) {
-      std::get<TilesetSeparator>(entries_[index]).name = name;
-      dirty_ = true;
-    }
-  }
-
-  /**
-   * Insert an entry at a specific index.
-   */
-  void insertEntryAt(size_t index, const TilesetEntry &entry) {
-    if (index > entries_.size()) {
-      index = entries_.size();
-    }
-    entries_.insert(entries_.begin() + static_cast<ptrdiff_t>(index), entry);
     dirty_ = true;
   }
 

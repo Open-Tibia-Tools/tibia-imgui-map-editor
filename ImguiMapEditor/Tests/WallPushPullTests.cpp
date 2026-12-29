@@ -233,12 +233,12 @@ void testFullSpanStretchTJunctionAndCancel() {
   ctrl.setBrushRegistry(&fx.reg);
   ctrl.setBrushSettingsService(&settings);
   ::TestHarness::setTestBrush(ctrl, fx.wb);
-  map.clearChanges();
+  const uint32_t revBefore = map.getRevision();
   ctrl.beginStroke(Modifiers::Alt, false);
   ctrl.continueStroke({12, 10, 7});
   ctrl.continueStroke({12, 8, 7});
   ctrl.cancelStroke();
-  require(!map.hasChanges(), "Esc cancel must leave map clean");
+  require(map.getRevision() == revBefore, "Esc cancel must leave map clean");
 
   ctrl.beginStroke(Modifiers::Alt, false);
   ctrl.continueStroke({12, 10, 7});
@@ -248,7 +248,7 @@ void testFullSpanStretchTJunctionAndCancel() {
   require(backBadge.has_value() &&
               backBadge->text == "Wall Stretch: 0 (no change)",
           "Drag back badge must show 'Wall Stretch: 0 (no change)'");
-  require(!ctrl.endStroke(false) && !map.hasChanges(),
+  require(!ctrl.endStroke(false) && map.getRevision() == revBefore,
           "Drag back to origin must not mutate map");
 
   ChunkedMap blkMap;
@@ -261,7 +261,7 @@ void testFullSpanStretchTJunctionAndCancel() {
   }
   ctrl.initialize(&blkMap, &hist, nullptr);
   ::TestHarness::setTestBrush(ctrl, fx.wb);
-  blkMap.clearChanges();
+  const uint32_t blkRevBefore = blkMap.getRevision();
   ctrl.beginStroke(Modifiers::Alt, false);
   ctrl.continueStroke({12, 10, 7});
   ctrl.continueStroke({12, 13, 7});
@@ -269,7 +269,7 @@ void testFullSpanStretchTJunctionAndCancel() {
   require(zeroBadge.has_value() &&
               zeroBadge->text == "Wall Stretch: 0 (no change)",
           "Clamped-to-0 collision badge must read 'Wall Stretch: 0 (no change)'");
-  require(!ctrl.endStroke(false) && !blkMap.hasChanges(),
+  require(!ctrl.endStroke(false) && blkMap.getRevision() == blkRevBefore,
           "Clamped-to-0 stretch must not mutate map");
 }
 

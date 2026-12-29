@@ -217,7 +217,6 @@ inline void testAllItemsHardFilterAndPlaceholderClassification() {
                "Auto-synthesized 'Item <id>' name must not prevent placeholder classification");
 
   auto blank1310 = makeBareItem(15657u, 14264u, {20u});
-  blank1310.xml_loaded = true;
   blank1310.name.clear();
   blank1310.editor_suffix = " (Blank)";
   requireCheck(isResolvedEmptyPlaceholder(blank1310, &otbClient, &techReg,

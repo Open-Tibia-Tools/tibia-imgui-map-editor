@@ -37,20 +37,12 @@ struct InvalidOtbmItemData {
 
     bool operator==(const InvalidOtbmItemData&) const = default;
 
-    [[nodiscard]] bool isGroundLike() const noexcept {
-        return kind == InvalidOtbmItemKind::MissingGround;
-    }
-
     [[nodiscard]] bool hasRawInlineBytes() const noexcept {
         return !rawInlineBytes.empty();
     }
 
     [[nodiscard]] bool hasRawNode() const noexcept {
         return rawNode.has_value();
-    }
-
-    [[nodiscard]] bool hasPreservedContent() const noexcept {
-        return hasRawInlineBytes() || hasRawNode();
     }
 };
 

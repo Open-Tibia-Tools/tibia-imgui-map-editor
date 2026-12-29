@@ -135,17 +135,19 @@ inline void requireWallBrushCoreCases() {
     tile->addItemDirect(makeOwnedItem(reg, *deco, 400));
 
     // WallDecorationBrush::rebuildTile/rebuildAround are no-ops
-    map.clearChanges();
+    const uint32_t revBeforeRebuild = map.getRevision();
     deco->rebuildTile(map, pos);
     deco->rebuildAround(map, pos);
-    require(!map.hasChanges(), "WallDecorationBrush rebuildTile/rebuildAround must be no-ops");
+    require(map.getRevision() == revBeforeRebuild,
+            "WallDecorationBrush rebuildTile/rebuildAround must be no-ops");
 
     // No-op undraw on tile without deco does not dirty map
     const Position emptyPos{9, 9, 7};
     map.getOrCreateTile(emptyPos);
-    map.clearChanges();
+    const uint32_t revBeforeUndraw = map.getRevision();
     deco->undraw(map, map.getTile(emptyPos));
-    require(!map.hasChanges(), "WallDecorationBrush::undraw no-op must not mark map changed");
+    require(map.getRevision() == revBeforeUndraw,
+            "WallDecorationBrush::undraw no-op must not mark map changed");
 
     // Unmatched decoration is preserved when applying/switching/removing door
     require(base->applyDoor(map, *tile, DoorType::Normal, false, false, InvalidBrushId, false),

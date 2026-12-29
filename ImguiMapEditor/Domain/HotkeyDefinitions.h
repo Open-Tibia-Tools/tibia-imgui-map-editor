@@ -23,11 +23,6 @@ struct HotkeyBinding {
     [[nodiscard]] bool matches(Core::KeyCode k, Core::KeyMod m) const noexcept {
         return !is_mouse && key == k && (m & mods) == mods;
     }
-
-    [[nodiscard]] bool matchesMouse(Core::MouseButton btn,
-                                    Core::KeyMod m) const noexcept {
-        return is_mouse && mouse_button == btn && (m & mods) == mods;
-    }
 };
 
 using HotkeyBindingMap = std::unordered_map<std::string, HotkeyBinding>;

@@ -628,7 +628,7 @@ void testP10PostBorderizeSingleUndoRedo() {
   require(applied.status == ReplaceApplyStatus::Ok && applied.post_borderize_applied &&
               !applied.post_borderize_skipped_limit &&
               map.getTile(center)->getGround()->getServerId() == 101u &&
-              history.entryCount() == 1u,
+              history.canUndo(),
           "P10 post_borderize must apply in 1 history entry");
 
   auto countNeighborBorders = [&map]() {
@@ -645,7 +645,8 @@ void testP10PostBorderizeSingleUndoRedo() {
   require(borders_after >= 4u && applied.mutated_positions.size() >= 5u,
           "post_borderize must place dirt borders onto surrounding grass tiles");
 
-  require(!history.undo(&map, &store).empty(), "single undo failed");
+  require(!history.undo(&map, &store).empty() && !history.canUndo(),
+          "single undo failed");
   require(map.getTile(center)->getGround()->getServerId() == 100u &&
               countNeighborBorders() == 0u,
           "single undo must restore grass and remove all generated borders");

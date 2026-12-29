@@ -60,21 +60,6 @@ struct MapFormatProfile {
   [[nodiscard]] bool usesSplitSpawns() const noexcept {
     return spawn_mode == SpawnStorageMode::SplitMonsterNpc;
   }
-  [[nodiscard]] bool supportsCreatureWeights() const noexcept {
-    return usesSplitSpawns();
-  }
-  [[nodiscard]] bool supportsCreatureAlternatives() const noexcept {
-    return usesSplitSpawns();
-  }
-  [[nodiscard]] bool supportsSeparateNpcRadius() const noexcept {
-    return usesSplitSpawns();
-  }
-
-  [[nodiscard]] bool
-  isIntentCompatibleWith(const MapFormatProfile &other) const noexcept {
-    return spawn_mode == other.spawn_mode &&
-           zone_system_id == other.zone_system_id;
-  }
 
   // When opening a second map inside a locked workspace:
   // - Locks only spawn_mode and zone_system_id (never compress_gzip).

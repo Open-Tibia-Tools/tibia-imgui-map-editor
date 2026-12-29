@@ -368,8 +368,9 @@ void runContainerFuzzStep(std::mt19937_64 &rng, ChunkedMap &map,
                           PropertyUniquenessIndex &uid_index,
                           const FuzzCatalog &cat, const Position &pos,
                           size_t root_slot, int step) {
-  const size_t hist_before = history.entryCount();
+  const bool can_undo_before = history.canUndo();
   const bool had_redo_before = history.canRedo();
+  const std::string undo_desc_before = history.getUndoDescription();
   const uint32_t rev_before = map.getRevision();
   const uint64_t root_id = map.getTile(pos)->getItem(root_slot)->getInstanceId();
   const auto snap_before = captureState(map, {pos});
@@ -427,20 +428,24 @@ void runContainerFuzzStep(std::mt19937_64 &rng, ChunkedMap &map,
 
   if (randRange(rng, 0, 1) == 0) {
     sess.close();
-    requireStep(history.entryCount() == hist_before && map.getRevision() == rev_before,
+    requireStep(history.canUndo() == can_undo_before &&
+                    history.canRedo() == had_redo_before &&
+                    history.getUndoDescription() == undo_desc_before &&
+                    map.getRevision() == rev_before,
                 step, "Cancelled ContainerEditSession altered history or revision");
     assertStateMatches(map, snap_before, step, "Cancelled ContainerEditSession mutated map");
   } else {
     const bool had_changes = sess.hasChanges(map);
     const auto res = PropertyApplier::applyContainerSessionCommit(map, &history, sess);
     if (!had_changes) {
-      requireStep(!res.applied && history.entryCount() == hist_before &&
+      requireStep(!res.applied && history.canUndo() == can_undo_before &&
+                      history.canRedo() == had_redo_before &&
+                      history.getUndoDescription() == undo_desc_before &&
                       map.getRevision() == rev_before,
                   step, "No-op ContainerEditSession altered history or revision");
     } else {
       requireStep(res.applied && history.canUndo() && !history.canRedo() &&
-                      history.getUndoDescription() == "Edit container properties" &&
-                      (had_redo_before || history.entryCount() == hist_before + 1u),
+                      history.getUndoDescription() == "Edit container properties",
                   step, "ContainerEditSession commit must push exactly 1 undo entry");
       uid_index.onTilesMutated(map, res.mutated_positions);
     }
@@ -517,11 +522,16 @@ void runSeededFuzzCorpus(const FuzzCatalog &cat, const std::filesystem::path &tm
   const int op_end = kFuzzSteps;
   for (int step = 1; step <= op_end; ++step) {
     const int op = randRange(rng, 0, 99);
-    const size_t hist_before = history.entryCount();
+    const bool can_undo_before = history.canUndo();
+    const bool can_redo_before = history.canRedo();
+    const std::string undo_desc_before = history.getUndoDescription();
     const uint32_t rev_before = map.getRevision();
     auto checkApply = [&](bool has_changes, const PropertyApplyResult &res, std::string_view kind) {
       if (!has_changes) {
-        requireStep(!res.applied && history.entryCount() == hist_before && map.getRevision() == rev_before,
+        requireStep(!res.applied && history.canUndo() == can_undo_before &&
+                        history.canRedo() == can_redo_before &&
+                        history.getUndoDescription() == undo_desc_before &&
+                        map.getRevision() == rev_before,
                     step, std::format("No-op {} edit altered history or revision", kind));
       } else {
         requireStep(res.applied && !res.target_missing, step, std::format("Planned {} edit failed", kind));

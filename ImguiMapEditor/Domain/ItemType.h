@@ -300,8 +300,6 @@ public:
   // intentionally carry topOrder 0 or 2 that rendering/floor-visibility rely on.
   bool is_registered_border = false;
 
-  // Track if XML was merged
-  bool xml_loaded = false;
   bool locked_door = false;
 
   // Helper methods over the final resolved item definition.
@@ -319,7 +317,6 @@ public:
     return group == ItemGroup::Container || item_type == ItemTypeEnum::Container;
   }
   bool isSplash() const { return group == ItemGroup::Splash; }
-  bool isFluid() const { return group == ItemGroup::Fluid; }
   bool isFluidContainer() const { return group == ItemGroup::Fluid; }
   bool isDoor() const {
     return item_type == ItemTypeEnum::Door;

@@ -253,13 +253,10 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   require(provider != nullptr && provider->isActive(),
           "door preview provider was not created");
 
-  map.clearChanges();
   const uint32_t revEmptyBefore = map.getRevision();
   const MapEditor::Domain::Position emptyPos{5, 5, 7};
   provider->updateCursorPosition(emptyPos);
   const auto &emptyTiles = provider->getTiles();
-  require(!map.hasChanges(),
-          "door preview on empty tile marked map as changed");
   require(map.getRevision() == revEmptyBefore,
           "door preview on empty tile incremented map revision");
   require(emptyTiles.size() == 1 && emptyTiles.front().is_invalid,
@@ -276,12 +273,9 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   }
   ::TestHarness::setTestBrush(controller, controller.getNormalDoorBrush());
 
-  map.clearChanges();
   const uint32_t revValidBefore = map.getRevision();
   provider->updateCursorPosition(wallPos);
   const auto &validTiles = provider->getTiles();
-  require(!map.hasChanges(),
-          "door preview on wall tile marked map as changed");
   require(map.getRevision() == revValidBefore,
           "door preview on wall tile incremented map revision");
   require(validTiles.size() == 1 && !validTiles.front().is_invalid &&

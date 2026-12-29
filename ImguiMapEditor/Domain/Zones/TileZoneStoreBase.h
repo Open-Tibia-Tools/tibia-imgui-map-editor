@@ -29,11 +29,6 @@ struct TileZoneChange {
   }
 };
 
-struct ZoneCluster {
-  std::vector<Position> positions;
-  Position anchor;
-};
-
 struct CachedZoneCluster {
   Position anchor;
   Position min_pos;
@@ -83,8 +78,6 @@ public:
 
   // Redux-parity Golden-Ratio HSV 1024-entry LUT (zone_id 0 -> neutral gray).
   [[nodiscard]] static ZoneColor colorForId(uint16_t zone_id) noexcept;
-  [[nodiscard]] static std::vector<ZoneCluster>
-  findConnectedClusters(std::span<const Position> positions);
 
 private:
   struct ZoneClusterCacheEntry {

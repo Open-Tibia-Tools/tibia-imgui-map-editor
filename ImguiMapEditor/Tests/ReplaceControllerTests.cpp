@@ -530,7 +530,7 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
   const auto res = ctrl.confirmPendingExecute();
   const auto res_notice = ReplacePlanCoordinator::formatApplyNotice(res);
   require(res.status == ReplaceApplyStatus::Ok && res.post_borderize_applied &&
-              s1.history.entryCount() == 1u && s1.last_notified_positions.size() >= 5u &&
+              s1.history.canUndo() && s1.last_notified_positions.size() >= 5u &&
               res_notice.level == ApplyNoticeLevel::Success &&
               res_notice.message.find("borders re-aligned") != std::string::npos,
           "P10 post_borderize single-undo apply failed");
@@ -544,6 +544,7 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
     return n;
   };
   require(countBorders() >= 4u && !s1.history.undo(&s1.map, &store).empty() &&
+              !s1.history.canUndo() &&
               s1.map.getTile(Position{10, 10, 7})->getGround()->getServerId() == 100u &&
               countBorders() == 0u,
           "P10 single Undo must revert ground and all neighbor borders");

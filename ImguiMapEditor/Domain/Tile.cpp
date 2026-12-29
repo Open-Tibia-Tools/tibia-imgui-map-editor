@@ -199,20 +199,6 @@ uint32_t Tile::getHouseExitHouseId() const noexcept {
              : 0u;
 }
 
-void Tile::setHouseExitHouseId(uint32_t houseId) {
-  if (houseId == 0) {
-    clearHouseExitIds();
-    return;
-  }
-  auto &ids = ensureExtra().house_exit_ids;
-  if (ids.size() == 1 && ids.front() == houseId) {
-    return;
-  }
-  ids.clear();
-  ids.push_back(houseId);
-  markDirty();
-}
-
 void Tile::setWaypointBrushId(Core::BrushId brushId) {
   if (brushId != Core::InvalidBrushId) ensureExtra().waypoint_brush_id = brushId;
   else if (extra_) extra_->waypoint_brush_id = Core::InvalidBrushId;
@@ -489,13 +475,6 @@ std::unique_ptr<Item> Tile::removeItem(size_t index) {
 void Tile::clearItems() {
   items_.clear();
   markDirty();
-}
-
-void Tile::swapItems(size_t index1, size_t index2) {
-  if (index1 < items_.size() && index2 < items_.size() && index1 != index2) {
-    std::swap(items_[index1], items_[index2]);
-    markDirty();
-  }
 }
 
 void Tile::addItemDirect(std::unique_ptr<Item> item) {

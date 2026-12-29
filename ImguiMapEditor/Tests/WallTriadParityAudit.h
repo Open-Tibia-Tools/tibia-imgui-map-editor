@@ -91,7 +91,6 @@ inline void testAuditGapRegressions() {
 
     ChunkedMap map;
     map.createNew(32, 32, 1098);
-    map.clearChanges();
     const uint32_t revBefore = map.getRevision();
     HistoryManager hist;
     Services::BrushSettingsService settings;
@@ -111,7 +110,7 @@ inline void testAuditGapRegressions() {
 
     require(!committed,
             "Gap #3: empty WallBrush hollow union drag must return false");
-    require(!map.hasChanges() && map.getRevision() == revBefore,
+    require(map.getRevision() == revBefore,
             "Gap #3: empty WallBrush hollow union drag must not dirty map");
     require(!hist.canUndo(),
             "Gap #3: empty WallBrush hollow union drag must not push undo");

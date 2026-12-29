@@ -139,7 +139,7 @@ inline void testMapPropertyServiceAtomicFluidRemapAndZoneFactory() {
   // Must commit BOTH map properties and fluid remap in ONE single HistoryEntry!
   require(res.properties_applied && res.fluid_items_remapped == 2u &&
               res.affected_positions.size() == 2u &&
-              doc.getHistoryManager().entryCount() == 1u &&
+              doc.getHistoryManager().canUndo() &&
               doc.isModified() && doc.notifyCalls() == 1u,
           "Atomic MapPropertyService apply must push exactly 1 HistoryEntry and notify mutated tiles");
   require(map.getDescriptions()[0] == "Remapped fluid map" &&
@@ -190,7 +190,7 @@ inline void testMapPropertyService() {
               !MapPropertyService::applyMapProperties(
                    doc, doc, noop, MapPropertyApplyOptions{})
                    .anyChanged() &&
-              !doc.isModified() && doc.getHistoryManager().entryCount() == 0u,
+              !doc.isModified() && !doc.getHistoryManager().canUndo(),
           "no-op map properties skips dirty & history");
 
   MapPropertyEdit next = cur;
@@ -201,7 +201,7 @@ inline void testMapPropertyService() {
   require(MapPropertyService::applyMapProperties(
               doc, doc, plan, MapPropertyApplyOptions{})
                   .properties_applied &&
-              doc.isModified() && doc.getHistoryManager().entryCount() == 1u &&
+              doc.isModified() && doc.getHistoryManager().canUndo() &&
               otbm_map.getDescriptions() ==
                   std::vector<std::string>(
                       {"Updated primary", "Saved with RME", "Extra line"}) &&

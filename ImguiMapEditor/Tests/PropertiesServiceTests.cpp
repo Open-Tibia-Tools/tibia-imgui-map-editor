@@ -418,12 +418,12 @@ void testItemPlannerApplierAndEntityInvariants(
               live_rune->getSubtype() == 15u,
           "charges=15 sync failed");
 
-  const size_t h_before = doc.getHistoryManager().entryCount();
+  doc.getHistoryManager().clear();
   const auto noop = PropertyPlanner::planItemEdit(
       map, rune_tgt, rune_caps, PropertyPlanner::readItemProperties(*live_rune));
   require(!noop.has_changes &&
               !PropertyApplier::applyItemEdit(doc, doc, noop).applied &&
-              doc.getHistoryManager().entryCount() == h_before &&
+              !doc.getHistoryManager().canUndo() &&
               doc.notifyCalls() == 1u,
           "no-op skips history and notifications");
 

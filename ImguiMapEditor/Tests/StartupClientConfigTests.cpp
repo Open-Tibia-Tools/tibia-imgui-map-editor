@@ -393,9 +393,9 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
     {
         auto profile = map.getFormatProfile();
         profile.zone_system_id = std::string(ZoneSystems::kCanary);
+        profile.compress_gzip = true;
         map.setFormatProfile(profile);
     }
-    map.setCompressed(true);
     map.setSpawnFile("synth-monster.xml");
     map.setNpcFile("synth-npc.xml");
     map.setHouseFile("synth-house.xml");

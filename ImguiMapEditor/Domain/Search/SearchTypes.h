@@ -67,10 +67,6 @@ constexpr SearchCategory &operator&=(SearchCategory &a,
   return (static_cast<uint16_t>(mask) & static_cast<uint16_t>(flag)) != 0u;
 }
 
-[[nodiscard]] constexpr bool hasAnyCategory(SearchCategory mask) noexcept {
-  return static_cast<uint16_t>(mask) != 0u;
-}
-
 /**
  * Scope of a map search operation.
  */
@@ -202,14 +198,6 @@ struct SearchQuery {
   std::vector<uint32_t> target_item_ids;
   std::vector<std::string> target_creature_names;
 
-  [[nodiscard]] bool hasItemTargets() const noexcept {
-    return !target_item_ids.empty();
-  }
-
-  [[nodiscard]] bool hasCreatureTargets() const noexcept {
-    return !target_creature_names.empty();
-  }
-
   [[nodiscard]] bool searchesItems() const noexcept {
     constexpr SearchCategory kCategoricalItemMask =
         SearchCategory::UniqueId | SearchCategory::ActionId |
@@ -226,10 +214,6 @@ struct SearchQuery {
 
   [[nodiscard]] bool searchesMissingGround() const noexcept {
     return hasCategory(categories, SearchCategory::MissingGround);
-  }
-
-  [[nodiscard]] bool isCreatureOnly() const noexcept {
-    return searchesCreatures() && !searchesItems() && !searchesMissingGround();
   }
 
   [[nodiscard]] bool isEmpty() const noexcept {

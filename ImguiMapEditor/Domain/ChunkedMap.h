@@ -234,13 +234,6 @@ public:
   }
 
   template <typename Func>
-  void forEachTileOnFloor(int16_t floor, Func &&callback) const {
-    if (floor >= FLOOR_MIN && floor <= FLOOR_MAX) {
-      floors_[floor].forEachTile(callback);
-    }
-  }
-
-  template <typename Func>
   void forEachTileOnFloorMutable(int16_t floor, Func &&callback) {
     if (floor >= FLOOR_MIN && floor <= FLOOR_MAX) {
       floors_[floor].forEachTileMutable(callback);
@@ -271,9 +264,6 @@ public:
   void setHouseFile(const std::string &file) { house_file_ = file; }
   void setZoneFile(const std::string &file) { zone_file_ = file; }
   void setWaypointFile(const std::string &file) { waypoint_file_ = file; }
-  void setCompressed(bool compressed) noexcept {
-    format_profile_.compress_gzip = compressed;
-  }
 
   uint16_t getWidth() const { return width_; }
   uint16_t getHeight() const { return height_; }
@@ -333,7 +323,6 @@ public:
   [[nodiscard]] std::string getZoneName(uint16_t id) const;
   [[nodiscard]] const std::unordered_map<uint16_t, std::string> &
   getZones() const;
-  void clearZones();
 
   // ========== Creation ==========
 
@@ -372,7 +361,6 @@ public:
   Town *getTown(uint32_t id);
   const Town *getTown(uint32_t id) const;
   uint32_t getNextTownId() const;
-  bool hasTownWithHouses(uint32_t town_id) const;
 
   // ========== Houses ==========
   void addHouse(std::unique_ptr<House> house);
@@ -411,7 +399,6 @@ public:
     has_changes_ = true;
     revision_++;
   }
-  void clearChanges() { has_changes_ = false; }
   uint32_t getRevision() const { return revision_; }
 
   const std::vector<Town> &getTowns() const { return towns_; }
@@ -421,12 +408,6 @@ public:
     auto it = std::find_if(waypoints_.begin(), waypoints_.end(),
                            [&pos](const Waypoint &wp) { return wp.position == pos; });
     return (it != waypoints_.end()) ? &(*it) : nullptr;
-  }
-
-  void clearWaypoints() {
-    waypoints_.clear();
-    waypoint_name_lookup_.clear();
-    markChanged();
   }
 
   const Waypoint *getWaypointAt(const Position &pos) const {

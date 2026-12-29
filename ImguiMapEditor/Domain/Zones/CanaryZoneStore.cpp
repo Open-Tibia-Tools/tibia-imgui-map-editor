@@ -153,8 +153,6 @@ void CanaryZoneStore::setDefinitions(
   zones_ = std::move(defs);
 }
 
-void CanaryZoneStore::clearDefinitions() { zones_.clear(); }
-
 bool CanaryZoneStore::addZoneId(const Position &pos, uint16_t zone_id) {
   return index_.addZoneId(pos, zone_id);
 }

@@ -114,8 +114,6 @@ struct ViewportTileBounds {
 constexpr int16_t FLOOR_MIN = 0;
 constexpr int16_t FLOOR_MAX = 15;
 constexpr int16_t FLOOR_GROUND = 7;
-constexpr int16_t FLOOR_SEA = 7;      // Sea level (same as ground)
-constexpr int16_t FLOOR_UNDERGROUND_START = 8;
 
 } // namespace Domain
 } // namespace MapEditor

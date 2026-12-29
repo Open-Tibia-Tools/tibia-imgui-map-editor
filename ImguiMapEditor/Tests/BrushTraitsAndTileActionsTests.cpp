@@ -588,7 +588,7 @@ void testCancelStrokeAbortsWithoutCommit() {
   mutatedCallbackPositions.clear();
   ctrl.cancelStroke();
   require(!ctrl.isInStroke(), "cancelStroke() must end active stroke");
-  require(!history.canUndo() && !history.isOperationActive(),
+  require(!history.canUndo() && !history.findPendingBeforeBytes(p0).has_value(),
           "cancelStroke() must abort without committing a history entry");
   require(map.getTile(p0)->getItemCount() == 0 &&
               map.getTile(p1)->getItemCount() == 0,

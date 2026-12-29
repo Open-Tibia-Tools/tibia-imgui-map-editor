@@ -158,7 +158,6 @@ public:
   Item *addContainerItem(Item &container, std::unique_ptr<Item> child);
   std::unique_ptr<Item> removeItem(size_t index);
   void clearItems();
-  void swapItems(size_t index1, size_t index2);
 
   template <typename Predicate> size_t removeItemsIf(Predicate predicate) {
     size_t removed = 0;
@@ -264,7 +263,6 @@ public:
   void clearHouseExitIds();
 
   uint32_t getHouseExitHouseId() const noexcept;
-  void setHouseExitHouseId(uint32_t houseId);
 
   Core::BrushId getWaypointBrushId() const {
     return extra_ ? extra_->waypoint_brush_id : Core::InvalidBrushId;
@@ -370,10 +368,6 @@ public:
   // Clone & comparison
   std::unique_ptr<Tile> clone() const;
   bool hasSameState(const Tile *other) const;
-
-  // Hangable hook support
-  bool hasHookSouth() const;
-  bool hasHookEast() const;
 
   // Opaque OTBM data preservation
   const InvalidZoneState *getOpaqueData() const {
