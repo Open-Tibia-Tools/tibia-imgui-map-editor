@@ -591,9 +591,10 @@ set(PLATFORM_SOURCES
 set(APPLICATION_SOURCES
     Application/AppStateManager.cpp
     Application/CallbackMediator.cpp
-    Application/CallbackMediatorUi.cpp
     Application/ClientVersionManager.cpp
+    Application/DialogCallbackWiring.cpp
     Application/EditorSession.cpp
+    Application/MapCallbackWiring.cpp
     Application/MapLoadingService.cpp
     Application/MapLoadingNewMap.cpp
     Application/MapLoadingSidecars.cpp
@@ -635,6 +636,7 @@ set(APPLICATION_SOURCES
     Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
+    Application/UiCallbackWiring.cpp
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp

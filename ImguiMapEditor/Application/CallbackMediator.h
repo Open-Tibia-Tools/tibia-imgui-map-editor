@@ -1,10 +1,7 @@
 #pragma once
 
-#include <filesystem>
 #include <functional>
 #include <memory>
-
-#include "Application/MapTabManager.h"
 
 // Forward declarations for pointers and references only
 namespace MapEditor {
@@ -100,8 +97,9 @@ class WorkspaceController;
 namespace MapEditor {
 
 /**
- * Mediator that wires all inter-component callbacks.
- * Extracts the wireCallbacks() logic from Application.
+ * Mediator that orchestrates startup callback wiring across dedicated
+ * collaborator modules (DialogCallbackWiring, MapCallbackWiring,
+ * UiCallbackWiring, PropertiesWiring, and SearchMediator).
  */
 class CallbackMediator {
 public:
@@ -202,31 +200,6 @@ public:
   void wireAll(Context &ctx);
   static void closePropertiesDialogs(const Context &ctx);
   static void requestCloseTabWithUnsavedCheck(const Context &ctx, int index);
-
-private:
-  void wireTabCallbacks(Context &ctx);
-  void wireMapOperationCallbacks(Context &ctx);
-  void wireMenuCallbacks(Context &ctx);
-  void wireSecondaryClientCallbacks(Context &ctx);
-  void wireRibbonCallbacks(Context &ctx);
-  void wireCleanupCallbacks(Context &ctx);
-  void wireInputCallbacks(Context &ctx);
-  void wireMinimapCallbacks(Context &ctx);
-
-  /**
-   * Helper to wire close map logic (handles unsaved changes checks).
-   * @param ctx Context containing required managers
-   * @param set_callback_fn Function to set the callback on the target component (e.g. MenuBar::setCloseMapCallback)
-   */
-  template<typename F>
-  void wireCloseMapLogic(Context &ctx, F set_callback_fn) {
-      set_callback_fn([ctx]() {
-          if (ctx.tab_manager) {
-              CallbackMediator::requestCloseTabWithUnsavedCheck(
-                  ctx, ctx.tab_manager->getActiveTabIndex());
-          }
-      });
-  }
 };
 
 } // namespace MapEditor
