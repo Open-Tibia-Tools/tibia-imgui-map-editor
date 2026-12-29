@@ -92,7 +92,8 @@
           std::move(contextDocument), 1);
       MapEditor::Domain::SelectionSettings selectionSettings;
       MapEditor::Controllers::MapInputController inputController(
-          selectionSettings, nullptr);
+          selectionSettings, nullptr,
+          std::make_unique<MapEditor::AppLogic::MapBrushFeedbackCoordinator>());
       MapEditor::Domain::History::HistoryManager contextHistory;
       MapEditor::Brushes::BrushController contextBrushController;
       contextBrushController.initialize(contextSession.getMap(), &contextHistory,

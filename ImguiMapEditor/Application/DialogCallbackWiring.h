@@ -11,6 +11,10 @@ class MapOperationHandler;
 class MapTabManager;
 } // namespace AppLogic
 
+namespace Core {
+class IEditorSessionView;
+} // namespace Core
+
 namespace Presentation {
 class MapPropertiesController;
 class WorkspaceController;
@@ -64,7 +68,7 @@ public:
   static void openMapProperties(const Context &ctx);
   static void openExportMinimap(const Context &ctx);
   static void bindParityValidatorSession(const Context &ctx,
-                                         AppLogic::EditorSession *session);
+                                         Core::IEditorSessionView *session);
 };
 
 } // namespace MapEditor

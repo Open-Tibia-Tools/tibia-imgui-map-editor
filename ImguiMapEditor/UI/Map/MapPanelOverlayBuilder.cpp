@@ -1,8 +1,8 @@
 #include "UI/Map/MapPanelOverlayBuilder.h"
 
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/IMapInputHandler.h"
 #include "Core/RenderLodPolicy.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderState.h"

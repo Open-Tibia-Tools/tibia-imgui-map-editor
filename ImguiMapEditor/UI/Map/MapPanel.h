@@ -33,15 +33,13 @@ class RenderState;
 struct AnimationTicks;
 class ISelectionDataProvider;
 } // namespace Rendering
-namespace Controllers {
-class MapInputController;
-} // namespace Controllers
 namespace Brushes {
 class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
+class IMapInputHandler;
 } // namespace Core
 namespace Services {
 class TechnicalItemRegistry;
@@ -120,7 +118,7 @@ public:
     return input_.hasActiveInteraction();
   }
   void syncToolShortcuts(const ToolShortcutFrameState &frame_state);
-  void setInputController(Controllers::MapInputController *controller) {
+  void setInputController(Core::IMapInputHandler *controller) {
     input_controller_ = controller;
   }
   void setTechnicalItemRegistry(
@@ -210,7 +208,7 @@ private:
   Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::IEditorSessionView *session_ = nullptr;
-  Controllers::MapInputController *input_controller_ = nullptr;
+  Core::IMapInputHandler *input_controller_ = nullptr;
   Rendering::SelectionDataProviderAdapter selection_adapter_;
   Domain::SelectionSettings *selection_settings_ = nullptr;
   const Core::HighlightSettings *highlight_settings_ = nullptr;

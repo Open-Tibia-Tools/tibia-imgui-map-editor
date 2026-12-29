@@ -1,5 +1,5 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushDragShapes.h"
@@ -166,18 +166,18 @@ void testWallMaterialSwap() {
 
   require(mode.toggleBucketMode() && ctrl.isBucketMode(),
           "Ctrl+D on WallBrush must activate Bucket WallSwap mode");
-  AppLogic::BucketRegionPreviewCache wCache;
-  AppLogic::BucketPreviewRequest wReq;
+  Rendering::BucketRegionPreviewCache wCache;
+  Rendering::BucketPreviewRequest wReq;
   wReq.map = &map;
   wReq.registry = &reg;
   wReq.brush_settings = &settings;
   wReq.brush = dst;
   wReq.cursor_pos = {10, 10, 7};
   wReq.viewport_bounds = {0, 0, 39, 39};
-  AppLogic::BucketRegionPreview::update(wReq, wCache);
+  Rendering::BucketRegionPreview::update(wReq, wCache);
   const uint64_t revA = wCache.preview.revision;
   wReq.cursor_pos = {11, 10, 7};
-  AppLogic::BucketRegionPreview::update(wReq, wCache);
+  Rendering::BucketRegionPreview::update(wReq, wCache);
   require(wCache.preview.valid && wCache.preview.total_matched_count == 18 &&
               wCache.preview.revision == revA,
           "WallSwap component must cover 18 tiles without bleeding and reuse cache");

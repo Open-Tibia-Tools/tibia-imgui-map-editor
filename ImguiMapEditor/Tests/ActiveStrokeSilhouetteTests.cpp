@@ -1,5 +1,5 @@
-#include "Application/Selection/ActiveStrokeSilhouetteBuilder.h"
-#include "Application/Selection/StrokeAlertTileOverrideProvider.h"
+#include "Rendering/Selection/ActiveStrokeSilhouetteBuilder.h"
+#include "Rendering/Selection/StrokeAlertTileOverrideProvider.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/EraserBrush.h"
@@ -35,13 +35,13 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::ActiveStrokeSilhouetteBuilder;
-using AppLogic::ActiveStrokeSilhouetteCache;
-using AppLogic::ActiveStrokeSilhouetteRequest;
-using AppLogic::ActiveStrokeSilhouetteResult;
-using AppLogic::ActiveStrokeSilhouetteTier;
-using AppLogic::PreviewAlertKind;
-using AppLogic::UnifiedMaskData;
+using Rendering::ActiveStrokeSilhouetteBuilder;
+using Rendering::ActiveStrokeSilhouetteCache;
+using Rendering::ActiveStrokeSilhouetteRequest;
+using Rendering::ActiveStrokeSilhouetteResult;
+using Rendering::ActiveStrokeSilhouetteTier;
+using Rendering::PreviewAlertKind;
+using Rendering::UnifiedMaskData;
 using Domain::ChunkedMap;
 using Domain::History::HistoryManager;
 using Domain::ItemDefinition;
@@ -499,9 +499,9 @@ void testCacheStabilityAndCleanRevertAfterEndStroke() {
   require(hover_overrides.rebuild(rig.map, &rig.cd, hover_tiles, {12, 10, 7},
                                   false, 1u, 1u, rig.map.getRevision()),
           "post-stroke hover override rebuild failed");
-  AppLogic::WysiwygPreviewSilhouetteResult hover_sil;
-  AppLogic::WysiwygPreviewSilhouetteBuilder::build(
-      AppLogic::WysiwygPreviewSilhouetteRequest{
+  Rendering::WysiwygPreviewSilhouetteResult hover_sil;
+  Rendering::WysiwygPreviewSilhouetteBuilder::build(
+      Rendering::WysiwygPreviewSilhouetteRequest{
           .map = &rig.map,
           .preview_overrides = &hover_overrides,
           .client_data = &rig.cd,
@@ -577,7 +577,7 @@ void testDualMonsterNpcStrokeEraseAndOcclusion() {
     const std::array<Position, 1> pts{{pos}};
     tracker.onTilesMutated(pts, pts);
 
-    AppLogic::StrokeAlertTileOverrideProvider alert_ov;
+    Rendering::StrokeAlertTileOverrideProvider alert_ov;
     alert_ov.rebuild(rig.map, nullptr, &rig.cd, tracker, pts);
     const auto *e = alert_ov.findEntry(pos);
     require(e != nullptr && e->tile.hasMonster() && e->tile.hasNpc() &&
@@ -649,7 +649,7 @@ void testAlertStackTierOrderingOnBottomAndOnTop() {
   (void)rig.map.getTile(p_top)->removeItem(1u); // remove OnTop 210; Common 202 survives
   tracker.onTilesMutated(pts, pts);
 
-  AppLogic::StrokeAlertTileOverrideProvider alert_ov;
+  Rendering::StrokeAlertTileOverrideProvider alert_ov;
   alert_ov.rebuild(rig.map, nullptr, &rig.cd, tracker, pts);
   const auto *eb = alert_ov.findEntry(p_bot);
   const auto *et = alert_ov.findEntry(p_top);

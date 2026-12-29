@@ -15,6 +15,7 @@
 #include "Brushes/Types/WallDecorationBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Application/Coordination/CanvasModeCoordinator.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Controllers/MapInputController.h"
 #include "Domain/ChunkedMap.h"

@@ -1,6 +1,6 @@
-#include "Application/Selection/SilhouetteTypes.h"
-#include "Application/Selection/UnifiedSilhouetteMask.h"
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/SilhouetteTypes.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -29,18 +29,18 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::SelectionPickContext;
-using AppLogic::SilhouetteMaskRole;
-using AppLogic::UnifiedMaskData;
-using AppLogic::UnifiedSilhouetteInput;
-using AppLogic::UnifiedSilhouetteMask;
-using AppLogic::UnifiedSilhouetteResult;
-using AppLogic::UnifiedSilhouetteScratch;
-using AppLogic::WysiwygPreviewSilhouetteBuilder;
-using AppLogic::WysiwygPreviewSilhouetteRequest;
-using AppLogic::WysiwygPreviewSilhouetteResult;
-using AppLogic::SilhouetteRaster::packTileDepthKey;
-using AppLogic::SilhouetteRaster::resolveNonTargetMaskValue;
+using Rendering::SelectionPickContext;
+using Rendering::SilhouetteMaskRole;
+using Rendering::UnifiedMaskData;
+using Rendering::UnifiedSilhouetteInput;
+using Rendering::UnifiedSilhouetteMask;
+using Rendering::UnifiedSilhouetteResult;
+using Rendering::UnifiedSilhouetteScratch;
+using Rendering::WysiwygPreviewSilhouetteBuilder;
+using Rendering::WysiwygPreviewSilhouetteRequest;
+using Rendering::WysiwygPreviewSilhouetteResult;
+using Rendering::SilhouetteRaster::packTileDepthKey;
+using Rendering::SilhouetteRaster::resolveNonTargetMaskValue;
 using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::ItemDefinition;
@@ -405,7 +405,7 @@ void testGroundDoomedBorderSeamSuppression() {
     WysiwygPreviewSilhouetteResult out;
     WysiwygPreviewSilhouetteBuilder::build(req, out);
     require(out.active && out.has_primary && out.has_alert &&
-                out.alert_kind == AppLogic::PreviewAlertKind::DoomedEntities,
+                out.alert_kind == Rendering::PreviewAlertKind::DoomedEntities,
             "(A1) must emit Primary Gold + DoomedEntities Red");
     for (int y = 0; y < 32; ++y) {
       require((sampleWorldRel(out.primary.mask, 31, y) &

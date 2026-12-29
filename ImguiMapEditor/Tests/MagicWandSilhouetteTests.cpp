@@ -1,8 +1,8 @@
-#include "Application/Selection/MagicWandPreviewContour.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/MagicWandTargetResolver.h"
-#include "Application/Selection/PixelPerfectSelectionStrategy.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/MagicWandPreviewContour.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/MagicWandTargetResolver.h"
+#include "Rendering/Selection/PixelPerfectSelectionStrategy.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/DoodadAlternative.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -30,14 +30,14 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::MagicWandPreviewCache;
-using AppLogic::MagicWandPreviewContour;
-using AppLogic::MagicWandSelector;
-using AppLogic::MagicWandTargetKind;
-using AppLogic::MagicWandTargetResolver;
-using AppLogic::PixelPerfectSelectionStrategy;
-using AppLogic::SelectionPickContext;
-using AppLogic::SmartSelectionStrategy;
+using Rendering::MagicWandPreviewCache;
+using Rendering::MagicWandPreviewContour;
+using Rendering::MagicWandSelector;
+using Rendering::MagicWandTargetKind;
+using Rendering::MagicWandTargetResolver;
+using Rendering::PixelPerfectSelectionStrategy;
+using Rendering::SelectionPickContext;
+using Rendering::SmartSelectionStrategy;
 using Brushes::BrushRegistry;
 using Brushes::DoodadAlternative;
 using Brushes::DoodadBrush;

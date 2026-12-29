@@ -1,6 +1,6 @@
 #include "Application/Coordination/MapBrushFeedbackCoordinator.h"
-#include "Application/Selection/BucketRegionPreview.h"
-#include "Application/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/MagicWandSelector.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
@@ -26,6 +26,10 @@
 
 namespace MapEditor::AppLogic {
 
+using Rendering::BucketPreviewRequest;
+using Rendering::BucketRegionPreview;
+using Rendering::BucketRegionPreviewCache;
+using Rendering::MagicWandSelector;
 using Services::Selection::BucketPreviewData;
 using Services::Selection::SelectionActions;
 

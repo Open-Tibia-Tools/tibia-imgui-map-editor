@@ -1,4 +1,4 @@
-#include "Application/Selection/PreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/PreviewSilhouetteBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -27,12 +27,12 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::PreviewAlertKind;
-using AppLogic::PreviewSilhouetteBuilder;
-using AppLogic::PreviewSilhouetteCache;
-using AppLogic::PreviewSilhouettePartInput;
-using AppLogic::PreviewSilhouetteRequest;
-using AppLogic::PreviewSilhouetteResult;
+using Rendering::PreviewAlertKind;
+using Rendering::PreviewSilhouetteBuilder;
+using Rendering::PreviewSilhouetteCache;
+using Rendering::PreviewSilhouettePartInput;
+using Rendering::PreviewSilhouetteRequest;
+using Rendering::PreviewSilhouetteResult;
 using Services::Preview::AutoborderBrushPreviewProvider;
 using Services::Preview::PreviewItemRole;
 using Services::Preview::RawBrushPreviewProvider;

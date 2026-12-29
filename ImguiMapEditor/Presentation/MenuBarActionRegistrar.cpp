@@ -7,9 +7,9 @@
 #include <string>
 #include <utility>
 
-#include "Application/EditorSession.h"
-#include "Application/MapTabManager.h"
 #include "Core/FloorVisibilityMode.h"
+#include "Core/IEditorSessionView.h"
+#include "Core/ISessionTabProvider.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/HotkeyActionIds.h"
@@ -17,6 +17,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClipboardService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Map/MapPanel.h"
@@ -32,7 +33,7 @@ MenuBarActionRegistrar::MenuBarActionRegistrar(Context ctx)
     registerAll();
 }
 
-AppLogic::EditorSession* MenuBarActionRegistrar::activeSession() const noexcept {
+Core::IEditorSessionView* MenuBarActionRegistrar::activeSession() const noexcept {
     return tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
 }
 
@@ -207,22 +208,29 @@ void MenuBarActionRegistrar::registerEditActions() {
 
     bindAction("CUT", [this]() {
         if (auto* s = activeSession()) {
-            tab_manager_->getClipboard().cut(*s);
+            if (auto* clipboard = tab_manager_->getClipboardService()) {
+                clipboard->cut(*s);
+            }
         }
     }, has_selection, CUT);
 
     bindAction("COPY", [this]() {
         if (auto* s = activeSession()) {
-            tab_manager_->getClipboard().copy(*s);
+            if (auto* clipboard = tab_manager_->getClipboardService()) {
+                clipboard->copy(*s);
+            }
         }
     }, has_selection, COPY);
 
     bindAction("PASTE", [this]() {
         if (auto* s = activeSession()) {
-            tab_manager_->getClipboard().paste(*s);
+            if (auto* clipboard = tab_manager_->getClipboardService()) {
+                clipboard->paste(*s);
+            }
         }
     }, [this]() {
-        return tab_manager_ && tab_manager_->getClipboard().canPaste();
+        const auto* clipboard = tab_manager_ ? tab_manager_->getClipboardService() : nullptr;
+        return clipboard && clipboard->canPaste();
     }, PASTE);
 
     bindAction("CLEAR_SELECTION", [this]() {

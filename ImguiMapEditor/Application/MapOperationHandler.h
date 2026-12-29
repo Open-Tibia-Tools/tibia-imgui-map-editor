@@ -2,6 +2,7 @@
 #include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
 #include "Core/IFileDialogService.h"
+#include "Core/IStartupMapOperations.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "Services/ClientVersionRegistry.h"
@@ -43,7 +44,7 @@ namespace AppLogic {
  * (via MapCompatibilityCoordinator), and ID/format conversions (via
  * MapConversionHandler).
  */
-class MapOperationHandler {
+class MapOperationHandler : public Core::IStartupMapOperations {
 public:
   // Callback types for results
   // NOTE: Renderer not included - caller uses
@@ -69,7 +70,7 @@ public:
 
   // Destructor must be declared here and defined in .cpp due to
   // forward-declared unique_ptr members
-  ~MapOperationHandler();
+  ~MapOperationHandler() override;
 
   // Modern map operations (direct, no dialog state)
   void handleOpenMap();   // Opens file browser
@@ -84,22 +85,22 @@ public:
                                bool remap_fluid_subtypes = false);
   void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
                            bool ignore_signatures = false,
-                           bool skip_compat_check = false);
+                           bool skip_compat_check = false) override;
 
   /**
    * Create a new map directly and load it into the editor.
    * Called from editor-state shortcut (Ctrl+N / Menu / Ribbon).
    * Creates an unnamed map with header data copied from the current map.
    */
-  void handleNewMapDirect(const NewMapConfig &config);
+  void handleNewMapDirect(const Domain::NewMapConfig &config);
 
   /**
    * Create a new map and save it to disk without loading into editor.
    * Called from StartupDialog's New Map dialog (Option B flow).
    * Returns true if save succeeded.
    */
-  bool createAndSaveNewMap(const NewMapConfig &config,
-                           const std::filesystem::path &save_path);
+  bool createAndSaveNewMap(const Domain::NewMapConfig &config,
+                           const std::filesystem::path &save_path) override;
 
   /**
    * Open a SEC map directly.
@@ -128,7 +129,7 @@ public:
   formatMissingClientReason(const Domain::ClientVersion *cv, uint32_t index,
                             const std::filesystem::path &data_root);
   [[nodiscard]] std::optional<Domain::FluidMapping>
-  getDetectedFluidMapping() const noexcept;
+  getDetectedFluidMapping() const noexcept override;
 
   const std::filesystem::path &getPendingMapPath() const {
     return pending_map_path_;

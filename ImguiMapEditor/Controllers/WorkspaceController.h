@@ -14,10 +14,6 @@ class PaletteRegistry;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::AppLogic {
-class EditorSession;
-}
-
 namespace MapEditor::Services {
 class ClientDataService;
 class SpriteManager;
@@ -37,6 +33,7 @@ class BrushController;
 
 namespace MapEditor::Core {
 class ICanvasModeService;
+class IEditorSessionView;
 }
 
 namespace MapEditor::Presentation {
@@ -66,7 +63,7 @@ public:
    * Bind the workspace tools to a new active session.
    * Updates all UI components with the new map, client data, and renderer.
    */
-  void bindSession(AppLogic::EditorSession *session,
+  void bindSession(Core::IEditorSessionView *session,
                    Services::ClientDataService *client_data,
                    Services::SpriteManager *sprite_manager,
                    Services::ViewSettings *view_settings,
@@ -82,7 +79,7 @@ public:
   void unbindSession();
 
   using SearchSessionBoundCallback =
-      std::function<void(const AppLogic::EditorSession *,
+      std::function<void(const Core::IEditorSessionView *,
                          Services::ClientDataService *)>;
   void setSearchSessionBoundCallback(SearchSessionBoundCallback cb) {
     on_search_session_bound_ = std::move(cb);
@@ -94,14 +91,14 @@ public:
     hooks_.on_close_properties_dialogs = std::move(cb);
   }
   void setReplaceSessionBoundCallback(
-      std::function<void(AppLogic::EditorSession *)> cb) {
+      std::function<void(Core::IEditorSessionView *)> cb) {
     on_replace_session_bound_ = std::move(cb);
   }
   void setReplaceSessionUnboundCallback(std::function<void()> cb) {
     on_replace_session_unbound_ = std::move(cb);
   }
   void setParitySessionBoundCallback(
-      std::function<void(AppLogic::EditorSession *)> cb) {
+      std::function<void(Core::IEditorSessionView *)> cb) {
     on_parity_session_bound_ = std::move(cb);
   }
   void setParitySessionUnboundCallback(std::function<void()> cb) {
@@ -118,9 +115,9 @@ private:
   SessionHooks hooks_;
   SearchSessionBoundCallback on_search_session_bound_;
   std::function<void()> on_search_session_unbound_;
-  std::function<void(AppLogic::EditorSession *)> on_replace_session_bound_;
+  std::function<void(Core::IEditorSessionView *)> on_replace_session_bound_;
   std::function<void()> on_replace_session_unbound_;
-  std::function<void(AppLogic::EditorSession *)> on_parity_session_bound_;
+  std::function<void(Core::IEditorSessionView *)> on_parity_session_bound_;
   std::function<void()> on_parity_session_unbound_;
 };
 

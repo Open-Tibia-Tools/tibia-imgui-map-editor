@@ -1,4 +1,5 @@
 #include "ImportMapController.h"
+#include "Core/IEditorSessionView.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Services/ClientDataService.h"
 #include <format>

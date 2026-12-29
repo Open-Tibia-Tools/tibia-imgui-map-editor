@@ -245,8 +245,9 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   }
 }
 
-void MapOperationHandler::handleNewMapDirect(const NewMapConfig &config) {
-  NewMapConfig effective_config = config;
+void MapOperationHandler::handleNewMapDirect(
+    const Domain::NewMapConfig &config) {
+  Domain::NewMapConfig effective_config = config;
   if (version_manager_ && version_manager_->hasWorkspaceMappingIntent()) {
     const auto &intent = *version_manager_->getWorkspaceMappingIntent();
     if (effective_config.format_profile.has_value()) {
@@ -288,7 +289,8 @@ void MapOperationHandler::handleNewMapDirect(const NewMapConfig &config) {
 }
 
 bool MapOperationHandler::createAndSaveNewMap(
-    const NewMapConfig &config, const std::filesystem::path &save_path) {
+    const Domain::NewMapConfig &config,
+    const std::filesystem::path &save_path) {
   const Domain::ClientVersion *selected_client =
       config.client_index != 0u
           ? versions_.getVersion(config.client_index)

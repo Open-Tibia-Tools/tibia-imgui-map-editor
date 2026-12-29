@@ -1,5 +1,5 @@
 #pragma once
-#include "Core/IActiveSessionProvider.h"
+#include "Core/ISessionTabProvider.h"
 #include "Services/ClipboardService.h"
 #include "Domain/CopyBuffer.h"
 #include "EditorSession.h"
@@ -23,7 +23,7 @@ namespace MapEditor::AppLogic {
  * Manages multiple editor sessions (tabs).
  * Owns the shared CopyBuffer for cross-tab clipboard operations.
  */
-class MapTabManager : public Core::IActiveSessionProvider {
+class MapTabManager : public Core::ISessionTabProvider {
 public:
   MapTabManager();
   ~MapTabManager() override;
@@ -68,10 +68,10 @@ public:
   std::unique_ptr<EditorSession> extractSession(int index);
 
   // Active tab
-  void setActiveTab(int index);
-  int getActiveTabIndex() const { return active_index_; }
-  EditorSession *getActiveSession();
-  const EditorSession *getActiveSession() const;
+  void setActiveTab(int index) override;
+  int getActiveTabIndex() const override { return active_index_; }
+  EditorSession *getActiveSession() override;
+  const EditorSession *getActiveSession() const override;
 
   // Core::IActiveSessionProvider interface
   Core::IMapDocumentView *getActiveDocumentView() override {
@@ -100,9 +100,9 @@ public:
   }
 
   // Tab queries
-  int getTabCount() const { return static_cast<int>(sessions_.size()); }
-  EditorSession *getSession(int index);
-  const EditorSession *getSession(int index) const;
+  int getTabCount() const override { return static_cast<int>(sessions_.size()); }
+  EditorSession *getSession(int index) override;
+  const EditorSession *getSession(int index) const override;
   bool hasUnsavedChanges() const;
 
   // Clipboard (shared across all tabs)

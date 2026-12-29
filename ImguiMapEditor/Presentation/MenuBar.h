@@ -20,8 +20,8 @@ namespace UI {
 class MapPanel;
 class PaletteWindowManager;
 }
-namespace AppLogic {
-class MapTabManager;
+namespace Core {
+class ISessionTabProvider;
 }
 namespace Services {
 struct AppSettings;
@@ -49,7 +49,7 @@ public:
     MenuBar(Services::ViewSettings& view_settings,
             Domain::SelectionSettings& selection_settings,
             UI::MapPanel* map_panel,
-            AppLogic::MapTabManager* tab_manager = nullptr);
+            Core::ISessionTabProvider* tab_manager = nullptr);
 
     MenuBar(const MenuBar&) = delete;
     MenuBar& operator=(const MenuBar&) = delete;

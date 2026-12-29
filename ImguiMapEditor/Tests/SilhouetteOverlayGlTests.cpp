@@ -2,7 +2,7 @@
 #include "Tests/OverlayGlTestHelpers.h"
 #include "Tests/PreviewOverlayGlCases.h"
 
-#include "Application/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
 #include "Rendering/Overlays/OverlayAtlasBatch.h"
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
@@ -42,13 +42,13 @@ void testSilhouetteOverlayRenderer(GpuHarness &gpu) {
   for (int y = 16; y <= 47; ++y) {
     for (int x = 16; x <= 47; ++x) {
       if (x >= 28 && x <= 35 && y >= 28 && y <= 35) {
-        mask[y * 64 + x] = AppLogic::UnifiedMaskData::kBitOccluded;
+        mask[y * 64 + x] = Rendering::UnifiedMaskData::kBitOccluded;
       } else {
-        uint8_t b = AppLogic::UnifiedMaskData::kBitVisible;
-        if (y == 16) b |= AppLogic::UnifiedMaskData::kBitEdgeTop;
-        if (y == 47) b |= AppLogic::UnifiedMaskData::kBitEdgeBot;
-        if (x == 16) b |= AppLogic::UnifiedMaskData::kBitEdgeLeft;
-        if (x == 47) b |= AppLogic::UnifiedMaskData::kBitEdgeRight;
+        uint8_t b = Rendering::UnifiedMaskData::kBitVisible;
+        if (y == 16) b |= Rendering::UnifiedMaskData::kBitEdgeTop;
+        if (y == 47) b |= Rendering::UnifiedMaskData::kBitEdgeBot;
+        if (x == 16) b |= Rendering::UnifiedMaskData::kBitEdgeLeft;
+        if (x == 47) b |= Rendering::UnifiedMaskData::kBitEdgeRight;
         mask[y * 64 + x] = b;
       }
     }

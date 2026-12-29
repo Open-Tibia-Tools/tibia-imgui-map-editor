@@ -1,6 +1,6 @@
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/MagicWandVisualMatcher.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/MagicWandVisualMatcher.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -31,10 +31,10 @@ namespace {
 
 using namespace MapEditor;
 using namespace MapEditor::Tests;
-using AppLogic::MagicWandPreviewCache;
-using AppLogic::MagicWandSelector;
-using AppLogic::SelectionPickContext;
-using AppLogic::SmartSelectionStrategy;
+using Rendering::MagicWandPreviewCache;
+using Rendering::MagicWandSelector;
+using Rendering::SelectionPickContext;
+using Rendering::SmartSelectionStrategy;
 using Brushes::BrushRegistry;
 using Brushes::WallAlign;
 using Brushes::WallBrush;

@@ -63,7 +63,7 @@ constexpr std::array<HardcodedPaletteMenuItem, 6> kHardcodedPaletteItems{{
 MenuBar::MenuBar(Services::ViewSettings& view_settings,
                  Domain::SelectionSettings& selection_settings,
                  UI::MapPanel* map_panel,
-                 AppLogic::MapTabManager* tab_manager)
+                 Core::ISessionTabProvider* tab_manager)
     : selection_settings_(selection_settings),
       action_registrar_(MenuBarActionRegistrar::Context{
           .view_settings = view_settings,

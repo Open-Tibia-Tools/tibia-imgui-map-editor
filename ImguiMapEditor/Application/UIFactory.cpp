@@ -1,5 +1,7 @@
 #include "UIFactory.h"
 
+#include "Application/AppStateManager.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Application/ZoneSystemSetup.h"
@@ -131,7 +133,8 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.menu_bar->setThemePtr(&ctx.app_settings.theme);
 
   components.input_controller = std::make_unique<Controllers::MapInputController>(
-      ctx.selection_settings, nullptr);
+      ctx.selection_settings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   components.input_controller->setBrushController(&ctx.brush_controller);
   components.input_controller->setModeCoordinator(&ctx.mode_coordinator);
   components.input_controller->setViewSettings(&ctx.view_settings);

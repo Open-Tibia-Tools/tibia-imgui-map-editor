@@ -1,7 +1,7 @@
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -305,6 +305,7 @@ void testSelectionSettingsTomlRoundTrip() {
 void testAutoBorderGateAndMagicWand() {
   using namespace MapEditor::AppLogic;
   using namespace MapEditor::Brushes;
+  using namespace MapEditor::Rendering;
   using MapEditor::Domain::ItemDefinition;
   using MapEditor::Domain::ItemFlag;
   using MapEditor::Domain::Tile;

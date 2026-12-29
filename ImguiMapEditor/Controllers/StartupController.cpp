@@ -1,4 +1,5 @@
 #include "StartupController.h"
+#include "Domain/NewMapConfig.h"
 #include "Domain/OtbmVersion.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -12,10 +13,10 @@ namespace AppLogic {
 StartupController::~StartupController() = default;
 
 StartupController::StartupController(
-    UI::StartupDialog &dialog, MapOperationHandler &map_ops,
+    UI::StartupDialog &dialog, Core::IStartupMapOperations &map_ops,
     Services::ConfigService &config, Services::ClientVersionRegistry &registry,
     Services::RecentLocationsService &recent_locations,
-    AppStateManager &state_manager)
+    Core::IAppStateQuery &state_manager)
     : dialog_(dialog), map_ops_(map_ops), config_(config), registry_(registry),
       recent_locations_(recent_locations), state_manager_(state_manager),
       dashboard_service_(config, registry) {
@@ -113,18 +114,19 @@ void StartupController::refreshCaches() {
 UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
     const std::filesystem::path &path, const IO::OtbmResult &otbm_result,
     const Services::ClientVersionRegistry &registry) {
-  return StartupDashboardService::buildSelectedMapInfo(path, otbm_result,
-                                                       registry);
+  return Presentation::StartupDashboardService::buildSelectedMapInfo(
+      path, otbm_result, registry);
 }
 
 UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
     const std::filesystem::path &path,
     const Services::ClientVersionRegistry &registry) {
-  return StartupDashboardService::peekSelectedMapInfo(path, registry);
+  return Presentation::StartupDashboardService::peekSelectedMapInfo(path,
+                                                                    registry);
 }
 
 void StartupController::applyCompatibility(
-    const StartupClientCompatibility &compat) {
+    const Presentation::StartupClientCompatibility &compat) {
   dialog_.setClientInfo(compat.client_info);
   dialog_.setClientNotConfigured(compat.client_not_configured);
   dialog_.setSignatureMismatch(compat.signature_mismatch,
@@ -220,7 +222,7 @@ void StartupController::handleClientAutoMatch(
 
 void StartupController::evaluateClientCompatibility(
     const Domain::ClientVersion *client) {
-  applyCompatibility(StartupDashboardService::evaluateCompatibility(
+  applyCompatibility(Presentation::StartupDashboardService::evaluateCompatibility(
       client, dialog_.getSelectedMapInfo(),
       registry_.getStoragePaths().getBundledDataDir()));
 }
@@ -260,8 +262,7 @@ void StartupController::handleBrowseMap() {
   file_dialog_service_->showOpenFileDialog(
       opts, file_dialog_owner_.token(),
       [this](const Core::FileDialogResult &res) {
-        if (!res.isSelected() ||
-            !state_manager_.isInState(AppStateManager::State::Startup)) {
+        if (!res.isSelected() || !state_manager_.isInStartupState()) {
           return;
         }
         const std::filesystem::path &path = res.firstPath();
@@ -284,17 +285,19 @@ void StartupController::handleBrowseSecMap() {
   file_dialog_service_->showOpenFolderDialog(
       {}, file_dialog_owner_.token(),
       [this](const Core::FileDialogResult &res) {
-        if (!res.isSelected() ||
-            !state_manager_.isInState(AppStateManager::State::Startup)) {
+        if (!res.isSelected() || !state_manager_.isInStartupState()) {
           return;
         }
         const std::filesystem::path &path = res.firstPath();
-        const auto probe = StartupDashboardService::probeSecMapFolder(path);
+        const auto probe =
+            Presentation::StartupDashboardService::probeSecMapFolder(path);
 
-        if (probe.status == SecFolderProbeResult::Status::Unreadable) {
+        if (probe.status ==
+            Presentation::SecFolderProbeResult::Status::Unreadable) {
           spdlog::error("Failed to read SEC folder: {}", probe.error_message);
           dialog_.setSelectedMapInfo(probe.map_info);
-        } else if (probe.status == SecFolderProbeResult::Status::Valid) {
+        } else if (probe.status ==
+                   Presentation::SecFolderProbeResult::Status::Valid) {
           config_.addRecentFile(Utils::fromUtf8Path(path));
           refreshRecentMapsCache();
 
@@ -310,7 +313,8 @@ void StartupController::handleBrowseSecMap() {
 
 void StartupController::selectSECMapFolder(const std::filesystem::path &folder) {
   selected_map_path_ = folder;
-  dialog_.setSelectedMapInfo(StartupDashboardService::makeSecMapInfo(folder));
+  dialog_.setSelectedMapInfo(
+      Presentation::StartupDashboardService::makeSecMapInfo(folder));
   handleClientAutoMatch(folder);
 }
 
@@ -329,7 +333,7 @@ void StartupController::handleNewMapConfirmed(
   spdlog::info("Creating new map: {} ({}x{})", config.map_name,
                config.map_width, config.map_height);
 
-  AppLogic::NewMapConfig map_config;
+  Domain::NewMapConfig map_config;
   map_config.map_name = config.map_name;
   map_config.map_width = config.map_width;
   map_config.map_height = config.map_height;
@@ -360,8 +364,7 @@ void StartupController::handleNewMapConfirmed(
       opts, file_dialog_owner_.token(),
       [this, map_config, selected_client_index = config.selected_client_index](
           const Core::FileDialogResult &res) {
-        if (!res.isSelected() ||
-            !state_manager_.isInState(AppStateManager::State::Startup)) {
+        if (!res.isSelected() || !state_manager_.isInStartupState()) {
           return;
         }
         const std::filesystem::path &save_path = res.firstPath();

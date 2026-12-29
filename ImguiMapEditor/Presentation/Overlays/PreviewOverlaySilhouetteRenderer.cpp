@@ -114,8 +114,8 @@ void populateEraseFootprintRects(
 
 void populatePartInputs(
     const PreviewResolvedPartsSnapshot *snapshot,
-    std::vector<AppLogic::PreviewSilhouettePartInput> &out_parts,
-    std::vector<AppLogic::PreviewSilhouetteSolidRectInput> &out_solid_rects) {
+    std::vector<Rendering::PreviewSilhouettePartInput> &out_parts,
+    std::vector<Rendering::PreviewSilhouetteSolidRectInput> &out_solid_rects) {
   out_parts.clear();
   out_solid_rects.clear();
   if (!snapshot) {
@@ -124,7 +124,7 @@ void populatePartInputs(
 
   out_parts.reserve(snapshot->parts.size());
   for (const auto &p : snapshot->parts) {
-    out_parts.push_back(AppLogic::PreviewSilhouettePartInput{
+    out_parts.push_back(Rendering::PreviewSilhouettePartInput{
         .part = p.part,
         .role = p.role,
         .is_occluder = p.isOccluder,
@@ -141,7 +141,7 @@ void populatePartInputs(
         std::clamp<int>(static_cast<int>(std::lround(sr.width)), 1, 65535));
     const uint16_t tex_h = static_cast<uint16_t>(
         std::clamp<int>(static_cast<int>(std::lround(sr.height)), 1, 65535));
-    out_solid_rects.push_back(AppLogic::PreviewSilhouetteSolidRectInput{
+    out_solid_rects.push_back(Rendering::PreviewSilhouetteSolidRectInput{
         .rect =
             Rendering::SpritePartRect{
                 .spriteId = 0u,
@@ -161,15 +161,15 @@ void populatePartInputs(
 }
 
 [[nodiscard]] Core::HighlightContext
-resolveAlertContext(AppLogic::PreviewAlertKind kind) noexcept {
+resolveAlertContext(Rendering::PreviewAlertKind kind) noexcept {
   switch (kind) {
-  case AppLogic::PreviewAlertKind::InvalidPlacement:
+  case Rendering::PreviewAlertKind::InvalidPlacement:
     return Core::HighlightContext::InvalidPreview;
-  case AppLogic::PreviewAlertKind::DoomedEntities:
+  case Rendering::PreviewAlertKind::DoomedEntities:
     return Core::HighlightContext::DestructivePreview;
-  case AppLogic::PreviewAlertKind::LiveEraseAftermath:
+  case Rendering::PreviewAlertKind::LiveEraseAftermath:
     return Core::HighlightContext::DestructiveAftermath;
-  case AppLogic::PreviewAlertKind::None:
+  case Rendering::PreviewAlertKind::None:
     break;
   }
   return Core::HighlightContext::InvalidPreview;
@@ -177,7 +177,7 @@ resolveAlertContext(AppLogic::PreviewAlertKind kind) noexcept {
 
 [[nodiscard]] bool submitGpuSilhouetteLayer(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::UnifiedSilhouetteResult &layer, float zoom, bool gpu_ok,
+    const Rendering::UnifiedSilhouetteResult &layer, float zoom, bool gpu_ok,
     Rendering::SilhouetteOverlayRenderer *pipeline,
     Rendering::SilhouetteMaskTexture &texture,
     SilhouetteMaskUploadTracker &tracker, SilhouetteSubmissionQueue *queue,
@@ -270,7 +270,7 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
                       submission_queue_ != nullptr &&
                       silhouette_pipeline_->isInitialized();
 
-  const AppLogic::ActiveStrokeSilhouetteRequest req{
+  const Rendering::ActiveStrokeSilhouetteRequest req{
       .map = ctx.map,
       .tracker = ctx.strokeTracker,
       .replace_overrides = ctx.replaceOverrides,
@@ -290,10 +290,10 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
       .map_mutation_epoch = ctx.mapMutationEpoch,
   };
 
-  const auto &res = AppLogic::ActiveStrokeSilhouetteBuilder::updateCached(
+  const auto &res = Rendering::ActiveStrokeSilhouetteBuilder::updateCached(
       req, active_stroke_cache_);
   outcome.alert_kind = res.alert_kind;
-  if (res.tier == AppLogic::ActiveStrokeSilhouetteTier::PerimeterAndWashLod) {
+  if (res.tier == Rendering::ActiveStrokeSilhouetteTier::PerimeterAndWashLod) {
     outcome.perimeter_lod_active = true;
     return outcome;
   }
@@ -309,7 +309,7 @@ PreviewOverlaySilhouetteRenderer::renderActiveStroke(
         submission_queue_, ctx.highlightSettings,
         Core::HighlightContext::BrushPreview, now_sec, false);
   }
-  if (res.has_alert && res.alert_kind != AppLogic::PreviewAlertKind::None) {
+  if (res.has_alert && res.alert_kind != Rendering::PreviewAlertKind::None) {
     outcome.rendered_alert = submitGpuSilhouetteLayer(
         ctx.drawList, camera, res.alert, ctx.zoom, gpu_ok,
         silhouette_pipeline_, alert_texture_, alert_upload_tracker_,
@@ -353,7 +353,7 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
                       submission_queue_ != nullptr &&
                       silhouette_pipeline_->isInitialized();
 
-  const AppLogic::WysiwygPreviewSilhouetteRequest req{
+  const Rendering::WysiwygPreviewSilhouetteRequest req{
       .map = ctx.map,
       .preview_overrides = ctx.previewOverrides,
       .effective_overrides =
@@ -372,7 +372,7 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
       .map_mutation_epoch = ctx.mapMutationEpoch,
   };
 
-  const auto &res = AppLogic::WysiwygPreviewSilhouetteBuilder::updateCached(
+  const auto &res = Rendering::WysiwygPreviewSilhouetteBuilder::updateCached(
       req, wysiwyg_cache_);
   outcome.alert_kind = res.alert_kind;
   if (!res.active) {
@@ -389,7 +389,7 @@ PreviewOverlaySilhouetteRenderer::renderWysiwyg(
         silhouette_pipeline_, primary_texture_, primary_upload_tracker_,
         submission_queue_, ctx.highlightSettings, primary_ctx, now_sec, false);
   }
-  if (res.has_alert && res.alert_kind != AppLogic::PreviewAlertKind::None) {
+  if (res.has_alert && res.alert_kind != Rendering::PreviewAlertKind::None) {
     outcome.rendered_alert = submitGpuSilhouetteLayer(
         ctx.drawList, camera, res.alert, ctx.zoom, gpu_ok,
         silhouette_pipeline_, alert_texture_, alert_upload_tracker_,
@@ -471,7 +471,7 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
                       submission_queue_ != nullptr &&
                       silhouette_pipeline_->isInitialized();
 
-  const AppLogic::PreviewSilhouetteRequest req{
+  const Rendering::PreviewSilhouetteRequest req{
       .origin = origin,
       .parts = parts_scratch_,
       .solid_rects = solid_rects_scratch_,
@@ -496,10 +496,10 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       .clip_max_y = clip_max_y,
   };
 
-  const auto &res = AppLogic::PreviewSilhouetteBuilder::updateCached(req, cache_);
+  const auto &res = Rendering::PreviewSilhouetteBuilder::updateCached(req, cache_);
   outcome.alert_kind = res.alert_kind;
 
-  using Resolution = AppLogic::PreviewSilhouetteResult::Resolution;
+  using Resolution = Rendering::PreviewSilhouetteResult::Resolution;
   if (res.resolution == Resolution::PerimeterOnlyLod) {
     outcome.perimeter_lod_active = true;
     return outcome;
@@ -517,7 +517,7 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       primary_texture_, primary_upload_tracker_, submission_queue_,
       ctx.highlightSettings, primary_ctx, now_sec, false);
 
-  if (res.alert_kind != AppLogic::PreviewAlertKind::None) {
+  if (res.alert_kind != Rendering::PreviewAlertKind::None) {
     outcome.rendered_alert = submitGpuSilhouetteLayer(
         ctx.drawList, camera, res.alert, ctx.zoom, gpu_ok, silhouette_pipeline_,
         alert_texture_, alert_upload_tracker_, submission_queue_,

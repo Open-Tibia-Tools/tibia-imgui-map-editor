@@ -1,8 +1,8 @@
 #include "MapSelectionGestureHandler.h"
 
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/IMapInputHandler.h"
 #include "Core/KeyCodes.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/Selection/FloorScopeHelper.h"

@@ -15,12 +15,9 @@ namespace Brushes {
 class BrushController;
 } // namespace Brushes
 
-namespace Controllers {
-class MapInputController;
-} // namespace Controllers
-
 namespace Core {
 class IEditorSessionView;
+class IMapInputHandler;
 } // namespace Core
 
 namespace Domain {
@@ -60,7 +57,7 @@ struct MapPanelOverlayBuildContext {
   const Domain::SelectionSettings *selection_settings = nullptr;
   const Core::HighlightSettings *highlight_settings = nullptr;
   Brushes::BrushController *brush_controller = nullptr;
-  const Controllers::MapInputController *input_controller = nullptr;
+  const Core::IMapInputHandler *input_controller = nullptr;
   const Rendering::ISelectionDataProvider *selection_provider = nullptr;
   uint32_t active_house_id = 0u;
 };

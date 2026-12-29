@@ -1,5 +1,5 @@
-#include "Application/Selection/PixelPerfectHitTester.h"
-#include "Application/Selection/PixelPerfectSelectionStrategy.h"
+#include "Rendering/Selection/PixelPerfectHitTester.h"
+#include "Rendering/Selection/PixelPerfectSelectionStrategy.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -19,10 +19,10 @@
 
 namespace {
 
-using MapEditor::AppLogic::HoverTargetInfo;
-using MapEditor::AppLogic::PixelPerfectHitTester;
-using MapEditor::AppLogic::PixelPerfectSelectionStrategy;
-using MapEditor::AppLogic::SelectionPickContext;
+using MapEditor::Rendering::HoverTargetInfo;
+using MapEditor::Rendering::PixelPerfectHitTester;
+using MapEditor::Rendering::PixelPerfectSelectionStrategy;
+using MapEditor::Rendering::SelectionPickContext;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::Creature;
 using MapEditor::Domain::Item;

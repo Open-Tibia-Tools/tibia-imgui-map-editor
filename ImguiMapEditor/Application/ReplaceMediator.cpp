@@ -103,7 +103,7 @@ void ReplaceMediator::wire(const Context &ctx) {
   }
   if (ctx_.workspace_controller) {
     ctx_.workspace_controller->setReplaceSessionBoundCallback(
-        [this](AppLogic::EditorSession *s) { onSessionBound(s); });
+        [this](Core::IEditorSessionView *s) { onSessionBound(s); });
     ctx_.workspace_controller->setReplaceSessionUnboundCallback(
         [this]() { onAllSessionsClosed(); });
   }
@@ -526,7 +526,7 @@ void ReplaceMediator::onTabChanged(AppLogic::EditorSession *session) {
   syncCanvasHotkeyBlock();
 }
 
-void ReplaceMediator::onSessionBound(AppLogic::EditorSession *session) {
+void ReplaceMediator::onSessionBound(Core::IEditorSessionView *session) {
   bindSelectionObserver(session);
   if (session && ctx_.replace_controller) {
     ctx_.replace_controller->onTabChanged(session->getID());
@@ -593,7 +593,7 @@ void ReplaceMediator::onClientLoaded() {
   }
 }
 
-void ReplaceMediator::bindSelectionObserver(AppLogic::EditorSession *session) {
+void ReplaceMediator::bindSelectionObserver(Core::IEditorSessionView *session) {
   if (session) {
     observed_session_id_ = session->getID();
     selection_observer_.reset(&session->getSelectionService());

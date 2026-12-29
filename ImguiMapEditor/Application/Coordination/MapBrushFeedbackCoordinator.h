@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/IMapBrushFeedbackCoordinator.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
@@ -26,6 +27,10 @@ namespace Domain {
 class ICoordinateTransformer;
 } // namespace Domain
 
+namespace Rendering {
+struct BucketRegionPreviewCache;
+} // namespace Rendering
+
 namespace Services {
 class ClientDataService;
 class SpriteManager;
@@ -34,73 +39,41 @@ struct ViewSettings;
 
 namespace AppLogic {
 
-struct BucketRegionPreviewCache;
-
 /**
  * Coordinates brush clicks/strokes, selection drag-moves, brush diagnostic
  * feedback, and cached Ctrl+D bucket fill previews + cursor hints.
  */
-class MapBrushFeedbackCoordinator {
+class MapBrushFeedbackCoordinator : public Core::IMapBrushFeedbackCoordinator {
 public:
-  struct Context {
-    const Domain::SelectionSettings *selection_settings = nullptr;
-    Services::ClientDataService *client_data = nullptr;
-    Services::SpriteManager *sprite_manager = nullptr;
-    Services::ViewSettings *view_settings = nullptr;
-    Brushes::BrushSystem *brush_system = nullptr;
-    Brushes::BrushController *brush_controller = nullptr;
-    int64_t last_item_anim_ms = 0;
-    int64_t last_creature_anim_ms = 0;
-  };
-
-  struct HoveredItemPicker {
-    void *context = nullptr;
-    uint16_t (*pick)(void *context, const Domain::Position &pos,
-                     const glm::vec2 &pixel_offset,
-                     const Core::IMapDocumentView *document, float zoom,
-                     int64_t anim_time_ms) = nullptr;
-
-    [[nodiscard]] uint16_t operator()(const Domain::Position &pos,
-                                      const glm::vec2 &pixel_offset,
-                                      const Core::IMapDocumentView *document,
-                                      float zoom,
-                                      int64_t anim_time_ms) const {
-      return pick ? pick(context, pos, pixel_offset, document, zoom,
-                         anim_time_ms)
-                  : uint16_t{0};
-    }
-  };
-
-  enum class DragStartKind {
-    None,
-    BrushClick,
-    BrushStroke,
-    SelectionDrag,
-  };
+  using Context = Core::IMapBrushFeedbackCoordinator::Context;
+  using HoveredItemPicker =
+      Core::IMapBrushFeedbackCoordinator::HoveredItemPicker;
+  using DragStartKind = Core::IMapBrushFeedbackCoordinator::DragStartKind;
 
   MapBrushFeedbackCoordinator();
-  ~MapBrushFeedbackCoordinator();
+  ~MapBrushFeedbackCoordinator() override;
 
   MapBrushFeedbackCoordinator(const MapBrushFeedbackCoordinator &) = delete;
   MapBrushFeedbackCoordinator &
   operator=(const MapBrushFeedbackCoordinator &) = delete;
 
   bool applySingleBrushClick(const Context &ctx, const Domain::Position &pos,
-                             int mods, Core::IMapDocumentView *document);
+                             int mods,
+                             Core::IMapDocumentView *document) override;
 
   DragStartKind beginDrag(const Context &ctx, const Domain::Position &pos,
-                          int mods, Core::IMapDocumentView *document);
+                          int mods, Core::IMapDocumentView *document) override;
 
   void continueBrushDrag(const Context &ctx, const Domain::Position &pos,
                          Core::IMapDocumentView *document,
-                         std::optional<int> live_mods = std::nullopt);
+                         std::optional<int> live_mods = std::nullopt) override;
 
   void endDrag(const Context &ctx, const Domain::Position &pos,
                Core::IEditorSessionView *session,
-               std::optional<int> release_mods = std::nullopt);
+               std::optional<int> release_mods = std::nullopt) override;
 
   void cancelActiveDrag(Brushes::BrushController *brush_controller,
-                        Core::ISessionUiState *ui_state = nullptr);
+                        Core::ISessionUiState *ui_state = nullptr) override;
 
   void updateBucketPreview(
       const Context &ctx, const Domain::ICoordinateTransformer &camera,
@@ -108,17 +81,18 @@ public:
       Core::IEditorSessionView *session, int64_t anim_item_ms = 0,
       int64_t anim_creature_ms = 0,
       std::optional<glm::vec2> pixel_offset = std::nullopt,
-      HoveredItemPicker hovered_item_picker = {});
+      HoveredItemPicker hovered_item_picker = {}) override;
 
-  void clearBucketPreview(Brushes::BrushController *brush_controller) noexcept;
+  void clearBucketPreview(
+      Brushes::BrushController *brush_controller) noexcept override;
 
   [[nodiscard]] const Services::Selection::BucketPreviewData *
-  getBucketPreview() const noexcept;
+  getBucketPreview() const noexcept override;
 
-  [[nodiscard]] bool isDraggingSelection() const noexcept {
+  [[nodiscard]] bool isDraggingSelection() const noexcept override {
     return is_dragging_;
   }
-  [[nodiscard]] bool isBrushDragging() const noexcept {
+  [[nodiscard]] bool isBrushDragging() const noexcept override {
     return is_brush_dragging_;
   }
 
@@ -129,7 +103,7 @@ private:
   bool is_brush_dragging_ = false;
   Domain::Position last_brush_pos_;
 
-  std::unique_ptr<BucketRegionPreviewCache> bucket_preview_cache_;
+  std::unique_ptr<Rendering::BucketRegionPreviewCache> bucket_preview_cache_;
   uint64_t bucket_sel_cache_rev_ = 0;
   bool bucket_sel_cache_valid_ = false;
   std::vector<Domain::Position> bucket_sel_cache_positions_;

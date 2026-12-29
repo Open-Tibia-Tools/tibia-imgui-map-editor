@@ -1,9 +1,9 @@
-#include "Application/Selection/MagicWandPreviewContour.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/MagicWandTargetResolver.h"
-#include "Application/Selection/PixelPerfectSelectionStrategy.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/MagicWandPreviewContour.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/MagicWandTargetResolver.h"
+#include "Rendering/Selection/PixelPerfectSelectionStrategy.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/SpriteContourBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -34,13 +34,13 @@ namespace {
 
 using namespace MapEditor;
 using Services::Selection::findSelectedLowerFloorTile;
-using AppLogic::MagicWandPreviewCache;
-using AppLogic::MagicWandPreviewContour;
-using AppLogic::MagicWandSelector;
-using AppLogic::PixelPerfectSelectionStrategy;
-using AppLogic::SelectionPickContext;
-using AppLogic::SmartSelectionStrategy;
-using AppLogic::SpriteContourBuilder;
+using Rendering::MagicWandPreviewCache;
+using Rendering::MagicWandPreviewContour;
+using Rendering::MagicWandSelector;
+using Rendering::PixelPerfectSelectionStrategy;
+using Rendering::SelectionPickContext;
+using Rendering::SmartSelectionStrategy;
+using Rendering::SpriteContourBuilder;
 using Brushes::BrushRegistry;
 using Brushes::WallAlign;
 using Brushes::WallBrush;
@@ -395,9 +395,9 @@ void testWallBrushFriendAndRedirectFamily() {
   SmartSelectionStrategy smart(&cd); SelectionService sel;
   const MagicWandSelector::ViewportTileBounds vp{0, 0, 20, 20};
 
-  const auto plaster_target = AppLogic::MagicWandTargetResolver::resolve(
+  const auto plaster_target = Rendering::MagicWandTargetResolver::resolve(
       map, Domain::Selection::SelectionEntry::forItem({6, 5, 7}, 0, 1037), {6, 5, 7}, &registry, &cd, true, true);
-  require(plaster_target.kind == AppLogic::MagicWandTargetKind::WallBrush && plaster_target.wall_family.size() == 3u,
+  require(plaster_target.kind == Rendering::MagicWandTargetKind::WallBrush && plaster_target.wall_family.size() == 3u,
           "plaster wall must resolve transitive 3-brush family without WallDecoration");
 
   for (MagicWandMode mode : {MagicWandMode::Neighbour, MagicWandMode::Viewport}) {
@@ -457,9 +457,9 @@ void testBrushOverwriteScrubsDanglingBindings() {
   ChunkedMap map; map.createNew(16, 16, 1098);
   auto *t_live = map.getOrCreateTile({2, 2, 7}); t_live->addItem(std::make_unique<Item>(8167));
   auto *t_gone = map.getOrCreateTile({3, 2, 7}); t_gone->addItem(std::make_unique<Item>(8140));
-  require(AppLogic::MagicWandTargetResolver::tileHasWallOrDoor(*t_live, &registry, nullptr),
+  require(Rendering::MagicWandTargetResolver::tileHasWallOrDoor(*t_live, &registry, nullptr),
           "tileHasWallOrDoor must return true for live replacement wall binding");
-  require(!AppLogic::MagicWandTargetResolver::tileHasWallOrDoor(*t_gone, &registry, nullptr),
+  require(!Rendering::MagicWandTargetResolver::tileHasWallOrDoor(*t_gone, &registry, nullptr),
           "tileHasWallOrDoor must safely return false for scrubbed binding 8140");
 }
 

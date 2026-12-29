@@ -1,7 +1,7 @@
 #include "MapInputController.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/PixelPerfectSelectionStrategy.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/PixelPerfectSelectionStrategy.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
 #include "Core/ICanvasModeService.h"
@@ -26,12 +26,12 @@
 namespace MapEditor::Controllers {
 
 using namespace Domain::Selection;
-using AppLogic::MagicWandPreviewCache;
-using AppLogic::MagicWandSelector;
-using AppLogic::MapBrushFeedbackCoordinator;
-using AppLogic::PixelPerfectSelectionStrategy;
-using AppLogic::SelectionPickContext;
-using AppLogic::SmartSelectionStrategy;
+using Core::IMapBrushFeedbackCoordinator;
+using Rendering::MagicWandPreviewCache;
+using Rendering::MagicWandSelector;
+using Rendering::PixelPerfectSelectionStrategy;
+using Rendering::SelectionPickContext;
+using Rendering::SmartSelectionStrategy;
 using Services::Selection::BucketPreviewData;
 using Services::Selection::HoverTargetInfo;
 using Services::Selection::MagicWandPreview;
@@ -95,10 +95,13 @@ bool shouldPreserveContextSelection(
 
 } // namespace
 
-MapInputController::MapInputController(Domain::SelectionSettings &settings,
-                                       Services::ClientDataService *client_data)
+MapInputController::MapInputController(
+    Domain::SelectionSettings &settings,
+    Services::ClientDataService *client_data,
+    std::unique_ptr<Core::IMapBrushFeedbackCoordinator> brush_feedback)
     : settings_(settings), client_data_(client_data),
-      magic_wand_preview_cache_(std::make_unique<MagicWandPreviewCache>()) {
+      magic_wand_preview_cache_(std::make_unique<MagicWandPreviewCache>()),
+      brush_feedback_(std::move(brush_feedback)) {
   ensureCorrectStrategy();
 }
 
@@ -150,9 +153,9 @@ SelectionPickContext MapInputController::buildPickContext(
   return ctx;
 }
 
-MapBrushFeedbackCoordinator::Context
+IMapBrushFeedbackCoordinator::Context
 MapInputController::buildBrushFeedbackContext() const noexcept {
-  return MapBrushFeedbackCoordinator::Context{
+  return IMapBrushFeedbackCoordinator::Context{
       .selection_settings = &settings_,
       .client_data = client_data_,
       .sprite_manager = sprite_manager_,
@@ -212,8 +215,10 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
 
   // Brush mode: never fall through to selection if click is rejected.
   if (brush_controller_ && brush_controller_->hasBrush()) {
-    brush_feedback_.applySingleBrushClick(buildBrushFeedbackContext(), pos,
-                                          mods, session);
+    if (brush_feedback_) {
+      brush_feedback_->applySingleBrushClick(buildBrushFeedbackContext(), pos,
+                                             mods, session);
+    }
     return;
   }
 
@@ -495,12 +500,12 @@ void MapInputController::updateMagicWandPreview(
 
 void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
                                          Core::IMapDocumentView *document) {
-  if (isTeleportPicking() || !document) {
+  if (isTeleportPicking() || !document || !brush_feedback_) {
     return;
   }
-  if (brush_feedback_.beginDrag(buildBrushFeedbackContext(), pos, mods,
-                                document) ==
-      MapBrushFeedbackCoordinator::DragStartKind::SelectionDrag) {
+  if (brush_feedback_->beginDrag(buildBrushFeedbackContext(), pos, mods,
+                                 document) ==
+      IMapBrushFeedbackCoordinator::DragStartKind::SelectionDrag) {
     clearHoverTarget();
   }
 }
@@ -508,15 +513,19 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
 void MapInputController::onLeftDragEnd(const Domain::Position &pos,
                                        Core::IEditorSessionView *session,
                                        std::optional<int> release_mods) {
-  brush_feedback_.endDrag(buildBrushFeedbackContext(), pos, session,
-                          release_mods);
+  if (brush_feedback_) {
+    brush_feedback_->endDrag(buildBrushFeedbackContext(), pos, session,
+                             release_mods);
+  }
 }
 
 void MapInputController::onMouseMove(const Domain::Position &pos,
                                      Core::IMapDocumentView *document,
                                      std::optional<int> live_mods) {
-  brush_feedback_.continueBrushDrag(buildBrushFeedbackContext(), pos, document,
-                                    live_mods);
+  if (brush_feedback_) {
+    brush_feedback_->continueBrushDrag(buildBrushFeedbackContext(), pos,
+                                       document, live_mods);
+  }
 }
 
 void MapInputController::clearMagicWandPreview() noexcept {
@@ -537,30 +546,37 @@ void MapInputController::updateBucketPreview(
     bool ignore_room_walls, bool erase_mode, Core::IEditorSessionView *session,
     int64_t anim_item_ms, int64_t anim_creature_ms,
     std::optional<glm::vec2> pixel_offset) {
-  const MapBrushFeedbackCoordinator::HoveredItemPicker picker{
+  if (!brush_feedback_) {
+    return;
+  }
+  const IMapBrushFeedbackCoordinator::HoveredItemPicker picker{
       .context = this,
       .pick = [](void *ctx, const Domain::Position &p, const glm::vec2 &off,
                  const Core::IMapDocumentView *doc, float z, int64_t anim_ms) {
         return static_cast<MapInputController *>(ctx)
             ->pickPixelPerfectHoveredItemId(p, off, doc, z, anim_ms);
       }};
-  brush_feedback_.updateBucketPreview(buildBrushFeedbackContext(), camera, pos,
-                                      ignore_room_walls, erase_mode, session,
-                                      anim_item_ms, anim_creature_ms,
-                                      pixel_offset, picker);
+  brush_feedback_->updateBucketPreview(buildBrushFeedbackContext(), camera, pos,
+                                       ignore_room_walls, erase_mode, session,
+                                       anim_item_ms, anim_creature_ms,
+                                       pixel_offset, picker);
 }
 
 void MapInputController::clearBucketPreview() noexcept {
-  brush_feedback_.clearBucketPreview(brush_controller_);
+  if (brush_feedback_) {
+    brush_feedback_->clearBucketPreview(brush_controller_);
+  }
 }
 
 const BucketPreviewData *
 MapInputController::getBucketPreview() const noexcept {
-  return brush_feedback_.getBucketPreview();
+  return brush_feedback_ ? brush_feedback_->getBucketPreview() : nullptr;
 }
 
 void MapInputController::cancelActiveDrag(Core::ISessionUiState *ui_state) {
-  brush_feedback_.cancelActiveDrag(brush_controller_, ui_state);
+  if (brush_feedback_) {
+    brush_feedback_->cancelActiveDrag(brush_controller_, ui_state);
+  }
 }
 void MapInputController::resetInputState(Core::ISessionUiState *ui_state) {
   cancelActiveDrag(ui_state);
@@ -574,8 +590,7 @@ void MapInputController::updateHoverTarget(const Domain::Position &pos, const gl
                                            const Core::IMapDocumentView *document, float zoom, int64_t anim_time_ms) {
   if (!document || !document->getMap() || !settings_.hover_highlight ||
       (brush_controller_ && brush_controller_->hasBrush()) ||
-      brush_feedback_.isDraggingSelection() ||
-      brush_feedback_.isBrushDragging()) {
+      isDraggingSelection() || isBrushDragging()) {
     clearHoverTarget();
     return;
   }

@@ -184,7 +184,7 @@ void MapSaveCoordinator::saveActiveMapAs() {
 }
 
 bool MapSaveCoordinator::createAndSaveNewMap(
-    const NewMapConfig &config, const std::filesystem::path &save_path,
+    const Domain::NewMapConfig &config, const std::filesystem::path &save_path,
     const Domain::ClientVersion *selected_client,
     Domain::MapFormatProfile *out_profile) const {
   const std::string save_path_utf8 = Utils::fromUtf8Path(save_path);

@@ -12,7 +12,7 @@ namespace AppLogic {
 namespace {
 
 [[nodiscard]] Domain::Position defaultCameraCenter(
-    const NewMapConfig &config) noexcept {
+    const Domain::NewMapConfig &config) noexcept {
   return Domain::Position(static_cast<int32_t>(config.map_width / 2),
                           static_cast<int32_t>(config.map_height / 2), 7);
 }
@@ -30,7 +30,7 @@ void NewMapFactory::setZoneCodecRegistry(
 
 void NewMapFactory::applyFormatAndVersion(
     Domain::ChunkedMap &map,
-    const NewMapConfig &config,
+    const Domain::NewMapConfig &config,
     const Domain::ClientVersion *client_version,
     const Services::ClientDataService *client_data) const {
   Domain::MapFormatProfile profile;
@@ -92,7 +92,7 @@ void NewMapFactory::applyFormatAndVersion(
 }
 
 std::unique_ptr<Domain::ChunkedMap> NewMapFactory::buildConfiguredMap(
-    const NewMapConfig &config,
+    const Domain::NewMapConfig &config,
     uint32_t client_ver,
     const Domain::ClientVersion *client_version,
     const Services::ClientDataService *client_data) const {
@@ -106,7 +106,7 @@ std::unique_ptr<Domain::ChunkedMap> NewMapFactory::buildConfiguredMap(
 }
 
 MapLoadingResult NewMapFactory::createForClientIndex(
-    const NewMapConfig &config,
+    const Domain::NewMapConfig &config,
     uint32_t client_index,
     std::unique_ptr<Services::ClientDataService> client_data,
     std::unique_ptr<Services::SpriteManager> sprite_manager) const {
@@ -134,7 +134,7 @@ MapLoadingResult NewMapFactory::createForClientIndex(
 }
 
 MapLoadingResult NewMapFactory::createWithExistingClientData(
-    const NewMapConfig &config,
+    const Domain::NewMapConfig &config,
     Services::ClientDataService *existing_client_data,
     Services::SpriteManager *existing_sprite_manager) const {
   MapLoadingResult result;

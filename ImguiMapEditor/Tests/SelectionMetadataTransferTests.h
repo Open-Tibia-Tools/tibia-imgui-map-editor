@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Controllers/MapInputController.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Zones/CanaryZoneStore.h"
@@ -227,7 +228,9 @@ void testBorderSelectionIsolationAndDragParity() {
   settings.borderize_drag = true;
   settings.borderize_paste = true;
   session.setSelectionSettings(&settings);
-  MapEditor::Controllers::MapInputController input(settings, &cd);
+  MapEditor::Controllers::MapInputController input(
+      settings, &cd,
+      std::make_unique<MapEditor::AppLogic::MapBrushFeedbackCoordinator>());
   input.setBrushSystem(&bs);
 
   // 1a. Standard selection + border_is_ground=true: clicking border tile selects ground + border;

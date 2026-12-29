@@ -57,7 +57,7 @@ public:
   EditorSession &operator=(EditorSession &&) = default;
 
   // Session ID
-  SessionID getID() const { return session_id_; }
+  SessionID getID() const noexcept override { return session_id_; }
 
   // Document access
   Domain::MapInstance *getDocument() { return document_.get(); }
@@ -108,9 +108,9 @@ public:
   void deleteSelection() override;
 
   // Selection transformation helpers (undoable + precise tile invalidation)
-  size_t borderizeSelection();
-  size_t randomizeSelection();
-  size_t rotateSelection(bool clockwise = true);
+  size_t borderizeSelection() override;
+  size_t randomizeSelection() override;
+  size_t rotateSelection(bool clockwise = true) override;
 
   // Undo/Redo (resolves ItemTypes via client_data_ and restores selection)
   bool canUndo() const override { return document_->canUndo(); }
@@ -128,10 +128,10 @@ public:
   void setFilePath(const std::filesystem::path &path) {
     document_->setFilePath(path);
   }
-  std::string getDisplayName() const { return document_->getDisplayName(); }
+  std::string getDisplayName() const override { return document_->getDisplayName(); }
 
   // Dirty state (Delegated)
-  bool isModified() const { return document_->isModified(); }
+  bool isModified() const override { return document_->isModified(); }
   void setModified(bool modified) override {
     if (modified) {
       ++map_mutation_epoch_;
@@ -157,7 +157,7 @@ public:
   void reconcileSearchResults(std::span<const Domain::Position> positions);
 
   // Reconciles all tracked Search Results & active pulse after bulk map ops
-  void reconcileTrackedSearchResults();
+  void reconcileTrackedSearchResults() override;
 
   // Modified callback (Delegated)
   using ModifiedCallback = Domain::MapInstance::ModifiedCallback;
@@ -249,7 +249,7 @@ public:
   }
   void updateUniquenessIndexForTiles(
       std::span<const Domain::Position> positions);
-  void invalidateUniquenessIndex() noexcept { uniqueness_index_.invalidate(); }
+  void invalidateUniquenessIndex() noexcept override { uniqueness_index_.invalidate(); }
 
 private:
   std::unique_ptr<Domain::MapInstance> document_;

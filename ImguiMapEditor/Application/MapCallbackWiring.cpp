@@ -323,7 +323,7 @@ void MapCallbackWiring::createInstantUnnamedMap(const NewMapContext &ctx) {
   }
   auto *map = session->getMap();
   uint32_t num = ctx.tab_manager->nextUnnamedNumber();
-  AppLogic::NewMapConfig config;
+  Domain::NewMapConfig config;
   config.map_name =
       (num == 1) ? "unnamed.otbm" : std::format("unnamed-{}.otbm", num);
   config.map_width = map->getWidth();

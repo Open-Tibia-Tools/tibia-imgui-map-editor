@@ -22,9 +22,7 @@ struct SelectionSettings;
 }
 namespace Core {
 class ICanvasModeService;
-}
-namespace AppLogic {
-class MapTabManager;
+class ISessionTabProvider;
 }
 }
 
@@ -44,7 +42,7 @@ public:
                      Services::ViewSettings& view_settings,
                      UI::MapPanel* map_panel,
                      UI::IngameBoxWindow& ingame_box,
-                     MapTabManager& tab_manager);
+                     Core::ISessionTabProvider& tab_manager);
     
     /**
      * Process a key press event using platform-agnostic key codes.
@@ -109,7 +107,7 @@ private:
     Services::ViewSettings& view_settings_;
     UI::MapPanel* map_panel_;
     UI::IngameBoxWindow& ingame_box_;
-    MapTabManager& tab_manager_;
+    Core::ISessionTabProvider& tab_manager_;
     Brushes::BrushController* brush_controller_ = nullptr;
     Core::ICanvasModeService* mode_coordinator_ = nullptr;
     Domain::SelectionSettings* selection_settings_ = nullptr;

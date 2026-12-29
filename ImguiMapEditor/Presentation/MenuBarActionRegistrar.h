@@ -13,10 +13,10 @@
 #include <utility>
 
 namespace MapEditor {
-namespace AppLogic {
-class EditorSession;
-class MapTabManager;
-} // namespace AppLogic
+namespace Core {
+class IEditorSessionView;
+class ISessionTabProvider;
+} // namespace Core
 namespace Domain {
 struct SelectionSettings;
 } // namespace Domain
@@ -98,7 +98,7 @@ public:
         Domain::SelectionSettings& selection_settings;
         const MenuBarCallbacks& callbacks;
         UI::MapPanel* map_panel = nullptr;
-        AppLogic::MapTabManager* tab_manager = nullptr;
+        Core::ISessionTabProvider* tab_manager = nullptr;
     };
 
     explicit MenuBarActionRegistrar(Context ctx);
@@ -144,7 +144,7 @@ private:
     void registerNavigateActions();
     void registerWindowActions();
 
-    [[nodiscard]] AppLogic::EditorSession* activeSession() const noexcept;
+    [[nodiscard]] Core::IEditorSessionView* activeSession() const noexcept;
     [[nodiscard]] bool hasAnyTabs() const noexcept;
     [[nodiscard]] bool hasSelection() const noexcept;
 
@@ -179,7 +179,7 @@ private:
     Domain::SelectionSettings& selection_settings_;
     const MenuBarCallbacks& callbacks_;
     UI::MapPanel* map_panel_ = nullptr;
-    AppLogic::MapTabManager* tab_manager_ = nullptr;
+    Core::ISessionTabProvider* tab_manager_ = nullptr;
     Services::AppSettings* app_settings_ = nullptr;
     Services::BrushSettingsService* brush_settings_ = nullptr;
 

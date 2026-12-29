@@ -14,6 +14,7 @@ class ClientVersionManager;
 namespace Domain {
 class ClientVersion;
 struct MapFormatProfile;
+struct NewMapConfig;
 } // namespace Domain
 
 namespace Services {
@@ -24,7 +25,6 @@ namespace AppLogic {
 
 class MapLoadingService;
 class MapTabManager;
-struct NewMapConfig;
 
 /**
  * Coordinates saving map files: active map Save, Save As, single-session
@@ -53,7 +53,7 @@ public:
    * and writes it (with explicit EXT_* headers and empty XML sidecars) to disk.
    */
   [[nodiscard]] bool
-  createAndSaveNewMap(const NewMapConfig &config,
+  createAndSaveNewMap(const Domain::NewMapConfig &config,
                       const std::filesystem::path &save_path,
                       const Domain::ClientVersion *selected_client,
                       Domain::MapFormatProfile *out_profile = nullptr) const;

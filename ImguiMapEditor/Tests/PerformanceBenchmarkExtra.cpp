@@ -1,6 +1,6 @@
 #include "PerformanceBenchmarkExtra.h"
 
-#include "Application/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -584,11 +584,11 @@ BenchExtraReport runExtended10PercentBenchmarks(
     std::vector<uint8_t> mask_bytes(160u * 160u, 0u);
     for (int y = 8; y < 152; ++y) {
       for (int x = 8; x < 152; ++x) {
-        uint8_t b = AppLogic::UnifiedMaskData::kBitVisible;
-        if (y == 8) b |= AppLogic::UnifiedMaskData::kBitEdgeTop;
-        if (y == 151) b |= AppLogic::UnifiedMaskData::kBitEdgeBot;
-        if (x == 8) b |= AppLogic::UnifiedMaskData::kBitEdgeLeft;
-        if (x == 151) b |= AppLogic::UnifiedMaskData::kBitEdgeRight;
+        uint8_t b = Rendering::UnifiedMaskData::kBitVisible;
+        if (y == 8) b |= Rendering::UnifiedMaskData::kBitEdgeTop;
+        if (y == 151) b |= Rendering::UnifiedMaskData::kBitEdgeBot;
+        if (x == 8) b |= Rendering::UnifiedMaskData::kBitEdgeLeft;
+        if (x == 151) b |= Rendering::UnifiedMaskData::kBitEdgeRight;
         mask_bytes[static_cast<size_t>(y) * 160u + x] = b;
       }
     }

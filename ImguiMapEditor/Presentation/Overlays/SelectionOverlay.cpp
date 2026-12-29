@@ -1,6 +1,6 @@
 #include "Presentation/Overlays/SelectionOverlay.h"
 
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Presentation/Overlays/HighlightStyleResolver.h"
@@ -170,7 +170,7 @@ void SelectionOverlay::renderHoverTarget(
         Presentation::makeSilhouetteOverlayStyle(vis);
     if (!(hover_style.hatch_period_world_px > 0.0f)) {
       hover_style.hatch_period_world_px = static_cast<float>(
-          AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom));
+          Rendering::SpriteContourBuilder::computeHatchPeriodPx(zoom));
     }
     (void)Presentation::submitUnifiedSilhouetteMask(
         draw_list, camera, *effective_mask, *silhouette_pipeline_,

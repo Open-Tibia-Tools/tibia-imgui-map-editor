@@ -11,11 +11,9 @@ namespace MapEditor {
 namespace Brushes {
 class BrushController;
 }
-namespace Controllers {
-class MapInputController;
-}
 namespace Core {
 class IEditorSessionView;
+class IMapInputHandler;
 }
 namespace Domain {
 struct SelectionSettings;
@@ -32,7 +30,7 @@ enum class LassoMode {
 
 struct SelectionGestureContext {
   Core::IEditorSessionView *session = nullptr;
-  Controllers::MapInputController *input_controller = nullptr;
+  Core::IMapInputHandler *input_controller = nullptr;
   const Brushes::BrushController *brush_controller = nullptr;
   const Domain::SelectionSettings *selection_settings = nullptr;
   bool is_hovered = false;

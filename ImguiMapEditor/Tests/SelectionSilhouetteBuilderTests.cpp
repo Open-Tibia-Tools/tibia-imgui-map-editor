@@ -1,5 +1,5 @@
-#include "Application/Selection/SelectionSilhouetteBuilder.h"
-#include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
+#include "Rendering/Selection/SelectionSilhouetteBuilder.h"
+#include "Rendering/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Core/HighlightSettings.h"
 #include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
@@ -34,15 +34,15 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::SelectionSilhouetteBuilder;
-using AppLogic::SelectionSilhouetteCache;
-using AppLogic::SelectionSilhouetteRequest;
-using AppLogic::SelectionSilhouetteResult;
-using AppLogic::SelectionSilhouetteTier;
-using AppLogic::SilhouetteMaskRole;
-using AppLogic::UnifiedMaskData;
-using AppLogic::UnifiedSilhouetteResult;
-using AppLogic::UnifiedSilhouetteScratch;
+using Rendering::SelectionSilhouetteBuilder;
+using Rendering::SelectionSilhouetteCache;
+using Rendering::SelectionSilhouetteRequest;
+using Rendering::SelectionSilhouetteResult;
+using Rendering::SelectionSilhouetteTier;
+using Rendering::SilhouetteMaskRole;
+using Rendering::UnifiedMaskData;
+using Rendering::UnifiedSilhouetteResult;
+using Rendering::UnifiedSilhouetteScratch;
 using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::ItemDefinition;
@@ -419,8 +419,8 @@ void testBuildFromTaggedPartsPainterOrder() {
               sm.ensureAlphaMaskLoaded(3003),
           "preload tagged parts failed");
 
-  using AppLogic::SilhouetteRaster::TaggedPartsMaskInput;
-  using AppLogic::SilhouetteRaster::TaggedSpritePart;
+  using Rendering::SilhouetteRaster::TaggedPartsMaskInput;
+  using Rendering::SilhouetteRaster::TaggedSpritePart;
   const std::vector<TaggedSpritePart> parts = {
       {{3001, 0.0f, 0.0f, 32.0f, 32.0f, 32u, 32u}, SilhouetteMaskRole::Occluder, false},
       {{3002, 0.0f, 0.0f, 32.0f, 32.0f, 32u, 32u}, SilhouetteMaskRole::Target, false},
@@ -435,7 +435,7 @@ void testBuildFromTaggedPartsPainterOrder() {
 
   UnifiedSilhouetteResult res;
   UnifiedSilhouetteScratch scratch;
-  require(AppLogic::SilhouetteRaster::buildFromTaggedParts(in, res, &scratch),
+  require(Rendering::SilhouetteRaster::buildFromTaggedParts(in, res, &scratch),
           "buildFromTaggedParts must succeed");
   size_t vis = 0;
   size_t occ = 0;

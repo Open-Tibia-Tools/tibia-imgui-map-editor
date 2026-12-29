@@ -12,15 +12,13 @@
 struct ImGuiIO; // Forward declaration
 
 namespace MapEditor {
-namespace Controllers {
-class MapInputController;
-} // namespace Controllers
 namespace Brushes {
 class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
+class IMapInputHandler;
 class ISessionPasteView;
 class ISessionUiState;
 } // namespace Core
@@ -50,7 +48,7 @@ public:
    * @return true if input was handled and should block further processing
    */
   bool handleInput(MapViewCamera &camera, Core::IEditorSessionView *session,
-                   Controllers::MapInputController *input_controller,
+                   Core::IMapInputHandler *input_controller,
                    const Domain::SelectionSettings *selection_settings,
                    bool is_hovered, bool is_focused, int64_t anim_time_ms = 0);
 
@@ -69,7 +67,7 @@ public:
    * Reset all transient drag, box, lasso, pan, and context-menu state.
    * Also cancels any active drag/stroke on input_controller.
    */
-  void reset(Controllers::MapInputController *input_controller = nullptr,
+  void reset(Core::IMapInputHandler *input_controller = nullptr,
              Core::ISessionUiState *ui_state = nullptr);
 
   /**
@@ -144,12 +142,12 @@ public:
 
 private:
   void handleTeleportPickMode(MapViewCamera &camera,
-                              Controllers::MapInputController *input_controller,
+                              Core::IMapInputHandler *input_controller,
                               bool is_hovered, bool is_focused);
   void handlePasteMode(MapViewCamera &camera,
                        Core::ISessionPasteView *paste_view, bool is_hovered);
   void handleBucketMode(MapViewCamera &camera, Core::IEditorSessionView *session,
-                        Controllers::MapInputController *input_controller,
+                        Core::IMapInputHandler *input_controller,
                         const Domain::SelectionSettings *selection_settings,
                         bool is_hovered, int64_t anim_time_ms);
 
@@ -159,14 +157,14 @@ private:
                          bool is_focused);
   void handleTileSelection(MapViewCamera &camera,
                            Core::IEditorSessionView *session,
-                           Controllers::MapInputController *input_controller,
+                           Core::IMapInputHandler *input_controller,
                            const Domain::SelectionSettings *selection_settings,
                            bool is_hovered, bool is_focused,
                            int64_t anim_time_ms);
 
   void handleRightClickInput(const MapViewCamera &camera,
                              Core::IEditorSessionView *session,
-                             Controllers::MapInputController *input_controller,
+                             Core::IMapInputHandler *input_controller,
                              const glm::vec2 &mouse_pos, int mods,
                              int64_t anim_time_ms);
 

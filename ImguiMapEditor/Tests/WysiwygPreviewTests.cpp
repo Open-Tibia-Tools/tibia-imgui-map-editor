@@ -1,4 +1,4 @@
-#include "Application/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -45,8 +45,8 @@ using namespace MapEditor;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Services::Preview;
 using namespace MapEditor::AppLogic;
+using namespace MapEditor::Rendering;
 using Presentation::CreatureHudOverlay;
-using Rendering::MissingGroundOverlay;
 using Services::ClientDataService;
 using Services::SpriteManager;
 using Services::ViewSettings;

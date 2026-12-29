@@ -1,5 +1,5 @@
 #pragma once
-#include "Application/MapTabManager.h"
+#include "Core/ISessionTabProvider.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapCleanupService.h"
@@ -29,7 +29,7 @@ public:
   };
 
   struct Context {
-    AppLogic::MapTabManager *tab_manager = nullptr;
+    Core::ISessionTabProvider *tab_manager = nullptr;
     Services::ClientDataService *client_data = nullptr;
     Rendering::RenderingManager *rendering_manager = nullptr;
     UI::ConfirmationDialog *dialog = nullptr;

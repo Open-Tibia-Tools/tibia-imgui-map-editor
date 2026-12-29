@@ -1,3 +1,4 @@
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Controllers/MapInputController.h"
 #include "Core/TeleportPreviewTypes.h"
@@ -386,7 +387,9 @@ void testEditorSessionUidIndexAndMapInputHooks() {
 
   Domain::SelectionSettings sel_settings;
   Services::AppSettings app_settings;
-  Controllers::MapInputController input(sel_settings, &fx.cd);
+  Controllers::MapInputController input(
+      sel_settings, &fx.cd,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   input.setAppSettings(&app_settings);
   std::optional<PropertyTarget> opened;
   input.setOpenPropertyTargetCallback(

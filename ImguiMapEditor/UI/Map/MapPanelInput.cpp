@@ -1,10 +1,10 @@
 #include "MapPanelInput.h"
 
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/IMapInputHandler.h"
 #include "Core/KeyCodes.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/Selection/SelectionService.h"
@@ -26,7 +26,7 @@ int readModifierMask(const ImGuiIO &io) noexcept {
 
 size_t dispatchMagicWandClick(const MapViewCamera &camera,
                               const glm::vec2 &mouse_pos, int mods,
-                              Controllers::MapInputController *input_controller,
+                              Core::IMapInputHandler *input_controller,
                               Core::IEditorSessionView *session,
                               int64_t anim_time_ms) {
   if (!input_controller || !session) {
@@ -73,7 +73,7 @@ bool MapPanelInput::isMagicWandInputActive(
                                                 mode_coordinator_);
 }
 
-void MapPanelInput::reset(Controllers::MapInputController *input_controller,
+void MapPanelInput::reset(Core::IMapInputHandler *input_controller,
                           Core::ISessionUiState *ui_state) {
   if (input_controller) {
     input_controller->resetInputState(ui_state);
@@ -87,7 +87,7 @@ void MapPanelInput::reset(Controllers::MapInputController *input_controller,
 
 bool MapPanelInput::handleInput(
     MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
+    Core::IMapInputHandler *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, int64_t anim_time_ms) {
   // FE-3 Teleport Eyedropper intercept: LMB picks tile, RMB cancels, while
@@ -136,7 +136,7 @@ bool MapPanelInput::handleInput(
 }
 
 void MapPanelInput::handleTeleportPickMode(
-    MapViewCamera &camera, Controllers::MapInputController *input_controller,
+    MapViewCamera &camera, Core::IMapInputHandler *input_controller,
     bool is_hovered, bool is_focused) {
   handleMousePan(camera, is_hovered, is_focused);
   handleMouseZoom(camera, is_hovered);
@@ -184,7 +184,7 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
 
 void MapPanelInput::handleBucketMode(
     MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
+    Core::IMapInputHandler *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     int64_t anim_time_ms) {
   if (!brush_controller_) {
@@ -327,7 +327,7 @@ void MapPanelInput::handleFloorChange(MapViewCamera &camera, bool is_hovered,
 
 void MapPanelInput::handleTileSelection(
     MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
+    Core::IMapInputHandler *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, int64_t anim_time_ms) {
   const ImGuiIO &io = ImGui::GetIO();
@@ -407,7 +407,7 @@ void MapPanelInput::handleTileSelection(
 
 void MapPanelInput::handleRightClickInput(
     const MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
+    Core::IMapInputHandler *input_controller,
     const glm::vec2 &mouse_pos, int mods, int64_t anim_time_ms) {
   const Domain::Position pos = camera.screenToTile(mouse_pos);
   const glm::vec2 click_tile_screen = camera.tileToScreen(pos);

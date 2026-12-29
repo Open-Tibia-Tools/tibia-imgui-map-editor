@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Application/Selection/ActiveStrokeSilhouetteBuilder.h"
-#include "Application/Selection/PreviewSilhouetteBuilder.h"
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/ActiveStrokeSilhouetteBuilder.h"
+#include "Rendering/Selection/PreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Core/Config.h"
 #include "Core/HighlightSettings.h"
 #include "Domain/Position.h"
@@ -52,7 +52,7 @@ struct PreviewSilhouetteRenderOutcome {
   bool perimeter_lod_active = false;
   bool rendered_primary = false;
   bool rendered_alert = false;
-  AppLogic::PreviewAlertKind alert_kind = AppLogic::PreviewAlertKind::None;
+  Rendering::PreviewAlertKind alert_kind = Rendering::PreviewAlertKind::None;
 };
 
 /**
@@ -160,11 +160,11 @@ private:
   SilhouetteMaskUploadTracker primary_upload_tracker_{};
   SilhouetteMaskUploadTracker alert_upload_tracker_{};
 
-  AppLogic::PreviewSilhouetteCache cache_{};
-  AppLogic::WysiwygPreviewSilhouetteCache wysiwyg_cache_{};
-  AppLogic::ActiveStrokeSilhouetteCache active_stroke_cache_{};
-  std::vector<AppLogic::PreviewSilhouettePartInput> parts_scratch_;
-  std::vector<AppLogic::PreviewSilhouetteSolidRectInput> solid_rects_scratch_;
+  Rendering::PreviewSilhouetteCache cache_{};
+  Rendering::WysiwygPreviewSilhouetteCache wysiwyg_cache_{};
+  Rendering::ActiveStrokeSilhouetteCache active_stroke_cache_{};
+  std::vector<Rendering::PreviewSilhouettePartInput> parts_scratch_;
+  std::vector<Rendering::PreviewSilhouetteSolidRectInput> solid_rects_scratch_;
   std::vector<Rendering::SpritePartRect> erase_rects_scratch_;
 };
 

@@ -1,10 +1,10 @@
 #pragma once
-#include "Application/AppStateManager.h"
-#include "Application/MapOperationHandler.h"
-#include "Application/StartupDashboardService.h"
+#include "Core/IAppStateQuery.h"
 #include "Core/IFileDialogService.h"
+#include "Core/IStartupMapOperations.h"
 #include "Core/ISystemLauncher.h"
 #include "Domain/FluidColorMap.h"
+#include "Presentation/Dialogs/StartupDashboardService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
@@ -26,11 +26,12 @@ namespace AppLogic {
  */
 class StartupController {
 public:
-  StartupController(UI::StartupDialog &dialog, MapOperationHandler &map_ops,
+  StartupController(UI::StartupDialog &dialog,
+                    Core::IStartupMapOperations &map_ops,
                     Services::ConfigService &config,
                     Services::ClientVersionRegistry &registry,
                     Services::RecentLocationsService &recent_locations,
-                    AppStateManager &state_manager);
+                    Core::IAppStateQuery &state_manager);
 
   ~StartupController();
 
@@ -102,7 +103,7 @@ private:
   void refreshRecentMapsCache();
 
   // === Dialog projection helpers ===
-  void applyCompatibility(const StartupClientCompatibility &compat);
+  void applyCompatibility(const Presentation::StartupClientCompatibility &compat);
   void clearSelectionState();
 
   // === Flow handlers ===
@@ -125,12 +126,12 @@ private:
 
   // === Dependencies ===
   UI::StartupDialog &dialog_;
-  MapOperationHandler &map_ops_;
+  Core::IStartupMapOperations &map_ops_;
   Services::ConfigService &config_;
   Services::ClientVersionRegistry &registry_;
   Services::RecentLocationsService &recent_locations_;
-  AppStateManager &state_manager_;
-  StartupDashboardService dashboard_service_;
+  Core::IAppStateQuery &state_manager_;
+  Presentation::StartupDashboardService dashboard_service_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ISystemLauncher *system_launcher_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;

@@ -1,6 +1,6 @@
 #pragma once
 #include "Services/MapMergeService.h"
-#include "Application/MapTabManager.h"
+#include "Core/ISessionTabProvider.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
@@ -17,7 +17,7 @@ namespace MapEditor::Presentation {
 class ImportMapController {
 public:
   struct Context {
-    AppLogic::MapTabManager *tab_manager = nullptr;
+    Core::ISessionTabProvider *tab_manager = nullptr;
     Services::ClientDataService *client_data = nullptr;
     Rendering::RenderingManager *rendering_manager = nullptr;
     UI::ImportMapDialog *dialog = nullptr;

@@ -1,5 +1,5 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -292,8 +292,8 @@ void testBorderOnlyReuseAndDiagonalCorners() {
 
     BrushSettingsService settings;
     settings.setAutoBorder(false);
-    AppLogic::BucketRegionPreviewCache bCache;
-    AppLogic::BucketPreviewRequest bReq;
+    Rendering::BucketRegionPreviewCache bCache;
+    Rendering::BucketPreviewRequest bReq;
     bReq.map = &map;
     bReq.registry = &fx.reg;
     bReq.brush_settings = &settings;
@@ -301,19 +301,19 @@ void testBorderOnlyReuseAndDiagonalCorners() {
     bReq.brush = fx.snow;
     bReq.viewport_bounds = {0, 0, 11, 11};
     bReq.cursor_pos = {2, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.preview.valid && bCache.region.border_only_swap &&
               bCache.region.total_matched_count == 3,
           "Tile A must produce borderOnlySwap preview across C, A, B");
     bReq.cursor_pos = {3, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.preview.valid && !bCache.region.border_only_swap,
           "Moving A -> B (sea+grass border) must replan and flood sea");
     bReq.cursor_pos = {2, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.region.border_only_swap, "Back on A is borderOnlySwap");
     bReq.cursor_pos = {1, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.preview.valid && bCache.region.border_only_swap &&
               bCache.region.total_matched_count == 1 &&
               bCache.region.tiles.front() == Position(1, 5, 7),

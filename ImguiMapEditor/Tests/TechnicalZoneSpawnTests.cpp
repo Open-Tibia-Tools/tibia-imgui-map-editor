@@ -314,7 +314,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   MapOperationHandler ops(cfg, versions, recent, view, tabs, brushes, tilesets);
   const auto codecs = ZoneCodecRegistry::createDefault();
 
-  MapEditor::AppLogic::NewMapConfig canaryCfg;
+  MapEditor::Domain::NewMapConfig canaryCfg;
   canaryCfg.map_name = "empty_canary"; canaryCfg.map_width = 64; canaryCfg.map_height = 64;
   canaryCfg.otbm_version = static_cast<uint32_t>(OtbmVersion::V2);
   canaryCfg.format_profile = MapFormatProfile{
@@ -334,7 +334,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   require(canaryHdr.success && canaryHdr.version.has_ext_zone_file &&
               detected.zone_system_id == ZoneSystems::kCanary, "Empty Canary self-description failed");
 
-  MapEditor::AppLogic::NewMapConfig tfsCfg = canaryCfg;
+  MapEditor::Domain::NewMapConfig tfsCfg = canaryCfg;
   tfsCfg.map_name = "empty_tfs";
   tfsCfg.format_profile = MapFormatProfile{
       .otbm_version = otbmVersionFromRaw(tfsCfg.otbm_version),
@@ -344,7 +344,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
               !fs::exists(root / "empty_tfs-zones.xml"), "Empty TFS map must not emit -zones.xml");
 
   // Wave 4-D: createAndSaveNewMap applies full 3-axis MapFormatProfile (GZIP + Canary 4.4 default)
-  MapEditor::AppLogic::NewMapConfig gzCanaryCfg;
+  MapEditor::Domain::NewMapConfig gzCanaryCfg;
   gzCanaryCfg.map_name = "empty_canary_gz";
   gzCanaryCfg.map_width = 64;
   gzCanaryCfg.map_height = 64;

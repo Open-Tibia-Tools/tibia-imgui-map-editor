@@ -9,6 +9,7 @@
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "BucketFillTestHelpers.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
@@ -123,7 +124,9 @@ inline void runAll() {
 
   Domain::SelectionSettings selSettings;
   selSettings.use_pixel_perfect = false;
-  Controllers::MapInputController inputCtrl(selSettings, &cd);
+  Controllers::MapInputController inputCtrl(
+      selSettings, &cd,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&modeCoord);
 

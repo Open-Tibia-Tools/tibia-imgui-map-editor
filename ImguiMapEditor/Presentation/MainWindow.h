@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Application/MapTabManager.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include "MenuBar.h"
@@ -20,9 +19,10 @@ class RenderingManager;
 } // namespace MapEditor::Rendering
 
 namespace MapEditor {
-namespace AppLogic {
-class EditorSession;
-} // namespace AppLogic
+namespace Core {
+class IEditorSessionView;
+class ISessionTabProvider;
+} // namespace Core
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
@@ -47,7 +47,7 @@ class MainWindow {
 public:
   MainWindow(Services::ViewSettings &view_settings, UI::MapPanel &map_panel,
              UI::IngameBoxWindow &ingame_box_window, MenuBar &menu_bar,
-             AppLogic::MapTabManager *tab_manager = nullptr);
+             Core::ISessionTabProvider *tab_manager = nullptr);
 
   ~MainWindow() = default;
 
@@ -90,7 +90,7 @@ public:
 
 private:
   void renderLightingToolbar();
-  bool renderMapTab(int tab_index, AppLogic::EditorSession &session,
+  bool renderMapTab(int tab_index, Core::IEditorSessionView &session,
                     Rendering::RenderingManager *rendering_manager,
                     Rendering::MapRenderer *map_renderer,
                     const Rendering::AnimationTicks *anim_ticks,
@@ -105,7 +105,7 @@ private:
   UI::MapPanel &map_panel_;
   UI::IngameBoxWindow &ingame_box_window_;
   MenuBar &menu_bar_;
-  AppLogic::MapTabManager *tab_manager_ = nullptr;
+  Core::ISessionTabProvider *tab_manager_ = nullptr;
   const Services::ClipboardService *clipboard_ = nullptr;
   const Brushes::BrushController *brush_controller_ = nullptr;
   const Domain::SelectionSettings *selection_settings_ = nullptr;

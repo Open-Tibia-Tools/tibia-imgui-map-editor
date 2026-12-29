@@ -206,6 +206,30 @@ set(RENDERING_SOURCES
     Rendering/Frame/FrameDataCollector.cpp
     Rendering/Passes/TerrainPass.cpp
     Rendering/Passes/LightingPass.cpp
+    Rendering/Selection/SmartSelectionStrategy.cpp
+    Rendering/Selection/PixelPerfectSelectionStrategy.cpp
+    Rendering/Selection/PixelPerfectHitTester.cpp
+    Rendering/Selection/HoverContourOcclusion.cpp
+    Rendering/Selection/SpriteContourBuilder.cpp
+    Rendering/Selection/TilePartCollector.cpp
+    Rendering/Selection/MagicWandTargetResolver.cpp
+    Rendering/Selection/MagicWandVisualMatcher.cpp
+    Rendering/Selection/MagicWandMatcher.cpp
+    Rendering/Selection/MagicWandSelector.cpp
+    Rendering/Selection/MagicWandPreviewContour.cpp
+    Rendering/Selection/MagicWandUnifiedMask.cpp
+    Rendering/Selection/UnifiedSilhouetteMask.cpp
+    Rendering/Selection/SilhouetteMorphology.cpp
+    Rendering/Selection/UnifiedSilhouetteRaster.cpp
+    Rendering/Selection/TaggedPartsSilhouetteBuilder.cpp
+    Rendering/Selection/SilhouetteTargetUtils.cpp
+    Rendering/Selection/SelectionSilhouetteBuilder.cpp
+    Rendering/Selection/PreviewSilhouetteBuilder.cpp
+    Rendering/Selection/WysiwygPreviewSilhouetteBuilder.cpp
+    Rendering/Selection/StrokeAlertTileOverrideProvider.cpp
+    Rendering/Selection/ActiveStrokeSilhouetteBuilder.cpp
+    Rendering/Selection/BucketRegionPreview.cpp
+    Rendering/Selection/SearchTargetSilhouetteBuilder.cpp
 )
 
 set(IO_SOURCES
@@ -612,33 +636,8 @@ set(APPLICATION_SOURCES
     Application/ReplaceMediator.cpp
     Application/ReplaceModalCoordinator.cpp
     Application/SearchMediator.cpp
-    Application/Selection/SmartSelectionStrategy.cpp
-    Application/Selection/PixelPerfectSelectionStrategy.cpp
-    Application/Selection/PixelPerfectHitTester.cpp
-    Application/Selection/HoverContourOcclusion.cpp
-    Application/Selection/SpriteContourBuilder.cpp
-    Application/Selection/TilePartCollector.cpp
-    Application/Selection/MagicWandTargetResolver.cpp
-    Application/Selection/MagicWandVisualMatcher.cpp
-    Application/Selection/MagicWandMatcher.cpp
-    Application/Selection/MagicWandSelector.cpp
-    Application/Selection/MagicWandPreviewContour.cpp
-    Application/Selection/MagicWandUnifiedMask.cpp
-    Application/Selection/UnifiedSilhouetteMask.cpp
-    Application/Selection/SilhouetteMorphology.cpp
-    Application/Selection/UnifiedSilhouetteRaster.cpp
-    Application/Selection/TaggedPartsSilhouetteBuilder.cpp
-    Application/Selection/SilhouetteTargetUtils.cpp
-    Application/Selection/SelectionSilhouetteBuilder.cpp
-    Application/Selection/PreviewSilhouetteBuilder.cpp
-    Application/Selection/WysiwygPreviewSilhouetteBuilder.cpp
-    Application/Selection/StrokeAlertTileOverrideProvider.cpp
-    Application/Selection/ActiveStrokeSilhouetteBuilder.cpp
-    Application/Selection/BucketRegionPreview.cpp
-    Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
-    Application/StartupDashboardService.cpp
     Application/UiCallbackWiring.cpp
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
@@ -700,6 +699,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/SearchClearConfirmController.cpp
     Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
+    Presentation/Dialogs/StartupDashboardService.cpp
     # Properties System Rework
     Presentation/Dialogs/ValidationWarningQueue.cpp
     Presentation/Dialogs/TeleportPickCoordinator.cpp

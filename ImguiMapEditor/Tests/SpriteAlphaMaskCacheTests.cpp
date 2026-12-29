@@ -1,6 +1,6 @@
-#include "Application/Selection/HoverContourOcclusion.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
-#include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
+#include "Rendering/Selection/HoverContourOcclusion.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -233,11 +233,11 @@ void testChebyshevRadiusAndClear() {
 }
 
 void testTaggedPartsSilhouetteBuilder() {
-  using MapEditor::AppLogic::SilhouetteMaskRole;
-  using MapEditor::AppLogic::UnifiedMaskData;
-  using MapEditor::AppLogic::UnifiedSilhouetteResult;
-  using MapEditor::AppLogic::SilhouetteRaster::TaggedPartsMaskInput;
-  using MapEditor::AppLogic::SilhouetteRaster::TaggedSpritePart;
+  using MapEditor::Rendering::SilhouetteMaskRole;
+  using MapEditor::Rendering::UnifiedMaskData;
+  using MapEditor::Rendering::UnifiedSilhouetteResult;
+  using MapEditor::Rendering::SilhouetteRaster::TaggedPartsMaskInput;
+  using MapEditor::Rendering::SilhouetteRaster::TaggedSpritePart;
   using MapEditor::Rendering::SpritePartRect;
 
   auto countMask = [](const UnifiedMaskData &m, size_t &vis, size_t &occ) {
@@ -270,7 +270,7 @@ void testTaggedPartsSilhouetteBuilder() {
   in.parts = std::span(&single_part, 1);
   in.alpha_cache = &cache;
   UnifiedSilhouetteResult res;
-  require(MapEditor::AppLogic::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+  require(MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
               res.mask.isValid(),
           "10x10 square must build valid UnifiedMaskData");
   size_t vis = 0;
@@ -299,7 +299,7 @@ void testTaggedPartsSilhouetteBuilder() {
       {{102, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Target, false},
   };
   in.parts = pair_parts;
-  require(MapEditor::AppLogic::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+  require(MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
               res.mask.isValid(),
           "adjacent multi-tile sprites must build valid merged mask");
   countMask(res.mask, vis, occ);
@@ -315,7 +315,7 @@ void testTaggedPartsSilhouetteBuilder() {
   const TaggedSpritePart missing_part{
       {999, 4.0f, 6.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Target, false};
   in.parts = std::span(&missing_part, 1);
-  require(!MapEditor::AppLogic::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+  require(!MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
               res.had_missing_masks && !res.mask.isValid(),
           "missing mask must fail build and flag had_missing_masks");
 
@@ -340,7 +340,7 @@ void testTaggedPartsSilhouetteBuilder() {
       {{201, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Occluder, false},
   };
   in.parts = occ_pair;
-  require(MapEditor::AppLogic::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+  require(MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
               res.mask.isValid(),
           "partially occluded target must build valid GPU mask");
   countMask(res.mask, vis, occ);
@@ -360,9 +360,9 @@ void testTaggedPartsSilhouetteBuilder() {
 }
 
 void testHoverContourOcclusion() {
-  using MapEditor::AppLogic::HoverContourOcclusion;
-  using MapEditor::AppLogic::HoverTargetInfo;
-  using MapEditor::AppLogic::SelectionPickContext;
+  using MapEditor::Rendering::HoverContourOcclusion;
+  using MapEditor::Rendering::HoverTargetInfo;
+  using MapEditor::Rendering::SelectionPickContext;
   using MapEditor::Domain::ChunkedMap;
   using MapEditor::Domain::Item;
   using MapEditor::Domain::ItemDefinition;
@@ -426,7 +426,7 @@ void testHoverContourOcclusion() {
   ctx.allow_lazy_decode = false;
   HoverContourOcclusion::buildOccludedContour(map, hit, &client_data, nullptr,
                                               &cache, ctx, 7, 7, 4);
-  using MapEditor::AppLogic::UnifiedMaskData;
+  using MapEditor::Rendering::UnifiedMaskData;
   require(hit.mask.isValid(), "occluded hover must build valid GPU UnifiedMaskData");
   require(hit.rect_min_local_px == glm::vec2(8.0f, 8.0f) &&
               hit.rect_max_local_px == glm::vec2(16.0f, 20.0f) &&
@@ -451,7 +451,7 @@ void testHoverContourOcclusion() {
           "only top-left and left visible silhouette edges should remain set");
 
   // SmartSelectionStrategy::pickHoverTarget builds solid rect GPU mask when no sprite_manager.
-  MapEditor::AppLogic::SmartSelectionStrategy smart(&client_data);
+  MapEditor::Rendering::SmartSelectionStrategy smart(&client_data);
   MapEditor::Domain::SelectionSettings sel_settings;
   SelectionPickContext smart_ctx{};
   smart_ctx.selection_settings = &sel_settings;

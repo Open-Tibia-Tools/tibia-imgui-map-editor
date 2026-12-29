@@ -6,6 +6,7 @@
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Controllers/MapInputController.h"
@@ -196,7 +197,9 @@ void testBrushDisplayIdentity() {
 
 void testClickFallthroughRegression() {
   Domain::SelectionSettings selSettings;
-  Controllers::MapInputController input(selSettings, nullptr);
+  Controllers::MapInputController input(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->setSize(64, 64);
   const Domain::Position pos{10, 10, 7};

@@ -1,7 +1,10 @@
 #include "CleanupController.h"
 #include "Brushes/BrushSystem.h"
+#include "Core/IEditorSessionView.h"
+#include "Domain/ChunkedMap.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Services/Map/MapBorderizeService.h"
+#include "Services/Selection/SelectionService.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Presentation {

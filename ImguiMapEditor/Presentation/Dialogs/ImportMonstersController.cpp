@@ -12,8 +12,8 @@
 
 #include <spdlog/spdlog.h>
 
-#include "Application/EditorSession.h"
-#include "Application/MapTabManager.h"
+#include "Core/IEditorSessionView.h"
+#include "Core/ISessionTabProvider.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"

@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "Application/Selection/SearchTargetSilhouetteBuilder.h"
+#include "Rendering/Selection/SearchTargetSilhouetteBuilder.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -40,11 +40,11 @@
 namespace {
 
 using namespace SearchTests;
-using MapEditor::AppLogic::SearchTargetSilhouetteBuilder;
-using MapEditor::AppLogic::SearchTargetSilhouetteCache;
-using MapEditor::AppLogic::SearchTargetSilhouetteRequest;
-using MapEditor::AppLogic::SearchTargetSilhouetteResult;
-using MapEditor::AppLogic::SearchTargetSpec;
+using MapEditor::Rendering::SearchTargetSilhouetteBuilder;
+using MapEditor::Rendering::SearchTargetSilhouetteCache;
+using MapEditor::Rendering::SearchTargetSilhouetteRequest;
+using MapEditor::Rendering::SearchTargetSilhouetteResult;
+using MapEditor::Rendering::SearchTargetSpec;
 using MapEditor::Domain::History::HistoryManager;
 using MapEditor::Domain::Selection::EntityId;
 using MapEditor::Domain::Selection::EntityType;
@@ -634,10 +634,10 @@ void testSearchTargetSilhouetteBuilder() {
     size_t xray_vis = 0;
     size_t xray_occ = 0;
     for (const uint8_t b : res.mask.packed_r8) {
-      if ((b & MapEditor::AppLogic::UnifiedMaskData::kBitVisible) != 0u) {
+      if ((b & MapEditor::Rendering::UnifiedMaskData::kBitVisible) != 0u) {
         ++xray_vis;
       }
-      if ((b & MapEditor::AppLogic::UnifiedMaskData::kBitOccluded) != 0u) {
+      if ((b & MapEditor::Rendering::UnifiedMaskData::kBitOccluded) != 0u) {
         ++xray_occ;
       }
     }

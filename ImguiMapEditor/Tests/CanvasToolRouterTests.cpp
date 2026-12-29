@@ -1,7 +1,7 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "BrushActivationRotationTests.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
@@ -9,6 +9,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
@@ -114,7 +115,9 @@ void testToolStateAndMagicWandCoexistence() {
   Domain::SelectionSettings selSettings;
   selSettings.magic_wand_mode =
       static_cast<int>(Domain::MagicWandMode::Neighbour);
-  Controllers::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&sessionMode);
   ctrl.initialize(session.getMap(), &session.getHistoryManager(), nullptr);
@@ -182,7 +185,9 @@ void testStyleASelectionMaskAndContextMenuFill() {
   Services::BrushSettingsService settings;
   settings.setAutoBorder(false);
   Domain::SelectionSettings selSettings;
-  Controllers::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
 
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr);
@@ -348,7 +353,9 @@ void testTownTempleRegistryAndRightClickPreservation() {
   reg.addBrush(std::move(g1));
 
   Domain::SelectionSettings selSettings;
-  Controllers::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   Services::BrushSettingsService settings;
   Services::Preview::PreviewService preview;
   BrushController ctrl;

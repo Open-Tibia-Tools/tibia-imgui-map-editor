@@ -163,14 +163,14 @@ void SearchTargetPulseOverlay::render(
   const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                       submission_queue_ != nullptr &&
                       silhouette_pipeline_->isInitialized();
-  const AppLogic::SearchTargetSilhouetteRequest req{
+  const Rendering::SearchTargetSilhouetteRequest req{
       .map = map,
       .client_data = client_data,
       .sprite_manager = sprite_manager,
       .view_settings = view_settings,
       .brush_registry = brush_registry,
       .target =
-          AppLogic::SearchTargetSpec{
+          Rendering::SearchTargetSpec{
               .position = pulse_target->position,
               .entity_instance_id = pulse_target->entity_instance_id,
               .item_id = pulse_target->item_id,
@@ -186,9 +186,9 @@ void SearchTargetPulseOverlay::render(
   };
 
   const auto &sil =
-      AppLogic::SearchTargetSilhouetteBuilder::updateCached(req,
+      Rendering::SearchTargetSilhouetteBuilder::updateCached(req,
                                                             silhouette_cache_);
-  using Resolution = AppLogic::SearchTargetSilhouetteResult::Resolution;
+  using Resolution = Rendering::SearchTargetSilhouetteResult::Resolution;
   if (sil.resolution == Resolution::None) {
     return;
   }

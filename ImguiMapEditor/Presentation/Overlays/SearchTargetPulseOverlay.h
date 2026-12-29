@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Application/Selection/SearchTargetSilhouetteBuilder.h"
+#include "Rendering/Selection/SearchTargetSilhouetteBuilder.h"
 #include "Core/HighlightSettings.h"
 #include "Presentation/Overlays/SilhouetteImGuiBridge.h"
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
@@ -81,7 +81,7 @@ private:
   SilhouetteSubmissionQueue *submission_queue_ = nullptr;
   Rendering::SilhouetteMaskTexture mask_texture_;
   SilhouetteMaskUploadTracker upload_tracker_{};
-  AppLogic::SearchTargetSilhouetteCache silhouette_cache_{};
+  Rendering::SearchTargetSilhouetteCache silhouette_cache_{};
   uint64_t last_pulse_epoch_ = 0;
   double pulse_start_time_ = 0.0;
 };

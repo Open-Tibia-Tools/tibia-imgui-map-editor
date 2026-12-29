@@ -4,7 +4,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
-#include "Application/Selection/TilePartCollector.h"
+#include "Rendering/Selection/TilePartCollector.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
 #include "Rendering/Passes/IngamePreviewTileStack.h"
 #include "Rendering/Tile/PodiumRenderer.h"
@@ -308,12 +308,12 @@ void testMixedSizeSpriteOcclusionScan() {
   mixed.flags = Domain::ItemFlag::Unpassable;
   mixed.sprite_ids = {1u, 2u}; // 32x32 first, 64x64 second
 
-  require(AppLogic::TilePartCollector::isBlockingMultiTileCommon(&mixed, dims),
+  require(Rendering::TilePartCollector::isBlockingMultiTileCommon(&mixed, dims),
           "P2-02: TilePartCollector must scan all non-zero sprite_ids for >32px dimensions");
 
   Domain::ItemType small_only = mixed;
   small_only.sprite_ids = {1u, 3u};
-  require(!AppLogic::TilePartCollector::isBlockingMultiTileCommon(&small_only, dims),
+  require(!Rendering::TilePartCollector::isBlockingMultiTileCommon(&small_only, dims),
           "32x32-only item must not classify as blocking multi-tile common");
 
   std::cout << "[PASS] Mixed-size sprite_ids occlusion scan (P2-02)\n";

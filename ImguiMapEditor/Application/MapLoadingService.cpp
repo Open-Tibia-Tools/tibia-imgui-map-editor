@@ -548,8 +548,8 @@ MapLoadingService::loadSecMap(const std::filesystem::path &directory,
   return result;
 }
 
-MapLoadingResult MapLoadingService::createNewMap(const NewMapConfig &config,
-                                                 uint32_t current_client_index) {
+MapLoadingResult MapLoadingService::createNewMap(
+    const Domain::NewMapConfig &config, uint32_t current_client_index) {
   MapLoadingResult result;
   spdlog::info("Creating new map: {} ({}x{})", config.map_name,
                config.map_width, config.map_height);
@@ -565,7 +565,7 @@ MapLoadingResult MapLoadingService::createNewMap(const NewMapConfig &config,
 }
 
 MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
-    const NewMapConfig &config,
+    const Domain::NewMapConfig &config,
     Services::ClientDataService *existing_client_data,
     Services::SpriteManager *existing_sprite_manager) {
   return new_map_factory_.createWithExistingClientData(

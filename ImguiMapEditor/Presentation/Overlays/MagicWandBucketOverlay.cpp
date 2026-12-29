@@ -1,6 +1,6 @@
 #include "Presentation/Overlays/MagicWandBucketOverlay.h"
 
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
 #include "Presentation/Overlays/GridSpanEdgeUtils.h"
 #include "Presentation/Overlays/HighlightStyleResolver.h"
@@ -45,7 +45,7 @@ bool MagicWandBucketOverlay::emitUnifiedMaskGpu(
   SilhouetteOverlayStyle resolved = style;
   if (!(resolved.hatch_period_world_px > 0.0f)) {
     resolved.hatch_period_world_px = static_cast<float>(
-        AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom));
+        Rendering::SpriteContourBuilder::computeHatchPeriodPx(zoom));
   }
   return submitUnifiedSilhouetteMask(draw_list, camera, m,
                                      *silhouette_pipeline_, mask_texture_,
@@ -95,7 +95,7 @@ void MagicWandBucketOverlay::drawTileSpanFallback(
   }
 
   const int hatch_period_px =
-      AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom);
+      Rendering::SpriteContourBuilder::computeHatchPeriodPx(zoom);
   const float hatch_step = static_cast<float>(hatch_period_px) * zoom;
   const Domain::Position anchor_tile = camera.screenToTile(vp_pos);
   bool has_cached_phase = false;

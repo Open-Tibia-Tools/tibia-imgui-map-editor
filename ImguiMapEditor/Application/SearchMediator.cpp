@@ -348,7 +348,7 @@ void SearchMediator::wire(const Context &ctx) {
 
   if (ctx.workspace_controller) {
     ctx.workspace_controller->setSearchSessionBoundCallback(
-        [ctx](const AppLogic::EditorSession *session,
+        [ctx](const Core::IEditorSessionView *session,
               Services::ClientDataService *client_data) {
           onSessionBound(ctx, session, client_data);
         });
@@ -375,7 +375,7 @@ void SearchMediator::onTabChanged(const Context &ctx,
 }
 
 void SearchMediator::onSessionBound(const Context &ctx,
-                                    const AppLogic::EditorSession *session,
+                                    const Core::IEditorSessionView *session,
                                     Services::ClientDataService *client_data) {
   if (ctx.search_controller) {
     const Brushes::BrushRegistry *registry =

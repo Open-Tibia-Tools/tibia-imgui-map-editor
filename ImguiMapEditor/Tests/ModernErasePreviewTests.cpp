@@ -1,4 +1,4 @@
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/CreatureBrush.h"
@@ -41,11 +41,11 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::PreviewAlertKind;
-using AppLogic::UnifiedMaskData;
-using AppLogic::WysiwygPreviewSilhouetteBuilder;
-using AppLogic::WysiwygPreviewSilhouetteRequest;
-using AppLogic::WysiwygPreviewSilhouetteResult;
+using Rendering::PreviewAlertKind;
+using Rendering::UnifiedMaskData;
+using Rendering::WysiwygPreviewSilhouetteBuilder;
+using Rendering::WysiwygPreviewSilhouetteRequest;
+using Rendering::WysiwygPreviewSilhouetteResult;
 using Core::HighlightMode;
 using Core::HighlightSettings;
 using Domain::ChunkedMap;

@@ -99,7 +99,7 @@ public:
    * @param current_client_index Client index to use
    * @return Load result with success/error
    */
-  MapLoadingResult createNewMap(const NewMapConfig &config,
+  MapLoadingResult createNewMap(const Domain::NewMapConfig &config,
                                 uint32_t current_client_index);
 
   /**
@@ -109,7 +109,7 @@ public:
    * Does NOT reload or destroy the existing ClientDataService.
    */
   MapLoadingResult createNewMapWithExistingClientData(
-      const NewMapConfig &config,
+      const Domain::NewMapConfig &config,
       Services::ClientDataService *existing_client_data,
       Services::SpriteManager *existing_sprite_manager);
 

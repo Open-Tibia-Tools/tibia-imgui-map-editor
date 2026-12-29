@@ -1,10 +1,10 @@
 #include "MapPanel.h"
 
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/IMapInputHandler.h"
 #include "Core/RenderLodPolicy.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"

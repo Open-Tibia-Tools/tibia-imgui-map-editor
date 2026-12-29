@@ -135,7 +135,7 @@ void wireParityValidatorDialog(const DialogCallbackWiring::Context &ctx) {
 
   if (ctx.workspace_controller) {
     ctx.workspace_controller->setParitySessionBoundCallback(
-        [ctx](AppLogic::EditorSession *session) {
+        [ctx](Core::IEditorSessionView *session) {
           DialogCallbackWiring::bindParityValidatorSession(ctx, session);
         });
     ctx.workspace_controller->setParitySessionUnboundCallback(
@@ -338,7 +338,7 @@ void DialogCallbackWiring::openExportMinimap(const Context &ctx) {
 }
 
 void DialogCallbackWiring::bindParityValidatorSession(
-    const Context &ctx, AppLogic::EditorSession *session) {
+    const Context &ctx, Core::IEditorSessionView *session) {
   if (!ctx.dialogs) {
     return;
   }
