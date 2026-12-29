@@ -27,14 +27,6 @@ namespace MapEditor::Services::GamePreview {
 
 [[nodiscard]] bool isDoorType(const Domain::ItemType* type) noexcept;
 
-[[nodiscard]] bool isDoorItem(
-    const Domain::Item* item,
-    const ClientDataService* client_data);
-
-[[nodiscard]] bool isToggleableHoleId(
-    uint32_t server_id,
-    const ClientDataService* client_data) noexcept;
-
 [[nodiscard]] const Domain::ItemType* resolvePreviewItemType(
     const Domain::Item* item,
     const Domain::TileOverrideList* tile_overrides,

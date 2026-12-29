@@ -56,7 +56,7 @@
     require(stackedGroundResolution.has_value() &&
                 stackedGroundResolution->brush == groundBrush,
             "ground resolver was confused by border stack ownership");
-    require(controller.canSelectBrushFromTile(*caveTile, PickMode::Ground),
+    require(controller.resolveBrushFromTile(*caveTile, PickMode::Ground).has_value(),
             "context menu should offer ground brush selection on bordered ground");
 
     MapEditor::AppLogic::CanvasModeCoordinator smokeMode(controller);

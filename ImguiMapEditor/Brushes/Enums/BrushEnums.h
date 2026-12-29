@@ -176,14 +176,12 @@ EdgeType parseEdgeName(std::string_view name);
  * Parse table alignment from XML attribute to TableAlign.
  */
 std::optional<TableAlign> tryParseTableAlign(std::string_view name);
-TableAlign parseTableAlign(std::string_view name);
 
 /**
  * Parse wall type from XML attribute to WallAlign.
  * Handles spaced strings like "east T", "north end"
  */
 std::optional<WallAlign> tryParseWallType(std::string_view name);
-WallAlign parseWallType(std::string_view name);
 
 /**
  * Parse door type from XML attribute to DoorType.

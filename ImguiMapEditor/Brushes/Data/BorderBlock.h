@@ -7,7 +7,6 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include <array>
 #include <cstdint>
-#include <string>
 #include <vector>
 #include <random>
 
@@ -37,11 +36,9 @@ public:
   void addMatchItem(uint32_t itemId);
   void addMatchBorderVariants(std::vector<uint32_t> candidateIds);
   void addMatchGroup(uint32_t matchGroup, EdgeType alignment);
-  void setMatchGroup(uint32_t matchGroup, EdgeType alignment);
   void addReplaceAction(uint32_t toReplaceId, uint32_t withId);
   void addReplaceBorderAction(std::vector<uint32_t> toReplaceIds,
                               uint32_t withId);
-  void setReplaceAction(uint32_t toReplaceId, uint32_t withId);
   void setDeleteAll(bool value) { deleteAll_ = value; }
   void setKeepBorder(bool value) { keepBorder_ = value; }
 
@@ -55,25 +52,8 @@ public:
   const std::vector<ReplaceAction> &getReplaceActions() const {
     return replaceActions_;
   }
-  uint32_t getMatchGroup() const {
-    return groupConditions_.empty() ? 0u : groupConditions_.front().group;
-  }
-  EdgeType getGroupMatchAlignment() const {
-    return groupConditions_.empty() ? EdgeType::None
-                                    : groupConditions_.front().alignment;
-  }
   size_t getRequiredMatchCount() const {
     return itemConditions_.size() + groupConditions_.size();
-  }
-  uint32_t getToReplaceId() const {
-    if (replaceActions_.empty() ||
-        replaceActions_.front().toReplaceIds.empty()) {
-      return 0;
-    }
-    return replaceActions_.front().toReplaceIds.front();
-  }
-  uint32_t getWithId() const {
-    return replaceActions_.empty() ? 0u : replaceActions_.front().withId;
   }
   bool isDeleteAll() const { return deleteAll_; }
   bool keepBorder() const { return keepBorder_; }
@@ -131,12 +111,6 @@ public:
   getItems(EdgeType edge) const;
 
   /**
-   * Set the owner brush name (for z-order comparison).
-   */
-  void setOwnerBrush(const std::string &name) { ownerBrush_ = name; }
-  const std::string &getOwnerBrush() const { return ownerBrush_; }
-
-  /**
    * Set ground equivalent ID for optional borders.
    */
   void setGroundEquivalent(uint32_t id) { groundEquivalent_ = id; }
@@ -157,9 +131,6 @@ public:
 private:
   // Items for each of 14 edge types: vector of (itemId, chance)
   std::array<std::vector<std::pair<uint32_t, uint32_t>>, kEdgeTypeCount> items_;
-
-  // Reference to owner brush (for z-order comparison)
-  std::string ownerBrush_;
 
   // Ground equivalent for optional borders
   uint32_t groundEquivalent_ = 0;

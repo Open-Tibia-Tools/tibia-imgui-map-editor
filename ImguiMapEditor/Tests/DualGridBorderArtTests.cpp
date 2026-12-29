@@ -116,7 +116,7 @@ struct BorderArtHarness {
     ctrl.setPreviewService(&preview); ctrl.setPreviewFactory(&previewFactory);
     grass = makeGroundBrush(reg, "ba_grass", 100, 10);
     dirt = makeGroundBrush(reg, "ba_dirt", 200, 20, 2100);
-    settings.getMutableExperimentalAutoborder().enable_border_art = true;
+    settings.updateExperimentalAutoborder([](auto &e) { e.enable_border_art = true; });
     ::TestHarness::setTestBrush(ctrl, dirt);
   }
 
@@ -172,10 +172,13 @@ void testSessionOnlyConfigAndDefaults() {
               !def.border_art_no_stacked_diagonals && !def.border_art_invert_inner_outer,
           "Border Art experimental config defaults mismatch");
 
-  BrushSettingsService s1; auto &exp = s1.getMutableExperimentalAutoborder();
-  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45;
-  exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
-  exp.border_art_allow_ground_core = exp.border_art_auto_reroll = false;
+  BrushSettingsService s1;
+  s1.updateExperimentalAutoborder([](auto &exp) {
+    exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+    exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
+    exp.border_art_allow_ground_core = exp.border_art_auto_reroll = false;
+  });
+  const auto &exp = s1.getExperimentalAutoborder();
   require(exp.hasAnyEnabled(), "hasAnyEnabled() must be true when enable_border_art is set");
 
   const auto tmpCfg = std::filesystem::temp_directory_path() / "tme_dual_grid_art_cfg_test.toml";
@@ -189,8 +192,8 @@ void testSessionOnlyConfigAndDefaults() {
   { ConfigService reader; reader.setConfigPath(tmpCfg); require(reader.load(), "temp config must load"); s2.loadFromConfig(reader); }
   require(!s2.getExperimentalAutoborder().enable_border_art && !s2.getExperimentalAutoborder().hasAnyEnabled(),
           "enable_border_art must remain session-only across config save/load");
-  exp.resetToStrictRmeParity();
-  require(!exp.enable_border_art && !exp.hasAnyEnabled(), "resetToStrictRmeParity() must clear enable_border_art");
+  s1.resetExperimentalAutoborder();
+  require(!exp.enable_border_art && !exp.hasAnyEnabled(), "resetExperimentalAutoborder() must clear enable_border_art");
 }
 
 void testExactVertexDiamondSharpCleanHollowAndOppositeCorner() {
@@ -229,8 +232,10 @@ void testExactVertexDiamondSharpCleanHollowAndOppositeCorner() {
       {{9, 9, 7}, 2111},  {{11, 9, 7}, 2110}, {{9, 10, 7}, 2109}, {{11, 10, 7}, 2108}};
   for (const bool allowCore : {true, false}) {
     BorderArtHarness h(0); h.fillGrass(7, 7, 14, 14);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; exp.border_art_allow_ground_core = allowCore;
+    h.settings.updateExperimentalAutoborder([allowCore](auto &exp) {
+      exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; exp.border_art_allow_ground_core = allowCore;
+    });
+    const auto &exp = h.settings.getExperimentalAutoborder();
     applyDiffs(h.map, planDualGridBorderArtFromVertices(h.map, *h.dirt, v2, exp, h.dirtCtx(), 1u));
     for (const auto &[p, id] : kCleanRim)
       require(sortedItemIds(h.map.getTile(p)) == Ids{id}, "Clean45 rim must emit S/N edges, diags, and bridge corners");
@@ -249,8 +254,10 @@ void testExactVertexDiamondSharpCleanHollowAndOppositeCorner() {
   // 3. SharpJagged hollow overlap clears existing own border on 4-edge core + opposite small corner (DSE+CNW).
   {
     BorderArtHarness h(0); h.fillGrass(8, 8, 28, 28);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.border_art_edge_style = BorderArtEdgeStyle::SharpJagged; exp.border_art_allow_ground_core = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.border_art_edge_style = BorderArtEdgeStyle::SharpJagged; exp.border_art_allow_ground_core = false;
+    });
+    const auto &exp = h.settings.getExperimentalAutoborder();
     const std::vector<Position> vSingle{{25, 25, 7}};
     applyDiffs(h.map, planDualGridBorderArtFromVertices(h.map, *h.dirt, vSingle, exp, h.dirtCtx(), 1u));
     require(sortedItemIds(h.map.getTile({25, 25, 7})) == Ids{2108}, "initial hollow 1-vertex must place DNW at (25,25)");
@@ -272,8 +279,9 @@ void testDetailStampPatternsParityVoidAutoBorderOffAndDrag() {
   for (const auto pattern : {BorderArtStampPattern::MicroPatch, BorderArtStampPattern::BranchingVein}) {
     for (const int brushSz : {0, 1, 2}) {
       BorderArtHarness h(brushSz);
-      auto &exp = h.settings.getMutableExperimentalAutoborder();
-      exp.border_art_stamp_pattern = pattern; exp.border_art_auto_reroll = true;
+      h.settings.updateExperimentalAutoborder([pattern](auto &exp) {
+        exp.border_art_stamp_pattern = pattern; exp.border_art_auto_reroll = true;
+      });
       h.preview.rerollSeed();
 
       const auto relA = captureRelativePreview(h, {12, 12, 7});
@@ -297,8 +305,9 @@ void testDetailStampPatternsParityVoidAutoBorderOffAndDrag() {
     // Hollow core (allow_ground_core=false) + AutoBorder (A) OFF: 0 Dirt grounds, pure borders over Grass.
     BorderArtHarness hCore(2); hCore.fillGrass(0, 0, 47, 47);
     hCore.settings.setAutoBorder(false);
-    auto &exp = hCore.settings.getMutableExperimentalAutoborder();
-    exp.border_art_stamp_pattern = pattern; exp.border_art_allow_ground_core = false;
+    hCore.settings.updateExperimentalAutoborder([pattern](auto &exp) {
+      exp.border_art_stamp_pattern = pattern; exp.border_art_allow_ground_core = false;
+    });
     for (int k = 0; k < 4; ++k) {
       hCore.preview.rerollSeed();
       requirePreviewMatchesCommit(hCore, {8 + k * 10, 24, 7}, "DetailStamp hollow AutoBorder OFF");
@@ -315,8 +324,9 @@ void testDetailStampPatternsParityVoidAutoBorderOffAndDrag() {
 
   // DetailStamp drag commits ONCE at initial click without double-stamp smearing.
   BorderArtHarness hDrag(1);
-  auto &exp = hDrag.settings.getMutableExperimentalAutoborder();
-  exp.border_art_stamp_pattern = BorderArtStampPattern::MicroPatch; exp.border_art_auto_reroll = false;
+  hDrag.settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.border_art_stamp_pattern = BorderArtStampPattern::MicroPatch; exp.border_art_auto_reroll = false;
+  });
   hDrag.preview.rerollSeed();
   const auto expectedFirst = captureAbsolutePreview(hDrag, {20, 20, 7});
   require(!expectedFirst.empty(), "DetailStamp drag initial preview must be non-empty");
@@ -353,10 +363,11 @@ void testEraseBoundsSeedParityAndAltSolidCore() {
             "Undo of Border Art erase must restore diagonals and small corners");
 
     // Map corner bounds safety at (0,0,7) and (47,47,7).
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
     for (const Position corner : {Position{0, 0, 7}, Position{47, 47, 7}}) {
       for (const auto style : {BorderArtEdgeStyle::SharpJagged, BorderArtEdgeStyle::Clean45}) {
-        exp.border_art_edge_style = style; exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
+        h.settings.updateExperimentalAutoborder([style](auto &exp) {
+          exp.border_art_edge_style = style; exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
+        });
         h.preview.rerollSeed(); h.preview.updateCursor(corner);
         require(!h.preview.getPreviewTiles().empty() && h.ctrl.applyBrush(corner), "Border Art corner preview/apply failed");
         require(h.ctrl.eraseBrush(corner, Modifiers::Ctrl), "Border Art corner erase failed");
@@ -397,8 +408,10 @@ void testEraseBoundsSeedParityAndAltSolidCore() {
     h.map.removeTile({16, 16, 7});
     h.map.getTile({15, 16, 7})->addItem(std::make_unique<Item>(2100));
     h.map.markChanged();
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; exp.border_art_allow_ground_core = true;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; exp.border_art_allow_ground_core = true;
+    });
+    const auto &exp = h.settings.getExperimentalAutoborder();
     requirePreviewMatchesCommit(h, {16, 16, 7}, "Clean45 Alt DetailStamp", Modifiers::Alt);
 
     std::vector<Position> v3x3;

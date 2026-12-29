@@ -176,10 +176,12 @@ inline void runAutoborderEdgeCases() {
 
     // A2d. AutoBorder ON + Smart-Auto Feathering + protectWalls: CarpetBrush preview == commit & continuous drag.
     resetRoom();
-    h.settings.getMutableExperimentalAutoborder().setEdgeFeatheringEnabled(true);
-    h.settings.getMutableExperimentalAutoborder().edge_feathering_strength = 0.70f;
-    h.settings.getMutableExperimentalAutoborder().edge_feathering_scale = 2;
-    h.settings.getMutableExperimentalAutoborder().edge_feathering_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.70f;
+      exp.edge_feathering_scale = 2;
+      exp.edge_feathering_auto_reroll = false;
+    });
     ::TestHarness::setTestBrush(h.ctrl, carpet);
     h.preview.rerollSeed();
     h.preview.updateCursor({22, 20, 7});
@@ -211,7 +213,7 @@ inline void runAutoborderEdgeCases() {
     }
     require(carpetOutside >= 14,
             "CarpetBrush Smart-Auto drag must paint a continuous outdoor corridor");
-    h.settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
+    h.settings.resetExperimentalAutoborder();
 
     resetRoom();
     ::TestHarness::setTestBrush(h.ctrl, dirt);
@@ -228,8 +230,10 @@ inline void runAutoborderEdgeCases() {
     resetRoom();
     h.settings.setExactBrushSize(true);
     h.settings.setBrushSizeAxes(4, 4);
-    h.settings.getMutableExperimentalAutoborder().setBorderArtEnabled(true);
-    h.settings.getMutableExperimentalAutoborder().border_art_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setBorderArtEnabled(true);
+      exp.border_art_auto_reroll = false;
+    });
     h.preview.updateCursor({20, 20, 7});
     require(h.preview.getPreviewTiles().empty(),
             "even-sized 4x4 Raw-Shape anchored directly on wall must emit empty preview");

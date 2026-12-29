@@ -221,8 +221,9 @@ void testStackModeFreehandShiftAndSmartAutoFeatherDrag(StackTestEnv &env) {
 
   // SmartAutoFeather drag preserves stackScope
   settings.setExactBrushSize(true); settings.setBrushSizeAxes(3, 3);
-  auto &exp = settings.getMutableExperimentalAutoborder();
-  exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.25f;
+  settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.25f;
+  });
   ctrl.beginStroke(0, false);
   ctrl.continueStroke({13, 13, 7}); ctrl.continueStroke({14, 13, 7});
   require(ctrl.endStroke(), "SmartAutoFeather stack drag must commit");

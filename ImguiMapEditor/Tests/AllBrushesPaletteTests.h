@@ -234,13 +234,13 @@ inline void testBrushRegistryClearMaterialsPreservesExternalBrushes() {
   requireCheck(reg.getOrCreateRAWBrush(4526) != nullptr,
                "Expected RAW brush before clearMaterials");
 
-  const uint64_t clearEpochBefore = reg.getClearEpoch();
+  const uint64_t mutationEpochBefore = reg.getMutationEpoch();
   const uint64_t namedEpochBefore = reg.getNamedBrushEpoch();
 
   reg.clearMaterials();
 
-  requireCheck(reg.getClearEpoch() == clearEpochBefore + 1,
-               "clearMaterials must advance clear epoch");
+  requireCheck(reg.getMutationEpoch() > mutationEpochBefore,
+               "clearMaterials must advance mutation epoch");
   requireCheck(reg.getNamedBrushEpoch() > namedEpochBefore,
                "clearMaterials must advance named brush epoch");
   requireCheck(reg.getNamedBrushes().empty(),

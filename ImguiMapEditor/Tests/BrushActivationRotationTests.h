@@ -151,28 +151,28 @@ inline void runAll() {
   //    Z/X and Shift+Z/X must cycle the brush under cursor, NOT rotate selected chair or toggle zones.
   session->getSelectionService().selectItem(map, chairPos, 0);
   check(!session->getSelectionService().isEmpty(), "Precondition: chair selected");
-  const int var0 = ctrl.getBrushVariation();
+  const size_t var0 = chairDoodad->getVariation();
   const bool zonesBefore = viewSettings.show_zones;
 
   hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
-  check(ctrl.getBrushVariation() == var0 + 1 &&
+  check(chairDoodad->getVariation() == var0 + 1u &&
             tile->getItem(0)->getServerId() == 1650,
         "X in Paint mode with Doodad must advance brush variation without rotating selected chair");
 
   hkCtrl.processKey(KeyCode::Z, KeyMod::None, true, false);
-  check(ctrl.getBrushVariation() == var0 &&
+  check(chairDoodad->getVariation() == var0 &&
             tile->getItem(0)->getServerId() == 1650,
         "Z in Paint mode with Doodad must rewind brush variation without rotating selected chair");
 
   const auto seedBefore = session->getPreviewService().getCurrentSeed();
   hkCtrl.processKey(KeyCode::X, KeyMod::Shift, true, false);
-  check(ctrl.getBrushVariation() == (var0 + 1) % 4 &&
+  check(chairDoodad->getVariation() == (var0 + 1u) % 4u &&
             session->getPreviewService().getCurrentSeed() == seedBefore &&
             tile->getItem(0)->getServerId() == 1650,
         "Shift+X with Doodad must cycle variant in-place without rotating selected chair");
 
   hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true, false);
-  check(ctrl.getBrushVariation() == var0 &&
+  check(chairDoodad->getVariation() == var0 &&
             session->getPreviewService().getCurrentSeed() == seedBefore &&
             viewSettings.show_zones == zonesBefore &&
             tile->getItem(0)->getServerId() == 1650,

@@ -437,6 +437,54 @@ DoorType getDoorTypeForTile(const Domain::Tile &tile,
   return DoorType::Undefined;
 }
 
+std::vector<GroundBrush *>
+findBorderGroundsForItem(const BrushRegistry &registry,
+                         const Domain::Item *item) {
+  std::vector<GroundBrush *> matches;
+  if (!item) {
+    return matches;
+  }
+
+  auto appendByServerId = [&](uint16_t sid) {
+    if (sid == 0u) {
+      return;
+    }
+    const auto *md = registry.getBorderItemMetadata(sid);
+    const uint32_t tid = md ? md->primaryTemplateId : 0u;
+    auto found = registry.getGroundBrushesUsingBorder(tid, sid);
+    matches.insert(matches.end(), found.begin(), found.end());
+  };
+
+  if (IBrush *owner = resolveNonRawOwnerMut(item, registry)) {
+    if (owner->getType() == BrushType::Border) {
+      const auto *bb = static_cast<const BorderBrush *>(owner);
+      auto found = registry.getGroundBrushesUsingBorder(bb->getBorderId());
+      matches.insert(matches.end(), found.begin(), found.end());
+    } else if (owner->getType() == BrushType::Ground) {
+      matches.push_back(static_cast<GroundBrush *>(owner));
+      appendByServerId(Helpers::tryGetServerId16(item));
+    } else if (owner->getType() == BrushType::OptionalBorder) {
+      appendByServerId(Helpers::tryGetServerId16(item));
+    }
+  } else if (const uint16_t sid = Helpers::tryGetServerId16(item);
+             sid != 0u && registry.isRegisteredBorderItem(sid)) {
+    appendByServerId(sid);
+  }
+
+  std::sort(matches.begin(), matches.end(),
+            [](const GroundBrush *a, const GroundBrush *b) {
+              const int cmp =
+                  Utils::compareIgnoreCaseAscii(a->getName(), b->getName());
+              if (cmp != 0) {
+                return cmp < 0;
+              }
+              return a->getName() != b->getName() ? a->getName() < b->getName()
+                                                  : a < b;
+            });
+  matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
+  return matches;
+}
+
 std::vector<IBrush *>
 resolveGroundBrushesFromTile(const BrushRegistry *registry,
                              const Domain::Tile &tile,
@@ -459,36 +507,8 @@ resolveGroundBrushesFromTile(const BrushRegistry *registry,
     if (!item || item == tileGround) {
       return;
     }
-    auto appendByServerId = [&](uint16_t sid) {
-      if (sid == 0) {
-        return;
-      }
-      const auto *md = registry->getBorderItemMetadata(sid);
-      const uint32_t tid = md ? md->primaryTemplateId : 0u;
-      auto matches = registry->getGroundBrushesUsingBorder(tid, sid);
-      dest.insert(dest.end(), matches.begin(), matches.end());
-    };
-    if (IBrush *owner = resolveNonRawOwnerMut(item, *registry)) {
-      if (owner->getType() == BrushType::Border) {
-        const auto *bb = static_cast<const BorderBrush *>(owner);
-        auto matches = registry->getGroundBrushesUsingBorder(bb->getBorderId());
-        dest.insert(dest.end(), matches.begin(), matches.end());
-        return;
-      }
-      if (owner->getType() == BrushType::Ground) {
-        dest.push_back(static_cast<GroundBrush *>(owner));
-        appendByServerId(Helpers::tryGetServerId16(item));
-        return;
-      }
-      if (owner->getType() == BrushType::OptionalBorder) {
-        appendByServerId(Helpers::tryGetServerId16(item));
-      }
-      return;
-    }
-    const uint16_t sid = Helpers::tryGetServerId16(item);
-    if (sid != 0 && registry->isRegisteredBorderItem(sid)) {
-      appendByServerId(sid);
-    }
+    auto found = findBorderGroundsForItem(*registry, item);
+    dest.insert(dest.end(), found.begin(), found.end());
   };
 
   auto appendSortedUnique = [&result](std::vector<GroundBrush *> &group) {

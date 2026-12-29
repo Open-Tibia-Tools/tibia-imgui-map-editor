@@ -148,7 +148,6 @@ void testAutoborderRolesAndNoOpFallback() {
   grassBrush->setZOrder(20);
   Brushes::BorderBlock borderBlock;
   borderBlock.setTemplateId(1u);
-  borderBlock.setOwnerBrush("grass");
   for (uint8_t e = 1; e <= 12; ++e) {
     borderBlock.addItem(static_cast<Brushes::EdgeType>(e), 150, 10);
   }

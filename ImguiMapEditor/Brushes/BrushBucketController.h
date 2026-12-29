@@ -86,9 +86,6 @@ public:
   }
 
   [[nodiscard]] bool isHoldActive() const noexcept { return bucketHoldActive_; }
-  [[nodiscard]] bool isIgnoringCtrlUntilReleased() const noexcept {
-    return bucketIgnoreCtrlUntilReleased_;
-  }
   [[nodiscard]] uint32_t
   resolveEffectiveModifiers(uint32_t rawModifiers) noexcept;
 

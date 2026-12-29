@@ -19,7 +19,6 @@ public:
 
   [[nodiscard]] virtual std::string_view systemId() const noexcept = 0;
   virtual void setActiveZoneId(uint16_t zone_id) = 0;
-  [[nodiscard]] virtual uint16_t activeZoneId() const noexcept = 0;
 
   [[nodiscard]] virtual bool canDraw(const Domain::ChunkedMap &map,
                                      const Domain::Position &pos) const = 0;

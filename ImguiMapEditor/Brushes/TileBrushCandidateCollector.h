@@ -2,6 +2,8 @@
 
 #include "Brushes/BrushPickTypes.h"
 #include "Brushes/BrushTileResolver.h"
+#include <optional>
+#include <vector>
 
 namespace MapEditor::Domain {
 class Item;
@@ -9,6 +11,33 @@ class Tile;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Brushes {
+
+class BrushRegistry;
+class BuiltinBrushSet;
+
+struct ItemBrushCandidateContext {
+  const BrushRegistry *registry = nullptr;
+  const BuiltinBrushSet *builtins = nullptr;
+  bool allowRegistryDoorFallback = false;
+  bool collectionOnly = false;
+};
+
+/**
+ * Builds a RAW brush selection for a single valid item (or nullopt).
+ */
+[[nodiscard]] std::optional<ResolvedBrushSelection>
+makeRawItemBrushSelection(const Domain::Item &item);
+
+/**
+ * Collects unique matching brush candidates for a single tile item and
+ * BrushPickMode (Raw, Ground, Border, Wall, WallDecoration, Doodad, Carpet,
+ * Table, Door) without mutating BrushRegistry.
+ */
+void collectItemBrushCandidates(const ItemBrushCandidateContext &ctx,
+                                const Domain::Tile &tile,
+                                const Domain::Item &item, bool isGround,
+                                BrushPickMode mode,
+                                std::vector<ResolvedBrushSelection> &out);
 
 /**
  * Collects all matching brush candidates on a tile for a given BrushPickMode in

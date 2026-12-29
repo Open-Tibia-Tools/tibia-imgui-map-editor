@@ -314,7 +314,7 @@ inline void runAll() {
               MapEditor::Core::BrushActivationReason::ContextMenuPick),
           "selectResolvedBrush(doodad composite) must succeed");
     check(controller.getCurrentBrush() == d1Ptr &&
-              controller.getBrushVariation() == 2,
+              d1Ptr->getVariation() == 2u,
           "Activating doodad candidate must preserve matched composite variation");
 
     // Collection must exclude dHidden (visibleInPalette=false) and include d1, d2, rawColl, and dirt ground LAST.

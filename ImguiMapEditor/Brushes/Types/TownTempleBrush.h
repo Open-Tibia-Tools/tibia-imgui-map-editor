@@ -19,7 +19,6 @@ public:
 
   using PickCallback = std::function<void(const Domain::Position &)>;
   using CancelCallback = std::function<void()>;
-  using CompletedCallback = std::function<void()>;
 
   TownTempleBrush() = default;
   ~TownTempleBrush() override = default;
@@ -53,9 +52,6 @@ public:
   [[nodiscard]] uint32_t getTownId() const noexcept { return townId_; }
 
   void beginPickMode(PickCallback onPick, CancelCallback onCancel);
-  void setCompletedCallback(CompletedCallback onCompleted) {
-    onCompleted_ = std::move(onCompleted);
-  }
   [[nodiscard]] bool isPickMode() const noexcept {
     return pickCallback_ != nullptr;
   }
@@ -69,7 +65,6 @@ private:
   uint32_t townId_ = 0;
   PickCallback pickCallback_;
   CancelCallback cancelCallback_;
-  CompletedCallback onCompleted_;
   std::optional<Domain::Position> pendingPickedPos_;
   bool appliedDirect_ = false;
 };

@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushTileResolver.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushSystem.h"
@@ -253,13 +254,13 @@ void testRelationsUnbrushedRegistryAndLookup() {
   auto *tSmart = map.getTile({5, 5, 7});
   tSmart->setOptionalBorder(true);
   tSmart->setOptionalBorderBrushId(reg.getBrushId(&opt));
-  require(reg.resolveBrushForTile(*tSmart) == ally,
-          "resolveBrushForTile must pick ground over optional_border_brush_id");
+  require(BrushTileResolver::resolveRegistryBrushForTile(reg, *tSmart) == ally,
+          "resolveRegistryBrushForTile must pick ground over optional_border_brush_id");
   auto *tVoidOpt = map.getOrCreateTile({20, 20, 7});
   tVoidOpt->setOptionalBorder(true);
   tVoidOpt->setOptionalBorderBrushId(reg.getBrushId(&opt));
-  require(reg.resolveBrushForTile(*tVoidOpt) == &opt,
-          "resolveBrushForTile must fall back to optional_border_brush_id on void tile");
+  require(BrushTileResolver::resolveRegistryBrushForTile(reg, *tVoidOpt) == &opt,
+          "resolveRegistryBrushForTile must fall back to optional_border_brush_id on void tile");
 }
 
 // 5. OptionalBorder fixes: AutoBorder OFF, no 3x3 over-expansion, void orphan scrub

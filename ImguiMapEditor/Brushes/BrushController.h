@@ -73,6 +73,9 @@ public:
   [[nodiscard]] const BrushRegistry *getBrushRegistry() const noexcept {
     return selection_.getRegistry();
   }
+  [[nodiscard]] const BuiltinBrushSet *getBuiltinBrushSet() const noexcept {
+    return builtins_.get();
+  }
   void setTilesMutatedCallback(TilesMutatedCallback callback) {
     stroke_.setTilesMutatedCallback(std::move(callback));
   }
@@ -175,12 +178,6 @@ public:
   [[nodiscard]] BrushCandidateList
   resolveBrushesFromTile(const Domain::Tile &tile, BrushPickMode mode,
                          const Domain::Item *preferredItem = nullptr) const;
-  [[nodiscard]] bool
-  canSelectBrushFromTile(const Domain::Tile &tile,
-                         BrushPickMode mode = BrushPickMode::Smart,
-                         const Domain::Item *preferredItem = nullptr) const {
-    return resolveBrushFromTile(tile, mode, preferredItem).has_value();
-  }
   [[nodiscard]] std::vector<IBrush *> resolveGroundBrushesFromTile(
       const Domain::Tile &tile,
       const Domain::Item *preferredItem = nullptr) const;
@@ -207,9 +204,6 @@ public:
 
   [[nodiscard]] bool isBucketHoldActive() const noexcept {
     return bucket_.isHoldActive();
-  }
-  [[nodiscard]] bool isIgnoringBucketCtrlUntilReleased() const noexcept {
-    return bucket_.isIgnoringCtrlUntilReleased();
   }
   [[nodiscard]] uint32_t
   resolveEffectiveBucketModifiers(uint32_t rawModifiers) noexcept {
@@ -301,9 +295,6 @@ public:
   void cycleBrushVariation(int delta) { selection_.cycleBrushVariation(delta); }
   void cycleDoodadVariantInPlace(int delta) {
     selection_.cycleDoodadVariantInPlace(delta);
-  }
-  [[nodiscard]] int getBrushVariation() const noexcept {
-    return selection_.getVariation();
   }
   void setBrushVariation(int variation) {
     selection_.setBrushVariation(variation);

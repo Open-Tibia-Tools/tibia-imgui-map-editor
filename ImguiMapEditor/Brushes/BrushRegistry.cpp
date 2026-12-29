@@ -1,6 +1,5 @@
 #include "BrushRegistry.h"
 
-#include "Brushes/BrushTileResolver.h"
 #include "Domain/Item.h"
 #include "Domain/Outfit.h"
 #include "Services/ClientDataService.h"
@@ -463,12 +462,6 @@ BrushRegistry::getRegisteredBrushesForItem(uint16_t itemId) const noexcept {
              : std::span<IBrush *const>{};
 }
 
-IBrush *BrushRegistry::resolveBrushForTile(const Domain::Tile &tile,
-                                           bool includeHouse) const {
-  return BrushTileResolver::resolveRegistryBrushForTile(*this, tile,
-                                                        includeHouse);
-}
-
 BrushId BrushRegistry::getBrushId(const IBrush *brush) const {
   if (!brush) return InvalidBrushId;
   const auto it = brush_ids_.find(brush);
@@ -531,7 +524,6 @@ void BrushRegistry::clear() {
   brushes_by_id_.clear();
   ++brush_mutation_epoch_;
   ++named_brush_epoch_;
-  ++brush_clear_epoch_;
 }
 
 void BrushRegistry::clearMaterials() {
@@ -554,7 +546,6 @@ void BrushRegistry::clearMaterials() {
   brushes_by_id_ = std::move(preservedById);
   ++brush_mutation_epoch_;
   ++named_brush_epoch_;
-  ++brush_clear_epoch_;
 }
 
 std::vector<IBrush *> BrushRegistry::getAllBrushes() const {

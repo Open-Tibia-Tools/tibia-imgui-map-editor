@@ -193,7 +193,7 @@ snow_footprint_pairs = [[50060, 50061]]
     // registerDoorTogglePair keeps PreviewInteractionCatalog in sync immediately.
     cd.registerDoorTogglePair(9100, 9101);
     require(cd.getPreviewInteractions().resolveDoorOrWindowToggle(9100) == 9101 &&
-                cd.getPreviewInteractions().isDoorOrWindow(9101),
+                cd.getPreviewInteractions().resolveDoorOrWindowToggle(9101) != 0,
             "registerDoorTogglePair must keep PreviewInteractionCatalog in sync");
 
     // buildAttributeDoors must never pair an adjacent door into a static_door_ids entry.

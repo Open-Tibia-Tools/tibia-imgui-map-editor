@@ -542,9 +542,10 @@ void testTraversalAndRmbAndSimulator() {
   require(!effectiveItemBlocksProjectile(ud_ptr, ud_eff, ud_list) &&
               !effectiveItemIsUnpassable(ud_ptr, ud_eff, ud_list),
           "Unpaired opened door must invert both BlockMissiles and Unpassable");
-  require(isToggleableHoleId(468, &cd) && isToggleableHoleId(293, &cd) &&
-              !isToggleableHoleId(999999, &cd),
-          "isToggleableHoleId must delegate to PreviewInteractionCatalog with uint16 bounds");
+  require(cd.getPreviewInteractions().isOpenableHole(468) &&
+              cd.getPreviewInteractions().isOpenableHole(293) &&
+              !cd.getPreviewInteractions().isOpenableHole(999999),
+          "PreviewInteractionCatalog::isOpenableHole must enforce uint16 bounds");
   std::cout << "[PASS] TileTraversalRules, RMB actions, zero mutation & PreviewPlayerSimulator\n";
 }
 

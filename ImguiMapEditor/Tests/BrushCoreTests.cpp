@@ -384,15 +384,15 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   DummyBrush brushB("brush_b", BrushType::Ground, true, 3);
 
   ::TestHarness::setTestBrush(controller, &doodadA);
-  require(controller.getBrushVariation() == 0 && controller.isPaintMode() &&
+  require(doodadA.getVariation() == 0u && controller.isPaintMode() &&
               controller.getSelectedBrush() == &doodadA &&
               controller.getActivePaintBrush() == &doodadA,
           "Initial brush activation must enter Paint mode at variation 0");
   controller.setBrushVariation(1);
-  require(controller.getBrushVariation() == 1 && controller.isPaintMode(),
+  require(doodadA.getVariation() == 1u && controller.isPaintMode(),
           "setBrushVariation updates variation while staying in Paint mode");
   controller.cycleBrushVariation(1);
-  require(controller.getBrushVariation() == 2 && controller.isPaintMode(),
+  require(doodadA.getVariation() == 2u && controller.isPaintMode(),
           "cycleBrushVariation increments variation while staying in Paint mode");
   controller.setBrushThickness(0.25f);
   require(controller.isPaintMode(),
@@ -416,11 +416,11 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   // Switch A -> B -> A preserves A's variation; Space (toggleSelectionTool)
   // toggles between Select mode and the active brush.
   ::TestHarness::setTestBrush(controller, &brushB);
-  require(controller.getBrushVariation() == 0 &&
+  require(brushB.getVariation() == 0u &&
               controller.getCurrentBrush() == &brushB,
           "Brush B starts active at variation 0");
   ::TestHarness::setTestBrush(controller, &doodadA);
-  require(controller.getBrushVariation() == 2,
+  require(doodadA.getVariation() == 2u,
           "Switching back to A must preserve A's variation");
 
   MapEditor::AppLogic::CanvasModeCoordinator mode(controller);

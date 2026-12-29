@@ -175,7 +175,7 @@ struct DrawContext {
   const Services::BrushSettingsService *brushSettings = nullptr;
   const Services::ClientDataService *clientData = nullptr;
   const BrushRegistry *brushRegistry = nullptr;
-  mutable std::mt19937 *rng = nullptr;
+  std::mt19937 *rng = nullptr;
   BrushId ownerBrushId = InvalidBrushId;
   struct AltGroundReplaceState {
     bool active = false;
@@ -183,7 +183,7 @@ struct DrawContext {
     const class GroundBrush *replaceBrush = nullptr;
     uint16_t replaceRawGroundId = 0;
   };
-  mutable AltGroundReplaceState *altReplace = nullptr;
+  AltGroundReplaceState *altReplace = nullptr;
   const Services::Autoborder::AutoborderExperimentalConfig *experimentalConfig =
       nullptr;
   const IBrush *activeStrokeBrush = nullptr;

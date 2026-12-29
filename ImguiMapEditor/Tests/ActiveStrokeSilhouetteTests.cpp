@@ -133,7 +133,6 @@ struct StrokeTestRig {
     grass->setZOrder(200);
     Brushes::BorderBlock gb;
     gb.setTemplateId(1u);
-    gb.setOwnerBrush("grass");
     gb.addItem(Brushes::EdgeType::E, 151u, 1u);
     gb.addItem(Brushes::EdgeType::W, 152u, 1u);
     gb.addItem(Brushes::EdgeType::N, 153u, 1u);

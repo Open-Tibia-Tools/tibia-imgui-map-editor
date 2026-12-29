@@ -117,7 +117,6 @@ public:
     return thicknessDenominator_;
   }
   [[nodiscard]] bool isOneSize() const { return oneSize_; }
-  [[nodiscard]] bool isOnBlocking() const noexcept { return onBlocking_; }
   [[nodiscard]] bool removesOptionalBorder() const {
     return removeOptionalBorder_;
   }
@@ -153,10 +152,6 @@ public:
                        const Domain::ChunkedMap *map = nullptr,
                        bool forcePlace = false,
                        std::optional<uint32_t> seed = std::nullopt) const;
-  bool applyPlacementLayout(Domain::ChunkedMap &map,
-                            const Domain::Position &center,
-                            const DoodadLayout &layout,
-                            const DrawContext &ctx) const;
   bool applyPlacementPlan(Domain::ChunkedMap &map,
                           const Domain::Position &center,
                           const PlacementPlan &plan,

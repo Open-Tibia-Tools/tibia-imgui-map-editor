@@ -47,8 +47,10 @@ void testBorderClassificationAndStackReorder(
 
   Brushes::BrushRegistry reg;
   reg.setClientDataService(&client);
-  reg.registerBorderItemMetadata(
-      102u, Brushes::BrushRegistry::BorderItemMetadata{.group = 1u});
+  Brushes::BorderBlock border_block;
+  border_block.setGroup(1u);
+  border_block.addItem(Brushes::EdgeType::None, 102u, 1u);
+  reg.registerBorderBlockMetadata(border_block);
   auto ground_brush =
       std::make_unique<Brushes::GroundBrush>("grass_gb", 100u, reg);
   auto *ground_brush_ptr = ground_brush.get();

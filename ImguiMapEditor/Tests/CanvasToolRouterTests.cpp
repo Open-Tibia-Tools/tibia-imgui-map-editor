@@ -414,7 +414,8 @@ void testCtrlDIgnoreUntilReleased() {
         "Initial held Ctrl after Ctrl+D must not enable erase modifier");
   check(!ctrl.confirmBucketAt({3, 3, 7}, Modifiers::Ctrl) &&
             caP->ownsItem(t->getItem(0)) &&
-            ctrl.isIgnoringBucketCtrlUntilReleased(),
+            (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+             Modifiers::Ctrl) == 0,
         "Held Ctrl after Ctrl+D must keep preview/commit parity");
   (void)ctrl.resolveEffectiveBucketModifiers(0);
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
@@ -429,12 +430,12 @@ void testCtrlDIgnoreUntilReleased() {
   ::TestHarness::setTestBrush(ctrl, cbP);
   check(mode.toggleBucketMode(true), "Enter Carpet Bucket toggle");
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
-         Modifiers::Ctrl) == 0 &&
-            ctrl.isIgnoringBucketCtrlUntilReleased(),
+         Modifiers::Ctrl) == 0,
         "Toggle-mode Ctrl+D must suppress erase modifier while Ctrl is held");
   check(ctrl.confirmBucketAt({3, 3, 7}, Modifiers::Ctrl) &&
             cbP->ownsItem(t->getItem(0)) &&
-            ctrl.isIgnoringBucketCtrlUntilReleased(),
+            (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+             Modifiers::Ctrl) == 0,
         "Click with held Ctrl after Ctrl+D must swap (not erase) and keep guard");
   (void)ctrl.resolveEffectiveBucketModifiers(0);
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
@@ -519,7 +520,8 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, false);
   check(ctrl.isBucketMode() && !ctrl.isBucketHoldActive(),
         "Toggle mode Ctrl+D must activate persistent Bucket mode");
-  check(ctrl.isIgnoringBucketCtrlUntilReleased(),
+  check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+         Modifiers::Ctrl) == 0,
         "Toggle mode Ctrl+D must suppress initial held Ctrl erase flash");
 
   hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, true);

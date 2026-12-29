@@ -140,9 +140,8 @@ void testUncapped80x80BaseWallAndStackedCarpet() {
     const Position outsideMask[1] = {{6, 6, 7}};
     check(!ctrl.confirmBucketAt({3, 2, 7}, Modifiers::Ctrl, outsideMask),
           "Click outside explicit mask must fail");
-    check(ctrl.isIgnoringBucketCtrlUntilReleased() &&
-              (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
-               Modifiers::Ctrl) == 0,
+    check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+           Modifiers::Ctrl) == 0,
           "Rejected click must preserve ignoreCtrlUntilReleased");
   }
 }

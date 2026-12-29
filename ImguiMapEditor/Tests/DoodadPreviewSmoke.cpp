@@ -415,7 +415,7 @@ int main() {
       const auto rTiles0 = sPreview.getPreviewTiles();
       sCtrl.cycleBrushVariation(1);
       const auto rSeed1 = sPreview.getCurrentSeed();
-      require(rSeed1 != rSeed0 && sCtrl.getBrushVariation() == 0,
+      require(rSeed1 != rSeed0 && roses->getVariation() == 0u,
               "scatter X must reroll seed while preserving variation");
       sCtrl.cycleBrushVariation(-1);
       require(sPreview.getCurrentSeed() == rSeed0 &&
@@ -424,16 +424,16 @@ int main() {
 
       sCtrl.cycleDoodadVariantInPlace(1); // alt 0 -> alt 1 (item 2762)
       const auto rTilesV1 = sPreview.getPreviewTiles();
-      require(sCtrl.getBrushVariation() == 1 && sPreview.getCurrentSeed() == rSeed0 &&
+      require(roses->getVariation() == 1u && sPreview.getCurrentSeed() == rSeed0 &&
                   sameCoords(rTiles0, rTilesV1) && allItemsMatch(rTilesV1, 2762),
               "Shift+X on roses must lock alt 1 (2762) without moving tiles or changing seed");
       sCtrl.cycleDoodadVariantInPlace(1); // alt 1 -> alt 2 (item 2763)
       const auto rTilesV2 = sPreview.getPreviewTiles();
-      require(sCtrl.getBrushVariation() == 2 && sPreview.getCurrentSeed() == rSeed0 &&
+      require(roses->getVariation() == 2u && sPreview.getCurrentSeed() == rSeed0 &&
                   sameCoords(rTiles0, rTilesV2) && allItemsMatch(rTilesV2, 2763),
               "Shift+X on roses must lock alt 2 (2763) without moving tiles or changing seed");
       sCtrl.cycleDoodadVariantInPlace(-1); // alt 2 -> alt 1
-      require(sCtrl.getBrushVariation() == 1 && sPreview.getCurrentSeed() == rSeed0 &&
+      require(roses->getVariation() == 1u && sPreview.getCurrentSeed() == rSeed0 &&
                   layoutsEqual(sPreview.getPreviewTiles(), rTilesV1),
               "Shift+Z on roses must step back in place without moving tiles");
 

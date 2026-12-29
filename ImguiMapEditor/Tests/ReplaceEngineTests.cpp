@@ -569,7 +569,6 @@ void testP10PostBorderizeSingleUndoRedo() {
   dirt->setZOrder(20);
   dirt->addGroundItem(101, 100);
   BorderBlock b;
-  b.setOwnerBrush("dirt");
   b.setTemplateId(1);
   const std::array<EdgeType, 12> edges = {
       EdgeType::N,   EdgeType::E,   EdgeType::S,   EdgeType::W,

@@ -16,9 +16,6 @@ public:
     return Domain::ZoneSystems::kCanary;
   }
   void setActiveZoneId(uint16_t zone_id) override { active_zone_id_ = zone_id; }
-  [[nodiscard]] uint16_t activeZoneId() const noexcept override {
-    return active_zone_id_;
-  }
 
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override {
@@ -74,9 +71,6 @@ public:
     return Domain::ZoneSystems::kTfs;
   }
   void setActiveZoneId(uint16_t zone_id) override { active_zone_id_ = zone_id; }
-  [[nodiscard]] uint16_t activeZoneId() const noexcept override {
-    return active_zone_id_;
-  }
 
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override {

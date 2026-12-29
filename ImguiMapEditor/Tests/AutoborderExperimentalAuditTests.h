@@ -90,10 +90,11 @@ inline void runAutoborderExperimentalAuditTests() {
     h.settings.setDrawOnFloorBelow(true);
     h.settings.setFloorBelowOffsetX(-1);
     h.settings.setFloorBelowOffsetY(-1);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.enable_edge_feathering = true;
-    exp.edge_feathering_strength = 0.85f;
-    exp.edge_feathering_scale = 1;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.enable_edge_feathering = true;
+      exp.edge_feathering_strength = 0.85f;
+      exp.edge_feathering_scale = 1;
+    });
 
     ::TestHarness::setTestBrush(h.ctrl, multi);
     h.preview.rerollSeed();
@@ -378,10 +379,11 @@ inline void runAutoborderExperimentalAuditTests() {
             "passable ground/border must keep curved DNW+DNE resolution");
 
     // 5b. Feathered 9x9 grass on water & dirt floor on dirt wall: preview==commit, no DNW+DNE or CSW+CSE stacks.
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 1.0f;
-    exp.edge_feathering_scale = 4;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 1.0f;
+      exp.edge_feathering_scale = 4;
+    });
     h.settings.setStandardSize(4); // radius 4 -> 9x9, tests full-span feathered stroke
     ::TestHarness::setTestBrush(h.ctrl, grass);
     for (int32_t y = 20; y <= 34; ++y)
@@ -440,11 +442,12 @@ inline void runAutoborderExperimentalAuditTests() {
       for (int32_t x = 5; x <= 40; ++x) placeGround(h.map, h.reg, grass, {x, y, 7});
     h.map.markChanged();
 
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 0.85f;
-    exp.edge_feathering_scale = 2;
-    exp.edge_feathering_auto_reroll = true;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.85f;
+      exp.edge_feathering_scale = 2;
+      exp.edge_feathering_auto_reroll = true;
+    });
     h.settings.setStandardSize(2);
     h.settings.setAutoBorder(true);
 

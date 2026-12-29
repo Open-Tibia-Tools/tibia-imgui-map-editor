@@ -33,7 +33,6 @@ struct BrushFootprint {
   int size_x = 1;
   int size_y = 1;
   bool exact = true;
-  bool aspect_locked = true;
   int span_x = 1;
   int span_y = 1;
   int min_offset_x = 0;
@@ -100,7 +99,6 @@ public:
   [[nodiscard]] int getEffectiveAxisSpanX() const noexcept;
   [[nodiscard]] int getEffectiveAxisSpanY() const noexcept;
   [[nodiscard]] BrushFootprint getBrushFootprint(bool forceSquare = false) const;
-  [[nodiscard]] BrushFootprint getSquareBrushFootprint() const;
   [[nodiscard]] std::span<const BrushRowSpan>
   getCachedRowSpans(bool forceSquare = false) const noexcept;
   [[nodiscard]] std::span<const std::pair<int, int>>
@@ -229,19 +227,17 @@ public:
   getExperimentalAutoborder() const noexcept {
     return experimental_autoborder_;
   }
-  [[nodiscard]] Autoborder::AutoborderExperimentalConfig &
-  getMutableExperimentalAutoborder() noexcept {
-    experimental_dirty_check_ = true;
-    return experimental_autoborder_;
+  void setExperimentalAutoborder(
+      const Autoborder::AutoborderExperimentalConfig &config);
+  template <typename Mutator>
+  void updateExperimentalAutoborder(Mutator &&mutator) {
+    auto updated = experimental_autoborder_;
+    std::forward<Mutator>(mutator)(updated);
+    setExperimentalAutoborder(updated);
   }
-  void notifyExperimentalAutoborderChanged();
+  void resetExperimentalAutoborder();
 
-  [[nodiscard]] uint64_t getRevision() const noexcept {
-    if (experimental_dirty_check_) {
-      syncExperimentalRevision();
-    }
-    return revision_;
-  }
+  [[nodiscard]] uint64_t getRevision() const noexcept { return revision_; }
 
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
@@ -284,9 +280,7 @@ private:
 
   // Session-only experimental autoborder flags (intentionally not persisted).
   Autoborder::AutoborderExperimentalConfig experimental_autoborder_;
-  mutable Autoborder::AutoborderExperimentalConfig last_synced_experimental_{};
-  mutable uint64_t revision_ = 1;
-  mutable bool experimental_dirty_check_ = false;
+  uint64_t revision_ = 1;
 
   // Cached shape row-spans & offsets rebuilt only when (shape, size, exact) change.
   BrushShape cached_shape_ = BrushShape::Square;
@@ -305,7 +299,6 @@ private:
   [[nodiscard]] int nextLegacySize() const;
   [[nodiscard]] int previousLegacySize() const;
   void rebuildShapeCacheIfNeeded();
-  void syncExperimentalRevision() const noexcept;
   void notifyChanged();
 };
 

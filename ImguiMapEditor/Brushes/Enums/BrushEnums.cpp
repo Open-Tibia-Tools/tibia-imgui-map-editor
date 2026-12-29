@@ -85,10 +85,6 @@ std::optional<TableAlign> tryParseTableAlign(std::string_view name) {
   return std::nullopt;
 }
 
-TableAlign parseTableAlign(std::string_view name) {
-  return tryParseTableAlign(name).value_or(TableAlign::Alone);
-}
-
 // ============================================================================
 // WallAlign Conversions (handles spaced strings like "east T")
 // ============================================================================
@@ -115,14 +111,6 @@ std::optional<WallAlign> tryParseWallType(std::string_view name) {
       {"west t", WallAlign::WestT},
   }};
   return lookupSortedAsciiIgnoreCase(kMap, name);
-}
-
-WallAlign parseWallType(std::string_view name) {
-  if (const auto align = tryParseWallType(name)) {
-    return *align;
-  }
-  spdlog::warn("[BrushEnums] Unknown wall type: {}", name);
-  return WallAlign::Pole;
 }
 
 // ============================================================================

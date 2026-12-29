@@ -17,6 +17,7 @@ namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class BuiltinBrushSet;
+class GroundBrush;
 
 /**
  * Stateless item/ground/border/door tile-matching primitives shared by
@@ -63,6 +64,10 @@ selectRawBrush(const Domain::Tile &tile, const Domain::Item *preferredItem);
 [[nodiscard]] std::optional<ResolvedBrushSelection>
 selectCollectionBrush(BrushRegistry *registry, const Domain::Tile &tile,
                       const Domain::Item *preferredItem);
+
+[[nodiscard]] std::vector<GroundBrush *>
+findBorderGroundsForItem(const BrushRegistry &registry,
+                         const Domain::Item *item);
 
 [[nodiscard]] std::vector<IBrush *>
 resolveGroundBrushesFromTile(const BrushRegistry *registry,

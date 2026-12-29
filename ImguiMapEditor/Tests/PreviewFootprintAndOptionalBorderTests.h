@@ -47,11 +47,12 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     }
     h.map.markChanged();
 
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 1.0f;
-    exp.edge_feathering_scale = 4;
-    exp.edge_feathering_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 1.0f;
+      exp.edge_feathering_scale = 4;
+      exp.edge_feathering_auto_reroll = false;
+    });
     ::TestHarness::setTestBrush(h.ctrl, lava);
     h.preview.rerollSeed();
     const uint32_t seed = *h.preview.getCurrentSeed();
@@ -169,9 +170,10 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
   {
     TestHarness h(48, 1); // radius 1 -> 3x3 = 9 tiles
     auto *grass = makeGroundBrush(h.reg, "ba_grass", 4526, 3500, 6100, true);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setBorderArtEnabled(true);
-    exp.border_art_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setBorderArtEnabled(true);
+      exp.border_art_auto_reroll = false;
+    });
     ::TestHarness::setTestBrush(h.ctrl, grass);
     h.preview.rerollSeed();
 

@@ -233,7 +233,6 @@ BrushFootprint BrushSettingsService::getBrushFootprint(bool forceSquare) const {
   footprint.size_x = normalizeAxisValue(size_x_);
   footprint.size_y = normalizeAxisValue(size_y_);
   footprint.exact = exact_;
-  footprint.aspect_locked = aspect_locked_;
   footprint.span_x = computeSpan(footprint.size_x, exact_);
   footprint.span_y = computeSpan(footprint.size_y, exact_);
 
@@ -261,10 +260,6 @@ BrushFootprint BrushSettingsService::getBrushFootprint(bool forceSquare) const {
   assignAxis(footprint.span_y, footprint.min_offset_y,
              footprint.max_offset_y);
   return footprint;
-}
-
-BrushFootprint BrushSettingsService::getSquareBrushFootprint() const {
-  return getBrushFootprint(true);
 }
 
 std::span<const BrushRowSpan>
@@ -464,8 +459,19 @@ void BrushSettingsService::setFloorBelowOffsetY(int offset) {
   notifyChanged();
 }
 
-void BrushSettingsService::notifyExperimentalAutoborderChanged() {
+void BrushSettingsService::setExperimentalAutoborder(
+    const Autoborder::AutoborderExperimentalConfig &config) {
+  if (experimentalConfigsEqual(experimental_autoborder_, config)) {
+    return;
+  }
+  experimental_autoborder_ = config;
   notifyChanged();
+}
+
+void BrushSettingsService::resetExperimentalAutoborder() {
+  auto reset = experimental_autoborder_;
+  reset.resetToStrictRmeParity();
+  setExperimentalAutoborder(reset);
 }
 
 int BrushSettingsService::normalizeAxisValue(int value) const {
@@ -497,16 +503,6 @@ void BrushSettingsService::removeSettingsChangedListener(ListenerId id) {
   }
   std::erase_if(listeners_,
                 [id](const auto &entry) { return entry.first == id; });
-}
-
-void BrushSettingsService::syncExperimentalRevision() const noexcept {
-  if (!experimentalConfigsEqual(experimental_autoborder_,
-                                last_synced_experimental_)) {
-    if (++revision_ == 0) {
-      revision_ = 1;
-    }
-    last_synced_experimental_ = experimental_autoborder_;
-  }
 }
 
 void BrushSettingsService::rebuildShapeCacheIfNeeded() {
@@ -571,8 +567,6 @@ void BrushSettingsService::notifyChanged() {
   if (++revision_ == 0) {
     revision_ = 1;
   }
-  last_synced_experimental_ = experimental_autoborder_;
-  experimental_dirty_check_ = false;
   std::vector<OnSettingsChangedCallback> snapshot;
   snapshot.reserve(listeners_.size());
   for (const auto &[id, callback] : listeners_) {

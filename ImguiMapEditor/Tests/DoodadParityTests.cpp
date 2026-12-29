@@ -377,16 +377,16 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
 
   for (int i = 0; i < 40; ++i) {
     require(ctrl.applyBrush({5 + (i % 10), 5 + (i / 10), 7}), "randomize stamp failed");
-    const auto id = mPtr->buildVariantLayout(ctrl.getBrushVariation())[0].items[0].itemId;
+    const auto id = mPtr->buildVariantLayout(mPtr->getVariation())[0].items[0].itemId;
     require(id == 10 || id == 20, "weighted Randomize Doodads must never pick chance=0");
   }
 
   const auto seedBefore = preview.getCurrentSeed();
-  const auto v0 = ctrl.getBrushVariation();
+  const auto v0 = mPtr->getVariation();
   ctrl.cycleDoodadVariantInPlace(1);
-  require(preview.getCurrentSeed() == seedBefore && ctrl.getBrushVariation() == (v0 + 1) % 4, "Shift+X 1x1 must cycle variant without changing seed");
+  require(preview.getCurrentSeed() == seedBefore && mPtr->getVariation() == (v0 + 1u) % 4u, "Shift+X 1x1 must cycle variant without changing seed");
   ctrl.cycleBrushVariation(1); ctrl.cycleBrushVariation(-1);
-  require(ctrl.getBrushVariation() == (v0 + 1) % 4 && preview.getCurrentSeed() == seedBefore, "1x1 Z/X must step and restore variant/seed");
+  require(mPtr->getVariation() == (v0 + 1u) % 4u && preview.getCurrentSeed() == seedBefore, "1x1 Z/X must step and restore variant/seed");
   const auto defaultHk = Services::HotkeyRegistry::createDefaults();
   require(!defaultHk.findByAction("BRUSH_REFRESH_CURRENT"), "BRUSH_REFRESH_CURRENT must not exist in defaults");
   require(defaultHk.findByAction("BRUSH_VARIATION_NEXT") != nullptr, "BRUSH_VARIATION_NEXT must exist in defaults");
@@ -471,12 +471,12 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   { Services::ConfigService cfg; cfg.setConfigPath(tmpCfg); (void)cfg.load(); reloaded.loadFromConfig(cfg); }
   std::error_code ec; std::filesystem::remove(tmpCfg, ec);
   require(!reloaded.getUseCustomThickness(), "use_custom_thickness must reset to false on loadFromConfig");
-  const uint64_t clearEpochBefore = reg.getClearEpoch();
+  const uint64_t mutationEpochBefore = reg.getMutationEpoch();
   reg.clear();
-  require(reg.getClearEpoch() == clearEpochBefore + 1, "BrushRegistry::clear() must bump clear epoch");
+  require(reg.getMutationEpoch() == mutationEpochBefore + 1u, "BrushRegistry::clear() must bump mutation epoch");
   auto *fresh = makeSingleDoodad(reg, "fresh_after_clear", 30, true, false, true, true);
   ::TestHarness::setTestBrush(ctrl, fresh); ctrl.cycleBrushVariation(-1);
-  require(ctrl.getBrushVariation() == 0, "cleared registry must reset doodad seed history");
+  require(fresh->getVariation() == 0u, "cleared registry must reset doodad seed history");
 }
 
 } // namespace

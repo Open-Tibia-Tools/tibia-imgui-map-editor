@@ -374,10 +374,6 @@ std::optional<SnowFootprintTransform> PreviewInteractionCatalog::resolveSnowFoot
     return it->second;
 }
 
-bool PreviewInteractionCatalog::isDoorOrWindow(uint32_t server_id) const noexcept {
-    return resolveDoorOrWindowToggle(server_id) != 0;
-}
-
 bool PreviewInteractionCatalog::isStaticDoor(uint32_t server_id) const noexcept {
     uint16_t sid = 0;
     return toValidU16(server_id, sid) && static_doors_.contains(sid);

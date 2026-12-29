@@ -97,11 +97,6 @@ void SpecificCaseBlock::addMatchGroup(uint32_t matchGroup, EdgeType alignment) {
   }
 }
 
-void SpecificCaseBlock::setMatchGroup(uint32_t matchGroup, EdgeType alignment) {
-  groupConditions_.clear();
-  addMatchGroup(matchGroup, alignment);
-}
-
 void SpecificCaseBlock::addReplaceAction(uint32_t toReplaceId,
                                          uint32_t withId) {
   if (toReplaceId != 0 && withId != 0) {
@@ -115,12 +110,6 @@ void SpecificCaseBlock::addReplaceBorderAction(
   if (!toReplaceIds.empty() && withId != 0) {
     replaceActions_.push_back(ReplaceAction{std::move(toReplaceIds), withId});
   }
-}
-
-void SpecificCaseBlock::setReplaceAction(uint32_t toReplaceId,
-                                         uint32_t withId) {
-  replaceActions_.clear();
-  addReplaceAction(toReplaceId, withId);
 }
 
 } // namespace MapEditor::Brushes

@@ -39,19 +39,6 @@ bool isDoorType(const Domain::ItemType* type) noexcept {
            (type->isDoor() || type->group == Domain::ItemGroup::Door);
 }
 
-bool isDoorItem(
-    const Domain::Item* item,
-    const ClientDataService* client_data) {
-    return isDoorType(resolveItemType(item, client_data));
-}
-
-bool isToggleableHoleId(
-    uint32_t server_id,
-    const ClientDataService* client_data) noexcept {
-    return client_data != nullptr &&
-           client_data->getPreviewInteractions().isOpenableHole(server_id);
-}
-
 const Domain::ItemType* resolvePreviewItemType(
     const Domain::Item* item,
     const Domain::TileOverrideList* tile_overrides,

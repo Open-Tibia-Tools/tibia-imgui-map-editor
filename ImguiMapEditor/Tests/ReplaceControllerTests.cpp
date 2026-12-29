@@ -477,7 +477,7 @@ P10Brushes registerP10Brushes(BrushRegistry &reg) {
   GroundBrush *grass_ptr = grass.get(); reg.addBrush(std::move(grass));
   auto dirt = std::make_unique<GroundBrush>("dirt", 101, reg);
   dirt->setZOrder(20); dirt->addGroundItem(101, 100);
-  BorderBlock b; b.setOwnerBrush("dirt"); b.setTemplateId(1);
+  BorderBlock b; b.setTemplateId(1);
   constexpr std::array<EdgeType, 12> kEdges = {
       EdgeType::N, EdgeType::E, EdgeType::S, EdgeType::W,
       EdgeType::CNW, EdgeType::CNE, EdgeType::CSW, EdgeType::CSE,

@@ -212,10 +212,10 @@ inline void populateMapTestClientData(ClientDataService &data,
     table->addAlignedItem(TableAlign::Alone, static_cast<uint16_t>(kTableId), 10);
     brushes->addBrush(std::move(table));
 
-    brushes->registerBorderItemMetadata(
-        static_cast<uint16_t>(kBorderItemId),
-        BrushRegistry::BorderItemMetadata{.alignment = EdgeType::N,
-                                          .primaryTemplateId = 1});
+    MapEditor::Brushes::BorderBlock borderBlock;
+    borderBlock.setTemplateId(1);
+    borderBlock.addItem(EdgeType::N, kBorderItemId, 1);
+    brushes->registerBorderBlockMetadata(borderBlock);
   }
 }
 

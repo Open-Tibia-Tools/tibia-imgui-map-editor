@@ -228,9 +228,17 @@ void testRockWallAndMountainCliffMatching() {
   Brushes::GroundBrush::BorderRule rule; rule.targetNone = true; rule.outer = true;
   rule.block.addItem(Brushes::EdgeType::E, 873, 10); mtn->addBorderRule(rule);
   registry.addBrush(std::move(mtn));
-  registry.registerBorderItemMetadata(875, {1, Brushes::EdgeType::S, 0});
-  registry.registerBorderItemMetadata(873, {1, Brushes::EdgeType::E, 0});
-  registry.registerBorderItemMetadata(4544, {2, Brushes::EdgeType::S, 0});
+  {
+    Brushes::BorderBlock b1;
+    b1.setGroup(1);
+    b1.addItem(Brushes::EdgeType::S, 875, 1);
+    b1.addItem(Brushes::EdgeType::E, 873, 1);
+    registry.registerBorderBlockMetadata(b1);
+    Brushes::BorderBlock b2;
+    b2.setGroup(2);
+    b2.addItem(Brushes::EdgeType::S, 4544, 1);
+    registry.registerBorderBlockMetadata(b2);
+  }
   ChunkedMap map; map.createNew(16, 16, 1098);
   map.getOrCreateTile({4, 5, 7})->addItem(makeTyped(914, cd.getItemTypeByServerId(914)));
   map.getOrCreateTile({5, 5, 7})->addItem(makeTyped(904, cd.getItemTypeByServerId(904)));

@@ -133,7 +133,7 @@ void BrushExperimentalSectionView::render(
       BrushToolOptionsModel::hasExperimentalFeatheringControls(activeBrush);
   const bool canBorderArt =
       BrushToolOptionsModel::hasExperimentalBorderArtControls(activeBrush);
-  auto &cfg = service.getMutableExperimentalAutoborder();
+  auto cfg = service.getExperimentalAutoborder();
   const bool anyActive = cfg.hasAnyEnabled();
 
   const char *headerLabel = anyActive
@@ -162,7 +162,7 @@ void BrushExperimentalSectionView::render(
 
   ImGui::PopID();
   if (changed) {
-    service.notifyExperimentalAutoborderChanged();
+    service.setExperimentalAutoborder(cfg);
   }
 }
 

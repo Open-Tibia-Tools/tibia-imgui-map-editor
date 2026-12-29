@@ -349,13 +349,6 @@ bool DoodadBrush::shouldEraseDoodadItem(const Domain::Item *item,
   return false;
 }
 
-bool DoodadBrush::applyPlacementLayout(Domain::ChunkedMap &map,
-                                       const Domain::Position &center,
-                                       const DoodadLayout &layout,
-                                       const DrawContext &ctx) const {
-  return applyPlacementPlan(map, center, {.layout = layout}, ctx);
-}
-
 bool DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
                                      const Domain::Position &center,
                                      const PlacementPlan &plan,
