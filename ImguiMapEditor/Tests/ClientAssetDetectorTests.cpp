@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -466,88 +465,6 @@ void testClientDataService(const fs::path& protoDir, const fs::path& legacyDir) 
             "Protobuf ISpriteSource failed to decode 64x64 sprite 145");
 }
 
-fs::path resolveTestyDir() {
-    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-    char* raw = nullptr; size_t len = 0;
-    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-        if (*raw != '\0') testyDir = raw;
-        std::free(raw);
-    }
-#else
-    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
-        if (*envDir != '\0') testyDir = envDir;
-    }
-#endif
-    return testyDir;
-}
-
-void testConditionalTesty() {
-    const fs::path testyDir = resolveTestyDir();
-    if (!fs::exists(testyDir)) {
-        std::cout << "[ClientAssetDetectorTests] Skipping Testy check (directory not found)\n";
-        return;
-    }
-
-    const fs::path dir1525 = testyDir / "tibia-client-15.25.0a00a0";
-    if (fs::exists(dir1525 / "assets" / "catalog-content.json")) {
-        const auto det = ClientAssetDetector::detectDetailed(dir1525, "", "", {});
-        require(det.detected_source == ItemDataSource::Protobuf && det.sprite_sheet_count == 4927 &&
-                det.object_count == 42107 && det.outfit_count == 1443,
-                "Testy 15.25 ClientAssetDetector counts mismatch");
-
-        ClientVersion cv1525(1, 1525, "15.25", 4);
-        cv1525.setDataSource(ItemDataSource::Protobuf);
-        cv1525.setClientPath(dir1525);
-        cv1525.setMetadataFile("assets/catalog-content.json");
-        cv1525.setSpritesFile("assets/catalog-content.json");
-        require(cv1525.validateFiles(), "Testy 15.25 validateFiles failed");
-
-        ClientDataService ds;
-        const auto res = ds.load(dir1525, {}, cv1525, ItemDataSource::Protobuf);
-        require(res.success && ds.getSpriteSource() != nullptr, "Testy 15.25 load failed: " + res.error);
-        std::cout << "[Testy 15.25] sheets=" << det.sprite_sheet_count
-                  << " objects=" << det.object_count << " outfits=" << det.outfit_count << "\n";
-    }
-
-    struct LegacyCase { const char* folder; uint32_t ver; DatFormat fmt; bool ext; bool dur; bool grp; };
-    const std::array<LegacyCase, 4> legacyCases{{
-        {"Tibia740", 740, DatFormat::Format74, false, false, false},
-        {"Tibia800", 800, DatFormat::Format78, false, false, false},
-        {"Tibia860", 860, DatFormat::Format86, false, false, false},
-        {"Tibia1098", 1098, DatFormat::Format1057, true, true, true},
-    }};
-    for (const auto& lc : legacyCases) {
-        const fs::path dir = testyDir / lc.folder;
-        if (!fs::exists(dir / "Tibia.dat") || !fs::exists(dir / "Tibia.spr")) continue;
-
-        const uint32_t datSig = ClientSignatureDetector::readDatSignature(dir);
-        const uint32_t sprSig = ClientSignatureDetector::readSprSignature(dir);
-        require(datSig != 0 && sprSig != 0, std::string(lc.folder) + " signatures zero");
-
-        ClientVersion cv(lc.ver, lc.ver, lc.folder, 0);
-        cv.setDataSource(fs::exists(dir / "items.otb") ? ItemDataSource::OTB : ItemDataSource::DAT);
-        cv.setClientPath(dir); cv.setMetadataFile("Tibia.dat"); cv.setSpritesFile("Tibia.spr");
-        cv.setDatFormat(lc.fmt); cv.setDatSignature(datSig); cv.setSprSignature(sprSig);
-        cv.setExtended(lc.ext); cv.setFrameDurations(lc.dur); cv.setFrameGroups(lc.grp);
-
-        std::map<uint32_t, ClientVersion> vers{{lc.ver, cv}};
-        const auto hints = ClientAssetDetector::buildHintSnapshot(vers, {});
-        const auto det = ClientAssetDetector::detectDetailed(dir, "Tibia.dat", "Tibia.spr", hints);
-        require(det.detected_source == ItemDataSource::DAT && det.base.dat_signature == datSig,
-                std::string(lc.folder) + " ClientAssetDetector failed");
-        const auto* best = ClientSignatureDetector::detectBestProfile(dir, vers);
-        require(best && best->getVersion() == lc.ver, std::string(lc.folder) + " detectBestProfile failed");
-
-        ClientDataService ds;
-        const auto res = ds.load(dir, dir / "items.otb", cv, cv.getDataSource());
-        require(res.success && ds.getSpriteSource() != nullptr,
-                std::string(lc.folder) + " ClientDataService::load failed: " + res.error);
-        std::cout << "[Testy " << lc.folder << "] items=" << res.item_count
-                  << " sprites=" << res.sprite_count << "\n";
-    }
-}
-
 } // namespace
 
 int main() {
@@ -564,7 +481,6 @@ int main() {
         testClientSignatureDetector(legacyDir);
         testRegistryAndPersistence(tmp.path);
         testClientDataService(protoDir, legacyDir);
-        testConditionalTesty();
         std::cout << "ClientAssetDetectorTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

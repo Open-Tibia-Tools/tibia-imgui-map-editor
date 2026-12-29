@@ -25,6 +25,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/LocalAssetsFixture.h"
 #include "Utils/PathUtf8.h"
 
 #include <SDL3/SDL.h>
@@ -295,29 +296,21 @@ Domain::Position findDenseHotspot(const Domain::ChunkedMap &map) {
 }
 
 fs::path resolveDefaultDataDir() {
-  std::string env_val;
-#ifdef _WIN32
-  char *raw = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&raw, &len, "TME_TEST_DATA_DIR") == 0 && raw) {
-    env_val = raw;
-    std::free(raw);
+  auto env_path = TestSupport::LocalAssets::resolveEnvPath("TME_TEST_DATA_DIR");
+  if (!env_path.has_value()) {
+    env_path = TestSupport::LocalAssets::resolveEnvPath(
+        TestSupport::LocalAssets::kEnvVarName);
   }
-#else
-  if (const char *raw = std::getenv("TME_TEST_DATA_DIR"); raw && raw[0] != '\0') {
-    env_val = raw;
+  if (!env_path.has_value()) {
+    return {};
   }
-#endif
-  if (!env_val.empty()) {
-    const fs::path p = Utils::toUtf8Path(env_val);
-    std::error_code ec;
-    if (fs::exists(p / "world.otbm", ec)) return p;
-    if (fs::exists(p / "tibia-client-15.25.0a00a0" / "world.otbm", ec)) {
-      return p / "tibia-client-15.25.0a00a0";
-    }
-    return p;
+  const fs::path &p = *env_path;
+  std::error_code ec;
+  if (fs::exists(p / "world.otbm", ec)) return p;
+  if (fs::exists(p / "tibia-client-15.25.0a00a0" / "world.otbm", ec)) {
+    return p / "tibia-client-15.25.0a00a0";
   }
-  return fs::path("C:/Users/karol/Desktop/Testy/tibia-client-15.25.0a00a0");
+  return p;
 }
 
 } // namespace
@@ -346,9 +339,10 @@ int main(int argc, char **argv) {
   }
 
   std::error_code ec;
-  if (!fs::exists(test_dir / "world.otbm", ec)) {
-    std::cerr << "Missing world.otbm in " << Utils::fromUtf8Path(test_dir) << " (skip exit 77)\n";
-    return 77;
+  if (test_dir.empty() || !fs::exists(test_dir / "world.otbm", ec)) {
+    std::cerr << "Missing world.otbm (set TME_TESTY_DIR / TME_TEST_DATA_DIR or pass --dir; got '"
+              << Utils::fromUtf8Path(test_dir) << "') (skip exit 77)\n";
+    return TestSupport::LocalAssets::kSkipReturnCode;
   }
   fs::create_directories(golden_dir, ec);
 

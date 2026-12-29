@@ -23,7 +23,6 @@
 #include "Services/Map/MapSavingService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/Zones/ZoneToolRegistry.h"
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -374,7 +373,6 @@ int main() {
     testWorkspaceMappingIntentLifecycle();
     testZoneToolsUndoRedoAndOverlays(store);
     testThirdRectZoneSystemProof(tmp.path, store);
-    testConditionalRealMapsSmoke();
     std::cout << "MapFormatAndZonesTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

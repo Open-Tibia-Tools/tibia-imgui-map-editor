@@ -1,7 +1,6 @@
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "IO/ISpriteSource.h"
-#include "IO/Protobuf/ProtobufSpriteStore.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
@@ -27,7 +26,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -406,104 +404,6 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
   ui_factory.clearCache();
 }
 
-fs::path resolveTestyDir() {
-  fs::path testy_dir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-  char *raw = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-    if (*raw != '\0') {
-      testy_dir = raw;
-    }
-    std::free(raw);
-  }
-#else
-  if (const char *env_dir = std::getenv("TME_TESTY_DIR")) {
-    if (*env_dir != '\0') {
-      testy_dir = env_dir;
-    }
-  }
-#endif
-  return testy_dir;
-}
-
-void testConditionalTesty1525Gpu(TestSupport::GpuTestContext &ctx) {
-  const fs::path catalog_path = resolveTestyDir() / "tibia-client-15.25.0a00a0" /
-                                "assets" / "catalog-content.json";
-  if (!fs::exists(catalog_path)) {
-    std::cout << "[LargeSpriteGlTests] Skipping Testy 15.25 GPU check "
-                 "(catalog not found)\n";
-    return;
-  }
-
-  std::string err;
-  auto store = IO::ProtobufSpriteStore::createFromCatalogFile(catalog_path, err);
-  require(store != nullptr, "Testy ProtobufSpriteStore failed: " + err);
-
-  std::array<uint32_t, 4> sample_ids{0, 0, 0, 0};
-  for (const auto &sheet : store->sheets()) {
-    if (sheet.spriteType < 4 && sample_ids[sheet.spriteType] == 0) {
-      const uint32_t id = (sheet.firstSpriteId == 0 && sheet.lastSpriteId >= 1)
-                              ? 1u
-                              : sheet.firstSpriteId;
-      if (id != 0) {
-        sample_ids[sheet.spriteType] = id;
-      }
-    }
-  }
-  for (uint8_t t = 0; t < 4; ++t) {
-    require(sample_ids[t] != 0,
-            "Missing Testy spriteType " + std::to_string(t));
-  }
-
-  constexpr std::array<std::pair<int, int>, 4> expected_dims{
-      {{32, 32}, {32, 64}, {64, 32}, {64, 64}}};
-
-  Rendering::AtlasManager atlas;
-  require(atlas.initialize(ctx.device()), "Testy AtlasManager init failed");
-  Services::UiSpriteFactory ui_factory(store);
-  ui_factory.setGpuDevice(&ctx.device());
-  Rendering::OverlaySpriteCache overlay(store, &ctx.device());
-
-  for (size_t t = 0; t < 4; ++t) {
-    const uint32_t id = sample_ids[t];
-    auto dec = store->loadDecodedSprite(id);
-    require(dec && dec->valid(),
-            "Testy decode failed for sprite " + std::to_string(id));
-    require(dec->width == expected_dims[t].first &&
-                dec->height == expected_dims[t].second,
-            "Testy sprite dims mismatch");
-
-    const auto *reg =
-        atlas.addSprite(id, dec->rgba_data.data(), dec->width, dec->height);
-    require(reg && reg->pixel_width == dec->width &&
-                reg->pixel_height == dec->height,
-            "Testy AtlasManager upload dims mismatch");
-
-    auto &ov = overlay.getTextureOrPlaceholder(id);
-    require(ov.getWidth() == dec->width && ov.getHeight() == dec->height,
-            "Testy OverlaySpriteCache dims mismatch");
-  }
-
-  Domain::ItemType multi;
-  multi.client_id = 9999;
-  multi.width = 2;
-  multi.height = 2;
-  multi.sprite_ids = {sample_ids[0], sample_ids[2], sample_ids[1],
-                      sample_ids[3]};
-  auto *comp_tex = ui_factory.getItemTexture(&multi);
-  require(comp_tex && comp_tex->getWidth() == 96 && comp_tex->getHeight() == 96,
-          "Testy UiSpriteFactory 2x2 mixed dimensions mismatch");
-  require(atlas.getAtlasVersion() == 1,
-          "Testy sample upload should fit inside initial pre-allocated layers");
-
-  overlay.clearCache();
-  ui_factory.clearCache();
-  atlas.shutdown();
-  std::cout << "[Testy 15.25 GPU] Verified 32x32, 32x64, 64x32, 64x64 sprites "
-               "through AtlasManager + UiSpriteFactory + OverlaySpriteCache\n";
-}
-
 } // namespace
 
 int main() {
@@ -520,7 +420,6 @@ int main() {
     testShadersAndBatchPipeline(ctx, pipelines, staging);
     testStagerAtlasUnInsetUvsAndRender(ctx, pipelines, staging);
     testCompositorsAndOverlayCache(ctx);
-    testConditionalTesty1525Gpu(ctx);
 
     staging.shutdown();
     pipelines.shutdown();

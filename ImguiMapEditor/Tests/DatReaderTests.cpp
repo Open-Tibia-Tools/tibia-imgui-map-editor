@@ -5,7 +5,6 @@
 #include "IO/SprReader.h"
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -430,75 +429,6 @@ void testGzipCodec(const fs::path& dir) {
             "GzipCodec decompressPrefix content mismatch");
 }
 
-fs::path resolveTestyDir() {
-    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-    char* raw = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-        if (*raw != '\0') testyDir = raw;
-        std::free(raw);
-    }
-#else
-    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
-        if (*envDir != '\0') testyDir = envDir;
-    }
-#endif
-    return testyDir;
-}
-
-void testConditionalTestyClients() {
-    const fs::path testyDir = resolveTestyDir();
-    if (!fs::exists(testyDir)) {
-        std::cout << "[DatReaderTests] Skipping Testy check (directory not found)\n";
-        return;
-    }
-
-    struct ClientCase {
-        const char* folder;
-        uint32_t version;
-        bool spr_extended;
-    };
-    const std::array<ClientCase, 4> cases{{
-        {"Tibia740", 740, false},
-        {"Tibia800", 800, false},
-        {"Tibia860", 860, false},
-        {"Tibia1098", 1098, true},
-    }};
-
-    for (const auto& c : cases) {
-        const fs::path dir = testyDir / c.folder;
-        const fs::path datPath = dir / "Tibia.dat";
-        const fs::path sprPath = dir / "Tibia.spr";
-        if (!fs::exists(datPath) || !fs::exists(sprPath)) {
-            continue;
-        }
-        const DatResult dat = DatReaderFactory::read(datPath, c.version);
-        require(dat.success && !dat.items.empty(),
-                std::string(c.folder) + " DAT failed: " + dat.error);
-
-        SprReader spr;
-        const SprResult sprRes = spr.open(sprPath, 0, c.spr_extended, false);
-        require(sprRes.success && sprRes.sprite_count > 0,
-                std::string(c.folder) + " SPR failed: " + sprRes.error);
-
-        bool decodedOne = false;
-        for (const auto& item : dat.items) {
-            if (!item.sprite_ids.empty() && item.sprite_ids[0] != 0) {
-                auto dec = spr.loadDecodedSprite(item.sprite_ids[0]);
-                require(dec.has_value() && dec->valid(),
-                        std::string(c.folder) + " sample sprite decode failed");
-                decodedOne = true;
-                break;
-            }
-        }
-        require(decodedOne, std::string(c.folder) + " had no non-zero sprite to decode");
-        std::cout << "[Testy] " << c.folder << ": datSig=0x" << std::hex << dat.signature << std::dec
-                  << " items=" << dat.items.size() << " outfits=" << dat.outfits.size()
-                  << " sprites=" << sprRes.sprite_count << "\n";
-    }
-}
-
 } // namespace
 
 int main() {
@@ -512,7 +442,6 @@ int main() {
         testGen6V1057(tmp.path);
         testSprReaderAndISpriteSource(tmp.path);
         testGzipCodec(tmp.path);
-        testConditionalTestyClients();
         std::cout << "DatReaderTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

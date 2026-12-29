@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -490,51 +489,6 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
             "Clearing signature mismatch must clear ignore_signatures");
 }
 
-fs::path resolveTestyDir() {
-    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-    char* raw = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-        if (*raw != '\0') {
-            testyDir = raw;
-        }
-        std::free(raw);
-    }
-#else
-    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
-        if (*envDir != '\0') {
-            testyDir = envDir;
-        }
-    }
-#endif
-    return testyDir;
-}
-
-void testConditionalTesty() {
-    const fs::path worldOtbm = resolveTestyDir() / "tibia-client-15.25.0a00a0" / "world.otbm";
-    if (!fs::exists(worldOtbm)) {
-        std::cout << "[StartupClientConfigTests] Skipping Testy check (world.otbm not found)\n";
-        return;
-    }
-
-    ClientVersionRegistry registry;
-    const SelectedMapInfo info = StartupController::peekSelectedMapInfo(worldOtbm, registry);
-    require(info.valid, "Testy peekSelectedMapInfo failed: " + info.description);
-    require(info.is_compressed, "Testy world.otbm should report is_compressed == true");
-    require(info.displayOtbmVersion() == 5u, "Testy world.otbm displayOtbmVersion should be 5");
-    require(info.monster_file == "world-monster.xml",
-            "Testy monster_file mismatch: " + info.monster_file);
-    require(info.npc_file == "world-npc.xml",
-            "Testy npc_file mismatch: " + info.npc_file);
-    require(info.zone_file == "world-zones.xml",
-            "Testy zone_file mismatch: " + info.zone_file);
-
-    std::cout << "[Testy 15.25] peek world.otbm: " << info.width << "x" << info.height
-              << " otbm=v" << info.displayOtbmVersion()
-              << " gz=" << (info.is_compressed ? "true" : "false") << "\n";
-}
-
 } // namespace
 
 int main() {
@@ -545,7 +499,6 @@ int main() {
         testRecentMapsPanel(tmp.path);
         testAvailableClientsPanel(tmp.path);
         testStartupPeekAndCanLoadNow(tmp.path);
-        testConditionalTesty();
         std::cout << "StartupClientConfigTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

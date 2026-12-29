@@ -15,18 +15,13 @@
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
-#include "IO/Protobuf/AppearancesCodec.h"
-#include "IO/Protobuf/CatalogContentCodec.h"
-#include "IO/Protobuf/ProtobufToDatConverter.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
 #include "IO/ZonesXmlReader.h"
 #include "IO/ZonesXmlWriter.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Services/Map/MapSavingService.h"
-#include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -386,93 +381,6 @@ void testItemDefinitionResolverProtobuf() {
             "Protobuf resolver should map has_charges to ItemFlag::ClientCharges");
 }
 
-fs::path resolveTestyDir() {
-    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-    char* raw = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-        if (*raw != '\0') testyDir = raw;
-        std::free(raw);
-    }
-#else
-    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
-        if (*envDir != '\0') testyDir = envDir;
-    }
-#endif
-    return testyDir;
-}
-
-void testConditionalTesty() {
-    const fs::path testyDir = resolveTestyDir();
-    if (!fs::exists(testyDir)) {
-        std::cout << "[OtbmV5GzipTests] Skipping Testy checks (dir not found)\n";
-        return;
-    }
-
-    const fs::path client1525 = testyDir / "tibia-client-15.25.0a00a0";
-    const fs::path worldOtbm = client1525 / "world.otbm";
-    if (fs::exists(worldOtbm)) {
-        const auto t0 = std::chrono::steady_clock::now();
-        const auto hdr = OtbmReader::readHeader(worldOtbm);
-        require(hdr.success, "Testy 15.25 readHeader failed: " + hdr.error);
-        require(hdr.version.displayVersion() == 5, "Testy 15.25 displayVersion != 5");
-        require(hdr.is_compressed, "Testy 15.25 world.otbm should be compressed");
-        require(hdr.monster_file == "world-monster.xml", "Testy 15.25 monster_file mismatch");
-        require(hdr.npc_file == "world-npc.xml", "Testy 15.25 npc_file mismatch");
-        require(hdr.zone_file == "world-zones.xml", "Testy 15.25 zone_file mismatch");
-
-        ItemDefinitionStore store;
-        const fs::path catalogPath = client1525 / "assets" / "catalog-content.json";
-        if (fs::exists(catalogPath)) {
-            std::string err;
-            CatalogContentDocument catDoc;
-            require(CatalogContentCodec::loadFromFile(catalogPath, catDoc, err),
-                    "Testy catalog load failed: " + err);
-            const auto appFile = catDoc.appearancesFile();
-            require(appFile.has_value(), "Testy catalog missing appearances file");
-            ProtobufAppearancesDocument appDoc;
-            require(AppearancesCodec::loadFromFile(client1525 / "assets" / *appFile, appDoc, err),
-                    "Testy appearances load failed: " + err);
-            const DatResult dat = ProtobufToDatConverter::convert(appDoc);
-            require(dat.success, "Testy ProtobufToDatConverter failed");
-            store.setItems(ItemDefinitionResolver::resolve(ItemDataSource::Protobuf, {}, dat));
-        }
-
-        const auto mapRes = OtbmReader::read(worldOtbm, store.getItemTypes().empty() ? nullptr : &store);
-        require(mapRes.success && mapRes.map, "Testy 15.25 OtbmReader::read failed: " + mapRes.error);
-
-        const auto zRes = ZonesXmlReader::read(client1525 / hdr.zone_file, *mapRes.map);
-        require(zRes.success, "Testy 15.25 ZonesXmlReader failed: " + zRes.error);
-        const auto mRes = SpawnXmlReader::read(client1525 / hdr.monster_file, *mapRes.map, SpawnKindFilter::MonstersOnly);
-        require(mRes.success, "Testy 15.25 Monster SpawnXmlReader failed: " + mRes.error);
-        const auto nRes = SpawnXmlReader::read(client1525 / hdr.npc_file, *mapRes.map, SpawnKindFilter::NpcsOnly);
-        require(nRes.success, "Testy 15.25 NPC SpawnXmlReader failed: " + nRes.error);
-
-        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        std::cout << "[Testy 15.25] world.otbm loaded in " << secs << "s"
-                  << " tiles=" << mapRes.tile_count << " items=" << mapRes.item_count
-                  << " zones=" << zRes.zones_loaded << " monsters=" << mRes.creatures_loaded
-                  << " npcs=" << nRes.creatures_loaded << "\n";
-    }
-
-    const std::vector<const char*> legacyMaps = {
-        "Tibia740/Tibia74.otbm",
-        "Tibia800/realera.otbm",
-        "Tibia860/realmap.otbm",
-        "Tibia1098/1098.otbm"
-    };
-    for (const char* rel : legacyMaps) {
-        const fs::path p = testyDir / rel;
-        if (!fs::exists(p)) continue;
-        const auto hdr = OtbmReader::readHeader(p);
-        require(hdr.success, std::string("Testy legacy readHeader failed for ") + rel + ": " + hdr.error);
-        std::cout << "[Testy legacy] " << rel << " otbm=v" << hdr.version.displayVersion()
-                  << " size=" << hdr.version.width << "x" << hdr.version.height
-                  << " compressed=" << (hdr.is_compressed ? "true" : "false") << "\n";
-    }
-}
-
 } // namespace
 
 #include "OtbmV5SpawnSchemaTests.h"
@@ -487,7 +395,6 @@ int main() {
         testHistoryUndoRedoV5(store);
         testItemDefinitionResolverProtobuf();
         testOtbm5SpawnKindAndCreatureAlternatives(tmp.path);
-        testConditionalTesty();
         std::cout << "OtbmV5GzipTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

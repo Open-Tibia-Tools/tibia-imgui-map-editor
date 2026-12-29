@@ -1,3 +1,4 @@
+#include "Tests/LocalAssetsFixture.h"
 #include "Tests/VisualProofUiHarness.h"
 
 #include "Core/HighlightSettings.h"
@@ -386,20 +387,12 @@ int captureLegacyMapShot(VisualProof::GpuOffscreenContext &gpu,
 }
 
 fs::path resolveDefaultRootDir() {
-#ifdef _WIN32
-  char *env = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&env, &len, "TME_TEST_DATA_DIR") == 0 && env) {
-    fs::path p = Utils::toUtf8Path(env);
-    std::free(env);
-    if (!p.empty()) return p;
+  auto env_path = TestSupport::LocalAssets::resolveEnvPath("TME_TEST_DATA_DIR");
+  if (!env_path.has_value()) {
+    env_path = TestSupport::LocalAssets::resolveEnvPath(
+        TestSupport::LocalAssets::kEnvVarName);
   }
-#else
-  if (const char *env = std::getenv("TME_TEST_DATA_DIR"); env && env[0] != '\0') {
-    return Utils::toUtf8Path(env);
-  }
-#endif
-  return fs::path("C:/Users/karol/Desktop/Testy");
+  return env_path.value_or(fs::path{});
 }
 
 struct CapturedImageRecord {
@@ -432,9 +425,10 @@ int main(int argc, char **argv) {
   }
 
   std::error_code ec;
-  if (!fs::is_directory(data_dir, ec)) {
-    std::cerr << "Missing --data-dir: " << Utils::fromUtf8Path(data_dir) << " (skip exit 77)\n";
-    return 77;
+  if (data_dir.empty() || !fs::is_directory(data_dir, ec)) {
+    std::cerr << "Missing local assets directory (set TME_TESTY_DIR / TME_TEST_DATA_DIR or pass --data-dir; got '"
+              << Utils::fromUtf8Path(data_dir) << "') (skip exit 77)\n";
+    return TestSupport::LocalAssets::kSkipReturnCode;
   }
   fs::create_directories(out_dir, ec);
 

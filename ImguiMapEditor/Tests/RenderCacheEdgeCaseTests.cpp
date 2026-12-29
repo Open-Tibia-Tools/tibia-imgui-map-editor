@@ -1,6 +1,4 @@
 #include "Domain/ChunkedMap.h"
-#include "Domain/ClientVersion.h"
-#include "Domain/Creature.h"
 #include "Domain/FormatRules.h"
 #include "Domain/Spawn.h"
 #include "IO/ISpriteSource.h"
@@ -9,7 +7,6 @@
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuPipelineCache.h"
-#include "Rendering/Core/GpuReadback.h"
 #include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
@@ -17,17 +14,15 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
-#include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "Tests/RenderCacheTestHelpers.h"
 #include "Tests/VisualParityGlCases.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -41,6 +36,10 @@
 namespace {
 
 using namespace MapEditor;
+using TestSupport::RenderCacheHelpers::countPixelDiffs;
+using TestSupport::RenderCacheHelpers::readTarget;
+using TestSupport::RenderCacheHelpers::renderCachedChunk;
+using TestSupport::RenderCacheHelpers::renderDynamicChunk;
 
 void require(bool cond, const std::string &msg) {
   if (!cond) {
@@ -87,116 +86,6 @@ private:
   std::unordered_map<uint32_t, Entry> entries_;
   uint32_t max_id_ = 0;
 };
-
-std::vector<uint8_t> readTarget(TestSupport::GpuTestContext &ctx,
-                                const Rendering::GpuRenderTarget &t) {
-  std::vector<uint8_t> out;
-  require(t.isValid(), "Invalid GpuRenderTarget");
-  require(Rendering::GpuReadback::downloadTextureRgba(
-              ctx.device(), t.texture(), static_cast<uint32_t>(t.getWidth()),
-              static_cast<uint32_t>(t.getHeight()), out),
-          "GpuReadback failed");
-  return out;
-}
-
-size_t countPixelDiffs(const std::vector<uint8_t> &a,
-                       const std::vector<uint8_t> &b) {
-  require(a.size() == b.size(), "Buffer size mismatch");
-  size_t diffs = 0;
-  for (size_t i = 0; i < a.size(); i += 4) {
-    if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] ||
-        a[i + 3] != b[i + 3]) {
-      ++diffs;
-    }
-  }
-  return diffs;
-}
-
-Rendering::ChunkSpriteCache::CachedChunk *renderCachedChunk(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
-    Rendering::GpuStagingRing &staging,
-    Rendering::ChunkRenderingStrategy &strategy, Rendering::SpriteBatch &batch,
-    Services::SpriteManager &sm, Rendering::RenderState &state,
-    const Domain::Chunk &chunk, int floor_z, uint64_t vkey,
-    const Rendering::AnimationTicks &ticks, bool anim_items,
-    bool anim_creatures, Rendering::GpuRenderTarget &rt,
-    const glm::mat4 &mvp, std::vector<uint32_t> &missing, int &rendered) {
-  Rendering::MultiDrawIndirectRenderer mdi;
-  staging.reset();
-  require(staging.mapBatch(true), "renderCachedChunk: mapBatch failed");
-  SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-  SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
-  require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
-  Rendering::ChunkRenderingStrategy::Context ctx_c(
-      state, ticks, missing, rendered, floor_z, 0.0f, chunk, vkey, anim_items,
-      anim_creatures);
-  auto *cached = strategy.renderCached(chunk, ctx_c, cp, &staging);
-  require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
-          "prepareSpriteIdPatches failed");
-  const bool has_draw =
-      cached && cached->instance_count > 0u &&
-      cached->slab_index != Rendering::ChunkSpriteCache::INVALID_SLOT;
-  if (has_draw) {
-    require(mdi.initialize(ctx.device()),
-            "MultiDrawIndirectRenderer::initialize failed");
-    mdi.addDrawRange(cached->base_instance, cached->instance_count);
-    require(mdi.prepareIndirectDraws(cp, &staging),
-            "prepareIndirectDraws failed");
-  }
-  SDL_EndGPUCopyPass(cp);
-  staging.unmapAll();
-  state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
-
-  const SDL_GPUColorTargetInfo ct =
-      rt.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
-  SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
-  require(rp != nullptr, "SDL_BeginGPURenderPass failed");
-  if (has_draw) {
-    batch.beginTiles(mvp);
-    batch.recordTileSetup(cmd, rp, sm.getAtlasManager(), sm.getSpriteLUT(),
-                          rt.format());
-    mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
-                     0u, static_cast<uint32_t>(mdi.getCommandCount()));
-  }
-  SDL_EndGPURenderPass(rp);
-  ctx.submitAndWait(cmd);
-  return cached;
-}
-
-void renderDynamicChunk(TestSupport::GpuTestContext &ctx,
-                        Rendering::GpuStagingRing &staging,
-                        Rendering::ChunkRenderingStrategy &strategy,
-                        Rendering::SpriteBatch &batch,
-                        Services::SpriteManager &sm,
-                        Rendering::RenderState &state,
-                        const Domain::Chunk &chunk, int floor_z, uint64_t vkey,
-                        const Rendering::AnimationTicks &ticks, bool anim_items,
-                        bool anim_creatures, Rendering::GpuRenderTarget &rt,
-                        const glm::mat4 &mvp, std::vector<uint32_t> &missing,
-                        int &rendered) {
-  staging.reset();
-  require(staging.mapBatch(true), "renderDynamicChunk: mapBatch failed");
-  batch.begin(mvp);
-  Rendering::ChunkRenderingStrategy::Context ctx_d(
-      state, ticks, missing, rendered, floor_z, 0.0f, chunk, vkey, anim_items,
-      anim_creatures);
-  strategy.renderDynamic(chunk, ctx_d);
-  staging.unmapAll();
-
-  SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
-  SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
-  require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
-  batch.prepare(cp);
-  SDL_EndGPUCopyPass(cp);
-
-  const SDL_GPUColorTargetInfo ct =
-      rt.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
-  SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
-  require(rp != nullptr, "SDL_BeginGPURenderPass failed");
-  batch.record(cmd, rp, sm.getAtlasManager(), rt.format());
-  SDL_EndGPURenderPass(rp);
-  ctx.submitAndWait(cmd);
-}
 
 void testAnimatedItemsFlagsGhostClearAndTabs(
     TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
@@ -521,118 +410,6 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
   std::cout << "[PASS] Per-tab LightingPass show_all_floors isolation\n";
 }
 
-void testReal1525IdleAnimatedCreatureParity(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
-    Rendering::GpuStagingRing &staging) {
-  const std::filesystem::path client_dir =
-      R"(C:\Users\karol\OneDrive\Desktop\Testy\tibia-client-15.25.0a00a0)";
-  if (!std::filesystem::exists(client_dir / "assets" / "catalog-content.json")) {
-    std::cout << "[SKIP] Real 15.25 idle creature parity (dataset not present)\n";
-    return;
-  }
-
-  Services::ClientDataService cd;
-  Domain::ClientVersion cv;
-  cv.setVersion(1525);
-  cv.setClientPath(client_dir);
-  auto res = cd.load(client_dir, {}, cv, Domain::ItemDataSource::Protobuf,
-                     nullptr, true);
-  require(res.success, "Failed to load 15.25 client data: " + res.error);
-
-  uint32_t anim_look = 0;
-  for (uint32_t id = 1; id < 2000; ++id) {
-    const auto *od = cd.getOutfitData(id);
-    if (od && od->has_frame_groups && od->idle_frames > 1 &&
-        !od->idle_sprite_ids.empty() && od->layers >= 2) {
-      anim_look = id;
-      break;
-    }
-  }
-  require(anim_look != 0, "No idle-animated colorized outfit found in 15.25");
-
-  const auto tmp_xml =
-      std::filesystem::temp_directory_path() / "tme_test_creatures.xml";
-  {
-    std::ofstream out(tmp_xml);
-    out << "<creatures><creature name=\"TestHero\" type=\"monster\" looktype=\""
-        << anim_look
-        << "\" lookhead=\"94\" lookbody=\"114\" looklegs=\"79\" lookfeet=\"95\" lookaddons=\"0\"/></creatures>\n";
-  }
-  require(cd.loadCreatureData(tmp_xml), "Failed to load temp creatures.xml");
-  std::filesystem::remove(tmp_xml);
-
-  Services::SpriteManager sm(cd.getSpriteSource(), true);
-  sm.setGpuDevice(&ctx.device());
-  require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
-
-  Domain::ChunkedMap map;
-  auto *tile = map.getOrCreateTile(2, 2, 7);
-  auto creature = std::make_unique<Domain::Creature>();
-  creature->name = "TestHero";
-  creature->direction = 2;
-  tile->setCreature(std::move(creature));
-
-  Rendering::SpriteBatch batch;
-  require(batch.initialize(ctx.device(), pipelines, staging),
-          "SpriteBatch::initialize failed");
-  Services::ViewSettings settings;
-  settings.show_creatures = true;
-  Rendering::TileRenderer tr(batch, sm, &cd, &settings);
-  Rendering::ChunkRenderingStrategy strategy(tr, batch, sm);
-  Rendering::RenderState state(&cd);
-  require(state.ensureGpuInitialized(ctx.device(), pipelines),
-          "RenderState::ensureGpuInitialized failed");
-
-  constexpr int W = 128, H = 128;
-  Rendering::GpuRenderTarget rt_c(ctx.device().handle());
-  Rendering::GpuRenderTarget rt_d(ctx.device().handle());
-  require(rt_c.resize(W, H) && rt_d.resize(W, H),
-          "GpuRenderTarget::resize failed");
-  const glm::mat4 mvp =
-      glm::ortho(0.0f, float(W), float(H), 0.0f, -1.0f, 1.0f);
-  const uint64_t vkey =
-      Rendering::ChunkRenderingStrategy::computeViewKey(settings);
-  const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
-  std::vector<uint32_t> missing;
-  int rendered = 0;
-
-  uint32_t orig_base = 0;
-  std::vector<std::vector<uint8_t>> frames;
-  for (int64_t ms : {int64_t(0), int64_t(450), int64_t(900)}) {
-    Rendering::AnimationTicks ticks{};
-    ticks.global_ms = ms;
-    ticks.creature_ms = ms;
-
-    auto *cached = renderCachedChunk(ctx, pipelines, staging, strategy, batch,
-                                     sm, state, *chunk, 7, vkey, ticks, true,
-                                     true, rt_c, mvp, missing, rendered);
-    require(cached && !cached->creature_animated_patches.empty(),
-            "Expected creature_animated_patches for lookType=" +
-                std::to_string(anim_look));
-    if (ms == 0) {
-      orig_base = cached->base_instance;
-    } else {
-      require(cached->base_instance == orig_base, "Idle creature rebuilt chunk");
-    }
-
-    renderDynamicChunk(ctx, staging, strategy, batch, sm, state, *chunk, 7,
-                       vkey, ticks, true, true, rt_d, mvp, missing, rendered);
-    auto px_c = readTarget(ctx, rt_c);
-    auto px_d = readTarget(ctx, rt_d);
-    require(countPixelDiffs(px_c, px_d) == 0,
-            "Idle creature parity failed at ms=" + std::to_string(ms));
-    frames.push_back(std::move(px_c));
-  }
-  require(countPixelDiffs(frames[0], frames[1]) > 0 ||
-              countPixelDiffs(frames[1], frames[2]) > 0,
-          "Idle creature pixels did not change across timestamps");
-  state.releaseGpuResources();
-  batch.shutdown();
-  sm.shutdownGpu();
-  std::cout << "[PASS] Real 15.25 idle-animated colorized creature parity (lookType="
-            << anim_look << ")\n";
-}
-
 } // namespace
 
 int main() {
@@ -649,7 +426,6 @@ int main() {
     testAnimatedItemsFlagsGhostClearAndTabs(ctx, pipelines, staging);
     VisualParityGlCases::runVisualParityGlTests<SyntheticSpriteSource>(
         ctx, pipelines, staging, require, countPixelDiffs);
-    testReal1525IdleAnimatedCreatureParity(ctx, pipelines, staging);
 
     staging.shutdown();
     pipelines.shutdown();
