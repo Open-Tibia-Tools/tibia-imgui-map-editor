@@ -59,8 +59,6 @@ public:
   OverlayCollector overlay_collector;
 
   // === State tracking for cache invalidation ===
-  float last_zoom = 0.0f;
-  uint8_t last_ambient_light = 255;
   uint8_t last_effective_ambient_level = 255;
   uint8_t last_effective_ambient_color = 215;
   int last_lighting_floor = -1;
@@ -80,11 +78,6 @@ public:
    * Called when a tile in this chunk is modified.
    */
   void invalidateChunk(int32_t chunk_x, int32_t chunk_y, int8_t floor);
-
-  /**
-   * Invalidate light at a specific position.
-   */
-  void invalidateLight(int32_t x, int32_t y);
 
   /**
    * Invalidate render data touched by concrete tile positions.

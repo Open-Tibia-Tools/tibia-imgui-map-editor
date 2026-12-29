@@ -246,9 +246,12 @@ void testMapRendererHidpi(TestSupport::GpuTestContext &ctx,
     staging.unmapAll();
     ctx.submitAndWait(cmd);
 
-    require(renderer.getCamera().getViewportWidth() == kLogW &&
-                renderer.getCamera().getViewportHeight() == kLogH,
-            "MapRenderer logical ViewCamera size must stay unchanged");
+    const glm::mat4 &proj = renderer.getRenderTarget().getProjection();
+    require(std::abs(proj[0][0] - (2.0f / static_cast<float>(kLogW))) < 1e-5f &&
+                std::abs(proj[1][1] - (-2.0f / static_cast<float>(kLogH))) <
+                    1e-5f,
+            "MapRenderer logical projection must stay unchanged across HiDPI "
+            "scales");
 
     const int phys_w = expectedPhys(kLogW, scale);
     const int phys_h = expectedPhys(kLogH, scale);

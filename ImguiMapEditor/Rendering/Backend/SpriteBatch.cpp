@@ -66,8 +66,7 @@ SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
       in_batch_(std::exchange(other.in_batch_, false)),
       in_segment_(std::exchange(other.in_segment_, false)),
       sprite_count_(std::exchange(other.sprite_count_, 0)),
-      frame_draw_call_count_(std::exchange(other.frame_draw_call_count_, 0)),
-      frame_sprite_count_(std::exchange(other.frame_sprite_count_, 0)) {}
+      frame_draw_call_count_(std::exchange(other.frame_draw_call_count_, 0)) {}
 
 SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
   if (this != &other) {
@@ -96,7 +95,6 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
     in_segment_ = std::exchange(other.in_segment_, false);
     sprite_count_ = std::exchange(other.sprite_count_, 0);
     frame_draw_call_count_ = std::exchange(other.frame_draw_call_count_, 0);
-    frame_sprite_count_ = std::exchange(other.frame_sprite_count_, 0);
   }
   return *this;
 }
@@ -274,12 +272,6 @@ void SpriteBatch::setGlobalTint(float r, float g, float b, float a) {
   global_tint_ = glm::vec4(r, g, b, a);
   if (in_segment_ && !segments_.empty()) {
     segments_.back().global_tint = global_tint_;
-  }
-}
-
-void SpriteBatch::ensureCapacity(size_t capacity) {
-  if (pending_sprites_.capacity() < capacity) {
-    pending_sprites_.reserve(capacity);
   }
 }
 

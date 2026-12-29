@@ -30,23 +30,11 @@ public:
   // RULES TEMPLATE (What happens when LOD is ACTIVE?)
   // ==============================================================================
 
-  // Should we show text names above creatures?
-  static constexpr bool SHOW_CREATURE_NAMES = false;
-
-  // Should we show name labels above static outfits?
-  static constexpr bool SHOW_OUTFIT_NAMES = false;
-
   // Should we show "SPAWN" text labels?
   static constexpr bool SHOW_SPAWN_LABELS = false;
 
   // Should we show hover tooltips?
   static constexpr bool SHOW_TOOLTIPS = false;
-
-  // Should creatures animate?
-  static constexpr bool ANIMATE_CREATURES = false;
-
-  // Should we use batched rendering (optimization for zoomed-out view)?
-  static constexpr bool USE_BATCHING = true;
 };
 
 } // namespace Rendering

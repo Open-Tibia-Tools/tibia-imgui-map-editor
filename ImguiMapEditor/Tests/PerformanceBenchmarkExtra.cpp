@@ -376,6 +376,9 @@ BenchExtraReport runExtended10PercentBenchmarks(
     renderer.setLODMode(Rendering::LODPolicy::isLodActive(zoom));
   };
 
+  auto getLastDrawCalls = [](const Rendering::MapRenderer &r) {
+    return r.getSpriteBatch() ? r.getSpriteBatch()->getFrameDrawCallCount() : 0;
+  };
   auto runLoop = [&](const std::string &id, const std::string &name, int count,
                      auto stepFn) {
     std::vector<double> times;
@@ -387,7 +390,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       const auto s0 = Clock::now();
       renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh, ticks);
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(renderer.getLastDrawCallCount());
+      draws.push_back(getLastDrawCalls(renderer));
     }
     const auto st = summarize(id, name, std::move(times), draws);
     printStats(st);
@@ -458,12 +461,12 @@ BenchExtraReport runExtended10PercentBenchmarks(
   const double r7a_ms = elapsedMs(t0, Clock::now());
   std::cout << std::left << std::setw(42) << "R7a Cold 10% lighting (1st frame)"
             << " ms=" << std::fixed << std::setprecision(3) << r7a_ms
-            << " draws=" << renderer.getLastDrawCallCount() << "\n";
+            << " draws=" << getLastDrawCalls(renderer) << "\n";
   report.scenarios.push_back(BenchScenarioResult{
       .id = "R7a", .name = "R7a Cold 10% lighting (1st frame)",
       .avg_ms = r7a_ms, .p95_ms = r7a_ms, .max_ms = r7a_ms,
       .fps = r7a_ms > 0.0 ? 1000.0 / r7a_ms : 0.0,
-      .avg_draws = static_cast<double>(renderer.getLastDrawCallCount()),
+      .avg_draws = static_cast<double>(getLastDrawCalls(renderer)),
       .total_ms = r7a_ms,
   });
 
@@ -534,7 +537,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
         if (!controller.usesPreciseMutationNotifications()) state.invalidateAll();
         renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh, ticks);
         times.push_back(elapsedMs(s0, Clock::now()));
-        draws.push_back(renderer.getLastDrawCallCount());
+        draws.push_back(getLastDrawCalls(renderer));
       }
 
       controller.endStroke();
@@ -639,7 +642,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       staging->unmapAll();
       submitAndWait(*gpu_device, cmd);
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(renderer.getLastDrawCallCount() + 1);
+      draws.push_back(getLastDrawCalls(renderer) + 1);
     }
     renderer.setTileOverrideProvider(nullptr);
     mask_tex.shutdown();
@@ -677,7 +680,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       const size_t uploaded = cold_sm.processAsyncLoads();
       if (uploaded > 0) (void)gpu_device->waitForIdle();
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(cold_renderer.getLastDrawCallCount());
+      draws.push_back(getLastDrawCalls(cold_renderer));
       if (iter >= 6 && cold_sm.getPendingLoadCount() == 0 && uploaded == 0) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

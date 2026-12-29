@@ -47,11 +47,6 @@ struct TileInstance {
   // House ID for shader-side active/inactive house overlay
   uint32_t house_id = 0;
 
-  // Flag bit positions
-  static constexpr uint32_t FLAG_SELECTED = 1u << 8;
-  static constexpr uint32_t FLAG_HIGHLIGHTED = 1u << 9;
-  static constexpr uint32_t FLAG_INDICATOR_MASK = 0x000Fu;
-
   [[nodiscard]] static constexpr uint32_t toUnorm8(float v) noexcept {
     const float clamped = (v <= 0.0f) ? 0.0f : ((v >= 1.0f) ? 1.0f : v);
     return static_cast<uint32_t>(clamped * 255.0f + 0.5f);

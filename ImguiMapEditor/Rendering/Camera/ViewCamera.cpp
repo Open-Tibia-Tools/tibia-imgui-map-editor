@@ -48,31 +48,6 @@ void ViewCamera::updateMatrix() {
   view_matrix_ = glm::translate(view_matrix_, camera_pos_px);
 }
 
-Domain::Position ViewCamera::screenToTile(float screen_x,
-                                          float screen_y) const {
-  float tile_size = Config::Rendering::TILE_SIZE;
-
-  float tile_x =
-      (screen_x - viewport_width_ / 2.0f) / (tile_size * zoom_) + position_.x;
-  float tile_y =
-      (screen_y - viewport_height_ / 2.0f) / (tile_size * zoom_) + position_.y;
-
-  return Domain::Position(static_cast<int32_t>(tile_x),
-                          static_cast<int32_t>(tile_y),
-                          static_cast<int16_t>(floor_));
-}
-
-glm::vec2 ViewCamera::tileToScreen(const Domain::Position &pos) const {
-  float tile_size = Config::Rendering::TILE_SIZE;
-
-  float screen_x =
-      (pos.x - position_.x) * tile_size * zoom_ + viewport_width_ / 2.0f;
-  float screen_y =
-      (pos.y - position_.y) * tile_size * zoom_ + viewport_height_ / 2.0f;
-
-  return glm::vec2(screen_x, screen_y);
-}
-
 VisibleBounds ViewCamera::getVisibleBounds() const {
   return VisibleBounds::calculate(position_.x, position_.y, zoom_,
                                   viewport_width_, viewport_height_,

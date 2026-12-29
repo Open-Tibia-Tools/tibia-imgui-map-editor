@@ -567,6 +567,9 @@ int main(int argc, char **argv) {
 
   std::cout << "\n--- Rendering Scenarios (1920x1080, SDL_GPU fence wait per frame) ---\n";
   std::vector<BenchScenarioResult> scenarios;
+  auto getLastDrawCalls = [](const Rendering::MapRenderer &r) {
+    return r.getSpriteBatch() ? r.getSpriteBatch()->getFrameDrawCallCount() : 0;
+  };
   auto runLoop = [&](const std::string &id, const std::string &name, int count, auto stepFn) {
     std::vector<double> times;
     std::vector<int> draws;
@@ -577,7 +580,7 @@ int main(int argc, char **argv) {
       auto s0 = Clock::now();
       gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(renderer.getLastDrawCallCount());
+      draws.push_back(getLastDrawCalls(renderer));
     }
     const auto st = summarize(id, name, std::move(times), draws);
     printStats(st);
@@ -606,7 +609,7 @@ int main(int argc, char **argv) {
   const double r5a_ms = elapsedMs(t0, Clock::now());
   std::cout << std::left << std::setw(42) << "R5a Cold 10% zoom (1st frame build)"
             << " ms=" << std::fixed << std::setprecision(3) << r5a_ms
-            << " draws=" << renderer.getLastDrawCallCount()
+            << " draws=" << getLastDrawCalls(renderer)
             << " cached_chunks=" << state.chunk_cache.getCacheSize() << "\n";
   scenarios.push_back(BenchScenarioResult{
       .id = "R5a",
@@ -615,7 +618,7 @@ int main(int argc, char **argv) {
       .p95_ms = r5a_ms,
       .max_ms = r5a_ms,
       .fps = r5a_ms > 0.0 ? 1000.0 / r5a_ms : 0.0,
-      .avg_draws = static_cast<double>(renderer.getLastDrawCallCount()),
+      .avg_draws = static_cast<double>(getLastDrawCalls(renderer)),
       .total_ms = r5a_ms,
   });
 
@@ -647,9 +650,14 @@ int main(int argc, char **argv) {
           ? static_cast<uint64_t>(Rendering::SpriteAtlasLUT::MAX_SPRITES) *
                 sizeof(Rendering::SpriteAtlasLUT::Entry)
           : 0ull;
+  uint64_t active_slabs = 0ull;
+  for (uint32_t s = 0u; s < Rendering::ChunkSpriteCache::MAX_SLABS; ++s) {
+    if (state.chunk_cache.getSlabBuffer(s) != nullptr) {
+      ++active_slabs;
+    }
+  }
   const uint64_t chunk_slab_bytes =
-      static_cast<uint64_t>(state.chunk_cache.getSlabCount()) *
-      Rendering::ChunkSpriteCache::MAX_SLAB_CAPACITY *
+      active_slabs * Rendering::ChunkSpriteCache::MAX_SLAB_CAPACITY *
       sizeof(Rendering::TileInstance);
 
   auto [wsf, pkf] = getWorkingSetMB();

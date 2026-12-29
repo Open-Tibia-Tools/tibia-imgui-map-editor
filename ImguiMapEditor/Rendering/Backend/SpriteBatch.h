@@ -172,24 +172,17 @@ public:
 
   void setGlobalTint(float r, float g, float b, float a);
 
-  void ensureCapacity(size_t capacity);
-
   void resetFrameStats() noexcept {
     frame_draw_call_count_ = 0;
-    frame_sprite_count_ = 0;
   }
 
   void recordDrawStats(uint32_t draw_calls, uint32_t instances) noexcept {
     frame_draw_call_count_ += static_cast<int>(draw_calls);
     sprite_count_ += static_cast<int>(instances);
-    frame_sprite_count_ += static_cast<int>(instances);
   }
 
   [[nodiscard]] int getFrameDrawCallCount() const noexcept {
     return frame_draw_call_count_;
-  }
-  [[nodiscard]] int getFrameSpriteCount() const noexcept {
-    return frame_sprite_count_;
   }
   [[nodiscard]] int getSpriteCount() const noexcept { return sprite_count_; }
 
@@ -243,7 +236,6 @@ private:
 
   int sprite_count_ = 0;
   int frame_draw_call_count_ = 0;
-  int frame_sprite_count_ = 0;
 };
 
 } // namespace MapEditor::Rendering

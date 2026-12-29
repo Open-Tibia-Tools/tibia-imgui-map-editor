@@ -403,52 +403,6 @@ void TileRenderer::queueItemWithColor(
       ItemRenderer::ItemDrawOptions{.sprite_id_offset = sprite_id_offset});
 }
 
-void TileRenderer::queueItem(const Domain::ItemType *item_type, float screen_x,
-                             float screen_y, float size, int tile_x, int tile_y,
-                             int tile_z, const AnimationTicks &anim_ticks,
-                             std::vector<uint32_t> &missing_sprites,
-                             float alpha, float *accumulated_elevation,
-                             const Domain::Item *item_inst) {
-  // Forward to color version with white (1, 1, 1)
-  queueItemWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,
-                     tile_z, anim_ticks, missing_sprites, 1.0f, 1.0f, 1.0f,
-                     alpha, accumulated_elevation, item_inst);
-}
-
-void TileRenderer::queueTileToCache(const Domain::Tile &tile, float screen_x,
-                                    float screen_y,
-                                    const AnimationTicks &anim_ticks,
-                                    std::vector<uint32_t> &missing_sprites,
-                                    std::vector<SpriteInstance> &output_sprites,
-                                    float alpha) {
-  // Delegate to explicit coordinate version
-  queueTileToCache(tile, tile.getX(), tile.getY(), tile.getZ(), screen_x,
-                   screen_y, anim_ticks, missing_sprites, output_sprites,
-                   alpha);
-}
-
-void TileRenderer::queueTileToCache(const Domain::Tile &tile, int tile_x,
-                                    int tile_y, int tile_z, float screen_x,
-                                    float screen_y,
-                                    const AnimationTicks &anim_ticks,
-                                    std::vector<uint32_t> &missing_sprites,
-                                    std::vector<SpriteInstance> &output_sprites,
-                                    float alpha) {
-  // Never bake selection darkening or preview tile overrides into cached static geometry
-  ScopedSelectionClear selection_guard(*this);
-  ScopedTileOverrideClear override_guard(*this);
-
-  // Set output redirection for this renderer and sub-renderers
-  emitter_.setCache(&output_sprites);
-
-  // Always use full rendering (caching replaces LOD)
-  queueTile(tile, tile_x, tile_y, tile_z, screen_x, screen_y, 1.0f, anim_ticks,
-            missing_sprites, nullptr, alpha);
-
-  // Clear redirect
-  emitter_.setCache(nullptr);
-}
-
 void TileRenderer::queueTileToTileCache(const Domain::Tile &tile,
                                         float screen_x, float screen_y,
                                         const AnimationTicks &anim_ticks,

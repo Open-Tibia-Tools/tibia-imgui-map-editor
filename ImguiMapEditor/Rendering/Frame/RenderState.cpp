@@ -49,12 +49,6 @@ void RenderState::invalidateChunk(int32_t chunk_x, int32_t chunk_y, int8_t floor
     chunk_cache.invalidate(chunk_x, chunk_y, floor);
 }
 
-void RenderState::invalidateLight(int32_t x, int32_t y) {
-    if (light_manager) {
-        light_manager->invalidateTile(x, y);
-    }
-}
-
 void RenderState::invalidateTiles(std::span<const Domain::Position> positions) {
     if (positions.empty()) {
         return;

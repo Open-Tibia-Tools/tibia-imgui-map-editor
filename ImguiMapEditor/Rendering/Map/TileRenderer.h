@@ -97,43 +97,6 @@ public:
                           uint32_t sprite_id_offset = 0);
 
   /**
-   * Queue sprites for a single item type (white color).
-   * @param accumulated_elevation Optional: tracks elevation for stacking items
-   */
-  void queueItem(const Domain::ItemType *item_type, float screen_x,
-                 float screen_y, float size, int tile_x, int tile_y, int tile_z,
-                 const AnimationTicks &anim_ticks,
-                 std::vector<uint32_t> &missing_sprites, float alpha = 1.0f,
-                 float *accumulated_elevation = nullptr,
-                 const Domain::Item *item_inst = nullptr);
-
-  /**
-   * Queue tile sprites to a vector for caching (instead of SpriteBatch).
-   * Used by chunk caching to store geometry for later replay.
-   *
-   * @param tile The tile to render
-   * @param screen_x Screen X position (world coords, not scaled)
-   * @param screen_y Screen Y position (world coords, not scaled)
-   * @param anim_ticks Pre-calculated animation ticks
-   * @param missing_sprites Output vector for sprites not yet loaded
-   * @param output_sprites Output vector for generated sprite instances
-   * @param alpha Override alpha (1.0 = normal, <1.0 = ghost)
-   */
-  void queueTileToCache(const Domain::Tile &tile, float screen_x,
-                        float screen_y, const AnimationTicks &anim_ticks,
-                        std::vector<uint32_t> &missing_sprites,
-                        std::vector<SpriteInstance> &output_sprites,
-                        float alpha = 1.0f);
-
-  // Explicit coordinate overload (Performance Optimization)
-  void queueTileToCache(const Domain::Tile &tile, int tile_x, int tile_y,
-                        int tile_z, float screen_x, float screen_y,
-                        const AnimationTicks &anim_ticks,
-                        std::vector<uint32_t> &missing_sprites,
-                        std::vector<SpriteInstance> &output_sprites,
-                        float alpha = 1.0f);
-
-  /**
    * ID-based cache generation (new architecture).
    * Outputs TileInstance with sprite_id for GPU-side UV lookup.
    */
