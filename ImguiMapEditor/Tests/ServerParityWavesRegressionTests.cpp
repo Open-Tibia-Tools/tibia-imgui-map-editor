@@ -383,13 +383,19 @@ void testWave3And4DefinitionsStackAndValidator(const fs::path &root) {
           "P1-12: repositionItemIfTierChanged must move promoted Order1 item to index 0");
 
   // P1-13: TFS consecutive complex ground replaces G1; standalone ground-border goes to ground
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false,
-                                      0, 0, true, true, 0, false, false) ==
-              OtbmTileItemAction::PlaceAsGround,
+  require(DecideOtbmTileItemPlacement({
+              .slot = OtbmItemSlot::ChildNode,
+              .is_ground_tile = true,
+              .is_border = true,
+          }) == OtbmTileItemAction::PlaceAsGround,
           "P1-13: standalone ground-border must go to ground_");
-  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false,
-                                      100, 0, true, false, 0, false, false) ==
-              OtbmTileItemAction::ReplaceGround,
+  require(DecideOtbmTileItemPlacement({
+              .slot = OtbmItemSlot::ChildNode,
+              .tile_has_ground = true,
+              .tile_ground_is_complex = true,
+              .tile_ground_id = 100u,
+              .is_ground_tile = true,
+          }) == OtbmTileItemAction::ReplaceGround,
           "P1-13: TFS consecutive 2nd ground must replace complex G1");
 
   // P1-16: Exact CreateItem rewrite detection (PvP field + TFS 8.60 ring, no TFS 10.98 de-equip false alarm)
