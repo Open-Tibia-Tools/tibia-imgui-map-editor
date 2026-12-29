@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <span>
@@ -40,6 +41,17 @@ public:
                std::span<const VisibleFlagTile> visible_tiles);
 
 private:
+  void populateFlagGrid(const FlagClusterBounds &bounds, int32_t grid_w,
+                        int32_t grid_h,
+                        std::span<const VisibleFlagTile> visible_tiles);
+  void collectConnectedCluster(const FlagClusterBounds &bounds, int32_t grid_w,
+                               int32_t grid_h, uint8_t bit, int32_t start_x,
+                               int32_t start_y, size_t start_idx);
+  [[nodiscard]] std::pair<int32_t, int32_t>
+  computeVisualCenter(int32_t min_x, int32_t max_x, int32_t min_y,
+                      int32_t max_y);
+  void resolveOverlappingBadgeOffsets();
+
   std::vector<uint8_t> tile_grid_;
   std::vector<uint8_t> visited_grid_;
   std::vector<std::pair<int32_t, int32_t>> cluster_tiles_;

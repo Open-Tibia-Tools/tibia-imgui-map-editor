@@ -484,10 +484,10 @@ set(UI_SOURCES
     UI/Map/MapPanel.cpp
     UI/Map/MapPanelInput.cpp
     UI/Map/MapPanelOverlayBuilder.cpp
-    UI/Map/MapPanelToolShortcuts.cpp
+    UI/Map/MapToolShortcutHandler.cpp
     UI/Map/Tools/CanvasToolRouter.cpp
     UI/Map/Tools/CanvasCursorPresenter.cpp
-    UI/Map/MapPanelSelectionInput.cpp
+    UI/Map/MapSelectionGestureHandler.cpp
     UI/Map/MapViewCamera.cpp
     UI/Panels/NewMapPanel.cpp
     UI/Panels/MapPropertiesPanel.cpp

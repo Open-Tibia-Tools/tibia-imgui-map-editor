@@ -1,8 +1,7 @@
-#include "MapPanelInput.h"
+#include "MapSelectionGestureHandler.h"
 
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
-#include "Core/Config.h"
 #include "Core/IEditorSessionView.h"
 #include "Core/KeyCodes.h"
 #include "Domain/SelectionSettings.h"
@@ -20,6 +19,12 @@ namespace MapEditor {
 namespace UI {
 
 namespace {
+
+int readInputModifierMask(const ImGuiIO &io) noexcept {
+  constexpr Core::KeyMod kInputMods =
+      Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
+  return static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
+}
 
 bool isDistinctLassoPoint(const glm::vec2 &a, const glm::vec2 &b) noexcept {
   const float dx = a.x - b.x;
@@ -47,7 +52,96 @@ bool hasLassoArea(const std::vector<glm::vec2> &points) noexcept {
 
 } // namespace
 
-void MapPanelInput::cancelLasso(bool swallow_if_down) noexcept {
+void MapSelectionGestureHandler::reset() noexcept {
+  clearDragState();
+  lasso_mode_ = LassoMode::Inactive;
+  lasso_points_.clear();
+  lasso_freehand_ = false;
+  lasso_left_down_ = false;
+  swallow_left_release_ = false;
+}
+
+void MapSelectionGestureHandler::clearDragState() noexcept {
+  is_drag_selecting_ = false;
+  started_with_shift_ = false;
+  drag_started_with_brush_ = false;
+  box_drag_active_ = false;
+  drag_notified_ = false;
+  can_initiate_item_drag_ = false;
+  handled_click_on_down_ = false;
+  mods_at_down_ = 0;
+}
+
+bool MapSelectionGestureHandler::consumeSwallowedLeftRelease() noexcept {
+  if (!swallow_left_release_) {
+    return false;
+  }
+  if (ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
+      ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    return true;
+  }
+  swallow_left_release_ = false;
+  return false;
+}
+
+Services::Selection::SelectionOperationMode
+MapSelectionGestureHandler::getActiveBoxMode() const {
+  const ImGuiIO &io = ImGui::GetIO();
+  if (io.KeyAlt) {
+    return Services::Selection::SelectionOperationMode::Subtract;
+  }
+  if (io.KeyCtrl) {
+    return Services::Selection::SelectionOperationMode::Add;
+  }
+  return Services::Selection::SelectionOperationMode::Replace;
+}
+
+Services::Selection::SelectionOperationMode
+MapSelectionGestureHandler::getActiveLassoMode() const {
+  const ImGuiIO &io = ImGui::GetIO();
+  if (io.KeyCtrl) {
+    return Services::Selection::SelectionOperationMode::Subtract;
+  }
+  if (io.KeyShift) {
+    return Services::Selection::SelectionOperationMode::Add;
+  }
+  return Services::Selection::SelectionOperationMode::Replace;
+}
+
+bool MapSelectionGestureHandler::shouldShowBoxOverlay() const {
+  if (!is_drag_selecting_ || !started_with_shift_) {
+    return false;
+  }
+  if (box_drag_active_) {
+    return true;
+  }
+  const ImGuiIO &io = ImGui::GetIO();
+  const float dx = io.MousePos.x - drag_start_screen_.x;
+  const float dy = io.MousePos.y - drag_start_screen_.y;
+  return (dx * dx + dy * dy) >= kBoxDragDeadzoneSq;
+}
+
+bool MapSelectionGestureHandler::shouldShowDragPreview() const noexcept {
+  if (!is_drag_selecting_ || started_with_shift_ || !can_initiate_item_drag_ ||
+      lasso_mode_ != LassoMode::Inactive) {
+    return false;
+  }
+  return drag_notified_;
+}
+
+void MapSelectionGestureHandler::beginLasso(const MapViewCamera &camera,
+                                            const glm::vec2 &mouse_pos) {
+  lasso_mode_ = LassoMode::Drawing;
+  lasso_freehand_ = false;
+  lasso_left_down_ = true;
+  lasso_points_.clear();
+  lasso_points_.push_back(mouse_pos);
+  lasso_start_camera_pos_ = camera.getCameraPosition();
+  lasso_start_zoom_ = camera.getZoom();
+  lasso_start_floor_ = camera.getCurrentFloor();
+}
+
+void MapSelectionGestureHandler::cancelLasso(bool swallow_if_down) noexcept {
   if (swallow_if_down && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     swallow_left_release_ = true;
   }
@@ -57,10 +151,9 @@ void MapPanelInput::cancelLasso(bool swallow_if_down) noexcept {
   lasso_points_.clear();
 }
 
-void MapPanelInput::handleLassoInput(
-    const MapViewCamera &camera, Core::IEditorSessionView *session,
-    const Domain::SelectionSettings *selection_settings,
-    const glm::vec2 &mouse_pos, bool is_hovered, bool is_focused) {
+void MapSelectionGestureHandler::handleLassoInput(
+    const MapViewCamera &camera, const SelectionGestureContext &ctx,
+    const glm::vec2 &mouse_pos) {
   const ImGuiIO &io = ImGui::GetIO();
 
   // Cancel on Escape, right click, focus loss, or camera/zoom/floor change.
@@ -69,8 +162,9 @@ void MapPanelInput::handleLassoInput(
       (camera.getZoom() != lasso_start_zoom_) ||
       (camera.getCurrentFloor() != lasso_start_floor_);
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-      (!suppress_right_click_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ||
-      !is_focused || io.AppFocusLost || view_changed) {
+      (!ctx.suppress_right_click &&
+       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ||
+      !ctx.is_focused || io.AppFocusLost || view_changed) {
     cancelLasso(true);
     return;
   }
@@ -83,14 +177,14 @@ void MapPanelInput::handleLassoInput(
       lasso_points_.push_back(mouse_pos);
     }
     if (lasso_points_.size() >= 3 && hasLassoArea(lasso_points_)) {
-      finalizeLassoSelection(session, camera, selection_settings);
+      finalizeLassoSelection(ctx.session, camera, ctx.selection_settings);
     }
     cancelLasso(true);
     return;
   }
 
   // Additional left click while Alt is held adds a vertex (no double-click finish).
-  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+  if (ctx.is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     handleLassoClick(mouse_pos);
   }
 
@@ -105,17 +199,16 @@ void MapPanelInput::handleLassoInput(
   }
 }
 
-void MapPanelInput::handleLassoClick(const glm::vec2 &mouse_pos) {
+void MapSelectionGestureHandler::handleLassoClick(const glm::vec2 &mouse_pos) {
   if (lasso_points_.size() < 4096 &&
       (lasso_points_.empty() ||
        isDistinctLassoPoint(lasso_points_.back(), mouse_pos))) {
     lasso_points_.push_back(mouse_pos);
   }
-  lasso_drag_start_ = mouse_pos;
   lasso_left_down_ = true;
 }
 
-void MapPanelInput::handleLassoDrag(const glm::vec2 &mouse_pos) {
+void MapSelectionGestureHandler::handleLassoDrag(const glm::vec2 &mouse_pos) {
   if (lasso_points_.empty() || lasso_points_.size() >= 4096) {
     return;
   }
@@ -128,13 +221,10 @@ void MapPanelInput::handleLassoDrag(const glm::vec2 &mouse_pos) {
   }
 }
 
-void MapPanelInput::handleNormalSelectionInput(
-    const MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
-    const Domain::SelectionSettings *selection_settings, bool is_hovered,
-    bool is_focused, const glm::vec2 &mouse_pos,
-    const Domain::Position &tile_pos, int mods, int64_t anim_time_ms) {
-  ImGuiIO &io = ImGui::GetIO();
+void MapSelectionGestureHandler::handleNormalSelectionInput(
+    const MapViewCamera &camera, const SelectionGestureContext &ctx,
+    const glm::vec2 &mouse_pos, const Domain::Position &tile_pos, int mods) {
+  const ImGuiIO &io = ImGui::GetIO();
 
   // Escape or Right-Click cancels active transient drag/box/stroke gestures
   // (Shift-drag geometric shapes, SpawnRect, WallPushPull, box selection).
@@ -142,10 +232,11 @@ void MapPanelInput::handleNormalSelectionInput(
   const bool cancelViaEsc =
       !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   const bool cancelViaRmb =
-      !suppress_right_click_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+      !ctx.suppress_right_click &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right);
   if (is_drag_selecting_ && (cancelViaEsc || cancelViaRmb)) {
-    if (drag_notified_ && input_controller) {
-      input_controller->cancelActiveDrag(session);
+    if (drag_notified_ && ctx.input_controller) {
+      ctx.input_controller->cancelActiveDrag(ctx.session);
     }
     clearDragState();
     swallow_left_release_ = ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -155,42 +246,40 @@ void MapPanelInput::handleNormalSelectionInput(
   // Double click opens properties in selection mode only; with an active brush,
   // allow rapid clicks to fall through to normal brush placement.
   const bool has_active_brush =
-      brush_controller_ && brush_controller_->hasBrush();
-  if (is_hovered && !is_drag_selecting_ && !has_active_brush &&
+      ctx.brush_controller && ctx.brush_controller->hasBrush();
+  if (ctx.is_hovered && !is_drag_selecting_ && !has_active_brush &&
       ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-    if (input_controller && session) {
+    if (ctx.input_controller && ctx.session) {
       const glm::vec2 click_tile_screen = camera.tileToScreen(tile_pos);
       const glm::vec2 click_pixel_offset =
           (mouse_pos - click_tile_screen) / camera.getZoom();
-      input_controller->onDoubleClick(tile_pos, click_pixel_offset, session,
-                                      camera.getZoom(), anim_time_ms);
+      ctx.input_controller->onDoubleClick(tile_pos, click_pixel_offset,
+                                          ctx.session, camera.getZoom(),
+                                          ctx.anim_time_ms);
     }
     return;
   }
 
   // Start tracking on left click
-  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-    handleSelectionMouseDown(camera, session, input_controller, mouse_pos,
-                             tile_pos, mods, io, anim_time_ms);
+  if (ctx.is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    handleSelectionMouseDown(camera, ctx, mouse_pos, tile_pos, mods);
   }
 
   // Drag detection and release (processed even when mouse moves outside viewport)
-  handleDragState(camera, session, input_controller, selection_settings,
-                  mouse_pos, anim_time_ms);
+  handleDragState(camera, ctx, mouse_pos);
 }
 
-void MapPanelInput::handleSelectionMouseDown(
-    const MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
-    const glm::vec2 &mouse_pos, const Domain::Position &tile_pos, int mods,
-    const ImGuiIO & /*io*/, int64_t anim_time_ms) {
+void MapSelectionGestureHandler::handleSelectionMouseDown(
+    const MapViewCamera &camera, const SelectionGestureContext &ctx,
+    const glm::vec2 &mouse_pos, const Domain::Position &tile_pos, int mods) {
   clearDragState();
   is_drag_selecting_ = true;
   drag_start_screen_ = mouse_pos;
   drag_start_tile_ = tile_pos;
   mods_at_down_ = mods;
 
-  const bool has_brush = brush_controller_ && brush_controller_->hasBrush();
+  const bool has_brush =
+      ctx.brush_controller && ctx.brush_controller->hasBrush();
   drag_started_with_brush_ = has_brush;
   const bool smart_pick_chord =
       Core::hasMod(mods_at_down_, Core::KeyMod::Control) &&
@@ -202,7 +291,7 @@ void MapPanelInput::handleSelectionMouseDown(
   can_initiate_item_drag_ = !has_brush && !started_with_shift_ &&
                             !Core::hasMod(mods_at_down_, Core::KeyMod::Control);
 
-  if (!input_controller || !session) {
+  if (!ctx.input_controller || !ctx.session) {
     return;
   }
 
@@ -211,16 +300,17 @@ void MapPanelInput::handleSelectionMouseDown(
       (drag_start_screen_ - click_tile_screen) / camera.getZoom();
 
   if (smart_pick_chord) {
-    input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
-                                  click_pixel_offset, session, camera.getZoom(),
-                                  anim_time_ms);
+    ctx.input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
+                                      click_pixel_offset, ctx.session,
+                                      camera.getZoom(), ctx.anim_time_ms);
     handled_click_on_down_ = true;
     can_initiate_item_drag_ = false;
     return;
   }
 
-  if (has_brush && !smart_pick_chord) {
-    input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_, session);
+  if (has_brush) {
+    ctx.input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
+                                          ctx.session);
     drag_notified_ = true;
     return;
   }
@@ -230,31 +320,29 @@ void MapPanelInput::handleSelectionMouseDown(
 
   // Ctrl+Click toggles entity once on mouse-down; never drags items (I-1, I-8)
   if (Core::hasMod(mods_at_down_, Core::KeyMod::Control)) {
-    input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
-                                  click_pixel_offset, session, camera.getZoom(),
-                                  anim_time_ms);
+    ctx.input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
+                                      click_pixel_offset, ctx.session,
+                                      camera.getZoom(), ctx.anim_time_ms);
     handled_click_on_down_ = true;
     return;
   }
 
   // Plain click: if target is not already selected, select immediately on down
   // (once!) so user can immediately drag it in one fluid gesture (RME parity).
-  const bool is_selected = input_controller->isSomethingSelectedAt(
-      drag_start_tile_, click_pixel_offset, session, camera.getZoom(),
-      anim_time_ms);
+  const bool is_selected = ctx.input_controller->isSomethingSelectedAt(
+      drag_start_tile_, click_pixel_offset, ctx.session, camera.getZoom(),
+      ctx.anim_time_ms);
   if (!is_selected) {
-    input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
-                                  click_pixel_offset, session, camera.getZoom(),
-                                  anim_time_ms);
+    ctx.input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
+                                      click_pixel_offset, ctx.session,
+                                      camera.getZoom(), ctx.anim_time_ms);
     handled_click_on_down_ = true;
   }
 }
 
-void MapPanelInput::handleDragState(
-    const MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
-    const Domain::SelectionSettings *selection_settings,
-    const glm::vec2 &mouse_pos, int64_t anim_time_ms) {
+void MapSelectionGestureHandler::handleDragState(
+    const MapViewCamera &camera, const SelectionGestureContext &ctx,
+    const glm::vec2 &mouse_pos) {
   if (!is_drag_selecting_) {
     return;
   }
@@ -272,57 +360,50 @@ void MapPanelInput::handleDragState(
     if (dist_sq >= kBoxDragDeadzoneSq) {
       box_drag_active_ = true;
     }
-  } else if (input_controller && session && !smart_pick_chord) {
+  } else if (ctx.input_controller && ctx.session && !smart_pick_chord) {
     const Domain::Position current_tile = camera.screenToTile(mouse_pos);
     if (drag_started_with_brush_) {
       const bool moved_enough =
           (dist_sq >= kBoxDragDeadzoneSq) || (current_tile != drag_start_tile_);
       if (!drag_notified_ && moved_enough) {
-        input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
-                                          session);
+        ctx.input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
+                                              ctx.session);
         drag_notified_ = true;
       } else if (drag_notified_) {
-        const ImGuiIO &io = ImGui::GetIO();
-        constexpr Core::KeyMod kInputMods =
-            Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
-        const int live_mods =
-            static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
-        input_controller->onMouseMove(current_tile, session, live_mods);
+        const int live_mods = readInputModifierMask(ImGui::GetIO());
+        ctx.input_controller->onMouseMove(current_tile, ctx.session, live_mods);
       }
     } else if (can_initiate_item_drag_ &&
-               !session->getSelectionService().isEmpty()) {
+               !ctx.session->getSelectionService().isEmpty()) {
       // Pure 5px Euclidean deadzone for item drag (I-2), latched once started (I-4)
       if (!drag_notified_ && dist_sq >= kItemDragDeadzoneSq) {
         spdlog::debug("[DRAG] Calling onLeftDragStart at ({},{},{})",
                       drag_start_tile_.x, drag_start_tile_.y,
                       drag_start_tile_.z);
-        input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
-                                          session);
+        ctx.input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
+                                              ctx.session);
         drag_notified_ = true;
       } else if (drag_notified_) {
-        input_controller->onMouseMove(current_tile, session);
+        ctx.input_controller->onMouseMove(current_tile, ctx.session);
       }
     }
   }
 
   // Finish drag/click on mouse release (always processed even outside viewport)
   if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-    handleDragRelease(camera, session, input_controller, selection_settings,
-                      mouse_pos, anim_time_ms);
+    handleDragRelease(camera, ctx, mouse_pos);
   } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     // Defensive recovery if mouse-up was lost during OS focus switch (Alt+Tab)
-    if (drag_notified_ && input_controller) {
-      input_controller->cancelActiveDrag(session);
+    if (drag_notified_ && ctx.input_controller) {
+      ctx.input_controller->cancelActiveDrag(ctx.session);
     }
     clearDragState();
   }
 }
 
-void MapPanelInput::handleDragRelease(
-    const MapViewCamera &camera, Core::IEditorSessionView *session,
-    Controllers::MapInputController *input_controller,
-    const Domain::SelectionSettings *selection_settings,
-    const glm::vec2 &mouse_pos, int64_t anim_time_ms) {
+void MapSelectionGestureHandler::handleDragRelease(
+    const MapViewCamera &camera, const SelectionGestureContext &ctx,
+    const glm::vec2 &mouse_pos) {
   const Domain::Position end_tile = camera.screenToTile(mouse_pos);
   const float dx = mouse_pos.x - drag_start_screen_.x;
   const float dy = mouse_pos.y - drag_start_screen_.y;
@@ -332,56 +413,54 @@ void MapPanelInput::handleDragRelease(
       Core::hasMod(mods_at_down_, Core::KeyMod::Control) &&
       Core::hasMod(mods_at_down_, Core::KeyMod::Alt);
 
-  if (started_with_shift_ && (box_drag_active_ || dist_sq >= kBoxDragDeadzoneSq)) {
+  if (started_with_shift_ &&
+      (box_drag_active_ || dist_sq >= kBoxDragDeadzoneSq)) {
     const Services::Selection::SelectionOperationMode mode = getActiveBoxMode();
-    if (input_controller && session) {
-      input_controller->applyBoxSelection(drag_start_tile_, end_tile, mode,
-                                          session);
-    } else if (session && session->getMap()) {
+    if (ctx.input_controller && ctx.session) {
+      ctx.input_controller->applyBoxSelection(drag_start_tile_, end_tile, mode,
+                                              ctx.session);
+    } else if (ctx.session && ctx.session->getMap()) {
       const int32_t min_x = std::min(drag_start_tile_.x, end_tile.x);
       const int32_t max_x = std::max(drag_start_tile_.x, end_tile.x);
       const int32_t min_y = std::min(drag_start_tile_.y, end_tile.y);
       const int32_t max_y = std::max(drag_start_tile_.y, end_tile.y);
       Services::Selection::selectBoxRegion(
-          session->getMap(), session->getSelectionService(), min_x, min_y,
-          max_x, max_y, static_cast<int16_t>(camera.getCurrentFloor()),
-          selection_settings, mode, session->getViewSettings(),
-          session->getClientData());
+          ctx.session->getMap(), ctx.session->getSelectionService(), min_x,
+          min_y, max_x, max_y, static_cast<int16_t>(camera.getCurrentFloor()),
+          ctx.selection_settings, mode, ctx.session->getViewSettings(),
+          ctx.session->getClientData());
     }
   } else if (drag_notified_) {
     // Unconditionally finish any started drag/stroke even if cursor returned
     // inside the deadzone radius (fixes I-4 stuck drag_notified_).
-    if (input_controller && session) {
+    if (ctx.input_controller && ctx.session) {
       spdlog::debug("[DRAG] Calling onLeftDragEnd at ({},{},{})", end_tile.x,
                     end_tile.y, end_tile.z);
-      const ImGuiIO &io = ImGui::GetIO();
-      constexpr Core::KeyMod kInputMods =
-          Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
-      const int live_mods =
-          static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
-      input_controller->onLeftDragEnd(end_tile, session, live_mods);
+      const int live_mods = readInputModifierMask(ImGui::GetIO());
+      ctx.input_controller->onLeftDragEnd(end_tile, ctx.session, live_mods);
     }
-  } else if (input_controller && session && !handled_click_on_down_) {
+  } else if (ctx.input_controller && ctx.session && !handled_click_on_down_) {
     if (drag_started_with_brush_ && !smart_pick_chord) {
       // Single-click brush stroke
-      input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
-                                        session);
-      input_controller->onLeftDragEnd(drag_start_tile_, session, mods_at_down_);
+      ctx.input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
+                                            ctx.session);
+      ctx.input_controller->onLeftDragEnd(drag_start_tile_, ctx.session,
+                                          mods_at_down_);
     } else {
       // Single click deferred from mouse-down (already-selected item or Shift+Click)
       const glm::vec2 click_tile_screen = camera.tileToScreen(drag_start_tile_);
       const glm::vec2 click_pixel_offset =
           (drag_start_screen_ - click_tile_screen) / camera.getZoom();
-      input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
-                                    click_pixel_offset, session,
-                                    camera.getZoom(), anim_time_ms);
+      ctx.input_controller->onLeftClick(drag_start_tile_, mods_at_down_,
+                                        click_pixel_offset, ctx.session,
+                                        camera.getZoom(), ctx.anim_time_ms);
     }
   }
 
   clearDragState();
 }
 
-void MapPanelInput::finalizeLassoSelection(
+void MapSelectionGestureHandler::finalizeLassoSelection(
     Core::IEditorSessionView *session, const MapViewCamera &camera,
     const Domain::SelectionSettings *selection_settings) {
   using Services::Selection::LassoSelectionProcessor;

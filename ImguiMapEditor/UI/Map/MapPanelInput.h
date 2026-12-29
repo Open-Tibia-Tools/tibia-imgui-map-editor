@@ -1,5 +1,8 @@
 #pragma once
+
 #include "Domain/Position.h"
+#include "MapSelectionGestureHandler.h"
+#include "MapToolShortcutHandler.h"
 #include "MapViewCamera.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include <cstdint>
@@ -27,18 +30,10 @@ struct SelectionSettings;
 
 namespace UI {
 
-// Lasso selection mode state machine
-enum class LassoMode {
-  Inactive, // No lasso active
-  Drawing,  // Click-to-add-vertex mode
-  Dragging  // Freeform curve drawing
-};
-
 /**
- * Handles all user input for the map panel.
- * Delegates actions to EditorSession and MapInputController.
- *
- * Single responsibility: input processing and delegation.
+ * Handles top-level user input routing for the map panel (camera navigation,
+ * mode intercepts, context-menu trigger) and delegates selection gestures and
+ * tool shortcuts to dedicated collaborators.
  */
 class MapPanelInput {
 public:
@@ -76,33 +71,50 @@ public:
    * and must continue receiving updates/releases even when mouse leaves canvas.
    */
   [[nodiscard]] bool hasActiveInteraction() const noexcept {
-    return is_panning_ || is_drag_selecting_ ||
-           lasso_mode_ != LassoMode::Inactive || swallow_left_release_;
+    return is_panning_ || selection_gestures_.hasActiveGesture();
   }
   [[nodiscard]] bool isPanning() const noexcept { return is_panning_; }
 
   // Drag selection state accessors
-  bool isDragSelecting() const { return is_drag_selecting_; }
+  bool isDragSelecting() const { return selection_gestures_.isDragSelecting(); }
   [[nodiscard]] bool dragStartedWithBrush() const noexcept {
-    return drag_started_with_brush_;
+    return selection_gestures_.dragStartedWithBrush();
   }
-  bool shouldShowBoxOverlay() const;
-  bool shouldShowDragPreview() const;
+  bool shouldShowBoxOverlay() const {
+    return selection_gestures_.shouldShowBoxOverlay();
+  }
+  bool shouldShowDragPreview() const {
+    return selection_gestures_.shouldShowDragPreview();
+  }
   [[nodiscard]] Services::Selection::SelectionOperationMode
-  getActiveBoxMode() const;
+  getActiveBoxMode() const {
+    return selection_gestures_.getActiveBoxMode();
+  }
   [[nodiscard]] Services::Selection::SelectionOperationMode
-  getActiveLassoMode() const;
-  glm::vec2 getDragStartScreen() const { return drag_start_screen_; }
-  Domain::Position getDragStartTile() const { return drag_start_tile_; }
+  getActiveLassoMode() const {
+    return selection_gestures_.getActiveLassoMode();
+  }
+  glm::vec2 getDragStartScreen() const {
+    return selection_gestures_.getDragStartScreen();
+  }
+  Domain::Position getDragStartTile() const {
+    return selection_gestures_.getDragStartTile();
+  }
 
   // Lasso selection state accessors
-  bool isLassoActive() const { return lasso_mode_ != LassoMode::Inactive; }
+  bool isLassoActive() const { return selection_gestures_.isLassoActive(); }
   [[nodiscard]] bool isLassoFreehand() const noexcept {
-    return lasso_freehand_;
+    return selection_gestures_.isLassoFreehand();
   }
-  bool shouldShowLassoOverlay() const;
-  const std::vector<glm::vec2> &getLassoPoints() const { return lasso_points_; }
-  glm::vec2 getCurrentMousePos() const { return current_mouse_pos_; }
+  bool shouldShowLassoOverlay() const {
+    return selection_gestures_.shouldShowLassoOverlay();
+  }
+  const std::vector<glm::vec2> &getLassoPoints() const {
+    return selection_gestures_.getLassoPoints();
+  }
+  glm::vec2 getCurrentMousePos() const {
+    return selection_gestures_.getCurrentMousePos();
+  }
 
   // Context menu state
   bool shouldShowContextMenu() const { return show_context_menu_; }
@@ -125,17 +137,9 @@ public:
   [[nodiscard]] static uint32_t readBrushModifiers(const ImGuiIO &io) noexcept;
 
 private:
-  // Euclidean pixel deadzones (no artificial time delay)
-  static constexpr float kItemDragDeadzonePx = 5.0f;
-  static constexpr float kItemDragDeadzoneSq =
-      kItemDragDeadzonePx * kItemDragDeadzonePx;
-  static constexpr float kBoxDragDeadzonePx = 3.0f;
-  static constexpr float kBoxDragDeadzoneSq =
-      kBoxDragDeadzonePx * kBoxDragDeadzonePx;
-  static constexpr float kLassoSampleSpacingPx = 8.0f;
-  static constexpr float kLassoSampleSpacingSq =
-      kLassoSampleSpacingPx * kLassoSampleSpacingPx;
-
+  void handleTeleportPickMode(MapViewCamera &camera,
+                              Controllers::MapInputController *input_controller,
+                              bool is_hovered, bool is_focused);
   void handlePasteMode(MapViewCamera &camera,
                        Core::ISessionPasteView *paste_view, bool is_hovered);
   void handleBucketMode(MapViewCamera &camera, Core::IEditorSessionView *session,
@@ -160,86 +164,22 @@ private:
                              const glm::vec2 &mouse_pos, int mods,
                              int64_t anim_time_ms);
 
-  void handleLassoInput(const MapViewCamera &camera,
-                        Core::IEditorSessionView *session,
-                        const Domain::SelectionSettings *selection_settings,
-                        const glm::vec2 &mouse_pos, bool is_hovered,
-                        bool is_focused);
-
-  void handleLassoClick(const glm::vec2 &mouse_pos);
-  void handleLassoDrag(const glm::vec2 &mouse_pos);
-  void cancelLasso(bool swallow_if_down = true) noexcept;
-
-  void handleNormalSelectionInput(
-      const MapViewCamera &camera, Core::IEditorSessionView *session,
-      Controllers::MapInputController *input_controller,
-      const Domain::SelectionSettings *selection_settings, bool is_hovered,
-      bool is_focused, const glm::vec2 &mouse_pos,
-      const Domain::Position &tile_pos, int mods, int64_t anim_time_ms);
-
-  void handleSelectionMouseDown(
-      const MapViewCamera &camera, Core::IEditorSessionView *session,
-      Controllers::MapInputController *input_controller,
-      const glm::vec2 &mouse_pos, const Domain::Position &tile_pos, int mods,
-      const ImGuiIO &io, int64_t anim_time_ms);
-
-  void handleDragState(const MapViewCamera &camera,
-                       Core::IEditorSessionView *session,
-                       Controllers::MapInputController *input_controller,
-                       const Domain::SelectionSettings *selection_settings,
-                       const glm::vec2 &mouse_pos, int64_t anim_time_ms);
-
-  void handleDragRelease(const MapViewCamera &camera,
-                         Core::IEditorSessionView *session,
-                         Controllers::MapInputController *input_controller,
-                         const Domain::SelectionSettings *selection_settings,
-                         const glm::vec2 &mouse_pos, int64_t anim_time_ms);
-
-  void clearDragState() noexcept;
-
-  void finalizeLassoSelection(
-      Core::IEditorSessionView *session, const MapViewCamera &camera,
-      const Domain::SelectionSettings *selection_settings);
-
   // Panning state
   bool is_panning_ = false;
   glm::vec2 pan_start_{0, 0};
-
-  // Drag / box selection state
-  bool is_drag_selecting_ = false;
-  bool started_with_shift_ = false;
-  bool drag_started_with_brush_ = false;
-  bool box_drag_active_ = false;
-  bool drag_notified_ = false;
-  bool can_initiate_item_drag_ = false;
-  bool handled_click_on_down_ = false;
-  glm::vec2 drag_start_screen_{0, 0};
-  Domain::Position drag_start_tile_;
-  int mods_at_down_ = 0;
-
-  // Lasso selection state (REDUX-WX Alt-held gesture)
-  LassoMode lasso_mode_ = LassoMode::Inactive;
-  std::vector<glm::vec2> lasso_points_;
-  bool lasso_freehand_ = false;
-  bool lasso_left_down_ = false;
-  bool swallow_left_release_ = false;
-  glm::vec2 lasso_drag_start_{0, 0};
-  glm::vec2 lasso_start_camera_pos_{0.0f, 0.0f};
-  float lasso_start_zoom_ = 1.0f;
-  int lasso_start_floor_ = 7;
-  glm::vec2 current_mouse_pos_{0, 0};
 
   // Context menu state
   bool show_context_menu_ = false;
   bool suppress_right_click_ = false;
   Domain::Position context_menu_pos_;
 
+  // Dedicated input collaborators
+  MapSelectionGestureHandler selection_gestures_;
+  MapToolShortcutHandler tool_shortcuts_;
+
   // Brush size modifier & mode coordination (non-owning)
   Brushes::BrushController *brush_controller_ = nullptr;
   Core::ICanvasModeService *mode_coordinator_ = nullptr;
-  bool bucket_hold_suppressed_until_release_ = false;
-  bool bucket_hold_no_brush_notified_ = false;
-  bool was_bucket_hold_active_ = false;
 };
 
 } // namespace UI
