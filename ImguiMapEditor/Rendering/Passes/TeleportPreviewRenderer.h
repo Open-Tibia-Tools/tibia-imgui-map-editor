@@ -2,10 +2,10 @@
 
 #include "Core/FloorVisibilityMode.h"
 #include "Core/TeleportPreviewTypes.h"
+#include "Core/TextureHandle.h"
 #include "Domain/Position.h"
 #include "Rendering/Animation/AnimationTicks.h"
-#include "Rendering/Core/Framebuffer.h"
-#include "Rendering/Core/RenderTarget.h"
+#include "Rendering/Core/GpuRenderTarget.h"
 #include <cstdint>
 #include <memory>
 
@@ -23,22 +23,27 @@ struct ViewSettings;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class IngamePreviewRenderer;
 class MinimapRenderer;
 class SpriteBatch;
 
 /**
- * Offscreen FBO renderer and cache for Teleport Properties previews:
+ * Offscreen GpuRenderTarget renderer and cache for Teleport Properties previews:
  * - Game tab: exact 15x11 OTClient-parity view via IngamePreviewRenderer
  *   (multi-floor visibility, 2-pass ordering, hooks, animations, lighting).
  * - Minimap tab: GPU-paged view via MinimapRenderer::renderViewTo reusing
  *   MinimapWindow's shared page/overview caches with zero VRAM duplication.
  *
- * Strictly ImGui-free and headless-safe (guards unloaded GL function pointers).
+ * Strictly ImGui-free.
  */
 class TeleportPreviewRenderer {
 public:
-  TeleportPreviewRenderer(SpriteBatch &sprite_batch,
+  TeleportPreviewRenderer(GpuDevice &device, GpuPipelineCache &pipelines,
+                          GpuStagingRing &staging, SpriteBatch &sprite_batch,
                           Services::SpriteManager &sprite_manager,
                           Services::ClientDataService *client_data);
   ~TeleportPreviewRenderer();
@@ -47,14 +52,15 @@ public:
   TeleportPreviewRenderer &operator=(const TeleportPreviewRenderer &) = delete;
 
   [[nodiscard]] Core::TeleportPreviewTexture renderGamePreview(
-      uint64_t session_id, const Domain::ChunkedMap &map,
-      const Domain::Position &dest,
+      GpuFrameContext &frame_ctx, uint64_t session_id,
+      const Domain::ChunkedMap &map, const Domain::Position &dest,
       const Services::ViewSettings &view_settings,
       const AnimationTicks &anim_ticks, int width_px = 480,
       int height_px = 352);
 
   [[nodiscard]] Core::TeleportPreviewTexture renderMinimapPreview(
-      uint64_t session_id, const Domain::ChunkedMap &map,
+      GpuFrameContext &frame_ctx, uint64_t session_id,
+      const Domain::ChunkedMap &map,
       const Services::ClientDataService *client_data,
       MinimapRenderer &minimap_renderer, const Domain::Position &dest,
       int zoom_step, bool show_all_floors,
@@ -115,13 +121,16 @@ private:
     operator==(const MinimapCacheKey &) const noexcept = default;
   };
 
+  GpuDevice &device_;
+  GpuPipelineCache &pipelines_;
+  GpuStagingRing &staging_;
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
   Services::ClientDataService *client_data_ = nullptr;
 
   std::unique_ptr<IngamePreviewRenderer> game_renderer_;
-  Framebuffer game_fbo_;
-  RenderTarget minimap_target_;
+  GpuRenderTarget game_target_;
+  GpuRenderTarget minimap_target_;
 
   GameCacheKey last_game_key_{};
   Core::TeleportPreviewTexture cached_game_tex_{};

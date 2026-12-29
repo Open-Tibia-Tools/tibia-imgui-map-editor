@@ -20,6 +20,18 @@
 
 namespace MapEditor::Presentation {
 
+bool PreviewOverlayAtlasRenderer::initialize(
+    Rendering::GpuDevice &device, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing *staging_ring) {
+  invalidateCache();
+  return atlas_batch_.initialize(device, pipelines, staging_ring);
+}
+
+void PreviewOverlayAtlasRenderer::shutdown() noexcept {
+  invalidateCache();
+  atlas_batch_.shutdown();
+}
+
 void PreviewOverlayAtlasRenderer::setShaderDirectory(
     std::filesystem::path shader_directory) {
   atlas_batch_.setShaderDirectory(std::move(shader_directory));
@@ -27,9 +39,12 @@ void PreviewOverlayAtlasRenderer::setShaderDirectory(
 
 void PreviewOverlayAtlasRenderer::atlasBatchCallback(const ImDrawList *,
                                                      const ImDrawCmd *cmd) {
+  if (!cmd) {
+    return;
+  }
   const auto *p =
       static_cast<const CallbackPayload *>(cmd->UserCallbackData);
-  if (!p || !p->batch || !p->atlas) {
+  if (!p || !p->batch || !p->frame_ctx || !p->atlas_texture.isValid()) {
     return;
   }
   ImDrawData *dd = ImGui::GetDrawData();
@@ -57,8 +72,9 @@ void PreviewOverlayAtlasRenderer::atlasBatchCallback(const ImDrawList *,
   mvp = glm::translate(
       mvp, glm::vec3(p->anchor_screen_px.x, p->anchor_screen_px.y, 0.0f));
   mvp = glm::scale(mvp, glm::vec3(p->zoom, p->zoom, 1.0f));
-  p->batch->drawRange(*p->atlas, mvp, scissor, disp_pos, fb_scale, fb_size,
-                      p->first_instance, p->instance_count);
+  p->batch->recordImGuiCallback(*p->frame_ctx, p->atlas_texture, mvp, scissor,
+                                disp_pos, fb_scale, fb_size, p->first_instance,
+                                p->instance_count);
 }
 
 void PreviewOverlayAtlasRenderer::emitItemToAtlas(
@@ -392,8 +408,10 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(
     }
   }
 
-  atlas_batch_.uploadInstances(atlas_instances_);
-  atlas_cache_valid_ = (ctx.previewRevision != 0);
+  const bool uploaded =
+      ctx.gpuFrameContext != nullptr &&
+      atlas_batch_.prepare(*ctx.gpuFrameContext, atlas_instances_);
+  atlas_cache_valid_ = uploaded && (ctx.previewRevision != 0);
   atlas_has_pending_sprites_ = pending;
   atlas_has_clipped_occluders_ =
       ctx.occlusionScratch != nullptr && !ctx.occlusionScratch->occluders.empty();
@@ -434,16 +452,23 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
     cb_payload_frame_ = currentFrame;
   }
 
+  const Core::TextureHandle atlasTex = Core::TextureHandle::fromUint(
+      ctx.spriteManager->getAtlasManager().getTextureId());
+  const ImDrawCallback resetCb =
+      ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+  const ImDrawCallback effectiveResetCb =
+      (resetCb != nullptr) ? resetCb : ImDrawCallback_ResetRenderState;
+
   auto emitSlice = [&](size_t first, size_t count) {
-    if (count == 0u) {
+    if (count == 0u || !ctx.gpuFrameContext || !atlasTex.isValid()) {
       return;
     }
     auto &slot = cb_payloads_.emplace_back(CallbackPayload{
-        &atlas_batch_, &ctx.spriteManager->getAtlasManager(), anchorScreenPx,
+        &atlas_batch_, ctx.gpuFrameContext, atlasTex, anchorScreenPx,
         ctx.viewportPos, ctx.viewportSize, ctx.zoom, first, count});
     ctx.drawList->AddCallback(&PreviewOverlayAtlasRenderer::atlasBatchCallback,
                               &slot);
-    ctx.drawList->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+    ctx.drawList->AddCallback(effectiveResetCb, nullptr);
   };
 
   if (deferred_creatures_.empty()) {
@@ -520,7 +545,8 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
 }
 
 bool PreviewOverlayAtlasRenderer::tryRender(const RenderContext &ctx) {
-  if (!ctx.spriteManager || !atlas_batch_.ensureInitialized()) {
+  if (!ctx.spriteManager || !ctx.gpuFrameContext ||
+      !atlas_batch_.isInitialized()) {
     return false;
   }
   if (ctx.renderEntries.empty()) {
