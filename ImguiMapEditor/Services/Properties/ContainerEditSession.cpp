@@ -3,7 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include <algorithm>
 #include <cstddef>
@@ -264,12 +264,6 @@ ContainerEditSession::getMutableItemAt(const ContainerPath &path) noexcept {
   return current;
 }
 
-uint64_t ContainerEditSession::getOriginalInstanceId(
-    const ContainerPath &path) const noexcept {
-  const Domain::Item *item = getItemAt(path);
-  return item ? item->getInstanceId() : 0u;
-}
-
 void ContainerEditSession::insertOpenContainerUnderParent(
     const ContainerPath &path) {
   if (std::find(open_containers_.begin(), open_containers_.end(), path) !=
@@ -336,7 +330,7 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
 
   const Domain::ItemType *child_type =
       store ? store->getItemTypeByServerId(server_id) : nullptr;
-  auto child = ItemFactory::create(server_id, child_type);
+  auto child = Domain::ItemFactory::create(server_id, child_type);
   if (!child) return false;
   child->setInstanceId(0u);
 
@@ -544,17 +538,6 @@ bool ContainerEditSession::hasChanges(const Domain::ChunkedMap &map) const {
   const Domain::Item *live_root =
       PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
   return live_root != nullptr && !working_root_->hasSameState(live_root);
-}
-
-bool ContainerEditSession::hasExternalSubtreeDiverged(
-    const Domain::ChunkedMap &map) const {
-  if (!working_root_ || !opened_snapshot_ || root_instance_id_ == 0u) {
-    return false;
-  }
-  const Domain::Item *live_root =
-      PropertyPlanner::findItemByInstanceId(map, tile_pos_, root_instance_id_);
-  if (!live_root) return true;
-  return !hasSameSubtreeStateAndIds(live_root, opened_snapshot_.get());
 }
 
 void ContainerEditSession::acknowledgeExternalState(

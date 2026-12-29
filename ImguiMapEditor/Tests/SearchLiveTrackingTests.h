@@ -21,6 +21,7 @@
 #include "Domain/Position.h"
 #include "Domain/Search/SearchSessionState.h"
 #include "Domain/Search/SearchTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/SearchTargetPulseOverlay.h"
@@ -33,6 +34,7 @@
 #include "Services/Search/SearchSelectionOps.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
+#include "Utils/HighlightPalette.h"
 #include "Tests/SearchTestFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapContextMenuHelpers.h"
@@ -46,6 +48,7 @@ using MapEditor::Domain::History::HistoryManager;
 using MapEditor::Domain::ICoordinateTransformer;
 using MapEditor::Domain::Search::MissingGroundReason;
 using MapEditor::Domain::Search::SearchCanvasPulseTarget;
+using MapEditor::Domain::Selection::SelectionEntry;
 using MapEditor::Presentation::SearchTargetPulseOverlay;
 using MapEditor::Services::ClipboardService;
 using MapEditor::Services::MapEditingService;
@@ -159,7 +162,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
   const uint64_t initial_pulse_epoch = state.canvasPulse().epoch;
 
   // 1. Move Spike Sword A -> B via MapEditingService::moveItems
-  selection.selectItem(&map, p_sword_a, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_sword_a, 0u, kPickupItemId));
   std::vector<Position> affected;
   MapEditingService::MoveOptions opts{};
   opts.out_affected_tiles = &affected;
@@ -204,7 +207,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
 
   // 4. Move container with nested item -> BOTH container and nested child follow!
   selection.clear();
-  selection.selectItem(&map, p_bag_a, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_bag_a, 0u, kBackpackId));
   affected.clear();
   require(editor.moveItems(&map, selection, history, 1, 0, 0, opts),
           "moveItems must move backpack with nested child");
@@ -220,7 +223,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
 
   // 5. Move creature -> preserves instance_id & updates entry position
   selection.clear();
-  selection.selectCreature(&map, p_cr_a);
+  selection.addEntity(SelectionEntry::forCreature(p_cr_a));
   affected.clear();
   require(editor.moveItems(&map, selection, history, 3, 0, 0, opts),
           "moveItems must move creature");
@@ -248,7 +251,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
   SearchResultProjector projector;
   state.live_filter = "removed";
   projector.project(state, &store);
-  require(projector.filteredMatches() == 1u,
+  require(projector.metrics().filtered_matches == 1u,
           "live filter 'removed' must surface the single removed entry");
 
   // Undo deletion -> resurrects entry with exact same instance_id
@@ -261,7 +264,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
               canClearEntryProperties(state.groups[0].entries[0]),
           "undo deletion must clear is_removed and re-enable clearable actions");
   projector.project(state, &store);
-  require(projector.filteredMatches() == 0u,
+  require(projector.metrics().filtered_matches == 0u,
           "projector must re-project on live_revision bump when entry is resurrected");
 
   // 7. In-place property mutation live-updates metadata on entry
@@ -380,7 +383,7 @@ inline void testMissingGroundLiveTracking() {
   // Move m1 from p_multi -> p_grounded while second item remains ungrounded on p_multi
   SelectionService selection;
   MapEditingService editor;
-  selection.selectItem(&map, p_multi, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_multi, 0u, kPickupItemId));
   std::vector<Position> moved_pos;
   MapEditingService::MoveOptions opts{};
   opts.out_affected_tiles = &moved_pos;
@@ -395,7 +398,7 @@ inline void testMissingGroundLiveTracking() {
 
   // Move solo item off p_solo -> p_grounded: p_solo is now empty -> resolved at p_solo
   selection.clear();
-  selection.selectItem(&map, p_solo, 0u);
+  selection.addEntity(SelectionEntry::forItem(p_solo, 0u, kPickupItemId));
   moved_pos.clear();
   require(editor.moveItems(&map, selection, history, 2, 0, 0, opts),
           "moveItems must move solo item from p_solo to p_grounded");
@@ -479,8 +482,9 @@ inline void testCopyPasteAndDeleteRecreateAbaSafety() {
   ClipboardService clipboard(copy_buffer);
   require(clipboard.copy(&map, selection) == 1u,
           "ClipboardService::copy must copy source tile");
-  require(clipboard.pasteAt(&map, &selection, &history, p_paste) == 1u,
-          "ClipboardService::pasteAt must paste onto destination tile");
+  require(ClipboardService::commitTiles(copy_buffer.getTiles(), &map,
+                                        &selection, &history, p_paste) == 1u,
+          "ClipboardService::commitTiles must paste onto destination tile");
   const Tile *t_paste = map.getTile(p_paste);
   require(t_paste != nullptr && t_paste->getGround() != nullptr &&
               t_paste->getItem(0) != nullptr &&
@@ -550,30 +554,32 @@ inline void testCopyPasteAndDeleteRecreateAbaSafety() {
 }
 
 inline void testSmartPulseCurveAndImGuiFallbackGeometry() {
-  // 1. Pulse intensity curve: active [0..2.0s], ease-out (2.0..2.5s), steady 0.0f >= 2.5s
-  const float t0 = SearchTargetPulseOverlay::computePulseIntensity(0.0f);
-  require(std::abs(t0 - 1.0f) < 1e-4f,
-          "smart pulse must start at peak intensity 1.0 at t=0");
+  // 1. Pulse curve via production Utils::computeHighlightPulseIntensity:
+  //    active [0..2.0s], ease-out (2.0..2.5s), steady 0.0f >= 2.5s.
+  using MapEditor::Core::HighlightContext;
+  using MapEditor::Core::HighlightMode;
+  using MapEditor::Utils::computeHighlightPulseIntensity;
 
-  float min_active = 1.0f;
-  float max_active = 0.0f;
-  for (int i = 0; i <= 40; ++i) {
-    const float t = static_cast<float>(i) * 0.05f;
-    const float v = SearchTargetPulseOverlay::computePulseIntensity(t);
-    require(v >= 0.0f && v <= 1.0f,
-            "pulse intensity must stay within [0, 1] during active phase");
-    min_active = std::min(min_active, v);
-    max_active = std::max(max_active, v);
+  for (const HighlightMode mode : {HighlightMode::Classic, HighlightMode::Modern}) {
+    const auto pulse = [mode](double t, bool enabled = true) {
+      return computeHighlightPulseIntensity(mode, HighlightContext::SearchTarget, enabled, t);
+    };
+    require(std::abs(pulse(0.0) - 1.0f) < 1e-4f, "pulse must peak at 1.0 at t=0");
+    float min_active = 1.0f, max_active = 0.0f;
+    for (int i = 0; i <= 40; ++i) {
+      const float v = pulse(static_cast<double>(i) * 0.05);
+      require(v >= 0.0f && v <= 1.0f, "pulse must stay within [0, 1]");
+      min_active = std::min(min_active, v);
+      max_active = std::max(max_active, v);
+    }
+    require(min_active < 0.05f && max_active > 0.95f, "active pulse must oscillate");
+    const float mid = pulse(2.25);
+    require(mid >= 0.0f && mid <= 0.6f, "settle phase must attenuate pulse");
+    require(pulse(2.5) == 0.0f && pulse(10.0) == 0.0f, "pulse must settle to 0.0f >= 2.5s");
   }
-  require(min_active < 0.05f && max_active > 0.95f,
-          "active pulse phase must oscillate smoothly between low and high");
-
-  const float mid_settle = SearchTargetPulseOverlay::computePulseIntensity(2.25f);
-  require(mid_settle >= 0.0f && mid_settle <= 0.6f,
-          "settle phase must smoothly attenuate pulse intensity");
-  require(SearchTargetPulseOverlay::computePulseIntensity(2.5f) == 0.0f &&
-              SearchTargetPulseOverlay::computePulseIntensity(10.0f) == 0.0f,
-          "pulse must settle cleanly to steady 0.0f at and after 2.5s");
+  require(computeHighlightPulseIntensity(HighlightMode::Modern,
+              HighlightContext::SearchTarget, false, 0.0) == 0.0f,
+          "Modern mode with modern_pulse=false must suppress search target pulse");
 
   // 2. Regression guard for Dear ImGui 1.93.1 _AddRectTinyRounding MSVC /O2 bug:
   // Fallback tile border at high zoom (tile_px ~= 75px, halo_width_px ~= 5.8px)
@@ -712,16 +718,16 @@ inline void testContextMenuSearchOnMap() {
                              : SearchSessionBinding{};
           },
       .client_data = &cd,
-      .on_search_started = [&](uint64_t) { ++started_calls; },
   });
+  controller.setOnSearchStarted([&](uint64_t) { ++started_calls; });
 
   require(controller.startItemSearch(1u, item_only.item_server_id,
                                      SearchScope::Map),
           "startItemSearch from context menu target must start");
-  for (int i = 0; i < 16 && controller.hasActiveSearch(1u); ++i) {
+  for (int i = 0; i < 16 && state.progress.active; ++i) {
     controller.processFrame(std::chrono::milliseconds(50));
   }
-  require(started_calls == 1 && !controller.hasActiveSearch(1u) &&
+  require(started_calls == 1 && !state.progress.active &&
               state.has_completed_query && state.groups.size() == 1u &&
               state.groups[0].expanded && state.total_matches == 3u,
           "Find Item on Map must find all 3 occurrences (2 loose + 1 nested) and auto-expand");
@@ -729,10 +735,10 @@ inline void testContextMenuSearchOnMap() {
   require(controller.startCreatureSearch(
               1u, std::string(creature_only.creature_name), SearchScope::Map),
           "startCreatureSearch from context menu target must start");
-  for (int i = 0; i < 16 && controller.hasActiveSearch(1u); ++i) {
+  for (int i = 0; i < 16 && state.progress.active; ++i) {
     controller.processFrame(std::chrono::milliseconds(50));
   }
-  require(started_calls == 2 && !controller.hasActiveSearch(1u) &&
+  require(started_calls == 2 && !state.progress.active &&
               state.has_completed_query && state.groups.size() == 1u &&
               state.groups[0].expanded && state.total_matches == 2u,
           "Find Creature on Map must find both Demon occurrences and auto-expand");

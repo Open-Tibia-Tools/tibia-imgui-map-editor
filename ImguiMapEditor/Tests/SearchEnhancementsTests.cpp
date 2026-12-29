@@ -322,8 +322,7 @@ void testSingleAndNestedItemPropertyClear() {
 
   const auto r1 = clearSingleItemProperties(map, &history, p1, rich_id);
   require(r1.items_cleared == 1 && r1.mutated_positions.size() == 1 &&
-              r1.mutated_positions[0] == p1 && history.canUndo() &&
-              history.entryCount() == 1,
+              r1.mutated_positions[0] == p1 && history.canUndo(),
           "single clear must clear 1 item and push 1 history entry");
 
   const auto verifyClearedRich = [](const Item *item) {
@@ -342,7 +341,8 @@ void testSingleAndNestedItemPropertyClear() {
   require(rich->getInstanceId() == rich_id, "instance_id must be preserved");
   verifyClearedRich(rich);
 
-  require(!history.undo(&map, &data.getItemDefinitionStore()).empty(),
+  require(!history.undo(&map, &data.getItemDefinitionStore()).empty() &&
+              !history.canUndo(),
           "undo single clear must succeed");
   {
     const Item *restored = map.getTile(p1)->getItem(0);
@@ -452,7 +452,7 @@ void testBatchAndNoOpItemPropertyClear() {
   };
   const auto r3 = clearBatchItemProperties(map, &history, batch_targets);
   require(r3.items_cleared == 3 && r3.mutated_positions.size() == 2 &&
-              history.entryCount() == 1,
+              history.canUndo(),
           "batch clear must clear parent+sibling+p4 in 1 atomic history op");
   require(map.getTile(p3)->getItem(0)->getActionId() == 0 &&
               map.getTile(p3)->getItem(0)->getContainerItems().empty() &&
@@ -461,7 +461,8 @@ void testBatchAndNoOpItemPropertyClear() {
               map.getTile(p4)->getItem(0)->getDescription().empty(),
           "batch clear must clear all targeted tiles");
 
-  require(!history.undo(&map, &data.getItemDefinitionStore()).empty(),
+  require(!history.undo(&map, &data.getItemDefinitionStore()).empty() &&
+              !history.canUndo(),
           "single undo must revert entire batch clear");
   {
     const Item *bp3 = map.getTile(p3)->getItem(0);
@@ -488,7 +489,7 @@ void testBatchAndNoOpItemPropertyClear() {
   Item *clean = addTileItem(map, data, p5, kPlainItemId, 3);
   clean->setCharges(2);
   const uint64_t clean_id = clean->getInstanceId();
-  const size_t entries_before = history.entryCount();
+  history.clear();
 
   const auto n1 = clearSingleItemProperties(map, &history, p5, clean_id);
   const auto n2 = clearSingleItemProperties(map, &history, p5, 0);
@@ -502,8 +503,8 @@ void testBatchAndNoOpItemPropertyClear() {
               n2.items_cleared == 0 && n3.items_cleared == 0 &&
               n4.items_cleared == 0 && n5.items_cleared == 0 &&
               n5.mutated_positions.empty() &&
-              history.entryCount() == entries_before &&
-              !history.isOperationActive(),
+              !history.canUndo() &&
+              !history.findPendingBeforeBytes(p5).has_value(),
           "clean and stale/missing clears must create zero bogus undo entries");
 }
 
@@ -527,11 +528,11 @@ void testItemCatalogFlatTokenArenaAndDualCache() {
 
   const auto all_on_1 = collectKeys({.include_creatures = true});
   require(catalog.isCacheValid(), "catalog cache must be valid after query");
-  const uint64_t epoch0 = catalog.cachedEpoch();
+  const uint64_t epoch0 = data.getCatalogEpoch();
   const size_t cached_count = catalog.entries().size();
 
   const auto items_only = collectKeys({.include_creatures = false});
-  require(catalog.isCacheValid() && catalog.cachedEpoch() == epoch0 &&
+  require(catalog.isCacheValid() && data.getCatalogEpoch() == epoch0 &&
               catalog.entries().size() == cached_count,
           "toggling include_creatures=false must reuse unified cache");
   require(std::ranges::none_of(items_only, [](const auto &k) { return k.first; }) &&
@@ -562,12 +563,16 @@ void testItemCatalogFlatTokenArenaAndDualCache() {
   const auto mpa = std::ranges::find_if(
       catalog.entries(),
       [](const auto &e) { return !e.is_creature && e.server_id == 212; });
+  const auto q_magic = collectKeys({.text = "magic"});
+  const auto q_plate = collectKeys({.text = "plate"});
+  const auto q_armor = collectKeys({.text = "armor"});
+  const auto q_multi = collectKeys({.text = "magic armor"});
   require(mpa != catalog.entries().end() && mpa->token_count == 3 &&
-              catalog.tokenView(mpa->token_begin + 0) == "magic" &&
-              catalog.tokenView(mpa->token_begin + 1) == "plate" &&
-              catalog.tokenView(mpa->token_begin + 2) == "armor" &&
-              catalog.tokenView(999999).empty(),
-          "flat token arena spans must match lowercase tokens and guard OOB");
+              q_magic.size() == 1 && q_magic[0].second == "212" &&
+              q_plate.size() == 1 && q_plate[0].second == "212" &&
+              q_armor.size() == 1 && q_armor[0].second == "212" &&
+              q_multi.size() == 1 && q_multi[0].second == "212",
+          "flat token arena must index each lowercase token for live queries");
 }
 
 void testViewSettingsDefaults() {

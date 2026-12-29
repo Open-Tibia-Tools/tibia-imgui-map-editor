@@ -88,9 +88,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
   // 1. Exact 1-line summary bar formatting (ASCII-safe 3-family labels)
   const MapFormatDefaults tfs_def =
       MapFormatOptionsWidget::resolveDefaultsForClient(tfs1098);
-  const std::string tfs_line = MapFormatOptionsWidget::formatSummaryLine(
-      tfs_def.profile, tfs1098.getVersion(), tfs_def.items_major,
-      tfs_def.items_minor);
+  const std::string tfs_line = Domain::formatMapSummaryLine(
+      tfs_def.profile, MapSummaryOptions{
+                           .client_version_number = tfs1098.getVersion(),
+                           .items_major = tfs_def.items_major,
+                           .items_minor = tfs_def.items_minor,
+                       });
   require(tfs_line ==
               "TFS (10.98) | OTBM v3 | Items 3.57 | Unified Spawns | No Zones | Uncompressed",
           "TFS 10.98 summary line mismatch: " + tfs_line);
@@ -98,9 +101,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
 
   const MapFormatDefaults canary_def =
       MapFormatOptionsWidget::resolveDefaultsForClient(canary1530);
-  const std::string canary_line = MapFormatOptionsWidget::formatSummaryLine(
-      canary_def.profile, canary1530.getVersion(), canary_def.items_major,
-      canary_def.items_minor);
+  const std::string canary_line = Domain::formatMapSummaryLine(
+      canary_def.profile, MapSummaryOptions{
+                              .client_version_number = canary1530.getVersion(),
+                              .items_major = canary_def.items_major,
+                              .items_minor = canary_def.items_minor,
+                          });
   require(canary_line ==
               "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | Uncompressed",
           "Canary 15.30 summary line mismatch: " + canary_line);
@@ -108,8 +114,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
 
   MapFormatProfile canary_gz_prof = canary_def.profile;
   canary_gz_prof.compress_gzip = true;
-  const std::string canary_gz_line = MapFormatOptionsWidget::formatSummaryLine(
-      canary_gz_prof, 1530u, canary_def.items_major, canary_def.items_minor);
+  const std::string canary_gz_line = Domain::formatMapSummaryLine(
+      canary_gz_prof, MapSummaryOptions{
+                          .client_version_number = 1530u,
+                          .items_major = canary_def.items_major,
+                          .items_minor = canary_def.items_minor,
+                      });
   require(canary_gz_line ==
               "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | GZIP",
           "Canary GZIP summary line mismatch: " + canary_gz_line);
@@ -238,7 +248,33 @@ void testNewMapPanelAndDialogFlow() {
               locked_state.format_profile.zone_system_id == ZoneSystems::kTfs,
           "Locked workspace NewMapPanel must preserve spawn/zone while updating family");
 
-  // Headless NewMapDialog smoke + 3-family Server Family / Zones / Compression defaults
+  // 3-family Server Family / Zones / Compression defaults on NewMapPanel::State
+  NewMapPanel::State panel_state{};
+  NewMapPanel::applyClientVersion(panel_state, tfs);
+  require(panel_state.format_profile.server_family == ServerFamily::Tfs &&
+              panel_state.format_profile.zone_system_id.empty() &&
+              !panel_state.format_profile.compress_gzip,
+          "TFS default in NewMapPanel must have Zones=None, GZIP=OFF");
+
+  NewMapPanel::applyClientVersion(panel_state, canary);
+  require(panel_state.format_profile.server_family == ServerFamily::Canary &&
+              panel_state.format_profile.zone_system_id == ZoneSystems::kCanary &&
+              !panel_state.format_profile.compress_gzip &&
+              panel_state.items_major == 4u && panel_state.items_minor == 4u,
+          "Canary default in NewMapPanel must have Zones=Canary, GZIP=OFF, items 4.4");
+
+  NewMapPanel::applyServerFamily(panel_state, ServerFamily::Srv, &tfs);
+  require(panel_state.format_profile.server_family == ServerFamily::Srv &&
+              panel_state.format_profile.zone_system_id.empty() &&
+              !panel_state.format_profile.compress_gzip,
+          "SRV default in NewMapPanel must have Zones=None, GZIP=OFF");
+
+  NewMapPanel::applyServerFamily(panel_state, ServerFamily::Canary, &canary);
+  require(panel_state.format_profile.server_family == ServerFamily::Canary &&
+              panel_state.format_profile.zone_system_id == ZoneSystems::kCanary,
+          "Canary applyServerFamily must restore Canary defaults");
+
+  // Headless NewMapDialog modal smoke + Esc dismissal
   NewMapDialog dlg;
   dlg.initialize(&reg);
   bool confirmed = false;
@@ -248,27 +284,6 @@ void testNewMapPanelAndDialogFlow() {
     confirmed_state = st;
   });
   dlg.show();
-
-  NewMapPanel::applyClientVersion(dlg.getStateMutable(), tfs);
-  require(dlg.getState().format_profile.server_family == ServerFamily::Tfs &&
-              dlg.getState().format_profile.zone_system_id.empty() &&
-              !dlg.getState().format_profile.compress_gzip,
-          "TFS default in NewMapPanel must have Zones=None, GZIP=OFF");
-
-  NewMapPanel::applyClientVersion(dlg.getStateMutable(), canary);
-  require(dlg.getState().format_profile.server_family == ServerFamily::Canary &&
-              dlg.getState().format_profile.zone_system_id == ZoneSystems::kCanary &&
-              !dlg.getState().format_profile.compress_gzip &&
-              dlg.getState().items_major == 4u && dlg.getState().items_minor == 4u,
-          "Canary default in NewMapPanel must have Zones=Canary, GZIP=OFF, items 4.4");
-
-  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Srv, &tfs);
-  require(dlg.getState().format_profile.server_family == ServerFamily::Srv &&
-              dlg.getState().format_profile.zone_system_id.empty() &&
-              !dlg.getState().format_profile.compress_gzip,
-          "SRV default in NewMapPanel must have Zones=None, GZIP=OFF");
-
-  NewMapPanel::applyServerFamily(dlg.getStateMutable(), ServerFamily::Canary, &canary);
 
   bool modal_open = false;
   runImGuiFrame([&]() {
@@ -497,22 +512,6 @@ void testEditTownDialogUint32Ids() {
   HistoryManager history;
   EditTownDialog dlg;
   dlg.openEdit(map, kLargeId);
-  require(dlg.getEditId() == kLargeId,
-          "openEdit must preserve full uint32_t Town ID > INT32_MAX");
-
-  // openCreate suggests kLargeId + 1 without clamping to 65535
-  EditTownDialog create_dlg;
-  create_dlg.openCreate(map);
-  require(create_dlg.getEditId() == kLargeId + 1u,
-          "openCreate must preserve full uint32_t next Town ID");
-
-  // UINT32_MAX edge case must never suggest 0
-  map.addTown(std::numeric_limits<uint32_t>::max(), "MaxCity",
-              Position{120, 120, 7});
-  create_dlg.openCreate(map);
-  require(create_dlg.getEditId() >= 1u &&
-              map.getTown(create_dlg.getEditId()) == nullptr,
-          "openCreate after UINT32_MAX town must find a valid free ID >= 1");
 
   // Render EditTownDialog with 3000000000u: focus settles on frame 2, then
   // type new name and confirm via Enter preserving exact uint32_t ID.
@@ -542,14 +541,32 @@ void testEditTownDialogUint32Ids() {
               map.getTown(kLargeId)->name == "MegaCityRenamed",
           "Redoing large uint32_t town edit must restore renamed name and exact ID");
 
+  // UINT32_MAX edge case must suggest a valid free ID >= 1 and save cleanly
+  map.addTown(std::numeric_limits<uint32_t>::max(), "MaxCity",
+              Position{120, 120, 7});
+  EditTownDialog max_create_dlg;
+  max_create_dlg.openCreate(map);
+  runImGuiFrame([&]() { (void)max_create_dlg.render(&map, &history, nullptr); });
+  runImGuiFrame([&]() { (void)max_create_dlg.render(&map, &history, nullptr); });
+  ImGui::GetIO().AddInputCharactersUTF8("FallbackCity");
+  runImGuiFrame([&]() { (void)max_create_dlg.render(&map, &history, nullptr); });
+  EditTownResult max_res{};
+  sendKey(ImGuiKey_Enter, true);
+  runImGuiFrame([&]() { max_res = max_create_dlg.render(&map, &history, nullptr); });
+  sendKey(ImGuiKey_Enter, false);
+  require(max_res.saved && max_res.townId >= 1u &&
+              max_res.townId != kLargeId &&
+              max_res.townId != std::numeric_limits<uint32_t>::max() &&
+              map.getTown(max_res.townId) != nullptr &&
+              map.getTown(max_res.townId)->name == "FallbackCity",
+          "openCreate after UINT32_MAX town must allocate a valid free ID >= 1");
+
   // Also test creating a new town with large uint32_t ID > INT32_MAX
   ChunkedMap create_map;
   create_map.createNew(256, 256, 1530, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
   create_map.addTown(kLargeId, "BaseCity", Position{50, 50, 7});
   EditTownDialog create_modal;
   create_modal.openCreate(create_map);
-  require(create_modal.getEditId() == kLargeId + 1u,
-          "openCreate must initialize next ID to 3000000001u");
   runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr); });
   runImGuiFrame([&]() { (void)create_modal.render(&create_map, &history, nullptr); });
   ImGui::GetIO().AddInputCharactersUTF8("NewMegaCity");

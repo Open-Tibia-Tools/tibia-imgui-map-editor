@@ -73,7 +73,6 @@ bool AllItemsCatalogCache::syncSourceIfNeeded(const SourceContext &ctx) {
   cachedBrushRegistry_ = brushReg;
   cachedNamedEpoch_ = namedEpoch;
   cachedPopulateDisplayMetadata_ = ctx.populateDisplayMetadata;
-  ++sourceRebuildCount_;
   emptyPlaceholderCount_ = 0u;
   allItems_.clear();
   allItemIds_.clear();

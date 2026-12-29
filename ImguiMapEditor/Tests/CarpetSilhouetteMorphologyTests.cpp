@@ -1,5 +1,5 @@
-#include "Application/Selection/UnifiedSilhouetteMask.h"
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -21,10 +21,10 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::UnifiedMaskData;
-using AppLogic::WysiwygPreviewSilhouetteBuilder;
-using AppLogic::WysiwygPreviewSilhouetteRequest;
-using AppLogic::WysiwygPreviewSilhouetteResult;
+using Rendering::UnifiedMaskData;
+using Rendering::WysiwygPreviewSilhouetteBuilder;
+using Rendering::WysiwygPreviewSilhouetteRequest;
+using Rendering::WysiwygPreviewSilhouetteResult;
 using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::ItemDefinition;

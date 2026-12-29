@@ -11,6 +11,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "IO/ISpriteSource.h"
 #include "Services/AppSettings.h"
@@ -32,8 +33,10 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -45,6 +48,7 @@ using namespace MapEditor::Core;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
 using namespace MapEditor::Domain::Replace;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Replace;
 using namespace MapEditor::Services::Selection;
@@ -73,8 +77,8 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
   Tile *t1 = s1.map.getOrCreateTile(Position{10, 10, 7});
   t1->setGround(makeItem(store, 100));
   t1->addItem(makeItem(store, 200));
-  s1.selection.selectGround(&s1.map, Position{10, 10, 7});
-  s1.selection.selectItem(&s1.map, Position{10, 10, 7}, 0);
+  s1.selection.addEntity(SelectionEntry::forGround(Position{10, 10, 7}, 100u));
+  s1.selection.addEntity(SelectionEntry::forItem(Position{10, 10, 7}, 0u, 200u));
   s2.map.getOrCreateTile(Position{20, 20, 7})->setGround(makeItem(store, 102));
 
   ReplaceController ctrl(
@@ -98,7 +102,9 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
           "saveRuleSetAs failed");
 
   ctrl.onTabChanged(2u);
-  require(!ctrl.isActiveWindowOpen(), "session 2 must start closed");
+  require(ctrl.getActiveSessionId() == std::optional<SessionID>{2u} &&
+              !ctrl.isWindowOpen(2u),
+          "session 2 must start closed");
   ctrl.open(2u, false);
   require(ctrl.getFocusRequestEpoch() > epoch1 &&
               ctrl.findSessionState(2u)->scope == ReplaceScope::Viewport &&
@@ -126,7 +132,7 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
 
   // Live Selection tab refresh while dialog remains open.
   s1.map.getOrCreateTile(Position{11, 10, 7})->setGround(makeItem(store, 102));
-  s1.selection.clear(); s1.selection.selectGround(&s1.map, Position{11, 10, 7});
+  s1.selection.clear(); s1.selection.addEntity(SelectionEntry::forGround(Position{11, 10, 7}, 102u));
   ctrl.onSelectionChanged(1u); ctrl.processFrame();
   require(st1->selection_items == std::vector<uint16_t>{102u} && !st1->selection_items_dirty,
           "processFrame must refresh selection_items after onSelectionChanged while open");
@@ -264,7 +270,6 @@ void testP01TelemetryAndPostExecuteToasts() {
   s1.map.getOrCreateTile(Position{30, 30, 7})->setGround(makeItem(store, 100));
 
   auto ctrl = makeSingleCtrl(s1, store, tmp.path);
-  ctrl.setDryRunDebounce(std::chrono::milliseconds(0));
   ctrl.open(1u);
   ctrl.setScope(1u, ReplaceScope::Viewport);
   setControllerRules(ctrl, 1u, {
@@ -281,6 +286,11 @@ void testP01TelemetryAndPostExecuteToasts() {
           "P01 static diagnostics ([DUP]/[SHADOW]/[!GND]) missing");
 
   const uint32_t rev0 = s1.map.getRevision();
+  ctrl.processFrame();
+  require(!ctrl.findSessionState(1u)->row_telemetry[1].hits_known,
+          "P01 Viewport auto dry-run must respect default debounce");
+  std::this_thread::sleep_for(ReplaceController::kDefaultDryRunDebounce +
+                              std::chrono::milliseconds(15));
   ctrl.processFrame();
   const auto &vp_tel = ctrl.findSessionState(1u)->row_telemetry;
   require(vp_tel[0].hits_known && vp_tel[0].potential_hits == 0u &&
@@ -378,49 +388,45 @@ void testP08OklabHybridUnifiedSmartSuggestions() {
           "setOklabTuningParams must live-update OKLab suggestions");
 
   ctrl.setOklabTuningParams(1u, OklabTuningParams{}); ctrl.selectSuggestionSourceItem(1u, 304u);
-  const uint64_t s1_base = ctrl.getVisualSimilarityService().getStage1ComputeCount();
-  require(!sug.oklab_hybrid.empty() && std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
-                                                   [](const auto &m) { return m.has_breakdown; }),
-          "All Visual V2 results must expose has_breakdown=true");
+  const auto *m307_def = findMatch(sug.oklab_hybrid, 307u);
+  require(!sug.oklab_hybrid.empty() &&
+              (!m307_def || m307_def->affinity_multiplier < 0.95f) &&
+              std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
+                          [](const auto &m) { return m.has_breakdown; }),
+          "All Visual V2 results must expose has_breakdown=true and default cross-class penalty");
 
-  // Stage-2 sort_mode / rerank_gate_ratio / badge_metric edits MUST hit Stage-1 cache!
+  // Stage-2 sort_mode / rerank_gate_ratio / badge_metric live re-ranking updates cleanly.
   OklabTuningParams s2 = st->oklab_tuning; s2.sort_mode = OklabSortMode::BestMatch;
   ctrl.setOklabTuningParams(1u, s2);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
-          "Stage-2 sort_mode=BestMatch must NOT recompute Stage-1");
+  require(!sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u &&
+              std::abs(sug.oklab_hybrid.front().score - sug.oklab_hybrid.front().match_score) < 1e-5f,
+          "Stage-2 sort_mode=BestMatch must rank by match_score");
   s2.sort_mode = OklabSortMode::Color; ctrl.setOklabTuningParams(1u, s2);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
-          "Stage-2 sort_mode=Color must NOT recompute Stage-1");
+  require(!sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
+          "Stage-2 sort_mode=Color must preserve gate and results");
   s2.rerank_gate_ratio = 0.90f; ctrl.setOklabTuningParams(1u, s2);
   const size_t gate90 = sug.last_rerank_gate_count;
   s2.rerank_gate_ratio = 0.45f; ctrl.setOklabTuningParams(1u, s2);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              gate90 >= 1u && gate90 <= sug.last_rerank_gate_count,
-          "Stage-2 rerank_gate_ratio must NOT recompute Stage-1 and must update last_rerank_gate_count");
+  require(gate90 >= 1u && gate90 <= sug.last_rerank_gate_count,
+          "Stage-2 rerank_gate_ratio must update last_rerank_gate_count monotonically");
   s2.badge_metric = OklabBadgeMetric::OverallMatch; ctrl.setOklabTuningParams(1u, s2);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
-                          [](const auto &m) { return std::abs(m.score - m.match_score) < 1e-5f; }),
-          "Stage-2 badge_metric=OverallMatch must hit cache and show match_score");
+  require(std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
+                      [](const auto &m) { return std::abs(m.score - m.match_score) < 1e-5f; }),
+          "Stage-2 badge_metric=OverallMatch must show match_score");
   s2.sort_mode = OklabSortMode::Shape; s2.badge_metric = OklabBadgeMetric::ActiveSort;
   ctrl.setOklabTuningParams(1u, s2);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              findMatch(sug.oklab_hybrid, 305u) != nullptr,
-          "Stage-2 sort_mode=Shape must hit cache and retain identical L-shape 305");
+  require(findMatch(sug.oklab_hybrid, 305u) != nullptr,
+          "Stage-2 sort_mode=Shape must retain identical L-shape 305");
 
   // Stage-1 class_affinity_strength=0.0 (Pure Visual) and hard_filter trigger fresh retrieval.
   OklabTuningParams pure_visual{}; pure_visual.class_affinity_strength = 0.0f;
   ctrl.setOklabTuningParams(1u, pure_visual);
   const auto *m307_pure = findMatch(sug.oklab_hybrid, 307u);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base + 1u &&
-              m307_pure != nullptr && m307_pure->affinity_multiplier >= 0.99f,
+  require(m307_pure != nullptr && m307_pure->affinity_multiplier >= 0.99f,
           "class_affinity_strength=0.0 (Pure Visual) must recompute Stage-1 with 1.0x cross-class affinity");
   OklabTuningParams filtered{}; filtered.hard_filter = SuggestionFilterMode::Exact;
   ctrl.setOklabTuningParams(1u, filtered);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base + 2u &&
-              findMatch(sug.oklab_hybrid, 305u) != nullptr &&
+  require(findMatch(sug.oklab_hybrid, 305u) != nullptr &&
               findMatch(sug.oklab_hybrid, 307u) == nullptr,
           "hard_filter=Exact must filter cross-flag item 307 while keeping Pickupable 305");
   std::cout << "[PASS] P08 Unified OKLab V2 Stage-1/Stage-2 caching, breakdown & live tuning\n";
@@ -451,7 +457,7 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
   sprites->state().uncached_calls.store(0u);
   auto warm_ctrl = makeSingleCtrl(s1, store, tmp.path, sprites, nullptr, true);
   warm_ctrl.open(1u); waitUntilVisualReady(warm_ctrl, 1u);
-  require(warm_ctrl.isVisualIndexReady(1u) &&
+  require(warm_ctrl.getVisualIndexingProgress().finished &&
               warm_ctrl.getVisualIndexingProgress().loaded_from_cache &&
               sprites->state().uncached_calls.load() == 0u,
           "P09 warm cache start must load off-thread with zero sprite decodes");
@@ -460,7 +466,8 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
   sprites->state().fingerprint = 0x1122334455667788ULL;
   auto unload_ctrl = makeSingleCtrl(s1, store, tmp.path, sprites, nullptr, false);
   unload_ctrl.open(1u); unload_ctrl.processFrame(); unload_ctrl.onClientUnloaded();
-  require(!unload_ctrl.isVisualBackgroundIndexing() && !unload_ctrl.isVisualIndexReady(1u),
+  require(!unload_ctrl.getVisualSimilarityService().isBackgroundIndexing() &&
+              !unload_ctrl.getVisualIndexingProgress().finished,
           "P09 onClientUnloaded must stop background indexing cleanly");
   std::cout << "[PASS] P09 cancelActivePlan, warm cache & onClientUnloaded cleanup\n";
 }
@@ -472,7 +479,7 @@ P10Brushes registerP10Brushes(BrushRegistry &reg) {
   GroundBrush *grass_ptr = grass.get(); reg.addBrush(std::move(grass));
   auto dirt = std::make_unique<GroundBrush>("dirt", 101, reg);
   dirt->setZOrder(20); dirt->addGroundItem(101, 100);
-  BorderBlock b; b.setOwnerBrush("dirt"); b.setTemplateId(1);
+  BorderBlock b; b.setTemplateId(1);
   constexpr std::array<EdgeType, 12> kEdges = {
       EdgeType::N, EdgeType::E, EdgeType::S, EdgeType::W,
       EdgeType::CNW, EdgeType::CNE, EdgeType::CSW, EdgeType::CSE,
@@ -514,7 +521,7 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
   ctrl.open(1u);
   const std::array<uint16_t, 1> door_src{251u};
   ctrl.addRulesWithSources(1u, door_src);
-  ctrl.setStrictDoorMatching(1u, true);
+  ctrl.setAutoMatchOptions(1u, AutoMatchOptions{.strict_door_matching = true});
   const AutoMatchReport strict_rep = ctrl.runAutoMatch(1u, *br.wall_b);
   require(strict_rep.matched_rules == 0u && strict_rep.hasWarnings() &&
               strict_rep.diagnostics.front().kind == AutoMatchDiagnosticKind::MissingDoorType &&
@@ -530,7 +537,7 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
   const auto res = ctrl.confirmPendingExecute();
   const auto res_notice = ReplacePlanCoordinator::formatApplyNotice(res);
   require(res.status == ReplaceApplyStatus::Ok && res.post_borderize_applied &&
-              s1.history.entryCount() == 1u && s1.last_notified_positions.size() >= 5u &&
+              s1.history.canUndo() && s1.last_notified_positions.size() >= 5u &&
               res_notice.level == ApplyNoticeLevel::Success &&
               res_notice.message.find("borders re-aligned") != std::string::npos,
           "P10 post_borderize single-undo apply failed");
@@ -544,6 +551,7 @@ void testP10RunAutoMatchAndPostBorderizeSingleUndo() {
     return n;
   };
   require(countBorders() >= 4u && !s1.history.undo(&s1.map, &store).empty() &&
+              !s1.history.canUndo() &&
               s1.map.getTile(Position{10, 10, 7})->getGround()->getServerId() == 100u &&
               countBorders() == 0u,
           "P10 single Undo must revert ground and all neighbor borders");

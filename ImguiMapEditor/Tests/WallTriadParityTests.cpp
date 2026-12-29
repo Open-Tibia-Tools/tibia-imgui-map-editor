@@ -16,8 +16,9 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/MapInstance.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
@@ -28,7 +29,6 @@
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Rendering/Tile/TileHookUtils.h"
-#include "Utils/PatternCalculator.h"
 
 #include <algorithm>
 #include <iostream>
@@ -378,6 +378,7 @@ void testDoorIdCleanupSwitchGuardAndPreview() {
   Services::Preview::DoorBrushPreviewProvider archPreview(
       ctrl.getArchwayBrush(), &settings, &map);
   archPreview.updateCursorPosition(pArch2);
+  archPreview.prepare();
   require(!archPreview.getTiles().empty() &&
               archPreview.getTiles().front().items.front().itemId == 6131,
           "P1-11: archway preview next to pillar 6130 must show pillar 6131");
@@ -385,10 +386,12 @@ void testDoorIdCleanupSwitchGuardAndPreview() {
   Services::Preview::DoorBrushPreviewProvider normPreview(
       ctrl.getNormalDoorBrush(), &settings, &map);
   normPreview.updateCursorPosition(p);
+  normPreview.prepare();
   require(!normPreview.getTiles().empty() &&
               normPreview.getTiles().front().items.front().itemId == 6100,
           "Normal door preview initially 6100");
   wb->applyDoor(map, *tile, DoorType::Normal, true, false);
+  normPreview.prepare();
   require(!normPreview.getTiles().empty() &&
               normPreview.getTiles().front().items.front().itemId == 6101,
           "P1-11: DoorBrushPreviewProvider must refresh on map revision change");

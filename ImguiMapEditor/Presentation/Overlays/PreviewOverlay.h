@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Config.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
 #include "Core/RenderLodPolicy.h"
@@ -83,7 +84,8 @@ struct PreviewRenderRequest {
 /**
  * Unified preview renderer facade coordinating:
  * - PreviewTileMaskRenderer (GPU bitmask LOD, zone/erase/outline masks, active-stroke LOD)
- * - PreviewOverlayAtlasRenderer / PreviewOverlayTileRenderer (sprites, erase mask, special overlays)
+ * - PreviewOverlayAtlasRenderer (GPU-instanced preview sprites & deferred creatures/indicators)
+ * - PreviewOverlayTileRenderer (erase mask & special tile overlays)
  * - PreviewOverlaySilhouetteRenderer (Modern pixel silhouettes for WYSIWYG/active-stroke/atlas)
  */
 class PreviewOverlay {
@@ -126,6 +128,24 @@ private:
     uint64_t partsRevision = 0u;
   };
 
+  struct SpritePassOptions {
+    int viewFloor = Config::Map::GROUND_LAYER;
+    bool isModern = false;
+    bool needResolvedParts = false;
+    bool cacheHit = false;
+  };
+
+  struct FootprintMaskOverlayOptions {
+    int viewFloor = Config::Map::GROUND_LAYER;
+    ImU32 tintColor = 0;
+    bool showAllFloors = true;
+    Core::FloorVisibilityMode visMode =
+        Core::FloorVisibilityMode::ClientVisible;
+    bool isPasteOrDrag = false;
+    bool suppressWash = false;
+    bool subtleEraseCursor = false;
+  };
+
   void resetFrameCaches();
   void rebuildFrameCache(
       const std::vector<Services::Preview::PreviewTileData> &tiles,
@@ -137,19 +157,14 @@ private:
   void rebuildSpecialOverlays(
       const std::vector<Services::Preview::PreviewTileData> &tiles);
   [[nodiscard]] SpritePassOutput
-  renderSpritePass(const PreviewRenderRequest &req, int viewFloor,
-                   float tileSizePx, ImU32 tintColor, bool isModern,
-                   bool needResolvedParts, bool cacheHit);
+  renderSpritePass(const PreviewRenderRequest &req,
+                   const SpritePassOptions &opts);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderWysiwygSilhouettePass(const PreviewRenderRequest &req, int viewFloor);
   void renderActiveStrokePass(const PreviewRenderRequest &req, int viewFloor,
                               ImU32 tintColor);
   void renderFootprintMaskOverlay(const PreviewRenderRequest &req,
-                                  int viewFloor, ImU32 tintColor,
-                                  bool showAllFloors,
-                                  Core::FloorVisibilityMode visMode,
-                                  bool isPasteOrDrag, bool suppressWash,
-                                  bool subtleEraseCursor);
+                                  const FootprintMaskOverlayOptions &opts);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderSilhouettePass(const PreviewRenderRequest &req, int viewFloor,
                        bool isModern, bool skipSpritesForLod,

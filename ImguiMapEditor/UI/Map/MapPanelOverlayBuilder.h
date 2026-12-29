@@ -15,12 +15,9 @@ namespace Brushes {
 class BrushController;
 } // namespace Brushes
 
-namespace Controllers {
-class MapInputController;
-} // namespace Controllers
-
 namespace Core {
 class IEditorSessionView;
+class IMapInputHandler;
 } // namespace Core
 
 namespace Domain {
@@ -60,10 +57,16 @@ struct MapPanelOverlayBuildContext {
   const Domain::SelectionSettings *selection_settings = nullptr;
   const Core::HighlightSettings *highlight_settings = nullptr;
   Brushes::BrushController *brush_controller = nullptr;
-  const Controllers::MapInputController *input_controller = nullptr;
+  const Core::IMapInputHandler *input_controller = nullptr;
   const Rendering::ISelectionDataProvider *selection_provider = nullptr;
-  bool show_grid = true;
   uint32_t active_house_id = 0u;
+};
+
+struct CanvasCursorState {
+  bool is_hovered = false;
+  bool any_popup_open = false;
+  bool teleport_picking = false;
+  bool brush_stroke_active = false;
 };
 
 /**
@@ -106,8 +109,7 @@ public:
       const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,
       Domain::ChunkedMap *map, IMapOverlayHost *overlay_host,
       const Core::ActiveCanvasToolState &tool_state, const glm::vec2 &mouse_pos,
-      bool is_hovered, bool any_popup_open, bool teleport_picking,
-      bool brush_stroke_active);
+      const CanvasCursorState &cursor_state);
 };
 
 } // namespace UI

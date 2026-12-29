@@ -105,20 +105,22 @@ set_source_files_properties(
 # Collect source files
 set(DOMAIN_SOURCES
     Domain/Item.cpp
+    Domain/ItemFactory.cpp
     Domain/Tile.cpp
-    Domain/TileOps.cpp
+    Domain/TileItemStack.cpp
+    Domain/TileExtraData.cpp
     Domain/FormatRules.cpp
     Domain/ClientVersion.cpp
     Domain/MapInstance.cpp
     Domain/Chunk.cpp
     Domain/ChunkedMap.cpp
-    Domain/ChunkedMapEntities.cpp
-    Domain/ChunkedMapZones.cpp
+    Domain/MapEntityRegistry.cpp
+    Domain/MapZoneFacade.cpp
     Domain/HouseMetrics.cpp
     Domain/Zones/TileZoneStoreBase.cpp
-    Domain/Zones/TileZoneStoreClusters.cpp
     Domain/Zones/CanaryZoneStore.cpp
     Domain/Zones/TfsZoneStore.cpp
+    Domain/Zones/ZoneToolRegistry.cpp
     Domain/CopyBuffer.cpp
     Domain/ItemDefinitionStore.cpp
     Domain/Spatial/ChunkTileMask.cpp
@@ -151,20 +153,18 @@ set(RENDERING_SOURCES
     Rendering/Resources/AtlasManager.cpp
     Rendering/Resources/SpriteAtlasLUT.cpp
     Rendering/Sprites/CreatureSpriteService.cpp
-    Rendering/Sprites/ItemCompositor.cpp
     Rendering/Sprites/SpriteFrameCache.cpp
     Rendering/Sprites/UiSpriteFactory.cpp
-    Rendering/Sprites/UiSpriteFactoryOutfit.cpp
+    Rendering/Sprites/UiOutfitSpriteCompositor.cpp
     Rendering/Sprites/SpriteAlphaMaskCache.cpp
     Rendering/Sprites/SpriteVisualSignatureCache.cpp
     Rendering/Sprites/SpriteAsyncLoader.cpp
     Rendering/Sprites/SpriteLoadQueue.cpp
     Rendering/Sprites/SpriteManager.cpp
     Rendering/Backend/SpriteBatch.cpp
-    Rendering/Backend/SpriteBatchTileOps.cpp
     Rendering/Backend/MultiDrawIndirectRenderer.cpp
     Rendering/Map/TileRenderer.cpp
-    Rendering/Map/TileRendererDiagonal.cpp
+    Rendering/Map/TileDiagonalRenderer.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
     Rendering/Frame/RenderState.cpp
     Rendering/Passes/FloorFadeCompositor.cpp
@@ -187,13 +187,12 @@ set(RENDERING_SOURCES
     Rendering/Light/LightOverlay.cpp
     Rendering/Light/LightCache.cpp
     Rendering/Light/LightCompute.cpp
+    Rendering/Light/LightUpdateScheduler.cpp
     Rendering/Light/LightManager.cpp
-    Rendering/Light/LightManagerOps.cpp
     Rendering/Light/PreviewLightMap.cpp
     Rendering/Minimap/MinimapPageCache.cpp
     Rendering/Minimap/MinimapOverviewCache.cpp
     Rendering/Minimap/MinimapRenderer.cpp
-    Rendering/Minimap/ChunkedMapMinimapSource.cpp
     Rendering/Visibility/ChunkVisibilityManager.cpp
     Rendering/Tile/SpriteGeometry.cpp
     Rendering/Tile/ItemRenderer.cpp
@@ -205,11 +204,34 @@ set(RENDERING_SOURCES
     Rendering/Passes/SpawnTintPass.cpp
     Rendering/Overlays/OverlayCollector.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
-    Rendering/Tile/CreatureSpriteHelper.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
     Rendering/Passes/TerrainPass.cpp
     Rendering/Passes/LightingPass.cpp
+    Rendering/Selection/SmartSelectionStrategy.cpp
+    Rendering/Selection/PixelPerfectSelectionStrategy.cpp
+    Rendering/Selection/PixelPerfectHitTester.cpp
+    Rendering/Selection/HoverContourOcclusion.cpp
+    Rendering/Selection/SpriteContourBuilder.cpp
+    Rendering/Selection/TilePartCollector.cpp
+    Rendering/Selection/MagicWandTargetResolver.cpp
+    Rendering/Selection/MagicWandVisualMatcher.cpp
+    Rendering/Selection/MagicWandMatcher.cpp
+    Rendering/Selection/MagicWandSelector.cpp
+    Rendering/Selection/MagicWandPreviewContour.cpp
+    Rendering/Selection/MagicWandUnifiedMask.cpp
+    Rendering/Selection/UnifiedSilhouetteMask.cpp
+    Rendering/Selection/SilhouetteMorphology.cpp
+    Rendering/Selection/UnifiedSilhouetteRaster.cpp
+    Rendering/Selection/TaggedPartsSilhouetteBuilder.cpp
+    Rendering/Selection/SilhouetteTargetUtils.cpp
+    Rendering/Selection/SelectionSilhouetteBuilder.cpp
+    Rendering/Selection/PreviewSilhouetteBuilder.cpp
+    Rendering/Selection/WysiwygPreviewSilhouetteBuilder.cpp
+    Rendering/Selection/StrokeAlertTileOverrideProvider.cpp
+    Rendering/Selection/ActiveStrokeSilhouetteBuilder.cpp
+    Rendering/Selection/BucketRegionPreview.cpp
+    Rendering/Selection/SearchTargetSilhouetteBuilder.cpp
 )
 
 set(IO_SOURCES
@@ -227,7 +249,6 @@ set(IO_SOURCES
     IO/Otbm/OtbmFastItemParser.cpp
     IO/Otbm/OtbmFastOpaqueParser.cpp
     IO/Otbm/OtbmFastMetaParser.cpp
-    IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterItems.cpp
     IO/Otbm/OtbmItemAttrCodec.cpp
@@ -237,10 +258,6 @@ set(IO_SOURCES
     IO/OtCreatureXmlReader.cpp
     IO/MountXmlReader.cpp
     IO/ItemXmlReader.cpp
-    IO/TilesetXmlReader.cpp
-    IO/TilesetXmlWriter.cpp
-    IO/MaterialsXmlReader.cpp
-    IO/PaletteXmlReader.cpp
     IO/SpawnXmlReader.cpp
     IO/SpawnXmlWriter.cpp
     IO/Spawns/SpawnCodecRegistry.cpp
@@ -264,8 +281,8 @@ set(IO_SOURCES
     IO/ReplaceRulesTomlCodec.cpp
     IO/VisualIndexCacheCodec.cpp
     IO/OtfiReader.cpp
+    IO/ClientAssetProbe.cpp
     IO/Readers/DatReaderBase.cpp
-    IO/Readers/DatReaderBaseOps.cpp
     IO/Readers/DatReaderV710.cpp
     IO/Readers/DatReaderV740.cpp
     IO/Readers/DatReaderV755.cpp
@@ -282,23 +299,18 @@ set(IO_SOURCES
     IO/SecReader.cpp
     IO/Sec/SecTileParser.cpp
     IO/Sec/SecItemParser.cpp
-    # Phase 0: Brush XML Parser
-    IO/BrushXmlReader.cpp
-    IO/BrushXmlReaderTypes.cpp
-    IO/DoodadXmlHelper.cpp
 )
 
 set(SERVICES_SOURCES
     Utils/ImageFileLoader.cpp
     Utils/HighlightPalette.cpp
-    Utils/ItemSpriteRasterizer.cpp
-    Utils/SpriteUtils.cpp
-    Utils/TileFlagClusters.cpp
     Services/StoragePaths.cpp
+    Services/Visual/ItemSpriteRasterizer.cpp
+    Services/Visual/SpriteUtils.cpp
     Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
+    Services/BrushFootprintCalculator.cpp
     Services/BrushSettingsService.cpp
-    Services/BrushSettingsPersistence.cpp
     Services/ClientVersionRegistry.cpp
     Services/ClientVersionPersistence.cpp
     Services/ClientConfig/ClientReadinessEvaluator.cpp
@@ -306,15 +318,13 @@ set(SERVICES_SOURCES
     Services/ClientConfig/ClientFormMapper.cpp
     Services/ClientSignatureDetector.cpp
     Services/ClientAssetDetector.cpp
-    Services/ClientAssetDetectorOps.cpp
     Services/AsyncClientDetector.cpp
     Services/ClientDataService.cpp
-    Services/ClientDataServiceCreatures.cpp
+    Services/ClientCreatureRegistry.cpp
+    Services/ClientProtobufLoader.cpp
     Services/CreatureImportService.cpp
-    Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemXmlOverrideApplier.cpp
-    Services/ItemFactory.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
@@ -326,7 +336,6 @@ set(SERVICES_SOURCES
     Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
     Services/Autoborder/AutoborderScratch.cpp
-    Services/Autoborder/AutoborderFootprintOps.cpp
     Services/Autoborder/DualGridBorderPlanner.cpp
     Services/Autoborder/DualGridStampPatterns.cpp
     Services/Autoborder/AutoborderResolvers.cpp
@@ -344,7 +353,8 @@ set(SERVICES_SOURCES
     Services/Preview/DragPreviewProvider.cpp
     Services/Preview/BrushPreviewFactory.cpp
     Services/Preview/AutoborderBrushPreviewProvider.cpp
-    Services/Preview/AutoborderBrushPreviewHelpers.cpp
+    Services/Preview/AutoborderPreviewFootprintCache.cpp
+    Services/Preview/AutoborderPreviewTileMaterializer.cpp
     Services/Preview/ActiveStrokeDiffTracker.cpp
     Services/Preview/PreviewOcclusionCollector.cpp
     Services/Preview/PreviewTileOverrideProvider.cpp
@@ -354,7 +364,6 @@ set(SERVICES_SOURCES
     Services/Preview/SpawnPreviewProvider.cpp
     Services/Preview/ZoneBrushPreviewProvider.cpp
     Services/Preview/WallPushPullPreviewProvider.cpp
-    Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
     Services/Map/MapParityRules.cpp
@@ -365,14 +374,14 @@ set(SERVICES_SOURCES
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
     Services/ClipboardService.cpp
-    Services/ClipboardServicePaste.cpp
+    Services/ClipboardPasteExecutor.cpp
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
     Services/TechnicalItemRegistry.cpp
     Services/Selection/SelectionService.cpp
-    Services/Selection/SelectionServiceEntities.cpp
+    Services/Selection/SelectionEntityOps.cpp
     Services/Selection/SelectionActions.cpp
-    Services/Selection/SelectionRotateAction.cpp
+    Services/Selection/SelectionTransformActions.cpp
     Services/Selection/BulkSpawnOperations.cpp
     Services/Selection/PostBorderizeSelectionTracker.cpp
     Services/Selection/FloorScopeHelper.cpp
@@ -399,14 +408,14 @@ set(SERVICES_SOURCES
     Services/Brushes/WallLookupService.cpp
     Services/Brushes/TableLookupService.cpp
     Services/Brushes/CarpetLookupService.cpp
-    Services/Zones/ZoneToolRegistry.cpp
+    Services/Zones/TileFlagClusters.cpp
     Services/Search/MissingGroundClassifier.cpp
     Services/Search/MapSearchScanner.cpp
     Services/Search/ItemCatalogService.cpp
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
     # Properties System Rework
-    Utils/PositionParser.cpp
+    Services/Properties/PositionParser.cpp
     Services/Properties/PropertyUniquenessIndex.cpp
     Services/Properties/PropertyTargetResolver.cpp
     Services/Properties/PropertyCapabilityResolver.cpp
@@ -442,7 +451,7 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientListPanel.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
-    UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp
+    UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.cpp
     UI/Dialogs/BulkSpawnValueDialog.cpp
     UI/Dialogs/ConfirmationDialog.cpp
     UI/Dialogs/EditHouseDialog.cpp
@@ -461,7 +470,6 @@ set(UI_SOURCES
     UI/Dialogs/MapParityValidatorDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
-    UI/Dialogs/SpawnValidatorDialogPanels.cpp
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
@@ -481,24 +489,24 @@ set(UI_SOURCES
     UI/Dialogs/Replace/ReplaceDialog.cpp
     UI/Dialogs/Replace/RuleNameDialog.cpp
     UI/Map/MapContextMenu.cpp
-    UI/Map/MapContextMenuItems.cpp
+    UI/Map/MapContextBrushMenuSection.cpp
     UI/Map/MapPanel.cpp
     UI/Map/MapPanelInput.cpp
     UI/Map/MapPanelOverlayBuilder.cpp
-    UI/Map/MapPanelToolShortcuts.cpp
+    UI/Map/MapToolShortcutHandler.cpp
     UI/Map/Tools/CanvasToolRouter.cpp
     UI/Map/Tools/CanvasCursorPresenter.cpp
-    UI/Map/MapPanelSelectionInput.cpp
+    UI/Map/MapSelectionGestureHandler.cpp
     UI/Map/MapViewCamera.cpp
     UI/Panels/NewMapPanel.cpp
     UI/Panels/MapPropertiesPanel.cpp
     UI/Panels/BrushSettingsPanel.cpp
-    UI/Panels/BrushSettingsSizeSection.cpp
-    UI/Panels/BrushSettingsOtherSection.cpp
-    UI/Panels/BrushSettingsExperimentalSection.cpp
+    UI/Panels/BrushSettings/BrushMainToolsSectionView.cpp
+    UI/Panels/BrushSettings/BrushSizeSectionView.cpp
+    UI/Panels/BrushSettings/BrushOtherSectionView.cpp
+    UI/Panels/BrushSettings/BrushExperimentalSectionView.cpp
     UI/Panels/Zones/ZonePanelRegistry.cpp
     UI/Panels/Zones/CanaryZonePanelView.cpp
-    UI/Panels/Zones/CanaryZonePanelModals.cpp
     UI/Panels/Zones/TfsZonePanelView.cpp
     UI/Panels/SearchResultsPanel.cpp
     UI/Utils/IconTextureCache.cpp
@@ -512,16 +520,18 @@ set(UI_SOURCES
     UI/Helpers/AllItemsModel.cpp
     UI/Helpers/AllItemsCatalogCache.cpp
     UI/Helpers/PaletteGridModel.cpp
-    UI/Helpers/PaletteGridFilter.cpp
+    UI/Helpers/PaletteGridFilterRunner.cpp
     UI/Core/SlotChrome.cpp
     UI/Core/ThemeDark.cpp
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
     UI/PreferencesDialog.cpp
-    UI/PreferencesDialogBrushSection.cpp
-    UI/PreferencesDialogEditorSections.cpp
-    UI/PreferencesDialogSelectionSection.cpp
-    UI/PreferencesDialogTabs.cpp
+    UI/Preferences/PreferencesAppearanceSection.cpp
+    UI/Preferences/PreferencesBrushSection.cpp
+    UI/Preferences/PreferencesEditorTab.cpp
+    UI/Preferences/PreferencesHotkeysTab.cpp
+    UI/Preferences/PreferencesSecondaryClientTab.cpp
+    UI/Preferences/PreferencesSelectionSection.cpp
     UI/Ribbon/Panels/BrushesPanel.cpp
     UI/Ribbon/Panels/EditPanel.cpp
     UI/Ribbon/Panels/FilePanel.cpp
@@ -559,7 +569,7 @@ set(UI_SOURCES
     UI/Widgets/PaletteTooltipPainter.cpp
     UI/Widgets/TileIndicatorPainter.cpp
     UI/Widgets/TilesetGridWidget.cpp
-    UI/Widgets/TilesetGridRender.cpp
+    UI/Widgets/TilesetGridCellRenderer.cpp
     UI/Widgets/Search/SearchSlotBadges.cpp
     UI/Widgets/Search/SearchResultCardRenderer.cpp
     UI/Widgets/Search/FindItemResultsView.cpp
@@ -567,19 +577,17 @@ set(UI_SOURCES
     UI/Windows/BrowseTile/BrowseTileFrameChrome.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
     UI/Windows/BrowseTile/TileEntityInspector.cpp
-    UI/Windows/IngameBoxToolbar.cpp
+    UI/Windows/IngameBoxToolbarView.cpp
     UI/Windows/IngameBoxWindow.cpp
     UI/Windows/IngamePreviewHud.cpp
     UI/Windows/MinimapWindow.cpp
-    UI/Windows/MinimapWindowToolbar.cpp
     UI/Windows/PaletteWindow.cpp
-    UI/Windows/PaletteWindowRender.cpp
+    UI/Windows/PaletteWindowRenderer.cpp
     UI/Windows/PaletteWindowManager.cpp
     UI/Windows/Palettes/AllItemsPaletteView.cpp
     UI/Windows/Palettes/AllBrushesPaletteView.cpp
     UI/Windows/Palettes/ZonePaletteView.cpp
     UI/Windows/Palettes/HousePaletteView.cpp
-    UI/Windows/Palettes/HousePaletteViewFooter.cpp
     UI/Windows/Palettes/WaypointPaletteView.cpp
     UI/Windows/Palettes/TownPaletteView.cpp
     UI/Windows/Palettes/HardcodedPaletteFactory.cpp
@@ -600,18 +608,19 @@ set(PLATFORM_SOURCES
 set(APPLICATION_SOURCES
     Application/AppStateManager.cpp
     Application/CallbackMediator.cpp
-    Application/CallbackMediatorUi.cpp
     Application/ClientVersionManager.cpp
+    Application/DialogCallbackWiring.cpp
     Application/EditorSession.cpp
+    Application/MapCallbackWiring.cpp
+    Application/MapClientDataSynchronizer.cpp
     Application/MapLoadingService.cpp
-    Application/MapLoadingNewMap.cpp
-    Application/MapLoadingSidecars.cpp
-    Application/MapLoadingClientData.cpp
-    Application/MapDefaultsResolver.cpp
+    Application/MapSidecarLoader.cpp
+    Application/NewMapFactory.cpp
     Application/ZoneSystemSetup.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
-    Application/MapOperationCreateAndSec.cpp
+    Application/MapCompatibilityCoordinator.cpp
+    Application/MapSaveCoordinator.cpp
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
@@ -619,34 +628,12 @@ set(APPLICATION_SOURCES
     Application/ReplaceMediator.cpp
     Application/ReplaceModalCoordinator.cpp
     Application/SearchMediator.cpp
-    Application/Selection/SmartSelectionStrategy.cpp
-    Application/Selection/PixelPerfectSelectionStrategy.cpp
-    Application/Selection/PixelPerfectHitTester.cpp
-    Application/Selection/HoverContourOcclusion.cpp
-    Application/Selection/SpriteContourBuilder.cpp
-    Application/Selection/TilePartCollector.cpp
-    Application/Selection/MagicWandTargetResolver.cpp
-    Application/Selection/MagicWandVisualMatcher.cpp
-    Application/Selection/MagicWandMatcher.cpp
-    Application/Selection/MagicWandSelector.cpp
-    Application/Selection/MagicWandPreviewContour.cpp
-    Application/Selection/MagicWandUnifiedMask.cpp
-    Application/Selection/UnifiedSilhouetteMask.cpp
-    Application/Selection/SilhouetteMorphology.cpp
-    Application/Selection/UnifiedSilhouetteRaster.cpp
-    Application/Selection/TaggedPartsSilhouetteBuilder.cpp
-    Application/Selection/SilhouetteTargetUtils.cpp
-    Application/Selection/SelectionSilhouetteBuilder.cpp
-    Application/Selection/PreviewSilhouetteBuilder.cpp
-    Application/Selection/WysiwygPreviewSilhouetteBuilder.cpp
-    Application/Selection/StrokeAlertTileOverrideProvider.cpp
-    Application/Selection/ActiveStrokeSilhouetteBuilder.cpp
-    Application/Selection/BucketRegionPreview.cpp
-    Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
+    Application/UiCallbackWiring.cpp
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
+    Application/Coordination/MapBrushFeedbackCoordinator.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp
     Application/Frame/RenderOrchestrator.cpp
 )
@@ -654,18 +641,16 @@ set(APPLICATION_SOURCES
 set(CONTROLLER_SOURCES
     Controllers/HotkeyController.cpp
     Controllers/MapInputController.cpp
-    Controllers/MapInputBrushFeedback.cpp
     Controllers/ReplaceController.cpp
     Controllers/SearchController.cpp
     Controllers/StartupController.cpp
-    Controllers/StartupControllerActions.cpp
     Controllers/WindowController.cpp
     Controllers/WorkspaceController.cpp
 )
 
 set(PRESENTATION_SOURCES
     Presentation/MenuBar.cpp
-    Presentation/MenuBarActions.cpp
+    Presentation/MenuBarActionRegistrar.cpp
     Presentation/MenuBarIcons.cpp
     Presentation/MainWindow.cpp
     Presentation/MapContextActionDispatcher.cpp
@@ -706,6 +691,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/SearchClearConfirmController.cpp
     Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
+    Presentation/Dialogs/StartupDashboardService.cpp
     # Properties System Rework
     Presentation/Dialogs/ValidationWarningQueue.cpp
     Presentation/Dialogs/TeleportPickCoordinator.cpp
@@ -729,6 +715,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushSelectionState.cpp
     Brushes/BrushStrokeSession.cpp
     Brushes/StrokeFootprintRasterizer.cpp
+    Brushes/AutoborderFootprintOps.cpp
     Brushes/BrushTileExecutor.cpp
     Brushes/BrushTileResolver.cpp
     Brushes/BuiltinBrushSet.cpp
@@ -748,24 +735,21 @@ set(BRUSHES_SOURCES
     Brushes/Types/RawBrush.cpp
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp
-    Brushes/Types/GroundBrushRules.cpp
+    Brushes/Types/GroundRuleStore.cpp
     Brushes/Types/GroundBorderUpdater.cpp
     Brushes/Types/GroundBorderEnhancements.cpp
-    Brushes/Types/GroundSpecificCases.cpp
+    Brushes/Types/GroundSpecificCaseMatcher.cpp
     Brushes/Types/DoodadBrush.cpp
-    Brushes/Types/DoodadBrushApplyOps.cpp
+    Brushes/Types/DoodadTileApplier.cpp
     Brushes/Types/DoodadPlacementPlanner.cpp
-    Brushes/Types/DoodadPlacementPlannerEval.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
-    Brushes/Types/WallBrushRebuild.cpp
-    Brushes/Types/WallBrushDoor.cpp
+    Brushes/Types/WallConnectivityRebuilder.cpp
+    Brushes/Types/WallDoorHandler.cpp
     Brushes/Types/WallDecorationBrush.cpp
     Brushes/Types/TableBrush.cpp
     Brushes/Types/CarpetBrush.cpp
-    Brushes/Types/CarpetAlignmentOps.cpp
     Brushes/Types/BorderBrush.cpp
-    Brushes/Types/BorderAlignmentOps.cpp
     Brushes/Types/DoorBrush.cpp
     Brushes/Types/CreatureBrush.cpp
     Brushes/Types/SpawnBrush.cpp
@@ -783,6 +767,13 @@ set(BRUSHES_SOURCES
     Brushes/Data/BorderBlock.cpp
     Brushes/Data/WallNode.cpp
     Brushes/Data/DoodadAlternative.cpp
+    # Brush / Material / Palette / Tileset XML Loaders & Writers
+    Brushes/Xml/BrushXmlReader.cpp
+    Brushes/Xml/DoodadXmlHelper.cpp
+    Brushes/Xml/MaterialsXmlReader.cpp
+    Brushes/Xml/PaletteXmlReader.cpp
+    Brushes/Xml/TilesetXmlReader.cpp
+    Brushes/Xml/TilesetXmlWriter.cpp
 )
 
 set(ENGINE_SOURCES
@@ -902,7 +893,7 @@ if(TME_BUILD_TESTS)
 enable_testing()
 
 function(add_tme_test target_name source_file)
-    cmake_parse_arguments(ARG "" "SOURCE_DIR_MACRO" "LABELS" ${ARGN})
+    cmake_parse_arguments(ARG "" "SOURCE_DIR_MACRO;SKIP_RETURN_CODE" "LABELS" ${ARGN})
     if(TME_EXCLUDE_TESTS_FROM_ALL)
         add_executable(${target_name} EXCLUDE_FROM_ALL ${source_file})
     else()
@@ -930,6 +921,9 @@ function(add_tme_test target_name source_file)
     )
     if(ARG_LABELS)
         set_tests_properties(${target_name} PROPERTIES LABELS "${ARG_LABELS}")
+    endif()
+    if(DEFINED ARG_SKIP_RETURN_CODE)
+        set_tests_properties(${target_name} PROPERTIES SKIP_RETURN_CODE ${ARG_SKIP_RETURN_CODE})
     endif()
 endfunction()
 
@@ -1100,6 +1094,11 @@ add_tme_test(PropertiesWidgetsUiTests Tests/PropertiesWidgetsUiTests.cpp LABELS 
 add_tme_test(FormatWidgetsUiTests Tests/FormatWidgetsUiTests.cpp SOURCE_DIR_MACRO FORMAT_WIDGETS_UI_TESTS_SOURCE_DIR LABELS core services ui)
 add_tme_test(MapPropertiesAndContextUiTests Tests/MapPropertiesAndContextUiTests.cpp LABELS core services ui)
 add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
+
+# Opt-in local copyrighted client/map dataset checks (set TME_TESTY_DIR; exits 77 -> CTest Skipped when unset)
+add_tme_test(LocalAssetsTests Tests/LocalAssetsTests.cpp LABELS local_assets SKIP_RETURN_CODE 77)
+add_tme_test(LocalAssetsGpuTests Tests/LocalAssetsGpuTests.cpp LABELS rendering gpu local_assets SKIP_RETURN_CODE 77)
+target_sources(LocalAssetsGpuTests PRIVATE Tests/GpuTestContext.cpp)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

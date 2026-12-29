@@ -19,14 +19,9 @@ class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-namespace Preview {
-class PreviewService;
-}
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
+
+class IPreviewSession;
 
 /**
  * Pure 8-neighbor outer boundary extraction for a set of tiles on one or more
@@ -60,8 +55,8 @@ public:
   struct Context {
     Domain::ChunkedMap *map = nullptr;
     Domain::History::HistoryManager *history = nullptr;
-    const Services::BrushSettingsService *settings = nullptr;
-    const Services::Preview::PreviewService *previewService = nullptr;
+    const IBrushSettings *settings = nullptr;
+    const IPreviewSession *previewService = nullptr;
     const IBrush *activeBrush = nullptr;
     uint32_t strokeModifiers = 0;
     DrawContext drawContext{};

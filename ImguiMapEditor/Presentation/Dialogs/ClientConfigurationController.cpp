@@ -26,6 +26,9 @@ void ClientConfigurationController::init(Services::ClientVersionRegistry* regist
                                          ChangeCallback on_change,
                                          ReloadCallback on_reload_client) {
     registry_ = registry;
+    storage_paths_ = registry ? registry->getStoragePaths() : Services::StoragePaths{};
+    draft_store_.setStoragePaths(storage_paths_);
+    form_mapper_.setStoragePaths(storage_paths_);
     on_change_ = std::move(on_change);
     on_reload_client_ = std::move(on_reload_client);
 }
@@ -190,10 +193,11 @@ void ClientConfigurationController::applyTemplate(const Domain::ClientTemplate& 
         *draft,
         tpl,
         draft_store_,
-        autofill_identity,
-        true,
-        isClientLockedActive(selected_client_index_));
-    ClientReadinessEvaluator::refreshDraftReadiness(*draft);
+        {.allow_autofill_identity = autofill_identity,
+         .apply_default_files = true,
+         .locked_active = isClientLockedActive(selected_client_index_)});
+    ClientReadinessEvaluator::refreshDraftReadiness(
+        *draft, storage_paths_.getBundledDataDir());
     syncFormFromSelected();
     draft_store_.rebuildFilteredVersions();
 }
@@ -345,7 +349,7 @@ void ClientConfigurationController::triggerAsyncDetection(uint32_t client_index)
         draft->client.getMetadataFile(),
         draft->client.getSpritesFile(),
         draft_store_.buildHintSnapshot(templates()),
-        Services::StoragePaths::getBundledDataDir(),
+        storage_paths_.getBundledDataDir(),
         client_index};
     detecting_client_index_ = client_index;
     active_detection_request_id_ = detector_.submit(std::move(req));

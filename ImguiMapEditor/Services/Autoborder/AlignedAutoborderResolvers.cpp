@@ -175,7 +175,7 @@ public:
       }
     }
 
-    if (!mutatedAny) {
+    if (!mutatedAny || intent.skipAutoborderRebuild) {
       return;
     }
 
@@ -288,7 +288,7 @@ public:
       }
     }
 
-    if (!mutatedAny) {
+    if (!mutatedAny || intent.skipAutoborderRebuild) {
       return;
     }
 
@@ -382,7 +382,8 @@ public:
         if (!borderBrush->canDraw(sourceMap, pos)) {
           continue;
         }
-        if (borderBrush->isHollowAt(scratchMap, pos, virtualPresence)) {
+        if (!intent.skipAutoborderRebuild &&
+            borderBrush->isHollowAt(scratchMap, pos, virtualPresence)) {
           if (auto *tile = scratchMap.getTile(pos);
               tile && borderBrush->eraseFromTile(*tile)) {
             mutatedAny = true;
@@ -430,7 +431,7 @@ public:
       }
     }
 
-    if (!mutatedAny) {
+    if (!mutatedAny || intent.skipAutoborderRebuild) {
       return;
     }
 

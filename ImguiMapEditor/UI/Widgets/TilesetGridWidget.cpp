@@ -2,24 +2,17 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
-#include "Brushes/Types/RawBrush.h"
 #include "Core/ICanvasModeService.h"
-#include "Core/UiAnimationMode.h"
 #include "Domain/Tileset/Tileset.h"
-#include "Domain/Tileset/TilesetEntry.h"
-#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/AppSettings.h"
-#include "Services/ClientDataService.h"
-#include "UI/Utils/BrushPreviewResolver.h"
 #include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
-#include <cmath>
 #include <imgui.h>
 #include <string_view>
+#include <utility>
 
 namespace MapEditor::UI {
 
@@ -43,7 +36,7 @@ void TilesetGridWidget::initialize(
   if (brushRegistry) {
     brushRegistry_ = brushRegistry;
   }
-  tooltipCard_.reset();
+  cellRenderer_.resetTooltip();
   model_.invalidateDecayCache();
 }
 
@@ -68,7 +61,7 @@ void TilesetGridWidget::bindStandaloneContext(
     model_.invalidateDecayCache();
   }
   if (clientChanged || registryChanged) {
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
     model_.markDirty();
   }
 }
@@ -77,7 +70,7 @@ void TilesetGridWidget::setBrushRegistry(
     const Brushes::BrushRegistry *brushRegistry) {
   if (brushRegistry_ != brushRegistry) {
     brushRegistry_ = brushRegistry;
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
     model_.markDirty();
   }
 }
@@ -86,14 +79,14 @@ void TilesetGridWidget::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *technicalItems) {
   if (technicalItems_ != technicalItems) {
     technicalItems_ = technicalItems;
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
   }
 }
 
 void TilesetGridWidget::setCurrentPaletteName(std::string paletteName) {
   if (currentPaletteName_ != paletteName) {
     currentPaletteName_ = std::move(paletteName);
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
     model_.markDirty();
   }
 }
@@ -102,7 +95,7 @@ void TilesetGridWidget::setCrossPaletteBrushes(
     std::span<const PaletteCrossBrushEntry> brushes, uint64_t version) {
   crossPaletteBrushes_ = brushes;
   crossPaletteVersion_ = version;
-  tooltipCard_.reset();
+  cellRenderer_.resetTooltip();
   model_.markDirty();
 }
 
@@ -112,8 +105,7 @@ void TilesetGridWidget::setTileset(Domain::Tileset::Tileset *tileset) {
     tilesetName_ = tileset ? tileset->getName() : std::string{};
     selectedIndices_.clear();
     lastClickedIndex_ = -1;
-    tooltipCard_.reset();
-    lastHoveredBrush_ = nullptr;
+    cellRenderer_.resetHoverAndTooltip();
     model_.markDirty();
   }
 }
@@ -126,13 +118,10 @@ void TilesetGridWidget::clearSessionPointers() {
   crossPaletteBrushes_ = {};
   selectedBrush_ = nullptr;
   pendingSelectBrush_ = nullptr;
-  scrollToBrush_ = nullptr;
-  pulseBrush_ = nullptr;
   syncedActiveBrush_ = nullptr;
-  lastHoveredBrush_ = nullptr;
   selectedIndices_.clear();
   lastClickedIndex_ = -1;
-  tooltipCard_.reset();
+  cellRenderer_.clearSessionPointers();
   model_.invalidateDecayCache();
   model_.sync(buildModelInputs());
 }
@@ -146,12 +135,8 @@ TilesetGridWidget::effectiveSettings() const noexcept {
   return appSettings_ ? *appSettings_ : fallbackSettings_;
 }
 
-float TilesetGridWidget::getIconSize() const {
-  return effectiveSettings().paletteIconSize;
-}
-
 bool TilesetGridWidget::hasActiveFilter() const noexcept {
-  return !MapEditor::Utils::trimAsciiWhitespace(filterBuffer_).empty();
+  return !MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data()).empty();
 }
 
 bool TilesetGridWidget::isGlobalFilterActive() const noexcept {
@@ -163,7 +148,7 @@ bool TilesetGridWidget::isGlobalFilterActive() const noexcept {
 void TilesetGridWidget::clearFilter() {
   if (filterBuffer_[0] != '\0') {
     filterBuffer_[0] = '\0';
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
     model_.markDirty();
   }
 }
@@ -173,13 +158,10 @@ void TilesetGridWidget::selectBrush(const std::string &brushName, bool scrollTo,
   pendingSelectBrushName_ = brushName;
   pendingSelectBrush_ = nullptr;
   if (scrollTo) {
-    scrollToBrushName_ = brushName;
-    scrollToBrush_ = nullptr;
+    cellRenderer_.requestScrollTo(brushName);
   }
   if (pulse) {
-    pulseBrushName_ = brushName;
-    pulseBrush_ = nullptr;
-    pulseStartTime_ = -1.0f;
+    cellRenderer_.requestPulse(brushName);
   }
 }
 
@@ -188,19 +170,16 @@ void TilesetGridWidget::selectBrush(const Brushes::IBrush *brush, bool scrollTo,
   pendingSelectBrush_ = brush;
   pendingSelectBrushName_ = brush ? brush->getName() : std::string{};
   if (scrollTo) {
-    scrollToBrush_ = brush;
-    scrollToBrushName_ = brush ? brush->getName() : std::string{};
+    cellRenderer_.requestScrollTo(brush);
   }
   if (pulse) {
-    pulseBrush_ = brush;
-    pulseBrushName_ = brush ? brush->getName() : std::string{};
-    pulseStartTime_ = -1.0f;
+    cellRenderer_.requestPulse(brush);
   }
 }
 
 PaletteGridInputs TilesetGridWidget::buildModelInputs() const noexcept {
   const auto &settings = effectiveSettings();
-  const std::string_view filterView(filterBuffer_);
+  const std::string_view filterView(filterBuffer_.data());
   const bool filterAll =
       localFilterAll_ ? *localFilterAll_ : settings.paletteFilterAll;
   const bool globalSearch =
@@ -223,50 +202,6 @@ PaletteGridInputs TilesetGridWidget::buildModelInputs() const noexcept {
   };
 }
 
-Utils::ResolvedBrushPreview
-TilesetGridWidget::getBrushPreview(const Brushes::IBrush *brush,
-                                   bool isHovered) const {
-  bool animate = false;
-  switch (effectiveSettings().uiAnimationMode) {
-  case UiAnimationMode::Off:
-    animate = false;
-    break;
-  case UiAnimationMode::OnHover:
-    animate = isHovered;
-    break;
-  case UiAnimationMode::Always:
-    animate = true;
-    break;
-  }
-  return Utils::ResolveBrushPreview(brush, clientData_, spriteManager_, animate,
-                                    animate ? uiAnimElapsedMs_ : 0);
-}
-
-std::pair<bool, float>
-TilesetGridWidget::computePulseState(const Brushes::IBrush *brush) {
-  bool isPulsing = (pulseBrush_ != nullptr && brush == pulseBrush_);
-  if (!isPulsing && !pulseBrushName_.empty() && brush != nullptr) {
-    isPulsing = (brush->getName() == pulseBrushName_);
-  }
-  if (!isPulsing) {
-    return {false, 0.0f};
-  }
-
-  const float currentTime = static_cast<float>(ImGui::GetTime());
-  if (pulseStartTime_ < 0.0f) {
-    pulseStartTime_ = currentTime;
-  }
-  const float elapsed = currentTime - pulseStartTime_;
-  if (elapsed >= PULSE_DURATION) {
-    pulseBrush_ = nullptr;
-    pulseBrushName_.clear();
-    pulseStartTime_ = -1.0f;
-    return {false, 0.0f};
-  }
-  const float wave = 0.5f + 0.5f * std::sin(elapsed * 8.0f);
-  return {true, 0.25f + 0.75f * wave};
-}
-
 void TilesetGridWidget::activateBrush(const Brushes::IBrush *brush) {
   if (!brush) {
     return;
@@ -276,10 +211,6 @@ void TilesetGridWidget::activateBrush(const Brushes::IBrush *brush) {
   if (modeCoordinator_) {
     modeCoordinator_->activateBrush(brush,
                                     Core::BrushActivationReason::UserPick);
-  }
-  if (onBrushSelected_) {
-    const auto *rawBrush = Brushes::asBrush<Brushes::RawBrush>(brush);
-    onBrushSelected_(rawBrush ? rawBrush->getItemId() : 0u, brush->getName());
   }
 }
 
@@ -320,11 +251,118 @@ void TilesetGridWidget::syncActiveBrushSelection() {
         currentTileset_->containsBrushId(activeBrushId)) {
       const auto meta =
           resolveBrushDisplayMeta(activeBrush, brushRegistry_, clientData_);
-      if (!matchesPaletteFilter(meta, filterBuffer_)) {
+      if (!matchesPaletteFilter(meta, filterBuffer_.data())) {
         clearFilter();
       }
     }
   }
+}
+
+void TilesetGridWidget::resolvePendingSelection() {
+  if (!pendingSelectBrush_ && pendingSelectBrushName_.empty()) {
+    return;
+  }
+
+  selectedIndices_.clear();
+  int flatIdx = 0;
+  bool found = false;
+  for (const auto &run : model_.getRuns()) {
+    for (const auto &entry : run.entries) {
+      const bool pointerMatch =
+          pendingSelectBrush_ != nullptr && entry.brush == pendingSelectBrush_;
+      const bool nameMatch = pendingSelectBrush_ == nullptr &&
+                             entry.brush != nullptr &&
+                             entry.brush->getName() == pendingSelectBrushName_;
+      if (entry.brush && (pointerMatch || nameMatch)) {
+        selectedIndices_.insert(flatIdx);
+        selectedBrush_ = entry.brush;
+        found = true;
+        break;
+      }
+      ++flatIdx;
+    }
+    if (found) {
+      break;
+    }
+  }
+
+  pendingSelectBrush_ = nullptr;
+  pendingSelectBrushName_.clear();
+}
+
+void TilesetGridWidget::applyInteraction(
+    const TilesetGridInteraction &interaction) {
+  if (interaction.reorderMove.has_value() && currentTileset_) {
+    currentTileset_->moveEntry(interaction.reorderMove->sourceIndex,
+                               interaction.reorderMove->targetIndex);
+    ++tilesetRevision_;
+    model_.markDirty();
+    if (onTilesetModified_) {
+      onTilesetModified_(*currentTileset_);
+    }
+  }
+
+  if (interaction.doubleClickedEntry && interaction.doubleClickedEntry->brush) {
+    jumpToEntry(*interaction.doubleClickedEntry);
+    return;
+  }
+
+  if (!interaction.clickedEntry || !interaction.clickedEntry->brush) {
+    return;
+  }
+
+  const int flatIndex = interaction.clickedFlatIndex;
+  if (interaction.ctrlHeld) {
+    if (interaction.clickedWasSelected) {
+      selectedIndices_.erase(flatIndex);
+    } else {
+      selectedIndices_.insert(flatIndex);
+    }
+  } else if (interaction.shiftHeld && lastClickedIndex_ >= 0) {
+    const int lo = std::min(lastClickedIndex_, flatIndex);
+    const int hi = std::max(lastClickedIndex_, flatIndex);
+    for (int k = lo; k <= hi; ++k) {
+      selectedIndices_.insert(k);
+    }
+  } else {
+    selectedIndices_.clear();
+    selectedIndices_.insert(flatIndex);
+    activateBrush(interaction.clickedEntry->brush);
+  }
+  lastClickedIndex_ = flatIndex;
+}
+
+void TilesetGridWidget::renderBrushGrid() {
+  const bool globalSearch = isGlobalFilterActive();
+  if (!globalSearch && !currentTileset_) {
+    cellRenderer_.resetHoverAndTooltip();
+    ImGui::TextDisabled(ICON_FA_TRIANGLE_EXCLAMATION " Tileset not found");
+    return;
+  }
+
+  syncActiveBrushSelection();
+
+  if (model_.sync(buildModelInputs())) {
+    cellRenderer_.onListRebuilt();
+  }
+  resolvePendingSelection();
+
+  const Services::AppSettings &settings = effectiveSettings();
+  const TilesetGridRenderContext renderCtx{
+      .model = &model_,
+      .currentTileset = currentTileset_,
+      .brushRegistry = brushRegistry_,
+      .clientData = clientData_,
+      .technicalItems = technicalItems_,
+      .spriteManager = spriteManager_,
+      .brushController = brushController_,
+      .settings = &settings,
+      .selectedBrush = selectedBrush_,
+      .selectedIndices = &selectedIndices_,
+      .allowDragDrop = !readOnly_ && model_.canDragReorder(),
+  };
+  const TilesetGridInteraction interaction = cellRenderer_.render(renderCtx);
+  applyInteraction(interaction);
 }
 
 void TilesetGridWidget::render() {
@@ -345,16 +383,15 @@ void TilesetGridWidget::renderControlsOnly(bool /*vertical*/) {
 PaletteToolbarResult TilesetGridWidget::renderControlsWithOptions(
     const PaletteToolbarOptions &options, const char *idScope) {
   Services::AppSettings &settings = effectiveSettings();
-  const PaletteToolbarResult res =
-      toolbar_.render(settings, filterBuffer_, sizeof(filterBuffer_), idScope,
-                      options);
+  const PaletteToolbarResult res = toolbar_.render(
+      settings, filterBuffer_.data(), filterBuffer_.size(), idScope, options);
 
   if (res.filterChanged || res.filterCleared) {
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
     model_.markDirty();
   }
   if (res.settingsChanged) {
-    tooltipCard_.reset();
+    cellRenderer_.resetTooltip();
     model_.markDirty();
     if (onSettingsChanged_) {
       onSettingsChanged_();
@@ -371,8 +408,7 @@ PaletteToolbarResult TilesetGridWidget::renderControlsWithOptions(
 
 void TilesetGridWidget::renderGridOnly() {
   if (tilesetName_.empty() && !isGlobalFilterActive()) {
-    tooltipCard_.reset();
-    lastHoveredBrush_ = nullptr;
+    cellRenderer_.resetHoverAndTooltip();
     ImGui::TextDisabled(ICON_FA_BOX_OPEN " No tileset selected");
     return;
   }

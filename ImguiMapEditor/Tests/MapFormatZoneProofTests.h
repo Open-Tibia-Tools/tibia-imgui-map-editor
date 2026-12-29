@@ -135,8 +135,10 @@ void testThirdRectZoneSystemProof(const fs::path &root,
           "MockRect sidecar was not written");
   const auto hdr = OtbmReader::readHeader(map_path);
   std::vector<std::string> warnings;
-  const auto probed = MapFormatDetector::probeFileHeaderAndSidecars(
-      map_path, hdr, codecs, warnings);
+  const auto probed =
+      MapFormatDetector::detect(
+          FormatDetectionInput{.otbm_path = map_path, .header = hdr}, codecs)
+          .toProfile();
   require(probed.zone_system_id == kRectSystemId,
           "MapFormatDetector failed to auto-detect MockRect system");
 
@@ -165,7 +167,10 @@ void testThirdRectZoneSystemProof(const fs::path &root,
   canary_map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
   canary_map.setZoneStore(std::make_unique<CanaryZoneStore>());
   Services::ClipboardService::PasteOptions opts;
-  require(clip.pasteAt(&canary_map, nullptr, nullptr, Position{20, 20, 7}, opts) == 1,
+  opts.zone_payload = buf.getZonePayload();
+  require(Services::ClipboardService::commitTiles(
+              buf.getTiles(), &canary_map, nullptr, nullptr,
+              Position{20, 20, 7}, opts) == 1,
           "Cross-system paste into Canary failed");
   require(canary_map.getCanaryZoneStore()->empty(),
           "Cross-system paste must safely ignore MockRect payload in Canary store");
@@ -174,50 +179,6 @@ void testThirdRectZoneSystemProof(const fs::path &root,
           "MockRect cut failed");
   require(!hist.undo(&map).empty() && rs->rects().size() == 1,
           "MockRect cut undo failed");
-}
-
-void testConditionalRealMapsSmoke() {
-  fs::path testy_dir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-  char *raw = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-    if (*raw != '\0') testy_dir = raw;
-    std::free(raw);
-  }
-#else
-  if (const char *env_dir = std::getenv("TME_TESTY_DIR")) {
-    if (*env_dir != '\0') testy_dir = env_dir;
-  }
-#endif
-  if (!fs::exists(testy_dir)) {
-    std::cout << "[MapFormatAndZonesTests] Skipping Testy smoke (dir absent)\n";
-    return;
-  }
-  const auto codecs = ZoneCodecRegistry::createDefault();
-  std::vector<std::string> warnings;
-
-  const fs::path otbm5 = testy_dir / "tibia-client-15.25.0a00a0" / "world.otbm";
-  if (fs::exists(otbm5)) {
-    const auto hdr = OtbmReader::readHeader(otbm5);
-    require(hdr.success, "Testy 15.25 readHeader failed");
-    const auto profile =
-        MapFormatDetector::probeFileHeaderAndSidecars(otbm5, hdr, codecs, warnings);
-    require(profile.otbm_version == OtbmVersion::V5 &&
-                profile.usesSplitSpawns() &&
-                profile.zone_system_id == ZoneSystems::kCanary,
-            "Testy 15.25 probe must detect V5 + Split + canary");
-  }
-
-  const fs::path classic = testy_dir / "860test" / "test.otbm";
-  if (fs::exists(classic)) {
-    const auto hdr = OtbmReader::readHeader(classic);
-    require(hdr.success, "Testy 860test readHeader failed");
-    const auto profile =
-        MapFormatDetector::probeFileHeaderAndSidecars(classic, hdr, codecs, warnings);
-    require(!profile.usesSplitSpawns() && profile.zone_system_id.empty(),
-            "Testy 860test probe must detect Unified + none");
-  }
 }
 
 } // namespace

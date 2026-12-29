@@ -162,7 +162,7 @@ inline void testStackableToFluidSubtypeResetAndZeroIdSafety() {
       RuleGroup{.sources = {200}, .targets = {{101, 100}}},
       RuleGroup{.sources = {202}, .remove = true},
   };
-  const auto preview_zero = ReplacePlanService::buildPreviewSnapshot({
+  const auto preview_zero = planner.buildPreviewSnapshotWithPool({
       .map = &map,
       .item_store = &store,
       .seed = 77ULL,
@@ -246,8 +246,7 @@ inline void testStackableToFluidSubtypeResetAndZeroIdSafety() {
           res_fail.removed_count == 0u && res_fail.affected_tiles == 0u &&
           !fail_chunk->isDirty() &&
           fail_chunk->getContentVersion() == fail_chunk_ver &&
-          !clean_history.canUndo() &&
-          clean_history.entryCount() == 0u && map.getRevision() == rev_before &&
+          !clean_history.canUndo() && map.getRevision() == rev_before &&
           t_fail->getItem(0)->getContainerItems().size() == 1u,
       "Failed zero-ID container child remove must not dirty tile or push phantom undo");
 

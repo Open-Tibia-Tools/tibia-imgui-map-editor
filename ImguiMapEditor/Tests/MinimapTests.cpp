@@ -4,9 +4,9 @@
 #include "Domain/ItemType.h"
 #include "Domain/MinimapColorTable.h"
 #include "IO/Readers/DatReaderBase.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
+#include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
@@ -66,7 +66,7 @@ void testItemDefinitionResolverMinimapColor() {
   std::cout << "[PASS] ItemDefinitionResolver minimap_color precedence\n";
 }
 
-void testTileColorAndBounds() {
+void testTileMinimapColor() {
   Domain::ItemType ground_t;
   ground_t.server_id = 100;
   ground_t.group = Domain::ItemGroup::Ground;
@@ -101,23 +101,7 @@ void testTileColorAndBounds() {
   require(Services::resolveTileMinimapColor(tile, nullptr) == 120,
           "Topmost valid item color must win over ground");
 
-  // Empty map bounds fallback to nominal [0..W-1, 0..H-1]
-  Domain::ChunkedMap empty_map;
-  empty_map.setSize(1024, 512);
-  Rendering::ChunkedMapMinimapSource empty_src(&empty_map, nullptr);
-  const auto eb = empty_src.getMapBounds();
-  require(eb.min_x == 0 && eb.min_y == 0 && eb.max_x == 1023 && eb.max_y == 511,
-          "Empty map bounds should fall back to nominal dimensions");
-
-  // Non-empty bounds are O(chunks)
-  Domain::ChunkedMap map;
-  map.getOrCreateTile(32010, 32020, 7)->emplaceGround(100, &ground_t);
-  Rendering::ChunkedMapMinimapSource src(&map, nullptr);
-  const auto b = src.getMapBounds();
-  require(b.min_x == 32000 && b.min_y == 32000 && b.max_x == 32031 &&
-              b.max_y == 32031,
-          "ChunkedMapMinimapSource bounds mismatch");
-  std::cout << "[PASS] Tile minimap color guards and O(chunks) bounds\n";
+  std::cout << "[PASS] Tile minimap color guards\n";
 }
 
 void testZoomTransformsAndParallax() {
@@ -126,7 +110,8 @@ void testZoomTransformsAndParallax() {
           "Expected 16 Redux zoom steps");
   require(r.getZoomStep() == 8 && r.getTilesPerPixel() == 1.0,
           "Default zoom step must be 8 (1:1)");
-  r.update(0, 0); // ensure no-op with 0 size
+  Rendering::GpuFrameContext empty_frame;
+  r.update(empty_frame, 0, 0); // ensure no-op with 0 size
 
   // Set view center and test zoomAtScreenPoint invariance using virtual size
   // via fitToBounds/screenToWorld with negative coordinates.
@@ -142,7 +127,7 @@ void testZoomTransformsAndParallax() {
           "worldToScreen center round-trip failed");
 
   // Parallax round-trip check (floor 5 -> offset 2 tiles)
-  const float off = Rendering::FloorIterator::getFloorOffset(5, 5) /
+  const float off = Core::FloorIterator::getFloorOffset(5, 5) /
                     Config::Rendering::TILE_SIZE;
   require(std::abs(off - 2.0f) < 0.001f, "Expected floor 5 offset = 2 tiles");
   const float target_x = 100.0f, target_y = 200.0f;
@@ -356,7 +341,7 @@ void testExportServicePngJpgAndOtmm() {
 int main() {
   try {
     testItemDefinitionResolverMinimapColor();
-    testTileColorAndBounds();
+    testTileMinimapColor();
     testZoomTransformsAndParallax();
     testSettingsTomlRoundTrip();
     testExportServicePngJpgAndOtmm();

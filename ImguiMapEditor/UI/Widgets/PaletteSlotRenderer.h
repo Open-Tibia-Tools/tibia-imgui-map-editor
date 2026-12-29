@@ -76,8 +76,6 @@ struct PaletteListRowRenderSpec {
 // Exact 8-category dog-ear corner badge colors (Dark and Light variants).
 [[nodiscard]] ImU32 getDogEarColor(PaletteDogEarCategory category,
                                    bool isLightTheme) noexcept;
-[[nodiscard]] ImVec4 getDogEarColorVec4(PaletteDogEarCategory category,
-                                        bool isLightTheme) noexcept;
 
 // Grid cell & list row sizing metrics.
 [[nodiscard]] float paletteGridLabelHeight();

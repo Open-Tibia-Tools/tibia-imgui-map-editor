@@ -24,6 +24,7 @@
 #include "Services/Replace/RuleModel.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -52,6 +53,18 @@ inline BrushT &addBrush(Brushes::BrushRegistry &reg, Args &&...args) {
   BrushT &ref = *ptr;
   reg.addBrush(std::move(ptr));
   return ref;
+}
+
+inline Services::Replace::RuleModel
+makeUnmatchedModel(std::initializer_list<uint16_t> source_ids) {
+  Services::Replace::RuleModel model;
+  std::vector<Domain::Replace::RuleGroup> rules;
+  rules.reserve(source_ids.size());
+  for (const uint16_t id : source_ids) {
+    rules.push_back(Domain::Replace::RuleGroup{.sources = {id}});
+  }
+  model.setRules(std::move(rules));
+  return model;
 }
 
 } // namespace Detail
@@ -101,24 +114,30 @@ inline void testArchwayTwoPillarOrdinalMatching() {
 
   const BrushAutoMatchContext ctx{.item_store = nullptr, .brush_registry = &reg};
 
-  const auto h0 = BrushAutoMatcher::matchItemToBrush(1110, dst_two, ctx);
-  const auto h1 = BrushAutoMatcher::matchItemToBrush(1111, dst_two, ctx);
-  const auto v0 = BrushAutoMatcher::matchItemToBrush(1120, dst_two, ctx);
-  const auto v1 = BrushAutoMatcher::matchItemToBrush(1121, dst_two, ctx);
-  Detail::requireCheck(h0.size() == 1u && h0[0].id == 2110u,
-                       "Horizontal Archway pillar 0 must map to target pillar 0");
-  Detail::requireCheck(h1.size() == 1u && h1[0].id == 2111u,
-                       "Horizontal Archway pillar 1 must map to target pillar 1");
-  Detail::requireCheck(v0.size() == 1u && v0[0].id == 2120u,
-                       "Vertical Archway pillar 0 must map to target pillar 0");
-  Detail::requireCheck(v1.size() == 1u && v1[0].id == 2121u,
-                       "Vertical Archway pillar 1 must map to target pillar 1");
+  RuleModel two_model = Detail::makeUnmatchedModel({1110, 1111, 1120, 1121});
+  const AutoMatchReport two_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(two_model, dst_two, ctx);
+  Detail::requireCheck(two_rep.matched_rules == 4u && two_rep.diagnostics.empty() &&
+                           two_model.getRule(0)->targets.size() == 1u &&
+                           two_model.getRule(0)->targets[0].id == 2110u &&
+                           two_model.getRule(1)->targets.size() == 1u &&
+                           two_model.getRule(1)->targets[0].id == 2111u &&
+                           two_model.getRule(2)->targets.size() == 1u &&
+                           two_model.getRule(2)->targets[0].id == 2120u &&
+                           two_model.getRule(3)->targets.size() == 1u &&
+                           two_model.getRule(3)->targets[0].id == 2121u &&
+                           two_model.undo() && !two_model.canUndo(),
+                       "2-pillar Archway batch must map H/V pillars 1:1 and undo atomically");
 
   // Fallback to ordinal 0 when target wall only has 1 archway node.
-  const auto fb0 = BrushAutoMatcher::matchItemToBrush(1110, dst_one, ctx);
-  const auto fb1 = BrushAutoMatcher::matchItemToBrush(1111, dst_one, ctx);
-  Detail::requireCheck(fb0.size() == 1u && fb0[0].id == 3110u &&
-                           fb1.size() == 1u && fb1[0].id == 3110u,
+  RuleModel one_model = Detail::makeUnmatchedModel({1110, 1111});
+  const AutoMatchReport one_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(one_model, dst_one, ctx);
+  Detail::requireCheck(one_rep.matched_rules == 2u &&
+                           one_model.getRule(0)->targets.size() == 1u &&
+                           one_model.getRule(0)->targets[0].id == 3110u &&
+                           one_model.getRule(1)->targets.size() == 1u &&
+                           one_model.getRule(1)->targets[0].id == 3110u,
                        "Pillar 1 must fall back to ordinal 0 when target has only 1 archway");
 
   // Mixing pillar 0 and pillar 1 in one N:1 rule must flag MixedSourceRoles.
@@ -188,22 +207,30 @@ inline void testGroundPrimaryDefaultBorderPreference() {
 
   const BrushAutoMatchContext ctx{.item_store = nullptr, .brush_registry = &reg};
 
-  const auto snow_outer = BrushAutoMatcher::matchItemToBrush(7010, dst_snow, ctx);
-  Detail::requireCheck(snow_outer.size() == 1u && snow_outer[0].id == 7160u,
-                       "GroundBrush must prefer empty-target default border (7160) over specialized to='lava' (7150)");
+  RuleModel snow_model = Detail::makeUnmatchedModel({7010, 7011});
+  const AutoMatchReport snow_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(snow_model, dst_snow, ctx);
+  Detail::requireCheck(snow_rep.matched_rules == 2u &&
+                           snow_model.getRule(0)->targets.size() == 1u &&
+                           snow_model.getRule(0)->targets[0].id == 7160u &&
+                           snow_model.getRule(1)->targets.size() == 1u &&
+                           snow_model.getRule(1)->targets[0].id == 7160u,
+                       "GroundBrush must prefer empty-target default border (7160) over specialized rules");
 
-  // Inner source vs snow (which only has outer default 7160 and inner specialized to="ice" 7170):
-  // default primary rule (7160) must win over specialized transition rule (7170).
-  const auto snow_inner = BrushAutoMatcher::matchItemToBrush(7011, dst_snow, ctx);
-  Detail::requireCheck(snow_inner.size() == 1u && snow_inner[0].id == 7160u,
-                       "GroundBrush must prefer default primary border (7160) over specialized inner to='ice' (7170)");
-
-  const auto mud_outer = BrushAutoMatcher::matchItemToBrush(7010, dst_mud, ctx);
-  Detail::requireCheck(mud_outer.size() == 1u && mud_outer[0].id == 7260u,
+  RuleModel mud_model = Detail::makeUnmatchedModel({7010});
+  const AutoMatchReport mud_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(mud_model, dst_mud, ctx);
+  Detail::requireCheck(mud_rep.matched_rules == 1u &&
+                           mud_model.getRule(0)->targets.size() == 1u &&
+                           mud_model.getRule(0)->targets[0].id == 7260u,
                        "GroundBrush must prefer to='none' default border (7260) over specialized to='water' (7250)");
 
-  const auto spec_fb = BrushAutoMatcher::matchItemToBrush(7010, dst_spec_only, ctx);
-  Detail::requireCheck(spec_fb.size() == 1u && spec_fb[0].id == 7350u,
+  RuleModel spec_model = Detail::makeUnmatchedModel({7010});
+  const AutoMatchReport spec_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(spec_model, dst_spec_only, ctx);
+  Detail::requireCheck(spec_rep.matched_rules == 1u &&
+                           spec_model.getRule(0)->targets.size() == 1u &&
+                           spec_model.getRule(0)->targets[0].id == 7350u,
                        "GroundBrush must still fall back to specialized border when no default border exists");
 }
 
@@ -237,22 +264,38 @@ inline void testDoorBrushOnWallDecoration() {
 
   const BrushAutoMatchContext ctx{.item_store = nullptr, .brush_registry = &reg};
 
-  const auto res = BrushAutoMatcher::matchItemToBrush(8810, quest_door, ctx);
-  Detail::requireCheck(res.size() == 1u && res[0].id == 8811u,
+  RuleModel q_model = Detail::makeUnmatchedModel({8810});
+  const AutoMatchReport q_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(q_model, quest_door, ctx);
+  Detail::requireCheck(q_rep.matched_rules == 1u &&
+                           q_model.getRule(0)->targets.size() == 1u &&
+                           q_model.getRule(0)->targets[0].id == 8811u,
                        "DoorBrush must convert doors in-place on WallDecorationBrush");
 
-  const auto arch_res = BrushAutoMatcher::matchItemToBrush(8821, arch_door, ctx);
-  Detail::requireCheck(arch_res.size() == 1u && arch_res[0].id == 8821u,
+  RuleModel a_model = Detail::makeUnmatchedModel({8821});
+  const AutoMatchReport a_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(a_model, arch_door, ctx);
+  Detail::requireCheck(a_rep.matched_rules == 1u &&
+                           a_model.getRule(0)->targets.size() == 1u &&
+                           a_model.getRule(0)->targets[0].id == 8821u,
                        "DoorBrush(Archway) must preserve archway ordinal on WallDecorationBrush");
 
-  std::vector<AutoMatchDiagnostic> diags;
-  const auto missing =
-      BrushAutoMatcher::matchItemToBrush(8810, magic_door, ctx, {}, &diags, 2);
+  RuleModel m_model;
+  m_model.setRules({
+      RuleGroup{.sources = {8801}, .targets = {{8801, 100}}},
+      RuleGroup{.sources = {8820}, .targets = {{8820, 100}}},
+      RuleGroup{.sources = {8810}},
+  });
+  const AutoMatchReport m_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(m_model, magic_door, ctx);
   Detail::requireCheck(
-      missing.empty() &&
-          Detail::hasDiagKind(diags, AutoMatchDiagnosticKind::MissingDoorType) &&
-          diags.front().row_index == 2u && diags.front().source_id == 8810u,
-      "Missing door on WallDecorationBrush must emit MissingDoorType");
+      m_rep.matched_rules == 0u && m_rep.skipped_incompatible == 1u &&
+          !m_model.canUndo() &&
+          Detail::hasDiagKind(m_rep.diagnostics,
+                              AutoMatchDiagnosticKind::MissingDoorType) &&
+          m_rep.diagnostics.front().row_index == 2u &&
+          m_rep.diagnostics.front().source_id == 8810u,
+      "Missing door on WallDecorationBrush must emit MissingDoorType at row 2");
 }
 
 inline void testCarpetAndTableMissingSlotDiagnostics() {
@@ -279,39 +322,39 @@ inline void testCarpetAndTableMissingSlotDiagnostics() {
 
   const BrushAutoMatchContext ctx{.item_store = nullptr, .brush_registry = &reg};
 
-  std::vector<AutoMatchDiagnostic> carpet_diags;
-  const auto missing_carpet = BrushAutoMatcher::matchItemToBrush(
-      5302, dst_carpet, ctx, {}, &carpet_diags, 4);
+  RuleModel carpet_model = Detail::makeUnmatchedModel({5301, 5302, 6302});
+  const AutoMatchReport carpet_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(carpet_model, dst_carpet, ctx);
   Detail::requireCheck(
-      missing_carpet.empty() &&
-          Detail::hasDiagKind(carpet_diags, AutoMatchDiagnosticKind::MissingBorderEdge) &&
-          carpet_diags.front().row_index == 4u &&
-          carpet_diags.front().source_id == 5302u,
-      "CarpetBrush missing target edge must emit MissingBorderEdge");
+      carpet_rep.matched_rules == 1u && carpet_rep.skipped_incompatible == 2u &&
+          carpet_model.getRule(0)->targets.size() == 1u &&
+          carpet_model.getRule(0)->targets[0].id == 5401u &&
+          carpet_model.getRule(1)->targets.empty() &&
+          carpet_model.getRule(2)->targets.empty() &&
+          carpet_rep.diagnostics.size() == 1u &&
+          Detail::hasDiagKind(carpet_rep.diagnostics,
+                              AutoMatchDiagnosticKind::MissingBorderEdge) &&
+          carpet_rep.diagnostics.front().row_index == 1u &&
+          carpet_rep.diagnostics.front().source_id == 5302u &&
+          carpet_model.undo() && !carpet_model.canUndo(),
+      "CarpetBrush batch must emit MissingBorderEdge only for missing carpet edge (not incompatible table)");
 
-  // Non-carpet item must NOT emit MissingBorderEdge when matched against CarpetBrush.
-  std::vector<AutoMatchDiagnostic> cross_diags;
+  RuleModel table_model = Detail::makeUnmatchedModel({6301, 6302, 5302});
+  const AutoMatchReport table_rep =
+      BrushAutoMatcher::autoMatchUnmatchedRules(table_model, dst_table, ctx);
   Detail::requireCheck(
-      BrushAutoMatcher::matchItemToBrush(6302, dst_carpet, ctx, {}, &cross_diags, 0)
-              .empty() &&
-          cross_diags.empty(),
-      "Incompatible table item must return empty without missing-slot diagnostic on CarpetBrush");
-
-  std::vector<AutoMatchDiagnostic> table_diags;
-  const auto missing_table = BrushAutoMatcher::matchItemToBrush(
-      6302, dst_table, ctx, {}, &table_diags, 5);
-  Detail::requireCheck(
-      missing_table.empty() &&
-          Detail::hasDiagKind(table_diags, AutoMatchDiagnosticKind::NoCompatibleMatch) &&
-          table_diags.front().row_index == 5u &&
-          table_diags.front().source_id == 6302u,
-      "TableBrush missing target alignment must emit NoCompatibleMatch");
-
-  Detail::requireCheck(
-      BrushAutoMatcher::matchItemToBrush(5302, dst_table, ctx, {}, &cross_diags, 0)
-              .empty() &&
-          cross_diags.empty(),
-      "Incompatible carpet item must return empty without missing-slot diagnostic on TableBrush");
+      table_rep.matched_rules == 1u && table_rep.skipped_incompatible == 2u &&
+          table_model.getRule(0)->targets.size() == 1u &&
+          table_model.getRule(0)->targets[0].id == 6401u &&
+          table_model.getRule(1)->targets.empty() &&
+          table_model.getRule(2)->targets.empty() &&
+          table_rep.diagnostics.size() == 1u &&
+          Detail::hasDiagKind(table_rep.diagnostics,
+                              AutoMatchDiagnosticKind::NoCompatibleMatch) &&
+          table_rep.diagnostics.front().row_index == 1u &&
+          table_rep.diagnostics.front().source_id == 6302u &&
+          table_model.undo() && !table_model.canUndo(),
+      "TableBrush batch must emit NoCompatibleMatch only for missing table alignment (not incompatible carpet)");
 }
 
 inline void runAll() {

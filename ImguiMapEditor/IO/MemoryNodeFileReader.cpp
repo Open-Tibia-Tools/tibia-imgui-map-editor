@@ -1,6 +1,6 @@
 #include "NodeFileReader.h"
 #include <cassert>
-#include <cstring>
+#include <span>
 
 namespace MapEditor::IO {
 
@@ -18,8 +18,7 @@ MemoryNodeFileReadHandle::MemoryNodeFileReadHandle(
 }
 
 MemoryNodeFileReadHandle::~MemoryNodeFileReadHandle() {
-    freeNode(root_node_);
-    root_node_ = nullptr;
+    recycleNode(std::move(root_node_));
     cache_ = nullptr;
 }
 
@@ -33,8 +32,7 @@ void MemoryNodeFileReadHandle::assign(
     const uint8_t* data,
     size_t size,
     const std::vector<std::string>& acceptable_identifiers) {
-    freeNode(root_node_);
-    root_node_ = nullptr;
+    recycleNode(std::move(root_node_));
     last_was_start_ = false;
     error_code_ = NodeFileError::None;
     cache_ = nullptr;
@@ -52,7 +50,7 @@ void MemoryNodeFileReadHandle::assign(
             error_code_ = NodeFileError::SyntaxError;
             return;
         }
-        if (!isAcceptableIdentifier(data, acceptable_identifiers)) {
+        if (!isAcceptableIdentifier(std::span<const uint8_t, 4>(data, 4), acceptable_identifiers)) {
             error_code_ = NodeFileError::InvalidIdentifier;
             return;
         }
@@ -66,8 +64,7 @@ void MemoryNodeFileReadHandle::assign(
 }
 
 void MemoryNodeFileReadHandle::close() {
-    freeNode(root_node_);
-    root_node_ = nullptr;
+    recycleNode(std::move(root_node_));
     last_was_start_ = false;
     error_code_ = NodeFileError::None;
     cache_ = nullptr;
@@ -96,13 +93,12 @@ BinaryNode* MemoryNodeFileReadHandle::getRootNode() {
 
     ++local_read_index_;
     last_was_start_ = true;
-    root_node_ = getAndLoadNode(nullptr);
+    root_node_ = acquireAndLoadNode(nullptr);
     if (error_code_ != NodeFileError::None) {
-        freeNode(root_node_);
-        root_node_ = nullptr;
+        recycleNode(std::move(root_node_));
         return nullptr;
     }
-    return root_node_;
+    return root_node_.get();
 }
 
 } // namespace MapEditor::IO

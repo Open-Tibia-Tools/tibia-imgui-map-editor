@@ -3,7 +3,6 @@
 #include "Domain/HotkeyActionIds.h"
 #include "IO/HotkeyTomlReader.h"
 #include "Services/StoragePaths.h"
-#include "Utils/PathUtf8.h"
 #include <filesystem>
 #include <spdlog/spdlog.h>
 #include <system_error>
@@ -66,36 +65,6 @@ const Domain::HotkeyBinding* HotkeyRegistry::findByKey(Core::KeyCode key,
     }
 
     return nullptr;
-}
-
-bool HotkeyRegistry::hasConflict(Core::KeyCode key,
-                                 Core::KeyMod mods,
-                                 const std::string& exclude_action) const {
-    if (key == Core::KeyCode::None) {
-        return false;
-    }
-    const Core::KeyMod maskedMods = mods & Core::kPrimaryMods;
-    for (const auto& [id, binding] : bindings_) {
-        if (id != exclude_action && !binding.is_mouse && binding.key == key &&
-            (binding.mods & Core::kPrimaryMods) == maskedMods) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool HotkeyRegistry::hasMouseConflict(Core::MouseButton button,
-                                      Core::KeyMod mods,
-                                      const std::string& exclude_action) const {
-    const Core::KeyMod maskedMods = mods & Core::kPrimaryMods;
-    for (const auto& [id, binding] : bindings_) {
-        if (id != exclude_action && binding.is_mouse &&
-            binding.mouse_button == button &&
-            (binding.mods & Core::kPrimaryMods) == maskedMods) {
-            return true;
-        }
-    }
-    return false;
 }
 
 std::string HotkeyRegistry::findConflictAction(const Domain::HotkeyBinding& candidate,
@@ -217,13 +186,24 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     return registry;
 }
 
-HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
+void HotkeyRegistry::resetToDefaults() {
+    bindings_ = createDefaults().bindings_;
+}
+
+HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const StoragePaths& storage_paths) {
+    return loadOrCreateDefaults(storage_paths.getHotkeysTomlPath(),
+                                storage_paths.findBundledHotkeysToml());
+}
+
+HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(
+    const std::filesystem::path& user_path,
+    const std::filesystem::path& bundled_path) {
     std::error_code ec;
 
     // 1. User-writable hotkeys.toml takes precedence
-    const auto user_path = StoragePaths::getHotkeysTomlPath();
     if (!user_path.empty() && std::filesystem::exists(user_path, ec) && !ec) {
         HotkeyRegistry registry;
+        registry.user_config_path_ = user_path;
         if (IO::HotkeyTomlReader::load(user_path, registry.bindings_)) {
             mergeMissingBindings(registry, createDefaults());
             return registry;
@@ -232,9 +212,9 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
 
     // 2. Fall back to bundled read-only data/hotkeys.toml
     ec.clear();
-    const auto bundled_path = StoragePaths::findBundledHotkeysToml();
     if (!bundled_path.empty() && std::filesystem::exists(bundled_path, ec) && !ec) {
         HotkeyRegistry registry;
+        registry.user_config_path_ = user_path;
         if (IO::HotkeyTomlReader::load(bundled_path, registry.bindings_)) {
             mergeMissingBindings(registry, createDefaults());
             return registry;
@@ -244,44 +224,24 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     // 3. Fallback to built-in defaults and persist to user config
     spdlog::info("[HotkeyRegistry] No valid hotkeys.toml found, generating defaults");
     HotkeyRegistry defaults = createDefaults();
+    defaults.user_config_path_ = user_path;
     if (!user_path.empty()) {
         IO::HotkeyTomlReader::save(user_path, defaults.bindings_);
     }
     return defaults;
 }
 
-HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const std::vector<std::string>& data_paths) {
-    std::error_code ec;
-    for (const auto& path : data_paths) {
-        const auto fs_path = Utils::toUtf8Path(path);
-        if (std::filesystem::exists(fs_path, ec) && !ec) {
-            HotkeyRegistry registry;
-            if (IO::HotkeyTomlReader::load(fs_path, registry.bindings_)) {
-                mergeMissingBindings(registry, createDefaults());
-                return registry;
-            }
-        }
-        ec.clear();
+bool HotkeyRegistry::saveToUserConfig() const {
+    if (user_config_path_.empty()) {
+        spdlog::error("[HotkeyRegistry] User hotkeys path is empty");
+        return false;
     }
-
-    spdlog::info("[HotkeyRegistry] No valid hotkeys.toml found, generating defaults");
-    HotkeyRegistry defaults = createDefaults();
-
-    for (const auto& path : data_paths) {
-        const auto fs_path = Utils::toUtf8Path(path);
-        const auto parent = fs_path.parent_path();
-        if (parent.empty() || (std::filesystem::exists(parent, ec) && !ec)) {
-            IO::HotkeyTomlReader::save(fs_path, defaults.bindings_);
-            break;
-        }
-        ec.clear();
-    }
-
-    return defaults;
+    return IO::HotkeyTomlReader::save(user_config_path_, bindings_);
 }
 
-bool HotkeyRegistry::saveToUserConfig(const Domain::HotkeyBindingMap& bindings) {
-    const auto user_path = StoragePaths::getHotkeysTomlPath();
+bool HotkeyRegistry::saveToUserConfig(const Domain::HotkeyBindingMap& bindings,
+                                      const StoragePaths& storage_paths) {
+    const auto user_path = storage_paths.getHotkeysTomlPath();
     if (user_path.empty()) {
         spdlog::error("[HotkeyRegistry] User hotkeys path is empty");
         return false;

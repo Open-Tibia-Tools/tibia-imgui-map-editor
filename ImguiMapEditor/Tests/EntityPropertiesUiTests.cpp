@@ -40,6 +40,7 @@ using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
 using namespace MapEditor::UI::Properties;
+using PropertiesUiTestSupport::activePopupTitle;
 using PropertiesUiTestSupport::clickPopupAtY;
 using PropertiesUiTestSupport::clickScreenPos;
 using PropertiesUiTestSupport::findWindowByLeaf;
@@ -342,8 +343,8 @@ void testTeleportEyedropperAndUidDoorConflicts() {
 
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen() && confirm.getConfirmLabel() == "Save Anyway" &&
-              confirm.getCancelLabel() == "Change Destination",
+  require(confirm.isOpen() &&
+              activePopupTitle() == "Invalid Teleport Destination",
           "void teleport triggers InvalidTeleportDest warning");
   pressKey(step, ImGuiKey_Escape);
   require(!confirm.isOpen() && ctrl.isOpen() &&
@@ -365,10 +366,8 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   ctrl.getItemEditMutable().unique_id = 5555;
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen() && confirm.getConfirmLabel() == "Save Anyway" &&
-              confirm.getExtraActionLabel() == "Go To Conflict" &&
-              confirm.getCancelLabel() == "Cancel",
-          "BE-1 UID conflict must offer [Save Anyway] [Go To Conflict] [Cancel]");
+  require(confirm.isOpen() && activePopupTitle() == "Duplicate Unique ID",
+          "BE-1 UID conflict must open Duplicate Unique ID confirmation");
 
   jumped_to.reset();
   tapPopupButton(step, 1); // Go To Conflict
@@ -382,7 +381,12 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   tapPopupButton(step, 0); // Save Anyway
   require(!confirm.isOpen() && !ctrl.isOpen() &&
               tile_b->getItem(0)->getUniqueId() == 5555 &&
-              uid_index.countOccurrences(5555) == 2u,
+              uid_index.findConflict(5555, pos_b,
+                                     tile_b->getItem(0)->getInstanceId()) ==
+                  pos_a &&
+              uid_index.findConflict(5555, pos_a,
+                                     tile_a->getItem(0)->getInstanceId()) ==
+                  pos_b,
           "Save Anyway commits duplicate UID and updates index");
 
   // DuplicateDoorId warning offers Go To Conflict
@@ -392,8 +396,13 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   ctrl.getItemEditMutable().door_id = 7;
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen() && confirm.getExtraActionLabel() == "Go To Conflict",
-          "DuplicateDoorId warning must offer Go To Conflict");
+  require(confirm.isOpen() && activePopupTitle() == "Duplicate Door ID",
+          "DuplicateDoorId warning must open Duplicate Door ID confirmation");
+  jumped_to.reset();
+  tapPopupButton(step, 1); // Go To Conflict
+  require(!confirm.isOpen() && jumped_to == pos_a && ctrl.isOpen() &&
+              win.isOpen() && tile_b->getItem(1)->getDoorId() == 0,
+          "DuplicateDoorId Go To Conflict jumps to pos_a keeping window open");
   ctrl.cancel(&win, &confirm);
   step();
 }
@@ -579,10 +588,8 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
            PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
       procCtx());
   step();
-  require(confirm.isOpen() && confirm.getConfirmLabel() == "Save & Open" &&
-              confirm.getExtraActionLabel() == "Discard & Open" &&
-              confirm.getCancelLabel() == "Cancel",
-          "unsaved Spawn edits open [Save & Open] [Discard & Open] [Cancel]");
+  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
+          "unsaved Spawn edits open Unsaved Changes confirmation");
 
   pressKey(step, ImGuiKey_Escape);
   require(!confirm.isOpen() && ctrl.isOpen() &&
@@ -631,11 +638,11 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
            PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
       procCtx());
   step();
-  require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
           "switching from dirty Item shows Unsaved Changes");
   tapPopupButton(step, 0); // Save & Open -> triggers DuplicateUniqueId warning
   step();
-  require(confirm.isOpen() && confirm.getTitle() == "Duplicate Unique ID" &&
+  require(confirm.isOpen() && activePopupTitle() == "Duplicate Unique ID" &&
               ctrl.getTarget().instance_id == sword_id,
           "Save & Open must run full validation warning pipeline before switching");
   tapPopupButton(step, 0); // Save Anyway -> commits & opens Creature
@@ -652,7 +659,7 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
            PropertyTarget{PropertyTargetKind::Item, sp_pos, sword_id}},
       procCtx());
   step();
-  require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
           "switching from dirty Creature shows Unsaved Changes");
   tapPopupButton(step, 1); // Discard & Open
   require(ctrl.isOpen() && ctrl.getTarget().kind == PropertyTargetKind::Item &&
@@ -667,7 +674,7 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
            PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
       procCtx());
   step();
-  require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
           "switching from dirty Container shows Unsaved Changes");
   ctrl.cancel(&win, &confirm, &find_dlg);
   step();
@@ -707,7 +714,7 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
            PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
       procCtx());
   step();
-  require(confirm.isOpen() && confirm.getTitle() == "Unsaved Changes",
+  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
           "user-entered invalid Spawn edit must trigger Unsaved Changes prompt");
   ctrl.cancel(&win, &confirm, &find_dlg);
   step();

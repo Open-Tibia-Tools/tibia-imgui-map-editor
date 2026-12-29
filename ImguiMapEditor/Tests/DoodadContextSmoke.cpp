@@ -219,17 +219,17 @@ int main() {
       const auto initSeed = previewService.getCurrentSeed();
       require(controller.applyBrush({8, 8, 7}), "wrap_4 randomize stamp failed");
       const auto placedSeed = previewService.getCurrentSeed();
-      const auto placedVar = controller.getBrushVariation();
+      const auto placedVar = wrapBrush->getVariation();
       controller.cycleBrushVariation(-1); // back to {1337, 0}
-      require(previewService.getCurrentSeed() == initSeed && controller.getBrushVariation() == 0,
+      require(previewService.getCurrentSeed() == initSeed && wrapBrush->getVariation() == 0u,
               "Z must return to {1337, 0}");
       controller.cycleBrushVariation(-1); // wrap-prepend {1337, 3}
-      require(controller.getBrushVariation() == 3, "Z wrap from 0 must yield variant 3");
+      require(wrapBrush->getVariation() == 3u, "Z wrap from 0 must yield variant 3");
       controller.cycleBrushVariation(1); // X must restore original {1337, 0}
-      require(controller.getBrushVariation() == 0 && previewService.getCurrentSeed() == initSeed,
+      require(wrapBrush->getVariation() == 0u && previewService.getCurrentSeed() == initSeed,
               "X after Z wrap must NOT lose original variant 0");
       controller.cycleBrushVariation(1); // X must restore {nonce2, placedVar}
-      require(controller.getBrushVariation() == placedVar &&
+      require(wrapBrush->getVariation() == placedVar &&
                   previewService.getCurrentSeed() == placedSeed,
               "second X after Z wrap must return to randomized stamp entry");
 
@@ -248,9 +248,9 @@ int main() {
       controller.cycleBrushVariation(-1);      // 2
       controller.cycleBrushVariation(-1);      // 1 (cursor=0)
       controller.cycleBrushVariation(-1);      // wrap-prepend 0
-      require(controller.getBrushVariation() == 0, "second Z wrap must yield 0");
+      require(wrap2Brush->getVariation() == 0u, "second Z wrap must yield 0");
       controller.cycleBrushVariation(1);       // must return to 1 (not skip to 2)
-      require(controller.getBrushVariation() == 1, "X after wrap must return to variant 1");
+      require(wrap2Brush->getVariation() == 1u, "X after wrap must return to variant 1");
     }
 
     // 6. Multi-alt doodad with chance="0" in scatter mode (knight statue parity) + HotkeyController routing
@@ -279,10 +279,12 @@ int main() {
       settings.setBrushSizeAxes(3, 3);
       ::TestHarness::setTestBrush(controller, ksBrush);
       previewService.updateCursor({15, 15, 7});
+      previewService.prepare();
       const auto ksSeed = previewService.getCurrentSeed();
       const auto ksTiles0 = previewService.getPreviewTiles();
       const std::vector<uint32_t> expectedIds{1442, 1478, 1477, 1476, 1443};
       for (size_t step = 0; step < expectedIds.size(); ++step) {
+        previewService.prepare();
         const auto &curTiles = previewService.getPreviewTiles();
         require(previewService.getCurrentSeed() == ksSeed && curTiles.size() == ksTiles0.size(),
                 "scatter Shift+X must preserve seed and tile count on multi-alt doodad");
@@ -293,14 +295,14 @@ int main() {
         }
         controller.cycleDoodadVariantInPlace(1);
       }
-      require(controller.getBrushVariation() == 0, "5th Shift+X must wrap back to 0");
+      require(ksBrush->getVariation() == 0u, "5th Shift+X must wrap back to 0");
 
       auto hkRegistry = MapEditor::Services::HotkeyRegistry::createDefaults();
       MapEditor::Services::ViewSettings viewSettings;
       viewSettings.show_zones = false;
       MapEditor::UI::IngameBoxWindow ingameBox;
       MapEditor::AppLogic::MapTabManager tabManager;
-      tabManager.createNewMap(32, 32, 1098);
+      { auto m = std::make_unique<MapEditor::Domain::ChunkedMap>(); m->createNew(32, 32, 1098); tabManager.openMap(std::move(m)); }
       MapEditor::AppLogic::CanvasModeCoordinator modeCoord(controller);
       MapEditor::AppLogic::HotkeyController hkCtrl(hkRegistry, viewSettings, nullptr, ingameBox, tabManager);
       hkCtrl.setBrushController(&controller);
@@ -310,11 +312,11 @@ int main() {
       using MapEditor::Core::KeyCode;
       using MapEditor::Core::KeyMod;
       hkCtrl.processKey(KeyCode::X, KeyMod::Shift, true);
-      require(controller.getBrushVariation() == 1 && !viewSettings.show_zones &&
+      require(ksBrush->getVariation() == 1u && !viewSettings.show_zones &&
                   previewService.getCurrentSeed() == ksSeed,
               "processKey(Shift+X) on doodad must cycle in place without toggling SHOW_ZONES");
       hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true);
-      require(controller.getBrushVariation() == 0 && !viewSettings.show_zones &&
+      require(ksBrush->getVariation() == 0u && !viewSettings.show_zones &&
                   previewService.getCurrentSeed() == ksSeed,
               "processKey(Shift+Z) on doodad must cycle back without toggling SHOW_ZONES");
 
@@ -328,7 +330,7 @@ int main() {
       session->getMap()->getOrCreateTile({2, 2, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(100));
       session->getSelectionService().selectTile(session->getMap(), {2, 2, 7});
       hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true);
-      require(controller.getBrushVariation() == 4 && !viewSettings.show_zones &&
+      require(ksBrush->getVariation() == 4u && !viewSettings.show_zones &&
                   previewService.getCurrentSeed() == ksSeed,
               "processKey(Shift+Z) on active doodad with selection must cycle in place without toggling SHOW_ZONES");
 

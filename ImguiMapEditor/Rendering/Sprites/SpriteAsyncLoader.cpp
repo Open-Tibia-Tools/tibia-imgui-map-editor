@@ -9,120 +9,6 @@
 
 namespace MapEditor::Services {
 
-namespace {
-
-class GpuSpriteAtlasUploader final : public Rendering::ISpriteAtlasUploader {
-public:
-  GpuSpriteAtlasUploader(Rendering::GpuDevice &device,
-                         Rendering::SpriteUploadStager &stager,
-                         Rendering::AtlasManager &atlas,
-                         Rendering::SpriteAtlasLUT *lut) noexcept
-      : device_(device), stager_(stager), atlas_(atlas), lut_(lut) {}
-
-  bool beginBatch() override {
-    batch_uploaded_ = 0u;
-    if (!atlas_.isInitialized() && !atlas_.initialize(device_)) {
-      return false;
-    }
-    return stager_.beginBatch(true);
-  }
-
-  const Rendering::AtlasRegion *
-  uploadSprite(uint32_t sprite_id, const uint8_t *rgba_data, uint32_t width,
-               uint32_t height, SDL_GPUCopyPass *copy_pass) override {
-    const Rendering::AtlasRegion *region = atlas_.addSpriteFromStager(
-        sprite_id, stager_, rgba_data, static_cast<int>(width),
-        static_cast<int>(height), copy_pass);
-    if (region == nullptr) {
-      return nullptr;
-    }
-
-    if (lut_ != nullptr && lut_->isInitialized()) {
-      lut_->stageUpdate(sprite_id, *region);
-    }
-    ++batch_uploaded_;
-
-    if (stager_.pendingCount() >=
-        static_cast<size_t>(Config::Performance::MAX_SPRITES_PER_UPLOAD)) {
-      if (!flushTransfers(copy_pass, false)) {
-        return region;
-      }
-      if (!stager_.beginBatch(true)) {
-        spdlog::error("GpuSpriteAtlasUploader: failed to reopen stager batch");
-      }
-    }
-    return region;
-  }
-
-  size_t flush(SDL_GPUCopyPass *copy_pass) override {
-    (void)flushTransfers(copy_pass, true);
-    return std::exchange(batch_uploaded_, 0u);
-  }
-
-private:
-  bool flushTransfers(SDL_GPUCopyPass *copy_pass, bool flush_lut) {
-    const bool has_stager = stager_.pendingCount() > 0u;
-    const bool has_lut =
-        flush_lut && lut_ != nullptr && lut_->isInitialized() &&
-        lut_->pendingDirtyCount() > 0u;
-
-    if (!has_stager && !has_lut) {
-      return true;
-    }
-
-    if (copy_pass != nullptr) {
-      if (has_stager) {
-        stager_.flush(copy_pass);
-      }
-      if (has_lut) {
-        lut_->flushDirty(device_, copy_pass);
-      }
-      return true;
-    }
-
-    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device_.handle());
-    if (cmd == nullptr) {
-      spdlog::error("GpuSpriteAtlasUploader: SDL_AcquireGPUCommandBuffer "
-                    "failed: {}",
-                    SDL_GetError());
-      stager_.reset();
-      return false;
-    }
-    SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
-    if (pass == nullptr) {
-      spdlog::error("GpuSpriteAtlasUploader: SDL_BeginGPUCopyPass failed: {}",
-                    SDL_GetError());
-      SDL_CancelGPUCommandBuffer(cmd);
-      stager_.reset();
-      return false;
-    }
-
-    if (has_stager) {
-      stager_.flush(pass);
-    }
-    if (has_lut) {
-      lut_->flushDirty(device_, pass);
-    }
-
-    SDL_EndGPUCopyPass(pass);
-    if (!SDL_SubmitGPUCommandBuffer(cmd)) {
-      spdlog::error("GpuSpriteAtlasUploader: SDL_SubmitGPUCommandBuffer "
-                    "failed: {}",
-                    SDL_GetError());
-      return false;
-    }
-    return true;
-  }
-
-  Rendering::GpuDevice &device_;
-  Rendering::SpriteUploadStager &stager_;
-  Rendering::AtlasManager &atlas_;
-  Rendering::SpriteAtlasLUT *lut_ = nullptr;
-  size_t batch_uploaded_ = 0u;
-};
-
-} // namespace
-
 SpriteAsyncLoader::~SpriteAsyncLoader() {
   load_queue_.reset();
   stager_.shutdown();
@@ -181,6 +67,60 @@ bool SpriteAsyncLoader::initialize(
                     });
 }
 
+bool SpriteAsyncLoader::flushTransfers(Rendering::SpriteAtlasLUT *sprite_lut,
+                                       SDL_GPUCopyPass *copy_pass,
+                                       bool flush_lut) {
+  const bool has_stager = stager_.pendingCount() > 0u;
+  const bool has_lut =
+      flush_lut && sprite_lut != nullptr && sprite_lut->isInitialized() &&
+      sprite_lut->pendingDirtyCount() > 0u;
+
+  if (!has_stager && !has_lut) {
+    return true;
+  }
+
+  if (copy_pass != nullptr) {
+    if (has_stager) {
+      stager_.flush(copy_pass);
+    }
+    if (has_lut) {
+      sprite_lut->flushDirty(*gpu_device_, copy_pass);
+    }
+    return true;
+  }
+
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu_device_->handle());
+  if (cmd == nullptr) {
+    spdlog::error("SpriteAsyncLoader: SDL_AcquireGPUCommandBuffer failed: {}",
+                  SDL_GetError());
+    stager_.reset();
+    return false;
+  }
+  SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+  if (pass == nullptr) {
+    spdlog::error("SpriteAsyncLoader: SDL_BeginGPUCopyPass failed: {}",
+                  SDL_GetError());
+    SDL_CancelGPUCommandBuffer(cmd);
+    stager_.reset();
+    return false;
+  }
+
+  if (has_stager) {
+    stager_.flush(pass);
+  }
+  if (has_lut) {
+    sprite_lut->flushDirty(*gpu_device_, pass);
+  }
+
+  SDL_EndGPUCopyPass(pass);
+  if (!SDL_SubmitGPUCommandBuffer(cmd)) {
+    spdlog::error("SpriteAsyncLoader: SDL_SubmitGPUCommandBuffer failed: {}",
+                  SDL_GetError());
+    return false;
+  }
+  return true;
+}
+
 size_t SpriteAsyncLoader::process(
     Rendering::AtlasManager &atlas_manager,
     Rendering::SpriteAtlasLUT *sprite_lut,
@@ -196,36 +136,28 @@ size_t SpriteAsyncLoader::process(
     return 0;
   }
 
-  GpuSpriteAtlasUploader uploader(*gpu_device_, stager_, atlas_manager,
-                                  sprite_lut);
-  return process(uploader, alpha_mask_cache, copy_pass);
-}
-
-size_t SpriteAsyncLoader::process(
-    Rendering::ISpriteAtlasUploader &uploader,
-    Rendering::SpriteAlphaMaskCache *alpha_mask_cache,
-    SDL_GPUCopyPass *copy_pass) {
-  if (!initialized_ || !load_queue_) {
-    return 0;
-  }
-
-  auto completed = load_queue_->getCompletedSprites();
-  if (completed.empty()) {
-    return 0;
-  }
-
-  if (!uploader.beginBatch()) {
-    const uint64_t current_generation = load_queue_->getGeneration();
-    for (const auto &result : completed) {
-      if (result.generation == current_generation) {
-        pending_loads_.erase(result.sprite_id);
-      }
-    }
+  load_queue_->drainCompletedSprites(completed_scratch_);
+  if (completed_scratch_.empty()) {
     return 0;
   }
 
   const uint64_t current_generation = load_queue_->getGeneration();
-  for (auto &result : completed) {
+  const bool batch_ready =
+      (atlas_manager.isInitialized() ||
+       atlas_manager.initialize(*gpu_device_)) &&
+      stager_.beginBatch(true);
+  if (!batch_ready) {
+    for (const auto &result : completed_scratch_) {
+      if (result.generation == current_generation) {
+        pending_loads_.erase(result.sprite_id);
+      }
+    }
+    completed_scratch_.clear();
+    return 0;
+  }
+
+  size_t batch_uploaded = 0u;
+  for (auto &result : completed_scratch_) {
     if (result.generation != current_generation) {
       continue;
     }
@@ -244,10 +176,25 @@ size_t SpriteAsyncLoader::process(
             std::span<const uint8_t>(result.rgba_data.data(), expected_bytes));
       }
 
-      if (uploader.uploadSprite(result.sprite_id, result.rgba_data.data(),
-                                result.width, result.height,
-                                copy_pass) == nullptr) {
+      const Rendering::AtlasRegion *region = atlas_manager.addSpriteFromStager(
+          result.sprite_id, stager_, result.rgba_data.data(),
+          static_cast<int>(result.width), static_cast<int>(result.height),
+          copy_pass);
+      if (region == nullptr) {
         failed_loads_.insert(result.sprite_id);
+      } else {
+        if (sprite_lut != nullptr && sprite_lut->isInitialized()) {
+          sprite_lut->stageUpdate(result.sprite_id, *region);
+        }
+        ++batch_uploaded;
+
+        if (stager_.pendingCount() >=
+            static_cast<size_t>(Config::Performance::MAX_SPRITES_PER_UPLOAD)) {
+          if (flushTransfers(sprite_lut, copy_pass, false) &&
+              !stager_.beginBatch(true)) {
+            spdlog::error("SpriteAsyncLoader: failed to reopen stager batch");
+          }
+        }
       }
     } else {
       failed_loads_.insert(result.sprite_id);
@@ -256,7 +203,9 @@ size_t SpriteAsyncLoader::process(
     pending_loads_.erase(result.sprite_id);
   }
 
-  return uploader.flush(copy_pass);
+  completed_scratch_.clear();
+  (void)flushTransfers(sprite_lut, copy_pass, true);
+  return batch_uploaded;
 }
 
 void SpriteAsyncLoader::request(const std::vector<uint32_t> &sprite_ids) {
@@ -264,20 +213,22 @@ void SpriteAsyncLoader::request(const std::vector<uint32_t> &sprite_ids) {
     return;
   }
 
-  std::vector<uint32_t> to_request;
-  to_request.reserve(sprite_ids.size());
+  request_scratch_.clear();
+  if (request_scratch_.capacity() < sprite_ids.size()) {
+    request_scratch_.reserve(sprite_ids.size());
+  }
 
   for (uint32_t id : sprite_ids) {
     if (id == 0 || failed_loads_.contains(id)) {
       continue;
     }
     if (pending_loads_.insert(id)) {
-      to_request.push_back(id);
+      request_scratch_.push_back(id);
     }
   }
 
-  if (!to_request.empty()) {
-    load_queue_->requestSprites(to_request);
+  if (!request_scratch_.empty()) {
+    load_queue_->requestSprites(request_scratch_);
   }
 }
 
@@ -307,6 +258,8 @@ size_t SpriteAsyncLoader::getPendingCount() const {
 void SpriteAsyncLoader::clear() {
   pending_loads_.clear();
   failed_loads_.clear();
+  request_scratch_.clear();
+  completed_scratch_.clear();
   if (load_queue_) {
     load_queue_->clearPending();
   }

@@ -4,7 +4,7 @@
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
 #include "Rendering/Tile/SpriteGeometry.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/Preview/PreviewTypes.h"
 #include <cmath>
 #include <cstddef>
@@ -139,7 +139,7 @@ previewTileToScreen(const Domain::Position &pos, int currentFloor,
                     const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
                     const glm::vec2 &viewportSize, float zoom) {
   const float floorOffset =
-      Rendering::FloorIterator::getFloorOffset(currentFloor, pos.z) * zoom;
+      Core::FloorIterator::getFloorOffset(currentFloor, pos.z) * zoom;
   glm::vec2 localOffset(static_cast<float>(pos.x) - cameraPos.x,
                         static_cast<float>(pos.y) - cameraPos.y);
   localOffset *= Config::Rendering::TILE_SIZE * zoom;
@@ -172,7 +172,7 @@ public:
 
   Domain::Position screenToTile(const glm::vec2 &screen_pos) const override {
     const float floor_offset =
-        Rendering::FloorIterator::getFloorOffset(view_floor_, view_floor_) *
+        Core::FloorIterator::getFloorOffset(view_floor_, view_floor_) *
         zoom_;
     const float tile_px = Config::Rendering::TILE_SIZE * zoom_;
     const glm::vec2 local =

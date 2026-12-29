@@ -1,4 +1,4 @@
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/CompositeTileOverrideProvider.h"
 #include "Domain/Item.h"
@@ -20,12 +20,12 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::PreviewAlertKind;
-using AppLogic::UnifiedMaskData;
-using AppLogic::WysiwygPreviewSilhouetteBuilder;
-using AppLogic::WysiwygPreviewSilhouetteCache;
-using AppLogic::WysiwygPreviewSilhouetteRequest;
-using AppLogic::WysiwygPreviewSilhouetteResult;
+using Rendering::PreviewAlertKind;
+using Rendering::UnifiedMaskData;
+using Rendering::WysiwygPreviewSilhouetteBuilder;
+using Rendering::WysiwygPreviewSilhouetteCache;
+using Rendering::WysiwygPreviewSilhouetteRequest;
+using Rendering::WysiwygPreviewSilhouetteResult;
 using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::ItemDefinition;

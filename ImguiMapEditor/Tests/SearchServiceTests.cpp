@@ -517,7 +517,7 @@ void testItemCatalogScoringSortAndEpochCache() {
               by_id.front() == 21600 && by_id.back() == 101 && by_name.front() == 210,
           "Default/ById/ByName catalog sorting mismatch");
 
-  const uint64_t epoch0 = catalog.cachedEpoch();
+  const uint64_t epoch0 = data.getCatalogEpoch();
   catalog.query(data, FindItemQuery{.include_creatures = true}, idx);
   const auto fq = catalog.buildFilteredSearchQuery(idx, SearchScope::Selection);
   require(fq.target_item_ids.size() + fq.target_creature_names.size() == idx.size() &&
@@ -529,7 +529,7 @@ void testItemCatalogScoringSortAndEpochCache() {
   data.addMissingCreatureType("Frost Dragon", false)->outfit.lookType = 248;
   require(data.getCatalogEpoch() > epoch0, "Adding creature must bump catalog epoch");
   catalog.query(data, FindItemQuery{.text = "frost dragon"}, idx);
-  require(catalog.cachedEpoch() == data.getCatalogEpoch() && idx.size() == 1 &&
+  require(catalog.isCacheValid() && idx.size() == 1 &&
               catalog.entries()[idx[0]].name == "Frost Dragon",
           "Catalog cache must auto-refresh on epoch increment");
 }
@@ -542,8 +542,9 @@ void testProjectorAndContainerStripLayout() {
   const RowHeights h{};
 
   proj.project(state, &data.getItemDefinitionStore(), h);
-  require(proj.totalGroups() == 3 && proj.totalMatches() == 103 &&
-              proj.filteredGroups() == 3 && proj.filteredMatches() == 103 &&
+  require(proj.metrics().total_groups == 3 && proj.metrics().total_matches == 103 &&
+              proj.metrics().filtered_groups == 3 &&
+              proj.metrics().filtered_matches == 103 &&
               proj.rows()[0].group_index == 1,
           "Unfiltered projection metrics/default sort mismatch");
 
@@ -566,13 +567,15 @@ void testProjectorAndContainerStripLayout() {
   // Auto-expand: >100 header stays collapsed, child match always expands, <=100 expands
   state.live_filter = "BETA";
   proj.project(state, &data.getItemDefinitionStore(), h);
-  require(proj.filteredGroups() == 1 && proj.filteredMatches() == 101 &&
+  require(proj.metrics().filtered_groups == 1 &&
+              proj.metrics().filtered_matches == 101 &&
               !proj.isGroupExpanded(state, 1) && proj.rows().size() == 1,
           "Header match >100 entries must stay collapsed");
 
   state.live_filter = "9988";
   proj.project(state, &data.getItemDefinitionStore(), h);
-  require(proj.filteredGroups() == 1 && proj.filteredMatches() == 1 &&
+  require(proj.metrics().filtered_groups == 1 &&
+              proj.metrics().filtered_matches == 1 &&
               proj.isGroupExpanded(state, 1) && proj.rows().size() == 2 &&
               proj.rows()[1].entry_index == 77,
           "Child-only match must expand even for >100 entries");
@@ -590,11 +593,12 @@ void testProjectorAndContainerStripLayout() {
   for (const char *needle : {"5555", "6666", "POSITION: [100, 200, 7]", "2160", "CRYSTAL COIN"}) {
     state.live_filter = needle;
     proj.project(state, &data.getItemDefinitionStore(), h);
-    require(proj.filteredGroups() == 1 && proj.rows()[0].group_index == 0,
+    require(proj.metrics().filtered_groups == 1 && proj.rows()[0].group_index == 0,
             "Live filter failed to match UID/AID/position/contained item");
   }
   proj.project(state, nullptr, h);
-  require(proj.filteredGroups() == 0, "Contained item name match requires ItemDefinitionStore*");
+  require(proj.metrics().filtered_groups == 0,
+          "Contained item name match requires ItemDefinitionStore*");
 
   // Clearing filter restores manual expanded state; check 38/44/74 offsets & findFirstVisibleRow
   state.live_filter.clear();
@@ -613,9 +617,7 @@ void testProjectorAndContainerStripLayout() {
               proj.rows()[4].kind == ProjectedRowKind::ContainerChild &&
               proj.findFirstVisibleRow(0.0f) == 0 && proj.findFirstVisibleRow(42.0f) == 1 &&
               proj.findFirstVisibleRow(178.0f) == 4 &&
-              proj.findFirstVisibleRow(9999.0f) == proj.rows().size() &&
-              proj.findRowAtY(180.0f) == std::optional<size_t>{4} &&
-              !proj.findRowAtY(44.0f).has_value(),
+              proj.findFirstVisibleRow(9999.0f) == proj.rows().size(),
           "Variable-height row offsets or O(log N) lookup mismatch");
 
   static_assert(computeContainerStripLayout(200.0f, 0) == ContainerStripLayout{0, 0, true});
@@ -633,7 +635,8 @@ void testSearchControllerLifecycleAndHotkeys() {
   constexpr SearchController::SessionID kSidA = 1, kSidB = 2;
   host.addSession(kSidA, data, 100);
   host.addSession(kSidB, data, 200);
-  SearchController controller = host.createController(data);
+  auto controller_ptr = host.createController(data);
+  SearchController &controller = *controller_ptr;
 
   controller.setActiveSession(kSidA);
   require(controller.startCategorySearch(kSidA, SearchCategory::UniqueId, SearchScope::Map) &&
@@ -645,7 +648,10 @@ void testSearchControllerLifecycleAndHotkeys() {
           "Active session must be prioritized");
 
   controller.setActiveSession(kSidB);
-  while (controller.hasAnyActiveSearch()) controller.processFrame(std::chrono::seconds(1));
+  while (host.sessions[kSidA]->search_state.progress.active ||
+         host.sessions[kSidB]->search_state.progress.active) {
+    controller.processFrame(std::chrono::seconds(1));
+  }
   require(host.sessions[kSidA]->search_state.total_matches == 3 &&
               host.sessions[kSidB]->search_state.total_matches == 3 &&
               host.completed.size() == 2 &&
@@ -660,9 +666,11 @@ void testSearchControllerLifecycleAndHotkeys() {
   controller.startCategorySearch(kSidB, SearchCategory::UniqueId, SearchScope::Map);
   controller.onSessionDestroyed(kSidB);
   host.sessions.erase(kSidB);
-  require(!controller.hasActiveSearch(kSidB) && controller.hasActiveSearch(kSidA),
-          "onSessionDestroyed(bg) must cancel only background scan");
-  while (controller.hasAnyActiveSearch()) controller.processFrame(std::chrono::seconds(1));
+  require(host.sessions[kSidA]->search_state.progress.active,
+          "onSessionDestroyed(bg) must leave foreground scan active");
+  while (host.sessions[kSidA]->search_state.progress.active) {
+    controller.processFrame(std::chrono::seconds(1));
+  }
   require(host.completed.size() == 1 && host.completed[0].first == kSidA,
           "Foreground scan must finish after background destruction");
 
@@ -674,7 +682,9 @@ void testSearchControllerLifecycleAndHotkeys() {
   require(state_a.isStale(host.sessions[kSidA]->mutation_epoch) &&
               controller.refreshCurrentSearch(kSidA),
           "Stale search must be refreshable");
-  while (controller.hasAnyActiveSearch()) controller.processFrame(std::chrono::seconds(1));
+  while (state_a.progress.active) {
+    controller.processFrame(std::chrono::seconds(1));
+  }
   require(!state_a.isStale(host.sessions[kSidA]->mutation_epoch) &&
               state_a.total_matches == 4,
           "Refresh must update results and clear staleness");
@@ -683,9 +693,11 @@ void testSearchControllerLifecycleAndHotkeys() {
   std::vector<size_t> scratch;
   controller.getCatalogService().query(data, FindItemQuery{}, scratch);
   require(controller.getCatalogService().isCacheValid(), "Catalog must be warm");
+  host.completed.clear();
   controller.startCategorySearch(kSidA, SearchCategory::UniqueId, SearchScope::Map);
   controller.onClientDataUnloaded();
-  require(!controller.hasAnyActiveSearch() && !controller.getCatalogService().isCacheValid() &&
+  controller.processFrame(std::chrono::seconds(1));
+  require(host.completed.empty() && !controller.getCatalogService().isCacheValid() &&
               !controller.getActiveSession().has_value() && !state_a.progress.active,
           "onClientDataUnloaded must cancel all scans and invalidate catalog");
 

@@ -45,6 +45,7 @@ inline void testAuditGapRegressions() {
     AutoborderBrushPreviewProvider preview(wb, &settings, &map, &reg, nullptr);
     preview.updateModifiers(Modifiers::Alt);
     preview.updateCursorPosition(pDoor);
+    preview.prepare();
     const auto &doorTiles = preview.getTiles();
     auto findTile = [&](const std::vector<PreviewTileData> &tiles,
                         const Position &rel) -> const PreviewTileData * {
@@ -65,6 +66,7 @@ inline void testAuditGapRegressions() {
             "replace_map_hooks == true");
 
     preview.updateCursorPosition(pWall);
+    preview.prepare();
     const auto *wallPreview = findTile(preview.getTiles(), Position{0, 0, 0});
     require(wallPreview != nullptr && !wallPreview->items.empty() &&
                 wallPreview->items.front().itemId == 8099,
@@ -76,6 +78,7 @@ inline void testAuditGapRegressions() {
     preview.invalidate();
     preview.updateModifiers(0);
     preview.updateCursorPosition(Position{20, 10, 7});
+    preview.prepare();
     const auto *directPreview = findTile(preview.getTiles(), Position{0, 0, 0});
     require(directPreview != nullptr && directPreview->replace_map_hooks,
             "Gap #2: direct-draw preview tile must set "
@@ -91,7 +94,6 @@ inline void testAuditGapRegressions() {
 
     ChunkedMap map;
     map.createNew(32, 32, 1098);
-    map.clearChanges();
     const uint32_t revBefore = map.getRevision();
     HistoryManager hist;
     Services::BrushSettingsService settings;
@@ -111,7 +113,7 @@ inline void testAuditGapRegressions() {
 
     require(!committed,
             "Gap #3: empty WallBrush hollow union drag must return false");
-    require(!map.hasChanges() && map.getRevision() == revBefore,
+    require(map.getRevision() == revBefore,
             "Gap #3: empty WallBrush hollow union drag must not dirty map");
     require(!hist.canUndo(),
             "Gap #3: empty WallBrush hollow union drag must not push undo");

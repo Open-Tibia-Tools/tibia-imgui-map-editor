@@ -203,7 +203,13 @@ inline void testCanonicalHeaderInferenceAndSummaryFormatting() {
           "formatMapConciseSummary must display Canary Zones cleanly, got: " +
               concise);
 
-  const std::string full = formatMapSummaryLine(canary_prof, 1525u, 4u, 4u);
+  const std::string full = formatMapSummaryLine(
+      canary_prof,
+      MapSummaryOptions{
+          .client_version_number = 1525u,
+          .items_major = 4u,
+          .items_minor = 4u,
+      });
   require(full.find("Canary (15.25)") != std::string::npos &&
               full.find("Items 4.4") != std::string::npos &&
               full.find("Canary Zones") != std::string::npos &&

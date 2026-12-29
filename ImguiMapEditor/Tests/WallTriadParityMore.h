@@ -72,6 +72,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   Services::Preview::AutoborderBrushPreviewProvider decoPrev(
       deco, &settings, &map, &reg, nullptr);
   decoPrev.updateCursorPosition(grassPos);
+  decoPrev.prepare();
   const auto &dtiles = decoPrev.getTiles();
   require(!dtiles.empty() && !dtiles.front().items.empty() &&
               dtiles.front().items.front().itemId == deco->getPreviewItemId(),
@@ -153,14 +154,14 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   ItemType hangType;
   hangType.flags = ItemFlag::IsHangable;
   hangType.pattern_x = 3;
-  Utils::MapPatternContext pctx;
-  require(Utils::calculateMapPattern(hangType, pctx).x == 0,
+  Domain::MapPatternContext pctx;
+  require(Domain::calculateMapPattern(hangType, pctx).x == 0,
           "Hangable without DAT hooks must select unhooked pattern 0");
   pctx.hook_east = true;
-  require(Utils::calculateMapPattern(hangType, pctx).x == 2,
+  require(Domain::calculateMapPattern(hangType, pctx).x == 2,
           "Hangable with hook_east must select East pattern 2");
   pctx.hook_south = true;
-  require(Utils::calculateMapPattern(hangType, pctx).x == 1,
+  require(Domain::calculateMapPattern(hangType, pctx).x == 1,
           "Hangable hook_south must take priority over hook_east");
 
   // Unknown <wall type> skipped & bogus door hate="true" does not leak.
@@ -180,7 +181,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
       </brushes>
     )";
   }
-  IO::BrushXmlReader reader({.brushRegistry = &xmlReg});
+  Brushes::Xml::BrushXmlReader reader({.brushRegistry = &xmlReg});
   const bool loaded = reader.loadFile(tmpXml);
   std::filesystem::remove(tmpXml);
   require(loaded, "XML loadFile failed");
@@ -253,6 +254,7 @@ inline void testAll8DoorTypesMultiWallUndrawAndReal1098Data() {
     Services::Preview::DoorBrushPreviewProvider prev(
         dynamic_cast<const DoorBrush *>(ctrl.getCurrentBrush()), &settings, &map);
     prev.updateCursorPosition(p);
+    prev.prepare();
     require(!prev.getTiles().empty() && !prev.getTiles().front().is_invalid,
             "DoorBrushPreviewProvider must show valid preview on door tile");
     const uint16_t expectedRestored =
@@ -286,7 +288,7 @@ inline void testAll8DoorTypesMultiWallUndrawAndReal1098Data() {
       std::filesystem::path(WALL_TRIAD_SOURCE_DIR).parent_path() /
       "data" / "1098" / "brushes" / "brushes.xml";
   BrushRegistry r1098;
-  IO::BrushXmlReader rd1098({.brushRegistry = &r1098});
+  Brushes::Xml::BrushXmlReader rd1098({.brushRegistry = &r1098});
   require(rd1098.loadFile(xml1098), "Failed to load data/1098/brushes/brushes.xml");
 
   auto *stone = dynamic_cast<WallBrush *>(r1098.getBrush("stone wall"));

@@ -3,12 +3,13 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/DoorBrush.h"
 #include "Domain/ChunkedMap.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 
 namespace MapEditor::Services::Preview {
 
 DoorBrushPreviewProvider::DoorBrushPreviewProvider(
-    const Brushes::DoorBrush *brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::DoorBrush *brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map)
     : brush_(brush), brushSettings_(brushSettings), map_(map) {
   cachedLockDoors_ = brushSettings_ && brushSettings_->getLockDoors();
@@ -34,8 +35,7 @@ void DoorBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
   }
 }
 
-const std::vector<PreviewTileData> &
-DoorBrushPreviewProvider::getTiles() const {
+void DoorBrushPreviewProvider::prepare() {
   const bool lockDoors = brushSettings_ && brushSettings_->getLockDoors();
   if (lockDoors != cachedLockDoors_) {
     cachedLockDoors_ = lockDoors;
@@ -49,6 +49,10 @@ DoorBrushPreviewProvider::getTiles() const {
   if (needsRegen_) {
     buildPreview();
   }
+}
+
+const std::vector<PreviewTileData> &
+DoorBrushPreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -56,7 +60,7 @@ PreviewStyle DoorBrushPreviewProvider::getStyle() const {
   return PreviewStyle::Outline;
 }
 
-void DoorBrushPreviewProvider::buildPreview() const {
+void DoorBrushPreviewProvider::buildPreview() {
   tiles_.clear();
   bounds_ = PreviewBounds();
   needsRegen_ = false;

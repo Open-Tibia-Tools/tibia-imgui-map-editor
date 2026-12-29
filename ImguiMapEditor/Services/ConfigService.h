@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Services/StoragePaths.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -22,7 +23,12 @@ namespace Services {
  */
 class ConfigService {
 public:
-    ConfigService();
+    /// Default-constructed ConfigService is in-memory only (empty config_path_);
+    /// destructor will not touch disk until a path is supplied via constructor
+    /// or setConfigPath().
+    ConfigService() = default;
+    explicit ConfigService(std::filesystem::path config_path);
+    explicit ConfigService(const StoragePaths& storage_paths);
     ~ConfigService();
 
     // Load/save configuration
@@ -119,10 +125,6 @@ public:
     // Common settings shortcuts
     [[nodiscard]] std::vector<std::string> getRecentFiles() const;
     void addRecentFile(const std::string& path);
-    void clearRecentFiles();
-
-    [[nodiscard]] bool getShowWelcomeDialog() const;
-    void setShowWelcomeDialog(bool show);
 
     // Window state
     [[nodiscard]] int getWindowWidth() const;
@@ -141,6 +143,7 @@ private:
     std::pair<toml::table*, std::string> resolveParentTableForWrite(std::string_view key);
     std::pair<toml::table*, std::string> resolveParentTableForArrayWrite(std::string_view key);
 
+    StoragePaths storage_paths_;
     std::filesystem::path config_path_;
     toml::table config_;
     bool dirty_ = false;

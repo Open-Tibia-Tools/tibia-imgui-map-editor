@@ -15,13 +15,6 @@ public:
     virtual ~IRibbonPanel() = default;
     
     /**
-     * Get the display name for this panel.
-     * Used as the window title when the panel is floating.
-     * @return Display name (e.g., "File", "View")
-     */
-    virtual const char* GetPanelName() const = 0;
-    
-    /**
      * Get the unique ImGui window ID for this panel.
      * Should include ### prefix for stable ID (e.g., "File###RibbonFile")
      * @return Unique window ID

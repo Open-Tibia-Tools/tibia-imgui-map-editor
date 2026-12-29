@@ -27,7 +27,7 @@ bool ZonePaletteView::isAvailable(
 }
 
 ZonePanelRegistry &
-ZonePaletteView::ensureRegistry(const HardcodedPaletteContext &ctx) const {
+ZonePaletteView::syncRegistry(const HardcodedPaletteContext &ctx) {
   if (ctx.zonePanelRegistry) {
     if (!ownedRegistry_ || clonedFromRegistry_ != ctx.zonePanelRegistry) {
       ownedRegistry_ = ctx.zonePanelRegistry->clone();
@@ -42,11 +42,24 @@ ZonePaletteView::ensureRegistry(const HardcodedPaletteContext &ctx) const {
 }
 
 IZonePanelView *
-ZonePaletteView::resolveView(const HardcodedPaletteContext &ctx) const {
+ZonePaletteView::resolveView(const HardcodedPaletteContext &ctx) {
   if (!ctx.map || !ctx.map->getFormatProfile().hasZones()) {
     return nullptr;
   }
-  return ensureRegistry(ctx).find(ctx.map->getFormatProfile().zone_system_id);
+  return syncRegistry(ctx).find(ctx.map->getFormatProfile().zone_system_id);
+}
+
+const IZonePanelView *
+ZonePaletteView::resolveViewConst(
+    const HardcodedPaletteContext &ctx) const noexcept {
+  if (!ctx.map || !ctx.map->getFormatProfile().hasZones()) {
+    return nullptr;
+  }
+  const std::string_view systemId = ctx.map->getFormatProfile().zone_system_id;
+  if (ctx.zonePanelRegistry && clonedFromRegistry_ != ctx.zonePanelRegistry) {
+    return ctx.zonePanelRegistry->find(systemId);
+  }
+  return ownedRegistry_ ? ownedRegistry_->find(systemId) : nullptr;
 }
 
 ZonePanelContext
@@ -63,6 +76,7 @@ ZonePaletteView::buildPanelContext(const HardcodedPaletteContext &ctx) {
 }
 
 void ZonePaletteView::onActivated(const HardcodedPaletteContext &ctx) {
+  (void)syncRegistry(ctx);
   if (ctx.map && ctx.map->getFormatProfile().hasZones()) {
     if (const auto *canary = ctx.map->getCanaryZoneStore()) {
       if (activeZoneId_ != 0 && canary->getZones().contains(activeZoneId_)) {
@@ -177,7 +191,7 @@ void ZonePaletteView::renderBody(const HardcodedPaletteContext &ctx,
 
 float ZonePaletteView::footerHeight(
     const HardcodedPaletteContext &ctx) const noexcept {
-  auto *view = resolveView(ctx);
+  const auto *view = resolveViewConst(ctx);
   return view ? view->footerHeight() : 0.0f;
 }
 
@@ -190,7 +204,7 @@ void ZonePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
 }
 
 void ZonePaletteView::renderModals(const HardcodedPaletteContext &ctx) {
-  auto &reg = ensureRegistry(ctx);
+  auto &reg = syncRegistry(ctx);
   auto *activeView = resolveView(ctx);
   if (activeView) {
     activeView->renderModals(buildPanelContext(ctx), activeZoneId_);

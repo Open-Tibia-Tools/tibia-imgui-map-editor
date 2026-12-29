@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Domain/Position.h"
 #include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
 #include <array>
 #include <cstdint>
@@ -54,13 +53,6 @@ void appendMergedAreaSpan(std::vector<AreaTileSpan> &spans, int16_t z,
  * adjacent AreaTileSpan runs in-place.
  */
 void mergeAreaTileSpans(std::vector<AreaTileSpan> &spans);
-
-/**
- * Sorts `positions` (z descending, y ascending, x ascending) and builds merged
- * horizontal AreaTileSpan runs in `out_spans`.
- */
-void buildCoalescedAreaSpans(std::vector<Domain::Position> &positions,
-                             std::vector<AreaTileSpan> &out_spans);
 
 /**
  * Sorts and merges collinear OutsetPerimeterSegment edges sharing the same

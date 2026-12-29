@@ -94,31 +94,6 @@ public:
   // === Non-Virtual Zero-Alloc Convenience Helpers ===
 
   [[nodiscard]] bool isEmpty() const { return !hasSelection(); }
-
-  [[nodiscard]] bool hasSpawnSelectionAt(const Domain::Position &pos) const {
-    return isSpawnSelected(pos);
-  }
-
-  [[nodiscard]] bool hasCreatureSelectionAt(const Domain::Position &pos) const {
-    return isCreatureSelected(pos);
-  }
-
-  [[nodiscard]] bool getSelectionBounds(int32_t &min_x, int32_t &min_y,
-                                        int16_t &min_z, int32_t &max_x,
-                                        int32_t &max_y, int16_t &max_z) const {
-    if (!hasSelection()) {
-      return false;
-    }
-    const Domain::Position lo = getMinBound();
-    const Domain::Position hi = getMaxBound();
-    min_x = lo.x;
-    min_y = lo.y;
-    min_z = lo.z;
-    max_x = hi.x;
-    max_y = hi.y;
-    max_z = hi.z;
-    return true;
-  }
 };
 
 } // namespace Rendering

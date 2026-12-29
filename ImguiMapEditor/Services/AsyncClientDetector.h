@@ -82,11 +82,6 @@ public:
   [[nodiscard]] bool isBusy() const noexcept;
 
   /**
-   * Monotonic ID of the most recent request/cancellation generation.
-   */
-  [[nodiscard]] uint64_t latestRequestId() const noexcept;
-
-  /**
    * Stop the worker thread and join it cleanly. Safe to call multiple times.
    */
   void shutdown();

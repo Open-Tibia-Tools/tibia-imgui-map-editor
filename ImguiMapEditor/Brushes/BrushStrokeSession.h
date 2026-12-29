@@ -19,13 +19,13 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 namespace History {
 class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class ClientDataService;
 namespace Autoborder {
 class AutoborderEngine;
 }
@@ -54,7 +54,7 @@ public:
 
   void bindContext(Domain::ChunkedMap *map,
                    Domain::History::HistoryManager *historyManager,
-                   Services::ClientDataService *clientData) noexcept;
+                   Domain::IClientDataProvider *clientData) noexcept;
   void setTilesMutatedCallback(NotifyCallback callback) {
     onTilesMutated_ = std::move(callback);
   }
@@ -143,7 +143,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *historyManager_ = nullptr;
-  Services::ClientDataService *clientData_ = nullptr;
+  Domain::IClientDataProvider *clientData_ = nullptr;
   NotifyCallback onTilesMutated_;
 
   BrushTileExecutor::StrokeFlags strokeFlags_{};

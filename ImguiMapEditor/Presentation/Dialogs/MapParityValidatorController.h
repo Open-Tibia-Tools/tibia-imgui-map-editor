@@ -77,9 +77,6 @@ public:
   getLastReport() const noexcept {
     return validator_.getLastReport();
   }
-  [[nodiscard]] uint64_t getLastScannedMapInstanceId() const noexcept {
-    return last_scanned_map_instance_id_;
-  }
 
   // Undoable 1-click fixes
   Services::ParityFixResult fixIssue(uint32_t issue_id);
@@ -89,13 +86,6 @@ public:
   void render();
 
   // Direct value-owned collaborators
-  [[nodiscard]] Services::MapParityValidator &getValidator() noexcept {
-    return validator_;
-  }
-  [[nodiscard]] const Services::MapParityValidator &
-  getValidator() const noexcept {
-    return validator_;
-  }
   [[nodiscard]] UI::MapParityValidatorDialog &getDialog() noexcept {
     return dialog_;
   }

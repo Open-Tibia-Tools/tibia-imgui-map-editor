@@ -3,7 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/GridSpanEdgeUtils.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/Preview/ActiveStrokeDiffTracker.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
@@ -23,10 +23,10 @@ namespace {
                                         const Domain::Position &worldPos,
                                         int viewFloor, int startZ) noexcept {
   const float tileOffset =
-      Rendering::FloorIterator::getFloorOffset(viewFloor, worldPos.z);
+      Core::FloorIterator::getFloorOffset(viewFloor, worldPos.z);
   for (int lz = worldPos.z + 1; lz <= startZ; ++lz) {
     const float lowerOffset =
-        Rendering::FloorIterator::getFloorOffset(viewFloor, lz);
+        Core::FloorIterator::getFloorOffset(viewFloor, lz);
     const int32_t shift = static_cast<int32_t>(
         std::lround((lowerOffset - tileOffset) / Config::Rendering::TILE_SIZE));
     const Domain::Tile *below = map.getTile(
@@ -112,8 +112,8 @@ void PreviewOverlay::rebuildEraseMaskSpans(
   frame_cache_.eraseSpanScratch.clear();
   frame_cache_.eraseTileCount = 0;
 
-  const Rendering::FloorRange floorRange =
-      Rendering::FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange floorRange =
+      Core::FloorIterator::calculateRangeWithToggle(
           viewFloor, show_all_floors_, floor_visibility_mode_);
   for (const auto &tile : tiles) {
     if (!tile.is_erase_preview) continue;
@@ -207,10 +207,8 @@ void PreviewOverlay::rebuildFrameCache(
 }
 
 PreviewOverlay::SpritePassOutput
-PreviewOverlay::renderSpritePass(const PreviewRenderRequest &req, int viewFloor,
-                                 float tileSizePx, ImU32 tintColor,
-                                 bool isModern, bool needResolvedParts,
-                                 bool cacheHit) {
+PreviewOverlay::renderSpritePass(const PreviewRenderRequest &req,
+                                 const SpritePassOptions &opts) {
   SpritePassOutput out{};
   const auto &tiles = *req.tiles;
   const PreviewOverlayAtlasRenderer::RenderContext atlasCtx{
@@ -219,53 +217,38 @@ PreviewOverlay::renderSpritePass(const PreviewRenderRequest &req, int viewFloor,
       .technicalItems = technical_items_, .tiles = tiles,
       .renderEntries = frame_cache_.renderEntries,
       .occlusionScratch = &frame_cache_.occlusionScratch,
-      .anchorWorldPos = req.anchorWorldPos, .viewFloor = viewFloor,
+      .anchorWorldPos = req.anchorWorldPos, .viewFloor = opts.viewFloor,
       .cameraPos = req.cameraPos, .viewportPos = req.viewportPos,
       .viewportSize = req.viewportSize, .zoom = req.zoom, .style = req.style,
       .map = req.map, .animTicks = req.animTicks,
       .animateItems = req.animateItems, .animateCreatures = req.animateCreatures,
-      .modernHighlight = isModern, .recordResolvedParts = needResolvedParts,
+      .modernHighlight = opts.isModern,
+      .recordResolvedParts = opts.needResolvedParts,
       .previewRevision = req.previewRevision, .providerId = req.providerId,
-      .entriesRebuilt = !cacheHit, .gpuFrameContext = req.gpuFrameContext,
+      .entriesRebuilt = !opts.cacheHit, .gpuFrameContext = req.gpuFrameContext,
   };
-  if (atlas_renderer_.tryRender(atlasCtx)) {
-    if (needResolvedParts) {
-      out.resolvedParts = &atlas_renderer_.getResolvedParts();
-      out.partsRevision = atlas_renderer_.getResolvedPartsRevision();
-    }
-    return out;
+  if (atlas_renderer_.tryRender(atlasCtx) && opts.needResolvedParts) {
+    out.resolvedParts = &atlas_renderer_.getResolvedParts();
+    out.partsRevision = atlas_renderer_.getResolvedPartsRevision();
   }
-
-  tile_renderer_.renderEntries(PreviewOverlayTileRenderer::EntryRenderContext{
-      .drawList = req.drawList, .clientData = req.clientData,
-      .spriteManager = req.spriteManager, .spriteCache = req.spriteCache,
-      .technicalItems = technical_items_, .tiles = tiles,
-      .renderEntries = frame_cache_.renderEntries,
-      .occlusionScratch = &frame_cache_.occlusionScratch,
-      .viewFloor = viewFloor, .cameraPos = req.cameraPos,
-      .viewportPos = req.viewportPos, .viewportSize = req.viewportSize,
-      .zoom = req.zoom, .tileSizePx = tileSizePx, .baseTint = tintColor,
-      .map = req.map, .animTicks = req.animTicks,
-      .animateItems = req.animateItems, .animateCreatures = req.animateCreatures,
-      .modernHighlight = isModern,
-  });
   return out;
 }
 
 void PreviewOverlay::renderFootprintMaskOverlay(
-    const PreviewRenderRequest &req, int viewFloor, ImU32 tintColor,
-    bool showAllFloors, Core::FloorVisibilityMode visMode, bool isPasteOrDrag,
-    bool suppressWash, bool subtleEraseCursor) {
+    const PreviewRenderRequest &req, const FootprintMaskOverlayOptions &opts) {
   (void)tile_mask_renderer_.renderFootprintMask(
       PreviewTileMaskRenderer::FootprintMaskRenderContext{
           .drawList = req.drawList, .footprint = &(*req.footprintMask),
           .highlightSettings = req.highlightSettings, .map = req.map,
-          .gpuFrameContext = req.gpuFrameContext, .viewFloor = viewFloor,
+          .gpuFrameContext = req.gpuFrameContext, .viewFloor = opts.viewFloor,
           .cameraPos = req.cameraPos, .viewportPos = req.viewportPos,
           .viewportSize = req.viewportSize, .zoom = req.zoom,
-          .classicTintColor = tintColor, .isPasteOrDrag = isPasteOrDrag,
-          .showAllFloors = showAllFloors, .floorVisibilityMode = visMode,
-          .suppressWash = suppressWash, .subtleEraseCursor = subtleEraseCursor,
+          .classicTintColor = opts.tintColor,
+          .isPasteOrDrag = opts.isPasteOrDrag,
+          .showAllFloors = opts.showAllFloors,
+          .floorVisibilityMode = opts.visMode,
+          .suppressWash = opts.suppressWash,
+          .subtleEraseCursor = opts.subtleEraseCursor,
       });
 }
 
@@ -396,10 +379,16 @@ void PreviewOverlay::renderActiveStrokePass(const PreviewRenderRequest &req,
         });
   }
   if (tracker->isEraseStroke() && req.footprintMask.has_value()) {
-    renderFootprintMaskOverlay(req, viewFloor, tintColor,
-                               effectiveVs->show_all_floors,
-                               effectiveVs->floor_visibility_mode, false, true,
-                               true);
+    renderFootprintMaskOverlay(
+        req, FootprintMaskOverlayOptions{
+                 .viewFloor = viewFloor,
+                 .tintColor = tintColor,
+                 .showAllFloors = effectiveVs->show_all_floors,
+                 .visMode = effectiveVs->floor_visibility_mode,
+                 .isPasteOrDrag = false,
+                 .suppressWash = true,
+                 .subtleEraseCursor = true,
+             });
   }
 }
 
@@ -441,9 +430,14 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
   if (useFootprintMaskLod) {
     const int viewFloor =
         req.currentFloor.value_or(static_cast<int>(req.anchorWorldPos.z));
-    renderFootprintMaskOverlay(req, viewFloor, getPreviewStyleColor(req.style),
-                               show_all_floors_, floor_visibility_mode_,
-                               req.isPasteOrDrag, false, false);
+    renderFootprintMaskOverlay(
+        req, FootprintMaskOverlayOptions{
+                 .viewFloor = viewFloor,
+                 .tintColor = getPreviewStyleColor(req.style),
+                 .showAllFloors = show_all_floors_,
+                 .visMode = floor_visibility_mode_,
+                 .isPasteOrDrag = req.isPasteOrDrag,
+             });
     return;
   }
 
@@ -484,9 +478,16 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
         (frame_cache_.hasAnyZone || frame_cache_.hasAnyEraseFootprint)) {
       const bool subtleErase =
           frame_cache_.hasAnyEraseFootprint && !frame_cache_.hasAnyZone;
-      renderFootprintMaskOverlay(req, viewFloor, tintColor, show_all_floors_,
-                                 floor_visibility_mode_, req.isPasteOrDrag,
-                                 subtleErase, subtleErase);
+      renderFootprintMaskOverlay(
+          req, FootprintMaskOverlayOptions{
+                   .viewFloor = viewFloor,
+                   .tintColor = tintColor,
+                   .showAllFloors = show_all_floors_,
+                   .visMode = floor_visibility_mode_,
+                   .isPasteOrDrag = req.isPasteOrDrag,
+                   .suppressWash = subtleErase,
+                   .subtleEraseCursor = subtleErase,
+               });
       gpuMaskSubmitted = true;
     }
     renderSpecialOverlaysPass(req, viewFloor, tileSizePx,
@@ -512,8 +513,13 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
       Core::RenderLodPolicy::isSpriteSilhouetteAllowed(req.zoom);
   SpritePassOutput spriteOut{};
   if (!skipSpritesForLod && !frame_cache_.renderEntries.empty()) {
-    spriteOut = renderSpritePass(req, viewFloor, tileSizePx, tintColor,
-                                 isModern, wantSpriteSilhouette, fullCacheHit);
+    spriteOut = renderSpritePass(
+        req, SpritePassOptions{
+                 .viewFloor = viewFloor,
+                 .isModern = isModern,
+                 .needResolvedParts = wantSpriteSilhouette,
+                 .cacheHit = fullCacheHit,
+             });
   }
 
   PreviewSilhouetteRenderOutcome silOutcome{};
@@ -541,9 +547,16 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
       const bool suppressWash =
           subtleErase ||
           (!skipSpritesForLod && req.footprintMask->zone_color == 0u);
-      renderFootprintMaskOverlay(req, viewFloor, tintColor, show_all_floors_,
-                                 floor_visibility_mode_, req.isPasteOrDrag,
-                                 suppressWash, subtleErase);
+      renderFootprintMaskOverlay(
+          req, FootprintMaskOverlayOptions{
+                   .viewFloor = viewFloor,
+                   .tintColor = tintColor,
+                   .showAllFloors = show_all_floors_,
+                   .visMode = floor_visibility_mode_,
+                   .isPasteOrDrag = req.isPasteOrDrag,
+                   .suppressWash = suppressWash,
+                   .subtleEraseCursor = subtleErase,
+               });
       gpuMaskSubmitted = true;
     }
   }

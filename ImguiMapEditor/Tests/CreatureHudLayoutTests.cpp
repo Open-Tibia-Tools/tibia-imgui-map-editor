@@ -182,19 +182,47 @@ void testTimerLayoutVisibilityAndFormatting() {
 
 void testRenderGatingThresholds() {
   // Master toggle + minimap + zoom cutoff (>= 0.10f, independent of 0.20f LOD)
-  require(shouldRenderCreatureHud(true, true, true, false, 1.0f),
+  require(shouldRenderCreatureHud({.show_creatures = true,
+                                   .show_creature_names = true,
+                                   .show_creature_timers = true,
+                                   .show_as_minimap = false},
+                                  1.0f),
           "all enabled at 100%");
-  require(shouldRenderCreatureHud(true, true, false, false, 0.15f),
+  require(shouldRenderCreatureHud({.show_creatures = true,
+                                   .show_creature_names = true,
+                                   .show_creature_timers = false,
+                                   .show_as_minimap = false},
+                                  0.15f),
           "names only at 15% (below 20% OVERLAY_ZOOM_THRESHOLD)");
-  require(shouldRenderCreatureHud(true, false, true, false, 0.10f),
+  require(shouldRenderCreatureHud({.show_creatures = true,
+                                   .show_creature_names = false,
+                                   .show_creature_timers = true,
+                                   .show_as_minimap = false},
+                                  0.10f),
           "timers only at exact 10% boundary");
-  require(!shouldRenderCreatureHud(true, true, true, false, 0.099f),
+  require(!shouldRenderCreatureHud({.show_creatures = true,
+                                    .show_creature_names = true,
+                                    .show_creature_timers = true,
+                                    .show_as_minimap = false},
+                                   0.099f),
           "hidden below 10% zoom");
-  require(!shouldRenderCreatureHud(false, true, true, false, 1.0f),
+  require(!shouldRenderCreatureHud({.show_creatures = false,
+                                    .show_creature_names = true,
+                                    .show_creature_timers = true,
+                                    .show_as_minimap = false},
+                                   1.0f),
           "master show_creatures=false hides both");
-  require(!shouldRenderCreatureHud(true, false, false, false, 1.0f),
+  require(!shouldRenderCreatureHud({.show_creatures = true,
+                                    .show_creature_names = false,
+                                    .show_creature_timers = false,
+                                    .show_as_minimap = false},
+                                   1.0f),
           "both sub-toggles false skips render");
-  require(!shouldRenderCreatureHud(true, true, true, true, 1.0f),
+  require(!shouldRenderCreatureHud({.show_creatures = true,
+                                    .show_creature_names = true,
+                                    .show_creature_timers = true,
+                                    .show_as_minimap = true},
+                                   1.0f),
           "minimap mode suppresses creature HUD");
 }
 

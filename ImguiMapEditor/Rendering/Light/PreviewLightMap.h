@@ -27,11 +27,10 @@ public:
   void addLight(float pixel_x, float pixel_y, uint8_t intensity, uint8_t color);
   void resolvePixels();
 
-  // Read-only test/diagnostic helpers:
+  // Read-only accessors:
   int getWidth() const noexcept { return grid_w_; }
   int getHeight() const noexcept { return grid_h_; }
   const std::vector<uint8_t> &getPixels() const noexcept { return pixels_; }
-  void getTexelRGB(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const noexcept;
 
 private:
   struct Entry {

@@ -3,7 +3,6 @@
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
-#include "ItemCompositor.h"
 #include "UiSpriteFactory.h"
 // INTENTIONAL LAYER EXCEPTION: SpriteManager is the architectural bridge
 // between async I/O and GPU resource management. It owns Rendering-layer
@@ -63,12 +62,6 @@ public:
   [[nodiscard]] bool isFailed(uint32_t sprite_id) const;
   [[nodiscard]] std::pair<uint16_t, uint16_t>
   getSpriteDimensions(uint32_t sprite_id) const;
-  [[nodiscard]] size_t getPendingLoadCount() const;
-
-  using SpritesLoadedCallback = std::function<void()>;
-  void setSpritesLoadedCallback(SpritesLoadedCallback cb) {
-    on_sprites_loaded_ = std::move(cb);
-  }
 
   [[nodiscard]] std::shared_ptr<IO::ISpriteSource> getSpriteSource() const {
     return sprite_source_;
@@ -129,8 +122,6 @@ public:
   [[nodiscard]] uint64_t getCacheGeneration() const noexcept {
     return cache_generation_;
   }
-
-  ItemCompositor &getItemCompositor() { return *item_compositor_; }
 
   CreatureSpriteService &getCreatureSpriteService() {
     return *creature_sprite_service_;
@@ -199,7 +190,6 @@ private:
   Rendering::AtlasManager atlas_manager_;
 
   std::unique_ptr<UiSpriteFactory> ui_sprite_factory_;
-  std::unique_ptr<ItemCompositor> item_compositor_;
   uint64_t generation_ = 1;
   uint64_t cache_generation_ = 1;
 
@@ -211,7 +201,7 @@ private:
   Rendering::SpriteAlphaMaskCache alpha_mask_cache_;
   Rendering::SpriteVisualSignatureCache visual_signature_cache_;
 
-  SpritesLoadedCallback on_sprites_loaded_;
+  std::vector<uint32_t> request_scratch_;
   bool use_transparency_ = false;
 };
 

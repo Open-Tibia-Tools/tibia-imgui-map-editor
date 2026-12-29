@@ -1,10 +1,9 @@
 #include "BrushRegistry.h"
 
-#include "Brushes/BrushTileResolver.h"
 #include "Domain/Item.h"
 #include "Domain/Outfit.h"
-#include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/IClientDataProvider.h"
+#include "Domain/ItemFactory.h"
 #include "Types/BorderBrush.h"
 #include "Types/CreatureBrush.h"
 #include "Types/PlaceholderBrush.h"
@@ -286,7 +285,7 @@ IBrush *BrushRegistry::getOrCreatePlaceholderBrush(const std::string &name) {
 }
 
 void BrushRegistry::setClientDataService(
-    Services::ClientDataService *clientData) {
+    Domain::IClientDataProvider *clientData) {
   clientData_ = clientData;
   for (auto &[itemId, brush] : raw_brushes_) {
     if (brush && brush->getType() == BrushType::Raw) {
@@ -463,12 +462,6 @@ BrushRegistry::getRegisteredBrushesForItem(uint16_t itemId) const noexcept {
              : std::span<IBrush *const>{};
 }
 
-IBrush *BrushRegistry::resolveBrushForTile(const Domain::Tile &tile,
-                                           bool includeHouse) const {
-  return BrushTileResolver::resolveRegistryBrushForTile(*this, tile,
-                                                        includeHouse);
-}
-
 BrushId BrushRegistry::getBrushId(const IBrush *brush) const {
   if (!brush) return InvalidBrushId;
   const auto it = brush_ids_.find(brush);
@@ -486,8 +479,8 @@ BrushRegistry::createItem(uint16_t itemId,
                           std::optional<uint16_t> subtype) const {
   const auto *itemType =
       clientData_ ? clientData_->getItemTypeByServerId(itemId) : nullptr;
-  return Services::ItemFactory::create(
-      itemId, itemType, Services::ItemInitParams{.subtype = subtype});
+  return Domain::ItemFactory::create(
+      itemId, itemType, Domain::ItemInitParams{.subtype = subtype});
 }
 
 void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
@@ -531,7 +524,6 @@ void BrushRegistry::clear() {
   brushes_by_id_.clear();
   ++brush_mutation_epoch_;
   ++named_brush_epoch_;
-  ++brush_clear_epoch_;
 }
 
 void BrushRegistry::clearMaterials() {
@@ -554,7 +546,6 @@ void BrushRegistry::clearMaterials() {
   brushes_by_id_ = std::move(preservedById);
   ++brush_mutation_epoch_;
   ++named_brush_epoch_;
-  ++brush_clear_epoch_;
 }
 
 std::vector<IBrush *> BrushRegistry::getAllBrushes() const {

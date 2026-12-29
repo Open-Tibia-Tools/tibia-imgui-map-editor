@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../MapFormatProfile.h"
+#include "Domain/MapFormatProfile.h"
 #include "IZoneStore.h"
 #include "TileZoneStoreBase.h"
 #include <cstdint>
@@ -96,7 +96,6 @@ public:
     return zones_;
   }
   void setDefinitions(std::unordered_map<uint16_t, std::string> defs);
-  void clearDefinitions();
 
   // Tile assignments
   bool addZoneId(const Position &pos, uint16_t zone_id);

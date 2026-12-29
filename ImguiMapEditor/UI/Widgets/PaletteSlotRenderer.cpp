@@ -141,9 +141,11 @@ void drawGridCellLabel(ImDrawList *dl, float x0, float x1, float y1,
   const float lineH = ImGui::GetTextLineHeight();
   const float centerX = x0 + cellW * 0.5f;
 
-  char buf1[128], buf2[128];
+  std::array<char, 128> buf1{};
+  std::array<char, 128> buf2{};
   const SplitLabelResult lines = splitLabelIntoTwoLines(
-      label, std::max(8.0f, cellW - 4.0f), buf1, sizeof(buf1), buf2, sizeof(buf2));
+      label, std::max(8.0f, cellW - 4.0f), buf1.data(), buf1.size(),
+      buf2.data(), buf2.size());
   if (lines.line1.empty()) return;
 
   dl->PushClipRect(ImVec2(x0 + 2.0f, labelTop + 1.0f), ImVec2(x1 - 2.0f, y1 - 1.0f), true);
@@ -230,11 +232,6 @@ ImU32 getDogEarColor(PaletteDogEarCategory category, bool isLightTheme) noexcept
   }
 }
 
-ImVec4 getDogEarColorVec4(PaletteDogEarCategory category,
-                          bool isLightTheme) noexcept {
-  return ImGui::ColorConvertU32ToFloat4(getDogEarColor(category, isLightTheme));
-}
-
 float paletteGridLabelHeight() {
   if (ImGui::GetCurrentContext() == nullptr) return kPaletteSlotLabelHeight;
   Typography::ScopedFont smallFont(Typography::Role::Small);
@@ -283,9 +280,10 @@ void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
                                     : std::string_view(preview.fallbackLabel);
 
   Typography::ScopedFont smallFont(Typography::Role::Small);
-  char fallbackBuf[64];
+  std::array<char, 64> fallbackBuf{};
   const std::string_view fitted = ellipsizeToBuffer(
-      rawFallback, std::max(4.0f, (pMax.x - pMin.x) - 4.0f), fallbackBuf, sizeof(fallbackBuf));
+      rawFallback, std::max(4.0f, (pMax.x - pMin.x) - 4.0f),
+      fallbackBuf.data(), fallbackBuf.size());
   if (fitted.empty()) return;
 
   const ImVec2 textSz = ImGui::CalcTextSize(fitted.data(), fitted.data() + fitted.size());
@@ -412,9 +410,9 @@ void renderListRow(ImDrawList *dl, const PaletteListRowRenderSpec &spec,
   if (nameMaxW <= 4.0f || spec.displayName.empty()) return;
 
   Typography::ScopedFont bodyFont(Typography::Role::Body);
-  char nameBuf[256];
-  const std::string_view fitted =
-      ellipsizeToBuffer(spec.displayName, nameMaxW, nameBuf, sizeof(nameBuf));
+  std::array<char, 256> nameBuf{};
+  const std::string_view fitted = ellipsizeToBuffer(
+      spec.displayName, nameMaxW, nameBuf.data(), nameBuf.size());
   if (fitted.empty()) return;
 
   const float nameY = std::floor(y0 + (rowH - ImGui::GetTextLineHeight()) * 0.5f);

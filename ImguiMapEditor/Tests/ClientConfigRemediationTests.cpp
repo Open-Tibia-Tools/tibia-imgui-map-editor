@@ -15,7 +15,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
-#include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/ClientConfigRemediationCoreTests.h"
@@ -224,7 +223,7 @@ void testClientConfigControllerDraftsLocksAndReload(const fs::path& tmp) {
     model.selectClient(2u);
     model.setTextField(ClientConfigTextField::Name, "Draft Edited", true);
     require(model.deleteClient(2u), "Deleting non-active client in draft should succeed");
-    require(reg.getVersionCount() == 2u && reg.getVersion(2u)->getName() == "Secondary 8.60",
+    require(reg.getVersionsMap().size() == 2u && reg.getVersion(2u)->getName() == "Secondary 8.60",
             "Live registry must remain completely untouched before saveAll()");
     model.discardChanges();
     require(!model.status().has_dirty && model.status().total_draft_count == 2u &&
@@ -342,8 +341,8 @@ void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
 
     ClientVersionRegistry reg;
     reg.setClientsFilePath(tmp / "inline_origin_clients.toml");
-    reg.loadTemplates(ClientVersionPersistence::loadTemplatesFromToml(
-        StoragePaths::findBundledTemplatesToml()));
+    ConfigService dummyCfg;
+    require(reg.loadDefaults(dummyCfg), "loadDefaults failed");
 
     ClientConfigurationController ctrl;
     ctrl.init(&reg, nullptr);
@@ -495,12 +494,11 @@ void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
     dialog.initialize(&reg, &config);
     StartupController startup(dialog, mapOps, config, reg, recent, state);
 
-    const auto& rows = startup.getCachedClientRows();
-    require(rows.size() == 2u && rows[1].index == 2u && rows[1].files_valid && rows[1].configured,
-            "StartupController cached ClientRowCache mismatch");
-
     // Prove AvailableClientsPanel cached presentation does zero live FS I/O after cache capture
-    const ClientRowCache frozenRow = rows[1];
+    const ClientRowCache frozenRow =
+        AvailableClientsPanel::buildRowCache(proto, reg.getDefaultVersion());
+    require(frozenRow.index == 2u && frozenRow.files_valid && frozenRow.configured,
+            "AvailableClientsPanel::buildRowCache mismatch");
     std::error_code ec;
     fs::remove_all(protoDir, ec);
     const auto pres = AvailableClientsPanel::buildRowPresentation(frozenRow, &peeked);
@@ -568,7 +566,7 @@ int main() {
     try {
         TempDirGuard tmp("tme-client-config-remediation-tests");
         RemediationCoreTests::testAtomicFileWrites(tmp.path);
-        RemediationCoreTests::testStoragePaths();
+        RemediationCoreTests::testStoragePaths(tmp.path);
         RemediationCoreTests::testConfigServiceTomlRoundTrip(tmp.path);
         RemediationCoreTests::testAppSettingsAndTypography(tmp.path);
         RemediationCoreTests::testClientVersionPersistenceToml(tmp.path);

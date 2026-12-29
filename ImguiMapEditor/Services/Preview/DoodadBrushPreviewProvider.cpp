@@ -8,7 +8,7 @@
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
 #include "PreviewService.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
 #include <array>
@@ -30,7 +30,8 @@ uint32_t randomUint32() {
 } // namespace
 
 DoodadBrushPreviewProvider::DoodadBrushPreviewProvider(
-    const Brushes::DoodadBrush &brush, const BrushSettingsService *brushSettings,
+    const ::MapEditor::Brushes::DoodadBrush &brush,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map)
     : brush_(brush), brushSettings_(brushSettings), map_(map),
       previewNonce_(1337u) {
@@ -73,15 +74,23 @@ bool DoodadBrushPreviewProvider::checkSettingsChanged() const {
          mapRev != lastMapRevision_;
 }
 
-const std::vector<PreviewTileData> &DoodadBrushPreviewProvider::getTiles() const {
+void DoodadBrushPreviewProvider::prepareFootprint() {
+  ensureStampAndMaskCached();
+}
+
+void DoodadBrushPreviewProvider::prepare() {
   if (checkSettingsChanged()) {
     needsRegen_ = true;
   }
 
   if (needsRegen_) {
     buildPreview();
+  } else {
+    ensureStampAndMaskCached();
   }
+}
 
+const std::vector<PreviewTileData> &DoodadBrushPreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -149,7 +158,7 @@ size_t DoodadBrushPreviewProvider::getEstimatedChunkCount() const {
                                      anchor_);
 }
 
-void DoodadBrushPreviewProvider::ensureStampAndMaskCached() const {
+void DoodadBrushPreviewProvider::ensureStampAndMaskCached() {
   const StampKey key = makeCurrentStampKey();
   if (stampCacheValid_ && cachedStampKey_ == key) {
     return;
@@ -178,8 +187,7 @@ void DoodadBrushPreviewProvider::ensureStampAndMaskCached() const {
 
 std::optional<PreviewFootprintMaskView>
 DoodadBrushPreviewProvider::getFootprintMask() const {
-  ensureStampAndMaskCached();
-  if (cachedFootprintMask_.empty()) {
+  if (!stampCacheValid_ || cachedFootprintMask_.empty()) {
     return std::nullopt;
   }
   const bool ctrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
@@ -220,7 +228,7 @@ void DoodadBrushPreviewProvider::invalidate() {
   needsRegen_ = true;
 }
 
-void DoodadBrushPreviewProvider::buildErasePreview() const {
+void DoodadBrushPreviewProvider::buildErasePreview() {
   const Brushes::DoodadBrush::EraseOptions eraseOptions{
       .matchingBrushOnly = lastEraseLike_,
       .preserveComplexItems = lastLeaveUnique_,
@@ -289,7 +297,7 @@ void DoodadBrushPreviewProvider::buildErasePreview() const {
   }
 }
 
-void DoodadBrushPreviewProvider::buildPreview() const {
+void DoodadBrushPreviewProvider::buildPreview() {
   lastPreviewKey_ = makeCurrentStampKey();
   currentSeed_ = lastPreviewKey_.seed;
   lastForcePlace_ = Brushes::Modifiers::isForcePlace(modifiers_);
@@ -344,8 +352,15 @@ void DoodadBrushPreviewProvider::buildPreview() const {
     tiles_.clear();
     tiles_.reserve(eval.rawStamp.size());
     for (size_t i = 0; i < eval.rawStamp.size(); ++i) {
-      auto previewTile = eval.rawStamp[i];
+      const auto &src = eval.rawStamp[i];
+      PreviewTileData previewTile(src.relativePosition);
+      previewTile.composite_group_id = src.composite_group_id;
       previewTile.is_invalid = eval.tileSkips[i].has_value();
+      previewTile.items.reserve(src.items.size());
+      for (const auto &item : src.items) {
+        previewTile.addItem(item.itemId, item.subtype, 0.0f,
+                            item.explicit_subtype);
+      }
       tiles_.push_back(std::move(previewTile));
     }
   }

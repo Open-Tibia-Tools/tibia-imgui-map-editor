@@ -9,6 +9,7 @@
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "BucketFillTestHelpers.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
@@ -17,6 +18,7 @@
 #include "Domain/House.h"
 #include "Domain/ItemType.h"
 #include "Domain/MapBrushSessionState.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -35,6 +37,7 @@ namespace BrushActivationRotationTests {
 using namespace BucketFillTestHelpers;
 using namespace MapEditor;
 using namespace MapEditor::Core;
+using MapEditor::Domain::Selection::SelectionEntry;
 
 inline void addRotatableItemType(Services::ClientDataService &cd, uint16_t id,
                                  uint16_t rotateTo) {
@@ -86,7 +89,11 @@ inline void runAll() {
 
   AppLogic::MapTabManager tabManager;
   tabManager.setClientData(&cd);
-  tabManager.createNewMap(16, 16, 1098);
+  {
+    auto initMap = std::make_unique<Domain::ChunkedMap>();
+    initMap->createNew(16, 16, 1098);
+    tabManager.openMap(std::move(initMap));
+  }
   auto *session = tabManager.getActiveSession();
   auto *map = session->getMap();
   const Position chairPos{5, 5, 7};
@@ -117,7 +124,9 @@ inline void runAll() {
 
   Domain::SelectionSettings selSettings;
   selSettings.use_pixel_perfect = false;
-  Controllers::MapInputController inputCtrl(selSettings, &cd);
+  Controllers::MapInputController inputCtrl(
+      selSettings, &cd,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&modeCoord);
 
@@ -145,30 +154,30 @@ inline void runAll() {
 
   // 2) Active DoodadBrush + non-empty selection (e.g. Magic Wand):
   //    Z/X and Shift+Z/X must cycle the brush under cursor, NOT rotate selected chair or toggle zones.
-  session->getSelectionService().selectItem(map, chairPos, 0);
+  session->getSelectionService().addEntity(SelectionEntry::forItem(chairPos, 0u, 1650u));
   check(!session->getSelectionService().isEmpty(), "Precondition: chair selected");
-  const int var0 = ctrl.getBrushVariation();
+  const size_t var0 = chairDoodad->getVariation();
   const bool zonesBefore = viewSettings.show_zones;
 
   hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
-  check(ctrl.getBrushVariation() == var0 + 1 &&
+  check(chairDoodad->getVariation() == var0 + 1u &&
             tile->getItem(0)->getServerId() == 1650,
         "X in Paint mode with Doodad must advance brush variation without rotating selected chair");
 
   hkCtrl.processKey(KeyCode::Z, KeyMod::None, true, false);
-  check(ctrl.getBrushVariation() == var0 &&
+  check(chairDoodad->getVariation() == var0 &&
             tile->getItem(0)->getServerId() == 1650,
         "Z in Paint mode with Doodad must rewind brush variation without rotating selected chair");
 
   const auto seedBefore = session->getPreviewService().getCurrentSeed();
   hkCtrl.processKey(KeyCode::X, KeyMod::Shift, true, false);
-  check(ctrl.getBrushVariation() == (var0 + 1) % 4 &&
+  check(chairDoodad->getVariation() == (var0 + 1u) % 4u &&
             session->getPreviewService().getCurrentSeed() == seedBefore &&
             tile->getItem(0)->getServerId() == 1650,
         "Shift+X with Doodad must cycle variant in-place without rotating selected chair");
 
   hkCtrl.processKey(KeyCode::Z, KeyMod::Shift, true, false);
-  check(ctrl.getBrushVariation() == var0 &&
+  check(chairDoodad->getVariation() == var0 &&
             session->getPreviewService().getCurrentSeed() == seedBefore &&
             viewSettings.show_zones == zonesBefore &&
             tile->getItem(0)->getServerId() == 1650,
@@ -191,7 +200,7 @@ inline void runAll() {
 
   // 4) Selection clearing vs Bucket/Tab preservation via CanvasModeCoordinator:
   // 4a) Select -> activateBrush (Paint) clears selection.
-  session->getSelectionService().selectGround(map, chairPos);
+  session->getSelectionService().addEntity(SelectionEntry::forGround(chairPos, 100u));
   modeCoord.activateBrush(g1, BrushActivationReason::UserPick);
   check(ctrl.getActiveTool() == CanvasBaseTool::Paint &&
             session->getSelectionService().isEmpty(),
@@ -199,7 +208,7 @@ inline void runAll() {
 
   // 4b) Select -> Space (resume Paint) clears selection.
   modeCoord.setBaseTool(CanvasBaseTool::Select);
-  session->getSelectionService().selectGround(map, chairPos);
+  session->getSelectionService().addEntity(SelectionEntry::forGround(chairPos, 100u));
   check(modeCoord.toggleSelectionTool() &&
             ctrl.getActiveTool() == CanvasBaseTool::Paint &&
             session->getSelectionService().isEmpty(),
@@ -207,7 +216,7 @@ inline void runAll() {
 
   // 4c) Select -> toggleBucketMode() preserves selection.
   modeCoord.setBaseTool(CanvasBaseTool::Select);
-  session->getSelectionService().selectGround(map, chairPos);
+  session->getSelectionService().addEntity(SelectionEntry::forGround(chairPos, 100u));
   check(modeCoord.toggleBucketMode(true) && ctrl.isBucketMode() &&
             !session->getSelectionService().isEmpty(),
         "Select -> toggleBucketMode() must preserve selection mask");
@@ -230,7 +239,7 @@ inline void runAll() {
   // 4f) Select -> beginBucketHold() preserves selection.
   modeCoord.cancelBucketMode();
   modeCoord.setBaseTool(CanvasBaseTool::Select);
-  session->getSelectionService().selectGround(map, chairPos);
+  session->getSelectionService().addEntity(SelectionEntry::forGround(chairPos, 100u));
   check(modeCoord.beginBucketHold() && ctrl.isBucketMode() &&
             !session->getSelectionService().isEmpty(),
         "Select -> beginBucketHold() must preserve selection mask");
@@ -247,7 +256,7 @@ inline void runAll() {
 
   // 4g-ii) Bucket mode with selected chair: Z/X rotates selection & Shift+Z toggles zones.
   session->getSelectionService().clear();
-  session->getSelectionService().selectItem(map, chairPos, 0);
+  session->getSelectionService().addEntity(SelectionEntry::forItem(chairPos, 0u, 1650u));
   const bool zonesBeforeBucket = viewSettings.show_zones;
   hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
   check(tile->getItem(0)->getServerId() == 1651,
@@ -271,7 +280,7 @@ inline void runAll() {
   for (IBrush *nonVarBrush : {static_cast<IBrush *>(rawBrush),
                               static_cast<IBrush *>(wallBrush)}) {
     modeCoord.activateBrush(nonVarBrush, BrushActivationReason::UserPick);
-    session->getSelectionService().selectItem(map, chairPos, 0);
+    session->getSelectionService().addEntity(SelectionEntry::forItem(chairPos, 0u, 1650u));
     hkCtrl.processKey(KeyCode::X, KeyMod::None, true, false);
     check(tile->getItem(0)->getServerId() == 1651,
           "X on non-variable Paint brush with selection must fall through to rotate CW");
@@ -282,7 +291,7 @@ inline void runAll() {
 
   // 4h) Tab switch restoreMapScopedBrushState (HouseBrush) preserves selection.
   modeCoord.setBaseTool(CanvasBaseTool::Select);
-  session->getSelectionService().selectGround(map, chairPos);
+  session->getSelectionService().addEntity(SelectionEntry::forGround(chairPos, 100u));
   Domain::MapBrushSessionState savedState;
   savedState.house_id = 77;
   savedState.active_brush = Domain::ActiveMapScopedBrush::House;

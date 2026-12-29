@@ -3,19 +3,72 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
-#include "BrushUtils.h"
-#include "Brushes/Behaviors/WeightedSelection.h"
+#include "Brushes/Types/BrushUtils.h"
+#include "Brushes/Types/GroundBorderUpdater.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
-#include <algorithm>
-#include <ranges>
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 
 namespace MapEditor::Brushes {
+
+namespace {
+
+bool hasOuterZilchNeighbor(const BrushRegistry &registry,
+                           const Domain::ChunkedMap &map,
+                           const Domain::Position &pos) {
+  for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+      if (dx == 0 && dy == 0) {
+        continue;
+      }
+      const auto *neighborTile = map.getTile(pos.x + dx, pos.y + dy, pos.z);
+      const auto *neighborBrush =
+          neighborTile ? GroundBrush::resolveGroundBrush(registry, *neighborTile)
+                       : nullptr;
+      if (neighborBrush && neighborBrush->getRules().hasOuterZilchBorderRule()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void clearStaleBordersOnVoidTile(const BrushRegistry &registry,
+                                 Domain::ChunkedMap &map, Domain::Tile &tile,
+                                 const Domain::Position &pos) {
+  bool changed = false;
+  if (tile.hasOptionalBorder()) {
+    tile.setOptionalBorder(false);
+    tile.setOptionalBorderBrushId(InvalidBrushId);
+    changed = true;
+  }
+  if (GroundBrush::isStandaloneGroundBorder(registry, tile.getGround())) {
+    tile.removeGround();
+    tile.setGroundBrushId(InvalidBrushId);
+    changed = true;
+  }
+  if (tile.removeItemsIf([&registry](const Domain::Item *item) {
+        return Helpers::isItemGroundBorder(item, registry);
+      }) > 0) {
+    changed = true;
+  }
+  if (changed) {
+    tile.markDirty();
+  }
+  if (Domain::canPruneEmptyTile(map, tile)) {
+    map.removeTile(pos);
+  }
+}
+
+} // namespace
+
+std::string GroundBrush::normalizeName(const std::string &value) {
+  return GroundRuleStore::normalizeName(value);
+}
 
 uint16_t GroundBrush::resolveBorderBaseGroundId(
     const BrushRegistry &registry, uint16_t itemId,
@@ -84,9 +137,7 @@ bool GroundBrush::isStandaloneGroundBorder(const BrushRegistry &registry,
   }
   for (const auto *brush : registry.getRegisteredBrushesForItem(sid)) {
     if (const auto *gb = asBrush<GroundBrush>(brush)) {
-      if (std::ranges::any_of(gb->getGroundItems(), [sid](const auto &entry) {
-            return entry.first == sid;
-          })) {
+      if (gb->getRules().hasGroundItem(sid)) {
         return false;
       }
     }
@@ -128,7 +179,7 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
   const uint16_t groundId = static_cast<uint16_t>(ground->getServerId());
   for (auto *brush : registry.getRegisteredBrushesForItem(groundId)) {
     if (const auto *groundBrush = asBrush<GroundBrush>(brush);
-        groundBrush && groundBrush->hasDrawableGroundItem(groundId)) {
+        groundBrush && groundBrush->getRules().hasDrawableGroundItem(groundId)) {
       return groundBrush;
     }
   }
@@ -139,7 +190,8 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
       baseGroundId != 0) {
     for (auto *brush : registry.getRegisteredBrushesForItem(baseGroundId)) {
       if (const auto *groundBrush = asBrush<GroundBrush>(brush);
-          groundBrush && groundBrush->hasDrawableGroundItem(baseGroundId)) {
+          groundBrush &&
+          groundBrush->getRules().hasDrawableGroundItem(baseGroundId)) {
         return groundBrush;
       }
     }
@@ -204,13 +256,47 @@ bool GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   return true;
 }
 
+bool GroundBrush::ownsItem(const Domain::Item *item) const {
+  return item &&
+         rules_.ownsItemId(static_cast<uint16_t>(item->getServerId()));
+}
+
+void GroundBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
+  rules_.collectOwnedItemIds(out);
+}
+
+void GroundBrush::addGroundItem(uint16_t itemId, uint32_t chance) {
+  rules_.addGroundItem(itemId, chance, registry_, this);
+  if (lookId_ == 0) {
+    lookId_ = itemId;
+  }
+}
+
+void GroundBrush::addFriend(const std::string &name) { rules_.addFriend(name); }
+
+void GroundBrush::addEnemy(const std::string &name) { rules_.addEnemy(name); }
+
+void GroundBrush::clearFriends() { rules_.clearFriends(); }
+
+void GroundBrush::addBorderRule(BorderRule rule) {
+  rules_.addBorderRule(std::move(rule), registry_, this);
+}
+
+void GroundBrush::clearBorderRules() {
+  rules_.clearBorderRules(registry_, this);
+}
+
+void GroundBrush::setOptionalBorder(BorderBlock border, bool soloOptional) {
+  rules_.setOptionalBorder(std::move(border), soloOptional, registry_, this);
+}
+
 uint16_t GroundBrush::getPreviewItemId() const {
-  return groundItems_.empty() ? 0 : groundItems_.front().first;
+  return rules_.getPrimaryGroundItemId();
 }
 
 bool GroundBrush::placeGroundTile(Domain::Tile &tile,
                                   const DrawContext &ctx) const {
-  if (groundItems_.empty()) {
+  if (rules_.getGroundItems().empty()) {
     return false;
   }
 
@@ -218,7 +304,8 @@ bool GroundBrush::placeGroundTile(Domain::Tile &tile,
     return false;
   }
 
-  const uint16_t itemId = selectWeightedItem(groundItems_, ctx.rng);
+  const uint16_t itemId =
+      rules_.selectWeightedGroundItem(ctx.rng ? *ctx.rng : registry_.getRng());
   if (itemId == 0) {
     return false;
   }
@@ -260,6 +347,32 @@ bool GroundBrush::eraseFromTile(Domain::Tile &tile) const {
   return removed;
 }
 
+bool GroundBrush::isBorderItem(uint16_t itemId) const {
+  return rules_.isBorderItem(itemId);
+}
+
+bool GroundBrush::connectsTo(const GroundBrush *other) const {
+  if (other == nullptr) {
+    return false;
+  }
+  if (other == this) {
+    return true;
+  }
+  return rules_.connectsTo(other->getNormalizedName());
+}
+
+bool GroundBrush::isEnemyOf(const GroundBrush *other) const noexcept {
+  if (other == nullptr || other == this) {
+    return false;
+  }
+  return rules_.isEnemyOf(other->getNormalizedName());
+}
+
+std::optional<uint16_t>
+GroundBrush::findBorderGroupForItem(uint16_t itemId, EdgeType alignment) const {
+  return rules_.findBorderGroupForItem(itemId, alignment);
+}
+
 void GroundBrush::rebuildAround(Domain::ChunkedMap &map,
                                 const Domain::Position &center,
                                 const DrawContext *ctx) const {
@@ -283,49 +396,9 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
   auto *tile = map.getTile(pos);
 
   if (!tile || !hasEffectiveGround(registry_, *tile)) {
-    bool canBuildOuterZilch = false;
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dx = -1; dx <= 1; ++dx) {
-        if (dx == 0 && dy == 0) {
-          continue;
-        }
-        const auto *neighborTile = map.getTile(pos.x + dx, pos.y + dy, pos.z);
-        const auto *neighborBrush =
-            neighborTile ? resolveGroundBrush(registry_, *neighborTile) : nullptr;
-        if (neighborBrush && neighborBrush->hasOuterZilchBorderRule()) {
-          canBuildOuterZilch = true;
-          break;
-        }
-      }
-      if (canBuildOuterZilch) {
-        break;
-      }
-    }
-
-    if (!canBuildOuterZilch) {
+    if (!hasOuterZilchNeighbor(registry_, map, pos)) {
       if (tile) {
-        bool changed = false;
-        if (tile->hasOptionalBorder()) {
-          tile->setOptionalBorder(false);
-          tile->setOptionalBorderBrushId(InvalidBrushId);
-          changed = true;
-        }
-        if (isStandaloneGroundBorder(registry_, tile->getGround())) {
-          tile->removeGround();
-          tile->setGroundBrushId(InvalidBrushId);
-          changed = true;
-        }
-        if (tile->removeItemsIf([this](const Domain::Item *item) {
-              return Helpers::isItemGroundBorder(item, registry_);
-            }) > 0) {
-          changed = true;
-        }
-        if (changed) {
-          tile->markDirty();
-        }
-        if (Domain::canPruneEmptyTile(map, *tile)) {
-          map.removeTile(pos);
-        }
+        clearStaleBordersOnVoidTile(registry_, map, *tile, pos);
       }
       return;
     }
@@ -338,50 +411,11 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
     }
   }
 
-  const auto *brush = resolveGroundBrush(registry_, *tile);
-  (brush ? brush : this)->updateBorderItems(map, *tile, rng, ctx);
+  GroundBorderUpdater(registry_).updateTileBorders(map, *tile, rng, ctx);
 
   if (!tile->hasGround() && Domain::canPruneEmptyTile(map, *tile)) {
     map.removeTile(pos);
   }
-}
-
-uint16_t GroundBrush::selectWeightedItem(
-    const std::vector<std::pair<uint16_t, uint32_t>> &items,
-    std::mt19937 *rng) const {
-  if (items.empty()) {
-    return 0;
-  }
-
-  uint64_t totalWeight = 0;
-  uint16_t firstNonZeroId = 0;
-  for (const auto &[id, chance] : items) {
-    if (chance == 0) {
-      continue;
-    }
-    if (firstNonZeroId == 0) {
-      firstNonZeroId = id;
-    }
-    totalWeight += static_cast<uint64_t>(chance);
-  }
-
-  if (totalWeight == 0) {
-    return 0;
-  }
-
-  std::uniform_int_distribution<uint64_t> dist(0, totalWeight - 1);
-  const uint64_t roll = dist(rng ? *rng : registry_.getRng());
-  uint64_t cumulative = 0;
-  for (const auto &[id, chance] : items) {
-    if (chance == 0) {
-      continue;
-    }
-    cumulative += static_cast<uint64_t>(chance);
-    if (roll < cumulative) {
-      return id;
-    }
-  }
-  return firstNonZeroId;
 }
 
 } // namespace MapEditor::Brushes

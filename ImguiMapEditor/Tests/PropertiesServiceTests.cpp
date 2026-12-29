@@ -17,6 +17,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/MapPropertyService.h"
+#include "Services/Properties/PositionParser.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyCapabilityResolver.h"
 #include "Services/Properties/PropertyPlanner.h"
@@ -24,7 +25,6 @@
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/PropertiesServiceTestFixture.h"
-#include "Utils/PositionParser.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -49,7 +49,7 @@ static_assert(kMaxItemTier == 255u,
               "kMaxItemTier must match OTBM uint8_t tier ceiling");
 
 void testPositionParser() {
-  using Utils::parsePositionString;
+  using Services::Properties::parsePositionString;
   const Position expected{100, 200, 7};
 
   require(parsePositionString("{x = 100, y = 200, z = 7}") == expected, "Lua table");
@@ -127,7 +127,7 @@ void testTargetResolver(const PropertyServiceCatalog &cat) {
           "fallback picks OnTop item");
 
   // Explicit single-entity selection beats visible Spawn/Creature
-  sel.selectItem(&map, p1, 1);
+  sel.addEntity(SelectionEntry::forItem(p1, 1u, 200u));
   const auto exp_tgt = PropertyTargetResolver::resolveForTileOpen(
       map, &sel, p1,
       {.show_spawns = true,
@@ -178,7 +178,7 @@ void testTargetResolver(const PropertyServiceCatalog &cat) {
           "right-click Properties must be enabled on BORDER_IS_GROUND tile");
 
   // Multi-tile selection: right-click disables Properties; double-click preserves multi-selection
-  sel.selectGround(&map, p1);
+  sel.addEntity(SelectionEntry::forGround(p1, 100u));
   require(sel.getUniqueTileCount() == 2u &&
               !PropertyTargetResolver::resolveContextMenuCapability(
                    map, &sel, p2, {.item_store = &cat.store})
@@ -418,12 +418,12 @@ void testItemPlannerApplierAndEntityInvariants(
               live_rune->getSubtype() == 15u,
           "charges=15 sync failed");
 
-  const size_t h_before = doc.getHistoryManager().entryCount();
+  doc.getHistoryManager().clear();
   const auto noop = PropertyPlanner::planItemEdit(
       map, rune_tgt, rune_caps, PropertyPlanner::readItemProperties(*live_rune));
   require(!noop.has_changes &&
               !PropertyApplier::applyItemEdit(doc, doc, noop).applied &&
-              doc.getHistoryManager().entryCount() == h_before &&
+              !doc.getHistoryManager().canUndo() &&
               doc.notifyCalls() == 1u,
           "no-op skips history and notifications");
 

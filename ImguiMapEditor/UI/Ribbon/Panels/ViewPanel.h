@@ -1,5 +1,5 @@
 #pragma once
-#include "../Interfaces/IRibbonPanel.h"
+#include "UI/Ribbon/Interfaces/IRibbonPanel.h"
 
 namespace MapEditor {
 namespace Domain {
@@ -23,7 +23,6 @@ public:
     ~ViewPanel() override = default;
     
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "View"; }
     const char* GetPanelID() const override { return "View###RibbonView"; }
     void Render() override;
 

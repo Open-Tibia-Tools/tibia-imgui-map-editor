@@ -5,7 +5,6 @@
 #include "Utils/HashUtils.h"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <random>
 #include <vector>
 
@@ -14,6 +13,40 @@ namespace MapEditor::Services::Map {
 namespace {
 
 using namespace Detail;
+
+struct WallNeighbors {
+  bool w = false;
+  bool e = false;
+  bool n = false;
+  bool s = false;
+};
+
+struct WallPushPlanContext {
+  const Domain::ChunkedMap &map;
+  Brushes::BrushRegistry &registry;
+  const Brushes::WallBrush &grabBrush;
+  Domain::Position origin;
+  Domain::Position cursor;
+  int32_t rawDx = 0;
+  int32_t rawDy = 0;
+  WallPushAxis lockedAxis = WallPushAxis::None;
+  bool autoBorder = true;
+  int32_t spanSizeX = 1;
+  int32_t spanSizeY = 1;
+  WallNeighbors neighbors;
+  std::mt19937 &rng;
+};
+
+struct StraightBaySpan {
+  int32_t iMin = 0;
+  int32_t iMax = 0;
+  int32_t effectiveDu = 0;
+};
+
+[[nodiscard]] Domain::Position toAxisPos(bool horiz, int16_t z, int32_t u,
+                                         int32_t v) noexcept {
+  return horiz ? Domain::Position{u, v, z} : Domain::Position{v, u, z};
+}
 
 void cloneHalo(const Domain::ChunkedMap &src, Domain::ChunkedMap &dst,
                int32_t minX, int32_t minY, int32_t maxX, int32_t maxY,
@@ -42,6 +75,46 @@ int32_t clampToAxisExtent(int32_t originCoord, int32_t rawDelta,
     clamped = true;
   }
   return d;
+}
+
+[[nodiscard]] int32_t walkWallSegmentEnd(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    const Brushes::WallBrush &grabBrush, bool horiz, int16_t z, int32_t u0,
+    int32_t v0, int32_t stepDir) {
+  int32_t uEnd = u0;
+  for (int32_t step = 1; step <= kMaxSegmentHalfLen; ++step) {
+    const int32_t u = u0 + step * stepDir;
+    const Domain::Position p = toAxisPos(horiz, z, u, v0);
+    if (!withinMapBounds(map, p.x, p.y, z) ||
+        !connectingWallAt(map, registry, p, grabBrush)) {
+      break;
+    }
+    uEnd = u;
+    if (connectingWallAt(map, registry, toAxisPos(horiz, z, u, v0 - 1),
+                         grabBrush) ||
+        connectingWallAt(map, registry, toAxisPos(horiz, z, u, v0 + 1),
+                         grabBrush)) {
+      break;
+    }
+  }
+  return uEnd;
+}
+
+[[nodiscard]] int32_t clampFreeWallSteps(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    bool horiz, int16_t z, int32_t startU, int32_t startV, int32_t stepU,
+    int32_t stepV, int32_t maxSteps, bool &clamped) {
+  int32_t safeSteps = 0;
+  for (int32_t step = 1; step <= maxSteps; ++step) {
+    const Domain::Position p =
+        toAxisPos(horiz, z, startU + step * stepU, startV + step * stepV);
+    if (anyBaseWallAt(map, registry, p)) {
+      clamped = true;
+      break;
+    }
+    safeSteps = step;
+  }
+  return safeSteps;
 }
 
 void finalizeScratchPlan(const Domain::ChunkedMap &map,
@@ -109,6 +182,319 @@ void finalizeScratchPlan(const Domain::ChunkedMap &map,
   plan.hasMutation = !plan.diffs.empty();
 }
 
+// Case 1: True 2-wall corner — stretch both X and Y walls freely in 2D.
+void planTwoWallCorner(const WallPushPlanContext &ctx, WallPushPullPlan &plan) {
+  const int16_t z = ctx.origin.z;
+  plan.is2DCorner = true;
+  const int32_t xOther = walkWallSegmentEnd(
+      ctx.map, ctx.registry, ctx.grabBrush, true, z, ctx.origin.x, ctx.origin.y,
+      ctx.neighbors.w ? -1 : 1);
+  const int32_t yOther = walkWallSegmentEnd(
+      ctx.map, ctx.registry, ctx.grabBrush, false, z, ctx.origin.y, ctx.origin.x,
+      ctx.neighbors.n ? -1 : 1);
+
+  const int32_t dx =
+      clampToAxisExtent(ctx.origin.x, ctx.rawDx, ctx.map.getWidth(), plan.clamped);
+  const int32_t dy =
+      clampToAxisExtent(ctx.origin.y, ctx.rawDy, ctx.map.getHeight(), plan.clamped);
+  const int32_t xMin = std::min(ctx.origin.x, xOther);
+  const int32_t xMax = std::max(ctx.origin.x, xOther);
+  const int32_t yMin = std::min(ctx.origin.y, yOther);
+  const int32_t yMax = std::max(ctx.origin.y, yOther);
+
+  Domain::ChunkedMap scratchMap;
+  std::vector<Domain::Position> touched;
+  std::vector<Domain::Position> clonedList;
+  cloneHalo(ctx.map, scratchMap, std::min(xMin, ctx.origin.x + dx),
+            std::min(yMin, ctx.origin.y + dy),
+            std::max(xMax, ctx.origin.x + dx),
+            std::max(yMax, ctx.origin.y + dy), z, clonedList);
+
+  int32_t actualDy = 0;
+  if (dy != 0) {
+    const bool hasIn = (xMax - xMin + 1) >= 3;
+    const auto resY = executeAxisRubberStep(
+        ctx.map, ctx.map, scratchMap, ctx.registry, ctx.grabBrush, true, z,
+        ctx.origin.y, dy, xMin, xMax, hasIn ? xMin + 1 : xMin,
+        hasIn ? xMax - 1 : xMax, hasIn, ctx.rng, touched, plan.placedPositions,
+        plan.removedPositions);
+    actualDy = resY.delta;
+    plan.clamped = plan.clamped || resY.clamped;
+  }
+
+  int32_t actualDx = 0;
+  if (dx != 0) {
+    Domain::ChunkedMap midMap;
+    midMap.createNew(ctx.map.getWidth(), ctx.map.getHeight(),
+                     ctx.map.getVersion().client_version);
+    for (const auto &p : clonedList) {
+      if (const auto *t = scratchMap.getTile(p)) midMap.setTile(p, t->clone());
+    }
+    const int32_t yNew = ctx.origin.y + actualDy;
+    const int32_t vyMin = std::min(yNew, yOther);
+    const int32_t vyMax = std::max(yNew, yOther);
+    const bool hasIn = (vyMax - vyMin + 1) >= 3;
+    const auto resX = executeAxisRubberStep(
+        ctx.map, midMap, scratchMap, ctx.registry, ctx.grabBrush, false, z,
+        ctx.origin.x, dx, vyMin, vyMax, hasIn ? vyMin + 1 : vyMin,
+        hasIn ? vyMax - 1 : vyMax, hasIn, ctx.rng, touched,
+        plan.placedPositions, plan.removedPositions);
+    actualDx = resX.delta;
+    plan.clamped = plan.clamped || resX.clamped;
+  }
+
+  plan.deltaX = actualDx;
+  plan.deltaY = actualDy;
+  plan.axis = (std::abs(actualDy) >= std::abs(actualDx))
+                  ? WallPushAxis::Horizontal
+                  : WallPushAxis::Vertical;
+  plan.delta = (plan.axis == WallPushAxis::Horizontal) ? actualDy : actualDx;
+  plan.segmentLength =
+      static_cast<size_t>(std::max(xMax - xMin + 1, yMax - yMin + 1));
+  if (actualDx == 0 && actualDy == 0) return;
+  finalizeScratchPlan(ctx.map, scratchMap, ctx.registry, ctx.grabBrush, touched,
+                      ctx.autoBorder, ctx.rng, plan);
+}
+
+// Case 2: Freestanding wall endpoint — lengthen/shorten along wall and bend in 2D.
+void planFreestandingEndpoint(const WallPushPlanContext &ctx,
+                              WallPushPullPlan &plan) {
+  const int16_t z = ctx.origin.z;
+  const bool horiz = (ctx.neighbors.w != ctx.neighbors.e);
+  const int32_t u0 = horiz ? ctx.origin.x : ctx.origin.y;
+  const int32_t v0 = horiz ? ctx.origin.y : ctx.origin.x;
+  const int32_t duRaw = horiz ? ctx.rawDx : ctx.rawDy;
+  const int32_t dvRaw = horiz ? ctx.rawDy : ctx.rawDx;
+  const int32_t walkDir =
+      horiz ? (ctx.neighbors.w ? -1 : 1) : (ctx.neighbors.n ? -1 : 1);
+
+  const int32_t uOther = walkWallSegmentEnd(
+      ctx.map, ctx.registry, ctx.grabBrush, horiz, z, u0, v0, walkDir);
+
+  int32_t du = clampToAxisExtent(
+      u0, duRaw, horiz ? ctx.map.getWidth() : ctx.map.getHeight(), plan.clamped);
+  int32_t dv = clampToAxisExtent(
+      v0, dvRaw, horiz ? ctx.map.getHeight() : ctx.map.getWidth(), plan.clamped);
+  const int32_t extendDir = -walkDir;
+  if (du != 0 && ((du > 0 ? 1 : -1) != extendDir)) {
+    const int32_t maxShrink = std::abs(u0 - uOther);
+    if (std::abs(du) > maxShrink) {
+      du = (du > 0 ? 1 : -1) * maxShrink;
+      plan.clamped = true;
+    }
+  } else if (du != 0) {
+    du = extendDir *
+         clampFreeWallSteps(ctx.map, ctx.registry, horiz, z, u0, v0, extendDir,
+                            0, std::abs(du), plan.clamped);
+  }
+
+  const int32_t uNew = u0 + du;
+  if (dv != 0) {
+    const int32_t dirV = (dv > 0) ? 1 : -1;
+    dv = dirV * clampFreeWallSteps(ctx.map, ctx.registry, horiz, z, uNew, v0, 0,
+                                   dirV, std::abs(dv), plan.clamped);
+  }
+
+  const Domain::Position bendTip = toAxisPos(horiz, z, uNew, v0 + dv);
+  const Domain::Position otherEnd = toAxisPos(horiz, z, uOther, v0);
+  Domain::ChunkedMap scratchMap;
+  std::vector<Domain::Position> touched;
+  std::vector<Domain::Position> clonedList;
+  cloneHalo(ctx.map, scratchMap, std::min({ctx.origin.x, bendTip.x, otherEnd.x}),
+            std::min({ctx.origin.y, bendTip.y, otherEnd.y}),
+            std::max({ctx.origin.x, bendTip.x, otherEnd.x}),
+            std::max({ctx.origin.y, bendTip.y, otherEnd.y}), z, clonedList);
+
+  if (du != 0) {
+    const int32_t dU = (du > 0) ? 1 : -1;
+    if (dU == extendDir) {
+      touched.push_back(toAxisPos(horiz, z, u0, v0));
+      for (int32_t u = u0 + dU; u != uNew + dU; u += dU) {
+        const Domain::Position p = toAxisPos(horiz, z, u, v0);
+        touched.push_back(p);
+        placeSideWallIfMissing(scratchMap, ctx.registry, p, ctx.grabBrush,
+                               ctx.grabBrush, ctx.rng, plan.placedPositions);
+      }
+    } else {
+      for (int32_t u = u0; u != uNew; u += dU) {
+        const Domain::Position p = toAxisPos(horiz, z, u, v0);
+        touched.push_back(p);
+        removeWallAt(ctx.map, scratchMap, ctx.registry, p, ctx.grabBrush,
+                     plan.removedPositions);
+      }
+      touched.push_back(toAxisPos(horiz, z, uNew, v0));
+    }
+  }
+  if (dv != 0) {
+    const int32_t dV = (dv > 0) ? 1 : -1;
+    touched.push_back(toAxisPos(horiz, z, uNew, v0));
+    for (int32_t v = v0 + dV; v != v0 + dv + dV; v += dV) {
+      const Domain::Position p = toAxisPos(horiz, z, uNew, v);
+      touched.push_back(p);
+      placeSideWallIfMissing(scratchMap, ctx.registry, p, ctx.grabBrush,
+                             ctx.grabBrush, ctx.rng, plan.placedPositions);
+    }
+  }
+
+  plan.deltaX = horiz ? du : dv;
+  plan.deltaY = horiz ? dv : du;
+  plan.axis = (std::abs(plan.deltaY) >= std::abs(plan.deltaX))
+                  ? WallPushAxis::Horizontal
+                  : WallPushAxis::Vertical;
+  plan.delta = (plan.axis == WallPushAxis::Horizontal) ? plan.deltaY : plan.deltaX;
+  plan.segmentLength = static_cast<size_t>(std::abs(uNew - uOther) + 1);
+  if (du == 0 && dv == 0) return;
+  finalizeScratchPlan(ctx.map, scratchMap, ctx.registry, ctx.grabBrush, touched,
+                      ctx.autoBorder, ctx.rng, plan);
+}
+
+// Case 3: Isolated pole — pull a straight wall or a hollow 2D rubber room rectangle.
+void planIsolatedPole(const WallPushPlanContext &ctx, WallPushPullPlan &plan) {
+  const int16_t z = ctx.origin.z;
+  int32_t dx =
+      clampToAxisExtent(ctx.origin.x, ctx.rawDx, ctx.map.getWidth(), plan.clamped);
+  int32_t dy =
+      clampToAxisExtent(ctx.origin.y, ctx.rawDy, ctx.map.getHeight(), plan.clamped);
+  clampIsolatedPoleRect(ctx.map, ctx.registry, ctx.grabBrush, ctx.origin, dx, dy,
+                        plan.clamped);
+  const int32_t xMin = std::min(ctx.origin.x, ctx.origin.x + dx);
+  const int32_t xMax = std::max(ctx.origin.x, ctx.origin.x + dx);
+  const int32_t yMin = std::min(ctx.origin.y, ctx.origin.y + dy);
+  const int32_t yMax = std::max(ctx.origin.y, ctx.origin.y + dy);
+
+  Domain::ChunkedMap scratchMap;
+  std::vector<Domain::Position> touched;
+  std::vector<Domain::Position> clonedList;
+  cloneHalo(ctx.map, scratchMap, xMin, yMin, xMax, yMax, z, clonedList);
+  for (int32_t y = yMin; y <= yMax; ++y) {
+    for (int32_t x = xMin; x <= xMax; ++x) {
+      if (x == xMin || x == xMax || y == yMin || y == yMax) {
+        const Domain::Position sp{x, y, z};
+        touched.push_back(sp);
+        placeSideWallIfMissing(scratchMap, ctx.registry, sp, ctx.grabBrush,
+                               ctx.grabBrush, ctx.rng, plan.placedPositions);
+      }
+    }
+  }
+  plan.deltaX = dx;
+  plan.deltaY = dy;
+  plan.axis = (std::abs(dy) >= std::abs(dx)) ? WallPushAxis::Horizontal
+                                             : WallPushAxis::Vertical;
+  plan.delta = (plan.axis == WallPushAxis::Horizontal) ? dy : dx;
+  if (dx == 0 && dy == 0) return;
+  finalizeScratchPlan(ctx.map, scratchMap, ctx.registry, ctx.grabBrush, touched,
+                      ctx.autoBorder, ctx.rng, plan);
+}
+
+[[nodiscard]] StraightBaySpan resolveStraightBaySpan(
+    int32_t u0, int32_t uCur, int32_t wallMin, int32_t wallMax, int32_t span,
+    WallPushAxis lockedAxis) {
+  const int32_t wallLen = wallMax - wallMin + 1;
+  StraightBaySpan out{.iMin = u0, .iMax = u0, .effectiveDu = 0};
+  if (wallLen < 3) return out;
+  if (span >= wallLen - 2) {
+    out.iMin = wallMin + 1;
+    out.iMax = wallMax - 1;
+    return out;
+  }
+
+  int32_t iMin = u0 - (span - 1) / 2;
+  int32_t iMax = iMin + span - 1;
+  if (iMin < wallMin + 1) {
+    const int32_t s = (wallMin + 1) - iMin;
+    iMin += s;
+    iMax += s;
+  }
+  if (iMax > wallMax - 1) {
+    const int32_t s = iMax - (wallMax - 1);
+    iMin -= s;
+    iMax -= s;
+  }
+  iMin = std::clamp(iMin, wallMin + 1, wallMax - 1);
+  iMax = std::clamp(iMax, iMin, wallMax - 1);
+  const int32_t baseMin = iMin;
+  const int32_t baseMax = iMax;
+  // Dynamically widen toward the cursor after fitting the initial span inside
+  // [wallMin + 1, wallMax - 1] so corner-crossing drags never flip sides.
+  if (lockedAxis == WallPushAxis::None) {
+    iMin = std::clamp(std::min(iMin, uCur), wallMin + 1, wallMax - 1);
+    iMax = std::clamp(std::max(iMax, uCur), iMin, wallMax - 1);
+    if (iMin < baseMin) out.effectiveDu = iMin - baseMin;
+    else if (iMax > baseMax) out.effectiveDu = iMax - baseMax;
+  }
+  out.iMin = iMin;
+  out.iMax = iMax;
+  return out;
+}
+
+// Case 4: Straight wall / T-junction — stretch perpendicularly while widening the bay freely in 2D.
+void planStraightOrTJunction(const WallPushPlanContext &ctx,
+                             WallPushPullPlan &plan) {
+  const int16_t z = ctx.origin.z;
+  WallPushAxis axis = ctx.lockedAxis;
+  if (axis == WallPushAxis::None) {
+    const bool anyH = ctx.neighbors.w || ctx.neighbors.e;
+    const bool anyV = ctx.neighbors.n || ctx.neighbors.s;
+    if (anyH && !anyV) axis = WallPushAxis::Horizontal;
+    else if (anyV && !anyH) axis = WallPushAxis::Vertical;
+    else if (ctx.neighbors.w && ctx.neighbors.e) axis = WallPushAxis::Horizontal;
+    else axis = WallPushAxis::Vertical;
+  }
+
+  const bool horiz = (axis == WallPushAxis::Horizontal);
+  const int32_t u0 = horiz ? ctx.origin.x : ctx.origin.y;
+  const int32_t v0 = horiz ? ctx.origin.y : ctx.origin.x;
+  const int32_t uCur = horiz ? ctx.cursor.x : ctx.cursor.y;
+  const int32_t dvRaw = horiz ? ctx.rawDy : ctx.rawDx;
+
+  const int32_t wallMin = walkWallSegmentEnd(
+      ctx.map, ctx.registry, ctx.grabBrush, horiz, z, u0, v0, -1);
+  const int32_t wallMax = walkWallSegmentEnd(
+      ctx.map, ctx.registry, ctx.grabBrush, horiz, z, u0, v0, 1);
+
+  const int32_t wallLen = wallMax - wallMin + 1;
+  const int32_t span = std::max<int32_t>(1, horiz ? ctx.spanSizeX : ctx.spanSizeY);
+  const bool hasInner = (wallLen >= 3);
+  const StraightBaySpan bay = resolveStraightBaySpan(
+      u0, uCur, wallMin, wallMax, span, ctx.lockedAxis);
+
+  plan.axis = axis;
+  plan.innerWidth =
+      hasInner ? static_cast<size_t>(bay.iMax - bay.iMin + 1) : 0u;
+  plan.segmentLength = hasInner ? static_cast<size_t>(bay.iMax - bay.iMin + 3)
+                                : static_cast<size_t>(wallLen);
+  if (dvRaw == 0) return;
+
+  const int32_t dvClamp = clampToAxisExtent(
+      v0, dvRaw, horiz ? ctx.map.getHeight() : ctx.map.getWidth(), plan.clamped);
+  const int32_t uL = hasInner ? (bay.iMin - 1) : wallMin;
+  const int32_t uR = hasInner ? (bay.iMax + 1) : wallMax;
+  const int32_t vMin = std::min(v0, v0 + dvClamp);
+  const int32_t vMax = std::max(v0, v0 + dvClamp);
+
+  Domain::ChunkedMap scratchMap;
+  std::vector<Domain::Position> touched;
+  std::vector<Domain::Position> clonedList;
+  cloneHalo(ctx.map, scratchMap, horiz ? uL : vMin, horiz ? vMin : uL,
+            horiz ? uR : vMax, horiz ? vMax : uR, z, clonedList);
+
+  const auto stepRes = executeAxisRubberStep(
+      ctx.map, ctx.map, scratchMap, ctx.registry, ctx.grabBrush, horiz, z, v0,
+      dvRaw, wallMin, wallMax, bay.iMin, bay.iMax, hasInner, ctx.rng, touched,
+      plan.placedPositions, plan.removedPositions);
+  plan.delta = stepRes.delta;
+  plan.clamped = stepRes.clamped;
+  if (stepRes.delta == 0) {
+    plan.deltaX = 0;
+    plan.deltaY = 0;
+    return;
+  }
+  plan.deltaX = horiz ? bay.effectiveDu : stepRes.delta;
+  plan.deltaY = horiz ? stepRes.delta : bay.effectiveDu;
+  finalizeScratchPlan(ctx.map, scratchMap, ctx.registry, ctx.grabBrush, touched,
+                      ctx.autoBorder, ctx.rng, plan);
+}
+
 } // namespace
 
 const Brushes::WallBrush *hasMovableWallAt(const Domain::ChunkedMap &map,
@@ -139,10 +525,12 @@ WallPushPullPlan planWallPushPull(const Domain::ChunkedMap &map,
   if (!grabBrush) return plan;
 
   const int16_t z = origin.z;
-  const bool hasW = connectingWallAt(map, registry, {origin.x - 1, origin.y, z}, *grabBrush) != nullptr;
-  const bool hasE = connectingWallAt(map, registry, {origin.x + 1, origin.y, z}, *grabBrush) != nullptr;
-  const bool hasN = connectingWallAt(map, registry, {origin.x, origin.y - 1, z}, *grabBrush) != nullptr;
-  const bool hasS = connectingWallAt(map, registry, {origin.x, origin.y + 1, z}, *grabBrush) != nullptr;
+  const WallNeighbors nb{
+      .w = connectingWallAt(map, registry, {origin.x - 1, origin.y, z}, *grabBrush) != nullptr,
+      .e = connectingWallAt(map, registry, {origin.x + 1, origin.y, z}, *grabBrush) != nullptr,
+      .n = connectingWallAt(map, registry, {origin.x, origin.y - 1, z}, *grabBrush) != nullptr,
+      .s = connectingWallAt(map, registry, {origin.x, origin.y + 1, z}, *grabBrush) != nullptr,
+  };
 
   const int32_t rawDx = cursor.x - origin.x;
   const int32_t rawDy = cursor.y - origin.y;
@@ -156,293 +544,34 @@ WallPushPullPlan planWallPushPull(const Domain::ChunkedMap &map,
   Utils::mixSeed(baseSeed, static_cast<uint32_t>(z));
   std::mt19937 rng(baseSeed);
 
-  Domain::ChunkedMap scratchMap;
-  std::vector<Domain::Position> touched;
-  std::vector<Domain::Position> clonedList;
-
-  // Case 1: True 2-wall corner — stretch both X and Y walls freely in 2D.
-  if (lockedAxis == WallPushAxis::None && (hasW != hasE) && (hasN != hasS)) {
-    plan.is2DCorner = true;
-    const int32_t dirXWalk = hasW ? -1 : 1;
-    const int32_t dirYWalk = hasN ? -1 : 1;
-    int32_t xOther = origin.x;
-    for (int32_t step = 1; step <= kMaxSegmentHalfLen; ++step) {
-      const int32_t x = origin.x + step * dirXWalk;
-      if (!withinMapBounds(map, x, origin.y, z) ||
-          !connectingWallAt(map, registry, {x, origin.y, z}, *grabBrush)) break;
-      xOther = x;
-      if (connectingWallAt(map, registry, {x, origin.y - 1, z}, *grabBrush) ||
-          connectingWallAt(map, registry, {x, origin.y + 1, z}, *grabBrush)) break;
-    }
-    int32_t yOther = origin.y;
-    for (int32_t step = 1; step <= kMaxSegmentHalfLen; ++step) {
-      const int32_t y = origin.y + step * dirYWalk;
-      if (!withinMapBounds(map, origin.x, y, z) ||
-          !connectingWallAt(map, registry, {origin.x, y, z}, *grabBrush)) break;
-      yOther = y;
-      if (connectingWallAt(map, registry, {origin.x - 1, y, z}, *grabBrush) ||
-          connectingWallAt(map, registry, {origin.x + 1, y, z}, *grabBrush)) break;
-    }
-
-    const int32_t dx = clampToAxisExtent(origin.x, rawDx, map.getWidth(), plan.clamped);
-    const int32_t dy = clampToAxisExtent(origin.y, rawDy, map.getHeight(), plan.clamped);
-    const int32_t xMin = std::min(origin.x, xOther), xMax = std::max(origin.x, xOther);
-    const int32_t yMin = std::min(origin.y, yOther), yMax = std::max(origin.y, yOther);
-    cloneHalo(map, scratchMap, std::min(xMin, origin.x + dx), std::min(yMin, origin.y + dy),
-              std::max(xMax, origin.x + dx), std::max(yMax, origin.y + dy), z, clonedList);
-
-    int32_t actualDy = 0;
-    if (dy != 0) {
-      const bool hasIn = (xMax - xMin + 1) >= 3;
-      const auto resY = executeAxisRubberStep(
-          map, map, scratchMap, registry, *grabBrush, true, z, origin.y, dy,
-          xMin, xMax, hasIn ? xMin + 1 : xMin, hasIn ? xMax - 1 : xMax, hasIn,
-          rng, touched, plan.placedPositions, plan.removedPositions);
-      actualDy = resY.delta;
-      plan.clamped = plan.clamped || resY.clamped;
-    }
-
-    int32_t actualDx = 0;
-    if (dx != 0) {
-      Domain::ChunkedMap midMap;
-      midMap.createNew(map.getWidth(), map.getHeight(), map.getVersion().client_version);
-      for (const auto &p : clonedList) {
-        if (const auto *t = scratchMap.getTile(p)) midMap.setTile(p, t->clone());
-      }
-      const int32_t yNew = origin.y + actualDy;
-      const int32_t vyMin = std::min(yNew, yOther), vyMax = std::max(yNew, yOther);
-      const bool hasIn = (vyMax - vyMin + 1) >= 3;
-      const auto resX = executeAxisRubberStep(
-          map, midMap, scratchMap, registry, *grabBrush, false, z, origin.x, dx,
-          vyMin, vyMax, hasIn ? vyMin + 1 : vyMin, hasIn ? vyMax - 1 : vyMax, hasIn,
-          rng, touched, plan.placedPositions, plan.removedPositions);
-      actualDx = resX.delta;
-      plan.clamped = plan.clamped || resX.clamped;
-    }
-
-    plan.deltaX = actualDx;
-    plan.deltaY = actualDy;
-    plan.axis = (std::abs(actualDy) >= std::abs(actualDx)) ? WallPushAxis::Horizontal : WallPushAxis::Vertical;
-    plan.delta = (plan.axis == WallPushAxis::Horizontal) ? actualDy : actualDx;
-    plan.segmentLength = static_cast<size_t>(std::max(xMax - xMin + 1, yMax - yMin + 1));
-    if (actualDx == 0 && actualDy == 0) return plan;
-    finalizeScratchPlan(map, scratchMap, registry, *grabBrush, touched, autoBorder, rng, plan);
-    return plan;
-  }
-
-  // Case 2: Freestanding wall endpoint — lengthen/shorten along wall and bend in 2D.
-  if (lockedAxis == WallPushAxis::None &&
-      (((hasW != hasE) && !hasN && !hasS) || ((hasN != hasS) && !hasW && !hasE))) {
-    const bool horiz = (hasW != hasE);
-    const int32_t u0 = horiz ? origin.x : origin.y;
-    const int32_t v0 = horiz ? origin.y : origin.x;
-    const int32_t duRaw = horiz ? rawDx : rawDy;
-    const int32_t dvRaw = horiz ? rawDy : rawDx;
-    const int32_t walkDir = (horiz ? (hasW ? -1 : 1) : (hasN ? -1 : 1));
-    auto toPos = [horiz, z](int32_t u, int32_t v) noexcept {
-      return horiz ? Domain::Position{u, v, z} : Domain::Position{v, u, z};
-    };
-
-    int32_t uOther = u0;
-    for (int32_t step = 1; step <= kMaxSegmentHalfLen; ++step) {
-      const int32_t u = u0 + step * walkDir;
-      const Domain::Position p = toPos(u, v0);
-      if (!withinMapBounds(map, p.x, p.y, z) || !connectingWallAt(map, registry, p, *grabBrush)) break;
-      uOther = u;
-      if (connectingWallAt(map, registry, toPos(u, v0 - 1), *grabBrush) ||
-          connectingWallAt(map, registry, toPos(u, v0 + 1), *grabBrush)) break;
-    }
-
-    int32_t du = clampToAxisExtent(u0, duRaw, horiz ? map.getWidth() : map.getHeight(), plan.clamped);
-    int32_t dv = clampToAxisExtent(v0, dvRaw, horiz ? map.getHeight() : map.getWidth(), plan.clamped);
-    const int32_t extendDir = -walkDir;
-    if (du != 0 && ((du > 0 ? 1 : -1) != extendDir)) {
-      const int32_t maxShrink = std::abs(u0 - uOther);
-      if (std::abs(du) > maxShrink) { du = (du > 0 ? 1 : -1) * maxShrink; plan.clamped = true; }
-    } else if (du != 0) {
-      int32_t safeSteps = 0;
-      for (int32_t step = 1; step <= std::abs(du); ++step) {
-        if (anyBaseWallAt(map, registry, toPos(u0 + step * extendDir, v0))) {
-          plan.clamped = true; break;
-        }
-        safeSteps = step;
-      }
-      du = extendDir * safeSteps;
-    }
-    const int32_t uNew = u0 + du;
-    if (dv != 0) {
-      const int32_t dirV = (dv > 0) ? 1 : -1;
-      int32_t safeSteps = 0;
-      for (int32_t step = 1; step <= std::abs(dv); ++step) {
-        if (anyBaseWallAt(map, registry, toPos(uNew, v0 + step * dirV))) {
-          plan.clamped = true; break;
-        }
-        safeSteps = step;
-      }
-      dv = dirV * safeSteps;
-    }
-
-    const Domain::Position bendTip = toPos(uNew, v0 + dv);
-    const Domain::Position otherEnd = toPos(uOther, v0);
-    const int32_t xMin = std::min({origin.x, bendTip.x, otherEnd.x});
-    const int32_t xMax = std::max({origin.x, bendTip.x, otherEnd.x});
-    const int32_t yMin = std::min({origin.y, bendTip.y, otherEnd.y});
-    const int32_t yMax = std::max({origin.y, bendTip.y, otherEnd.y});
-    cloneHalo(map, scratchMap, xMin, yMin, xMax, yMax, z, clonedList);
-
-    if (du != 0) {
-      const int32_t dU = (du > 0) ? 1 : -1;
-      if (dU == extendDir) {
-        touched.push_back(toPos(u0, v0));
-        for (int32_t u = u0 + dU; u != uNew + dU; u += dU) {
-          touched.push_back(toPos(u, v0));
-          placeSideWallIfMissing(scratchMap, registry, toPos(u, v0), *grabBrush, *grabBrush, rng, plan.placedPositions);
-        }
-      } else {
-        for (int32_t u = u0; u != uNew; u += dU) {
-          touched.push_back(toPos(u, v0));
-          removeWallAt(map, scratchMap, registry, toPos(u, v0), *grabBrush, plan.removedPositions);
-        }
-        touched.push_back(toPos(uNew, v0));
-      }
-    }
-    if (dv != 0) {
-      const int32_t dV = (dv > 0) ? 1 : -1;
-      touched.push_back(toPos(uNew, v0));
-      for (int32_t v = v0 + dV; v != v0 + dv + dV; v += dV) {
-        touched.push_back(toPos(uNew, v));
-        placeSideWallIfMissing(scratchMap, registry, toPos(uNew, v), *grabBrush, *grabBrush, rng, plan.placedPositions);
-      }
-    }
-
-    plan.deltaX = horiz ? du : dv;
-    plan.deltaY = horiz ? dv : du;
-    plan.axis = (std::abs(plan.deltaY) >= std::abs(plan.deltaX)) ? WallPushAxis::Horizontal : WallPushAxis::Vertical;
-    plan.delta = (plan.axis == WallPushAxis::Horizontal) ? plan.deltaY : plan.deltaX;
-    plan.segmentLength = static_cast<size_t>(std::abs(uNew - uOther) + 1);
-    if (du == 0 && dv == 0) return plan;
-    finalizeScratchPlan(map, scratchMap, registry, *grabBrush, touched, autoBorder, rng, plan);
-    return plan;
-  }
-
-  // Case 3: Isolated pole — pull a straight wall or a hollow 2D rubber room rectangle.
-  if (lockedAxis == WallPushAxis::None && !hasW && !hasE && !hasN && !hasS) {
-    int32_t dx = clampToAxisExtent(origin.x, rawDx, map.getWidth(), plan.clamped);
-    int32_t dy = clampToAxisExtent(origin.y, rawDy, map.getHeight(), plan.clamped);
-    clampIsolatedPoleRect(map, registry, *grabBrush, origin, dx, dy, plan.clamped);
-    const int32_t xMin = std::min(origin.x, origin.x + dx), xMax = std::max(origin.x, origin.x + dx);
-    const int32_t yMin = std::min(origin.y, origin.y + dy), yMax = std::max(origin.y, origin.y + dy);
-    cloneHalo(map, scratchMap, xMin, yMin, xMax, yMax, z, clonedList);
-    for (int32_t y = yMin; y <= yMax; ++y) {
-      for (int32_t x = xMin; x <= xMax; ++x) {
-        if (x == xMin || x == xMax || y == yMin || y == yMax) {
-          const Domain::Position sp{x, y, z};
-          touched.push_back(sp);
-          placeSideWallIfMissing(scratchMap, registry, sp, *grabBrush, *grabBrush, rng, plan.placedPositions);
-        }
-      }
-    }
-    plan.deltaX = dx;
-    plan.deltaY = dy;
-    plan.axis = (std::abs(dy) >= std::abs(dx)) ? WallPushAxis::Horizontal : WallPushAxis::Vertical;
-    plan.delta = (plan.axis == WallPushAxis::Horizontal) ? dy : dx;
-    if (dx == 0 && dy == 0) return plan;
-    finalizeScratchPlan(map, scratchMap, registry, *grabBrush, touched, autoBorder, rng, plan);
-    return plan;
-  }
-
-  // Case 4: Straight wall / T-junction — stretch perpendicularly while widening the bay freely in 2D.
-  WallPushAxis axis = lockedAxis;
-  if (axis == WallPushAxis::None) {
-    if ((hasW || hasE) && !(hasN || hasS)) axis = WallPushAxis::Horizontal;
-    else if ((hasN || hasS) && !(hasW || hasE)) axis = WallPushAxis::Vertical;
-    else if (hasW && hasE) axis = WallPushAxis::Horizontal;
-    else axis = WallPushAxis::Vertical;
-  }
-  const bool horiz = (axis == WallPushAxis::Horizontal);
-  const int32_t u0 = horiz ? origin.x : origin.y;
-  const int32_t v0 = horiz ? origin.y : origin.x;
-  const int32_t uCur = horiz ? cursor.x : cursor.y;
-  const int32_t dvRaw = horiz ? rawDy : rawDx;
-  auto toPos = [horiz, z](int32_t u, int32_t v) noexcept {
-    return horiz ? Domain::Position{u, v, z} : Domain::Position{v, u, z};
-  };
-  auto hasPerpAt = [&](int32_t u) {
-    return connectingWallAt(map, registry, toPos(u, v0 - 1), *grabBrush) != nullptr ||
-           connectingWallAt(map, registry, toPos(u, v0 + 1), *grabBrush) != nullptr;
+  const WallPushPlanContext ctx{
+      .map = map,
+      .registry = registry,
+      .grabBrush = *grabBrush,
+      .origin = origin,
+      .cursor = cursor,
+      .rawDx = rawDx,
+      .rawDy = rawDy,
+      .lockedAxis = lockedAxis,
+      .autoBorder = autoBorder,
+      .spanSizeX = spanSizeX,
+      .spanSizeY = spanSizeY,
+      .neighbors = nb,
+      .rng = rng,
   };
 
-  int32_t wallMin = u0, wallMax = u0;
-  for (int32_t step = 1; step <= kMaxSegmentHalfLen; ++step) {
-    const int32_t u = u0 - step;
-    if (!withinMapBounds(map, toPos(u, v0).x, toPos(u, v0).y, z) ||
-        !connectingWallAt(map, registry, toPos(u, v0), *grabBrush)) break;
-    wallMin = u;
-    if (hasPerpAt(u)) break;
+  if (lockedAxis == WallPushAxis::None && (nb.w != nb.e) && (nb.n != nb.s)) {
+    planTwoWallCorner(ctx, plan);
+  } else if (lockedAxis == WallPushAxis::None &&
+             (((nb.w != nb.e) && !nb.n && !nb.s) ||
+              ((nb.n != nb.s) && !nb.w && !nb.e))) {
+    planFreestandingEndpoint(ctx, plan);
+  } else if (lockedAxis == WallPushAxis::None && !nb.w && !nb.e && !nb.n &&
+             !nb.s) {
+    planIsolatedPole(ctx, plan);
+  } else {
+    planStraightOrTJunction(ctx, plan);
   }
-  for (int32_t step = 1; step <= kMaxSegmentHalfLen; ++step) {
-    const int32_t u = u0 + step;
-    if (!withinMapBounds(map, toPos(u, v0).x, toPos(u, v0).y, z) ||
-        !connectingWallAt(map, registry, toPos(u, v0), *grabBrush)) break;
-    wallMax = u;
-    if (hasPerpAt(u)) break;
-  }
-
-  const int32_t wallLen = wallMax - wallMin + 1;
-  const int32_t span = std::max<int32_t>(1, horiz ? spanSizeX : spanSizeY);
-  const bool hasInner = (wallLen >= 3);
-  int32_t iMin = u0, iMax = u0;
-  int32_t effectiveDu = 0;
-  if (hasInner) {
-    if (span >= wallLen - 2) {
-      iMin = wallMin + 1;
-      iMax = wallMax - 1;
-    } else {
-      iMin = u0 - (span - 1) / 2;
-      iMax = iMin + span - 1;
-      if (iMin < wallMin + 1) { const int32_t s = (wallMin + 1) - iMin; iMin += s; iMax += s; }
-      if (iMax > wallMax - 1) { const int32_t s = iMax - (wallMax - 1); iMin -= s; iMax -= s; }
-      iMin = std::clamp(iMin, wallMin + 1, wallMax - 1);
-      iMax = std::clamp(iMax, iMin, wallMax - 1);
-      const int32_t baseMin = iMin;
-      const int32_t baseMax = iMax;
-      // Dynamically widen toward the cursor after fitting the initial span inside
-      // [wallMin + 1, wallMax - 1] so corner-crossing drags never flip sides.
-      if (lockedAxis == WallPushAxis::None) {
-        iMin = std::clamp(std::min(iMin, uCur), wallMin + 1, wallMax - 1);
-        iMax = std::clamp(std::max(iMax, uCur), iMin, wallMax - 1);
-        if (iMin < baseMin) effectiveDu = iMin - baseMin;
-        else if (iMax > baseMax) effectiveDu = iMax - baseMax;
-      }
-    }
-  }
-
-  plan.axis = axis;
-  plan.innerWidth = hasInner ? static_cast<size_t>(iMax - iMin + 1) : 0u;
-  plan.segmentLength = hasInner ? static_cast<size_t>(iMax - iMin + 3) : static_cast<size_t>(wallLen);
-  if (dvRaw == 0) return plan;
-
-  const int32_t dvClamp = clampToAxisExtent(v0, dvRaw, horiz ? map.getHeight() : map.getWidth(), plan.clamped);
-  const int32_t uL = hasInner ? (iMin - 1) : wallMin;
-  const int32_t uR = hasInner ? (iMax + 1) : wallMax;
-  const int32_t vMin = std::min(v0, v0 + dvClamp), vMax = std::max(v0, v0 + dvClamp);
-  cloneHalo(map, scratchMap, horiz ? uL : vMin, horiz ? vMin : uL,
-            horiz ? uR : vMax, horiz ? vMax : uR, z, clonedList);
-
-  const auto stepRes = executeAxisRubberStep(
-      map, map, scratchMap, registry, *grabBrush, horiz, z, v0, dvRaw,
-      wallMin, wallMax, iMin, iMax, hasInner, rng, touched,
-      plan.placedPositions, plan.removedPositions);
-  plan.delta = stepRes.delta;
-  plan.clamped = stepRes.clamped;
-  if (stepRes.delta == 0) {
-    plan.deltaX = 0;
-    plan.deltaY = 0;
-    return plan;
-  }
-  plan.deltaX = horiz ? effectiveDu : stepRes.delta;
-  plan.deltaY = horiz ? stepRes.delta : effectiveDu;
-  finalizeScratchPlan(map, scratchMap, registry, *grabBrush, touched, autoBorder, rng, plan);
   return plan;
 }
 

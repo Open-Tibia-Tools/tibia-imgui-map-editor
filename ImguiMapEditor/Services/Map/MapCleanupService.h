@@ -84,15 +84,6 @@ public:
     );
 
     /**
-     * Remove only items belonging to ItemGroup::Deprecated.
-     */
-    static CleanupResult clearDeprecatedItems(
-        Domain::ChunkedMap& map,
-        const ClientDataService& client_data,
-        ProgressCallback on_progress = nullptr
-    );
-    
-    /**
      * Remove server-dropped items from tiles that belong to houses.
      * When `house_policy_override` is not provided, resolves the policy from
      * `Domain::resolveFormatRules(map.getFormatProfile()).house_policy`.
@@ -102,15 +93,6 @@ public:
         const ClientDataService& client_data,
         ProgressCallback on_progress = nullptr,
         std::optional<Domain::HouseTilePolicy> house_policy_override = std::nullopt
-    );
-    
-    /**
-     * Remove all items with a specific ID from the map.
-     */
-    static CleanupResult removeItemsById(
-        Domain::ChunkedMap& map,
-        uint16_t item_id,
-        ProgressCallback on_progress = nullptr
     );
 
     /**

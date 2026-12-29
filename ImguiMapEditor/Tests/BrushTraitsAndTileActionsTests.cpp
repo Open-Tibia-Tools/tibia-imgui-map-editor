@@ -33,7 +33,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 #include "Tests/BrushDrawContractTests.h"
 #include "Tests/TestBrushModeHelper.h"
 #include <iostream>
@@ -226,7 +226,7 @@ void testExtendedBrushBoolDrawUndraw() {
   WaypointBrush waypoint;
   waypoint.setWaypointName("MarketSquare");
 
-  auto zoneTools = Services::ZoneToolRegistry::createDefault();
+  auto zoneTools = Domain::ZoneToolRegistry::createDefault();
   ZoneBrush zone;
   zone.setZoneToolRegistry(&zoneTools);
   zone.setZoneId(1u, "HuntZone");
@@ -491,6 +491,7 @@ void testRawBrushPreviewProviderReloadSafety() {
                                                 &reg, &cd);
   require(provider != nullptr, "BrushPreviewFactory must create RawBrushPreviewProvider");
   provider->updateCursorPosition(pos);
+  provider->prepare();
   const auto &beforeReload = provider->getTiles();
   require(beforeReload.size() == 1 && beforeReload[0].is_erase_preview,
           "Before reload, ground RAW preview over existing ground must set is_erase_preview");
@@ -532,6 +533,7 @@ void testRawBrushPreviewProviderReloadSafety() {
   } // temporaryGround destroyed here
   require(offlineProvider != nullptr, "Offline RawBrush preview creation failed");
   offlineProvider->updateCursorPosition(pos);
+  offlineProvider->prepare();
   const auto &offlineTiles = offlineProvider->getTiles();
   require(offlineTiles.size() == 1 && offlineTiles[0].is_erase_preview,
           "Offline RawBrushPreviewProvider must preserve value-copied traits after source ItemType destruction");
@@ -588,7 +590,7 @@ void testCancelStrokeAbortsWithoutCommit() {
   mutatedCallbackPositions.clear();
   ctrl.cancelStroke();
   require(!ctrl.isInStroke(), "cancelStroke() must end active stroke");
-  require(!history.canUndo() && !history.isOperationActive(),
+  require(!history.canUndo() && !history.findPendingBeforeBytes(p0).has_value(),
           "cancelStroke() must abort without committing a history entry");
   require(map.getTile(p0)->getItemCount() == 0 &&
               map.getTile(p1)->getItemCount() == 0,

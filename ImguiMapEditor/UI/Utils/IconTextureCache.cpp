@@ -93,9 +93,10 @@ void makeBackgroundTransparent(unsigned char *data, int width, int height) {
 }
 
 std::vector<std::filesystem::path> buildAssetDirCandidates(
-    const std::filesystem::path &requestedDir) {
+    const std::filesystem::path &requestedDir,
+    const Services::StoragePaths &storage_paths) {
   std::vector<std::filesystem::path> candidates;
-  const auto exeDir = Services::StoragePaths::getExecutableDir();
+  const auto exeDir = storage_paths.getExecutableDir();
   std::error_code ec;
   const auto cwd = std::filesystem::current_path(ec);
   const auto safeCwd = ec ? std::filesystem::path{} : cwd;
@@ -143,7 +144,8 @@ IconTextureCache::~IconTextureCache() = default;
 void IconTextureCache::clear() noexcept { textures_.clear(); }
 
 void IconTextureCache::loadAll(const std::string &assetsDir,
-                               Rendering::GpuDevice *device) {
+                               Rendering::GpuDevice *device,
+                               const Services::StoragePaths &storage_paths) {
   textures_.clear();
   constexpr std::array<std::string_view, 17> requiredIcons = {
       "optional_border",
@@ -172,7 +174,7 @@ void IconTextureCache::loadAll(const std::string &assetsDir,
 
   const std::filesystem::path requestedDir = Utils::toUtf8Path(assetsDir);
   const std::vector<std::filesystem::path> fallbackDirs =
-      buildAssetDirCandidates(requestedDir);
+      buildAssetDirCandidates(requestedDir, storage_paths);
   const std::filesystem::path resolvedDir =
       resolveAssetsDirectory(requestedDir, fallbackDirs);
   const std::string resolvedDirUtf8 = Utils::fromUtf8Path(resolvedDir);

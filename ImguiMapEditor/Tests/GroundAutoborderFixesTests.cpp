@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushTileResolver.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushSystem.h"
@@ -12,12 +13,13 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Zones/CanaryZoneStore.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlacementIntent.h"
@@ -25,7 +27,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Brushes/BorderLookupService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/Map/GroundFloodFill.h"
+#include "Services/Map/Fill/GroundFillStrategy.h"
 #include "Services/Map/MapBorderizeService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
@@ -109,7 +111,7 @@ void testOptionalBorderOtbmReconstruction(const fs::path &tempDir) {
   MapEditor::AppLogic::MapLoadingService loader(versions, viewSettings, reg,
                                                 tilesets);
   const auto loaded =
-      loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(otbmPath, &clientData);
   require(loaded.success && loaded.map != nullptr,
           "loadMapWithExistingClientData failed");
   auto *tile = loaded.map->getTile({5, 5, 7});
@@ -253,13 +255,13 @@ void testRelationsUnbrushedRegistryAndLookup() {
   auto *tSmart = map.getTile({5, 5, 7});
   tSmart->setOptionalBorder(true);
   tSmart->setOptionalBorderBrushId(reg.getBrushId(&opt));
-  require(reg.resolveBrushForTile(*tSmart) == ally,
-          "resolveBrushForTile must pick ground over optional_border_brush_id");
+  require(BrushTileResolver::resolveRegistryBrushForTile(reg, *tSmart) == ally,
+          "resolveRegistryBrushForTile must pick ground over optional_border_brush_id");
   auto *tVoidOpt = map.getOrCreateTile({20, 20, 7});
   tVoidOpt->setOptionalBorder(true);
   tVoidOpt->setOptionalBorderBrushId(reg.getBrushId(&opt));
-  require(reg.resolveBrushForTile(*tVoidOpt) == &opt,
-          "resolveBrushForTile must fall back to optional_border_brush_id on void tile");
+  require(BrushTileResolver::resolveRegistryBrushForTile(reg, *tVoidOpt) == &opt,
+          "resolveRegistryBrushForTile must fall back to optional_border_brush_id on void tile");
 }
 
 // 5. OptionalBorder fixes: AutoBorder OFF, no 3x3 over-expansion, void orphan scrub
@@ -362,12 +364,18 @@ void testWorkflowAndServiceFixes() {
     for (int x = 10; x <= 12; ++x)
       map.getOrCreateTile({x, 10, 7})->setGround(std::make_unique<Item>(777));
     Autoborder::AutoborderEngine engine;
-    const auto ffRes = Map::applyGroundFloodFill(
-        map, hist, engine, *gb, {10, 10, 7},
-        {.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(gb)}, 16384);
-    require(ffRes.applied && ffRes.filled_tiles == 3 &&
+    Map::Fill::GroundFillStrategy fillStrategy;
+    Map::Fill::FillContext fillCtx{
+        .map = &map,
+        .registry = &reg,
+        .autoborderEngine = &engine,
+        .brush = gb,
+    };
+    auto ffPlan = fillStrategy.plan(fillCtx, {10, 10, 7}, {});
+    const auto ffRes = fillStrategy.apply(map, hist, fillCtx, std::move(ffPlan));
+    require(ffRes.applied && ffRes.affectedTiles == 3 &&
                 map.getTile({12, 10, 7})->getGround()->getServerId() == 100,
-            "applyGroundFloodFill must fill contiguous identical RAW ground tiles");
+            "GroundFillStrategy must fill contiguous identical RAW ground tiles");
   }
 
   { // (c) MapBorderizeService + SelectionActions (randomize=false & non-expanding selection)
@@ -392,7 +400,7 @@ void testWorkflowAndServiceFixes() {
         std::make_unique<MapInstance>(std::move(mapPtr)), 1);
     auto *map = session.getMap();
     auto &sel = session.getSelectionService();
-    sel.selectGround(map, {5, 5, 7});
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({5, 5, 7}, 200u));
     Services::Selection::SelectionActions::borderizeSelection(session, &sys);
     require(tileHasItem(map->getTile({5, 5, 7}), 6002) &&
                 !tileHasItem(map->getTile({7, 5, 7}), 6004),
@@ -434,6 +442,7 @@ void testWorkflowAndServiceFixes() {
 
     const Position anchor{10, 10, 7};
     preview.updateCursor(anchor);
+    preview.prepare();
     const auto previewTiles = preview.getPreviewTiles();
     require(previewTiles.size() >= 5, "expected multi-tile preview for 3x3 brush");
     ctrl.applyBrush(anchor);

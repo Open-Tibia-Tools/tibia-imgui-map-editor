@@ -11,18 +11,18 @@
 namespace MapEditor::Brushes {
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
+struct AutoborderExperimentalConfig;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
 namespace Autoborder {
 class AutoborderEngine;
-struct AutoborderExperimentalConfig;
 } // namespace Autoborder
 } // namespace MapEditor::Services
 
@@ -31,8 +31,8 @@ namespace MapEditor::Services::Map::Fill {
 struct FillContext {
   const Domain::ChunkedMap *map = nullptr;
   ::MapEditor::Brushes::BrushRegistry *registry = nullptr;
-  const BrushSettingsService *brushSettings = nullptr;
-  const ClientDataService *clientData = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr;
+  const Domain::IClientDataProvider *clientData = nullptr;
   const Autoborder::AutoborderEngine *autoborderEngine = nullptr;
   const ::MapEditor::Brushes::IBrush *brush = nullptr;
   uint32_t seed = 1u;
@@ -40,7 +40,8 @@ struct FillContext {
   bool eraseMode = false;
   bool ignoreRoomWalls = false;
   uint16_t hoveredItemId = 0;
-  const Autoborder::AutoborderExperimentalConfig *experimentalConfig = nullptr;
+  const ::MapEditor::Brushes::AutoborderExperimentalConfig *experimentalConfig =
+      nullptr;
 };
 
 struct FillPlan {

@@ -10,6 +10,7 @@
 #include "Domain/Zones/IZoneStore.h"
 #include "Services/ClientDataService.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/HashUtils.h"
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -21,22 +22,12 @@ constexpr int32_t kDefaultMaxCoord = 65535;
 constexpr size_t kInitialChunkBufferReserve = 512u;
 constexpr size_t kInitialCandidateReserve = 1024u;
 
-[[nodiscard]] constexpr uint64_t packChunkKey(int32_t cx, int32_t cy,
-                                              int16_t floor) noexcept {
-  return (static_cast<uint64_t>(static_cast<uint16_t>(floor)) << 48) |
-         (static_cast<uint64_t>(static_cast<uint32_t>(cx) & 0xFFFFFFu) << 24) |
-         static_cast<uint64_t>(static_cast<uint32_t>(cy) & 0xFFFFFFu);
-}
-
 [[nodiscard]] uint64_t
 hashTownTemples(const std::vector<Domain::ChunkedMap::Town> &towns) noexcept {
-  uint64_t h = 14695981039346656037ULL;
-  constexpr uint64_t kPrime = 1099511628211ULL;
-  h ^= static_cast<uint64_t>(towns.size());
-  h *= kPrime;
+  uint64_t h = Utils::kFnv64OffsetBasis;
+  h = Utils::fnv1a64Mix(h, static_cast<uint64_t>(towns.size()));
   for (const auto &town : towns) {
-    h ^= town.temple_position.pack();
-    h *= kPrime;
+    h = Utils::fnv1a64Mix(h, town.temple_position.pack());
   }
   return h;
 }
@@ -185,7 +176,7 @@ void MissingGroundOverlay::collectCandidateChunks(
     if (cx < min_cx || cx > max_cx || cy < min_cy || cy > max_cy) {
       return;
     }
-    const uint64_t key = packChunkKey(cx, cy, floor);
+    const uint64_t key = Domain::packChunkKey(cx, cy, floor);
     if (candidate_keys_.insert(key)) {
       candidate_chunks_.push_back(ChunkCoord{.cx = cx, .cy = cy});
     }
@@ -221,7 +212,7 @@ MissingGroundOverlay::resolveChunkMask(const Domain::ChunkedMap &map,
     }
   }
 
-  const uint64_t key = packChunkKey(cx, cy, floor);
+  const uint64_t key = Domain::packChunkKey(cx, cy, floor);
   CachedChunkMask *entry = chunk_masks_.find(key);
   if (entry == nullptr) {
     if (chunk_masks_.size() >= kMaxCachedChunks) {
@@ -301,7 +292,7 @@ void MissingGroundOverlay::renderOverrideMissingGround(
   }
 
   for (const auto &[cx, cy] : override_chunks_) {
-    const uint64_t key = packChunkKey(cx, cy, floor);
+    const uint64_t key = Domain::packChunkKey(cx, cy, floor);
     const CachedChunkMask *cached =
         candidate_keys_.contains(key) ? chunk_masks_.find(key) : nullptr;
     const int32_t base_wx = cx << 5;

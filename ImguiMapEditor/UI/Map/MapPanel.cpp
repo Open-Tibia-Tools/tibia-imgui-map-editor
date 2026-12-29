@@ -1,16 +1,16 @@
 #include "MapPanel.h"
 
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/IMapInputHandler.h"
 #include "Core/RenderLodPolicy.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/DragPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
@@ -116,10 +116,8 @@ void MapPanel::resetInputState() {
   input_.reset(input_controller_, session_);
 }
 
-void MapPanel::syncToolShortcuts(bool is_hovered, bool is_focused,
-                                 bool any_popup_open) {
-  input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
-                           is_focused, any_popup_open);
+void MapPanel::syncToolShortcuts(const ToolShortcutFrameState &frame_state) {
+  input_.syncToolShortcuts(session_, selection_settings_, frame_state);
 }
 
 void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
@@ -141,7 +139,6 @@ void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
     overlay_host_->bindSession(OverlaySessionBinding{
         .selectionService =
             session ? &session->getSelectionService() : nullptr,
-        .selectionProvider = session ? &selection_adapter_ : nullptr,
         .clearCaches = session_changed,
     });
   }
@@ -220,8 +217,10 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
     input_controller_->setAnimationTime(anim_item_ms, anim_creature_ms);
   }
 
-  input_.syncToolShortcuts(session_, selection_settings_, is_hovered_,
-                           is_focused_, frame.any_popup_open);
+  input_.syncToolShortcuts(session_, selection_settings_,
+                           {.is_hovered = is_hovered_,
+                            .is_focused = is_focused_,
+                            .any_popup_open = frame.any_popup_open});
 
   const bool active_gesture =
       input_.isPanning() || input_.isDragSelecting() || input_.isLassoActive();
@@ -277,16 +276,12 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
       (frame.mouse_pos - camera_.tileToScreen(tile_pos)) / camera_.getZoom();
   if (out_tab_preview_active) {
     input_controller_->clearBucketPreview();
-    input_controller_->setGpuSilhouetteEnabled(
-        overlay_host_ && overlay_host_->isGpuSilhouetteAvailable());
     input_controller_->updateMagicWandPreview(
         camera_, tile_pos, pixel_offset, io.KeyCtrl, session_, anim_item_ms);
     input_controller_->clearHoverTarget();
   } else if (bucket_preview_active) {
     input_controller_->clearMagicWandPreview();
     input_controller_->clearHoverTarget();
-    input_controller_->setGpuSilhouetteEnabled(
-        overlay_host_ && overlay_host_->isGpuSilhouetteAvailable());
     const uint32_t eff_mods =
         brush_controller_->resolveEffectiveBucketModifiers(
             MapPanelInput::readBrushModifiers(io));
@@ -379,7 +374,7 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
 
     if (!modern_active_stroke || stroke_tracker.isEraseStroke()) {
       const float offset_tiles =
-          Rendering::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
+          Core::FloorIterator::getFloorOffset(camera_.getCurrentFloor(),
                                                    camera_.getCurrentFloor()) /
           Config::Rendering::TILE_SIZE;
       const glm::vec2 local =
@@ -432,6 +427,7 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
           !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom)) {
         preview_tile_overrides_.clear();
       } else {
+        preview_service.prepare();
         const auto &preview_tiles = preview_service.getPreviewTiles();
         if (!preview_tiles.empty()) {
           const uint64_t combined_map_rev =
@@ -584,7 +580,6 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
       .brush_controller = brush_controller_,
       .input_controller = input_controller_,
       .selection_provider = selection_provider,
-      .show_grid = show_grid_,
       .active_house_id = active_house_id,
   };
 
@@ -611,8 +606,11 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
       }
       wants_crosshair_cursor_ = MapPanelOverlayBuilder::presentCanvasCursor(
           overlay_ctx, draw_list, map, overlay_host_.get(), tool_state,
-          frame.mouse_pos, is_hovered_, frame.any_popup_open,
-          preview_sync.teleport_picking, preview_sync.brush_stroke_active);
+          frame.mouse_pos,
+          {.is_hovered = is_hovered_,
+           .any_popup_open = frame.any_popup_open,
+           .teleport_picking = preview_sync.teleport_picking,
+           .brush_stroke_active = preview_sync.brush_stroke_active});
     }
   }
   draw_list->PopClipRect();

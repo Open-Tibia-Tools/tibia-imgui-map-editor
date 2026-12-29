@@ -8,6 +8,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/OtbmVersion.h"
 #include "Domain/Outfit.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
@@ -45,6 +46,7 @@ namespace {
 using namespace MapEditor;
 using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
@@ -194,16 +196,16 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
   };
 
   // 1. Same-tile focus sync, local click, PPM Move Up, PPM Ground Brush, inline Waypoint Copy Name
-  doc.getSelectionService().selectItem(&map, bp_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(bp_pos, 0u, 1988u));
   step();
   require(bt.getSelectedTarget().instance_id == bp_id, "focus backpack");
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectGround(&map, bp_pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forGround(bp_pos, 100u));
   step();
   require(bt.getSelectedTarget().instance_id == bp_gnd_id,
           "same-tile pixel-perfect click switches focus to ground");
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectItem(&map, bp_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(bp_pos, 0u, 1988u));
   step();
   require(bt.getSelectedTarget().instance_id == bp_id,
           "same-tile click switches focus back to backpack");
@@ -254,7 +256,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
 
   // 2. Container child thumbnail escalation -> root ContainerEditSession + nested Bag
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectItem(&map, bp_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(bp_pos, 0u, 1988u));
   step();
   ImGuiWindow *props_sc = findWindowByLeaf("##BrowseTilePropsScroll");
   require(props_sc != nullptr, "##BrowseTilePropsScroll exists");
@@ -315,7 +317,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
 
   // 3. Container [+] quick-add (empty bag enabled -> FindItemDialog -> insert + undo; full bag disabled)
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectItem(&map, bag_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(bag_pos, 0u, 1987u));
   step();
   props_sc = findWindowByLeaf("##BrowseTilePropsScroll");
   container_add_req.reset();
@@ -327,11 +329,21 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
           "clicking [+] on empty Container emits on_open_container_add");
   {
     UI::Dialogs::FindItemDialog find_dlg;
+    Services::Search::ItemCatalogService catalog;
     EntityPropertiesController ep_ctrl;
     ep_ctrl.requestDirectContainerItemPick(
         {.session_id = 42, .pos = bag_pos, .container_instance_id = empty_bag_id},
         &find_dlg, &app_settings);
-    require(find_dlg.isOpen() && find_dlg.openOptions().only_pickupables,
+    runImGuiFrame([&]() {
+      (void)find_dlg.render({.client_data = &fx.cd, .brush_registry = &reg,
+                             .catalog_service = &catalog});
+    });
+    require(find_dlg.isOpen() && !find_dlg.filteredIndices().empty() &&
+                std::ranges::all_of(find_dlg.filteredIndices(), [&](size_t i) {
+                  const auto &e = catalog.entries()[i];
+                  const ItemType *it = fx.cd.getItemTypeByServerId(e.server_id);
+                  return !e.is_creature && it && it->isPickupable();
+                }),
             "direct container quick-add sets only_pickupables=true");
     find_dlg.close();
     require(ep_ctrl.handleFindItemResult(
@@ -348,7 +360,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
   }
 
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectItem(&map, full_bag_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(full_bag_pos, 0u, 1987u));
   step();
   props_sc = findWindowByLeaf("##BrowseTilePropsScroll");
   container_add_req.reset();
@@ -363,7 +375,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
 
   // 4. Inline Teleport [Pick] & [Go To] (valid vs unset disabled)
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectItem(&map, tp_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(tp_pos, 0u, 1387u));
   step();
   props_sc = findWindowByLeaf("##BrowseTilePropsScroll");
   const float sep_h = 1.0f + sp_y;
@@ -380,7 +392,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
   require(jumped_to == tp_dest, "inline Teleport [Go To] fires on_jump_to_pos");
 
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectItem(&map, tp_unset_pos, 0u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(tp_unset_pos, 0u, 1387u));
   step();
   jumped_to.reset();
   clickScreenPos(step, col_x + col_w * 0.75f, btns_y);
@@ -389,7 +401,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
 
   // 5. Inline Creature/Spawn selection + Creature Direction click + Rotate-to focus pin
   doc.getSelectionService().clear();
-  doc.getSelectionService().selectGround(&map, cr_pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forGround(cr_pos, 100u));
   step();
   stack_list = findWindowByLeaf("##BrowseTileStackList");
   const float cr_y = stack_list->DC.CursorStartPos.y + row_stride + sp_y * 3.0f +
@@ -499,7 +511,7 @@ void testInlineSpawnRosterInBrowseTile() {
     });
   };
 
-  doc.getSelectionService().selectSpawn(&map, sp_pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forSpawn(sp_pos));
   step();
   step();
   ImGuiWindow *sp_scroll = findWindowByLeaf("##SpawnCreaturesScroll");

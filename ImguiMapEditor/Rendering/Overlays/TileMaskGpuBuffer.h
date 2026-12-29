@@ -6,6 +6,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -97,6 +98,14 @@ private:
     uint32_t value = 0;
   };
 
+  struct FloorChunkRange {
+    int16_t z = 0;
+    int32_t min_cx = std::numeric_limits<int32_t>::max();
+    int32_t min_cy = std::numeric_limits<int32_t>::max();
+    int32_t max_cx = std::numeric_limits<int32_t>::lowest();
+    int32_t max_cy = std::numeric_limits<int32_t>::lowest();
+  };
+
   struct SyncPlan {
     bool full_pool_upload = false;
     bool full_page_upload = false;
@@ -136,6 +145,7 @@ private:
   uint64_t synced_generation_ = 0u;
 
   // Hoisted scratch & frame-upload queues (zero per-frame heap allocations)
+  std::vector<FloorChunkRange> floor_ranges_scratch_;
   std::vector<Domain::DirtyChunkDelta> dirty_scratch_;
   std::vector<uint32_t> dirty_pool_slots_scratch_;
   std::vector<PagePatch> dirty_page_patches_scratch_;

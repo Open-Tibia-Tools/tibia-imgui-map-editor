@@ -14,10 +14,6 @@ class DatReaderV1010 : public DatReaderBase {
 public:
     explicit DatReaderV1010(uint32_t version = 1010) : version_(version) {}
 
-    std::pair<uint32_t, uint32_t> getVersionRange() const override {
-        return {1010, 9999};
-    }
-
     const char* getName() const override {
         return "DatReaderV1010 (Tibia 10.10+)";
     }

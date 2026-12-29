@@ -70,8 +70,8 @@ struct ScopedSdlGpuImGui {
   }
 
   ~ScopedSdlGpuImGui() {
-    MapEditor::UI::SetSamplerCallbacks({});
     ImGui::SetCurrentContext(ctx);
+    MapEditor::UI::SetSamplerCallbacks({});
     ImGui_ImplSDLGPU3_Shutdown();
     (void)MapEditor::UI::detachImGuiContextData(&imgui_context_data);
     ImGui::DestroyContext(ctx);
@@ -148,6 +148,7 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
     OverlayGlTests::GpuHarness &gpu) {
   using namespace MapEditor;
   using OverlayGlTests::requireCheck;
+  using OverlayGlTests::sampleTopDownRgba;
 
   ScopedSdlGpuImGui imgui(gpu, 512, 512);
 
@@ -195,40 +196,43 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
   fluidItem->setType(cd.getItemTypeByServerId(500));
   occTile->addItemDirect(std::move(fluidItem));
 
+  Services::SpriteManager spriteMgr(src, true);
+  spriteMgr.setGpuDevice(&gpu.device());
+  requireCheck(spriteMgr.initializeAsync(1) &&
+                   spriteMgr.preloadSprite(100) != nullptr &&
+                   spriteMgr.preloadSprite(200) != nullptr &&
+                   spriteMgr.preloadSprite(202) != nullptr &&
+                   spriteMgr.preloadSprite(300) != nullptr &&
+                   spriteMgr.preloadSprite(301) != nullptr,
+               "Failed to preload fluid/creature sprites into SpriteManager atlas");
+  spriteMgr.syncLUTWithAtlas();
+
   Rendering::OverlaySpriteCache spriteCache(src, &gpu.device());
-  const auto noneTexId = UI::toImTextureId(
-      spriteCache.getTextureOrPlaceholder(200).textureHandle());
-  const auto bloodTexId = UI::toImTextureId(
-      spriteCache.getTextureOrPlaceholder(202).textureHandle());
   const auto monTexId = UI::toImTextureId(
       spriteCache.getTextureOrPlaceholder(300).textureHandle());
   const auto npcTexId = UI::toImTextureId(
       spriteCache.getTextureOrPlaceholder(301).textureHandle());
-  requireCheck(noneTexId != bloodTexId && monTexId != npcTexId,
-               "Precondition: distinct sprites must allocate distinct GPU texture IDs");
+  requireCheck(monTexId != npcTexId,
+               "Precondition: distinct creature sprites must allocate distinct GPU texture IDs");
 
   Presentation::PreviewOverlay overlay;
+  requireCheck(overlay.initializeGpu(gpu.device(), gpu.pipelines, &gpu.staging),
+               "PreviewOverlay::initializeGpu failed");
   std::vector<Services::Preview::PreviewTileData> tiles;
   Services::Preview::PreviewTileData prevTile(0, 0, 0);
   prevTile.addItem(100);
   tiles.push_back(std::move(prevTile));
 
-  bool sawBloodTex = false;
-  bool sawNoneTex = false;
-  (void)imgui.renderFrame([&](Rendering::GpuFrameContext &) {
+  const auto fluidPx = imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
     ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
     ImGui::Begin("PreviewDrawFluidTest", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    const int cmdStart =
-        (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
-            ? dl->CmdBuffer.Size - 1
-            : dl->CmdBuffer.Size;
     overlay.render(Presentation::PreviewRenderRequest{
         .drawList = dl,
         .clientData = &cd,
-        .spriteManager = nullptr,
+        .spriteManager = &spriteMgr,
         .spriteCache = &spriteCache,
         .tiles = &tiles,
         .anchorWorldPos = {5, 5, 7},
@@ -241,29 +245,18 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
         .currentFloor = 7,
         .previewRevision = 1u,
         .providerId = 1u,
+        .gpuFrameContext = &frame,
     });
-    for (int i = cmdStart; i < dl->CmdBuffer.Size; ++i) {
-      const ImDrawCmd &cmd = dl->CmdBuffer[i];
-      if (cmd.UserCallback != nullptr || cmd.ElemCount == 0u) {
-        continue;
-      }
-      const ImTextureID tid = cmd.GetTexID();
-      if (tid == bloodTexId) sawBloodTex = true;
-      if (tid == noneTexId) sawNoneTex = true;
-    }
     ImGui::End();
   });
+  // Tile (5,5) is at [256..288, 256..288], SE occluder at [280..288, 280..288].
+  const auto occPx = sampleTopDownRgba(fluidPx, 512, 512, 284, 284);
   requireCheck(
-      sawBloodTex && !sawNoneTex,
-      "PreviewOverlay Layer-3 OnTop fluid occluder must honor explicit_subtype (LIQUID_BLOOD)");
+      occPx[0] > 180u && occPx[1] < 50u && occPx[2] < 50u,
+      "PreviewOverlay GPU Layer-3 OnTop fluid occluder must honor explicit_subtype (LIQUID_BLOOD)");
 
-  Services::SpriteManager spriteMgr(src, true);
-  spriteMgr.setGpuDevice(&gpu.device());
-  requireCheck(spriteMgr.initializeAsync(1),
-               "SpriteManager::initializeAsync failed");
-
-  auto runCreatureFallback = [&](bool isNpc, uint64_t rev, bool &outSawNpc,
-                                 bool &outSawMon) {
+  auto runCreaturePreview = [&](bool isNpc, uint64_t rev, bool &outSawNpc,
+                                bool &outSawMon) {
     std::vector<Services::Preview::PreviewTileData> cTiles;
     Services::Preview::PreviewTileData cPrev(0, 0, 0);
     cPrev.creature_name = "Armenius";
@@ -273,7 +266,7 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
 
     outSawNpc = false;
     outSawMon = false;
-    (void)imgui.renderFrame([&](Rendering::GpuFrameContext &) {
+    return imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
       ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
       ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
       ImGui::Begin("PreviewDrawCreatureKindTest", nullptr,
@@ -300,6 +293,7 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
           .currentFloor = 7,
           .previewRevision = rev,
           .providerId = isNpc ? 2u : 3u,
+          .gpuFrameContext = &frame,
       });
       for (int i = cmdStart; i < dl->CmdBuffer.Size; ++i) {
         const ImDrawCmd &cmd = dl->CmdBuffer[i];
@@ -316,12 +310,16 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
 
   bool sawNpcTex = false;
   bool sawMonTex = false;
-  runCreatureFallback(true, 2u, sawNpcTex, sawMonTex);
-  requireCheck(sawNpcTex && !sawMonTex,
-               "PreviewOverlay creature fallback (is_npc=true) must use NPC outfit sprite");
-  runCreatureFallback(false, 3u, sawNpcTex, sawMonTex);
-  requireCheck(sawMonTex && !sawNpcTex,
-               "PreviewOverlay creature fallback (is_npc=false) must use Monster outfit sprite");
+  const auto npcPx = runCreaturePreview(true, 2u, sawNpcTex, sawMonTex);
+  const auto npcSample = sampleTopDownRgba(npcPx, 512, 512, 272, 272);
+  requireCheck(sawNpcTex && !sawMonTex && npcSample[1] > npcSample[0] &&
+                   npcSample[1] > 80u,
+               "PreviewOverlay GPU creature preview (is_npc=true) must use NPC outfit sprite");
+  const auto monPx = runCreaturePreview(false, 3u, sawNpcTex, sawMonTex);
+  const auto monSample = sampleTopDownRgba(monPx, 512, 512, 272, 272);
+  requireCheck(sawMonTex && !sawNpcTex && monSample[0] > monSample[1] &&
+                   monSample[0] > 80u,
+               "PreviewOverlay GPU creature preview (is_npc=false) must use Monster outfit sprite");
 
   overlay.shutdownGpu();
   spriteMgr.shutdownGpu();
@@ -482,7 +480,7 @@ inline void testCoveredCellClipEpsilonQuadParity() {
                           const glm::vec2 &anchor, float cellSize, float eps) {
     std::vector<ClippedQuad> out;
     Presentation::forEachCoveredCellClip(
-        drawX, drawY, w, h, anchor, cellSize, eps, false, occPos, scratch,
+        drawX, drawY, w, h, anchor, cellSize, eps, occPos, scratch,
         [&](float rx0, float ry0, float rx1, float ry1, float fu0, float fv0,
             float fu1, float fv1) {
           out.push_back({rx0, ry0, rx1, ry1, fu0, fv0, fu1, fv1});

@@ -2,9 +2,10 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Domain/OtbmVersion.h"
-#include "../NodeFileReader.h"
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>

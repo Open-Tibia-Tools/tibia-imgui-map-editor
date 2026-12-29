@@ -1,14 +1,20 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Domain/Position.h"
 #include "Domain/Spatial/ChunkTileMask.h"
-#include "Services/BrushSettingsService.h"
 #include <cstdint>
 #include <span>
 #include <vector>
 
 namespace MapEditor::Brushes {
+
+struct LineFootprintOptions {
+  bool geometricDragActive = false;
+  bool spawnRectActive = false;
+  bool collapseToSingleTile = false;
+};
 
 /**
  * Sweeps convex (Square/Circle), hollow-wall, and cached organic-feathered
@@ -25,7 +31,7 @@ public:
    * Bresenham runs (same z, same y, |dx| <= 1) into single stampRowSpan calls.
    * Returns true if any new tile bit was added to `targetMask`.
    */
-  static bool stampConvexLine(std::span<const Services::BrushRowSpan> rowSpans,
+  static bool stampConvexLine(std::span<const BrushRowSpan> rowSpans,
                               std::span<const Domain::Position> linePositions,
                               Domain::ChunkTileMask &targetMask);
 
@@ -34,11 +40,11 @@ public:
    * `paintedMask`, and populates `outFresh` strictly with newly-touched tiles.
    */
   void collectFreshLineFootprint(
-      const IBrush *brush, const Services::BrushSettingsService *settings,
+      const IBrush *brush, const IBrushSettings *settings,
       std::span<const Domain::Position> linePositions,
       const Domain::ChunkTileMask &paintedMask,
-      std::vector<Domain::Position> &outFresh, bool geometricDragActive = false,
-      bool spawnRectActive = false, bool collapseToSingleTile = false);
+      std::vector<Domain::Position> &outFresh,
+      const LineFootprintOptions &opts = {});
 
   /**
    * Returns (and caches per shape/size/seed/strength/scale) the cursor-relative
@@ -46,7 +52,7 @@ public:
    * applyOrganicFeathering() once instead of per Bresenham center.
    */
   [[nodiscard]] const Domain::ChunkTileMask &getOrBuildFeatheredLocalMask(
-      const Services::BrushSettingsService &settings, uint32_t featureSeed,
+      const IBrushSettings &settings, uint32_t featureSeed,
       float strength, int scale);
 
   /**
@@ -54,14 +60,14 @@ public:
    * subtracts `paintedMask`, and writes fresh positions into `outFresh`.
    */
   void collectFreshFeatheredLine(
-      const Services::BrushSettingsService &settings,
+      const IBrushSettings &settings,
       std::span<const Domain::Position> linePositions, uint32_t featureSeed,
       float strength, int scale, const Domain::ChunkTileMask &paintedMask,
       std::vector<Domain::Position> &outFresh);
 
 private:
   struct ShapeKey {
-    Services::BrushShape shape = Services::BrushShape::Square;
+    BrushShape shape = BrushShape::Square;
     int size_x = 0;
     int size_y = 0;
     bool exact = true;
@@ -79,7 +85,7 @@ private:
   };
 
   [[nodiscard]] const Domain::ChunkTileMask &
-  getOrBuildWallRingLocalMask(const Services::BrushSettingsService &settings);
+  getOrBuildWallRingLocalMask(const IBrushSettings &settings);
 
   Domain::ChunkTileMask step_mask_;
 

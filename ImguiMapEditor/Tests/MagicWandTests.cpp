@@ -1,6 +1,6 @@
 #include "Application/EditorSession.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -26,10 +26,10 @@
 
 namespace {
 
-using MapEditor::AppLogic::MagicWandPreviewCache;
-using MapEditor::AppLogic::MagicWandSelector;
-using MapEditor::AppLogic::SelectionPickContext;
-using MapEditor::AppLogic::SmartSelectionStrategy;
+using MapEditor::Rendering::MagicWandPreviewCache;
+using MapEditor::Rendering::MagicWandSelector;
+using MapEditor::Rendering::SelectionPickContext;
+using MapEditor::Rendering::SmartSelectionStrategy;
 using MapEditor::Brushes::BrushRegistry;
 using MapEditor::Brushes::EdgeType;
 using MapEditor::Brushes::GroundBrush;
@@ -77,7 +77,12 @@ void testSymmetricRawAndGroundBrush() {
   ropespot->addGroundItem(384, 10);
   registry.addBrush(std::move(ropespot));
   // Mimic borders.xml listing 5640 to ensure ground-slot 5640 isn't hijacked.
-  registry.registerBorderItemMetadata(5640, {1, EdgeType::N, 0});
+  {
+    MapEditor::Brushes::BorderBlock borderBlock;
+    borderBlock.setGroup(1);
+    borderBlock.addItem(EdgeType::N, 5640, 1);
+    registry.registerBorderBlockMetadata(borderBlock);
+  }
 
   auto grass = std::make_unique<GroundBrush>("grass", 100, registry);
   grass->addGroundItem(100, 10);

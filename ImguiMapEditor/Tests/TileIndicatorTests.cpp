@@ -2,16 +2,22 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Outfit.h"
 #include "Domain/Tile.h"
+#include "IO/Loader/SourceFragments.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
+#include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/ItemDefinitionResolver.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 
 #include <array>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -81,12 +87,11 @@ void testTechnicalItemRegistryDefaults() {
           "OTB SID 460 -> TechInvisibleWalkable");
   require(reg.classify(1548, 0, true) == T::TechInvisibleWall,
           "OTB SID 1548 -> TechInvisibleWall");
+  require(reg.classify(459, 0, true) != T::TechInvisibleWall,
+          "459 must not be invisible wall");
   require(reg.classify(9999, 39092, true) == T::TechPrimalLight,
           "OTB CID 39092 -> TechPrimalLight fallback");
   require(reg.classify(100, 100, true) == T::None, "Non-tech OTB item -> None");
-
-  require(reg.isInvisibleWall(1548, 0, true), "1548 must be invisible wall");
-  require(!reg.isInvisibleWall(459, 0, true), "459 must not be invisible wall");
 
   // Protobuf mode (hasOtb = false): matches clientIds
   require(reg.classify(0, 469, false) == T::TechInvisibleStair,
@@ -97,8 +102,6 @@ void testTechnicalItemRegistryDefaults() {
   }
   require(reg.classify(0, 2187, false) == T::TechInvisibleWall,
           "Protobuf CID 2187 -> TechInvisibleWall");
-  require(reg.isInvisibleWall(0, 2187, false),
-          "Protobuf CID 2187 must be invisible wall");
   require(reg.classify(0, 39368, false) == T::TechPrimalLight,
           "Protobuf CID 39368 -> TechPrimalLight");
   require(reg.classify(459, 0, false) == T::TechInvisibleStair ||
@@ -116,10 +119,17 @@ void testTechnicalItemRegistryConfigRoundTrip() {
   std::error_code ec;
   std::filesystem::remove(tempPath, ec);
 
-  Services::TechnicalItemRegistry writer;
-  writer.setCategoryIds(T::TechInvisibleStair, {777, 778}, {888});
+  Services::ConfigService seedCfg;
+  seedCfg.setArray("technical_items.invisible_stairs.server_ids",
+                   toml::array{777, 778});
+  seedCfg.setArray("technical_items.invisible_stairs.client_ids",
+                   toml::array{888});
   // Explicit empty override must survive round-trip instead of reverting.
-  writer.setCategoryIds(T::TechPrimalLight, {}, {});
+  seedCfg.setArray("technical_items.primal_lights.server_ids", toml::array{});
+  seedCfg.setArray("technical_items.primal_lights.client_ids", toml::array{});
+
+  Services::TechnicalItemRegistry writer;
+  writer.loadFromConfig(seedCfg);
 
   {
     Services::ConfigService cfg;
@@ -346,6 +356,176 @@ void testBitmapMasks() {
   std::cout << "[PASS] Tile indicator bitmap masks\n";
 }
 
+void testClientDataIdSpaceAndTechnicalClassification() {
+  using DS = Domain::ItemDataSource;
+  using T = Core::TileIndicatorType;
+
+  // 1) ItemDefinitionResolver::idSpaceForSource single source of truth
+  const auto otbSpace = Services::ItemDefinitionResolver::idSpaceForSource(DS::OTB);
+  const auto srvSpace = Services::ItemDefinitionResolver::idSpaceForSource(DS::SRV);
+  const auto datSpace = Services::ItemDefinitionResolver::idSpaceForSource(DS::DAT);
+  const auto pbSpace = Services::ItemDefinitionResolver::idSpaceForSource(DS::Protobuf);
+  require(otbSpace.uses_server_id_space && !otbSpace.client_id_is_authoritative,
+          "OTB must use server-ID space without client-ID authority");
+  require(!srvSpace.uses_server_id_space && !srvSpace.client_id_is_authoritative,
+          "SRV must not use OTB server-ID space and must not fall back to client ID");
+  require(!datSpace.uses_server_id_space && datSpace.client_id_is_authoritative,
+          "DAT must be client-ID authoritative without OTB server-ID space");
+  require(!pbSpace.uses_server_id_space && pbSpace.client_id_is_authoritative,
+          "Protobuf must be client-ID authoritative without OTB server-ID space");
+
+  // 2) ClientDataService capabilities + resolveItemTypeByLookId across all 4 sources
+  Services::ClientDataService cd;
+  Domain::ItemType mappedItem;
+  mappedItem.server_id = 1551u;
+  mappedItem.client_id = 2551u;
+  cd.getMutableItemDefinitionStore().setItems({mappedItem});
+
+  cd.setDataSource(DS::OTB);
+  require(cd.usesServerIdSpace() && !cd.usesClientIdAsItemId(),
+          "ClientDataService OTB capability mismatch");
+  require(cd.resolveItemTypeByLookId(1551u) != nullptr &&
+              cd.resolveItemTypeByLookId(2551u) == nullptr,
+          "OTB resolveItemTypeByLookId must resolve SID only");
+
+  cd.setDataSource(DS::SRV);
+  require(!cd.usesServerIdSpace() && !cd.usesClientIdAsItemId(),
+          "ClientDataService SRV capability mismatch");
+  require(cd.resolveItemTypeByLookId(1551u) != nullptr &&
+              cd.resolveItemTypeByLookId(2551u) == nullptr,
+          "SRV resolveItemTypeByLookId must resolve SID without DAT client fallback");
+
+  for (const DS src : {DS::DAT, DS::Protobuf}) {
+    cd.setDataSource(src);
+    require(!cd.usesServerIdSpace() && cd.usesClientIdAsItemId(),
+            "DAT/Protobuf capability mismatch");
+    const auto *byCid = cd.resolveItemTypeByLookId(2551u);
+    require(cd.resolveItemTypeByLookId(1551u) != nullptr &&
+                byCid != nullptr && byCid->server_id == 1551u,
+            "DAT/Protobuf resolveItemTypeByLookId must fall back to client_id");
+  }
+
+  // 3) Consistent technical-item classification across Services, Rendering, and UI
+  Services::TechnicalItemRegistry reg;
+  auto makeType = [](uint32_t sid, uint32_t cid) {
+    Domain::ItemType t;
+    t.server_id = sid;
+    t.client_id = cid;
+    return t;
+  };
+  auto checkAllPaths = [&](const Domain::ItemType &item,
+                           const Services::ClientDataService *client,
+                           T expected, const std::string &label) {
+    require(Services::ClientDataService::classifyTechnicalItem(&item, client, &reg) == expected,
+            label + " (ClientDataService)");
+    require(Rendering::classifyTechnicalItem(&item, client, &reg) == expected,
+            label + " (Rendering)");
+    require(UI::Utils::resolveItemIndicator(&item, client, &reg) == expected,
+            label + " (UI::Utils)");
+  };
+
+  cd.setDataSource(DS::OTB);
+  checkAllPaths(makeType(459u, 469u), &cd, T::TechInvisibleStair, "OTB stair");
+  checkAllPaths(makeType(460u, 470u), &cd, T::TechInvisibleWalkable, "OTB walkable");
+  checkAllPaths(makeType(1548u, 2187u), &cd, T::TechInvisibleWall, "OTB wall");
+  checkAllPaths(makeType(9999u, 39092u), &cd, T::TechPrimalLight, "OTB primal light");
+  checkAllPaths(makeType(2187u, 3071u), &cd, T::None, "OTB wand of inferno");
+  require(Services::ClientDataService::classifyTechnicalItemId(459u, &cd, &reg) ==
+              T::TechInvisibleStair,
+          "OTB raw ID 459 must match stair");
+  require(Services::ClientDataService::classifyTechnicalItemId(2187u, &cd, &reg) ==
+              T::None,
+          "OTB raw ID 2187 must not match invisible wall");
+
+  for (const std::optional<DS> src :
+       std::array<std::optional<DS>, 4>{DS::SRV, DS::DAT, DS::Protobuf, std::nullopt}) {
+    const Services::ClientDataService *ptr = nullptr;
+    if (src.has_value()) {
+      cd.setDataSource(*src);
+      ptr = &cd;
+    }
+    checkAllPaths(makeType(469u, 469u), ptr, T::TechInvisibleStair, "ClientID stair");
+    checkAllPaths(makeType(470u, 470u), ptr, T::TechInvisibleWalkable, "ClientID walkable");
+    checkAllPaths(makeType(2187u, 2187u), ptr, T::TechInvisibleWall, "ClientID wall");
+    checkAllPaths(makeType(39092u, 39092u), ptr, T::TechPrimalLight, "ClientID primal light");
+    checkAllPaths(makeType(459u, 459u), ptr, T::None, "ClientID 459 must not match OTB stair");
+    checkAllPaths(makeType(460u, 460u), ptr, T::None, "ClientID 460 must not match OTB walkable");
+    checkAllPaths(makeType(1548u, 1548u), ptr, T::None, "ClientID 1548 must not match OTB wall");
+    checkAllPaths(makeType(1548u, 9999u), ptr, T::None, "ClientID mode must ignore OTB SID 1548");
+    require(Services::ClientDataService::classifyTechnicalItemId(2187u, ptr, &reg) ==
+                T::TechInvisibleWall,
+            "ClientID raw ID 2187 must match invisible wall");
+    require(Services::ClientDataService::classifyTechnicalItemId(1548u, ptr, &reg) ==
+                T::None,
+            "ClientID raw ID 1548 must not match invisible wall");
+    require(Services::ClientDataService::classifyTechnicalItemId(0u, ptr, &reg) == T::None,
+            "Zero raw ID must classify as None");
+  }
+  const auto dummyType = makeType(469u, 469u);
+  require(Services::ClientDataService::classifyTechnicalItem(nullptr, &cd, &reg) == T::None &&
+              Services::ClientDataService::classifyTechnicalItem(&dummyType, &cd, nullptr) == T::None,
+          "Null type or registry must classify as None");
+  std::cout << "[PASS] ClientDataService ID-space & technical item classification\n";
+}
+
+void testClientCreatureRegistryDelegation() {
+  Services::ClientDataService cd;
+
+  IO::ClientItem citizen{};
+  citizen.id = Domain::kDefaultUnknownCreatureOutfit.lookType;
+  citizen.name = "Citizen";
+  IO::ClientItem ratOutfit{};
+  ratOutfit.id = 21u;
+  ratOutfit.name = "Rat";
+  cd.registerOutfitData(citizen);
+  cd.registerOutfitData(ratOutfit);
+  require(cd.getOutfitCount() == 2u && cd.getOutfitData(21u) != nullptr &&
+              cd.getOutfits().contains(uint16_t{21u}),
+          "registerOutfitData must index outfits in flat and map views");
+
+  citizen.name = "CitizenUpdated";
+  cd.registerOutfitData(citizen);
+  require(cd.getOutfitCount() == 2u &&
+              cd.getOutfitData(citizen.id)->name == "CitizenUpdated" &&
+              cd.getOutfits().at(static_cast<uint16_t>(citizen.id)).name == "CitizenUpdated",
+          "Re-registering an existing outfit ID must update in place without duplicates");
+
+  Domain::CreatureType ratDef;
+  ratDef.name = "Rat";
+  ratDef.outfit.lookType = 21u;
+  require(cd.upsertCreatureType(ratDef, true) != nullptr, "Upsert Rat failed");
+
+  Domain::CreatureType badDef;
+  badDef.name = "BadLook";
+  badDef.outfit.lookType = 9999u;
+  const auto *storedBad = cd.upsertCreatureType(badDef, false);
+  require(storedBad != nullptr &&
+              storedBad->outfit.lookType == Domain::kDefaultUnknownCreatureOutfit.lookType,
+          "Invalid outfit lookType must sanitize to default citizen outfit");
+  require(cd.getCreatureType("rat", false) != nullptr &&
+              cd.getCreatureType("rat", true) == nullptr &&
+              cd.findCreatureTypeAnyKind("RAT") != nullptr,
+          "Case-insensitive creature lookup mismatch");
+
+  const uint64_t epochBeforeMissing = cd.getCatalogEpoch();
+  require(cd.addMissingCreatureType("GhostNpc", true) != nullptr &&
+              cd.getCatalogEpoch() > epochBeforeMissing,
+          "Inserting missing creature must bump catalog epoch");
+  const uint64_t epochAfterInsert = cd.getCatalogEpoch();
+  require(cd.addMissingCreatureType("ghostnpc", true) != nullptr &&
+              cd.getCatalogEpoch() == epochAfterInsert &&
+              cd.hasMissingCreatureTypes() &&
+              cd.getMissingCreatureTypes().size() == 1u,
+          "Duplicate missing creature must return existing entry without bumping epoch");
+
+  cd.clear();
+  require(cd.getCreatures().empty() && cd.getOutfitCount() == 0u &&
+              cd.getOutfits().empty() && !cd.hasMissingCreatureTypes() &&
+              cd.usesServerIdSpace(),
+          "ClientDataService::clear must reset creature/outfit registry and data source");
+  std::cout << "[PASS] ClientDataService ClientCreatureRegistry delegation\n";
+}
+
 } // namespace
 
 int main() {
@@ -356,6 +536,8 @@ int main() {
     testTechnicalItemRegistryConfigRoundTrip();
     testComputeViewKeyInvariance();
     testItemRenderInvalidAndGroundlessBlocking();
+    testClientDataIdSpaceAndTechnicalClassification();
+    testClientCreatureRegistryDelegation();
     std::cout << "TileIndicatorTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

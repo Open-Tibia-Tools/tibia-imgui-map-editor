@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../../Domain/Palette/Palette.h"
-#include "../Interfaces/IRibbonPanel.h"
+#include "Domain/Palette/Palette.h"
+#include "UI/Ribbon/Interfaces/IRibbonPanel.h"
 #include <string>
 #include <vector>
 
@@ -32,7 +32,6 @@ public:
                          Services::AppSettings *appSettings = nullptr);
   ~PalettesPanel() override = default;
 
-  const char *GetPanelName() const override { return "Palettes"; }
   const char *GetPanelID() const override { return "Palettes"; }
   void Render() override;
 

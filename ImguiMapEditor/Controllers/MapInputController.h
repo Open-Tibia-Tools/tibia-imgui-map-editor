@@ -1,7 +1,9 @@
 #pragma once
-#include "Application/Selection/ISelectionStrategy.h"
+#include "Core/IMapBrushFeedbackCoordinator.h"
+#include "Core/IMapInputHandler.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
+#include "Rendering/Selection/ISelectionStrategy.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
@@ -37,10 +39,9 @@ class IMapDocumentView;
 class ISessionUiState;
 } // namespace Core
 
-namespace AppLogic {
-struct BucketRegionPreviewCache;
+namespace Rendering {
 struct MagicWandPreviewCache;
-} // namespace AppLogic
+} // namespace Rendering
 
 namespace Controllers {
 
@@ -48,44 +49,47 @@ namespace Controllers {
  * Handles all map-related mouse and selection input coordination.
  * Extracted from MapPanel for separation of concerns.
  */
-class MapInputController {
+class MapInputController : public Core::IMapInputHandler {
 public:
-  MapInputController(Domain::SelectionSettings &settings,
-                     Services::ClientDataService *client_data);
-  ~MapInputController();
+  MapInputController(
+      Domain::SelectionSettings &settings,
+      Services::ClientDataService *client_data,
+      std::unique_ptr<Core::IMapBrushFeedbackCoordinator> brush_feedback =
+          nullptr);
+  ~MapInputController() override;
 
   // === Primary Mouse / Selection Actions ===
 
   void onLeftClick(const Domain::Position &pos, int mods,
                    const glm::vec2 &pixel_offset,
                    Core::IEditorSessionView *session, float zoom = 0.0f,
-                   int64_t anim_time_ms = 0);
+                   int64_t anim_time_ms = 0) override;
 
   [[nodiscard]] bool isSomethingSelectedAt(const Domain::Position &pos,
                                            const glm::vec2 &pixel_offset,
                                            Core::IEditorSessionView *session,
                                            float zoom = 0.0f,
-                                           int64_t anim_time_ms = 0);
+                                           int64_t anim_time_ms = 0) override;
 
   void onLeftDragStart(const Domain::Position &pos, int mods,
-                       Core::IMapDocumentView *document);
+                       Core::IMapDocumentView *document) override;
 
   void onLeftDragEnd(const Domain::Position &pos,
                      Core::IEditorSessionView *session,
-                     std::optional<int> release_mods = std::nullopt);
+                     std::optional<int> release_mods = std::nullopt) override;
 
   void onMouseMove(const Domain::Position &pos,
                    Core::IMapDocumentView *document,
-                   std::optional<int> live_mods = std::nullopt);
+                   std::optional<int> live_mods = std::nullopt) override;
 
   void onRightClick(const Domain::Position &pos, int mods,
                     const glm::vec2 &pixel_offset,
                     Core::IEditorSessionView *session, float zoom = 0.0f,
-                    int64_t anim_time_ms = 0);
+                    int64_t anim_time_ms = 0) override;
 
   void onDoubleClick(const Domain::Position &pos, const glm::vec2 &pixel_offset,
                      Core::IEditorSessionView *session, float zoom = 0.0f,
-                     int64_t anim_time_ms = 0);
+                     int64_t anim_time_ms = 0) override;
 
   /**
    * Apply Shift / Ctrl+Shift / Alt+Shift box selection across active floor scope.
@@ -93,7 +97,7 @@ public:
   void applyBoxSelection(const Domain::Position &start_tile,
                          const Domain::Position &end_tile,
                          Services::Selection::SelectionOperationMode mode,
-                         Core::IEditorSessionView *session);
+                         Core::IEditorSessionView *session) override;
 
   /**
    * Tab + Click Magic Wand selection using active strategy & MagicWandMode.
@@ -103,7 +107,7 @@ public:
                           const Domain::Position &pos,
                           const glm::vec2 &pixel_offset, int mods,
                           Core::IEditorSessionView *session,
-                          int64_t anim_time_ms = 0);
+                          int64_t anim_time_ms = 0) override;
 
   /**
    * Update the cached 0-I/O Tab-hold Magic Wand preview under the cursor.
@@ -112,12 +116,12 @@ public:
                               const Domain::Position &pos,
                               const glm::vec2 &pixel_offset, bool additive,
                               Core::IEditorSessionView *session,
-                              int64_t anim_time_ms = 0);
+                              int64_t anim_time_ms = 0) override;
 
-  void clearMagicWandPreview() noexcept;
+  void clearMagicWandPreview() noexcept override;
 
   [[nodiscard]] const Services::Selection::MagicWandPreview *
-  getMagicWandPreview() const noexcept;
+  getMagicWandPreview() const noexcept override;
 
   /**
    * Update the cached zero-TileDiff Ctrl+D Bucket Fill preview under cursor.
@@ -127,24 +131,24 @@ public:
       bool ignore_room_walls, bool erase_mode,
       Core::IEditorSessionView *session, int64_t anim_item_ms = 0,
       int64_t anim_creature_ms = 0,
-      std::optional<glm::vec2> pixel_offset = std::nullopt);
+      std::optional<glm::vec2> pixel_offset = std::nullopt) override;
 
-  void clearBucketPreview() noexcept;
+  void clearBucketPreview() noexcept override;
 
   [[nodiscard]] const Services::Selection::BucketPreviewData *
-  getBucketPreview() const noexcept;
+  getBucketPreview() const noexcept override;
 
   // === State Reset & Hover Target ===
 
   /**
    * Cancel any in-progress item drag or brush stroke cleanly (e.g. on Escape).
    */
-  void cancelActiveDrag(Core::ISessionUiState *ui_state = nullptr);
+  void cancelActiveDrag(Core::ISessionUiState *ui_state = nullptr) override;
 
   /**
    * Reset all transient input/drag/context/hover state (e.g. on tab switch).
    */
-  void resetInputState(Core::ISessionUiState *ui_state = nullptr);
+  void resetInputState(Core::ISessionUiState *ui_state = nullptr) override;
 
   /**
    * Update the 0-I/O Pixel-Perfect hover target under the cursor.
@@ -153,7 +157,7 @@ public:
   void updateHoverTarget(const Domain::Position &pos,
                          const glm::vec2 &pixel_offset,
                          const Core::IMapDocumentView *document,
-                         float zoom = 0.0f, int64_t anim_time_ms = 0);
+                         float zoom = 0.0f, int64_t anim_time_ms = 0) override;
 
   /**
    * 0-I/O Pixel-Perfect lookup of the hovered stack item ID at `pos`.
@@ -164,23 +168,24 @@ public:
   pickPixelPerfectHoveredItemId(const Domain::Position &pos,
                                 const glm::vec2 &pixel_offset,
                                 const Core::IMapDocumentView *document,
-                                float zoom = 0.0f, int64_t anim_time_ms = 0);
+                                float zoom = 0.0f,
+                                int64_t anim_time_ms = 0) override;
 
-  void clearHoverTarget() noexcept {
+  void clearHoverTarget() noexcept override {
     hover_target_.clear();
     hover_cache_key_.valid = false;
   }
 
   [[nodiscard]] const Services::Selection::HoverTargetInfo &
-  getHoverTarget() const noexcept {
+  getHoverTarget() const noexcept override {
     return hover_target_;
   }
 
   [[nodiscard]] bool isDraggingSelection() const noexcept {
-    return is_dragging_;
+    return brush_feedback_ && brush_feedback_->isDraggingSelection();
   }
   [[nodiscard]] bool isBrushDragging() const noexcept {
-    return is_brush_dragging_;
+    return brush_feedback_ && brush_feedback_->isBrushDragging();
   }
 
   // === Property Target & FE-3 Teleport Eyedropper Hooks ===
@@ -200,21 +205,23 @@ public:
   void setTeleportPickHooks(TeleportPickHooks hooks) {
     teleport_pick_hooks_ = std::move(hooks);
   }
-  [[nodiscard]] bool isTeleportPicking() const noexcept {
+  [[nodiscard]] bool isTeleportPicking() const noexcept override {
     return teleport_pick_hooks_.is_picking &&
            teleport_pick_hooks_.is_picking();
   }
-  [[nodiscard]] bool handleTeleportPickClick(const Domain::Position &pos);
-  void cancelTeleportPicking();
+  [[nodiscard]] bool
+  handleTeleportPickClick(const Domain::Position &pos) override;
+  void cancelTeleportPicking() override;
 
   // === Context Menu Queries ===
 
-  [[nodiscard]] bool shouldShowContextMenu() const noexcept {
+  [[nodiscard]] bool shouldShowContextMenu() const noexcept override {
     return show_context_menu_;
   }
-  void clearContextMenuFlag() noexcept { show_context_menu_ = false; }
+  void clearContextMenuFlag() noexcept override { show_context_menu_ = false; }
 
-  [[nodiscard]] const Domain::Position &getContextMenuPosition() const noexcept {
+  [[nodiscard]] const Domain::Position &
+  getContextMenuPosition() const noexcept override {
     return context_menu_pos_;
   }
 
@@ -237,12 +244,9 @@ public:
   void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) noexcept {
     mode_coordinator_ = mode_coordinator;
   }
-  void setAnimationTime(int64_t item_ms, int64_t creature_ms) noexcept {
+  void setAnimationTime(int64_t item_ms, int64_t creature_ms) noexcept override {
     last_item_anim_ms_ = item_ms;
     last_creature_anim_ms_ = creature_ms;
-  }
-  void setGpuSilhouetteEnabled(bool enabled) noexcept {
-    gpu_silhouette_enabled_ = enabled;
   }
 
   [[nodiscard]] Domain::SelectionSettings &getSelectionSettings() noexcept {
@@ -255,12 +259,12 @@ public:
 
 private:
   void ensureCorrectStrategy(const Core::IMapDocumentView *document = nullptr);
-  [[nodiscard]] AppLogic::SelectionPickContext
+  [[nodiscard]] Rendering::SelectionPickContext
   buildPickContext(const Domain::Position &pos, float zoom,
                    int64_t anim_time_ms, bool allow_lazy_decode,
                    const Core::IMapDocumentView *document = nullptr) const;
-  bool applySingleBrushClick(const Domain::Position &pos, int mods,
-                             Core::IMapDocumentView *document);
+  [[nodiscard]] Core::IMapBrushFeedbackCoordinator::Context
+  buildBrushFeedbackContext() const noexcept;
 
   Domain::SelectionSettings &settings_;
   const Services::AppSettings *app_settings_ = nullptr;
@@ -269,17 +273,9 @@ private:
   Services::ViewSettings *view_settings_ = nullptr;
   Brushes::BrushSystem *brush_system_ = nullptr;
 
-  std::unique_ptr<AppLogic::ISelectionStrategy> current_strategy_;
+  std::unique_ptr<Rendering::ISelectionStrategy> current_strategy_;
   bool strategy_is_pixel_perfect_ = false;
   Services::ClientDataService *strategy_client_data_ = nullptr;
-
-  // Drag state
-  bool is_dragging_ = false;
-  Domain::Position drag_start_pos_;
-
-  // Brush drag state
-  bool is_brush_dragging_ = false;
-  Domain::Position last_brush_pos_;
 
   // Context menu state
   bool show_context_menu_ = false;
@@ -302,7 +298,6 @@ private:
     int zoom_q = 0;
     int64_t anim_bucket = 0;
     bool pixel_perfect = false;
-    bool hatch = false;
     bool show_all_floors = true;
     bool show_creatures = true;
     bool show_spawns = true;
@@ -315,7 +310,7 @@ private:
   [[nodiscard]] PickCacheBaseKey buildPickCacheBaseKey(
       const Domain::Position &pos, const glm::vec2 &pixel_offset, float zoom,
       int64_t anim_time_ms, const Core::IMapDocumentView *document,
-      const AppLogic::SelectionPickContext &pick_ctx) const;
+      const Rendering::SelectionPickContext &pick_ctx) const;
   PickCacheBaseKey hover_cache_key_{};
   struct WandCallCacheKey : PickCacheBaseKey {
     const Brushes::BrushRegistry *registry = nullptr;
@@ -326,7 +321,6 @@ private:
     bool constrain_to_room = false;
     bool visual_similarity = false;
     int visual_similarity_threshold = 75;
-    bool extract_cpu = true;
     int32_t vp_min_x = 0;
     int32_t vp_min_y = 0;
     int32_t vp_max_x = 0;
@@ -334,12 +328,8 @@ private:
 
     bool operator==(const WandCallCacheKey &) const noexcept = default;
   } wand_call_cache_key_{};
-  bool gpu_silhouette_enabled_ = false;
-  std::unique_ptr<AppLogic::MagicWandPreviewCache> magic_wand_preview_cache_;
-  std::unique_ptr<AppLogic::BucketRegionPreviewCache> bucket_preview_cache_;
-  uint64_t bucket_sel_cache_rev_ = 0;
-  bool bucket_sel_cache_valid_ = false;
-  std::vector<Domain::Position> bucket_sel_cache_positions_;
+  std::unique_ptr<Rendering::MagicWandPreviewCache> magic_wand_preview_cache_;
+  std::unique_ptr<Core::IMapBrushFeedbackCoordinator> brush_feedback_;
   int64_t last_item_anim_ms_ = 0;
   int64_t last_creature_anim_ms_ = 0;
 

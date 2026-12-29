@@ -1,6 +1,6 @@
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/SpriteContourBuilder.h"
 #include "Utils/HighlightPalette.h"
 #include <algorithm>
 #include <cmath>
@@ -82,7 +82,7 @@ HighlightOverlayVisuals resolveHighlightVisuals(
                                                time_sec, is_xray);
 
   const float base_hatch_period = static_cast<float>(
-      AppLogic::SpriteContourBuilder::computeHatchPeriodPx(safe_zoom));
+      Rendering::SpriteContourBuilder::computeHatchPeriodPx(safe_zoom));
   const bool is_modern = (effective.mode == Core::HighlightMode::Modern);
 
   HighlightOverlayVisuals out{};

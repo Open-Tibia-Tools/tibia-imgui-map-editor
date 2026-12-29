@@ -60,7 +60,6 @@ namespace MapEditor::UI {
 
 struct OverlaySessionBinding {
   Services::Selection::SelectionService *selectionService = nullptr;
-  const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
   bool clearCaches = false;
 };
 
@@ -107,7 +106,6 @@ struct WorldOverlayRequest {
   Rendering::OverlaySpriteCache *overlaySpriteCache = nullptr;
   const Services::ViewSettings *viewSettings = nullptr;
   const Rendering::OverlayCollector *overlayCollector = nullptr;
-  const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
   const Brushes::BrushRegistry *brushRegistry = nullptr;
   const Domain::Search::SearchCanvasPulseTarget *searchPulseTarget = nullptr;
   const Rendering::AnimationTicks *animTicks = nullptr;
@@ -204,7 +202,6 @@ public:
 
   [[nodiscard]] virtual bool
   isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept = 0;
-  [[nodiscard]] virtual bool isGpuSilhouetteAvailable() = 0;
 
   virtual void renderSelectionOverlays(const SelectionOverlayRequest &req) = 0;
   virtual void renderWorldOverlays(const WorldOverlayRequest &req) = 0;

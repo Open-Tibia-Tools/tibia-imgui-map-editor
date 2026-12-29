@@ -20,6 +20,7 @@ void ThemePanel::Render() {
     ImGui::SetNextItemWidth(130.0f);
     if (ImGui::BeginCombo("##ThemeCombo", current_name)) {
         for (const auto& theme : AVAILABLE_THEMES) {
+            ImGui::PushID(static_cast<int>(theme.type));
             bool is_selected = current_theme_ && (*current_theme_ == theme.type);
 
             // Add icon to theme names in dropdown
@@ -53,6 +54,7 @@ void ThemePanel::Render() {
             if (ImGui::IsItemHovered() && theme.description) {
                 ImGui::SetTooltip("%s", theme.description);
             }
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }

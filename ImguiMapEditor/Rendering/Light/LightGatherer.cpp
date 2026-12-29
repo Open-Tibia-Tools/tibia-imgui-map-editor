@@ -68,50 +68,48 @@ inline bool tileHasTranslucentLight(const Domain::Tile *tile,
   return false;
 }
 
-inline void collectDataFromChunk(const Domain::Chunk *chunk,
+inline void collectDataFromChunk(const Domain::Chunk &chunk,
                                  const Services::ClientDataService *client_data,
-                                 int16_t floor, int32_t floor_offset,
+                                 int16_t floor,
                                  std::vector<Domain::LightSource> &out_sources,
-                                 std::array<uint32_t, 32> *out_shade_mask,
-                                 bool *out_has_any_shade,
-                                 uint8_t *out_max_radius,
+                                 std::array<uint32_t, 32> &out_shade_mask,
+                                 bool &out_has_any_shade,
+                                 uint8_t &out_max_radius,
                                  const Domain::Chunk *chunk_above = nullptr) {
   if (floor == Config::Map::GROUND_LAYER + 1 && chunk_above && !chunk_above->isEmpty()) {
     chunk_above->forEachTile([&](const Domain::Tile *above_tile) {
       if (above_tile && above_tile->getZ() == Config::Map::GROUND_LAYER &&
           tileHasTranslucentLight(above_tile, client_data)) {
         out_sources.emplace_back(Domain::LightSource{
-            .x = above_tile->getX() - floor_offset,
-            .y = above_tile->getY() - floor_offset,
+            .x = above_tile->getX(),
+            .y = above_tile->getY(),
             .color = 215,
             .intensity = 1,
         });
-        if (out_max_radius && 1 > *out_max_radius) {
-          *out_max_radius = 1;
+        if (out_max_radius < 1u) {
+          out_max_radius = 1u;
         }
       }
     });
   }
-  if (!chunk || chunk->isEmpty()) {
+  if (chunk.isEmpty()) {
     return;
   }
 
-  chunk->forEachTile([&](const Domain::Tile *tile) {
+  chunk.forEachTile([&](const Domain::Tile *tile) {
     if (!tile || tile->getZ() != floor) {
       return;
     }
 
-    const int32_t adj_x = tile->getX() - floor_offset;
-    const int32_t adj_y = tile->getY() - floor_offset;
+    const int32_t tile_x = tile->getX();
+    const int32_t tile_y = tile->getY();
 
-    if (out_shade_mask && tileCanShadeFast(tile, client_data)) {
-      const int32_t lx = tile->getX() - chunk->world_x;
-      const int32_t ly = tile->getY() - chunk->world_y;
+    if (tileCanShadeFast(tile, client_data)) {
+      const int32_t lx = tile_x - chunk.world_x;
+      const int32_t ly = tile_y - chunk.world_y;
       if (lx >= 0 && lx < 32 && ly >= 0 && ly < 32) {
-        (*out_shade_mask)[ly] |= (1u << lx);
-        if (out_has_any_shade) {
-          *out_has_any_shade = true;
-        }
+        out_shade_mask[ly] |= (1u << lx);
+        out_has_any_shade = true;
       }
     }
 
@@ -125,13 +123,13 @@ inline void collectDataFromChunk(const Domain::Chunk *chunk,
       }
       if (t && t->light_level > 0) {
         out_sources.emplace_back(Domain::LightSource{
-            .x = adj_x,
-            .y = adj_y,
+            .x = tile_x,
+            .y = tile_y,
             .color = t->light_color,
             .intensity = t->light_level,
         });
-        if (out_max_radius && t->light_level > *out_max_radius) {
-          *out_max_radius = t->light_level;
+        if (t->light_level > out_max_radius) {
+          out_max_radius = t->light_level;
         }
       }
     };
@@ -152,13 +150,13 @@ inline void collectDataFromChunk(const Domain::Chunk *chunk,
               const uint8_t color = static_cast<uint8_t>(
                   std::min<uint16_t>(outfit_data->light_color, 255u));
               out_sources.emplace_back(Domain::LightSource{
-                  .x = adj_x,
-                  .y = adj_y,
+                  .x = tile_x,
+                  .y = tile_y,
                   .color = color,
                   .intensity = intensity,
               });
-              if (out_max_radius && intensity > *out_max_radius) {
-                *out_max_radius = intensity;
+              if (intensity > out_max_radius) {
+                out_max_radius = intensity;
               }
             }
           }
@@ -189,17 +187,6 @@ int32_t LightGatherer::computeChunkPad(int current_floor, int16_t start_floor,
   return std::clamp((radius + max_abs_offset + 31) / 32, 1, 4);
 }
 
-void LightGatherer::extractChunkLights(
-    const Domain::Chunk &chunk, const Services::ClientDataService *client_data,
-    int16_t floor, std::vector<Domain::LightSource> &out) {
-  out.clear();
-  if (!client_data) {
-    return;
-  }
-  collectDataFromChunk(&chunk, client_data, floor, 0, out, nullptr, nullptr,
-                       nullptr);
-}
-
 void LightGatherer::extractChunkData(
     const Domain::Chunk &chunk, const Services::ClientDataService *client_data,
     int16_t floor, std::vector<Domain::LightSource> &out_sources,
@@ -212,17 +199,8 @@ void LightGatherer::extractChunkData(
   if (!client_data) {
     return;
   }
-  collectDataFromChunk(&chunk, client_data, floor, 0, out_sources,
-                       &out_shade_mask, &out_has_any_shade, &out_max_radius,
-                       chunk_above);
-}
-
-void LightGatherer::collectColdSourceJobs(
-    const Domain::ChunkedMap &map, int32_t min_cx, int32_t min_cy,
-    int32_t max_cx, int32_t max_cy, int16_t start_floor, int16_t end_floor,
-    std::vector<ColdSourceJob> &out_jobs) {
-  collectColdSourceJobs(map, min_cx, min_cy, max_cx, max_cy, end_floor,
-                        start_floor, end_floor, out_jobs);
+  collectDataFromChunk(chunk, client_data, floor, out_sources, out_shade_mask,
+                       out_has_any_shade, out_max_radius, chunk_above);
 }
 
 void LightGatherer::collectColdSourceJobs(
@@ -334,49 +312,6 @@ void LightGatherer::eraseCachedChunk(int32_t cx, int32_t cy, int16_t floor) {
   source_cache_.erase(chunkKey(cx, cy, floor));
 }
 
-void LightGatherer::gatherForChunkFromCache(
-    int32_t cx, int32_t cy, int16_t start_floor, int16_t end_floor,
-    std::vector<Domain::LightSource> &out_lights) const {
-  gatherForChunkFromCache(cx, cy, end_floor, start_floor, end_floor,
-                          out_lights);
-}
-
-void LightGatherer::gatherForChunkFromCache(
-    int32_t cx, int32_t cy, int current_floor, int16_t start_floor,
-    int16_t end_floor, std::vector<Domain::LightSource> &out_lights) const {
-  out_lights.clear();
-  const int32_t pad = getChunkPad(current_floor, start_floor, end_floor);
-  const int32_t dest_x0 = cx * 32;
-  const int32_t dest_y0 = cy * 32;
-  for (int16_t floor = start_floor; floor >= end_floor; --floor) {
-    const int32_t floor_offset = floorOffsetTiles(current_floor, floor);
-    for (int32_t dy = -pad; dy <= pad; ++dy) {
-      for (int32_t dx = -pad; dx <= pad; ++dx) {
-        const CachedChunkSources *entry =
-            source_cache_.find(chunkKey(cx + dx, cy + dy, floor));
-        if (!entry || entry->sources.empty()) {
-          continue;
-        }
-        for (const auto &s : entry->sources) {
-          const int32_t sx = s.x - floor_offset;
-          const int32_t sy = s.y - floor_offset;
-          const int32_t r = s.intensity;
-          if (sx + r < dest_x0 || sx - r > dest_x0 + 31 ||
-              sy + r < dest_y0 || sy - r > dest_y0 + 31) {
-            continue;
-          }
-          out_lights.emplace_back(Domain::LightSource{
-              .x = sx,
-              .y = sy,
-              .color = s.color,
-              .intensity = s.intensity,
-          });
-        }
-      }
-    }
-  }
-}
-
 void LightGatherer::gatherLayersForChunkFromCache(
     int32_t cx, int32_t cy, int current_floor, int16_t start_floor,
     int16_t end_floor, std::vector<FloorLightLayer> &out_layers) const {
@@ -468,69 +403,6 @@ void LightGatherer::gatherLayersForChunkFromCache(
       }
     }
   }
-}
-
-void LightGatherer::clear() { lights_.clear(); }
-
-void LightGatherer::gatherForChunk(const Domain::ChunkedMap &map,
-                                   int32_t chunk_x, int32_t chunk_y,
-                                   Services::ClientDataService *client_data,
-                                   int16_t floor) {
-  if (!client_data) {
-    return;
-  }
-
-  const int32_t floor_offset = floorOffsetTiles(floor, floor);
-  const int32_t pad = computeChunkPad(floor, floor, floor, max_observed_radius_);
-  for (int32_t dy = -pad; dy <= pad; ++dy) {
-    for (int32_t dx = -pad; dx <= pad; ++dx) {
-      const Domain::Chunk *chunk =
-          map.getChunk(chunk_x + dx, chunk_y + dy, floor);
-      const Domain::Chunk *chunk_above =
-          (floor == Config::Map::GROUND_LAYER + 1)
-              ? map.getChunk(chunk_x + dx, chunk_y + dy, Config::Map::GROUND_LAYER)
-              : nullptr;
-      collectDataFromChunk(chunk, client_data, floor, floor_offset, lights_,
-                           nullptr, nullptr, nullptr, chunk_above);
-    }
-  }
-}
-
-void LightGatherer::gatherForChunkMultiFloor(
-    const Domain::ChunkedMap &map, int32_t chunk_x, int32_t chunk_y,
-    Services::ClientDataService *client_data, int16_t start_floor,
-    int16_t end_floor, int current_floor) {
-  if (!client_data) {
-    return;
-  }
-
-  const int effective_current = (current_floor >= 0) ? current_floor : end_floor;
-  const int32_t pad = computeChunkPad(effective_current, start_floor, end_floor,
-                                      max_observed_radius_);
-  for (int16_t floor = start_floor; floor >= end_floor; --floor) {
-    const int32_t floor_offset = floorOffsetTiles(effective_current, floor);
-    for (int32_t dy = -pad; dy <= pad; ++dy) {
-      for (int32_t dx = -pad; dx <= pad; ++dx) {
-        const Domain::Chunk *chunk =
-            map.getChunk(chunk_x + dx, chunk_y + dy, floor);
-        const Domain::Chunk *above =
-            (floor == Config::Map::GROUND_LAYER + 1)
-                ? map.getChunk(chunk_x + dx, chunk_y + dy, Config::Map::GROUND_LAYER)
-                : nullptr;
-        collectDataFromChunk(chunk, client_data, floor, floor_offset, lights_,
-                             nullptr, nullptr, nullptr, above);
-      }
-    }
-  }
-}
-
-void LightGatherer::gatherLightsFromNeighborChunk(
-    const Domain::ChunkedMap &map, int32_t target_cx, int32_t target_cy,
-    Services::ClientDataService *client_data, int16_t floor,
-    int32_t floor_offset) {
-  const Domain::Chunk *chunk = map.getChunk(target_cx, target_cy, floor);
-  collectDataFromChunk(chunk, client_data, floor, floor_offset, lights_,
-                       nullptr, nullptr, nullptr);
 }
 
 } // namespace Rendering

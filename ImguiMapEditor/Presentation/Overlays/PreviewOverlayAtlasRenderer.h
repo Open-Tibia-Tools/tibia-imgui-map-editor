@@ -165,10 +165,20 @@ private:
                             const Rendering::SpriteDimensionsResolver &dims,
                             bool recordParts, bool &pending);
 
-  void rebuildInstances(const RenderContext &ctx, uint32_t mapRev,
-                        uint64_t atlasVer, uint64_t sprGen, size_t sprCount,
-                        int64_t itemAnimBucket, int64_t creatureAnimBucket,
-                        bool lodActive, bool animZoomActive, bool recordParts);
+  struct RebuildInstancesKey {
+    uint32_t mapRev = 0;
+    uint64_t atlasVer = 0;
+    uint64_t sprGen = 0;
+    size_t sprCount = 0;
+    int64_t itemAnimBucket = 0;
+    int64_t creatureAnimBucket = 0;
+    bool lodActive = false;
+    bool animZoomActive = false;
+    bool recordParts = false;
+  };
+
+  void rebuildInstances(const RenderContext &ctx,
+                        const RebuildInstancesKey &key);
 
   void renderDeferredOverlays(const RenderContext &ctx);
 

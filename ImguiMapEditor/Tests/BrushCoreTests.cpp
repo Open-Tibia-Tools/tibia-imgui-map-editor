@@ -221,10 +221,13 @@ void testHotkeysCollisionFreeAndFormatting() {
               defaults.findByKey(KeyCode::Q, KeyMod::None) == nullptr,
           "BRUSH_RESTORE_LAST (Q) must be removed");
 
-  require(!defaults.hasConflict(KeyCode::Z, KeyMod::Control | KeyMod::Alt),
-          "hasConflict must use exact modifier equality");
-  require(defaults.hasConflict(KeyCode::Z, KeyMod::Control),
-          "hasConflict must detect exact Ctrl+Z match");
+  require(defaults.findConflictAction(
+              HotkeyBinding{"", KeyCode::Z, KeyMod::Control | KeyMod::Alt, ""})
+              .empty(),
+          "findConflictAction must use exact modifier equality");
+  require(defaults.findConflictAction(
+              HotkeyBinding{"", KeyCode::Z, KeyMod::Control, ""}) == "UNDO",
+          "findConflictAction must detect exact Ctrl+Z match");
 
   const fs::path hotkeysPath =
       fs::path(BRUSH_CORE_TESTS_SOURCE_DIR).parent_path() / "data" /
@@ -381,15 +384,15 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   DummyBrush brushB("brush_b", BrushType::Ground, true, 3);
 
   ::TestHarness::setTestBrush(controller, &doodadA);
-  require(controller.getBrushVariation() == 0 && controller.isPaintMode() &&
+  require(doodadA.getVariation() == 0u && controller.isPaintMode() &&
               controller.getSelectedBrush() == &doodadA &&
               controller.getActivePaintBrush() == &doodadA,
           "Initial brush activation must enter Paint mode at variation 0");
   controller.setBrushVariation(1);
-  require(controller.getBrushVariation() == 1 && controller.isPaintMode(),
+  require(doodadA.getVariation() == 1u && controller.isPaintMode(),
           "setBrushVariation updates variation while staying in Paint mode");
   controller.cycleBrushVariation(1);
-  require(controller.getBrushVariation() == 2 && controller.isPaintMode(),
+  require(doodadA.getVariation() == 2u && controller.isPaintMode(),
           "cycleBrushVariation increments variation while staying in Paint mode");
   controller.setBrushThickness(0.25f);
   require(controller.isPaintMode(),
@@ -404,6 +407,7 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   const uint64_t revBeforeThickness = doodadPreview.getContentRevision();
   require(tilesBeforeThickness.size() == 1, "Omitted thickness 0.0f must place 1 tile");
   doodadA.setThickness(0.9f);
+  doodadPreview.prepare();
   const auto &tilesAfterThickness = doodadPreview.getTiles();
   require(doodadPreview.getContentRevision() > revBeforeThickness &&
               tilesAfterThickness.size() > tilesBeforeThickness.size(),
@@ -413,11 +417,11 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   // Switch A -> B -> A preserves A's variation; Space (toggleSelectionTool)
   // toggles between Select mode and the active brush.
   ::TestHarness::setTestBrush(controller, &brushB);
-  require(controller.getBrushVariation() == 0 &&
+  require(brushB.getVariation() == 0u &&
               controller.getCurrentBrush() == &brushB,
           "Brush B starts active at variation 0");
   ::TestHarness::setTestBrush(controller, &doodadA);
-  require(controller.getBrushVariation() == 2,
+  require(doodadA.getVariation() == 2u,
           "Switching back to A must preserve A's variation");
 
   MapEditor::AppLogic::CanvasModeCoordinator mode(controller);
@@ -488,6 +492,7 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   settings.setAutoBorder(false);
   auto decoPreview = factory.createProvider(&wallDeco, &settings, &map);
   decoPreview->updateCursorPosition(Position{20, 20, 7});
+  decoPreview->prepare();
   const auto &decoTiles = decoPreview->getTiles();
   require(decoTiles.size() == 9,
           "WallDecoration 3x3 preview must cover all 9 tiles (not perimeter 8)");

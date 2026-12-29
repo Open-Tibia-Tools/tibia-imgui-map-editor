@@ -7,8 +7,8 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
@@ -16,7 +16,7 @@ namespace {
 
 const Domain::ItemType *
 resolveItemType(const Domain::Item *item,
-                const Services::ClientDataService *clientData) noexcept {
+                const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
   }

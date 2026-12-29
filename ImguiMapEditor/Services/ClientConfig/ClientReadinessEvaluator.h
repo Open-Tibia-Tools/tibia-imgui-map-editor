@@ -23,11 +23,9 @@ public:
     ClientReadinessEvaluator() = default;
 
     // === Origin Initialization & Readiness Evaluation ===
-    static void initDraftOrigins(ClientConfigDraft& draft);
     static void initDraftOrigins(ClientConfigDraft& draft,
                                  const std::filesystem::path& data_root);
 
-    static void refreshDraftReadiness(ClientConfigDraft& draft);
     static void refreshDraftReadiness(ClientConfigDraft& draft,
                                       const std::filesystem::path& data_root);
 

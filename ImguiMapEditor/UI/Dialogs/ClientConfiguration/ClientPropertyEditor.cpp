@@ -11,12 +11,18 @@
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace MapEditor {
 namespace UI {
 
 namespace {
+
+using Services::ClientConfig::ClientConfigBoolField;
+using Services::ClientConfig::ClientConfigIntField;
+using Services::ClientConfig::ClientConfigTextField;
 
 constexpr std::array<std::pair<Domain::DatFormat, const char*>, 10> kDatFormatOptions = {{
     {Domain::DatFormat::Unknown,    "Auto (from version)"},
@@ -78,6 +84,48 @@ const char* dataSourceTooltip(Domain::ItemDataSource ds) {
     }
 }
 
+void renderHexSignatureRow(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const std::unordered_map<std::string, Domain::PropertyVisualState>& states,
+    const char* label,
+    const char* input_id,
+    const char* prop_key,
+    ClientConfigTextField field,
+    std::string& scratch,
+    std::string_view source,
+    bool is_valid,
+    float label_w,
+    float sig_w) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(sig_w);
+    if (!is_valid) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                              SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
+    }
+    {
+        ScopedPropertyColor sc(prop_key, !is_valid ? nullptr : &states);
+        syncScratch(scratch, source);
+        if (ImGui::InputText(input_id, &scratch,
+                             ImGuiInputTextFlags_CharsHexadecimal |
+                                 ImGuiInputTextFlags_CharsUppercase)) {
+            model.setTextField(field, scratch, true);
+        }
+    }
+    if (!is_valid) {
+        ImGui::PopStyleColor(1);
+    }
+    const auto st = model.status();
+    const bool still_invalid = (field == ClientConfigTextField::DatSignature)
+                                   ? !st.dat_sig_valid
+                                   : !st.spr_sig_valid;
+    if (still_invalid) {
+        ImGui::SameLine();
+        ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
+    }
+}
+
 } // namespace
 
 void ClientPropertyEditor::render(Services::ClientConfig::IClientConfigEditorModel& model,
@@ -110,7 +158,7 @@ void ClientPropertyEditor::render(Services::ClientConfig::IClientConfigEditorMod
 
     renderIdentitySection(model, *draft, requests);
     ImGui::Spacing();
-    renderFilesSection(model, *draft);
+    asset_paths_section_.render(model, *draft);
     ImGui::Spacing();
     renderCompatibilitySection(model, *draft);
     ImGui::Spacing();
@@ -173,7 +221,6 @@ void ClientPropertyEditor::renderIdentitySection(
     PropertyEditorRequests& requests) {
     if (!ImGui::CollapsingHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    using Services::ClientConfig::ClientConfigTextField;
     const auto& cv = draft.client;
     const auto st = model.status();
     const uint32_t idx = st.selected_index;
@@ -374,6 +421,159 @@ void ClientPropertyEditor::renderVersionAndDatFormatRow(
     } else {
         Utils::SetTooltipOnHover("Binary Tibia.dat parser format (Auto derives format from Client Version)");
     }
+}
+
+void ClientPropertyEditor::renderCompatibilitySection(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
+    const auto& cv = draft.client;
+    const auto& form = model.formState();
+    const auto st = model.status();
+    const bool has_valid_template = (model.findMatchingTemplate(cv) != nullptr);
+    const bool sig_issue = (!st.dat_sig_valid || !st.spr_sig_valid);
+    const bool default_open = (!has_valid_template || cv.getVersion() == 0u || sig_issue);
+
+    ImGui::SetNextItemOpen(default_open, ImGuiCond_Once);
+    if (!ImGui::CollapsingHeader("Compatibility & Signatures")) return;
+
+    const auto& states = draft.property_states;
+    const float label_w = labelColumnWidth();
+
+    ImGui::Indent(6.0f);
+
+    // OTB ID & OTB Major via plain InputInt (no +/- step buttons)
+    const float int_w = std::max(64.0f, ImGui::GetFontSize() * 4.5f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("OTB ID:");
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(int_w);
+    {
+        ScopedPropertyColor sc("otbId", &states);
+        int otb_id = form.otb_id;
+        if (ImGui::InputInt("##otb_id", &otb_id, 0, 0)) {
+            model.setIntField(ClientConfigIntField::OtbVersion, otb_id);
+        }
+    }
+    Utils::SetTooltipOnHover("OTB minor/client ID (e.g. 20 for 8.60, 57 for 10.98)");
+
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Major:");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(int_w);
+    {
+        ScopedPropertyColor sc("otbMajor", &states);
+        int otb_major = form.otb_major;
+        if (ImGui::InputInt("##otb_major", &otb_major, 0, 0)) {
+            model.setIntField(ClientConfigIntField::OtbMajor, otb_major);
+        }
+    }
+    Utils::SetTooltipOnHover("OTB major items format version (typically 3)");
+
+    // Supported OTBM 1..5 checkboxes
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("OTBM Versions:");
+    ImGui::SameLine(label_w);
+    for (size_t i = 0; i < form.otbm_flags.size(); ++i) {
+        if (i > 0) ImGui::SameLine();
+        ImGui::PushID(static_cast<int>(i));
+        const std::string cb_label = std::format("OTBM {}", i + 1);
+        bool otbm_flag = form.otbm_flags[i];
+        if (ImGui::Checkbox(cb_label.c_str(), &otbm_flag)) {
+            model.setOtbmFlag(i, otbm_flag);
+        }
+        ImGui::PopID();
+    }
+
+    // DAT & SPR Signatures (hex with validation)
+    const float sig_w = std::max(120.0f, ImGui::GetFontSize() * 8.5f);
+    renderHexSignatureRow(model, states, "DAT Signature:", "##dat_sig", "datSignature",
+                          ClientConfigTextField::DatSignature, scratch_.dat_signature,
+                          form.dat_signature, st.dat_sig_valid, label_w, sig_w);
+    renderHexSignatureRow(model, states, "SPR Signature:", "##spr_sig", "sprSignature",
+                          ClientConfigTextField::SprSignature, scratch_.spr_signature,
+                          form.spr_signature, st.spr_sig_valid, label_w, sig_w);
+
+    ImGui::Unindent(6.0f);
+}
+
+void ClientPropertyEditor::renderFeaturesSection(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
+    if (!ImGui::CollapsingHeader("Features", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    const auto& form = model.formState();
+    const auto& states = draft.property_states;
+
+    ImGui::Indent(6.0f);
+
+    if (ImGui::BeginTable("##features_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        {
+            ScopedPropertyColor sc("transparency", &states);
+            bool transparent = form.transparent;
+            if (ImGui::Checkbox("Transparency", &transparent)) {
+                model.setBoolField(ClientConfigBoolField::Transparent, transparent);
+            }
+        }
+        Utils::SetTooltipOnHover("Enable 32-bit RGBA alpha transparency in SPR files");
+
+        ImGui::TableSetColumnIndex(1);
+        {
+            ScopedPropertyColor sc("extended", &states);
+            bool extended = form.extended;
+            if (ImGui::Checkbox("Extended (U32 Sprites)", &extended)) {
+                model.setBoolField(ClientConfigBoolField::Extended, extended);
+            }
+        }
+        Utils::SetTooltipOnHover("Use 32-bit sprite IDs (required for > 65,535 sprites)");
+
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        {
+            ScopedPropertyColor sc("frameDurations", &states);
+            bool frame_durations = form.frame_durations;
+            if (ImGui::Checkbox("Frame Durations", &frame_durations)) {
+                model.setBoolField(ClientConfigBoolField::FrameDurations, frame_durations);
+            }
+        }
+        Utils::SetTooltipOnHover("DAT stores per-frame animation durations (10.50+)");
+
+        ImGui::TableSetColumnIndex(1);
+        {
+            ScopedPropertyColor sc("frameGroups", &states);
+            bool frame_groups = form.frame_groups;
+            if (ImGui::Checkbox("Frame Groups", &frame_groups)) {
+                model.setBoolField(ClientConfigBoolField::FrameGroups, frame_groups);
+            }
+        }
+        Utils::SetTooltipOnHover("DAT stores separate idle/walking outfit frame groups (10.57+)");
+
+        ImGui::EndTable();
+    }
+
+    ImGui::Unindent(6.0f);
+}
+
+void ClientPropertyEditor::renderDefaultClientSection(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
+    if (!ImGui::CollapsingHeader("Default Client", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    const auto& form = model.formState();
+    const auto& states = draft.property_states;
+
+    ImGui::Indent(6.0f);
+    {
+        ScopedPropertyColor sc("default", &states);
+        bool is_default = form.is_default;
+        if (ImGui::Checkbox("Set as Default Client", &is_default)) {
+            model.setBoolField(ClientConfigBoolField::IsDefault, is_default);
+        }
+    }
+    Utils::SetTooltipOnHover("Automatically pre-select this client on startup and when creating new maps");
+    ImGui::Unindent(6.0f);
 }
 
 } // namespace UI

@@ -3,9 +3,8 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/DoodadBrush.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/IPreviewProvider.h"
-#include "Services/Preview/PreviewService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include <algorithm>
 #include <random>
 
@@ -25,25 +24,24 @@ uint32_t rollFreshNonce(std::mt19937 &rng, uint32_t previousNonce) {
 }
 
 bool isDoodadScatterMode(const DoodadBrush &brush,
-                         const Services::BrushSettingsService *settings) {
+                         const IBrushSettings *settings) {
   return !brush.isOneSize() && settings &&
          settings->getCachedOffsets().size() > 1;
 }
 
-void syncDoodadProviderSeed(Services::Preview::PreviewService *previewService,
+void syncDoodadProviderSeed(IPreviewSession *previewService,
                             const DoodadBrush *brush,
                             const DoodadSeedEntry &entry) {
   if (!previewService || !brush) {
     return;
   }
-  if (auto *provider = previewService->getProvider();
-      provider && provider->applySeedState(entry.nonce, entry.variation)) {
+  if (previewService->applySeedState(entry.nonce, entry.variation)) {
     return;
   }
   previewService->invalidate();
 }
 
-void invalidatePreview(Services::Preview::PreviewService *previewService) {
+void invalidatePreview(IPreviewSession *previewService) {
   if (previewService) {
     previewService->invalidate();
   }
@@ -78,11 +76,11 @@ void DoodadVariationController::onBrushDestroyed(const IBrush *brush) {
   }
 }
 
-void DoodadVariationController::syncPreviewProvider(
-    IBrush *selectedBrush, Services::Preview::IPreviewProvider *provider) {
+std::optional<std::pair<uint32_t, size_t>>
+DoodadVariationController::prepareSeedState(IBrush *selectedBrush) {
   auto *doodadBrush = asBrush<DoodadBrush>(selectedBrush);
   if (!doodadBrush) {
-    return;
+    return std::nullopt;
   }
   auto &hist = seedHistoryFor(doodadBrush);
   const size_t currentVar = static_cast<size_t>(std::max(0, variation_));
@@ -90,15 +88,13 @@ void DoodadVariationController::syncPreviewProvider(
   if (hist.current().variation != currentVar) {
     hist.push({.nonce = hist.current().nonce, .variation = currentVar});
   }
-  if (provider) {
-    provider->applySeedState(hist.current().nonce, currentVar);
-  }
+  return std::pair{hist.current().nonce, currentVar};
 }
 
 void DoodadVariationController::rerollDoodadPreview(
     IBrush *activeBrush, BrushRegistry *registry,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService) {
+    const IBrushSettings *settings,
+    IPreviewSession *previewService) {
   auto *doodadBrush = asBrush<DoodadBrush>(activeBrush);
   if (!doodadBrush) {
     return;
@@ -125,8 +121,8 @@ void DoodadVariationController::rerollDoodadPreview(
 
 void DoodadVariationController::cycleDoodadBrushVariation(
     DoodadBrush *doodadBrush, int delta, BrushRegistry *registry,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService) {
+    const IBrushSettings *settings,
+    IPreviewSession *previewService) {
   auto &hist = seedHistoryFor(doodadBrush);
   hist.ensureInitialized(1337u, static_cast<size_t>(std::max(0, variation_)));
   DoodadSeedEntry nextEntry = hist.current();
@@ -173,8 +169,8 @@ void DoodadVariationController::cycleDoodadBrushVariation(
 
 void DoodadVariationController::cycleDoodadVariantInPlace(
     IBrush *activeBrush, int delta,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService) {
+    const IBrushSettings *settings,
+    IPreviewSession *previewService) {
   auto *doodadBrush = asBrush<DoodadBrush>(activeBrush);
   if (!doodadBrush || delta == 0) {
     return;
@@ -200,8 +196,8 @@ void DoodadVariationController::cycleDoodadVariantInPlace(
 
 void DoodadVariationController::cycleBrushVariation(
     IBrush *activeBrush, int delta, BrushRegistry *registry,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService) {
+    const IBrushSettings *settings,
+    IPreviewSession *previewService) {
   if (!activeBrush || delta == 0) {
     return;
   }
@@ -234,7 +230,7 @@ void DoodadVariationController::cycleBrushVariation(
 
 void DoodadVariationController::setBrushVariation(
     IBrush *activeBrush, int variation,
-    Services::Preview::PreviewService *previewService) {
+    IPreviewSession *previewService) {
   variation_ = std::max(0, variation);
   if (activeBrush) {
     activeBrush->setVariation(static_cast<size_t>(variation_));
@@ -245,12 +241,9 @@ void DoodadVariationController::setBrushVariation(
       if (hist.current().variation != currentVar) {
         hist.push({.nonce = hist.current().nonce, .variation = currentVar});
       }
-      if (previewService) {
-        if (auto *provider = previewService->getProvider();
-            provider &&
-            provider->applySeedState(hist.current().nonce, currentVar)) {
-          return;
-        }
+      if (previewService &&
+          previewService->applySeedState(hist.current().nonce, currentVar)) {
+        return;
       }
     }
   }
@@ -259,8 +252,8 @@ void DoodadVariationController::setBrushVariation(
 
 void DoodadVariationController::setBrushThickness(
     IBrush *activeBrush, float thickness,
-    Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService) {
+    IBrushSettings *settings,
+    IPreviewSession *previewService) {
   const float clamped = std::clamp(thickness, 0.0f, 1.0f);
   if (settings) {
     settings->setUseCustomThickness(true);
@@ -276,7 +269,7 @@ void DoodadVariationController::setBrushThickness(
 
 float DoodadVariationController::getBrushThickness(
     const IBrush *activeBrush,
-    const Services::BrushSettingsService *settings) const {
+    const IBrushSettings *settings) const {
   if (settings && settings->getUseCustomThickness()) {
     return settings->getCustomThicknessMod();
   }
@@ -288,7 +281,7 @@ float DoodadVariationController::getBrushThickness(
 
 void DoodadVariationController::adjustBrushSize(
     const IBrush *activeBrush, int delta,
-    Services::BrushSettingsService *settings) const {
+    IBrushSettings *settings) const {
   if (delta == 0 || !settings) {
     return;
   }
@@ -296,8 +289,8 @@ void DoodadVariationController::adjustBrushSize(
                       activeBrush->getType() == BrushType::Spawn)) {
     const int newSpawnSize = std::clamp(
         settings->getDefaultSpawnRadius() + delta,
-        Services::BrushSettingsService::MIN_SPAWN_RADIUS,
-        Services::BrushSettingsService::MAX_SPAWN_RADIUS);
+        IBrushSettings::MIN_SPAWN_RADIUS,
+        IBrushSettings::MAX_SPAWN_RADIUS);
     settings->setDefaultSpawnRadius(newSpawnSize);
     return;
   }
@@ -306,7 +299,7 @@ void DoodadVariationController::adjustBrushSize(
 
 void DoodadVariationController::stepBrushSize(
     const IBrush *activeBrush, int delta,
-    Services::BrushSettingsService *settings) const {
+    IBrushSettings *settings) const {
   if (delta == 0 || !settings) {
     return;
   }
@@ -325,7 +318,7 @@ void DoodadVariationController::stepBrushSize(
 }
 
 void DoodadVariationController::toggleAutoBorder(
-    Services::BrushSettingsService *settings) const {
+    IBrushSettings *settings) const {
   if (settings) {
     settings->toggleAutoBorder();
   }

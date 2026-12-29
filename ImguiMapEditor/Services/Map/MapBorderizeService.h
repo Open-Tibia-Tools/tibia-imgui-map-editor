@@ -38,7 +38,7 @@ public:
    */
   static size_t borderizeMap(
       Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-      const MapEditor::Brushes::BrushRegistry &registry,
+      MapEditor::Brushes::BrushRegistry &registry,
       const ClientDataService *client_data = nullptr,
       const BrushSettingsService *brush_settings = nullptr,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr);
@@ -52,7 +52,7 @@ public:
    */
   static size_t randomizeMap(
       Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-      const MapEditor::Brushes::BrushRegistry &registry,
+      MapEditor::Brushes::BrushRegistry &registry,
       const ClientDataService *client_data = nullptr,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr);
 };

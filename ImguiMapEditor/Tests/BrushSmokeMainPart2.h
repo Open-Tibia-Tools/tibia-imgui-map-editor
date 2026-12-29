@@ -23,6 +23,7 @@
     settings.setStandardSize(2);
     ::TestHarness::setTestBrush(controller, groundBrush);
     previewService.updateCursor({40, 40, 7});
+    previewService.prepare();
     require(previewService.hasPreview(), "ground brush preview is inactive");
     require(previewService.getPreviewTiles().size() ==
                 settings.getCachedOffsets().size(),
@@ -56,7 +57,7 @@
     require(stackedGroundResolution.has_value() &&
                 stackedGroundResolution->brush == groundBrush,
             "ground resolver was confused by border stack ownership");
-    require(controller.canSelectBrushFromTile(*caveTile, PickMode::Ground),
+    require(controller.resolveBrushFromTile(*caveTile, PickMode::Ground).has_value(),
             "context menu should offer ground brush selection on bordered ground");
 
     MapEditor::AppLogic::CanvasModeCoordinator smokeMode(controller);
@@ -91,7 +92,8 @@
           std::move(contextDocument), 1);
       MapEditor::Domain::SelectionSettings selectionSettings;
       MapEditor::Controllers::MapInputController inputController(
-          selectionSettings, nullptr);
+          selectionSettings, nullptr,
+          std::make_unique<MapEditor::AppLogic::MapBrushFeedbackCoordinator>());
       MapEditor::Domain::History::HistoryManager contextHistory;
       MapEditor::Brushes::BrushController contextBrushController;
       contextBrushController.initialize(contextSession.getMap(), &contextHistory,
@@ -185,6 +187,7 @@
       require(optProvider != nullptr && optProvider->isActive(),
               "optional border preview provider missing");
       optProvider->updateCursorPosition(optionalVoidPos);
+      optProvider->prepare();
       require(!optProvider->getTiles().empty(),
               "optional border AutoborderBrushPreviewProvider must emit preview tiles");
     }
@@ -270,6 +273,7 @@
     require(doodadProvider != nullptr && doodadProvider->isActive(),
             "doodad preview provider was not created");
     doodadProvider->updateCursorPosition({50, 20, 7});
+    doodadProvider->prepare();
     const auto &doodadPreviewTiles = doodadProvider->getTiles();
     require(!doodadPreviewTiles.empty(), "doodad preview is empty");
     require(doodadPreviewTiles.size() > 1 ||

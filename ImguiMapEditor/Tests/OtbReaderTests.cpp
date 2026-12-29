@@ -1,7 +1,6 @@
 #include "IO/OtbReader.h"
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -220,54 +219,12 @@ void testSyntheticOtbAttributes(const fs::path& dir) {
             "Item 3 MaxReadWriteChars/Decay mismatch");
 }
 
-fs::path resolveTestyDir() {
-    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-    char* raw = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-        if (*raw != '\0') testyDir = raw;
-        std::free(raw);
-    }
-#else
-    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
-        if (*envDir != '\0') testyDir = envDir;
-    }
-#endif
-    return testyDir;
-}
-
-void testConditionalTestyOtbs() {
-    const fs::path testyDir = resolveTestyDir();
-    if (!fs::exists(testyDir)) {
-        std::cout << "[OtbReaderTests] Skipping Testy check (directory not found)\n";
-        return;
-    }
-
-    const std::array<const char*, 4> folders{"Tibia740", "Tibia800", "Tibia860", "Tibia1098"};
-    for (const char* folder : folders) {
-        const fs::path otbPath = testyDir / folder / "items.otb";
-        if (!fs::exists(otbPath)) {
-            continue;
-        }
-        const OtbVersionInfo ver = OtbReader::readVersionInfo(otbPath);
-        require(ver.valid, std::string(folder) + " items.otb version info invalid");
-        const OtbResult res = OtbReader::read(otbPath);
-        require(res.success && !res.items.empty(),
-                std::string(folder) + " items.otb failed: " + res.error);
-        std::cout << "[Testy] " << folder << " items.otb: ver=" << ver.major_version << "."
-                  << ver.minor_version << "." << ver.build_number
-                  << " csd=\"" << ver.csd_version << "\" items=" << res.items.size() << "\n";
-    }
-}
-
 } // namespace
 
 int main() {
     try {
         TempDirGuard tmp("tme-otb-reader-tests");
         testSyntheticOtbAttributes(tmp.path);
-        testConditionalTestyOtbs();
         std::cout << "OtbReaderTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

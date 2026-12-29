@@ -12,25 +12,44 @@ constexpr uint32_t kRemovedWashArgb = 0x40FF5544u;
 } // namespace
 
 void WallPushPullPreviewProvider::setPlan(const Map::WallPushPullPlan &plan) {
-  active_ = plan.valid;
-  anchor_ = plan.origin;
+  std::vector<::MapEditor::Brushes::WallPushPullPreviewTile> previewTiles;
+  previewTiles.reserve(plan.diffs.size());
+  for (const auto &diff : plan.diffs) {
+    previewTiles.push_back(
+        {.position = diff.position, .after = diff.after.get()});
+  }
+  setSnapshot({
+      .valid = plan.valid,
+      .origin = plan.origin,
+      .placedPositions = plan.placedPositions,
+      .removedPositions = plan.removedPositions,
+      .tiles = previewTiles,
+  });
+}
+
+void WallPushPullPreviewProvider::setSnapshot(
+    const ::MapEditor::Brushes::WallPushPullPreviewSnapshot &snapshot) {
+  active_ = snapshot.valid;
+  anchor_ = snapshot.origin;
   tiles_.clear();
   bounds_ = PreviewBounds{};
 
-  if (!plan.valid || plan.diffs.empty()) {
+  if (!snapshot.valid || snapshot.tiles.empty()) {
     if (++contentRevision_ == 0u) {
       contentRevision_ = 1u;
     }
     return;
   }
 
-  std::vector<Domain::Position> placedSorted = plan.placedPositions;
+  std::vector<Domain::Position> placedSorted(snapshot.placedPositions.begin(),
+                                             snapshot.placedPositions.end());
   std::sort(placedSorted.begin(), placedSorted.end());
-  std::vector<Domain::Position> removedSorted = plan.removedPositions;
+  std::vector<Domain::Position> removedSorted(snapshot.removedPositions.begin(),
+                                              snapshot.removedPositions.end());
   std::sort(removedSorted.begin(), removedSorted.end());
 
-  tiles_.reserve(plan.diffs.size());
-  for (const auto &diff : plan.diffs) {
+  tiles_.reserve(snapshot.tiles.size());
+  for (const auto &diff : snapshot.tiles) {
     const bool isPlaced = std::binary_search(
         placedSorted.begin(), placedSorted.end(), diff.position);
     const bool isRemoved =

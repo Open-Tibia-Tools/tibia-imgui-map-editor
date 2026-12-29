@@ -283,12 +283,19 @@ bool drawColorPalette(uint8_t &head, uint8_t &body, uint8_t &legs, uint8_t &feet
   if (opts.show_randomize) {
     ImGui::Spacing();
     if (ImGui::Button(ICON_FA_SHUFFLE " Randomize", ImVec2(-FLT_MIN, 0.0f))) {
-      thread_local std::mt19937 rng{std::random_device{}()};
       std::uniform_int_distribution<int> dist(0, kPaletteColorCount - 1);
-      head = static_cast<uint8_t>(dist(rng));
-      body = static_cast<uint8_t>(dist(rng));
-      legs = static_cast<uint8_t>(dist(rng));
-      feet = static_cast<uint8_t>(dist(rng));
+      auto roll = [&](std::mt19937 &engine) {
+        head = static_cast<uint8_t>(dist(engine));
+        body = static_cast<uint8_t>(dist(engine));
+        legs = static_cast<uint8_t>(dist(engine));
+        feet = static_cast<uint8_t>(dist(engine));
+      };
+      if (opts.rng) {
+        roll(*opts.rng);
+      } else {
+        std::mt19937 local_rng{std::random_device{}()};
+        roll(local_rng);
+      }
       changed = true;
     }
   }

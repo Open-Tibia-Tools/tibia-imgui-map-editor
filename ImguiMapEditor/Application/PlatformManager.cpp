@@ -1,6 +1,9 @@
 #include "Application/PlatformManager.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Services/StoragePaths.h"
+#include <filesystem>
+#include <system_error>
+#include <utility>
 
 namespace MapEditor {
 
@@ -8,16 +11,7 @@ PlatformManager::PlatformManager() = default;
 
 PlatformManager::~PlatformManager() { shutdown(); }
 
-void PlatformManager::initializePaths() {
-  if (paths_registered_) {
-    return;
-  }
-  Services::StoragePaths::setPlatformPaths(&platform_paths_);
-  paths_registered_ = true;
-}
-
 bool PlatformManager::initializeWindow(Services::ConfigService &config) {
-  initializePaths();
   if (window_initialized_) {
     return true;
   }
@@ -31,13 +25,33 @@ bool PlatformManager::initializeWindow(Services::ConfigService &config) {
   return true;
 }
 
-bool PlatformManager::initializeImGui(Rendering::GpuDevice &gpu_device,
-                                      Services::ConfigService &config) {
+bool PlatformManager::initializeImGui(
+    Rendering::GpuDevice &gpu_device, Services::ConfigService &config,
+    Platform::ImGuiBackendConfig backend_config) {
   if (!window_initialized_) {
     return false;
   }
+  if (backend_config.ini_path.empty()) {
+    backend_config.ini_path = config.getImGuiIniPath();
+  }
+  if (backend_config.font_search_dirs.empty()) {
+    const auto storage_paths = getStoragePaths();
+    if (const auto exe_dir = storage_paths.getExecutableDir();
+        !exe_dir.empty()) {
+      backend_config.font_search_dirs.push_back(exe_dir / "data" / "fonts");
+    }
+    std::error_code ec;
+    if (const auto cwd = std::filesystem::current_path(ec);
+        !ec && !cwd.empty()) {
+      backend_config.font_search_dirs.push_back(cwd / "data" / "fonts");
+    }
+    if (const auto bundled_data = storage_paths.getBundledDataDir();
+        !bundled_data.empty()) {
+      backend_config.font_search_dirs.push_back(bundled_data / "fonts");
+    }
+  }
   return imgui_backend_.initialize(window_controller_.getWindow(), gpu_device,
-                                   config.getImGuiIniPath().c_str());
+                                   std::move(backend_config));
 }
 
 void PlatformManager::shutdownImGui() { imgui_backend_.shutdown(); }
@@ -47,10 +61,6 @@ void PlatformManager::shutdownWindow() {
     file_dialog_service_.setWindow(nullptr);
     window_controller_.shutdown();
     window_initialized_ = false;
-  }
-  if (paths_registered_) {
-    Services::StoragePaths::setPlatformPaths(nullptr);
-    paths_registered_ = false;
   }
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/FlatHashMap.h"
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 
@@ -16,25 +18,26 @@ struct Position {
     int32_t y = 0;
     int16_t z = 7;  // Ground floor by default
 
-    Position() = default;
-    Position(int32_t x, int32_t y, int16_t z) : x(x), y(y), z(z) {}
+    constexpr Position() noexcept = default;
+    constexpr Position(int32_t x, int32_t y, int16_t z) noexcept
+        : x(x), y(y), z(z) {}
 
-    bool operator==(const Position& other) const {
+    constexpr bool operator==(const Position& other) const noexcept {
         return x == other.x && y == other.y && z == other.z;
     }
 
-    bool operator!=(const Position& other) const {
+    constexpr bool operator!=(const Position& other) const noexcept {
         return !(*this == other);
     }
 
-    bool operator<(const Position& other) const {
+    constexpr bool operator<(const Position& other) const noexcept {
         if (z != other.z) return z < other.z;
         if (y != other.y) return y < other.y;
         return x < other.x;
     }
 
     // Check if position is valid (within map bounds)
-    bool isValid() const {
+    [[nodiscard]] constexpr bool isValid() const noexcept {
         return x >= 0 && y >= 0 && z >= 0 && z <= 15;
     }
 
@@ -44,16 +47,18 @@ struct Position {
         return x > 0 && y > 0;
     }
 
-    // Generate a unique hash for map storage
-    uint64_t hash() const {
-        // Boost-style hash combine
-        size_t seed = 0;
-        hash_combine(seed, x);
-        hash_combine(seed, y);
-        hash_combine(seed, z);
-        return seed;
+    // Generate a well-mixed 64-bit SplitMix64 hash suitable for both
+    // open-addressing (Core::FlatHashMap) and node-based hash containers.
+    [[nodiscard]] constexpr uint64_t hash() const noexcept {
+        const uint64_t xy =
+            (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) |
+            static_cast<uint64_t>(static_cast<uint32_t>(y));
+        const uint64_t mixed =
+            xy ^ (static_cast<uint64_t>(static_cast<uint16_t>(z)) *
+                  0x9e3779b97f4a7c15ULL);
+        return Core::splitMix64(mixed);
     }
-    
+
     /**
      * Pack position into a single 64-bit value.
      * Layout:
@@ -64,40 +69,33 @@ struct Position {
      * Supports signed values for X/Y in range [-134,217,728, 134,217,727].
      * Z is truncated to 8 bits (0-255).
      */
-    uint64_t pack() const {
-        // Mask to 28 bits (0xFFFFFFF)
-        uint64_t x_part = (static_cast<uint64_t>(x) & 0xFFFFFFF) << 36;
-        uint64_t y_part = (static_cast<uint64_t>(y) & 0xFFFFFFF) << 8;
-        uint64_t z_part = static_cast<uint64_t>(z) & 0xFF;
+    [[nodiscard]] constexpr uint64_t pack() const noexcept {
+        const uint64_t x_part = (static_cast<uint64_t>(x) & 0xFFFFFFFULL) << 36;
+        const uint64_t y_part = (static_cast<uint64_t>(y) & 0xFFFFFFFULL) << 8;
+        const uint64_t z_part = static_cast<uint64_t>(z) & 0xFFULL;
         return x_part | y_part | z_part;
     }
-    
+
     // Unpack a position from a 64-bit value
-    static Position unpack(uint64_t packed) {
-        // Unpack Z (8 bits)
-        int16_t z = static_cast<int16_t>(packed & 0xFF);
+    [[nodiscard]] static constexpr Position unpack(uint64_t packed) noexcept {
+        const int16_t z = static_cast<int16_t>(packed & 0xFFULL);
 
-        // Unpack Y (28 bits) - use arithmetic shift for sign extension
-        // Shift left 4 to move 28-bit sign to bit 31, then arithmetic right shift 4
-        int32_t y = static_cast<int32_t>((packed >> 8) & 0xFFFFFFF);
-        y = (y << 4) >> 4;
+        uint32_t uy = static_cast<uint32_t>((packed >> 8) & 0xFFFFFFFULL);
+        if ((uy & 0x08000000u) != 0u) {
+            uy |= 0xF0000000u;
+        }
+        uint32_t ux = static_cast<uint32_t>((packed >> 36) & 0xFFFFFFFULL);
+        if ((ux & 0x08000000u) != 0u) {
+            ux |= 0xF0000000u;
+        }
 
-        // Unpack X (28 bits) - use arithmetic shift for sign extension
-        int32_t x = static_cast<int32_t>((packed >> 36) & 0xFFFFFFF);
-        x = (x << 4) >> 4;
-
-        return Position(x, y, z);
+        return Position(static_cast<int32_t>(ux), static_cast<int32_t>(uy), z);
     }
+};
 
-private:
-    template <typename T>
-    static void hash_combine(size_t& seed, const T& v) {
-        std::hash<T> hasher;
-        // 0x9e3779b9 is for 32-bit systems, 0x9e3779b97f4a7c15 for 64-bit.
-        // Since we target 64-bit modern platforms for the editor, let's use the appropriate constant if size_t is 64-bit.
-        // However, keeping it simple/standard with the 32-bit derived constant is often "good enough" unless collisions are high.
-        // Let's stick to the standard Boost constant often cited.
-        seed ^= hasher(v) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+struct PositionHash {
+    [[nodiscard]] constexpr size_t operator()(const Position& pos) const noexcept {
+        return static_cast<size_t>(pos.hash());
     }
 };
 
@@ -114,18 +112,16 @@ struct ViewportTileBounds {
 constexpr int16_t FLOOR_MIN = 0;
 constexpr int16_t FLOOR_MAX = 15;
 constexpr int16_t FLOOR_GROUND = 7;
-constexpr int16_t FLOOR_SEA = 7;      // Sea level (same as ground)
-constexpr int16_t FLOOR_UNDERGROUND_START = 8;
 
 } // namespace Domain
 } // namespace MapEditor
 
-// Hash specialization for std::unordered_map
+// Hash specialization for std::unordered_map / std::unordered_set
 namespace std {
 template<>
 struct hash<MapEditor::Domain::Position> {
-    size_t operator()(const MapEditor::Domain::Position& pos) const {
-        return pos.hash();
+    [[nodiscard]] constexpr size_t operator()(const MapEditor::Domain::Position& pos) const noexcept {
+        return static_cast<size_t>(pos.hash());
     }
 };
 } // namespace std

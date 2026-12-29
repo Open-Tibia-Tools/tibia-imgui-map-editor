@@ -15,6 +15,7 @@
 #include "Brushes/Types/WallDecorationBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Application/Coordination/CanvasModeCoordinator.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Controllers/MapInputController.h"
 #include "Domain/ChunkedMap.h"
@@ -27,13 +28,13 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tileset/TilesetEntry.h"
 #include "IO/HouseXmlReader.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "IO/HouseXmlWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
-#include "IO/TilesetXmlReader.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "Services/Brushes/BorderLookupService.h"
 #include "Services/Brushes/CarpetLookupService.h"
 #include "Services/Brushes/TableLookupService.h"
@@ -136,7 +137,7 @@ int main() {
     writeTextFile(hotkeyPath,
                   "version = \"1.0\"\n\n[bindings.edit]\nSAVE = { key = \"S\", mods = [\"Ctrl\"] }\n");
     const auto loadedHotkeys = MapEditor::Services::HotkeyRegistry::loadOrCreateDefaults(
-        {hotkeyPath.string()});
+        hotkeyPath);
     require(loadedHotkeys.findByAction("SAVE") != nullptr,
             "custom hotkey binding did not load");
     require(loadedHotkeys.findByAction("BRUSH_TOGGLE_SELECTION_TOOL") != nullptr,
@@ -263,7 +264,7 @@ int main() {
     {
       MapEditor::Brushes::BrushRegistry placeholderRegistry;
       MapEditor::Domain::Tileset::TilesetRegistry placeholderTilesets;
-      MapEditor::IO::TilesetXmlReader placeholderReader(placeholderRegistry,
+      MapEditor::Brushes::Xml::TilesetXmlReader placeholderReader(placeholderRegistry,
                                                         placeholderTilesets);
       const fs::path placeholderTilesetPath = tempDir / "placeholder_tileset.xml";
       const fs::path resolveTriggerPath = tempDir / "resolve_trigger.xml";

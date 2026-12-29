@@ -1,21 +1,19 @@
 #pragma once
 
 #include "Brushes/Types/DoodadSeedHistory.h"
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <unordered_map>
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-namespace Preview {
-class IPreviewProvider;
-class PreviewService;
-} // namespace Preview
-} // namespace MapEditor::Services
+#include <utility>
 
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class DoodadBrush;
 class IBrush;
+class IBrushSettings;
+class IPreviewSession;
 
 /**
  * Owns active brush variation index, per-DoodadBrush seed history, and
@@ -32,41 +30,41 @@ public:
   void onBrushDestroyed(const IBrush *brush);
   void clearSeedHistories() noexcept { seedHistories_.clear(); }
 
-  void syncPreviewProvider(IBrush *selectedBrush,
-                           Services::Preview::IPreviewProvider *provider);
+  [[nodiscard]] std::optional<std::pair<uint32_t, size_t>>
+  prepareSeedState(IBrush *selectedBrush);
 
   void rerollDoodadPreview(IBrush *activeBrush, BrushRegistry *registry,
-                           const Services::BrushSettingsService *settings,
-                           Services::Preview::PreviewService *previewService);
+                           const IBrushSettings *settings,
+                           IPreviewSession *previewService);
   void cycleBrushVariation(IBrush *activeBrush, int delta,
                            BrushRegistry *registry,
-                           const Services::BrushSettingsService *settings,
-                           Services::Preview::PreviewService *previewService);
+                           const IBrushSettings *settings,
+                           IPreviewSession *previewService);
   void cycleDoodadVariantInPlace(
       IBrush *activeBrush, int delta,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService);
+      const IBrushSettings *settings,
+      IPreviewSession *previewService);
   void setBrushVariation(IBrush *activeBrush, int variation,
-                         Services::Preview::PreviewService *previewService);
+                         IPreviewSession *previewService);
 
   void setBrushThickness(IBrush *activeBrush, float thickness,
-                         Services::BrushSettingsService *settings,
-                         Services::Preview::PreviewService *previewService);
+                         IBrushSettings *settings,
+                         IPreviewSession *previewService);
   [[nodiscard]] float
   getBrushThickness(const IBrush *activeBrush,
-                    const Services::BrushSettingsService *settings) const;
+                    const IBrushSettings *settings) const;
   void adjustBrushSize(const IBrush *activeBrush, int delta,
-                       Services::BrushSettingsService *settings) const;
+                       IBrushSettings *settings) const;
   void stepBrushSize(const IBrush *activeBrush, int delta,
-                     Services::BrushSettingsService *settings) const;
-  void toggleAutoBorder(Services::BrushSettingsService *settings) const;
+                     IBrushSettings *settings) const;
+  void toggleAutoBorder(IBrushSettings *settings) const;
 
 private:
   DoodadSeedHistory &seedHistoryFor(const DoodadBrush *brush);
   void cycleDoodadBrushVariation(
       DoodadBrush *doodadBrush, int delta, BrushRegistry *registry,
-      const Services::BrushSettingsService *settings,
-      Services::Preview::PreviewService *previewService);
+      const IBrushSettings *settings,
+      IPreviewSession *previewService);
 
   int variation_ = 0;
   std::unordered_map<const DoodadBrush *, DoodadSeedHistory> seedHistories_;

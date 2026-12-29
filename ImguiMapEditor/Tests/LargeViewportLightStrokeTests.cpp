@@ -103,7 +103,12 @@ void testLightTextureAndOverlaySubRect(TestSupport::GpuTestContext &ctx,
   require(copy_pass != nullptr, "SDL_BeginGPUCopyPass failed");
   require(tex.upload(copy_pass, staging, pixels, kLightW, kLightH),
           "LightTexture::upload failed");
-  require(tex.getAllocWidth() >= 256 && tex.getAllocHeight() >= 256,
+  const glm::vec2 uv_scale = tex.getUvScale();
+  require(tex.getWidth() == kLightW && tex.getHeight() == kLightH &&
+              uv_scale.x > 0.0f &&
+              uv_scale.x <= static_cast<float>(kLightW) / 256.0f + 1e-5f &&
+              uv_scale.y > 0.0f &&
+              uv_scale.y <= static_cast<float>(kLightH) / 256.0f + 1e-5f,
           "LightTexture must allocate 256-aligned monotonic storage");
   require(tex.uploadSubRect(copy_pass, staging, subrect.data(), 16, 16, 8, 8),
           "LightTexture::uploadSubRect failed");
@@ -382,7 +387,7 @@ int main() {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;
-    const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+    const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
     require(pipelines.initialize(ctx.device().handle(), shader_dir),
             "GpuPipelineCache::initialize failed");
     Rendering::GpuStagingRing staging;

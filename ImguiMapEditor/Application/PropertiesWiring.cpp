@@ -202,45 +202,42 @@ Core::TeleportPreviewProvider PropertiesWiring::buildTeleportPreviewProvider(
     return provider;
   }
 
-  const Domain::ChunkedMap *map = active->getMap();
-  const uint64_t session_id = active->getID();
-  const Services::ClientDataService *client_data =
-      resolveClientData(ctx, active);
-  const Services::ViewSettings *view_settings = ctx.view_settings;
-  const Rendering::AnimationTicks ticks =
-      ctx.anim_ticks ? *ctx.anim_ticks : Rendering::AnimationTicks{};
-  Rendering::RenderingManager *rm = ctx.rendering_manager;
-  UI::MinimapWindow *minimap = ctx.minimap;
-
   provider.acquire_game_preview =
-      [rm, map, session_id, view_settings, ticks](
-          const Domain::Position &dest, int w,
-          int h) -> Core::TeleportPreviewTexture {
+      [&ctx, active](const Domain::Position &dest, int w,
+                     int h) -> Core::TeleportPreviewTexture {
+    auto *rm = ctx.rendering_manager;
+    const Domain::ChunkedMap *map = active ? active->getMap() : nullptr;
     if (!rm || !map) return {};
     auto *tp = rm->getOrCreateTeleportPreview();
     auto *frame_ctx = rm->getFrameContext();
     if (!tp || !frame_ctx) return {};
     const Services::ViewSettings fallback_vs{};
-    return tp->renderGamePreview(*frame_ctx, session_id, *map, dest,
-                                 view_settings ? *view_settings : fallback_vs,
-                                 ticks, w, h);
+    const Rendering::AnimationTicks ticks =
+        ctx.anim_ticks ? *ctx.anim_ticks : Rendering::AnimationTicks{};
+    return tp->renderGamePreview(
+        *frame_ctx, active->getID(), *map, dest,
+        ctx.view_settings ? *ctx.view_settings : fallback_vs, ticks, w, h);
   };
 
-  if (minimap) {
+  if (ctx.minimap) {
     provider.acquire_minimap_preview =
-        [rm, minimap, map, client_data, session_id, view_settings](
-            const Domain::Position &dest, int zoom_step, int w,
-            int h) -> Core::TeleportPreviewTexture {
+        [&ctx, active](const Domain::Position &dest, int zoom_step, int w,
+                       int h) -> Core::TeleportPreviewTexture {
+      auto *rm = ctx.rendering_manager;
+      auto *minimap = ctx.minimap;
+      const Domain::ChunkedMap *map = active ? active->getMap() : nullptr;
       if (!rm || !minimap || !map) return {};
       auto *tp = rm->getOrCreateTeleportPreview();
       auto *frame_ctx = rm->getFrameContext();
       if (!tp || !frame_ctx) return {};
+      const Services::ViewSettings *view_settings = ctx.view_settings;
       const bool show_all =
           view_settings ? view_settings->show_all_floors : true;
       const auto vis_mode = view_settings
                                 ? view_settings->floor_visibility_mode
                                 : Core::FloorVisibilityMode::ClientVisible;
-      return tp->renderMinimapPreview(*frame_ctx, session_id, *map, client_data,
+      return tp->renderMinimapPreview(*frame_ctx, active->getID(), *map,
+                                      resolveClientData(ctx, active),
                                       minimap->getRenderer(), dest, zoom_step,
                                       show_all, vis_mode, w, h);
     };
@@ -273,7 +270,7 @@ PropertiesWiring::buildEntityProcessContext(const Context &ctx,
             if (mp) mp->centerOnTile(pos);
           },
       .on_context_action =
-          [ctx, active](const UI::MapContextAction &action) -> bool {
+          [&ctx, active](const UI::MapContextAction &action) -> bool {
             if (!active) return false;
             return Presentation::MapContextActionDispatcher::dispatch(
                 action, buildContextMenuDispatchContext(ctx, *active));
@@ -363,7 +360,7 @@ void PropertiesWiring::processBrowseTileFrame(const Context &ctx,
           .p_visible =
               ctx.view_settings ? &ctx.view_settings->show_browse_tile : nullptr,
           .on_open_properties =
-              [ctx](const PropertyTarget &target) {
+              [&ctx](const PropertyTarget &target) {
                 (void)openEntityProperties(ctx, target);
               },
           .on_jump_to_pos =
@@ -371,15 +368,15 @@ void PropertiesWiring::processBrowseTileFrame(const Context &ctx,
                 if (mp) mp->centerOnTile(pos);
               },
           .on_pick_teleport_on_map =
-              [ctx](const PropertyTarget &target) {
+              [&ctx](const PropertyTarget &target) {
                 if (openEntityProperties(ctx, target) && ctx.dialogs) {
                   ctx.dialogs->entity_properties_controller
                       .startTeleportPicking();
                 }
               },
           .on_open_container_add =
-              [ctx](const Domain::Position &pos,
-                    uint64_t container_instance_id) {
+              [&ctx](const Domain::Position &pos,
+                     uint64_t container_instance_id) {
                 if (!ctx.dialogs || !ctx.tab_manager) return;
                 auto *session = ctx.tab_manager->getActiveSession();
                 if (!session || !session->getMap()) return;
@@ -390,9 +387,9 @@ void PropertiesWiring::processBrowseTileFrame(const Context &ctx,
                          .container_instance_id = container_instance_id},
                         &ctx.dialogs->find_item, ctx.app_settings);
               },
-          .on_select_raw = [ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
+          .on_select_raw = [&ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
           .on_context_action =
-              [ctx, active](const UI::MapContextAction &action) -> bool {
+              [&ctx, active](const UI::MapContextAction &action) -> bool {
                 if (!active) return false;
                 return Presentation::MapContextActionDispatcher::dispatch(
                     action, buildContextMenuDispatchContext(ctx, *active));
@@ -434,12 +431,12 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
           .technical_items = ctx.technical_items,
           .active_session_id = active ? active->getID() : 0u,
           .on_open_properties =
-              [ctx](const PropertyTarget &target) {
+              [&ctx](const PropertyTarget &target) {
                 (void)openEntityProperties(ctx, target);
               },
-          .on_select_raw = [ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
+          .on_select_raw = [&ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
           .on_context_action =
-              [ctx, active](const UI::MapContextAction &action) -> bool {
+              [&ctx, active](const UI::MapContextAction &action) -> bool {
                 if (!active) return false;
                 return Presentation::MapContextActionDispatcher::dispatch(
                     action, buildContextMenuDispatchContext(ctx, *active));

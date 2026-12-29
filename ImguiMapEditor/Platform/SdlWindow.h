@@ -24,7 +24,6 @@ public:
     [[nodiscard]] bool shouldClose() const;
 
     void getSize(int& width, int& height) const;
-    void getFramebufferSize(int& width, int& height) const;
     [[nodiscard]] float getDisplayScale() const;
     [[nodiscard]] float getPixelDensity() const;
 

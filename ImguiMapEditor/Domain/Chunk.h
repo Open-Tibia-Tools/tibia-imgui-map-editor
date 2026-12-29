@@ -46,7 +46,6 @@ public:
   void setTile(int local_x, int local_y, std::unique_ptr<Tile> tile);
   std::unique_ptr<Tile> removeTile(int local_x, int local_y);
   void mergeFrom(Chunk &src);
-  std::vector<Tile *> getNonEmptyTiles() const;
   const std::vector<Tile *> &getSpawnTiles() const;
   [[nodiscard]] int32_t getMaxFiniteSpawnRadius() const;
 

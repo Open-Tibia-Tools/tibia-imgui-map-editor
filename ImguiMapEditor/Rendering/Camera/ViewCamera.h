@@ -1,17 +1,15 @@
 #pragma once
 #include <glm/glm.hpp>
-#include "Domain/Position.h"
 #include "Rendering/Visibility/VisibleBounds.h"
 
 namespace MapEditor::Rendering {
 
 /**
- * Manages rendering camera state and coordinate transformations.
+ * Manages rendering camera state and view matrix calculation.
  *
- * NOTE: Viewport dimensions ARE stored here for coordinate transformation
- * purposes (screenToTile, tileToScreen, view matrix calculation). However,
- * MapRenderer maintains its own viewport copy and does NOT read these values
- * for rendering decisions - ensuring rendering code doesn't depend on camera.
+ * NOTE: Viewport dimensions ARE stored here for view matrix and visible bounds
+ * calculation. MapRenderer maintains its own viewport copy and does NOT read
+ * these values for rendering decisions.
  */
 class ViewCamera {
 public:
@@ -29,15 +27,9 @@ public:
   float getY() const { return position_.y; }
   float getZoom() const { return zoom_; }
   int getFloor() const { return floor_; }
-  int getViewportWidth() const { return viewport_width_; }
-  int getViewportHeight() const { return viewport_height_; }
 
   // Matrices
   const glm::mat4 &getViewMatrix() const { return view_matrix_; }
-
-  // Coordinate Transformations
-  Domain::Position screenToTile(float screen_x, float screen_y) const;
-  glm::vec2 tileToScreen(const Domain::Position &pos) const;
 
   /**
    * Calculates visible tile bounds based on current camera state.

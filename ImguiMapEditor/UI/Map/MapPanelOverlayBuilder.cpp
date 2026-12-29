@@ -1,8 +1,8 @@
 #include "UI/Map/MapPanelOverlayBuilder.h"
 
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/IMapInputHandler.h"
 #include "Core/RenderLodPolicy.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderState.h"
@@ -46,7 +46,7 @@ SelectionOverlayRequest MapPanelOverlayBuilder::buildSelectionOverlayRequest(
       .drawList = draw_list,
       .camera = ctx.camera,
       .showGrid =
-          ctx.view_settings ? ctx.view_settings->show_grid : ctx.show_grid,
+          ctx.view_settings ? ctx.view_settings->show_grid : true,
       .showAllFloors =
           ctx.view_settings ? ctx.view_settings->show_all_floors : true,
       .floorVisibilityMode =
@@ -120,7 +120,6 @@ WorldOverlayRequest MapPanelOverlayBuilder::buildWorldOverlayRequest(
           ctx.renderer ? ctx.renderer->getOverlaySpriteCache() : nullptr,
       .viewSettings = ctx.view_settings,
       .overlayCollector = &state.overlay_collector,
-      .selectionProvider = ctx.selection_provider,
       .brushRegistry = ctx.brush_controller
                            ? ctx.brush_controller->getBrushRegistry()
                            : nullptr,
@@ -150,6 +149,9 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       ctx.highlight_settings->mode == Core::HighlightMode::Modern &&
       stroke_tracker.isActive() && stroke_tracker.hasChanges() &&
       !stroke_tracker.isEraseStroke();
+  if (!modern_active_non_erase_stroke) {
+    preview_service.prepareFootprint();
+  }
   const auto footprint_mask =
       modern_active_non_erase_stroke
           ? std::optional<Services::Preview::PreviewFootprintMaskView>{}
@@ -158,6 +160,9 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       modern_active_non_erase_stroke ||
       (frame_ctx.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
        footprint_mask.has_value());
+  if (!skip_hover_tiles) {
+    preview_service.prepare();
+  }
   return PreviewOverlayRequest{
       .drawList = draw_list,
       .clientData = ctx.renderer ? ctx.renderer->getClientData() : nullptr,
@@ -219,10 +224,10 @@ bool MapPanelOverlayBuilder::presentCanvasCursor(
     const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,
     Domain::ChunkedMap *map, IMapOverlayHost *overlay_host,
     const Core::ActiveCanvasToolState &tool_state, const glm::vec2 &mouse_pos,
-    bool is_hovered, bool any_popup_open, bool teleport_picking,
-    bool brush_stroke_active) {
-  if (teleport_picking) {
-    const bool hovering_canvas = is_hovered && !any_popup_open;
+    const CanvasCursorState &cursor_state) {
+  if (cursor_state.teleport_picking) {
+    const bool hovering_canvas =
+        cursor_state.is_hovered && !cursor_state.any_popup_open;
     const bool panning = ctx.input && ctx.input->isPanning();
     if (panning) {
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
@@ -239,7 +244,8 @@ bool MapPanelOverlayBuilder::presentCanvasCursor(
   }
 
   const auto cursor_spec = Tools::resolveCursorSpec(
-      tool_state, ctx.brush_controller, is_hovered, brush_stroke_active);
+      tool_state, ctx.brush_controller, cursor_state.is_hovered,
+      cursor_state.brush_stroke_active);
   const uint16_t swatch_id =
       (cursor_spec.has_value() &&
        cursor_spec->kind == Core::CanvasCursorKind::Bucket &&
@@ -249,8 +255,9 @@ bool MapPanelOverlayBuilder::presentCanvasCursor(
           ? ctx.brush_controller->getCurrentBrush()->getPreviewItemId()
           : uint16_t{0};
   const bool show_cursor_chip =
-      !any_popup_open && (is_hovered || brush_stroke_active ||
-                          tool_state.isPanning || tool_state.isLassoActive);
+      !cursor_state.any_popup_open &&
+      (cursor_state.is_hovered || cursor_state.brush_stroke_active ||
+       tool_state.isPanning || tool_state.isLassoActive);
   Tools::applyCanvasCursor(
       draw_list, mouse_pos, *ctx.camera, overlay_host, cursor_spec,
       show_cursor_chip, ctx.renderer ? ctx.renderer->getClientData() : nullptr,

@@ -1,6 +1,6 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
-#include "IO/DoodadXmlHelper.h"
+#include "Brushes/Xml/DoodadXmlHelper.h"
 #include <pugixml.hpp>
 #include <iostream>
 #include <stdexcept>
@@ -22,7 +22,7 @@ int main() {
       pugi::xml_document doc;
       require(doc.load_string("<brush type=\"doodad\"><item id=\"1000\" chance=\"10\"/></brush>"), "xml load failed");
       
-      MapEditor::IO::parseDoodadBrush(doc.child("brush"), "default_drag", 1000, "test.xml", registry);
+      MapEditor::Brushes::Xml::parseDoodadBrush(doc.child("brush"), "default_drag", 1000, "test.xml", registry);
       auto *brush = registry.getBrush("default_drag");
       require(brush != nullptr, "failed to parse brush");
       require(!brush->isDraggable(), "default draggable should be false");
@@ -34,7 +34,7 @@ int main() {
       pugi::xml_document doc;
       require(doc.load_string("<brush type=\"doodad\" draggable=\"true\"><item id=\"1000\" chance=\"10\"/></brush>"), "xml load failed");
       
-      MapEditor::IO::parseDoodadBrush(doc.child("brush"), "explicit_drag", 1000, "test.xml", registry);
+      MapEditor::Brushes::Xml::parseDoodadBrush(doc.child("brush"), "explicit_drag", 1000, "test.xml", registry);
       auto *brush = registry.getBrush("explicit_drag");
       require(brush != nullptr, "failed to parse brush");
       require(brush->isDraggable(), "explicit draggable true failed");
@@ -53,7 +53,7 @@ int main() {
         "</brush>"
       ), "xml load failed");
       
-      MapEditor::IO::parseDoodadBrush(doc.child("brush"), "chance_test", 1000, "test.xml", registry);
+      MapEditor::Brushes::Xml::parseDoodadBrush(doc.child("brush"), "chance_test", 1000, "test.xml", registry);
       auto *brush = dynamic_cast<MapEditor::Brushes::DoodadBrush*>(registry.getBrush("chance_test"));
       require(brush != nullptr, "failed to parse brush");
       
@@ -87,7 +87,7 @@ int main() {
         "</brush>"
       ), "xml load failed");
       
-      MapEditor::IO::parseDoodadBrush(doc.child("brush"), "composite_test", 1000, "test.xml", registry);
+      MapEditor::Brushes::Xml::parseDoodadBrush(doc.child("brush"), "composite_test", 1000, "test.xml", registry);
       auto *brush = dynamic_cast<MapEditor::Brushes::DoodadBrush*>(registry.getBrush("composite_test"));
       require(brush != nullptr, "failed to parse brush");
       
@@ -110,7 +110,7 @@ int main() {
       pugi::xml_document doc;
       require(doc.load_string("<brush type=\"doodad\"><item id=\"1000\" chance=\"10\"/></brush>"), "xml load failed");
 
-      MapEditor::IO::parseDoodadBrush(doc.child("brush"), "default_thickness", 1000, "test.xml", registry);
+      MapEditor::Brushes::Xml::parseDoodadBrush(doc.child("brush"), "default_thickness", 1000, "test.xml", registry);
       auto *brush = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(registry.getBrush("default_thickness"));
       require(brush != nullptr, "failed to parse brush");
       require(brush->getThickness() == 0.0f, "omitted thickness must default to 0.0f");

@@ -70,11 +70,12 @@ std::filesystem::path utf8ToPath(std::string_view utf8) {
 
 [[nodiscard]] bool decodeSheetFromDisk(const std::filesystem::path& assets_dir,
                                        std::string_view sheet_file,
-                                       std::vector<uint8_t>& out_rgba) {
+                                       std::vector<uint8_t>& out_rgba,
+                                       CipBmpLzma::DecodeScratch& scratch) {
     try {
         std::string error;
         const std::filesystem::path full_path = assets_dir / utf8ToPath(sheet_file);
-        return CipBmpLzma::decodeFile(full_path, out_rgba, error) &&
+        return CipBmpLzma::decodeFile(full_path, out_rgba, scratch, error) &&
                out_rgba.size() >= CipBmpLzma::kSheetRgbaBytes;
     } catch (const std::exception&) {
         return false;
@@ -247,7 +248,7 @@ private:
 
         LocalSheetSlot& victim = slots_[victim_idx];
         if (!decodeSheetFromDisk(index_->assets_dir, index_->sheets[sheet_index].file,
-                                 victim.pixels)) {
+                                 victim.pixels, decode_scratch_)) {
             victim.sheet_index = kInvalidSheet;
             victim.last_used = 0u;
             return nullptr;
@@ -259,6 +260,7 @@ private:
 
     std::shared_ptr<const ImmutableSheetIndex> index_;
     std::array<LocalSheetSlot, kLocalSheetCacheSlots> slots_{};
+    CipBmpLzma::DecodeScratch decode_scratch_;
     uint64_t use_tick_ = 0u;
 };
 
@@ -430,7 +432,8 @@ std::shared_ptr<std::vector<uint8_t>> ProtobufSpriteStore::getOrDecodeSheet(size
 
     if (own_decode) {
         auto decoded = std::make_shared<std::vector<uint8_t>>();
-        if (!decodeSheetFromDisk(index_->assets_dir, sheet_file, *decoded)) {
+        CipBmpLzma::DecodeScratch scratch;
+        if (!decodeSheetFromDisk(index_->assets_dir, sheet_file, *decoded, scratch)) {
             decoded.reset();
         }
 
@@ -504,7 +507,8 @@ std::optional<DecodedSprite> ProtobufSpriteStore::loadDecodedSpriteUncached(uint
 
     // Bypass cache_mutex_ and the 256-sheet main LRU cache completely.
     std::vector<uint8_t> scratch_rgba;
-    if (!decodeSheetFromDisk(index_->assets_dir, sheet.file, scratch_rgba)) {
+    CipBmpLzma::DecodeScratch scratch;
+    if (!decodeSheetFromDisk(index_->assets_dir, sheet.file, scratch_rgba, scratch)) {
         return std::nullopt;
     }
     return sliceSpriteFromSheet(sheet, col, row, scratch_rgba);

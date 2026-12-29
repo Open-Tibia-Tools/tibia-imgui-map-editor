@@ -41,16 +41,18 @@ public:
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
   [[nodiscard]] IZonePanelView *
-  resolveView(const HardcodedPaletteContext &ctx) const;
+  resolveView(const HardcodedPaletteContext &ctx);
 
 private:
   [[nodiscard]] ZonePanelRegistry &
-  ensureRegistry(const HardcodedPaletteContext &ctx) const;
+  syncRegistry(const HardcodedPaletteContext &ctx);
+  [[nodiscard]] const IZonePanelView *
+  resolveViewConst(const HardcodedPaletteContext &ctx) const noexcept;
   [[nodiscard]] static ZonePanelContext
   buildPanelContext(const HardcodedPaletteContext &ctx);
 
-  mutable std::unique_ptr<ZonePanelRegistry> ownedRegistry_;
-  mutable const ZonePanelRegistry *clonedFromRegistry_ = nullptr;
+  std::unique_ptr<ZonePanelRegistry> ownedRegistry_;
+  const ZonePanelRegistry *clonedFromRegistry_ = nullptr;
   uint16_t activeZoneId_ = 0;
 };
 

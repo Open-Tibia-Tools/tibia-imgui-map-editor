@@ -1,6 +1,8 @@
 #pragma once
 
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Controllers/MapInputController.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 
 namespace {
@@ -13,6 +15,7 @@ void testTileFlagsAndZoneIdsTransfer() {
   using MapEditor::Domain::History::HistoryManager;
   using MapEditor::Domain::Item;
   using MapEditor::Domain::Position;
+  using MapEditor::Domain::Selection::SelectionEntry;
   using MapEditor::Domain::TileFlag;
   using MapEditor::Services::ClipboardService;
   using MapEditor::Services::MapEditingService;
@@ -72,7 +75,7 @@ void testTileFlagsAndZoneIdsTransfer() {
 
   // 3. replace_mode=true with item-only clipboard clears old dst flags/zones
   sel.clear();
-  sel.selectItem(&map, src, 0);
+  sel.addEntity(SelectionEntry::forItem(src, 0u, 201u));
   require(clipboard.copy(&map, sel) == 1, "item-only copy failed");
   const Position dstRep{22, 10, 7};
   auto *rt = map.getOrCreateTile(dstRep);
@@ -88,12 +91,12 @@ void testTileFlagsAndZoneIdsTransfer() {
 
   // 4. Item-only cut preserves source metadata; ground cut clears it
   sel.clear();
-  sel.selectItem(&map, src, 0);
+  sel.addEntity(SelectionEntry::forItem(src, 0u, 201u));
   require(clipboard.cut(&map, sel, &hist) == 1, "item-only cut failed");
   require(st->hasFlag(TileFlag::ProtectionZone) && zs->hasZoneId(src, 3),
           "item-only cut must preserve tile flags and zone_ids");
   sel.clear();
-  sel.selectGround(&map, src);
+  sel.addEntity(SelectionEntry::forGround(src, 100u));
   require(clipboard.cut(&map, sel, &hist) == 1, "ground cut failed");
   require(st->getFlags() == TileFlag::None && !zs->hasDataAt(src),
           "ground cut must clear tile flags and zone_ids");
@@ -107,7 +110,7 @@ void testTileFlagsAndZoneIdsTransfer() {
   MapEditingService editor;
   const Position mvDst{26, 10, 7};
   sel.clear();
-  sel.selectGround(&map, src);
+  sel.addEntity(SelectionEntry::forGround(src, 100u));
   MapEditingService::MoveOptions mvOpts;
   require(editor.moveItems(&map, sel, hist, 16, 0, 0, mvOpts),
           "ground move failed");
@@ -126,7 +129,7 @@ void testTileFlagsAndZoneIdsTransfer() {
   bt->setFlags(TileFlag::PvpZone);
   zs->addZoneId(blkDst, 42);
   sel.clear();
-  sel.selectGround(&map, mvDst);
+  sel.addEntity(SelectionEntry::forGround(mvDst, 100u));
   MapEditingService::MoveOptions mergeMvOpts;
   mergeMvOpts.merge_move = true;
   require(!editor.moveItems(&map, sel, hist, 4, 0, 0, mergeMvOpts),
@@ -160,6 +163,7 @@ void testBorderSelectionIsolationAndDragParity() {
   using MapEditor::Domain::ItemGroup;
   using MapEditor::Domain::MapInstance;
   using MapEditor::Domain::Position;
+  using MapEditor::Domain::Selection::SelectionEntry;
   using MapEditor::Domain::SelectionSettings;
   using MapEditor::Services::ClientDataService;
   using MapEditor::Services::ClipboardService;
@@ -224,7 +228,9 @@ void testBorderSelectionIsolationAndDragParity() {
   settings.borderize_drag = true;
   settings.borderize_paste = true;
   session.setSelectionSettings(&settings);
-  MapEditor::Controllers::MapInputController input(settings, &cd);
+  MapEditor::Controllers::MapInputController input(
+      settings, &cd,
+      std::make_unique<MapEditor::AppLogic::MapBrushFeedbackCoordinator>());
   input.setBrushSystem(&bs);
 
   // 1a. Standard selection + border_is_ground=true: clicking border tile selects ground + border;
@@ -279,7 +285,7 @@ void testBorderSelectionIsolationAndDragParity() {
   CopyBuffer copyBuf;
   ClipboardService clipboard(copyBuf);
   sel.clear();
-  sel.selectItem(map, dstPos, 0);
+  sel.addEntity(SelectionEntry::forItem(dstPos, 0u, 200u));
   require(clipboard.copy(map, sel) == 1, "border-only copy failed");
   const Position pastePos{18, 9, 7}; // inside grass block
   session.startPaste(copyBuf.getTiles(), false);
@@ -315,7 +321,7 @@ void testBorderSelectionIsolationAndDragParity() {
   CopyBuffer commonBuf;
   ClipboardService commonClip(commonBuf);
   sel.clear();
-  sel.selectItem(map, commonSrc, 0);
+  sel.addEntity(SelectionEntry::forItem(commonSrc, 0u, 300u));
   require(commonClip.copy(map, sel) == 1, "groundless common item copy failed");
   session.startPaste(commonBuf.getTiles(), true);
   session.confirmPaste(repPos, true);

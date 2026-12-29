@@ -10,8 +10,8 @@
 
 namespace MapEditor {
 
-namespace AppLogic {
-class MapTabManager;
+namespace Core {
+class ISessionTabProvider;
 }
 
 namespace Brushes {
@@ -47,7 +47,7 @@ namespace Presentation {
 class ImportMonstersController {
 public:
   struct Context {
-    AppLogic::MapTabManager *tab_manager = nullptr;
+    Core::ISessionTabProvider *tab_manager = nullptr;
     Services::ClientDataService *client_data = nullptr;
     Rendering::RenderingManager *rendering_manager = nullptr;
     UI::ImportMonstersDialog *dialog = nullptr;

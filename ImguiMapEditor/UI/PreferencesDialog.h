@@ -1,14 +1,14 @@
 #pragma once
+
 #include "Core/IFileDialogService.h"
+#include "Core/ThemeType.h"
 #include "Services/SecondaryClientConstants.h"
-#include "UI/Core/Theme.h"
-#include <cstdint>
+#include "UI/Preferences/PreferencesEditorTab.h"
+#include "UI/Preferences/PreferencesHotkeysTab.h"
+#include "UI/Preferences/PreferencesSecondaryClientTab.h"
 #include <filesystem>
 #include <functional>
-#include <memory>
-#include <string>
 #include <utility>
-#include <vector>
 
 namespace MapEditor {
 
@@ -21,16 +21,14 @@ struct AppSettings;
 class BrushSettingsService;
 class ClientVersionRegistry;
 class HotkeyRegistry;
-class SecondaryClientData;
 struct ViewSettings;
 } // namespace Services
 
 namespace UI {
 
-class HotkeyEditorModal;
-
 /**
- * Preferences dialog with settings tabs.
+ * Preferences modal dialog coordinating Editor, Hotkeys, and Secondary Client
+ * tab views.
  */
 class PreferencesDialog {
 public:
@@ -43,53 +41,37 @@ public:
 
   void show();
   Result render();
-  bool isOpen() const { return is_open_; }
+  [[nodiscard]] bool isOpen() const { return is_open_; }
 
   // === Secondary Client Callbacks ===
 
-  /**
-   * Set callback for loading secondary client.
-   * @param callback Receives folder_path containing Tibia.dat, Tibia.spr,
-   * items.otb
-   */
-  using LoadSecondaryCallback =
-      std::function<bool(const std::filesystem::path &folder_path)>;
+  using LoadSecondaryCallback = PreferencesSecondaryClientTab::LoadCallback;
   void setLoadSecondaryCallback(LoadSecondaryCallback callback) {
-    on_load_secondary_ = std::move(callback);
+    secondary_client_tab_.setLoadCallback(std::move(callback));
   }
 
-  /**
-   * Set callback for unloading secondary client.
-   */
-  using UnloadSecondaryCallback = std::function<void()>;
+  using UnloadSecondaryCallback = PreferencesSecondaryClientTab::UnloadCallback;
   void setUnloadSecondaryCallback(UnloadSecondaryCallback callback) {
-    on_unload_secondary_ = std::move(callback);
+    secondary_client_tab_.setUnloadCallback(std::move(callback));
   }
 
-  /**
-   * Set callback for toggling secondary client active state.
-   */
-  using ToggleSecondaryCallback = std::function<void(bool active)>;
+  using ToggleSecondaryCallback = PreferencesSecondaryClientTab::ToggleCallback;
   void setToggleSecondaryCallback(ToggleSecondaryCallback callback) {
-    on_toggle_secondary_ = std::move(callback);
+    secondary_client_tab_.setToggleCallback(std::move(callback));
   }
 
-  /**
-   * Set secondary client data provider (for status display).
-   */
   void setSecondaryClientProvider(Services::SecondaryClientProvider provider) {
-    secondary_client_.setProvider(std::move(provider));
+    secondary_client_tab_.setSecondaryClientProvider(std::move(provider));
   }
 
   void setVersionRegistry(Services::ClientVersionRegistry *registry) {
-    version_registry_ = registry;
+    secondary_client_tab_.setVersionRegistry(registry);
   }
 
-  /**
-   * Set hotkey registry for editing.
-   */
+  // === Tab Settings Wiring ===
+
   void setHotkeyRegistry(Services::HotkeyRegistry *registry) {
-    hotkey_registry_ = registry;
+    hotkeys_tab_.setHotkeyRegistry(registry);
   }
 
   void setBrushSettings(Services::BrushSettingsService *settings) {
@@ -108,12 +90,10 @@ public:
     selection_settings_ = settings;
   }
 
-  void setThemePtr(ThemeType* theme_ptr) {
-    theme_ptr_ = theme_ptr;
-  }
+  void setThemePtr(ThemeType *theme_ptr) { theme_ptr_ = theme_ptr; }
 
   void setFileDialogService(Core::IFileDialogService *service) noexcept {
-    file_dialog_service_ = service;
+    secondary_client_tab_.setFileDialogService(service);
   }
 
   using ApplySettingsCallback = std::function<void()>;
@@ -127,58 +107,29 @@ public:
   }
 
 private:
-  struct SecondaryClientPreset {
-    uint32_t index = 0;
-    std::string label;
-    std::filesystem::path folder_path;
-    bool files_valid = false;
-  };
-
-  void refreshSecondaryPresets();
+  void renderHeaderBar(bool &opened_client_config) const;
+  void renderTabBar(float footer_height);
+  [[nodiscard]] bool renderFooter() const;
+  [[nodiscard]] bool shouldCloseOnEscape() const;
+  void closeModal(Result &result);
 
   bool is_open_ = false;
   bool should_open_ = false;
 
-  // Secondary client state
-  Services::SecondaryClientHandle secondary_client_;
-  Services::ClientVersionRegistry *version_registry_ = nullptr;
-  std::vector<SecondaryClientPreset> secondary_presets_;
-  int selected_secondary_preset_ = -1; // -1 = Custom Folder...
-  char secondary_folder_path_[512] = "";
-  std::string secondary_error_;
-
-  // Hotkey editing state
-  Services::HotkeyRegistry *hotkey_registry_ = nullptr;
-  std::unique_ptr<HotkeyEditorModal> hotkey_editor_modal_;
-
-  // Brush settings
+  // Editor tab dependencies (non-owning)
   Services::BrushSettingsService *brush_settings_ = nullptr;
-
-  // App settings & theme
   Services::AppSettings *app_settings_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Domain::SelectionSettings *selection_settings_ = nullptr;
-  ThemeType* theme_ptr_ = nullptr;
-  Core::IFileDialogService *file_dialog_service_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  ThemeType *theme_ptr_ = nullptr;
 
-  // Callbacks
-  LoadSecondaryCallback on_load_secondary_;
-  UnloadSecondaryCallback on_unload_secondary_;
-  ToggleSecondaryCallback on_toggle_secondary_;
   ApplySettingsCallback on_apply_settings_;
   ClientConfigCallback on_open_client_config_;
 
-  // Tab renderers
-  void renderEditorTab();
-  void renderTypographySection();
-  void renderBrushesSection();
-  void renderSelectionSection();
-  void renderPropertiesSection();
-  void renderPaletteTooltipSection();
-  void renderIngamePreviewSection();
-  void renderSecondaryClientTab();
-  void renderHotkeysTab();
+  // Dedicated tab views
+  PreferencesEditorTab editor_tab_;
+  PreferencesHotkeysTab hotkeys_tab_;
+  PreferencesSecondaryClientTab secondary_client_tab_;
 };
 
 } // namespace UI

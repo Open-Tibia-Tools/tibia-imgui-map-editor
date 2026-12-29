@@ -5,7 +5,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/SpawnQueries.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 #include <cstdlib>
 #include <memory>
@@ -24,7 +24,7 @@ bool CreatureBrush::canDraw(const Domain::ChunkedMap &map,
 
 bool CreatureBrush::canDrawWithSettings(
     const Domain::ChunkedMap &map, const Domain::Position &pos,
-    const Services::BrushSettingsService *settings) const {
+    const IBrushSettings *settings) const {
   const Domain::Tile *tile = map.getTile(pos);
   if (!tile || !tile->hasGround() || tile->isBlocking()) {
     return false;
@@ -40,7 +40,7 @@ bool CreatureBrush::canDrawWithSettings(
 
 bool CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
-  const Services::BrushSettingsService *settings =
+  const IBrushSettings *settings =
       ctx.brushSettings ? ctx.brushSettings : settings_;
   if (!tile || !canDrawWithSettings(map, tile->getPosition(), settings)) {
     return false;

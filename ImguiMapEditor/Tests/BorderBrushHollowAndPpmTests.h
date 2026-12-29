@@ -16,7 +16,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/TileDiff.h"
@@ -36,7 +36,7 @@ inline void testHollowInteriorSquaresAndCircle() {
   auto &settings = env.bs.getSettingsService();
   settings.setAutoBorder(true);
   settings.setBorderBrushInvertEdges(false);
-  settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
+  settings.resetExperimentalAutoborder();
 
   Services::Autoborder::AutoborderEngine engine;
 
@@ -119,7 +119,7 @@ inline void testHollowInteriorDragAltAndDirectDraw() {
   auto &settings = env.bs.getSettingsService();
   settings.setAutoBorder(true);
   settings.setBorderBrushInvertEdges(false);
-  settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
+  settings.resetExperimentalAutoborder();
   Services::Autoborder::AutoborderEngine engine;
 
   // 1) Multi-step drag via BrushController (horizontal + bend): zero interior bars, inner diagonal preserved.
@@ -254,6 +254,7 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
     Services::Preview::AutoborderBrushPreviewProvider preview(
         env.border1, &settings, &map, &reg, &env.cd);
     preview.updateCursorPosition(center);
+    preview.prepare();
     require(preview.getTiles().empty(),
             "1x1 BorderBrush hover over empty hollow center must NOT render phantom EdgeType::S");
 
@@ -261,6 +262,7 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
         env.cd, BorderTestEnv::kGrassBorder.s, reg.getBrushId(env.border1)));
     preview.invalidate();
     preview.updateCursorPosition(center);
+    preview.prepare();
     const auto &erasePreviewTiles = preview.getTiles();
     require(erasePreviewTiles.size() == 1 &&
                 erasePreviewTiles.front().replace_map_hooks,
@@ -311,11 +313,12 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
     settings.setAutoBorder(true);
     settings.setExactBrushSize(true);
     settings.setBrushSizeAxes(5, 5);
-    auto &exp = settings.getMutableExperimentalAutoborder();
-    exp.resetToStrictRmeParity();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 0.55f;
-    exp.edge_feathering_scale = 2;
+    settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.resetToStrictRmeParity();
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.55f;
+      exp.edge_feathering_scale = 2;
+    });
 
     ::TestHarness::setTestBrush(ctrl, env.border1);
     ctrl.beginStroke(0u, false);
@@ -340,7 +343,7 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
       require(map.getTile(corePos)->getItemCount() == 0,
               "Smart-Auto feathered multi-step BorderBrush drag must carve deep interior core hollow");
     }
-    exp.resetToStrictRmeParity();
+    settings.resetExperimentalAutoborder();
   }
 
   std::cout << "[PASS] BorderBrush hollow interior (squares, circle, drag, Alt, 1x1 & feathering)\n";
@@ -352,7 +355,7 @@ inline void testSimultaneousBorderBrushHollowRebuild() {
   auto &settings = env.bs.getSettingsService();
   settings.setAutoBorder(true);
   settings.setBorderBrushInvertEdges(false);
-  settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
+  settings.resetExperimentalAutoborder();
   Services::Autoborder::AutoborderEngine engine;
 
   // 1) SelectionActions::borderizeTiles on a 4x3 solid BorderBrush block must hollow BOTH
@@ -423,10 +426,12 @@ inline void testSimultaneousBorderBrushHollowRebuild() {
     require(tileHasServerId(map.getTile({11, 11, 7}), BorderTestEnv::kForeignBorder.dse),
             "Expected foreign inner corner (11,11) to start as DSE before Alt-replace");
 
-    auto &exp = settings.getMutableExperimentalAutoborder();
-    exp.resetToStrictRmeParity();
-    exp.setBorderArtEnabled(true);
-    exp.border_art_edge_style = Services::Autoborder::BorderArtEdgeStyle::Clean45;
+    settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.resetToStrictRmeParity();
+      exp.setBorderArtEnabled(true);
+      exp.border_art_edge_style = Brushes::BorderArtEdgeStyle::Clean45;
+    });
+    const auto &exp = settings.getExperimentalAutoborder();
     DrawContext ctx;
     ctx.brushSettings = &settings;
     ctx.brushRegistry = &reg;
@@ -439,7 +444,7 @@ inline void testSimultaneousBorderBrushHollowRebuild() {
     auto diffs = Services::Autoborder::planDualGridBorderBrushArtFromVertices(
         map, *env.border1, altVerts, exp, ctx, 1u, false);
     Services::Autoborder::applyTileDiffs(map, std::move(diffs));
-    exp.resetToStrictRmeParity();
+    settings.resetExperimentalAutoborder();
 
     require(tileHasServerId(map.getTile({12, 10, 7}), BorderTestEnv::kGrassBorder.cne) &&
                 !tileHasServerId(map.getTile({12, 10, 7}), BorderTestEnv::kForeignBorder.s),

@@ -9,6 +9,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/Replace/MapItemCollector.h"
 #include "Services/Replace/ReplaceApplyService.h"
@@ -30,6 +31,7 @@ using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
 using namespace MapEditor::Domain::Replace;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services::Replace;
 using MapEditor::Services::Selection::SelectionService;
 
@@ -304,13 +306,13 @@ void testGroundStackMigrationSortingSelectionAndUndoRedo() {
   tile_a->setGround(makeItem(store, 100));
   tile_a->addItem(makeItem(store, 202));
   tile_a->addItem(makeItem(store, 200));
-  selection.selectGround(&map, pos_a);
-  selection.selectItem(&map, pos_a, 1);
+  selection.addEntity(SelectionEntry::forGround(pos_a, 100u));
+  selection.addEntity(SelectionEntry::forItem(pos_a, 1u, 200u));
 
   const Position pos_b{16, 15, 7};
   Tile *tile_b = map.getOrCreateTile(pos_b);
   tile_b->addItem(makeItem(store, 201));
-  selection.selectItem(&map, pos_b, 0);
+  selection.addEntity(SelectionEntry::forItem(pos_b, 0u, 201u));
 
   ReplacePlanService planner;
   const ReplacePlan plan = planner.planAll({
@@ -379,8 +381,8 @@ void testMultiStackToGroundPromotionAndUndoRedo() {
   t1->addItem(makeItem(store, 200));
   t1->addItem(makeItem(store, 202));
   t1->addItem(makeItem(store, 201));
-  selection.selectItem(&map, pos1, 0);
-  selection.selectItem(&map, pos1, 2);
+  selection.addEntity(SelectionEntry::forItem(pos1, 0u, 200u));
+  selection.addEntity(SelectionEntry::forItem(pos1, 2u, 201u));
 
   // Tile 2: ground (100 -> bottom stack 210) AND two stack items (200 -> 101, 201 -> 102).
   const Position pos2{21, 20, 7};
@@ -472,15 +474,15 @@ void testScopesCollectorAndP04PositionHashParity() {
                               ViewportFloorSlice{.z = 7, .bounds = {10, 10, 20, 20}},
                               ViewportFloorSlice{.z = 6, .bounds = {10, 10, 20, 20}},
                           }};
-  require(MapItemCollector::collectViewportItemIds(map, vp) ==
+  require(MapItemCollector::collectViewportScope(map, vp).item_ids ==
               std::vector<uint16_t>({100, 103, 200}),
-          "collectViewportItemIds mismatch");
+          "collectViewportScope item_ids mismatch");
 
   SelectionService sel;
-  sel.selectItem(&map, Position{40, 40, 7}, 0);
-  require(MapItemCollector::collectSelectionItemIds(map, sel) ==
+  sel.addEntity(SelectionEntry::forItem(Position{40, 40, 7}, 0u, 300u));
+  require(MapItemCollector::collectSelectionScope(map, sel).item_ids ==
               std::vector<uint16_t>({300}),
-          "collectSelectionItemIds must only return selected top-level entities");
+          "collectSelectionScope must only return selected top-level entities");
 
   ReplacePlanService planner;
   const ReplacePlan sel_plan = planner.planAll({
@@ -504,7 +506,7 @@ void testScopesCollectorAndP04PositionHashParity() {
   };
   constexpr uint64_t kSeed = 0xDEADBEEF12345678ULL;
 
-  const auto preview = ReplacePlanService::buildPreviewSnapshot({
+  const auto preview = planner.buildPreviewSnapshotWithPool({
       .map = &map,
       .item_store = &store,
       .seed = kSeed,
@@ -569,7 +571,6 @@ void testP10PostBorderizeSingleUndoRedo() {
   dirt->setZOrder(20);
   dirt->addGroundItem(101, 100);
   BorderBlock b;
-  b.setOwnerBrush("dirt");
   b.setTemplateId(1);
   const std::array<EdgeType, 12> edges = {
       EdgeType::N,   EdgeType::E,   EdgeType::S,   EdgeType::W,
@@ -628,7 +629,7 @@ void testP10PostBorderizeSingleUndoRedo() {
   require(applied.status == ReplaceApplyStatus::Ok && applied.post_borderize_applied &&
               !applied.post_borderize_skipped_limit &&
               map.getTile(center)->getGround()->getServerId() == 101u &&
-              history.entryCount() == 1u,
+              history.canUndo(),
           "P10 post_borderize must apply in 1 history entry");
 
   auto countNeighborBorders = [&map]() {
@@ -645,7 +646,8 @@ void testP10PostBorderizeSingleUndoRedo() {
   require(borders_after >= 4u && applied.mutated_positions.size() >= 5u,
           "post_borderize must place dirt borders onto surrounding grass tiles");
 
-  require(!history.undo(&map, &store).empty(), "single undo failed");
+  require(!history.undo(&map, &store).empty() && !history.canUndo(),
+          "single undo failed");
   require(map.getTile(center)->getGround()->getServerId() == 100u &&
               countNeighborBorders() == 0u,
           "single undo must restore grass and remove all generated borders");
@@ -682,7 +684,8 @@ void testLivePreviewTileOverridesParityAndReadOnly() {
       {.sources = {201}, .targets = {{212, 100}}, .action = RuleAction::Add},
       {.sources = {202}, .remove = true},
   };
-  const auto snap = ReplacePlanService::buildPreviewSnapshot({
+  ReplacePlanService planner;
+  const auto snap = planner.buildPreviewSnapshotWithPool({
       .map = &map, .item_store = &store, .seed = 0x55AA1234ULL,
       .scope = ReplaceScope::Viewport, .active_viewport = vp, .groups = rules,
   });
@@ -706,9 +709,8 @@ void testLivePreviewTileOverridesParityAndReadOnly() {
               t_rep->getItemCount() == 2u && t_rep->getItem(0)->getServerId() == 201u &&
               t_rep->getItem(1)->getServerId() == 200u && t_rem->getItemCount() == 1u &&
               t_rem->getItem(0)->getServerId() == 202u && t_empty->getItemCount() == 1u,
-          "buildPreviewSnapshot must NOT mutate ChunkedMap");
+          "buildPreviewSnapshotWithPool must NOT mutate ChunkedMap");
 
-  ReplacePlanService planner;
   const ReplacePlan plan = planner.planAll({
       .map = &map, .item_store = &store,
       .request = {.groups = rules, .scope = ReplaceScope::Viewport,

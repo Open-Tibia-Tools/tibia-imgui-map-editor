@@ -41,7 +41,6 @@ public:
     [[nodiscard]] std::optional<SnowFootprintTransform> resolveSnowFootprint(
         uint32_t server_id) const noexcept;
 
-    [[nodiscard]] bool isDoorOrWindow(uint32_t server_id) const noexcept;
     [[nodiscard]] bool isStaticDoor(uint32_t server_id) const noexcept;
     [[nodiscard]] bool isOpenableHole(uint32_t server_id) const noexcept;
     [[nodiscard]] bool isUpLadder(uint32_t server_id) const noexcept;
@@ -51,9 +50,6 @@ public:
 
     [[nodiscard]] bool isSwimmingEnabled() const noexcept { return swimming_enabled_; }
     [[nodiscard]] uint16_t getSwimLookType() const noexcept { return swim_look_type_; }
-    [[nodiscard]] bool isSnowFootprintsEnabled() const noexcept {
-        return snow_footprints_enabled_;
-    }
 
 private:
     std::unordered_map<uint16_t, uint16_t> door_window_toggles_;

@@ -1,8 +1,11 @@
 #include "WorkspaceController.h"
-#include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/IEditorSessionView.h"
+#include "Domain/ChunkedMap.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
+#include "Services/Preview/PreviewService.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -24,7 +27,7 @@ WorkspaceController::WorkspaceController(
       hooks_(std::move(hooks)) {}
 
 void WorkspaceController::bindSession(
-    AppLogic::EditorSession *session, Services::ClientDataService *client_data,
+    Core::IEditorSessionView *session, Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
     Services::ViewSettings * /*view_settings*/,
     Domain::Tileset::TilesetRegistry *tileset_registry,

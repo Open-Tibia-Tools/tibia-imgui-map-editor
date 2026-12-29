@@ -7,6 +7,7 @@
 #include "Core/BrushId.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
+#include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -169,8 +170,8 @@ FillPlan DoodadFillStrategy::plan(
   // Clone targets + 1-tile halo for redo-border awareness.
   const auto cloneHalo = gatherChebyshevHalo(*ctx.map, targets, 1);
   Domain::ChunkedMap scratch;
-  std::unordered_set<Domain::Position, FillPosHash> clonedSet(
-      cloneHalo.begin(), cloneHalo.end());
+  std::unordered_set<Domain::Position> clonedSet(cloneHalo.begin(),
+                                                 cloneHalo.end());
   for (const auto &hp : cloneHalo) {
     if (const auto *existing = ctx.map->getTile(hp)) {
       scratch.setTile(hp, existing->clone());
@@ -211,9 +212,9 @@ FillPlan DoodadFillStrategy::plan(
   drawCtx.variation = static_cast<int>(preferredVar);
   drawCtx.experimentalConfig = ctx.experimentalConfig;
 
-  std::unordered_set<Domain::Position, FillPosHash> targetSet(targets.begin(),
-                                                              targets.end());
-  std::unordered_set<Domain::Position, FillPosHash> touchedPositions;
+  std::unordered_set<Domain::Position> targetSet(targets.begin(),
+                                                 targets.end());
+  std::unordered_set<Domain::Position> touchedPositions;
 
   for (const auto &pos : targets) {
     uint32_t tileSeed = baseSeed;

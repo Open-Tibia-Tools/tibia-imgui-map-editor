@@ -14,7 +14,7 @@ namespace {
 }
 
 struct LayoutMetrics {
-  float s = 1.0f, tilePx = 32.0f, tileScale = 1.0f, fontScale = 1.0f, textScale = 1.0f, k = 1.0f;
+  float s = 1.0f, tilePx = 32.0f, tileScale = 1.0f, textScale = 1.0f, k = 1.0f;
   float titleLineH = 15.0f, smallLineH = 13.0f;
   float pad = 10.0f, headerSlotSz = 34.0f, headerGap = 8.0f;
   float slotSz = 36.0f, slotGapX = 2.0f, slotGapY = 2.0f, colGap = 20.0f;
@@ -28,8 +28,7 @@ struct LayoutMetrics {
   m.s = std::max(0.5f, safeFinite(dpiScale, 1.0f));
   m.tilePx = std::clamp(safeFinite(opt.tileSize, 32.0f), 24.0f, 96.0f);
   m.tileScale = std::clamp(m.tilePx / 32.0f, 0.85f, 3.0f);
-  m.fontScale = computeTooltipFontScale(m.tilePx);
-  m.textScale = m.s * m.fontScale;
+  m.textScale = m.s;
   m.k = m.s * m.tileScale;
   m.titleLineH = std::max(8.0f * m.textScale, safeFinite(opt.textMetrics.titleLineHeight, 15.0f * m.textScale));
   m.smallLineH = std::max(7.0f * m.textScale, safeFinite(opt.textMetrics.smallLineHeight, 13.0f * m.textScale));
@@ -350,16 +349,6 @@ void layoutSearchFooter(const TooltipCardData &card, const LayoutMetrics &m,
 
 } // namespace
 
-TooltipFontSizes computeTooltipFontSizes(float baseFontSize, float tileSize) noexcept {
-  const float base = std::clamp(safeFinite(baseFontSize, 15.0f), 12.0f, 20.0f);
-  const float fs = computeTooltipFontScale(tileSize);
-  return {
-      std::clamp(std::round(base * fs), 10.0f, 32.0f),
-      std::clamp(std::round((base - 2.0f) * fs), 9.0f, 28.0f),
-      std::clamp(std::round(std::max(9.0f, base - 5.0f) * fs), 8.0f, 22.0f),
-  };
-}
-
 TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
                                            const TooltipMeasureTextFn &measureText,
                                            float dpiScale, TooltipLayoutOptions options) {
@@ -371,7 +360,7 @@ TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
   const float textTop = m.pad + (headerBandH - headerTextH) * 0.5f;
 
   TooltipCardLayout layout;
-  layout.scale = {m.s, m.tilePx, m.tileScale, m.fontScale, m.k, TooltipTextMetrics{m.titleLineH, m.smallLineH}};
+  layout.scale = {m.s, m.tilePx, m.tileScale, m.k, TooltipTextMetrics{m.titleLineH, m.smallLineH}};
   layout.padding = m.pad;
   layout.headerSlot = {m.pad, m.pad + (headerBandH - m.headerSlotSz) * 0.5f, m.headerSlotSz, m.headerSlotSz};
   layout.titleX = m.pad + m.headerSlotSz + m.headerGap;

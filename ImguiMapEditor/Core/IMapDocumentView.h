@@ -1,8 +1,10 @@
 #pragma once
 
-#include "Domain/Position.h"
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
-#include <span>
+#include <ranges>
+#include <type_traits>
 
 namespace MapEditor {
 
@@ -12,7 +14,8 @@ class BrushSystem;
 
 namespace Domain {
 class ChunkedMap;
-}
+struct Position;
+} // namespace Domain
 
 namespace Services {
 class ClientDataService;
@@ -41,10 +44,24 @@ public:
   // Dirty / mutation notifications
   virtual void setModified(bool modified) = 0;
   [[nodiscard]] virtual uint64_t getMapMutationEpoch() const noexcept = 0;
-  virtual void
-  notifyTilesMutated(std::span<const Domain::Position> positions) = 0;
+
+  template <std::ranges::contiguous_range RangeT>
+    requires std::same_as<
+        std::remove_cv_t<std::ranges::range_value_t<RangeT>>,
+        Domain::Position>
+  void notifyTilesMutated(const RangeT &positions) {
+    notifyTilesMutatedRange(std::ranges::data(positions),
+                            std::ranges::size(positions));
+  }
+
+  void notifyTilesMutated(const Domain::Position *positions, size_t count) {
+    notifyTilesMutatedRange(positions, count);
+  }
 
 protected:
+  virtual void notifyTilesMutatedRange(const Domain::Position *positions,
+                                       size_t count) = 0;
+
   IMapDocumentView() = default;
   IMapDocumentView(const IMapDocumentView &) = default;
   IMapDocumentView &operator=(const IMapDocumentView &) = default;

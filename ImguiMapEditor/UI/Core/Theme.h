@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <ranges>
 #include <imgui.h>
@@ -24,14 +25,7 @@ namespace SemanticColors {
     inline constexpr ImVec4 LABEL        { 0.55f, 0.58f, 0.62f, 1.00f };
     inline constexpr ImVec4 VALUE        { 0.95f, 0.95f, 0.95f, 1.00f };
     inline constexpr ImVec4 EMPTY        { 0.40f, 0.42f, 0.45f, 1.00f };
-    inline constexpr ImVec4 HEADER_TEXT  { 0.85f, 0.88f, 0.92f, 1.00f };
     inline constexpr ImVec4 MUTED        { 0.67f, 0.70f, 0.75f, 1.00f };
-
-    // Pulse/Glow base
-    inline constexpr ImVec4 PULSE_BASE   { 0.60f, 0.50f, 0.00f, 1.00f };
-
-    // Misc
-    inline constexpr float DISABLED_ALPHA = 0.5f;
 
     namespace detail {
         constexpr ImVec4 ClampRgb(const ImVec4& c) {
@@ -290,7 +284,7 @@ struct ThemeInfo {
     ImVec4 preview_color;
 };
 
-constexpr ThemeInfo AVAILABLE_THEMES[] = {
+inline constexpr auto AVAILABLE_THEMES = std::to_array<ThemeInfo>({
     { ThemeType::DocumentLight, "Document Light", "Warm parchment and ink", {0.96f, 0.94f, 0.89f, 1.0f} },
     { ThemeType::DocumentDark, "Document Dark", "Inkwell and candlelight", {0.11f, 0.10f, 0.08f, 1.0f} },
     { ThemeType::DocumentMidnight, "Document Midnight", "Warm charcoal and power-tool orange", {0.08f, 0.07f, 0.04f, 1.0f} },
@@ -307,9 +301,7 @@ constexpr ThemeInfo AVAILABLE_THEMES[] = {
     { ThemeType::MicrosoftStyle, "Microsoft", "Microsoft Fluent inspired", {0.95f, 0.95f, 0.95f, 1.0f} },
     { ThemeType::WhiteIsWhite, "White Is White", "High contrast white", {1.0f, 1.0f, 1.0f, 1.0f} },
     { ThemeType::BlackIsBlack, "Black Is Black", "True black with blue accents", {0.0f, 0.0f, 0.0f, 1.0f} },
-};
-
-constexpr size_t THEME_COUNT = std::size(AVAILABLE_THEMES);
+});
 
 inline const char* GetThemeName(ThemeType type) {
     const auto it = std::ranges::find(AVAILABLE_THEMES, type, &ThemeInfo::type);

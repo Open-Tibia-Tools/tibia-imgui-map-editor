@@ -62,14 +62,6 @@ public:
         const Domain::ItemDefinitionStore* client_data,
         SecProgressCallback progress = nullptr);
 
-    /**
-     * Scan directory to determine map bounds without loading.
-     * Useful for UI preview before full load.
-     * @param directory Folder containing *.sec files
-     * @return Result with sector count and bounds
-     */
-    static SecResult scanBounds(const std::filesystem::path& directory);
-
 private:
     SecReader() = delete;
     

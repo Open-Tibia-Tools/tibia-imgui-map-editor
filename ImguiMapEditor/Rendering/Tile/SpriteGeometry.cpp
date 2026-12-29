@@ -1,4 +1,5 @@
 #include "Rendering/Tile/SpriteGeometry.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/SubtypePattern.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Animation/CreatureAnimation.h"
@@ -7,8 +8,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
-#include "Utils/PatternCalculator.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/Visual/SpriteUtils.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -49,7 +49,8 @@ ResolvedSlot *acquireSlotBuffer(size_t total_slots,
 void emitSeAnchoredGrid(const ResolvedSlot *slots, int width, int height,
                         int inner_count, const int *col_widths,
                         const int *row_heights, float se_x, float se_y,
-                        float scale, std::vector<SpritePartRect> &out_parts) {
+                        float scale, bool include_empty_slots,
+                        std::vector<SpritePartRect> &out_parts) {
   float y_off = 0.0f;
   for (int cy = 0; cy < height; ++cy) {
     const float cell_se_y = se_y - y_off;
@@ -57,13 +58,20 @@ void emitSeAnchoredGrid(const ResolvedSlot *slots, int width, int height,
     for (int cx = 0; cx < width; ++cx) {
       const float cell_se_x = se_x - x_off;
       const size_t base = (static_cast<size_t>(cy) * width + cx) * inner_count;
+      const uint16_t cell_idx = static_cast<uint16_t>(cy * width + cx);
       for (int k = 0; k < inner_count; ++k) {
         const ResolvedSlot &slot = slots[base + k];
         if (slot.sprite_id > 0) {
           const float qw = static_cast<float>(slot.pw) * scale;
           const float qh = static_cast<float>(slot.ph) * scale;
           out_parts.push_back({slot.sprite_id, cell_se_x - qw, cell_se_y - qh,
-                               qw, qh, slot.pw, slot.ph});
+                               qw, qh, slot.pw, slot.ph,
+                               static_cast<uint16_t>(k), cell_idx});
+        } else if (include_empty_slots) {
+          const float qw = Config::Rendering::TILE_SIZE * scale;
+          const float qh = Config::Rendering::TILE_SIZE * scale;
+          out_parts.push_back({0u, cell_se_x - qw, cell_se_y - qh, qw, qh,
+                               32u, 32u, static_cast<uint16_t>(k), cell_idx});
         }
       }
       x_off += static_cast<float>(col_widths[cx]) * scale;
@@ -75,6 +83,7 @@ void emitSeAnchoredGrid(const ResolvedSlot *slots, int width, int height,
 void appendItemMultiSpriteGrid(const Domain::ItemType &item_type,
                                float adjusted_x, float adjusted_y, float scale,
                                size_t pattern_offset, uint32_t sprite_id_offset,
+                               bool include_empty_slots,
                                const SpriteDimensionsResolver &dims,
                                std::vector<SpritePartRect> &out_parts) {
   const int width = std::max<int>(1, item_type.width);
@@ -100,7 +109,8 @@ void appendItemMultiSpriteGrid(const Domain::ItemType &item_type,
       const float dy = (se_y - static_cast<float>(cy) * ch) - qh;
       for (int cx = 0; cx < width; ++cx) {
         const float dx = (se_x - static_cast<float>(cx) * cw) - qw;
-        out_parts.push_back({sid, dx, dy, qw, qh, pw, ph});
+        out_parts.push_back({sid, dx, dy, qw, qh, pw, ph, 0u,
+                             static_cast<uint16_t>(cy * width + cx)});
       }
     }
     return;
@@ -141,7 +151,7 @@ void appendItemMultiSpriteGrid(const Domain::ItemType &item_type,
   }
 
   emitSeAnchoredGrid(slots, width, height, layers, col_widths, row_heights,
-                     se_x, se_y, scale, out_parts);
+                     se_x, se_y, scale, include_empty_slots, out_parts);
 }
 
 void appendOutfitGridParts(const IO::ClientItem &outfit_data,
@@ -167,7 +177,7 @@ void appendOutfitGridParts(const IO::ClientItem &outfit_data,
       fillOutfitAddonOrder(outfit_data, pattern_y_count, addons, dir, y_order);
 
   auto fetchBaseId = [&](int cx, int cy, int yp) -> uint32_t {
-    const uint32_t idx = Utils::SpriteUtils::getOutfitSpriteIndex(
+    const uint32_t idx = Services::Visual::SpriteUtils::getOutfitSpriteIndex(
         &outfit_data, use_walking_group, cx, cy, 0, dir, yp, z_pattern, frame);
     return (idx < sprites.size()) ? sprites[idx] : 0u;
   };
@@ -220,7 +230,7 @@ void appendOutfitGridParts(const IO::ClientItem &outfit_data,
   for (size_t i = 0; i < y_count; ++i) {
     emitSeAnchoredGrid(parts + static_cast<size_t>(y_order[i]) * cell_stride,
                        width, height, 1, col_widths, row_heights, se_x, se_y,
-                       scale, out_parts);
+                       scale, false, out_parts);
   }
 }
 
@@ -324,7 +334,7 @@ void computeItemPartRects(const Domain::ItemType &item_type,
       params.zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   const int64_t effective_ms = animate ? params.anim_global_ms : 0;
 
-  Utils::MapPatternContext pctx{
+  Domain::MapPatternContext pctx{
       .tile_x = params.tile_x,
       .tile_y = params.tile_y,
       .tile_z = params.tile_z,
@@ -345,7 +355,7 @@ void computeItemPartRects(const Domain::ItemType &item_type,
     } else if (!has_patterns && frames <= 1) {
       sprite_id = item_type.sprite_ids[0];
     } else {
-      const Utils::PatternCoord pat = Utils::calculateMapPattern(item_type, pctx);
+      const Domain::PatternCoord pat = Domain::calculateMapPattern(item_type, pctx);
       const int frame =
           (frames > 1)
               ? ItemAnimation::getPhase(item_type, effective_ms, params.tile_x,
@@ -373,7 +383,7 @@ void computeItemPartRects(const Domain::ItemType &item_type,
   }
 
   const int layers = std::max<int>(1, item_type.layers);
-  const Utils::PatternCoord pat = Utils::calculateMapPattern(item_type, pctx);
+  const Domain::PatternCoord pat = Domain::calculateMapPattern(item_type, pctx);
   const int frame =
       (frames > 1)
           ? ItemAnimation::getPhase(item_type, effective_ms, params.tile_x,
@@ -383,8 +393,8 @@ void computeItemPartRects(const Domain::ItemType &item_type,
       ((((frame % frames) * pat_z + pat.z) * pat_y + pat.y) * pat_x + pat.x) *
       layers);
   appendItemMultiSpriteGrid(item_type, adjusted_x, adjusted_y, scale,
-                            pattern_offset, params.sprite_id_offset, dims,
-                            out_parts);
+                            pattern_offset, params.sprite_id_offset,
+                            params.include_empty_slots, dims, out_parts);
 }
 
 bool computeOutfitPartRects(const Domain::Outfit &outfit,

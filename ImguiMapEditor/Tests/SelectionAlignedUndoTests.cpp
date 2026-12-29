@@ -14,6 +14,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapInstance.h"
 #include "Domain/Position.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
@@ -36,6 +37,7 @@ using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Tests::AlignedFixtures;
 using MapEditor::Domain::History::HistoryManager;
+using MapEditor::Domain::Selection::SelectionEntry;
 using MapEditor::Services::ClipboardService;
 using MapEditor::Services::MapEditingService;
 using MapEditor::Services::Selection::SelectionActions;
@@ -153,7 +155,7 @@ void testDeleteCutMovePasteRealignmentLegacyMode(SelectionAlignedEnv &env) {
     env.carpet->draw(*m, m->getOrCreateTile({5, 5, 7}), cCtx);
     env.carpet->draw(*m, m->getOrCreateTile({5, 6, 7}), cCtx);
     require(getFirstItemId(*m, {5, 5, 7}) == 3607, "Precondition carpet CSW");
-    sel.selectItem(m, {5, 6, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({5, 6, 7}, 0u, getFirstItemId(*m, {5, 6, 7})));
     session.deleteSelection();
     require(m->getTile({5, 6, 7})->getItemCount() == 0 &&
                 getFirstItemId(*m, {5, 5, 7}) == 3600,
@@ -168,7 +170,7 @@ void testDeleteCutMovePasteRealignmentLegacyMode(SelectionAlignedEnv &env) {
     for (int32_t x = 10; x <= 12; ++x)
       env.table->draw(*m, m->getOrCreateTile({x, 5, 7}), tCtx);
     sel.clear();
-    sel.selectItem(m, {11, 5, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({11, 5, 7}, 0u, getFirstItemId(*m, {11, 5, 7})));
     session.deleteSelection();
     require(getFirstItemId(*m, {10, 5, 7}) == 4001 &&
                 getFirstItemId(*m, {12, 5, 7}) == 4001 &&
@@ -191,7 +193,7 @@ void testDeleteCutMovePasteRealignmentLegacyMode(SelectionAlignedEnv &env) {
     const auto tCtx = env.tableCtx();
     for (int32_t x = 10; x <= 12; ++x)
       env.table->draw(map, map.getOrCreateTile({x, 10, 7}), tCtx);
-    sel.selectItem(&map, {11, 10, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({11, 10, 7}, 0u, getFirstItemId(map, {11, 10, 7})));
     std::vector<Position> cutAffected;
     ClipboardService::CutOptions cutOpts;
     cutOpts.borderize_cut = true;
@@ -223,9 +225,9 @@ void testDeleteCutMovePasteRealignmentLegacyMode(SelectionAlignedEnv &env) {
         ->addItem(makeTyped(env.cd, 3501, reg.getBrushId(env.order1Carpet)));
     map.getOrCreateTile({19, 10, 7})->addItem(makeTyped(env.cd, 4001, InvalidBrushId));
     sel.clear();
-    sel.selectItem(&map, {15, 10, 7}, 0);
-    sel.selectItem(&map, {17, 10, 7}, 0);
-    sel.selectItem(&map, {19, 10, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({15, 10, 7}, 0u, 3600u));
+    sel.addEntity(SelectionEntry::forItem({17, 10, 7}, 0u, 3501u));
+    sel.addEntity(SelectionEntry::forItem({19, 10, 7}, 0u, 4001u));
 
     MapEditingService editor;
     MapEditingService::MoveOptions mvOpts;
@@ -263,7 +265,7 @@ void testStraightRunUndoRedoWithBorderizeHistory(SelectionAlignedEnv &env) {
     auto &sel = session.getSelectionService();
 
     env.buildLShape(*m, 6, 6);
-    sel.selectItem(m, {6, 7, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({6, 7, 7}, 0u, getFirstItemId(*m, {6, 7, 7})));
     notified.clear();
     session.deleteSelection();
     requireRun(*m, 6, 6, 0, 5, 3600, "Delete must revert straight run to Center");
@@ -277,7 +279,7 @@ void testStraightRunUndoRedoWithBorderizeHistory(SelectionAlignedEnv &env) {
     ClipboardService clipboard(buf);
     env.buildLShape(*m, 6, 16);
     sel.clear();
-    sel.selectItem(m, {6, 17, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({6, 17, 7}, 0u, getFirstItemId(*m, {6, 17, 7})));
     std::vector<Position> cutAff;
     require(clipboard.cut(session, &cutAff) == 1, "Session cut L-shape failed");
     requireRun(*m, 6, 16, 0, 5, 3600, "Cut must revert straight run to Center");
@@ -309,7 +311,7 @@ void testStraightRunUndoRedoWithBorderizeHistory(SelectionAlignedEnv &env) {
 
     env.buildLShape(map, 6, 36);
     env.buildFlatBar(map, 20, 36);
-    sel.selectItem(&map, {6, 37, 7}, 0);
+    sel.addEntity(SelectionEntry::forItem({6, 37, 7}, 0u, getFirstItemId(map, {6, 37, 7})));
 
     std::vector<Position> moveAffected;
     MapEditingService::MoveOptions mvOpts;
@@ -371,8 +373,8 @@ void testDefaultStackModePreservesStackedCarpetsAcrossEdits(
           "Table chain precondition");
 
   // 1. Delete adjacent carpet + table: stacked carpet preserved, table realigns!
-  sel.selectItem(m, {11, 10, 7}, 0);
-  sel.selectItem(m, {11, 14, 7}, 0);
+  sel.addEntity(SelectionEntry::forItem({11, 10, 7}, 0u, 3607u));
+  sel.addEntity(SelectionEntry::forItem({11, 14, 7}, 0u, 4004u));
   session.deleteSelection();
   require(tileItemIds(stackedTile) == std::vector<uint16_t>{3605, 3608},
           "Default stack mode Delete must NOT collapse stacked neighbor carpet");
@@ -387,7 +389,7 @@ void testDefaultStackModePreservesStackedCarpetsAcrossEdits(
   CopyBuffer buf;
   ClipboardService clip(buf);
   sel.clear();
-  sel.selectItem(m, {11, 10, 7}, 0);
+  sel.addEntity(SelectionEntry::forItem({11, 10, 7}, 0u, 3607u));
   require(clip.cut(session) == 1 &&
               tileItemIds(stackedTile) == std::vector<uint16_t>{3605, 3608},
           "Default stack mode Cut must preserve stacked neighbor carpet");
@@ -400,7 +402,7 @@ void testDefaultStackModePreservesStackedCarpetsAcrossEdits(
 
   // 4. Move adjacent carpet using makeBorderizeCallback: stacked carpet preserved + undo
   sel.clear();
-  sel.selectItem(m, {11, 10, 7}, 0);
+  sel.addEntity(SelectionEntry::forItem({11, 10, 7}, 0u, 3607u));
   MapEditingService editor;
   MapEditingService::MoveOptions mvOpts;
   mvOpts.borderize_drag = true;
@@ -432,10 +434,15 @@ void testRawOwnedAlignedItemsRetainSelectionOnMoveAndPaste(
   const BrushId rcId = reg.getBrushId(rawCarpet);
   const BrushId rtId = reg.getBrushId(rawTable);
 
-  ChunkedMap map;
-  map.createNew(64, 64, 1098);
-  SelectionService sel;
-  HistoryManager hist;
+  auto mapPtr = std::make_unique<ChunkedMap>();
+  mapPtr->createNew(64, 64, 1098);
+  EditorSession session(std::make_unique<MapInstance>(std::move(mapPtr)), 30,
+                        &env.cd);
+  session.setBrushSystem(&env.bs);
+  session.setSelectionSettings(&env.selSettings);
+  auto &map = *session.getMap();
+  auto &sel = session.getSelectionService();
+  auto &hist = session.getHistoryManager();
   MapEditingService editor;
 
   // Move anchors: Walls at (19,10)+(21,10) make (20,10) realign 1000->1001 (Horiz);
@@ -451,9 +458,9 @@ void testRawOwnedAlignedItemsRetainSelectionOnMoveAndPaste(
   map.getOrCreateTile({18, 10, 7})->addItem(makeTyped(env.cd, 3600, rcId));
   map.getOrCreateTile({21, 20, 7})->addItem(makeTyped(env.cd, 4001, rtId));
 
-  sel.selectItem(&map, {15, 10, 7}, 0);
-  sel.selectItem(&map, {18, 10, 7}, 0);
-  sel.selectItem(&map, {21, 20, 7}, 0);
+  sel.addEntity(SelectionEntry::forItem({15, 10, 7}, 0u, 1000u));
+  sel.addEntity(SelectionEntry::forItem({18, 10, 7}, 0u, 3600u));
+  sel.addEntity(SelectionEntry::forItem({21, 20, 7}, 0u, 4001u));
 
   MapEditingService::MoveOptions mvOpts;
   mvOpts.borderize_drag = true;
@@ -483,21 +490,16 @@ void testRawOwnedAlignedItemsRetainSelectionOnMoveAndPaste(
   map.getOrCreateTile({5, 30, 7})->addItem(makeTyped(env.cd, 3600, rcId));
   map.getOrCreateTile({8, 30, 7})->addItem(makeTyped(env.cd, 4001, rtId));
   sel.clear();
-  sel.selectItem(&map, {2, 30, 7}, 0);
-  sel.selectItem(&map, {5, 30, 7}, 0);
-  sel.selectItem(&map, {8, 30, 7}, 0);
+  sel.addEntity(SelectionEntry::forItem({2, 30, 7}, 0u, 1000u));
+  sel.addEntity(SelectionEntry::forItem({5, 30, 7}, 0u, 3600u));
+  sel.addEntity(SelectionEntry::forItem({8, 30, 7}, 0u, 4001u));
 
   CopyBuffer copyBuf;
   ClipboardService clip(copyBuf);
-  require(clip.copy(&map, sel) == 3, "Copy of 3 Raw-owned aligned items failed");
-  ClipboardService::PasteOptions pOpts;
-  pOpts.select_pasted = true;
-  pOpts.borderize_paste = true;
-  pOpts.brush_registry = &reg;
-  pOpts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
-      map, env.bs, &hist, nullptr, false);
-  require(clip.pasteAt(&map, &sel, &hist, {35, 30, 7}, pOpts) == 3,
-          "Paste of 3 Raw-owned aligned items failed");
+  require(clip.copy(session) == 3, "Copy of 3 Raw-owned aligned items failed");
+  require(clip.paste(session) == 3,
+          "Start paste of 3 Raw-owned aligned items failed");
+  session.confirmPaste({35, 30, 7}, false);
   require(getFirstItemId(map, {35, 30, 7}) == 1001 &&
               sel.isItemSelected({35, 30, 7}, 0),
           "Raw-owned Wall must realign and retain selection after Paste");

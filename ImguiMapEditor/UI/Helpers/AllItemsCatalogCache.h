@@ -88,27 +88,14 @@ public:
     return emptyPlaceholderCount_;
   }
 
-  [[nodiscard]] size_t pendingSpriteCheckCount() const noexcept {
-    return pendingSpriteChecks_.size() - pendingSpriteCheckCursor_;
-  }
-
-  [[nodiscard]] size_t spriteVisibleCacheSize() const noexcept {
-    return spriteVisibleCache_.size();
-  }
-
   [[nodiscard]] bool hasPendingSpriteChecks() const noexcept {
     return pendingSpriteCheckCursor_ < pendingSpriteChecks_.size();
-  }
-
-  [[nodiscard]] uint64_t sourceRebuildCount() const noexcept {
-    return sourceRebuildCount_;
   }
 
   [[nodiscard]] const ItemEntry *findByServerId(uint16_t serverId) const noexcept;
 
 protected:
   size_t emptyPlaceholderCount_ = 0u;
-  uint64_t sourceRebuildCount_ = 0u;
   std::vector<ItemEntry> allItems_;
   std::vector<size_t> pendingSpriteChecks_;
   size_t pendingSpriteCheckCursor_ = 0u;

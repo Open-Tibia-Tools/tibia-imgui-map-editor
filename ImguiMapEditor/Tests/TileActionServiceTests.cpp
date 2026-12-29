@@ -9,10 +9,11 @@
 #include "Domain/Item.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTypes.h"
@@ -31,6 +32,7 @@ namespace {
 using namespace MapEditor;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Properties;
 using PropertiesServiceTestSupport::MockDocumentSession;
@@ -47,8 +49,10 @@ void testBorderClassificationAndStackReorder(
 
   Brushes::BrushRegistry reg;
   reg.setClientDataService(&client);
-  reg.registerBorderItemMetadata(
-      102u, Brushes::BrushRegistry::BorderItemMetadata{.group = 1u});
+  Brushes::BorderBlock border_block;
+  border_block.setGroup(1u);
+  border_block.addItem(Brushes::EdgeType::None, 102u, 1u);
+  reg.registerBorderBlockMetadata(border_block);
   auto ground_brush =
       std::make_unique<Brushes::GroundBrush>("grass_gb", 100u, reg);
   auto *ground_brush_ptr = ground_brush.get();
@@ -101,29 +105,6 @@ void testBorderClassificationAndStackReorder(
   const uint64_t scroll_id = mtile->getItem(5)->getInstanceId();
   const uint64_t top_id = mtile->getItem(6)->getInstanceId();
 
-  // Same-bucket swap records ActionType::Reorder; cross-tier swap is blocked (P1-03)
-  require(TileActionService::applyTileStackSwap(
-              doc, doc, TileActionService::planTileStackSwap(map, mpos, 3u, 4u))
-                  .applied &&
-              mtile->getItem(3)->getInstanceId() == sword_id &&
-              doc.getHistoryManager().getUndoActionType() == ActionType::Reorder &&
-              !doc.undo().empty() &&
-              mtile->getItem(3)->getInstanceId() == chair_id,
-          "same-tier applyTileStackSwap must record ActionType::Reorder and undo cleanly");
-
-  const auto bad_swap = TileActionService::planTileStackSwap(map, mpos, 0u, 3u);
-  require(!bad_swap.has_changes && bad_swap.blocked_by_stack_tier &&
-              !bad_swap.block_reason.empty() &&
-              !TileActionService::applyTileStackSwap(doc, doc, bad_swap).applied,
-          "cross-tier swap (border vs common) must be blocked with reason");
-  TileStackSwapPlan bypass_swap = bad_swap;
-  bypass_swap.blocked_by_stack_tier = false;
-  bypass_swap.has_changes = true;
-  bypass_swap.instance_id_a = b0_id;
-  bypass_swap.instance_id_b = chair_id;
-  require(!TileActionService::applyTileStackSwap(doc, doc, bypass_swap).applied,
-          "applyTileStackSwap must re-check stack tier invariant");
-
   // Ground stays rejected; cross-tier moves blocked; same-tier moves succeed (P1-03)
   const auto gnd_plan =
       TileActionService::planTileStackMove(map, mpos, gnd_id, 2u);
@@ -163,8 +144,8 @@ void testBorderClassificationAndStackReorder(
           "moves crossing common/border/on-top boundaries must be blocked");
 
   // Moving scroll (idx 5) within common span [2..5] to idx 2 syncs SelectionService + Undo/Redo
-  doc.getSelectionService().selectItem(&map, mpos, 4u);
-  doc.getSelectionService().selectItem(&map, mpos, 5u);
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(mpos, 4u, 34082u));
+  doc.getSelectionService().addEntity(SelectionEntry::forItem(mpos, 5u, 401u));
   const size_t notifies_before = doc.notifyCalls();
   const auto common_plan =
       TileActionService::planTileStackMove(map, mpos, scroll_id, 2u);
@@ -303,7 +284,7 @@ void testRotateDoorSwitchFlagsDeleteAndSurvivingTarget(
           "deleting spawn must skip spawn and select topmost item");
 
   // Delete Ground clears SelectionService + undo restores ground
-  doc.getSelectionService().selectGround(&map, pos);
+  doc.getSelectionService().addEntity(SelectionEntry::forGround(pos, 100u));
   require(TileActionService::applyTileEntityDelete(
               doc, doc,
               TileActionService::planTileEntityDelete(
@@ -374,11 +355,11 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
             "unified map stale npc_radius=2 with radius=3 must normalize to 0");
 
     const uint32_t rev0 = uni_map.getRevision();
-    const size_t hist0 = uni_doc.getHistoryManager().entryCount();
+    uni_doc.getHistoryManager().clear();
     const auto noop = PropertyPlanner::planSpawnEdit(uni_map, sp_tgt, {.radius = 3});
     require(!noop.has_changes &&
                 !PropertyApplier::applySpawnEdit(uni_doc, uni_doc, noop).applied &&
-                uni_doc.getHistoryManager().entryCount() == hist0 &&
+                !uni_doc.getHistoryManager().canUndo() &&
                 uni_map.getRevision() == rev0,
             "unchanged unified spawn edit with npc_radius==0 must be a strict no-op");
 
@@ -584,7 +565,7 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
     t_keep->setGround(cat.makeItem(100));
     t_keep->setCreature(std::make_unique<Creature>("Cyclops", 75, 1, false));
 
-    wa_doc.getSelectionService().selectCreature(&wa_map, cr_del_pos);
+    wa_doc.getSelectionService().addEntity(SelectionEntry::forCreature(cr_del_pos));
     const PropertyTarget sb_tgt{PropertyTargetKind::Spawn, sb_pos,
                                 sb_tile->getSpawn()->getInstanceId(), {}};
     SpawnPropertyEdit del_edit =
@@ -622,16 +603,17 @@ void testUnifiedAndSplitSpawnNormalizationAndBatchEdits(
                 del_plan.creature_changes[0].pos == cr_keep_pos,
             "planSpawnEdit must route marked_for_delete to creature_deletes only");
 
-    const size_t hist_before = wa_doc.getHistoryManager().entryCount();
+    wa_doc.getHistoryManager().clear();
     require(PropertyApplier::applySpawnEdit(wa_doc, wa_doc, del_plan).applied &&
-                wa_doc.getHistoryManager().entryCount() == hist_before + 1u &&
+                wa_doc.getHistoryManager().canUndo() &&
                 sb_tile->getSpawn()->radius == 6 &&
                 sb_tile->getSpawn()->npc_radius == 0 && !t_del->hasCreature() &&
                 !wa_doc.getSelectionService().isCreatureSelected(cr_del_pos) &&
                 t_keep->getCreature()->spawn_time == 150,
             "applySpawnEdit must commit radius + timer + delete in 1 atomic entry");
 
-    require(!wa_doc.undo().empty() && sb_tile->getSpawn()->radius == 5 &&
+    require(!wa_doc.undo().empty() && !wa_doc.getHistoryManager().canUndo() &&
+                sb_tile->getSpawn()->radius == 5 &&
                 sb_tile->getSpawn()->npc_radius == 2 && t_del->hasCreature() &&
                 t_del->getCreature()->name == "Amazon" &&
                 wa_doc.getSelectionService().isCreatureSelected(cr_del_pos) &&

@@ -649,7 +649,9 @@ void testSaveConvertedCopyRoundTrip() {
       MapEditor::Services::Properties::MapPropertyService::planMapProperties(
           zmap, enable_edit);
   require(MapEditor::Services::Properties::MapPropertyService::applyMapProperties(
-              zmap, &hist, enable_plan) &&
+              zmap, &hist, enable_plan,
+              MapEditor::Services::Properties::MapPropertyApplyOptions{})
+                  .properties_applied &&
               zmap.getTfsZoneStore() != nullptr,
           "Enabling TFS zones in MapProperties must instantiate TfsZoneStore");
   zmap.getTfsZoneStore()->addZoneId(Position{6, 6, 7}, 7u);
@@ -661,7 +663,9 @@ void testSaveConvertedCopyRoundTrip() {
       MapEditor::Services::Properties::MapPropertyService::planMapProperties(
           zmap, disable_edit);
   require(MapEditor::Services::Properties::MapPropertyService::applyMapProperties(
-              zmap, &hist, disable_plan) &&
+              zmap, &hist, disable_plan,
+              MapEditor::Services::Properties::MapPropertyApplyOptions{})
+                  .properties_applied &&
               zmap.getTfsZoneStore() != nullptr &&
               !zmap.getTfsZoneStore()->empty(),
           "Disabling zones must preserve non-empty zone_store_ in memory for Undo");

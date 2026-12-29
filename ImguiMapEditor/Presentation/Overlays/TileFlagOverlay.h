@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Domain/Tile.h"
-#include "Utils/TileFlagClusters.h"
+#include "Services/Zones/TileFlagClusters.h"
 #include <cstdint>
 #include <imgui.h>
 #include <vector>
@@ -13,6 +13,12 @@ class ICoordinateTransformer;
 
 namespace MapEditor::Rendering {
 
+struct TileFlagRenderOptions {
+  bool show_special_tiles = false;
+  bool show_zone_borders = false;
+  bool always_show_zones = true;
+};
+
 class TileFlagOverlay {
 public:
   TileFlagOverlay() = default;
@@ -20,17 +26,16 @@ public:
   void render(ImDrawList *draw_list,
               const Domain::ICoordinateTransformer &camera,
               const Domain::ChunkedMap *map, int16_t floor,
-              bool show_special_tiles, bool show_zone_borders,
-              bool always_show_zones = true);
+              const TileFlagRenderOptions &opts);
 
   static void drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl, ImVec2 br,
                                 Domain::TileFlag flags);
 
 private:
   std::vector<Domain::Chunk *> chunk_buffer_;
-  std::vector<Utils::VisibleFlagTile> visible_tiles_;
+  std::vector<Services::Zones::VisibleFlagTile> visible_tiles_;
   std::vector<uint8_t> mask_grid_;
-  Utils::TileFlagClusters cluster_finder_;
+  Services::Zones::TileFlagClusters cluster_finder_;
 };
 
 } // namespace MapEditor::Rendering

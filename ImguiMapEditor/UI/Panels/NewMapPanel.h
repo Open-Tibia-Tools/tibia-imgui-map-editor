@@ -46,7 +46,6 @@ public:
   void reset();
   bool render(State &state);
 
-  [[nodiscard]] static uint32_t clampOtbmVersion(int raw);
   static void applyTemplate(State &state, int template_index,
                             const Domain::ClientTemplate &tpl);
   static void applyClientVersion(State &state, const Domain::ClientVersion &cv);

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../MapFormatProfile.h"
+#include "Domain/MapFormatProfile.h"
 #include "IZoneStore.h"
 #include "TileZoneStoreBase.h"
 #include <cstdint>

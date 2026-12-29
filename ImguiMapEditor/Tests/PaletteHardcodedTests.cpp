@@ -108,23 +108,29 @@ void testPaletteWindowManagerMultiInstanceAndPersistence() {
                  nullptr);
   mgr.setMapSession(&canaryMap, nullptr);
   mgr.restoreState();
-  require(mgr.getWindowCount() == 2, "Expected 2 windows from legacy CSV");
+  require(mgr.findWindowById(1) != nullptr && mgr.findWindowById(2) != nullptr &&
+              mgr.findWindowById(3) == nullptr,
+          "Expected 2 windows from legacy CSV");
   require(mgr.isPaletteWindowVisible("Terrain"), "Terrain should be visible");
   require(mgr.isPaletteWindowVisible("Raw"), "Raw should be visible");
 
   // Second restoreState() (tab switch) must NOT duplicate windows!
   mgr.restoreState();
-  require(mgr.getWindowCount() == 2, "restoreState() duplicated windows!");
+  require(mgr.findWindowById(1) != nullptr && mgr.findWindowById(2) != nullptr &&
+              mgr.findWindowById(3) == nullptr,
+          "restoreState() duplicated windows!");
 
   // MRU switch to hardcoded:house reuses active window instead of spawning #3.
   mgr.showOrFocusPalette("hardcoded:house");
-  require(mgr.getWindowCount() == 2, "showOrFocusPalette spawned extra window");
+  require(mgr.findWindowById(3) == nullptr,
+          "showOrFocusPalette spawned extra window");
   require(mgr.isPaletteWindowVisible("hardcoded:house"),
           "hardcoded:house should be visible");
 
   // New Palette spawns window #3.
   const uint32_t thirdId = mgr.createNewPaletteWindow("hardcoded:town");
-  require(thirdId == 3 && mgr.getWindowCount() == 3,
+  require(thirdId == 3 && mgr.findWindowById(3) != nullptr &&
+              mgr.findWindowById(4) == nullptr,
           "createNewPaletteWindow failed");
   require(mgr.isPaletteWindowVisible("hardcoded:town"),
           "hardcoded:town should be visible");
@@ -148,7 +154,11 @@ void testPaletteWindowManagerMultiInstanceAndPersistence() {
                   nullptr);
   mgr2.setMapSession(&canaryMap, nullptr);
   mgr2.restoreState();
-  require(mgr2.getWindowCount() == 3, "Restored manager window count mismatch");
+  require(mgr2.findWindowById(1) != nullptr &&
+              mgr2.findWindowById(2) != nullptr &&
+              mgr2.findWindowById(3) != nullptr &&
+              mgr2.findWindowById(4) == nullptr,
+          "Restored manager window count mismatch");
   require(mgr2.isPaletteWindowVisible("hardcoded:house"),
           "Restored hardcoded:house missing");
   require(mgr2.isPaletteWindowVisible("hardcoded:town"),

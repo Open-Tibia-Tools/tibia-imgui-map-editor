@@ -5,6 +5,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Services/ConfigService.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
@@ -329,7 +330,14 @@ inline void testCollectorBoundsAndEdgeCases() {
   placeTypedItem(techMap, cd, {20, 20, 7}, 402, false);
   placeTypedItem(techMap, cd, {20, 20, 7}, 401, false);
   TechnicalItemRegistry techReg;
-  techReg.setCategoryIds(MapEditor::Core::TileIndicatorType::TechInvisibleWall, {402}, {});
+  {
+    ConfigService techCfg;
+    techCfg.setArray("technical_items.invisible_walls.server_ids",
+                     toml::array{402});
+    techCfg.setArray("technical_items.invisible_walls.client_ids",
+                     toml::array{});
+    techReg.loadFromConfig(techCfg);
+  }
   collectPreviewSeOccluders(invTiles, {19, 19, 7}, &techMap, &cd, scratch, &techReg);
   require(!hasOccluderAt(scratch, {20, 20, 7}),
           "Technical elevated item must not occlude or push 1x1 item over (19,19)");

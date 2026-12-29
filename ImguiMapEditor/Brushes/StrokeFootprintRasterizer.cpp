@@ -1,6 +1,6 @@
 #include "Brushes/StrokeFootprintRasterizer.h"
 
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
 #include <algorithm>
 #include <cstdlib>
 
@@ -15,7 +15,7 @@ void StrokeFootprintRasterizer::reset() noexcept {
 }
 
 bool StrokeFootprintRasterizer::stampConvexLine(
-    std::span<const Services::BrushRowSpan> rowSpans,
+    std::span<const BrushRowSpan> rowSpans,
     std::span<const Domain::Position> linePositions,
     Domain::ChunkTileMask &targetMask) {
   if (rowSpans.empty() || linePositions.empty()) return false;
@@ -51,7 +51,7 @@ bool StrokeFootprintRasterizer::stampConvexLine(
 
 const Domain::ChunkTileMask &
 StrokeFootprintRasterizer::getOrBuildWallRingLocalMask(
-    const Services::BrushSettingsService &settings) {
+    const IBrushSettings &settings) {
   const ShapeKey key{settings.getBrushShape(), settings.getBrushSizeX(),
                      settings.getBrushSizeY(), settings.isExactBrushSize()};
   if (has_wall_ring_cache_ && wall_ring_key_ == key) {
@@ -74,18 +74,18 @@ StrokeFootprintRasterizer::getOrBuildWallRingLocalMask(
 }
 
 void StrokeFootprintRasterizer::collectFreshLineFootprint(
-    const IBrush *brush, const Services::BrushSettingsService *settings,
+    const IBrush *brush, const IBrushSettings *settings,
     std::span<const Domain::Position> linePositions,
     const Domain::ChunkTileMask &paintedMask,
-    std::vector<Domain::Position> &outFresh, bool geometricDragActive,
-    bool spawnRectActive, bool collapseToSingleTile) {
+    std::vector<Domain::Position> &outFresh,
+    const LineFootprintOptions &opts) {
   outFresh.clear();
   if (linePositions.empty()) return;
 
   step_mask_.clear();
   const bool singleTileOnly =
-      collapseToSingleTile || !brush || !settings || geometricDragActive ||
-      spawnRectActive ||
+      opts.collapseToSingleTile || !brush || !settings ||
+      opts.geometricDragActive || opts.spawnRectActive ||
       brush->getTraits().actionFamily == BrushActionFamily::DoorLike ||
       brush->getTraits().actionFamily == BrushActionFamily::PointLike ||
       brush->getTraits().actionFamily == BrushActionFamily::DoodadLike;
@@ -116,7 +116,7 @@ void StrokeFootprintRasterizer::collectFreshLineFootprint(
 
 const Domain::ChunkTileMask &
 StrokeFootprintRasterizer::getOrBuildFeatheredLocalMask(
-    const Services::BrushSettingsService &settings, uint32_t featureSeed,
+    const IBrushSettings &settings, uint32_t featureSeed,
     float strength, int scale) {
   const FeatherKey key{
       .shape = {settings.getBrushShape(), settings.getBrushSizeX(),
@@ -132,8 +132,8 @@ StrokeFootprintRasterizer::getOrBuildFeatheredLocalMask(
   feather_local_mask_.clear();
   const auto baseLocal =
       settings.getBrushPositions(Domain::Position{0, 0, 0}, false);
-  const auto feathered = Services::Autoborder::applyOrganicFeathering(
-      baseLocal, featureSeed, strength, scale);
+  const auto feathered =
+      applyOrganicFeathering(baseLocal, featureSeed, strength, scale);
   for (const auto &p : feathered) {
     (void)feather_local_mask_.set(p);
   }
@@ -143,7 +143,7 @@ StrokeFootprintRasterizer::getOrBuildFeatheredLocalMask(
 }
 
 void StrokeFootprintRasterizer::collectFreshFeatheredLine(
-    const Services::BrushSettingsService &settings,
+    const IBrushSettings &settings,
     std::span<const Domain::Position> linePositions, uint32_t featureSeed,
     float strength, int scale, const Domain::ChunkTileMask &paintedMask,
     std::vector<Domain::Position> &outFresh) {

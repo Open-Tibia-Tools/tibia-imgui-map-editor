@@ -10,8 +10,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/IZoneStore.h"
-#include "Services/ClientDataService.h"
-#include "Utils/HashUtils.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -23,16 +22,6 @@
 #include <vector>
 
 namespace MapEditor::Services::Map::Fill {
-
-struct FillPosHash {
-  size_t operator()(const Domain::Position &p) const noexcept {
-    uint32_t h = Utils::kFnvOffsetBasis;
-    Utils::mixSeed(h, static_cast<uint32_t>(p.x));
-    Utils::mixSeed(h, static_cast<uint32_t>(p.y));
-    Utils::mixSeed(h, static_cast<uint32_t>(p.z));
-    return static_cast<size_t>(h);
-  }
-};
 
 inline constexpr int32_t kDefaultMaxFloodRadius = 512;
 
@@ -120,7 +109,7 @@ clampViewportBounds(const Domain::ChunkedMap &map,
 
 [[nodiscard]] inline const Domain::ItemType *
 resolveFillItemType(const Domain::Item &item,
-                    const ClientDataService *clientData) noexcept {
+                    const Domain::IClientDataProvider *clientData) noexcept {
   if (const auto *type = item.getType()) {
     return type;
   }
@@ -158,7 +147,7 @@ isBaseWallItem(const Domain::Item &item,
 [[nodiscard]] inline bool
 isWallOrDoorTile(const Domain::Tile &tile,
                  const ::MapEditor::Brushes::BrushRegistry *registry,
-                 const ClientDataService *clientData) {
+                 const Domain::IClientDataProvider *clientData) {
   for (const auto &item : tile.getItems()) {
     if (!item) {
       continue;
@@ -246,7 +235,7 @@ collectBoundedCardinalRegion(const Domain::ChunkedMap &map,
 
   std::vector<Domain::Position> result;
   result.reserve(std::min<size_t>(maxTiles, 512));
-  std::unordered_set<Domain::Position, FillPosHash> visited;
+  std::unordered_set<Domain::Position> visited;
   visited.reserve(std::min<size_t>(maxTiles, 512));
   std::queue<Domain::Position> queue;
 
@@ -301,7 +290,7 @@ collectBoundedCardinalRegion(const Domain::ChunkedMap &map,
 [[nodiscard]] inline std::vector<Domain::Position>
 collectRoomFloorRegion(const Domain::ChunkedMap &map,
                        const ::MapEditor::Brushes::BrushRegistry *registry,
-                       const ClientDataService *clientData,
+                       const Domain::IClientDataProvider *clientData,
                        const Domain::Position &startPos, size_t maxTiles,
                        int32_t maxRadius, bool matchSameGround,
                        bool *outCapped = nullptr) {

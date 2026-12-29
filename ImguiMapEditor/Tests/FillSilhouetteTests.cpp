@@ -1,4 +1,4 @@
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -160,28 +160,28 @@ void testShorelineCutoutAndFlowerOcclusion(TestEnv &env) {
   t->addItemDirect(env.item(TestEnv::kFlower));
 
   Services::BrushSettingsService bs;
-  AppLogic::BucketRegionPreviewCache cache;
-  AppLogic::BucketPreviewRequest req;
+  Rendering::BucketRegionPreviewCache cache;
+  Rendering::BucketPreviewRequest req;
   req.map = &map; req.registry = &env.reg; req.brush_settings = &bs;
   req.client_data = &env.cd; req.sprite_manager = env.sm.get();
   req.view_settings = &env.vs; req.brush = env.sand; req.cursor_pos = p;
   req.viewport_bounds = {0, 0, 31, 31}; req.zoom = 1.0f;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.use_sprite_silhouettes,
           "BucketRegionPreview failed on shoreline+flower tile");
 
   const auto &m = cache.preview.unified_mask;
   auto bitAt = [&](int lx, int ly) { return m.at(lx - m.min_x, ly - m.min_y); };
   require(bitAt(4, 16) == 0u, "Sea border pixels must be SurfaceCutout (0x00)");
-  require(bitAt(12, 16) == AppLogic::UnifiedMaskData::kBitOccluded,
+  require(bitAt(12, 16) == Rendering::UnifiedMaskData::kBitOccluded,
           "Flower pixels must be OCCLUDED (0x02)");
   const uint8_t shore = bitAt(12, 4);
-  require((shore & AppLogic::UnifiedMaskData::kBitVisible) != 0u &&
-              (shore & AppLogic::UnifiedMaskData::kBitEdgeLeft) != 0u,
+  require((shore & Rendering::UnifiedMaskData::kBitVisible) != 0u &&
+              (shore & Rendering::UnifiedMaskData::kBitEdgeLeft) != 0u,
           "Grass right next to sea border must carry VISIBLE + EDGE_LEFT");
   const uint8_t nextFlower = bitAt(22, 16);
-  require((nextFlower & AppLogic::UnifiedMaskData::kBitVisible) != 0u &&
-              (nextFlower & AppLogic::UnifiedMaskData::kBitEdgeLeft) == 0u,
+  require((nextFlower & Rendering::UnifiedMaskData::kBitVisible) != 0u &&
+              (nextFlower & Rendering::UnifiedMaskData::kBitEdgeLeft) == 0u,
           "Interior seam beside flower must stay open (no EDGE_LEFT)");
 }
 
@@ -193,25 +193,25 @@ void testCarpetVoidAndClipGuard(TestEnv &env) {
   t->addItemDirect(env.item(TestEnv::kCarpet));
   Services::BrushSettingsService bs;
   bs.setCarpetStackMode(false);
-  AppLogic::BucketRegionPreviewCache cache;
-  AppLogic::BucketPreviewRequest req;
+  Rendering::BucketRegionPreviewCache cache;
+  Rendering::BucketPreviewRequest req;
   req.map = &map; req.registry = &env.reg; req.brush_settings = &bs;
   req.client_data = &env.cd; req.sprite_manager = env.sm.get();
   req.view_settings = &env.vs; req.brush = env.carpet;
   req.cursor_pos = p; req.erase_mode = true;
   req.viewport_bounds = {0, 0, 31, 31}; req.zoom = 1.0f;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.use_sprite_silhouettes,
           "Carpet erase silhouette build failed");
   const auto &cm = cache.preview.unified_mask;
-  require((cm.at(16 - cm.min_x, 16 - cm.min_y) & AppLogic::UnifiedMaskData::kBitVisible) != 0u,
+  require((cm.at(16 - cm.min_x, 16 - cm.min_y) & Rendering::UnifiedMaskData::kBitVisible) != 0u,
           "Carpet center pixel must be visible");
 
   // Empty void tile must build solid synthetic silhouette.
   const Domain::Position voidPos{15, 15, 7};
   req.brush = env.sand; req.cursor_pos = voidPos; req.erase_mode = false;
   req.viewport_bounds = {14, 14, 16, 16};
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.region.has_synthetic_void_tiles &&
               cache.preview.use_sprite_silhouettes,
           "Empty-void Bucket silhouette build failed");
@@ -224,13 +224,13 @@ void testCarpetVoidAndClipGuard(TestEnv &env) {
           TestEnv::kGrass, env.cd.getItemTypeByServerId(TestEnv::kGrass));
   req.map = &bigMap; req.cursor_pos = {60, 60, 7};
   req.viewport_bounds = {55, 55, 65, 65};
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.viewport_clipped &&
               cache.preview.unified_mask.step == 1,
           "Viewport-clipped 10k fill must keep step == 1 and set viewport_clipped");
   const uint8_t clipTop = cache.preview.unified_mask.at(
       cache.preview.unified_mask.width / 2, 0);
-  require((clipTop & AppLogic::UnifiedMaskData::kEdgeMask) == 0u,
+  require((clipTop & Rendering::UnifiedMaskData::kEdgeMask) == 0u,
           "Clip border must NOT emit false contour edges (guard ring check)");
 
   // Unchanged tiles pruned from GroundFloodFillPlanner affected_positions.
@@ -315,33 +315,33 @@ void testGravelPebblesOccludedAndRimBorderCutout() {
 
   Services::BrushSettingsService bs;
   Services::ViewSettings vs; vs.show_all_floors = false;
-  AppLogic::BucketRegionPreviewCache cache;
-  AppLogic::BucketPreviewRequest req;
+  Rendering::BucketRegionPreviewCache cache;
+  Rendering::BucketPreviewRequest req;
   req.map = &map; req.registry = &reg; req.brush_settings = &bs;
   req.client_data = &cd; req.sprite_manager = &sm; req.view_settings = &vs;
   req.brush = grass; req.cursor_pos = p0; req.viewport_bounds = {0, 0, 23, 23};
   req.zoom = 1.0f;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.use_sprite_silhouettes,
           "Gravel silhouette build failed");
   const auto &m = cache.preview.unified_mask;
   auto bitAt = [&](int lx, int ly) { return m.at(lx - m.min_x, ly - m.min_y); };
-  require(bitAt(16, 16) == AppLogic::UnifiedMaskData::kBitOccluded,
+  require(bitAt(16, 16) == Rendering::UnifiedMaskData::kBitOccluded,
           "Unregistered order=1 pebble must be OCCLUDED (0x02)");
   const uint8_t besidePebble = bitAt(20, 16);
-  require((besidePebble & AppLogic::UnifiedMaskData::kBitVisible) != 0u &&
-              (besidePebble & AppLogic::UnifiedMaskData::kBitEdgeLeft) == 0u,
+  require((besidePebble & Rendering::UnifiedMaskData::kBitVisible) != 0u &&
+              (besidePebble & Rendering::UnifiedMaskData::kBitEdgeLeft) == 0u,
           "Gravel beside pebble must emit zero EDGE_LEFT");
   require(bitAt(4, 16) == 0u, "Registered grass rim border must be SurfaceCutout (0x00)");
   const uint8_t besideRim = bitAt(12, 4);
-  require((besideRim & AppLogic::UnifiedMaskData::kBitVisible) != 0u &&
-              (besideRim & AppLogic::UnifiedMaskData::kBitEdgeLeft) != 0u,
+  require((besideRim & Rendering::UnifiedMaskData::kBitVisible) != 0u &&
+              (besideRim & Rendering::UnifiedMaskData::kBitEdgeLeft) != 0u,
           "Gravel beside grass rim border must emit VISIBLE + EDGE_LEFT");
 
   // Circling inside patch causes 0 rebuilds.
   const uint64_t revBefore = cache.preview.revision;
-  req.cursor_pos = p1; AppLogic::BucketRegionPreview::update(req, cache);
-  req.cursor_pos = p0; AppLogic::BucketRegionPreview::update(req, cache);
+  req.cursor_pos = p1; Rendering::BucketRegionPreview::update(req, cache);
+  req.cursor_pos = p0; Rendering::BucketRegionPreview::update(req, cache);
   require(cache.preview.revision == revBefore,
           "Hovering inside gravel patch must cause 0 rebuilds");
 }
@@ -360,36 +360,36 @@ void testNonGroundClipGuardsAndCreatureAnimBucket(TestEnv &env) {
   vs.show_creatures = true;
   vs.animate_items = false;
   vs.animate_creatures = true;
-  AppLogic::BucketRegionPreviewCache cache;
-  AppLogic::BucketPreviewRequest req;
+  Rendering::BucketRegionPreviewCache cache;
+  Rendering::BucketPreviewRequest req;
   req.map = &map; req.registry = &env.reg; req.brush_settings = &bs;
   req.client_data = &env.cd; req.sprite_manager = env.sm.get();
   req.view_settings = &vs; req.brush = &pz;
   req.cursor_pos = {15, 15, 7}; req.viewport_bounds = {10, 10, 20, 20};
   req.zoom = 1.0f; req.anim_creature_ms = 0;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.viewport_clipped && cache.preview.use_sprite_silhouettes,
           "Clipped FlagBrush silhouette build failed");
   const uint8_t flagClipTop = cache.preview.unified_mask.at(
       cache.preview.unified_mask.width / 2, 0);
-  require((flagClipTop & AppLogic::UnifiedMaskData::kEdgeMask) == 0u,
+  require((flagClipTop & Rendering::UnifiedMaskData::kEdgeMask) == 0u,
           "Clipped FlagBrush must NOT emit false contour edges at clip border");
 
   // Advancing animation timestamps must NOT invalidate cache (matches Tab Magic Wand).
   const uint64_t revAnim0 = cache.preview.revision;
   req.anim_item_ms = 150;
   req.anim_creature_ms = 250;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.revision == revAnim0,
           "advancing anim_item_ms/anim_creature_ms must not cause 10 Hz rebuilds");
   req.anim_item_ms = 350;
   req.anim_creature_ms = 500;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.revision == revAnim0,
           "continued animation playback must keep 0 rebuilds");
   // Toggling animate_creatures setting itself still invalidates cache.
   vs.animate_creatures = false;
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.revision > revAnim0,
           "toggling animate_creatures must invalidate cache");
   vs.animate_creatures = true;
@@ -400,12 +400,12 @@ void testNonGroundClipGuardsAndCreatureAnimBucket(TestEnv &env) {
     map.getTile({x, 15, 7})->addItemDirect(env.item(TestEnv::kWall));
   req.brush = &wallDst; req.cursor_pos = {15, 15, 7};
   req.viewport_bounds = {10, 10, 20, 20};
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.viewport_clipped && cache.preview.use_sprite_silhouettes,
           "Clipped WallBrush swap silhouette build failed");
   const auto &wm = cache.preview.unified_mask;
   const uint8_t wallClipRight = wm.at(wm.width - 1, wm.height / 2);
-  require((wallClipRight & AppLogic::UnifiedMaskData::kBitEdgeRight) == 0u,
+  require((wallClipRight & Rendering::UnifiedMaskData::kBitEdgeRight) == 0u,
           "Clipped WallBrush swap must NOT emit false EDGE_RIGHT at clip border");
 }
 
@@ -523,8 +523,8 @@ void testZoomOutOpaqueFastPathAndStandbyLru() {
   Services::BrushSettingsService bs;
   Services::ViewSettings vs;
   vs.show_all_floors = false;
-  AppLogic::BucketRegionPreviewCache cache;
-  AppLogic::BucketPreviewRequest req;
+  Rendering::BucketRegionPreviewCache cache;
+  Rendering::BucketPreviewRequest req;
   req.map = &map;
   req.registry = &reg;
   req.brush_settings = &bs;
@@ -535,7 +535,7 @@ void testZoomOutOpaqueFastPathAndStandbyLru() {
   req.viewport_bounds = {0, 0, 39, 39};
   req.zoom = 0.16f;
   req.cursor_pos = {5, 5, 7};
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.use_sprite_silhouettes &&
               cache.preview.unified_mask.step == 3,
           "Zoom-out 0.16f silhouette must use step=3");
@@ -543,14 +543,14 @@ void testZoomOutOpaqueFastPathAndStandbyLru() {
   auto atPx = [&](int lx, int ly) {
     return m.at((lx - m.min_x) / m.step, (ly - m.min_y) / m.step);
   };
-  require(atPx(16, 16) == AppLogic::UnifiedMaskData::kBitOccluded,
+  require(atPx(16, 16) == Rendering::UnifiedMaskData::kBitOccluded,
           "step=3 pebble center OCCLUDED");
-  require((atPx(4, 16) & AppLogic::UnifiedMaskData::kBitVisible) == 0u,
+  require((atPx(4, 16) & Rendering::UnifiedMaskData::kBitVisible) == 0u,
           "step=3 rim border SurfaceCutout");
-  require((atPx(10, 16) & (AppLogic::UnifiedMaskData::kBitVisible |
-                           AppLogic::UnifiedMaskData::kBitEdgeLeft)) ==
-              (AppLogic::UnifiedMaskData::kBitVisible |
-               AppLogic::UnifiedMaskData::kBitEdgeLeft),
+  require((atPx(10, 16) & (Rendering::UnifiedMaskData::kBitVisible |
+                           Rendering::UnifiedMaskData::kBitEdgeLeft)) ==
+              (Rendering::UnifiedMaskData::kBitVisible |
+               Rendering::UnifiedMaskData::kBitEdgeLeft),
           "step=3 gravel edge");
   // Verify 4-slot LRU (1 active + 3 standby): A -> B -> C -> D -> A hits standby slot without rebuild.
   auto hasSlot = [&](Domain::Position p) {
@@ -564,17 +564,17 @@ void testZoomOutOpaqueFastPathAndStandbyLru() {
   const size_t countA = cache.preview.total_matched_count;
   const uint8_t *ptrA = cache.preview.unified_mask.packed_r8.data();
   req.cursor_pos = {16, 4, 7};
-  require(AppLogic::BucketRegionPreview::update(req, cache), "B");
+  require(Rendering::BucketRegionPreview::update(req, cache), "B");
   req.cursor_pos = {4, 16, 7};
-  require(AppLogic::BucketRegionPreview::update(req, cache), "C");
+  require(Rendering::BucketRegionPreview::update(req, cache), "C");
   req.cursor_pos = {16, 16, 7};
-  require(AppLogic::BucketRegionPreview::update(req, cache), "D");
+  require(Rendering::BucketRegionPreview::update(req, cache), "D");
   require(hasSlot({5, 5, 7}) && hasSlot({16, 4, 7}) && hasSlot({4, 16, 7}),
           "standby must hold A,B,C");
   const uint64_t revD = cache.preview.revision;
   const uint8_t *ptrD = cache.preview.unified_mask.packed_r8.data();
   req.cursor_pos = {5, 5, 7};
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.unified_mask.packed_r8.data() == ptrA &&
               cache.preview.total_matched_count == countA &&
               cache.preview.revision > revD && hasSlot({16, 4, 7}) &&
@@ -588,12 +588,12 @@ void testZoomOutOpaqueFastPathAndStandbyLru() {
   }
   require(sm.ensureAlphaMaskLoaded(116u), "load extra mask");
   req.cursor_pos = {16, 16, 7};
-  require(AppLogic::BucketRegionPreview::update(req, cache) &&
+  require(Rendering::BucketRegionPreview::update(req, cache) &&
               cache.preview.unified_mask.packed_r8.data() != ptrD &&
               !cache.silhouette_result.had_missing_masks,
           "stale missing-mask standby slot must rebuild");
   vs.show_creatures = false;
-  require(AppLogic::BucketRegionPreview::update(req, cache), "env change");
+  require(Rendering::BucketRegionPreview::update(req, cache), "env change");
   for (const auto &s : cache.standby_slots) {
     require(!s.occupied, "env_match==false must clear standby slots");
   }

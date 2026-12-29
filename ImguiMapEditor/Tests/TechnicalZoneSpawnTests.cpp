@@ -33,7 +33,7 @@
 #include "Services/Preview/ZoneBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 
 #include <chrono>
 #include <filesystem>
@@ -176,17 +176,20 @@ void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
   ZoneBrushPreviewProvider preview(0x80FFFFFFu, &settings, false,
                                    Core::TileIndicatorType::None, bc.getZoneBrush(), map.get());
   preview.updateCursorPosition(p2);
+  preview.prepare();
   require(!preview.getTiles().empty() && !preview.getTiles().front().is_invalid, "Grounded tile invalid");
   const uint32_t colArena = preview.getTiles().front().zone_color;
 
   bc.getZoneBrush()->setZoneId(bossId, "Deleted");
   preview.updateCursorPosition(p2);
+  preview.prepare();
   require(!preview.getTiles().empty() && preview.getTiles().front().is_invalid &&
               preview.getTiles().front().zone_color != colArena,
           "Deleted Canary zone must update preview color dynamically and mark invalid");
 
   bc.getZoneBrush()->setZoneId(arenaId, "Colosseum");
   preview.updateCursorPosition(voidPos);
+  preview.prepare();
   require(!preview.getTiles().empty() && preview.getTiles().front().is_invalid, "Void tile must be invalid");
 }
 
@@ -311,7 +314,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   MapOperationHandler ops(cfg, versions, recent, view, tabs, brushes, tilesets);
   const auto codecs = ZoneCodecRegistry::createDefault();
 
-  MapEditor::AppLogic::NewMapConfig canaryCfg;
+  MapEditor::Domain::NewMapConfig canaryCfg;
   canaryCfg.map_name = "empty_canary"; canaryCfg.map_width = 64; canaryCfg.map_height = 64;
   canaryCfg.otbm_version = static_cast<uint32_t>(OtbmVersion::V2);
   canaryCfg.format_profile = MapFormatProfile{
@@ -323,12 +326,15 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   require(ops.createAndSaveNewMap(canaryCfg, canaryPath) && fs::exists(root / "empty_canary-zones.xml"),
           "Empty Canary createAndSaveNewMap must write -zones.xml");
   const auto canaryHdr = OtbmReader::readHeader(canaryPath);
-  std::vector<std::string> warnings;
-  const auto detected = MapFormatDetector::probeFileHeaderAndSidecars(canaryPath, canaryHdr, codecs, warnings);
+  const auto detected =
+      MapFormatDetector::detect(
+          FormatDetectionInput{.otbm_path = canaryPath, .header = canaryHdr},
+          codecs)
+          .toProfile();
   require(canaryHdr.success && canaryHdr.version.has_ext_zone_file &&
               detected.zone_system_id == ZoneSystems::kCanary, "Empty Canary self-description failed");
 
-  MapEditor::AppLogic::NewMapConfig tfsCfg = canaryCfg;
+  MapEditor::Domain::NewMapConfig tfsCfg = canaryCfg;
   tfsCfg.map_name = "empty_tfs";
   tfsCfg.format_profile = MapFormatProfile{
       .otbm_version = otbmVersionFromRaw(tfsCfg.otbm_version),
@@ -338,7 +344,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
               !fs::exists(root / "empty_tfs-zones.xml"), "Empty TFS map must not emit -zones.xml");
 
   // Wave 4-D: createAndSaveNewMap applies full 3-axis MapFormatProfile (GZIP + Canary 4.4 default)
-  MapEditor::AppLogic::NewMapConfig gzCanaryCfg;
+  MapEditor::Domain::NewMapConfig gzCanaryCfg;
   gzCanaryCfg.map_name = "empty_canary_gz";
   gzCanaryCfg.map_width = 64;
   gzCanaryCfg.map_height = 64;
@@ -424,8 +430,10 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
   // SpawnPreviewProvider marks occupied tile invalid and free tile valid.
   SpawnPreviewProvider preview(&settings, map.get());
   preview.updateCursorPosition({10, 10, 7});
+  preview.prepare();
   require(!preview.getTiles().empty() && preview.getTiles().front().is_invalid, "Occupied preview valid");
   preview.updateCursorPosition({12, 22, 7});
+  preview.prepare();
   require(!preview.getTiles().empty() && !preview.getTiles().front().is_invalid, "Free preview invalid");
 
   // Ctrl+Drag erase clears spawns along Bresenham line without skipping midpoint.
@@ -456,6 +464,7 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
           "P0-07/P0-10: Large radius-60 NPC spawn must cover NPCs at dx=55 and NOT Monsters");
   SpawnPreviewProvider npcPreview(&settings, splitMap.get(), true);
   npcPreview.updateCursorPosition({100, 100, 7});
+  npcPreview.prepare();
   require(!npcPreview.getTiles().empty() &&
               npcPreview.getTiles().front().spawn_is_npc &&
               npcPreview.getTiles().front().is_invalid,
@@ -595,14 +604,47 @@ void testHotkeysViewSettingsAndMultiTabReset() {
   ViewSettings vs; vs.show_zones = false; vs.always_show_zones = true;
   require(!vs.show_zones && vs.always_show_zones, "show_zones must stay decoupled");
   using MapEditor::Rendering::ZoneOverlay;
-  require(!ZoneOverlay::shouldRender(false, true, true, false, 1.0f), "No-zone map must hide ZoneOverlay");
-  require(ZoneOverlay::shouldRender(true, true, false, false, 1.0f), "show_zones=true must render");
-  require(!ZoneOverlay::shouldRender(true, vs.show_zones, false, false, 1.0f),
+  require(!ZoneOverlay::shouldRender({.map_has_zones = false,
+                                      .show_zones = true,
+                                      .is_zone_brush_active = true,
+                                      .show_as_minimap = false},
+                                     1.0f),
+          "No-zone map must hide ZoneOverlay");
+  require(ZoneOverlay::shouldRender({.map_has_zones = true,
+                                     .show_zones = true,
+                                     .is_zone_brush_active = false,
+                                     .show_as_minimap = false},
+                                    1.0f),
+          "show_zones=true must render");
+  require(!ZoneOverlay::shouldRender({.map_has_zones = true,
+                                      .show_zones = vs.show_zones,
+                                      .is_zone_brush_active = false,
+                                      .show_as_minimap = false},
+                                     1.0f),
           "always_show_zones=true must not force ZoneOverlay when show_zones=false");
-  require(ZoneOverlay::shouldRender(true, false, true, false, 1.0f), "Active ZoneBrush must render");
-  require(!ZoneOverlay::shouldRender(true, true, true, true, 1.0f), "Minimap mode must hide ZoneOverlay");
-  require(!ZoneOverlay::shouldRender(true, true, true, false, 0.05f) &&
-              ZoneOverlay::shouldRender(true, true, false, false, 0.1f), "Zoom < 0.1f LOD cutoff failed");
+  require(ZoneOverlay::shouldRender({.map_has_zones = true,
+                                     .show_zones = false,
+                                     .is_zone_brush_active = true,
+                                     .show_as_minimap = false},
+                                    1.0f),
+          "Active ZoneBrush must render");
+  require(!ZoneOverlay::shouldRender({.map_has_zones = true,
+                                      .show_zones = true,
+                                      .is_zone_brush_active = true,
+                                      .show_as_minimap = true},
+                                     1.0f),
+          "Minimap mode must hide ZoneOverlay");
+  require(!ZoneOverlay::shouldRender({.map_has_zones = true,
+                                      .show_zones = true,
+                                      .is_zone_brush_active = true,
+                                      .show_as_minimap = false},
+                                     0.05f) &&
+              ZoneOverlay::shouldRender({.map_has_zones = true,
+                                         .show_zones = true,
+                                         .is_zone_brush_active = false,
+                                         .show_as_minimap = false},
+                                        0.1f),
+          "Zoom < 0.1f LOD cutoff failed");
 
   BrushController bc;
   bc.getHouseBrush()->setHouseId(42);

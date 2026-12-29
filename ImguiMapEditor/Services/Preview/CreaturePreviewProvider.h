@@ -3,15 +3,12 @@
 
 namespace MapEditor::Brushes {
 class CreatureBrush;
+class IBrushSettings;
 }
 
 namespace MapEditor::Domain {
 class ChunkedMap;
 }
-
-namespace MapEditor::Services {
-class BrushSettingsService;
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Preview {
 
@@ -32,9 +29,9 @@ public:
    */
   explicit CreaturePreviewProvider(
       const std::string &creatureName,
-      const BrushSettingsService *brushSettings = nullptr,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr,
       uint8_t direction = 2,
-      const Brushes::CreatureBrush *brush = nullptr,
+      const ::MapEditor::Brushes::CreatureBrush *brush = nullptr,
       const Domain::ChunkedMap *map = nullptr);
 
   // IPreviewProvider interface
@@ -44,6 +41,7 @@ public:
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
+  void prepare() override;
   [[nodiscard]] uint64_t getContentRevision() const noexcept override {
     return contentRevision_;
   }
@@ -54,22 +52,22 @@ public:
 
 private:
   std::string creatureName_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Brushes::CreatureBrush *brush_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   uint8_t direction_ = 2;
-  mutable uint8_t lastDirection_ = 2;
+  uint8_t lastDirection_ = 2;
   uint32_t modifiers_ = 0;
-  mutable uint32_t lastMapRevision_ = 0;
-  mutable uint64_t lastSettingsRevision_ = 0;
+  uint32_t lastMapRevision_ = 0;
+  uint64_t lastSettingsRevision_ = 0;
   Domain::Position anchor_{0, 0, 0};
   bool hasCursor_ = false;
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = false;
-  mutable uint64_t contentRevision_ = 1;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = false;
+  uint64_t contentRevision_ = 1;
 
-  void buildPreview() const;
+  void buildPreview();
   bool checkSettingsChanged() const;
 };
 

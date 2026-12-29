@@ -5,7 +5,7 @@
 #include "Domain/ICoordinateTransformer.h"
 #include "Presentation/Overlays/GridSpanEdgeUtils.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -312,8 +312,8 @@ void updateSelectionPerimeterCache(
   const size_t unique_tiles = sel.getUniqueTileCount();
   const bool want_windowed =
       unique_tiles > SelectionPerimeterCache::kSmallSelectionTileThreshold;
-  const Rendering::FloorRange range =
-      Rendering::FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange range =
+      Core::FloorIterator::calculateRangeWithToggle(
           active_floor, show_all_floors, vis_mode);
   const Domain::Position min_b = sel.getMinBound();
   const Domain::Position max_b = sel.getMaxBound();
@@ -325,13 +325,13 @@ void updateSelectionPerimeterCache(
     const Domain::Position br =
         camera.screenToTile(vp_pos + camera.getViewportSize());
     const float cur_off =
-        Rendering::FloorIterator::getFloorOffset(active_floor, active_floor);
+        Core::FloorIterator::getFloorOffset(active_floor, active_floor);
     const int32_t shift_a = static_cast<int32_t>(std::lround(
-        (Rendering::FloorIterator::getFloorOffset(active_floor, range.start_z) -
+        (Core::FloorIterator::getFloorOffset(active_floor, range.start_z) -
          cur_off) /
         Config::Rendering::TILE_SIZE));
     const int32_t shift_b = static_cast<int32_t>(std::lround(
-        (Rendering::FloorIterator::getFloorOffset(active_floor, range.end_z) -
+        (Core::FloorIterator::getFloorOffset(active_floor, range.end_z) -
          cur_off) /
         Config::Rendering::TILE_SIZE));
     const int32_t min_shift = std::min({0, shift_a, shift_b});

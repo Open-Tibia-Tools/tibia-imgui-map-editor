@@ -8,8 +8,8 @@
 #include <span>
 #include <vector>
 
-namespace MapEditor::Services {
-class ClientDataService;
+namespace MapEditor::Domain {
+class IClientDataProvider;
 }
 
 namespace MapEditor::Brushes {
@@ -39,7 +39,7 @@ struct GroundBorderCluster {
 [[nodiscard]] bool tryResolveCurvedNarrowEdges(
     const BorderBlock &block, TileNeighbor alignment,
     std::array<EdgeType, 4> &outEdges, uint8_t &outCount,
-    const Services::ClientDataService *clientData = nullptr,
+    const Domain::IClientDataProvider *clientData = nullptr,
     const GroundBrush *ownerBrush = nullptr,
     std::span<const GroundBorderClusterSource> extraSources = {}) noexcept;
 

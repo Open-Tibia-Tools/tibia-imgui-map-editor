@@ -17,6 +17,18 @@ namespace MapEditor::Utils {
          ch == '\v';
 }
 
+[[nodiscard]] inline constexpr bool isAsciiDigit(char ch) noexcept {
+  return ch >= '0' && ch <= '9';
+}
+
+[[nodiscard]] inline constexpr bool isAsciiAlpha(char ch) noexcept {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+[[nodiscard]] inline constexpr bool isAsciiAlnum(char ch) noexcept {
+  return isAsciiAlpha(ch) || isAsciiDigit(ch);
+}
+
 [[nodiscard]] inline std::string toLowerAscii(std::string_view value) {
   std::string out;
   out.reserve(value.size());

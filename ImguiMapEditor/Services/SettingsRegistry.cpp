@@ -37,13 +37,15 @@ constexpr const char *kSelectionToolShortcutsPressToHoldKey =
 namespace MapEditor::Services {
 
 SettingsRegistry::SettingsRegistry() = default;
+SettingsRegistry::SettingsRegistry(StoragePaths storage_paths)
+    : storage_paths_(storage_paths) {}
 SettingsRegistry::~SettingsRegistry() = default;
 
 bool SettingsRegistry::load() {
-  config_service_ = std::make_unique<ConfigService>();
+  config_service_ = std::make_unique<ConfigService>(storage_paths_);
   config_service_->load();
 
-  version_registry_ = std::make_unique<ClientVersionRegistry>();
+  version_registry_ = std::make_unique<ClientVersionRegistry>(storage_paths_);
   if (!version_registry_->loadDefaults(*config_service_)) {
     return false;
   }
@@ -60,7 +62,7 @@ bool SettingsRegistry::load() {
 
   technical_items_.loadFromConfig(*config_service_);
 
-  hotkey_registry_ = HotkeyRegistry::loadOrCreateDefaults();
+  hotkey_registry_ = HotkeyRegistry::loadOrCreateDefaults(storage_paths_);
 
   spdlog::info("Configuration and settings loaded");
   return true;

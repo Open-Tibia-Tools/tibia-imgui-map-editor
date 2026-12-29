@@ -1,4 +1,5 @@
 #include "SelectionBucket.h"
+#include "Domain/Chunk.h"
 #include <algorithm>
 #include <bit>
 #include <limits>
@@ -227,7 +228,8 @@ bool SelectionBucket::isAreaTileSelected(const Position &pos) const noexcept {
 
 bool SelectionBucket::hasSelectionInChunk(int32_t cx, int32_t cy,
                                           int32_t z) const noexcept {
-  const uint32_t *count = chunk_counts_.find(ChunkKey{cx, cy, z});
+  const uint32_t *count =
+      chunk_counts_.find(packChunkKey(cx, cy, static_cast<int16_t>(z)));
   return count != nullptr && *count > 0u;
 }
 
@@ -368,11 +370,13 @@ std::vector<Position> SelectionBucket::getWholeTilePositions() const {
 }
 
 void SelectionBucket::incrementChunkCount(const Position &pos) {
-  ++chunk_counts_[chunkKeyForPosition(pos)];
+  ++chunk_counts_[packChunkKey(floorDivChunk(pos.x), floorDivChunk(pos.y),
+                               pos.z)];
 }
 
 void SelectionBucket::decrementChunkCount(const Position &pos) {
-  const ChunkKey key = chunkKeyForPosition(pos);
+  const uint64_t key =
+      packChunkKey(floorDivChunk(pos.x), floorDivChunk(pos.y), pos.z);
   if (uint32_t *count = chunk_counts_.find(key)) {
     if (*count <= 1u) {
       chunk_counts_.erase(key);

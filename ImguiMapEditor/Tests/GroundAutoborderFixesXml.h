@@ -12,7 +12,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
@@ -117,7 +117,7 @@ inline void testXmlParserAndSpecificCaseFixes(const fs::path &tempDir) {
           "duplicate border template id must keep existing template");
   reg.registerBorderTemplate(12, makeUniformBlock(1200));
 
-  IO::BrushXmlReader reader({&reg});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&reg});
   require(reader.loadFile(xmlPath), "ground_xml_fixes.xml failed to load");
   auto *fwd = dynamic_cast<GroundBrush *>(reg.getBrush("fwd"));
   require(fwd && fwd->getLookId() == 888 && !fwd->isReRandomizable() &&
@@ -172,7 +172,7 @@ inline void testXmlParserAndSpecificCaseFixes(const fs::path &tempDir) {
   </brush>
   <brush name="center" type="ground" z-order="1"><item id="300" /></brush>
 </brushes>)xml");
-  IO::BrushXmlReader scReader({&scReg});
+  MapEditor::Brushes::Xml::BrushXmlReader scReader({&scReg});
   require(scReader.loadFile(scPath), "specific_cases.xml failed to load");
   auto *n1 = dynamic_cast<GroundBrush *>(scReg.getBrush("n1"));
   auto *n3 = dynamic_cast<GroundBrush *>(scReg.getBrush("n3"));
@@ -315,6 +315,7 @@ inline void testWave2CAuditFixes() {
 
     preview.updateCursor(bushPos);
     preview.updateModifiers(0);
+    preview.prepare();
     const auto blockedPreview = preview.getPreviewTiles();
     bool sawInvalid = false;
     for (const auto &pt : blockedPreview) {
@@ -332,6 +333,7 @@ inline void testWave2CAuditFixes() {
     // Shift (without Alt) must STILL block on bush tile in preview, click, and Shift-drag
     preview.updateCursor(bushPos);
     preview.updateModifiers(Modifiers::Shift);
+    preview.prepare();
     bool sawShiftInvalid = false;
     for (const auto &pt : preview.getPreviewTiles()) {
       if (pt.relativePosition == Position{0, 0, 0} && pt.is_invalid) {
@@ -356,6 +358,7 @@ inline void testWave2CAuditFixes() {
     require(opt->canDraw(map, bushPos, true),
             "OptionalBorderBrush::canDraw(forcePlace=true) must allow bush override");
     preview.updateModifiers(Modifiers::Alt);
+    preview.prepare();
     const auto forcedPreview = preview.getPreviewTiles();
     require(!forcedPreview.empty(), "Alt-forced OptionalBorder preview must not be empty");
     for (const auto &pt : forcedPreview) {
@@ -371,6 +374,7 @@ inline void testWave2CAuditFixes() {
             "OptionalBorderBrush must allow tile with non-blocking grass tuft");
     preview.updateCursor(tuftPos);
     preview.updateModifiers(0);
+    preview.prepare();
     for (const auto &pt : preview.getPreviewTiles()) {
       require(!pt.is_invalid,
               "non-blocking grass tuft preview must not be marked invalid");
@@ -408,6 +412,7 @@ inline void testWave2CAuditFixes() {
             "OptionalBorderBrush::canDraw with null ClientDataService must fall back safely");
     previewNull.updateCursor(nullPos);
     previewNull.updateModifiers(0);
+    previewNull.prepare();
     const auto nullPreview = previewNull.getPreviewTiles();
     require(!nullPreview.empty(),
             "OptionalBorder preview with null ClientDataService must still produce tiles");

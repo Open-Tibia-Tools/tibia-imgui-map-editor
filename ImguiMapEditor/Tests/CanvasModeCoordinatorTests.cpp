@@ -12,6 +12,7 @@
 #include "Core/KeyCodes.h"
 #include "Domain/CopyBuffer.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
@@ -38,6 +39,7 @@ using namespace MapEditor;
 using namespace MapEditor::Brushes;
 using namespace MapEditor::Core;
 using namespace MapEditor::Domain;
+using MapEditor::Domain::Selection::SelectionEntry;
 using TestHarness::CanvasTestHarness;
 
 void check(bool cond, const char *msg) {
@@ -50,7 +52,7 @@ void testActivationAndOptionATransitionTable() {
   CanvasTestHarness h;
 
   // Select -> UserPick clears selection, enters Paint, installs preview.
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   check(h.coord.activateBrush(h.grass, BrushActivationReason::UserPick),
         "UserPick must succeed");
   check(h.ctrl.isPaintMode() && h.ctrl.getActivePaintBrush() == h.grass &&
@@ -59,7 +61,7 @@ void testActivationAndOptionATransitionTable() {
         "Select -> UserPick must enter Paint, clear selection, and enable preview");
 
   // Paint -> Eyedropper clears selection (e.g., Magic Wand selection) and switches brush.
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   check(h.coord.selectBrushFromTile(*h.map()->getTile({6, 6, 7}),
                                     BrushPickMode::Smart, nullptr,
                                     BrushActivationReason::Eyedropper),
@@ -69,7 +71,7 @@ void testActivationAndOptionATransitionTable() {
         "Paint -> Eyedropper must switch brush and clear selection");
 
   // Paint -> Bucket preserves selection mask and clears brush preview.
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   check(h.coord.setBaseTool(CanvasBaseTool::Bucket),
         "setBaseTool(Bucket) must succeed");
   check(h.ctrl.isBucketMode() && h.ctrl.getActiveBucketBrush() == h.sand &&
@@ -105,7 +107,7 @@ void testActivationAndOptionATransitionTable() {
 
   // Option A (ST-03): Bucket -> Paint via Ribbon [Paint] clears selection mask.
   h.coord.activateBrush(h.grass, BrushActivationReason::UserPick);
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   check(h.coord.setBaseTool(CanvasBaseTool::Bucket) && !h.sel().isEmpty(),
         "Enter Bucket with mask");
   check(h.coord.setBaseTool(CanvasBaseTool::Paint) && h.ctrl.isPaintMode() &&
@@ -113,7 +115,7 @@ void testActivationAndOptionATransitionTable() {
         "Option A: Bucket -> setBaseTool(Paint) must clear selection mask");
 
   // Option A (ST-03): Bucket -> Ctrl+D toggle-off (cancelBucketMode) clears selection mask.
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   check(h.coord.toggleBucketMode(true) && h.ctrl.isBucketMode() &&
             !h.sel().isEmpty(),
         "Ctrl+D enter Bucket must preserve mask");
@@ -122,7 +124,7 @@ void testActivationAndOptionATransitionTable() {
         "Option A: Ctrl+D toggle-off Bucket -> Paint must clear selection mask");
 
   // Bucket -> Space -> Space preserves selection mask!
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   check(h.coord.toggleBucketMode(true) && h.ctrl.isBucketMode(),
         "Re-enter Bucket with mask");
   check(h.coord.toggleSelectionTool() && h.ctrl.isSelectMode() &&
@@ -155,7 +157,7 @@ void testRmeReduxRightClickWorkflow() {
         "Space after RMB-dismiss returns to Paint with remembered brush and clears selection");
 
   // Paint + selection on tile: RMB on already-selected tile preserves brush and selection.
-  h.sel().selectGround(h.map(), {6, 6, 7});
+  h.sel().addEntity(SelectionEntry::forGround({6, 6, 7}, 101u));
   h.input.onRightClick({6, 6, 7}, 0, {1.0f, 1.0f}, h.session(), 1.0f, 0);
   check(h.input.shouldShowContextMenu() && h.ctrl.isPaintMode() &&
             h.sel().hasSelectionAt({6, 6, 7}),
@@ -182,7 +184,7 @@ void testLayeredEscapeCascadeAndTabSwitchAndRegistryClear() {
 
   h.coord.activateBrush(h.grass, BrushActivationReason::UserPick);
   h.coord.toggleBucketMode(true);
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   h.coord.toggleMagicWand();
   check(h.coord.isMagicWandToggled(), "Precondition: toggleMagicWand must turn ON");
   h.coord.activateBrush(h.ctrl.getTownTempleBrush(),
@@ -232,10 +234,14 @@ void testLayeredEscapeCascadeAndTabSwitchAndRegistryClear() {
         "6th Esc with no overrides must return false");
 
   // Tab switch clears magicWandToggled_ and TownTemple without clearing destination selection.
-  h.tabs.createNewMap(16, 16, 1098);
+  {
+    auto mapB = std::make_unique<Domain::ChunkedMap>();
+    mapB->createNew(16, 16, 1098);
+    h.tabs.openMap(std::move(mapB));
+  }
   auto *tabB = h.tabs.getActiveSession();
   tabB->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
-  tabB->getSelectionService().selectGround(tabB->getMap(), {2, 2, 7});
+  tabB->getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   h.coord.toggleMagicWand();
   check(h.coord.isMagicWandToggled(), "Precondition: Magic Wand toggled ON");
   h.coord.onTabSwitched();
@@ -283,7 +289,7 @@ void testMagicWandSpaceAndPaintToSelectTransitions() {
   //    (remembering selectedBrush_ for Space), so releasing/exiting Tab leaves user in Select
   //    ready to drag the item without a brush stuck under the cursor!
   h.coord.toggleMagicWand();
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   h.coord.onMagicWandSelectionApplied();
   check(h.ctrl.isSelectMode() && h.ctrl.getSelectedBrush() == h.chair &&
             !h.sel().isEmpty(),
@@ -297,7 +303,7 @@ void testMagicWandSpaceAndPaintToSelectTransitions() {
 
   // 3) Same workflow when exiting Magic Wand via Tab release / Tab toggle-off instead of Space:
   h.coord.toggleMagicWand();
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   h.coord.onMagicWandSelectionApplied();
   h.coord.toggleMagicWand(); // exits Magic Wand
   check(!h.coord.isMagicWandToggled() && h.ctrl.isSelectMode() &&
@@ -312,7 +318,7 @@ void testMagicWandSpaceAndPaintToSelectTransitions() {
   h.coord.activateBrush(h.grass, BrushActivationReason::UserPick);
   check(h.coord.setBaseTool(CanvasBaseTool::Bucket), "Enter Bucket mode");
   h.coord.toggleMagicWand();
-  h.sel().selectGround(h.map(), {6, 6, 7});
+  h.sel().addEntity(SelectionEntry::forGround({6, 6, 7}, 101u));
   h.coord.onMagicWandSelectionApplied();
   check(h.ctrl.isBucketMode() && !h.sel().isEmpty(),
         "Magic Wand selection in Bucket mode must preserve Bucket mode for clipping mask");
@@ -378,7 +384,7 @@ void testBucketHoldAndMagicWandParity() {
 
   // 2) Select + mask + magicWandToggled_: beginBucketHold cancels toggle and keeps mask; end restores Select.
   h.coord.setBaseTool(CanvasBaseTool::Select);
-  h.sel().selectGround(h.map(), {3, 3, 7});
+  h.sel().addEntity(SelectionEntry::forGround({3, 3, 7}, 100u));
   h.coord.toggleMagicWand();
   check(h.coord.beginBucketHold() && h.ctrl.isBucketHoldActive() &&
             !h.coord.isMagicWandToggled() && !h.sel().isEmpty() &&
@@ -425,7 +431,9 @@ void testBucketHoldAndMagicWandParity() {
     io.AddKeyEvent(ImGuiKey_D, dKey);
     io.AddKeyEvent(ImGuiKey_Tab, tab);
     ImGui::NewFrame();
-    panelInput.syncToolShortcuts(h.session(), &h.selSettings, true, true, false);
+    panelInput.syncToolShortcuts(
+        h.session(), &h.selSettings,
+        {.is_hovered = true, .is_focused = true, .any_popup_open = false});
     const auto st = h.coord.resolveState(CanvasFrameInput{
         .isHovered = true,
         .magicWandInputActive = panelInput.isMagicWandInputActive(&h.selSettings)});

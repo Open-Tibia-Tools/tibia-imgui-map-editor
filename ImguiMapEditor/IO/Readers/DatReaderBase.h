@@ -1,5 +1,5 @@
 #pragma once
-#include "../BinaryReader.h"
+#include "IO/BinaryReader.h"
 #include "IO/Loader/SourceFragments.h"
 #include <filesystem>
 #include <memory>
@@ -68,11 +68,6 @@ public:
         override_frame_durations_ = frame_durations;
         override_frame_groups_ = frame_groups;
     }
-
-    /**
-     * Get version range this reader supports
-     */
-    virtual std::pair<uint32_t, uint32_t> getVersionRange() const = 0;
 
     /**
      * Get reader name for debugging

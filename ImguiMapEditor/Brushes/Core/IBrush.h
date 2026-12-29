@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BrushId.h"
+#include "Core/BrushId.h"
 #include "Core/KeyCodes.h"
 #include "Domain/Outfit.h"
 #include <cstdint>
@@ -11,23 +11,18 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Tile;
 class Item;
 struct Position;
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-} // namespace Autoborder
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class IBrush;
+class IBrushSettings;
+struct AutoborderExperimentalConfig;
 
 // ============================================================================
 // Brush Type Enumeration
@@ -172,10 +167,10 @@ struct DrawContext {
   bool autoApplyOptionalBorder = false; // GroundBrush Draw only when enabled
   bool protectWalls = false;
   bool protectMountains = false;
-  const Services::BrushSettingsService *brushSettings = nullptr;
-  const Services::ClientDataService *clientData = nullptr;
+  const IBrushSettings *brushSettings = nullptr;
+  const Domain::IClientDataProvider *clientData = nullptr;
   const BrushRegistry *brushRegistry = nullptr;
-  mutable std::mt19937 *rng = nullptr;
+  std::mt19937 *rng = nullptr;
   BrushId ownerBrushId = InvalidBrushId;
   struct AltGroundReplaceState {
     bool active = false;
@@ -183,9 +178,8 @@ struct DrawContext {
     const class GroundBrush *replaceBrush = nullptr;
     uint16_t replaceRawGroundId = 0;
   };
-  mutable AltGroundReplaceState *altReplace = nullptr;
-  const Services::Autoborder::AutoborderExperimentalConfig *experimentalConfig =
-      nullptr;
+  AltGroundReplaceState *altReplace = nullptr;
+  const AutoborderExperimentalConfig *experimentalConfig = nullptr;
   const IBrush *activeStrokeBrush = nullptr;
 };
 

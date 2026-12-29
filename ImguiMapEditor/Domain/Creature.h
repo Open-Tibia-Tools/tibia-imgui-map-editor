@@ -36,10 +36,6 @@ struct Creature {
   // placement) When on a tile, the tile's position is authoritative
   int32_t x = 0, y = 0, z = 0;
 
-  // Selection state for visual feedback during rendering
-  // mutable because selection doesn't affect logical constness
-  mutable bool selected = false;
-
   void setPosition(const Position &pos) {
     x = pos.x;
     y = pos.y;
@@ -48,12 +44,6 @@ struct Creature {
 
   void setOutfit(const Outfit &o) { outfit = o; }
   void setName(const std::string &n) { name = n; }
-
-  // Selection accessors (like RME's Creature class)
-  // const because selection is visual-only state
-  bool isSelected() const { return selected; }
-  void select() const { selected = true; }
-  void deselect() const { selected = false; }
 
   // ABA-proof per-tile monotonic identity (0 when unstamped/copied)
   [[nodiscard]] uint64_t getInstanceId() const noexcept {

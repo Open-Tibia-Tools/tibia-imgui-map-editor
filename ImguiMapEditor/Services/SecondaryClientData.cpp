@@ -10,7 +10,6 @@
 #include "IO/Readers/DatReaderFactory.h"
 #include "ItemDefinitionResolver.h"
 #include "StoragePaths.h"
-#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <system_error>
@@ -22,46 +21,6 @@ namespace {
 [[nodiscard]] bool pathExists(const std::filesystem::path& path) noexcept {
     std::error_code ec;
     return std::filesystem::exists(path, ec) && !ec;
-}
-
-[[nodiscard]] bool isRegularFile(const std::filesystem::path& path) noexcept {
-    std::error_code ec;
-    return std::filesystem::is_regular_file(path, ec) && !ec;
-}
-
-std::filesystem::path findSecondaryCatalog(const std::filesystem::path& folder) {
-    for (const auto& cand : {folder / "assets" / "catalog-content.json",
-                             folder / "catalog-content.json"}) {
-        if (isRegularFile(cand)) {
-            return cand;
-        }
-    }
-    return {};
-}
-
-std::filesystem::path findSecondaryAppearances(const std::filesystem::path& catalog_path,
-                                               const std::filesystem::path& folder,
-                                               const IO::CatalogContentDocument& doc) {
-    if (auto app_file = doc.appearancesFile()) {
-        for (const auto& cand : {catalog_path.parent_path() / *app_file,
-                                 folder / *app_file,
-                                 folder / "assets" / *app_file}) {
-            if (isRegularFile(cand)) {
-                return cand;
-            }
-        }
-    }
-    std::error_code ec;
-    std::filesystem::directory_iterator it(catalog_path.parent_path(), ec);
-    for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
-        std::error_code file_ec;
-        if (!it->is_regular_file(file_ec) || file_ec) continue;
-        const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(it->path().filename()));
-        if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) {
-            return it->path();
-        }
-    }
-    return {};
 }
 
 } // namespace
@@ -79,7 +38,8 @@ SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
         return result;
     }
 
-    const auto appearances_path = findSecondaryAppearances(catalog_path, folder_path, catalog_doc);
+    const auto appearances_path =
+        IO::CatalogContentCodec::findAppearancesPath(catalog_path, folder_path, catalog_doc);
     if (appearances_path.empty()) {
         result.error = "Appearances DAT file not found in Protobuf assets";
         return result;
@@ -139,7 +99,7 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
     if (!pathExists(spr_path)) spr_path = folder_path / "tibia.spr";
     auto otb_path = folder_path / "items.otb";
 
-    const auto catalog_path = findSecondaryCatalog(folder_path);
+    const auto catalog_path = IO::CatalogContentCodec::findCatalogPath(folder_path);
     if (!pathExists(dat_path) && !catalog_path.empty()) {
         return loadProtobufFromFolder(folder_path, catalog_path, registry);
     }
@@ -166,7 +126,8 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
 
     if (!pathExists(otb_path) && profile) {
         const auto fallback_otb = profile->getItemMetadataPath(
-            Domain::ItemDataSource::OTB, StoragePaths::getBundledDataDir());
+            Domain::ItemDataSource::OTB,
+            registry.getStoragePaths().getBundledDataDir());
         if (!fallback_otb.empty() && pathExists(fallback_otb)) {
             otb_path = fallback_otb;
         }
@@ -187,44 +148,9 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         return result;
     }
 
-    std::unique_ptr<IO::DatReaderBase> dat_reader;
-    if (profile && profile->getDatFormat() != Domain::DatFormat::Unknown) {
-        switch (profile->getDatFormat()) {
-        case Domain::DatFormat::Format710:
-            dat_reader = IO::DatReaderFactory::createForGeneration(1, detected_version);
-            break;
-        case Domain::DatFormat::Format74:
-            dat_reader = IO::DatReaderFactory::createForGeneration(2, detected_version);
-            break;
-        case Domain::DatFormat::Format755:
-            dat_reader = IO::DatReaderFactory::createForGeneration(3, detected_version);
-            break;
-        case Domain::DatFormat::Format78:
-            dat_reader = IO::DatReaderFactory::createForGeneration(4, detected_version);
-            break;
-        case Domain::DatFormat::Format86:
-            dat_reader = IO::DatReaderFactory::createForGeneration(5, 860u);
-            break;
-        case Domain::DatFormat::Format96:
-            dat_reader = IO::DatReaderFactory::createForGeneration(5, 960u);
-            break;
-        case Domain::DatFormat::Format1010:
-            dat_reader = IO::DatReaderFactory::createForGeneration(6, 1010u);
-            break;
-        case Domain::DatFormat::Format1050:
-            dat_reader = IO::DatReaderFactory::createForGeneration(6, 1050u);
-            break;
-        case Domain::DatFormat::Format1057:
-            dat_reader = IO::DatReaderFactory::createForGeneration(6, 1057u);
-            break;
-        case Domain::DatFormat::Unknown:
-        default:
-            dat_reader = IO::DatReaderFactory::create(detected_version);
-            break;
-        }
-    } else {
-        dat_reader = IO::DatReaderFactory::create(detected_version);
-    }
+    const Domain::DatFormat dat_format =
+        profile ? profile->getDatFormat() : Domain::DatFormat::Unknown;
+    auto dat_reader = IO::DatReaderFactory::createForFormat(dat_format, detected_version);
     if (profile && dat_reader) {
         dat_reader->setFeatureOverrides(
             profile->getExtendedOverride(),

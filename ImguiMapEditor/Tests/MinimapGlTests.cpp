@@ -13,7 +13,6 @@
 #include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Map/TileRenderer.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -77,7 +76,7 @@ void checkPixelRgb(const std::vector<uint8_t> &rgba, int w, int x, int y,
 void testMinimapRendererAndParity() {
   TestSupport::GpuTestContext ctx(true);
   Rendering::GpuPipelineCache pipelines;
-  const auto shadersDir = Services::StoragePaths::findBundledShadersDir();
+  const auto shadersDir = Services::StoragePaths{}.findBundledShadersDir();
   require(pipelines.initialize(ctx.device().handle(), shadersDir),
           "GpuPipelineCache::initialize failed");
   Rendering::GpuStagingRing staging;
@@ -115,16 +114,25 @@ void testMinimapRendererAndParity() {
   Domain::MinimapColorTable::getRGB(5, br, bg, bb);
 
   {
-    Rendering::ChunkedMapMinimapSource src(&map, nullptr);
     Rendering::MinimapRenderer renderer;
     require(renderer.initialize(ctx.device(), pipelines, staging),
             "MinimapRenderer::initialize failed");
-    renderer.setDataSource(&src);
+    renderer.setMap(&map, nullptr);
     renderer.setFloor(7);
     renderer.setShowAllFloors(false);
     renderer.setZoomStep(8); // 1:1
     renderer.setViewCenter(16.0, 16.0);
-    renderer.update(64, 64);
+    {
+      staging.reset();
+      require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame_ctx;
+      frame_ctx.beginFrame(ctx.device().handle(), cmd, &staging);
+      renderer.update(frame_ctx, 64, 64);
+      frame_ctx.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+    }
 
     std::vector<uint8_t> rgba;
     int w = 0;
@@ -163,13 +171,14 @@ void testMinimapRendererAndParity() {
     require(rgba[3u] == 255, "Void background target alpha must remain 255");
 
     // 4. Coarse Overview LOD at zoom step 0 (1:16)
+    const size_t fine_pages_before = renderer.getCachedPageCount();
     renderer.setFloor(7);
     renderer.setShowAllFloors(false);
     renderer.setZoomStep(0);
     renderer.setViewCenter(32000.0, 32000.0);
     require(renderer.captureCleanRgba(rgba, w, h), "overview capture failed");
-    require(renderer.getCachedOverviewPageCount() >= 1,
-            "Expected overview LOD page cached");
+    require(renderer.getCachedPageCount() == fine_pages_before,
+            "Zoom step 0 must use overview LOD rather than fine page cache");
     checkPixelRgb(rgba, w, 32, 32, rr, rg, rb, 1,
                   "Overview LOD chunk color");
 
@@ -182,22 +191,32 @@ void testMinimapRendererAndParity() {
     SDL_GPUTexture *saved_tex = renderer.getTexture();
 
     Rendering::GpuRenderTarget tp_target(ctx.device().handle());
-    Rendering::ChunkedMapMinimapSource tp_src(&map, nullptr);
-    require(renderer.renderViewTo(
-                tp_target, 480, 352,
-                Rendering::MinimapRenderer::RenderViewParams{
-                    .data_source = &tp_src,
-                    .center_x = 20.5,
-                    .center_y = 20.5,
-                    .floor = 7,
-                    .zoom_step = 12,
-                    .show_all_floors = false,
-                    .floor_visibility_mode =
-                        Core::FloorVisibilityMode::ClientVisible,
-                    .allow_dirty_refresh = true,
-                }) &&
-                tp_target.isValid() && tp_target.texture() != saved_tex,
-            "renderViewTo must render into external GpuRenderTarget");
+    {
+      staging.reset();
+      require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame_ctx;
+      frame_ctx.beginFrame(ctx.device().handle(), cmd, &staging);
+      const bool ok = renderer.renderViewTo(
+          frame_ctx, tp_target, 480, 352,
+          Rendering::MinimapRenderer::RenderViewParams{
+              .map = &map,
+              .client_data = nullptr,
+              .center_x = 20.5,
+              .center_y = 20.5,
+              .floor = 7,
+              .zoom_step = 12,
+              .show_all_floors = false,
+              .floor_visibility_mode =
+                  Core::FloorVisibilityMode::ClientVisible,
+              .allow_dirty_refresh = true,
+          });
+      frame_ctx.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+      require(ok && tp_target.isValid() && tp_target.texture() != saved_tex,
+              "renderViewTo must render into external GpuRenderTarget");
+    }
     require(renderer.getCenterX() == saved_cx &&
                 renderer.getCenterY() == saved_cy &&
                 renderer.getFloor() == saved_floor &&

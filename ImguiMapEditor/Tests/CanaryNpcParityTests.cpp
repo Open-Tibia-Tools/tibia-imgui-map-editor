@@ -100,7 +100,7 @@ void testTownCameraCenterParity(const fs::path &root) {
     require(wr.success, "Failed to write town_camera_a.otbm: " + wr.error);
 
     const auto loaded =
-        loader.loadMapWithExistingClientData(otbm, &client_data, nullptr);
+        loader.loadMapWithExistingClientData(otbm, &client_data);
     require(loaded.success, "Failed to load town_camera_a.otbm: " + loaded.error);
     require(loaded.camera_center == Position(31934, 31925, 7),
             "Initial camera center must prefer Town 1 temple position");
@@ -121,7 +121,7 @@ void testTownCameraCenterParity(const fs::path &root) {
     require(wr.success, "Failed to write town_camera_b.otbm: " + wr.error);
 
     const auto loaded =
-        loader.loadMapWithExistingClientData(otbm, &client_data, nullptr);
+        loader.loadMapWithExistingClientData(otbm, &client_data);
     require(loaded.success, "Failed to load town_camera_b.otbm");
     require(loaded.camera_center == Position(500, 600, 7),
             "Camera center must skip zero town temple and pick valid Town 2");
@@ -139,7 +139,7 @@ void testTownCameraCenterParity(const fs::path &root) {
                 .success,
             "Failed to write town_camera_c.otbm");
     const auto res_z7 =
-        loader.loadMapWithExistingClientData(otbm_z7, &client_data, nullptr);
+        loader.loadMapWithExistingClientData(otbm_z7, &client_data);
     require(res_z7.success && res_z7.camera_center == Position(250, 260, 7),
             "No-town map should fall back to first z=7 tile");
 
@@ -153,7 +153,7 @@ void testTownCameraCenterParity(const fs::path &root) {
                 .success,
             "Failed to write town_camera_d.otbm");
     const auto res_z8 =
-        loader.loadMapWithExistingClientData(otbm_z8, &client_data, nullptr);
+        loader.loadMapWithExistingClientData(otbm_z8, &client_data);
     require(res_z8.success && res_z8.camera_center == Position(120, 130, 8),
             "No-town z=8-only map should fall back to z=8 tile");
   }
@@ -252,13 +252,11 @@ void testProtobufTemplatesAndDataDirMigration(const fs::path &root) {
   ClientVersion probe_cv;
   probe_cv.setVersion(1525);
   probe_cv.setDataSource(ItemDataSource::Protobuf);
-  probe_cv.autoDetectDataDirectory(real_data);
-  require(probe_cv.getDataDirectory() == "1525-CrystalServer",
-          "autoDetectDataDirectory must pick 1525-CrystalServer when present");
-  probe_cv.setDataDirectory("");
-  probe_cv.autoDetectDataDirectory(synth_data);
-  require(probe_cv.getDataDirectory() == "1330",
-          "A2: autoDetectDataDirectory must fall back to 1330 when absent");
+  probe_cv.setDataDirectory("nonexistent-pack");
+  require(probe_cv.resolveDataPath(real_data) == real_data / "1525-CrystalServer",
+          "resolveDataPath must fall back to 1525-CrystalServer when present");
+  require(probe_cv.resolveDataPath(synth_data) == synth_data / "1330",
+          "A2: resolveDataPath must fall back to 1330 when 1525-CrystalServer is absent");
 
   // Re-pointing an existing Protobuf profile heals stale "1330" dataDirectory.
   ClientDraftStore draft_store;
@@ -532,7 +530,7 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
     MapLoadingService loader(versions, view_settings, brushes, tilesets);
 
     const auto loaded =
-        loader.loadMapWithExistingClientData(otbm, &cd, nullptr);
+        loader.loadMapWithExistingClientData(otbm, &cd);
     require(loaded.success && loaded.map != nullptr,
             "Tab 2+ hybrid map load failed: " + loaded.error);
     const Creature *rat = loaded.map->getTile(12, 12, 7)->getCreature();

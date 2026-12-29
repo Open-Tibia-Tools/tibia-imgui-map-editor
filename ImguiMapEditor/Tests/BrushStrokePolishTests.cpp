@@ -6,6 +6,7 @@
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Controllers/MapInputController.h"
@@ -196,7 +197,9 @@ void testBrushDisplayIdentity() {
 
 void testClickFallthroughRegression() {
   Domain::SelectionSettings selSettings;
-  Controllers::MapInputController input(selSettings, nullptr);
+  Controllers::MapInputController input(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->setSize(64, 64);
   const Domain::Position pos{10, 10, 7};
@@ -275,6 +278,7 @@ void testGeometricDragShapesAndUndo() {
   bc.beginStroke(Brushes::Modifiers::Shift, false);
   bc.continueStroke({10, 10, 7});
   bc.continueStroke({12, 12, 7});
+  preview.prepare();
   require(preview.getPreviewTiles().size() == 9,
           "Live Shift-drag preview must show 9 square tiles");
   bc.endStroke(false);
@@ -305,11 +309,13 @@ void testGeometricDragShapesAndUndo() {
   bc.beginStroke(Brushes::Modifiers::Shift, false);
   bc.continueStroke({20, 20, 7});
   bc.continueStroke({22, 22, 7});
+  preview.prepare();
   require(preview.getPreviewTiles().size() == 9,
           "Deferred Shift-drag preview before cancel must show 9 tiles");
   bc.cancelStroke();
   require(!map.getTile(20, 20, 7) || !map.getTile(20, 20, 7)->hasGround(),
           "cancelStroke() must abort deferred Shift-drag without committing");
+  preview.prepare();
   require(preview.getPreviewTiles().size() != 9,
           "cancelStroke() must clear custom footprint override on preview");
 

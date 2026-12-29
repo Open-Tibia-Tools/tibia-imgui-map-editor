@@ -1,11 +1,11 @@
 #include "Presentation/Overlays/SelectionOverlay.h"
 
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -70,7 +70,7 @@ void SelectionOverlay::render(
   const bool use_viewport_scan =
       provider->getSelectionCount() > visible_tiles_count;
 
-  const FloorRange range = FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange range = Core::FloorIterator::calculateRangeWithToggle(
       current_floor, show_all_floors, floor_visibility_mode);
   const Domain::Position min_bound = provider->getMinBound();
   const Domain::Position max_bound = provider->getMaxBound();
@@ -142,23 +142,6 @@ void SelectionOverlay::renderBucketPreview(
                                                  highlight_settings);
 }
 
-void SelectionOverlay::renderBucketPreview(
-    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const Services::Selection::BucketPreviewData &preview,
-    const Presentation::SilhouetteOverlayStyle &style, bool draw_outline) {
-  magic_wand_bucket_overlay_.renderBucketPreview(draw_list, camera, preview,
-                                                 style, draw_outline);
-}
-
-void SelectionOverlay::renderBucketPreview(
-    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const Services::Selection::BucketPreviewData &preview, ImU32 outline_color,
-    ImU32 hatch_color, ImU32 wash_color, bool draw_outline) {
-  magic_wand_bucket_overlay_.renderBucketPreview(draw_list, camera, preview,
-                                                 outline_color, hatch_color,
-                                                 wash_color, draw_outline);
-}
-
 void SelectionOverlay::renderHoverTarget(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const Services::Selection::HoverTargetInfo &hover_target,
@@ -182,56 +165,17 @@ void SelectionOverlay::renderHoverTarget(
       (hover_mask && hover_mask->isValid())
           ? hover_mask
           : (hover_target.mask.isValid() ? &hover_target.mask : nullptr);
-  bool rendered_gpu = false;
-  if (effective_mask && isGpuSilhouetteAvailable()) {
+  if (effective_mask && silhouette_pipeline_ && silhouette_queue_) {
     Presentation::SilhouetteOverlayStyle hover_style =
         Presentation::makeSilhouetteOverlayStyle(vis);
     if (!(hover_style.hatch_period_world_px > 0.0f)) {
       hover_style.hatch_period_world_px = static_cast<float>(
-          AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom));
+          Rendering::SpriteContourBuilder::computeHatchPeriodPx(zoom));
     }
-    rendered_gpu = Presentation::submitUnifiedSilhouetteMask(
+    (void)Presentation::submitUnifiedSilhouetteMask(
         draw_list, camera, *effective_mask, *silhouette_pipeline_,
         hover_mask_texture_, hover_upload_tracker_, *silhouette_queue_,
         hover_style);
-  }
-
-  if (!rendered_gpu) {
-    const bool snap_round = (zoom >= 0.75f);
-    const glm::vec2 vp_pos = camera.getViewportPos();
-    const glm::vec2 vp_size = camera.getViewportSize();
-    const auto drawSegments = [&](ImU32 color, float thickness) {
-      if (color == 0u || thickness <= 0.0f) return;
-      if (!hover_target.contour_segments.empty()) {
-        Presentation::drawCpuSilhouetteSegments(
-            draw_list, origin, zoom, hover_target.contour_segments, color,
-            thickness, snap_round, vp_pos, vp_size);
-        return;
-      }
-
-      const float rx0 = origin.x + hover_target.rect_min_local_px.x * zoom;
-      const float ry0 = origin.y + hover_target.rect_min_local_px.y * zoom;
-      const float rx1 = origin.x + hover_target.rect_max_local_px.x * zoom;
-      const float ry1 = origin.y + hover_target.rect_max_local_px.y * zoom;
-      const ImVec2 tl(snap_round ? std::round(rx0) : rx0,
-                      snap_round ? std::round(ry0) : ry0);
-      const ImVec2 tr(snap_round ? std::round(rx1) : rx1, tl.y);
-      const ImVec2 br(tr.x, snap_round ? std::round(ry1) : ry1);
-      const ImVec2 bl(tl.x, br.y);
-      draw_list->AddLine(tl, tr, color, thickness);
-      draw_list->AddLine(tr, br, color, thickness);
-      draw_list->AddLine(br, bl, color, thickness);
-      draw_list->AddLine(bl, tl, color, thickness);
-    };
-
-    if (vis.hatch_color != 0u && !hover_target.hatch_segments.empty()) {
-      Presentation::drawCpuSilhouetteSegments(
-          draw_list, origin, zoom, hover_target.hatch_segments, vis.hatch_color,
-          vis.hatch_width_px, false, vp_pos, vp_size);
-    }
-
-    drawSegments(vis.halo_color, vis.halo_width_px);
-    drawSegments(vis.outline_color, vis.core_width_px);
   }
 
   if (pos.z != camera.getCurrentFloor()) {
@@ -291,8 +235,8 @@ void SelectionOverlay::renderSelectionViewport(
 
   const int current_floor = camera.getCurrentFloor();
   const float cur_off =
-      FloorIterator::getFloorOffset(current_floor, current_floor);
-  const float floor_off = FloorIterator::getFloorOffset(current_floor, floor);
+      Core::FloorIterator::getFloorOffset(current_floor, current_floor);
+  const float floor_off = Core::FloorIterator::getFloorOffset(current_floor, floor);
   const int32_t shift_tiles = static_cast<int32_t>(
       std::lround((floor_off - cur_off) / Config::Rendering::TILE_SIZE));
 

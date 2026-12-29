@@ -184,8 +184,8 @@ void EditTownDialog::commitSave(Domain::ChunkedMap *map,
   if (!map) {
     return;
   }
-  const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
-  const auto parsedId = parseTownId(idBuf_);
+  const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data()));
+  const auto parsedId = parseTownId(idBuf_.data());
   if (!parsedId.has_value()) {
     return;
   }
@@ -262,7 +262,7 @@ void EditTownDialog::renderIdChangeWarning(
     {
       Typography::ScopedFont body_font(Typography::Role::Body);
       const size_t houseCount = map ? map->countHousesForTown(originalId_) : 0;
-      const uint32_t newId = parseTownId(idBuf_).value_or(editId_);
+      const uint32_t newId = parseTownId(idBuf_.data()).value_or(editId_);
       const std::string msg = std::format(
           "{} house(s) are assigned to Town #{}.\nUpdate their town ID to #{}?",
           houseCount, originalId_, newId);
@@ -334,7 +334,7 @@ void EditTownDialog::renderFormFields(
   if (ImGui::IsWindowAppearing()) {
     ImGui::SetKeyboardFocusHere();
   }
-  ImGui::InputText("##town_name", nameBuf_, sizeof(nameBuf_));
+  ImGui::InputText("##town_name", nameBuf_.data(), nameBuf_.size());
 
   ImGui::TableNextRow();
   ImGui::TableNextColumn();
@@ -342,9 +342,9 @@ void EditTownDialog::renderFormFields(
   ImGui::TextUnformatted("ID:");
   ImGui::TableNextColumn();
   ImGui::SetNextItemWidth(kFieldWidth);
-  if (ImGui::InputText("##town_id", idBuf_, sizeof(idBuf_),
+  if (ImGui::InputText("##town_id", idBuf_.data(), idBuf_.size(),
                        ImGuiInputTextFlags_CharsDecimal)) {
-    if (const auto parsed = parseTownId(idBuf_); parsed.has_value()) {
+    if (const auto parsed = parseTownId(idBuf_.data()); parsed.has_value()) {
       editId_ = *parsed;
     }
   }
@@ -395,12 +395,12 @@ void EditTownDialog::renderFormFields(
 
 bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
                                             bool &outIdChanged) const {
-  const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_);
+  const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data());
   const int maxX =
       map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
   const int maxY =
       map.getHeight() > 0 ? static_cast<int>(map.getHeight()) : 65535;
-  const auto parsedId = parseTownId(idBuf_);
+  const auto parsedId = parseTownId(idBuf_.data());
   const bool idOutOfRange = !parsedId.has_value();
   const uint32_t newId = parsedId.value_or(0u);
   outIdChanged = !idOutOfRange && !isCreateMode_ && (newId != originalId_);

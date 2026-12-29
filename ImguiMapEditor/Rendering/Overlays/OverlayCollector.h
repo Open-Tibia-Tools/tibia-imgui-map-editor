@@ -55,18 +55,6 @@ struct OverlayCollector {
         {x, y, z, radius, creature_count, is_npc, draw_center_indicator});
   }
 
-  /**
-   * Collect overlay entries from a tile (spawns, tooltips).
-   * Encapsulates tooltip eligibility logic.
-   *
-   * @param tile The tile to analyze
-   * @param screen_x Screen X position
-   * @param screen_y Screen Y position
-   * @param show_tooltips Whether tooltip collection is enabled
-   */
-  void collectFromTile(const Domain::Tile &tile, float screen_x, float screen_y,
-                       bool show_tooltips);
-
     /**
      * Directly add a tooltip entry (used by optimized render path).
      */

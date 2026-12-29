@@ -562,6 +562,55 @@ inline void testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(const fs::pat
                 ci->getOpaqueAttributes()[3].rawBytes ==
                     (std::vector<uint8_t>{0x03, 0x00, 'x', 'y', 'z'}),
             "P2-14: CustomItemAttrRule round-trip mismatch");
+
+    // C-072 regression: OtbmIdConverter / filterRawItemAttributes must parse
+    // rules.custom_native_attrs with exact wire length instead of falling into
+    // default: and swallowing or dropping subsequent attributes.
+    const fs::path rawCustomIn = dir / "w2a_custom_filter_in.otbm";
+    const fs::path rawCustomOut = dir / "w2a_custom_filter_out.otbm";
+    {
+      NodeFileWriteHandle w(rawCustomIn, "OTBM");
+      writeHeader(w, OtbmVersion::V3, 3, 57);
+      w.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
+      w.writeU16(3); w.writeU16(3); w.writeU8(7);
+      w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+      w.writeU8(0); w.writeU8(0);
+      w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(100);
+      w.startNode(static_cast<uint8_t>(OtbmNode::Item));
+      w.writeU16(200);
+      w.writeU8(90); w.writeU8(42);                                      // custom U8 before standard attrs
+      w.writeU8(static_cast<uint8_t>(OtbmAttribute::ActionId)); w.writeU16(777);
+      w.writeU8(static_cast<uint8_t>(OtbmAttribute::Tier)); w.writeU8(3); // disallowed on Canary
+      w.writeU8(93); w.writeString("xyz");                               // custom StringU16 after stripped attr
+      w.endNode(); w.endNode(); w.endNode();
+      writeFooter(w);
+    }
+    EffectiveFormatRules strictCustomRules =
+        resolveFormatRules(MapFormatProfile{.server_family = ServerFamily::Canary});
+    strictCustomRules.custom_native_attrs = kCustomRules;
+    const auto convCustom = OtbmIdConverter::convert(
+        rawCustomIn, rawCustomOut, ConversionDirection::ServerToClient, &store,
+        nullptr, strictCustomRules);
+    require(convCustom.success && convCustom.items_converted == 2u,
+            "C-072: OtbmIdConverter failed on custom_native_attrs: " + convCustom.error);
+    ItemDefinitionStore canStore;
+    ItemType cg; cg.server_id = 1000; cg.client_id = 1000; cg.group = ItemGroup::Ground;
+    ItemType c2000; c2000.server_id = 2000; c2000.client_id = 2000;
+    canStore.setItems({cg, c2000});
+    OtbmReadOptions rStrictOpts;
+    rStrictOpts.client_data = &canStore;
+    rStrictOpts.rules = strictCustomRules;
+    const auto crStrict = OtbmReader::read(rawCustomOut, rStrictOpts);
+    require(crStrict.success && crStrict.map, "C-072: reload converted custom_native_attrs failed");
+    const Item *ciStrict = crStrict.map->getTile(Position{3, 3, 7})->getItem(0);
+    require(ciStrict && ciStrict->getActionId() == 777u && ciStrict->getTier() == 0u &&
+                ciStrict->getOpaqueAttributes().size() == 2u &&
+                ciStrict->getOpaqueAttributes()[0].attributeId == 90u &&
+                ciStrict->getOpaqueAttributes()[0].rawBytes == (std::vector<uint8_t>{42}) &&
+                ciStrict->getOpaqueAttributes()[1].attributeId == 93u &&
+                ciStrict->getOpaqueAttributes()[1].rawBytes ==
+                    (std::vector<uint8_t>{0x03, 0x00, 'x', 'y', 'z'}),
+            "C-072: custom_native_attrs must preserve subsequent ActionId, strip Tier, and preserve trailing custom attrs");
   }
 
   // P2-15 & P1-26: OtbmIdConverter deletes truncated output on reader error & tracks ambiguous ClientToServer

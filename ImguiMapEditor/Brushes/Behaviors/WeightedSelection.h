@@ -28,11 +28,6 @@ public:
      * Get a random integer in the range [min, max] inclusive.
      */
     static uint32_t randomRange(std::mt19937 &rng, uint32_t min, uint32_t max);
-
-    /**
-     * Shuffle a vector of indices in-place using the provided RNG.
-     */
-    static void shuffleIndices(std::mt19937 &rng, std::vector<size_t>& indices);
 };
 
 } // namespace MapEditor::Brushes

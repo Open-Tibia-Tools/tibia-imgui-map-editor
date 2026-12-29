@@ -40,6 +40,7 @@
 #include "UI/Panels/SearchResultsPanel.h"
 #include "UI/Ribbon/RibbonController.h"
 #include "UI/Utils/IconTextureCache.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Windows/MinimapWindow.h"
 namespace MapEditor {
 
@@ -122,8 +123,10 @@ bool Application::initialize() {
 }
 
 bool Application::initializePlatform() {
-  platform_manager_.initializePaths();
-  settings_registry_ = std::make_unique<Services::SettingsRegistry>();
+  const Services::StoragePaths storage_paths =
+      platform_manager_.getStoragePaths();
+  settings_registry_ =
+      std::make_unique<Services::SettingsRegistry>(storage_paths);
 
   static_assert(Services::AppSettings::DEFAULT_UI_FONT_SIZE == UI::Typography::DEFAULT_BASE_SIZE &&
                 Services::AppSettings::MIN_UI_FONT_SIZE == UI::Typography::MIN_BASE_SIZE &&
@@ -131,9 +134,8 @@ bool Application::initializePlatform() {
                 "AppSettings UI font size bounds must match UI::Typography.");
 
   if (!settings_registry_->load()) return false;
-  UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
 
-  if (const auto shaders_dir = Services::StoragePaths::findBundledShadersDir();
+  if (const auto shaders_dir = storage_paths.findBundledShadersDir();
       !shaders_dir.empty()) {
     shader_directory_ = shaders_dir;
     rendering_manager_.setShaderDirectory(shaders_dir);
@@ -148,21 +150,49 @@ bool Application::initializePlatform() {
     return false;
   }
   auto *gpu_device = rendering_manager_.getGpuDevice();
-  if (!gpu_device || !platform_manager_.initializeImGui(*gpu_device, settings_registry_->getConfig())) {
+  const auto &app_settings = settings_registry_->getAppSettings();
+  imgui_context_data_.slot_style = app_settings.slotStyle;
+  imgui_context_data_.typography_base_size =
+      UI::Typography::clampBaseSize(app_settings.getUiFontSize());
+
+  Platform::ImGuiBackendConfig imgui_config{
+      .reference_font_size = UI::Typography::DEFAULT_BASE_SIZE,
+      .on_context_created =
+          [this]() {
+            if (!UI::attachImGuiContextData(&imgui_context_data_)) {
+              spdlog::warn(
+                  "Failed to attach ImGuiContextData (foreign ImGuiIO::UserData active)");
+            }
+          },
+      .on_context_destroying =
+          [this]() { (void)UI::detachImGuiContextData(&imgui_context_data_); },
+      .apply_theme = [](ThemeType t) { ApplyTheme(t); },
+      .get_base_font_size = []() { return UI::Typography::getBaseSize(); },
+      .set_bold_font = [](ImFont *font) { UI::Typography::setBoldFont(font); },
+      .set_sampler_callbacks =
+          [](Platform::ImGuiDrawCallback set_nearest,
+             Platform::ImGuiDrawCallback reset_render_state) {
+            UI::SetSamplerCallbacks(UI::SamplerCallbacks{
+                .set_nearest = set_nearest,
+                .reset_render_state = reset_render_state,
+            });
+          },
+  };
+
+  if (!gpu_device ||
+      !platform_manager_.initializeImGui(
+          *gpu_device, settings_registry_->getConfig(),
+          std::move(imgui_config))) {
     rendering_manager_.shutdownGpu();
     platform_manager_.shutdownWindow();
     return false;
   }
 
-  // Apply theme, slot style, and typography AFTER ImGui context exists.
-  const ThemeType theme = settings_registry_->getAppSettings().theme;
+  // Apply theme and typography AFTER ImGui context exists.
+  const ThemeType theme = app_settings.theme;
   ApplyTheme(theme);
   platform_manager_.getImGuiBackend().setTheme(theme);
-  UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
-  imgui_context_data_.slot_style = settings_registry_->getAppSettings().slotStyle;
-  if (!UI::attachImGuiContextData(&imgui_context_data_)) {
-    spdlog::warn("Failed to attach ImGuiContextData (foreign ImGuiIO::UserData active)");
-  }
+  UI::Typography::setBaseSize(app_settings.getUiFontSize());
 
   return true;
 }
@@ -228,7 +258,8 @@ void Application::initializeUIComponents() {
       .technical_items = &settings_registry_->getTechnicalItems(),
       .rendering_manager = &rendering_manager_,
       .file_dialog_service = &platform_manager_.getFileDialogService(),
-      .system_launcher = &platform_manager_.getSystemLauncher()};
+      .system_launcher = &platform_manager_.getSystemLauncher(),
+      .storage_paths = platform_manager_.getStoragePaths()};
 
   ui_ = UIFactory::create(ctx);
 }
@@ -421,7 +452,6 @@ void Application::shutdown() {
   session_lifecycle_.reset();
   (void)tab_manager_.extractAllSessions();
 
-  UI::detachImGuiContextData(&imgui_context_data_);
   platform_manager_.shutdownImGui();
   rendering_manager_.shutdownGpu();
   platform_manager_.shutdownWindow();
@@ -611,6 +641,7 @@ void Application::render() {
       // Platform
       .imgui_backend = &platform_manager_.getImGuiBackend(),
       .window = &platform_manager_.getWindow(),
+      .storage_paths = platform_manager_.getStoragePaths(),
       // State
       .state_manager = &state_manager_,
       .tab_manager = &tab_manager_,
@@ -646,40 +677,21 @@ void Application::render() {
       .hotkey_controller = ui_.hotkey_controller.get(),
       .search_controller = ui_.search_controller.get(),
       .search_results_panel = ui_.search_results_panel.get(),
-      .on_find_item_result =
-          [search_ctx](UI::Dialogs::FindItemDialogResult &&result) {
-            SearchMediator::handleFindItemResult(search_ctx, std::move(result));
-          },
-      .on_search_results_action =
-          [search_ctx](const UI::Panels::SearchResultsPanelAction &action) {
-            SearchMediator::handleSearchResultsAction(search_ctx, action);
-          },
-      // Replace Tool hooks (Editor-only render gate + modal pass)
-      .on_sync_replace_preview =
-          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd) {
-            replace_mediator_.syncPreviewOverlay(s, cd);
-          },
-      .on_render_replace_window =
-          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd,
-                 Services::SpriteManager *sm) {
-            replace_mediator_.renderEditorWindow(s, cd, sm);
-          },
-      .on_render_replace_modals =
-          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd,
-                 Services::SpriteManager *sm) {
-            replace_mediator_.renderModals(s, cd, sm);
-          },
-      .on_replace_selected_tiles =
-          [this]() { replace_mediator_.openForActiveSelectedItems(); },
+      .search_context = &search_ctx,
+      // Replace Tool mediator (Editor-only render gate + modal pass)
+      .replace_mediator = &replace_mediator_,
       // Map operations (for compatibility popup)
       .map_operations = ui_.map_operations.get(),
-      // Callbacks
+      // Host callbacks (zero-allocation function pointers)
+      .host_context = this,
       .on_perform_version_switch =
-          [this]() { pending_version_switch_ = true; },
-      .on_open_client_config = [this]() { openClientConfiguration(); },
-      .on_request_close_tab = [this](int index) { requestCloseTab(index); },
-      .get_active_tab_index =
-          [this]() { return tab_manager_.getActiveTabIndex(); }};
+          [](void *self) {
+            static_cast<Application *>(self)->pending_version_switch_ = true;
+          },
+      .on_open_client_config =
+          [](void *self) {
+            static_cast<Application *>(self)->openClientConfiguration();
+          }};
 
   render_orchestrator_.render(ctx);
 }

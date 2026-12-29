@@ -590,19 +590,6 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
   return out;
 }
 
-TooltipItemFacts collectItemTooltipFacts(uint32_t serverItemId,
-                                         const Services::ClientDataService *cd) {
-  TooltipItemFacts out{.serverId = serverItemId};
-  const auto *item = (serverItemId != 0 && cd) ? cd->getItemTypeByServerId(serverItemId) : nullptr;
-  if (!item) return out;
-  out.name = item->name;
-  out.flags = flagFactsOf(*item);
-  populateVisualFacts(item, out.clientId, out.visual);
-  collectRotateChain(serverItemId, cd, out.rotateToIds);
-  out.decay = collectDecaySummary(serverItemId, cd);
-  return out;
-}
-
 TooltipCardData buildTooltipCardForBrush(const Brushes::IBrush &brush,
                                          const TooltipCollectContext &ctx) {
   return buildBrushTooltipCardData(collectBrushTooltipFacts(brush, ctx));
@@ -612,11 +599,6 @@ TooltipCardData buildTooltipCardForRawItem(uint16_t serverItemId,
                                            const TooltipCollectContext &ctx) {
   return buildBrushTooltipCardData(
       collectRawItemTooltipFacts(serverItemId, nullptr, ctx));
-}
-
-TooltipCardData buildTooltipCardForItem(uint32_t serverItemId,
-                                        const Services::ClientDataService *cd) {
-  return buildItemTooltipCardData(collectItemTooltipFacts(serverItemId, cd));
 }
 
 } // namespace MapEditor::UI

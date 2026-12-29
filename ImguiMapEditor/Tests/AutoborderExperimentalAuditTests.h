@@ -3,8 +3,8 @@
 #include "Brushes/Types/GroundBorderEnhancements.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ItemType.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include <algorithm>
@@ -34,11 +34,13 @@ inline void runAutoborderExperimentalAuditTests() {
 
     AutoborderBrushPreviewProvider provider(gLow, &h.settings, &h.map, &h.reg);
     provider.updateCursorPosition({10, 10, 7});
+    provider.prepare();
     require(provider.getTiles().size() == 1 && provider.getTiles()[0].items.size() == 1,
             "initial preview must contain ground only");
     gHigh->draw(h.map, h.map.getOrCreateTile({10, 9, 7}),
                 {.brushRegistry = &h.reg, .ownerBrushId = h.reg.getBrushId(gHigh)});
     h.map.markChanged();
+    provider.prepare();
     require(anyTile(provider.getTiles(), [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 0} &&
                      std::any_of(t.items.begin(), t.items.end(),
@@ -49,6 +51,7 @@ inline void runAutoborderExperimentalAuditTests() {
     placeGround(h.map, h.reg, gLow, {10, 10, 7});
     h.map.markChanged();
     provider.updateModifiers(Modifiers::Ctrl);
+    provider.prepare();
     require(anyTile(provider.getTiles(), [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 0} && t.zone_color != 0 && t.items.empty();
             }),
@@ -61,6 +64,7 @@ inline void runAutoborderExperimentalAuditTests() {
       for (int32_t x = 18; x <= 42; ++x) fp625.emplace_back(x, y, 7);
     provider.updateCursorPosition({30, 30, 7});
     provider.setCustomFootprintOverride(std::move(fp625));
+    provider.prepare();
     const auto &fullPreview = provider.getTiles();
     require(fullPreview.size() >= 625u && anyTile(fullPreview, [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 0} && !t.items.empty();
@@ -90,15 +94,17 @@ inline void runAutoborderExperimentalAuditTests() {
     h.settings.setDrawOnFloorBelow(true);
     h.settings.setFloorBelowOffsetX(-1);
     h.settings.setFloorBelowOffsetY(-1);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.enable_edge_feathering = true;
-    exp.edge_feathering_strength = 0.85f;
-    exp.edge_feathering_scale = 1;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.enable_edge_feathering = true;
+      exp.edge_feathering_strength = 0.85f;
+      exp.edge_feathering_scale = 1;
+    });
 
     ::TestHarness::setTestBrush(h.ctrl, multi);
     h.preview.rerollSeed();
     const Position cursor{15, 15, 7};
     h.preview.updateCursor(cursor);
+    h.preview.prepare();
 
     std::set<Position> punchedZ7;
     std::map<Position, std::vector<uint32_t>> expectedBelow;
@@ -136,6 +142,7 @@ inline void runAutoborderExperimentalAuditTests() {
     edgeH.settings.setFloorBelowOffsetY(-1);
     ::TestHarness::setTestBrush(edgeH.ctrl, edgeGround);
     edgeH.preview.updateCursor({0, 5, 7});
+    edgeH.preview.prepare();
     require(edgeH.preview.getPreviewTiles().empty() && !edgeH.ctrl.applyBrush({0, 5, 7}),
             "Draw-on-floor-below out-of-bounds target (x=0, ox=-1) must emit 0 punch tiles and not apply");
   }
@@ -378,10 +385,11 @@ inline void runAutoborderExperimentalAuditTests() {
             "passable ground/border must keep curved DNW+DNE resolution");
 
     // 5b. Feathered 9x9 grass on water & dirt floor on dirt wall: preview==commit, no DNW+DNE or CSW+CSE stacks.
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 1.0f;
-    exp.edge_feathering_scale = 4;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 1.0f;
+      exp.edge_feathering_scale = 4;
+    });
     h.settings.setStandardSize(4); // radius 4 -> 9x9, tests full-span feathered stroke
     ::TestHarness::setTestBrush(h.ctrl, grass);
     for (int32_t y = 20; y <= 34; ++y)
@@ -440,11 +448,12 @@ inline void runAutoborderExperimentalAuditTests() {
       for (int32_t x = 5; x <= 40; ++x) placeGround(h.map, h.reg, grass, {x, y, 7});
     h.map.markChanged();
 
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 0.85f;
-    exp.edge_feathering_scale = 2;
-    exp.edge_feathering_auto_reroll = true;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.85f;
+      exp.edge_feathering_scale = 2;
+      exp.edge_feathering_auto_reroll = true;
+    });
     h.settings.setStandardSize(2);
     h.settings.setAutoBorder(true);
 

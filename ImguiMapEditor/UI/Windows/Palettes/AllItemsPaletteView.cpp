@@ -108,7 +108,7 @@ void AllItemsPaletteView::rebuildFiltered(
   filteredIndices_.clear();
   const bool hideEmpty = effectiveHideEmpty(settings);
   const std::string_view rawFilter =
-      MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
+      MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data());
   if (rawFilter.empty()) {
     filteredIndices_.reserve(allItems_.size());
     for (size_t i = 0; i < allItems_.size(); ++i) {
@@ -184,8 +184,9 @@ void AllItemsPaletteView::renderControls(const HardcodedPaletteContext &ctx,
       .showHideEmptyToggle = true,
       .hideEmptyItems = hideEmpty,
   };
-  const PaletteToolbarResult res = toolbar_.render(
-      settings, filterBuffer_, sizeof(filterBuffer_), "AllItemsToolbar", options);
+  const PaletteToolbarResult res =
+      toolbar_.render(settings, filterBuffer_.data(), filterBuffer_.size(),
+                      "AllItemsToolbar", options);
 
   if (res.hideEmptyToggled) {
     const bool nextHideEmpty = !hideEmpty;

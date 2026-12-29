@@ -25,16 +25,11 @@ void sortRuleSetList(std::vector<PersistedRuleSet> &rule_sets) {
 
 } // namespace
 
-ReplaceRulesStore::ReplaceRulesStore()
-    : storage_path_(StoragePaths::getReplaceRulesTomlPath()) {}
-
 ReplaceRulesStore::ReplaceRulesStore(std::filesystem::path storage_path)
     : storage_path_(std::move(storage_path)) {}
 
-void ReplaceRulesStore::setStoragePath(std::filesystem::path path) {
-  storage_path_ = std::move(path);
-  loaded_ = false;
-}
+ReplaceRulesStore::ReplaceRulesStore(const StoragePaths &storage_paths)
+    : storage_path_(storage_paths.getReplaceRulesTomlPath()) {}
 
 RuleSetNameValidation ReplaceRulesStore::validateRuleSetName(
     std::string_view name,

@@ -10,7 +10,6 @@
 #include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Widgets/HotkeyEditorModal.h"
 #include "UI/Windows/IngameBoxWindow.h"
-#include "Utils/PathUtf8.h"
 
 #include <filesystem>
 #include <fstream>
@@ -20,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace fs = std::filesystem;
 
@@ -151,12 +151,23 @@ void testRegistryLookupConflictAndShiftEqual() {
   require(explicit_hit && explicit_hit->action_id == "EXPLICIT_SHIFT_EQ",
           "Explicit Shift+Equal must override fallback");
 
-  require(reg.hasConflict(KeyCode::Equal, KeyMod::Control),
-          "hasConflict must detect Ctrl+=");
-  require(!reg.hasConflict(KeyCode::Equal, KeyMod::Control, "ZOOM_IN"),
-          "hasConflict must exclude self");
-  require(reg.hasMouseConflict(MouseButton::Middle, KeyMod::Alt),
-          "hasMouseConflict must detect Alt+MMB");
+  require(reg.findConflictAction(
+              HotkeyBinding{"", KeyCode::Equal, KeyMod::Control, ""}) == "ZOOM_IN",
+          "findConflictAction must detect Ctrl+=");
+  require(reg.findConflictAction(
+              HotkeyBinding{"", KeyCode::Equal, KeyMod::Control, ""}, "ZOOM_IN")
+              .empty(),
+          "findConflictAction must exclude self");
+  require(reg.findConflictAction(HotkeyBinding{"", KeyCode::None, KeyMod::Alt, "",
+                                               true, MouseButton::Middle}) ==
+              "MOUSE_PAN",
+          "findConflictAction must detect Alt+MMB");
+  require(reg.findConflictAction(
+              HotkeyBinding{"", KeyCode::None, KeyMod::Alt, "", true,
+                            MouseButton::Middle},
+              "MOUSE_PAN")
+              .empty(),
+          "findConflictAction must exclude self for mouse bindings");
   require(HotkeyRegistry::formatShortcut(*reg.findByAction("MOUSE_PAN")) ==
               "Alt+MMB",
           "formatShortcut must format mouse bindings cleanly");
@@ -302,8 +313,7 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
   // 1. Fresh startup: missing hotkeys.toml creates defaults on disk cleanly.
   const fs::path fresh_path = tmp.path / "fresh_hotkeys.toml";
   require(!fs::exists(fresh_path), "Fresh path must not exist before test");
-  const HotkeyRegistry fresh_reg = HotkeyRegistry::loadOrCreateDefaults(
-      {MapEditor::Utils::fromUtf8Path(fresh_path)});
+  const HotkeyRegistry fresh_reg = HotkeyRegistry::loadOrCreateDefaults(fresh_path);
   require(fs::exists(fresh_path),
           "loadOrCreateDefaults must persist fresh hotkeys.toml");
   require(fresh_reg.getAllBindings().size() == defaults.getAllBindings().size(),
@@ -314,15 +324,22 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
               fresh_save->mods == KeyMod::Control,
           "Fresh registry SAVE binding mismatch");
 
-  // Missing parent directory must still return in-memory defaults without throwing.
-  const fs::path missing_parent_path =
-      tmp.path / "missing_subdir" / "hotkeys.toml";
-  const HotkeyRegistry mem_only = HotkeyRegistry::loadOrCreateDefaults(
-      {MapEditor::Utils::fromUtf8Path(missing_parent_path)});
+  // Unwritable user path (parent is an existing regular file) must still return
+  // in-memory defaults without throwing.
+  const fs::path blocker_file = tmp.path / "not_a_directory";
+  {
+    std::ofstream out(blocker_file, std::ios::binary);
+    require(out.is_open(), "Failed to create blocker file");
+    out << "blocker\n";
+  }
+  const fs::path unwritable_path = blocker_file / "hotkeys.toml";
+  const HotkeyRegistry mem_only =
+      HotkeyRegistry::loadOrCreateDefaults(unwritable_path);
   require(mem_only.getAllBindings().size() == defaults.getAllBindings().size(),
           "Unwritable path fallback must still return full defaults");
-  require(!fs::exists(missing_parent_path),
-          "Missing parent directory must not be created unexpectedly");
+  std::error_code unwritable_ec;
+  require(!fs::exists(unwritable_path, unwritable_ec),
+          "Unwritable path must not be created");
 
   // 2. Malformed TOML recovery: load() fails without clobbering map, and
   // loadOrCreateDefaults() recovers cleanly to defaults and rewrites valid TOML.
@@ -341,8 +358,8 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
   require(sentinel_map.size() == 1u && sentinel_map.contains("KEEP_ME"),
           "Failed load must leave target HotkeyBindingMap unchanged");
 
-  const HotkeyRegistry recovered = HotkeyRegistry::loadOrCreateDefaults(
-      {MapEditor::Utils::fromUtf8Path(corrupt_path)});
+  const HotkeyRegistry recovered =
+      HotkeyRegistry::loadOrCreateDefaults(corrupt_path);
   require(recovered.getAllBindings().size() == defaults.getAllBindings().size(),
           "Corrupted TOML recovery must restore full default bindings");
 
@@ -360,8 +377,8 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
   }
   require(!HotkeyTomlReader::load(no_table_path, sentinel_map),
           "TOML without [bindings] must return false");
-  const HotkeyRegistry no_table_recovered = HotkeyRegistry::loadOrCreateDefaults(
-      {MapEditor::Utils::fromUtf8Path(no_table_path)});
+  const HotkeyRegistry no_table_recovered =
+      HotkeyRegistry::loadOrCreateDefaults(no_table_path);
   require(no_table_recovered.getAllBindings().size() ==
               defaults.getAllBindings().size(),
           "Missing [bindings] table must recover cleanly to defaults");
@@ -375,8 +392,8 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
            "[bindings.file]\n"
            "NEW_MAP = { key = \"NotARealKey999\" }\n";
   }
-  const HotkeyRegistry merged = HotkeyRegistry::loadOrCreateDefaults(
-      {MapEditor::Utils::fromUtf8Path(bad_key_path)});
+  const HotkeyRegistry merged =
+      HotkeyRegistry::loadOrCreateDefaults(bad_key_path);
   const auto *new_map =
       merged.findByAction(MapEditor::Domain::Actions::NEW_MAP);
   require(new_map && new_map->key == KeyCode::N &&
@@ -393,8 +410,8 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
   require(HotkeyTomlReader::save(custom_path, customized.getAllBindings()),
           "Failed to save customized hotkeys.toml");
 
-  const HotkeyRegistry reloaded = HotkeyRegistry::loadOrCreateDefaults(
-      {MapEditor::Utils::fromUtf8Path(custom_path)});
+  const HotkeyRegistry reloaded =
+      HotkeyRegistry::loadOrCreateDefaults(custom_path);
   const auto *reloaded_save =
       reloaded.findByAction(MapEditor::Domain::Actions::SAVE);
   require(reloaded_save && reloaded_save->key == KeyCode::K &&
@@ -402,6 +419,34 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
               reloaded.getAllBindings().size() ==
                   defaults.getAllBindings().size(),
           "Customized hotkeys.toml save & reload round-trip mismatch");
+
+  // 6. User hotkeys.toml takes precedence over bundled; missing/corrupt user
+  // path falls back to bundled hotkeys.toml before built-in defaults.
+  HotkeyRegistry bundled_custom = defaults;
+  bundled_custom.registerBinding({MapEditor::Domain::Actions::SAVE, KeyCode::J,
+                                  KeyMod::Control | KeyMod::Alt, "edit"});
+  const fs::path bundled_custom_path = tmp.path / "bundled_hotkeys.toml";
+  require(HotkeyTomlReader::save(bundled_custom_path,
+                                 bundled_custom.getAllBindings()),
+          "Failed to save bundled_hotkeys.toml");
+
+  const HotkeyRegistry user_wins =
+      HotkeyRegistry::loadOrCreateDefaults(custom_path, bundled_custom_path);
+  const auto *user_wins_save =
+      user_wins.findByAction(MapEditor::Domain::Actions::SAVE);
+  require(user_wins_save && user_wins_save->key == KeyCode::K &&
+              user_wins_save->mods == (KeyMod::Control | KeyMod::Shift),
+          "User hotkeys.toml must take precedence over bundled hotkeys.toml");
+
+  const fs::path missing_user_path = tmp.path / "missing_user_hotkeys.toml";
+  const HotkeyRegistry bundled_fallback = HotkeyRegistry::loadOrCreateDefaults(
+      missing_user_path, bundled_custom_path);
+  const auto *bundled_save =
+      bundled_fallback.findByAction(MapEditor::Domain::Actions::SAVE);
+  require(bundled_save && bundled_save->key == KeyCode::J &&
+              bundled_save->mods == (KeyMod::Control | KeyMod::Alt) &&
+              !fs::exists(missing_user_path),
+          "Missing user hotkeys.toml must fall back to bundled hotkeys.toml");
 }
 
 } // namespace

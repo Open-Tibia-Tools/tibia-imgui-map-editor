@@ -168,8 +168,6 @@ struct SearchSessionState {
     return has_completed_query && current_epoch != snapshot_mutation_epoch;
   }
 
-  [[nodiscard]] bool hasResults() const noexcept { return !groups.empty(); }
-
   [[nodiscard]] bool canRefresh() const noexcept {
     return !progress.active && !last_query.isEmpty();
   }

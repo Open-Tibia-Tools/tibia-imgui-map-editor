@@ -1,6 +1,6 @@
 #pragma once
-#include "Core/Config.h"
 #include "Core/FlatHashMap.h"
+#include "Domain/Position.h"
 #include "SelectionEntry.h"
 #include <algorithm>
 #include <cstdint>
@@ -170,54 +170,11 @@ public:
   [[nodiscard]] std::vector<Position> getWholeTilePositions() const;
 
 private:
-  struct PositionHash {
-    size_t operator()(const Position &pos) const noexcept {
-      const uint64_t xy =
-          (static_cast<uint64_t>(static_cast<uint32_t>(pos.x)) << 32) |
-          static_cast<uint64_t>(static_cast<uint32_t>(pos.y));
-      const uint64_t mixed =
-          xy ^ (static_cast<uint64_t>(static_cast<uint16_t>(pos.z)) *
-                0x9e3779b97f4a7c15ULL);
-      return static_cast<size_t>(Core::splitMix64(mixed));
-    }
-  };
-
-  struct ChunkKey {
-    int32_t cx = 0;
-    int32_t cy = 0;
-    int32_t z = 0;
-
-    bool operator==(const ChunkKey &other) const noexcept = default;
-  };
-
-  struct ChunkKeyHash {
-    size_t operator()(const ChunkKey &k) const noexcept {
-      const uint64_t xy =
-          (static_cast<uint64_t>(static_cast<uint32_t>(k.cx)) << 32) |
-          static_cast<uint64_t>(static_cast<uint32_t>(k.cy));
-      const uint64_t mixed =
-          xy ^ (static_cast<uint64_t>(static_cast<uint32_t>(k.z)) *
-                0x9e3779b97f4a7c15ULL);
-      return static_cast<size_t>(Core::splitMix64(mixed));
-    }
-  };
-
   static EntityId normalizeId(const EntityId &id) noexcept {
     if (id.type != EntityType::Item && id.stack_index != 0u) {
       return EntityId{id.position, id.type, 0u};
     }
     return id;
-  }
-
-  static constexpr int32_t worldToChunkCoord(int32_t coord) noexcept {
-    static_assert(Config::Performance::CHUNK_SIZE == 32,
-                  "Update worldToChunkCoord shift if CHUNK_SIZE changes");
-    return coord >> 5;
-  }
-
-  static ChunkKey chunkKeyForPosition(const Position &pos) noexcept {
-    return ChunkKey{worldToChunkCoord(pos.x), worldToChunkCoord(pos.y),
-                    static_cast<int32_t>(pos.z)};
   }
 
   void incrementChunkCount(const Position &pos);
@@ -230,10 +187,11 @@ private:
   Core::FlatHashMap<EntityId, SelectionEntry, EntityIdHash> entries_;
 
   // Compact per-tile secondary index for O(1) zero-alloc render queries
-  Core::FlatHashMap<Position, TileSelectionState, PositionHash> position_index_;
+  Core::FlatHashMap<Position, TileSelectionState, Domain::PositionHash>
+      position_index_;
 
   // Per-chunk selected tile refcount for O(1) dynamic chunk routing
-  Core::FlatHashMap<ChunkKey, uint32_t, ChunkKeyHash> chunk_counts_;
+  Core::FlatHashMap<uint64_t, uint32_t> chunk_counts_;
 
   // Lazy dirty-tracked selection AABB
   size_t spawn_count_ = 0;

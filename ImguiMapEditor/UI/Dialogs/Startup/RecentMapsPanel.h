@@ -1,5 +1,6 @@
 #pragma once
 #include "UI/DTOs/RecentMapEntry.h"
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -47,8 +48,6 @@ public:
   }
 
   void setLoadEnabled(bool enabled) { load_enabled_ = enabled; }
-  void setFilterText(std::string_view text);
-  std::string_view getFilterText() const { return filter_buf_; }
 
   void render(const std::vector<RecentMapEntry> &entries);
 
@@ -65,7 +64,7 @@ public:
 private:
   int selected_index_ = -1;
   bool load_enabled_ = false;
-  char filter_buf_[128] = {};
+  std::array<char, 128> filter_buf_{};
   SelectionCallback on_selection_;
   DoubleClickCallback on_double_click_;
   PathCallback on_remove_;

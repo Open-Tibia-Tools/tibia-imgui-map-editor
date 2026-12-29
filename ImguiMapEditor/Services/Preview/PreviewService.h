@@ -1,14 +1,13 @@
 #pragma once
 #include "ActiveStrokeDiffTracker.h"
+#include "Brushes/Core/BrushFootprintTypes.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include "IPreviewProvider.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-
-namespace MapEditor::Services {
-struct BrushFootprint;
-} // namespace MapEditor::Services
+#include <span>
 
 namespace MapEditor::Services::Preview {
 
@@ -16,11 +15,14 @@ namespace MapEditor::Services::Preview {
  * Shared DRY helpers for stamping BrushFootprint shapes into anchor-relative
  * Domain::ChunkTileMask caches and computing O(1) chunk-count estimates.
  */
-void stampBrushFootprintToMask(const BrushFootprint &fp,
+void stampBrushFootprintToMask(const ::MapEditor::Brushes::BrushFootprint &fp,
                                Domain::ChunkTileMask &out);
 
 [[nodiscard]] size_t
-estimateFootprintChunkCount(const BrushFootprint &fp,
+countFootprintChunks(std::span<const Domain::Position> positions);
+
+[[nodiscard]] size_t
+estimateFootprintChunkCount(const ::MapEditor::Brushes::BrushFootprint &fp,
                             const Domain::Position &anchor,
                             int32_t borderPad = 0) noexcept;
 
@@ -43,10 +45,10 @@ boundsFromTileMask(const Domain::ChunkTileMask &mask) noexcept;
  *       renderer.render(service.getPreviewTiles(), ...);
  *   }
  */
-class PreviewService {
+class PreviewService : public ::MapEditor::Brushes::IPreviewSession {
 public:
     PreviewService() = default;
-    ~PreviewService() = default;
+    ~PreviewService() override = default;
     
     // Non-copyable, movable
     PreviewService(const PreviewService&) = delete;
@@ -65,7 +67,7 @@ public:
      * Clear the current preview.
      * Equivalent to setProvider(nullptr).
      */
-    void clearPreview();
+    void clearPreview() override;
     
     /**
      * Check if a preview is currently active.
@@ -122,6 +124,16 @@ public:
      */
     void updateFrameContext(const PreviewFrameContext& ctx);
 
+    /**
+     * Synchronize active provider caches before const preview read queries.
+     */
+    void prepare();
+
+    /**
+     * Lightweight preparation of only the active provider's footprint mask.
+     */
+    void prepareFootprint();
+
     [[nodiscard]] PreviewFrameContext getFrameContext() const noexcept {
         return frameContext_.value_or(PreviewFrameContext{});
     }
@@ -139,31 +151,57 @@ public:
     /**
      * Invalidate active preview without changing any random nonce/seed.
      */
-    void invalidate();
+    void invalidate() override;
 
     /**
      * Advance the deterministic preview seed and trigger regeneration.
      */
-    void rerollSeed();
+    void rerollSeed() override;
 
     /**
      * Step deterministic preview seed history backwards (delta < 0) or forwards (delta > 0).
      */
-    bool stepSeedHistory(int delta);
+    bool stepSeedHistory(int delta) override;
 
     /**
      * Check whether the active provider can step back to an earlier seed.
      */
-    [[nodiscard]] bool canStepSeedBack() const noexcept;
+    [[nodiscard]] bool canStepSeedBack() const noexcept override;
+
+    bool applySeedState(uint32_t nonce, size_t variation) override;
 
     /**
      * Latch Alt-replace target state on active preview provider during strokes.
      */
     void setLatchedAltReplace(
-        std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> state);
+        std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> state) override;
 
-    void setCustomFootprintOverride(std::vector<Domain::Position> positions);
-    void clearCustomFootprintOverride();
+    void setCustomFootprintOverride(std::vector<Domain::Position> positions) override;
+    void clearCustomFootprintOverride() override;
+    void setSpawnDragOverride(const Domain::Position &center,
+                              int radius) override;
+    void clearSpawnDragOverride() override;
+
+    bool installBrushPreview(
+        const ::MapEditor::Brushes::BrushPreviewRequest &request) override;
+    bool updateWallPushPullPreview(
+        const ::MapEditor::Brushes::WallPushPullPreviewSnapshot &snapshot,
+        bool installIfAbsent) override;
+
+    void beginActiveStroke(
+        ::MapEditor::Brushes::BrushType brushType, bool eraseMode,
+        const Domain::ChunkedMap *map,
+        const Domain::History::HistoryManager *history,
+        const Domain::IClientDataProvider *clientData) override;
+    void endActiveStroke() override;
+    void markActiveStrokePaintedPosition(const Domain::Position &pos) override;
+    void setActiveStrokePaintedPositions(
+        std::span<const Domain::Position> painted) override;
+    void notifyActiveStrokeTilesMutated(
+        std::span<const Domain::Position> changedPositions,
+        std::span<const Domain::Position> newlyPainted = {}) override;
+    void clearActiveStrokeTouchedPositions(
+        std::span<const Domain::Position> positions) override;
 
     /**
      * Get the current deterministic seed from the active provider.
@@ -171,7 +209,7 @@ public:
      * expose it here so placement code can reproduce the exact preview result.
      * @return Seed value, or std::nullopt if provider doesn't support it
      */
-    std::optional<uint32_t> getCurrentSeed() const;
+    std::optional<uint32_t> getCurrentSeed() const override;
     [[nodiscard]] uint64_t getContentRevision() const noexcept;
     [[nodiscard]] uint64_t getProviderGeneration() const noexcept {
         return providerGeneration_;

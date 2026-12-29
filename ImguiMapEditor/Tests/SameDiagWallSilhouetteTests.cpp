@@ -1,6 +1,6 @@
-#include "Application/Selection/SilhouetteTypes.h"
-#include "Application/Selection/UnifiedSilhouetteMask.h"
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/SilhouetteTypes.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -29,18 +29,18 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::SelectionPickContext;
-using AppLogic::SilhouetteMaskRole;
-using AppLogic::UnifiedMaskData;
-using AppLogic::UnifiedSilhouetteInput;
-using AppLogic::UnifiedSilhouetteMask;
-using AppLogic::UnifiedSilhouetteResult;
-using AppLogic::UnifiedSilhouetteScratch;
-using AppLogic::WysiwygPreviewSilhouetteBuilder;
-using AppLogic::WysiwygPreviewSilhouetteRequest;
-using AppLogic::WysiwygPreviewSilhouetteResult;
-using AppLogic::SilhouetteRaster::packTileDepthKey;
-using AppLogic::SilhouetteRaster::resolveNonTargetMaskValue;
+using Rendering::SelectionPickContext;
+using Rendering::SilhouetteMaskRole;
+using Rendering::UnifiedMaskData;
+using Rendering::UnifiedSilhouetteInput;
+using Rendering::UnifiedSilhouetteMask;
+using Rendering::UnifiedSilhouetteResult;
+using Rendering::UnifiedSilhouetteScratch;
+using Rendering::WysiwygPreviewSilhouetteBuilder;
+using Rendering::WysiwygPreviewSilhouetteRequest;
+using Rendering::WysiwygPreviewSilhouetteResult;
+using Rendering::SilhouetteRaster::packTileDepthKey;
+using Rendering::SilhouetteRaster::resolveNonTargetMaskValue;
 using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::ItemDefinition;
@@ -145,8 +145,7 @@ void testSameDiagNeCutoutVsDefaultMode() {
                                         .sprite_manager = &sm,
                                         .view_settings = &vs,
                                         .active_floor = 7,
-                                        .zoom = 1.0f,
-                                        .extract_cpu_segments = true};
+                                        .zoom = 1.0f};
     WysiwygPreviewSilhouetteResult out;
     WysiwygPreviewSilhouetteBuilder::build(req, out);
     require(out.active && out.has_primary && !out.has_alert,
@@ -164,8 +163,6 @@ void testSameDiagNeCutoutVsDefaultMode() {
     require((sampleWorldRel(out.primary.mask, 16, 0) &
              UnifiedMaskData::kBitEdgeTop) != 0u,
             "Bottom seam of NE cutout must emit closed kBitEdgeTop");
-    require(!out.primary.contour_segments.empty(),
-            "Closed NE cutout must produce non-empty CPU contour segments");
   }
 
   // 1b + 3) Direct UnifiedSilhouetteMask: compare cutout=true vs default cutout=false
@@ -375,14 +372,6 @@ void testGroundDoomedBorderSeamSuppression() {
   const Position westPos{10, 10, 7};
   const Position eastPos{11, 10, 7};
   ViewSettings vs;
-  auto hasVertSegAtX = [](const std::vector<AppLogic::ContourSegment> &segs,
-                          float targetX) {
-    return std::any_of(segs.begin(), segs.end(), [targetX](const auto &s) {
-      return std::abs(s.x0 - targetX) < 0.01f &&
-             std::abs(s.x1 - targetX) < 0.01f &&
-             std::abs(s.y0 - s.y1) > 0.5f;
-    });
-  };
 
   // (A1) Positive: (10,10) new Ground (g=1) touching (11,10) Doomed border (g=2).
   {
@@ -412,12 +401,11 @@ void testGroundDoomedBorderSeamSuppression() {
                                         .sprite_manager = &sm,
                                         .view_settings = &vs,
                                         .active_floor = 7,
-                                        .zoom = 1.0f,
-                                        .extract_cpu_segments = true};
+                                        .zoom = 1.0f};
     WysiwygPreviewSilhouetteResult out;
     WysiwygPreviewSilhouetteBuilder::build(req, out);
     require(out.active && out.has_primary && out.has_alert &&
-                out.alert_kind == AppLogic::PreviewAlertKind::DoomedEntities,
+                out.alert_kind == Rendering::PreviewAlertKind::DoomedEntities,
             "(A1) must emit Primary Gold + DoomedEntities Red");
     for (int y = 0; y < 32; ++y) {
       require((sampleWorldRel(out.primary.mask, 31, y) &
@@ -433,10 +421,6 @@ void testGroundDoomedBorderSeamSuppression() {
     require((sampleWorldRel(out.primary.mask, 0, 16) &
              UnifiedMaskData::kBitEdgeLeft) != 0u,
             "(A1) Outer edge of Primary ground at x=0 must remain intact");
-    require(!hasVertSegAtX(out.primary.contour_segments, 32.0f) &&
-                !hasVertSegAtX(out.alert.contour_segments, 32.0f) &&
-                hasVertSegAtX(out.alert.contour_segments, 48.0f),
-            "(A1) CPU contour_segments must stay in parity with suppressed packed_r8");
   }
 
   // (A2) Negative: (10,10) AutoBorderDelta Border (g=2) touching (11,10) Doomed border (g=2).
@@ -468,8 +452,7 @@ void testGroundDoomedBorderSeamSuppression() {
                                         .sprite_manager = &sm,
                                         .view_settings = &vs,
                                         .active_floor = 7,
-                                        .zoom = 1.0f,
-                                        .extract_cpu_segments = true};
+                                        .zoom = 1.0f};
     WysiwygPreviewSilhouetteResult out;
     WysiwygPreviewSilhouetteBuilder::build(req, out);
     require(out.has_primary && out.has_alert, "(A2) must emit Primary + Alert");
@@ -508,8 +491,7 @@ void testGroundDoomedBorderSeamSuppression() {
                                         .sprite_manager = &sm,
                                         .view_settings = &vs,
                                         .active_floor = 7,
-                                        .zoom = 1.0f,
-                                        .extract_cpu_segments = true};
+                                        .zoom = 1.0f};
     WysiwygPreviewSilhouetteResult out;
     WysiwygPreviewSilhouetteBuilder::build(req, out);
     require(out.has_primary && out.has_alert, "(A3) must emit Primary + Alert");
@@ -579,6 +561,7 @@ void testPartialAndFullNoOpGroundBrushFallback() {
                                                          &reg, &cd);
     ab.setCustomFootprintOverride(make3x3(center));
     ab.updateCursorPosition(center);
+    ab.prepare();
     const auto &tiles = ab.getTiles();
 
     const PreviewTileData *unchangedDirtTile = nullptr;
@@ -621,6 +604,7 @@ void testPartialAndFullNoOpGroundBrushFallback() {
                                                          &reg, &cd);
     ab.setCustomFootprintOverride(make3x3(center));
     ab.updateCursorPosition(center);
+    ab.prepare();
     const auto &tiles = ab.getTiles();
 
     size_t promotedCount = 0;

@@ -79,8 +79,8 @@ struct ScopedSdlGpuImGui {
   }
 
   ~ScopedSdlGpuImGui() {
-    MapEditor::UI::SetSamplerCallbacks({});
     ImGui::SetCurrentContext(ctx);
+    MapEditor::UI::SetSamplerCallbacks({});
     ImGui_ImplSDLGPU3_Shutdown();
     (void)MapEditor::UI::detachImGuiContextData(&imgui_context_data);
     ImGui::DestroyContext(ctx);
@@ -300,14 +300,16 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
   Domain::ChunkedMap map;
   map.createNew(32, 32, 1098);
   Presentation::PreviewOverlay overlay;
+  requireCheck(overlay.initializeGpu(gpu.device(), gpu.pipelines, &gpu.staging),
+               "PreviewOverlay::initializeGpu failed in CreaturePreviewGlCases");
 
   auto renderPreviewQuads =
       [&](const std::vector<Services::Preview::PreviewTileData> &tiles,
-          Services::SpriteManager *sm, float zoom, uint64_t rev,
+          float zoom, uint64_t rev,
           const Rendering::AnimationTicks *ticks = nullptr,
           bool animateItems = false, bool animateCreatures = false) {
         std::vector<EmittedImGuiQuad> out;
-        (void)imgui.renderFrame([&](Rendering::GpuFrameContext &) {
+        (void)imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
           ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
           ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
           ImGui::Begin("CreaturePreviewGlTest", nullptr,
@@ -318,7 +320,7 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
           overlay.render(Presentation::PreviewRenderRequest{
               .drawList = dl,
               .clientData = &cd,
-              .spriteManager = sm,
+              .spriteManager = &spriteMgr,
               .spriteCache = &spriteCache,
               .tiles = &tiles,
               .anchorWorldPos = {5, 5, 7},
@@ -334,6 +336,7 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
               .currentFloor = 7,
               .previewRevision = rev,
               .providerId = 10u,
+              .gpuFrameContext = &frame,
           });
           out = collectEmittedQuads(dl, idxStart);
           ImGui::End();
@@ -341,38 +344,33 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
         return out;
       };
 
-  // 1) 2x2 x 2-layer lookItem (1551, draw_offset=(8,8)) on BOTH CPU (sm=nullptr) and SpriteManager paths.
+  // 1) 2x2 x 2-layer lookItem (1551, draw_offset=(8,8)) on GPU preview path.
   {
     Services::Preview::PreviewTileData t(0, 0, 0);
     t.creature_name = "Shredderthrower";
     t.creature_outfit = Domain::Outfit{.lookItem = 1551};
     const std::vector<Services::Preview::PreviewTileData> tiles{t};
 
-    auto verifyPillar = [&](Services::SpriteManager *sm, uint64_t rev,
-                            const char *label) {
-      const auto quads = renderPreviewQuads(tiles, sm, 1.0f, rev);
-      for (uint32_t layer = 0; layer < 2u; ++layer) {
-        for (uint32_t cy = 0; cy < 2u; ++cy) {
-          for (uint32_t cx = 0; cx < 2u; ++cx) {
-            const uint32_t sid = 400u + layer * 4u + cy * 2u + cx;
-            const auto *q = findQuadByTex(quads, texIdFor(sid));
-            requireCheck(q != nullptr,
-                         std::string(label) + ": missing lookItem sprite " +
-                             std::to_string(sid));
-            const float expX0 = 256.0f - 8.0f - static_cast<float>(cx) * 32.0f;
-            const float expY0 = 256.0f - 8.0f - static_cast<float>(cy) * 32.0f;
-            requireCheck(std::fabs(q->x0 - expX0) < 0.01f &&
-                             std::fabs(q->y0 - expY0) < 0.01f &&
-                             std::fabs((q->x1 - q->x0) - 32.0f) < 0.01f &&
-                             std::fabs((q->y1 - q->y0) - 32.0f) < 0.01f,
-                         std::string(label) + ": misaligned lookItem quad " +
-                             std::to_string(sid));
-          }
+    const auto quads = renderPreviewQuads(tiles, 1.0f, 1u);
+    for (uint32_t layer = 0; layer < 2u; ++layer) {
+      for (uint32_t cy = 0; cy < 2u; ++cy) {
+        for (uint32_t cx = 0; cx < 2u; ++cx) {
+          const uint32_t sid = 400u + layer * 4u + cy * 2u + cx;
+          const auto *q = findQuadByTex(quads, texIdFor(sid));
+          requireCheck(q != nullptr,
+                       "GPU preview: missing lookItem sprite " +
+                           std::to_string(sid));
+          const float expX0 = 256.0f - 8.0f - static_cast<float>(cx) * 32.0f;
+          const float expY0 = 256.0f - 8.0f - static_cast<float>(cy) * 32.0f;
+          requireCheck(std::fabs(q->x0 - expX0) < 0.01f &&
+                           std::fabs(q->y0 - expY0) < 0.01f &&
+                           std::fabs((q->x1 - q->x0) - 32.0f) < 0.01f &&
+                           std::fabs((q->y1 - q->y0) - 32.0f) < 0.01f,
+                       "GPU preview: misaligned lookItem quad " +
+                           std::to_string(sid));
         }
       }
-    };
-    verifyPillar(nullptr, 1u, "CPU fallback");
-    verifyPillar(&spriteMgr, 2u, "SpriteManager dims");
+    }
   }
 
   // 2) Sparse (0,0)==0 lookItem (1552)
@@ -380,7 +378,7 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
     Services::Preview::PreviewTileData t(0, 0, 0);
     t.creature_name = "SparsePillar";
     t.creature_outfit = Domain::Outfit{.lookItem = 1552};
-    const auto quads = renderPreviewQuads({t}, nullptr, 1.0f, 3u);
+    const auto quads = renderPreviewQuads({t}, 1.0f, 3u);
     const auto *q10 = findQuadByTex(quads, texIdFor(411));
     const auto *q01 = findQuadByTex(quads, texIdFor(412));
     const auto *q11 = findQuadByTex(quads, texIdFor(413));
@@ -397,7 +395,7 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
     Services::Preview::PreviewTileData t(0, 0, 0);
     t.creature_name = "Shredderthrower";
     t.creature_outfit = Domain::Outfit{.lookItem = 1551};
-    const auto quads = renderPreviewQuads({t}, nullptr, 1.3333f, 4u);
+    const auto quads = renderPreviewQuads({t}, 1.3333f, 4u);
     const auto *q00 = findQuadByTex(quads, texIdFor(400));
     const auto *q10 = findQuadByTex(quads, texIdFor(401));
     const auto *q01 = findQuadByTex(quads, texIdFor(402));
@@ -417,13 +415,13 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
     ticks.creature_ms = 600;
 
     const auto qItemAnim =
-        renderPreviewQuads({animT}, &spriteMgr, 1.0f, 5u, &ticks, true, false);
+        renderPreviewQuads({animT}, 1.0f, 5u, &ticks, true, false);
     requireCheck(findQuadByTex(qItemAnim, texIdFor(421)) != nullptr &&
                      findQuadByTex(qItemAnim, texIdFor(420)) == nullptr,
                  "Animated lookItem must advance frame using animateItems + global_ms");
 
     const auto qCreatureOnly =
-        renderPreviewQuads({animT}, &spriteMgr, 1.0f, 6u, &ticks, false, true);
+        renderPreviewQuads({animT}, 1.0f, 6u, &ticks, false, true);
     requireCheck(findQuadByTex(qCreatureOnly, texIdFor(420)) != nullptr &&
                      findQuadByTex(qCreatureOnly, texIdFor(421)) == nullptr,
                  "Animated lookItem must stay on frame 0 when animateItems is false");
@@ -431,7 +429,7 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
     Services::Preview::PreviewTileData patT(0, 0, 0);
     patT.creature_name = "PatternLookItem";
     patT.creature_outfit = Domain::Outfit{.lookItem = 1554};
-    const auto qPat = renderPreviewQuads({patT}, &spriteMgr, 1.0f, 7u);
+    const auto qPat = renderPreviewQuads({patT}, 1.0f, 7u);
     requireCheck(findQuadByTex(qPat, texIdFor(426)) != nullptr &&
                      findQuadByTex(qPat, texIdFor(425)) == nullptr,
                  "lookItem at world x=5 (pattern_x=2) must use calculateMapPattern (pat_x=1)");
@@ -448,15 +446,13 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
     Services::Preview::PreviewTileData t(0, 0, 0);
     t.creature_name = "Shredderthrower";
     t.creature_outfit = Domain::Outfit{.lookItem = 1551};
-    for (auto *sm : std::array<Services::SpriteManager *, 2>{nullptr, &spriteMgr}) {
-      const auto quads = renderPreviewQuads({t}, sm, 1.0f, sm ? 9u : 8u);
-      const auto *q00 = findQuadByTex(quads, texIdFor(400));
-      requireCheck(q00 != nullptr,
-                   "Elevated lookItem preview missing cell (0,0)");
-      requireCheck(std::fabs(q00->x0 - 240.0f) < 0.01f &&
-                       std::fabs(q00->y0 - 240.0f) < 0.01f,
-                   "Underlying map tile elevation (8px) must shift creature preview by (-8,-8)");
-    }
+    const auto quads = renderPreviewQuads({t}, 1.0f, 8u);
+    const auto *q00 = findQuadByTex(quads, texIdFor(400));
+    requireCheck(q00 != nullptr,
+                 "Elevated lookItem preview missing cell (0,0)");
+    requireCheck(std::fabs(q00->x0 - 240.0f) < 0.01f &&
+                     std::fabs(q00->y0 - 240.0f) < 0.01f,
+                 "Underlying map tile elevation (8px) must shift creature preview by (-8,-8)");
     tile->removeItem(0);
     map.markChanged();
   }
@@ -469,7 +465,7 @@ inline void testPreviewOverlayLookItemMultiTileAndMultiLayer(
     o.lookType = 30;
     o.lookMount = 31;
     t.creature_outfit = o;
-    const auto quads = renderPreviewQuads({t}, &spriteMgr, 1.0f, 10u);
+    const auto quads = renderPreviewQuads({t}, 1.0f, 10u);
     const auto *qMount = findQuadByTex(quads, texIdFor(440));
     const auto *qRider = findQuadByTex(quads, texIdFor(441));
     requireCheck(qMount && qRider && findQuadByTex(quads, texIdFor(442)) == nullptr,
@@ -562,11 +558,23 @@ inline void testPreviewOverlayCreatureCtrlEraseNoOpaqueMask(
   provider.updateCursorPosition(pos);
   provider.updateModifiers(Brushes::Modifiers::Ctrl);
 
+  Services::SpriteManager spriteMgr(src, true);
+  spriteMgr.setGpuDevice(&gpu.device());
+  requireCheck(spriteMgr.initializeAsync(1) &&
+                   spriteMgr.preloadSprite(100) != nullptr &&
+                   spriteMgr.preloadSprite(500) != nullptr &&
+                   spriteMgr.preloadSprite(501) != nullptr &&
+                   spriteMgr.preloadSprite(502) != nullptr &&
+                   spriteMgr.preloadSprite(503) != nullptr,
+               "Failed to preload sprites for Ctrl-erase creature preview");
+  spriteMgr.syncLUTWithAtlas();
+
   Rendering::OverlaySpriteCache spriteCache(src, &gpu.device());
   Presentation::OverlayManager overlayMgr;
 
   auto renderCtrlQuads = [&](uint64_t rev, std::vector<uint8_t> &outPixels) {
     std::vector<EmittedImGuiQuad> out;
+    provider.prepare();
     const auto &tiles = provider.getTiles();
     outPixels = imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
       overlayMgr.setGpuContext(&gpu.device(), &gpu.pipelines, &gpu.staging,
@@ -581,7 +589,7 @@ inline void testPreviewOverlayCreatureCtrlEraseNoOpaqueMask(
       overlayMgr.renderPreviewOverlay(UI::PreviewOverlayRequest{
           .drawList = dl,
           .clientData = &cd,
-          .spriteManager = nullptr,
+          .spriteManager = &spriteMgr,
           .spriteCache = &spriteCache,
           .tiles = &tiles,
           .anchorWorldPos = pos,
@@ -658,6 +666,7 @@ inline void testPreviewOverlayCreatureCtrlEraseNoOpaqueMask(
                "Creature Ctrl-erase over empty tile must render translucent footprint wash only");
 
   overlayMgr.releaseGpuResources();
+  spriteMgr.shutdownGpu();
   spriteCache.clearCache();
   std::cout << "[PASS] CreaturePreviewGlCases::testPreviewOverlayCreatureCtrlEraseNoOpaqueMask\n";
 }

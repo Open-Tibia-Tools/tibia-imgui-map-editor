@@ -2,11 +2,11 @@
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/FluidColorMap.h"
+#include "Services/Properties/PositionParser.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
-#include "Utils/PositionParser.h"
 #include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -75,8 +75,9 @@ void drawFluidSwatch(ImDrawList *dl, ImVec2 pos, float sz,
 tryParseClipboardPosition(uint32_t map_width, uint32_t map_height) {
   const char *clip = ImGui::GetClipboardText();
   if (!clip || clip[0] == '\0') return std::nullopt;
-  return MapEditor::Utils::parsePositionString(
-      clip, MapEditor::Utils::PositionParseOptions{.max_width = map_width, .max_height = map_height});
+  return MapEditor::Services::Properties::parsePositionString(
+      clip, MapEditor::Services::Properties::PositionParseOptions{
+                .max_width = map_width, .max_height = map_height});
 }
 
 } // namespace

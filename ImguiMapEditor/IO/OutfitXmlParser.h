@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Domain/Outfit.h"
-#include "IO/BrushXmlCommon.h"
+#include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include <array>
 #include <cstdint>

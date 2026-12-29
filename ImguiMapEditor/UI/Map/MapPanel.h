@@ -11,7 +11,6 @@
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
-#include "UI/Core/IUIComponent.h"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>
@@ -34,15 +33,13 @@ class RenderState;
 struct AnimationTicks;
 class ISelectionDataProvider;
 } // namespace Rendering
-namespace Controllers {
-class MapInputController;
-} // namespace Controllers
 namespace Brushes {
 class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
+class IMapInputHandler;
 } // namespace Core
 namespace Services {
 class TechnicalItemRegistry;
@@ -57,11 +54,11 @@ class IMapOverlayHost;
  * Coordinates camera, input, and overlay rendering through extracted
  * sub-components.
  */
-class MapPanel : public IUIComponent {
+class MapPanel {
 public:
   MapPanel();
   explicit MapPanel(std::unique_ptr<IMapOverlayHost> overlay_host);
-  ~MapPanel() override;
+  ~MapPanel();
 
   void render(Domain::ChunkedMap *map, Rendering::RenderState &state,
               Rendering::MapRenderer *renderer);
@@ -110,10 +107,6 @@ public:
     return camera_.tileToScreen(tile_pos);
   }
 
-  // Grid visibility
-  bool isGridVisible() const { return show_grid_; }
-  void setGridVisible(bool visible) { show_grid_ = visible; }
-
   // Dependency injection
   void setViewSettings(Services::ViewSettings &settings) {
     view_settings_ = &settings;
@@ -124,9 +117,8 @@ public:
   [[nodiscard]] bool hasActiveInteraction() const noexcept {
     return input_.hasActiveInteraction();
   }
-  void syncToolShortcuts(bool is_hovered, bool is_focused,
-                         bool any_popup_open);
-  void setInputController(Controllers::MapInputController *controller) {
+  void syncToolShortcuts(const ToolShortcutFrameState &frame_state);
+  void setInputController(Core::IMapInputHandler *controller) {
     input_controller_ = controller;
   }
   void setTechnicalItemRegistry(
@@ -165,11 +157,6 @@ public:
   Domain::Position getContextMenuPosition() const {
     return input_.getContextMenuPosition();
   }
-
-  // IUIComponent interface
-  void render() override {}
-  void setVisible(bool visible) override { is_visible_ = visible; }
-  bool isVisible() const override { return is_visible_; }
 
 private:
   struct FrameCapture {
@@ -214,8 +201,6 @@ private:
   MapPanelInput input_;
   std::unique_ptr<IMapOverlayHost> overlay_host_;
 
-  bool show_grid_ = true;
-
   // Dependencies (non-owning)
   Rendering::GpuDevice *gpu_device_ = nullptr;
   Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
@@ -223,7 +208,7 @@ private:
   Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::IEditorSessionView *session_ = nullptr;
-  Controllers::MapInputController *input_controller_ = nullptr;
+  Core::IMapInputHandler *input_controller_ = nullptr;
   Rendering::SelectionDataProviderAdapter selection_adapter_;
   Domain::SelectionSettings *selection_settings_ = nullptr;
   const Core::HighlightSettings *highlight_settings_ = nullptr;
@@ -242,7 +227,6 @@ private:
 
   bool is_hovered_ = false;
   bool is_focused_ = false;
-  bool is_visible_ = true;
   bool drag_preview_active_ = false;
   bool wants_crosshair_cursor_ = false;
 };

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Brushes/BorderMetadataStore.h"
-#include "Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
 #include <cstddef>
@@ -19,15 +19,11 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Item;
 class ItemDefinitionStore;
-class Tile;
 struct Outfit;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class ClientDataService;
-}
 
 namespace MapEditor::Brushes {
 
@@ -70,8 +66,8 @@ public:
   IBrush *getOrCreateRAWBrush(uint16_t itemId);
   IBrush *getOrCreatePlaceholderBrush(const std::string &name);
 
-  void setClientDataService(Services::ClientDataService *clientData);
-  Services::ClientDataService *getClientDataService() const {
+  void setClientDataService(Domain::IClientDataProvider *clientData);
+  Domain::IClientDataProvider *getClientDataService() const {
     return clientData_;
   }
 
@@ -96,8 +92,6 @@ public:
   std::vector<IBrush *> getBrushesForItem(uint16_t itemId) const;
   [[nodiscard]] std::span<IBrush *const>
   getRegisteredBrushesForItem(uint16_t itemId) const noexcept;
-  IBrush *resolveBrushForTile(const Domain::Tile &tile,
-                              bool includeHouse = true) const;
 
   BrushId getBrushId(const IBrush *brush) const;
   IBrush *getBrushById(BrushId brushId) const;
@@ -129,10 +123,6 @@ public:
   void registerBorderBlockMetadata(const BorderBlock &border) {
     border_metadata_.registerBlockMetadata(border);
   }
-  void registerBorderItemMetadata(uint16_t itemId,
-                                  BorderItemMetadata metadata) {
-    border_metadata_.registerItemMetadata(itemId, metadata);
-  }
   const BorderBlock *getBorderTemplate(uint32_t id) const {
     return border_metadata_.getTemplate(id);
   }
@@ -159,9 +149,6 @@ public:
   }
   [[nodiscard]] uint64_t getNamedBrushEpoch() const noexcept {
     return named_brush_epoch_;
-  }
-  [[nodiscard]] uint64_t getClearEpoch() const noexcept {
-    return brush_clear_epoch_;
   }
 
   std::vector<IBrush *> getAllBrushes() const;
@@ -207,8 +194,7 @@ private:
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;
   uint64_t named_brush_epoch_ = 1;
-  uint64_t brush_clear_epoch_ = 1;
-  Services::ClientDataService *clientData_ = nullptr;
+  Domain::IClientDataProvider *clientData_ = nullptr;
   std::mt19937 rng_;
 };
 

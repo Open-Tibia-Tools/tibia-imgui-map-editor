@@ -406,9 +406,12 @@ void testTraversalAndRmbAndSimulator() {
   auto *hole_tile = map.getOrCreateTile(3, 14, 7); hole_tile->emplaceGround(468, nav_cd.getItemTypeByServerId(468));
   const uint32_t ver_before = map.getChunk(0, 0, 7)->getContentVersion();
   Domain::GamePreviewState state; state.player.pos = {1, 14, 7}; state.player.spawned = true;
-  require(PreviewPlayerSimulator::executeRmbActionNow(state, {2, 14, 7}, map, nullptr), "RMB toggle door failed");
+  require(PreviewPlayerSimulator::requestRmbInteract(state, {2, 14, 7}, map, nullptr, 860), "RMB toggle door failed");
   require(isTileWalkable(map, {2, 14, 7}, nullptr, state.player.preview_overrides), "Opened door walkable");
-  require(PreviewPlayerSimulator::executeRmbActionNow(state, {3, 14, 7}, map, &nav_cd), "RMB toggle hole failed");
+  require(PreviewPlayerSimulator::requestRmbInteract(state, {3, 14, 7}, map, &nav_cd, 860), "RMB toggle hole failed");
+  for (int i = 0; i < 40 && (state.player.walking || state.player.has_pending_rmb); ++i)
+    PreviewPlayerSimulator::update(state, map, &nav_cd, 860, 200);
+  require(!state.player.walking && !state.player.has_pending_rmb, "Auto-walk RMB hole interaction did not complete");
   require(hasFloorChangeDown(hole_tile, &nav_cd, state.player.preview_overrides), "Opened hole floor_change_down");
   require(map.getChunk(0, 0, 7)->getContentVersion() == ver_before && door_tile->getItems().front()->getServerId() == 130 &&
               hole_tile->getGround()->getServerId() == 468, "RMB preview actions mutated ChunkedMap!");
@@ -489,7 +492,7 @@ void testTraversalAndRmbAndSimulator() {
   Domain::GamePreviewState door_state;
   door_state.player.pos = {11, 14, 7}; door_state.player.spawned = true;
   require(isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.preview_overrides), "Open door walkable");
-  require(PreviewPlayerSimulator::executeRmbActionNow(door_state, {12, 14, 7}, map, &cd), "RMB toggle door closed");
+  require(PreviewPlayerSimulator::requestRmbInteract(door_state, {12, 14, 7}, map, &cd, 860), "RMB toggle door closed");
   require(!isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.preview_overrides), "Closed door blocks walk");
   require(map.getChunk(0, 0, 7)->getContentVersion() == od_ver && od_tile->getItems().front()->getServerId() == 1220, "Map mutated!");
 
@@ -507,9 +510,10 @@ void testTraversalAndRmbAndSimulator() {
   cd.getItemTypes().push_back(hole_s_open);
   cd.getItemTypes().push_back(unpaired_door);
   cd.rebuildItemIndexes();
-  require(cd.resolveOpenedHoleId(468) == 469 && cd.resolveOpenedHoleId(293) == 294 &&
-              cd.resolveOpenedHoleId(9999) == 0,
-          "Data-driven resolveOpenedHoleId mismatch");
+  require(cd.getPreviewInteractions().resolveOpenedHole(468) == 469 &&
+              cd.getPreviewInteractions().resolveOpenedHole(293) == 294 &&
+              cd.getPreviewInteractions().resolveOpenedHole(9999) == 0,
+          "Data-driven resolveOpenedHole mismatch");
 
   Domain::PreviewTileOverrides preview_opened;
   map.getOrCreateTile(13, 14, 7)->emplaceGround(468, cd.getItemTypeByServerId(468));
@@ -541,9 +545,10 @@ void testTraversalAndRmbAndSimulator() {
   require(!effectiveItemBlocksProjectile(ud_ptr, ud_eff, ud_list) &&
               !effectiveItemIsUnpassable(ud_ptr, ud_eff, ud_list),
           "Unpaired opened door must invert both BlockMissiles and Unpassable");
-  require(isToggleableHoleId(468, &cd) && isToggleableHoleId(293, &cd) &&
-              !isToggleableHoleId(999999, &cd),
-          "isToggleableHoleId must delegate to PreviewInteractionCatalog with uint16 bounds");
+  require(cd.getPreviewInteractions().isOpenableHole(468) &&
+              cd.getPreviewInteractions().isOpenableHole(293) &&
+              !cd.getPreviewInteractions().isOpenableHole(999999),
+          "PreviewInteractionCatalog::isOpenableHole must enforce uint16 bounds");
   std::cout << "[PASS] TileTraversalRules, RMB actions, zero mutation & PreviewPlayerSimulator\n";
 }
 

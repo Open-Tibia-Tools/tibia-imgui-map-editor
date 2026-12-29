@@ -189,6 +189,7 @@ void requirePreviewMatchesCommit(MapEditor::Domain::ChunkedMap &map,
   MapEditor::Services::Preview::AutoborderBrushPreviewProvider provider(
       &brush, &settings, &map);
   provider.updateCursorPosition(cursor);
+  provider.prepare();
 
   // Snapshot the preview tiles - these are the items the preview says
   // the live map will contain *after* the commit.

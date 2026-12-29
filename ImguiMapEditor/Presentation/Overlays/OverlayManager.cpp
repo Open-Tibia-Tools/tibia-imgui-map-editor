@@ -176,16 +176,11 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
     }
   }
   bindSelectionService(binding.selectionService);
-  setSelectionProvider(binding.selectionProvider);
 }
 
 bool OverlayManager::isPointOverStatusOverlay(
     const glm::vec2 &screen_pos) const noexcept {
   return status_overlay_ && status_overlay_->isPointOverOverlay(screen_pos);
-}
-
-bool OverlayManager::isGpuSilhouetteAvailable() {
-  return silhouette_pipeline_.isInitialized();
 }
 
 void OverlayManager::renderSelectionOverlays(
@@ -275,26 +270,18 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
   const int current_floor = req.camera->getCurrentFloor();
   const int16_t floor_i16 = static_cast<int16_t>(current_floor);
 
-  setSelectionProvider(req.selectionProvider);
   if (overlay_renderer_) {
-    const bool classic_shade =
-        !req.highlightSettings ||
-        req.highlightSettings->mode == Core::HighlightMode::Classic;
-    overlay_renderer_->setClassicSelectionShade(classic_shade);
-    overlay_renderer_->render(
-        req.map, req.clientData, req.spriteManager, req.overlaySpriteCache,
-        *req.viewSettings, req.camera->getViewportPos(),
-        req.camera->getViewportSize(), req.camera->getCameraPosition(),
-        req.camera->getZoom(), current_floor, req.overlayCollector);
+    overlay_renderer_->render(req.drawList, *req.camera, req.map,
+                              *req.viewSettings, req.overlayCollector);
   }
 
   if (tile_flag_overlay_) {
     tile_flag_overlay_->render(
         req.drawList, *req.camera, req.map, floor_i16,
-        req.viewSettings->show_special_tiles &&
-            !req.viewSettings->show_as_minimap,
-        req.viewSettings->show_zone_borders,
-        req.viewSettings->always_show_zones);
+        {.show_special_tiles = req.viewSettings->show_special_tiles &&
+                               !req.viewSettings->show_as_minimap,
+         .show_zone_borders = req.viewSettings->show_zone_borders,
+         .always_show_zones = req.viewSettings->always_show_zones});
   }
 
   if (house_overlay_) {
@@ -314,8 +301,10 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
   if (zone_overlay_) {
     zone_overlay_->setActiveZoneId(req.activeZoneId);
     const bool draw_zones = Rendering::ZoneOverlay::shouldRender(
-        req.map->getFormatProfile().hasZones(), req.viewSettings->show_zones,
-        req.isZoneBrushActive, req.viewSettings->show_as_minimap,
+        {.map_has_zones = req.map->getFormatProfile().hasZones(),
+         .show_zones = req.viewSettings->show_zones,
+         .is_zone_brush_active = req.isZoneBrushActive,
+         .show_as_minimap = req.viewSettings->show_as_minimap},
         req.camera->getZoom());
     zone_overlay_->render(req.drawList, *req.camera, req.map, floor_i16,
                           draw_zones, req.viewSettings->show_zone_borders);
@@ -414,13 +403,6 @@ void OverlayManager::renderStatusOverlay(const UI::StatusOverlayRequest &req) {
 void OverlayManager::bindSelectionService(
     Services::Selection::SelectionService *service) {
   selection_observer_.reset(selection_overlay_ ? service : nullptr);
-}
-
-void OverlayManager::setSelectionProvider(
-    const Rendering::ISelectionDataProvider *provider) {
-  if (overlay_renderer_) {
-    overlay_renderer_->setSelectionProvider(provider);
-  }
 }
 
 } // namespace MapEditor::Presentation

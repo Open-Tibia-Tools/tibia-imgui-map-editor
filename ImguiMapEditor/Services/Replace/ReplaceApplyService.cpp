@@ -9,7 +9,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Replace/ReplaceTileHelpers.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
@@ -297,7 +297,7 @@ void applyPhase2Add(Tile &tile, const PlannedTileOps &entry,
     }
     ensure_recorded();
     tile.addStackedItem(
-        Services::ItemFactory::create(op.target_id, new_type, {}));
+        Domain::ItemFactory::create(op.target_id, new_type, {}));
     ++outcome.added_count;
   }
 }

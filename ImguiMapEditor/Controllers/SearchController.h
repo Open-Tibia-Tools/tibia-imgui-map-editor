@@ -59,8 +59,6 @@ struct SearchControllerContext {
   SessionResolver session_resolver;
   const Services::ClientDataService *client_data = nullptr;
   const Brushes::BrushRegistry *brush_registry = nullptr;
-  std::function<void(SessionID)> on_search_started;
-  std::function<void(SessionID, size_t)> on_search_completed;
 };
 
 /**
@@ -143,10 +141,6 @@ public:
   void onSessionDestroyed(SessionID session_id);
   void onClientDataUnloaded();
 
-  [[nodiscard]] bool hasActiveSearch(SessionID session_id) const noexcept;
-  [[nodiscard]] bool hasAnyActiveSearch() const noexcept {
-    return !active_scans_.empty();
-  }
   [[nodiscard]] std::optional<SessionID> getActiveSession() const noexcept {
     return active_session_id_;
   }

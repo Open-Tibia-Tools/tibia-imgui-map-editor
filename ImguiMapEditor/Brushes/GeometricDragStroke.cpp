@@ -3,8 +3,8 @@
 #include "Brushes/Types/SpawnBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/PreviewService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include <format>
 
 namespace MapEditor::Brushes {
@@ -19,21 +19,18 @@ void GeometricDragStroke::begin(bool enableGeometricDrag) noexcept {
   cachedBadgeAccent_ = 0xFF82E1FFu;
 }
 
-void GeometricDragStroke::reset(
-    Services::Preview::PreviewService *previewService) noexcept {
+void GeometricDragStroke::reset(IPreviewSession *previewService) noexcept {
   if (previewService) {
     previewService->clearCustomFootprintOverride();
-    if (auto *provider = previewService->getProvider()) {
-      provider->clearSpawnDragOverride();
-    }
+    previewService->clearSpawnDragOverride();
   }
   begin(false);
 }
 
 void GeometricDragStroke::continueGeometric(
     const IBrush *activeBrush, const Domain::Position &pos, bool eraseMode,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService,
+    const IBrushSettings *settings,
+    IPreviewSession *previewService,
     const std::function<void(const Domain::Position &)> &onFirstAnchor) {
   if (!activeBrush) {
     return;
@@ -46,7 +43,7 @@ void GeometricDragStroke::continueGeometric(
   }
   geometricCurrent_ = pos;
   const auto shape =
-      settings ? settings->getBrushShape() : Services::BrushShape::Square;
+      settings ? settings->getBrushShape() : BrushShape::Square;
   const auto tiles =
       computeGeometricDragTiles(*activeBrush, shape, *geometricStart_, pos);
   if (previewService) {
@@ -62,8 +59,8 @@ void GeometricDragStroke::continueGeometric(
 
 bool GeometricDragStroke::finishGeometric(
     const IBrush *activeBrush, bool /*eraseMode*/,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService,
+    const IBrushSettings *settings,
+    IPreviewSession *previewService,
     const std::function<void(const Domain::Position &)> &onLatchAlt,
     const std::function<bool(std::span<const Domain::Position>,
                              const Domain::Position &)> &onApplyTiles) {
@@ -76,7 +73,7 @@ bool GeometricDragStroke::finishGeometric(
   const Domain::Position endPos =
       geometricCurrent_.has_value() ? *geometricCurrent_ : *geometricStart_;
   const auto shape =
-      settings ? settings->getBrushShape() : Services::BrushShape::Square;
+      settings ? settings->getBrushShape() : BrushShape::Square;
   const auto tiles =
       computeGeometricDragTiles(*activeBrush, shape, *geometricStart_, endPos);
   if (tiles.drawTiles.empty()) {
@@ -91,8 +88,8 @@ bool GeometricDragStroke::finishGeometric(
 void GeometricDragStroke::continueSpawnRect(
     const Domain::Position &pos, uint32_t strokeModifiers, bool eraseMode,
     const std::optional<Domain::Position> &lastStrokePos,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService,
+    const IBrushSettings *settings,
+    IPreviewSession *previewService,
     const std::function<void(const Domain::Position &)> &onPaintSingle,
     const std::function<void(const Domain::Position &)> &onEraseSingle) {
   if (eraseMode) {
@@ -126,24 +123,20 @@ void GeometricDragStroke::continueSpawnRect(
   const auto [center, radius] =
       computeSpawnDragRect(*spawnStart_, *spawnCurrent_, settings);
   if (previewService) {
-    if (auto *provider = previewService->getProvider()) {
-      provider->setSpawnDragOverride(center, radius);
-    }
+    previewService->setSpawnDragOverride(center, radius);
   }
 }
 
 bool GeometricDragStroke::finishSpawnRect(
     uint32_t strokeModifiers, Domain::ChunkedMap *map,
     Domain::History::HistoryManager *history, SpawnBrush *spawnBrush,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService,
+    const IBrushSettings *settings,
+    IPreviewSession *previewService,
     const DrawContext &drawCtx,
     const std::function<void(const Domain::Position &)> &onPlaced,
     bool hasPriorPainted) {
   if (previewService) {
-    if (auto *provider = previewService->getProvider()) {
-      provider->clearSpawnDragOverride();
-    }
+    previewService->clearSpawnDragOverride();
   }
   if ((strokeModifiers & Modifiers::Shift) == 0) {
     return hasPriorPainted;

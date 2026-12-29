@@ -26,7 +26,7 @@ struct alignas(16) SpriteBatchFragmentUniforms {
   int32_t show_blocking = 0;
   int32_t ext_pathing_shader = 0;
   int32_t show_towns = 0;
-  int32_t pad0[3] = {0, 0, 0};
+  std::array<int32_t, 3> pad0{};
 };
 static_assert(sizeof(SpriteBatchFragmentUniforms) == 64,
               "SpriteBatchFragmentUniforms must match 64B FS cbuffer");

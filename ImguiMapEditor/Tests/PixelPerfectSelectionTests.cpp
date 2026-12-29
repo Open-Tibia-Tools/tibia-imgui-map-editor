@@ -1,4 +1,5 @@
-#include "Application/Selection/PixelPerfectSelectionStrategy.h"
+#include "Rendering/Selection/PixelPerfectHitTester.h"
+#include "Rendering/Selection/PixelPerfectSelectionStrategy.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -18,9 +19,10 @@
 
 namespace {
 
-using MapEditor::AppLogic::HoverTargetInfo;
-using MapEditor::AppLogic::PixelPerfectSelectionStrategy;
-using MapEditor::AppLogic::SelectionPickContext;
+using MapEditor::Rendering::HoverTargetInfo;
+using MapEditor::Rendering::PixelPerfectHitTester;
+using MapEditor::Rendering::PixelPerfectSelectionStrategy;
+using MapEditor::Rendering::SelectionPickContext;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::Creature;
 using MapEditor::Domain::Item;
@@ -476,6 +478,149 @@ void testElevationClampFluidRadiusMultiFloorAndZeroIoHover() {
           "cached hover must perform zero decodes");
 }
 
+void testBottomOrderSplitAndColocatedMonsterNpc() {
+  auto src = std::make_shared<SyntheticSpriteSource>();
+  src->addSolid(4001u, 32, 32);                 // ground / order-1 border / order-2 wall
+  src->addRect(4002u, 32, 32, 0, 0, 12, 32);    // monster: left strip [0..12)
+  src->addRect(4003u, 32, 32, 20, 0, 32, 32);   // npc: right strip [20..32)
+  src->addSolid(4004u, 64, 64);                 // tall 64x64 npc overlapping monster
+
+  SpriteManager sm(src);
+  ClientDataService cd;
+
+  ItemType ground_t;
+  ground_t.server_id = 500;
+  ground_t.client_id = 500;
+  ground_t.group = ItemGroup::Ground;
+  ground_t.sprite_ids = {4001};
+
+  ItemType order1_t;
+  order1_t.server_id = 501;
+  order1_t.client_id = 501;
+  order1_t.flags = ItemFlag::AlwaysOnBottom | ItemFlag::HasElevation;
+  order1_t.always_on_top_order = 1;
+  order1_t.elevation = 8;
+  order1_t.sprite_ids = {4001};
+
+  ItemType order2_t;
+  order2_t.server_id = 502;
+  order2_t.client_id = 502;
+  order2_t.flags = ItemFlag::AlwaysOnBottom;
+  order2_t.always_on_top_order = 2;
+  order2_t.sprite_ids = {4001};
+
+  cd.getMutableItemDefinitionStore().setItems({ground_t, order1_t, order2_t});
+
+  auto registerOutfit = [&](uint16_t look_type, uint32_t sprite_id) {
+    MapEditor::IO::ClientItem outfit;
+    outfit.id = look_type;
+    outfit.width = 1;
+    outfit.height = 1;
+    outfit.layers = 1;
+    outfit.pattern_x = 1;
+    outfit.pattern_y = 1;
+    outfit.pattern_z = 1;
+    outfit.frames = 1;
+    outfit.sprite_ids = {sprite_id};
+    cd.registerOutfitData(outfit);
+  };
+  registerOutfit(60, 4002u);
+  registerOutfit(61, 4003u);
+  registerOutfit(62, 4004u);
+
+  ChunkedMap map;
+  map.createNew(64, 64, 1098);
+
+  // 1) 2-pass AlwaysOnBottom order split: order-2 placed at stack idx 0 before
+  // order-1 (idx 1, elev=8) must still render and hit ON TOP of order-1 and
+  // inherit order-1's 8px elevation.
+  const Position p_bot{12, 12, 7};
+  auto *btile = map.getOrCreateTile(p_bot);
+  btile->addItemDirect(makeTypedItem(502, cd.getItemTypeByServerId(502)));
+  btile->addItemDirect(makeTypedItem(501, cd.getItemTypeByServerId(501)));
+
+  PixelPerfectSelectionStrategy strategy(&cd);
+  ViewSettings view;
+  view.show_creatures = true;
+  SelectionPickContext ctx;
+  ctx.sprite_manager = &sm;
+  ctx.view_settings = &view;
+  ctx.current_floor = 7;
+
+  const SelectionEntry hit_order2 =
+      strategy.selectAt(&map, p_bot, {16.0f, 16.0f}, ctx);
+  require(hit_order2.isValid() && hit_order2.item_id == 502 &&
+              hit_order2.getStackIndex() == 0u,
+          "order-2 AlwaysOnBottom must beat order-1 regardless of raw stack order");
+
+  // Order-2 is shifted by order-1's 8px elevation -> rect [-8..24, -8..24].
+  const SelectionEntry hit_order2_elev =
+      strategy.selectAt(&map, {11, 11, 7}, {28.0f, 28.0f}, ctx);
+  require(hit_order2_elev.isValid() && hit_order2_elev.getPosition() == p_bot &&
+              hit_order2_elev.item_id == 502,
+          "order-2 AlwaysOnBottom must inherit order-1 cumulative elevation");
+
+  // Pixel (28, 28) is outside elevated order-2 [-8..24) -> falls through to order-1.
+  const SelectionEntry hit_order1 =
+      strategy.selectAt(&map, p_bot, {28.0f, 28.0f}, ctx);
+  require(hit_order1.isValid() && hit_order1.item_id == 501 &&
+              hit_order1.getStackIndex() == 1u,
+          "order-1 AlwaysOnBottom must be hit where elevated order-2 does not cover");
+
+  // 2) Co-located Monster + NPC: both creatures must be hit-testable, with NPC
+  // tested before Monster (reverse painter's order).
+  const Position p_co{20, 20, 7};
+  auto *ctile = map.getOrCreateTile(p_co);
+  ctile->setGround(makeTypedItem(500, cd.getItemTypeByServerId(500)));
+
+  Creature monster;
+  monster.name = "Orc";
+  monster.is_npc = false;
+  monster.outfit.lookType = 60;
+  ctile->setMonster(std::make_unique<Creature>(monster));
+
+  Creature npc;
+  npc.name = "Merchant";
+  npc.is_npc = true;
+  npc.outfit.lookType = 61;
+  ctile->setNpc(std::make_unique<Creature>(npc));
+
+  const SelectionEntry hit_npc_only =
+      strategy.selectAt(&map, p_co, {24.0f, 16.0f}, ctx);
+  require(hit_npc_only.isValid() &&
+              hit_npc_only.getType() == EntityType::Creature &&
+              hit_npc_only.getPosition() == p_co,
+          "clicking co-located NPC-only pixel must hit creature");
+
+  const SelectionEntry hit_mon_only =
+      strategy.selectAt(&map, p_co, {6.0f, 16.0f}, ctx);
+  require(hit_mon_only.isValid() &&
+              hit_mon_only.getType() == EntityType::Creature &&
+              hit_mon_only.getPosition() == p_co,
+          "clicking co-located Monster-only pixel must hit creature");
+
+  const SelectionEntry hit_gap =
+      strategy.selectAt(&map, p_co, {16.0f, 16.0f}, ctx);
+  require(hit_gap.isValid() && hit_gap.getType() == EntityType::Ground &&
+              hit_gap.getPosition() == p_co,
+          "transparent gap between co-located Monster and NPC must hit ground");
+
+  // Overlap: 64x64 NPC drawn over 32x32 Monster -> NPC bounds [-32..32) win.
+  Creature tall_npc;
+  tall_npc.name = "TallNpc";
+  tall_npc.is_npc = true;
+  tall_npc.outfit.lookType = 62;
+  ctile->setNpc(std::make_unique<Creature>(tall_npc));
+  const PixelPerfectHitTester tester(&cd, &sm, nullptr, ctx);
+  const HoverTargetInfo overlap_hit =
+      tester.findHitOnTile(ctile, p_co, {6.0f, 16.0f}, true);
+  require(overlap_hit.isValid() &&
+              overlap_hit.entry.getType() == EntityType::Creature &&
+              overlap_hit.rect_min_local_px.x == -32.0f &&
+              overlap_hit.rect_min_local_px.y == -32.0f,
+          "overlapping co-located NPC must be hit before Monster");
+}
+
 } // namespace
 
 int main() {
@@ -483,6 +628,7 @@ int main() {
     testAlphaFallthroughAndTallSeOverhang();
     testReverseFourStagePriorityAndVisibilityGating();
     testElevationClampFluidRadiusMultiFloorAndZeroIoHover();
+    testBottomOrderSplitAndColocatedMonsterNpc();
     std::cout << "PixelPerfectSelectionTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

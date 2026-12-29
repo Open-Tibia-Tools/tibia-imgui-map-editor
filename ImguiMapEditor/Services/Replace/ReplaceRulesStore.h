@@ -3,6 +3,7 @@
 #include "Domain/Replace/ReplaceTypes.h"
 #include "IO/AtomicFile.h"
 #include "IO/ReplaceRulesTomlCodec.h"
+#include "Services/StoragePaths.h"
 
 #include <filesystem>
 #include <optional>
@@ -23,13 +24,12 @@ struct RuleSetNameValidation {
  */
 class ReplaceRulesStore {
 public:
-  ReplaceRulesStore();
   explicit ReplaceRulesStore(std::filesystem::path storage_path);
+  explicit ReplaceRulesStore(const StoragePaths &storage_paths);
 
   [[nodiscard]] const std::filesystem::path &getStoragePath() const noexcept {
     return storage_path_;
   }
-  void setStoragePath(std::filesystem::path path);
 
   [[nodiscard]] bool isLoaded() const noexcept { return loaded_; }
   [[nodiscard]] const Domain::Replace::ReplaceRulesDocument &

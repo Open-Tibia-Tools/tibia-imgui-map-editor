@@ -11,6 +11,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderScratch.h"
@@ -129,16 +130,18 @@ void testGroundFloodFillParityRadiusAndExplicitMask() {
       map.getOrCreateTile({x, 5, 7})->emplaceGround(100, nullptr);
     }
     map.getOrCreateTile({267, 5, 7})->emplaceGround(101, nullptr);
-    bool capped = true;
+    Autoborder::AutoborderEngine engine;
+    DrawContext ctx{.brushRegistry = &reg,
+                    .ownerBrushId = reg.getBrushId(g2p)};
     const Map::GroundFloodFillOptions rOpts{.max_radius = 256};
-    const auto pts = Map::collectGroundFloodFill(
-        map, reg, {10, 5, 7}, *g2p, 4096, &capped, &rOpts);
-    check(pts.size() == 257 && !capped,
+    const auto plan1 = Map::planGroundFloodFill(
+        map, engine, *g2p, {10, 5, 7}, ctx, 4096, nullptr, false, &rOpts);
+    check(plan1.affected_positions.size() == 257 && !plan1.capped,
           "Non-matching neighbor beyond radius 256 must not set capped");
     map.getOrCreateTile({267, 5, 7})->emplaceGround(100, nullptr);
-    (void)Map::collectGroundFloodFill(map, reg, {10, 5, 7}, *g2p, 4096, &capped,
-                                      &rOpts);
-    check(capped, "Matching neighbor beyond radius 256 must set capped");
+    const auto plan2 = Map::planGroundFloodFill(
+        map, engine, *g2p, {10, 5, 7}, ctx, 4096, nullptr, false, &rOpts);
+    check(plan2.capped, "Matching neighbor beyond radius 256 must set capped");
   }
 
   // Explicit mask outside-click clears explicit override cleanly.
@@ -160,7 +163,7 @@ void testGroundFloodFillParityRadiusAndExplicitMask() {
     settings.setAutoBorder(false);
     Preview::PreviewService preview;
     Services::Selection::SelectionService sel;
-    sel.selectGround(&map, {5, 5, 7});
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({5, 5, 7}, 100u));
     BrushController ctrl;
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
@@ -410,12 +413,16 @@ void testGroundBucketBorderChainingAndShoreline() {
     corner->addItemDirect(makeOwned(reg, *grass, 4543));
     map.getOrCreateTile({1, 1, 7})->emplaceGround(4608, nullptr);
 
+    Autoborder::AutoborderEngine engine;
+    DrawContext ctx{.clientData = &clientData,
+                    .brushRegistry = &reg,
+                    .ownerBrushId = reg.getBrushId(sand)};
     Map::GroundFloodFillOptions opts;
     opts.constrain_to_room = true;
     opts.client_data = &clientData;
-    const auto pts = Map::collectGroundFloodFill(map, reg, {0, 1, 7}, *sand, 64,
-                                                 nullptr, &opts);
-    check(pts.size() == 2,
+    const auto plan = Map::planGroundFloodFill(
+        map, engine, *sand, {0, 1, 7}, ctx, 64, nullptr, false, &opts);
+    check(plan.affected_positions.size() == 2,
           "Diagonal 1-tile shoreline bridged by grass border must collect both tiles");
 
     map.getOrCreateTile({5, 5, 7})->emplaceGround(4526, nullptr);
@@ -427,9 +434,10 @@ void testGroundBucketBorderChainingAndShoreline() {
     auto *w2 = map.getOrCreateTile({6, 5, 7});
     w2->emplaceGround(101, nullptr);
     w2->addItemDirect(makeOwned(reg, *wall, 1000));
-    const auto roomPts = Map::collectGroundFloodFill(map, reg, {5, 5, 7}, *sand,
-                                                     64, nullptr, &opts);
-    check(roomPts.size() == 1 && roomPts.front() == Position(5, 5, 7),
+    const auto roomPlan = Map::planGroundFloodFill(
+        map, engine, *sand, {5, 5, 7}, ctx, 64, nullptr, false, &opts);
+    check(roomPlan.affected_positions.size() == 1 &&
+              roomPlan.affected_positions.front() == Position(5, 5, 7),
           "Constrained fill must never bridge diagonally across room wall corners");
   }
 

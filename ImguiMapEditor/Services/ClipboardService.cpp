@@ -17,7 +17,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Domain/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <span>
@@ -63,7 +63,7 @@ std::unordered_map<Domain::Position, TileEntityGroup> groupSelectionByTile(
 }
 
 bool isGroundTypedItem(const Domain::Item *item,
-                       const Services::ClientDataService *client) noexcept {
+                       const Domain::IClientDataProvider *client) noexcept {
   if (!item) {
     return false;
   }
@@ -148,7 +148,7 @@ size_t ClipboardService::copy(
     if (group.has_ground && src_tile->hasGround()) {
       if (const Domain::Item *ground = src_tile->getGround()) {
         partial_tile->setGround(ground->clone());
-        Services::TileMetadata::copyGroundMetadataToClipboard(*src_tile,
+        Domain::TileMetadata::copyGroundMetadataToClipboard(*src_tile,
                                                               *partial_tile);
         copied_ground_positions.push_back(pos);
         copied_ground_metadata = true;
@@ -172,7 +172,7 @@ size_t ClipboardService::copy(
           if (type && type->isGround() && !partial_tile->hasGround()) {
             partial_tile->setGround(item->clone());
             if (!copied_ground_metadata) {
-              Services::TileMetadata::copyGroundMetadataToClipboard(
+              Domain::TileMetadata::copyGroundMetadataToClipboard(
                   *src_tile, *partial_tile);
               copied_ground_positions.push_back(pos);
               copied_ground_metadata = true;
@@ -187,14 +187,12 @@ size_t ClipboardService::copy(
     if (group.has_creature && src_tile->hasCreature()) {
       if (const Domain::Creature *monster = src_tile->getMonster()) {
         auto copy_m = std::make_unique<Domain::Creature>(*monster);
-        copy_m->deselect();
         partial_tile->setMonster(std::move(copy_m));
         partial_tile->setCreatureBrushId(false,
                                          src_tile->getCreatureBrushId(false));
       }
       if (const Domain::Creature *npc = src_tile->getNpc()) {
         auto copy_n = std::make_unique<Domain::Creature>(*npc);
-        copy_n->deselect();
         partial_tile->setNpc(std::move(copy_n));
         partial_tile->setCreatureBrushId(true,
                                          src_tile->getCreatureBrushId(true));
@@ -204,7 +202,6 @@ size_t ClipboardService::copy(
     if (group.has_spawn && src_tile->hasSpawn()) {
       if (const Domain::Spawn *spawn = src_tile->getSpawn()) {
         auto copy_s = std::make_unique<Domain::Spawn>(*spawn);
-        copy_s->deselect();
         partial_tile->setSpawn(std::move(copy_s));
         partial_tile->setSpawnBrushId(src_tile->getSpawnBrushId());
         partial_tile->setNpcSpawnBrushId(src_tile->getNpcSpawnBrushId());
@@ -244,9 +241,11 @@ size_t ClipboardService::cut(
   if (map && bs && bs->getSettingsService().getAutoBorder()) {
     opts.borderize_cut = true;
     opts.brush_registry = &bs->getRegistry();
-    const auto *client = document.getClientData()
-                             ? document.getClientData()
-                             : bs->getRegistry().getClientDataService();
+    const Domain::IClientDataProvider *client =
+        document.getClientData()
+            ? static_cast<const Domain::IClientDataProvider *>(
+                  document.getClientData())
+            : bs->getRegistry().getClientDataService();
     const bool selection_has_ground =
         Selection::SelectionActions::selectionHasGround(*map, selection,
                                                         client);
@@ -341,7 +340,7 @@ size_t ClipboardService::cutImpl(
 
     if (group.has_ground && tile->hasGround()) {
       tile->removeGround();
-      Services::TileMetadata::clearGroundMetadata(*map, *tile);
+      Domain::TileMetadata::clearGroundMetadata(*map, *tile);
       cleared_zones.push_back(pos);
       tile_modified = true;
     }
@@ -423,26 +422,15 @@ size_t ClipboardService::paste(Core::ISessionPasteView &paste_view) {
   return buffer_.size();
 }
 
-size_t ClipboardService::pasteAt(
+size_t ClipboardService::commitTiles(
+    const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
     Domain::ChunkedMap *map, Services::Selection::SelectionService *selection,
     Domain::History::HistoryManager *history,
-    const Domain::Position &target_pos, const PasteOptions &options) const {
-  PasteOptions effective = options;
-  if (!effective.zone_payload) {
-    effective.zone_payload = buffer_.getZonePayload();
-  }
-  return commitTiles(buffer_.getTiles(), map, selection, history, target_pos,
-                     effective);
+    const Domain::Position &target_pos, const PasteOptions &options) {
+  return ClipboardPasteExecutor::commitTiles(tiles, map, selection, history,
+                                             target_pos, options);
 }
 
 bool ClipboardService::canPaste() const { return !buffer_.empty(); }
-
-int32_t ClipboardService::getClipboardWidth() const {
-  return buffer_.getWidth();
-}
-
-int32_t ClipboardService::getClipboardHeight() const {
-  return buffer_.getHeight();
-}
 
 } // namespace MapEditor::Services

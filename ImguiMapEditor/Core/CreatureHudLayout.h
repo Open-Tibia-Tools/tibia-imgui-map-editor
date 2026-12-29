@@ -69,11 +69,19 @@ inline constexpr std::array<std::array<float, 2>, 8> kOutlineOffsets{{
     {{1.0f, 1.0f}},
 }};
 
-[[nodiscard]] constexpr bool shouldRenderCreatureHud(
-    bool show_creatures, bool show_creature_names, bool show_creature_timers,
-    bool show_as_minimap, float zoom) noexcept {
-  return show_creatures && (show_creature_names || show_creature_timers) &&
-         !show_as_minimap && zoom >= kMinZoom;
+struct CreatureHudVisibility {
+  bool show_creatures = false;
+  bool show_creature_names = false;
+  bool show_creature_timers = false;
+  bool show_as_minimap = false;
+};
+
+[[nodiscard]] constexpr bool
+shouldRenderCreatureHud(const CreatureHudVisibility &vis,
+                        float zoom) noexcept {
+  return vis.show_creatures &&
+         (vis.show_creature_names || vis.show_creature_timers) &&
+         !vis.show_as_minimap && zoom >= kMinZoom;
 }
 
 [[nodiscard]] inline float sanitizeUiScale(float ui_scale) noexcept {

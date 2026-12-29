@@ -47,22 +47,41 @@ void writePodiumOutfitAttr40(NodeFileWriteHandle &writer,
 
 bool readPodiumOutfitAttr40(FastPayload &p, Domain::Item &item);
 
-// Data-driven Domain::CustomItemAttrRule codec
+// Data-driven Domain::CustomItemAttrRule writer
 void writeCustomNativeAttrs(NodeFileWriteHandle &writer,
                             const Domain::Item &item,
                             OtbmWriterDetail::ConversionContext &ctx,
                             std::vector<uint8_t> &emitted_opaque_wire_ids);
 
-enum class CustomAttrReadStatus : uint8_t {
-  NotMatched,
-  Consumed,
+enum class ItemAttrWireKind : uint8_t {
+  KnownStandard,
+  CustomNative,
+  UnknownRest,
+};
+
+struct ParsedItemAttrSlice {
+  uint8_t tag = 0;
+  ItemAttrWireKind kind = ItemAttrWireKind::KnownStandard;
+  Domain::ItemAttrMask mask = Domain::ItemAttrMask::OpaqueUnknown;
+  std::span<const uint8_t> payload;
+};
+
+enum class NextItemAttrStatus : uint8_t {
+  End,
+  Ok,
   Truncated,
 };
 
-[[nodiscard]] CustomAttrReadStatus
-tryReadCustomNativeAttr(FastPayload &p, uint8_t attr, Domain::Item &item,
-                        const Domain::EffectiveFormatRules &rules,
-                        std::vector<std::string> &warnings);
+/**
+ * Shared OTBM item-attribute wire decoder used by both OtbmFastItemParser and
+ * filterRawItemAttributes. Checks `custom_attrs` first, then standard OTBM
+ * item attributes (ActionId..Tier), and finally captures unknown trailing
+ * attributes as UnknownRest. For string attributes, `out.payload` includes the
+ * 2-byte little-endian length prefix.
+ */
+[[nodiscard]] NextItemAttrStatus nextItemAttrSlice(
+    FastPayload &p, std::span<const Domain::CustomItemAttrRule> custom_attrs,
+    ParsedItemAttrSlice &out) noexcept;
 
 struct RawItemAttrFilterOptions {
   const Domain::EffectiveFormatRules *target_rules = nullptr;

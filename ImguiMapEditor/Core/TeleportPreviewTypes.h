@@ -1,9 +1,12 @@
 #pragma once
 
 #include "Core/TextureHandle.h"
-#include "Domain/Position.h"
 #include <cstdint>
 #include <functional>
+
+namespace MapEditor::Domain {
+struct Position;
+} // namespace MapEditor::Domain
 
 namespace MapEditor::Core {
 

@@ -144,13 +144,6 @@ public:
   [[nodiscard]] Domain::Replace::ReplacePreviewSnapshot
   buildPreviewSnapshotWithPool(const ReplacePreviewRequest &req);
 
-  /**
-   * One-shot convenience wrapper for callers/tests without a persistent
-   * `ReplacePlanService` instance.
-   */
-  [[nodiscard]] static Domain::Replace::ReplacePreviewSnapshot
-  buildPreviewSnapshot(const ReplacePreviewRequest &req);
-
   [[nodiscard]] static uint64_t computeItemOrdinal(
       const Domain::Replace::PlannedItemTarget &location) noexcept;
 

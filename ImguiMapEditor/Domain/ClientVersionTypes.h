@@ -63,7 +63,7 @@ constexpr DatFormat datFormatFromString(std::string_view str) noexcept {
 }
 
 constexpr DatFormat datFormatForVersion(uint32_t version) noexcept {
-  if (version == 0) return DatFormat::Unknown;
+  if (version < 710) return DatFormat::Unknown;
   if (version == 1000) return DatFormat::Format1057;
   if (version < 740) return DatFormat::Format710;
   if (version < 755) return DatFormat::Format74;
@@ -74,6 +74,58 @@ constexpr DatFormat datFormatForVersion(uint32_t version) noexcept {
   if (version < 1050) return DatFormat::Format1010;
   if (version < 1057) return DatFormat::Format1050;
   return DatFormat::Format1057;
+}
+
+constexpr uint8_t datGenerationForFormat(DatFormat fmt) noexcept {
+  switch (fmt) {
+  case DatFormat::Format710:
+    return 1u;
+  case DatFormat::Format74:
+    return 2u;
+  case DatFormat::Format755:
+    return 3u;
+  case DatFormat::Format78:
+    return 4u;
+  case DatFormat::Format86:
+  case DatFormat::Format96:
+    return 5u;
+  case DatFormat::Format1010:
+  case DatFormat::Format1050:
+  case DatFormat::Format1057:
+    return 6u;
+  case DatFormat::Unknown:
+  default:
+    return 0u;
+  }
+}
+
+struct DatGenerationFlags {
+  bool extended = false;
+  bool frame_durations = false;
+  bool frame_groups = false;
+};
+
+constexpr DatFormat datFormatForGenerationFlags(
+    uint8_t generation, const DatGenerationFlags &flags) noexcept {
+  switch (generation) {
+  case 1u:
+    return DatFormat::Format710;
+  case 2u:
+    return DatFormat::Format74;
+  case 3u:
+    return DatFormat::Format755;
+  case 4u:
+    return DatFormat::Format78;
+  case 5u:
+    return flags.extended ? DatFormat::Format96 : DatFormat::Format86;
+  case 6u:
+    return flags.frame_groups
+               ? DatFormat::Format1057
+               : (flags.frame_durations ? DatFormat::Format1050
+                                        : DatFormat::Format1010);
+  default:
+    return DatFormat::Unknown;
+  }
 }
 
 struct ClientAssetDetectionResult {

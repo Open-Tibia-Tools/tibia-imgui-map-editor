@@ -235,7 +235,7 @@
     require(controller.applyBrush(erasePos), "eraser test house paint failed");
     auto *eraseTile = map.getTile(erasePos);
     require(eraseTile != nullptr, "eraser test tile missing");
-    eraseTile->setHouseExitHouseId(99);
+    eraseTile->addHouseExitId(99);
     eraseTile->setCreature(std::make_unique<MapEditor::Domain::Creature>("Rat"));
 
     map.setZoneStore(std::make_unique<MapEditor::Domain::CanaryZoneStore>());
@@ -390,15 +390,16 @@
               "occupied outer tile was not erased when center was empty");
 
       // No-op undraw does not mark map changed
-      rawMap.clearChanges();
+      const uint32_t rawRevBefore = rawMap.getRevision();
       rawPlain->undraw(rawMap, rawMap.getTile(rPos));
-      require(!rawMap.hasChanges(), "RawBrush::undraw no-op must not mark map changed");
+      require(rawMap.getRevision() == rawRevBefore,
+              "RawBrush::undraw no-op must not mark map changed");
 
       // TilesetXmlReader swaps inverted fromid > toid (Redux parity), deduplicates,
       // and rejects id > 65535
       MapEditor::Brushes::BrushRegistry badReg;
       MapEditor::Domain::Tileset::TilesetRegistry badTs;
-      MapEditor::IO::TilesetXmlReader badReader(badReg, badTs);
+      MapEditor::Brushes::Xml::TilesetXmlReader badReader(badReg, badTs);
       const fs::path badPath = tempDir / "bad_ranges.xml";
       writeTextFile(badPath,
                     "<tileset name=\"BadRanges\">"
@@ -422,7 +423,9 @@
             "house entry position was not preserved");
 
     const fs::path spawnsXml = tempDir / "spawns.xml";
-    require(MapEditor::IO::SpawnXmlWriter::write(spawnsXml, map),
+    require(MapEditor::IO::SpawnXmlWriter::write(
+                spawnsXml, map, MapEditor::IO::SpawnWriteOptions{})
+                .success,
             "spawns.xml write failed");
     MapEditor::Domain::ChunkedMap spawnRoundTrip;
     const auto spawnRead = MapEditor::IO::SpawnXmlReader::read(spawnsXml, spawnRoundTrip);

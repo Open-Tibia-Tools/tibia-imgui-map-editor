@@ -1,12 +1,12 @@
 #pragma once
 
 #include "Brushes/Core/BrushBase.h"
-#include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/GroundRuleStore.h"
 #include <cstdint>
 #include <optional>
 #include <random>
 #include <string>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -20,14 +20,7 @@ class BrushRegistry;
 
 class GroundBrush : public BrushBase {
 public:
-  struct BorderRule {
-    BorderBlock block;
-    bool outer = false;
-    bool superBorder = false;
-    std::string targetName;
-    std::string normalizedTargetName;
-    bool targetNone = false;
-  };
+  using BorderRule = GroundBorderRule;
 
   static constexpr BrushType kStaticType = BrushType::Ground;
 
@@ -61,30 +54,37 @@ public:
   void clearBorderRules();
   void setOptionalBorder(BorderBlock border, bool soloOptional);
   void setSoloOptionalBorder(bool soloOptional) noexcept {
-    soloOptionalBorder_ = soloOptional;
+    rules_.setSoloOptionalBorder(soloOptional);
   }
-  void setRandomize(bool randomize) noexcept { randomize_ = randomize; }
+  void setRandomize(bool randomize) noexcept { rules_.setRandomize(randomize); }
   void setLookId(uint32_t lookId) noexcept { lookId_ = lookId; }
   void setZOrder(int zOrder) { zOrder_ = zOrder; }
 
   int getZOrder() const { return zOrder_; }
-  bool hasOptionalBorderRule() const { return optionalBorder_.has_value(); }
-  bool usesSoloOptionalBorder() const { return soloOptionalBorder_; }
-  [[nodiscard]] bool isReRandomizable() const noexcept;
+  bool hasOptionalBorderRule() const { return rules_.hasOptionalBorder(); }
+  bool usesSoloOptionalBorder() const {
+    return rules_.usesSoloOptionalBorder();
+  }
+  [[nodiscard]] bool isReRandomizable() const noexcept {
+    return rules_.isReRandomizable();
+  }
   [[nodiscard]] const std::string &getNormalizedName() const noexcept {
     return normalizedName_;
   }
   [[nodiscard]] const std::vector<std::pair<uint16_t, uint32_t>> &
   getGroundItems() const noexcept {
-    return groundItems_;
+    return rules_.getGroundItems();
   }
   [[nodiscard]] const std::vector<BorderRule> &
   getBorderRules() const noexcept {
-    return borderRules_;
+    return rules_.getBorderRules();
   }
   [[nodiscard]] const std::optional<BorderBlock> &
   getOptionalBorder() const noexcept {
-    return optionalBorder_;
+    return rules_.getOptionalBorder();
+  }
+  [[nodiscard]] const GroundRuleStore &getRules() const noexcept {
+    return rules_;
   }
 
   uint16_t getPreviewItemId() const override;
@@ -118,39 +118,10 @@ public:
   static std::string normalizeName(const std::string &value);
 
 private:
-  struct SpecificCaseWorkItem {
-    const SpecificCaseBlock *specificCase = nullptr;
-    const GroundBrush *ownerBrush = nullptr;
-  };
-
-  bool hasDrawableGroundItem(uint16_t itemId) const;
-  bool hasAnyDrawableGroundItem() const noexcept;
-  uint16_t selectWeightedItem(
-      const std::vector<std::pair<uint16_t, uint32_t>> &items,
-      std::mt19937 *rng = nullptr) const;
-  void updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
-                         std::mt19937 *rng = nullptr,
-                         const DrawContext *ctx = nullptr) const;
-  void applySpecificCases(
-      Domain::Tile &tile,
-      const std::vector<SpecificCaseWorkItem> &specificCases) const;
-  bool hasOuterZilchBorderRule() const;
-  void unregisterUnusedBorderItems(
-      const std::unordered_set<uint16_t> &candidateItemIds);
-
   BrushRegistry &registry_;
   std::string normalizedName_;
   int zOrder_ = 0;
-  std::vector<std::pair<uint16_t, uint32_t>> groundItems_;
-  std::vector<BorderRule> borderRules_;
-  std::optional<BorderBlock> optionalBorder_;
-  bool soloOptionalBorder_ = false;
-  bool randomize_ = true;
-  std::unordered_set<uint16_t> ownedItemIds_;
-  std::unordered_set<std::string> friendNames_;
-  std::unordered_set<std::string> enemyNames_;
-  bool allFriends_ = false;
-  bool allEnemies_ = false;
+  GroundRuleStore rules_;
 };
 
 } // namespace MapEditor::Brushes

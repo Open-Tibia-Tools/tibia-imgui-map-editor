@@ -1,20 +1,20 @@
 #pragma once
 
-#include "Domain/CopyBuffer.h"
-#include "Domain/Position.h"
 #include <vector>
 
 namespace MapEditor {
 
 namespace Domain {
+struct CopiedTile;
 class IZoneClipboardPayload;
-}
+struct Position;
+} // namespace Domain
 
 namespace Core {
 
 /**
  * Narrow role interface for interactive floating paste-preview lifecycle.
- * Isolates Domain/CopyBuffer.h coupling from non-paste consumers.
+ * Uses forward declarations to avoid coupling Core/ to Domain/ headers.
  */
 class ISessionPasteView {
 public:
@@ -23,7 +23,7 @@ public:
   [[nodiscard]] virtual bool isPasting() const = 0;
   [[nodiscard]] virtual bool isPasteReplaceMode() const = 0;
   virtual void
-  startPaste(const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
+  startPaste(const std::vector<Domain::CopiedTile> &tiles,
              bool replace_mode = false,
              const Domain::IZoneClipboardPayload *zone_payload = nullptr) = 0;
   virtual void cancelPaste() = 0;

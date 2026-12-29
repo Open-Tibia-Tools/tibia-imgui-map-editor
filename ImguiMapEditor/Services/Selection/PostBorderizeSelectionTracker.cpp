@@ -7,6 +7,7 @@
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
+#include "Services/Selection/SelectionEntityOps.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
 
@@ -47,7 +48,7 @@ namespace {
       return false;
     }
   }
-  return SelectionService::isBorderLayerItem(
+  return SelectionEntityOps::isBorderLayerItem(
       item, registry ? registry->getClientDataService() : nullptr);
 }
 

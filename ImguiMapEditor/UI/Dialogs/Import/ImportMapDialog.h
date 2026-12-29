@@ -3,7 +3,6 @@
 #include "Core/IFileDialogService.h"
 #include "Domain/Position.h"
 #include <filesystem>
-#include <functional>
 #include <string>
 
 namespace MapEditor::UI {
@@ -27,14 +26,11 @@ public:
     Cancelled  // User cancelled
   };
 
-  using BrowseCallback = std::function<std::filesystem::path()>;
-
   void show();
   Result render();
 
   [[nodiscard]] const ImportOptions &getOptions() const { return options_; }
   [[nodiscard]] bool isOpen() const { return is_open_; }
-  void setBrowseCallback(BrowseCallback cb) { on_browse_ = std::move(cb); }
   void setFileDialogService(Core::IFileDialogService *service) noexcept {
     file_dialog_service_ = service;
   }
@@ -51,7 +47,6 @@ private:
   std::string path_buffer_;
   std::string last_checked_path_;
   bool source_file_exists_ = false;
-  BrowseCallback on_browse_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
 };

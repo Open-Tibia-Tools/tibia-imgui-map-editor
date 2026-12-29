@@ -313,12 +313,12 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
   const float tileSizeF = static_cast<float>(tileSize);
   const TooltipLayoutOptions layoutOptions{
       .tileSize = tileSizeF,
-      .textMetrics = queryTooltipTextMetricsImGui(tileSizeF),
+      .textMetrics = queryTooltipTextMetricsImGui(),
   };
   cachedLayout_ = computeTooltipCardLayout(
       cachedCard_,
-      [tileSizeF](TooltipTextRole role, std::string_view text) {
-        return measureTooltipTextImGui(role, text, tileSizeF);
+      [](TooltipTextRole role, std::string_view text) {
+        return measureTooltipTextImGui(role, text);
       },
       dpiScale, layoutOptions);
   cacheValid_ = true;

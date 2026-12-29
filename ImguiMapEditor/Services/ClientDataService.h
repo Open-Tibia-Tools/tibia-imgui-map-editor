@@ -1,30 +1,38 @@
 #pragma once
+
+#include "Core/TileIndicatorTypes.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
-#include "Domain/FluidColorMap.h"
-#include "Domain/ItemType.h"
-#include "Domain/ItemDefinitionStore.h"
-#include "Domain/PreviewInteractionRules.h"
-#include "Services/GamePreview/PreviewInteractionCatalog.h"
 #include "Domain/CreatureType.h"
+#include "Domain/FluidColorMap.h"
+#include "Domain/IClientDataProvider.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "Domain/ItemType.h"
 #include "Domain/MountDefinition.h"
+#include "Domain/PreviewInteractionRules.h"
 #include "IO/ISpriteSource.h"
 #include "IO/OtbReader.h"
 #include "IO/Protobuf/ProtobufSpriteStore.h"
-#include "IO/SrvReader.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "IO/SprReader.h"
-#include "IO/Readers/DatReaderFactory.h"
-#include "IO/CreatureXmlReader.h"
-#include "IO/ItemXmlReader.h"
+#include "Services/ClientCreatureRegistry.h"
+#include "Services/GamePreview/PreviewInteractionCatalog.h"
+
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace MapEditor {
 namespace Services {
+
+class TechnicalItemRegistry;
 
 /**
  * Result of client data loading
@@ -54,12 +62,13 @@ using LoadProgressCallback = std::function<void(int percent, const std::string& 
 
 /**
  * Orchestrates loading of client data files (OTB, SRV, DAT, SPR, Protobuf/JSON).
- * Manages the item type database with server ID -> client ID mapping.
+ * Manages the item type database with server ID -> client ID mapping and
+ * delegates creature/mount/outfit storage to ClientCreatureRegistry.
  */
-class ClientDataService {
+class ClientDataService : public Domain::IClientDataProvider {
 public:
     ClientDataService() = default;
-    ~ClientDataService() = default;
+    ~ClientDataService() override = default;
 
     // Non-copyable
     ClientDataService(const ClientDataService&) = delete;
@@ -114,15 +123,20 @@ public:
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
     Domain::ItemDataSource getDataSource() const { return data_source_; }
     void setDataSource(Domain::ItemDataSource data_source) noexcept { data_source_ = data_source; }
+
+    // Resolved ID-space capabilities (single source of truth in ItemDefinitionResolver).
+    [[nodiscard]] bool usesServerIdSpace() const noexcept;
+    [[nodiscard]] bool usesClientIdAsItemId() const noexcept;
+
     [[nodiscard]] std::optional<Domain::FluidMapping> getDetectedFluidMapping() const noexcept {
         return detected_fluid_mapping_;
     }
     [[nodiscard]] uint64_t getCatalogEpoch() const noexcept { return catalog_epoch_; }
 
-    const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
+    const Domain::ItemDefinitionStore& getItemDefinitionStore() const override { return item_store_; }
     Domain::ItemDefinitionStore& getMutableItemDefinitionStore() { return item_store_; }
 
-    const Domain::ItemType* getItemTypeByServerId(uint32_t server_id) const {
+    const Domain::ItemType* getItemTypeByServerId(uint32_t server_id) const override {
         return item_store_.getItemTypeByServerId(server_id);
     }
 
@@ -131,22 +145,24 @@ public:
     }
 
     // Resolve item/lookItem by ServerID first, falling back to ClientID
-    // only on Protobuf/DAT catalogs where ClientID is authoritative (never OTB).
-    [[nodiscard]] const Domain::ItemType* resolveItemTypeByLookId(uint32_t id) const {
-        if (const auto* by_sid = item_store_.getItemTypeByServerId(id)) {
-            return by_sid;
-        }
-        if (data_source_ == Domain::ItemDataSource::Protobuf ||
-            data_source_ == Domain::ItemDataSource::DAT) {
-            return item_store_.getItemTypeByClientId(id);
-        }
-        return nullptr;
-    }
+    // only on client-ID-authoritative catalogs (DAT / Protobuf).
+    [[nodiscard]] const Domain::ItemType* resolveItemTypeByLookId(uint32_t id) const;
+
+    // Classify a resolved ItemType or raw item ID against TechnicalItemRegistry
+    // using the active client's resolved ID-space capability (client-ID matching
+    // when client_data is null).
+    [[nodiscard]] static Core::TileIndicatorType classifyTechnicalItem(
+        const Domain::ItemType* type,
+        const ClientDataService* client_data,
+        const TechnicalItemRegistry* tech_items) noexcept;
+    [[nodiscard]] static Core::TileIndicatorType classifyTechnicalItemId(
+        uint32_t item_id,
+        const ClientDataService* client_data,
+        const TechnicalItemRegistry* tech_items) noexcept;
 
     void registerDoorToggleMapping(uint16_t from_id, uint16_t to_id);
     void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
     [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
-    [[nodiscard]] uint16_t resolveOpenedHoleId(uint16_t server_id) const noexcept;
 
     bool loadPreviewItemsToml(const std::filesystem::path& toml_path,
                               bool layer_on_existing = false);
@@ -156,28 +172,51 @@ public:
         return preview_interactions_;
     }
 
-    const Domain::CreatureType* getCreatureType(const std::string& name) const;
-    const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const;
-    [[nodiscard]] const Domain::CreatureType* findCreatureTypeAnyKind(std::string_view name) const;
+    const Domain::CreatureType* getCreatureType(const std::string& name) const {
+        return creature_registry_.getCreatureType(name);
+    }
+    const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const {
+        return creature_registry_.getCreatureType(name, isNpc);
+    }
+    [[nodiscard]] const Domain::CreatureType* findCreatureTypeAnyKind(std::string_view name) const {
+        return creature_registry_.findCreatureTypeAnyKind(name);
+    }
     Domain::CreatureType* addMissingCreatureType(const std::string& name, bool isNpc);
-    [[nodiscard]] bool hasMissingCreatureTypes() const noexcept;
-    [[nodiscard]] std::vector<const Domain::CreatureType*> getMissingCreatureTypes() const;
+    [[nodiscard]] bool hasMissingCreatureTypes() const noexcept {
+        return creature_registry_.hasMissingCreatureTypes();
+    }
+    [[nodiscard]] std::vector<const Domain::CreatureType*> getMissingCreatureTypes() const {
+        return creature_registry_.getMissingCreatureTypes();
+    }
     [[nodiscard]] const Domain::Outfit* resolveCreatureDisplayOutfitPtr(
         const Domain::Outfit* instanceOutfit,
         std::string_view name,
-        bool isNpc) const;
+        bool isNpc) const override {
+        return creature_registry_.resolveCreatureDisplayOutfitPtr(
+            instanceOutfit, name, isNpc, loaded_);
+    }
     [[nodiscard]] Domain::Outfit resolveCreatureDisplayOutfit(
         const Domain::Outfit& instanceOutfit,
         std::string_view name,
-        bool isNpc) const;
-    const std::vector<Domain::MountDefinition>& getMounts() const { return mounts_; }
-    const Domain::MountDefinition* getMountByClientId(uint16_t client_id) const;
+        bool isNpc) const {
+        return creature_registry_.resolveCreatureDisplayOutfit(
+            instanceOutfit, name, isNpc, loaded_);
+    }
+    const std::vector<Domain::MountDefinition>& getMounts() const {
+        return creature_registry_.getMounts();
+    }
+    const Domain::MountDefinition* getMountByClientId(uint16_t client_id) const {
+        return creature_registry_.getMountByClientId(client_id);
+    }
     void registerOutfitData(IO::ClientItem outfit);
 
-    const IO::ClientItem* getOutfitData(uint32_t lookType) const;
-    std::vector<uint32_t> getOutfitSpriteIds(uint32_t lookType) const;
-    const std::unordered_map<uint16_t, IO::ClientItem>& getOutfits() const;
-    size_t getOutfitCount() const { return outfits_.size(); }
+    const IO::ClientItem* getOutfitData(uint32_t lookType) const {
+        return creature_registry_.getOutfitData(lookType);
+    }
+    const std::unordered_map<uint16_t, IO::ClientItem>& getOutfits() const {
+        return creature_registry_.getOutfits();
+    }
+    size_t getOutfitCount() const { return creature_registry_.getOutfitCount(); }
 
     /**
      * Get legacy SPR reader (nullptr for Protobuf clients).
@@ -202,8 +241,9 @@ public:
     uint32_t getMaxServerId() const { return max_server_id_; }
     uint32_t getMaxClientId() const { return max_client_id_; }
 
-    const std::vector<std::unique_ptr<Domain::CreatureType>>& getCreatures() const { return creatures_; }
-    const std::unordered_map<std::string, Domain::CreatureType*>& getCreatureMap() const { return creature_map_; }
+    const std::vector<std::unique_ptr<Domain::CreatureType>>& getCreatures() const {
+        return creature_registry_.getCreatures();
+    }
 
     void clear();
 
@@ -236,20 +276,8 @@ private:
     std::vector<IO::ClientItem> client_item_fragments_;
     std::unordered_map<uint32_t, size_t> client_item_fragment_index_;
 
-    // Creature storage
-    std::vector<std::unique_ptr<Domain::CreatureType>> creatures_;
-    std::unordered_map<std::string, Domain::CreatureType*> creature_map_;
-    std::unordered_map<std::string, Domain::CreatureType*> monster_map_;
-    std::unordered_map<std::string, Domain::CreatureType*> npc_map_;
-    std::vector<Domain::MountDefinition> mounts_;
-    std::unordered_map<uint16_t, size_t> mount_by_client_id_;
-
-    // Outfit storage (from DAT / Protobuf for creature sprite lookup)
-    std::vector<IO::ClientItem> outfits_;
-    std::vector<uint32_t> outfit_flat_index_;
-    std::unordered_map<uint32_t, size_t> outfit_index_;
-    mutable std::unordered_map<uint16_t, IO::ClientItem> outfits_by_id_cache_;
-    mutable bool outfits_cache_dirty_ = true;
+    // Creature, mount, and outfit catalog collaborator
+    ClientCreatureRegistry creature_registry_;
 
     // Sprite sources
     std::shared_ptr<IO::ISpriteSource> sprite_source_;

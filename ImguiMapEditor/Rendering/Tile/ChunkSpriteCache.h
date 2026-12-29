@@ -158,7 +158,6 @@ public:
   [[nodiscard]] size_t getTotalSprites() const noexcept {
     return total_cached_instances_;
   }
-  [[nodiscard]] size_t getSlabCount() const noexcept { return slabs_.size(); }
 
 private:
   struct FreeBlock {

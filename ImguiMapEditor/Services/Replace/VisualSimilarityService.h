@@ -6,12 +6,10 @@
 #include "Services/Replace/VisualStage2Reranker.h"
 #include "Utils/HashUtils.h"
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -43,8 +41,7 @@ struct VisualSimilarityContext {
  * Pure-CPU Find Similar Items engine (unified OKLab Hybrid V2 Auto 2-Pass):
  *   - Visual V2 Two-Stage Retrieve -> Instant Re-Rank (< 0.05 ms)
  *   - Optional 10-stage property hard filter + 16-bit `kSemanticFlags`
- *   - Synchronous/incremental indexing (`indexAll`, `stepIndexingCount`, `stepIndexing`)
- *   - Background `std::jthread` worker pool + asset-hash-keyed binary disk cache (v2)
+ *   - Background `std::jthread` worker pool + asset-hash-keyed binary disk cache (v3)
  */
 class VisualSimilarityService {
 public:
@@ -68,13 +65,7 @@ public:
     [[nodiscard]] Domain::Replace::VisualIndexingProgress
     getIndexingProgress() const noexcept;
 
-    // Synchronous / incremental indexing (headless, MCP, deterministic tests)
-    void indexAll(const VisualSimilarityContext& ctx);
-    bool stepIndexingCount(const VisualSimilarityContext& ctx, size_t count);
-    bool stepIndexing(const VisualSimilarityContext& ctx,
-                      std::chrono::microseconds budget);
-
-    // Background indexing & hash-keyed binary disk cache (schema v2)
+    // Background indexing & hash-keyed binary disk cache (schema v3)
     bool startBackgroundIndexing(const VisualSimilarityContext& ctx);
     bool pollBackgroundIndexing();
     void stopBackgroundIndexing();
@@ -84,11 +75,7 @@ public:
     findSimilar(const VisualSimilarityContext& ctx,
                 const Domain::Replace::SimilarItemsQuery& query);
 
-    // Single-item extraction & read-only index/metadata inspection
-    [[nodiscard]] std::optional<Domain::Replace::VisualIndexEntrySnapshot>
-    calculateItemData(const VisualSimilarityContext& ctx,
-                      uint16_t item_id) const;
-
+    // Read-only index/metadata inspection
     [[nodiscard]] const Domain::Replace::VisualIndexEntrySnapshot*
     findEntry(uint16_t item_id) const noexcept;
 
@@ -101,16 +88,6 @@ public:
     getItemClassLabel(uint16_t item_id) const noexcept {
         const SmartMetaEntry* meta = smart_meta_.find(item_id);
         return meta ? smartMetaDisplayLabel(*meta) : "Item";
-    }
-
-    [[nodiscard]] const std::vector<Domain::Replace::VisualIndexEntrySnapshot>&
-    getIndexedEntries() const noexcept {
-        return entries_;
-    }
-
-    // Diagnostic counter of Stage-1 full-catalog scans (tests verify Stage-2 cache hits).
-    [[nodiscard]] uint64_t getStage1ComputeCount() const noexcept {
-        return stage1_compute_count_;
     }
 
     // Count of top candidates inside the Primary Gate for the latest OKLab V2 query.
@@ -151,16 +128,10 @@ private:
     static constexpr size_t kMaxResultCacheEntries = 256u;
 
     [[nodiscard]] bool epochsMatch(const VisualSimilarityContext& ctx) const noexcept;
-    void ensureEpochAndSyncPlan(const VisualSimilarityContext& ctx);
-    bool stepSyncIndexing(const VisualSimilarityContext& ctx,
-                          size_t max_items,
-                          std::optional<std::chrono::microseconds> budget);
     void rebuildEntryLookup() noexcept;
     void commitNormalizedEntries(
         std::vector<Domain::Replace::VisualIndexEntrySnapshot>&& clean_entries,
         bool from_cache);
-    void finalizeEntries(std::vector<Domain::Replace::VisualIndexEntrySnapshot>&& items,
-                         bool from_cache);
 
     [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
     findSimilarOklabV2(const VisualSimilarityContext& ctx,
@@ -177,15 +148,7 @@ private:
                        Stage1CacheKeyHash>
         stage1_pool_cache_;
 
-    uint64_t stage1_compute_count_ = 0u;
     size_t last_rerank_gate_count_ = 0u;
-
-    // Synchronous incremental state
-    std::vector<uint16_t> sync_work_ids_;
-    size_t sync_cursor_ = 0u;
-    bool sync_initialized_ = false;
-    uint32_t sync_indexed_count_ = 0u;
-    uint32_t sync_total_count_ = 0u;
 
     // Epoch, identity & completion state
     bool has_epoch_ = false;
@@ -195,6 +158,7 @@ private:
     uint64_t indexed_brush_epoch_ = 0u;
     bool indexed_ = false;
     bool loaded_from_cache_ = false;
+    uint32_t completed_item_count_ = 0u;
 
     std::unique_ptr<BackgroundJobState> bg_job_;
 };

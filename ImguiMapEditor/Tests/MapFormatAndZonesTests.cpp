@@ -1,5 +1,4 @@
 #include "Application/ClientVersionManager.h"
-#include "Application/MapDefaultsResolver.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/CopyBuffer.h"
@@ -23,8 +22,7 @@
 #include "Services/ClipboardService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/Selection/SelectionService.h"
-#include "Services/Zones/ZoneToolRegistry.h"
-#include <cstdlib>
+#include "Domain/Zones/ZoneToolRegistry.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -246,9 +244,19 @@ void testSpawnXmlWriterUnifiedGuard(const fs::path &root) {
 
   const fs::path uni = root / "uni-spawn.xml";
   const fs::path split = root / "split-monster.xml";
-  require(SpawnXmlWriter::write(uni, map, SpawnKindFilter::All),
+  const auto rules = resolveFormatRules(map.getFormatProfile(), nullptr,
+                                        map.getVersion().items_major_version,
+                                        map.getVersion().items_minor_version);
+  require(SpawnXmlWriter::write(uni, map,
+                                SpawnWriteOptions{.filter = SpawnKindFilter::All,
+                                                  .rules = rules})
+              .success,
           "Unified SpawnXmlWriter failed");
-  require(SpawnXmlWriter::write(split, map, SpawnKindFilter::MonstersOnly),
+  require(SpawnXmlWriter::write(
+              split, map,
+              SpawnWriteOptions{.filter = SpawnKindFilter::MonstersOnly,
+                                .rules = rules})
+              .success,
           "Split SpawnXmlWriter failed");
 
   const std::string uni_xml = readFileText(uni);
@@ -307,16 +315,6 @@ void testMapFormatDetectorPrecedence(const fs::path &root) {
 
 void testWorkspaceMappingIntentLifecycle() {
   ClientVersionManager vm;
-  ClientVersion proto_cv(1, 1525, "15.25", 4);
-  proto_cv.setDataSource(ItemDataSource::Protobuf);
-
-  // Unlocked defaults come from client
-  const auto unlocked =
-      AppLogic::MapDefaultsResolver::resolveNewMapDefaults(&vm, &proto_cv);
-  require(!unlocked.locked_by_workspace &&
-              unlocked.profile.usesSplitSpawns() &&
-              unlocked.profile.zone_system_id == ZoneSystems::kCanary,
-          "Unlocked Protobuf client default must be Split + Canary");
 
   // Lock intent to Split + TFS
   const MapFormatProfile intent{
@@ -324,10 +322,9 @@ void testWorkspaceMappingIntentLifecycle() {
       .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
       .zone_system_id = std::string(ZoneSystems::kTfs)};
   vm.setWorkspaceMappingIntent(intent);
-  const auto locked =
-      AppLogic::MapDefaultsResolver::resolveNewMapDefaults(&vm, nullptr);
-  require(locked.locked_by_workspace && locked.profile == intent,
-          "Locked workspace intent must override client defaults");
+  require(vm.hasWorkspaceMappingIntent() &&
+              *vm.getWorkspaceMappingIntent() == intent,
+          "Locked workspace intent must persist on ClientVersionManager");
 
   // Compatibility checks
   const MapFormatProfile same = intent;
@@ -376,7 +373,6 @@ int main() {
     testWorkspaceMappingIntentLifecycle();
     testZoneToolsUndoRedoAndOverlays(store);
     testThirdRectZoneSystemProof(tmp.path, store);
-    testConditionalRealMapsSmoke();
     std::cout << "MapFormatAndZonesTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

@@ -7,7 +7,6 @@
 #include "Domain/MinimapViewState.h"
 #include "Domain/Search/SearchSessionState.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
-#include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Search/SearchResultLiveTracker.h"
@@ -58,7 +57,7 @@ public:
   EditorSession &operator=(EditorSession &&) = default;
 
   // Session ID
-  SessionID getID() const { return session_id_; }
+  SessionID getID() const noexcept override { return session_id_; }
 
   // Document access
   Domain::MapInstance *getDocument() { return document_.get(); }
@@ -102,14 +101,6 @@ public:
     return *selection_service_;
   }
 
-  /**
-   * Get selection data provider for rendering layer.
-   * Returns adapter that implements ISelectionDataProvider interface.
-   */
-  const Rendering::ISelectionDataProvider *getSelectionProvider() const {
-    return &selection_adapter_;
-  }
-
   // Selection operations
   void selectRegion(int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y,
                     int16_t z);
@@ -117,9 +108,9 @@ public:
   void deleteSelection() override;
 
   // Selection transformation helpers (undoable + precise tile invalidation)
-  size_t borderizeSelection();
-  size_t randomizeSelection();
-  size_t rotateSelection(bool clockwise = true);
+  size_t borderizeSelection() override;
+  size_t randomizeSelection() override;
+  size_t rotateSelection(bool clockwise = true) override;
 
   // Undo/Redo (resolves ItemTypes via client_data_ and restores selection)
   bool canUndo() const override { return document_->canUndo(); }
@@ -137,10 +128,10 @@ public:
   void setFilePath(const std::filesystem::path &path) {
     document_->setFilePath(path);
   }
-  std::string getDisplayName() const { return document_->getDisplayName(); }
+  std::string getDisplayName() const override { return document_->getDisplayName(); }
 
   // Dirty state (Delegated)
-  bool isModified() const { return document_->isModified(); }
+  bool isModified() const override { return document_->isModified(); }
   void setModified(bool modified) override {
     if (modified) {
       ++map_mutation_epoch_;
@@ -152,13 +143,21 @@ public:
   }
 
   // Precise tile invalidation + dirty state notification (avoids invalidateAll)
-  void notifyTilesMutated(std::span<const Domain::Position> positions) override;
+  void notifyTilesMutated(std::span<const Domain::Position> positions);
+
+protected:
+  void notifyTilesMutatedRange(const Domain::Position *positions,
+                               size_t count) override {
+    notifyTilesMutated(std::span<const Domain::Position>(positions, count));
+  }
+
+public:
 
   // Incrementally reconciles Search Results & active canvas pulse for mutated tiles
   void reconcileSearchResults(std::span<const Domain::Position> positions);
 
   // Reconciles all tracked Search Results & active pulse after bulk map ops
-  void reconcileTrackedSearchResults();
+  void reconcileTrackedSearchResults() override;
 
   // Modified callback (Delegated)
   using ModifiedCallback = Domain::MapInstance::ModifiedCallback;
@@ -250,7 +249,7 @@ public:
   }
   void updateUniquenessIndexForTiles(
       std::span<const Domain::Position> positions);
-  void invalidateUniquenessIndex() noexcept { uniqueness_index_.invalidate(); }
+  void invalidateUniquenessIndex() noexcept override { uniqueness_index_.invalidate(); }
 
 private:
   std::unique_ptr<Domain::MapInstance> document_;
@@ -282,9 +281,6 @@ private:
 
   // BE-1: Incremental Unique ID index (lazy-built, updated per mutated tile)
   Services::Properties::PropertyUniquenessIndex uniqueness_index_;
-
-  // Selection adapter for rendering (wraps SelectionService to ISelectionDataProvider)
-  mutable Rendering::SelectionDataProviderAdapter selection_adapter_;
 };
 
 } // namespace AppLogic

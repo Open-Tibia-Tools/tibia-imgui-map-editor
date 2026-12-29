@@ -37,14 +37,9 @@ public:
     uint16_t readU16();
     uint32_t readU32();
     uint64_t readU64();
-    
-    int8_t readS8();
+
     int16_t readS16();
-    int32_t readS32();
-    
-    float readFloat();
-    double readDouble();
-    
+
     // Read string (length-prefixed with 16-bit length)
     std::string readString();
     
@@ -56,27 +51,26 @@ public:
     bool readBytes(uint8_t* buffer, size_t count);
     
     // Position control
-    size_t tell() const;
-    bool seek(size_t position);
+    size_t tell() const noexcept;
     bool skip(size_t bytes);
-    bool seekRelative(int64_t offset);
-    
+
     // File info
-    size_t size() const { return file_size_; }
-    size_t remaining() const;
-    bool eof() const;
-    
+    size_t size() const noexcept { return file_size_; }
+    size_t remaining() const noexcept;
+    bool eof() const noexcept;
+
     // Error state
     bool good() const { return !error_ && file_.good(); }
-    bool hasError() const { return error_; }
-    const std::string& getError() const { return error_message_; }
+    bool hasError() const noexcept { return error_; }
+    const std::string& getError() const noexcept { return error_message_; }
     void clearError();
 
 private:
     void setError(const std::string& message);
-    
-    mutable std::ifstream file_;
+
+    std::ifstream file_;
     size_t file_size_ = 0;
+    size_t position_ = 0;
     bool error_ = false;
     std::string error_message_;
 };

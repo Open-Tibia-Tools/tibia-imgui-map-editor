@@ -1,6 +1,7 @@
 #include "PreviewOcclusionCollector.h"
 
 #include "Core/Config.h"
+#include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -11,28 +12,12 @@
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace MapEditor::Services::Preview {
 
 namespace {
-
-[[nodiscard]] inline uint64_t packWorldKey(int32_t x, int32_t y,
-                                           int16_t z) noexcept {
-  const uint64_t ux = static_cast<uint64_t>(static_cast<uint32_t>(x) & 0xFFFFFFu);
-  const uint64_t uy = static_cast<uint64_t>(static_cast<uint32_t>(y) & 0xFFFFFFu);
-  const uint64_t uz = static_cast<uint64_t>(static_cast<uint16_t>(z));
-  return (uz << 48) | (uy << 24) | ux;
-}
-
-[[nodiscard]] inline size_t hashPackedKey(uint64_t k) noexcept {
-  k ^= k >> 33;
-  k *= 0xff51afd7ed558ccdULL;
-  k ^= k >> 33;
-  k *= 0xc4ceb9fe1a85ec53ULL;
-  k ^= k >> 33;
-  return static_cast<size_t>(k);
-}
 
 [[nodiscard]] inline size_t nextPow2(size_t value, size_t minCap = 64) noexcept {
   size_t cap = minCap;
@@ -77,7 +62,7 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
     if (old.gen != gen) {
       continue;
     }
-    size_t idx = hashPackedKey(old.key) & mask;
+    size_t idx = Core::SplitMix64Hash{}(old.key) & mask;
     while (next[idx].gen == gen) {
       idx = (idx + 1) & mask;
     }
@@ -95,9 +80,7 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
   if (!techItems) {
     return true;
   }
-  const bool hasOtb =
-      clientData && clientData->getDataSource() != Domain::ItemDataSource::Protobuf;
-  return techItems->classify(type->server_id, type->client_id, hasOtb) ==
+  return ClientDataService::classifyTechnicalItem(type, clientData, techItems) ==
          Core::TileIndicatorType::None;
 }
 
@@ -177,9 +160,9 @@ PreviewOcclusionScratch::findCoveredSlot(int32_t x, int32_t y,
   if (covered_table_.empty() || covered_count_ == 0) {
     return nullptr;
   }
-  const uint64_t key = packWorldKey(x, y, z);
+  const uint64_t key = Domain::Position{x, y, z}.pack();
   const size_t mask = covered_table_.size() - 1;
-  size_t idx = hashPackedKey(key) & mask;
+  size_t idx = Core::SplitMix64Hash{}(key) & mask;
   while (covered_table_[idx].gen == covered_gen_) {
     if (covered_table_[idx].key == key) {
       return &covered_table_[idx];
@@ -232,9 +215,9 @@ void PreviewOcclusionScratch::upsertCoveredCell(int32_t x, int32_t y, int16_t z,
     growAndRehash(covered_table_, covered_gen_,
                   std::max<size_t>(128, covered_table_.size() * 2));
   }
-  const uint64_t key = packWorldKey(x, y, z);
+  const uint64_t key = Domain::Position{x, y, z}.pack();
   const size_t mask = covered_table_.size() - 1;
-  size_t idx = hashPackedKey(key) & mask;
+  size_t idx = Core::SplitMix64Hash{}(key) & mask;
   while (covered_table_[idx].gen == covered_gen_) {
     auto &slot = covered_table_[idx];
     if (slot.key == key) {
@@ -258,9 +241,9 @@ void PreviewOcclusionScratch::markPreviewTile(int32_t x, int32_t y, int16_t z) {
     growAndRehash(preview_table_, preview_gen_,
                   std::max<size_t>(64, preview_table_.size() * 2));
   }
-  const uint64_t key = packWorldKey(x, y, z);
+  const uint64_t key = Domain::Position{x, y, z}.pack();
   const size_t mask = preview_table_.size() - 1;
-  size_t idx = hashPackedKey(key) & mask;
+  size_t idx = Core::SplitMix64Hash{}(key) & mask;
   while (preview_table_[idx].gen == preview_gen_) {
     if (preview_table_[idx].key == key) {
       return;
@@ -276,9 +259,9 @@ bool PreviewOcclusionScratch::isPreviewTile(int32_t x, int32_t y,
   if (preview_table_.empty() || preview_count_ == 0) {
     return false;
   }
-  const uint64_t key = packWorldKey(x, y, z);
+  const uint64_t key = Domain::Position{x, y, z}.pack();
   const size_t mask = preview_table_.size() - 1;
-  size_t idx = hashPackedKey(key) & mask;
+  size_t idx = Core::SplitMix64Hash{}(key) & mask;
   while (preview_table_[idx].gen == preview_gen_) {
     if (preview_table_[idx].key == key) {
       return true;
@@ -295,9 +278,9 @@ bool PreviewOcclusionScratch::markVisitedIfNew(int32_t x, int32_t y,
     growAndRehash(visited_table_, visited_gen_,
                   std::max<size_t>(256, visited_table_.size() * 2));
   }
-  const uint64_t key = packWorldKey(x, y, z);
+  const uint64_t key = Domain::Position{x, y, z}.pack();
   const size_t mask = visited_table_.size() - 1;
-  size_t idx = hashPackedKey(key) & mask;
+  size_t idx = Core::SplitMix64Hash{}(key) & mask;
   while (visited_table_[idx].gen == visited_gen_) {
     if (visited_table_[idx].key == key) {
       return false;
@@ -542,11 +525,11 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
       int layer = 2;
       float elevOffset = 0.0f;
     };
-    ResolvedItem stackBuf[32];
+    std::array<ResolvedItem, 32> stackBuf{};
     std::vector<ResolvedItem> heapBuf;
     size_t rCount = 0;
-    ResolvedItem *resolved = stackBuf;
-    if (tile.items.size() > 32) {
+    ResolvedItem *resolved = stackBuf.data();
+    if (tile.items.size() > stackBuf.size()) {
       heapBuf.resize(tile.items.size());
       resolved = heapBuf.data();
     }

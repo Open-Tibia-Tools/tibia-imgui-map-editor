@@ -136,24 +136,6 @@ CleanupResult MapCleanupService::cleanInvalidItems(
         std::move(on_progress));
 }
 
-CleanupResult MapCleanupService::clearDeprecatedItems(
-    Domain::ChunkedMap& map,
-    const ClientDataService& client_data,
-    ProgressCallback on_progress)
-{
-    return removeMatchingItemsAcrossMap(
-        map,
-        [&client_data](const Domain::Item& item) noexcept {
-            const Domain::ItemType* type =
-                client_data.getItemTypeByServerId(item.getServerId());
-            if (!type) {
-                type = item.getType();
-            }
-            return isItemDeprecated(type);
-        },
-        std::move(on_progress));
-}
-
 CleanupResult MapCleanupService::cleanHouseItems(
     Domain::ChunkedMap& map,
     const ClientDataService& client_data,
@@ -210,65 +192,6 @@ CleanupResult MapCleanupService::cleanHouseItems(
                     item_type = item->getType();
                 }
                 if (isItemDroppedOnHouseTile(item_type, policy)) {
-                    tile->removeItem(idx);
-                    result.items_removed++;
-                    tile_changed = true;
-                }
-            }
-            if (tile_changed) {
-                map.markChanged();
-            }
-            
-            // Progress callback
-            if (on_progress && result.tiles_processed % 10000 == 0) {
-                float progress = static_cast<float>(result.tiles_processed) / 
-                                 static_cast<float>(result.total_tiles);
-                on_progress(progress);
-            }
-        });
-    }
-    
-    if (on_progress) {
-        on_progress(1.0f);
-    }
-    
-    return result;
-}
-
-CleanupResult MapCleanupService::removeItemsById(
-    Domain::ChunkedMap& map,
-    uint16_t item_id,
-    ProgressCallback on_progress)
-{
-    CleanupResult result;
-    result.total_tiles = map.getTileCount();
-    
-    if (result.total_tiles == 0) {
-        return result;
-    }
-    
-    for (int16_t z = Domain::ChunkedMap::FLOOR_MIN; z <= Domain::ChunkedMap::FLOOR_MAX; ++z) {
-        map.forEachTileOnFloorMutable(z, [&](Domain::Tile* tile) {
-            if (!tile) return;
-            
-            result.tiles_processed++;
-            bool tile_changed = false;
-            
-            // Check ground item
-            if (tile->hasGround()) {
-                Domain::Item* ground = tile->getGround();
-                if (ground && ground->getServerId() == item_id) {
-                    tile->removeGround();
-                    result.items_removed++;
-                    tile_changed = true;
-                }
-            }
-            
-            // Check stacked items - iterate backwards to safely remove
-            const auto& items = tile->getItems();
-            for (size_t i = items.size(); i > 0; --i) {
-                size_t idx = i - 1;
-                if (items[idx] && items[idx]->getServerId() == item_id) {
                     tile->removeItem(idx);
                     result.items_removed++;
                     tile_changed = true;

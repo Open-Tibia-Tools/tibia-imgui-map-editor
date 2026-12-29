@@ -1,7 +1,7 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "BrushActivationRotationTests.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
@@ -9,6 +9,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
@@ -17,6 +18,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ConfigService.h"
@@ -40,6 +42,7 @@ namespace {
 using namespace BucketFillTestHelpers;
 using namespace MapEditor;
 using namespace MapEditor::Core;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::UI::Tools;
 
 void testToolStateAndMagicWandCoexistence() {
@@ -80,7 +83,7 @@ void testToolStateAndMagicWandCoexistence() {
         "setBrush from Select must transition to Paint");
 
   // Selection survives brush changes (no forced clear).
-  selection.selectGround(map.get(), {1, 2, 7});
+  selection.addEntity(SelectionEntry::forGround({1, 2, 7}, 100u));
   ::TestHarness::setTestBrush(ctrl, g2);
   check(!selection.isEmpty() && selection.isGroundSelected({1, 2, 7}),
         "Changing brush must preserve SelectionService");
@@ -112,7 +115,9 @@ void testToolStateAndMagicWandCoexistence() {
   Domain::SelectionSettings selSettings;
   selSettings.magic_wand_mode =
       static_cast<int>(Domain::MagicWandMode::Neighbour);
-  Controllers::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&sessionMode);
   ctrl.initialize(session.getMap(), &session.getHistoryManager(), nullptr);
@@ -180,7 +185,9 @@ void testStyleASelectionMaskAndContextMenuFill() {
   Services::BrushSettingsService settings;
   settings.setAutoBorder(false);
   Domain::SelectionSettings selSettings;
-  Controllers::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
 
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr);
@@ -192,9 +199,9 @@ void testStyleASelectionMaskAndContextMenuFill() {
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&mode);
 
-  selection.selectGround(&map, {2, 5, 7});
-  selection.selectGround(&map, {3, 5, 7});
-  selection.selectGround(&map, {3, 5, 6});
+  selection.addEntity(SelectionEntry::forGround({2, 5, 7}, 200u));
+  selection.addEntity(SelectionEntry::forGround({3, 5, 7}, 200u));
+  selection.addEntity(SelectionEntry::forGround({3, 5, 6}, 200u));
 
   ::TestHarness::setTestBrush(ctrl, dst);
   check(mode.toggleBucketMode(), "Enter Bucket with active mask");
@@ -324,7 +331,7 @@ void testTownTempleRegistryAndRightClickPreservation() {
     map.createNew(8, 8, 1098);
     map.getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
     Services::Selection::SelectionService sel;
-    sel.selectGround(&map, {2, 2, 7});
+    sel.addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
     const auto snap = sel.createSnapshot();
     sel.clear();
     const uint64_t revBefore = sel.getRevision();
@@ -346,7 +353,9 @@ void testTownTempleRegistryAndRightClickPreservation() {
   reg.addBrush(std::move(g1));
 
   Domain::SelectionSettings selSettings;
-  Controllers::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(
+      selSettings, nullptr,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
   Services::BrushSettingsService settings;
   Services::Preview::PreviewService preview;
   BrushController ctrl;
@@ -360,7 +369,7 @@ void testTownTempleRegistryAndRightClickPreservation() {
   inputCtrl.setModeCoordinator(&mode);
 
   ::TestHarness::setTestBrush(ctrl, g1p);
-  session.getSelectionService().selectGround(session.getMap(), {2, 2, 7});
+  session.getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   check(mode.toggleBucketMode(), "Enter Bucket");
   inputCtrl.onRightClick({5, 5, 7}, 0, {1.0f, 1.0f}, &session, 1.0f, 0);
   check(ctrl.isBucketMode() &&
@@ -414,7 +423,8 @@ void testCtrlDIgnoreUntilReleased() {
         "Initial held Ctrl after Ctrl+D must not enable erase modifier");
   check(!ctrl.confirmBucketAt({3, 3, 7}, Modifiers::Ctrl) &&
             caP->ownsItem(t->getItem(0)) &&
-            ctrl.isIgnoringBucketCtrlUntilReleased(),
+            (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+             Modifiers::Ctrl) == 0,
         "Held Ctrl after Ctrl+D must keep preview/commit parity");
   (void)ctrl.resolveEffectiveBucketModifiers(0);
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
@@ -429,12 +439,12 @@ void testCtrlDIgnoreUntilReleased() {
   ::TestHarness::setTestBrush(ctrl, cbP);
   check(mode.toggleBucketMode(true), "Enter Carpet Bucket toggle");
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
-         Modifiers::Ctrl) == 0 &&
-            ctrl.isIgnoringBucketCtrlUntilReleased(),
+         Modifiers::Ctrl) == 0,
         "Toggle-mode Ctrl+D must suppress erase modifier while Ctrl is held");
   check(ctrl.confirmBucketAt({3, 3, 7}, Modifiers::Ctrl) &&
             cbP->ownsItem(t->getItem(0)) &&
-            ctrl.isIgnoringBucketCtrlUntilReleased(),
+            (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+             Modifiers::Ctrl) == 0,
         "Click with held Ctrl after Ctrl+D must swap (not erase) and keep guard");
   (void)ctrl.resolveEffectiveBucketModifiers(0);
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
@@ -488,7 +498,11 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   ViewSettings viewSettings;
   UI::IngameBoxWindow ingameBox;
   AppLogic::MapTabManager tabManager;
-  tabManager.createNewMap(16, 16, 1098);
+  {
+    auto initMap = std::make_unique<Domain::ChunkedMap>();
+    initMap->createNew(16, 16, 1098);
+    tabManager.openMap(std::move(initMap));
+  }
   auto *session = tabManager.getActiveSession();
   session->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
 
@@ -515,7 +529,8 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, false);
   check(ctrl.isBucketMode() && !ctrl.isBucketHoldActive(),
         "Toggle mode Ctrl+D must activate persistent Bucket mode");
-  check(ctrl.isIgnoringBucketCtrlUntilReleased(),
+  check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+         Modifiers::Ctrl) == 0,
         "Toggle mode Ctrl+D must suppress initial held Ctrl erase flash");
 
   hkCtrl.processKey(KeyCode::D, KeyMod::Control, true, true);
@@ -541,7 +556,7 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   hkPanel.setSelectionSettings(&selSettings);
   selSettings.tool_shortcuts_press_to_hold = false;
   modeCoord.toggleBucketMode(true);
-  session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
+  session->getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   check(ctrl.isBucketMode() && !session->getSelectionService().isEmpty(),
         "Precondition: Bucket active and tile selected");
   check(!modeCoord.isMagicWandToggled() && !modeCoord.cancelMagicWandToggle(),
@@ -567,7 +582,11 @@ void testImGuiShortcutsAndEscapeLayering() {
   ViewSettings viewSettings;
   UI::IngameBoxWindow ingameBox;
   AppLogic::MapTabManager tabManager;
-  tabManager.createNewMap(16, 16, 1098);
+  {
+    auto initMap = std::make_unique<Domain::ChunkedMap>();
+    initMap->createNew(16, 16, 1098);
+    tabManager.openMap(std::move(initMap));
+  }
   auto *session = tabManager.getActiveSession();
   session->getMap()->getOrCreateTile({2, 2, 7})->emplaceGround(100, nullptr);
 
@@ -607,7 +626,8 @@ void testImGuiShortcutsAndEscapeLayering() {
     io.AddKeyEvent(ImGuiKey_Tab, tabDown);
     ImGui::NewFrame();
     io.WantTextInput = wantText;
-    panel.syncToolShortcuts(hovered, focused, popup);
+    panel.syncToolShortcuts(
+        {.is_hovered = hovered, .is_focused = focused, .any_popup_open = popup});
     ImGui::EndFrame();
   };
 
@@ -635,7 +655,7 @@ void testImGuiShortcutsAndEscapeLayering() {
   pump(true, false, false, false, true, true);
   pump(false, false, false, false, true, true);
   check(modeCoord.isMagicWandToggled(), "Tab inside Bucket toggles Magic Wand ON");
-  session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
+  session->getSelectionService().addEntity(SelectionEntry::forGround({2, 2, 7}, 100u));
   hkPanel.processKey(KeyCode::Escape, KeyMod::None, true, false);
   check(!modeCoord.isMagicWandToggled() &&
             !session->getSelectionService().isEmpty() &&

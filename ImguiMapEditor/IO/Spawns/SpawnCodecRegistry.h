@@ -15,8 +15,6 @@ public:
 
   [[nodiscard]] const ISpawnCodec *find(std::string_view codec_id) const noexcept;
   [[nodiscard]] const ISpawnCodec *
-  findForMode(Domain::SpawnStorageMode mode) const noexcept;
-  [[nodiscard]] const ISpawnCodec *
   findForRootTag(std::string_view root_tag) const noexcept;
 
   [[nodiscard]] const std::vector<std::unique_ptr<ISpawnCodec>> &

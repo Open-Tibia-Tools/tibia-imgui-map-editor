@@ -6,7 +6,6 @@
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Utils/SpriteEmitter.h"
 #include "Services/ClientDataService.h"
-#include "Services/TechnicalItemRegistry.h"
 
 #include <cmath>
 #include <cstdint>
@@ -37,13 +36,8 @@ isItemRenderInvalid(const Domain::Item *item, const Domain::ItemType *type,
 classifyTechnicalItem(const Domain::ItemType *type,
                       const Services::ClientDataService *client_data,
                       const Services::TechnicalItemRegistry *tech_items) noexcept {
-  if (!type || !tech_items) {
-    return Core::TileIndicatorType::None;
-  }
-  const bool has_otb =
-      client_data &&
-      client_data->getDataSource() != Domain::ItemDataSource::Protobuf;
-  return tech_items->classify(type->server_id, type->client_id, has_otb);
+  return Services::ClientDataService::classifyTechnicalItem(
+      type, client_data, tech_items);
 }
 
 [[nodiscard]] inline bool
@@ -74,16 +68,23 @@ tileHasNonTechBlocking(const Domain::Tile &tile,
   return false;
 }
 
+struct SpriteRenderFlagOptions {
+  bool is_ground = false;
+  bool is_border = false;
+  bool is_blocking = false;
+  bool is_house_tile = false;
+  bool is_selected = false;
+};
+
 [[nodiscard]] inline uint32_t
-buildSpriteRenderFlags(bool is_ground, bool is_border, bool is_blocking,
-                       bool is_house_tile, bool is_selected) noexcept {
+buildSpriteRenderFlags(const SpriteRenderFlagOptions &opts) noexcept {
   using namespace Core::TileRenderFlags;
   uint32_t flags = 0u;
-  if (is_ground) flags |= IS_GROUND;
-  if (is_border) flags |= IS_BORDER;
-  if (is_blocking) flags |= IS_BLOCKING;
-  if (is_house_tile) flags |= IS_HOUSE_TILE;
-  if (is_selected) flags |= IS_SELECTED;
+  if (opts.is_ground) flags |= IS_GROUND;
+  if (opts.is_border) flags |= IS_BORDER;
+  if (opts.is_blocking) flags |= IS_BLOCKING;
+  if (opts.is_house_tile) flags |= IS_HOUSE_TILE;
+  if (opts.is_selected) flags |= IS_SELECTED;
   return flags;
 }
 

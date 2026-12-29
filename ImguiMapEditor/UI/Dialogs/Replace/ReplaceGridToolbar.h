@@ -36,16 +36,20 @@ struct ReplaceGridToolbarState {
   void clearFilter() noexcept { filter_buf[0] = '\0'; }
 };
 
+struct ReplaceGridToolbarOptions {
+  bool show_score_toggle = false;
+  bool show_sort_buttons = true;
+};
+
 /**
  * Renders the compact square icon-only toolbar (optional Sort Asc/Desc, Labels,
  * Size, Brush Indicator, Grid Spacing, optional Similarity Score %, and Search).
  * Returns true if any view/filter state changed.
  */
-inline bool renderReplaceGridToolbar(const char *id_prefix,
-                                     ReplaceGridToolbarState &state,
-                                     bool show_score_toggle,
-                                     bool *view_prefs_changed_out = nullptr,
-                                     bool show_sort_buttons = true) {
+inline bool renderReplaceGridToolbar(
+    const char *id_prefix, ReplaceGridToolbarState &state,
+    const ReplaceGridToolbarOptions &opts = {},
+    bool *view_prefs_changed_out = nullptr) {
   namespace SC = SemanticColors;
   constexpr std::array<int, 5> kTileSizePresets{32, 48, 64, 96, 128};
   constexpr std::array<std::pair<int, const char *>, 3> kSpacingPresets{{
@@ -83,7 +87,7 @@ inline bool renderReplaceGridToolbar(const char *id_prefix,
     }
   };
 
-  if (show_sort_buttons) {
+  if (opts.show_sort_buttons) {
     const bool has_sort = (state.sort_key != Services::PaletteSortKey::Default);
     Utils::RenderSquareMenuButton(
         "sort_asc", ICON_FA_ARROW_DOWN_A_Z, "Sort ascending (A-Z)",
@@ -145,7 +149,7 @@ inline bool renderReplaceGridToolbar(const char *id_prefix,
         }
       },
       false, false, SC::INFO, btn_sz);
-  if (show_score_toggle) {
+  if (opts.show_score_toggle) {
     ImGui::SameLine(0.0f, kGap);
     if (Utils::RenderSquareIconButton(
             "score_chips", ICON_FA_PERCENT,

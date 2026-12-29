@@ -4,23 +4,24 @@
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
+#include "Services/Zones/TileFlagColors.h"
 #include "UI/Core/Typography.h"
-#include "Utils/TileFlagColors.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace MapEditor::Rendering {
 namespace {
 
-inline ImU32 toImU32(const Utils::FlagRgba &c) noexcept {
+inline ImU32 toImU32(const Services::Zones::FlagRgba &c) noexcept {
   return IM_COL32(c.r, c.g, c.b, c.a);
 }
 
 void drawMaskWash(ImDrawList *dl, ImVec2 tl, ImVec2 br, uint8_t mask) {
-  ImU32 cols[4];
-  int count = 0;
-  for (const auto &def : Utils::kPlayableFlagVisuals) {
-    if ((mask & def.maskBit) != 0) {
+  std::array<ImU32, 4> cols{};
+  size_t count = 0;
+  for (const auto &def : Services::Zones::kPlayableFlagVisuals) {
+    if ((mask & def.maskBit) != 0 && count < cols.size()) {
       cols[count++] = toImU32(def.wash);
     }
   }
@@ -56,7 +57,7 @@ void TileFlagOverlay::drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl,
   if (!draw_list) {
     return;
   }
-  const uint8_t mask = Utils::toPlayableFlagMask(flags);
+  const uint8_t mask = Services::Zones::toPlayableFlagMask(flags);
   if (mask != 0) {
     drawMaskWash(draw_list, tl, br, mask);
   }
@@ -65,9 +66,8 @@ void TileFlagOverlay::drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl,
 void TileFlagOverlay::render(ImDrawList *draw_list,
                              const Domain::ICoordinateTransformer &camera,
                              const Domain::ChunkedMap *map, int16_t floor,
-                             bool show_special_tiles, bool show_zone_borders,
-                             bool always_show_zones) {
-  if (!draw_list || !show_special_tiles || !map) {
+                             const TileFlagRenderOptions &opts) {
+  if (!draw_list || !opts.show_special_tiles || !map) {
     return;
   }
   const float zoom = camera.getZoom();
@@ -113,10 +113,11 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
       const size_t row_off = static_cast<size_t>(wy - start_y) * grid_w;
       for (int32_t wx = cx0; wx <= cx1; ++wx) {
         const Domain::Tile *tile = chunk->getTile(wx - chunk->world_x, ly);
-        if (!tile || (!always_show_zones && !tile->hasGround())) {
+        if (!tile || (!opts.always_show_zones && !tile->hasGround())) {
           continue;
         }
-        const uint8_t mask = Utils::toPlayableFlagMask(tile->getFlags());
+        const uint8_t mask =
+            Services::Zones::toPlayableFlagMask(tile->getFlags());
         if (mask != 0) {
           mask_grid_[row_off + (wx - start_x)] = mask;
           visible_tiles_.push_back({wx, wy, mask});
@@ -130,8 +131,8 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
   }
 
   const float tile_px = Config::Rendering::TILE_SIZE * zoom;
-  const ImU32 outer_col = toImU32(Utils::kZoneBorderOuter);
-  const ImU32 inner_col = toImU32(Utils::kZoneBorderInner);
+  const ImU32 outer_col = toImU32(Services::Zones::kZoneBorderOuter);
+  const ImU32 inner_col = toImU32(Services::Zones::kZoneBorderInner);
 
   // Pass 1: diagonal multi-flag washes.
   for (const auto &vt : visible_tiles_) {
@@ -141,7 +142,7 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
   }
 
   // Pass 2: connected outer 2px dark + 1px inner white borders.
-  if (show_zone_borders && tile_px >= 6.0f) {
+  if (opts.show_zone_borders && tile_px >= 6.0f) {
     auto hasSameMaskAt = [&](int32_t wx, int32_t wy, uint8_t mask) -> bool {
       if (wx < start_x || wx > end_x || wy < start_y || wy > end_y) {
         return false;
@@ -207,13 +208,14 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
 
   // Pass 3: Pole-of-Inaccessibility cluster badges.
   if (tile_px >= 12.0f) {
-    const Utils::FlagClusterBounds bounds{start_x, start_y, end_x, end_y};
+    const Services::Zones::FlagClusterBounds bounds{start_x, start_y, end_x,
+                                                    end_y};
     const auto &badges =
         cluster_finder_.findClusters(floor, bounds, visible_tiles_);
     UI::Typography::ScopedFont badge_font(UI::Typography::Role::Small);
     for (const auto &badge : badges) {
-      const Utils::FlagVisualDef *def =
-          Utils::findFlagVisualByMaskBit(badge.mask_bit);
+      const Services::Zones::FlagVisualDef *def =
+          Services::Zones::findFlagVisualByMaskBit(badge.mask_bit);
       if (!def) {
         continue;
       }

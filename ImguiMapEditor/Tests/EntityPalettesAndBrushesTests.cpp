@@ -28,7 +28,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -354,7 +354,7 @@ void testZonesHsvClustersZoneBrushAndOverlays(const ItemFixtures &fx) {
           "Golden-ratio HSV must NOT cycle at 36 like old pastel ramp");
 
   // Cached 8-connected clusters across floors & islands sorted (z,y,x).
-  auto tools = Services::ZoneToolRegistry::createDefault();
+  auto tools = Domain::ZoneToolRegistry::createDefault();
   ChunkedMap map;
   map.createNew(64, 64, 1525, 5, 0, 0);
   map.setFormatProfile(MapFormatProfile{

@@ -7,6 +7,19 @@
 
 namespace MapEditor::Domain {
 
+struct CopiedTile {
+    Position relative_pos;  // Offset from copy origin
+    std::unique_ptr<Tile> tile;
+
+    CopiedTile() = default;
+    CopiedTile(const Position& pos, std::unique_ptr<Tile> t)
+        : relative_pos(pos), tile(std::move(t)) {}
+
+    // Move only
+    CopiedTile(CopiedTile&&) = default;
+    CopiedTile& operator=(CopiedTile&&) = default;
+};
+
 /**
  * Stores copied tiles for clipboard operations.
  * Tiles stored with relative positions from copy origin.
@@ -14,18 +27,7 @@ namespace MapEditor::Domain {
  */
 class CopyBuffer {
 public:
-    struct CopiedTile {
-        Position relative_pos;  // Offset from copy origin
-        std::unique_ptr<Tile> tile;
-        
-        CopiedTile() = default;
-        CopiedTile(const Position& pos, std::unique_ptr<Tile> t)
-            : relative_pos(pos), tile(std::move(t)) {}
-        
-        // Move only
-        CopiedTile(CopiedTile&&) = default;
-        CopiedTile& operator=(CopiedTile&&) = default;
-    };
+    using CopiedTile = Domain::CopiedTile;
     
     void setTiles(std::vector<CopiedTile> tiles);
     const std::vector<CopiedTile>& getTiles() const { return tiles_; }

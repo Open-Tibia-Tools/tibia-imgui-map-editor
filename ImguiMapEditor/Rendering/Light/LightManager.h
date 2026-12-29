@@ -3,12 +3,10 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/LightTypes.h"
 #include "Rendering/Light/LightCache.h"
-#include "Rendering/Light/LightGatherer.h"
-#include "Rendering/Light/LightOverlay.h"
-#include "Rendering/Light/LightTexture.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -22,6 +20,11 @@ namespace Rendering {
 class GpuDevice;
 class GpuPipelineCache;
 class GpuStagingRing;
+class LightGatherer;
+class LightOverlay;
+class LightTexture;
+class LightUpdateScheduler;
+struct LightChunkRect;
 
 class LightManager {
 public:
@@ -55,24 +58,10 @@ public:
   const LightCache *getCache() const { return cache_.get(); }
 
 private:
-  struct LightWorkerPool;
-  struct alignas(64) ColdGridJob {
-    int32_t cx = 0;
-    int32_t cy = 0;
-    CachedLightGrid grid{};
-    std::vector<FloorLightLayer> layers;
-  };
-
   enum class UploadKind : uint8_t {
     None = 0,
     SubRect,
     Full,
-  };
-
-  struct DirtySourceKey {
-    int32_t cx = 0;
-    int32_t cy = 0;
-    int16_t floor = -1;
   };
 
   struct PlannedUpload {
@@ -83,13 +72,23 @@ private:
     int h = 0;
   };
 
-  static void computeChunkLight(CachedLightGrid &grid,
-                                const std::vector<Domain::LightSource> &lights,
-                                const Domain::LightConfig &config,
-                                int32_t chunk_x, int32_t chunk_y);
+  struct ViewportRequest {
+    int32_t req_cmin_x = 0;
+    int32_t req_cmax_x = 0;
+    int32_t req_cmin_y = 0;
+    int32_t req_cmax_y = 0;
+    bool need_clamp_x = false;
+    bool need_clamp_y = false;
+    LightCacheConfig sig{};
+    bool floor_or_config_changed = false;
+    bool fits_in_tex = false;
+  };
 
-  void ensureWorkerPool();
-  void resetWorkerPool() noexcept;
+  [[nodiscard]] std::optional<ViewportRequest>
+  buildViewportRequest(int viewport_width, int viewport_height, float camera_x,
+                       float camera_y, float zoom, int current_floor,
+                       int start_floor, int end_floor,
+                       const Domain::LightConfig &config) const;
 
   [[nodiscard]] PlannedUpload
   planLightUpdate(const Domain::ChunkedMap &map, int viewport_width,
@@ -97,26 +96,23 @@ private:
                   float zoom, int current_floor, int start_floor, int end_floor,
                   const Domain::LightConfig &config);
 
-  void prepareSourcesAndComputeChunks(
-      const Domain::ChunkedMap &map,
-      const std::vector<std::pair<int32_t, int32_t>> &cold_coords,
-      int current_floor, int start_floor, int end_floor,
-      const Domain::LightConfig &config);
+  [[nodiscard]] PlannedUpload
+  planDirtySubRectUpload(const Domain::ChunkedMap &map, int current_floor,
+                         int start_floor, int end_floor,
+                         const Domain::LightConfig &config);
 
-  void resolveDirtySourceChunks(const Domain::ChunkedMap &map,
-                                int current_floor, int start_floor,
-                                int end_floor);
+  [[nodiscard]] PlannedUpload
+  planFullWindowRebuild(const Domain::ChunkedMap &map,
+                        const ViewportRequest &req, int current_floor,
+                        int start_floor, int end_floor,
+                        const Domain::LightConfig &config);
 
-  void flushDirtySourcesBeforeFullRebuild(int current_floor, int start_floor,
-                                          int end_floor);
-
-  void copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx, int32_t cy,
-                         int32_t base_cx, int32_t base_cy, int dst_width_tiles,
-                         std::vector<uint8_t> &dst) const;
-
-  void markDirtyChunkRect(int32_t min_cx, int32_t min_cy, int32_t max_cx,
-                          int32_t max_cy);
-  void resetDirtyBox();
+  void computeAndBlitChunkRect(const Domain::ChunkedMap &map,
+                               const LightChunkRect &rect, int dst_width_tiles,
+                               int dst_height_tiles, int current_floor,
+                               int start_floor, int end_floor,
+                               const Domain::LightConfig &config,
+                               std::vector<uint8_t> &dst);
 
   Services::ClientDataService *client_data_ = nullptr;
   GpuDevice *device_ = nullptr;
@@ -126,16 +122,11 @@ private:
   std::unique_ptr<LightTexture> texture_;
   std::unique_ptr<LightOverlay> overlay_;
   std::unique_ptr<LightGatherer> gatherer_;
-  std::unique_ptr<LightWorkerPool> worker_pool_;
+  std::unique_ptr<LightUpdateScheduler> scheduler_;
 
   std::vector<uint8_t> viewport_buffer_;
   std::vector<uint8_t> subrect_scratch_;
   std::vector<std::pair<int32_t, int32_t>> cold_coords_scratch_;
-  std::vector<LightGatherer::ColdSourceJob> source_jobs_scratch_;
-  std::vector<ColdGridJob> grid_jobs_scratch_;
-  std::vector<DirtySourceKey> dirty_source_chunks_;
-  std::vector<DirtySourceKey> expanded_dirty_sources_scratch_;
-  std::vector<LightGatherer::ColdSourceJob> dirty_source_jobs_scratch_;
 
   int32_t tex_chunk_start_x_ = 0;
   int32_t tex_chunk_end_x_ = -1;
@@ -149,13 +140,6 @@ private:
   bool tex_clamped_x_ = false;
   bool tex_clamped_y_ = false;
 
-  bool has_dirty_chunks_ = false;
-  int32_t dirty_min_cx_ = 0;
-  int32_t dirty_max_cx_ = -1;
-  int32_t dirty_min_cy_ = 0;
-  int32_t dirty_max_cy_ = -1;
-
-  int32_t last_chunk_pad_ = 1;
   int8_t show_all_floors_override_ = -1;
   bool has_last_sig_ = false;
   LightCacheConfig last_sig_{};

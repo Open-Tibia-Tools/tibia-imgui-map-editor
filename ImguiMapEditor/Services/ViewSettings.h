@@ -60,14 +60,12 @@ struct ViewSettings {
   int map_server_light_intensity = 40;   // 0..255 server world light intensity
   int map_server_light_color = 215;      // 1..215 6x6x6 light color index
   int map_client_ambient_percent = 0;    // 0..100 client ambient floor percent
-  int map_ambient_light = 255;           // Legacy compat (0 = dark, 255 = full bright)
 
   bool preview_lighting_enabled = true;    // Enable lighting in ingame preview
   bool preview_light_sync_with_map = true; // Mirror preview lighting sliders with main map
   int preview_server_light_intensity = 250;// 0..255 preview world light intensity
   int preview_server_light_color = 215;    // 1..215 6x6x6 light color index
   int preview_client_ambient_percent = 0;  // 0..100 preview ambient floor percent
-  int preview_ambient_light = 255;         // Legacy compat (0 = dark, 255 = full bright)
 
   // === Windows & Additional Overlays ===
   bool show_minimap_window = false;
@@ -77,7 +75,6 @@ struct ViewSettings {
   bool show_browse_tile = false;     // Browse Tile dockable window
   bool show_brush_settings = true;  // Tool Options dockable window
   bool show_waypoints = true;
-  bool show_wall_hooks = false;
   bool show_wall_outline =
       false; // Orange blocking ground overlay + yellow wall lines
   bool show_towns = false;

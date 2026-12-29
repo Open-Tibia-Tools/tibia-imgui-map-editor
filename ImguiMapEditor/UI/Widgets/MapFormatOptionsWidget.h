@@ -37,16 +37,6 @@ struct MapFormatOptionsContext {
   const char *id_scope = "MapFormatOptions";
 };
 
-struct MapFormatSummaryContext {
-  uint32_t client_version_number = 0; // e.g., 1098 -> "10.98", 1530 -> "15.30"
-  std::string_view client_label;      // Optional override; falls back to client_version_number
-  uint32_t items_major = 0;
-  uint32_t items_minor = 0;
-  bool include_items_version = true;
-  bool include_zones = true;
-  bool include_compression = true;
-};
-
 /**
  * Reusable 3-axis map format switch panel shared by NewMapPanel and
  * MapPropertiesPanel. Renders only concrete switches from MapFormatProfile
@@ -85,20 +75,6 @@ public:
   static bool resetToDefaults(Domain::MapFormatProfile &profile,
                               uint32_t &items_major, uint32_t &items_minor,
                               const MapFormatOptionsContext &ctx = {});
-
-  // Formats the 1-line ASCII-safe summary bar, e.g.:
-  //   "TFS (10.98) | OTBM v3 | Items 3.57 | Unified Spawns | No Zones | Uncompressed"
-  //   "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | GZIP"
-  [[nodiscard]] static std::string
-  formatSummaryLine(const Domain::MapFormatProfile &profile,
-                    uint32_t client_version_number, uint32_t items_major,
-                    uint32_t items_minor,
-                    const ZonePanelRegistry *zone_registry = nullptr);
-
-  [[nodiscard]] static std::string
-  formatSummaryLine(const Domain::MapFormatProfile &profile,
-                    const MapFormatSummaryContext &summary_ctx,
-                    const ZonePanelRegistry *zone_registry = nullptr);
 
   [[nodiscard]] static std::string_view
   fluidMappingDisplayName(Domain::FluidMapping mapping) noexcept;

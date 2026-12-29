@@ -8,13 +8,11 @@
 namespace MapEditor {
 namespace Brushes {
 class IBrush;
+class IBrushSettings;
 }
 namespace Domain {
 class ChunkedMap;
 }
-namespace Services {
-class BrushSettingsService;
-} // namespace Services
 } // namespace MapEditor
 
 namespace MapEditor::Services::Preview {
@@ -26,7 +24,8 @@ namespace MapEditor::Services::Preview {
 class ZoneBrushPreviewProvider : public IPreviewProvider {
 public:
   explicit ZoneBrushPreviewProvider(
-      uint32_t color, const BrushSettingsService *brushSettings,
+      uint32_t color,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
       bool singleTileOnly = false,
       Core::TileIndicatorType indicator = Core::TileIndicatorType::None,
       const Brushes::IBrush *brush = nullptr,
@@ -39,6 +38,8 @@ public:
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateFrameContext(const PreviewFrameContext &ctx) override;
+  void prepare() override;
+  void prepareFootprint() override;
   [[nodiscard]] std::optional<PreviewFootprintMaskView>
   getFootprintMask() const override;
   [[nodiscard]] size_t getEstimatedTileCount() const override;
@@ -48,20 +49,12 @@ public:
   }
 
   void regenerate() override;
-  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
-    customPositions_ = std::move(positions);
-    ++customPositionsRev_;
-    needsRegen_ = true;
-  }
-  void clearCustomFootprintOverride() override {
-    customPositions_.clear();
-    ++customPositionsRev_;
-    needsRegen_ = true;
-  }
+  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override;
+  void clearCustomFootprintOverride() override;
 
 private:
   uint32_t color_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   bool singleTileOnly_ = false;
   Core::TileIndicatorType indicator_ = Core::TileIndicatorType::None;
   const Brushes::IBrush *brush_ = nullptr;
@@ -70,30 +63,31 @@ private:
   Domain::Position anchor_{0, 0, 0};
   PreviewFrameContext frameCtx_{};
   std::vector<Domain::Position> customPositions_;
+  size_t customChunkCount_ = 0;
   uint64_t customPositionsRev_ = 0;
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = false;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = false;
 
-  mutable uint64_t cachedSettingsRevision_ = 0;
-  mutable uint32_t cachedColor_ = 0;
-  mutable uint32_t cachedMapRevision_ = 0;
-  mutable bool cachedAnchorValid_ = true;
-  mutable uint64_t contentRevision_ = 1;
+  uint64_t cachedSettingsRevision_ = 0;
+  uint32_t cachedColor_ = 0;
+  uint32_t cachedMapRevision_ = 0;
+  bool cachedAnchorValid_ = true;
+  uint64_t contentRevision_ = 1;
 
-  mutable Domain::ChunkTileMask cachedRelativeMask_;
-  mutable bool relativeMaskValid_ = false;
-  mutable uint64_t relMaskSettingsRev_ = 0;
-  mutable uint64_t relMaskCustomRev_ = 0;
-  mutable Domain::Position relMaskCustomAnchor_{0, 0, 0};
+  Domain::ChunkTileMask cachedRelativeMask_;
+  bool relativeMaskValid_ = false;
+  uint64_t relMaskSettingsRev_ = 0;
+  uint64_t relMaskCustomRev_ = 0;
+  Domain::Position relMaskCustomAnchor_{0, 0, 0};
 
-  mutable Domain::ChunkTileMask scratchWorldMask_;
-  mutable Domain::ChunkTileMask worldValidMask_;
-  mutable Domain::ChunkTileMask worldInvalidMask_;
-  mutable bool occSplitValid_ = false;
-  mutable Domain::Position occSplitAnchor_{0, 0, 0};
-  mutable uint64_t occSplitRelGen_ = 0;
-  mutable uint32_t occSplitMapRev_ = 0;
+  Domain::ChunkTileMask scratchWorldMask_;
+  Domain::ChunkTileMask worldValidMask_;
+  Domain::ChunkTileMask worldInvalidMask_;
+  bool occSplitValid_ = false;
+  Domain::Position occSplitAnchor_{0, 0, 0};
+  uint64_t occSplitRelGen_ = 0;
+  uint32_t occSplitMapRev_ = 0;
 
   enum class ValidityMode : uint8_t {
     AllValid = 0,
@@ -104,9 +98,9 @@ private:
 
   [[nodiscard]] uint32_t resolveActiveColor() const;
   [[nodiscard]] ValidityMode resolveValidityMode() const;
-  void ensureRelativeMaskBuilt() const;
-  void ensureOccupancySplitBuilt() const;
-  void buildPreview() const;
+  void ensureRelativeMaskBuilt();
+  void ensureOccupancySplitBuilt();
+  void buildPreview();
   bool checkSettingsChanged() const;
 };
 

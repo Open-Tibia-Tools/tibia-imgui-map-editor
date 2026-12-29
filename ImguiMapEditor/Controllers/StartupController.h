@@ -1,13 +1,14 @@
 #pragma once
+#include "Core/IAppStateQuery.h"
 #include "Core/IFileDialogService.h"
+#include "Core/IStartupMapOperations.h"
 #include "Core/ISystemLauncher.h"
 #include "Domain/FluidColorMap.h"
+#include "Presentation/Dialogs/StartupDashboardService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
-#include "Application/AppStateManager.h"
-#include "Application/MapOperationHandler.h"
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -18,18 +19,19 @@ namespace IO { struct OtbmResult; }
 namespace AppLogic {
 
 /**
- * Controller for StartupDialog - handles business logic using reactive pattern.
+ * Controller for StartupDialog - handles reactive UI flow and dialog actions.
  *
- * Maintains cached client rows and recent-map entries so StartupDialog renders
- * with zero per-frame filesystem I/O.
+ * Delegates catalog caching, map probing, client auto-matching, and
+ * compatibility evaluation to StartupDashboardService.
  */
 class StartupController {
 public:
-  StartupController(UI::StartupDialog &dialog, MapOperationHandler &map_ops,
+  StartupController(UI::StartupDialog &dialog,
+                    Core::IStartupMapOperations &map_ops,
                     Services::ConfigService &config,
                     Services::ClientVersionRegistry &registry,
                     Services::RecentLocationsService &recent_locations,
-                    AppStateManager &state_manager);
+                    Core::IAppStateQuery &state_manager);
 
   ~StartupController();
 
@@ -43,20 +45,8 @@ public:
    * Cached recent maps list (zero per-frame filesystem I/O).
    */
   const std::vector<UI::RecentMapEntry> &getRecentMaps() const {
-    return cached_recent_maps_;
+    return dashboard_service_.getRecentMaps();
   }
-
-  /**
-   * Cached available client rows (zero per-frame filesystem I/O).
-   */
-  const std::vector<UI::ClientRowCache> &getCachedClientRows() const {
-    return cached_client_rows_;
-  }
-
-  /**
-   * Prepare recent clients list for dialog rendering.
-   */
-  std::vector<uint32_t> getRecentClients() const;
 
   uint32_t getMatchedClientIndex() const { return matched_client_index_; }
 
@@ -112,6 +102,10 @@ private:
   void refreshClientRowsCache();
   void refreshRecentMapsCache();
 
+  // === Dialog projection helpers ===
+  void applyCompatibility(const Presentation::StartupClientCompatibility &compat);
+  void clearSelectionState();
+
   // === Flow handlers ===
   void handleMapSelection(const std::filesystem::path &path, int index);
   void handleClientAutoMatch(const std::filesystem::path &map_path);
@@ -122,7 +116,7 @@ private:
   void handleBrowseSecMap();
   void selectSECMapFolder(const std::filesystem::path &folder);
   void handleNewMapFlow();
-  void handleNewMapConfirmed(const UI::NewMapPanel::State& config);
+  void handleNewMapConfirmed(const UI::NewMapPanel::State &config);
   void handleLoadMap();
   void handleClientConfiguration();
   void handleRemoveRecentMap(const std::filesystem::path &path);
@@ -132,18 +126,15 @@ private:
 
   // === Dependencies ===
   UI::StartupDialog &dialog_;
-  MapOperationHandler &map_ops_;
+  Core::IStartupMapOperations &map_ops_;
   Services::ConfigService &config_;
   Services::ClientVersionRegistry &registry_;
   Services::RecentLocationsService &recent_locations_;
-  AppStateManager &state_manager_;
+  Core::IAppStateQuery &state_manager_;
+  Presentation::StartupDashboardService dashboard_service_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ISystemLauncher *system_launcher_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
-
-  // === Cached view data (zero per-frame FS I/O) ===
-  std::vector<UI::ClientRowCache> cached_client_rows_;
-  std::vector<UI::RecentMapEntry> cached_recent_maps_;
 
   // === State ===
   std::filesystem::path selected_map_path_;

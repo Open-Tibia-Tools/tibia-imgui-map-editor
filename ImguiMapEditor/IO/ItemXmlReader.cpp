@@ -1,5 +1,4 @@
 #include "ItemXmlReader.h"
-#include "IO/BrushXmlCommon.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include <charconv>

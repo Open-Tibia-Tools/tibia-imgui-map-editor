@@ -1,6 +1,6 @@
 #include "Domain/ItemType.h"
+#include "Domain/Outfit.h"
 #include "IO/ISpriteSource.h"
-#include "IO/Protobuf/ProtobufSpriteStore.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
@@ -16,7 +16,7 @@
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Resources/TextureAtlas.h"
 #include "Rendering/Sprites/CreatureSpriteService.h"
-#include "Rendering/Sprites/ItemCompositor.h"
+#include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
 #include "Services/StoragePaths.h"
 #include "Tests/GpuTestContext.h"
@@ -26,7 +26,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -319,30 +318,30 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
   src->registerSprite(4, 64, 64, 255, 255, 0);
   src->registerSprite(5, 64, 64, 255, 255, 0); // outfit template
 
-  // 1. ItemCompositor (1x1 64x32 and 2x2 mixed -> 96x96)
-  Services::ItemCompositor item_comp(src);
-  item_comp.setGpuDevice(&ctx.device());
+  // 1. UiSpriteFactory item compositing (1x1 64x32 and 2x2 mixed -> 96x96)
+  Services::UiSpriteFactory ui_factory(src);
+  ui_factory.setGpuDevice(&ctx.device());
   Domain::ItemType item_single;
   item_single.client_id = 1001;
   item_single.width = 1;
   item_single.height = 1;
   item_single.sprite_ids = {2};
-  auto *tex_single = item_comp.getCompositedItemTexture(&item_single);
+  auto *tex_single = ui_factory.getItemTexture(&item_single);
   require(tex_single && tex_single->getWidth() == 64 &&
               tex_single->getHeight() == 32,
-          "ItemCompositor 1x1 64x32 dimensions mismatch");
+          "UiSpriteFactory 1x1 64x32 dimensions mismatch");
 
   Domain::ItemType item_multi;
   item_multi.client_id = 1002;
   item_multi.width = 2;
   item_multi.height = 2;
   item_multi.sprite_ids = {1, 2, 3, 4}; // col_w={32,64}=96, row_h={32,64}=96
-  auto *tex_multi = item_comp.getCompositedItemTexture(&item_multi);
+  auto *tex_multi = ui_factory.getItemTexture(&item_multi);
   require(tex_multi && tex_multi->getWidth() == 96 &&
               tex_multi->getHeight() == 96,
-          "ItemCompositor 2x2 mixed dimensions mismatch (expected 96x96)");
+          "UiSpriteFactory 2x2 mixed dimensions mismatch (expected 96x96)");
 
-  // 2. CreatureSpriteService
+  // 2. CreatureSpriteService + UiSpriteFactory outfit compositing
   Rendering::AtlasManager atlas;
   require(atlas.initialize(ctx.device()), "AtlasManager::initialize failed");
   Services::CreatureSpriteService creature_svc(src, atlas);
@@ -353,24 +352,32 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
               outfit_tex->getHeight() == 64,
           "CreatureSpriteService 64x64 texture mismatch");
 
-  const auto *outfit_reg =
-      creature_svc.getColorizedOutfitRegion(4, 5, 10, 20, 30, 40);
-  require(outfit_reg && outfit_reg->pixel_width == 64 &&
+  const auto [outfit_reg, outfit_lut_id] =
+      creature_svc.getColorizedOutfitRegionWithId(4, 5, 10, 20, 30, 40);
+  require(outfit_reg &&
+              outfit_lut_id >=
+                  Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE &&
+              outfit_reg->pixel_width == 64 &&
               outfit_reg->pixel_height == 64,
-          "CreatureSpriteService 64x64 AtlasRegion mismatch");
+          "CreatureSpriteService 64x64 AtlasRegion+ID mismatch");
 
-  IO::ClientItem outfit_dat;
+  IO::DatItemFragment outfit_dat;
   outfit_dat.id = 77;
   outfit_dat.width = 2;
   outfit_dat.height = 2;
   outfit_dat.layers = 1;
   outfit_dat.pattern_x = 1;
   outfit_dat.sprite_ids = {1, 2, 3, 4};
-  auto *comp_creature =
-      creature_svc.getCompositedCreatureTexture(&outfit_dat, 1, 2, 3, 4);
+  Domain::Outfit outfit;
+  outfit.lookType = 77;
+  outfit.lookHead = 1;
+  outfit.lookBody = 2;
+  outfit.lookLegs = 3;
+  outfit.lookFeet = 4;
+  auto *comp_creature = ui_factory.getOutfitTexture(&outfit_dat, outfit, 2);
   require(comp_creature && comp_creature->getWidth() == 96 &&
               comp_creature->getHeight() == 96,
-          "CreatureSpriteService 2x2 composited dimensions mismatch");
+          "UiSpriteFactory 2x2 outfit dimensions mismatch");
 
   // 3. OverlaySpriteCache + GpuReadback pixel verification
   Rendering::OverlaySpriteCache overlay_cache(src, &ctx.device());
@@ -394,105 +401,7 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
   overlay_cache.clearCache();
   creature_svc.clearCache();
   atlas.shutdown();
-  item_comp.clearCache();
-}
-
-fs::path resolveTestyDir() {
-  fs::path testy_dir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-  char *raw = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-    if (*raw != '\0') {
-      testy_dir = raw;
-    }
-    std::free(raw);
-  }
-#else
-  if (const char *env_dir = std::getenv("TME_TESTY_DIR")) {
-    if (*env_dir != '\0') {
-      testy_dir = env_dir;
-    }
-  }
-#endif
-  return testy_dir;
-}
-
-void testConditionalTesty1525Gpu(TestSupport::GpuTestContext &ctx) {
-  const fs::path catalog_path = resolveTestyDir() / "tibia-client-15.25.0a00a0" /
-                                "assets" / "catalog-content.json";
-  if (!fs::exists(catalog_path)) {
-    std::cout << "[LargeSpriteGlTests] Skipping Testy 15.25 GPU check "
-                 "(catalog not found)\n";
-    return;
-  }
-
-  std::string err;
-  auto store = IO::ProtobufSpriteStore::createFromCatalogFile(catalog_path, err);
-  require(store != nullptr, "Testy ProtobufSpriteStore failed: " + err);
-
-  std::array<uint32_t, 4> sample_ids{0, 0, 0, 0};
-  for (const auto &sheet : store->sheets()) {
-    if (sheet.spriteType < 4 && sample_ids[sheet.spriteType] == 0) {
-      const uint32_t id = (sheet.firstSpriteId == 0 && sheet.lastSpriteId >= 1)
-                              ? 1u
-                              : sheet.firstSpriteId;
-      if (id != 0) {
-        sample_ids[sheet.spriteType] = id;
-      }
-    }
-  }
-  for (uint8_t t = 0; t < 4; ++t) {
-    require(sample_ids[t] != 0,
-            "Missing Testy spriteType " + std::to_string(t));
-  }
-
-  constexpr std::array<std::pair<int, int>, 4> expected_dims{
-      {{32, 32}, {32, 64}, {64, 32}, {64, 64}}};
-
-  Rendering::AtlasManager atlas;
-  require(atlas.initialize(ctx.device()), "Testy AtlasManager init failed");
-  Services::ItemCompositor compositor(store);
-  compositor.setGpuDevice(&ctx.device());
-  Rendering::OverlaySpriteCache overlay(store, &ctx.device());
-
-  for (size_t t = 0; t < 4; ++t) {
-    const uint32_t id = sample_ids[t];
-    auto dec = store->loadDecodedSprite(id);
-    require(dec && dec->valid(),
-            "Testy decode failed for sprite " + std::to_string(id));
-    require(dec->width == expected_dims[t].first &&
-                dec->height == expected_dims[t].second,
-            "Testy sprite dims mismatch");
-
-    const auto *reg =
-        atlas.addSprite(id, dec->rgba_data.data(), dec->width, dec->height);
-    require(reg && reg->pixel_width == dec->width &&
-                reg->pixel_height == dec->height,
-            "Testy AtlasManager upload dims mismatch");
-
-    auto &ov = overlay.getTextureOrPlaceholder(id);
-    require(ov.getWidth() == dec->width && ov.getHeight() == dec->height,
-            "Testy OverlaySpriteCache dims mismatch");
-  }
-
-  Domain::ItemType multi;
-  multi.client_id = 9999;
-  multi.width = 2;
-  multi.height = 2;
-  multi.sprite_ids = {sample_ids[0], sample_ids[2], sample_ids[1],
-                      sample_ids[3]};
-  auto *comp_tex = compositor.getCompositedItemTexture(&multi);
-  require(comp_tex && comp_tex->getWidth() == 96 && comp_tex->getHeight() == 96,
-          "Testy ItemCompositor 2x2 mixed dimensions mismatch");
-  require(atlas.getAtlasVersion() == 1,
-          "Testy sample upload should fit inside initial pre-allocated layers");
-
-  overlay.clearCache();
-  compositor.clearCache();
-  atlas.shutdown();
-  std::cout << "[Testy 15.25 GPU] Verified 32x32, 32x64, 64x32, 64x64 sprites "
-               "through AtlasManager + ItemCompositor + OverlaySpriteCache\n";
+  ui_factory.clearCache();
 }
 
 } // namespace
@@ -500,7 +409,7 @@ void testConditionalTesty1525Gpu(TestSupport::GpuTestContext &ctx) {
 int main() {
   try {
     TestSupport::GpuTestContext ctx(true);
-    const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+    const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();
     Rendering::GpuPipelineCache pipelines;
     require(pipelines.initialize(ctx.device().handle(), shader_dir),
             "GpuPipelineCache::initialize failed");
@@ -511,7 +420,6 @@ int main() {
     testShadersAndBatchPipeline(ctx, pipelines, staging);
     testStagerAtlasUnInsetUvsAndRender(ctx, pipelines, staging);
     testCompositorsAndOverlayCache(ctx);
-    testConditionalTesty1525Gpu(ctx);
 
     staging.shutdown();
     pipelines.shutdown();

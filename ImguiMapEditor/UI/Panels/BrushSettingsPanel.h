@@ -1,6 +1,9 @@
 #pragma once
 
-#include <string>
+#include "UI/Panels/BrushSettings/BrushExperimentalSectionView.h"
+#include "UI/Panels/BrushSettings/BrushMainToolsSectionView.h"
+#include "UI/Panels/BrushSettings/BrushOtherSectionView.h"
+#include "UI/Panels/BrushSettings/BrushSizeSectionView.h"
 
 namespace MapEditor {
 namespace Core {
@@ -9,8 +12,7 @@ class ICanvasModeService;
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
-class IBrush;
-}
+} // namespace Brushes
 namespace Services {
 class BrushSettingsService;
 }
@@ -22,11 +24,12 @@ class IconTextureCache;
 namespace MapEditor::UI::Panels {
 
 /**
- * Dockable RME-style Brush Settings / Tool Options panel.
- * Replaces the old BrushSizePanel with a final 1:1 RME layout:
+ * Dockable RME-style Brush Settings / Tool Options panel coordinating
+ * dedicated section views:
  * - Main tools (icon grids)
  * - Size (X/Y exact and aspect ratio locked sliders)
  * - Other (family-specific checkboxes and sliders)
+ * - Experimental (optional autoborder overrides)
  */
 class BrushSettingsPanel {
 public:
@@ -44,7 +47,6 @@ public:
     modeCoordinator_ = coordinator;
   }
 
-  // Render the panel interface
   void render(bool *p_visible = nullptr);
 
 private:
@@ -54,18 +56,10 @@ private:
   UI::IconTextureCache *iconCache_;
   Core::ICanvasModeService *modeCoordinator_ = nullptr;
 
-  std::string lastCreatureBrushName_;
-  bool lastCreatureBrushIsNpc_ = false;
-
-  void renderMainTools();
-  void renderCreatureToolButtons(const Brushes::IBrush *activeBrush,
-                                 float buttonSize);
-  void renderStandardToolGrid(float buttonSize);
-  void renderSize();
-  void renderOther();
-  void renderExperimental();
-
-  void selectCreatureTool();
+  BrushMainToolsSectionView mainToolsSection_;
+  BrushSizeSectionView sizeSection_;
+  BrushOtherSectionView otherSection_;
+  BrushExperimentalSectionView experimentalSection_;
 };
 
 } // namespace MapEditor::UI::Panels

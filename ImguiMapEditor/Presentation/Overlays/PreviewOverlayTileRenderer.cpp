@@ -1,20 +1,7 @@
 #include "Presentation/Overlays/PreviewOverlayTileRenderer.h"
 #include "Core/Config.h"
-#include "Domain/ChunkedMap.h"
-#include "Domain/ICoordinateTransformer.h"
-#include "Domain/Item.h"
-#include "Domain/ItemType.h"
-#include "Domain/Tile.h"
 #include "Presentation/Overlays/HighlightStyleResolver.h"
-#include "Presentation/Overlays/PreviewRenderTraversal.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
-#include "Rendering/Animation/AnimationTicks.h"
-#include "Rendering/Overlays/OverlaySpriteCache.h"
-#include "Rendering/Sprites/SpriteManager.h"
-#include "Rendering/Tile/TileHookUtils.h"
-#include "Services/Preview/PreviewInternalHelpers.h"
-#include "UI/Utils/BrushIndicatorResolver.h"
-#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
 #include <cmath>
@@ -37,232 +24,14 @@ void drawModernHaloRect(ImDrawList *drawList, const ImVec2 &tl,
                         const ImVec2 &br, ImU32 haloCol, ImU32 coreCol,
                         float haloW, float coreW) {
   if (haloCol != 0u && haloW > 0.0f) {
-    drawList->AddRect(tl, br, haloCol, 0.0f, haloW, ImDrawFlags_None);
+    drawList->AddRect(tl, br, haloCol, 0.0f, ImDrawFlags_None, haloW);
   }
   if (coreCol != 0u && coreW > 0.0f) {
-    drawList->AddRect(tl, br, coreCol, 0.0f, coreW, ImDrawFlags_None);
+    drawList->AddRect(tl, br, coreCol, 0.0f, ImDrawFlags_None, coreW);
   }
 }
 
 } // namespace
-
-void PreviewOverlayTileRenderer::renderEntries(const EntryRenderContext &ctx) {
-  const auto dims = makePreviewDimsResolver(ctx.spriteManager, ctx.clientData);
-  for (const auto &entry : ctx.renderEntries) {
-    const glm::vec2 screenPos =
-        previewTileToScreen(entry.worldPos, ctx.viewFloor, ctx.cameraPos,
-                            ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-    if (!isPreviewInViewport(screenPos, ctx.viewportPos, ctx.viewportSize,
-                             ctx.tileSizePx * 3.0f)) {
-      continue;
-    }
-    if (entry.isOccluder) {
-      const auto &occ = ctx.occlusionScratch->occluders[entry.index];
-      renderOccluderTile(ctx, *occ.tile, occ.worldPos, dims);
-    } else {
-      const auto &tile = ctx.tiles[entry.index];
-      renderTileSprites(ctx, tile, entry.worldPos, dims);
-    }
-  }
-}
-
-void PreviewOverlayTileRenderer::renderTileSprites(
-    const EntryRenderContext &ctx,
-    const Services::Preview::PreviewTileData &tile,
-    const Domain::Position &worldPos,
-    const Rendering::SpriteDimensionsResolver &dims) {
-  float accumulatedElevation = 0.0f;
-  float zeroElevation = 0.0f;
-  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
-  auto &types = tile_item_types_scratch_;
-  Rendering::ResolvedTileHooks previewHooks;
-  resolvePreviewTileItemsAndHooks(tile, ctx.clientData, types, previewHooks);
-  const bool replaceMapHooks = tile.replace_map_hooks;
-
-  walkPreviewTileLayers(
-      tile, types,
-      [&](size_t i, bool applyElev) {
-        float &elevRef = applyElev ? accumulatedElevation : zeroElevation;
-        const ImU32 itemTint = resolvePreviewItemTintU32(
-            tile, tile.items[i].role, ctx.baseTint, ctx.modernHighlight);
-        renderItem(
-            ctx,
-            RenderPreviewItemOptions{
-                .item = &tile.items[i],
-                .worldPos = worldPos,
-                .tintColor = itemTint,
-                .applyElevation = applyElev,
-                .clipToCoveredCells = false,
-                .previewHookSouth = previewHooks.hook_south,
-                .previewHookEast = previewHooks.hook_east,
-                .replaceMapHooks = replaceMapHooks,
-                .preResolvedType = types[i],
-            },
-            elevRef, dims);
-      },
-      [&]() {
-        if (const Domain::Outfit *outfit =
-                resolvePreviewCreatureOutfit(tile, ctx.clientData)) {
-          glm::vec2 screenPos =
-              previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,
-                                  ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-          const float elevWorldPx =
-              (tile.items.empty() && !tile.replace_map_hooks && ctx.map)
-                  ? Services::Preview::computeMapTileElevationPx(
-                        ctx.map, worldPos, ctx.clientData, ctx.technicalItems)
-                  : std::min(accumulatedElevation, kMaxElev);
-          const float clampedElev = elevWorldPx * ctx.zoom;
-          screenPos.x -= clampedElev;
-          screenPos.y -= clampedElev;
-          const ImU32 creatureTint = resolvePreviewItemTintU32(
-              tile, tile.creature_role, ctx.baseTint, ctx.modernHighlight);
-          outfit_renderer_.render(Rendering::OutfitRenderParams{
-              .draw_list = ctx.drawList,
-              .outfit = outfit,
-              .client_data = ctx.clientData,
-              .sprite_manager = ctx.spriteManager,
-              .overlay_cache = ctx.spriteCache,
-              .screen_pos = screenPos,
-              .zoom = ctx.zoom,
-              .direction = tile.creature_direction,
-              .animation_frame = 0,
-              .tint = creatureTint,
-              .animate_creatures =
-                  ctx.animateCreatures && ctx.animTicks != nullptr,
-              .creature_elapsed_ms =
-                  ctx.animTicks ? ctx.animTicks->creature_ms : 0,
-              .animate_items = ctx.animateItems && ctx.animTicks != nullptr,
-              .item_elapsed_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
-              .world_pos = worldPos,
-              .fluid_mapping =
-                  resolvePreviewFluidMapping(ctx.map, ctx.clientData),
-          });
-        }
-      });
-}
-
-void PreviewOverlayTileRenderer::renderOccluderTile(
-    const EntryRenderContext &ctx, const Domain::Tile &tile,
-    const Domain::Position &worldPos,
-    const Rendering::SpriteDimensionsResolver &dims) {
-  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
-  float accumulatedElevation = 0.0f;
-
-  forEachOccluderTileItem(
-      tile, ctx.clientData,
-      [&](const Domain::Item *item, const Domain::ItemType *type,
-          bool applyElev) {
-        if (!isPreviewDrawableOccluderItem(type, ctx.clientData,
-                                           ctx.technicalItems)) {
-          return;
-        }
-        const int32_t elevPx =
-            applyElev ? static_cast<int32_t>(std::lround(accumulatedElevation))
-                      : 0;
-        if (Services::Preview::itemOverlapsCoveredCells(
-                *type, worldPos, elevPx, *ctx.occlusionScratch)) {
-          const auto pItem = makePreviewItemFromDomain(*item);
-          renderItem(
-              ctx,
-              RenderPreviewItemOptions{
-                  .item = &pItem,
-                  .worldPos = worldPos,
-                  .tintColor = IM_COL32_WHITE,
-                  .applyElevation = applyElev,
-                  .clipToCoveredCells = true,
-                  .preResolvedType = type,
-              },
-              accumulatedElevation, dims);
-        } else if (applyElev && type->elevationPixels() > 0u) {
-          accumulatedElevation = std::min(
-              kMaxElev, accumulatedElevation +
-                            static_cast<float>(type->elevationPixels()));
-        }
-      });
-}
-
-void PreviewOverlayTileRenderer::renderItem(
-    const EntryRenderContext &ctx, const RenderPreviewItemOptions &opts,
-    float &accumulatedElevationWorldPx,
-    const Rendering::SpriteDimensionsResolver &dims) {
-  if (!opts.item || opts.item->itemId == 0) {
-    return;
-  }
-  const auto &item = *opts.item;
-  const auto *itemType =
-      opts.preResolvedType ? opts.preResolvedType
-                           : ctx.clientData->getItemTypeByServerId(item.itemId);
-  if (!itemType) {
-    return;
-  }
-
-  const float tileSizePx = Config::Rendering::TILE_SIZE * ctx.zoom;
-  const auto techIndicator = UI::Utils::resolveItemIndicator(
-      itemType, ctx.clientData, ctx.technicalItems);
-  if (techIndicator != Core::TileIndicatorType::None) {
-    const glm::vec2 screenPos =
-        previewTileToScreen(opts.worldPos, ctx.viewFloor, ctx.cameraPos,
-                            ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-    const bool isInvalidTint = (opts.tintColor == kPreviewInvalidTileTint);
-    UI::drawMapTileIndicator(
-        ctx.drawList, techIndicator, ImVec2(screenPos.x, screenPos.y),
-        ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx),
-        isInvalidTint ? 0.45f : 0.60f);
-    return;
-  }
-  if (itemType->sprite_ids.empty()) {
-    return;
-  }
-  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
-  const float elevWorldPx =
-      opts.applyElevation
-          ? std::min(accumulatedElevationWorldPx + item.elevationOffset,
-                     kMaxElev)
-          : 0.0f;
-
-  const glm::vec2 screenPos =
-      previewTileToScreen(opts.worldPos, ctx.viewFloor, ctx.cameraPos,
-                          ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-  computePreviewItemPartRects(
-      item, *itemType, opts.worldPos, screenPos, elevWorldPx, ctx.zoom,
-      ctx.zoom, ctx.map, ctx.clientData, ctx.animTicks, ctx.animateItems,
-      opts.previewHookSouth, opts.previewHookEast, opts.replaceMapHooks, dims,
-      item_parts_scratch_);
-
-  const float clipEps = computeCoveredCellClipEpsilonScreenPx(tileSizePx);
-  for (const auto &part : item_parts_scratch_) {
-    auto &tex = ctx.spriteCache->getTextureOrPlaceholder(part.spriteId);
-    const float drawX = std::floor(part.left);
-    const float drawY = std::floor(part.top);
-    const float snappedW =
-        std::max(1.0f, std::floor(part.left + part.width) - drawX);
-    const float snappedH =
-        std::max(1.0f, std::floor(part.top + part.height) - drawY);
-    const Core::TextureHandle texHandle =
-        Core::TextureHandle::fromUint(tex.id());
-    if (opts.clipToCoveredCells) {
-      forEachCoveredCellClip(
-          drawX, drawY, snappedW, snappedH, screenPos, tileSizePx, clipEps,
-          true, opts.worldPos, *ctx.occlusionScratch,
-          [&](float rx0, float ry0, float rx1, float ry1, float fu0, float fv0,
-              float fu1, float fv1) {
-            UI::addImageNearest(ctx.drawList, texHandle, ImVec2(rx0, ry0),
-                                ImVec2(rx1, ry1), ImVec2(fu0, fv0),
-                                ImVec2(fu1, fv1), opts.tintColor);
-          });
-    } else {
-      UI::addImageNearest(ctx.drawList, texHandle, ImVec2(drawX, drawY),
-                          ImVec2(drawX + snappedW, drawY + snappedH),
-                          ImVec2(0, 0), ImVec2(1, 1), opts.tintColor);
-    }
-  }
-
-  if (opts.applyElevation && itemType->elevationPixels() > 0u) {
-    accumulatedElevationWorldPx = std::min(
-        kMaxElev, accumulatedElevationWorldPx +
-                      static_cast<float>(itemType->elevationPixels()));
-  }
-}
 
 void PreviewOverlayTileRenderer::renderTileOverlays(
     ImDrawList *drawList, const Services::Preview::PreviewTileData &tile,
@@ -310,8 +79,8 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
         if (tile.is_invalid) {
           drawList->AddRectFilled(spawnTl, spawnBr, IM_COL32(255, 48, 48, 64));
         }
-        drawList->AddRect(spawnTl, spawnBr, spawnBorder, 0.0f, 2.0f,
-                          ImDrawFlags_None);
+        drawList->AddRect(spawnTl, spawnBr, spawnBorder, 0.0f, ImDrawFlags_None,
+                          2.0f);
       }
     }
     const ImVec2 centerTl(screenPos.x, screenPos.y);
@@ -351,8 +120,8 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
           tl, br,
           isModern ? invalidVisuals->wash_color : IM_COL32(255, 48, 48, 110));
       if (!isModern) {
-        drawList->AddRect(tl, br, IM_COL32(255, 64, 64, 220), 0.0f, 1.5f,
-                          ImDrawFlags_None);
+        drawList->AddRect(tl, br, IM_COL32(255, 64, 64, 220), 0.0f,
+                          ImDrawFlags_None, 1.5f);
       }
     }
     UI::drawMapTileIndicator(drawList, tile.indicator_type, tl, br,
@@ -394,8 +163,8 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
                          modernVisuals->halo_width_px,
                          modernVisuals->core_width_px);
     } else {
-      drawList->AddRect(tl, br, IM_COL32(0, 225, 245, 220), 0.0f, 2.0f,
-                        ImDrawFlags_None);
+      drawList->AddRect(tl, br, IM_COL32(0, 225, 245, 220), 0.0f,
+                        ImDrawFlags_None, 2.0f);
     }
     drawList->AddLine(tl, br, IM_COL32(0, 225, 245, 140), 1.0f);
   }

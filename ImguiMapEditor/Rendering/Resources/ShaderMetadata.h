@@ -116,16 +116,6 @@ getShaderMetadata(ShaderId id) noexcept {
   return kShaderMetadata[static_cast<size_t>(id)];
 }
 
-[[nodiscard]] constexpr const ShaderProgramMeta *
-findShaderMetadata(std::string_view name) noexcept {
-  for (const auto &entry : kShaderMetadata) {
-    if (entry.name == name) {
-      return &entry;
-    }
-  }
-  return nullptr;
-}
-
 enum class ComputeShaderId : uint8_t {
   TilePatch = 0,
   Count

@@ -43,13 +43,6 @@ size_t countItemsRecursive(const Domain::Item &item) noexcept;
 size_t countItemsOnTile(const Domain::Tile &tile) noexcept;
 
 /**
- * Read known fixed-size OTBM item attributes (16..21) into opaque_attributes
- * so subsequent valid attributes (e.g. ActionId after Duration) are not lost.
- * Returns false if truncated.
- */
-bool readKnownOpaqueItemAttr(FastPayload &p, uint8_t attr, Domain::Item &item);
-
-/**
  * Parse a Canary OTBM_TILE_ZONE child node, preserving malformed or nested
  * variants recursively as opaque child nodes.
  */

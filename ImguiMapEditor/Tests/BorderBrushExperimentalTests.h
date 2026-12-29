@@ -12,7 +12,7 @@
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlacementIntent.h"
 #include "Services/Autoborder/TileDiff.h"
@@ -73,11 +73,12 @@ inline void testExperimentalVisibilityAndSmartAutoFeathering() {
   settings.setAutoBorder(true);
   settings.setExactBrushSize(true);
   settings.setBrushSizeAxes(7, 7);
-  auto &exp = settings.getMutableExperimentalAutoborder();
-  exp.resetToStrictRmeParity();
-  exp.setEdgeFeatheringEnabled(true);
-  exp.edge_feathering_strength = 0.85f;
-  exp.edge_feathering_scale = 2;
+  settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.resetToStrictRmeParity();
+    exp.setEdgeFeatheringEnabled(true);
+    exp.edge_feathering_strength = 0.85f;
+    exp.edge_feathering_scale = 2;
+  });
 
   ::TestHarness::setTestBrush(ctrl, env.border1);
   require(ctrl.isSeedSteppingActive(),
@@ -109,8 +110,8 @@ inline void testExperimentalRawShapeParityAndXorInvert() {
   auto &settings = env.bs.getSettingsService();
 
   // 1) SharpJagged & Clean45 preview/commit parity, Ctrl erase, AutoBorder=false
-  for (auto style : {Services::Autoborder::BorderArtEdgeStyle::SharpJagged,
-                     Services::Autoborder::BorderArtEdgeStyle::Clean45}) {
+  for (auto style : {Brushes::BorderArtEdgeStyle::SharpJagged,
+                     Brushes::BorderArtEdgeStyle::Clean45}) {
     ChunkedMap map = makeGroundMap(&env.cd, BorderTestEnv::kDirt);
     const Position anchor{15, 15, 7};
     map.getTile(anchor)->addItemDirect(makeTyped(
@@ -121,10 +122,11 @@ inline void testExperimentalRawShapeParityAndXorInvert() {
     settings.setAutoBorder(false);
     settings.setStandardSize(0);
     settings.setBorderBrushInvertEdges(false);
-    auto &exp = settings.getMutableExperimentalAutoborder();
-    exp.resetToStrictRmeParity();
-    exp.setBorderArtEnabled(true);
-    exp.border_art_edge_style = style;
+    settings.updateExperimentalAutoborder([style](auto &exp) {
+      exp.resetToStrictRmeParity();
+      exp.setBorderArtEnabled(true);
+      exp.border_art_edge_style = style;
+    });
 
     Services::Autoborder::AutoborderEngine engine;
     Services::Autoborder::PlacementIntent probe;
@@ -173,12 +175,14 @@ inline void testExperimentalRawShapeParityAndXorInvert() {
     ChunkedMap map = makeGroundMap(&env.cd, BorderTestEnv::kDirt);
     settings.setAutoBorder(true);
     settings.setBorderBrushInvertEdges(brushInvert);
-    auto &exp = settings.getMutableExperimentalAutoborder();
-    exp.resetToStrictRmeParity();
-    exp.setBorderArtEnabled(true);
-    exp.border_art_edge_style = Services::Autoborder::BorderArtEdgeStyle::Clean45;
-    exp.border_art_invert_inner_outer = artInvert;
-    exp.border_art_allow_ground_core = true;
+    settings.updateExperimentalAutoborder([artInvert](auto &exp) {
+      exp.resetToStrictRmeParity();
+      exp.setBorderArtEnabled(true);
+      exp.border_art_edge_style = Brushes::BorderArtEdgeStyle::Clean45;
+      exp.border_art_invert_inner_outer = artInvert;
+      exp.border_art_allow_ground_core = true;
+    });
+    const auto &exp = settings.getExperimentalAutoborder();
     DrawContext ctx{.brushSettings = &settings,
                     .clientData = &env.cd,
                     .brushRegistry = &reg};
@@ -225,7 +229,7 @@ inline void testExperimentalRawShapeFusionAndAltReplace() {
   Domain::History::HistoryManager history;
   settings.setAutoBorder(true);
   settings.setBorderBrushInvertEdges(false);
-  settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
+  settings.resetExperimentalAutoborder();
   applyPlannedWithHistory(engine, map, history, env, env.border99, Mode::Draw,
                           {{7, 10, 7}, {8, 10, 7}, {7, 11, 7}, {8, 11, 7}},
                           "Foreign quad");
@@ -235,9 +239,11 @@ inline void testExperimentalRawShapeFusionAndAltReplace() {
   map.getTile(corePos)->addItemDirect(makeTyped(
       env.cd, BorderTestEnv::kForeignBorder.s, reg.getBrushId(env.border99)));
 
-  auto &exp = settings.getMutableExperimentalAutoborder();
-  exp.setBorderArtEnabled(true);
-  exp.border_art_edge_style = Services::Autoborder::BorderArtEdgeStyle::Clean45;
+  settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.setBorderArtEnabled(true);
+    exp.border_art_edge_style = Brushes::BorderArtEdgeStyle::Clean45;
+  });
+  const auto &exp = settings.getExperimentalAutoborder();
   DrawContext ctx{.modifiers = Modifiers::Alt,
                   .brushSettings = &settings,
                   .clientData = &env.cd,
@@ -308,9 +314,10 @@ inline void testExperimentalRawShapeControllerDragAndErase() {
 
   settings.setAutoBorder(true);
   settings.setStandardSize(0);
-  auto &exp = settings.getMutableExperimentalAutoborder();
-  exp.resetToStrictRmeParity();
-  exp.setBorderArtEnabled(true);
+  settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.resetToStrictRmeParity();
+    exp.setBorderArtEnabled(true);
+  });
 
   ::TestHarness::setTestBrush(ctrl, partialBorder);
   require(!ctrl.isSeedSteppingActive(),

@@ -1,7 +1,7 @@
 #pragma once
 
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Domain/Position.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/TileDiff.h"
 #include <cstdint>
 #include <optional>
@@ -94,7 +94,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] std::vector<Domain::Position> generateBorderArtStampVertices(
     const Domain::Position &anchor,
     std::span<const Domain::Position> footprint, uint32_t seed,
-    BorderArtStampPattern pattern);
+    ::MapEditor::Brushes::BorderArtStampPattern pattern);
 
 /**
  * Plans pure `TileDiffList` mutations from dual-grid vertices using either
@@ -103,7 +103,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] TileDiffList planDualGridBorderArtFromVertices(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::GroundBrush &brush,
     std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg,
     const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned = false,
     std::optional<Domain::Position> anchorPos = std::nullopt);
@@ -114,7 +114,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] TileDiffList planDualGridBorderArt(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::GroundBrush &brush,
     std::span<const Domain::Position> positions,
-    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg,
     const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned = false,
     std::optional<Domain::Position> anchorPos = std::nullopt);
@@ -132,7 +132,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] TileDiffList planDualGridCarpetArtFromVertices(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::CarpetBrush &brush,
     std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg,
     const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned = false,
     std::optional<Domain::Position> anchorPos = std::nullopt);
@@ -140,7 +140,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] TileDiffList planDualGridCarpetArt(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::CarpetBrush &brush,
     std::span<const Domain::Position> positions,
-    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg,
     const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned = false,
     std::optional<Domain::Position> anchorPos = std::nullopt);
@@ -152,7 +152,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] TileDiffList planDualGridBorderBrushArtFromVertices(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::BorderBrush &brush,
     std::span<const Domain::Position> vertices,
-    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg,
     const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned = false,
     std::optional<Domain::Position> anchorPos = std::nullopt);
@@ -160,7 +160,7 @@ supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
 [[nodiscard]] TileDiffList planDualGridBorderBrushArt(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::BorderBrush &brush,
     std::span<const Domain::Position> positions,
-    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg,
     const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
     bool includeUnchangedPlanned = false,
     std::optional<Domain::Position> anchorPos = std::nullopt);

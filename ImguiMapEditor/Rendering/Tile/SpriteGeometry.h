@@ -41,6 +41,8 @@ struct SpritePartRect {
   float height = 0.0f;
   uint16_t texW = 32;
   uint16_t texH = 32;
+  uint16_t layerIndex = 0;
+  uint16_t cellIndex = 0;
 };
 
 /**
@@ -89,6 +91,7 @@ struct ItemPartGeometryParams {
   float origin_y = 0.0f;
   float scale = 1.0f;
   Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
+  bool include_empty_slots = false;
 };
 
 struct CreaturePartGeometryParams {
@@ -106,6 +109,7 @@ struct CreaturePartGeometryParams {
   float origin_y = 0.0f;
   float scale = 1.0f;
   Domain::FluidMapping fluid_mapping = Domain::FluidMapping::Tfs;
+  bool include_empty_slots = false;
 };
 
 /**
@@ -125,7 +129,8 @@ fillOutfitAddonOrder(const IO::ClientItem &data, int pattern_y_count,
 
 /**
  * Compute exact sprite part rectangles for an item in draw order.
- * Matches ItemRenderer::queueWithColor() / emitMultiSpriteGrid() 1:1.
+ * Shared single source of truth used by ItemRenderer::emitMultiSpriteGrid()
+ * and hit-testing/silhouette builders.
  * Clears out_parts before appending.
  */
 void computeItemPartRects(const Domain::ItemType &item_type,

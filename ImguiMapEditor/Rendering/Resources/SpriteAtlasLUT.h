@@ -2,6 +2,7 @@
 
 #include "Rendering/Core/GpuHandles.h"
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -28,7 +29,7 @@ public:
     float v_max = 0.0f;
     float layer = 0.0f;
     float valid = 0.0f;
-    float _pad[2] = {0.0f, 0.0f};
+    std::array<float, 2> _pad{};
   };
   static_assert(sizeof(Entry) == 32,
                 "Entry must be 32 bytes for GPU alignment");
@@ -82,6 +83,12 @@ public:
   void clear(SDL_GPUCopyPass *copy_pass = nullptr);
 
 private:
+  struct UploadRun {
+    uint32_t start_id = 0;
+    uint32_t count = 0;
+    uint32_t src_byte_offset = 0;
+  };
+
   [[nodiscard]] static Entry makeRegionEntry(const AtlasRegion &region) noexcept;
   void uploadSingleEntry(GpuDevice &device, uint32_t sprite_id,
                          const Entry &entry, SDL_GPUCopyPass *copy_pass);
@@ -91,6 +98,7 @@ private:
   GpuBuffer buffer_;
   bool initialized_ = false;
   std::vector<std::pair<uint32_t, Entry>> staged_entries_;
+  std::vector<UploadRun> upload_runs_scratch_;
 };
 
 } // namespace MapEditor::Rendering

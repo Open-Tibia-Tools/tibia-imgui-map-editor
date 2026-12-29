@@ -1,11 +1,14 @@
 #include "HotkeyController.h"
 
-#include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/IEditorSessionView.h"
+#include "Core/ISessionTabProvider.h"
 #include "Core/KeyCodes.h"
 #include "Domain/HotkeyActionIds.h"
+#include "Domain/Search/SearchSessionState.h"
 #include "Domain/SelectionSettings.h"
+#include "Services/ClipboardService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
@@ -138,7 +141,7 @@ HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
                                    Services::ViewSettings& view_settings,
                                    MapEditor::UI::MapPanel* map_panel,
                                    MapEditor::UI::IngameBoxWindow& ingame_box,
-                                   MapTabManager& tab_manager)
+                                   Core::ISessionTabProvider& tab_manager)
     : registry_(registry)
     , view_settings_(view_settings)
     , map_panel_(map_panel)
@@ -359,7 +362,7 @@ void HotkeyController::handleAction(const std::string& action) {
 
     using namespace Domain::Actions;
 
-    EditorSession* session = tab_manager_.getActiveSession();
+    Core::IEditorSessionView* session = tab_manager_.getActiveSession();
     // Edit operations
     if (action == UNDO) {
         if (session && session->canUndo()) {
@@ -371,22 +374,30 @@ void HotkeyController::handleAction(const std::string& action) {
         }
     } else if (action == CUT) {
         if (session && !session->getSelectionService().isEmpty()) {
-            tab_manager_.getClipboard().cut(*session);
+            if (auto* clipboard = tab_manager_.getClipboardService()) {
+                clipboard->cut(*session);
+            }
         }
     } else if (action == COPY) {
         if (session && !session->getSelectionService().isEmpty()) {
-            tab_manager_.getClipboard().copy(*session);
+            if (auto* clipboard = tab_manager_.getClipboardService()) {
+                clipboard->copy(*session);
+            }
         }
     } else if (action == PASTE) {
         if (session) {
-            tab_manager_.getClipboard().paste(*session);
+            if (auto* clipboard = tab_manager_.getClipboardService()) {
+                clipboard->paste(*session);
+            }
         }
     } else if (action == PASTE_REPLACE) {
         // Ctrl+Shift+V - paste with replace mode (clears destination tiles)
         if (session) {
-            const auto& tiles = tab_manager_.getClipboard().getBuffer().getTiles();
-            session->startPaste(tiles, true,
-                                tab_manager_.getClipboard().getBuffer().getZonePayload());
+            if (auto* clipboard = tab_manager_.getClipboardService()) {
+                const auto& tiles = clipboard->getBuffer().getTiles();
+                session->startPaste(tiles, true,
+                                    clipboard->getBuffer().getZonePayload());
+            }
         }
     } else if (action == DELETE_SEL) {
         if (session && !session->getSelectionService().isEmpty()) {

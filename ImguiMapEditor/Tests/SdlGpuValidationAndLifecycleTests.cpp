@@ -12,7 +12,6 @@
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Core/GpuTexture.h"
 #include "Rendering/Core/SpriteUploadStager.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/TextureAtlas.h"
@@ -80,7 +79,7 @@ void testDevicePropertiesAndSamplers(TestSupport::GpuTestContext &ctx) {
 
 void testPipelineCacheCreation(TestSupport::GpuTestContext &ctx,
                                GpuPipelineCache &cache) {
-  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   require(cache.initialize(ctx.device().handle(), shader_dir),
           "GpuPipelineCache::initialize failed");
 
@@ -627,11 +626,23 @@ void testMinimapRendererEmptyMapReadback(TestSupport::GpuTestContext &ctx,
           "MinimapRenderer::initialize failed");
 
   Domain::ChunkedMap empty_map;
-  ChunkedMapMinimapSource src(&empty_map, nullptr);
-  minimap.setDataSource(&src);
+  minimap.setMap(&empty_map, nullptr);
   minimap.setFloor(7);
   minimap.setShowAllFloors(true);
-  minimap.update(96, 64);
+
+  auto updateMinimap = [&](int vw, int vh) {
+    staging.reset();
+    require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    GpuFrameContext frame_ctx;
+    frame_ctx.beginFrame(ctx.device().handle(), cmd, &staging);
+    minimap.update(frame_ctx, vw, vh);
+    frame_ctx.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+  };
+
+  updateMinimap(96, 64);
 
   std::vector<uint8_t> rgba;
   int w = 0;
@@ -645,7 +656,7 @@ void testMinimapRendererEmptyMapReadback(TestSupport::GpuTestContext &ctx,
           "Empty minimap pixel must be clear black");
 
   minimap.setShowAllFloors(false);
-  minimap.update(128, 80);
+  updateMinimap(128, 80);
   require(minimap.captureCleanRgba(rgba, w, h),
           "MinimapRenderer::captureCleanRgba failed on empty map (single floor)");
   require(w == 128 && h == 80 &&

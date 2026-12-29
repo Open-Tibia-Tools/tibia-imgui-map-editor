@@ -26,7 +26,6 @@ class GpuFrameContext;
 } // namespace Rendering
 
 namespace Services::Selection {
-struct ContourSegment;
 struct UnifiedMaskData;
 } // namespace Services::Selection
 
@@ -143,17 +142,6 @@ makeSilhouetteOverlayStyle(const HighlightOverlayVisuals &visuals,
                            bool allow_hatch = true) noexcept;
 
 [[nodiscard]] glm::vec4 imCol32ToVec4(ImU32 col) noexcept;
-
-/**
- * Viewport-culled CPU fallback line emitter for ContourSegment spans shared
- * across CommittedSelectionOverlay, SelectionOverlay, SearchTargetPulseOverlay,
- * and PreviewOverlaySilhouetteRenderer.
- */
-void drawCpuSilhouetteSegments(
-    ImDrawList *draw_list, const glm::vec2 &origin, float zoom,
-    std::span<const Services::Selection::ContourSegment> segments, ImU32 color,
-    float thickness, bool snap_round, const glm::vec2 &vp_pos,
-    const glm::vec2 &vp_size);
 
 /**
  * ImDrawCallback entrypoint: delegates to

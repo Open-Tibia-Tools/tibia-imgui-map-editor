@@ -46,16 +46,24 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
   const bool is_border_item =
       item_type && (item_type->isBorder() || item_type->isRegisteredBorder());
 
-  const OtbmTileItemAction action = DecideOtbmTileItemPlacement(
-      slot, has_ground, tile.getItemCount() > 0,
-      has_ground && ground->isComplex(), ground_invalid,
-      has_ground ? ground->getServerId() : 0u,
-      (has_ground && !ground_invalid && ground_type)
-          ? ground_type->border_base_ground_id
-          : 0u,
-      item_type && item_type->isGround(), is_border_item,
-      item_type ? item_type->border_base_ground_id : 0u,
-      last_ground_wins_always, tile.getHouseId() > 0u);
+  const OtbmTileItemAction action = DecideOtbmTileItemPlacement({
+      .slot = slot,
+      .tile_has_ground = has_ground,
+      .tile_has_items = tile.getItemCount() > 0,
+      .tile_ground_is_complex = has_ground && ground->isComplex(),
+      .tile_ground_is_invalid = ground_invalid,
+      .tile_ground_id = has_ground ? ground->getServerId() : 0u,
+      .tile_ground_base_id =
+          (has_ground && !ground_invalid && ground_type)
+              ? ground_type->border_base_ground_id
+              : uint16_t{0u},
+      .is_ground_tile = item_type && item_type->isGround(),
+      .is_border = is_border_item,
+      .border_base_ground_id =
+          item_type ? item_type->border_base_ground_id : uint16_t{0u},
+      .last_ground_wins_always = last_ground_wins_always,
+      .is_house_tile = tile.getHouseId() > 0u,
+  });
 
   switch (action) {
   case OtbmTileItemAction::PlaceAsGround:
@@ -248,49 +256,20 @@ bool decodeTileFlagCodecs(uint32_t flags, FastPayload &tp,
                           const ZoneCodecRegistry *zone_codecs,
                           const Domain::EffectiveFormatRules &rules,
                           OtbmWorkerBatch &batch) {
-  if (!zone_codecs) {
-    tile.orMapFlags(flags);
-    return true;
-  }
-
-  struct FlagCodecEntry {
-    uint32_t mask = 0;
-    const IZoneCodec *codec = nullptr;
-  };
-  std::vector<FlagCodecEntry> matched;
   uint32_t handled_mask = 0u;
-  for (const auto &codec_ptr : zone_codecs->all()) {
-    if (!codec_ptr || !codec_ptr->allowsTileFlagBy(rules)) {
-      continue;
-    }
-    const uint32_t mask = codec_ptr->handledTileFlagMask();
-    if (mask != 0u && (flags & mask) != 0u) {
-      handled_mask |= mask;
-      matched.push_back(FlagCodecEntry{mask, codec_ptr.get()});
-    }
+  std::vector<DecodedTileFlagCodec> decoded;
+  if (!decodeTileFlagCodecTrailings(flags, tp, pos, zone_codecs, rules,
+                                    handled_mask, decoded, batch.warnings)) {
+    tile.orMapFlags(flags & ~handled_mask);
+    return false;
   }
 
   tile.orMapFlags(flags & ~handled_mask);
-  if (matched.empty()) {
-    return true;
-  }
-
-  std::sort(matched.begin(), matched.end(),
-            [](const FlagCodecEntry &a, const FlagCodecEntry &b) {
-              return std::countr_zero(a.mask) < std::countr_zero(b.mask);
-            });
-
-  const std::span<const uint8_t> payload_span(tp.data, tp.size);
-  for (const auto &entry : matched) {
-    std::vector<uint16_t> ids;
-    if (!entry.codec->readOtbmTileFlagTrailingBytes(
-            flags, payload_span, tp.pos, pos, ids, batch.warnings)) {
-      return false;
-    }
-    if (!ids.empty()) {
+  for (auto &entry : decoded) {
+    if (!entry.zone_ids.empty()) {
       batch.positions_with_zones.insert(pos);
-      batch.flag_zone_tiles[pos].push_back(
-          RawFlagZoneEntry{std::string(entry.codec->systemId()), std::move(ids)});
+      batch.flag_zone_tiles[pos].push_back(RawFlagZoneEntry{
+          std::string(entry.codec->systemId()), std::move(entry.zone_ids)});
     }
   }
   return true;
@@ -415,6 +394,62 @@ bool parseTileChildren(const uint8_t *&cur, const uint8_t *end,
 }
 
 } // namespace
+
+bool decodeTileFlagCodecTrailings(
+    uint32_t flags, FastPayload &tp, const Domain::Position &pos,
+    const ZoneCodecRegistry *zone_codecs,
+    const Domain::EffectiveFormatRules &rules, uint32_t &out_handled_mask,
+    std::vector<DecodedTileFlagCodec> &out_decoded,
+    std::vector<std::string> &warnings) {
+  out_handled_mask = 0u;
+  out_decoded.clear();
+  if (!zone_codecs) {
+    return true;
+  }
+
+  struct FlagCodecEntry {
+    uint32_t mask = 0;
+    const IZoneCodec *codec = nullptr;
+  };
+  std::vector<FlagCodecEntry> matched;
+  for (const auto &codec_ptr : zone_codecs->all()) {
+    if (!codec_ptr || !codec_ptr->allowsTileFlagBy(rules)) {
+      continue;
+    }
+    const uint32_t mask = codec_ptr->handledTileFlagMask();
+    if (mask != 0u && (flags & mask) != 0u) {
+      out_handled_mask |= mask;
+      matched.push_back(FlagCodecEntry{mask, codec_ptr.get()});
+    }
+  }
+  if (matched.empty()) {
+    return true;
+  }
+
+  std::sort(matched.begin(), matched.end(),
+            [](const FlagCodecEntry &a, const FlagCodecEntry &b) {
+              return std::countr_zero(a.mask) < std::countr_zero(b.mask);
+            });
+
+  const std::span<const uint8_t> payload_span(tp.data, tp.size);
+  out_decoded.reserve(matched.size());
+  for (const auto &entry : matched) {
+    const size_t trail_start = tp.pos;
+    DecodedTileFlagCodec decoded;
+    decoded.codec = entry.codec;
+    decoded.mask = entry.mask;
+    if (!entry.codec->readOtbmTileFlagTrailingBytes(
+            flags, payload_span, tp.pos, pos, decoded.zone_ids, warnings)) {
+      return false;
+    }
+    if (tp.pos > trail_start) {
+      decoded.raw_trailing = std::span<const uint8_t>(
+          tp.data + trail_start, tp.pos - trail_start);
+    }
+    out_decoded.push_back(std::move(decoded));
+  }
+  return true;
+}
 
 bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         OtbmVersion otbm_ver,

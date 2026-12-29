@@ -6,8 +6,8 @@ ZoneSystemBundle createDefaultZoneSystems() {
   return ZoneSystemBundle{
       .codecs = std::make_unique<IO::ZoneCodecRegistry>(
           IO::ZoneCodecRegistry::createDefault()),
-      .tools = std::make_unique<Services::ZoneToolRegistry>(
-          Services::ZoneToolRegistry::createDefault()),
+      .tools = std::make_unique<Domain::ZoneToolRegistry>(
+          Domain::ZoneToolRegistry::createDefault()),
       .panels = std::make_unique<UI::ZonePanelRegistry>(
           UI::ZonePanelRegistry::createDefault()),
   };

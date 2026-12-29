@@ -7,7 +7,6 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/ViewSettings.h"
-#include "Utils/HighlightPalette.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -110,13 +109,6 @@ void drawFallbackTileBorder(ImDrawList *draw_list,
 
 } // namespace
 
-float SearchTargetPulseOverlay::computePulseIntensity(
-    float elapsed_sec) noexcept {
-  return MapEditor::Utils::computeHighlightPulseIntensity(
-      Core::HighlightMode::Classic, Core::HighlightContext::SearchTarget, true,
-      elapsed_sec);
-}
-
 void SearchTargetPulseOverlay::setSilhouettePipeline(
     Rendering::SilhouetteOverlayRenderer *pipeline,
     SilhouetteSubmissionQueue *queue) noexcept {
@@ -171,14 +163,14 @@ void SearchTargetPulseOverlay::render(
   const bool gpu_ok = silhouette_pipeline_ != nullptr &&
                       submission_queue_ != nullptr &&
                       silhouette_pipeline_->isInitialized();
-  const AppLogic::SearchTargetSilhouetteRequest req{
+  const Rendering::SearchTargetSilhouetteRequest req{
       .map = map,
       .client_data = client_data,
       .sprite_manager = sprite_manager,
       .view_settings = view_settings,
       .brush_registry = brush_registry,
       .target =
-          AppLogic::SearchTargetSpec{
+          Rendering::SearchTargetSpec{
               .position = pulse_target->position,
               .entity_instance_id = pulse_target->entity_instance_id,
               .item_id = pulse_target->item_id,
@@ -191,14 +183,12 @@ void SearchTargetPulseOverlay::render(
       .anim_item_ms = anim_ticks ? anim_ticks->global_ms : 0,
       .anim_creature_ms = anim_ticks ? anim_ticks->creature_ms : 0,
       .map_mutation_epoch = map_mutation_epoch,
-      .extract_cpu_segments = false,
-      .build_hatch = false,
   };
 
   const auto &sil =
-      AppLogic::SearchTargetSilhouetteBuilder::updateCached(req,
+      Rendering::SearchTargetSilhouetteBuilder::updateCached(req,
                                                             silhouette_cache_);
-  using Resolution = AppLogic::SearchTargetSilhouetteResult::Resolution;
+  using Resolution = Rendering::SearchTargetSilhouetteResult::Resolution;
   if (sil.resolution == Resolution::None) {
     return;
   }

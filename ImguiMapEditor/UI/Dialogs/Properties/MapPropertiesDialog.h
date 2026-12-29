@@ -89,16 +89,9 @@ public:
   [[nodiscard]] bool shouldRemapFluidSubtypes() const noexcept {
     return remap_fluid_subtypes_ && isFluidMappingChanged();
   }
-  void setRemapFluidSubtypes(bool enabled) noexcept {
-    remap_fluid_subtypes_ = enabled;
-  }
 
   [[nodiscard]] const Services::Properties::MapPropertyEdit &
   getEdit() const noexcept {
-    return edit_;
-  }
-  [[nodiscard]] Services::Properties::MapPropertyEdit &
-  getEditMutable() noexcept {
     return edit_;
   }
   [[nodiscard]] const Services::Properties::MapMetadataSummary &

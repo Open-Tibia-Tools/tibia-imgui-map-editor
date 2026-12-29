@@ -1,5 +1,4 @@
 #include "SelectionActions.h"
-#include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
@@ -17,7 +16,8 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "SelectionTransformActions.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/PostBorderizeSelectionTracker.h"
@@ -31,7 +31,6 @@
 
 namespace MapEditor::Services::Selection {
 
-using Domain::Selection::EntityId;
 using Domain::Selection::EntityType;
 using Domain::Selection::SelectionEntry;
 
@@ -234,12 +233,54 @@ void rebuildBorderBrushesSimultaneous(
   }
 }
 
+const ::MapEditor::Brushes::GroundBrush *
+resolveGroundBorderizeBrush(const Domain::ChunkedMap &map,
+                            const ::MapEditor::Brushes::BrushRegistry &registry,
+                            const Domain::Position &pos,
+                            const Domain::Tile *tile) {
+  const ::MapEditor::Brushes::GroundBrush *ground_brush =
+      tile ? ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry,
+                                                                   *tile)
+           : nullptr;
+  if (!ground_brush &&
+      (!tile || !::MapEditor::Brushes::GroundBrush::hasEffectiveGround(registry,
+                                                                       *tile))) {
+    ground_brush = findNeighborGroundBrush(map, registry, pos);
+  }
+  return ground_brush;
+}
+
+bool finalizeBorderizedTile(
+    Domain::ChunkedMap &map, const Domain::Position &pos,
+    const Domain::Tile *before_tile, Domain::History::HistoryManager *history,
+    std::vector<Domain::Position> *out_mutated_tiles) {
+  const Domain::Tile *after_tile = map.getTile(pos);
+  if (sameTileState(before_tile, after_tile)) {
+    return false;
+  }
+  if (after_tile && Domain::canPruneEmptyTile(map, *after_tile)) {
+    map.removeTile(pos);
+    after_tile = map.getTile(pos);
+  }
+  if (sameTileState(before_tile, after_tile)) {
+    return false;
+  }
+  if (history && Utils::isWithinMapBounds(map, pos)) {
+    history->recordTileBefore(pos, before_tile);
+  }
+  if (out_mutated_tiles) {
+    out_mutated_tiles->push_back(pos);
+  }
+  return true;
+}
+
 size_t borderizeTilesImpl(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     const Services::BrushSettingsService *brush_settings,
+    const Domain::IClientDataProvider *client_data,
     std::span<const Domain::Position> positions,
     std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
-    const Services::Autoborder::AutoborderExperimentalConfig
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig
         *experimental_config,
     Domain::History::HistoryManager *history) {
   if (positions.empty() ||
@@ -253,11 +294,18 @@ size_t borderizeTilesImpl(
     return 0;
   }
 
+  const ::MapEditor::Brushes::AutoborderExperimentalConfig *effective_exp_cfg =
+      experimental_config
+          ? experimental_config
+          : (brush_settings ? &brush_settings->getExperimentalAutoborder()
+                            : nullptr);
+
   ::MapEditor::Brushes::DrawContext border_ctx;
   border_ctx.brushSettings = brush_settings;
-  border_ctx.clientData = registry.getClientDataService();
+  border_ctx.clientData =
+      client_data ? client_data : registry.getClientDataService();
   border_ctx.brushRegistry = &registry;
-  border_ctx.experimentalConfig = experimental_config;
+  border_ctx.experimentalConfig = effective_exp_cfg;
 
   const bool carpet_stack_mode =
       brush_settings && brush_settings->getCarpetStackMode();
@@ -265,12 +313,24 @@ size_t borderizeTilesImpl(
       map, registry, std::move(initial_targets), options.align_structures,
       carpet_stack_mode);
 
-  if (history) {
+  if (!options.align_structures) {
+    size_t mutated_count = 0;
     for (const auto &pos : plan.targets) {
-      if (Utils::isWithinMapBounds(map, pos)) {
-        history->recordTileBefore(pos, map.getTile(pos));
+      const Domain::Tile *before_tile = map.getTile(pos);
+      const auto *ground_brush =
+          resolveGroundBorderizeBrush(map, registry, pos, before_tile);
+      if (!ground_brush) {
+        continue;
+      }
+      std::unique_ptr<Domain::Tile> before_clone =
+          before_tile ? before_tile->clone() : nullptr;
+      ground_brush->rebuildTile(map, pos, nullptr, &border_ctx);
+      if (finalizeBorderizedTile(map, pos, before_clone.get(), history,
+                                 out_mutated_tiles)) {
+        ++mutated_count;
       }
     }
+    return mutated_count;
   }
 
   std::vector<std::unique_ptr<Domain::Tile>> before_clones;
@@ -296,48 +356,27 @@ size_t borderizeTilesImpl(
 
     if (options.borderize_ground && is_base_target) {
       const Domain::Tile *tile = map.getTile(pos);
-      const ::MapEditor::Brushes::GroundBrush *ground_brush =
-          tile ? ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry, *tile)
-               : nullptr;
-      if (!ground_brush &&
-          (!tile ||
-           !::MapEditor::Brushes::GroundBrush::hasEffectiveGround(registry, *tile))) {
-        ground_brush = findNeighborGroundBrush(map, registry, pos);
-      }
-      if (ground_brush) {
+      if (const auto *ground_brush =
+              resolveGroundBorderizeBrush(map, registry, pos, tile)) {
         ground_brush->rebuildTile(map, pos, nullptr, &border_ctx);
       }
     }
 
-    if (options.align_structures) {
-      const bool is_carpet_target =
-          is_base_target ||
-          (!plan.carpet_targets.empty() &&
-           std::binary_search(plan.carpet_targets.begin(),
-                              plan.carpet_targets.end(), pos));
-      rebuildTileStructures(rebuild_ctx, pos, is_base_target, is_carpet_target);
-    }
+    const bool is_carpet_target =
+        is_base_target ||
+        (!plan.carpet_targets.empty() &&
+         std::binary_search(plan.carpet_targets.begin(),
+                            plan.carpet_targets.end(), pos));
+    rebuildTileStructures(rebuild_ctx, pos, is_base_target, is_carpet_target);
   }
 
-  if (options.align_structures) {
-    rebuildBorderBrushesSimultaneous(map, registry, plan, border_ctx);
-  }
+  rebuildBorderBrushesSimultaneous(map, registry, plan, border_ctx);
 
   size_t mutated_count = 0;
   for (size_t i = 0; i < plan.targets.size(); ++i) {
-    const auto &pos = plan.targets[i];
-    const Domain::Tile *after_tile = map.getTile(pos);
-    if (!sameTileState(before_clones[i].get(), after_tile)) {
-      if (after_tile && Domain::canPruneEmptyTile(map, *after_tile)) {
-        map.removeTile(pos);
-        after_tile = map.getTile(pos);
-      }
-      if (!sameTileState(before_clones[i].get(), after_tile)) {
-        ++mutated_count;
-        if (out_mutated_tiles) {
-          out_mutated_tiles->push_back(pos);
-        }
-      }
+    if (finalizeBorderizedTile(map, plan.targets[i], before_clones[i].get(),
+                               history, out_mutated_tiles)) {
+      ++mutated_count;
     }
   }
 
@@ -353,20 +392,33 @@ size_t SelectionActions::borderizeTiles(
     Domain::History::HistoryManager *history) {
   const auto &settings = brush_system.getSettingsService();
   return borderizeTilesImpl(
-      map, brush_system.getRegistry(), &settings, positions, out_mutated_tiles,
-      options, &settings.getExperimentalAutoborder(), history);
+      map, brush_system.getRegistry(), &settings, nullptr, positions,
+      out_mutated_tiles, options, &settings.getExperimentalAutoborder(),
+      history);
 }
 
 size_t SelectionActions::borderizeTiles(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     std::span<const Domain::Position> positions,
     std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
-    const Services::Autoborder::AutoborderExperimentalConfig
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig
         *experimental_config,
-    Domain::History::HistoryManager *history) {
-  return borderizeTilesImpl(map, registry, nullptr, positions,
-                            out_mutated_tiles, options, experimental_config,
-                            history);
+    Domain::History::HistoryManager *history,
+    const BrushSettingsService *brush_settings,
+    const Domain::IClientDataProvider *client_data) {
+  return borderizeTilesImpl(map, registry, brush_settings, client_data,
+                            positions, out_mutated_tiles, options,
+                            experimental_config, history);
+}
+
+size_t SelectionActions::randomizeGroundTiles(
+    Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
+    std::span<const Domain::Position> positions,
+    const ClientDataService *client_data,
+    Domain::History::HistoryManager *history,
+    std::vector<Domain::Position> *out_mutated_tiles) {
+  return SelectionTransformActions::randomizeGroundTiles(
+      map, registry, positions, client_data, history, out_mutated_tiles);
 }
 
 std::function<void(const std::vector<Domain::Position> &)>
@@ -391,7 +443,7 @@ SelectionActions::makeBorderizeCallback(
 
 bool SelectionActions::selectionHasGround(
     const Domain::ChunkedMap &map, const SelectionService &selection,
-    const ClientDataService *client_data) {
+    const Domain::IClientDataProvider *client_data) {
   for (const auto &entry : selection.getAllEntries()) {
     if (entry.getType() == EntityType::Ground) {
       return true;
@@ -495,131 +547,15 @@ size_t SelectionActions::borderizeSelection(
 size_t SelectionActions::randomizeSelection(
     Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
     ::MapEditor::Brushes::BrushSystem *brush_system) {
-  auto *map = document.getMap();
-  auto &selection = history_view.getSelectionService();
-  if (!map || !brush_system || selection.isEmpty()) {
-    return 0;
-  }
+  return SelectionTransformActions::randomizeSelection(document, history_view,
+                                                       brush_system);
+}
 
-  auto &registry = brush_system->getRegistry();
-  const auto *client_data = document.getClientData();
-  const auto selected_positions = selection.getPositions();
-
-  struct RandomizeTarget {
-    Domain::Position pos;
-    const ::MapEditor::Brushes::GroundBrush *brush = nullptr;
-  };
-  std::vector<RandomizeTarget> targets;
-  targets.reserve(selected_positions.size());
-
-  for (const auto &pos : selected_positions) {
-    if (!selection.isGroundSelected(pos)) {
-      continue;
-    }
-    const Domain::Tile *tile = map->getTile(pos);
-    if (!tile || !tile->hasGround()) {
-      continue;
-    }
-    // Preserve ground-equivalent border variants (e.g. Banuta floor edges in
-    // 7.60-8.00) stored directly in tile->ground_ — matching RME PR #1188 and
-    // MapBorderizeService::randomizeMap().
-    if (::MapEditor::Brushes::GroundBrush::resolveBorderBaseGroundId(
-            registry, tile->getGround()) != 0) {
-      continue;
-    }
-    const auto *gb = ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry, *tile);
-    if (!gb || !gb->isReRandomizable()) {
-      continue;
-    }
-    size_t drawable_count = 0;
-    for (const auto &[id, chance] : gb->getGroundItems()) {
-      if (id != 0 && chance > 0) {
-        ++drawable_count;
-      }
-    }
-    if (drawable_count > 1) {
-      targets.push_back({pos, gb});
-    }
-  }
-
-  if (targets.empty()) {
-    return 0;
-  }
-
-  auto &history = history_view.getHistoryManager();
-  history.beginOperation("Randomize selection",
-                         Domain::History::ActionType::Other, &selection);
-  for (const auto &target : targets) {
-    history.recordTileBefore(target.pos, map->getTile(target.pos));
-  }
-
-  std::vector<Domain::Position> mutated;
-  mutated.reserve(targets.size());
-  std::vector<uint32_t> weights;
-  std::vector<uint16_t> ids;
-
-  SelectionService::BatchScope batch(selection);
-  for (const auto &target : targets) {
-    Domain::Tile *tile = map->getTile(target.pos);
-    Domain::Item *ground = tile ? tile->getGround() : nullptr;
-    if (!tile || !ground) {
-      continue;
-    }
-
-    weights.clear();
-    ids.clear();
-    for (const auto &[id, chance] : target.brush->getGroundItems()) {
-      if (id != 0 && chance > 0) {
-        ids.push_back(id);
-        weights.push_back(chance);
-      }
-    }
-    if (ids.empty()) {
-      continue;
-    }
-
-    const auto picked =
-        ::MapEditor::Brushes::WeightedSelection::select(registry.getRng(), weights);
-    uint16_t new_id = picked ? ids[*picked] : ids.front();
-    if (const auto *md = registry.getBorderItemMetadata(new_id);
-        md && md->groundEquivalent != 0) {
-      new_id = md->groundEquivalent;
-    }
-
-    if (new_id == 0 || new_id == ground->getServerId()) {
-      continue;
-    }
-
-    if (client_data) {
-      const auto *type = client_data->getItemTypeByServerId(new_id);
-      if (!type) {
-        continue;
-      }
-      ground->setServerId(new_id);
-      ground->setType(type);
-      ground->setClientId(type->client_id);
-    } else if (ground->getType() == nullptr && ground->getClientId() == 0) {
-      ground->setServerId(new_id);
-    } else {
-      continue;
-    }
-    tile->markDirty();
-
-    if (selection.isGroundSelected(target.pos)) {
-      selection.removeEntity(EntityId{target.pos, EntityType::Ground, 0});
-      selection.addEntity(SelectionEntry::forGround(target.pos, new_id));
-    }
-    mutated.push_back(target.pos);
-  }
-
-  if (mutated.empty()) {
-    history.cancelOperation();
-    return 0;
-  }
-
-  history.endOperation(map, &selection);
-  document.notifyTilesMutated(mutated);
-  return mutated.size();
+size_t SelectionActions::rotateSelection(
+    Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
+    bool clockwise) {
+  return SelectionTransformActions::rotateSelection(document, history_view,
+                                                    clockwise);
 }
 
 } // namespace MapEditor::Services::Selection

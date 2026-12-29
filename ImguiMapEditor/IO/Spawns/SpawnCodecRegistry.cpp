@@ -32,16 +32,6 @@ SpawnCodecRegistry::find(std::string_view codec_id) const noexcept {
 }
 
 const ISpawnCodec *
-SpawnCodecRegistry::findForMode(Domain::SpawnStorageMode mode) const noexcept {
-  for (const auto &codec : codecs_) {
-    if (codec && codec->storageMode() == mode) {
-      return codec.get();
-    }
-  }
-  return nullptr;
-}
-
-const ISpawnCodec *
 SpawnCodecRegistry::findForRootTag(std::string_view root_tag) const noexcept {
   for (const auto &codec : codecs_) {
     if (codec && codec->canReadRootTag(root_tag)) {

@@ -160,10 +160,6 @@ public:
   getValidation() const noexcept {
     return inspector_.getValidation();
   }
-  [[nodiscard]] bool hasPendingSelection() const noexcept {
-    return pending_select_instance_id_ != 0u;
-  }
-  [[nodiscard]] bool isWideLayout() const noexcept { return is_wide_layout_; }
   [[nodiscard]] float getSplitRatioH() const noexcept { return split_ratio_h_; }
   [[nodiscard]] float getSplitRatioV() const noexcept { return split_ratio_v_; }
   static constexpr std::string_view kInspectorCtaLabel = "Properties";

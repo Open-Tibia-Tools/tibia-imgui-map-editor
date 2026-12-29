@@ -11,7 +11,6 @@
 #include "Application/PlatformManager.h"
 #include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
-#include "Application/ServiceContainer.h"
 #include "Application/SessionLifecycleManager.h"
 #include "Application/UIComponentContainer.h"
 #include "Brushes/BrushController.h"

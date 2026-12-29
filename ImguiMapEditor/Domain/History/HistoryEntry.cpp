@@ -1,6 +1,6 @@
 #include "HistoryEntry.h"
-#include "../Item.h"
-#include "../ItemDefinitionStore.h"
+#include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
 

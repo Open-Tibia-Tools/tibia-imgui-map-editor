@@ -1,5 +1,5 @@
 #pragma once
-#include "../Interfaces/IRibbonPanel.h"
+#include "UI/Ribbon/Interfaces/IRibbonPanel.h"
 #include "Domain/SelectionSettings.h"
 #include <cstddef>
 #include <limits>
@@ -27,7 +27,6 @@ public:
     ~SelectionPanel() override = default;
 
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "Selection"; }
     const char* GetPanelID() const override { return "Selection###RibbonSelection"; }
     void Render() override;
 

@@ -212,10 +212,10 @@ inline void populateMapTestClientData(ClientDataService &data,
     table->addAlignedItem(TableAlign::Alone, static_cast<uint16_t>(kTableId), 10);
     brushes->addBrush(std::move(table));
 
-    brushes->registerBorderItemMetadata(
-        static_cast<uint16_t>(kBorderItemId),
-        BrushRegistry::BorderItemMetadata{.alignment = EdgeType::N,
-                                          .primaryTemplateId = 1});
+    MapEditor::Brushes::BorderBlock borderBlock;
+    borderBlock.setTemplateId(1);
+    borderBlock.addItem(EdgeType::N, kBorderItemId, 1);
+    brushes->registerBorderBlockMetadata(borderBlock);
   }
 }
 
@@ -597,8 +597,9 @@ struct MockSearchHost {
     sessions[sid] = std::move(s);
   }
 
-  [[nodiscard]] SearchController createController(const ClientDataService &data) {
-    return SearchController(SearchControllerContext{
+  [[nodiscard]] std::unique_ptr<SearchController>
+  createController(const ClientDataService &data) {
+    auto controller = std::make_unique<SearchController>(SearchControllerContext{
         .session_resolver =
             [this](SearchController::SessionID sid) -> SearchSessionBinding {
           if (auto it = sessions.find(sid); it != sessions.end()) {
@@ -612,11 +613,12 @@ struct MockSearchHost {
           return {};
         },
         .client_data = &data,
-        .on_search_completed =
-            [this](SearchController::SessionID sid, size_t matches) {
-          completed.emplace_back(sid, matches);
-        },
     });
+    controller->setOnSearchCompleted(
+        [this](SearchController::SessionID sid, size_t matches) {
+          completed.emplace_back(sid, matches);
+        });
+    return controller;
   }
 };
 

@@ -1,11 +1,30 @@
 #include "ScriptReader.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
-#include <cctype>
+#include <cstdio>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace IO {
+namespace {
+
+[[nodiscard]] constexpr bool isSpaceChar(int c) noexcept {
+    return c != EOF && Utils::isAsciiSpace(static_cast<char>(c));
+}
+
+[[nodiscard]] constexpr bool isDigitChar(int c) noexcept {
+    return c != EOF && Utils::isAsciiDigit(static_cast<char>(c));
+}
+
+[[nodiscard]] constexpr bool isAlphaChar(int c) noexcept {
+    return c != EOF && Utils::isAsciiAlpha(static_cast<char>(c));
+}
+
+[[nodiscard]] constexpr bool isAlnumChar(int c) noexcept {
+    return c != EOF && Utils::isAsciiAlnum(static_cast<char>(c));
+}
+
+} // namespace
 
 ScriptReader::~ScriptReader() {
     if (file_.is_open()) {
@@ -58,7 +77,7 @@ void ScriptReader::skipWhitespaceAndComments() {
         int c = peekChar();
         
         // Skip whitespace
-        if (std::isspace(c)) {
+        if (isSpaceChar(c)) {
             getChar();
             continue;
         }
@@ -130,12 +149,12 @@ void ScriptReader::nextToken() {
     
     // Number or Byte sequence (like 0-4 for SEC coordinates)
     // Reference: tibia-game script.cc lines 449-500
-    if (std::isdigit(c)) {
+    if (isDigitChar(c)) {
         bytes_.clear();
         int current_number = getChar() - '0';
         
         // Keep reading digits
-        while (std::isdigit(peekChar())) {
+        while (isDigitChar(peekChar())) {
             current_number = current_number * 10 + (getChar() - '0');
         }
         
@@ -144,7 +163,7 @@ void ScriptReader::nextToken() {
             getChar(); // consume the '-'
             
             // Check if there's another digit after the -
-            if (!std::isdigit(peekChar())) {
+            if (!isDigitChar(peekChar())) {
                 // Not a valid byte sequence - put the '-' back so it can be 
                 // parsed as a separate Special token on the next call
                 file_.unget();
@@ -158,7 +177,7 @@ void ScriptReader::nextToken() {
             
             while (true) {
                 current_number = getChar() - '0';
-                while (std::isdigit(peekChar())) {
+                while (isDigitChar(peekChar())) {
                     current_number = current_number * 10 + (getChar() - '0');
                 }
                 bytes_.push_back(static_cast<uint8_t>(current_number));
@@ -169,7 +188,7 @@ void ScriptReader::nextToken() {
                 }
                 getChar(); // consume the '-'
                 
-                if (!std::isdigit(peekChar())) {
+                if (!isDigitChar(peekChar())) {
                     // Trailing '-' at end of byte sequence - put it back
                     file_.unget();
                     break;
@@ -187,9 +206,9 @@ void ScriptReader::nextToken() {
     }
     
     // Identifier
-    if (std::isalpha(c) || c == '_') {
+    if (isAlphaChar(c) || c == '_') {
         string_value_.clear();
-        while ((c = peekChar()) != EOF && (std::isalnum(c) || c == '_')) {
+        while ((c = peekChar()) != EOF && (isAlnumChar(c) || c == '_')) {
             string_value_ += static_cast<char>(getChar());
         }
         
@@ -205,15 +224,6 @@ void ScriptReader::nextToken() {
     // Special characters
     special_value_ = static_cast<char>(getChar());
     token = TokenType::Special;
-}
-
-std::string ScriptReader::readIdentifier() {
-    nextToken();
-    if (token != TokenType::Identifier) {
-        error("Identifier expected");
-        return "";
-    }
-    return string_value_;
 }
 
 int ScriptReader::readNumber() {

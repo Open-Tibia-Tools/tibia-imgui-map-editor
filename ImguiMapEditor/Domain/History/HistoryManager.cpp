@@ -1,6 +1,4 @@
 #include "HistoryManager.h"
-#include <array>
-#include <bit>
 #include <cstring>
 #include <spdlog/spdlog.h>
 
@@ -137,34 +135,6 @@ void HistoryManager::recordTileBefore(const Position &pos, const Tile *tile) {
   const uint32_t size =
       static_cast<uint32_t>(pending_before_arena_.size()) - offset;
   pending_before_records_.push_back(PendingBeforeRecord{pos, offset, size});
-}
-
-void HistoryManager::recordTilesBefore(const ChunkedMap &map,
-                                       const ChunkTileMask &mask) {
-  if (!operation_active_ || mask.empty()) return;
-  mask.forEachChunk([&](const ChunkCoord &coord, const ChunkBitmask32 &bits) {
-    if (bits.count == 0u) return;
-    std::array<uint32_t, 32> already_rows{};
-    if (const ChunkBitmask32 *already = pending_recorded_mask_.findChunk(coord)) {
-      if (already->isFull()) return;
-      already_rows = already->rows;
-    }
-
-    const Chunk *chunk = map.getChunk(coord.x, coord.y, coord.z);
-    const int32_t base_x = coord.x * Chunk::SIZE;
-    const int32_t base_y = coord.y * Chunk::SIZE;
-    for (int ly = 0; ly < Chunk::SIZE; ++ly) {
-      uint32_t fresh = bits.rows[static_cast<size_t>(ly)] &
-                       ~already_rows[static_cast<size_t>(ly)];
-      while (fresh != 0u) {
-        const int lx = std::countr_zero(fresh);
-        fresh &= (fresh - 1u);
-        const Position pos{base_x + lx, base_y + ly, coord.z};
-        const Tile *tile = chunk ? chunk->getTileUnsafe(lx, ly) : nullptr;
-        recordTileBefore(pos, tile);
-      }
-    }
-  });
 }
 
 void HistoryManager::recordTileAndNeighborsBefore(ChunkedMap *map,

@@ -61,11 +61,6 @@ struct FindItemTypeFilter {
     bits ^= static_cast<uint32_t>(flag);
   }
 
-  [[nodiscard]] constexpr bool
-  matchesAnyOf(FindItemTypeFilter query) const noexcept {
-    return !query.any() || (bits & query.bits) != 0u;
-  }
-
   [[nodiscard]] static constexpr FindItemTypeFilter
   fromRaw(uint32_t raw) noexcept {
     return FindItemTypeFilter{.bits = raw & kValidMask};
@@ -156,11 +151,6 @@ struct FindItemPropertyFilter {
 
   constexpr void toggle(Flag flag) noexcept {
     bits ^= static_cast<uint32_t>(flag);
-  }
-
-  [[nodiscard]] constexpr bool
-  matchesAllOf(FindItemPropertyFilter query) const noexcept {
-    return (bits & query.bits) == query.bits;
   }
 
   [[nodiscard]] static constexpr FindItemPropertyFilter
@@ -314,11 +304,6 @@ hasSelection(const FindItemSelectionKey &key) noexcept {
 }
 
 [[nodiscard]] inline bool
-isItemSelection(const FindItemSelectionKey &key) noexcept {
-  return std::holds_alternative<uint32_t>(key);
-}
-
-[[nodiscard]] inline bool
 isCreatureSelection(const FindItemSelectionKey &key) noexcept {
   return std::holds_alternative<std::string>(key);
 }
@@ -333,14 +318,6 @@ struct FindItemQuery {
   FindItemSortKey sort_key = FindItemSortKey::Default;
   FindItemSortDir sort_dir = FindItemSortDir::Ascending;
   bool include_creatures = true;
-
-  [[nodiscard]] bool hasAnyFilter() const noexcept {
-    return type_filter.any() || prop_filter.any();
-  }
-
-  [[nodiscard]] bool hasAnyCriteria() const noexcept {
-    return !text.empty() || hasAnyFilter();
-  }
 
   constexpr void clearFilters() noexcept {
     type_filter.clear();

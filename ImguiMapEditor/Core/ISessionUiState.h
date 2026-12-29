@@ -24,7 +24,6 @@ struct SessionViewState {
   int server_light_intensity = 40;
   int server_light_color = 215;
   int client_ambient_percent = 0;
-  int ambient_light = 128; // Legacy compat
   bool show_ingame_box = false;
 };
 

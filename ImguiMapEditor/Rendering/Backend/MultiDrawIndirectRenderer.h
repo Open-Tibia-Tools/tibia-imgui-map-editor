@@ -57,11 +57,6 @@ public:
                         SDL_GPUBuffer *slab_buffer, uint32_t offset_cmds,
                         uint32_t cmd_count) const noexcept;
 
-  uint32_t drawBatches(SDL_GPURenderPass *render_pass,
-                       SDL_GPUBuffer *slab_buffer,
-                       std::span<const DrawRange> batches,
-                       uint32_t *out_instances = nullptr) const noexcept;
-
   [[nodiscard]] uint32_t getTotalInstances(uint32_t offset_cmds,
                                            uint32_t cmd_count) const noexcept;
 
@@ -71,6 +66,10 @@ public:
 
 private:
   [[nodiscard]] bool ensureIndirectBufferCapacity(uint32_t needed_bytes);
+  uint32_t drawBatches(SDL_GPURenderPass *render_pass,
+                       SDL_GPUBuffer *slab_buffer,
+                       std::span<const DrawRange> batches,
+                       uint32_t *out_instances = nullptr) const noexcept;
 
   GpuDevice *device_ = nullptr;
   GpuBuffer indirect_buffer_;

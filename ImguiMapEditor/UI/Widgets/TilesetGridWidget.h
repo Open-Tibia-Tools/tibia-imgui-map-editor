@@ -4,10 +4,10 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "Services/AppSettings.h"
 #include "UI/Helpers/PaletteGridModel.h"
-#include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/PaletteToolbar.h"
-#include "UI/Widgets/PaletteTooltipCard.h"
+#include "UI/Widgets/TilesetGridCellRenderer.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <imgui.h>
@@ -15,7 +15,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 
 namespace MapEditor {
@@ -36,14 +35,7 @@ class BrushRegistry;
 class IBrush;
 } // namespace Brushes
 
-namespace UI::Utils {
-struct ResolvedBrushPreview;
-}
-
 namespace UI {
-
-using BrushSelectedCallback =
-    std::function<void(uint32_t itemId, const std::string &brushName)>;
 
 using BrushDoubleClickCallback = std::function<void(
     const std::string &tilesetName, const std::string &brushName)>;
@@ -104,9 +96,6 @@ public:
   void setOnJumpToBrush(BrushJumpCallback callback) {
     onJumpToBrush_ = std::move(callback);
   }
-  void setOnBrushSelected(BrushSelectedCallback callback) {
-    onBrushSelected_ = std::move(callback);
-  }
   void setOnBrushDoubleClicked(BrushDoubleClickCallback callback) {
     onBrushDoubleClicked_ = std::move(callback);
   }
@@ -124,7 +113,6 @@ public:
                             const char *idScope = "PaletteToolbar");
   void renderGridOnly();
 
-  [[nodiscard]] float getIconSize() const;
   [[nodiscard]] const std::string &getTilesetName() const {
     return tilesetName_;
   }
@@ -132,7 +120,6 @@ public:
   [[nodiscard]] bool isGlobalFilterActive() const noexcept;
 
   void clearFilter();
-  void focusSearch() noexcept { toolbar_.requestFocusSearch(); }
 
   void selectBrush(const std::string &brushName, bool scrollTo = true,
                    bool pulse = false);
@@ -144,29 +131,11 @@ private:
   const Services::AppSettings &effectiveSettings() const noexcept;
   PaletteGridInputs buildModelInputs() const noexcept;
   void renderBrushGrid();
-  void renderGridRun(const PaletteDisplayRun &run, size_t runIdx,
-                     size_t flatOffset, const PaletteSlotColors &slotColors,
-                     const Services::AppSettings &settings,
-                     const PaletteDisplayEntry *&hoveredEntryOut);
-  void renderListRun(const PaletteDisplayRun &run, size_t runIdx,
-                     size_t flatOffset, const PaletteSlotColors &slotColors,
-                     const Services::AppSettings &settings,
-                     const PaletteDisplayEntry *&hoveredEntryOut);
-  void handleEntryInteractions(const PaletteDisplayEntry &entry, int flatIndex,
-                               bool allowDragDrop, bool isSelected,
-                               bool isHovered, bool isClicked);
+  void applyInteraction(const TilesetGridInteraction &interaction);
   void activateBrush(const Brushes::IBrush *brush);
   void jumpToEntry(const PaletteDisplayEntry &entry);
   void syncActiveBrushSelection();
   void resolvePendingSelection();
-  void handleScrollToTarget(const PaletteDisplayRun &run, int columns,
-                            float rowStride);
-
-  [[nodiscard]] Utils::ResolvedBrushPreview
-  getBrushPreview(const Brushes::IBrush *brush, bool isHovered = false) const;
-
-  // Returns {isPulsing, pulseAlpha in [0..1]}. Clears pulse when expired.
-  std::pair<bool, float> computePulseState(const Brushes::IBrush *brush);
 
   // Services (non-owning)
   Services::ClientDataService *clientData_ = nullptr;
@@ -181,7 +150,7 @@ private:
 
   std::string currentPaletteName_;
   std::string tilesetName_;
-  char filterBuffer_[128] = "";
+  std::array<char, 128> filterBuffer_{};
   uint64_t tilesetRevision_ = 0;
   bool readOnly_ = false;
   const bool *localFilterAll_ = nullptr;
@@ -190,39 +159,27 @@ private:
   std::span<const PaletteCrossBrushEntry> crossPaletteBrushes_{};
   uint64_t crossPaletteVersion_ = 0;
 
-  // View model, toolbar & tooltip card
+  // View model, toolbar & cell renderer
   PaletteGridModel model_;
   PaletteToolbar toolbar_;
-  PaletteTooltipCard tooltipCard_;
+  TilesetGridCellRenderer cellRenderer_;
 
-  // Selection & jump-pulse state
+  // Selection state
   const Brushes::IBrush *selectedBrush_ = nullptr;
   const Brushes::IBrush *pendingSelectBrush_ = nullptr;
-  const Brushes::IBrush *scrollToBrush_ = nullptr;
-  const Brushes::IBrush *pulseBrush_ = nullptr;
   std::string pendingSelectBrushName_;
-  std::string scrollToBrushName_;
-  std::string pulseBrushName_;
-  float pulseStartTime_ = -1.0f;
-  static constexpr float PULSE_DURATION = 2.0f;
 
   // Multi-selection state (single-tileset mode)
   std::set<int> selectedIndices_;
   int lastClickedIndex_ = -1;
 
-  // Collapsed sections state (key = original entry index of separator)
-  std::unordered_map<size_t, bool> collapsedSections_;
-
   // Callbacks
   std::function<void()> onSettingsChanged_;
   BrushJumpCallback onJumpToBrush_;
-  BrushSelectedCallback onBrushSelected_;
   BrushDoubleClickCallback onBrushDoubleClicked_;
   TilesetModifiedCallback onTilesetModified_;
 
   const Brushes::IBrush *syncedActiveBrush_ = nullptr;
-  mutable const Brushes::IBrush *lastHoveredBrush_ = nullptr;
-  mutable int64_t uiAnimElapsedMs_ = 0;
 };
 
 } // namespace UI

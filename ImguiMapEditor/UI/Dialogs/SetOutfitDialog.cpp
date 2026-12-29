@@ -136,8 +136,8 @@ void SetOutfitDialog::renderPlayerSettingsSection() {
   const float input_w =
       std::max(140.0f, ImGui::GetContentRegionAvail().x - 132.0f);
   ImGui::SetNextItemWidth(input_w);
-  if (ImGui::InputText("Nickname", nickname_buf_, sizeof(nickname_buf_))) {
-    draft_profile_.nickname = nickname_buf_;
+  if (ImGui::InputText("Nickname", nickname_buf_.data(), nickname_buf_.size())) {
+    draft_profile_.nickname = nickname_buf_.data();
   }
 
   const char *cur_speed_label = "Custom";

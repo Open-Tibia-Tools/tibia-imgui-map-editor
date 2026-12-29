@@ -128,7 +128,6 @@ void MapRenderer::syncViewSettings() {
   if (view_settings_) {
     camera_.setZoom(view_settings_->zoom);
     camera_.setFloor(view_settings_->current_floor);
-    show_grid_ = view_settings_->show_grid;
   }
 }
 
@@ -274,8 +273,6 @@ void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
   SDL_EndGPURenderPass(render_pass);
 
   frame_data_collector_.endFrame(sprite_manager_);
-
-  last_draw_calls_ = sprite_batch_->getFrameDrawCallCount();
 }
 
 void MapRenderer::setCameraPosition(float x, float y) {

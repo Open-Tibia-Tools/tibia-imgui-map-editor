@@ -3,11 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/History/HistoryManager.h"
-#include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/PlannedMutation.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/GroundFloodFillTarget.h"
 #include <algorithm>
@@ -103,8 +99,6 @@ struct TieredVisitedGrid {
   }
 };
 
-} // namespace
-
 std::vector<Domain::Position> collectGroundFloodFillForSeed(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const GroundFillSeed &seed, const Domain::Position &radiusOrigin,
@@ -135,7 +129,7 @@ std::vector<Domain::Position> collectGroundFloodFillForSeed(
   const bool constrainToRoom = options ? options->constrain_to_room : false;
   const bool includeWallBoundary =
       options ? options->include_wall_boundary_ground : true;
-  const ClientDataService *clientData =
+  const Domain::IClientDataProvider *clientData =
       options ? options->client_data : nullptr;
 
   const size_t effectiveMaxTiles =
@@ -315,30 +309,13 @@ std::vector<Domain::Position> collectGroundFloodFillForSeed(
   return result;
 }
 
-std::vector<Domain::Position> collectGroundFloodFill(
-    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const Domain::Position &start_pos, const Brushes::GroundBrush &brush,
-    size_t max_tiles, bool *outCapped, const GroundFloodFillOptions *options) {
-  if (outCapped) {
-    *outCapped = false;
-  }
-  if (max_tiles == 0 ||
-      !Fill::withinMapBounds(map, start_pos.x, start_pos.y, start_pos.z)) {
-    return {};
-  }
-  const ClientDataService *clientData =
-      options ? options->client_data : nullptr;
-  const GroundFillSeed seed =
-      resolveGroundFillSeed(map, registry, clientData, start_pos, brush, options);
-  return collectGroundFloodFillForSeed(map, registry, seed, start_pos,
-                                       max_tiles, outCapped, options);
-}
+} // namespace
 
 GroundFloodFillPlan planGroundFloodFill(
     const Domain::ChunkedMap &map, const Autoborder::AutoborderEngine &engine,
     const Brushes::GroundBrush &brush, const Domain::Position &start_pos,
     const Brushes::DrawContext &ctx, size_t max_tiles,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig,
+    const ::MapEditor::Brushes::AutoborderExperimentalConfig *experimentalConfig,
     std::optional<bool> autoBorderOverride,
     const GroundFloodFillOptions *options) {
   if (!ctx.brushRegistry) {
@@ -348,7 +325,7 @@ GroundFloodFillPlan planGroundFloodFill(
       !Fill::withinMapBounds(map, start_pos.x, start_pos.y, start_pos.z)) {
     return {};
   }
-  const ClientDataService *clientData =
+  const Domain::IClientDataProvider *clientData =
       options ? options->client_data : ctx.clientData;
   const GroundFillSeed seed = resolveGroundFillSeed(
       map, *ctx.brushRegistry, clientData, start_pos, brush, options);
@@ -376,36 +353,6 @@ GroundFloodFillPlan planGroundFloodFill(
   return planGroundFillForPositions(map, engine, brush, positions, ctx,
                                     experimentalConfig, capped,
                                     autoBorderOverride);
-}
-
-GroundFloodFillResult applyGroundFloodFill(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-    const Autoborder::AutoborderEngine &engine,
-    const Brushes::GroundBrush &brush, const Domain::Position &start_pos,
-    const Brushes::DrawContext &ctx, size_t max_tiles,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig,
-    const GroundFloodFillOptions *options) {
-  GroundFloodFillResult out;
-  auto plan = planGroundFloodFill(map, engine, brush, start_pos, ctx, max_tiles,
-                                  experimentalConfig, std::nullopt, options);
-  out.capped = plan.capped;
-  if (!plan.valid || plan.diffs.empty()) {
-    return out;
-  }
-
-  out.changed_positions.reserve(plan.diffs.size());
-  for (const auto &diff : plan.diffs) {
-    out.changed_positions.push_back(diff.position);
-  }
-
-  history.beginOperation("Flood fill: " + brush.getName(),
-                         Domain::History::ActionType::Draw, nullptr);
-  Autoborder::applyTileDiffsWithHistory(map, history, std::move(plan.diffs));
-  history.endOperation(&map, nullptr);
-
-  out.applied = true;
-  out.filled_tiles = plan.affected_positions.size();
-  return out;
 }
 
 } // namespace MapEditor::Services::Map

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Application/Selection/SelectionSilhouetteBuilder.h"
+#include "Rendering/Selection/SelectionSilhouetteBuilder.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Core/HighlightSettings.h"
 #include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
@@ -97,7 +97,7 @@ private:
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   Rendering::SilhouetteMaskTexture mask_texture_;
   SilhouetteMaskUploadTracker upload_tracker_{};
-  AppLogic::SelectionSilhouetteCache silhouette_cache_{};
+  Rendering::SelectionSilhouetteCache silhouette_cache_{};
   SelectionPerimeterCache perimeter_cache_{};
 };
 

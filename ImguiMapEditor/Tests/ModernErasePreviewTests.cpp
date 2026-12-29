@@ -1,4 +1,4 @@
-#include "Application/Selection/WysiwygPreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/WysiwygPreviewSilhouetteBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/CreatureBrush.h"
@@ -41,11 +41,11 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::PreviewAlertKind;
-using AppLogic::UnifiedMaskData;
-using AppLogic::WysiwygPreviewSilhouetteBuilder;
-using AppLogic::WysiwygPreviewSilhouetteRequest;
-using AppLogic::WysiwygPreviewSilhouetteResult;
+using Rendering::PreviewAlertKind;
+using Rendering::UnifiedMaskData;
+using Rendering::WysiwygPreviewSilhouetteBuilder;
+using Rendering::WysiwygPreviewSilhouetteRequest;
+using Rendering::WysiwygPreviewSilhouetteResult;
 using Core::HighlightMode;
 using Core::HighlightSettings;
 using Domain::ChunkedMap;
@@ -169,6 +169,7 @@ void testDoodadCtrlMixed3x3EraseFootprint() {
   DoodadBrushPreviewProvider preview(*bushPtr, &bsettings, &map);
   preview.updateCursorPosition(anchor);
   preview.updateModifiers(Brushes::Modifiers::Ctrl);
+  preview.prepare();
   const auto &tiles = preview.getTiles();
   require(tiles.size() == 9u, "3x3 Doodad + Ctrl must emit 9 tiles");
   for (const auto &t : tiles) {
@@ -249,6 +250,7 @@ void testRawCtrlEraseRemovedItemsAndSpriteSilhouette() {
   RawBrushPreviewProvider preview(203u, 0u, &bsettings, &map, nullptr, &cd);
   preview.updateCursorPosition(anchor);
   preview.updateModifiers(Brushes::Modifiers::Ctrl);
+  preview.prepare();
   const auto &tiles = preview.getTiles();
   require(tiles.size() == 1u && tiles[0].is_erase_footprint &&
               tiles[0].is_erase_preview && tiles[0].items.size() == 1u &&
@@ -313,6 +315,7 @@ void testCreatureEraserAndSemanticZoneSeparation() {
   CreaturePreviewProvider crPrev("Orc", &bsettings, 2u, &crBrush, &map);
   crPrev.updateCursorPosition(anchor);
   crPrev.updateModifiers(Brushes::Modifiers::Ctrl);
+  crPrev.prepare();
   const auto &crTiles = crPrev.getTiles();
   require(crTiles.size() == 1u && crTiles[0].is_erase_footprint &&
               crTiles[0].creature_role == PreviewItemRole::Doomed,
@@ -333,6 +336,7 @@ void testCreatureEraserAndSemanticZoneSeparation() {
   bsettings.setAutoBorder(false);
   AutoborderBrushPreviewProvider eraserOff(&eraser, &bsettings, &map, &reg, &cd);
   eraserOff.updateCursorPosition(anchor);
+  eraserOff.prepare();
   require(eraserOff.getTiles().size() == 9u, "Eraser 3x3 must emit 9 tiles");
   for (const auto &t : eraserOff.getTiles()) {
     require(t.is_erase_footprint, "Eraser (autoborder off) must set is_erase_footprint");
@@ -340,6 +344,7 @@ void testCreatureEraserAndSemanticZoneSeparation() {
   bsettings.setAutoBorder(true);
   AutoborderBrushPreviewProvider eraserOn(&eraser, &bsettings, &map, &reg, &cd);
   eraserOn.updateCursorPosition(anchor);
+  eraserOn.prepare();
   require(eraserOn.getTiles().size() == 9u, "Eraser 3x3 (autoborder on) must emit 9 tiles");
   for (const auto &t : eraserOn.getTiles()) {
     require(t.is_erase_footprint, "Eraser (autoborder on) must set is_erase_footprint");
@@ -350,6 +355,7 @@ void testCreatureEraserAndSemanticZoneSeparation() {
   ZoneBrushPreviewProvider zonePrev(0x8038D9FFu, &bsettings, false,
                                     Core::TileIndicatorType::None, nullptr, &map);
   zonePrev.updateCursorPosition(anchor);
+  zonePrev.prepare();
   const auto &zoneTiles = zonePrev.getTiles();
   require(zoneTiles.size() == 9u, "ZoneBrush 3x3 must emit 9 tiles");
   for (const auto &t : zoneTiles) {
@@ -366,6 +372,7 @@ void testCreatureEraserAndSemanticZoneSeparation() {
   ZoneBrushPreviewProvider flagPrev(0x8000FF00u, &bsettings, false,
                                     Core::TileIndicatorType::None, &pzBrush, &map);
   flagPrev.updateCursorPosition(anchor);
+  flagPrev.prepare();
   const auto flagMask = flagPrev.getFootprintMask();
   require(flagMask.has_value() && flagMask->is_world_space &&
               flagMask->mask != nullptr && flagMask->mask->tileCount() == 1u &&

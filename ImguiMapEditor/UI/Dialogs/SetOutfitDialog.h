@@ -2,6 +2,7 @@
 
 #include "Domain/GamePreviewState.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
+#include <array>
 #include <functional>
 
 namespace MapEditor::Services {
@@ -41,7 +42,7 @@ private:
 
   bool is_open_ = false;
   bool should_open_ = false;
-  char nickname_buf_[64]{};
+  std::array<char, 64> nickname_buf_{};
 };
 
 } // namespace MapEditor::UI

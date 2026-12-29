@@ -14,20 +14,20 @@ namespace MapEditor {
 namespace Brushes {
 class BrushRegistry;
 class BrushSystem;
+struct AutoborderExperimentalConfig;
 } // namespace Brushes
 
 namespace Domain {
 class ChunkedMap;
+class IClientDataProvider;
 namespace History {
 class HistoryManager;
 }
 } // namespace Domain
 
 namespace Services {
+class BrushSettingsService;
 class ClientDataService;
-namespace Autoborder {
-struct AutoborderExperimentalConfig;
-}
 
 namespace Selection {
 
@@ -68,9 +68,26 @@ public:
       std::span<const Domain::Position> positions,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr,
       BorderizeOptions options = {},
-      const Autoborder::AutoborderExperimentalConfig *experimental_config =
-          nullptr,
-      Domain::History::HistoryManager *history = nullptr);
+      const ::MapEditor::Brushes::AutoborderExperimentalConfig
+          *experimental_config = nullptr,
+      Domain::History::HistoryManager *history = nullptr,
+      const BrushSettingsService *brush_settings = nullptr,
+      const Domain::IClientDataProvider *client_data = nullptr);
+
+  /**
+   * Reusable in-place ground randomization helper for a set of tile positions.
+   * Uses `registry.getRng()`, preserves ground-equivalent border items, and
+   * mutates server_id/type/client_id in place to preserve item attributes.
+   * When `history` is non-null, BEFORE snapshots are recorded for mutated tiles.
+   *
+   * @return Number of tiles whose ground item changed.
+   */
+  static size_t randomizeGroundTiles(
+      Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
+      std::span<const Domain::Position> positions,
+      const ClientDataService *client_data = nullptr,
+      Domain::History::HistoryManager *history = nullptr,
+      std::vector<Domain::Position> *out_mutated_tiles = nullptr);
 
   /**
    * Build the standard post-edit borderize callback used by Move, Paste, and
@@ -89,7 +106,7 @@ public:
    */
   [[nodiscard]] static bool selectionHasGround(
       const Domain::ChunkedMap &map, const SelectionService &selection,
-      const ClientDataService *client_data = nullptr);
+      const Domain::IClientDataProvider *client_data = nullptr);
 
   /**
    * Re-borderize all selected ground tiles (without mutating unselected

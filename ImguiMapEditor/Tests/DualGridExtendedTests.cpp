@@ -10,7 +10,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -121,6 +121,7 @@ struct ExtHarness {
 
 std::map<Position, Ids> captureAbsPreview(ExtHarness &h, Position cursor) {
   h.preview.updateCursor(cursor);
+  h.preview.prepare();
   std::map<Position, Ids> expected;
   for (const auto &pt : h.preview.getPreviewTiles()) {
     const Position absPos{cursor.x + pt.relativePosition.x, cursor.y + pt.relativePosition.y,
@@ -148,11 +149,14 @@ void testConfigDefaultsAndSessionOnly() {
   };
   AutoborderExperimentalConfig def;
   require(isDefault(def), "Wave 9A AutoborderExperimentalConfig defaults mismatch");
-  BrushSettingsService s1; auto &exp = s1.getMutableExperimentalAutoborder();
-  exp.enable_border_art = exp.border_art_no_stacked_diagonals = exp.border_art_invert_inner_outer = true;
-  exp.border_art_edge_style = BorderArtEdgeStyle::Clean45;
-  exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
-  exp.border_art_allow_ground_core = exp.border_art_auto_reroll = false;
+  BrushSettingsService s1;
+  s1.updateExperimentalAutoborder([](auto &exp) {
+    exp.enable_border_art = exp.border_art_no_stacked_diagonals = exp.border_art_invert_inner_outer = true;
+    exp.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+    exp.border_art_stamp_pattern = BorderArtStampPattern::BranchingVein;
+    exp.border_art_allow_ground_core = exp.border_art_auto_reroll = false;
+  });
+  const auto &exp = s1.getExperimentalAutoborder();
   require(exp.hasAnyEnabled(), "hasAnyEnabled() must be true when enable_border_art is set");
   const auto tmpCfg = std::filesystem::temp_directory_path() / "tme_dual_grid_ext_cfg_test.toml";
   struct G { const std::filesystem::path &p; ~G() { std::error_code e; std::filesystem::remove(p, e); } } g{tmpCfg};
@@ -160,8 +164,8 @@ void testConfigDefaultsAndSessionOnly() {
   BrushSettingsService s2;
   { ConfigService r; r.setConfigPath(tmpCfg); require(r.load(), "ext tmp cfg load failed"); s2.loadFromConfig(r); }
   require(isDefault(s2.getExperimentalAutoborder()), "Wave 9A toggles must stay session-only across save/load");
-  exp.resetToStrictRmeParity();
-  require(isDefault(exp), "resetToStrictRmeParity() must restore all Wave 9A defaults");
+  s1.resetExperimentalAutoborder();
+  require(isDefault(exp), "resetExperimentalAutoborder() must restore all Wave 9A defaults");
 }
 
 void testNoStackedDiagonalsAndOverlapGroundProtection() {
@@ -169,8 +173,10 @@ void testNoStackedDiagonalsAndOverlapGroundProtection() {
   auto *grass = makeGround(h.reg, "sea_grass", 100, 10);
   auto *sea = makeGround(h.reg, "sea", 4608, 20, 4644, true);
   h.fillGrass(grass, 6, 6, 44, 44);
-  auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = exp.border_art_no_stacked_diagonals = true; ::TestHarness::setTestBrush(h.ctrl, sea);
+  h.settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.enable_border_art = exp.border_art_no_stacked_diagonals = true;
+  });
+  const auto &exp = h.settings.getExperimentalAutoborder(); ::TestHarness::setTestBrush(h.ctrl, sea);
   applyDiffs(h.map, planDualGridBorderArtFromVertices(
       h.map, *sea, std::vector<Position>{{10, 10, 7}, {11, 11, 7}, {12, 12, 7}, {13, 13, 7}}, exp, h.makeCtx(sea), 1u));
   applyDiffs(h.map, planDualGridBorderArtFromVertices(
@@ -202,8 +208,10 @@ void testLavaInnerBorderAndOuterInvertWithoutRimGround() {
   const auto res = resolveDualGridBorderBlockEx(*lava);
   require(res.block != nullptr && res.isInner, "resolveDualGridBorderBlockEx must classify inner-only lava");
   h.fillGrass(grass, 6, 6, 44, 44);
-  auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; ::TestHarness::setTestBrush(h.ctrl, lava);
+  h.settings.updateExperimentalAutoborder([](auto &exp) {
+    exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+  });
+  const auto &exp = h.settings.getExperimentalAutoborder(); ::TestHarness::setTestBrush(h.ctrl, lava);
   const std::vector<Position> v2{{10, 10, 7}, {11, 10, 7}};
   applyDiffs(h.map, planDualGridBorderArtFromVertices(h.map, *lava, v2, exp, h.makeCtx(lava), 1u));
   require(hasGroundId(h.map.getTile({9, 8, 7}), 598) && sortedItemIds(h.map.getTile({9, 8, 7})) == Ids{4816} &&
@@ -219,8 +227,10 @@ void testLavaInnerBorderAndOuterInvertWithoutRimGround() {
   {
     ExtHarness hh(0); auto *g2 = makeGround(hh.reg, "lvh_grass", 100, 10);
     auto *l2 = makeGround(hh.reg, "lvh_lava", 598, 20, 4808, false); hh.fillGrass(g2, 6, 6, 16, 16);
-    auto &e2 = hh.settings.getMutableExperimentalAutoborder();
-    e2.enable_border_art = true; e2.border_art_edge_style = BorderArtEdgeStyle::Clean45; e2.border_art_allow_ground_core = false;
+    hh.settings.updateExperimentalAutoborder([](auto &e2) {
+      e2.enable_border_art = true; e2.border_art_edge_style = BorderArtEdgeStyle::Clean45; e2.border_art_allow_ground_core = false;
+    });
+    const auto &e2 = hh.settings.getExperimentalAutoborder();
     applyDiffs(hh.map, planDualGridBorderArtFromVertices(hh.map, *l2, v2, e2, hh.makeCtx(l2), 1u));
     require(tileIds(hh.map.getTile({10, 9, 7})) == Ids{100} && tileIds(hh.map.getTile({10, 10, 7})) == Ids{100} &&
                 hasGroundId(hh.map.getTile({9, 8, 7}), 598) && hasItemId(hh.map.getTile({9, 8, 7}), 4816),
@@ -247,9 +257,11 @@ void testLavaInnerBorderAndOuterInvertWithoutRimGround() {
   for (const bool allowCore : {false, true}) {
     ExtHarness ho(1); auto *go = makeGround(ho.reg, "inv_grass", 100, 10);
     auto *so = makeGround(ho.reg, "inv_sea", 4608, 20, 4644, true); ho.fillGrass(go, 6, 6, 36, 36);
-    auto &eo = ho.settings.getMutableExperimentalAutoborder();
-    eo.enable_border_art = true; eo.border_art_edge_style = BorderArtEdgeStyle::Clean45;
-    eo.border_art_invert_inner_outer = true; eo.border_art_allow_ground_core = allowCore;
+    ho.settings.updateExperimentalAutoborder([allowCore](auto &eo) {
+      eo.enable_border_art = true; eo.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+      eo.border_art_invert_inner_outer = true; eo.border_art_allow_ground_core = allowCore;
+    });
+    const auto &eo = ho.settings.getExperimentalAutoborder();
     ::TestHarness::setTestBrush(ho.ctrl, so);
     applyDiffs(ho.map, planDualGridBorderArtFromVertices(ho.map, *so, v2, eo, ho.makeCtx(so), 1u));
     // Rim tiles (9,8)=DNW(4652), (10,8)=N(4644), (9,9)=CNW(4648) MUST preserve Grass 100 (NEVER sea ground 4608!).
@@ -304,8 +316,8 @@ void testMountain25DCliffAutoFallback() {
           "is25DCliffGroundBrush must detect partial-inner/dual-rule mountain only");
 
   h.fillGrass(grass, 6, 6, 44, 44);
-  auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = true;
+  h.settings.updateExperimentalAutoborder([](auto &exp) { exp.enable_border_art = true; });
+  const auto &exp = h.settings.getExperimentalAutoborder();
   ::TestHarness::setTestBrush(h.ctrl, mountain);
 
   // 1. Deterministic 1-vertex mountain stamp + 16-tile Ctrl+Click erase clearing optionalBorder & all 4 outer corners.
@@ -327,7 +339,9 @@ void testMountain25DCliffAutoFallback() {
     }
 
   // 2. DetailStamp preview == commit + Undo/Redo.
-  h.settings.setStandardSize(1); exp.border_art_stamp_pattern = BorderArtStampPattern::MicroPatch; h.preview.rerollSeed();
+  h.settings.setStandardSize(1);
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_stamp_pattern = BorderArtStampPattern::MicroPatch; });
+  h.preview.rerollSeed();
   const auto mtStamp = requirePreviewMatchesCommit(h, {28, 28, 7}, "mountain DetailStamp");
   require(!h.history.undo(&h.map).empty(), "mountain DetailStamp undo failed");
   for (const auto &[p, _] : mtStamp) require(tileIds(h.map.getTile(p)) == Ids{100}, "mountain undo must restore Grass");
@@ -353,8 +367,10 @@ void testCarpetBrushDualGridArt() {
   require(supportsDualGridCarpet(*gravel) && !supportsDualGridCarpet(*rectCarpet),
           "supportsDualGridCarpet must require all 4 diagonal edges");
   h.fillGrass(grass, 6, 6, 38, 38);
-  auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; ::TestHarness::setTestBrush(h.ctrl, gravel);
+  h.settings.updateExperimentalAutoborder([](auto &e) {
+    e.enable_border_art = true; e.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+  });
+  const auto &exp = h.settings.getExperimentalAutoborder(); ::TestHarness::setTestBrush(h.ctrl, gravel);
   auto stampG = [&](std::vector<Position> vs) {
     applyDiffs(h.map, planDualGridCarpetArtFromVertices(h.map, *gravel, vs, exp, h.makeCtx(gravel), 1u));
   };
@@ -364,22 +380,25 @@ void testCarpetBrushDualGridArt() {
   require(hasGroundId(h.map.getTile({10, 9, 7}), 100) && sortedItemIds(h.map.getTile({10, 9, 7})) == Ids{7000},
           "Carpet core must place Center item preserving Grass ground underneath");
   stampG({{10, 8, 7}}); require(sortedItemIds(h.map.getTile({10, 9, 7})) == Ids{7000}, "overlap carpet Center");
-  exp.border_art_allow_ground_core = false; stampG({{18, 10, 7}, {19, 10, 7}});
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_allow_ground_core = false; });
+  stampG({{18, 10, 7}, {19, 10, 7}});
   require(tileIds(h.map.getTile({18, 9, 7})) == Ids{100} && hasItemId(h.map.getTile({17, 9, 7}), 7012), "hollow carpet");
-  exp.border_art_allow_ground_core = true; exp.border_art_invert_inner_outer = true;
+  h.settings.updateExperimentalAutoborder([](auto &e) {
+    e.border_art_allow_ground_core = true; e.border_art_invert_inner_outer = true;
+  });
   stampG({{26, 10, 7}, {27, 10, 7}});
   require(hasGroundId(h.map.getTile({25, 8, 7}), 100) && sortedItemIds(h.map.getTile({25, 8, 7})) == Ids{7009} &&
           tileIds(h.map.getTile({26, 9, 7})) == Ids{100} && tileIds(h.map.getTile({26, 10, 7})) == Ids{100}, "Inv Carpet rim/hole");
   for (const Position ext : {Position{26, 7, 7}, Position{26, 12, 7}, Position{23, 9, 7}, Position{29, 9, 7}})
     require(hasGroundId(h.map.getTile(ext), 100) && sortedItemIds(h.map.getTile(ext)) == Ids{7000}, "Inv Carpet ext core");
-  exp.border_art_invert_inner_outer = false;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_invert_inner_outer = false; });
   h.settings.setAutoBorder(false); h.preview.rerollSeed();
   const auto cpStamp = requirePreviewMatchesCommit(h, {15, 24, 7}, "Carpet DetailStamp AutoBorder OFF");
   require(!h.history.undo(&h.map).empty(), "Carpet undo failed");
   for (const auto &[p, _] : cpStamp) require(tileIds(h.map.getTile(p)) == Ids{100}, "Carpet undo must restore Grass");
   require(!h.history.redo(&h.map).empty(), "Carpet redo failed");
   for (const auto &[p, ids] : cpStamp) require(tileIds(h.map.getTile(p)) == ids, "Carpet redo mismatch");
-  exp.border_art_auto_reroll = false; h.preview.rerollSeed();
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_auto_reroll = false; }); h.preview.rerollSeed();
   const auto dragExp = captureAbsPreview(h, {26, 24, 7});
   h.ctrl.beginStroke(0, false); h.ctrl.continueStroke({26, 24, 7}); h.ctrl.continueStroke({27, 24, 7});
   require(h.ctrl.endStroke(), "Carpet single-stamp drag failed");
@@ -399,55 +418,64 @@ void testOverlappingPatchBorderFusion() {
   auto *grass = makeGround(h.reg, "fs_grass", 100, 10); auto *dirt = makeGround(h.reg, "fs_dirt", 200, 15, 2100, true);
   auto *sea = makeGround(h.reg, "fs_sea", 4608, 18, 4644, true); auto *lava = makeGround(h.reg, "fs_lava", 598, 20, 4808, false);
   h.fillGrass(grass, 4, 4, 42, 42);
-  auto &exp = h.settings.getMutableExperimentalAutoborder(); exp.enable_border_art = true;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.enable_border_art = true; });
+  const auto &exp = h.settings.getExperimentalAutoborder();
   auto stampG = [&](const GroundBrush *b, std::vector<Position> vs) {
     applyDiffs(h.map, planDualGridBorderArtFromVertices(h.map, *b, vs, exp, h.makeCtx(b), 1u));
   };
 
   // 1. Outer Clean45: CNW+CNE->N, N+W->DNW, DNW+DNE->solidGround (allowCore=true) & hollow Grass (allowCore=false).
-  exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; exp.border_art_allow_ground_core = true;
+  h.settings.updateExperimentalAutoborder([](auto &e) {
+    e.border_art_edge_style = BorderArtEdgeStyle::Clean45; e.border_art_allow_ground_core = true;
+  });
   stampG(dirt, {{10, 9, 7}}); stampG(dirt, {{11, 9, 7}});
   require(sortedItemIds(h.map.getTile({10, 10, 7})) == Ids{2100}, "Clean45 fusion CNW+CNE must yield N");
   stampG(dirt, {{9, 10, 7}, {9, 11, 7}});
   require(sortedItemIds(h.map.getTile({10, 10, 7})) == Ids{2108}, "Clean45 fusion N+W must yield DNW");
   stampG(dirt, {{11, 10, 7}});
   require(tileIds(h.map.getTile({10, 10, 7})) == Ids{200}, "Clean45 fusion DNW+DNE (core=true) must yield ground");
-  exp.border_art_allow_ground_core = false;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_allow_ground_core = false; });
   stampG(dirt, {{15, 10, 7}}); stampG(dirt, {{16, 10, 7}});
   require(tileIds(h.map.getTile({15, 10, 7})) == Ids{100}, "Clean45 fusion DNW+DNE (core=false) must yield hollow Grass");
 
   // 2. Outer SharpJagged: DNW+DNE->{DNW,DNE}, +DSW->ground/hollow, DNW+CSE->{DNW,CSE}; 3. noStacked <= 1/tile.
-  exp.border_art_edge_style = BorderArtEdgeStyle::SharpJagged; exp.border_art_allow_ground_core = true;
+  h.settings.updateExperimentalAutoborder([](auto &e) {
+    e.border_art_edge_style = BorderArtEdgeStyle::SharpJagged; e.border_art_allow_ground_core = true;
+  });
   stampG(dirt, {{20, 10, 7}}); stampG(dirt, {{21, 10, 7}});
   require(sortedItemIds(h.map.getTile({20, 10, 7})) == Ids{2108, 2109}, "SharpJagged DNW+DNE must yield {DNW,DNE}");
   stampG(dirt, {{20, 11, 7}});
   require(tileIds(h.map.getTile({20, 10, 7})) == Ids{200}, "SharpJagged {DNW,DNE}+DSW (core=true) must yield ground");
-  exp.border_art_allow_ground_core = false;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_allow_ground_core = false; });
   stampG(dirt, {{23, 10, 7}}); stampG(dirt, {{24, 10, 7}}); stampG(dirt, {{23, 11, 7}});
   require(tileIds(h.map.getTile({23, 10, 7})) == Ids{100}, "SharpJagged {DNW,DNE}+DSW (core=false) must yield hollow Grass");
   stampG(dirt, {{27, 10, 7}}); stampG(dirt, {{28, 12, 7}});
   require(sortedItemIds(h.map.getTile({27, 10, 7})) == Ids{2107, 2108}, "SharpJagged DNW+CSE must yield {CSE,DNW}");
 
-  exp.border_art_no_stacked_diagonals = true; exp.border_art_allow_ground_core = true;
+  h.settings.updateExperimentalAutoborder([](auto &e) {
+    e.border_art_no_stacked_diagonals = true; e.border_art_allow_ground_core = true;
+  });
   stampG(dirt, {{33, 10, 7}}); stampG(dirt, {{34, 10, 7}}); stampG(dirt, {{35, 12, 7}});
   for (int32_t y = 7; y <= 15; ++y)
     for (int32_t x = 30; x <= 38; ++x)
       require(h.map.getTile({x, y, 7})->getItemCount() <= 1, "noStacked fusion must keep <=1 border/tile everywhere");
-  exp.border_art_no_stacked_diagonals = false;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_no_stacked_diagonals = false; });
 
   // 4. Inverted outer (sea): N+E->CNE, N+S->open passage, DNW+DNE->N, exterior frame does NOT overwrite Hole A rim!
-  exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; exp.border_art_invert_inner_outer = true;
-  exp.border_art_allow_ground_core = false;
+  h.settings.updateExperimentalAutoborder([](auto &e) {
+    e.border_art_edge_style = BorderArtEdgeStyle::Clean45; e.border_art_invert_inner_outer = true;
+    e.border_art_allow_ground_core = false;
+  });
   stampG(sea, {{10, 24, 7}, {11, 24, 7}}); stampG(sea, {{9, 22, 7}, {9, 23, 7}});
   require(hasGroundId(h.map.getTile({10, 22, 7}), 100) && sortedItemIds(h.map.getTile({10, 22, 7})) == Ids{4649}, "Inv N+E->CNE");
   stampG(sea, {{18, 24, 7}, {19, 24, 7}}); stampG(sea, {{18, 21, 7}, {19, 21, 7}});
   require(tileIds(h.map.getTile({18, 22, 7})) == Ids{100}, "Inverted outer N+S fusion must open borderless passage");
   stampG(sea, {{28, 23, 7}}); stampG(sea, {{25, 23, 7}});
   require(sortedItemIds(h.map.getTile({26, 22, 7})) == Ids{4644}, "Inverted outer DNW+DNE fusion must yield N (4644)");
-  exp.border_art_allow_ground_core = true;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_allow_ground_core = true; });
   stampG(sea, {{34, 24, 7}, {35, 24, 7}}); stampG(sea, {{34, 25, 7}, {35, 25, 7}});
   require(hasGroundId(h.map.getTile({34, 22, 7}), 100) && sortedItemIds(h.map.getTile({34, 22, 7})) == Ids{4644}, "Ext frame preserves rim");
-  exp.border_art_invert_inner_outer = false;
+  h.settings.updateExperimentalAutoborder([](auto &e) { e.border_art_invert_inner_outer = false; });
 
   // 5. Lava (align="inner"): N+E->CNE on lava 598, N+S->open lava 598 channel, overlapping DetailStamp preview==commit + Undo/Redo.
   stampG(lava, {{10, 34, 7}, {11, 34, 7}}); stampG(lava, {{9, 32, 7}, {9, 33, 7}});
@@ -468,8 +496,10 @@ void testOverlappingPatchBorderFusion() {
   ExtHarness hc(0); auto *gc = makeGround(hc.reg, "fsc_grass", 100, 10);
   auto *cp = makeCarpet(hc.reg, "fsc_gravel", 7000, 7001, 12);
   auto *dc = makeGround(hc.reg, "fsc_dirt", 200, 15, 2100, true); hc.fillGrass(gc, 6, 6, 38, 38);
-  auto &ec = hc.settings.getMutableExperimentalAutoborder();
-  ec.enable_border_art = true; ec.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+  hc.settings.updateExperimentalAutoborder([](auto &ec) {
+    ec.enable_border_art = true; ec.border_art_edge_style = BorderArtEdgeStyle::Clean45;
+  });
+  const auto &ec = hc.settings.getExperimentalAutoborder();
   auto stampCp = [&](std::vector<Position> vs) {
     applyDiffs(hc.map, planDualGridCarpetArtFromVertices(hc.map, *cp, vs, ec, hc.makeCtx(cp), 1u));
   };

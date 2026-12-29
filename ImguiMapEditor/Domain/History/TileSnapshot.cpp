@@ -2,10 +2,10 @@
 #include "TileSnapshotOpaque.h"
 #include "Core/FlatHashMap.h"
 #include "Utils/HashUtils.h"
-#include "../Creature.h"
-#include "../Item.h"
-#include "../OpaqueTileData.h"
-#include "../Spawn.h"
+#include "Domain/Creature.h"
+#include "Domain/Item.h"
+#include "Domain/OpaqueTileData.h"
+#include "Domain/Spawn.h"
 #include <type_traits>
 
 namespace MapEditor::Domain::History {

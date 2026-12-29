@@ -3,6 +3,7 @@
 #include "Domain/GamePreviewState.h"
 #include "Domain/LightingSettings.h"
 #include "Domain/Position.h"
+#include "UI/Windows/IngameBoxToolbarView.h"
 #include "UI/Windows/IngamePreviewHud.h"
 #include <array>
 #include <chrono>
@@ -36,11 +37,6 @@ struct ViewSettings;
 } // namespace Services
 
 namespace UI {
-
-// Shared lighting UI helpers (implemented in IngameBoxToolbar.cpp).
-bool renderLightColorPaletteGrid(const char* id, int& color_index);
-bool renderLightColorSwatchButton(const char* button_id, const char* popup_id,
-                                  int& color_index, float size);
 
 /**
  * Floating OTClient-parity Ingame Preview window with always-on controllable
@@ -92,19 +88,18 @@ private:
     void applyPersistedProfile();
     void saveProfileToAppSettings(bool persist_now);
     bool ensureRenderer(Rendering::MapRenderer* renderer);
-
-    // Implemented in IngameBoxToolbar.cpp
-    void renderToolbar(Services::ViewSettings& settings,
-                       Rendering::MapRenderer* renderer);
-    void renderPlayerLightPopup();
-    void renderPreviewLightPopup(Services::ViewSettings& settings);
-
-    // Implemented in IngameBoxWindow.cpp
-    int pollKeyboardInput(Domain::ChunkedMap& map,
-                          Services::ClientDataService* client_data,
-                          int client_version,
-                          bool image_hovered,
-                          bool window_focused);
+    void openOutfitDialog(Rendering::MapRenderer* renderer);
+    void syncPlayerWithCursor(Domain::ChunkedMap* map,
+                              Services::ClientDataService* client_data,
+                              const Domain::Position& cursor_pos);
+    bool renderPreviewCanvas(Domain::ChunkedMap& map,
+                             Rendering::MapRenderer* renderer,
+                             Services::ClientDataService* client_data,
+                             int client_version,
+                             Services::ViewSettings& settings,
+                             const Rendering::AnimationTicks& effective_ticks,
+                             float canvas_w, float canvas_h);
+    int pollKeyboardInput(bool image_hovered, bool window_focused);
     void handleMouseInput(Domain::ChunkedMap& map,
                           Services::ClientDataService* client_data,
                           int client_version,
@@ -134,6 +129,7 @@ private:
     Rendering::GpuDevice* current_gpu_device_ = nullptr;
     Rendering::GpuPipelineCache* current_pipeline_cache_ = nullptr;
     Rendering::GpuStagingRing* current_staging_ring_ = nullptr;
+    IngameBoxToolbarView toolbar_view_;
     IngamePreviewHud hud_;
 
     std::chrono::steady_clock::time_point start_time_;

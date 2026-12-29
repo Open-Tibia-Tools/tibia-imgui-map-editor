@@ -3,6 +3,7 @@
 #include "IZonePanelView.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Widgets/EntityListToolbar.h"
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <unordered_set>
@@ -58,7 +59,7 @@ private:
                         ImDrawList *dl, float availW, float cardH,
                         const PaletteSlotColors &colors);
 
-  char filterBuffer_[64] = {};
+  std::array<char, 64> filterBuffer_{};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   std::unordered_set<uint16_t> expandedZones_;
   int selectedClusterIndex_ = -1;

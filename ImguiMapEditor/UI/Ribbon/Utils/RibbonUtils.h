@@ -135,18 +135,4 @@ inline void RenderSeparator() {
   ImGui::PopStyleColor();
 }
 
-/**
- * Renders a standard checkbox with tooltip support.
- */
-template <typename ToggleCallback>
-inline void RenderCheckbox(const char *label, bool &value, const char *tooltip,
-                           ToggleCallback &&on_toggle) {
-  if (ImGui::Checkbox(label, &value)) {
-    on_toggle();
-  }
-  if (ImGui::IsItemHovered() && tooltip && tooltip[0] != '\0') {
-    ImGui::SetTooltip("%s", tooltip);
-  }
-}
-
 } // namespace MapEditor::UI::Ribbon::Utils

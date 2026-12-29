@@ -25,6 +25,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/LocalAssetsFixture.h"
 #include "Utils/PathUtf8.h"
 
 #include <SDL3/SDL.h>
@@ -265,10 +266,10 @@ void drainAsyncSprites(GpuBenchContext &gpu, Services::SpriteManager &sm,
                        Rendering::MapRenderer &renderer, const Domain::ChunkedMap &map,
                        Rendering::RenderState &state, int vw, int vh,
                        const Rendering::AnimationTicks &ticks) {
-  for (int iter = 0; iter < 500; ++iter) {
+  for (int iter = 0, idle = 0; iter < 500; ++iter) {
     gpu.renderMapFrameAndWait(renderer, map, state, vw, vh, ticks);
-    const size_t uploaded = sm.processAsyncLoads();
-    if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+    idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 16) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   gpu.renderMapFrameAndWait(renderer, map, state, vw, vh, ticks);
@@ -295,29 +296,21 @@ Domain::Position findDenseHotspot(const Domain::ChunkedMap &map) {
 }
 
 fs::path resolveDefaultDataDir() {
-  std::string env_val;
-#ifdef _WIN32
-  char *raw = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&raw, &len, "TME_TEST_DATA_DIR") == 0 && raw) {
-    env_val = raw;
-    std::free(raw);
+  auto env_path = TestSupport::LocalAssets::resolveEnvPath("TME_TEST_DATA_DIR");
+  if (!env_path.has_value()) {
+    env_path = TestSupport::LocalAssets::resolveEnvPath(
+        TestSupport::LocalAssets::kEnvVarName);
   }
-#else
-  if (const char *raw = std::getenv("TME_TEST_DATA_DIR"); raw && raw[0] != '\0') {
-    env_val = raw;
+  if (!env_path.has_value()) {
+    return {};
   }
-#endif
-  if (!env_val.empty()) {
-    const fs::path p = Utils::toUtf8Path(env_val);
-    std::error_code ec;
-    if (fs::exists(p / "world.otbm", ec)) return p;
-    if (fs::exists(p / "tibia-client-15.25.0a00a0" / "world.otbm", ec)) {
-      return p / "tibia-client-15.25.0a00a0";
-    }
-    return p;
+  const fs::path &p = *env_path;
+  std::error_code ec;
+  if (fs::exists(p / "world.otbm", ec)) return p;
+  if (fs::exists(p / "tibia-client-15.25.0a00a0" / "world.otbm", ec)) {
+    return p / "tibia-client-15.25.0a00a0";
   }
-  return fs::path("C:/Users/karol/Desktop/Testy/tibia-client-15.25.0a00a0");
+  return p;
 }
 
 } // namespace
@@ -346,13 +339,14 @@ int main(int argc, char **argv) {
   }
 
   std::error_code ec;
-  if (!fs::exists(test_dir / "world.otbm", ec)) {
-    std::cerr << "Missing world.otbm in " << Utils::fromUtf8Path(test_dir) << " (skip exit 77)\n";
-    return 77;
+  if (test_dir.empty() || !fs::exists(test_dir / "world.otbm", ec)) {
+    std::cerr << "Missing world.otbm (set TME_TESTY_DIR / TME_TEST_DATA_DIR or pass --dir; got '"
+              << Utils::fromUtf8Path(test_dir) << "') (skip exit 77)\n";
+    return TestSupport::LocalAssets::kSkipReturnCode;
   }
   fs::create_directories(golden_dir, ec);
 
-  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   GpuBenchContext gpu(debug_gpu, normalizeDriverArg(driver_arg), shader_dir);
   std::cout << "=== Tibia ImGui Map Editor Performance Benchmark (" << backend << ") ===\n";
   std::cout << "SDL_GPU driver: " << gpu.driver_name << " | Debug: " << (debug_gpu ? 1 : 0) << "\n";
@@ -493,7 +487,8 @@ int main(int argc, char **argv) {
     t0 = Clock::now();
     sprite_manager.requestSpritesAsync(region_sprites);
     size_t uploaded = 0;
-    while (sprite_manager.getPendingLoadCount() > 0) {
+    while (std::any_of(region_sprites.begin(), region_sprites.end(),
+                       [&](uint32_t id) { return sprite_manager.isLoading(id); })) {
       uploaded += sprite_manager.processAsyncLoads();
       std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
@@ -567,6 +562,9 @@ int main(int argc, char **argv) {
 
   std::cout << "\n--- Rendering Scenarios (1920x1080, SDL_GPU fence wait per frame) ---\n";
   std::vector<BenchScenarioResult> scenarios;
+  auto getLastDrawCalls = [](const Rendering::MapRenderer &r) {
+    return r.getSpriteBatch() ? r.getSpriteBatch()->getFrameDrawCallCount() : 0;
+  };
   auto runLoop = [&](const std::string &id, const std::string &name, int count, auto stepFn) {
     std::vector<double> times;
     std::vector<int> draws;
@@ -577,7 +575,7 @@ int main(int argc, char **argv) {
       auto s0 = Clock::now();
       gpu.renderMapFrameAndWait(renderer, map, state, VW, VH, ticks);
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(renderer.getLastDrawCallCount());
+      draws.push_back(getLastDrawCalls(renderer));
     }
     const auto st = summarize(id, name, std::move(times), draws);
     printStats(st);
@@ -606,7 +604,7 @@ int main(int argc, char **argv) {
   const double r5a_ms = elapsedMs(t0, Clock::now());
   std::cout << std::left << std::setw(42) << "R5a Cold 10% zoom (1st frame build)"
             << " ms=" << std::fixed << std::setprecision(3) << r5a_ms
-            << " draws=" << renderer.getLastDrawCallCount()
+            << " draws=" << getLastDrawCalls(renderer)
             << " cached_chunks=" << state.chunk_cache.getCacheSize() << "\n";
   scenarios.push_back(BenchScenarioResult{
       .id = "R5a",
@@ -615,7 +613,7 @@ int main(int argc, char **argv) {
       .p95_ms = r5a_ms,
       .max_ms = r5a_ms,
       .fps = r5a_ms > 0.0 ? 1000.0 / r5a_ms : 0.0,
-      .avg_draws = static_cast<double>(renderer.getLastDrawCallCount()),
+      .avg_draws = static_cast<double>(getLastDrawCalls(renderer)),
       .total_ms = r5a_ms,
   });
 
@@ -647,9 +645,14 @@ int main(int argc, char **argv) {
           ? static_cast<uint64_t>(Rendering::SpriteAtlasLUT::MAX_SPRITES) *
                 sizeof(Rendering::SpriteAtlasLUT::Entry)
           : 0ull;
+  uint64_t active_slabs = 0ull;
+  for (uint32_t s = 0u; s < Rendering::ChunkSpriteCache::MAX_SLABS; ++s) {
+    if (state.chunk_cache.getSlabBuffer(s) != nullptr) {
+      ++active_slabs;
+    }
+  }
   const uint64_t chunk_slab_bytes =
-      static_cast<uint64_t>(state.chunk_cache.getSlabCount()) *
-      Rendering::ChunkSpriteCache::MAX_SLAB_CAPACITY *
+      active_slabs * Rendering::ChunkSpriteCache::MAX_SLAB_CAPACITY *
       sizeof(Rendering::TileInstance);
 
   auto [wsf, pkf] = getWorkingSetMB();

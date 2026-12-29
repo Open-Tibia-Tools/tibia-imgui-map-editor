@@ -12,6 +12,7 @@
 #include "Core/KeyCodes.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
@@ -208,7 +209,8 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
       ->setGround(makeItem(store, 100));
   s2.map.getOrCreateTile(Domain::Position{10, 10, 7})
       ->setGround(makeItem(store, 100));
-  s2.selection.selectGround(&s2.map, Domain::Position{10, 10, 7});
+  s2.selection.addEntity(Domain::Selection::SelectionEntry::forGround(
+      Domain::Position{10, 10, 7}, 100u));
 
   ReplaceController ctrl(
       [&](SessionID id) -> ReplaceSessionBinding {
@@ -220,27 +222,28 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
 
   ctrl.open(1u);
   waitUntilVisualReady(ctrl, 1u);
-  requireCheck(ctrl.isVisualIndexReady(1u) &&
-                   !ctrl.getVisualSimilarityService().getIndexedEntries().empty(),
+  requireCheck(ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) != nullptr,
                "visual index must be ready before onAllSessionsClosed");
 
   // onAllSessionsClosed() drops sessions but keeps visual index warm!
   ctrl.onAllSessionsClosed();
   requireCheck(ctrl.findSessionState(1u) == nullptr &&
                    !ctrl.getActiveSessionId().has_value() &&
-                   !ctrl.getVisualSimilarityService().getIndexedEntries().empty(),
+                   ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) != nullptr,
                "onAllSessionsClosed must clear sessions while keeping visual index warm");
 
   // Reopening a new session (2u) on the same loaded client reuses warm index with 0 decodes!
   sprites->state().uncached_calls.store(0u);
   ctrl.open(2u);
-  ctrl.setDryRunDebounce(std::chrono::milliseconds(0));
   setControllerRules(
       ctrl, 2u, {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
   ctrl.selectSuggestionSourceItem(2u, 100u);
   ctrl.processFrame();
   const auto *st2 = ctrl.findSessionState(2u);
-  requireCheck(ctrl.isVisualIndexReady(2u) &&
+  requireCheck(ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) != nullptr &&
                    sprites->state().uncached_calls.load() == 0u &&
                    st2 != nullptr && !st2->row_telemetry.empty() &&
                    st2->selected_suggestion_item_id == 100u &&
@@ -250,8 +253,8 @@ inline void testAllSessionsClosedKeepsVisualWarmWhileClientUnloadedClearsAll() {
 
   // onClientUnloaded() clears visual index AND wipes session telemetry/selection/suggestions!
   ctrl.onClientUnloaded();
-  requireCheck(!ctrl.isVisualIndexReady(2u) &&
-                   ctrl.getVisualSimilarityService().getIndexedEntries().empty() &&
+  requireCheck(!ctrl.getVisualIndexingProgress().finished &&
+                   ctrl.getVisualSimilarityService().findEntry(100u) == nullptr &&
                    st2->row_telemetry.empty() &&
                    st2->selected_suggestion_item_id == 0u &&
                    !st2->suggestions.populated &&
@@ -287,14 +290,12 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
                "Hotkey test precondition: undoable ground + chair item on tile");
 
   // Select chair item (index 0) and toggle Magic Wand so Delete & Esc have real targets.
-  h.sel().selectItem(map, pos, 0u);
+  h.sel().addEntity(Domain::Selection::SelectionEntry::forItem(pos, 0u, 1650u));
   h.coord.toggleMagicWand();
   bool save_called = false;
   h.hotkeys.setSaveCallback([&]() { save_called = true; });
 
   h.hotkeys.setCanvasHotkeysBlocked(true);
-  requireCheck(h.hotkeys.areCanvasHotkeysBlocked(),
-               "areCanvasHotkeysBlocked must return true after setting");
 
   // Delete, Ctrl+Z, Ctrl+S, and Esc must all be completely blocked!
   using Core::KeyCode;
@@ -317,8 +318,6 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
 
   // Unblock and verify all 4 hotkeys actually fire (proves test is non-tautological).
   h.hotkeys.setCanvasHotkeysBlocked(false);
-  requireCheck(!h.hotkeys.areCanvasHotkeysBlocked(),
-               "areCanvasHotkeysBlocked must return false after clearing");
 
   h.hotkeys.processKey(KeyCode::S, KeyMod::Control, true, false);
   requireCheck(save_called, "Unblocked Ctrl+S must invoke save callback");
@@ -330,7 +329,7 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
   requireCheck(h.sel().isEmpty(),
                "Unblocked Esc (2nd press) must clear selection");
 
-  h.sel().selectItem(map, pos, 0u);
+  h.sel().addEntity(Domain::Selection::SelectionEntry::forItem(pos, 0u, 1650u));
   h.hotkeys.processKey(KeyCode::Delete, KeyMod::None, true, false);
   requireCheck(map->getTile(pos)->getItemCount() == 0u,
                "Unblocked Delete must delete selected item");
@@ -355,7 +354,8 @@ inline void testSelectionScopeOnSelectionChangedCancelsActiveAndPendingPlan() {
   for (int32_t x = 1; x <= 16; ++x) {
     const Domain::Position pos{x, 5, 7};
     s1.map.getOrCreateTile(pos)->setGround(makeItem(store, 100));
-    s1.selection.selectGround(&s1.map, pos);
+    s1.selection.addEntity(
+        Domain::Selection::SelectionEntry::forGround(pos, 100u));
   }
 
   size_t confirm_count = 0u;

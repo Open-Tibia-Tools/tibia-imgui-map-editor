@@ -256,6 +256,7 @@ inline void testMidStrokeBucketAndAltEmptyTileGuards() {
                                                          &reg, nullptr);
     pv.updateModifiers(Modifiers::Alt);
     pv.updateCursorPosition({12, 12, 7});
+    pv.prepare();
     require(pv.getTiles().size() == 1 &&
                 pv.getTiles()[0].relativePosition == Position{0, 0, 0},
             "Wall Alt preview on empty tile must show 1 tile regardless of size");
@@ -272,11 +273,12 @@ inline void testMidStrokeBucketAndAltEmptyTileGuards() {
                 !map.getTile({26, 25, 7}) && !map.getTile({24, 25, 7}),
             "applyBrush with Alt must place 1 wall even when Size > 1");
 
-    map.clearChanges();
+    const uint32_t revBefore = map.getRevision();
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({20, 20, 7});
     ctrl.continueStroke({23, 20, 7});
-    require(!ctrl.endStroke(false) && !map.getTile({20, 20, 7}),
+    require(!ctrl.endStroke(false) && !map.getTile({20, 20, 7}) &&
+                map.getRevision() == revBefore,
             "Alt+Drag starting on empty tile must not place walls");
   }
 }

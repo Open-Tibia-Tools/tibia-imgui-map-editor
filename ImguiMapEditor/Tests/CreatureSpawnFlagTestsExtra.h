@@ -1,11 +1,12 @@
 #pragma once
 
+#include "Domain/PatternCalculator.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
+#include "Services/ConfigService.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/TechnicalItemRegistry.h"
-#include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -102,29 +103,27 @@ void testSpawnTintNpcRadiusAndAllFlags(
       Brushes::DrawContext ctx;
       ctx.ownerBrushId = registry.getBrushId(brush);
       auto *tile = map.getTile(gndPos);
-      map.clearChanges();
+      const uint32_t revBeforeDraw = map.getRevision();
       brush->draw(map, tile, ctx);
-      require(tile->hasFlag(fc.flag) && map.hasChanges(),
+      require(tile->hasFlag(fc.flag) && map.getRevision() != revBeforeDraw,
               "FlagBrush::draw failed to set flag or mark map changed");
 
       // F2: no-op draw with same flag & ownerBrushId must NOT bump modified state
-      map.clearChanges();
       const uint32_t revAfterDraw = map.getRevision();
       brush->draw(map, tile, ctx);
-      require(!map.hasChanges() && map.getRevision() == revAfterDraw,
+      require(map.getRevision() == revAfterDraw,
               "F2: FlagBrush::draw no-op mutated map modified state");
 
       // Undraw removes flag and marks changed
-      map.clearChanges();
+      const uint32_t revBeforeUndraw = map.getRevision();
       brush->undraw(map, tile);
-      require(!tile->hasFlag(fc.flag) && map.hasChanges(),
+      require(!tile->hasFlag(fc.flag) && map.getRevision() != revBeforeUndraw,
               "FlagBrush::undraw failed to remove flag or mark changed");
 
       // F2: no-op undraw on unflagged tile must NOT bump modified state
-      map.clearChanges();
       const uint32_t revAfterUndraw = map.getRevision();
       brush->undraw(map, tile);
-      require(!map.hasChanges() && map.getRevision() == revAfterUndraw,
+      require(map.getRevision() == revAfterUndraw,
               "F2: FlagBrush::undraw no-op mutated map modified state");
     }
   }
@@ -224,9 +223,10 @@ void testFlagBrushClustersAndCleanup(
           "addMissingCreatureType failed or collided between monster and NPC");
 
   // TileFlagClusters PoI + overlapping flag collision offsets
-  Utils::TileFlagClusters finder;
-  std::vector<Utils::VisibleFlagTile> vis;
-  const uint8_t bothMask = Utils::kFlagMaskPz | Utils::kFlagMaskNoPvp;
+  Services::Zones::TileFlagClusters finder;
+  std::vector<Services::Zones::VisibleFlagTile> vis;
+  const uint8_t bothMask =
+      Services::Zones::kFlagMaskPz | Services::Zones::kFlagMaskNoPvp;
   for (int y = 0; y < 4; ++y) {
     for (int x = 0; x < 4; ++x) {
       vis.push_back({x, y, bothMask});
@@ -289,10 +289,12 @@ void testHouseExitParity(const MapEditor::Domain::ItemType *groundType,
       controller.getHouseExitBrush(), nullptr, &map, &registry, nullptr);
   require(exitPreview != nullptr, "HouseExitBrush preview missing");
   exitPreview->updateCursorPosition(blockPos);
+  exitPreview->prepare();
   require(!exitPreview->getTiles().empty() &&
               exitPreview->getTiles()[0].is_invalid,
           "HouseExitBrush preview did not mark blocking tile invalid");
   exitPreview->updateCursorPosition(exitPos);
+  exitPreview->prepare();
   require(!exitPreview->getTiles().empty() &&
               !exitPreview->getTiles()[0].is_invalid,
           "HouseExitBrush preview falsely marked valid tile invalid");
@@ -469,50 +471,44 @@ void testCreaturePreviewParityAndOcclusion(
                 emitted[3].seY == 68.0f,
             "Repeated single-sprite 2x2 lookItem must emit all 4 cells");
 
-    // Edge-snapped fractional zoom (1.3333x): verify adjacent cells from
-    // layoutPreviewMultiCellItem share exact integer boundaries with zero gap.
-    struct SnappedRect {
-      float x0 = 0.0f;
-      float y0 = 0.0f;
-      float x1 = 0.0f;
-      float y1 = 0.0f;
-    };
-    std::vector<SnappedRect> snapped;
-    constexpr float kFracZoom = 1.3333f;
-    pool.clear();
-    Presentation::layoutPreviewMultiCellItem(
-        repeated, sparseLayout, 100.0f, 100.0f, kFracZoom, scratch,
-        [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
-          pool.push_back(FakeTex{sid, 32, 32});
-          outW = 32;
-          outH = 32;
-          return &pool.back();
-        },
-        [&](const FakeTex *tex, float cellSeX, float cellSeY) {
-          const float w = static_cast<float>(tex->w) * kFracZoom;
-          const float h = static_cast<float>(tex->h) * kFracZoom;
-          const float drawX = std::floor(cellSeX - w);
-          const float drawY = std::floor(cellSeY - h);
-          const float snappedW = std::max(1.0f, std::floor(cellSeX) - drawX);
-          const float snappedH = std::max(1.0f, std::floor(cellSeY) - drawY);
-          snapped.push_back({drawX, drawY, drawX + snappedW, drawY + snappedH});
-        });
-    require(snapped.size() == 4u && snapped[1].x1 == snapped[0].x0 &&
-                snapped[2].y1 == snapped[0].y0 &&
-                snapped[3].x1 == snapped[2].x0 &&
-                snapped[3].y1 == snapped[1].y0,
-            "Edge-snapped fractional zoom cells must share exact integer edges");
+    // Edge-snapped fractional zoom: verify adjacent cells from production
+    // layoutPreviewMultiCellItem + computeEdgeSnappedCellRect share exact
+    // integer boundaries with zero gap.
+    for (const float fracZoom : {1.3333f, 0.75f}) {
+      std::vector<Rendering::SnappedScreenRect> snapped;
+      pool.clear();
+      Presentation::layoutPreviewMultiCellItem(
+          repeated, sparseLayout, 100.0f, 100.0f, fracZoom, scratch,
+          [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
+            pool.push_back(FakeTex{sid, 32, 32});
+            outW = 32;
+            outH = 32;
+            return &pool.back();
+          },
+          [&](const FakeTex *tex, float cellSeX, float cellSeY) {
+            snapped.push_back(Rendering::computeEdgeSnappedCellRect(
+                cellSeX, cellSeY, static_cast<float>(tex->w),
+                static_cast<float>(tex->h), fracZoom));
+          });
+      require(snapped.size() == 4u && snapped[0].x1 > snapped[0].x0 &&
+                  snapped[0].y1 > snapped[0].y0 &&
+                  snapped[1].x1 == snapped[0].x0 &&
+                  snapped[2].y1 == snapped[0].y0 &&
+                  snapped[3].x1 == snapped[2].x0 &&
+                  snapped[3].y1 == snapped[1].y0,
+              "Edge-snapped fractional zoom cells must share exact integer edges");
+    }
 
     // Positional lookItem map pattern parity (has_subtype = false).
     Domain::ItemDefinition patItem{};
     patItem.pattern_x = 2;
     patItem.pattern_y = 2;
-    Utils::MapPatternContext pctx{};
+    Domain::MapPatternContext pctx{};
     pctx.tile_x = 5;
     pctx.tile_y = 4;
     pctx.tile_z = 7;
     pctx.has_subtype = false;
-    const auto mapPat = Utils::calculateMapPattern(patItem, pctx);
+    const auto mapPat = Domain::calculateMapPattern(patItem, pctx);
     require(mapPat.x == 1u && mapPat.y == 0u && mapPat.z == 0u,
             "lookItem map pattern must use world (x%px, y%py, z%pz)");
   }
@@ -629,9 +625,11 @@ void testCreaturePreviewParityAndOcclusion(
     addMapItem(301); // OnTop -> ignored
     addMapItem(302); // Technical -> ignored when techReg supplied
 
+    Services::ConfigService techCfg;
+    techCfg.setArray("technical_items.invisible_walls.server_ids", toml::array{302});
+    techCfg.setArray("technical_items.invisible_walls.client_ids", toml::array{});
     Services::TechnicalItemRegistry techReg;
-    techReg.setCategoryIds(Core::TileIndicatorType::TechInvisibleWall, {302},
-                           {});
+    techReg.loadFromConfig(techCfg);
     require(Services::Preview::computeMapTileElevationPx(&map, pos, &cd,
                                                          &techReg) == 8.0f,
             "computeMapTileElevationPx must ignore OnTop and technical items");
@@ -729,6 +727,7 @@ void testCreaturePreviewParityAndOcclusion(
                                                         nullptr, &map);
     ctrlProv.updateCursorPosition(pos);
     ctrlProv.updateModifiers(Brushes::Modifiers::Ctrl);
+    ctrlProv.prepare();
     const auto &ctrlTiles = ctrlProv.getTiles();
     require(ctrlTiles.size() == 1u && !ctrlTiles[0].is_erase_preview &&
                 ctrlTiles[0].is_invalid &&

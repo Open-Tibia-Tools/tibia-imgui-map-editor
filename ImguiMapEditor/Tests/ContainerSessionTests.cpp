@@ -75,7 +75,7 @@ void testContainerSessionStackAndAtomicCommit(
             "working copy edit");
     cancelled.close();
     require(live_root->getContainerItems().size() == 2u &&
-                doc.getHistoryManager().entryCount() == 0u &&
+                !doc.getHistoryManager().canUndo() &&
                 doc.notifyCalls() == 0u,
             "rollback must not touch map or history");
   }
@@ -92,10 +92,14 @@ void testContainerSessionStackAndAtomicCommit(
   // Move Bag0({0}) into Bag1({1}) at slot 0: Bag1 -> {0}, Bag0 -> {0,0}, Sword -> {0,0,0}, Coin -> {0,1}
   require(s.moveItem({}, 0, {1}, 0, &cat.store), "cross-container move");
   require(s.getActiveItemPath() == ContainerPath({0, 0, 0}) &&
-              s.getOriginalInstanceId({0, 0, 0}) == sword_id &&
-              s.getOriginalInstanceId({0, 0}) == bag0_id &&
-              s.getOriginalInstanceId({0}) == bag1_id &&
-              s.getOriginalInstanceId({0, 1}) == coin_id &&
+              s.getItemAt({0, 0, 0}) != nullptr &&
+              s.getItemAt({0, 0, 0})->getInstanceId() == sword_id &&
+              s.getItemAt({0, 0}) != nullptr &&
+              s.getItemAt({0, 0})->getInstanceId() == bag0_id &&
+              s.getItemAt({0}) != nullptr &&
+              s.getItemAt({0})->getInstanceId() == bag1_id &&
+              s.getItemAt({0, 1}) != nullptr &&
+              s.getItemAt({0, 1})->getInstanceId() == coin_id &&
               s.getOpenContainers() ==
                   std::vector<ContainerPath>({{}, {0}, {0, 0}}),
           "cross-container path remap & parent-first stack invariant");
@@ -105,8 +109,10 @@ void testContainerSessionStackAndAtomicCommit(
           "reject add past destination volume");
 
   require(s.copyContents({0}) == 2u && s.pasteContents({}, &cat.store) == 2u &&
-              s.getOriginalInstanceId({1}) == 0u &&
-              s.getOriginalInstanceId({2}) == 0u,
+              s.getItemAt({1}) != nullptr &&
+              s.getItemAt({1})->getInstanceId() == 0u &&
+              s.getItemAt({2}) != nullptr &&
+              s.getItemAt({2})->getInstanceId() == 0u,
           "copy/paste up to volume with original_instance_id == 0");
 
   const auto sword_caps = PropertyCapabilityResolver::resolveItemCapabilities(
@@ -120,7 +126,7 @@ void testContainerSessionStackAndAtomicCommit(
 
   // Atomic commit: 1 undo entry, surviving original_instance_ids preserved, pasted stamped fresh
   require(PropertyApplier::applyContainerSessionCommit(doc, doc, s).applied &&
-              doc.getHistoryManager().entryCount() == 1u &&
+              doc.getHistoryManager().canUndo() &&
               doc.notifyCalls() == 1u,
           "atomic commit pushes 1 undo entry");
   const Item *c_root = tile->getItem(0);
@@ -144,7 +150,7 @@ void testContainerSessionStackAndAtomicCommit(
           "pasted items receive fresh unique ABA tokens");
 
   // Single undo restores pre-session tree; recursive direct item edit + dockable immediate ops
-  require(!doc.undo().empty() &&
+  require(!doc.undo().empty() && !doc.getHistoryManager().canUndo() &&
               tile->getItem(0)->getContainerItems().size() == 2u &&
               tile->getItem(0)->getContainerItems()[0]->getContainerItems()[0]
                       ->getActionId() == 0u,
@@ -250,13 +256,12 @@ void testPickupableEnforcementAndLegacyPreservation(
   const uint64_t p_bp_id = ptile->getItem(0)->getInstanceId();
 
   // Direct PropertyApplier::addContainerItem rejects non-pickupable items cleanly
-  const size_t h_before = doc.getHistoryManager().entryCount();
   const size_t n_before = doc.notifyCalls();
   const auto bad_direct =
       PropertyApplier::addContainerItem(doc, doc, ppos, p_bp_id, 102u);
   require(!bad_direct.applied && bad_direct.rejected_not_pickupable &&
               !bad_direct.target_missing &&
-              doc.getHistoryManager().entryCount() == h_before &&
+              !doc.getHistoryManager().canUndo() &&
               doc.notifyCalls() == n_before &&
               ptile->getItem(0)->getContainerItems().size() == 2u,
           "PropertyApplier::addContainerItem must reject non-pickupable item");
@@ -448,7 +453,6 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
   // and narrow teleport patching
   ContainerEditSession div_sess;
   require(div_sess.open(map, p_cont, root_id, &cat.store) &&
-              !div_sess.hasExternalSubtreeDiverged(map) &&
               !div_sess.hasUnacknowledgedExternalDivergence(map) &&
               !div_sess.hasWorkingTreeChanges(),
           "freshly opened container session has no external divergence or working changes");
@@ -456,7 +460,6 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
   const Position dest{15, 15, 7};
   require(div_sess.setItemTeleportDestination({2u}, dest) &&
               div_sess.hasWorkingTreeChanges() &&
-              !div_sess.hasExternalSubtreeDiverged(map) &&
               !div_sess.hasUnacknowledgedExternalDivergence(map) &&
               div_sess.getItemAt({2u})->getTeleportDestination() != nullptr &&
               *div_sess.getItemAt({2u})->getTeleportDestination() == dest &&
@@ -464,16 +467,15 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
           "setItemTeleportDestination must patch only teleport_dest and mark working tree changed");
 
   t_cont->addContainerItem(*live_bp, cat.makeItem(200));
-  require(div_sess.hasExternalSubtreeDiverged(map) &&
-              div_sess.hasUnacknowledgedExternalDivergence(map),
-          "hasExternalSubtreeDiverged must detect external child addition");
+  require(div_sess.hasUnacknowledgedExternalDivergence(map),
+          "hasUnacknowledgedExternalDivergence must detect external child addition");
 
   // Acknowledging external state suppresses repeated divergence on unrelated
   // map edits, while a subsequent real container mutation re-triggers it.
   div_sess.acknowledgeExternalState(map);
-  require(div_sess.hasExternalSubtreeDiverged(map) &&
-              !div_sess.hasUnacknowledgedExternalDivergence(map),
-          "acknowledgeExternalState updates unacknowledged baseline while preserving opened baseline");
+  require(!div_sess.hasUnacknowledgedExternalDivergence(map) &&
+              div_sess.hasWorkingTreeChanges(),
+          "acknowledgeExternalState updates unacknowledged baseline while preserving working changes");
   t_other->addItem(cat.makeItem(200));
   require(!div_sess.hasUnacknowledgedExternalDivergence(map),
           "unrelated tile mutation must not trigger unacknowledged external divergence");
@@ -483,20 +485,19 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
 
   require(ContainerSessionActions::reloadSessionPreservingSelection(
               div_sess, map, out_root_tgt, &client) &&
-              !div_sess.hasExternalSubtreeDiverged(map) &&
               !div_sess.hasUnacknowledgedExternalDivergence(map),
           "reloadSessionPreservingSelection resets external divergence snapshots");
 
   live_bp->mutableContainerItems()[1]->setActionId(444);
-  require(div_sess.hasExternalSubtreeDiverged(map),
-          "hasExternalSubtreeDiverged must detect external child attribute edit");
+  require(div_sess.hasUnacknowledgedExternalDivergence(map),
+          "hasUnacknowledgedExternalDivergence must detect external child attribute edit");
   require(div_sess.open(map, p_cont, root_id, &cat.store) &&
-              !div_sess.hasExternalSubtreeDiverged(map),
+              !div_sess.hasUnacknowledgedExternalDivergence(map),
           "re-opening resets snapshot after external edit");
 
   live_bp->mutableContainerItems().pop_back();
-  require(div_sess.hasExternalSubtreeDiverged(map),
-          "hasExternalSubtreeDiverged must detect external child removal");
+  require(div_sess.hasUnacknowledgedExternalDivergence(map),
+          "hasUnacknowledgedExternalDivergence must detect external child removal");
 
   // Empty container still satisfies isItemContainer() without allocating ExtendedAttributes
   auto empty_bag = cat.makeItem(302);

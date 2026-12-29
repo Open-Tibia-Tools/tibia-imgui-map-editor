@@ -23,7 +23,9 @@
 #include <vector>
 
 namespace MapEditor::Domain {
+class IClientDataProvider;
 class Item;
+class ZoneToolRegistry;
 struct MapBrushSessionState;
 namespace History {
 class HistoryManager;
@@ -31,13 +33,6 @@ class HistoryManager;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
-class ZoneToolRegistry;
-namespace Preview {
-class BrushPreviewFactory;
-class PreviewService;
-} // namespace Preview
 namespace Selection {
 class SelectionService;
 }
@@ -46,6 +41,8 @@ class SelectionService;
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
+class IBrushPreviewFactory;
+class IPreviewSession;
 
 using TilesMutatedCallback =
     std::function<void(const std::vector<Domain::Position> &)>;
@@ -68,26 +65,29 @@ public:
 
   void initialize(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *historyManager,
-                  Services::ClientDataService *clientData);
+                  Domain::IClientDataProvider *clientData);
   void setBrushRegistry(BrushRegistry *registry);
   [[nodiscard]] const BrushRegistry *getBrushRegistry() const noexcept {
     return selection_.getRegistry();
   }
+  [[nodiscard]] const BuiltinBrushSet *getBuiltinBrushSet() const noexcept {
+    return builtins_.get();
+  }
   void setTilesMutatedCallback(TilesMutatedCallback callback) {
     stroke_.setTilesMutatedCallback(std::move(callback));
   }
-  void setPreviewService(Services::Preview::PreviewService *previewService) {
+  void setPreviewService(IPreviewSession *previewService) {
     selection_.setPreviewService(previewService);
   }
-  void setPreviewFactory(Services::Preview::BrushPreviewFactory *factory) {
+  void setPreviewFactory(IBrushPreviewFactory *factory) {
     selection_.setPreviewFactory(factory);
   }
-  void setBrushSettingsService(Services::BrushSettingsService *service);
-  [[nodiscard]] Services::BrushSettingsService *
+  void setBrushSettingsService(IBrushSettings *service);
+  [[nodiscard]] IBrushSettings *
   getBrushSettingsService() const noexcept {
     return selection_.getBrushSettingsService();
   }
-  void setZoneToolRegistry(Services::ZoneToolRegistry *registry) {
+  void setZoneToolRegistry(Domain::ZoneToolRegistry *registry) {
     builtins_->setZoneToolRegistry(registry);
   }
   void setSelectionService(
@@ -175,12 +175,6 @@ public:
   [[nodiscard]] BrushCandidateList
   resolveBrushesFromTile(const Domain::Tile &tile, BrushPickMode mode,
                          const Domain::Item *preferredItem = nullptr) const;
-  [[nodiscard]] bool
-  canSelectBrushFromTile(const Domain::Tile &tile,
-                         BrushPickMode mode = BrushPickMode::Smart,
-                         const Domain::Item *preferredItem = nullptr) const {
-    return resolveBrushFromTile(tile, mode, preferredItem).has_value();
-  }
   [[nodiscard]] std::vector<IBrush *> resolveGroundBrushesFromTile(
       const Domain::Tile &tile,
       const Domain::Item *preferredItem = nullptr) const;
@@ -207,9 +201,6 @@ public:
 
   [[nodiscard]] bool isBucketHoldActive() const noexcept {
     return bucket_.isHoldActive();
-  }
-  [[nodiscard]] bool isIgnoringBucketCtrlUntilReleased() const noexcept {
-    return bucket_.isIgnoringCtrlUntilReleased();
   }
   [[nodiscard]] uint32_t
   resolveEffectiveBucketModifiers(uint32_t rawModifiers) noexcept {
@@ -302,9 +293,6 @@ public:
   void cycleDoodadVariantInPlace(int delta) {
     selection_.cycleDoodadVariantInPlace(delta);
   }
-  [[nodiscard]] int getBrushVariation() const noexcept {
-    return selection_.getVariation();
-  }
   void setBrushVariation(int variation) {
     selection_.setBrushVariation(variation);
   }
@@ -354,7 +342,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *historyManager_ = nullptr;
-  Services::ClientDataService *clientData_ = nullptr;
+  Domain::IClientDataProvider *clientData_ = nullptr;
   uint64_t settingsListenerId_ = 0;
 
   std::unique_ptr<BuiltinBrushSet> builtins_;

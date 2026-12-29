@@ -6,6 +6,17 @@
 
 namespace {
 
+SpawnWriteResult writeSpawnXmlForTest(const fs::path &path,
+                                      const ChunkedMap &map,
+                                      SpawnKindFilter filter) {
+  SpawnWriteOptions options;
+  options.filter = filter;
+  options.rules = resolveFormatRules(map.getFormatProfile(), nullptr,
+                                     map.getVersion().items_major_version,
+                                     map.getVersion().items_minor_version);
+  return SpawnXmlWriter::write(path, map, options);
+}
+
 void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
   ChunkedMap map;
   map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
@@ -30,9 +41,9 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
 
   const fs::path monXml = rootDir / "schema-monster.xml";
   const fs::path npcXml = rootDir / "schema-npc.xml";
-  require(SpawnXmlWriter::write(monXml, map, SpawnKindFilter::MonstersOnly),
+  require(writeSpawnXmlForTest(monXml, map, SpawnKindFilter::MonstersOnly).success,
           "SpawnXmlWriter schema MonstersOnly failed");
-  require(SpawnXmlWriter::write(npcXml, map, SpawnKindFilter::NpcsOnly),
+  require(writeSpawnXmlForTest(npcXml, map, SpawnKindFilter::NpcsOnly).success,
           "SpawnXmlWriter schema NpcsOnly failed");
 
   ChunkedMap loaded;
@@ -75,8 +86,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
 
     const fs::path s1MonOut = rootDir / "s1-rt-monster.xml";
     const fs::path s1NpcOut = rootDir / "s1-rt-npc.xml";
-    require(SpawnXmlWriter::write(s1MonOut, npcFirst, SpawnKindFilter::MonstersOnly) &&
-                SpawnXmlWriter::write(s1NpcOut, npcFirst, SpawnKindFilter::NpcsOnly),
+    require(writeSpawnXmlForTest(s1MonOut, npcFirst, SpawnKindFilter::MonstersOnly).success &&
+                writeSpawnXmlForTest(s1NpcOut, npcFirst, SpawnKindFilter::NpcsOnly).success,
             "S1 round-trip write failed");
     ChunkedMap s1Reloaded;
     s1Reloaded.getOrCreateTile(center);
@@ -156,9 +167,9 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     // NEVER steal NPCs and NPC-only spawns must NEVER steal Monsters.
     const fs::path routedMonXml = rootDir / "routed-monster.xml";
     const fs::path routedNpcXml = rootDir / "routed-npc.xml";
-    require(SpawnXmlWriter::write(routedMonXml, crossKindMap, SpawnKindFilter::MonstersOnly),
+    require(writeSpawnXmlForTest(routedMonXml, crossKindMap, SpawnKindFilter::MonstersOnly).success,
             "S2 MonstersOnly write failed");
-    require(SpawnXmlWriter::write(routedNpcXml, crossKindMap, SpawnKindFilter::NpcsOnly),
+    require(writeSpawnXmlForTest(routedNpcXml, crossKindMap, SpawnKindFilter::NpcsOnly).success,
             "S2 NpcsOnly write failed");
 
     ChunkedMap monLoaded;
@@ -189,9 +200,9 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
         std::make_unique<Creature>("DualRat", 60, 2, false));
     crossKindMap.getTile(emptySpawnPos)->setNpc(
         std::make_unique<Creature>("DualNpc", 60, 2, true));
-    require(SpawnXmlWriter::write(routedMonXml, crossKindMap, SpawnKindFilter::MonstersOnly),
+    require(writeSpawnXmlForTest(routedMonXml, crossKindMap, SpawnKindFilter::MonstersOnly).success,
             "S2 matching MonstersOnly write failed");
-    require(SpawnXmlWriter::write(routedNpcXml, crossKindMap, SpawnKindFilter::NpcsOnly),
+    require(writeSpawnXmlForTest(routedNpcXml, crossKindMap, SpawnKindFilter::NpcsOnly).success,
             "S2 matching NpcsOnly write failed");
 
     ChunkedMap splitReload;
@@ -251,8 +262,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
     }
     require(warnedUnified,
             "S3 V5+Unified with stray npc_file must emit Unified omission warning");
-    require(SpawnXmlWriter::write(uniDir / "uni-spawn.xml", v5Unified,
-                                  SpawnKindFilter::All),
+    require(writeSpawnXmlForTest(uniDir / "uni-spawn.xml", v5Unified,
+                                 SpawnKindFilter::All).success,
             "S3 unified spawn XML write failed");
 
     const auto hdr = OtbmReader::readHeader(uniOtbm);
@@ -266,10 +277,11 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
                 rd.map->getMonsterFile().empty() && rd.map->getNpcFile().empty(),
             "S3 OtbmReader::read must not alias spawn_file to monster_file on V5+Unified");
 
-    std::vector<std::string> detWarnings;
     const auto codecs = ZoneCodecRegistry::createDefault();
     const auto profile =
-        MapFormatDetector::probeFileHeaderAndSidecars(uniOtbm, hdr, codecs, detWarnings);
+        MapFormatDetector::detect(
+            FormatDetectionInput{.otbm_path = uniOtbm, .header = hdr}, codecs)
+            .toProfile();
     require(profile.spawn_mode == SpawnStorageMode::Unified,
             "S3 V5+Unified reload flipped to SplitMonsterNpc");
   }
@@ -312,9 +324,9 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
 
     const fs::path w4MonXml = w4Dir / "w4-monster.xml";
     const fs::path w4NpcXml = w4Dir / "w4-npc.xml";
-    require(SpawnXmlWriter::write(w4MonXml, w4Map, SpawnKindFilter::MonstersOnly),
+    require(writeSpawnXmlForTest(w4MonXml, w4Map, SpawnKindFilter::MonstersOnly).success,
             "W4 MonstersOnly write failed");
-    require(SpawnXmlWriter::write(w4NpcXml, w4Map, SpawnKindFilter::NpcsOnly),
+    require(writeSpawnXmlForTest(w4NpcXml, w4Map, SpawnKindFilter::NpcsOnly).success,
             "W4 NpcsOnly write failed");
 
     auto readFileText = [](const fs::path &p) {
@@ -383,10 +395,8 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
 
     // P0-09 regression: unified <spawns> save must omit non-standard <alternative>
     // tags AND emit sibling <monster> entries for creature->alternatives cleanly.
-    std::vector<std::string> uniWarnings;
     const fs::path uniAltXml = w4Dir / "b4-unified-alt-warning.xml";
-    require(SpawnXmlWriter::write(uniAltXml, w4Map, SpawnKindFilter::All,
-                                  nullptr, &uniWarnings),
+    require(writeSpawnXmlForTest(uniAltXml, w4Map, SpawnKindFilter::All).success,
             "B4 unified SpawnXmlWriter with alternatives failed");
     const std::string uniAltText = readFileText(uniAltXml);
     require(uniAltText.find("<alternative") == std::string::npos,

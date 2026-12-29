@@ -5,7 +5,7 @@
 #include <system_error>
 #include <vector>
 
-#include "Services/StoragePaths.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 
@@ -67,8 +67,8 @@ void evaluateDataDirReadiness(const ClientConfigDraft& draft,
 void evaluateProtobufAssetsReadiness(const ClientConfigDraft& draft,
                                      ClientReadinessInfo& info) {
     const auto& cv = draft.client;
-    const auto catalog = cv.getCatalogPath();
-    const auto appearances = cv.getAppearancesPath();
+    const auto catalog = IO::CatalogContentCodec::findCatalogPath(cv);
+    const auto appearances = IO::CatalogContentCodec::resolveAppearancesPath(cv);
 
     info.has_sprites = isRegularFile(catalog);
     info.resolved_sprites_path = info.has_sprites
@@ -179,10 +179,6 @@ void evaluateItemsXmlReadiness(const Domain::ClientVersion& cv,
 
 } // namespace
 
-void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft) {
-    initDraftOrigins(draft, StoragePaths::getBundledDataDir());
-}
-
 void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft,
                                                 const std::filesystem::path& data_root) {
     const auto& cv = draft.client;
@@ -222,10 +218,6 @@ void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft,
             ? AssetSourceOrigin::BundledData
             : AssetSourceOrigin::UserOverride;
     }
-}
-
-void ClientReadinessEvaluator::refreshDraftReadiness(ClientConfigDraft& draft) {
-    refreshDraftReadiness(draft, StoragePaths::getBundledDataDir());
 }
 
 void ClientReadinessEvaluator::refreshDraftReadiness(ClientConfigDraft& draft,

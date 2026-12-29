@@ -12,8 +12,6 @@ namespace MapEditor::Services {
 
 namespace {
 
-const Core::IPlatformPaths* g_platform_paths = nullptr;
-
 std::filesystem::path safeCurrentPath() {
     std::error_code ec;
     auto cwd = std::filesystem::current_path(ec);
@@ -25,9 +23,8 @@ const std::filesystem::path& initialFallbackDir() {
     return dir;
 }
 
-std::vector<std::filesystem::path> bundledDataRoots() {
+std::vector<std::filesystem::path> bundledDataRoots(const std::filesystem::path& exe_dir) {
     std::vector<std::filesystem::path> roots;
-    const auto exe_dir = StoragePaths::getExecutableDir();
     const auto cwd = safeCurrentPath();
 
     if (!exe_dir.empty()) {
@@ -87,9 +84,9 @@ bool isValidShadersDir(const std::filesystem::path& dir) {
     return false;
 }
 
-std::filesystem::path findBundledFileImpl(std::string_view relative_path,
+std::filesystem::path findBundledFileImpl(const std::filesystem::path& exe_dir,
+                                          std::string_view relative_path,
                                           bool include_source_tree_fallbacks = false) {
-    const auto exe_dir = StoragePaths::getExecutableDir();
     const auto cwd = safeCurrentPath();
     const auto rel = Utils::toUtf8Path(relative_path);
 
@@ -143,20 +140,16 @@ std::filesystem::path stripLeadingDataSegment(const std::filesystem::path& path)
 
 } // namespace
 
-void StoragePaths::setPlatformPaths(const Core::IPlatformPaths* platform_paths) noexcept {
-    g_platform_paths = platform_paths;
-}
-
-std::filesystem::path StoragePaths::getExecutableDir() {
-    if (g_platform_paths) {
-        if (auto base = g_platform_paths->getBaseDir(); !base.empty()) {
+std::filesystem::path StoragePaths::getExecutableDir() const {
+    if (platform_paths_) {
+        if (auto base = platform_paths_->getBaseDir(); !base.empty()) {
             return base.lexically_normal();
         }
     }
     return initialFallbackDir();
 }
 
-bool StoragePaths::isPortableMode() {
+bool StoragePaths::isPortableMode() const {
     const auto exe_dir = getExecutableDir();
     if (exe_dir.empty()) {
         return false;
@@ -172,13 +165,13 @@ bool StoragePaths::isPortableMode() {
     return false;
 }
 
-std::filesystem::path StoragePaths::getUserConfigDir() {
+std::filesystem::path StoragePaths::getUserConfigDir() const {
     if (isPortableMode()) {
         return getExecutableDir();
     }
 
-    if (g_platform_paths) {
-        if (auto pref = g_platform_paths->getPrefDir(); !pref.empty()) {
+    if (platform_paths_) {
+        if (auto pref = platform_paths_->getPrefDir(); !pref.empty()) {
             return pref.lexically_normal();
         }
     }
@@ -186,27 +179,27 @@ std::filesystem::path StoragePaths::getUserConfigDir() {
     return getExecutableDir();
 }
 
-std::filesystem::path StoragePaths::getConfigTomlPath() {
+std::filesystem::path StoragePaths::getConfigTomlPath() const {
     return getUserConfigDir() / "config.toml";
 }
 
-std::filesystem::path StoragePaths::getClientsSavedTomlPath() {
+std::filesystem::path StoragePaths::getClientsSavedTomlPath() const {
     return getUserConfigDir() / "clients_saved.toml";
 }
 
-std::filesystem::path StoragePaths::getHotkeysTomlPath() {
+std::filesystem::path StoragePaths::getHotkeysTomlPath() const {
     return getUserConfigDir() / "hotkeys.toml";
 }
 
-std::filesystem::path StoragePaths::getPreviewItemsTomlPath() {
+std::filesystem::path StoragePaths::getPreviewItemsTomlPath() const {
     return getUserConfigDir() / "preview_items.toml";
 }
 
-std::filesystem::path StoragePaths::getReplaceRulesTomlPath() {
+std::filesystem::path StoragePaths::getReplaceRulesTomlPath() const {
     return getUserConfigDir() / "replace_rules.toml";
 }
 
-std::filesystem::path StoragePaths::getVisualSimilarityCacheDir() {
+std::filesystem::path StoragePaths::getVisualSimilarityCacheDir() const {
     const auto exe_dir = getExecutableDir();
     if (exe_dir.empty()) {
         return (std::filesystem::path("data") / "visual_similarity_cache").lexically_normal();
@@ -214,24 +207,24 @@ std::filesystem::path StoragePaths::getVisualSimilarityCacheDir() {
     return (exe_dir / "data" / "visual_similarity_cache").lexically_normal();
 }
 
-std::filesystem::path StoragePaths::getImGuiIniPath() {
+std::filesystem::path StoragePaths::getImGuiIniPath() const {
     return getUserConfigDir() / "imgui.ini";
 }
 
-std::filesystem::path StoragePaths::getBundledDataDir() {
+std::filesystem::path StoragePaths::getBundledDataDir() const {
+    const auto exe_dir = getExecutableDir();
     std::error_code ec;
-    for (const auto& root : bundledDataRoots()) {
+    for (const auto& root : bundledDataRoots(exe_dir)) {
         if (std::filesystem::is_directory(root, ec) && !ec) {
             return root.lexically_normal();
         }
         ec.clear();
     }
-    const auto exe_dir = getExecutableDir();
     return exe_dir.empty() ? std::filesystem::path("data")
                            : (exe_dir / "data").lexically_normal();
 }
 
-std::filesystem::path StoragePaths::findBundledShadersDir() {
+std::filesystem::path StoragePaths::findBundledShadersDir() const {
     const auto exe_dir = getExecutableDir();
     const auto cwd = safeCurrentPath();
 
@@ -240,7 +233,7 @@ std::filesystem::path StoragePaths::findBundledShadersDir() {
         candidates.push_back(exe_dir / "data" / "shaders");
         candidates.push_back(exe_dir / "shaders");
     }
-    for (const auto& root : bundledDataRoots()) {
+    for (const auto& root : bundledDataRoots(exe_dir)) {
         candidates.push_back(root / "shaders");
     }
     if (!cwd.empty()) {
@@ -266,28 +259,28 @@ std::filesystem::path StoragePaths::findBundledShadersDir() {
     return {};
 }
 
-std::filesystem::path StoragePaths::findBundledFile(std::string_view relative_path) {
-    return findBundledFileImpl(relative_path, false);
+std::filesystem::path StoragePaths::findBundledFile(std::string_view relative_path) const {
+    return findBundledFileImpl(getExecutableDir(), relative_path, false);
 }
 
-std::filesystem::path StoragePaths::findBundledTemplatesToml() {
-    return findBundledFileImpl("clients_templates.toml", true);
+std::filesystem::path StoragePaths::findBundledTemplatesToml() const {
+    return findBundledFileImpl(getExecutableDir(), "clients_templates.toml", true);
 }
 
-std::filesystem::path StoragePaths::findBundledHotkeysToml() {
+std::filesystem::path StoragePaths::findBundledHotkeysToml() const {
     return findBundledFile("hotkeys.toml");
 }
 
-std::filesystem::path StoragePaths::findBundledMenuBarToml() {
+std::filesystem::path StoragePaths::findBundledMenuBarToml() const {
     return findBundledFile("menubar.toml");
 }
 
-std::filesystem::path StoragePaths::findBundledPreviewItemsToml() {
+std::filesystem::path StoragePaths::findBundledPreviewItemsToml() const {
     return findBundledFile("preview_items.toml");
 }
 
 std::filesystem::path StoragePaths::resolveVersionDataDir(
-    const std::filesystem::path& data_dir) {
+    const std::filesystem::path& data_dir) const {
     if (data_dir.empty()) {
         return {};
     }
@@ -300,8 +293,9 @@ std::filesystem::path StoragePaths::resolveVersionDataDir(
         return {};
     }
 
+    const auto exe_dir = getExecutableDir();
     const auto rel_sub = stripLeadingDataSegment(data_dir);
-    for (const auto& root : bundledDataRoots()) {
+    for (const auto& root : bundledDataRoots(exe_dir)) {
         const auto candidate = root / rel_sub;
         if (std::filesystem::is_directory(candidate, ec) && !ec) {
             return candidate.lexically_normal();
@@ -314,7 +308,6 @@ std::filesystem::path StoragePaths::resolveVersionDataDir(
     }
     ec.clear();
 
-    const auto exe_dir = getExecutableDir();
     if (!exe_dir.empty()) {
         const auto exe_candidate = exe_dir / data_dir;
         if (std::filesystem::is_directory(exe_candidate, ec) && !ec) {

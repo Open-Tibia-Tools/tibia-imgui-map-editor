@@ -62,22 +62,6 @@ public:
   [[nodiscard]] Result render();
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
-  [[nodiscard]] const std::string &getTitle() const noexcept { return title_; }
-  [[nodiscard]] const std::string &getMessage() const noexcept {
-    return message_;
-  }
-  [[nodiscard]] const std::string &getConfirmLabel() const noexcept {
-    return confirm_label_;
-  }
-  [[nodiscard]] const std::string &getCancelLabel() const noexcept {
-    return cancel_label_;
-  }
-  [[nodiscard]] const std::string &getExtraActionLabel() const noexcept {
-    return extra_action_label_;
-  }
-  [[nodiscard]] const std::string &getConfirmIcon() const noexcept {
-    return confirm_icon_;
-  }
 
 private:
   bool should_open_ = false;

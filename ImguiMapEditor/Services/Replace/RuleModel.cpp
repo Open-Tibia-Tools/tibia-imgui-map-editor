@@ -138,11 +138,6 @@ std::optional<size_t> RuleModel::addRuleWithSource(uint16_t source_id) {
   return row;
 }
 
-std::optional<size_t> RuleModel::addRuleIfNewSource(uint16_t source_id) {
-  if (source_id == 0u || findSourceRow(source_id).has_value()) return std::nullopt;
-  return addRuleWithSource(source_id);
-}
-
 size_t RuleModel::addRulesWithSources(std::span<const uint16_t> source_ids) {
   std::vector<uint16_t> to_add;
   for (const uint16_t id : collectUniqueNonZeroIds(source_ids)) {
@@ -278,37 +273,6 @@ bool RuleModel::distributeEvenly(size_t row,
   return setTargetProbabilities(
       row, distributeEvenlyWithLocks(current_probs.size(), locked_flags,
                                      current_probs));
-}
-
-bool RuleModel::rebalanceWithLocks(size_t row, size_t edited_idx,
-                                   int32_t new_prob,
-                                   std::span<const uint8_t> locked_flags,
-                                   bool push_undo) {
-  if (row >= rules_.size() || edited_idx >= rules_[row].targets.size()) {
-    return false;
-  }
-  const auto current_probs = extractRowProbabilities(rules_[row].targets);
-  const auto next_probs = rebalanceWithLocks(
-      current_probs, edited_idx, new_prob, locked_flags,
-      ProbabilityRebalanceMode::FillBudget);
-  return applyTargetProbabilitiesImpl(row, next_probs, push_undo);
-}
-
-bool RuleModel::rebalanceWithLocks(size_t row, size_t edited_idx,
-                                   int32_t new_prob, uint64_t locked_mask,
-                                   bool push_undo) {
-  if (row >= rules_.size() || edited_idx >= rules_[row].targets.size()) {
-    return false;
-  }
-  const size_t n = rules_[row].targets.size();
-  std::vector<uint8_t> locked_flags(n, 0u);
-  const size_t mask_bits = std::min<size_t>(n, 64u);
-  for (size_t i = 0u; i < mask_bits; ++i) {
-    locked_flags[i] = (((locked_mask >> i) & 1ULL) != 0ULL) ? uint8_t{1u}
-                                                            : uint8_t{0u};
-  }
-  return rebalanceWithLocks(row, edited_idx, new_prob,
-                            std::span<const uint8_t>(locked_flags), push_undo);
 }
 
 void RuleModel::placeNewTargets(size_t row, size_t new_count) {

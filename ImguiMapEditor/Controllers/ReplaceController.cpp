@@ -38,15 +38,16 @@ ReplaceController::ReplaceController(
     SessionResolver session_resolver,
     std::optional<std::filesystem::path> rules_toml_path,
     std::optional<std::filesystem::path> visual_cache_dir,
-    bool enable_visual_disk_cache)
+    bool enable_visual_disk_cache,
+    Services::StoragePaths storage_paths)
     : session_resolver_(std::move(session_resolver)),
       rules_store_(rules_toml_path
                        ? std::move(*rules_toml_path)
-                       : Services::StoragePaths::getReplaceRulesTomlPath()),
+                       : storage_paths.getReplaceRulesTomlPath()),
       visual_cache_dir_(
           visual_cache_dir
               ? std::move(*visual_cache_dir)
-              : Services::StoragePaths::getVisualSimilarityCacheDir()),
+              : storage_paths.getVisualSimilarityCacheDir()),
       enable_visual_disk_cache_(enable_visual_disk_cache) {
   if (const auto res = rules_store_.load(); !res.ok) {
     spdlog::warn("[ReplaceController] Failed to load replace rules: {}",
@@ -226,7 +227,7 @@ void ReplaceController::processActiveSessionFrame(SessionID session_id,
       b.build_viewport_region) {
     vp = b.build_viewport_region();
   }
-  plan_coordinator_.updateLiveArtifacts(s, target, vp, dry_run_debounce_);
+  plan_coordinator_.updateLiveArtifacts(s, target, vp, kDefaultDryRunDebounce);
 }
 
 // === Plan / Execute / Cancel ===
@@ -284,7 +285,7 @@ ReplaceApplyResult ReplaceController::confirmPendingExecute() {
     if (b.notify_tiles_mutated && !res.mutated_positions.empty()) {
       b.notify_tiles_mutated(res.mutated_positions);
     }
-    s.invalidateCaches(false, false, true);
+    s.invalidateCaches({.dirty_items = true});
   }
 
   const ApplyNotice notice = ReplacePlanCoordinator::formatApplyNotice(res);
@@ -331,7 +332,7 @@ void ReplaceController::setScope(SessionID session_id, ReplaceScope scope) {
   }
   s.scope = scope;
   plan_coordinator_.cancelForSession(session_id);
-  s.invalidateCaches(false, false, false);
+  s.invalidateCaches({});
   for (RuleRowTelemetry &row : s.row_telemetry) {
     row.hits_known = false;
   }
@@ -341,12 +342,6 @@ void ReplaceController::refreshViewportItems(SessionID session_id) {
   const ReplaceSessionBinding b = resolveBinding(session_id);
   getOrCreateSession(session_id)
       .collectViewport(b.map, b.build_viewport_region, b.brush_registry);
-}
-
-void ReplaceController::refreshSelectionItems(SessionID session_id) {
-  const ReplaceSessionBinding b = resolveBinding(session_id);
-  getOrCreateSession(session_id)
-      .collectSelection(b.map, b.selection, b.brush_registry);
 }
 
 void ReplaceController::selectSuggestionSourceItem(SessionID session_id,
@@ -550,11 +545,6 @@ void ReplaceController::onSelectionChanged(SessionID session_id) {
   }
 }
 
-bool ReplaceController::isVisualIndexReady(SessionID session_id) const {
-  const ReplaceSessionBinding b = resolveBinding(session_id);
-  return b.isValid() && visual_similarity_.isIndexed(buildVisualContext(b));
-}
-
 // === Private Helpers ===
 
 void ReplaceController::markRulesChangedInternal(SessionID session_id,
@@ -569,7 +559,7 @@ void ReplaceController::markRulesChangedInternal(SessionID session_id,
   plan_coordinator_.cancelForSession(session_id);
   plan_coordinator_.syncStaticDiagnostics(s, toPlanTargetBinding(b),
                                           /*force=*/true);
-  s.invalidateCaches(false, false, false);
+  s.invalidateCaches({});
 }
 
 } // namespace MapEditor::Controllers

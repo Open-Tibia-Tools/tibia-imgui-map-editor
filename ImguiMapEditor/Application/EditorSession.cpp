@@ -12,7 +12,7 @@
 #include "Services/ClipboardService.h"
 #include "Services/Preview/PastePreviewProvider.h"
 #include "Services/Selection/SelectionActions.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Domain/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <functional>
@@ -66,7 +66,7 @@ std::unordered_map<Domain::Position, TileDeleteGroup> groupDeleteEntries(
 }
 
 bool isGroundTypedItem(const Domain::Item *item,
-                       const Services::ClientDataService *client) noexcept {
+                       const Domain::IClientDataProvider *client) noexcept {
   if (!item) {
     return false;
   }
@@ -81,7 +81,7 @@ DeleteBorderizeFlags inspectDeletedBorderizableContent(
     const Domain::ChunkedMap &map,
     const std::unordered_map<Domain::Position, TileDeleteGroup> &groups,
     const Brushes::BrushRegistry &registry,
-    const Services::ClientDataService *client) {
+    const Domain::IClientDataProvider *client) {
   DeleteBorderizeFlags flags;
   for (const auto &[pos, group] : groups) {
     const Domain::Tile *tile = map.getTile(pos);
@@ -130,7 +130,7 @@ void applyTileDeleteGroups(
 
     if (group.delete_ground && tile->hasGround()) {
       tile->removeGround();
-      Services::TileMetadata::clearGroundMetadata(map, *tile);
+      Domain::TileMetadata::clearGroundMetadata(map, *tile);
     }
 
     if (!group.item_indices.empty()) {
@@ -164,9 +164,7 @@ EditorSession::EditorSession(std::unique_ptr<Domain::MapInstance> document,
     : document_(std::move(document)),
       selection_service_(
           std::make_unique<Services::Selection::SelectionService>()),
-      client_data_(client_data), session_id_(session_id) {
-  selection_adapter_.setService(selection_service_.get());
-}
+      client_data_(client_data), session_id_(session_id) {}
 
 EditorSession::~EditorSession() = default;
 
@@ -267,8 +265,9 @@ void EditorSession::deleteSelection() {
       brush_system_ && brush_system_->getSettingsService().getAutoBorder();
   DeleteBorderizeFlags border_flags;
   if (auto_border) {
-    const auto *client =
-        client_data_ ? client_data_
+    const Domain::IClientDataProvider *client =
+        client_data_ ? static_cast<const Domain::IClientDataProvider *>(
+                           client_data_)
                      : brush_system_->getRegistry().getClientDataService();
     border_flags = inspectDeletedBorderizableContent(
         *map, groups, brush_system_->getRegistry(), client);

@@ -23,7 +23,7 @@ void requireGroundTerrainPlacementUsesGroundEquivalent(const fs::path &tempDir) 
   templateBlock.addItem(EdgeType::N, 64720, 1);
   localRegistry.registerBorderTemplate(6471, std::move(templateBlock));
 
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath),
           "terrain-equivalent ground brush XML failed");
 
@@ -117,7 +117,7 @@ void requireGroundSpecificCaseBorderActions(const fs::path &tempDir) {
     MapEditor::Brushes::BrushRegistry localRegistry;
     registerTemplate(localRegistry, 6501, 65010, EdgeType::N);
     registerTemplate(localRegistry, 6502, 65020, EdgeType::E);
-    MapEditor::IO::BrushXmlReader reader({&localRegistry});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
     require(reader.loadFile(brushPath),
             "specific replace ground brush XML failed");
 
@@ -179,7 +179,7 @@ void requireGroundSpecificCaseBorderActions(const fs::path &tempDir) {
     MapEditor::Brushes::BrushRegistry localRegistry;
     registerTemplate(localRegistry, 6511, 65110, EdgeType::N);
     registerTemplate(localRegistry, 6512, 65120, EdgeType::E);
-    MapEditor::IO::BrushXmlReader reader({&localRegistry});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
     require(reader.loadFile(brushPath),
             "specific delete ground brush XML failed");
 
@@ -238,7 +238,7 @@ void requireGroundSpecificCaseBorderActions(const fs::path &tempDir) {
     MapEditor::Brushes::BrushRegistry localRegistry;
     registerTemplate(localRegistry, 6521, 65210, EdgeType::N, 1);
     registerTemplate(localRegistry, 6522, 65220, EdgeType::E);
-    MapEditor::IO::BrushXmlReader reader({&localRegistry});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
     require(reader.loadFile(brushPath),
             "specific group ground brush XML failed");
 
@@ -294,7 +294,7 @@ void requireGroundSpecificCaseBorderActions(const fs::path &tempDir) {
 
     MapEditor::Brushes::BrushRegistry localRegistry;
     registerTemplate(localRegistry, 6531, 65310, EdgeType::E);
-    MapEditor::IO::BrushXmlReader reader({&localRegistry});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
     require(reader.loadFile(brushPath),
             "specific replace_item ground brush XML failed");
 
@@ -350,7 +350,7 @@ void requireGroundSpecificCaseBorderActions(const fs::path &tempDir) {
     MapEditor::Brushes::BrushRegistry localRegistry;
     registerTemplate(localRegistry, 6541, 65410, EdgeType::N);
     registerTemplate(localRegistry, 6542, 65420, EdgeType::E);
-    MapEditor::IO::BrushXmlReader reader({&localRegistry});
+    MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
     require(reader.loadFile(brushPath),
             "specific keep_border ground brush XML failed");
 

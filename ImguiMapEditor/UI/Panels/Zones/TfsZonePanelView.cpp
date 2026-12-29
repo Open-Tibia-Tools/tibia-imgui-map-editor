@@ -110,7 +110,7 @@ void TfsZonePanelView::renderControls(const ZonePanelContext &ctx,
   }
 
   const auto tb = renderEntityListToolbar(
-      "##tfs_zone_tb", sortMode_, filterBuffer_, sizeof(filterBuffer_),
+      "##tfs_zone_tb", sortMode_, filterBuffer_.data(), filterBuffer_.size(),
       EntityListToolbarConfig{.showExpandCollapse = true,
                               .searchHint = "Filter ID / area..."});
   if (tb.expandAllClicked) {
@@ -299,7 +299,7 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
     uint16_t id = 0;
     bool headerMatched = true;
   };
-  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data());
   std::vector<FilteredTfsZone> filtered;
   for (uint16_t zid : store->getUsedZoneIds()) {
     bool headerMatched = true;

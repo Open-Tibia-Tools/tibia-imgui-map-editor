@@ -89,11 +89,6 @@ public:
                       int pixel_height = SPRITE_SIZE,
                       SDL_GPUCopyPass *copy_pass = nullptr);
 
-  /**
-   * Free a previously allocated sprite slot in the shelf allocator.
-   */
-  void freeSlot(const AtlasRegion &region);
-
   [[nodiscard]] int getLayerCount() const noexcept {
     return shelf_allocator_.layerCount();
   }

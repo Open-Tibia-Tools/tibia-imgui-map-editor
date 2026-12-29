@@ -7,10 +7,6 @@
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Spawn.h"
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-}
-
 namespace MapEditor::Brushes {
 
 /**
@@ -59,14 +55,14 @@ public:
   [[nodiscard]] Domain::SpawnKind getTargetKind() const noexcept {
     return targetKind_;
   }
-  void setSettingsService(Services::BrushSettingsService *service) {
+  void setSettingsService(IBrushSettings *service) {
     settingsService_ = service;
   }
 
 private:
   Domain::SpawnKind targetKind_ = Domain::SpawnKind::Monster;
   std::string name_ = "Spawn";
-  Services::BrushSettingsService *settingsService_ = nullptr;
+  IBrushSettings *settingsService_ = nullptr;
 };
 
 } // namespace MapEditor::Brushes

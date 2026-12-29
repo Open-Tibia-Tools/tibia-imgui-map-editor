@@ -5,8 +5,8 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
-#include "../../../Domain/Palette/Palette.h"
-#include "../../../Services/AppSettings.h"
+#include "Domain/Palette/Palette.h"
+#include "Services/AppSettings.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
@@ -124,7 +124,7 @@ void PalettesPanel::renderPaletteButton(const std::string &paletteName) {
   Utils::RenderToggleButton(
       icon, isActive, tooltip.c_str(),
       [this, &paletteName]() {
-        windowManager_->togglePaletteWindow(paletteName);
+        windowManager_->showOrFocusPalette(paletteName);
       },
       label.c_str());
 }

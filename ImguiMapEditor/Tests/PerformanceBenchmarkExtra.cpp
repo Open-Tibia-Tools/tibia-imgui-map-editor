@@ -1,6 +1,6 @@
 #include "PerformanceBenchmarkExtra.h"
 
-#include "Application/Selection/UnifiedSilhouetteMask.h"
+#include "Rendering/Selection/UnifiedSilhouetteMask.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -27,7 +27,6 @@
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
-#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestBrushModeHelper.h"
 
@@ -376,6 +375,9 @@ BenchExtraReport runExtended10PercentBenchmarks(
     renderer.setLODMode(Rendering::LODPolicy::isLodActive(zoom));
   };
 
+  auto getLastDrawCalls = [](const Rendering::MapRenderer &r) {
+    return r.getSpriteBatch() ? r.getSpriteBatch()->getFrameDrawCallCount() : 0;
+  };
   auto runLoop = [&](const std::string &id, const std::string &name, int count,
                      auto stepFn) {
     std::vector<double> times;
@@ -387,7 +389,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       const auto s0 = Clock::now();
       renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh, ticks);
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(renderer.getLastDrawCallCount());
+      draws.push_back(getLastDrawCalls(renderer));
     }
     const auto st = summarize(id, name, std::move(times), draws);
     printStats(st);
@@ -458,12 +460,12 @@ BenchExtraReport runExtended10PercentBenchmarks(
   const double r7a_ms = elapsedMs(t0, Clock::now());
   std::cout << std::left << std::setw(42) << "R7a Cold 10% lighting (1st frame)"
             << " ms=" << std::fixed << std::setprecision(3) << r7a_ms
-            << " draws=" << renderer.getLastDrawCallCount() << "\n";
+            << " draws=" << getLastDrawCalls(renderer) << "\n";
   report.scenarios.push_back(BenchScenarioResult{
       .id = "R7a", .name = "R7a Cold 10% lighting (1st frame)",
       .avg_ms = r7a_ms, .p95_ms = r7a_ms, .max_ms = r7a_ms,
       .fps = r7a_ms > 0.0 ? 1000.0 / r7a_ms : 0.0,
-      .avg_draws = static_cast<double>(renderer.getLastDrawCallCount()),
+      .avg_draws = static_cast<double>(getLastDrawCalls(renderer)),
       .total_ms = r7a_ms,
   });
 
@@ -534,7 +536,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
         if (!controller.usesPreciseMutationNotifications()) state.invalidateAll();
         renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh, ticks);
         times.push_back(elapsedMs(s0, Clock::now()));
-        draws.push_back(renderer.getLastDrawCallCount());
+        draws.push_back(getLastDrawCalls(renderer));
       }
 
       controller.endStroke();
@@ -582,11 +584,11 @@ BenchExtraReport runExtended10PercentBenchmarks(
     std::vector<uint8_t> mask_bytes(160u * 160u, 0u);
     for (int y = 8; y < 152; ++y) {
       for (int x = 8; x < 152; ++x) {
-        uint8_t b = AppLogic::UnifiedMaskData::kBitVisible;
-        if (y == 8) b |= AppLogic::UnifiedMaskData::kBitEdgeTop;
-        if (y == 151) b |= AppLogic::UnifiedMaskData::kBitEdgeBot;
-        if (x == 8) b |= AppLogic::UnifiedMaskData::kBitEdgeLeft;
-        if (x == 151) b |= AppLogic::UnifiedMaskData::kBitEdgeRight;
+        uint8_t b = Rendering::UnifiedMaskData::kBitVisible;
+        if (y == 8) b |= Rendering::UnifiedMaskData::kBitEdgeTop;
+        if (y == 151) b |= Rendering::UnifiedMaskData::kBitEdgeBot;
+        if (x == 8) b |= Rendering::UnifiedMaskData::kBitEdgeLeft;
+        if (x == 151) b |= Rendering::UnifiedMaskData::kBitEdgeRight;
         mask_bytes[static_cast<size_t>(y) * 160u + x] = b;
       }
     }
@@ -601,6 +603,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       const auto s0 = Clock::now();
       if (preview_svc.hasPreview()) {
         preview_svc.updateCursor(cursor);
+        preview_svc.prepare();
         const auto &ptiles = preview_svc.getPreviewTiles();
         override_prov.rebuild(map, &client_data, ptiles, cursor, true,
                               preview_svc.getContentRevision(), 1u,
@@ -639,7 +642,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
       staging->unmapAll();
       submitAndWait(*gpu_device, cmd);
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(renderer.getLastDrawCallCount() + 1);
+      draws.push_back(getLastDrawCalls(renderer) + 1);
     }
     renderer.setTileOverrideProvider(nullptr);
     mask_tex.shutdown();
@@ -668,7 +671,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
 
     std::vector<double> times;
     std::vector<int> draws;
-    for (int iter = 0; iter < 500; ++iter) {
+    for (int iter = 0, idle = 0; iter < 500; ++iter) {
       const float dx = static_cast<float>((iter % 5) * 40 - 80);
       cold_renderer.setCameraPosition(static_cast<float>(hotspot.x) + dx,
                                       static_cast<float>(hotspot.y));
@@ -677,8 +680,9 @@ BenchExtraReport runExtended10PercentBenchmarks(
       const size_t uploaded = cold_sm.processAsyncLoads();
       if (uploaded > 0) (void)gpu_device->waitForIdle();
       times.push_back(elapsedMs(s0, Clock::now()));
-      draws.push_back(cold_renderer.getLastDrawCallCount());
-      if (iter >= 6 && cold_sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+      draws.push_back(getLastDrawCalls(cold_renderer));
+      idle = (uploaded == 0) ? (idle + 1) : 0;
+      if (iter >= 6 && idle >= 16) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     auto st = summarize("R11", "R11 Cold Atlas Streaming & Growth",

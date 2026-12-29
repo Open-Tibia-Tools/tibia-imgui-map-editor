@@ -1,3 +1,4 @@
+#include "Tests/LocalAssetsFixture.h"
 #include "Tests/VisualProofUiHarness.h"
 
 #include "Core/HighlightSettings.h"
@@ -8,7 +9,6 @@
 #include "Presentation/Overlays/CommittedSelectionOverlay.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SilhouetteImGuiBridge.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
@@ -62,10 +62,10 @@ void drainSprites(VisualProof::GpuOffscreenContext &gpu,
                   Services::SpriteManager &sm, Rendering::MapRenderer &renderer,
                   const Domain::ChunkedMap &map, Rendering::RenderState &state,
                   const Rendering::AnimationTicks &ticks) {
-  for (int iter = 0; iter < 500; ++iter) {
+  for (int iter = 0, idle = 0; iter < 500; ++iter) {
     gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
-    const size_t uploaded = sm.processAsyncLoads();
-    if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+    idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 16) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
@@ -282,9 +282,9 @@ void captureSilhouetteAndPreviewShot(
   };
 
   (void)runPass();
-  for (int i = 0; i < 16; ++i) {
-    (void)sprite_manager.processAsyncLoads();
-    if (sprite_manager.getPendingLoadCount() == 0) break;
+  for (int i = 0, idle = 0; i < 64; ++i) {
+    idle = (sprite_manager.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 8) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   VisualProof::saveTopDownPng(out_path, runPass(), kCaptureWidth, kCaptureHeight);
@@ -387,20 +387,12 @@ int captureLegacyMapShot(VisualProof::GpuOffscreenContext &gpu,
 }
 
 fs::path resolveDefaultRootDir() {
-#ifdef _WIN32
-  char *env = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&env, &len, "TME_TEST_DATA_DIR") == 0 && env) {
-    fs::path p = Utils::toUtf8Path(env);
-    std::free(env);
-    if (!p.empty()) return p;
+  auto env_path = TestSupport::LocalAssets::resolveEnvPath("TME_TEST_DATA_DIR");
+  if (!env_path.has_value()) {
+    env_path = TestSupport::LocalAssets::resolveEnvPath(
+        TestSupport::LocalAssets::kEnvVarName);
   }
-#else
-  if (const char *env = std::getenv("TME_TEST_DATA_DIR"); env && env[0] != '\0') {
-    return Utils::toUtf8Path(env);
-  }
-#endif
-  return fs::path("C:/Users/karol/Desktop/Testy");
+  return env_path.value_or(fs::path{});
 }
 
 struct CapturedImageRecord {
@@ -433,13 +425,14 @@ int main(int argc, char **argv) {
   }
 
   std::error_code ec;
-  if (!fs::is_directory(data_dir, ec)) {
-    std::cerr << "Missing --data-dir: " << Utils::fromUtf8Path(data_dir) << " (skip exit 77)\n";
-    return 77;
+  if (data_dir.empty() || !fs::is_directory(data_dir, ec)) {
+    std::cerr << "Missing local assets directory (set TME_TESTY_DIR / TME_TEST_DATA_DIR or pass --data-dir; got '"
+              << Utils::fromUtf8Path(data_dir) << "') (skip exit 77)\n";
+    return TestSupport::LocalAssets::kSkipReturnCode;
   }
   fs::create_directories(out_dir, ec);
 
-  const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   const fs::path bundled_root = VisualProof::findDataRoot();
   VisualProof::GpuOffscreenContext gpu(
       debug_gpu, VisualProof::normalizeGpuDriverArg(driver_arg), shader_dir);
@@ -569,29 +562,31 @@ int main(int argc, char **argv) {
     manifest_images.push_back({"06_thais_silhouette_preview.png", kCaptureWidth, kCaptureHeight});
     std::cout << "[CAPTURED] 06_thais_silhouette_preview.png (" << kCaptureWidth << "x" << kCaptureHeight << ")\n";
 
-    Rendering::ChunkedMapMinimapSource mm_src(&map, &cd1525);
     Rendering::MinimapRenderer mm_renderer;
-    if (!mm_renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) {
+    if (!mm_renderer.initialize(gpu.device, gpu.pipelines, gpu.staging))
       throw std::runtime_error("MinimapRenderer::initialize failed");
-    }
-    mm_renderer.setDataSource(&mm_src);
-    mm_renderer.setFloor(7);
-    mm_renderer.setShowAllFloors(true);
-    mm_renderer.setViewCenter(32369.0, 32241.0);
-    mm_renderer.setZoomStep(8);
-    mm_renderer.update(kCaptureWidth, kCaptureHeight);
+    mm_renderer.setMap(&map, &cd1525);
+    mm_renderer.setFloor(7); mm_renderer.setShowAllFloors(true);
+    mm_renderer.setViewCenter(32369.0, 32241.0); mm_renderer.setZoomStep(8);
+    auto updateMinimap = [&]() {
+      gpu.staging.reset();
+      if (!gpu.staging.mapBatch(true)) throw std::runtime_error("Minimap mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device.handle());
+      if (!cmd) throw std::runtime_error("Minimap SDL_AcquireGPUCommandBuffer failed");
+      Rendering::GpuFrameContext fc; fc.beginFrame(gpu.device.handle(), cmd, &gpu.staging);
+      mm_renderer.update(fc, kCaptureWidth, kCaptureHeight);
+      fc.endFrame(); gpu.staging.unmapAll(); gpu.submitAndWait(cmd);
+    };
+    updateMinimap();
     std::vector<uint8_t> mm_rgba;
     int mm_w = 0, mm_h = 0;
-    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h)) {
+    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h))
       throw std::runtime_error("Minimap captureCleanRgba 1:1 failed");
-    }
     saveAndRecord("07a_minimap_1to1.png", mm_rgba);
-
     mm_renderer.setZoomStep(0);
-    mm_renderer.update(kCaptureWidth, kCaptureHeight);
-    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h)) {
+    updateMinimap();
+    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h))
       throw std::runtime_error("Minimap captureCleanRgba 1:16 failed");
-    }
     saveAndRecord("07b_minimap_1to16.png", mm_rgba);
     mm_renderer.shutdown();
 
@@ -628,8 +623,9 @@ int main(int argc, char **argv) {
       };
       for (const auto pos : {p_open, p_roof}) {
         renderGp(pos, 0);
-        for (int i = 0; i < 64 && sm.getPendingLoadCount() > 0; ++i) {
-          (void)sm.processAsyncLoads(); renderGp(pos, 0);
+        for (int i = 0, idle = 0; i < 64; ++i) {
+          idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0; renderGp(pos, 0);
+          if (idle >= 8) break;
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
       }
@@ -657,9 +653,11 @@ int main(int argc, char **argv) {
         return tex;
       };
       auto tp_tex = renderTp();
-      for (int i = 0; i < 64 && tp_renderer.hadMissingSpritesOnLastGameRender(); ++i) {
-        (void)sm.processAsyncLoads(); tp_renderer.invalidate(); tp_tex = renderTp();
-        if (sm.getPendingLoadCount() == 0) break;
+      for (int i = 0, idle = 0; i < 64; ++i) {
+        const size_t uploaded = sm.processAsyncLoads();
+        if (uploaded > 0) { tp_renderer.invalidate(); tp_tex = renderTp(); }
+        idle = (uploaded == 0) ? (idle + 1) : 0;
+        if (idle >= 8) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       if (!tp_tex.isValid()) throw std::runtime_error("TeleportPreviewRenderer failed");

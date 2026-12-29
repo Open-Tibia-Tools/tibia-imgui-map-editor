@@ -134,30 +134,6 @@ public:
         const OtbmWriteOptions& options
     );
 
-    /**
-     * Write associated house file.
-     */
-    static bool writeHouses(
-        const std::filesystem::path& path,
-        const Domain::ChunkedMap& map
-    );
-
-    /**
-     * Write associated spawn file.
-     */
-    static bool writeSpawns(
-        const std::filesystem::path& path,
-        const Domain::ChunkedMap& map
-    );
-
-    /**
-     * Write associated waypoints file.
-     */
-    static bool writeWaypoints(
-        const std::filesystem::path& path,
-        const Domain::ChunkedMap& map
-    );
-
 private:
     OtbmWriter() = delete;
 };

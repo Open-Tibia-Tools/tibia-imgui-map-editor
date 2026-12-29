@@ -110,10 +110,6 @@ public:
 
   [[nodiscard]] size_t size() const noexcept { return entry_count_; }
 
-  [[nodiscard]] size_t slabWordCount() const noexcept {
-    return bit_slab_.size();
-  }
-
 private:
   static constexpr uint8_t kFlagPresent = 1u << 0;
   static constexpr uint8_t kFlagEmpty = 1u << 1;

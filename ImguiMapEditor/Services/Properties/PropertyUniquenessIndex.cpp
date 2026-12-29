@@ -4,7 +4,6 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/Properties/PropertyTypes.h"
-#include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <utility>
 
@@ -82,32 +81,6 @@ std::optional<Domain::Position> PropertyUniquenessIndex::findConflict(
     }
   }
   return best_pos;
-}
-
-size_t PropertyUniquenessIndex::countOccurrences(uint16_t uid) const noexcept {
-  if (!built_ || uid < kMinUniqueId) {
-    return 0u;
-  }
-  const auto it = uid_occurrences_.find(uid);
-  return it != uid_occurrences_.end() ? it->second.size() : 0u;
-}
-
-std::vector<Domain::Position>
-PropertyUniquenessIndex::getPositionsForUid(uint16_t uid) const {
-  if (!built_ || uid < kMinUniqueId) {
-    return {};
-  }
-  const auto it = uid_occurrences_.find(uid);
-  if (it == uid_occurrences_.end() || it->second.empty()) {
-    return {};
-  }
-
-  std::vector<Domain::Position> positions;
-  positions.reserve(it->second.size());
-  for (const UidOccurrence &occ : it->second) {
-    positions.push_back(occ.pos);
-  }
-  return Utils::dedupeAndSortPositions(std::move(positions));
 }
 
 void PropertyUniquenessIndex::indexTile(const Domain::Tile &tile) {

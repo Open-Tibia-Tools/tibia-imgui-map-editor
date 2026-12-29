@@ -308,6 +308,17 @@ namespace CanonicalFlags {
         FlagWireEntry{0x27, HAS_BONES},
         FlagWireEntry{0xFE, USABLE},
     });
+
+    [[nodiscard]] constexpr const std::array<uint8_t, 256>& flagTableForGeneration(uint8_t generation) noexcept {
+        switch (generation) {
+            case 1u: return FLAG_TABLE_GEN1;
+            case 2u: return FLAG_TABLE_GEN2;
+            case 3u: return FLAG_TABLE_GEN3;
+            case 4u: return FLAG_TABLE_GEN4;
+            case 5u: return FLAG_TABLE_GEN5;
+            default: return FLAG_TABLE_GEN6;
+        }
+    }
 }
 
 } // namespace IO

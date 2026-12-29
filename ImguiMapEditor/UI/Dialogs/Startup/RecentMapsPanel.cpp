@@ -5,7 +5,6 @@
 #include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
-#include <cstring>
 #include <format>
 #include <imgui.h>
 
@@ -13,14 +12,6 @@ namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
-
-void RecentMapsPanel::setFilterText(std::string_view text) {
-  const size_t n = std::min(text.size(), sizeof(filter_buf_) - 1);
-  if (n > 0) {
-    std::memcpy(filter_buf_, text.data(), n);
-  }
-  filter_buf_[n] = '\0';
-}
 
 bool RecentMapsPanel::matchesFilter(const RecentMapEntry &entry,
                                     std::string_view query) {
@@ -67,7 +58,7 @@ RecentMapsPanel::formatParentSubtitle(const RecentMapEntry &entry) {
 
 void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
   const ImGuiStyle &style = ImGui::GetStyle();
-  const auto filtered = filterIndices(entries, filter_buf_);
+  const auto filtered = filterIndices(entries, filter_buf_.data());
   const bool has_filter = (filter_buf_[0] != '\0');
   const bool has_missing = (countMissing(entries) > 0);
 
@@ -203,7 +194,7 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
   ImGui::SetNextItemWidth(input_w);
   ImGui::InputTextWithHint("##RecentFilter",
                            ICON_FA_MAGNIFYING_GLASS " Filter recent maps...",
-                           filter_buf_, sizeof(filter_buf_));
+                           filter_buf_.data(), filter_buf_.size());
   if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape) &&
       filter_buf_[0] != '\0') {
     filter_buf_[0] = '\0';

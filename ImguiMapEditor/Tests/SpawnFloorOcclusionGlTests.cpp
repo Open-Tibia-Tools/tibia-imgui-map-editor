@@ -19,7 +19,9 @@
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
+#include "UI/Map/MapViewCamera.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -50,9 +52,11 @@ void require(bool cond, const std::string &msg) {
 }
 
 struct ImGuiContextGuard {
+  UI::ImGuiContextData ctx_data{};
   ImGuiContext *ctx = nullptr;
   ImGuiContextGuard() {
     ctx = ImGui::CreateContext();
+    (void)UI::attachImGuiContextData(&ctx_data);
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(static_cast<float>(kViewportSize),
@@ -68,6 +72,7 @@ struct ImGuiContextGuard {
   ~ImGuiContextGuard() {
     if (ctx) {
       ImGui::EndFrame();
+      (void)UI::detachImGuiContextData(&ctx_data);
       ImGui::DestroyContext(ctx);
     }
   }
@@ -230,7 +235,7 @@ struct SpawnTestRig {
                Rendering::GpuPipelineCache &gpu_pipelines,
                Rendering::GpuStagingRing &gpu_staging)
       : ctx(gpu_ctx), pipelines(gpu_pipelines), staging(gpu_staging),
-        shader_dir(Services::StoragePaths::findBundledShadersDir()),
+        shader_dir(Services::StoragePaths{}.findBundledShadersDir()),
         sprite_source(std::make_shared<SyntheticSpriteSource>()) {
     sprite_source->add(10, 120, 120, 120); // Floor 15 / Floor 7 gray ground
     sprite_source->add(11, 40, 180, 60);   // Floor 14 solid green cave ground
@@ -384,13 +389,17 @@ void testUndergroundFloor14SolidOcclusion(SpawnTestRig &rig) {
   dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
   dl.PushClipRectFullScreen();
   Rendering::SpawnLabelOverlay label_overlay;
-  label_overlay.renderFromCollector(
-      &dl, &state.overlay_collector, &map, rig.view_settings,
-      rig.view_settings.show_spawns, glm::vec2(kCam, kCam),
+  UI::MapViewCamera label_cam;
+  label_cam.setCameraPosition(kCam, kCam);
+  label_cam.setViewport(
       glm::vec2(0.0f, 0.0f),
       glm::vec2(static_cast<float>(kViewportSize),
-                static_cast<float>(kViewportSize)),
-      14, 1.0f);
+                static_cast<float>(kViewportSize)));
+  label_cam.setZoom(1.0f);
+  label_cam.setCurrentFloor(14);
+  label_overlay.renderFromCollector(&dl, label_cam, &state.overlay_collector,
+                                    rig.view_settings,
+                                    rig.view_settings.show_spawns);
   require(dl.VtxBuffer.Size == 0,
           "SpawnLabelOverlay must emit zero vertices on Floor 14");
 
@@ -490,13 +499,17 @@ void testFloor15FullSpawnAndToggles(SpawnTestRig &rig) {
   dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
   dl.PushClipRectFullScreen();
   Rendering::SpawnLabelOverlay label_overlay;
-  label_overlay.renderFromCollector(
-      &dl, &state.overlay_collector, &map, rig.view_settings,
-      rig.view_settings.show_spawns, glm::vec2(kCam, kCam),
+  UI::MapViewCamera label_cam;
+  label_cam.setCameraPosition(kCam, kCam);
+  label_cam.setViewport(
       glm::vec2(0.0f, 0.0f),
       glm::vec2(static_cast<float>(kViewportSize),
-                static_cast<float>(kViewportSize)),
-      15, 1.0f);
+                static_cast<float>(kViewportSize)));
+  label_cam.setZoom(1.0f);
+  label_cam.setCurrentFloor(15);
+  label_overlay.renderFromCollector(&dl, label_cam, &state.overlay_collector,
+                                    rig.view_settings,
+                                    rig.view_settings.show_spawns);
   bool has_border = false;
   bool has_count = false;
   for (int i = 0; i < dl.VtxBuffer.Size; ++i) {
@@ -620,7 +633,7 @@ int main() {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;
-    const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+    const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
     require(pipelines.initialize(ctx.device().handle(), shader_dir),
             "GpuPipelineCache::initialize failed");
     Rendering::GpuStagingRing staging;

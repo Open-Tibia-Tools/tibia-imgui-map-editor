@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/IAppStateQuery.h"
 #include <functional>
 
 namespace MapEditor {
@@ -11,7 +12,7 @@ namespace MapEditor {
  * Startup: StartupDialog shown, no map loaded
  * Editor: Map editing mode, at least one map open
  */
-class AppStateManager {
+class AppStateManager : public Core::IAppStateQuery {
 public:
     enum class State {
         Startup,  // Was WelcomeScreen - StartupDialog handles everything
@@ -21,7 +22,7 @@ public:
     using UpdateFn = std::function<void()>;
 
     AppStateManager() = default;
-    ~AppStateManager() = default;
+    ~AppStateManager() override = default;
 
     // Non-copyable, non-movable (owns callbacks)
     AppStateManager(const AppStateManager&) = delete;
@@ -30,6 +31,9 @@ public:
     // State access
     [[nodiscard]] State current() const noexcept { return current_state_; }
     [[nodiscard]] bool isInState(State s) const noexcept { return current_state_ == s; }
+    [[nodiscard]] bool isInStartupState() const noexcept override {
+        return current_state_ == State::Startup;
+    }
 
     // State transitions
     void transition(State new_state);

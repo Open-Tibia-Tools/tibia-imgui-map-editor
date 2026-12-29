@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
-#include <limits>
 #ifndef ZLIB_CONST
 #define ZLIB_CONST
 #endif
@@ -28,17 +27,6 @@ struct InflateGuard {
     }
 };
 
-struct DeflateGuard {
-    z_stream zs{};
-    bool active = false;
-
-    ~DeflateGuard() {
-        if (active) {
-            deflateEnd(&zs);
-        }
-    }
-};
-
 uint32_t readGzipIsizeHint(const std::filesystem::path& path, uintmax_t file_size) {
     if (file_size < kGzipMinFileSize) {
         return 0;
@@ -48,8 +36,8 @@ uint32_t readGzipIsizeHint(const std::filesystem::path& path, uintmax_t file_siz
         return 0;
     }
     file.seekg(static_cast<std::streamoff>(file_size - 4), std::ios::beg);
-    uint8_t b[4]{};
-    if (!file.read(reinterpret_cast<char*>(b), 4)) {
+    std::array<uint8_t, 4> b{};
+    if (!file.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()))) {
         return 0;
     }
     return static_cast<uint32_t>(b[0]) |
@@ -207,8 +195,8 @@ bool GzipCodec::isGzipFile(const std::filesystem::path& path) {
     if (!in.is_open()) {
         return false;
     }
-    uint8_t header[2]{};
-    if (!in.read(reinterpret_cast<char*>(header), 2)) {
+    std::array<uint8_t, 2> header{};
+    if (!in.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size()))) {
         return false;
     }
     return isGzipMagic(header);
@@ -225,78 +213,6 @@ bool GzipCodec::decompressPrefix(const std::filesystem::path& path,
                                  std::vector<uint8_t>& out,
                                  std::string& error) {
     return inflateFileInternal(path, max_bytes, true, out, error);
-}
-
-bool GzipCodec::compressBufferToFile(const std::filesystem::path& path,
-                                     std::span<const uint8_t> data,
-                                     std::string& error) {
-    error.clear();
-
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        error = "Failed to open output file for GZIP compression: " + fromUtf8Path(path);
-        return false;
-    }
-
-    DeflateGuard guard;
-    if (deflateInit2(&guard.zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
-        error = "zlib deflateInit2 failed";
-        return false;
-    }
-    guard.active = true;
-
-    std::array<uint8_t, kIoChunkBytes> out_buf{};
-    constexpr size_t kMaxZlibChunk = 0x40000000u; // 1 GiB per uInt chunk
-    size_t offset = 0;
-
-    while (true) {
-        const size_t remaining = data.size() - offset;
-        const uInt chunk_in = static_cast<uInt>(std::min(remaining, kMaxZlibChunk));
-        const bool is_last = (offset + chunk_in == data.size());
-
-        guard.zs.next_in = (chunk_in > 0) ? reinterpret_cast<const Bytef*>(data.data() + offset) : nullptr;
-        guard.zs.avail_in = chunk_in;
-        offset += chunk_in;
-
-        const int flush = is_last ? Z_FINISH : Z_NO_FLUSH;
-        while (true) {
-            guard.zs.next_out = out_buf.data();
-            guard.zs.avail_out = static_cast<uInt>(out_buf.size());
-
-            const int ret = deflate(&guard.zs, flush);
-            if (ret == Z_STREAM_ERROR) {
-                error = "zlib deflate stream error";
-                return false;
-            }
-
-            const size_t produced = out_buf.size() - guard.zs.avail_out;
-            if (produced > 0) {
-                out.write(reinterpret_cast<const char*>(out_buf.data()), static_cast<std::streamsize>(produced));
-                if (!out.good()) {
-                    error = "Failed writing compressed GZIP data to: " + fromUtf8Path(path);
-                    return false;
-                }
-            }
-
-            if (is_last) {
-                if (ret == Z_STREAM_END) {
-                    out.flush();
-                    if (!out.good()) {
-                        error = "Failed flushing GZIP file: " + fromUtf8Path(path);
-                        return false;
-                    }
-                    out.close();
-                    if (out.fail()) {
-                        error = "Failed closing GZIP file: " + fromUtf8Path(path);
-                        return false;
-                    }
-                    return true;
-                }
-            } else if (guard.zs.avail_in == 0 && guard.zs.avail_out > 0) {
-                break;
-            }
-        }
-    }
 }
 
 } // namespace MapEditor::IO

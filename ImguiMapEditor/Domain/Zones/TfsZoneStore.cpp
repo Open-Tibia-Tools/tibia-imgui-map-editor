@@ -1,6 +1,6 @@
 #include "TfsZoneStore.h"
-#include "../ChunkedMap.h"
-#include "../Tile.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Tile.h"
 #include <algorithm>
 #include <string>
 #include <unordered_set>

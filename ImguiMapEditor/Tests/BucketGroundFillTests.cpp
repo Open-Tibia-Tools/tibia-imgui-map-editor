@@ -1,5 +1,5 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
@@ -122,27 +122,26 @@ void testUncapped80x80BaseWallAndStackedCarpet() {
     AppLogic::CanvasModeCoordinator mode(ctrl);
     ::TestHarness::setTestBrush(ctrl, c3p);
     check(mode.toggleBucketMode(true), "Enter Carpet Bucket with ignoreCtrl");
-    AppLogic::BucketRegionPreviewCache cache;
-    AppLogic::BucketPreviewRequest req;
+    Rendering::BucketRegionPreviewCache cache;
+    Rendering::BucketPreviewRequest req;
     req.map = &map;
     req.registry = &reg;
     req.brush_settings = &settings;
     req.brush = c3p;
     req.cursor_pos = {2, 2, 7};
     req.viewport_bounds = {0, 0, 7, 7};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     const uint64_t revA = cache.preview.revision;
     req.cursor_pos = {3, 2, 7};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     check(cache.preview.revision > revA &&
               cache.region.source_surface_brush == c1p,
           "Stacked carpet hover move must rebuild for top brush on B");
     const Position outsideMask[1] = {{6, 6, 7}};
     check(!ctrl.confirmBucketAt({3, 2, 7}, Modifiers::Ctrl, outsideMask),
           "Click outside explicit mask must fail");
-    check(ctrl.isIgnoringBucketCtrlUntilReleased() &&
-              (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
-               Modifiers::Ctrl) == 0,
+    check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
+           Modifiers::Ctrl) == 0,
           "Rejected click must preserve ignoreCtrlUntilReleased");
   }
 }
@@ -250,22 +249,22 @@ void testRoomConstrainedGroundBucketAndShiftOverride() {
             rDoor.badge_text.find("Shift: Ignore walls") != std::string::npos,
         "Hovering door without Shift must be invalid with Shift hint");
 
-  AppLogic::BucketRegionPreviewCache rCache;
-  AppLogic::BucketPreviewRequest rReq;
+  Rendering::BucketRegionPreviewCache rCache;
+  Rendering::BucketPreviewRequest rReq;
   rReq.map = &map;
   rReq.registry = &reg;
   rReq.brush_settings = &settings;
   rReq.brush = stone;
   rReq.cursor_pos = {4, 4, 7};
   rReq.viewport_bounds = {0, 0, 15, 15};
-  AppLogic::BucketRegionPreview::update(rReq, rCache);
+  Rendering::BucketRegionPreview::update(rReq, rCache);
   check(rCache.preview.valid &&
             rCache.preview.badge_text.find("Shift: Ignore walls") !=
                 std::string::npos,
         "Room A Ground fill preview must be valid with Shift hint");
 
   rReq.cursor_pos = {6, 3, 7};
-  AppLogic::BucketRegionPreview::update(rReq, rCache);
+  Rendering::BucketRegionPreview::update(rReq, rCache);
   check(!rCache.preview.valid &&
             rCache.preview.badge_text.find("Shift: Ignore walls") !=
                 std::string::npos &&
@@ -273,10 +272,10 @@ void testRoomConstrainedGroundBucketAndShiftOverride() {
             map.getTile({4, 4, 7})->getGround()->getServerId() == 100,
         "Moving from Room A floor onto wall must replan, block, and no-op");
   rReq.cursor_pos = {4, 4, 7};
-  AppLogic::BucketRegionPreview::update(rReq, rCache);
+  Rendering::BucketRegionPreview::update(rReq, rCache);
   check(rCache.preview.valid, "Return to Room A floor valid");
   rReq.cursor_pos = {6, 4, 7};
-  AppLogic::BucketRegionPreview::update(rReq, rCache);
+  Rendering::BucketRegionPreview::update(rReq, rCache);
   check(!rCache.preview.valid &&
             rCache.preview.badge_text.find("Shift: Ignore walls") !=
                 std::string::npos &&

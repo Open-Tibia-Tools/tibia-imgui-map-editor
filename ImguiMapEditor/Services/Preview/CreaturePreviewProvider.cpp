@@ -5,14 +5,15 @@
 #include "Domain/SpawnQueries.h"
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Services::Preview {
 
 CreaturePreviewProvider::CreaturePreviewProvider(
-    const std::string &creatureName, const BrushSettingsService *brushSettings,
+    const std::string &creatureName,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     uint8_t direction, const Brushes::CreatureBrush *brush,
     const Domain::ChunkedMap *map)
     : creatureName_(creatureName), brushSettings_(brushSettings),
@@ -32,12 +33,14 @@ Domain::Position CreaturePreviewProvider::getAnchorPosition() const {
   return anchor_;
 }
 
-const std::vector<PreviewTileData> &CreaturePreviewProvider::getTiles() const {
-  // Check for changes in brush settings before returning
+void CreaturePreviewProvider::prepare() {
   if (needsRegen_ || checkSettingsChanged()) {
     buildPreview();
     needsRegen_ = false;
   }
+}
+
+const std::vector<PreviewTileData> &CreaturePreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -69,7 +72,7 @@ void CreaturePreviewProvider::invalidate() {
   needsRegen_ = true;
 }
 
-void CreaturePreviewProvider::buildPreview() const {
+void CreaturePreviewProvider::buildPreview() {
   tiles_.clear();
   bounds_ = PreviewBounds{};
   lastMapRevision_ = map_ ? map_->getRevision() : 0u;

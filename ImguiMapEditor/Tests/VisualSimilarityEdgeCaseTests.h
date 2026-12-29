@@ -47,7 +47,7 @@ inline void testDistinctStoresAndSpriteSourcesWithSameEpochDoNotServeStaleEntrie
                                         .enable_disk_cache = false};
 
     VisualSimilarityService svc;
-    svc.indexAll(ctx_a);
+    indexViaBackground(svc, ctx_a);
     require(svc.isIndexed(ctx_a) &&
                 containsId(svc.findSimilar(ctx_a, {.item_id = 101u}), 102u),
             "store_a must index and match item 102");
@@ -60,7 +60,7 @@ inline void testDistinctStoresAndSpriteSourcesWithSameEpochDoNotServeStaleEntrie
                 svc.findSimilar(ctx_b, {.item_id = 201u}).empty(),
             "Querying distinct ItemDefinitionStore with same epoch must NOT serve stale entries");
 
-    svc.indexAll(ctx_b);
+    indexViaBackground(svc, ctx_b);
     const auto res_b = svc.findSimilar(ctx_b, {.item_id = 201u});
     require(svc.isIndexed(ctx_b) && !svc.isIndexed(ctx_a) &&
                 containsId(res_b, 202u) && !containsId(res_b, 102u),

@@ -11,13 +11,18 @@ class ICoordinateTransformer;
 
 namespace MapEditor::Rendering {
 
+struct ZoneOverlayVisibility {
+  bool map_has_zones = false;
+  bool show_zones = false;
+  bool is_zone_brush_active = false;
+  bool show_as_minimap = false;
+};
+
 class ZoneOverlay {
 public:
   ZoneOverlay() = default;
 
-  [[nodiscard]] static bool shouldRender(bool map_has_zones, bool show_zones,
-                                         bool is_zone_brush_active,
-                                         bool show_as_minimap,
+  [[nodiscard]] static bool shouldRender(const ZoneOverlayVisibility &vis,
                                          float zoom) noexcept;
 
   void render(ImDrawList *draw_list,

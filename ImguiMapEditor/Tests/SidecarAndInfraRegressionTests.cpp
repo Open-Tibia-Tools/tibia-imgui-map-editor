@@ -1,5 +1,6 @@
 #include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -18,6 +19,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/GpuShaderLoader.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Resources/ShaderMetadata.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/CreatureRenderer.h"
@@ -109,8 +111,15 @@ void testMultiTabLoadSidecarCreatureStamping() {
   const fs::path otbmPath = tmp.path / "tab2.otbm";
   const auto wOtbm = IO::OtbmWriter::write(otbmPath, srcMap);
   require(wOtbm.success, "Failed writing synthetic tab2.otbm: " + wOtbm.error);
-  require(IO::SpawnXmlWriter::write(tmp.path / "tab2-spawn.xml", srcMap,
-                                    IO::SpawnKindFilter::All),
+  require(IO::SpawnXmlWriter::write(
+              tmp.path / "tab2-spawn.xml", srcMap,
+              IO::SpawnWriteOptions{
+                  .filter = IO::SpawnKindFilter::All,
+                  .rules = Domain::resolveFormatRules(
+                      srcMap.getFormatProfile(), nullptr,
+                      srcMap.getVersion().items_major_version,
+                      srcMap.getVersion().items_minor_version)})
+              .success,
           "Failed writing synthetic tab2-spawn.xml");
 
   Services::ClientVersionRegistry versionReg;
@@ -121,7 +130,7 @@ void testMultiTabLoadSidecarCreatureStamping() {
                                      tilesetSvc);
 
   const auto loaded =
-      loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(otbmPath, &clientData);
   require(loaded.success && loaded.map != nullptr,
           "loadMapWithExistingClientData failed: " + loaded.error);
 
@@ -200,7 +209,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
 </npcs>)");
 
   const auto resAuth =
-      loader.loadMapWithExistingClientData(hybridOtbm, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(hybridOtbm, &clientData);
   require(resAuth.success && resAuth.map != nullptr,
           "Hybrid load with authoritative -npc.xml failed: " + resAuth.error);
   const auto *dragon = resAuth.map->getTile({10, 10, 7})->getCreature();
@@ -230,7 +239,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
                 R"(<?xml version="1.0"?><npcs/>)");
 
   const auto resFallback =
-      loader.loadMapWithExistingClientData(fallbackOtbm, &clientData, nullptr);
+      loader.loadMapWithExistingClientData(fallbackOtbm, &clientData);
   require(resFallback.success && resFallback.map != nullptr,
           "Hybrid load with empty -npc.xml stub failed: " + resFallback.error);
   const auto *fbDragon = resFallback.map->getTile({10, 10, 7})->getCreature();
@@ -243,29 +252,25 @@ void testHybridSpawnAndNpcSidecarLoading() {
 }
 
 void testShaderLoaderResolveShaderPaths() {
-  const auto *light_meta =
-      Rendering::findShaderMetadata("light_overlay");
-  require(light_meta != nullptr &&
-              light_meta->id == Rendering::ShaderId::LightOverlay &&
-              light_meta->vertex.name == "light_overlay.vert" &&
-              light_meta->fragment.name == "light_overlay.frag" &&
-              light_meta->fragment.num_samplers == 1u,
+  const auto &light_meta =
+      Rendering::getShaderMetadata(Rendering::ShaderId::LightOverlay);
+  require(light_meta.id == Rendering::ShaderId::LightOverlay &&
+              light_meta.name == "light_overlay" &&
+              light_meta.vertex.name == "light_overlay.vert" &&
+              light_meta.fragment.name == "light_overlay.frag" &&
+              light_meta.fragment.num_samplers == 1u,
           "ShaderMetadata must define light_overlay metadata");
 
-  const auto *sprite_meta =
-      Rendering::findShaderMetadata("sprite_batch");
-  require(sprite_meta != nullptr &&
-              sprite_meta->id == Rendering::ShaderId::SpriteBatch &&
-              sprite_meta->vertex.name == "sprite_batch.vert" &&
-              sprite_meta->fragment.name == "sprite_batch.frag" &&
-              sprite_meta->fragment.num_samplers == 1u,
+  const auto &sprite_meta =
+      Rendering::getShaderMetadata(Rendering::ShaderId::SpriteBatch);
+  require(sprite_meta.id == Rendering::ShaderId::SpriteBatch &&
+              sprite_meta.name == "sprite_batch" &&
+              sprite_meta.vertex.name == "sprite_batch.vert" &&
+              sprite_meta.fragment.name == "sprite_batch.frag" &&
+              sprite_meta.fragment.num_samplers == 1u,
           "ShaderMetadata must define sprite_batch metadata");
 
-  require(Rendering::findShaderMetadata("") == nullptr &&
-              Rendering::findShaderMetadata("missing_shader") == nullptr,
-          "findShaderMetadata must return nullptr for unknown names");
-
-  const auto bundled = Services::StoragePaths::findBundledShadersDir();
+  const auto bundled = Services::StoragePaths{}.findBundledShadersDir();
   require(!bundled.empty(),
           "StoragePaths::findBundledShadersDir() must locate shaders directory");
   const auto compiled_root =
@@ -312,6 +317,7 @@ void testPreviewProviderParityAndRevisions() {
   Preview::AutoborderBrushPreviewProvider fbPrev(gb, &settings, &map, &reg,
                                                  nullptr);
   fbPrev.updateCursorPosition(Position{5, 5, Config::Map::MAX_FLOOR});
+  fbPrev.prepare();
   require(fbPrev.getTiles().empty(),
           "draw_on_floor_below at z == MAX_FLOOR (15) must produce empty preview");
 
@@ -342,6 +348,7 @@ void testPreviewProviderParityAndRevisions() {
           "CreaturePreviewProvider getContentRevision must be non-zero");
 
   monPrev.updateCursorPosition(openPos);
+  monPrev.prepare();
   const auto &openTiles = monPrev.getTiles();
   const uint64_t rev1 = monPrev.getContentRevision();
   require(rev1 > rev0 && openTiles.size() == 1 && openTiles[0].has_spawn &&
@@ -351,6 +358,7 @@ void testPreviewProviderParityAndRevisions() {
   // On a Split map, an NPC-only spawn does NOT cover a Monster: auto-spawn previews
   // adding Monster spawn at occupiedSpawnPos (orange NPC spawn stays distinct).
   monPrev.updateCursorPosition(occupiedSpawnPos);
+  monPrev.prepare();
   const auto &occTiles = monPrev.getTiles();
   const uint64_t rev2 = monPrev.getContentRevision();
   require(rev2 > rev1 && occTiles.size() == 1 && occTiles[0].has_spawn &&
@@ -362,10 +370,12 @@ void testPreviewProviderParityAndRevisions() {
   Preview::CreaturePreviewProvider npcPrev("Sam", &settings, 2, &npcBrush,
                                            &map);
   npcPrev.updateCursorPosition(occupiedSpawnPos);
+  npcPrev.prepare();
   require(npcPrev.getTiles().size() == 1 && !npcPrev.getTiles()[0].has_spawn,
           "NPC preview on tile already covered by NPC spawn must not auto-spawn");
 
   npcPrev.updateCursorPosition(openPos);
+  npcPrev.prepare();
   require(npcPrev.getTiles().size() == 1 && npcPrev.getTiles()[0].creature_is_npc &&
               npcPrev.getTiles()[0].has_spawn && npcPrev.getTiles()[0].spawn_is_npc,
           "CreaturePreviewProvider must set creature_is_npc & spawn_is_npc=true for split-map NPC auto-spawn");
@@ -379,6 +389,7 @@ void testPreviewProviderParityAndRevisions() {
   require(zRev0 != 0u,
           "ZoneBrushPreviewProvider getContentRevision must be non-zero");
   zonePrev.updateCursorPosition(openPos);
+  zonePrev.prepare();
   (void)zonePrev.getTiles();
   const uint64_t zRev1 = zonePrev.getContentRevision();
   require(zRev1 > zRev0,
@@ -395,6 +406,7 @@ void testPreviewProviderParityAndRevisions() {
   Preview::RawBrushPreviewProvider rawPrev(101u, 1u, &settings, &map, &reg,
                                            nullptr, traits);
   rawPrev.updateCursorPosition(openPos);
+  rawPrev.prepare();
   const auto &rawTiles = rawPrev.getTiles();
   require(rawTiles.size() == 1 && rawTiles[0].is_erase_preview &&
               !rawTiles[0].items.empty() && rawTiles[0].items[0].itemId == 101u,
@@ -403,11 +415,18 @@ void testPreviewProviderParityAndRevisions() {
 
 void testMapTabManagerBackgroundCloseGuard() {
   AppLogic::MapTabManager tabs;
+  AppLogic::SessionLifecycleManager lifecycle;
+  Rendering::RenderingManager renderingManager;
   int tabChangedCount = 0;
   tabs.setTabChangedCallback([&](int, int) { ++tabChangedCount; });
-  tabs.createNewMap(16, 16, 1098);
-  tabs.createNewMap(16, 16, 1098);
-  tabs.createNewMap(16, 16, 1098);
+  auto openTestTab = [&tabs]() {
+    auto map = std::make_unique<Domain::ChunkedMap>();
+    map->createNew(16, 16, 1098);
+    tabs.openMap(std::move(map));
+  };
+  openTestTab();
+  openTestTab();
+  openTestTab();
   require(tabs.getActiveTabIndex() == 2, "Third tab must be active");
 
   const int beforeExtract = tabChangedCount;
@@ -416,10 +435,16 @@ void testMapTabManagerBackgroundCloseGuard() {
               tabs.getActiveTabIndex() == 1,
           "Closing background tab via extractSession() must not fire on_tab_changed_");
 
-  const int beforeClose = tabChangedCount;
-  tabs.closeTab(0);
-  require(tabChangedCount == beforeClose && tabs.getActiveTabIndex() == 0,
-          "Closing background tab via closeTab() must not fire on_tab_changed_");
+  const int beforeDeferredClose = tabChangedCount;
+  lifecycle.requestCloseTab(0);
+  require(lifecycle.extractDeferredSessions(tabs) &&
+              tabChangedCount == beforeDeferredClose &&
+              tabs.getActiveTabIndex() == 0 &&
+              lifecycle.hasPendingDestruction(),
+          "Closing background tab via SessionLifecycleManager must not fire on_tab_changed_");
+  lifecycle.destroyPendingSessions(renderingManager);
+  require(!lifecycle.hasPendingDestruction() && tabs.getTabCount() == 1,
+          "destroyPendingSessions must finalize background tab teardown");
 }
 
 void testAsciiStringUtils() {

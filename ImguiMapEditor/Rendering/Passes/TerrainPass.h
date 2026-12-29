@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Rendering/Core/IRenderPass.h"
+#include "Rendering/Tile/ChunkSpriteCache.h"
+#include "Rendering/Visibility/VisibleBounds.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
@@ -61,12 +63,22 @@ public:
   }
 
 private:
+  enum class ChunkBatchMode : uint8_t { None, Tile, Sprite };
+
+  struct FloorPrepareState {
+    int floor = 7;
+    float floor_offset = 0.0f;
+    VisibleBounds floor_bounds{};
+    uint64_t view_key = 0;
+    bool animate_items = false;
+    bool animate_creatures = false;
+    bool is_main_floor = false;
+    bool collect_tooltips = false;
+    bool show_spawn_overlays = false;
+  };
+
   bool is_lod_active_ = false;
   bool classic_selection_shade_ = true;
-
-  bool was_lod_active_ = false;
-  int last_floor_ = -100;
-  bool was_show_all_floors_ = false;
   uint32_t last_chunk_count_ = 0;
 
   TileRenderer &tile_renderer_;
@@ -108,6 +120,27 @@ private:
   std::vector<DrawOp> draw_ops_scratch_;
 
   void closeActiveSpriteSegment(bool &segment_open);
+  void ensureSpriteSegmentOpen(const RenderContext &context,
+                               bool &segment_open);
+  [[nodiscard]] FloorPrepareState
+  buildFloorPrepareState(const RenderContext &context, int floor) const;
+  void collectFloorRenderChunks(SDL_GPUCopyPass *copy_pass,
+                                const RenderContext &context,
+                                const FloorPrepareState &floor_state);
+  void prepareFloorChunks(SDL_GPUCopyPass *copy_pass,
+                          const RenderContext &context,
+                          const FloorPrepareState &floor_state,
+                          bool &segment_open);
+  void appendCachedChunkDraw(const RenderContext &context,
+                             const FloorPrepareState &floor_state,
+                             const Domain::Chunk &chunk,
+                             const ChunkSpriteCache::CachedChunk *cached,
+                             ChunkBatchMode &batch_mode,
+                             size_t &current_tile_batch);
+  void prepareFloorOverlays(SDL_GPUCopyPass *copy_pass,
+                            const RenderContext &context,
+                            const FloorPrepareState &floor_state,
+                            bool &segment_open);
   void prepareMainFloor(SDL_GPUCopyPass *copy_pass,
                         const RenderContext &context, int floor,
                         bool &segment_open);

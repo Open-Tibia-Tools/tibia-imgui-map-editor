@@ -141,7 +141,9 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   require(rInline.success && rInline.map && rInline.map->getWaypoints().size() == 3,
           "Default MapSavingService must write inline waypoints");
 
-  map.clearWaypoints();
+  while (!map.getWaypoints().empty()) {
+    map.removeWaypointByName(map.getWaypoints().back().name);
+  }
   require(saver.save(wpPath, map).success, "Re-save cleared waypoints failed");
   const auto rCleared = OtbmReader::read(wpPath, &store);
   require(rCleared.success && rCleared.map && rCleared.map->getWaypoints().empty(),
@@ -165,7 +167,7 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
-  const auto lr = loader.loadMapWithExistingClientData(fbOtbm, &cd, nullptr);
+  const auto lr = loader.loadMapWithExistingClientData(fbOtbm, &cd);
   require(lr.success && lr.map && lr.map->getWaypointByName("Legacy") != nullptr,
           "Plural -waypoints.xml fallback failed in MapLoadingService");
 }
@@ -226,7 +228,7 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
-  const auto mixRes = loader.loadMapWithExistingClientData(mixOtbm, &cd, nullptr);
+  const auto mixRes = loader.loadMapWithExistingClientData(mixOtbm, &cd);
   require(mixRes.success && mixRes.map &&
               mixRes.map->getTile(Position{20, 20, 7}) &&
               mixRes.map->getTile(Position{20, 20, 7})->hasCreature() &&
@@ -299,7 +301,11 @@ inline void testFramingHeaderMagicCancelAndGzip(const fs::path &dir,
   // Streaming gzip S4/S5/S7 (65535-byte escaped 0xFE description) / S8 / S10
   ChunkedMap gzMap;
   gzMap.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
-  gzMap.setCompressed(true);
+  {
+    auto prof = gzMap.getFormatProfile();
+    prof.compress_gzip = true;
+    gzMap.setFormatProfile(prof);
+  }
   const std::string escapedDesc(65535, static_cast<char>(0xFE));
   gzMap.addDescription(escapedDesc);
   gzMap.setSpawnFile("world..v2-spawn.xml");

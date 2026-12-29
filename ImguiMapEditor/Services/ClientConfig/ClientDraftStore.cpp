@@ -27,6 +27,8 @@ void ClientDraftStore::cloneFromRegistry(const ClientVersionRegistry* registry) 
         return;
     }
 
+    storage_paths_ = registry->getStoragePaths();
+    const auto data_root = storage_paths_.getBundledDataDir();
     draft_default_index_ = registry->getDefaultVersion();
     original_default_index_ = draft_default_index_;
 
@@ -35,11 +37,10 @@ void ClientDraftStore::cloneFromRegistry(const ClientVersionRegistry* registry) 
         draft.client = cv;
         draft.client.setIndex(idx);
         draft.client.setDefault(draft_default_index_ != 0u && idx == draft_default_index_);
-        draft.client.clearDirty();
         draft.is_dirty = false;
         draft.is_new = false;
-        ClientReadinessEvaluator::initDraftOrigins(draft);
-        ClientReadinessEvaluator::refreshDraftReadiness(draft);
+        ClientReadinessEvaluator::initDraftOrigins(draft, data_root);
+        ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
         drafts_.emplace(idx, std::move(draft));
         original_indices_.insert(idx);
         if (idx > next_draft_index_) {
@@ -162,12 +163,13 @@ uint32_t ClientDraftStore::addDraft() {
     cv.setDataSource(Domain::ItemDataSource::OTB);
     cv.setDefault(false);
 
+    const auto data_root = storage_paths_.getBundledDataDir();
     ClientConfigDraft draft;
     draft.client = std::move(cv);
     draft.is_dirty = true;
     draft.is_new = true;
-    ClientReadinessEvaluator::initDraftOrigins(draft);
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::initDraftOrigins(draft, data_root);
+    ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
 
     drafts_.emplace(new_index, std::move(draft));
     rebuildFilteredVersions();
@@ -191,7 +193,7 @@ uint32_t ClientDraftStore::duplicateDraft(uint32_t from_index) {
     copy.items_db_origin = src->items_db_origin;
     copy.items_xml_origin = src->items_xml_origin;
     copy.data_dir_origin = src->data_dir_origin;
-    ClientReadinessEvaluator::refreshDraftReadiness(copy);
+    ClientReadinessEvaluator::refreshDraftReadiness(copy, storage_paths_.getBundledDataDir());
 
     drafts_.emplace(new_index, std::move(copy));
     rebuildFilteredVersions();
@@ -272,9 +274,10 @@ bool ClientDraftStore::validateBeforeSave(std::string& out_error) const {
 bool ClientDraftStore::commitToRegistry(ClientVersionRegistry& registry, std::string& out_error) {
     if (!validateBeforeSave(out_error)) return false;
 
+    storage_paths_ = registry.getStoragePaths();
     auto save_path = registry.getClientsFilePath();
     if (save_path.empty()) {
-        save_path = StoragePaths::getClientsSavedTomlPath();
+        save_path = storage_paths_.getClientsSavedTomlPath();
         registry.setClientsFilePath(save_path);
     }
 
@@ -323,8 +326,6 @@ bool ClientDraftStore::commitToRegistry(ClientVersionRegistry& registry, std::st
 
     registry.setNextIndex(next_draft_index_);
     for (auto& [idx, cv] : committed) {
-        cv.clearDirty();
-        cv.backup();
         if (registry.getVersion(idx)) {
             registry.updateClient(idx, cv);
         } else {
@@ -335,11 +336,11 @@ bool ClientDraftStore::commitToRegistry(ClientVersionRegistry& registry, std::st
 
     original_indices_.clear();
     original_default_index_ = draft_default_index_;
+    const auto data_root = storage_paths_.getBundledDataDir();
     for (auto& [idx, draft] : drafts_) {
         if (const auto it = committed.find(idx); it != committed.end()) {
             draft.client = it->second;
         }
-        draft.client.clearDirty();
         draft.is_dirty = false;
         draft.is_new = false;
         draft.dat_sig_valid = true;
@@ -352,8 +353,8 @@ bool ClientDraftStore::commitToRegistry(ClientVersionRegistry& registry, std::st
                 st = Domain::PropertyVisualState::Saved;
             }
         }
-        ClientReadinessEvaluator::initDraftOrigins(draft);
-        ClientReadinessEvaluator::refreshDraftReadiness(draft);
+        ClientReadinessEvaluator::initDraftOrigins(draft, data_root);
+        ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
         original_indices_.insert(idx);
     }
 
@@ -389,12 +390,13 @@ std::optional<uint32_t> ClientDraftStore::importProfile(const std::filesystem::p
     imported->setName(makeUniqueName(imported->getName()));
     imported->setDefault(false);
 
+    const auto data_root = storage_paths_.getBundledDataDir();
     ClientConfigDraft draft;
     draft.client = std::move(*imported);
     draft.is_dirty = true;
     draft.is_new = true;
-    ClientReadinessEvaluator::initDraftOrigins(draft);
-    ClientReadinessEvaluator::refreshDraftReadiness(draft);
+    ClientReadinessEvaluator::initDraftOrigins(draft, data_root);
+    ClientReadinessEvaluator::refreshDraftReadiness(draft, data_root);
 
     drafts_.emplace(new_index, std::move(draft));
     rebuildFilteredVersions();

@@ -140,11 +140,17 @@ private:
                              const GridActionContext &action_ctx,
                              ReplaceActionList *actions_out);
 
+  struct EntriesGridOptions {
+    bool is_brush_mode = false;
+    bool show_score_chips = false;
+    bool allow_drag = false;
+  };
+
   void renderEntriesGrid(const char *child_id,
                          const ReplaceDialogRenderContext &ctx,
                          const ReplaceGridToolbarState &toolbar,
-                         bool is_brush_mode, bool show_score_chips,
-                         bool allow_drag, std::string_view empty_message,
+                         const EntriesGridOptions &opts,
+                         std::string_view empty_message,
                          uint16_t *clicked_item_out,
                          Core::BrushId *selected_brush_id_in_out,
                          ReplaceActionList *actions_out,

@@ -488,21 +488,6 @@ std::string formatMapSummaryLine(const MapFormatProfile &profile,
   return out;
 }
 
-std::string formatMapSummaryLine(const MapFormatProfile &profile,
-                                 uint32_t client_version_number,
-                                 uint32_t items_major,
-                                 uint32_t items_minor,
-                                 std::string_view zone_display_name) {
-  return formatMapSummaryLine(
-      profile,
-      MapSummaryOptions{
-          .client_version_number = client_version_number,
-          .items_major = items_major,
-          .items_minor = items_minor,
-          .zone_display_name = zone_display_name,
-      });
-}
-
 std::string formatMapConciseSummary(const MapFormatProfile &profile,
                                     bool is_sec,
                                     std::string_view zone_display_name) {

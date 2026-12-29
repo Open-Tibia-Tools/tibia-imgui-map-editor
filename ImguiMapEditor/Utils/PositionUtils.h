@@ -1,20 +1,28 @@
 #pragma once
 
 #include "Core/Config.h"
-#include "Domain/Position.h"
 #include <algorithm>
+#include <concepts>
 #include <cstdint>
-#include <span>
+#include <ranges>
 #include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Utils {
 
-[[nodiscard]] inline std::vector<Domain::Position>
-dedupeAndSortPositions(std::vector<Domain::Position> positions) {
-  std::unordered_set<Domain::Position> seen;
+template <typename PosT>
+concept Position3DLike = requires(const PosT &p) {
+  { p.x } -> std::convertible_to<int64_t>;
+  { p.y } -> std::convertible_to<int64_t>;
+  { p.z } -> std::convertible_to<int64_t>;
+};
+
+template <typename PosT>
+[[nodiscard]] inline std::vector<PosT>
+dedupeAndSortPositions(std::vector<PosT> positions) {
+  std::unordered_set<PosT> seen;
   seen.reserve(positions.size());
-  std::vector<Domain::Position> result;
+  std::vector<PosT> result;
   result.reserve(positions.size());
 
   for (const auto &pos : positions) {
@@ -43,9 +51,9 @@ dedupeAndSortPositions(std::vector<Domain::Position> positions) {
   return true;
 }
 
-[[nodiscard]] inline bool
-isWithinMapBounds(uint32_t width, uint32_t height,
-                  const Domain::Position &pos) noexcept {
+template <Position3DLike PosT>
+[[nodiscard]] inline bool isWithinMapBounds(uint32_t width, uint32_t height,
+                                            const PosT &pos) noexcept {
   return isWithinMapBounds(width, height, pos.x, pos.y, pos.z);
 }
 
@@ -60,21 +68,24 @@ template <typename MapT>
                            static_cast<uint32_t>(map.getHeight()), x, y, z);
 }
 
-template <typename MapT>
+template <typename MapT, Position3DLike PosT>
   requires requires(const MapT &m) {
     m.getWidth();
     m.getHeight();
   }
-[[nodiscard]] inline bool
-isWithinMapBounds(const MapT &map, const Domain::Position &pos) noexcept {
+[[nodiscard]] inline bool isWithinMapBounds(const MapT &map,
+                                            const PosT &pos) noexcept {
   return isWithinMapBounds(map, pos.x, pos.y, pos.z);
 }
 
-inline void appendNeighborhoodInBounds(
-    uint32_t width, uint32_t height, std::span<const Domain::Position> centers,
-    std::vector<Domain::Position> &out) {
-  std::unordered_set<Domain::Position> seen(out.begin(), out.end());
-  seen.reserve(out.size() + centers.size() * 9);
+template <std::ranges::input_range RangeT, Position3DLike PosT>
+inline void appendNeighborhoodInBounds(uint32_t width, uint32_t height,
+                                       const RangeT &centers,
+                                       std::vector<PosT> &out) {
+  std::unordered_set<PosT> seen(out.begin(), out.end());
+  if constexpr (std::ranges::sized_range<RangeT>) {
+    seen.reserve(out.size() + std::ranges::size(centers) * 9);
+  }
   for (const auto &center : centers) {
     for (int32_t dy = -1; dy <= 1; ++dy) {
       const int64_t py = static_cast<int64_t>(center.y) + dy;
@@ -83,8 +94,8 @@ inline void appendNeighborhoodInBounds(
         if (!isWithinMapBounds(width, height, px, py, center.z)) {
           continue;
         }
-        const Domain::Position pos{static_cast<int32_t>(px),
-                                   static_cast<int32_t>(py), center.z};
+        const PosT pos{static_cast<int32_t>(px), static_cast<int32_t>(py),
+                       center.z};
         if (seen.insert(pos).second) {
           out.push_back(pos);
         }
@@ -93,29 +104,30 @@ inline void appendNeighborhoodInBounds(
   }
 }
 
-template <typename MapT>
+template <typename MapT, std::ranges::input_range RangeT, Position3DLike PosT>
   requires requires(const MapT &m) {
     m.getWidth();
     m.getHeight();
   }
-inline void appendNeighborhoodInBounds(
-    const MapT &map, std::span<const Domain::Position> centers,
-    std::vector<Domain::Position> &out) {
+inline void appendNeighborhoodInBounds(const MapT &map, const RangeT &centers,
+                                       std::vector<PosT> &out) {
   appendNeighborhoodInBounds(static_cast<uint32_t>(map.getWidth()),
                              static_cast<uint32_t>(map.getHeight()), centers,
                              out);
 }
 
-template <typename MapT>
+template <typename MapT, std::ranges::input_range RangeT>
   requires requires(const MapT &m) {
     m.getWidth();
     m.getHeight();
+  } && Position3DLike<std::ranges::range_value_t<RangeT>>
+[[nodiscard]] inline std::vector<std::ranges::range_value_t<RangeT>>
+expandNeighborhoodInBounds(const MapT &map, const RangeT &centers) {
+  using PosT = std::ranges::range_value_t<RangeT>;
+  std::vector<PosT> expanded;
+  if constexpr (std::ranges::sized_range<RangeT>) {
+    expanded.reserve(std::ranges::size(centers) * 9);
   }
-[[nodiscard]] inline std::vector<Domain::Position>
-expandNeighborhoodInBounds(const MapT &map,
-                           std::span<const Domain::Position> centers) {
-  std::vector<Domain::Position> expanded;
-  expanded.reserve(centers.size() * 9);
   appendNeighborhoodInBounds(map, centers, expanded);
   std::sort(expanded.begin(), expanded.end());
   return expanded;

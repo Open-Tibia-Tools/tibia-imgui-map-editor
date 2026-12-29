@@ -8,9 +8,9 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
-#include "Services/ItemRotationUtils.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
+#include "Domain/ItemRotationUtils.h"
 #include <limits>
 #include <variant>
 
@@ -50,7 +50,7 @@ void notifyMutated(const TileActionOps::Context &ctx,
 
 const Domain::ItemType *
 resolveItemType(const Domain::Item *item,
-                const Services::ClientDataService *clientData) noexcept {
+                const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
   }
@@ -112,7 +112,7 @@ tryResolveItemRotateTarget(const TileActionOps::Context &ctx,
   if (rawId == 0u || rawId > std::numeric_limits<uint16_t>::max()) {
     return std::nullopt;
   }
-  const uint16_t rotatedId = Services::resolveRotateTarget(
+  const uint16_t rotatedId = Domain::resolveRotateTarget(
       ctx.clientData, *type, static_cast<uint16_t>(rawId), backwards);
   if (rotatedId == 0) {
     return std::nullopt;

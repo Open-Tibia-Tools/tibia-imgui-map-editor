@@ -1,7 +1,10 @@
 #include "CleanupController.h"
 #include "Brushes/BrushSystem.h"
+#include "Core/IEditorSessionView.h"
+#include "Domain/ChunkedMap.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Services/Map/MapBorderizeService.h"
+#include "Services/Selection/SelectionService.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Presentation {
@@ -96,8 +99,10 @@ void CleanupController::processResult(const Context &ctx) {
     return;
 
   auto *session = ctx.tab_manager->getActiveSession();
-  spdlog::info("Cleanup confirmed, session={}, map={}", (void *)session,
-               session ? (void *)session->getMap() : nullptr);
+  spdlog::info("Cleanup confirmed, session={}, map={}",
+               static_cast<const void *>(session),
+               session ? static_cast<const void *>(session->getMap())
+                       : nullptr);
 
   if (!session || !session->getMap()) {
     pending_ = CleanupType::None;

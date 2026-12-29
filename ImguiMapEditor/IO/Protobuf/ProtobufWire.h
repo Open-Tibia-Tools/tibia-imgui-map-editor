@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <span>
 #include <string>
 
@@ -82,28 +81,6 @@ public:
             return false;
         }
         out = (raw != 0u);
-        return true;
-    }
-
-    [[nodiscard]] bool readFixed32(uint32_t& out) noexcept {
-        if (remaining() < 4u) {
-            return false;
-        }
-        const uint8_t* p = data_.data() + pos_;
-        out = static_cast<uint32_t>(p[0]) |
-              (static_cast<uint32_t>(p[1]) << 8u) |
-              (static_cast<uint32_t>(p[2]) << 16u) |
-              (static_cast<uint32_t>(p[3]) << 24u);
-        pos_ += 4u;
-        return true;
-    }
-
-    [[nodiscard]] bool readFixed64(uint64_t& out) noexcept {
-        if (remaining() < 8u) {
-            return false;
-        }
-        std::memcpy(&out, data_.data() + pos_, sizeof(out));
-        pos_ += 8u;
         return true;
     }
 

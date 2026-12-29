@@ -135,17 +135,19 @@ inline void requireWallBrushCoreCases() {
     tile->addItemDirect(makeOwnedItem(reg, *deco, 400));
 
     // WallDecorationBrush::rebuildTile/rebuildAround are no-ops
-    map.clearChanges();
+    const uint32_t revBeforeRebuild = map.getRevision();
     deco->rebuildTile(map, pos);
     deco->rebuildAround(map, pos);
-    require(!map.hasChanges(), "WallDecorationBrush rebuildTile/rebuildAround must be no-ops");
+    require(map.getRevision() == revBeforeRebuild,
+            "WallDecorationBrush rebuildTile/rebuildAround must be no-ops");
 
     // No-op undraw on tile without deco does not dirty map
     const Position emptyPos{9, 9, 7};
     map.getOrCreateTile(emptyPos);
-    map.clearChanges();
+    const uint32_t revBeforeUndraw = map.getRevision();
     deco->undraw(map, map.getTile(emptyPos));
-    require(!map.hasChanges(), "WallDecorationBrush::undraw no-op must not mark map changed");
+    require(map.getRevision() == revBeforeUndraw,
+            "WallDecorationBrush::undraw no-op must not mark map changed");
 
     // Unmatched decoration is preserved when applying/switching/removing door
     require(base->applyDoor(map, *tile, DoorType::Normal, false, false, InvalidBrushId, false),
@@ -170,12 +172,14 @@ inline void requireWallBrushCoreCases() {
     const Position previewPos{12, 12, 7};
     map.getOrCreateTile(previewPos)->addItemDirect(makeOwnedItem(reg, *base, 300));
     preview.updateCursorPosition(previewPos);
+    preview.prepare();
     require(!preview.getTiles().empty(),
             "WallDecorationBrush preview provider must emit tiles via WallDecorationResolver");
 
     // Bug #1: WallDecorationBrush on empty tile (no base wall) emits fallback preview item
     const Position offWallPos{13, 12, 7};
     preview.updateCursorPosition(offWallPos);
+    preview.prepare();
     const auto &offWallTiles = preview.getTiles();
     require(!offWallTiles.empty() && !offWallTiles.front().items.empty() &&
                 offWallTiles.front().items.front().itemId == deco->getPreviewItemId(),
@@ -186,6 +190,7 @@ inline void requireWallBrushCoreCases() {
     map.getOrCreateTile(paintedWallPos)->addItemDirect(makeOwnedItem(reg, *base, 300));
     Services::Preview::AutoborderBrushPreviewProvider wallPreview(base, &settings, &map, &reg, nullptr);
     wallPreview.updateCursorPosition(paintedWallPos);
+    wallPreview.prepare();
     require(!wallPreview.getTiles().empty() && !wallPreview.getTiles().front().items.empty(),
             "WallBrush preview on already-painted tile must emit fallback footprint tiles");
 
@@ -198,6 +203,7 @@ inline void requireWallBrushCoreCases() {
                    {.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(fbGround)});
     Services::Preview::AutoborderBrushPreviewProvider groundPreview(fbGround, &settings, &map, &reg, nullptr);
     groundPreview.updateCursorPosition(paintedGroundPos);
+    groundPreview.prepare();
     require(!groundPreview.getTiles().empty() && !groundPreview.getTiles().front().items.empty() &&
                 groundPreview.getTiles().front().items.front().itemId == 500,
             "GroundBrush preview on already-painted tile must emit fallback footprint tiles");

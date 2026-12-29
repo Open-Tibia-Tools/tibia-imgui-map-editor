@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Position.h"
+#include "Domain/Position.h"
 #include "IZoneClipboardPayload.h"
 #include "IZoneDelta.h"
 #include "ZoneOverlayPrimitive.h"

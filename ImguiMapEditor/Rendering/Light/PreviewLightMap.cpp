@@ -1,32 +1,9 @@
 #include "Rendering/Light/PreviewLightMap.h"
 #include "Rendering/Light/LightColorPalette.h"
+#include "Rendering/Light/LightCompute.h"
 #include <algorithm>
-#include <array>
-#include <cmath>
 
 namespace MapEditor::Rendering {
-
-namespace {
-
-struct PaletteRgbFloat {
-  float r = 0.0f;
-  float g = 0.0f;
-  float b = 0.0f;
-};
-
-const std::array<PaletteRgbFloat, 256> &paletteTable() {
-  static const std::array<PaletteRgbFloat, 256> table = []() {
-    std::array<PaletteRgbFloat, 256> out{};
-    for (int i = 0; i < 256; ++i) {
-      LightColorPalette::from8bitFloat(static_cast<uint8_t>(i), out[i].r,
-                                       out[i].g, out[i].b);
-    }
-    return out;
-  }();
-  return table;
-}
-
-} // namespace
 
 void PreviewLightMap::beginFrame(int grid_w, int grid_h, int tile_size_px,
                                  uint8_t ambient_intensity,
@@ -89,7 +66,7 @@ void PreviewLightMap::resolvePixels() {
     return;
   }
 
-  const auto &pal = paletteTable();
+  const auto &pal = LightColorPalette::floatTable();
   const auto &amb = pal[ambient_color_];
   const float amb_scale = static_cast<float>(ambient_intensity_) / 255.0f;
   const int base_r = std::clamp(static_cast<int>(amb.r * amb_scale * 255.0f), 0, 255);
@@ -115,21 +92,13 @@ void PreviewLightMap::resolvePixels() {
 
       for (size_t i = tile_light_start_[index]; i < light_count; ++i) {
         const Entry &light = lights_[i];
-        const float dx = center_x - light.px;
-        const float dy = center_y - light.py;
-        const float dist_sq = dx * dx + dy * dy;
-        const float radius_px = static_cast<float>(light.intensity) * tile_size_f;
-        if (dist_sq > radius_px * radius_px) {
+        const float dx_tiles = (center_x - light.px) * inv_tile_size;
+        const float dy_tiles = (center_y - light.py) * inv_tile_size;
+        const float intensity = computeLightAttenuationSq(
+            dx_tiles * dx_tiles + dy_tiles * dy_tiles,
+            static_cast<float>(light.intensity));
+        if (intensity <= 0.0f) {
           continue;
-        }
-
-        const float dist_norm = std::sqrt(dist_sq) * inv_tile_size;
-        float intensity = (-dist_norm + static_cast<float>(light.intensity)) * 0.2f;
-        if (intensity < 0.01f) {
-          continue;
-        }
-        if (intensity > 1.0f) {
-          intensity = 1.0f;
         }
 
         const auto &lc = pal[light.color];
@@ -146,25 +115,6 @@ void PreviewLightMap::resolvePixels() {
     }
   }
   pixels_dirty_ = false;
-}
-
-void PreviewLightMap::getTexelRGB(int x, int y, uint8_t &r, uint8_t &g,
-                                  uint8_t &b) const noexcept {
-  if (x < 0 || y < 0 || x >= grid_w_ || y >= grid_h_) {
-    r = g = b = 0;
-    return;
-  }
-  const size_t px_idx =
-      (static_cast<size_t>(y) * static_cast<size_t>(grid_w_) +
-       static_cast<size_t>(x)) *
-      4u;
-  if (px_idx + 2u >= pixels_.size()) {
-    r = g = b = 0;
-    return;
-  }
-  r = pixels_[px_idx + 0];
-  g = pixels_[px_idx + 1];
-  b = pixels_[px_idx + 2];
 }
 
 } // namespace MapEditor::Rendering

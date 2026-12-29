@@ -50,10 +50,11 @@ bool hasPreviewTiles(MapEditor::Services::Preview::BrushPreviewFactory &factory,
   require(provider != nullptr && provider->isActive(),
           "doodad preview provider was not created");
   provider->updateCursorPosition(position);
+  provider->prepare();
   return !provider->getTiles().empty();
 }
 
-MapEditor::Brushes::DoodadBrush::DoodadLayout
+std::vector<MapEditor::Services::Preview::PreviewTileData>
 buildProviderPreviewTiles(
     MapEditor::Services::Preview::BrushPreviewFactory &factory,
     const MapEditor::Brushes::IBrush *brush,
@@ -64,11 +65,13 @@ buildProviderPreviewTiles(
   require(provider != nullptr && provider->isActive(),
           "doodad preview provider was not created");
   provider->updateCursorPosition(position);
+  provider->prepare();
   return provider->getTiles();
 }
 
-bool layoutsEqual(const MapEditor::Brushes::DoodadBrush::DoodadLayout &lhs,
-                  const MapEditor::Brushes::DoodadBrush::DoodadLayout &rhs) {
+template <typename TileT>
+bool layoutsEqual(const std::vector<TileT> &lhs,
+                  const std::vector<TileT> &rhs) {
   if (lhs.size() != rhs.size()) {
     return false;
   }
@@ -92,8 +95,8 @@ bool layoutsEqual(const MapEditor::Brushes::DoodadBrush::DoodadLayout &lhs,
   return true;
 }
 
-size_t countLayoutTiles(
-    const MapEditor::Brushes::DoodadBrush::DoodadLayout &layout) {
+template <typename TileT>
+size_t countLayoutTiles(const std::vector<TileT> &layout) {
   size_t count = 0;
   for (const auto &tile : layout) {
     if (!tile.items.empty()) {
@@ -168,11 +171,13 @@ int main() {
             "stable doodad preview provider was not created");
             
     stableProvider->updateCursorPosition(seededPreviewPosition);
+    stableProvider->prepare();
     const auto seedBeforeMove = stableProvider->getCurrentSeed();
     const auto firstTiles = stableProvider->getTiles();
     
     // Move the cursor to a different position
     stableProvider->updateCursorPosition(movedPreviewPosition);
+    stableProvider->prepare();
     const auto seedAfterMove = stableProvider->getCurrentSeed();
     const auto secondTiles = stableProvider->getTiles();
     
@@ -207,6 +212,7 @@ int main() {
               "modifier preview provider missing");
       const MapEditor::Domain::Position voidPos{100, 100, 7};
       modProvider->updateCursorPosition(voidPos);
+      modProvider->prepare();
       const auto &withoutAltTiles = modProvider->getTiles();
       require(countLayoutTiles(withoutAltTiles) > 0,
               "doodad preview must remain visible on void tiles without Alt");
@@ -222,6 +228,7 @@ int main() {
               "blocked void tile must remain unplaced without Alt");
 
       modProvider->updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+      modProvider->prepare();
       const auto &withAltTiles = modProvider->getTiles();
       require(countLayoutTiles(withAltTiles) > 0,
               "updateModifiers(Alt) must keep preview visible on void tiles");
@@ -266,6 +273,7 @@ int main() {
       settings.setStandardSize(0);
       auto grassPreview = previewFactory.createProvider(grassTufts, &settings, &blockMap);
       grassPreview->updateCursorPosition({10, 10, 7});
+      grassPreview->prepare();
       require(!grassPreview->getTiles().empty(),
               "grass tufts preview must NOT be blocked by ItemFlag::FullTile ground");
 
@@ -311,18 +319,23 @@ int main() {
       varCtrl.setPreviewService(&varPreview);
       ::TestHarness::setTestBrush(varCtrl, grassTufts);
       varPreview.updateCursor({16, 16, 7});
+      varPreview.prepare();
 
       const auto tiles0 = varPreview.getPreviewTiles();
       const auto seed0 = varPreview.getCurrentSeed();
       varCtrl.cycleBrushVariation(1); // 0 -> 1
+      varPreview.prepare();
       const auto tiles1 = varPreview.getPreviewTiles();
       const auto seed1 = varPreview.getCurrentSeed();
       varCtrl.cycleBrushVariation(1); // 1 -> 2
+      varPreview.prepare();
       (void)varPreview.getPreviewTiles();
       varCtrl.cycleBrushVariation(-1); // 2 -> 1
+      varPreview.prepare();
       const auto tiles1Back = varPreview.getPreviewTiles();
       const auto seed1Back = varPreview.getCurrentSeed();
       varCtrl.cycleBrushVariation(-1); // 1 -> 0
+      varPreview.prepare();
       const auto tiles0Back = varPreview.getPreviewTiles();
       const auto seed0Back = varPreview.getCurrentSeed();
 
@@ -336,20 +349,24 @@ int main() {
       settings.setRandomizeDoodads(true);
       varCtrl.cycleBrushVariation(1); // 0 -> 1
       varCtrl.cycleBrushVariation(1); // 1 -> 2
+      varPreview.prepare();
       const auto placedTiles = varPreview.getPreviewTiles();
       const auto placedSeed = varPreview.getCurrentSeed();
       require(varCtrl.applyBrush({16, 16, 7}),
               "randomize doodads placement on walkable ground failed");
+      varPreview.prepare();
       const auto nextTiles = varPreview.getPreviewTiles();
       const auto nextSeed = varPreview.getCurrentSeed();
       require(nextSeed.has_value() && nextSeed != placedSeed,
               "randomize doodads must advance to a new variant seed after placement");
 
       varCtrl.cycleBrushVariation(-1); // back to placed (2)
+      varPreview.prepare();
       require(varPreview.getCurrentSeed() == placedSeed &&
                   layoutsEqual(varPreview.getPreviewTiles(), placedTiles),
               "pressing Z after randomize-on-place must restore the EXACT placed variant");
       varCtrl.cycleBrushVariation(1); // forward to next (3)
+      varPreview.prepare();
       require(varPreview.getCurrentSeed() == nextSeed &&
                   layoutsEqual(varPreview.getPreviewTiles(), nextTiles),
               "pressing X must return to the newly generated variant");
@@ -359,6 +376,7 @@ int main() {
       ::TestHarness::setTestBrush(varCtrl, grassTufts);
       varPreview.updateCursor({16, 16, 7});
       varCtrl.cycleBrushVariation(-1); // back to placed (2)
+      varPreview.prepare();
       require(varPreview.getCurrentSeed() == placedSeed &&
                   layoutsEqual(varPreview.getPreviewTiles(), placedTiles),
               "switching brush away and back then pressing Z must still restore the placed variant");
@@ -411,48 +429,57 @@ int main() {
 
       ::TestHarness::setTestBrush(sCtrl, roses);
       sPreview.updateCursor({16, 16, 7});
+      sPreview.prepare();
       const auto rSeed0 = sPreview.getCurrentSeed();
       const auto rTiles0 = sPreview.getPreviewTiles();
       sCtrl.cycleBrushVariation(1);
       const auto rSeed1 = sPreview.getCurrentSeed();
-      require(rSeed1 != rSeed0 && sCtrl.getBrushVariation() == 0,
+      require(rSeed1 != rSeed0 && roses->getVariation() == 0u,
               "scatter X must reroll seed while preserving variation");
       sCtrl.cycleBrushVariation(-1);
+      sPreview.prepare();
       require(sPreview.getCurrentSeed() == rSeed0 &&
                   layoutsEqual(sPreview.getPreviewTiles(), rTiles0),
               "scatter Z must restore previous seed/layout");
 
       sCtrl.cycleDoodadVariantInPlace(1); // alt 0 -> alt 1 (item 2762)
+      sPreview.prepare();
       const auto rTilesV1 = sPreview.getPreviewTiles();
-      require(sCtrl.getBrushVariation() == 1 && sPreview.getCurrentSeed() == rSeed0 &&
+      require(roses->getVariation() == 1u && sPreview.getCurrentSeed() == rSeed0 &&
                   sameCoords(rTiles0, rTilesV1) && allItemsMatch(rTilesV1, 2762),
               "Shift+X on roses must lock alt 1 (2762) without moving tiles or changing seed");
       sCtrl.cycleDoodadVariantInPlace(1); // alt 1 -> alt 2 (item 2763)
+      sPreview.prepare();
       const auto rTilesV2 = sPreview.getPreviewTiles();
-      require(sCtrl.getBrushVariation() == 2 && sPreview.getCurrentSeed() == rSeed0 &&
+      require(roses->getVariation() == 2u && sPreview.getCurrentSeed() == rSeed0 &&
                   sameCoords(rTiles0, rTilesV2) && allItemsMatch(rTilesV2, 2763),
               "Shift+X on roses must lock alt 2 (2763) without moving tiles or changing seed");
       sCtrl.cycleDoodadVariantInPlace(-1); // alt 2 -> alt 1
-      require(sCtrl.getBrushVariation() == 1 && sPreview.getCurrentSeed() == rSeed0 &&
+      sPreview.prepare();
+      require(roses->getVariation() == 1u && sPreview.getCurrentSeed() == rSeed0 &&
                   layoutsEqual(sPreview.getPreviewTiles(), rTilesV1),
               "Shift+Z on roses must step back in place without moving tiles");
 
       ::TestHarness::setTestBrush(sCtrl, cocoon);
       sPreview.updateCursor({16, 16, 7});
+      sPreview.prepare();
       const auto cSeed = sPreview.getCurrentSeed();
       const auto cTiles0 = sPreview.getPreviewTiles();
       require(allItemsMatch(cTiles0, 7536), "webbed cocoon initial scatter must show 7536");
       sCtrl.cycleDoodadVariantInPlace(1);
+      sPreview.prepare();
       const auto cTiles1 = sPreview.getPreviewTiles();
       require(sPreview.getCurrentSeed() == cSeed && sameCoords(cTiles0, cTiles1) &&
                   allItemsMatch(cTiles1, 7566),
               "Shift+X on webbed cocoon must expose chance=0 item 7566 in place");
       sCtrl.cycleDoodadVariantInPlace(1);
+      sPreview.prepare();
       const auto cTiles2 = sPreview.getPreviewTiles();
       require(sPreview.getCurrentSeed() == cSeed && sameCoords(cTiles0, cTiles2) &&
                   allItemsMatch(cTiles2, 7586),
               "Shift+X on webbed cocoon must expose chance=0 item 7586 in place");
       sCtrl.cycleDoodadVariantInPlace(1);
+      sPreview.prepare();
       require(sPreview.getCurrentSeed() == cSeed &&
                   layoutsEqual(sPreview.getPreviewTiles(), cTiles0),
               "Shift+X on webbed cocoon must wrap back to 7536 in place");

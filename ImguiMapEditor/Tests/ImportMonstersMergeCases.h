@@ -12,6 +12,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/SpawnXmlReader.h"
+#include "IO/Spawns/SpawnXmlModelUtils.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Services/ClientDataService.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
@@ -137,7 +138,6 @@ inline void testMergeModeAndUndoRedo(const std::filesystem::path &dir) {
   putSpawn(map, merge_center, 3, Domain::SpawnKind::Monster, 0);
   putCreature(map, merge_center, "Bug");
   putCreature(map, merge_npc_conflict, "Guide", true);
-  map.clearChanges();
 
   const auto xml_path = writeTempFile(
       dir, "merge_spawns.xml",
@@ -157,7 +157,7 @@ inline void testMergeModeAndUndoRedo(const std::filesystem::path &dir) {
   // P0-09 2-slot Tile: Orc (Monster) coexists with Guide (NPC) on merge_npc_conflict.
   require(res.success && res.hasMutations() && res.spawns_imported == 1 &&
               res.spawns_merged == 1 && res.creatures_imported == 4 &&
-              res.creatures_skipped == 0 && history.entryCount() == 1,
+              res.creatures_skipped == 0 && history.canUndo(),
           "Merge import counts or history mismatch");
   require(map.getTile(untouched_pos)->getSpawn()->radius == 2 &&
               map.getTile(untouched_pos)->getCreature()->name == "Spider",
@@ -182,7 +182,7 @@ inline void testMergeModeAndUndoRedo(const std::filesystem::path &dir) {
               map.getTile(added_center)->getCreature()->name == "Wolf",
           "Merge tile placement or co-located Monster+NPC state mismatch");
 
-  require(!history.undo(&map, &fx.store).empty() &&
+  require(!history.undo(&map, &fx.store).empty() && !history.canUndo() &&
               map.getTile(merge_center)->getSpawn()->radius == 3 &&
               map.getTile(merge_center)->getCreature()->name == "Bug" &&
               map.getTile(merge_center)->getCreature()->alternatives.empty() &&
@@ -213,7 +213,6 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
   fx.putGrounds(map, {overlap_pos, fresh_pos});
   putSpawn(map, overlap_pos, 2);
   putCreature(map, overlap_pos, "Bug");
-  map.clearChanges();
 
   const auto xml_path = writeTempFile(
       dir, "idempotent_merge.xml",
@@ -232,7 +231,7 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
   const auto first = Controller::importSpawns(map, history, opts);
   require(first.success && first.hasMutations() &&
               first.creatures_imported == 4 && first.creatures_skipped == 1 &&
-              history.entryCount() == 1,
+              history.canUndo(),
           "Initial Merge import mismatch");
 
   const auto *ov = map.getTile(overlap_pos)->getCreature();
@@ -245,12 +244,12 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
               fr->alternatives[0].name == "Dire Wolf",
           "Initial Merge primary/alternatives mismatch");
 
-  map.clearChanges();
+  const uint32_t rev_before_repeat = map.getRevision();
   const auto repeat = Controller::importSpawns(map, history, opts);
   require(repeat.success && !repeat.hasMutations() &&
               repeat.creatures_imported == 0 && repeat.creatures_skipped == 5 &&
-              repeat.spawns_skipped == 1 && !map.hasChanges() &&
-              history.entryCount() == 1 &&
+              repeat.spawns_skipped == 1 &&
+              map.getRevision() == rev_before_repeat && history.canUndo() &&
               map.getTile(overlap_pos)->getCreature()->alternatives.size() == 2 &&
               map.getTile(fresh_pos)->getCreature()->alternatives.size() == 1,
           "Repeat Merge of identical XML must be idempotent without duplicate alternatives");
@@ -266,12 +265,12 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
               third.creatures_imported == 1 && third.creatures_skipped == 1 &&
               fourth.success && !fourth.hasMutations() &&
               map.getTile(overlap_pos)->getCreature()->alternatives.size() == 3 &&
-              history.entryCount() == 2,
+              history.canUndo(),
           "Distinct weight tuple must append once and stay idempotent");
 
   require(!history.undo(&map, &fx.store).empty() &&
               map.getTile(overlap_pos)->getCreature()->alternatives.size() == 2 &&
-              !history.undo(&map, &fx.store).empty() &&
+              !history.undo(&map, &fx.store).empty() && !history.canUndo() &&
               map.getTile(overlap_pos)->getCreature()->alternatives.empty() &&
               !map.getTile(fresh_pos)->hasCreature(),
           "Idempotent Merge undo failed");
@@ -398,11 +397,11 @@ inline void testSpawnXmlReaderAlternativeDeduplication(
     const Domain::CreatureAlternative dup_primary{"Bug", 50u, 60, 2};
     const Domain::CreatureAlternative alt_a{"Rat", 30u, 45, 1};
     const Domain::CreatureAlternative alt_weight{"Rat", 20u, 45, 1};
-    require(IO::SpawnXmlReader::hasCreatureVariant(target, dup_primary) &&
+    require(IO::SpawnDetail::hasCreatureVariant(target, dup_primary) &&
                 !IO::SpawnXmlReader::appendUniqueCreatureAlternative(
                     target, dup_primary),
             "Primary creature variant must be rejected as duplicate");
-    require(!IO::SpawnXmlReader::hasCreatureVariant(target, alt_a) &&
+    require(!IO::SpawnDetail::hasCreatureVariant(target, alt_a) &&
                 IO::SpawnXmlReader::appendUniqueCreatureAlternative(target,
                                                                     alt_a) &&
                 !IO::SpawnXmlReader::appendUniqueCreatureAlternative(target,

@@ -6,8 +6,8 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/PreviewService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
 #include <random>

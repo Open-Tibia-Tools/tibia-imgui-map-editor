@@ -15,7 +15,7 @@
 #include "Services/Map/MapEditingZones.h"
 #include "Services/Selection/PostBorderizeSelectionTracker.h"
 #include "Services/Selection/SelectionService.h"
-#include "Services/TileMetadataTransfer.h"
+#include "Domain/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 
 namespace MapEditor::Services {
@@ -193,7 +193,7 @@ void MapEditingService::moveGrounds(const MovePlan &plan, int32_t dx,
     auto ground = from_tile->removeGround();
     if (ground) {
       to_tile->setGround(std::move(ground));
-      TileMetadata::transferGroundMetadataOnMove(*map, *from_tile, *to_tile);
+      Domain::TileMetadata::transferGroundMetadataOnMove(*map, *from_tile, *to_tile);
       result.moved_grounds.push_back(to_pos);
       result.actual_affected.insert(from_pos);
       result.actual_affected.insert(to_pos);
@@ -303,7 +303,7 @@ void MapEditingService::moveStackedItems(
       const bool source_ground_vacated = !from_tile || !from_tile->hasGround();
       if (!already_transferred && source_ground_vacated) {
         if (from_tile) {
-          TileMetadata::transferGroundMetadataOnMove(*map, *from_tile, *to_tile);
+          Domain::TileMetadata::transferGroundMetadataOnMove(*map, *from_tile, *to_tile);
         }
         result.moved_grounds.push_back(pending.to);
       } else if (!already_transferred) {

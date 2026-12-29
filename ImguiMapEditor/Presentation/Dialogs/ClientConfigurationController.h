@@ -16,6 +16,7 @@
 #include "Services/ClientConfig/ClientFormMapper.h"
 #include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "Services/ClientVersionRegistry.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor {
 namespace Presentation {
@@ -106,6 +107,7 @@ private:
     void triggerAsyncDetection(uint32_t client_index);
 
     Services::ClientVersionRegistry* registry_ = nullptr;
+    Services::StoragePaths storage_paths_;
     ChangeCallback on_change_;
     ReloadCallback on_reload_client_;
     bool is_open_ = false;

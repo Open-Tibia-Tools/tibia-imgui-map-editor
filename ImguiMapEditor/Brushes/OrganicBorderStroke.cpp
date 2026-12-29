@@ -1,28 +1,27 @@
 #include "OrganicBorderStroke.h"
 
+#include "Brushes/AutoborderFootprintOps.h"
 #include "Brushes/BrushFloorBelowOps.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include "Brushes/StrokeFootprintRasterizer.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Spatial/ChunkTileMask.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/PlannedMutation.h"
+#include "Brushes/Core/IPreviewSession.h"
 #include "Services/Autoborder/StructureBarrierFilter.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/Preview/PreviewService.h"
 #include <utility>
 
 namespace MapEditor::Brushes {
 
 bool OrganicBorderStroke::isBorderArtActive(
-    const IBrush *activeBrush, const Services::BrushSettingsService *settings,
-    uint32_t modifiers, bool eraseMode, bool geometricDragActive,
-    bool ignoreGeometricDrag) noexcept {
-  if (!activeBrush || !settings || eraseMode ||
-      (!ignoreGeometricDrag && geometricDragActive)) {
+    const IBrush *activeBrush, const IBrushSettings *settings,
+    uint32_t modifiers, const BorderArtOptions &opts) noexcept {
+  if (!activeBrush || !settings || opts.eraseMode ||
+      (!opts.ignoreGeometricDrag && opts.geometricDragActive)) {
     return false;
   }
   const auto &exp = settings->getExperimentalAutoborder();
@@ -30,14 +29,15 @@ bool OrganicBorderStroke::isBorderArtActive(
     return false;
   }
   if (activeBrush->getType() == BrushType::Ground) {
-    return !shouldDrawOnFloorBelow(activeBrush, settings, modifiers, eraseMode);
+    return !shouldDrawOnFloorBelow(activeBrush, settings, modifiers,
+                                   opts.eraseMode);
   }
   return Services::Autoborder::supportsDualGridBrush(activeBrush);
 }
 
 bool OrganicBorderStroke::isSmartAutoFeatherActive(
     const Domain::ChunkedMap *map, const IBrush *activeBrush,
-    const Services::BrushSettingsService *settings, uint32_t modifiers,
+    const IBrushSettings *settings, uint32_t modifiers,
     bool eraseMode, bool geometricDragActive) noexcept {
   if (eraseMode || geometricDragActive || !map || !activeBrush || !settings ||
       !settings->getAutoBorder()) {
@@ -59,8 +59,8 @@ bool OrganicBorderStroke::isSmartAutoFeatherActive(
 
 void OrganicBorderStroke::paintBorderArtClick(
     const Domain::Position &center, uint32_t modifiers,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService,
+    const IBrushSettings *settings,
+    IPreviewSession *previewService,
     const std::function<bool(const Domain::Position &, uint32_t)>
         &paintFootprint) {
   if (!settings || !paintFootprint) {
@@ -75,8 +75,8 @@ void OrganicBorderStroke::paintBorderArtClick(
 
 void OrganicBorderStroke::continueBorderArtStroke(
     const Domain::Position &pos, uint32_t modifiers,
-    const Services::BrushSettingsService *settings,
-    Services::Preview::PreviewService *previewService,
+    const IBrushSettings *settings,
+    IPreviewSession *previewService,
     const std::function<bool(const Domain::Position &, uint32_t)>
         &paintFootprint) {
   if (stampCommitted_) {
@@ -112,8 +112,7 @@ void OrganicBorderStroke::continueSmartAutoFeatherStroke(
           ? *ctx.previewService->getCurrentSeed()
           : 0u;
   const uint32_t featureSeed =
-      Services::Autoborder::computeWorldStableFeatureSeed(ctx.activeBrush,
-                                                          previewSeed);
+      computeWorldStableFeatureSeed(ctx.activeBrush, previewSeed);
 
   auto applyBatch = [&](std::vector<Domain::Position> tiles,
                         const Domain::Position &anchor) {
@@ -199,8 +198,8 @@ void OrganicBorderStroke::continueSmartAutoFeatherStroke(
 
 bool OrganicBorderStroke::isSeedSteppingActive(
     const IBrush *activeBrush,
-    const Services::Preview::PreviewService *previewService,
-    const Services::BrushSettingsService *settings) noexcept {
+    const IPreviewSession *previewService,
+    const IBrushSettings *settings) noexcept {
   if (!activeBrush || !previewService || !settings) {
     return false;
   }
@@ -222,16 +221,16 @@ bool OrganicBorderStroke::isSeedSteppingActive(
 
 bool OrganicBorderStroke::canStepPreviewSeedBack(
     const IBrush *activeBrush,
-    const Services::Preview::PreviewService *previewService,
-    const Services::BrushSettingsService *settings) noexcept {
+    const IPreviewSession *previewService,
+    const IBrushSettings *settings) noexcept {
   return isSeedSteppingActive(activeBrush, previewService, settings) &&
          previewService->canStepSeedBack();
 }
 
 bool OrganicBorderStroke::stepPreviewSeed(
     const IBrush *activeBrush,
-    Services::Preview::PreviewService *previewService,
-    const Services::BrushSettingsService *settings, int delta) {
+    IPreviewSession *previewService,
+    const IBrushSettings *settings, int delta) {
   if (!isSeedSteppingActive(activeBrush, previewService, settings)) {
     return false;
   }
@@ -241,8 +240,8 @@ bool OrganicBorderStroke::stepPreviewSeed(
 
 void OrganicBorderStroke::maybeRerollFeatheringSeed(
     const IBrush *activeBrush,
-    Services::Preview::PreviewService *previewService,
-    const Services::BrushSettingsService *settings, bool eraseMode,
+    IPreviewSession *previewService,
+    const IBrushSettings *settings, bool eraseMode,
     uint32_t modifiers) {
   if (!activeBrush || eraseMode || !previewService || !settings ||
       !settings->getAutoBorder()) {

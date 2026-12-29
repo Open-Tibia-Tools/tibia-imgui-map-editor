@@ -1,5 +1,7 @@
 #pragma once
 
+#include "UI/Core/ImGuiContextData.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -28,26 +30,20 @@ inline constexpr float MIN_BASE_SIZE = 12.0f;
 inline constexpr float MAX_BASE_SIZE = 20.0f;
 inline constexpr float ROLE_DELTA = 2.0f;
 
-namespace detail {
-
-[[nodiscard]] inline float& baseSizeStorage() noexcept {
-    static float base_size = DEFAULT_BASE_SIZE;
-    return base_size;
-}
-
-[[nodiscard]] inline ImFont*& boldFontStorage() noexcept {
-    static ImFont* bold_font = nullptr;
-    return bold_font;
-}
-
-} // namespace detail
+static_assert(ImGuiContextData::kDefaultTypographyBaseSize == DEFAULT_BASE_SIZE,
+              "ImGuiContextData default typography base size must match Typography::DEFAULT_BASE_SIZE");
 
 inline void setBoldFont(ImFont* font) noexcept {
-    detail::boldFontStorage() = font;
+    if (auto* ctx = tryGetImGuiContextData()) {
+        ctx->typography_bold_font = font;
+    }
 }
 
 [[nodiscard]] inline ImFont* getBoldFont() noexcept {
-    return detail::boldFontStorage();
+    if (const auto* ctx = tryGetImGuiContextData()) {
+        return ctx->typography_bold_font;
+    }
+    return nullptr;
 }
 
 [[nodiscard]] inline ImFont* resolveFont(Weight weight) noexcept {
@@ -76,12 +72,17 @@ inline void setBoldFont(ImFont* font) noexcept {
 }
 
 [[nodiscard]] inline float getBaseSize() noexcept {
-    return detail::baseSizeStorage();
+    if (const auto* ctx = tryGetImGuiContextData()) {
+        return ctx->typography_base_size;
+    }
+    return DEFAULT_BASE_SIZE;
 }
 
 inline void setBaseSize(float size) noexcept {
     const float clamped = clampBaseSize(size);
-    detail::baseSizeStorage() = clamped;
+    if (auto* ctx = tryGetImGuiContextData()) {
+        ctx->typography_base_size = clamped;
+    }
     if (ImGui::GetCurrentContext() != nullptr) {
         ImGuiStyle& style = ImGui::GetStyle();
         // Dear ImGui 1.93.1 restores style.FontSizeBase on PopFont()/EndFrame(),

@@ -125,8 +125,8 @@ void TownPaletteView::requestDeleteTown(const HardcodedPaletteContext &ctx,
 
 void TownPaletteView::renderControls(const HardcodedPaletteContext & /*ctx*/,
                                      bool /*horizontal*/) {
-  renderEntityListToolbar("##town_tb", sortMode_, filterBuffer_,
-                          sizeof(filterBuffer_));
+  renderEntityListToolbar("##town_tb", sortMode_, filterBuffer_.data(),
+                          filterBuffer_.size());
 }
 
 void TownPaletteView::renderBody(const HardcodedPaletteContext &ctx,
@@ -142,7 +142,7 @@ void TownPaletteView::renderBody(const HardcodedPaletteContext &ctx,
     return;
   }
 
-  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data());
   std::vector<const Domain::ChunkedMap::Town *> filtered;
   const auto &towns = ctx.map->getTowns();
   filtered.reserve(towns.size());

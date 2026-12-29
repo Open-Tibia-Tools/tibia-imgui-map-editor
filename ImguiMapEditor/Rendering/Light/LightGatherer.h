@@ -61,11 +61,6 @@ public:
                                  int16_t end_floor,
                                  int max_radius_guess = DEFAULT_MAX_RADIUS_GUESS) noexcept;
 
-  static void extractChunkLights(const Domain::Chunk &chunk,
-                                 const Services::ClientDataService *client_data,
-                                 int16_t floor,
-                                 std::vector<Domain::LightSource> &out);
-
   static void extractChunkData(const Domain::Chunk &chunk,
                                const Services::ClientDataService *client_data,
                                int16_t floor,
@@ -77,11 +72,6 @@ public:
 
   void collectColdSourceJobs(const Domain::ChunkedMap &map, int32_t min_cx,
                              int32_t min_cy, int32_t max_cx, int32_t max_cy,
-                             int16_t start_floor, int16_t end_floor,
-                             std::vector<ColdSourceJob> &out_jobs);
-
-  void collectColdSourceJobs(const Domain::ChunkedMap &map, int32_t min_cx,
-                             int32_t min_cy, int32_t max_cx, int32_t max_cy,
                              int current_floor, int16_t start_floor,
                              int16_t end_floor,
                              std::vector<ColdSourceJob> &out_jobs);
@@ -89,14 +79,6 @@ public:
   [[nodiscard]] SourceDiffResult commitSourceJobAndDiff(ColdSourceJob &job);
 
   void eraseCachedChunk(int32_t cx, int32_t cy, int16_t floor);
-
-  void gatherForChunkFromCache(
-      int32_t cx, int32_t cy, int16_t start_floor, int16_t end_floor,
-      std::vector<Domain::LightSource> &out_lights) const;
-
-  void gatherForChunkFromCache(
-      int32_t cx, int32_t cy, int current_floor, int16_t start_floor,
-      int16_t end_floor, std::vector<Domain::LightSource> &out_lights) const;
 
   void gatherLayersForChunkFromCache(
       int32_t cx, int32_t cy, int current_floor, int16_t start_floor,
@@ -113,21 +95,6 @@ public:
     max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
     source_cache_evicted_ = false;
   }
-
-  void clear();
-
-  void gatherForChunk(const Domain::ChunkedMap &map, int32_t chunk_x,
-                      int32_t chunk_y, Services::ClientDataService *client_data,
-                      int16_t floor);
-
-  void gatherForChunkMultiFloor(const Domain::ChunkedMap &map, int32_t chunk_x,
-                                int32_t chunk_y,
-                                Services::ClientDataService *client_data,
-                                int16_t start_floor, int16_t end_floor,
-                                int current_floor = -1);
-
-  const std::vector<Domain::LightSource> &getLights() const { return lights_; }
-  size_t getLightCount() const { return lights_.size(); }
 
 private:
   struct CachedChunkSources {
@@ -147,13 +114,7 @@ private:
     return key;
   }
 
-  void gatherLightsFromNeighborChunk(const Domain::ChunkedMap &map,
-                                     int32_t target_cx, int32_t target_cy,
-                                     Services::ClientDataService *client_data,
-                                     int16_t floor, int32_t floor_offset);
-
   Core::FlatHashMap<uint64_t, CachedChunkSources> source_cache_;
-  std::vector<Domain::LightSource> lights_;
   int max_observed_radius_ = DEFAULT_MAX_RADIUS_GUESS;
   bool source_cache_evicted_ = false;
 };

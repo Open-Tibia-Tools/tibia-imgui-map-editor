@@ -6,6 +6,7 @@
 
 #include "Core/TextureHandle.h"
 #include "Rendering/Core/Texture.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor::Rendering {
 class GpuDevice;
@@ -34,8 +35,9 @@ public:
    * Load all required tool PNG assets from the specified folder.
    * Throws std::runtime_error on failure.
    */
-  void loadAll(const std::string &assetsDir,
-               Rendering::GpuDevice *device = nullptr);
+  void loadAll(
+      const std::string &assetsDir, Rendering::GpuDevice *device = nullptr,
+      const Services::StoragePaths &storage_paths = Services::StoragePaths{});
 
   /**
    * Release all cached GPU icon textures.

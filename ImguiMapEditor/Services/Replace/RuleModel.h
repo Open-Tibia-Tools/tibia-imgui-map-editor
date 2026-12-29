@@ -94,7 +94,6 @@ public:
   // === Rule Editing Operations ===
 
   std::optional<size_t> addRuleWithSource(uint16_t source_id);
-  std::optional<size_t> addRuleIfNewSource(uint16_t source_id);
   size_t addRulesWithSources(std::span<const uint16_t> source_ids);
 
   bool removeRule(size_t row);
@@ -114,11 +113,6 @@ public:
 
   bool distributeEvenly(size_t row);
   bool distributeEvenly(size_t row, std::span<const uint8_t> locked_flags);
-  bool rebalanceWithLocks(size_t row, size_t edited_idx, int32_t new_prob,
-                          std::span<const uint8_t> locked_flags,
-                          bool push_undo = true);
-  bool rebalanceWithLocks(size_t row, size_t edited_idx, int32_t new_prob,
-                          uint64_t locked_mask, bool push_undo = true);
   void placeNewTargets(size_t row, size_t new_count);
 
   ExternalDropResult applyExternalDrop(const ExternalDropRequest &request);

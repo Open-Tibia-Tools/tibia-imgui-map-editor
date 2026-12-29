@@ -81,7 +81,7 @@ void testReplaceAllAndUndoRedo(const std::filesystem::path &dir) {
   putCreature(map, old_pos, "OldSpider");
   putSpawn(map, overlap_center, 5);
   putCreature(map, overlap_offset, "OldDragon", false, 120, 0);
-  map.clearChanges();
+  const uint32_t rev_before = map.getRevision();
 
   const auto xml_path = writeTempFile(
       dir, "replace_all.xml",
@@ -103,8 +103,8 @@ void testReplaceAllAndUndoRedo(const std::filesystem::path &dir) {
       &client_data);
   require(res.success && res.hasMutations() && res.spawns_removed == 2 &&
               res.creatures_removed == 2 && res.spawns_imported == 3 &&
-              res.creatures_imported == 4 && map.hasChanges() &&
-              history.entryCount() == 1,
+              res.creatures_imported == 4 && map.getRevision() != rev_before &&
+              history.canUndo(),
           "ReplaceAll import result or history mismatch");
   verifyReplaceAllPostState(map, old_pos, overlap_center, overlap_offset,
                             npc_pos, new_tile_pos);
@@ -147,7 +147,6 @@ void testSkipDuplicatesAndUndoRedo(const std::filesystem::path &dir) {
   putSpawn(map, conflict_center, 1);
   putCreature(map, conflict_center, "Rat");
   putCreature(map, creature_conflict, "Bear");
-  map.clearChanges();
 
   const auto xml_path = writeTempFile(
       dir, "skip_duplicates.xml",
@@ -167,7 +166,7 @@ void testSkipDuplicatesAndUndoRedo(const std::filesystem::path &dir) {
   const auto res = Controller::importSpawns(map, history, opts);
   require(res.success && res.hasMutations() && res.spawns_skipped == 1 &&
               res.spawns_imported == 1 && res.creatures_skipped == 3 &&
-              res.creatures_imported == 1 && history.entryCount() == 1,
+              res.creatures_imported == 1 && history.canUndo(),
           "SkipDuplicates counts or history mismatch");
   require(map.getTile(conflict_center)->getSpawn()->radius == 1 &&
               map.getTile(conflict_center)->getCreature()->name == "Rat" &&
@@ -183,12 +182,12 @@ void testSkipDuplicatesAndUndoRedo(const std::filesystem::path &dir) {
   const auto repeat = Controller::importSpawns(map, history, opts);
   require(repeat.success && !repeat.hasMutations() &&
               repeat.spawns_skipped == 2 && repeat.creatures_skipped == 4 &&
-              history.entryCount() == 1 &&
+              history.canUndo() &&
               Controller::formatSummaryMessage(repeat, MergeMode::SkipDuplicates)
                       .find("No changes applied") != std::string::npos,
           "Repeat SkipDuplicates import should be a zero-mutation no-op");
 
-  require(!history.undo(&map, &fx.store).empty() &&
+  require(!history.undo(&map, &fx.store).empty() && !history.canUndo() &&
               !map.getTile(fresh_center)->hasSpawn() &&
               !map.getTile(fresh_center)->hasCreature() &&
               map.getTile(conflict_center)->getSpawn()->radius == 1 &&
@@ -256,15 +255,14 @@ void testErrorHandlingAndEdgeCases(const std::filesystem::path &dir) {
   fx.putGround(map, keep_pos);
   putSpawn(map, keep_pos, 3);
   putCreature(map, keep_pos, "Rat");
-  map.clearChanges();
+  const uint32_t rev_before = map.getRevision();
 
   auto assertUnchanged = [&]() {
     require(map.getTile(keep_pos)->hasSpawn() &&
                 map.getTile(keep_pos)->getSpawn()->radius == 3 &&
                 map.getTile(keep_pos)->hasCreature() &&
                 map.getTile(keep_pos)->getCreature()->name == "Rat" &&
-                !map.hasChanges() && history.entryCount() == 0 &&
-                !history.canUndo(),
+                map.getRevision() == rev_before && !history.canUndo(),
             "Failed or empty-merge import must not mutate map or history");
   };
 
@@ -299,9 +297,9 @@ void testErrorHandlingAndEdgeCases(const std::filesystem::path &dir) {
               empty_replace.spawns_removed == 1 &&
               empty_replace.creatures_removed == 1 &&
               !map.getTile(keep_pos)->hasSpawn() &&
-              !map.getTile(keep_pos)->hasCreature() && history.entryCount() == 1,
+              !map.getTile(keep_pos)->hasCreature() && history.canUndo(),
           "Empty <spawns/> in ReplaceAll mode should clear existing spawns");
-  require(!history.undo(&map, &fx.store).empty() &&
+  require(!history.undo(&map, &fx.store).empty() && !history.canUndo() &&
               map.getTile(keep_pos)->hasSpawn() &&
               map.getTile(keep_pos)->hasCreature() &&
               !history.redo(&map, &fx.store).empty() &&

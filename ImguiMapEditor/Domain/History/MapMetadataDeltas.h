@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../MapFormatProfile.h"
-#include "../Position.h"
+#include "Domain/MapFormatProfile.h"
+#include "Domain/Position.h"
 #include <cstdint>
 #include <optional>
 #include <string>

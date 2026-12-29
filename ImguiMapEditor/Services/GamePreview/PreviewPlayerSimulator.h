@@ -69,6 +69,7 @@ public:
         const Domain::ChunkedMap* map = nullptr,
         const ClientDataService* client_data = nullptr);
 
+private:
     static bool executeRmbActionNow(
         Domain::GamePreviewState& state,
         const Domain::Position& target_pos,

@@ -1,5 +1,5 @@
-#include "Application/Selection/BucketRegionPreview.h"
-#include "Application/Selection/TilePartCollector.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/TilePartCollector.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -11,6 +11,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
@@ -119,7 +120,7 @@ void testOverlaySpriteCacheAndHeadlessRender() {
 
   ScopedHeadlessImGui imgui;
   Rendering::SelectionOverlay selOverlay;
-  AppLogic::BucketPreviewData pv;
+  Rendering::BucketPreviewData pv;
   pv.valid = true;
   pv.revision = 1u;
   pv.origin = {4, 4, 7};
@@ -128,55 +129,15 @@ void testOverlaySpriteCacheAndHeadlessRender() {
   ImGui::NewFrame();
   ImGui::Begin("bpv_test");
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  const int v0 = dl->VtxBuffer.Size;
-  selOverlay.renderBucketPreview(dl, cam, pv, IM_COL32(74, 232, 216, 245),
-                                 IM_COL32(74, 232, 216, 64),
-                                 IM_COL32(74, 232, 216, 32), true);
-  check(dl->VtxBuffer.Size > v0, "renderBucketPreview must emit vertices");
-  bool sawWash = false;
-  bool sawHatch = false;
-  bool sawOutline = false;
-  for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
-    const uint32_t a = (dl->VtxBuffer[i].col >> IM_COL32_A_SHIFT) & 0xFFu;
-    if (a == 32u) {
-      sawWash = true;
-    } else if (a == 64u) {
-      sawHatch = true;
-    } else if (a == 245u) {
-      sawOutline = true;
-    }
-  }
-  check(sawWash && sawHatch && sawOutline,
-        "renderBucketPreview must emit wash, hatch, and outline layers");
-  const int vNone = dl->VtxBuffer.Size;
-  selOverlay.renderBucketPreview(dl, cam, pv, IM_COL32(74, 232, 216, 245), 0u,
-                                 0u, false);
-  check(dl->VtxBuffer.Size == vNone,
-        "renderBucketPreview must emit nothing when all layers are OFF");
 
-  AppLogic::BucketPreviewData silPv;
-  silPv.valid = true;
-  silPv.use_sprite_silhouettes = true;
-  silPv.revision = 2u;
-  silPv.origin = {4, 4, 7};
-  silPv.unified_mask.origin = {4, 4, 7};
-  silPv.unified_mask.width = 4;
-  silPv.unified_mask.height = 4;
-  silPv.unified_mask.step = 8;
-  silPv.unified_mask.packed_r8.assign(16,
-                                      AppLogic::UnifiedMaskData::kBitVisible);
-  const int vSil0 = dl->VtxBuffer.Size;
-  selOverlay.renderBucketPreview(dl, cam, silPv, IM_COL32(74, 232, 216, 245),
-                                 0u, IM_COL32(74, 232, 216, 48), false);
-  bool sawSilWash = false;
-  for (int i = vSil0; i < dl->VtxBuffer.Size; ++i) {
-    if (((dl->VtxBuffer[i].col >> IM_COL32_A_SHIFT) & 0xFFu) == 48u) {
-      sawSilWash = true;
-    }
-  }
-  check(sawSilWash, "CPU silhouette fallback must render wash_color spans");
+  // Production HighlightSettings overload drives Classic, Modern, and EraseFill.
+  Core::HighlightSettings classicSettings;
+  classicSettings.mode = Core::HighlightMode::Classic;
+  const int vClassic0 = dl->VtxBuffer.Size;
+  selOverlay.renderBucketPreview(dl, cam, pv, &classicSettings);
+  check(dl->VtxBuffer.Size > vClassic0,
+        "HighlightSettings overload must emit Classic bucket preview vertices");
 
-  // HighlightSettings overload drives Classic/Modern & EraseFill cleanly.
   Core::HighlightSettings modernSettings;
   modernSettings.mode = Core::HighlightMode::Modern;
   modernSettings.modern_color = Core::kModernHighlightPresets[1].rgb;
@@ -220,34 +181,34 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
     BrushSettingsService settings;
     settings.setAutoBorder(false);
     Services::Selection::SelectionService sel;
-    AppLogic::BucketRegionPreviewCache cache;
-    AppLogic::BucketPreviewRequest req;
+    Rendering::BucketRegionPreviewCache cache;
+    Rendering::BucketPreviewRequest req;
     req.map = &map;
     req.registry = &reg;
     req.brush_settings = &settings;
     req.brush = g2p;
     req.cursor_pos = {3, 142, 7};
     req.viewport_bounds = {0, 130, 20, 144};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     const uint64_t revUncap = cache.preview.revision;
     const Position ancUncap = cache.preview.origin;
     req.cursor_pos = {6, 143, 7};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     check(cache.preview.revision == revUncap &&
               cache.preview.origin == ancUncap,
           "Uncapped region reuse must keep origin and revision stable");
 
-    sel.selectGround(&map, {2, 140, 7});
-    sel.selectGround(&map, {3, 140, 7});
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({2, 140, 7}, 102u));
+    sel.addEntity(Domain::Selection::SelectionEntry::forGround({3, 140, 7}, 102u));
     const auto mask = sel.getPositions();
     req.selection_mask = mask;
     req.selection_revision = sel.getRevision();
     req.cursor_pos = {2, 140, 7};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     const uint64_t revMask = cache.preview.revision;
     const Position ancMask = cache.preview.origin;
     req.cursor_pos = {3, 140, 7};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     check(cache.preview.revision == revMask && cache.preview.origin == ancMask,
           "Live selection mask reuse must keep origin and revision stable");
   }
@@ -331,8 +292,8 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
 
   auto verifyReuse = [&](const IBrush *b, const Position &p0, const Position &p1,
                          const char *msg) {
-    AppLogic::BucketRegionPreviewCache cache;
-    AppLogic::BucketPreviewRequest req;
+    Rendering::BucketRegionPreviewCache cache;
+    Rendering::BucketPreviewRequest req;
     req.map = &map;
     req.registry = &reg;
     req.brush_settings = &settings;
@@ -340,10 +301,10 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
     req.brush = b;
     req.cursor_pos = p0;
     req.viewport_bounds = {0, 0, 11, 11};
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     const uint64_t rev = cache.preview.revision;
     req.cursor_pos = p1;
-    AppLogic::BucketRegionPreview::update(req, cache);
+    Rendering::BucketRegionPreview::update(req, cache);
     check(cache.preview.valid && cache.preview.revision == rev, msg);
   };
   verifyReuse(cbP, {2, 2, 7}, {4, 2, 7},
@@ -368,8 +329,8 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
       bigDefs[i].sprite_ids = {static_cast<uint32_t>(i + 1)};
     }
     bigCd.getMutableItemDefinitionStore().setItems(std::move(bigDefs));
-    AppLogic::TilePartCollector::SearchRangeCache cache{};
-    const int range = AppLogic::TilePartCollector::computeSearchRange(
+    Rendering::TilePartCollector::SearchRangeCache cache{};
+    const int range = Rendering::TilePartCollector::computeSearchRange(
         &bigCd, &bigSm, 8, &cache);
     check(range == 8, "65k-item computeSearchRange must clamp to max range 8");
 
@@ -382,12 +343,12 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
     smallCd.getMutableItemDefinitionStore().setItems(std::move(smallDefs));
     auto toggleSrc = std::make_shared<FakeDimSpriteSource>(1u, 32u);
     Services::SpriteManager toggleSm(toggleSrc, true);
-    AppLogic::TilePartCollector::SearchRangeCache genCache{};
-    const int r1 = AppLogic::TilePartCollector::computeSearchRange(
+    Rendering::TilePartCollector::SearchRangeCache genCache{};
+    const int r1 = Rendering::TilePartCollector::computeSearchRange(
         &smallCd, &toggleSm, 16, &genCache);
     toggleSrc->dim = 256u;
     toggleSm.clearCache();
-    const int r2 = AppLogic::TilePartCollector::computeSearchRange(
+    const int r2 = Rendering::TilePartCollector::computeSearchRange(
         &smallCd, &toggleSm, 16, &genCache);
     check(r2 > r1,
           "computeSearchRange must invalidate when SpriteManager::clearCache() bumps generation");
@@ -402,8 +363,8 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
         hugeMap.getOrCreateTile({x, y, 7})->emplaceGround(4526, nullptr);
       }
     }
-    AppLogic::BucketRegionPreviewCache zCache;
-    AppLogic::BucketPreviewRequest zReq;
+    Rendering::BucketRegionPreviewCache zCache;
+    Rendering::BucketPreviewRequest zReq;
     zReq.map = &hugeMap;
     zReq.registry = &reg;
     zReq.brush_settings = &settings;
@@ -411,14 +372,14 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
     zReq.brush = sand;
     zReq.cursor_pos = {200, 200, 7};
     zReq.viewport_bounds = {0, 0, 400, 400};
-    AppLogic::BucketRegionPreview::update(zReq, zCache);
+    Rendering::BucketRegionPreview::update(zReq, zCache);
     const size_t expectedFull = 281u * 281u;
     check(zCache.preview.valid && !zCache.preview.viewport_clipped &&
               zCache.preview.total_matched_count == expectedFull,
           "Zoom-out viewport preview must cover full 281x281 continent");
     const uint64_t zRev = zCache.preview.revision;
     zReq.cursor_pos = {330, 330, 7};
-    AppLogic::BucketRegionPreview::update(zReq, zCache);
+    Rendering::BucketRegionPreview::update(zReq, zCache);
     check(zCache.preview.revision == zRev,
           "Moving 130+ tiles inside cached viewport must cause 0 rebuilds");
   }
@@ -430,8 +391,8 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
     voidMap.getOrCreateTile({3, 3, 7})->emplaceGround(4526, nullptr);
     voidMap.getOrCreateTile({4, 3, 7})->addItemDirect(
         std::make_unique<Item>(4542));
-    AppLogic::BucketRegionPreviewCache eCache;
-    AppLogic::BucketPreviewRequest eReq;
+    Rendering::BucketRegionPreviewCache eCache;
+    Rendering::BucketPreviewRequest eReq;
     eReq.map = &voidMap;
     eReq.registry = &reg;
     eReq.brush_settings = &settings;
@@ -439,12 +400,12 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
     eReq.brush = sand;
     eReq.cursor_pos = {6, 3, 7};
     eReq.viewport_bounds = {0, 0, 11, 11};
-    AppLogic::BucketRegionPreview::update(eReq, eCache);
+    Rendering::BucketRegionPreview::update(eReq, eCache);
     check(eCache.preview.valid && eCache.region.has_synthetic_void_tiles,
           "Empty void seed preview must mark synthetic void tiles");
     const uint64_t revVoid = eCache.preview.revision;
     eReq.cursor_pos = {4, 3, 7};
-    AppLogic::BucketRegionPreview::update(eReq, eCache);
+    Rendering::BucketRegionPreview::update(eReq, eCache);
     check(eCache.preview.revision > revVoid &&
               eCache.region.source_ground_brush == grass,
           "Moving from void onto border-on-void must re-resolve Priority-3 border");

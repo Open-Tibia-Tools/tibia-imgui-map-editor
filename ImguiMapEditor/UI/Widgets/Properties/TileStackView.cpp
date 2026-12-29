@@ -461,9 +461,11 @@ void TileStackView::renderRow(
   }
 
   TileStackContextMenu::renderItemRowContextMenu(
-      item, type, row.stack_index, row.is_ground, canReorderUp(row),
-      canReorderDown(row, stacked_count), ctx, pressed_submenu_header_id_,
-      action);
+      item, type, row.stack_index,
+      {.is_ground = row.is_ground,
+       .can_move_up = canReorderUp(row),
+       .can_move_down = canReorderDown(row, stacked_count)},
+      ctx, pressed_submenu_header_id_, action);
 
   ImGui::PopID();
   ImGui::PopID();

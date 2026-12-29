@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Services/ConfigService.h"
+#include "Services/Map/Fill/GroundFillStrategy.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -82,17 +84,26 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
                           {.brushRegistry = &reg});
     BrushSettingsService settings;
     settings.setAutoBorder(autoBorder);
-    auto &exp = settings.getMutableExperimentalAutoborder();
-    exp.setBorderArtEnabled(true);
-    exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
+    settings.updateExperimentalAutoborder([](auto &e) {
+      e.setBorderArtEnabled(true);
+      e.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
+    });
+    const auto &exp = settings.getExperimentalAutoborder();
     AutoborderEngine engine;
     History::HistoryManager hist;
-    DrawContext ctx{.brushSettings = &settings,
-                    .brushRegistry = &reg,
-                    .experimentalConfig = &exp};
-    const auto res =
-        applyGroundFloodFill(map, hist, engine, *fill, {10, 10, 7}, ctx, 100, &exp);
-    require(res.applied && res.filled_tiles == 25,
+    Fill::GroundFillStrategy fillStrategy;
+    Fill::FillContext fillCtx{
+        .map = &map,
+        .registry = &reg,
+        .brushSettings = &settings,
+        .autoborderEngine = &engine,
+        .brush = fill,
+        .autoBorder = autoBorder,
+        .experimentalConfig = &exp,
+    };
+    auto plan = fillStrategy.plan(fillCtx, {10, 10, 7}, {});
+    const auto res = fillStrategy.apply(map, hist, fillCtx, std::move(plan));
+    require(res.applied && res.affectedTiles == 25,
             "flood fill must fill all 25 contiguous tiles even with border_art=true");
     for (int32_t y = 8; y <= 12; ++y)
       for (int32_t x = 8; x <= 12; ++x)
@@ -102,11 +113,14 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
       require(tileHasItem(map.getTile({10, 7, 7}), 5002),
               "flood fill must still honor z_order_mode=ForceActiveBrushOnTop");
     }
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 1.0f;
-    const auto resF =
-        applyGroundFloodFill(map, hist, engine, *target, {10, 10, 7}, ctx, 100, &exp);
-    require(resF.applied && resF.filled_tiles == 25,
+    settings.updateExperimentalAutoborder([](auto &e) {
+      e.setEdgeFeatheringEnabled(true);
+      e.edge_feathering_strength = 1.0f;
+    });
+    fillCtx.brush = target;
+    auto planF = fillStrategy.plan(fillCtx, {10, 10, 7}, {});
+    const auto resF = fillStrategy.apply(map, hist, fillCtx, std::move(planF));
+    require(resF.applied && resF.affectedTiles == 25,
             "flood fill must not erode region when Smart-Auto feathering is ON");
     for (int32_t y = 8; y <= 12; ++y)
       for (int32_t x = 8; x <= 12; ++x)
@@ -121,7 +135,13 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     auto *b = addGround(reg, "rm_g", 100, 10, 60, 6000);
     b->addGroundItem(101, 10);
     b->addGroundItem(102, 10);
-    reg.registerBorderItemMetadata(364, {60, EdgeType::N, 100});
+    {
+      BorderBlock borderBlk;
+      borderBlk.setGroup(60);
+      borderBlk.setGroundEquivalent(100);
+      borderBlk.addItem(EdgeType::N, 364, 1);
+      reg.registerBorderBlockMetadata(borderBlk);
+    }
     ChunkedMap map;
     map.createNew(20, 20, 1098);
     map.getOrCreateTile({5, 5, 7})->setGround(std::make_unique<Item>(364));
@@ -292,7 +312,8 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     tpl91.addItem(EdgeType::N, 9101, 1);
     tpl91.addItem(EdgeType::E, 9102, 1);
     reg.registerBorderTemplate(91, tpl91);
-    IO::BrushXmlReader reader(IO::BrushXmlReader::Dependencies{.brushRegistry = &reg});
+    MapEditor::Brushes::Xml::BrushXmlReader reader(
+        MapEditor::Brushes::Xml::BrushXmlReader::Dependencies{.brushRegistry = &reg});
     require(reader.loadFile(xmlPath), "XML load failed");
     auto *ally = dynamic_cast<GroundBrush *>(reg.getBrush("xml_ally"));
     auto *testB = dynamic_cast<GroundBrush *>(reg.getBrush("xml_test"));
@@ -320,12 +341,15 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     settings.setBrushSizeAxes(64, 64);
     AutoborderBrushPreviewProvider prov(&eraser, &settings, &map, &reg);
     prov.updateCursorPosition({64, 64, 7});
+    prov.prepare();
     const auto &tiles = prov.getTiles();
     require(tiles.size() == 4096, "64x64 Eraser preview must emit 4096 unique tiles");
     const uint64_t rev1 = prov.getContentRevision();
+    prov.prepare();
     require(prov.getTiles().size() == 4096 && prov.getContentRevision() == rev1,
             "idle getTiles() must keep contentRevision stable");
     prov.updateCursorPosition({65, 64, 7});
+    prov.prepare();
     require(prov.getTiles().size() == 4096 && prov.getContentRevision() != rev1,
             "cursor move rebuild must bump contentRevision");
 
@@ -350,7 +374,14 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     techItem->width = 2;
     techItem->height = 2;
     TechnicalItemRegistry tech;
-    tech.setCategoryIds(Core::TileIndicatorType::TechInvisibleWall, {459}, {459});
+    {
+      ConfigService techCfg;
+      techCfg.setArray("technical_items.invisible_walls.server_ids",
+                       toml::array{459});
+      techCfg.setArray("technical_items.invisible_walls.client_ids",
+                       toml::array{459});
+      tech.loadFromConfig(techCfg);
+    }
     auto *occMapTile = map.getOrCreateTile({11, 11, 7});
     occMapTile->addItem(std::make_unique<Item>(1025));
     PreviewTileData pvTile(0, 0, 0);
@@ -369,18 +400,21 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     ctrl.setPreviewService(&ps);
     ps.setProvider(std::make_unique<AutoborderBrushPreviewProvider>(dirt, &settings, &map, &reg, &cd));
     ::TestHarness::setTestBrush(ctrl, dirt);
-    auto &exp = settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 0.5f;
+    settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.5f;
+    });
     settings.setAutoBorder(true);
     settings.setDrawOnFloorBelow(false);
     require(ctrl.isSeedSteppingActive(), "feathering seed stepping active when enabled");
     settings.setAutoBorder(false);
     require(!ctrl.isSeedSteppingActive(), "feathering seed stepping off when AutoBorder=false");
     settings.setAutoBorder(true);
-    exp.edge_feathering_strength = 0.0f;
+    settings.updateExperimentalAutoborder(
+        [](auto &exp) { exp.edge_feathering_strength = 0.0f; });
     require(!ctrl.isSeedSteppingActive(), "feathering seed stepping off when strength=0");
-    exp.edge_feathering_strength = 0.5f;
+    settings.updateExperimentalAutoborder(
+        [](auto &exp) { exp.edge_feathering_strength = 0.5f; });
     settings.setDrawOnFloorBelow(true);
     require(!ctrl.isSeedSteppingActive(), "feathering seed stepping off when floor-below=true");
 
@@ -408,16 +442,19 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     ChunkedMap cMap;
     cMap.createNew(24, 24, 1098);
     cMap.getOrCreateTile({10, 10, 7})->addItem(std::make_unique<Item>(7200));
-    exp.resetToStrictRmeParity();
-    exp.setBorderArtEnabled(true);
-    exp.border_art_allow_ground_core = false;
+    settings.updateExperimentalAutoborder([](auto &e) {
+      e.resetToStrictRmeParity();
+      e.setBorderArtEnabled(true);
+      e.border_art_allow_ground_core = false;
+    });
     settings.setAutoBorder(true);
     DrawContext cpCtx{.brushSettings = &settings, .brushRegistry = &reg};
     std::vector<Position> vs;
     for (int32_t y = 9; y <= 12; ++y)
       for (int32_t x = 9; x <= 12; ++x) vs.emplace_back(x, y, 7);
     const auto cpDiffs =
-        Services::Autoborder::planDualGridCarpetArtFromVertices(cMap, *cp, vs, exp, cpCtx, 1u);
+        Services::Autoborder::planDualGridCarpetArtFromVertices(
+            cMap, *cp, vs, settings.getExperimentalAutoborder(), cpCtx, 1u);
     for (const auto &d : cpDiffs) {
       if (d.position == Position{10, 10, 7}) {
         require(d.after && tileHasItem(d.after.get(), 7200),

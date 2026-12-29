@@ -8,7 +8,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/Autoborder/StructureBarrierFilter.h"
 #include "Services/ClientDataService.h"
@@ -50,6 +50,7 @@ inline void runAutoborderFeatureCases() {
   auto checkPreviewMatchesCommit = [&](TestHarness &h, const Position &cursor,
                                        const char *label) {
     h.preview.updateCursor(cursor);
+    h.preview.prepare();
     const auto &tiles = h.preview.getPreviewTiles();
     std::map<Position, std::vector<uint32_t>> expected;
     for (const auto &pt : tiles) {
@@ -211,15 +212,17 @@ inline void runAutoborderFeatureCases() {
   {
     TestHarness h(64, 4); // 9x9
     auto *grass = makeGroundBrush(h.reg, "w17_drag_grass", 4526, 100);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true);
-    exp.edge_feathering_strength = 0.70f;
-    exp.edge_feathering_scale = 2;
-    exp.edge_feathering_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.70f;
+      exp.edge_feathering_scale = 2;
+      exp.edge_feathering_auto_reroll = false;
+    });
     ::TestHarness::setTestBrush(h.ctrl, grass);
     h.preview.rerollSeed();
     auto relPreview = [&](Position c) {
       h.preview.updateCursor(c);
+      h.preview.prepare();
       std::vector<Position> out; for (const auto &pt : h.preview.getPreviewTiles()) out.push_back(pt.relativePosition);
       std::sort(out.begin(), out.end()); return out;
     };
@@ -335,7 +338,12 @@ inline void runAutoborderFeatureCases() {
     carpetPtr->addAlignedItem(EdgeType::DSW, 4103, 10); carpetPtr->addAlignedItem(EdgeType::DSE, 4104, 10);
     auto *carpet = carpetPtr.get();
     h.reg.addBrush(std::move(carpetPtr));
-    h.reg.registerBorderItemMetadata(873, {3, EdgeType::E});
+    {
+      BorderBlock cliffBlk;
+      cliffBlk.setGroup(3);
+      cliffBlk.addItem(EdgeType::E, 873, 1);
+      h.reg.registerBorderBlockMetadata(cliffBlk);
+    }
 
     auto resetRoom = [&]() {
       h.map.clear();
@@ -369,6 +377,7 @@ inline void runAutoborderFeatureCases() {
 
     resetRoom();
     h.preview.updateCursor({20, 20, 7});
+    h.preview.prepare();
     require(h.preview.getPreviewTiles().empty(), "wall-anchored preview must be empty");
     require(!h.ctrl.applyBrush({20, 20, 7}), "wall-anchored commit must not mutate");
 
@@ -380,9 +389,11 @@ inline void runAutoborderFeatureCases() {
             "protectWalls indoor anchor must stay inside room");
 
     resetRoom();
-    h.settings.getMutableExperimentalAutoborder().setEdgeFeatheringEnabled(true);
-    h.settings.getMutableExperimentalAutoborder().edge_feathering_strength = 0.6f;
-    h.settings.getMutableExperimentalAutoborder().edge_feathering_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true);
+      exp.edge_feathering_strength = 0.6f;
+      exp.edge_feathering_auto_reroll = false;
+    });
     checkPreviewMatchesCommit(h, {22, 20, 7}, "protectWalls Smart-Auto");
     for (int32_t y = 15; y <= 25; ++y)
       for (int32_t x = 15; x <= 20; ++x)
@@ -390,8 +401,10 @@ inline void runAutoborderFeatureCases() {
                 "Smart-Auto must not leak through wall/window/door");
 
     resetRoom();
-    h.settings.getMutableExperimentalAutoborder().setBorderArtEnabled(true);
-    h.settings.getMutableExperimentalAutoborder().border_art_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setBorderArtEnabled(true);
+      exp.border_art_auto_reroll = false;
+    });
     checkPreviewMatchesCommit(h, {22, 20, 7}, "protectWalls Raw-Shape");
     for (int32_t y = 15; y <= 25; ++y)
       for (int32_t x = 15; x <= 20; ++x)
@@ -400,7 +413,7 @@ inline void runAutoborderFeatureCases() {
                 "Raw-Shape must not leak through wall/window/door");
 
     resetRoom();
-    h.settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
+    h.settings.resetExperimentalAutoborder();
     ::TestHarness::setTestBrush(h.ctrl, carpet);
     checkPreviewMatchesCommit(h, {22, 20, 7}, "protectWalls Carpet");
     for (int32_t y = 15; y <= 25; ++y)
@@ -434,8 +447,13 @@ inline void runAutoborderFeatureCases() {
     auto *water = makeGroundBrush(h.reg, "w17_pwater", 4608, 120);
     auto *lava = makeGroundBrush(h.reg, "w17_plava", 598, 150);
     auto *dirt = makeGroundBrush(h.reg, "w17_pdirt", 101, 200, 3100, true, true);
-    h.reg.registerBorderItemMetadata(873, {3, EdgeType::E});
-    h.reg.registerBorderItemMetadata(874, {3, EdgeType::S});
+    {
+      BorderBlock cliffBlk;
+      cliffBlk.setGroup(3);
+      cliffBlk.addItem(EdgeType::E, 873, 1);
+      cliffBlk.addItem(EdgeType::S, 874, 1);
+      h.reg.registerBorderBlockMetadata(cliffBlk);
+    }
 
     for (int32_t y = 14; y <= 26; ++y)
       for (int32_t x = 14; x <= 26; ++x)
@@ -470,6 +488,7 @@ inline void runAutoborderFeatureCases() {
     auto *dirt = makeGroundBrush(h.reg, "w17_big_dirt", 101, 200, 3200, true, true);
     ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     auto hasRealSprite = [](const std::vector<PreviewTileData> &tiles) {
       return std::any_of(tiles.begin(), tiles.end(), [](const auto &t) { return !t.items.empty(); });
     };
@@ -477,12 +496,14 @@ inline void runAutoborderFeatureCases() {
             "31x31 preview must emit real sprite items (not empty outline box)");
     h.settings.setStandardSize(25); // 51x51 (2601 tiles)
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     require(hasRealSprite(h.preview.getPreviewTiles()),
             "51x51 preview must emit real sprite items");
     h.settings.setExactBrushSize(true);
     h.settings.setBrushSizeAxes(100, 100);
-    h.settings.getMutableExperimentalAutoborder().setBorderArtEnabled(true);
+    h.settings.updateExperimentalAutoborder([](auto &exp) { exp.setBorderArtEnabled(true); });
     h.preview.updateCursor({64, 64, 7});
+    h.preview.prepare();
     require(hasRealSprite(h.preview.getPreviewTiles()),
             "100x100 Raw-Shape preview must emit real sprite items");
   }

@@ -47,8 +47,6 @@ public:
 
   [[nodiscard]] int getWidth() const noexcept { return width_; }
   [[nodiscard]] int getHeight() const noexcept { return height_; }
-  [[nodiscard]] int getAllocWidth() const noexcept { return alloc_width_; }
-  [[nodiscard]] int getAllocHeight() const noexcept { return alloc_height_; }
 
   [[nodiscard]] glm::vec2 getUvScale() const noexcept {
     if (alloc_width_ <= 0 || alloc_height_ <= 0) {

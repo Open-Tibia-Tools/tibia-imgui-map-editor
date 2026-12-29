@@ -35,8 +35,13 @@ using namespace MapEditor::Domain;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
+using PropertiesUiTestSupport::activateItem;
+using PropertiesUiTestSupport::activePopupTitle;
+using PropertiesUiTestSupport::activePopupWindow;
 using PropertiesUiTestSupport::clickScreenPos;
+using PropertiesUiTestSupport::findWindowContaining;
 using PropertiesUiTestSupport::MockDocumentSession;
+using PropertiesUiTestSupport::pressKey;
 using PropertiesUiTestSupport::PropertiesTestFixture;
 using PropertiesUiTestSupport::require;
 using PropertiesUiTestSupport::sendKey;
@@ -48,15 +53,11 @@ void testConfirmationDialogAndPatternAFooter() {
   ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-  // 1. ConfirmationDialog 3-button Pattern A + safe Esc + reset() drain
+  // 1. ConfirmationDialog 2/3-button Pattern A + safe Esc + reset() drain
   ConfirmationDialog dlg;
   dlg.show("Invalid Teleport Destination",
            "This teleport leads nowhere, or to a blocking tile.",
            "Save Anyway", false, "Change Destination");
-  require(dlg.getConfirmLabel() == "Save Anyway" &&
-              dlg.getCancelLabel() == "Change Destination" &&
-              dlg.getExtraActionLabel().empty(),
-          "ConfirmationDialog must store custom confirm/cancel labels");
 
   ConfirmationDialog::Result res = ConfirmationDialog::Result::None;
   auto stepDlg = [&]() {
@@ -68,8 +69,9 @@ void testConfirmationDialogAndPatternAFooter() {
     });
   };
   stepDlg();
-  require(res == ConfirmationDialog::Result::None && dlg.isOpen(),
-          "ConfirmationDialog opens on first rendered frame");
+  require(res == ConfirmationDialog::Result::None && dlg.isOpen() &&
+              activePopupTitle() == "Invalid Teleport Destination",
+          "ConfirmationDialog opens on first rendered frame with expected title");
 
   sendKey(ImGuiKey_Escape, true);
   stepDlg();
@@ -78,12 +80,20 @@ void testConfirmationDialogAndPatternAFooter() {
           "Esc in ConfirmationDialog returns safe Result::Cancelled");
 
   res = ConfirmationDialog::Result::None;
+  dlg.show("Invalid Teleport Destination",
+           "This teleport leads nowhere, or to a blocking tile.",
+           "Save Anyway", false, "Change Destination");
+  stepDlg();
+  tapPopupButton(stepDlg, 1); // 2-button layout: index 1 is Cancel (not ExtraAction)
+  require(res == ConfirmationDialog::Result::Cancelled && !dlg.isOpen(),
+          "2-button ConfirmationDialog places Cancel at index 1");
+
+  res = ConfirmationDialog::Result::None;
   dlg.show("Duplicate Unique ID", "Unique ID 5000 is already used at (2, 2, 7).",
            "Save Anyway", false, "Cancel", "Go To Conflict");
-  require(dlg.getExtraActionLabel() == "Go To Conflict",
-          "ConfirmationDialog stores extra action label");
   stepDlg();
-  require(dlg.isOpen() && res == ConfirmationDialog::Result::None,
+  require(dlg.isOpen() && activePopupTitle() == "Duplicate Unique ID" &&
+              res == ConfirmationDialog::Result::None,
           "3-button ConfirmationDialog opens cleanly");
 
   tapPopupButton(stepDlg, 1); // Middle button: Go To Conflict
@@ -106,16 +116,26 @@ void testConfirmationDialogAndPatternAFooter() {
   res = ConfirmationDialog::Result::None;
   dlg.show("Execute Replace", long_msg, "Execute Replace", false, "Cancel", "",
            "P");
-  require(dlg.getConfirmIcon() == "P" && dlg.getCancelLabel() == "Cancel",
-          "ConfirmationDialog stores optional confirm_icon alongside cancel_label");
   stepDlg();
-  require(dlg.isOpen() && res == ConfirmationDialog::Result::None,
-          "Long scrollable ConfirmationDialog opens cleanly");
+  require(dlg.isOpen() && activePopupTitle() == "Execute Replace" &&
+              findWindowContaining("##ConfirmMessageScroll") != nullptr &&
+              res == ConfirmationDialog::Result::None,
+          "Long scrollable ConfirmationDialog opens with scroll child");
   sendKey(ImGuiKey_Escape, true);
   stepDlg();
   sendKey(ImGuiKey_Escape, false);
   require(res == ConfirmationDialog::Result::Cancelled && !dlg.isOpen(),
           "Esc dismisses scrollable ConfirmationDialog cleanly");
+
+  res = ConfirmationDialog::Result::None;
+  dlg.show("Execute Replace", long_msg, "Execute Replace", false, "Cancel", "",
+           "P");
+  stepDlg();
+  ImGuiWindow *exec_popup = activePopupWindow();
+  require(exec_popup != nullptr, "Execute Replace modal popup open");
+  activateItem(exec_popup, exec_popup->GetID("P Execute Replace"), stepDlg);
+  require(res == ConfirmationDialog::Result::Confirmed && !dlg.isOpen(),
+          "Icon-prefixed primary CTA confirms cleanly");
 
   // 2. Pattern A renderOkCancelFooter: equal-width [OK] [Cancel], ok_disabled
   UI::Utils::OkCancelFooterResult foot_res{};
@@ -166,8 +186,17 @@ void testConfirmationDialogAndPatternAFooter() {
 
 void testValidationWarningQueue() {
   ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
+  ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   ConfirmationDialog dlg;
   ValidationWarningQueue queue;
+  ConfirmationDialog::Result last_res = ConfirmationDialog::Result::None;
+  auto stepDlg = [&]() {
+    runImGuiFrame([&]() {
+      if (const auto r = dlg.render(); r != ConfirmationDialog::Result::None) {
+        last_res = r;
+      }
+    });
+  };
 
   const Position conflict_a{3, 4, 7};
   const Position conflict_b{9, 10, 7};
@@ -195,33 +224,46 @@ void testValidationWarningQueue() {
        .cancel_label = "Cancel",
        .conflict_pos = conflict_b});
 
-  require(queue.enqueueWarnings(val, dlg) && queue.hasPending() &&
-              dlg.getTitle() == "Duplicate Unique ID" &&
-              dlg.getExtraActionLabel() == "Go To Conflict",
-          "ValidationWarningQueue enqueues only warnings and opens the first");
+  require(queue.enqueueWarnings(val, dlg) && queue.hasPending(),
+          "ValidationWarningQueue enqueues warnings");
+  stepDlg();
+  require(dlg.isOpen() && activePopupTitle() == "Duplicate Unique ID",
+          "ValidationWarningQueue opens the first warning modal");
 
-  const auto o1 =
-      queue.handleDialogResult(ConfirmationDialog::Result::Confirmed, dlg);
+  last_res = ConfirmationDialog::Result::None;
+  tapPopupButton(stepDlg, 0); // Save Anyway
+  require(last_res == ConfirmationDialog::Result::Confirmed && !dlg.isOpen(),
+          "Confirming first warning closes popup with Result::Confirmed");
+  const auto o1 = queue.handleDialogResult(last_res, dlg);
+  stepDlg();
   require(o1.kind == ValidationWarningQueue::OutcomeKind::Advanced &&
-              queue.hasPending() && dlg.getTitle() == "Duplicate Door ID",
+              queue.hasPending() && dlg.isOpen() &&
+              activePopupTitle() == "Duplicate Door ID",
           "Confirming first warning advances queue to second warning");
 
-  const auto o2 =
-      queue.handleDialogResult(ConfirmationDialog::Result::Confirmed, dlg);
+  last_res = ConfirmationDialog::Result::None;
+  tapPopupButton(stepDlg, 0); // Save Anyway
+  const auto o2 = queue.handleDialogResult(last_res, dlg);
   require(o2.kind == ValidationWarningQueue::OutcomeKind::AllConfirmed &&
               !queue.hasPending(),
           "Confirming final warning reports AllConfirmed and clears queue");
 
   require(queue.enqueueWarnings(val, dlg), "re-enqueue for JumpToConflict");
-  const auto jump =
-      queue.handleDialogResult(ConfirmationDialog::Result::ExtraAction, dlg);
+  stepDlg();
+  last_res = ConfirmationDialog::Result::None;
+  tapPopupButton(stepDlg, 1); // Middle button: Go To Conflict
+  require(last_res == ConfirmationDialog::Result::ExtraAction && !dlg.isOpen(),
+          "DuplicateUniqueId modal exposes Go To Conflict at index 1");
+  const auto jump = queue.handleDialogResult(last_res, dlg);
   require(jump.kind == ValidationWarningQueue::OutcomeKind::JumpToConflict &&
               jump.conflict_pos == conflict_a && !queue.hasPending(),
           "ExtraAction emits JumpToConflict with exact conflict_pos");
 
   require(queue.enqueueWarnings(val, dlg), "re-enqueue for Cancel");
-  const auto cancel_out =
-      queue.handleDialogResult(ConfirmationDialog::Result::Cancelled, dlg);
+  stepDlg();
+  last_res = ConfirmationDialog::Result::None;
+  pressKey(stepDlg, ImGuiKey_Escape);
+  const auto cancel_out = queue.handleDialogResult(last_res, dlg);
   require(cancel_out.kind == ValidationWarningQueue::OutcomeKind::Cancelled &&
               !queue.hasPending(),
           "Cancelled result clears ValidationWarningQueue");
@@ -286,20 +328,24 @@ void testTeleportAndContainerPickCoordinators() {
   runImGuiFrame([&]() {
     (void)find_dlg.render({.client_data = &fx.cd, .catalog_service = &catalog});
   });
-  const size_t all_count = find_dlg.filteredResultCount();
+  const size_t all_count = find_dlg.filteredIndices().size();
   find_dlg.close();
 
   ContainerPickCoordinator pick_coord;
   pick_coord.requestDirectContainerPick(
       {.session_id = 96, .pos = p, .container_instance_id = bp_id}, &find_dlg);
-  require(find_dlg.isOpen() && find_dlg.openOptions().only_pickupables &&
+  require(find_dlg.isOpen() &&
               pick_coord.ownsPicker(false) &&
               pick_coord.hasDirectPickForSession(96),
-          "requestDirectContainerPick opens pickupables-only picker");
+          "requestDirectContainerPick opens FindItemDialog with picker ownership");
   runImGuiFrame([&]() {
     (void)find_dlg.render({.client_data = &fx.cd, .catalog_service = &catalog});
   });
-  const size_t pick_count = find_dlg.filteredResultCount();
+  ImGuiWindow *picker_win = findWindowContaining("###FindItemDialog");
+  require(picker_win != nullptr &&
+              picker_win->LastFrameActive == ImGui::GetCurrentContext()->FrameCount,
+          "requestDirectContainerPick renders FindItemDialog window");
+  const size_t pick_count = find_dlg.filteredIndices().size();
   require(all_count > pick_count && pick_count > 0u,
           "only_pickupables=true excludes non-pickupable items in FindItemDialog");
   for (const size_t idx : find_dlg.filteredIndices()) {

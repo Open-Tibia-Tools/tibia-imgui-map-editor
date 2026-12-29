@@ -4,6 +4,7 @@
 #include "UI/Widgets/EntityListToolbar.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
+#include <array>
 #include <string>
 
 namespace MapEditor::UI {
@@ -50,7 +51,7 @@ private:
                              const std::string &name);
   void renderNameModal(const HardcodedPaletteContext &ctx);
 
-  char filterBuffer_[128] = {};
+  std::array<char, 128> filterBuffer_{};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   std::string selectedName_;
   std::string pendingDeleteName_;
@@ -61,7 +62,7 @@ private:
   bool nameModalOpen_ = false;
   bool nameModalIsRename_ = false;
   std::string renameSourceName_;
-  char nameBuf_[128] = {};
+  std::array<char, 128> nameBuf_{};
   std::string pendingCloseNameModalTitle_;
 
   ConfirmationDialog deleteConfirm_;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Domain/Outfit.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -59,7 +60,7 @@ private:
   size_t cached_outfit_count_ = 0;
   size_t cached_mount_count_ = 0;
 
-  char search_buf_[128]{};
+  std::array<char, 128> search_buf_{};
   int last_hovered_card_key_ = -1;
   int last_filter_kind_ = -1;
   std::string last_filter_key_;

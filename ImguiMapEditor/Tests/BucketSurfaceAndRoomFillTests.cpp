@@ -28,7 +28,7 @@
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/Map/WallMaterialSwap.h"
 #include "Services/Preview/PreviewService.h"
-#include "Services/Zones/ZoneToolRegistry.h"
+#include "Domain/Zones/ZoneToolRegistry.h"
 #include <iostream>
 #include <memory>
 

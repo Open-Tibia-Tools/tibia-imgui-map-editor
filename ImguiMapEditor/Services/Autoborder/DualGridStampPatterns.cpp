@@ -323,12 +323,12 @@ uint8_t decodeTileBorderBrushMask(const Domain::Tile &tile,
 }
 
 std::vector<Domain::Position> generateBorderArtStampVertices(
-    const Domain::Position &anchor, std::span<const Domain::Position> footprint, uint32_t seed, BorderArtStampPattern pattern) {
+    const Domain::Position &anchor, std::span<const Domain::Position> footprint, uint32_t seed, ::MapEditor::Brushes::BorderArtStampPattern pattern) {
   const int span = computeSpan(footprint);
   uint32_t rngSeed = Utils::kFnvOffsetBasis;
   Utils::mixSeed(rngSeed, seed); Utils::mixSeed(rngSeed, static_cast<uint32_t>(span)); Utils::mixSeed(rngSeed, static_cast<uint32_t>(pattern));
   std::mt19937 rng(rngSeed);
-  const auto offsets = (pattern == BorderArtStampPattern::BranchingVein)
+  const auto offsets = (pattern == ::MapEditor::Brushes::BorderArtStampPattern::BranchingVein)
                            ? generateBranchingVeinOffsets(span, rng) : generateMicroPatchOffsets(span, rng);
   std::vector<Domain::Position> result; result.reserve(offsets.size());
   for (const auto &o : offsets)

@@ -1,4 +1,5 @@
 #include "SprReader.h"
+#include "IO/SprBinaryCodec.h"
 #include "Utils/HashUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -32,56 +33,21 @@ void decodeRleToRgba(std::span<const uint8_t> compressed,
     }
 
     const uint8_t color_bpp = use_transparency ? 4u : 3u;
-    size_t read_pos = 0;
-    size_t pixel_index = 0;
-
-    while (read_pos < compressed.size() && pixel_index < SpriteData::SPRITE_PIXELS) {
-        if (read_pos + 2u > compressed.size()) {
-            break;
-        }
-        const uint16_t transparent_count = static_cast<uint16_t>(
-            compressed[read_pos] | (compressed[read_pos + 1u] << 8u));
-        read_pos += 2u;
-
-        if (pixel_index + transparent_count > SpriteData::SPRITE_PIXELS) {
-            break;
-        }
-        pixel_index += transparent_count;
-        if (pixel_index >= SpriteData::SPRITE_PIXELS) {
-            break;
-        }
-
-        if (read_pos + 2u > compressed.size()) {
-            break;
-        }
-        const uint16_t colored_count = static_cast<uint16_t>(
-            compressed[read_pos] | (compressed[read_pos + 1u] << 8u));
-        read_pos += 2u;
-
-        if (pixel_index + colored_count > SpriteData::SPRITE_PIXELS) {
-            break;
-        }
-
-        const size_t colored_bytes =
-            static_cast<size_t>(colored_count) * color_bpp;
-        if (read_pos + colored_bytes > compressed.size()) {
-            break;
-        }
-
-        for (uint16_t i = 0; i < colored_count; ++i) {
-            const uint8_t r = compressed[read_pos++];
-            const uint8_t g = compressed[read_pos++];
-            const uint8_t b = compressed[read_pos++];
-            const uint8_t a = use_transparency ? compressed[read_pos++] : 255u;
-
-            const size_t rgba_index = pixel_index * 4u;
-            out_rgba[rgba_index + 0u] = r;
-            out_rgba[rgba_index + 1u] = g;
-            out_rgba[rgba_index + 2u] = b;
-            out_rgba[rgba_index + 3u] = a;
-            ++pixel_index;
-        }
-    }
+    (void)SprBinary::walkRleStream<false>(
+        compressed, color_bpp, SpriteData::SPRITE_PIXELS,
+        [&out_rgba, use_transparency, color_bpp](size_t pixel_index,
+                                                 uint16_t colored_count,
+                                                 std::span<const uint8_t> run_bytes) noexcept {
+            for (uint16_t i = 0; i < colored_count; ++i) {
+                const size_t src = static_cast<size_t>(i) * color_bpp;
+                const size_t rgba_index = (pixel_index + i) * 4u;
+                out_rgba[rgba_index + 0u] = run_bytes[src + 0u];
+                out_rgba[rgba_index + 1u] = run_bytes[src + 1u];
+                out_rgba[rgba_index + 2u] = run_bytes[src + 2u];
+                out_rgba[rgba_index + 3u] = use_transparency ? run_bytes[src + 3u] : 255u;
+            }
+            return true;
+        });
 }
 
 [[nodiscard]] DecodedSprite makeEmptyDecodedSprite() {
@@ -106,109 +72,49 @@ bool readCompressedFromStream(std::ifstream& file,
         return false;
     }
     const uint32_t offset = offsets[sprite_id - 1u];
-    if (offset == 0u) {
-        out_empty = true;
+    uint16_t payload_size = 0;
+    const SprBinary::PayloadReadError err = SprBinary::readCompressedAtOffset(
+        file, offset, min_valid_offset, file_size, out_buf, out_empty, &payload_size);
+    if (err == SprBinary::PayloadReadError::Ok) {
         return true;
     }
-    const size_t off = static_cast<size_t>(offset);
-    if (off < min_valid_offset || off + 5u > file_size) {
-        if (log_warnings) {
+    if (log_warnings) {
+        if (err == SprBinary::PayloadReadError::InvalidOffset) {
             spdlog::warn("SprReader: invalid sprite {} offset {} (min={}, file_size={})",
                          sprite_id, offset, min_valid_offset, file_size);
-        }
-        return false;
-    }
-    file.seekg(static_cast<std::streamoff>(off + 3u), std::ios::beg);
-    if (!file) {
-        file.clear();
-        return false;
-    }
-    uint16_t size = 0;
-    file.read(reinterpret_cast<char*>(&size), 2);
-    if (!file) {
-        file.clear();
-        return false;
-    }
-    if (off + 5u + static_cast<size_t>(size) > file_size) {
-        if (log_warnings) {
+        } else if (err == SprBinary::PayloadReadError::LengthOverflow) {
             spdlog::warn("SprReader: sprite {} payload length {} overflows file size {}",
-                         sprite_id, size, file_size);
+                         sprite_id, payload_size, file_size);
         }
-        return false;
     }
-    if (size == 0u) {
-        out_empty = true;
-        return true;
-    }
-    out_buf.resize(size);
-    file.read(reinterpret_cast<char*>(out_buf.data()), size);
-    if (!file) {
-        file.clear();
-        return false;
-    }
-    return true;
+    return false;
 }
 
 bool hasVisiblePixelsInRle(std::span<const uint8_t> compressed,
                            bool use_transparency) noexcept {
+    bool visible = false;
     const uint8_t color_bpp = use_transparency ? 4u : 3u;
-    size_t read_pos = 0;
-    size_t pixel_index = 0;
-
-    while (read_pos < compressed.size() &&
-           pixel_index < SpriteData::SPRITE_PIXELS) {
-        if (read_pos + 2 > compressed.size()) {
-            break;
-        }
-        const uint16_t transparent_count = static_cast<uint16_t>(
-            compressed[read_pos] | (compressed[read_pos + 1] << 8));
-        read_pos += 2;
-
-        if (pixel_index + transparent_count > SpriteData::SPRITE_PIXELS) {
-            break;
-        }
-        pixel_index += transparent_count;
-
-        if (pixel_index >= SpriteData::SPRITE_PIXELS) {
-            break;
-        }
-
-        if (read_pos + 2 > compressed.size()) {
-            break;
-        }
-        const uint16_t colored_count = static_cast<uint16_t>(
-            compressed[read_pos] | (compressed[read_pos + 1] << 8));
-        read_pos += 2;
-
-        if (pixel_index + colored_count > SpriteData::SPRITE_PIXELS) {
-            break;
-        }
-
-        const size_t colored_bytes =
-            static_cast<size_t>(colored_count) * color_bpp;
-        if (read_pos + colored_bytes > compressed.size()) {
-            break;
-        }
-
-        if (!use_transparency) {
-            if (colored_count > 0) {
+    (void)SprBinary::walkRleStream<false>(
+        compressed, color_bpp, SpriteData::SPRITE_PIXELS,
+        [&visible, use_transparency](size_t /*pixel_index*/,
+                                     uint16_t colored_count,
+                                     std::span<const uint8_t> run_bytes) noexcept {
+            if (!use_transparency) {
+                if (colored_count > 0u) {
+                    visible = true;
+                    return false;
+                }
                 return true;
             }
-        } else {
             for (uint16_t i = 0; i < colored_count; ++i) {
-                const uint8_t alpha =
-                    compressed[read_pos + static_cast<size_t>(i) * 4u + 3u];
-                if (alpha != 0) {
-                    return true;
+                if (run_bytes[static_cast<size_t>(i) * 4u + 3u] != 0u) {
+                    visible = true;
+                    return false;
                 }
             }
-        }
-
-        read_pos += colored_bytes;
-        pixel_index += colored_count;
-    }
-
-    return false;
+            return true;
+        });
+    return visible;
 }
 
 class SprThreadLocalReader final : public ISpriteSource {
@@ -362,64 +268,21 @@ SprResult SprReader::open(const std::filesystem::path& path,
         return result;
     }
     file_size_ = static_cast<size_t>(end_pos);
-    file_.seekg(0, std::ios::beg);
-
-    const size_t header_size = extended_ ? 8u : 6u;
-    if (file_size_ < header_size) {
-        result.error = "SPR file too small for header";
-        return result;
-    }
-
-    uint32_t signature = 0;
-    file_.read(reinterpret_cast<char*>(&signature), 4);
-    if (!file_) {
-        result.error = "Failed to read signature";
-        return result;
-    }
-
-    result.signature = signature;
-    signature_ = signature;
-
-    if (expected_signature != 0 && signature != expected_signature) {
-        result.error = "Signature mismatch. Expected: " +
-                       std::to_string(expected_signature) +
-                       ", Got: " + std::to_string(signature);
-        return result;
-    }
-
-    if (extended_) {
-        file_.read(reinterpret_cast<char*>(&sprite_count_), 4);
-    } else {
-        uint16_t count16 = 0;
-        file_.read(reinterpret_cast<char*>(&count16), 2);
-        sprite_count_ = count16;
-    }
-
-    if (!file_) {
-        result.error = "Failed to read sprite count";
-        return result;
-    }
-
-    const uint64_t min_offset = static_cast<uint64_t>(header_size) + static_cast<uint64_t>(sprite_count_) * 4u;
-    if (min_offset > file_size_) {
-        result.error = "SPR offset table exceeds file size";
+    SprBinary::HeaderLayout hdr;
+    auto offsets = std::make_shared<std::vector<uint32_t>>();
+    if (!SprBinary::readHeaderAndOffsets(file_, file_size_, extended_, expected_signature,
+                                         /*max_sprite_count=*/0u, hdr, *offsets, &result.error)) {
+        result.signature = hdr.signature;
+        signature_ = hdr.signature;
         sprite_count_ = 0;
         return result;
     }
-    min_valid_offset_ = static_cast<size_t>(min_offset);
+
+    result.signature = hdr.signature;
+    signature_ = hdr.signature;
+    min_valid_offset_ = hdr.min_valid_offset;
+    sprite_count_ = hdr.sprite_count;
     result.sprite_count = sprite_count_;
-
-    auto offsets = std::make_shared<std::vector<uint32_t>>(sprite_count_);
-    if (sprite_count_ > 0) {
-        file_.read(reinterpret_cast<char*>(offsets->data()),
-                   static_cast<std::streamsize>(sprite_count_) * 4);
-    }
-
-    if (!file_) {
-        result.error = "Failed to read sprite offsets";
-        sprite_count_ = 0;
-        return result;
-    }
 
     // Compute content fingerprint from header, full offset table, and sampled payloads.
     uint64_t fp = Utils::kFnv64OffsetBasis;

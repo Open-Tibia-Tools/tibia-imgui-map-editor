@@ -18,7 +18,7 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"
@@ -154,6 +154,7 @@ inline void testRawOwnershipDoodadAndItemFactory() {
   // RawBrushPreviewProvider replacement ground emits Pass 0 erase mask.
   Preview::RawBrushPreviewProvider rawPrev(101u, 1u, &settings, &map, &reg, &cd);
   rawPrev.updateCursorPosition(pos);
+  rawPrev.prepare();
   const auto &prevTiles = rawPrev.getTiles();
   requireCheck(prevTiles.size() == 1 && prevTiles[0].is_erase_preview,
                "RawBrushPreviewProvider over existing ground must emit Pass 0 erase mask");

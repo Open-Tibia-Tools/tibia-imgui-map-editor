@@ -7,14 +7,14 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
-#include "Services/BrushSettingsService.h"
+#include "Brushes/Core/IBrushSettings.h"
 #include <algorithm>
 
 namespace MapEditor::Services::Preview {
 
 SpawnPreviewProvider::SpawnPreviewProvider(
-    const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map,
-    bool isNpcSpawn)
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
+    const Domain::ChunkedMap *map, bool isNpcSpawn)
     : brushSettings_(brushSettings), map_(map), isNpcSpawn_(isNpcSpawn) {
   buildSquarePreview();
 }
@@ -44,8 +44,7 @@ bool SpawnPreviewProvider::isInvalidAt(const Domain::Position &pos) const {
   return isNpcSpawn_ ? spawn->hasNpcs() : spawn->hasMonsters();
 }
 
-const std::vector<PreviewTileData> &SpawnPreviewProvider::getTiles() const {
-  // Check if radius or placement validity changed
+void SpawnPreviewProvider::prepare() {
   const int currentRadius =
       hasDragOverride_ ? dragRadius_
                        : (brushSettings_ ? brushSettings_->getDefaultSpawnRadius()
@@ -61,6 +60,9 @@ const std::vector<PreviewTileData> &SpawnPreviewProvider::getTiles() const {
     buildSquarePreview();
     needsRegen_ = false;
   }
+}
+
+const std::vector<PreviewTileData> &SpawnPreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -68,7 +70,10 @@ PreviewBounds SpawnPreviewProvider::getBounds() const { return bounds_; }
 
 void SpawnPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
-  anchor_ = cursor;
+  if (cursor != anchor_) {
+    anchor_ = cursor;
+    needsRegen_ = true;
+  }
 }
 
 void SpawnPreviewProvider::regenerate() {
@@ -92,7 +97,7 @@ void SpawnPreviewProvider::clearSpawnDragOverride() {
   }
 }
 
-void SpawnPreviewProvider::buildSquarePreview() const {
+void SpawnPreviewProvider::buildSquarePreview() {
   tiles_.clear();
   bounds_ = PreviewBounds();
 

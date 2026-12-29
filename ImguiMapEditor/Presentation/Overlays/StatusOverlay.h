@@ -5,9 +5,9 @@
 #include "Domain/Position.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <chrono>
+#include <cstddef>
 #include <glm/glm.hpp>
 #include <imgui.h>
-#include <string>
 
 namespace MapEditor::Presentation {
 

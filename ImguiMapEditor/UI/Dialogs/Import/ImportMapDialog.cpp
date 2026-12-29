@@ -43,7 +43,6 @@ void ImportMapDialog::renderFileSection(float frame_h) {
           .filter_name = "OTBM Files",
           .filter_spec = "otbm",
           .frame_height = frame_h,
-          .custom_browse = &on_browse_,
           .file_dialog_service = file_dialog_service_,
           .owner_token = file_dialog_owner_.token(),
           .on_async_picked =

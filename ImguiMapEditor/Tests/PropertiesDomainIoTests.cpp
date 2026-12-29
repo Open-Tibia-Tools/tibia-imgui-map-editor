@@ -255,9 +255,6 @@ void testItemDefinitionMetadataAndResolver(const fs::path &dir) {
   // 1) DatReaderBase: WRITABLE vs WRITABLE_ONCE
   {
     struct TestDatReader final : DatReaderBase {
-      std::pair<uint32_t, uint32_t> getVersionRange() const override {
-        return {1098u, 1098u};
-      }
       const char *getName() const override { return "TestDatReader"; }
     };
 
@@ -536,11 +533,11 @@ void testHistoryRevisionBumpAndMapPropertiesDelta() {
   map.setZoneFile("old-zones.xml");
   map.setWaypointFile("old-waypoints.xml");
 
-  const size_t entriesBeforeNoOp = hist.entryCount();
+  const std::string descBeforeNoOp = hist.getUndoDescription();
   hist.beginOperation("No-op map props", ActionType::Properties);
   hist.recordMapPropertiesBefore(&map);
   hist.endOperation(&map);
-  require(hist.entryCount() == entriesBeforeNoOp,
+  require(hist.getUndoDescription() == descBeforeNoOp,
           "Unchanged MapPropertiesDelta must not push history entry");
 
   // 3) MapPropertiesDelta: edit + undo + redo across all fields
@@ -555,7 +552,7 @@ void testHistoryRevisionBumpAndMapPropertiesDelta() {
   map.setWaypointFile("new-waypoints.xml");
   hist.endOperation(&map);
 
-  require(hist.entryCount() == entriesBeforeNoOp + 1u,
+  require(hist.getUndoDescription() == "Edit map properties",
           "MapPropertiesDelta edit must push history entry");
 
   require(!hist.undo(&map).empty(), "Undo MapPropertiesDelta failed");

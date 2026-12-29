@@ -7,8 +7,9 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/IClientDataProvider.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
@@ -115,11 +116,11 @@ uint16_t pickWeightedBorderItem(
 
 std::vector<Domain::Position> collectBorderOnlyFillPositions(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const ClientDataService *clientData, const GroundFillSeed &seed,
+    const Domain::IClientDataProvider *clientData, const GroundFillSeed &seed,
     const GroundPatchMatcher &matcher, int32_t maxRadius, bool constrainToRoom,
     size_t maxTiles, bool &cappedOut) {
   std::vector<Domain::Position> positions;
-  std::unordered_set<Domain::Position, Fill::FillPosHash> visited;
+  std::unordered_set<Domain::Position> visited;
   std::queue<Domain::Position> queue;
 
   visited.insert(seed.seedPos);
@@ -175,7 +176,7 @@ std::vector<Domain::Position> collectBorderOnlyFillPositions(
 
 bool swapBorderItemsOnTile(Domain::Tile &after,
                            const Brushes::BrushRegistry &registry,
-                           const ClientDataService *clientData,
+                           const Domain::IClientDataProvider *clientData,
                            const Brushes::GroundBrush *sourceBrush,
                            const Brushes::GroundBrush &activeBrush,
                            const GroundPatchMatcher &matcher,
@@ -224,7 +225,7 @@ bool swapBorderItemsOnTile(Domain::Tile &after,
 
 GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
                                        const Brushes::BrushRegistry &registry,
-                                       const ClientDataService *clientData,
+                                       const Domain::IClientDataProvider *clientData,
                                        const GroundFillSeed &seed,
                                        const Brushes::GroundBrush &activeBrush,
                                        const Brushes::DrawContext &drawCtx,

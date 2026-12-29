@@ -13,7 +13,7 @@ namespace Domain {
 
 /**
  * Represents a supported Tibia client version
- * Contains version info, paths to client data files, feature flags, and dirty tracking
+ * Contains version info, paths to client data files, and feature flags
  */
 class ClientVersion {
 public:
@@ -46,11 +46,6 @@ public:
   }
 
   void setOtbMajor(uint32_t major) { otb_major_ = major; }
-  void setOtbmVersion(uint32_t ver) {
-    if (ver >= kOtbmVersionMin && ver <= kOtbmVersionMax) {
-      map_versions_supported_ = {ver};
-    }
-  }
 
   // File signatures (for validation)
   uint32_t getDatSignature() const { return dat_signature_; }
@@ -116,12 +111,6 @@ public:
   }
   void setFrameGroupsOverride(std::optional<bool> v) {
     frame_groups_override_ = v;
-  }
-
-  void clearFeatureOverrides() {
-    extended_override_.reset();
-    frame_durations_override_.reset();
-    frame_groups_override_.reset();
   }
 
   // Feature resolution: explicit overrides always win (allowing users to disable
@@ -197,18 +186,8 @@ public:
   std::filesystem::path resolveDataPath(
       const std::filesystem::path &data_root = {}) const;
 
-  // Auto-detect data directory: checks if <data_root>/[version]/ exists
-  void autoDetectDataDirectory(const std::filesystem::path &data_root = {});
-
   const std::string &getDescription() const { return description_; }
   void setDescription(const std::string &desc) { description_ = desc; }
-
-  // Dirty tracking (backup/restore for undo in editor)
-  bool isDirty() const { return is_dirty_; }
-  void markDirty() { is_dirty_ = true; }
-  void clearDirty() { is_dirty_ = false; }
-  void backup();
-  void restore();
 
 private:
   std::filesystem::path resolveClientSubpath(const std::string &file_or_path) const;
@@ -233,33 +212,8 @@ private:
   std::optional<bool> extended_override_;
   std::optional<bool> frame_durations_override_;
   std::optional<bool> frame_groups_override_;
-  bool is_dirty_ = false;
   std::filesystem::path custom_items_db_path_;
   std::filesystem::path custom_items_xml_path_;
-
-  struct BackupData {
-    uint32_t version = 0;
-    std::string name;
-    uint32_t otb_version = 0;
-    uint32_t otb_major = 0;
-    std::vector<uint32_t> map_versions_supported;
-    uint32_t dat_signature = 0;
-    uint32_t spr_signature = 0;
-    std::filesystem::path client_path;
-    std::string data_directory;
-    std::string description;
-    std::string metadata_file;
-    std::string sprites_file;
-    ItemDataSource data_source = ItemDataSource::OTB;
-    bool is_default = false;
-    bool transparency = false;
-    std::optional<bool> extended_override;
-    std::optional<bool> frame_durations_override;
-    std::optional<bool> frame_groups_override;
-    DatFormat dat_format = DatFormat::Unknown;
-    std::filesystem::path custom_items_db_path;
-    std::filesystem::path custom_items_xml_path;
-  } backup_data_;
 };
 
 } // namespace Domain

@@ -458,17 +458,19 @@ void runLightToggleAndSwimmingGl(
   require(p_dark[0] < 20, "Dark room with unlit lamp must stay dark, got r=" +
                               std::to_string(p_dark[0]));
 
-  require(Services::GamePreview::PreviewPlayerSimulator::executeRmbActionNow(
-              st, {101, 100, 7}, map, &cd),
+  require(Services::GamePreview::PreviewPlayerSimulator::requestRmbInteract(
+              st, {101, 100, 7}, map, &cd, 1098),
           "RMB lamp toggle ON failed");
+  Services::GamePreview::PreviewPlayerSimulator::update(st, map, &cd, 1098, 0);
   const auto p_lit = sampleAt(2, 0, false);
   require(p_lit[0] > 120,
           "Lit wall lamp must brighten adjacent tile via PreviewLightMap, got r=" +
               std::to_string(p_lit[0]));
 
-  require(Services::GamePreview::PreviewPlayerSimulator::executeRmbActionNow(
-              st, {101, 100, 7}, map, &cd),
+  require(Services::GamePreview::PreviewPlayerSimulator::requestRmbInteract(
+              st, {101, 100, 7}, map, &cd, 1098),
           "RMB lamp toggle OFF failed");
+  Services::GamePreview::PreviewPlayerSimulator::update(st, map, &cd, 1098, 0);
   const auto p_dark_again = sampleAt(2, 0, false);
   require(p_dark_again[0] < 20,
           "Extinguished wall lamp must darken room again, got r=" +

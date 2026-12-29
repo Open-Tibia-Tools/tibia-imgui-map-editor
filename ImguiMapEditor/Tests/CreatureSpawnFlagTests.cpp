@@ -34,10 +34,12 @@
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/ViewSettings.h"
+#include "Services/Zones/TileFlagClusters.h"
+#include "Services/Zones/TileFlagColors.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
-#include "Utils/TileFlagClusters.h"
-#include "Utils/TileFlagColors.h"
+#include "UI/Map/MapViewCamera.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -411,11 +413,13 @@ void testSpawnBrushDragCountAndXml() {
   wt->setCreature(std::make_unique<Domain::Creature>("Rat", 60, 2, false));
   const auto outMonPath = writeTempFile(tmp.path, "out_mon.xml", "");
   const auto outNpcPath = writeTempFile(tmp.path, "out_npc.xml", "");
-  require(IO::SpawnXmlWriter::write(outMonPath, writeMap,
-                                    IO::SpawnKindFilter::MonstersOnly),
+  require(IO::SpawnXmlWriter::write(
+              outMonPath, writeMap,
+              IO::SpawnWriteOptions{.filter = IO::SpawnKindFilter::MonstersOnly}).success,
           "SpawnXmlWriter monsters failed");
-  require(IO::SpawnXmlWriter::write(outNpcPath, writeMap,
-                                    IO::SpawnKindFilter::NpcsOnly),
+  require(IO::SpawnXmlWriter::write(
+              outNpcPath, writeMap,
+              IO::SpawnWriteOptions{.filter = IO::SpawnKindFilter::NpcsOnly}).success,
           "SpawnXmlWriter npcs failed");
   Domain::ChunkedMap roundTrip;
   roundTrip.getOrCreateTile(truePos);
@@ -593,17 +597,20 @@ void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
     Services::Preview::CreaturePreviewProvider preview(
         "Armenius", &settings, 2, armNpcPtr, &map);
     preview.updateCursorPosition(pos);
+    preview.prepare();
     const auto &normalTiles = preview.getTiles();
     require(normalTiles.size() == 1 && !normalTiles[0].is_erase_preview &&
                 normalTiles[0].is_invalid,
             "CreaturePreviewProvider must mark tile without spawn invalid when auto_create_spawn=false");
 
     settings.setAutoCreateSpawn(true);
+    preview.prepare();
     const auto &afterSettingsTiles = preview.getTiles();
     require(afterSettingsTiles.size() == 1 && !afterSettingsTiles[0].is_invalid,
             "CreaturePreviewProvider must invalidate on BrushSettingsService revision change");
 
     preview.updateModifiers(Brushes::Modifiers::Ctrl);
+    preview.prepare();
     const auto &eraseTiles = preview.getTiles();
     require(eraseTiles.size() == 1 && !eraseTiles[0].is_erase_preview &&
                 eraseTiles[0].is_invalid &&
@@ -617,6 +624,7 @@ void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
 
     tile->removeCreature();
     map.markChanged();
+    preview.prepare();
     const auto &eraseEmptyTiles = preview.getTiles();
     require(eraseEmptyTiles.size() == 1 &&
                 !eraseEmptyTiles[0].is_erase_preview &&
@@ -653,14 +661,11 @@ void testSpawnLabelOverlayFloorFiltering() {
           "Only Floor 15 spawn should be collected with creature_count == 1");
 
   struct ImGuiGuard {
+    UI::ImGuiContextData ctx_data{};
     ImGuiContext *ctx = nullptr;
-    ~ImGuiGuard() {
-      if (ctx) {
-        ImGui::EndFrame();
-        ImGui::DestroyContext(ctx);
-      }
-    }
-  } guard{ImGui::CreateContext()};
+    ImGuiGuard() : ctx(ImGui::CreateContext()) { (void)UI::attachImGuiContextData(&ctx_data); }
+    ~ImGuiGuard() { if (ctx) { ImGui::EndFrame(); (void)UI::detachImGuiContextData(&ctx_data); ImGui::DestroyContext(ctx); } }
+  } guard;
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr;
   io.DisplaySize = ImVec2(256.0f, 256.0f);
@@ -673,33 +678,30 @@ void testSpawnLabelOverlayFloorFiltering() {
   ImGui::NewFrame();
 
   Rendering::SpawnLabelOverlay overlay;
+  UI::MapViewCamera cam;
+  cam.setCameraPosition(100.5f, 100.5f);
+  cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(256.0f, 256.0f));
+  cam.setZoom(1.0f);
   ImDrawList dl(ImGui::GetDrawListSharedData());
+  auto renderFloor = [&](int floor) {
+    cam.setCurrentFloor(floor);
+    dl._ResetForNewFrame();
+    dl.PushTexture(io.Fonts->TexRef);
+    dl.PushClipRectFullScreen();
+    overlay.renderFromCollector(&dl, cam, &collector, view, true);
+  };
 
   // Viewing Floor 14: Floor 15 spawn border and count badge MUST NOT render.
-  dl._ResetForNewFrame();
-  dl.PushTexture(io.Fonts->TexRef);
-  dl.PushClipRectFullScreen();
-  overlay.renderFromCollector(&dl, &collector, &map, view, true,
-                              glm::vec2(100.5f, 100.5f), glm::vec2(0.0f, 0.0f),
-                              glm::vec2(256.0f, 256.0f), 14, 1.0f);
+  renderFloor(14);
   const int f14Verts = dl.VtxBuffer.Size;
 
   // Viewing Floor 15: Floor 15 spawn border and count badge '1' MUST render.
-  dl._ResetForNewFrame();
-  dl.PushTexture(io.Fonts->TexRef);
-  dl.PushClipRectFullScreen();
-  overlay.renderFromCollector(&dl, &collector, &map, view, true,
-                              glm::vec2(100.5f, 100.5f), glm::vec2(0.0f, 0.0f),
-                              glm::vec2(256.0f, 256.0f), 15, 1.0f);
+  renderFloor(15);
   bool hasBorder = false;
   bool hasCountText = false;
   for (int i = 0; i < dl.VtxBuffer.Size; ++i) {
-    if (dl.VtxBuffer[i].col == Config::Colors::SPAWN_RADIUS_BORDER) {
-      hasBorder = true;
-    }
-    if (dl.VtxBuffer[i].col == Config::Colors::SPAWN_BADGE_TEXT) {
-      hasCountText = true;
-    }
+    hasBorder |= (dl.VtxBuffer[i].col == Config::Colors::SPAWN_RADIUS_BORDER);
+    hasCountText |= (dl.VtxBuffer[i].col == Config::Colors::SPAWN_BADGE_TEXT);
   }
 
   require(f14Verts == 0,

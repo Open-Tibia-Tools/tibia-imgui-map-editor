@@ -124,47 +124,6 @@ SecResult SecReader::read(
     return result;
 }
 
-SecResult SecReader::scanBounds(const std::filesystem::path& directory) {
-    SecResult result;
-    
-    std::error_code ec;
-    if (!std::filesystem::exists(directory, ec) || ec ||
-        !std::filesystem::is_directory(directory, ec) || ec) {
-        result.error = "Directory does not exist";
-        return result;
-    }
-    
-    for (std::filesystem::directory_iterator it(directory, ec), end;
-         !ec && it != end; it.increment(ec)) {
-        std::error_code entry_ec;
-        if (!it->is_regular_file(entry_ec) || entry_ec) continue;
-        
-        if (!Utils::equalsIgnoreCaseAscii(
-                Utils::fromUtf8Path(it->path().extension()), ".sec")) {
-            continue;
-        }
-        
-        int x, y, z;
-        if (parseFilename(Utils::fromUtf8Path(it->path().filename()), x, y, z)) {
-            result.sector_count++;
-            result.sector_x_min = std::min(result.sector_x_min, x);
-            result.sector_x_max = std::max(result.sector_x_max, x);
-            result.sector_y_min = std::min(result.sector_y_min, y);
-            result.sector_y_max = std::max(result.sector_y_max, y);
-            result.sector_z_min = std::min(result.sector_z_min, z);
-            result.sector_z_max = std::max(result.sector_z_max, z);
-        }
-    }
-    
-    if (result.sector_count > 0) {
-        result.success = true;
-    } else {
-        result.error = "No .sec files found";
-    }
-    
-    return result;
-}
-
 bool SecReader::readSector(
     const std::filesystem::path& file,
     int sector_x, int sector_y, int sector_z,

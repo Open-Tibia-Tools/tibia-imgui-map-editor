@@ -53,11 +53,6 @@ public:
     void nextToken();
 
     /**
-     * Read and expect an identifier, returning it
-     */
-    std::string readIdentifier();
-
-    /**
      * Read and expect a number, returning it
      */
     int readNumber();

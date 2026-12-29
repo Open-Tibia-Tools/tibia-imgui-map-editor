@@ -7,20 +7,17 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Item;
 namespace History {
 class HistoryManager;
 }
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-class ClientDataService;
-} // namespace MapEditor::Services
-
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
+class IBrushSettings;
 
 /**
  * Stateless tile-level item/door/creature rotation and door-switching operations.
@@ -36,8 +33,8 @@ public:
     Domain::ChunkedMap *map = nullptr;
     Domain::History::HistoryManager *history = nullptr;
     const BrushRegistry *registry = nullptr;
-    const Services::ClientDataService *clientData = nullptr;
-    const Services::BrushSettingsService *settings = nullptr;
+    const Domain::IClientDataProvider *clientData = nullptr;
+    const IBrushSettings *settings = nullptr;
     const NotifyCallback *onTilesMutated = nullptr;
   };
 

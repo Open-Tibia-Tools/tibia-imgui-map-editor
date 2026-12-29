@@ -2,12 +2,10 @@
 
 #include "Core/IFileDialogService.h"
 #include "Domain/MinimapViewState.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include <cstdint>
 #include <functional>
 #include <imgui.h>
-#include <memory>
 #include <utility>
 
 namespace MapEditor {
@@ -88,13 +86,14 @@ public:
 private:
   void renderToolbar();
   void renderCanvasAndOverlays();
+  void renderCanvasOverlays(ImDrawList *dl, ImVec2 canvas_pos) const;
+  void handleCanvasInput(ImVec2 canvas_pos, bool hovered);
   void renderContextMenu();
-  void renderFooter(bool hovered, int32_t hover_x, int32_t hover_y);
+  void renderFooter(bool hovered, int32_t hover_x, int32_t hover_y) const;
   void savePngSnapshot();
   void centerOnCamera();
 
   Rendering::MinimapRenderer renderer_;
-  std::unique_ptr<Rendering::ChunkedMapMinimapSource> data_source_;
   Rendering::GpuDevice *gpu_device_ = nullptr;
   Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
   Rendering::GpuStagingRing *staging_ring_ = nullptr;

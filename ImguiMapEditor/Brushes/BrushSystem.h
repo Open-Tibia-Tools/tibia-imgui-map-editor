@@ -10,8 +10,6 @@
 namespace MapEditor {
 
 namespace Services {
-class ClientDataService;
-class SpriteManager;
 class ConfigService;
 } // namespace Services
 

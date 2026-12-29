@@ -148,21 +148,27 @@ inline void drawRemoveCornerBadge(ImDrawList *dl, ImVec2 cell_min,
   return m.x >= r.min.x && m.x <= r.max.x && m.y >= r.min.y && m.y <= r.max.y;
 }
 
+struct RuleSlotVisualOptions {
+  bool show_labels = false;
+  bool selected = false;
+  bool hovered = false;
+  bool dimmed = false;
+};
+
 inline void drawRuleItemSlotVisual(ImDrawList *dl, ImVec2 c_min, ImVec2 c_max,
                                    float icon_sz, uint16_t item_id,
-                                   bool show_labels, bool selected,
-                                   bool hovered, bool dimmed,
+                                   const RuleSlotVisualOptions &opts,
                                    const ReplaceDialogRenderContext &ctx,
                                    const PaletteSlotColors &slot_colors,
                                    int64_t anim_ms) {
-  const ReplaceGridSlotVisuals vis =
-      resolveReplaceGridSlotVisuals(ctx, item_id, nullptr, hovered, anim_ms);
+  const ReplaceGridSlotVisuals vis = resolveReplaceGridSlotVisuals(
+      ctx, item_id, nullptr, opts.hovered, anim_ms);
   const Domain::ItemType *type =
-      (show_labels && ctx.item_store)
+      (opts.show_labels && ctx.item_store)
           ? ctx.item_store->getItemTypeByServerId(item_id)
           : nullptr;
   const std::string label =
-      show_labels ? formatRawDisplayName(item_id, type) : std::string{};
+      opts.show_labels ? formatRawDisplayName(item_id, type) : std::string{};
   renderGridSlot(dl,
                  {.cellMin = c_min,
                   .cellMax = c_max,
@@ -171,13 +177,13 @@ inline void drawRuleItemSlotVisual(ImDrawList *dl, ImVec2 c_min, ImVec2 c_max,
                   .label = label,
                   .dogEarCategory = vis.dog_ear,
                   .indicator = vis.indicator,
-                  .showLabels = show_labels,
+                  .showLabels = opts.show_labels,
                   .showDogEar = true,
                   .showDecayBadge = vis.show_decay,
-                  .selected = selected,
-                  .hovered = hovered},
+                  .selected = opts.selected,
+                  .hovered = opts.hovered},
                  slot_colors);
-  if (dimmed) {
+  if (opts.dimmed) {
     ImVec4 veil = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
     veil.w = 0.58f;
     dl->AddRectFilled(c_min, c_max, ImGui::ColorConvertFloat4ToU32(veil), 0.0f);
@@ -297,9 +303,11 @@ inline void renderInteractiveRuleCell(
                         selection->index == p.index;
   ImDrawList *dl = ImGui::GetWindowDrawList();
   detail::drawRuleItemSlotVisual(dl, c_min, c_max, p.icon_size, item_id,
-                                 p.show_labels, selected || swap_hovered,
-                                 hovered, dimmed, *p.ctx, *p.slot_colors,
-                                 p.anim_ms);
+                                 {.show_labels = p.show_labels,
+                                  .selected = selected || swap_hovered,
+                                  .hovered = hovered,
+                                  .dimmed = dimmed},
+                                 *p.ctx, *p.slot_colors, p.anim_ms);
   if (swap_hovered) {
     drawTargetSwapHoverOverlay(dl, c_min, c_max);
   } else if (hovered && !drag_active) {

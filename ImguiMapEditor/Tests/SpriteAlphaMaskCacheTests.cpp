@@ -1,6 +1,6 @@
-#include "Application/Selection/HoverContourOcclusion.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/HoverContourOcclusion.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -10,8 +10,10 @@
 #include "Rendering/Sprites/SpriteVisualSignatureCache.h"
 #include "Services/ClientDataService.h"
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -101,8 +103,6 @@ void testEmptySpriteZeroSlabWords() {
 
   require(cache.hasMask(10), "empty sprite must still register as present");
   require(cache.size() == 1, "empty sprite counts in size()");
-  require(cache.slabWordCount() == 0,
-          "empty sprite must consume 0 bit-slab words");
   require(!cache.isPixelOpaque(10, 16, 16), "empty sprite pixels are false");
   require(!cache.isPixelOpaqueInRadius(10, 16, 16, 4),
           "empty sprite radius check must be false");
@@ -226,17 +226,31 @@ void testChebyshevRadiusAndClear() {
   cache.storeFromRgba(2'000'000'001u, 32, 32, rgba);
   cache.clear();
   require(cache.size() == 0, "clear() must reset size to 0");
-  require(cache.slabWordCount() == 0, "clear() must free bit slab");
   require(!cache.hasMask(50) && !cache.hasMask(2'000'000'001u),
           "clear() must remove direct and sparse entries");
   require(cache.getDimensions(50) == std::pair<uint16_t, uint16_t>(0, 0),
           "clear() must reset dimensions");
 }
 
-void testSpriteContourBuilder() {
-  using MapEditor::AppLogic::ContourSegment;
-  using MapEditor::AppLogic::SpriteContourBuilder;
+void testTaggedPartsSilhouetteBuilder() {
+  using MapEditor::Rendering::SilhouetteMaskRole;
+  using MapEditor::Rendering::UnifiedMaskData;
+  using MapEditor::Rendering::UnifiedSilhouetteResult;
+  using MapEditor::Rendering::SilhouetteRaster::TaggedPartsMaskInput;
+  using MapEditor::Rendering::SilhouetteRaster::TaggedSpritePart;
   using MapEditor::Rendering::SpritePartRect;
+
+  auto countMask = [](const UnifiedMaskData &m, size_t &vis, size_t &occ) {
+    vis = 0;
+    occ = 0;
+    for (const uint8_t b : m.packed_r8) {
+      if ((b & UnifiedMaskData::kBitVisible) != 0u) ++vis;
+      if ((b & UnifiedMaskData::kBitOccluded) != 0u) ++occ;
+    }
+  };
+  auto sampleAt = [](const UnifiedMaskData &m, int wx, int wy) -> uint8_t {
+    return m.at(wx - m.min_x, wy - m.min_y);
+  };
 
   SpriteAlphaMaskCache cache;
 
@@ -249,42 +263,61 @@ void testSpriteContourBuilder() {
   }
   cache.storeFromRgba(100, 32, 32, square);
 
-  glm::vec2 min_px{0.0f, 0.0f};
-  glm::vec2 max_px{32.0f, 32.0f};
-  std::vector<ContourSegment> segs;
-  const SpritePartRect single_part{100, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32};
-  SpriteContourBuilder::build(std::span(&single_part, 1), &cache, min_px,
-                              max_px, segs);
-  require(min_px == glm::vec2(11.0f, 11.0f) &&
-              max_px == glm::vec2(21.0f, 21.0f),
-          "tight contour bounds must match opaque 10x10 square");
-  require(segs.size() == 4,
-          "solid axis-aligned 10x10 square must merge into exactly 4 segments");
+  const TaggedSpritePart single_part{
+      SpritePartRect{100, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32},
+      SilhouetteMaskRole::Target, false};
+  TaggedPartsMaskInput in{};
+  in.parts = std::span(&single_part, 1);
+  in.alpha_cache = &cache;
+  UnifiedSilhouetteResult res;
+  require(MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+              res.mask.isValid(),
+          "10x10 square must build valid UnifiedMaskData");
+  size_t vis = 0;
+  size_t occ = 0;
+  countMask(res.mask, vis, occ);
+  require(res.mask.min_local_px == glm::vec2(11.0f, 11.0f) &&
+              res.mask.max_local_px == glm::vec2(21.0f, 21.0f),
+          "tight mask bounds must match opaque 10x10 square");
+  require(vis == 100u && occ == 0u,
+          "10x10 square must rasterize 100 visible / 0 occluded texels");
+  require((sampleAt(res.mask, 11, 11) &
+           (UnifiedMaskData::kBitEdgeTop | UnifiedMaskData::kBitEdgeLeft)) ==
+              (UnifiedMaskData::kBitEdgeTop | UnifiedMaskData::kBitEdgeLeft) &&
+          (sampleAt(res.mask, 20, 20) &
+           (UnifiedMaskData::kBitEdgeBot | UnifiedMaskData::kBitEdgeRight)) ==
+              (UnifiedMaskData::kBitEdgeBot | UnifiedMaskData::kBitEdgeRight) &&
+          (sampleAt(res.mask, 15, 15) & UnifiedMaskData::kEdgeMask) == 0u,
+          "10x10 square edge bits must be set on perimeter and clear in interior");
 
   // 2) Two adjacent 32x32 opaque parts touching at x = 0 (seam must disappear).
   auto solid = makeRgba(32, 32, 255);
   cache.storeFromRgba(101, 32, 32, solid);
   cache.storeFromRgba(102, 32, 32, solid);
-  const SpritePartRect pair_parts[2] = {
-      {101, -32.0f, 0.0f, 32.0f, 32.0f, 32, 32},
-      {102, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32},
+  const TaggedSpritePart pair_parts[2] = {
+      {{101, -32.0f, 0.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Target, false},
+      {{102, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Target, false},
   };
-  min_px = {-32.0f, 0.0f};
-  max_px = {32.0f, 32.0f};
-  SpriteContourBuilder::build(pair_parts, &cache, min_px, max_px, segs);
-  require(min_px == glm::vec2(-32.0f, 0.0f) && max_px == glm::vec2(32.0f, 32.0f),
-          "merged 64x32 bounds mismatch");
-  require(segs.size() == 4,
+  in.parts = pair_parts;
+  require(MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+              res.mask.isValid(),
+          "adjacent multi-tile sprites must build valid merged mask");
+  countMask(res.mask, vis, occ);
+  require(res.mask.min_local_px == glm::vec2(-32.0f, 0.0f) &&
+              res.mask.max_local_px == glm::vec2(32.0f, 32.0f) &&
+              vis == 2048u && occ == 0u,
+          "merged 64x32 bounds/pixel count mismatch");
+  require((sampleAt(res.mask, -1, 16) & UnifiedMaskData::kBitEdgeRight) == 0u &&
+              (sampleAt(res.mask, 0, 16) & UnifiedMaskData::kBitEdgeLeft) == 0u,
           "adjacent solid multi-tile sprites must eliminate internal seam at x=0");
 
-  // 3) Missing mask falls back cleanly to 4 perimeter segments.
-  const SpritePartRect missing_part{999, 4.0f, 6.0f, 32.0f, 32.0f, 32, 32};
-  min_px = {4.0f, 6.0f};
-  max_px = {36.0f, 38.0f};
-  SpriteContourBuilder::build(std::span(&missing_part, 1), &cache, min_px,
-                              max_px, segs);
-  require(segs.size() == 4,
-          "missing mask fallback must emit 4 perimeter segments");
+  // 3) Missing mask reports had_missing_masks == true and invalid mask.
+  const TaggedSpritePart missing_part{
+      {999, 4.0f, 6.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Target, false};
+  in.parts = std::span(&missing_part, 1);
+  require(!MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+              res.had_missing_masks && !res.mask.isValid(),
+          "missing mask must fail build and flag had_missing_masks");
 
   // 4) Occluder clipping: hit [8..23]x[8..23] covered on right half x>=16.
   auto hit_sq = makeRgba(32, 32, 0);
@@ -302,37 +335,34 @@ void testSpriteContourBuilder() {
   cache.storeFromRgba(200, 32, 32, hit_sq);
   cache.storeFromRgba(201, 32, 32, occ_rect);
 
-  const SpritePartRect hit_part{200, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32};
-  const SpritePartRect occ_part{201, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32};
-  min_px = {0.0f, 0.0f};
-  max_px = {32.0f, 32.0f};
-  std::vector<ContourSegment> hatch_segs;
-  SpriteContourBuilder::build(std::span(&hit_part, 1), &cache, min_px, max_px,
-                              segs, std::span(&occ_part, 1), &hatch_segs);
-  require(min_px == glm::vec2(8.0f, 8.0f) && max_px == glm::vec2(16.0f, 24.0f),
+  const TaggedSpritePart occ_pair[2] = {
+      {{200, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Target, false},
+      {{201, 0.0f, 0.0f, 32.0f, 32.0f, 32, 32}, SilhouetteMaskRole::Occluder, false},
+  };
+  in.parts = occ_pair;
+  require(MapEditor::Rendering::SilhouetteRaster::buildFromTaggedParts(in, res) &&
+              res.mask.isValid(),
+          "partially occluded target must build valid GPU mask");
+  countMask(res.mask, vis, occ);
+  require(res.mask.min_local_px == glm::vec2(8.0f, 8.0f) &&
+              res.mask.max_local_px == glm::vec2(16.0f, 24.0f),
           "visible bounds must clip to unoccluded left half");
-  require(segs.size() == 3,
-          "occluded right half must leave only left, top-left, bottom-left (no fake seam at x=16)");
-  for (const auto &s : segs) {
-    require(s.x0 <= 16.0f && s.x1 <= 16.0f,
-            "occluded contour must not emit segments beyond occluder x=16");
-    require(!(s.x0 == 16.0f && s.x1 == 16.0f),
-            "occluded contour must not draw fake vertical edge along occluder");
-  }
-  require(!hatch_segs.empty(),
-          "occluded contour with hatch enabled must emit diagonal hatch segments");
-  for (const auto &h : hatch_segs) {
-    require(h.x0 >= 8.0f && h.x1 <= 16.0f && h.y0 <= 24.0f && h.y1 >= 8.0f,
-            "hatch segments must stay strictly inside unoccluded visible pixels");
-    require((h.x1 - h.x0) == (h.y0 - h.y1),
-            "hatch segments must have exact -1 (NE-SW 45-degree) slope");
-  }
+  require(vis == 128u && occ == 128u,
+          "half-occluded 16x16 square must have 128 visible / 128 occluded texels");
+  require((sampleAt(res.mask, 16, 16) & UnifiedMaskData::kBitOccluded) != 0u &&
+              (sampleAt(res.mask, 16, 16) & UnifiedMaskData::kBitVisible) == 0u,
+          "occluded right half must encode kBitOccluded");
+  require((sampleAt(res.mask, 15, 16) & UnifiedMaskData::kBitEdgeRight) == 0u &&
+              (sampleAt(res.mask, 8, 16) & UnifiedMaskData::kBitEdgeLeft) != 0u &&
+              (sampleAt(res.mask, 12, 8) & UnifiedMaskData::kBitEdgeTop) != 0u &&
+              (sampleAt(res.mask, 12, 23) & UnifiedMaskData::kBitEdgeBot) != 0u,
+          "occluded right boundary must suppress fake seam while outer 3 edges remain set");
 }
 
 void testHoverContourOcclusion() {
-  using MapEditor::AppLogic::HoverContourOcclusion;
-  using MapEditor::AppLogic::HoverTargetInfo;
-  using MapEditor::AppLogic::SelectionPickContext;
+  using MapEditor::Rendering::HoverContourOcclusion;
+  using MapEditor::Rendering::HoverTargetInfo;
+  using MapEditor::Rendering::SelectionPickContext;
   using MapEditor::Domain::ChunkedMap;
   using MapEditor::Domain::Item;
   using MapEditor::Domain::ItemDefinition;
@@ -396,39 +426,49 @@ void testHoverContourOcclusion() {
   ctx.allow_lazy_decode = false;
   HoverContourOcclusion::buildOccludedContour(map, hit, &client_data, nullptr,
                                               &cache, ctx, 7, 7, 4);
-  require(!hit.contour_segments.empty(), "occluded contour must emit segments");
+  using MapEditor::Rendering::UnifiedMaskData;
+  require(hit.mask.isValid(), "occluded hover must build valid GPU UnifiedMaskData");
   require(hit.rect_min_local_px == glm::vec2(8.0f, 8.0f) &&
-              hit.rect_max_local_px == glm::vec2(16.0f, 20.0f),
+              hit.rect_max_local_px == glm::vec2(16.0f, 20.0f) &&
+              hit.mask.min_local_px == glm::vec2(8.0f, 8.0f) &&
+              hit.mask.max_local_px == glm::vec2(16.0f, 20.0f),
           "visible bounds must reflect same-tile + SE neighbor occlusion");
-  require(hit.contour_segments.size() == 2,
-          "only top-left and left visible silhouette edges should remain");
-  for (const auto &s : hit.contour_segments) {
-    require(s.x0 <= 16.0f && s.x1 <= 16.0f,
-            "same-tile higher item must occlude right half of hit contour");
-    require(s.y0 <= 20.0f && s.y1 <= 20.0f,
-            "SE front neighbor must occlude bottom portion of hit contour");
+  size_t vis = 0;
+  size_t occ = 0;
+  for (const uint8_t b : hit.mask.packed_r8) {
+    if ((b & UnifiedMaskData::kBitVisible) != 0u) ++vis;
+    if ((b & UnifiedMaskData::kBitOccluded) != 0u) ++occ;
   }
+  require(vis == 96u && occ == 160u,
+          "same-tile + SE occlusion must leave 8x12=96 visible / 160 occluded texels");
+  auto sampleHit = [&](int wx, int wy) -> uint8_t {
+    return hit.mask.at(wx - hit.mask.min_x, wy - hit.mask.min_y);
+  };
+  require((sampleHit(12, 8) & UnifiedMaskData::kBitEdgeTop) != 0u &&
+              (sampleHit(8, 14) & UnifiedMaskData::kBitEdgeLeft) != 0u &&
+              (sampleHit(15, 14) & UnifiedMaskData::kBitEdgeRight) == 0u &&
+              (sampleHit(12, 19) & UnifiedMaskData::kBitEdgeBot) == 0u,
+          "only top-left and left visible silhouette edges should remain set");
 
-  // SmartSelectionStrategy::pickHoverTarget supports contour + optional hatch.
-  MapEditor::AppLogic::SmartSelectionStrategy smart(&client_data);
+  // SmartSelectionStrategy::pickHoverTarget builds solid rect GPU mask when no sprite_manager.
+  MapEditor::Rendering::SmartSelectionStrategy smart(&client_data);
   MapEditor::Domain::SelectionSettings sel_settings;
   SelectionPickContext smart_ctx{};
   smart_ctx.selection_settings = &sel_settings;
-  smart_ctx.build_hover_hatch = false;
   auto smart_hit = smart.pickHoverTarget(&map, p, {1.0f, 1.0f}, smart_ctx);
   require(smart_hit.isValid() &&
               smart_hit.entry == SelectionEntry::forItem(p, 1, 1001),
           "SmartSelectionStrategy::pickHoverTarget must pick top item");
-  require(smart_hit.contour_segments.size() == 4 &&
-              smart_hit.hatch_segments.empty(),
-          "Smart hover without sprite_manager must emit 4-edge perimeter and no hatch when OFF");
-
-  smart_ctx.build_hover_hatch = true;
-  auto smart_hatch_hit =
-      smart.pickHoverTarget(&map, p, {1.0f, 1.0f}, smart_ctx);
-  require(smart_hatch_hit.contour_segments.size() == 4 &&
-              !smart_hatch_hit.hatch_segments.empty(),
-          "Smart hover with hatch ON must emit diagonal hatch segments");
+  size_t smart_vis = 0;
+  size_t smart_occ = 0;
+  for (const uint8_t b : smart_hit.mask.packed_r8) {
+    if ((b & UnifiedMaskData::kBitVisible) != 0u) ++smart_vis;
+    if ((b & UnifiedMaskData::kBitOccluded) != 0u) ++smart_occ;
+  }
+  require(smart_hit.mask.isValid() && smart_vis == 1024u && smart_occ == 0u &&
+              smart_hit.mask.min_local_px == glm::vec2(0.0f, 0.0f) &&
+              smart_hit.mask.max_local_px == glm::vec2(32.0f, 32.0f),
+          "Smart hover without sprite_manager must build full 32x32 rect GPU mask");
 }
 
 void testSpriteVisualSignatureEdgeCases() {
@@ -506,7 +546,7 @@ int main() {
     testNonStandardDimensions();
     testSparseHighIds();
     testChebyshevRadiusAndClear();
-    testSpriteContourBuilder();
+    testTaggedPartsSilhouetteBuilder();
     testHoverContourOcclusion();
     testSpriteVisualSignatureEdgeCases();
     std::cout << "SpriteAlphaMaskCacheTests PASSED\n";

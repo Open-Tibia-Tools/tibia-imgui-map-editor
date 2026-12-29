@@ -360,15 +360,6 @@ SpawnValidationSettings SpawnValidatorService::defaultSettingsForRules(
   return s;
 }
 
-SpawnValidationSettings SpawnValidatorService::defaultSettingsForMap(
-    const Domain::ChunkedMap &map,
-    const Domain::ClientVersion *client) noexcept {
-  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      map.getFormatProfile(), client, map.getVersion().items_major_version,
-      map.getVersion().items_minor_version);
-  return defaultSettingsForRules(rules);
-}
-
 std::vector<SpawnIssue>
 SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
                                const ClientDataService *client_data,
@@ -618,17 +609,6 @@ size_t SpawnValidatorService::fixAllSpawntimeIssues(
     history->cancelOperation();
   }
   return fixed_count;
-}
-
-size_t SpawnValidatorService::fixAllSpawntimeIssues(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
-    std::span<const SpawnIssue> issues,
-    const Domain::EffectiveFormatRules &rules,
-    std::vector<Domain::Position> *out_affected) {
-  return fixAllSpawntimeIssues(
-      map, history, issues,
-      std::max<int32_t>(Config::Spawn::MIN_SPAWN_TIME, rules.min_spawn_time_sec),
-      Config::Spawn::MAX_SPAWN_TIME, out_affected);
 }
 
 } // namespace MapEditor::Services

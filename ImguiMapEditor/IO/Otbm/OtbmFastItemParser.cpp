@@ -5,7 +5,6 @@
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "OtbmFastOpaqueParser.h"
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,25 +54,79 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
                          const Domain::ItemDefinitionStore * /*client_data*/,
                          const Domain::EffectiveFormatRules &rules,
                          std::vector<std::string> &warnings) {
-  uint8_t attr = 0;
-  while (p.readU8(attr)) {
-    if (!rules.custom_native_attrs.empty()) {
-      const auto custom_status = OtbmItemAttrCodec::tryReadCustomNativeAttr(
-          p, attr, item, rules, warnings);
-      if (custom_status == OtbmItemAttrCodec::CustomAttrReadStatus::Consumed) {
-        continue;
+  auto addOpaqueSlice = [&](const OtbmItemAttrCodec::ParsedItemAttrSlice &s) {
+    Domain::OpaqueTileAttribute oa;
+    oa.attributeId = s.tag;
+    oa.rawBytes.assign(s.payload.begin(), s.payload.end());
+    item.addOpaqueAttribute(std::move(oa));
+  };
+
+  OtbmItemAttrCodec::ParsedItemAttrSlice slice;
+  while (true) {
+    const auto status = OtbmItemAttrCodec::nextItemAttrSlice(
+        p, rules.custom_native_attrs, slice);
+    if (status == OtbmItemAttrCodec::NextItemAttrStatus::End) {
+      return true;
+    }
+    if (status == OtbmItemAttrCodec::NextItemAttrStatus::Truncated) {
+      if (slice.kind == OtbmItemAttrCodec::ItemAttrWireKind::CustomNative) {
+        appendOtbmWarning(warnings, "Truncated custom item attribute " +
+                                        std::to_string(slice.tag) +
+                                        " on item " +
+                                        std::to_string(item.getServerId()));
+      } else {
+        switch (static_cast<OtbmAttribute>(slice.tag)) {
+        case OtbmAttribute::Tier:
+          appendOtbmWarning(warnings, "Truncated Tier attribute on item " +
+                                          std::to_string(item.getServerId()));
+          break;
+        case OtbmAttribute::PodiumOutfit:
+          appendOtbmWarning(warnings, "Truncated PodiumOutfit attribute on item " +
+                                          std::to_string(item.getServerId()));
+          break;
+        case OtbmAttribute::Duration:
+          appendOtbmWarning(warnings, "Truncated Duration attribute on item " +
+                                          std::to_string(item.getServerId()));
+          break;
+        case OtbmAttribute::DecayingState:
+        case OtbmAttribute::WrittenDate:
+        case OtbmAttribute::WrittenBy:
+        case OtbmAttribute::SleeperGuid:
+        case OtbmAttribute::SleepStart:
+          appendOtbmWarning(warnings, "Truncated item attribute " +
+                                          std::to_string(slice.tag) +
+                                          " on item " +
+                                          std::to_string(item.getServerId()));
+          break;
+        default:
+          break;
+        }
       }
-      if (custom_status == OtbmItemAttrCodec::CustomAttrReadStatus::Truncated) {
-        return false;
-      }
+      return false;
     }
 
-    switch (static_cast<OtbmAttribute>(attr)) {
+    if (slice.kind == OtbmItemAttrCodec::ItemAttrWireKind::CustomNative) {
+      addOpaqueSlice(slice);
+      continue;
+    }
+
+    if (slice.kind == OtbmItemAttrCodec::ItemAttrWireKind::UnknownRest) {
+      addOpaqueSlice(slice);
+      appendOtbmWarning(warnings,
+                        "Unknown OTBM item attribute " +
+                            std::to_string(slice.tag) + " on item " +
+                            std::to_string(item.getServerId()) +
+                            "; preserved " +
+                            std::to_string(slice.payload.size()) +
+                            " trailing byte(s)");
+      return true;
+    }
+
+    FastPayload sub{slice.payload.data(), slice.payload.size(), 0u};
+    switch (static_cast<OtbmAttribute>(slice.tag)) {
     case OtbmAttribute::Count: {
       uint8_t count = 0;
-      if (!p.readU8(count)) {
-        return false;
-      }
+      (void)sub.readU8(count);
       const Domain::ItemType *type = item.getType();
       if (type && type->isStackable() && count == 0u) {
         count = 1u;
@@ -87,9 +140,7 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
     }
     case OtbmAttribute::RuneCharges: {
       uint8_t count = 0;
-      if (!p.readU8(count)) {
-        return false;
-      }
+      (void)sub.readU8(count);
       const Domain::ItemType *type = item.getType();
       if (type && type->isStackable()) {
         item.setSubtype(count == 0u ? uint8_t{1u} : count);
@@ -101,9 +152,7 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
     }
     case OtbmAttribute::Charges: {
       uint16_t charges = 0;
-      if (!p.readU16(charges)) {
-        return false;
-      }
+      (void)sub.readU16(charges);
       const Domain::ItemType *type = item.getType();
       if (type && type->isStackable()) {
         item.setSubtype(charges == 0u ? uint16_t{1u} : charges);
@@ -115,50 +164,40 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
     }
     case OtbmAttribute::ActionId: {
       uint16_t aid = 0;
-      if (!p.readU16(aid)) {
-        return false;
-      }
+      (void)sub.readU16(aid);
       item.setActionId(aid);
       break;
     }
     case OtbmAttribute::UniqueId: {
       uint16_t uid = 0;
-      if (!p.readU16(uid)) {
-        return false;
-      }
+      (void)sub.readU16(uid);
       item.setUniqueId(uid);
       break;
     }
     case OtbmAttribute::Text: {
       std::string text;
-      if (!p.readString(text)) {
-        return false;
-      }
+      (void)sub.readString(text);
       item.setText(text);
       break;
     }
     case OtbmAttribute::Desc: {
       std::string desc;
-      if (!p.readString(desc)) {
-        return false;
-      }
+      (void)sub.readString(desc);
       item.setDescription(desc);
       break;
     }
     case OtbmAttribute::TeleportDest: {
       uint16_t x = 0, y = 0;
       uint8_t z = 0;
-      if (!p.readU16(x) || !p.readU16(y) || !p.readU8(z)) {
-        return false;
-      }
+      (void)sub.readU16(x);
+      (void)sub.readU16(y);
+      (void)sub.readU8(z);
       item.setTeleportDestination(Domain::Position(x, y, z));
       break;
     }
     case OtbmAttribute::DepotId: {
       uint16_t depot_id = 0;
-      if (!p.readU16(depot_id)) {
-        return false;
-      }
+      (void)sub.readU16(depot_id);
       if (depot_id > 255u) {
         appendOtbmWarning(warnings, "Item " +
                                         std::to_string(item.getServerId()) +
@@ -170,25 +209,13 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
     }
     case OtbmAttribute::HouseDoorId: {
       uint8_t door_id = 0;
-      if (!p.readU8(door_id)) {
-        return false;
-      }
+      (void)sub.readU8(door_id);
       item.setDoorId(door_id);
       break;
     }
     case OtbmAttribute::Tier: {
       if (!rules.allowsItemAttr(Domain::ItemAttrMask::Tier)) {
-        constexpr size_t kTierPayloadBytes = sizeof(uint8_t);
-        if (p.remaining() < kTierPayloadBytes) {
-          appendOtbmWarning(warnings, "Truncated Tier attribute on item " +
-                                          std::to_string(item.getServerId()));
-          return false;
-        }
-        Domain::OpaqueTileAttribute oa;
-        oa.attributeId = attr;
-        oa.rawBytes.assign(p.data + p.pos, p.data + p.pos + kTierPayloadBytes);
-        p.pos += kTierPayloadBytes;
-        item.addOpaqueAttribute(std::move(oa));
+        addOpaqueSlice(slice);
         appendOtbmWarning(
             warnings, "Item attribute 41 (Tier) not enabled for target format on item " +
                           std::to_string(item.getServerId()) +
@@ -196,46 +223,25 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
         break;
       }
       uint8_t tier = 0;
-      if (!p.readU8(tier)) {
-        return false;
-      }
+      (void)sub.readU8(tier);
       item.setTier(tier);
       break;
     }
     case OtbmAttribute::PodiumOutfit: {
       if (!rules.allowsItemAttr(Domain::ItemAttrMask::PodiumOutfit)) {
-        constexpr size_t kPodiumOutfitPayloadBytes = 15u;
-        if (p.remaining() < kPodiumOutfitPayloadBytes) {
-          appendOtbmWarning(warnings, "Truncated PodiumOutfit attribute on item " +
-                                          std::to_string(item.getServerId()));
-          return false;
-        }
-        Domain::OpaqueTileAttribute oa;
-        oa.attributeId = attr;
-        oa.rawBytes.assign(p.data + p.pos,
-                           p.data + p.pos + kPodiumOutfitPayloadBytes);
-        p.pos += kPodiumOutfitPayloadBytes;
-        item.addOpaqueAttribute(std::move(oa));
+        addOpaqueSlice(slice);
         appendOtbmWarning(
             warnings, "Item attribute 40 (PodiumOutfit) not enabled for target format on item " +
                           std::to_string(item.getServerId()) +
                           "; preserved opaque payload");
         break;
       }
-      if (!OtbmItemAttrCodec::readPodiumOutfitAttr40(p, item)) {
-        appendOtbmWarning(warnings, "Truncated PodiumOutfit attribute on item " +
-                                        std::to_string(item.getServerId()));
-        return false;
-      }
+      (void)OtbmItemAttrCodec::readPodiumOutfitAttr40(sub, item);
       break;
     }
     case OtbmAttribute::Duration: {
       uint32_t duration = 0;
-      if (!p.readU32(duration)) {
-        appendOtbmWarning(warnings, "Truncated Duration attribute on item " +
-                                        std::to_string(item.getServerId()));
-        return false;
-      }
+      (void)sub.readU32(duration);
       item.setDuration(duration);
       break;
     }
@@ -244,34 +250,13 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
     case OtbmAttribute::WrittenBy:
     case OtbmAttribute::SleeperGuid:
     case OtbmAttribute::SleepStart: {
-      if (!readKnownOpaqueItemAttr(p, attr, item)) {
-        appendOtbmWarning(warnings, "Truncated item attribute " +
-                                        std::to_string(attr) + " on item " +
-                                        std::to_string(item.getServerId()));
-        return false;
-      }
+      addOpaqueSlice(slice);
       break;
     }
-    default: {
-      Domain::OpaqueTileAttribute oa;
-      oa.attributeId = attr;
-      const size_t rem = p.remaining();
-      oa.rawBytes.resize(rem);
-      if (rem > 0) {
-        std::memcpy(oa.rawBytes.data(), p.data + p.pos, rem);
-        p.pos = p.size;
-      }
-      item.addOpaqueAttribute(std::move(oa));
-      appendOtbmWarning(warnings,
-                        "Unknown OTBM item attribute " + std::to_string(attr) +
-                            " on item " + std::to_string(item.getServerId()) +
-                            "; preserved " + std::to_string(rem) +
-                            " trailing byte(s)");
-      return true;
-    }
+    default:
+      break;
     }
   }
-  return true;
 }
 
 bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,

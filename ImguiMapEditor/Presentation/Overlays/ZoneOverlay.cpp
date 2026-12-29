@@ -8,11 +8,10 @@
 
 namespace MapEditor::Rendering {
 
-bool ZoneOverlay::shouldRender(bool map_has_zones, bool show_zones,
-                               bool is_zone_brush_active,
-                               bool show_as_minimap, float zoom) noexcept {
-  return map_has_zones && (show_zones || is_zone_brush_active) &&
-         !show_as_minimap && zoom >= 0.1f;
+bool ZoneOverlay::shouldRender(const ZoneOverlayVisibility &vis,
+                               float zoom) noexcept {
+  return vis.map_has_zones && (vis.show_zones || vis.is_zone_brush_active) &&
+         !vis.show_as_minimap && zoom >= 0.1f;
 }
 
 void ZoneOverlay::render(ImDrawList *draw_list,
@@ -20,7 +19,11 @@ void ZoneOverlay::render(ImDrawList *draw_list,
                          const Domain::ChunkedMap *map, int16_t floor,
                          bool show_zones, bool show_zone_borders) {
   if (!draw_list || !map ||
-      !shouldRender(true, show_zones, false, false, camera.getZoom())) {
+      !shouldRender({.map_has_zones = true,
+                     .show_zones = show_zones,
+                     .is_zone_brush_active = false,
+                     .show_as_minimap = false},
+                    camera.getZoom())) {
     return;
   }
   const auto *store = map->getZoneStore();

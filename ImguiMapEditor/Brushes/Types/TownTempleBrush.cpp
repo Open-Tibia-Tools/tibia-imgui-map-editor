@@ -96,9 +96,6 @@ bool TownTempleBrush::consumeCompletion(bool &outShouldRestore) {
   if (appliedDirect_) {
     appliedDirect_ = false;
     outShouldRestore = true;
-    if (onCompleted_) {
-      onCompleted_();
-    }
     return true;
   }
   return false;

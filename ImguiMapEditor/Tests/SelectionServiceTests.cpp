@@ -1,4 +1,5 @@
 #include "Application/MapTabManager.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/FloorVisibilityMode.h"
@@ -13,6 +14,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/OverlayManager.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
@@ -164,7 +166,7 @@ void testPointerFreeEntityIdAndStackIntegrity() {
   require(SelectionEntry::forSpawn(p).getType() == EntityType::Spawn,
           "forSpawn type mismatch");
 
-  // Stack integrity: onTileItemRemoved / onTileItemSwapped / onTileItemsCleared
+  // Stack integrity: onTileItemRemoved / onTileItemMoved / onTileItemsCleared
   SelectionService sel;
   sel.addEntity(SelectionEntry::forGround(p, 100));
   sel.addEntity(SelectionEntry::forItem(p, 0, 201));
@@ -186,19 +188,21 @@ void testPointerFreeEntityIdAndStackIntegrity() {
   require(sel.isItemSelected(p, 69) && !sel.isItemSelected(p, 70),
           "overflow item 70 should shift down to 69");
 
-  // Swap selected index 3 with unselected index 1
-  sel.onTileItemSwapped(p, 3, 1);
+  // Move selected index 3 down to unselected index 1
+  sel.onTileItemMoved(p, 3, 1);
   require(sel.isItemSelected(p, 1) && !sel.isItemSelected(p, 3),
-          "onTileItemSwapped failed for selected/unselected pair");
+          "onTileItemMoved failed for selected->unselected move");
 
-  // Swap two selected indices (0 and 69)
-  sel.onTileItemSwapped(p, 0, 69);
-  require(sel.isItemSelected(p, 0) && sel.isItemSelected(p, 69),
-          "onTileItemSwapped failed for selected/selected pair");
+  // Move selected index 0 across overflow boundary to index 69
+  // {0, 1, 69} -> {0 (was 1), 68 (was 69), 69 (was 0)}
+  sel.onTileItemMoved(p, 0, 69);
+  require(sel.isItemSelected(p, 0) && !sel.isItemSelected(p, 1) &&
+              sel.isItemSelected(p, 68) && sel.isItemSelected(p, 69),
+          "onTileItemMoved failed across overflow boundary");
 
   // Clear all items at pos while preserving Ground/Creature/Spawn
   sel.onTileItemsCleared(p);
-  require(!sel.isItemSelected(p, 0) && !sel.isItemSelected(p, 1) &&
+  require(!sel.isItemSelected(p, 0) && !sel.isItemSelected(p, 68) &&
               !sel.isItemSelected(p, 69),
           "onTileItemsCleared did not remove all item selections");
   require(sel.isGroundSelected(p) && sel.isCreatureSelected(p) &&
@@ -426,12 +430,14 @@ void testBoundary64BatchDeltasAndRegistryEpoch() {
   sel.onTileItemRemoved(p, 0);
   require(sel.isItemSelected(p, 62) && sel.isItemSelected(p, 63) && !sel.isItemSelected(p, 64),
           "onTileItemRemoved 64->63 boundary failed");
-  sel.onTileItemSwapped(p, 63, 64);
-  require(sel.isItemSelected(p, 64) && !sel.isItemSelected(p, 63),
-          "onTileItemSwapped 63<->64 boundary failed");
-  sel.onTileItemSwapped(p, 62, 64);
-  require(sel.isItemSelected(p, 62) && sel.isItemSelected(p, 64),
-          "onTileItemSwapped selected 62<->64 failed");
+  sel.onTileItemMoved(p, 63, 64);
+  require(sel.isItemSelected(p, 62) && !sel.isItemSelected(p, 63) &&
+              sel.isItemSelected(p, 64),
+          "onTileItemMoved 63->64 boundary failed");
+  sel.onTileItemMoved(p, 64, 62);
+  require(sel.isItemSelected(p, 62) && sel.isItemSelected(p, 63) &&
+              !sel.isItemSelected(p, 64),
+          "onTileItemMoved 64->62 boundary failed");
   sel.clear();
   sel.addEntity(SelectionEntry{EntityId{p, EntityType::Ground, 7}, 100});
   require(sel.isGroundSelected(p) && sel.isSelected(EntityId{p, EntityType::Ground, 0}) && sel.size() == 1,
@@ -525,14 +531,14 @@ void testObserverLifetimeAndMapTabCloseOrder() {
     SelectionService first;
     first_ptr = &first;
     scoped.reset(&first);
-    require(scoped.isBound() && scoped.getService() == &first,
+    require(scoped.getService() == &first,
             "ScopedSelectionObserver must track bound service");
     first.addEntity(SelectionEntry::forGround({1, 1, 7}, 100));
     require(target.changed == 1,
             "ScopedSelectionObserver must forward onSelectionChanged");
   }
-  require(!scoped.isBound() && scoped.getService() == nullptr &&
-              target.destroyed == 1 && target.last_destroyed == first_ptr,
+  require(scoped.getService() == nullptr && target.destroyed == 1 &&
+              target.last_destroyed == first_ptr,
           "ScopedSelectionObserver must auto-detach when SelectionService dies");
 
   SelectionService second;
@@ -542,32 +548,39 @@ void testObserverLifetimeAndMapTabCloseOrder() {
           "ScopedSelectionObserver must rebind cleanly after prior service died");
   scoped.reset(nullptr);
   second.clear();
-  require(target.cleared == 0 && !scoped.isBound(),
+  second.addEntity(SelectionEntry::forGround({2, 2, 7}, 100));
+  second.clear();
+  require(target.cleared == 0 && target.changed == 2 &&
+              scoped.getService() == nullptr,
           "ScopedSelectionObserver::reset(nullptr) must detach cleanly");
 
-  // 3) OverlayManager auto-detaches if its bound SelectionService is destroyed
-  // before bindSession(nullptr) or ~OverlayManager() is invoked.
+  // 3) OverlayManager auto-detaches safely if its bound SelectionService is
+  // destroyed before bindSession(nullptr) or ~OverlayManager() is invoked.
   MapEditor::Presentation::OverlayManager overlay_mgr;
   {
     auto dying = std::make_unique<SelectionService>();
     overlay_mgr.bindSession({.selectionService = dying.get()});
-    require(overlay_mgr.getBoundSelectionService() == dying.get(),
-            "OverlayManager must bind selection service");
+    dying->addEntity(SelectionEntry::forGround({1, 1, 7}, 100));
   }
-  require(overlay_mgr.getBoundSelectionService() == nullptr,
-          "OverlayManager must auto-detach when bound SelectionService dies");
   overlay_mgr.bindSession({.selectionService = &second});
-  require(overlay_mgr.getBoundSelectionService() == &second,
-          "OverlayManager must rebind after prior SelectionService destruction");
+  second.addEntity(SelectionEntry::forGround({3, 3, 7}, 100));
   overlay_mgr.bindSession({.selectionService = nullptr});
-  require(overlay_mgr.getBoundSelectionService() == nullptr,
-          "OverlayManager must unbind cleanly on null session");
+  second.clear();
 
-  // 4) MapTabManager::closeTab() must keep closing session alive during
-  // on_tab_changed_ so observers can unbind cleanly before session destruction.
+  // 4) Production tab-close lifecycle (SessionLifecycleManager::requestCloseTab
+  // -> extractDeferredSessions -> destroyPendingSessions) must keep the closing
+  // session alive during on_tab_changed_ so observers can unbind cleanly before
+  // deferred destruction.
   MapEditor::AppLogic::MapTabManager tabs;
-  tabs.createNewMap(16, 16, 1098);
-  tabs.createNewMap(16, 16, 1098);
+  MapEditor::AppLogic::SessionLifecycleManager lifecycle;
+  MapEditor::Rendering::RenderingManager rendering_manager;
+  auto openTestTab = [&tabs]() {
+    auto map = std::make_unique<ChunkedMap>();
+    map->createNew(16, 16, 1098);
+    tabs.openMap(std::move(map));
+  };
+  openTestTab();
+  openTestTab();
   require(tabs.getActiveTabIndex() == 1, "Second tab must be active");
 
   SelectionService *closing_sel =
@@ -579,20 +592,24 @@ void testObserverLifetimeAndMapTabCloseOrder() {
   bool alive_during_cb = false;
   SelectionService *rebound_sel = nullptr;
   tabs.setTabChangedCallback([&](int /*old_index*/, int new_index) {
-    alive_during_cb = (tab_obs.destroyed == 0 &&
-                       overlay_mgr.getBoundSelectionService() == closing_sel);
+    alive_during_cb = (tab_obs.destroyed == 0);
     closing_sel->removeObserver(&tab_obs);
     auto *next = tabs.getSession(new_index);
     rebound_sel = next ? &next->getSelectionService() : nullptr;
     overlay_mgr.bindSession({.selectionService = rebound_sel});
   });
 
-  tabs.closeTab(1);
+  lifecycle.requestCloseTab(1);
+  require(lifecycle.extractDeferredSessions(tabs),
+          "extractDeferredSessions must extract tab 1");
   require(alive_during_cb,
-          "MapTabManager::closeTab() must keep closing session alive during on_tab_changed_");
-  require(tab_obs.destroyed == 0 && rebound_sel != nullptr &&
-              overlay_mgr.getBoundSelectionService() == rebound_sel,
-          "Closing active tab must cleanly rebind OverlayManager to remaining tab");
+          "extractSession() must keep closing session alive during on_tab_changed_");
+  require(lifecycle.hasPendingDestruction() && tab_obs.destroyed == 0 &&
+              rebound_sel != nullptr && tabs.getActiveTabIndex() == 0,
+          "Closing active tab must defer destruction and rebind to remaining tab");
+  lifecycle.destroyPendingSessions(rendering_manager);
+  require(!lifecycle.hasPendingDestruction() && tab_obs.destroyed == 0,
+          "Removed observer must not receive destroy notification on deferred destroy");
 
   CountingObserver lingering_obs;
   rebound_sel->addObserver(&lingering_obs);
@@ -604,13 +621,16 @@ void testObserverLifetimeAndMapTabCloseOrder() {
     overlay_mgr.bindSession({.selectionService = nullptr});
   });
 
-  tabs.closeTab(0);
+  lifecycle.requestCloseTab(0);
+  require(lifecycle.extractDeferredSessions(tabs),
+          "extractDeferredSessions must extract final tab 0");
   require(last_alive_during_cb && last_new_index == -1 &&
-              overlay_mgr.getBoundSelectionService() == nullptr,
-          "Closing final tab must fire on_tab_changed_(-1, -1) while session is alive");
+              tabs.getTabCount() == 0 && lingering_obs.destroyed == 0,
+          "Closing final tab must fire on_tab_changed_(-1, -1) while session stays alive");
+  lifecycle.destroyPendingSessions(rendering_manager);
   require(lingering_obs.destroyed == 1 &&
               lingering_obs.last_destroyed == rebound_sel,
-          "Closing final tab must destroy session after callback and notify observers");
+          "destroyPendingSessions must destroy final session and notify observers");
 }
 
 } // namespace

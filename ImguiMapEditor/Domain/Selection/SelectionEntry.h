@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/FlatHashMap.h"
 #include "Domain/Position.h"
 #include <compare>
 #include <cstdint>
@@ -57,13 +58,7 @@ struct EntityId {
   /**
    * Compute a well-mixed 64-bit hash for use in hash tables.
    */
-  [[nodiscard]] uint64_t hash() const noexcept {
-    auto mix = [](uint64_t v) noexcept -> uint64_t {
-      v += 0x9e3779b97f4a7c15ULL;
-      v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      v = (v ^ (v >> 27)) * 0x94d049bb133111ebULL;
-      return v ^ (v >> 31);
-    };
+  [[nodiscard]] constexpr uint64_t hash() const noexcept {
     const uint64_t xy =
         (static_cast<uint64_t>(static_cast<uint32_t>(position.x)) << 32) |
         static_cast<uint64_t>(static_cast<uint32_t>(position.y));
@@ -71,7 +66,8 @@ struct EntityId {
         (static_cast<uint64_t>(static_cast<uint16_t>(position.z)) << 48) |
         (static_cast<uint64_t>(static_cast<uint8_t>(type)) << 32) |
         static_cast<uint64_t>(stack_index);
-    return mix(xy) ^ mix(z_type_idx + 0x517cc1b727220a95ULL);
+    return Core::splitMix64(xy) ^
+           Core::splitMix64(z_type_idx + 0x517cc1b727220a95ULL);
   }
 };
 
@@ -136,15 +132,6 @@ struct SelectionEntry {
 struct EntityIdHash {
   size_t operator()(const EntityId &id) const noexcept {
     return static_cast<size_t>(id.hash());
-  }
-};
-
-/**
- * Hash functor for SelectionEntry in unordered / flat hash containers.
- */
-struct SelectionEntryHash {
-  size_t operator()(const SelectionEntry &entry) const noexcept {
-    return static_cast<size_t>(entry.id.hash());
   }
 };
 

@@ -22,13 +22,6 @@ namespace {
 constexpr float kMinZoomForDoorIndicators = 0.35f;
 constexpr size_t kMaxCachedDoorChunks = 512u;
 
-[[nodiscard]] inline uint64_t packChunkKey(int32_t cx, int32_t cy,
-                                           int16_t floor) noexcept {
-  return (static_cast<uint64_t>(static_cast<uint16_t>(floor)) << 48) |
-         (static_cast<uint64_t>(static_cast<uint32_t>(cx) & 0xFFFFFFu) << 24) |
-         static_cast<uint64_t>(static_cast<uint32_t>(cy) & 0xFFFFFFu);
-}
-
 bool isRealDoorType(Brushes::DoorType type) noexcept {
   return type == Brushes::DoorType::Normal ||
          type == Brushes::DoorType::NormalAlt ||
@@ -197,8 +190,9 @@ void DoorIndicatorOverlay::render(
     if (!chunk) {
       continue;
     }
-    const uint64_t key =
-        packChunkKey(chunk->world_x >> 5, chunk->world_y >> 5, floor);
+    const uint64_t key = Domain::packChunkKey(
+        Domain::floorDivChunk(chunk->world_x),
+        Domain::floorDivChunk(chunk->world_y), floor);
     CachedChunkDoors &chunk_entry = chunk_doors_[key];
     if (chunk_entry.content_version != chunk->getContentVersion()) {
       rebuildChunkCache(*chunk, chunk_entry, client_data, brush_registry);

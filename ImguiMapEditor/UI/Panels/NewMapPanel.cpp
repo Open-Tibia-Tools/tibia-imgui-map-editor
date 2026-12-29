@@ -64,7 +64,7 @@ void NewMapPanel::reset() {
 void NewMapPanel::refreshCachedClients() {
   cached_clients_.clear();
   if (!registry_) return;
-  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const auto data_root = registry_->getStoragePaths().getBundledDataDir();
   const uint32_t default_index = registry_->getDefaultVersion();
   for (const auto *cv : registry_->getAllVersions()) {
     if (!cv || !cv->isConfigured()) continue;
@@ -381,11 +381,6 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
     ImGui::EndCombo();
   }
   return changed;
-}
-
-uint32_t NewMapPanel::clampOtbmVersion(int raw) {
-  return static_cast<uint32_t>(std::clamp(
-      raw, static_cast<int>(Domain::kOtbmVersionMin), static_cast<int>(Domain::kOtbmVersionMax)));
 }
 
 void NewMapPanel::applyTemplate(State &state, int template_index, const Domain::ClientTemplate &tpl) {

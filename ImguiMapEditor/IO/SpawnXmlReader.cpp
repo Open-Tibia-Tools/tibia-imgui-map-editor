@@ -53,12 +53,6 @@ bool SpawnXmlReader::expandSpawnRadiusForCreature(
       activeSpawn, spawnPos, creaturePos, isNpc, npcSplitContext);
 }
 
-bool SpawnXmlReader::hasCreatureVariant(
-    const Domain::Creature &existing,
-    const Domain::CreatureAlternative &candidate) noexcept {
-  return SpawnDetail::hasCreatureVariant(existing, candidate);
-}
-
 bool SpawnXmlReader::appendUniqueCreatureAlternative(
     Domain::Creature &target, const Domain::CreatureAlternative &candidate) {
   return SpawnDetail::appendUniqueCreatureAlternative(target, candidate);

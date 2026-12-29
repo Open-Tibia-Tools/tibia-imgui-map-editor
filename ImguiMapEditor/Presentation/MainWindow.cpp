@@ -1,8 +1,11 @@
 #include "MainWindow.h"
 
+#include "Core/IEditorSessionView.h"
+#include "Core/ISessionTabProvider.h"
 #include "Domain/SelectionSettings.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClipboardService.h"
+#include "Services/Selection/SelectionService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include <array>
@@ -40,7 +43,8 @@ ImVec4 computeTabColor(bool is_modified, bool is_active) {
 MainWindow::MainWindow(Services::ViewSettings &view_settings,
                        UI::MapPanel &map_panel,
                        UI::IngameBoxWindow &ingame_box_window,
-                       MenuBar &menu_bar, AppLogic::MapTabManager *tab_manager)
+                       MenuBar &menu_bar,
+                       Core::ISessionTabProvider *tab_manager)
     : view_settings_(view_settings), map_panel_(map_panel),
       ingame_box_window_(ingame_box_window), menu_bar_(menu_bar),
       tab_manager_(tab_manager) {}
@@ -49,10 +53,8 @@ void MainWindow::renderLightingToolbar() {
   ImGui::Checkbox("Enable Lighting", &view_settings_.map_lighting_enabled);
   ImGui::SameLine();
   ImGui::SetNextItemWidth(90.0f);
-  if (ImGui::SliderInt("##srv_int", &view_settings_.map_server_light_intensity,
-                       0, 255)) {
-    view_settings_.map_ambient_light = view_settings_.map_server_light_intensity;
-  }
+  ImGui::SliderInt("##srv_int", &view_settings_.map_server_light_intensity, 0,
+                   255);
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
     ImGui::SetTooltip("Server World Light Intensity (0-255)");
   }
@@ -71,7 +73,7 @@ void MainWindow::renderLightingToolbar() {
   ImGui::Separator();
 }
 
-bool MainWindow::renderMapTab(int tab_index, AppLogic::EditorSession &session,
+bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
                               Rendering::RenderingManager *rendering_manager,
                               Rendering::MapRenderer *map_renderer,
                               const Rendering::AnimationTicks *anim_ticks,

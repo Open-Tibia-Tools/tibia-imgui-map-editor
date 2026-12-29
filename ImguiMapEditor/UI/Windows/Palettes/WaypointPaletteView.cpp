@@ -123,7 +123,8 @@ void WaypointPaletteView::requestDeleteWaypoint(
 
 void WaypointPaletteView::renderControls(
     const HardcodedPaletteContext & /*ctx*/, bool /*horizontal*/) {
-  renderEntityListToolbar("##wp_tb", sortMode_, filterBuffer_, sizeof(filterBuffer_));
+  renderEntityListToolbar("##wp_tb", sortMode_, filterBuffer_.data(),
+                          filterBuffer_.size());
 }
 
 void WaypointPaletteView::renderBody(const HardcodedPaletteContext &ctx,
@@ -135,7 +136,7 @@ void WaypointPaletteView::renderBody(const HardcodedPaletteContext &ctx,
     return;
   }
 
-  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_.data());
   std::vector<const Domain::ChunkedMap::Waypoint *> filtered;
   const auto &waypoints = ctx.map->getWaypoints();
   filtered.reserve(waypoints.size());
@@ -335,9 +336,9 @@ void WaypointPaletteView::renderNameModal(const HardcodedPaletteContext &ctx) {
     if (ImGui::IsWindowAppearing()) {
       ImGui::SetKeyboardFocusHere();
     }
-    ImGui::InputText("##wp_name_input", nameBuf_, sizeof(nameBuf_));
+    ImGui::InputText("##wp_name_input", nameBuf_.data(), nameBuf_.size());
 
-    const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
+    const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data()));
     bool duplicate = false;
     if (ctx.map && !trimmed.empty()) {
       if (const auto *existing = ctx.map->getWaypointByName(trimmed)) {

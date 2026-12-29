@@ -108,7 +108,7 @@ void runCardinalBfs(const Domain::ChunkedMap &map, const Bounds &bounds,
 
 void collectRoomFloorInBounds(const Domain::ChunkedMap &map,
                               const Brushes::BrushRegistry *reg,
-                              const Services::ClientDataService *cd,
+                              const Domain::IClientDataProvider *cd,
                               const Bounds &bounds,
                               const Domain::Position &start,
                               bool matchSameGround, BucketRegionResult &out) {

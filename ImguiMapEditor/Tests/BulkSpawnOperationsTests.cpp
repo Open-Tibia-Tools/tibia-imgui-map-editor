@@ -5,6 +5,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Selection/SelectionBucket.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/SpawnXmlReader.h"
@@ -14,6 +15,7 @@
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Selection/BulkSpawnOperations.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
@@ -76,7 +78,8 @@ public:
 
   void setModified(bool modified) override { modified_ = modified; }
   uint64_t getMapMutationEpoch() const noexcept override { return epoch_; }
-  void notifyTilesMutated(std::span<const Position> positions) override {
+  void notifyTilesMutatedRange(const Position *data, size_t count) override {
+    const std::span<const Position> positions(data, count);
     ++notify_calls_;
     ++epoch_;
     last_mutated_.assign(positions.begin(), positions.end());
@@ -186,12 +189,12 @@ void testSummarizeSelectedSpawnsAndCreatures() {
   setGround(map, p_npc);
   map.getTile(p_npc)->setCreature(std::make_unique<Creature>("The Oracle", 30, 2, true));
 
-  sel.selectSpawn(&map, p_hi);
-  sel.selectCreature(&map, p_hi);
-  sel.selectSpawn(&map, p_lo);
-  sel.selectCreature(&map, p_lo);
-  sel.selectCreature(&map, p_npc);
-  sel.selectGround(&map, p_unsel); // ground only -> spawn/monster ignored
+  sel.addEntity(SelectionEntry::forSpawn(p_hi));
+  sel.addEntity(SelectionEntry::forCreature(p_hi));
+  sel.addEntity(SelectionEntry::forSpawn(p_lo));
+  sel.addEntity(SelectionEntry::forCreature(p_lo));
+  sel.addEntity(SelectionEntry::forCreature(p_npc));
+  sel.addEntity(SelectionEntry::forGround(p_unsel, 100u)); // ground only -> spawn/monster ignored
 
   require(BulkOps::hasSelectedSpawn(map, sel) &&
               BulkOps::hasSelectedMonster(map, sel),
@@ -208,7 +211,7 @@ void testSummarizeSelectedSpawnsAndCreatures() {
 
   // NPC-only selection must report hasSelectedMonster == false.
   sel.clear();
-  sel.selectCreature(&map, p_npc);
+  sel.addEntity(SelectionEntry::forCreature(p_npc));
   require(!BulkOps::hasSelectedMonster(map, sel) &&
               !BulkOps::hasSelectedSpawn(map, sel),
           "NPC-only selection must not qualify for monster timer or spawn size");
@@ -235,8 +238,8 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
   map.getTile(p2)->setSpawn(std::make_unique<Spawn>(p2, 2));
   map.getTile(p3)->setSpawn(std::make_unique<Spawn>(p3, 8)); // unselected
 
-  sel.selectSpawn(&map, p1);
-  sel.selectSpawn(&map, p2);
+  sel.addEntity(SelectionEntry::forSpawn(p1));
+  sel.addEntity(SelectionEntry::forSpawn(p2));
 
   // Applying size 2: p2 skipped, p1 shrinks 5 -> 2 and clears stale npc_radius.
   const auto res = BulkOps::applyBulkSpawnSize(
@@ -248,7 +251,7 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
               map.getTile(p1)->getSpawn()->radius == 2 &&
               map.getTile(p1)->getSpawn()->npc_radius == 0 &&
               map.getTile(p3)->getSpawn()->radius == 8 &&
-              history.entryCount() == 1u,
+              history.canUndo(),
           "unified shrink must update p1 only and clear stale npc_radius=0");
 
   // Verify SpawnXmlWriter emits radius="2" (proves std::max(radius, npc_radius) == 2).
@@ -273,7 +276,8 @@ void testApplyBulkSpawnSizeUnifiedAndUndoRedo() {
       map, sel, &history, 2, kDefaultMaxSpawnSize, BulkSpawnSizeTarget::Both,
       &sel);
   require(noop.updated_count == 0u && noop.mutated_positions.empty() &&
-              history.entryCount() == 1u,
+              !history.undo(&map, nullptr, &sel).empty() && !history.canUndo() &&
+              !history.redo(&map, nullptr, &sel).empty(),
           "no-op bulk spawn size must not push history");
 
   // Clamping: 0 -> 1, 999 with max_radius=10 -> 10.
@@ -325,9 +329,9 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
   map.getTile(p_shared)->setSpawn(std::make_unique<Spawn>(
       p_shared, 2, SpawnKind::Monster | SpawnKind::Npc, 5));
 
-  sel.selectSpawn(&map, p_mon);
-  sel.selectSpawn(&map, p_npc);
-  sel.selectSpawn(&map, p_shared);
+  sel.addEntity(SelectionEntry::forSpawn(p_mon));
+  sel.addEntity(SelectionEntry::forSpawn(p_npc));
+  sel.addEntity(SelectionEntry::forSpawn(p_shared));
 
   const auto summary = BulkOps::summarizeSelectedSpawnsAndCreatures(map, sel);
   require(summary.spawn_count == 3u && summary.monster_spawn_count == 2u &&
@@ -402,7 +406,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
         std::make_unique<Creature>("Sam", 60, 2, true));
     mixed_map.getTile(p_sym)->setSpawn(std::make_unique<Spawn>(
         p_sym, 0, SpawnKind::Monster | SpawnKind::Npc, 5));
-    mixed_sel.selectSpawn(&mixed_map, p_mix);
+    mixed_sel.addEntity(SelectionEntry::forSpawn(p_mix));
     auto applySize = [&](int32_t sz, BulkSpawnSizeTarget tgt) {
       return BulkOps::applyBulkSpawnSize(mixed_map, mixed_sel, &mixed_hist, sz,
                                          30, tgt, &mixed_sel);
@@ -410,7 +414,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
     require(applySize(5, BulkSpawnSizeTarget::NpcOnly).updated_count == 0u &&
                 applySize(5, BulkSpawnSizeTarget::MonsterOnly).updated_count == 0u &&
                 applySize(5, BulkSpawnSizeTarget::Both).updated_count == 0u &&
-                mixed_hist.entryCount() == 0u,
+                !mixed_hist.canUndo(),
             "mixed npc_radius==0 spawn at existing effective radius must be no-op");
 
     const auto shrink_mon = applySize(2, BulkSpawnSizeTarget::MonsterOnly);
@@ -421,11 +425,11 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
                 after_mon->effectiveRadius(true) == 5,
             "MonsterOnly shrink on npc_radius==0 mixed spawn must preserve NPC radius 5");
     TestHarness::ScopedTempDir tmp("ws4_mixed_split_xml");
-    std::string err;
     const auto mon_xml = tmp.path / "world-monster.xml";
     const auto npc_xml = tmp.path / "world-npc.xml";
-    require(IO::SpawnXmlWriter::write(mon_xml, mixed_map, IO::SpawnKindFilter::MonstersOnly, &err) &&
-                IO::SpawnXmlWriter::write(npc_xml, mixed_map, IO::SpawnKindFilter::NpcsOnly, &err),
+    const auto mix_rules = Domain::resolveFormatRules(mixed_map.getFormatProfile());
+    require(IO::SpawnXmlWriter::write(mon_xml, mixed_map, {IO::SpawnKindFilter::MonstersOnly, mix_rules}).success &&
+                IO::SpawnXmlWriter::write(npc_xml, mixed_map, {IO::SpawnKindFilter::NpcsOnly, mix_rules}).success,
             "mixed split SpawnXmlWriter must succeed");
     auto readAll = [](const std::filesystem::path &p) {
       std::ifstream ifs(p);
@@ -441,7 +445,7 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
                 mixed_map.getTile(p_mix)->getSpawn()->npc_radius == 0,
             "undo must restore original (5, 0) mixed split spawn");
     mixed_sel.clear();
-    mixed_sel.selectSpawn(&mixed_map, p_sym);
+    mixed_sel.addEntity(SelectionEntry::forSpawn(p_sym));
     const auto shrink_npc = applySize(2, BulkSpawnSizeTarget::NpcOnly);
     const Spawn *after_sym = mixed_map.getTile(p_sym)->getSpawn();
     require(shrink_npc.updated_count == 1u && after_sym->radius == 5 &&
@@ -497,9 +501,9 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
   map.getTile(p_npc)->setCreature(std::make_unique<Creature>("Sam", 45, 2, true));
   map.getTile(p_unsel)->setCreature(std::make_unique<Creature>("Orc", 50, 2, false));
 
-  sel.selectCreature(&map, p_m1);
-  sel.selectCreature(&map, p_m2);
-  sel.selectCreature(&map, p_npc);
+  sel.addEntity(SelectionEntry::forCreature(p_m1));
+  sel.addEntity(SelectionEntry::forCreature(p_m2));
+  sel.addEntity(SelectionEntry::forCreature(p_npc));
 
   // Default REDUX-WX parity: include_alternatives == false.
   const auto r1 = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 180, false, &sel);
@@ -513,14 +517,20 @@ void testApplyBulkMonsterSpawnTimerAndAlternatives() {
 
   // No-op repeat pushes zero history entries.
   const auto noop = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 180, false, &sel);
-  require(noop.updated_count == 0u && history.entryCount() == 1u,
+  require(noop.updated_count == 0u &&
+              !history.undo(&map, nullptr, &sel).empty() && !history.canUndo() &&
+              !history.redo(&map, nullptr, &sel).empty(),
           "no-op bulk timer must not push history");
 
   // include_alternatives=true updates alternative even when primary matches.
   const auto r_alt = BulkOps::applyBulkMonsterSpawnTimer(map, sel, &history, 180, true, &sel);
   require(r_alt.updated_count == 1u &&
               map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 180 &&
-              history.entryCount() == 2u,
+              !history.undo(&map, nullptr, &sel).empty() &&
+              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 90 &&
+              history.canUndo() &&
+              !history.redo(&map, nullptr, &sel).empty() &&
+              map.getTile(p_m1)->getCreature()->alternatives[0].spawn_time == 180,
           "include_alternatives=true must update differing alternative timers");
 
   // Clamping: 0 -> 10 (P1-10 global MIN_SPAWN_TIME), 999999 -> 86400.
@@ -579,42 +589,34 @@ void testBulkSpawnDialogAndControllerLifecycle() {
 
   auto pumpFrame = [&](uint64_t active_id) {
     TestHarness::runImGuiFrame([&] {
-      controller.processFrame({.dialog = &dialog,
-                               .document = &session,
-                               .history = &session,
-                               .active_session_id = active_id,
+      controller.processFrame({.dialog = &dialog, .document = &session,
+                               .history = &session, .active_session_id = active_id,
                                .show_notifications = false});
     });
   };
   auto pumpPopupReady = [&](uint64_t active_id) {
-    // 3 frames: open+focus request -> InputText activate -> shortcut route.
-    for (int i = 0; i < 3; ++i) {
-      pumpFrame(active_id);
-    }
+    for (int i = 0; i < 3; ++i) pumpFrame(active_id);
   };
   auto pressKeyAndPump = [&](ImGuiKey key, uint64_t active_id) {
     ImGui::GetIO().AddKeyEvent(key, true);
     pumpFrame(active_id);
     ImGui::GetIO().AddKeyEvent(key, false);
   };
+  auto typeBulkValue = [&](const char *digits, uint64_t active_id) {
+    ImGuiWindow *popup = PropertiesUiTestSupport::activePopupWindow();
+    require(popup != nullptr, "BulkSpawnValueDialog popup must be open");
+    PropertiesUiTestSupport::setInputTextValue(
+        popup, popup->GetID("##BulkSpawnValue"), digits, [&]() { pumpFrame(active_id); });
+  };
   auto requestSize = [&](int32_t max_radius = 12) {
     return controller.requestChangeSpawnSize({
-        .dialog = &dialog,
-        .map = &map,
-        .selection = &session.getSelectionService(),
-        .session_id = kSessionA,
-        .max_spawn_radius = max_radius,
-        .show_notifications = false,
-    });
+        .dialog = &dialog, .map = &map, .selection = &session.getSelectionService(),
+        .session_id = kSessionA, .max_spawn_radius = max_radius, .show_notifications = false});
   };
   auto requestTimer = [&]() {
     return controller.requestChangeSpawnTimer({
-        .dialog = &dialog,
-        .map = &map,
-        .selection = &session.getSelectionService(),
-        .session_id = kSessionA,
-        .show_notifications = false,
-    });
+        .dialog = &dialog, .map = &map, .selection = &session.getSelectionService(),
+        .session_id = kSessionA, .show_notifications = false});
   };
 
   // Empty selection -> NothingSelected, dialog stays closed.
@@ -622,10 +624,10 @@ void testBulkSpawnDialogAndControllerLifecycle() {
               !dialog.isOpen() && !controller.hasPending(),
           "empty selection must not open modal");
 
-  session.getSelectionService().selectSpawn(&map, p1);
-  session.getSelectionService().selectSpawn(&map, p2);
-  session.getSelectionService().selectCreature(&map, p1);
-  session.getSelectionService().selectCreature(&map, p2);
+  session.getSelectionService().addEntity(SelectionEntry::forSpawn(p1));
+  session.getSelectionService().addEntity(SelectionEntry::forSpawn(p2));
+  session.getSelectionService().addEntity(SelectionEntry::forCreature(p1));
+  session.getSelectionService().addEntity(SelectionEntry::forCreature(p2));
 
   // 1. Change Spawn Size: ASCII-safe labels, target switching, clamping, confirm.
   require(requestSize(12) == BulkSpawnRequestStatus::OpenedDialog &&
@@ -636,19 +638,20 @@ void testBulkSpawnDialogAndControllerLifecycle() {
               isAsciiSafe(dialog.getOptions().field_label) &&
               isAsciiSafe(dialog.getOptions().input_tooltip),
           "all dialog labels must be ASCII-safe");
-  require(dialog.valuesDiffer() && dialog.getValue() == 2,
-          "mixed split spawns must report valuesDiffer=true and initial=2");
+  require(dialog.getOptions().values_differ && dialog.getValue() == 2,
+          "mixed split spawns must report values_differ=true and initial=2");
 
   dialog.setSizeTarget(BulkSpawnSizeTarget::NpcOnly);
   require(dialog.getSizeTarget() == BulkSpawnSizeTarget::NpcOnly &&
-              !dialog.valuesDiffer() && dialog.getValue() == 5,
+              !dialog.getOptions().npc_values_differ && dialog.getValue() == 5,
           "NpcOnly target must select single NPC radius=5 without mixed flag");
-  dialog.setValue(99);
-  require(dialog.getValue() == 12, "setValue must clamp to max_spawn_radius");
-  dialog.setValue(3);
-
   pumpPopupReady(kSessionA);
-  require(dialog.isOpen() && controller.hasPending(), "dialog stays open");
+  typeBulkValue("99", kSessionA);
+  require(dialog.isOpen() && controller.hasPending() && dialog.getValue() == 12,
+          "InputInt must clamp to max_spawn_radius");
+  typeBulkValue("3", kSessionA);
+  require(dialog.isOpen() && controller.hasPending() && dialog.getValue() == 3,
+          "InputInt updates value keeping dialog open");
   pressKeyAndPump(ImGuiKey_Enter, kSessionA);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getSpawn()->radius == 2 &&
@@ -661,10 +664,10 @@ void testBulkSpawnDialogAndControllerLifecycle() {
 
   // 2. Cancel path leaves monsters untouched.
   require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog &&
-              !dialog.includeAlternatives() && dialog.valuesDiffer(),
+              !dialog.includeAlternatives() && dialog.getOptions().values_differ,
           "Change Spawn Timer must default include_alternatives=false");
-  dialog.setValue(300);
   pumpPopupReady(kSessionA);
+  typeBulkValue("300", kSessionA);
   pressKeyAndPump(ImGuiKey_Escape, kSessionA);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getCreature()->spawn_time == 60 &&
@@ -675,9 +678,15 @@ void testBulkSpawnDialogAndControllerLifecycle() {
   // 3. SessionID mismatch guard prevents cross-tab mutation on confirm.
   require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog,
           "re-open timer dialog for SessionID mismatch");
-  dialog.setValue(240);
-  dialog.setIncludeAlternatives(true);
   pumpPopupReady(kSessionA);
+  typeBulkValue("240", kSessionA);
+  if (ImGuiWindow *popup = PropertiesUiTestSupport::activePopupWindow()) {
+    PropertiesUiTestSupport::activateItem(
+        popup, popup->GetID("Also update weighted alternatives (1)"),
+        [&]() { pumpFrame(kSessionA); });
+  }
+  require(dialog.getValue() == 240 && dialog.includeAlternatives(),
+          "checkbox toggles includeAlternatives");
   pressKeyAndPump(ImGuiKey_Enter, kSessionB);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getCreature()->spawn_time == 60 &&

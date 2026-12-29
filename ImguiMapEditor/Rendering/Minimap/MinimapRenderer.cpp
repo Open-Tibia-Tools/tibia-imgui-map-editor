@@ -6,9 +6,10 @@
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuReadback.h"
 #include "Rendering/Core/GpuStagingRing.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -23,7 +24,7 @@ constexpr float kMinimapShadeAlpha = 0.45f;
 struct alignas(16) MinimapFragUniforms {
   glm::vec4 solid_color{0.0f};
   int32_t mode = 0;
-  int32_t pad[3]{0, 0, 0};
+  std::array<int32_t, 3> pad{};
 };
 static_assert(sizeof(MinimapFragUniforms) == 32);
 
@@ -76,9 +77,11 @@ void MinimapRenderer::shutdown() noexcept {
   staging_ = nullptr;
 }
 
-void MinimapRenderer::setDataSource(IMinimapDataSource *source) {
-  if (data_source_ != source) {
-    data_source_ = source;
+void MinimapRenderer::setMap(const Domain::ChunkedMap *map,
+                             const Services::ClientDataService *client_data) {
+  if (map_ != map || client_data_ != client_data) {
+    map_ = map;
+    client_data_ = client_data;
     view_dirty_ = true;
   }
 }
@@ -362,76 +365,6 @@ void MinimapRenderer::prepareFloorChunked(
   }
 }
 
-void MinimapRenderer::prepareFloorFallback(SDL_GPUCopyPass *copy_pass,
-                                           GpuStagingRing &staging,
-                                           IMinimapDataSource &source,
-                                           int view_width, int view_height,
-                                           int16_t floor,
-                                           const VisibleWorldRect &vis,
-                                           double tpp) {
-  if (floor < 0 || floor >= static_cast<int16_t>(fallback_textures_.size())) {
-    return;
-  }
-
-  const size_t count =
-      static_cast<size_t>(view_width) * static_cast<size_t>(view_height);
-  fallback_buf_.resize(count);
-  for (int y = 0; y < view_height; ++y) {
-    const int32_t wy =
-        static_cast<int32_t>(std::floor(vis.min_y + (y + 0.5) * tpp));
-    for (int x = 0; x < view_width; ++x) {
-      const int32_t wx =
-          static_cast<int32_t>(std::floor(vis.min_x + (x + 0.5) * tpp));
-      fallback_buf_[static_cast<size_t>(y) * static_cast<size_t>(view_width) +
-                    static_cast<size_t>(x)] = source.getTileColor(wx, wy, floor);
-    }
-  }
-
-  GpuTexture &fb_tex = fallback_textures_[static_cast<size_t>(floor)];
-  if (!fb_tex.isValid() || fb_tex.width() != static_cast<uint32_t>(view_width) ||
-      fb_tex.height() != static_cast<uint32_t>(view_height)) {
-    if (!fb_tex.create2D(device_->handle(), static_cast<uint32_t>(view_width),
-                         static_cast<uint32_t>(view_height),
-                         SDL_GPU_TEXTUREFORMAT_R8_UNORM,
-                         SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
-      return;
-    }
-  }
-
-  const uint32_t src_row_bytes = static_cast<uint32_t>(view_width);
-  const uint32_t dst_row_bytes = (src_row_bytes + 255u) & ~255u;
-  const uint32_t total_bytes =
-      dst_row_bytes * static_cast<uint32_t>(view_height);
-  const GpuStagingRing::Allocation alloc = staging.allocate(total_bytes, 512u);
-  if (!alloc.isValid()) {
-    return;
-  }
-
-  auto *dst_ptr = static_cast<uint8_t *>(alloc.cpu_ptr);
-  if (dst_row_bytes == src_row_bytes) {
-    std::memcpy(dst_ptr, fallback_buf_.data(), total_bytes);
-  } else {
-    for (uint32_t row = 0u; row < static_cast<uint32_t>(view_height); ++row) {
-      std::memcpy(dst_ptr + static_cast<size_t>(row) * dst_row_bytes,
-                  fallback_buf_.data() +
-                      static_cast<size_t>(row) * src_row_bytes,
-                  src_row_bytes);
-    }
-  }
-  staging.unmapAll();
-
-  SDL_GPUTextureTransferInfo src{alloc.transfer_buffer, alloc.offset,
-                                 dst_row_bytes,
-                                 static_cast<Uint32>(view_height)};
-  SDL_GPUTextureRegion dst{fb_tex.handle(), 0u, 0u, 0u, 0u, 0u,
-                           static_cast<Uint32>(view_width),
-                           static_cast<Uint32>(view_height), 1u};
-  SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
-  appendQuad(0.0f, 0.0f, static_cast<float>(view_width),
-             static_cast<float>(view_height), 0.0f, 0.0f, 1.0f, 1.0f,
-             fb_tex.handle(), 0, glm::vec4{0.0f});
-}
-
 void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
                               GpuStagingRing &staging, int view_width,
                               int view_height, const RenderViewParams &params) {
@@ -443,11 +376,14 @@ void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
     return;
   }
 
-  IMinimapDataSource *source =
-      params.data_source ? params.data_source : data_source_;
-  if (!source) {
+  const Domain::ChunkedMap *chunked_map = params.map ? params.map : map_;
+  if (!chunked_map) {
     return;
   }
+  const Services::ClientDataService *client_data =
+      params.map ? params.client_data : client_data_;
+  const uint64_t map_key =
+      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(chunked_map));
 
   const int clamped_zoom = std::clamp(params.zoom_step, 0, NUM_ZOOM_STEPS - 1);
   const int16_t clamped_floor = std::clamp<int16_t>(
@@ -455,12 +391,9 @@ void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
   const double tpp = kZoomFactors[static_cast<size_t>(clamped_zoom)];
   const VisibleWorldRect vis = computeVisibleWorldRect(
       params.center_x, params.center_y, view_width, view_height, tpp);
-  const FloorRange range = FloorIterator::calculateRangeWithToggle(
+  const Core::FloorVisibilityRange range = Core::FloorIterator::calculateRangeWithToggle(
       clamped_floor, params.show_all_floors, params.floor_visibility_mode);
   const bool use_overview = tpp >= OVERVIEW_THRESHOLD_TPP;
-  const Domain::ChunkedMap *chunked_map = source->getChunkedMap();
-  const Services::ClientDataService *client_data = source->getClientData();
-  const uint64_t map_key = source->getMapKey();
 
   for (int z = range.start_z; z >= clamped_floor; --z) {
     if (z == clamped_floor && params.show_all_floors &&
@@ -469,14 +402,9 @@ void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
                  static_cast<float>(view_height), 0.0f, 0.0f, 1.0f, 1.0f,
                  nullptr, 1, glm::vec4(0.0f, 0.0f, 0.0f, kMinimapShadeAlpha));
     }
-    if (chunked_map) {
-      prepareFloorChunked(copy_pass, staging, *chunked_map, client_data,
-                          map_key, static_cast<int16_t>(z), vis, tpp,
-                          use_overview, params.allow_dirty_refresh);
-    } else {
-      prepareFloorFallback(copy_pass, staging, *source, view_width, view_height,
-                           static_cast<int16_t>(z), vis, tpp);
-    }
+    prepareFloorChunked(copy_pass, staging, *chunked_map, client_data, map_key,
+                        static_cast<int16_t>(z), vis, tpp, use_overview,
+                        params.allow_dirty_refresh);
   }
 
   if (vertices_scratch_.empty()) {
@@ -525,7 +453,8 @@ void MinimapRenderer::record(SDL_GPUCommandBuffer *cmd,
   SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
 
   for (const DrawCommand &dc : draws_scratch_) {
-    const MinimapFragUniforms frag{dc.solid_color, dc.mode, {0, 0, 0}};
+    const MinimapFragUniforms frag{.solid_color = dc.solid_color,
+                                   .mode = dc.mode};
     SDL_PushGPUFragmentUniformData(cmd, 0u, &frag, sizeof(frag));
 
     SDL_GPUTexture *idx_tex = (dc.mode == 0 && dc.index_texture != nullptr)
@@ -609,7 +538,7 @@ bool MinimapRenderer::renderIntoTargetStandalone(GpuRenderTarget &target,
 
 MinimapRenderer::RenderViewParams
 MinimapRenderer::makeDefaultParams(bool allow_dirty_refresh) const noexcept {
-  return {data_source_, center_x_, center_y_, floor_, zoom_step_,
+  return {map_, client_data_, center_x_, center_y_, floor_, zoom_step_,
           show_all_floors_, floor_visibility_mode_, allow_dirty_refresh};
 }
 
@@ -656,12 +585,6 @@ bool MinimapRenderer::renderViewTo(GpuFrameContext &frame_ctx,
                           view_height, params);
 }
 
-bool MinimapRenderer::renderViewTo(GpuRenderTarget &target, int view_width,
-                                   int view_height,
-                                   const RenderViewParams &params) {
-  return renderIntoTargetStandalone(target, view_width, view_height, params);
-}
-
 void MinimapRenderer::update(GpuFrameContext &frame_ctx, int view_width,
                              int view_height) {
   bool dirty_tick = false;
@@ -679,17 +602,6 @@ void MinimapRenderer::update(GpuFrameContext &frame_ctx, int view_width,
       renderIntoTarget(frame_ctx.commandBuffer(), *ring, render_target_,
                        view_width_, view_height_,
                        makeDefaultParams(dirty_tick))) {
-    view_dirty_ = false;
-  }
-}
-
-void MinimapRenderer::update(int view_width, int view_height) {
-  bool dirty_tick = false;
-  if (!evaluateUpdateSchedule(view_width, view_height, dirty_tick)) {
-    return;
-  }
-  if (renderIntoTargetStandalone(render_target_, view_width_, view_height_,
-                                 makeDefaultParams(dirty_tick))) {
     view_dirty_ = false;
   }
 }
@@ -722,9 +634,6 @@ void MinimapRenderer::forgetMap(uint64_t map_key) {
 void MinimapRenderer::releaseGpuResources() {
   page_cache_.clear();
   overview_cache_.clear();
-  for (GpuTexture &tex : fallback_textures_) {
-    tex.reset();
-  }
   palette_tex_.reset();
   vertex_buffer_.reset();
   vertex_buffer_capacity_ = 0u;

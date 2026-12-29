@@ -1,5 +1,5 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushDragShapes.h"
@@ -12,8 +12,9 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlReader.h"
+#include "Brushes/Xml/BrushXmlReader.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/Map/Fill/WallFillStrategy.h"
 #include "Services/Map/WallMaterialSwap.h"
 #include "Services/Preview/PreviewService.h"
 #include "WallUxTestHelpers.h"
@@ -165,18 +166,18 @@ void testWallMaterialSwap() {
 
   require(mode.toggleBucketMode() && ctrl.isBucketMode(),
           "Ctrl+D on WallBrush must activate Bucket WallSwap mode");
-  AppLogic::BucketRegionPreviewCache wCache;
-  AppLogic::BucketPreviewRequest wReq;
+  Rendering::BucketRegionPreviewCache wCache;
+  Rendering::BucketPreviewRequest wReq;
   wReq.map = &map;
   wReq.registry = &reg;
   wReq.brush_settings = &settings;
   wReq.brush = dst;
   wReq.cursor_pos = {10, 10, 7};
   wReq.viewport_bounds = {0, 0, 39, 39};
-  AppLogic::BucketRegionPreview::update(wReq, wCache);
+  Rendering::BucketRegionPreview::update(wReq, wCache);
   const uint64_t revA = wCache.preview.revision;
   wReq.cursor_pos = {11, 10, 7};
-  AppLogic::BucketRegionPreview::update(wReq, wCache);
+  Rendering::BucketRegionPreview::update(wReq, wCache);
   require(wCache.preview.valid && wCache.preview.total_matched_count == 18 &&
               wCache.preview.revision == revA,
           "WallSwap component must cover 18 tiles without bleeding and reuse cache");
@@ -249,7 +250,7 @@ void testWallMaterialSwap() {
       std::filesystem::path(WALL_UX_SOURCE_DIR).parent_path() / "data" /
       "1098" / "brushes" / "brushes.xml";
   BrushRegistry r1098;
-  IO::BrushXmlReader rd1098({.brushRegistry = &r1098});
+  Brushes::Xml::BrushXmlReader rd1098({.brushRegistry = &r1098});
   require(rd1098.loadFile(xml1098), "Failed to load 1098 brushes.xml");
   auto *stone = dynamic_cast<WallBrush *>(r1098.getBrush("stone wall"));
   auto *brick = dynamic_cast<WallBrush *>(r1098.getBrush("brick wall"));
@@ -265,12 +266,28 @@ void testWallMaterialSwap() {
   realMap.getTile({12, 10, 7})->clearItems();
   realMap.getTile({12, 10, 7})->addItemDirect(makeOwned(r1098, *stone, 6252));
 
+  Services::Map::Fill::WallFillStrategy wallFill;
+  auto applyWallSwapViaStrategy =
+      [&](ChunkedMap &targetMap, HistoryManager &targetHist,
+          const WallBrush &targetBrush, const Position &startPos) {
+        Services::Map::Fill::FillContext fillCtx{
+            .map = &targetMap,
+            .registry = &r1098,
+            .brush = &targetBrush,
+            .seed = 0u,
+            .autoBorder = true,
+        };
+        auto fillPlan = wallFill.plan(fillCtx, startPos, {});
+        return wallFill.apply(targetMap, targetHist, fillCtx,
+                              std::move(fillPlan));
+      };
+
   const auto realPlan =
       Services::Map::planWallMaterialSwap(realMap, r1098, {10, 10, 7}, *brick);
   require(realPlan.valid && realPlan.swappedDoors == 2,
           "1098 stone->brick swap must swap unlocked and locked doors");
   HistoryManager realHist;
-  require(Services::Map::applyWallMaterialSwap(realMap, realHist, realPlan).applied,
+  require(applyWallSwapViaStrategy(realMap, realHist, *brick, {10, 10, 7}).applied,
           "1098 swap apply failed");
   require(hasId(realMap.getTile({11, 10, 7}), 5099) &&
               hasId(realMap.getTile({11, 10, 7}), 6234) &&
@@ -297,14 +314,11 @@ void testWallMaterialSwap() {
               archPlan.preservedUnmappedDoors == 0,
           "Redirect swap into damaged plaster wall must map both archways");
   HistoryManager archHist;
-  require(Services::Map::applyWallMaterialSwap(archMap, archHist, archPlan).applied &&
+  require(applyWallSwapViaStrategy(archMap, archHist, *dmgPlaster, {10, 10, 7}).applied &&
               hasId(archMap.getTile({11, 10, 7}), 1215) &&
               hasId(archMap.getTile({12, 10, 7}), 1216),
           "damaged plaster wall redirect must map 1207->1215 and 1208->1216");
-  const auto backPlan = Services::Map::planWallMaterialSwap(
-      archMap, r1098, {10, 10, 7}, *brick);
-  require(backPlan.valid &&
-              Services::Map::applyWallMaterialSwap(archMap, archHist, backPlan).applied &&
+  require(applyWallSwapViaStrategy(archMap, archHist, *brick, {10, 10, 7}).applied &&
               hasId(archMap.getTile({11, 10, 7}), 1207) &&
               hasId(archMap.getTile({12, 10, 7}), 1208),
           "Swap back from redirect brush must map 1215->1207 and 1216->1208");

@@ -8,7 +8,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/TileHookUtils.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
@@ -128,9 +128,14 @@ void PreviewOverlayAtlasRenderer::emitItemToAtlas(
 
   computePreviewItemPartRects(
       item, *itemType, opts.worldPos, opts.tileBasePx, elevOffset, 1.0f,
-      ctx.zoom, ctx.map, ctx.clientData, ctx.animTicks, ctx.animateItems,
-      opts.previewHookSouth, opts.previewHookEast, opts.replaceMapHooks, dims,
-      item_parts_scratch_);
+      ctx.zoom, ctx.map, ctx.clientData, ctx.animTicks,
+      PreviewItemPartOptions{
+          .animateItems = ctx.animateItems,
+          .previewHookSouth = opts.previewHookSouth,
+          .previewHookEast = opts.previewHookEast,
+          .replaceMapHooks = opts.replaceMapHooks,
+      },
+      dims, item_parts_scratch_);
 
   const bool isItemAnimated = (itemType->frames > 1);
   if (isItemAnimated) {
@@ -180,7 +185,7 @@ void PreviewOverlayAtlasRenderer::emitItemToAtlas(
     if (opts.clipToCovered) {
       forEachCoveredCellClip(
           part.left, part.top, part.width, part.height, opts.tileBasePx, kTs,
-          clipEps, false, opts.worldPos, *ctx.occlusionScratch,
+          clipEps, opts.worldPos, *ctx.occlusionScratch,
           [&](float rx0, float ry0, float rx1, float ry1, float fu0, float fv0,
               float fu1, float fv1) {
             Rendering::SpriteInstance inst{};
@@ -367,16 +372,13 @@ void PreviewOverlayAtlasRenderer::emitPreviewTileEntry(
 }
 
 void PreviewOverlayAtlasRenderer::rebuildInstances(
-    const RenderContext &ctx, uint32_t mapRev, uint64_t atlasVer,
-    uint64_t sprGen, size_t sprCount, int64_t itemAnimBucket,
-    int64_t creatureAnimBucket, bool lodActive, bool animZoomActive,
-    bool recordParts) {
+    const RenderContext &ctx, const RebuildInstancesKey &key) {
   atlas_instances_.clear();
   deferred_indicators_.clear();
   deferred_creatures_.clear();
   resolved_parts_.clear();
   atlas_instances_.reserve(ctx.renderEntries.size() * 3u);
-  if (recordParts) {
+  if (key.recordParts) {
     resolved_parts_.parts.reserve(ctx.renderEntries.size() * 3u);
   }
   atlas_has_animated_items_ = false;
@@ -387,11 +389,11 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(
   bool pending = false;
   constexpr float kTs = Config::Rendering::TILE_SIZE;
   const float viewFloorOffset =
-      Rendering::FloorIterator::getFloorOffset(ctx.viewFloor, ctx.viewFloor);
+      Core::FloorIterator::getFloorOffset(ctx.viewFloor, ctx.viewFloor);
 
   for (const auto &entry : ctx.renderEntries) {
     const float floorShift =
-        Rendering::FloorIterator::getFloorOffset(ctx.viewFloor,
+        Core::FloorIterator::getFloorOffset(ctx.viewFloor,
                                                  entry.worldPos.z) -
         viewFloorOffset;
     const glm::vec2 tileBasePx(
@@ -400,10 +402,10 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(
         static_cast<float>(entry.worldPos.y - ctx.anchorWorldPos.y) * kTs -
             floorShift);
     if (entry.isOccluder) {
-      emitOccluderEntry(ctx, entry, tileBasePx, dims, recordParts, pending);
+      emitOccluderEntry(ctx, entry, tileBasePx, dims, key.recordParts, pending);
     } else {
       emitPreviewTileEntry(ctx, entry, ctx.tiles[entry.index], tileBasePx,
-                           baseTintU, dims, recordParts, pending);
+                           baseTintU, dims, key.recordParts, pending);
     }
   }
 
@@ -415,19 +417,19 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(
   atlas_has_clipped_occluders_ =
       ctx.occlusionScratch != nullptr && !ctx.occlusionScratch->occluders.empty();
   cached_modern_highlight_ = ctx.modernHighlight;
-  cached_recorded_parts_ = recordParts;
-  cached_lod_active_ = lodActive;
-  cached_anim_zoom_active_ = animZoomActive;
+  cached_recorded_parts_ = key.recordParts;
+  cached_lod_active_ = key.lodActive;
+  cached_anim_zoom_active_ = key.animZoomActive;
   cached_clip_eps_world_px_ =
       computeCoveredCellClipEpsilonWorldPx(kTs, ctx.zoom);
   cached_preview_rev_ = ctx.previewRevision;
   cached_provider_id_ = ctx.providerId;
-  cached_map_rev_ = mapRev;
-  cached_atlas_ver_ = atlasVer;
-  cached_sprite_gen_ = sprGen;
-  cached_sprite_count_ = sprCount;
-  cached_anim_bucket_ = itemAnimBucket;
-  cached_creature_anim_bucket_ = creatureAnimBucket;
+  cached_map_rev_ = key.mapRev;
+  cached_atlas_ver_ = key.atlasVer;
+  cached_sprite_gen_ = key.sprGen;
+  cached_sprite_count_ = key.sprCount;
+  cached_anim_bucket_ = key.itemAnimBucket;
+  cached_creature_anim_bucket_ = key.creatureAnimBucket;
   cached_floor_ = ctx.viewFloor;
   cached_anchor_ = ctx.anchorWorldPos;
   cached_style_ = ctx.style;
@@ -600,8 +602,17 @@ bool PreviewOverlayAtlasRenderer::tryRender(const RenderContext &ctx) {
       (!wantParts || cached_recorded_parts_);
 
   if (!cacheHit) {
-    rebuildInstances(ctx, mapRev, atlasVer, sprGen, sprCount, itemAnimBucket,
-                     creatureAnimBucket, lodActive, animZoomActive, wantParts);
+    rebuildInstances(ctx, RebuildInstancesKey{
+                              .mapRev = mapRev,
+                              .atlasVer = atlasVer,
+                              .sprGen = sprGen,
+                              .sprCount = sprCount,
+                              .itemAnimBucket = itemAnimBucket,
+                              .creatureAnimBucket = creatureAnimBucket,
+                              .lodActive = lodActive,
+                              .animZoomActive = animZoomActive,
+                              .recordParts = wantParts,
+                          });
   }
 
   renderDeferredOverlays(ctx);

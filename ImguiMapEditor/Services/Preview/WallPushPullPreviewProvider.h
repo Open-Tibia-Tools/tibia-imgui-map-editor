@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Brushes/Core/IPreviewSession.h"
 #include "IPreviewProvider.h"
 #include "Services/Map/WallPushPull.h"
 #include <cstdint>
@@ -12,8 +13,16 @@ public:
   WallPushPullPreviewProvider() = default;
 
   void setPlan(const Map::WallPushPullPlan &plan);
+  void setSnapshot(
+      const ::MapEditor::Brushes::WallPushPullPreviewSnapshot &snapshot);
   bool applyWallPushPullPlan(const Map::WallPushPullPlan &plan) override {
     setPlan(plan);
+    return true;
+  }
+  bool applyWallPushPullSnapshot(
+      const ::MapEditor::Brushes::WallPushPullPreviewSnapshot &snapshot)
+      override {
+    setSnapshot(snapshot);
     return true;
   }
 

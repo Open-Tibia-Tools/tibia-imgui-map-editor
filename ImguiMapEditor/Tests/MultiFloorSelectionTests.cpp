@@ -1,9 +1,9 @@
-#include "Application/Selection/MagicWandPreviewContour.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/MagicWandTargetResolver.h"
-#include "Application/Selection/PixelPerfectSelectionStrategy.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
-#include "Application/Selection/SpriteContourBuilder.h"
+#include "Rendering/Selection/MagicWandPreviewContour.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/MagicWandTargetResolver.h"
+#include "Rendering/Selection/PixelPerfectSelectionStrategy.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/SpriteContourBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -15,7 +15,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
 #include "IO/ISpriteSource.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/Selection/FloorScopeHelper.h"
@@ -34,13 +34,13 @@ namespace {
 
 using namespace MapEditor;
 using Services::Selection::findSelectedLowerFloorTile;
-using AppLogic::MagicWandPreviewCache;
-using AppLogic::MagicWandPreviewContour;
-using AppLogic::MagicWandSelector;
-using AppLogic::PixelPerfectSelectionStrategy;
-using AppLogic::SelectionPickContext;
-using AppLogic::SmartSelectionStrategy;
-using AppLogic::SpriteContourBuilder;
+using Rendering::MagicWandPreviewCache;
+using Rendering::MagicWandPreviewContour;
+using Rendering::MagicWandSelector;
+using Rendering::PixelPerfectSelectionStrategy;
+using Rendering::SelectionPickContext;
+using Rendering::SmartSelectionStrategy;
+using Rendering::SpriteContourBuilder;
 using Brushes::BrushRegistry;
 using Brushes::WallAlign;
 using Brushes::WallBrush;
@@ -55,7 +55,7 @@ using Domain::MagicWandMode;
 using Domain::Position;
 using Domain::SelectionFloorScope;
 using Domain::SelectionSettings;
-using Rendering::FloorIterator;
+using Core::FloorIterator;
 using Services::ClientDataService;
 using Services::ConfigService;
 using Services::SpriteManager;
@@ -302,9 +302,8 @@ void testMultiFloorMagicWandAndOcclusion() {
   // 6) Multi-floor occlusion: unselected roof at (22,22,5) hides lower wall (20,20,7).
   map.getOrCreateTile({22, 22, 5})->setGround(
       makeTyped(900, cd.getItemTypeByServerId(900)));
-  ctx.build_hover_hatch = true;
   cache.clear();
-  // Select floor 7 wall at (20,20,7) via Viewport while viewing floor 5 (roof covers it).
+  // Select floor 7 wall at (20,20,7) via Neighbour while viewing floor 7.
   PixelPerfectSelectionStrategy pp(&cd);
   MagicWandSelector::computePreview(&map, pp, {20, 20, 7}, {16, 16},
                                     [&]() {
@@ -315,26 +314,37 @@ void testMultiFloorMagicWandAndOcclusion() {
                                     MagicWandMode::Neighbour, vp, false,
                                     &registry, &cd, false, cache);
   require(cache.preview.use_sprite_silhouettes &&
-              !cache.preview.silhouettes.empty(),
-          "Lower wall preview from floor 7 must build silhouette");
+              cache.preview.unified_mask.isValid(),
+          "Lower wall preview from floor 7 must build GPU UnifiedMaskData");
 
   // Now preview from floor 5 with seed on (10,10,5): check floor 7 wall at (20,20,7)
-  // is occluded by roof at (22,22,5) (zero hatch inside the roof footprint [384..416)).
+  // is occluded by roof at (22,22,5) in UnifiedMaskData::packed_r8 ([384..416)).
   cache.clear();
   MagicWandSelector::computePreview(&map, smart, {10, 10, 5}, {16, 16}, ctx,
                                     MagicWandMode::Viewport, vp, false,
                                     &registry, &cd, false, cache);
   require(cache.preview.use_sprite_silhouettes &&
-              cache.preview.silhouettes.size() == 1u,
-          "Multi-floor Viewport preview must build unified silhouette");
-  const auto &sil = cache.preview.silhouettes[0];
-  for (const auto &h : sil.hatch_segments) {
-    const float mx = (h.x0 + h.x1) * 0.5f;
-    const float my = (h.y0 + h.y1) * 0.5f;
-    // sil.pos is (10,10,5); (22,22,5) is at local offset (+12*32, +12*32) = [384..416).
-    require(!(mx > 385.0f && mx < 415.0f && my > 385.0f && my < 415.0f),
-            "Unselected floor-5 roof must occlude lower selected floor-7 wall");
+              cache.preview.unified_mask.isValid(),
+          "Multi-floor Viewport preview must build unified GPU mask");
+  const auto &m = cache.preview.unified_mask;
+  using Services::Selection::UnifiedMaskData;
+  require(m.origin == Position(10, 10, 5) && m.step == 1,
+          "Multi-floor mask must anchor at (10,10,5) with step 1");
+  require((m.at(16 - m.min_x, 16 - m.min_y) & UnifiedMaskData::kBitVisible) != 0u,
+          "Unoccluded floor-5 wall at (10,10,5) must be kBitVisible");
+  size_t occluded_under_roof = 0;
+  for (int wy = 384; wy < 416; ++wy) {
+    for (int wx = 384; wx < 416; ++wx) {
+      const uint8_t b = m.at(wx - m.min_x, wy - m.min_y);
+      require((b & UnifiedMaskData::kBitVisible) == 0u,
+              "Unselected floor-5 roof must occlude lower selected floor-7 wall");
+      if ((b & UnifiedMaskData::kBitOccluded) != 0u) {
+        ++occluded_under_roof;
+      }
+    }
   }
+  require(occluded_under_roof == 1024u,
+          "Floor-7 wall beneath floor-5 roof must mark all 1024 texels kBitOccluded");
 }
 
 void testFarZoomHatchAndStepScaling() {
@@ -385,9 +395,9 @@ void testWallBrushFriendAndRedirectFamily() {
   SmartSelectionStrategy smart(&cd); SelectionService sel;
   const MagicWandSelector::ViewportTileBounds vp{0, 0, 20, 20};
 
-  const auto plaster_target = AppLogic::MagicWandTargetResolver::resolve(
+  const auto plaster_target = Rendering::MagicWandTargetResolver::resolve(
       map, Domain::Selection::SelectionEntry::forItem({6, 5, 7}, 0, 1037), {6, 5, 7}, &registry, &cd, true, true);
-  require(plaster_target.kind == AppLogic::MagicWandTargetKind::WallBrush && plaster_target.wall_family.size() == 3u,
+  require(plaster_target.kind == Rendering::MagicWandTargetKind::WallBrush && plaster_target.wall_family.size() == 3u,
           "plaster wall must resolve transitive 3-brush family without WallDecoration");
 
   for (MagicWandMode mode : {MagicWandMode::Neighbour, MagicWandMode::Viewport}) {
@@ -447,9 +457,9 @@ void testBrushOverwriteScrubsDanglingBindings() {
   ChunkedMap map; map.createNew(16, 16, 1098);
   auto *t_live = map.getOrCreateTile({2, 2, 7}); t_live->addItem(std::make_unique<Item>(8167));
   auto *t_gone = map.getOrCreateTile({3, 2, 7}); t_gone->addItem(std::make_unique<Item>(8140));
-  require(AppLogic::MagicWandTargetResolver::tileHasWallOrDoor(*t_live, &registry, nullptr),
+  require(Rendering::MagicWandTargetResolver::tileHasWallOrDoor(*t_live, &registry, nullptr),
           "tileHasWallOrDoor must return true for live replacement wall binding");
-  require(!AppLogic::MagicWandTargetResolver::tileHasWallOrDoor(*t_gone, &registry, nullptr),
+  require(!Rendering::MagicWandTargetResolver::tileHasWallOrDoor(*t_gone, &registry, nullptr),
           "tileHasWallOrDoor must safely return false for scrubbed binding 8140");
 }
 

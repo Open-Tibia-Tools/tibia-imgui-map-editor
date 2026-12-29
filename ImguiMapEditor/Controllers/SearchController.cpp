@@ -17,9 +17,7 @@ using Domain::Search::SearchScope;
 
 SearchController::SearchController(SearchControllerContext ctx)
     : session_resolver_(std::move(ctx.session_resolver)),
-      client_data_(ctx.client_data), brush_registry_(ctx.brush_registry),
-      on_search_started_(std::move(ctx.on_search_started)),
-      on_search_completed_(std::move(ctx.on_search_completed)) {}
+      client_data_(ctx.client_data), brush_registry_(ctx.brush_registry) {}
 
 void SearchController::recycleScanner(
     Services::Search::MapSearchJob &&job) {
@@ -300,10 +298,6 @@ void SearchController::onClientDataUnloaded() {
   client_data_ = nullptr;
   brush_registry_ = nullptr;
   catalog_service_.invalidate();
-}
-
-bool SearchController::hasActiveSearch(SessionID session_id) const noexcept {
-  return active_scans_.contains(session_id);
 }
 
 std::string SearchController::formatCategoryQueryTitle(SearchCategory category,

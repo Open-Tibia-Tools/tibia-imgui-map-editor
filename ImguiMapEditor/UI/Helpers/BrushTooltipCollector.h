@@ -37,10 +37,6 @@ struct TooltipCollectContext {
 collectBrushTooltipFacts(const Brushes::IBrush &brush,
                          const TooltipCollectContext &ctx);
 
-[[nodiscard]] TooltipItemFacts
-collectItemTooltipFacts(uint32_t serverItemId,
-                        const Services::ClientDataService *clientData);
-
 [[nodiscard]] TooltipCardData
 buildTooltipCardForBrush(const Brushes::IBrush &brush,
                          const TooltipCollectContext &ctx);
@@ -48,9 +44,5 @@ buildTooltipCardForBrush(const Brushes::IBrush &brush,
 [[nodiscard]] TooltipCardData
 buildTooltipCardForRawItem(uint16_t serverItemId,
                            const TooltipCollectContext &ctx);
-
-[[nodiscard]] TooltipCardData
-buildTooltipCardForItem(uint32_t serverItemId,
-                        const Services::ClientDataService *clientData);
 
 } // namespace MapEditor::UI

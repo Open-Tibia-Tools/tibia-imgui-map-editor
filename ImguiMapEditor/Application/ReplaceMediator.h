@@ -23,6 +23,10 @@ namespace Brushes {
 class BrushSystem;
 } // namespace Brushes
 
+namespace Core {
+class IEditorSessionView;
+} // namespace Core
+
 namespace Presentation {
 class MenuBar;
 class WorkspaceController;
@@ -103,7 +107,7 @@ public:
 
   // Lifecycle hooks
   void onTabChanged(AppLogic::EditorSession *session);
-  void onSessionBound(AppLogic::EditorSession *session);
+  void onSessionBound(Core::IEditorSessionView *session);
   void onSessionDestroyed(Controllers::SessionID session_id);
   void onAllSessionsClosed();
   void onClientUnloaded();
@@ -143,7 +147,7 @@ private:
   void resetUiForDetach(bool clear_brushes);
   void dispatchAction(Controllers::SessionID sid,
                       const UI::Dialogs::ReplaceDialogAction &action);
-  void bindSelectionObserver(AppLogic::EditorSession *session);
+  void bindSelectionObserver(Core::IEditorSessionView *session);
   void handleObservedSelectionChanged();
   void syncCanvasHotkeyBlock() const noexcept;
   void syncOklabPrefsToAppSettings(

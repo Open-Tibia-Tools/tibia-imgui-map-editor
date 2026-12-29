@@ -38,23 +38,11 @@ public:
                                                  uint32_t clientId,
                                                  bool hasOtb) const noexcept;
 
-  [[nodiscard]] bool isInvisibleWall(uint32_t serverId, uint32_t clientId,
-                                     bool hasOtb) const noexcept;
-
-  [[nodiscard]] const CategoryIds *
-  getCategory(Core::TileIndicatorType type) const noexcept;
-
-  void setCategoryIds(Core::TileIndicatorType type,
-                      std::vector<uint32_t> serverIds,
-                      std::vector<uint32_t> clientIds);
-
   [[nodiscard]] uint64_t getVersion() const noexcept { return version_; }
 
 private:
   static constexpr size_t kCategoryCount = 4;
 
-  [[nodiscard]] static size_t
-  categoryIndex(Core::TileIndicatorType type) noexcept;
   [[nodiscard]] static std::string_view
   categoryConfigKey(size_t index) noexcept;
   [[nodiscard]] static Core::TileIndicatorType

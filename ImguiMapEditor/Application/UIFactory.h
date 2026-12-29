@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Application/UIComponentContainer.h"
+#include "Services/StoragePaths.h"
 #include <memory>
 
 // Forward declarations
@@ -58,6 +59,7 @@ struct UIFactoryContext {
   Rendering::RenderingManager *rendering_manager = nullptr;
   Core::IFileDialogService *file_dialog_service = nullptr;
   Core::ISystemLauncher *system_launcher = nullptr;
+  Services::StoragePaths storage_paths{};
 };
 
 /**

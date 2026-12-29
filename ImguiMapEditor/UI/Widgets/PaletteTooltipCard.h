@@ -97,15 +97,7 @@ public:
    */
   void reset() noexcept;
 
-  [[nodiscard]] const Brushes::IBrush *getHoveredBrush() const noexcept {
-    return hoveredBrush_;
-  }
-
   [[nodiscard]] bool isShown() const noexcept { return shown_; }
-
-  [[nodiscard]] bool isSuppressed() const noexcept {
-    return suppressedUntilLeave_;
-  }
 
   [[nodiscard]] double shownElapsedMs(double nowSeconds) const noexcept;
 

@@ -110,7 +110,7 @@ size_t countDiffPixels(const std::vector<uint8_t> &a,
 
 void runGpuParityTest() {
   TestSupport::GpuTestContext ctx(true);
-  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
   Rendering::GpuPipelineCache pipelines;
   require(pipelines.initialize(ctx.device().handle(), shader_dir),
           "GpuPipelineCache::initialize failed");
@@ -195,7 +195,7 @@ void runGpuParityTest() {
   t5->setHouseId(2);
   auto *t6 = map.getOrCreateTile(2, 1, 7);
   t6->emplaceGround(100, &ground_t);
-  t6->setHouseExitHouseId(1);
+  t6->addHouseExitId(1);
   auto *t7 = map.getOrCreateTile(3, 1, 7);
   t7->emplaceGround(100, &ground_t);
   auto opaque = std::make_unique<Domain::InvalidZoneState>();

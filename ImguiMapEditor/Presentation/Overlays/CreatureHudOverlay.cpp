@@ -74,8 +74,10 @@ void CreatureHudOverlay::render(
   }
   const float zoom = camera.getZoom();
   if (!Core::CreatureHud::shouldRenderCreatureHud(
-          view_settings.show_creatures, view_settings.show_creature_names,
-          view_settings.show_creature_timers, view_settings.show_as_minimap,
+          {.show_creatures = view_settings.show_creatures,
+           .show_creature_names = view_settings.show_creature_names,
+           .show_creature_timers = view_settings.show_creature_timers,
+           .show_as_minimap = view_settings.show_as_minimap},
           zoom)) {
     return;
   }

@@ -54,8 +54,11 @@ void testUniquenessIndexAndExcludedInstances(const PropertyServiceCatalog &cat) 
   PropertyUniquenessIndex uid_index;
   require(!uid_index.isBuilt(), "index starts unbuilt");
   uid_index.ensureBuilt(map);
-  require(uid_index.isBuilt() && uid_index.trackedUniqueIdCount() == 2u,
-          "tracks 1500 and nested 2000");
+  require(uid_index.isBuilt() &&
+              uid_index.findConflict(1500, Position{}, 0u) == p1 &&
+              uid_index.findConflict(2000, Position{}, 0u) == p2 &&
+              !uid_index.findConflict(999, Position{}, 0u).has_value(),
+          "tracks 1500 and nested 2000 while ignoring UID < 1000");
 
   const Item *live_d1 = t1->getItem(0);
   const Item *live_d2 = t2->getItem(1);
@@ -211,12 +214,18 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
   const auto pod_caps = PropertyCapabilityResolver::resolveItemCapabilities(
       *pod, t1, &cat.store, map);
   PodiumData bad_pod{.direction = 4, .look_head = 133, .look_addon = 4};
+  PodiumData max_pod{.direction = 3,
+                     .look_type = 65535,
+                     .look_head = 132,
+                     .look_addon = 3,
+                     .look_mount = 65535};
   require(PropertyValidator::validateItemEdit(map, t1, *pod, pod_caps,
                                               {.podium = bad_pod})
                   .issues.size() == 3u &&
-              PropertyValidator::validatePodiumRaw({.look_type = 70000})
-                  .hasErrors(),
-          "podium validation bounds (colors 0..132)");
+              !PropertyValidator::validateItemEdit(map, t1, *pod, pod_caps,
+                                                   {.podium = max_pod})
+                   .hasErrors(),
+          "podium validation bounds (direction 0..3, colors 0..132, addon 0..3)");
   require(PropertyValidator::validateCreatureEdit(
               {.spawn_time = 0, .direction = 4})
                   .issues.size() == 2u &&

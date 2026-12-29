@@ -3,6 +3,7 @@
 #include "IZonePanelView.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Widgets/EntityListToolbar.h"
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -63,7 +64,7 @@ private:
                         float availW, float cardH,
                         const PaletteSlotColors &colors);
 
-  char filterBuffer_[128] = {};
+  std::array<char, 128> filterBuffer_{};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   std::unordered_set<uint16_t> expandedZones_;
   uint16_t selectedZoneId_ = 0;
@@ -75,7 +76,7 @@ private:
   bool nameModalOpen_ = false;
   bool nameModalIsRename_ = false;
   uint16_t renameZoneId_ = 0;
-  char nameBuf_[128] = {};
+  std::array<char, 128> nameBuf_{};
 
   uint16_t pendingDeleteZoneId_ = 0;
   std::string pendingCloseNameModalTitle_;

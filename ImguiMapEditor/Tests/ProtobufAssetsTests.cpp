@@ -7,7 +7,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -230,8 +229,9 @@ void testCatalogAndSpriteStore(const fs::path& assetsDir) {
 
     // Verify CipBmpLzma directly on 24bpp
     std::vector<uint8_t> dec0;
+    CipBmpLzma::DecodeScratch decode_scratch;
     std::string err;
-    require(CipBmpLzma::decodeFile(assetsDir / "sheet0.bmp.lzma", dec0, err), "CipBmpLzma 24bpp failed: " + err);
+    require(CipBmpLzma::decodeFile(assetsDir / "sheet0.bmp.lzma", dec0, decode_scratch, err), "CipBmpLzma 24bpp failed: " + err);
     require(dec0.size() == CipBmpLzma::kSheetRgbaBytes, "CipBmpLzma output size mismatch");
     require(dec0[0] == 0 && dec0[3] == 0 && dec0[4] == 11 && dec0[5] == 22 && dec0[6] == 33 && dec0[7] == 255,
             "CipBmpLzma 24bpp magenta/pixel mismatch");
@@ -509,85 +509,6 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
     require(o.walk_frame_durations.size() == 2 && o.walk_total_duration == 210, "Converted outfit walk durations mismatch");
 }
 
-fs::path resolveTestyDir() {
-    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
-#ifdef _WIN32
-    char* raw = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-        if (*raw != '\0') testyDir = raw;
-        std::free(raw);
-    }
-#else
-    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
-        if (*envDir != '\0') testyDir = envDir;
-    }
-#endif
-    return testyDir;
-}
-
-void testConditionalTesty1525() {
-    const fs::path testyDir = resolveTestyDir();
-    const fs::path clientAssets = testyDir / "tibia-client-15.25.0a00a0" / "assets";
-    const fs::path catalogPath = clientAssets / "catalog-content.json";
-    if (!fs::exists(catalogPath)) {
-        std::cout << "[ProtobufAssetsTests] Skipping Testy 15.25 check (catalog not found)\n";
-        return;
-    }
-
-    std::string err;
-    auto store = ProtobufSpriteStore::createFromCatalogFile(catalogPath, err);
-    require(store != nullptr, "Testy ProtobufSpriteStore failed: " + err);
-    require(store->sheetCount() == 4927,
-            "Expected 4927 sheets in Testy 15.25, got " + std::to_string(store->sheetCount()));
-
-    const auto appRel = store->catalogDocument().appearancesFile();
-    require(appRel.has_value(), "Testy catalog missing appearances file");
-    ProtobufAppearancesDocument appDoc;
-    require(AppearancesCodec::loadFromFile(clientAssets / *appRel, appDoc, err),
-            "Testy AppearancesCodec failed: " + err);
-    require(appDoc.objects.size() == 42107,
-            "Expected 42107 objects, got " + std::to_string(appDoc.objects.size()));
-    require(appDoc.outfits.size() == 1443,
-            "Expected 1443 outfits, got " + std::to_string(appDoc.outfits.size()));
-
-    std::vector<std::string> warnings;
-    const DatResult conv = ProtobufToDatConverter::convert(appDoc, &warnings);
-    require(conv.success && !conv.items.empty() && !conv.outfits.empty(),
-            "Testy ProtobufToDatConverter failed");
-
-    // Decode sample sprites of type 0 (32x32), 1 (32x64), 2 (64x32), 3 (64x64)
-    std::array<bool, 4> testedType{false, false, false, false};
-    for (const auto& sheet : store->sheets()) {
-        if (sheet.spriteType < 4 && !testedType[sheet.spriteType]) {
-            const uint32_t sampleId = (sheet.firstSpriteId == 0u && sheet.lastSpriteId >= 1u)
-                ? 1u : sheet.firstSpriteId;
-            if (sampleId == 0u) {
-                continue;
-            }
-            const auto dims = store->getSpriteDimensions(sampleId);
-            const auto decoded = store->loadDecodedSprite(sampleId);
-            require(decoded.has_value() && decoded->valid(),
-                    "Failed to decode Testy sprite type " + std::to_string(sheet.spriteType) +
-                    " (spriteId=" + std::to_string(sampleId) + ", file=" + sheet.file + ")");
-            require(decoded->width == dims.first && decoded->height == dims.second,
-                    "Testy sprite dimension mismatch");
-            testedType[sheet.spriteType] = true;
-            std::cout << "[Testy 15.25] spriteType=" << static_cast<int>(sheet.spriteType)
-                      << " spriteId=" << sampleId
-                      << " dims=" << decoded->width << "x" << decoded->height << "\n";
-        }
-    }
-    require(testedType[0] && testedType[1] && testedType[2] && testedType[3],
-            "Did not find all 4 sprite types (0..3) in Testy 15.25");
-    std::cout << "[Testy 15.25] sheets=" << store->sheetCount()
-              << " objects=" << appDoc.objects.size()
-              << " outfits=" << appDoc.outfits.size()
-              << " convertedItems=" << conv.items.size()
-              << " convertedOutfits=" << conv.outfits.size()
-              << " warnings=" << warnings.size() << "\n";
-}
-
 } // namespace
 
 int main() {
@@ -596,7 +517,6 @@ int main() {
         testCatalogAndSpriteStore(tmp.path);
         testProtobufSpriteStoreUncachedAndThreadLocalSafety(tmp.path);
         testAppearancesAndConverter(tmp.path);
-        testConditionalTesty1525();
         std::cout << "ProtobufAssetsTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

@@ -24,14 +24,6 @@ constexpr uint32_t kInitialPageTableUints = 1024u;
   return std::max(cap, min_val);
 }
 
-struct FloorChunkRange {
-  int16_t z = 0;
-  int32_t min_cx = std::numeric_limits<int32_t>::max();
-  int32_t min_cy = std::numeric_limits<int32_t>::max();
-  int32_t max_cx = std::numeric_limits<int32_t>::lowest();
-  int32_t max_cy = std::numeric_limits<int32_t>::lowest();
-};
-
 } // namespace
 
 void TileMaskGpuBuffer::shutdown() noexcept {
@@ -50,6 +42,7 @@ void TileMaskGpuBuffer::shutdown() noexcept {
   synced_cursor_ = 0u;
   synced_generation_ = 0u;
   queued_cmd_ = nullptr;
+  floor_ranges_scratch_.clear();
   queued_pool_slots_.clear();
   queued_page_patches_.clear();
 }
@@ -103,8 +96,9 @@ bool TileMaskGpuBuffer::ensureStorageBuffer(SDL_GPUDevice *device,
 void TileMaskGpuBuffer::rebuildPageTable(const Domain::ChunkTileMask &mask) {
   floors_.clear();
   cpu_page_table_.clear();
+  floor_ranges_scratch_.clear();
 
-  std::vector<FloorChunkRange> ranges;
+  auto &ranges = floor_ranges_scratch_;
   chunk_slots_.forEach([&](uint64_t key, uint32_t /*slot*/) {
     const Domain::ChunkCoord c = Domain::unpackChunkKey(key);
     auto it = std::find_if(ranges.begin(), ranges.end(),

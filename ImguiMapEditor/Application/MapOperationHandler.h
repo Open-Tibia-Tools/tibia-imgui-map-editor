@@ -2,21 +2,20 @@
 #include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
 #include "Core/IFileDialogService.h"
+#include "Core/IStartupMapOperations.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
-#include "Services/Map/MapSavingService.h"
 #include "Services/RecentLocationsService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/MapCompatibilityPopup.h"
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_map>
-#include <vector>
 
 namespace MapEditor {
 class ClientVersionManager;
@@ -31,23 +30,21 @@ class TilesetService;
 namespace Brushes {
 class BrushRegistry;
 }
-namespace UI {
-class MapPanel;
-}
 namespace AppLogic {
+class MapCompatibilityCoordinator;
 class MapConversionHandler;
+class MapSaveCoordinator;
 } // namespace AppLogic
 
 namespace AppLogic {
 
 /**
- * Handles map operations: open, save, and direct map creation.
- *
- * Single responsibility: map file lifecycle management.
- * Note: Legacy ProjectConfigDialog flow has been replaced with direct
- * operations.
+ * Orchestrates map lifecycle operations: opening (OTBM, SEC, recent, deferred),
+ * creating new maps, saving (via MapSaveCoordinator), compatibility checks
+ * (via MapCompatibilityCoordinator), and ID/format conversions (via
+ * MapConversionHandler).
  */
-class MapOperationHandler {
+class MapOperationHandler : public Core::IStartupMapOperations {
 public:
   // Callback types for results
   // NOTE: Renderer not included - caller uses
@@ -57,7 +54,6 @@ public:
       std::unique_ptr<Services::ClientDataService> client_data,
       std::unique_ptr<Services::SpriteManager> sprite_manager,
       const Domain::Position &camera_center)>;
-  using MapSavedCallback = std::function<void(bool success)>;
 
   using SessionID = EditorSession::SessionID;
 
@@ -65,23 +61,23 @@ public:
   enum class NotificationType { Success, Error, Info, Warning };
 
   MapOperationHandler(Services::ConfigService &config,
-                       Services::ClientVersionRegistry &versions,
-                       Services::RecentLocationsService &recent_locations,
-                       Services::ViewSettings &view_settings,
-                       AppLogic::MapTabManager &tab_manager,
-                       Brushes::BrushRegistry &brush_registry,
-                       Services::TilesetService &tileset_service);
+                      Services::ClientVersionRegistry &versions,
+                      Services::RecentLocationsService &recent_locations,
+                      Services::ViewSettings &view_settings,
+                      AppLogic::MapTabManager &tab_manager,
+                      Brushes::BrushRegistry &brush_registry,
+                      Services::TilesetService &tileset_service);
 
   // Destructor must be declared here and defined in .cpp due to
-  // forward-declared unique_ptr member
-  ~MapOperationHandler();
+  // forward-declared unique_ptr members
+  ~MapOperationHandler() override;
 
   // Modern map operations (direct, no dialog state)
-  void handleOpenMap();     // Opens file browser
-  void handleSaveMap();     // Saves active map
+  void handleOpenMap();   // Opens file browser
+  void handleSaveMap();   // Saves active map
   bool handleSaveSession(SessionID session_id);
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
-  void handleSaveAsMap();   // Save as dialog
+  void handleSaveAsMap(); // Save as dialog
   void handleSaveAllMaps();
   void saveAllModifiedAsync(std::function<void(bool)> cb);
   void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
@@ -89,29 +85,29 @@ public:
                                bool remap_fluid_subtypes = false);
   void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
                            bool ignore_signatures = false,
-                           bool skip_compat_check = false);
+                           bool skip_compat_check = false) override;
 
   /**
    * Create a new map directly and load it into the editor.
    * Called from editor-state shortcut (Ctrl+N / Menu / Ribbon).
    * Creates an unnamed map with header data copied from the current map.
    */
-  void handleNewMapDirect(const NewMapConfig &config);
+  void handleNewMapDirect(const Domain::NewMapConfig &config);
 
   /**
    * Create a new map and save it to disk without loading into editor.
    * Called from StartupDialog's New Map dialog (Option B flow).
    * Returns true if save succeeded.
    */
-  bool createAndSaveNewMap(const NewMapConfig &config,
-                           const std::filesystem::path &save_path);
+  bool createAndSaveNewMap(const Domain::NewMapConfig &config,
+                           const std::filesystem::path &save_path) override;
 
   /**
    * Open a SEC map directly.
    * Called from StartupController after OpenSecMap modal is confirmed.
    */
   void handleOpenSecMapDirect(const std::filesystem::path &sec_folder,
-                               uint32_t index);
+                              uint32_t index);
 
   /**
    * Open a SEC map from the File menu (Editor state).
@@ -129,14 +125,11 @@ public:
   void setMapLoadedCallback(MapLoadedCallback callback) {
     on_map_loaded_ = std::move(callback);
   }
-  void setMapSavedCallback(MapSavedCallback callback) {
-    on_map_saved_ = std::move(callback);
-  }
-  [[nodiscard]] const std::string &getLastError() const noexcept {
-    return last_error_;
-  }
+  [[nodiscard]] static std::string
+  formatMissingClientReason(const Domain::ClientVersion *cv, uint32_t index,
+                            const std::filesystem::path &data_root);
   [[nodiscard]] std::optional<Domain::FluidMapping>
-  getDetectedFluidMapping() const noexcept;
+  getDetectedFluidMapping() const noexcept override;
 
   const std::filesystem::path &getPendingMapPath() const {
     return pending_map_path_;
@@ -163,9 +156,7 @@ public:
       const Domain::MapFormatProfile *incoming_profile = nullptr);
 
   // Compatibility popup for incompatible maps
-  UI::MapCompatibilityPopup &getCompatibilityPopup() {
-    return compatibility_popup_;
-  }
+  UI::MapCompatibilityPopup &getCompatibilityPopup();
 
   // Deferred map loading (to avoid mid-frame state changes)
   void requestDeferredMapLoad(const std::filesystem::path &path,
@@ -178,36 +169,14 @@ private:
   void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
                        bool ignore_signatures = false);
   void transferNewResources(MapLoadingResult result);
-  [[nodiscard]] EditorSession *
-  findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
-  [[nodiscard]] bool performSave(EditorSession &session,
-                                 const std::filesystem::path &save_path,
-                                 bool is_save_as);
-  void saveModifiedQueueStep(std::vector<SessionID> modified_ids,
-                             size_t index,
-                             std::function<void(bool)> cb);
   void notify(NotificationType type, const std::string &message);
-  void recordPendingCreatedProfile(const std::filesystem::path &path,
-                                   const Domain::MapFormatProfile &profile);
-  [[nodiscard]] std::optional<Domain::MapFormatProfile>
-  findPendingCreatedProfile(const std::filesystem::path &path, bool consume);
-  void clearPendingCreatedProfile(const std::filesystem::path &path);
-  void trackCompatPopupProfile(const std::filesystem::path &path);
-  void pruneCancelledCompatProfile();
 
   // Dependencies (not owned)
   Services::ConfigService &config_;
   Services::ClientVersionRegistry &versions_;
   Services::RecentLocationsService &recent_locations_;
-  Services::ViewSettings &view_settings_;
-  AppLogic::MapTabManager &tab_manager_;
-  Brushes::BrushRegistry &brush_registry_;
-  Services::TilesetService &tileset_service_;
 
-  // Loading service (owned)
-  std::unique_ptr<MapLoadingService> loading_service_;
-
-  // State
+  // State (declared before owned collaborators that borrow references to it)
   std::filesystem::path pending_map_path_;
   uint32_t current_client_index_ = 0;
   bool is_loading_ = false;
@@ -217,33 +186,21 @@ private:
   Services::SpriteManager *existing_sprite_manager_ = nullptr;
   ClientVersionManager *version_manager_ = nullptr;
 
-  // Conversion handler (owned)
-  std::unique_ptr<MapConversionHandler> conversion_handler_;
-
-  // Compatibility popup for second map loading
-  UI::MapCompatibilityPopup compatibility_popup_;
-
   // Deferred map load state (to avoid mid-frame state changes)
   bool deferred_load_pending_ = false;
   std::filesystem::path deferred_load_path_;
   uint32_t deferred_load_index_ = 0;
   bool deferred_load_ignore_signatures_ = false;
 
-  // Explicit MapFormatProfile preserved for newly created empty maps saved from
-  // StartupDialog before their initial load (e.g., empty TFS / Split maps).
-  struct PendingCreatedProfile {
-    Domain::MapFormatProfile profile;
-    std::filesystem::file_time_type last_write_time{};
-    uintmax_t file_size = 0;
-  };
-  std::unordered_map<std::string, PendingCreatedProfile>
-      pending_created_profiles_;
-  std::string compat_popup_profile_key_;
+  // Owned collaborators (loading_service_ declared first so save_coordinator_
+  // and compatibility_ can safely borrow references to it until destroyed)
+  std::unique_ptr<MapLoadingService> loading_service_;
+  std::unique_ptr<MapConversionHandler> conversion_handler_;
+  std::unique_ptr<MapSaveCoordinator> save_coordinator_;
+  std::unique_ptr<MapCompatibilityCoordinator> compatibility_;
 
-  // Callbacks
+  // Callbacks & open-dialog ownership
   MapLoadedCallback on_map_loaded_;
-  MapSavedCallback on_map_saved_;
-  std::string last_error_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
 };

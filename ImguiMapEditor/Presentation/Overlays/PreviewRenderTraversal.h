@@ -66,10 +66,23 @@ void resolvePreviewTileItemsAndHooks(
     std::vector<const Domain::ItemType *> &outTypes,
     Rendering::ResolvedTileHooks &outHooks);
 
+struct PreviewHangableHookOptions {
+  bool previewHookSouth = false;
+  bool previewHookEast = false;
+  bool replaceMapHooks = false;
+};
+
+struct PreviewItemPartOptions {
+  bool animateItems = false;
+  bool previewHookSouth = false;
+  bool previewHookEast = false;
+  bool replaceMapHooks = false;
+};
+
 [[nodiscard]] Rendering::ResolvedTileHooks resolvePreviewHangableHooks(
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
-    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks);
+    const PreviewHangableHookOptions &hookOpts = {});
 
 /**
  * Resolve exact SpritePartRects for a preview item using the shared
@@ -81,8 +94,8 @@ void computePreviewItemPartRects(
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
     const glm::vec2 &originPx, float elevationWorldPx, float scale, float zoom,
     const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
-    const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool previewHookSouth, bool previewHookEast, bool replaceMapHooks,
+    const Rendering::AnimationTicks *animTicks,
+    const PreviewItemPartOptions &partOpts,
     const Rendering::SpriteDimensionsResolver &dims,
     std::vector<Rendering::SpritePartRect> &outParts);
 
@@ -101,8 +114,7 @@ void computePreviewItemPartRects(
     std::vector<Rendering::SpritePartRect> &outParts, bool &outIsAnimated);
 
 /**
- * Shared covered-cell clip epsilon in screen pixels for the CPU ImDrawList
- * preview renderer.
+ * Covered-cell clip epsilon in screen pixels.
  */
 [[nodiscard]] constexpr float
 computeCoveredCellClipEpsilonScreenPx(float tileSizePx) noexcept {
@@ -110,7 +122,7 @@ computeCoveredCellClipEpsilonScreenPx(float tileSizePx) noexcept {
 }
 
 /**
- * Shared covered-cell clip epsilon converted to world pixels for the GPU
+ * Covered-cell clip epsilon converted to world pixels for the GPU
  * atlas-instanced renderer so (worldEps * zoom == screenEps) identically across
  * all zoom levels.
  */
@@ -124,14 +136,13 @@ computeCoveredCellClipEpsilonWorldPx(float tileWorldSizePx,
 }
 
 /**
- * Shared covered-cell rectangle clipper for SE occluders used by both the GPU
- * atlas-instanced renderer and the CPU ImDrawList fallback renderer.
+ * Covered-cell rectangle clipper for SE occluders in the GPU atlas-instanced
+ * preview renderer.
  */
 template <typename EmitClippedFn>
 inline void forEachCoveredCellClip(
     float drawX, float drawY, float w, float h, const glm::vec2 &anchorPx,
-    float cellSizePx, float eps, bool roundCellBounds,
-    const Domain::Position &worldPos,
+    float cellSizePx, float eps, const Domain::Position &worldPos,
     const Services::Preview::PreviewOcclusionScratch &scratch,
     EmitClippedFn &&emitClipped) {
   if (w <= 0.0f || h <= 0.0f || cellSizePx <= 0.0f) {
@@ -162,18 +173,14 @@ inline void forEachCoveredCellClip(
                                            worldPos.y)) {
         continue;
       }
-      float cx0 = anchorPx.x + static_cast<float>(tx - worldPos.x) * cellSizePx;
-      float cy0 = anchorPx.y + static_cast<float>(ty - worldPos.y) * cellSizePx;
-      float cx1 =
+      const float cx0 =
+          anchorPx.x + static_cast<float>(tx - worldPos.x) * cellSizePx;
+      const float cy0 =
+          anchorPx.y + static_cast<float>(ty - worldPos.y) * cellSizePx;
+      const float cx1 =
           anchorPx.x + static_cast<float>(tx + 1 - worldPos.x) * cellSizePx;
-      float cy1 =
+      const float cy1 =
           anchorPx.y + static_cast<float>(ty + 1 - worldPos.y) * cellSizePx;
-      if (roundCellBounds) {
-        cx0 = std::round(cx0);
-        cx1 = std::round(cx1);
-        cy0 = std::round(cy0);
-        cy1 = std::round(cy1);
-      }
       const float rx0 = std::max(drawX, cx0);
       const float rx1 = std::min(drawX + w, cx1);
       const float ry0 = std::max(drawY, cy0);

@@ -13,13 +13,10 @@ class IBrush;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IClientDataProvider;
 class Item;
 class Tile;
 } // namespace MapEditor::Domain
-
-namespace MapEditor::Services {
-class ClientDataService;
-} // namespace MapEditor::Services
 
 namespace MapEditor::Services::Autoborder {
 
@@ -31,7 +28,7 @@ namespace MapEditor::Services::Autoborder {
  */
 [[nodiscard]] bool isWallOrDoorBarrierTile(
     const Domain::Tile &tile, const ::MapEditor::Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept;
+    const Domain::IClientDataProvider *clientData) noexcept;
 
 /**
  * Returns true when `ground` represents a blocking 2.5D mountain or earth wall
@@ -40,7 +37,7 @@ namespace MapEditor::Services::Autoborder {
  */
 [[nodiscard]] bool isBlockingMountainGround(
     const Domain::Item *ground, const ::MapEditor::Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept;
+    const Domain::IClientDataProvider *clientData) noexcept;
 
 /**
  * Returns true when `activeBrush` itself is a mountain/earth cliff brush, in
@@ -48,7 +45,7 @@ namespace MapEditor::Services::Autoborder {
  */
 [[nodiscard]] bool isActiveBrushMountainOrEarth(
     const ::MapEditor::Brushes::IBrush *activeBrush, const ::MapEditor::Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept;
+    const Domain::IClientDataProvider *clientData) noexcept;
 
 /**
  * Returns true when `tile` holds protected 2.5D mountain/earth ground or cliff
@@ -58,7 +55,7 @@ namespace MapEditor::Services::Autoborder {
 [[nodiscard]] bool isMountainStructureTile(
     const Domain::Tile &tile, const ::MapEditor::Brushes::IBrush *activeBrush,
     const ::MapEditor::Brushes::BrushRegistry *registry,
-    const Services::ClientDataService *clientData) noexcept;
+    const Domain::IClientDataProvider *clientData) noexcept;
 
 /**
  * Filters `candidates` in deterministic original order:

@@ -8,7 +8,6 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
-#include "Services/TechnicalItemRegistry.h"
 
 namespace MapEditor::UI::Utils {
 
@@ -16,12 +15,8 @@ Core::TileIndicatorType
 resolveItemIndicator(const Domain::ItemType *type,
                      const Services::ClientDataService *clientData,
                      const Services::TechnicalItemRegistry *techRegistry) noexcept {
-  if (!type || !techRegistry) {
-    return Core::TileIndicatorType::None;
-  }
-  const bool hasOtb =
-      clientData && clientData->getDataSource() != Domain::ItemDataSource::Protobuf;
-  return techRegistry->classify(type->server_id, type->client_id, hasOtb);
+  return Services::ClientDataService::classifyTechnicalItem(
+      type, clientData, techRegistry);
 }
 
 Core::TileIndicatorType
@@ -77,10 +72,8 @@ resolveBrushIndicator(const Brushes::IBrush *brush,
         return resolveItemIndicator(type, clientData, techRegistry);
       }
       if (techRegistry) {
-        const bool hasOtb =
-            clientData &&
-            clientData->getDataSource() != Domain::ItemDataSource::Protobuf;
-        return techRegistry->classify(raw->getItemId(), 0, hasOtb);
+        return Services::ClientDataService::classifyTechnicalItemId(
+            raw->getItemId(), clientData, techRegistry);
       }
     }
     return TI::None;

@@ -190,37 +190,6 @@ PropertyTarget computeSurvivingTargetAfterDelete(
   return {};
 }
 
-TileStackSwapPlan planTileStackSwap(const Domain::ChunkedMap &map,
-                                    const Domain::Position &pos, size_t index_a,
-                                    size_t index_b) {
-  TileStackSwapPlan plan{.pos = pos, .index_a = index_a, .index_b = index_b};
-  const Domain::Tile *tile = map.getTile(pos);
-  if (!tile || index_a >= tile->getItemCount() || index_b >= tile->getItemCount()) {
-    plan.target_missing = true;
-    return plan;
-  }
-  if (index_a == index_b) return plan;
-  const Domain::Item *a = tile->getItem(index_a);
-  const Domain::Item *b = tile->getItem(index_b);
-  if (!a || !b) {
-    plan.target_missing = true;
-    return plan;
-  }
-  const int bucket_a = Domain::itemStackBucket(a->getType());
-  const int bucket_b = Domain::itemStackBucket(b->getType());
-  if (bucket_a != bucket_b) {
-    plan.blocked_by_stack_tier = true;
-    plan.block_reason = std::format(
-        "Cannot swap items across different stack tiers ({} vs {}).",
-        stackBucketLabel(bucket_a), stackBucketLabel(bucket_b));
-    return plan;
-  }
-  plan.instance_id_a = a->getInstanceId();
-  plan.instance_id_b = b->getInstanceId();
-  plan.has_changes = true;
-  return plan;
-}
-
 TileStackMovePlan planTileStackMove(const Domain::ChunkedMap &map,
                                     const Domain::Position &pos,
                                     uint64_t item_instance_id, size_t target_index) {
@@ -407,36 +376,6 @@ DoorSwitchPlan planDoorSwitch(const Domain::ChunkedMap &map,
   return plan;
 }
 
-PropertyApplyResult applyTileStackSwap(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
-    Services::Selection::SelectionService *sel, const TileStackSwapPlan &plan) {
-  if (plan.target_missing) return {.applied = false, .target_missing = true};
-  if (!plan.has_changes || plan.blocked_by_stack_tier) {
-    return {.applied = false, .target_missing = false};
-  }
-  Domain::Tile *tile = map.getTile(plan.pos);
-  const Domain::Item *a = tile ? tile->getItem(plan.index_a) : nullptr;
-  const Domain::Item *b = tile ? tile->getItem(plan.index_b) : nullptr;
-  if (!tile || !a || !b ||
-      (plan.instance_id_a != 0u && a->getInstanceId() != plan.instance_id_a) ||
-      (plan.instance_id_b != 0u && b->getInstanceId() != plan.instance_id_b)) {
-    return {.applied = false, .target_missing = true};
-  }
-  if (Domain::itemStackBucket(a->getType()) !=
-      Domain::itemStackBucket(b->getType())) {
-    return {.applied = false, .target_missing = false};
-  }
-  return commitSingleTile(map, history, sel, *tile, plan.pos, "Reorder item", ActionType::Reorder,
-                          [&] {
-    tile->swapItems(plan.index_a, plan.index_b);
-    if (sel) {
-      sel->onTileItemSwapped(plan.pos, static_cast<uint32_t>(plan.index_a),
-                             static_cast<uint32_t>(plan.index_b));
-    }
-    return true;
-  });
-}
-
 PropertyApplyResult applyTileStackMove(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *sel, const TileStackMovePlan &plan) {
@@ -603,11 +542,6 @@ PropertyApplyResult applyDoorSwitch(
     }
     return switched;
   });
-}
-
-PropertyApplyResult applyTileStackSwap(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
-                                       const TileStackSwapPlan &plan) {
-  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) { return applyTileStackSwap(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan); });
 }
 
 PropertyApplyResult applyTileStackMove(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,

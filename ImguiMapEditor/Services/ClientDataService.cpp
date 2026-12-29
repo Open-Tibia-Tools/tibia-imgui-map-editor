@@ -1,26 +1,34 @@
-#include "ClientDataService.h"
-#include "IO/MountXmlReader.h"
+#include "Services/ClientDataService.h"
+
+#include "IO/ItemXmlReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
-#include "ItemDefinitionResolver.h"
+#include "IO/Readers/DatReaderFactory.h"
+#include "IO/SrvReader.h"
+#include "Services/ClientProtobufLoader.h"
+#include "Services/ItemDefinitionResolver.h"
+#include "Services/TechnicalItemRegistry.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
-#include <algorithm>
-#include <format>
-#include <limits>
+
+#include <exception>
+#include <initializer_list>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <system_error>
+#include <unordered_set>
+#include <utility>
 
 namespace MapEditor {
 namespace Services {
 
 namespace {
 
-bool isRegularFile(const std::filesystem::path &p) {
+[[nodiscard]] bool isRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec);
 }
 
-std::filesystem::path resolveLegacyFile(
+[[nodiscard]] std::filesystem::path resolveLegacyFile(
     const std::filesystem::path &client_path,
     const std::filesystem::path &configured_path,
     const std::string &configured_name,
@@ -43,45 +51,9 @@ std::filesystem::path resolveLegacyFile(
   return configured_path.empty() ? (client_path / *fallbacks.begin()) : configured_path;
 }
 
-std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
+[[nodiscard]] std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
     const Domain::ClientVersion &cv) {
-  const uint32_t ver = cv.getVersion();
-  std::unique_ptr<IO::DatReaderBase> reader;
-
-  switch (cv.getDatFormat()) {
-  case Domain::DatFormat::Format710:
-    reader = IO::DatReaderFactory::createForGeneration(1, ver != 0 ? ver : 710u);
-    break;
-  case Domain::DatFormat::Format74:
-    reader = IO::DatReaderFactory::createForGeneration(2, ver != 0 ? ver : 740u);
-    break;
-  case Domain::DatFormat::Format755:
-    reader = IO::DatReaderFactory::createForGeneration(3, ver != 0 ? ver : 755u);
-    break;
-  case Domain::DatFormat::Format78:
-    reader = IO::DatReaderFactory::createForGeneration(4, ver != 0 ? ver : 780u);
-    break;
-  case Domain::DatFormat::Format86:
-    reader = IO::DatReaderFactory::createForGeneration(5, 860u);
-    break;
-  case Domain::DatFormat::Format96:
-    reader = IO::DatReaderFactory::createForGeneration(5, 960u);
-    break;
-  case Domain::DatFormat::Format1010:
-    reader = IO::DatReaderFactory::createForGeneration(6, 1010u);
-    break;
-  case Domain::DatFormat::Format1050:
-    reader = IO::DatReaderFactory::createForGeneration(6, 1050u);
-    break;
-  case Domain::DatFormat::Format1057:
-    reader = IO::DatReaderFactory::createForGeneration(6, 1057u);
-    break;
-  case Domain::DatFormat::Unknown:
-  default:
-    reader = IO::DatReaderFactory::create(ver);
-    break;
-  }
-
+  auto reader = IO::DatReaderFactory::createForFormat(cv.getDatFormat(), cv.getVersion());
   if (reader) {
     reader->setFeatureOverrides(
         cv.getExtendedOverride(),
@@ -91,7 +63,141 @@ std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
   return reader;
 }
 
+[[nodiscard]] bool loadServerItemFragments(
+    Domain::ItemDataSource data_source,
+    const std::filesystem::path &item_metadata_path,
+    std::vector<IO::ServerItemFragment> &out_items,
+    ClientDataResult &result) {
+  if (data_source == Domain::ItemDataSource::DAT) {
+    spdlog::info("ClientDataService: Using DAT-only mode (Client IDs as Server IDs)");
+    return true;
+  }
+  if (data_source == Domain::ItemDataSource::SRV) {
+    IO::SrvResult srv_result = IO::SrvReader::read(item_metadata_path);
+    if (!srv_result.success) {
+      result.error = "Failed to load SRV: " + srv_result.error;
+      return false;
+    }
+    out_items = std::move(srv_result.items);
+    result.otb_version.valid = false;
+    spdlog::info("SRV loaded: {} items", out_items.size());
+    return true;
+  }
+
+  IO::OtbResult otb_result = IO::OtbReader::read(item_metadata_path);
+  if (!otb_result.success) {
+    result.error = "Failed to load OTB: " + otb_result.error;
+    return false;
+  }
+  out_items = std::move(otb_result.items);
+  result.otb_version = otb_result.version;
+  spdlog::info("OTB loaded: {} items, version {}.{}.{}",
+               out_items.size(), otb_result.version.major_version,
+               otb_result.version.minor_version,
+               otb_result.version.build_number);
+  return true;
+}
+
+// Checks whether an OTB items.otb sits next to items.xml (or in its immediate
+// parent directory when items.xml lives under an "items/" pack subdirectory).
+[[nodiscard]] bool hasOtbInXmlHierarchy(
+    const std::filesystem::path &items_xml_path) {
+  std::error_code ec_abs;
+  const auto abs_xml = std::filesystem::absolute(items_xml_path, ec_abs);
+  const auto &base_xml = ec_abs ? items_xml_path : abs_xml;
+  const auto sibling_dir = base_xml.parent_path();
+  const auto parent_dir = sibling_dir.parent_path();
+
+  std::error_code ec_sibling;
+  const bool has_sibling_otb =
+      !sibling_dir.empty() &&
+      std::filesystem::is_regular_file(sibling_dir / "items.otb", ec_sibling) &&
+      !ec_sibling;
+  if (has_sibling_otb) {
+    return true;
+  }
+
+  const bool in_items_subdir = Utils::equalsIgnoreCaseAscii(
+      Utils::fromUtf8Path(sibling_dir.filename()), "items");
+  std::error_code ec_parent;
+  return in_items_subdir && !parent_dir.empty() && parent_dir != sibling_dir &&
+         std::filesystem::is_regular_file(parent_dir / "items.otb", ec_parent) &&
+         !ec_parent;
+}
+
+void updateFluidMappingFromXml(
+    const std::vector<IO::XmlFluidEntry> &fluid_entries,
+    const std::filesystem::path &items_xml_path,
+    bool uses_server_id_space,
+    std::optional<Domain::FluidMapping> &detected_fluid_mapping) {
+  if (fluid_entries.empty()) {
+    return;
+  }
+  std::vector<Domain::FluidXmlEntry> fluid_views;
+  fluid_views.reserve(fluid_entries.size());
+  for (const auto &entry : fluid_entries) {
+    fluid_views.push_back(Domain::FluidXmlEntry{
+        .id = entry.id,
+        .name = entry.name,
+    });
+  }
+  if (const auto detected = Domain::detectFluidMapping(fluid_views)) {
+    if (uses_server_id_space && *detected == Domain::FluidMapping::Canary) {
+      spdlog::warn(
+          "items.xml '{}' declares Canary sequential fluid IDs under an OTB "
+          "client; keeping FluidMapping::Tfs (override manually in Map "
+          "Properties if intentional).",
+          Utils::fromUtf8Path(items_xml_path));
+    } else {
+      detected_fluid_mapping = *detected;
+    }
+  }
+}
+
 } // namespace
+
+bool ClientDataService::usesServerIdSpace() const noexcept {
+  return ItemDefinitionResolver::idSpaceForSource(data_source_)
+      .uses_server_id_space;
+}
+
+bool ClientDataService::usesClientIdAsItemId() const noexcept {
+  return ItemDefinitionResolver::idSpaceForSource(data_source_)
+      .client_id_is_authoritative;
+}
+
+const Domain::ItemType *ClientDataService::resolveItemTypeByLookId(
+    uint32_t id) const {
+  if (const auto *by_sid = item_store_.getItemTypeByServerId(id)) {
+    return by_sid;
+  }
+  if (usesClientIdAsItemId()) {
+    return item_store_.getItemTypeByClientId(id);
+  }
+  return nullptr;
+}
+
+Core::TileIndicatorType ClientDataService::classifyTechnicalItem(
+    const Domain::ItemType *type,
+    const ClientDataService *client_data,
+    const TechnicalItemRegistry *tech_items) noexcept {
+  if (!type || !tech_items) {
+    return Core::TileIndicatorType::None;
+  }
+  const bool uses_server_ids = client_data && client_data->usesServerIdSpace();
+  return tech_items->classify(type->server_id, type->client_id, uses_server_ids);
+}
+
+Core::TileIndicatorType ClientDataService::classifyTechnicalItemId(
+    uint32_t item_id,
+    const ClientDataService *client_data,
+    const TechnicalItemRegistry *tech_items) noexcept {
+  if (item_id == 0u || !tech_items) {
+    return Core::TileIndicatorType::None;
+  }
+  const bool uses_server_ids = client_data && client_data->usesServerIdSpace();
+  return tech_items->classify(item_id, 0u, uses_server_ids);
+}
 
 void ClientDataService::indexFragmentsAndStore(
     const std::vector<IO::ServerItemFragment> &server_items,
@@ -121,29 +227,43 @@ void ClientDataService::indexFragmentsAndStore(
   max_server_id_ = item_store_.getMaxServerId();
   max_client_id_ = item_store_.getMaxClientId();
 
-  outfits_ = dat_result.outfits;
-  outfits_by_id_cache_.clear();
-  outfits_cache_dirty_ = true;
-  outfit_index_.clear();
-  outfit_flat_index_.clear();
-  uint32_t max_outfit_id = 0;
-  for (const auto &o : outfits_) {
-    if (o.id < 65536u) {
-      max_outfit_id = std::max(max_outfit_id, o.id);
-    }
-  }
-  outfit_flat_index_.assign(static_cast<size_t>(max_outfit_id) + 1u,
-                            std::numeric_limits<uint32_t>::max());
-  outfit_index_.reserve(outfits_.size());
-  for (size_t i = 0; i < outfits_.size(); ++i) {
-    const uint32_t id = outfits_[i].id;
-    if (id < outfit_flat_index_.size()) {
-      outfit_flat_index_[id] = static_cast<uint32_t>(i);
-    } else {
-      outfit_index_[id] = i;
-    }
-  }
+  creature_registry_.setOutfits(dat_result.outfits);
   ++catalog_epoch_;
+}
+
+ClientDataResult ClientDataService::loadProtobuf(
+    const std::filesystem::path &client_path,
+    const Domain::ClientVersion &client_version,
+    LoadProgressCallback progress) {
+  ClientDataResult result;
+  auto loaded = ClientProtobufLoader::load(client_path, client_version, progress);
+  if (!loaded.success) {
+    result.error = std::move(loaded.error);
+    return result;
+  }
+
+  protobuf_sprite_store_ = std::move(loaded.sprite_store);
+  spr_reader_.reset();
+  sprite_source_ = protobuf_sprite_store_;
+
+  if (progress) progress(90, "Resolving item definitions...");
+  indexFragmentsAndStore({}, loaded.dat_result, Domain::ItemDataSource::Protobuf);
+
+  result.item_count = loaded.dat_result.items.size();
+  result.outfit_count = loaded.dat_result.outfits.size();
+  result.effect_count = loaded.dat_result.effects.size();
+  result.missile_count = loaded.dat_result.missiles.size();
+  result.sprite_count = protobuf_sprite_store_->getSpriteCount();
+  result.success = true;
+  loaded_ = true;
+  client_version_ = client_version.getVersion();
+  ++catalog_epoch_;
+
+  spdlog::info("Protobuf client loaded: {} items, {} outfits, {} sprites ({} sheets)",
+               result.item_count, result.outfit_count, result.sprite_count,
+               protobuf_sprite_store_->sheetCount());
+  if (progress) progress(100, "Done");
+  return result;
 }
 
 ClientDataResult ClientDataService::load(
@@ -165,29 +285,9 @@ ClientDataResult ClientDataService::load(
   if (progress) progress(0, "Loading item database...");
 
   std::vector<IO::ServerItemFragment> item_definitions;
-  if (data_source == Domain::ItemDataSource::DAT) {
-    spdlog::info("ClientDataService: Using DAT-only mode (Client IDs as Server IDs)");
-  } else if (data_source == Domain::ItemDataSource::SRV) {
-    IO::SrvResult srv_result = IO::SrvReader::read(item_metadata_path);
-    if (!srv_result.success) {
-      result.error = "Failed to load SRV: " + srv_result.error;
-      return result;
-    }
-    item_definitions = std::move(srv_result.items);
-    result.otb_version.valid = false;
-    spdlog::info("SRV loaded: {} items", item_definitions.size());
-  } else {
-    IO::OtbResult otb_result = IO::OtbReader::read(item_metadata_path);
-    if (!otb_result.success) {
-      result.error = "Failed to load OTB: " + otb_result.error;
-      return result;
-    }
-    item_definitions = std::move(otb_result.items);
-    result.otb_version = otb_result.version;
-    spdlog::info("OTB loaded: {} items, version {}.{}.{}",
-                 item_definitions.size(), otb_result.version.major_version,
-                 otb_result.version.minor_version,
-                 otb_result.version.build_number);
+  if (!loadServerItemFragments(data_source, item_metadata_path,
+                               item_definitions, result)) {
+    return result;
   }
 
   if (progress) progress(20, "Loading DAT...");
@@ -273,37 +373,13 @@ bool ClientDataService::loadItemData(
     return false;
   }
 
-  // Never overlay an OTB ServerID-indexed items.xml onto a Protobuf or DAT
-  // (ClientID == ItemID) item store. Check both the sibling directory and, when
-  // items.xml sits under an "items/" subdirectory (bundled pack layout), its
-  // immediate parent directory.
-  if (data_source_ == Domain::ItemDataSource::Protobuf ||
-      data_source_ == Domain::ItemDataSource::DAT) {
-    std::error_code ec_abs;
-    const auto abs_xml = std::filesystem::absolute(items_xml_path, ec_abs);
-    const auto &base_xml = ec_abs ? items_xml_path : abs_xml;
-    const auto sibling_dir = base_xml.parent_path();
-    const auto parent_dir = sibling_dir.parent_path();
-    std::error_code ec_sibling;
-    std::error_code ec_parent;
-    const bool has_sibling_otb =
-        !sibling_dir.empty() &&
-        std::filesystem::is_regular_file(sibling_dir / "items.otb", ec_sibling) &&
-        !ec_sibling;
-    const bool in_items_subdir = Utils::equalsIgnoreCaseAscii(
-        Utils::fromUtf8Path(sibling_dir.filename()), "items");
-    const bool has_parent_otb =
-        in_items_subdir && !parent_dir.empty() && parent_dir != sibling_dir &&
-        std::filesystem::is_regular_file(parent_dir / "items.otb", ec_parent) &&
-        !ec_parent;
-    if (has_sibling_otb || has_parent_otb) {
-      spdlog::error(
-          "Refusing to load OTB-indexed '{}' (items.otb present in directory "
-          "hierarchy) into a {} ClientID item catalog.",
-          Utils::fromUtf8Path(items_xml_path),
-          data_source_ == Domain::ItemDataSource::Protobuf ? "Protobuf" : "DAT");
-      return false;
-    }
+  if (usesClientIdAsItemId() && hasOtbInXmlHierarchy(items_xml_path)) {
+    spdlog::error(
+        "Refusing to load OTB-indexed '{}' (items.otb present in directory "
+        "hierarchy) into a {} ClientID item catalog.",
+        Utils::fromUtf8Path(items_xml_path),
+        Domain::itemDataSourceToConfigType(data_source_));
+    return false;
   }
 
   auto xml_result = IO::ItemXmlReader::load(items_xml_path);
@@ -311,47 +387,30 @@ bool ClientDataService::loadItemData(
     spdlog::warn("Failed to load items.xml: {}", xml_result.error);
     return false;
   }
-  if (!xml_result.fluid_entries.empty()) {
-    std::vector<Domain::FluidXmlEntry> fluid_views;
-    fluid_views.reserve(xml_result.fluid_entries.size());
-    for (const auto &entry : xml_result.fluid_entries) {
-      fluid_views.push_back(Domain::FluidXmlEntry{
-          .id = entry.id,
-          .name = entry.name,
-      });
-    }
-    if (const auto detected = Domain::detectFluidMapping(fluid_views)) {
-      if (data_source_ == Domain::ItemDataSource::OTB &&
-          *detected == Domain::FluidMapping::Canary) {
-        spdlog::warn(
-            "items.xml '{}' declares Canary sequential fluid IDs under an OTB "
-            "client; keeping FluidMapping::Tfs (override manually in Map "
-            "Properties if intentional).",
-            Utils::fromUtf8Path(items_xml_path));
-      } else {
-        detected_fluid_mapping_ = *detected;
-      }
-    }
-  }
+  updateFluidMappingFromXml(xml_result.fluid_entries, items_xml_path,
+                            usesServerIdSpace(), detected_fluid_mapping_);
+
   size_t merged_count = 0;
   size_t duplicate_xml_ids = 0;
   const bool alias_allow_pickupable =
-      (data_source_ == Domain::ItemDataSource::Protobuf);
+      (ItemDefinitionResolver::precedenceForSource(data_source_) ==
+       Domain::ItemDefPrecedence::CanaryProtobuf);
+  const bool client_id_authoritative = usesClientIdAsItemId();
   std::unordered_set<uint32_t> seen_xml_server_ids;
   auto &items = item_store_.getItemTypes();
   for (const auto &xml_fragment : xml_result.items) {
     if (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value()) {
-      const auto matchingServerIds =
+      const auto matching_server_ids =
           item_store_.findAllByClientId(*xml_fragment.client_id);
-      for (const uint32_t sid : matchingServerIds) {
+      for (const uint32_t sid : matching_server_ids) {
         if (!seen_xml_server_ids.insert(sid).second) {
           ++duplicate_xml_ids;
           continue;
         }
-        if (auto *matchItem = item_store_.getItemTypeByServerId(sid)) {
-          ItemDefinitionResolver::mergeXmlOverride(*matchItem, xml_fragment,
+        if (auto *match_item = item_store_.getItemTypeByServerId(sid)) {
+          ItemDefinitionResolver::mergeXmlOverride(*match_item, xml_fragment,
                                                    alias_allow_pickupable);
-          merged_count++;
+          ++merged_count;
         }
       }
       continue;
@@ -378,8 +437,7 @@ bool ClientDataService::loadItemData(
           if (!remapped.empty()) {
             *item = std::move(remapped.front());
           }
-        } else if (data_source_ == Domain::ItemDataSource::Protobuf ||
-                   data_source_ == Domain::ItemDataSource::DAT) {
+        } else if (client_id_authoritative) {
           ItemDefinitionResolver::applyDatVisualsOnly(
               *item, client_item_fragments_[dat_it->second],
               DatVisualOverwriteMode::ReplaceVisuals);
@@ -388,7 +446,7 @@ bool ClientDataService::loadItemData(
     }
     ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment,
                                              alias_allow_pickupable);
-    merged_count++;
+    ++merged_count;
   }
 
   ItemDefinitionResolver::normalizeResolvedItemTypes(items);
@@ -421,17 +479,7 @@ void ClientDataService::clear() {
   max_server_id_ = 0;
   max_client_id_ = 0;
 
-  creatures_.clear();
-  creature_map_.clear();
-  monster_map_.clear();
-  npc_map_.clear();
-  mounts_.clear();
-  mount_by_client_id_.clear();
-  outfits_.clear();
-  outfits_by_id_cache_.clear();
-  outfits_cache_dirty_ = true;
-  outfit_flat_index_.clear();
-  outfit_index_.clear();
+  creature_registry_.clear();
   sprite_source_.reset();
   spr_reader_.reset();
   protobuf_sprite_store_.reset();
@@ -441,33 +489,44 @@ void ClientDataService::clear() {
   ++catalog_epoch_;
 }
 
-const IO::ClientItem *ClientDataService::getOutfitData(uint32_t lookType) const {
-  if (lookType < outfit_flat_index_.size()) {
-    const uint32_t idx = outfit_flat_index_[lookType];
-    return (idx != std::numeric_limits<uint32_t>::max()) ? &outfits_[idx] : nullptr;
+bool ClientDataService::loadCreatureData(
+    const std::filesystem::path &creatures_xml_path,
+    std::vector<const Domain::CreatureType *> *out_loaded,
+    bool standard) {
+  if (!creature_registry_.loadCreatureData(creatures_xml_path, out_loaded,
+                                           standard, loaded_)) {
+    return false;
   }
-  auto it = outfit_index_.find(lookType);
-  return (it != outfit_index_.end()) ? &outfits_[it->second] : nullptr;
+  ++catalog_epoch_;
+  return true;
 }
 
-std::vector<uint32_t> ClientDataService::getOutfitSpriteIds(uint32_t lookType) const {
-  const IO::ClientItem *data = getOutfitData(lookType);
-  return data ? data->sprite_ids : std::vector<uint32_t>{};
+Domain::CreatureType *ClientDataService::upsertCreatureType(
+    const Domain::CreatureType &def, bool standard) {
+  auto *stored = creature_registry_.upsertCreatureType(def, standard, loaded_);
+  if (stored) {
+    ++catalog_epoch_;
+  }
+  return stored;
 }
 
-const std::unordered_map<uint16_t, IO::ClientItem> &
-ClientDataService::getOutfits() const {
-  if (outfits_cache_dirty_) {
-    outfits_by_id_cache_.clear();
-    outfits_by_id_cache_.reserve(outfits_.size());
-    for (const auto &outfit : outfits_) {
-      if (outfit.id <= std::numeric_limits<uint16_t>::max()) {
-        outfits_by_id_cache_[static_cast<uint16_t>(outfit.id)] = outfit;
-      }
-    }
-    outfits_cache_dirty_ = false;
+Domain::CreatureType *ClientDataService::addMissingCreatureType(
+    const std::string &name, bool isNpc) {
+  const auto res = creature_registry_.addMissingCreatureType(name, isNpc);
+  if (res.inserted) {
+    ++catalog_epoch_;
   }
-  return outfits_by_id_cache_;
+  return res.creature;
+}
+
+bool ClientDataService::loadMountData(
+    const std::filesystem::path &mounts_xml_path) {
+  return creature_registry_.loadMountData(mounts_xml_path);
+}
+
+void ClientDataService::registerOutfitData(IO::ClientItem outfit) {
+  creature_registry_.registerOutfitData(std::move(outfit));
+  ++catalog_epoch_;
 }
 
 void ClientDataService::registerDoorToggleMapping(uint16_t from_id, uint16_t to_id) {
@@ -491,10 +550,6 @@ uint16_t ClientDataService::resolveToggledDoorId(uint16_t server_id) const {
     return it->second;
   }
   return preview_interactions_.resolveDoorOrWindowToggle(server_id);
-}
-
-uint16_t ClientDataService::resolveOpenedHoleId(uint16_t server_id) const noexcept {
-  return preview_interactions_.resolveOpenedHole(server_id);
 }
 
 bool ClientDataService::loadPreviewItemsToml(
@@ -528,44 +583,6 @@ void ClientDataService::setPreviewInteractionConfig(
 void ClientDataService::rebuildPreviewInteractions() {
   preview_interactions_.rebuild(item_store_, preview_interaction_config_,
                                 door_toggle_map_);
-}
-
-bool ClientDataService::loadMountData(const std::filesystem::path &mounts_xml_path) {
-  auto result = IO::MountXmlReader::read(mounts_xml_path);
-  if (!result.success) {
-    spdlog::error("Failed to load mounts.xml: {}", result.error);
-    return false;
-  }
-  mounts_ = std::move(result.mounts);
-  mount_by_client_id_.clear();
-  mount_by_client_id_.reserve(mounts_.size());
-  for (size_t i = 0; i < mounts_.size(); ++i) {
-    mount_by_client_id_.emplace(mounts_[i].client_id, i);
-  }
-  spdlog::info("Loaded {} mounts from {}", mounts_.size(), Utils::fromUtf8Path(mounts_xml_path));
-  return true;
-}
-
-const Domain::MountDefinition *ClientDataService::getMountByClientId(uint16_t client_id) const {
-  const auto it = mount_by_client_id_.find(client_id);
-  return (it != mount_by_client_id_.end()) ? &mounts_[it->second] : nullptr;
-}
-
-void ClientDataService::registerOutfitData(IO::ClientItem outfit) {
-  const uint32_t id = outfit.id;
-  if (auto it = outfit_index_.find(id); it != outfit_index_.end()) {
-    outfits_[it->second] = std::move(outfit);
-  } else {
-    const size_t idx = outfits_.size();
-    outfits_.push_back(std::move(outfit));
-    outfit_index_[id] = idx;
-    if (id <= 65535u) {
-      if (id >= outfit_flat_index_.size()) outfit_flat_index_.resize(id + 1u, std::numeric_limits<uint32_t>::max());
-      outfit_flat_index_[id] = static_cast<uint32_t>(idx);
-    }
-  }
-  outfits_cache_dirty_ = true;
-  ++catalog_epoch_;
 }
 
 } // namespace Services

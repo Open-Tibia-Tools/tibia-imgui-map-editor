@@ -6,23 +6,21 @@
 
 namespace MapEditor::Brushes {
 class DoorBrush;
+class IBrushSettings;
 }
 
 namespace MapEditor::Domain {
 class ChunkedMap;
 }
 
-namespace MapEditor::Services {
-class BrushSettingsService;
-}
-
 namespace MapEditor::Services::Preview {
 
 class DoorBrushPreviewProvider final : public IPreviewProvider {
 public:
-  DoorBrushPreviewProvider(const ::MapEditor::Brushes::DoorBrush *brush,
-                           const BrushSettingsService *brushSettings,
-                           const Domain::ChunkedMap *map);
+  DoorBrushPreviewProvider(
+      const ::MapEditor::Brushes::DoorBrush *brush,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings,
+      const Domain::ChunkedMap *map);
 
   bool isActive() const override;
   Domain::Position getAnchorPosition() const override { return anchor_; }
@@ -30,23 +28,24 @@ public:
   PreviewBounds getBounds() const override { return bounds_; }
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
+  void prepare() override;
   PreviewStyle getStyle() const override;
   void regenerate() override { needsRegen_ = true; }
 
 private:
-  void buildPreview() const;
+  void buildPreview();
 
   const ::MapEditor::Brushes::DoorBrush *brush_ = nullptr;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
 
   Domain::Position anchor_{0, 0, 0};
   uint32_t modifiers_ = 0;
-  mutable bool cachedLockDoors_ = false;
-  mutable uint64_t cachedMapRevision_ = 0;
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = true;
+  bool cachedLockDoors_ = false;
+  uint64_t cachedMapRevision_ = 0;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = true;
 };
 
 } // namespace MapEditor::Services::Preview

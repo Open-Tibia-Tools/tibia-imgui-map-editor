@@ -14,13 +14,13 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlCommon.h"
-#include "IO/DoodadXmlHelper.h"
+#include "Brushes/Xml/BrushXmlCommon.h"
+#include "Brushes/Xml/DoodadXmlHelper.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
@@ -292,20 +292,24 @@ void testPreviewDuplicateRevisionCtrlEraseAndBounds() {
   Services::Preview::DoodadBrushPreviewProvider provider(*dPtr, &settings, &map);
   const Domain::Position pos{5, 5, 7};
   provider.updateCursorPosition(pos);
+  provider.prepare();
   require(provider.getTiles().size() == 1 && !provider.getTiles()[0].is_invalid,
           "empty tile preview should be valid");
   const uint64_t rev0 = provider.getContentRevision();
 
   map.getOrCreateTile(pos)->addItem(makeItem(300, cd, reg.getBrushId(dPtr)));
   map.markChanged();
+  provider.prepare();
   const auto &t1 = provider.getTiles();
   require(provider.getContentRevision() > rev0 && t1.size() == 1 && t1[0].is_invalid,
           "preview must track map revision and mark on_duplicate invalid");
 
   provider.updateModifiers(Modifiers::Alt);
+  provider.prepare();
   require(!provider.getTiles()[0].is_invalid, "Alt must clear duplicate is_invalid");
 
   provider.updateModifiers(Modifiers::Ctrl);
+  provider.prepare();
   const auto &eraseTiles = provider.getTiles();
   require(!eraseTiles.empty() && eraseTiles[0].is_invalid &&
               eraseTiles[0].zone_color != 0 && !eraseTiles[0].items.empty(),
@@ -333,6 +337,7 @@ void testPreviewDuplicateRevisionCtrlEraseAndBounds() {
   map.getOrCreateTile({8, 8, 7})->addItem(makeItem(300, cd, reg.getBrushId(compPtr)));
   Services::Preview::DoodadBrushPreviewProvider compPrev(*compPtr, &settings, &map);
   compPrev.updateCursorPosition({8, 8, 7});
+  compPrev.prepare();
   const auto &compTiles = compPrev.getTiles();
   require(compTiles.size() == 2 && compTiles[0].is_invalid && compTiles[1].is_invalid,
           "composite preview must mark all sibling tiles invalid when one tile fails");
@@ -377,16 +382,16 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
 
   for (int i = 0; i < 40; ++i) {
     require(ctrl.applyBrush({5 + (i % 10), 5 + (i / 10), 7}), "randomize stamp failed");
-    const auto id = mPtr->buildVariantLayout(ctrl.getBrushVariation())[0].items[0].itemId;
+    const auto id = mPtr->buildVariantLayout(mPtr->getVariation())[0].items[0].itemId;
     require(id == 10 || id == 20, "weighted Randomize Doodads must never pick chance=0");
   }
 
   const auto seedBefore = preview.getCurrentSeed();
-  const auto v0 = ctrl.getBrushVariation();
+  const auto v0 = mPtr->getVariation();
   ctrl.cycleDoodadVariantInPlace(1);
-  require(preview.getCurrentSeed() == seedBefore && ctrl.getBrushVariation() == (v0 + 1) % 4, "Shift+X 1x1 must cycle variant without changing seed");
+  require(preview.getCurrentSeed() == seedBefore && mPtr->getVariation() == (v0 + 1u) % 4u, "Shift+X 1x1 must cycle variant without changing seed");
   ctrl.cycleBrushVariation(1); ctrl.cycleBrushVariation(-1);
-  require(ctrl.getBrushVariation() == (v0 + 1) % 4 && preview.getCurrentSeed() == seedBefore, "1x1 Z/X must step and restore variant/seed");
+  require(mPtr->getVariation() == (v0 + 1u) % 4u && preview.getCurrentSeed() == seedBefore, "1x1 Z/X must step and restore variant/seed");
   const auto defaultHk = Services::HotkeyRegistry::createDefaults();
   require(!defaultHk.findByAction("BRUSH_REFRESH_CURRENT"), "BRUSH_REFRESH_CURRENT must not exist in defaults");
   require(defaultHk.findByAction("BRUSH_VARIATION_NEXT") != nullptr, "BRUSH_VARIATION_NEXT must exist in defaults");
@@ -404,10 +409,10 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   const auto r7 = DoodadPlacementPlanner::generateRawStamp(*sPtr, &settings, 0, 123u).size();
   require(r7 >= 7 && r7 <= 14, "7/100 on 100 tiles must not truncate objectRange to 6");
 
-  const auto r150 = IO::parseThicknessRatio("150/100");
-  const auto rNeg = IO::parseThicknessRatio("-5");
-  const auto rFloat = IO::parseThicknessRatio("0.5");
-  require(r150 && r150->ratio == 1.0f && !IO::parseThicknessRatio("50/0").has_value() &&
+  const auto r150 = Brushes::Xml::parseThicknessRatio("150/100");
+  const auto rNeg = Brushes::Xml::parseThicknessRatio("-5");
+  const auto rFloat = Brushes::Xml::parseThicknessRatio("0.5");
+  require(r150 && r150->ratio == 1.0f && !Brushes::Xml::parseThicknessRatio("50/0").has_value() &&
               rNeg && rNeg->ratio == 0.0f && rFloat && std::abs(rFloat->ratio - 0.5f) < 1e-4f,
           "parseThicknessRatio edge cases failed");
 
@@ -430,16 +435,16 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
               "</brushes>"),
           "xml parse failed");
   for (const auto n : doc.child("brushes").children("brush")) {
-    IO::parseDoodadBrush(n, n.attribute("name").as_string(), 2005, "t.xml", reg);
+    Brushes::Xml::parseDoodadBrush(n, n.attribute("name").as_string(), 2005, "t.xml", reg);
   }
   auto *v1 = dynamic_cast<DoodadBrush *>(reg.getBrush("vial_dup"));
   auto *v2 = dynamic_cast<DoodadBrush *>(reg.getBrush("vial_dup 2"));
   require(v1 && v2 && v1->isDraggable() && !v2->isDraggable(),
           "duplicate doodad must register separately as 'vial_dup 2'");
   const auto &items = v1->getAlternative(0)->getSingleItems();
-  auto emptyFluid = Services::ItemFactory::create(
+  auto emptyFluid = Domain::ItemFactory::create(
       2005, cd.getItemTypeByServerId(2005), {.subtype = items[0].subtype});
-  auto splash0 = Services::ItemFactory::create(
+  auto splash0 = Domain::ItemFactory::create(
       2016, cd.getItemTypeByServerId(2016), {.subtype = items[1].subtype});
   require(items.size() == 3 && !items[0].subtype.has_value() &&
               items[1].subtype == std::optional<uint16_t>(0) &&
@@ -471,12 +476,12 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   { Services::ConfigService cfg; cfg.setConfigPath(tmpCfg); (void)cfg.load(); reloaded.loadFromConfig(cfg); }
   std::error_code ec; std::filesystem::remove(tmpCfg, ec);
   require(!reloaded.getUseCustomThickness(), "use_custom_thickness must reset to false on loadFromConfig");
-  const uint64_t clearEpochBefore = reg.getClearEpoch();
+  const uint64_t mutationEpochBefore = reg.getMutationEpoch();
   reg.clear();
-  require(reg.getClearEpoch() == clearEpochBefore + 1, "BrushRegistry::clear() must bump clear epoch");
+  require(reg.getMutationEpoch() == mutationEpochBefore + 1u, "BrushRegistry::clear() must bump mutation epoch");
   auto *fresh = makeSingleDoodad(reg, "fresh_after_clear", 30, true, false, true, true);
   ::TestHarness::setTestBrush(ctrl, fresh); ctrl.cycleBrushVariation(-1);
-  require(ctrl.getBrushVariation() == 0, "cleared registry must reset doodad seed history");
+  require(fresh->getVariation() == 0u, "cleared registry must reset doodad seed history");
 }
 
 } // namespace

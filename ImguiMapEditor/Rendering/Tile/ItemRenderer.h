@@ -1,12 +1,13 @@
 #pragma once
-#include "../../Core/Config.h"
-#include "../ColorFilter.h"
-#include "../Overlays/OverlayCollector.h"
+#include "Core/Config.h"
 #include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/TileInstance.h"
+#include "Rendering/ColorFilter.h"
+#include "Rendering/Overlays/OverlayCollector.h"
+#include "Rendering/Tile/SpriteGeometry.h"
 #include "Rendering/Tile/TileColor.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
 #include "Rendering/Utils/SpriteEmitter.h"
@@ -156,12 +157,6 @@ public:
                       const Domain::Item *item_inst = nullptr,
                       const ItemDrawOptions &options = {});
 
-  /**
-   * Queue an invalid item placeholder (colored square).
-   */
-  void queueInvalidPlaceholder(float screen_x, float screen_y, float size,
-                               float alpha, float r, float g, float b);
-
   void setReadOnlyLookup(bool enabled) { readonly_lookup_ = enabled; }
 
 private:
@@ -170,12 +165,10 @@ private:
                       uint32_t sprite_id, const AtlasRegion &region, float r,
                       float g, float b, float alpha, uint32_t render_flags = 0,
                       uint32_t house_id = 0) const;
-  void emitMultiSpriteGrid(const Domain::ItemType *item_type, float adjusted_x,
-                           float adjusted_y, float scale, size_t pattern_offset,
-                           uint32_t sprite_id_offset,
+  void emitMultiSpriteGrid(const Domain::ItemType *item_type,
+                           const ItemPartGeometryParams &geom_params,
                            std::vector<uint32_t> &missing_sprites, float r,
                            float g, float b, float alpha,
-                           int tile_x = 0, int tile_y = 0, int tile_z = 0,
                            uint16_t base_pattern_slot = 0,
                            uint32_t render_flags = 0, uint32_t house_id = 0);
 
@@ -187,6 +180,7 @@ private:
   Services::SecondaryClientHandle secondary_client_;
   Domain::RenderParityFlags parity_flags_{};
   bool readonly_lookup_ = false;
+  std::vector<SpritePartRect> multi_sprite_parts_scratch_;
 };
 
 // Template implementation must be in header
@@ -278,9 +272,13 @@ void ItemRenderer::queueResolvedItem(
         item_type->isBlocking() ||
         (params.tile_meta && !params.tile_meta->has_ground &&
          params.tile_meta->is_tile_blocking);
-    const uint32_t render_flags = buildSpriteRenderFlags(
-        false, is_border, is_blocking,
-        params.tile_meta && params.tile_meta->is_house_tile, is_sel);
+    const uint32_t render_flags = buildSpriteRenderFlags({
+        .is_ground = false,
+        .is_border = is_border,
+        .is_blocking = is_blocking,
+        .is_house_tile = params.tile_meta && params.tile_meta->is_house_tile,
+        .is_selected = is_sel,
+    });
     const uint32_t house_id = params.tile_meta ? params.tile_meta->house_id : 0u;
 
     queueWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,

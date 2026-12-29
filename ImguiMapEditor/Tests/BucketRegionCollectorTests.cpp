@@ -1,5 +1,5 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
-#include "Application/Selection/BucketRegionPreview.h"
+#include "Rendering/Selection/BucketRegionPreview.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -7,6 +7,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
+#include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
@@ -291,8 +292,8 @@ void testBorderOnlyReuseAndDiagonalCorners() {
 
     BrushSettingsService settings;
     settings.setAutoBorder(false);
-    AppLogic::BucketRegionPreviewCache bCache;
-    AppLogic::BucketPreviewRequest bReq;
+    Rendering::BucketRegionPreviewCache bCache;
+    Rendering::BucketPreviewRequest bReq;
     bReq.map = &map;
     bReq.registry = &fx.reg;
     bReq.brush_settings = &settings;
@@ -300,19 +301,19 @@ void testBorderOnlyReuseAndDiagonalCorners() {
     bReq.brush = fx.snow;
     bReq.viewport_bounds = {0, 0, 11, 11};
     bReq.cursor_pos = {2, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.preview.valid && bCache.region.border_only_swap &&
               bCache.region.total_matched_count == 3,
           "Tile A must produce borderOnlySwap preview across C, A, B");
     bReq.cursor_pos = {3, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.preview.valid && !bCache.region.border_only_swap,
           "Moving A -> B (sea+grass border) must replan and flood sea");
     bReq.cursor_pos = {2, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.region.border_only_swap, "Back on A is borderOnlySwap");
     bReq.cursor_pos = {1, 5, 7};
-    AppLogic::BucketRegionPreview::update(bReq, bCache);
+    Rendering::BucketRegionPreview::update(bReq, bCache);
     check(bCache.preview.valid && bCache.region.border_only_swap &&
               bCache.region.total_matched_count == 1 &&
               bCache.region.tiles.front() == Position(1, 5, 7),
@@ -413,14 +414,18 @@ void testSharedTemplateDisambiguationAndStartRadius() {
     for (int32_t x = 3; x <= 5; ++x) {
       map.getOrCreateTile({x, 2, 7})->emplaceGround(4526, nullptr);
     }
+    Autoborder::AutoborderEngine engine;
+    DrawContext ctx{.clientData = &fx.cd,
+                    .brushRegistry = &fx.reg,
+                    .ownerBrushId = fx.reg.getBrushId(fx.sand)};
     Map::GroundFloodFillOptions opts;
     opts.max_radius = 2;
     opts.client_data = &fx.cd;
     opts.hovered_item_id = 4542;
-    bool capped = false;
-    const auto pts = Map::collectGroundFloodFill(map, fx.reg, {2, 2, 7}, *fx.sand,
-                                                 64, &capped, &opts);
-    check(capped && pts.size() == 2 &&
+    const auto plan = Map::planGroundFloodFill(
+        map, engine, *fx.sand, {2, 2, 7}, ctx, 64, nullptr, false, &opts);
+    const auto &pts = plan.affected_positions;
+    check(plan.capped && pts.size() == 2 &&
               std::find(pts.begin(), pts.end(), Position(3, 2, 7)) != pts.end() &&
               std::find(pts.begin(), pts.end(), Position(4, 2, 7)) != pts.end() &&
               std::find(pts.begin(), pts.end(), Position(5, 2, 7)) == pts.end(),

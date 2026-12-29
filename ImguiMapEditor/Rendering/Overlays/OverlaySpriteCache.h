@@ -62,11 +62,6 @@ public:
     lru_map_.clear();
   }
 
-  /**
-   * Get cache size.
-   */
-  size_t getCacheSize() const { return cache_.size(); }
-
 private:
   static constexpr size_t MAX_CACHE_SIZE = 2048u;
   void createPlaceholder();

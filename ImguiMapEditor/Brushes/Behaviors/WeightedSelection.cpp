@@ -37,8 +37,4 @@ uint32_t WeightedSelection::randomRange(std::mt19937 &rng, uint32_t min, uint32_
     return dist(rng);
 }
 
-void WeightedSelection::shuffleIndices(std::mt19937 &rng, std::vector<size_t>& indices) {
-    std::shuffle(indices.begin(), indices.end(), rng);
-}
-
 } // namespace MapEditor::Brushes

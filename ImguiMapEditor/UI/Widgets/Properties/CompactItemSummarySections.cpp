@@ -10,13 +10,13 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/ContainerEditSession.h"
+#include "Services/Properties/PositionParser.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
-#include "Utils/PositionParser.h"
 #include "Utils/StackFormat.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -63,8 +63,9 @@ void renderCompactTeleportDestination(
   if (was_focused && ImGui::GetIO().KeyCtrl &&
       ImGui::IsKeyPressed(ImGuiKey_V, false)) {
     if (const char *clip = ImGui::GetClipboardText(); clip && clip[0] != '\0') {
-      if (const auto parsed = MapEditor::Utils::parsePositionString(
-              clip, {.max_width = map_w, .max_height = map_h})) {
+      if (const auto parsed =
+              MapEditor::Services::Properties::parsePositionString(
+                  clip, {.max_width = map_w, .max_height = map_h})) {
         edit.teleport_dest = *parsed;
         storage->SetInt(gen_key, ++paste_gen);
         res.changed = true;

@@ -10,6 +10,11 @@
 
 namespace MapEditor::UI {
 
+struct SamplerCallbacks {
+  ImDrawCallback set_nearest = nullptr;
+  ImDrawCallback reset_render_state = nullptr;
+};
+
 /**
  * Single typed, magic-and-version-tagged root context attached to
  * ImGui::GetIO().UserData. Owned as a value member by Application (and
@@ -19,10 +24,14 @@ namespace MapEditor::UI {
 struct ImGuiContextData {
   static constexpr uint64_t kMagic = 0x544D455549435458ULL; // "TMEUICTX"
   static constexpr uint32_t kVersion = 1u;
+  static constexpr float kDefaultTypographyBaseSize = 15.0f;
 
   uint64_t magic = kMagic;
   uint32_t version = kVersion;
   Core::SlotStyle slot_style = Core::SlotStyle::Rounded;
+  float typography_base_size = kDefaultTypographyBaseSize;
+  ImFont *typography_bold_font = nullptr;
+  SamplerCallbacks sampler_callbacks{};
 };
 
 static_assert(std::is_standard_layout_v<ImGuiContextData>,

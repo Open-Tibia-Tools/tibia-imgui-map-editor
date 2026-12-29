@@ -1,6 +1,6 @@
 #include "CanaryZoneStore.h"
-#include "../ChunkedMap.h"
-#include "../Tile.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Tile.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <format>
@@ -152,8 +152,6 @@ void CanaryZoneStore::setDefinitions(
     std::unordered_map<uint16_t, std::string> defs) {
   zones_ = std::move(defs);
 }
-
-void CanaryZoneStore::clearDefinitions() { zones_.clear(); }
 
 bool CanaryZoneStore::addZoneId(const Position &pos, uint16_t zone_id) {
   return index_.addZoneId(pos, zone_id);

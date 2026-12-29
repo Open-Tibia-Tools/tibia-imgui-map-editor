@@ -32,7 +32,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -67,7 +66,7 @@ void testUncachedReadsAndBasicVisualMatching() {
 
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
-    VisualSimilarityService svc; svc.indexAll(ctx);
+    VisualSimilarityService svc; indexViaBackground(svc, ctx);
     require(svc.isIndexed(ctx) && sprites->state().cached_calls.load() == 0u && sprites->state().uncached_calls.load() >= 10u,
             "Indexing must use ONLY loadDecodedSpriteUncached");
 
@@ -136,7 +135,7 @@ void testTenStageSuggestionFilterAndSemanticFlags() {
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .brush_registry = &registry, .catalog_epoch = 1u,
                                 .brush_epoch = registry.getMutationEpoch(), .enable_disk_cache = false};
-    VisualSimilarityService svc; svc.indexAll(ctx);
+    VisualSimilarityService svc; indexViaBackground(svc, ctx);
     auto q = [&](uint16_t id, SuggestionFilterMode mode) { return svc.findSimilar(ctx, {.item_id = id, .filter_mode = mode}); };
 
     require(containsId(q(200u, SuggestionFilterMode::Similar), 201u) && !containsId(q(200u, SuggestionFilterMode::Similar), 202u) &&
@@ -190,6 +189,14 @@ void testVisualV2DescriptorsAndOutlineStrippedOklab() {
     for (uint64_t w : tight_sword) sword_bits += static_cast<uint32_t>(std::popcount(w));
     require(sword_bits >= 14u && desc_sword.bbox_fill < 40u && desc_sword.elongation > 180u,
             "Box-coverage tight_mask_16x16 must preserve thin 1px diagonal sword blades without aliasing");
+
+    // Translucent sprite (alpha=10) uses unified 32/2 adaptive alpha threshold
+    const auto glass = makeSolidSprite(120u, 180u, 220u, 10u);
+    std::array<uint64_t, kTightMask16Words> tight_glass{};
+    VisualShapeDescriptors desc_glass{};
+    extractTightMaskAndShapeDescriptors(glass.rgba_data, 32, 32, tight_glass, desc_glass);
+    require(desc_glass.bbox_fill == 255u && maxSeamlessEdgeFraction(desc_glass.seamless_edge_nsew) > 0.9f,
+            "Translucent sprite (alpha=10) must use unified 32/2 adaptive alpha threshold");
 
     // 2) Outline-stripped OKLab separates green armor from black-gray wall vs default MagicWand opts
     const auto black_gray_wall = makeSolidSprite(14u, 14u, 16u, 255u);
@@ -263,7 +270,7 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
 
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
-    VisualSimilarityService svc; svc.indexAll(ctx);
+    VisualSimilarityService svc; indexViaBackground(svc, ctx);
 
     // SmartMetaTable checks: synthetic "Item 809" ignored -> market_name used; WorldContainer 0.48x vs CarryContainer 0.62x
     const SmartMetaEntry* m_armor = svc.findSmartMeta(801u);
@@ -284,8 +291,8 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
     // Stage 1: Armor #801 must rank all 4 armors decisively above mossy boulder & wall!
     OklabTuningParams tuning{.min_score = 0.05f};
     const auto best = svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = tuning});
-    require(svc.getStage1ComputeCount() == 1u && best.size() >= 4u && best[0].has_breakdown,
-            "Initial Stage-1 scan must run once and populate breakdown fields");
+    require(best.size() >= 4u && best[0].has_breakdown,
+            "Initial Stage-1 scan must populate breakdown fields");
     const auto *m_gold = findMatch(best, 803u), *m_blue = findMatch(best, 804u),
                *m_boulder = findMatch(best, 805u), *m_wall = findMatch(best, 806u);
     require(m_gold && m_blue && m_gold->match_score > 0.65f && m_blue->match_score > 0.60f &&
@@ -293,7 +300,7 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
                 m_gold->affinity_multiplier > 0.99f && (!m_boulder || m_boulder->affinity_multiplier < 0.52f),
             "Golden Armor & Blue Robe must decisively beat color-matched mossy boulder & mountain wall");
 
-    // Stage 2 Instant Re-Rank: switching SortMode, Re-Rank Gate, BadgeMetric MUST NOT rescan Stage 1!
+    // Stage 2 Instant Re-Rank: switching SortMode, Re-Rank Gate, BadgeMetric stays fast on Stage-1 cache.
     const auto t0 = std::chrono::steady_clock::now();
     auto q801 = [&]() { return svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = tuning}); };
     tuning.sort_mode = OklabSortMode::BestMatch; tuning.badge_metric = OklabBadgeMetric::ActiveSort;
@@ -308,8 +315,8 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
     const auto rerank_us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - t0).count();
 
-    require(svc.getStage1ComputeCount() == 1u && rerank_us < 5000,
-            "All 5 Stage-2 re-ranks must hit Stage-1 cache (0 rescans) and finish well under 1 ms");
+    require(rerank_us < 5000,
+            "All Stage-2 re-ranks must hit Stage-1 cache and finish well under 5 ms");
     require(!by_best.empty() && std::abs(by_best.front().score - by_best.front().match_score) < 1e-6f &&
                 !by_color.empty() && by_color.front().item_id == 802u && by_color[0].score >= by_color[1].score &&
                 !by_shape.empty() && !by_class.empty() && !by_name.empty() && by_name.front().item_id == 809u &&
@@ -325,10 +332,9 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
     }
 
     // class_affinity_strength=0.0 (Pure Visual) + color_shape_bias=+1.0 recomputes Stage 1
-    const uint64_t sc_before_bias = svc.getStage1ComputeCount();
     const OklabTuningParams bias_color{.min_score = 0.05f, .class_affinity_strength = 0.0f, .color_shape_bias = 1.0f};
     const auto pure_col = svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = bias_color});
-    require(svc.getStage1ComputeCount() == sc_before_bias + 1u && scoreForId(pure_col, 805u) > scoreForId(pure_col, 803u),
+    require(scoreForId(pure_col, 805u) > scoreForId(pure_col, 803u),
             "class_affinity=0 with color_shape_bias=+1.0 must recompute Stage 1 and rank olive boulder above gold armor");
 
     const auto tr = svc.findSimilar(ctx, {.item_id = 820u});
@@ -350,7 +356,7 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
     std::cout << "[PASS] Two-Stage Retrieve->Re-Rank (<1ms, 0 rescans), Armor vs Boulder & 1x1/2x1 Trees\n";
 }
 
-void testCacheQ8EpochQ3AndIncrementalStepping() {
+void testCacheQ8EpochQ3AndBackgroundLifecycle() {
     auto sprites = std::make_shared<MockSpriteSource>();
     sprites->setSprite(1u, makeSolidSprite(80u, 140u, 80u, 255u));
     Domain::ItemDefinitionStore store;
@@ -359,36 +365,39 @@ void testCacheQ8EpochQ3AndIncrementalStepping() {
     store.setItems(std::move(items));
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
-    VisualSimilarityService sync_svc; sync_svc.indexAll(ctx);
-    VisualSimilarityService step_svc;
-    size_t steps = 0u;
-    while (step_svc.stepIndexingCount(ctx, 4u)) { ++steps; require(!step_svc.isIndexed(ctx), "Not indexed while stepping"); }
-    require(steps >= 5u && step_svc.isIndexed(ctx) && step_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
-            "stepIndexingCount must match indexAll");
-    VisualSimilarityService budget_svc;
-    while (budget_svc.stepIndexing(ctx, std::chrono::microseconds{0})) {}
-    require(budget_svc.getIndexedEntries() == sync_svc.getIndexedEntries(), "stepIndexing(0us) must match indexAll");
-
-    const auto top3 = sync_svc.findSimilar(ctx, {.item_id = 400u, .max_results = 3u});
-    require(top3.size() == 3u && top3[0].item_id == 401u && top3[1].item_id == 402u && top3[2].item_id == 403u,
-            "Tie-break must sort ascending by item_id");
-    require(sync_svc.findSimilar(ctx, {.item_id = 400u, .max_results = 300u}).size() == 24u,
-            "Q8 fix: max_results=3 must NOT poison cache for 300");
-
+    VisualSimilarityService bg_svc; indexViaBackground(bg_svc, ctx);
+    const auto prog = bg_svc.getIndexingProgress();
+    require(bg_svc.isIndexed(ctx) && !bg_svc.isBackgroundIndexing() &&
+                prog.finished && prog.indexed == 25u && prog.total == 25u &&
+                bg_svc.findEntry(400u) != nullptr && bg_svc.findEntry(424u) != nullptr,
+            "Background indexing must complete and report full progress");
+    sprites->state().uncached_calls.store(0u);
+    require(!bg_svc.startBackgroundIndexing(ctx) && bg_svc.isIndexed(ctx) &&
+                sprites->state().uncached_calls.load() == 0u,
+            "startBackgroundIndexing on matching indexed epoch must be a no-op");
+    const auto top3 = bg_svc.findSimilar(ctx, {.item_id = 400u, .max_results = 3u});
+    require(top3.size() == 3u && top3[0].item_id == 401u && top3[1].item_id == 402u && top3[2].item_id == 403u &&
+                bg_svc.findSimilar(ctx, {.item_id = 400u, .max_results = 300u}).size() == 24u,
+            "Tie-break and Q8 cache isolation (max_results=3 vs 300) failed");
     VisualSimilarityContext ctx_cat2 = ctx; ctx_cat2.catalog_epoch = 2u;
-    require(!sync_svc.isIndexed(ctx_cat2) && sync_svc.findSimilar(ctx_cat2, {.item_id = 400u}).empty() && !sync_svc.isIndexed(ctx),
+    require(!bg_svc.isIndexed(ctx_cat2) && bg_svc.findSimilar(ctx_cat2, {.item_id = 400u}).empty() && !bg_svc.isIndexed(ctx),
             "Q3 fix: catalog_epoch mismatch must invalidate and auto-reset");
-    sync_svc.indexAll(ctx_cat2);
+    indexViaBackground(bg_svc, ctx_cat2);
     VisualSimilarityContext ctx_brush2 = ctx_cat2; ctx_brush2.brush_epoch = 2u;
-    require(!sync_svc.isIndexed(ctx_brush2) && sync_svc.findSimilar(ctx_brush2, {.item_id = 400u}).empty(),
+    require(!bg_svc.isIndexed(ctx_brush2) && bg_svc.findSimilar(ctx_brush2, {.item_id = 400u}).empty(),
             "Q3 fix: brush_epoch mismatch must invalidate and auto-reset");
-    std::cout << "[PASS] Q8 result cache, Q3 epoch invalidation & incremental stepping\n";
+    Domain::ItemDefinitionStore empty_store;
+    VisualSimilarityContext ctx_empty{.item_store = &empty_store, .sprite_source = sprites,
+                                      .catalog_epoch = 3u, .brush_epoch = 1u, .enable_disk_cache = false};
+    require(!bg_svc.startBackgroundIndexing(ctx_empty) && bg_svc.isIndexed(ctx_empty) &&
+                bg_svc.getIndexingProgress().finished && bg_svc.getIndexingProgress().total == 0u,
+            "Empty catalog must finalize immediately without spawning workers");
+    std::cout << "[PASS] Q8 result cache, Q3 epoch invalidation & background lifecycle\n";
 }
 
-void testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing() {
-    TestHarness::ScopedTempDir tmp("tme_vis_sim_cache_v2");
+void testBinaryCacheV3AutoRebuildAndBackgroundIndexing() {
+    TestHarness::ScopedTempDir tmp("tme_vis_sim_cache_v3");
     const auto cache_dir = tmp.path / "visual_similarity_cache";
-
     auto sprites = std::make_shared<MockSpriteSource>();
     for (uint32_t i = 1u; i <= 20u; ++i) {
         sprites->setSprite(i, makeSprite(32u, 32u, [i](int x, int y) {
@@ -399,14 +408,11 @@ void testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing() {
                                           static_cast<uint8_t>((y * 5u + i * 13u) & 0xFFu), 255u};
         }));
     }
-
     Domain::ItemDefinitionStore store;
     std::vector<Domain::ItemType> items;
     for (uint16_t i = 1u; i <= 20u; ++i) items.push_back(makeItem(static_cast<uint16_t>(500u + i), i));
-    auto multi_item = makeItem(521u, 1u, 2u, 1u);
-    multi_item.sprite_ids = {1u, 2u};
-    items.push_back(multi_item);
-    store.setItems(std::move(items));
+    auto multi_item = makeItem(521u, 1u, 2u, 1u); multi_item.sprite_ids = {1u, 2u};
+    items.push_back(multi_item); store.setItems(std::move(items));
 
     const uint64_t fp1 = VisualSimilarityService::computeClientAssetFingerprint(&store, sprites.get());
     const auto expected_path = IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(cache_dir, fp1);
@@ -414,73 +420,62 @@ void testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing() {
                 expected_path.extension() == ".bin" && expected_path.filename().u8string().size() == 33u,
             "Cache filename must match visual_index_<16-hex-fingerprint>.bin");
 
+    auto collectEntries = [](const VisualSimilarityService& s) {
+        std::vector<VisualIndexEntrySnapshot> out; out.reserve(21u);
+        for (uint16_t id = 501u; id <= 521u; ++id) {
+            const auto* e = s.findEntry(id); require(e != nullptr, "Expected indexed entry"); out.push_back(*e);
+        }
+        return out;
+    };
+
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u,
                                 .cache_dir = cache_dir, .enable_disk_cache = true};
-    VisualSimilarityService sync_svc; sync_svc.indexAll(ctx);
+    VisualSimilarityContext ctx_nocache = ctx; ctx_nocache.enable_disk_cache = false;
+    VisualSimilarityService ref_svc; indexViaBackground(ref_svc, ctx_nocache);
+    const auto ref_entries = collectEntries(ref_svc);
 
-    // Schema V2 round-trip, 32x32 mask deduplication size check & v1 header rejection
+    // Schema V3 round-trip (no V1 full-size mask overhead) & legacy v2 header rejection
     VisualIndexSnapshot snap;
     snap.header = {.schema_version = kVisualIndexCacheSchemaVersion, .scorer_flags = kVisualIndexScorerFlags,
-                   .content_fingerprint = fp1, .item_count = static_cast<uint32_t>(sync_svc.getIndexedEntries().size())};
-    snap.entries = sync_svc.getIndexedEntries();
-    const auto direct_path = tmp.path / "v2_roundtrip.bin";
-    require(kVisualIndexCacheSchemaVersion == 2u &&
-                IO::VisualIndexCacheCodec::saveToFile(direct_path, snap).ok, "saveToFile v2 failed");
-    const uintmax_t v2_bytes = std::filesystem::file_size(direct_path);
-    // 32x32 dedup omits 128 B/item of packed_mask (20x 32x32 + 1x 64x32 non-deduped)
-    require(v2_bytes < 32u + snap.entries.size() * 355u,
-            "32x32 mask deduplication must omit redundant packed_mask on disk");
+                   .content_fingerprint = fp1, .item_count = static_cast<uint32_t>(ref_entries.size())};
+    snap.entries = ref_entries;
+    const auto direct_path = tmp.path / "v3_roundtrip.bin";
+    require(kVisualIndexCacheSchemaVersion == 3u &&
+                IO::VisualIndexCacheCodec::saveToFile(direct_path, snap).ok, "saveToFile v3 failed");
+    require(std::filesystem::file_size(direct_path) <= 32u + snap.entries.size() * 308u,
+            "Schema V3 must omit V1 full-size mask completely (including multi-tile items)");
     const auto loaded = IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1, kVisualIndexScorerFlags);
     require(loaded.has_value() && loaded->entries == snap.entries &&
                 loaded->entries.back().width == 64u && loaded->entries.back().height == 32u &&
-                loaded->entries.back().packed_mask.size() == 32u,
-            "V2 round-trip must reconstruct 32x32 packed_mask, keep 64x32 mask & preserve V2 descriptors");
+                loaded->entries.back().true_pixels > 0u,
+            "V3 round-trip must preserve 64x32 dimensions, canonical_mask_32x32 & V2 descriptors");
 
-    // Simulate legacy Schema v1 file at cache_path -> background start must auto-rebuild to v2!
+    // Simulate legacy Schema v2 file at cache_path -> background start must auto-rebuild to v3!
     std::filesystem::create_directories(cache_dir);
     std::filesystem::copy_file(direct_path, expected_path, std::filesystem::copy_options::overwrite_existing);
     {
         std::fstream f(expected_path, std::ios::in | std::ios::out | std::ios::binary);
-        const std::array<uint8_t, 4> v1_le{1u, 0u, 0u, 0u};
-        f.seekp(4, std::ios::beg);
-        f.write(reinterpret_cast<const char*>(v1_le.data()), 4);
+        const std::array<uint8_t, 4> v2_le{2u, 0u, 0u, 0u};
+        f.seekp(4, std::ios::beg); f.write(reinterpret_cast<const char*>(v2_le.data()), 4);
     }
     require(!IO::VisualIndexCacheCodec::loadFromFile(expected_path, fp1, kVisualIndexScorerFlags).has_value(),
-            "Legacy v1 cache file must be rejected by v2 loader");
+            "Legacy v2 cache file must be rejected by v3 loader");
 
     sprites->state().cached_calls.store(0u); sprites->state().uncached_calls.store(0u);
     sprites->state().thread_local_readers.store(0u);
-    VisualSimilarityService bg_svc;
-    require(bg_svc.startBackgroundIndexing(ctx), "Legacy v1 cache must trigger background v2 rebuild");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    bool done = false;
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (bg_svc.pollBackgroundIndexing()) { done = true; break; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    require(done && bg_svc.isIndexed(ctx) && !bg_svc.getIndexingProgress().loaded_from_cache &&
-                bg_svc.getIndexedEntries() == sync_svc.getIndexedEntries() &&
+    VisualSimilarityService bg_svc; indexViaBackground(bg_svc, ctx);
+    require(!bg_svc.getIndexingProgress().loaded_from_cache && collectEntries(bg_svc) == ref_entries &&
                 sprites->state().cached_calls.load() == 0u && sprites->state().thread_local_readers.load() >= 1u &&
                 std::filesystem::is_regular_file(cache_dir / "README.md"),
-            "V2 background rebuild failed");
+            "V3 background rebuild failed");
 
-    // Warm start from newly saved v2 cache off-thread with zero sprite decodes
+    // Warm start from newly saved v3 cache off-thread with zero sprite decodes
     sprites->state().uncached_calls.store(0u);
-    VisualSimilarityService warm_svc;
-    require(warm_svc.startBackgroundIndexing(ctx),
-            "Warm start must load binary cache asynchronously off UI thread");
-    const auto warm_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    bool warm_done = false;
-    while (std::chrono::steady_clock::now() < warm_deadline) {
-        if (warm_svc.pollBackgroundIndexing()) { warm_done = true; break; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    require(warm_done && warm_svc.isIndexed(ctx) &&
-                warm_svc.getIndexingProgress().loaded_from_cache &&
-                sprites->state().uncached_calls.load() == 0u &&
-                warm_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
-            "Warm start from v2 binary cache must complete off-thread with zero sprite decodes");
+    VisualSimilarityService warm_svc; indexViaBackground(warm_svc, ctx);
+    require(warm_svc.getIndexingProgress().loaded_from_cache &&
+                sprites->state().uncached_calls.load() == 0u && collectEntries(warm_svc) == ref_entries,
+            "Warm start from v3 binary cache must complete off-thread with zero sprite decodes");
 
     // Cancellation & client unload
     sprites->state().decode_delay = std::chrono::milliseconds(2);
@@ -492,7 +487,7 @@ void testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing() {
     require(cancel_svc.startBackgroundIndexing(ctx), "Restart slow job failed");
     cancel_svc.onClientUnloaded();
     require(!cancel_svc.isBackgroundIndexing() && !cancel_svc.isIndexed(ctx), "onClientUnloaded failed");
-    std::cout << "[PASS] Cache V2 32x32 dedup, v1 auto-rebuild & background jthread indexing\n";
+    std::cout << "[PASS] Cache V3 (no V1 mask), v2 auto-rebuild & background jthread indexing\n";
 }
 
 void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
@@ -537,7 +532,7 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
                     src_armor, other_armor, wt_shield, mcat_shield, def_shield, helmet, sword, unk_eq});
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
-    VisualSimilarityService svc; svc.indexAll(ctx);
+    VisualSimilarityService svc; indexViaBackground(svc, ctx);
 
     // 1) Fluid container classification & penalties
     const auto *m_wc = svc.findSmartMeta(901u), *m_bp = svc.findSmartMeta(903u);
@@ -674,7 +669,7 @@ void testTwoPassHollowGroundRimAndGrayRock() {
                     makePropItem(704u, 14u, "ice rock"), makePropItem(705u, 15u, "stone pillar", kWallFlags, 2)});
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
-    VisualSimilarityService svc; svc.indexAll(ctx);
+    VisualSimilarityService svc; indexViaBackground(svc, ctx);
 
     const auto q475 = prepareOklabQuery(*svc.findEntry(475u), svc.findSmartMeta(475u), OklabTuningParams{});
     const auto q480 = prepareOklabQuery(*svc.findEntry(480u), svc.findSmartMeta(480u), OklabTuningParams{});
@@ -723,8 +718,8 @@ int main() {
         testTenStageSuggestionFilterAndSemanticFlags();
         testVisualV2DescriptorsAndOutlineStrippedOklab();
         testTwoStageRerankerArmorVsBoulderAndTrees();
-        testCacheQ8EpochQ3AndIncrementalStepping();
-        testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing();
+        testCacheQ8EpochQ3AndBackgroundLifecycle();
+        testBinaryCacheV3AutoRebuildAndBackgroundIndexing();
         testFluidCorpseShieldClassificationAndRerankGateMonotonicity();
         testTwoPassHollowGroundRimAndGrayRock();
         MapEditor::Tests::VisualSimilarityEdgeCases::

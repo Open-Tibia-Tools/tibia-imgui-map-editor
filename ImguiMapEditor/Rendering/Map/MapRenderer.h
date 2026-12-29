@@ -82,7 +82,6 @@ public:
   int getFloor() const { return camera_.getFloor(); }
 
   // Display options
-  void setGridVisible(bool visible) { show_grid_ = visible; }
   void setViewSettings(Services::ViewSettings *settings);
   void setLODMode(bool enabled);
 
@@ -131,11 +130,6 @@ public:
     return staging_ring_;
   }
 
-  const ViewCamera &getCamera() const { return camera_; }
-
-  // Stats
-  int getLastDrawCallCount() const { return last_draw_calls_; }
-
   // Services Access
   Services::ClientDataService *getClientData() const { return client_data_; }
   Services::SpriteManager *getSpriteManager() const { return sprite_manager_; }
@@ -173,12 +167,9 @@ private:
   bool classic_selection_shade_ = true;
 
   ViewCamera camera_;
-  bool show_grid_ = true;
   float fb_scale_x_ = 1.0f;
   float fb_scale_y_ = 1.0f;
   Domain::RenderParityFlags last_parity_flags_{};
-
-  int last_draw_calls_ = 0;
 
   FrameDataCollector frame_data_collector_;
   ChunkVisibilityManager chunk_visibility_;

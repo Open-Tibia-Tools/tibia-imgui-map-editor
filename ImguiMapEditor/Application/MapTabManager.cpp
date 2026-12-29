@@ -56,55 +56,6 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   return new_index;
 }
 
-int MapTabManager::createNewMap(uint16_t width, uint16_t height,
-                                uint32_t version) {
-  auto map = std::make_unique<Domain::ChunkedMap>();
-  map->createNew(width, height, version);
-  return openMap(std::move(map));
-}
-
-void MapTabManager::closeTab(int index) {
-  if (index < 0 || index >= static_cast<int>(sessions_.size())) {
-    return;
-  }
-
-  // Calculate new active index BEFORE erasing
-  int old_active = active_index_;
-  int new_active = active_index_;
-
-  if (sessions_.size() == 1) {
-    // Last tab being closed
-    new_active = -1;
-  } else if (index == active_index_) {
-    // Closing active tab - switch to previous or next
-    new_active = (index > 0) ? index - 1 : 0;
-  } else if (index < active_index_) {
-    // Closing tab before active - active shifts down
-    new_active = active_index_ - 1;
-  }
-  // else: closing tab after active - no change
-
-  // Keep the closing session alive until after on_tab_changed_ has rebound
-  // observers and UI consumers to the next active session (or nullptr).
-  auto it = sessions_.begin() + index;
-  std::unique_ptr<EditorSession> removed = std::move(*it);
-  const auto session_id = removed->getID();
-
-  sessions_.erase(it);
-  active_index_ = new_active;
-
-  // Fire callback only when the active tab changed (or no tabs remain).
-  // Closing a background tab must not clobber the active tab's live state.
-  if (on_tab_changed_ && (index == old_active || sessions_.empty())) {
-    on_tab_changed_(-1, active_index_); // -1 means don't try to save old state
-  }
-
-  // Destroy render state and allow `removed` to destruct cleanly at scope exit.
-  if (rendering_manager_) {
-    rendering_manager_->destroyRenderState(session_id);
-  }
-}
-
 std::vector<std::unique_ptr<EditorSession>>
 MapTabManager::extractAllSessions() {
   // Note: This method does not check for unsaved changes. The caller must

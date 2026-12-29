@@ -410,10 +410,6 @@ bool PaletteWindowManager::isHardcodedPaletteAvailable(
   return isHardcodedPaletteAvailableForMap(hardcodedId, map_);
 }
 
-void PaletteWindowManager::togglePaletteWindow(const std::string &paletteName) {
-  showOrFocusPalette(paletteName);
-}
-
 bool PaletteWindowManager::isPaletteWindowVisible(
     const std::string &paletteName) const {
   return findVisibleShowing(paletteName) != nullptr;

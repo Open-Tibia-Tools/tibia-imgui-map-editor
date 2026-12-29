@@ -531,16 +531,6 @@ size_t SearchResultProjector::findFirstVisibleRow(
 }
 
 std::optional<size_t>
-SearchResultProjector::findRowAtY(float content_y) const noexcept {
-  const size_t idx = findFirstVisibleRow(content_y);
-  if (idx < rows_.size() && content_y >= rows_[idx].y_offset &&
-      content_y < (rows_[idx].y_offset + rows_[idx].height)) {
-    return idx;
-  }
-  return std::nullopt;
-}
-
-std::optional<size_t>
 SearchResultProjector::findRowForSelection(int32_t group_index,
                                            int32_t entry_index) const noexcept {
   if (group_index < 0) {

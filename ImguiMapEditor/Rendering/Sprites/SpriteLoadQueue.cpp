@@ -1,13 +1,10 @@
 #include "SpriteLoadQueue.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Services {
-
-namespace {
-constexpr size_t kBatchSize = 24;
-}
 
 SpriteLoadQueue::SpriteLoadQueue(size_t thread_count) {
   workers_.reserve(thread_count);
@@ -31,64 +28,68 @@ void SpriteLoadQueue::requestSprite(uint32_t sprite_id) {
     const uint64_t gen = generation_.load(std::memory_order_acquire);
     if (!request_batches_.empty() &&
         request_batches_.back().generation == gen &&
-        request_batches_.back().sprite_ids.size() < kBatchSize) {
-      request_batches_.back().sprite_ids.push_back(sprite_id);
+        request_batches_.back().count < kBatchSize) {
+      auto &back = request_batches_.back();
+      back.sprite_ids[back.count++] = sprite_id;
     } else {
       RequestBatch batch;
       batch.generation = gen;
-      batch.sprite_ids.reserve(kBatchSize);
-      batch.sprite_ids.push_back(sprite_id);
-      request_batches_.push_back(std::move(batch));
+      batch.sprite_ids[0] = sprite_id;
+      batch.count = 1;
+      request_batches_.push_back(batch);
     }
   }
   request_cv_.notify_one();
 }
 
-void SpriteLoadQueue::requestSprites(const std::vector<uint32_t> &sprite_ids) {
+void SpriteLoadQueue::requestSprites(std::span<const uint32_t> sprite_ids) {
   if (sprite_ids.empty())
     return;
 
   // Sort sprite IDs so consecutive IDs (which share the same Protobuf .bmp.lzma
   // sheet) are grouped into the same worker batch instead of causing multiple
   // worker threads to contend on single-flight sheet decodes.
-  std::vector<uint32_t> sorted;
-  sorted.reserve(sprite_ids.size());
+  sort_scratch_.clear();
+  if (sort_scratch_.capacity() < sprite_ids.size()) {
+    sort_scratch_.reserve(sprite_ids.size());
+  }
   for (uint32_t id : sprite_ids) {
     if (id != 0) {
-      sorted.push_back(id);
+      sort_scratch_.push_back(id);
     }
   }
-  if (sorted.empty())
+  if (sort_scratch_.empty())
     return;
-  std::sort(sorted.begin(), sorted.end());
-  sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+  std::sort(sort_scratch_.begin(), sort_scratch_.end());
+  sort_scratch_.erase(std::unique(sort_scratch_.begin(), sort_scratch_.end()),
+                      sort_scratch_.end());
 
   {
     std::lock_guard<std::mutex> lock(request_mutex_);
     const uint64_t gen = generation_.load(std::memory_order_acquire);
-    for (size_t i = 0; i < sorted.size(); i += kBatchSize) {
-      const size_t end = std::min(i + kBatchSize, sorted.size());
-      request_batches_.push_back(RequestBatch{
-          gen,
-          std::vector<uint32_t>(sorted.begin() + static_cast<ptrdiff_t>(i),
-                                sorted.begin() + static_cast<ptrdiff_t>(end))});
+    for (size_t i = 0; i < sort_scratch_.size(); i += kBatchSize) {
+      const size_t batch_len =
+          std::min(kBatchSize, sort_scratch_.size() - i);
+      RequestBatch batch;
+      batch.generation = gen;
+      batch.count = static_cast<uint8_t>(batch_len);
+      std::copy_n(sort_scratch_.data() + i, batch_len,
+                  batch.sprite_ids.data());
+      request_batches_.push_back(batch);
     }
   }
   request_cv_.notify_all();
 }
 
-std::vector<SpriteLoadQueue::LoadResult>
-SpriteLoadQueue::getCompletedSprites() {
-  std::vector<LoadResult> result;
+void SpriteLoadQueue::drainCompletedSprites(std::vector<LoadResult> &out) {
+  out.clear();
   {
     std::lock_guard<std::mutex> lock(completed_mutex_);
     const uint64_t gen = generation_.load(std::memory_order_acquire);
-    result = std::move(completed_);
-    completed_.clear();
-    std::erase_if(result,
+    std::swap(out, completed_);
+    std::erase_if(out,
                   [gen](const LoadResult &r) { return r.generation != gen; });
   }
-  return result;
 }
 
 void SpriteLoadQueue::clearPending() {
@@ -131,19 +132,20 @@ void SpriteLoadQueue::workerLoop() {
       }
 
       if (!request_batches_.empty()) {
-        batch = std::move(request_batches_.front());
+        batch = request_batches_.front();
         request_batches_.pop_front();
       }
     }
 
-    if (batch.sprite_ids.empty() ||
+    if (batch.count == 0 ||
         batch.generation != generation_.load(std::memory_order_acquire))
       continue;
 
     local_results.clear();
-    for (uint32_t sprite_id : batch.sprite_ids) {
+    for (uint8_t idx = 0; idx < batch.count; ++idx) {
       if (batch.generation != generation_.load(std::memory_order_acquire))
         break;
+      const uint32_t sprite_id = batch.sprite_ids[idx];
       if (sprite_id == 0)
         continue;
 

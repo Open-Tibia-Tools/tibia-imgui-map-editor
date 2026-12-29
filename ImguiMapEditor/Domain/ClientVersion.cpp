@@ -1,7 +1,6 @@
 #include "ClientVersion.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
-#include <fstream>
 #include <string_view>
 #include <system_error>
 
@@ -33,153 +32,6 @@ bool isAppearancesDatFilename(const std::filesystem::path &p) {
   const std::string lower = Utils::toLowerAscii(Utils::fromUtf8Path(p.filename()));
   return (lower.starts_with("appearances-") || lower == "appearances.dat") &&
          lower.ends_with(".dat");
-}
-
-bool isSafeRelativeSubpath(const std::string &rel) {
-  if (rel.empty()) return false;
-  const std::filesystem::path p = Utils::toUtf8Path(rel);
-  if (p.is_absolute()) return false;
-  for (const auto &part : p) {
-    if (part == "..") return false;
-  }
-  return true;
-}
-
-bool readJsonString(std::string_view text, size_t &pos, std::string &out) {
-  if (pos >= text.size() || text[pos] != '"') return false;
-  ++pos;
-  out.clear();
-  while (pos < text.size()) {
-    const char ch = text[pos++];
-    if (ch == '\\' && pos < text.size()) {
-      const char esc = text[pos++];
-      switch (esc) {
-      case '"':  out.push_back('"'); break;
-      case '\\': out.push_back('\\'); break;
-      case '/':  out.push_back('/'); break;
-      case 'n':  out.push_back('\n'); break;
-      case 'r':  out.push_back('\r'); break;
-      case 't':  out.push_back('\t'); break;
-      default:   out.push_back(esc); break;
-      }
-      continue;
-    }
-    if (ch == '"') return true;
-    out.push_back(ch);
-  }
-  return false;
-}
-
-void skipJsonWhitespace(std::string_view text, size_t &pos) {
-  while (pos < text.size() && Utils::isAsciiSpace(text[pos])) {
-    ++pos;
-  }
-}
-
-void skipJsonValue(std::string_view text, size_t &pos) {
-  skipJsonWhitespace(text, pos);
-  if (pos >= text.size()) return;
-  if (text[pos] == '"') {
-    std::string ignored;
-    readJsonString(text, pos, ignored);
-    return;
-  }
-  if (text[pos] == '{' || text[pos] == '[') {
-    const char open_ch = text[pos];
-    const char close_ch = (open_ch == '{') ? '}' : ']';
-    int depth = 0;
-    while (pos < text.size()) {
-      if (text[pos] == '"') {
-        std::string ignored;
-        readJsonString(text, pos, ignored);
-        continue;
-      }
-      if (text[pos] == open_ch) {
-        ++depth;
-      } else if (text[pos] == close_ch) {
-        ++pos;
-        if (--depth <= 0) return;
-        continue;
-      }
-      ++pos;
-    }
-    return;
-  }
-  while (pos < text.size() && text[pos] != ',' && text[pos] != '}' &&
-         text[pos] != ']') {
-    ++pos;
-  }
-}
-
-// Lightweight std-only extractor for the "appearances" entry's "file" field in
-// Tibia's catalog-content.json (keeps Domain/ free of IO/ and external JSON deps).
-std::optional<std::string> extractAppearancesFilenameFromCatalog(
-    const std::filesystem::path &catalog_path) {
-  constexpr size_t kMaxCatalogBytes = 4u * 1024u * 1024u;
-  std::ifstream file(catalog_path, std::ios::binary);
-  if (!file.is_open()) return std::nullopt;
-
-  file.seekg(0, std::ios::end);
-  const auto end_pos = file.tellg();
-  if (end_pos <= 0 || static_cast<size_t>(end_pos) > kMaxCatalogBytes) {
-    return std::nullopt;
-  }
-  file.seekg(0, std::ios::beg);
-
-  std::string content(static_cast<size_t>(end_pos), '\0');
-  if (!file.read(content.data(), static_cast<std::streamsize>(content.size()))) {
-    return std::nullopt;
-  }
-
-  const std::string_view sv(content);
-  size_t pos = 0;
-  while (pos < sv.size()) {
-    if (sv[pos] == '"') {
-      std::string ignored;
-      readJsonString(sv, pos, ignored);
-      continue;
-    }
-    if (sv[pos] != '{') {
-      ++pos;
-      continue;
-    }
-
-    ++pos; // consume '{'
-    std::string entry_type;
-    std::string entry_file;
-    while (pos < sv.size()) {
-      skipJsonWhitespace(sv, pos);
-      if (pos >= sv.size() || sv[pos] == '}') {
-        if (pos < sv.size()) ++pos;
-        break;
-      }
-      if (sv[pos] == ',') {
-        ++pos;
-        continue;
-      }
-      std::string key;
-      if (!readJsonString(sv, pos, key)) break;
-      skipJsonWhitespace(sv, pos);
-      if (pos >= sv.size() || sv[pos] != ':') break;
-      ++pos;
-      skipJsonWhitespace(sv, pos);
-      if (pos < sv.size() && sv[pos] == '"') {
-        std::string val;
-        if (readJsonString(sv, pos, val)) {
-          if (Utils::equalsIgnoreCaseAscii(key, "type")) entry_type = std::move(val);
-          else if (Utils::equalsIgnoreCaseAscii(key, "file")) entry_file = std::move(val);
-        }
-      } else {
-        skipJsonValue(sv, pos);
-      }
-    }
-
-    if (Utils::equalsIgnoreCaseAscii(entry_type, "appearances") &&
-        isSafeRelativeSubpath(entry_file)) {
-      return entry_file;
-    }
-  }
-  return std::nullopt;
 }
 
 } // namespace
@@ -219,52 +71,6 @@ std::filesystem::path ClientVersion::resolveDataPath(
     }
   }
   return {};
-}
-
-void ClientVersion::autoDetectDataDirectory(const std::filesystem::path &data_root) {
-  if (version_ == 0) return;
-  std::error_code ec;
-  const std::filesystem::path base =
-      data_root.empty() ? (std::filesystem::current_path(ec) / "data") : data_root;
-
-  if (data_source_ == ItemDataSource::Protobuf && version_ >= 1330u) {
-    if (std::filesystem::is_directory(base / "1525-CrystalServer", ec) && !ec) {
-      data_directory_ = "1525-CrystalServer";
-      return;
-    }
-    ec.clear();
-  }
-
-  const std::string ver_str = std::to_string(version_);
-  if (std::filesystem::is_directory(base / ver_str, ec) && !ec) {
-    data_directory_ = ver_str;
-    return;
-  }
-  ec.clear();
-
-  if (data_source_ == ItemDataSource::Protobuf) {
-    const std::string prefix = ver_str + "-";
-    if (std::filesystem::is_directory(base, ec) && !ec) {
-      for (const auto &entry : std::filesystem::directory_iterator(base, ec)) {
-        if (entry.is_directory(ec)) {
-          const std::string name = Utils::fromUtf8Path(entry.path().filename());
-          if (Utils::startsWithInsensitive(name, prefix)) {
-            data_directory_ = name;
-            return;
-          }
-        }
-      }
-    }
-    ec.clear();
-    if (std::filesystem::is_directory(base / "1525-CrystalServer", ec) && !ec) {
-      data_directory_ = "1525-CrystalServer";
-      return;
-    }
-    ec.clear();
-    if (std::filesystem::is_directory(base / "1330", ec) && !ec) {
-      data_directory_ = "1330";
-    }
-  }
 }
 
 std::filesystem::path ClientVersion::getItemMetadataPath(
@@ -373,21 +179,7 @@ std::filesystem::path ClientVersion::getAppearancesPath() const {
   const auto catalog = getCatalogPath();
   if (!isRegularFile(catalog)) return {};
 
-  // Freshly resolve hashed appearances-*.dat referenced by catalog-content.json
-  if (const auto app_file = extractAppearancesFilenameFromCatalog(catalog)) {
-    if (isRegularFile(catalog.parent_path() / *app_file)) {
-      return catalog.parent_path() / *app_file;
-    }
-    if (!client_path_.empty()) {
-      if (isRegularFile(client_path_ / *app_file)) return client_path_ / *app_file;
-      if (isRegularFile(client_path_ / "assets" / *app_file)) {
-        return client_path_ / "assets" / *app_file;
-      }
-    }
-    return {};
-  }
-
-  // Fallback when catalog-content.json does not declare an appearances entry
+  // Filesystem-only resolution (authoritative JSON resolution lives in IO::CatalogContentCodec)
   if (!metadata_file_.empty()) {
     const auto meta = getDatPath();
     if (!meta.empty() &&
@@ -466,40 +258,6 @@ bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const 
   default:
     return false;
   }
-}
-
-void ClientVersion::backup() {
-  backup_data_ = BackupData{
-      version_, name_, otb_version_, otb_major_, map_versions_supported_,
-      dat_signature_, spr_signature_, client_path_, data_directory_, description_,
-      metadata_file_, sprites_file_, data_source_, is_default_, transparency_,
-      extended_override_, frame_durations_override_, frame_groups_override_,
-      dat_format_, custom_items_db_path_, custom_items_xml_path_,
-  };
-}
-
-void ClientVersion::restore() {
-  version_ = backup_data_.version;
-  name_ = backup_data_.name;
-  otb_version_ = backup_data_.otb_version;
-  otb_major_ = backup_data_.otb_major;
-  map_versions_supported_ = backup_data_.map_versions_supported;
-  dat_signature_ = backup_data_.dat_signature;
-  spr_signature_ = backup_data_.spr_signature;
-  client_path_ = backup_data_.client_path;
-  data_directory_ = backup_data_.data_directory;
-  description_ = backup_data_.description;
-  metadata_file_ = backup_data_.metadata_file;
-  sprites_file_ = backup_data_.sprites_file;
-  data_source_ = backup_data_.data_source;
-  is_default_ = backup_data_.is_default;
-  transparency_ = backup_data_.transparency;
-  extended_override_ = backup_data_.extended_override;
-  frame_durations_override_ = backup_data_.frame_durations_override;
-  frame_groups_override_ = backup_data_.frame_groups_override;
-  dat_format_ = backup_data_.dat_format;
-  custom_items_db_path_ = backup_data_.custom_items_db_path;
-  custom_items_xml_path_ = backup_data_.custom_items_xml_path;
 }
 
 } // namespace Domain

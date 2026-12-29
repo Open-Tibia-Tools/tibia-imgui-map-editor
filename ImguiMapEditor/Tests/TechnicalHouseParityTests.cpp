@@ -16,6 +16,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/HouseXmlReader.h"
@@ -47,6 +48,7 @@ using namespace MapEditor::AppLogic;
 using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Domain::History;
+using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Preview;
 using namespace MapEditor::Services::Selection;
@@ -208,6 +210,7 @@ void testHouseBrushParity(const Fixtures &fx) {
   auto prev = factory.createProvider(bc.getHouseBrush(), &settings, &map, &reg, nullptr);
   require(prev != nullptr, "HouseBrush preview provider missing");
   prev->updateCursorPosition({18, 10, 7});
+  prev->prepare();
   require(!prev->getTiles().empty() && prev->getTiles()[0].is_invalid,
           "HouseBrush preview must report is_invalid when houseId==0");
   // 5. Shift-drag 2x2 rect + repaint House 1 -> House 2 + undo/redo
@@ -343,40 +346,52 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
   // 2. ClipboardService copy/cut/paste/replace + cross-tab paste + moveItems
   {
     auto mapPtr = makeCanaryMap();
-    auto &map = *mapPtr;
+    EditorSession session(std::make_unique<MapInstance>(std::move(mapPtr)), 2);
+    auto &map = *session.getMap();
     auto *zs = map.getCanaryZoneStore();
     const uint16_t zid = zs->createZone("Keep");
     map.addHouse(std::make_unique<House>(1));
     const Position pSrc{10, 10, 7}, pDst{14, 10, 7};
     Tile *st = putHouseTile(map, fx, pSrc, 1);
     addItem(*st, 200, fx.moveable);
-    SelectionService sel, otherSel;
-    HistoryManager hist, otherHist;
+    auto &sel = session.getSelectionService();
+    auto &hist = session.getHistoryManager();
     CopyBuffer buf;
     ClipboardService clip(buf);
-    ClipboardService::PasteOptions opts, repOpts;
-    repOpts.replace_mode = true;
     sel.selectTile(&map, pSrc);
-    require(clip.copy(&map, sel) == 1 && clip.pasteAt(&map, &sel, &hist, pDst, opts) == 1 &&
-                map.getTile(pDst)->getHouseId() == 1 && hasPos(map.getHouse(1)->tiles, pDst),
+    require(clip.copy(session) == 1 && clip.paste(session) == 1,
+            "Same-map copy/paste start failed");
+    session.confirmPaste(pDst, false);
+    require(map.getTile(pDst) != nullptr &&
+                map.getTile(pDst)->getHouseId() == 1 &&
+                hasPos(map.getHouse(1)->tiles, pDst),
             "Same-map copy/paste must preserve house_id and sync House::tiles");
-    ChunkedMap otherMap;
-    otherMap.createNew(64, 64, 1098, 2, 3, 57);
-    require(clip.pasteAt(&otherMap, &otherSel, &otherHist, {5, 5, 7}, opts) == 1 &&
-                otherMap.getTile({5, 5, 7})->getHouseId() == 0,
+    auto otherMapPtr = std::make_unique<ChunkedMap>();
+    otherMapPtr->createNew(64, 64, 1098, 2, 3, 57);
+    EditorSession otherSession(
+        std::make_unique<MapInstance>(std::move(otherMapPtr)), 3);
+    require(clip.paste(otherSession) == 1, "Cross-tab paste start failed");
+    otherSession.confirmPaste({5, 5, 7}, false);
+    require(otherSession.getMap()->getTile({5, 5, 7}) != nullptr &&
+                otherSession.getMap()->getTile({5, 5, 7})->getHouseId() == 0,
             "Cross-tab paste must not leak orphan house_id");
-    sel.clear(); sel.selectItem(&map, pSrc, 0);
-    require(clip.copy(&map, sel) == 1 && clip.pasteAt(&map, &sel, &hist, pDst, repOpts) == 1 &&
-                map.getTile(pDst)->getHouseId() == 0 && !hasPos(map.getHouse(1)->tiles, pDst),
+    sel.clear();
+    sel.addEntity(SelectionEntry::forItem(pSrc, 0u, 200u));
+    require(clip.copy(session) == 1 && clip.paste(session) == 1,
+            "Replace copy/paste start failed");
+    session.confirmPaste(pDst, true);
+    require(map.getTile(pDst) != nullptr &&
+                map.getTile(pDst)->getHouseId() == 0 &&
+                !hasPos(map.getHouse(1)->tiles, pDst),
             "Replace paste must detach destination from House::tiles");
-    sel.clear(); sel.selectGround(&map, pSrc);
+    sel.clear(); sel.addEntity(SelectionEntry::forGround(pSrc, 100u));
     require(clip.cut(&map, sel, &hist) == 1 && st->getHouseId() == 0 &&
                 !hasPos(map.getHouse(1)->tiles, pSrc) &&
                 !hist.undo(&map, &fx.store, &sel).empty() && st->getHouseId() == 1 &&
                 hasPos(map.getHouse(1)->tiles, pSrc),
             "Ground cut + undo did not sync House::tiles");
     MapEditingService editor;
-    sel.clear(); sel.selectGround(&map, pSrc);
+    sel.clear(); sel.addEntity(SelectionEntry::forGround(pSrc, 100u));
     require(editor.moveItems(&map, sel, hist, 2, 0, 0) && st->getHouseId() == 0 &&
                 !hasPos(map.getHouse(1)->tiles, pSrc) &&
                 map.getTile({12, 10, 7})->getHouseId() == 1 &&
@@ -387,7 +402,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     addItem(*sTile, 100, fx.ground);
     sTile->setHouseId(1); sTile->addFlag(TileFlag::ProtectionZone);
     map.addHouseTile(1, pS); zs->addZoneId(pS, zid);
-    sel.clear(); sel.selectItem(&map, pS, 0);
+    sel.clear(); sel.addEntity(SelectionEntry::forItem(pS, 0u, 100u));
     require(editor.moveItems(&map, sel, hist, 2, 0, 0) &&
                 map.getTile(pD)->getHouseId() == 1 && hasPos(map.getHouse(1)->tiles, pD) &&
                 !hasPos(map.getHouse(1)->tiles, pS) &&
@@ -398,7 +413,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     Tile *keepTile = putHouseTile(map, fx, pKeep, 1, TileFlag::NoLogout);
     addItem(*keepTile, 100, fx.ground);
     zs->addZoneId(pKeep, zid);
-    sel.clear(); sel.selectItem(&map, pKeep, 0);
+    sel.clear(); sel.addEntity(SelectionEntry::forItem(pKeep, 0u, 100u));
     require(editor.moveItems(&map, sel, hist, 2, 0, 0) &&
                 keepTile->hasGround() && keepTile->getHouseId() == 1 &&
                 keepTile->hasFlag(TileFlag::ProtectionZone) &&
@@ -548,7 +563,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
                 tGroundless->getZoneBrushId(TileFlag::Refresh) == InvalidBrushId,
             "cleanInvalidZones must strip Refresh on groundless tiles");
 
-    // clearDeprecatedItems & cleanInvalidItems (including nested container) + cleanHouseItems Canary
+    // cleanInvalidItems (deprecated + unknown, including nested container) + cleanHouseItems Canary
     addItem(*tFlag, 200, mvT);
     addItem(*tFlag, 201, fixT);
     addItem(*tFlag, 202, bedT);
@@ -559,12 +574,9 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     cItem->addContainerItem(std::move(nestedDep));
     addItem(*tFlag, 9999, nullptr); // unknown ID
 
-    const auto depRes = MapCleanupService::clearDeprecatedItems(map, cd);
-    require(depRes.items_removed == 2u && cItem->getContainerItems().empty(),
-            "clearDeprecatedItems must remove top-level and nested deprecated items only");
     const auto invRes = MapCleanupService::cleanInvalidItems(map, cd);
-    require(invRes.items_removed == 1u,
-            "cleanInvalidItems must remove remaining unknown item");
+    require(invRes.items_removed == 3u && cItem->getContainerItems().empty(),
+            "cleanInvalidItems must remove top-level and nested deprecated items plus unknown item");
 
     map.setFormatProfile(MapFormatProfile{.server_family = ServerFamily::Canary});
     const auto houseRes = MapCleanupService::cleanHouseItems(map, cd);
@@ -611,10 +623,10 @@ void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
   dstOwned->createNew(64, 64, 1098, 2, 3, 57);
   auto *dstMap = dstOwned.get();
   putGround(*dstMap, fx, {10, 10, 7});
-  dstMap->clearChanges();
+  const uint32_t dstRevBefore = dstMap->getRevision();
 
   EditorSession session(std::make_unique<MapInstance>(std::move(dstOwned)), 3);
-  require(!session.isModified() && !dstMap->hasChanges(),
+  require(!session.isModified() && dstMap->getRevision() == dstRevBefore,
           "Fresh EditorSession must start unmodified");
 
   MapMergeService merger;
@@ -625,7 +637,7 @@ void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
   for (bool overwrite : {false, true}) {
     const auto res = merger.merge(session, emptySrc, {{0, 0, 0}, overwrite});
     require(res.success && res.tiles_merged == 0 && res.tiles_skipped == 0 &&
-                !session.isModified() && !dstMap->hasChanges(),
+                !session.isModified() && dstMap->getRevision() == dstRevBefore,
             "Zero-tile empty-source merge must not mark target modified");
   }
 
@@ -637,19 +649,19 @@ void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
 
   const auto oobXy = merger.merge(session, populatedSrc, {{100, 100, 0}, true});
   require(oobXy.success && oobXy.tiles_merged == 0 && oobXy.tiles_skipped == 2 &&
-              !session.isModified() && !dstMap->hasChanges(),
+              !session.isModified() && dstMap->getRevision() == dstRevBefore,
           "Out-of-bounds XY merge skipping all tiles must not mark target modified");
 
   const auto oobZ = merger.merge(session, populatedSrc, {{0, 0, 10}, false});
   require(oobZ.success && oobZ.tiles_merged == 0 && oobZ.tiles_skipped == 2 &&
-              !session.isModified() && !dstMap->hasChanges(),
+              !session.isModified() && dstMap->getRevision() == dstRevBefore,
           "Out-of-bounds Z merge skipping all tiles must not mark target modified");
 
   // 3. Positive control: an in-bounds merge DOES merge tiles and mark modified.
   const auto inBounds = merger.merge(session, populatedSrc, {{20, 20, 0}, false});
   require(inBounds.success && inBounds.tiles_merged == 2 &&
               inBounds.tiles_skipped == 0 && session.isModified() &&
-              dstMap->hasChanges() &&
+              dstMap->getRevision() != dstRevBefore &&
               dstMap->getTile({21, 22, 7}) != nullptr &&
               dstMap->getTile({23, 24, 7}) != nullptr,
           "In-bounds merge must merge tiles and mark target modified");

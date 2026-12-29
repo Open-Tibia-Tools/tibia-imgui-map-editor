@@ -448,6 +448,7 @@ void testCtrlErasePreviewPrunedNeighborsAndResolverNoFallback() {
   const Position topCenter{10, 9, 7};
   Services::Preview::AutoborderBrushPreviewProvider prev(carpet, &settings, &map, &reg, &cd);
   prev.updateCursorPosition(topCenter); prev.updateModifiers(Modifiers::Ctrl);
+  prev.prepare();
   const auto *ptCur = findPreviewRel(prev.getTiles(), {0, 0, 0});
   const auto *ptBelow = findPreviewRel(prev.getTiles(), {0, 1, 0});
   require(ptCur && ptCur->is_erase_preview && ptCur->zone_color != 0u &&
@@ -471,6 +472,7 @@ void testCtrlErasePreviewPrunedNeighborsAndResolverNoFallback() {
   applyPlanned(engine, pruneMap, reg, &cd, &settings, gb, Mode::Draw, {{10, 10, 7}});
   Services::Preview::AutoborderBrushPreviewProvider prunePrev(gb, &settings, &pruneMap, &reg, &cd);
   prunePrev.updateCursorPosition({10, 10, 7}); prunePrev.updateModifiers(Modifiers::Ctrl);
+  prunePrev.prepare();
   const auto *ptPruned = findPreviewRel(prunePrev.getTiles(), {1, 0, 0});
   require(ptPruned && ptPruned->is_erase_preview && ptPruned->zone_color == 0u &&
               ptPruned->items.empty(), "Ctrl-erase preview must emit pruned neighbor tile");

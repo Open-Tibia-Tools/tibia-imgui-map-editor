@@ -8,21 +8,22 @@
 #include <optional>
 #include <vector>
 
-namespace MapEditor::Domain {
-class ChunkedMap;
+namespace MapEditor::Brushes {
+class IBrushSettings;
 }
 
-namespace MapEditor::Services {
-class BrushSettingsService;
+namespace MapEditor::Domain {
+class ChunkedMap;
 }
 
 namespace MapEditor::Services::Preview {
 
 class DoodadBrushPreviewProvider : public IPreviewProvider {
 public:
-  DoodadBrushPreviewProvider(const Brushes::DoodadBrush &brush,
-                             const BrushSettingsService *brushSettings = nullptr,
-                             const Domain::ChunkedMap *map = nullptr);
+  DoodadBrushPreviewProvider(
+      const ::MapEditor::Brushes::DoodadBrush &brush,
+      const ::MapEditor::Brushes::IBrushSettings *brushSettings = nullptr,
+      const Domain::ChunkedMap *map = nullptr);
 
   bool isActive() const override;
   Domain::Position getAnchorPosition() const override;
@@ -32,6 +33,8 @@ public:
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
   void updateFrameContext(const PreviewFrameContext &ctx) override;
+  void prepare() override;
+  void prepareFootprint() override;
   [[nodiscard]] std::optional<PreviewFootprintMaskView>
   getFootprintMask() const override;
   [[nodiscard]] size_t getEstimatedTileCount() const override;
@@ -67,33 +70,33 @@ private:
 
   [[nodiscard]] StampKey makeCurrentStampKey() const;
   bool checkSettingsChanged() const;
-  void ensureStampAndMaskCached() const;
-  void buildPreview() const;
-  void buildErasePreview() const;
+  void ensureStampAndMaskCached();
+  void buildPreview();
+  void buildErasePreview();
   uint32_t buildStableSeed() const;
 
   const Brushes::DoodadBrush &brush_;
-  const BrushSettingsService *brushSettings_ = nullptr;
+  const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   Domain::Position anchor_{0, 0, 0};
   PreviewFrameContext frameCtx_{};
-  mutable std::vector<PreviewTileData> tiles_;
-  mutable PreviewBounds bounds_;
-  mutable bool needsRegen_ = true;
-  mutable uint32_t previewNonce_ = 1337u;
-  mutable uint32_t currentSeed_ = 0;
-  mutable StampKey lastPreviewKey_{};
-  mutable uint32_t lastMapRevision_ = 0;
+  std::vector<PreviewTileData> tiles_;
+  PreviewBounds bounds_;
+  bool needsRegen_ = true;
+  uint32_t previewNonce_ = 1337u;
+  uint32_t currentSeed_ = 0;
+  StampKey lastPreviewKey_{};
+  uint32_t lastMapRevision_ = 0;
   uint32_t modifiers_ = 0;
-  mutable bool lastForcePlace_ = false;
-  mutable bool lastEraseLike_ = false;
-  mutable bool lastLeaveUnique_ = true;
-  mutable uint64_t contentRevision_ = 1;
+  bool lastForcePlace_ = false;
+  bool lastEraseLike_ = false;
+  bool lastLeaveUnique_ = true;
+  uint64_t contentRevision_ = 1;
 
-  mutable Brushes::DoodadBrush::DoodadLayout cachedRawStamp_;
-  mutable Domain::ChunkTileMask cachedFootprintMask_;
-  mutable bool stampCacheValid_ = false;
-  mutable StampKey cachedStampKey_{};
+  Brushes::DoodadBrush::DoodadLayout cachedRawStamp_;
+  Domain::ChunkTileMask cachedFootprintMask_;
+  bool stampCacheValid_ = false;
+  StampKey cachedStampKey_{};
 };
 
 } // namespace MapEditor::Services::Preview

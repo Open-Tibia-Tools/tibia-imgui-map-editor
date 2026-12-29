@@ -627,10 +627,4 @@ ReplacePlanService::buildPreviewSnapshotWithPool(
   return snapshot;
 }
 
-ReplacePreviewSnapshot
-ReplacePlanService::buildPreviewSnapshot(const ReplacePreviewRequest &req) {
-  ReplacePlanService planner;
-  return planner.buildPreviewSnapshotWithPool(req);
-}
-
 } // namespace MapEditor::Services::Replace

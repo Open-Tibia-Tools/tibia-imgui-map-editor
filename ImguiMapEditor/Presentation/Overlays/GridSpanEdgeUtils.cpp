@@ -1,7 +1,6 @@
 #include "Presentation/Overlays/GridSpanEdgeUtils.h"
 
 #include <algorithm>
-#include <tuple>
 
 namespace MapEditor::Presentation {
 
@@ -39,21 +38,6 @@ void mergeAreaTileSpans(std::vector<AreaTileSpan> &spans) {
     spans[w++] = cur;
   }
   spans.resize(w);
-}
-
-void buildCoalescedAreaSpans(std::vector<Domain::Position> &positions,
-                             std::vector<AreaTileSpan> &out_spans) {
-  out_spans.clear();
-  if (positions.empty()) {
-    return;
-  }
-  std::sort(positions.begin(), positions.end(),
-            [](const Domain::Position &a, const Domain::Position &b) noexcept {
-              return std::tie(b.z, a.y, a.x) < std::tie(a.z, b.y, b.x);
-            });
-  for (const auto &p : positions) {
-    appendMergedAreaSpan(out_spans, p.z, p.y, p.x, p.x);
-  }
 }
 
 void mergeCollinearOutsetSegments(std::vector<OutsetPerimeterSegment> &edges) {

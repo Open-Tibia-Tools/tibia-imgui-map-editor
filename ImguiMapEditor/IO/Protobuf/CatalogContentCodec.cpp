@@ -1,4 +1,5 @@
 #include "CatalogContentCodec.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <system_error>
 
 namespace MapEditor::IO {
 namespace {
@@ -376,6 +378,169 @@ bool CatalogContentCodec::loadFromFile(const std::filesystem::path& path,
     }
 
     return loadFromJson(content, out, error);
+}
+
+namespace {
+
+[[nodiscard]] bool isRegularFile(const std::filesystem::path& path) noexcept {
+    std::error_code ec;
+    return !path.empty() && std::filesystem::is_regular_file(path, ec) && !ec;
+}
+
+[[nodiscard]] bool isSafeRelativePath(std::string_view raw) {
+    if (raw.empty()) return false;
+    const std::filesystem::path p = Utils::toUtf8Path(raw);
+    if (p.is_absolute()) return false;
+    for (const auto& part : p) {
+        if (part == "..") return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool isJsonFilePath(const std::filesystem::path& path) {
+    if (path.empty()) return false;
+    return Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(path.extension()), ".json") ||
+           Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(path.filename()), "catalog-content.json");
+}
+
+[[nodiscard]] std::filesystem::path resolveConfiguredFile(
+    const std::filesystem::path& base_dir,
+    std::string_view raw) {
+    if (raw.empty()) return {};
+    const std::filesystem::path p = Utils::toUtf8Path(raw);
+    if (p.is_absolute()) {
+        return p.lexically_normal();
+    }
+    if (base_dir.empty() || !isSafeRelativePath(raw)) {
+        return {};
+    }
+    return (base_dir / p).lexically_normal();
+}
+
+[[nodiscard]] bool isAppearancesDatName(const std::filesystem::path& path) {
+    const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(path.filename()));
+    return (fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat");
+}
+
+} // namespace
+
+std::filesystem::path CatalogContentCodec::findCatalogPath(
+    const std::filesystem::path& client_path,
+    std::string_view metadata_file,
+    std::string_view sprites_file) {
+    if (!sprites_file.empty()) {
+        const auto spr = resolveConfiguredFile(client_path, sprites_file);
+        if (isJsonFilePath(spr) && isRegularFile(spr)) {
+            return spr;
+        }
+    }
+    if (!metadata_file.empty()) {
+        const auto meta = resolveConfiguredFile(client_path, metadata_file);
+        if (isJsonFilePath(meta) && isRegularFile(meta)) {
+            return meta;
+        }
+        if (!meta.empty()) {
+            const auto sibling = (meta.parent_path() / "catalog-content.json").lexically_normal();
+            if (isRegularFile(sibling)) {
+                return sibling;
+            }
+        }
+    }
+    if (!client_path.empty()) {
+        for (const auto& cand : {client_path / "assets" / "catalog-content.json",
+                                 client_path / "catalog-content.json"}) {
+            if (isRegularFile(cand)) {
+                return cand.lexically_normal();
+            }
+        }
+    }
+    return {};
+}
+
+std::filesystem::path CatalogContentCodec::findCatalogPath(
+    const Domain::ClientVersion& client_version,
+    const std::filesystem::path& client_path_override) {
+    if (!client_path_override.empty()) {
+        if (auto found = findCatalogPath(client_path_override,
+                                         client_version.getMetadataFile(),
+                                         client_version.getSpritesFile());
+            !found.empty()) {
+            return found;
+        }
+    }
+    const auto direct = client_version.getCatalogPath();
+    if (isJsonFilePath(direct) && isRegularFile(direct)) {
+        return direct.lexically_normal();
+    }
+    return findCatalogPath(client_version.getClientPath(),
+                           client_version.getMetadataFile(),
+                           client_version.getSpritesFile());
+}
+
+std::filesystem::path CatalogContentCodec::findAppearancesPath(
+    const std::filesystem::path& catalog_path,
+    const std::filesystem::path& client_path,
+    const CatalogContentDocument& doc,
+    const std::filesystem::path& configured_metadata_path) {
+    if (catalog_path.empty()) {
+        return {};
+    }
+    const auto catalog_dir = catalog_path.parent_path();
+
+    if (const auto app_file = doc.appearancesFile()) {
+        if (!isSafeRelativePath(*app_file)) {
+            return {};
+        }
+        const std::filesystem::path app_rel = Utils::toUtf8Path(*app_file);
+        if (isRegularFile(catalog_dir / app_rel)) {
+            return (catalog_dir / app_rel).lexically_normal();
+        }
+        if (!client_path.empty()) {
+            for (const auto& cand : {client_path / app_rel, client_path / "assets" / app_rel}) {
+                if (isRegularFile(cand)) {
+                    return cand.lexically_normal();
+                }
+            }
+        }
+        return {};
+    }
+
+    if (!configured_metadata_path.empty() &&
+        Utils::equalsIgnoreCaseAscii(
+            Utils::fromUtf8Path(configured_metadata_path.extension()), ".dat") &&
+        isRegularFile(configured_metadata_path)) {
+        return configured_metadata_path.lexically_normal();
+    }
+
+    std::error_code ec;
+    if (catalog_dir.empty() || !std::filesystem::is_directory(catalog_dir, ec) || ec) {
+        return {};
+    }
+    std::filesystem::directory_iterator it(catalog_dir, ec);
+    for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+        std::error_code file_ec;
+        if (it->is_regular_file(file_ec) && !file_ec && isAppearancesDatName(it->path())) {
+            return it->path().lexically_normal();
+        }
+    }
+    return {};
+}
+
+std::filesystem::path CatalogContentCodec::resolveAppearancesPath(
+    const Domain::ClientVersion& client_version,
+    const std::filesystem::path& client_path_override) {
+    const auto catalog_path = findCatalogPath(client_version, client_path_override);
+    if (catalog_path.empty()) {
+        return {};
+    }
+    CatalogContentDocument doc;
+    std::string err;
+    if (!loadFromFile(catalog_path, doc, err)) {
+        return {};
+    }
+    const auto& effective_client_path =
+        client_path_override.empty() ? client_version.getClientPath() : client_path_override;
+    return findAppearancesPath(catalog_path, effective_client_path, doc, client_version.getDatPath());
 }
 
 } // namespace MapEditor::IO

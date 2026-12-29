@@ -13,6 +13,7 @@
 #include "Domain/ClientVersionTypes.h"
 #include "Services/ClientAssetDetector.h"
 #include "Services/ClientConfig/ClientConfigDraft.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor::Services {
 class ClientVersionRegistry;
@@ -27,7 +28,13 @@ namespace MapEditor::Services::ClientConfig {
  */
 class ClientDraftStore {
 public:
-    ClientDraftStore() = default;
+    ClientDraftStore() noexcept = default;
+    explicit ClientDraftStore(StoragePaths storage_paths) noexcept
+        : storage_paths_(storage_paths) {}
+
+    void setStoragePaths(StoragePaths storage_paths) noexcept {
+        storage_paths_ = storage_paths;
+    }
 
     // === Registry Snapshot & Lifecycle ===
     void cloneFromRegistry(const ClientVersionRegistry* registry);
@@ -78,6 +85,7 @@ public:
                                                         std::string& out_error);
 
 private:
+    StoragePaths storage_paths_;
     std::map<uint32_t, ClientConfigDraft> drafts_;
     std::unordered_set<uint32_t> original_indices_;
     uint32_t draft_default_index_ = 0;

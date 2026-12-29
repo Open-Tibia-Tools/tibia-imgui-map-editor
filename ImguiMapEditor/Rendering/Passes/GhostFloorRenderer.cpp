@@ -7,7 +7,7 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include "Services/ViewSettings.h"
 #include <cmath>
 #include <cstdlib>
@@ -51,16 +51,16 @@ void GhostFloorRenderer::prepare(SDL_GPUCopyPass *copy_pass,
       tile_renderer_.getCatalogEpoch(), tile_renderer_.getRenderParityFlags(),
       animate_items, animate_creatures);
 
-  if (const auto ghost_higher = FloorIterator::getGhostHigherFloor(
+  if (const auto ghost_higher = Core::FloorIterator::getGhostHigherFloor(
           context.current_floor, context.view_settings->ghost_higher_floors)) {
     prepareSingleFloor(copy_pass, context, *ghost_higher,
-                       FloorIterator::GHOST_ALPHA, view_key);
+                       Core::FloorIterator::GHOST_ALPHA, view_key);
   }
 
-  if (const auto ghost_lower = FloorIterator::getGhostLowerFloor(
+  if (const auto ghost_lower = Core::FloorIterator::getGhostLowerFloor(
           context.current_floor, context.view_settings->ghost_lower_floors)) {
     prepareSingleFloor(copy_pass, context, *ghost_lower,
-                       FloorIterator::GHOST_ALPHA, view_key);
+                       Core::FloorIterator::GHOST_ALPHA, view_key);
   }
 
   if (chunk_strategy_ && !ghost_ranges_scratch_.empty()) {
@@ -109,7 +109,7 @@ void GhostFloorRenderer::prepareSingleFloor(SDL_GPUCopyPass *copy_pass,
                                             int ghost_floor, float alpha,
                                             uint64_t view_key) {
   const float floor_offset =
-      FloorIterator::getFloorOffset(context.current_floor, ghost_floor);
+      Core::FloorIterator::getFloorOffset(context.current_floor, ghost_floor);
   const int floor_diff_val =
       std::abs(static_cast<int>(std::lround(floor_offset / TILE_SIZE)));
   const VisibleBounds floor_bounds =

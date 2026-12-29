@@ -335,12 +335,14 @@ void testEraserNeedBordersAndLivePreview(const TestItems &fx) {
 
   provider->updateCursorPosition(pos);
   provider->updateModifiers(0);
+  provider->prepare();
   const auto normalTiles = provider->getTiles();
   require(normalTiles.size() == 1 && normalTiles[0].items.size() == 1 &&
               normalTiles[0].items[0].itemId == 100 && normalTiles[0].zone_color != 0,
           "Normal erase preview must show surviving ground + erase tint");
 
   provider->updateModifiers(Modifiers::Ctrl);
+  provider->prepare();
   const auto ctrlTiles = provider->getTiles();
   require(ctrlTiles.size() == 1 && ctrlTiles[0].items.empty() &&
               ctrlTiles[0].zone_color != 0 && ctrlTiles[0].zone_color != normalTiles[0].zone_color,
@@ -368,9 +370,11 @@ void testWaypointBrushGuardsUndoAndHotkeys(const TestItems &fx) {
   auto provider = factory.createProvider(wb, &env.settings, &env.map, &env.reg, nullptr);
   require(provider != nullptr, "Waypoint preview provider missing");
   provider->updateCursorPosition(pVoid);
+  provider->prepare();
   require(provider->getTiles().size() == 1 && provider->getTiles()[0].is_invalid,
           "Waypoint preview must set is_invalid over void");
   provider->updateCursorPosition(p1);
+  provider->prepare();
   require(provider->getTiles().size() == 1 && !provider->getTiles()[0].is_invalid &&
               provider->getTiles()[0].indicator_type == Core::TileIndicatorType::Waypoint,
           "Waypoint preview must be valid over existing tile");
@@ -434,9 +438,11 @@ void testTownTempleBrushGuardsCancelPreviewAndNoOp(const TestItems &fx) {
   auto provider = factory.createProvider(tb, &env.settings, &env.map, &env.reg, nullptr);
   require(provider != nullptr, "TownTemple preview provider missing");
   provider->updateCursorPosition(pNoGround);
+  provider->prepare();
   require(provider->getTiles().size() == 1 && provider->getTiles()[0].is_invalid,
           "TownTemple preview must set is_invalid on non-ground");
   provider->updateCursorPosition(pOther);
+  provider->prepare();
   require(provider->getTiles().size() == 1 && !provider->getTiles()[0].is_invalid &&
               provider->getTiles()[0].indicator_type == Core::TileIndicatorType::TownTemple,
           "TownTemple preview must be valid on ground");

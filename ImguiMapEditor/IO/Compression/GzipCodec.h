@@ -29,10 +29,6 @@ public:
                                                size_t max_bytes,
                                                std::vector<uint8_t>& out,
                                                std::string& error);
-
-    [[nodiscard]] static bool compressBufferToFile(const std::filesystem::path& path,
-                                                   std::span<const uint8_t> data,
-                                                   std::string& error);
 };
 
 } // namespace MapEditor::IO

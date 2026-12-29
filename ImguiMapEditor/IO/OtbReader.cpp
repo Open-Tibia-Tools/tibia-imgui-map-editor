@@ -1,7 +1,9 @@
 #include "OtbReader.h"
 #include "NodeFileReader.h"
+#include "Utils/PathUtf8.h"
 #include <array>
 #include <cstring>
+#include <exception>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -371,7 +373,9 @@ OtbVersionInfo OtbReader::readVersionInfo(const std::filesystem::path& path) {
         }
 
         parseRootVersion(root, info);
-    } catch (...) {
+    } catch (const std::exception& e) {
+        spdlog::warn("OtbReader: Failed to read version info from '{}': {}",
+                     Utils::fromUtf8Path(path), e.what());
         info.valid = false;
     }
 

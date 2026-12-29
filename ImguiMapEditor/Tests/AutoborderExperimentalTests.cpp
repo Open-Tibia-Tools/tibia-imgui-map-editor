@@ -10,8 +10,8 @@
 #include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
-#include "Services/Autoborder/AutoborderFootprintOps.h"
+#include "Brushes/AutoborderFootprintOps.h"
+#include "Brushes/Core/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/AutoborderScratch.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ConfigService.h"
@@ -126,6 +126,7 @@ struct TestHarness {
 
 void requirePreviewMatchesCommit(TestHarness &h, Position cursor, std::string_view label) {
   h.preview.updateCursor(cursor);
+  h.preview.prepare();
   std::map<Position, std::vector<uint32_t>> predicted;
   for (const auto &pt : h.preview.getPreviewTiles()) {
     const Position absPos{cursor.x + pt.relativePosition.x, cursor.y + pt.relativePosition.y,
@@ -150,17 +151,24 @@ void testStrictRmeParityDefaultsAndSessionOnly() {
           "AutoborderExperimentalConfig must default to Strict RME Parity with edge_feathering_auto_reroll=true");
 
   BrushSettingsService s1;
-  auto &exp = s1.getMutableExperimentalAutoborder();
+  const uint64_t rev0 = s1.getRevision();
   // Mutual exclusion between Organic Feathering and 45-Deg Border Art.
-  exp.setEdgeFeatheringEnabled(true);
-  require(exp.enable_edge_feathering && !exp.enable_border_art, "setEdgeFeatheringEnabled(true) must clear border art");
-  exp.setBorderArtEnabled(true);
+  s1.updateExperimentalAutoborder([](auto &e) { e.setEdgeFeatheringEnabled(true); });
+  const auto &exp = s1.getExperimentalAutoborder();
+  require(s1.getRevision() > rev0 && exp.enable_edge_feathering && !exp.enable_border_art,
+          "setEdgeFeatheringEnabled(true) must bump revision and clear border art");
+  const uint64_t rev1 = s1.getRevision();
+  s1.updateExperimentalAutoborder([](auto &e) { e.setEdgeFeatheringEnabled(true); });
+  require(s1.getRevision() == rev1, "no-op experimental update must not bump revision");
+  s1.updateExperimentalAutoborder([](auto &e) { e.setBorderArtEnabled(true); });
   require(exp.enable_border_art && !exp.enable_edge_feathering, "setBorderArtEnabled(true) must clear feathering");
-  exp.setEdgeFeatheringEnabled(true);
+  s1.updateExperimentalAutoborder([](auto &e) { e.setEdgeFeatheringEnabled(true); });
   require(exp.enable_edge_feathering && !exp.enable_border_art, "re-enabling feathering must clear border art");
 
-  exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
-  exp.edge_feathering_auto_reroll = false;
+  s1.updateExperimentalAutoborder([](auto &e) {
+    e.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
+    e.edge_feathering_auto_reroll = false;
+  });
   require(exp.hasAnyEnabled(), "hasAnyEnabled() must return true when experimental toggles are active");
 
   const auto tmpCfgPath = std::filesystem::temp_directory_path() / "tme_exp_session_test.toml";
@@ -185,21 +193,21 @@ void testStrictRmeParityDefaultsAndSessionOnly() {
   require(!s2.getExperimentalAutoborder().hasAnyEnabled() && s2.getExperimentalAutoborder().edge_feathering_auto_reroll,
           "experimental toggles must remain session-only across config save/load");
 
-  exp.resetToStrictRmeParity();
+  s1.resetExperimentalAutoborder();
   require(!exp.hasAnyEnabled() && exp.edge_feathering_auto_reroll,
-          "resetToStrictRmeParity() must clear experimental flags and restore defaults");
+          "resetExperimentalAutoborder() must clear experimental flags and restore defaults");
 }
 
 void testZOrderOverride() {
   TestHarness h(48, 0);
   auto *dirt = makeGroundBrush(h.reg, "zo_dirt", 100, 1000, 1100, true);
   auto *grass = makeGroundBrush(h.reg, "zo_grass", 200, 3500, 2100, true);
-  auto &exp = h.settings.getMutableExperimentalAutoborder();
 
   // ForceActiveBrushOnTop: lower-Z dirt (1000) painted N of higher-Z grass (3500) borders ON grass.
   placeGround(h.map, h.reg, grass, {10, 10, 7});
   h.map.markChanged();
-  exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
+  h.settings.updateExperimentalAutoborder(
+      [](auto &e) { e.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop; });
   ::TestHarness::setTestBrush(h.ctrl, dirt);
   requirePreviewMatchesCommit(h, {10, 9, 7}, "ForceActiveBrushOnTop");
   require(hasItemId(h.map.getTile({10, 10, 7}), 1100) && !hasItemId(h.map.getTile({10, 9, 7}), 2102),
@@ -208,7 +216,8 @@ void testZOrderOverride() {
   // ForceActiveBrushUnderneath: higher-Z grass painted N of lower-Z dirt tucks under dirt.
   placeGround(h.map, h.reg, dirt, {20, 10, 7});
   h.map.markChanged();
-  exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushUnderneath;
+  h.settings.updateExperimentalAutoborder(
+      [](auto &e) { e.z_order_mode = ZOrderOverrideMode::ForceActiveBrushUnderneath; });
   ::TestHarness::setTestBrush(h.ctrl, grass);
   requirePreviewMatchesCommit(h, {20, 9, 7}, "ForceActiveBrushUnderneath");
   require(hasItemId(h.map.getTile({20, 9, 7}), 1102) && !hasItemId(h.map.getTile({20, 10, 7}), 2100),
@@ -306,8 +315,9 @@ void testWavyOrganicFeathering() {
   for (const int brushSz : {1, 6}) {
     TestHarness h(48, brushSz);
     auto *g = makeGroundBrush(h.reg, "f_ground", 500, 10, 5100, true);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.enable_edge_feathering = true; exp.edge_feathering_strength = 0.65f; exp.edge_feathering_scale = 2;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.enable_edge_feathering = true; exp.edge_feathering_strength = 0.65f; exp.edge_feathering_scale = 2;
+    });
     ::TestHarness::setTestBrush(h.ctrl, g);
 
     h.preview.rerollSeed(); const auto s1 = h.preview.getCurrentSeed();
@@ -363,9 +373,10 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
   {
     TestHarness h(48, 2);
     auto *g = makeGroundBrush(h.reg, "ar_ground", 500, 10, 5100, true);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.65f;
-    exp.edge_feathering_auto_reroll = true;
+    h.settings.updateExperimentalAutoborder([](auto &exp) {
+      exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.65f;
+      exp.edge_feathering_auto_reroll = true;
+    });
     ::TestHarness::setTestBrush(h.ctrl, g); h.preview.rerollSeed();
 
     const auto s0 = h.preview.getCurrentSeed();
@@ -383,7 +394,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
             "AutoBorder OFF must not advance feathering seed even when auto_reroll=true");
     h.settings.setAutoBorder(true);
 
-    exp.edge_feathering_auto_reroll = false;
+    h.settings.updateExperimentalAutoborder([](auto &exp) { exp.edge_feathering_auto_reroll = false; });
     require(h.ctrl.applyBrush({12, 26, 7}) && h.preview.getCurrentSeed() == s2,
             "feathering auto_reroll=false must keep seed fixed after click");
     h.ctrl.beginStroke(0, false); h.ctrl.continueStroke({26, 26, 7}); h.ctrl.continueStroke({28, 26, 7});
@@ -405,9 +416,10 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
   for (const bool borderArt : {false, true}) {
     TestHarness h(48, 2);
     auto *g = makeGroundBrush(h.reg, "zx_g", 500, 10, 5100, true);
-    auto &exp = h.settings.getMutableExperimentalAutoborder();
-    if (borderArt) { exp.setBorderArtEnabled(true); exp.border_art_auto_reroll = false; }
-    else { exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.65f; exp.edge_feathering_auto_reroll = false; }
+    h.settings.updateExperimentalAutoborder([borderArt](auto &exp) {
+      if (borderArt) { exp.setBorderArtEnabled(true); exp.border_art_auto_reroll = false; }
+      else { exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.65f; exp.edge_feathering_auto_reroll = false; }
+    });
     ::TestHarness::setTestBrush(h.ctrl, g);
 
     require(h.ctrl.isSeedSteppingActive() && !h.preview.canStepSeedBack() &&
@@ -420,6 +432,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
     require(seed1.has_value() && h.preview.canStepSeedBack() && h.ctrl.canStepPreviewSeedBack(),
             "step 1 must push seed and enable Z back");
     h.preview.updateCursor({20, 20, 7});
+    h.preview.prepare();
     std::map<Position, std::vector<uint32_t>> prev1;
     for (const auto &pt : h.preview.getPreviewTiles())
       for (const auto &it : pt.items) prev1[{20 + pt.relativePosition.x, 20 + pt.relativePosition.y, 7}].push_back(it.itemId);

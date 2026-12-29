@@ -8,6 +8,7 @@
 #include "IO/Protobuf/ProtobufToDatConverter.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "IO/SrvReader.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Tests/ItemResolverParityTests.h"
@@ -332,8 +333,11 @@ void testTileHookDetection() {
   wallItem->setType(&wallType);
   tile.addItem(std::move(wallItem));
 
-  require(tile.hasHookSouth(), "Tile should detect hook south from wall item");
-  require(tile.hasHookEast(), "Tile should detect hook east from wall item");
+  Rendering::ResolvedTileHooks hooks;
+  if (const auto *g = tile.getGround()) hooks.accumulate(g->getType());
+  for (const auto &it : tile.getItems()) hooks.accumulate(it->getType());
+  require(hooks.hook_south, "ResolvedTileHooks should detect hook south from wall item");
+  require(hooks.hook_east, "ResolvedTileHooks should detect hook east from wall item");
 }
 
 void testContainerGroupDoesNotClobberExplicitItemTypes() {

@@ -9,7 +9,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/Properties/PropertyCommitHelpers.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
@@ -271,7 +271,7 @@ PropertyApplyResult addContainerItem(
   if (container->getContainerItems().size() >= cap) {
     return {.applied = false, .target_missing = false};
   }
-  auto child = ItemFactory::create(server_id, type);
+  auto child = Domain::ItemFactory::create(server_id, type);
   if (!child) return {.applied = false, .target_missing = false};
 
   return commitSingleTile(

@@ -169,7 +169,11 @@ struct CanvasTestHarness {
     reg.addBrush(std::move(ch));
 
     tabs.setClientData(&cd);
-    tabs.createNewMap(16, 16, 1098);
+    {
+      auto initMap = std::make_unique<MapEditor::Domain::ChunkedMap>();
+      initMap->createNew(16, 16, 1098);
+      tabs.openMap(std::move(initMap));
+    }
     auto *s = tabs.getActiveSession();
     auto *m = s->getMap();
     auto *t1 = m->getOrCreateTile({3, 3, 7});

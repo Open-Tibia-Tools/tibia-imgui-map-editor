@@ -1,4 +1,4 @@
-#include "Application/Selection/PreviewSilhouetteBuilder.h"
+#include "Rendering/Selection/PreviewSilhouetteBuilder.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -27,12 +27,12 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::PreviewAlertKind;
-using AppLogic::PreviewSilhouetteBuilder;
-using AppLogic::PreviewSilhouetteCache;
-using AppLogic::PreviewSilhouettePartInput;
-using AppLogic::PreviewSilhouetteRequest;
-using AppLogic::PreviewSilhouetteResult;
+using Rendering::PreviewAlertKind;
+using Rendering::PreviewSilhouetteBuilder;
+using Rendering::PreviewSilhouetteCache;
+using Rendering::PreviewSilhouettePartInput;
+using Rendering::PreviewSilhouetteRequest;
+using Rendering::PreviewSilhouetteResult;
 using Services::Preview::AutoborderBrushPreviewProvider;
 using Services::Preview::PreviewItemRole;
 using Services::Preview::RawBrushPreviewProvider;
@@ -80,6 +80,7 @@ void testRawBrushRoleClassification() {
 
   RawBrushPreviewProvider prov(300, 1, &settings, &map, nullptr, &cd);
   prov.updateCursorPosition(pos);
+  prov.prepare();
   const auto &tiles = prov.getTiles();
   require(tiles.size() == 1u, "RawBrush must emit 1 preview tile");
   require(tiles[0].is_primary_footprint,
@@ -100,6 +101,7 @@ void testRawBrushRoleClassification() {
   RawBrushPreviewProvider eraseProv(200, 1, &settings, &map, nullptr, &cd);
   eraseProv.updateModifiers(Brushes::Modifiers::Ctrl);
   eraseProv.updateCursorPosition(pos);
+  eraseProv.prepare();
   const auto &eraseTiles = eraseProv.getTiles();
   require(eraseTiles.size() == 1u && eraseTiles[0].is_erase_preview,
           "RawBrush Ctrl+Erase must emit erase preview tile");
@@ -148,7 +150,6 @@ void testAutoborderRolesAndNoOpFallback() {
   grassBrush->setZOrder(20);
   Brushes::BorderBlock borderBlock;
   borderBlock.setTemplateId(1u);
-  borderBlock.setOwnerBrush("grass");
   for (uint8_t e = 1; e <= 12; ++e) {
     borderBlock.addItem(static_cast<Brushes::EdgeType>(e), 150, 10);
   }
@@ -199,6 +200,7 @@ void testAutoborderRolesAndNoOpFallback() {
   AutoborderBrushPreviewProvider paintProv(grassPtr, &settings, &map, &reg,
                                            &cd);
   paintProv.updateCursorPosition(dirtCenter);
+  paintProv.prepare();
   const auto &paintTiles = paintProv.getTiles();
   const Services::Preview::PreviewTileData *nbPreview = nullptr;
   for (const auto &t : paintTiles) {
@@ -230,6 +232,7 @@ void testAutoborderRolesAndNoOpFallback() {
   // 2) No-op hover: Grass brush hovering existing Grass + Oak Tree.
   AutoborderBrushPreviewProvider prov(grassPtr, &settings, &map, &reg, &cd);
   prov.updateCursorPosition(pos);
+  prov.prepare();
   const auto &tiles = prov.getTiles();
   require(!tiles.empty(),
           "Autoborder no-op hover must still emit footprint tile");
@@ -259,6 +262,7 @@ void testAutoborderRolesAndNoOpFallback() {
   AutoborderBrushPreviewProvider eraseProv(eraserBrush.get(), &settings, &map,
                                            &reg, &cd);
   eraseProv.updateCursorPosition(pos);
+  eraseProv.prepare();
   const auto &eraseTiles = eraseProv.getTiles();
   require(!eraseTiles.empty(), "Eraser preview must emit footprint tile");
   bool sawSurvivingGround = false;

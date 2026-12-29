@@ -26,6 +26,7 @@ class SearchController;
 
 namespace Core {
 class ICanvasModeService;
+class IEditorSessionView;
 } // namespace Core
 
 namespace Presentation {
@@ -80,7 +81,7 @@ public:
                            const AppLogic::EditorSession *session);
 
   static void onSessionBound(const Context &ctx,
-                             const AppLogic::EditorSession *session,
+                             const Core::IEditorSessionView *session,
                              Services::ClientDataService *client_data);
 
   static void onClientUnloaded(const Context &ctx);

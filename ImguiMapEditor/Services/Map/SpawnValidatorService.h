@@ -11,7 +11,6 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
-class ClientVersion;
 namespace History {
 class HistoryManager;
 } // namespace History
@@ -70,10 +69,6 @@ public:
   [[nodiscard]] static SpawnValidationSettings
   defaultSettingsForRules(const Domain::EffectiveFormatRules &rules) noexcept;
 
-  [[nodiscard]] static SpawnValidationSettings
-  defaultSettingsForMap(const Domain::ChunkedMap &map,
-                        const Domain::ClientVersion *client = nullptr) noexcept;
-
   [[nodiscard]] static std::vector<SpawnIssue>
   scanMap(const Domain::ChunkedMap &map, const ClientDataService *client_data,
           const SpawnValidationSettings &settings = {});
@@ -105,13 +100,6 @@ public:
                         Domain::History::HistoryManager *history,
                         std::span<const SpawnIssue> issues,
                         int32_t min_spawntime, int32_t max_spawntime,
-                        std::vector<Domain::Position> *out_affected = nullptr);
-
-  static size_t
-  fixAllSpawntimeIssues(Domain::ChunkedMap &map,
-                        Domain::History::HistoryManager *history,
-                        std::span<const SpawnIssue> issues,
-                        const Domain::EffectiveFormatRules &rules,
                         std::vector<Domain::Position> *out_affected = nullptr);
 };
 

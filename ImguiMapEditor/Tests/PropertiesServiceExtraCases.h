@@ -139,7 +139,7 @@ inline void testMapPropertyServiceAtomicFluidRemapAndZoneFactory() {
   // Must commit BOTH map properties and fluid remap in ONE single HistoryEntry!
   require(res.properties_applied && res.fluid_items_remapped == 2u &&
               res.affected_positions.size() == 2u &&
-              doc.getHistoryManager().entryCount() == 1u &&
+              doc.getHistoryManager().canUndo() &&
               doc.isModified() && doc.notifyCalls() == 1u,
           "Atomic MapPropertyService apply must push exactly 1 HistoryEntry and notify mutated tiles");
   require(map.getDescriptions()[0] == "Remapped fluid map" &&
@@ -187,8 +187,10 @@ inline void testMapPropertyService() {
   const auto cur = MapPropertyService::readMapProperties(otbm_map);
   const auto noop = MapPropertyService::planMapProperties(otbm_map, cur);
   require(noop.supported && !noop.has_changes &&
-              !MapPropertyService::applyMapProperties(doc, doc, noop) &&
-              !doc.isModified() && doc.getHistoryManager().entryCount() == 0u,
+              !MapPropertyService::applyMapProperties(
+                   doc, doc, noop, MapPropertyApplyOptions{})
+                   .anyChanged() &&
+              !doc.isModified() && !doc.getHistoryManager().canUndo(),
           "no-op map properties skips dirty & history");
 
   MapPropertyEdit next = cur;
@@ -196,8 +198,10 @@ inline void testMapPropertyService() {
   next.house_file = "world-house.xml";
   next.waypoint_file = "world-waypoints.xml";
   const auto plan = MapPropertyService::planMapProperties(otbm_map, next);
-  require(MapPropertyService::applyMapProperties(doc, doc, plan) &&
-              doc.isModified() && doc.getHistoryManager().entryCount() == 1u &&
+  require(MapPropertyService::applyMapProperties(
+              doc, doc, plan, MapPropertyApplyOptions{})
+                  .properties_applied &&
+              doc.isModified() && doc.getHistoryManager().canUndo() &&
               otbm_map.getDescriptions() ==
                   std::vector<std::string>(
                       {"Updated primary", "Saved with RME", "Extra line"}) &&
@@ -228,7 +232,9 @@ inline void testMapPropertyService() {
 
   const auto fmt_plan = MapPropertyService::planMapProperties(fmt_map, fmt_edit);
   require(fmt_plan.supported && fmt_plan.has_changes &&
-              MapPropertyService::applyMapProperties(fmt_doc, fmt_doc, fmt_plan),
+              MapPropertyService::applyMapProperties(
+                  fmt_doc, fmt_doc, fmt_plan, MapPropertyApplyOptions{})
+                  .properties_applied,
           "3-axis MapPropertyService edit must apply cleanly");
 
   const auto meta = MapPropertyService::readMapMetadata(fmt_map);
@@ -247,7 +253,10 @@ inline void testMapPropertyService() {
   MapPropertyEdit toggle_back = reread;
   toggle_back.server_family = ServerFamily::Tfs;
   require(MapPropertyService::applyMapProperties(
-              fmt_doc, fmt_doc, MapPropertyService::planMapProperties(fmt_map, toggle_back)) &&
+              fmt_doc, fmt_doc,
+              MapPropertyService::planMapProperties(fmt_map, toggle_back),
+              MapPropertyApplyOptions{})
+                  .properties_applied &&
               attr_tile->getItem(0)->hasOpaqueAttributes(),
           "format edits must never wipe opaque_attributes in memory");
 

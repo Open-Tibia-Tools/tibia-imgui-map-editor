@@ -1,6 +1,7 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Domain/SubtypePattern.h"
 #include "IO/ISpriteSource.h"
@@ -12,13 +13,12 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
-#include "Services/ItemFactory.h"
+#include "Domain/ItemFactory.h"
 #include "Services/StoragePaths.h"
+#include "Services/Visual/ItemSpriteRasterizer.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "Utils/ImageBlending.h"
-#include "Utils/ItemSpriteRasterizer.h"
-#include "Utils/PatternCalculator.h"
 
 #include <cmath>
 #include <cstdint>
@@ -110,13 +110,13 @@ void testFluidAndPatterns() {
   Domain::ItemType hang;
   hang.flags = Domain::ItemFlag::IsHangable;
   hang.pattern_x = 3;
-  Utils::MapPatternContext hctx;
+  Domain::MapPatternContext hctx;
   hctx.hook_east = true;
-  require(Utils::calculateMapPattern(hang, hctx).x == 2, "Hangable east hook");
+  require(Domain::calculateMapPattern(hang, hctx).x == 2, "Hangable east hook");
   hang.pattern_x = 2; // east hook (2) >= pat_x -> clamp to 0
-  require(Utils::calculateMapPattern(hang, hctx).x == 0, "Hangable clamp");
-  require(Utils::calculateUiPattern(hang, std::nullopt,
-                                    Domain::FluidMapping::Tfs)
+  require(Domain::calculateMapPattern(hang, hctx).x == 0, "Hangable clamp");
+  require(Domain::calculateUiPattern(hang, std::nullopt,
+                                     Domain::FluidMapping::Tfs)
                   .x == 1,
           "UI hangable default px=1");
 
@@ -124,12 +124,12 @@ void testFluidAndPatterns() {
   fluid.group = Domain::ItemGroup::Fluid;
   fluid.pattern_x = 4;
   fluid.pattern_y = 2;
-  Utils::MapPatternContext fctx;
+  Domain::MapPatternContext fctx;
   fctx.has_subtype = true;
   fctx.subtype = Domain::LIQUID_MANAFLUID; // idx 7 -> (3, 1)
-  auto fp = Utils::calculateMapPattern(fluid, fctx);
+  auto fp = Domain::calculateMapPattern(fluid, fctx);
   require(fp.x == 3 && fp.y == 1 && fp.z == 0, "Fluid mana map pattern");
-  auto ui_fp = Utils::calculateUiPattern(
+  auto ui_fp = Domain::calculateUiPattern(
       fluid, std::nullopt, Domain::FluidMapping::Tfs); // default WATER -> idx 1 -> (1,0)
   require(ui_fp.x == 1 && ui_fp.y == 0, "Fluid UI default water");
 
@@ -138,33 +138,33 @@ void testFluidAndPatterns() {
   canary_fluid.group = Domain::ItemGroup::Fluid;
   canary_fluid.pattern_x = 4;
   canary_fluid.pattern_y = 3;
-  Utils::MapPatternContext cfctx;
+  Domain::MapPatternContext cfctx;
   cfctx.has_subtype = true;
   cfctx.fluid_mapping = Domain::FluidMapping::Canary;
 
   cfctx.subtype = Domain::SequentialFluids::kInk; // 18 -> slot 8 -> (0, 2)
-  auto c_ink = Utils::calculateMapPattern(canary_fluid, cfctx);
+  auto c_ink = Domain::calculateMapPattern(canary_fluid, cfctx);
   require(c_ink.x == 0 && c_ink.y == 2, "Canary 4x3 Ink (18) -> (0,2)");
 
   cfctx.subtype = Domain::SequentialFluids::kChocolate; // 20 -> slot 9 -> (1, 2)
-  auto c_choc = Utils::calculateMapPattern(canary_fluid, cfctx);
+  auto c_choc = Domain::calculateMapPattern(canary_fluid, cfctx);
   require(c_choc.x == 1 && c_choc.y == 2, "Canary 4x3 Chocolate (20) -> (1,2)");
 
   cfctx.subtype = Domain::SequentialFluids::kCandy; // 19 -> slot 10 -> (2, 2)
-  auto c_candy = Utils::calculateMapPattern(canary_fluid, cfctx);
+  auto c_candy = Domain::calculateMapPattern(canary_fluid, cfctx);
   require(c_candy.x == 2 && c_candy.y == 2, "Canary 4x3 Candy (19) -> (2,2)");
 
   cfctx.subtype = Domain::SequentialFluids::kBlood; // 5 -> slot 2 -> (2, 0)
-  auto c_blood = Utils::calculateMapPattern(canary_fluid, cfctx);
+  auto c_blood = Domain::calculateMapPattern(canary_fluid, cfctx);
   require(c_blood.x == 2 && c_blood.y == 0, "Canary Blood (5) -> (2,0)");
 
   // Canary UI pattern helper with explicit FluidMapping
-  auto ui_candy = Utils::calculateUiPattern(
+  auto ui_candy = Domain::calculateUiPattern(
       canary_fluid, Domain::SequentialFluids::kCandy, Domain::FluidMapping::Canary);
   require(ui_candy.x == 2 && ui_candy.y == 2, "UI Canary 4x3 Candy -> (2,2)");
 
   // Classic 4x2 (8-pattern) OTB sheet must NOT index slot >= 8
-  auto classic_ink = Utils::calculateMapPattern(fluid, Utils::MapPatternContext{
+  auto classic_ink = Domain::calculateMapPattern(fluid, Domain::MapPatternContext{
       .subtype = Domain::SequentialFluids::kInk,
       .has_subtype = true,
       .fluid_mapping = Domain::FluidMapping::Canary,
@@ -175,22 +175,22 @@ void testFluidAndPatterns() {
   stack.flags = Domain::ItemFlag::Stackable;
   stack.pattern_x = 4;
   stack.pattern_y = 2;
-  Utils::MapPatternContext sctx;
+  Domain::MapPatternContext sctx;
   sctx.has_subtype = true;
   sctx.subtype = 50; // idx 7 -> (3, 1)
-  auto sp = Utils::calculateMapPattern(stack, sctx);
+  auto sp = Domain::calculateMapPattern(stack, sctx);
   require(sp.x == 3 && sp.y == 1, "Stackable 50 map pattern");
-  auto ui_sp = Utils::calculateUiPattern(
+  auto ui_sp = Domain::calculateUiPattern(
       stack, std::nullopt, Domain::FluidMapping::Tfs); // representative idx 2 -> (2, 0)
   require(ui_sp.x == 2 && ui_sp.y == 0, "Stackable UI representative");
 
   Domain::ItemType ground;
   ground.pattern_x = 4;
   ground.pattern_y = 4;
-  Utils::MapPatternContext gctx;
+  Domain::MapPatternContext gctx;
   gctx.tile_x = -1;
   gctx.tile_y = -2;
-  auto gp = Utils::calculateMapPattern(ground, gctx);
+  auto gp = Domain::calculateMapPattern(ground, gctx);
   require(gp.x == 3 && gp.y == 2, "Negative coord euclidean mod");
 
   std::cout << "[PASS] FluidColorMap & PatternCalculator\n";
@@ -199,24 +199,24 @@ void testFluidAndPatterns() {
 void testItemFactoryAndBlending() {
   Domain::ItemType stack;
   stack.flags = Domain::ItemFlag::Stackable;
-  auto s_item = Services::ItemFactory::create(2148, &stack);
+  auto s_item = Domain::ItemFactory::create(2148, &stack);
   require(s_item && s_item->getCount() == 1, "Stackable default count==1");
 
   Domain::ItemType fluid;
   fluid.group = Domain::ItemGroup::Fluid;
-  auto f_item = Services::ItemFactory::create(2006, &fluid);
+  auto f_item = Domain::ItemFactory::create(2006, &fluid);
   require(f_item && f_item->getSubtype() == 0, "Fluid default subtype==0");
 
-  auto c_item = Services::ItemFactory::create(2160, &stack, {.subtype = uint16_t{65535}});
+  auto c_item = Domain::ItemFactory::create(2160, &stack, {.subtype = uint16_t{65535}});
   require(c_item && c_item->getSubtype() == 65535,
           "ItemFactory must preserve uint16_t subtype up to 65535");
 
   Domain::ItemType charged;
   charged.charges = 5;
-  auto zero_charges = Services::ItemFactory::create(2200, &charged, {.charges = uint16_t{0}});
+  auto zero_charges = Domain::ItemFactory::create(2200, &charged, {.charges = uint16_t{0}});
   require(zero_charges && zero_charges->getCharges() == 0,
           "ItemFactory must preserve explicit 0 charges on chargeable item");
-  auto explicit_charges = Services::ItemFactory::create(2200, &charged, {.charges = uint16_t{12}});
+  auto explicit_charges = Domain::ItemFactory::create(2200, &charged, {.charges = uint16_t{12}});
   require(explicit_charges && explicit_charges->getCharges() == 12,
           "ItemFactory must apply explicit non-zero charges on chargeable item");
 
@@ -478,7 +478,7 @@ void testRasterizerSprSeamsAndStoragePaths() {
   multi.width = 2;
   multi.height = 2;
   multi.sprite_ids = {1, 0, 0, 0};
-  const auto uncropped = Utils::rasterizeItemSprite(multi, src);
+  const auto uncropped = Services::Visual::rasterizeItemSprite(multi, src);
   require(uncropped.has_value() && uncropped->valid() &&
               uncropped->width == 64u && uncropped->height == 64u,
           "ItemSpriteRasterizer must keep uncropped 64x64 bounds by default");
@@ -489,7 +489,7 @@ void testRasterizerSprSeamsAndStoragePaths() {
   hang.flags = Domain::ItemFlag::IsHangable;
   hang.pattern_x = 2;
   hang.sprite_ids = {1, 0}; // UI pattern selects px=1 (empty) -> must fall back to (0,0)
-  const auto fb = Utils::rasterizeItemSprite(hang, src);
+  const auto fb = Services::Visual::rasterizeItemSprite(hang, src);
   require(fb.has_value() && fb->valid() && fb->rgba[0] == 200u && fb->rgba[3] == 255u,
           "ItemSpriteRasterizer must fall back to (0,0) when UI pattern is empty");
 
@@ -526,14 +526,16 @@ void testRasterizerSprSeamsAndStoragePaths() {
               canary_frame.rgba[2] == 220u,
           "UiSpriteFactory::composeItemFrame must respect explicit FluidMapping dialect");
 
-  const auto tfs_rast = Utils::rasterizeItemSprite(
+  const auto tfs_rast = Services::Visual::rasterizeItemSprite(
       dialect_fluid, src,
-      Utils::ItemRasterizeOptions{.subtype = uint16_t{2},
-                                  .fluid_mapping = Domain::FluidMapping::Tfs});
-  const auto canary_rast = Utils::rasterizeItemSprite(
+      Services::Visual::ItemRasterizeOptions{
+          .subtype = uint16_t{2},
+          .fluid_mapping = Domain::FluidMapping::Tfs});
+  const auto canary_rast = Services::Visual::rasterizeItemSprite(
       dialect_fluid, src,
-      Utils::ItemRasterizeOptions{.subtype = uint16_t{2},
-                                  .fluid_mapping = Domain::FluidMapping::Canary});
+      Services::Visual::ItemRasterizeOptions{
+          .subtype = uint16_t{2},
+          .fluid_mapping = Domain::FluidMapping::Canary});
   require(tfs_rast && canary_rast &&
               tfs_rast->rgba[0] == 220u && canary_rast->rgba[2] == 220u,
           "ItemSpriteRasterizer must respect ItemRasterizeOptions::fluid_mapping");
@@ -599,9 +601,10 @@ void testRasterizerSprSeamsAndStoragePaths() {
           "SprReader content fingerprint must reflect transparency change");
 
   // 3) StoragePaths + ReplaceTypes contract smoke check
-  require(Services::StoragePaths::getReplaceRulesTomlPath().filename() == "replace_rules.toml",
+  const Services::StoragePaths storage_paths;
+  require(storage_paths.getReplaceRulesTomlPath().filename() == "replace_rules.toml",
           "getReplaceRulesTomlPath filename mismatch");
-  const auto cache_dir = Services::StoragePaths::getVisualSimilarityCacheDir();
+  const auto cache_dir = storage_paths.getVisualSimilarityCacheDir();
   require(cache_dir.filename() == "visual_similarity_cache" &&
               cache_dir.parent_path().filename() == "data",
           "getVisualSimilarityCacheDir must resolve to <exe_dir>/data/visual_similarity_cache");

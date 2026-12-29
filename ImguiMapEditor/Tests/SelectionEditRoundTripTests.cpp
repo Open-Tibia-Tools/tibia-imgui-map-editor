@@ -1,7 +1,7 @@
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
-#include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Rendering/Selection/MagicWandSelector.h"
+#include "Rendering/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -13,6 +13,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/MapInstance.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
@@ -50,6 +51,7 @@ using MapEditor::Domain::SelectionSettings;
 using MapEditor::Domain::Spawn;
 using MapEditor::Domain::History::ActionType;
 using MapEditor::Domain::History::HistoryManager;
+using MapEditor::Domain::Selection::SelectionEntry;
 using MapEditor::Services::ConfigService;
 using MapEditor::Services::MapEditingService;
 using MapEditor::Services::SettingsRegistry;
@@ -71,7 +73,7 @@ void testZeroUafAcrossSelectMutateUndoRedoDelete() {
   tile->addItem(std::make_unique<Item>(201)); tile->addItem(std::make_unique<Item>(202));
   EditorSession session(std::make_unique<MapInstance>(std::move(map)), 1);
   auto &sel = session.getSelectionService(); auto &hist = session.getHistoryManager(); ChunkedMap *m = session.getMap();
-  sel.selectGround(m, p); sel.selectItem(m, p, 1);
+  sel.addEntity(SelectionEntry::forGround(p, 100u)); sel.addEntity(SelectionEntry::forItem(p, 1u, 202u));
 
   hist.beginOperation("Replace top item", ActionType::Other, &sel);
   hist.recordTileBefore(p, m->getTile(p));
@@ -102,7 +104,7 @@ void testMoveGroundMultiItemOrderDzMergeAndUndoRedo() {
   t0->setGround(std::make_unique<Item>(101));
   t0->addItem(std::make_unique<Item>(201)); t0->addItem(std::make_unique<Item>(202)); t0->addItem(std::make_unique<Item>(203));
   map.getOrCreateTile(p1)->setGround(std::make_unique<Item>(102));
-  sel.selectTile(&map, p0); sel.selectGround(&map, p1);
+  sel.selectTile(&map, p0); sel.addEntity(SelectionEntry::forGround(p1, 102u));
   std::vector<Position> affected;
   MapEditingService::MoveOptions opts; opts.merge_move = false; opts.out_affected_tiles = &affected;
 
@@ -131,7 +133,7 @@ void testMoveGroundMultiItemOrderDzMergeAndUndoRedo() {
   const Position src_pos{30, 30, 7}, dst_pos{31, 30, 7};
   map.getOrCreateTile(src_pos)->setGround(std::make_unique<Item>(111));
   map.getOrCreateTile(dst_pos)->setGround(std::make_unique<Item>(222));
-  sel.selectGround(&map, src_pos);
+  sel.addEntity(SelectionEntry::forGround(src_pos, 111u));
   MapEditingService::MoveOptions merge_opts; merge_opts.merge_move = true;
   editor.moveItems(&map, sel, hist, 1, 0, 0, merge_opts);
   require(map.getTile(dst_pos)->getGround()->getServerId() == 222, "merge_move=true must preserve existing destination ground");
@@ -149,7 +151,7 @@ void testClipboardCutCopyPasteAndMergePaste() {
   Creature cr; cr.name = "Orc"; cr.direction = 1; tile->setCreature(std::make_unique<Creature>(cr));
   Spawn sp; sp.radius = 3; tile->setSpawn(std::make_unique<Spawn>(sp));
 
-  sel.selectCreature(&map, src); sel.selectSpawn(&map, src);
+  sel.addEntity(SelectionEntry::forCreature(src)); sel.addEntity(SelectionEntry::forSpawn(src));
   require(clipboard.cut(&map, sel, &hist) == 1, "creature/spawn cut failed");
   require(!tile->hasCreature() && !tile->hasSpawn(), "cut must remove creature and spawn");
   require(tile->hasGround() && tile->getItemCount() == 2, "creature/spawn-only cut must preserve tile ground and items");
@@ -185,11 +187,11 @@ void testDragPreviewNoDoubleStacking() {
   auto *tile = map.getOrCreateTile(p);
   tile->setGround(std::make_unique<Item>(100));
   tile->addItem(std::make_unique<Item>(201)); tile->addItem(std::make_unique<Item>(202));
-  SelectionService sel; sel.selectGround(&map, p);
+  SelectionService sel; sel.addEntity(SelectionEntry::forGround(p, 100u));
   DragPreviewProvider ground_only(sel, &map, p);
   require(ground_only.getTiles().size() == 1 && ground_only.getTiles()[0].items.size() == 1 &&
           ground_only.getTiles()[0].items[0].itemId == 100, "Ground-only drag preview must NOT include unselected stacked items");
-  sel.selectItem(&map, p, 1); sel.selectItem(&map, p, 0);
+  sel.addEntity(SelectionEntry::forItem(p, 1u, 202u)); sel.addEntity(SelectionEntry::forItem(p, 0u, 201u));
   DragPreviewProvider full_tile(sel, &map, p);
   require(full_tile.getTiles().size() == 1, "expected 1 grouped preview tile");
   const auto &items = full_tile.getTiles()[0].items;
@@ -303,6 +305,7 @@ void testSelectionSettingsTomlRoundTrip() {
 void testAutoBorderGateAndMagicWand() {
   using namespace MapEditor::AppLogic;
   using namespace MapEditor::Brushes;
+  using namespace MapEditor::Rendering;
   using MapEditor::Domain::ItemDefinition;
   using MapEditor::Domain::ItemFlag;
   using MapEditor::Domain::Tile;
@@ -412,12 +415,12 @@ void testMergeMoveGroundItemAndSelectionActions() {
     auto *ta = map.getOrCreateTile(a);
     ta->addItemDirect(makeItem(100)); ta->addItemDirect(makeItem(400));
     map.getOrCreateTile(b)->setGround(makeItem(101));
-    sel.selectItem(&map, a, 0);
+    sel.addEntity(SelectionEntry::forItem(a, 0u, 100u));
     MapEditingService::MoveOptions opts; opts.merge_move = true;
     require(!ed.moveItems(&map, sel, hist, 1, 0, 0, opts), "blocked-only ground-item merge_move must return false");
     require(!hist.canUndo() && ta->getItem(0)->getServerId() == 100 && ta->getItem(1)->getServerId() == 400 &&
             sel.isItemSelected(a, 0), "blocked merge_move must preserve stack order and selection");
-    sel.selectItem(&map, a, 1); // [ground(100), prop(400)] -> prop moves, ground stays at 0
+    sel.addEntity(SelectionEntry::forItem(a, 1u, 400u)); // [ground(100), prop(400)] -> prop moves, ground stays at 0
     require(ed.moveItems(&map, sel, hist, 1, 0, 0, opts), "partial merge_move must move non-ground item");
     require(ta->getItemCount() == 1 && ta->getItem(0)->getServerId() == 100 && sel.isItemSelected(a, 0) &&
             map.getTile(b)->getItemCount() == 1 && sel.isItemSelected(b, 0), "partial merge_move tracking mismatch");
@@ -437,11 +440,11 @@ void testMergeMoveGroundItemAndSelectionActions() {
 
   const Position rp{14, 10, 7}; auto *rt = m->getOrCreateTile(rp);
   rt->addItemDirect(makeItem(602)); rt->addItemDirect(makeItem(603)); rt->addItemDirect(makeItem(600));
-  sel.selectItem(m, rp, 0); sel.selectItem(m, rp, 1);
+  sel.addEntity(SelectionEntry::forItem(rp, 0u, 602u)); sel.addEntity(SelectionEntry::forItem(rp, 1u, 603u));
   require(SelectionActions::rotateSelection(session) == 0 && !hist.canUndo() &&
           rt->getItem(0)->getServerId() == 602 && rt->getItem(1)->getServerId() == 603,
           "rotateSelection must skip self and unresolved rotateTo without pushing undo");
-  sel.clear(); sel.selectItem(m, rp, 2);
+  sel.clear(); sel.addEntity(SelectionEntry::forItem(rp, 2u, 600u));
   require(SelectionActions::rotateSelection(session) == 1 && rt->getItem(2)->getServerId() == 601 &&
           rt->getItem(2)->getClientId() == 1601 && rt->getItem(2)->getType()->server_id == 601,
           "rotateSelection must update server_id, client_id, and ItemType");
@@ -461,7 +464,7 @@ void testMergeMoveGroundItemAndSelectionActions() {
     const Position cp{6, 6, 7}; auto *ct = rm->getOrCreateTile(cp);
     auto chair = std::make_unique<Item>(800); chair->setType(rot_cd.getItemTypeByServerId(800)); chair->setClientId(1800);
     ct->addItemDirect(std::move(chair)); ct->setCreature(std::make_unique<Creature>("Orc", 60, 2, false));
-    rsel.selectItem(rm, cp, 0); rsel.selectCreature(rm, cp);
+    rsel.addEntity(SelectionEntry::forItem(cp, 0u, 800u)); rsel.addEntity(SelectionEntry::forCreature(cp));
     require(SelectionActions::rotateSelection(rsession, true) == 2 && ct->getItem(0)->getServerId() == 801 && ct->getCreature()->direction == 3, "CW 800->801, dir 2->3 failed");
     require(SelectionActions::rotateSelection(rsession, true) == 2 && ct->getItem(0)->getServerId() == 802 && ct->getCreature()->direction == 0, "CW 801->802, dir 3->0 failed");
     require(SelectionActions::rotateSelection(rsession, false) == 2 && ct->getItem(0)->getServerId() == 801 && ct->getCreature()->direction == 3, "CCW 802->801, dir 0->3 failed");
@@ -473,16 +476,16 @@ void testMergeMoveGroundItemAndSelectionActions() {
   const Position gp{9, 10, 7}, bp{10, 10, 7};
   m->getOrCreateTile(gp)->setGround(makeItem(100));
   m->getOrCreateTile(bp)->addItemDirect(makeItem(400));
-  sel.clear(); sel.selectGround(m, gp); sel.selectItem(m, bp, 0);
+  sel.clear(); sel.addEntity(SelectionEntry::forGround(gp, 100u)); sel.addEntity(SelectionEntry::forItem(bp, 0u, 400u));
   require(SelectionActions::borderizeSelection(session, &bs) > 0, "borderizeSelection should mutate border");
   require(m->getTile(bp)->getItemCount() == 2 && m->getTile(bp)->getItem(0)->getServerId() == 200 &&
           sel.isItemSelected(bp, 1) && !sel.isItemSelected(bp, 0), "borderizeSelection must shift selected item to 1");
   require(!hist.undo(m, nullptr, &sel).empty() && m->getTile(bp)->getItemCount() == 1 && sel.isItemSelected(bp, 0),
           "undo borderizeSelection failed");
 
-  sel.clear(); m->getOrCreateTile(gp)->addItemDirect(makeItem(400)); sel.selectItem(m, gp, 0);
+  sel.clear(); m->getOrCreateTile(gp)->addItemDirect(makeItem(400)); sel.addEntity(SelectionEntry::forItem(gp, 0u, 400u));
   require(SelectionActions::randomizeSelection(session, &bs) == 0, "randomizeSelection must ignore unselected ground");
-  sel.selectGround(m, gp);
+  sel.addEntity(SelectionEntry::forGround(gp, 100u));
   size_t rand_hits = 0;
   for (int i = 0; i < 32 && rand_hits == 0; ++i) rand_hits = SelectionActions::randomizeSelection(session, &bs);
   require(rand_hits == 1 && m->getTile(gp)->getGround()->getServerId() == 101, "randomizeSelection failed on selected ground");
@@ -518,9 +521,9 @@ void testClipboardRawGroundAndBrushIdTransfer() {
   clipTabs.setClientData(&cd);
   clipTabs.openMap(std::move(mapPtr), {});
   auto &session = *clipTabs.getActiveSession();
-  session.getSelectionService().selectGround(session.getMap(), srcPos);
-  session.getSelectionService().selectCreature(session.getMap(), srcPos);
-  session.getSelectionService().selectSpawn(session.getMap(), srcPos);
+  session.getSelectionService().addEntity(SelectionEntry::forGround(srcPos, 100u));
+  session.getSelectionService().addEntity(SelectionEntry::forCreature(srcPos));
+  session.getSelectionService().addEntity(SelectionEntry::forSpawn(srcPos));
 
   CopyBuffer buf;
   ClipboardService clip(buf);
@@ -626,8 +629,8 @@ void testRandomizeSelectionPreservesGroundEquivalentAndVoidBorders() {
   const Position pVoid{11, 10, 7};
   m->getOrCreateTile(pBorder)->setGround(makeGround(3160));
   m->getOrCreateTile(pVoid)->setGround(makeGround(3140));
-  sel.selectGround(m, pBorder);
-  sel.selectGround(m, pVoid);
+  sel.addEntity(SelectionEntry::forGround(pBorder, 3160u));
+  sel.addEntity(SelectionEntry::forGround(pVoid, 3140u));
 
   // Only ground_equivalent (3160) and standalone void border (3140) selected -> 0 mutations.
   require(SelectionActions::randomizeSelection(session, session, &bs) == 0u,
@@ -640,7 +643,7 @@ void testRandomizeSelectionPreservesGroundEquivalentAndVoidBorders() {
   for (int x = 12; x <= 19; ++x) {
     const Position p{x, 10, 7};
     m->getOrCreateTile(p)->setGround(makeGround(3152));
-    sel.selectGround(m, p);
+    sel.addEntity(SelectionEntry::forGround(p, 3152u));
   }
   const size_t randomized = SelectionActions::randomizeSelection(session, session, &bs);
   require(randomized > 0u, "Base Banuta tiles must still randomize");

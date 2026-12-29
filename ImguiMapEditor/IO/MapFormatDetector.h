@@ -67,12 +67,6 @@ public:
   [[nodiscard]] static FormatDetectionResult
   detect(const FormatDetectionInput &input, const ZoneCodecRegistry &registry);
 
-  [[nodiscard]] static Domain::MapFormatProfile
-  probeFileHeaderAndSidecars(const std::filesystem::path &otbm_path,
-                             const OtbmResult &header,
-                             const ZoneCodecRegistry &registry,
-                             std::vector<std::string> &warnings);
-
   [[nodiscard]] static bool
   isHeaderProtobufMap(const std::filesystem::path &otbm_path,
                       const OtbmResult &header);

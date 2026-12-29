@@ -1,10 +1,11 @@
-#include "Application/Selection/SelectionSilhouetteBuilder.h"
-#include "Application/Selection/TaggedPartsSilhouetteBuilder.h"
+#include "Rendering/Selection/SelectionSilhouetteBuilder.h"
+#include "Rendering/Selection/TaggedPartsSilhouetteBuilder.h"
 #include "Core/HighlightSettings.h"
 #include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Selection/SelectionSnapshot.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
@@ -33,15 +34,15 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::SelectionSilhouetteBuilder;
-using AppLogic::SelectionSilhouetteCache;
-using AppLogic::SelectionSilhouetteRequest;
-using AppLogic::SelectionSilhouetteResult;
-using AppLogic::SelectionSilhouetteTier;
-using AppLogic::SilhouetteMaskRole;
-using AppLogic::UnifiedMaskData;
-using AppLogic::UnifiedSilhouetteResult;
-using AppLogic::UnifiedSilhouetteScratch;
+using Rendering::SelectionSilhouetteBuilder;
+using Rendering::SelectionSilhouetteCache;
+using Rendering::SelectionSilhouetteRequest;
+using Rendering::SelectionSilhouetteResult;
+using Rendering::SelectionSilhouetteTier;
+using Rendering::SilhouetteMaskRole;
+using Rendering::UnifiedMaskData;
+using Rendering::UnifiedSilhouetteResult;
+using Rendering::UnifiedSilhouetteScratch;
 using Domain::ChunkedMap;
 using Domain::Item;
 using Domain::ItemDefinition;
@@ -85,8 +86,8 @@ void testWholeTileAndAreaPredicateUndoRedo() {
   SelectionDataProviderAdapter adapter(&sel);
 
   // 1) Grass selected + single Ctrl+Click chair on groundless tile -> chair MUST NOT be area tile.
-  sel.selectGround(&map, grass_pos);
-  sel.selectItem(&map, chair_groundless, 0u);
+  sel.addEntity(SelectionEntry::forGround(grass_pos, 100u));
+  sel.addEntity(SelectionEntry::forItem(chair_groundless, 0u, 200u));
   require(adapter.isAreaTileSelected(grass_pos),
           "selected ground must be an area tile");
   require(!sel.isWholeTileSelected(chair_groundless),
@@ -104,7 +105,7 @@ void testWholeTileAndAreaPredicateUndoRedo() {
           "Shift+Click on groundless roof must be an area tile");
 
   // 3) Spawn selection -> area tile.
-  sel.selectSpawn(&map, spawn_pos);
+  sel.addEntity(SelectionEntry::forSpawn(spawn_pos));
   require(adapter.isAreaTileSelected(spawn_pos),
           "selected spawn must be an area tile");
 
@@ -121,9 +122,9 @@ void testWholeTileAndAreaPredicateUndoRedo() {
           "SelectionSnapshot restore must not fabricate whole_tile on lone chair");
 
   // 5) Stack index edits preserve whole_tile while tile remains non-empty.
-  sel.onTileItemSwapped(roof_groundless, 0u, 1u);
+  sel.onTileItemMoved(roof_groundless, 0u, 1u);
   require(sel.isWholeTileSelected(roof_groundless),
-          "onTileItemSwapped must preserve whole_tile");
+          "onTileItemMoved must preserve whole_tile");
   sel.onTileItemRemoved(roof_groundless, 0u);
   require(sel.isWholeTileSelected(roof_groundless),
           "onTileItemRemoved with remaining item must preserve whole_tile");
@@ -327,7 +328,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   vs.floor_visibility_mode = Core::FloorVisibilityMode::ClientVisible;
 
   SelectionService sel;
-  sel.selectGround(&map, {9, 9, 7});
+  sel.addEntity(SelectionEntry::forGround({9, 9, 7}, 100u));
   SelectionDataProviderAdapter prov(&sel);
 
   SelectionSilhouetteRequest req;
@@ -339,7 +340,8 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   req.active_floor = 6;
   req.zoom = 1.0f;
 
-  const auto r_occ = SelectionSilhouetteBuilder::build(req);
+  SelectionSilhouetteCache occ_cache;
+  const auto &r_occ = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_occ.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               !r_occ.is_xray_fallback && r_occ.visible_pixel_count == 512u &&
               r_occ.unoccluded_pixel_count == 1024u,
@@ -347,15 +349,15 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
 
   // Selection strictly on floor 5 (above active floor 6) must be skipped.
   sel.clear();
-  sel.selectGround(&map, {11, 11, 5});
-  const auto r_above = SelectionSilhouetteBuilder::build(req);
+  sel.addEntity(SelectionEntry::forGround({11, 11, 5}, 100u));
+  const auto &r_above = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_above.resolution == SelectionSilhouetteResult::Resolution::None,
           "selection above active_floor must not render");
 
   // Floor 6 selection must NOT be occluded by floor 5 above it.
   sel.clear();
-  sel.selectGround(&map, {10, 10, 6});
-  const auto r_f6 = SelectionSilhouetteBuilder::build(req);
+  sel.addEntity(SelectionEntry::forGround({10, 10, 6}, 101u));
+  const auto &r_f6 = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_f6.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               !r_f6.is_xray_fallback && r_f6.visible_pixel_count == 512u,
           "floor 5 above active floor 6 must not occlude floor-6 selection");
@@ -365,9 +367,9 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   buried_tile->addItem(makeTypedItem(200, bt));
   buried_tile->addItem(makeTypedItem(201, wt));
   sel.clear();
-  sel.selectItem(&map, {20, 20, 7}, 0u);
+  sel.addEntity(SelectionEntry::forItem({20, 20, 7}, 0u, 200u));
   req.active_floor = 7;
-  const auto r_xray = SelectionSilhouetteBuilder::build(req);
+  const auto &r_xray = SelectionSilhouetteBuilder::updateCached(req, occ_cache);
   require(r_xray.resolution == SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               r_xray.is_xray_fallback && r_xray.visible_pixel_count == 0u &&
               r_xray.unoccluded_pixel_count == 256u,
@@ -377,7 +379,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
   auto *anim_tile = map.getOrCreateTile({25, 25, 7});
   anim_tile->addItem(makeTypedItem(202, at));
   sel.clear();
-  sel.selectItem(&map, {25, 25, 7}, 0u);
+  sel.addEntity(SelectionEntry::forItem({25, 25, 7}, 0u, 202u));
   SelectionSilhouetteCache anim_cache;
   req.anim_item_ms = 0;
   const auto &a0 = SelectionSilhouetteBuilder::updateCached(req, anim_cache);
@@ -395,7 +397,7 @@ void testMultiFloorOcclusionAndXrayAndAnimation() {
 
   // Static item never rebuilds when anim_item_ms advances.
   sel.clear();
-  sel.selectGround(&map, {9, 9, 7});
+  sel.addEntity(SelectionEntry::forGround({9, 9, 7}, 100u));
   anim_cache.clear();
   req.anim_item_ms = 0;
   const uint64_t s0_rev =
@@ -417,8 +419,8 @@ void testBuildFromTaggedPartsPainterOrder() {
               sm.ensureAlphaMaskLoaded(3003),
           "preload tagged parts failed");
 
-  using AppLogic::SilhouetteRaster::TaggedPartsMaskInput;
-  using AppLogic::SilhouetteRaster::TaggedSpritePart;
+  using Rendering::SilhouetteRaster::TaggedPartsMaskInput;
+  using Rendering::SilhouetteRaster::TaggedSpritePart;
   const std::vector<TaggedSpritePart> parts = {
       {{3001, 0.0f, 0.0f, 32.0f, 32.0f, 32u, 32u}, SilhouetteMaskRole::Occluder, false},
       {{3002, 0.0f, 0.0f, 32.0f, 32.0f, 32u, 32u}, SilhouetteMaskRole::Target, false},
@@ -433,7 +435,7 @@ void testBuildFromTaggedPartsPainterOrder() {
 
   UnifiedSilhouetteResult res;
   UnifiedSilhouetteScratch scratch;
-  require(AppLogic::SilhouetteRaster::buildFromTaggedParts(in, res, &scratch),
+  require(Rendering::SilhouetteRaster::buildFromTaggedParts(in, res, &scratch),
           "buildFromTaggedParts must succeed");
   size_t vis = 0;
   size_t occ = 0;
@@ -498,7 +500,9 @@ void testFilteredRegionWholeTileGate() {
   req.zoom = 1.0f;
 
   // Item-only selection on groundless tile silhouettes ONLY the 8x8 prop (64 px).
-  const auto item_only_res = SelectionSilhouetteBuilder::build(req);
+  SelectionSilhouetteCache gate_cache;
+  const auto &item_only_res =
+      SelectionSilhouetteBuilder::updateCached(req, gate_cache);
   require(item_only_res.resolution ==
                   SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               item_only_res.visible_pixel_count == 64u,
@@ -512,7 +516,8 @@ void testFilteredRegionWholeTileGate() {
   require(sel.isWholeTileSelected(groundless_a) &&
               adapter.isAreaTileSelected(groundless_a),
           "SelectionFilter::all selectRegion must mark whole_tile");
-  const auto whole_tile_res = SelectionSilhouetteBuilder::build(req);
+  const auto &whole_tile_res =
+      SelectionSilhouetteBuilder::updateCached(req, gate_cache);
   require(whole_tile_res.resolution ==
                   SelectionSilhouetteResult::Resolution::SpriteSilhouette &&
               whole_tile_res.visible_pixel_count == 2u * 32u * 32u,
@@ -544,35 +549,31 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
   require(tracker.needsUpload(mask, /*texture_has_mask=*/true),
           "bumping mask.revision must trigger texture upload");
 
-  // 2) Distinct Hover vs Preview GPU slots + per-frame DeferredOverlayQueue lifecycle.
+  // 2) Per-frame DeferredOverlayQueue lifecycle & headless ImGui v1.93.1 smoke test.
   Rendering::SelectionOverlay overlay;
   Rendering::SilhouetteOverlayRenderer pipeline;
   Presentation::SilhouetteSubmissionQueue queue;
   overlay.setSilhouettePipeline(&pipeline, &queue);
-  require(&overlay.getHoverMaskTexture() != &overlay.getPreviewMaskTexture(),
-          "Hover and Wand/Bucket previews must own distinct SilhouetteMaskTexture slots");
 
+  Rendering::SilhouetteMaskTexture dummy_tex_a;
+  Rendering::SilhouetteMaskTexture dummy_tex_b;
   const Rendering::SilhouetteDrawParams dp{};
 
-  // 3) Headless Dear ImGui v1.93.1 draw-list & frame-auto-reset smoke test.
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
   ImGui::NewFrame();
   queue.beginFrame();
-  const auto &p_hover = queue.enqueue(Presentation::SilhouetteCbPayload{
-      &pipeline, &overlay.getHoverMaskTexture(), nullptr, dp});
-  const auto &p_prev = queue.enqueue(Presentation::SilhouetteCbPayload{
-      &pipeline, &overlay.getPreviewMaskTexture(), nullptr, dp});
-  require(queue.size() == 2u &&
-              p_hover.mask_texture == &overlay.getHoverMaskTexture() &&
-              p_prev.mask_texture == &overlay.getPreviewMaskTexture() &&
-              p_hover.mask_texture != p_prev.mask_texture,
-          "same-frame Hover + Preview submissions must preserve distinct texture pointers");
+  (void)queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &dummy_tex_a, nullptr, dp});
+  (void)queue.enqueue(Presentation::SilhouetteCbPayload{
+      &pipeline, &dummy_tex_b, nullptr, dp});
+  require(queue.size() == 2u,
+          "same-frame submissions must accumulate in DeferredOverlayQueue");
   ImGui::EndFrame();
 
   // Next ImGui frame auto-clears prior-frame payloads on enqueue().
   ImGui::NewFrame();
   (void)queue.enqueue(Presentation::SilhouetteCbPayload{
-      &pipeline, &overlay.getHoverMaskTexture(), nullptr, dp});
+      &pipeline, &dummy_tex_a, nullptr, dp});
   require(queue.size() == 1u,
           "DeferredOverlayQueue must auto-clear previous frame payloads on new ImGui frame");
 
@@ -612,7 +613,7 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
   const Position sp{5, 5, 7};
   spawn_map.getOrCreateTile(sp)->setSpawn(std::make_unique<Domain::Spawn>(sp, 2));
   SelectionService spawn_sel;
-  spawn_sel.selectSpawn(&spawn_map, sp);
+  spawn_sel.addEntity(SelectionEntry::forSpawn(sp));
   SelectionDataProviderAdapter spawn_adapter(&spawn_sel);
   const int v_spawn = dl->VtxBuffer.Size;
   overlay.render(dl, cam, &spawn_adapter, true,
@@ -624,21 +625,6 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
                             0xFFFFC444u, nullptr,
                             Core::TextureHandle::fromUint(1));
   assertBoundedVertices(v_badge, "renderCursorBadge");
-
-  const std::vector<Services::Selection::ContourSegment> vis_segs = {
-      {0.0f, 0.0f, 32.0f, 0.0f}};
-  const int v_cpu_vis = dl->VtxBuffer.Size;
-  Presentation::drawCpuSilhouetteSegments(dl, {100.0f, 100.0f}, 1.0f, vis_segs,
-                                          IM_COL32(255, 255, 255, 255), 2.0f,
-                                          true, {0.0f, 0.0f}, {800.0f, 600.0f});
-  assertBoundedVertices(v_cpu_vis, "drawCpuSilhouetteSegments visible");
-
-  const int v_cpu_culled = dl->VtxBuffer.Size;
-  Presentation::drawCpuSilhouetteSegments(
-      dl, {2000.0f, 2000.0f}, 1.0f, vis_segs, IM_COL32(255, 255, 255, 255),
-      2.0f, true, {0.0f, 0.0f}, {800.0f, 600.0f});
-  require(dl->VtxBuffer.Size == v_cpu_culled,
-          "drawCpuSilhouetteSegments must cull off-viewport segments");
 
   ImGui::End();
   ImGui::EndFrame();

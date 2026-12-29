@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Rendering/Tile/TileHookUtils.h"
+
 namespace {
 void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &registry) {
   MapEditor::Services::BrushSettingsService brushSettings;
@@ -78,7 +80,12 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
 
   // Test 4: Hook South/East item placement registers hooks on tile
   ::TestHarness::setTestBrush(controller, hookRaw);
-  require(controller.applyBrush(pos) && tile->hasHookSouth() && tile->hasHookEast(),
+  require(controller.applyBrush(pos), "hook raw apply failed");
+  MapEditor::Rendering::ResolvedTileHooks tileHooks;
+  for (const auto &it : tile->getItems()) {
+    tileHooks.accumulate(it->getType());
+  }
+  require(tileHooks.hook_south && tileHooks.hook_east,
           "hook raw apply failed");
 
   // Test 5: SimOne Replace vs Alt Stacking (top_order == 2)
@@ -211,6 +218,7 @@ void requireRawBrushAltGroundReplaceParity() {
       9008, 1, &altSettings, &altMap, &altReg, &clientData);
   rawPreview.updateCursorPosition({2, 1, 7});
   rawPreview.updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+  rawPreview.prepare();
   const auto &filtered = rawPreview.getTiles();
   require(filtered.size() == 1 && filtered.front().relativePosition == MapEditor::Domain::Position{0, 0, 0},
           "RawBrushPreviewProvider with Alt must filter preview tiles to matching raw ground");
@@ -279,6 +287,7 @@ void requireRawBrushSimulatedPreviewParity() {
       4793, 1, &simSettings, &simMap, &simReg, &simCd);
   const uint64_t rev0 = borderPreview.getContentRevision();
   borderPreview.updateCursorPosition({5, 5, 7});
+  borderPreview.prepare();
   const auto &tiles55 = borderPreview.getTiles();
   const uint64_t rev1 = borderPreview.getContentRevision();
   require(rev1 > rev0 && tiles55.size() == 1 && tiles55[0].replace_map_hooks &&
@@ -286,6 +295,7 @@ void requireRawBrushSimulatedPreviewParity() {
           "RAW 4793 over [4464] must bump revision and simulate [4793, 4464]");
 
   borderPreview.updateCursorPosition({7, 5, 7});
+  borderPreview.prepare();
   const auto &tiles75 = borderPreview.getTiles();
   require(borderPreview.getContentRevision() > rev1 && tiles75.size() == 1 &&
               !tiles75[0].replace_map_hooks &&
@@ -293,6 +303,7 @@ void requireRawBrushSimulatedPreviewParity() {
           "RAW 4793 over empty tile must use bare single-item preview");
 
   borderPreview.updateCursorPosition({8, 5, 7});
+  borderPreview.prepare();
   const auto &tiles85 = borderPreview.getTiles();
   require(tiles85.size() == 1 && tiles85[0].replace_map_hooks &&
               previewIds(tiles85[0]) == std::vector<uint32_t>({4793u, 4464u, 2006u}) &&
@@ -304,21 +315,25 @@ void requireRawBrushSimulatedPreviewParity() {
   MapEditor::Services::Preview::RawBrushPreviewProvider mtnPreview(
       4465, 1, &simSettings, &simMap, &simReg, &simCd);
   mtnPreview.updateCursorPosition({6, 5, 7});
+  mtnPreview.prepare();
   const auto &simoneTiles = mtnPreview.getTiles();
   require(simoneTiles.size() == 1 && simoneTiles[0].replace_map_hooks &&
               previewIds(simoneTiles[0]) == std::vector<uint32_t>({100u, 4793u, 4465u}),
           "RAW 4465 with rawLikeSimone must preview replacing order==2 4464 while keeping 4793");
 
   mtnPreview.updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+  mtnPreview.prepare();
   const auto &altBypassTiles = mtnPreview.getTiles();
   require(altBypassTiles.size() == 1 && !altBypassTiles[0].replace_map_hooks &&
               previewIds(altBypassTiles[0]) == std::vector<uint32_t>({4465u}),
           "RAW 4465 with Alt must bypass rawLikeSimone");
 
   mtnPreview.updateModifiers(0);
+  mtnPreview.prepare();
   require(previewIds(mtnPreview.getTiles()[0]) == std::vector<uint32_t>({100u, 4793u, 4465u}),
           "Releasing Alt must re-enable rawLikeSimone preview");
   simSettings.setRawLikeSimone(false);
+  mtnPreview.prepare();
   const auto &noSimoneTiles = mtnPreview.getTiles();
   require(noSimoneTiles.size() == 1 && !noSimoneTiles[0].replace_map_hooks &&
               previewIds(noSimoneTiles[0]) == std::vector<uint32_t>({4465u}),
@@ -327,6 +342,7 @@ void requireRawBrushSimulatedPreviewParity() {
   // 10e. Ctrl erase preview on matching vs non-matching tile
   borderPreview.updateCursorPosition({6, 5, 7});
   borderPreview.updateModifiers(MapEditor::Brushes::Modifiers::Ctrl);
+  borderPreview.prepare();
   const auto &eraseHit = borderPreview.getTiles();
   require(eraseHit.size() == 1 && eraseHit[0].is_erase_preview &&
               eraseHit[0].replace_map_hooks && eraseHit[0].zone_color == 0x55FF4444u &&
@@ -334,6 +350,7 @@ void requireRawBrushSimulatedPreviewParity() {
           "RAW Ctrl-erase preview on matching tile must strip 4793 and set erase flags");
 
   borderPreview.updateCursorPosition({5, 5, 7});
+  borderPreview.prepare();
   const auto &eraseMiss = borderPreview.getTiles();
   require(eraseMiss.size() == 1 && !eraseMiss[0].is_erase_preview &&
               eraseMiss[0].items.empty() && eraseMiss[0].zone_color == 0x55FF4444u,
@@ -344,12 +361,14 @@ void requireRawBrushSimulatedPreviewParity() {
   MapEditor::Services::Preview::RawBrushPreviewProvider cupPreview(
       2013, 1, &simSettings, &simMap, &simReg, &simCd);
   cupPreview.updateCursorPosition({9, 5, 7});
+  cupPreview.prepare();
   const auto &elevatedTiles = cupPreview.getTiles();
   require(elevatedTiles.size() == 1 && elevatedTiles[0].replace_map_hooks &&
               previewIds(elevatedTiles[0]) == std::vector<uint32_t>({100u, 2595u, 2013u}),
           "RAW normal item over elevated tile must emit full simulated stack with elevated item first");
 
   cupPreview.updateCursorPosition({10, 5, 7});
+  cupPreview.prepare();
   const auto &flatTiles = cupPreview.getTiles();
   require(flatTiles.size() == 1 && !flatTiles[0].replace_map_hooks &&
               previewIds(flatTiles[0]) == std::vector<uint32_t>({2013u}),
@@ -503,7 +522,7 @@ void requireSandDuneGroundEquivalentDoesNotOuterBorder(const fs::path &tempDir) 
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
-  MapEditor::IO::BrushXmlReader reader({&localRegistry});
+  MapEditor::Brushes::Xml::BrushXmlReader reader({&localRegistry});
   require(reader.loadFile(brushPath), "sand dune fixture brush XML failed");
 
   auto *sandBrush = dynamic_cast<MapEditor::Brushes::GroundBrush *>(

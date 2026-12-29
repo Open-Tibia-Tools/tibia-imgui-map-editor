@@ -105,10 +105,6 @@ private:
         TradeAs = 0x2D,
         Classification = 0x2E
     };
-
-    enum class RootAttribute : uint8_t {
-        Version = 0x01
-    };
 };
 
 } // namespace IO

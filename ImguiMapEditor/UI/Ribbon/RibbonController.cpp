@@ -31,7 +31,8 @@ void RibbonController::Render() {
             ImGuiWindowFlags_NoScrollbar |
             ImGuiWindowFlags_NoScrollWithMouse;
         
-        ImGui::SetNextWindowSize(ImVec2(250, ribbon_height_), ImGuiCond_FirstUseEver);
+        constexpr float kDefaultRibbonHeight = 50.0f;
+        ImGui::SetNextWindowSize(ImVec2(250, kDefaultRibbonHeight), ImGuiCond_FirstUseEver);
         
         if (ImGui::Begin(panel->GetPanelID(), nullptr, panel_flags)) {
             panel->Render();

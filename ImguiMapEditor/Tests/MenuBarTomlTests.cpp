@@ -1,5 +1,15 @@
+#include "Core/FloorVisibilityMode.h"
+#include "Core/UiAnimationMode.h"
+#include "Domain/HotkeyActionIds.h"
+#include "Domain/SelectionMode.h"
+#include "Domain/SelectionSettings.h"
 #include "IO/MenuBarTomlReader.h"
+#include "Presentation/MenuBar.h"
+#include "Presentation/MenuBarActionRegistrar.h"
 #include "Presentation/MenuBarIcons.h"
+#include "Services/AppSettings.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/ViewSettings.h"
 
 #include <array>
 #include <filesystem>
@@ -223,6 +233,138 @@ items = [
     require(!no_menus.success && !no_menus.error.empty(), "TOML without [[menu]] must fail.");
 }
 
+void testActionRegistrarBindings() {
+    using namespace MapEditor;
+    using namespace MapEditor::Presentation;
+    using namespace MapEditor::Domain::Search;
+
+    Services::ViewSettings view_settings;
+    Domain::SelectionSettings selection_settings;
+    MenuBarCallbacks callbacks;
+
+    MenuBarActionRegistrar registrar(MenuBarActionRegistrar::Context{
+        .view_settings = view_settings,
+        .selection_settings = selection_settings,
+        .callbacks = callbacks,
+    });
+
+    require(registrar.actionCount() == 133u,
+            std::format("Expected 133 registered menu actions, got {}.", registrar.actionCount()));
+    require(!registrar.hasActiveSession(), "Expected no active session without tab manager.");
+
+    constexpr std::array<std::string_view, 20> kSampleActions = {
+        "NEW", "OPEN", "SWITCH_CLIENT", "UNDO", "REDO", "AUTOMAGIC",
+        "ZOOM_IN", "FIND_ITEM", "SEARCH_ON_MAP_EVERYTHING", "EDIT_TOWNS",
+        "MAP_PARITY_VALIDATOR", "SEARCH_ON_SELECTION_EVERYTHING", "BORDER_IS_GROUND",
+        "SHOW_ALL_FLOORS", "SHOW_ALL_FLOORS_CLIENT", "UI_TILE_ANIMATION_ALWAYS",
+        "SHOW_ZONES", "JUMP_TO_ITEM_BRUSH", "FLOOR_0", "WIN_MINIMAP",
+    };
+    for (const auto id : kSampleActions) {
+        require(registrar.hasAction(std::string(id)),
+                std::format("Missing registered action '{}'.", id));
+    }
+
+    // Late callback binding must be observed dynamically.
+    int new_calls = 0;
+    int close_all_calls = 0;
+    int switch_calls = 0;
+    callbacks.on_new_map = [&]() { ++new_calls; };
+    callbacks.on_close_all = [&]() { ++close_all_calls; };
+
+    const auto* new_binding = registrar.findAction("NEW");
+    require(new_binding != nullptr && new_binding->execute, "NEW action missing execute handler.");
+    require(new_binding->hotkey_action_id != nullptr &&
+                std::string_view(new_binding->hotkey_action_id) == Domain::Actions::NEW_MAP,
+            "NEW action hotkey id mismatch.");
+    new_binding->execute();
+    require(new_calls == 1, "NEW callback did not fire.");
+
+    // SWITCH_CLIENT falls back to on_close_all until on_switch_client is set.
+    const auto* switch_binding = registrar.findAction("SWITCH_CLIENT");
+    require(switch_binding != nullptr, "SWITCH_CLIENT action missing.");
+    switch_binding->execute();
+    require(close_all_calls == 1 && switch_calls == 0,
+            "SWITCH_CLIENT fallback to on_close_all failed.");
+    callbacks.on_switch_client = [&]() { ++switch_calls; };
+    switch_binding->execute();
+    require(close_all_calls == 1 && switch_calls == 1,
+            "SWITCH_CLIENT primary callback did not override fallback.");
+
+    // Search callback preserves scope and category arguments.
+    SearchCategory captured_cat = SearchCategory::UniqueId;
+    SearchScope captured_scope = SearchScope::Selection;
+    callbacks.on_search_category = [&](SearchCategory cat, SearchScope scope) {
+        captured_cat = cat;
+        captured_scope = scope;
+    };
+    const auto* search_missing = registrar.findAction("SEARCH_ON_MAP_MISSING_GROUND");
+    require(search_missing != nullptr && search_missing->is_enabled && !search_missing->is_enabled(),
+            "Map search action must require an active session.");
+    search_missing->execute();
+    require(captured_cat == SearchCategory::MissingGround && captured_scope == SearchScope::Map,
+            "SEARCH_ON_MAP_MISSING_GROUND forwarded wrong category/scope.");
+
+    // View toggle and floor visibility sync.
+    view_settings.show_all_floors = true;
+    selection_settings.floor_scope = Domain::SelectionFloorScope::VisibleFloors;
+    const auto* show_all = registrar.findAction("SHOW_ALL_FLOORS");
+    require(show_all != nullptr && show_all->is_checked && show_all->is_checked(),
+            "SHOW_ALL_FLOORS initial checked state mismatch.");
+    show_all->execute();
+    require(!view_settings.show_all_floors &&
+                selection_settings.floor_scope == Domain::SelectionFloorScope::CurrentFloor,
+            "Disabling SHOW_ALL_FLOORS must reset selection floor scope to CurrentFloor.");
+
+    const auto* show_all_visible = registrar.findAction("SHOW_ALL_FLOORS_ALL");
+    require(show_all_visible != nullptr && !show_all_visible->is_checked(),
+            "SHOW_ALL_FLOORS_ALL should be unchecked while show_all_floors is false.");
+    show_all_visible->execute();
+    require(view_settings.show_all_floors &&
+                view_settings.floor_visibility_mode == Core::FloorVisibilityMode::AllVisible &&
+                show_all_visible->is_checked(),
+            "SHOW_ALL_FLOORS_ALL should enable AllVisible mode.");
+
+    // Late-injected AppSettings and BrushSettingsService must activate dependent bindings.
+    const auto* anim_always = registrar.findAction("UI_TILE_ANIMATION_ALWAYS");
+    require(anim_always != nullptr && !anim_always->is_enabled(),
+            "UI_TILE_ANIMATION_ALWAYS should be disabled without AppSettings.");
+    Services::AppSettings app_settings;
+    registrar.setAppSettings(&app_settings);
+    require(anim_always->is_enabled(), "UI_TILE_ANIMATION_ALWAYS should enable with AppSettings.");
+    anim_always->execute();
+    require(app_settings.uiAnimationMode == UiAnimationMode::Always && anim_always->is_checked(),
+            "UI_TILE_ANIMATION_ALWAYS did not update AppSettings.");
+
+    const auto* automagic = registrar.findAction("AUTOMAGIC");
+    require(automagic != nullptr && !automagic->is_enabled(),
+            "AUTOMAGIC should be disabled without BrushSettingsService.");
+    Services::BrushSettingsService brush_settings;
+    const bool initial_ab = brush_settings.getAutoBorder();
+    registrar.setBrushSettingsService(&brush_settings);
+    require(automagic->is_enabled() && automagic->is_checked() == initial_ab,
+            "AUTOMAGIC should reflect BrushSettingsService state.");
+    automagic->execute();
+    require(brush_settings.getAutoBorder() == !initial_ab,
+            "AUTOMAGIC did not toggle auto-border.");
+
+    // Floor navigation actions FLOOR_0..FLOOR_15.
+    for (int floor = 0; floor < 16; ++floor) {
+        const std::string id = std::format("FLOOR_{}", floor);
+        require(registrar.hasAction(id), std::format("Missing floor action '{}'.", id));
+    }
+    const auto* floor_12 = registrar.findAction("FLOOR_12");
+    require(floor_12 != nullptr, "FLOOR_12 missing.");
+    floor_12->execute();
+    require(view_settings.current_floor == 12 && floor_12->is_checked(),
+            "FLOOR_12 did not update current_floor.");
+
+    // MenuBar facade delegates hasAction to MenuBarActionRegistrar.
+    MenuBar menu_bar(view_settings, selection_settings, nullptr, nullptr);
+    require(menu_bar.hasAction("NEW") && menu_bar.hasAction("FLOOR_15") &&
+                !menu_bar.hasAction("NONEXISTENT_ACTION"),
+            "MenuBar::hasAction delegation failed.");
+}
+
 } // namespace
 
 int main() {
@@ -230,6 +372,7 @@ int main() {
         testBundledMenuBarToml();
         testCyclicSubmenu();
         testUnknownSubmenuAndErrors();
+        testActionRegistrarBindings();
         std::cout << "MenuBarTomlTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

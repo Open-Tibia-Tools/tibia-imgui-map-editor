@@ -10,8 +10,8 @@
 #include "Domain/Tile.h"
 #include "PreviewInternalHelpers.h"
 #include "PreviewService.h"
-#include "Services/BrushSettingsService.h"
-#include "Services/ClientDataService.h"
+#include "Brushes/Core/IBrushSettings.h"
+#include "Domain/IClientDataProvider.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -101,7 +101,7 @@ PreviewTileData buildSimulatedDrawTile(
     int dx, int dy, const Domain::Tile *existing, uint32_t itemId,
     uint16_t subtype,
     const std::optional<RawBrushPreviewProvider::PlacedItemTraits> &traits,
-    bool applyRawLikeSimone, const ClientDataService *clientData,
+    bool applyRawLikeSimone, const Domain::IClientDataProvider *clientData,
     std::vector<KeptItem> &keptItems) {
   const auto placedSub = placedExplicitSubtype(traits, subtype);
   if (!existing || !traits) {
@@ -232,10 +232,11 @@ RawBrushPreviewProvider::PlacedItemTraits::fromItemType(
 }
 
 RawBrushPreviewProvider::RawBrushPreviewProvider(
-    uint32_t itemId, uint16_t subtype, const BrushSettingsService *brushSettings,
+    uint32_t itemId, uint16_t subtype,
+    const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     const Domain::ChunkedMap *map,
     const ::MapEditor::Brushes::BrushRegistry *registry,
-    const ClientDataService *clientData,
+    const Domain::IClientDataProvider *clientData,
     std::optional<PlacedItemTraits> fallbackTraits)
     : itemId_(itemId), subtype_(subtype), brushSettings_(brushSettings),
       map_(map), registry_(registry), clientData_(clientData),
@@ -260,16 +261,26 @@ bool RawBrushPreviewProvider::checkSettingsChanged() const {
   return false;
 }
 
-const std::vector<PreviewTileData> &RawBrushPreviewProvider::getTiles() const {
-  // Check if brush settings or map changed since last build
+void RawBrushPreviewProvider::prepareFootprint() {
+  if (itemId_ == 0u) {
+    return;
+  }
+  ensureFootprintMaskBuilt();
+}
+
+void RawBrushPreviewProvider::prepare() {
   if (checkSettingsChanged()) {
     needsRegen_ = true;
   }
 
-  // Lazy regeneration if needed
   if (needsRegen_) {
     buildPreview();
+  } else if (itemId_ != 0u) {
+    ensureFootprintMaskBuilt();
   }
+}
+
+const std::vector<PreviewTileData> &RawBrushPreviewProvider::getTiles() const {
   return tiles_;
 }
 
@@ -363,8 +374,7 @@ size_t RawBrushPreviewProvider::getEstimatedTileCount() const {
 
 size_t RawBrushPreviewProvider::getEstimatedChunkCount() const {
   if (!customPositions_.empty()) {
-    ensureFootprintMaskBuilt();
-    return std::max<size_t>(1u, cachedFootprintMask_.chunkCount());
+    return std::max<size_t>(1u, customChunkCount_);
   }
   return brushSettings_
              ? estimateFootprintChunkCount(brushSettings_->getBrushFootprint(),
@@ -372,7 +382,22 @@ size_t RawBrushPreviewProvider::getEstimatedChunkCount() const {
              : 1u;
 }
 
-void RawBrushPreviewProvider::ensureFootprintMaskBuilt() const {
+void RawBrushPreviewProvider::setCustomFootprintOverride(
+    std::vector<Domain::Position> positions) {
+  customPositions_ = std::move(positions);
+  customChunkCount_ = countFootprintChunks(customPositions_);
+  ++customPositionsRev_;
+  needsRegen_ = true;
+}
+
+void RawBrushPreviewProvider::clearCustomFootprintOverride() {
+  customPositions_.clear();
+  customChunkCount_ = 0u;
+  ++customPositionsRev_;
+  needsRegen_ = true;
+}
+
+void RawBrushPreviewProvider::ensureFootprintMaskBuilt() {
   const uint64_t settingsRev =
       brushSettings_ ? brushSettings_->getRevision() : 0u;
   const bool customValid =
@@ -403,11 +428,7 @@ void RawBrushPreviewProvider::ensureFootprintMaskBuilt() const {
 
 std::optional<PreviewFootprintMaskView>
 RawBrushPreviewProvider::getFootprintMask() const {
-  if (itemId_ == 0u) {
-    return std::nullopt;
-  }
-  ensureFootprintMaskBuilt();
-  if (cachedFootprintMask_.empty()) {
+  if (itemId_ == 0u || !footprintMaskValid_ || cachedFootprintMask_.empty()) {
     return std::nullopt;
   }
   const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0u;
@@ -432,7 +453,7 @@ void RawBrushPreviewProvider::setLatchedAltReplace(
 
 void RawBrushPreviewProvider::regenerate() { buildPreview(); }
 
-void RawBrushPreviewProvider::buildPreview() const {
+void RawBrushPreviewProvider::buildPreview() {
   tiles_.clear();
   bounds_ = PreviewBounds();
   needsRegen_ = false;
@@ -448,8 +469,8 @@ void RawBrushPreviewProvider::buildPreview() const {
     return;
   }
 
+  ensureFootprintMaskBuilt();
   if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
-    ensureFootprintMaskBuilt();
     cachedOffsetCount_ = cachedFootprintMask_.tileCount();
     bounds_ = boundsFromTileMask(cachedFootprintMask_);
     return;

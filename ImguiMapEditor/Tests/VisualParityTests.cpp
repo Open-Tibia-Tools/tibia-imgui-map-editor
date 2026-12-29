@@ -2,15 +2,15 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/PatternCalculator.h"
 #include "Domain/Tile.h"
-#include "Application/Selection/TilePartCollector.h"
+#include "Rendering/Selection/TilePartCollector.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
 #include "Rendering/Passes/IngamePreviewTileStack.h"
 #include "Rendering/Tile/PodiumRenderer.h"
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
 #include "Services/ClientDataService.h"
-#include "Utils/PatternCalculator.h"
 
 #include <iostream>
 #include <memory>
@@ -135,14 +135,14 @@ void testResolvedTileHooksDatOnly() {
   Domain::ItemType hangable{};
   hangable.flags = Domain::ItemFlag::IsHangable;
   hangable.pattern_x = 3;
-  Utils::MapPatternContext pctx{};
-  require(Utils::calculateMapPattern(hangable, pctx).x == 0u,
+  Domain::MapPatternContext pctx{};
+  require(Domain::calculateMapPattern(hangable, pctx).x == 0u,
           "Hangable without DAT hooks must select unhooked pattern 0");
   pctx.hook_east = true;
-  require(Utils::calculateMapPattern(hangable, pctx).x == 2u,
+  require(Domain::calculateMapPattern(hangable, pctx).x == 2u,
           "Hangable with DAT HookEast must select pattern 2");
   pctx.hook_south = true;
-  require(Utils::calculateMapPattern(hangable, pctx).x == 1u,
+  require(Domain::calculateMapPattern(hangable, pctx).x == 1u,
           "Hangable with both DAT HookSouth and HookEast must prefer South (pattern 1)");
 
   std::cout << "[PASS] ResolvedTileHooks explicit DAT HookSouth/HookEast only\n";
@@ -308,12 +308,12 @@ void testMixedSizeSpriteOcclusionScan() {
   mixed.flags = Domain::ItemFlag::Unpassable;
   mixed.sprite_ids = {1u, 2u}; // 32x32 first, 64x64 second
 
-  require(AppLogic::TilePartCollector::isBlockingMultiTileCommon(&mixed, dims),
+  require(Rendering::TilePartCollector::isBlockingMultiTileCommon(&mixed, dims),
           "P2-02: TilePartCollector must scan all non-zero sprite_ids for >32px dimensions");
 
   Domain::ItemType small_only = mixed;
   small_only.sprite_ids = {1u, 3u};
-  require(!AppLogic::TilePartCollector::isBlockingMultiTileCommon(&small_only, dims),
+  require(!Rendering::TilePartCollector::isBlockingMultiTileCommon(&small_only, dims),
           "32x32-only item must not classify as blocking multi-tile common");
 
   std::cout << "[PASS] Mixed-size sprite_ids occlusion scan (P2-02)\n";
@@ -370,7 +370,7 @@ void testVisualElevationAndVisualHooks() {
             "P1-11: collectPreviewTileStack must yield 0 elevation when elevationPixels()==0");
   }
 
-  // P2-02: Tile::hasHookSouth/East & PreviewMultiCellLayout use visualHookSouth/East (DAT)
+  // P2-02: ResolvedTileHooks & PreviewMultiCellLayout use visualHookSouth/East (DAT)
   // even when gameplay HookSouth/HookEast flags are absent (TFS OTB+DAT).
   Domain::ItemType datHookWall{};
   datHookWall.server_id = 710;
@@ -383,8 +383,12 @@ void testVisualElevationAndVisualHooks() {
   auto wallItem = std::make_unique<Domain::Item>(710);
   wallItem->setType(&datHookWall);
   hookTile.addItemDirect(std::move(wallItem));
-  require(hookTile.hasHookSouth() && hookTile.hasHookEast(),
-          "P2-02: Tile::hasHookSouth/East must respect DAT visualHookSouth/East");
+  Rendering::ResolvedTileHooks resolvedHooks;
+  for (const auto &it : hookTile.getItems()) {
+    resolvedHooks.accumulate(it->getType());
+  }
+  require(resolvedHooks.hook_south && resolvedHooks.hook_east,
+          "P2-02: ResolvedTileHooks must respect DAT visualHookSouth/East");
 
   Domain::ItemType hangable{};
   hangable.server_id = 711;
@@ -396,8 +400,8 @@ void testVisualElevationAndVisualHooks() {
   Services::Preview::PreviewItemData prevData{};
   prevData.itemId = 711;
   const auto layout = Presentation::resolvePreviewItemPatternLayout(
-      prevData, hangable, {10, 10, 7}, nullptr, nullptr, nullptr, false, false,
-      false, true);
+      prevData, hangable, {10, 10, 7}, nullptr, nullptr, nullptr,
+      Presentation::PreviewItemPatternOptions{.replaceMapHooks = true});
   require(layout.patternOffset == 1u,
           "P2-02: PreviewMultiCellLayout must select South hook pattern (1) from visualHookSouth()");
 

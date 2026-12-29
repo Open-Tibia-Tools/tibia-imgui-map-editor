@@ -3,8 +3,8 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
+#include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
@@ -174,7 +174,7 @@ WallComponentResult collectConnectedWallComponent(
   }
   plan.componentPositions = std::move(componentPositions);
 
-  std::unordered_set<Domain::Position, Fill::FillPosHash> componentSet(
+  std::unordered_set<Domain::Position> componentSet(
       plan.componentPositions.begin(), plan.componentPositions.end());
 
   // Clone a 2-tile Chebyshev halo so border rebuilds see true outer neighbors.
@@ -367,36 +367,6 @@ WallSwapPlan planWallMaterialSwapForPositions(
   eligible.erase(std::unique(eligible.begin(), eligible.end()), eligible.end());
   return buildWallSwapPlan(map, registry, std::move(eligible), nullptr,
                            targetBrush, capped, seed, autoBorder);
-}
-
-WallSwapApplyResult applyWallMaterialSwap(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-    const WallSwapPlan &plan) {
-  WallSwapApplyResult result;
-  if (!plan.valid || !plan.targetBrush || plan.diffs.empty()) {
-    return result;
-  }
-
-  history.beginOperation("Wall Swap: " + plan.targetBrush->getName(),
-                         Domain::History::ActionType::Draw, nullptr);
-  result.changedPositions.reserve(plan.diffs.size());
-  for (const auto &diff : plan.diffs) {
-    history.recordTileBefore(diff.position, map.getTile(diff.position));
-    if (diff.after) {
-      map.setTile(diff.position, diff.after->clone());
-    } else {
-      map.removeTile(diff.position);
-    }
-    result.changedPositions.push_back(diff.position);
-  }
-  map.markChanged();
-  history.endOperation(&map, nullptr);
-
-  result.applied = true;
-  result.capped = plan.capped;
-  result.swappedTiles = plan.componentPositions.size();
-  result.swappedDoors = plan.swappedDoors;
-  return result;
 }
 
 } // namespace MapEditor::Services::Map
