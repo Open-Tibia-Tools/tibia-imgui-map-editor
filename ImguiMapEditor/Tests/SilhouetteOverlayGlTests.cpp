@@ -1,4 +1,6 @@
+#include "Tests/CreaturePreviewGlCases.h"
 #include "Tests/OverlayGlTestHelpers.h"
+#include "Tests/PreviewOverlayGlCases.h"
 
 #include "Application/Selection/UnifiedSilhouetteMask.h"
 #include "Rendering/Overlays/OverlayAtlasBatch.h"
@@ -237,6 +239,8 @@ int main() {
     GpuHarness gpu;
     testSilhouetteOverlayRenderer(gpu);
     testOverlayAtlasBatch(gpu);
+    CreaturePreviewGlCases::runAll(gpu);
+    PreviewOverlayGlCases::runAll(gpu);
     gpu.assertZeroValidationErrors();
     std::cout << "SilhouetteOverlayGlTests PASSED\n";
     return 0;

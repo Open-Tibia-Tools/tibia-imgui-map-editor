@@ -67,12 +67,24 @@ bool isValidShadersDir(const std::filesystem::path& dir) {
     if (!std::filesystem::is_directory(dir, ec) || ec) {
         return false;
     }
-    ec.clear();
-    if (!std::filesystem::is_regular_file(dir / "sprite_batch.vert", ec) || ec) {
-        return false;
+    for (const std::string_view sub : {"spv", "dxil", "msl"}) {
+        const std::string vert_name =
+            std::string("sprite_batch.vert.").append(sub);
+        const std::string frag_name =
+            std::string("sprite_batch.frag.").append(sub);
+        for (const auto& base : {dir / "compiled" / sub, dir / sub}) {
+            ec.clear();
+            const bool has_vert =
+                std::filesystem::is_regular_file(base / vert_name, ec) && !ec;
+            ec.clear();
+            const bool has_frag =
+                std::filesystem::is_regular_file(base / frag_name, ec) && !ec;
+            if (has_vert && has_frag) {
+                return true;
+            }
+        }
     }
-    ec.clear();
-    return std::filesystem::is_regular_file(dir / "sprite_batch.frag", ec) && !ec;
+    return false;
 }
 
 std::filesystem::path findBundledFileImpl(std::string_view relative_path,

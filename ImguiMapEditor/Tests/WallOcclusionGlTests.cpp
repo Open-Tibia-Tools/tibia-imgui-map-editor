@@ -1,5 +1,4 @@
-#include "Tests/SdlGlTestGuard.h"
-
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/GamePreviewState.h"
@@ -9,7 +8,11 @@
 #include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Core/Framebuffer.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
@@ -17,9 +20,12 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/TileOcclusionRules.h"
 #include "Services/ClientDataService.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 #include "WallOcclusionOtbmTest.h"
 
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -37,17 +43,17 @@ namespace {
 using namespace MapEditor;
 
 void require(bool cond, const std::string &msg) {
-  if (!cond) throw std::runtime_error(msg);
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
 }
-
-struct GlContextGuard {
-  TestSupport::SdlGlTestGuard guard;
-  GlContextGuard() : guard("WallOcclusionGlTests", 64, 64) {}
-};
 
 class SyntheticSpriteSource final : public IO::ISpriteSource {
 public:
-  struct Entry { uint16_t w = 32, h = 32; uint8_t r, g, b, a; };
+  struct Entry {
+    uint16_t w = 32, h = 32;
+    uint8_t r, g, b, a;
+  };
   void add(uint32_t id, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255,
            uint16_t w = 32, uint16_t h = 32) {
     entries_[id] = Entry{w, h, r, g, b, a};
@@ -58,12 +64,16 @@ public:
   bool isTransparent() const override { return true; }
   std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
     auto it = entries_.find(id);
-    if (it == entries_.end()) return {32, 32};
+    if (it == entries_.end()) {
+      return {32, 32};
+    }
     return {it->second.w, it->second.h};
   }
   std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
     auto it = entries_.find(id);
-    if (it == entries_.end()) return std::nullopt;
+    if (it == entries_.end()) {
+      return std::nullopt;
+    }
     IO::DecodedSprite s;
     s.width = it->second.w;
     s.height = it->second.h;
@@ -100,35 +110,36 @@ public:
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
 };
 
-std::vector<uint8_t> readFbo(Rendering::Framebuffer &fbo) {
-  std::vector<uint8_t> out(static_cast<size_t>(fbo.getWidth()) * fbo.getHeight() * 4u);
-  fbo.bind();
-  glReadPixels(0, 0, fbo.getWidth(), fbo.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-  fbo.unbind();
+std::vector<uint8_t> readTarget(TestSupport::GpuTestContext &ctx,
+                                const Rendering::GpuRenderTarget &target) {
+  std::vector<uint8_t> out;
+  require(target.isValid(), "Invalid GpuRenderTarget");
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), target.texture(),
+              static_cast<uint32_t>(target.getWidth()),
+              static_cast<uint32_t>(target.getHeight()), out),
+          "GpuReadback failed");
   return out;
 }
 
-std::vector<uint8_t> readTexture(uint32_t tex_id, int w, int h) {
-  std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
-  glBindTexture(GL_TEXTURE_2D, tex_id);
-  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-  return out;
-}
-
-std::array<uint8_t, 3> sampleTopDown(const std::vector<uint8_t> &rgba, int w, int h, int px, int py) {
-  const int gl_y = h - 1 - py;
-  const size_t idx = (static_cast<size_t>(gl_y) * w + px) * 4u;
+std::array<uint8_t, 3> sampleTopDown(const std::vector<uint8_t> &rgba, int w,
+                                     int h, int px, int py) {
+  require(px >= 0 && px < w && py >= 0 && py < h,
+          "sampleTopDown coordinates out of bounds");
+  const size_t idx = (static_cast<size_t>(py) * w + px) * 4u;
   return {rgba[idx + 0], rgba[idx + 1], rgba[idx + 2]};
 }
 
-bool nearColor(const std::array<uint8_t, 3> &p, uint8_t r, uint8_t g, uint8_t b, int tol = 12) {
+bool nearColor(const std::array<uint8_t, 3> &p, uint8_t r, uint8_t g, uint8_t b,
+               int tol = 12) {
   return std::abs(int(p[0]) - int(r)) <= tol &&
          std::abs(int(p[1]) - int(g)) <= tol &&
          std::abs(int(p[2]) - int(b)) <= tol;
 }
 
 std::string fmtRgb(const std::array<uint8_t, 3> &p) {
-  return "(" + std::to_string(p[0]) + "," + std::to_string(p[1]) + "," + std::to_string(p[2]) + ")";
+  return "(" + std::to_string(p[0]) + "," + std::to_string(p[1]) + "," +
+         std::to_string(p[2]) + ")";
 }
 
 void fillGround(Domain::ChunkedMap &map, const Domain::ItemType *g) {
@@ -146,6 +157,15 @@ void addItem(Domain::ChunkedMap &map, int x, int y, const Domain::ItemType *t) {
 }
 
 void runAllTests() {
+  TestSupport::GpuTestContext ctx(true);
+  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  Rendering::GpuPipelineCache pipelines;
+  require(pipelines.initialize(ctx.device().handle(), shader_dir),
+          "GpuPipelineCache::initialize failed");
+  Rendering::GpuStagingRing staging;
+  require(staging.initialize(ctx.device().handle()),
+          "GpuStagingRing::initialize failed");
+
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->add(10, 180, 180, 180); // gray ground
   src->add(11, 240, 40, 40);   // red 1571 horiz railing
@@ -157,6 +177,7 @@ void runAllTests() {
   src->add(21, 30, 220, 220);  // cyan rider 128
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 11u, 12u, 13u, 14u, 15u, 20u, 21u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -190,7 +211,6 @@ void runAllTests() {
   rider_dat.pattern_x = 1; rider_dat.pattern_y = 1; rider_dat.pattern_z = 2;
   rider_dat.frames = 1; rider_dat.has_offset = true;
   rider_dat.offset_x = 8; rider_dat.offset_y = 8;
-  // pz=0: all cyan; pz=1 (mounted): cyan only in (cx=0, cy=0) so mount overhangs remain blue
   rider_dat.sprite_ids = {21, 21, 21, 21, 21, 0, 0, 0};
 
   IO::ClientItem mount_dat;
@@ -211,11 +231,17 @@ void runAllTests() {
   const Domain::ItemType *pPar = cd.getItemTypeByServerId(2595);
 
   Rendering::SpriteBatch batch;
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, &cd);
-  Rendering::Framebuffer fbo;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, &cd);
+  Rendering::GpuRenderTarget target(ctx.device().handle());
+  target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                           Config::Rendering::VIEWPORT_CLEAR.g,
+                           Config::Rendering::VIEWPORT_CLEAR.b, 1.0f);
   Rendering::AnimationTicks ticks{};
-  Services::ViewSettings clean_vs;
+  Services::ViewSettings clean_vs =
+      Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
 
   auto makePlayerState = []() {
     Domain::GamePreviewState st;
@@ -229,17 +255,28 @@ void runAllTests() {
     return st;
   };
 
-  auto renderPreview = [&](const Domain::ChunkedMap &m, const Domain::GamePreviewState &st) {
-    const auto crop = preview.computeGeometry(st.viewport, 480, 352,
-                                              st.player.walk_offset_x, st.player.walk_offset_y);
-    require(fbo.resize(crop.fbo_width_px, crop.fbo_height_px), "FBO resize failed");
-    fbo.bind();
-    preview.renderGamePreview(m, st, clean_vs, 480, 352, ticks, true);
-    fbo.unbind();
-    return std::pair{crop, readFbo(fbo)};
+  auto renderPreview = [&](const Domain::ChunkedMap &m,
+                           const Domain::GamePreviewState &st) {
+    const auto crop = preview.computeGeometry(
+        st.viewport, 480, 352, st.player.walk_offset_x, st.player.walk_offset_y);
+    require(target.resize(crop.fbo_width_px, crop.fbo_height_px),
+            "Target resize failed");
+    staging.reset();
+    require(staging.mapBatch(true), "renderPreview: mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    preview.renderGamePreview(frame, target, m, st, clean_vs, 480, 352, ticks,
+                              true);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    return std::pair{crop, readTarget(ctx, target)};
   };
 
-  // 1. IngamePreview: horizontal railing 1571 (standing, WalkE -23/-16, WalkW +12/+4 disp test)
+  // 1. IngamePreview: horizontal railing 1571 (standing, WalkE -23/-16, WalkW +4 disp test)
   {
     Domain::ChunkedMap map;
     fillGround(map, pG);
@@ -249,9 +286,12 @@ void runAllTests() {
     auto st = makePlayerState();
     st.player.pos = {100, 100, 7};
     auto [c0, px0] = renderPreview(map, st);
-    auto col_stand = sampleTopDown(px0, fbo.getWidth(), fbo.getHeight(),
-                                   (c0.virtual_center_x - 1) * 32 + 16, c0.virtual_center_y * 32 + 16);
-    require(nearColor(col_stand, 240, 40, 40), "Standing player must be occluded by 1571 at (99,101), got " + fmtRgb(col_stand));
+    auto col_stand = sampleTopDown(
+        px0, target.getWidth(), target.getHeight(),
+        (c0.virtual_center_x - 1) * 32 + 16, c0.virtual_center_y * 32 + 16);
+    require(nearColor(col_stand, 240, 40, 40),
+            "Standing player must be occluded by 1571 at (99,101), got " +
+                fmtRgb(col_stand));
 
     for (float ox : {-23.0f, -16.0f}) {
       st.player.pos = {101, 100, 7};
@@ -259,13 +299,14 @@ void runAllTests() {
       st.player.walk_offset_x = ox;
       auto [ce, pxe] = renderPreview(map, st);
       const int sx = ce.virtual_center_x * 32 + static_cast<int>(ox) - 8;
-      auto col_e = sampleTopDown(pxe, fbo.getWidth(), fbo.getHeight(), sx, ce.virtual_center_y * 32 + 16);
-      require(nearColor(col_e, 240, 40, 40), "WalkE ox=" + std::to_string(ox) + " must be occluded by 1571, got " + fmtRgb(col_e));
+      auto col_e = sampleTopDown(pxe, target.getWidth(), target.getHeight(), sx,
+                                 ce.virtual_center_y * 32 + 16);
+      require(nearColor(col_e, 240, 40, 40),
+              "WalkE ox=" + std::to_string(ox) +
+                  " must be occluded by 1571, got " + fmtRgb(col_e));
     }
     std::cout << "[PASS] IngamePreview 1571 horizontal railing occlusion (stand & WalkE)\n";
 
-    // WalkW disp=(8,8) vs (0,0) check: at pos=(100,100), ox=+4 -> br_x=59 -> walking_tile=(100,100),
-    // so AlwaysOnBottom wall 1061 at (101,100) (diag+1) must occlude rider cyan at (cx*32+16).
     Domain::ChunkedMap map_disp;
     fillGround(map_disp, pG);
     addItem(map_disp, 101, 100, pWB);
@@ -273,10 +314,12 @@ void runAllTests() {
     st.player.walking = true;
     st.player.walk_offset_x = 4.0f;
     auto [cw, pxw] = renderPreview(map_disp, st);
-    auto col_w4 = sampleTopDown(pxw, fbo.getWidth(), fbo.getHeight(),
-                                cw.virtual_center_x * 32 + 16, cw.virtual_center_y * 32 + 16);
+    auto col_w4 = sampleTopDown(
+        pxw, target.getWidth(), target.getHeight(),
+        cw.virtual_center_x * 32 + 16, cw.virtual_center_y * 32 + 16);
     require(nearColor(col_w4, 240, 220, 40),
-            "WalkW ox=+4 must use lookType disp (8,8) so (101,100) wall occludes player, got " + fmtRgb(col_w4));
+            "WalkW ox=+4 must use lookType disp (8,8) so (101,100) wall occludes player, got " +
+                fmtRgb(col_w4));
     std::cout << "[PASS] IngamePreview computeWalkingTile uses lookType displacement (WalkW +4)\n";
   }
 
@@ -289,17 +332,22 @@ void runAllTests() {
     auto st = makePlayerState();
     st.player.pos = {100, 100, 7};
     auto [c0, px0] = renderPreview(map, st);
-    auto col_s = sampleTopDown(px0, fbo.getWidth(), fbo.getHeight(),
-                               c0.virtual_center_x * 32 + 16, (c0.virtual_center_y - 1) * 32 + 16);
-    require(nearColor(col_s, 40, 220, 60), "Standing player must be occluded by 1573 at (101,99), got " + fmtRgb(col_s));
+    auto col_s = sampleTopDown(
+        px0, target.getWidth(), target.getHeight(),
+        c0.virtual_center_x * 32 + 16, (c0.virtual_center_y - 1) * 32 + 16);
+    require(nearColor(col_s, 40, 220, 60),
+            "Standing player must be occluded by 1573 at (101,99), got " +
+                fmtRgb(col_s));
 
     st.player.pos = {100, 101, 7};
     st.player.walking = true;
     st.player.walk_offset_y = -16.0f;
     auto [cs, pxs] = renderPreview(map, st);
-    auto col_ws = sampleTopDown(pxs, fbo.getWidth(), fbo.getHeight(),
-                                cs.virtual_center_x * 32 + 16, cs.virtual_center_y * 32 - 20);
-    require(nearColor(col_ws, 40, 220, 60), "WalkS oy=-16 must be occluded by 1573, got " + fmtRgb(col_ws));
+    auto col_ws = sampleTopDown(
+        pxs, target.getWidth(), target.getHeight(),
+        cs.virtual_center_x * 32 + 16, cs.virtual_center_y * 32 - 20);
+    require(nearColor(col_ws, 40, 220, 60),
+            "WalkS oy=-16 must be occluded by 1573, got " + fmtRgb(col_ws));
     std::cout << "[PASS] IngamePreview 1573 vertical railing occlusion (stand & WalkS)\n";
   }
 
@@ -311,9 +359,12 @@ void runAllTests() {
     auto st = makePlayerState();
     st.player.pos = {100, 100, 7};
     auto [c0, px0] = renderPreview(map, st);
-    auto col = sampleTopDown(px0, fbo.getWidth(), fbo.getHeight(),
-                             c0.virtual_center_x * 32 + 16, (c0.virtual_center_y - 1) * 32 + 16);
-    require(nearColor(col, 30, 80, 240), "Player mount must draw IN FRONT of AlwaysOnBottom 1061 at (101,99), got " + fmtRgb(col));
+    auto col = sampleTopDown(
+        px0, target.getWidth(), target.getHeight(),
+        c0.virtual_center_x * 32 + 16, (c0.virtual_center_y - 1) * 32 + 16);
+    require(nearColor(col, 30, 80, 240),
+            "Player mount must draw IN FRONT of AlwaysOnBottom 1061 at (101,99), got " +
+                fmtRgb(col));
     std::cout << "[PASS] IngamePreview AlwaysOnBottom 1061 stays behind player\n";
   }
 
@@ -327,21 +378,30 @@ void runAllTests() {
     auto st = makePlayerState();
     st.player.pos = {100, 100, 7};
     auto [c0, px0] = renderPreview(map, st);
-    auto col_cup = sampleTopDown(px0, fbo.getWidth(), fbo.getHeight(),
-                                 (c0.virtual_center_x - 1) * 32 + 16, (c0.virtual_center_y + 1) * 32 + 16);
-    auto col_par = sampleTopDown(px0, fbo.getWidth(), fbo.getHeight(),
-                                 c0.virtual_center_x * 32 + 16, c0.virtual_center_y * 32 + 16);
-    require(nearColor(col_cup, 240, 40, 240), "Cup stacked on 1571 must draw on top, got " + fmtRgb(col_cup));
-    require(nearColor(col_par, 30, 220, 220), "Player standing on parcel must draw on top, got " + fmtRgb(col_par));
+    auto col_cup = sampleTopDown(
+        px0, target.getWidth(), target.getHeight(),
+        (c0.virtual_center_x - 1) * 32 + 16,
+        (c0.virtual_center_y + 1) * 32 + 16);
+    auto col_par = sampleTopDown(
+        px0, target.getWidth(), target.getHeight(),
+        c0.virtual_center_x * 32 + 16, c0.virtual_center_y * 32 + 16);
+    require(nearColor(col_cup, 240, 40, 240),
+            "Cup stacked on 1571 must draw on top, got " + fmtRgb(col_cup));
+    require(nearColor(col_par, 30, 220, 220),
+            "Player standing on parcel must draw on top, got " +
+                fmtRgb(col_par));
 
     Domain::ChunkedMap map_nc;
     fillGround(map_nc, pG);
     addItem(map_nc, 100, 100, pRH);
     st.player.no_clip = true;
     auto [cn, pxn] = renderPreview(map_nc, st);
-    auto col_nc = sampleTopDown(pxn, fbo.getWidth(), fbo.getHeight(),
-                                cn.virtual_center_x * 32 + 16, cn.virtual_center_y * 32 + 16);
-    require(nearColor(col_nc, 30, 220, 220), "No-Clip player standing on 1571 tile must draw on top, got " + fmtRgb(col_nc));
+    auto col_nc = sampleTopDown(
+        pxn, target.getWidth(), target.getHeight(),
+        cn.virtual_center_x * 32 + 16, cn.virtual_center_y * 32 + 16);
+    require(nearColor(col_nc, 30, 220, 220),
+            "No-Clip player standing on 1571 tile must draw on top, got " +
+                fmtRgb(col_nc));
     std::cout << "[PASS] IngamePreview cup-on-railing, player-on-parcel, and No-Clip on 1571\n";
   }
 
@@ -359,7 +419,8 @@ void runAllTests() {
       map.getOrCreateTile(100, 100, 7)->setCreature(std::move(cr));
 
       Rendering::MapRenderer mr(&cd, &sm);
-      require(mr.initialize(), "MapRenderer::initialize failed");
+      require(mr.initialize(ctx.device(), pipelines, staging),
+              "MapRenderer::initialize failed");
       Services::ViewSettings vs;
       vs.show_all_floors = false;
       vs.show_shade = false;
@@ -375,31 +436,51 @@ void runAllTests() {
       mr.setFloor(7);
 
       DummyDynamicSelection sel;
-      if (use_dynamic) mr.setSelectionProvider(&sel);
+      if (use_dynamic) {
+        mr.setSelectionProvider(&sel);
+      }
 
       Rendering::RenderState rstate(nullptr);
-      mr.render(map, rstate, 256, 256, ticks);
-      glFinish();
-      const auto px_rails = readTexture(mr.getTextureId(), 256, 256);
+      auto runMr = [&]() {
+        staging.reset();
+        require(staging.mapBatch(true), label + ": mapBatch failed");
+        SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+        Rendering::GpuFrameContext frame;
+        frame.beginFrame(ctx.device().handle(), cmd, &staging);
+        mr.render(frame, map, rstate, 256, 256, ticks);
+        frame.endFrame();
+        staging.unmapAll();
+        ctx.submitAndWait(cmd);
+        return readTarget(ctx, mr.getRenderTarget());
+      };
+
+      const auto px_rails = runMr();
       auto col_rh = sampleTopDown(px_rails, 256, 256, 128 - 32, 128);
       auto col_rv = sampleTopDown(px_rails, 256, 256, 128, 128 - 32);
-      require(nearColor(col_rh, 240, 40, 40), label + ": 1571 must occlude creature at (99,100), got " + fmtRgb(col_rh));
-      require(nearColor(col_rv, 40, 220, 60), label + ": 1573 must occlude creature at (100,99), got " + fmtRgb(col_rv));
+      require(nearColor(col_rh, 240, 40, 40),
+              label + ": 1571 must occlude creature at (99,100), got " +
+                  fmtRgb(col_rh));
+      require(nearColor(col_rv, 40, 220, 60),
+              label + ": 1573 must occlude creature at (100,99), got " +
+                  fmtRgb(col_rv));
 
-      // Swap (101,99) from 1573 to AlwaysOnBottom 1061 -> creature mount must win.
       map.getTile(101, 99, 7)->clearItems();
       addItem(map, 101, 99, pWB);
-      mr.render(map, rstate, 256, 256, ticks);
-      glFinish();
-      const auto px_wall = readTexture(mr.getTextureId(), 256, 256);
+      const auto px_wall = runMr();
       auto col_wb = sampleTopDown(px_wall, 256, 256, 128, 128 - 32);
-      require(nearColor(col_wb, 30, 80, 240), label + ": mount must draw in front of 1061 at (100,99), got " + fmtRgb(col_wb));
+      require(nearColor(col_wb, 30, 80, 240),
+              label + ": mount must draw in front of 1061 at (100,99), got " +
+                  fmtRgb(col_wb));
+
+      rstate.releaseGpuResources();
+      mr.releaseGpuResources();
       return std::array<std::array<uint8_t, 3>, 3>{col_rh, col_rv, col_wb};
     };
 
     const auto cached_cols = verifyMapCanvas(false, "Cached");
     const auto dyn_cols = verifyMapCanvas(true, "Dynamic");
-    require(cached_cols == dyn_cols, "Map Canvas cached and dynamic paths diverged!");
+    require(cached_cols == dyn_cols,
+            "Map Canvas cached and dynamic paths diverged!");
     std::cout << "[PASS] Map Canvas cached & dynamic parity (1571, 1573, AlwaysOnBottom 1061)\n";
   }
 
@@ -421,16 +502,21 @@ void runAllTests() {
     std::cout << "[PASS] Mixed-size sprite_ids TileOcclusionRules scan (P2-02)\n";
   }
 
-  WallOcclusionTest::runGroundlessRailingsOtbmTest(cd, fbo, renderPreview, require);
+  WallOcclusionTest::runGroundlessRailingsOtbmTest(cd, target, renderPreview,
+                                                   require);
 
-  require(glGetError() == GL_NO_ERROR, "GL error during WallOcclusionGlTests");
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
+  staging.shutdown();
+  pipelines.shutdown();
+  ctx.assertZeroValidationErrors();
 }
 
 } // namespace
 
 int main() {
   try {
-    GlContextGuard gl;
     runAllTests();
     std::cout << "All WallOcclusionGlTests passed.\n";
     return 0;

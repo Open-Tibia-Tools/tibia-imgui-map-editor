@@ -1,29 +1,35 @@
-#include "Tests/SdlGlTestGuard.h"
-
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 #include "IO/Protobuf/ProtobufSpriteStore.h"
 #include "IO/Readers/DatReaderBase.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Backend/TileInstance.h"
-#include "Rendering/Core/PixelBufferObject.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
+#include "Rendering/Core/SpriteUploadStager.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Resources/AtlasManager.h"
-#include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Resources/TextureAtlas.h"
 #include "Rendering/Sprites/CreatureSpriteService.h"
 #include "Rendering/Sprites/ItemCompositor.h"
+#include "Rendering/Tile/ChunkSpriteCache.h"
+#include "Services/StoragePaths.h"
+#include "Tests/GpuTestContext.h"
 
-#include <glm/glm.hpp>
-
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -51,11 +57,6 @@ void requireNear(float actual, float expected, const std::string &msg) {
   }
 }
 
-struct GlContextGuard {
-  TestSupport::SdlGlTestGuard guard;
-  GlContextGuard() : guard("LargeSpriteGlTests", 128, 128) {}
-};
-
 class SyntheticSpriteSource final : public IO::ISpriteSource {
 public:
   void registerSprite(uint32_t id, uint16_t w, uint16_t h, uint8_t r, uint8_t g,
@@ -69,15 +70,17 @@ public:
   std::pair<uint16_t, uint16_t>
   getSpriteDimensions(uint32_t sprite_id) const override {
     auto it = entries_.find(sprite_id);
-    if (it == entries_.end())
+    if (it == entries_.end()) {
       return {32, 32};
+    }
     return {it->second.w, it->second.h};
   }
   std::optional<IO::DecodedSprite>
   loadDecodedSprite(uint32_t sprite_id) override {
     auto it = entries_.find(sprite_id);
-    if (it == entries_.end())
+    if (it == entries_.end()) {
       return std::nullopt;
+    }
     IO::DecodedSprite spr;
     spr.width = it->second.w;
     spr.height = it->second.h;
@@ -101,60 +104,79 @@ private:
   uint32_t max_id_ = 0;
 };
 
-void testShadersAndBatchPipeline(const fs::path &shader_dir) {
-  auto tile_shader = Rendering::ShaderLoader::loadFromFiles(
-      shader_dir / "tile_batch.vert", shader_dir / "tile_batch.frag");
-  require(tile_shader && tile_shader->isValid(),
-          "tile_batch shader compilation/link failed");
-
-  auto sprite_shader = Rendering::ShaderLoader::loadFromFiles(
-      shader_dir / "sprite_batch.vert", shader_dir / "sprite_batch.frag");
-  require(sprite_shader && sprite_shader->isValid(),
-          "sprite_batch shader compilation/link failed");
+void testShadersAndBatchPipeline(TestSupport::GpuTestContext &ctx,
+                                 Rendering::GpuPipelineCache &pipelines,
+                                 Rendering::GpuStagingRing &staging,
+                                 const fs::path &shader_dir) {
+  require(pipelines.getOrCreate(Rendering::PipelineId::TileBatchPreserveDest,
+                                Rendering::GpuRenderTarget::FORMAT) != nullptr,
+          "tile_batch pipeline creation failed");
+  require(pipelines.getOrCreate(Rendering::PipelineId::SpriteBatchPreserveDest,
+                                Rendering::GpuRenderTarget::FORMAT) != nullptr,
+          "sprite_batch pipeline creation failed");
 
   Rendering::SpriteBatch batch(shader_dir);
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  require(glGetError() == GL_NO_ERROR, "GL error after shader & batch init");
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  batch.shutdown();
 }
 
-void checkNoGlError(const char *step) {
-  GLenum err = glGetError();
-  if (err != GL_NO_ERROR) {
-    throw std::runtime_error(std::string("GL error at ") + step + ": " +
-                             std::to_string(err));
-  }
-}
-
-void testPboAtlasUnInsetUvsAndPreallocation(const fs::path &shader_dir) {
+void testStagerAtlasUnInsetUvsAndRender(TestSupport::GpuTestContext &ctx,
+                                        Rendering::GpuPipelineCache &pipelines,
+                                        Rendering::GpuStagingRing &staging,
+                                        const fs::path &shader_dir) {
   Rendering::AtlasManager atlas;
-  Rendering::PixelBufferObject pbo;
-  require(pbo.initialize(), "PBO initialize failed");
-  checkNoGlError("pbo.initialize");
+  require(atlas.initialize(ctx.device()), "AtlasManager::initialize failed");
 
-  std::vector<uint8_t> px32(32 * 32 * 4, 200);
-  std::vector<uint8_t> px64x32(64 * 32 * 4, 210);
-  std::vector<uint8_t> px32x64(32 * 64 * 4, 220);
-  std::vector<uint8_t> px64(64 * 64 * 4, 230);
+  Rendering::SpriteUploadStager stager;
+  require(stager.initialize(ctx.device().handle(), 4u * 1024u * 1024u),
+          "SpriteUploadStager::initialize failed");
+  require(stager.beginBatch(true), "SpriteUploadStager::beginBatch failed");
 
-  require(pbo.stageSprite(10, px32.data(), 32, 32), "stage 32x32 failed");
-  require(pbo.stageSprite(11, px64x32.data(), 64, 32), "stage 64x32 failed");
-  require(pbo.stageSprite(12, px32x64.data(), 32, 64), "stage 32x64 failed");
-  require(pbo.stageSprite(13, px64.data(), 64, 64), "stage 64x64 failed");
-  checkNoGlError("pbo.stageSprite");
-  require(pbo.uploadToAtlas(atlas) == 4, "Expected 4 PBO uploads");
-  checkNoGlError("pbo.uploadToAtlas");
+  auto makeSolidRgba = [](int w, int h, uint8_t rgb) {
+    std::vector<uint8_t> buf(static_cast<size_t>(w) * h * 4u, rgb);
+    for (size_t i = 3; i < buf.size(); i += 4u) {
+      buf[i] = 255u;
+    }
+    return buf;
+  };
+  std::vector<uint8_t> px32 = makeSolidRgba(32, 32, 200);
+  std::vector<uint8_t> px64x32 = makeSolidRgba(64, 32, 210);
+  std::vector<uint8_t> px32x64 = makeSolidRgba(32, 64, 220);
+  std::vector<uint8_t> px64 = makeSolidRgba(64, 64, 230);
 
-  // 32 GPU layers pre-allocated; 1 Uniform1x1 + 1 MultiCellShelf active; 0 reallocations
-  require(atlas.getAllocatedLayerCount() == 32,
-          "Expected 32 pre-allocated GPU layers, got " +
+  SDL_GPUCommandBuffer *cmd_up = ctx.acquireCommandBuffer();
+  SDL_GPUCopyPass *cp_up = SDL_BeginGPUCopyPass(cmd_up);
+  require(cp_up != nullptr, "SDL_BeginGPUCopyPass failed");
+  require(atlas.addSpriteFromStager(10, stager, px32.data(), 32, 32, cp_up) !=
+              nullptr,
+          "stage 32x32 failed");
+  require(atlas.addSpriteFromStager(11, stager, px64x32.data(), 64, 32, cp_up) !=
+              nullptr,
+          "stage 64x32 failed");
+  require(atlas.addSpriteFromStager(12, stager, px32x64.data(), 32, 64, cp_up) !=
+              nullptr,
+          "stage 32x64 failed");
+  require(atlas.addSpriteFromStager(13, stager, px64.data(), 64, 64, cp_up) !=
+              nullptr,
+          "stage 64x64 failed");
+  stager.flush(cp_up);
+  SDL_EndGPUCopyPass(cp_up);
+  ctx.submitAndWait(cmd_up);
+  stager.reset();
+
+  // INITIAL_LAYERS (2) pre-allocated; 1 Uniform1x1 + 1 MultiCellShelf active; 0 expansions
+  require(atlas.getAllocatedLayerCount() == Rendering::TextureAtlas::INITIAL_LAYERS,
+          "Expected pre-allocated GPU layers to match INITIAL_LAYERS, got " +
               std::to_string(atlas.getAllocatedLayerCount()));
   require(atlas.getLayerCount() == 2,
           "Expected 2 active layers (Uniform1x1 + MultiCellShelf), got " +
               std::to_string(atlas.getLayerCount()));
-  require(atlas.getAtlasVersion() == 0,
-          "Atlas version must remain 0 without premature reallocation");
+  require(atlas.getAtlasVersion() == 1,
+          "Atlas version must remain 1 without expansion");
 
-  constexpr float inv_atlas = 1.0f / static_cast<float>(Rendering::TextureAtlas::ATLAS_SIZE);
+  constexpr float inv_atlas =
+      1.0f / static_cast<float>(Rendering::TextureAtlas::ATLAS_SIZE);
   struct ExpectedDims {
     uint32_t id;
     int32_t w;
@@ -170,7 +192,8 @@ void testPboAtlasUnInsetUvsAndPreallocation(const fs::path &shader_dir) {
   }};
   for (const auto &e : expected) {
     const auto *reg = atlas.getRegion(e.id);
-    require(reg != nullptr, "Missing AtlasRegion for sprite " + std::to_string(e.id));
+    require(reg != nullptr,
+            "Missing AtlasRegion for sprite " + std::to_string(e.id));
     require(reg->pixel_width == e.w && reg->pixel_height == e.h,
             "AtlasRegion pixel dimensions mismatch");
     require(reg->slot_width == e.sw && reg->slot_height == e.sh,
@@ -187,42 +210,105 @@ void testPboAtlasUnInsetUvsAndPreallocation(const fs::path &shader_dir) {
                 "v_max must be exact un-inset");
   }
 
-  // Exercise SpriteBatch both in dynamic (SpriteInstance) and cached (TileInstance) modes
   Rendering::SpriteAtlasLUT lut;
-  require(lut.initialize(), "SpriteAtlasLUT::initialize failed");
+  require(lut.initialize(ctx.device()), "SpriteAtlasLUT::initialize failed");
   for (const auto &e : expected) {
-    lut.update(e.id, *atlas.getRegion(e.id));
+    lut.stageUpdate(e.id, *atlas.getRegion(e.id));
   }
+  lut.flushDirty(ctx.device());
 
   Rendering::SpriteBatch batch(shader_dir);
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  const glm::mat4 proj(1.0f);
-  batch.begin(proj);
-  batch.draw(0.0f, 0.0f, 64.0f, 32.0f, *atlas.getRegion(11));
-  batch.draw(32.0f, 0.0f, 64.0f, 64.0f, *atlas.getRegion(13));
-  batch.end(atlas);
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
 
-  std::array<Rendering::TileInstance, 2> tiles{};
+  constexpr int kW = 128;
+  constexpr int kH = 128;
+  Rendering::GpuRenderTarget rt_dyn(ctx.device().handle());
+  Rendering::GpuRenderTarget rt_cached(ctx.device().handle());
+  require(rt_dyn.resize(kW, kH) && rt_cached.resize(kW, kH),
+          "GpuRenderTarget::resize failed");
+  const glm::mat4 proj = glm::ortho(0.0f, static_cast<float>(kW),
+                                    static_cast<float>(kH), 0.0f, -1.0f, 1.0f);
+
+  // Dynamic SpriteBatch render
+  {
+    staging.reset();
+    require(staging.mapBatch(true), "mapBatch dynamic failed");
+    batch.begin(proj);
+    batch.draw(0.0f, 0.0f, 64.0f, 32.0f, *atlas.getRegion(11));
+    batch.draw(32.0f, 0.0f, 64.0f, 64.0f, *atlas.getRegion(13));
+    staging.unmapAll();
+
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+
+    const SDL_GPUColorTargetInfo ct =
+        rt_dyn.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+    batch.record(cmd, rp, atlas, rt_dyn.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+  }
+
+  // Cached TileInstance + ChunkSpriteCache + MDI render
+  Rendering::ChunkSpriteCache chunk_cache;
+  chunk_cache.setGpuDevice(&ctx.device());
+  auto *cached = chunk_cache.getOrCreate(0, 0, 7);
+  require(cached != nullptr, "ChunkSpriteCache::getOrCreate failed");
+  std::vector<Rendering::TileInstance> tiles(2);
   tiles[0].x = 0.0f; tiles[0].y = 0.0f; tiles[0].w = 64.0f; tiles[0].h = 32.0f;
   tiles[0].sprite_id = 11;
   tiles[1].x = 32.0f; tiles[1].y = 0.0f; tiles[1].w = 64.0f; tiles[1].h = 64.0f;
   tiles[1].sprite_id = 13;
 
-  GLuint vbo = 0;
-  glGenBuffers(1, &vbo);
-  glBindBuffer(GL_ARRAY_BUFFER, vbo);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(tiles), tiles.data(), GL_STATIC_DRAW);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  {
+    staging.reset();
+    require(staging.mapBatch(true), "mapBatch cached failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+    require(chunk_cache.uploadTiles(cached, tiles, cp, &staging),
+            "ChunkSpriteCache::uploadTiles failed");
+    SDL_EndGPUCopyPass(cp);
+    staging.unmapAll();
 
-  batch.beginTileBatch(proj, atlas, lut);
-  batch.drawTileInstances(vbo, tiles.size(), atlas, lut);
-  batch.endTileBatch();
-  glDeleteBuffers(1, &vbo);
+    const SDL_GPUColorTargetInfo ct =
+        rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+    batch.beginTiles(proj);
+    batch.recordTileSetup(cmd, rp, atlas, lut, rt_cached.format());
+    Rendering::MultiDrawIndirectRenderer mdi;
+    mdi.addDrawRange(cached->base_instance, cached->instance_count);
+    mdi.drawQueued(rp, chunk_cache.getSlabBuffer(cached->slab_index));
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+  }
 
-  require(glGetError() == GL_NO_ERROR, "GL error after SpriteBatch render");
+  std::vector<uint8_t> px_dyn, px_cached;
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), rt_dyn.texture(), kW, kH, px_dyn) &&
+              Rendering::GpuReadback::downloadTextureRgba(
+                  ctx.device(), rt_cached.texture(), kW, kH, px_cached),
+          "GpuReadback failed");
+  require(px_dyn == px_cached,
+          "LargeSprite dynamic vs cached parity mismatch");
+  require(px_dyn[16 * kW * 4 + 16 * 4] == 210u &&
+              px_dyn[48 * kW * 4 + 64 * 4] == 230u,
+          "LargeSprite rendered pixel values mismatch");
+
+  chunk_cache.clear();
+  batch.shutdown();
+  lut.shutdown();
+  stager.shutdown();
+  atlas.shutdown();
 }
 
-void testCompositorsAndOverlayCache() {
+void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->registerSprite(1, 32, 32, 255, 0, 0);
   src->registerSprite(2, 64, 32, 0, 255, 0);
@@ -232,6 +318,7 @@ void testCompositorsAndOverlayCache() {
 
   // 1. ItemCompositor (1x1 64x32 and 2x2 mixed -> 96x96)
   Services::ItemCompositor item_comp(src);
+  item_comp.setGpuDevice(&ctx.device());
   Domain::ItemType item_single;
   item_single.client_id = 1001;
   item_single.width = 1;
@@ -254,7 +341,9 @@ void testCompositorsAndOverlayCache() {
 
   // 2. CreatureSpriteService
   Rendering::AtlasManager atlas;
+  require(atlas.initialize(ctx.device()), "AtlasManager::initialize failed");
   Services::CreatureSpriteService creature_svc(src, atlas);
+  creature_svc.setGpuDevice(&ctx.device());
   auto *outfit_tex =
       creature_svc.getColorizedOutfitSprite(4, 5, 10, 20, 30, 40);
   require(outfit_tex && outfit_tex->getWidth() == 64 &&
@@ -280,15 +369,27 @@ void testCompositorsAndOverlayCache() {
               comp_creature->getHeight() == 96,
           "CreatureSpriteService 2x2 composited dimensions mismatch");
 
-  // 3. OverlaySpriteCache
-  Rendering::OverlaySpriteCache overlay_cache(src);
+  // 3. OverlaySpriteCache + GpuReadback pixel verification
+  Rendering::OverlaySpriteCache overlay_cache(src, &ctx.device());
   auto &ov2 = overlay_cache.getTextureOrPlaceholder(2);
   auto &ov4 = overlay_cache.getTextureOrPlaceholder(4);
   require(ov2.getWidth() == 64 && ov2.getHeight() == 32,
           "OverlaySpriteCache 64x32 dimensions mismatch");
   require(ov4.getWidth() == 64 && ov4.getHeight() == 64,
           "OverlaySpriteCache 64x64 dimensions mismatch");
-  require(glGetError() == GL_NO_ERROR, "GL error after compositors/overlay");
+
+  std::vector<uint8_t> ov2_rgba;
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), ov2.gpuHandle(), 64u, 32u, ov2_rgba),
+          "GpuReadback failed on OverlaySpriteCache 64x32 texture");
+  require(ov2_rgba[0] == 0u && ov2_rgba[1] == 255u && ov2_rgba[2] == 0u &&
+              ov2_rgba[3] == 255u,
+          "OverlaySpriteCache 64x32 pixel color mismatch");
+
+  overlay_cache.clearCache();
+  creature_svc.clearCache();
+  atlas.shutdown();
+  item_comp.clearCache();
 }
 
 fs::path resolveTestyDir() {
@@ -297,24 +398,26 @@ fs::path resolveTestyDir() {
   char *raw = nullptr;
   size_t len = 0;
   if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
-    if (*raw != '\0')
+    if (*raw != '\0') {
       testy_dir = raw;
+    }
     std::free(raw);
   }
 #else
   if (const char *env_dir = std::getenv("TME_TESTY_DIR")) {
-    if (*env_dir != '\0')
+    if (*env_dir != '\0') {
       testy_dir = env_dir;
+    }
   }
 #endif
   return testy_dir;
 }
 
-void testConditionalTesty1525Gl() {
+void testConditionalTesty1525Gpu(TestSupport::GpuTestContext &ctx) {
   const fs::path catalog_path = resolveTestyDir() / "tibia-client-15.25.0a00a0" /
                                 "assets" / "catalog-content.json";
   if (!fs::exists(catalog_path)) {
-    std::cout << "[LargeSpriteGlTests] Skipping Testy 15.25 GL check "
+    std::cout << "[LargeSpriteGlTests] Skipping Testy 15.25 GPU check "
                  "(catalog not found)\n";
     return;
   }
@@ -329,8 +432,9 @@ void testConditionalTesty1525Gl() {
       const uint32_t id = (sheet.firstSpriteId == 0 && sheet.lastSpriteId >= 1)
                               ? 1u
                               : sheet.firstSpriteId;
-      if (id != 0)
+      if (id != 0) {
         sample_ids[sheet.spriteType] = id;
+      }
     }
   }
   for (uint8_t t = 0; t < 4; ++t) {
@@ -342,13 +446,16 @@ void testConditionalTesty1525Gl() {
       {{32, 32}, {32, 64}, {64, 32}, {64, 64}}};
 
   Rendering::AtlasManager atlas;
+  require(atlas.initialize(ctx.device()), "Testy AtlasManager init failed");
   Services::ItemCompositor compositor(store);
-  Rendering::OverlaySpriteCache overlay(store);
+  compositor.setGpuDevice(&ctx.device());
+  Rendering::OverlaySpriteCache overlay(store, &ctx.device());
 
   for (size_t t = 0; t < 4; ++t) {
     const uint32_t id = sample_ids[t];
     auto dec = store->loadDecodedSprite(id);
-    require(dec && dec->valid(), "Testy decode failed for sprite " + std::to_string(id));
+    require(dec && dec->valid(),
+            "Testy decode failed for sprite " + std::to_string(id));
     require(dec->width == expected_dims[t].first &&
                 dec->height == expected_dims[t].second,
             "Testy sprite dims mismatch");
@@ -368,15 +475,18 @@ void testConditionalTesty1525Gl() {
   multi.client_id = 9999;
   multi.width = 2;
   multi.height = 2;
-  multi.sprite_ids = {sample_ids[0], sample_ids[2], sample_ids[1], sample_ids[3]};
+  multi.sprite_ids = {sample_ids[0], sample_ids[2], sample_ids[1],
+                      sample_ids[3]};
   auto *comp_tex = compositor.getCompositedItemTexture(&multi);
   require(comp_tex && comp_tex->getWidth() == 96 && comp_tex->getHeight() == 96,
           "Testy ItemCompositor 2x2 mixed dimensions mismatch");
-  require(atlas.getAtlasVersion() == 0,
-          "Testy sample upload should fit inside 32 pre-allocated layers");
-  require(glGetError() == GL_NO_ERROR, "GL error during Testy 15.25 check");
+  require(atlas.getAtlasVersion() == 1,
+          "Testy sample upload should fit inside initial pre-allocated layers");
 
-  std::cout << "[Testy 15.25 GL] Verified 32x32, 32x64, 64x32, 64x64 sprites "
+  overlay.clearCache();
+  compositor.clearCache();
+  atlas.shutdown();
+  std::cout << "[Testy 15.25 GPU] Verified 32x32, 32x64, 64x32, 64x64 sprites "
                "through AtlasManager + ItemCompositor + OverlaySpriteCache\n";
 }
 
@@ -384,12 +494,23 @@ void testConditionalTesty1525Gl() {
 
 int main() {
   try {
-    GlContextGuard gl_guard;
-    const fs::path shader_dir = fs::path(LARGE_SPRITE_GL_SOURCE_DIR) / "shaders";
-    testShadersAndBatchPipeline(shader_dir);
-    testPboAtlasUnInsetUvsAndPreallocation(shader_dir);
-    testCompositorsAndOverlayCache();
-    testConditionalTesty1525Gl();
+    TestSupport::GpuTestContext ctx(true);
+    const fs::path shader_dir = Services::StoragePaths::findBundledShadersDir();
+    Rendering::GpuPipelineCache pipelines;
+    require(pipelines.initialize(ctx.device().handle(), shader_dir),
+            "GpuPipelineCache::initialize failed");
+    Rendering::GpuStagingRing staging;
+    require(staging.initialize(ctx.device().handle()),
+            "GpuStagingRing::initialize failed");
+
+    testShadersAndBatchPipeline(ctx, pipelines, staging, shader_dir);
+    testStagerAtlasUnInsetUvsAndRender(ctx, pipelines, staging, shader_dir);
+    testCompositorsAndOverlayCache(ctx);
+    testConditionalTesty1525Gpu(ctx);
+
+    staging.shutdown();
+    pipelines.shutdown();
+    ctx.assertZeroValidationErrors();
     std::cout << "LargeSpriteGlTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

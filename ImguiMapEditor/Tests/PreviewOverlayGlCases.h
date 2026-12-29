@@ -8,27 +8,110 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Presentation/Overlays/OverlayManager.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/PreviewRenderTraversal.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
-#include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Core/ImGuiContextData.h"
+#include "UI/Map/IMapOverlayHost.h"
 #include "UI/Utils/ImGuiTexture.h"
 
-#include <glm/vec2.hpp>
-
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
+#include <glm/vec2.hpp>
+#include <imgui.h>
+#include <imgui_impl_sdlgpu3.h>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace PreviewOverlayGlCases {
+
+struct ScopedSdlGpuImGui {
+  MapEditor::UI::ImGuiContextData imgui_context_data{};
+  ImGuiContext *prev = nullptr;
+  ImGuiContext *ctx = nullptr;
+  OverlayGlTests::GpuHarness &gpu;
+  OverlayGlTests::OffscreenTarget target;
+
+  ScopedSdlGpuImGui(OverlayGlTests::GpuHarness &harness, int w, int h)
+      : gpu(harness), target(harness.device(), w, h, 0.0f, 0.0f, 0.0f, 1.0f) {
+    IMGUI_CHECKVERSION();
+    prev = ImGui::GetCurrentContext();
+    ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(ctx);
+    (void)MapEditor::UI::attachImGuiContextData(&imgui_context_data);
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(static_cast<float>(w), static_cast<float>(h));
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+
+    ImGui_ImplSDLGPU3_InitInfo init_info{};
+    init_info.Device = gpu.device().handle();
+    init_info.ColorTargetFormat = MapEditor::Rendering::GpuRenderTarget::FORMAT;
+    init_info.MSAASamples = SDL_GPU_SAMPLECOUNT_1;
+    OverlayGlTests::requireCheck(ImGui_ImplSDLGPU3_Init(&init_info),
+                                 "ImGui_ImplSDLGPU3_Init failed");
+    ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
+    MapEditor::UI::SetSamplerCallbacks(MapEditor::UI::SamplerCallbacks{
+        .set_nearest = pio.DrawCallback_SetSamplerNearest,
+        .set_linear = pio.DrawCallback_SetSamplerLinear,
+        .reset_render_state = pio.DrawCallback_ResetRenderState,
+    });
+  }
+
+  ~ScopedSdlGpuImGui() {
+    MapEditor::UI::SetSamplerCallbacks({});
+    ImGui::SetCurrentContext(ctx);
+    ImGui_ImplSDLGPU3_Shutdown();
+    (void)MapEditor::UI::detachImGuiContextData(&imgui_context_data);
+    ImGui::DestroyContext(ctx);
+    ImGui::SetCurrentContext(prev);
+  }
+
+  ScopedSdlGpuImGui(const ScopedSdlGpuImGui &) = delete;
+  ScopedSdlGpuImGui &operator=(const ScopedSdlGpuImGui &) = delete;
+
+  template <typename Fn>
+  std::vector<uint8_t> renderFrame(Fn &&fn) {
+    gpu.runSingleFrame([&](MapEditor::Rendering::GpuFrameContext &frame,
+                           SDL_GPUCommandBuffer *cmd) {
+      ImGui_ImplSDLGPU3_NewFrame();
+      ImGui::NewFrame();
+      fn(frame);
+      ImGui::Render();
+
+      frame.setSwapchainTarget(target.target.texture(),
+                               static_cast<uint32_t>(target.w),
+                               static_cast<uint32_t>(target.h),
+                               target.target.format());
+      OverlayGlTests::requireCheck(frame.flushPendingOverlayUploads(),
+                                   "flushPendingOverlayUploads failed");
+      ImGui_ImplSDLGPU3_PrepareDrawData(ImGui::GetDrawData(), cmd);
+
+      const SDL_GPUColorTargetInfo ct =
+          target.target.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+      SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+      OverlayGlTests::requireCheck(rp != nullptr,
+                                   "SDL_BeginGPURenderPass failed");
+      frame.setActiveSwapchainRenderPass(rp);
+      ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd, rp);
+      frame.setActiveSwapchainRenderPass(nullptr);
+      SDL_EndGPURenderPass(rp);
+    });
+    return target.readRgba();
+  }
+};
 
 inline std::shared_ptr<OverlayGlTests::SolidSpriteSource>
 makeFluidSpriteSource() {
@@ -54,7 +137,6 @@ makeFluidOccluderItemDefs() {
   groundDef.group = ItemGroup::Ground;
   groundDef.sprite_ids = {100};
 
-  // Layer-3 OnTop fluid container whose draw_offset=(8,8) at (6,6,7) overlaps (5,5,7).
   ItemDefinition fluidOnTop{};
   fluidOnTop.server_id = 500;
   fluidOnTop.client_id = 500;
@@ -69,11 +151,11 @@ makeFluidOccluderItemDefs() {
 }
 
 inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
-    const std::filesystem::path &shadersDir) {
+    OverlayGlTests::GpuHarness &gpu) {
   using namespace MapEditor;
   using OverlayGlTests::requireCheck;
 
-  TestHarness::ScopedHeadlessImGui imgui;
+  ScopedSdlGpuImGui imgui(gpu, 512, 512);
 
   auto src = makeFluidSpriteSource();
   src->add(300, 250, 40, 40);  // Colliding Monster outfit sprite
@@ -82,7 +164,6 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
   Services::ClientDataService cd;
   cd.getMutableItemDefinitionStore().setItems(makeFluidOccluderItemDefs());
 
-  // Register colliding Monster & NPC "Armenius" with distinct lookTypes/sprites.
   TestHarness::ScopedTempDir tmp("tme_preview_draw_parity");
   const auto monXml = tmp.path / "monsters.xml";
   const auto npcXml = tmp.path / "npcs.xml";
@@ -95,7 +176,7 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
     out << R"(<npcs><npc name="Armenius" looktype="20"/></npcs>)";
   }
   requireCheck(cd.loadCreatureData(monXml) && cd.loadCreatureData(npcXml),
-               "Failed to load colliding creature XMLs for PreviewOverlayDraw test");
+               "Failed to load colliding creature XMLs");
 
   auto makeOutfit = [](uint16_t id, uint32_t spriteId) {
     IO::ClientItem o{};
@@ -120,21 +201,19 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
   fluidItem->setType(cd.getItemTypeByServerId(500));
   occTile->addItemDirect(std::move(fluidItem));
 
-  Rendering::OverlaySpriteCache spriteCache(src);
-  const auto noneTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
-      spriteCache.getTextureOrPlaceholder(200).id()));
-  const auto bloodTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
-      spriteCache.getTextureOrPlaceholder(202).id()));
-  const auto monTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
-      spriteCache.getTextureOrPlaceholder(300).id()));
-  const auto npcTexId = UI::toImTextureId(Core::TextureHandle::fromUint(
-      spriteCache.getTextureOrPlaceholder(301).id()));
+  Rendering::OverlaySpriteCache spriteCache(src, &gpu.device());
+  const auto noneTexId = UI::toImTextureId(
+      spriteCache.getTextureOrPlaceholder(200).textureHandle());
+  const auto bloodTexId = UI::toImTextureId(
+      spriteCache.getTextureOrPlaceholder(202).textureHandle());
+  const auto monTexId = UI::toImTextureId(
+      spriteCache.getTextureOrPlaceholder(300).textureHandle());
+  const auto npcTexId = UI::toImTextureId(
+      spriteCache.getTextureOrPlaceholder(301).textureHandle());
   requireCheck(noneTexId != bloodTexId && monTexId != npcTexId,
-               "Precondition: distinct sprites must allocate distinct GL texture IDs");
+               "Precondition: distinct sprites must allocate distinct GPU texture IDs");
 
-  // 1) Layer-3 OnTop fluid occluder must render BLOOD sprite (explicit_subtype), not LIQUID_NONE.
   Presentation::PreviewOverlay overlay;
-  overlay.setShaderDirectory(shadersDir);
   std::vector<Services::Preview::PreviewTileData> tiles;
   Services::Preview::PreviewTileData prevTile(0, 0, 0);
   prevTile.addItem(100);
@@ -142,10 +221,11 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
 
   bool sawBloodTex = false;
   bool sawNoneTex = false;
-  TestHarness::runImGuiFrame([&] {
+  (void)imgui.renderFrame([&](Rendering::GpuFrameContext &) {
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
     ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
-    ImGui::Begin("PreviewDrawFluidTest");
+    ImGui::Begin("PreviewDrawFluidTest", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const int cmdStart =
         (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
@@ -174,21 +254,17 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
         continue;
       }
       const ImTextureID tid = cmd.GetTexID();
-      if (tid == bloodTexId) {
-        sawBloodTex = true;
-      }
-      if (tid == noneTexId) {
-        sawNoneTex = true;
-      }
+      if (tid == bloodTexId) sawBloodTex = true;
+      if (tid == noneTexId) sawNoneTex = true;
     }
     ImGui::End();
   });
   requireCheck(
       sawBloodTex && !sawNoneTex,
-      "PreviewOverlayDraw Layer-3 OnTop fluid occluder must honor explicit_subtype (LIQUID_BLOOD, not LIQUID_NONE)");
+      "PreviewOverlay Layer-3 OnTop fluid occluder must honor explicit_subtype (LIQUID_BLOOD)");
 
-  // 2) Kind-strict creature_is_npc outfit fallback in PreviewOverlayAtlas/Draw.
   Services::SpriteManager spriteMgr(src, true);
+  spriteMgr.setGpuDevice(&gpu.device());
   requireCheck(spriteMgr.initializeAsync(1),
                "SpriteManager::initializeAsync failed");
 
@@ -203,10 +279,12 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
 
     outSawNpc = false;
     outSawMon = false;
-    TestHarness::runImGuiFrame([&] {
+    (void)imgui.renderFrame([&](Rendering::GpuFrameContext &) {
       ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
       ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
-      ImGui::Begin("PreviewDrawCreatureKindTest");
+      ImGui::Begin("PreviewDrawCreatureKindTest", nullptr,
+                   ImGuiWindowFlags_NoDecoration |
+                       ImGuiWindowFlags_NoBackground);
       ImDrawList *dl = ImGui::GetWindowDrawList();
       const int cmdStart =
           (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
@@ -235,12 +313,8 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
           continue;
         }
         const ImTextureID tid = cmd.GetTexID();
-        if (tid == npcTexId) {
-          outSawNpc = true;
-        }
-        if (tid == monTexId) {
-          outSawMon = true;
-        }
+        if (tid == npcTexId) outSawNpc = true;
+        if (tid == monTexId) outSawMon = true;
       }
       ImGui::End();
     });
@@ -254,26 +328,29 @@ inline void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
   runCreatureFallback(false, 3u, sawNpcTex, sawMonTex);
   requireCheck(sawMonTex && !sawNpcTex,
                "PreviewOverlay creature fallback (is_npc=false) must use Monster outfit sprite");
-  requireCheck(glGetError() == GL_NO_ERROR,
-               "GL error in PreviewOverlayDraw Layer-3 fluid & creature_is_npc test");
+
+  overlay.shutdownGpu();
+  spriteMgr.shutdownGpu();
+  spriteCache.clearCache();
+  std::cout << "[PASS] PreviewOverlayGlCases::testPreviewOverlayDrawLayer3FluidAndKindStrictCreature\n";
 }
 
 inline void testPreviewOverlayAtlasLayer3FluidOccluder(
-    const std::filesystem::path &shadersDir) {
+    OverlayGlTests::GpuHarness &gpu) {
   using namespace MapEditor;
-  using OverlayGlTests::OffscreenFbo;
   using OverlayGlTests::requireCheck;
+  using OverlayGlTests::sampleTopDownRgba;
 
-  TestHarness::ScopedHeadlessImGui imgui(ImVec2(128.0f, 128.0f));
+  ScopedSdlGpuImGui imgui(gpu, 128, 128);
 
   auto src = makeFluidSpriteSource();
   Services::ClientDataService cd;
   cd.getMutableItemDefinitionStore().setItems(makeFluidOccluderItemDefs());
 
   Services::SpriteManager spriteMgr(src, true);
-  requireCheck(spriteMgr.initializeAsync(1),
-               "SpriteManager::initializeAsync failed");
-  requireCheck(spriteMgr.preloadSprite(100) != nullptr &&
+  spriteMgr.setGpuDevice(&gpu.device());
+  requireCheck(spriteMgr.initializeAsync(1) &&
+                   spriteMgr.preloadSprite(100) != nullptr &&
                    spriteMgr.preloadSprite(200) != nullptr &&
                    spriteMgr.preloadSprite(202) != nullptr,
                "Failed to preload fluid occluder sprites into SpriteManager atlas");
@@ -286,19 +363,19 @@ inline void testPreviewOverlayAtlasLayer3FluidOccluder(
   fluidItem->setType(cd.getItemTypeByServerId(500));
   occTile->addItemDirect(std::move(fluidItem));
 
-  Rendering::OverlaySpriteCache spriteCache(src);
+  Rendering::OverlaySpriteCache spriteCache(src, &gpu.device());
   Presentation::PreviewOverlay overlay;
-  overlay.setShaderDirectory(shadersDir);
+  requireCheck(
+      overlay.initializeGpu(gpu.device(), gpu.pipelines, &gpu.staging),
+      "PreviewOverlay::initializeGpu failed");
 
   std::vector<Services::Preview::PreviewTileData> tiles;
   Services::Preview::PreviewTileData prevTile(0, 0, 0);
   prevTile.addItem(100);
   tiles.push_back(std::move(prevTile));
 
-  // Issue two atlas preview renders in the SAME ImGui frame to simultaneously
-  // verify Layer-3 explicit_subtype fluid occlusion on the GPU atlas path and
-  // deque-backed ImDrawList callback payload stability across multiple calls.
-  TestHarness::runImGuiFrame([&] {
+  // Issue two GPU atlas preview renders in the SAME ImGui frame via ImGui_ImplSDLGPU3
+  const auto px = imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     overlay.render(Presentation::PreviewRenderRequest{
         .drawList = dl,
@@ -316,6 +393,7 @@ inline void testPreviewOverlayAtlasLayer3FluidOccluder(
         .currentFloor = 7,
         .previewRevision = 10u,
         .providerId = 4u,
+        .gpuFrameContext = &frame,
     });
     overlay.render(Presentation::PreviewRenderRequest{
         .drawList = dl,
@@ -333,49 +411,54 @@ inline void testPreviewOverlayAtlasLayer3FluidOccluder(
         .currentFloor = 7,
         .previewRevision = 10u,
         .providerId = 4u,
+        .gpuFrameContext = &frame,
     });
   });
 
-  OffscreenFbo fbo(128, 128);
-  fbo.clear(0.0f, 0.0f, 0.0f, 1.0f);
-  ImDrawData *dd = ImGui::GetDrawData();
-  requireCheck(dd != nullptr, "Expected ImDrawData after ImGui::Render()");
-  size_t atlasCallbacks = 0;
-  for (int i = 0; i < dd->CmdListsCount; ++i) {
-    const ImDrawList *cmdList = dd->CmdLists[i];
-    for (int j = 0; j < cmdList->CmdBuffer.Size; ++j) {
-      const ImDrawCmd &cmd = cmdList->CmdBuffer[j];
-      if (cmd.UserCallback != nullptr &&
-          cmd.UserCallback != ImDrawCallback_ResetRenderState) {
-        cmd.UserCallback(cmdList, &cmd);
-        ++atlasCallbacks;
-      }
-    }
-  }
-  requireCheck(atlasCallbacks >= 2u,
-               "Expected >= 2 GPU atlas callbacks for two PreviewOverlay::render calls");
-  requireCheck(glGetError() == GL_NO_ERROR,
-               "GL error after executing PreviewOverlayAtlasRenderer callbacks");
-
-  const auto px = fbo.readRgba();
-  auto sampleTop = [&](int x, int y_top) {
-    const int y_gl = 127 - y_top;
-    const size_t idx = (static_cast<size_t>(y_gl) * 128u + x) * 4u;
-    return std::array<uint8_t, 4>{px[idx], px[idx + 1], px[idx + 2],
-                                  px[idx + 3]};
-  };
-  // Call 1 places tile (5,5) at [64..96, 64..96]; SE fluid occluder overlaps [88..96, 88..96].
-  const auto occ1 = sampleTop(92, 92);
+  // Top-down SDL_GPU readback: tile (5,5) at [64..96, 64..96], SE occluder at [88..96, 88..96]
+  const auto occ1 = sampleTopDownRgba(px, 128, 128, 92, 92);
   requireCheck(
       occ1[0] > 180u && occ1[1] < 50u && occ1[2] < 50u,
       "Atlas Layer-3 OnTop fluid occluder must render LIQUID_BLOOD (red), got " +
           std::to_string(occ1[0]) + "," + std::to_string(occ1[1]) + "," +
           std::to_string(occ1[2]));
-  // Call 2 shifts camera +2 tiles right -> tile (5,5) at [0..32, 64..96], occluder at [24..32, 88..96].
-  const auto occ2 = sampleTop(28, 92);
+  const auto occ2 = sampleTopDownRgba(px, 128, 128, 28, 92);
   requireCheck(
       occ2[0] > 180u && occ2[1] < 50u && occ2[2] < 50u,
       "Second PreviewOverlay::render in same ImGui frame must keep intact callback payload");
+
+  // Also verify via Presentation::OverlayManager::renderPreviewOverlay
+  Presentation::OverlayManager overlayMgr;
+  const auto pxMgr = imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
+    overlayMgr.setGpuContext(&gpu.device(), &gpu.pipelines, &gpu.staging,
+                             &frame);
+    overlayMgr.renderPreviewOverlay(UI::PreviewOverlayRequest{
+        .drawList = ImGui::GetBackgroundDrawList(),
+        .clientData = &cd,
+        .spriteManager = &spriteMgr,
+        .spriteCache = &spriteCache,
+        .tiles = &tiles,
+        .anchorWorldPos = {5, 5, 7},
+        .cameraPos = glm::vec2(5.0f, 5.0f),
+        .viewportPos = glm::vec2(0.0f, 0.0f),
+        .viewportSize = glm::vec2(128.0f, 128.0f),
+        .zoom = 1.0f,
+        .style = Services::Preview::PreviewStyle::Ghost,
+        .map = &map,
+        .currentFloor = 7,
+        .previewRevision = 12u,
+        .providerId = 4u,
+    });
+  });
+  const auto occMgr = sampleTopDownRgba(pxMgr, 128, 128, 92, 92);
+  requireCheck(occMgr[0] > 180u && occMgr[1] < 50u && occMgr[2] < 50u,
+               "OverlayManager::renderPreviewOverlay must render LIQUID_BLOOD via SDL_GPU");
+
+  overlayMgr.releaseGpuResources();
+  overlay.shutdownGpu();
+  spriteMgr.shutdownGpu();
+  spriteCache.clearCache();
+  std::cout << "[PASS] PreviewOverlayGlCases::testPreviewOverlayAtlasLayer3FluidOccluder\n";
 }
 
 inline void testCoveredCellClipEpsilonQuadParity() {
@@ -392,22 +475,14 @@ inline void testCoveredCellClipEpsilonQuadParity() {
               0.0f,
       "Clip epsilon helpers must return 0 for non-positive tile size or zoom");
 
-  // Exact algebraic and clipped-quad parity between Atlas (world px) and
-  // Tile (screen px) across zoom = 0.1f, 0.25f, 1.0f, 2.0f, 4.0f.
   Services::Preview::PreviewOcclusionScratch scratch;
   scratch.ensureTableCapacities(1u, 4u);
   scratch.upsertCoveredCell(5, 5, 7, 10, 5);
   const Domain::Position occPos{6, 6, 7};
 
   struct ClippedQuad {
-    float rx0 = 0.0f;
-    float ry0 = 0.0f;
-    float rx1 = 0.0f;
-    float ry1 = 0.0f;
-    float fu0 = 0.0f;
-    float fv0 = 0.0f;
-    float fu1 = 0.0f;
-    float fv1 = 0.0f;
+    float rx0 = 0.0f, ry0 = 0.0f, rx1 = 0.0f, ry1 = 0.0f;
+    float fu0 = 0.0f, fv0 = 0.0f, fu1 = 0.0f, fv1 = 0.0f;
   };
   auto collectQuads = [&](float drawX, float drawY, float w, float h,
                           const glm::vec2 &anchor, float cellSize, float eps) {
@@ -449,8 +524,7 @@ inline void testCoveredCellClipEpsilonQuadParity() {
           kTs * zoom, kTs * zoom, screenAnchor, kTs * zoom, screenEps);
       requireCheck(worldQuads.size() == screenQuads.size(),
                    "Atlas and Tile clipped-quad counts diverged at zoom=" +
-                       std::to_string(zoom) +
-                       " overhang=" + std::to_string(overhang));
+                       std::to_string(zoom));
       for (size_t i = 0; i < worldQuads.size(); ++i) {
         const auto &wq = worldQuads[i];
         const auto &sq = screenQuads[i];
@@ -462,33 +536,29 @@ inline void testCoveredCellClipEpsilonQuadParity() {
                          std::fabs(wq.fv0 - sq.fv0) < 1e-5f &&
                          std::fabs(wq.fu1 - sq.fu1) < 1e-5f &&
                          std::fabs(wq.fv1 - sq.fv1) < 1e-5f,
-                     "Atlas and Tile clipped-quad bounds/UVs diverged at zoom=" +
-                         std::to_string(zoom));
+                     "Atlas and Tile clipped-quad bounds/UVs diverged");
       }
-      // Verify the exact thresholds that previously diverged at 0.25x and 4.0x:
       if (overhang == 1.0f && zoom == 0.25f) {
         requireCheck(worldQuads.empty(),
-                     "1 world px (0.25 screen px) overhang must be clipped out at zoom=0.25");
+                     "1 world px overhang must be clipped out at zoom=0.25");
       }
       if (overhang == 0.25f && zoom == 4.0f) {
         requireCheck(worldQuads.size() == 1u,
-                     "0.25 world px (1.0 screen px) overhang must be emitted at zoom=4.0");
+                     "0.25 world px overhang must be emitted at zoom=4.0");
       }
     }
   }
+  std::cout << "[PASS] PreviewOverlayGlCases::testCoveredCellClipEpsilonQuadParity\n";
 }
 
 inline void testPreviewOverlayAtlasMultiZoomClipParity(
-    const std::filesystem::path &shadersDir) {
+    OverlayGlTests::GpuHarness &gpu) {
   using namespace MapEditor;
-  using OverlayGlTests::OffscreenFbo;
   using OverlayGlTests::requireCheck;
+  using OverlayGlTests::sampleTopDownRgba;
 
-  // Live GL multi-zoom rendering parity + Atlas cache zoom invalidation:
-  // 2-world-px red occluder at (6,6,7) overlapping preview tile (5,5,7).
-  // At zoom=0.25 (0.5 screen px == screenEps), the sliver is excluded;
-  // at zoom=1.0, 2.0, 4.0 (2/4/8 screen px), it renders red cleanly.
-  TestHarness::ScopedHeadlessImGui imgui(ImVec2(256.0f, 256.0f));
+  ScopedSdlGpuImGui imgui(gpu, 256, 256);
+
   auto src = makeFluidSpriteSource();
   Services::ClientDataService cd;
   Domain::ItemDefinition groundDef{};
@@ -507,6 +577,7 @@ inline void testPreviewOverlayAtlasMultiZoomClipParity(
   cd.getMutableItemDefinitionStore().setItems({groundDef, occDef});
 
   Services::SpriteManager spriteMgr(src, true);
+  spriteMgr.setGpuDevice(&gpu.device());
   requireCheck(spriteMgr.initializeAsync(1) &&
                    spriteMgr.preloadSprite(100) != nullptr &&
                    spriteMgr.preloadSprite(202) != nullptr,
@@ -519,17 +590,18 @@ inline void testPreviewOverlayAtlasMultiZoomClipParity(
   occItem->setType(cd.getItemTypeByServerId(501));
   map.getOrCreateTile({6, 6, 7})->addItemDirect(std::move(occItem));
 
-  Rendering::OverlaySpriteCache spriteCache(src);
+  Rendering::OverlaySpriteCache spriteCache(src, &gpu.device());
   Presentation::PreviewOverlay overlay;
-  overlay.setShaderDirectory(shadersDir);
+  requireCheck(
+      overlay.initializeGpu(gpu.device(), gpu.pipelines, &gpu.staging),
+      "PreviewOverlay::initializeGpu failed");
   std::vector<Services::Preview::PreviewTileData> tiles;
   Services::Preview::PreviewTileData prevTile(0, 0, 0);
   prevTile.addItem(100);
   tiles.push_back(std::move(prevTile));
 
-  OffscreenFbo fbo(256, 256);
   auto renderAndSample = [&](float zoom, glm::vec2 camPos, int sx, int sy) {
-    TestHarness::runImGuiFrame([&] {
+    const auto px = imgui.renderFrame([&](Rendering::GpuFrameContext &frame) {
       overlay.render(Presentation::PreviewRenderRequest{
           .drawList = ImGui::GetBackgroundDrawList(),
           .clientData = &cd,
@@ -546,54 +618,37 @@ inline void testPreviewOverlayAtlasMultiZoomClipParity(
           .currentFloor = 7,
           .previewRevision = 20u,
           .providerId = 5u,
+          .gpuFrameContext = &frame,
       });
     });
-    fbo.clear(0.0f, 0.0f, 0.0f, 1.0f);
-    ImDrawData *dd = ImGui::GetDrawData();
-    requireCheck(dd != nullptr, "Expected ImDrawData in multi-zoom test");
-    for (int i = 0; i < dd->CmdListsCount; ++i) {
-      const ImDrawList *cmdList = dd->CmdLists[i];
-      for (int j = 0; j < cmdList->CmdBuffer.Size; ++j) {
-        const ImDrawCmd &cmd = cmdList->CmdBuffer[j];
-        if (cmd.UserCallback != nullptr &&
-            cmd.UserCallback != ImDrawCallback_ResetRenderState) {
-          cmd.UserCallback(cmdList, &cmd);
-        }
-      }
-    }
-    const auto px = fbo.readRgba();
-    const int yGl = 255 - sy;
-    const size_t idx = (static_cast<size_t>(yGl) * 256u + sx) * 4u;
-    return std::array<uint8_t, 4>{px[idx], px[idx + 1], px[idx + 2],
-                                  px[idx + 3]};
+    return sampleTopDownRgba(px, 256, 256, sx, sy);
   };
 
-  // Start at 4.0x (red), drop to 0.25x on SAME revision (must invalidate cache
-  // and exclude the 0.5px sliver), then return to 1.0x and 2.0x (both red).
   const auto p4 = renderAndSample(4.0f, glm::vec2(5.0f, 5.0f), 252, 252);
   requireCheck(p4[0] > 180u && p4[1] < 50u && p4[2] < 50u,
                "Atlas occluder must render red at zoom=4.0");
   const auto p025 =
       renderAndSample(0.25f, glm::vec2(5.03125f, 5.03125f), 135, 135);
   requireCheck(p025[0] < 120u && p025[2] > 30u && p025[2] >= p025[0],
-               "Atlas 2-world-px sliver (0.5 screen px) must be excluded at zoom=0.25, got " +
-                   std::to_string(p025[0]) + "," + std::to_string(p025[1]) +
-                   "," + std::to_string(p025[2]));
+               "Atlas 2-world-px sliver (0.5 screen px) must be excluded at zoom=0.25");
   const auto p1 = renderAndSample(1.0f, glm::vec2(5.0f, 5.0f), 159, 159);
   requireCheck(p1[0] > 180u && p1[1] < 50u && p1[2] < 50u,
                "Atlas occluder must re-appear red when zooming back to zoom=1.0");
   const auto p2 = renderAndSample(2.0f, glm::vec2(5.0f, 5.0f), 190, 190);
   requireCheck(p2[0] > 180u && p2[1] < 50u && p2[2] < 50u,
                "Atlas occluder must render red at zoom=2.0");
-  requireCheck(glGetError() == GL_NO_ERROR,
-               "GL error in multi-zoom clip epsilon parity test");
+
+  overlay.shutdownGpu();
+  spriteMgr.shutdownGpu();
+  spriteCache.clearCache();
+  std::cout << "[PASS] PreviewOverlayGlCases::testPreviewOverlayAtlasMultiZoomClipParity\n";
 }
 
-inline void runAll(const std::filesystem::path &shadersDir) {
-  testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(shadersDir);
-  testPreviewOverlayAtlasLayer3FluidOccluder(shadersDir);
+inline void runAll(OverlayGlTests::GpuHarness &gpu) {
+  testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(gpu);
+  testPreviewOverlayAtlasLayer3FluidOccluder(gpu);
   testCoveredCellClipEpsilonQuadParity();
-  testPreviewOverlayAtlasMultiZoomClipParity(shadersDir);
+  testPreviewOverlayAtlasMultiZoomClipParity(gpu);
 }
 
 } // namespace PreviewOverlayGlCases

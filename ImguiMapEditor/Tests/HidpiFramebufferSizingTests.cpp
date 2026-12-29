@@ -1,5 +1,3 @@
-#include "Tests/SdlGlTestGuard.h"
-
 #include "Core/Config.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/ChunkedMap.h"
@@ -9,24 +7,30 @@
 #include "IO/ISpriteSource.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Core/RenderTarget.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
+#include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -52,35 +56,14 @@ int expectedPhys(int logical, float scale) {
       1, static_cast<int>(std::lround(static_cast<double>(logical) * scale)));
 }
 
-std::pair<int, int> queryTextureSize(GLuint tex_id) {
-  require(tex_id != 0, "Expected non-zero OpenGL texture handle");
-  GLint w = 0;
-  GLint h = 0;
-  glBindTexture(GL_TEXTURE_2D, tex_id);
-  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
-  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  return {w, h};
-}
-
-std::vector<uint8_t> readTextureTopDown(GLuint tex_id, int w, int h) {
-  std::vector<uint8_t> raw(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  GLuint fbo = 0;
-  glGenFramebuffers(1, &fbo);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                         GL_TEXTURE_2D, tex_id, 0);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  glDeleteFramebuffers(1, &fbo);
-
-  std::vector<uint8_t> out(raw.size());
-  const size_t row_bytes = static_cast<size_t>(w) * 4u;
-  for (int y = 0; y < h; ++y) {
-    std::copy_n(raw.data() + static_cast<size_t>(h - 1 - y) * row_bytes,
-                row_bytes, out.data() + static_cast<size_t>(y) * row_bytes);
-  }
+std::vector<uint8_t> readTextureTopDown(TestSupport::GpuTestContext &ctx,
+                                        SDL_GPUTexture *tex, int w, int h) {
+  require(tex != nullptr, "Expected non-null SDL_GPUTexture handle");
+  std::vector<uint8_t> out;
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), tex, static_cast<uint32_t>(w),
+              static_cast<uint32_t>(h), out),
+          "GpuReadback::downloadTextureRgba failed");
   return out;
 }
 
@@ -88,7 +71,9 @@ std::array<uint8_t, 3> sampleRgb(const std::vector<uint8_t> &rgba, int w, int h,
                                  int x, int y) {
   const int cx = std::clamp(x, 0, w - 1);
   const int cy = std::clamp(y, 0, h - 1);
-  const size_t idx = (static_cast<size_t>(cy) * w + cx) * 4u;
+  const size_t idx = (static_cast<size_t>(cy) * static_cast<size_t>(w) +
+                      static_cast<size_t>(cx)) *
+                     4u;
   return {rgba[idx + 0], rgba[idx + 1], rgba[idx + 2]};
 }
 
@@ -137,12 +122,12 @@ private:
   uint32_t max_id_ = 0;
 };
 
-void testRenderTargetHidpi() {
-  Rendering::RenderTarget target;
+void testGpuRenderTargetHidpi(TestSupport::GpuTestContext &ctx) {
+  Rendering::GpuRenderTarget target(ctx.device().handle());
   require(!target.resize(0, 100, 100.0f, 100.0f),
-          "RenderTarget::resize must reject zero physical width");
+          "GpuRenderTarget::resize must reject zero physical width");
   require(!target.resize(100, 100, 0.0f, 100.0f),
-          "RenderTarget::resize must reject zero logical width");
+          "GpuRenderTarget::resize must reject zero logical width");
 
   constexpr int kLogW = 400;
   constexpr int kLogH = 300;
@@ -150,42 +135,31 @@ void testRenderTargetHidpi() {
       glm::ortho(0.0f, static_cast<float>(kLogW), static_cast<float>(kLogH),
                  0.0f, -1.0f, 1.0f);
 
-  require(target.resize(kLogW, kLogH), "2-arg RenderTarget::resize failed");
+  require(target.resize(kLogW, kLogH), "2-arg GpuRenderTarget::resize failed");
   require(target.getWidth() == kLogW && target.getHeight() == kLogH,
-          "2-arg RenderTarget physical size mismatch");
+          "2-arg GpuRenderTarget physical size mismatch");
   require(target.getLogicalWidth() == static_cast<float>(kLogW) &&
               target.getLogicalHeight() == static_cast<float>(kLogH),
-          "2-arg RenderTarget logical size mismatch");
+          "2-arg GpuRenderTarget logical size mismatch");
 
   for (float scale : kTestScales) {
     const int phys_w = expectedPhys(kLogW, scale);
     const int phys_h = expectedPhys(kLogH, scale);
     require(target.resize(phys_w, phys_h, static_cast<float>(kLogW),
                           static_cast<float>(kLogH)),
-            "4-arg RenderTarget::resize failed");
-    require(target.isValid(), "RenderTarget should be valid");
+            "4-arg GpuRenderTarget::resize failed");
+    require(target.isValid(), "GpuRenderTarget should be valid");
     require(target.getWidth() == phys_w && target.getHeight() == phys_h,
-            "RenderTarget physical dims mismatch");
+            "GpuRenderTarget physical dims mismatch");
     require(target.getLogicalWidth() == static_cast<float>(kLogW) &&
                 target.getLogicalHeight() == static_cast<float>(kLogH),
-            "RenderTarget logical dims mismatch");
-
-    const auto [tex_w, tex_h] = queryTextureSize(target.getTextureId());
-    require(tex_w == phys_w && tex_h == phys_h,
-            "RenderTarget GPU texture size mismatch");
-
-    target.bind();
-    std::array<GLint, 4> vp = {0, 0, 0, 0};
-    glGetIntegerv(GL_VIEWPORT, vp.data());
-    target.unbind();
-    require(vp[2] == phys_w && vp[3] == phys_h,
-            "RenderTarget::bind must set glViewport to physical pixels");
+            "GpuRenderTarget logical dims mismatch");
 
     const glm::mat4 &proj = target.getProjection();
     for (int c = 0; c < 4; ++c) {
       for (int r = 0; r < 4; ++r) {
         require(std::abs(proj[c][r] - expected_proj[c][r]) < 1e-5f,
-                "RenderTarget logical orthographic projection must remain invariant across HiDPI scales");
+                "GpuRenderTarget logical orthographic projection must remain invariant across HiDPI scales");
       }
     }
   }
@@ -194,24 +168,27 @@ void testRenderTargetHidpi() {
   const int p_w = target.getWidth();
   const int p_h = target.getHeight();
   require(target.resize(p_w, p_h, 200.0f, 150.0f),
-          "RenderTarget logical-only resize failed");
+          "GpuRenderTarget logical-only resize failed");
   const glm::vec4 ndc_corner =
       target.getProjection() * glm::vec4(200.0f, 150.0f, 0.0f, 1.0f);
   require(std::abs(ndc_corner.x - 1.0f) < 1e-5f &&
               std::abs(ndc_corner.y + 1.0f) < 1e-5f,
-          "Logical-only RenderTarget resize must update projection");
+          "Logical-only GpuRenderTarget resize must update projection");
 
-  require(glGetError() == GL_NO_ERROR, "GL error in testRenderTargetHidpi");
-  std::cout << "[PASS] RenderTarget HiDPI resize (1.0x/1.25x/1.5x/2.0x)\n";
+  std::cout << "[PASS] GpuRenderTarget HiDPI resize (1.0x/1.25x/1.5x/2.0x)\n";
 }
 
-void testMapRendererHidpi(const std::filesystem::path &shader_dir) {
+void testMapRendererHidpi(TestSupport::GpuTestContext &ctx,
+                          Rendering::GpuPipelineCache &pipelines,
+                          Rendering::GpuStagingRing &staging,
+                          const std::filesystem::path &shader_dir) {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->add(10, 40, 140, 220); // blue ground
   src->add(11, 230, 50, 50);  // red tile at (10,10)
   src->add(12, 40, 220, 70);  // green tile at (12,10)
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(1), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 11u, 12u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -234,7 +211,8 @@ void testMapRendererHidpi(const std::filesystem::path &shader_dir) {
 
   Rendering::MapRenderer renderer(nullptr, &sm);
   renderer.setShaderDirectory(shader_dir);
-  require(renderer.initialize(), "MapRenderer::initialize failed");
+  require(renderer.initialize(ctx.device(), pipelines, staging),
+          "MapRenderer::initialize failed");
 
   Services::ViewSettings vs;
   vs.show_all_floors = false;
@@ -259,8 +237,16 @@ void testMapRendererHidpi(const std::filesystem::path &shader_dir) {
 
   for (float scale : kTestScales) {
     renderer.setFramebufferScale(scale, scale);
-    renderer.render(map, state, kLogW, kLogH, ticks);
-    glFinish();
+
+    staging.reset();
+    require(staging.mapBatch(true), "MapRenderer HiDPI mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    renderer.render(frame, map, state, kLogW, kLogH, ticks);
+    frame.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
 
     require(renderer.getCamera().getViewportWidth() == kLogW &&
                 renderer.getCamera().getViewportHeight() == kLogH,
@@ -268,12 +254,13 @@ void testMapRendererHidpi(const std::filesystem::path &shader_dir) {
 
     const int phys_w = expectedPhys(kLogW, scale);
     const int phys_h = expectedPhys(kLogH, scale);
-    const auto [tex_w, tex_h] = queryTextureSize(renderer.getTextureId());
-    require(tex_w == phys_w && tex_h == phys_h,
-            "MapRenderer FBO texture size mismatch at scale " +
+    require(renderer.getRenderTarget().getWidth() == phys_w &&
+                renderer.getRenderTarget().getHeight() == phys_h,
+            "MapRenderer target size mismatch at scale " +
                 std::to_string(scale));
 
-    const auto rgba = readTextureTopDown(renderer.getTextureId(), phys_w, phys_h);
+    const auto rgba =
+        readTextureTopDown(ctx, renderer.getTexture(), phys_w, phys_h);
     const int cx_px = static_cast<int>(std::lround(160.0 * scale));
     const int cy_px = static_cast<int>(std::lround(120.0 * scale));
     const int east_px = static_cast<int>(std::lround((160.0 + 64.0) * scale));
@@ -287,12 +274,15 @@ void testMapRendererHidpi(const std::filesystem::path &shader_dir) {
                 std::to_string(scale));
   }
 
-  glUseProgram(0);
-  require(glGetError() == GL_NO_ERROR, "GL error in testMapRendererHidpi");
-  std::cout << "[PASS] MapRenderer HiDPI FBO sizing & logical camera parity (1.0x/1.25x/1.5x/2.0x)\n";
+  state.releaseGpuResources();
+  renderer.releaseGpuResources();
+  sm.shutdownGpu();
+  std::cout << "[PASS] MapRenderer HiDPI target sizing & logical camera parity (1.0x/1.25x/1.5x/2.0x)\n";
 }
 
-void testMinimapRendererHidpi(const std::filesystem::path &shader_dir) {
+void testMinimapRendererHidpi(TestSupport::GpuTestContext &ctx,
+                              Rendering::GpuPipelineCache &pipelines,
+                              Rendering::GpuStagingRing &staging) {
   Domain::ItemType red_g, green_g;
   red_g.server_id = 100; red_g.group = Domain::ItemGroup::Ground; red_g.minimap_color = 180;
   green_g.server_id = 101; green_g.group = Domain::ItemGroup::Ground; green_g.minimap_color = 30;
@@ -307,7 +297,8 @@ void testMinimapRendererHidpi(const std::filesystem::path &shader_dir) {
 
   Rendering::ChunkedMapMinimapSource src(&map, nullptr);
   Rendering::MinimapRenderer mm;
-  mm.setShaderDirectory(shader_dir);
+  require(mm.initialize(ctx.device(), pipelines, staging),
+          "MinimapRenderer::initialize failed");
   mm.setDataSource(&src);
   mm.setFloor(7);
   mm.setShowAllFloors(false);
@@ -317,26 +308,17 @@ void testMinimapRendererHidpi(const std::filesystem::path &shader_dir) {
   constexpr int kLogW = 200;
   constexpr int kLogH = 150;
 
-  auto checkGl = [](const char *step) {
-    if (const GLenum err = glGetError(); err != GL_NO_ERROR) {
-      throw std::runtime_error(std::string("GL error at ") + step + ": " +
-                               std::to_string(err));
-    }
-  };
-
   for (float scale : kTestScales) {
-    checkGl("loop start");
     const int phys_w = expectedPhys(kLogW, scale);
     const int phys_h = expectedPhys(kLogH, scale);
 
     mm.setFramebufferScale(scale, scale);
     mm.update(kLogW, kLogH);
-    checkGl("mm.update");
 
-    const auto [tex_w, tex_h] = queryTextureSize(mm.getTextureId());
-    checkGl("queryTextureSize(mm)");
-    require(tex_w == phys_w && tex_h == phys_h,
-            "MinimapRenderer::update FBO size mismatch at scale " +
+    require(mm.getRenderTarget().getWidth() == phys_w &&
+                mm.getRenderTarget().getHeight() == phys_h &&
+                mm.getTexture() != nullptr,
+            "MinimapRenderer::update target size mismatch at scale " +
                 std::to_string(scale));
 
     // Logical screenToWorld & worldToScreen must remain independent of fb_scale.
@@ -353,9 +335,8 @@ void testMinimapRendererHidpi(const std::filesystem::path &shader_dir) {
     int cap_w = 0, cap_h = 0;
     require(mm.captureCleanRgba(rgba, cap_w, cap_h),
             "MinimapRenderer::captureCleanRgba failed");
-    checkGl("mm.captureCleanRgba");
     require(cap_w == phys_w && cap_h == phys_h,
-            "MinimapRenderer::captureCleanRgba dimensions must match physical FBO");
+            "MinimapRenderer::captureCleanRgba dimensions must match physical target");
 
     const auto center_c = sampleRgb(
         rgba, phys_w, phys_h,
@@ -372,7 +353,7 @@ void testMinimapRendererHidpi(const std::filesystem::path &shader_dir) {
             "MinimapRenderer::update east color mismatch at scale " +
                 std::to_string(scale));
 
-    Rendering::RenderTarget ext_target;
+    Rendering::GpuRenderTarget ext_target(ctx.device().handle());
     require(mm.renderViewTo(
                 ext_target, kLogW, kLogH,
                 Rendering::MinimapRenderer::RenderViewParams{
@@ -387,27 +368,26 @@ void testMinimapRendererHidpi(const std::filesystem::path &shader_dir) {
                     .allow_dirty_refresh = true,
                 }),
             "MinimapRenderer::renderViewTo failed");
-    checkGl("mm.renderViewTo");
-    require(ext_target.getWidth() == phys_w && ext_target.getHeight() == phys_h,
-            "MinimapRenderer::renderViewTo RenderTarget physical dims mismatch");
-    const auto [ext_tw, ext_th] = queryTextureSize(ext_target.getTextureId());
-    checkGl("queryTextureSize(ext_target)");
-    require(ext_tw == phys_w && ext_th == phys_h,
-            "MinimapRenderer::renderViewTo GPU texture size mismatch");
+    require(ext_target.getWidth() == phys_w && ext_target.getHeight() == phys_h &&
+                ext_target.isValid(),
+            "MinimapRenderer::renderViewTo GpuRenderTarget physical dims mismatch");
   }
 
   mm.releaseGpuResources();
-  checkGl("mm.releaseGpuResources");
   std::cout << "[PASS] MinimapRenderer HiDPI update + renderViewTo + logical coords (1.0x/1.25x/1.5x/2.0x)\n";
 }
 
-void testIngamePreviewRendererHidpi(const std::filesystem::path &shader_dir) {
+void testIngameAndTeleportPreviewRendererHidpi(
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging,
+    const std::filesystem::path &shader_dir) {
   auto src = std::make_shared<SyntheticSpriteSource>();
   src->add(10, 190, 190, 190); // gray ground
   src->add(11, 235, 40, 40);   // red center
   src->add(12, 40, 210, 60);   // green east tile
 
   Services::SpriteManager sm(src, true);
+  sm.setGpuDevice(&ctx.device());
   require(sm.initializeAsync(1), "SpriteManager::initializeAsync failed");
   for (uint32_t id : {10u, 11u, 12u}) {
     require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
@@ -416,8 +396,11 @@ void testIngamePreviewRendererHidpi(const std::filesystem::path &shader_dir) {
 
   Domain::ItemType gray_g, red_g, green_g;
   gray_g.server_id = 100; gray_g.client_id = 100; gray_g.group = Domain::ItemGroup::Ground; gray_g.flags = Domain::ItemFlag::FullTile; gray_g.sprite_ids = {10};
+  gray_g.minimap_color = 12;
   red_g.server_id = 101; red_g.client_id = 101; red_g.group = Domain::ItemGroup::Ground; red_g.flags = Domain::ItemFlag::FullTile; red_g.sprite_ids = {11};
+  red_g.minimap_color = 180;
   green_g.server_id = 102; green_g.client_id = 102; green_g.group = Domain::ItemGroup::Ground; green_g.flags = Domain::ItemFlag::FullTile; green_g.sprite_ids = {12};
+  green_g.minimap_color = 30;
 
   Domain::ChunkedMap map;
   for (int y = 90; y <= 112; ++y) {
@@ -429,8 +412,10 @@ void testIngamePreviewRendererHidpi(const std::filesystem::path &shader_dir) {
   map.getTile(101, 100, 7)->emplaceGround(102, &green_g, 1, true);
 
   Rendering::SpriteBatch batch(shader_dir);
-  require(batch.initialize(), "SpriteBatch::initialize failed");
-  Rendering::IngamePreviewRenderer preview(batch, sm, nullptr);
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(ctx.device(), pipelines, staging,
+                                         batch, sm, nullptr);
 
   Domain::GamePreviewState state;
   state.viewport = {15, 11};
@@ -447,23 +432,31 @@ void testIngamePreviewRendererHidpi(const std::filesystem::path &shader_dir) {
   for (float scale : kTestScales) {
     const int phys_w = expectedPhys(kWidgetW, scale);
     const int phys_h = expectedPhys(kWidgetH, scale);
-    const auto crop = preview.renderGamePreviewToOwnedTarget(
-        map, state, clean_vs, kWidgetW, kWidgetH, ticks, false, std::nullopt,
-        scale, scale);
 
-    require(crop.uv0_x == 0.0f && crop.uv0_y == 1.0f &&
-                crop.uv1_x == 1.0f && crop.uv1_y == 0.0f,
-            "IngamePreviewRenderer owned-target UVs must stay full-rect");
+    staging.reset();
+    require(staging.mapBatch(true), "IngamePreview HiDPI mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    const auto crop = preview.renderGamePreviewToOwnedTarget(
+        frame, map, state, clean_vs, kWidgetW, kWidgetH, ticks, false,
+        std::nullopt, scale, scale);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+
+    require(crop.uv0_x == 0.0f && crop.uv0_y == 0.0f &&
+                crop.uv1_x == 1.0f && crop.uv1_y == 1.0f,
+            "IngamePreviewRenderer owned-target top-down UVs must stay [0..1]");
     require(preview.getOwnedFramebufferWidth() == phys_w &&
                 preview.getOwnedFramebufferHeight() == phys_h,
-            "IngamePreviewRenderer owned FBO dimensions mismatch at scale " +
+            "IngamePreviewRenderer owned target dimensions mismatch at scale " +
                 std::to_string(scale));
-    const auto [tex_w, tex_h] = queryTextureSize(preview.getOwnedTextureId());
-    require(tex_w == phys_w && tex_h == phys_h,
-            "IngamePreviewRenderer owned GPU texture dimensions mismatch");
 
     const auto rgba =
-        readTextureTopDown(preview.getOwnedTextureId(), phys_w, phys_h);
+        readTextureTopDown(ctx, preview.getOwnedTexture(), phys_w, phys_h);
     const auto center_c = sampleRgb(
         rgba, phys_w, phys_h,
         static_cast<int>(std::lround((7.5 * 32.0) * scale)),
@@ -480,22 +473,68 @@ void testIngamePreviewRendererHidpi(const std::filesystem::path &shader_dir) {
                 std::to_string(scale));
   }
 
-  require(glGetError() == GL_NO_ERROR,
-          "GL error in testIngamePreviewRendererHidpi");
-  std::cout << "[PASS] IngamePreviewRenderer HiDPI owned-target sizing (1.0x/1.25x/1.5x/2.0x)\n";
+  // Verify TeleportPreviewRenderer at HiDPI-scaled pixel sizes
+  Rendering::MinimapRenderer mm;
+  require(mm.initialize(ctx.device(), pipelines, staging),
+          "MinimapRenderer::initialize failed");
+  Rendering::TeleportPreviewRenderer tp(ctx.device(), pipelines, staging, batch,
+                                      sm, nullptr);
+  for (float scale : {1.0f, 1.5f}) {
+    const int tp_w = expectedPhys(kWidgetW, scale);
+    const int tp_h = expectedPhys(kWidgetH, scale);
+    staging.reset();
+    require(staging.mapBatch(true), "TeleportPreview HiDPI mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    batch.setCommandBuffer(cmd);
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    const auto gt = tp.renderGamePreview(frame, 1u, map, {100, 100, 7},
+                                         clean_vs, ticks, tp_w, tp_h);
+    const auto mt = tp.renderMinimapPreview(
+        frame, 1u, map, nullptr, mm, {100, 100, 7}, 12, false,
+        Core::FloorVisibilityMode::ClientVisible, tp_w, tp_h);
+    frame.endFrame();
+    batch.setCommandBuffer(nullptr);
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+
+    require(gt.isValid() && gt.width_px == tp_w && gt.height_px == tp_h,
+            "TeleportPreviewRenderer::renderGamePreview HiDPI size mismatch");
+    require(mt.isValid() && mt.width_px == tp_w && mt.height_px == tp_h,
+            "TeleportPreviewRenderer::renderMinimapPreview HiDPI size mismatch");
+  }
+
+  tp.releaseGpuResources();
+  mm.releaseGpuResources();
+  preview.releaseGpuResources();
+  batch.shutdown();
+  sm.shutdownGpu();
+  std::cout << "[PASS] IngamePreviewRenderer & TeleportPreviewRenderer HiDPI sizing (1.0x/1.25x/1.5x/2.0x)\n";
 }
 
 } // namespace
 
 int main() {
   try {
-    TestSupport::SdlGlTestGuard gl("HidpiFramebufferSizingTests", 64, 64);
+    TestSupport::GpuTestContext ctx(true);
     const std::filesystem::path shader_dir =
         Services::StoragePaths::findBundledShadersDir();
-    testRenderTargetHidpi();
-    testMapRendererHidpi(shader_dir);
-    testMinimapRendererHidpi(shader_dir);
-    testIngamePreviewRendererHidpi(shader_dir);
+    Rendering::GpuPipelineCache pipelines;
+    require(pipelines.initialize(ctx.device().handle(), shader_dir),
+            "GpuPipelineCache::initialize failed");
+    Rendering::GpuStagingRing staging;
+    require(staging.initialize(ctx.device().handle()),
+            "GpuStagingRing::initialize failed");
+
+    testGpuRenderTargetHidpi(ctx);
+    testMapRendererHidpi(ctx, pipelines, staging, shader_dir);
+    testMinimapRendererHidpi(ctx, pipelines, staging);
+    testIngameAndTeleportPreviewRendererHidpi(ctx, pipelines, staging,
+                                              shader_dir);
+
+    staging.shutdown();
+    pipelines.shutdown();
+    ctx.assertZeroValidationErrors();
     std::cout << "ALL HidpiFramebufferSizingTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

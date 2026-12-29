@@ -1,5 +1,3 @@
-#include "Tests/SdlGlTestGuard.h"
-
 #include "Core/Config.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/ChunkedMap.h"
@@ -9,22 +7,28 @@
 #include "IO/ISpriteSource.h"
 #include "Presentation/Overlays/SpawnLabelOverlay.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 #include "UI/Core/Typography.h"
 
-#include <glm/glm.hpp>
-#include <imgui.h>
-
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <glm/glm.hpp>
+#include <imgui.h>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -44,11 +48,6 @@ void require(bool cond, const std::string &msg) {
     throw std::runtime_error(msg);
   }
 }
-
-struct GlContextGuard {
-  TestSupport::SdlGlTestGuard guard;
-  GlContextGuard() : guard("SpawnFloorOcclusionGlTests", 64, 64) {}
-};
 
 struct ImGuiContextGuard {
   ImGuiContext *ctx = nullptr;
@@ -112,8 +111,6 @@ private:
   uint32_t max_id_ = 0;
 };
 
-// Revision-0 selection provider forces TerrainPass onto ChunkRenderingStrategy::renderDynamic
-// so every scenario verifies exact cached MDI == dynamic pixel parity.
 class ForceDynamicProvider final : public Rendering::ISelectionDataProvider {
 public:
   bool hasSelection() const override { return true; }
@@ -137,18 +134,22 @@ public:
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
 };
 
-std::vector<uint8_t> readTexture(uint32_t tex_id, int w, int h) {
-  std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
-  glBindTexture(GL_TEXTURE_2D, tex_id);
-  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-  glBindTexture(GL_TEXTURE_2D, 0);
+std::vector<uint8_t> readTexture(TestSupport::GpuTestContext &ctx,
+                                 SDL_GPUTexture *tex, int w, int h) {
+  require(tex != nullptr, "Expected non-null SDL_GPUTexture");
+  std::vector<uint8_t> out;
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), tex, static_cast<uint32_t>(w),
+              static_cast<uint32_t>(h), out),
+          "GpuReadback::downloadTextureRgba failed");
   return out;
 }
 
 std::array<uint8_t, 3> sampleTopDown(const std::vector<uint8_t> &rgba, int px,
                                      int py) {
-  const int gl_y = kViewportSize - 1 - py;
-  const size_t idx = (static_cast<size_t>(gl_y) * kViewportSize + px) * 4u;
+  require(px >= 0 && px < kViewportSize && py >= 0 && py < kViewportSize,
+          "sampleTopDown coordinates out of bounds");
+  const size_t idx = (static_cast<size_t>(py) * kViewportSize + px) * 4u;
   return {rgba[idx + 0], rgba[idx + 1], rgba[idx + 2]};
 }
 
@@ -210,6 +211,9 @@ void fillRectGround(Domain::ChunkedMap &map, int x0, int y0, int x1, int y1,
 }
 
 struct SpawnTestRig {
+  TestSupport::GpuTestContext &ctx;
+  Rendering::GpuPipelineCache &pipelines;
+  Rendering::GpuStagingRing &staging;
   std::filesystem::path shader_dir;
   std::shared_ptr<SyntheticSpriteSource> sprite_source;
   std::unique_ptr<Services::SpriteManager> sprite_mgr;
@@ -222,16 +226,20 @@ struct SpawnTestRig {
   const Domain::ItemType *green_ground = nullptr;
   const Domain::ItemType *blue_ground = nullptr;
 
-  SpawnTestRig()
-      : shader_dir(std::filesystem::path(SPAWN_FLOOR_GL_SOURCE_DIR) /
-                   "shaders"),
+  SpawnTestRig(TestSupport::GpuTestContext &gpu_ctx,
+               Rendering::GpuPipelineCache &gpu_pipelines,
+               Rendering::GpuStagingRing &gpu_staging)
+      : ctx(gpu_ctx), pipelines(gpu_pipelines), staging(gpu_staging),
+        shader_dir(Services::StoragePaths::findBundledShadersDir()),
         sprite_source(std::make_shared<SyntheticSpriteSource>()) {
     sprite_source->add(10, 120, 120, 120); // Floor 15 / Floor 7 gray ground
     sprite_source->add(11, 40, 180, 60);   // Floor 14 solid green cave ground
     sprite_source->add(12, 40, 110, 220);  // Floor 6 solid blue roof ground
 
     sprite_mgr = std::make_unique<Services::SpriteManager>(sprite_source, true);
-    require(sprite_mgr->initializeAsync(2), "SpriteManager::initializeAsync failed");
+    sprite_mgr->setGpuDevice(&ctx.device());
+    require(sprite_mgr->initializeAsync(2),
+            "SpriteManager::initializeAsync failed");
     for (uint32_t id : {10u, 11u, 12u}) {
       require(sprite_mgr->preloadSprite(id) != nullptr, "preloadSprite failed");
     }
@@ -265,7 +273,8 @@ struct SpawnTestRig {
     renderer = std::make_unique<Rendering::MapRenderer>(&client_data,
                                                         sprite_mgr.get());
     renderer->setShaderDirectory(shader_dir);
-    require(renderer->initialize(), "MapRenderer::initialize failed");
+    require(renderer->initialize(ctx.device(), pipelines, staging),
+            "MapRenderer::initialize failed");
 
     view_settings.show_all_floors = true;
     view_settings.floor_visibility_mode =
@@ -283,6 +292,15 @@ struct SpawnTestRig {
     renderer->setViewSettings(&view_settings);
   }
 
+  ~SpawnTestRig() {
+    if (renderer) {
+      renderer->releaseGpuResources();
+    }
+    if (sprite_mgr) {
+      sprite_mgr->shutdownGpu();
+    }
+  }
+
   std::vector<uint8_t> renderWithParity(const Domain::ChunkedMap &map,
                                         Rendering::RenderState &state,
                                         float cam_x, float cam_y, int floor,
@@ -294,19 +312,28 @@ struct SpawnTestRig {
     renderer->setZoom(1.0f);
     renderer->setFloor(floor);
 
+    auto runRender = [&](Rendering::RenderState &rs) {
+      staging.reset();
+      require(staging.mapBatch(true), label + ": mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame;
+      frame.beginFrame(ctx.device().handle(), cmd, &staging);
+      renderer->render(frame, map, rs, kViewportSize, kViewportSize, ticks);
+      frame.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+      return readTexture(ctx, renderer->getTexture(), kViewportSize,
+                         kViewportSize);
+    };
+
     renderer->setSelectionProvider(nullptr);
-    renderer->render(map, state, kViewportSize, kViewportSize, ticks);
-    glFinish();
-    const auto cached_px =
-        readTexture(renderer->getTextureId(), kViewportSize, kViewportSize);
+    const auto cached_px = runRender(state);
 
     Rendering::RenderState dyn_state(&client_data, shader_dir);
     renderer->setSelectionProvider(&force_dynamic);
-    renderer->render(map, dyn_state, kViewportSize, kViewportSize, ticks);
-    glFinish();
-    const auto dyn_px =
-        readTexture(renderer->getTextureId(), kViewportSize, kViewportSize);
+    const auto dyn_px = runRender(dyn_state);
     renderer->setSelectionProvider(nullptr);
+    dyn_state.releaseGpuResources();
 
     const size_t diffs = countDiffPixels(cached_px, dyn_px);
     require(diffs == 0,
@@ -333,8 +360,6 @@ void testUndergroundFloor14SolidOcclusion(SpawnTestRig &rig) {
   Rendering::RenderState state(&rig.client_data, rig.shader_dir);
   constexpr float kCam = 100.5f;
 
-  // Floor 15 (100, 100, 15) projects to Floor 14 (101, 101, 14) because
-  // FloorIterator::getFloorOffset(14, 15) == -32.0f.
   const auto px = rig.renderWithParity(map, state, kCam, kCam, 14,
                                        "Floor14_SolidOccludesFloor15");
   const auto [proj_cx, proj_cy] = tileTopLeftPx(101, 101, kCam, kCam);
@@ -370,6 +395,7 @@ void testUndergroundFloor14SolidOcclusion(SpawnTestRig &rig) {
   require(dl.VtxBuffer.Size == 0,
           "SpawnLabelOverlay must emit zero vertices on Floor 14");
 
+  state.releaseGpuResources();
   std::cout << "[PASS] Floor 14 solid ground completely occludes Floor 15 spawn tint, icon, and label (cached == dynamic)\n";
 }
 
@@ -414,6 +440,7 @@ void testUndergroundFloor14HoleRevealsShadedFloor15(SpawnTestRig &rig) {
           "Solid Floor 14 tile must remain un-dimmed by lower-floor shade: " +
               fmtRgb(adj_shaded));
 
+  state.releaseGpuResources();
   std::cout << "[PASS] Floor 14 hole reveals shaded Floor 15 spawn while solid neighbors occlude (REDUX parity)\n";
 }
 
@@ -441,7 +468,6 @@ void testFloor15FullSpawnAndToggles(SpawnTestRig &rig) {
   require(tileHasWhiteSpawnGlyph(px, c15_x, c15_y),
           "Floor 15 spawn badge missing white 'spawn' glyph");
 
-  // Radius tile (99,100): gray (120,120,120) blended with magenta @ 0.30 => ~(160,84,160).
   const auto r_px = sampleTopDown(px, r15_x + 16, r15_y + 16);
   require(nearColor(r_px, 160, 84, 160, 6),
           "Floor 15 radius tint mismatch ~(160,84,160), got " + fmtRgb(r_px));
@@ -511,6 +537,7 @@ void testFloor15FullSpawnAndToggles(SpawnTestRig &rig) {
           "show_as_minimap=true must not collect or render spawn overlays");
   rig.view_settings.show_as_minimap = false;
 
+  state.releaseGpuResources();
   std::cout << "[PASS] Floor 15 renders spawn tint, icon, magenta border, count '1', and honors toggles\n";
 }
 
@@ -520,13 +547,9 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
   map.getTile(100, 100, 7)
       ->setSpawn(
           std::make_unique<Domain::Spawn>(Domain::Position(100, 100, 7), 1));
-  // Single solid roof tile on Floor 6 directly covering Floor 7 (100, 100, 7).
   map.getOrCreateTile(101, 101, 6)
       ->emplaceGround(rig.blue_ground->server_id, rig.blue_ground);
 
-  // Underground Floor 15 spawn underneath solid Floor 7 (for AllVisible mode).
-  // On current_floor=6, Floor 15 offset is (6 - 15)*32 = -288 (-9 tiles), so
-  // Floor 15 tile (91, 91, 15) projects to screen tile (100, 100).
   fillRectGround(map, 88, 88, 95, 95, 15, rig.gray_ground);
   map.getTile(91, 91, 15)
       ->setSpawn(
@@ -565,7 +588,6 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
                     80, 6),
           "Open air Floor 7 spawn tint must be dimmed 50% by shade");
 
-  // FloorVisibilityMode::AllVisible: Floor 7 solid ground must occlude Floor 15 spawn.
   rig.view_settings.floor_visibility_mode =
       Core::FloorVisibilityMode::AllVisible;
   rig.view_settings.show_shade = false;
@@ -576,7 +598,6 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
                     120, 120, 120),
           "AllVisible: Floor 7 solid ground must occlude Floor 15 spawn underneath");
 
-  // show_all_floors = false: Floor 7 spawn must NOT appear on Floor 6.
   rig.view_settings.show_all_floors = false;
   const auto px_single =
       rig.renderWithParity(map, state, kCam, kCam, 6, "Floor6_SingleFloorOnly");
@@ -590,6 +611,7 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
                     clear_g, clear_b),
           "show_all_floors=false must not draw Floor 7 spawn on Floor 6");
 
+  state.releaseGpuResources();
   std::cout << "[PASS] Above-ground Floor 6 over Floor 7 (roof occlusion, open-air reveal, shade, AllVisible, single-floor)\n";
 }
 
@@ -597,14 +619,26 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
 
 int main() {
   try {
-    GlContextGuard gl;
-    SpawnTestRig rig;
-    testUndergroundFloor14SolidOcclusion(rig);
-    testUndergroundFloor14HoleRevealsShadedFloor15(rig);
-    testFloor15FullSpawnAndToggles(rig);
-    testAboveGroundFloor6OverFloor7(rig);
-    require(glGetError() == GL_NO_ERROR,
-            "OpenGL error during SpawnFloorOcclusionGlTests");
+    TestSupport::GpuTestContext ctx(true);
+    Rendering::GpuPipelineCache pipelines;
+    const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+    require(pipelines.initialize(ctx.device().handle(), shader_dir),
+            "GpuPipelineCache::initialize failed");
+    Rendering::GpuStagingRing staging;
+    require(staging.initialize(ctx.device().handle()),
+            "GpuStagingRing::initialize failed");
+
+    {
+      SpawnTestRig rig(ctx, pipelines, staging);
+      testUndergroundFloor14SolidOcclusion(rig);
+      testUndergroundFloor14HoleRevealsShadedFloor15(rig);
+      testFloor15FullSpawnAndToggles(rig);
+      testAboveGroundFloor6OverFloor7(rig);
+    }
+
+    staging.shutdown();
+    pipelines.shutdown();
+    ctx.assertZeroValidationErrors();
     std::cout << "ALL SpawnFloorOcclusionGlTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

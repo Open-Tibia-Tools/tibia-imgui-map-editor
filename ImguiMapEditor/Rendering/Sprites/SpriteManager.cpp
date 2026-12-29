@@ -400,6 +400,11 @@ void SpriteManager::clearCache() {
   atlas_manager_.clear();
   alpha_mask_cache_.clear();
   visual_signature_cache_.clear();
+  if (gpu_device_ != nullptr && gpu_device_->isValid()) {
+    if (!atlas_manager_.initialize(*gpu_device_)) {
+      spdlog::warn("SpriteManager::clearCache: Failed to re-initialize AtlasManager");
+    }
+  }
   if (sprite_lut_.isInitialized()) {
     sprite_lut_.clear();
     uploadSentinelLutEntries(nullptr);
