@@ -425,16 +425,6 @@ def render_metadata_header(
         "  return kShaderMetadata[static_cast<size_t>(id)];",
         "}",
         "",
-        "[[nodiscard]] constexpr const ShaderProgramMeta *",
-        "findShaderMetadata(std::string_view name) noexcept {",
-        "  for (const auto &entry : kShaderMetadata) {",
-        "    if (entry.name == name) {",
-        "      return &entry;",
-        "    }",
-        "  }",
-        "  return nullptr;",
-        "}",
-        "",
         "enum class ComputeShaderId : uint8_t {",
     ])
     for idx, (_name, enum_name, _cs) in enumerate(computes):

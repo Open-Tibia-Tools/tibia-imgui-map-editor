@@ -8,7 +8,6 @@
 #include "Presentation/Overlays/CommittedSelectionOverlay.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SilhouetteImGuiBridge.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
@@ -569,29 +568,31 @@ int main(int argc, char **argv) {
     manifest_images.push_back({"06_thais_silhouette_preview.png", kCaptureWidth, kCaptureHeight});
     std::cout << "[CAPTURED] 06_thais_silhouette_preview.png (" << kCaptureWidth << "x" << kCaptureHeight << ")\n";
 
-    Rendering::ChunkedMapMinimapSource mm_src(&map, &cd1525);
     Rendering::MinimapRenderer mm_renderer;
-    if (!mm_renderer.initialize(gpu.device, gpu.pipelines, gpu.staging)) {
+    if (!mm_renderer.initialize(gpu.device, gpu.pipelines, gpu.staging))
       throw std::runtime_error("MinimapRenderer::initialize failed");
-    }
-    mm_renderer.setDataSource(&mm_src);
-    mm_renderer.setFloor(7);
-    mm_renderer.setShowAllFloors(true);
-    mm_renderer.setViewCenter(32369.0, 32241.0);
-    mm_renderer.setZoomStep(8);
-    mm_renderer.update(kCaptureWidth, kCaptureHeight);
+    mm_renderer.setMap(&map, &cd1525);
+    mm_renderer.setFloor(7); mm_renderer.setShowAllFloors(true);
+    mm_renderer.setViewCenter(32369.0, 32241.0); mm_renderer.setZoomStep(8);
+    auto updateMinimap = [&]() {
+      gpu.staging.reset();
+      if (!gpu.staging.mapBatch(true)) throw std::runtime_error("Minimap mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device.handle());
+      if (!cmd) throw std::runtime_error("Minimap SDL_AcquireGPUCommandBuffer failed");
+      Rendering::GpuFrameContext fc; fc.beginFrame(gpu.device.handle(), cmd, &gpu.staging);
+      mm_renderer.update(fc, kCaptureWidth, kCaptureHeight);
+      fc.endFrame(); gpu.staging.unmapAll(); gpu.submitAndWait(cmd);
+    };
+    updateMinimap();
     std::vector<uint8_t> mm_rgba;
     int mm_w = 0, mm_h = 0;
-    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h)) {
+    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h))
       throw std::runtime_error("Minimap captureCleanRgba 1:1 failed");
-    }
     saveAndRecord("07a_minimap_1to1.png", mm_rgba);
-
     mm_renderer.setZoomStep(0);
-    mm_renderer.update(kCaptureWidth, kCaptureHeight);
-    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h)) {
+    updateMinimap();
+    if (!mm_renderer.captureCleanRgba(mm_rgba, mm_w, mm_h))
       throw std::runtime_error("Minimap captureCleanRgba 1:16 failed");
-    }
     saveAndRecord("07b_minimap_1to16.png", mm_rgba);
     mm_renderer.shutdown();
 
@@ -657,9 +658,10 @@ int main(int argc, char **argv) {
         return tex;
       };
       auto tp_tex = renderTp();
-      for (int i = 0; i < 64 && tp_renderer.hadMissingSpritesOnLastGameRender(); ++i) {
-        (void)sm.processAsyncLoads(); tp_renderer.invalidate(); tp_tex = renderTp();
-        if (sm.getPendingLoadCount() == 0) break;
+      for (int i = 0; i < 64; ++i) {
+        const size_t uploaded = sm.processAsyncLoads();
+        if (uploaded > 0) { tp_renderer.invalidate(); tp_tex = renderTp(); }
+        if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       if (!tp_tex.isValid()) throw std::runtime_error("TeleportPreviewRenderer failed");

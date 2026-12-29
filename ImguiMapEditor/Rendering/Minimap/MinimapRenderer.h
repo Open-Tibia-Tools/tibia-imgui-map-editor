@@ -5,7 +5,6 @@
 #include "Rendering/Core/GpuHandles.h"
 #include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/GpuTexture.h"
-#include "Rendering/Minimap/IMinimapDataSource.h"
 #include "Rendering/Minimap/MinimapColorTable.h"
 #include "Rendering/Minimap/MinimapOverviewCache.h"
 #include "Rendering/Minimap/MinimapPageCache.h"
@@ -18,6 +17,12 @@
 #include <vector>
 
 namespace MapEditor {
+namespace Domain {
+class ChunkedMap;
+}
+namespace Services {
+class ClientDataService;
+}
 namespace Rendering {
 
 class GpuDevice;
@@ -52,7 +57,8 @@ public:
   };
 
   struct RenderViewParams {
-    IMinimapDataSource *data_source = nullptr; // optional; falls back to data_source_
+    const Domain::ChunkedMap *map = nullptr; // optional; falls back to map_
+    const Services::ClientDataService *client_data = nullptr;
     double center_x = 0.0;
     double center_y = 0.0;
     int16_t floor = 7;
@@ -76,8 +82,8 @@ public:
     return device_ != nullptr && pipelines_ != nullptr && staging_ != nullptr;
   }
 
-  void setDataSource(IMinimapDataSource *source);
-  IMinimapDataSource *getDataSource() const noexcept { return data_source_; }
+  void setMap(const Domain::ChunkedMap *map,
+              const Services::ClientDataService *client_data);
   void setFramebufferScale(float sx, float sy) noexcept;
 
   void setViewCenter(double x, double y);
@@ -97,13 +103,9 @@ public:
   void forceRefresh() noexcept { view_dirty_ = true; }
 
   void update(GpuFrameContext &frame_ctx, int view_width, int view_height);
-  void update(int view_width, int view_height);
 
   [[nodiscard]] bool renderViewTo(GpuFrameContext &frame_ctx,
                                   GpuRenderTarget &target, int view_width,
-                                  int view_height,
-                                  const RenderViewParams &params);
-  [[nodiscard]] bool renderViewTo(GpuRenderTarget &target, int view_width,
                                   int view_height,
                                   const RenderViewParams &params);
 
@@ -147,9 +149,6 @@ public:
 
   [[nodiscard]] size_t getCachedPageCount() const noexcept {
     return page_cache_.getCachedPageCount();
-  }
-  [[nodiscard]] size_t getCachedOverviewPageCount() const noexcept {
-    return overview_cache_.getCachedPageCount();
   }
 
 private:
@@ -200,15 +199,12 @@ private:
                            uint64_t map_key, int16_t floor,
                            const VisibleWorldRect &vis, double tpp,
                            bool use_overview, bool allow_dirty_refresh);
-  void prepareFloorFallback(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
-                            IMinimapDataSource &source, int view_width,
-                            int view_height, int16_t floor,
-                            const VisibleWorldRect &vis, double tpp);
 
   GpuDevice *device_ = nullptr;
   GpuPipelineCache *pipelines_ = nullptr;
   GpuStagingRing *staging_ = nullptr;
-  IMinimapDataSource *data_source_ = nullptr;
+  const Domain::ChunkedMap *map_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
 
   double center_x_ = 0.0;
   double center_y_ = 0.0;
@@ -228,13 +224,11 @@ private:
 
   GpuRenderTarget render_target_;
   GpuTexture palette_tex_;
-  std::array<GpuTexture, 16> fallback_textures_;
   GpuBuffer vertex_buffer_;
   uint32_t vertex_buffer_capacity_ = 0u;
 
   MinimapPageCache page_cache_;
   MinimapOverviewCache overview_cache_;
-  std::vector<uint8_t> fallback_buf_;
   std::vector<MinimapVertex> vertices_scratch_;
   std::vector<DrawCommand> draws_scratch_;
 };

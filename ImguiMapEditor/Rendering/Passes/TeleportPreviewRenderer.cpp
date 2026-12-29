@@ -7,7 +7,6 @@
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuStagingRing.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -163,9 +162,9 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
 
   minimap_target_.setDevice(device_.handle());
 
-  ChunkedMapMinimapSource source(&map, client_data);
   const MinimapRenderer::RenderViewParams params{
-      .data_source = &source,
+      .map = &map,
+      .client_data = client_data,
       .center_x = static_cast<double>(dest.x) + 0.5,
       .center_y = static_cast<double>(dest.y) + 0.5,
       .floor = static_cast<int16_t>(std::clamp<int>(

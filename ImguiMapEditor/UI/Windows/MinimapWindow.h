@@ -2,12 +2,10 @@
 
 #include "Core/IFileDialogService.h"
 #include "Domain/MinimapViewState.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include <cstdint>
 #include <functional>
 #include <imgui.h>
-#include <memory>
 #include <utility>
 
 namespace MapEditor {
@@ -94,7 +92,6 @@ private:
   void centerOnCamera();
 
   Rendering::MinimapRenderer renderer_;
-  std::unique_ptr<Rendering::ChunkedMapMinimapSource> data_source_;
   Rendering::GpuDevice *gpu_device_ = nullptr;
   Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
   Rendering::GpuStagingRing *staging_ring_ = nullptr;

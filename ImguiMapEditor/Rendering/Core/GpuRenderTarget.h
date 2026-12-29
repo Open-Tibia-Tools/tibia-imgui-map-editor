@@ -35,8 +35,6 @@ public:
   [[nodiscard]] SDL_GPUTextureFormat format() const noexcept { return FORMAT; }
   [[nodiscard]] int getWidth() const noexcept { return phys_w_; }
   [[nodiscard]] int getHeight() const noexcept { return phys_h_; }
-  [[nodiscard]] float getLogicalWidth() const noexcept { return logical_w_; }
-  [[nodiscard]] float getLogicalHeight() const noexcept { return logical_h_; }
   [[nodiscard]] bool isValid() const noexcept {
     return texture_.isValid() && phys_w_ > 0 && phys_h_ > 0;
   }

@@ -14,7 +14,6 @@
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
@@ -138,9 +137,13 @@ void testGpuRenderTargetHidpi(TestSupport::GpuTestContext &ctx) {
   require(target.resize(kLogW, kLogH), "2-arg GpuRenderTarget::resize failed");
   require(target.getWidth() == kLogW && target.getHeight() == kLogH,
           "2-arg GpuRenderTarget physical size mismatch");
-  require(target.getLogicalWidth() == static_cast<float>(kLogW) &&
-              target.getLogicalHeight() == static_cast<float>(kLogH),
-          "2-arg GpuRenderTarget logical size mismatch");
+  for (int c = 0; c < 4; ++c) {
+    for (int r = 0; r < 4; ++r) {
+      require(std::abs(target.getProjection()[c][r] - expected_proj[c][r]) <
+                  1e-5f,
+              "2-arg GpuRenderTarget logical orthographic projection mismatch");
+    }
+  }
 
   for (float scale : kTestScales) {
     const int phys_w = expectedPhys(kLogW, scale);
@@ -151,9 +154,6 @@ void testGpuRenderTargetHidpi(TestSupport::GpuTestContext &ctx) {
     require(target.isValid(), "GpuRenderTarget should be valid");
     require(target.getWidth() == phys_w && target.getHeight() == phys_h,
             "GpuRenderTarget physical dims mismatch");
-    require(target.getLogicalWidth() == static_cast<float>(kLogW) &&
-                target.getLogicalHeight() == static_cast<float>(kLogH),
-            "GpuRenderTarget logical dims mismatch");
 
     const glm::mat4 &proj = target.getProjection();
     for (int c = 0; c < 4; ++c) {
@@ -293,11 +293,10 @@ void testMinimapRendererHidpi(TestSupport::GpuTestContext &ctx,
   Domain::MinimapColorTable::getRGB(180, rr, rg, rb);
   Domain::MinimapColorTable::getRGB(30, gr, gg, gb);
 
-  Rendering::ChunkedMapMinimapSource src(&map, nullptr);
   Rendering::MinimapRenderer mm;
   require(mm.initialize(ctx.device(), pipelines, staging),
           "MinimapRenderer::initialize failed");
-  mm.setDataSource(&src);
+  mm.setMap(&map, nullptr);
   mm.setFloor(7);
   mm.setShowAllFloors(false);
   mm.setZoomStep(8); // 1.0 tile/pixel
@@ -311,7 +310,17 @@ void testMinimapRendererHidpi(TestSupport::GpuTestContext &ctx,
     const int phys_h = expectedPhys(kLogH, scale);
 
     mm.setFramebufferScale(scale, scale);
-    mm.update(kLogW, kLogH);
+    {
+      staging.reset();
+      require(staging.mapBatch(true), "MinimapRenderer HiDPI mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame;
+      frame.beginFrame(ctx.device().handle(), cmd, &staging);
+      mm.update(frame, kLogW, kLogH);
+      frame.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+    }
 
     require(mm.getRenderTarget().getWidth() == phys_w &&
                 mm.getRenderTarget().getHeight() == phys_h &&
@@ -352,20 +361,32 @@ void testMinimapRendererHidpi(TestSupport::GpuTestContext &ctx,
                 std::to_string(scale));
 
     Rendering::GpuRenderTarget ext_target(ctx.device().handle());
-    require(mm.renderViewTo(
-                ext_target, kLogW, kLogH,
-                Rendering::MinimapRenderer::RenderViewParams{
-                    .data_source = &src,
-                    .center_x = 10.0,
-                    .center_y = 10.0,
-                    .floor = 7,
-                    .zoom_step = 8,
-                    .show_all_floors = false,
-                    .floor_visibility_mode =
-                        Core::FloorVisibilityMode::ClientVisible,
-                    .allow_dirty_refresh = true,
-                }),
-            "MinimapRenderer::renderViewTo failed");
+    {
+      staging.reset();
+      require(staging.mapBatch(true),
+              "MinimapRenderer::renderViewTo HiDPI mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame;
+      frame.beginFrame(ctx.device().handle(), cmd, &staging);
+      const bool ok = mm.renderViewTo(
+          frame, ext_target, kLogW, kLogH,
+          Rendering::MinimapRenderer::RenderViewParams{
+              .map = &map,
+              .client_data = nullptr,
+              .center_x = 10.0,
+              .center_y = 10.0,
+              .floor = 7,
+              .zoom_step = 8,
+              .show_all_floors = false,
+              .floor_visibility_mode =
+                  Core::FloorVisibilityMode::ClientVisible,
+              .allow_dirty_refresh = true,
+          });
+      frame.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+      require(ok, "MinimapRenderer::renderViewTo failed");
+    }
     require(ext_target.getWidth() == phys_w && ext_target.getHeight() == phys_h &&
                 ext_target.isValid(),
             "MinimapRenderer::renderViewTo GpuRenderTarget physical dims mismatch");

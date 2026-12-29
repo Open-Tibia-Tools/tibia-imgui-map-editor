@@ -243,27 +243,23 @@ void testHybridSpawnAndNpcSidecarLoading() {
 }
 
 void testShaderLoaderResolveShaderPaths() {
-  const auto *light_meta =
-      Rendering::findShaderMetadata("light_overlay");
-  require(light_meta != nullptr &&
-              light_meta->id == Rendering::ShaderId::LightOverlay &&
-              light_meta->vertex.name == "light_overlay.vert" &&
-              light_meta->fragment.name == "light_overlay.frag" &&
-              light_meta->fragment.num_samplers == 1u,
+  const auto &light_meta =
+      Rendering::getShaderMetadata(Rendering::ShaderId::LightOverlay);
+  require(light_meta.id == Rendering::ShaderId::LightOverlay &&
+              light_meta.name == "light_overlay" &&
+              light_meta.vertex.name == "light_overlay.vert" &&
+              light_meta.fragment.name == "light_overlay.frag" &&
+              light_meta.fragment.num_samplers == 1u,
           "ShaderMetadata must define light_overlay metadata");
 
-  const auto *sprite_meta =
-      Rendering::findShaderMetadata("sprite_batch");
-  require(sprite_meta != nullptr &&
-              sprite_meta->id == Rendering::ShaderId::SpriteBatch &&
-              sprite_meta->vertex.name == "sprite_batch.vert" &&
-              sprite_meta->fragment.name == "sprite_batch.frag" &&
-              sprite_meta->fragment.num_samplers == 1u,
+  const auto &sprite_meta =
+      Rendering::getShaderMetadata(Rendering::ShaderId::SpriteBatch);
+  require(sprite_meta.id == Rendering::ShaderId::SpriteBatch &&
+              sprite_meta.name == "sprite_batch" &&
+              sprite_meta.vertex.name == "sprite_batch.vert" &&
+              sprite_meta.fragment.name == "sprite_batch.frag" &&
+              sprite_meta.fragment.num_samplers == 1u,
           "ShaderMetadata must define sprite_batch metadata");
-
-  require(Rendering::findShaderMetadata("") == nullptr &&
-              Rendering::findShaderMetadata("missing_shader") == nullptr,
-          "findShaderMetadata must return nullptr for unknown names");
 
   const auto bundled = Services::StoragePaths::findBundledShadersDir();
   require(!bundled.empty(),

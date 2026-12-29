@@ -138,7 +138,7 @@ void MinimapWindow::renderToolbar() {
     }
   }
   ImGui::SameLine(0.0f, gap);
-  if (squareIconButton("snap", ICON_FA_CAMERA, btn, false, !data_source_,
+  if (squareIconButton("snap", ICON_FA_CAMERA, btn, false, !current_map_,
                        "Save Clean PNG Snapshot...")) {
     savePngSnapshot();
   }

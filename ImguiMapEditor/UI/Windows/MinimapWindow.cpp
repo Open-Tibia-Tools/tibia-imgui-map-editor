@@ -34,14 +34,11 @@ void MinimapWindow::setMap(Domain::ChunkedMap *map,
   current_client_data_ = client_data;
 
   if (map) {
-    data_source_ =
-        std::make_unique<Rendering::ChunkedMapMinimapSource>(map, client_data);
-    renderer_.setDataSource(data_source_.get());
+    renderer_.setMap(map, client_data);
     renderer_.forceRefresh();
     has_synced_once_ = false;
   } else {
-    data_source_.reset();
-    renderer_.setDataSource(nullptr);
+    renderer_.setMap(nullptr, nullptr);
     has_synced_once_ = false;
   }
 }
@@ -54,8 +51,7 @@ void MinimapWindow::forgetMap(const Domain::ChunkedMap *map) {
   if (current_map_ == map) {
     current_map_ = nullptr;
     current_client_data_ = nullptr;
-    data_source_.reset();
-    renderer_.setDataSource(nullptr);
+    renderer_.setMap(nullptr, nullptr);
     has_synced_once_ = false;
   }
 }
@@ -202,7 +198,7 @@ void MinimapWindow::renderCanvasAndOverlays() {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(canvas_pos, canvas_max, true);
 
-  if (data_source_) {
+  if (current_map_) {
     if (sync_camera_zoom_ && main_vis_tiles_w_ > 0.0f &&
         main_vis_tiles_h_ > 0.0f) {
       renderer_.syncZoomToViewport(main_vis_tiles_w_, main_vis_tiles_h_,
@@ -227,9 +223,8 @@ void MinimapWindow::renderCanvasAndOverlays() {
     }
 
     // 1. Subtle gray map bounds border [0..W, 0..H]
-    int32_t map_w = 0;
-    int32_t map_h = 0;
-    data_source_->getNominalMapDimensions(map_w, map_h);
+    const int32_t map_w = static_cast<int32_t>(current_map_->getWidth());
+    const int32_t map_h = static_cast<int32_t>(current_map_->getHeight());
     if (map_w > 0 && map_h > 0) {
       float bx0 = 0.0f, by0 = 0.0f, bx1 = 0.0f, by1 = 0.0f;
       renderer_.worldToScreen(0.0, 0.0, bx0, by0);
@@ -386,7 +381,7 @@ void MinimapWindow::renderContextMenu() {
   }
   ImGui::Separator();
   if (ImGui::MenuItem(ICON_FA_CAMERA " Save PNG Snapshot...", nullptr, false,
-                      data_source_ != nullptr)) {
+                      current_map_ != nullptr)) {
     savePngSnapshot();
   }
   if (ImGui::MenuItem(ICON_FA_FILE_EXPORT " Export Minimap...", nullptr, false,

@@ -71,10 +71,6 @@ public:
   void invalidateForSession(uint64_t session_id) noexcept;
   void releaseGpuResources();
 
-  [[nodiscard]] bool hadMissingSpritesOnLastGameRender() const noexcept {
-    return last_had_missing_sprites_;
-  }
-
 private:
   struct GameCacheKey {
     uint64_t session_id = 0;
