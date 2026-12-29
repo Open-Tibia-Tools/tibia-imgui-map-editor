@@ -33,7 +33,6 @@ struct FilePickerSpec {
   const char *filter_name = "All Files";
   const char *filter_spec = "*";
   float frame_height = 0.0f;
-  const std::function<std::filesystem::path()> *custom_browse = nullptr;
   Core::IFileDialogService *file_dialog_service = nullptr;
   Core::FileDialogOwnerToken owner_token{};
   std::function<void(const std::filesystem::path &)> on_async_picked;
@@ -76,8 +75,7 @@ inline void updateCachedFilePathValidation(CachedFilePathRef path_state) {
 
 /**
  * Render a file-path input row with a compact square icon-only Browse button
- * (honoring an optional custom browse callback or async IFileDialogService)
- * and cached path validation.
+ * (using async IFileDialogService) and cached path validation.
  */
 inline void renderFilePathPickerRow(CachedFilePathRef path_state,
                                     const FilePickerSpec &spec) {
@@ -91,13 +89,7 @@ inline void renderFilePathPickerRow(CachedFilePathRef path_state,
   ImGui::InputText(spec.input_id, &path_state.buffer);
   ImGui::SameLine();
   if (ImGui::Button(spec.browse_button_id, ImVec2(frame_h, frame_h))) {
-    if (spec.custom_browse && *spec.custom_browse) {
-      const std::filesystem::path picked = (*spec.custom_browse)();
-      if (!picked.empty()) {
-        path_state.buffer = MapEditor::Utils::fromUtf8Path(picked);
-        path_state.last_checked.clear();
-      }
-    } else if (spec.file_dialog_service && spec.on_async_picked) {
+    if (spec.file_dialog_service && spec.on_async_picked) {
       Core::OpenFileDialogOptions opts;
       opts.filters = {{spec.filter_name ? spec.filter_name : "All Files",
                        spec.filter_spec ? spec.filter_spec : "*"}};

@@ -133,8 +133,6 @@ public:
     [[nodiscard]] bool hasAction(const std::string& action_id) const noexcept {
         return actions_.contains(action_id);
     }
-    [[nodiscard]] bool isActionChecked(const std::string& action_id) const;
-    bool triggerAction(const std::string& action_id);
 
 private:
     struct MenuActionBinding {
@@ -173,7 +171,6 @@ private:
     void renderRecentFilesSubmenu(const char* label);
     void renderPaletteSubmenu(const char* label);
     void renderThemeMenu(const char* label);
-    static void renderReduxStub(const char* label, const char* shortcut, const char* help);
     static void setMenuTooltip(const char* text);
     [[nodiscard]] bool hasActiveSession() const noexcept;
     [[nodiscard]] std::string formatActionShortcut(const char* action_id,

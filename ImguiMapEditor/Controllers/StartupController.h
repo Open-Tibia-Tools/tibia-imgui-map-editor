@@ -46,18 +46,6 @@ public:
     return cached_recent_maps_;
   }
 
-  /**
-   * Cached available client rows (zero per-frame filesystem I/O).
-   */
-  const std::vector<UI::ClientRowCache> &getCachedClientRows() const {
-    return cached_client_rows_;
-  }
-
-  /**
-   * Prepare recent clients list for dialog rendering.
-   */
-  std::vector<uint32_t> getRecentClients() const;
-
   uint32_t getMatchedClientIndex() const { return matched_client_index_; }
 
   /**
@@ -142,7 +130,6 @@ private:
   Core::ScopedFileDialogOwner file_dialog_owner_;
 
   // === Cached view data (zero per-frame FS I/O) ===
-  std::vector<UI::ClientRowCache> cached_client_rows_;
   std::vector<UI::RecentMapEntry> cached_recent_maps_;
 
   // === State ===

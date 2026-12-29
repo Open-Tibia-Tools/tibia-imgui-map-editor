@@ -383,11 +383,6 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
   return changed;
 }
 
-uint32_t NewMapPanel::clampOtbmVersion(int raw) {
-  return static_cast<uint32_t>(std::clamp(
-      raw, static_cast<int>(Domain::kOtbmVersionMin), static_cast<int>(Domain::kOtbmVersionMax)));
-}
-
 void NewMapPanel::applyTemplate(State &state, int template_index, const Domain::ClientTemplate &tpl) {
   state.selected_client_index = 0;
   state.selected_template_index = template_index;

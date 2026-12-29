@@ -223,17 +223,6 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
 }
 
 void testNewMapPanel(const fs::path& tmp) {
-    require(NewMapPanel::clampOtbmVersion(-5) == 0u, "clampOtbmVersion(-5) != 0");
-    for (int raw = 0; raw <= static_cast<int>(kOtbmVersionMax); ++raw) {
-        require(NewMapPanel::clampOtbmVersion(raw) == static_cast<uint32_t>(raw),
-                "clampOtbmVersion should preserve 0..kOtbmVersionMax");
-    }
-    require(NewMapPanel::clampOtbmVersion(static_cast<int>(kOtbmVersionMax + 1u)) ==
-                kOtbmVersionMax,
-            "clampOtbmVersion(kOtbmVersionMax+1) != kOtbmVersionMax");
-    require(NewMapPanel::clampOtbmVersion(99) == kOtbmVersionMax,
-            "clampOtbmVersion(99) != kOtbmVersionMax");
-
     ClientTemplate tpl1525;
     tpl1525.version = 1525;
     tpl1525.name = "15.25";
@@ -355,16 +344,24 @@ void testAvailableClientsPanel(const fs::path& tmp) {
     secMap.valid = true;
     secMap.is_sec = true;
 
-    require(AvailableClientsPanel::doesClientMatchMap(protoClient, &otbmMap),
-            "Protobuf client with matching major/minor should match OTBM map");
-    require(!AvailableClientsPanel::doesClientMatchMap(unconfiguredClient, &otbmMap),
-            "Mismatched client should not match OTBM map");
-    require(AvailableClientsPanel::doesClientMatchMap(srvClient, &secMap),
-            "SRV client should match SEC map");
-    require(!AvailableClientsPanel::doesClientMatchMap(protoClient, nullptr),
+    // Live production path: buildRowCache -> doesClientMatchMap(ClientRowCache) -> buildRowPresentation(ClientRowCache)
+    const auto protoRow = AvailableClientsPanel::buildRowCache(protoClient, 10);
+    const auto unconfiguredRow = AvailableClientsPanel::buildRowCache(unconfiguredClient, 10);
+    const auto srvRow = AvailableClientsPanel::buildRowCache(srvClient, 10);
+
+    require(protoRow.configured && protoRow.files_valid && protoRow.is_default &&
+                protoRow.folder_label == "avail_proto",
+            "buildRowCache mismatch");
+    require(AvailableClientsPanel::doesClientMatchMap(protoRow, &otbmMap),
+            "Protobuf cached row with matching major/minor should match OTBM map");
+    require(!AvailableClientsPanel::doesClientMatchMap(unconfiguredRow, &otbmMap),
+            "Mismatched cached row should not match OTBM map");
+    require(AvailableClientsPanel::doesClientMatchMap(srvRow, &secMap),
+            "SRV cached row should match SEC map");
+    require(!AvailableClientsPanel::doesClientMatchMap(protoRow, nullptr),
             "Null map info should not match");
 
-    const auto rowDefMatch = AvailableClientsPanel::buildRowPresentation(protoClient, 10, &otbmMap);
+    const auto rowDefMatch = AvailableClientsPanel::buildRowPresentation(protoRow, &otbmMap);
     require(rowDefMatch.badge_kind == ClientBadgeKind::DefaultAndMatch &&
                 rowDefMatch.badge_text == "Default | Match" &&
                 rowDefMatch.configured && rowDefMatch.files_valid,
@@ -372,37 +369,21 @@ void testAvailableClientsPanel(const fs::path& tmp) {
     require(rowDefMatch.subtitle.find("1525 | PROTO | avail_proto") != std::string::npos,
             "Protobuf subtitle mismatch: " + rowDefMatch.subtitle);
 
-    const auto rowDefOnly = AvailableClientsPanel::buildRowPresentation(protoClient, 10, nullptr);
+    const auto rowDefOnly = AvailableClientsPanel::buildRowPresentation(protoRow, nullptr);
     require(rowDefOnly.badge_kind == ClientBadgeKind::Default && rowDefOnly.badge_text == "Default",
             "Default-only badge mismatch");
 
     protoClient.setDefault(false);
-    const auto rowMatchOnly = AvailableClientsPanel::buildRowPresentation(protoClient, 99, &otbmMap);
+    const auto protoNonDefRow = AvailableClientsPanel::buildRowCache(protoClient, 99);
+    const auto rowMatchOnly = AvailableClientsPanel::buildRowPresentation(protoNonDefRow, &otbmMap);
     require(rowMatchOnly.badge_kind == ClientBadgeKind::Match && rowMatchOnly.badge_text == "Match",
             "Match-only badge mismatch");
 
-    const auto rowUnconfigured = AvailableClientsPanel::buildRowPresentation(unconfiguredClient, 10, &otbmMap);
+    const auto rowUnconfigured = AvailableClientsPanel::buildRowPresentation(unconfiguredRow, &otbmMap);
     require(!rowUnconfigured.configured && !rowUnconfigured.files_valid &&
                 rowUnconfigured.badge_kind == ClientBadgeKind::None &&
                 rowUnconfigured.subtitle == "1098 | OTB | (Not configured)",
             "Unconfigured client row presentation mismatch: " + rowUnconfigured.subtitle);
-
-    // Cached-row presentation (zero per-frame FS I/O)
-    protoClient.setDefault(true);
-    const auto cachedRow = AvailableClientsPanel::buildRowCache(protoClient, 10);
-    require(cachedRow.configured && cachedRow.files_valid && cachedRow.is_default &&
-                cachedRow.folder_label == "avail_proto",
-            "buildRowCache mismatch");
-    require(AvailableClientsPanel::doesClientMatchMap(cachedRow, &otbmMap),
-            "Cached row doesClientMatchMap mismatch");
-    const auto cachedPres = AvailableClientsPanel::buildRowPresentation(cachedRow, &otbmMap);
-    require(cachedPres.badge_kind == ClientBadgeKind::DefaultAndMatch &&
-                cachedPres.files_valid && cachedPres.configured,
-            "Cached row buildRowPresentation mismatch");
-    AvailableClientsPanel panel;
-    panel.setCachedRows({cachedRow});
-    require(panel.getCachedRows().size() == 1u && panel.getCachedRows()[0].index == 10u,
-            "AvailableClientsPanel cached rows storage mismatch");
 }
 
 void testStartupPeekAndCanLoadNow(const fs::path& tmp) {

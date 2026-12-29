@@ -94,22 +94,6 @@ AvailableClientsPanel::dataSourceBadge(Domain::ItemDataSource source) noexcept {
 }
 
 bool AvailableClientsPanel::doesClientMatchMap(
-    const Domain::ClientVersion &client,
-    const SelectedMapInfo *map_info) noexcept {
-  if (!map_info || !map_info->valid) {
-    return false;
-  }
-  if (map_info->is_sec) {
-    return client.getDataSource() == Domain::ItemDataSource::SRV;
-  }
-  if (isOtbmV5ProtobufMatch(client.getDataSource(), *map_info)) {
-    return true;
-  }
-  return client.getOtbMajor() == map_info->items_major_version &&
-         client.getOtbVersion() == map_info->items_minor_version;
-}
-
-bool AvailableClientsPanel::doesClientMatchMap(
     const ClientRowCache &row, const SelectedMapInfo *map_info) noexcept {
   if (!map_info || !map_info->valid) {
     return false;
@@ -172,13 +156,6 @@ ClientRowPresentation AvailableClientsPanel::buildRowPresentation(
                                    cache.folder_label)
                      : std::format("{} | {}", type_str, cache.folder_label);
   return row;
-}
-
-ClientRowPresentation AvailableClientsPanel::buildRowPresentation(
-    const Domain::ClientVersion &client, uint32_t default_index,
-    const SelectedMapInfo *map_info) {
-  const auto cache = buildRowCache(client, default_index);
-  return buildRowPresentation(cache, map_info);
 }
 
 void AvailableClientsPanel::render() {

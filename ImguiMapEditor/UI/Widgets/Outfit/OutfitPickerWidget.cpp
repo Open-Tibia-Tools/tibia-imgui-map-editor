@@ -190,7 +190,11 @@ bool OutfitPickerWidget::renderStandardMiddleColumn(
   ImGui::Spacing();
   changed |= OutfitWidgets::drawColorPalette(
       outfit, selected_part_,
-      {.show_summary = true, .show_randomize = opts.allow_randomize, .compact = false, .id_scope = "StdColors"});
+      {.show_summary = true,
+       .show_randomize = opts.allow_randomize,
+       .compact = false,
+       .id_scope = "StdColors",
+       .rng = &color_rng_});
   if (opts.extra_middle_content) {
     ImGui::Spacing();
     ImGui::Separator();
@@ -326,7 +330,8 @@ bool OutfitPickerWidget::renderPodiumFullThreeColumn(
             {.show_summary = true,
              .show_randomize = opts.allow_randomize,
              .compact = false,
-             .id_scope = "PodiumOutfitColors"});
+             .id_scope = "PodiumOutfitColors",
+             .rng = &color_rng_});
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem("Mount Colors")) {
@@ -336,7 +341,8 @@ bool OutfitPickerWidget::renderPodiumFullThreeColumn(
             {.show_summary = true,
              .show_randomize = opts.allow_randomize,
              .compact = false,
-             .id_scope = "PodiumMountColors"});
+             .id_scope = "PodiumMountColors",
+             .rng = &color_rng_});
         ImGui::EndTabItem();
       }
       ImGui::EndTabBar();
@@ -442,7 +448,8 @@ bool OutfitPickerWidget::renderPodiumCompactLayout(
           {.show_summary = true,
            .show_randomize = opts.allow_randomize,
            .compact = compact,
-           .id_scope = "PodiumOutfitColors"});
+           .id_scope = "PodiumOutfitColors",
+           .rng = &color_rng_});
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Mount Colors")) {
@@ -452,7 +459,8 @@ bool OutfitPickerWidget::renderPodiumCompactLayout(
           {.show_summary = true,
            .show_randomize = opts.allow_randomize,
            .compact = compact,
-           .id_scope = "PodiumMountColors"});
+           .id_scope = "PodiumMountColors",
+           .rng = &color_rng_});
       ImGui::EndTabItem();
     }
     ImGui::EndTabBar();

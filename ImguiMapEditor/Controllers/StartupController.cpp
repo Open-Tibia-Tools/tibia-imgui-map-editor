@@ -160,20 +160,20 @@ void StartupController::update() {
 }
 
 void StartupController::refreshClientRowsCache() {
-  cached_client_rows_.clear();
   const auto all_versions = registry_.getAllVersions();
   const uint32_t default_index = registry_.getDefaultVersion();
   const auto data_root = Services::StoragePaths::getBundledDataDir();
 
-  cached_client_rows_.reserve(all_versions.size());
+  std::vector<UI::ClientRowCache> rows;
+  rows.reserve(all_versions.size());
   for (const auto *client : all_versions) {
     if (!client) {
       continue;
     }
-    cached_client_rows_.push_back(UI::AvailableClientsPanel::buildRowCache(
+    rows.push_back(UI::AvailableClientsPanel::buildRowCache(
         *client, default_index, data_root));
   }
-  dialog_.setCachedClients(cached_client_rows_);
+  dialog_.setCachedClients(std::move(rows));
 }
 
 void StartupController::refreshRecentMapsCache() {
@@ -225,23 +225,6 @@ void StartupController::refreshRecentMapsCache() {
 void StartupController::refreshCaches() {
   refreshRecentMapsCache();
   refreshAfterClientConfigChange();
-}
-
-std::vector<uint32_t> StartupController::getRecentClients() const {
-  std::vector<uint32_t> clients;
-
-  auto all_versions = registry_.getAllVersions();
-  for (const auto *version : all_versions) {
-    if (version && version->isConfigured()) {
-      clients.push_back(version->getVersion());
-    }
-  }
-
-  if (clients.size() > 5) {
-    clients.resize(5);
-  }
-
-  return clients;
 }
 
 UI::SelectedMapInfo StartupController::buildSelectedMapInfo(

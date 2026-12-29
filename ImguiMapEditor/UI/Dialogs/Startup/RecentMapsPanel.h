@@ -47,8 +47,6 @@ public:
   }
 
   void setLoadEnabled(bool enabled) { load_enabled_ = enabled; }
-  void setFilterText(std::string_view text);
-  std::string_view getFilterText() const { return filter_buf_; }
 
   void render(const std::vector<RecentMapEntry> &entries);
 

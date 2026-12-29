@@ -56,9 +56,6 @@ public:
   void setCachedRows(std::vector<ClientRowCache> rows) {
     cached_rows_ = std::move(rows);
   }
-  const std::vector<ClientRowCache> &getCachedRows() const {
-    return cached_rows_;
-  }
 
   void setSelectedIndex(uint32_t index) { selected_client_index_ = index; }
   uint32_t getSelectedIndex() const { return selected_client_index_; }
@@ -80,9 +77,6 @@ public:
   [[nodiscard]] static const char *
   dataSourceBadge(Domain::ItemDataSource source) noexcept;
   [[nodiscard]] static bool
-  doesClientMatchMap(const Domain::ClientVersion &client,
-                     const SelectedMapInfo *map_info) noexcept;
-  [[nodiscard]] static bool
   doesClientMatchMap(const ClientRowCache &row,
                      const SelectedMapInfo *map_info) noexcept;
   [[nodiscard]] static ClientRowCache
@@ -90,10 +84,6 @@ public:
                 const std::filesystem::path &data_root = {});
   [[nodiscard]] static ClientRowPresentation
   buildRowPresentation(const ClientRowCache &cache,
-                       const SelectedMapInfo *map_info);
-  [[nodiscard]] static ClientRowPresentation
-  buildRowPresentation(const Domain::ClientVersion &client,
-                       uint32_t default_index,
                        const SelectedMapInfo *map_info);
 
 private:

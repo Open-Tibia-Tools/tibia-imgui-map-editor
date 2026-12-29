@@ -435,35 +435,6 @@ MapFormatOptionsWidget::formatClientVersionShort(uint32_t version_number) {
   return Domain::formatClientVersionShort(version_number);
 }
 
-std::string MapFormatOptionsWidget::formatSummaryLine(
-    const Domain::MapFormatProfile &profile, uint32_t client_version_number,
-    uint32_t items_major, uint32_t items_minor,
-    const ZonePanelRegistry *zone_registry) {
-  return Domain::formatMapSummaryLine(
-      profile, client_version_number, items_major, items_minor,
-      resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry));
-}
-
-std::string MapFormatOptionsWidget::formatSummaryLine(
-    const Domain::MapFormatProfile &profile,
-    const MapFormatSummaryContext &summary_ctx,
-    const ZonePanelRegistry *zone_registry) {
-  const Domain::MapSummaryOptions opts{
-      .client_version_number = summary_ctx.client_version_number,
-      .client_label = summary_ctx.client_label,
-      .items_major = summary_ctx.items_major,
-      .items_minor = summary_ctx.items_minor,
-      .zone_display_name =
-          resolveCustomZoneDisplayName(profile.zone_system_id, zone_registry),
-      .include_items_version = summary_ctx.include_items_version,
-      .include_spawns = true,
-      .include_zones = summary_ctx.include_zones,
-      .include_compression = summary_ctx.include_compression,
-      .include_uncompressed_label = true,
-  };
-  return Domain::formatMapSummaryLine(profile, opts);
-}
-
 bool MapFormatOptionsWidget::renderZoneSystemCombo(
     Domain::MapFormatProfile &profile,
     const Domain::EffectiveFormatRules &rules,

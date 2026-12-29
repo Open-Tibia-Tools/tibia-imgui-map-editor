@@ -5,6 +5,7 @@
 #include "UI/Widgets/Outfit/OutfitCatalogBrowser.h"
 #include <cstdint>
 #include <functional>
+#include <random>
 
 namespace MapEditor::Services {
 struct AppSettings;
@@ -107,6 +108,7 @@ private:
   int selected_mount_part_ = 0;
   int64_t opened_time_ms_ = 0;
   bool picker_popup_is_mount_ = false;
+  std::mt19937 color_rng_{std::random_device{}()};
 };
 
 } // namespace MapEditor::UI

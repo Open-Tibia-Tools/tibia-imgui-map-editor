@@ -32,7 +32,6 @@ public:
                          Services::AppSettings *appSettings = nullptr);
   ~PalettesPanel() override = default;
 
-  const char *GetPanelName() const override { return "Palettes"; }
   const char *GetPanelID() const override { return "Palettes"; }
   void Render() override;
 

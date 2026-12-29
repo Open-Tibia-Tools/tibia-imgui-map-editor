@@ -32,7 +32,6 @@ public:
                         Core::ICanvasModeService *modeCoordinator = nullptr);
   ~BrushesPanel() override = default;
 
-  const char *GetPanelName() const override { return "Brushes"; }
   const char *GetPanelID() const override { return "Brushes###RibbonBrushes"; }
   void Render() override;
 

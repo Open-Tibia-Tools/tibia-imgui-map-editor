@@ -18,7 +18,6 @@ public:
     ~FilePanel() override = default;
     
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "File"; }
     const char* GetPanelID() const override { return "File###RibbonFile"; }
     void Render() override;
     

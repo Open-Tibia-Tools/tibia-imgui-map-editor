@@ -3,6 +3,7 @@
 #include "Domain/Outfit.h"
 #include <cstdint>
 #include <imgui.h>
+#include <random>
 #include <string_view>
 
 namespace MapEditor {
@@ -29,6 +30,7 @@ struct ColorPaletteOptions {
   bool show_randomize = true;
   bool compact = false;
   const char *id_scope = "OutfitPalette";
+  std::mt19937 *rng = nullptr;
 };
 
 [[nodiscard]] int64_t nowMs() noexcept;

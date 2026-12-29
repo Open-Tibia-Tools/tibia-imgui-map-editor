@@ -24,7 +24,6 @@ public:
     ~EditPanel() override = default;
 
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "Edit"; }
     const char* GetPanelID() const override { return "Edit###RibbonEdit"; }
     void Render() override;
 

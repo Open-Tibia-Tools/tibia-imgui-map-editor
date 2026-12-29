@@ -23,7 +23,6 @@ public:
     ~ViewPanel() override = default;
     
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "View"; }
     const char* GetPanelID() const override { return "View###RibbonView"; }
     void Render() override;
 

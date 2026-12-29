@@ -88,9 +88,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
   // 1. Exact 1-line summary bar formatting (ASCII-safe 3-family labels)
   const MapFormatDefaults tfs_def =
       MapFormatOptionsWidget::resolveDefaultsForClient(tfs1098);
-  const std::string tfs_line = MapFormatOptionsWidget::formatSummaryLine(
-      tfs_def.profile, tfs1098.getVersion(), tfs_def.items_major,
-      tfs_def.items_minor);
+  const std::string tfs_line = Domain::formatMapSummaryLine(
+      tfs_def.profile, MapSummaryOptions{
+                           .client_version_number = tfs1098.getVersion(),
+                           .items_major = tfs_def.items_major,
+                           .items_minor = tfs_def.items_minor,
+                       });
   require(tfs_line ==
               "TFS (10.98) | OTBM v3 | Items 3.57 | Unified Spawns | No Zones | Uncompressed",
           "TFS 10.98 summary line mismatch: " + tfs_line);
@@ -98,9 +101,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
 
   const MapFormatDefaults canary_def =
       MapFormatOptionsWidget::resolveDefaultsForClient(canary1530);
-  const std::string canary_line = MapFormatOptionsWidget::formatSummaryLine(
-      canary_def.profile, canary1530.getVersion(), canary_def.items_major,
-      canary_def.items_minor);
+  const std::string canary_line = Domain::formatMapSummaryLine(
+      canary_def.profile, MapSummaryOptions{
+                              .client_version_number = canary1530.getVersion(),
+                              .items_major = canary_def.items_major,
+                              .items_minor = canary_def.items_minor,
+                          });
   require(canary_line ==
               "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | Uncompressed",
           "Canary 15.30 summary line mismatch: " + canary_line);
@@ -108,8 +114,12 @@ void testMapFormatOptionsWidgetLogicAndRender() {
 
   MapFormatProfile canary_gz_prof = canary_def.profile;
   canary_gz_prof.compress_gzip = true;
-  const std::string canary_gz_line = MapFormatOptionsWidget::formatSummaryLine(
-      canary_gz_prof, 1530u, canary_def.items_major, canary_def.items_minor);
+  const std::string canary_gz_line = Domain::formatMapSummaryLine(
+      canary_gz_prof, MapSummaryOptions{
+                          .client_version_number = 1530u,
+                          .items_major = canary_def.items_major,
+                          .items_minor = canary_def.items_minor,
+                      });
   require(canary_gz_line ==
               "Canary (15.30) | OTBM v5 | Items 4.4 | Split Spawns | Canary Zones | GZIP",
           "Canary GZIP summary line mismatch: " + canary_gz_line);

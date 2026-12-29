@@ -5,7 +5,6 @@
 #include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
-#include <cstring>
 #include <format>
 #include <imgui.h>
 
@@ -13,14 +12,6 @@ namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
-
-void RecentMapsPanel::setFilterText(std::string_view text) {
-  const size_t n = std::min(text.size(), sizeof(filter_buf_) - 1);
-  if (n > 0) {
-    std::memcpy(filter_buf_, text.data(), n);
-  }
-  filter_buf_[n] = '\0';
-}
 
 bool RecentMapsPanel::matchesFilter(const RecentMapEntry &entry,
                                     std::string_view query) {

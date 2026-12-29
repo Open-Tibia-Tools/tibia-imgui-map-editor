@@ -16,7 +16,6 @@ public:
     ~ThemePanel() override = default;
     
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "Theme"; }
     const char* GetPanelID() const override { return "Theme###RibbonTheme"; }
     void Render() override;
     

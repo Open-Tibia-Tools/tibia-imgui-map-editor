@@ -156,14 +156,6 @@ void MenuBar::setMenuTooltip(const char* text) {
     }
 }
 
-void MenuBar::renderReduxStub(const char* label, const char* shortcut,
-                              const char* help) {
-    ImGui::MenuItem(label, shortcut, false, false);
-    if (help && *help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s\n(Redux - not implemented yet)", help);
-    }
-}
-
 void MenuBar::render() {
     if (rendered_menus_.empty()) {
         renderFallbackMenu();

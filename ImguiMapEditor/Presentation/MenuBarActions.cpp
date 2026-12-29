@@ -415,25 +415,5 @@ void MenuBar::registerActions() {
     bindCallback("NEW_PALETTE", on_new_palette_);
 }
 
-bool MenuBar::isActionChecked(const std::string& action_id) const {
-    const auto it = actions_.find(action_id);
-    if (it == actions_.end() || !it->second.is_checked) {
-        return false;
-    }
-    return it->second.is_checked();
-}
-
-bool MenuBar::triggerAction(const std::string& action_id) {
-    const auto it = actions_.find(action_id);
-    if (it == actions_.end() || !it->second.execute) {
-        return false;
-    }
-    if (it->second.is_enabled && !it->second.is_enabled()) {
-        return false;
-    }
-    it->second.execute();
-    return true;
-}
-
 } // namespace Presentation
 } // namespace MapEditor

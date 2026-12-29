@@ -3,11 +3,11 @@
 #include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cfloat>
 #include <filesystem>
 #include <imgui.h>
@@ -28,8 +28,8 @@ constexpr const char* kExportModalId = "Export Client Profile###ExportProfileMod
 std::string sanitizeFilename(const std::string& raw) {
     std::string out;
     out.reserve(raw.size());
-    for (unsigned char ch : raw) {
-        if (std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.') out.push_back(static_cast<char>(ch));
+    for (const char ch : raw) {
+        if (Utils::isAsciiAlnum(ch) || ch == '-' || ch == '_' || ch == '.') out.push_back(ch);
         else if (ch == ' ') out.push_back('_');
     }
     return out.empty() ? "client_profile" : out;

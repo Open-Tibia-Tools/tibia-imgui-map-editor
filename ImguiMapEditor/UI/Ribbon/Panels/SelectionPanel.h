@@ -27,7 +27,6 @@ public:
     ~SelectionPanel() override = default;
 
     // IRibbonPanel interface
-    const char* GetPanelName() const override { return "Selection"; }
     const char* GetPanelID() const override { return "Selection###RibbonSelection"; }
     void Render() override;
 

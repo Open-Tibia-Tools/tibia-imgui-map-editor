@@ -37,18 +37,6 @@ public:
      * Call this once per frame from the main render loop.
      */
     void Render();
-    
-    /**
-     * Set the ribbon height in pixels.
-     * @param height Height in pixels (default: 50)
-     */
-    void SetRibbonHeight(float height) { ribbon_height_ = height; }
-    
-    /**
-     * Get the current ribbon height.
-     * @return Height in pixels
-     */
-    float GetRibbonHeight() const { return ribbon_height_; }
 
 private:
     /**
@@ -58,7 +46,6 @@ private:
     void SetupInitialDockLayout();
     
     std::vector<std::unique_ptr<IRibbonPanel>> panels_;
-    float ribbon_height_ = 50.0f;
     bool first_frame_ = true;
 };
 
