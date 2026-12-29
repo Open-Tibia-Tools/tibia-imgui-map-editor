@@ -1,14 +1,15 @@
 #include "Presentation/MenuBar.h"
 
+#include <array>
 #include <format>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 
-#include "Application/MapTabManager.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/Palette/Palette.h"
 #include "IO/MenuBarTomlReader.h"
@@ -33,17 +34,44 @@ constexpr std::string_view kReduxNote = "(Redux - not implemented yet)";
     return text.ends_with(kReduxSuffix);
 }
 
+struct HardcodedPaletteMenuItem {
+    const char* id;
+    const char* full_id;
+    const char* item_label;
+    const char* hotkey_action;
+    const char* fallback_hotkey;
+    const char* help;
+};
+
+constexpr std::array<HardcodedPaletteMenuItem, 6> kHardcodedPaletteItems{{
+    {"all_items", "hardcoded:all_items", ICON_FA_BOXES_STACKED " All items",
+     nullptr, nullptr, "Select the All items palette."},
+    {"all_brushes", "hardcoded:all_brushes", ICON_FA_SWATCHBOOK " All brushes",
+     nullptr, nullptr, "Select the All brushes palette."},
+    {"house", "hardcoded:house", ICON_FA_HOUSE " House",
+     Domain::Actions::PALETTE_HOUSE, "H", "Select the House palette."},
+    {"waypoint", "hardcoded:waypoint", ICON_FA_FLAG " Waypoint",
+     Domain::Actions::PALETTE_WAYPOINT, "W", "Select the Waypoint palette."},
+    {"zone", "hardcoded:zone", ICON_FA_VECTOR_SQUARE " Zone",
+     nullptr, nullptr, "Select the Zone palette."},
+    {"town", "hardcoded:town", ICON_FA_CITY " Town",
+     Domain::Actions::PALETTE_TOWN, "T", "Select the Town palette."},
+}};
+
 } // namespace
 
 MenuBar::MenuBar(Services::ViewSettings& view_settings,
                  Domain::SelectionSettings& selection_settings,
                  UI::MapPanel* map_panel,
                  AppLogic::MapTabManager* tab_manager)
-    : view_settings_(view_settings),
-      selection_settings_(selection_settings),
-      map_panel_(map_panel),
-      tab_manager_(tab_manager) {
-    registerActions();
+    : selection_settings_(selection_settings),
+      action_registrar_(MenuBarActionRegistrar::Context{
+          .view_settings = view_settings,
+          .selection_settings = selection_settings_,
+          .callbacks = callbacks_,
+          .map_panel = map_panel,
+          .tab_manager = tab_manager,
+      }) {
 }
 
 bool MenuBar::loadBundledMenuBar() {
@@ -107,7 +135,7 @@ MenuBar::RenderedEntry MenuBar::buildRenderedEntry(const Domain::MenuEntry& entr
     }
 
     if (entry.kind == Domain::MenuItemKind::Action) {
-        out.implemented = actions_.contains(entry.action);
+        out.implemented = action_registrar_.hasAction(entry.action);
         out.label = prefix + entry.name;
         if (!out.implemented) {
             if (!hasReduxSuffix(out.label)) {
@@ -137,7 +165,7 @@ MenuBar::RenderedEntry MenuBar::buildRenderedEntry(const Domain::MenuEntry& entr
 }
 
 bool MenuBar::hasActiveSession() const noexcept {
-    return tab_manager_ && tab_manager_->getActiveSession() != nullptr;
+    return action_registrar_.hasActiveSession();
 }
 
 std::string MenuBar::formatActionShortcut(const char* action_id,
@@ -208,23 +236,22 @@ void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
                     ImGui::MenuItem(entry.label.c_str(), sc, false, false);
                     setMenuTooltip(entry.tooltip.c_str());
                 } else {
-                    const auto it = actions_.find(entry.action);
-                    if (it == actions_.end()) {
+                    const auto* binding = action_registrar_.findAction(entry.action);
+                    if (!binding) {
                         break;
                     }
-                    const auto& binding = it->second;
-                    const bool enabled = binding.is_enabled ? binding.is_enabled() : true;
-                    const bool checked = binding.is_checked ? binding.is_checked() : false;
+                    const bool enabled = binding->is_enabled ? binding->is_enabled() : true;
+                    const bool checked = binding->is_checked ? binding->is_checked() : false;
                     std::string shortcut;
-                    if (binding.hotkey_action_id) {
+                    if (binding->hotkey_action_id) {
                         shortcut = formatActionShortcut(
-                            binding.hotkey_action_id,
+                            binding->hotkey_action_id,
                             entry.hotkey.empty() ? nullptr : entry.hotkey.c_str());
                     }
                     const char* sc = shortcut.empty() ? nullptr : shortcut.c_str();
                     if (ImGui::MenuItem(entry.label.c_str(), sc, checked, enabled) &&
-                        binding.execute) {
-                        binding.execute();
+                        binding->execute) {
+                        binding->execute();
                     }
                     setMenuTooltip(entry.tooltip.c_str());
                 }
@@ -236,18 +263,18 @@ void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
 
 void MenuBar::renderFallbackMenu() {
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open...") && on_open_map_) {
-            on_open_map_();
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open...") && callbacks_.on_open_map) {
+            callbacks_.on_open_map();
         }
-        if (ImGui::MenuItem(ICON_FA_GEAR " Preferences...") && on_preferences_) {
-            on_preferences_();
+        if (ImGui::MenuItem(ICON_FA_GEAR " Preferences...") && callbacks_.on_preferences) {
+            callbacks_.on_preferences();
         }
-        if (ImGui::MenuItem(ICON_FA_SERVER " Client Configuration...") && on_client_config_) {
-            on_client_config_();
+        if (ImGui::MenuItem(ICON_FA_SERVER " Client Configuration...") && callbacks_.on_client_config) {
+            callbacks_.on_client_config();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem(ICON_FA_POWER_OFF " Exit") && on_quit_) {
-            on_quit_();
+        if (ImGui::MenuItem(ICON_FA_POWER_OFF " Exit") && callbacks_.on_quit) {
+            callbacks_.on_quit();
         }
         ImGui::EndMenu();
     }
@@ -257,8 +284,8 @@ void MenuBar::renderFallbackMenu() {
         if (ImGui::MenuItem(ICON_FA_ARROWS_ROTATE " Replace Items...",
                             sc.empty() ? nullptr : sc.c_str(), false,
                             hasActiveSession()) &&
-            on_replace_items_) {
-            on_replace_items_();
+            callbacks_.on_replace_items) {
+            callbacks_.on_replace_items();
         }
         setMenuTooltip("Open Advanced Replace Tool (works without selection).");
         ImGui::EndMenu();
@@ -281,8 +308,8 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
             const std::string full_path = Utils::fromUtf8Path(entry.path);
 
             ImGui::PushID(i++);
-            if (ImGui::MenuItem(filename.c_str()) && on_open_recent_) {
-                on_open_recent_(entry.path, entry.client_index);
+            if (ImGui::MenuItem(filename.c_str()) && callbacks_.on_open_recent) {
+                callbacks_.on_open_recent(entry.path, entry.client_index);
             }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s", full_path.c_str());
@@ -335,29 +362,7 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
 
         if (palette_window_manager_) {
             ImGui::Separator();
-            const struct {
-                const char* id;
-                const char* full_id;
-                const char* item_label;
-                const char* hotkey_action;
-                const char* fallback_hotkey;
-                const char* help;
-            } kHardcodedItems[] = {
-                {"all_items", "hardcoded:all_items", ICON_FA_BOXES_STACKED " All items",
-                 nullptr, nullptr, "Select the All items palette."},
-                {"all_brushes", "hardcoded:all_brushes", ICON_FA_SWATCHBOOK " All brushes",
-                 nullptr, nullptr, "Select the All brushes palette."},
-                {"house", "hardcoded:house", ICON_FA_HOUSE " House",
-                 Domain::Actions::PALETTE_HOUSE, "H", "Select the House palette."},
-                {"waypoint", "hardcoded:waypoint", ICON_FA_FLAG " Waypoint",
-                 Domain::Actions::PALETTE_WAYPOINT, "W", "Select the Waypoint palette."},
-                {"zone", "hardcoded:zone", ICON_FA_VECTOR_SQUARE " Zone",
-                 nullptr, nullptr, "Select the Zone palette."},
-                {"town", "hardcoded:town", ICON_FA_CITY " Town",
-                 Domain::Actions::PALETTE_TOWN, "T", "Select the Town palette."},
-            };
-
-            for (const auto& item : kHardcodedItems) {
+            for (const auto& item : kHardcodedPaletteItems) {
                 const bool available = palette_window_manager_->isHardcodedPaletteAvailable(item.id);
                 const bool visible = palette_window_manager_->isPaletteWindowVisible(item.full_id);
                 const std::string sc_str = item.hotkey_action

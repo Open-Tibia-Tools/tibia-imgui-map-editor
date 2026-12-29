@@ -656,7 +656,7 @@ set(CONTROLLER_SOURCES
 
 set(PRESENTATION_SOURCES
     Presentation/MenuBar.cpp
-    Presentation/MenuBarActions.cpp
+    Presentation/MenuBarActionRegistrar.cpp
     Presentation/MenuBarIcons.cpp
     Presentation/MainWindow.cpp
     Presentation/MapContextActionDispatcher.cpp
