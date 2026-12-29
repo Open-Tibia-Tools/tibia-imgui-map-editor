@@ -603,7 +603,8 @@ set(APPLICATION_SOURCES
     Application/ZoneSystemSetup.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
-    Application/MapOperationCreateAndSec.cpp
+    Application/MapCompatibilityCoordinator.cpp
+    Application/MapSaveCoordinator.cpp
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp

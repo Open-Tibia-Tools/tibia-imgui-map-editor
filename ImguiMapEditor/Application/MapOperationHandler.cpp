@@ -1,19 +1,18 @@
-#include "MapOperationHandler.h"
+#include "Application/MapOperationHandler.h"
 
-#include "ClientVersionManager.h"
-#include "Domain/FormatRules.h"
-#include "IO/Otbm/OtbmReader.h"
-#include "MapConversionHandler.h"
-#include "Services/ClientDataService.h"
-#include "Services/Map/MapSavingService.h"
-#include "Services/StoragePaths.h"
+#include "Application/ClientVersionManager.h"
+#include "Application/MapCompatibilityCoordinator.h"
+#include "Application/MapConversionHandler.h"
+#include "Application/MapSaveCoordinator.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Utils/AsciiStringUtils.h"
+#include "Services/ClientDataService.h"
+#include "Services/StoragePaths.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/ScopedFlag.h"
+#include <cstddef>
 #include <format>
-#include <optional>
 #include <spdlog/spdlog.h>
+#include <system_error>
 #include <utility>
 
 namespace MapEditor {
@@ -21,24 +20,17 @@ namespace AppLogic {
 
 namespace {
 
-std::string joinCommaSeparated(const std::vector<std::string> &items) {
-  std::string out;
-  for (size_t i = 0; i < items.size(); ++i) {
-    if (i > 0) out += ", ";
-    out += items[i];
-  }
-  return out;
-}
-
-std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
-  std::error_code ec;
-  auto norm = std::filesystem::weakly_canonical(path, ec);
-  if (ec || norm.empty()) norm = path.lexically_normal();
-  std::string key = Utils::fromUtf8Path(norm);
-#ifdef _WIN32
-  key = Utils::toLowerAscii(key);
-#endif
-  return key;
+MapCompatibilityCoordinator::Context makeCompatContext(
+    uint32_t current_client_index,
+    const Services::ClientDataService *existing_client_data,
+    const ClientVersionManager *version_manager,
+    bool deferred_load_pending) noexcept {
+  return MapCompatibilityCoordinator::Context{
+      .current_client_index = current_client_index,
+      .existing_client_data = existing_client_data,
+      .version_manager = version_manager,
+      .deferred_load_pending = deferred_load_pending,
+  };
 }
 
 } // namespace
@@ -46,70 +38,8 @@ std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
 std::string MapOperationHandler::formatMissingClientReason(
     const Domain::ClientVersion *cv, uint32_t index,
     const std::filesystem::path &data_root) {
-  std::error_code ec;
-  if (!cv) return std::format("Client version {} not found.", index);
-  if (!cv->isConfigured()) {
-    return std::format("No client path configured for version {}.", index);
-  }
-  if (!cv->getClientPath().empty() &&
-      !std::filesystem::exists(cv->getClientPath(), ec)) {
-    return "Client path does not exist:\n" +
-           Utils::fromUtf8Path(cv->getClientPath());
-  }
-
-  std::vector<std::string> missing_files;
-  const bool is_proto =
-      (cv->getDataSource() == Domain::ItemDataSource::Protobuf);
-  if (is_proto) {
-    const auto catalog = cv->getCatalogPath();
-    const auto spr = cv->getSprPath();
-    if (catalog.empty() || !std::filesystem::exists(catalog, ec)) {
-      missing_files.push_back(catalog.empty()
-                                  ? "assets/catalog-content.json"
-                                  : Utils::fromUtf8Path(catalog.filename()));
-    } else {
-      if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
-        missing_files.push_back(Utils::fromUtf8Path(spr.filename()));
-      }
-      if (cv->getAppearancesPath().empty()) {
-        missing_files.push_back("appearances-*.dat");
-      }
-    }
-  } else {
-    auto missingName = [&ec](const std::filesystem::path &p,
-                             const char *fb) -> std::string {
-      if (!p.empty() && std::filesystem::exists(p, ec) &&
-          !std::filesystem::is_directory(p, ec)) {
-        return {};
-      }
-      return p.empty() ? std::string(fb) : Utils::fromUtf8Path(p.filename());
-    };
-    if (cv->getResolvedDatPath().empty()) {
-      if (auto d = missingName(cv->getDatPath(), "Tibia.dat"); !d.empty()) {
-        missing_files.push_back(std::move(d));
-      }
-    }
-    if (cv->getResolvedSprPath().empty()) {
-      if (auto s = missingName(cv->getSprPath(), "Tibia.spr"); !s.empty()) {
-        missing_files.push_back(std::move(s));
-      }
-    }
-    if (cv->getDataSource() == Domain::ItemDataSource::OTB ||
-        cv->getDataSource() == Domain::ItemDataSource::SRV) {
-      const char *fb = (cv->getDataSource() == Domain::ItemDataSource::SRV)
-                           ? "items.srv"
-                           : "items.otb";
-      const auto meta = cv->getItemMetadataPath(std::nullopt, data_root);
-      if (auto db = missingName(meta, fb); !db.empty()) {
-        missing_files.push_back(std::move(db));
-      }
-    }
-  }
-
-  return std::format(
-      "{} missing from:\n{}\nPlease add missing {}files or configure the correct client path.",
-      joinCommaSeparated(missing_files), Utils::fromUtf8Path(cv->getClientPath()),
-      is_proto ? "Protobuf asset " : "");
+  return MapCompatibilityCoordinator::formatMissingClientReason(cv, index,
+                                                                data_root);
 }
 
 MapOperationHandler::MapOperationHandler(
@@ -119,17 +49,17 @@ MapOperationHandler::MapOperationHandler(
     Brushes::BrushRegistry &brush_registry,
     Services::TilesetService &tileset_service)
     : config_(config), versions_(versions), recent_locations_(recent_locations),
-      view_settings_(view_settings), tab_manager_(tab_manager),
-      brush_registry_(brush_registry), tileset_service_(tileset_service) {
+      loading_service_(std::make_unique<MapLoadingService>(
+          versions, view_settings, brush_registry, tileset_service)),
+      conversion_handler_(
+          std::make_unique<MapConversionHandler>(tab_manager, nullptr)),
+      save_coordinator_(std::make_unique<MapSaveCoordinator>(
+          tab_manager, *loading_service_, is_loading_)),
+      compatibility_(std::make_unique<MapCompatibilityCoordinator>(
+          versions_, *loading_service_)) {}
 
-  loading_service_ = std::make_unique<MapLoadingService>(
-      versions, view_settings_, brush_registry_, tileset_service_);
-
-  conversion_handler_ =
-      std::make_unique<MapConversionHandler>(tab_manager, nullptr);
-}
-
-// Destructor must be defined in .cpp where MapConversionHandler is complete
+// Destructor must be defined in .cpp where forward-declared collaborators are
+// complete
 MapOperationHandler::~MapOperationHandler() = default;
 
 void MapOperationHandler::setExistingResources(
@@ -139,9 +69,13 @@ void MapOperationHandler::setExistingResources(
   existing_sprite_manager_ = sprite_manager;
   if (!client_data && !sprite_manager) {
     file_dialog_owner_.cancelPending();
+    if (save_coordinator_) {
+      save_coordinator_->cancelPendingDialogs();
+    }
   }
-
-  // Update conversion handler with client data
+  if (save_coordinator_) {
+    save_coordinator_->setClientData(client_data);
+  }
   if (conversion_handler_) {
     conversion_handler_->setClientData(client_data);
   }
@@ -150,6 +84,9 @@ void MapOperationHandler::setExistingResources(
 void MapOperationHandler::setFileDialogService(
     Core::IFileDialogService *service) noexcept {
   file_dialog_service_ = service;
+  if (save_coordinator_) {
+    save_coordinator_->setFileDialogService(service);
+  }
   if (conversion_handler_) {
     conversion_handler_->setFileDialogService(service);
   }
@@ -158,6 +95,9 @@ void MapOperationHandler::setFileDialogService(
 void MapOperationHandler::setClientVersionManager(
     ClientVersionManager *version_manager) {
   version_manager_ = version_manager;
+  if (save_coordinator_) {
+    save_coordinator_->setClientVersionManager(version_manager);
+  }
 }
 
 void MapOperationHandler::setZoneCodecRegistry(
@@ -177,6 +117,10 @@ MapOperationHandler::getDetectedFluidMapping() const noexcept {
   return existing_client_data_
              ? existing_client_data_->getDetectedFluidMapping()
              : std::nullopt;
+}
+
+UI::MapCompatibilityPopup &MapOperationHandler::getCompatibilityPopup() {
+  return compatibility_->popup();
 }
 
 void MapOperationHandler::handleOpenMap() {
@@ -220,134 +164,27 @@ void MapOperationHandler::handleOpenSecMapBrowse() {
       });
 }
 
-EditorSession *MapOperationHandler::findSessionById(
-    SessionID session_id, int *out_tab_index) const {
-  if (out_tab_index) {
-    *out_tab_index = -1;
-  }
-  if (session_id == 0u) {
-    return nullptr;
-  }
-  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
-    if (auto *s = tab_manager_.getSession(i); s && s->getID() == session_id) {
-      if (out_tab_index) {
-        *out_tab_index = i;
-      }
-      return s;
-    }
-  }
-  return nullptr;
-}
-
-void MapOperationHandler::handleSaveMap() {
-  auto *session = tab_manager_.getActiveSession();
-  if (!session || !session->getMap()) {
-    spdlog::warn("No active map to save");
-    return;
-  }
-  saveSessionAsync(session->getID(), nullptr);
-}
+void MapOperationHandler::handleSaveMap() { save_coordinator_->saveActiveMap(); }
 
 bool MapOperationHandler::handleSaveSession(SessionID session_id) {
-  auto *session = findSessionById(session_id);
-  if (!session || !session->getMap()) {
-    spdlog::warn("Target map session {} not found for save", session_id);
-    return false;
-  }
-
-  const std::filesystem::path save_path =
-      Utils::toUtf8Path(session->getMap()->getFilename());
-  if (save_path.empty()) {
-    return false;
-  }
-
-  return performSave(*session, save_path, false);
+  return save_coordinator_->saveSession(session_id);
 }
 
 void MapOperationHandler::saveSessionAsync(SessionID session_id,
                                            std::function<void(bool)> cb) {
-  auto *session = findSessionById(session_id);
-  if (!session || !session->getMap()) {
-    spdlog::warn("Target map session {} not found for save", session_id);
-    if (cb) cb(false);
-    return;
-  }
-
-  const std::filesystem::path save_path =
-      Utils::toUtf8Path(session->getMap()->getFilename());
-  if (!save_path.empty()) {
-    const bool ok = performSave(*session, save_path, false);
-    if (cb) cb(ok);
-    return;
-  }
-
-  if (!file_dialog_service_) {
-    notify(NotificationType::Error, "File dialog service unavailable.");
-    if (cb) cb(false);
-    return;
-  }
-
-  Core::SaveFileDialogOptions opts;
-  opts.filters = {{"OTBM Maps", "otbm"}};
-  opts.default_filename = "untitled.otbm";
-  file_dialog_service_->showSaveFileDialog(
-      opts, file_dialog_owner_.token(),
-      [this, session_id, cb = std::move(cb)](
-          const Core::FileDialogResult &res) {
-        if (!res.isSelected()) {
-          if (cb) cb(false);
-          return;
-        }
-        auto *target = findSessionById(session_id);
-        if (!target || !target->getMap()) {
-          spdlog::warn("Target map session {} closed before save completed",
-                       session_id);
-          if (cb) cb(false);
-          return;
-        }
-        const bool ok = performSave(*target, res.firstPath(), false);
-        if (cb) cb(ok);
-      });
+  save_coordinator_->saveSessionAsync(session_id, std::move(cb));
 }
 
 void MapOperationHandler::handleSaveAsMap() {
-  auto *session = tab_manager_.getActiveSession();
-  if (!session || !session->getMap()) {
-    spdlog::warn("No active map to save");
-    return;
-  }
-  if (!file_dialog_service_) {
-    notify(NotificationType::Error, "File dialog service unavailable.");
-    return;
-  }
+  save_coordinator_->saveActiveMapAs();
+}
 
-  auto *map = session->getMap();
-  std::string default_name = "untitled.otbm";
-  std::filesystem::path current_path = Utils::toUtf8Path(map->getFilename());
-  if (!current_path.empty()) {
-    default_name = Utils::fromUtf8Path(current_path.filename());
-  }
+void MapOperationHandler::handleSaveAllMaps() {
+  save_coordinator_->saveAllModified();
+}
 
-  Core::SaveFileDialogOptions opts;
-  opts.filters = {{"OTBM Maps", "otbm"}};
-  opts.default_directory = current_path.parent_path();
-  opts.default_filename = default_name;
-
-  const SessionID target_sid = session->getID();
-  file_dialog_service_->showSaveFileDialog(
-      opts, file_dialog_owner_.token(),
-      [this, target_sid](const Core::FileDialogResult &res) {
-        if (!res.isSelected()) {
-          return;
-        }
-        auto *target = findSessionById(target_sid);
-        if (!target || !target->getMap()) {
-          spdlog::warn("Target map session {} closed before Save As completed",
-                       target_sid);
-          return;
-        }
-        (void)performSave(*target, res.firstPath(), true);
-      });
+void MapOperationHandler::saveAllModifiedAsync(std::function<void(bool)> cb) {
+  save_coordinator_->saveAllModifiedAsync(std::move(cb));
 }
 
 void MapOperationHandler::handleSaveConvertedCopy(
@@ -366,151 +203,11 @@ void MapOperationHandler::handleSaveConvertedCopy(
       zone_codecs, loaded_cv, &is_loading_);
 }
 
-bool MapOperationHandler::performSave(EditorSession &session,
-                                      const std::filesystem::path &save_path,
-                                      bool is_save_as) {
-  auto *map = session.getMap();
-  if (!map)
-    return false;
-
-  Utils::ScopedFlag loading(
-      is_loading_); // Saving is also a "loading" operation for UI blocking
-
-  const std::string prev_filename = map->getFilename();
-  const std::filesystem::path prev_session_path = session.getFilePath();
-  spdlog::info("Saving map to: {}", Utils::fromUtf8Path(save_path));
-
-  Services::MapSavingService saving_service(
-      existing_client_data_, &loading_service_->zoneCodecs());
-  saving_service.setSaveHouses(true);
-  saving_service.setSaveSpawns(true);
-
-  const Domain::ClientVersion *loaded_cv =
-      version_manager_ ? version_manager_->getLoadedClientSnapshot() : nullptr;
-
-  const std::filesystem::path prev_path = Utils::toUtf8Path(prev_filename);
-  const bool stem_changed =
-      is_save_as &&
-      (prev_path.empty() || prev_path.stem() != save_path.stem());
-  const bool emit_empty_sidecars = is_save_as || prev_path.empty();
-
-  auto save_result = saving_service.save(
-      save_path, *map,
-      [](int percent, const std::string &status) {
-        spdlog::info("Save progress: {}% - {}", percent, status);
-      },
-      loaded_cv, stem_changed, emit_empty_sidecars);
-
-  if (save_result.success) {
-    map->setFilename(Utils::fromUtf8Path(save_path));
-    session.setFilePath(save_path);
-    spdlog::info("Map saved successfully. {} tiles, {} items",
-                 save_result.tiles_saved, save_result.items_saved);
-    session.setModified(false);
-
-    for (const auto &w : save_result.warnings) {
-      spdlog::warn("Map save warning: {}", w);
-    }
-    if (!save_result.warnings.empty()) {
-      notify(NotificationType::Warning,
-             std::format("Map saved with {} warning(s). Check log for details.",
-                         save_result.warnings.size()));
-    } else {
-      notify(NotificationType::Success,
-             is_save_as ? "Map saved as " + Utils::fromUtf8Path(save_path.filename())
-                        : "Map saved successfully!");
-    }
-
-    return true;
-  }
-
-  map->setFilename(prev_filename);
-  session.setFilePath(prev_session_path);
-  spdlog::error("Failed to save map: {}", save_result.error);
-  notify(NotificationType::Error, "Failed to save map: " + save_result.error);
-  return false;
-}
-
-void MapOperationHandler::handleSaveAllMaps() {
-  std::vector<SessionID> modified_ids;
-  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
-    if (auto *session = tab_manager_.getSession(i);
-        session && session->isModified()) {
-      modified_ids.push_back(session->getID());
-    }
-  }
-  for (const SessionID target_id : modified_ids) {
-    int tab_idx = -1;
-    EditorSession *session = findSessionById(target_id, &tab_idx);
-    if (!session || !session->getMap() || !session->isModified()) {
-      continue;
-    }
-    if (tab_idx >= 0) {
-      tab_manager_.setActiveTab(tab_idx);
-    }
-    if (!handleSaveSession(target_id)) {
-      return;
-    }
-  }
-}
-
-void MapOperationHandler::saveAllModifiedAsync(std::function<void(bool)> cb) {
-  std::vector<SessionID> modified_ids;
-  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
-    if (auto *session = tab_manager_.getSession(i);
-        session && session->isModified()) {
-      modified_ids.push_back(session->getID());
-    }
-  }
-  saveModifiedQueueStep(std::move(modified_ids), 0, std::move(cb));
-}
-
-void MapOperationHandler::saveModifiedQueueStep(
-    std::vector<SessionID> modified_ids,
-    size_t index,
-    std::function<void(bool)> cb) {
-  while (index < modified_ids.size()) {
-    const SessionID target_id = modified_ids[index];
-    int tab_idx = -1;
-    EditorSession *session = findSessionById(target_id, &tab_idx);
-    if (!session || !session->getMap() || !session->isModified()) {
-      ++index;
-      continue;
-    }
-    if (tab_idx >= 0) {
-      tab_manager_.setActiveTab(tab_idx);
-    }
-    const std::filesystem::path existing_path =
-        Utils::toUtf8Path(session->getMap()->getFilename());
-    if (!existing_path.empty()) {
-      if (!performSave(*session, existing_path, false)) {
-        if (cb) cb(false);
-        return;
-      }
-      ++index;
-      continue;
-    }
-    saveSessionAsync(
-        target_id,
-        [this, modified_ids = std::move(modified_ids), index,
-         cb = std::move(cb)](bool saved) mutable {
-          if (!saved) {
-            if (cb) cb(false);
-            return;
-          }
-          saveModifiedQueueStep(std::move(modified_ids), index + 1,
-                                std::move(cb));
-        });
-    return;
-  }
-  if (cb) cb(true);
-}
-
 void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
                                               uint32_t index,
                                               bool ignore_signatures,
                                               bool skip_compat_check) {
-  pruneCancelledCompatProfile();
+  compatibility_->pruneCancelledCompatProfile(deferred_load_pending_);
   pending_map_path_ = path;
 
   std::error_code ec;
@@ -528,32 +225,11 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   }
 
   const auto data_root = Services::StoragePaths::getBundledDataDir();
-  if (index == 0) index = current_client_index_;
+  if (index == 0) {
+    index = current_client_index_;
+  }
   if (index == 0 && !existing_client_data_) {
-    if (const auto header = IO::OtbmReader::readHeader(path); header.success) {
-      const bool is_otbm_v5 =
-          (header.version.otbm_version >=
-           Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
-      const Domain::ClientVersion *matched = nullptr;
-      if (!is_otbm_v5 || header.version.client_version_minor != 0 ||
-          header.version.client_version_major != 0) {
-        matched = versions_.findBestMatch(header.version.client_version_minor,
-                                          header.version.client_version_major);
-      }
-      if (!matched && is_otbm_v5) {
-        for (const auto *cv : versions_.getAllVersions()) {
-          if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
-              cv->validateFiles(data_root) && (!matched || cv->isDefault())) {
-            matched = cv;
-          }
-        }
-      }
-      if (matched) {
-        index = matched->getIndex();
-        spdlog::info("Auto-detected client index {} for recent map '{}'",
-                     index, Utils::fromUtf8Path(path.filename()));
-      }
-    }
+    index = compatibility_->detectRecentClientIndex(path, data_root);
   }
   current_client_index_ = index;
 
@@ -569,70 +245,283 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   }
 }
 
+void MapOperationHandler::handleNewMapDirect(const NewMapConfig &config) {
+  NewMapConfig effective_config = config;
+  if (version_manager_ && version_manager_->hasWorkspaceMappingIntent()) {
+    const auto &intent = *version_manager_->getWorkspaceMappingIntent();
+    if (effective_config.format_profile.has_value()) {
+      // Enforce only workspace-locked spawn/zone axes; preserve per-map
+      // compression, OTBM version, and fluid dialect.
+      effective_config.format_profile->spawn_mode = intent.spawn_mode;
+      effective_config.format_profile->spawn_codec_id = intent.spawn_codec_id;
+      effective_config.format_profile->zone_system_id = intent.zone_system_id;
+    } else {
+      effective_config.format_profile = intent;
+    }
+  }
+
+  spdlog::info("Creating new map directly: {} ({}x{})",
+               effective_config.map_name, effective_config.map_width,
+               effective_config.map_height);
+
+  pending_map_path_ = effective_config.map_name;
+  Utils::ScopedFlag loading(is_loading_);
+
+  MapLoadingResult result;
+  if (existing_client_data_ && existing_sprite_manager_) {
+    result = loading_service_->createNewMapWithExistingClientData(
+        effective_config, existing_client_data_, existing_sprite_manager_);
+  } else {
+    result =
+        loading_service_->createNewMap(effective_config, current_client_index_);
+  }
+
+  if (result.success) {
+    transferNewResources(std::move(result));
+  } else {
+    std::string msg = "Failed to create new map";
+    if (!result.error.empty()) {
+      msg += ": " + result.error;
+    }
+    notify(NotificationType::Error, msg);
+  }
+}
+
+bool MapOperationHandler::createAndSaveNewMap(
+    const NewMapConfig &config, const std::filesystem::path &save_path) {
+  const Domain::ClientVersion *selected_client =
+      config.client_index != 0u
+          ? versions_.getVersion(config.client_index)
+          : (current_client_index_ != 0u
+                 ? versions_.getVersion(current_client_index_)
+                 : nullptr);
+
+  Domain::MapFormatProfile created_profile;
+  if (!save_coordinator_->createAndSaveNewMap(
+          config, save_path, selected_client, &created_profile)) {
+    return false;
+  }
+
+  const std::string save_path_utf8 = Utils::fromUtf8Path(save_path);
+  compatibility_->recordPendingCreatedProfile(save_path, created_profile,
+                                              deferred_load_pending_);
+  spdlog::info("New map saved to: {}", save_path_utf8);
+  config_.addRecentFile(save_path_utf8);
+  recent_locations_.addRecentMap(save_path, 0);
+  notify(NotificationType::Success,
+         "Map created: " + Utils::fromUtf8Path(save_path.filename()));
+  return true;
+}
+
+void MapOperationHandler::handleOpenSecMapDirect(
+    const std::filesystem::path &sec_folder, uint32_t index) {
+  const std::string sec_folder_utf8 = Utils::fromUtf8Path(sec_folder);
+  spdlog::info("Opening SEC map directly: {} index {}", sec_folder_utf8, index);
+
+  pending_map_path_ = sec_folder;
+  Utils::ScopedFlag loading(is_loading_);
+
+  MapLoadingResult result;
+  if (existing_client_data_ && existing_sprite_manager_ &&
+      existing_client_data_->hasServerIdSupport()) {
+    spdlog::info(
+        "[MapOperationHandler] Loading SEC map with existing client data");
+    result = loading_service_->loadSecMapWithExistingClientData(
+        sec_folder, existing_client_data_, existing_sprite_manager_);
+  } else {
+    current_client_index_ = index;
+    const auto data_root = Services::StoragePaths::getBundledDataDir();
+    const auto *cv = versions_.getVersion(current_client_index_);
+    if (current_client_index_ == 0 || !cv ||
+        cv->getDataSource() != Domain::ItemDataSource::SRV ||
+        !cv->validateFiles(data_root)) {
+      current_client_index_ =
+          compatibility_->findFirstValidSrvClientIndex(data_root);
+    }
+    result = loading_service_->loadSecMap(sec_folder, current_client_index_);
+  }
+
+  if (result.success) {
+    config_.addRecentFile(sec_folder_utf8);
+    recent_locations_.addRecentMap(sec_folder, current_client_index_);
+    transferNewResources(std::move(result));
+  } else {
+    notify(NotificationType::Error, "Failed to load SEC map: " + result.error);
+  }
+}
+
+void MapOperationHandler::handleOpenSecMapFromMenu(
+    const std::filesystem::path &folder) {
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const uint32_t index =
+      compatibility_->findFirstValidSrvClientIndex(data_root);
+  if (index > 0) {
+    handleOpenSecMapDirect(folder, index);
+  } else {
+    notify(NotificationType::Error, "No SRV client version found for SEC map");
+  }
+}
+
 void MapOperationHandler::handleConvertToServerId() {
-  if (conversion_handler_) conversion_handler_->convertToServerId();
+  if (conversion_handler_) {
+    conversion_handler_->convertToServerId();
+  }
 }
 
 void MapOperationHandler::handleConvertToClientId() {
-  if (conversion_handler_) conversion_handler_->convertToClientId();
-}
-
-void MapOperationHandler::recordPendingCreatedProfile(
-    const std::filesystem::path &path,
-    const Domain::MapFormatProfile &profile) {
-  pruneCancelledCompatProfile();
-  std::error_code ec_time, ec_size;
-  const auto mtime = std::filesystem::last_write_time(path, ec_time);
-  const auto size = std::filesystem::file_size(path, ec_size);
-  if (ec_time || ec_size) return;
-  const std::string key = normalizeCreatedProfileKey(path);
-  pending_created_profiles_[key] = PendingCreatedProfile{profile, mtime, size};
-  if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
-}
-
-std::optional<Domain::MapFormatProfile>
-MapOperationHandler::findPendingCreatedProfile(
-    const std::filesystem::path &path, bool consume) {
-  pruneCancelledCompatProfile();
-  if (pending_created_profiles_.empty()) return std::nullopt;
-  const std::string key = normalizeCreatedProfileKey(path);
-  auto it = pending_created_profiles_.find(key);
-  if (it == pending_created_profiles_.end()) return std::nullopt;
-  std::error_code ec_time, ec_size;
-  const auto mtime = std::filesystem::last_write_time(path, ec_time);
-  const auto size = std::filesystem::file_size(path, ec_size);
-  if (ec_time || ec_size || mtime != it->second.last_write_time ||
-      size != it->second.file_size) {
-    pending_created_profiles_.erase(it);
-    if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
-    return std::nullopt;
+  if (conversion_handler_) {
+    conversion_handler_->convertToClientId();
   }
-  const Domain::MapFormatProfile profile = it->second.profile;
-  if (consume) {
-    pending_created_profiles_.erase(it);
-    if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
-  }
-  return profile;
 }
 
-void MapOperationHandler::clearPendingCreatedProfile(
+void MapOperationHandler::handleSecondMapOpen(
     const std::filesystem::path &path) {
-  const std::string key = normalizeCreatedProfileKey(path);
-  pending_created_profiles_.erase(key);
-  if (compat_popup_profile_key_ == key) compat_popup_profile_key_.clear();
-}
-
-void MapOperationHandler::trackCompatPopupProfile(
-    const std::filesystem::path &path) {
-  compat_popup_profile_key_ = normalizeCreatedProfileKey(path);
-}
-
-void MapOperationHandler::pruneCancelledCompatProfile() {
-  if (!compat_popup_profile_key_.empty() && !compatibility_popup_.isOpen() &&
-      !deferred_load_pending_) {
-    pending_created_profiles_.erase(compat_popup_profile_key_);
-    compat_popup_profile_key_.clear();
+  const auto compat_ctx =
+      makeCompatContext(current_client_index_, existing_client_data_,
+                        version_manager_, deferred_load_pending_);
+  if (!compatibility_->probeSecondMap(path, compat_ctx)) {
+    return;
   }
+
+  config_.addRecentFile(Utils::fromUtf8Path(path));
+  Utils::ScopedFlag loading(is_loading_);
+  loadMapFromPath(path, current_client_index_);
+}
+
+UI::MapCompatibilityResult MapOperationHandler::checkMapCompatibility(
+    uint32_t map_items_major, uint32_t map_items_minor,
+    uint32_t map_otbm_version,
+    const Domain::MapFormatProfile *incoming_profile) {
+  const auto compat_ctx =
+      makeCompatContext(current_client_index_, existing_client_data_,
+                        version_manager_, deferred_load_pending_);
+  return compatibility_->checkCompatibility(map_items_major, map_items_minor,
+                                            map_otbm_version, incoming_profile,
+                                            compat_ctx);
+}
+
+void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
+                                          uint32_t index,
+                                          bool ignore_signatures) {
+  MapLoadingResult result;
+  const size_t missing_creatures_before =
+      existing_client_data_
+          ? existing_client_data_->getMissingCreatureTypes().size()
+          : 0u;
+
+  if (index > 0) {
+    current_client_index_ = index;
+  }
+
+  if (existing_client_data_ && existing_sprite_manager_) {
+    spdlog::info("[MapOperationHandler] Loading map with existing client data");
+    result = loading_service_->loadMapWithExistingClientData(
+        path, existing_client_data_);
+  } else {
+    spdlog::info("[MapOperationHandler] Loading map with new client data");
+    result = loading_service_->loadMap(path, current_client_index_, path,
+                                       ignore_signatures);
+  }
+
+  if (!result.success) {
+    return;
+  }
+
+  if (result.map) {
+    compatibility_->applyPendingCreatedProfile(path, *result.map,
+                                               deferred_load_pending_);
+    const auto compat_ctx =
+        makeCompatContext(current_client_index_, existing_client_data_,
+                          version_manager_, deferred_load_pending_);
+    if (!compatibility_->validateLoadedSecondMap(path, *result.map,
+                                                 compat_ctx)) {
+      return;
+    }
+  }
+
+  if (!result.warnings.empty()) {
+    for (const auto &w : result.warnings) {
+      spdlog::warn("Map load warning: {}", w);
+    }
+    notify(NotificationType::Warning,
+           std::format("Map loaded with {} warning(s). Check log for details.",
+                       result.warnings.size()));
+  }
+
+  const Services::ClientDataService *loaded_client_data =
+      result.client_data ? result.client_data.get() : existing_client_data_;
+  const size_t baseline_missing =
+      result.client_data ? 0u : missing_creatures_before;
+  if (loaded_client_data && loaded_client_data->hasMissingCreatureTypes()) {
+    const size_t missing_after =
+        loaded_client_data->getMissingCreatureTypes().size();
+    if (missing_after > baseline_missing) {
+      const size_t added_missing = missing_after - baseline_missing;
+      spdlog::warn("Map referenced {} unknown creature/NPC definition(s); "
+                   "using default citizen outfit (128)",
+                   added_missing);
+      notify(NotificationType::Warning,
+             std::format("{} unknown creature/NPC definition(s) defaulted "
+                         "to citizen outfit (128). Use File -> Import -> "
+                         "Import Monsters/NPCs... to load definitions.",
+                         added_missing));
+    }
+  }
+
+  config_.addRecentFile(Utils::fromUtf8Path(path));
+  recent_locations_.addRecentMap(path, current_client_index_);
+  transferNewResources(std::move(result));
+}
+
+void MapOperationHandler::transferNewResources(MapLoadingResult result) {
+  if (on_map_loaded_) {
+    on_map_loaded_(std::move(result.map), std::move(result.client_data),
+                   std::move(result.sprite_manager), result.camera_center);
+  }
+}
+
+void MapOperationHandler::notify(NotificationType type,
+                                 const std::string &message) {
+  switch (type) {
+  case NotificationType::Success:
+    spdlog::info("{}", message);
+    break;
+  case NotificationType::Error:
+    spdlog::error("{}", message);
+    break;
+  case NotificationType::Warning:
+    spdlog::warn("{}", message);
+    break;
+  case NotificationType::Info:
+    spdlog::info("{}", message);
+    break;
+  }
+}
+
+void MapOperationHandler::requestDeferredMapLoad(
+    const std::filesystem::path &path, uint32_t index, bool ignore_signatures) {
+  spdlog::info("Deferring map load to next frame: {}",
+               Utils::fromUtf8Path(path));
+  deferred_load_pending_ = true;
+  deferred_load_path_ = path;
+  deferred_load_index_ = index;
+  deferred_load_ignore_signatures_ = ignore_signatures;
+  compatibility_->clearTrackedCompatPopupProfile();
+}
+
+void MapOperationHandler::processPendingMapLoad() {
+  if (!deferred_load_pending_) {
+    return;
+  }
+
+  spdlog::info("Processing deferred map load: {}",
+               Utils::fromUtf8Path(deferred_load_path_));
+  deferred_load_pending_ = false;
+
+  // Now safe to load - outside the render frame (Force Load bypasses
+  // re-entering handleSecondMapOpen compatibility check)
+  handleOpenRecentMap(deferred_load_path_, deferred_load_index_,
+                      deferred_load_ignore_signatures_, true);
 }
 
 } // namespace AppLogic
