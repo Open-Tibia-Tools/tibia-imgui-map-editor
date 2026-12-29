@@ -204,7 +204,6 @@ set(RENDERING_SOURCES
     Rendering/Passes/SpawnTintPass.cpp
     Rendering/Overlays/OverlayCollector.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
-    Rendering/Tile/CreatureSpriteHelper.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
     Rendering/Passes/TerrainPass.cpp
