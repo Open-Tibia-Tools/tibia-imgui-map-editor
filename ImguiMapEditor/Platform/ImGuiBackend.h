@@ -5,11 +5,10 @@
 #include <cstdint>
 
 struct SDL_Cursor;
-struct SDL_GPUCommandBuffer;
-struct SDL_GPURenderPass;
 
 namespace MapEditor::Rendering {
 class GpuDevice;
+class GpuFrameContext;
 }
 
 namespace MapEditor::Platform {
@@ -49,12 +48,12 @@ public:
      * Upload ImGui vertex/index buffers and pending font/texture updates
      * before beginning the swapchain render pass.
      */
-    void prepareDrawData(SDL_GPUCommandBuffer* cmd);
+    void prepareDrawData(Rendering::GpuFrameContext& frame_ctx);
 
     /**
      * Record ImGui draw commands into an active swapchain render pass.
      */
-    void renderDrawData(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* render_pass);
+    void renderDrawData(Rendering::GpuFrameContext& frame_ctx);
 
     /**
      * Update and render secondary platform viewports when enabled.

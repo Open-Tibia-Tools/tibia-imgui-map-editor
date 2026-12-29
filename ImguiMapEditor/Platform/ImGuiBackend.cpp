@@ -1,6 +1,7 @@
 #include "Platform/ImGuiBackend.h"
 
 #include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -426,7 +427,8 @@ void ImGuiBackend::newFrame() {
     ImGui::NewFrame();
 }
 
-void ImGuiBackend::prepareDrawData(SDL_GPUCommandBuffer* cmd) {
+void ImGuiBackend::prepareDrawData(Rendering::GpuFrameContext& frame_ctx) {
+    SDL_GPUCommandBuffer* cmd = frame_ctx.commandBuffer();
     if (!initialized_ || !cmd) {
         return;
     }
@@ -435,8 +437,9 @@ void ImGuiBackend::prepareDrawData(SDL_GPUCommandBuffer* cmd) {
     }
 }
 
-void ImGuiBackend::renderDrawData(SDL_GPUCommandBuffer* cmd,
-                                  SDL_GPURenderPass* render_pass) {
+void ImGuiBackend::renderDrawData(Rendering::GpuFrameContext& frame_ctx) {
+    SDL_GPUCommandBuffer* cmd = frame_ctx.commandBuffer();
+    SDL_GPURenderPass* render_pass = frame_ctx.activeSwapchainRenderPass();
     if (!initialized_ || !cmd || !render_pass) {
         return;
     }

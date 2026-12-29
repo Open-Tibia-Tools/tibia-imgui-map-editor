@@ -819,7 +819,6 @@ target_include_directories(TibiaMapEditorEngine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
 target_include_directories(TibiaMapEditorEngine SYSTEM PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/stb
     ${Stb_INCLUDE_DIR}
 )
 

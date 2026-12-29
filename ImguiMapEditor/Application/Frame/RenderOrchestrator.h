@@ -6,8 +6,6 @@
 #include <functional>
 #include <memory>
 
-struct SDL_GPUCommandBuffer;
-
 // Forward declarations
 namespace MapEditor {
 
@@ -182,7 +180,7 @@ public:
   void shutdown() noexcept;
 
 private:
-  void beginFrame(Context &ctx);
+  [[nodiscard]] bool beginFrame(Context &ctx);
   void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
                          int64_t ui_elapsed_ms,
                          const Rendering::AnimationTicks *anim_ticks);
@@ -192,7 +190,6 @@ private:
 
   // Startup background image renderer
   Presentation::BackgroundRenderer background_renderer_;
-  SDL_GPUCommandBuffer *active_cmd_ = nullptr;
 };
 
 } // namespace MapEditor

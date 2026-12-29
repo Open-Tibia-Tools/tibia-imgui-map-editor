@@ -66,9 +66,10 @@ void ExportMinimapDialog::updateValidation() {
       output_dir_exists_ = false;
     } else {
       std::error_code ec;
+      const auto dir_path = Utils::toUtf8Path(dir_str);
       output_dir_exists_ =
-          std::filesystem::exists(dir_str, ec) &&
-          std::filesystem::is_directory(dir_str, ec) && !ec;
+          std::filesystem::exists(dir_path, ec) &&
+          std::filesystem::is_directory(dir_path, ec) && !ec;
     }
   }
 
