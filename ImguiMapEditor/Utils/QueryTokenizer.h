@@ -21,15 +21,6 @@ struct QueryToken {
   bool suffix_wildcard = false;
 };
 
-[[nodiscard]] inline constexpr bool isAsciiDigit(char ch) noexcept {
-  return ch >= '0' && ch <= '9';
-}
-
-[[nodiscard]] inline constexpr bool isAsciiAlnum(char ch) noexcept {
-  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-         isAsciiDigit(ch);
-}
-
 [[nodiscard]] inline std::string_view
 trimQueryTokenPunctuation(std::string_view value) noexcept {
   while (!value.empty() && !isAsciiAlnum(value.front()) &&
