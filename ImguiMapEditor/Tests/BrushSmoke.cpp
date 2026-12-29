@@ -136,7 +136,7 @@ int main() {
     writeTextFile(hotkeyPath,
                   "version = \"1.0\"\n\n[bindings.edit]\nSAVE = { key = \"S\", mods = [\"Ctrl\"] }\n");
     const auto loadedHotkeys = MapEditor::Services::HotkeyRegistry::loadOrCreateDefaults(
-        {hotkeyPath.string()});
+        hotkeyPath);
     require(loadedHotkeys.findByAction("SAVE") != nullptr,
             "custom hotkey binding did not load");
     require(loadedHotkeys.findByAction("BRUSH_TOGGLE_SELECTION_TOOL") != nullptr,

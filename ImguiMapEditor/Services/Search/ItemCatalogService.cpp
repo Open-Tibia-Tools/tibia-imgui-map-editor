@@ -1,8 +1,6 @@
 #include "Services/Search/ItemCatalogService.h"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <format>
 #include <limits>
 #include <string_view>
@@ -12,6 +10,7 @@
 #include "Domain/CreatureType.h"
 #include "Services/ClientDataService.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/QueryTokenizer.h"
 
 namespace MapEditor::Services::Search {
 
@@ -22,161 +21,21 @@ using Domain::Search::FindItemPropertyFilter;
 using Domain::Search::FindItemSortDir;
 using Domain::Search::FindItemSortKey;
 using Domain::Search::FindItemTypeFilter;
+using Utils::QueryToken;
 
 constexpr uint32_t kMinCatalogServerId = 100u;
-
-struct QueryToken {
-  std::string value;
-  std::optional<uint32_t> numeric_value;
-  bool numeric = false;
-  bool prefix_wildcard = false;
-  bool suffix_wildcard = false;
-};
 
 struct ParsedQuery {
   std::string lower_text;
   std::vector<QueryToken> tokens;
 };
 
-[[nodiscard]] constexpr bool isAsciiDigit(char ch) noexcept {
-  return ch >= '0' && ch <= '9';
-}
-
-[[nodiscard]] constexpr bool isAsciiAlnum(char ch) noexcept {
-  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-         isAsciiDigit(ch);
-}
-
-[[nodiscard]] std::string_view
-trimTokenPunctuation(std::string_view value) noexcept {
-  while (!value.empty() && !isAsciiAlnum(value.front()) &&
-         value.front() != '*') {
-    value.remove_prefix(1);
-  }
-  while (!value.empty() && !isAsciiAlnum(value.back()) &&
-         value.back() != '*') {
-    value.remove_suffix(1);
-  }
-  return value;
-}
-
-[[nodiscard]] std::optional<uint32_t>
-parseUnsigned32(std::string_view text) noexcept {
-  if (text.empty()) {
-    return std::nullopt;
-  }
-  uint32_t value = 0;
-  const char *begin = text.data();
-  const char *end = begin + text.size();
-  const auto [ptr, ec] = std::from_chars(begin, end, value);
-  return (ec == std::errc{} && ptr == end) ? std::optional<uint32_t>{value}
-                                           : std::nullopt;
-}
-
-[[nodiscard]] std::vector<QueryToken>
-parseQueryTokens(std::string_view lower_text) {
-  std::vector<QueryToken> tokens;
-  size_t cursor = 0;
-
-  while (cursor < lower_text.size()) {
-    while (cursor < lower_text.size() &&
-           Utils::isAsciiSpace(lower_text[cursor])) {
-      ++cursor;
-    }
-    if (cursor >= lower_text.size()) {
-      break;
-    }
-
-    size_t next = cursor;
-    while (next < lower_text.size() && !Utils::isAsciiSpace(lower_text[next])) {
-      ++next;
-    }
-
-    std::string_view raw =
-        trimTokenPunctuation(lower_text.substr(cursor, next - cursor));
-    cursor = next;
-    if (raw.empty()) {
-      continue;
-    }
-
-    QueryToken token;
-    token.prefix_wildcard = raw.starts_with('*');
-    token.suffix_wildcard = raw.ends_with('*');
-    if (token.prefix_wildcard) {
-      raw.remove_prefix(1);
-    }
-    if (token.suffix_wildcard && !raw.empty()) {
-      raw.remove_suffix(1);
-    }
-
-    token.value.reserve(raw.size());
-    bool all_digits = true;
-    for (const char ch : raw) {
-      if (isAsciiAlnum(ch)) {
-        token.value.push_back(ch);
-        all_digits = all_digits && isAsciiDigit(ch);
-      }
-    }
-    if (token.value.empty()) {
-      continue;
-    }
-
-    token.numeric = all_digits;
-    if (token.numeric) {
-      token.numeric_value = parseUnsigned32(token.value);
-    }
-    tokens.push_back(std::move(token));
-  }
-  return tokens;
-}
-
 [[nodiscard]] ParsedQuery parseFinderQuery(std::string_view query_text) {
   ParsedQuery parsed;
   parsed.lower_text =
       Utils::toLowerAscii(Utils::trimAsciiWhitespace(query_text));
-  parsed.tokens = parseQueryTokens(parsed.lower_text);
+  parsed.tokens = Utils::parseQueryTokens(parsed.lower_text);
   return parsed;
-}
-
-[[nodiscard]] int scoreTokenAgainstTerm(const QueryToken &token,
-                                        std::string_view term) noexcept {
-  if (token.value == term) {
-    return 0;
-  }
-  if (token.prefix_wildcard && token.suffix_wildcard) {
-    return (term.find(token.value) != std::string_view::npos)
-               ? 30 + static_cast<int>(term.size() - token.value.size())
-               : -1;
-  }
-  if (token.suffix_wildcard || (!token.numeric && !token.prefix_wildcard)) {
-    return term.starts_with(token.value)
-               ? 10 + static_cast<int>(term.size() - token.value.size())
-               : -1;
-  }
-  if (token.prefix_wildcard) {
-    return term.ends_with(token.value)
-               ? 20 + static_cast<int>(term.size() - token.value.size())
-               : -1;
-  }
-  return -1;
-}
-
-[[nodiscard]] int scoreNumericTokenAgainstId(const QueryToken &token,
-                                             uint32_t id) noexcept {
-  if (id == 0) {
-    return -1;
-  }
-  if (!token.prefix_wildcard && !token.suffix_wildcard) {
-    return (token.numeric_value.has_value() && *token.numeric_value == id) ? 0
-                                                                           : -1;
-  }
-  std::array<char, 16> buf{};
-  const auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), id);
-  if (ec != std::errc{}) {
-    return -1;
-  }
-  const std::string_view id_sv(buf.data(), static_cast<size_t>(ptr - buf.data()));
-  return scoreTokenAgainstTerm(token, id_sv);
 }
 
 [[nodiscard]] size_t countSearchTerms(const CatalogEntry &entry) noexcept {
@@ -205,12 +64,12 @@ scoreSingleToken(const CatalogEntry &entry, const QueryToken &token,
   };
 
   if (token.numeric && !entry.is_creature) {
-    accept(scoreNumericTokenAgainstId(token, entry.server_id));
+    accept(Utils::scoreNumericQueryTokenAgainstId(token, entry.server_id));
     if (best == 0) {
       return 0;
     }
     if (entry.client_id != entry.server_id) {
-      accept(scoreNumericTokenAgainstId(token, entry.client_id));
+      accept(Utils::scoreNumericQueryTokenAgainstId(token, entry.client_id));
       if (best == 0) {
         return 0;
       }
@@ -223,14 +82,15 @@ scoreSingleToken(const CatalogEntry &entry, const QueryToken &token,
     const auto span = spans[i];
     const std::string_view name_token(token_arena.data() + span.offset,
                                       span.length);
-    accept(scoreTokenAgainstTerm(token, name_token));
+    accept(Utils::scoreQueryTokenAgainstTerm(token, name_token));
     if (best == 0) {
       return 0;
     }
   }
   if (!token.numeric && entry.is_creature) {
-    accept(scoreTokenAgainstTerm(token, "creature"));
-    accept(scoreTokenAgainstTerm(token, entry.is_npc ? "npc" : "monster"));
+    accept(Utils::scoreQueryTokenAgainstTerm(token, "creature"));
+    accept(Utils::scoreQueryTokenAgainstTerm(
+        token, entry.is_npc ? "npc" : "monster"));
   }
   return best == std::numeric_limits<int>::max() ? -1 : best;
 }
@@ -340,9 +200,7 @@ ItemCatalogService::computePropertyMask(const Domain::ItemType &item) noexcept {
   return mask;
 }
 
-void ItemCatalogService::ensureCatalog(const ClientDataService &client_data,
-                                       bool include_creatures) {
-  (void)include_creatures;
+void ItemCatalogService::ensureCatalog(const ClientDataService &client_data) {
   const uint64_t epoch = client_data.getCatalogEpoch();
   if (cache_valid_ && client_data_ptr_ == &client_data &&
       catalog_epoch_ == epoch) {
@@ -373,12 +231,12 @@ void ItemCatalogService::appendLowerTokens(std::string_view lower_value,
   size_t i = 0;
   const size_t n = lower_value.size();
   while (i < n && count < kMaxTokensPerEntry) {
-    while (i < n && !isAsciiAlnum(lower_value[i])) {
+    while (i < n && !Utils::isAsciiAlnum(lower_value[i])) {
       ++i;
     }
     if (i >= n) break;
     const size_t start = i;
-    while (i < n && isAsciiAlnum(lower_value[i])) {
+    while (i < n && Utils::isAsciiAlnum(lower_value[i])) {
       ++i;
     }
     const size_t len = std::min(i - start, kMaxSpanLen);
@@ -521,7 +379,7 @@ void ItemCatalogService::sortMatches(FindItemSortKey sort_key,
 void ItemCatalogService::query(const ClientDataService &client_data,
                                const Domain::Search::FindItemQuery &find_query,
                                std::vector<size_t> &out_indices) {
-  ensureCatalog(client_data, find_query.include_creatures);
+  ensureCatalog(client_data);
 
   const ParsedQuery parsed = parseFinderQuery(find_query.text);
   const uint32_t type_mask = find_query.type_filter.bits;
@@ -603,22 +461,6 @@ Domain::Search::SearchQuery ItemCatalogService::buildFilteredSearchQuery(
       result.target_item_ids.size() + result.target_creature_names.size();
   result.title = std::format("Filtered Search ({} items)", count);
   return result;
-}
-
-std::optional<size_t> ItemCatalogService::findSelectionPosition(
-    std::span<const size_t> filtered_indices,
-    const Domain::Search::FindItemSelectionKey &selection_key) const noexcept {
-  if (!Domain::Search::hasSelection(selection_key)) {
-    return std::nullopt;
-  }
-  for (size_t pos = 0; pos < filtered_indices.size(); ++pos) {
-    const size_t entry_idx = filtered_indices[pos];
-    if (entry_idx < entries_.size() &&
-        entries_[entry_idx].matchesSelection(selection_key)) {
-      return pos;
-    }
-  }
-  return std::nullopt;
 }
 
 } // namespace MapEditor::Services::Search

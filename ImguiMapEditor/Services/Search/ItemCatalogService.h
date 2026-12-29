@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -84,11 +83,8 @@ public:
   /**
    * Ensures the unified value catalog (items + creatures) is synchronized with
    * client_data, keyed on (const ClientDataService*, catalog_epoch).
-   * include_creatures is accepted for API compatibility; both items and
-   * creatures stay cached to avoid rebuild thrashing on mode toggles.
    */
-  void ensureCatalog(const ClientDataService &client_data,
-                     bool include_creatures = true);
+  void ensureCatalog(const ClientDataService &client_data);
 
   /**
    * Drops the cached catalog and forces a full rebuild on the next query.
@@ -120,27 +116,11 @@ public:
       Domain::Search::SearchScope scope =
           Domain::Search::SearchScope::Map) const;
 
-  /**
-   * Finds the 0-based position inside filtered_indices whose CatalogEntry
-   * matches selection_key, if present.
-   */
-  [[nodiscard]] std::optional<size_t> findSelectionPosition(
-      std::span<const size_t> filtered_indices,
-      const Domain::Search::FindItemSelectionKey &selection_key) const noexcept;
-
   [[nodiscard]] const std::vector<CatalogEntry> &entries() const noexcept {
     return entries_;
   }
 
-  [[nodiscard]] std::string_view
-  tokenView(size_t span_index) const noexcept {
-    if (span_index >= token_spans_.size()) return {};
-    const TokenSpan span = token_spans_[span_index];
-    return std::string_view(token_arena_.data() + span.offset, span.length);
-  }
-
   [[nodiscard]] bool isCacheValid() const noexcept { return cache_valid_; }
-  [[nodiscard]] uint64_t cachedEpoch() const noexcept { return catalog_epoch_; }
 
   [[nodiscard]] static uint32_t
   computeTypeMask(const Domain::ItemType &item) noexcept;

@@ -140,12 +140,6 @@ public:
   [[nodiscard]] size_t findFirstVisibleRow(float scroll_y) const noexcept;
 
   /**
-   * Hit-tests content_y against the projected rows in O(log N).
-   */
-  [[nodiscard]] std::optional<size_t>
-  findRowAtY(float content_y) const noexcept;
-
-  /**
    * Locates the projected row matching (group_index, entry_index), where
    * entry_index < 0 identifies the GroupHeader row.
    */
@@ -195,18 +189,6 @@ public:
     return metrics_;
   }
 
-  [[nodiscard]] size_t filteredGroups() const noexcept {
-    return metrics_.filtered_groups;
-  }
-  [[nodiscard]] size_t filteredMatches() const noexcept {
-    return metrics_.filtered_matches;
-  }
-  [[nodiscard]] size_t totalGroups() const noexcept {
-    return metrics_.total_groups;
-  }
-  [[nodiscard]] size_t totalMatches() const noexcept {
-    return metrics_.total_matches;
-  }
   [[nodiscard]] float totalHeight() const noexcept {
     return metrics_.total_height;
   }

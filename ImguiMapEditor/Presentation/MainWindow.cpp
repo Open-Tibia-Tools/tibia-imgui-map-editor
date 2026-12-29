@@ -49,10 +49,8 @@ void MainWindow::renderLightingToolbar() {
   ImGui::Checkbox("Enable Lighting", &view_settings_.map_lighting_enabled);
   ImGui::SameLine();
   ImGui::SetNextItemWidth(90.0f);
-  if (ImGui::SliderInt("##srv_int", &view_settings_.map_server_light_intensity,
-                       0, 255)) {
-    view_settings_.map_ambient_light = view_settings_.map_server_light_intensity;
-  }
+  ImGui::SliderInt("##srv_int", &view_settings_.map_server_light_intensity, 0,
+                   255);
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
     ImGui::SetTooltip("Server World Light Intensity (0-255)");
   }

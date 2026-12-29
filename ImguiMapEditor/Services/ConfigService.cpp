@@ -308,18 +308,6 @@ void ConfigService::addRecentFile(const std::string& path) {
     set("general.recent_files", recent);
 }
 
-void ConfigService::clearRecentFiles() {
-    set("general.recent_files", std::vector<std::string>{});
-}
-
-bool ConfigService::getShowWelcomeDialog() const {
-    return get<bool>("general.show_welcome_dialog", true);
-}
-
-void ConfigService::setShowWelcomeDialog(bool show) {
-    set("general.show_welcome_dialog", show);
-}
-
 int ConfigService::getWindowWidth() const {
     return get<int>("window.width", 1280);
 }

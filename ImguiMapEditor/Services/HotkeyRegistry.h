@@ -2,9 +2,9 @@
 
 #include "Core/KeyCodes.h"
 #include "Domain/HotkeyDefinitions.h"
+#include <filesystem>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace MapEditor {
 namespace Services {
@@ -42,21 +42,6 @@ public:
         Core::KeyMod mods = Core::KeyMod::None) const;
 
     /**
-     * Check if a key combination conflicts with existing bindings.
-     * @param exclude_action Action ID to exclude from conflict check
-     */
-    bool hasConflict(Core::KeyCode key,
-                     Core::KeyMod mods,
-                     const std::string& exclude_action = "") const;
-
-    /**
-     * Check if a mouse binding conflicts with existing bindings.
-     */
-    bool hasMouseConflict(Core::MouseButton button,
-                          Core::KeyMod mods,
-                          const std::string& exclude_action = "") const;
-
-    /**
      * Find action ID of first conflicting keyboard/mouse binding, or empty.
      */
     std::string findConflictAction(const Domain::HotkeyBinding& candidate,
@@ -84,10 +69,12 @@ public:
     static HotkeyRegistry loadOrCreateDefaults();
 
     /**
-     * Load registry from the first valid TOML file in data_paths,
-     * or generate defaults and save them to the first writable path.
+     * Load registry from user_path (preferred) or bundled_path (fallback),
+     * falling back to built-in defaults (saved to user_path if non-empty).
      */
-    static HotkeyRegistry loadOrCreateDefaults(const std::vector<std::string>& data_paths);
+    static HotkeyRegistry loadOrCreateDefaults(
+        const std::filesystem::path& user_path,
+        const std::filesystem::path& bundled_path = {});
 
     /**
      * Persist hotkey bindings atomically to the user hotkeys.toml path.

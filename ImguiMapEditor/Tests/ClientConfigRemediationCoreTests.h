@@ -94,7 +94,6 @@ inline void testConfigServiceTomlRoundTrip(const fs::path& tmp) {
         cfg.setWindowState(1600, 900, true);
         cfg.set("custom_flag", true);
         cfg.set("recent_tags", std::vector<std::string>{"alpha", "beta", "gamma"});
-        cfg.setShowWelcomeDialog(false);
 
         toml::array recentArr;
         toml::table m1;
@@ -122,7 +121,7 @@ inline void testConfigServiceTomlRoundTrip(const fs::path& tmp) {
             "[app] round-trip mismatch");
     require(loaded.getWindowWidth() == 1600 && loaded.getWindowHeight() == 900 && loaded.getWindowMaximized(),
             "[window] round-trip mismatch");
-    require(loaded.get<bool>("custom_flag", false) && !loaded.getShowWelcomeDialog(),
+    require(loaded.get<bool>("custom_flag", false),
             "[general] round-trip mismatch");
     const auto tags = loaded.get<std::vector<std::string>>("recent_tags");
     require(tags == std::vector<std::string>({"alpha", "beta", "gamma"}), "vector<string> round-trip mismatch");

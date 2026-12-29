@@ -52,8 +52,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("view.map_server_light_color", 215), 1, 215);
   map_client_ambient_percent = std::clamp(
       config.get<int>("view.map_client_ambient_percent", 0), 0, 100);
-  map_ambient_light =
-      std::clamp(config.get<int>("view.map_ambient_light", 255), 0, 255);
 
   preview_lighting_enabled =
       config.get<bool>("view.preview_lighting_enabled", true);
@@ -65,8 +63,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("view.preview_server_light_color", 215), 1, 215);
   preview_client_ambient_percent = std::clamp(
       config.get<int>("view.preview_client_ambient_percent", 0), 0, 100);
-  preview_ambient_light =
-      std::clamp(config.get<int>("view.preview_ambient_light", 255), 0, 255);
 
   show_minimap_window = config.get<bool>("view.show_minimap_window", false);
   show_minimap_view_box = config.get<bool>("view.show_minimap_view_box", true);
@@ -75,7 +71,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("view.minimap_update_delay_ms", 200), 50, 5000);
   show_browse_tile = config.get<bool>("view.show_browse_tile", false);
   show_waypoints = config.get<bool>("view.show_waypoints", true);
-  show_wall_hooks = config.get<bool>("view.show_wall_hooks", false);
   show_wall_outline = config.get<bool>("view.show_wall_outline", false);
   show_towns = config.get<bool>("view.show_towns", false);
   show_zone_borders = config.get<bool>("view.show_zone_borders", true);
@@ -131,7 +126,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
              std::clamp(map_server_light_color, 1, 215));
   config.set("view.map_client_ambient_percent",
              std::clamp(map_client_ambient_percent, 0, 100));
-  config.set("view.map_ambient_light", std::clamp(map_ambient_light, 0, 255));
 
   config.set("view.preview_lighting_enabled", preview_lighting_enabled);
   config.set("view.preview_light_sync_with_map", preview_light_sync_with_map);
@@ -141,8 +135,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
              std::clamp(preview_server_light_color, 1, 215));
   config.set("view.preview_client_ambient_percent",
              std::clamp(preview_client_ambient_percent, 0, 100));
-  config.set("view.preview_ambient_light",
-             std::clamp(preview_ambient_light, 0, 255));
 
   config.set("view.show_minimap_window", show_minimap_window);
   config.set("view.show_minimap_view_box", show_minimap_view_box);
@@ -151,7 +143,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
              std::clamp(minimap_update_delay_ms, 50, 5000));
   config.set("view.show_browse_tile", show_browse_tile);
   config.set("view.show_waypoints", show_waypoints);
-  config.set("view.show_wall_hooks", show_wall_hooks);
   config.set("view.show_wall_outline", show_wall_outline);
   config.set("view.show_towns", show_towns);
   config.set("view.always_show_zones", always_show_zones);

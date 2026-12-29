@@ -9,32 +9,16 @@
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/QueryTokenizer.h"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
-#include <format>
 #include <limits>
 
 namespace MapEditor::UI {
 
 namespace {
 
-struct QueryToken {
-  std::string value;
-  bool prefixWildcard = false;
-  bool suffixWildcard = false;
-  bool numeric = false;
-};
-
-[[nodiscard]] constexpr bool isAsciiAlphaNum(char ch) noexcept {
-  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-         (ch >= '0' && ch <= '9');
-}
-
-[[nodiscard]] constexpr bool isAsciiDigit(char ch) noexcept {
-  return ch >= '0' && ch <= '9';
-}
+using MapEditor::Utils::QueryToken;
 
 void splitDisplayLabels(std::string_view displayName, std::string &line1,
                         std::string &line2) {
@@ -78,105 +62,9 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
   line1 = std::string(displayName);
 }
 
-[[nodiscard]] std::vector<QueryToken> parseQueryTokens(std::string_view lower) {
-  std::vector<QueryToken> tokens;
-  size_t cursor = 0;
-  while (cursor < lower.size()) {
-    while (cursor < lower.size() &&
-           MapEditor::Utils::isAsciiSpace(lower[cursor])) {
-      ++cursor;
-    }
-    if (cursor >= lower.size()) {
-      break;
-    }
-
-    size_t next = cursor;
-    while (next < lower.size() &&
-           !MapEditor::Utils::isAsciiSpace(lower[next])) {
-      ++next;
-    }
-
-    std::string_view raw = lower.substr(cursor, next - cursor);
-    cursor = next;
-    if (raw.empty()) {
-      continue;
-    }
-
-    QueryToken token;
-    token.prefixWildcard = raw.starts_with('*');
-    token.suffixWildcard = raw.ends_with('*');
-    if (token.prefixWildcard) {
-      raw.remove_prefix(1);
-    }
-    if (token.suffixWildcard && !raw.empty()) {
-      raw.remove_suffix(1);
-    }
-
-    token.value.reserve(raw.size());
-    for (const char ch : raw) {
-      if (isAsciiAlphaNum(ch)) {
-        token.value.push_back(ch);
-      }
-    }
-
-    if (token.value.empty()) {
-      continue;
-    }
-
-    token.numeric = std::all_of(
-        token.value.begin(), token.value.end(),
-        [](char ch) { return isAsciiDigit(ch); });
-    tokens.push_back(std::move(token));
-  }
-  return tokens;
-}
-
-[[nodiscard]] int scoreTokenMatch(const QueryToken &token,
-                                  std::string_view candidate) noexcept {
-  if (candidate.empty()) {
-    return -1;
-  }
-  if (candidate == token.value) {
-    return 0;
-  }
-  if (token.prefixWildcard && token.suffixWildcard) {
-    if (candidate.find(token.value) != std::string_view::npos) {
-      return 30 + static_cast<int>(candidate.size() - token.value.size());
-    }
-    return -1;
-  }
-  if (token.suffixWildcard) {
-    if (candidate.starts_with(token.value)) {
-      return 10 + static_cast<int>(candidate.size() - token.value.size());
-    }
-    return -1;
-  }
-  if (token.prefixWildcard) {
-    if (candidate.ends_with(token.value)) {
-      return 20 + static_cast<int>(candidate.size() - token.value.size());
-    }
-    return -1;
-  }
-  if (!token.numeric && candidate.starts_with(token.value)) {
-    return 10 + static_cast<int>(candidate.size() - token.value.size());
-  }
-  return -1;
-}
-
 void scoreNumericCandidate(const QueryToken &token, uint32_t value,
                            int &bestScore) noexcept {
-  if (value == 0) {
-    return;
-  }
-  std::array<char, 16> buffer{};
-  const auto [ptr, ec] =
-      std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  if (ec != std::errc{}) {
-    return;
-  }
-  const std::string_view numStr(buffer.data(),
-                                static_cast<size_t>(ptr - buffer.data()));
-  const int s = scoreTokenMatch(token, numStr);
+  const int s = MapEditor::Utils::scoreNumericQueryTokenAgainstId(token, value);
   if (s >= 0 && s < bestScore) {
     bestScore = s;
   }
@@ -206,19 +94,19 @@ void scoreNumericCandidate(const QueryToken &token, uint32_t value,
     size_t i = 0;
     int countedTerms = 0;
     while (i < blob.size()) {
-      while (i < blob.size() && !isAsciiAlphaNum(blob[i])) {
+      while (i < blob.size() && !MapEditor::Utils::isAsciiAlnum(blob[i])) {
         ++i;
       }
       if (i >= blob.size()) {
         break;
       }
       const size_t start = i;
-      while (i < blob.size() && isAsciiAlphaNum(blob[i])) {
+      while (i < blob.size() && MapEditor::Utils::isAsciiAlnum(blob[i])) {
         ++i;
       }
       ++countedTerms;
       const std::string_view term = blob.substr(start, i - start);
-      const int s = scoreTokenMatch(token, term);
+      const int s = MapEditor::Utils::scoreQueryTokenAgainstTerm(token, term);
       if (s >= 0 && s < bestScore) {
         bestScore = s;
       }
@@ -377,7 +265,7 @@ bool matchesPaletteFilter(const BrushDisplayMeta &meta,
     return true;
   }
   const std::string lowerQuery = MapEditor::Utils::toLowerAscii(trimmed);
-  const auto tokens = parseQueryTokens(lowerQuery);
+  const auto tokens = MapEditor::Utils::parseQueryTokens(lowerQuery);
   return computeRelevanceScore(meta, lowerQuery, tokens) >= 0;
 }
 
@@ -387,7 +275,7 @@ void PaletteGridModel::applyFilterAndSort(
     Services::PaletteSortDirection sortDir) const {
   if (!trimmedQuery.empty()) {
     const std::string lowerQuery = MapEditor::Utils::toLowerAscii(trimmedQuery);
-    const auto tokens = parseQueryTokens(lowerQuery);
+    const auto tokens = MapEditor::Utils::parseQueryTokens(lowerQuery);
 
     struct ScoredEntry {
       PaletteDisplayEntry entry;

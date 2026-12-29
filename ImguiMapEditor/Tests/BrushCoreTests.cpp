@@ -221,10 +221,13 @@ void testHotkeysCollisionFreeAndFormatting() {
               defaults.findByKey(KeyCode::Q, KeyMod::None) == nullptr,
           "BRUSH_RESTORE_LAST (Q) must be removed");
 
-  require(!defaults.hasConflict(KeyCode::Z, KeyMod::Control | KeyMod::Alt),
-          "hasConflict must use exact modifier equality");
-  require(defaults.hasConflict(KeyCode::Z, KeyMod::Control),
-          "hasConflict must detect exact Ctrl+Z match");
+  require(defaults.findConflictAction(
+              HotkeyBinding{"", KeyCode::Z, KeyMod::Control | KeyMod::Alt, ""})
+              .empty(),
+          "findConflictAction must use exact modifier equality");
+  require(defaults.findConflictAction(
+              HotkeyBinding{"", KeyCode::Z, KeyMod::Control, ""}) == "UNDO",
+          "findConflictAction must detect exact Ctrl+Z match");
 
   const fs::path hotkeysPath =
       fs::path(BRUSH_CORE_TESTS_SOURCE_DIR).parent_path() / "data" /

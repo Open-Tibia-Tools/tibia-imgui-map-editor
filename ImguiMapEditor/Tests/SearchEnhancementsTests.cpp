@@ -527,11 +527,11 @@ void testItemCatalogFlatTokenArenaAndDualCache() {
 
   const auto all_on_1 = collectKeys({.include_creatures = true});
   require(catalog.isCacheValid(), "catalog cache must be valid after query");
-  const uint64_t epoch0 = catalog.cachedEpoch();
+  const uint64_t epoch0 = data.getCatalogEpoch();
   const size_t cached_count = catalog.entries().size();
 
   const auto items_only = collectKeys({.include_creatures = false});
-  require(catalog.isCacheValid() && catalog.cachedEpoch() == epoch0 &&
+  require(catalog.isCacheValid() && data.getCatalogEpoch() == epoch0 &&
               catalog.entries().size() == cached_count,
           "toggling include_creatures=false must reuse unified cache");
   require(std::ranges::none_of(items_only, [](const auto &k) { return k.first; }) &&
@@ -562,12 +562,16 @@ void testItemCatalogFlatTokenArenaAndDualCache() {
   const auto mpa = std::ranges::find_if(
       catalog.entries(),
       [](const auto &e) { return !e.is_creature && e.server_id == 212; });
+  const auto q_magic = collectKeys({.text = "magic"});
+  const auto q_plate = collectKeys({.text = "plate"});
+  const auto q_armor = collectKeys({.text = "armor"});
+  const auto q_multi = collectKeys({.text = "magic armor"});
   require(mpa != catalog.entries().end() && mpa->token_count == 3 &&
-              catalog.tokenView(mpa->token_begin + 0) == "magic" &&
-              catalog.tokenView(mpa->token_begin + 1) == "plate" &&
-              catalog.tokenView(mpa->token_begin + 2) == "armor" &&
-              catalog.tokenView(999999).empty(),
-          "flat token arena spans must match lowercase tokens and guard OOB");
+              q_magic.size() == 1 && q_magic[0].second == "212" &&
+              q_plate.size() == 1 && q_plate[0].second == "212" &&
+              q_armor.size() == 1 && q_armor[0].second == "212" &&
+              q_multi.size() == 1 && q_multi[0].second == "212",
+          "flat token arena must index each lowercase token for live queries");
 }
 
 void testViewSettingsDefaults() {

@@ -78,7 +78,6 @@ void IngameBoxWindow::syncLightingFromSettings(Services::ViewSettings& settings)
         settings.preview_server_light_intensity = std::clamp(settings.map_server_light_intensity, 0, 255);
         settings.preview_server_light_color = std::clamp(settings.map_server_light_color, 0, 215);
         settings.preview_client_ambient_percent = std::clamp(settings.map_client_ambient_percent, 0, 100);
-        settings.preview_ambient_light = settings.preview_server_light_intensity;
     }
     state_.lighting_enabled = settings.preview_lighting_enabled;
     state_.server_light.intensity = static_cast<uint8_t>(std::clamp(settings.preview_server_light_intensity, 0, 255));

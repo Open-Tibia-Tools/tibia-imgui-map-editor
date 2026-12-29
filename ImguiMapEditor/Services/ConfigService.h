@@ -119,10 +119,6 @@ public:
     // Common settings shortcuts
     [[nodiscard]] std::vector<std::string> getRecentFiles() const;
     void addRecentFile(const std::string& path);
-    void clearRecentFiles();
-
-    [[nodiscard]] bool getShowWelcomeDialog() const;
-    void setShowWelcomeDialog(bool show);
 
     // Window state
     [[nodiscard]] int getWindowWidth() const;

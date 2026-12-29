@@ -309,7 +309,6 @@ void IngameBoxWindow::renderPreviewLightPopup(Services::ViewSettings& settings) 
         settings.preview_server_light_intensity = std::clamp(settings.map_server_light_intensity, 0, 255);
         settings.preview_server_light_color = std::clamp(settings.map_server_light_color, 0, 215);
         settings.preview_client_ambient_percent = std::clamp(settings.map_client_ambient_percent, 0, 100);
-        settings.preview_ambient_light = settings.preview_server_light_intensity;
     }
     Utils::SetTooltipOnHover("Keep Preview lighting sliders synchronized with the Main Map");
     ImGui::Separator();
@@ -317,7 +316,6 @@ void IngameBoxWindow::renderPreviewLightPopup(Services::ViewSettings& settings) 
     bool light_values_changed = false;
     ImGui::SetNextItemWidth(160.0f);
     if (ImGui::SliderInt("Intensity##prv_int", &settings.preview_server_light_intensity, 0, 255)) {
-        settings.preview_ambient_light = settings.preview_server_light_intensity;
         light_values_changed = true;
     }
 
@@ -342,7 +340,6 @@ void IngameBoxWindow::renderPreviewLightPopup(Services::ViewSettings& settings) 
         settings.map_server_light_intensity = std::clamp(settings.preview_server_light_intensity, 0, 255);
         settings.map_server_light_color = std::clamp(settings.preview_server_light_color, 0, 215);
         settings.map_client_ambient_percent = std::clamp(settings.preview_client_ambient_percent, 0, 100);
-        settings.map_ambient_light = settings.map_server_light_intensity;
     }
     syncLightingFromSettings(settings);
     ImGui::EndPopup();

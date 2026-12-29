@@ -259,7 +259,6 @@ void wireTabSessionCallbacks(
       state.server_light_color = ctx.view_settings->map_server_light_color;
       state.client_ambient_percent =
           ctx.view_settings->map_client_ambient_percent;
-      state.ambient_light = ctx.view_settings->map_ambient_light;
       state.show_ingame_box = ctx.view_settings->show_ingame_box;
       ctx.minimap->saveState(old_session->getMinimapState());
       ctx.ingame_box->saveState(old_session->getIngamePreviewState());
@@ -296,7 +295,6 @@ void wireTabSessionCallbacks(
       ctx.view_settings->map_server_light_color = state.server_light_color;
       ctx.view_settings->map_client_ambient_percent =
           state.client_ambient_percent;
-      ctx.view_settings->map_ambient_light = state.ambient_light;
       ctx.view_settings->show_ingame_box = state.show_ingame_box;
       ctx.minimap->setMap(session->getMap(),
                           ctx.version_manager->getClientData());

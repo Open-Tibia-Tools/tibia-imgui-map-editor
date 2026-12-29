@@ -248,7 +248,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
   SearchResultProjector projector;
   state.live_filter = "removed";
   projector.project(state, &store);
-  require(projector.filteredMatches() == 1u,
+  require(projector.metrics().filtered_matches == 1u,
           "live filter 'removed' must surface the single removed entry");
 
   // Undo deletion -> resurrects entry with exact same instance_id
@@ -261,7 +261,7 @@ inline void testMoveUndoRedoAndLiveTracking() {
               canClearEntryProperties(state.groups[0].entries[0]),
           "undo deletion must clear is_removed and re-enable clearable actions");
   projector.project(state, &store);
-  require(projector.filteredMatches() == 0u,
+  require(projector.metrics().filtered_matches == 0u,
           "projector must re-project on live_revision bump when entry is resurrected");
 
   // 7. In-place property mutation live-updates metadata on entry
@@ -712,16 +712,16 @@ inline void testContextMenuSearchOnMap() {
                              : SearchSessionBinding{};
           },
       .client_data = &cd,
-      .on_search_started = [&](uint64_t) { ++started_calls; },
   });
+  controller.setOnSearchStarted([&](uint64_t) { ++started_calls; });
 
   require(controller.startItemSearch(1u, item_only.item_server_id,
                                      SearchScope::Map),
           "startItemSearch from context menu target must start");
-  for (int i = 0; i < 16 && controller.hasActiveSearch(1u); ++i) {
+  for (int i = 0; i < 16 && state.progress.active; ++i) {
     controller.processFrame(std::chrono::milliseconds(50));
   }
-  require(started_calls == 1 && !controller.hasActiveSearch(1u) &&
+  require(started_calls == 1 && !state.progress.active &&
               state.has_completed_query && state.groups.size() == 1u &&
               state.groups[0].expanded && state.total_matches == 3u,
           "Find Item on Map must find all 3 occurrences (2 loose + 1 nested) and auto-expand");
@@ -729,10 +729,10 @@ inline void testContextMenuSearchOnMap() {
   require(controller.startCreatureSearch(
               1u, std::string(creature_only.creature_name), SearchScope::Map),
           "startCreatureSearch from context menu target must start");
-  for (int i = 0; i < 16 && controller.hasActiveSearch(1u); ++i) {
+  for (int i = 0; i < 16 && state.progress.active; ++i) {
     controller.processFrame(std::chrono::milliseconds(50));
   }
-  require(started_calls == 2 && !controller.hasActiveSearch(1u) &&
+  require(started_calls == 2 && !state.progress.active &&
               state.has_completed_query && state.groups.size() == 1u &&
               state.groups[0].expanded && state.total_matches == 2u,
           "Find Creature on Map must find both Demon occurrences and auto-expand");
