@@ -135,6 +135,15 @@ set(RENDERING_SOURCES
     Rendering/Animation/ItemAnimation.cpp
     Rendering/Core/Texture.cpp
     Rendering/Core/Shader.cpp
+    Rendering/Core/GpuDevice.cpp
+    Rendering/Core/GpuStagingRing.cpp
+    Rendering/Core/GpuFrameContext.cpp
+    Rendering/Core/GpuShaderLoader.cpp
+    Rendering/Core/GpuPipelineCache.cpp
+    Rendering/Core/GpuRenderTarget.cpp
+    Rendering/Core/GpuReadback.cpp
+    Rendering/Core/GpuTexture.cpp
+    Rendering/Core/SpriteUploadStager.cpp
     Rendering/Camera/ViewCamera.cpp
     Rendering/Map/MapRenderer.cpp
     Rendering/Core/RenderPipeline.cpp
@@ -823,6 +832,7 @@ target_include_directories(TibiaMapEditorEngine SYSTEM PUBLIC
 
 target_link_libraries(TibiaMapEditorEngine PUBLIC
     glad::glad
+    SDL3::SDL3
     glm::glm
     spdlog::spdlog
     nlohmann_json::nlohmann_json
@@ -932,6 +942,8 @@ add_tme_test(BrushCoreTests Tests/BrushCoreTests.cpp SOURCE_DIR_MACRO BRUSH_CORE
 add_tme_test(KeyCodeAndHotkeyTomlTests Tests/KeyCodeAndHotkeyTomlTests.cpp SOURCE_DIR_MACRO KEYCODE_HOTKEY_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(FileDialogServiceTests Tests/FileDialogServiceTests.cpp LABELS core platform)
 add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp LABELS rendering gl)
+add_tme_test(SdlGpuValidationAndLifecycleTests Tests/SdlGpuValidationAndLifecycleTests.cpp LABELS rendering gpu)
+target_sources(SdlGpuValidationAndLifecycleTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
