@@ -36,6 +36,7 @@ public:
 
   bool mapBatch(bool cycle = true);
   void unmapAll() noexcept;
+  void rewindAll() noexcept;
   void reset() noexcept;
 
   [[nodiscard]] Allocation allocate(uint32_t size, uint32_t alignment = 16);

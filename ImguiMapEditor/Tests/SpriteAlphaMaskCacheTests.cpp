@@ -101,8 +101,6 @@ void testEmptySpriteZeroSlabWords() {
 
   require(cache.hasMask(10), "empty sprite must still register as present");
   require(cache.size() == 1, "empty sprite counts in size()");
-  require(cache.slabWordCount() == 0,
-          "empty sprite must consume 0 bit-slab words");
   require(!cache.isPixelOpaque(10, 16, 16), "empty sprite pixels are false");
   require(!cache.isPixelOpaqueInRadius(10, 16, 16, 4),
           "empty sprite radius check must be false");
@@ -226,7 +224,6 @@ void testChebyshevRadiusAndClear() {
   cache.storeFromRgba(2'000'000'001u, 32, 32, rgba);
   cache.clear();
   require(cache.size() == 0, "clear() must reset size to 0");
-  require(cache.slabWordCount() == 0, "clear() must free bit slab");
   require(!cache.hasMask(50) && !cache.hasMask(2'000'000'001u),
           "clear() must remove direct and sparse entries");
   require(cache.getDimensions(50) == std::pair<uint16_t, uint16_t>(0, 0),

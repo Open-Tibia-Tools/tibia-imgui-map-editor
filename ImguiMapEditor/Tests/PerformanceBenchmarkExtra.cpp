@@ -671,7 +671,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
 
     std::vector<double> times;
     std::vector<int> draws;
-    for (int iter = 0; iter < 500; ++iter) {
+    for (int iter = 0, idle = 0; iter < 500; ++iter) {
       const float dx = static_cast<float>((iter % 5) * 40 - 80);
       cold_renderer.setCameraPosition(static_cast<float>(hotspot.x) + dx,
                                       static_cast<float>(hotspot.y));
@@ -681,7 +681,8 @@ BenchExtraReport runExtended10PercentBenchmarks(
       if (uploaded > 0) (void)gpu_device->waitForIdle();
       times.push_back(elapsedMs(s0, Clock::now()));
       draws.push_back(getLastDrawCalls(cold_renderer));
-      if (iter >= 6 && cold_sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+      idle = (uploaded == 0) ? (idle + 1) : 0;
+      if (iter >= 6 && idle >= 16) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     auto st = summarize("R11", "R11 Cold Atlas Streaming & Growth",

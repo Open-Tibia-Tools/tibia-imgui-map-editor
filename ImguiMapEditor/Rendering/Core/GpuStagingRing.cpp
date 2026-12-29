@@ -118,6 +118,14 @@ void GpuStagingRing::unmapAll() noexcept {
   }
 }
 
+void GpuStagingRing::rewindAll() noexcept {
+  unmapAll();
+  for (Chunk &chunk : chunks_) {
+    chunk.used = 0u;
+    chunk.cycled_in_batch = false;
+  }
+}
+
 void GpuStagingRing::reset() noexcept {
   unmapAll();
   batch_cycle_ = true;

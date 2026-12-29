@@ -265,10 +265,10 @@ void drainAsyncSprites(GpuBenchContext &gpu, Services::SpriteManager &sm,
                        Rendering::MapRenderer &renderer, const Domain::ChunkedMap &map,
                        Rendering::RenderState &state, int vw, int vh,
                        const Rendering::AnimationTicks &ticks) {
-  for (int iter = 0; iter < 500; ++iter) {
+  for (int iter = 0, idle = 0; iter < 500; ++iter) {
     gpu.renderMapFrameAndWait(renderer, map, state, vw, vh, ticks);
-    const size_t uploaded = sm.processAsyncLoads();
-    if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+    idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 16) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   gpu.renderMapFrameAndWait(renderer, map, state, vw, vh, ticks);
@@ -493,7 +493,8 @@ int main(int argc, char **argv) {
     t0 = Clock::now();
     sprite_manager.requestSpritesAsync(region_sprites);
     size_t uploaded = 0;
-    while (sprite_manager.getPendingLoadCount() > 0) {
+    while (std::any_of(region_sprites.begin(), region_sprites.end(),
+                       [&](uint32_t id) { return sprite_manager.isLoading(id); })) {
       uploaded += sprite_manager.processAsyncLoads();
       std::this_thread::sleep_for(std::chrono::microseconds(200));
     }

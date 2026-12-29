@@ -700,9 +700,9 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
       std::vector<uint8_t> rgba;
       for (int f = 0; f < 8; ++f) {
         rgba = renderOneUiFrame();
-        for (int d = 0; d < 40; ++d) {
-          const size_t up = sprite_mgr.processAsyncLoads();
-          if (sprite_mgr.getPendingLoadCount() == 0 && up == 0) break;
+        for (int d = 0, idle = 0; d < 40; ++d) {
+          idle = (sprite_mgr.processAsyncLoads() == 0) ? (idle + 1) : 0;
+          if (idle >= 8) break;
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
       }

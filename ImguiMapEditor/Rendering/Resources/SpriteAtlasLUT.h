@@ -82,6 +82,12 @@ public:
   void clear(SDL_GPUCopyPass *copy_pass = nullptr);
 
 private:
+  struct UploadRun {
+    uint32_t start_id = 0;
+    uint32_t count = 0;
+    uint32_t src_byte_offset = 0;
+  };
+
   [[nodiscard]] static Entry makeRegionEntry(const AtlasRegion &region) noexcept;
   void uploadSingleEntry(GpuDevice &device, uint32_t sprite_id,
                          const Entry &entry, SDL_GPUCopyPass *copy_pass);
@@ -91,6 +97,7 @@ private:
   GpuBuffer buffer_;
   bool initialized_ = false;
   std::vector<std::pair<uint32_t, Entry>> staged_entries_;
+  std::vector<UploadRun> upload_runs_scratch_;
 };
 
 } // namespace MapEditor::Rendering

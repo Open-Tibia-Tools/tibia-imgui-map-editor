@@ -61,10 +61,10 @@ void drainSprites(VisualProof::GpuOffscreenContext &gpu,
                   Services::SpriteManager &sm, Rendering::MapRenderer &renderer,
                   const Domain::ChunkedMap &map, Rendering::RenderState &state,
                   const Rendering::AnimationTicks &ticks) {
-  for (int iter = 0; iter < 500; ++iter) {
+  for (int iter = 0, idle = 0; iter < 500; ++iter) {
     gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
-    const size_t uploaded = sm.processAsyncLoads();
-    if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+    idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 16) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
@@ -281,9 +281,9 @@ void captureSilhouetteAndPreviewShot(
   };
 
   (void)runPass();
-  for (int i = 0; i < 16; ++i) {
-    (void)sprite_manager.processAsyncLoads();
-    if (sprite_manager.getPendingLoadCount() == 0) break;
+  for (int i = 0, idle = 0; i < 64; ++i) {
+    idle = (sprite_manager.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 8) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   VisualProof::saveTopDownPng(out_path, runPass(), kCaptureWidth, kCaptureHeight);
@@ -629,8 +629,9 @@ int main(int argc, char **argv) {
       };
       for (const auto pos : {p_open, p_roof}) {
         renderGp(pos, 0);
-        for (int i = 0; i < 64 && sm.getPendingLoadCount() > 0; ++i) {
-          (void)sm.processAsyncLoads(); renderGp(pos, 0);
+        for (int i = 0, idle = 0; i < 64; ++i) {
+          idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0; renderGp(pos, 0);
+          if (idle >= 8) break;
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
       }
@@ -658,10 +659,11 @@ int main(int argc, char **argv) {
         return tex;
       };
       auto tp_tex = renderTp();
-      for (int i = 0; i < 64; ++i) {
+      for (int i = 0, idle = 0; i < 64; ++i) {
         const size_t uploaded = sm.processAsyncLoads();
         if (uploaded > 0) { tp_renderer.invalidate(); tp_tex = renderTp(); }
-        if (sm.getPendingLoadCount() == 0 && uploaded == 0) break;
+        idle = (uploaded == 0) ? (idle + 1) : 0;
+        if (idle >= 8) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       if (!tp_tex.isValid()) throw std::runtime_error("TeleportPreviewRenderer failed");

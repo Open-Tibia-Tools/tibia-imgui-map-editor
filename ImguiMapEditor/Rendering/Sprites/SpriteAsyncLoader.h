@@ -5,7 +5,6 @@
 #include "Rendering/Core/SpriteUploadStager.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
-#include "Rendering/Sprites/ISpriteAtlasUploader.h"
 #include "SpriteAlphaMaskCache.h"
 #include "SpriteLoadQueue.h"
 #include <SDL3/SDL_gpu.h>
@@ -21,7 +20,7 @@ namespace MapEditor::Services {
 /**
  * Handles the async loading pipeline for sprites.
  * Orchestrates background decoding (SpriteLoadQueue) and batched GPU upload
- * via SpriteUploadStager (or a custom ISpriteAtlasUploader for headless tests).
+ * via SpriteUploadStager.
  */
 class SpriteAsyncLoader {
 public:
@@ -45,10 +44,6 @@ public:
                  Rendering::SpriteAlphaMaskCache *alpha_mask_cache = nullptr,
                  SDL_GPUCopyPass *copy_pass = nullptr);
 
-  size_t process(Rendering::ISpriteAtlasUploader &uploader,
-                 Rendering::SpriteAlphaMaskCache *alpha_mask_cache = nullptr,
-                 SDL_GPUCopyPass *copy_pass = nullptr);
-
   void request(const std::vector<uint32_t> &sprite_ids);
   void request(uint32_t sprite_id);
 
@@ -61,11 +56,16 @@ public:
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
 private:
+  bool flushTransfers(Rendering::SpriteAtlasLUT *sprite_lut,
+                      SDL_GPUCopyPass *copy_pass, bool flush_lut);
+
   std::unique_ptr<SpriteLoadQueue> load_queue_;
   Rendering::GpuDevice *gpu_device_ = nullptr;
   Rendering::SpriteUploadStager stager_;
   Core::FlatHashSet<uint32_t> pending_loads_;
   Core::FlatHashSet<uint32_t> failed_loads_;
+  std::vector<uint32_t> request_scratch_;
+  std::vector<SpriteLoadQueue::LoadResult> completed_scratch_;
   bool initialized_ = false;
 };
 

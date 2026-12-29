@@ -401,20 +401,4 @@ TextureAtlas::addSpriteFromStager(SpriteUploadStager &stager,
   return makeAtlasRegion(*placement, pixel_width, pixel_height);
 }
 
-void TextureAtlas::freeSlot(const AtlasRegion &region) {
-  if (region.atlas_index == AtlasRegion::INVALID_SENTINEL ||
-      region.pixel_x < 0 || region.pixel_y < 0 ||
-      region.pixel_x % AtlasShelfAllocator::BASE_SLOT_SIZE != 0 ||
-      region.pixel_y % AtlasShelfAllocator::BASE_SLOT_SIZE != 0) {
-    return;
-  }
-
-  const int slot_x = region.pixel_x / AtlasShelfAllocator::BASE_SLOT_SIZE;
-  const int slot_y = region.pixel_y / AtlasShelfAllocator::BASE_SLOT_SIZE;
-  const int layer = static_cast<int>(region.atlas_index);
-  const int slot_width = std::max(1, region.slot_width);
-  const int slot_height = std::max(1, region.slot_height);
-  shelf_allocator_.free(layer, slot_x, slot_y, slot_width, slot_height);
-}
-
 } // namespace MapEditor::Rendering

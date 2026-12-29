@@ -1,7 +1,6 @@
 #pragma once
 #include "Domain/Creature.h"
 #include "IO/ISpriteSource.h"
-#include "IO/Readers/DatReaderBase.h"
 // INTENTIONAL LAYER EXCEPTION: CreatureSpriteService produces
 // Rendering::Texture and Rendering::AtlasRegion objects for creature/outfit
 // preview (UI) and GPU batch rendering. It composes colorized sprite data
@@ -24,12 +23,11 @@ class GpuDevice;
 namespace Services {
 
 /**
- * Service for colorized outfit sprites and composited creature textures.
+ * Service for colorized outfit sprites.
  *
  * Handles:
  * - Single-sprite outfit colorization (for UI previews)
  * - Atlas-based colorized outfit regions (for map rendering)
- * - Multi-tile creature compositing with colorization
  */
 class CreatureSpriteService {
 public:
@@ -48,9 +46,6 @@ public:
   }
   void setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept {
     active_copy_pass_ = copy_pass;
-  }
-  [[nodiscard]] SDL_GPUCopyPass *getActiveCopyPass() const noexcept {
-    return active_copy_pass_;
   }
 
   // Non-copyable
@@ -75,23 +70,6 @@ public:
                                                uint8_t legs, uint8_t feet);
 
   /**
-   * Get atlas region for a colorized outfit sprite (for GPU batch rendering).
-   * Results are cached by (baseSpriteId, templateSpriteId, colorHash).
-   *
-   * @param base_sprite_id Base sprite ID (layer 0)
-   * @param template_sprite_id Template mask sprite ID (layer 1, 0 if none)
-   * @param head Head color index (0-132)
-   * @param body Body color index (0-132)
-   * @param legs Legs color index (0-132)
-   * @param feet Feet color index (0-132)
-   * @return AtlasRegion pointer for batched rendering, or nullptr
-   */
-  const Rendering::AtlasRegion *
-  getColorizedOutfitRegion(uint32_t base_sprite_id, uint32_t template_sprite_id,
-                           uint8_t head, uint8_t body, uint8_t legs,
-                           uint8_t feet);
-
-  /**
    * Get both the AtlasRegion and its SpriteAtlasLUT-compatible sprite ID for
    * unified ID-based cached chunk rendering.
    */
@@ -106,30 +84,9 @@ public:
   }
 
   /**
-   * Get composited, colorized creature texture for multi-tile outfits.
-   * Handles creatures that span multiple tiles (1x1 to 4x4).
-   * Results are cached by creature name hash + outfit colors.
-   *
-   * @param outfit_data ClientItem data for the outfit type
-   * @param head Head color index
-   * @param body Body color index
-   * @param legs Legs color index
-   * @param feet Feet color index
-   * @return Composited texture, or nullptr if failed
-   */
-  Rendering::Texture *
-  getCompositedCreatureTexture(const IO::ClientItem *outfit_data, uint8_t head,
-                               uint8_t body, uint8_t legs, uint8_t feet);
-
-  /**
    * Clear all cached textures.
    */
   void clearCache();
-
-  /**
-   * Get total number of cached entries.
-   */
-  size_t getCacheSize() const;
 
 private:
   struct OutfitColorKey {
@@ -195,15 +152,6 @@ private:
   std::vector<uint32_t> recycled_lut_ids_;
   Rendering::SpriteAtlasLUT *sprite_lut_ = nullptr;
   Rendering::SpriteAlphaMaskCache *alpha_mask_cache_ = nullptr;
-
-  // Composited creature texture cache with LRU eviction
-  static constexpr size_t MAX_COMPOSITED_CACHE_SIZE = 1024;
-  std::unordered_map<uint64_t, std::unique_ptr<Rendering::Texture>>
-      composited_creature_cache_;
-  // LRU tracking: front = most recently used, back = least recently used
-  std::list<uint64_t> composited_lru_order_;
-  std::unordered_map<uint64_t, std::list<uint64_t>::iterator>
-      composited_lru_map_;
 
   // Counter for unique atlas sprite IDs
   uint32_t next_colorized_id_ = 0;

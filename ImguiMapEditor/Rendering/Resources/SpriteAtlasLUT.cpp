@@ -17,7 +17,8 @@ SpriteAtlasLUT::SpriteAtlasLUT(SpriteAtlasLUT &&other) noexcept
     : device_(std::exchange(other.device_, nullptr)),
       buffer_(std::move(other.buffer_)),
       initialized_(std::exchange(other.initialized_, false)),
-      staged_entries_(std::move(other.staged_entries_)) {}
+      staged_entries_(std::move(other.staged_entries_)),
+      upload_runs_scratch_(std::move(other.upload_runs_scratch_)) {}
 
 SpriteAtlasLUT &SpriteAtlasLUT::operator=(SpriteAtlasLUT &&other) noexcept {
   if (this != &other) {
@@ -26,6 +27,7 @@ SpriteAtlasLUT &SpriteAtlasLUT::operator=(SpriteAtlasLUT &&other) noexcept {
     buffer_ = std::move(other.buffer_);
     initialized_ = std::exchange(other.initialized_, false);
     staged_entries_ = std::move(other.staged_entries_);
+    upload_runs_scratch_ = std::move(other.upload_runs_scratch_);
   }
   return *this;
 }
@@ -69,6 +71,7 @@ bool SpriteAtlasLUT::initialize(GpuDevice &device) {
 
 void SpriteAtlasLUT::shutdown() noexcept {
   staged_entries_.clear();
+  upload_runs_scratch_.clear();
   buffer_.reset();
   device_ = nullptr;
   initialized_ = false;
@@ -173,13 +176,10 @@ void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
   }
   staged_entries_.resize(unique_count);
 
-  struct UploadRun {
-    uint32_t start_id = 0;
-    uint32_t count = 0;
-    uint32_t src_byte_offset = 0;
-  };
-  std::vector<UploadRun> runs;
-  runs.reserve(unique_count);
+  upload_runs_scratch_.clear();
+  if (upload_runs_scratch_.capacity() < unique_count) {
+    upload_runs_scratch_.reserve(unique_count);
+  }
 
   uint32_t total_entries = 0;
   for (size_t i = 0; i < staged_entries_.size();) {
@@ -189,7 +189,7 @@ void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
            staged_entries_[i + count].first == start_id + count) {
       ++count;
     }
-    runs.push_back(UploadRun{
+    upload_runs_scratch_.push_back(UploadRun{
         .start_id = start_id,
         .count = count,
         .src_byte_offset = total_entries * static_cast<uint32_t>(sizeof(Entry)),
@@ -208,7 +208,7 @@ void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
 
   auto writeRunsToPtr = [&](uint8_t *dst_base) {
     size_t entry_idx = 0;
-    for (const UploadRun &run : runs) {
+    for (const UploadRun &run : upload_runs_scratch_) {
       auto *dst = reinterpret_cast<Entry *>(dst_base + run.src_byte_offset);
       for (uint32_t k = 0; k < run.count; ++k) {
         dst[k] = staged_entries_[entry_idx + k].second;
@@ -278,7 +278,7 @@ void SpriteAtlasLUT::flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass,
     }
   }
 
-  for (const UploadRun &run : runs) {
+  for (const UploadRun &run : upload_runs_scratch_) {
     SDL_GPUTransferBufferLocation src{};
     src.transfer_buffer = transfer_buf;
     src.offset = transfer_base_offset + run.src_byte_offset;

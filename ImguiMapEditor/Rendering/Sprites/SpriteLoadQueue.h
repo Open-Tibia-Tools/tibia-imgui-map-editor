@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IO/ISpriteSource.h"
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -8,7 +9,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
-#include <queue>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -17,13 +18,13 @@ namespace Services {
 
 /**
  * Thread-safe queue for async sprite loading.
- * 
+ *
  * ARCHITECTURE:
- * - Main thread calls requestSprite() to queue loads
+ * - Main thread calls requestSprite() / requestSprites() to queue loads
  * - Worker threads read sprite data from disk and decode
- * - Main thread polls getCompletedSprites() each frame
- * - Completed sprites are uploaded to GPU via PBO (in SpriteManager)
- * 
+ * - Main thread polls drainCompletedSprites() each frame
+ * - Completed sprites are uploaded to GPU via SpriteUploadStager
+ *
  * This eliminates disk I/O and decode from the render thread.
  *
  * Simplified to remove internal pending tracking - caller is responsible
@@ -31,101 +32,104 @@ namespace Services {
  */
 class SpriteLoadQueue {
 public:
-    /**
-     * Result of a sprite load operation.
-     */
-    struct LoadResult {
-        uint32_t sprite_id = 0;
-        uint64_t generation = 0;
-        uint16_t width = 32;
-        uint16_t height = 32;
-        std::vector<uint8_t> rgba_data;
-        bool success = false;
-    };
+  static constexpr size_t kBatchSize = 24;
 
-    /**
-     * Function signature for the sprite loader callback.
-     * Takes sprite_id, returns DecodedSprite with dimensions or nullopt on failure.
-     */
-    using SpriteLoader = std::function<std::optional<IO::DecodedSprite>(uint32_t)>;
+  /**
+   * Result of a sprite load operation.
+   */
+  struct LoadResult {
+    uint32_t sprite_id = 0;
+    uint64_t generation = 0;
+    uint16_t width = 32;
+    uint16_t height = 32;
+    std::vector<uint8_t> rgba_data;
+    bool success = false;
+  };
 
-    /**
-     * Create load queue with specified thread count.
-     * @param thread_count Number of worker threads (default: 4)
-     */
-    explicit SpriteLoadQueue(size_t thread_count = 4);
-    ~SpriteLoadQueue();
+  /**
+   * Function signature for the sprite loader callback.
+   * Takes sprite_id, returns DecodedSprite with dimensions or nullopt on
+   * failure.
+   */
+  using SpriteLoader =
+      std::function<std::optional<IO::DecodedSprite>(uint32_t)>;
 
-    // Non-copyable
-    SpriteLoadQueue(const SpriteLoadQueue&) = delete;
-    SpriteLoadQueue& operator=(const SpriteLoadQueue&) = delete;
+  /**
+   * Create load queue with specified thread count.
+   * @param thread_count Number of worker threads (default: 4)
+   */
+  explicit SpriteLoadQueue(size_t thread_count = 4);
+  ~SpriteLoadQueue();
 
-    /**
-     * Set the sprite loader callback.
-     * Must be called before requestSprite().
-     */
-    void setLoader(SpriteLoader loader);
+  // Non-copyable
+  SpriteLoadQueue(const SpriteLoadQueue &) = delete;
+  SpriteLoadQueue &operator=(const SpriteLoadQueue &) = delete;
 
-    /**
-     * Request a sprite to be loaded asynchronously.
-     * Caller must ensure no duplicates are requested if strict uniqueness is required,
-     * though duplicate processing is harmless but wasteful.
-     * @param sprite_id The sprite ID to load
-     */
-    void requestSprite(uint32_t sprite_id);
+  /**
+   * Set the sprite loader callback.
+   * Must be called before requestSprite().
+   */
+  void setLoader(SpriteLoader loader);
 
-    /**
-     * Request multiple sprites to be loaded.
-     * @param sprite_ids Vector of sprite IDs
-     */
-    void requestSprites(const std::vector<uint32_t>& sprite_ids);
+  /**
+   * Request a sprite to be loaded asynchronously (main thread).
+   */
+  void requestSprite(uint32_t sprite_id);
 
-    /**
-     * Get all sprites that have completed loading since last call.
-     * Non-blocking - returns immediately with whatever is ready.
-     * @return Vector of completed load results
-     */
-    std::vector<LoadResult> getCompletedSprites();
+  /**
+   * Request multiple sprites to be loaded (main thread).
+   */
+  void requestSprites(std::span<const uint32_t> sprite_ids);
 
-    /**
-     * Clear all pending and completed requests and bump the generation counter
-     * so in-flight pre-clear worker batches are discarded.
-     */
-    void clearPending();
+  /**
+   * Drain all sprites that have completed loading since last call into `out`,
+   * swapping internal storage to reuse vector capacity across frames.
+   */
+  void drainCompletedSprites(std::vector<LoadResult> &out);
 
-    [[nodiscard]] uint64_t getGeneration() const noexcept {
-        return generation_.load(std::memory_order_acquire);
-    }
+  /**
+   * Clear all pending and completed requests and bump the generation counter
+   * so in-flight pre-clear worker batches are discarded.
+   */
+  void clearPending();
 
-    /**
-     * Shutdown the queue and wait for workers to finish.
-     */
-    void shutdown();
+  [[nodiscard]] uint64_t getGeneration() const noexcept {
+    return generation_.load(std::memory_order_acquire);
+  }
+
+  /**
+   * Shutdown the queue and wait for workers to finish.
+   */
+  void shutdown();
 
 private:
-    void workerLoop();
+  void workerLoop();
 
-    SpriteLoader loader_;
+  SpriteLoader loader_;
 
-    struct RequestBatch {
-        uint64_t generation = 0;
-        std::vector<uint32_t> sprite_ids;
-    };
+  struct RequestBatch {
+    uint64_t generation = 0;
+    std::array<uint32_t, kBatchSize> sprite_ids{};
+    uint8_t count = 0;
+  };
 
-    // Request queue (main thread -> workers), batched by contiguous sprite ID
-    // ranges so workers decode distinct .bmp.lzma sheets in parallel.
-    std::deque<RequestBatch> request_batches_;
-    mutable std::mutex request_mutex_;
-    std::condition_variable request_cv_;
+  // Main-thread reusable scratch buffer for sorting/deduplicating sprite IDs.
+  std::vector<uint32_t> sort_scratch_;
 
-    // Completed results (workers -> main thread)
-    std::vector<LoadResult> completed_;
-    std::mutex completed_mutex_;
+  // Request queue (main thread -> workers), batched by contiguous sprite ID
+  // ranges so workers decode distinct .bmp.lzma sheets in parallel.
+  std::deque<RequestBatch> request_batches_;
+  mutable std::mutex request_mutex_;
+  std::condition_variable request_cv_;
 
-    // Worker threads
-    std::vector<std::thread> workers_;
-    std::atomic<uint64_t> generation_{1};
-    std::atomic<bool> shutdown_{false};
+  // Completed results (workers -> main thread)
+  std::vector<LoadResult> completed_;
+  std::mutex completed_mutex_;
+
+  // Worker threads
+  std::vector<std::thread> workers_;
+  std::atomic<uint64_t> generation_{1};
+  std::atomic<bool> shutdown_{false};
 };
 
 } // namespace Services

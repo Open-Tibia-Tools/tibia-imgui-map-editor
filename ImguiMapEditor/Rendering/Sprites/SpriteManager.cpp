@@ -13,8 +13,6 @@ SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
       use_transparency_(use_transparency) {
   ui_sprite_factory_ = std::make_unique<UiSpriteFactory>(sprite_source_);
   ui_sprite_factory_->ensureGeneration(generation_);
-  item_compositor_ = std::make_unique<ItemCompositor>(sprite_source_);
-  item_compositor_->setUiSpriteFactory(ui_sprite_factory_.get());
 
   creature_sprite_service_ =
       std::make_unique<CreatureSpriteService>(sprite_source_, atlas_manager_);
@@ -45,9 +43,6 @@ void SpriteManager::setGpuDevice(Rendering::GpuDevice *device) {
   if (ui_sprite_factory_) {
     ui_sprite_factory_->setGpuDevice(gpu_device_);
   }
-  if (item_compositor_) {
-    item_compositor_->setGpuDevice(gpu_device_);
-  }
   if (creature_sprite_service_) {
     creature_sprite_service_->setGpuDevice(gpu_device_);
   }
@@ -66,9 +61,6 @@ void SpriteManager::shutdownGpu() noexcept {
   if (ui_sprite_factory_) {
     ui_sprite_factory_->setGpuDevice(nullptr);
   }
-  if (item_compositor_) {
-    item_compositor_->setGpuDevice(nullptr);
-  }
   if (creature_sprite_service_) {
     creature_sprite_service_->setGpuDevice(nullptr);
   }
@@ -86,9 +78,6 @@ void SpriteManager::ensureGpuResourcesInitialized() {
   }
   if (ui_sprite_factory_) {
     ui_sprite_factory_->setGpuDevice(gpu_device_);
-  }
-  if (item_compositor_) {
-    item_compositor_->setGpuDevice(gpu_device_);
   }
   if (creature_sprite_service_) {
     creature_sprite_service_->setGpuDevice(gpu_device_);
@@ -194,15 +183,8 @@ size_t SpriteManager::processAsyncLoads(SDL_GPUCopyPass *copy_pass) {
     return 0;
   }
 
-  const size_t uploaded = async_loader_->process(
-      atlas_manager_, &sprite_lut_, &alpha_mask_cache_, copy_pass);
-
-  if (uploaded > 0 && async_loader_->getPendingCount() == 0 &&
-      on_sprites_loaded_) {
-    on_sprites_loaded_();
-  }
-
-  return uploaded;
+  return async_loader_->process(atlas_manager_, &sprite_lut_,
+                                &alpha_mask_cache_, copy_pass);
 }
 
 void SpriteManager::syncLUTWithAtlas(SDL_GPUCopyPass *copy_pass) {
@@ -243,18 +225,20 @@ void SpriteManager::requestSpritesAsync(
     return;
   }
 
-  std::vector<uint32_t> to_request;
-  to_request.reserve(sprite_ids.size());
+  request_scratch_.clear();
+  if (request_scratch_.capacity() < sprite_ids.size()) {
+    request_scratch_.reserve(sprite_ids.size());
+  }
 
   for (uint32_t id : sprite_ids) {
     if (id == 0 || atlas_manager_.hasSprite(id)) {
       continue;
     }
-    to_request.push_back(id);
+    request_scratch_.push_back(id);
   }
 
-  if (!to_request.empty()) {
-    async_loader_->request(to_request);
+  if (!request_scratch_.empty()) {
+    async_loader_->request(request_scratch_);
   }
 }
 
@@ -291,10 +275,6 @@ SpriteManager::getSpriteDimensions(uint32_t sprite_id) const {
     return sprite_source_->getSpriteDimensions(sprite_id);
   }
   return {32u, 32u};
-}
-
-size_t SpriteManager::getPendingLoadCount() const {
-  return async_loader_ ? async_loader_->getPendingCount() : 0;
 }
 
 const Rendering::AtlasRegion *
@@ -416,9 +396,6 @@ void SpriteManager::clearCache() {
   ++cache_generation_;
   if (ui_sprite_factory_) {
     ui_sprite_factory_->ensureGeneration(generation_);
-  }
-  if (item_compositor_) {
-    item_compositor_->clearCache();
   }
   if (creature_sprite_service_) {
     creature_sprite_service_->clearCache();
